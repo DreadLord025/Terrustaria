@@ -687,6 +687,44 @@ pub(crate) fn lightning_small(
     }
 }
 
+/// `ParticleOrchestrator.Spawn_BlueLightningSmallLong`
+/// (`ParticleOrchestrator.cs:3595-3617`): `vector =
+/// MovementVector.SafeNormalize(Vector2.Zero)`, `num = MovementVector.Length()`;
+/// when `num >= 40` it steps `Spawn_LightningSmall` (`:3619-3653`) every 25 px
+/// up the movement vector, each inner call with `MovementVector = vector * 2f`
+/// and the same `UniqueInfoPiece`. The C# `Spawn_LightningSmall` body (and its
+/// draws) is [`lightning_small`].
+pub(crate) fn blue_lightning_small_long(
+    s: &OrchestraSettings,
+    rng: &mut UnifiedRandom,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+) {
+    let vector = s.movement.normalize_or_zero();
+    let num = s.movement.length();
+    let mut position_in_world = s.position;
+    if num >= 40.0 {
+        let mut num4 = 0.0f32;
+        while num4 < num {
+            lightning_small(
+                &OrchestraSettings {
+                    position: position_in_world,
+                    movement: vector * 2.0,
+                    info: s.info,
+                    invoker: 0,
+                },
+                rng,
+                dust,
+                ctx,
+                world,
+            );
+            num4 += 25.0;
+            position_in_world += vector * 25.0;
+        }
+    }
+}
+
 /// Site 3723 — `Spawn_FormatC` (`:3683-3743`). Head: `num` = movement
 /// rotation + π/2 + 0.9424779 * dir (`:3685`); the one-iteration Fading
 /// block draws dir + dir + Circular(8,8)×2 (`:3690-3695`, the particles
@@ -836,6 +874,10 @@ pub(crate) mod orchestra_kind {
     pub const SHIMMER_BLOCK: u8 = 28;
     pub const BLUE_LIGHTNING_SMALL: u8 = 37;
     pub const CLASSY_CANE: u8 = 55;
+    /// `ParticleOrchestraType.BlueLightningSmallLong` (`ParticleOrchestraType.cs:70`,
+    /// 0-based byte 65): the ElectricEel proc bolts' particle
+    /// (`WhipTagEffect_ElectricEel.cs:42-46`).
+    pub const BLUE_LIGHTNING_SMALL_LONG: u8 = 65;
     pub const FORMAT_C: u8 = 72;
     pub const RED_LIGHTNING_SMALL: u8 = 77;
     /// The three sound-only hit orchestras (`ParticleOrchestrator.cs:2860-
@@ -923,6 +965,7 @@ pub(crate) fn spawn_orchestra(
         SHIMMER_ARROW => shimmer_arrow(s, rng, dust, ctx, world),
         SHIMMER_BLOCK => shimmer_block(s, rng),
         BLUE_LIGHTNING_SMALL | RED_LIGHTNING_SMALL => lightning_small(s, rng, dust, ctx, world),
+        BLUE_LIGHTNING_SMALL_LONG => blue_lightning_small_long(s, rng, dust, ctx, world),
         CLASSY_CANE => classy_cane(s, rng, dust, ctx, world),
         FORMAT_C => format_c(s, rng, dust, ctx, world),
         // The d54 half of the ONE composed router (research/131 §8.5):

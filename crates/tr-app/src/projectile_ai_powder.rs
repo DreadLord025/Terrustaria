@@ -383,7 +383,7 @@ mod tests {
 
     #[test]
     fn w4_d1_the_decay_and_age_counter() {
-        // `:24104-24105` — velocity *= 0.95, ai[0]++ per tick.
+        // `:24308-24309` — velocity *= 0.95, ai[0]++ per tick.
         let mut p = proj(PURIFICATION_POWDER);
         let mut w = world();
         let mut rng = census();
@@ -396,7 +396,7 @@ mod tests {
 
     #[test]
     fn w4_d1_the_180_tick_kill() {
-        // `:24106-24109` — ai[0] == 180 kills.
+        // `:24310-24313` — ai[0] == 180 kills.
         let mut p = proj(VILE_POWDER);
         p.ai[0] = 179.0;
         p.ai[1] = 1.0; // past the burst
@@ -410,7 +410,7 @@ mod tests {
 
     #[test]
     fn w4_d1_the_super_fertilizer_burst_draws_350() {
-        // `:24124-24134` — the 1051's first tick: count 50, one Next(3)
+        // `:24328-24338` — the 1051's first tick: count 50, one Next(3)
         // type pick per dust PLUS the six `Dust.NewDust` internals = 350.
         // Every later tick rolls nothing.
         let mut p = proj(SUPER_FERTILIZER);
@@ -435,7 +435,7 @@ mod tests {
 
     #[test]
     fn w4_d1_the_fertilizer_burst_draws_240() {
-        // `:24119-24134` — the 1019's count is 40 and flag is false (no
+        // `:24323-24338` — the 1019's count is 40 and flag is false (no
         // per-dust pick), so 40 × 6 NewDust internals = 240 draws.
         let mut p = proj(FERTILIZER);
         let mut w = world();
@@ -455,7 +455,7 @@ mod tests {
 
     #[test]
     fn w4_d1_the_purify_scan_converts_the_box() {
-        // `:24191-24194` — the 10 converts its overlapping cells through
+        // `:24399-24402` — the 10 converts its overlapping cells through
         // type 11. A corrupt grass cell under the cloud purifies to 2.
         let mut p = proj(PURIFICATION_POWDER);
         p.pos = Vec2::new(100.0 * 16.0, 50.0 * 16.0);
@@ -500,7 +500,7 @@ mod tests {
 
     #[test]
     fn w4_d1_the_vile_scan_corrupts_the_box() {
-        // `:24195-24198` — the 11 converts through type 1.
+        // `:24403-24406` — the 11 converts through type 1.
         let mut p = proj(VILE_POWDER);
         p.pos = Vec2::new(100.0 * 16.0, 50.0 * 16.0);
         let mut w = world();
@@ -578,7 +578,7 @@ mod tests {
 
     #[test]
     fn w4_d1_the_slow_fertilizer_kills() {
-        // `:24224-24227` — the fertilizer pair kills below 0.5 speed.
+        // `:24432-24435` — the fertilizer pair kills below 0.5 speed.
         let mut p = proj(FERTILIZER);
         p.vel = Vec2::new(0.4, 0.0);
         p.ai[1] = 1.0;
@@ -591,7 +591,7 @@ mod tests {
 
     #[test]
     fn w4_d1_the_powder_does_not_slow_kill() {
-        // The slow-kill is flag2-only (`:24224`); the 10/11/463 keep flying
+        // The slow-kill is flag2-only (`:24432`); the 10/11/463 keep flying
         // at low speed until the 180-tick / timeLeft death.
         let mut p = proj(PURIFICATION_POWDER);
         p.vel = Vec2::new(0.4, 0.0);
@@ -604,7 +604,7 @@ mod tests {
 
     #[test]
     fn w4_d1_the_non_owner_powder_skips_the_scan() {
-        // `:24152-24157` — flag3 = myPlayer == owner; a hostile-owner powder
+        // `:24360-24365` — flag3 = myPlayer == owner / netMode != 1; a hostile-owner powder
         // (owner 255) converts nothing. The fertilizer pair overrides flag3
         // to true regardless (netMode != 1).
         let mut p = proj(PURIFICATION_POWDER);
@@ -619,7 +619,7 @@ mod tests {
 
     #[test]
     fn w4_d1_the_free_move_integrates() {
-        // `UpdatePosition` `:20445` — tileCollide false, position += velocity.
+        // `UpdatePosition` `:20454-20467` — tileCollide false, position += velocity.
         let mut p = proj(VICIOUS_POWDER);
         p.ai[1] = 1.0;
         let start = p.pos;
@@ -633,7 +633,7 @@ mod tests {
     /// B2-H6-1 witness — the powder burst spends the FULL C# draw set. The
     /// pre-fix count-only body rolled ZERO for 10/11/463 (and 50 for 1051),
     /// so this fails on the old code. Each `Dust.NewDust` draws pos.X, pos.Y,
-    /// vel.X, vel.Y, frame.Y, scale (`Dust.cs:170-190`) = 6 per body.
+    /// vel.X, vel.Y, frame.Y, scale (`Dust.cs:177-197`) = 6 per body.
     #[test]
     fn b2_h6_1_powder_burst_draws_and_types() {
         for (kind, dust_type, count) in [

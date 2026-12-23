@@ -41,13 +41,13 @@ pub enum Action {
     /// multiplayer lobby's Join page (`OpenMPLobbyUI_SetJoinPage`,
     /// `Main.cs:53754-53759`).
     Multiplayer,
-    /// menuMode 12 row 2 (`Main.cs:50704`, the `1 + num41` "Host & Play"
-    /// write): `Main.LoadPlayers()` + `menuMultiplayer = true` +
-    /// `menuServer = true` + `menuMode = 1` (`:50719-50725`). The App handler
-    /// (`clicks.rs::begin_host_and_play`) opens `FrontScreen::CharSelect`;
+    /// Retained legacy "Host & Play" row (row 2 of the removed pre-1.4.6.2
+    /// mode-12 table; DEVIATION c0753, AUDIT 4 c6700 — 1.4.6.2 mode 12 only
+    /// redirects into the character select, `Main.cs:52047-52054`): the port
+    /// keeps `Main.menuServer = true` intent and opens `FrontScreen::CharSelect`;
     /// the rest of the chain is `SelectPlayer`'s `menuServer` arm to the
-    /// world select (`:66234-66238`) and `UIWorldListItem.PlayGame`'s
-    /// password park (`UIWorldListItem.cs:368-375`).
+    /// world select and `UIWorldListItem.PlayGame`'s password park
+    /// (`UIWorldListItem.cs:368-375`).
     HostAndPlay,
     /// menuMode 131 Back / `flag5` (`Main.cs:52333-52338`): `PlaySound(11)`
     /// + `menuMode = 1` (OpenCharacterSelectUI — the character select).
@@ -234,16 +234,21 @@ impl Menu {
         let Some(item) = items.get(index) else {
             return Action::None;
         };
-        // W4-g22 DOC-SWEEP — while the connecting overlay is live the C#
-        // draws ONLY the status + Cancel rows (`Main.cs:48602-48635`,
-        // menuMode 14 / netMode 1): every click lands on Cancel, which
-        // disconnects and plays 11 (`:48621`). The port keeps the page's
-        // rows drawn under the overlay (deviation) but the click answers
-        // the same Cancel — BEFORE the header gate, since the overlay's
-        // own rows replace the page's headers too.
+        // W4-g22 DOC-SWEEP / AUDIT 4 c6699 — while the connecting overlay is
+        // live the C# draws ONLY the status + Cancel rows (`Main.cs:49948-
+        // 49970`, menuMode 14 / netMode 1): row 0 is the status text with
+        // `array[0] = true` (`:49951-49952`, a header the mouse hit-test
+        // skips, `:53176-53180`), row 1 is `Lang.menu[6]` Cancel, and only
+        // `(selectedMenu == 1) | flag5` (`:49961`) disconnects and plays 11
+        // (`:49967`). Every other row is inert. The port keeps the page's
+        // rows drawn under the overlay (deviation) but routes the overlay's
+        // own two-row layout.
         if self.connecting {
-            self.pending_cue = Some("Menu_Close"); // `:48621`/`:48822`
-            return Action::CancelConnect;
+            if index == 1 {
+                self.pending_cue = Some("Menu_Close"); // `:49967`/`:48822`
+                return Action::CancelConnect;
+            }
+            return Action::None;
         }
         if item.header {
             return Action::None;
@@ -405,12 +410,14 @@ impl Menu {
                     });
                     Action::Multiplayer
                 }
-                // menuMode 12 row 2 (`Main.cs:50719-50725`): the row plays 10
-                // before `menuMode = 1`; the App sets `menuServer` and opens
-                // the character select. The menu itself stays on page 12 and
-                // is parked by `enter_front`.
+                // The retained legacy "Host & Play" stand-in row (DEVIATION
+                // c0753, AUDIT 4 c6700; 1.4.6.2 mode 12 draws no rows, only
+                // the `Main.cs:52047-52054` char-select redirect): the port
+                // plays 10 like the removed row and the App sets
+                // `menuServer` and opens the character select. The menu stays
+                // on page 12 and is parked by `enter_front`.
                 Action::HostAndPlay => {
-                    self.pending_cue = Some("Menu_Open"); // `:50722`
+                    self.pending_cue = Some("Menu_Open");
                     Action::HostAndPlay
                 }
                 // menuMode 111's display rows (`Main.cs:50177-50239`): the
@@ -505,7 +512,11 @@ impl Menu {
                 // activation cue (the C# plays BEFORE the unported body;
                 // the cue follows the vanilla row even where the port's
                 // action deviates — g22's Back-target principle):
-                //  * ManageControls `:52034` and Steam join `:50726` play 10.
+                //  * ManageControls `:52034` plays 10. The `Page::Multiplayer`
+                //    Hint row is the retained legacy Steam-join stand-in
+                //    (DEVIATION c0753, AUDIT 4 c6700; 1.4.6.2 has no such
+                //    row — `:50726` is menuMode 23's pants-colour Back arm)
+                //    and keeps the same 10 cue as its unported-body sibling.
                 // The `Page::Resolution` rows carry no `Hint` — their
                 // 12/12/11 cues ride the `Act::Out` arms above
                 // (`Action::CycleResolution`/`ToggleBorderless`/
@@ -513,7 +524,7 @@ impl Menu {
                 // Resolution 11/12 arms here were dead and are gone.
                 match self.page {
                     Page::Controls | Page::Multiplayer => {
-                        self.pending_cue = Some("Menu_Open"); // `:52034`/`:50726`
+                        self.pending_cue = Some("Menu_Open"); // `:52034` / legacy stand-in
                     }
                     _ => {}
                 }

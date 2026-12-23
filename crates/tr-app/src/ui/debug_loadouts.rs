@@ -320,6 +320,7 @@ pub fn draw_screen(
     scroll: f32,
     mouse: Vec2,
     pulse: super::UiPulse,
+    dragging: bool,
 ) {
     let container = container_rect(screen);
     let panel = panel_rect(&container);
@@ -374,7 +375,7 @@ pub fn draw_screen(
         scroll,
         false,
         lookups.ui_scrollbar_blue,
-        panel::scrollbar_handle_tint(false, hovering)[0],
+        panel::scrollbar_handle_tint(dragging, hovering)[0],
     );
 }
 

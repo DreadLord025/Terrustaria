@@ -5325,7 +5325,7 @@ HSL colour-slider block live in `ui/sliders.rs`. Deviations and behaviour notes:
   the page's colour (`:51694` / `:51716`) before the sliders seed/drag/recompose
   it, so the stored colour trails the knob by one frame вЂ” the original's order.
   The cursor tint reads the stored colour per frame (`app/frame.rs`, before
-  `cursor.update()`), so dragging re-colours the pointer live (`Main.cs:50324` в†’
+  `cursor.update()`), so dragging re-colours the pointer live (`Main.cs:51694` в†’
   `:52490`).
 * **Lock-on priority cycles 0 в†’ 1 в†’ 2 в†’ 1**, not back to 0: `CycleUseModes`
   ThreeDSв†’TargetClosest (`GameInput/LockOnHelper.cs:104-118`) skips `FocusTarget`, which is
@@ -22686,11 +22686,18 @@ powers/research вЂ” each needs its own scope.
   owning systems). The full site table + the unwired list live in
   `docs/research/30-achievements-bestiary.md` "Lane claim — W4-c36".
 - **Save-wire audit (W4-c36).** The C#'s only external `Main.Achievements.Save()`
-  call site is `Player.InternalSavePlayer`'s first statement (`Player.cs:54700`);
-  the port's `save_world` head covers every exit route (autosave/F9/close/quit),
-  and both `notify_with` and `complete_condition` save per completing row.
+  call site is `Player.InternalSavePlayer`'s first statement (`Player.cs:55423`);
+  `WorldFile.SaveWorld`/`_SaveWorld`/`InternalSaveWorld` (`WorldFile.cs:873-980`)
+  never calls it. The port's single-player `save_world` head folds the C#
+  autosave pair (`Main.cs:20040-20044`: `saveToonWhilePlaying` ->
+  `Player.SavePlayer` -> `InternalSavePlayer`, then `saveAndPlay` ->
+  `WorldFile.SaveWorld`) and the quit pair (`WorldGen.cs:6616-6621`) into one
+  funnel, so a `player = None` `save_world` still writes the achievements file
+  (`NetRole::Host` skips the trio; `save_toon` runs its separate 300 s cadence);
+  both `notify_with` and `complete_condition` save per completing row.
   `Clear`/`ClearAll` (`AchievementManager.cs:152-178`) have no retail caller —
-  unported. Witnesses pin the quit route and the row-targeted completion write.
+  unported. Witnesses pin the folded `save_world` route, the quit route and the
+  row-targeted completion write.
 - **DOC-SWEEP batch (W4-c36 lane 32, 2026-11-21).** Four more sites after
   reading the co-lane claims (f30's tail census `f8cef8cb` — its 21/37/38/41
   wires are taken; g53's screen sweep — the popup toast was already done by
@@ -95752,3 +95759,38 @@ passes 0). Three C# arms are deliberately NOT modelled:
   kite/critter, `LeashedEntity.AddNewEntity`) is the unported M7-TE-2
   subsystem (see the g51 table above and research/359), so the handler
   stores `TeData::Anchor` only.
+
+## Audit 4 world-drop item animation notes (p01423: c5785/c5786/c5787)
+
+- **5644 Scrying Orb world-drop animation (c5785 / c5787).** C#
+  `Main.InitializeItemAnimations` registers `DrawAnimationScryingOrb { TicksPerFrame = 7, FrameCount = 9 }` for 5644 (`Main.cs:3888-3892`);
+  `Main.DoUpdate_AnimateItemIcons` ticks it on `Main.rand` every game update
+  (`Main.cs:17004-17014`) and `DrawItem_GetBasics` sets
+  `itemFrameCounter[slot] = -1` (`Main.cs:39615-39618`) so `GetFrame` returns
+  the live `Frame` (0 in `FrozenCenter`), `Frame(..., frameY, -2)`. The port's
+  `ui::slot::ScryingOrbAnim` (`ui/slot.rs`, c23219) already runs that state
+  machine on the `animate_item_icons` phase; `item::item_anim_frame(5644, _)`
+  now returns `ui::slot::scrying_orb_frame()` and `render_key` hashes the live
+  orb frame for 5644, so the world drop animates like the inventory icon.
+- **4068-4070 persistent per-slot counter (c5786).** C# passes the persistent
+  per-world-slot `Main.itemFrameCounter[slot]` into
+  `DrawAnimationVertical.GetFrame` (`Main.cs:39624-39626`): the override
+  branch ignores `NotActuallyAnimating` and computes `(counter / 6) % 4`
+  (`DrawAnimationVertical.cs:43-58`); the counter is never reset when a new
+  drop reuses a slot, so 4068-4070 can draw a stale non-zero frame left by a
+  previous animated occupant. The port's world items are a compacted
+  `Vec<ItemDrop>` (no stable `Main.item[400]` slot index), so the counter is
+  per-drop: `item_anim_frame(4068-4070, counter)` now uses
+  `vertical_frame(counter, 6, 4, false)` (faithful to the override branch),
+  but a fresh drop still starts at counter 0, so the cross-drop stale frame
+  is not reproduced. Visual-only residual; needs a fixed-slot item pool to
+  model exactly.
+- **AmbientSky entity order (c0114, audit 4 p01174).** `Ambience::entities`
+  keeps a spawn-ordered `Vec<SkyEntity>` instead of `SlotVector<SkyEntity>(500)`:
+  C# `AmbientSky.Update`/`Draw` (`AmbientSky.cs:1387-1413`) enumerate the slot
+  vector in slot-index order and `SlotVector.Add` reuses the most recently
+  freed slot index, so after a removal+spawn a new entity can sit before older
+  ones in the walk. The port keeps spawn order across `retain`+`push` (the
+  500-slot cap is still modelled via `truncate(500)`), so only the update/draw
+  order after slot reuse differs (visible as sprite overlap order within a
+  depth band; the update math is order-independent).

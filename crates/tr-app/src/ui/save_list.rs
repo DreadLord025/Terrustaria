@@ -810,18 +810,17 @@ pub fn erase_world(path: &Path) -> std::io::Result<()> {
     // `Main.cs:5058-5077`'s single `try { ... } catch { }`: the first failed
     // delete aborts the remaining moves and the re-list, so the error
     // propagates to the caller (its Err arm keeps the card).
-    delete_if_exists(path)?;
+    move_to_recycle_bin(path)?;
     // `Main.cs:5063-5067`: the `.bak` and `.bak2`..`.bak9` siblings ride the
-    // same recycle-bin call (the doc above promised them; the body used to
-    // delete only the four paths below).
+    // same recycle-bin path.
     let sibling = |suffix: &str| {
         let mut s = path.as_os_str().to_os_string();
         s.push(suffix);
         PathBuf::from(s)
     };
-    delete_if_exists(&sibling(".bak"))?;
+    move_to_recycle_bin(&sibling(".bak"))?;
     for j in 2..=9 {
-        delete_if_exists(&sibling(&format!(".bak{j}")))?;
+        move_to_recycle_bin(&sibling(&format!(".bak{j}")))?;
     }
     // Port-only sidecars (documented deviations): best-effort deletes, not
     // part of the vanilla series.
@@ -830,6 +829,78 @@ pub fn erase_world(path: &Path) -> std::io::Result<()> {
     crate::player_file::clear_favorite_entry(path);
     let _ = delete_if_exists(&path.with_extension("trfav"));
     Ok(())
+}
+
+/// `IPathService.MoveToRecycleBin` (`Main.cs:5062-5066`,
+/// `FileUtilities.cs:35`): on Windows `SHFileOperationW` with
+/// `FOF_ALLOWUNDO` sends the file to the OS Recycle Bin (recoverable, as the
+/// vanilla). A missing file is already gone (`Ok(())`); when the shell call
+/// refuses (no recycle bin on that volume, ...) the file is deleted outright
+/// — the port's old behaviour — and a locked file still reports its error.
+#[cfg(windows)]
+fn move_to_recycle_bin(path: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+
+    /// `SHFILEOPSTRUCTW` (`shellapi.h`, declared inside `pshpack1.h`): the
+    /// 1-byte-packed field order the shell reads (`hwnd`, `wFunc`, `pFrom`,
+    /// `pTo`, `fFlags`, `fAnyOperationsAborted`, `hNameMappings`,
+    /// `lpszProgressTitle`).
+    #[repr(C, packed(1))]
+    struct ShFileOpStructW {
+        hwnd: *mut core::ffi::c_void,
+        w_func: u32,
+        p_from: *const u16,
+        p_to: *const u16,
+        f_flags: u16,
+        f_any_operations_aborted: i32,
+        h_name_mappings: *mut core::ffi::c_void,
+        psz_progress_title: *const u16,
+    }
+
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        /// `int SHFileOperationW(LPSHFILEOPSTRUCTW lpFileOp);` — 0 on success.
+        unsafe fn SHFileOperationW(op: *mut ShFileOpStructW) -> i32;
+    }
+
+    const FO_DELETE: u32 = 0x0003;
+    const FOF_SILENT: u16 = 0x0004;
+    const FOF_NOCONFIRMATION: u16 = 0x0010;
+    const FOF_ALLOWUNDO: u16 = 0x0040;
+    const FOF_NOERRORUI: u16 = 0x0400;
+
+    if !path.exists() {
+        return Ok(());
+    }
+    // `pFrom` is a double-NUL-terminated list (`path\0\0`).
+    let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    wide.push(0);
+    wide.push(0);
+    let mut op = ShFileOpStructW {
+        hwnd: std::ptr::null_mut(),
+        w_func: FO_DELETE,
+        p_from: wide.as_ptr(),
+        p_to: std::ptr::null(),
+        f_flags: FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT,
+        f_any_operations_aborted: 0,
+        h_name_mappings: std::ptr::null_mut(),
+        psz_progress_title: std::ptr::null(),
+    };
+    // SAFETY: `wide` outlives the call and holds the double-NUL-terminated
+    // path; `op` is a live `SHFILEOPSTRUCTW` laid out to the shell's packed
+    // declaration, and the shell keeps no pointer into either after returning.
+    let rc = unsafe { SHFileOperationW(&mut op) };
+    if rc == 0 && !path.exists() {
+        return Ok(());
+    }
+    // The shell refused (no recycle bin on that volume, ...): delete outright.
+    delete_if_exists(path)
+}
+
+/// Non-Windows: no Recycle Bin — delete outright (the port's old behaviour).
+#[cfg(not(windows))]
+fn move_to_recycle_bin(path: &Path) -> std::io::Result<()> {
+    delete_if_exists(path)
 }
 
 /// `WorldFileData.Rename` -> `WorldGen.RenameWorld` -> `RenameWorldCallBack`

@@ -606,10 +606,25 @@ pub(crate) fn hit_test(
     scroll: f32,
     filter: Option<&crate::craft::CraftingFilter>,
 ) -> Option<usize> {
+    hit_test_with_ignore(screen, lookups, mouse, available, scroll, filter, false)
+}
+
+/// [`hit_test`] with `PlayerInput.IgnoreMouseInterface` (`UIDynamicItemCollection.cs:53`:
+/// `bool hovering = IsMouseHovering && itemSlotHitbox.Contains(value) &&
+/// !PlayerInput.IgnoreMouseInterface`). While it is true no cell hovers.
+pub(crate) fn hit_test_with_ignore(
+    screen: Vec2,
+    lookups: &assets::Lookups,
+    mouse: Vec2,
+    available: &[usize],
+    scroll: f32,
+    filter: Option<&crate::craft::CraftingFilter>,
+    ignore_mouse_interface: bool,
+) -> Option<usize> {
     let l = layout(screen, title_width(lookups, filter), false);
     let scroll = clamp_scroll(scroll, &l, available.len());
     let (start, end) = grid_cull_range(&l, available.len(), scroll);
-    if !in_rect(mouse, l.list) {
+    if ignore_mouse_interface || !in_rect(mouse, l.list) {
         return None;
     }
     for i in start..end {
@@ -620,7 +635,7 @@ pub(crate) fn hit_test(
             true,
             recipe_cell(&l, i, scroll).map(|v| v as i32),
             [mouse.x, mouse.y],
-            false,
+            ignore_mouse_interface,
         ) {
             return Some(available[i]);
         }
@@ -2127,26 +2142,42 @@ std::thread_local! {
     /// `UIWrappedSearchBar.cs:166-169`,
     /// `UICreativeItemsInfiniteFilteringOptions.cs:58-59,75-78`).
     static UI_HOVER_LATCH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-    /// `UserInterface.InputPointerCache.LastDown` (`UI/UserInterface.cs:238`):
-    /// the UI element the CURRENT press landed on. The release half
-    /// (`:247-256`) fires `ClickEvent` → `OnLeftClick` only on that element,
-    /// and only while the pointer is still inside it. Encoding: bit 0 = the
-    /// button (0 left, 1 right), bits 1.. = the bar element (0 the search
-    /// area — magnifier/box, 1 the cancel button, `2 + i` filter tab `i`).
-    /// `None` = no press recorded.
-    static LAST_DOWN: std::cell::Cell<Option<u16>> = const { std::cell::Cell::new(None) };
+    /// `UserInterface.InputPointerCache.LastDown` (`UI/UserInterface.cs:238`),
+    /// one cache per button (`LeftMouse` / `RightMouse`, `:220-221`): the UI
+    /// element the CURRENT press of that button landed on. The release half
+    /// (`:247-256`) fires `ClickEvent` → `OnLeftClick`/`OnRightClick` only on
+    /// that element and only while the pointer is still inside it
+    /// (`lastDown.ContainsPoint`). Encoding (see `clicks.rs`'s press block):
+    /// 0 = magnifier, 102 = search box, 1 = cancel, `2 + i` = filter tab `i`,
+    /// 100 = box right-click, 101 = right press swallowed. `None` = none.
+    static LAST_DOWN_LEFT: std::cell::Cell<Option<u16>> = const { std::cell::Cell::new(None) };
+    static LAST_DOWN_RIGHT: std::cell::Cell<Option<u16>> = const { std::cell::Cell::new(None) };
 }
 
-/// Record the element a left/right press landed on (see [`LAST_DOWN`]'s
-/// encoding). `None` clears it.
+/// Record the element a LEFT press landed on (see [`LAST_DOWN_LEFT`]'s
+/// encoding). `None` clears both pointer caches (state deactivate / activate).
 pub(crate) fn set_last_down(value: Option<u16>) {
-    LAST_DOWN.with(|c| c.set(value));
+    LAST_DOWN_LEFT.with(|c| c.set(value));
+    if value.is_none() {
+        LAST_DOWN_RIGHT.with(|c| c.set(None));
+    }
 }
 
-/// The recorded press element, consumed — the C# clears `cache.LastDown` on
-/// the release (`UI/UserInterface.cs:256`).
+/// Record the element a RIGHT press landed on (see [`LAST_DOWN_RIGHT`]'s
+/// encoding).
+pub(crate) fn set_last_down_right(value: Option<u16>) {
+    LAST_DOWN_RIGHT.with(|c| c.set(value));
+}
+
+/// The recorded LEFT press element, consumed — the C# clears `cache.LastDown`
+/// on the release (`UI/UserInterface.cs:256`).
 pub(crate) fn take_last_down() -> Option<u16> {
-    LAST_DOWN.with(|c| c.take())
+    LAST_DOWN_LEFT.with(|c| c.take())
+}
+
+/// The recorded RIGHT press element, consumed (`RightMouse.LastDown`).
+pub(crate) fn take_last_down_right() -> Option<u16> {
+    LAST_DOWN_RIGHT.with(|c| c.take())
 }
 
 /// `CraftingUI.cs:333`'s `DoStatefulTickSound(ref Main.GridToggleMouseOverCrafting,
@@ -2160,12 +2191,14 @@ pub(crate) fn grid_toggle_tick_cue(
     mouse: Vec2,
     shift: bool,
     panel_open: bool,
+    ignore_mouse_interface: bool,
 ) -> bool {
-    let hovered = if panel_open {
-        grid_toggle_hit(screen, mouse, shift)
-    } else {
-        inventory_grid_toggle_hit(screen, mouse)
-    };
+    let hovered = !ignore_mouse_interface
+        && if panel_open {
+            grid_toggle_hit(screen, mouse, shift)
+        } else {
+            inventory_grid_toggle_hit(screen, mouse)
+        };
     GRID_TOGGLE_MOUSE_OVER.with(|f| {
         let mut flag = f.get();
         let cue = stateful_tick_sound(&mut flag, hovered);

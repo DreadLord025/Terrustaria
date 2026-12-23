@@ -578,11 +578,10 @@ pub(crate) fn draw_revenge_map_icons(
 
 /// `Utils.CoinsSplit` (`Utils.cs:1048-1060`): the four denominations,
 /// platinum first in the walk (index 3 down to 0).
-pub(crate) fn coins_split(count: u64) -> [i64; 4] {
+pub(crate) fn coins_split(count: i64) -> [i64; 4] {
     let mut out = [0i64; 4];
     let mut acc = 0i64;
     let mut unit = 1_000_000i64;
-    let count = count as i64;
     for i in (0..4).rev() {
         out[i] = (count - acc) / unit;
         acc += out[i] * unit;
@@ -606,14 +605,14 @@ pub(crate) fn coins_split(count: u64) -> [i64; 4] {
 pub(crate) fn draw_revenge_mouse_over(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
-    coins_value: u64,
+    coins_value: i32,
     mouse: Vec2,
     draw_scale: f32,
     ui_scale: f32,
 ) {
     let base = [mouse.x / draw_scale - 28.0 + 4.0, mouse.y / draw_scale];
     let s = ui_scale;
-    let split = coins_split(coins_value);
+    let split = coins_split(i64::from(coins_value));
     let line = match &lookups.item_font {
         Some(f) => f.line_spacing,
         None => 8.0,

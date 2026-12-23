@@ -177,9 +177,17 @@ impl NamedRngs {
 
     /// `Main.SwapRandom(key)` without the swap: returns the key's stream,
     /// creating it on first use. The C# seed is
-    /// `_sessionRngSeed ^ key.GetHashCode()` (`Main.cs:3424`); the port
-    /// deliberately substitutes the world seed so the stream is reproducible
-    /// (the a13-rng-01-1 deviation, module doc).
+    /// `_sessionRngSeed ^ key.GetHashCode()` (`Main.cs:3424`, with
+    /// `_sessionRngSeed = (int)DateTime.Now.Ticks`, `:1396`) — a different seed
+    /// per key, so the 17 streams are mutually uncorrelated. The port drops BOTH
+    /// halves: it seeds every key with the bare world seed, so all 17 streams
+    /// (and [`Self::global`]) start from the same integer and emit the IDENTICAL
+    /// sequence prefix, diverging only by how many draws each stage has consumed
+    /// (the a13-rng-01-1 deviation, module doc; pinned by
+    /// `every_stream_is_seeded_with_the_world_seed` /
+    /// `all_streams_and_global_share_one_world_seed`). Restoring the per-key XOR
+    /// deterministically (`world_seed ^ stable_hash(key.name())`) is a
+    /// cross-file re-baseline of every seeded stream, not a local edit.
     pub(crate) fn stream(&mut self, key: RngKey) -> &mut UnifiedRandom {
         let seed = self.world_seed;
         self.streams

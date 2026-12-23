@@ -535,14 +535,14 @@ fn input_text_shortcut(
     edge: bool,
     code: KeyCode,
 ) -> bool {
-    (control
-        && !alt
+    let ctrl_arm = control && !alt;
+    (ctrl_arm
         && edge
         && matches!(
             code,
             KeyCode::KeyZ | KeyCode::KeyX | KeyCode::KeyC | KeyCode::KeyV | KeyCode::Insert
         ))
-        || (shift && edge && matches!(code, KeyCode::Insert | KeyCode::Delete))
+        || (!ctrl_arm && shift && edge && matches!(code, KeyCode::Insert | KeyCode::Delete))
 }
 
 impl ApplicationHandler for App {
@@ -1101,14 +1101,23 @@ impl ApplicationHandler for App {
                         if code == KeyCode::Space
                             && (self.menu.is_some() || self.front.is_some())
                         {
-                            self.mouse_down = false;
-                            // `TriggersSet.cs:844-847`: a released left
-                            // trigger clears `Main.blockMouse`.
-                            self.block_mouse = false;
-                            if self.space_is_mouse_left() {
-                                self.menu_front_mouse_left(false, event_loop);
-                            } else if let Some(m) = self.menu.as_mut() {
-                                m.mouse_down = false;
+                            // c2053/c2054 — `MouseLeft` is the OR of `Mouse1`
+                            // and `Space` (`PlayerInput.cs:2128-2130`,
+                            // `:1521`, `:906`): while the physical left button
+                            // is still held (`mine_down`, the `MouseInput Left`
+                            // mirror at `:1452-1461`) releasing Space leaves
+                            // `Main.mouseLeft` true — no release edge and no
+                            // `blockMouse` clear (`TriggersSet.cs:844-847`).
+                            if !self.mine_down {
+                                self.mouse_down = false;
+                                // `TriggersSet.cs:844-847`: a released left
+                                // trigger clears `Main.blockMouse`.
+                                self.block_mouse = false;
+                                if self.space_is_mouse_left() {
+                                    self.menu_front_mouse_left(false, event_loop);
+                                } else if let Some(m) = self.menu.as_mut() {
+                                    m.mouse_down = false;
+                                }
                             }
                         }
                         // The Alt+Enter latch re-arms on any key-up (the C#
@@ -1153,9 +1162,14 @@ impl ApplicationHandler for App {
                         // false (the field default) `smartCursorWanted` clears
                         // on `!controlSmart && !controlUseItem`, not the key
                         // release alone. The port models that setting as false.
+                        // c2056 — C# tests `controlUseItem` (`TriggersSet.cs:
+                        // 837-843` = `MouseLeft && !Main.blockMouse &&
+                        // !p.mouseInterface`), not the raw physical button.
                         if self.is_bound(crate::input_map::Action::Smart, code)
                             && !self.settings.smart_cursor_toggle
-                            && !(self.mouse_down || self.mine_down)
+                            && !(self.mouse_down
+                                && !self.block_mouse
+                                && !self.mouse_interface_now())
                         {
                             self.smart_cursor_used = false;
                         }
@@ -1165,10 +1179,37 @@ impl ApplicationHandler for App {
             WindowEvent::MouseWheel { delta, .. } => {
                 // Vanilla: the wheel scrolls the hotbar (`HotbarPlus`/`HotbarMinus`);
                 // zoom is only changed by the View Zoom keys or the settings screen.
-                let d = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => y,
-                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / 60.0,
+                // c2058 — `PlayerInput.ScrollWheelDelta` (`PlayerInput.cs:898-
+                // 902`) is the per-frame sum of the raw 120-unit detents and
+                // the consumers divide it with the C# truncating integer
+                // division (`Player.cs:32085` `/-120`, `:25371` `/120`):
+                // a lone fractional winit delta is 0, never `round()`ed up.
+                // Sum the raw units per frame (`frame_count` groups the
+                // events between two ticks; `PlayerInput` re-bases
+                // `ScrollWheelValueOld` every frame) and truncate once.
+                let raw = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => {
+                        y * crate::ui::char_select::WHEEL_STEP
+                    }
+                    MouseScrollDelta::PixelDelta(p) => {
+                        p.y as f32 / 60.0 * crate::ui::char_select::WHEEL_STEP
+                    }
                 };
+                let (acc_frame, mut accum) = self.wheel_accum;
+                if acc_frame != self.frame_count {
+                    accum = 0.0;
+                    self.wheel_accum.0 = self.frame_count;
+                }
+                accum += raw;
+                let step = (accum / crate::ui::char_select::WHEEL_STEP) as i32;
+                accum -= step as f32 * crate::ui::char_select::WHEEL_STEP;
+                self.wheel_accum.1 = accum;
+                if step == 0 {
+                    // `PlayerInput.ScrollWheelDeltaForUI == 0` (`:219`): no
+                    // element receives a wheel event this frame.
+                    return;
+                }
+                let d = step as f32;
                 // `Main.DoUpdate_HandleChat` (`Main.cs:18319-18331`) only
                 // moves `_startChatLine` from the polled Up/Down keys — there
                 // is no mouse-wheel path to `IChatMonitor.Offset` (K8-13).
@@ -1187,16 +1228,26 @@ impl ApplicationHandler for App {
                             screen,
                             &self.ingame_options.controls,
                         );
-                        let content = crate::ui::manage_controls::place(
-                            &self.ingame_options.controls,
-                            l.list,
-                        );
-                        crate::ui::manage_controls::scroll_by(
-                            &mut self.ingame_options.controls,
-                            &content,
-                            l.list,
-                            d.round(),
-                        );
+                        // c2059/c2060/c2061/c2062 — `UserInterface.Update`
+                        // dispatches the wheel only to
+                        // `GetElementAt(MousePosition)` (`UserInterface.cs:
+                        // 205-206, 223-226`): the bind `UIList` scrolls only
+                        // while the pointer is inside its rect; the header,
+                        // Back, the sibling scrollbar gutter (`LIST_GUTTER`
+                        // keeps it outside `l.list`) and the area outside the
+                        // panel all miss.
+                        if crate::ui::in_rect(self.hud_pointer(), l.list) {
+                            let content = crate::ui::manage_controls::place(
+                                &self.ingame_options.controls,
+                                l.list,
+                            );
+                            crate::ui::manage_controls::scroll_by(
+                                &mut self.ingame_options.controls,
+                                &content,
+                                l.list,
+                                d.round(),
+                            );
+                        }
                     }
                     return;
                 }
@@ -1494,16 +1545,11 @@ impl ApplicationHandler for App {
                         // `Player.cs:28833-28839`: once the use button is
                         // released in hold mode the wanted state clears on the
                         // next poll (setting `SmartCursorHoldCanReleaseMidUse`
-                        // false). Model that tick at the release edge.
-                        if !pressed
-                            && self.smart_cursor_used
-                            && !self.settings.smart_cursor_toggle
-                            && !self
-                                .keys
-                                .iter()
-                                .any(|k| self.is_bound(crate::input_map::Action::Smart, *k))
-                        {
-                            self.smart_cursor_used = false;
+                        // false). Model that tick at the release edge; the
+                        // Smart half reads the joined keyboard + mouse list
+                        // (`is_bound_hold`, `PlayerInput.cs:1511-1539`).
+                        if !pressed {
+                            self.smart_hold_release();
                         }
                         if !pressed {
                             // `UIScrollbar.LeftMouseUp` (`UIScrollbar.cs:145-149`)
@@ -1592,6 +1638,19 @@ impl ApplicationHandler for App {
                         }
                     }
                     _ => {}
+                }
+                // `PlayerInput.KeyboardInput` joins `MouseKeys` onto the
+                // scanned pressed-key list and runs every entry through
+                // `Processkey` (`PlayerInput.cs:1511-1539`), so a row rebound
+                // to `Mouse1`-`Mouse5` fires its press edge like a keyboard
+                // key. The mouse half of `world_key`'s bindable press arms
+                // runs here (the menu/front/listening arms returned above).
+                if pressed {
+                    self.world_mouse_press(button);
+                } else if !matches!(button, MouseButton::Left) {
+                    // `Player.cs:28833-28839` hold mode: releasing the Smart
+                    // button (Mouse2-Mouse5 bound) clears the wanted state.
+                    self.smart_hold_release();
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -3201,6 +3260,12 @@ impl App {
             return;
         }
         if self.journey.search_writing && self.journey_search_drawn() {
+            // c2052 — a held Backspace repeats through `GetInputText`
+            // (`Main.cs:20369-20392`), so the auto-repeat trims like the
+            // press edge.
+            if code == KeyCode::Backspace {
+                self.journey.search.pop();
+            }
             if let Some(text) = text {
                 for ch in text.chars() {
                     if !ch.is_control() && self.journey.search.chars().count() < 50 {
@@ -3211,6 +3276,13 @@ impl App {
             return;
         }
         if crate::ui::crafting::search_focused() {
+            // c2052 — held Backspace repeats (`Main.GetInputText`,
+            // `Main.cs:20369-20392`).
+            if code == KeyCode::Backspace {
+                let mut s = crate::ui::crafting::search_text();
+                s.pop();
+                crate::ui::crafting::set_search_text(&s);
+            }
             if let Some(text) = text {
                 let mut s = crate::ui::crafting::search_text();
                 for ch in text.chars() {
@@ -3223,6 +3295,11 @@ impl App {
             return;
         }
         if self.bestiary_open && self.bestiary_ui.search.bar.is_writing_text {
+            // c2052 — held Backspace repeats (`Main.GetInputText`,
+            // `Main.cs:20369-20392`).
+            if code == KeyCode::Backspace {
+                self.bestiary_search_backspace();
+            }
             if let Some(text) = text {
                 for ch in text.chars() {
                     if !ch.is_control() {
@@ -3547,101 +3624,7 @@ impl App {
             // below IS `ToggleInv`, so the arm is the binding guard, not the
             // literal key (a rebind moves the whole chain).
             if self.is_bound(crate::input_map::Action::Inventory, code) {
-                // `Player.ToggleInv` (`Player.cs:4972-5035`) close order:
-                // mapFullscreen → InBuildingMode → ingameOptionsWindow →
-                // inFancyUI → CaptureManager.Active → talkNPC → sign →
-                // clothesWindow → NewCraftingUI.Visible → inventory. The port
-                // has no InBuildingMode/clothesWindow state (documented
-                // deviations in ANALYSIS); the fullscreen map is FIRST.
-                if self.map.as_ref().is_some_and(|m| m.open) {
-                    // `Player.ToggleInv`'s first arm (`Player.cs:4972-4976`):
-                    // `Main.mapFullscreen = false`, `releaseInventory = false`,
-                    // then ONE `SoundEngine.PlaySound(11)` — the press is
-                    // consumed, no inventory toggle.
-                    if let Some(m) = self.map.as_mut() {
-                        m.set_open(false);
-                    }
-                    self.audio.play("Menu_Close"); // `:4976`
-                } else if self.ingame_options.open {
-                    // BUG-11 + HUD #26: `IngameOptions.Close`
-                    // (`IngameOptions.cs:89-101`) is the vanilla's first close
-                    // arm: `ingameOptionsWindow = false`, sound 11 (the
-                    // non-quiet default), **`Main.playerInventory = true`
-                    // (`:98`)**, then `Main.SaveSettings()`. The inventory —
-                    // and the equipment column it gates — must come back, not
-                    // disappear with the panel.
-                    self.ingame_options.close();
-                    self.audio.play("Menu_Close"); // `:96` PlaySound(11)
-                    self.inventory_open = true; // `:98`
-                    let _ = self.settings.save(); // `:99`
-                } else if self.bestiary_open {
-                    self.bestiary_open = false;
-                    self.bestiary_selected = None;
-                    // `Player.ToggleInv`'s fancy arm (`Player.cs:4997-4999`)
-                    // runs `IngameFancyUI.Close`, which plays sound 11 and
-                    // re-opens `Main.playerInventory` for the bestiary (not
-                    // UIEmotesMenu/UIVirtualKeyboard, `IngameFancyUI.cs:169-184`).
-                    self.audio.play("Menu_Close");
-                    if self.menu.is_none() && self.front.is_none() {
-                        self.inventory_open = true;
-                    }
-                } else if self.debug_commands_open {
-                    // The overlay's Escape closes it (`IngameFancyUI`'s
-                    // GoBack — the port's Escape stand-in, the achievements
-                    // overlay's M6-ACH-2 pattern).
-                    self.close_debug_commands();
-                } else if self.debug_loadouts_open {
-                    self.close_debug_loadouts();
-                } else if self.emotes.menu_open {
-                    self.emotes.close();
-                    // `IngameFancyUI.Close` (`:162-188`) plays sound 11 for
-                    // every non-quiet close; UIEmotesMenu leaves
-                    // `Main.playerInventory` untouched (`:176-179`).
-                    self.audio.play("Menu_Close");
-                } else if self.capture.interface.active {
-                    // `Player.ToggleInv`'s capture arm (`Player.cs:5001-5004`):
-                    // `CaptureManager.Instance.Active = false` — no sound, no
-                    // inventory toggle.
-                    self.capture.interface.active = false;
-                } else if self.talk_npc.is_some() {
-                    // W4-e10 — `ToggleInv`'s talk arm (`Player.cs:5005-
-                    // 5015`): `SetTalkNPC(-1)`, the chat text clears,
-                    // `PlaySound(11)` (`:5010`) and `playerInventory =
-                    // false` — the press is consumed, no inventory toggle.
-                    // (`npcChatCornerItem` has no port field.)
-                    self.talk_npc = None;
-                    self.npc_chat_text.clear();
-                    self.audio.play("Menu_Close");
-                    self.inventory_open = false;
-                } else if self.player.as_ref().is_some_and(|p| p.sign >= 0) {
-                    // `Player.ToggleInv`'s sign arm (`Player.cs:5017-5020`):
-                    // `CloseSign()` — the latch clears (`:33532`), the chat
-                    // text empties (`:33534`) and ONE `PlaySound(11)`
-                    // (`:33537`); no inventory toggle (W4-f22).
-                    crate::signs::close_sign(self, false);
-                } else if self.crafting_open && self.inventory_open {
-                    // `Player.ToggleInv`'s `NewCraftingUI.Visible` arm
-                    // (`Player.cs:5025-5028`): `NewCraftingUI.Close()` drops
-                    // `Main.playerInventory` AND hides the modern panel,
-                    // playing 11 (`NewCraftingUI.cs:860-875`). Re-opening the
-                    // inventory then shows the classic list until the panel is
-                    // opened again. L3-14. (`App::new` seeds `crafting_open`
-                    // as the preferred panel while the inventory is closed, so
-                    // the boot state must fall through to the open arm below.)
-                    self.crafting_open = false;
-                    self.inventory_open = false;
-                    self.audio.play("Menu_Close");
-                } else {
-                    self.inventory_open = !self.inventory_open;
-                    // W4-e10 — `ToggleInv`'s close arm plays 11
-                    // (`Player.cs:5056`); the open arm's `OpenInventory()`
-                    // plays 10 (`Player.cs:5087`, `quiet` false).
-                    self.audio.play(if self.inventory_open {
-                        "Menu_Open"
-                    } else {
-                        "Menu_Close"
-                    });
-                }
+                self.inventory_press();
             }
             if code == KeyCode::F1 {
                 self.debug = !self.debug;
@@ -3738,37 +3721,7 @@ impl App {
             // was `_ if self.is_map_bound(crate::input_map::MapAction::Style, code) =>`
             // — its anchors.txt canary marker is kept in this comment.
             if self.is_bound(crate::input_map::Action::Smart, code) {
-                // `Player.cs:25041-25054`: the toggle runs only inside
-                // `if (PlayerInput.UsingGamepad || !mouseInterface ||
-                // !ItemSlot.Options.DisableLeftShiftTrashCan)`; with no
-                // gamepad and the vanilla default
-                // `DisableLeftShiftTrashCan = true` (`UI/ItemSlot.cs:28`) the
-                // live gate is `!mouseInterface`, so a pointer over UI does not
-                // toggle.
-                if !self.mouse_interface_now() {
-                    // The smart-cursor toggle (`Player.TryToToggleSmartCursor`,
-                    // `Player.cs:24867`/`:28814-28820`): the press edge flips
-                    // `Main.SmartCursorWanted_Mouse` while
-                    // `Main.cSmartCursorModeIsToggleAndNotHold` (`Main.cs:67178`,
-                    // the port's persisted `settings.smart_cursor_toggle`) selects
-                    // the toggle mode — its vanilla default. The runtime flag is
-                    // `App.smart_cursor_used` (`Main.cs:2011`, default false); the
-                    // persisted setting is never read as the state.
-                    //
-                    // `SoundEngine.PlaySound(12)` — BOTH the toggle-mode press
-                    // (`Player.cs:28820`) and the hold-mode press (`Player.cs:28827`)
-                    // play the same Menu_Tick cue; the port's single press-edge play
-                    // covers the pair (the hold mode's state tracks the key, the
-                    // release arm in `window_event` clears it).
-                    self.audio.play_menu("Menu_Tick"); // `:28820`/`:28827`
-                    if self.settings.smart_cursor_toggle {
-                        self.smart_cursor_used = !self.smart_cursor_used;
-                    } else {
-                        // The hold mode (`:28835-28839`): the state tracks the key
-                        // (the release arm in `window_event` clears it).
-                        self.smart_cursor_used = true;
-                    }
-                }
+                self.smart_press();
             }
             // S1-P-i54 — `Main.KeyStatus`' digit arms (`Player.cs:25273-25312`):
             // the `PlayerInput.Triggers.Current.Hotbar1..10` rows overwrite
@@ -3787,6 +3740,195 @@ impl App {
             }
             if let Some(slot) = hotbar_slot {
                 self.hotbar_digit(slot);
+            }
+        }
+    }
+
+    /// The tracked mouse buttons in the `input_map::MouseHeld` shape
+    /// (`PlayerInput.cs:1435-1459` `MouseKeys`): read by the
+    /// `input_map::is_bound_hold` hold tests.
+    pub(crate) fn mouse_held(&self) -> crate::input_map::MouseHeld {
+        crate::input_map::MouseHeld {
+            left: self.mouse_down,
+            right: self.place_down,
+            back: self.mouse_back_held,
+            middle: self.mouse_middle_held,
+            forward: self.mouse_forward_held,
+        }
+    }
+
+    /// `Player.cs:28833-28839` hold mode (`SmartCursorHoldCanReleaseMidUse`
+    /// false): once no Smart input is held (the joined `pressedKeys + MouseKeys`
+    /// list, `PlayerInput.cs:1511-1539`) and the use button is up, the wanted
+    /// state clears.
+    fn smart_hold_release(&mut self) {
+        if self.smart_cursor_used
+            && !self.settings.smart_cursor_toggle
+            && !self.mouse_down
+            && !self.mine_down
+            && !crate::input_map::is_bound_hold(
+                &self.keybinds,
+                crate::input_map::Action::Smart,
+                self.keys.iter(),
+                self.mouse_held(),
+            )
+        {
+            self.smart_cursor_used = false;
+        }
+    }
+
+    /// The mouse half of `world_key`'s bindable press edges:
+    /// `PlayerInput.KeyboardInput` appends `MouseKeys` to the scanned pressed
+    /// list and runs every entry through `Processkey`
+    /// (`PlayerInput.cs:1511-1539`), so a row rebound to `Mouse1`-`Mouse5`
+    /// fires its press edge like the keyboard key it replaced.
+    pub(crate) fn world_mouse_press(&mut self, button: MouseButton) {
+        use crate::input_map::Action;
+        if self.menu.is_some() || self.front.is_some() || self.chat.open {
+            return;
+        }
+        if crate::input_map::is_bound_mouse(&self.keybinds, Action::Inventory, button) {
+            self.inventory_press();
+        }
+        if crate::input_map::is_bound_mouse(&self.keybinds, Action::Smart, button) {
+            self.smart_press();
+        }
+    }
+
+    /// `Player.ToggleInv` (`Player.cs:4972-5035`) — the Inventory press edge
+    /// (bound key from `world_key`, or a mouse button from
+    /// [`Self::world_mouse_press`]).
+    fn inventory_press(&mut self) {
+        // `Player.ToggleInv` (`Player.cs:4972-5035`) close order:
+        // mapFullscreen → InBuildingMode → ingameOptionsWindow →
+        // inFancyUI → CaptureManager.Active → talkNPC → sign →
+        // clothesWindow → NewCraftingUI.Visible → inventory. The port
+        // has no InBuildingMode/clothesWindow state (documented
+        // deviations in ANALYSIS); the fullscreen map is FIRST.
+        if self.map.as_ref().is_some_and(|m| m.open) {
+            // `Player.ToggleInv`'s first arm (`Player.cs:4972-4976`):
+            // `Main.mapFullscreen = false`, `releaseInventory = false`,
+            // then ONE `SoundEngine.PlaySound(11)` — the press is
+            // consumed, no inventory toggle.
+            if let Some(m) = self.map.as_mut() {
+                m.set_open(false);
+            }
+            self.audio.play("Menu_Close"); // `:4976`
+        } else if self.ingame_options.open {
+            // BUG-11 + HUD #26: `IngameOptions.Close`
+            // (`IngameOptions.cs:89-101`) is the vanilla's first close
+            // arm: `ingameOptionsWindow = false`, sound 11 (the
+            // non-quiet default), **`Main.playerInventory = true`
+            // (`:98`)**, then `Main.SaveSettings()`. The inventory —
+            // and the equipment column it gates — must come back, not
+            // disappear with the panel.
+            self.ingame_options.close();
+            self.audio.play("Menu_Close"); // `:96` PlaySound(11)
+            self.inventory_open = true; // `:98`
+            let _ = self.settings.save(); // `:99`
+        } else if self.bestiary_open {
+            self.bestiary_open = false;
+            self.bestiary_selected = None;
+            // `Player.ToggleInv`'s fancy arm (`Player.cs:4997-4999`)
+            // runs `IngameFancyUI.Close`, which plays sound 11 and
+            // re-opens `Main.playerInventory` for the bestiary (not
+            // UIEmotesMenu/UIVirtualKeyboard, `IngameFancyUI.cs:169-184`).
+            self.audio.play("Menu_Close");
+            if self.menu.is_none() && self.front.is_none() {
+                self.inventory_open = true;
+            }
+        } else if self.debug_commands_open {
+            // The overlay's Escape closes it (`IngameFancyUI`'s
+            // GoBack — the port's Escape stand-in, the achievements
+            // overlay's M6-ACH-2 pattern).
+            self.close_debug_commands();
+        } else if self.debug_loadouts_open {
+            self.close_debug_loadouts();
+        } else if self.emotes.menu_open {
+            self.emotes.close();
+            // `IngameFancyUI.Close` (`:162-188`) plays sound 11 for
+            // every non-quiet close; UIEmotesMenu leaves
+            // `Main.playerInventory` untouched (`:176-179`).
+            self.audio.play("Menu_Close");
+        } else if self.capture.interface.active {
+            // `Player.ToggleInv`'s capture arm (`Player.cs:5001-5004`):
+            // `CaptureManager.Instance.Active = false` — no sound, no
+            // inventory toggle.
+            self.capture.interface.active = false;
+        } else if self.talk_npc.is_some() {
+            // W4-e10 — `ToggleInv`'s talk arm (`Player.cs:5005-
+            // 5015`): `SetTalkNPC(-1)`, the chat text clears,
+            // `PlaySound(11)` (`:5010`) and `playerInventory =
+            // false` — the press is consumed, no inventory toggle.
+            // (`npcChatCornerItem` has no port field.)
+            self.talk_npc = None;
+            self.npc_chat_text.clear();
+            self.audio.play("Menu_Close");
+            self.inventory_open = false;
+        } else if self.player.as_ref().is_some_and(|p| p.sign >= 0) {
+            // `Player.ToggleInv`'s sign arm (`Player.cs:5017-5020`):
+            // `CloseSign()` — the latch clears (`:33532`), the chat
+            // text empties (`:33534`) and ONE `PlaySound(11)`
+            // (`:33537`); no inventory toggle (W4-f22).
+            crate::signs::close_sign(self, false);
+        } else if self.crafting_open && self.inventory_open {
+            // `Player.ToggleInv`'s `NewCraftingUI.Visible` arm
+            // (`Player.cs:5025-5028`): `NewCraftingUI.Close()` drops
+            // `Main.playerInventory` AND hides the modern panel,
+            // playing 11 (`NewCraftingUI.cs:860-875`). Re-opening the
+            // inventory then shows the classic list until the panel is
+            // opened again. L3-14. (`App::new` seeds `crafting_open`
+            // as the preferred panel while the inventory is closed, so
+            // the boot state must fall through to the open arm below.)
+            self.crafting_open = false;
+            self.inventory_open = false;
+            self.audio.play("Menu_Close");
+        } else {
+            self.inventory_open = !self.inventory_open;
+            // W4-e10 — `ToggleInv`'s close arm plays 11
+            // (`Player.cs:5056`); the open arm's `OpenInventory()`
+            // plays 10 (`Player.cs:5087`, `quiet` false).
+            self.audio.play(if self.inventory_open {
+                "Menu_Open"
+            } else {
+                "Menu_Close"
+            });
+        }
+    }
+
+    /// `Player.TryToToggleSmartCursor` press edge (`Player.cs:28814-28839`) —
+    /// reached from a bound key (`world_key`) or a bound mouse button
+    /// ([`Self::world_mouse_press`]).
+    fn smart_press(&mut self) {
+        // `Player.cs:25041-25054`: the toggle runs only inside
+        // `if (PlayerInput.UsingGamepad || !mouseInterface ||
+        // !ItemSlot.Options.DisableLeftShiftTrashCan)`; with no
+        // gamepad and the vanilla default
+        // `DisableLeftShiftTrashCan = true` (`UI/ItemSlot.cs:28`) the
+        // live gate is `!mouseInterface`, so a pointer over UI does not
+        // toggle.
+        if !self.mouse_interface_now() {
+            // The smart-cursor toggle (`Player.TryToToggleSmartCursor`,
+            // `Player.cs:24867`/`:28814-28820`): the press edge flips
+            // `Main.SmartCursorWanted_Mouse` while
+            // `Main.cSmartCursorModeIsToggleAndNotHold` (`Main.cs:67178`,
+            // the port's persisted `settings.smart_cursor_toggle`) selects
+            // the toggle mode — its vanilla default. The runtime flag is
+            // `App.smart_cursor_used` (`Main.cs:2011`, default false); the
+            // persisted setting is never read as the state.
+            //
+            // `SoundEngine.PlaySound(12)` — BOTH the toggle-mode press
+            // (`Player.cs:28820`) and the hold-mode press (`Player.cs:28827`)
+            // play the same Menu_Tick cue; the port's single press-edge play
+            // covers the pair (the hold mode's state tracks the key, the
+            // release arm in `window_event` clears it).
+            self.audio.play_menu("Menu_Tick"); // `:28820`/`:28827`
+            if self.settings.smart_cursor_toggle {
+                self.smart_cursor_used = !self.smart_cursor_used;
+            } else {
+                // The hold mode (`:28835-28839`): the state tracks the key
+                // (the release arm in `window_event` clears it).
+                self.smart_cursor_used = true;
             }
         }
     }

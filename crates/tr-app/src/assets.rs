@@ -329,8 +329,7 @@ pub fn load_world_sheets(
 
     // J5-13: the hell parallax stack's five sheets for this world's rolled
     // `setBG(9)` style (`WorldGen.cs:7557-7583`, `setBG` at `:7163`). They live
-    // under
-    // `Images/Backgrounds/Underworld <id>`; the style maps to the five ids.
+    // under `Images/Backgrounds/Underworld <id>`; the style maps to the five ids.
     // The sheets are large (style 1's pair is 2048-wide) but the multi-page
     // atlas packs them; `make_sky_assets` resolves the same five names.
     let underworld_ids =
@@ -2518,7 +2517,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "NPC_539",
         "NPC_546",
         // The Pumpkin Moon wave family's sheets (`S1-F-13b` Phase 2): one per
-        // kind — the Scarecrows (305-314) and the five named kinds
+        // kind — the Scarecrows (305-314) and the six named kinds
         // (315/325/326/327/329/330) — keyed by the vanilla net id in
         // `NpcAssets::npc_sheets` (`render/entities.rs`'s PUMPKIN_SHEETS).
         "NPC_305",
@@ -4768,13 +4767,13 @@ pub struct Lookups {
     /// (`PartySky.cs:88`), each a 3x3 grid.
     pub extra_balloons: [Option<tr_render::SheetRect>; 3],
     /// `TextureAssets.Extra[72]`: the town-NPC party-hat strip
-    /// (`Main.DrawNPCExtras`, `Main.cs:26922`), 20 frames across.
+    /// (`Main.DrawNPCExtras`, `Main.cs:27609`), 20 frames across.
     pub extra_72: Option<tr_render::SheetRect>,
     /// `TextureAssets.Extra[66]`: the 650 tentacle pet's spelunker-pointer
-    /// sprite (`Main.cs:34025`) — W4-d13's draw arm consumes it.
+    /// sprite (`Main.cs:34878`) — W4-d13's draw arm consumes it.
     pub extra_66: Option<tr_render::SheetRect>,
     /// W4-d16 — the kite tail sheets (`TextureAssets.Extra[id]`,
-    /// `Main.DrawKite` `Main.cs:37137`/`:37164-37329`), keyed by the Extra
+    /// `Main.DrawKite` `Main.cs:38135`/`:38138-38313`), keyed by the Extra
     /// id (103/104/132/133/135-140/144-148).
     pub kite_tails: HashMap<u16, tr_render::SheetRect>,
     /// `TextureAssets.FlameRing`: the inferno halo (`Main.cs:64321`), 400×1200
@@ -4831,10 +4830,10 @@ pub struct Lookups {
     /// `Images/UI/Cursor_0` / `Cursor_1`: the vanilla mouse cursor
     /// (`Main.DrawCursor`; `[0]` normal, `[1]` smart). `[2]` is
     /// `TextureAssets.Cursors[2]`, the chat-share grab cursor the click code
-    /// selects with `cursorOverride = 2` (`ItemSlot.cs:611-614`).
+    /// selects with `cursorOverride = 2` (`UI/ItemSlot.cs:583-586`).
     pub cursor: [Option<tr_render::SheetRect>; 3],
     /// `Images/UI/Cursor_{3,6,7,8,9,10}`: the cursor-override sheets
-    /// (`Main.cs:45285-45309`), indexed by the position in `[3,6,7,8,9,10]`
+    /// (`Main.cs:46435-46476`), indexed by the position in `[3,6,7,8,9,10]`
     /// (the 4/5 gap collapsed) — see [`Lookups::cursor_override`]. W4-e19.
     pub cursor_overrides: [Option<tr_render::SheetRect>; 6],
     /// `Images/UI/Wires_0..11` (`TextureAssets.WireUi`,
@@ -4846,14 +4845,15 @@ pub struct Lookups {
     /// builder-toggle column. S1-W4-g81 residuals.
     pub builder_acc: Option<tr_render::SheetRect>,
     /// `Images/UI/Cursor_11` (`TextureAssets.Cursors[11]`): the thick-cursor
-    /// border ring (`Main.DrawThickCursor`, `Main.cs:48087,48129`).
+    /// border ring (`Main.DrawThickCursor`, `Main.cs:49402-49473`, `num = 11`
+    /// at `:49425-49426`).
     pub cursor_thick: Option<tr_render::SheetRect>,
     /// `Images/UI/Cursor_12` (`TextureAssets.Cursors[12]`): the smart-cursor
     /// thick border ring (`num = 11 + smart.ToInt()`, `Main.cs:49425-49426`).
     pub cursor_thick_smart: Option<tr_render::SheetRect>,
     /// `Images/UI/Cursor_15` (`TextureAssets.Cursors[15]`): the gamepad
-    /// link-point cursor (`Main.DrawCursor`, `Main.cs:48039-48041`) and the
-    /// gamepad `DrawThickCursor` ring (`:48111-48129`).
+    /// link-point cursor (`Main.DrawCursor`, `Main.cs:49378-49379`) and the
+    /// gamepad `DrawThickCursor` ring (`:49463-49465`).
     pub cursor_gamepad: Option<tr_render::SheetRect>,
     /// `Images/UI/Cursor_13` (`TextureAssets.Cursors[13]`): the gamepad
     /// smart-select ring (`Main.cs:49371-49373`, `:49454`).
@@ -5322,8 +5322,8 @@ pub struct Lookups {
 
 impl Lookups {
     /// The cursor-override sheet for a `Main.cursorOverride` id
-    /// (`Main.cs:45285-45309`): 2 the chat-share grab cursor
-    /// (`ItemSlot.cs:611-614`), 3 favourite, 6 trash, 7 unequip/backpack,
+    /// (`Main.cs:46435-46476`): 2 the chat-share grab cursor
+    /// (`UI/ItemSlot.cs:583-586`), 3 favourite, 6 trash, 7 unequip/backpack,
     /// 8 from-chest, 9 to-chest, 10 sell. Ids 4/5 are not override ids;
     /// anything else answers `None`. W4-e19.
     pub fn cursor_override(&self, id: i32) -> Option<tr_render::SheetRect> {
@@ -8376,3 +8376,4 @@ mod tests {
         assert_eq!(crate::ui::char_creation::player_texture_source(11, 14), 0);
     }
 }
+

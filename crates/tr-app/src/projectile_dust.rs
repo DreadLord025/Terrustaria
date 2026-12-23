@@ -2945,10 +2945,41 @@ fn lerp_color(a: Color, b: Color, t: f32) -> Color {
 /// The App-facing drain: replay one queued burst on the live pool + the
 /// `UpdateProjectiles` stream (the `player_dust::drain_*` shape). The wet
 /// splash resolves `Main.waterStyle` from the pool's per-tick feed.
+///
+/// c26824/c26825 — the wet edge's case-19 sound play is NOT a separate
+/// pass-tail queue any more: it replays here interleaved with the edge's
+/// dust at the C# position, which draws EVERY dust first and only then
+/// spends the sound's one pitch draw: shimmer inside each iteration
+/// (`Projectile.cs:16859-16882` entry / `:16941-16964` exit — `NewDust`,
+/// `Next(6)` colour, `PlaySound(19, ..., 4|5)`), honey/water/lava once
+/// after the ten dusts (`:16886-16908` / `:16966-16994`).
 pub(crate) fn drain(app: &mut App, b: DustBurst) {
     let ctx = app.spawn_ctx();
     let water_style = app.projectiles.water_style();
     let rng = app.rngs.stream(crate::app::RngKey::UpdateProjectiles);
+    if let DustBurst::WetSplash { pos, w, h, entry, kind } = b {
+        // The machine's style pick: shimmer entry 4 / exit 5, the rest the
+        // int overload's default style 1 (`SoundEngine.cs:102`).
+        let style = match kind {
+            SplashKind::Shimmer => {
+                if entry { 4 } else { 5 }
+            }
+            _ => 1,
+        };
+        let sx = pos.x as i32 as f32;
+        let sy = pos.y as i32 as f32;
+        let shimmer = matches!(kind, SplashKind::Shimmer);
+        for _ in 0..10 {
+            wet_splash_one(rng, &mut app.dust, &ctx, &app.world, pos, w, h, entry, kind, water_style);
+            if shimmer {
+                app.audio.play_splash_sound(style, sx, sy, rng);
+            }
+        }
+        if !shimmer {
+            app.audio.play_splash_sound(style, sx, sy, rng);
+        }
+        return;
+    }
     drain_burst(rng, &mut app.dust, &ctx, &app.world, water_style, b);
 }
 
@@ -3002,11 +3033,33 @@ fn shimmer_palette(roll: i32) -> Color {
 /// noGravity / the `Next(6)` colour (NO alpha write); honey vy −1 / ×2.5 /
 /// 1.3 / alpha 100 / noGravity; water vy −4 / ×2.5 / 1.3 / alpha 100 /
 /// noGravity; lava vy −1.5 / ×2.5 / 1.3 / alpha 100 / noGravity. The
-/// case-19 SOUND is NOT here — the machine armed `pending_splashes` at the
-/// edge (shimmer entry 4 / exit 5, the rest the default style 1), the
-/// world sim drains it after the dust (the queue order).
+/// case-19 SOUND replays in [`drain`] interleaved with these dust draws
+/// (c26824/c26825: shimmer inside each iteration, the rest after the ten —
+/// `Projectile.cs:16859-16908` / `:16941-16994`).
 #[allow(clippy::too_many_arguments)]
 fn wet_splash(
+    rng: &mut UnifiedRandom,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+    pos: Vec2,
+    w: i32,
+    h: i32,
+    entry: bool,
+    kind: SplashKind,
+    water_style: i32,
+) {
+    for _ in 0..10 {
+        wet_splash_one(rng, dust, ctx, world, pos, w, h, entry, kind, water_style);
+    }
+}
+
+/// One of the ten wet-edge dusts — the per-iteration body of [`wet_splash`],
+/// split out so [`drain`] can place the shimmer arm's per-dust
+/// `PlaySound(19, ..., 4|5)` pitch draw inside the loop exactly as the C#
+/// edge does (`Projectile.cs:16859-16882` entry / `:16941-16964` exit).
+#[allow(clippy::too_many_arguments)]
+fn wet_splash_one(
     rng: &mut UnifiedRandom,
     dust: &mut DustPool,
     ctx: &SpawnCtx,
@@ -3024,29 +3077,25 @@ fn wet_splash(
     match kind {
         SplashKind::Shimmer => {
             // `:16849-16872` entry / `:16931-16954` exit — 10 × type 308.
-            for _ in 0..10 {
-                let idx = nd(rng, dust, ctx, world, at, bw, bh, 308, 0.0, 0.0, 0, Color::default(), 1.0);
-                let d = dust.slot_mut(idx);
-                d.velocity.y -= 4.0;
-                d.velocity.x *= 2.5;
-                d.scale = 1.3;
-                d.no_gravity = true;
-                // `:16856`/`:16938` — the colour draw AFTER the spawn.
-                let roll = rng.next_max(6);
-                dust.slot_mut(idx).color = shimmer_palette(roll);
-            }
+            let idx = nd(rng, dust, ctx, world, at, bw, bh, 308, 0.0, 0.0, 0, Color::default(), 1.0);
+            let d = dust.slot_mut(idx);
+            d.velocity.y -= 4.0;
+            d.velocity.x *= 2.5;
+            d.scale = 1.3;
+            d.no_gravity = true;
+            // `:16856`/`:16938` — the colour draw AFTER the spawn.
+            let roll = rng.next_max(6);
+            dust.slot_mut(idx).color = shimmer_palette(roll);
         }
         SplashKind::Honey => {
             // `:16876-16885` entry / `:16958-16967` exit — 10 × type 152.
-            for _ in 0..10 {
-                let idx = nd(rng, dust, ctx, world, at, bw, bh, 152, 0.0, 0.0, 0, Color::default(), 1.0);
-                let d = dust.slot_mut(idx);
-                d.velocity.y -= 1.0;
-                d.velocity.x *= 2.5;
-                d.scale = 1.3;
-                d.alpha = 100;
-                d.no_gravity = true;
-            }
+            let idx = nd(rng, dust, ctx, world, at, bw, bh, 152, 0.0, 0.0, 0, Color::default(), 1.0);
+            let d = dust.slot_mut(idx);
+            d.velocity.y -= 1.0;
+            d.velocity.x *= 2.5;
+            d.scale = 1.3;
+            d.alpha = 100;
+            d.no_gravity = true;
         }
         SplashKind::Water => {
             // `:16889-16898` entry / `:16971-16980` exit — 10 × dustWater().
@@ -3055,27 +3104,23 @@ fn wet_splash(
                 at = Vec2::new(pos.x - 6.0, pos.y + (h / 2) as f32);
             }
             let ty = tr_core::particles::dust_water(water_style);
-            for _ in 0..10 {
-                let idx = nd(rng, dust, ctx, world, at, bw, bh, ty, 0.0, 0.0, 0, Color::default(), 1.0);
-                let d = dust.slot_mut(idx);
-                d.velocity.y -= 4.0;
-                d.velocity.x *= 2.5;
-                d.scale = 1.3;
-                d.alpha = 100;
-                d.no_gravity = true;
-            }
+            let idx = nd(rng, dust, ctx, world, at, bw, bh, ty, 0.0, 0.0, 0, Color::default(), 1.0);
+            let d = dust.slot_mut(idx);
+            d.velocity.y -= 4.0;
+            d.velocity.x *= 2.5;
+            d.scale = 1.3;
+            d.alpha = 100;
+            d.no_gravity = true;
         }
         SplashKind::Lava => {
             // `:16903-16912` entry / `:16985-16994` exit — 10 × type 35.
-            for _ in 0..10 {
-                let idx = nd(rng, dust, ctx, world, at, bw, bh, 35, 0.0, 0.0, 0, Color::default(), 1.0);
-                let d = dust.slot_mut(idx);
-                d.velocity.y -= 1.5;
-                d.velocity.x *= 2.5;
-                d.scale = 1.3;
-                d.alpha = 100;
-                d.no_gravity = true;
-            }
+            let idx = nd(rng, dust, ctx, world, at, bw, bh, 35, 0.0, 0.0, 0, Color::default(), 1.0);
+            let d = dust.slot_mut(idx);
+            d.velocity.y -= 1.5;
+            d.velocity.x *= 2.5;
+            d.scale = 1.3;
+            d.alpha = 100;
+            d.no_gravity = true;
         }
     }
 }

@@ -1175,24 +1175,28 @@ mod tests {
 
     #[test]
     fn ping_pool_expiry_and_cap() {
-        // `PingMapLayer.cs:47-51` (the 100 cap) + `:37-40` (the 15 s drop);
-        // the 5-frame cycle rows at 10 Hz.
+        // `PingMapLayer.cs:49-56` (the 100 cap) + `:34-45` (wall-clock
+        // `DateTime.Now - Time`, dropped only once `> 15.0`); the 5-frame
+        // cycle rows at 10 Hz (`c1872`).
         let mut m = WorldMap::new(&World::new("t".into(), 64, 128));
+        let t0 = std::time::Instant::now();
         for i in 0..100 {
-            m.add_ping([i as f32, i as f32]);
+            m.add_ping_at([i as f32, i as f32], t0);
         }
         assert_eq!(m.pings.len(), 100);
         m.add_ping([50.0, 50.0]);
         assert_eq!(m.pings.len(), 100, "the cap");
-        m.age_pings(14.9);
+        // Exactly 15.0 s is still drawn/kept (C# removes only `> 15.0`).
+        m.age_pings_at(t0 + std::time::Duration::from_millis(15_000));
         assert_eq!(m.pings.len(), 100);
+        m.age_pings_at(t0 + std::time::Duration::from_millis(14_900));
         let rows: Vec<usize> = m
             .pings
             .iter()
             .map(|(_, age)| ((age * 10.0) as usize) % 5)
             .collect();
         assert_eq!(rows[0], 4, "14.9 s -> row 4");
-        m.age_pings(0.2);
+        m.age_pings_at(t0 + std::time::Duration::from_millis(15_100));
         assert!(m.pings.is_empty(), "the 15 s expiry");
     }
 

@@ -1552,7 +1552,7 @@ fn append_group(
     let underworld_px = (ctx.world.height - 200) as f32 * 16.0;
     match which {
         GroupKind::Seagulls => {
-            // `SeagullsGroupSkyEntity.CreateGroup` (`:549-583`).
+            // `SeagullsGroupSkyEntity.CreateGroup` (`:564-598`).
             let count = random.next_range(5, 9);
             let flip = wind_flip(ctx.wind);
             let base_y = random.next_float() * (surface_px - 1600.0 - 2400.0) + 2400.0;
@@ -1567,7 +1567,7 @@ fn append_group(
                 random.next_float() * 2.0 - 1.0,
             ) * 100.0;
             for _ in 0..count {
-                // The member ctor (`:485-515`) draws Y/depth/lifetime/offset/
+                // The member ctor (`:498-528`) draws Y/depth/lifetime/offset/
                 // start frame before the group overrides them.
                 let mut member = base_fading(0.1, 0.9, 0.2, 4);
                 member.kind = SkyKind::Seagulls;
@@ -1603,7 +1603,7 @@ fn append_group(
             }
         }
         GroupKind::Gastropods => {
-            // `GastropodGroupSkyEntity.CreateGroup` (`:655-688`).
+            // `GastropodGroupSkyEntity.CreateGroup` (`:672-706`).
             let count = random.next_range(3, 8);
             let flip = wind_flip(ctx.wind);
             let base_y = random.next_float() * (surface_px - 1600.0 - 3200.0) + 3200.0;
@@ -1618,7 +1618,7 @@ fn append_group(
                 random.next_float() * 2.0 - 1.0,
             ) * 120.0;
             for _ in 0..count {
-                // The member ctor (`:596-620`) draws Y/depth/lifetime (no
+                // The member ctor (`:611-635`) draws Y/depth/lifetime (no
                 // frames — `FramingSpeed` is `int.MaxValue`).
                 let mut member = base_fading(0.1, 0.9, 0.75, i32::MAX);
                 member.kind = SkyKind::Gastropod;
@@ -1652,7 +1652,7 @@ fn append_group(
             }
         }
         GroupKind::SlimeBalloons => {
-            // `SlimeBalloonGroupSkyEntity.CreateGroup` (`:752-785`).
+            // `SlimeBalloonGroupSkyEntity.CreateGroup` (`:771-805`).
             let count = random.next_range(5, 10);
             let flip = wind_flip(ctx.wind);
             let base_y = random.next_float() * (surface_px - 1600.0 - 2400.0) + 2400.0;
@@ -1667,7 +1667,7 @@ fn append_group(
                 random.next_float() * 2.0 - 1.0,
             ) * 150.0;
             for _ in 0..count {
-                // The member ctor (`:701-726`) draws Y/depth/row/lifetime.
+                // The member ctor (`:718-743`) draws Y/depth/row/lifetime.
                 let mut member = base_fading(0.025, 0.975, 0.2, i32::MAX);
                 member.kind = SkyKind::SlimeBalloons;
                 member.frames = 7;
@@ -2732,6 +2732,52 @@ mod tests {
         assert!((rgba[3] - 1.0).abs() < 1e-5);
         let full = 0.5 + 0.5 * 0.2;
         assert!((rgba[0] * ctx_draw.atmo - full * 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn ocean_water_line_fades_fading_entities_only() {
+        // `AmbientSky.cs:76-85`, `:165-168`: `Helper_GetOpacityWithAccountingForOceanWaterLine`
+        // multiplies the FadingSkyEntity base colour; the Gastropod/HellBat
+        // overrides (`:656-659`, `:869-872`) omit it.
+        let world = test_world();
+        let c = ctx(&world, true, SURFACE_Y);
+        let bg = [0.0f32; 16];
+        let mut ctx_draw = draw_ctx(&bg, true);
+        // draw_pos = (0, 0); top_left = (-640, -360) -> vector.Y = 360.
+        // yScreen 365, opacity 0.8: t = 360 in [355, 363] -> lerp 5/8 = 0.625,
+        // * 0.8 = 0.5 -> factor 0.5.
+        ctx_draw.ocean_line.set((365.0, 0.8));
+        let mut e = spawn_birds_pack(&mut FastRandom::new(1), &c);
+        e.opacity = 1.0;
+        e.position = Vec2::ZERO;
+        let rgba = e.draw_color(&ctx_draw, 0.0);
+        let exp = [
+            (0.5 + 0.5 * 0.2) * 0.5,
+            (0.6 + 0.4 * 0.2) * 0.5,
+            (0.7 + 0.3 * 0.2) * 0.5,
+        ];
+        for i in 0..3 {
+            assert!((rgba[i] - exp[i]).abs() < 1e-5, "{rgba:?}");
+        }
+        assert!((rgba[3] - 0.5).abs() < 1e-5, "{rgba:?}");
+        // The Gastropod glow is exempt from the ocean-line fade.
+        let night = ctx(&world, false, SURFACE_Y);
+        let mut entities = Vec::new();
+        append_group(
+            &mut entities,
+            &mut FastRandom::new(4),
+            &night,
+            GroupKind::Gastropods,
+        );
+        let g = &mut entities[0];
+        g.opacity = 1.0;
+        g.position = Vec2::ZERO;
+        let grgba = g.draw_color(&ctx_draw, 0.0);
+        let t = g.brightness_lerper;
+        assert!(
+            (grgba[0] - (0.5 + (102.0 / 255.0 - 0.5) * t)).abs() < 1e-5,
+            "{grgba:?}"
+        );
     }
 
     // --- Determinism ---

@@ -4277,11 +4277,16 @@ pub struct Npc {
     /// `Next(4)`], [FTW `Next(3)` of `NewNPC`], vx, vy, `ai[0]` — land at
     /// the C# stream position instead of after every later NPC's AI.
     pub wants_minion_spawns: Vec<(NpcKind, f32, f32, f32, f32, f32)>,
-    /// The town NPC's assigned home tile (`homeTileX/Y`); `None` =
-    /// homeless (`NPC.homeless` inverted). The in-memory state — the
-    /// world-file persistence lands with M6-SAVE-1's NPC sections
-    /// (M6-SAVE-1e).
+    /// The town NPC's assigned home tile (`homeTileX/Y`); a homeless NPC keeps
+    /// `None` here (the C# pair is ignored while `homeless` is set). The
+    /// in-memory state — the world-file persistence lands with M6-SAVE-1's
+    /// NPC sections (M6-SAVE-1e).
     pub home: Option<(i32, i32)>,
+    /// `NPC.homeless` (`NPC.cs:6557`, `SetDefaults` `:8554` = false): distinct
+    /// from the home tile. A fresh `NewNPC` has no home tile yet but is NOT
+    /// homeless, so `WorldGen.CheckAchievement_RealEstateAndTownSlimes`
+    /// (`WorldGen.cs:5573`) counts it.
+    pub homeless: bool,
     /// `NPC.GivenName` (`NPC.cs:6497`, `SaveNPCs:1719`): the town NPC's
     /// display name — empty carries the kind's static name, exactly the
     /// vanilla's "give it a name at the first world-file save" convention.
@@ -4370,6 +4375,12 @@ pub struct Npc {
     /// `:90602-90614`). A per-NPC latch so the sim's regen/drown writers
     /// (a04-s033-7) can ride the low lane instead of the full `net_update`.
     pub net_update_low: bool,
+    /// `NetUpdateIgnoreSpamLimit()` (`NPC.cs:91807-91815`): the AI transition
+    /// arm sets this beside `net_update` (`NPC.cs:24124` is the ported
+    /// aiStyle-16 flop in `npc_ai_style16.rs`); `netglue.rs::npc_sync_cadence`
+    /// routes it through `net_npc_sync::net_update_ignore_spam_limit`, which
+    /// spends one packet of the `netSpam` budget so the `23` sends immediately.
+    pub net_update_ignore_spam: bool,
     /// `NPC.boss` (`NPC.cs:6513`, the per-type `SetDefaults` rows): the
     /// facing-inheritance gate's `!this.boss` term (`:77749`). The port's
     /// kinds carry no general boss table yet — the rows land with the
@@ -5136,9 +5147,10 @@ pub struct Npc {
     pub crew_turrets: i32,
     pub crew_cannons: i32,
     /// The Dutchman's pirate-drop payload (`AI_093`'s `Next(300)` arm,
-    /// `NPC.cs:38868-38877`): the (kind, x, y) spawn the sim resolves
-    /// through `wants_sphere` — the drop's velocity rides the ship's.
-    pub wants_dutchman_drop: Option<(NpcKind, f32, f32)>,
+    /// `NPC.cs:39315-39323`): the `(kind, x, y, vx, vy)` spawn the sim
+    /// resolves — the `NewNPC` FTW `Next(3)` and the `NextFloat` launch
+    /// jitter draw inline in the AI (audit 4 c25907/c25908).
+    pub wants_dutchman_drop: Option<(NpcKind, f32, f32, f32, f32)>,
     /// `AI_077_MoonLordCore`'s spawn-in request (`NPC.cs:41209-41232`):
     /// the two hands (`ai[2]` 0/1) + the head, at the core's offsets.
     pub wants_moon_parts: bool,
@@ -5632,9 +5644,10 @@ pub struct Npc {
     pub wants_drama_light: Vec<(f32, f32, f32)>,
     /// W4-d70 DOC-SWEEP: `MoonlordDeathDrama.AddExplosion`
     /// (`MoonlordDeathDrama.cs:240-243`) — the crash drama's dust-storm
-    /// spots (`NPC.cs:41364`); the sim drains them with the shared
-    /// `Main.rand` frame-speed draw.
-    pub wants_drama_explosion: Vec<(f32, f32)>,
+    /// spots (`NPC.cs:41364`). Audit 4 c25906: the engine queues
+    /// `(x, y, frame_speed)` with the `Main.rand.Next(2, 4)` frame speed
+    /// already drawn inline at the C# position (`:41831`).
+    pub wants_drama_explosion: Vec<(f32, f32, i32)>,
     /// W4-d41 — the Solar Flare spawn request (`NPC.cs:39729`'s
     /// StardustJellyfishBig ai[0]==2 arm / `:56849`'s SolarDrakomire
     /// charge arm): `(x, y)` in world px — the sim spawns the 516
@@ -7653,6 +7666,7 @@ impl Npc {
             wants_minion_batch: 0,
             wants_minion_spawns: Vec::new(),
             home: None,
+            homeless: false,
             variation_index: 0,
             homeless_despawn: false,
             look_for_home_timeout: 0,
@@ -7675,6 +7689,7 @@ impl Npc {
             // `SetDefaults` sets `netUpdate = true` (`NPC.cs:8570`).
             net_update: true,
             net_update_low: false,
+            net_update_ignore_spam: false,
             // S1-D-3 W-9: Duke Fishron's `boss = true` row
             // (`NPC.cs:13716`) — the target-facing inheritance gate
             // (`npc_target.rs`'s `!npc.boss` term) reads it.
@@ -14187,6 +14202,41 @@ impl Npc {
         }
         Self::strike_pooled(
             npcs, idx, amount, from_x, knock_back, crit, owner, expert, None, rng,
+        )
+    }
+
+    /// `NPC.StrikeNPC` with the caller's explicit `hitDirection`
+    /// (`Player.cs:44855` passes `direction` = the player's facing). Same
+    /// melee gates as [`Self::strike_melee`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn strike_melee_with_hit_direction(
+        npcs: &mut [Npc],
+        idx: usize,
+        amount: i32,
+        knock_back: f32,
+        crit: bool,
+        owner: Option<u8>,
+        expert: bool,
+        hit_direction: i32,
+        rng: &mut UnifiedRandom,
+    ) -> bool {
+        {
+            let n = &npcs[idx];
+            if n.hurt_cd > 0.0 || n.hp <= 0 || n.dont_take_damage {
+                return false;
+            }
+        }
+        Self::strike_pooled(
+            npcs,
+            idx,
+            amount,
+            0.0,
+            knock_back,
+            crit,
+            owner,
+            expert,
+            Some(hit_direction),
+            rng,
         )
     }
 
@@ -22213,8 +22263,11 @@ impl Npc {
                     }
                     if self.frame_counter == 0.0 {
                         self.frame_counter = 1.0;
-                        // EmoteBubble.NewBubble(3, new WorldUIAnchor(this), 60)
-                        // (`:68383`) — no NPC-anchored emote seam in the port.
+                        // `NPC.cs:68383`: `EmoteBubble.NewBubble(3, new
+                        // WorldUIAnchor(this), 60)` — NP-anchored bubble, 60
+                        // ticks; the sim drains `wants_emote` into
+                        // `App::emotes` right after this slot's frame tail.
+                        self.wants_emote = Some((3, 60));
                     }
                     // `break`.
                 } else if self.ai[1] == 1.0 {
@@ -27283,9 +27336,10 @@ impl Npc {
                 | NpcKind::BartenderUnconscious
                 | NpcKind::SleepingGolfer
         ) {
-            // NPC.homeless == (homeTileX/Y == 0): the port folds it into
-            // `home = None` (the save/happiness readers agree).
+            // `:19823-19826` — `BoundTownNPCs` → `homeless = true`; the port
+            // also drops the home tile (`home = None`) for its homeless readers.
             self.home = None;
+            self.homeless = true;
         }
         // `:19827-19863` — the talk transform, in the C#'s literal order.
         // `Main.player[i].talkNPC == whoAmI` → the port's per-slot
@@ -27869,10 +27923,10 @@ impl Npc {
     /// The movement integrates directly (`noTileCollide` + `noGravity`).
     ///
     /// W4-d22 (RNG census): the machine draws on the caller's `UpdateNPCs`
-    /// stream — the per-tick `Next(5)` dust gate (`:20062`, EVERY tick
-    /// before the dawn-flee return), the servant burst's 10 dust
-    /// (`:20189-20192`), the spin hand-off's 6 gore + 20 dust + the
-    /// per-tick spin dust pair (`:20365-20379`). The dust/gore pools carry
+    /// stream — the per-tick `Next(5)` dust gate (`:20126-20131`, EVERY
+    /// tick before the dawn-flee return), the servant burst's 10 dust
+    /// (`:20254-20257`), the spin hand-off's 6 gore + 20 dust + the
+    /// per-tick spin dust pair (`:20432-20446`). The dust/gore pools carry
     /// the C#'s own slot/pressure rolls (`Dust.cs:75-252`, `Gore.cs:1286-
     /// 1456`); the sound plays queue on `wants_sound` (the sim drains them
     /// at the C# call position, the S1-E-21g convention).
@@ -27903,7 +27957,7 @@ impl Npc {
         if flag3 {
             num4 = 10.0;
         }
-        // `:19977-19980` — the target re-pick when unset/dead/inactive.
+        // `:20039-20042` — the target re-pick when unset/dead/inactive.
         // The port's single session player is always slot 0; the C#'s
         // TargetClosest scan picks it (the S1-D-3p candidate seam).
         if self.target < 0 || self.target == 255 || dead {
@@ -27970,8 +28024,8 @@ impl Npc {
         if self.rotation > num6 - num7 && self.rotation < num6 + num7 {
             self.rotation = num6;
         }
-        // W4-d52 — the ambient blood drip (`NPC.cs:20062-20067`, site
-        // 20064): the Next(5) gate runs EVERY tick, after the rotation
+        // W4-d52 — the ambient blood drip (`NPC.cs:20126-20131`, site
+        // 20128): the Next(5) gate runs EVERY tick, after the rotation
         // snap and BEFORE the dawn check.
         crate::eoc_fight::ambient_drip(
             self.x, self.y, w as i32, h, self.vx, rng, dust, dust_ctx, world,
@@ -27979,11 +28033,14 @@ impl Npc {
         // `NPC.cs:20132` — `reflectsProjectiles` resets false every aiStyle-4
         // tick (F040 c0905/10-a10-043); only the FTW spin arm sets it true.
         self.reflects_projectiles = false;
-        // `NPC.cs:20071-20074`: `Main.IsItDay() | dead` — the climb-away,
-        // `velocity.Y -= 0.04f; EncourageDespawn(10)`. The 10-tick window is
+        // `NPC.cs:20133-20137`: `Main.IsItDay() | dead` — the climb-away,
+        // `velocity.Y -= 0.04f; EncourageDespawn(10)`. `Main.IsItDay()`
+        // (`Main.cs:64539-64546`) is always false under `remixWorld`, the
+        // same REMIX conjunct as the zombie gate above. The 10-tick window is
         // the C#'s `timeLeft` cap (`:7249-7256`); the sim ticks it down and
         // drops the NPC at zero (`:77986-77989`), no distance gate.
-        if crate::eoc_fight::flees_at_dawn(world.day_time, dead) {
+        let is_it_day = world.day_time && !world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+        if crate::eoc_fight::flees_at_dawn(is_it_day, dead) {
             self.vy -= 0.04;
             self.encourage_despawn(10);
             self.integrate_no_tile_collide(world);
@@ -28043,7 +28100,7 @@ impl Npc {
                     self.ai[1] = 1.0;
                     self.ai[2] = 0.0;
                     self.ai[3] = 0.0;
-                    // `:20142` — ClearTarget on the hover→dash flip.
+                    // `:20206` — ClearTarget on the hover→dash flip.
                     self.target = 255;
                     self.net_update = true;
                 } else if (self.y + h < player.y && num14 < 500.0) || (expert && num14 < 500.0) {
@@ -28066,7 +28123,7 @@ impl Npc {
                         let (vx, vy) = (num18 * num20, num19 * num20);
                         let (sx, sy) = (cx + vx * 10.0, cy + vy * 10.0);
                         self.wants_servant = Some((sx, sy, vx, vy));
-                        // `:20188` — the int PlaySound(3) at the spawn point
+                        // `:20253` — the int PlaySound(3) at the spawn point
                         // (Style defaults 1; the sim drains it on the
                         // UpdateNPCs stream, the S1-E-21g convention).
                         self.wants_sound.push(NpcSoundRequest {
@@ -28075,7 +28132,7 @@ impl Npc {
                             y: sy,
                         });
                         // W4-d52 — the burst's ten type-5 dusts
-                        // (`NPC.cs:20189-20192`, site 20191): AFTER the
+                        // (`NPC.cs:20254-20257`, site 20256): AFTER the
                         // NewNPC + the int PlaySound(3) (the port's
                         // wants_servant drain resolves the spawn; the
                         // sound is the E21g queue's — the burst draws
@@ -28249,7 +28306,7 @@ impl Npc {
                             x: self.x,
                             y: self.y,
                         });
-                        // `:20365-20370` — 2 passes × 3 gores (8, 7, 6).
+                        // `:20432-20437` — 2 passes × 3 gores (8, 7, 6).
                         for _ in 0..2 {
                             for gore_type in [8, 7, 6] {
                                 let gvx = rng.next_range(-30, 31) as f32 * 0.2;
@@ -28264,7 +28321,7 @@ impl Npc {
                                 );
                             }
                         }
-                        // `:20371-20374` — the 20-dust loop.
+                        // `:20438-20441` — the 20-dust loop.
                         for _ in 0..20 {
                             let dvx = rng.next_range(-30, 31) as f32 * 0.2;
                             let dvy = rng.next_range(-30, 31) as f32 * 0.2;
@@ -28291,8 +28348,8 @@ impl Npc {
                     }
                 }
             }
-            // W4-d52 — the per-tick spin drip (`NPC.cs:20379`, site
-            // 20379): one type-5 dust every spin tick, AFTER the
+            // W4-d52 — the per-tick spin drip (`NPC.cs:20446`, site
+            // 20446): one type-5 dust every spin tick, AFTER the
             // hand-off block, before the 0.98 damp.
             crate::eoc_fight::spin_tick_dust(
                 self.x, self.y, w as i32, h as i32, rng, dust, dust_ctx, world,
@@ -28392,7 +28449,7 @@ impl Npc {
                 if expert && (self.hp as f64) < (self.max_hp as f64) * 0.35 {
                     self.ai[1] = 3.0;
                 }
-                // `:20486-20487` — ClearTarget + netUpdate on the flip.
+                // `:20553-20554` — ClearTarget + netUpdate on the flip.
                 self.target = 255;
                 self.net_update = true;
             }
@@ -28454,7 +28511,7 @@ impl Npc {
             if self.ai[2] >= chain {
                 self.ai[3] += 1.0;
                 self.ai[2] = 0.0;
-                // `:20561` — ClearTarget on the dash-chain reset.
+                // `:20629` — ClearTarget on the dash-chain reset.
                 self.target = 255;
                 self.rotation = num6;
                 if self.ai[3] >= 3.0 {
@@ -28696,16 +28753,16 @@ impl Npc {
         if (self.vx as f64) < 0.005 && (self.vx as f64) > -0.005 {
             self.vx = 0.0;
         }
-        // `NPC.cs:90496-90498` - `oldPosition = position; oldDirection =
+        // `NPC.cs:91735-91737` - `oldPosition = position; oldDirection =
         // direction; position += velocity` (I1-12/I1-14).
         self.old_x = self.x;
         self.old_y = self.y;
         self.old_direction = self.facing;
         self.x += self.vx;
         self.y += self.vy;
-        // `:90499-90502` - `Collision.WetCollision` → the water-perishable
+        // `:91738-91741` - `Collision.WetCollision` → the water-perishable
         // buff strip (24/323 On Fire, 120 Stinky) via
-        // `TryRemovingWaterPerishableEffects(false)` (`:93277-93300`).
+        // `TryRemovingWaterPerishableEffects(false)` (`:94560-94584`).
         let (w, h) = self.size();
         if is_wet(world, self.x, self.y, w, h) {
             self.buffs.remove_buff(24);
@@ -29202,10 +29259,15 @@ impl Npc {
     /// per-NPC debuff rolls on the same touch branch.
     pub fn touches(&self, player: &Player) -> bool {
         let (w, h) = self.size();
-        self.x < player.x + crate::player::WIDTH
-            && self.x + w > player.x
-            && self.y < player.y + crate::player::HEIGHT
-            && self.y + h > player.y
+        // `Player.Update_NPCCollision` (`Player.cs:31619`/`:31650-31652`)
+        // truncates both rectangle origins to int pixels before
+        // `Rectangle.Intersects` (integer width/height).
+        let (nx, ny) = (self.x as i32, self.y as i32);
+        let (px, py) = (player.x as i32, player.y as i32);
+        nx < px + crate::player::WIDTH as i32
+            && nx + w as i32 > px
+            && ny < py + crate::player::HEIGHT as i32
+            && ny + h as i32 > py
     }
 
     /// `AI_007_TownNPCs`'s walk subset (`NPC.cs:10586+`): the town NPC
@@ -29298,9 +29360,10 @@ impl Npc {
 
     /// `AI_003_Fighters` for the skeleton family (`NPC.cs:10586+`): the
     /// cave walkers chase the player through the framework's walker step
-    /// with the vanilla-cited tunables — the 15-frame strip rides the same
-    /// accumulator (the frame wraps over `Main.npcFrameCount[21] = 15`,
-    /// `Main.cs:67082`).
+    /// with the vanilla-cited tunables. `AI_003_Fighters` never writes
+    /// `frame`/`frameCounter` (`NPC.cs:56496-60994`); each kind's
+    /// `FindFrame` arm owns them (`Yeti` 343 `> 6`, `Krampus` 351 `> 8`,
+    /// the humanoid/Vampire arm `|vx|*2+1`).
     fn update_skeleton(&mut self, world: &World, player: &mut Player, _dt: f32) {
         // S1-D-3p (walker migration): the shared selection at the C#
         // position (`NPC.cs:57369`) replaces the ad-hoc dx-sign facing and
@@ -29335,13 +29398,8 @@ impl Npc {
             GRAVITY,
             MAX_FALL,
         );
-        // The frame: the same accumulator as the zombie's, wrapping over
-        // the 15-frame strip.
-        self.frame_counter += (self.vx != 0.0) as i32 as f32 + 0.6;
-        if self.frame_counter >= 8.0 {
-            self.frame_counter = 0.0;
-            self.frame = (self.frame + 1) % 15;
-        }
+        // `AI_003_Fighters` does not touch `frame`/`frameCounter`: the
+        // kind's `FindFrame` arm owns the animation (`NPC.cs:76685-76777`).
     }
 
     /// `NPC.AI()`'s aiStyle-38 block (`NPC.cs:28995-29145`) — the Frost
@@ -29535,6 +29593,11 @@ impl Npc {
         // fall cap, the axis-separated tile collision — a wall zeroes the
         // vx (the stuck flip above reads the frozen position next tick).
         self.apply_depth_gravity(world);
+        // `NPC.UpdateNPC` `:91712-91715` — the ±0.005 X dead-band (double
+        // compare) before `UpdateCollision`, as in `walker_integrate`.
+        if (self.vx as f64) < 0.005 && (self.vx as f64) > -0.005 {
+            self.vx = 0.0;
+        }
         let nx = self.x + self.vx;
         if !collides_rect(world, nx, self.y, w, h) {
             self.x = nx;
@@ -29670,52 +29733,6 @@ impl Npc {
         self.integrate_flyer_collision_fall(world, true);
     }
 
-    /// W4-d37 — the Flying Fish (224, aiStyle 44): the faithful style-44
-    /// machine (`npc_ai_style44.rs`, the W4-c4 port — `NPC.cs:31115-31384`).
-    /// The solo step feeds a one-slot sibling slice (the separation loop's
-    /// `j != self_index` guard skips it — the empty-swarm body) + the session
-    /// player; the scratch dust pool carries the 587-only sparkle (224 draws
-    /// none). The noGravity flyer integration rides the shared tail.
-    fn update_flying_fish(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
-        let (w, h) = self.size();
-        self.stamp_wet(world, w, h);
-        let cand = crate::npc_target::session_candidate(player);
-        let players = [cand];
-        let players_wet = [player.wet];
-        let siblings = [crate::npc_ai_style44::Style44Sibling {
-            active: true,
-            npc_type: crate::npc_ai_style44::FLYING_FISH,
-            x: self.x,
-            y: self.y,
-        }];
-        let mut dust = tr_core::particles::DustPool::new();
-        let dust_ctx = tr_core::particles::SpawnCtx {
-            game_menu: false,
-            game_paused: false,
-            generating: false,
-            screen_position: Vec2::ZERO,
-            screen_size: Vec2::new(world.width as f32 * TILE_PX, world.height as f32 * TILE_PX),
-            max_dust_to_draw: 6000,
-        };
-        let mut env = crate::npc_ai_style44::Style44Env {
-            npc_type: crate::npc_ai_style44::FLYING_FISH,
-            self_index: 0,
-            siblings: &siblings,
-            world,
-            players: &players,
-            player_wet: &players_wet,
-            ticker: 0,
-            dust: &mut dust,
-            dust_ctx: &dust_ctx,
-            rng,
-            wants_no_gravity: false,
-        };
-        crate::npc_ai_style44::style44_step(self, &mut env);
-        // aiStyle 44: `Collision_DecideFallThroughPlatforms` is true
-        // (`NPC.cs:94219-94222`), so platforms are non-solid.
-        self.integrate_flyer_collision_fall(world, true);
-    }
-
     /// The no-gravity `UpdateCollision` stand-in for the pure flyer/fish
     /// arms (`NPC.cs:92523-92580`): `oldVelocity` captured, the blocked
     /// axes flagged into `collideX`/`collideY` for the NEXT tick's bounce
@@ -29729,7 +29746,12 @@ impl Npc {
     /// BEFORE the wet halving; the stand-in snaps the slowed step
     /// (documented granularity, ANALYSIS "The bat/fish reconcile").
     fn integrate_flyer_collision(&mut self, world: &World) {
-        self.integrate_flyer_collision_fall(world, false);
+        // `NPC.UpdateCollision` (`NPC.cs:93820`, `:94008`):
+        // `fall = Collision_DecideFallThroughPlatforms()` (`NPC.cs:94200-94333`)
+        // — true for aiStyle 5/14/44 (and aiStyle 3 && directionY == 1, the
+        // type rows), so descending flyers drop through solid-top platforms.
+        let fall = crate::npc_ai::decide_fall_through_platforms(self);
+        self.integrate_flyer_collision_fall(world, fall);
     }
 
     /// [`integrate_flyer_collision`] with the C# `Collision_DecideFallThroughPlatforms`
@@ -31933,8 +31955,24 @@ impl Npc {
                 2 => NpcKind::PirateArcher,
                 _ => NpcKind::PirateDeckhand,
             };
+            // Audit 4 c25907/c25908 — `NPC.NewNPC`'s getGoodWorld `Next(3)`
+            // (`NPC.cs:81731`) and the launch-velocity jitter `NextFloat`
+            // (`:39320`) draw INLINE at the ship's AI slot, BEFORE the
+            // velocity tweaks below and before later slots' AI draws.
+            if world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY) {
+                let _ = rng.next_max(3);
+            }
+            let jitter = (rng.next_float() - 0.5) * 5.0;
             let (cx, cy) = self.center();
-            self.wants_dutchman_drop = Some((kind, cx + rx, cy + ry));
+            // `new Vector2((NextFloat() - 0.5f) * 5f, -8.01f) + velocity`
+            // (`:39320`) — the ship's pre-tweak velocity.
+            self.wants_dutchman_drop = Some((
+                kind,
+                cx + rx,
+                cy + ry,
+                jitter + self.vx,
+                -8.01 + self.vy,
+            ));
         }
         // `:38900-38903` — the 0..64 wrap lives on `localAI[3]` (ai[0..3]
         // are the four cannon slots; the port folds the crew count onto
@@ -34082,15 +34120,43 @@ impl Npc {
                 // per inner-loop iteration another RandomVector2 + radius.
                 // The dust-GATED draws (the `num4 * 2` fan + the inner
                 // Dust.NewDust streams) are deferred with the dust engine.
-                let _ = rng.next_double();
-                let _ = rng.next_double();
-                let _ = rng.next_float();
+                // Audit 4 c25906 — `vector4`/`flag3` (`:41340-41354`) come
+                // from those draws, and the `flag3` arm calls
+                // `MoonlordDeathDrama.AddExplosion(vector4)` (`:41829-41831`):
+                // its `Next(2, 4)` (`MoonlordDeathDrama.cs:246`) draws on
+                // THIS stream between SelectRandom and the inner loop.
+                let mut ox = rng.next_double() as f32 * 2.0 - 1.0;
+                let mut oy = rng.next_double() as f32 * 2.0 - 1.0;
+                let ol = (ox * ox + oy * oy).sqrt();
+                if ol != 0.0 {
+                    ox /= ol;
+                    oy /= ol;
+                }
+                let er = 20.0 + rng.next_float() * 400.0;
+                let (ex, ey) = (cx + ox * er, cy + oy * er);
+                let (etx, ety) = ((ex / 16.0) as i32, (ey / 16.0) as i32);
+                let mut flag3 =
+                    etx >= 0 && ety >= 0 && etx < world.width && ety < world.height;
+                if flag3
+                    && world.tile(etx, ety).is_some_and(|t| {
+                        t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                    })
+                {
+                    flag3 = false;
+                }
                 let _ = rng.next_range(6, 19);
                 let _ = rng.next_float();
                 let _ = rng.next_float();
                 let _ = rng.next_float();
                 let _ = rng.next_float();
                 let _ = rng.next_max(2); // Utils.SelectRandom(31, 229)
+                if flag3 {
+                    // `MoonlordDeathDrama.AddExplosion` (`MoonlordDeathDrama.cs:242-247`):
+                    // the frame-speed draw consumed HERE, ahead of the inner
+                    // loop (`:41832-41870`).
+                    let frame_speed = rng.next_range(2, 4);
+                    self.wants_drama_explosion.push((ex, ey, frame_speed));
+                }
                 let inner = (self.ai[1] / 60.0).ceil() as i32;
                 for _ in 0..inner {
                     let _ = rng.next_double();
@@ -34165,8 +34231,8 @@ impl Npc {
             if self.ai[1] == 40.0 {
                 // `:41455-41488`'s sweep: the five projectile kinds + the
                 // 400s drop (the gore sweep is unmodelled — the port has
-                // no gore pool).
-                self.wants_moon_sweep = 1;
+                // no gore pool). Audit 4 c25904: arm 2 = `Despawn()`.
+                self.wants_moon_sweep = 2;
             }
             if self.ai[1] >= 60.0 {
                 // `:41490-41514`: the parts + the 400s drop, then
@@ -41149,10 +41215,15 @@ impl Npc {
         } else {
             !player.immune
         };
-        if player.x < npc_rect.0 + npc_rect.2
-            && player.x + crate::player::WIDTH > npc_rect.0
-            && player.y < npc_rect.1 + npc_rect.3
-            && player.y + crate::player::HEIGHT > npc_rect.1
+        // `Player.cs:31619` — `rectangle = new Rectangle((int)position.X,
+        // (int)position.Y, width, height)`: the integer Hitbox the final
+        // `Intersects` runs on (`:31652`).
+        let phx = player.x as i32 as f32;
+        let phy = player.y as i32 as f32;
+        if phx < npc_rect.0 + npc_rect.2
+            && phx + crate::player::WIDTH > npc_rect.0
+            && phy < npc_rect.1 + npc_rect.3
+            && phy + crate::player::HEIGHT > npc_rect.1
         {
             let (cx, _) = self.center();
             // `Player.Update_NPCCollision` has no EoC-dash damage arm: the
@@ -42159,6 +42230,7 @@ pub fn from_wld(section: &tr_core::wld::sections::WldNpcs) -> Vec<Npc> {
         } else {
             Some((record.home_x, record.home_y))
         };
+        npc.homeless = record.homeless;
         npcs.push(npc);
     }
     for tower in &section.towers {
@@ -45427,11 +45499,16 @@ mod tests {
         n.hp = 100;
         assert!(n.hurt_with_hit_direction(10, 0.0, false, false, 1, Some(0)));
         assert!(n.player_interaction[0], "thorns/dash strike records the player");
+        assert!(
+            n.interacted_with_player_locally,
+            "the local hit latches the local-interaction flag (`NPC.cs:81009-81018`)"
+        );
         assert_eq!(n.last_interaction, 0);
         let mut m = Npc::new(NpcKind::Zombie, 0.0, 0.0, 1, 0.0);
         m.hp = 100;
         assert!(m.hurt_with_hit_direction(10, 0.0, false, false, 1, None));
         assert!(!m.player_interaction[0], "ownerless strike records nothing");
+        assert!(!m.interacted_with_player_locally);
         assert_eq!(m.last_interaction, 255);
     }
 
@@ -71715,6 +71792,35 @@ mod f007_tests {
         assert_eq!(n.ai[2], 0.0, "the dash-chain counter reset");
         assert_eq!(n.ai[1], 1.0, "the next wind-up starts");
         assert_eq!(n.target, 255, "ClearTarget on the chain reset (`:20323`)");
+    }
+
+    /// c7986/c7987/c7988 — `NPC.cs:20133` gates the dawn flee on
+    /// `Main.IsItDay()`, which is always false under `remixWorld`
+    /// (`Main.cs:64539-64546`): a Remix day must NOT arm the climb-away and
+    /// `EncourageDespawn(10)`; a normal day still does.
+    #[test]
+    fn c7986_eoc_dawn_flee_respects_remix_is_it_day() {
+        let mut w = air_world();
+        w.day_time = true;
+        let mut p = Player::spawn(&w);
+        p.x = 100.0 * TILE_PX;
+        p.y = 60.0 * TILE_PX;
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = dust_ctx(&w);
+        let mut gore = tr_core::gore::GorePool::new();
+        let mut rng = UnifiedRandom::new(1);
+        let mut n = Npc::new(NpcKind::EyeOfCthulhu, 80.0 * TILE_PX, 50.0 * TILE_PX, 1, 0.0);
+        n.hp = n.max_hp;
+        n.target = 0;
+        n.update_eye_of_cthulhu(&w, &p, &mut rng, &mut dust, &ctx, &mut gore);
+        assert_eq!(n.despawn_timer, 10, "vanilla day: the dawn flee arms EncourageDespawn(10)");
+        w.seeds.insert(tr_core::seeds::SeedFlags::REMIX);
+        let mut n2 = Npc::new(NpcKind::EyeOfCthulhu, 80.0 * TILE_PX, 50.0 * TILE_PX, 1, 0.0);
+        n2.hp = n2.max_hp;
+        n2.target = 0;
+        let mut rng2 = UnifiedRandom::new(1);
+        n2.update_eye_of_cthulhu(&w, &p, &mut rng2, &mut dust, &ctx, &mut gore);
+        assert_ne!(n2.despawn_timer, 10, "Remix day: IsItDay() is false, no dawn flee");
     }
 
     /// c0909 — `NPC.cs:29246`/`:29266`/`:29323` call `TargetClosest()`, whose

@@ -78,10 +78,10 @@ fn solid_tile(world: &World, x: i32, y: i32) -> bool {
 /// solid probe. Ends with the `noTileCollide` integration
 /// (`NPC.cs:91733-91742`).
 pub fn mourning_wood_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut UnifiedRandom) {
-    // `:33055-33057` — `num891 = 2f`, the gravity/tile flags off (the
+    // `:33055-33057` — `num836 = 2f`, the gravity/tile flags off (the
     // port's integration below is the raw one).
     let mut num836 = 2.0f32;
-    // `:32766-32769` — retarget only at night.
+    // `:33058-33061` — retarget only at night.
     if !world.day_time {
         target_closest(npc, world, player, 57);
     }
@@ -89,20 +89,20 @@ pub fn mourning_wood_step(npc: &mut Npc, world: &World, player: &Player, rng: &m
     let (cx, cy) = (npc.x + w * 0.5, npc.y + h * 0.5);
     let (pcx, _) = player.center();
     let mut flag61 = false;
-    // `:32771-32778` — the hp bands (the C#'s double compares).
+    // `:33063-33070` — the hp bands (the C#'s double compares).
     if (npc.hp as f64) < (npc.max_hp as f64) * 0.75 {
         num836 = 3.0;
     }
     if (npc.hp as f64) < (npc.max_hp as f64) * 0.5 {
         num836 = 4.0;
     }
-    // `:32783-32786` — the type-325 light is skipped (module docs).
+    // `:33075-33078` — the type-325 light is skipped (module docs).
     if world.day_time {
-        // `:32787-32791` — dawn: the despawn window and the flee speed.
+        // `:33079-33083` — dawn: the despawn window and the flee speed.
         npc.encourage_despawn(10);
         num836 = 8.0;
     } else if npc.ai[0] == 0.0 {
-        // `:32792-32816` — the idle: the counter runs faster the lower
+        // `:33084-33108` — the idle: the counter runs faster the lower
         // the hp; at 300 the next attack is picked. `Main.netMode != 1`
         // is the port's single-player truth.
         npc.ai[1] += 1.0;
@@ -114,7 +114,7 @@ pub fn mourning_wood_step(npc: &mut Npc, world: &World, player: &Player, rng: &m
         }
         if npc.ai[1] >= 300.0 {
             npc.ai[1] = 0.0;
-            // `:32806-32813` — type 325 is not 344, so the low-hp arm
+            // `:33098-33105` — type 325 is not 344, so the low-hp arm
             // picks from {3, 4}, otherwise {1, 2}.
             if (npc.hp as f64) < (npc.max_hp as f64) * 0.25 {
                 npc.ai[0] = rng.next_range(3, 5) as f32;
@@ -124,7 +124,7 @@ pub fn mourning_wood_step(npc: &mut Npc, world: &World, player: &Player, rng: &m
             npc.net_update = true;
         }
     } else if npc.ai[0] == 1.0 {
-        // `:32846-32865` — the type-325 stomp: the flaming wood (325)
+        // `:33144-33167` — the type-325 stomp: the flaming wood (325)
         // every 15 ticks, aimed at the player's TOP-centre at speed 10.
         flag61 = true;
         npc.ai[1] += 1.0;
@@ -146,7 +146,7 @@ pub fn mourning_wood_step(npc: &mut Npc, world: &World, player: &Player, rng: &m
             npc.ai[0] = 0.0;
         }
     } else if npc.ai[0] == 2.0 {
-        // `:32893-32920` — the type-325 Greek-fire spin: every 8th tick
+        // `:33200-33230` — the type-325 Greek-fire spin: every 8th tick
         // strictly between 60 and 240, the lobbed fire (326-328).
         flag61 = true;
         npc.ai[1] += 1.0;
@@ -165,7 +165,7 @@ pub fn mourning_wood_step(npc: &mut Npc, world: &World, player: &Player, rng: &m
             let num854 = num851 / (num852 * num852 + num853 * num853).sqrt();
             num852 *= num854;
             num853 *= num854;
-            // `:32913` — the draw order: the aim jitters above, THEN the
+            // `:33223` — the draw order: the aim jitters above, THEN the
             // SpeedX/SpeedY jitters, THEN the kind pick (the C#'s named
             // arguments evaluate in textual order — `Type:` sits after
             // `SpeedX:`/`SpeedY:` in the call).
@@ -179,7 +179,7 @@ pub fn mourning_wood_step(npc: &mut Npc, world: &World, player: &Player, rng: &m
             npc.ai[0] = 0.0;
         }
     } else if npc.ai[0] == 3.0 {
-        // `:32922-32941` — the beam: speed 4, the flaming wood every 30
+        // `:33232-33255` — the beam: speed 4, the flaming wood every 30
         // ticks at speed 16 with the tight 0.001 jitter, damage 75.
         num836 = 4.0;
         npc.ai[1] += 1.0;
@@ -201,7 +201,7 @@ pub fn mourning_wood_step(npc: &mut Npc, world: &World, player: &Player, rng: &m
             npc.ai[0] = 0.0;
         }
     } else if npc.ai[0] == 4.0 {
-        // `:32942-32969` — the barrage: speed 4, the Greek fires every
+        // `:33256-33287` — the barrage: speed 4, the Greek fires every
         // 10th tick, the 12+|dx|*0.002 (cap 16) lob, damage 50.
         num836 = 4.0;
         npc.ai[1] += 1.0;
@@ -220,7 +220,7 @@ pub fn mourning_wood_step(npc: &mut Npc, world: &World, player: &Player, rng: &m
             let num863 = num860 / (num861 * num861 + num862 * num862).sqrt();
             num861 *= num863;
             num862 *= num863;
-            // `:32962` — the same textual-order draws as the spin: the
+            // `:33280` — the same textual-order draws as the spin: the
             // SpeedX/SpeedY jitters, THEN the kind pick.
             let sx = num861 * (1.0 + rng.next_range(-30, 31) as f32 * 0.005);
             let sy = num862 * (1.0 + rng.next_range(-30, 31) as f32 * 0.005);
@@ -232,7 +232,7 @@ pub fn mourning_wood_step(npc: &mut Npc, world: &World, player: &Player, rng: &m
             npc.ai[0] = 0.0;
         }
     }
-    // `:32970-32992` — the horizontal damp above the player and the
+    // `:33288-33310` — the horizontal damp above the player and the
     // `(vx*20 ± num836)/21` approach.
     if (cx - pcx).abs() < 50.0 {
         flag61 = true;
@@ -250,7 +250,7 @@ pub fn mourning_wood_step(npc: &mut Npc, world: &World, player: &Player, rng: &m
             npc.vx = (npc.vx * 20.0 - num836) / 21.0;
         }
     }
-    // `:32993-33042` — the vertical hover: the player-overlap drop, the
+    // `:33311-33360` — the vertical hover: the player-overlap drop, the
     // 80×20 `Collision.SolidCollision` probe (`npc.rs`'s
     // `Player::solid_collision` is the port) and the fall/rise ramps.
     let probe_x = cx - (80 / 2) as f32;
@@ -292,14 +292,14 @@ pub fn mourning_wood_step(npc: &mut Npc, world: &World, player: &Player, rng: &m
     npc.integrate_no_tile_collide(world);
 }
 
-/// `NPC.AI`'s aiStyle-58 block (`NPC.cs:33044-33197`) — the Pumpking: the
+/// `NPC.AI`'s aiStyle-58 block (`NPC.cs:33362-33520`) — the Pumpking: the
 /// `localAI` frame cycle, the 300-tick attack-mode pick, the Greek-fire
 /// lob while mode 0, the hover (`num875`/15) / scythe-charge (16/50) /
 /// flee states and the velocity tilt. The blade pair spawn rides the
 /// `wants_blade_pair` request (W4-c6 — the sim's drain, module docs).
 /// Ends with the `noTileCollide` integration.
 pub fn pumpking_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut UnifiedRandom) {
-    // `:33046-33055` — the frame cycle: localAI[0] counts 7 ticks,
+    // `:33364-33373` — the frame cycle: localAI[0] counts 7 ticks,
     // localAI[1] cycles 0..4.
     npc.local_ai[0] += 1.0;
     if npc.local_ai[0] > 6.0 {
@@ -313,8 +313,8 @@ pub fn pumpking_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut Un
     let (cx, cy) = (npc.x + w * 0.5, npc.y + h * 0.5);
     let (mut pcx, mut pcy) = player.center();
     let mut ptop = player.y;
-    // `:33057-33060` — the type-327 light is skipped (module docs).
-    // `:33061-33086` — the attack-mode timer (`Main.netMode != 1` is the
+    // `:33375-33378` — the type-327 light is skipped (module docs).
+    // `:33379-33408` — the attack-mode timer (`Main.netMode != 1` is the
     // port's single-player truth).
     npc.local_ai[2] += 1.0;
     if npc.local_ai[2] > 300.0 {
@@ -322,7 +322,7 @@ pub fn pumpking_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut Un
         npc.ai[3] = rng.next_max(3) as f32;
         npc.net_update = true;
     } else if npc.ai[3] == 0.0 && npc.local_ai[2] % 30.0 == 0.0 && npc.local_ai[2] > 30.0 {
-        // `:33070-33085` — the Greek-fire lob: only from a non-solid
+        // `:33388-33407` — the Greek-fire lob: only from a non-solid
         // origin tile; the `(dy + Next(50,201)) * 0.2` flattening.
         let num867 = 5.0f32;
         let ox = cx;

@@ -1904,10 +1904,9 @@ fn nactive_kind_at(world: &World, x: i32, y: i32) -> i32 {
 pub fn place_dart_trap(world: &mut World, x2: i32, y2: i32, r: &mut HallSeed) -> bool {
     // `WorldGen.cs:8874-8877`: `SecretSeed.Variations.actuallyNoTrapsForRealIMeanIt`
     // short-circuits `placeTrap` to a counted success (nothing is placed).
-    if world
-        .micro_seeds
-        .contains(crate::seeds::MicroSeedFlags::ACTUALLY_NO_TRAPS)
-    {
+    // The getter (`WorldGen.cs:269-279`) is the raw bit AND fewer than four
+    // active secret seeds (`pipeline::actually_no_traps_for_real`).
+    if super::pipeline::actually_no_traps_for_real(world.micro_seeds) {
         return true;
     }
     if !trap_can_continue(world, x2, y2) {

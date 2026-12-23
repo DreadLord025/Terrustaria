@@ -6,7 +6,7 @@
 //! world simulation shares. (A7: extracted from `main.rs` whole.)
 
 mod world;
-mod draw;
+pub(crate) mod draw;
 use std::time::{Duration, Instant};
 
 use glam::Vec2;
@@ -537,12 +537,12 @@ impl App {
         } else {
             // `Main.DrawInterface_26_InterfaceLogic3` (`Main.cs:46896-46909`):
             // with the inventory closed, `InReforgeMenu = false` and the slot item
-            // returns through `dropItemCheck` (`Player.cs:5123-5127`). Layer 26
+            // returns through `dropItemCheck` (`Player.cs:5123-5127`); C# leaves
+            // the `mouseReforge` latch untouched here. Layer 26
             // (`Main.cs:45998-46002`) runs BEFORE layer 27 (`:46003-46006`), so
             // this clear precedes the reforge head below.
             if !self.inventory_open && self.in_reforge_menu {
                 self.in_reforge_menu = false;
-                self.mouse_reforge = false;
                 self.return_reforge_slot();
             }
             // `ItemSlot.ResetInventoryStateCounters` (`ItemSlot.cs:3270-3273`),
@@ -1241,6 +1241,10 @@ impl App {
             self.cursor_item_icon_id = 0;
             self.cursor_item_icon_text.clear();
             self.cursor_item_icon_push = 0;
+            // `signHover = -1; signBubble = false;` (`Main.cs:47750-47751`, the
+            // tail of `MouseOversClear` at `:17310`, ahead of the focus/menu
+            // returns): the sign half clears on every accepted update too (c1510).
+            crate::signs::mouse_overs_clear(self);
         }
         let focus_paused = self.frame_focus_pause();
         // `Main.cs:17437-17440`: `if (++timeForVisualEffects >= 216000.0)
@@ -1377,6 +1381,14 @@ impl App {
                 self.update_world_frame(dt, screen);
             }
         }
+        // AUDIT-4 c6102 — the C# global substitutions are lazy `Func<object>`
+        // producers invoked on every `LocalizedText.Value`/`ConditionsMet`
+        // read (`Lang.GetGlobalSubstitution`, `Lang.cs:86-98`,
+        // `LocalizedText.cs:21,41`), so the draw after this frame's update sees
+        // the post-update flags/counters. Re-materialize the state-derived rows
+        // once here, after the update and before the draw half, instead of
+        // leaving the draw on the frame-head snapshot (one frame stale).
+        crate::lang::refresh_global_substitutions(self);
         // c1472 — `Main.DoDraw`'s map block (`Main.cs:63522-63529` countdown /
         // `gameMenu` re-arm, `:63566` `MapUpdateQueue.Update`, the map export):
         // it runs on every drawn frame — focus-paused, capturing and
@@ -2838,7 +2850,8 @@ mod tests {
     /// Batch review fix 1 — the step gate now encloses the whole C#
     /// `DoUpdateInWorld` body: a stepper-blocked frame cannot mine. The C#'s
     /// `LookForTileInteractions`/`ItemCheck` ride `Player.Update` inside
-    /// `DoUpdateInWorld` (`Player.cs:27430`), so vanilla cannot mine while
+    /// `DoUpdateInWorld` (`Player.cs:27616`/`:32122`, definitions `:32215`/`:43000`),
+    /// so vanilla cannot mine while
     /// the stepper has the world frozen — the port's `update_editing` used to
     /// run under the plain pause gate and mined anyway (the reviewer's
     /// probe). The positive control runs the identical rig unblocked, proving
@@ -2888,6 +2901,10 @@ mod tests {
                 "animate_item_icons",
                 "windy_day",
                 "ambience",
+                // c1479: `LocalGolfState.Update()` (`Main.cs:17494`) precedes
+                // `Rain.MakeRain` (`:17497`) / `updateCloudLayer` (`:17501`) /
+                // `UpdateWeather` (`:17505`).
+                "golf",
                 "rain",
                 "weather",
                 "weather_dust",
@@ -3354,8 +3371,11 @@ mod tests {
                 "event_skies",
                 "waterfalls",
                 "animate_tiles",
+                // c1472: the DoDraw map block (`Main.cs:63522-63529`, `:63566`)
+                // runs on a front-end frame too.
+                "map",
             ],
-            "a front-end frame runs the pre-menu work, never the world branch (Main.cs:17327-17425)"
+            "a front-end frame runs the pre-menu work + the DoDraw map block, never the world branch (Main.cs:17327-17425)"
         );
     }
 
@@ -3461,8 +3481,10 @@ mod tests {
                 "event_skies",
                 "waterfalls",
                 "animate_tiles",
+                // c1472: the DoDraw map block runs above the gameMenu return.
+                "map",
             ],
-            "the front-end frame runs the pre-menu work (Main.cs:17327-17425), never the world branch"
+            "the front-end frame runs the pre-menu work + the DoDraw map block (Main.cs:17327-17425, :63522-63566), never the world branch"
         );
     }
 
@@ -4021,8 +4043,11 @@ mod tests {
                 "event_skies",
                 "waterfalls",
                 "animate_tiles",
+                // c1472: the DoDraw map block (`Main.cs:63522-63529`, `:63566`)
+                // runs on a menu frame too.
+                "map",
             ],
-            "the menu frame runs the pre-return and pre-menu work (Main.cs:17327-17425)"
+            "the menu frame runs the pre-return and pre-menu work + the DoDraw map block (Main.cs:17327-17425, :63522-63566)"
         );
         assert_eq!(app.gfx_quality.render_phases, 4, "gfx budgets applied (quality 1.0)");
         assert_eq!(app.gfx_quality.gore_time, 600, "Gore.goreTime (Main.cs:17350)");
@@ -4037,9 +4062,10 @@ mod tests {
         app.reforge_cooldown = 5;
         phase_trace::take();
         app.frame();
-        assert!(
-            phase_trace::take().is_empty(),
-            "a capturing frame runs no pre-return phase (Main.cs:17161-17165)"
+        assert_eq!(
+            phase_trace::take(),
+            ["map"],
+            "a capturing frame runs no update phase (Main.cs:17161-17165); only the DoDraw map block emits (c1472)"
         );
         assert_eq!(app.reforge_cooldown, 5, "the capture gate froze the cooldown");
     }
@@ -4178,21 +4204,26 @@ mod tests {
                 "event_skies",
                 "waterfalls",
                 "animate_tiles",
+                // c1472: the DoDraw map block (`Main.cs:63522-63529`, `:63566`)
+                // runs on every front frame too.
+                "map",
             ],
-            "SkyManager.Update/waterfalls/AnimateTiles run before the gameMenu return"
+            "SkyManager.Update/waterfalls/AnimateTiles run before the gameMenu return + the DoDraw map block"
         );
         // Focus-paused front frame: the focus arm returns at :17412 BEFORE
-        // SkyManager (`:17414`), so only the pre-return work runs.
+        // SkyManager (`:17414`), so only the pre-return work + the DoDraw map
+        // block run.
         let mut app = in_world_app();
         app.front = Some(FrontScreen::CharSelect);
         app.window_focused = false;
         app.frame();
         assert_eq!(
             phase_trace::take(),
-            ["animate_backgrounds", "gfx_quality", "reforge_cooldown"],
-            "the focus return (:17402-17413) precedes SkyManager/AnimateTiles"
+            ["animate_backgrounds", "gfx_quality", "reforge_cooldown", "map"],
+            "the focus return (:17402-17413) precedes SkyManager/AnimateTiles; DoDraw still runs"
         );
-        // Capture gate: returns at :17161-17165 before everything.
+        // Capture gate: returns at :17161-17165 before everything on the
+        // Update side; DoDraw still runs its map block.
         let mut app = in_world_app();
         app.front = Some(FrontScreen::CharSelect);
         let settings = crate::capture::CaptureSettings {
@@ -4201,9 +4232,10 @@ mod tests {
         };
         app.capture.capture(settings).unwrap();
         app.frame();
-        assert!(
-            phase_trace::take().is_empty(),
-            "the capture gate precedes the pre-menu cluster"
+        assert_eq!(
+            phase_trace::take(),
+            ["map"],
+            "the capture gate precedes the pre-menu cluster; only the DoDraw map block emits"
         );
     }
 }

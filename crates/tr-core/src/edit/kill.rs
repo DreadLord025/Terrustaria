@@ -2855,7 +2855,12 @@ pub fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     }
     // `Main.tileSolid[190]`/`[192]` live slots: SmoothWorld clears both
     // (`:16707-16708`), Piles restores both (`:19608-19609`).
-    if (t.kind == 190 && !world.tile_solid_190) || (t.kind == 192 && !world.tile_solid_192) {
+    // `Main.tileSolid[659]` live slot (`World::tile_solid_659`): Reset clears
+    // ShimmerBlock for the whole pass loop (`:11511`).
+    if (t.kind == 190 && !world.tile_solid_190)
+        || (t.kind == 192 && !world.tile_solid_192)
+        || (t.kind == 659 && !world.tile_solid_659)
+    {
         return false;
     }
     t.active()
@@ -2887,7 +2892,12 @@ pub(crate) fn solid_tile_allow_bottom_slope(world: &World, x: i32, y: i32) -> bo
     }
     // `Main.tileSolid[190]`/`[192]` live slots: SmoothWorld clears both
     // (`:16707-16708`), Piles restores both (`:19608-19609`).
-    if (t.kind == 190 && !world.tile_solid_190) || (t.kind == 192 && !world.tile_solid_192) {
+    // `Main.tileSolid[659]` live slot (`World::tile_solid_659`): Reset clears
+    // ShimmerBlock for the whole pass loop (`:11511`).
+    if (t.kind == 190 && !world.tile_solid_190)
+        || (t.kind == 192 && !world.tile_solid_192)
+        || (t.kind == 659 && !world.tile_solid_659)
+    {
         return false;
     }
     t.active()
@@ -2921,7 +2931,12 @@ pub(crate) fn solid_tile_allow_top_slope(world: &World, x: i32, y: i32) -> bool 
     }
     // `Main.tileSolid[190]`/`[192]` live slots: SmoothWorld clears both
     // (`:16707-16708`), Piles restores both (`:19608-19609`).
-    if (t.kind == 190 && !world.tile_solid_190) || (t.kind == 192 && !world.tile_solid_192) {
+    // `Main.tileSolid[659]` live slot (`World::tile_solid_659`): Reset clears
+    // ShimmerBlock for the whole pass loop (`:11511`).
+    if (t.kind == 190 && !world.tile_solid_190)
+        || (t.kind == 192 && !world.tile_solid_192)
+        || (t.kind == 659 && !world.tile_solid_659)
+    {
         return false;
     }
     t.active()
@@ -2952,7 +2967,12 @@ pub(crate) fn solid_tile_allow_left_slope(world: &World, x: i32, y: i32) -> bool
     }
     // `Main.tileSolid[190]`/`[192]` live slots: SmoothWorld clears both
     // (`:16707-16708`), Piles restores both (`:19608-19609`).
-    if (t.kind == 190 && !world.tile_solid_190) || (t.kind == 192 && !world.tile_solid_192) {
+    // `Main.tileSolid[659]` live slot (`World::tile_solid_659`): Reset clears
+    // ShimmerBlock for the whole pass loop (`:11511`).
+    if (t.kind == 190 && !world.tile_solid_190)
+        || (t.kind == 192 && !world.tile_solid_192)
+        || (t.kind == 659 && !world.tile_solid_659)
+    {
         return false;
     }
     t.active()
@@ -2983,7 +3003,12 @@ pub(crate) fn solid_tile_allow_right_slope(world: &World, x: i32, y: i32) -> boo
     }
     // `Main.tileSolid[190]`/`[192]` live slots: SmoothWorld clears both
     // (`:16707-16708`), Piles restores both (`:19608-19609`).
-    if (t.kind == 190 && !world.tile_solid_190) || (t.kind == 192 && !world.tile_solid_192) {
+    // `Main.tileSolid[659]` live slot (`World::tile_solid_659`): Reset clears
+    // ShimmerBlock for the whole pass loop (`:11511`).
+    if (t.kind == 190 && !world.tile_solid_190)
+        || (t.kind == 192 && !world.tile_solid_192)
+        || (t.kind == 659 && !world.tile_solid_659)
+    {
         return false;
     }
     t.active()

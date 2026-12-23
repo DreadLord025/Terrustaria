@@ -488,6 +488,71 @@ fn cloud_bg_ramp_view_top(draw_cam_y: f32, screen_h: f32, bg_zoom: f32) -> f32 {
     draw_cam_y - screen_h * 0.5 / bg_zoom
 }
 
+/// W4-d127: the `wof_key` bit-pack (`Main.DrawWoF`'s draw inputs): clock
+/// [0,8), band top [8,24), band bottom [24,40), tongue [40,41).
+pub(crate) fn pack_wof_key(clock: i32, top: i32, bottom: i32, tongue: bool) -> u64 {
+    (clock as u64)
+        | ((top as i64 as u64) << 8)
+        | ((bottom as i64 as u64) << 24)
+        | ((tongue as u64) << 40)
+}
+
+/// W4-g34: mix the critter-cage animator key into the tile-anim key with one
+/// FNV-1a round per byte.
+pub(crate) fn mix_cage_anim_key(base: u64, cage_key: u64) -> u64 {
+    let mut h = base;
+    for b in cage_key.to_le_bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+/// W4-g80: the herb-83 maturity sheet-swap weather/clock gates (`cloudAlpha`,
+/// deathweed moon gate, fireblossom time) — 0 when no herb 83 is in view.
+pub(crate) fn herb_weather_key(
+    any_herb: bool,
+    is_raining: bool,
+    cloud_alpha: f32,
+    blood_moon: bool,
+    moon_phase: u8,
+    time: f64,
+) -> u32 {
+    if any_herb {
+        ((is_raining || cloud_alpha > 0.0) as u32)
+            | (((blood_moon || moon_phase == 0) as u32) << 1)
+            | (((time > 40500.0) as u32) << 2)
+            | ((is_raining as u32) << 3)
+    } else {
+        0
+    }
+}
+
+/// W4-d70: `GetMoonLordColoring` rides the key only while a Moon Lord part is
+/// present (zero otherwise).
+pub(crate) fn is_moon_lord_kind(kind: crate::npc::NpcKind) -> bool {
+    matches!(
+        kind,
+        crate::npc::NpcKind::MoonLordHead
+            | crate::npc::NpcKind::MoonLordHand
+            | crate::npc::NpcKind::MoonLordCore
+            | crate::npc::NpcKind::MoonLordFreeEye
+    )
+}
+
+pub(crate) fn moon_lord_strength_key(has_moon_lord: bool, strength: f32) -> u64 {
+    if has_moon_lord {
+        strength.to_bits()
+    } else {
+        0
+    }
+}
+
+/// S1-H-15: the style brightness bits the cached world range's tint reads.
+pub(crate) fn brightness_key(brightness: f32) -> u64 {
+    brightness.to_bits()
+}
+
 /// c0135 — the cached tile pass's `GetTileDrawData` per-frame environment
 /// inputs the G6 `WorldFrameKey` omitted (`drawdata_cases_b.rs`):
 /// `PressurePlateHelper.PressurePlatesPressed` (case 428,
@@ -616,7 +681,8 @@ fn draw_fps_text(
 /// 1/128 with banker's rounding (`Utils.Round` = `Math.Round`,
 /// `Utils.cs:112-115`). `bg_zoom` and `world_zoom` snap independently from
 /// their raw products (`Main.cs:61998-61999`, `:63703-63704`) (`c0127`).
-fn snap_view_zoom(zoom: f32) -> f32 {
+/// Shared with `app/frame/world.rs` (`PopupText.TargetScale`, c1870).
+pub(super) fn snap_view_zoom(zoom: f32) -> f32 {
     (zoom / (1.0 / 128.0)).round_ties_even() * (1.0 / 128.0)
 }
 
@@ -1282,7 +1348,7 @@ impl App {
             // method call inside the destructure block would conflict with the
             // live `&mut` field bindings (E0502). The owned results are used
             // inside the block (W4-f23 closeout).
-            let (craft_raw_pre, craft_owned_pre) = if self.inventory_open
+            let (craft_raw_pre, craft_owned_pre, craft_env_pre) = if self.inventory_open
                 && self.menu.is_none()
                 && self.front.is_none()
                 && !crate::env::no_hud()
@@ -1290,7 +1356,7 @@ impl App {
             {
                 self.craft_raw_and_owned()
             } else {
-                (Vec::new(), std::collections::HashMap::new())
+                (Vec::new(), std::collections::HashMap::new(), None)
             };
             // `NewCraftingUI.UpdateContents` (`NewCraftingUI.cs:589-617`): keep
             // the persistent `_recipes` / `_filteredRecipes` grid cache current
@@ -1802,12 +1868,64 @@ impl App {
                     if let Some(n) = crate::env::water_style() {
                         water_style_now = n.min(14);
                     }
-                    // `Main.waterStyle = Main.CalculateWaterStyle()`
-                    // (`Main.cs:57475`) is only replaced by `DrawWaters`
-                    // (`Main.cs:64005`), AFTER `Lighting.LightTiles`
-                    // (`Main.cs:63850`): the light pass reads the style stored
-                    // by the PREVIOUS frame, and the write below lands the
-                    // current one for the next frame.
+                    // c1579-c1582 — `Main.DrawWaters(bool isBackground = false)`
+                    // (`Main.cs:59074-59099`), the foreground pass only, returns
+                    // at `:59076-59079` while `DebugOptions.hideWater` is set,
+                    // then writes `Main.waterStyle` (`:59084`) and ramps
+                    // `liquidAlpha` (`:59085-59098`). It runs from `RenderWater`
+                    // (`:58980-58987`), which `RenderToTargets` picks only on the
+                    // `renderCount == 1` phase (`Main.cs:58892-58894`), or per
+                    // frame on the drawToScreen path (`Main.cs:64003-64005`,
+                    // `Lighting.UpdateEveryFrame`, `Lighting.cs:77-87`).
+                    // `Main.renderCount` at `RenderToTargets` is the count the
+                    // PREVIOUS frame's `Lighting.LightTiles` published: the modern
+                    // engine's `engine_state == 3` (Blur is next; Scan published
+                    // 1, `LightingEngine.cs:99-106`), the legacy engine's
+                    // `render_count == 1` (`LegacyLighting.cs:327`). The ramp
+                    // therefore steps once per render phase (not per drawn
+                    // frame), and the write/ramp land BEFORE the params below so
+                    // the light pass reads the post-ramp `liquid_alpha[13]`
+                    // (`Main.cs:63850` runs after `RenderToTargets`).
+                    let draw_to_screen = matches!(
+                        *light_mode,
+                        tr_core::lighting::LightMode::Retro
+                            | tr_core::lighting::LightMode::Trippy
+                    ) && *zoom <= 1.0
+                        && world_zoom <= 1.0;
+                    let draw_waters = !is_front
+                        && (draw_to_screen
+                            || if *light_mode == tr_core::lighting::LightMode::Color {
+                                light_phase == 3
+                            } else {
+                                legacy_light
+                                    .as_ref()
+                                    .is_some_and(|e| e.render_count() == 1)
+                            });
+                    if draw_waters && !crate::debug_options::hide_water() {
+                        // `Main.waterStyle = Main.CalculateWaterStyle()`
+                        // (`Main.cs:59084`): the STORED static the
+                        // `TeleportEffect` style-5 arm reads (research/116
+                        // gap 4).
+                        *water_style = water_style_now as i32;
+                        // The `liquidAlpha` cross-fade (`:59085-59098`): ramps
+                        // while the current water style is a plain water style —
+                        // lava (1), honey (11) and shimmer (14) sit outside it.
+                        // The style carries the fountain head arm
+                        // (`CalculateWaterStyle`, `Main.cs:58997-59063`).
+                        if crate::render::liquids::is_liquid_style_water(water_style_now) {
+                            for (i, a) in liquid_alpha.iter_mut().enumerate() {
+                                *a = if i == water_style_now {
+                                    (*a + 0.2).min(1.0)
+                                } else {
+                                    (*a - 0.2).max(0.0)
+                                };
+                            }
+                        }
+                    }
+                    // The stored style the light passes below read: the last
+                    // `DrawWaters` write (on a `renderCount == 1` frame that is
+                    // this frame's, written just above; `LightTiles` at
+                    // `Main.cs:63850` runs after `RenderToTargets` at `:63556`).
                     let prev_water_style = *water_style;
                     let params = LightParams {
                         sky: sky_light,
@@ -1834,16 +1952,17 @@ impl App {
                         // `Main.liquidAlpha[13]` (TileLightScanner.cs:3160-3166):
                         // the deep-water shimmer blue boost. The earlier "NO
                         // writer" census (W4-e19) was WRONG: `DrawWaters`' ramp
-                        // (`Main.cs:57476-57489`) runs `for (i = 0; i < 15; i++)`
+                        // (`Main.cs:59085-59098`) runs `for (i = 0; i < 15; i++)`
                         // and `IsLiquidStyleWater(13)` is true — only styles 1
                         // (lava), 11 (honey) and 14 (shimmer) sit outside it — so
-                        // ocean style 13 raises `liquidAlpha[13]` by 0.2/frame to
-                        // 1.0 (`CalculateWaterStyle`'s ocean arm returns 13 at
-                        // `Main.cs:57424`, `case 4`). Feed the LIVE array (E1-N1).
-                        // The ramp lands lower in this same region, so the value
-                        // here is the PRE-ramp one — `Lighting.LightTiles`
-                        // (`Main.cs:62145`) also reads before `DrawWaters()`
-                        // (`:62300`), so the scan order matches the C#.
+                        // ocean style 13 raises `liquidAlpha[13]` by 0.2 per
+                        // DrawWaters phase to 1.0 (`CalculateWaterStyle`'s ocean
+                        // arm returns 13 at `Main.cs:59032-59033`, `case 4`).
+                        // Feed the LIVE array (E1-N1). The ramp ran above on a
+                        // `renderCount == 1` DrawWaters phase (`RenderToTargets`
+                        // `Main.cs:58892-58894`, before `LightTiles` at `:63850`),
+                        // so on those frames this is the POST-ramp value, exactly
+                        // as the C# scan reads it (c1581).
                         shimmer_alpha: liquid_alpha[13],
                         // `Main.sundialCooldown`/`Main.moondialCooldown`
                         // (`Main.cs:2161`/`:2165`): the scanner and the glow pass
@@ -1880,14 +1999,6 @@ impl App {
                         blackout: player.as_ref().is_some_and(|p| p.blackout),
                         headcovered: player.as_ref().is_some_and(|p| p.headcovered),
                     };
-                    // `Main.waterStyle = Main.CalculateWaterStyle()`
-                    // (`Main.cs:57475`): the stored static the
-                    // `TeleportEffect` style-5 arm reads (research/116
-                    // gap 4), parked right after the light params so the
-                    // light pass above still saw the previous frame's value
-                    // like the C# order (`LightTiles` `:63850` before
-                    // `DrawWaters` `:64005`).
-                    *water_style = water_style_now as i32;
                     // S1-G-13 consumers: park the frame's ambient light
                     // parameters for the capture chunk render
                     // (`Main.DrawCapture`'s `Lighting.LightTiles`,
@@ -1899,12 +2010,12 @@ impl App {
                     // before `DrawItems`): inside the fused `draw_tiles` pass
                     // (render/tiles.rs) between the over-player NPC pass and
                     // the items loop; the cached/layer fallbacks live below.
-                    // `WorldItem.Update`'s `UpdateItem_VisualEffects` lights (S1-E-5)
-                    // (`WorldItem.cs:1295-1648`). The C# runs them once per live
+                    // `WorldItem.UpdateItem_VisualEffects` lights (S1-E-5)
+                    // (`WorldItem.cs:1333-1680`). The C# runs them once per live
                     // drop per tick, in `Main.item` slot order, at the end of
                     // `WorldItem.Update` (`:436`); `items` here is that same slot
                     // order after the step. No arm in THIS feed draws `Main.rand`
-                    // (the rand/essScale head `:1206-1293` feeds from the fixed
+                    // (the rand/essScale head `:1223-1323` feeds from the fixed
                     // step instead, `item_lights.rs`), so the placement relative
                     // to the sim leaves the stream untouched.
                     // `Lighting.AddLight`'s `!Main.gamePaused` gate
@@ -2532,24 +2643,11 @@ impl App {
                     // `bg_zoom`/`world_zoom`/`draw_cam` were hoisted above the
                     // light params (the water style they feed is read there).
                     let surface_px = world.world_surface as f32 * TILE_PX;
-                    // `Main.DrawWaters` (`Main.cs:57473-57489`): the `liquidAlpha`
-                    // cross-fade ramps per frame while the current water style is a
-                    // plain water style — lava (1), honey (11) and shimmer (14) sit
-                    // outside the ramp. The style carries the fountain head arm
-                    // (`CalculateWaterStyle`, `:57390-57393`) like `Main.waterStyle`.
-                    // `Main.waterStyle = Main.CalculateWaterStyle()`
-                    // (`Main.cs:57475`): the STORED static the
-                    // `TeleportEffect` style-5 arm reads (research/116
-                    // gap 4) — written here at the C# position.
-                    if crate::render::liquids::is_liquid_style_water(water_style_now) {
-                        for (i, a) in liquid_alpha.iter_mut().enumerate() {
-                            *a = if i == water_style_now {
-                                (*a + 0.2).min(1.0)
-                            } else {
-                                (*a - 0.2).max(0.0)
-                            };
-                        }
-                    }
+                    // `Main.DrawWaters`' `liquidAlpha` ramp and `Main.waterStyle`
+                    // write (`Main.cs:59074-59099`) now run once per
+                    // `renderCount == 1` DrawWaters phase and skip under
+                    // `DebugOptions.hideWater` (c1579-c1582), above — before the
+                    // light params that read them.
                     // `Main.DoDraw_Waterfalls` + `WaterfallManager.AddLight`: the
                     // waterfall walk runs once per frame, before the light map and
                     // outside the G6-cached world pass — its quads are buffered for
@@ -3206,7 +3304,7 @@ impl App {
                         // brightness, and the Darkness debuff's `blind` flag drops it
                         // 1.2 → 1.0 (`Lighting.cs:108-116`) — the input must ride the
                         // key or a blind gain/loss keeps the previous frame's tints.
-                        brightness: style.brightness.to_bits(),
+                        brightness: brightness_key(style.brightness),
                         waterfall: waterfall.anim_key(),
                         // S1-G-1f: the wired tile animator feeds
                         // `Main.tileFrame`/`tileFrameCounter` rows into the
@@ -3263,12 +3361,7 @@ impl App {
                                 // Mix the cage key into the tile-animator key
                                 // with one more FNV round so the two inputs
                                 // cannot collide with a tile-only state.
-                                let mut h = base;
-                                for b in self.cages.anim_key().to_le_bytes() {
-                                    h ^= b as u64;
-                                    h = h.wrapping_mul(0x0000_0100_0000_01b3);
-                                }
-                                h
+                                mix_cage_anim_key(base, self.cages.anim_key())
                             } else {
                                 base
                             };
@@ -3407,23 +3500,14 @@ impl App {
                                         .is_some_and(|t| t.active() && t.kind == 83)
                                 })
                             });
-                            if any_herb {
-                                // The fireblossom gate reads `world.time` (the
-                                // harvest predicate's own input), not the
-                                // pinned render clock. c1613: bit 0 is the
-                                // waterleaf gate (`Main.raining ||
-                                // Main.cloudAlpha > 0`), bit 3 the separate
-                                // `Main.raining` state the style-5 dry gate
-                                // (`!Main.raining`) reads — `raining` can be
-                                // true while cloudAlpha ramps up from 0 and
-                                // false while it decays.
-                                ((rain.is_raining() || rain.visual_alpha() > 0.0) as u32)
-                                    | (((world.blood_moon || world.moon_phase == 0) as u32) << 1)
-                                    | (((world.time > 40500.0) as u32) << 2)
-                                    | ((rain.is_raining() as u32) << 3)
-                            } else {
-                                0
-                            }
+                            herb_weather_key(
+                                any_herb,
+                                rain.is_raining(),
+                                rain.visual_alpha(),
+                                world.blood_moon,
+                                world.moon_phase,
+                                world.time,
+                            )
                         },
                         // W4-g12: `DrawGoreBehind`'s drip quads draw inside
                         // the cached range — 0 while no drip slot draws
@@ -3434,19 +3518,10 @@ impl App {
                         // rides the key while a part is present (the tile_anim
                         // key's convention — Moon-Lord-free worlds keep the
                         // pre-wiring cache behaviour bit-for-bit).
-                        moon_lord_strength: if npcs.iter().any(|n| {
-                            matches!(
-                                n.kind,
-                                crate::npc::NpcKind::MoonLordHead
-                                    | crate::npc::NpcKind::MoonLordHand
-                                    | crate::npc::NpcKind::MoonLordCore
-                                    | crate::npc::NpcKind::MoonLordFreeEye
-                            )
-                        }) {
-                            filter_driver.latest_filter_strength.to_bits()
-                        } else {
-                            0
-                        },
+                        moon_lord_strength: moon_lord_strength_key(
+                            npcs.iter().any(|n| is_moon_lord_kind(n.kind)),
+                            filter_driver.latest_filter_strength,
+                        ),
                         world_revision: world.revision,
                         // `Main.gfxQuality` (`TileDrawing.cs:479-486`): the sliced-block
                         // light tiers (`render/tiles.rs:1082-1083`) pick the slice arm
@@ -3483,10 +3558,12 @@ impl App {
                             // pins it). The clock is the pre-tick index the
                             // draw pass consumes, so the key matches the drawn
                             // frame (and no longer collides on unpaused->paused).
-                            (frame_idx as u64)
-                                | ((world.wof_draw_top as i64 as u64) << 8)
-                                | ((world.wof_draw_bottom as i64 as u64) << 24)
-                                | ((tongue as u64) << 40)
+                            pack_wof_key(
+                                frame_idx,
+                                world.wof_draw_top,
+                                world.wof_draw_bottom,
+                                tongue,
+                            )
                         } else {
                             0
                         },
@@ -3554,7 +3631,7 @@ impl App {
                         // (`PlayerInput.cs:2542-2545`, `:2579-2587`), not the
                         // physical backbuffer (`c0132`).
                         let logical_screen = cloud_reset_logical_screen(screen, bg_zoom);
-                        let env = crate::cloud::CloudEnv::gather(
+                        let mut env = crate::cloud::CloudEnv::gather(
                             world,
                             logical_screen,
                             wind.speed_current,
@@ -3564,6 +3641,14 @@ impl App {
                             rain.raw_alpha(),
                             bg_alpha_front[4],
                         );
+                        // `Main.netMode` (`bug_net::app_net_mode`): a host is
+                        // `2`, so `add_cloud` returns early (`Cloud.cs:62-65`)
+                        // and the reset spawns nothing, as in C#.
+                        env.net_mode = match self.net {
+                            crate::app::NetRole::Host(_) => 2,
+                            crate::app::NetRole::Client(_) => 1,
+                            crate::app::NetRole::Off => 0,
+                        };
                         cloud_field.reset_clouds(&env, lookups);
                         cloud_field.reset_pending = false;
                     }
@@ -5792,16 +5877,17 @@ impl App {
                                             // position adds `num10/num11` (the
                                             // sub-offset) — the inset pair is
                                             // the negated sub, not 10*scale.
-                                            if crate::map_player_icons::minimap_death_gate(dp, mm_panel)
-                                                && crate::map_player_icons::draw_death_marker(
-                                                    // `White * b/255` (`:55754`, D17).
+                                            if crate::map_player_icons::minimap_death_gate(dp, mm_panel) {
+                                                // `Main.cs:57274-57276`: the marker
+                                                // draws regardless of hover.
+                                                crate::map_player_icons::draw_death_marker(
+                                                    // `White * b/255` (`:57276`, D17).
                                                     renderer, lookups, dp, mm_hs, m.minimap_alpha, ui_mouse,
-                                                    // `:55755-55758`: the minimap
+                                                    // `:57279-57280`: the minimap
                                                     // inline copy's extra -4/-4
                                                     // hover shift (W4-f29 F5).
                                                     true,
-                                                )
-                                            {
+                                                );
                                                 // `Main.cs:57277-57286`: the minimap
                                                 // death hover box is raw (`num49/num50`
                                                 // + (4,2) - 14*num48 - 4), compared with
@@ -5894,12 +5980,13 @@ impl App {
                                                 [-sub[0], -sub[1]],
                                             );
                                             let dp = minimap_scaled_pos(dp_raw, map_scale);
-                                            if crate::map_player_icons::minimap_death_gate(dp, mm_panel)
-                                                && crate::map_player_icons::draw_death_marker(
+                                            if crate::map_player_icons::minimap_death_gate(dp, mm_panel) {
+                                                // `Main.cs:57274-57279`: the marker
+                                                // draws regardless of hover.
+                                                crate::map_player_icons::draw_death_marker(
                                                     renderer, lookups, dp, mm_hs, m.minimap_alpha, ui_mouse,
                                                     true,
-                                                )
-                                            {
+                                                );
                                                 let hr = crate::map_player_icons::death_hover_rect(
                                                     dp_raw, num46, true,
                                                 );
@@ -7195,6 +7282,7 @@ impl App {
                             &craft_available,
                             &craft_shown,
                             &craft_owned_pre,
+                            craft_env_pre.as_ref(),
                             craft_selected,
                             // `Main.inventoryBack` when the crafting grid
                             // draws: Interface Logic 2 pulses `invAlpha`
@@ -7729,6 +7817,7 @@ impl App {
                             self.debug_commands_scroll,
                             ui_mouse,
                             multiplayer,
+                            self.debug_commands_scroll_drag.is_some(),
                         );
                     }
                     // `UIDebugLoadoutsList` (W4-d85 row 8) — the twin overlay.
@@ -7754,6 +7843,7 @@ impl App {
                                 player_colors: ui::PlayerColors::from_player(player.as_ref()),
                                 ..ui::UiPulse::default()
                             },
+                            self.debug_loadouts_scroll_drag.is_some(),
                         );
                     }
                     // `Main.IssueReporterIndicator.Draw` (`Main.cs:51886`,
@@ -7926,10 +8016,11 @@ impl App {
                         );
                     }
                     // Task 6b: upload the revealed tiles into the world-sized map texture
-                    // and clamp/recentre the fullscreen map. Vanilla centres the recentre
-                    // and the minimap on the view centre (`Main.cs:55420-55421`,
-                    // `55537-55538`): `(screenPosition + screenSize/2)/16` — `view_center`
-                    // is computed above, where the minimap branch consumes it.
+                    // and clamp/recentre the fullscreen map. Vanilla centres the
+                    // fullscreen map on the view centre (`Main.cs:56927-56928`,
+                    // the `resetMapFull` arm): `(screenPosition + screenSize/2)/16`
+                    // — `view_center` is computed above, where the minimap branch
+                    // consumes it.
                     if settings.map_enabled {
                         if let Some(m) = map.as_mut() {
                             // `Main.cs:55363`: a held left press cancels the
@@ -7950,10 +8041,10 @@ impl App {
                             && menu.is_none()
                             && front.is_none()
                             && settings.map_enabled
-                            // `Main.DrawMap`'s second gate (`Main.cs:55283`):
-                            // `!Main.mapReady` returns before the fullscreen
-                            // branch too — no backdrop/frame until the first
-                            // `DrawToMap` completes (`MapRenderer.cs:196`).
+                            // `Main.DrawMap`'s second gate (`Main.cs:56783`):
+                            // `!Main.mapEnabled || !Main.mapReady` returns before
+                            // the fullscreen branch too — no backdrop/frame until
+                            // the first `DrawToMap` completes (`MapRenderer.cs:196`).
                             && map.map_ready
                             // `Main.cs:62147-62182`: the fullscreen map draws on
                             // its own branch BEFORE `DrawInterface` and the F11
@@ -7962,7 +8053,7 @@ impl App {
                             // blanked the map under F11).
                         {
                             if map.open {
-                                // `Main.cs:55483`: the biome `MapBG` backdrop is
+                                // `Main.cs:56999-57001`: the biome `MapBG` backdrop is
                                 // drawn before the wooden frame, so it goes into
                                 // `map_back` first (`draw_full` pushes the frame).
                                 // `Main.player[myPlayer]` always exists in vanilla;
@@ -7987,7 +8078,7 @@ impl App {
                                     let sky = [sky_tint[0], sky_tint[1], sky_tint[2], 1.0];
                                     map::draw_map_background(renderer, bg, screen, sky);
                                 }
-                                // `Main.cs:55996`: the icon overlay layers ride the
+                                // `Main.cs:57528`: the icon overlay layers ride the
                                 // fullscreen map's offset/scale — the layer walk in
                                 // registration order, the hover text collected.
                                 let (map_offset, _map_draw_scale) =
@@ -8313,7 +8404,7 @@ impl App {
                                         map_offset,
                                         None,
                                         map.scale,
-                                        // `Main.cs:55920-55921`/`:55996`: the
+                                        // `Main.cs:57450-57451`/`:57528`: the
                                         // icon draw-scale is `num77 =
                                         // Main.UIScale`, NOT the map zoom
                                         // (`mapFullscreenScale`).
@@ -8349,16 +8440,16 @@ impl App {
                                     base_text
                                 };
                                 let fs_text = hover.or(after_death);
-                                // `Main.cs:55931-55954`: the local player's head
+                                // `Main.cs:57461-57507`: the local player's head
                                 // is drawn once by the 255-player loop above (the
-                                // `:5515-5535` block); the former second copy here
+                                // local slot arm); the former second copy here
                                 // was a merge artifact (audit #187 F1) — it
                                 // bypassed the `dead` gate and painted a white
                                 // border over the team border.
-                                // `Main.cs:56014-56036`: the close button draws
-                                // AFTER the hover text (`:56046-56049`'s
+                                // `Main.cs:57548-57567`: the close button draws
+                                // AFTER the hover text (`:57578-57581`'s
                                 // `MouseText` rides the batch the icon calls
-                                // run in; the button's `:56012` batch is the
+                                // run in; the button's `:57545` batch is the
                                 // UI one) — the bottom-left `Map_0`/`Map_4`
                                 // icon. K10-6r/K10-28: the block is
                                 // `SetZoom_UI`+`UIScaleMatrix`, i.e. logical.
@@ -8385,9 +8476,9 @@ impl App {
                                     self.show_frame_rate,
                                     close_hovered,
                                 );
-                                // `Main.cs:56037-56040`'s cursor (and the map's
-                                // `MouseText` flush) are deferred to the map tail
-                                // below — vanilla draws them AFTER `DrawPlayerChat`
+                                // `Main.cs:57569-57572`'s cursor (and the map's
+                                // `MouseText` flush, `:57578-57581`) are deferred
+                                // to the map tail below — vanilla draws them AFTER `DrawPlayerChat`
                                 // (`Main.cs:63865-63867`: FPS, chat,
                                 // `DrawPendingMouseText`, then the second
                                 // `DrawCursor(DrawThickCursor())`), so the
@@ -8395,7 +8486,7 @@ impl App {
                                 // layers (a13-draw-07-1).
                                 // The union's single local-head block DROPS
                                 // here (research/140 §8.2 hunk 5): the f29
-                                // 255-player head loop (`Main.cs:55931-55976`,
+                                // 255-player head loop (`Main.cs:57461-57507`,
                                 // above) replaces it — local + remote pins
                                 // with the team borders + name hovers.
                                 // `Main.cs:63862-63869`: the fullscreen map's
@@ -9020,7 +9111,11 @@ impl App {
     /// frame next to the available list so both see the same inventory.
     pub(super) fn craft_raw_and_owned(
         &self,
-    ) -> (Vec<usize>, std::collections::HashMap<u16, u32>) {
+    ) -> (
+        Vec<usize>,
+        std::collections::HashMap<u16, u32>,
+        Option<crate::craft::CraftEnv>,
+    ) {
         // The reach (`Player.tileRangeX/Y` + `TileReachCheckSettings.Simple`):
         // the Extendo Grip / the Architect's Gizmo Pack / the Hand of Creation
         // (5126), the equipped Toolbox, the Journey mode's Far Placement Range
@@ -9091,6 +9186,13 @@ impl App {
                     .seeds
                     .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
         };
+        let env = crate::craft::CraftEnv {
+            adj,
+            zones,
+            gates,
+            // `WorldGen.crimson` (`Recipe.GetRequiredTileStyle`, `Recipe.cs:16738-16749`).
+            crimson: self.world.crimson,
+        };
         let no_banks: [crate::bank::BankStore; 4] =
             std::array::from_fn(|_| std::array::from_fn(|_| crate::item::EMPTY_SLOT));
         let owned = craft::collect_owned(
@@ -9106,13 +9208,13 @@ impl App {
             &self.world_chests,
             self.player.as_ref().map_or(&no_banks, |p| &p.banks),
             &in_range,
-            &adj,
-            &zones,
+            &env.adj,
+            &env.zones,
             None,
             None,
-            &gates,
+            &env.gates,
         );
-        (available, owned)
+        (available, owned, Some(env))
     }
 }
 

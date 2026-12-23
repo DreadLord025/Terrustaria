@@ -9,9 +9,9 @@
 //! stays out with M4-TOWN); the emote NAMES are the `EmoteID` const names
 //! looked up through the localized `EmojiName.<const>` rows (`resolve`).
 
-/// `EmoteID.Count` (`EmoteID.cs:317`).
+/// `EmoteID.Count` (`EmoteID.cs:9`).
 pub const EMOTE_COUNT: i32 = 151;
-/// `EMOTE_SHEET_VERTICAL_FRAMES` (`EmoteBubble.cs:1071`).
+/// `EMOTE_SHEET_VERTICAL_FRAMES` (`EmoteBubble.cs:39`).
 pub const SHEET_ROWS: i32 = 2 + (EMOTE_COUNT - 1) / 4;
 
 /// The `EmoteID` const names by id (`EmoteID.Search.GetName`); `resolve`
@@ -188,10 +188,11 @@ pub struct EmoteGroup {
 /// `GetEmotesBosses` `:178-283`). The page is rebuilt on every open
 /// (`OnActivate` → `InitializePage`), so the flags are sampled once per open.
 ///
-/// The Empress / Halloween / Christmas flags have no ported world state
-/// (`wld/sections/flags.rs:146-150`/`:217` skip them) — the caller passes
-/// `false` and the six gated emotes (143, 54, 55, 56, 57, 58) stay out until
-/// those flags land (documented in ANALYSIS, W4-g54).
+/// The seasonal boss flags (`downed_empress_of_light` and the Halloween /
+/// Christmas pair/trio) are live `World` fields — `EmoteGates::from_world`
+/// reads them (W4-f39 Phase B landed the five flags; the wheel samples them
+/// per open), so the six gated emotes (143, 54, 55, 56, 57, 58) open from
+/// their real world state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EmoteGates {
     /// `NPC.downedGoblins` (`:159`).
@@ -231,21 +232,21 @@ pub struct EmoteGates {
     pub golem: bool,
     /// `NPC.downedFishron` (`:234`).
     pub fishron: bool,
-    /// `NPC.downedEmpressOfLight` (`:238`) — unowned in the port's world.
+    /// `NPC.downedEmpressOfLight` (`:238`).
     pub empress: bool,
     /// `NPC.downedAncientCultist` (`:242`).
     pub cultist: bool,
     /// `NPC.downedMoonlord` (`:246`).
     pub moonlord: bool,
-    /// `NPC.downedHalloweenTree` (`:250`) — unowned.
+    /// `NPC.downedHalloweenTree` (`:250`).
     pub halloween_tree: bool,
-    /// `NPC.downedHalloweenKing` (`:254`) — unowned.
+    /// `NPC.downedHalloweenKing` (`:254`).
     pub halloween_king: bool,
-    /// `NPC.downedChristmasTree` (`:258`) — unowned.
+    /// `NPC.downedChristmasTree` (`:258`).
     pub christmas_tree: bool,
-    /// `NPC.downedChristmasIceQueen` (`:262`) — unowned.
+    /// `NPC.downedChristmasIceQueen` (`:262`).
     pub christmas_ice_queen: bool,
-    /// `NPC.downedChristmasSantank` (`:266`) — unowned.
+    /// `NPC.downedChristmasSantank` (`:266`).
     pub christmas_santank: bool,
     /// `DD2Event.DownedInvasionAnyDifficulty` (`:278`, `DD2Event.cs:89-98`:
     /// T1 || T2 || T3).
@@ -418,7 +419,7 @@ pub struct EmoteBubble {
     /// draw and `OnBubbleChange` read; the net anchor fields below carry
     /// the full `WorldUIAnchor` for the `91`-synced peer/NPC bubbles.
     pub anchored_to_player: bool,
-    /// `SerializeNetAnchor`'s kind (`EmoteBubble.cs:78-98`): 0 NPC,
+    /// The `91` anchor kind (`MessageBuffer.cs:3488-3514`): 0 NPC,
     /// 1 Player, 2 Projectile. The local wheel bubbles are kind 1.
     pub anchor_kind: u8,
     /// The anchor entity's `whoAmI` (the local player's slot for the wheel
@@ -436,6 +437,11 @@ pub struct EmoteBubble {
 pub struct EmoteSystem {
     pub bubbles: Vec<EmoteBubble>,
     next_id: u32,
+    /// `Main.netMode` mirror (`0` single-player, `1` client, `2` host):
+    /// `EmoteBubble.NewBubble` returns `-1` at `netMode == 1`
+    /// (`EmoteBubble.cs:82-85`), so [`Self::new_bubble`]/[`Self::new_bubble_on`]
+    /// refuse while a client. Synced from the live `NetRole` in `poll_net`.
+    pub net_mode: u8,
     /// The `UIEmotesMenu` wheel state: open + the scroll offset.
     pub menu_open: bool,
     /// `UIScrollbar._viewPosition` in PIXELS (`UIList.DrawSelf`'s
@@ -551,18 +557,22 @@ impl EmoteSystem {
 }
 
 impl EmoteSystem {
-    /// `EmoteBubble.NewBubble` (`:116-131`) + `MakeLocalPlayerEmote`'s
-    /// 360-tick arm (`:284`): a bubble on the local player. The host/SP local
-    /// slot is 0, so `(kind 1, index 0)` is `new WorldUIAnchor(Main.LocalPlayer)`
-    /// for those modes (`new_bubble_on` takes the explicit slot for the net
-    /// path). A CLIENT must not call this — `NewBubble` returns -1 at
-    /// `netMode == 1` (`:80-85`) and `MakeLocalPlayerEmote`/`EmojiCommand`/
+    /// `EmoteBubble.NewBubble` (`EmoteBubble.cs:80-95`) +
+    /// `MakeLocalPlayerEmote`'s 360-tick arm (`:229`): a bubble on the local
+    /// player. The host/SP local slot is 0, so `(kind 1, index 0)` is
+    /// `new WorldUIAnchor(Main.LocalPlayer)` for those modes (`new_bubble_on`
+    /// takes the explicit slot for the net path). A CLIENT must not create a
+    /// bubble — `NewBubble` returns -1 at `netMode == 1` (`:82-85`), so this
+    /// refuses while `net_mode == 1`; `MakeLocalPlayerEmote`/`EmojiCommand`/
     /// `RockPaperScissorsCommand` send message `120` instead
-    /// (`EmoteBubble.cs:223-237`, `EmojiCommand.cs:76-86`,
-    /// `RockPaperScissorsCommand.cs:20-28`); the caller must route through
+    /// (`EmoteBubble.cs:223-237`, `EmojiCommand.cs:76-87`,
+    /// `RockPaperScissorsCommand.cs:20-28`); the caller routes through
     /// `C2s::Emoji` and the host's `120` arm (c0620).
     pub fn new_bubble(&mut self, emote: i32) {
-        self.new_bubble_on(emote, 1, 0, 0);
+        if self.net_mode == 1 {
+            return;
+        }
+        let _ = self.new_bubble_on(emote, 1, 0, 0);
     }
 
     /// `EmoteBubble.NewBubble(emoticon, anchor, time)` with an explicit
@@ -576,8 +586,13 @@ impl EmoteSystem {
         anchor_kind: u8,
         anchor_index: u32,
         local_id: u16,
-    ) {
-        // `EmoteBubble.AssignNewID` (`:111-114`): `NextID++` with the default 0,
+    ) -> Option<u32> {
+        // `EmoteBubble.NewBubble`'s client gate (`EmoteBubble.cs:82-85`):
+        // `if (Main.netMode == 1) return -1;` — no id is consumed.
+        if self.net_mode == 1 {
+            return None;
+        }
+        // `EmoteBubble.AssignNewID` (`:75-78`): `NextID++` with the default 0,
         // so the first id is 0.
         let id = self.next_id;
         self.next_id += 1;
@@ -593,6 +608,7 @@ impl EmoteSystem {
             frame_counter: 0,
         });
         self.on_bubble_change(id);
+        Some(id)
     }
 
     /// `EmoteBubble.NewBubble(emoticon, new WorldUIAnchor(npc), time)` for an
@@ -600,6 +616,11 @@ impl EmoteSystem {
     /// `whoAmI`) with an explicit lifetime (e.g. the DD2 Kobold Walker's
     /// `NewBubble(3, new WorldUIAnchor(this), 60)`, `NPC.cs:68383`).
     pub fn new_bubble_npc(&mut self, emote: i32, anchor_index: u32, life_time: i32) {
+        // `EmoteBubble.NewBubbleNPC`: `if (Main.netMode == 1) return -1;`
+        // (`EmoteBubble.cs:99-102`).
+        if self.net_mode == 1 {
+            return;
+        }
         let id = self.next_id;
         self.next_id += 1;
         self.bubbles.push(EmoteBubble {
@@ -616,9 +637,9 @@ impl EmoteSystem {
         self.on_bubble_change(id);
     }
 
-    /// `EmoteBubble.OnBubbleChange` (`:262-276`): every OTHER bubble on the
+    /// `EmoteBubble.OnBubbleChange` (`:207-221`): every OTHER bubble on the
     /// same anchor entity pops out — the C# assigns `lifeTime = 6`
-    /// unconditionally (`:273`), even for a bubble already inside its
+    /// unconditionally (`:218`), even for a bubble already inside its
     /// closing pop. The anchor match is the full (kind, index) pair.
     pub fn on_bubble_change(&mut self, id: u32) {
         let Some(anchor) = self
@@ -629,7 +650,7 @@ impl EmoteSystem {
         else {
             return;
         };
-        // `EmoteBubble.cs:265`: only an Entity anchor that is a Player takes
+        // `EmoteBubble.cs:210`: only an Entity anchor that is a Player takes
         // the pop arm (`anchor_kind == 1` in the port's anchor encoding).
         if anchor.0 != 1 {
             return;
@@ -642,14 +663,19 @@ impl EmoteSystem {
     }
 
     /// The `91 SyncEmoteBubble` reader's upsert
-    /// (`MessageBuffer.cs:3423-3438`): a new id lands with the wire's
-    /// lifetime/emote/anchor; an existing id refreshes all four
+    /// (`MessageBuffer.cs:3480-3534`, `:3517-3533`): a new id lands with the
+    /// wire's lifetime/emote/anchor; an existing id refreshes all four
     /// (`lifeTime`, `lifeTimeStart`, `emote`, `anchor`) and keeps its frame
-    /// state. `OnBubbleChange` fires either way (`:3438`). `local_id` is
+    /// state. `OnBubbleChange` fires either way (`:3531`). `local_id` is
     /// the receiving client's slot — a kind-1 anchor on it is the local
-    /// player (`DeserializeNetAnchor`, `EmoteBubble.cs:100-109`).
+    /// player (the anchor rebuild is `MessageBuffer.cs:3488-3514`). The C#
+    /// `byID` keys the raw signed int, so a negative wire id is ignored here
+    /// instead of aliasing bubble 0.
     pub fn upsert_net(&mut self, b: &crate::net::EmoteBubble, local_id: u16) {
-        let id = b.id.max(0) as u32;
+        if b.id < 0 {
+            return;
+        }
+        let id = b.id as u32;
         let anchored = b.anchor_kind == 1 && b.anchor_index == local_id as u32;
         if let Some(existing) = self.bubbles.iter_mut().find(|x| x.id == id) {
             existing.life_time = b.life_time as i32;
@@ -674,15 +700,19 @@ impl EmoteSystem {
         self.on_bubble_change(id);
     }
 
-    /// The `91` removal arm (`MessageBuffer.cs:3402-3408`): the id leaves
-    /// the by-ID map.
+    /// The `91` removal arm (`MessageBuffer.cs:3490-3495`): the id leaves
+    /// the by-ID map. `byID` keys the raw signed int, so a negative id is
+    /// ignored instead of aliasing bubble 0 (`Remove(-1)` is a no-op in C#).
     pub fn remove_net(&mut self, id: i32) {
-        self.bubbles.retain(|b| b.id != id.max(0) as u32);
+        if id < 0 {
+            return;
+        }
+        self.bubbles.retain(|b| b.id != id as u32);
     }
 
-    /// `EmoteBubble.UpdateAll` (`:46-63`) over `Update` (`:177-187`): the
+    /// `EmoteBubble.UpdateAll` (`:43-62`) over `Update` (`:139-149`): the
     /// lifetime tick with the short-circuit frame advance (`--lifeTime > 0
-    /// && ++frameCounter >= 8`, `frameSpeed = 8` `:32`) and the expired
+    /// && ++frameCounter >= 8`, `frameSpeed = 8` `:29`) and the expired
     /// cleanup. Also drives the wheel buttons' shared 20-tick frame counter
     /// (`EmoteButton.UpdateFrame` `:38-44`).
     pub fn update_all(&mut self) {
@@ -716,7 +746,7 @@ impl EmoteSystem {
 }
 
 impl EmoteBubble {
-    /// `EmoteBubble.Draw`'s pop gate (`EmoteBubble.cs:204`): the first and
+    /// `EmoteBubble.Draw`'s pop gate (`EmoteBubble.cs:167`): the first and
     /// last 6 ticks of the lifetime draw the closed shell only —
     /// `lifeTime < 6 || lifeTimeStart - lifeTime < 6`. S1-E-26 wave B:
     /// extracted from the draw closure so the gate is unit-testable
@@ -725,28 +755,28 @@ impl EmoteBubble {
         self.life_time < 6 || self.life_time_start - self.life_time < 6
     }
 
-    /// The shell frame's column (`EmoteBubble.cs:205`): column 0 while
+    /// The shell frame's column (`EmoteBubble.cs:168`): column 0 while
     /// popping, column 1 (the open bubble) otherwise — always row 0.
     pub fn shell_column(&self) -> i32 {
         i32::from(!self.popping())
     }
 
-    /// The emote sprite's sheet cell (`EmoteBubble.cs:225`):
+    /// The emote sprite's sheet cell (`EmoteBubble.cs:184`):
     /// `Frame(8, EMOTE_SHEET_VERTICAL_FRAMES, emote*2%8 + frame,
     /// 1 + emote/4)` — each emote owns two adjacent columns (its two
     /// animation frames) in row `1 + emote/4`. Only meaningful for
-    /// `emote >= 0` (`:218`); the `-1` NPC-head arm (`:227-240`) is
-    /// deferred with the NPC anchors.
+    /// `emote >= 0` (`:177`); the 1.4.6.2 `Draw` has no `-1` NPC-head arm
+    /// (the sprite arm is the only emote draw).
     pub fn emote_frame(&self) -> (i32, i32) {
         ((self.emote * 2) % 8 + self.frame, 1 + self.emote / 4)
     }
 }
 
-/// `EmoteBubble.Draw`'s 87/89 un-flip (`EmoteBubble.cs:220-224`): the
+/// `EmoteBubble.Draw`'s 87/89 un-flip (`EmoteBubble.cs:179-183`): the
 /// confused (87) and sleep (89) emotes keep their orientation when the
 /// anchor faces right — the horizontal flip is cleared and the sprite
 /// shifts 4 px right instead. Applies to the emote sprite only, after
-/// the shell drew with the original flip (`:213`).
+/// the shell drew with the original flip (`:176`).
 pub fn bubble_unflips(emote: i32, flip: bool) -> bool {
     flip && (emote == 87 || emote == 89)
 }
@@ -780,10 +810,14 @@ pub fn resolve(arg: &str) -> Option<i32> {
         if value == lower {
             return Some(*id);
         }
-        // F064 hand-off: the C# falls back to `EnglishValue` here
-        // (`text == EnglishValue`). `lang.rs` exposes no EnglishValue
-        // accessor yet; add e.g. `lang::english_text(key)` and compare
-        // `lower` against it (see report).
+        // `LocalizedText.EqualsCommand`'s `EnglishValue` fallback
+        // (`LocalizedText.cs:181`, `text == EnglishValue`): under a
+        // non-English culture `/emoji heart` still matches the en-US row.
+        if let Some(english) = crate::lang::english_text(&key) {
+            if english == lower {
+                return Some(*id);
+            }
+        }
     }
     None
 }
@@ -810,7 +844,7 @@ pub fn seasonal_boss_emote_gates(w: &tr_core::World) -> [(i32, bool); 5] {
     ]
 }
 
-/// The Guide's seasonal help-text gates (`Main.cs:39752`/`:39757`, the
+/// The Guide's seasonal help-text gates (`Main.cs:40819`/`:40824`, the
 /// `GetGuideHelpText` chain): `helpText == 1155 && hardMode &&
 /// downedGolemBoss && !downedHalloweenTree && !downedHalloweenKing`
 /// answers `GuideHelpTextSpecific.Help_1155` (the Pumpkin Medallion
@@ -875,8 +909,8 @@ mod tests {
     #[test]
     fn the_bubble_lives_exactly_360_ticks() {
         // `MakeLocalPlayerEmote`'s `NewBubble(emoteId, anchor, 360)`
-        // (`EmoteBubble.cs:284`) + `Update`'s `--lifeTime` (`:179`) and
-        // `UpdateAll`'s `lifeTime <= 0` cleanup (`:54`): the bubble is
+        // (`EmoteBubble.cs:229`) + `Update`'s `--lifeTime` (`:141`) and
+        // `UpdateAll`'s `lifeTime <= 0` cleanup (`:51`): the bubble is
         // still alive after 359 ticks and gone on the 360th — not before.
         let mut sys = EmoteSystem::default();
         sys.new_bubble(0);
@@ -891,7 +925,7 @@ mod tests {
 
     #[test]
     fn the_frame_advance_stops_at_expiry_and_flips_every_8_ticks() {
-        // `Update` (`EmoteBubble.cs:177-187`): `--lifeTime > 0 &&
+        // `Update` (`EmoteBubble.cs:139-149`): `--lifeTime > 0 &&
         // ++frameCounter >= 8` — the frame counter short-circuits once the
         // lifetime is spent, and the frame wraps 0 → 1 → 0.
         let mut sys = EmoteSystem::default();
@@ -910,8 +944,8 @@ mod tests {
 
     #[test]
     fn the_second_bubble_pops_the_first_even_mid_pop() {
-        // `OnBubbleChange` (`EmoteBubble.cs:262-276`): every other bubble
-        // on the same player gets `lifeTime = 6` unconditionally (`:273`)
+        // `OnBubbleChange` (`EmoteBubble.cs:207-221`): every other bubble
+        // on the same player gets `lifeTime = 6` unconditionally (`:218`)
         // — including one already inside its closing pop.
         let mut sys = EmoteSystem::default();
         sys.new_bubble(0);
@@ -1001,17 +1035,17 @@ mod tests {
     }
 
     // S1-E-26 wave B — the bubble frame-selection math, verified against
-    // `EmoteBubble.Draw` (`EmoteBubble.cs:199-241`) line by line. Tests
+    // `EmoteBubble.Draw` (`EmoteBubble.cs:161-186`) line by line. Tests
     // written, not run (code-only mode).
 
     #[test]
     fn the_pop_gate_is_the_first_and_last_6_ticks() {
-        // `EmoteBubble.cs:204`: `lifeTime < 6 || lifeTimeStart - lifeTime < 6`.
+        // `EmoteBubble.cs:167`: `lifeTime < 6 || lifeTimeStart - lifeTime < 6`.
         let mut sys = EmoteSystem::default();
-        sys.new_bubble(0); // lifeTime = lifeTimeStart = 360 (`:284`).
+        sys.new_bubble(0); // lifeTime = lifeTimeStart = 360 (`:229`).
         let b = &sys.bubbles[0];
         assert!(b.popping(), "age 0 < 6: the opening pop");
-        assert_eq!(b.shell_column(), 0, "`:205`'s flag arm draws column 0");
+        assert_eq!(b.shell_column(), 0, "`:168`'s flag arm draws column 0");
         // Age 5 is still popping; age 6 is the first open tick.
         let mut open = sys.bubbles[0].clone();
         open.life_time = 355; // age 5
@@ -1020,7 +1054,7 @@ mod tests {
         assert!(!open.popping());
         assert_eq!(open.shell_column(), 1, "the open shell is column 1");
         // The closing pop: lifeTime 6..1 pops, 0 is already cleaned up
-        // (`UpdateAll` `:54`).
+        // (`UpdateAll` `:51`).
         for lt in (1..=5).rev() {
             open.life_time = lt;
             assert!(open.popping(), "lifeTime {lt} < 6");
@@ -1052,7 +1086,7 @@ mod tests {
 
     #[test]
     fn the_emote_frame_is_the_c_sharp_cell_formula() {
-        // `EmoteBubble.cs:225`: column `emote*2%8 + frame`, row
+        // `EmoteBubble.cs:184`: column `emote*2%8 + frame`, row
         // `1 + emote/4`. Emote 0 → cols 0/1 row 1; emote 3 → cols 6/7
         // row 1; emote 4 wraps to cols 0/1 row 2; emote 87 → col 6 row 22;
         // emote 150 (the last, `EmoteID.cs:311`) → col 4 row 38.
@@ -1072,14 +1106,14 @@ mod tests {
         b.emote = 150;
         assert_eq!(b.emote_frame(), (4, 38));
         // The last row fits the sheet: SHEET_ROWS = 2 + (151-1)/4 = 39
-        // (`EmoteBubble.cs:1071`), rows 1..38 hold the emotes.
+        // (`EmoteBubble.cs:39`), rows 1..38 hold the emotes.
         assert_eq!(SHEET_ROWS, 39);
         assert!(b.emote_frame().1 < SHEET_ROWS);
     }
 
     #[test]
     fn only_87_and_89_unflip_when_facing_right() {
-        // `EmoteBubble.cs:220-224`: `(emote == 87 || emote == 89) &&
+        // `EmoteBubble.cs:179-183`: `(emote == 87 || emote == 89) &&
         // FlipHorizontally` — every other emote keeps the anchor's flip.
         assert!(bubble_unflips(87, true));
         assert!(bubble_unflips(89, true));
@@ -1097,8 +1131,8 @@ mod tests {
         let (sheet_w, sheet_h) = (272u32, 1092u32);
         assert_eq!(sheet_w / 8, 34);
         assert_eq!(sheet_h / SHEET_ROWS as u32, 28);
-        // `EMOTE_SHEET_EMOTES_PER_ROW = 4` (`EmoteBubble.cs:40`): four
-        // emotes per row, two columns each — 8 columns total (`:38`).
+        // `EMOTE_SHEET_EMOTES_PER_ROW = 4` (`EmoteBubble.cs:37`): four
+        // emotes per row, two columns each — 8 columns total (`:35`).
         assert_eq!(4 * 2, 8);
     }
 
@@ -1136,7 +1170,7 @@ mod tests {
 
     #[test]
     fn w4_f39_the_seasonal_help_text_gates_match_the_source() {
-        // `Main.cs:39752`/`:39757`: hardMode + downedGolem + NONE of the
+        // `Main.cs:40819`/`:40824`: hardMode + downedGolem + NONE of the
         // season's bosses downed → the hint; any downed flag closes it.
         let mut w = tr_core::World::new("t".into(), 8, 8);
         assert_eq!(seasonal_help_text_gate(&w, 1155), None, "pre-hardmode");

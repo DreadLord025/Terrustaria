@@ -192,12 +192,12 @@ pub struct Style88Outcome {
     /// scalings — the port's `damage_override` seam.
     pub damage: i32,
     /// The state-4.2 egg spawn request: the tile site (the C#
-    /// `NewNPC(..., x*16+8, y*16, 478, whoAmI)`, `:38319`). The C#
+    /// `NewNPC(..., x*16+8, y*16, 478, whoAmI)`, `:38736`). The C#
     /// `whoAmI` fifth argument is `Start`, the `GetAvailableNPCSlot`
     /// scan hint (`NPC.cs:80797-80828`), NOT a parent link; the port's
     /// sim appends into a compacted vec, so the hint has no analogue.
     pub egg_spawn: Option<(i32, i32)>,
-    /// The C# `Main.npc[num1254].netUpdate = true` (`:38320`) — the
+    /// The C# `Main.npc[num1254].netUpdate = true` (`:38737`) — the
     /// spawned egg's client-sync flag. The sim's spawn drain must stamp
     /// it on the new NPC; the arm only carries the fact (the
     /// `wants_sphere` drain does not read it yet — that wiring lives in
@@ -250,7 +250,9 @@ fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandida
 }
 
 fn candidate_center(p: &TargetCandidate) -> (f32, f32) {
-    (p.x + (p.width / 2) as f32, p.y + (p.height / 2) as f32)
+    // `Entity.cs:50-55` — `Center` uses `(float)width / 2f` (float
+    // halves, not integer `width / 2`).
+    (p.x + p.width as f32 / 2.0, p.y + p.height as f32 / 2.0)
 }
 
 /// `Collision.CanHit(Center,1,1,player.Center,1,1)` — the ported LOS.
@@ -287,7 +289,7 @@ fn in_world5(world: &World, x: i32, y: i32) -> bool {
     x >= 5 && x < world.width - 5 && y >= 5 && y < world.height - 5
 }
 
-/// The collideX/Y bounce (`:37887-37910` and the state-2 twin):
+/// The collideX/Y bounce (`:38298-38321` and the state-2 twin):
 /// `velocity *= (0 − oldVelocity) × 0.5`, the ±4 caps — the C#'s
 /// literal product (a velocity-squared reflect, NOT a plain flip).
 fn bounce(v: f32, old_v: f32) -> f32 {
@@ -301,7 +303,7 @@ fn bounce(v: f32, old_v: f32) -> f32 {
     r
 }
 
-/// One fixed step of the aiStyle-88 arm (`NPC.cs:37827-38351`), in
+/// One fixed step of the aiStyle-88 arm (`NPC.cs:38238-38767`), in
 /// C# order. `npc` is the Mothron (type 477 — the census's only
 /// kind). The caller owns the raw flight integration and drains the
 /// requests.
@@ -316,10 +318,10 @@ pub fn style88_step(npc: &mut Npc, env: &mut Style88Env<'_>) -> Style88Outcome {
         damage: def_damage,
         ..Default::default()
     };
-    // `:37830-37833` — the head.
+    // `:38240-38244` — the head.
     out.no_tile_collide = false;
     out.knock_back_resist = Some(knockback_scaled(0.2, env.difficulty));
-    // `:37834-37866` — the eclipse/target gates (netMode != 1 folds
+    // `:38245-38277` — the eclipse/target gates (netMode != 1 folds
     // true, the solo session).
     if !env.eclipse {
         if npc.ai[0] != -1.0 {
@@ -353,14 +355,14 @@ pub fn style88_step(npc: &mut Npc, env: &mut Style88Env<'_>) -> Style88Outcome {
         }
     }
     if npc.ai[0] == -1.0 {
-        // `:37867-37873` — the flee.
+        // `:38278-38284` — the flee.
         npc.vx = (npc.vx * 9.0 + 0.0) / 10.0;
         npc.vy = (npc.vy * 9.0 + -8.0) / 10.0;
         out.no_tile_collide = true;
         npc.dont_take_damage = true;
         out.dont_take_damage = Some(true);
     } else if npc.ai[0] == 0.0 {
-        // `:37874-37975` — the hover.
+        // `:38285-38386` — the hover.
         target_closest(npc, env.world, env.players, true, 88, env.ticker);
         let p = target_of(npc, env.players);
         let (pcx, pcy) = candidate_center(p);
@@ -405,7 +407,7 @@ pub fn style88_step(npc: &mut Npc, env: &mut Style88Env<'_>) -> Style88Outcome {
                 npc.vy *= 1.05;
             }
         }
-        // `:37941-37974` — the attack timer + the re-roll loop.
+        // `:38352-38385` — the attack timer + the re-roll loop.
         npc.ai[1] += 1.0;
         if npc.just_hit {
             npc.ai[1] += env.rng.next_range(10, 30) as f32;

@@ -429,11 +429,21 @@ fn chlorophyte_homing(
 
 /// The movement half — the port's per-axis destination-box probe (the
 /// `ai_style1_flight` stand-in, `HandleMovement`'s default arm
-/// `:19849-19853`) with the two bounce arms substituted: the 36's
-/// one-bounce reflect (`:19278-19298`) and the 285's bounce + re-target
-/// (`:18563-18591`). The C# `lastVelocity` is the PRE-collision velocity
-/// (`:17587`); the port's probe reads the blocked axis the same way the
+/// `:19869-19873`) with the two bounce arms substituted: the 36's
+/// one-bounce reflect (`:19297-19317`) and the 285's bounce + re-target
+/// (`:18580-18608`). The C# `lastVelocity` is the PRE-collision velocity
+/// (`:17601`); the port's probe reads the blocked axis the same way the
 /// typhoon 409 arm does (projectile.rs `ai_typhoon`).
+///
+/// Wet ordering (C# `HandleMovement`): the wet arm (`:17626-17669`)
+/// resolves `TileCollision` and the pre-bounce `wetVelocity` BEFORE the
+/// type bounce arms rewrite `velocity` (`:19297-19317` / `:18580-18608`),
+/// and `UpdatePosition` integrates that stored `wetVelocity`
+/// (`:20460-20463`); dry ticks integrate the post-bounce `velocity`
+/// (`:20464-20466`). So on a wet blocked tick the wet step runs first
+/// (write-back + displacement), the bounce only rewrites `p.vel` for the
+/// following ticks, and the killing bounce returns before `UpdatePosition`
+/// (`:18589-18590`).
 fn move_bullet(p: &mut Projectile, world: &World, npcs: &[Npc], local_immunity: &[i32]) {
     if !p.tile_collide {
         let free_disp = crate::projectile_wet::free_move_velocity(p);
@@ -446,18 +456,28 @@ fn move_bullet(p: &mut Projectile, world: &World, npcs: &[Npc], local_immunity: 
     let hit_x = crate::player::collides_rect(world, nx, p.pos.y, p.w, p.h);
     let hit_y = crate::player::collides_rect(world, p.pos.x, ny, p.w, p.h);
     if !hit_x && !hit_y {
-        // S1-P-i57 — the unblocked move rides `:20441`'s wet swap
-        // (`wet_velocity`: the `:17612-17655` drag while wet).
+        // S1-P-i57 — the unblocked move rides `:20460-20467`'s wet swap
+        // (`wet_velocity_mut`: TileCollision + the `:17626-17669` drag).
         let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
         p.pos += wet_disp;
         return;
     }
+    // `:17626-17669` — the wet arm runs BEFORE the bounce arms
+    // (`:19297-19317` / `:18580-18608`) rewrite `velocity`; the
+    // displacement is the pre-bounce `wetVelocity` `UpdatePosition`
+    // integrates (`:20460-20463`). `None` (dry) ⇒ the arms integrate the
+    // post-bounce `velocity` (`:20464-20466`).
+    let wet_disp = if p.wet {
+        Some(crate::projectile_wet::wet_velocity_mut(p, world))
+    } else {
+        None
+    };
     match p.kind {
-        // `:19278-19298` — the MeteorShot bounce: while `penetrate > 1`
+        // `:19297-19317` — the MeteorShot bounce: while `penetrate > 1`
         // the shot reflects the blocked axis at FULL strength
         // (`0f - lastVelocity`), spends one penetrate and lives; at
         // `penetrate <= 1` it dies. The `HitTiles` + `SoundID.Item10`
-        // (`:19282-19283`) ride the cue queue (the dust is SKIPPED).
+        // (`:19301-19302`) ride the cue queue (the dust is SKIPPED).
         METEOR_SHOT => {
             if p.penetrate > 1 {
                 p.wants_sound = Some((2, 10, p.pos.x, p.pos.y, 0.0, 1.0));
@@ -468,23 +488,23 @@ fn move_bullet(p: &mut Projectile, world: &World, npcs: &[Npc], local_immunity: 
                 if hit_y {
                     p.vel.y = -last.y;
                 }
-                // The C# `UpdatePosition` (`:20445`) integrates the
-                // POST-bounce velocity on the bounce tick (the typhoon
-                // precedent); the probe's blocked-axis stand-in keeps
-                // the other axis sliding. S1-P-i57: the wet arm rides
-                // `wet_velocity` (`:20441` — the `:17612-17655` drag).
-                let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
-                p.pos += wet_disp;
+                // The bounce tick's integrate: the pre-bounce wet
+                // displacement while wet, else the post-bounce velocity
+                // (`UpdatePosition` `:20460-20467`).
+                match wet_disp {
+                    Some(d) => p.pos += d,
+                    None => p.pos += p.vel,
+                }
             } else {
                 kill(p);
             }
         }
-        // `:18563-18591` — the NanoBullet bounce: `ai[1]++`; the FIRST
+        // `:18580-18608` — the NanoBullet bounce: `ai[1]++`; the FIRST
         // bounce (`ai[1] == 1f`) scales the damage ×0.66 (the `(int)`
         // truncation); the SECOND (`ai[1] >= 2f`) kills BEFORE the
         // reflect. The reflect is full-strength on each blocked axis,
         // then `FindTargetWithLineOfSight()` (the 800f default,
-        // `:45627-45660`) re-aims the velocity at the nearest chaseable
+        // `:46443-46476`) re-aims the velocity at the nearest chaseable
         // NPC with a clear line and no local immunity — the speed
         // survives (`DirectionTo(...).SafeNormalize(-UnitY) *
         // velocity.Length()`).
@@ -517,7 +537,7 @@ fn move_bullet(p: &mut Projectile, world: &World, npcs: &[Npc], local_immunity: 
                 let c = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
                 let speed = p.vel.length();
                 let dir = tc - c;
-                // `SafeNormalize(-Vector2.UnitY)` (`:18588`): a zero
+                // `SafeNormalize(-Vector2.UnitY)` (`:18605`): a zero
                 // delta (the centre exactly on the NPC) falls back to
                 // (0, -1).
                 let dir = if dir == Vec2::ZERO {
@@ -527,13 +547,16 @@ fn move_bullet(p: &mut Projectile, world: &World, npcs: &[Npc], local_immunity: 
                 };
                 p.vel = dir * speed;
             }
-            // S1-P-i57 — the nano-bullet's bounce-tick integrate rides
-            // `:20441`'s wet swap (`wet_velocity`).
-            let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
-            p.pos += wet_disp;
+            // S1-P-i57 — the bounce-tick integrate: the pre-bounce wet
+            // displacement while wet, else the post-bounce velocity
+            // (`:20460-20467`).
+            match wet_disp {
+                Some(d) => p.pos += d,
+                None => p.pos += p.vel,
+            }
         }
         // Every other special bullet keeps the generic kill-on-tile
-        // default arm (`:19849-19853`'s `position += velocity; Kill()`
+        // default arm (`:19869-19873`'s `position += velocity; Kill()`
         // — the port's probe stand-in kills without the final step, the
         // ai_style1_flight convention, byte-identical to slices A/B/C).
         _ => kill(p),
@@ -541,7 +564,7 @@ fn move_bullet(p: &mut Projectile, world: &World, npcs: &[Npc], local_immunity: 
 }
 
 /// The port's death convention plus `Kill()`'s `num = timeLeft` capture
-/// (`:70649`, taken BEFORE the `:70650` zeroing) — the pool's death
+/// (`:71798`, taken BEFORE the `:71799` zeroing) — the pool's death
 /// hooks read `kill_time_left`.
 fn kill(p: &mut Projectile) {
     p.kill_time_left = p.time_left;
@@ -549,15 +572,15 @@ fn kill(p: &mut Projectile) {
     p.time_left = 0;
 }
 
-/// `StatusNPC`'s special-bullet debuff arms (`Projectile.cs:11537-11551`
-/// + `:11665-11677`), called from `damage_pve`'s
-/// `special_bullet_status_npc` at the StatusNPC position (`:13580` —
-/// BEFORE `StrikeNPC` `:13649`). The C# order: the 287 Midas and the 285
+/// `StatusNPC`'s special-bullet debuff arms (`Projectile.cs:11475-11489`
+/// + `:11605-11617`), called from `damage_pve`'s
+/// `special_bullet_status_npc` at the StatusNPC position (`:13561` —
+/// BEFORE `StrikeNPC` `:13630`). The C# order: the 287 Midas and the 285
 /// Confused roll are standalone `if`s ABOVE the else-if chain; the
 /// 104/279/283 arms are chain members (mutually exclusive — one kind
 /// hits one arm).
 ///
-/// RNG: the 285's `Main.rand.Next(3) == 0` (`:11543`) is ONE draw per
+/// RNG: the 285's `Main.rand.Next(3) == 0` (`:11481`) is ONE draw per
 /// landed hit on the pass's `UpdateProjectiles` stream — 180 ticks on a
 /// zero, 60 otherwise. Every other arm here is draw-free.
 pub(crate) fn bullet_on_hit_debuffs(
@@ -565,11 +588,11 @@ pub(crate) fn bullet_on_hit_debuffs(
     npc: &mut Npc,
     rng: &mut dyn tr_core::loot::DropRng,
 ) {
-    // `:11537-11540` — GoldenBullet: Midas 72, 120 ticks.
+    // `:11475-11478` — GoldenBullet: Midas 72, 120 ticks.
     if kind == GOLDEN_BULLET {
         npc.buffs.add_buff(72, 120);
     }
-    // `:11541-11551` — NanoBullet: Confused 31, `Next(3) == 0` → 180
+    // `:11479-11489` — NanoBullet: Confused 31, `Next(3) == 0` → 180
     // else 60.
     if kind == NANO_BULLET {
         if rng.next_range(0, 3) == 0 {
@@ -578,16 +601,16 @@ pub(crate) fn bullet_on_hit_debuffs(
             npc.buffs.add_buff(31, 60);
         }
     }
-    // The else-if chain (`:11665-11677`) — the ported members only (the
+    // The else-if chain (`:11605-11617`) — the ported members only (the
     // 95/103/482, 278/280 and 282 siblings are unported kinds).
     if kind == CURSED_BULLET {
-        // `:11665-11668` — CursedInferno 39, 420 ticks.
+        // `:11605-11608` — CursedInferno 39, 420 ticks.
         npc.buffs.add_buff(39, 420);
     } else if kind == ICHOR_BULLET {
-        // `:11669-11672` — Ichor 69, 600 ticks.
+        // `:11609-11612` — Ichor 69, 600 ticks.
         npc.buffs.add_buff(69, 600);
     } else if kind == VENOM_BULLET {
-        // `:11673-11677` — Venom 70 (600) + PotentAcid 395 (120).
+        // `:11613-11617` — Venom 70 (600) + PotentAcid 395 (120).
         npc.buffs.add_buff(70, 600);
         npc.buffs.add_buff(395, 120);
     }
@@ -595,7 +618,7 @@ pub(crate) fn bullet_on_hit_debuffs(
 
 /// The 283 VenomBullet's death-burst debuff spread (`StatusNPC` called
 /// from the burst's three `Damage()` walks through the
-/// `type == 283 && !active` early arm, `Projectile.cs:12810-12814`): the
+/// `type == 283 && !active` early arm, `Projectile.cs:12762-12766`): the
 /// hit NPC takes Venom 70 (600) + PotentAcid 395 (120) and NOTHING else
 /// — the early return skips the strike, the crit/variance rolls and the
 /// rest of StatusNPC. Draw-free (the pool's `venom_spread_walk` calls it
@@ -688,8 +711,10 @@ mod tests {
     }
 
     /// The Lead-staged rows are the verbatim `SetDefaults` slices
-    /// (`Projectile.cs:1182-1197` / `:1715-1742` / `:1915-1928` /
-    /// `:2948-2961` / `:3238-3254` / `:3650-3663` / `:3699-3771`).
+    /// (`Projectile.cs:1211-1226` 36 / `:1746-1759` 89 / `:1946-1959` 104 /
+    /// `:2982-2995` 207 / `:3272-3288` 242 / `:3684-3697` 279 /
+    /// `:3733-3746` 283 / `:3747-3760` 284 / `:3761-3774` 285 /
+    /// `:3775-3791` 286 / `:3792-3805` 287 / `:9394-9407` 981).
     #[test]
     fn s1_p_i18_the_rows_are_verbatim() {
         let m = proj_data(METEOR_SHOT).unwrap();
@@ -748,8 +773,8 @@ mod tests {
         }
     }
 
-    /// The resting counters (`:55952-55980`): 36/89/104/242/279/283-287
-    /// hold `ai[0]` at 0; the 207 counts (`:56038-56041`, not on the
+    /// The resting counters (`:56908-56943`): 36/89/104/242/279/283-287
+    /// hold `ai[0]` at 0; the 207 counts (`:57001-57004`, not on the
     /// list). One sub-step at (2, 0) in open air.
     #[test]
     fn s1_p_i18_the_counters_rest_except_the_chlorophyte() {
@@ -768,7 +793,7 @@ mod tests {
         assert_eq!(ch.vel.y, 0.0, "the homing block consumes the gravity chain");
     }
 
-    /// The 242 fade (`:55660-55671`): speed 10 → `(byte)(10.0 * 0.9)` = 9
+    /// The 242 fade (`:56609-56620`): speed 10 → `(byte)(10.0 * 0.9)` = 9
     /// per sub-step; 255 → 246 after one. The floor clamps at 0.
     #[test]
     fn s1_p_i18_the_high_velocity_fades_by_the_truncated_speed_product() {
@@ -855,7 +880,7 @@ mod tests {
         assert_eq!(p.vel.x, vx, "no steer without a lock");
     }
 
-    /// The 36 bounce (`:19278-19298`): penetrate 2 → the first blocked
+    /// The 36 bounce (`:19297-19317`): penetrate 2 → the first blocked
     /// move reflects the blocked axis at full strength, spends one
     /// penetrate and queues Item10; the second blocked move kills.
     #[test]
@@ -888,7 +913,7 @@ mod tests {
         assert_eq!(p.time_left, 0);
     }
 
-    /// The 285 bounce (`:18563-18591`): the first bounce scales the
+    /// The 285 bounce (`:18580-18608`): the first bounce scales the
     /// damage ×0.66 (`(int)` truncation: 100 → 66), reflects and
     /// re-targets; the second kills BEFORE the reflect.
     #[test]
@@ -919,7 +944,7 @@ mod tests {
         assert_eq!(p.damage, 66, "no second scale");
     }
 
-    /// The 285 re-target (`:18583-18590` + `:45627-45660`): a chaseable
+    /// The 285 re-target (`:18600-18607` + `:46443-46476`): a chaseable
     /// NPC inside the Euclidean 800 with a clear line re-aims the
     /// reflected velocity at it, the speed surviving.
     #[test]
@@ -943,14 +968,14 @@ mod tests {
         // The reflected (-4, 0) re-aims at the slime centre (188, 260) from
         // the post-set-defaults box centre (188.5, 162.5): the NANO_BULLET
         // row is the 5x5 box `(int)(4 * 1.3)` (`Projectile.cs:10727-10728`,
-        // `:3761-3773`), so the direction is (-0.5, 97.5) normalized x 4.
+        // `:3761-3774`), so the direction is (-0.5, 97.5) normalized x 4.
         let want = Vec2::new(-0.5, 97.5).normalize() * 4.0;
         assert!((p.vel.x - want.x).abs() < 1e-4, "vx {} want {}", p.vel.x, want.x);
         assert!((p.vel.y - want.y).abs() < 1e-4, "vy {} want {}", p.vel.y, want.y);
         assert!((p.vel.length() - 4.0).abs() < 1e-4, "the speed survives");
     }
 
-    /// The on-hit debuffs (`StatusNPC` `:11537-11551` + `:11665-11677`):
+    /// The on-hit debuffs (`StatusNPC` `:11475-11489` + `:11605-11617`):
     /// the durations and the 285's one-draw Confused roll. The roll is
     /// mirrored on a clone stream — the raw value pins the branch.
     #[test]
@@ -992,7 +1017,7 @@ mod tests {
         assert!(!n.buffs.has_buff(31));
     }
 
-    /// The 283 burst spread (`:12810-12814` → StatusNPC): Venom +
+    /// The 283 burst spread (`:12762-12766` → StatusNPC): Venom +
     /// PotentAcid only, draw-free.
     #[test]
     fn s1_p_i18_the_venom_burst_spreads_both_debuffs() {
@@ -1047,7 +1072,7 @@ mod tests {
         fn next_float(&mut self) -> f32 { 0.5 }
     }
 
-    /// The 981 row (`Projectile.cs:9340-9353`): 4x4, aiStyle 1, friendly,
+    /// The 981 row (`Projectile.cs:9394-9407`): 4x4, aiStyle 1, friendly,
     /// penetrate 1, light 0.5, alpha 255, scale 1.2, timeLeft 600, ranged,
     /// extraUpdates 1; the stock tileCollide true stands. WRITTEN NOT RUN.
     #[test]
@@ -1057,15 +1082,15 @@ mod tests {
         assert_eq!((d.time_left, d.extra_updates), (600, 1));
         assert!(d.tile_collide);
         assert_eq!((d.alpha, d.scale), (255, 1.2));
-        assert!(d.ranged && !d.melee && !d.magic, ":9351 ranged only");
+        assert!(d.ranged && !d.melee && !d.magic, ":9405 ranged only");
         assert!(!d.ignore_water, "the arm writes no ignoreWater");
         assert!(!d.uses_local_immunity && !d.uses_id_static_immunity);
-        assert_eq!(crate::projectile::set_defaults_light(SILVER_BULLET), 0.5, ":9347");
+        assert_eq!(crate::projectile::set_defaults_light(SILVER_BULLET), 0.5, ":9401");
         assert!(covers(SILVER_BULLET), "the module owns the 981 arm");
     }
 
-    /// The resting counter (`:56030` — the 981 is on the `flag3 = false`
-    /// list) + the drip gate (`:56746`): ONE `Next(6)` per sub-step on the
+    /// The resting counter (`:56993` — the 981 is on the `flag3 = false`
+    /// list) + the drip gate (`:57709`): ONE `Next(6)` per sub-step on the
     /// pass stream, the dust-279 body skipped; the flight stays straight
     /// (no gravity — the generic `ai[0] >= 15` arm never fires). WRITTEN
     /// NOT RUN.
@@ -1075,20 +1100,20 @@ mod tests {
         let mut p = proj(SILVER_BULLET, 2.0, 0.0);
         let mut rng = Script { rolls: vec![0], draws: Vec::new() };
         super::step(&mut p, &w, &[], &[0; 256], &mut rng);
-        assert_eq!(p.ai[0], 0.0, "the counter rests (:56030)");
+        assert_eq!(p.ai[0], 0.0, "the counter rests (:56993)");
         assert_eq!(p.vel.y, 0.0, "no gravity");
-        assert_eq!(rng.draws, vec![(0, 6)], "the one Next(6) (:56746)");
-        // The rotation tail: Atan2(0, 2) + 1.57 (`:57748-57751`).
+        assert_eq!(rng.draws, vec![(0, 6)], "the one Next(6) (:57709)");
+        // The rotation tail: Atan2(0, 2) + 1.57 (`:58713-58716`).
         assert!((p.rot - 1.57).abs() < 1e-6);
         // The movement: the free step integrates (2, 0).
         assert_eq!(p.pos, Vec2::new(10.0 * TILE_PX + 2.0, 10.0 * TILE_PX));
     }
 
-    /// The tile contact kills (the blocked-move default `:19849-19853`,
+    /// The tile contact kills (the blocked-move default `:19869-19873`,
     /// the module's probe stand-in). The Kill arm's `HitTiles` + Item10
-    /// (`:76040-76043`) skip with the module's death-hook sound convention
-    /// (the common bullet arm `:76035-76039` precedent); the
-    /// SilverBulletSparkle particle request (`:76044-76048`) skips with
+    /// (`:77664-77665`) skip with the module's death-hook sound convention
+    /// (the common bullet arm `:77662-77666` precedent); the
+    /// SilverBulletSparkle particle request (`:77671-77675`) skips with
     /// the particle layer. WRITTEN NOT RUN.
     #[test]
     fn w4_d1_the_silver_bullet_dies_on_tile_contact() {

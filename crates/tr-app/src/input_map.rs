@@ -604,12 +604,12 @@ pub fn map_action_for(binds: &[String; MAP_BIND_COUNT], code: KeyCode) -> Option
 /// onto the scanned list (`PlayerInput.cs:1511-1521`) and feeds the joined
 /// list to `KeyConfiguration.Processkey` (`:1539`), so a row rebound to
 /// `Mouse1`-`Mouse5` fires `TriggersSet.control*` like any key. Live hold
-/// sites therefore use [`is_bound_hold`]; **c0662 PARTIAL**: the remaining
-/// keyboard-only polls are outside this file and still read `is_bound`
-/// (`Action::Inventory` `app/loop.rs:2918`, `Action::Smart` `app/loop.rs:944`,
-/// `:1462`, `:3099`, `Action::Torch` `app/clicks.rs:604`; plus the front-end
-/// `flow.rs:2611`, `:2681`). Routing those through `is_bound_hold` / the
-/// mouse press arm is the cross-file remainder.
+/// sites therefore use [`is_bound_hold`] and the press-edge sites read
+/// [`is_bound_mouse`] / `App::world_mouse_press` (`app/loop.rs`) beside this
+/// helper (`c5724`-`c5736`). The remaining keyboard-event-only predicates
+/// (`app/loop.rs` `front_movement_key`, `app/flow.rs`
+/// `world_load_movement_key`) keep `is_bound` because they test a physical
+/// key event, not a held trigger.
 pub fn is_bound(binds: &[String; BIND_COUNT], action: Action, code: KeyCode) -> bool {
     binds[action.index()].as_str() == key_name(code)
 }
@@ -810,8 +810,8 @@ mod tests {
     /// c0663 — `PlayerInput.MouseKeys` names all five buttons
     /// (`PlayerInput.cs:1435-1459`), and `is_bind_name` already accepts every
     /// one of them, so a `Mouse3`/`Mouse5` row is a valid bind string and
-    /// resolves through `is_bound_mouse` (the gameplay hold wiring through
-    /// `MouseHeld` is the cross-file remainder).
+    /// resolves through `is_bound_mouse` / `is_bound_hold` (`MouseHeld`
+    /// carries middle/forward, fed by the winit handler in `app/loop.rs`).
     #[test]
     fn c0663_mouse_key_names_cover_all_five_buttons() {
         assert_eq!(mouse_key_name(MouseButton::Left), Some("Mouse1"));

@@ -1930,10 +1930,10 @@ fn draw_background_draw_magma_transition(
     }
 }
 
-/// `Main.DrawBackground_DrawMagmaLayer` (`Main.cs:52856`): the animated hell backdrop
+/// `Main.DrawBackground_DrawMagmaLayer` (`Main.cs:54317`): the animated hell backdrop
 /// (`Background_125..127`, three 96 px frames cycled by `Main.magmaBGFrame`) from
 /// `magmaLayer` down to the underworld floor, then the hell floor row
-/// (`Background_185..187`) that pins `hellBlackBoxBottom` (`Main.cs:53063`).
+/// (`Background_185..187`) that pins `hellBlackBoxBottom` (`Main.cs:54525`).
 #[allow(clippy::too_many_arguments)]
 fn draw_background_draw_magma_layer(
     r: &mut SpriteRenderer,
@@ -1960,20 +1960,20 @@ fn draw_background_draw_magma_layer(
     old: &UgOld<'_>,
 ) {
     let _ = draw_offset;
-    // The 9-slice/4-slice smoothing branches (`Main.cs:52910-53049`) draw the real
+    // The 9-slice/4-slice smoothing branches (`Main.cs:54373-54515`) draw the real
     // sub-quad grid below. The magma FIELD has NO
-    // overlay twin in ANY arm (`backTexture[5]` draws at `:53002/:53033/:53041/:53049`
+    // overlay twin in ANY arm (`backTexture[5]` draws at `:54464/:54495/:54503/:54511`
     // never pair with `oldBackTexture[5]` — the C# never fades the animated hell
-    // field itself); only the hell FLOOR row (slot 6) fades (`:53075-53082`).
+    // field itself); only the hell FLOOR row (slot 6) fades (`:54537-54545`).
     let Some(tex) = back_texture(sky, back[5]) else {
         return;
     };
     let screen_pos = camera - screen * 0.5;
-    // Main.cs:52860: the sheet top sits 600 px (− 8) below the magma layer.
+    // Main.cs:54322: the sheet top sits 600 px (− 8) below the magma layer.
     state.top_y = (magma_layer * 16.0) as f32 - screen_pos.y + 16.0 + 600.0 - 8.0;
-    let num: f32 = 128.0; // Main.cs:52862
+    let num: f32 = 128.0; // Main.cs:54324
     if !(magma_layer * 16.0 <= (screen_pos.y + screen.y) as f64) {
-        return; // Main.cs:52863-52865
+        return; // Main.cs:54325-54328
     }
     let PassPrologue {
         start_x,
@@ -1983,7 +1983,7 @@ fn draw_background_draw_magma_layer(
     state.start_x = start_x;
     state.loops = loops;
     let mut flag = false;
-    // Main.cs:52868-52878.
+    // Main.cs:54331-54340.
     if magma_layer * 16.0 + (screen.y as f64) < (screen_pos.y - 16.0) as f64 {
         state.start_y = (ieee_remainder_f64(state.top_y as f64, block_h as f64) - block_h as f64)
             as i32 as f32;
@@ -1992,20 +1992,20 @@ fn draw_background_draw_magma_layer(
         state.start_y = state.top_y as i32 as f32;
         state.loops_y = ((screen.y - state.top_y) / block_h) as i32 + 1;
     }
-    // Main.cs:52879-52883: the sheet stops at the underworld floor
+    // Main.cs:54341-54345: the sheet stops at the underworld floor
     // (`Main.UnderworldLayer = maxTilesY - 200`, `Main.cs:2790`).
     let underworld_px = (world.height - 200) as f32 * 16.0;
     if underworld_px < screen_pos.y + screen.y {
         state.loops_y = ((underworld_px - screen_pos.y - state.start_y) / block_h).ceil() as i32;
         flag = true;
     }
-    // Main.cs:52884-52885: the magma pass scales the q thresholds ×1.5.
+    // Main.cs:54346-54347: the magma pass scales the q thresholds ×1.5.
     let (q1, q2) = ((q1 as f64 * 1.5) as i32, (q2 as f64 * 1.5) as i32);
     for i in 0..state.loops {
         for j in 0..state.loops_y {
             for k in 0..(num as i32 / 16) {
                 for l in 0..6 {
-                    // Main.cs:52898-52900: the light is sampled on the hardcoded
+                    // Main.cs:54361-54363: the light is sampled on the hardcoded
                     // 96 px pitch (= backgroundHeight[2]).
                     let sample_y = state.start_y + j as f32 * 96.0 + l as f32 * 16.0 + 8.0;
                     let cell_x = state.start_x + num * i as f32 + 16.0 * k as f32;
@@ -2013,7 +2013,7 @@ fn draw_background_draw_magma_layer(
                     let tx = ((sample_x + screen_pos.x) / 16.0) as i32;
                     let ty = ((sample_y + screen_pos.y) / 16.0) as i32;
                     if !in_world_1(world, tx, ty) {
-                        continue; // Main.cs:52901
+                        continue; // Main.cs:54364
                     }
                     let c = light.get(tx, ty);
                     if magma_cell_skipped(
@@ -2025,12 +2025,12 @@ fn draw_background_draw_magma_layer(
                         ty,
                         world.height,
                     ) {
-                        continue; // Main.cs:52907
+                        continue; // Main.cs:54369
                     }
                     let cell_y = state.start_y + block_h * j as f32 + 16.0 * l as f32;
                     // The magma field never fades (the slot-5 census above).
                     let no_fade = UgFade { sheet: None, transition: 0.0, old_pitch: 0.0 };
-                    // `Main.cs:52911-53034`: the same 9-/4-slice gate, with the
+                    // `Main.cs:54375-54515`: the same 9-/4-slice gate, with the
                     // scaled thresholds and no transition/shimmer term.
                     let tile_active = world.tile(tx, ty).is_some_and(|t| t.active());
                     let light_mode = cave_slice_mode(
@@ -2066,9 +2066,9 @@ fn draw_background_draw_magma_layer(
         }
     }
     if !flag {
-        return; // Main.cs:53056-53057
+        return; // Main.cs:54517-54520
     }
-    // Main.cs:53058-53063: the hell floor row, pinned to the underworld floor line.
+    // Main.cs:54521-54525: the hell floor row, pinned to the underworld floor line.
     // Same 128 px block as the field above, so the phase repeats the prologue.
     let PassPrologue { start_x, loops, .. } = pass_prologue(screen, screen_pos, num, cave_parallax);
     state.start_x = start_x;
@@ -2078,7 +2078,7 @@ fn draw_background_draw_magma_layer(
     let Some(bottom) = back_texture(sky, back[6]) else {
         return;
     };
-    // `Main.cs:53075-53082`: the hell floor row fades like the other single-row
+    // `Main.cs:54537-54545`: the hell floor row fades like the other single-row
     // passes — no `j` row term, the fade's pitch never applies.
     let floor_fade = old.fade(6, bottom.h);
     for i in 0..state.loops {
@@ -2306,9 +2306,9 @@ pub(crate) fn front_layers(
 /// after `SetBackgroundOffsets` and BEFORE the per-id nudges /
 /// `GetLayerYOffset` (`Main.cs:61726`, `:61898`, `:61896`…). The seven
 /// standard chains use `[320, 400, 480]` / `[0, -80, -120]` (corrupt
-/// `Main.cs:61898/61930/61961`, jungle `:62624/62655/62683`, hallow
+/// `Main.cs:62808/62833/62878`, jungle `:62624/62655/62683`, hallow
 /// `:62474/62502/62533`, snow `:61999/62024/62052`, crimson
-/// `:62808/62833/62878`, mushroom `:61726/61793/61853`); desert uses
+/// `:61898/61930/61961`, mushroom `:61726/61793/61853`); desert uses
 /// `[320, 480, 480]` / `[0, -120, -120]` (`:62716/62740/62767`). The shifts
 /// ACCUMULATE (`bgStartX -= …`), so a later per-id write (`175`: `-1000`,
 /// `:61969`) must add to the menu shift rather than replace it.
@@ -2666,7 +2666,7 @@ pub(crate) fn bg_offsets(id: i32) -> Option<(Option<f32>, Option<f32>, i32, i32)
     })
 }
 
-/// `Main.DrawSurfaceBG_GetLayerYOffset` (`Main.cs:59740-59797`), the complete
+/// `Main.DrawSurfaceBG_GetLayerYOffset` (`Main.cs:61419-61476`), the complete
 /// switch: the jungle 59 nudge, the forest-set ids (W4-g70), the snow/ocean
 /// mountain ids (W4-g71) and the hallow 246/247 pair.
 pub(crate) fn layer_y_offset(id: i32) -> f32 {

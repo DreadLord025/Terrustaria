@@ -1542,6 +1542,28 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
     // `controlTorch` CopyInto and the afk counter (`:25678`), so the selection
     // machine runs only for the live local player.
     if live_player {
+        // c26691/c26692 — `Player.cs:24946` (`TriggersSet.CopyInto` copies
+        // `controlThrow`), `:25271-25356` (the hotbar digits poll and buffer a
+        // slot via `Select`) and `:25393-25396` (`dropItemCheck`) all run
+        // BEFORE `selectedItemState.Update()` (`:25397`) and before the tick's
+        // `ItemCheck_ManageRightClickFeatures` / `TryTogglingShield`
+        // (`:28494`, `:32049-32051`) zero itemAnimation/itemTime/reuseDelay.
+        // Poll the digits and run the drop gate here, reading the pre-tick
+        // timers and the pre-switch `selected`, then let `selection.update`
+        // below apply the buffered switch.
+        // `Player.controlThrow` off `Main.cThrowItem` (`Main.cs:67168`,
+        // default `T` — the settings row rebinds it; the task's "Q" is a
+        // rebind, not the seed). The fullscreen-map control clear
+        // (`Player.cs:24801`) zeroes it while the map pans; the WritingText
+        // list clear (`PlayerInput.cs:1516-1519`) gates it too.
+        app.control_throw = !text_input
+            && !map_open
+            && crate::input_map::is_bound_hold(&binds, crate::input_map::Action::Throw, app.keys.iter(), mouse);
+        app.update_hotbar_digit_keys();
+        if app.swing <= 0.0 && app.item_time <= 0.0 && app.reuse_delay <= 0.0 {
+            let right_click_drop = app.drop_right_edge;
+            crate::world_sim::items::drop_item_check(app, right_click_drop);
+        }
         // `CanChangeSelectedItemImmediately` reads the channel state as
         // it stands at `selectedItemState.Update` time — the C# runs
         // Update (`Player.cs:25397`) BEFORE ItemCheckWrapped (`:28498`), so the
@@ -2249,14 +2271,9 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         // `player.rs::update_with_grapple_pooled` calls `quick_grapple_tick`
         // with the live pool, audio, mouse world aim and owner through the
         // `QuickGrappleInputs` parameter below.
-        // `Player.controlThrow` off `Main.cThrowItem` (`Main.cs:67168`,
-        // default `T` — the settings row rebinds it; the task's "Q" is a
-        // rebind, not the seed). The fullscreen-map control clear
-        // (`Player.cs:24801`) zeroes it while the map pans; the WritingText
-        // list clear (`PlayerInput.cs:1516-1519`) gates it too.
-        app.control_throw = !text_input
-            && !map_open
-            && crate::input_map::is_bound_hold(&binds, crate::input_map::Action::Throw, app.keys.iter(), mouse);
+        // c26691/c26692 — `app.control_throw` is set at the top of the live
+        // block above, ahead of the hotbar poll and dropItemCheck
+        // (`Player.cs:24946` -> `:25271` -> `:25393`).
         // The hook runs as an aiStyle-7 projectile in the pool
         // (`AI_007_GrapplingHooks`, stepped by `update_projectiles`); this is
         // only the bridge to `GrappleMovement`'s pull — the attached hook's
@@ -2459,6 +2476,10 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             &mut app.player_step,
             crate::world_sim::step::FixedStepper::new(1.0 / 60.0, 8),
         );
+        // c26693 — `HandleBeingInChestRange` (`Player.cs:25470`) runs BEFORE
+        // the movement block (`:26873`), so the tail range probe must read
+        // the pre-movement center (the C# `Center` at `:25470`).
+        let pre_move_center = app.player.as_ref().map(|pl| pl.center());
         let mut player_owned = app.player.take().expect("the player borrow");
         let p = &mut player_owned;
         player_step.tick(dt, |step| {
@@ -2973,8 +2994,10 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     // runs BEFORE the hit sound: the Destroyer body's probe
                     // gate rides the strike's stream (the melee/proj
                     // precedent).
+                    let mech_queen_up =
+                        crate::world_sim::npcs::mech_queen_anchor(npcs).is_some();
                     if let Some(anchor) =
-                        crate::npc_ai_style37::probe_launch_on_hit(&mut npcs[idx], rng, false)
+                        crate::npc_ai_style37::probe_launch_on_hit(&mut npcs[idx], rng, mech_queen_up)
                     {
                         npcs[idx].wants_probe = Some(anchor);
                     }
@@ -4701,17 +4724,9 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         super::editing::spawn_force_clear_area(app, fx, fy);
     }
 
-    // `Player.cs:25393-25396` — `dropItemCheck` runs when `itemAnimation ==
-    // 0 && ItemTimeIsZero && reuseDelay == 0` (the port's swing/item_time/
-    // reuse_delay seconds trio). Per-frame like the hook/mount key edges
-    // above (the borrow-free tail); the throw key + the cursor-stack arms
-    // live in `world_sim/items.rs::drop_item_check`. The right-click arm is
-    // the pre-pass press edge outside every slot (`drop_right_edge`, the
-    // `mouseInterface` stand-in the players phase captures).
-    if app.swing <= 0.0 && app.item_time <= 0.0 && app.reuse_delay <= 0.0 {
-        let right_click_drop = app.drop_right_edge;
-        crate::world_sim::items::drop_item_check(app, right_click_drop);
-    }
+    // c26691 — `Player.cs:25393-25396`: `dropItemCheck` runs at the C# slot
+    // at the top of the live block (ahead of the shield raise that zeroes the
+    // timers, `:32049-32051`); the tail call here was removed.
     // `Player.cs:25428-25435` — the releaseThrow latch refresh at the tick
     // tail: held key → false, released → true. The check above read LAST
     // tick's value, so the edge fires once.
@@ -4726,7 +4741,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             p.just_dropped_an_item = false;
         }
     }
-    crate::chest::tick_open(app); // `Player.HandleBeingInChestRange` (`Player.cs:25290`/:31015-31124)
+    crate::chest::tick_open_at(app, pre_move_center); // `Player.HandleBeingInChestRange` (`Player.cs:25470`/:31015-31124), pre-movement center (c26693)
     // `Player.ChestChangeEvents` (`Player.cs:28994-29013`): the
     // per-tick close edge (`chest == -1`, `lastChest >= 0`) runs
     // `NPC.BigMimicSummonCheck`; the open edge arms the glow clear; the
@@ -4759,16 +4774,8 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         // doubled the pan/zoom and re-ran the drag delta.
         app.update_map_style_keys();
     }
-    // a13-loop-03-3 — `Player.cs:25271-25360`: the hotbar digits are POLLED
-    // every player update off the held trigger set (`PlayerInput.Triggers.
-    // Current.Hotbar1..10`), not only on the press edge; `SelectedItemState.
-    // Select` re-runs each tick and its same-slot arm clears the buffered/
-    // overridden latches + the AFK counters (`:486-501`). The C# block's
-    // only guard is `!drawingPlayerChat && !editSign && !editChest`
-    // (`:25271`) — `mapFullscreen` does NOT gate it — so this runs outside
-    // the `!map_open` arm. The press-edge arm in `App::world_key` stays for
-    // the instant cue.
-    app.update_hotbar_digit_keys();
+    // c26692 — the hotbar poll (`Player.cs:25271-25360`) moved to the top of
+    // the live selection block; it now precedes `dropItemCheck` (`:25393`).
 }
 }
 
@@ -4811,7 +4818,6 @@ mod tests {
     /// LanternNight flag (`LanternNight.cs:17-27` via `RecalculateLuck`
     /// `:29389-29392`), and the carried-kinds snapshot for the clover
     /// family's first-loop scan (`Player.cs:12983-12988`).
-    #[ignore = "stage 5: the union restored the live post-pet tick (pet/mana/stoned/revolver tails); re-derive this witness against the now-running tail"]
     #[test]
     fn w4_e26_the_luck_inputs_refresh_from_the_scene_events_and_inventory() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -4834,20 +4840,20 @@ mod tests {
             count: 1,
             prefix: 0,
         };
-        // An EMPTY slot's kind must not count (count 0 filters out).
-        app.inventory[8] = crate::item::ItemSlot {
-            kind: 5575,
-            name: "Wilted Clover",
-            count: 0,
-            prefix: 0,
-        };
+        // An EMPTY slot is the C#-normalized `type == 0` state (c26701:
+        // `UpdateEquips` reads `inventory[j].type` with NO stack-count check,
+        // `Player.cs:12985-12986`; the port's `carried_kinds` adds
+        // `.filter(|sl| sl.count > 0)` as its own representation invariant for
+        // a slot left with count 0, which C# cannot hold). Either way the
+        // Wilted Clover (5575) arm must not fire.
+        app.inventory[8] = EMPTY_SLOT;
         update_player(&mut app, 1.0 / 60.0);
         let p = app.player.as_ref().unwrap();
         assert!(p.luck_state.has_garden_gnome_nearby, "gnome copy");
         assert!(p.luck_state.lantern_night, "LanternsUp copy");
         assert!(p.carried_kinds.contains(&5574), "grid clover");
         assert!(p.carried_kinds.contains(&5576), "ammo feather");
-        assert!(!p.carried_kinds.contains(&5575), "count-0 filtered");
+        assert!(!p.carried_kinds.contains(&5575), "the empty slot (type 0) adds no kind");
         assert!(p.has_luck_lucky_clover, "the scan armed the clover");
         assert!(p.has_luck_raven_feather, "the scan armed the feather");
         assert!(!p.has_luck_wilted_clover, "the empty slot armed nothing");
@@ -4906,7 +4912,6 @@ mod tests {
     /// `UpdatePlayers` swap, `Player.cs:27801-27809`, `Main.cs:18034`), the
     /// landed HP and the buff duration match the twin replay, and no other
     /// stage stream moves (the pass's isolation).
-    #[ignore = "stage 5: the union restored the live post-pet tick (pet/mana/stoned/revolver tails); re-derive this witness against the now-running tail"]
     #[test]
     fn test_dw_4_1_the_touch_roll_draws_the_update_players_stream() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -5201,7 +5206,6 @@ mod tests {
     /// exactly as the merged `fold_orb` would: the lifted read sees it
     /// the SAME tick (the nebula counter accrues), where the pre-lift
     /// position would have read the reset's zero. WRITTEN NOT RUN.
-    #[ignore = "stage 5: the union restored the live post-pet tick (pet/mana/stoned/revolver tails); re-derive this witness against the now-running tail"]
     #[test]
     fn w4_f49_the_lifted_regen_tick_runs_after_the_wiring_seam() {
         let mut app = ammo_app();
@@ -5479,7 +5483,6 @@ mod tests {
         assert!(!app.player.as_ref().unwrap().creative_god_mode);
     }
 
-    #[ignore = "stage 5: the union restored the live post-pet tick (pet/mana/stoned/revolver tails); re-derive this witness against the now-running tail"]
     #[test]
     fn s1_c_7_the_cuffs_mana_text_drains_into_the_combat_pool() {
         // `Player.ManaEffect` (`Player.cs:4520-4529`) — the cuffs' queued
@@ -5538,7 +5541,6 @@ mod tests {
     /// `Next(20, 26)` scale + 5×6 `NewDust` draws on `UpdatePlayers`, then
     /// the tick's own revolver-decay `Next(3)` — the twin replays the whole
     /// spend. Every other stage stream stays pristine.
-    #[ignore = "stage 5: the union restored the live post-pet tick (pet/mana/stoned/revolver tails); re-derive this witness against the now-running tail"]
     #[test]
     fn w4_d79_the_mana_refill_drains_the_chime_and_five_dust_draws() {
         let mut app = ammo_app();
@@ -5625,7 +5627,6 @@ mod tests {
     /// point still lands mid-swing, but the trigger stays quiet — no chime,
     /// no burst draws. And a MUTED listener refuses the chime yet the dust
     /// loop still draws (the C# loops regardless of the play's gate).
-    #[ignore = "stage 5: the union restored the live post-pet tick (pet/mana/stoned/revolver tails); re-derive this witness against the now-running tail"]
     #[test]
     fn w4_d79_the_refill_gate_and_the_muted_dust_loop() {
         let mut app = ammo_app();
@@ -7029,8 +7030,7 @@ mod tests {
     /// at the top-left (the `Next(3)` variation + the `Next(-10, 11)`
     /// pitch after the gate) and 20 type-1 dust — each `NewDust`'s six
     /// internals then the `Next(2)` noGravity roll. The full draw chain
-    /// on `UpdatePlayers`: 2 + 20×7 = 142.
-    #[ignore = "stage 5: the union restored the live post-pet tick (pet/mana/stoned/revolver tails); re-derive this witness against the now-running tail"]
+    /// on `UpdatePlayers`: 2 + 20×7 + the Revolver `Next(3)` decay = 143.
     #[test]
     fn w4_e10_the_unstone_edge_plays_dig_and_twenty_dust() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -7052,12 +7052,16 @@ mod tests {
             generating_or_loading: false,
             server: false,
         });
-        // Tick 1: the stone edge (hurt + Dig + dust) — drains, latches
-        // last_stoned.
+        // Tick 1: UpdateBuffs scans the Petrified (156) buff and sets
+        // `stoned`; the `:25398` edge reads the previous scan, so the stone
+        // edge lands on tick 2.
         update_player(&mut app, 1.0 / 60.0);
-        // Clear the buff and the pool; re-seed so the un-stone tick's
-        // chain starts clean.
+        // Clear the buff; Tick 2 is the stone edge (hurt + Dig + dust) and
+        // ResetEffects then clears `stoned` (`:25672`).
         app.player.as_mut().unwrap().buffs.clear_buff(156);
+        update_player(&mut app, 1.0 / 60.0);
+        // Tick 3 is the un-stone edge (Dig + 20 dust, no hurt): clean the
+        // pool and re-seed so the chain starts clean.
         app.dust = tr_core::particles::DustPool::new();
         let seed = 0x5354_4F4Ei32;
         *app.rngs.stream(RngKey::UpdatePlayers) = UnifiedRandom::new(seed);
@@ -7089,10 +7093,13 @@ mod tests {
                 no_gravity += 1;
             }
         }
+        // `ItemCheck`'s non-Revolver `Main.rand.Next(3)` decay (`Player.cs:
+        // 43105-43108`) follows the stone drain once `CCed` is clear.
+        let _ = twin.next_max(3);
         assert_eq!(
             *app.rngs.stream(RngKey::UpdatePlayers),
             twin,
-            "2 + 20x7 draws, exact order"
+            "2 + 20x7 + revolver draws, exact order"
         );
         let flagged = active
             .iter()
@@ -7525,6 +7532,9 @@ mod tests {
             // heal clamps to the field's default.
             p.stat_life_max2 = 200;
         }
+        // C# `Player.releaseQuickHeal` starts false (not ready, `Player.cs:1754`):
+        // the unheld first tick arms the inverted prev latch.
+        update_player(&mut app, 1.0 / 60.0);
         app.keys.insert(KeyCode::KeyH);
         update_player(&mut app, 1.0 / 60.0);
         let p = app.player.as_ref().unwrap();
@@ -7585,6 +7595,8 @@ mod tests {
             // `Player.cs:18489` — the ResetEffects mirror (see the 3600 test).
             p.stat_life_max2 = 200;
         }
+        // Unheld first tick arms the releaseQuickHeal latch (C# starts not ready).
+        update_player(&mut app, 1.0 / 60.0);
         app.keys.insert(KeyCode::KeyH);
         update_player(&mut app, 1.0 / 60.0);
         let p = app.player.as_ref().unwrap();
@@ -7594,7 +7606,6 @@ mod tests {
         assert_eq!(p.buffs.buff_time[sick], 1799, "the mushroom delay");
     }
 
-    #[ignore = "stage 5: the union restored the live post-pet tick (pet/mana/stoned/revolver tails); re-derive this witness against the now-running tail"]
     #[test]
     fn s1_p_i54_quick_heal_strange_brew_draws_sound_delay_heal_iframe() {
         // RNG order (`UpdatePlayers`): the single UseSound play's case-2
@@ -8127,6 +8138,10 @@ mod tests {
             generating_or_loading: false,
             server: false,
         });
+        // Unheld first tick arms the releaseQuickMana latch (C# starts not ready,
+        // `Player.cs:1752`); re-zero the bar so the regen of that tick is gone.
+        tick_ammo(&mut app);
+        app.player.as_mut().unwrap().mana = 0;
         app.keys.insert(KeyCode::KeyJ); // the default cMana bind
         tick_ammo(&mut app);
         // The press drank: 50 restored, plus at most a few regen points the
@@ -8934,6 +8949,9 @@ mod w4_d80_vampire_sizzle_tests {
             // observable after it.
             p.respawn_timer = 3600;
         }
+        // Arm both latches on an unheld live tick first (C# `releaseQuickHeal`/
+        // `releaseQuickMana` start false = not ready), then die with the keys held.
+        tick_ammo(&mut app);
         app.keys.insert(KeyCode::KeyH);
         app.keys.insert(KeyCode::KeyJ);
         tick_ammo(&mut app); // dead tick: no quick use, latches frozen
@@ -8968,6 +8986,7 @@ mod w4_d80_vampire_sizzle_tests {
         // early return precedes the quick-use block).
         let mut g = ammo_app();
         g.inventory[4] = stocked(188, 3);
+        tick_ammo(&mut g); // arm the latch on an unheld live tick
         {
             let p = g.player.as_mut().unwrap();
             p.hp = 50;
@@ -9000,6 +9019,9 @@ mod w4_d80_vampire_sizzle_tests {
                 p.mana_max = 200;
                 p.mana_max_base = 200;
             }
+            // Unheld live tick arms releaseQuickHeal/releaseQuickMana (C#
+            // latches start false = not ready, `Player.cs:1752-1754`).
+            tick_ammo(&mut app);
             app
         };
         let mut keyed = setup();
@@ -9037,6 +9059,40 @@ mod w4_d80_vampire_sizzle_tests {
             *manual.rngs.stream(RngKey::UpdatePlayers),
             "the Buff -> Heal -> Mana order draws the same stream"
         );
+    }
+
+    /// c2180-c2183 — C# `Player.releaseQuickHeal`/`releaseQuickMana`/
+    /// `releaseMount` default false (not ready, `Player.cs:1752-1762`), so a
+    /// key already held on the very first tick of a fresh player does NOT
+    /// fire; it arms only after one unheld tick (`:25000-25023`/`:25064-25075`).
+    #[test]
+    fn c2180_quick_latches_held_on_the_first_tick_do_not_fire() {
+        let mut app = ammo_app();
+        assert!(app.quick_heal_prev && app.quick_mana_prev && app.mount_prev);
+        app.inventory[4] = stocked(188, 3); // Healing Potion
+        app.inventory[5] = stocked(110, 3); // Lesser Mana Potion
+        {
+            let p = app.player.as_mut().unwrap();
+            p.hp = 50;
+            p.max_hp = 200;
+            p.stat_life_max2 = 200;
+            p.mana = 0;
+            p.mana_max = 200;
+            p.mana_max_base = 200;
+        }
+        app.keys.insert(KeyCode::KeyH);
+        app.keys.insert(KeyCode::KeyJ);
+        tick_ammo(&mut app); // first tick, keys already held: no fire
+        assert_eq!(app.inventory[4].count, 3, "no heal on the first held tick");
+        assert_eq!(app.inventory[5].count, 3, "no mana on the first held tick");
+        // One unheld tick arms the latches; the next press fires both.
+        app.keys.clear();
+        tick_ammo(&mut app);
+        app.keys.insert(KeyCode::KeyH);
+        app.keys.insert(KeyCode::KeyJ);
+        tick_ammo(&mut app);
+        assert_eq!(app.inventory[4].count, 2, "heal after release+press");
+        assert_eq!(app.inventory[5].count, 2, "mana after release+press");
     }
 
     /// F546 c2858 — `Player.cs:24736-24748`: the myPlayer tail

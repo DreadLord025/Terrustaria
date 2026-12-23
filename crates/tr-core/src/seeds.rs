@@ -175,7 +175,7 @@ pub const OPTION_TABLE: &[SeedOptionDecl] = &[
         names: &["dontdigup"],
         values: &[],
     },
-    // `WorldSeedOption_Everything.cs:44-45`
+    // `WorldSeedOption_Everything.cs:37-42`
     SeedOptionDecl {
         id: SeedOptionId::Everything,
         server_name: Some("zenith"),
@@ -192,7 +192,7 @@ pub const OPTION_TABLE: &[SeedOptionDecl] = &[
 ];
 
 /// `WorldGenerationOptions.GetOptionFromSeedText`
-/// (`WorldGenerationOptions.cs:66-83`): the translated numeric seed matches
+/// (`WorldGenerationOptions.cs:66-90`): the translated numeric seed matches
 /// `SpecialSeedValues`, the normalised text matches `SpecialSeedNames`; the
 /// walk is the registration order. `None` = a classic world (the `Normal`
 /// option).
@@ -211,7 +211,7 @@ pub fn option_for_seed_text(text: &str) -> Option<SeedOptionId> {
 }
 
 /// The nine classic world flags as the `serializedSeedsSum` bitmask
-/// (`WorldFileData.cs:157-197`): Drunk 1, NotTheBees 2, ForTheWorthy 4,
+/// (`WorldFileData.cs:169-209`): Drunk 1, NotTheBees 2, ForTheWorthy 4,
 /// Anniversary 8, DontStarve 16, Remix 32, NoTraps 64, Zenith (Everything)
 /// 128, Skyblock 256. Plain `u16` bits (the port adds no bitflags
 /// dependency); the combinators cover the reads the ports need.
@@ -291,8 +291,9 @@ impl From<u16> for SeedFlags {
 impl SeedFlags {
 
     /// The resolved flags of a seed text — the `Reset()` read
-    /// (`WorldGen.cs:11115-11123`) plus `WorldSeedOption_Everything`'s
-    /// dependency cascade (`WorldSeedOption_Everything.cs:15-58`: selecting
+    /// (`WorldGen.cs:11135-11149`, option reads `:11141-11149`) plus
+    /// `WorldSeedOption_Everything`'s dependency cascade
+    /// (`WorldSeedOption_Everything.cs:16-62`: selecting
     /// `getfixedboi` force-enables remix, drunk, not-the-bees, no-traps,
     /// don't starve, anniversary and For The Worthy; skyblock is NOT a
     /// dependency).
@@ -321,7 +322,7 @@ impl SeedFlags {
         flags
     }
 
-    /// The seven `Everything` dependencies (`WorldSeedOption_Everything.cs:23-37`).
+    /// The seven `Everything` dependencies (`WorldSeedOption_Everything.cs:22-34`).
     pub const EVERYTHING_DEPS: u16 = Self::REMIX
         | Self::DRUNK
         | Self::NOT_THE_BEES
@@ -331,20 +332,33 @@ impl SeedFlags {
         | Self::FOR_THE_WORTHY;
 
     /// The `serializedSeedsSum` bitmask round-trip (`SaveWorldFlags`,
-    /// `WorldFile.cs:1238-1250` — the nine booleans written in the
-    /// `Main.*` order).
+    /// `WorldFile.cs:1255-1266`, called at `:1251` — the nine booleans
+    /// written in the `Main.*` order).
     pub fn sum(self) -> u16 {
         self.bits()
     }
 
+    /// The serialized-sum decoder — `WorldFileData.cs:211-220`
+    /// `EnableSeedOptions`: every set bit enables that option through the
+    /// `Enabled` setter, so `WorldSeedOption_Everything`'s cascade runs in
+    /// both directions: zenith force-enables its seven dependencies
+    /// (`WorldSeedOption_Everything.cs:52-62`) and enabling all seven
+    /// enables zenith (`:44-50`).
     pub fn from_sum(bits: u16) -> Self {
-        SeedFlags { bits }
+        let mut flags = SeedFlags { bits };
+        if flags.contains(Self::ZENITH) {
+            flags |= Self::EVERYTHING_DEPS;
+        } else if flags.contains(Self::EVERYTHING_DEPS) {
+            flags |= Self::ZENITH;
+        }
+        flags
     }
 
     // --- the derived combo flags -------------------------------------------
     //
-    // `WorldGen.cs:11125-11126` and `GenVars.cs:284-286` — the Reset
-    // combinations the passes read.
+    // `WorldGen.cs:11151-11153` (assignments in `Reset()`) and
+    // `WorldBuilding/GenVars.cs:284-288` — the Reset combinations the passes
+    // read.
 
     /// `GenVars.notTheBeesAndForTheWorthyNoCelebration`.
     pub fn not_the_bees_and_for_the_worthy_no_celebration(self) -> bool {
@@ -361,8 +375,8 @@ impl SeedFlags {
     }
 
     /// `GenVars.flipInfections` — drunk && for-the-worthy && !remix
-    /// (`WorldGen.cs:11127`): the corruption/crimson tile and wall ids swap
-    /// (`:11298-11304`).
+    /// (`WorldGen.cs:11153`): the corruption/crimson stone/wall ids swap
+    /// (`:11325-11331`).
     pub fn flip_infections(self) -> bool {
         self.contains(Self::DRUNK)
             && self.contains(Self::FOR_THE_WORTHY)
@@ -400,7 +414,7 @@ impl SeedFlags {
     }
 }
 
-/// `WorldFileData.GetSerializedSeedsSum` (`WorldFileData.cs:157-197`): the
+/// `WorldFileData.GetSerializedSeedsSum` (`WorldFileData.cs:169-209`): the
 /// nine classic-seed bits (drunk 1, bees 2, worthy 4, anniversary 8, starve
 /// 16, remix 32, traps 64, zenith 128, skyblock 256). The `SeedFlags` bits
 /// are the same values, so the sum is the masked bit pattern. The 38 micro
@@ -419,17 +433,17 @@ pub fn serialized_seeds_sum(flags: SeedFlags) -> i32 {
     (flags.bits() & ALL) as i32
 }
 
-/// `WorldFileData.GetFullSeedText` (`WorldFileData.cs:123-155`): the
+/// `WorldFileData.GetFullSeedText` (`WorldFileData.cs:134-167`): the
 /// `"{size}.{gameMode+1}.{evil}.{seedsSum}.{seedText}"` share string. The
 /// size id is the exact-dimension match (1 small / 2 medium / 3 large, 0 for
-/// a custom size, `:126-137`); evil is 1 corruption / 2 crimson / 0 neither
-/// (`:138-146` — crimson overwrites corruption); `seedsSum` is
+/// a custom size, `:137-148`); evil is 1 corruption / 2 crimson / 0 neither
+/// (`:150-157` — crimson overwrites corruption); `seedsSum` is
 /// [`serialized_seeds_sum`]. `seed_text` is the already-joined
-/// `[secret|secret|...|]<base>` text the C# stores in `_seedText` (`:148`);
-/// the caller owns the optional 340 px crop (`:149-152`).
+/// `[secret|secret|...|]<base>` text the C# stores in `_seedText` (`:159`);
+/// the caller owns the optional 340 px crop (`:160-164`).
 ///
 /// A10-11: the old `serialize_seeds` emitted only that joined text (and
-/// rebuilt the secrets), so `TryApplyingCopiedSeed` (`:219-274`) could not
+/// rebuilt the secrets), so `TryApplyingCopiedSeed` (`:222-277`) could not
 /// parse it back. This is the real five-part form.
 pub fn full_seed_text(
     world_size: (i32, i32),
@@ -440,13 +454,13 @@ pub fn full_seed_text(
     seed_text: &str,
 ) -> String {
     let size = match world_size {
-        (4200, 1200) => 1, // `:126-129`
-        (6400, 1800) => 2, // `:130-133`
-        (8400, 2400) => 3, // `:134-137`
+        (4200, 1200) => 1, // `:137-140`
+        (6400, 1800) => 2, // `:141-144`
+        (8400, 2400) => 3, // `:145-148`
         _ => 0,
     };
     let evil = if has_crimson {
-        2 // `:143-146`
+        2 // `:154-157`
     } else if has_corruption {
         1
     } else {
@@ -460,7 +474,7 @@ pub fn full_seed_text(
 }
 
 /// The flag of a single option id — the `Reset()` per-option read
-/// (`WorldGen.cs:11115-11123`). `Everything` carries its seven dependencies
+/// (`WorldGen.cs:11141-11149`). `Everything` carries its seven dependencies
 /// (`WorldSeedOption_Everything.OnEnabledStateChanged`), so it resolves to
 /// the full mix rather than the zenith bit alone.
 pub fn flags_for_option(id: SeedOptionId) -> SeedFlags {
@@ -491,13 +505,18 @@ pub struct ServerConfigFlag {
 }
 
 /// `WorldGenerationOptions.TryEnablingFlagFrom` (`WorldGenerationOptions.cs:92-110`):
-/// the `seed_<server-name>=<0|1>` server-config line. The C# matches ONLY
+/// parses ONE `seed_<server-name>=<int>` server-config line. The C# requires
+/// a case-insensitive `seed_` prefix (`:95`), splits the rest on '=' demanding
+/// exactly two parts (`:99-100`) and an `int.TryParse` of the trimmed value
+/// (`:100`): the value is clamped to 0..1 (`Utils.Clamp`, `:102`), so `=2` is
+/// true and `=-1` is false while a non-integer is ignored. It matches ONLY
 /// the option's `ServerConfigName` (`:104`) and writes `AutoGenEnabled`
 /// (`:107`), never the `Enabled` property — so a numeric key like
 /// `seed_5162020=1` matches nothing (the numeric aliases belong to
 /// `GetOptionFromSeedText`, `:66-90`), and the line never enables a seed on
-/// its own. `None` = no `ServerConfigName` matched (`Normal`'s name is
-/// `null`, `:9`, which the C# `!= null` guard skips).
+/// its own. `None` = the line is rejected (`:95-100`) or no
+/// `ServerConfigName` matched (`Normal`'s name is `null`,
+/// `WorldSeedOption_Normal.cs:9`, which the C# `!= null` guard skips).
 ///
 /// **UNWIRED** (audit a01-s56-3): the C# calls this per config line from
 /// `Main.cs:5362` (`WorldGenerationOptions.TryEnablingFlagFrom(text2)`), but
@@ -506,17 +525,30 @@ pub struct ServerConfigFlag {
 /// behaviour. Wire it from the `serverconfig.txt` load path (apply
 /// `auto_gen_enabled` to the matching option) before treating a config line
 /// as effective.
-pub fn flag_for_server_config(name: &str, enabled: bool) -> Option<ServerConfigFlag> {
-    // `:99-104` — the C# splits on '=' and uses `array[0].Trim().ToLower()`;
-    // the caller passes that name piece. Unlike the seed-text lookup it does
-    // NOT strip interior punctuation.
-    let key = name.trim().to_ascii_lowercase();
+pub fn flag_for_server_config(line: &str) -> Option<ServerConfigFlag> {
+    // `:94-100` — `line.Length < 5 || !line.ToLower().StartsWith("seed_")`,
+    // then `line.Substring(5).Split('=')` requiring `array.Length == 2` and
+    // `int.TryParse(array[1].Trim())` (ASCII Integer styles; the Trim already
+    // removed the surrounding whitespace).
+    if line.len() < 5 || !line.as_bytes()[..5].eq_ignore_ascii_case(b"seed_") {
+        return None;
+    }
+    let (name_part, value_part) = line[5..].split_once('=')?;
+    if value_part.contains('=') {
+        return None;
+    }
+    let result: i32 = value_part.trim().parse().ok()?;
+    let auto_gen_enabled = result.clamp(0, 1) == 1;
+    // `:103-104` — `array[0].Trim().ToLower()` against the non-null
+    // `ServerConfigName`; unlike the seed-text lookup it does NOT strip
+    // interior punctuation.
+    let key = name_part.trim().to_lowercase();
     OPTION_TABLE
         .iter()
-        .find(|opt| opt.id != SeedOptionId::Normal && opt.server_name == key)
+        .find(|opt| opt.server_name == Some(key.as_str()))
         .map(|opt| ServerConfigFlag {
             option: opt.id,
-            auto_gen_enabled: enabled,
+            auto_gen_enabled,
         })
 }
 
@@ -543,9 +575,22 @@ mod tests {
         assert_eq!(translate_seed("-5"), 5);
         assert_eq!(translate_seed("-2147483648"), 2147483647);
         assert_eq!(translate_seed(" 16 "), 16);
+        // `NumberStyles.Integer` tolerates only ASCII whitespace: U+00A0 is
+        // not trimmed, so the text falls through to the CRC of the raw string.
+        assert_eq!(translate_seed("\u{00A0}123"), crc32("\u{00A0}123"));
+        assert_ne!(translate_seed("\u{00A0}123"), 123);
         // The name branch is the CRC-32 of the raw text.
         assert_eq!(translate_seed("fortheworthy"), 3784519424u32 as i32);
         assert_eq!(translate_seed("for the worthy"), 2517888731u32 as i32);
+    }
+
+    #[test]
+    fn normalise_lowercases_before_filtering() {
+        // `ToLower()` runs before `[^a-z0-9]+` is stripped, so a non-ASCII
+        // char whose lowercase is ASCII survives (U+212A → `k`).
+        assert_eq!(normalise_seed_text("\u{212A}"), "k");
+        assert_eq!(normalise_seed_text("For The Worthy!"), "fortheworthy");
+        assert_eq!(normalise_seed_text("\u{00E9}"), "");
     }
 
     #[test]

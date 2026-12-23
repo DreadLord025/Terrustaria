@@ -507,8 +507,9 @@ fn anthill_place_at(
 
 // --- LarvaHoleEntrance --------------------------------------------------------
 
-/// `LarvaHoleEntrance.Place` (`LarvaHoleEntrance.cs:9-19`): 2-4 holes, each a
-/// downward tail with the shaft ringed in hardened sand.
+/// `LarvaHoleEntrance.Place` (`LarvaHoleEntrance.cs:9-19`): 2-3 holes
+/// (`Next(2, 4)`, upper bound exclusive), each a downward tail with the shaft
+/// ringed in hardened sand.
 fn larva_hole_place(world: &mut World, desc: &DesertGeom, rng: &mut Rng) {
     let num = rng.range(2, 4);
     for i in 0..num {
@@ -517,18 +518,19 @@ fn larva_hole_place(world: &mut World, desc: &DesertGeom, rng: &mut Rng) {
             + desc.desert.left();
         let x = num2;
         let y = desc.surface.height(x);
-        larva_hole_place_at(world, desc, (x, y), hole_radius, rng);
+        let _ = larva_hole_place_at(world, desc, (x, y), hole_radius, rng);
     }
 }
 
-/// `LarvaHoleEntrance.PlaceAt` (`:21-42`).
+/// `LarvaHoleEntrance.PlaceAt` (`:21-42`). Returns the recorded `data`
+/// footprint (absolute cells, rect + tail in visit order) for the tests.
 fn larva_hole_place_at(
     world: &mut World,
     desc: &DesertGeom,
     position: (i32, i32),
     hole_radius: i32,
     rng: &mut Rng,
-) {
+) -> Vec<(i32, i32)> {
     // `:23-25`: the clearing Rectangle(-hr, -2hr, 2hr, 2hr) + the downward
     // Tail, both Clear().Output(data) — one shared recorded set (relative to
     // `position`), duplicates deduped like the C# HashSet.
@@ -574,17 +576,17 @@ fn larva_hole_place_at(
     while i < top {
         // `:32-33`: the blotched 1×1 clear+wall, then the ring.
         let (cx, cy) = (num, i);
-        blotched_gen_shared(world, rng, cx, cy, 2, &mut |world, x, y| {
-            clear_solid_wall(world, x, y);
+        blotched_gen_shared(world, rng, cx, cy, 2, &mut |world, rng, x, y| {
+            clear_solid_wall(world, rng, x, y);
         });
-        shaft_ring(world, num, i);
+        shaft_ring(world, rng, num, i);
         if i % 3 == 0 {
             num += rng.range(-1, 2);
             let (cx, cy) = (num, i);
-            blotched_gen_shared(world, rng, cx, cy, 2, &mut |world, x, y| {
-                clear_solid_wall(world, x, y);
+            blotched_gen_shared(world, rng, cx, cy, 2, &mut |world, rng, x, y| {
+                clear_solid_wall(world, rng, x, y);
             });
-            shaft_ring(world, num, i);
+            shaft_ring(world, rng, num, i);
         }
         i += 1;
     }
@@ -592,8 +594,9 @@ fn larva_hole_place_at(
     // on EVERY recorded cell shifted down 2 (a shape, not one tile).
     let shifted = (position.0, position.1 + 2);
     for (dx, dy) in &data {
-        place_wall_action(world, shifted.0 + dx, shifted.1 + dy, 0);
+        place_wall_action(world, rng, shifted.0 + dx, shifted.1 + dy, 0);
     }
+    data.iter().map(|&(dx, dy)| (position.0 + dx, position.1 + dy)).collect()
 }
 
 // --- ChambersEntrance ---------------------------------------------------------
@@ -618,7 +621,7 @@ fn chambers_place_at(
     let mut mouth: Vec<(i32, i32)> = Vec::new();
     let mut mouth_seen = std::collections::HashSet::new();
     circle(world, origin, 24, 12, |world, x, y| {
-        blotched_gen_shared(world, rng, x, y, 2, &mut |world, bx, by| {
+        blotched_gen_shared(world, rng, x, y, 2, &mut |world, _rng, bx, by| {
             set_tile_action_at(world, bx, by, TILE_SAND);
             let rel = (bx - origin.0, by - origin.1);
             if mouth_seen.insert(rel) {
@@ -649,13 +652,13 @@ fn chambers_place_at(
         // Clear().Output(data), PlaceWall(187).
         circle(world, position, num6 / 2, 3, |world, x, y| {
             let (ox, oy) = (x + num5, y + num4);
-            blotched_gen_shared(world, rng, ox, oy, 2, &mut |world, bx, by| {
+            blotched_gen_shared(world, rng, ox, oy, 2, &mut |world, rng, bx, by| {
                 clear_everything(world, bx, by);
                 let rel = (bx - position.0, by - position.1);
                 if data_seen.insert(rel) {
                     data.push(rel);
                 }
-                place_wall_action(world, bx, by, WALL_SANDSTONE);
+                place_wall_action(world, rng, bx, by, WALL_SANDSTONE);
             });
         });
         list.push((
@@ -666,10 +669,13 @@ fn chambers_place_at(
     }
     // `:48`: OuterOutline(data) + Expand(1) + OnlyTiles(53) + SetTile(397) +
     // PlaceWall(187). The outline walks each datum's 8 neighbours NOT in the
-    // data (`ModShapes.cs:43-61`, useDiagonals: true); the chain is RNG-free
-    // and a converted cell fails OnlyTiles on any later visit, so the
-    // insertion-order walk matches the C# HashSet's outcome.
-    chambers_outline(world, position, &data, &data_seen);
+    // data (`ModShapes.cs:43-61`, useDiagonals: true). The tile/wall kinds are
+    // order-independent (a converted cell fails OnlyTiles(53) on any later
+    // visit), but PlaceWall(187) -> SquareWallFrame(resetFrame: true) draws a
+    // framing reset roll (`genRand.Next(0, 3)`, `Framing.cs:389-395`) per
+    // walled cell, so the pass RNG stream and the wall-frame variants do
+    // follow the data walk order (as in C#'s insertion-order HashSet).
+    chambers_outline(world, rng, position, &data, &data_seen);
     // `:49-62`: the tunnels — Rectangle(2,4) at the double-Lerp point, the
     // chain IsSolid + Blotches + Clear + Expand(1) + PlaceWall(187) +
     // OnlyTiles(53) + SetTile(397) per spread cell. The chain order is
@@ -705,10 +711,10 @@ fn chambers_place_at(
                 if !is_solid(world, x, y) {
                     return;
                 }
-                blotched_gen_shared(world, rng, x, y, 2, &mut |world, bx, by| {
+                blotched_gen_shared(world, rng, x, y, 2, &mut |world, rng, bx, by| {
                     clear_everything(world, bx, by);
                     expand1(world, bx, by, |world, ex, ey| {
-                        place_wall_action(world, ex, ey, WALL_SANDSTONE);
+                        place_wall_action(world, rng, ex, ey, WALL_SANDSTONE);
                         // OnlyTiles(53): active AND sand. The chain ENDS at
                         // SetTile(397) (`:49`) — its Clear wipes the wall the
                         // Expand just placed on this cell (no trailing
@@ -733,7 +739,7 @@ fn chambers_place_at(
             return;
         }
         expand1(world, x, y, |world, ex, ey| {
-            place_wall_action(world, ex, ey, 0);
+            place_wall_action(world, rng, ex, ey, 0);
         });
     });
 }
@@ -745,6 +751,7 @@ fn chambers_place_at(
 /// (-1,1),(-1,-1).
 fn chambers_outline(
     world: &mut World,
+    rng: &mut Rng,
     position: (i32, i32),
     data: &[(i32, i32)],
     data_seen: &std::collections::HashSet<(i32, i32)>,
@@ -765,7 +772,7 @@ fn chambers_outline(
                     .is_some_and(|t| t.active() && t.kind == TILE_SAND);
                 if sand {
                     set_tile_action_at(world, ex, ey, TILE_HARDENED_SAND);
-                    place_wall_action(world, ex, ey, WALL_SANDSTONE);
+                    place_wall_action(world, rng, ex, ey, WALL_SANDSTONE);
                 }
             });
         }
@@ -779,11 +786,17 @@ fn pit_place(world: &mut World, desc: &DesertGeom, rng: &mut Rng) {
     let hole_radius = rng.range(6, 9);
     let center_x = desc.combined.center_x();
     let center_y = desc.surface.height(center_x);
-    pit_place_at(world, desc, (center_x, center_y), hole_radius);
+    pit_place_at(world, desc, (center_x, center_y), hole_radius, rng);
 }
 
 /// `PitEntrance.PlaceAt` (`:17-56`) — the direct `Main.tile` writes.
-fn pit_place_at(world: &mut World, desc: &DesertGeom, position: (i32, i32), hole_radius: i32) {
+fn pit_place_at(
+    world: &mut World,
+    desc: &DesertGeom,
+    position: (i32, i32),
+    hole_radius: i32,
+    rng: &mut Rng,
+) {
     for i in -hole_radius - 3..hole_radius + 3 {
         let surface_row = desc.surface.height(i + position.0);
         let mut j = surface_row;
@@ -799,11 +812,16 @@ fn pit_place_at(world: &mut World, desc: &DesertGeom, position: (i32, i32), hole
                 // survives; the sTileHeader/bTileHeader blanking also wipes
                 // the Echo/Glow coatings and wires.
                 if world.in_bounds(x, j) {
+                    let idx = world.index(x, j);
                     if let Some(t) = world.tile_mut(x, j) {
                         reset_to_type(t, TILE_HARDENED_SAND);
                     }
                     clear_extras(world, x, j);
                     clear_wires(world, x, j);
+                    // `Tile.cs:254` — `bTileHeader2 = 0` also zeroes the
+                    // frameNumber and wallFrameNumber bits.
+                    world.set_frame_number(idx, 0);
+                    world.set_wall_frame_number(idx, 0);
                 }
             }
             let mut num5 = (i as f64 / hole_radius as f64).abs();
@@ -814,9 +832,10 @@ fn pit_place_at(world: &mut World, desc: &DesertGeom, position: (i32, i32), hole
                 }
                 // `:41-42`: the pit writes `Main.tile` directly, so it must
                 // `SquareWallFrame(x, j-1)` and `(x, j)` itself — the row
-                // above and the written cell, in that order.
-                crate::framing::reframe_walls_area(world, x, j - 1, 1, true);
-                crate::framing::reframe_walls_area(world, x, j, 1, true);
+                // above and the written cell, in that order — drawing the
+                // centre reset roll from the pass stream.
+                crate::framing::reframe_walls_area_with_rng(world, x, j - 1, 1, true, &mut rng.0);
+                crate::framing::reframe_walls_area_with_rng(world, x, j, 1, true, &mut rng.0);
             }
             j += 1;
         }
@@ -940,7 +959,7 @@ mod w4_g40_tests {
                 expect.push((cx, cy));
             }
             let before = applied.len();
-            blotched_gen_shared(&mut world, &mut rng, cx, cy, 2, &mut |_w, x, y| {
+            blotched_gen_shared(&mut world, &mut rng, cx, cy, 2, &mut |_w, _rng, x, y| {
                 applied.push((x, y));
             });
             assert_eq!(&applied[before..], &expect[..], "cell ({cx},{cy})");
@@ -972,7 +991,7 @@ mod w4_g40_tests {
         assert_eq!(t.meta, 0, "slope + paint cleared");
         assert_eq!((t.frame_x, t.frame_y), (0, 0));
         assert!(t.actuator(), "the actuator bit survives the mask");
-        assert!(t.inactive(), "inActive rides the Actuator arm");
+        assert!(t.inactive(), "the SetTile mask excludes the Actuator arm, so inActive survives");
         assert!(!t.half_brick());
     }
 
@@ -1027,7 +1046,8 @@ mod w4_g40_tests {
             valid: true,
         };
         // hole_radius 6 -> bowl radius 10; k = 7 -> num6 = min(10, 9) = 9.
-        pit_place_at(&mut world, &desc, (30, 50), 6);
+        let mut rng = Rng(0x5EED);
+        pit_place_at(&mut world, &desc, (30, 50), 6, &mut rng);
         let cleared = (0..9)
             .filter(|l| {
                 let i = world.index(37, 50 + l);
@@ -1043,14 +1063,16 @@ mod w4_g40_tests {
     }
 
     /// The larva wall-0 reset is the recorded SHAPE shifted down 2
-    /// (`LarvaHoleEntrance.cs:41`), not one tile — after the pass, hundreds
-    /// of band cells lost their wall (the single-tile port cleared one).
+    /// (`LarvaHoleEntrance.cs:44`), not one tile — the shifted `PlaceWall(0)`
+    /// loop clears every recorded rect+tail cell + (0,2), including the
+    /// shifted-only cells ClearEverything never touched (those would keep the
+    /// pre-wall 187 without it; the shaft chains net back to 187).
     #[test]
     fn w4_g40_larva_wall_reset_covers_the_shifted_shape() {
         let mut world = stone_world(600, 400, 40);
-        // Pre-wall the whole band: only the entrance chains write wall 0
-        // here (the shaft writes 187), so any 0 below the surface is the
-        // shifted-shape reset's work.
+        // Pre-wall the whole band: the recorded shape's ClearEverything zeroes
+        // walls, the shaft chains net back to 187, so only the final shifted
+        // `PlaceWall(0)` loop leaves 187 -> 0 outside the recorded data.
         for x in 0..600 {
             for y in 40..400 {
                 let i = world.index(x, y);
@@ -1059,20 +1081,33 @@ mod w4_g40_tests {
         }
         let desc = geom(&world);
         let mut rng = Rng(0x5EED);
-        larva_hole_place(&mut world, &desc, &mut rng);
-        let cleared_air = world.tiles.iter().filter(|t| !t.active()).count();
-        assert!(cleared_air > 100, "the rect+tail shape carves air ({cleared_air})");
-        // The shifted wall-0 spans the recorded rect+tail cells + (0,2) —
-        // hundreds of cells across the 2-4 holes, not the one tile the old
-        // port wrote.
-        let wall0 = (100..300)
-            .flat_map(|x| (42..140).map(move |y| (x, y)))
-            .filter(|&(x, y)| {
-                let i = world.index(x, y);
-                world.tiles[i].wall == 0
-            })
-            .count();
-        assert!(wall0 > 100, "the shifted shape resets many walls ({wall0})");
+        let position = (150, 50);
+        let data = larva_hole_place_at(&mut world, &desc, position, 13, &mut rng);
+        let dug_air = world.tiles[world.index(0, 40)..].iter().filter(|t| !t.active()).count();
+        assert!(dug_air > 100, "the rect+tail shape carves air below the surface ({dug_air})");
+        let original: std::collections::HashSet<(i32, i32)> = data.iter().copied().collect();
+        let shifted: std::collections::HashSet<(i32, i32)> =
+            data.iter().map(|&(x, y)| (x, y + 2)).collect();
+        assert_eq!(data.len(), shifted.len(), "unique recorded shape cells");
+        let shifted_only: Vec<(i32, i32)> =
+            shifted.iter().copied().filter(|p| !original.contains(p)).collect();
+        assert!(shifted_only.len() > 20, "shifted footprint reaches {} cells", shifted_only.len());
+        for &(x, y) in &shifted {
+            let i = world.index(x, y);
+            assert_eq!(world.tiles[i].wall, 0, "shifted cell ({x},{y}) must be wall 0");
+        }
+        // Control: the row below a recorded tail-end cell (not in data, not in
+        // the shifted footprint) keeps its pre-wall 187.
+        let controls: Vec<(i32, i32)> = data
+            .iter()
+            .map(|&(x, y)| (x, y + 3))
+            .filter(|p| !original.contains(p) && !shifted.contains(p))
+            .collect();
+        assert!(!controls.is_empty(), "a control row exists below the shape");
+        for &(x, y) in &controls {
+            let i = world.index(x, y);
+            assert_eq!(world.tiles[i].wall, WALL_SANDSTONE, "control cell ({x},{y}) keeps 187");
+        }
     }
 
     /// The chambers direction draw (`ChambersEntrance.cs:33`): Next(2) != 0

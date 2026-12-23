@@ -6810,7 +6810,7 @@ mod tests {
             .find(|e| e.net_id == 687)
             .expect("the Mystic Frog row");
         for entry in [torch, frog] {
-            let rows = stats_group_rows(entry, UnlockState::CanShowDropsWithDropRates, 5, 1.0);
+            let rows = stats_group_rows(entry, UnlockState::CanShowDropsWithDropRates, 5, 1.0_f32);
             assert!(
                 rows.iter()
                     .all(|(row, _)| !matches!(row, InfoRow::KillCounter(_))),
@@ -7279,14 +7279,14 @@ mod tests {
 
         let known = UnlockState::CanShowStats;
         // No kills: the whole Stats category is empty for town/critter.
-        assert!(stats_group_rows(guide, known, 0, 1.0).is_empty());
-        assert!(stats_group_rows(squirrel, known, 0, 1.0).is_empty());
+        assert!(stats_group_rows(guide, known, 0, 1.0_f32).is_empty());
+        assert!(stats_group_rows(squirrel, known, 0, 1.0_f32).is_empty());
         // With kills the town page keeps only the kill counter — no Stats.
-        let g = stats_group_rows(guide, known, 5, 1.0);
+        let g = stats_group_rows(guide, known, 5, 1.0_f32);
         assert_eq!(g.len(), 1);
         assert!(matches!(g[0].0, InfoRow::KillCounter(_)));
         // An enemy page gets the kill counter then the stats grid (K6-5).
-        let g = stats_group_rows(slime, known, 5, 1.0);
+        let g = stats_group_rows(slime, known, 5, 1.0_f32);
         assert_eq!(g.len(), 2);
         assert!(matches!(g[0].0, InfoRow::KillCounter(_)));
         assert!(matches!(g[1].0, InfoRow::Stats));
@@ -7298,13 +7298,13 @@ mod tests {
         // `killCount >= 1` (no unlock-state), so a critter killed without a
         // sight registration (tier 0, 5 kills) still shows its counter but no
         // stats grid — the reachable tier-0-with-kills case.
-        let g = stats_group_rows(squirrel, UnlockState::NotKnownAtAll, 5, 1.0);
+        let g = stats_group_rows(squirrel, UnlockState::NotKnownAtAll, 5, 1.0_f32);
         assert_eq!(g.len(), 1);
         assert!(matches!(g[0].0, InfoRow::KillCounter(_)));
         // An enemy at tier 0 has no kill, so nothing at all (the stats
         // provider returns null below tier 1, `NPCStatsReportInfoElement.cs:
         // 57-62`).
-        assert!(stats_group_rows(slime, UnlockState::NotKnownAtAll, 0, 1.0).is_empty());
+        assert!(stats_group_rows(slime, UnlockState::NotKnownAtAll, 0, 1.0_f32).is_empty());
     }
 
     #[test]

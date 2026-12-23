@@ -1217,7 +1217,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // (`Projectile.cs:53107`): the nearest sky star converts to a
     // shooting-star trail. The Fall's two rolls ride the same
     // `UpdateProjectiles` stream the AI walk consumed (`Main.cs:17775`).
-    if let Some(x) = app.projectiles.take_starfall() {
+    for x in app.projectiles.take_starfall() {
         let right_world = app.world.width as f32 * 16.0;
         // `SecretSeed.anySecretSeedIsActive` (`WorldGen.cs:419`): only the 37
         // registered MICRO seeds increment the counter (`a17-star-01-2`).
@@ -1255,7 +1255,9 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         let secs = frames as f32 / 60.0;
         app.swing = secs;
         app.item_time = secs;
-        app.item_time_max = app.item_time;
+        // `SetDummyItemTime(frames)`: itemTimeMax = frames + 1
+        // (`Player.cs:4428`).
+        app.item_time_max = (frames + 1) as f32 / 60.0;
     }
     // W4-d13 — the Wire Kite's per-tick writes (`Projectile.cs:35714`/
     // `:35831`): `Main.blockMouse = true` on the right-click press kill and
@@ -1268,7 +1270,8 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         let secs = 2.0 / 60.0;
         app.swing = secs;
         app.item_time = secs;
-        app.item_time_max = app.item_time;
+        // `SetDummyItemTime(2)`: itemTimeMax = 2 + 1 (`Player.cs:4428`).
+        app.item_time_max = 3.0 / 60.0;
     }
     // W4-d14 — the monk staff swings' `player.reuseDelay` write
     // (`Projectile.cs:69457` = 10 / `:69531` = 2): the arm queued the tick
@@ -1304,10 +1307,11 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // `:68235` + frameY-offset tail `:69118`, the 72 mushroom `:68778`,
     // the 583-589 gem `Next(10)` rolls `:67031-67049`, 596/616 → 78,
     // the 634 `Next(10)`+`Next(12)` pair `:67071`) and this drain now
-    // CALLS it with app.dust + spawn_ctx + app.disco; the explicit
-    // `rng` draws ride `UpdateProjectiles`, the ladder's `genRand` arms
-    // ride the `frame_rng` mirror (the `editing::break_tile`
-    // convention). The C# order stays dust `:70218` → sounds `:70219` →
+    // CALLS it with app.dust + spawn_ctx + app.disco; the single-stream
+    // entry (`kill_tile_make_tile_dust_shared`) runs both the explicit
+    // draws and the ladder's `genRand` arms on the `UpdateProjectiles`
+    // stream, because C# `WorldGen.genRand` IS `Main.rand` (`WorldGen.cs:4349`).
+    // The C# order stays dust `:70218` → sounds `:70219` →
     // drops `:70228`. The sound plays
     // through the break-cue table (`fail: true`, `:70219`); the drop
     // gate runs the `KillTile_DropItems` per-cell rolls WITHOUT killing
@@ -1319,26 +1323,22 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         let (px, py) = (shake.x as f32 * 16.0, shake.y as f32 * 16.0);
         // `KillTile_MakeTileDust(x, y, tileCache)` (`:70218`): the full
         // d54/g14 body NOW SPAWNS (the tree-shake dust was previously
-        // censused but never emitted). The explicit draws ride
-        // `UpdateProjectiles`; the ladder's `genRand` arms ride the
-        // `frame_rng` mirror (`WorldGen.genRand == Main.rand` at runtime,
-        // but the port keeps the worldgen draws on their own mirror — the
-        // `editing::break_tile` convention).
+        // censused but never emitted). Both the explicit draws and the
+        // ladder's `genRand` arms ride the one `UpdateProjectiles`
+        // stream (`WorldGen.genRand == Main.rand`, `WorldGen.cs:4349`) —
+        // no separate `frame_rng` mirror (c26801).
         let ctx = app.spawn_ctx();
-        let mut gen_rng = app.world.frame_rng.clone();
         let rng = app.rngs.stream(crate::app::RngKey::UpdateProjectiles);
-        let _ = tr_core::worldgen_dust_tile::kill_tile_make_tile_dust(
+        let _ = tr_core::worldgen_dust_tile::kill_tile_make_tile_dust_shared(
             shake.x,
             shake.y,
             &tile,
             (app.disco[0], app.disco[1], app.disco[2]),
             rng,
-            &mut gen_rng,
             &mut app.dust,
             &ctx,
             &app.world,
         );
-        app.world.frame_rng = gen_rng;
         // `KillTile_PlaySounds(x, y, fail: true, tileCache)` (`:70219`).
         let sounds = tr_core::edit::kill_tile_sound(tile.kind, tile.frame_x, true);
         for cue in [sounds.primary, sounds.extra, sounds.shatter].into_iter().flatten() {
@@ -1470,7 +1470,15 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // stream.
     if let Some((amount, crit)) = app.player.as_mut().and_then(|p| p.take_hurt_text()) {
         let text = amount.to_string();
-        let size = match app.lookups.combat_text_font.as_ref() {
+        // `CombatText.NewText` (`CombatText.cs:71-76`): `FontAssets.CombatText[dramatic ? 1 : 0]`
+        // — Player.Hurt passes `Crit` as `dramatic` (`Player.cs:38738`), so
+        // a crit hurt text measures with the crit font (c26803).
+        let font = if crit {
+            app.lookups.combat_crit_font.as_ref()
+        } else {
+            app.lookups.combat_text_font.as_ref()
+        };
+        let size = match font {
             Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
             None => [text.chars().count() as f32 * 8.0, 10.0],
         };
@@ -1541,6 +1549,12 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // `item_lights.rs` named-stream precedent — the e6-rule exception, the
     // draw-pass feed stays pure). No RNG: the append is stream-neutral.
     for (x, y, rgb) in app.projectiles.drain_ai_lights() {
+        app.entity_lights.add(x, y, rgb);
+    }
+    // c1574 — the per-sub-step `ProjLight` captures (`Projectile.cs:17041`
+    // inside `Update`'s `while (numUpdates >= 0)` loop): same stream-neutral
+    // append into the ONE `EntityLights` pair (the `drain_ai_lights` shape).
+    for (x, y, rgb) in app.projectiles.drain_proj_lights() {
         app.entity_lights.add(x, y, rgb);
     }
     // W4-d116 — the landed strikes' combat texts (`NPC.cs:81250-81264`,
@@ -1643,22 +1657,23 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         app.audio.play_npc_hit_sound(cue, sx, sy, app.rngs.stream(crate::app::RngKey::UpdateProjectiles));
     }
     // W4-f32 — the projectile-side Lucky Coin proc's drops
-    // (`Projectile.cs:13685-13697`): the six rolls (the Next(5) gate, the
-    // denomination pair, the DISCARDED Next(1, 11), the velocity pair) were
+    // (`Projectile.cs:13666-13678`): the six rolls (the Next(5) gate, the
+    // denomination pair, the Next(1, 11) stack, the velocity pair) were
     // drawn inline mid-walk on the `UpdateProjectiles` stream; the pool
     // queued the fully-rolled drop (it cannot borrow app.items). The spawn
     // itself draws NOTHING — the explicit velocity skips `Item.NewItem`'s
     // spread draws (`Item.cs:49738-49740`) and prefix 0 draws nothing, so
     // the pass-tail placement is stream-exact (the drain convention).
-    // Stack 1 (the C# discards its stack roll), `WorldItem.Center = center`
-    // centres the 14x14 box on the NPC (`Item.cs:49736`). The 400-slot cap
+    // The rolled stack (1..10) is forwarded into `Item.NewItem` → `item.stack`
+    // (`Item.cs:41831-41833`, `:41921`; c26804/c26805), `WorldItem.Center =
+    // center` centres the 14x14 box on the NPC (`Item.cs:49736`). The 400-slot cap
     // replaces in place through `push_world_drop` (`PickAnItemSlotToSpawnItemOn`,
     // `Item.cs:41966-42027`); the coin kinds 71-74 carry offset 0
     // (`ItemID.Sets.OverflowProtectionTimeOffset`, `Item.cs:41944`).
-    for (coin, ncx, ncy, vx, vy) in app.projectiles.drain_lucky_coin_drops() {
+    for (coin, stack, ncx, ncy, vx, vy) in app.projectiles.drain_lucky_coin_drops() {
         let drop = crate::item::ItemDrop::new(
             coin,
-            1,
+            stack,
             0,
             ncx - crate::item::SIZE * 0.5,
             ncy - crate::item::SIZE * 0.5,
@@ -2104,7 +2119,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         );
     }
     // S1-D-3 W-9 fishron wiring — the aiStyle-64 cloud's next segment
-    // (`Projectile.cs:29496`): the same kind, ai0 = 10, ai1 - 1, at the
+    // (`Projectile.cs:29904-29909`): the same kind, ai0 = 10, ai1 - 1, at the
     // segment point (the C#'s NewProjectile centre convention re-centred
     // to the port's top-left spawn). The 384/386 rows are hostile
     // (`Projectile.cs:4664-4674`/`:4686-4696`), so the segment rides the
@@ -2116,7 +2131,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
                 owner,
                 Vec2::new(x - row.w * 0.5, y - row.h * 0.5),
                 // The segment inherits the parent's velocity
-                // (`:29496`'s `base.velocity.X/Y`).
+                // (`:29909`'s `velocity.X/Y`).
                 Vec2::new(vx, vy),
                 damage,
                 kb,
@@ -2125,7 +2140,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             );
         }
     }
-    // The aiStyle-64 cloud's shark spawn (`Projectile.cs:29509-29516`):
+    // The aiStyle-64 cloud's shark spawn (`Projectile.cs:29915-29928`):
     // `NPC.NewNPC`'s Bottom = (X, Y) (`NPC.cs:80771`), the velocity
     // inherited, the 386's ai[2]/ai[3] presets AT THE SPAWN SITE — the
     // style71 machine reads them on its first tick (the sway amplitude
@@ -2194,7 +2209,8 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     if app.projectiles.drain_piranha_dummy() {
         app.swing = 5.0 / 60.0;
         app.item_time = 5.0 / 60.0;
-        app.item_time_max = app.item_time;
+        // `SetDummyItemTime` (`Player.cs:4420-4429`): itemTimeMax = frames + 1.
+        app.item_time_max = 6.0 / 60.0;
     }
     // W4-d10 — the Coin Portal's gold-coin fountain (`Projectile.cs:32932-
     // 32933`): `Item.NewItem` of the Gold Coin 73 (stack 1, prefix 0) at
@@ -2235,17 +2251,15 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             .achievements
             .complete_condition("TO_INFINITY_AND_BEYOND", "Do");
     }
-    // S1-P-i35 — the bobber `DoASplash` drain (`Projectile.cs:53893-53905`)
-    // + W4-d53 batch 4's wet-machine edge plays (`:16871`/`:16885`/`:16898`/
-    // `:16912` entry, `:16953`/`:16967`/`:16980`/`:16994` exit — shimmer
-    // styles 4/5, every other arm the default style 1): case 19's playing
-    // guard refuses BEFORE the one pitch draw, on the `UpdateProjectiles`
-    // stream (the C# plays inline mid-walk; the port drains at the pass
-    // tail, the S1-E-21c convention). The splash queue drains AHEAD of the
-    // dust queue: the C# draws the edge's dust THEN plays (the shimmer arm
-    // plays inside the loop), the port's two queues invert that within-edge
-    // order — the recorded queue→drain deviation family (ANALYSIS batch 4;
-    // the per-tick draw COUNT is identical, the interleaving is not).
+    // S1-P-i35 — the bobber `DoASplash` drain (`Projectile.cs:53893-53905`):
+    // case 19's playing guard refuses BEFORE the one pitch draw, on the
+    // `UpdateProjectiles` stream (the C# plays inline mid-walk; the port
+    // drains at the pass tail, the S1-E-21c convention). The wet-machine
+    // edge plays are NOT here: they ride their `DustBurst::WetSplash`
+    // entry and replay inline with the dust draws (c26824/c26825) —
+    // `projectile_dust::drain` draws the ten dusts then plays (shimmer:
+    // inside each iteration, `Projectile.cs:16859-16882`/`:16941-16964`;
+    // honey/water/lava: after the ten, `:16886-16908`/`:16966-16994`).
     for (style, x, y) in app.projectiles.drain_splashes() {
         app.audio.play_splash_sound(style, x, y, app.rngs.stream(crate::app::RngKey::UpdateProjectiles));
     }
@@ -2338,7 +2352,9 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // `Item.Prefix(0)` returns before any roll (`Item.cs:505-508`), so the
     // overflow carries the prefix 0 (`spawn_item_drop_centre_prefix`, no
     // scratch prefix roll) and only the velocity pair draws on the
-    // `UpdateItems` stream (`Item.NewItem` under `Main.cs:17779`).
+    // `UpdateProjectiles` stream (the C# `Item.NewItem` runs synchronously
+    // inside the bobber's `Kill()` under the UpdateProjectiles swap,
+    // `Main.cs:17775` — c26826).
     for (owner, item, stack) in app.projectiles.drain_catches() {
         if owner != app.local_id as u8 || stack <= 0 {
             continue;
@@ -2349,7 +2365,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
                 let (cx, cy) = p.center();
                 crate::world_sim::items::spawn_inventory_overflow_drop(
                     &mut app.items,
-                    app.rngs.stream(crate::app::RngKey::UpdateItems),
+                    app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
                     item,
                     pending,
                     glam::Vec2::new(cx, cy),
@@ -2359,33 +2375,36 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         }
     }
     // W4-d1 — the falling-block death placement's item drops
-    // (`Kill_ExplodeTiles`'s aiStyle-10 arm, `Projectile.cs:77562-77569`'s
-    // `Item.RequestNewItem`): the refused placement / occupied cell drops
-    // the block item at the parked pixel point. The C# queues the request
-    // under the `UpdateProjectiles` swap and `Main.UpdateItems` resolves
-    // it (`Item.NewItem`'s velocity/prefix draws ride the `UpdateItems`
-    // stream — the `drain_catches` convention).
+    // (`Kill_ExplodeTiles`'s aiStyle-10 arm, `Item.RequestNewItem(GetItemSource_DropAsItem(),
+    // Center, num800)`, `Projectile.cs:77723`): the refused placement /
+    // occupied cell drops the block item at the parked pixel point. The C#
+    // `RequestNewItem` is synchronous inside `Kill()` under the
+    // `UpdateProjectiles` swap (`Main.cs:17775`): prefix 0 rolls nothing
+    // (`Item.Prefix(0)`) and the scatter pair draws on `UpdateProjectiles`
+    // (c26826/c26827). The centre helper places the box at centre − SIZE/2.
     for (item, x, y) in app.projectiles.drain_block_drops() {
-        crate::world_sim::items::spawn_item_drop_px(
+        crate::world_sim::items::spawn_item_drop_centre_prefix(
             &mut app.items,
-            app.rngs.stream(crate::app::RngKey::UpdateItems),
+            app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
             item,
             1,
             glam::Vec2::new(x, y),
+            0,
         );
     }
     // W4-d16 — the paper airplane's `Kill()` recovery drop
-    // (`Projectile.cs:76083-76095` → `Item.RequestNewItem`): the world sim
-    // spawns the item at the plane's centre on the `UpdateItems` stream
-    // (`Item.NewItem` under `Main.cs:17779`), the `spawn_item_drop_px`
-    // velocity-triplet-then-prefix order (the catch-overflow precedent).
+    // (`Projectile.cs:79303`/`:79308` → `Item.RequestNewItem`, default
+    // prefix 0, at Center / Center+(0,-2)): the world sim spawns the item at
+    // the plane's centre on the `UpdateProjectiles` stream (synchronous in
+    // `Kill()`, `Main.cs:17775` — c26826).
     for (item, cx, cy) in app.projectiles.drain_item_drops() {
-        crate::world_sim::items::spawn_item_drop_px(
+        crate::world_sim::items::spawn_item_drop_centre_prefix(
             &mut app.items,
-            app.rngs.stream(crate::app::RngKey::UpdateItems),
+            app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
             item,
             1,
             glam::Vec2::new(cx, cy),
+            0,
         );
     }
     // W4-d4 — `Kill()`'s world-drop drain (`Projectile.cs:77572-77615` the
@@ -2398,9 +2417,10 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // none of the kinds is `ItemNoGravity`, `ItemID.cs:1320`); the BALL
     // call passes `Vector2.Zero` (`:77622`) — the `velocity.HasValue` arm
     // (`Item.cs:49738-49741`) sets (0,0) and draws NOTHING (the SEAL-VERIFY
-    // fix). `prefix: 0` draws nothing. The port defers the spawn to the
-    // pass tail on the `UpdateItems` stream (`Main.cs:17779` — the bobber
-    // overflow's recorded stream deviation). The `ReserveForLocalPlayer`
+    // fix). `prefix: 0` draws nothing. The C# `RequestNewItem` runs
+    // synchronously in `Kill()` under the `UpdateProjectiles` swap
+    // (`Main.cs:17775`), so the port draws the pair on `UpdateProjectiles`
+    // (c26826). The `ReserveForLocalPlayer`
     // ownership sets only `enemyGrabDelayTime` in netMode 0
     // (`WorldItem.cs:295-305`), unported — the drop is player-grabbable
     // immediately (the lucky-coin precedent).
@@ -2411,7 +2431,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         let (vx, vy) = if zero_velocity {
             (0.0, 0.0)
         } else {
-            let rng = app.rngs.stream(crate::app::RngKey::UpdateItems);
+            let rng = app.rngs.stream(crate::app::RngKey::UpdateProjectiles);
             (
                 rng.next_range(-30, 31) as f32 * 0.1,
                 rng.next_range(-40, -15) as f32 * 0.1,
@@ -2437,14 +2457,24 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // (`Wiring.ToggleCampFire` → `ValidateTileSquareIsActiveAndOfType`,
     // `Wiring.cs:3012` → `WorldGen.cs:37891-37914`): the object drops spawn
     // on the `UpdateProjectiles` stream (the walk ran inside the pool's
-    // update — the actuation-drops precedent, `world_sim/wiring.rs`).
+    // update — the actuation-drops precedent, `world_sim/wiring.rs`). The
+    // `ObjectDrop` carries the tile cell; `spawn_center_px` converts it to
+    // the C# `Item.NewItem` rect centre (`Item.cs:41841-41843`), so the
+    // 16×16 box centres on `tile*16 + 16` (c26828/c26829).
     for drop in app.projectiles.drain_light_drops() {
         if let Some(id) = drop
             .item
             .map(|i| i as u16)
             .or_else(|| crate::registry::object_drop(drop.tile_kind, drop.style))
         {
-            crate::world_sim::items::spawn_item_drop(&mut app.items, app.rngs.stream(crate::app::RngKey::UpdateProjectiles), id, 1, drop.x, drop.y);
+            let (cx, cy) = drop.spawn_center_px();
+            crate::world_sim::items::spawn_item_drop_centre(
+                &mut app.items,
+                app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
+                id,
+                1,
+                glam::Vec2::new(cx, cy),
+            );
         }
     }
     // W4-d6 residual — the Spectre-heal orb spawns (`Projectile.ghostHeal`,
@@ -2728,7 +2758,8 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
                         // the animation, item_time the action cadence.
                         app.swing = frames as f32 / 60.0;
                         app.item_time = frames as f32 / 60.0;
-                        app.item_time_max = app.item_time;
+                        // `SetDummyItemTime` (`Player.cs:4420-4429`): itemTimeMax = frames + 1.
+                        app.item_time_max = (frames + 1) as f32 / 60.0;
                     }
                 }
             }
@@ -2740,20 +2771,22 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // the `UpdateProjectiles` swap; the port defers the App-borrowing resolves
     // here, keeping the rolls on this pass's stream (the stack/count/velocity
     // rolls already ran in the kill hook / arm).
-    // The item drops (`Item.NewItem`, `Projectile.cs:74952`/`:74956`/`:75096`):
-    // the velocity/prefix draws ride the `UpdateItems` stream (`Main.cs:17779`
-    // — the bobber-catch precedent); the spawn point is the dying boulder's
-    // centre (`NewItem`'s `center` argument).
+    // The item drops (`Item.NewItem(GetEntitySource_Loot, Center, 5523/29)`
+    // / `:76642` 1124, `Projectile.cs:76486`/`:76490`/`:76642`, default
+    // prefix 0): the scatter pair draws on the `UpdateProjectiles` stream
+    // (`Kill()` runs inside the swap, `Main.cs:17775` — c26826); the spawn
+    // point is the dying boulder's centre (`NewItem`'s `center` argument).
     for (item, stack, x, y) in app.projectiles.drain_boulder_drops() {
         if stack <= 0 {
             continue;
         }
-        crate::world_sim::items::spawn_item_drop_px(
+        crate::world_sim::items::spawn_item_drop_centre_prefix(
             &mut app.items,
-            app.rngs.stream(crate::app::RngKey::UpdateItems),
+            app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
             item,
             stack as u32,
             Vec2::new(x, y),
+            0,
         );
     }
     // c17926 — the boulder tile-cut `KillTile` records (`projectile_ai_boulder`
@@ -2860,7 +2893,8 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             // hold's write-back precedent).
             app.swing = frames as f32 / 60.0;
             app.item_time = frames as f32 / 60.0;
-            app.item_time_max = app.item_time;
+            // `SetDummyItemTime` (`Player.cs:4420-4429`): itemTimeMax = frames + 1.
+            app.item_time_max = (frames + 1) as f32 / 60.0;
         }
         if tick.block_mouse {
             app.block_mouse = true;
@@ -4718,8 +4752,8 @@ mod f32_lucky_coin_drain_tests {
         let mut app = flow_app(None, vec![], vec![]);
         app.player = Some(crate::player::Player::spawn(&app.world));
         // A pre-rolled proc intent (the pool's mid-walk rolls are pinned by
-        // `f32_lucky_coin_proj_tests`): silver 72 at (60, 40), vx 4, vy -2.
-        app.projectiles.push_lucky_coin_drop_for_test((72, 60.0, 40.0, 4.0, -2.0));
+        // `f32_lucky_coin_proj_tests`): silver 72, stack 3, at (60, 40), vx 4, vy -2.
+        app.projectiles.push_lucky_coin_drop_for_test((72, 3, 60.0, 40.0, 4.0, -2.0));
         // The intent injection only QUEUES the `ItemDrop` (the pool cannot
         // borrow `app.items`); the pass-tail drain does the spawn
         // (`Projectile.cs:13685-13697` reached from `Projectile.Update`
@@ -4728,7 +4762,7 @@ mod f32_lucky_coin_drain_tests {
         assert_eq!(app.items.len(), 1, "the drain spawned the coin");
         let coin = &app.items[0];
         assert_eq!(coin.kind, 72);
-        assert_eq!(coin.count, 1, "stack 1 — the C# discards its Next(1, 11)");
+        assert_eq!(coin.count, 3, "the rolled Next(1, 11) stack is forwarded (c26804)");
         assert_eq!(coin.prefix, 0);
         // `WorldItem.Center = center` — the 14x14 box centred on the NPC.
         assert!((coin.pos.x - (60.0 - crate::item::SIZE * 0.5)).abs() < 1e-5);

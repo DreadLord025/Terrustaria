@@ -923,8 +923,12 @@ pub(crate) fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
     };
-    // SmoothWorld clears 190/192 until Piles restores them.
-    if (t.kind == 190 && !world.tile_solid_190) || (t.kind == 192 && !world.tile_solid_192) {
+    // SmoothWorld clears 190/192 until Piles restores them; Reset clears
+    // ShimmerBlock 659 for the whole pass loop (`WorldGen.cs:11511`).
+    if (t.kind == 190 && !world.tile_solid_190)
+        || (t.kind == 192 && !world.tile_solid_192)
+        || (t.kind == 659 && !world.tile_solid_659)
+    {
         return false;
     }
     t.active()

@@ -1,5 +1,5 @@
 //! World chest loot generation — the port of `WorldGen.AddBuriedChest`'s
-//! stocking block (`WorldGen.cs:35871-37580`).
+//! stocking block (`WorldGen.cs:36293-37984`).
 //!
 //! The seam (S1-A-4): the loot rolls at GENERATION time, exactly the
 //! vanilla's inline shape. The placement sites in `tr-core` resolve the
@@ -23,12 +23,12 @@
 //! surface depth falls through to the mid arm), the rows with their
 //! verbatim probabilities (`Next(6) == 0` etc), the stack ranges, and the
 //! `Prefix(-1)` calls routed through the ported `prefix::roll_prefix`
-//! engine. EVERY `num10 > 0` slot-0 write prefixes (`:36232`/`:36513`/
-//! `:36808`/`:37167`); the flag9 ladder's `generatedShadowKey`/
+//! engine. EVERY `num10 > 0` slot-0 write prefixes (`:36648`/`:36929`/
+//! `:37224`/`:37583`); the flag9 ladder's `generatedShadowKey`/
 //! `generatedRamRune` fairness flags ride the driver's once-per-world
 //! state (W4-c33 census). W4-c33d chest-gen-final: flag12 is the
-//! style/main test (`:36176`, not the wall-73 probe), the flag7 mushroom
-//! arms (`:36653`/`:36977`) land, the style-pottery rows (`:37453`/
+//! style/main test (`:36592`, not the wall-73 probe), the flag7 mushroom
+//! arms (`:37069`/`:37393`) land, the style-pottery rows (`:37453`/
 //! `:37528`) sit OUTSIDE flag12 (the locked biome chests roll them), and
 //! the flag5/flag6 extras carry the C#'s `num10 > 0` gates.
 //! Out of scope here (documented in the ROADMAP row): the seed-flavour rows
@@ -45,7 +45,7 @@
 //! exactly as the C# assigns `num10` before the band dispatch; the caller's
 //! preset main takes the same `Prefix(-1)` before the band, and the family
 //! extras (surface/mid flag6, deep flag2/3/4, deepest flag8) are drawn
-//! before the band's common rows — the C#'s `:36232`/`:36245`/`:36810-36844`
+//! before the band's common rows — the C#'s `:36648`/`:36661`/`:37226-37260`
 //! order. The visible slot-0 insertion and the extras' SPLICE right after
 //! the main/companions happen after the band rows, so the extras land before
 //! the band's common rows (B5).
@@ -435,7 +435,7 @@ fn stock_band_rows(
     // `ctx.sky` wall-73 gate missed every classic island-house chest
     // (sunplate walls) and fired on non-sky chests near cloud walls.
     flag12: bool,
-    // The EFFECTIVE pre-band `flag2`/`flag3` (`:36064`/`:36023`) resolved in
+    // The EFFECTIVE pre-band `flag2`/`flag3` (`:36480`/`:36439`) resolved in
     // `stock_chest`: the tile probe requires `num10 == 0` there, so a preset
     // main cannot light them, while the resolved style disjuncts can (B8/F2).
     flag2: bool,
@@ -455,7 +455,7 @@ fn stock_band_rows(
     // `flag8` (`:36531-36541`): the hell family — kind 21 with
     // `chestStyle == 4`, or a no-main kind-21 chest below
     // `maxTilesY - 205`. Gates the deepest arm's hell
-    // extras (`:37169-37189`); a preset-main chest in the deepest band is
+    // extras (`:37585-37605`); a preset-main chest in the deepest band is
     // NOT flag8 and draws none of them.
     flag8: bool,
     // The world's Remix flag — the ice/surface remix weapons (`:36492-36495`/
@@ -477,7 +477,7 @@ fn stock_band_rows(
     rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand,
 ) -> Vec<Row> {
     let mut out: Vec<Row> = Vec::with_capacity(16);
-    // `flag5` (`:36542-36544`): `chestTileType == 21 && num9 == 17` — the
+    // `flag5` (`:36542-36549`): `chestTileType == 21 && num9 == 17` — the
     // RESOLVED style: the earlier desert/ice/jungle/hell arms (and the remix
     // flag12 retype) rewrite `num9`, so a style-17 site the earlier arms
     // retyped is not flag5 (F024 c0566). The pair is also inside the
@@ -492,12 +492,12 @@ fn stock_band_rows(
         && !(flag12 && remix);
     // Row 0: the special slot/weapon (`flag*` extras follow the main item).
     // W4-c33 census: every band's weapon roll sits in the C#'s `num10 == 0`
-    // ELSE branch (`:36275`/`:36580`/`:36879`/`:37191`) — ANY `num10 > 0`
+    // ELSE branch (`:36689`/`:36994`/`:37295`/`:37607`) — ANY `num10 > 0`
     // main (the preset sites AND the pre-rolled desert/ice/hell family,
     // A7-20) skips it.
     match band {
         Band::Surface => {
-            // `:36222` flag23 arm: the special item or the surface weapon.
+            // `:36643` flag23 arm: the special item or the surface weapon.
             if !has_main {
                 out.push(surface_weapon(rng, remix));
             }
@@ -509,7 +509,7 @@ fn stock_band_rows(
             if next(rng, 6) == 0 {
                 out.push(Row::stacked(279, ranged(rng, 150, 301) as u32));
             }
-            // `:36360-36387`: the 3093 / 4345 bundles — stack 1 with TWO
+            // `:36776-36803`: the 3093 / 4345 bundles — stack 1 with TWO
             // bonus draws each (`Next(5)==0 → += Next(2)`, `Next(10)==0 →
             // += Next(3)`; W4-c33 census: the old copy dropped both).
             if next(rng, 6) == 0 {
@@ -535,7 +535,7 @@ fn stock_band_rows(
             if next(rng, 3) == 0 {
                 out.push(Row::stacked(168, ranged(rng, 3, 6) as u32));
             }
-            // `:36394-36408`: the 1/2 bar row — Next(2) pick (copper/iron),
+            // `:36810-36824`: the 1/2 bar row — Next(2) pick (copper/iron),
             // stack Next(8)+3, the tier-aware bar ids.
             if next(rng, 2) == 0 {
                 let bar = if next(rng, 2) == 0 { copper_bar(tiers) } else { iron_bar(tiers) };
@@ -584,9 +584,9 @@ fn stock_band_rows(
             }
         }
         Band::Mid => {
-            // `:36503` — the `flag*`-gated extras, the deep weapon, the
+            // `:36919` — the `flag*`-gated extras, the deep weapon, the
             // accessory row.
-            // `flag5` `:36515-36525` (W4-c33): the water chest's (style 17)
+            // `flag5` `:36931-36941` (W4-c33): the water chest's (style 17)
             // two 1/2 rows right after the main item — the Water Chests
             // callers always pre-set a main, so the arm always fires on
             // the style. The port rolls the band rows before the main
@@ -604,13 +604,13 @@ fn stock_band_rows(
             }
             // W4-c33 flag5 verify: the old `ctx.mahogany`/`ctx.sky` 1/2
             // either-or 4425/4460 rows had NO C# counterpart — the mid
-            // band's only pair is flag5 (`:36515-36525`, above): two
+            // band's only pair is flag5 (`:36931-36941`, above): two
             // INDEPENDENT halves, style-17 gated. Dropped.
-            // `flag12` `:36526-36532` (W4-c33 pyramid-loot census): the
+            // `flag12` `:36942-36947` (W4-c33 pyramid-loot census): the
             // skyware family's mid-band 1/40 CreativeWings 4978 with the
             // natural prefix — the island-house chests' rare accessory.
             // W4-c33d: the gate is flag12 (style 13 / the four sky mains,
-            // `:36176`) AND a preset main — the C# row sits inside the
+            // `:36592`) AND a preset main — the C# row sits inside the
             // mid band's `num10 > 0` block; a style-13 chest with no main
             // takes the weapon ELSE branch and NO wings draw.
             if flag12 && has_main && next(rng, 40) == 0 {
@@ -640,8 +640,8 @@ fn stock_band_rows(
                         out.push(Row::stacked(931, ranged(rng, 25, 51) as u32));
                     }
                 }
-                // `flag7` `:36653-36666` (W4-c33d chest-gen-final): the
-                // mushroom family (kind 21, style 32, `:36151-36153`) —
+                // `flag7` `:37069-37082` (W4-c33d chest-gen-final): the
+                // mushroom family (kind 21, style 32, `:36567`) —
                 // the 1/2 ShroomMinecart 4450, then an INDEPENDENT 1/3
                 // MushroomVanity set 4779+4780+4781. Both rows sit in the
                 // `num10 == 0` ELSE branch (the family's own chests carry
@@ -657,7 +657,7 @@ fn stock_band_rows(
                     }
                 }
             }
-            // `flag9 && !flag10` `:36555-36576` (W4-c33 census): the
+            // `flag9 && !flag10` `:36971-36992` (W4-c33 census): the
             // dungeon extras — the ShadowKey 329 is the ONCE-per-world
             // fairness grant (`!generatedShadowKey || Next(3)==0`), the
             // RamRune 5465 the same (`|| Next(8)==0`) WITH `Prefix(-1)`,
@@ -687,15 +687,15 @@ fn stock_band_rows(
                 }
             }
             // W4-c33 loot-row census: the mid band's COMMON rows
-            // (`:36668-36801`, both num10 branches) — the old port carried
+            // (`:37084-37217`, both num10 branches) — the old port carried
             // a phantom silver-bar 3-6 row, a Next(3) 52 gate (C# Next(5)),
             // a 10-21 bar stack (C# Next(10)+5), a Next(3)!=0 arrow gate
             // (C# Next(2)==0), 2-5 herb stacks (C# Next(1,3)), a Next(2)
             // torch pick (C# flag2) and no 166/4423 + 2350 rows. Re-derived:
-            // `:36668-36682`: flag3 → the 1/3 FossilOre 4423 (10-19),
+            // `:37084-37098`: flag3 → the 1/3 FossilOre 4423 (10-19),
             // else the 1/3 Bomb 166 (10-19). B6: flag3 is the `(467, 10)`
             // style pair or the desert probe — wall 63 (`ctx.mahogany`) is
-            // NOT desert (`WorldGen.cs:36023`).
+            // NOT desert (`WorldGen.cs:36439`).
             if flag3 {
                 if next(rng, 3) == 0 {
                     out.push(Row::stacked(4423, ranged(rng, 10, 20) as u32));
@@ -703,20 +703,20 @@ fn stock_band_rows(
             } else if next(rng, 3) == 0 {
                 out.push(Row::stacked(166, ranged(rng, 10, 20) as u32));
             }
-            // `:36683-36688`: the 1/5 CloudinaBottle 52.
+            // `:37099-37103`: the 1/5 CloudinaBottle 52.
             if next(rng, 5) == 0 {
                 out.push(Row::stacked(52, 1));
             }
             if next(rng, 3) == 0 {
                 out.push(Row::stacked(965, ranged(rng, 50, 101) as u32));
             }
-            // `:36695-36709`: the 1/2 bar row — Next(2) pick, Next(10)+5.
+            // `:37111-37125`: the 1/2 bar row — Next(2) pick, Next(10)+5.
             if next(rng, 2) == 0 {
                 let pick = next(rng, 2);
                 let bar = if pick == 0 { iron_bar(tiers) } else { silver_bar(tiers) };
                 out.push(Row::stacked(bar, ranged(rng, 5, 15) as u32));
             }
-            // `:36710-36724`: the 1/2 arrow row — Next(2) pick, Next(25)+25.
+            // `:37126-37140`: the 1/2 arrow row — Next(2) pick, Next(25)+25.
             if next(rng, 2) == 0 {
                 if next(rng, 2) == 0 {
                     out.push(Row::stacked(40, ranged(rng, 25, 50) as u32));
@@ -727,7 +727,7 @@ fn stock_band_rows(
             if next(rng, 2) == 0 {
                 out.push(Row::stacked(28, ranged(rng, 3, 6) as u32));
             }
-            // `:36732-36774`: the 2/3 herb row — Next(9) pick, Next(1,3).
+            // `:37148-37190`: the 2/3 herb row — Next(9) pick, Next(1,3).
             if next(rng, 3) > 0 {
                 let herbs = match next(rng, 9) {
                     0 => 289,
@@ -742,11 +742,11 @@ fn stock_band_rows(
                 };
                 out.push(Row::stacked(herbs, ranged(rng, 1, 3) as u32));
             }
-            // `:36775-36781`: the 2/3 RecallPotion 2350 row (2-4).
+            // `:37191-37197`: the 2/3 RecallPotion 2350 row (2-4).
             if next(rng, 3) != 0 {
                 out.push(Row::stacked(2350, ranged(rng, 2, 5) as u32));
             }
-            // `:36782-36795`: the 1/2 torch row — flag2 picks the IceTorch
+            // `:37198-37211`: the 1/2 torch row — flag2 picks the IceTorch
             // 974, else the Torch 8 (NO pick draw), Next(11)+10.
             if next(rng, 2) == 0 {
                 let torch = if flag2 { 974 } else { 8 };
@@ -757,17 +757,17 @@ fn stock_band_rows(
             }
         }
         Band::Deep => {
-            // `:36803` — mahogany/pyramid extras, the deep weapon.
+            // `:37219` — mahogany/pyramid extras, the deep weapon.
             // W4-c33 flag5 verify: the old `ctx.mahogany` either-or
             // 4425/4460 row and the `(Next(5)==0 || Next(1)==0)` wand row
             // had NO C# counterpart — the deep band's num10 > 0 arm
-            // (`:36806-36844`) rolls flag2 3199 (1/5), flag3 4346/4066
+            // (`:37226-37260`) rolls flag2 3199 (1/5), flag3 4346/4066
             // (1/7 + 1/15), flag4's wands fairness + two INDEPENDENT 1/10
             // rows (4426, 5525) and then flag5's pair. The flag2/3/4 rows
             // live in `stock_chest`'s deep-arm block (once, not twice);
             // the old `ctx.pyramid` 4346/4066 gate was mis-attributed —
             // the pyramid chamber is flag11 and takes the SURFACE arm.
-            // `flag5` `:36845-36855` (W4-c33): the deep band's water-chest
+            // `flag5` `:37261-37271` (W4-c33): the deep band's water-chest
             // pair — the vanilla slot is after the flag4 jungle rows (the
             // port's `stock_chest` inserts the main ahead of the band).
             // W4-c33d: `num10 > 0`-gated like the mid pair.
@@ -779,7 +779,7 @@ fn stock_band_rows(
                     out.push(Row::plain(4460));
                 }
             }
-            // `:36856-36877` — the flag9 && !flag10 dungeon extras (the
+            // `:37272-37293` — the flag9 && !flag10 dungeon extras (the
             // same fairness ladder as the mid band, W4-c33 census).
             // W4-c33d: the C# ladder is `num10 > 0`-gated; the port's
             // dungeon cycle supplies that main internally (the flag9 arm
@@ -802,14 +802,14 @@ fn stock_band_rows(
                     out.push(cell);
                 }
             }
-            // `:36879-36994`: the whole lava/extractinator/weapon ladder is
+            // `:37295-37391`: the whole lava/extractinator/weapon ladder is
             // the `num10 == 0` ELSE branch — a preset main skips it.
             // W4-c33 census re-derivation: the `Next(7)` weapon pick
-            // (`num25`) is drawn FIRST (`:36881`), before the lava gate;
-            // the lava gate ANDs `flag24` (`num7 > lavaLine`, `:36882/
-            // :36892` — the draw always runs); the weapon table's case 6
+            // (`num25`) is drawn FIRST (`:37297`), before the lava gate;
+            // the lava gate ANDs `flag24` (`num7 > lavaLine`, `:37298/
+            // :37301` — the draw always runs); the weapon table's case 6
             // is the FlareGun 930 + the unconditional 931 stack
-            // (`:36934-36948`), NOT a separate Next(20) key roll; the
+            // (`:37350-37365`), NOT a separate Next(20) key roll; the
             // weapon prefixes ONCE (the old copy rolled it twice).
             if !has_main {
                 let num25 = next(rng, 7);
@@ -845,13 +845,13 @@ fn stock_band_rows(
                             }
                         }
                         // num25 == 6 is the FlareGun arm above; the C#'s
-                        // trailing ELSE (`:36950-36974`) carries only the
+                        // trailing ELSE (`:37366-37391`) carries only the
                         // vampire/errorWorld arms (parked with the seed
                         // lanes) — unreachable on the Next(7) pick.
                         _ => {}
                     }
                 }
-                // `flag7` `:36977-36993` (W4-c33d chest-gen-final): the
+                // `flag7` `:37393-37409` (W4-c33d chest-gen-final): the
                 // deep band's mushroom arm is an EITHER-OR — the 1/2
                 // ShroomMinecart 4450 ELSE the MushroomVanity set
                 // 4779+4780+4781 (the mid band's two independent rolls
@@ -1623,7 +1623,7 @@ fn stock_chest(
                     extra_rows.push(Row::plain(3199));
                 }
                 // B6: flag3 is the `(467, 10)` style pair or the desert probe,
-                // not the wall-63 mahogany probe (`WorldGen.cs:36023`).
+                // not the wall-63 mahogany probe (`WorldGen.cs:36439`).
                 if flag3 {
                     if next(rng, 7) == 0 {
                         extra_rows.push(Row::plain(4346));
@@ -2491,11 +2491,14 @@ mod tests {
         assert!(
             matches!(
                 rows[0].kind,
-                49 | 50 | 53 | 54 | 5011 | 975 | 906 | 997
+                49 | 50 | 53 | 54 | 5011 | 975 | 930 | 906 | 997
             ),
             "the deep weapon/extractinator ladder leads slot 0 ({})",
             rows[0].kind
         );
+        if rows[0].kind == 930 {
+            assert_eq!(rows[1].kind, 931, "the FlareGun's 931 companion follows");
+        }
         assert!(rows.len() >= 2, "the band's rows follow");
     }
 
@@ -2668,13 +2671,14 @@ mod tests {
         // W4-c33: a preset main skips the band weapon (`num10 > 0` branch).
         // The style-10 preset chest is flag4, not flag0/flag6/flag11, so the
         // C# falls through to the MID arm — its follow rows are the MID
-        // consumables (the CloudinaBottle 52 / Bomb 166 / FossilOre 4423),
-        // which the Surface arm never writes.
+        // consumables (the CloudinaBottle 52 / Bomb 166). `flag3` is false
+        // here (kind 21, style 10, preset main 212), so the FossilOre 4423
+        // underground-desert branch (`:37084-37091`) is unreachable.
         let follow = (1u64..60).any(|seed| {
             let mut stock = ChestStock::new(seed, false);
             let mut rng = tr_core::UnifiedRandom::new(seed as i32);
             let rows = stock_chest_at(&mut stock, &w, 100, 198, false, 10, 21, 212, &mut rng);
-            rows[0].kind == 212 && rows.iter().any(|r| matches!(r.kind, 52 | 166 | 4423))
+            rows[0].kind == 212 && rows.iter().any(|r| matches!(r.kind, 52 | 166))
         });
         assert!(follow, "the mid consumable rows follow the cycle pick");
     }
@@ -2701,42 +2705,11 @@ mod tests {
         w
     }
 
-    /// The sky probe reads the port's own writers: the cloud disc flood
-    /// writes `WALL_CLOUD` = 73 and the verbatim IslandHouse interior the
-    /// disc wall 82 (`worldgen/islands.rs`, W4-g44), not the vanilla
-    /// 216/187 cloud walls (216 is the underground desert's shell —
-    /// `worldgen/desert.rs`). W4-c33d: the probe is a POSITIONAL read only —
-    /// the stocking's flag12 is style/main based (`:36176`), so the probe
-    /// no longer gates any loot row; this witness pins the probe itself.
-    /// The sky probe reads wall 73 — the pre-W4-d104 island houses wrote
-    /// `WALL_CLOUD` = 73; the faithful `IslandHouse` port writes the
-    /// vanilla sunplate wall 82 (`worldgen/island_houses.rs`), so the
-    /// probe's live writer is the loaded-world path — the fixture plants
-    /// the wall directly.
+    /// The underground-desert probe (`IsUndergroundDesert`, `:36171-36197`)
+    /// reads the desert's shell wall 216 below `worldSurface`; the skyware
+    /// family (`flag12`, `:36592`) is style/main based and has no wall probe.
     #[test]
-    fn the_sky_probe_reads_the_cloud_wall() {
-        let mut w = rig();
-        // A cloud wall near the anchor: the positional sky probe reads it.
-        for dx in -2i32..=0 {
-            for dy in -2i32..=0 {
-                let i = w.index(120 + dx, 197 + dy);
-                w.tiles[i].wall = 73;
-            }
-        }
-        let ctx = tr_core::worldgen::chest_stock::context_at(&w, 120, 198);
-        assert!(ctx.sky, "the cloud wall reads as the skyware family");
-        // The IslandHouse disc wall 82 reads the same probe (g44's graft).
-        let mut w82 = rig();
-        for dx in -2i32..=0 {
-            for dy in -2i32..=0 {
-                let i = w82.index(120 + dx, 197 + dy);
-                w82.tiles[i].wall = 82;
-            }
-        }
-        assert!(
-            tr_core::worldgen::chest_stock::context_at(&w82, 120, 198).sky,
-            "the IslandHouse disc wall reads the sky probe too"
-        );
+    fn the_desert_probe_reads_the_shell_wall() {
         // F024 c0558/c0565: the underground-desert family only reads below
         // worldSurface — use the below-surface rig (`ice_rig`, surface 120).
         let mut w2 = ice_rig();
@@ -2747,11 +2720,7 @@ mod tests {
             }
         }
         let ctx2 = tr_core::worldgen::chest_stock::context_at(&w2, 120, 198);
-        assert!(
-            !ctx2.sky,
-            "the desert's shell wall is not the skyware family"
-        );
-        assert!(ctx2.desert, "and it reads as the underground-desert family");
+        assert!(ctx2.desert, "it reads as the underground-desert family");
     }
 
     /// The dungeon probe reads the dungeon walls (7/8/9, the port's own
@@ -2801,17 +2770,19 @@ mod tests {
     }
 
     /// The anchor gate decodes the chest style off the left cell's
-    /// `frame_x / 18` (the port's tile-object writer), so the temple's
-    /// style-16 chests are stocked and counted once.
+    /// `frame_x / 36` (`PlaceChestDirect` `WorldGen.cs:58451`, matching the
+    /// port's writers `chest.rs:419`), so the temple's style-16 chests are
+    /// stocked and counted once.
     #[test]
     fn styled_chests_stock_and_decode_their_style() {
         let mut w = rig();
-        // A style-16 chest: the left cell at frame_x = 288 (`tileobject.rs`).
+        // A style-16 chest: the left cell at frame_x = 576 = 36 * 16
+        // (`PlaceChestDirect` `:58451-58466`; `chest.rs:419`).
         for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
             let i = w.index(60 + dx, 197 + dy);
             w.tiles[i] = tr_core::tile::Tile {
                 kind: 21,
-                frame_x: (288 + dx * 18) as i16,
+                frame_x: (36 * 16 + dx * 18) as i16,
                 frame_y: (dy * 18) as i16,
                 flags: FLAG_ACTIVE,
                 ..Default::default()
@@ -2819,11 +2790,11 @@ mod tests {
         }
         let mut stock = ChestStock::new(0x5EED, false);
         let mut rng = tr_core::UnifiedRandom::new(0x5EED);
-        // a09-CG05-2: decode the style from the placed tile (frame_x / 18),
+        // a09-CG05-2: decode the style from the placed tile (frame_x / 36),
         // so the frame_x -> style encoding is actually witnessed rather than
         // passing the expected 16 in by hand.
-        let style = w.tile(60, 197).unwrap().frame_x as i32 / 18;
-        assert_eq!(style, 16, "the left cell's frame_x / 18 decodes style 16");
+        let style = w.tile(60, 197).unwrap().frame_x as i32 / 36;
+        assert_eq!(style, 16, "the left cell's frame_x / 36 decodes style 16");
         let slots = stock_anchor(&mut stock, &w, 60, 197, style, 21, 0, &mut rng);
         // `flag13` (`:37406-37409` + `:37457-37469`): the Lihzahrd Furnace
         // guaranteed, then the Solar Tablet at 1/5 or the Lunar Tablet stack.
@@ -3088,7 +3059,7 @@ mod tests {
             for dx in 0..2 {
                 let i = w.index(100 + dx, 198 + dy);
                 w.tiles[i].kind = 467;
-                w.tiles[i].frame_x = 18 * 13;
+                w.tiles[i].frame_x = 36 * 13;
                 w.tiles[i].frame_y = 18 * dy as i16;
             }
         }

@@ -943,9 +943,11 @@ fn death_bursts(
         }
         // `:75406-75424` — the 507/508: 20 dust-81 walking from pos+norm(oldVel)
         // ×16 back by ×8 each; position = (dustPos+Center)/2, velocity +=
-        // oldVel×0.4 then ×0.5, noGravity. No explicit draw.
+        // oldVel×0.4 then ×0.5, noGravity. No explicit draw. The direction is
+        // unguarded XNA `Normalize` (`xna_normalize`: zero oldVelocity → NaN,
+        // culled on the rectangle cast, like C#).
         507 | 508 => {
-            let dir = safe_normalize(s.old_vel);
+            let dir = xna_normalize(s.old_vel);
             let mut walk = s.pos + dir * 16.0;
             let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
             for _ in 0..20 {
@@ -2711,9 +2713,9 @@ fn death_bursts(
                 d.alpha = s.alpha;
             }
         }
-        // `:73292-73311` — the 521: 20× the crystal-spark shape at 254,
+        // `:74678-74715` — the 521: 20× the crystal-spark shape at 254,
         // fadeIn 1.1 / scale 0.35+×0.01 / big 1.2 / vel×2.5. The owner-gated
-        // 522 spawn burst (`:73312-73326`) stays the spawn lane's draws.
+        // 522 spawn burst (`:74700-74714`) stays the spawn lane's draws.
         521 => {
             crystal_spark_burst(s, dust, rng, ctx, world, 20, 254, 1.1, 0.35, 0.01, 1.2, 0.01, 2.5, true);
         }
@@ -2749,7 +2751,7 @@ fn death_bursts(
                 d.velocity *= 1.0;
             }
         }
-        // `:73431-73441` — the 639 moonlord arrow: Next(5,10)× dust-220
+        // `:74827-74850` — the 639 moonlord arrow: Next(5,10)× dust-220
         // at Center 0×0 alpha 100 scale 0.5, vel×1.6 then Y−−, position =
         // Lerp(own, Center, 0.5), noGravity. (The moonlord module's census
         // skip of this draw is RECLAIMED here — the hook never consumed
@@ -2767,7 +2769,7 @@ fn death_bursts(
                 d.no_gravity = true;
             }
         }
-        // `:73431-73441` — the 640 moonlord ghost: the same dust arm as
+        // `:74827-74850` — the 640 moonlord ghost: the same dust arm as
         // the 639 (the C# `type == 639 || type == 640`).
         640 => {
             let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
@@ -2781,7 +2783,7 @@ fn death_bursts(
                 d.no_gravity = true;
             }
         }
-        // `:73492-73502` — the 682: 22× dust-272 at Center 0×0 alpha 0
+        // `:74893-74904` — the 682: 22× dust-272 at Center 0×0 alpha 0
         // scale 0.5, vel×1.6 Y−−, position = Lerp(own, Center, 0.5) —
         // GRAVITY ON (no noGravity write, unlike the 639).
         682 => {
@@ -2794,7 +2796,7 @@ fn death_bursts(
                 d.position = lerp_vec(d.position, center, 0.5);
             }
         }
-        // `:73573-73582` — the 449: Next(3,7)× dust-228 at Center−vel/2
+        // `:74981-74991` — the 449: Next(3,7)× dust-228 at Center−vel/2
         // 0×0 alpha 100 scale 2.1, vel×2 noGravity.
         449 => {
             let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
@@ -2854,7 +2856,7 @@ fn death_bursts(
             // The ONE 61-63 gore (`:75084-75091`) is `gore_death_arms`'s 616
             // arm (`kill448_616_424_gores` count 1) — live body carries it.
         }
-        // `:73729-73737` — the 836: 3× dust-31 alpha 50 White scale 0.8,
+        // `:75148-75157` — the 836: 3× dust-31 alpha 50 White scale 0.8,
         // vel×0.5 noGravity.
         836 => {
             for _ in 0..3 {
@@ -2864,7 +2866,7 @@ fn death_bursts(
                 d.no_gravity = true;
             }
         }
-        // `:73738-73744` — the 1092: 6× dust-269 Direct at base.Left
+        // `:75158-75165` — the 1092: 6× dust-269 Direct at base.Left
         // (pos.X, pos.Y+h/2) box w×4 alpha 0 White scale 1.2 noLight.
         1092 => {
             let left = Vec2::new(s.pos.x, s.pos.y + s.h as f32 / 2.0);
@@ -2909,16 +2911,16 @@ fn death_bursts(
                 d.scale += rng.next_float();
             }
         }
-        // `:73862-73920` — the 1037/1049 cursed-flame death: the double
+        // `:75296-75360` — the 1037/1049 cursed-flame death: the double
         // resize (192×scale then 64/112), 6 dust-31 + 3 circular-scatter
         // gores + the !wet-gated 24 pairs + 4 SelectRandom fan (see
         // `cursed_flame_death`).
         1037 | 1049 => cursed_flame_death(s, dust, rng, ctx, world),
-        // `:73921-73941` — the 399: 5× dust-12 Red at Center−(10,10) box
+        // `:75361-75394` — the 399: 5× dust-12 Red at Center−(10,10) box
         // 20×20 defaults; 10× dust-31 alpha 100 scale 1.5 vel×1.4; 20
         // PAIRS dust-6 alpha 100 (scale 2.5 noGravity vel×5, then scale
         // 1.5 vel×3 GRAVITY ON). The owner-gated 6-shard spawn burst
-        // (`:73942-73950`) stays the spawn lane's draws.
+        // (`:75385-75393`) stays the spawn lane's draws.
         399 => {
             let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
             let pos = center - Vec2::splat(10.0);
@@ -2938,12 +2940,12 @@ fn death_bursts(
                 dust.slot_mut(idx).velocity *= 3.0;
             }
         }
-        // `:74029-74147` — the 358/406/1042 gun smoke puffs are d6's
+        // `:75478-75617` — the 358/406/1042 gun smoke puffs are d6's
         // (`projectile_gun_splash.rs`, research/298 §3.3 keep-one: d6 has
         // the TRUE old_velocity latch + the style-60 scale-death ×5 base +
         // the corpse vel write; g65's copies DROPPED per research/346 §2b
         // hunks 15-17). The guns fall through to the default — no draws.
-        // `:74182-74203` — the 323: 20× dust-7 defaults; Next(2) gate 0 →
+        // `:75654-75680` — the 323: 20× dust-7 defaults; Next(2) gate 0 →
         // noGravity scale 1.3 vel×1.5 −= oldVel×0.5 vel×1.5; else vel×0.75
         // −= oldVel×0.25 scale 0.8 (gravity ON).
         323 => {
@@ -2992,7 +2994,7 @@ fn death_bursts(
                 }
             }
         }
-        // `:74283-74302` — the 311/316: 5× dust-189/195 defaults scale
+        // `:75763-75784` — the 311/316: 5× dust-189/195 defaults scale
         // 0.85 noGravity vel += baseVel×0.5.
         311 | 316 => {
             let dust_type = if s.kind == 311 { 189 } else { 195 };
@@ -3012,7 +3014,7 @@ fn death_bursts(
                 dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 6, 0.0, 0.0, 0, Color::default(), 1.0);
             }
         }
-        // `:74348-74383` — the 270/837: the 585 pair shape — 20 pairs
+        // `:75830-75871` — the 270/837: the 585 pair shape — 20 pairs
         // dust-26 alpha 100 noGravity vel×1.2 scale 1.3 −= oldVel×0.3,
         // then dust-5 (270, scale 1.5) / dust-6 (837, scale 2) at
         // pos+(4,4) box (w−8)×(h−8) alpha 100 noGravity vel×3. The 837's
@@ -3032,7 +3034,7 @@ fn death_bursts(
                 d.velocity *= 3.0;
             }
         }
-        // `:74450-74474` — the 229: the owner-gated 32-shard spawn burst
+        // `:75948-75977` — the 229: the owner-gated 32-shard spawn burst
         // (`:74453-74466`) stays the spawn lane's draws; 25× dust-157
         // defaults noGravity vel×1.5 scale 1.5.
         229 => {

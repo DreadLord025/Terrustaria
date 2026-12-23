@@ -1455,21 +1455,28 @@ fn do_coins(inv: &mut InvView<'_>, i: usize) {
 /// (`GetItem_FillIntoOccupiedSlot`, `:39875-39914`, with `DoCoins(i)` after
 /// every fill, `:39893`/`:39909`), and the empty-slot fill scans 53 down to 0
 /// (`:39776-39782`, `GetItem_FillEmptyInventorySlot`, with `DoCoins(i)` at
-/// `:39957-39960`). Returns the remainder `GetOrDropItem` would spawn
-/// (`:39800-39806`).
-///
-/// **Known deviation (a02-069, PARTIAL):** `GetItem`'s tail
-/// (`Player.cs:39784-39787`) also offers the remainder to the void vault when
-/// `settings.CanGoIntoVault && IsVoidVaultEnabled && CanVoidVaultAccept`
-/// (`QuickSpawnItem` passes `GetItemSettings.PickupItemFromWorld`,
-/// `CanGoIntoVault: true`, `GetItemSettings.cs:13`). The port does not thread
-/// `bank4` (`Player.banks[3]`) or `void_vault_enabled`/audio/RNG into
-/// `sort_inventory` — the caller `app/clicks.rs::sort_inventory_click` owns
-/// that state — so the remainder is returned for the caller's world drop
-/// instead of trying `bank::void_vault_take`. Threading the vault is a
-/// cross-file follow-up (clicks.rs → item_sorting.rs).
-fn deposit_coin_overflow(inv: &mut InvView<'_>, kind: u16, count: u32) -> u32 {
+/// `:39957-39960`). Every accepted fill chimes `IsACoin ? 38 : 7`
+/// (`:39881`/`:39949`) and reports the moved count through `on_fill`;
+/// `GetItem`'s tail (`Player.cs:39784-39787`) then offers the remainder to
+/// the void vault (`GetItem_VoidVault`, `:39791-39812`): when
+/// `settings.CanGoIntoVault` (`PickupItemFromWorld`, `GetItemSettings.cs:13`),
+/// `IsVoidVaultEnabled` (`vault_enabled`) and `CanVoidVaultAccept` hold,
+/// `bank::void_vault_take` fills `bank4` (`Player.banks[3]`) and its fills
+/// chime inside that helper. Returns only the true remainder `GetOrDropItem`
+/// would world-drop (`:39800-39806`).
+fn deposit_coin_overflow(
+    inv: &mut InvView<'_>,
+    kind: u16,
+    count: u32,
+    vault: Option<&mut crate::bank::BankStore>,
+    vault_enabled: bool,
+    audio: &mut crate::audio::Audio,
+    rng: &mut tr_core::UnifiedRandom,
+    mut favorites: Option<&mut Vec<usize>>,
+    on_fill: &mut dyn FnMut(u16, u32, bool),
+) -> u32 {
     let max = def(kind).max_stack;
+    let is_coin = crate::registry::is_coin(kind);
     let mut left = count;
     // The occupied merge (`num2 = -4 .. 50` → slots 50..54 then 0..50).
     for i in (50..54).chain(0..50) {
@@ -1479,24 +1486,61 @@ fn deposit_coin_overflow(inv: &mut InvView<'_>, kind: u16, count: u32) -> u32 {
         let s = *inv.get(i);
         if s.kind == kind && s.prefix == 0 && s.count < max {
             let moved = left.min(max - s.count);
+            // `GetItem_FillIntoOccupiedSlot` (`Player.cs:39879-39882`):
+            // `SoundEngine.PlaySound(newItem.IsACoin ? 38 : 7)` before the fill.
+            audio.play_pickup_sound(is_coin, rng);
             inv.set(i, ItemSlot { kind, name: crate::registry::name(kind), count: s.count + moved, prefix: 0 });
             left -= moved;
+            on_fill(kind, moved, false); // `:39889` PopupText RegularItemPickup
             do_coins(inv, i);
         }
     }
     if left == 0 {
         return 0;
     }
-    // The empty fill, descending 53..0 (`:39776-39782`).
+    // The empty fill, descending 53..0 (`:39776-39782`); the gate is
+    // `inventory[i].type != 0` (`GetItem_FillEmptyInventorySlot`, `:39943`).
     for i in (0..54).rev() {
-        if is_empty(inv.get(i)) {
+        if inv.get(i).kind == 0 {
+            // `:39947-39950`: the pickup sound before the fill.
+            audio.play_pickup_sound(is_coin, rng);
             inv.set(i, ItemSlot { kind, name: crate::registry::name(kind), count: left, prefix: 0 });
+            on_fill(kind, left, false); // `:39955` PopupText RegularItemPickup
             // `GetItem_FillEmptyInventorySlot` writes the whole item and then
             // calls `DoCoins(i)` when `!settings.NoCoinMerge`
             // (`Player.cs:39957-39960`); `PickupItemFromWorld` leaves
             // `NoCoinMerge` false (`GetItemSettings.cs:13`).
             do_coins(inv, i);
             return 0;
+        }
+    }
+    // `GetItem`'s vault tail (`Player.cs:39784-39787` → `GetItem_VoidVault`,
+    // `:39791-39812`): occupied stackable slots then one empty slot; the
+    // fills chime inside `void_vault_take` and `DoCoins` reads the player's
+    // slot at the vault index (`carry`).
+    if left > 0 && vault_enabled && crate::bank::can_void_vault_accept(kind) {
+        if let Some(vault) = vault {
+            let InvView { grid, coins, ammo } = &mut *inv;
+            let grid_slots: &mut [ItemSlot] = &mut **grid;
+            let coin_slots: &mut [ItemSlot] = &mut **coins;
+            let ammo_slots: &mut [ItemSlot] = &mut **ammo;
+            let mut carry = crate::item::carry_slots_mut(grid_slots, coin_slots, Some(ammo_slots));
+            let taken = crate::bank::void_vault_take(
+                vault,
+                kind,
+                0,
+                left,
+                max,
+                is_coin,
+                Some(&mut carry),
+                audio,
+                rng,
+                favorites.as_deref_mut(),
+            );
+            if taken > 0 {
+                on_fill(kind, taken, true);
+                left -= taken;
+            }
         }
     }
     left
@@ -1652,18 +1696,22 @@ fn sort_ammo(inv: &mut InvView<'_>, fav: &dyn Fn(usize) -> bool) -> Vec<(usize, 
 /// `HasItem(905)` (the Coin Gun) suppresses the coin consolidation. The grid
 /// sort ignores the hotbar 0..9 and the coin/ammo rows 50..57 (`:1625`), so
 /// only the storage rows 10..49 reorder. Returns the coin-overflow spawns that
-/// did not fit (the caller's `GetOrDropItem` world drop) and the glow pairs —
-/// the ammo-row `0.31` arm calls (`:1639`) first, then the `withFeedback` Sort
-/// pairs (`:1584-1586`) — for the caller to arm on `slot_glow` with
-/// `chest = false` (F6).
+/// did not fit even the void vault (the caller's `GetOrDropItem` world drop)
+/// and the glow pairs — the ammo-row `0.31` arm calls (`:1639`) first, then
+/// the `withFeedback` Sort pairs (`:1584-1586`) — for the caller to arm on
+/// `slot_glow` with `chest = false` (F6).
 ///
 /// The overflow is what `Player.GetItem` leaves after its coin rows/grid fill
-/// (`deposit_coin_overflow`); the void-vault tail (`Player.cs:39784-39787`) is
-/// not threaded here (cross-file: `clicks.rs` owns `bank4`/`void_vault_enabled`)
-/// — see the deviation note on `deposit_coin_overflow`. The third element is
-/// the coin slots whose `TurnToAir` clear actually ran (`SortCoins`, `:1749-1755`;
-/// empty when the occupied<needed bail returned first or `has_coin_gun`), so the
-/// caller prunes `favorite_slots` only for those.
+/// (`deposit_coin_overflow`), then its void-vault tail
+/// (`Player.cs:39784-39787`: `CanGoIntoVault && IsVoidVaultEnabled &&
+/// CanVoidVaultAccept` → `bank::void_vault_take` into `bank4`). Each accepted
+/// fill chimes 38 and calls `on_fill(kind, moved, into_vault)` so the caller
+/// raises the `PopupText` (`RegularItemPickup` / `ItemPickupToVoidContainer`).
+/// `favorites`/`rng`/`audio` are the caller's live inventory state. The third
+/// element is the coin slots whose `TurnToAir` clear actually ran (`SortCoins`,
+/// `:1749-1755`; empty when the occupied<needed bail returned first or
+/// `has_coin_gun`), so the caller prunes `favorite_slots` only for those.
+#[allow(clippy::too_many_arguments)]
 pub fn sort_inventory(
     grid: &mut [ItemSlot; crate::item::INV],
     coins: &mut [ItemSlot; crate::inv::COINS],
@@ -1671,6 +1719,12 @@ pub fn sort_inventory(
     fav: &dyn Fn(usize) -> bool,
     has_coin_gun: bool,
     mult: [f32; 4],
+    mut vault: Option<&mut crate::bank::BankStore>,
+    vault_enabled: bool,
+    audio: &mut crate::audio::Audio,
+    rng: &mut tr_core::UnifiedRandom,
+    mut favorites: Option<&mut Vec<usize>>,
+    on_fill: &mut dyn FnMut(u16, u32, bool),
 ) -> (Vec<(u16, u32)>, Vec<(usize, f32)>, Vec<usize>) {
     let mut inv = InvView { grid, coins, ammo };
     let mut overflow = Vec::new();
@@ -1679,12 +1733,23 @@ pub fn sort_inventory(
         // The `QuickSpawnItem` overflow tail (`ItemSorting.cs:1811-1817`) runs
         // inside `SortCoins`, i.e. BEFORE `SortAmmo`/`Sort` (`:1566-1569`), and
         // its `GetItem` (`Player.cs:39719-39789`) deposits the coins straight
-        // back into the coin rows/grid — so whatever fits is sorted with the
-        // rest. Only the true remainder goes back to the caller (a world drop).
+        // back into the coin rows/grid (then the void vault) — so whatever
+        // fits is sorted with the rest. Only the true remainder goes back to
+        // the caller (a world drop).
         let (spawns, coin_cleared) = sort_coins(&mut inv);
         cleared = coin_cleared;
         for (kind, count) in spawns {
-            let left = deposit_coin_overflow(&mut inv, kind, count);
+            let left = deposit_coin_overflow(
+                &mut inv,
+                kind,
+                count,
+                vault.as_deref_mut(),
+                vault_enabled,
+                audio,
+                rng,
+                favorites.as_deref_mut(),
+                on_fill,
+            );
             if left > 0 {
                 overflow.push((kind, left));
             }
@@ -1717,7 +1782,16 @@ mod tests {
         }
     }
 
-    /// W4-g21 batch 3 host 64 — `SortCoins` (`ItemSorting.cs:1770-1879`): the
+    /// `deposit_coin_overflow` without a void vault/audio sink (no coin row or
+    /// grid fills are silent in the C# — this is a test-only shorthand).
+    fn call_overflow(inv: &mut InvView<'_>, kind: u16, count: u32) -> u32 {
+        let mut audio = crate::audio::Audio::default();
+        let mut rng = tr_core::UnifiedRandom::default();
+        let mut no_fill = |_: u16, _: u32, _: bool| {};
+        deposit_coin_overflow(inv, kind, count, None, false, &mut audio, &mut rng, None, &mut no_fill)
+    }
+
+    /// W4-g21 batch 3 host 64 — `SortCoins` (`ItemSorting.cs:1715-1820`): the
     /// coin stacks consolidate into the fewest stacks, coin rows first.
     #[test]
     fn w4_g21_sort_coins_consolidates_into_the_coin_rows() {
@@ -1750,8 +1824,23 @@ mod tests {
         let mut coins = [EMPTY_SLOT; crate::inv::COINS];
         let mut ammo = [EMPTY_SLOT; crate::inv::AMMO];
         grid[10] = slot(2, 30);
-        let (_overflow, glow, _cleared) =
-            sort_inventory(&mut grid, &mut coins, &mut ammo, &|_| false, false, [1.0; 4]);
+        let mut audio = crate::audio::Audio::default();
+        let mut rng = tr_core::UnifiedRandom::default();
+        let mut no_fill = |_: u16, _: u32, _: bool| {};
+        let (_overflow, glow, _cleared) = sort_inventory(
+            &mut grid,
+            &mut coins,
+            &mut ammo,
+            &|_| false,
+            false,
+            [1.0; 4],
+            None,
+            false,
+            &mut audio,
+            &mut rng,
+            None,
+            &mut no_fill,
+        );
         for i in 54..58 {
             assert!(glow.contains(&(i, 0.31)), "ammo row {i} must arm the 0.31 glow");
         }
@@ -1784,11 +1873,11 @@ mod tests {
         grid[3] = slot(71, 90);
         {
             let mut inv = InvView { grid: &mut grid, coins: &mut coins, ammo: &mut ammo };
-            assert_eq!(deposit_coin_overflow(&mut inv, 71, 5), 0, "all five merged");
+            assert_eq!(call_overflow(&mut inv, 71, 5), 0, "all five merged");
             assert_eq!(inv.get(3).count, 95);
             // No silver stack anywhere: the empty fill takes the top coin row
             // (index 53 = the fourth coin slot).
-            assert_eq!(deposit_coin_overflow(&mut inv, 72, 7), 0);
+            assert_eq!(call_overflow(&mut inv, 72, 7), 0);
             // `Item.Name` is `Lang.GetItemNameValue(type)` (`Item.cs:331`;
             // `_nameOverride` is null for coins — `ResetStats` clears it,
             // `:41214`), so a live coin slot's name is the lang entry, not "".
@@ -1811,7 +1900,7 @@ mod tests {
         let mut coins = [slot(71, 100); crate::inv::COINS];
         {
             let mut inv = InvView { grid: &mut grid, coins: &mut coins, ammo: &mut ammo };
-            assert_eq!(deposit_coin_overflow(&mut inv, 71, 5), 5);
+            assert_eq!(call_overflow(&mut inv, 71, 5), 5);
         }
     }
 
@@ -1827,7 +1916,7 @@ mod tests {
         coins[0] = slot(72, 5); // existing silver, below maxStack 100
         {
             let mut inv = InvView { grid: &mut grid, coins: &mut coins, ammo: &mut ammo };
-            assert_eq!(deposit_coin_overflow(&mut inv, 71, 100), 0);
+            assert_eq!(call_overflow(&mut inv, 71, 100), 0);
             // The empty fill picks the top coin row (index 53), then DoCoins
             // upgrades copper 100 -> silver 1, merges it into slot 50 and
             // clears 53.
@@ -1904,8 +1993,23 @@ mod tests {
         let before = grid[10];
         // The favorite predicate reports grid[10] (a starred coin stack).
         let awkward_fav = |i: usize| i == 10;
-        let (_overflow, _glow, cleared) =
-            sort_inventory(&mut grid, &mut coins, &mut ammo, &awkward_fav, false, [1.0; 4]);
+        let mut audio = crate::audio::Audio::default();
+        let mut rng = tr_core::UnifiedRandom::default();
+        let mut no_fill = |_: u16, _: u32, _: bool| {};
+        let (_overflow, _glow, cleared) = sort_inventory(
+            &mut grid,
+            &mut coins,
+            &mut ammo,
+            &awkward_fav,
+            false,
+            [1.0; 4],
+            None,
+            false,
+            &mut audio,
+            &mut rng,
+            None,
+            &mut no_fill,
+        );
         assert!(cleared.is_empty(), "occupied < needed bailed before TurnToAir");
         assert_eq!(grid[10], before, "the favorite coin stack survived the bail");
     }
@@ -1920,7 +2024,23 @@ mod tests {
         grid[0] = slot(9, 50); // hotbar wood
         grid[10] = slot(2, 30); // storage stone
         grid[11] = slot(9, 20); // storage wood
-        sort_inventory(&mut grid, &mut coins, &mut ammo, &|_| false, false, [1.0; 4]);
+        let mut audio = crate::audio::Audio::default();
+        let mut rng = tr_core::UnifiedRandom::default();
+        let mut no_fill = |_: u16, _: u32, _: bool| {};
+        sort_inventory(
+            &mut grid,
+            &mut coins,
+            &mut ammo,
+            &|_| false,
+            false,
+            [1.0; 4],
+            None,
+            false,
+            &mut audio,
+            &mut rng,
+            None,
+            &mut no_fill,
+        );
         assert_eq!(grid[0], slot(9, 50), "the hotbar wood stayed");
         // The storage rows sorted: wood (9) and stone (2) reorder by layer.
         assert!(!is_empty(&grid[10]) && !is_empty(&grid[11]));

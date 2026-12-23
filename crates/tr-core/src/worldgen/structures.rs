@@ -779,8 +779,8 @@ fn in_any_potential_dungeon_bounds_for(
 ) -> bool {
     let dual = world.micro_seeds.contains(MicroSeedFlags::DUAL_DUNGEONS);
     let side = world.dungeon_x <= world.width / 2;
-    let sides: &[bool] = if dual { &[true, false] } else { &[side] };
-    sides.iter().any(|&left_dungeon| {
+    let sides = if dual { [true, false] } else { [side, side] };
+    sides[..if dual { 2 } else { 1 }].iter().any(|&left_dungeon| {
         let (l, t, r, b) = potential_dungeon_bounds_with_buffer(
             world,
             if inner { 10 } else { 0 },
@@ -3346,8 +3346,9 @@ fn hell_fort_attempt_to_crumble_wall(
 // - `Main.starGame` / `starGameMath` (`:18806-18808`) is the runtime
 //   star-count joke seed, not a worldgen option — skipped (no draw).
 // - `placeTrap_CanContinue`'s dual-dungeon bounds arm (`:8863`) is ported in
-//   [`trap_can_continue`] (`MicroSeedFlags::DUAL_DUNGEONS` + the single
-//   potential-dungeon rect; the flag is false during the worldgen Traps pass —
+//   [`trap_can_continue`] (`MicroSeedFlags::DUAL_DUNGEONS` + every
+//   potential-dungeon rect `InAnyPotentialDungeonBounds` iterates, both
+//   dungeon sides on dualDungeons; the flag is false during the worldgen Traps pass —
 //   `GenVars.cs:206` default + `DungeonGlobalTraps.cs:154` reset).
 // - `trapDiag[type, 0/1]` counters (`:4255`) are diagnostics only — no port
 //   state.
@@ -3383,8 +3384,12 @@ fn trap_solid(world: &World, x: i32, y: i32, boulder_solid: bool) -> bool {
     if !boulder_solid && TRAP_BOULDERS.contains(&t.kind) {
         return false;
     }
-    // SmoothWorld clears 190/192 until the Piles tail restores them.
-    if (t.kind == 190 && !world.tile_solid_190) || (t.kind == 192 && !world.tile_solid_192) {
+    // SmoothWorld clears 190/192 until the Piles tail restores them; Reset
+    // clears 659 for the whole pass loop (`WorldGen.cs:11511`).
+    if (t.kind == 190 && !world.tile_solid_190)
+        || (t.kind == 192 && !world.tile_solid_192)
+        || (t.kind == 659 && !world.tile_solid_659)
+    {
         return false;
     }
     t.active()
@@ -3415,7 +3420,10 @@ fn trap_solid2(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
     };
-    if (t.kind == 190 && !world.tile_solid_190) || (t.kind == 192 && !world.tile_solid_192) {
+    if (t.kind == 190 && !world.tile_solid_190)
+        || (t.kind == 192 && !world.tile_solid_192)
+        || (t.kind == 659 && !world.tile_solid_659)
+    {
         return false;
     }
     t.active()
@@ -3465,6 +3473,7 @@ fn trap_solid_allow_bottom_slope(world: &World, x: i32, y: i32) -> bool {
         && t.kind != 379
         && !(t.kind == 190 && !world.tile_solid_190)
         && !(t.kind == 192 && !world.tile_solid_192)
+        && !(t.kind == 659 && !world.tile_solid_659)
         && (td::TILE_SOLID.has(t.kind) || td::TILE_SOLID_TOP.has(t.kind))
         && (!t.top_slope()
             || (td::SET_PLATFORMS.has(t.kind) && trap_platform_proper_top_frame(t.frame_x)))
@@ -6860,7 +6869,10 @@ mod tests {
     /// the port's sub-vanilla `inland` guard.
     #[test]
     fn c3383_altar_rerolls_inside_dual_dungeon_inner_bounds() {
-        let w = sand_world(1400, 600);
+        let mut w = sand_world(1400, 600);
+        w.micro_seeds.insert(MicroSeedFlags::DUAL_DUNGEONS);
+        w.dungeon_x = 1400; // the world-side dungeon sits Right
+        // The world-side (Right) outer and inner rects.
         let (ol, ot, orr, ob) = potential_dungeon_bounds(&w);
         let (il, it, ir, ib) = potential_dungeon_bounds_inner(&w);
         assert_eq!((il, it, ir, ib), (ol + 10, ot + 10, orr - 10, ob - 10));
@@ -6870,6 +6882,23 @@ mod tests {
         assert!(in_any_inner_potential_dungeon_bounds(&w, ir - 1, ib - 1, 0));
         assert!(!in_any_inner_potential_dungeon_bounds(&w, ir, ib - 1, 0));
         assert!(!in_any_inner_potential_dungeon_bounds(&w, il, ib, 0));
+        // dualDungeons registers the second (Left) dungeon too
+        // (`WorldGen.cs:11483-11486`, `DungeonUtils.cs:2144-2147`): both rects
+        // veto; the old single right-side rect missed the Left dungeon.
+        let (ll, lt, lr, lb) = potential_dungeon_bounds_with_buffer(&w, 0, true);
+        let (lil, lit, lir, lib) = potential_dungeon_bounds_with_buffer(&w, 10, true);
+        assert!(lr < ol, "the Left rect sits before the Right ({lr} < {ol})");
+        assert_eq!((lil, lit, lir, lib), (ll + 10, lt + 10, lr - 10, lb - 10));
+        assert!(in_any_potential_dungeon_bounds(&w, ll, lt, 0));
+        assert!(!in_any_potential_dungeon_bounds(&w, ll - 1, lt, 0));
+        assert!(in_any_inner_potential_dungeon_bounds(&w, lil, lit, 0));
+        assert!(!in_any_inner_potential_dungeon_bounds(&w, lil - 1, lit, 0));
+        // Underground-entrance seeds switch the top band to worldSurfaceHigh
+        // (`DungeonUtils.cs:2117`, `SpecialSeedFeatures.cs:65-75`).
+        let mut drunk = sand_world(1400, 600);
+        drunk.seeds.insert(SeedFlags::DRUNK);
+        let (_, dt, _, _) = potential_dungeon_bounds_with_buffer(&drunk, 0, true);
+        assert!(dt > ot, "drunk top band uses worldSurfaceHigh ({dt} > {ot})");
         let (x, y) = (il + 10, it + 10);
         let ocean_level = (w.world_surface + w.rock_layer) / 2.0 + 40.0;
         assert!(

@@ -1155,8 +1155,8 @@ pub fn is_heart_or_star(kind: u16) -> bool {
 /// 54..58); `slots` is the port's split storage in that same order
 /// ([`carry_slots_mut`]).
 ///
-/// Range quirk (accepted deviation, docs/ANALYSIS.md "DoCoins trailing
-/// air-slot stack"): the C# loop at `Player.cs:39642-39650` has no `break`.
+/// Range quirk (accepted deviation, docs/ANALYSIS.md "Audit 4 item-sorting
+/// deviations (c5895-c5898)"): the C# loop at `Player.cs:39642-39650` has no `break`.
 /// After `TurnToAir` the source is air (type 0, stack 0, maxStack 9999 from
 /// `ResetStats`, `Item.cs:41207`), so every LATER empty slot `j`
 /// (`type 0 == type 0`, `stack < maxStack`) takes `stack++` (= 1, type stays
@@ -1441,7 +1441,7 @@ pub(crate) fn pull_item_common(
     }
 }
 
-/// `Player.PullItem_Pickup` (`Player.cs:35031-35041`): the magnet/void-vault
+/// `Player.PullItem_Pickup` (`Player.cs:35363-35374`): the magnet/void-vault
 /// pull — a `speed`-magnitude vector toward the player's centre, blended
 /// into the velocity with weight `1/acc` (`(v*(acc-1) + pull)/acc`).
 pub(crate) fn pull_item_pickup(
@@ -1460,14 +1460,14 @@ pub(crate) fn pull_item_pickup(
 }
 
 /// `NewItemOwnership.GrabDelayForLocalPlayer` (`Item.NewItem`'s ownership
-/// argument on the player drop, `Player.cs:5199`): `grabDelayTime = 100`,
-/// `grabDelayPlayer = localPlayerIndex` (`WorldItem.cs:306-309`) — the
+/// argument on the player drop, `Player.cs:5194`): `grabDelayTime = 100`,
+/// `grabDelayPlayer = localPlayerIndex` (`WorldItem.cs:315-318`) — the
 /// dropping player cannot re-grab for 100 ticks, everyone else can at once.
 /// The port's local player index is 0 (S1-P-i51).
 pub(crate) const GRAB_DELAY_LOCAL: u8 = 0;
 /// `NewItemOwnership.GrabDelayForAllPlayers` — `grabDelayPlayer = 255`
-/// (`WorldItem.cs:310-313`); the set is `ItemID.Sets
-/// .DropWithGrabDelayForAllPlayers = CreateBoolSet(267)` (`ItemID.cs:430`,
+/// (`WorldItem.cs:319-322`); the set is `ItemID.Sets
+/// .DropWithGrabDelayForAllPlayers = CreateBoolSet(267)` (`ID/ItemID.cs:179`,
 /// the Guide Voodoo Doll alone).
 pub(crate) const GRAB_DELAY_ALL: u8 = 255;
 
@@ -1544,7 +1544,7 @@ pub struct ItemDrop {
     /// Transient.
     pub repulsion_pre_vel: Option<Vec2>,
     /// The natural roll's prefix (`Item.NewItem`'s `prefix` argument,
-    /// `Item.cs:49730`); 0 = none.
+    /// `Item.cs:41841-41846`); 0 = none.
     pub prefix: u16,
     /// Top-left of the 16x16 item box, world pixels.
     pub pos: Vec2,
@@ -1563,7 +1563,7 @@ pub struct ItemDrop {
     /// (`:441-444`).
     pub grab_delay_time: i32,
     /// `WorldItem.grabDelayPlayer` (`WorldItem.cs:24`): the locked player
-    /// index, 255 = all players (`GrabItems`' gate, `Player.cs:34911`).
+    /// index, 255 = all players (`GrabItems`' gate, `Player.cs:35243`).
     pub grab_delay_player: u8,
     /// `WorldItem.enemyGrabDelayTime` (`WorldItem.cs:28`): the monster-grab
     /// lock, decremented per update (`:449-452`). The monster-grab gate
@@ -1576,7 +1576,7 @@ pub struct ItemDrop {
     /// `:1074-1084`), then clears it.
     pub being_grabbed: bool,
     /// `WorldItem.onConveyor` (`WorldItem.cs:864`'s stored bool): the belt
-    /// contact suppresses the draw-side velocity spin (`Main.cs:38613`).
+    /// contact suppresses the draw-side velocity spin (`Main.cs:39653`).
     pub on_conveyor: bool,
     // 347 §2/§3 keep-one: the g15 wet/wetCount/lavaWet/honeyWet field copies
     // deduped onto the e19 declarations above (same C# fields, same maths).
@@ -1586,7 +1586,7 @@ pub struct ItemDrop {
     /// expiry's `> 300` (`:657`). The seconds stand-in [`Self::age`] stays
     /// for its own consumers.
     pub age_ticks: i32,
-    /// `Main.itemFrameCounter[slot]` (`Main.cs:66999`, the 401-entry draw
+    /// `Main.itemFrameCounter[slot]` (`Main.cs:1740`, the 401-entry draw
     /// counter): advanced once per RENDERED frame for each drawn drop by
     /// [`ItemDrop::advance_render_frame`] from the render loop before
     /// [`ItemDrop::draw`] reads the frame, mirroring `DrawItem_AnimateSlot`
@@ -1608,16 +1608,16 @@ pub struct ItemDrop {
 
 // --- `Main.itemAnimations` / `Main.itemFrameCounter` (G1-6) ------------------
 
-/// `Main.DrawItem_AnimateSlot`'s per-kind wrap (`Main.cs:38594-38600` plus
-/// the call sites at `:38542`, `:38560`, `:38566`, `:38573`):
+/// `Main.DrawItem_AnimateSlot`'s per-kind wrap (`Main.cs:39634-39640` plus
+/// the call sites at `:39582`, `:39600`, `:39606`, `:39613`):
 /// `++counter >= ticks * frames` → 0. Kinds with no `DrawItem_AnimateSlot`
 /// call never advance (`Main.itemFrameCounter` stays at its initial 0), so
-/// they are absent here. 5644 is reset to -1 each draw (`:38577`).
+/// they are absent here. 5644 is reset to -1 each draw (`:39617`).
 fn item_frame_wrap(kind: u16) -> Option<i32> {
     Some(match kind {
-        71..=74 => 6 * 8,                 // `:38558-38561` coin strip
-        3858 => 5 * 3,                    // `:38564-38566`
-        75 => 5 * (8 * 2 - 1),            // `:38571-38573` ping-pong (15 rows)
+        71..=74 => 6 * 8,                 // `:39593-39602` coin strip
+        3858 => 5 * 3,                    // `:39604-39606`
+        75 => 5 * (8 * 2 - 1),            // `:39611-39613` ping-pong (15 rows)
         575 | 547 | 520 | 548 | 521 | 549 | 3453 | 3454 | 3455 | 3580 => 6 * 4,
         3581 => 4 * 4,
         _ => return None,

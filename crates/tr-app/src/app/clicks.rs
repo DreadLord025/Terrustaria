@@ -62,10 +62,14 @@ fn control_in_use(app: &App) -> bool {
 /// `Main.FavoriteKey` (`Main.cs:2245` — `Keys.LeftAlt`; the binding string
 /// `cFavoriteKey = "LeftAlt"` sits at `Main.cs:2189`), read live like the
 /// C#'s `Main.keyState.IsKeyDown(Main.FavoriteKey)` (`ItemSlot.cs:581`) —
-/// the same pressed-codes set `shift_in_use` reads. The
-/// `KeyFavoriteModifier` rebind setting has no port surface.
+/// the same pressed-codes set `shift_in_use` reads. The live key is the
+/// `KeyFavoriteModifier` config string (`settings.favorite_key`,
+/// `Main.cs:4382,4616-4619`) parsed to a winit key, falling back to the
+/// `Keys.LeftAlt` seed when the name is not a key.
 fn favorite_key_held(app: &App) -> bool {
-    app.keys.contains(&KeyCode::AltLeft)
+    let key = crate::input_map::parse_key(&app.settings.favorite_key)
+        .unwrap_or(KeyCode::AltLeft);
+    app.keys.contains(&key)
 }
 
 /// The `QuickSpawnItem` → `GetOrDropItem` sink shared by every container open
@@ -2379,12 +2383,10 @@ impl App {
         let (sw, sh) = self.screen_size();
         let screen = Vec2::new(sw, sh);
         let pylons = tr_core::pylons::scan_pylons(&self.world);
-        // `MapIcons.Draw`'s offset (`Map.cs` `draw_full`: `[num - 10*scale]`
-        // with `num = screen/2 - pos*scale + 10*scale`).
-        let offset = [
-            ((screen.x as i32) / 2) as f32 - map.pos[0] * map.scale,
-            ((screen.y as i32) / 2) as f32 - map.pos[1] * map.scale,
-        ];
+        // `MapIcons.Draw`'s offset — the same pair `WorldMap::draw_full`
+        // returns: `map_origin` minus the 10*scale frame inset.
+        let origin = crate::map::map_origin(map.pos, map.scale, screen);
+        let offset = [origin[0] - 10.0 * map.scale, origin[1] - 10.0 * map.scale];
         let team_based_spawns = self
             .world
             .micro_seeds
@@ -2798,14 +2800,18 @@ impl App {
                 && ui::crafting::inventory_grid_toggle_hit(screen, self.hud_pointer())
             {
                 self.crafting_open = true;
+                // `NewCraftingUI.Open` (`NewCraftingUI.cs:893`): the click
+                // that opened the panel locks crafting until the buttons are
+                // released (`_preventCraftingBecauseClickWasUsedToChangeFocusedRecipe`).
+                self.prevent_craft_click = true;
                 // `Open` → `OnActivate` (`:903`): no filter was passed.
                 self.craft_opened_without_filter = true;
                 // `Open` → `_ui.SetState(_instance)` (`:899`) runs `OnActivate`
-                // synchronously — apply the open-edge resets this frame, not
-                // on the next frame's `panel_transition`.
-                let (just_opened, just_closed) =
-                    ui::crafting::panel_transition(self.crafting_open);
-                self.crafting_panel_edge_resets(just_opened, just_closed);
+                // synchronously — apply the open-edge resets this frame (the
+                // `panel_transition` latch stays for the next frame's
+                // `just_opened` selection seed / grid reset; the payload is
+                // idempotent).
+                self.crafting_panel_edge_resets(true, false);
                 self.audio.play_menu("Menu_Open"); // `Open` (`:926`, sound 10)
                 self.audio.play_menu("Menu_Tick"); // `CraftingUI.cs:316` (sound 12)
                 self.ui_left_press = false;
@@ -2847,20 +2853,32 @@ impl App {
             false,
         );
         let pointer = self.hud_pointer();
-        let search_button_hit = ui::in_rect(pointer, craft_l.search_button);
-        let search_box_hit = ui::in_rect(pointer, craft_l.search_box);
-        let cancel_hit = ui::crafting::search_cancel_hit(screen, &self.lookups, pointer);
-        let mut cues = ui::crafting::hover_sound_cues(screen, &self.lookups, pointer) & !1;
-        if CRAFT_SEARCH_BUTTON_HOVER.with(|c| {
-            let prev = c.replace(search_button_hit);
-            search_button_hit && !prev
-        }) {
-            cues |= 1;
-        }
-        if cues != 0 {
-            self.audio.play_menu("Menu_Tick"); // SoundEngine.PlaySound(12)
-            if cues & (1 << 1) != 0 {
-                self.audio.play_menu("Menu_Tick"); // the cancel button's second handler
+        let search_button_hit =
+            !ignore_mouse_interface && ui::in_rect(pointer, craft_l.search_button);
+        let search_box_hit = !ignore_mouse_interface && ui::in_rect(pointer, craft_l.search_box);
+        let cancel_hit = !ignore_mouse_interface
+            && ui::crafting::search_cancel_hit(screen, &self.lookups, pointer);
+        if ignore_mouse_interface {
+            // `UserInterface.Update` (`:200-216`): with `flag = false` there is
+            // no hovered element (`uIElement = null`): every element gets
+            // `MouseOut` (no `MouseOver` cue), and `HandleClick` sees the
+            // masked button released, dropping the captured `LastDown`.
+            ui::crafting::reset_hover_latches();
+            CRAFT_SEARCH_BUTTON_HOVER.with(|c| c.set(false));
+            ui::crafting::set_last_down(None);
+        } else {
+            let mut cues = ui::crafting::hover_sound_cues(screen, &self.lookups, pointer) & !1;
+            if CRAFT_SEARCH_BUTTON_HOVER.with(|c| {
+                let prev = c.replace(search_button_hit);
+                search_button_hit && !prev
+            }) {
+                cues |= 1;
+            }
+            if cues != 0 {
+                self.audio.play_menu("Menu_Tick"); // SoundEngine.PlaySound(12)
+                if cues & (1 << 1) != 0 {
+                    self.audio.play_menu("Menu_Tick"); // the cancel button's second handler
+                }
             }
         }
         // `UIWrappedSearchBar`'s focus machine (`UIWrappedSearchBar.cs:95-247`):
@@ -2881,45 +2899,70 @@ impl App {
         // RELEASE, and only on the element the press landed on while the
         // pointer is still inside it (`lastDown.ContainsPoint`). Record that
         // element on the press edge; the dispatch is on the release edge below.
-        let search_area = search_button_hit || search_box_hit;
-        let filter_hit = ui::crafting::filter_hit(screen, pointer);
-        if self.ui_left_press || self.ui_right_press {
-            // `ui::crafting`'s encoded element: 0 = search area (left), 1 =
-            // cancel (left), `2 + i` = filter tab `i` (left), 100 = the box's
-            // right-click arm, 101 = a right press the bar swallows (its
-            // magnifier/cancel have no right handler).
-            let target = if self.ui_right_press {
-                if search_box_hit {
+        let filter_hit = if ignore_mouse_interface {
+            None
+        } else {
+            ui::crafting::filter_hit(screen, pointer)
+        };
+        if !ignore_mouse_interface && (self.ui_left_press || self.ui_right_press) {
+            // `ui::crafting`'s encoded element: left 0 = the magnifier, 102 =
+            // the box panel, 1 = cancel, `2 + i` = filter tab `i`; right 100 =
+            // the box's right-click arm, 101 = a right press the bar swallows
+            // (the magnifier has no right handler). Left and right keep
+            // separate `InputPointerCache`s (`UserInterface.cs:220-221`).
+            if self.ui_right_press {
+                let target = if search_box_hit {
                     Some(100)
-                } else if search_area || cancel_hit {
+                } else if search_button_hit {
                     Some(101)
                 } else {
                     None
+                };
+                if let Some(t) = target {
+                    ui::crafting::set_last_down_right(Some(t));
+                    // The element's `MouseDownEvent` consumed the press
+                    // (`:236-245`): the recipe cells never see it.
+                    self.ui_left_press = false;
+                    self.ui_right_press = false;
+                    return true;
                 }
-            } else if cancel_hit {
-                Some(1)
-            } else if search_area {
-                Some(0)
             } else {
-                filter_hit.map(|i| 2 + i as u16)
-            };
-            ui::crafting::set_last_down(target);
-            if target.is_some() {
-                // The element's `MouseDownEvent` consumed the press (`:236-245`):
-                // the recipe cells never see it.
-                self.ui_left_press = false;
-                self.ui_right_press = false;
-                return true;
+                let target = if cancel_hit {
+                    Some(1)
+                } else if search_box_hit {
+                    Some(102)
+                } else if search_button_hit {
+                    Some(0)
+                } else {
+                    filter_hit.map(|i| 2 + i as u16)
+                };
+                if let Some(t) = target {
+                    ui::crafting::set_last_down(Some(t));
+                    // The element's `MouseDownEvent` consumed the press
+                    // (`:236-245`): the recipe cells never see it.
+                    self.ui_left_press = false;
+                    self.ui_right_press = false;
+                    return true;
+                }
             }
         }
         // The release half of `HandleClick` (`UI/UserInterface.cs:247-256`):
         // `ClickEvent` → `OnLeftClick`/`RightClick` only while the pointer is
-        // still on the pressed element; `cache.LastDown` clears either way.
-        if (self.ui_left_release || self.ui_right_release)
+        // still on the element captured on press (`lastDown.ContainsPoint`);
+        // `cache.LastDown` clears either way, per button.
+        if !ignore_mouse_interface
+            && (self.ui_left_release || self.ui_right_release)
             && !self.ui_left_press
             && !self.ui_right_press
         {
-            if let Some(target) = ui::crafting::take_last_down() {
+            let mut targets: [Option<u16>; 2] = [None, None];
+            if self.ui_left_release {
+                targets[0] = ui::crafting::take_last_down();
+            }
+            if self.ui_right_release {
+                targets[1] = ui::crafting::take_last_down_right();
+            }
+            for target in targets.into_iter().flatten() {
                 match target {
                     // `SearchBox_OnRightClick` (`:230-237`): forced clear, then
                     // only START input if idle.
@@ -2937,9 +2980,17 @@ impl App {
                     }
                     101 => return true,
                     // `Click_SearchArea` (`:222-228`): a click on the
-                    // magnifier/box toggles input.
-                    0 => {
-                        if search_area {
+                    // magnifier (0) or the box (102) toggles input, but only
+                    // while the release is still inside the element pressed
+                    // (`lastDown.ContainsPoint`; the 22x22 magnifier and the
+                    // box panel are disjoint rects, `:102-117`).
+                    0 | 102 => {
+                        let still_inside = if target == 0 {
+                            ui::in_rect(pointer, craft_l.search_button)
+                        } else {
+                            ui::in_rect(pointer, craft_l.search_box)
+                        };
+                        if still_inside {
                             let now = !ui::crafting::search_focused();
                             ui::crafting::set_search_focused(now);
                             // Focus handoff: the Journey bar is a separate
@@ -2963,7 +3014,7 @@ impl App {
                         if ui::crafting::search_cancel_hit(
                             screen,
                             &self.lookups,
-                            self.hud_pointer(),
+                            pointer,
                         ) {
                             // `HasContents => !string.IsNullOrWhiteSpace(
                             // actualContents)` (`UISearchBar.cs:23`): a
@@ -2980,16 +3031,23 @@ impl App {
                         }
                     }
                     // `singleFilterButtonClick`
-                    // (`UICreativeItemsInfiniteFilteringOptions.cs:80-100`).
-                    i => {
+                    // (`UICreativeItemsInfiniteFilteringOptions.cs:80-100`):
+                    // the release must still be inside the pressed 40x46 tab
+                    // rect (`lastDown.ContainsPoint` tests the element's own
+                    // `_dimensions`, not the clipped 40 px strip).
+                    i if (2..13).contains(&i) => {
                         let tab = (i - 2) as usize;
-                        if filter_hit == Some(tab) {
+                        if ui::in_rect(
+                            pointer,
+                            ui::crafting::filter_button_rect(craft_l.filter_strip, tab),
+                        ) {
                             self.craft_filters.click(tab);
                             // `OnClickingOption` -> `ResetRecipes` (`:391`).
                             CRAFT_RESET_PENDING.with(|c| c.set(true));
                             return true;
                         }
                     }
+                    _ => {}
                 }
             }
         }
@@ -3025,15 +3083,19 @@ impl App {
         // page — so the `else` arm runs `NewCraftingUI.ToggleInInventory`).
         // The right-click classic/modern switch (`:318-331`) needs the
         // unported Classic grid + settings field, so it is skipped.
-        if self.ui_left_press && ui::crafting::grid_toggle_hit(screen, self.hud_pointer(), shift) {
+        if !ignore_mouse_interface
+            && self.ui_left_press
+            && ui::crafting::grid_toggle_hit(screen, self.hud_pointer(), shift)
+        {
             // `NewCraftingUI.ToggleInInventory` → `Close` plays SoundEngine 11
             // (`NewCraftingUI.cs:860-874`, non-quiet), then the draw's own
             // `:316` plays 12.
             self.crafting_open = false;
             // `Close` → `_ui.SetState(null)` (`:866-881`) runs `OnDeactivate`
-            // synchronously — apply the close-edge resets this frame.
-            let (just_opened, just_closed) = ui::crafting::panel_transition(self.crafting_open);
-            self.crafting_panel_edge_resets(just_opened, just_closed);
+            // synchronously — apply the close-edge resets this frame (the
+            // `panel_transition` latch re-runs the idempotent payload next
+            // frame).
+            self.crafting_panel_edge_resets(false, true);
             self.audio.play_menu("Menu_Close");
             self.audio.play_menu("Menu_Tick");
             self.ui_left_press = false;
@@ -3044,7 +3106,10 @@ impl App {
         // reach the recipe cells. It reads `Main.mouseLeft && Main.mouseLeftRelease`
         // (`:347`) — LEFT only, on the press edge, unlike the recipe cells'
         // either-button arms (a held click must not re-flip every frame).
-        if self.ui_left_press && ui::crafting::nearby_toggle_hit(screen, self.hud_pointer(), shift) {
+        if !ignore_mouse_interface
+            && self.ui_left_press
+            && ui::crafting::nearby_toggle_hit(screen, self.hud_pointer(), shift)
+        {
             self.settings.craft_from_nearby_chests = !self.settings.craft_from_nearby_chests;
             // `NewCraftingUI.RefreshGrid()` (`CraftingUI.cs:349-350` →
             // `NewCraftingUI.cs:986-991`): `Visible -> ResetRecipes()`, so the
@@ -3209,13 +3274,14 @@ impl App {
             }
             (idx, focus_pos)
         } else {
-            let Some(idx) = ui::crafting::hit_test(
+            let Some(idx) = ui::crafting::hit_test_with_ignore(
                 screen,
                 &self.lookups,
                 self.hud_pointer(),
                 &available,
                 self.craft_scroll,
                 self.craft_filter.as_ref(),
+                ignore_mouse_interface,
             )
             else {
                 // `NewCraftingUI.Draw`'s `mouseInterface` (`:395-400`): a press
@@ -3632,8 +3698,10 @@ impl App {
     ///   * `CloseChat` (`NPCInteractions.cs:271-287` / `Main.CloseNPCChatOrSign`,
     ///     `Main.cs:40680-40692`): the talk latch clears, `npcChatText` empties,
     ///     sound 11 plays and `NPCChatPanel.Close` resets `_lastHovered`.
-    /// The shop / housing / reforge rows stay deferred (docs/ANALYSIS.md
-    /// "Town chatter UI (S1-E-10b)").
+    /// The live row is `ui::npc_chat::live_interactions` — every conditioned
+    /// `NPCInteractions.All` entry (shops, Nurse, Tax Collector, Dryad
+    /// purification, Angler, Pet, Guide, Party Girl, Tinkerer, Stylist, Dye
+    /// Trader, Tavernkeep, Happiness, RequestHome, ...).
     pub(crate) fn handle_npc_chat_clicks(&mut self) {
         let sign_open = self.player.as_ref().is_some_and(|p| p.sign >= 0);
         if self.talk_npc.is_none() && !sign_open {
@@ -3860,6 +3928,20 @@ impl App {
         self.bestiary_ui.info_scroll_drag = None;
     }
 
+    /// Any in-game fancy overlay (`IngameFancyUI`: bestiary, achievements,
+    /// emote wheel, debug commands/loadouts) is open. C#
+    /// `DrawInterface_12_IngameFancyUI` returns false for every such state
+    /// (`IngameFancyUI.cs:190-229`), so the layer loop stops there and the
+    /// layers after it (27 Inventory, 29 Settings Button, 30 Hotbar —
+    /// `Main.cs:46003-46027`) never run (c0612/c0618).
+    pub(crate) fn fancy_overlay_open(&self) -> bool {
+        self.bestiary_open
+            || self.achievements_open
+            || self.emotes.menu_open
+            || self.debug_commands_open
+            || self.debug_loadouts_open
+    }
+
     /// The bestiary screen's clicks: the inventory button that opens it
     /// (`Main.cs:42455-42462` — `SetTalkNPC(-1)`/`npcChatCornerItem = 0` have
     /// no port counterpart), then the screen's controls while it is open —
@@ -3881,7 +3963,15 @@ impl App {
             let bar = ui::bestiary_screen::search_bar_rect(screen);
             let (button, box_rect, cancel) = ui::bestiary_screen::search_pieces(bar);
             if right && crate::ui::in_rect(mouse, box_rect) {
-                self.bestiary_ui.search.right_click();
+                // `SetContents(null, forced)` -> `UpdateSearchContents` with
+                // the `:83` display trim (`box_rect` = the inner bar's rect,
+                // text at its left edge, padding 0; see `bestiary_search_geom`).
+                let renderer = self.renderer.as_ref();
+                let lookups = &self.lookups;
+                let search = &mut self.bestiary_ui.search;
+                search.right_click_trimmed(box_rect, box_rect[0], 0, |t| {
+                    Self::bestiary_search_measure(renderer, lookups, t)
+                });
                 self.bestiary_ui.on_search_changed("", &self.bestiary, screen);
                 self.deselect_bestiary_entry();
                 self.ui_right_press = false;
@@ -3987,7 +4077,15 @@ impl App {
             // the sort/filter buttons (`BuildPage:102-112` then `:147`), so
             // it takes the overlapping magnifier column first.
             if crate::ui::in_rect(mouse, cancel) {
-                let sound = self.bestiary_ui.search.cancel_click();
+                // `SetContents(null, forced)` through the inner `:83` trim.
+                let sound = {
+                    let renderer = self.renderer.as_ref();
+                    let lookups = &self.lookups;
+                    let search = &mut self.bestiary_ui.search;
+                    search.cancel_click_trimmed(box_rect, box_rect[0], 0, |t| {
+                        Self::bestiary_search_measure(renderer, lookups, t)
+                    })
+                };
                 if sound == 11 {
                     // `searchCancelButton_OnClick` (`UIWrappedSearchBar.cs:154-165`):
                     // HasContents -> SetContents(null, forced) -> sound 11 ->
@@ -4072,6 +4170,15 @@ impl App {
             return;
         }
         if !left {
+            // The closed-screen arms below are left-click only. While a fancy
+            // overlay is open the right press is still swallowed:
+            // `DrawInterface_12_IngameFancyUI` returns false for every
+            // `IngameFancyUI` state (`IngameFancyUI.cs:190-229`), so the layer
+            // loop never reaches the chest/inventory/hotbar handlers
+            // (`Main.cs:46003-46027`; c0618).
+            if right && self.fancy_overlay_open() {
+                self.ui_right_press = false;
+            }
             return; // the closed-screen arms below are left-click only
         }
         // The inventory button (`DrawBestiaryIcon`'s click arm): open the
@@ -4136,15 +4243,20 @@ impl App {
                 if !self.ingame_options.open {
                     self.inventory_open = !self.achievements_open;
                     // `IngameOptions.Close`'s `Main.SaveSettings()`
-                    // (`IngameOptions.cs:109`): the persist happens on the
-                    // close, not on every click the panel eats — the rows that
-                    // keep the window up only write the live statics.
-                    let _ = self.settings.save();
+                    // (`IngameOptions.cs:109`) runs ONCE per close, inside
+                    // `ui::ingame_options::click` (every close arm persists
+                    // there, `ui/ingame_options.rs`) — c0611: no second save.
                 }
                 return;
             }
         } else if (self.inventory_open || self.player.as_ref().is_some_and(|p| p.dead))
             && !self.mouse_interface_now()
+            // c0612 — an active `IngameFancyUI` overlay (bestiary already
+            // returned above; achievements / emote wheel / debug) makes
+            // `DrawInterface_12_IngameFancyUI` return false
+            // (`IngameFancyUI.cs:190-229`), so the layer loop never reaches
+            // `DrawInterface_29_SettingsButton` (`Main.cs:46013-46017`).
+            && !self.fancy_overlay_open()
             && self.ingame_options.button_layout.hit(self.hud_pointer())
         {
             // `IngameOptions.Open` (`IngameOptions.cs:56-82`): close the chat,
@@ -4176,6 +4288,9 @@ impl App {
         // open the emotes wheel.
         if self.inventory_open
             && ui::bestiary::emote_button_hit(self.hud_pointer(), chest_or_shop_ui, edit_chest)
+            // `!LocalPlayerHasPendingInventoryActions()` (`Main.cs:43526`,
+            // c0613/c0614): an armed banner-claim fake cursor blocks the press.
+            && !local_player_has_pending_inventory_actions(self)
         {
             // `SoundEngine.PlaySound(12)` (`Main.cs:42403`), before
             // `IngameFancyUI.OpenUIState(new UIEmotesMenu())` (`:42404`,
@@ -4216,13 +4331,13 @@ impl App {
                     self.emotes.scroll,
                 );
                 let m = self.hud_pointer();
-                if m.x >= sb[0] && m.x <= sb[0] + sb[2] && m.y >= sb[1] && m.y <= sb[1] + sb[3] {
+                // XNA `Rectangle.Contains` (`UIScrollbar.cs:130-137` on the
+                // `evt.Target == this` hit from `UIElement.ContainsPoint`,
+                // `UIElement.cs:360-363`): int-truncated, half-open on the
+                // right/bottom edges — the shared `in_rect` (c0615).
+                if crate::ui::in_rect(m, sb) {
                     let max = ui::emotes::max_scroll(&self.emotes.groups, &list);
-                    if m.x >= handle[0]
-                        && m.x <= handle[0] + handle[2]
-                        && m.y >= handle[1]
-                        && m.y <= handle[1] + handle[3]
-                    {
+                    if crate::ui::in_rect(m, handle) {
                         // `_dragYOffset = mouseY - handle.Y` (`:131-135`).
                         self.emote_scroll_drag = Some(m.y - handle[1]);
                     } else {
@@ -4281,6 +4396,13 @@ impl App {
                 self.emotes.close();
                 self.ui_left_press = false;
             }
+            // c0618/c0619 — a press that misses every wheel element is
+            // swallowed too: the open `UIEmotesMenu` is an `IngameFancyUI`
+            // state whose `DrawInterface_12_IngameFancyUI` returns false
+            // (`IngameFancyUI.cs:190-229`), so the layer loop never reaches
+            // the inventory/hotbar handlers (`Main.cs:46003-46027`) — the
+            // miss must not select the closed hotbar slot under the pointer.
+            self.ui_left_press = false;
         }
     }
 
@@ -4345,11 +4467,12 @@ impl App {
                     self.audio.play_menu("Menu_Close");
                 }
             }
-            ui::debug_commands::Click::Scrollbar(pos) => {
+            ui::debug_commands::Click::Scrollbar { pos, drag } => {
                 // `UIScrollbar.LeftMouseDown` (`UIScrollbar.cs:127-143`): the
-                // track press jumps the view; the handle arm is a no-op until
-                // the drag latch lands (W4-e23 remainder).
+                // track press jumps the view; the handle press latches the
+                // drag offset (`_dragYOffset = mouseY - handle.Y`, `:134-135`).
                 self.debug_commands_scroll = pos;
+                self.debug_commands_scroll_drag = drag;
             }
             ui::debug_commands::Click::Row(i) => {
                 // `LeftClick` (`UIDebugCommandItem.cs:106-112`): close, open
@@ -4383,27 +4506,96 @@ impl App {
         let page = ui::bestiary::info_page_rect(&ui::bestiary::panel_rect(screen));
         let view_h = ui::bestiary::info_page_view_height(page);
         let wheel = delta * ui::char_select::WHEEL_STEP;
-        let moved = ui::bestiary::info_page_scroll(self.bestiary_ui.info_scroll, wheel);
-        let (_, pos) = ui::bestiary::info_page_set_view(view_h, content_h, moved);
+        // The page's `_list` is a `UIList` sharing the same `_scrollbar`
+        // (`UIBestiaryEntryInfoPage.cs:47-54`): a wheel over the list targets
+        // the inner list (`UIInnerList.ContainsPoint => true`, `UIList.cs:16-19`),
+        // `UIList.ScrollWheel` subtracts once (`UIList.cs:109-116`) and the
+        // bubble reaches `UIBestiaryTest.ScrollWheel` -> `UpdateScrollbar`
+        // (`UIBestiaryTest.cs:850-854`), subtracting a second time (240 px per
+        // notch). Over the bar/grid/header only the state handler runs.
+        let page_bar = ui::bestiary::info_page_scrollbar_rect(page, 20.0);
+        let pointer = self.hud_pointer();
+        let passes = if crate::ui::in_rect(pointer, page)
+            && !crate::ui::in_rect(pointer, page_bar)
+        {
+            2
+        } else {
+            1
+        };
+        let mut pos = self.bestiary_ui.info_scroll;
+        for _ in 0..passes {
+            let moved = ui::bestiary::info_page_scroll(pos, wheel);
+            let (_, clamped) = ui::bestiary::info_page_set_view(view_h, content_h, moved);
+            pos = clamped;
+        }
         self.bestiary_ui.info_scroll = pos;
     }
 
-    /// `IngameUIWindows.CloseAll(quiet: true)` (`IngameUIWindows.cs:46-68`):
+    /// `IngameUIWindows.CloseAll(quiet: true)` (`IngameUIWindows.cs:10-70`):
     /// every in-game fancy-UI open (`IngameFancyUI.OpenUIState`) first closes
-    /// the live windows behind the overlay — the NPC chat/talk latch, the
-    /// open sign, the chest/shop/crafting panels and the inventory. The
-    /// caller drops `inventory_open` itself (the open's own state write).
+    /// the live windows behind the overlay — the fullscreen map, building mode
+    /// (unmodeled), ingame options, the active fancy UI, CaptureManager, NPC
+    /// chat/talk, sign, hair/clothes window (clothes unmodeled), the tile
+    /// entity anchor, chest/shop/creative menu/crafting and the inventory.
     fn close_all_ingame_windows(&mut self) {
         self.chat.open = false; // `Main.ClosePlayerChat`
         self.chat.text.clear(); // `Main.chatText = ""`
+        // `Main.mapFullscreen = false` (`:12-19`).
+        if let Some(m) = self.map.as_mut() {
+            if m.open {
+                m.set_open(false);
+            }
+        }
+        // `PlayerInput.InBuildingMode` (`:20-23`): no building mode in the port.
+        // `Main.ingameOptionsWindow` → `IngameOptions.Close(quiet)` (`:24-27`).
+        if self.ingame_options.open {
+            self.ingame_options.close();
+        }
+        // `Main.inFancyUI` → `IngameFancyUI.Close(quiet)` (`:28-31`): the
+        // port's fancy overlays.
+        if self.bestiary_open {
+            self.bestiary_open = false;
+        }
+        if self.emotes.menu_open {
+            self.emotes.close();
+        }
+        if self.achievements_open {
+            self.achievements_open = false;
+            self.achievements_scroll_drag = None;
+        }
+        if self.debug_commands_open {
+            self.debug_commands_open = false;
+            self.debug_commands_search.clear();
+            self.debug_commands_scroll = 0.0;
+            self.debug_commands_scroll_drag = None;
+        }
+        if self.debug_loadouts_open {
+            self.debug_loadouts_open = false;
+            self.debug_loadouts.clear();
+            self.debug_loadouts_search.clear();
+            self.debug_loadouts_scroll = 0.0;
+            self.debug_loadouts_scroll_drag = None;
+        }
+        // `CaptureManager.Instance.Active = false` (`:32`).
+        if let Some(cue) = self.capture.set_active(false) {
+            self.audio.play_menu(cue);
+        }
+        // `talkNPC >= 0` (`:33-42`): `npcChatCornerItem = 0` has no port field.
         self.set_talk_npc(None); // `SetTalkNPC(-1)`
         self.npc_chat_text.clear(); // `Main.npcChatText = ""`
         crate::signs::close_sign(self, true); // `CloseSign(quiet)`
+        crate::hair_window::cancel(self, true); // `CancelHairWindow(quiet)`
+        // `Main.CancelClothesWindow(quiet)` (`:45`): no clothes window in the port.
+        // `tileEntityAnchor.InUse` → `Clear()` (`:46-49`).
+        self.net_te_anchors.remove(&(self.local_id as u8));
         if let Some(p) = self.player.as_mut() {
             p.chest = crate::bank::CHEST_CLOSED; // `LocalPlayer.chest = -1`
         }
-        self.shop_npc = None; // `SetNPCShopIndex(0)`
-        self.crafting_open = false; // `NewCraftingUI.Close(quiet: true)`
+        self.inventory_open = false; // `Main.playerInventory = false` (`:58-65`)
+        self.shop_npc = None; // `SetNPCShopIndex(0)` (`:66`)
+        self.journey_close_menu(); // `Main.CreativeMenu.CloseMenu()` (`:67`)
+        self.crafting_open = false; // `NewCraftingUI.Close(quiet: true)` (`:68`)
+        // `CraftingUI.ClearHacks()` (`:69`): no crafting hacks state in the port.
     }
 
     /// `IngameFancyUI.Close` for the debug commands overlay: a fresh
@@ -4413,6 +4605,7 @@ impl App {
         self.debug_commands_open = false;
         self.debug_commands_search.clear();
         self.debug_commands_scroll = 0.0;
+        self.debug_commands_scroll_drag = None;
         if self.menu.is_none() && self.front.is_none() {
             self.inventory_open = true; // `IngameFancyUI.cs:181-184`
         }
@@ -4467,11 +4660,12 @@ impl App {
                     self.audio.play_menu("Menu_Close");
                 }
             }
-            ui::debug_loadouts::Click::Scrollbar(pos) => {
+            ui::debug_loadouts::Click::Scrollbar { pos, drag } => {
                 // `UIScrollbar.LeftMouseDown` (`UIScrollbar.cs:127-143`): the
-                // track press jumps the view; the handle arm is a no-op until
-                // the drag latch lands (W4-e23 remainder).
+                // track press jumps the view; the handle press latches the
+                // drag offset (`_dragYOffset = mouseY - handle.Y`, `:134-135`).
                 self.debug_loadouts_scroll = pos;
+                self.debug_loadouts_scroll_drag = drag;
             }
             ui::debug_loadouts::Click::Row(i) => {
                 // `LeftClick` (`UIDebugLoadoutItem.cs:143-148`): close,
@@ -4550,6 +4744,7 @@ impl App {
         self.debug_loadouts.clear();
         self.debug_loadouts_search.clear();
         self.debug_loadouts_scroll = 0.0;
+        self.debug_loadouts_scroll_drag = None;
         if self.menu.is_none() && self.front.is_none() {
             self.inventory_open = true; // `IngameFancyUI.cs:181-184`
         }
@@ -4564,6 +4759,7 @@ impl App {
             .map(|d| ui::debug_loadouts::populate(&d))
             .unwrap_or_default();
         self.debug_loadouts_open = true;
+        self.debug_loadouts_scroll_drag = None;
         let last = self.debug_loadouts_last_search.clone();
         self.set_debug_loadouts_search(last);
     }
@@ -4618,6 +4814,58 @@ impl App {
         );
     }
 
+    /// The debug commands list's scrollbar drag frame (`UIScrollbar.DrawSelf`,
+    /// `UIScrollbar.cs:109-112`): while the handle is held the view follows
+    /// the pointer with the latched grab offset (`_dragYOffset`, `:134-135`).
+    pub(crate) fn debug_commands_scrollbar_drag(&mut self) {
+        let Some(offset) = self.debug_commands_scroll_drag else {
+            return;
+        };
+        if !self.debug_commands_open {
+            return;
+        }
+        let (sw, sh) = self.hud_screen_size();
+        let screen = Vec2::new(sw, sh);
+        let rows = ui::debug_commands::visible_commands(&self.debug_commands_search).len();
+        let container = ui::debug_commands::container_rect(screen);
+        let panel = ui::debug_commands::panel_rect(&container);
+        let list = ui::debug_commands::list_rect(&panel);
+        let bar = ui::debug_commands::scrollbar_rect(&panel);
+        self.debug_commands_scroll = ui::panel::scrollbar_drag_value(
+            bar,
+            list[3],
+            ui::debug_commands::content_height(rows),
+            offset,
+            self.hud_pointer().y,
+        );
+    }
+
+    /// The debug loadouts list's scrollbar drag frame — the commands twin.
+    pub(crate) fn debug_loadouts_scrollbar_drag(&mut self) {
+        let Some(offset) = self.debug_loadouts_scroll_drag else {
+            return;
+        };
+        if !self.debug_loadouts_open {
+            return;
+        }
+        let (sw, sh) = self.hud_screen_size();
+        let screen = Vec2::new(sw, sh);
+        let rows =
+            ui::debug_loadouts::visible_loadouts(&self.debug_loadouts, &self.debug_loadouts_search)
+                .len();
+        let container = ui::debug_loadouts::container_rect(screen);
+        let panel = ui::debug_loadouts::panel_rect(&container);
+        let list = ui::debug_loadouts::list_rect(&panel);
+        let bar = ui::debug_loadouts::scrollbar_rect(&panel);
+        self.debug_loadouts_scroll = ui::panel::scrollbar_drag_value(
+            bar,
+            list[3],
+            ui::debug_loadouts::content_height(rows),
+            offset,
+            self.hud_pointer().y,
+        );
+    }
+
     /// The `/hh` debug command (`ToolkitDebugCommands.cs:42-47`):
     /// `IngameFancyUI.OpenUIState(new UIDebugCommandsList())`. Returns
     /// whether the text was a handled debug command (the chat send is then
@@ -4643,6 +4891,7 @@ impl App {
                 self.debug_commands_open = true;
                 self.debug_commands_search.clear();
                 self.debug_commands_scroll = 0.0;
+                self.debug_commands_scroll_drag = None;
                 true
             }
             // `LoadoutsCommand` (`ToolkitDebugCommands.cs:884-889`).
@@ -4956,6 +5205,11 @@ impl App {
     /// with every category on (`OnActivate`'s `SetState(true)`) and scrolls
     /// to the row's index in the visible list.
     pub(crate) fn open_achievements_and_goto(&mut self, name: &str) {
+        // `AchievementTagHandler.OnClick` (`AchievementTagHandler.cs:21-25`):
+        // `IngameOptions.Close()` runs before `IngameFancyUI.OpenAchievementsAndGoto`.
+        if self.ingame_options.open {
+            self.ingame_options.close();
+        }
         // `UserInterface.SetState` (`UserInterface.cs:280-285`): when the state
         // is already `_currentState` it returns before `OnActivate`/
         // `InitializePage` (`UIAchievementsMenu.cs:177-195`), so the category
@@ -5948,7 +6202,11 @@ impl App {
                 }
                 return;
             }
-            if left && self.reforge_slot.kind != 0 && ui::inventory::reforge_button_hit(mouse) {
+            if left
+                && !self.ignoring_mouse_interface()
+                && self.reforge_slot.kind != 0
+                && ui::inventory::reforge_button_hit(mouse)
+            {
                 self.reforge_click();
                 return;
             }
@@ -15340,6 +15598,101 @@ mod s1_h_7_tests {
         assert!(app.handle_crafting_clicks());
         assert_eq!(app.audio.played_count(), before + 1, "one Grab, not two");
         assert_eq!(app.mouse_item.kind, 8, "the torch crafted onto the cursor");
+    }
+
+    /// c0575-c0577: `flag3` (`Main.cs:43399`) refuses the craft while the
+    /// player is using/reusing an item (`Player.cs:4055-4065`) or locked from
+    /// crafting (`disable_void_bag >= 0`, `Player.cs:23267-23290`).
+    #[test]
+    fn craft_flag3_blocks_on_item_use_and_locked_void_bag() {
+        for (swing, lock) in [(0.5f32, false), (0.0f32, true)] {
+            let mut app = craft_app();
+            app.inventory[0] = crate::item::ItemSlot { kind: 9, name: "Wood", count: 30, prefix: 0 };
+            app.inventory[1] = crate::item::ItemSlot { kind: 23, name: "Gel", count: 30, prefix: 0 };
+            app.mouse_pos = torch_mouse(&app);
+            app.selected_recipe = Some(0);
+            app.swing = swing;
+            if lock {
+                app.player.as_mut().unwrap().disable_void_bag = 0;
+            }
+            app.stack_split = 0;
+            app.ui_left_press = true;
+            app.mine_down = true;
+            app.handle_crafting_clicks();
+            assert_eq!(app.mouse_item.kind, 0, "flag3 closed: no craft");
+            assert_eq!(app.inventory[0].count, 30, "no ingredient consumed");
+        }
+    }
+
+    /// c0582/c0583: `Main.CraftItem_GrantItem` (`Main.cs:43740-43761`) stacks
+    /// the result onto `Main.mouseItem`; `TryAllowingToCraftRecipe`
+    /// (`Main.cs:43447-43480`) refuses the craft while the cursor holds an
+    /// incompatible item.
+    #[test]
+    fn craft_result_rides_the_cursor_and_the_cursor_gate_blocks() {
+        let mut app = craft_app();
+        app.inventory[0] = crate::item::ItemSlot { kind: 9, name: "Wood", count: 30, prefix: 0 };
+        app.inventory[1] = crate::item::ItemSlot { kind: 23, name: "Gel", count: 30, prefix: 0 };
+        app.mouse_pos = torch_mouse(&app);
+        app.selected_recipe = Some(0);
+        app.stack_split = 0;
+        // Incompatible cursor (Dirt, different kind) blocks.
+        app.mouse_item = crate::item::ItemSlot { kind: 2, name: "Dirt Block", count: 5, prefix: 0 };
+        app.ui_left_press = true;
+        app.mine_down = true;
+        app.handle_crafting_clicks();
+        assert_eq!(app.mouse_item, crate::item::ItemSlot { kind: 2, name: "Dirt Block", count: 5, prefix: 0 });
+        assert_eq!(app.inventory[0].count, 30, "no ingredient consumed");
+        // A stackable torch cursor takes the crafted 3 (result.stack += 3).
+        app.mouse_item = crate::item::ItemSlot { kind: 8, name: "Torch", count: 5, prefix: 0 };
+        app.stack_split = 0;
+        app.ui_left_press = true;
+        app.mine_down = true;
+        app.handle_crafting_clicks();
+        assert_eq!(app.mouse_item.kind, 8);
+        assert_eq!(app.mouse_item.count, 8, "5 held + 3 crafted");
+    }
+
+    /// c0581: `HandleWeirdCrafts` (`Main.cs:43763-43785`) kills the local
+    /// player's active 1093 minion projectile when crafting 6148.
+    #[test]
+    fn crafting_6148_kills_the_1093_minion_projectile() {
+        let mut app = craft_app();
+        app.inventory[0] = crate::item::ItemSlot { kind: 5663, name: "PalworldShard", count: 1, prefix: 0 };
+        app.inventory[1] = crate::item::ItemSlot { kind: 6192, name: "PalworldBadge", count: 1, prefix: 0 };
+        let me = app.local_id as u8;
+        {
+            let slots = app.projectiles.slots_mut();
+            slots[0].active = true;
+            slots[0].kind = 1093;
+            slots[0].owner = me;
+            slots[1].active = true;
+            slots[1].kind = 1093;
+            slots[1].owner = me.wrapping_add(1);
+        }
+        app.mouse_pos = recipe_mouse(&app, 6148);
+        let idx = craft::RECIPES.iter().position(|r| r.create.0 == 6148).unwrap();
+        app.selected_recipe = Some(idx);
+        app.stack_split = 0;
+        app.ui_left_press = true;
+        app.mine_down = true;
+        app.handle_crafting_clicks();
+        assert_eq!(app.mouse_item.kind, 6148, "the crafted item rides the cursor");
+        assert!(!app.projectiles.slots()[0].active, "local 1093 killed");
+        assert!(app.projectiles.slots()[1].active, "another owner's 1093 kept");
+    }
+
+    /// c0588-c0590: `NPCChatPanel.Draw` calls `Close()` when the panel cannot
+    /// hold a conversation (`NPCChatPanel.cs:54-57`), resetting `_lastHovered`
+    /// (`:267-271`) — the per-frame click handler mirrors it outside the
+    /// Close button.
+    #[test]
+    fn npc_chat_latch_resets_when_the_panel_closes_implicitly() {
+        let mut app = craft_app();
+        app.set_talk_npc(None);
+        app.npc_chat_last_hovered = 2;
+        app.handle_npc_chat_clicks();
+        assert_eq!(app.npc_chat_last_hovered, -1);
     }
 
     /// K2-13: `NewCraftingUI.OnActivate` (`:901-909`) clears the search bar and

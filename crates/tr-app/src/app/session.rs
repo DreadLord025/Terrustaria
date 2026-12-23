@@ -570,10 +570,10 @@ fn save_created_character(
         // UNCONDITIONALLY after both the Journey (`difficulty == 3`) and the
         // classic branches (`UICharacterCreation.cs:1783`), so a freshly
         // created character of ANY difficulty writes the reset defaults
-        // (`CreativePowers.cs:714-717`/`:754-757`: Godmode false,
-        // FarPlacementRange true, SpawnRate 0.5) — never the non-Journey
-        // `written_fresh` `(false, false, 0f)` (that shape is the golden
-        // harness's un-reset Classic state, not a real creation).
+        // (`CreativePowers.cs:714-717`/`:754-757`/`:1746-1749`, `:1603`: Godmode
+        // false, FarPlacementRange true, SpawnRate 0.5) — the same reset
+        // defaults `written_fresh` now writes (c13878-c13883); pass `default`
+        // explicitly so char creation stays pinned to them.
         powers: crate::player_file::CreativePowersSave::default(),
         // The rest of the per-player tail (loadouts / void vault / research):
         // a fresh character carries the vanilla defaults.

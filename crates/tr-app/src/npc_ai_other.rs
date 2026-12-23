@@ -399,7 +399,7 @@ fn be_hurt_by_other_npc(
     // the Red Hat Skeletron 0.7x, then the live `takenDamageMultiplier`
     // (guarded `> 1f`), then the min-1 clamp; `StrikeNPCNoInteraction`
     // returns that post-multiplier amount (`:82555`), which `:93742` binds to
-    // `num5`. The strike arm below applies the same chain (`npc.rs:14235-14242`).
+    // `num5`. The strike arm below (`Npc::strike_pooled`) applies the same chain.
     let dealt_base = tr_core::damage::strike_npc_damage(num2, defense, false);
     let mut num5 = dealt_base;
     if npcs[idx].red_hat_skeletron_adjustments_enabled() {
@@ -567,7 +567,7 @@ pub fn check_drowning(
                     // `StrikeNPCNoInteraction(2, 0f, 0)` (`:96532`) — the
                     // drowning kill is i-frame free (no `hurt_cd` gate) and
                     // applies the defense + `takenDamageMultiplier` line
-                    // (`:81239-81249`) ONCE inside `hurt_from_projectile`
+                    // (`:82222-82232`) ONCE inside `hurt_from_projectile`
                     // (the LIVE instance field, not the kind default).
                     // `hurt_from_projectile` is the port's gate-free strike
                     // twin and carries the C# `townNPC` reaction

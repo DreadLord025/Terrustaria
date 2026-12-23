@@ -3543,7 +3543,7 @@ pub struct Player {
     /// and the world-sim tick clears `app.talk_npc` after
     /// `update_with_grapple_pooled` returns.
     pub talk_npc_reset: bool,
-    /// `Player.yoyoHitCounter` (`Player.cs:1220`: `= -1`): the lifetime
+    /// `Player.yoyoHitCounter` (`Player.cs:1206`: `= -1`): the lifetime
     /// yoyo-hit counter behind `EverySomeYoyoHits` (`Player.cs:4296-4304`)
     /// — the M4-PROJ-4b on-hit effects (the damage doublings and the
     /// Cascade/Chik/Kraken/Eye-of-Cthulhu spawns). Vanilla never resets it
@@ -4481,7 +4481,7 @@ pub struct Player {
     /// split around the floor drain so the stream order is C#'s
     /// run -> FloorVisuals -> trail.
     pending_basilisk_floor_split: bool,
-    /// `Player.gravDir` (`Player.cs:1954`): the port keeps the normal `1f`
+    /// `Player.gravDir` (`Player.cs:1940`): the port keeps the normal `1f`
     /// (no gravity flip); the mount spawn/dismount dust Y kicks scale by it
     /// (`Mount.cs:6423`/`:6578`/`:6586`).
     pub grav_dir: f32,
@@ -4528,7 +4528,7 @@ pub struct Player {
     /// true on a thrust tick; the Molten/Ninja walking-fire arms gate on it
     /// (`:36405`/`:36425`).
     pub(crate) rocket_frame: bool,
-    /// W4-g66 — `Player.socialShadowRocketBoots` (`Player.cs:1550`): the
+    /// W4-g66 — `Player.socialShadowRocketBoots` (`Player.cs:1534`): the
     /// full Shadow armor set (functional or social) turns the tier-1 rocket
     /// flame into type 27 (`:29363-29367`). `PlayerFrame` clears + re-grants
     /// it per tick (`:35933`/`:36030`/`:36039`/`:36043`).
@@ -4757,7 +4757,7 @@ pub struct Player {
     pub eye_state: i32,
     pub eye_time_in_state: i32,
     /// The `UpdateBuffs` frame's persistent fields (`oldLuckPotion`
-    /// `Player.cs:1136`, `lavaOpacity` `:1534` `= 1f`) — neither is cleared by
+    /// `Player.cs:1122`, `lavaOpacity` `:1518` `= 1f`) — neither is cleared by
     /// `ResetEffects`; `buff_effects_frame.rs` owns the ladder.
     pub frame_state: crate::buff_effects_frame::FrameState,
     /// `Player.soulDrain` (`Player.cs:806`) — the Spirit Flame's drain
@@ -4902,13 +4902,13 @@ pub struct Player {
     /// (`:25745`/`:25794`), the Psycho Knife arm re-arms it to 15 (`:25737`).
     /// NOT cleared by `ResetEffects` (a persistent countdown).
     pub stealth_timer: i32,
-    /// `Player.setVortex` (`Player.cs:2818`): the Vortex armour set bonus
+    /// `Player.setVortex` (`Player.cs:2802`): the Vortex armour set bonus
     /// (`ArmorSetBonuses.Benefits.Vortex` `:42-45`, the 2757/2758/2759 triple
     /// `:480`). `ResetEffects` clears it (`:18743`); the set-bonus match
     /// re-grants per tick. Gates the vortex stealth machine (`:25826`) and the
     /// down-double-tap toggle (`:56775`).
     pub set_vortex: bool,
-    /// `Player.vortexStealthActive` (`Player.cs:2852`): the Vortex stealth
+    /// `Player.vortexStealthActive` (`Player.cs:2836`): the Vortex stealth
     /// toggle state — the down-double-tap flips it (`:56777`), a dash cancels
     /// it (`:21379`), a mount cancels it (`:25852`), and losing the set clears
     /// it (`UpdateArmorSets_Always_Vortex` `:16317-16320`). While true the
@@ -6234,9 +6234,10 @@ impl Player {
             prev_jump_input: false,
             auras: tr_core::scene::Auras::default(),
             // `SceneMetrics.NPCBannerBuff`'s `new bool[MaxBannerTypes]`
-            // (`SceneMetrics.cs:134`) — the port's 320-slot mirror
-            // (`tr_core::scene::SceneMetrics::new`).
-            npc_banner_buff: vec![false; 320],
+            // (`SceneMetrics.cs:134`, `BannerSystem.MaxBannerTypes = 293` at
+            // `BannerSystem.cs:124`) — the 293-slot mirror matching
+            // `tr_core::scene::SceneMetrics::new` (c12992).
+            npc_banner_buff: vec![false; 293],
             mana_regen_bonus: 0,
             used_arcane_crystal: false,
             stat_defense: 0,
@@ -6328,7 +6329,9 @@ impl Player {
             prev_x: sx,
             prev_y: sy,
             old_x: sx,
-            old_y: sy,
+            // `Spawn` sets `oldPosition = position + BlehOldPositionFixer`
+            // (`Player.cs:37995`, `-Vector2.UnitY` at `:3222`) — c12986.
+            old_y: sy - 1.0,
             actuation_rod_lock: false,
             actuation_rod_lock_setting: false,
             wire_operations_cooldown: 0,
@@ -6520,7 +6523,11 @@ impl Player {
             sky_stone_effects: false,
             dd2_accessory: false,
             endurance: 0.0,
-            mana: 20,
+            // `Player.statMana` has no initializer (`Player.cs:1914`) and
+            // the ctor only sets `statManaMax = 20` (`:56802`); 20 mana is
+            // written only by the Journey character-creation arm
+            // (`UICharacterCreation.cs:1743`) and `.plr` hydration (c12993-c12996).
+            mana: 0,
             mana_cost: 1.0,
             mana_max: 20,
             potion_delay: 0,
@@ -6865,7 +6872,7 @@ impl Player {
             channel_target: Vec2::ZERO,
             channel_proj_expected: 0,
             channel_index_expected: 0,
-            // `Player.heldProj = -1` (`Player.cs:1516`'s stock).
+            // `Player.heldProj = -1` (`Player.cs:1500`'s stock).
             held_proj: -1,
             afk_counter: 0,
             magic_quiver: false,
@@ -34525,6 +34532,22 @@ mod tests {
         assert!(p.boss_hinders(&[boss.clone()]));
         boss.hp = 0;
         assert!(!p.boss_hinders(&[boss]), "a dead boss no longer hinders");
+        // `nPC.interactedWithPlayerLocally` (`Player.cs:39481`): a boss the
+        // local player hit hinders the respawn at ANY distance (the flag is
+        // latched by `LocalPlayerInteraction` -> `ApplyInteraction_Inner`).
+        let mut far = crate::npc::Npc::new(
+            crate::npc::NpcKind::EyeOfCthulhu,
+            px + 9000.0,
+            py,
+            1,
+            0.0,
+        );
+        assert!(!p.boss_hinders(&[far.clone()]), "far boss does not hinder");
+        far.interacted_with_player_locally = true;
+        assert!(
+            p.boss_hinders(&[far]),
+            "locally-interacted boss hinders at any distance"
+        );
         // audit4 c13057 — `:39481` excludes type 395 (Martian Saucer Core),
         // not Torch God (664): the Torch God still hinders.
         let torch =
@@ -34626,8 +34649,8 @@ mod tests {
         let path = dir.join("Hydra.plr");
         let file = crate::player_file::PlayerFileWrite {
             name: "Hydra".into(),
-            // The `.plr` appearance block (`Player.cs:55158` hair,
-            // `:55190` skinVariant, `:55279-55285` the seven colours).
+            // The `.plr` appearance block (`Player.cs:55882` hair,
+            // `:55937` skinVariant, `:56003-56009` the seven colours).
             hair: 42,
             skin_variant: 4,
             hair_color: [1, 2, 3],
@@ -34689,8 +34712,8 @@ mod tests {
         // block) so the draw layers' tints can follow: hair style, skin
         // variant, and the seven colours (the three `[u8;3]` file rows that
         // are live `[u8;4]` colours get alpha 255).
-        assert_eq!(p.hair, 42, "`Player.cs:55158`");
-        assert_eq!(p.skin_variant, 4, "`Player.cs:55190`");
+        assert_eq!(p.hair, 42, "`Player.cs:55882`");
+        assert_eq!(p.skin_variant, 4, "`Player.cs:55937`");
         assert_eq!(p.hair_color, [1, 2, 3]);
         assert_eq!(p.skin_color, [4, 5, 6]);
         assert_eq!(p.eye_color, [7, 8, 9, 255]);
@@ -34715,7 +34738,7 @@ mod tests {
     }
 
     /// a4 L1-2/L1-3/L1-4 — the loaded `.plr` reaches the live Player:
-    /// `difficulty` (`Player.cs:55143`), the buff rows (`:55589-55598`), and
+    /// `difficulty` (`Player.cs:55867`), the buff rows (`:56313-56322`), and
     /// the world-entry `Spawn(SpawningIntoWorld)` tail — a `statLife <= 0`
     /// character revives to `max(maxLife/2, 100)` with 60 ticks of immunity
     /// (`:37596-37672`) instead of entering dead with no i-frames.
@@ -34737,7 +34760,7 @@ mod tests {
         let w = ground_world();
         let mut p = Player::spawn(&w);
         p.hydrate_from_file(&file);
-        assert_eq!(p.difficulty, 2, "the hardcore byte (`Player.cs:55143`)");
+        assert_eq!(p.difficulty, 2, "the hardcore byte (`Player.cs:55867`)");
         assert_eq!(p.hp, 0, "the file's 0 life survives hydration");
         assert_eq!(
             p.buffs.buff_type[..3].to_vec(),
@@ -38324,6 +38347,25 @@ mod tests {
         p.far_placement_range = true;
         assert_eq!(p.tile_range_x(), 18.0);
         assert_eq!(p.tile_range_y(), 14.0);
+        // `Player.cs:13029-13035` / `:13126-13130`: only UNLOCKED accessory
+        // slots 3..9 grant the tile-range/Toolbox bonuses; armor slots 0..2
+        // and a locked slot 9 do not (audit4 c13114/c13115).
+        p.far_placement_range = false;
+        p.equipped[0] = 2215;
+        p.equipped[9] = 2215;
+        assert_eq!(p.tile_range_x(), 5.0);
+        assert_eq!(p.tile_range_y(), 3.0);
+        assert_eq!(p.tile_interaction_reach(), (5, 3));
+        p.equipped[0] = 0;
+        p.equipped[9] = 0;
+        p.equipped[3] = 2215;
+        assert_eq!(p.tile_range_x(), 8.0);
+        assert_eq!(p.tile_range_y(), 5.0);
+        assert_eq!(p.tile_interaction_reach(), (8, 5));
+        p.equipped[3] = 1923;
+        assert_eq!(p.tile_range_x(), 6.0);
+        assert_eq!(p.tile_range_y(), 4.0);
+        assert_eq!(p.tile_interaction_reach(), (6, 4));
     }
 
     #[test]

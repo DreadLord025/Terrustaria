@@ -952,19 +952,26 @@ impl Menu {
             .unwrap_or(0)
     }
 
-    /// The next focusable row in `delta` direction (wrapping), skipping
-    /// headers like the C# navigator.
+    /// The next focusable row in `delta` direction, skipping headers like
+    /// the C# navigator. The main-menu link chain does not wrap: the first
+    /// row has `Up = -1`, the last row `Down = -2`
+    /// (`GamepadMainMenuHandler.cs:80-93`), and page 1000 registers no
+    /// `ReachEndEvent`, so focus stays on `from` at either end
+    /// (`UILinkPage.cs:131-149`; AUDIT 4 c6702).
     pub(super) fn next_selectable(&self, from: usize, delta: i32) -> usize {
         let items = self.items();
         let count = items.len();
-        if count == 0 {
+        if count == 0 || delta == 0 {
             return from;
         }
-        let mut i = from;
+        let mut i = from as i32;
         for _ in 0..count {
-            i = ((i as i32 + delta).rem_euclid(count as i32)) as usize;
-            if !items[i].header {
-                return i;
+            i += delta;
+            if i < 0 || i >= count as i32 {
+                return from;
+            }
+            if !items[i as usize].header {
+                return i as usize;
             }
         }
         from
@@ -3260,8 +3267,8 @@ mod tests {
         assert_eq!(draw_y(0), 200.0);
         assert_eq!(draw_y(6), 386.0);
         assert_eq!(draw_y(7), 426.0);
-        // Reset restores the `:67190-67195` seeds (`Main.cs:50449-50459`);
-        // Back opens 11 (`:50445-50448`).
+        // Reset restores the `Main.cs:2233-2243` seeds (`:51809-51819`);
+        // Back opens 11 (`:51803-51808`).
         let mut m = menu(Page::MapKeys);
         m.map_binds[0] = "F4".into();
         m.activate(6);
@@ -3274,21 +3281,20 @@ mod tests {
     #[test]
     fn selector_rows_show_their_default_labels() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // `Main.cs:49941-49979` with the defaults: the minimap key and the
-        // resource-set key default to their first entries here (the port's
-        // resource-set default is "Default" — the recorded deviation), the
-        // portrait enum's 0 is Detailed, `ShowText` is true from the static
-        // ctor (`BigProgressBarSystem.cs:259`) and
-        // `Main.FlashyEffectsInterface = true` (`Main.cs:66578`).
+        // `Main.cs:51236-51355` (the selector rows at `:51306-51346`) with the
+        // defaults: the minimap key and the resource-set key default to their
+        // first entries here, the portrait enum's 0 is Detailed, `ShowText` is
+        // true from the static ctor (`BigProgressBarSystem.cs:42`) and
+        // `Main.FlashyEffectsInterface = true` (`Main.cs:447`).
         let m = menu(Page::Interface);
         let items = m.items();
         assert_eq!(items[6].label, crate::lang::text_args("UI.SelectMapBorder", &[crate::lang::text("UI.MinimapFrame_Default")]));
-        assert_eq!(items[7].label, crate::lang::text_args("UI.SelectHealthStyle", &[crate::lang::text("UI.HealthManaStyle_Default")]));
+        assert_eq!(items[7].label, crate::lang::text_args("UI.SelectHealthStyle", &[crate::lang::text("UI.HealthManaStyle_New")]));
         assert_eq!(items[8].label, crate::lang::text("UI.PortraitsDetailed"));
         assert_eq!(items[9].label, crate::lang::text("UI.ShowBossLifeTextOn"));
         assert_eq!(items[10].label, crate::lang::text("UI.FlashyEffectsInterfaceOn"));
         // An unknown stored name normalizes to the first option for the label
-        // (`SelectionHolder.cs:71-78` / `PlayerResourceSetsManager.cs:74-83`).
+        // (`SelectionHolder.cs:73-81` / `PlayerResourceSetsManager.cs:62-70`).
         let mut m = menu(Page::Interface);
         m.settings.minimap_frame = "Nope".into();
         m.settings.resource_sets = "Nope".into();
@@ -3298,7 +3304,7 @@ mod tests {
 
     #[test]
     fn minimap_frame_cycle_walks_backwards_and_wraps() {
-        // `SelectionHolder.CycleSelection` (`SelectionHolder.cs:44-58`)
+        // `SelectionHolder.CycleSelection` (`SelectionHolder.cs:49-66`)
         // activates the option *before* the active one and wraps the first to
         // the last — cycling from `Valkyrie` lands on `Retro`, and the wrap
         // is `Default -> Valkyrie` (the plan's "cycling from Valkyrie lands
@@ -3332,7 +3338,7 @@ mod tests {
         m.activate(6);
         assert_eq!(m.settings.minimap_frame, "Retro");
         // An unknown key normalizes to the first option first, so it wraps to
-        // the last (`SelectionHolder.cs:67-78`).
+        // the last (`SelectionHolder.cs:73-81`).
         let mut m = menu(Page::Interface);
         m.settings.minimap_frame = "Nope".into();
         m.activate(6);
@@ -3343,8 +3349,8 @@ mod tests {
     fn resource_set_cycle_walks_backwards_and_wraps() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         // `PlayerResourceSetsManager.CycleResourceSet`
-        // (`PlayerResourceSetsManager.cs:84-101`) — the same backwards walk
-        // over the `:42-47` load order.
+        // (`PlayerResourceSetsManager.cs:89-106`) — the same backwards walk
+        // over the `:47-52` load order.
         let mut m = menu(Page::Interface);
         let mut keys = vec![m.settings.resource_sets.clone()];
         for _ in 0..5 {
@@ -3354,28 +3360,28 @@ mod tests {
         assert_eq!(
             keys,
             [
-                "Default",
                 "New",
                 "NewWithText",
                 "HorizontalBars",
                 "HorizontalBarsWithText",
                 "HorizontalBarsWithFullText",
+                "Default",
             ]
         );
         m.activate(7);
-        assert_eq!(m.settings.resource_sets, "Default", "the sixth hop closes the cycle");
-        // The label tracks the set (`Main.cs:49948`).
-        assert_eq!(m.items()[7].label, crate::lang::text_args("UI.SelectHealthStyle", &[crate::lang::text("UI.HealthManaStyle_Default")]));
-        m.activate(7);
+        assert_eq!(m.settings.resource_sets, "New", "the sixth hop closes the cycle");
+        // The label tracks the set (`Main.cs:51314-51316`).
         assert_eq!(m.items()[7].label, crate::lang::text_args("UI.SelectHealthStyle", &[crate::lang::text("UI.HealthManaStyle_New")]));
+        m.activate(7);
+        assert_eq!(m.items()[7].label, crate::lang::text_args("UI.SelectHealthStyle", &[crate::lang::text("UI.HealthManaStyle_NewWithText")]));
     }
 
     #[test]
     fn portrait_preference_cycles_the_four_modes() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // `Main.CycleNPCPortraitMode` (`Main.cs:40297-40315`): Detailed ->
+        // `Main.CycleNPCPortraitMode` (`Main.cs:41367-41386`): Detailed ->
         // CloseUp -> FullBodyRetro -> Disabled -> Detailed, labelled by the
-        // `UI.Portraits*` values (`Main.cs:49954-49965`).
+        // `UI.Portraits*` values (`Main.cs:51322-51328`).
         let mut m = menu(Page::Interface);
         assert_eq!(m.items()[8].label, crate::lang::text("UI.PortraitsDetailed"));
         m.activate(8);
@@ -3395,7 +3401,7 @@ mod tests {
     #[test]
     fn boss_bar_and_inventory_effects_rows_toggle_their_flags() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // `Main.cs:49966-49979`: `ToggleShowText()` (no sound) and the
+        // `Main.cs:51334-51346`: `ToggleShowText()` (no sound) and the
         // `FlashyEffectsInterface` flip. The boss-bar flag is stored only —
         // P4's bar owns the numbers rendering.
         let mut m = menu(Page::Interface);
@@ -3414,10 +3420,10 @@ mod tests {
 
     #[test]
     fn input_strings_seed_from_the_vanilla_statics() {
-        // `Main.getIP = Main.defaultIP` (`Main.cs:67159`; `defaultIP = ""` at
-        // `:66711`), `Main.getPort = Convert.ToString(Netplay.ListenPort)`
-        // (`:67160`; the static ctor sets 7777, `Netplay.cs:863`), the
-        // passwords start empty (`Netplay.cs:858`) and the blinker is idle.
+        // `Main.getIP = Main.defaultIP` (`Main.cs:2133`; `defaultIP = ""` at
+        // `:752`), `Main.getPort = Convert.ToString(Netplay.ListenPort)`
+        // (`:2135`; `ListenPort = 7777`, `Netplay.cs:93`), the
+        // passwords start empty (`Netplay.cs:73`) and the blinker is idle.
         let m = Menu::new(Settings::default(), "Test".into());
         assert!(m.get_ip.is_empty());
         assert_eq!(m.get_port, "7777");
@@ -3437,7 +3443,7 @@ mod tests {
         // `color3 = color * LogoB/255`, where `color` is the backdrop grey
         // `b = (255 + 2*tileColor.R)/3` (`Main.cs:49599-49600`).
         // `Main.LogoA = 255`, `Main.LogoB = 0` (`Main.cs:1248-1250`) and the
-        // boot `dayTime = true` (`Main.cs:66823`).
+        // boot `dayTime = true` (`Main.cs:1276`).
         let mut m = Menu::new(Settings::default(), "Test".into());
         assert_eq!((m.logo_a, m.logo_b), (255, 0));
         assert!(m.day_time);
@@ -3497,16 +3503,18 @@ mod tests {
     #[test]
     fn multiplayer_screen_shows_the_four_steam_rows() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // Lobby stand-in (DEVIATION AUDIT 3 c0753): C# 1.4.6.2 has no DrawMenu
-        // arm for menuMode 12 — `else if (menuMode == 12) { LoadPlayers();
-        // menuMultiplayer = true; ClearPendingPlayerSelectCallbacks();
-        // _pendingCharacterSelect = OpenMPLobbyUI_SetJoinPage; menuMode = 1; }`
-        // (`Main.cs:52047-52054`) redirects into the character select. The main
-        // menu's Multiplayer row now runs that transition (Action::Multiplayer,
-        // `Main.cs:50268-50273`), and this page is the stand-in for the
-        // `UIMultiplayerLobby` Join page the pending callback opens
+        // PINS THE DOCUMENTED DEVIATION (DEVIATION AUDIT 3 c0753, AUDIT 4
+        // c6700): C# 1.4.6.2 has no DrawMenu arm for menuMode 12 —
+        // `else if (menuMode == 12) { LoadPlayers(); menuMultiplayer = true;
+        // ClearPendingPlayerSelectCallbacks(); _pendingCharacterSelect =
+        // OpenMPLobbyUI_SetJoinPage; menuMode = 1; }` (`Main.cs:52047-52054`)
+        // redirects into the character select, and `Lang.menu[145]`/`[146]`/
+        // `[88]` have no references in 1.4.6.2. The main menu's Multiplayer row
+        // runs that transition (Action::Multiplayer, `Main.cs:50268-50273`),
+        // and this page is the retained pre-1.4.6.2 table used as the stand-in
+        // for the `UIMultiplayerLobby` Join page the pending callback opens
         // (`OpenMPLobbyUI_SetJoinPage`, `Main.cs:53754-53759`). The substituted
-        // row table (`num41 = 1`, retail PC build):
+        // legacy row table (`num41 = 1`, retail PC build):
         //   0         `Lang.menu[146]` "Join via IP"
         //   1         `Lang.menu[145]` "Join via Steam"
         //   1 + num41 `Lang.menu[88]`  "Host & Play"
@@ -3522,7 +3530,7 @@ mod tests {
             .collect();
         let labels: Vec<String> = items.iter().map(|i| i.label.clone()).collect();
         assert_eq!(labels, expected);
-        assert_eq!(items.len(), 4, "`num5 = 3 + num41` (`:50735`)");
+        assert_eq!(items.len(), 4, "the retained 1.4.5.x table (DEVIATION c0753); 1.4.6.2 mode 12 draws no rows");
         assert!(items.iter().all(|i| i.scale == 1.0 && i.y == 0.0 && !i.header));
         let layout = Page::Multiplayer.layout();
         let draw_y = |i: usize| layout.y0 + layout.row * i as f32;
@@ -3568,7 +3576,7 @@ mod tests {
     #[test]
     fn join_ip_screen_matches_the_vanilla_rows() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // `Main.cs:50798-50848`: the header, the input row at
+        // `Main.cs:52110-52205`: the header, the input row at
         // `array4[1] = 19`, seven blank recent rows (`array4 = 40`,
         // `array7 = 0.6` — the port keeps no recents), Accept
         // (`array4[9] = 44`) and Back (`array4[10] = 64`).
@@ -3599,7 +3607,7 @@ mod tests {
         // original layout, not a deviation).
         assert_eq!(draw_y(10), 544.0);
         assert_eq!(draw_y(10) - draw_y(9), 50.0);
-        // Typing enables Accept (`array2[9] = false`, `:50824-50831`).
+        // Typing enables Accept (`array2[9] = false`, `:52138-52152`).
         let mut m = menu(Page::JoinIp);
         m.get_ip = "127.0.0.1".into();
         assert!(!m.items()[9].header);
@@ -3608,7 +3616,7 @@ mod tests {
         m.get_ip = " ".into();
         assert!(m.items()[9].header);
         // Accept navigates to the port screen (`OnSubmitServerIP`,
-        // `Main.cs:52056-52062`).
+        // `Main.cs:53457-53463`, called at `:52190`).
         let mut m = menu(Page::JoinIp);
         m.get_ip = "127.0.0.1".into();
         m.activate(9);
@@ -3618,7 +3626,7 @@ mod tests {
     #[test]
     fn join_port_screen_matches_the_vanilla_rows() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // `Main.cs:50903-50953` over the 250/80 defaults: header, input at
+        // `Main.cs:52263-52343` over the 250/80 defaults: header, input at
         // `array4[1] = -20`, Accept at `array4[2] = 20`, Back.
         let mut m = menu(Page::JoinPort);
         m.get_port = "7777".into();
@@ -3638,7 +3646,7 @@ mod tests {
         let layout = Page::JoinPort.layout();
         let draw_y = |i: usize| layout.y0 + layout.row * i as f32 + items[i].y;
         assert_eq!((draw_y(0), draw_y(1), draw_y(2), draw_y(3)), (250.0, 310.0, 430.0, 490.0));
-        // The Accept gate (`Main.cs:50905-50923`): blank, 0, 65536 and
+        // The Accept gate (`Main.cs:52284-52302`): blank, 0, 65536 and
         // non-numeric text disable the row; 1..=65535 enables it.
         // `Convert.ToInt32` tolerates surrounding whitespace, so " 5 " passes.
         for (text, ok) in
@@ -3688,7 +3696,7 @@ mod tests {
     #[test]
     fn password_screens_match_the_vanilla_rows() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // `Main.cs:48677-48715` (30) / `:48553-48591` (31): the
+        // `Main.cs:50005-50070` (30) / `:49882-49947` (31): the
         // `Lang.menu[7]` / `Lang.menu[3]` headers, the input at
         // `array4[1] = -20`, Accept at `array4[2] = 20`, Back — `num5 = 4`
         // over the 250/80 defaults.
@@ -3711,12 +3719,12 @@ mod tests {
         }
         // Entering either screen clears the password — vanilla resets
         // `Netplay.ServerPassword` on every entry route (`MessageBuffer.cs
-        // :2212-2214` for 31, `Main.cs:48797-48799` for 30).
+        // :2287-2288` for 31, `Main.cs:50142-50145` for 30).
         let mut m = menu(Page::Multiplayer);
         m.server_password = "leak".into();
-        // Row 2 ("Host & Play", `1 + num41` with `num41 = 1`, `:50704`) now
+        // Row 2 ("Host & Play", the lobby-page substitute, `Main.cs:52047-52054`) now
         // emits `Action::HostAndPlay` and the App opens the character select;
-        // the password clear is 30's own entry (`:48797-48799`).
+        // the password clear is 30's own entry (`:50142-50145`).
         assert!(matches!(m.activate(2), Action::HostAndPlay));
         assert_eq!(m.page, Page::Multiplayer, "the App parks page 12");
         m.nav_to(Page::HostPassword);
@@ -3729,7 +3737,7 @@ mod tests {
 
     #[test]
     fn password_rows_mask_while_hide_password_is_set() {
-        // `Main.cs:48692-48699` (30) / `:48568-48575` (31): one `*` per
+        // `Main.cs:50037-50044` (30) / `:49914-49921` (31): one `*` per
         // character while `Main.HidePassword` is set, the raw text otherwise.
         let mut m = menu(Page::HostPassword);
         m.settings.hide_password = true;
@@ -3842,13 +3850,16 @@ mod tests {
 
     #[test]
     fn host_and_play_keeps_the_fixed_port() {
-        // menuMode 12 row 2 (`Main.cs:50719-50725`): Host & Play is a
-        // char-select entry, not a direct menuMode 30 hop. The row's own
-        // `PlaySound(10)` (`:50722`) rides the cue queue.
+        // DEVIATION (AUDIT 3 c0753, AUDIT 4 c6700): the retained legacy
+        // "Host & Play" row (row 2, 1 + num41 in the pre-1.4.6.2 table) is a
+        // char-select entry, not a direct menuMode 30 hop. In 1.4.6.2 mode 12
+        // redirects into the character select with the pending
+        // `OpenMPLobbyUI_SetJoinPage` callback (`Main.cs:52047-52054`) and
+        // draws no such row; the port's row queues 10 like the removed row.
         let mut m = menu(Page::Multiplayer);
-        let action = m.activate(2); // "Host & Play" (`1 + num41`, `:50704`)
+        let action = m.activate(2); // "Host & Play" (legacy stand-in row)
         assert!(matches!(action, Action::HostAndPlay));
-        assert_eq!(m.take_cue(), Some("Menu_Open"), "`Main.cs:50722` plays 10");
+        assert_eq!(m.take_cue(), Some("Menu_Open"), "the legacy row's 10 cue (port deviation)");
         assert_eq!(m.page, Page::Multiplayer, "the App opens the char select");
         // Once the chain reaches menuMode 30, its Accept still fixes 7777
         // (`Main.HostAndPlay`, `Main.cs:52011`) and carries the password.
@@ -4668,16 +4679,22 @@ mod tests {
         assert_eq!(m.take_cue(), None);
     }
 
-    /// W4-g22 DOC-SWEEP witness — the connecting overlay's Cancel
-    /// (`Main.cs:48615-48635`): a click on ANY row and the Escape both
-    /// answer `CancelConnect` with ONE Menu_Close queued (`:48621`), and
-    /// the text stays eaten (no 12).
+    /// W4-g22 DOC-SWEEP witness (AUDIT 4 c6699) — the connecting overlay's
+    /// Cancel (`Main.cs:49948-49970`): row 0 is the status header
+    /// (`array[0] = true`, `:49951-49952`) and a click there is inert; only
+    /// the Cancel row (index 1, `selectedMenu == 1`, `:49961`) and Escape
+    /// (the flag5 arm) answer `CancelConnect` with ONE Menu_Close queued
+    /// (`:49967`), and the text stays eaten (no 12).
     #[test]
     fn doc_sweep_connecting_cancel_queues_eleven() {
         let mut m = menu(Page::JoinPassword);
         m.connecting = true;
-        // A click lands on Cancel no matter the row.
+        // Row 0 is the status header: clicking it does nothing.
         m.hover = Some(0);
+        assert!(matches!(m.click(), Action::None));
+        assert_eq!(m.take_cue(), None);
+        // The Cancel row (index 1) disconnects and queues 11.
+        m.hover = Some(1);
         assert!(matches!(m.click(), Action::CancelConnect));
         assert_eq!(m.take_cue(), Some("Menu_Close"));
         // Escape (the flag5 arm) does the same.
@@ -4800,10 +4817,11 @@ mod tests {
         assert_eq!(m.take_cue(), Some("Menu_Close"));
     }
 
-    /// The ManageControls (`Main.cs:52034`, known gap c6618/c6620) and
-    /// Steam-join (`:50726`) Hint rows play 10 before their unported bodies;
-    /// the Main page's ResourcePacks row is NOT a Hint row — it plays 10
-    /// (`:48954`) and opens the real pack screen
+    /// The ManageControls (`Main.cs:52034`, known gap c6618/c6620) and the
+    /// retained legacy Steam-join stand-in row (`Page::Multiplayer` row 1 —
+    /// 1.4.6.2 has no such row; DEVIATION c0753, AUDIT 4 c6700) Hint rows play
+    /// 10 before their unported bodies; the Main page's ResourcePacks row is
+    /// NOT a Hint row — it plays 10 (`:48954`) and opens the real pack screen
     /// (`OpenResourcePacksMenu(null)`, `:48955`).
     #[test]
     fn w4_g23_union_the_manage_controls_and_steam_hint_rows_play_ten() {
@@ -4813,7 +4831,7 @@ mod tests {
         assert!(m.hint.is_some());
         assert_eq!(m.take_cue(), Some("Menu_Open"));
         let mut m = menu(Page::Multiplayer);
-        m.activate(1); // Steam join (`:50726`)
+        m.activate(1); // legacy Steam-join stand-in row (documented deviation)
         assert!(m.hint.is_some());
         assert_eq!(m.take_cue(), Some("Menu_Open"));
         let mut m = menu(Page::Main);
@@ -4852,10 +4870,11 @@ mod menu_header_focus_tests {
     use super::*;
 
     /// The Video→Effects page's row 0 is the `UI.Effects` title
-    /// (`array[0] = true`, `Main.cs:50108-50111`); the vanilla navigator only
-    /// adds clickable rows to `GamepadMainMenuHandler.MenuItemPositions`
-    /// (`:53162-53164`), so the title never highlights or opens the page
-    /// focused on itself.
+    /// (`array[0] = true`, `Main.cs:51466-51481`: `array9[0] = "UI.Effects"`
+    /// at `:51477`, `array[0] = true` at `:51478`, in the menuMode 2008 arm
+    /// `:51466`); the vanilla navigator only adds clickable rows to
+    /// `GamepadMainMenuHandler.MenuItemPositions` (`:53162-53164`), so the
+    /// title never highlights or opens the page focused on itself.
     #[test]
     fn the_effects_header_is_skipped_by_focus_and_navigation() {
         let mut m = Menu::new(crate::settings::Settings::default(), String::new());
@@ -4866,8 +4885,17 @@ mod menu_header_focus_tests {
         m.selected = 0;
         assert_eq!(m.next_selectable(0, 1), 1, "Down skips the header");
         m.selected = 1;
-        assert_eq!(m.next_selectable(1, -1), items.len() - 1, "Up wraps to Back, not the header");
-        assert_ne!(m.next_selectable(1, -1), 0);
+        assert_eq!(
+            m.next_selectable(1, -1),
+            1,
+            "Up stops at the first selectable row: the chain has Up = -1, no wrap"
+        );
+        assert_ne!(m.next_selectable(1, -1), 0, "never lands on the header");
+        assert_eq!(
+            m.next_selectable(items.len() - 1, 1),
+            items.len() - 1,
+            "Down stops at the last row: the chain has Down = -2, no wrap"
+        );
     }
 
     /// `Main.cs:53171`/`:53196` compare the left/top edges with a strict

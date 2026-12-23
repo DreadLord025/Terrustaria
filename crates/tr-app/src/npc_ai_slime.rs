@@ -1095,7 +1095,7 @@ pub fn ai_001_slimes(
     ctx: &SlimeCtx,
     rng: &mut UnifiedRandom,
 ) -> SlimeEffects {
-    ai_001_slimes_with_gore(npc, world, ctx, rng, None)
+    ai_001_slimes_impl(npc, world, ctx, rng, None, None, 0.0)
 }
 
 /// [`ai_001_slimes`] with the caller's live `Main.gore` pool: the confetti
@@ -1108,7 +1108,35 @@ pub fn ai_001_slimes_with_gore(
     world: &World,
     ctx: &SlimeCtx,
     rng: &mut UnifiedRandom,
+    gore: Option<&mut tr_core::gore::GorePool>,
+) -> SlimeEffects {
+    ai_001_slimes_impl(npc, world, ctx, rng, gore, None, 0.0)
+}
+
+/// [`ai_001_slimes`] with the live `DustPool`: the 676 ShimmerSlime's
+/// `Dust.NewDustPerfect(pos, 306)` (`NPC.cs:61835`) allocates IN STEP so the
+/// allocator's own draws land before the hue (`:61839`) and scale (`:61848`)
+/// `NextFloat`s, exactly as C#. `tve` is `Main.timeForVisualEffects`.
+pub fn ai_001_slimes_with_dust(
+    npc: &mut Npc,
+    world: &World,
+    ctx: &SlimeCtx,
+    rng: &mut UnifiedRandom,
+    gore: Option<&mut tr_core::gore::GorePool>,
+    dust: Option<(&mut tr_core::particles::DustPool, &tr_core::particles::SpawnCtx)>,
+    tve: f32,
+) -> SlimeEffects {
+    ai_001_slimes_impl(npc, world, ctx, rng, gore, dust, tve)
+}
+
+fn ai_001_slimes_impl(
+    npc: &mut Npc,
+    world: &World,
+    ctx: &SlimeCtx,
+    rng: &mut UnifiedRandom,
     mut gore: Option<&mut tr_core::gore::GorePool>,
+    dust: Option<(&mut tr_core::particles::DustPool, &tr_core::particles::SpawnCtx)>,
+    tve: f32,
 ) -> SlimeEffects {
     let mut fx = SlimeEffects::default();
     let t = cs_type(npc);
@@ -1812,34 +1840,83 @@ pub fn ai_001_slimes_with_gore(
         let gate = (sqrt_f32(npc.vx, npc.vy) > 1.0 && rng.next_max(3) == 0)
             || rng.next_max(5) == 0;
         if gate {
-            // :61835-61848 — the roll census (4 NextFloat + the allocator's
-            // own 6): NextVector2FromRectangle(Hitbox) = 2 NextFloat
-            // (Utils.cs:1283-1284, the INTEGER-truncated top-left), the
-            // hue NextFloat, the scale NextFloat. The velocity derives
-            // from the PRE-netOffset position vs base.Center (`:61841-
-            // 61848`); the colour needs `Main.timeForVisualEffects` and
-            // the pool — the request rides `wants_shimmer_slime_dust` to
-            // the sim drain (the gallop-dust seam; the allocator draws
-            // land post-tick, the recorded pool-pass deviation).
+            // :61835-61848 — C# order: `NextVector2FromRectangle(Hitbox)` = 2
+            // NextFloat (Utils.cs:1283-1284, the INTEGER-truncated top-left),
+            // then `Dust.NewDustPerfect(pos, 306)` = `NewDust` (its own
+            // allocator draws), then the hue NextFloat (`:61839`) and the
+            // scale NextFloat (`:61848`). The live pool allocates in step; the
+            // pool-less scratch path consumes the assumed-empty-pool six.
             let px = npc.x as i32 as f32 + rng.next_float() * wi as f32;
             let py = npc.y as i32 as f32 + rng.next_float() * hi as f32;
-            let hue_jitter = rng.next_float();
-            let scale = rng.next_float() * 0.3 + 0.5;
-            let (cx, cy) = (npc.x + w * 0.5, npc.y + h * 0.5);
-            let mut vx = (px - cx) * 0.1;
-            let mut vy = (py - cy) * 0.1;
-            vx *= 0.25;
-            if vy > 0.0 {
-                vy *= -1.0;
+            if let Some((pool, dust_ctx)) = dust {
+                // `Dust.NewDustPerfect` (`Dust.cs:54-63`): the allocator's
+                // draws land HERE, before the hue and scale floats.
+                let idx = pool.new_dust_perfect(
+                    rng,
+                    dust_ctx,
+                    world,
+                    glam::Vec2::new(px, py),
+                    306,
+                    None,
+                    0,
+                    tr_core::particles::Color::default(),
+                    1.0,
+                );
+                let hue_jitter = rng.next_float();
+                let scale = rng.next_float() * 0.3 + 0.5;
+                let (cx, cy) = (npc.x + w * 0.5, npc.y + h * 0.5);
+                let mut vx = (px - cx) * 0.1;
+                let mut vy = (py - cy) * 0.1;
+                vx *= 0.25;
+                if vy > 0.0 {
+                    vy *= -1.0;
+                }
+                // `:61836-61850` — the post-spawn writes, sentinel included.
+                let slot = pool.slot_mut(idx);
+                slot.no_gravity = true;
+                slot.no_light_emittance = true;
+                slot.alpha = 127;
+                let hue = ((tve / 300.0 + hue_jitter * 0.1) % 1.0) as f64;
+                let rgb = crate::ui::color::hsl_to_rgb(hue, 1.0, 0.65, 255);
+                slot.color = tr_core::particles::Color {
+                    r: rgb[0],
+                    g: rgb[1],
+                    b: rgb[2],
+                    a: 0,
+                };
+                slot.velocity = glam::Vec2::new(vx, vy);
+                slot.scale = scale;
+                slot.fade_in = 0.9;
+                slot.position += npc.net_offset;
+            } else {
+                // Pool-less (scratch) census: `NewDustPerfect`'s `NewDust`
+                // default-block draws under the assumed-empty pool
+                // (`Dust.cs:177-197`; 0x0 box → clamped 5x5): Next(1), Next(1),
+                // Next(-20,21), Next(-20,21), Next(3), Next(-20,21).
+                let _ = rng.next_max(1);
+                let _ = rng.next_max(1);
+                let _ = rng.next_range(-20, 21);
+                let _ = rng.next_range(-20, 21);
+                let _ = rng.next_max(3);
+                let _ = rng.next_range(-20, 21);
+                let hue_jitter = rng.next_float();
+                let scale = rng.next_float() * 0.3 + 0.5;
+                let (cx, cy) = (npc.x + w * 0.5, npc.y + h * 0.5);
+                let mut vx = (px - cx) * 0.1;
+                let mut vy = (py - cy) * 0.1;
+                vx *= 0.25;
+                if vy > 0.0 {
+                    vy *= -1.0;
+                }
+                npc.wants_shimmer_slime_dust.push(ShimmerSlimeDust {
+                    x: px,
+                    y: py,
+                    vx,
+                    vy,
+                    hue_jitter,
+                    scale,
+                });
             }
-            npc.wants_shimmer_slime_dust.push(ShimmerSlimeDust {
-                x: px,
-                y: py,
-                vx,
-                vy,
-                hue_jitter,
-                scale,
-            });
         }
     }
 
@@ -2245,14 +2322,20 @@ pub fn ai_001_slimes_with_gore(
     // and the every-tick `Dust.NewDust(pos, w, h, 6, vx*0.2, vy*0.2, 100,
     // default, 1.7)` body, noGravity.
     if t == 59 {
-        let (lx, ly) = (((npc.x + wi as f32 * 0.5) / 16.0) as i32,
-                        ((npc.y + hi as f32 * 0.5) / 16.0) as i32);
+        // `NPC.cs:62171-62172` reads the CURRENT `width`/`height` (the
+        // `ai[1] == 174` Hell Slime rescale at `:61713-61714` rewrote them),
+        // and `width / 2` / `height / 2` are INTEGER divisions.
+        let (cw, ch) = npc.size();
+        let cwi = cw as i32;
+        let chi = ch as i32;
+        let (lx, ly) = (((npc.x + (cwi / 2) as f32) / 16.0) as i32,
+                        ((npc.y + (chi / 2) as f32) / 16.0) as i32);
         npc.wants_ai_light.push((lx, ly, [1.0, 0.3, 0.1]));
         fx.dust.push(SlimeDustSpawn {
             x: npc.x,
             y: npc.y,
-            width: wi,
-            height: hi,
+            width: cwi,
+            height: chi,
             dust_type: 6,
             speed_x: npc.vx * 0.2,
             speed_y: npc.vy * 0.2,

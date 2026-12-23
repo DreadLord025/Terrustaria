@@ -52,8 +52,10 @@
 //! the `SoundEngine.PlaySound(45, ...)` (`:23680`) is a documented skip —
 //! its gating `Main.rand.Next(2)` draw is KEPT so the stream cannot drift.
 //! `Main.netMode != 1` folds to true (the port is single-player);
-//! `NetUpdateIgnoreSpamLimit` (`NPC.cs:90568-90576`) folds to
-//! `netUpdate = true` (the `netSpam` counter is unported).
+//! `NetUpdateIgnoreSpamLimit` (`NPC.cs:91807-91815`) sets `netUpdate` and arms
+//! the `net_update_ignore_spam` latch the cadence routes through
+//! `net_npc_sync::net_update_ignore_spam_limit` (spends one packet of the
+//! `netSpam` budget).
 //!
 //! RNG by construction: the arm's ONLY `Main.rand` draws are
 //! * the Dolphin idle timer `Next(300, 1200)` (`:23576`) — drawn EVERY tick
@@ -643,15 +645,19 @@ pub fn ai_016_arm(
                     npc.vx = 0.0;
                 }
             } else {
-                // `:23975-23981` — the random flop: `Next(-50, -20) * 0.1`
+                // `:24119-24125` — the random flop: `Next(-50, -20) * 0.1`
                 // on Y, `Next(-20, 20) * 0.1` on X, the `Next(2)` direction
                 // coin — in THAT order. `NetUpdateIgnoreSpamLimit`
-                // (`NPC.cs:90568-90576`) folds to the flag (the `netSpam`
-                // counter is unported). `Main.netMode != 1` folds to true.
+                // (`NPC.cs:91807-91815`) sets `netUpdate` AND spends one
+                // packet of the `netSpam` budget, so it arms the
+                // `net_update_ignore_spam` latch (the cadence routes it
+                // through `net_npc_sync::net_update_ignore_spam_limit`) beside
+                // the plain flag. `Main.netMode != 1` folds to true.
                 npc.vy = rng.next_range(-50, -20) as f32 * 0.1;
                 npc.vx = rng.next_range(-20, 20) as f32 * 0.1;
                 npc.facing = if rng.next_max(2) == 0 { 1 } else { -1 };
                 npc.net_update = true;
+                npc.net_update_ignore_spam = true;
             }
         }
         // `:23983-23988` — the gravity and the sink phase.
@@ -1031,7 +1037,11 @@ mod tests {
         assert_eq!(n.vx, want_vx, "Next(-20, 20) * 0.1 (:23978)");
         assert_eq!(n.vy, want_vy + 0.3, "Next(-50, -20) * 0.1 + gravity");
         assert_eq!(n.facing, want_dir, "the Next(2) coin (:23979)");
-        assert!(n.net_update, "NetUpdateIgnoreSpamLimit (:23980)");
+        assert!(n.net_update, "NetUpdateIgnoreSpamLimit sets netUpdate (:24124)");
+        assert!(
+            n.net_update_ignore_spam,
+            "NetUpdateIgnoreSpamLimit arms the ignore-spam latch (:24124)"
+        );
     }
 
     /// `NPC.cs:23502-23507` + `:23526-23569` — the Pufferfish puff: the

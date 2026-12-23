@@ -790,7 +790,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:16536-16553` — the SetDefaults row, field by field.
+    /// `NPC.cs:16576-16593` — the SetDefaults row, field by field.
     #[test]
     fn w4_d33_s111_the_defaults_row() {
         let d = &LIGHTNING_BUG;
@@ -815,7 +815,7 @@ mod tests {
         assert_eq!(LIGHTNING_BUG_FRAME_COUNT, 4);
     }
 
-    /// `:66260-66275` — the materialize ramp: tick 1 sets alpha 255
+    /// `:67120-67135` — the materialize ramp: tick 1 sets alpha 255
     /// then -5 → 250; localAI[1] counts to 60 and stops; the alpha
     /// floors at 0 (51 ticks of -5 from 255).
     #[test]
@@ -969,7 +969,7 @@ mod tests {
         assert_eq!(n.target, 0, "the owner player slot, not the projectile");
         assert_eq!(n.target_rect, (120, 100, 20, 24), "the pet hitbox");
         // The aim still reads the player (`GetTargetData` ignores the tank
-        // pet by default, `NPC.cs:6932-6942`).
+        // pet by default, `NPC.cs:6932-6943`).
         assert_eq!(target_center(&n, &env), Vec2::new(210.0, 121.0));
         // `npcTypeNoAggro` blocks the steal: the player hitbox stays.
         let mut p = cand(200.0, 100.0);
@@ -992,7 +992,7 @@ mod tests {
         assert_eq!(n.target_rect, (200, 100, 20, 42), "no steal when no-aggro");
     }
 
-    /// `:66298-66319` — the separation: a same-type neighbour inside
+    /// `:67157-67181` — the separation: a same-type neighbour inside
     /// the Manhattan width pushes ±0.1 per axis away from it.
     #[test]
     fn w4_d33_s111_the_separation_push() {
@@ -1038,7 +1038,7 @@ mod tests {
         assert!((n.vy - want_y).abs() < 1e-5, "vy {}", n.vy);
     }
 
-    /// `:66344-66361` — the charge fires the jittered 682 bolt at 5
+    /// `:67205-67221` — the charge fires the jittered 682 bolt at 5
     /// ticks: the draw order is 2 NextDouble + 4 Next(-20,21)
     /// (X,Y,X,Y), the rest is -30, the facing follows the aim sign.
     #[test]
@@ -1142,7 +1142,7 @@ mod tests {
         assert_eq!(got.y.to_bits(), want.y.to_bits(), "spin y @seed {seed}");
     }
 
-    /// `:66368-66392` — the lift tail: the target above lifts -0.2
+    /// `:67229-67253` — the lift tail: the target above lifts -0.2
     /// capped -10; the solid centre tile lifts too.
     #[test]
     fn w4_d33_s111_the_lift_tail() {

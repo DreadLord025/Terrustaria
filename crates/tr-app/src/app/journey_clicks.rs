@@ -85,7 +85,7 @@ impl App {
     /// item-use summary and the pause gate survive. The summary is the same
     /// one `try_switching_loadout` builds (`app/mod.rs:2800-2803`:
     /// itemAnimation > 0, reuseDelay > 0, `pendingItemReuse`, `Player.channel`).
-    fn ignoring_mouse_interface(&self) -> bool {
+    pub(crate) fn ignoring_mouse_interface(&self) -> bool {
         let using_or_reusing = self.swing > 0.0
             || self.reuse_delay > 0.0
             || self.pending_item_reuse

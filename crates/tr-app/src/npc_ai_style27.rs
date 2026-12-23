@@ -140,13 +140,12 @@
 //! * `SoundEngine.PlaySound(4, ...)` (`:25890`/`:26114`) — the roar /
 //!   death cues queue on `wants_sound` (S1-D-3 W-1d, the S1-E-21g
 //!   drain): the int killed overload style 10, one case-4 pitch draw
-//!   (`LegacySoundPlayer.cs:692-693`) at the slot's own turn on the
-//!   `UpdateNPCs` stream. KNOWN DEVIATION: the draw is deferred to the
-//!   per-NPC tail drain (`audio.rs::npc_death_play`, AFTER the AI body),
-//!   so it lands after the expert cadence draw (`:26172`) instead of at
-//!   the call site (`:25890` < `:26172`); the stream is otherwise
-//!   unchanged. BLOCKED-CROSSFILE: the in-arm pre-draw needs a pitch
-//!   field on `NpcSoundRequest` (`npc.rs`) and an `Audio` seam.
+//!   (`LegacySoundPlayer.cs:693`, `Main.rand.Next(-10, 11)`). The roar
+//!   call draws it in-arm right after the `-Next(200)` re-arm and BEFORE
+//!   the expert cadence draw (`:26172`), and the cue carries it
+//!   (`NpcDeath10Pitched`; the tail drain replays it with no second
+//!   draw). The style-10 already-Playing guard (`LegacySoundPlayer.cs:686-689`)
+//!   stays in the audio drain: the pure arm has no audio seam.
 //! * `Main.wofNPCIndex = whoAmI` (`:25894`) → `ctx.wof_npc_index` is an
 //!   out-field the caller writes back to the World presence seam.
 //! * The band statics are INTs in the C# (`Main.cs:840`/`:842`); the
@@ -257,24 +256,31 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
         *ctx.wof_draw_bottom = -1;
         *ctx.wof_draw_top = -1;
     }
-    // `:25648-25679` — the getGoodWorld demon spawn. The Next(180) is
+    // `:25818-25849` — the getGoodWorld demon spawn. The Next(180) is
     // the FIRST && operand: it draws every tick on a getGood world.
     if ctx.get_good_world
         && ctx.not_client
         && ctx.rng.next_max(180) == 0
         && ctx.demon_count < 4
     {
-        // num336 = 1 (`:25650`) — one spawn, up to 1000 column attempts.
+        // num362 = 1 (`:25820`) — one spawn, up to 1000 column attempts.
         for _ in 0..1000 {
-            // `:25656-25662` — the base column re-read EACH attempt.
+            // `:25826-25832` — the base column re-read EACH attempt. The
+            // C# gate is only `target >= 0`; a slot missing from the port's
+            // slice (e.g. the `ClearTarget` sentinel 255) reads the fixed
+            // 256-slot `Main.player` array's inactive dummy (`NO_TARGET`:
+            // position (0,0), 20x42 box -> Center (10,21) -> col 0, row 1).
             let mut num340 = ((npc.x + w * 0.5) / 16.0) as i32;
             let mut num341 = ((npc.y + h * 0.5) / 16.0) as i32;
-            if npc.target >= 0 && (npc.target as usize) < ctx.players.len() {
-                let p = &ctx.players[npc.target as usize];
+            if npc.target >= 0 {
+                let p = ctx
+                    .players
+                    .get(npc.target as usize)
+                    .unwrap_or(&crate::npc_target::NO_TARGET);
                 num340 = ((p.x + p.width as f32 / 2.0) / 16.0) as i32;
                 num341 = ((p.y + p.height as f32 / 2.0) / 16.0) as i32;
             }
-            // `:25663-25664` — the per-attempt jitter pair, in order.
+            // `:25833-25834` — the per-attempt jitter pair, in order.
             let num340 = num340 + ctx.rng.next_range(-50, 51);
             let mut num341 = num341 + ctx.rng.next_range(-50, 51);
             while num341 < world.height - 10 && !solid_tile(world, num340, num341) {
@@ -282,7 +288,7 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
             }
             num341 -= 1;
             if !solid_tile(world, num340, num341) {
-                // `:25670` — NewNPC at (col*16+8, row*16), type 24.
+                // `:25840` — NewNPC at (col*16+8, row*16), type 24.
                 ctx.spawns.push(Style27Spawn {
                     npc_type: 24,
                     x: num340 * 16 + 8,
@@ -295,7 +301,7 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
             }
         }
     }
-    // `:25680-25695` — the tongue timer with the hp bonuses.
+    // `:25850-25865` — the tongue timer with the hp bonuses.
     npc.ai[1] += 1.0;
     if npc.ai[2] == 0.0 {
         if (npc.hp as f64) < (npc.max_hp as f64) * 0.5 {
@@ -308,7 +314,7 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
             npc.ai[2] = 1.0;
         }
     }
-    // `:25696-25715` — the tongue phase machine + the leech spawn.
+    // `:25866-25885` — the tongue phase machine + the leech spawn.
     let num343 = 60;
     if npc.ai[2] > 0.0 && npc.ai[1] > num343 as f32 {
         let mut num344 = 3;
@@ -321,7 +327,7 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
             npc.ai[2] = 0.0;
         }
         if ctx.not_client && ctx.leech_head_count < 10 {
-            // `:25712-25713` — the INTEGER half-extents on the spawn
+            // `:25882-25883` — the INTEGER half-extents on the spawn
             // payload, Start = 1, velocity.X = direction * 8.
             ctx.spawns.push(Style27Spawn {
                 npc_type: 117,
@@ -1279,7 +1285,7 @@ mod tests {
         assert_eq!(n.rotation, want);
     }
 
-    /// The expert respawn cadence (`:25985-25999`): at full hp
+    /// The expert respawn cadence (`:26155-26213`): at full hp
     /// num365 = 11² = 121 → (121*19+400)/20 = 134 → Next(93); the
     /// gate draw happens EVERY expert tick after the roar draw.
     #[test]
@@ -1337,7 +1343,7 @@ mod tests {
         assert_eq!(probe, h.rng, "the stream advanced in the cited order");
     }
 
-    /// The respawn slot pick (`:26012-26037`): with 10 live Hungries
+    /// The respawn slot pick (`:26184-26210`): with 10 live Hungries
     /// the second draw never happens and no respawn spawns, even
     /// across many cadence hits.
     #[test]
@@ -1411,13 +1417,7 @@ mod tests {
         assert_eq!(a.despawn_timer, b.despawn_timer);
         assert_eq!(a.wants_sound.len(), b.wants_sound.len());
         for (ra, rb) in a.wants_sound.iter().zip(b.wants_sound.iter()) {
-            assert!(matches!(
-                (ra.cue, rb.cue),
-                (
-                    crate::npc::NpcSoundCue::NpcDeath(x),
-                    crate::npc::NpcSoundCue::NpcDeath(y)
-                ) if x == y
-            ));
+            assert_eq!(ra.cue, rb.cue);
             assert_eq!(ra.x, rb.x);
             assert_eq!(ra.y, rb.y);
         }
@@ -1433,7 +1433,10 @@ mod tests {
     /// S1-D-3 W-1d — the roar cue (`:25890`): when the cadence fires,
     /// the arm queues `PlaySound(4, (int)position.X, (int)position.Y,
     /// 10)` on `wants_sound` — the int killed overload, style 10. The
-    /// two cadence draws still ride the stream in the cited order.
+    /// two cadence draws AND the case-4 pitch draw
+    /// (`LegacySoundPlayer.cs:693`) ride the stream at the call site, in
+    /// the C# order: Next(1000) → Next(200) → Next(-10, 11). The cue
+    /// carries the pre-rolled pitch (`NpcDeath10Pitched`).
     #[test]
     fn the_roar_queues_the_style_10_death_cue() {
         let w = underworld();
@@ -1450,15 +1453,21 @@ mod tests {
         h.step(&mut n, &w, &players);
         assert_eq!(n.wants_sound.len(), 1, "the roar fired");
         let req = n.wants_sound[0];
-        assert!(matches!(req.cue, crate::npc::NpcSoundCue::NpcDeath(10)));
+        let pitch_roll = match req.cue {
+            crate::npc::NpcSoundCue::NpcDeath10Pitched(p) => p,
+            other => panic!("expected the pre-pitched style-10 cue, got {other:?}"),
+        };
         assert_eq!(req.x, n.x);
         assert_eq!(req.y, sound_y, ":25890 reads the pre-pin Y; :26023 re-pins after");
-        // The stream order: Next(1000) then the re-arm Next(200).
+        // The stream order: Next(1000), the re-arm Next(200), then the
+        // case-4 pitch Next(-10, 11) (`LegacySoundPlayer.cs:693`).
         let mut probe = before.clone();
         let _threshold = probe.next_max(1000);
         let rearm = probe.next_max(200);
         assert_eq!(n.local_ai[3], -(rearm as f32));
-        assert_eq!(probe, h.rng, "exactly the two cited draws");
+        let pitch = probe.next_range(-10, 11);
+        assert_eq!(pitch_roll, pitch, "the cue carries the case-4 roll");
+        assert_eq!(probe, h.rng, "exactly the three cited draws");
         // A non-firing tick queues nothing.
         let mut n2 = wall(1000.0, 220.0 * 16.0);
         n2.local_ai[0] = 2.0;
@@ -1500,7 +1509,7 @@ mod tests {
         assert_eq!(n.wants_sound[0].y, n.y);
     }
 
-    /// The liquid term counts in the BOTTOM walk too (`:25746`): two
+    /// The liquid term counts in the BOTTOM walk too (`:25916`): two
     /// liquid rows (8 columns each = 16 >= 15) stop the walk exactly
     /// like two solid rows — the live arm's solids-only bottom walk
     /// would run to the world floor instead.

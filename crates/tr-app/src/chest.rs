@@ -2025,6 +2025,13 @@ pub(crate) fn try_open_dresser_at_cursor(app: &mut App, world_pos: Vec2) -> bool
 /// branch's return, `:24752`/:25290) — the `update_player` hook inherits
 /// that gating.
 pub(crate) fn tick_open(app: &mut App) {
+    tick_open_at(app, None);
+}
+
+/// c26693 — the C# calls `HandleBeingInChestRange` BEFORE the movement block
+/// (`Player.cs:25470` vs `:26873`), so `update_player` hands the pre-movement
+/// center here instead of the post-move `p.center()`.
+pub(crate) fn tick_open_at(app: &mut App, pre_move_center: Option<(f32, f32)>) {
     // W4-g56 — `HandleBeingInChestRange`'s void-lens arm
     // (`Player.cs:31051-31073`): the tracked lens's death/range close runs
     // AHEAD of the tile-range close below (the C# `flag` return at
@@ -2043,7 +2050,13 @@ pub(crate) fn tick_open(app: &mut App) {
             let (chest_x, chest_y) = (p.chest_x, p.chest_y);
             // Both probes read the world only; the close below mutates the
             // player after the borrow ends.
-            let in_range = in_interaction_range_to_multi_tile_hitbox(&app.world, p, chest_x, chest_y);
+            let in_range = in_interaction_range_to_multi_tile_hitbox(
+                &app.world,
+                p,
+                chest_x,
+                chest_y,
+                pre_move_center,
+            );
             let origin_active = app.world.tile(chest_x, chest_y).is_some_and(|t| t.active());
             // `:31078-31085` — the range close plays sound 11; `:31086-31090` —
             // a dead tile force-closes too (the `Main.cs:41820-41823`
@@ -2337,6 +2350,7 @@ fn in_interaction_range_to_multi_tile_hitbox(
     p: &player::Player,
     chest_x: i32,
     chest_y: i32,
+    center_override: Option<(f32, f32)>,
 ) -> bool {
     let kind = world.tile(chest_x, chest_y).map_or(0, |t| t.kind);
     let (rx, ry, rw, rh) = multi_tile_hitbox_px_rect(kind, chest_x, chest_y);
@@ -2345,7 +2359,7 @@ fn in_interaction_range_to_multi_tile_hitbox(
     let (rx, ry, rw, rh) = (rx + 1, ry + 1, rw - 2, rh - 2);
     let (left, top) = (rx as f32, ry as f32);
     let (right, bottom) = ((rx + rw) as f32, (ry + rh) as f32);
-    let (center_x, center_y) = p.center();
+    let (center_x, center_y) = center_override.unwrap_or_else(|| p.center());
     // `ClosestPointInRect`'s two sequential ifs (`Utils.cs:1583-1592`) —
     // `f32::clamp` would panic on the Empty rect's inverted bounds; the
     // chain answers (-1, -1) there, exactly like the C#.
@@ -5226,7 +5240,12 @@ mod tests {
             chest_at(30, 40, "NotAContainer"),
             chest_at(50, 60, "GoneTile"),
             chest_at(2000, 2000, "OutOfBounds"),
+            chest_at(70, 70, "OneBadCorner"),
         ];
+        // Only the non-anchor cell (71, 71) is retyped: the per-cell
+        // `Main.tileContainer` check (`WorldFile.cs:1643-1658`) kills it.
+        place_chest(&mut w, 70, 70, 21, 0);
+        set_tile(&mut w, 71, 71, 1, 0);
         destroy_invalid_anchors(&mut chests, &w);
         assert_eq!(chests[0].tile, (10, 18), "a live anchor survives");
         assert_eq!(chests[1].tile, REMOVED_TILE, "a non-container anchor dies");
@@ -5234,6 +5253,10 @@ mod tests {
         assert_eq!(
             chests[3].tile, REMOVED_TILE,
             "an anchor past the world bounds dies"
+        );
+        assert_eq!(
+            chests[4].tile, REMOVED_TILE,
+            "one non-container corner cell kills the chest"
         );
         let written = to_wld(&chests);
         assert_eq!(written.len(), 1, "the destroyed chests are dropped on save");

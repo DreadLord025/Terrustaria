@@ -1709,16 +1709,20 @@ impl FrontScreenBehaviours for FrontScreen {
                             state.hair_picked = true;
                             Nav::None
                         }
-                        // `Click_CharClothStyle` (`:1277-1291`): the variant
-                        // lands, the hair auto-assigns while untouched
-                        // (`TryAutoAssigningHair`, `:630-637`), `UpdateSelectedGender`
-                        // (`:1290`) runs the voice auto-switch + preview
-                        // (W4-e10). The one Menu_Tick is already played from
-                        // `click_cue` (`:1288`), not again here.
+                        // `Click_CharClothStyle` (`:1304-1318`): only the
+                        // variant lands and `UpdateSelectedGender` (`:1317`)
+                        // runs the voice auto-switch + preview (W4-e10); the
+                        // hair auto-assign is NOT part of the click — C# runs
+                        // `TryAutoAssigningHair` (`:630-636`) from the per-frame
+                        // preview preparation (`PreparePreview_Main`/
+                        // `PreparePreview_ClothStyle`, `:616-628`), which the
+                        // port mirrors in `char_creation::draw` (`preview_hair`,
+                        // `:4205`). The one Menu_Tick is already played from
+                        // `click_cue` (`:1315`), not again here.
                         ui::char_creation::Click::ClothStyle(v) => {
-                            // `Click_CharClothStyle`'s armour guard (`:1279-
-                            // 1283`): the guard runs BEFORE its `PlaySound(12)`,
-                            // so `EquipArmorNone`'s 12 (`:532`) is the same
+                            // `Click_CharClothStyle`'s armour guard (`:1306-
+                            // 1310`): the guard runs BEFORE its `PlaySound(12)`,
+                            // so `EquipArmorNone`'s 12 (`:533`) is the same
                             // single cue that `click_cue(Click::ClothStyle)`
                             // already played above. No second play here.
                             if state.male_armor != [0; 3] {
@@ -1727,13 +1731,6 @@ impl FrontScreenBehaviours for FrontScreen {
                                 Nav::None
                             } else {
                                 state.draft.skin_variant = v;
-                                if !state.hair_picked {
-                                    if let Some(hair) =
-                                        ui::char_creation::default_hairstyle_for_cloth_style(v)
-                                    {
-                                        state.draft.hair = hair;
-                                    }
-                                }
                                 ui::char_creation::update_selected_gender(
                                     &mut state.draft,
                                     &mut state.old_male_for_voice,
@@ -1840,13 +1837,13 @@ impl FrontScreenBehaviours for FrontScreen {
                             };
                             if applied {
                                 // `Click_PastePlayerTemplate` ends with
-                                // `Click_CharClothStyle(null, null)` (`:1504`)
+                                // `Click_CharClothStyle(null, null)` (`:1526`)
                                 // only after a successful parse. The handler's
-                                // armour guard (`:1279-1283`) runs
+                                // armour guard (`:1306-1310`) runs
                                 // `EquipArmorNone` instead when a preview set
-                                // is live; otherwise one Menu_Tick (`:1288`)
-                                // and `UpdateSelectedGender` (`:1290`).
-                                app.audio.play_menu("Menu_Tick"); // `:1504` -> `:1288`
+                                // is live; otherwise one Menu_Tick (`:1315`)
+                                // and `UpdateSelectedGender` (`:1332`).
+                                app.audio.play_menu("Menu_Tick"); // `:1526` -> `:1315`
                                 if state.male_armor != [0; 3] {
                                     state.male_armor = [0; 3];
                                     state.female_armor = [0; 3];
@@ -9151,7 +9148,8 @@ pub(crate) mod front_flow_tests {
     fn creation_clicks_mutate_the_draft() {
         // Category 4 (Eye) switches the picker; a difficulty row sets the
         // byte (`UIDifficultyButton.cs:67-71`); a cloth-style button maps
-        // through `_validClothStyles` and auto-assigns the hair (`:630-637`).
+        // through `_validClothStyles` and sets `skinVariant` (`:1304-1318`);
+        // the hair auto-assign rides the preview preparation (`:630-636`).
         let mut app = creation_app(false);
         let (sw, sh) = app.screen_size();
         let l = ui::char_creation::layout(Vec2::new(sw, sh), 0.0);
@@ -9170,18 +9168,31 @@ pub(crate) mod front_flow_tests {
         };
         assert_eq!(state.category, 1, "the Clothing category");
         // `_validClothStyles[5] == 9` (`:58`); `Click_CharClothStyle`
-        // (`:1304-1318`) writes `_player.skinVariant = clothStyleId`, and the
-        // untouched hair takes the `_defaultHairstylesForClothStyle` entry
-        // `{ 9, 68 }` (`:60-72`, `TryAutoAssigningHair` `:630-636`).
+        // (`:1304-1318`) writes `_player.skinVariant = clothStyleId`; the
+        // untouched hair then takes the `_defaultHairstylesForClothStyle`
+        // entry `{ 9, 68 }` (`:60-72`) in `TryAutoAssigningHair` (`:630-636`).
         click_creation(&mut app, l.cloth_buttons[5]);
         let Some(FrontScreen::CharCreation(state)) = app.front.as_ref() else {
             panic!("the creator stays live");
         };
         assert_eq!(state.draft.skin_variant, 9);
+        // `Click_CharClothStyle` (`:1304-1318`) writes only `skinVariant`;
+        // `TryAutoAssigningHair` (`:630-636`) is the per-frame preview
+        // preparation's (`PreparePreview_Main`, `:616-621`), which the draw
+        // pass runs through `preview_hair`. The click alone leaves the hair
+        // alone (c1323).
+        assert_eq!(state.draft.hair, 0, "the click does not auto-assign the hair");
+        let Some(FrontScreen::CharCreation(state)) = app.front.as_mut() else {
+            panic!("the creator stays live");
+        };
+        ui::char_creation::preview_hair(&mut state.draft, state.hair_picked);
+        let Some(FrontScreen::CharCreation(state)) = app.front.as_ref() else {
+            panic!("the creator stays live");
+        };
         assert_eq!(
             state.draft.hair,
             ui::char_creation::default_hairstyle_for_cloth_style(9).unwrap_or_default(),
-            "the untouched hair auto-assigns"
+            "the preview preparation auto-assigns the untouched hair"
         );
         assert_eq!(state.draft.hair, 68);
         // Category 4 (Eye) switches the picker (`Click_ColorPicker`).

@@ -79,6 +79,7 @@ fn solid_or_sloped(world: &World, x: i32, y: i32) -> bool {
             && t.kind != 226
             && !(t.kind == 190 && !world.tile_solid_190)
             && !(t.kind == 192 && !world.tile_solid_192)
+            && !(t.kind == 659 && !world.tile_solid_659)
             && crate::tiledata::TILE_SOLID.has(t.kind)
             && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
             && (t.flags & crate::tile::FLAG_INACTIVE) == 0

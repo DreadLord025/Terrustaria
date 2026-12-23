@@ -406,6 +406,19 @@ pub fn click_at(screen: Vec2, mouse: Vec2, scroll: f32, rows: &[usize]) -> Click
     Click::None
 }
 
+/// `UIWrappedSearchBar.SearchBox_OnRightClick` (`UIWrappedSearchBar.cs:231-238`):
+/// only the box panel (`_searchBoxPanel`, `:111-117`) subscribes
+/// `OnRightClick` — it spans the search bar minus the magnifier button column
+/// (`Width = -buttonW - 3`, HAlign 1); the magnifier has no right handler
+/// (`:103-110`).
+pub fn search_box_hit(screen: Vec2, mouse: Vec2) -> bool {
+    let panel = panel_rect(&container_rect(screen));
+    let search = search_rect(&panel);
+    let box_x = search[0] + SEARCH_BUTTON_W + 3.0;
+    let box_w = search[2] - SEARCH_BUTTON_W - 3.0;
+    in_rect(mouse, [box_x, search[1], box_w, search[3]])
+}
+
 /// The wheel target: the list rect (`UserInterface.Update`'s dispatch,
 /// `:219-226`; the attached scrollbar is a sibling and does not pass the
 /// wheel through to the list — F591 c2475; same fix as F591's own
@@ -464,6 +477,7 @@ pub fn draw_screen(
     scroll: f32,
     mouse: Vec2,
     multiplayer: bool,
+    dragging: bool,
 ) {
     let container = container_rect(screen);
     let panel = panel_rect(&container);
@@ -516,8 +530,7 @@ pub fn draw_screen(
     // `panel::scrollbar_rects_at`).
     let content = content_height(rows.len());
     // The handle is `Color.White * ((_isDragging || _isHoveringOverHandle)
-    // ? 1f : 0.85f)` (`UIScrollbar.cs:122-123`); this list has no drag latch
-    // yet, so only the hover half feeds the alpha.
+    // ? 1f : 0.85f)` (`UIScrollbar.cs:122-123`).
     let (hovering, _) = panel::scrollbar_hover_tick(
         scrollbar_rect(&panel),
         list[3],
@@ -535,7 +548,7 @@ pub fn draw_screen(
         scroll,
         false,
         lookups.ui_scrollbar_blue,
-        panel::scrollbar_handle_tint(false, hovering)[0],
+        panel::scrollbar_handle_tint(dragging, hovering)[0],
     );
 }
 

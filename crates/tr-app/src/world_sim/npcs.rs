@@ -1743,6 +1743,7 @@ fn name_the_freed_town_npc(n: &mut Npc, world: &mut tr_core::World) {
 pub(crate) fn rescue_bound_wizard(n: &mut Npc, world: &mut tr_core::World) {
     transform_keeping_bottom(n, NpcKind::Wizard);
     n.home = None;
+    n.homeless = true; // Transform `:82120`
     world.saved_wizard = true;
     name_the_freed_town_npc(n, world);
 }
@@ -1753,6 +1754,7 @@ pub(crate) fn rescue_bound_wizard(n: &mut Npc, world: &mut tr_core::World) {
 pub(crate) fn rescue_bound_mechanic(n: &mut Npc, world: &mut tr_core::World) {
     transform_keeping_bottom(n, NpcKind::Mechanic);
     n.home = None;
+    n.homeless = true; // Transform `:82120`
     world.saved_mech = true;
     name_the_freed_town_npc(n, world);
 }
@@ -1764,6 +1766,7 @@ pub(crate) fn rescue_bound_mechanic(n: &mut Npc, world: &mut tr_core::World) {
 pub(crate) fn rescue_sleeping_golfer(n: &mut Npc, world: &mut tr_core::World) {
     transform_keeping_bottom(n, NpcKind::Golfer);
     n.home = None;
+    n.homeless = true; // Transform `:82120`
     world.saved_golfer = true;
     name_the_freed_town_npc(n, world);
 }
@@ -1775,6 +1778,7 @@ pub(crate) fn rescue_sleeping_golfer(n: &mut Npc, world: &mut tr_core::World) {
 pub(crate) fn rescue_webbed_stylist(n: &mut Npc, world: &mut tr_core::World) {
     transform_keeping_bottom(n, NpcKind::Stylist);
     n.home = None;
+    n.homeless = true; // Transform `:82120`
     world.saved_stylist = true;
     name_the_freed_town_npc(n, world);
 }
@@ -1786,6 +1790,7 @@ pub(crate) fn rescue_webbed_stylist(n: &mut Npc, world: &mut tr_core::World) {
 pub(crate) fn rescue_bound_angler(n: &mut Npc, world: &mut tr_core::World) {
     transform_keeping_bottom(n, NpcKind::Angler);
     n.home = None;
+    n.homeless = true; // Transform `:82120`
     world.saved_angler = true;
     name_the_freed_town_npc(n, world);
 }
@@ -2840,7 +2845,6 @@ pub(crate) fn open_shop_for_npc(app: &mut App, idx: usize, shop: u32) -> bool {
     // `npcShop != 0`, so a shop open never holds both menus.
     if app.in_reforge_menu {
         app.in_reforge_menu = false;
-        app.mouse_reforge = false;
         app.return_reforge_slot();
     }
     true
@@ -3428,6 +3432,7 @@ fn death_hit_effect_dispatch(
             // homeless into `home == None`, `Npc::new`'s default).
             slime.ai = [0.0; 4];
             slime.home = None;
+            slime.homeless = true; // `:82120`
             // `:82101` — TargetClosest() after the defaults swap.
             if let Some(p) = app.player.as_ref() {
                 let cand = crate::npc_target::session_candidate(p);
@@ -9940,10 +9945,13 @@ fn drain_town_outputs(app: &mut App) {
                 app.world_key = None;
             }
         }
-        // `UpdateHomeTileState` (`NPC.cs:52904-52914`): the port folds
-        // homeless into `home == None`. The msg-60 room registration is
-        // the multi-player seam only (the SP SendData returns at once).
+        // `UpdateHomeTileState` (`NPC.cs:53516-53526`): homeless (`:53519`,
+        // passed in `u.homeless`) + the home tile; a homeless NPC keeps
+        // `home == None` for the port's fold readers. The msg-60 room
+        // registration is the multi-player seam only (the SP SendData returns
+        // at once).
         for u in &out.home_updates {
+            app.npcs[i].homeless = u.homeless;
             if u.homeless {
                 if u.x < 0 && u.y < 0 {
                     // `NPC.cs:56306-56307` — the teleport's all-blocked branch:
@@ -9965,6 +9973,7 @@ fn drain_town_outputs(app: &mut App) {
                         match found {
                             Some((bx, by)) => {
                                 app.npcs[i].home = Some((bx, by));
+                                app.npcs[i].homeless = false;
                                 app.npcs[i].homeless_despawn = false;
                                 let _ = app.notify_progression_net(8);
                             }
@@ -10337,12 +10346,16 @@ const SPECIAL_SPAWNING_RULES_ZERO: &[i32] = &[43, 56, 101, 175, 259, 260];
 /// `RevengeMarker.WouldNPCBeDiscouraged` (`CoinLossRevengeSystem.cs:212-250`).
 /// The marker keeps only the kind (the C# stores the net id + ai style at
 /// cache time); the ai-style arm is recovered from [`NpcKind::ai_style`].
-/// The player position passed to the aiStyle-2/3 helpers is
-/// `playerTarget.position` (`:217`/`:219`), not the NPC's.
-fn would_npc_be_discouraged(app: &App, m: &crate::revenge::RevengeMarker) -> bool {
-    let Some(p) = app.player.as_ref() else {
-        return false;
-    };
+/// The player position passed to the aiStyle-2/3 helpers is the carrier's
+/// `playerTarget.position` (`:217`/`:219`) — the intersecting player's `y`
+/// (local player or live `remote_players` peer, `CheckRespawns` :446-466),
+/// not the NPC's. The `ZoneUndergroundDesert` read stays the local scene
+/// metric (peer zone flags are not modelled).
+fn would_npc_be_discouraged(
+    app: &App,
+    m: &crate::revenge::RevengeMarker,
+    player_y: f32,
+) -> bool {
     let ty = if m.npc_type > 0 {
         m.npc_type
     } else {
@@ -10359,7 +10372,7 @@ fn would_npc_be_discouraged(app: &App, m: &crate::revenge::RevengeMarker) -> boo
         // 255 default — the dummy player's `ZoneGraveyard` is always false.
         2 => crate::npc_ai_eye::despawn_discouraged(
             ty,
-            p.y,
+            player_y,
             app.world.world_surface,
             app.world.day_time,
             false,
@@ -10368,7 +10381,7 @@ fn would_npc_be_discouraged(app: &App, m: &crate::revenge::RevengeMarker) -> boo
         // so the `SpawnedFromStatue`/graveyard/ai reads are bypassed; a
         // synthetic probe carries only the kind + the player's position.
         3 => {
-            let mut probe = Npc::new(m.kind, 0.0, p.y, 1, 0.0);
+            let mut probe = Npc::new(m.kind, 0.0, player_y, 1, 0.0);
             probe.spawned_from_statue = false;
             probe.target_zone_graveyard = false;
             !crate::npc_ai::fighters_not_discouraged(&probe, &app.world)
@@ -10381,7 +10394,7 @@ fn would_npc_be_discouraged(app: &App, m: &crate::revenge::RevengeMarker) -> boo
                 10 | 39 | 95 | 117 | 510 => flag = true,
                 _ => {}
             }
-            flag && (p.y as f64) < app.world.world_surface * 16.0
+            flag && (player_y as f64) < app.world.world_surface * 16.0
         }
         // `:242-249` — the default net-id switch.
         _ => match ty {
@@ -14501,6 +14514,13 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         npcs[i].update_trails();
                         npcs[i].contact(&mut *session_player, npcs_rng);
                     }
+                    // `EmoteBubble.NewBubble(3, new WorldUIAnchor(this), 60)`
+                    // (`NPC.cs:68383`): an NPC-anchored bubble queued by the
+                    // slot's `FindFrame` (DD2 Kobold Walkers' lit state)
+                    // drains into the emote pool right after the frame tail.
+                    if let Some((emote, life_time)) = npcs[i].wants_emote.take() {
+                        app.emotes.new_bubble_npc(emote, i as u32, life_time);
+                    }
                     // a05-S05-108-4: the black-slime Darkness roll moved into
                     // `Npc::contact`'s damage-applied path (`Player.cs:31717`
                     // gates `StatusFromNPC` on a landed `Hurt`), so it is NOT
@@ -15433,12 +15453,14 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 ) {
                     Some((nx, ny)) => {
                         npcs[i].home = Some((nx, ny));
+                        npcs[i].homeless = false;
                         npcs[i].homeless_despawn = false;
                         rehomed += 1;
                     }
                     None => {
                         // `:5785`/`:5790`: the room is gone — homeless.
                         npcs[i].home = None;
+                        npcs[i].homeless = true;
                     }
                 }
             }
@@ -15505,6 +15527,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 );
                 // `:65781-65783` — a housed town NPC, not homeless.
                 old_man.home = Some((app.world.dungeon_x, app.world.dungeon_y));
+                old_man.homeless = false;
                 old_man.stamp_new_npc_window();
                 app.npcs.push(old_man);
                 // `NPC.NewNPC`'s For-the-Worthy variant roll (`NPC.cs:81731-
@@ -16306,7 +16329,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         let sphere_net_update = n.wants_sphere_net_update;
         n.wants_sphere_net_update = false;
         for (kind, sx, sy, ai3) in n.wants_sphere.drain(..) {
-            // `NPC.NewNPC`'s `Bottom = (X, Y)` (`NPC.cs:80771`): the payload
+            // `NPC.NewNPC`'s `Bottom = (X, Y)` (`NPC.cs:81749`): the payload
             // is the sphere's bottom-centre.
             let (w, h) = kind.size();
             // `NPC.NewNPC` never writes `direction`: the `NPC()` ctor seeds
@@ -16316,7 +16339,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             // `NPC.NewNPC`'s `ai3` argument (`NPC.cs:21246`'s
             // `flag4 ? 1 : 0` — the Dark Caster's red-hat sphere).
             ball.ai[3] = ai3;
-            // `NPC.NewNPC` stamps `timeLeft` (`:80772`); the sphere expires.
+            // `NPC.NewNPC` stamps `timeLeft` (`:81751`); the sphere expires.
             ball.stamp_new_npc_window();
             if sphere_net_update {
                 ball.net_update = true;
@@ -16423,7 +16446,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // census); the trail bubbles inherit target/velocity/ai[3] AT THE
     // SPAWN SITE (the scale was drawn inside the boss's tick, `:49481`)
     // and short-circuit that init. `NPC.NewNPC`'s Bottom = (X, Y)
-    // (`NPC.cs:80771`).
+    // (`NPC.cs:81749`).
     let mut fishron_spawns = Vec::new();
     // The trail bubbles drew their NewNPC `Next(3)` at the request site
     // (`npc.rs`, before the `Next(80, 121)` scale roll, `NPC.cs:50062-50066`);
@@ -16617,7 +16640,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // truncation is in the payload, `Bottom = (X, Y)` (`NPC.cs:81749`),
     // the 14-speed jittered velocity and `netUpdate = true` (`:22838-
     // :22840`). `NewNPC` stamps `timeLeft = (int)(activeTime * 1.25)` = 937
-    // (`:80772`, the plantera-spore precedent).
+    // (`:81751`, the plantera-spore precedent).
     let mut bulb_spores = Vec::new();
     for n in app.npcs.iter_mut() {
         let Some(req) = n.wants_fungi_spore.take() else {
@@ -16841,7 +16864,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             app.world.skeletron_head_ai3 = 0.0;
         }
     }
-    // The third-orb summon (`WorldGen.CheckOrb`'s `:54294-54321` edge):
+    // The third-orb summon (`WorldGen.CheckOrb`'s `:54847-54874` edge):
     // the case-31 counter's third smash summons the Eater of Worlds (the
     // corruption half) or the Brain of Cthulhu (the crimson half) via
     // `NPC.SpawnOnPlayer(plr, 13 | 266)`; the port polls the count delta
@@ -16849,7 +16872,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // `shadowOrbCount = 0` INSIDE the living-boss gate — a blocked gate
     // leaves the count at 3 and every later smash retries).
     // W-A2-3 (T3c): the gate is the C#'s LIVING-BOSS check
-    // (`WorldGen.cs:54296`: `!(AnyNPCs(266) & flag) && (!AnyNPCs(13) ||
+    // (`WorldGen.cs:54850`: `!(AnyNPCs(266) & flag) && (!AnyNPCs(13) ||
     // flag)`), NOT `downed_eow`: once the boss is killed the orbs summon
     // it again freely while none lives. Per-half reduction: crimson
     // (`flag`) → `!AnyNPCs(266)` (a living EoW does NOT block the Brain);
@@ -16859,10 +16882,10 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // the last completed smash's bit — the vanilla summons synchronously
     // inside that smash). NOT the world evil: a drunk world's chasm holds
     // both halves and each summons its own boss.
-    // `:54294`'s secret-seed override: `dontStarveWorld && getGoodWorld &&
+    // `:54848`'s secret-seed override: `dontStarveWorld && getGoodWorld &&
     // !remixWorld` summons on EVERY 31 smash, not just the third.
     // The `NPC.SpawnOnPlayer` entry guard `Main.netMode == 1`
-    // (`NPC.cs:80477`): a client never spawns — the host's `23` sync owns it.
+    // (`NPC.cs:81453`): a client never spawns — the host's `23` sync owns it.
     let ftw_starve_every_smash = app
         .world
         .seeds
@@ -16929,7 +16952,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         && !ftw_starve_every_smash
         && !app.is_client()
     {
-        // `:54322-54330`'s chat arm — the else of the summon threshold
+        // `:54876-54884`'s chat arm — the else of the summon threshold
         // (NOT of the living-boss gate: a BLOCKED third smash chats
         // nothing, the `count < 3` pin below): every non-third 31 smash
         // broadcasts `Lang.misc[10]` ("A horrible chill goes down your
@@ -17019,7 +17042,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // `NPC.NewNPC(..., 5)` (`AI_004`): the getGoodWorld variant roll per
     // servant (`NPC.cs:81731-81741`).
     ftw_new_npc_draws(app, n_servants);
-    // B-6c (S1-E-12d): the crystal's lane-portal spawn (`NPC.cs:40744-40755`'s
+    // B-6c (S1-E-12d): the crystal's lane-portal spawn (`NPC.cs:41187-41202`'s
     // `localAI[0]` one-shot): the update pass set `wants_lane_portals` with
     // `base.Bottom`, this pass runs the arena walker and spawns the two 549s
     // — BEFORE the lane-spawn resolve below, so a portal created this tick
@@ -17034,21 +17057,21 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     let mut portal_spawns = 0usize;
     for bottom in portal_requests {
         // `StrayMethods.CheckArenaScore(base.Bottom, out xLeftEnd, out
-        // xRightEnd)` (`:40746`, `StrayMethods.cs:83-105`) — pure tile
+        // xRightEnd)` (`:41193`, `StrayMethods.cs:83-105`) — pure tile
         // walk, ZERO RNG draws (census in `tr_core::stray`).
         let (mut left_end, mut right_end) = tr_core::stray::check_arena_score(&app.world, bottom);
-        // `:40748-40749`: the ends nudge 2 tiles toward the centre.
+        // `:41195-41196`: the ends nudge 2 tiles toward the centre.
         left_end.0 += 2;
         right_end.0 -= 2;
-        // `:40750-40753`: `NewNPC(xEnd.X, xEnd.Y, 549)` spawns Bottom-
+        // `:41197-41200`: `NewNPC(xEnd.X, xEnd.Y, 549)` spawns Bottom-
         // anchored at the tile corner (`NPC.cs:81749`), then `Bottom =
         // end.ToWorldCoordinates(8, 16)` (`Utils.cs:1762-1765`: tile*16 +
         // (8,16)) re-centres it — the net placement is `x = end.X*16 + 8 -
-        // 78/2`, `y = end.Y*16 + 16 - 130` (the 549 box, `NPC.cs:16037-
-        // 16038`). The right portal carries `ai[2] = 1` (`:40751`'s `1f`
+        // 78/2`, `y = end.Y*16 + 16 - 130` (the 549 box, `NPC.cs:16078-
+        // 16079`). The right portal carries `ai[2] = 1` (`:41199`'s `1f`
         // in `NewNPC`'s `ai2` slot — the `leftGate` flag the lane machine
-        // reads, `:40972`). `dontTakeDamage = true` is the 549's
-        // `SetDefaults` row (`NPC.cs:16049`).
+        // reads, `:41425`). `dontTakeDamage = true` is the 549's
+        // `SetDefaults` row (`NPC.cs:16089`).
         for (end, right) in [(left_end, false), (right_end, true)] {
             let mut gate = Npc::new(
                 NpcKind::DD2LanePortal,
@@ -17065,7 +17088,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             app.npcs.push(gate);
             portal_spawns += 1;
         }
-        // `DD2Event.FindArenaHitbox()` (`:40754`) — the arena rect feeds
+        // `DD2Event.FindArenaHitbox()` (`:41201`) — the arena rect feeds
         // only `ShouldBlockBuilding` (`Player.cs:25963-25969`'s noBuilding
         // + buff 199), unported; deferred with that pass (ANALYSIS).
     }
@@ -17080,7 +17103,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         if n.wants_dd2_spawn {
             n.wants_dd2_spawn = false;
             let (nw, nh) = n.size();
-            // `:40972`'s `leftGate` reading: `ai[2] == 0f` is the left lane.
+            // `:41425`'s `leftGate` reading: `ai[2] == 0f` is the left lane.
             // `SpawnMonsterFromGate(base.Bottom, ...)` takes the gate's
             // bottom-CENTRE (x + w/2), not the bottom-left.
             lanes.push((n.x + nw * 0.5, n.y + nh, n.ai[2] == 0.0));
@@ -17143,7 +17166,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     let mut ai_shots = Vec::new();
     let mut gallop_dust = Vec::new();
     // W4-f47 keep-one 144 — the ShimmerSlime 676's dust requests carry the
-    // requester's netOffset (`NPC.cs:61148` adds it to the rolled position
+    // requester's netOffset (`NPC.cs:61850` adds it to the rolled position
     // at the spawn).
     let mut shimmer_slime_dust = Vec::new();
     let mut item_sounds = Vec::new();
@@ -17467,7 +17490,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             app.projectiles.slots_mut()[slot].banner_id_to_respond_to = banner;
         }
     }
-    // The Horseman's gallop dust (`NPC.cs:62431-62437`, S1-D-4 W-10):
+    // The Horseman's gallop dust (`NPC.cs:63177-63186`, S1-D-4 W-10):
     // the arm-level gate + jitter draws already rode the UpdateNPCs
     // stream in-step; `Dust.NewDustPerfect(pos, 6, velocity)` and its
     // post-spawn writes run here on the SAME stream (the pool-internal
@@ -17488,7 +17511,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 tr_core::particles::Color::default(),
                 1.0,
             );
-            // `:62434-62437` — the post-spawn writes, sentinel included.
+            // `:63182-63185` — the post-spawn writes, sentinel included.
             let slot = app.dust.slot_mut(idx);
             slot.scale = 0.6;
             slot.fade_in = 1.1;
@@ -17497,7 +17520,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         }
     }
     // W4-f47 keep-one 144 — the ShimmerSlime 676's shimmer dust
-    // (`NPC.cs:61133-61148`): the arm-level gate + the 4 NextFloat rolls
+    // (`NPC.cs:61830-61852`): the arm-level gate + the 4 NextFloat rolls
     // already rode the UpdateNPCs stream in-step (`ai_001_slimes`);
     // `Dust.NewDustPerfect(pos, 306)` and its post-spawn writes run here
     // on the SAME stream (the gallop-dust seam — the pool-internal draw
@@ -17521,19 +17544,19 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 tr_core::particles::Color::default(),
                 1.0,
             );
-            // `:61134-61148` — the post-spawn writes, sentinel included.
+            // `:61836-61850` — the post-spawn writes, sentinel included.
             let slot = app.dust.slot_mut(idx);
             slot.no_gravity = true;
             slot.no_light_emittance = true;
             slot.alpha = 127;
-            // `:61137-61138` — the hue: (tve/300 + jitter*0.1) mod 1,
+            // `:61839-61840` — the hue: (tve/300 + jitter*0.1) mod 1,
             // saturation 1, luminosity 0.65, then A = 0 (all f32 in C#).
             let hue = ((tve / 300.0 + d.hue_jitter * 0.1) % 1.0) as f64;
             let rgb = crate::ui::color::hsl_to_rgb(hue, 1.0, 0.65, 255);
             slot.color = tr_core::particles::Color { r: rgb[0], g: rgb[1], b: rgb[2], a: 0 };
             slot.scale = d.scale;
             slot.fade_in = 0.9;
-            // `:61148` — the netOffset applies to the POSITION only (the
+            // `:61850` — the netOffset applies to the POSITION only (the
             // velocity was derived pre-offset in-arm).
             slot.position += net_offset;
         }
@@ -17575,7 +17598,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             // `NewNPC` also stamps `timeLeft = (int)(activeTime * 1.25)`
             // = 937 (`NPC.cs:81751`, `activeTime = 750` `:95186`).
             // `Start` is the C#'s slot-search start (`GetAvailableNPCSlot`,
-            // `:80796`) — the port's compacting pool appends instead (the
+            // `:81742`/`:81776`) — the port's compacting pool appends instead (the
             // established spawn convention); `ai0` rides the request.
             let mut child = Npc::new(
                 kind,
@@ -18824,9 +18847,37 @@ fn check_respawns(app: &mut App) {
     if app.revenge_markers.is_empty() {
         return;
     }
+    // `CoinLossRevengeSystem.cs:424-436` — build one `(slot, outer box,
+    // player.y)` per active, non-dead player across the 255 slots: the
+    // local slot plus every connected peer (`app.remote_players`, keyed by
+    // slot id). `:433-436` — an empty list returns before the sweep.
+    let mut boxes: Vec<(i32, [f32; 4], f32)> =
+        Vec::with_capacity(1 + app.remote_players.len());
     if let Some(p) = app.player.as_ref().filter(|p| !p.dead) {
         let (pcx, pcy) = p.center();
-        let outer = [pcx - 2608.0 * 0.5, pcy - 1840.0 * 0.5, 2608.0, 1840.0];
+        boxes.push((
+            app.local_id as i32,
+            [pcx - 2608.0 * 0.5, pcy - 1840.0 * 0.5, 2608.0, 1840.0],
+            p.y,
+        ));
+    }
+    let mut peer_ids: Vec<u32> = app.remote_players.keys().copied().collect();
+    peer_ids.sort_unstable();
+    for id in peer_ids {
+        let peer = &app.remote_players[&id];
+        if peer.dead || peer.hp <= 0 {
+            continue;
+        }
+        let pcx = peer.x + crate::player::WIDTH * 0.5;
+        let pcy = peer.y + crate::player::HEIGHT * 0.5;
+        boxes.push((
+            id as i32,
+            [pcx - 2608.0 * 0.5, pcy - 1840.0 * 0.5, 2608.0, 1840.0],
+            peer.y,
+        ));
+    }
+    if !boxes.is_empty() {
+        boxes.sort_unstable_by_key(|b| b.0);
         let markers = std::mem::take(&mut app.revenge_markers);
         let mut kept = Vec::with_capacity(markers.len());
         let mut carriers = Vec::new();
@@ -18837,24 +18888,26 @@ fn check_respawns(app: &mut App) {
                 continue;
             }
             let b = m.hitbox();
-            let hits = outer[0] < b[0] + b[2]
-                && outer[0] + outer[2] > b[0]
-                && outer[1] < b[1] + b[3]
-                && outer[1] + outer[3] > b[1];
-            if !hits {
-                // `:431-434` — the player left the outer box: clear the
-                // attempt latch.
+            // `:445-453` — the first player whose OUTER box intersects.
+            let hit = boxes.iter().find(|(_, outer, _)| {
+                outer[0] < b[0] + b[2]
+                    && outer[0] + outer[2] > b[0]
+                    && outer[1] < b[1] + b[3]
+                    && outer[1] + outer[3] > b[1]
+            });
+            let Some(&(_, _, player_y)) = hit else {
+                // `:455-458` — no outer box intersects: clear the latch.
                 m.respawn_locked = false;
                 kept.push(m);
                 continue;
-            }
+            };
             if m.respawn_locked {
                 // `:437-440` — one attempt per player visit.
                 kept.push(m);
                 continue;
             }
             m.respawn_locked = true;
-            if would_npc_be_discouraged(app, &m) {
+            if would_npc_be_discouraged(app, &m, player_y) {
                 // `:442-446`.
                 m.force_expire = true;
                 kept.push(m);
@@ -18977,7 +19030,12 @@ pub(crate) fn spawn_npcs(app: &mut App) -> bool {
     if !spawn_cycle_skipped {
         check_respawns(app);
     }
-    if !spawn_cycle_skipped && app.npcs.len() < 200 && app.npc_timer <= 0.0 {
+    if !spawn_cycle_skipped && app.npc_timer <= 0.0 {
+        // No global `len < 200` gate here: the C# `Spawner.SpawnNPC` has
+        // none (`NPC.cs:81152`) — `TrySpawnAnNPC` still performs the
+        // `SetSpawnFlags` / `GetSpawnRate` / `Main.rand.Next(spawnRate)`
+        // draws when the roster is full, and `NPC.NewNPC` rejects the
+        // placement at the terminal step (`:81773`).
         // The `App` method needs `&App`; hoist it above the spawn stream.
         let journey_mode = app.active_player_difficulty() == 3;
         // `Spawner.CanSpawnEnemiesNear` (`NPC.cs:344-363`): the Journey
@@ -19348,8 +19406,17 @@ pub(crate) fn spawn_npcs(app: &mut App) -> bool {
             spawner::spawn_npc_call_extras(ctx, &mut rng, false, &mut spawn_extras);
         spawned = spawn;
     }
-    // The C# extras precede the arm's returned NPC in `Main.npc`.
-    app.npcs.extend(spawn_extras);
+    // The C# extras precede the arm's returned NPC in `Main.npc`. Each is
+    // its own `NPC.NewNPC` call, which fails when the roster is full
+    // (`GetAvailableNPCSlot` -> -1 -> returns `Main.maxNPCs` 200,
+    // `NPC.cs:81773`), so placement is capped at 200 here rather than
+    // gating the whole spawner.
+    for n in spawn_extras {
+        if app.npcs.len() >= 200 {
+            break;
+        }
+        app.npcs.push(n);
+    }
     if let Some(n) = spawned {
         // I1-3/I5-7 - the spawner's `SpawnAnNPC` -> `NewNPC` terminal stamps
         // `timeLeft = (int)(activeTime * 1.25)` (`NPC.cs:5244-5255`,
@@ -19357,7 +19424,9 @@ pub(crate) fn spawn_npcs(app: &mut App) -> bool {
         // natural spawn arrives with `despawn_timer = 937` and
         // `CheckActive`'s inactivity window runs. The stamp lives at the
         // spawner now (the C# `NewNPC` boundary) instead of this caller.
-        app.npcs.push(n);
+        if app.npcs.len() < 200 {
+            app.npcs.push(n);
+        }
     }
     app.npc_timer = 1.0 / 60.0;
     spawn_cycle_skipped
@@ -45059,6 +45128,46 @@ mod f094_audit3_tests {
             "the variant box drives `nPC.Center = _location`"
         );
         assert_eq!(carrier.hp, carrier.max_hp, "hpPercent 1.0 of the Pinky life");
+    }
+
+    // ---- p00977: revenge respawn FTW Next(3) + 46->614 remap, facing 0 ----
+    #[test]
+    fn p00977_revenge_respawn_ftw_remaps_bunny_and_faces_zero() {
+        let world = flat_world(64, 200, 100.0);
+        let mut app = app_with_flat_player(world, 100.0, 100.0);
+        app.world
+            .seeds
+            .insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        let (pcx, pcy) = app.player.as_ref().expect("player").center();
+        app.revenge_tick = 100;
+        app.revenge_markers.push(crate::revenge::RevengeMarker {
+            location: Vec2::new(pcx, pcy),
+            kind: NpcKind::Bunny,
+            slime: SlimeVariant::Blue,
+            npc_type: 46,
+            npc_ai_style: 7,
+            hp_percent: 1.0,
+            base_value: 0.0,
+            coins_value: 500,
+            expiration_tick: 1100,
+            unique_id: 1,
+            force_expire: false,
+            spawned_from_statue: false,
+            respawn_locked: false,
+        });
+        // A seed whose first Next(3) is non-zero -> `NPC.cs:81733-81740`
+        // rewrites 46 (Bunny) to 614 (ExplosiveBunny).
+        let seed = (0..1_000i32)
+            .find(|&s| UnifiedRandom::new(s).next_max(3) != 0)
+            .expect("a seed whose Next(3) roll is non-zero");
+        *app.rngs.stream(RngKey::SpawnNpc) = UnifiedRandom::new(seed);
+        check_respawns(&mut app);
+        let carrier = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::ExplosiveBunny)
+            .expect("the carrier is remapped to ExplosiveBunny");
+        assert_eq!(carrier.facing, 0, "NPC.NewNPC leaves direction 0 (NPC.cs:8390)");
     }
 
     // ---- c2845: Guide lava -> WoF, brick collar, ghost SpawnBoss stamp,

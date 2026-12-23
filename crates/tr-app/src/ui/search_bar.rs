@@ -38,17 +38,23 @@ pub fn trim_last_character(s: &str) -> String {
 /// `UISearchBar` (`UISearchBar.cs:11-202`), research/18b row 49 (W4-d83).
 /// The port keeps `actualContents`, the display text the inner `UITextBox`
 /// shows (placeholder when empty), the 50-char cap and the input latch.
-/// Deliberate simplification (c23117/c23121): C# starts `actualContents` at
-/// `null` (`:17`) and the wrapper ctor's `SetContents(null, forced: true)`
-/// (`UIWrappedSearchBar.cs:86`) leaves it `null`, so a later unforced
-/// `SetContents("", false)` sees `null == ""` as false and fires
-/// `OnContentsChanged`; the port normalises the unset state to `""`, so that
-/// first empty write is a same-string no-op instead.
+/// `actualContents` starts `null` (`:17`) and the wrapper ctor's
+/// `SetContents(null, forced: true)` (`UIWrappedSearchBar.cs:86`) leaves it
+/// `null`; the port keeps `actual_contents` as `""` and tracks the C# null
+/// state in `contents_unset`, so the comparison `:69` still treats the first
+/// unforced `SetContents("", false)` as a change (`null != ""`) and fires
+/// `OnContentsChanged`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SearchBar {
     /// `actualContents` (`:17`) — the raw query, `""` when showing the
     /// placeholder (C#'s `null` is normalised to `""`, see the struct doc).
     pub actual_contents: String,
+    /// True while C#'s `actualContents` is `null`: the ctor state (`:17`,
+    /// `UIWrappedSearchBar.cs:86`) and after `SetContents(null)` (the
+    /// wrapper's cancel/right-click, `UIWrappedSearchBar.cs:158`/`:233`).
+    /// `null == contents` is false for any non-null `contents`, so the first
+    /// unforced write (even `""`) enters the `:69` branch.
+    pub contents_unset: bool,
     /// The inner box's `Text` — the placeholder or the (trimmed) contents.
     pub display_text: String,
     /// `_textScale` (`:19`, ctor `:51`).
@@ -79,6 +85,7 @@ impl SearchBar {
         let max_input_length = 50;
         Self {
             actual_contents: String::new(),
+            contents_unset: true, // `:17` — C# `actualContents` starts null
             // `UISearchBar.cs:75` (inside `SetContents`):
             // `_text.SetText(_textToShowWhenEmpty.Value, _textScale, large: false)`
             // → `UITextBox.SetText` overrides and does
@@ -120,12 +127,13 @@ impl SearchBar {
     /// one-call port for callers that can measure at set time; the live
     /// bestiary input path in `app/mod.rs` routes through
     /// [`WrappedSearchBar::set_contents_trimmed`] with the box geometry and
-    /// the text measure. The null→`""` normalisation is documented on
-    /// [`SearchBar`].
+    /// the text measure. The C# null comparison (`actualContents == null` vs
+    /// non-null `contents`) is `!self.contents_unset` (see [`Self::contents_unset`]).
     pub fn set_contents(&mut self, contents: &str, forced: bool) -> bool {
-        if self.actual_contents == contents && !forced {
-            return false; // `:69`
+        if !self.contents_unset && self.actual_contents == contents && !forced {
+            return false; // `:69` — C# `null == contents` is false while unset
         }
+        self.contents_unset = false;
         self.actual_contents = contents.to_string();
         if self.actual_contents.is_empty() {
             // `:74-75`: `_text.TextColor = Color.Gray;` then
@@ -142,6 +150,42 @@ impl SearchBar {
             self.actual_contents = self.display_text.clone();
         }
         true // `:84-87` OnContentsChanged
+    }
+
+    /// `SetContents(null, forced)` (`UISearchBar.cs:67-89`) — the wrapper's
+    /// `searchCancelButton_OnClick` (`UIWrappedSearchBar.cs:158`) and
+    /// `SearchBox_OnRightClick` (`:233`) clear through C# `null`, leaving
+    /// `actualContents == null` (unlike `SetContents("")` which leaves `""`).
+    /// The port keeps `actual_contents` as `""` and marks
+    /// [`Self::contents_unset`]; the empty branch is identical (`null` is
+    /// IsNullOrEmpty), so the placeholder shows in Gray.
+    pub fn set_contents_null(&mut self, forced: bool) -> bool {
+        if self.contents_unset && !forced {
+            return false; // `:69` — null == null
+        }
+        self.contents_unset = true;
+        self.actual_contents = String::new();
+        self.text_color = [128, 128, 128, 255]; // `:74` `Color.Gray`
+        self.display_text = trim_user_string(&self.empty_text, self.max_input_length);
+        true // `:84-87` OnContentsChanged(null)
+    }
+
+    /// [`Self::set_contents_null`] plus the `:83`
+    /// `TrimDisplayIfOverElementDimensions(0)`, mirroring
+    /// [`Self::set_contents_trimmed`].
+    pub fn set_contents_null_trimmed(
+        &mut self,
+        forced: bool,
+        elem_rect: [f32; 4],
+        text_x: f32,
+        padding: i32,
+        measure: impl FnMut(&str) -> f32,
+    ) -> bool {
+        if !self.set_contents_null(forced) {
+            return false; // `:69` — no content change, no trim
+        }
+        self.trim_display_if_over_dimensions(elem_rect, text_x, padding, measure);
+        true
     }
 
     /// `SetContents` (`:67-89`) **as a whole**: the contents swap and then
@@ -196,6 +240,7 @@ impl SearchBar {
             }
             self.display_text = trim_last_character(&self.display_text); // `:105`
             self.actual_contents = self.display_text.clone(); // `:111`
+            self.contents_unset = false; // `actualContents = _text.Text` (non-null)
         }
     }
 
@@ -220,11 +265,32 @@ impl SearchBar {
     }
 
     /// `OnActivate` (`:198-201`): `SetContents(actualContents, forced: true)`
-    /// — the same-string forced pass still runs the display trim and fires
-    /// `OnContentsChanged`. Returns `true` (the change event fires).
+    /// — the same-string forced pass fires `OnContentsChanged`. This is the
+    /// unmeasured state swap; callers that can measure use
+    /// [`Self::on_activate_trimmed`] (C# `SetContents` runs the `:83` trim).
     pub fn on_activate(&mut self) -> bool {
-        let contents = self.actual_contents.clone();
-        self.set_contents(&contents, true)
+        self.on_activate_trimmed([0.0; 4], 0.0, 0, |_| 0.0)
+    }
+
+    /// [`Self::on_activate`] with the `:83`
+    /// `TrimDisplayIfOverElementDimensions(0)` that the forced `SetContents`
+    /// always runs before `OnContentsChanged` (`:83-87`). Returns `true`
+    /// (the change event fires).
+    pub fn on_activate_trimmed(
+        &mut self,
+        elem_rect: [f32; 4],
+        text_x: f32,
+        padding: i32,
+        measure: impl FnMut(&str) -> f32,
+    ) -> bool {
+        if self.contents_unset {
+            self.set_contents_null(true); // `SetContents(null, forced)`
+        } else {
+            let contents = self.actual_contents.clone();
+            self.set_contents(&contents, true);
+        }
+        self.trim_display_if_over_dimensions(elem_rect, text_x, padding, measure);
+        true // `:84-87`
     }
 }
 
@@ -299,11 +365,43 @@ impl WrappedSearchBar {
 
     /// `SetContents` (`:56-59`) + `UpdateSearchContents` (`:213-220`): the
     /// inner swap, then `_searchString` takes the **raw** payload (before
-    /// the inner trim). Returns the inner's change-event flag.
+    /// the inner trim). Returns the inner's change-event flag. This is the
+    /// unmeasured `:67-82` half only; callers with element geometry use
+    /// [`Self::set_contents_trimmed`], which adds the `:83` trim.
     pub fn set_contents(&mut self, contents: &str, forced: bool) -> bool {
         let changed = self.bar.set_contents(contents, forced);
         if changed {
             self.search_string = contents.to_string(); // `:215`
+        }
+        changed
+    }
+
+    /// `WrappedSearchBar.SetContents(null, forced)` through the inner
+    /// `UISearchBar.SetContents(null, forced)` (`UISearchBar.cs:67-89`):
+    /// `UpdateSearchContents(null)` (`:214-221`) stores C#'s null `_searchString`
+    /// (normalised to `""` here). Returns the inner's change-event flag.
+    pub fn set_contents_null(&mut self, forced: bool) -> bool {
+        let changed = self.bar.set_contents_null(forced);
+        if changed {
+            self.search_string.clear(); // `:215` — `_searchString = null`
+        }
+        changed
+    }
+
+    /// [`Self::set_contents_null`] with the inner `:83`
+    /// `TrimDisplayIfOverElementDimensions(0)` before `UpdateSearchContents`.
+    pub fn set_contents_null_trimmed(
+        &mut self,
+        forced: bool,
+        elem_rect: [f32; 4],
+        text_x: f32,
+        padding: i32,
+        measure: impl FnMut(&str) -> f32,
+    ) -> bool {
+        let changed = self.set_contents_null(forced);
+        if changed {
+            self.bar
+                .trim_display_if_over_dimensions(elem_rect, text_x, padding, measure);
         }
         changed
     }
@@ -355,20 +453,53 @@ impl WrappedSearchBar {
     /// `UISearchBar.OnActivate` (`UISearchBar.cs:198-201`) through the
     /// wrapper: `SetContents(actualContents, forced: true)` fires
     /// `UpdateSearchContents` (`UIWrappedSearchBar.cs:214-221`) so
-    /// `search_string` re-takes the contents, and the border re-syncs.
+    /// `search_string` re-takes the contents, and the border re-syncs. This
+    /// is the unmeasured state swap; callers with geometry use
+    /// [`Self::on_activate_trimmed`].
     pub fn on_activate(&mut self) -> bool {
-        let contents = self.bar.actual_contents.clone();
-        let changed = self.set_contents(&contents, true);
+        self.on_activate_trimmed([0.0; 4], 0.0, 0, |_| 0.0)
+    }
+
+    /// [`Self::on_activate`] with the `:83` `TrimDisplayIfOverElementDimensions`
+    /// that C# `OnActivate` -> forced `SetContents` runs before the change
+    /// event (padding 0). When C# `actualContents` is still null it passes
+    /// null to `SetContents`, keeping the null state.
+    pub fn on_activate_trimmed(
+        &mut self,
+        elem_rect: [f32; 4],
+        text_x: f32,
+        padding: i32,
+        measure: impl FnMut(&str) -> f32,
+    ) -> bool {
+        let changed = if self.bar.contents_unset {
+            self.set_contents_null_trimmed(true, elem_rect, text_x, padding, measure)
+        } else {
+            let contents = self.bar.actual_contents.clone();
+            self.set_contents_trimmed(&contents, true, elem_rect, text_x, padding, measure)
+        };
         self.sync_focus_border();
         changed
     }
 
-    /// `searchCancelButton_OnClick` (`:153-164`): with contents, clear
-    /// (forced) and play sound **11**; without, just sound **12**. Returns
-    /// the sound id.
+    /// `searchCancelButton_OnClick` (`:153-164`): with contents, clear and
+    /// play sound **11**; without, just sound **12**. Returns the sound id.
+    /// Unmeasured; the production click path uses [`Self::cancel_click_trimmed`].
     pub fn cancel_click(&mut self) -> i32 {
+        self.cancel_click_trimmed([0.0; 4], 0.0, 0, |_| 0.0)
+    }
+
+    /// [`Self::cancel_click`] with the `:83` display trim. C# clears via
+    /// `SetContents(null, forced: true)` (`UIWrappedSearchBar.cs:158`), so
+    /// the inner `actualContents` returns to C#'s null state (`c23124`).
+    pub fn cancel_click_trimmed(
+        &mut self,
+        elem_rect: [f32; 4],
+        text_x: f32,
+        padding: i32,
+        measure: impl FnMut(&str) -> f32,
+    ) -> i32 {
         if self.bar.has_contents() {
-            self.set_contents("", true); // `SetContents(null, forced)` (`:157`)
+            self.set_contents_null_trimmed(true, elem_rect, text_x, padding, measure); // `:157-158`
             11
         } else {
             12
@@ -377,8 +508,21 @@ impl WrappedSearchBar {
 
     /// `SearchBox_OnRightClick` (`:230-237`): clear (forced), then start
     /// taking input if not already. Returns `true` when the toggle fired.
+    /// Unmeasured; the production click path uses [`Self::right_click_trimmed`].
     pub fn right_click(&mut self) -> bool {
-        self.set_contents("", true);
+        self.right_click_trimmed([0.0; 4], 0.0, 0, |_| 0.0)
+    }
+
+    /// [`Self::right_click`] with the `:83` display trim on the forced
+    /// `SetContents(null)` (`UIWrappedSearchBar.cs:233`).
+    pub fn right_click_trimmed(
+        &mut self,
+        elem_rect: [f32; 4],
+        text_x: f32,
+        padding: i32,
+        measure: impl FnMut(&str) -> f32,
+    ) -> bool {
+        self.set_contents_null_trimmed(true, elem_rect, text_x, padding, measure); // `:233`
         if !self.bar.is_writing_text {
             self.bar.toggle_taking_text();
             self.sync_focus_border();
@@ -422,9 +566,23 @@ impl WrappedSearchBar {
 
     /// `SubmitVirtualText` (`:184-188`): the keyboard's text is trimmed
     /// before the contents swap; `GoBackFromVirtualKeyboard` (`:190-197`)
-    /// then closes the input latch if still open.
+    /// then closes the input latch if still open. Unmeasured; callers with
+    /// geometry use [`Self::submit_virtual_text_trimmed`].
     pub fn submit_virtual_text(&mut self, text: &str) {
-        self.set_contents(text.trim(), false); // `:186`
+        self.submit_virtual_text_trimmed(text, [0.0; 4], 0.0, 0, |_| 0.0);
+    }
+
+    /// [`Self::submit_virtual_text`] with the `:83` display trim on
+    /// `SetContents(text.Trim())` (`UIWrappedSearchBar.cs:186-187`).
+    pub fn submit_virtual_text_trimmed(
+        &mut self,
+        text: &str,
+        elem_rect: [f32; 4],
+        text_x: f32,
+        padding: i32,
+        measure: impl FnMut(&str) -> f32,
+    ) {
+        self.set_contents_trimmed(text.trim(), false, elem_rect, text_x, padding, measure); // `:186`
         if self.bar.is_writing_text {
             self.bar.toggle_taking_text(); // `:192-195`
             self.sync_focus_border();

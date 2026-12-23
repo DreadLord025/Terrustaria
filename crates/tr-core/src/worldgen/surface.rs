@@ -1907,8 +1907,10 @@ pub(crate) fn pass_surface_ore_and_stone(
 /// ┬▒10 overhead clear scan, the grass triplet, then `PlaceTile(num5,
 /// j - 1, 488)` (the `Place3x2` route `:60485-60488`) and the 1-in-2
 /// `GenVars.logX/logY` record (`:18772-18776`, the Guide pass's anchor).
-/// The `extraLiquid` bubble-block arm (`:18646-18650`) is the seed
-/// lane's; the `noSurface` gate reads the port's flag.
+/// The `extraLiquid` bubble-block arm (`:18646-18650`, `:1639-1800`) runs
+/// before the `noSurface` gate inside `pipeline.rs::step_place_fallen_log`
+/// (`do_extra_liquid_add_bubble_blocks`, shared `pass_rng` stream); the
+/// `noSurface` gate reads the port's flag.
 pub(crate) fn pass_place_fallen_log(
     world: &mut World,
     world_surface: f64,
@@ -5344,6 +5346,42 @@ mod f489_tests {
         let mut rng = Rng(1);
         pass_spreading_grass_remix(&mut w, &crate::worldgen::pipeline::GenVars::default(), 100.0, 20, 40, 100, None, &mut rng);
         assert_eq!(w.tile(15, 15).unwrap().kind, 199, "crimson converts to 199");
+    }
+
+    /// Audit 4 c31770: the remix Spreading Grass arm leaves Hive 225 and
+    /// RollingCactus 484 non-solid (`WorldGen.cs:18569-18570`) after forcing
+    /// 225 solid around its `QuickWater(-2)` (`:18555`), so every later pass
+    /// reads them through the live `World::tile_solid_225`/`tile_solid_484`
+    /// slots.
+    #[test]
+    fn c31770_spreading_grass_remix_clears_hive_225_and_cactus_484() {
+        let mut w = remix_world(80, 80);
+        assert!(w.tile_solid_225, "boot table carries Hive 225 solid");
+        w.tile_solid_484 = true;
+        let mut rng = Rng(1);
+        pass_spreading_grass_remix(
+            &mut w,
+            &crate::worldgen::pipeline::GenVars::default(),
+            100.0,
+            20,
+            40,
+            100,
+            None,
+            &mut rng,
+        );
+        assert!(!w.tile_solid_225, "tileSolid[225] = false after the remix arm");
+        assert!(!w.tile_solid_484, "tileSolid[484] = false after the remix arm");
+    }
+
+    /// Audit 4 c31772: `WorldGen.SolidTile` returns false on an out-of-world
+    /// read (the C# index throw falls through the catch to `return false`,
+    /// `WorldGen.cs:70889-70892`) — never true.
+    #[test]
+    fn c31772_solid_tile_patch_out_of_world_is_false() {
+        let w = remix_world(60, 40);
+        assert!(!solid_tile_patch(&w, -1, 0));
+        assert!(!solid_tile_patch(&w, 60, 0));
+        assert!(!solid_tile_patch(&w, 0, 40));
     }
 
     /// A flat grass-2 floor row at `ground` in a 2100-wide world

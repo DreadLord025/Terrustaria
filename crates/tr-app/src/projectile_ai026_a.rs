@@ -162,6 +162,8 @@ pub(crate) fn ai026_a_tick(
     world: &World,
     player: Option<&mut Player>,
     rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
 ) -> bool {
     if !AI_026_A_KINDS.contains(&p.kind) {
         return false;
@@ -191,11 +193,11 @@ pub(crate) fn ai026_a_tick(
     let wet_capture = p.vel;
     let owner = OwnerView::capture(player);
     match p.kind {
-        BABY_EATER => eater_arm(p, world, &owner, rng),
-        BABY_SKELETRON_HEAD => skeletron_head_arm(p, world, &owner, rng),
-        WISP => wisp_arm(p, &owner, rng),
-        TIKI_SPIRIT => tiki_arm(p, world, &owner, rng),
-        _ => flyer_group_arm(p, world, &owner, rng),
+        BABY_EATER => eater_arm(p, world, &owner, rng, dust, dust_ctx),
+        BABY_SKELETRON_HEAD => skeletron_head_arm(p, world, &owner, rng, dust, dust_ctx),
+        WISP => wisp_arm(p, world, &owner, rng, dust, dust_ctx),
+        TIKI_SPIRIT => tiki_arm(p, world, &owner, rng, dust, dust_ctx),
+        _ => flyer_group_arm(p, world, &owner, rng, dust, dust_ctx),
     }
     // `UpdatePosition` (`:19878` → `:20454-20467`): the `wet ? wetVelocity :
     // velocity` integrate rides every tick — the arms' early returns leave
@@ -295,49 +297,69 @@ fn grounded_reset(p: &mut Projectile, world: &World, owner: &OwnerView, dist: f3
     }
 }
 
-/// `Dust.NewDust`'s six unconditional `Main.rand` internals
-/// (`Dust.cs:177-180,182,197`): two position, two velocity, `frame.Y` and the
-/// scale `Next` draws (width/height clamp to 5 first). The dust body and the
-/// off-screen cull / pool-pressure gates (`Dust.cs:102-108`, `:114-152`) are
-/// the unported layer (the `Projectile::dust_new_dust_draws` precedent).
-fn dust_new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
-    let w = width.max(5);
-    let h = height.max(5);
-    let _ = rng.next_range(0, w - 4); // `:177` position.X
-    let _ = rng.next_range(0, h - 4); // `:178` position.Y
-    let _ = rng.next_range(-20, 21); // `:179` velocity.X
-    let _ = rng.next_range(-20, 21); // `:180` velocity.Y
-    let _ = rng.next_range(0, 3); // `:182` frame.Y
-    let _ = rng.next_range(-20, 21); // `:197` scale
-}
-
 /// The >2000-px teleport shared by the 175/197/flyer-group/199 arms
-/// (`:59177-59192`, `:59309-59324`, `:59638-59665`, `:59991-60006`):
-/// 12 dusts, each `Dust.NewDust(position, width, height, type,
-/// 1 - NextFloat() * 2, 1 - NextFloat() * 2)` (`:59179-59186`): the two
-/// `NextFloat` draws in order (X then Y) AND the six `NewDust` internals
-/// (visible-dust stream) — 8 draws per dust, 96 per teleport (module doc).
-/// Then `Center = player.Center`, `velocity = Zero`; the `netUpdate` write is
-/// the single-player no-op.
-fn teleport_to_owner(p: &mut Projectile, owner: &OwnerView, rng: &mut dyn DropRng) {
+/// (`:60154-60171`, `:60289-60306`, `:60620-60649`, `:60977-60994`):
+/// 12 dusts, each `Dust.NewDust(position, width, height, dust_type,
+/// 1 - NextFloat() * 2, 1 - NextFloat() * 2)` (`:60157-60164`): the two
+/// `NextFloat` draws in order (X then Y), then the shared `Dust.NewDust`
+/// port (`tr_core::particles::DustPool::new_dust`, `Dust.cs:75-256`): the
+/// off-screen cull (`Dust.cs:102-108`, margin `400*(1-dCount)`) refuses
+/// before any internal draw, the pool-pressure bands (`:121-155`) may
+/// roll/refuse, and a placed body pays the six internals
+/// (`Dust.cs:177-180,182,197`) — 8 draws per visible dust, 2 per culled
+/// one. The returned slot gets `noLightEmittance` / `noGravity`
+/// (`:60162-60163`). Then `Center = player.Center`, `velocity = Zero`; the
+/// `netUpdate` write is the single-player no-op.
+fn teleport_to_owner(
+    p: &mut Projectile,
+    world: &World,
+    owner: &OwnerView,
+    rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
+    dust_type: i32,
+) {
     let width = p.w as i32;
     let height = p.h as i32;
+    let mut d = crate::projectile_dust::ProjDust { pool: dust, ctx: dust_ctx, rng };
     for _ in 0..12 {
-        let _speed_x = 1.0 - rng.next_float() * 2.0;
-        let _speed_y = 1.0 - rng.next_float() * 2.0;
-        dust_new_dust_draws(rng, width, height);
+        let speed_x = 1.0 - d.rng.next_float() * 2.0;
+        let speed_y = 1.0 - d.rng.next_float() * 2.0;
+        let idx = d.new_dust(
+            world,
+            p.pos,
+            width,
+            height,
+            dust_type,
+            speed_x,
+            speed_y,
+            0,
+            tr_core::particles::Color::default(),
+            1.0,
+        );
+        if let Some(slot) = d.pool.slots_mut().get_mut(idx) {
+            slot.no_light_emittance = true;
+            slot.no_gravity = true;
+        }
     }
     p.pos = owner.center - Vec2::new(p.w * 0.5, p.h * 0.5);
     p.vel = Vec2::ZERO;
 }
 
-/// The 175 BabyEater arm (`Projectile.cs:59120-59243`): speed 7, accel
+/// The 175 BabyEater arm (`Projectile.cs:60096-60222`): speed 7, accel
 /// 0.1 (0.01 inside 150 with the ±2 target clamp, 0.2 beyond 300), the
 /// dominant-axis steering gate, `rotation = atan2(vy, vx) - 1.57`, the
 /// 7-tick 2-frame cycle.
-fn eater_arm(p: &mut Projectile, world: &World, owner: &OwnerView, rng: &mut dyn DropRng) {
+fn eater_arm(
+    p: &mut Projectile,
+    world: &World,
+    owner: &OwnerView,
+    rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
+) {
     let mut accel = 0.1f32; // num20
-    p.tile_collide = false; // :59123
+    p.tile_collide = false; // :60099
     let center = p.pos + Vec2::new(p.w * 0.5, p.h * 0.5); // vector4
     let mut dx = owner.center.x - center.x; // num22
     let mut dy = owner.center.y - center.y; // num23
@@ -346,7 +368,7 @@ fn eater_arm(p: &mut Projectile, world: &World, owner: &OwnerView, rng: &mut dyn
     let teleport = dist > 2000.0; // flag14
     grounded_reset(p, world, owner, dist, 300.0); // num21
     if dist < 150.0 {
-        // `:59143-59166` — the close damp + the ±2 clamp.
+        // `:60120-60143` — the close damp + the ±2 clamp.
         if p.vel.x.abs() > 2.0 || p.vel.y.abs() > 2.0 {
             p.vel *= 0.99;
         }
@@ -354,7 +376,7 @@ fn eater_arm(p: &mut Projectile, world: &World, owner: &OwnerView, rng: &mut dyn
         dx = dx.clamp(-2.0, 2.0);
         dy = dy.clamp(-2.0, 2.0);
     } else {
-        // `:59167-59176` — the far accel + the speed normalization.
+        // `:60144-60153` — the far accel + the speed normalization.
         if dist > 300.0 {
             accel = 0.2;
         }
@@ -363,9 +385,9 @@ fn eater_arm(p: &mut Projectile, world: &World, owner: &OwnerView, rng: &mut dyn
         dy *= scale;
     }
     if teleport {
-        teleport_to_owner(p, owner, rng); // dust type 17 (:59179)
+        teleport_to_owner(p, world, owner, rng, dust, dust_ctx, 17); // dust type 17 (:60156)
     }
-    // `:59193-59230` — the dominant-axis gate. The `num20 == 0.05f`
+    // `:60172-60209` — the dominant-axis gate. The `num20 == 0.05f`
     // disjunct is dead for this arm (accel ∈ {0.01, 0.1, 0.2}); both
     // branches' double-step fires only when accel > 0.05.
     if dx.abs() > dy.abs() {

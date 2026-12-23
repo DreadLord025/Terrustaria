@@ -2764,4 +2764,93 @@ mod tests {
         assert!(later.opacity < 1.0 && later.opacity > 0.9);
         assert!((driver.latest_filter_strength - 0.5).abs() < 1e-6);
     }
+
+    /// c1075/c1077/c1078: `LatestFilterStrength` follows `_activeFilters`
+    /// order (`FilterManager.EndCapture`, `FilterManager.cs:157-195`):
+    /// `MoonLordShake` publishes at its real list position, so the last
+    /// visible `MoonLordScreenShaderData` wins.
+    #[test]
+    fn latest_filter_strength_follows_active_order() {
+        let mut metrics = SceneMetrics::new();
+        metrics.center = [6000.0, 0.0]; // shake strength Remap(6000,4000,8000,1,0) = 0.5
+        let mut state = SceneState::new();
+        let storm = Sandstorm::new();
+        let mut inputs = inputs_with(&storm);
+        inputs.skip_transitions = true;
+        let mut driver = FilterDriver::new();
+        driver.use_heat_distortion = false;
+        driver.wave_quality = 0;
+
+        // MonolithMoonLord (Medium) first, MoonLordShake (VeryHigh) appends
+        // after it -> list [MonolithMoonLord, MoonLordShake]; the shake wins.
+        metrics.active_monolith_type = 4;
+        driver.moon_lord_shake_wanted = false;
+        driver.apply_visuals(&metrics, &mut state, &inputs);
+        driver.moon_lord_shake_wanted = true;
+        driver.apply_visuals(&metrics, &mut state, &inputs);
+        assert!(
+            (driver.latest_filter_strength - 0.5).abs() < 1e-6,
+            "shake after the monolith row wins, got {}",
+            driver.latest_filter_strength
+        );
+
+        // Reverse: the shake sits first, MonolithMoonLord (Medium) inserts
+        // after the first VeryHigh node (the shake) -> [MoonLordShake,
+        // MonolithMoonLord]; the monolith row (aimAtPlayer, strength 1) wins.
+        let mut driver = FilterDriver::new();
+        driver.use_heat_distortion = false;
+        driver.wave_quality = 0;
+        let mut metrics = SceneMetrics::new();
+        metrics.center = [6000.0, 0.0];
+        metrics.active_monolith_type = 0;
+        driver.moon_lord_shake_wanted = true;
+        driver.apply_visuals(&metrics, &mut state, &inputs);
+        metrics.active_monolith_type = 4;
+        driver.apply_visuals(&metrics, &mut state, &inputs);
+        assert!(
+            (driver.latest_filter_strength - 1.0).abs() < 1e-6,
+            "monolith row after the shake wins, got {}",
+            driver.latest_filter_strength
+        );
+    }
+
+    /// c1074: the scanned `noir_monolith` metric activates `Filters.Scene["Noir"]`
+    /// between Graveyard and WaterDistortion (`SceneState.cs:124-129`) and the
+    /// ported `FilterNoir` pass joins the chain.
+    #[test]
+    fn noir_monolith_activates_noir() {
+        let mut metrics = SceneMetrics::new();
+        metrics.center = [1600.0, 400.0];
+        metrics.noir_monolith = true;
+        let mut state = SceneState::new();
+        let storm = Sandstorm::new();
+        let mut inputs = inputs_with(&storm);
+        inputs.skip_transitions = true;
+        let mut driver = FilterDriver::new();
+        driver.use_heat_distortion = false;
+        driver.wave_quality = 0;
+        driver.apply_visuals(&metrics, &mut state, &inputs);
+        assert!(driver.board.is_active(FilterId::Noir));
+        assert!(driver
+            .chain(false)
+            .iter()
+            .any(|p| p.pass == tr_render::PassId::NOIR));
+    }
+
+    /// c1080/c1081/c1082: `uScreenResolution` divides by the 1/128-quantised
+    /// `RenderZoom` (`SpriteViewMatrix.cs:149-154`, banker's rounding).
+    #[test]
+    fn base_params_snaps_render_zoom_to_128ths() {
+        let storm = Sandstorm::new();
+        let mut inputs = inputs_with(&storm);
+        inputs.zoom = 1.02; // raw 1.02 -> 131/128 = 1.0234375
+        let params = FilterDriver::base_params(&inputs);
+        let snapped = 131.0_f32 / 128.0;
+        assert!(
+            (params.screen_resolution[0] - 1280.0 / snapped).abs() < 1e-3,
+            "got {}",
+            params.screen_resolution[0]
+        );
+        assert!((params.screen_resolution[1] - 720.0 / snapped).abs() < 1e-3);
+    }
 }

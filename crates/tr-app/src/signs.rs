@@ -511,10 +511,11 @@ pub(crate) fn restore_canceled_sign_input(app: &mut App) {
     }
 }
 
-/// `Main.MouseOversClear`'s sign half (`Main.cs:46511-46512`, called at
-/// the update head `:17035`): `signHover = -1`, `signBubble = false` every
-/// update — the scan below re-latches them. The `cursorItemIcon*` clears
-/// (`:46507-46510`) have no port state (the cursor-icon system is unported).
+/// `Main.MouseOversClear`'s sign half (`Main.cs:47750-47751`, called at
+/// `:17310`, ahead of the focus/menu returns): `signHover = -1`,
+/// `signBubble = false` every accepted update — the scan below re-latches
+/// them. The `cursorItemIcon*` clears (`:47746-47749`) live in
+/// `App::frame()` (`signs.rs` no longer owns them).
 pub(crate) fn mouse_overs_clear(app: &mut App) {
     app.sign_hover = -1;
     app.sign_bubble = false;
@@ -1018,7 +1019,7 @@ mod tests {
     /// hovered sign tile sets `noThrow = 2`, the bubble anchor at the
     /// frame-decoded origin (`signX = ox*16+16`, `signY = oy*16`), and
     /// `signHover` to the record index when the cursor is inside the
-    /// origin's 2x2 box. `MouseOversClear` (`Main.cs:46511-46512`) clears
+    /// origin's 2x2 box. `MouseOversClear` (`Main.cs:47750-47751`) clears
     /// both latches each update.
     #[test]
     fn the_hover_scan_latches_the_bubble_and_the_hover() {

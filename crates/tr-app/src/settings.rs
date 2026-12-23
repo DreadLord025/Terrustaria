@@ -622,10 +622,10 @@ impl Default for Settings {
             disable_left_shift_trash: true,       // ItemSlot.cs:28
             quick_trash: false,                   // ItemSlot.cs:30
             favorite_key: "LeftAlt".into(),       // Main.cs:2189,2245
-            resource_sets: "Default".to_string(), // the deviation recorded for Task 7
+            resource_sets: "New".to_string(), // PlayerResourceSetsManager.cs:28 (missing key -> "New")
             portrait_preference: 0,               // Main.cs:2331 (Detailed)
-            boss_bar_text: true,                  // BigProgressBarSystem.cs:259
-            flashy_effects_interface: true,       // Main.cs:66578
+            boss_bar_text: true,                  // BigProgressBarSystem.cs:42
+            flashy_effects_interface: true,       // Main.cs:447
             opaque_tooltip_box: true,             // Main.cs:66513
             // `Player.Settings.ShowLoadoutShareHint = true` (static ctor,
             // `Player.cs:368`).
@@ -2509,14 +2509,14 @@ mod tests {
         // The Task 5 statics: `Main.ReversedUpDownArmorSetBonuses` is a plain
         // static (`Main.cs:273`), the `ItemSlot.Options` defaults live in the
         // `static Options()` ctor (`ItemSlot.cs:36-37`), the resource-set key
-        // deviates from vanilla's `"New"` (recorded for Task 7), the portrait
-        // enum's 0 is Detailed (`Main.cs:186-189`), `ShowText` is set true by
-        // the static ctor (`BigProgressBarSystem.cs:259`) and
-        // `FlashyEffectsInterface` closes the `:66571-66578` block.
+        // defaults to vanilla's `"New"` (`PlayerResourceSetsManager.cs:28`),
+        // the portrait enum's 0 is Detailed (`Main.cs:186-189`), `ShowText`
+        // is true from the static ctor (`BigProgressBarSystem.cs:42`) and
+        // `FlashyEffectsInterface` defaults true (`Main.cs:447`).
         assert!(!s.reversed_armor_bonuses);
         assert!(s.disable_left_shift_trash);
         assert!(!s.quick_trash);
-        assert_eq!(s.resource_sets, "Default");
+        assert_eq!(s.resource_sets, "New");
         assert_eq!(s.portrait_preference, 0);
         assert!(s.boss_bar_text, "the static ctor sets ShowText = true");
         assert!(s.flashy_effects_interface);
@@ -3970,6 +3970,9 @@ mod tests {
                 // the port's own writer order.
                 "WorldRollbacksToKeep",
                 "Language",
+                // `configuration.Put("KeyFavoriteModifier", cFavoriteKey)`
+                // (`Main.cs:4382`): the `Main.FavoriteKey` config string.
+                "KeyFavoriteModifier",
                 "Fullscreen",
                 "WindowMaximized",
                 "WindowBorderless",

@@ -85,11 +85,6 @@ pub struct ChestCtx {
     /// The dungeon family (`Main.wallDungeon` at the anchor,
     /// `IsDungeon`'s probe).
     pub dungeon: bool,
-    /// The sky probe (wall 73 the cloud disc / wall 82 the disc-wall house
-    /// interior — the skyware house family, W4-g44's verbatim IslandHouse).
-    /// W4-c33d: the stocking's flag12 is style/main based, this probe is a
-    /// POSITIONAL read and gates no loot row.
-    pub sky: bool,
 }
 
 impl ChestCtx {
@@ -272,12 +267,6 @@ pub fn context_at(world: &World, x: i32, y: i32) -> ChestCtx {
             && world
                 .tile(x, y)
                 .is_some_and(|t| crate::scene::is_dungeon_wall(t.wall)),
-        // W4-g44: the verbatim IslandHouse interior is the disc wall 82
-        // (`WorldGen.cs:80620`); the cloud disc flood keeps wall 73. Both
-        // read as the positional sky probe. W4-c33d: the probe no longer
-        // gates any loot row — the stocking's flag12 is the style/main
-        // test (`:36592`), computed in `chest_gen.rs::stock_chest`.
-        sky: wall_near(73) || wall_near(82),
     }
 }
 

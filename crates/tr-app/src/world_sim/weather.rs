@@ -456,7 +456,7 @@ pub(crate) fn update_world_weather(app: &mut App, dt: f32) {
                 app.stars.update_stars(world.day_time, world.time, day_rate);
                 // `Cloud.UpdateClouds()` (`Main.cs:17254`): once per tick on the
                 // pool's own private stream.
-                let env = crate::cloud::CloudEnv::gather(
+                let mut env = crate::cloud::CloudEnv::gather(
                     world,
                     Vec2::new(sw, sh),
                     wind.speed_current,
@@ -466,6 +466,7 @@ pub(crate) fn update_world_weather(app: &mut App, dt: f32) {
                     rain.raw_alpha(),
                     app.bg_alpha_front[4],
                 );
+                env.net_mode = net_mode;
                 app.cloud_field.update_clouds(&env, &app.lookups);
             } else if app.scene_state.shimmer_alpha > 0.0 {
                 // `Main.cs:17256-17274`: below the surface line the shimmer
@@ -961,12 +962,15 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                 .any(|n| n.hp > 0 && n.kind == crate::npc::NpcKind::TravellingMerchant);
             if travel_present {
                 if !world.day_time || post > 48600.0 {
+                    let talk_uid = app.talk_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
+                    let shop_uid = app.shop_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
                     unspawn_travel_npc_with_players(
                         &mut app.npcs,
                         app.player.as_ref(),
                         &app.remote_players,
                         &mut app.chat,
                     );
+                    app.remap_npc_latches(talk_uid, shop_uid);
                 }
             } else if !world.is_fast_forwarding()
                 && world.day_time
@@ -1014,11 +1018,14 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
         // The NO_HOBO notifications accumulate and fire after the closure
         // (the `notify_progression_net` borrow seam, the growth precedent).
         if not_client && (!world.day_time || post > 48600.0) {
+            let talk_uid = app.talk_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
+            let shop_uid = app.shop_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
             crate::town_spawn::unspawn_homeless_npc(
                 &mut app.npcs,
                 app.player.as_ref(),
                 &mut app.chat,
             );
+            app.remap_npc_latches(talk_uid, shop_uid);
         } else if not_client
             && world.day_time
             && post < 27000.0

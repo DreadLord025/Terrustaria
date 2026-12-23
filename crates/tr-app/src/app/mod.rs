@@ -266,13 +266,13 @@ pub(crate) struct App {
     pub(crate) sign_text_blinker: ui::chest::TextBlinker,
     /// `Main.signHover` (`Main.cs:2231`, declared init -1): the hovered
     /// sign's record index — the bubble-latch scan sets it
-    /// (`Player.cs:32108-32111`), `MouseOversClear` (`Main.cs:46511`)
+    /// (`Player.cs:32108-32111`), `MouseOversClear` (`Main.cs:47750`)
     /// clears it per update, `DrawMouseOver` (`:42940-42986`) prints the
     /// text preview. W4-f22.
     pub(crate) sign_hover: i32,
     /// `Main.signBubble` (`Main.cs:2079`): the placed-sign bubble latch —
     /// `Player.cs:32105` sets it whenever a sign tile is hovered in reach,
-    /// `MouseOversClear` (`Main.cs:46512`) clears it. W4-f22.
+    /// `MouseOversClear` (`Main.cs:47751`) clears it. W4-f22.
     pub(crate) sign_bubble: bool,
     /// `Main.signX/signY` (`Main.cs:2081`/`:2083`): the bubble anchor in
     /// world pixels — `(origin.x*16 + 16, origin.y*16)` (`Player.cs:
@@ -848,12 +848,13 @@ pub(crate) struct App {
     /// `App::new` (the character-load hydration, research/132 §2c/§4).
     /// `None` keeps the implicit session character (the boot default).
     pub(crate) play_player: Option<PathBuf>,
-    /// `Main.menuServer` (`Main.cs:1959`): the "Host & Play" intent. Vanilla's
-    /// menuMode-12 row 2 sets it beside `menuMultiplayer` before opening the
-    /// character select (`Main.cs:50719-50725`); `SelectPlayer` then skips the
-    /// join-input page and routes to the world select (`:66234-66238`). The
-    /// port's row (`Action::HostAndPlay` → `begin_host_and_play`) sets it, so
-    /// `WorldPlay` opens the password page instead of launching directly.
+    /// `Main.menuServer` (`Main.cs:1959`): the "Host & Play" intent. The port's
+    /// retained legacy stand-in row (`Action::HostAndPlay` →
+    /// `begin_host_and_play`, DEVIATION c0753, AUDIT 4 c6700 — 1.4.6.2 mode 12
+    /// just redirects into the character select, `Main.cs:52047-52054`) sets
+    /// it; `SelectPlayer` then skips the join-input page and routes to the
+    /// world select (`:66234-66238`). The port's `WorldPlay` opens the
+    /// password page instead of launching directly.
     pub(crate) menu_server: bool,
     /// `Main._pendingCharacterSelect` (`Main.cs:399`, set by mode 12
     /// `Main.cs:52047-52054` and `UIMultiplayerLobby.GoBackClick`
@@ -1623,14 +1624,14 @@ pub(crate) struct App {
     /// reads. `mine_down` folds `controlUseItem` and is not this raw button.
     pub(crate) mouse_prev_down: bool,
     /// `Main.mouseX`/`Main.mouseY` at the previous `UpdateMainMouse`
-    /// (`PlayerInput.cs:911-917`: `lastMouseX = mouseX; mouseX =
+    /// (`PlayerInput.cs:915-921`: `lastMouseX = mouseX; mouseX =
     /// PlayerInput.MouseX`) — the per-frame snapshot the W4-d10
     /// counterweight channel delta reads (`Projectile.cs:67521`). Shifted
     /// at the frame head beside the `step_input` pair (the same
     /// `DoUpdate_HandleInput` region, `Main.cs:17158`).
     pub(crate) mouse_tick_prev: Vec2,
     /// `Main.mouseX - Main.lastMouseX` (and Y) in the world-update zoom
-    /// basis — `SetZoom_MouseInWorld` (`PlayerInput.cs:2528-2542`) scales
+    /// basis - `SetZoom_MouseInWorld` (`PlayerInput.cs:2563-2577`) scales
     /// both screen offsets by `1 / RenderZoom`, so the delta is the raw
     /// screen delta divided by the zoom (the per-component `(int)`
     /// truncations differ from the scaled difference by at most 1 px).
@@ -1644,6 +1645,11 @@ pub(crate) struct App {
     pub(crate) bench_frames: Option<u32>,
     pub(crate) bench_samples: Vec<f32>,
     pub(crate) frame_count: u64,
+    /// c2058 — `PlayerInput.ScrollWheelDelta`'s per-frame wheel sum: the
+    /// raw 120-unit detents accumulated since the frame tagged by `.0`
+    /// (`frame_count`) plus the fractional residue inside that frame. The
+    /// wheel arm converts it once with the C# truncating /120 division.
+    pub(crate) wheel_accum: (u64, f32),
     pub(crate) shot_path: Option<PathBuf>,
     pub(crate) shot_at: u64,
     pub(crate) atlas_stats: (u32, u32, usize, usize),
@@ -1767,7 +1773,7 @@ pub(crate) struct App {
     /// W4-f14: `Main.critterCage` + the `Main.*CageFrame` tables
     /// (`Main.cs:1445`, `:66902-66972`) — the critter-cage animator
     /// (`Main.AnimateTiles_CritterCages`, `Main.cs:13511-16596`), ticked at
-    /// the `AnimateTiles` tail (`Main.cs:19303`) on the SAME accumulator
+    /// the `AnimateTiles` tail (`Main.cs:19583`) on the SAME accumulator
     /// and `Main.rand` stream as `tile_anim`. PROCESS state in the C# —
     /// never re-zeroed per world (the `:8393-8394` reset covers
     /// `tileFrame` only); `new` replays the 3600-tick startup warm-up
@@ -4529,7 +4535,8 @@ impl App {
             || self.shop_npc.is_some();
         if force_close {
             self.in_reforge_menu = false;
-            self.mouse_reforge = false;
+            // C# `:42667-42671` never resets `mouseReforge` here — the latch is
+            // only cleared in the unhovered hover arm (`:42757-42760`).
             self.return_reforge_slot(); // `dropItemCheck` (`Player.cs:5123-5127`)
             return; // the C#'s `else` arm (`:42672`) is skipped
         }
@@ -4539,7 +4546,9 @@ impl App {
         // Lang.inter[20] }`, `:42762-42765`), so a re-hover after removing the
         // item must not replay the sound 12.
         if self.reforge_slot.kind > 0 {
-            let hovered = crate::ui::inventory::reforge_button_hit(self.hud_pointer());
+            // `:42735`: `num64` includes `!PlayerInput.IgnoreMouseInterface`.
+            let hovered = !self.ignoring_mouse_interface()
+                && crate::ui::inventory::reforge_button_hit(self.hud_pointer());
             if hovered && !self.mouse_reforge {
                 crate::chest::play_menu_sound(self, 12); // `:42746-42749`
             }
@@ -4575,7 +4584,7 @@ impl App {
             &NurseCostFlags {
                 downed_golem: w.downed_golem,
                 downed_plant_boss: w.downed_plant_boss,
-                downed_mech_any: w.downed_mech_boss1 || w.downed_mech_boss2 || w.downed_mech_boss3,
+                downed_mech_any: w.downed_mech_boss_any(),
                 hard_mode: w.hard_mode,
                 downed_boss3_or_queen_bee: w.downed_skeletron || w.downed_queen_bee,
                 downed_boss2: w.downed_eow,
@@ -5001,8 +5010,13 @@ impl App {
         // `world_sim::player::update_player` keeps it live across the Journey
         // difficulty slider.
         let expert_on_entry = self.expert_mode();
+        let master_on_entry = self.master_mode();
         if let Some(p) = self.player.as_mut() {
             p.buffs.expert_mode = expert_on_entry;
+            // `Main.masterMode` mirror on entry too: `on_player_entered_world`
+            // runs below BEFORE the first `update_player`, so the DYE_HARD
+            // sweep would otherwise see a stale `false` for dye slot 9.
+            p.buffs.master_mode = master_on_entry;
         }
         // `Player.Spawn` (`Player.cs:37569`): `Main.instantBGTransitionCounter
         // = 10` on world entry (the C# also rescans the waterfalls with
@@ -6441,6 +6455,14 @@ impl App {
                 Err(e) => log::warn!("character load failed: {e}"),
             }
         }
+        // c12990 — `Player.Spawn`'s `teamBasedSpawnsSeed` arm
+        // (`Player.cs:37975-37977`): the team (and the world's `.plr` bed row
+        // seeded just above) are known only now, so re-pick the join position:
+        // a valid bed still wins, else the team's extra-spawn anchor while the
+        // `TEAM_BASED_SPAWNS` seed is on.
+        if let Some(p) = player.as_mut() {
+            p.apply_team_spawn_position(&world);
+        }
         // a15-plr07-3 — `PlayerFileData.GetPlayTime` (`IO/PlayerFileData.cs:
         // 172-178`): `_playTime + _timer.Elapsed` while the timer runs
         // (`StartPlayTimer` at character load). The port keeps the loaded
@@ -6851,6 +6873,7 @@ impl App {
                 // (`npcs.rs`'s 2 s scan). The ledger's home_x/y stays the
                 // C# fallback but is not a housed anchor.
                 npc.home = None;
+                npc.homeless = true;
                 npc.given_name = if !rec.given_name_key.is_empty() {
                     crate::lang::text(rec.given_name_key)
                 } else {
@@ -6916,6 +6939,7 @@ impl App {
                 } else {
                     Some((rec.home_x, rec.home_y))
                 };
+                npc.homeless = rec.homeless;
                 npc.given_name = rec.given_name.clone();
                 // W4-f43b: the v18 per-record variation byte restores the
                 // rolled variant (a pre-v18 record loads 0).
@@ -8167,7 +8191,7 @@ impl App {
             map_grab: None,
             minimap_hover: None,
             minimap_button_flag: None,
-            // `Main.mapStyle = 1` (`Main.cs:66750`); `TR_MAPSTYLE=<0|1|2>` selects
+            // `Main.mapStyle = 1` (`Main.cs:898`); `TR_MAPSTYLE=<0|1|2>` selects
             // it for screenshots (the `TR_EQUIPPAGE` pattern; an invalid or
             // out-of-range value falls back to 1).
             map_style: crate::env::map_style(),
@@ -8345,6 +8369,7 @@ impl App {
             bench_frames: crate::env::bench_frames(),
             bench_samples: Vec::new(),
             frame_count: 0,
+            wheel_accum: (0, 0.0),
             shot_path: crate::env::shot_path().map(PathBuf::from),
             shot_at: crate::env::shot_at().unwrap_or(20),
             atlas_stats,
@@ -8700,6 +8725,21 @@ impl App {
         // real opener (the ctor's `PopulateLoadouts` reads the dir).
         if crate::env::debug_loadouts_list_open() {
             app.open_debug_loadouts();
+        }
+        // c12991 — `Player.Spawn`'s `CheckSpawn(SpawnX, SpawnY)`
+        // (`Player.cs:37918-37923`): an invalid bed prints `Game.BedObstructed`
+        // / `Game.Bed*` to chat. `Player::spawn` already fell back to the world
+        // spawn (silently, before the monitor existed); re-validate here so
+        // the join prints the same failure text as the C#.
+        if app.player.is_some() {
+            if let Some((bx, by)) = app.world.bed_spawn {
+                let _ = crate::world_sim::editing::check_bed_spawn(
+                    &app.world,
+                    bx,
+                    by,
+                    &mut app.chat,
+                );
+            }
         }
         app
     }
@@ -9415,7 +9455,8 @@ impl App {
     /// one atlas at load, so a type placed after that build has no sheet:
     /// the draw pass records it in [`assets::Lookups::missing_tiles`] /
     /// `missing_walls`, and this runs before the next frame's draw. It
-    /// re-scans `assets::usage` (which now includes the placed cells),
+    /// re-scans `assets::usage` (which now includes the placed cells; the
+    /// draw-time swap kinds 84/105 ride `build_atlas_inner` unconditionally),
     /// repacks the world half, re-uploads the atlas and rebuilds `Lookups`.
     /// One type is tried once (`requested_*`) so an absent file cannot
     /// repack every frame; the new type appears a frame later than in C#.
@@ -9525,6 +9566,13 @@ fn build_atlas_inner(
     // The hotbar can place these even when the loaded world does not use them yet.
     tile_ids.insert(4); // torch
     tile_ids.insert(7); // copper ore
+    // Draw-time sheet swaps: a harvested alchemy herb (tile 83) draws
+    // `Tiles_84` (`TileDrawing.cs:1470-1474`, `key.TileType = 84`) and the
+    // Statue Mimic draws `Tiles_105`; neither kind is ever an active world
+    // cell, so `assets::usage` never yields them and the lazy repack could
+    // not add them either.
+    tile_ids.insert(84);
+    tile_ids.insert(105);
     // `TR_POSE=sit|sleep` writes the chair/bed beside the spawn after the
     // usage scan — the pose pin's sheets ride along.
     if crate::env::pose_set() {
@@ -12307,6 +12355,11 @@ mod f092_audit3_tests {
         use tr_core::seeds::{MicroSeedFlags, SeedFlags};
         let mut app = flow_app(Some(FrontScreen::WorldSelect), vec![], vec![]);
         app.world.day_time = true;
+        // The startup instant counter (`Main.cs:816`) overrides the menu
+        // speed/style for its first two frames (covered by the c2240 witness);
+        // this test pins the pure gameMenu override.
+        app.bg_instant = 0;
+        app.bg_alpha_front = [0.0; 16];
         app.update_bg_visibility();
         assert_eq!(app.bg_style, 0, "daytime menu -> style 0");
         assert!(
@@ -12342,6 +12395,38 @@ mod f092_audit3_tests {
         app.world.micro_seeds = MicroSeedFlags::none();
         app.update_bg_visibility();
         assert_eq!(app.bg_style, 3, "drunk + WorldGen.notTheBees -> 3");
+    }
+
+    /// Audit 4 c2231/c2240: `Main.cs:65763-65768` runs the
+    /// `instantBGTransitionCounter > 0` arm unconditionally AFTER the
+    /// `gameMenu` block: while the menu is open the counter still drains,
+    /// `bgStyle` adopts `preferredBGStyleForPlayer` (undoing the drunk
+    /// override) and the transition speed is 1f, not 0.02f.
+    #[test]
+    fn c2240_menu_instant_counter_drains_and_overrides_the_menu_style() {
+        use tr_core::seeds::SeedFlags;
+        let mut app = flow_app(Some(FrontScreen::WorldSelect), vec![], vec![]);
+        app.world.day_time = true;
+        app.world.seeds = SeedFlags::from(SeedFlags::DRUNK);
+        app.bg_alpha_front = [0.0; 16];
+        app.bg_alpha_far = [0.0; 16];
+        assert_eq!(app.bg_instant, 2, "Main.cs:816");
+        app.update_bg_visibility();
+        assert_eq!(app.bg_style, 0, "instant arm restores preferred (0), not drunk 9");
+        assert_eq!(app.bg_instant, 1, "counter drains while the menu is open");
+        assert!(
+            (app.bg_alpha_front[0] - 1.0).abs() < 1e-6,
+            "instant arm speed 1f overrides the menu 0.02f"
+        );
+        app.update_bg_visibility();
+        assert_eq!(app.bg_instant, 0, "second menu frame spends the last tick");
+        assert_eq!(app.bg_style, 0, "instant arm still adopts preferred on tick 2");
+        app.update_bg_visibility();
+        assert_eq!(app.bg_style, 9, "drunk menu style once the counter is spent");
+        assert!(
+            (app.bg_alpha_front[9] - 0.02).abs() < 1e-6,
+            "menu speed 0.02f after the counter is spent"
+        );
     }
 
     /// c0212: `over_ui_hud_slot` reads the shared `mouse_interface_now`

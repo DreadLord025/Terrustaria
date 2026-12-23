@@ -441,7 +441,7 @@ impl App {
         }
         // `Main.DoDraw` ticks `magmaBGFrameCounter` once per rendered frame
         // (`Main.cs:63923-63931`); the capture tick stands in for the capture
-        // frame (its chunk chunk pass only re-renders the background target).
+        // frame (its chunk pass only re-renders the background target).
         crate::render::bg::tick_magma_bg_frame();
         // The capture's orb-family `Main.rand` stream + the `NewDust` cull
         // inputs are read from `&self` BEFORE the disjoint field borrows

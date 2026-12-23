@@ -39,6 +39,7 @@ fn solid_trap(world: &World, x: i32, y: i32) -> bool {
     if t.kind == 379
         || (t.kind == 190 && !world.tile_solid_190)
         || (t.kind == 192 && !world.tile_solid_192)
+        || (t.kind == 659 && !world.tile_solid_659)
     {
         return false;
     }
@@ -58,6 +59,7 @@ fn solid2_trap(world: &World, x: i32, y: i32) -> bool {
     if t.kind == 379
         || (t.kind == 190 && !world.tile_solid_190)
         || (t.kind == 192 && !world.tile_solid_192)
+        || (t.kind == 659 && !world.tile_solid_659)
     {
         return false;
     }
@@ -73,6 +75,7 @@ fn solid_allow_bottom_slope_trap(world: &World, x: i32, y: i32) -> bool {
     if t.kind == 379
         || (t.kind == 190 && !world.tile_solid_190)
         || (t.kind == 192 && !world.tile_solid_192)
+        || (t.kind == 659 && !world.tile_solid_659)
     {
         return false;
     }

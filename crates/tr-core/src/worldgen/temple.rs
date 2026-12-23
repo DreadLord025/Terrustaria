@@ -2517,11 +2517,10 @@ pub(crate) fn mayan_trap(
     gen_rng: &mut crate::UnifiedRandom,
 ) -> bool {
     // `:8351-8354`: the actuallyNoTraps variation counts the attempt as a
-    // placed trap (draw-free) so the loop's budget still drains.
-    if world
-        .micro_seeds
-        .contains(crate::seeds::MicroSeedFlags::ACTUALLY_NO_TRAPS)
-    {
+    // placed trap (draw-free) so the loop's budget still drains. The getter
+    // (`WorldGen.cs:269-279`) is the raw bit AND fewer than four active
+    // secret seeds.
+    if super::pipeline::actually_no_traps_for_real(world.micro_seeds) {
         return true;
     }
     // `:8355-8359`: `num = maxTilesY - 300` (the caller's floor_abort), the

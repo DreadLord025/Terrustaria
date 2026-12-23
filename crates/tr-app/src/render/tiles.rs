@@ -5372,6 +5372,9 @@ pub(crate) fn draw_wall_layer(
     show_invisible_blocks: bool,
     disco: [u8; 3],
     stats: &mut TileDrawStats,
+    // `Main.shimmerAlpha == 1` suppresses the wall black (`Main.cs:59569`):
+    // the capture threads its live shimmer alpha here.
+    black_off: bool,
 ) {
     draw_wall_layer_with_sight(
         r,
@@ -5393,9 +5396,8 @@ pub(crate) fn draw_wall_layer(
         show_invisible_blocks,
         disco,
         stats,
-        // The split-layer/capture callers carry no `Main.shimmerAlpha`; the
-        // default (paint) is the C# `!= 1f` arm for every other value.
-        false,
+        // `Main.shimmerAlpha == 1` suppresses the wall black (`Main.cs:59569`).
+        black_off,
     );
 }
 

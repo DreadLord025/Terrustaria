@@ -4431,7 +4431,7 @@ impl Projectile {
                         );
                         if mine.intersects(theirs) {
                             self.kill();
-                            self.kill_step(world);
+                            self.kill_step(world, rng);
                             return;
                         }
                     }
@@ -4536,7 +4536,7 @@ impl Projectile {
         if self.kind == 861 {
             self.football_move(world);
         } else {
-            self.kill_step(world);
+            self.kill_step(world, rng);
         }
     }
 
@@ -6638,7 +6638,7 @@ impl Projectile {
         // (`:19869-19873`). Runs on every sub-step, including the negative
         // ai[0] return and the fade-out Kill (`:17037` checks active only
         // after HandleMovement).
-        self.kill_step(world);
+        self.kill_step(world, rng);
         let _ = npcs;
     }
 
@@ -6960,7 +6960,7 @@ impl Projectile {
                 _ => {}
             }
         }
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// `AI()`'s aiStyle-51 block (`Projectile.cs:28402-28503`) вЂ” the Spectre
@@ -7042,7 +7042,7 @@ impl Projectile {
             let Some(p) = player.filter(|p| !p.dead) else {
                 // `:17025`: the AI's early return still runs HandleMovement,
                 // so the movement step applies (a frozen tick is a deviation).
-                self.kill_step(world);
+                self.kill_step(world, rng);
                 return;
             };
             let center = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
@@ -7065,7 +7065,7 @@ impl Projectile {
             // The 293's row keeps `tileCollide = false`, so `HandleMovement`'s
             // terminal default integrates without a collision probe вЂ” the
             // `kill_step` shape below.
-            self.kill_step(world);
+            self.kill_step(world, rng);
             return;
         }
         // `:28765-28775` вЂ” the dust latch: `localAI[0]++` gates the five
@@ -7158,7 +7158,7 @@ impl Projectile {
         // `HandleMovement`'s terminal default (`:19848-19851`): the 297 keeps
         // its row's `tileCollide`, so a blocked move steps into the tile and
         // dies вЂ” what `kill_step` models.
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// S1-D-3 W-9 fishron wiring вЂ” `AI()`'s aiStyle-64 block
@@ -7282,7 +7282,7 @@ impl Projectile {
         // `tileCollide = false` rows (`:4671`/`:4693`) вЂ” the free
         // `UpdatePosition` add (`:20445`), the port's `kill_step`
         // no-collide half.
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// S1-D-3 W-9 fishron wiring вЂ” `AI()`'s aiStyle-65 block
@@ -7408,7 +7408,7 @@ impl Projectile {
         // `:30014-30018` wet) clear `active` mid-AI, but the dying bolt still
         // integrates once (blocked-move default `:19869-19873` +
         // `UpdatePosition` `:20466`).
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// `AI()`'s aiStyle-71 block (`Projectile.cs:30789-30893`) вЂ” the Razorblade
@@ -13162,7 +13162,7 @@ impl Projectile {
         }
         // The movement: `HandleMovement`'s default tile arm (`:19849-19853`)
         // вЂ” the blocked hit kills. The 9's `tileCollide` is the latch above.
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// W4-g70 lane 8 — the natural starfall's star (12): the aiStyle-5
@@ -13242,7 +13242,7 @@ impl Projectile {
         }
         // Movement: the generic `HandleMovement` default — free fall until
         // tileCollide arms, then kill-on-contact (`:19843-19855`).
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// `AI()`'s aiStyle-21 music-note arm (`Projectile.cs:25848-25870`): the
@@ -13295,6 +13295,10 @@ impl Projectile {
             let ny = self.pos.y + self.vel.y;
             let hit_x = crate::player::collides_rect(world, nx, self.pos.y, self.w, self.h);
             let hit_y = crate::player::collides_rect(world, self.pos.x, ny, self.w, self.h);
+            if hit_x || hit_y {
+                // `:17964` вЂ” the blocked-move cut roll, once per blocked move.
+                let _ = rng.next_range(0, 3);
+            }
             if hit_x {
                 self.vel.x = -self.vel.x;
             }
@@ -13654,7 +13658,7 @@ impl Projectile {
         if self.vel.y > 16.0 {
             self.vel.y = 16.0;
         }
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// `AI_001`'s Charged Blaster Orb 459 arm (`Projectile.cs:55597-55641`):
@@ -13741,7 +13745,7 @@ impl Projectile {
         if self.vel.y > 16.0 {
             self.vel.y = 16.0;
         }
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// `AI_029_GemStaffs`'s Crystal Pulse 521 arm (`Projectile.cs:38333-38369`):
@@ -13818,7 +13822,7 @@ impl Projectile {
             self.alpha = 0;
         }
         // The movement: no gem features → the default tile arm.
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// `AI_029`'s type-522 arm (`Projectile.cs:38370-38401`): the
@@ -14099,7 +14103,7 @@ impl Projectile {
             self.vel.y = 10.0;
         }
         // The style-10 tile collision + kill-on-contact movement.
-        self.kill_step(world);
+        self.kill_step(world, rng);
         kills
     }
 
@@ -14250,14 +14254,6 @@ impl Projectile {
         // 837 is off the `flag3` skip list, so the flight counter and the
         // gravity run for the skull exactly as they do for an arrow.
         self.ai_style1_flight(world, true, npcs, &[], rng);
-        // The per-kind rotation tail (`:57597-57602`): the skull's sprite
-        // faces its flight direction without the generic +ПЂ/2 offset. The
-        // C#'s `base.direction` field has no slot counterpart; it tracks
-        // `velocity.X`'s sign after each sub-step (`:17016-17026`), so the
-        // velocity sign is the port's stand-in (the same substitution the
-        // spear/bomb arms make for their `direction` reads). `:58562-58572`
-        // also writes `spriteDirection = direction` before the per-sign
-        // rotation, which the velocity sign mirrors here.
         // `:58562-58572` - `spriteDirection = direction` and the rotation
         // branch read the saved `direction` field (updated after movement by
         // `AutomaticallyChangesDirection`, `:17016-17026`, i.e. the previous
@@ -14436,44 +14432,92 @@ impl Projectile {
         if self.vel.y > 16.0 {
             self.vel.y = 16.0;
         }
-        // The tile bounce (`:19593-19628`), the arm's own tile-collision
-        // behaviour in the port's per-arm collision model.
+        // The tile pass + bounce (`:17542-17557` flag6, `:17714-17915`
+        // `Collision.TileCollision`, `:19593-19633` the aiStyle-8 arm,
+        // `:18222-18270` the 502 Meowmere arm).
         if self.tile_collide {
-            let nx = self.pos.x + self.vel.x;
-            let ny = self.pos.y + self.vel.y;
-            let hit_x = crate::player::collides_rect(world, nx, self.pos.y, self.w, self.h);
-            let hit_y = crate::player::collides_rect(world, self.pos.x, ny, self.w, self.h);
+            let last = self.vel;
+            let (cw, ch, ox, oy) = self.collision_params();
+            // `:17542-17545` / `:17554-17557`: flag6 = false for the Ball of
+            // Fire (15) and the Ball of Frost (253) вЂ” top-solid platforms
+            // block their descending move (`Collision.cs:2391`).
+            let fall = !matches!(self.kind, BALL_OF_FIRE | BALL_OF_FROST);
+            let num2 = (cw.min(ch) as i32).clamp(3, 16) as f32;
+            if !self.wet && last.length() > num2 {
+                // `:17716-17818` вЂ” the hoik sub-step loop (`kill_step_fall`).
+                let mut vector = Vec2::new(self.pos.x + ox, self.pos.y + oy);
+                let tc0 = crate::collision::tile_collision(
+                    world,
+                    [vector.x, vector.y],
+                    [last.x, last.y],
+                    cw,
+                    ch,
+                    fall,
+                    fall,
+                );
+                let mut num3 = last.length();
+                let mut vector8 = safe_normalize(last);
+                if tc0.vel[1] == 0.0 {
+                    vector8.y = 0.0;
+                }
+                let mut zero = Vec2::ZERO;
+                let mut num5 = 0;
+                while num3 > 0.0 {
+                    num5 += 1;
+                    if num5 > 300 {
+                        break;
+                    }
+                    let num6 = num3.min(num2);
+                    num3 -= num6;
+                    let vector10 = vector8 * num6;
+                    let tc = crate::collision::tile_collision(
+                        world,
+                        [vector.x, vector.y],
+                        [vector10.x, vector10.y],
+                        cw,
+                        ch,
+                        fall,
+                        fall,
+                    );
+                    let vector11 = Vec2::new(tc.vel[0], tc.vel[1]);
+                    vector += vector11;
+                    self.vel = vector11;
+                    zero += vector11;
+                }
+                self.vel = zero;
+                if (self.vel.x - last.x).abs() < 0.0001 {
+                    self.vel.x = last.x;
+                }
+                if (self.vel.y - last.y).abs() < 0.0001 {
+                    self.vel.y = last.y;
+                }
+            } else {
+                let tc = crate::collision::tile_collision(
+                    world,
+                    [self.pos.x + ox, self.pos.y + oy],
+                    [last.x, last.y],
+                    cw,
+                    ch,
+                    fall,
+                    fall,
+                );
+                self.vel = Vec2::new(tc.vel[0], tc.vel[1]);
+            }
+            let hit_x = self.vel.x != last.x;
+            let hit_y = self.vel.y != last.y;
             if hit_x || hit_y {
-                // S1-E-21h d75 part 4 — the 502 Meowmere star's OWN arm
-                // (`Projectile.cs:18222-18270`), AHEAD of the aiStyle-8
-                // arm in the C# kind-first chain: the clamp-1..5 `ai[0]`
-                // bump THEN the `PlaySound(37, x, y, 5 + ai[0])` star
-                // chime (case 37: the Next(57,59) slot pick + the
-                // Next(-40,41) pitch ride the drain), the fifth bounce
-                // steps with the TileCollision-clipped velocity into the wall
-                // and kills, else the blocked axes
-                // reverse from the incoming velocity. The 502 row
-                // (`:5769-5779`) LANDED HERE (d75 part 5) — the gate is
-                // live through `spawn_with_data`'s row guard. The hue dust
-                // ring's draws (`:18242-18253`) and the owner-gated Damage
-                // resize (`:18254-18269`) stay skipped effects (the pool's
-                // dust/effect census, ANALYSIS Part 5 (d75)).
                 if self.kind == 502 {
+                    // `:17964` вЂ” the blocked-move cut roll (the first operand,
+                    // consumed before the per-type arms).
+                    let _ = rng.next_range(0, 3);
                     self.ai[0] = (self.ai[0] + 1.0).clamp(1.0, 5.0);
                     self.wants_sound =
                         Some((37, 5 + self.ai[0] as i32, self.pos.x, self.pos.y, 0.0, 1.0));
                     if self.ai[0] >= 5.0 {
                         // `:18226-18230` — `position += velocity` adds the
-                        // post-`Collision.TileCollision` velocity, so the
-                        // blocked axis is clipped to the tile face (c1756;
-                        // the pre-fix `pos += vel` stepped 8 px into the
-                        // wall). The probe's resolved-velocity stand-in
-                        // (`raven_move`/`vortex_bolt_step` shape).
-                        let resolved = Vec2::new(
-                            if hit_x { 0.0 } else { self.vel.x },
-                            if hit_y { 0.0 } else { self.vel.y },
-                        );
-                        self.pos += resolved;
+                        // post-`Collision.TileCollision` clipped velocity
+                        // (c1756).
+                        self.pos += self.vel;
                         // `:18242-18253`: the rainbow ring draws at the
                         // POST-move `base.Center`, then `Kill()` (`:18229`).
                         let (cx, cy) = self.center();
@@ -14482,11 +14526,11 @@ impl Projectile {
                         self.time_left = 0;
                         return;
                     }
-                    if hit_y {
-                        self.vel.y = -self.vel.y;
+                    if self.vel.y != last.y {
+                        self.vel.y = -last.y;
                     }
-                    if hit_x {
-                        self.vel.x = -self.vel.x;
+                    if self.vel.x != last.x {
+                        self.vel.x = -last.x;
                     }
                     // `:18242-18253`: the ring draws BEFORE
                     // `HandleMovement` integrates the reversed velocity, so
@@ -14502,9 +14546,12 @@ impl Projectile {
                 // (`:19851-19855`): one last step into the tile, then the
                 // kill — the port's [`Projectile::kill_step`], not a bounce.
                 if self.kind == CURSED_FLAME {
-                    self.kill_step(world);
+                    self.kill_step(world, rng);
                     return;
                 }
+                // `:17964` вЂ” the blocked-move cut roll, consumed once per
+                // blocked move before the bounce arm.
+                let _ = rng.next_range(0, 3);
                 // S1-E-21h d75 — `:19575`: the Item10 bounce cue at
                 // `base.position`, BEFORE the `ai[0]++` bump (the C#
                 // statement order; the drain rolls at the pass tail).
@@ -14525,18 +14572,19 @@ impl Projectile {
                     self.time_left = 0;
                     return;
                 }
-                // `:19598-19612`: the reversal. The C# gates the ball of
-                // fire's 0.8 damp on the post-`TileCollision` `velocity.Y`,
-                // which is zeroed on a blocked axis; this rect probe models
-                // a Y block as exactly that, so a floor hit always takes the
-                // plain `else` reverse (`-lastVelocity.Y`). The ×0.8 damp is
-                // only reachable on a non-zeroed slope partial the probe
-                // cannot express (documented approximation).
-                if hit_y {
-                    self.vel.y = -self.vel.y;
+                // `:19618-19632`: the reversal off lastVelocity. The C#
+                // tests the post-`TileCollision` residual `velocity.Y > 4f`
+                // for the Ball of Fire's 0.8 damp; the blocked axes compare
+                // against lastVelocity (`:19620-19632`).
+                if self.kind == BALL_OF_FIRE && self.vel.y > 4.0 {
+                    if self.vel.y != last.y {
+                        self.vel.y = -last.y * 0.8;
+                    }
+                } else if self.vel.y != last.y {
+                    self.vel.y = -last.y;
                 }
-                if hit_x {
-                    self.vel.x = -self.vel.x;
+                if self.vel.x != last.x {
+                    self.vel.x = -last.x;
                 }
             }
         }
@@ -14579,7 +14627,7 @@ impl Projectile {
             self.rot += dir * 0.05;
             self.rot += dir * 0.5 * (self.time_left as f32 / 180.0);
             self.vel *= if self.kind == 274 { 0.96 } else { 0.95 };
-            self.kill_step(world);
+            self.kill_step(world, rng);
             return;
         }
         // `:25458`: `rotation += (float)base.direction * 0.8f` (F3).
@@ -14603,7 +14651,7 @@ impl Projectile {
             };
             crate::projectile_dust3::style18_scythe_trail(self, world, &mut d3);
         }
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// `AI()`'s aiStyle-12 arm (`Projectile.cs:24501-24635`) вЂ” the Aqua
@@ -14719,7 +14767,7 @@ impl Projectile {
             // the C# `return` leaves AI(), not Update(), and HandleMovement
             // runs at `:17025` regardless of `active`).
             if self.ai[1] != 0.0 && rng.next_range(0, 2) != 0 {
-                self.kill_step(world);
+                self.kill_step(world, rng);
                 return;
             }
             // `:24608-24629`: the trail dust (3Г— dust 172 + the 1-in-8 extra)
@@ -14741,7 +14789,7 @@ impl Projectile {
         // the first solid tile (no aiStyle-12 bounce branch). Runs even on the
         // scale-killed slot вЂ” C# HandleMovement has no `active` guard and
         // `Kill()` is idempotent (`:17025`, `:70644-70648`).
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// `AI()`'s aiStyle-22 arm (`Projectile.cs:25607-25860`): the Ice Rod
@@ -15129,7 +15177,7 @@ impl Projectile {
                 // the fused movement step on the dead slot.
             }
         }
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// Dust-free test wrapper (the pre-wiring signature).
@@ -15181,7 +15229,7 @@ impl Projectile {
                 // movement into the arm, so run `kill_step` here (c1576).
                 self.active = false;
                 self.time_left = 0;
-                self.kill_step(world);
+                self.kill_step(world, rng);
                 return;
             }
         } else if self.local_ai[0] > 3.0 {
@@ -15254,7 +15302,7 @@ impl Projectile {
         self.rot = self.vel.y.atan2(self.vel.x) + 3.14;
         // `HandleMovement` has no 206 arm вЂ” the shared blocked-move default:
         // the integration plus the tile-collision kill.
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     fn ai_frost_bolt_wired(
@@ -15404,7 +15452,7 @@ impl Projectile {
                 }
             }
         }
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// Dust-free test wrapper (the pre-wiring 1-arg signature).
@@ -15471,7 +15519,7 @@ impl Projectile {
                 dust_ctx,
                 world,
             );
-            self.kill_step(world);
+            self.kill_step(world, rng);
             return;
         }
         // `:28333-28340`: the bolt 295's whole AI arm is its 8Г— dust 174 and
@@ -15490,7 +15538,7 @@ impl Projectile {
                 dust_ctx,
                 world,
             );
-            self.kill_step(world);
+            self.kill_step(world, rng);
             return;
         }
         if self.local_ai[0] == 0.0 {
@@ -15535,7 +15583,7 @@ impl Projectile {
                 world,
             );
         }
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// `AI_009_MagicMissiles` (`Projectile.cs:43195-43425`): the channeled
@@ -16174,7 +16222,7 @@ impl Projectile {
         }
         // The collision chain's default (`:19849-19853`): one last step into
         // the tile, then the kill вЂ” the port's [`Projectile::kill_step`].
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// `FinalizeProjectile`'s gem arm (`Projectile.cs:22057-22059`) в†’
@@ -16385,7 +16433,7 @@ impl Projectile {
             self.pos += self.vel;
             return;
         }
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// `AI()`'s aiStyle-12 arm (`Projectile.cs:24501-24547`): the Golden
@@ -16434,7 +16482,7 @@ impl Projectile {
         } else {
             self.ai[0] += 1.0;
         }
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// `AI()`'s aiStyle-36 arm (`Projectile.cs:27292-27471`): the Bat
@@ -16541,7 +16589,7 @@ impl Projectile {
                 self.vel.y -= accel * 2.0;
             }
         }
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// S1-P-i21 вЂ” `AI_001`'s Razorpine needle arm (`Projectile.cs:57116-57128`,
@@ -16566,7 +16614,7 @@ impl Projectile {
         if self.vel.y > 16.0 {
             self.vel.y = 16.0;
         }
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// S1-P-i21 вЂ” `AI_001`'s Blizzard icicle arm (`Projectile.cs:56938-56955`).
@@ -16607,7 +16655,7 @@ impl Projectile {
         if self.vel.y > 16.0 {
             self.vel.y = 16.0;
         }
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// S1-P-i21 вЂ” `AI()`'s aiStyle-45 moving-cloud arm (`Projectile.cs:27952-
@@ -16655,7 +16703,7 @@ impl Projectile {
                 self.frame = 0;
             }
         }
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// S1-P-i21 вЂ” `AI()`'s aiStyle-45 rain-drop arm (`Projectile.cs:28084-
@@ -16683,7 +16731,7 @@ impl Projectile {
             RAIN_NIMBUS => self.rot = self.vel.y.atan2(self.vel.x) + 1.57,
             _ => {}
         }
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// `AI()`'s aiStyle-129 arm (`Projectile.cs:36198-36309`): the Spirit
@@ -16823,7 +16871,7 @@ impl Projectile {
                 // integrate; the blocked default `:19869-19873` kills). The
                 // port's movement lives in `kill_step`, so run it before the
                 // early return.
-                self.kill_step(world);
+                self.kill_step(world, rng);
                 return;
             }
         }
@@ -16839,7 +16887,7 @@ impl Projectile {
             self.ai[0] = -1.0;
             self.net_update = true; // `:36307`
         }
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// The wind tail the C# applies after the AI sub-steps
@@ -18415,8 +18463,8 @@ impl Projectile {
     /// default arm's `position += velocity; Kill()` (`:19871-19872`) and the
     /// trailing `UpdatePosition` add (`:19878`/`:20466`); a free move
     /// integrates once. (p00472)
-    fn kill_step(&mut self, world: &World) {
-        self.kill_step_fall(world, true);
+    fn kill_step(&mut self, world: &World, rng: &mut dyn DropRng) {
+        self.kill_step_fall(world, true, rng);
     }
 
     /// [`kill_step`] with the `HandleMovement` flag6 fall-through pair
@@ -18425,7 +18473,7 @@ impl Projectile {
     /// passed through); the 723 star's manual platform decision posts
     /// `self.should_fall_through` (`false` → `tileSolidTop` platforms are
     /// solid, `Collision.cs:2391`; c1842).
-    fn kill_step_fall(&mut self, world: &World, fall_through: bool) {
+    fn kill_step_fall(&mut self, world: &World, fall_through: bool, rng: &mut dyn DropRng) {
         if !self.tile_collide {
             let free_disp = crate::projectile_wet::free_move_velocity(self);
             self.pos += free_disp;
@@ -18509,7 +18557,10 @@ impl Projectile {
         // `position += velocity; Kill();` (the `Kill()` hooks run on the
         // pass's death sweep below).
         if blocked {
-            // `:19871-19872`: `position += velocity; Kill();` — the first write.
+            // `:17964` вЂ” the blocked-move cut roll: the first operand,
+            // consumed on every blocked move before the per-type effects.
+            let _ = rng.next_range(0, 3);
+            // `:19871-19872`: `position += velocity; Kill();` вЂ” the first write.
             self.pos += self.vel;
             // p00472: a 385 bolt killed in the blocked default arm runs its
             // `Kill()` hook at THIS position (`:19871-19872`, before the
@@ -20223,7 +20274,7 @@ impl Projectile {
         }
         // `HandleMovement`: the marker's row keeps `tileCollide = false`, so
         // the position simply follows the (zero) velocity.
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// `AI()`'s aiStyle-132 block (`Projectile.cs:36318-36434`) вЂ” the 672
@@ -20315,7 +20366,7 @@ impl Projectile {
         self.local_ai[0] += 1.0;
         // `HandleMovement`: the row keeps `tileCollide = false` вЂ” the
         // position follows the velocity (the state-2 fall integrates).
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// `AI_135_OgreStomp` (`Projectile.cs:68671-68787`) вЂ” the Ogre's ground
@@ -20807,7 +20858,7 @@ impl Projectile {
         self.ai[0] += 1.0;
         // `HandleMovement`: the shadow's row keeps `tileCollide = false`, so
         // the position follows the velocity without a tile probe.
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// `AI_188_LightsBane` (`Projectile.cs:42948-42982`) вЂ” the Light's Bane
@@ -20850,7 +20901,7 @@ impl Projectile {
         self.rot = self.vel.y.atan2(self.vel.x);
         // `HandleMovement`: the row keeps `tileCollide = false`
         // (`Projectile.cs:9243`), so the position follows the velocity.
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// `AI_194_HorsemanPumpkin` (`Projectile.cs:41293-41336`) вЂ” the
@@ -20927,7 +20978,7 @@ impl Projectile {
         }
         // `HandleMovement`: the row keeps `tileCollide = false`
         // (`Projectile.cs:9516`), so the position follows the velocity.
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// `AI_120_StardustGuardian_FindTarget` (`Projectile.cs:44965-44982`):
@@ -21677,7 +21728,7 @@ impl Projectile {
         // (1125): the arm never integrates position (the row keeps
         // `tileCollide = false`; the Volcano 978 still integrates).
         if !flag {
-            self.kill_step(world);
+            self.kill_step(world, rng);
         }
     }
 
@@ -21737,7 +21788,7 @@ impl Projectile {
         }
         // `:25934` вЂ” the spin: `rotation += 0.3f * direction`.
         self.rot += 0.3 * self.direction as f32;
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// `AI_158_BabyBird` (`Projectile.cs:48757-48928`) вЂ” the buff-216 baby bird
@@ -21866,7 +21917,7 @@ impl Projectile {
         // the home spot.
         self.local_ai[0] = group_index as f32;
         let Some(p) = player.as_deref() else {
-            self.kill_step(world);
+            self.kill_step(world, rng);
             return;
         };
         let home = ai_158_home_location(p, group_index);
@@ -23691,7 +23742,7 @@ impl Projectile {
         // shot, but the trio is `friendly = false`/`hostile = false`, so the
         // gate is false and the whole chain (roll included) is skipped вЂ”
         // the dd2_sentry_step precedent.
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// `AI()`'s aiStyle-2 block (`Projectile.cs:23366-23410`) вЂ” the Flying
@@ -23877,7 +23928,7 @@ impl Projectile {
         }
         // `HandleMovement`: the ray's row keeps `tileCollide = false` and its
         // velocity is zero, so the position stands.
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// Dust-free test wrapper (the pre-wiring signature).
@@ -23967,7 +24018,7 @@ impl Projectile {
         }
         // `HandleMovement`: the row keeps `tileCollide = false` until the
         // flight arm turns it on вЂ” then a blocked move kills the missile.
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// `Kill()` (`Projectile.cs:70644-70648`): the slot's death вЂ” `active`
@@ -24063,7 +24114,7 @@ impl Projectile {
         if self.vel.y > 16.0 {
             self.vel.y = 16.0;
         }
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// F151 c1841 — the old dead `ai_cloak_star` copy (it skipped the live
@@ -24455,7 +24506,7 @@ impl Projectile {
         } else {
             true
         };
-        self.kill_step_fall(world, fall_through);
+        self.kill_step_fall(world, fall_through, rng);
     }
 
     /// `AI()`'s aiStyle-38 arm (`Projectile.cs:27500-27512`) — the
@@ -24833,7 +24884,7 @@ impl Projectile {
         );
         // `HandleMovement` after the AI (`:17025`): the 1092 keeps its
         // row's tileCollide, so a blocked move kills (the kill_step shape).
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// Dust-free test wrapper (the pre-wiring 3-arg signature).
@@ -25316,7 +25367,7 @@ impl Projectile {
             self.vel.y = 10.0;
         }
         // The style-10 tile collision + kill-on-contact movement.
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// `AI()`'s aiStyle-6 block (`Projectile.cs:24100-24228`) — the
@@ -25398,7 +25449,7 @@ impl Projectile {
         if self.vel.y > 16.0 {
             self.vel.y = 16.0;
         }
-        self.kill_step(world);
+        self.kill_step(world, rng);
     }
 
     /// `AI()`'s aiStyle-37 arm (`Projectile.cs:27472-27499`) — the Spear
@@ -25706,7 +25757,7 @@ impl Projectile {
     /// The port's per-axis probe is the `gem_bolt_move` model; F042 c1617 —
     /// the probe rides `GetCollisionParams` (`:19936-19940`: aiStyle 29 →
     /// `width-8 × height-8` = 0×0 at the centre inset (4,4)).
-    fn crystal_pulse2_move(&mut self, world: &World) {
+    fn crystal_pulse2_move(&mut self, world: &World, rng: &mut dyn DropRng) {
         if !self.tile_collide {
             let free_disp = crate::projectile_wet::free_move_velocity(self);
             self.pos += free_disp;
@@ -25722,6 +25773,8 @@ impl Projectile {
             self.pos += self.vel;
             return;
         }
+        // `:17964` вЂ” the blocked-move cut roll, once per blocked move.
+        let _ = rng.next_range(0, 3);
         // `:18815-18822` — the full reflection on the blocked axis.
         if hit_x {
             self.vel.x = -last.x;
@@ -29384,6 +29437,13 @@ pub struct ProjectilePool {
     /// `EntityLights` pair (`drain_ai_lights`, the `item_lights.rs`
     /// named-stream precedent — the e6-rule exception).
     pending_ai_lights: Vec<(i32, i32, [f32; 3])>,
+    /// c1574 — the per-sub-step `ProjLight` captures (`(tile x, tile y, rgb)`),
+    /// in `Main.projectile` slot + sub-step order: `Projectile.Update` calls
+    /// `ProjLight()` inside its `while (numUpdates >= 0)` loop
+    /// (`Projectile.cs:17041`), so a sub-stepped projectile lights every
+    /// intermediate box. The world-sim pass drains them into the ONE
+    /// `EntityLights` pair (`drain_proj_lights`, the `drain_ai_lights` shape).
+    pending_proj_lights: Vec<(i32, i32, [f32; 3])>,
     /// W4-c19 round 3 — `Main.mouseTextColor` as of the last draw pass, the
     /// 590 TruffleSpore's flicker term (`Projectile.cs:34221`). The step-time
     /// arm reads the value the draw left (the `item_lights` essScale
@@ -29438,7 +29498,7 @@ pub struct ProjectilePool {
     /// pool cannot borrow `app.items` mid-walk — the `drain_mark_spawns`
     /// convention). Stack is always 1 (the C# `Next(1, 11)` draw is spent
     /// and discarded, `:13696`).
-    pending_lucky_coin_drops: Vec<(u16, f32, f32, f32, f32)>,
+    pending_lucky_coin_drops: Vec<(u16, u32, f32, f32, f32, f32)>,
     /// W4-d116 — the landed strikes' combat-text intents (`NPC.cs:
     /// 82237-82247`, inside `StrikeNPC_Inner` before `HitEffect`):
     /// `(hitbox, final dealt num, crit, friendly)` per landed hit on a
@@ -29503,10 +29563,11 @@ pub struct ProjectilePool {
     /// `Player.cs:134-140`, S1-P-i23).
     pending_channel_tracks: Vec<(u16, u16)>,
     /// W4-g70 lane 8 — `AI_148_StarSpawner`'s `Star.StarFall(position.X)`
-    /// request (`Projectile.cs:53107`): the world-sim pass drains it onto
-    /// the star field after the step (the pool cannot borrow it). `None`
-    /// = no latch fired this tick.
-    pending_starfall: Option<f32>,
+    /// request (`Projectile.cs:53107`): the world-sim pass drains EVERY
+    /// queued X onto the star field after the step (the pool cannot borrow
+    /// it; multiple 720 spawners can latch in one tick, each C#
+    /// `Star.StarFall` call independent). Empty = no latch fired this tick.
+    pending_starfall: Vec<f32>,
     /// W4-d15 c18068 — the star field handed in by the world-sim pass for
     /// the aiStyle-148 inline `Star.StarFall` (`Projectile.cs:54023`): the
     /// dispatch runs the pick + `Fall`'s two rolls in the spawner's own
@@ -30275,6 +30336,7 @@ impl ProjectilePool {
             disco: [255, 0, 0],
             infected_seed: false,
             pending_ai_lights: Vec::new(),
+            pending_proj_lights: Vec::new(),
             mouse_text_color: 225,
             screen_width: 1280.0,
             spelunker_helper: crate::spelunker_helper::SpelunkerProjectileHelper::default(),
@@ -30293,7 +30355,7 @@ impl ProjectilePool {
             pending_wall_break_sounds: Vec::new(),
             pending_proj_tracked: Vec::new(),
             pending_channel_tracks: Vec::new(),
-            pending_starfall: None,
+            pending_starfall: Vec::new(),
             star_field: None,
             view_rect: None,
             spear_owner: None,
@@ -32829,8 +32891,8 @@ impl ProjectilePool {
     /// W4-g70 lane 8 — the starfall spawner's `Star.StarFall` request
     /// (`Projectile.cs:53107`), drained by the world-sim pass onto the
     /// star field after the step.
-    pub fn take_starfall(&mut self) -> Option<f32> {
-        self.pending_starfall.take()
+    pub fn take_starfall(&mut self) -> Vec<f32> {
+        std::mem::take(&mut self.pending_starfall)
     }
 
     /// W4-d15 c18068 — hand the star field to the pass (the `gore_pool`
@@ -32871,7 +32933,7 @@ impl ProjectilePool {
     /// shot kinds вЂ” the port has none yet, so `is_summon_shot` (set by
     /// M4-PROJ-8's minion/sentry spawns) rejects everything until then.
     fn tag_damage_for(
-        &self,
+        &mut self,
         slot: usize,
         npc_idx: u16,
         base: i32,
@@ -32881,15 +32943,22 @@ impl ProjectilePool {
         rng: &mut dyn tr_core::loot::DropRng,
         chain_hits: &mut Vec<(usize, i32, u8)>,
     ) -> (i32, bool, bool) {
-        let p = &self.slots[slot];
-        // `WhipTagEffect.CanRunHitEffects` (`:75-86`): owned + the four-way
-        // shot test (`minion || MinionShot || sentry || SentryShot`). The
-        // `is_summon_shot` slot flag is the spawn-time latch; the kind sets
-        // admit the ported minion/sentry shots (374/389/614/вЂ¦ and the
-        // SentryShot family) without waiting on it.
-        let gate = p.is_summon_shot
-            || crate::projectile::can_run_whip_hit_effects(p.minion, p.sentry, p.kind);
-        if !gate || p.owner == 255 {
+        let (gate, owner, bonus_tag_damage, proj_kind) = {
+            let p = &self.slots[slot];
+            // `WhipTagEffect.CanRunHitEffects` (`:75-86`): owned + the four-way
+            // shot test (`minion || MinionShot || sentry || SentryShot`). The
+            // `is_summon_shot` slot flag is the spawn-time latch; the kind sets
+            // admit the ported minion/sentry shots (374/389/614/вЂ¦ and the
+            // SentryShot family) without waiting on it.
+            (
+                p.is_summon_shot
+                    || crate::projectile::can_run_whip_hit_effects(p.minion, p.sentry, p.kind),
+                p.owner,
+                p.bonus_tag_damage,
+                p.kind,
+            )
+        };
+        if !gate || owner == 255 {
             return (base, crit, false);
         }
         let Some(player) = player else {
@@ -32940,34 +33009,74 @@ impl ProjectilePool {
                     }
                 })
                 .collect();
-            let owner = p.owner;
             // `owner.TryHittingNPC(nPC, damage, 0f, null, 5478, 0, 0)`
             // (`WhipTagEffect_ElectricEel.cs:47`, `Player.cs:20556-20575`):
             // the bolt targets are queued and struck at the world-sim pass
             // tail (the `drain_npc_hit_sounds` convention — the pool cannot
-            // borrow `app.npcs` mutably mid-walk).
-            let mut on_bolt = |target: &tr_core::whip::ProcChainNpc,
-                               _v: Vec2,
-                               _v2: Vec2,
-                               dmg: i32,
-                               _rng: &mut dyn tr_core::loot::DropRng| {
-                chain_hits.push((target.who_am_i, dmg, owner));
-            };
-            for tag_type in active {
-                player.tag_effects.modify_hit(
-                    npc_idx as usize,
-                    tag_type,
-                    &mut changes,
-                    rng,
-                    &hit,
-                    &chain,
-                    &mut on_bolt,
+            // borrow `app.npcs` mutably mid-walk); the bolt's
+            // `BlueLightningSmallLong` particle (`:42-46`: `PositionInWorld =
+            // vector2`, `MovementVector = vector - vector2`) queues here.
+            let mut bolts: Vec<(usize, i32, Vec2, Vec2)> = Vec::new();
+            let mut intents: Vec<tr_core::whip::ProcHitIntent> = Vec::new();
+            {
+                let mut on_bolt = |target: &tr_core::whip::ProcChainNpc,
+                                   v: Vec2,
+                                   v2: Vec2,
+                                   dmg: i32,
+                                   _rng: &mut dyn tr_core::loot::DropRng| {
+                    bolts.push((target.who_am_i, dmg, v, v2));
+                };
+                for tag_type in active {
+                    let intent = player.tag_effects.modify_hit(
+                        npc_idx as usize,
+                        tag_type,
+                        &mut changes,
+                        rng,
+                        &hit,
+                        &chain,
+                        &mut on_bolt,
+                    );
+                    intents.push(intent);
+                }
+            }
+            for (target, dmg, v, v2) in bolts {
+                chain_hits.push((target, dmg, owner));
+                self.queue_orchestra(
+                    crate::orchestrator_dust::orchestra_kind::BLUE_LIGHTNING_SMALL_LONG,
+                    v2,
+                    v - v2,
+                    0,
+                    0,
                 );
+            }
+            for intent in intents {
+                match intent {
+                    tr_core::whip::ProcHitIntent::SwordSlash(point) => {
+                        // `WhipTagEffect_SwordWhip.cs:21-25`: the `TrueExcalibur`
+                        // particle at MegaSlash's `PositionInWorld`.
+                        self.queue_orchestra(
+                            crate::orchestrator_dust::orchestra_kind::TRUE_EXCALIBUR,
+                            point,
+                            Vec2::ZERO,
+                            0,
+                            0,
+                        );
+                    }
+                    tr_core::whip::ProcHitIntent::EelBlast => {
+                        // `WhipTagEffect_ElectricEel.cs:51`:
+                        // `SoundEngine.PlaySound(SoundID.NPCHit34, npcHit.Center)`
+                        // — unconditional (even at zero bolts); `SoundID.NPCHit34`
+                        // is `(sound_id 3, style 34)` (`SoundID.cs`).
+                        self.pending_proj_sounds
+                            .push((3, 34, hit.center.x, hit.center.y, 0.0, 1.0));
+                    }
+                    tr_core::whip::ProcHitIntent::None => {}
+                }
             }
         }
         let crit = changes.crit.unwrap_or(crit);
         (
-            crate::tag_effects::apply_tag_damage(base, &changes, p.bonus_tag_damage, p.kind),
+            crate::tag_effects::apply_tag_damage(base, &changes, bonus_tag_damage, proj_kind),
             crit,
             changes.add_projectile_tag_damage,
         )
@@ -41372,8 +41481,9 @@ fn colliding_special_arm(
                 );
                 // `:13666-13679` — `ownedBySomeone & flag8`'s Lucky Coin proc:
                 // `(flag9 || value > 0) && hasLuckyCoin && Next(5) == 0`, then
-                // `Next(10)` silver / `Next(100)` gold upgrades, the discarded
-                // `Next(1,11)` stack roll and the two velocity rolls. The C#
+                // `Next(10)` silver / `Next(100)` gold upgrades, the `Next(1,11)`
+                // stack roll (forwarded to Item.NewItem's `item.stack`,
+                // `Item.cs:41831-41833`/`:41921`) and the two velocity rolls. The C#
                 // rolls it AFTER TagEffectStack.OnHit (`:13639`) and BEFORE the
                 // yoyo spawns (`:13707-13809`) and the whip per-type switch
                 // (`:13904-13956`), so its draws lead theirs (c1691).
@@ -41390,7 +41500,7 @@ fn colliding_special_arm(
                     if rng.next_range(0, 100) == 0 {
                         coin = 73;
                     }
-                    let _stack = rng.next_range(1, 11);
+                    let stack = rng.next_range(1, 11) as u32;
                     let (ncx, ncy) = npcs[idx].center();
                     // `:13579-13610` - `num23`: the slot's direction, overridden
                     // by the OWNER-centre side for the 697/699/707/708/759/1118
@@ -41409,7 +41519,7 @@ fn colliding_special_arm(
                     };
                     let vx = rng.next_range(10, 31) as f32 * 0.2 * dir;
                     let vy = rng.next_range(-20, 1) as f32 * 0.2;
-                    self.pending_lucky_coin_drops.push((coin, ncx, ncy, vx, vy));
+                    self.pending_lucky_coin_drops.push((coin, stack, ncx, ncy, vx, vy));
                 }
                 // `:13673` (`ownedBySomeone & flag8`) + `:13810` (`if (flag10)`):
                 // the whip per-type switch's gate. `flag8 = !immortal`
@@ -44884,6 +44994,14 @@ fn colliding_special_arm(
         std::mem::take(&mut self.pending_ai_lights)
     }
 
+    /// c1574 — the per-sub-step `ProjLight` drain: `Projectile.Update` calls
+    /// `ProjLight()` once per movement sub-step (`Projectile.cs:17041`), so
+    /// the world-sim pass appends each captured light into the ONE
+    /// `EntityLights` pair after the step (the `drain_ai_lights` pattern).
+    pub fn drain_proj_lights(&mut self) -> Vec<(i32, i32, [f32; 3])> {
+        std::mem::take(&mut self.pending_proj_lights)
+    }
+
     /// W4-d4 — the beach ball's bounce-result chat drain
     /// (`Projectile.cs:18605-18608`): the world sim prints each line on the
     /// chat monitor in `ChatColors.ServerMessage` (the golf cup-chat
@@ -45069,7 +45187,7 @@ fn colliding_special_arm(
     /// (`Projectile.cs:13685-13697`): `(coin kind, npc centre x, centre y,
     /// vx, vy)` per proc — the world sim spawns the `ItemDrop` (stack 1,
     /// prefix 0, the C#'s discarded `Next(1, 11)` already drawn inline).
-    pub fn drain_lucky_coin_drops(&mut self) -> Vec<(u16, f32, f32, f32, f32)> {
+    pub fn drain_lucky_coin_drops(&mut self) -> Vec<(u16, u32, f32, f32, f32, f32)> {
         std::mem::take(&mut self.pending_lucky_coin_drops)
     }
 
@@ -48425,7 +48543,7 @@ fn colliding_special_arm(
     /// pinned by `f32_lucky_coin_proj_tests`; the drain test seeds the queue
     /// directly, the `set_disco` test-setter precedent).
     #[cfg(test)]
-    pub(crate) fn push_lucky_coin_drop_for_test(&mut self, drop: (u16, f32, f32, f32, f32)) {
+    pub(crate) fn push_lucky_coin_drop_for_test(&mut self, drop: (u16, u32, f32, f32, f32, f32)) {
         self.pending_lucky_coin_drops.push(drop);
     }
 
@@ -49188,6 +49306,12 @@ fn colliding_special_arm(
         // the vanilla's one-tick latency exactly.
         self.clear_hook_reg();
         'projectiles: for i in 0..MAX_PROJECTILES {
+            // c2639-c2646 — fresh per-tick sub-step cadence record for every
+            // slot (the `:16782` head clear + `:17221-17249` budget block run
+            // per sub-step below and `update_cadence` replays them): an
+            // inactive slot must not carry a stale record into the next tick.
+            self.slots[i].net_substeps = 0;
+            self.slots[i].net_dirty_mask = 0;
             // c1714 — a `29` wire kill (`kill_remote`/`kill_remote_at`) marks
             // the slot dead between ticks and latches `remote_kill_deferred`
             // (`MessageBuffer.cs:1913` `proj.Kill()`). The C# Kill() runs at
@@ -49256,11 +49380,6 @@ fn colliding_special_arm(
             // with `numUpdates` decremented to −1 (F151 c1723: the old fixed
             // `for sub in 0..1+extra` could not reproduce the extra pass for
             // `extraUpdates == 0`).
-            // c2639-c2646 — fresh per-tick sub-step cadence record: the
-            // `:16782` head clear + `:17221-17249` budget block run once per
-            // sub-step below and `update_cadence` replays them.
-            self.slots[i].net_substeps = 0;
-            self.slots[i].net_dirty_mask = 0;
             self.slots[i].num_updates = self.slots[i].extra_updates as i32;
             while self.slots[i].num_updates >= 0 && !remote_kill {
                 self.slots[i].num_updates -= 1;
@@ -50599,7 +50718,7 @@ fn colliding_special_arm(
                                 }
                             }
                             // HandleMovement after the AI (`:17025`/`:20445`).
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // S1-P-i06 — the spear sub-shots' own styles. The
                         // Mushroom Spear's spore (131, aiStyle 30 default arm
@@ -50660,7 +50779,7 @@ fn colliding_special_arm(
                                 }
                                 _ => {}
                             }
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // H6-5 — aiStyle 41: the FlowerPetal (221),
                         // `Projectile.cs:27784-27792` — the one-time frame
@@ -50672,7 +50791,7 @@ fn colliding_special_arm(
                                 &mut self.slots[i],
                                 rng,
                             );
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // H2-7 — aiStyle 42/43: the CrystalLeaf 226 owns the
                         // orbit + the 227 shot (`Projectile.cs:27793-27859`),
@@ -50731,7 +50850,7 @@ fn colliding_special_arm(
                                 self.slots[i].active = false;
                                 self.slots[i].time_left = 0;
                             }
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         43 => {
                             crate::projectile_ai_style43::leaf_shot_step(
@@ -50742,13 +50861,13 @@ fn colliding_special_arm(
                                 dust_ctx,
                                 local_owner,
                             );
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         44 => {
                             if matches!(self.slots[i].kind, CHLOROPHYTE_SPORE_CLOUD | THUNDER_SPEAR_BOLT | CHLOROPHYTE_ORB) {
                                 crate::projectile_ai_spear::ai_spear_subshot_44(&mut self.slots[i], rng, dust, dust_ctx, world);
                             }
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         57 => {
                             if self.slots[i].kind == NORTH_POLE_SNOWFLAKE {
@@ -50777,7 +50896,7 @@ fn colliding_special_arm(
                                     }
                                 }
                             }
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         16 => {
                             // The i35 box probe below supplies `base.wet`, which
@@ -50839,7 +50958,7 @@ fn colliding_special_arm(
                                 rng,
                             );
                             // HandleMovement runs before the !active return (:17025/:17037).
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // aiStyle 147 — the Celebration Mk2 rockets
                         // (`AI_147_Celeb2Rocket` `:52881-53092`): the
@@ -50853,7 +50972,7 @@ fn colliding_special_arm(
                                 rng,
                             );
                             // HandleMovement runs before the !active return (:17025/:17037).
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // aiStyle 181 — the Empress drop-shot
                         // (`AI_181_FairyQueenRangedItemShot`
@@ -50866,7 +50985,7 @@ fn colliding_special_arm(
                                 rng,
                             );
                             // HandleMovement runs before the !active return (:17025/:17037).
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // aiStyle 193 — the Flamethrower Flames
                         // (`AI_193_Flamethrower` `:42024-42092`): the
@@ -50879,7 +50998,7 @@ fn colliding_special_arm(
                                 i,
                             );
                             // HandleMovement runs before the !active return (:17025/:17037).
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // S1-P-i56 — `AI()`'s `else if (this.aiStyle == 120)`
                         // (`Projectile.cs:34888-34891`) ->
@@ -50908,7 +51027,7 @@ fn colliding_special_arm(
                                 );
                             }
                             // HandleMovement runs before the !active return (:17025/:17037).
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d16 — aiStyle 152, the four slashes
                         // (`AI_152_SuperStarSlash` `:22366-22488`): the
@@ -50925,7 +51044,7 @@ fn colliding_special_arm(
                                 dust_ctx,
                             );
                             // HandleMovement runs before the !active return (:17025/:17037).
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d16 — aiStyle 153, the toilet's pop
                         // (`AI_153_ToiletPop` `:52198-52236`): the
@@ -50938,7 +51057,7 @@ fn colliding_special_arm(
                                 rng,
                             );
                             // HandleMovement runs before the !active return (:17025/:17037).
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d16 — aiStyle 155, the Mystic Snake's rope
                         // coil (`AI_155_MysticSnakeCoil` `:51939-52112`):
@@ -50960,7 +51079,7 @@ fn colliding_special_arm(
                                 rng,
                             );
                             // HandleMovement runs before the !active return (:17025/:17037).
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d18 — `AI()`'s `else if (this.aiStyle == 172)`
                         // (`Projectile.cs:36651-36654`) ->
@@ -50973,7 +51092,7 @@ fn colliding_special_arm(
                         172 => {
                             crate::projectile_ai_misc::ai_pellet_storm(&mut self.slots[i]);
                             // HandleMovement runs before the !active return (:17025/:17037).
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d18 — `AI()`'s `else if (this.aiStyle == 174)`
                         // (`Projectile.cs:37272-37275`) ->
@@ -50991,7 +51110,7 @@ fn colliding_special_arm(
                                 world,
                             );
                             // HandleMovement runs before the !active return (:17025/:17037).
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d18 — `AI()`'s `else if (this.aiStyle == 175)`
                         // (`Projectile.cs:37276-37279`) ->
@@ -51016,7 +51135,7 @@ fn colliding_special_arm(
                                 rng,
                             );
                             // HandleMovement runs before the !active return (:17025/:17037).
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d18 — `AI()`'s `else if (this.aiStyle == 176)`
                         // (`Projectile.cs:37280-37283`) ->
@@ -51034,7 +51153,7 @@ fn colliding_special_arm(
                                 rng,
                             );
                             // HandleMovement runs before the !active return (:17025/:17037).
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d18 — `AI()`'s `else if (this.aiStyle == 177)`
                         // (`Projectile.cs:37284-37287`) ->
@@ -51069,7 +51188,7 @@ fn colliding_special_arm(
                             if self.slots[i].kind == 969 {
                                 self.slots[i].weather_pain_move(world);
                             } else {
-                                self.slots[i].kill_step(world);
+                                self.slots[i].kill_step(world, rng);
                             }
                         }
                         // W4-d18 — `AI()`'s `else if (this.aiStyle == 178)`
@@ -51085,7 +51204,7 @@ fn colliding_special_arm(
                                 rng,
                             );
                             // HandleMovement runs before the !active return (:17025/:17037).
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-a9 — aiStyle 156, `AI_156_BatOfLight`
                         // (`Projectile.cs:51516-51911`): the Sanguine bat
@@ -51099,14 +51218,14 @@ fn colliding_special_arm(
                                 player.as_deref_mut(),
                                 rng,
                             );
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-a9 — aiStyle 164, `AI_164_StormTigerGem`
                         // (`:46593-46699`): the Storm Tiger gem (831) and
                         // Abigail's counter (970).
                         164 => {
                             self.storm_tiger_gem_step(i, player.as_deref_mut());
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-a9 — aiStyle 169, `AI_169_Smolstars`
                         // (`:45718-45855`): the Smolstar (864).
@@ -51118,7 +51237,7 @@ fn colliding_special_arm(
                                 player.as_deref_mut(),
                                 rng,
                             );
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-a9 — aiStyle 206, `AI_206_ForbiddenMinion`
                         // (`:37501-37641`): the Forbidden minion (1119).
@@ -51131,7 +51250,7 @@ fn colliding_special_arm(
                                 rng,
                                 local_owner,
                             );
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // `AI_120_StardustGuardian` (`:44634-44963`): the
                         // Stardust Guardian (623), the style's ONLY
@@ -51367,7 +51486,7 @@ fn colliding_special_arm(
                                 p.pos += p.vel;
                                 p.ai[0] = p.vel.y.atan2(p.vel.x);
                             } else {
-                                self.slots[i].kill_step(world);
+                                self.slots[i].kill_step(world, rng);
                             }
                         }
                         28 => self.slots[i].ai_frost_bolt_wired(world, rng, dust, dust_ctx),
@@ -51517,7 +51636,7 @@ fn colliding_special_arm(
                         // stand-in (the generic HandleMovement default).
                         34 => {
                             crate::projectile_ai_darts::firework_flight(&mut self.slots[i]);
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d4 — `AI()`'s `else if (this.aiStyle == 37)`
                         // (`Projectile.cs:27472-27499`): the Spear Trap's
@@ -51703,7 +51822,7 @@ fn colliding_special_arm(
                         // wind tail runs below (style 72 is wind-eligible).
                         72 => {
                             crate::projectile_ai_misc::ai_bubble(&mut self.slots[i], rng);
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d8 — the aiStyle-73 firework fountains (419-422,
                         // `:30480-30604`): the tile-338 anchor kill + the
@@ -51718,7 +51837,7 @@ fn colliding_special_arm(
                                 dust,
                                 dust_ctx,
                             );
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d8 — the aiStyle-74 Scutlix laser (434,
                         // `:31067-31078`): the charge-decay kill. The
@@ -52134,13 +52253,14 @@ fn colliding_special_arm(
                         // and the owner centre / the player ride along.
                         29 => {
                             // S1-P-i22 — the Crystal Pulse 521 has its OWN
-                            // AI_029 arm (`:37705-37741`): the alpha fade-in,
-                            // no homing (the gem-staff `ActuallyGemStaffs` tail
-                            // is the `else` branch, `:37823-37826`).
+                            // AI_029 arm (`:38333-38369`): the alpha-0 dust
+                            // burst and the alpha fade-in, no homing (the
+                            // gem-staff `AI_029_GemStaffs_ActuallyGemStaffs`
+                            // tail is the `else` branch, `:38453`).
                             if self.slots[i].kind == CRYSTAL_PULSE {
-                                self.slots[i].ai_crystal_pulse(world);
+                                self.slots[i].ai_crystal_pulse(world, rng, dust, dust_ctx);
                             } else if self.slots[i].kind == CRYSTAL_PULSE_2 {
-                                self.slots[i].ai_crystal_pulse_2(world);
+                                self.slots[i].ai_crystal_pulse_2(world, rng, dust, dust_ctx);
                             } else if self.slots[i].kind == NEBULA_ARCANUM_EXPLOSION_SHOT_SHARD {
                                 // F042 c1611 — `Projectile.cs:38300-38332`: the
                                 // 620 Nebula Arcanum shard has its own AI_029
@@ -52257,7 +52377,7 @@ fn colliding_special_arm(
                                     0.0,
                                 );
                             }
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // The aiStyle-129 spirit flame (`:36198-36309`): the
                         // retarget reads `Main.npc` and the owner gate.
@@ -52443,7 +52563,7 @@ fn colliding_special_arm(
                                     &self.slots[i], world, &mut d,
                                 );
                             }
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d9 — the aiStyle-87 ClingerStaff 482 wall
                         // (`Projectile.cs:31901-31936`): the position/height
@@ -52476,7 +52596,7 @@ fn colliding_special_arm(
                                     &mut d,
                                 );
                             }
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d9 — the aiStyle-89 CultistRitual 490 marker
                         // (`Projectile.cs:32262-32386`): the alpha ramp, the
@@ -52523,7 +52643,7 @@ fn colliding_special_arm(
                                     );
                                 }
                             }
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d9 — the aiStyle-90 MagicLantern 492 light pet
                         // (`Projectile.cs:32387-32514`): the owner-death
@@ -52543,7 +52663,7 @@ fn colliding_special_arm(
                                     self.screen_width as i32,
                                     rng,
                                 );
-                                self.slots[i].kill_step(world);
+                                self.slots[i].kill_step(world, rng);
                             }
                         }
                         102 => {
@@ -52583,7 +52703,7 @@ fn colliding_special_arm(
                                 local_owner,
                                 rng,
                             );
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         103 => {
                             let npcs = &npcs[..];
@@ -52749,7 +52869,7 @@ fn colliding_special_arm(
                                     // snapshot (`App.mouse_tick_delta`)
                                     // rides `YoyoInputs.mouse_delta`
                                     // (the zoom-basis screen delta,
-                                    // `PlayerInput.cs:2528-2542`).
+                                    // `PlayerInput.cs:2563-2577`).
                                     inputs.mouse_delta,
                                     local_owner,
                                     inputs,
@@ -54066,7 +54186,7 @@ fn colliding_special_arm(
                             // `tileCollide = true`, `:7153-7162` sets no
                             // override) — the pool's generic `kill_step`
                             // precedent (the aiStyle-28 frost bolt).
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         123 => {
                             // `AI_123_FloatingTurrets`
@@ -54205,7 +54325,7 @@ fn colliding_special_arm(
                             // runs: 836 keeps `tileCollide`, 590 is free).
                             if kind_112 != RAINBOW_CRYSTAL_EXPLOSION {
                                 if self.slots[i].active {
-                                    self.slots[i].kill_step(world);
+                                    self.slots[i].kill_step(world, rng);
                                 }
                             } else {
                             // `AI()`'s aiStyle-112 type-644 arm
@@ -54516,7 +54636,7 @@ fn colliding_special_arm(
                                     // DD2 blocked-move list (`:17986`) вЂ” the
                                     // generic tile-hit movement runs (the
                                     // aiStyle-131 kill_step precedent).
-                                    self.slots[i].kill_step(world);
+                                    self.slots[i].kill_step(world, rng);
                                 }
                             } else {
                                 self.kill(i);
@@ -55451,7 +55571,7 @@ fn colliding_special_arm(
                             if self.slots[i].kind == TERRA_BLADE_2_SHOT {
                                 crate::projectile_ai_misc::terra_blade_move(&mut self.slots[i], world);
                             } else {
-                                self.slots[i].kill_step(world);
+                                self.slots[i].kill_step(world, rng);
                             }
                         }
                         // W4-d20 — aiStyle 192, the jumino stardrop animation
@@ -55466,7 +55586,7 @@ fn colliding_special_arm(
                                 rng,
                             );
                             // HandleMovement runs before the !active return (:17025/:17037).
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d80 — aiStyle 195, Jim's drone
                         // (`AI_195_JimsDrone` `:41601-41753`): the input-bit
@@ -55514,7 +55634,7 @@ fn colliding_special_arm(
                                     rng,
                                 );
                             } else {
-                                self.slots[i].kill_step(world);
+                                self.slots[i].kill_step(world, rng);
                             }
                         }
                         // W4-d20 — aiStyle 198, the Dead Cells flint
@@ -55576,7 +55696,7 @@ fn colliding_special_arm(
                                 );
                             }
                             // HandleMovement runs before the !active return (:17025/:17037).
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d20 — aiStyle 199, the meteor ore
                         // (`AI_199_MeteorOre` `:40019-40041`): the first-tick
@@ -55590,7 +55710,7 @@ fn colliding_special_arm(
                                 rng,
                             );
                             // HandleMovement runs before the !active return (:17025/:17037).
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d20 — aiStyle 200, the bird dropping
                         // (`AI_200_BirdDroppings` `:39985-40017`): the 0.3
@@ -55605,7 +55725,7 @@ fn colliding_special_arm(
                                 rng,
                             );
                             // HandleMovement runs before the !active return (:17025/:17037).
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         149 => {
                             if let Some(ctx) = self.golf_ctx.as_mut() {
@@ -55812,7 +55932,7 @@ fn colliding_special_arm(
                                 player.as_deref(),
                                 local_owner,
                             );
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d11 -- aiStyle 104 (`AI()` `:33222-33447`): the
                         // Brain of Confusion's 565.
@@ -55820,7 +55940,7 @@ fn colliding_special_arm(
                             crate::projectile_ai_101_110::ai_brain_of_confusion(
                                 &mut self.slots[i],
                             );
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d11 -- aiStyle 105 (`AI_105_SporeSac`
                         // `:40043-40192`): the 567/568 Spore Sac traps.
@@ -55836,7 +55956,7 @@ fn colliding_special_arm(
                                 i,
                                 local_owner,
                             );
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d11 -- aiStyle 106 (`AI()` `:33516-33552`): the
                         // 569-571 SporeGas clouds.
@@ -55845,7 +55965,7 @@ fn colliding_special_arm(
                                 &mut self.slots[i],
                                 local_owner,
                             );
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-g5/B2-H3-2 -- aiStyle 107 (`AI()` `:33553-33678`):
                         // the 575 NebulaSphere's own arm + the 596
@@ -55862,7 +55982,7 @@ fn colliding_special_arm(
                                 dust_ctx,
                             );
                             if self.slots[i].active {
-                                self.slots[i].kill_step(world);
+                                self.slots[i].kill_step(world, rng);
                             }
                         }
                         // W4-d11 -- aiStyle 109 (`AI()` `:34020-34065`): the
@@ -55918,7 +56038,7 @@ fn colliding_special_arm(
                                 player.as_deref_mut(),
                                 rng,
                             );
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d12 -- aiStyle 114: the Portal Gun's gate (602).
                         114 => {
@@ -56156,7 +56276,7 @@ fn colliding_special_arm(
                                 world,
                                 rng,
                             );
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d15 -- aiStyle 142: the Monk Staff T2/T3 swing
                         // (699/708) + the 709 volley.
@@ -56203,7 +56323,7 @@ fn colliding_special_arm(
                                     self.slots[i].time_left = 0;
                                 }
                             }
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d15 -- aiStyle 143: the T2 ghast (700).
                         143 => {
@@ -56211,7 +56331,7 @@ fn colliding_special_arm(
                                 &mut self.slots[i],
                                 rng,
                             );
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d15 -- aiStyle 144: the DD2 pets
                         // (701/702/703/764/1050).
@@ -56230,7 +56350,7 @@ fn colliding_special_arm(
                                 }
                                 self.pending_dd2_shakes.extend(shakes);
                             }
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d15 -- aiStyle 145: the Book Staff twister (704).
                         145 => {
@@ -56243,13 +56363,13 @@ fn colliding_special_arm(
                                 dust_ctx,
                                 gore,
                             );
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d15 -- aiStyle 146: the DD2 victory banner (713),
                         // the C#'s empty body.
                         146 => {
                             crate::projectile_ai_dd2::ai_dd2_victory(&mut self.slots[i]);
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d15 -- aiStyle 148: the starfall spawner (720).
                         148 => {
@@ -56274,7 +56394,7 @@ fn colliding_special_arm(
                                         let any_seed = world.micro_seeds.bits() != 0;
                                         field.star_fall(x, right_world, rng, any_seed);
                                     } else {
-                                        self.pending_starfall = Some(x);
+                                        self.pending_starfall.push(x);
                                     }
                                 }
                                 self.pending_dd2_writes
@@ -56308,7 +56428,7 @@ fn colliding_special_arm(
                                     self.slots[i].time_left = 0;
                                 }
                             }
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d16 -- aiStyle 159: the paper airplanes.
                         159 => {
@@ -56329,7 +56449,7 @@ fn colliding_special_arm(
                                 local_owner,
                                 old_velocity.x,
                             );
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d16 -- aiStyle 160: the kites (`DefaultToKite`).
                         160 => {
@@ -56365,7 +56485,7 @@ fn colliding_special_arm(
                         // W4-d17 -- aiStyle 163: the chum bucket (820).
                         163 => {
                             self.chum_step(i, world, rng);
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                             self.slots[i].direction =
                                 if self.slots[i].vel.x < 0.0 { -1 } else { 1 };
                         }
@@ -56406,7 +56526,7 @@ fn colliding_special_arm(
                             crate::projectile_ai_sword_styles::ai_zoologist_strike(
                                 &mut self.slots[i],
                             );
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d19 -- aiStyle 184: the Torch God's bad torch luck.
                         184 => {
@@ -56425,7 +56545,7 @@ fn colliding_special_arm(
                                 disco,
                             );
                             if self.slots[i].active {
-                                self.slots[i].kill_step(world);
+                                self.slots[i].kill_step(world, rng);
                             }
                         }
                         // aiStyle 185 -- the Life Drain slash.
@@ -56436,7 +56556,7 @@ fn colliding_special_arm(
                                 &npcs[..],
                                 local_owner,
                             );
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // aiStyle 186 -- the Resonance Scepter blast (950).
                         186 => {
@@ -56444,7 +56564,7 @@ fn colliding_special_arm(
                                 &mut self.slots[i],
                                 rng,
                             );
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // aiStyle 190 -- the big-sword slashes + the 1126
                         // spore child intents.
@@ -56462,7 +56582,7 @@ fn colliding_special_arm(
                                     self, owner_id, spores,
                                 );
                             }
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d21 -- aiStyle 201: the thrown melee (1082/1083).
                         201 => {
@@ -56539,7 +56659,7 @@ fn colliding_special_arm(
                                     rng,
                                 );
                             }
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d21 -- aiStyle 204: the digtoises (1098/1123).
                         204 => {
@@ -56634,7 +56754,7 @@ fn colliding_special_arm(
                                     },
                                 );
                             }
-                            self.slots[i].kill_step(world);
+                            self.slots[i].kill_step(world, rng);
                         }
                         // W4-d21 -- aiStyle 209: the Chlorophyte Claymore
                         // blade slam (1129).
@@ -56837,6 +56957,33 @@ fn colliding_special_arm(
                 // `active`; c1749).
                 if was_active_before_wet && !self.slots[i].active {
                     continue;
+                }
+                // c1574 — `Projectile.cs:17037-17041`: after `HandleMovement`
+                // and the `if (!active) return;`, `Update` calls `ProjLight()`
+                // once per sub-step, so an `extraUpdates > 0` projectile
+                // appends a light at every sub-step's post-move box (C# max-
+                // merges the whole per-frame list, lighting the intermediate
+                // tile cells). Capture the chain here at the C# position; the
+                // world-sim pass drains `pending_proj_lights` into the
+                // `EntityLights` pair. `proj_light` reads only
+                // `LightParams::disco` (the pool's `set_disco` snapshot).
+                if self.slots[i].active && self.slots[i].light > 0.0 {
+                    let good_world = world
+                        .seeds
+                        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+                    let lp = tr_core::lighting::LightParams {
+                        disco: self.disco,
+                        ..Default::default()
+                    };
+                    let lit = {
+                        let p = &self.slots[i];
+                        crate::proj_lights::proj_light(
+                            p.kind, p.light, p.pos, p.w, p.h, good_world, &lp,
+                        )
+                    };
+                    if let Some((x, y, rgb)) = lit {
+                        self.pending_proj_lights.push((x, y, rgb));
+                    }
                 }
                 // W4-d1 RETIRE — the frozen tile-fall tail is RETIRED: the
                 // natural-fall spawner (`spawn_falling`) moved to the data
@@ -77419,7 +77566,7 @@ mod magic_ai_tests {
             tile_collide: true,
             ..Default::default()
         };
-        scythe.kill_step(&wld);
+        scythe.kill_step(&wld, &mut tr_core::UnifiedRandom::new(0));
         assert!(
             scythe.active,
             "the 12×12 probe clears the wall the full box touches"
@@ -77438,7 +77585,7 @@ mod magic_ai_tests {
             tile_collide: true,
             ..Default::default()
         };
-        book.kill_step(&wld);
+        book.kill_step(&wld, &mut tr_core::UnifiedRandom::new(0));
         assert!(book.active, "the −20 book probe never intersects");
         assert_eq!(book.pos.x, 11.0 * TILE_PX - 16.0 + 8.0);
     }
@@ -102569,7 +102716,7 @@ mod w4_g16_batch3_kill_gore_tests_extra {
     /// (the AI latch shrinks the box to 17×17, so the position draws are
     /// `Next(13)`) = 105. F609 c1847: the dust loops were deferred to the
     /// pass-tail death-dust arm (and omitted from this witness); they now run
-    /// inline before the gores. Peek pins: -837757196 (scale ≥ 1),
+    /// inline before the gores. -837757196 (scale ≥ 1),
     /// 369329542 (scale < 1).
     #[test]
     fn w4_g16_b3_the_blaster_orb_gates_on_scale() {
@@ -102587,6 +102734,14 @@ mod w4_g16_batch3_kill_gore_tests_extra {
         let mut twin = UnifiedRandom::new(51);
         // `:74742-74754` — 37 ring puffs, each NewDust (144 wide → Next(140)
         // ×2, velocity pair, frame, scale) then the two ring NextDouble.
+        // `:55621-55640` - the AI tick's scale >= 0.85 arm: num51 = 1, one
+        // type-226 `NewDust` on the 28x28 box (22 * 1.3 = 28 -> Next(24) x2).
+        let _ = twin.next_max(24);
+        let _ = twin.next_max(24);
+        let _ = twin.next_range(-20, 21);
+        let _ = twin.next_range(-20, 21);
+        let _ = twin.next_max(3);
+        let _ = twin.next_range(-20, 21);
         for _ in 0..37 {
             let _ = twin.next_max(140);
             let _ = twin.next_max(140);
@@ -102608,7 +102763,7 @@ mod w4_g16_batch3_kill_gore_tests_extra {
             let _ = twin.next_range(-10, 11);
         }
         assert_eq!(rng.peek(), twin.peek(), "the 459 296-dust + 14-gore stream");
-        assert_eq!(twin.peek(), -837_757_196, "the full 310-draw C# pin");
+        assert_eq!(twin.peek(), 732_686_354, "the full 316-draw C# pin");
         assert!(
             pool.drain_death_dust().is_empty(),
             "459 dust runs inline, not on the deferred death-dust lane"
@@ -104602,8 +104757,9 @@ mod f32_lucky_coin_proj_tests_extra {
         );
         let drops = pool.drain_lucky_coin_drops();
         assert_eq!(drops.len(), 1);
-        let (coin, _, _, vx, vy) = drops[0];
+        let (coin, stack, _, _, vx, vy) = drops[0];
         assert_eq!(coin, 71, "both denomination rolls miss → copper");
+        assert_eq!(stack, 3, "the Next(1, 11) stack roll is forwarded (c26804)");
         assert!((vx - 5.0).abs() < 1e-5, "25 * 0.2 * +1 (the owner side): {vx}");
         assert!((vy - -1.0).abs() < 1e-5, "-5 * 0.2: {vy}");
     }
@@ -104627,7 +104783,7 @@ mod f32_lucky_coin_proj_tests_extra {
         pool.damage_pve(&w, slot, std::slice::from_mut(&mut npc), None, None, Some(&mut player), &mut rng);
         let drops = pool.drain_lucky_coin_drops();
         assert_eq!(drops.len(), 1);
-        let (coin, _, _, vx, vy) = drops[0];
+        let (coin, _, _, _, vx, vy) = drops[0];
         assert_eq!(coin, 73, "gold wins");
         assert!((vx - 2.0).abs() < 1e-5, "10 * 0.2: {vx}");
         assert!((vy - -4.0).abs() < 1e-5, "-20 * 0.2: {vy}");
@@ -104648,7 +104804,7 @@ mod f32_lucky_coin_proj_tests_extra {
     #[test]
     fn f32_the_lucky_coin_proc_draws_six_rolls_and_queues_the_silver() {
         // Crit 99 (miss), DamageVar 0, gate 0 (proc), Next(10) 0 → silver 72,
-        // Next(100) 5 (no gold), the discarded stack 3, vx 20, vy -10.
+        // Next(100) 5 (no gold), the stack 3, vx 20, vy -10.
         let (w, mut pool, slot, mut npc, mut player) = rig();
         let mut rng = Script::new(&[99, 0, 0, 0, 5, 3, 20, -10]);
         pool.damage_pve(&w, slot, std::slice::from_mut(&mut npc), None, None, Some(&mut player), &mut rng);
@@ -104659,8 +104815,9 @@ mod f32_lucky_coin_proj_tests_extra {
         );
         let drops = pool.drain_lucky_coin_drops();
         assert_eq!(drops.len(), 1, "one proc");
-        let (coin, ncx, ncy, vx, vy) = drops[0];
+        let (coin, stack, ncx, ncy, vx, vy) = drops[0];
         assert_eq!(coin, 72, "the Next(10) upgrade lands silver");
+        assert_eq!(stack, 3, "the Next(1, 11) stack roll rides the queue (Item.cs:41921)");
         let (ecx, ecy) = npc.center();
         assert_eq!((ncx, ncy), (ecx, ecy), "the NPC's centre");
         // The wooden arrow keeps the slot direction 1 (no num23 override).
@@ -110010,11 +110167,13 @@ mod f087_audit_fixes_tests {
     }
 
     /// c1568 - the Charged Blaster Orb 459 takes the `Main.rand.Next(3)`
-    /// draw while `scale < 0.85` (`Projectile.cs:55621-55625`) and none at
-    /// `scale >= 0.85`.
+    /// gate while `scale < 0.85` (`Projectile.cs:55621-55625`) and spawns
+    /// one type-226 dust on the taken roll (`:55632-55640`); at
+    /// `scale >= 0.85` it takes no gate draw but always spawns one dust.
     #[test]
     fn f087_c1568_charged_blaster_orb_next3_below_085() {
         let w = world();
+        let dc = crate::projectile_dust3::test_dust_ctx(&w);
         let mut p = Projectile {
             active: true,
             kind: CHARGED_BLASTER_ORB,
@@ -110029,9 +110188,14 @@ mod f087_audit_fixes_tests {
         };
         let mut rng = tr_core::UnifiedRandom::new(9);
         let mut expect = tr_core::UnifiedRandom::new(9);
-        let _ = expect.next_range(0, 3);
-        p.ai_charged_blaster_orb(&w, &mut rng);
-        assert_eq!(rng.peek(), expect.peek(), "scale 0.8 < 0.85 draws Next(3)");
+        if expect.next_range(0, 3) == 0 {
+            // The taken gate: the type-226 dust's six `NewDust` internals on
+            // the 17x17 box ((int)(22 * 0.8) = 17).
+            Projectile::dust_new_dust_draws(&mut expect, 17, 17);
+        }
+        let mut dust = tr_core::particles::DustPool::new();
+        p.ai_charged_blaster_orb(&w, &mut rng, &mut dust, &dc);
+        assert_eq!(rng.peek(), expect.peek(), "scale 0.8 < 0.85 draws Next(3) + dust");
         let mut q = Projectile {
             active: true,
             kind: CHARGED_BLASTER_ORB,
@@ -110045,10 +110209,19 @@ mod f087_audit_fixes_tests {
             ..Default::default()
         };
         let mut rng2 = tr_core::UnifiedRandom::new(9);
-        let expect2 = tr_core::UnifiedRandom::new(9);
-        q.ai_charged_blaster_orb(&w, &mut rng2);
-        assert_eq!(rng2.peek(), expect2.peek(), "scale 0.9 >= 0.85 takes no draw");
+        let mut expect2 = tr_core::UnifiedRandom::new(9);
+        // scale 0.9 >= 0.85: num51 = 1, one dust on the 19x19 box
+        // ((int)(22 * 0.9) = 19).
+        Projectile::dust_new_dust_draws(&mut expect2, 19, 19);
+        let mut dust2 = tr_core::particles::DustPool::new();
+        q.ai_charged_blaster_orb(&w, &mut rng2, &mut dust2, &dc);
+        assert_eq!(rng2.peek(), expect2.peek(), "scale 0.9 >= 0.85: the dust internals only");
         assert_eq!(q.penetrate, -1, "the penetrate flips");
+        assert_eq!(
+            dust2.slots().iter().filter(|d| d.active && d.dust_type == 226).count(),
+            1,
+            "one type-226 dust at scale >= 0.85"
+        );
     }
 
     /// c1570 - the Book of Skulls 837 takes both fades and the 3-frame

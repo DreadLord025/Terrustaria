@@ -911,6 +911,17 @@ mod tests {
         assert!(npcs[0].buffs.has_buff(323), "the victim burns (:14374)");
         // bonus = (70 + 10×1) × max(melee 1, ranged 1) = 80.
         assert_eq!(dmg, 90, "10 + 80 (:14364-14375)");
+        // `:14387` — the owner-side Item20 cue carries pitchOffset 0.08 and
+        // the default volumeScale 1.0 (the three-argument C# overload), and
+        // its case-2 pitch roll was drawn inline.
+        let cues = pool.drain_striking_sounds();
+        let owner_cue = cues
+            .iter()
+            .find(|s| s.style == "Item20")
+            .expect("owner Item20 cue");
+        assert_eq!(owner_cue.pitch_offset, 0.08);
+        assert_eq!(owner_cue.volume_scale, 1.0);
+        assert!(owner_cue.pitch_roll.is_some(), "pitch roll drawn inline");
     }
 
     /// `:14295-14297` — the melee strike's projectile damage scales by

@@ -267,8 +267,9 @@ pub(crate) fn shine_light(p: &crate::player::Player) -> Option<(i32, i32, [f32; 
 /// dust branch ahead of it (`:468-490`) rides the fixed step as
 /// [`crate::item_dust::shimmered_sparkle`] (`world_sim/items.rs:931-939`,
 /// inside the `!was_grabbed && shimmered` arm), so this light half feeds from
-/// the frame pass beside [`item_light`] without touching the `UpdateItems`
-/// stream.
+/// the same fixed step (the `UpdateItems` stream, right after
+/// `shimmer_phase`) with the pre-ramp snapshot, before `item_light` on the
+/// frame pass.
 pub(crate) fn shimmer_light(
     shimmered: bool,
     shimmer_time: f32,
@@ -605,6 +606,24 @@ mod tests {
     }
 
     #[test]
+    fn shine_lights_through_the_production_update_on_the_expiry_tick() {
+        // c5453/c5454 — `Player.Update` runs `UpdateBuffs` (`Player.cs:25747`,
+        // Shine arm `:10068-10071`) before the expired-buff purge
+        // (`:25791-25797`), so the 1 → 0 tick still emits; the next tick is
+        // dark. The fixed tick stores the source in `Player::shine_light`.
+        let w = tr_core::World::new("t".into(), 64, 800);
+        let mut p = crate::player::Player::spawn(&w);
+        p.buffs.add_buff(11, 1);
+        p.update(&w, crate::player::PlayerInput::default());
+        let (x, y, rgb) = p.shine_light.expect("the expiry tick still emits");
+        let (cx, cy) = p.center();
+        assert_eq!((x, y), (cx as i32 / 16, cy as i32 / 16));
+        assert_eq!(rgb, [0.8, 0.95, 1.0]);
+        p.update(&w, crate::player::PlayerInput::default());
+        assert!(p.shine_light.is_none(), "the purged buff no longer emits");
+    }
+
+    #[test]
     fn a_dry_torch_item_lights_its_center_tile() {
         // Id 1970 at world (160, 176) with the 16 px box: center x = 168,
         // 168 / 16 = 10.5 -> tile 10; center y = 184, / 16 = 11.5 -> tile 11.
@@ -766,5 +785,56 @@ mod tests {
         assert_eq!(lights.visible().len(), 1);
         assert_eq!(lights.visible()[0].x, 3);
         assert_ne!(lights.key(), before, "the key follows the visible list");
+    }
+
+    #[test]
+    fn paused_capture_and_clock_reproduce_apply_per_frame_lights() {
+        // c5451/c5452 — `ApplyPerFrameLights` (`LightingEngine.cs:211-238`) and
+        // `ILightingEngine.AddLight`'s `<= 8` freshness window (`:51-57`).
+        let mut lights = EntityLights::default();
+        lights.set_frame(false, 1, false);
+        lights.add(1, 1, [0.1, 0.1, 0.1]);
+        lights.end_frame(); // count 1 != stamp 0: swap in, stamp 1
+        assert_eq!(lights.visible().len(), 1);
+        // Paused: add drops (`Lighting.cs:163`) and `end_frame` keeps the last
+        // unpaused list (the `_oldPerFrameLights` arm, :214-217).
+        lights.set_frame(true, 1, false);
+        lights.add(2, 2, [0.2, 0.2, 0.2]);
+        lights.end_frame();
+        assert_eq!(lights.visible().len(), 1);
+        assert_eq!(lights.visible()[0].x, 1);
+        // New update (count != stamp): swap, clear, stamp.
+        lights.set_frame(false, 2, false);
+        lights.add(3, 3, [0.3, 0.3, 0.3]);
+        lights.end_frame();
+        assert_eq!(lights.visible()[0].x, 3);
+        // Same update (count == stamp): applies `_oldPerFrameLights` (previous)
+        // and only clears `_perFrameLights` (`:214-217`, `:235`).
+        lights.set_frame(false, 2, false);
+        lights.add(4, 4, [0.4, 0.4, 0.4]);
+        lights.end_frame();
+        assert_eq!(lights.visible().len(), 1);
+        assert_eq!(lights.visible()[0].x, 3);
+        // Freshness window: more than 8 updates after the stamp drops the add
+        // (`LightingEngine.cs:53`).
+        lights.set_frame(false, 12, false);
+        lights.add(5, 5, [0.5, 0.5, 0.5]);
+        lights.end_frame(); // count 12 != stamp 2: swaps the empty current in
+        assert!(lights.visible().is_empty(), "late source dropped (> 8)");
+        // Capture: no swap / clear / stamp (`:229-237`); with count != stamp
+        // the applied list is `_perFrameLights` (current).
+        lights.set_frame(false, 13, true);
+        lights.add(6, 6, [0.6, 0.6, 0.6]);
+        lights.end_frame();
+        assert_eq!(lights.visible()[0].x, 6);
+        lights.set_frame(false, 13, true);
+        lights.add(7, 7, [0.7, 0.7, 0.7]);
+        lights.end_frame();
+        assert_eq!(lights.visible().last().unwrap().x, 7);
+        // Capture ends: the next pass swaps the accumulated list and stamps.
+        lights.set_frame(false, 13, false);
+        lights.end_frame(); // count 13 != stamp 12
+        assert_eq!(lights.visible().len(), 2);
+        assert_eq!(lights.visible()[0].x, 6);
     }
 }

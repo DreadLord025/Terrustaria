@@ -959,7 +959,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         // `TileDrawing._rand` stream, so the capture family renders/consumes
         // Tile2 (non-solid) before Tile (solid) (c0393).
         tr_render::render_to_targets_tile2_first(
-            capture_family,
+            &mut *capture_family,
             &gpu.device,
             &gpu.queue,
             true,
@@ -1442,6 +1442,9 @@ fn render_capture_layer(
                 renderer, cw.world, cw.lookups, cw.atlas, cw.light,
                 cw.style, cw.anim_time, x0, y0, x1, y1,
                 show_invisible, cw.params.disco, &mut stats,
+                // `Main.shimmerAlpha == 1f` bails out of `DrawBlack`
+                // (`Main.cs:59569`), so the wall black is skipped too.
+                cw.shimmer_alpha == 1.0,
             );
             renderer.render_world_only(gpu, view, layer_cam.to_array(), cam.zoom, cw.anim_time, None);
         }
@@ -2556,5 +2559,29 @@ mod tests {
         let layer = &src[src.find("fn render_capture_layer(").unwrap()..src.find("fn draw_capture_tiles(").unwrap()];
         assert!(layer.contains("let tile_cam = screen_position + chunk_screen * 0.5;"));
         assert!(layer.contains("let tile_screen = chunk_screen;"));
+    }
+
+    /// p01184 — the capture tile pass reads the live perspective player
+    /// (Spelunker/Danger Sense/Biome Sight/ice-skates/fire-walk/luck), the
+    /// shared `ShouldShowInvisibleBlocksAndWalls` predicate and the live
+    /// `SceneState` (the `shimmerAlpha == 1` `DrawBlack` skip), while the
+    /// entity player arg stays `None` (`DrawTiles` draws no entities).
+    #[test]
+    fn p01184_capture_tile_pass_reads_live_perspective_state() {
+        let src = include_str!("capture_render.rs").replace("\r\n", "\n");
+        let tiles_fn = &src[src.find("fn draw_capture_tiles(").unwrap()..src.find("fn composite_capture(").unwrap()];
+        assert!(tiles_fn.contains("let show_invisible_blocks = capture_show_invisible(cw);"));
+        assert!(tiles_fn.contains("Some(cw.scene_state),"), "live SceneState shimmer skip");
+        assert!(tiles_fn.contains("cw.perspective_player,"), "live perspective player");
+        assert!(
+            tiles_fn.contains("        cw.waterfall,\n        None,\n        cw.player_assets,"),
+            "entity player arg stays None"
+        );
+        let helper = &src[src.find("fn capture_show_invisible(").unwrap()..src.find("fn draw_capture_tiles(").unwrap()];
+        assert!(helper.contains("should_show_invisible_blocks_and_walls("));
+        assert!(helper.contains("can_see_invisible_blocks"));
+        let driver = include_str!("capture_driver.rs");
+        assert!(driver.contains("perspective_player: self.player.as_ref(),"));
+        assert!(driver.contains("scene_state: &self.scene_state,"));
     }
 }

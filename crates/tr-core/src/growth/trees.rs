@@ -1,10 +1,10 @@
 //! The tree-growth family of the world-growth ticks (S1-K-3 split out of
 //! `growth.rs`; behaviour frozen - verbatim move). `WorldGen.GrowTree`
-//! (`:29767-29980`), `AttemptToGrowTreeFromSapling` (`:72810-72925`), the
-//! `GrowTreeSettings` profiles (`:3825-4048`) + `TryGrowingTreeByType`
-//! (`:30343-30387`) / `GrowTreeWithSettings` (`:30388-30847`),
-//! `GrowPalmTree` (`:27116-27202`) and the tree-invalidity kill
-//! (`:54802-54860`). The public seams stay re-exported from `growth`.
+//! (`:30069-30560`), `AttemptToGrowTreeFromSapling` (`:73617-73732`), the
+//! `GrowTreeSettings` profiles (`:3749-3859`) + `TryGrowingTreeByType`
+//! (`:30645-30688`) / `GrowTreeWithSettings` (`:30690-31150`),
+//! `GrowPalmTree` (`:27391-27481`) and the tree-invalidity kill
+//! (`:55356-55454`). The public seams stay re-exported from `growth`.
 
 use crate::tile::FLAG_ACTIVE;
 use crate::UnifiedRandom;
@@ -31,26 +31,26 @@ impl<R: WorldGenRand + ?Sized> TreeRandExt for R {}
 /// `UpdateWorld_OvergroundTile`'s port slice (`:72030+`): the herb branch.
 /// The other arms (the trees, the cacti, the beach shells, the bamboo) land
 /// with M7-GROWTH-2.
-/// `WorldGen.IsTileTypeFitForTree` (`:29695-29710`).
+/// `WorldGen.IsTileTypeFitForTree` (`:29997-30017`).
 pub const TREE_SOILS: [u16; 12] = [2, 23, 60, 70, 109, 147, 199, 477, 492, 633, 661, 662];
 
 pub fn is_tile_type_fit_for_tree(kind: u16) -> bool {
     TREE_SOILS.contains(&kind)
 }
 
-/// `TileID.Sets.CommonSapling` (`TileID.cs:493`): the sapling tiles — the
+/// `TileID.Sets.CommonSapling` (`TileID.cs:173`): the sapling tiles — the
 /// ash-tree sapling 20, the gem saplings 590, the sakura 595 and the
 /// willow 615. `EmptyTileCheck`'s `ignoreID` arm and the smart-cursor
 /// seed steps' proximity gates read it.
 pub const COMMON_SAPLINGS: [u16; 4] = [20, 590, 595, 615];
 
 /// Membership in [`COMMON_SAPLINGS`] (`TileID.Sets.CommonSapling`,
-/// `TileID.cs:493`).
+/// `TileID.cs:173`).
 pub fn is_common_sapling(kind: u16) -> bool {
     COMMON_SAPLINGS.contains(&kind)
 }
 
-/// `WorldGen.GemTreeGroundTest` (`WorldGen.cs:30304-30315`): the stone or
+/// `WorldGen.GemTreeGroundTest` (`WorldGen.cs:30606-30617`): the stone or
 /// moss conversion tiles — the gem trees' ground. The C#'s arrays are
 /// length `TileID.Count`, so a `u16` id is always in range and its
 /// `tileType < 0` guard is vacuous in the port.
@@ -58,21 +58,21 @@ fn gem_tree_ground_test(kind: u16) -> bool {
     crate::tiledata::SET_CONVERSION_STONE.has(kind) || crate::tiledata::SET_CONVERSION_MOSS.has(kind)
 }
 
-/// `WorldGen.VanityTreeGroundTest` (`WorldGen.cs:30317-30328`): the grass
+/// `WorldGen.VanityTreeGroundTest` (`WorldGen.cs:30619-30630`): the grass
 /// conversion tiles minus the corruption/crimson pair (23/199).
 fn vanity_tree_ground_test(kind: u16) -> bool {
     crate::tiledata::SET_GRASS.has(kind) && kind != 23 && kind != 199
 }
 
-/// `WorldGen.AshTreeGroundTest` (`WorldGen.cs:30330-30341`): ash grass only.
+/// `WorldGen.AshTreeGroundTest` (`WorldGen.cs:30632-30643`): ash grass only.
 fn ash_tree_ground_test(kind: u16) -> bool {
     kind == 633
 }
 
-/// `WorldGen.GemTreeWallTest` (`WorldGen.cs:30269-30302`): the default
+/// `WorldGen.GemTreeWallTest` (`WorldGen.cs:30571-30604`): the default
 /// plant-wall set OR the gem trees' extra stone/dirt wall family — the gem
-/// profiles' `WallTest` delegate (`:3935` etc.). The vanity/ash profiles ride
-/// `DefaultTreeWallTest` (`:4005`/`:4025`). Hand-transcribed (the generated
+/// profiles' `WallTest` delegate (`:3754` etc.). The vanity/ash profiles ride
+/// `DefaultTreeWallTest` (`:3831`/`:3853`). Hand-transcribed (the generated
 /// tables carry neither wall set).
 fn gem_tree_wall_test(wall: u16) -> bool {
     ALLOWS_PLANTS_TO_GROW.contains(&wall)
@@ -83,14 +83,14 @@ fn gem_tree_wall_test(wall: u16) -> bool {
         )
 }
 
-/// The C#'s `GrowTreeSettings.WallTest` delegates (`WorldGen.cs:30260-30302`):
+/// The C#'s `GrowTreeSettings.WallTest` delegates (`WorldGen.cs:30562-30604`):
 /// `DefaultTreeWallTest` for the vanity/ash profiles, `GemTreeWallTest` for
 /// the seven gem profiles.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum WallTestKind {
-    /// `WorldGen.DefaultTreeWallTest` (`:30260-30267`).
+    /// `WorldGen.DefaultTreeWallTest` (`:30562-30569`).
     Default,
-    /// `WorldGen.GemTreeWallTest` (`:30269-30302`).
+    /// `WorldGen.GemTreeWallTest` (`:30571-30604`).
     Gem,
 }
 
@@ -104,7 +104,7 @@ impl WallTestKind {
     }
 }
 
-/// `WorldGen.GrowTreeSettings` (`WorldGen.cs:3825-4048`'s struct): one
+/// `WorldGen.GrowTreeSettings` (`WorldGen.cs:3743`'s struct): one
 /// gem/vanity/ash tree profile. The C#'s `GroundTest`/`WallTest` delegates
 /// are the port's [`GroundTestKind`]; the wall arm stays out — no
 /// smart-cursor step reads it (the C#'s other callers do).
@@ -130,7 +130,7 @@ pub struct GrowTreeSettings {
 }
 
 /// The C#'s `GrowTreeSettings.Profiles`' `GroundTest` delegates
-/// (`WorldGen.cs:30304-30341`).
+/// (`WorldGen.cs:30606-30643`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum GroundTestKind {
     /// `WorldGen.GemTreeGroundTest`.
@@ -153,9 +153,10 @@ impl GroundTestKind {
 }
 
 impl GrowTreeSettings {
-    /// The C#'s `Profiles` static table (`WorldGen.cs:3930-4022`): every
+    /// The C#'s `Profiles` static table (`WorldGen.cs:3749-3859`): every
     /// gem tree shares the heights 12/7, the padding 4 and the sapling 590;
     /// the sakura's sapling is 595, the willow's 615 and the ash's 20.
+    /// `Profiles.GemTree_Ruby` (`WorldGen.cs:3751`).
     pub const GEM_TREE_RUBY: GrowTreeSettings = GrowTreeSettings {
         ground: GroundTestKind::Gem,
         wall: WallTestKind::Gem,
@@ -165,25 +166,25 @@ impl GrowTreeSettings {
         tree_top_padding_needed: 4,
         sapling_tile_type: 590,
     };
-    /// `Profiles.GemTree_Diamond` (`WorldGen.cs:3942`).
+    /// `Profiles.GemTree_Diamond` (`WorldGen.cs:3762`).
     pub const GEM_TREE_DIAMOND: GrowTreeSettings =
         GrowTreeSettings { tree_tile_type: 588, ..GrowTreeSettings::GEM_TREE_RUBY };
-    /// `Profiles.GemTree_Topaz` (`WorldGen.cs:3952`).
+    /// `Profiles.GemTree_Topaz` (`WorldGen.cs:3773`).
     pub const GEM_TREE_TOPAZ: GrowTreeSettings =
         GrowTreeSettings { tree_tile_type: 583, ..GrowTreeSettings::GEM_TREE_RUBY };
-    /// `Profiles.GemTree_Amethyst` (`WorldGen.cs:3962`).
+    /// `Profiles.GemTree_Amethyst` (`WorldGen.cs:3784`).
     pub const GEM_TREE_AMETHYST: GrowTreeSettings =
         GrowTreeSettings { tree_tile_type: 584, ..GrowTreeSettings::GEM_TREE_RUBY };
-    /// `Profiles.GemTree_Sapphire` (`WorldGen.cs:3972`).
+    /// `Profiles.GemTree_Sapphire` (`WorldGen.cs:3795`).
     pub const GEM_TREE_SAPPHIRE: GrowTreeSettings =
         GrowTreeSettings { tree_tile_type: 585, ..GrowTreeSettings::GEM_TREE_RUBY };
-    /// `Profiles.GemTree_Emerald` (`WorldGen.cs:3982`).
+    /// `Profiles.GemTree_Emerald` (`WorldGen.cs:3806`).
     pub const GEM_TREE_EMERALD: GrowTreeSettings =
         GrowTreeSettings { tree_tile_type: 586, ..GrowTreeSettings::GEM_TREE_RUBY };
-    /// `Profiles.GemTree_Amber` (`WorldGen.cs:3992`).
+    /// `Profiles.GemTree_Amber` (`WorldGen.cs:3817`).
     pub const GEM_TREE_AMBER: GrowTreeSettings =
         GrowTreeSettings { tree_tile_type: 589, ..GrowTreeSettings::GEM_TREE_RUBY };
-    /// `Profiles.VanityTree_Sakura` (`WorldGen.cs:4002`).
+    /// `Profiles.VanityTree_Sakura` (`WorldGen.cs:3828`).
     pub const VANITY_TREE_SAKURA: GrowTreeSettings = GrowTreeSettings {
         ground: GroundTestKind::Vanity,
         wall: WallTestKind::Default,
@@ -193,7 +194,7 @@ impl GrowTreeSettings {
         tree_top_padding_needed: 4,
         sapling_tile_type: 595,
     };
-    /// `Profiles.VanityTree_Willow` (`WorldGen.cs:4012`).
+    /// `Profiles.VanityTree_Willow` (`WorldGen.cs:3839`).
     pub const VANITY_TREE_WILLOW: GrowTreeSettings = GrowTreeSettings {
         ground: GroundTestKind::Vanity,
         wall: WallTestKind::Default,
@@ -203,7 +204,7 @@ impl GrowTreeSettings {
         tree_top_padding_needed: 4,
         sapling_tile_type: 615,
     };
-    /// `Profiles.Tree_Ash` (`WorldGen.cs:4022`).
+    /// `Profiles.Tree_Ash` (`WorldGen.cs:3850`).
     pub const TREE_ASH: GrowTreeSettings = GrowTreeSettings {
         ground: GroundTestKind::Ash,
         wall: WallTestKind::Default,
@@ -216,7 +217,7 @@ impl GrowTreeSettings {
 }
 
 /// `WorldGen.GrowTreeSettings.Profiles.TryGetFromItemId`
-/// (`WorldGen.cs:3853-3884`): the seed items that carry a profile — the
+/// (`WorldGen.cs:3861-3896`): the seed items that carry a profile — the
 /// seven gem seeds 4851-4857, the willow 4907 and the sakura 4871. (The
 /// ash profile's only entry is `TryGetFromTreeId`'s tree tile 634 — the
 /// C# has no ash SEED item, so no item id reaches it here.)
@@ -236,11 +237,11 @@ pub fn grow_tree_profile_from_item(item: u16) -> Option<GrowTreeSettings> {
 }
 
 /// `WorldGen.EmptyTileCheck(startX, endX, startY, endY, ignoreID = 20)`
-/// (`:31453-31535`), the full port (W4-g42 G5): bounds fail first; per tile
+/// (`:31756-31844`), the full port (W4-g42 G5): bounds fail first; per tile
 /// only active cells matter; `ignoreID −1` (None) rejects everything,
 /// `11`/`71` tolerate only that kind, and a `CommonSapling` ignore-id
-/// (`TileID.cs:493` — {20, 590, 595, 615}) tolerates the sapling set plus the
-/// hardcoded plant list (`:31503-31528`). A non-sapling ignore-id other than
+/// (`TileID.cs:173` — {20, 590, 595, 615}) tolerates the sapling set plus the
+/// hardcoded plant list (`:31812-31838`). A non-sapling ignore-id other than
 /// 11/71 leaves `flag` false and the body falls through per tile — the
 /// decompile's own (lax) shape, ported verbatim (the `biome_detail`
 /// `empty_tile_check` twin; the old trees.rs slice only exempted the sapling
@@ -256,7 +257,7 @@ pub fn empty_tile_check(
     if start_x < 0 || end_x >= world.width as i32 || start_y < 0 || end_y >= world.height as i32 {
         return false;
     }
-    // `flag = ignoreID != -1 && CommonSapling[ignoreID]` (`:31471-31475`).
+    // `flag = ignoreID != -1 && CommonSapling[ignoreID]` (`:31774-31778`).
     let flag = ignore_id.is_some_and(is_common_sapling);
     for x in start_x..=end_x {
         for y in start_y..=end_y {
@@ -277,7 +278,7 @@ pub fn empty_tile_check(
                 _ => {}
             }
             if flag && !is_common_sapling(t.kind) {
-                // The plant exemption switch (`:31503-31528`).
+                // The plant exemption switch (`:31812-31838`).
                 if matches!(
                     t.kind,
                     3 | 24 | 32 | 61 | 62 | 69 | 71 | 73 | 74 | 82 | 83 | 84 | 110 | 113 | 184
@@ -292,7 +293,7 @@ pub fn empty_tile_check(
     true
 }
 
-/// `WorldGen.AttemptToGrowTreeFromSapling` (:72810-72925)'s port slice: the
+/// `WorldGen.AttemptToGrowTreeFromSapling` (:73617-73732)'s port slice: the
 /// kind-20 sapling's default arm → `GrowTree` (the gem/ash/vanity saplings
 /// 595/615/590+ and the palm-arm styles ride the settings profiles — the
 /// port's surface gen spawns the common saplings only). Every caller of this
@@ -338,7 +339,7 @@ pub fn attempt_grow_tree_from_sapling_ext(
     // The `frameX / 54` style the sapling carries (`TileObject`'s sapling
     // styles — the ash/gem/palm families).
     let style = t.frame_x.max(0) / 54;
-    // The kind-20 switch (`:72830-72853`): the style-10 sapling is the ash
+    // The kind-20 switch (`:73635-73659`): the style-10 sapling is the ash
     // tree; the styles 6-9 are the palms; the default arm is the vanilla
     // `GrowTree`. Both non-ash arms carry the underground gate
     // (`underground && !notTheBeesWorld && !remixWorld` → false).
@@ -347,17 +348,17 @@ pub fn attempt_grow_tree_from_sapling_ext(
     match t.kind {
         20 => {
             if style == 10 {
-                // `:72833-72835` — `flag = TryGrowingTreeByType(634, …);
+                // `:73640-73642` — `flag = TryGrowingTreeByType(634, …);
                 // return flag` (the result rides the grow, not a flat true).
                 try_growing_tree_by_type_phase(world, 634, x, y, tree_height_addon, ignore_walls, rng, false)
             } else if (6..=9).contains(&style) {
-                // `:72836-72845`.
+                // `:73643-73652`.
                 if underground && !bees && !remix {
                     return false;
                 }
                 try_growing_tree_by_type_phase(world, 323, x, y, tree_height_addon, ignore_walls, rng, false)
             } else {
-                // `:72846-72852` — the default arm's underground gate was
+                // `:73653-73659` — the default arm's underground gate was
                 // missing the bees/remix exemption in the old port.
                 if underground && !bees && !remix {
                     return false;
@@ -365,16 +366,16 @@ pub fn attempt_grow_tree_from_sapling_ext(
                 try_growing_tree_by_type_phase(world, 5, x, y, tree_height_addon, ignore_walls, rng, false)
             }
         }
-        // The sakura (`:72850-72861`) and willow (`:72862-72873`) saplings.
+        // The sakura (`:73666-73678`) and willow (`:73679-73691`) saplings.
         595 => try_growing_tree_by_type_phase(world, 596, x, y, tree_height_addon, ignore_walls, rng, false),
         615 => try_growing_tree_by_type_phase(world, 616, x, y, tree_height_addon, ignore_walls, rng, false),
-        // The gem saplings (`:72874-72905`): underground only, the profile
+        // The gem saplings (`:73692-73728`): underground only, the profile
         // by the style.
         590 => {
             if !underground {
                 return false;
             }
-            // `:72890-72915` — `num2 = 587` BEFORE the switch; styles 0-6
+            // `:73697-73722` — `num2 = 587` BEFORE the switch; styles 0-6
             // remap, any style ≥ 7 keeps the 587 default (the old port's
             // catch-all sent it to the amber 589).
             let tree = match style {
@@ -393,7 +394,7 @@ pub fn attempt_grow_tree_from_sapling_ext(
     }
 }
 
-/// `AttemptToGrowTreeFromSapling` (`WorldGen.cs:73617-73732`) with the
+/// `WorldGen.AttemptToGrowTreeFromSapling` (`WorldGen.cs:73617-73732`) with the
 /// `Main.netMode` gate and the `flag && PlayerLOS(x, y)` → `TreeGrowFXCheck(x, y)`
 /// tail:
 /// - `:73619-73622` — `if (Main.netMode == 1) return false;` (no world read,
@@ -402,17 +403,15 @@ pub fn attempt_grow_tree_from_sapling_ext(
 ///   `:73724-73727`) — on a successful grow, `if (flag && PlayerLOS(x, y))`
 ///   short-circuits to `TreeGrowFXCheck(x, y)`. The port queues the FX request
 ///   `(x, y)` when `tree::player_los` holds and `tree::tree_grow_fx_check`
-///   resolves a style; the app plays `world_gore_a::tree_grow_fx` from the
-///   request (the `growth::grass` `TreeFxRequests` precedent, single-player
-///   `netMode == 0`; the `netMode == 2` `SendData(112)` arm is MP's job,
-///   `:29674-29677`).
+///   resolves a style, for both non-client modes: the caller's growth sink
+///   plays `world_gore_a::tree_grow_fx` under `netMode == 0` and broadcasts
+///   the `SendData(112)` kind-1 packet (`:29674-29677`) under `netMode == 2`.
 ///
 /// `players` is the `(active, x, y, width, height)` roster
 /// [`crate::tree::player_los`] reads. The single-player wrappers
 /// [`attempt_grow_tree_from_sapling`] / [`attempt_grow_tree_from_sapling_ext`]
-/// keep `net_mode = 0`, `players = &[]`, no FX sink until the callers switch
-/// (cross-file, F359 c3056).
-#[allow(dead_code)] // growth.rs / app call sites switch here (F359 c3056 cross-file)
+/// keep `net_mode = 0`, `players = &[]`, no FX sink; the runtime growth ticks
+/// (`growth.rs`'s sapling arms) call this entry instead.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn attempt_grow_tree_from_sapling_fx(
     world: &mut World,
@@ -441,10 +440,12 @@ pub(super) fn attempt_grow_tree_from_sapling_fx(
         rng,
     );
     // `:73661-73664` — `if (flag && PlayerLOS(x, y)) { TreeGrowFXCheck(x, y); }`.
-    // `&&` short-circuit: LOS is read only on success; `TreeGrowFXCheck` fires
-    // the local FX only under `netMode == 0` (`:29672-29681`).
+    // `&&` short-circuit: LOS is read only on success; `TreeGrowFXCheck`
+    // broadcasts `SendData(112)` kind 1 under `netMode == 2` and plays the
+    // local `TreeGrowFX` under `netMode == 0` (`:29672-29682`), so the
+    // request queues for both non-client modes.
     if grew
-        && net_mode == 0
+        && net_mode != 1
         && crate::tree::player_los(x, y, players)
         && crate::tree::tree_grow_fx_check(world, x, y).is_some()
     {
@@ -489,12 +490,12 @@ fn tree_paint<R: WorldGenRand>(ground_paint: u8, rng: &mut R, generating: bool, 
     }
 }
 
-/// `WorldGen.GrowTree` (`:29767-29980`), verbatim (W4-g42 G5): the sapling
+/// `WorldGen.GrowTree` (`:30069-30560`), verbatim (W4-g42 G5): the sapling
 /// stack walk, the liquid gate (`!notTheBees`), the ground checks (nactive,
 /// flat, soil, the wall arm `ignoreWalls || DefaultTreeWallTest` OR'd with
 /// the remix/bees/wall-0 disjunction, a tree-fitting neighbour), the height
 /// roll (+ the errorWorld/extraLivingTrees seed arms), the clearance (the
-/// tile-70 split-box variant `:29803-29806` then the full box), then the
+/// tile-70 split-box variant `:30106-30109` then the full box), then the
 /// STREAMING trunk loop (top→bottom, `num4 = Next(3)` BEFORE `num5 =
 /// Next(10)`, both drawn even on the forced-0 end rows, the branch else-arms
 /// with their second `Next(3)`), the neighbour-driven base/forks and the top
@@ -508,7 +509,7 @@ fn tree_paint<R: WorldGenRand>(ground_paint: u8, rng: &mut R, generating: bool, 
 /// up): the tenthAnniversary paint roll (`:30085-30089`) is gated on
 /// `!isGeneratingOrLoadingWorld`, so the runtime growth ticks must enter
 /// through [`grow_tree_runtime`] (`generating = false`) instead (otherwise the
-/// paint is the ground's `BlockColorAndCoating`). `RangeFrame` (`:30248`) now
+/// paint is the ground's `BlockColorAndCoating`). `RangeFrame` (`:30550`) now
 /// runs at the tail through [`reframe_tree_span`]; the `frame_important[5]`
 /// boot bit is set first so the tree cells keep their explicit frames.
 pub fn grow_tree<R: WorldGenRand>(world: &mut World, i: i32, y: i32, rng: &mut R) -> bool {
@@ -2134,15 +2135,15 @@ mod tests {
             &mut w, 100, 199, false, 0, false, 0, &far, &mut fx, &mut rng,
         ));
         assert!(fx.is_empty(), "PlayerLOS refuses an off-screen player");
-        // `netMode == 2` (server): the grow succeeds, `SendData(112)` is the
-        // MP layer's job and no local TreeGrowFX fires.
+        // `netMode == 2` (server): the grow succeeds and the request queues
+        // for the sink's `SendData(112)` kind-1 broadcast (`:29674-29677`).
         let mut w = sapling_world();
         let mut rng = UnifiedRandom::new(7);
         let mut fx = Vec::new();
         assert!(attempt_grow_tree_from_sapling_fx(
             &mut w, 100, 199, false, 0, false, 2, &near, &mut fx, &mut rng,
         ));
-        assert!(fx.is_empty(), "the server queues no local FX");
+        assert_eq!(fx, vec![(100, 199)], "the server queues the SendData(112) FX request");
         // `netMode == 0` with a player in LOS: the grow succeeds and the FX
         // request `(x, y)` is queued (the trunk base 199, forest leaf 910).
         let mut w = sapling_world();

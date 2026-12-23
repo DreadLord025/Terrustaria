@@ -1017,7 +1017,11 @@ mod tests {
         world.tiles.iter().filter(|t| t.wall == 187).count()
     }
 
-    /// A classic world's tiles are untouched: the classic control.
+    /// Classic control (C# `FinalizeSecretSeeds`'s `.Enabled` gates,
+    /// `WorldGen.cs:576-621`): with no micro flag enabled the surface arms do
+    /// not run. Not just determinism — a classic world carries none of the
+    /// hallow-only kinds (`109`/`117`/`403`), and turning the infection arm
+    /// on changes the world hash.
     #[test]
     fn a_classic_world_is_untouched() {
         let a = crate::worldgen::generate(&opts(MicroSeedFlags::none()));
@@ -1026,9 +1030,20 @@ mod tests {
         for (x, y) in a.tiles.iter().zip(&b.tiles) {
             assert_eq!((x.kind, x.wall, x.flags), (y.kind, y.wall, y.flags));
         }
+        assert_eq!(count(&a, 109), 0, "classic: no hallow grass (DoHallowOnSurface gated)");
+        assert_eq!(count(&a, 117), 0, "classic: no pearlstone");
+        assert_eq!(count(&a, 403), 0, "classic: no hallowed sandstone");
+        let infected = crate::worldgen::generate(&opts(MicroSeedFlags::from(
+            MicroSeedFlags::WORLD_IS_INFECTED,
+        )));
+        assert_ne!(
+            crate::worldgen::world_hash::world_hash(&a),
+            crate::worldgen::world_hash::world_hash(&infected),
+            "WORLD_IS_INFECTED must change the world: classic is not a micro-seed world"
+        );
     }
 
-    /// `worldIsFrozen` re-types the stone/dirt band to ice (`:2225-2250`).
+    /// `worldIsFrozen` re-types the stone/dirt band to ice (`:2211-2280`).
     #[test]
     fn the_frozen_world_converts_the_stone_band_to_ice() {
         let classic = crate::worldgen::generate(&opts(MicroSeedFlags::none()));
@@ -1036,7 +1051,12 @@ mod tests {
             MicroSeedFlags::WORLD_IS_FROZEN,
         )));
         assert!(count(&frozen, 161) > count(&classic, 161), "the ice band grew");
-        assert!(count(&classic, 161) >= 0);
+        assert!(
+            count(&frozen, 1) < count(&classic, 1),
+            "the frozen band consumed stone (1 -> 161): {} vs {}",
+            count(&frozen, 1),
+            count(&classic, 1)
+        );
     }
 
     /// `surfaceIsMushrooms` runs the band (`WorldGen.cs:2082-2168`): the
@@ -1564,6 +1584,34 @@ mod tests {
         assert_eq!(crimson.tile(4, 12).unwrap().kind, 203, "active stone -> crimstone");
         assert_eq!(crimson.tile(4, 12).unwrap().wall, 83, "stone wall -> crimstone wall");
         assert_eq!(crimson.tile(6, 12).unwrap().kind, 1, "inactive cell untouched");
+    }
+
+    /// Audit 4 c30854/c30855: `DoWorldIsInfected`'s `Convert` cell
+    /// (`WorldGen.cs:55639-55728`) reaches `Convert_ActuallyConvertTile`
+    /// (`:56866-56881`) -> `TryConvertingOrKillingTreesAboveIfTheyWouldBecomeInvalid`
+    /// (`:55356-55454`) -> `ConvertTreeAndGround` (`:55456-55606`): a palm 323 on
+    /// converted grass (2 -> 23) re-rolls to tree 5 on the live pass stream.
+    #[test]
+    fn world_is_infected_cross_converts_a_palm_above_converted_grass() {
+        let mut w = World::new("t".into(), 16, 24);
+        w.world_surface = 5.0;
+        w.rock_layer = 12.0;
+        put(&mut w, 5, 5, 323, 0, true);
+        put(&mut w, 5, 6, 2, 0, true);
+        let opts = GenOptions {
+            width: 16,
+            height: 24,
+            crimson: false,
+            ..Default::default()
+        };
+        let mut rng = super::super::Rng(0x51EED);
+        world_is_infected(&mut w, &mut rng, MicroSeedFlags::none(), &opts);
+        assert_eq!(w.tile(5, 6).unwrap().kind, 23, "grass 2 -> corrupt grass 23");
+        assert_eq!(
+            w.tile(5, 5).unwrap().kind,
+            5,
+            "the palm 323 above the converted floor re-rolls to tree 5 (`:55356-55454`)"
+        );
     }
 
     /// c3290: `DoWorldIsFrozenFinish` (`WorldGen.cs:2172-2191`): the `Next(2)`

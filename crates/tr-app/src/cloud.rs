@@ -1355,7 +1355,7 @@ mod tests {
 
     /// W4-g69 doc-sweep — the SPAWN-CADENCE verify: the whole
     /// `Main.cs:60592-60672` tail replays draw-for-draw on an independent
-    /// stream, INCLUDING the `weatherCounter` jump (`:60647-60671`): the
+    /// stream, INCLUDING the `weatherCounter` jump (`:60647-60672`): the
     /// 50/50 arm's `Next(250)`/`Next(100)` bump, the 0..200 clamp, the
     /// `numClouds = numCloudsTemp` copy and the `Next(3600, 10800)` re-arm.
     #[test]
@@ -1398,7 +1398,7 @@ mod tests {
             temp = -20;
         }
         // cloudAlpha 0: no surge loop (`:60628`).
-        // weatherCounter 1 -> 0: the jump (`:60647-60671`).
+        // weatherCounter 1 -> 0: the jump (`:60647-60672`).
         if r.next_max(2) == 0 {
             if r.next_max(2) == 0 {
                 temp += r.next_max(250);
@@ -1449,7 +1449,7 @@ mod tests {
 
     #[test]
     fn w4_g69_rare_cloud_36_reads_the_live_crimson_and_boss2_flags() {
-        // `Cloud.cs:196`: type 36's gate is `NPC.downedBoss2 &&
+        // `Cloud.cs:199-200`: type 36's gate is `NPC.downedBoss2 &&
         // WorldGen.crimson` — W4-g69: `CloudEnv::gather` now feeds the real
         // `World.crimson` (the v18-persisted evil type) and `downed_eow`
         // (the SHARED boss2 flag — the Brain's death sets it too,

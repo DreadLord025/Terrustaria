@@ -294,11 +294,16 @@ cited below. Condition-table work is W4-e22's (its branch pins the
 ### Save-wire audit (W4-c36)
 
 The C#'s ONLY external `Main.Achievements.Save()` call site is
-`Player.InternalSavePlayer`'s first statement (`Player.cs:54700`); the other
-`Save()` calls are the manager's own (`AchievementCompleted`
+`Player.InternalSavePlayer`'s first statement (`Player.cs:55423`);
+`WorldFile.SaveWorld`/`InternalSaveWorld` (`WorldFile.cs:924-980`) never calls
+it. The other `Save()` calls are the manager's own (`AchievementCompleted`
 `AchievementManager.cs:180-187`, `Clear`/`ClearAll` `:152-178` — no retail
 caller, the debug menu's). The port's wires match: `save_world`'s head
-(`saveglue.rs`, every exit route funnels through it — autosave/F9/close/quit),
+(`saveglue.rs`, every exit route funnels through it — autosave/F9/close/quit)
+folds the C# autosave pair (`Main.cs:20040-20044`: `saveToonWhilePlaying` ->
+`Player.SavePlayer` -> `InternalSavePlayer`, then `saveAndPlay` ->
+`WorldFile.SaveWorld`) and the quit pair (`WorldGen.cs:6616-6621`) into one
+funnel, so a `player = None` `save_world` still writes the achievements file;
 the per-completion save in `notify_with` AND the new `complete_condition`,
 the bootstrap/world-swap path bind (`bind_achievements_save_path`), and the
 `App::new` load. `Clear`/`ClearAll` have no retail caller — unported, cited.

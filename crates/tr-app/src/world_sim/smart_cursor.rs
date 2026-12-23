@@ -112,7 +112,7 @@ fn reachable_rect(player: &crate::player::Player, tile_boost: i32) -> (i32, i32,
 ///
 /// `mouse`/`tx,ty` arrive from the caller's `App::mouse_world(screen)`
 /// (`Main.MouseWorld`, `Main.cs:2747-2757` + `PlayerInput.SetZoom_MouseInWorld`,
-/// `PlayerInput.cs:2528-2542`): `camera + (pointer - screen/2) / RenderZoom`.
+/// `PlayerInput.cs:2563-2577`): `camera + (pointer - screen/2) / RenderZoom`.
 /// The caller already applies the `ForcedMinimumZoom` factor the old bare
 /// `GameZoomTarget` mapping missed (bug 44), so no rescale happens here — the
 /// smart-cursor box drawn by `render/tile_outlines.rs` maps the cell back with
@@ -476,7 +476,7 @@ mod tests {
     #[test]
     fn b04_the_mouse_world_uses_the_render_zoom_1_to_1() {
         // `Main.MouseWorld` (`Main.cs:2747-2757`) via
-        // `PlayerInput.SetZoom_MouseInWorld` (`PlayerInput.cs:2528-2542`):
+        // `PlayerInput.SetZoom_MouseInWorld` (`PlayerInput.cs:2563-2577`):
         // ... = camera + (raw - screen/2) / RenderZoom.
         // `Main.DrawSmartCursor` (`Main.cs:46616-46617`) maps the cell back
         // with `GameViewMatrix.ZoomMatrix`, i.e. the same RenderZoom.

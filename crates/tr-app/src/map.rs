@@ -835,10 +835,15 @@ pub struct WorldMap {
     /// resetMapFull, `Player.cs:32199` door close) have their seam —
     /// W4-f46 shared-gap close (research/84 §10).
     pub pan_target: Option<[f32; 2]>,
-    /// `PingMapLayer`'s pool (`PingMapLayer.cs:16-19`): the ping positions
-    /// in world tiles + their age in seconds (the C# stamps `DateTime.Now`
-    /// and compares `TotalSeconds > 15`).
+    /// `PingMapLayer`'s pool (`PingMapLayer.cs:13-24`): the ping positions
+    /// in world tiles + their age in seconds (the C# stamps `DateTime.Now`,
+    /// compares `TotalSeconds > 15` and draws the 10 Hz frame row from it).
+    /// The age is refreshed from the wall-clock birth stamp at draw time
+    /// (`ping_times`), not accumulated from frame `dt` (`c1872`).
     pub pings: Vec<([f32; 2], f32)>,
+    /// Wall-clock birth stamps parallel to `pings` (`PingMapLayer.cs:17`
+    /// `readonly DateTime Time = DateTime.Now`), same indices (`c1872`).
+    ping_times: Vec<std::time::Instant>,
     /// `Main.TriggerPing`'s MP half (`Main.cs:56546-56549`): the markers added
     /// this frame that still need the `NetPingModule` relay.
     pub ping_outbox: Vec<[f32; 2]>,
@@ -944,6 +949,7 @@ impl WorldMap {
             // `PanTargetMapFullscreenEnd = (-1, -1)` — no pan armed.
             pan_target: None,
             pings: Vec::new(),
+            ping_times: Vec::new(),
             ping_outbox: Vec::new(),
             update_map: None,
             refresh_map: false,
@@ -1353,13 +1359,20 @@ impl WorldMap {
         self.dirty.extend(tiles);
     }
 
-    /// `PingMapLayer.Add` (`PingMapLayer.cs:47-51`): up to 100 pings; the
-    /// position is world tiles. The C# caller is `Main.TriggerPing`
+    /// `PingMapLayer.Add` (`PingMapLayer.cs:49-56`): up to 100 pings; the
+    /// position is world tiles and the birth stamp is wall-clock
+    /// (`DateTime.Now`, `:17`). The C# caller is `Main.TriggerPing`
     /// (`Main.cs:56541-56551`), which adds locally and - in MP - also sends the
     /// `NetPingModule` packet.
     pub fn add_ping(&mut self, pos: [f32; 2]) {
+        self.add_ping_at(pos, std::time::Instant::now());
+    }
+
+    /// [`Self::add_ping`] with an explicit wall-clock stamp (tests).
+    pub(crate) fn add_ping_at(&mut self, pos: [f32; 2], at: std::time::Instant) {
         if self.pings.len() < 100 {
             self.pings.push((pos, 0.0));
+            self.ping_times.push(at);
         }
     }
 
@@ -1371,13 +1384,26 @@ impl WorldMap {
         self.ping_outbox.push(pos);
     }
 
-    /// `PingMapLayer.Draw`'s expiry (`PingMapLayer.cs:37-40`): the pings
-    /// older than 15 s drop.
-    pub fn age_pings(&mut self, dt: f32) {
-        for p in self.pings.iter_mut() {
-            p.1 += dt;
+    /// `PingMapLayer.Draw`'s expiry against the wall clock
+    /// (`PingMapLayer.cs:34-45`): `totalSeconds = (DateTime.Now - Time)
+    /// .TotalSeconds`, drawn while `<= 15.0`, removed only when `> 15.0`.
+    pub fn age_pings(&mut self) {
+        self.age_pings_at(std::time::Instant::now());
+    }
+
+    /// [`Self::age_pings`] at an explicit wall-clock instant (tests).
+    pub(crate) fn age_pings_at(&mut self, now: std::time::Instant) {
+        let mut i = 0;
+        while i < self.pings.len() {
+            let elapsed = now.duration_since(self.ping_times[i]).as_secs_f64();
+            if elapsed > 15.0 {
+                self.pings.remove(i);
+                self.ping_times.remove(i);
+            } else {
+                self.pings[i].1 = elapsed as f32;
+                i += 1;
+            }
         }
-        self.pings.retain(|p| p.1 <= 15.0);
     }
 
     /// Tiles changed since the previous call (`prepare` uploads these).
@@ -1599,18 +1625,48 @@ impl WorldMap {
             r.ensure_map_texture(gpu, world.width as u32, world.height as u32);
             self.uploaded = true;
         }
-        // `MapRenderer.DrawToMap`'s clear arm (`MapRenderer.cs:161-173`):
-        // `clearMap` wipes every target and clears itself (`:172`). The
-        // port's one texture takes the wipe as a full re-upload: revealed
-        // tiles rewrite their identical colour, unrevealed tiles write
-        // transparent — pixel-identical to clear-then-redraw-changed.
-        // Gated on `mapEnabled` like the whole `DrawToMap` (`:130-133`).
+        // `MapRenderer.DrawToMap`'s clear arm + full upload (`MapRenderer.cs:
+        // 161-173`, `DrawChangesToMap`) and its `MapRenderer.cs:196-199` tail.
+        self.upload_staged_map(r, gpu, world, map_enabled);
+        // `MapRenderer.DrawChangesToMap`: one texel per revealed map tile.
+        for (x, y) in self.take_dirty() {
+            if !world.in_bounds(x, y) {
+                continue;
+            }
+            let t = self.tiles[world.index(x, y)];
+            let rgba = if t.light > 0 {
+                let [r, g, b] = get_map_tile_color(t, x, y);
+                [[r, g, b, 255]]
+            } else {
+                [[0, 0, 0, 0]]
+            };
+            r.write_map_region(gpu, x as u32, y as u32, 1, 1, &rgba);
+        }
+    }
+
+    /// `MapRenderer.DrawToMap`'s clear arm (`MapRenderer.cs:161-173`), full
+    /// upload (`DrawChangesToMap`) and tail (`MapRenderer.cs:196-199`), gated
+    /// on `Main.mapEnabled` (`MapRenderer.cs:130-133`): `clearMap` wipes every
+    /// target and clears itself (`:172`); the port's one texture takes the
+    /// wipe as a full re-upload (revealed tiles rewrite their identical
+    /// colour, unrevealed write transparent — pixel-identical to
+    /// clear-then-redraw-changed). A loaded `.map` (`needs_full_upload`)
+    /// bulk-uploads every revealed tile, then the tail clears `refreshMap`/
+    /// `loadMap`/`loadMapLock`/`loadMapLastX` and sets `mapReady`. With
+    /// `map_enabled == false` the clear is skipped and `loadMap` stays armed.
+    /// Shared by [`Self::prepare`] and the reveal driver's `if (loadMap)
+    /// DrawToMap(default)` head (`c1874`).
+    pub fn upload_staged_map(
+        &mut self,
+        r: &mut SpriteRenderer,
+        gpu: &tr_render::Gpu,
+        world: &World,
+        map_enabled: bool,
+    ) {
         if self.clear_map && map_enabled {
             self.clear_map = false; // `:172`
             self.needs_full_upload = true;
         }
-        // A loaded `.map`: one bulk upload of every revealed tile, matching the
-        // first-frame `MapRenderer.DrawChangesToMap` sweep.
         if self.needs_full_upload {
             self.needs_full_upload = false;
             let (w, h) = (world.width as u32, world.height as u32);
@@ -1629,28 +1685,11 @@ impl WorldMap {
             // `refreshMap = false; DrawToMap(default)` — whose tail
             // (`MapRenderer.cs:196-199`) clears `loadMap`/`loadMapLock`
             // once the staged upload draws. The port's bulk write IS
-            // that draw, so the gate lifts here. `DrawToMap`'s first gate
-            // is `Main.mapEnabled` (`MapRenderer.cs:130-133`): with the
-            // map disabled the consume is skipped and `loadMap` stays
-            // armed until an enabled frame draws it.
+            // that draw, so the gate lifts here.
             if map_enabled {
                 self.refresh_map = false;
                 self.draw_to_map_queues();
             }
-        }
-        // `MapRenderer.DrawChangesToMap`: one texel per revealed map tile.
-        for (x, y) in self.take_dirty() {
-            if !world.in_bounds(x, y) {
-                continue;
-            }
-            let t = self.tiles[world.index(x, y)];
-            let rgba = if t.light > 0 {
-                let [r, g, b] = get_map_tile_color(t, x, y);
-                [[r, g, b, 255]]
-            } else {
-                [[0, 0, 0, 0]]
-            };
-            r.write_map_region(gpu, x as u32, y as u32, 1, 1, &rgba);
         }
     }
 

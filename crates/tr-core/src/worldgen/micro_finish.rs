@@ -713,9 +713,30 @@ fn rainbow_stuff(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFlags)
             && kind_at(world, x, y - 1) != 232
             && !super::traps::is_tile_nearby(world, x, y, 126, 20);
         if can_place {
+            // `:60070-60073` — `PlaceTile`'s head `Clear(Tile | TilePaint |
+            // Slope)` on the inactive anchor before the 126 arm.
+            if !active_at(world, x, y) {
+                if let Some(t) = world.tile_mut(x, y) {
+                    t.kind = 0;
+                    t.frame_x = 0;
+                    t.frame_y = 0;
+                    t.flags &= !crate::tile::FLAG_ACTIVE;
+                    t.set_slope(0);
+                    t.flags &= !crate::tile::FLAG_HALF_BRICK;
+                }
+                clear_block_paint_and_coating(world, x, y);
+            }
             place_2x2(world, x, y, 126, 0);
+            // `:60852-60858` — `PlaceTile`'s active tail `SquareTileFrame(i,
+            // j)` (3x3 `TileFrame`, `:81694-81705`; the 126 cells go through
+            // `TileFrameImportant` → `Check2x2`, the inactive ring cells take
+            // the `:82847-82852` clear).
+            if active_at(world, x, y) && kind_at(world, x, y) == 126 {
+                crate::edit::square_tile_frame_gen(world, x, y, &mut rng.0);
+            }
             // `Place2x2` has no return; the C# `PlaceTile` result is true iff
             // the (x, y) cell is active afterwards (the cell was empty above).
+            // `:2806-2809` — the four DiscoBall clears ride that success.
             if active_at(world, x, y) && kind_at(world, x, y) == 126 {
                 clear_block_paint_and_coating(world, x - 1, y);
                 clear_block_paint_and_coating(world, x, y);
@@ -937,8 +958,12 @@ fn solid_tile_qc(world: &World, x: i32, y: i32) -> bool {
         return false;
     }
     // SmoothWorld clears 190/192 until Piles restores them (`:16707-16708`/
-    // `:19608-19609`).
-    if (t.kind == 190 && !world.tile_solid_190) || (t.kind == 192 && !world.tile_solid_192) {
+    // `:19608-19609`); Reset clears ShimmerBlock 659 for the whole pass loop
+    // (`:11511`).
+    if (t.kind == 190 && !world.tile_solid_190)
+        || (t.kind == 192 && !world.tile_solid_192)
+        || (t.kind == 659 && !world.tile_solid_659)
+    {
         return false;
     }
     t.active()

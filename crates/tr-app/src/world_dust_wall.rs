@@ -1,6 +1,6 @@
 //! W4-d54 — the `KillWall` / `ReplaceWall` dust-loop WRAPPERS. The
-//! wall→dust type ladder (`WorldGen.cs:61345-62136`) and the four-arm
-//! spawn tail (`:62138-62157`) now live in
+//! wall→dust type ladder (`WorldGen.cs:61942-62755`) and the four-arm
+//! spawn tail (`:62735-62754`) now live in
 //! `tr_core::worldgen_dust_wall::kill_wall_make_wall_dust` (g14's
 //! canonical port, research/66 union exec — the ladders' 11-gen
 //! multisets verified identical, the tails arm-for-arm identical;
@@ -10,9 +10,9 @@
 //! the seam — research/66 §2 "pick one at the seam").
 //!
 //! Live seams (the C# orders):
-//! - `break_wall` (`editing.rs`, `WorldGen.cs:60385-60394`): sound →
+//! - `break_wall` (`editing.rs`, `WorldGen.cs:60965-61005`): sound →
 //!   dust → drop, ten bodies.
-//! - `place_wall_route`'s replacement arm (`:62545-62551`): dust →
+//! - `place_wall_route`'s replacement arm (`:63154-63160`): dust →
 //!   sound → drop, ten bodies on the OLD wall.
 //! - `PlaceTile` (`:60880-60886`): the 22/140 three-type-14 puff AFTER
 //!   the placement sound switch.
@@ -21,7 +21,7 @@ use tr_core::particles::{DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
 
 /// The `KillWall` / `ReplaceWall` dust loop: `count` calls of the body
-/// (`:60391-60394` — 10 on a break, 3 on a fail; `:62545-62549` — 10 on
+/// (`:60988-60991` — 10 on a break, 3 on a fail; `:63154-63158` — 10 on
 /// a replacement). `gen` is the caller's `frame_rng` snapshot.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn wall_break_burst(
@@ -252,7 +252,7 @@ mod tests {
         }
     }
 
-    /// `WorldGen.cs:62138-62157` — the four spawn arms' draw census:
+    /// `WorldGen.cs:62735-62754` — the four spawn arms' draw census:
     /// 348 (type 57 block + no post draws), 44/346 (type 66 block),
     /// 76 (type 4 block), a plain wall (type 1 block), a -1 wall (no
     /// spawn) and the 116..=135 band (no spawn). The gen stream stays

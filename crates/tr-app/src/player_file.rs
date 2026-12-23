@@ -19,7 +19,7 @@
 //! citation carries a fresh 1.4.6.2 number.
 //!
 //! The vanilla files are AES-128-CBC encrypted with the fixed key
-//! `"h3y_gUyZ"` in UTF-16-LE (`Player.cs:796-798` тАФ the key doubles as the
+//! `"h3y_gUyZ"` in UTF-16-LE (`Player.cs:782` in 1.4.6.2 - the key doubles as the
 //! IV). `InternalSavePlayerFile` uses a bare `new RijndaelManaged()`
 //! (`Player.cs:55457-55459`) тАФ its default `Padding` is **PKCS7**, so
 //! `cryptoStream.FlushFinalBlock()` (`:55465`) appends 1..16 bytes of value
@@ -109,7 +109,7 @@ use aes::Aes128;
 use aes::Block;
 use tr_core::binio::{Reader, Writer};
 
-/// `Player.ENCRYPTION_KEY` (`Player.cs:796-798`): the UTF-16-LE bytes of
+/// `Player.ENCRYPTION_KEY` (`Player.cs:782` in 1.4.6.2): the UTF-16-LE bytes of
 /// `"h3y_gUyZ"`; it doubles as the CBC IV (`CreateEncryptor(KEY, KEY)`).
 pub const ENCRYPTION_KEY: [u8; 16] = [
     0x68, 0x00, 0x33, 0x00, 0x79, 0x00, 0x5F, 0x00, 0x67, 0x00, 0x55, 0x00, 0x79, 0x00, 0x5A,
@@ -3448,6 +3448,10 @@ mod tests {
     ///   `CreativePowerManager.ResetDataForNewPlayer` (`CreativePowerManager.cs:
     ///   239-249`) runs before a new character's save. Normalised to `true`
     ///   (c1446; regenerating the fixture is the cross-file harness remainder).
+    /// * the SpawnRate f32: the shim never runs `Reset()` on the slider
+    ///   (`_sliderCurrentValueCache` stays 0f), while the C# reset sets it to
+    ///   `_sliderDefaultValue` 0.5f (`CreativePowers.cs:354-370`, `:1603`);
+    ///   normalised 0.0 -> 0.5f (c13878-c13883).
     fn golden_plaintext() -> Vec<u8> {
         let mut plain = cbc_decrypt(include_bytes!("../../../assets/test/golden.plr"));
         if plain.len() >= 4 && i32::from_le_bytes(plain[..4].try_into().unwrap()) == 326 {
@@ -3459,12 +3463,12 @@ mod tests {
         // un-reset spawn-rate float are patched to the 1.4.6.2 reset defaults
         // (true / 0.5f; c1446, c13878-c13883).
         if plain.len() >= 2879
-            && plain[2863..2870] == [1, 5, 0, 0, 1, 11, 0]
-            && plain[2871..2874] == [1, 14, 0]
+            && &plain[2863..2870] == &[1u8, 5, 0, 0, 1, 11, 0][..]
+            && &plain[2871..2874] == &[1u8, 14, 0][..]
             && plain[2878] == 0
         {
             let rate = &plain[2874..2878];
-            if rate == [0, 0, 0, 0] || rate == [0, 0, 0, 0x3F] {
+            if rate == &[0u8, 0, 0, 0][..] || rate == &[0u8, 0, 0, 0x3F][..] {
                 plain[2870] = 1;
                 plain[2874..2878].copy_from_slice(&0.5f32.to_le_bytes());
             }
@@ -6241,6 +6245,28 @@ mod tests {
             bak_bytes,
             "the .bak survives a later-version load"
         );
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// c13885 - `Player.LoadPlayer:55812-55818` reads the name of a
+    /// later-version file INSIDE the try: an unreadable name throws ->
+    /// `UnknownError`, so `GetFileData` promotes `<path>.bak`; only a readable
+    /// name returns `LaterVersion`.
+    #[test]
+    fn a_later_version_file_with_an_unreadable_name_restores_its_bak() {
+        let dir = crate::test_world_helpers::test_scratch("plr-later-noname");
+        let path = dir.join("Later.plr");
+        write_player_file(&path, &sample()).unwrap();
+        write_player_file(&path, &PlayerFileWrite { last_saved_binary: 1, ..sample() }).unwrap();
+        let bak = std::fs::read(backup_path(&path)).unwrap();
+        // version 330 + the 20-byte metadata, then EOF where the name starts.
+        let mut body = serialize_plaintext(&sample());
+        body.truncate(24);
+        body[0..4].copy_from_slice(&(RELEASE + 1).to_le_bytes());
+        std::fs::write(&path, cbc_encrypt(&body)).unwrap();
+        let file = read_player_file(&path).expect("the unreadable name restores the .bak");
+        assert_eq!(file.name, "Belsin");
+        assert_eq!(std::fs::read(&path).unwrap(), bak, "the .bak was promoted");
         crate::test_world_helpers::remove_scratch(&dir);
     }
 

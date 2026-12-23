@@ -586,7 +586,8 @@ pub fn place_tile_with_entities(
             return false;
         };
         if check_and_adjust_multi_directional_tile(world, x, y).is_some() {
-            let cell = &mut world.tiles[world.index(x, y)];
+            let idx = world.index(x, y);
+            let cell = &mut world.tiles[idx];
             cell.flags |= crate::tile::FLAG_ACTIVE;
             cell.kind = 149;
             cell.frame_x = 0;

@@ -1234,33 +1234,10 @@ impl App {
         let ambience_rng = self.rngs.global();
         ambience.update_scheduler_phase(dt, &ctx, ambience_rng);
     }
-    // W4-f39 closeout: `SkyManager.Update` (`Main.cs:17139`) also walks
-    // the SlimeSky — the event's activation edges ride `World.slime_rain`
-    // (the port's stand-in for the `Activate`/`Deactivate` calls inside
-    // `StartSlimeRain`/`StopSlimeRain`), the update ×`max(1, dayRate)`.
-    // `Main.screenPosition.Y` is the unscaled view top (`camera.y -
-    // screenHeight/2`, the sky pass's convention).
-    // `FocusHelper.PauseSkies` (`SlimeSky.cs:116-119`): the full
-    // `!(IsSelectedApplication && !gamePaused)` fold — `can_pause_game`
-    // has no focus term, so the slime half needs its own gate or the
-    // event keeps updating in an unfocused window.
-    if self.window_focused && !self.game_paused {
-        let (sw, sh) = self.screen_size();
-        let sky_ctx = crate::slime_sky::SlimeSkyCtx {
-            screen_position_y: self.camera.y - sh * 0.5,
-            screen_height: sh,
-            max_tiles_x: self.world.width,
-            max_tiles_y: self.world.height,
-            world_surface: self.world.world_surface,
-        };
-        let _ = sw;
-        self.slime_sky.update(
-            dt,
-            self.world.slime_rain,
-            day_rate,
-            &sky_ctx,
-        );
-    }
+    // c1864: the SlimeSky walk moved out of this post-pause-gate phase into
+    // the pre-pause-gate `event_skies_phase` (`SkyManager.Update`,
+    // `Main.cs:17414`, runs before `CanPauseGame` `:17469`), so the
+    // pause-entry tick still advances it once.
     }
 
     /// c0110: the `Main.player[]` snapshot the `AmbienceServer` scheduler
@@ -1374,9 +1351,34 @@ impl App {
                 self.event_skies_accumulator -= STEP;
                 for _ in 0..day_rate.max(1) {
                     self.event_skies.update_party(day_rate, wind, &ctx);
-                    self.sandstorm_sky.update(STEP);
+                    // c1866/c1867/c1869: `SkyManager.Update` walks only
+                    // `_activeSkies` (`SkyManager.cs:33-44`) — an unactivated
+                    // SandstormSky never ticks, so its opacity stays 0 until
+                    // `Activate` and the first storm fades in. `IsActive`
+                    // stays true through the leaving fade (removed only once
+                    // opacity drops below 0, `:39-42`).
+                    if self.sandstorm_sky.is_active() {
+                        self.sandstorm_sky.update(STEP);
+                    }
                 }
             }
+            // c1864: `SkyManager.Update` (`Main.cs:17414`) also walks the
+            // SlimeSky in this pre-pause-gate slot (before `CanPauseGame`
+            // `:17469`), so the pause-entry tick still advances it once while
+            // the C# `gamePaused` is the previous frame's false. The event's
+            // activation edges ride `World.slime_rain`; `SlimeSky::update`
+            // keeps its own 60 Hz accumulator + `max(1, dayRate)` loop, so it
+            // takes the frame `dt`. `Main.screenPosition.Y` is the unscaled
+            // view top (`camera.y - screenHeight/2`).
+            let slime_rain = self.world.slime_rain;
+            let slime_ctx = crate::slime_sky::SlimeSkyCtx {
+                screen_position_y: self.camera.y - sh * 0.5,
+                screen_height: sh,
+                max_tiles_x: self.world.width,
+                max_tiles_y: self.world.height,
+                world_surface: self.world.world_surface,
+            };
+            self.slime_sky.update(dt, slime_rain, day_rate, &slime_ctx);
         }
     // W4-f40: `SkyManager.Update`'s `LanternSky` iteration (`SkyManager.cs:
     // 24-46`, `max(1, dayRate)` per 60 Hz tick). The sky's private RNG draws
@@ -1472,15 +1474,18 @@ impl App {
 
     /// `PopupText.UpdateItemText` (`Main.cs:18078`, W4-g57): the pool's
     /// per-tick walk beside the combat text. `TargetScale = UIScale /
-    /// RenderZoom.X` (`PopupText.cs:88`) — the port's applied UI scale over
-    /// the same `bg_zoom * zoom` product the draw half uses; the per-slot
-    /// sizes are `MeasureString(displayText)` (`:672`), the renderer-free
-    /// `text::ui_font_*` twins with the bitmap estimate fallback. No RNG.
+    /// RenderZoom.X` (`PopupText.cs:88`) — `RenderZoom` is the 1/128-snapped
+    /// view zoom the draw half uses (`SpriteViewMatrix.cs:149`), so this
+    /// snaps the same `forced_minimum_zoom * zoom` product (`c1870`). The
+    /// per-slot sizes are `MeasureString(displayText)` (`:672`), the
+    /// renderer-free `text::ui_font_*` twins with the bitmap estimate
+    /// fallback. No RNG.
     fn update_popup_texts(&mut self, screen: Vec2) {
         // `UpdateItemText` walks all 20 slots and refreshes `numActive` even
         // when none is active (`PopupText.cs:752-764`) — no early return.
         let ui_scale = self.settings.applied_ui_scale(screen.x, screen.y);
-        let render_zoom = App::forced_minimum_zoom((screen.x, screen.y)) * self.zoom;
+        let render_zoom =
+            super::draw::snap_view_zoom(App::forced_minimum_zoom((screen.x, screen.y)) * self.zoom);
         let mut target_scale = if render_zoom > 0.0 { ui_scale / render_zoom } else { 0.0 };
         if target_scale == 0.0 {
             target_scale = 1.0; // `Main.cs:62398-62400`'s zero guard
@@ -1565,9 +1570,20 @@ impl App {
         && m.map_ready
         && (m.open
             || self.map_style == 2
-            || (self.map_style == 1 && !self.hide_ui && !self.bestiary_open));
+            || (self.map_style == 1
+                && !self.hide_ui
+                && !self.bestiary_open
+                // c1873: layer 12 (`IngameFancyUI.Draw` returning false,
+                // `Main.cs:47386-47389`) stops the interface layer walk
+                // before layer 16 Map/Minimap for every fancy-UI state, so
+                // the minimap — and `PingMapLayer`'s expiry inside it —
+                // does not run under the achievements/debug overlays either
+                // (the `fancy_ui_open` set the draw gate reads, `draw.rs`).
+                && !self.achievements_open
+                && !self.debug_commands_open
+                && !self.debug_loadouts_open));
     if map_drawn {
-        m.age_pings(dt);
+        m.age_pings();
     }
     // `MapUpdateQueue.Update()` (`Main.cs:63566`): the edit-side
     // refresh drains through `WorldMap.UpdateType`; the changed
@@ -1613,15 +1629,30 @@ impl App {
         r: &mut tr_render::SpriteRenderer,
         gpu: &tr_render::Gpu,
     ) {
-        if !Self::map_reveal_load_gate(map) {
-            return; // `:63567`'s `!Main.loadMap` — blocks the WHOLE block
-        }
         // `MapRenderer.checkMap` (`MapRenderer.cs:322`, inside
         // `DrawToMap_Section`): the target exists before the first paint —
         // `ensure_map_texture` is idempotent, so it arms ahead of the walk
         // even when `mapEnabled` is off (the C# sweep gates on menu/gen
         // only, `Main.cs:63569`).
         r.ensure_map_texture(gpu, world.width as u32, world.height as u32);
+        // c1874: `Main.cs:63431-63435` — `if (loadMap) { refreshMap = false;
+        // MapRenderer.DrawToMap(default); }` runs EARLIER in DoDraw, and with
+        // `mapEnabled` DrawToMap's tail clears `loadMap` (`MapRenderer.cs:198`)
+        // before the `:63567` `!loadMap` gate, so C# sweeps + consumes in the
+        // same frame. Mirror it: consume the staged upload first (the port's
+        // bulk write IS that `DrawToMap(default)`), then the gate blocks only
+        // while the upload stays armed (`mapEnabled == false`).
+        if map_enabled {
+            if let Some(m) = map.as_mut() {
+                if m.load_map {
+                    m.refresh_map = false; // `:63433`
+                    m.upload_staged_map(r, gpu, world, map_enabled);
+                }
+            }
+        }
+        if !Self::map_reveal_load_gate(map) {
+            return; // `:63567`'s `!Main.loadMap` — blocks the WHOLE block
+        }
         // `Main.cs:63575-63582`: the 5 ms Stopwatch window wraps the WHOLE
         // `GetNextMapDraw` + `DrawToMap_Section` body — the paint is inside the
         // timed loop, so a slow section yields fewer sections per frame (the

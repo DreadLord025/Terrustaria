@@ -834,7 +834,7 @@ mod tests {
         pool.slots_mut()[0].net_substeps = 2;
         pool.slots_mut()[0].net_dirty_mask = 0b10;
         assert_eq!(sync.update_cadence(&pool, 0, 2).len(), 1);
-        assert_eq!(sync.slots[0].net_spam, 5 - 2);
+        assert_eq!(sync.slots[0].net_spam, 6 - 1 + 5 - 1);
     }
 
     /// The `case 27` field snapshot (`NetMessage.cs:776-841`): the non-zero

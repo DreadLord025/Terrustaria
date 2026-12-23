@@ -3701,10 +3701,18 @@ mod chest_save_tests {
         assert_eq!(v23_section_bytes(&world), base + 4 + 6);
     }
 
-    /// c0415 (a20-003): an existing-but-unreadable previous world aborts the
-    /// save like the C# `FileUtilities.ReadAllBytes` throwing before
-    /// `FileUtilities.Write` (`WorldFile.cs:951-956`), instead of treating it
-    /// as a first-ever save and skipping the backup/rollback path.
+    /// c0415 (a20-003): an unreadable previous world aborts the save before the
+    /// write instead of treating it as a first-ever save and skipping the
+    /// backup/rollback path.
+    ///
+    /// The directory fixture below is NOT the C# `ReadAllBytes` abort:
+    /// `FileUtilities.Exists` is `File.Exists` (`FileUtilities.cs:14-21`), which
+    /// is FALSE for a directory, so `InternalSaveWorld` (`WorldFile.cs:952-954`)
+    /// skips `ReadAllBytes` and the throw comes from `FileUtilities.Write` ->
+    /// `File.Open(path, FileMode.Create)` (`:956`, `FileUtilities.cs:146`). The
+    /// port's `std::fs::read` hits the same non-NotFound error and aborts before
+    /// either step. The existing-but-unreadable regular file witness below
+    /// covers the `ReadAllBytes` (`WorldFile.cs:954`) half.
     #[test]
     fn c0415_an_unreadable_previous_world_aborts_the_save() {
         let dir = scratch("unreadable-old-world");
@@ -3721,6 +3729,43 @@ mod chest_save_tests {
         app.settings.map_enabled = false;
         app.save_world();
         assert!(path.is_dir(), "the blocked path is untouched");
+        assert!(!backup_path(&path, 0).exists(), "no backup was written");
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// c0415 (a20-003), the `ReadAllBytes` half: an existing regular world file
+    /// that cannot be read aborts the save before any write, like the C#
+    /// `FileUtilities.ReadAllBytes` (`WorldFile.cs:954`) throwing before
+    /// `FileUtilities.Write` (`:956`).
+    #[cfg(windows)]
+    #[test]
+    fn c0415_an_existing_but_unreadable_world_aborts_before_the_write() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = scratch("unreadable-file-world");
+        let path = dir.join("locked.trwld");
+        let mut app = app_for(
+            chest_rig(),
+            WorldSections::native(save::WorldSide::default()),
+            path.clone(),
+        );
+        app.player = None;
+        app.settings.map_enabled = false;
+        app.save_world();
+        let before = std::fs::read(&path).expect("the seeded world on disk");
+        // Hold the file with no sharing: `std::fs::read` fails with a sharing
+        // violation (the `FileUtilities.ReadAllBytes` throw).
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .expect("the exclusive handle");
+        app.save_world();
+        drop(lock);
+        assert_eq!(
+            std::fs::read(&path).expect("the world after the aborted save"),
+            before,
+            "the unreadable previous world aborts before the write"
+        );
         assert!(!backup_path(&path, 0).exists(), "no backup was written");
         crate::test_world_helpers::remove_scratch(&dir);
     }
@@ -3756,9 +3801,18 @@ mod chest_save_tests {
         crate::test_world_helpers::test_scratch(&format!("saveglue-ach-{name}"))
     }
 
-    /// S1-E-18: `Player.InternalSavePlayer`'s first statement is
-    /// `Main.Achievements.Save()` (`Player.cs:55423`), so every save route must
-    /// write the manager's file — partial condition progress included.
+    /// S1-E-18 (the documented fold, `docs/ANALYSIS.md` "Save-wire audit"):
+    /// `Main.Achievements.Save()` is `Player.InternalSavePlayer`'s first
+    /// statement (`Player.cs:55423`), NOT part of `WorldFile.SaveWorld` /
+    /// `InternalSaveWorld` (`WorldFile.cs:924-980`). The port's single-player
+    /// `save_world` folds the C# autosave pair (`Main.cs:20040-20044`:
+    /// `saveToonWhilePlaying` -> `Player.SavePlayer` -> `InternalSavePlayer`,
+    /// then `saveAndPlay` -> `WorldFile.SaveWorld`) and the quit pair
+    /// (`WorldGen.cs:6616-6621`) into one funnel, so a `player = None`
+    /// `save_world` still writes the manager's file — partial condition
+    /// progress included. This witness pins that documented fold; the
+    /// `save_and_quit` route is pinned separately
+    /// (`w4_c36_save_and_quit_writes_the_achievement_state`).
     ///
     /// a20-015 — partial progress must NOT close any achievement row: every
     /// NPC id on SLAYER_OF_WORLDS (13/14/15 included) also closes a
@@ -3786,7 +3840,10 @@ mod chest_save_tests {
         app.achievements.notify_custom_int("Finish", 1);
         assert!(!ach_path.exists(), "no completion save fired");
         app.save_world();
-        assert!(ach_path.exists(), "save_world wrote the achievements file");
+        assert!(
+            ach_path.exists(),
+            "the folded save_world (saveToonWhilePlaying -> SaveWorld) wrote the achievements file"
+        );
         let mut fresh = AchievementManager::registry();
         achievements::load(&ach_path, &mut fresh);
         let trout = fresh

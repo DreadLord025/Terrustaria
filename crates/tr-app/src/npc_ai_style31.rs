@@ -1,52 +1,57 @@
 //! The Spazmatism's aiStyle-31 machine (S1-D-3 aiStyle-31) — `NPC.AI()`'s
 //! `else if (this.aiStyle == 31)` arm (`NPC.cs:27203-27822`). Type 126
 //! (Spazmatism) is the style's ONLY user (`SetDefaults` case 126,
-//! `NPC.cs:10539-10555`: 100x110, aiStyle 31, def 10, dmg 50, 23000 HP,
+//! `NPC.cs:10579-10595`: 100x110, aiStyle 31, def 10, dmg 50, 23000 HP,
 //! kb 0, noGravity + noTileCollide, boss, value 120000).
 //!
-//! The machine: the invalid-target retarget (`:27017-27020`), the
+//! Citations are 1.4.6.2 (`decompiled/Terraria/NPC.cs`) throughout.
+//! The machine: the invalid-target retarget (`:27205-27208`), the
 //! bottom-anchored aim `num438` with the ±6.283 wrap and the 0.15
-//! shortest-path turn with the twice-applied snap band (`:27022-27073`),
-//! the every-tick `Next(5)` dust gate (`:27074`), the twin-alive despawn
-//! discouragement (`:27080-27089`), the day/dead flee (`:27100-27105`),
-//! phase 0's hover/shot → dash → decay cycle (`:27106-27324`), the 40%
-//! hp hand-off into the spin-up/spin-down (`:27316-27323`,
-//! `:27326-27386`) and phase 3's approach/flamethrower/dash cycle with
+//! shortest-path turn with the twice-applied snap band (`:27210-27263`),
+//! the every-tick `Next(5)` dust gate (`:27264`), the twin-alive despawn
+//! discouragement (`:27270-27279`), the day/dead flee (`:27292-27297`),
+//! phase 0's hover/shot → dash → decay cycle (`:27298-27519`), the 40%
+//! hp hand-off into the spin-up/spin-down (`:27510-27517`,
+//! `:27520-27579`) and phase 3's approach/flamethrower/dash cycle with
 //! the 1.5x damage / +18 defense writes (`:27581-27583`).
 //!
-//! RNG order on the caller's `UpdateNPCs` stream (`Main.cs:17767`), all
+//! RNG order on the caller's `UpdateNPCs` stream (`Main.cs:18047`), all
 //! draws preserved even where the visual is a documented skip:
-//! 1. `Next(5)` dust gate — EVERY tick, before the day gate (`:27074`);
+//! 1. `Next(5)` dust gate — EVERY tick, before the day gate (`:27264`);
 //! 2. phase-0 shot jitter: `Next(-40, 41) * 0.05` X then Y
-//!    (`:27231-27232`);
+//!    (`:27424-27425`);
 //! 3. spin transition burst, only when NOT entering `ai[0] == 3`:
-//!    2 x (3 gores x 2 draws `Next(-30, 31) * 0.2`) (`:27363-27365`)
-//!    then 20 dusts x 2 draws (`:27369`) — 52 draws;
-//! 4. per-tick spin dust: 2 draws `Next(-30, 31) * 0.2` (`:27374`),
+//!    2 x (3 gores x 4 draws: `Next(-30, 31) * 0.2` pair `:27557-27559`
+//!    plus the two `Gore.NewGore` velocity kicks `Gore.cs:1401-1402`)
+//!    = 24 gore draws, then 20 dusts x 2 argument draws (`:27563`) = 40
+//!    — 64 call-site draws (184 with the 6 `Dust.NewDust` internals per
+//!    dust);
+//! 4. per-tick spin dust: 2 draws `Next(-30, 31) * 0.2` (`:27568`),
 //!    also on the transition tick, AFTER the burst;
-//! 5. phase-3 laser jitter: `Next(-40, 41) * 0.01` — Y FIRST (`:27525`)
-//!    then X (`:27526`), reversed vs the phase-0 shot.
+//! 5. phase-3 laser jitter: `Next(-40, 41) * 0.01` — Y FIRST (`:27721`)
+//!    then X (`:27722`), reversed vs the phase-0 shot.
 //!
 //! Deliberate stand-ins (house pattern, recorded in ANALYSIS):
-//! - `Main.expertMode` / `Main.getGoodWorld` ride [`Style31Env`] — the
-//!   port is single-difficulty classic, so the dispatch passes
-//!   false/false and every expert/getGood branch folds to its classic
-//!   value; the branch maths stay ported and witness-tested.
+//! - `Main.expertMode` / `Main.getGoodWorld` ride [`Style31Env`]; the
+//!   live style-31 dispatch (`npc.rs`) passes `expert:
+//!   player.buffs.expert_mode` and `get_good: world.seeds.contains(FOR_THE_WORTHY)`,
+//!   so the expert/getGood branches are LIVE. `CLASSIC_SOLO` is only the
+//!   kind-fallback / test env (classic, false/false).
 //! - `NPC.IsMechQueenUp` (`NPC.cs:6899-6914`) reads `mechQueen`, the
 //!   latch the type-127 head writes at `:27829`. The port carries the latch
 //!   as `Npc::mech_queen_latch` (set by `spawn_mech_queen` and re-armed by
 //!   the head's own style-32 arm) and the sim stamps the queen's
 //!   [`MechQueenAnchor`] at this NPC's slot turn (`world_sim/npcs.rs`), so
 //!   the orbit-anchor / 14-speed / 1200-tick branches are LIVE (a04-s092-1).
-//!   The `Npc::reflects_projectiles` field exists now (`NPC.cs:27291`
-//!   false / `:27524` true under the Mech Queen), but this arm does not
-//!   write it yet — a documented residual (the style-32 arm clears it).
-//! - The twin-alive loop (`:27082-27088`) scans the other active
+//!   The arm writes `Npc::reflects_projectiles`: `false` every tick
+//!   (`NPC.cs:27291`) and `true` while the Mech Queen is up in the spin
+//!   (`:27524`).
+//! - The twin-alive loop (`:27272-27278`) scans the other active
 //!   125/126 slots; the pure fn takes their `timeLeft`s in slot order
-//!   ([`Style31Env::twin_time_lefts`]). `Npc::update_rng` cannot see
-//!   its siblings, so the dispatch passes `&[]` until the sim pass
-//!   feeds the list (wiring deferred, the S1-F-9b precedent).
-//! - `DiscourageDespawn` (`NPC.cs:7258-7265`) raises `timeLeft`; the
+//!   ([`Style31Env::twin_time_lefts`]). The live style-31 dispatch
+//!   (`npc.rs`) passes the sim-stamped `self.twin_time_lefts.clone()`;
+//!   `CLASSIC_SOLO` (empty list) is only the kind-fallback / test env.
+//! - `DiscourageDespawn` (`NPC.cs:7292-7299`) raises `timeLeft`; the
 //!   port's `despawn_timer` carries a -1 "no timer" sentinel
 //!   (`npc.rs`'s `encourage_despawn` convention), so the gate and the
 //!   raise only run on an ACTIVE timer (>= 0).
@@ -154,7 +159,7 @@ fn aim_rotation(npc: &Npc, player: &Player) -> f32 {
     let (w, h) = npc.size();
     let a = npc.x + (w as i32 / 2) as f32 - player.x - (crate::player::WIDTH as i32 / 2) as f32;
     let b = npc.y + h - 59.0 - player.y - (player.height as i32 / 2) as f32;
-    let mut num438 = b.atan2(a) + 1.57;
+    let mut num438 = (b as f64).atan2(a as f64) as f32 + 1.57;
     // `:27023-27030` — the ±6.283 wrap (the C#'s truncated 2π).
     if num438 < 0.0 {
         num438 += 6.283;
@@ -191,9 +196,10 @@ fn clamp_dead_band(v: &mut f32) {
 
 /// One fixed step of the Spazmatism (type 126) through the aiStyle-31
 /// arm (`NPC.cs:27203-27822`), ending with the `noTileCollide`
-/// integration (`NPC.cs:90494-90498` — `position += velocity`, no tile
-/// interaction; the `oldVelocity` capture + collide-flag reset ride the
-/// `UpdateCollision` tail convention, `:92538-92540`/`:92605-92607`).
+/// integration (`NPC.cs:91712-91742` — the unconditional X dead-band,
+/// `oldPosition`/`oldDirection`, `position += velocity` and the
+/// WetCollision strip; `UpdateCollision` does not run, so `oldVelocity`
+/// and the collide flags are left untouched).
 /// The caller's `rng` is the `UpdateNPCs` stream; the draw order is the
 /// module header's list.
 pub fn spazmatism_ai(
@@ -209,13 +215,11 @@ pub fn spazmatism_ai(
     debug_assert_eq!(npc.kind, NpcKind::Spazmatism);
     ai_body(npc, world, player, rng, env, dust, dust_ctx, gore);
     // The C#'s `return`s leave `AI()` only — `NPC.Update`'s
-    // `noTileCollide` integration (`:90494-90498`) still runs.
-    npc.old_vx = npc.vx;
-    npc.old_vy = npc.vy;
-    npc.collide_x = false;
-    npc.collide_y = false;
-    npc.x += npc.vx;
-    npc.y += npc.vy;
+    // `noTileCollide` tail (`NPC.cs:91712-91742`) still runs: the
+    // unconditional |vx|<0.005 X dead-band, the `oldPosition`/
+    // `oldDirection` capture, `position += velocity` and the WetCollision
+    // buff strip, without touching `oldVelocity`/`collideX`/`collideY`.
+    npc.integrate_no_tile_collide(world);
 }
 
 /// The arm body proper — every `return` mirrors the C#'s `return` out
@@ -469,7 +473,7 @@ fn ai_body(
                 clamp_dead_band(&mut npc.vx);
                 clamp_dead_band(&mut npc.vy);
             } else {
-                npc.rotation = npc.vy.atan2(npc.vx) - 1.57;
+                npc.rotation = (npc.vy as f64).atan2(npc.vx as f64) as f32 - 1.57;
             }
             // `:27299-27314` — the 42-tick cycle: ten dashes, then
             // back to the hover.
@@ -712,8 +716,8 @@ fn ai_body(
                     // (`Utils.cs:1665-1668`) x 6 + velocity * 0.5, the
                     // spawn at center - vel * 3.
                     let a = npc.rotation + std::f32::consts::PI / 2.0;
-                    let qx = a.cos() * num466 + npc.vx * 0.5;
-                    let qy = a.sin() * num466 + npc.vy * 0.5;
+                    let qx = (a as f64).cos() as f32 * num466 + npc.vx * 0.5;
+                    let qy = (a as f64).sin() as f32 * num466 + npc.vy * 0.5;
                     num462 = qx;
                     num463 = qy;
                     cx = npc.x + w * 0.5 - qx * 3.0;
@@ -789,7 +793,7 @@ fn ai_body(
             clamp_dead_band(&mut npc.vx);
             clamp_dead_band(&mut npc.vy);
         } else {
-            npc.rotation = npc.vy.atan2(npc.vx) - 1.57;
+            npc.rotation = (npc.vy as f64).atan2(npc.vx as f64) as f32 - 1.57;
         }
         // `:27805-27821` — the 80-tick cycle: six dashes, then back to
         // the approach.
@@ -896,7 +900,7 @@ mod tests {
         // Re-derive `num438` independently: atan2(y: B, x: A).
         let a = n.x + 50.0 - p.x - 10.0;
         let b = n.y + 110.0 - 59.0 - p.y - 21.0;
-        let mut expect = b.atan2(a) + 1.57;
+        let mut expect = (b as f64).atan2(a as f64) as f32 + 1.57;
         if expect < 0.0 {
             expect += 6.283;
         } else if (expect as f64) > 6.283 {
@@ -1093,7 +1097,7 @@ mod tests {
         n.vy = 0.0;
         spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
         assert_eq!(n.vx, 10.0);
-        assert!((n.rotation - (0.0f32.atan2(10.0) - 1.57)).abs() < 1e-5);
+        assert!((n.rotation - ((0.0f64).atan2(10.0) as f32 - 1.57)).abs() < 1e-5);
         // The 42-tick wrap: dash 10 returns to the hover.
         n.ai = [0.0, 2.0, 41.0, 9.0];
         spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());

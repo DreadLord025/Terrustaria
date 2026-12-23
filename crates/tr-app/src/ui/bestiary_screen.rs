@@ -30,6 +30,39 @@ pub enum OptionsGrid {
     Filtering,
 }
 
+/// The UIElement under the pointer for the bestiary screen's
+/// `UserInterface.HandleClick` machine (`UserInterface.cs:232-258`): the
+/// press latches the element (`LastDown`) and the release fires
+/// `OnLeftClick`/`OnRightClick` only when the pointer is still inside it.
+/// The ids mirror the C# element identities the port's controls resolve to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BestiaryClick {
+    /// `UIWrappedSearchBar._searchCancelButton` (`OnLeftClick`).
+    SearchCancel,
+    /// The magnifier button / box panel (`OnLeftClick`, `Click_SearchArea`).
+    SearchArea,
+    /// The sort / filter top-strip buttons (`OnLeftClick`).
+    SortButton,
+    FilterButton,
+    /// `MakeButtonGoByOffset` page buttons (`OnLeftClick`).
+    PageBack,
+    PageForward,
+    /// The option-grid panel itself (`Click_CloseSortingGrid`/`Click_CloseFilteringGrid`).
+    CloseOptionsPanel,
+    /// The box panel's `OnRightClick` (`SearchBox_OnRightClick:230-237`).
+    SearchBox,
+    /// An entry-grid card (`Click_SelectEntryButton`).
+    Card(usize),
+    /// A `GroupOptionButton` sort step (`OnLeftClick`, `ClickOption`).
+    SortOption(usize),
+    /// An available filter button (`OnLeftClick`, `ClickOption`).
+    FilterOption(usize),
+    /// An unavailable (`-2`) filter button: `LeftMouseDown` ticks sound 12,
+    /// but it carries no `OnLeftClick` handler (`UIBestiaryFilteringOptionsGrid.
+    /// cs:119-147`).
+    UnavailableFilter,
+}
+
 /// The `UIBestiaryTest` state the port keeps on `App` — the working set,
 /// the page offset, the option-grid latch and the search bar. The C#
 /// rebuilds `_workingSetEntries` on every `UpdateBestiaryContents`; the
@@ -115,6 +148,12 @@ pub struct BestiaryUi {
     /// The live active NPCs' `type` ids — `NPC.AnyNPCs(type)`
     /// (`NPC.cs:91133-91143`), read by the getGoodWorld tweaks.
     pub live_npcs: Vec<i32>,
+    /// `InputPointerCache.LastDown` for the left button (`UserInterface.cs:19`):
+    /// the element the press latched; the release dispatches its
+    /// `OnLeftClick` only while the pointer is still inside it (`:247-256`).
+    pub click_left: Option<BestiaryClick>,
+    /// `InputPointerCache.LastDown` for the right button (`:19`, `:82-89`).
+    pub click_right: Option<BestiaryClick>,
 }
 
 impl Default for BestiaryUi {
@@ -140,6 +179,8 @@ impl Default for BestiaryUi {
             downed_plant_boss: false,
             get_good_world: false,
             live_npcs: Vec::new(),
+            click_left: None,
+            click_right: None,
         }
     }
 }
@@ -211,6 +252,8 @@ impl BestiaryUi {
     pub fn on_open(&mut self, tracker: &WorldBestiary, screen: Vec2) {
         self.opened = true;
         self.last_screen = Some(screen);
+        self.click_left = None;
+        self.click_right = None;
         self.update_contents(tracker, screen);
     }
 
@@ -530,6 +573,15 @@ pub fn filter_at_cursor_cached(screen: Vec2, mouse: Vec2, ui: &BestiaryUi) -> Op
     (0..bf::FILTER_COUNT).find(|&i| {
         super::in_rect(mouse, filter_button_rect(screen, i)) && ui.filter_available(i)
     })
+}
+
+/// ANY filter button under the cursor (available or the unavailable `-2`
+/// cells, `UIBestiaryFilteringOptionsGrid.cs:94-147`): both are live
+/// `GroupOptionButton`s whose `LeftMouseDown` plays sound 12
+/// (`GroupOptionButton.cs:253-257`) — only the available ones carry
+/// `OnLeftClick += ClickOption`. c0600/c0601.
+pub fn filter_button_at(screen: Vec2, mouse: Vec2) -> Option<usize> {
+    (0..bf::FILTER_COUNT).find(|&i| super::in_rect(mouse, filter_button_rect(screen, i)))
 }
 
 /// The filter under the cursor, as its `AvailableFilters` index, tested

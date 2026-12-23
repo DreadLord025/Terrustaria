@@ -21,7 +21,8 @@
 //! 605 (`ID/NPCID.cs:12279-12281`; the shared `SetDefaults` row
 //! `NPC.cs:16804-16822`) and the Stinkbug 669 (`:12409`; row
 //! `:17511-17524`). The census of `this.aiStyle = 115;` returns exactly
-//! those two rows (`:16808`, `:17515`) — no projectile-space user. The
+//! those two `SetDefaults` rows (`:16808`, `:17515`) — no projectile-space
+//! user. The
 //! port's roster carries the three kinds (LadyBug 604 / GoldLadyBug 605 /
 //! Stinkbug 669) and `npc.rs` dispatches `115 => axis_style115` (its axis
 //! match, `Npc::axis_style115`); the `FindFrame` case for 604/605/669 rides

@@ -66,9 +66,9 @@ use tr_core::World;
 use tr_core::TILE_PX;
 
 /// The one live player slot as the teleport search's telefrag gate sees it
-/// (`NPC.cs:18982-18996` loops `Main.player`; the port has one session
+/// (`NPC.cs:19030-19045` loops `Main.player`; the port has one session
 /// player). Carries the velocity for the C#'s ±20-tick prediction rect
-/// (`:18988-18989`).
+/// (`:18991`/`:19036`).
 #[derive(Clone, Copy, Debug)]
 pub struct TelefragPlayer {
     /// `player.Hitbox` — `(int)position.X/Y`, 20×42 (`Player.cs`'s box).
@@ -76,10 +76,10 @@ pub struct TelefragPlayer {
     pub y: f32,
     pub width: i32,
     pub height: i32,
-    /// `player.velocity` — the `num4 = 20f` extrapolation (`:18943`).
+    /// `player.velocity` — the `num4 = 20f` extrapolation (`:18991`).
     pub vx: f32,
     pub vy: f32,
-    /// `player.active && !player.dead` (`:18985`) — a dead player does
+    /// `player.active && !player.dead` (`:19033`) — a dead player does
     /// not block the spot.
     pub dead: bool,
 }
@@ -90,7 +90,7 @@ impl TelefragPlayer {
         Self {
             x: p.x,
             y: p.y,
-            // `player.Hitbox` = live `width`/`height` (`Player.cs:19115`'s
+            // `player.Hitbox` = live `width`/`height` (`Entity.cs:171-183`'s
             // Rectangle), not the stock 20x42 constants — mounts and
             // transformations resize the live fields.
             width: p.width as i32,
@@ -102,10 +102,10 @@ impl TelefragPlayer {
     }
 }
 
-/// `Main.wallDungeon` (`Main.cs:10596-10606`): walls 7/8/9/94-99.
+/// `Main.wallDungeon` (`Main.cs:10882-10892`): walls 7/8/9/94-99.
 const WALL_DUNGEON: [u16; 9] = [7, 8, 9, 94, 95, 96, 97, 98, 99];
 
-/// The C#'s type-32 / 281-286 / 693 group (`NPC.cs:18960`) — the teleport
+/// The C#'s type-32 / 281-286 / 693 group (`NPC.cs:19008`) — the teleport
 /// spot must sit in front of a dungeon wall unless Skeletron is alive.
 /// W4-g5 RETIRE: the 693 joins (the phases-4-6 draft landed the kind but
 /// left it out of this match — the fallback search teleported anywhere;
@@ -117,7 +117,7 @@ fn dungeon_wall_gated(kind: NpcKind) -> bool {
         kind,
         NpcKind::DarkCaster
             // W4-d38 — the hardmode dungeon casters join the type-32/281-286/
-            // 693 group (`NPC.cs:18960`): the teleport spot must sit in front
+            // 693 group (`NPC.cs:19008`): the teleport spot must sit in front
             // of a dungeon wall unless Skeletron is alive.
             | NpcKind::RaggedCaster
             | NpcKind::RaggedCasterOpenCoat
@@ -126,13 +126,13 @@ fn dungeon_wall_gated(kind: NpcKind) -> bool {
             | NpcKind::DiabolistRed
             | NpcKind::DiabolistWhite
             // W4-g5 — the LibrarianSkeleton (693) joins the dungeon-wall group
-            // (`NPC.cs:18960`; the keep-one absorbed its d43 gate).
+            // (`NPC.cs:19008`; the keep-one absorbed its d43 gate).
             | NpcKind::LibrarianSkeleton
     )
 }
 
 /// `Collision.SolidTiles(startX, endX, startY, endY)`
-/// (`Collision.cs:3455-3488`): out of bounds = solid; a tile counts when
+/// (`Collision.cs:3468-3501`): out of bounds = solid; a tile counts when
 /// `active() && !inActive() && tileSolid[type] && !tileSolidTop[type]`.
 fn solid_tiles(world: &World, start_x: i32, end_x: i32, start_y: i32, end_y: i32) -> bool {
     if start_x < 0 || end_x >= world.width || start_y < 0 || end_y >= world.height - 40 {
@@ -154,21 +154,21 @@ fn solid_tiles(world: &World, start_x: i32, end_x: i32, start_y: i32, end_y: i32
     false
 }
 
-/// `NPC.AI_AttemptToFindTeleportSpot` (`NPC.cs:18937-19007`), the aiStyle-8
-/// call shape (`:21097` passes ONLY `(destination, num86, num87)` —
+/// `NPC.AI_AttemptToFindTeleportSpot` (`NPC.cs:18985-19055`), the aiStyle-8
+/// call shape (`:21183` passes ONLY `(destination, num89, num90)` —
 /// `rangeFromTargetTile` takes its DEFAULT **20** for EVERY type (W4-g5,
-/// the W4-d128 L1 fix: `num88` is only the post-teleport windup,
-/// `:21101`); the other parameters at their defaults — telefrag 5 tiles,
+/// the W4-d128 L1 fix: `num91` is only the post-teleport windup,
+/// `:21187`); the other parameters at their defaults — telefrag 5 tiles,
 /// fluff 1, not centered, not in air).
 ///
 /// Per attempt: one X draw then one Y draw (`Main.rand.Next` at
-/// `:18952`/`:18953` — the ONLY two draws this machine makes), the column
+/// `:19000`/`:19001` — the ONLY two draws this machine makes), the column
 /// scanned downward from the drawn Y. Every rejection before the telefrag
-/// test `continue`s the scan (`:18957`, `:18973`, `:18978`); only the
+/// test `continue`s the scan (`:19005`, `:19021`, `:19026`); only the
 /// telefrag check ends the attempt — chosen or not (the `break` at
-/// `:19003` sits outside the `flag2` test).
+/// `:19051` sits outside the `flag2` test).
 ///
-/// `skeletron_alive` is `NPC.AnyNPCs(35)` (`:18962`) — the port passes the
+/// `skeletron_alive` is `NPC.AnyNPCs(35)` (`:19010`) — the port passes the
 /// sim's live-head mirror (`world.skeletron_head_present`, false with no
 /// live head). B-1 fix: the old `skeletron_red_hat` stand-in read the
 /// hands count out of `ai[3]` (a live head with one hand read alive but a
@@ -184,10 +184,10 @@ pub fn attempt_find_teleport_spot(
     player: &TelefragPlayer,
     skeletron_alive: bool,
 ) -> Option<(i32, i32)> {
-    // `:18939-18940` — `(int)base.Center.X / 16` (truncate, then divide).
+    // `:18987-18988` — `(int)base.Center.X / 16` (truncate, then divide).
     let num = self_center.0 as i32 / 16;
     let num2 = self_center.1 as i32 / 16;
-    // `:18944-18948` — beyond 2000 Manhattan px the attempt counter starts
+    // `:18992-18996` — beyond 2000 Manhattan px the attempt counter starts
     // at 100: the while condition fails immediately, no draws at all.
     let mut attempts = 0;
     if (num * 16 - target_tile.0 * 16).abs() + (num2 * 16 - target_tile.1 * 16).abs() > 2000 {
@@ -195,12 +195,12 @@ pub fn attempt_find_teleport_spot(
     }
     while attempts < 100 {
         attempts += 1;
-        // The two `Main.rand.Next` draws, X first then Y (`:18952-18953`).
+        // The two `Main.rand.Next` draws, X first then Y (`:19000-19001`).
         let x = rng.next_range(target_tile.0 - radius, target_tile.0 + radius + 1);
         let y_start = rng.next_range(target_tile.1 - radius, target_tile.1 + radius + 1);
         let mut i = y_start;
         while i < target_tile.1 + radius {
-            // `:18955-18958` — the self box / the inactive skip continue.
+            // `:19003-19006` — the self box / the inactive skip continue.
             // `nactive()` (`Tile.cs:240-247`) is active-and-not-actuated.
             if (i >= num2 - 1 && i <= num2 + 1 && x >= num - 1 && x <= num + 1)
                 || !world
@@ -211,7 +211,7 @@ pub fn attempt_find_teleport_spot(
                 continue;
             }
             let mut ok = true;
-            // `:18960-18970` — the dungeon-wall gate for 32/281-286/693
+            // `:19008-19018` — the dungeon-wall gate for 32/281-286/693
             // (else the lava check on the tile ABOVE the floor: C#'s
             // `Tile.lava()` tests ONLY the liquid-kind bits
             // `(bTileHeader & 0x60) == 32` (`Tile.cs:345-348`), never the
@@ -230,8 +230,8 @@ pub fn attempt_find_teleport_spot(
             {
                 ok = false;
             }
-            // `:18971-18974` — the gate/solid rejection CONTINUES the scan
-            // (the C#'s `continue` at `:18973`), the floor itself must be
+            // `:19019-19022` — the gate/solid rejection CONTINUES the scan
+            // (the C#'s `continue` at `:19021`), the floor itself must be
             // tileSolid.
             if !ok
                 || !world
@@ -241,17 +241,17 @@ pub fn attempt_find_teleport_spot(
                 i += 1;
                 continue;
             }
-            // `:18976-18979` — the body space: `SolidTiles(x-1, x+1, i-4,
+            // `:19023-19027` — the body space: `SolidTiles(x-1, x+1, i-4,
             // i-1)` must be false (fluff 1, not centered); blocked CONTINUES.
             if solid_tiles(world, x - 1, x + 1, i - 4, i - 1) {
                 i += 1;
                 continue;
             }
-            // `:18980-18996` — the telefrag rect: the floor tile's 16×16
+            // `:19028-19045` — the telefrag rect: the floor tile's 16×16
             // box inflated by 5 tiles (80 px), tested against the player's
             // hitbox UNION its ±(int)(velocity * 20) displaced copy
-            // (`Modified` + `Rectangle.Union`, `Utils.cs:1603-1606`).
-            // A dead player is skipped (`:18985`).
+            // (`Modified` + `Rectangle.Union`, `Utils.cs:1667-1670`).
+            // A dead player is skipped (`:19033`).
             let rect = (x * 16 - 80, i * 16 - 80, 176, 176);
             let mut blocked = false;
             if !player.dead {
@@ -269,10 +269,10 @@ pub fn attempt_find_teleport_spot(
                     && rect.1 < uy + uh;
             }
             if !blocked {
-                // `:18998-19002` — chosen.
+                // `:19046-19050` — chosen.
                 return Some((x, i));
             }
-            // `:19003` — the telefrag reject ends the attempt either way.
+            // `:19051` — the telefrag reject ends the attempt either way.
             break;
         }
     }

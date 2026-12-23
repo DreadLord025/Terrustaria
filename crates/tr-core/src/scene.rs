@@ -2867,6 +2867,11 @@ enum OverlayMode {
 pub struct FilterSlot {
     active: bool,
     opacity: f32,
+    /// `ScreenShaderData._globalOpacity` (`Filter.Update`, `Filter.cs:20-24`):
+    /// latched from `Opacity` BEFORE the 1/s fade step (`FilterManager.cs:105`
+    /// ahead of `:111-116`) and on `Filter.Activate` (`Filter.cs:37-42`) — the
+    /// rendered/`IsVisible` fade, one frame behind the live `Opacity`.
+    global_opacity: f32,
     /// `Filter.IsHidden` (`Filter.cs:12`): `HeatDistortion` sets it while its
     /// intensity is 0 (`SceneState.cs:161`); a hidden filter is not visible.
     hidden: bool,
@@ -2880,6 +2885,7 @@ impl Default for FilterSlot {
         Self {
             active: false,
             opacity: 0.0,
+            global_opacity: 0.0,
             hidden: false,
             mode: OverlayMode::Inactive,
         }
@@ -2965,6 +2971,12 @@ impl FilterBoard {
                     }
                 }
                 self.order.insert(insert_at, id);
+                // `Filter.Activate` (`Filter.cs:37-42`): `UseGlobalOpacity(Opacity)`
+                // BEFORE the `skipTransitions` snap below (`SceneState.cs:401-411`).
+                // A fresh activation latched 0 at `:58-61`; a re-activation while
+                // fading latches the preserved Opacity, then skip-free `Update`
+                // pushes it on the next frame.
+                slot.global_opacity = slot.opacity;
             }
             slot.active = in_zone;
         }
@@ -2978,11 +2990,42 @@ impl FilterBoard {
     /// (`:111-116`); an inactive filter whose opacity reaches 0 is removed
     /// from `_activeFilters` (`:117-124`).
     pub fn update(&mut self, dt: f32) {
-        for slot in &mut self.slots {
-            if slot.active {
-                slot.opacity = (slot.opacity + dt).min(1.0);
+        for (i, id) in FilterId::ALL.into_iter().enumerate() {
+            let slot = &mut self.slots[i];
+            if id.is_overlay() {
+                // `OverlayManager.Update` (`OverlayManager.cs:51-88`).
+                match slot.mode {
+                    OverlayMode::Inactive => {}
+                    OverlayMode::Active => {
+                        slot.opacity = (slot.opacity + dt).min(1.0);
+                    }
+                    OverlayMode::FadeIn => {
+                        slot.opacity += dt;
+                        if slot.opacity >= 1.0 {
+                            slot.opacity = 1.0;
+                            slot.mode = OverlayMode::Active;
+                        }
+                    }
+                    OverlayMode::FadeOut => {
+                        slot.opacity -= dt;
+                        if slot.opacity <= 0.0 {
+                            slot.opacity = 0.0;
+                            slot.mode = OverlayMode::Inactive;
+                        }
+                    }
+                }
+                slot.active = slot.mode != OverlayMode::Inactive;
             } else {
-                slot.opacity = (slot.opacity - dt).max(0.0);
+                // `Filter.Update` (`Filter.cs:20-24`) latches
+                // `UseGlobalOpacity(Opacity)` BEFORE `FilterManager.Update`
+                // steps `Opacity` (`FilterManager.cs:111-116`); the rendered
+                // value therefore trails the 1/s ramp by one frame.
+                slot.global_opacity = slot.opacity;
+                if slot.active {
+                    slot.opacity = (slot.opacity + dt).min(1.0);
+                } else {
+                    slot.opacity = (slot.opacity - dt).max(0.0);
+                }
             }
         }
         let slots = &self.slots;
@@ -3000,7 +3043,17 @@ impl FilterBoard {
     /// (`Main.cs:52114-52252`) calls this on every active filter when the
     /// world closes back to the menu.
     pub fn deactivate(&mut self, id: FilterId) {
-        self.slots[id.index()].active = false;
+        let slot = &mut self.slots[id.index()];
+        if id.is_overlay() {
+            // `Overlay.Deactivate` (`SimpleOverlay.cs:54-57`): Mode = FadeOut
+            // (the overlay drains to 0/Inactive in `OverlayManager.Update`).
+            if slot.mode != OverlayMode::Inactive {
+                slot.mode = OverlayMode::FadeOut;
+            }
+            slot.active = slot.mode != OverlayMode::Inactive;
+        } else {
+            slot.active = false;
+        }
     }
 
     /// `Filter.IsHidden = hidden` (`Filter.cs:12`; `SceneState.cs:161`).
@@ -3010,14 +3063,33 @@ impl FilterBoard {
 
     /// `Filter.IsVisible` (`Filter.cs:63-70`): `CombinedOpacity > 0 && !IsHidden`
     /// (the shader's own `UseOpacity` is folded in by the driver; the board
-    /// sees the fade opacity).
+    /// sees the latched render opacity).
     pub fn is_visible(&self, id: FilterId) -> bool {
         let slot = &self.slots[id.index()];
-        slot.opacity > 0.0 && !slot.hidden
+        self.opacity(id) > 0.0 && !slot.hidden
     }
 
-    /// `GameEffect.Opacity` — the 1/s fade value.
+    /// The `Filters.Scene` render opacity this frame: the latched
+    /// `UseGlobalOpacity` (`Filter.Update`, `Filter.cs:20-24`, `_globalOpacity`),
+    /// which trails the 1/s fade by one frame and stays 0 on the activation
+    /// frame (`Filter.Activate`, `Filter.cs:37-42`). A slot that has left
+    /// `_activeFilters` contributes nothing (`EndCapture` walks the list only,
+    /// `FilterManager.cs:154-180`). Overlays render their live `Opacity`
+    /// (`SimpleOverlay.Draw`, `SimpleOverlay.cs:37`).
     pub fn opacity(&self, id: FilterId) -> f32 {
+        let slot = &self.slots[id.index()];
+        if id.is_overlay() {
+            return slot.opacity;
+        }
+        if self.order.contains(&id) {
+            slot.global_opacity
+        } else {
+            0.0
+        }
+    }
+
+    /// `GameEffect.Opacity` — the live 1/s fade state (`FilterManager.cs:109-116`).
+    pub fn state_opacity(&self, id: FilterId) -> f32 {
         self.slots[id.index()].opacity
     }
 
@@ -4651,6 +4723,43 @@ mod tests {
         board.update(1.0);
         board.manage(FilterId::BloodMoon, true, false);
         assert_eq!(board.opacity(FilterId::BloodMoon), 0.0);
+    }
+
+    /// `SceneState.cs:390-400` + `OverlayManager.cs:51-88`: an overlay in
+    /// FadeOut still has `Mode != Inactive`, so a returning `inZone` does not
+    /// call `Activate`; the fade finishes to Opacity 0 / Inactive first, and
+    /// only a later frame activates it, resetting Opacity to 0 and starting a
+    /// fresh FadeIn (`OverlayManager.cs:36-39`, `SimpleOverlay.cs:48-52`).
+    #[test]
+    fn overlay_reactivation_waits_out_fade_out() {
+        let mut board = FilterBoard::new();
+        board.manage(FilterId::SandstormOverlay, true, false);
+        assert_eq!(board.opacity(FilterId::SandstormOverlay), 0.0);
+        board.update(0.5); // FadeIn -> 0.5
+        assert!((board.opacity(FilterId::SandstormOverlay) - 0.5).abs() < 1e-6);
+        board.manage(FilterId::SandstormOverlay, false, false); // Deactivate -> FadeOut
+        board.update(0.25); // 0.25, still FadeOut
+        // Re-entering the zone while FadeOut is ignored (no Activate, no
+        // opacity reset): the fade keeps draining to 0 / Inactive.
+        board.manage(FilterId::SandstormOverlay, true, false);
+        board.update(0.25);
+        assert_eq!(board.opacity(FilterId::SandstormOverlay), 0.0);
+        assert!(!board.is_active(FilterId::SandstormOverlay));
+        // Once Inactive, the next manage activates and restarts from 0.
+        board.manage(FilterId::SandstormOverlay, true, false);
+        assert!(board.is_active(FilterId::SandstormOverlay));
+        assert_eq!(board.opacity(FilterId::SandstormOverlay), 0.0);
+        board.update(0.25);
+        assert!((board.opacity(FilterId::SandstormOverlay) - 0.25).abs() < 1e-6);
+
+        // skipTransitions snaps Opacity without changing Mode (`:401-411`).
+        let mut board = FilterBoard::new();
+        board.manage(FilterId::BlizzardOverlay, true, true);
+        assert_eq!(board.opacity(FilterId::BlizzardOverlay), 1.0);
+        board.manage(FilterId::BlizzardOverlay, false, true);
+        assert_eq!(board.opacity(FilterId::BlizzardOverlay), 0.0);
+        board.update(0.016);
+        assert!(!board.is_active(FilterId::BlizzardOverlay));
     }
 
     // --- StormShader (SandstormShaderData.cs / BlizzardShaderData.cs) ---

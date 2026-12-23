@@ -992,6 +992,11 @@ pub fn draw_hud(
     // `Recipe._ownedItems` (`Recipe.cs:313-320`): the folded per-requirement
     // counts the modern crafting detail's material row reads (K2-1).
     craft_owned: &std::collections::HashMap<u16, u32>,
+    // c22307 — the live crafting environment (adjacent stations/liquids, zones,
+    // gates, world evil) the unavailable-recipe hover reason
+    // (`NewCraftingUI.GetReasonForRecipeNotAvailable`, `NewCraftingUI.cs:534-543`)
+    // is evaluated against; `None` when the HUD/crafting frame is not live.
+    craft_env: Option<&crate::craft::CraftEnv>,
     // `NewCraftingUI._selectedRecipeIndex` (`:196`): the raw recipe index the
     // grid's selection overlay marks (`OnActivate` `:904` derives it from
     // `Main.availableRecipe[Main.focusRecipe]`; W4-f23 wiring).
@@ -1708,6 +1713,12 @@ pub fn draw_hud(
     // them while the crafting panel draws, then emit with the pending text.
     let mut craft_filter_text: Option<String> = None;
     let mut craft_hover_item: Option<ItemSlot> = None;
+    // c22308/c22312/c22313/c22314: the material-row hover's `item.
+    // SetNameOverride(theText)` group text (`CraftingUI.SetRecipeMaterialDisplayName`,
+    // `CraftingUI.cs:430-444`) and c22307: the hovered unavailable recipe's
+    // `_missingRequirementsTooltipText` (`NewCraftingUI.cs:528-531,545-553`).
+    let mut craft_name_override: Option<String> = None;
+    let mut craft_missing_reason: Option<String> = None;
     // F590/c2458 — `Main.DrawHotbarLockIcon`'s hover label
     // (`Main.cs:43628-43635`, `Lang.inter[5]`/`[6]`): captured while the
     // inventory draws, emitted through the pending-mouse-text pass below.
@@ -2237,14 +2248,15 @@ pub fn draw_hud(
             // drawn tooltip is the pending mouse text (`:46103`), so feed the
             // hover item into the shared tooltip pass below instead of drawing
             // it inline ahead of layers 38/40.
-            if let Some(idx) = crafting::hit_test(
+            let craft_hovered = crafting::hit_test(
                 screen,
                 lookups,
                 mouse_pos,
                 &craft_shown_filtered,
                 craft_scroll,
                 craft_filter,
-            ) {
+            );
+            if let Some(idx) = craft_hovered {
                 let (kind, count) = crate::craft::RECIPES[idx].create;
                 craft_hover_item = Some(crate::item::ItemSlot {
                     kind,
@@ -2259,6 +2271,78 @@ pub fn draw_hud(
                 // recipe's raw index (`frame/draw.rs:5762-5766`), `idx` the
                 // hovered one (`hit_test` returns the raw recipe index).
                 craft_tooltip_slot = craft_hover_slot(idx, craft_selected);
+            }
+            // `NewCraftingUI.DrawChildren` (`:448-481`) runs AFTER the grid
+            // (`base.DrawChildren`): `recipeEntry = _hoveredEntry ??
+            // SelectedEntry` picks the detail area's recipe and the material
+            // row (`DrawRecipeSlot(..., 43, ...)`) runs
+            // `ItemSlot.HoverOverrideClick(item, 43)` +
+            // `CraftingUI.SetRecipeMaterialDisplayName(recipe, item)`
+            // (`:477-481`, `CraftingUI.cs:430-444`). Its `HoverItem` +
+            // context 22 (`MouseHover(item, 22)`) overwrite any grid-cell
+            // hover from the base pass (c22308/c22312/c22313/c22314).
+            let craft_detail = crafting::layout(screen, 0.0, journey.is_some()).detail;
+            let craft_detail_entry = crafting::detail_recipe_entry(
+                craft_hovered.map(|idx| {
+                    let mut entry = crafting_grid::RecipeEntry::new(idx);
+                    entry.available_index =
+                        crafting_grid::available_position(craft_raw, idx);
+                    entry
+                }),
+                craft_selected,
+                craft_raw,
+            );
+            if let Some(entry) = craft_detail_entry {
+                if let Some((_j, req, _name)) =
+                    crafting::material_hover(craft_detail, entry.index, mouse_pos)
+                {
+                    craft_hover_item = Some(crate::item::ItemSlot {
+                        kind: req.item,
+                        name: "",
+                        count: req.stack,
+                        prefix: 0,
+                    });
+                    craft_name_override = crafting::recipe_process_groups_for_text(
+                        &crate::craft::RECIPES[entry.index],
+                        req.item,
+                    );
+                    // `MouseHover(item, 22)` stamps `tooltipSlot = 0`
+                    // (`ItemSlot.cs:3197`).
+                    craft_tooltip_slot = 0;
+                }
+            }
+            // c22307 — `HandleCraftSlot` (`NewCraftingUI.cs:528-531`): when
+            // the hovered UNAVAILABLE entry is the grid cell (context 41) or
+            // the detail craft slot (context 42), `_missingRequirementsTooltipText
+            // = GetReasonForRecipeNotAvailable(recipe)` (`:534-543`), which
+            // `AddTooltipLines` appends as the tooltip's last pink row.
+            if let Some(env) = craft_env {
+                let over_craft_slot = crafting::detail_slot_hit(screen, lookups, mouse_pos);
+                craft_missing_reason = if over_craft_slot {
+                    craft_detail_entry.filter(|e| !e.available()).map(|e| {
+                        let recipe = &crate::craft::RECIPES[e.index];
+                        crate::craft::reason_not_available(
+                            recipe,
+                            &env.adj,
+                            &env.zones,
+                            &env.gates,
+                            env.crimson,
+                        )
+                    })
+                } else if let Some(idx) = craft_hovered {
+                    (!craft_raw.contains(&idx)).then(|| {
+                        let recipe = &crate::craft::RECIPES[idx];
+                        crate::craft::reason_not_available(
+                            recipe,
+                            &env.adj,
+                            &env.zones,
+                            &env.gates,
+                            env.crimson,
+                        )
+                    })
+                } else {
+                    None
+                };
             }
         } else if reforge.is_none()
             && !journey.is_some_and(|(menu, _, _, _)| menu.enabled)
@@ -2975,6 +3059,17 @@ pub fn draw_hud(
                 0
             },
             shop_lines,
+            // c22308/c22312 — `SetNameOverride` group text of the crafting
+            // material hover (`CraftingUI.cs:430-444`): the context-22 material
+            // tooltip's name row.
+            name_override: if hover_item.is_some_and(|(ctx, _)| ctx == 22) {
+                craft_name_override.as_deref()
+            } else {
+                None
+            },
+            // c22307 — `_missingRequirementsTooltipText` (`NewCraftingUI.cs:528-531`)
+            // appended by `AddTooltipLines` (`:545-553`).
+            crafting_missing_reason: craft_missing_reason,
             ..base_tooltip_ctx
         },
         opaque_tooltip_box,

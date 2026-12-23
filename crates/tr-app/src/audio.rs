@@ -3487,6 +3487,23 @@ impl Audio {
         y: f32,
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
+        self.play_npc_death_style_scaled(style_num, x, y, 1.0, rng)
+    }
+
+    /// `SoundEngine.PlaySound(LegacySoundStyle, int, int, pitchOffset, volumeScale)`
+    /// (`SoundEngine.cs:88-100`) — the style façade WITH the call-site volume
+    /// scale: truncates the position, consumes the audio-only `GetRandomPitch`
+    /// NextFloat before the gate, then runs case 4 with `Volume *= volumeScale`
+    /// (`LegacySoundPlayer.cs:1422`). The Corrupt Whip's tip cue
+    /// (`Projectile.cs:48572`: `NPCDeath1` at 0.6) is the queued id-4 site.
+    pub fn play_npc_death_style_scaled(
+        &mut self,
+        style_num: i32,
+        x: f32,
+        y: f32,
+        volume_scale: f32,
+        rng: &mut tr_core::unified_random::UnifiedRandom,
+    ) -> Option<&'static str> {
         // `SoundEngine.cs:88-91` — the Vector2 façade truncates.
         let (x, y) = (x.trunc(), y.trunc());
         let cue = match style_num {
@@ -3523,7 +3540,7 @@ impl Audio {
         let style = npc_sound_style(cue, "NPC_Killed_", 4)?;
         let draw = self.sound_style_random.next_float();
         let pitch_offset = sound::get_random_pitch(style.pitch_variance, draw);
-        self.npc_death_play(cue, style, pitch_offset, 1.0, x, y, rng, None)
+        self.npc_death_play(cue, style, pitch_offset, volume_scale, x, y, rng, None)
     }
 
     /// S1-E-21g — the int-overload peer of [`Audio::play_npc_death_sound`]
@@ -3553,11 +3570,13 @@ impl Audio {
     }
 
     /// `SoundEngine.PlaySound(4, x, y, style, volumeScale)` — the int
-    /// overload WITH the call's volume scale (`LegacySoundPlayer.cs:1422`
-    /// multiplies `Volume *= volumeScale` after the case-4 maths for every
-    /// Style, not only style 1). The Corrupt Whip's tip cue
-    /// (`Projectile.cs:48572`: NPCDeath1 at 0.6) is the one queued id-4 site
-    /// with a non-1 scale; AUDIT-3 c0449.
+    /// overload WITH the call's volume scale (`SoundEngine.cs:102-108`,
+    /// `LegacySoundPlayer.cs:1422` multiplies `Volume *= volumeScale` after
+    /// the case-4 maths for every Style, not only style 1). Draw-free: no
+    /// `GetRandomPitch` NextFloat. The Corrupt Whip's tip cue
+    /// (`Projectile.cs:48572`: `NPCDeath1` at 0.6) is a `LegacySoundStyle` +
+    /// `Vector2` call, so it rides [`Audio::play_npc_death_style_scaled`];
+    /// AUDIT-3 c0449 / AUDIT-4 c3910.
     pub fn play_npc_death_int_scaled(
         &mut self,
         style_num: i32,
@@ -3653,7 +3672,7 @@ impl Audio {
         };
         // `LegacySoundPlayer.cs:1422` — the call's volumeScale multiplies the
         // instance volume AFTER the case-4 tweak (the Corrupt Whip's ×0.6 tip
-        // cue, `Projectile.cs:47720`); the gate above read the unscaled volume.
+        // cue, `Projectile.cs:48572`); the gate above read the unscaled volume.
         let volume_scale = volume_scale * call_volume_scale;
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if style.sound_id == 4 {
@@ -3886,6 +3905,8 @@ impl Audio {
         player_pos: (f32, f32),
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
+        // `SoundEngine.cs:83-86` — the Vector2 overload truncates to int.
+        let (x, y) = (x.trunc(), y.trunc());
         // The attenuation gate first (`LegacySoundPlayer.cs:369-436`) — the
         // positioned walk; the cry's custom volume replaces `num2` AFTER the
         // gate decides audibility.
@@ -3932,6 +3953,8 @@ impl Audio {
         style: i32,
         rng: &mut dyn FnMut(i32, i32) -> i32,
     ) -> Option<&'static str> {
+        // `SoundEngine.cs:83-86` — the Vector2 overload truncates to int.
+        let (x, y) = (x.trunc(), y.trunc());
         let cue = match style {
             0 => "Drip_0",
             1 => "Drip_1",
@@ -12830,6 +12853,17 @@ mod tests_module_scope {
         assert_eq!(rng.peek(), peek, "play_proj_sound (id 4) truncates");
         assert_eq!(audio.play_zombie_case66(-1500.4, 0.0, &mut rng), None);
         assert_eq!(rng.peek(), peek, "play_zombie_case66 truncates");
+        // AUDIT-4 c3912-c3920 — the case-41 cry and case-39 drip truncate too.
+        assert_eq!(
+            audio.play_moonlord_cry(-1500.4, 0.0, (0.0, 0.0), &mut rng),
+            None
+        );
+        assert_eq!(rng.peek(), peek, "play_moonlord_cry truncates");
+        assert_eq!(
+            audio.play_drip(-1500.4, 0.0, 0, &mut |lo, hi| rng.next_range(lo, hi)),
+            None
+        );
+        assert_eq!(rng.peek(), peek, "play_drip truncates");
         // The truncated point at distance 2499 (camera -4000, x = -1501.0)
         // stays audible: the refusal above is the truncation, not range.
         assert!(audio.play_coin_ping(-1501.0, 0.0, &mut rng).is_some());

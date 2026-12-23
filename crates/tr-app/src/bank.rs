@@ -650,7 +650,7 @@ pub(crate) fn deposit_all(
                 if inventory[num].count == 0 {
                     break;
                 }
-                if cs.count > 0 && cs.count < max && can_stack(cs, &inventory[num]) {
+                if cs.count < max && can_stack(cs, &inventory[num]) {
                     let moved = inventory[num].count.min(max - cs.count);
                     cs.count += moved;
                     inventory[num].count -= moved;
@@ -665,7 +665,7 @@ pub(crate) fn deposit_all(
         }
         if inventory[num].count > 0 {
             // The empty-slot phase (:579-655): the first free slot.
-            if let Some(free) = container.iter().position(|sl| sl.kind == 0 || sl.count == 0) {
+            if let Some(free) = container.iter().position(|sl| sl.count == 0) {
                 audio.play_pickup_sound(false, rng); // `:587` et al.
                 container[free] = std::mem::replace(&mut inventory[num], EMPTY_SLOT);
             }
@@ -756,7 +756,7 @@ pub(crate) fn quick_stack_with(
                 continue; // `:738`
             }
             let cap = crate::registry::max_stack(container[k].kind);
-            let room = cap - container[k].count;
+            let room = cap.saturating_sub(container[k].count);
             if room == 0 {
                 break; // `:742-745` — the target is full
             }
@@ -949,7 +949,7 @@ pub(crate) fn restock(
                 j += 1;
                 continue;
             }
-            let cap = crate::registry::max_stack(target.kind) - target.count;
+            let cap = crate::registry::max_stack(target.kind).saturating_sub(target.count);
             let moved = container[i].count.min(cap);
             target.count += moved;
             container[i].count -= moved;
@@ -2092,5 +2092,52 @@ mod tests {
         let mut witness = before;
         let _ = witness.next_range(-10, 11);
         assert_eq!(rng, witness, "one case-7 cue for the first placement");
+    }
+
+    /// c4085..c4090 — `DepositAll` merge phase has no `stack > 0` target gate
+    /// (`ChestUI.cs:512`: `stack < maxStack && Item.CanStack`), so a zero-count
+    /// phantom of the same kind/prefix takes the stack in place; the empty
+    /// phase tests only `stack == 0` (`:641`), not `kind == 0 || count == 0`.
+    #[test]
+    fn deposit_all_merges_a_same_kind_phantom_and_ignores_air_with_count() {
+        let mut container = [slot(0, 0), slot(9, 0), slot(9, 0)];
+        let mut inventory: [ItemSlot; crate::item::INV] = std::array::from_fn(|_| EMPTY_SLOT);
+        inventory[20] = slot(9, 50);
+        let fav = |_: usize| false;
+        let (mut audio, mut rng) = cue_rig();
+        let before = rng.clone();
+        deposit_all(&mut container, &mut inventory, &fav, &mut audio, &mut rng);
+        assert_eq!(container[1], slot(9, 50), "merged into the first same-kind phantom");
+        assert_eq!(container[0], EMPTY_SLOT, "the earlier air slot stayed empty");
+        assert_eq!(container[2], slot(9, 0), "the second phantom stayed untouched");
+        assert_eq!(inventory[20], EMPTY_SLOT);
+        let mut witness = before;
+        let _ = witness.next_range(-10, 11);
+        assert_eq!(rng, witness, "one case-7 cue for the phantom merge");
+        // Air-with-count is not a free slot in C# (`stack == 0`).
+        let mut container = [slot(0, 5), slot(0, 0)];
+        let mut inventory: [ItemSlot; crate::item::INV] = std::array::from_fn(|_| EMPTY_SLOT);
+        inventory[20] = slot(41, 7);
+        deposit_all(&mut container, &mut inventory, &fav, &mut audio, &mut rng);
+        assert_eq!(container[0], slot(0, 5), "air-with-count is not overwritten");
+        assert_eq!(container[1], slot(41, 7), "the stack lands in the count==0 slot");
+    }
+
+    /// c4093..c4095 — `QuickStack`'s merge room uses `saturating_sub` (the
+    /// empty phase's pattern, `:799-800`): an over-max container stack (loaded
+    /// from a save) hits `room == 0` and breaks instead of underflowing u32.
+    #[test]
+    fn quick_stack_over_max_container_stack_breaks_without_underflow() {
+        let mut container = [slot(9, 12000)];
+        let mut inventory: [ItemSlot; crate::item::INV] = std::array::from_fn(|_| EMPTY_SLOT);
+        inventory[20] = slot(9, 50);
+        let mut coins = [EMPTY_SLOT; 4];
+        let fav = |_: usize| false;
+        let (mut audio, mut rng) = cue_rig();
+        let before = rng.clone();
+        quick_stack(&mut container, &mut inventory, &mut coins, &fav, &mut audio, &mut rng);
+        assert_eq!(container[0].count, 12000, "the over-max target is untouched");
+        assert_eq!(inventory[20].count, 50, "the source stayed");
+        assert_eq!(rng, before, "no cue when the target is over maxStack");
     }
 }

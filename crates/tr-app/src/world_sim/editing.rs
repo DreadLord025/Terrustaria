@@ -1570,8 +1570,11 @@ fn mining_tick(app: &mut App, tx: i32, ty: i32, held: ItemSlot) {
         return;
     };
     // `:45599-45603` — the reach gate (`IsTargetTileInItemRange` with the
-    // item's `tileBoost`); `noBuilding` forces it false (the port has no
-    // noBuilding state — the frozen/webbed gate above already refuses).
+    // item's `tileBoost`); `noBuilding` forces it false. `noBuilding` is the
+    // DD2 arena building block (`DD2Event.Ongoing` → `FindArenaHitbox` →
+    // `ShouldBlockBuilding(Center)` → `noBuilding = true; AddBuff(199, 3)`,
+    // `Player.cs:26147-26155`), NOT the frozen/webbed CC gate; the port has
+    // no `no_building` state yet.
     let (range_x, range_y) = mining_tile_range(app);
     let in_reach = app
         .player
@@ -9409,13 +9412,14 @@ fn melee_swing_tick(
     let spawn_volcano_explosion = p.spawn_volcano_explosion;
     // `ItemCheck_MeleeHitNPCs` (`Player.cs:44680-44692`): the slot-order
     // scan over ALL NPCs; the gates are `active && immune[whoAmI] == 0 &&
-    // CanHitNPCWithMeleeHit && attackCD <= 0`. The `immune` gate rides
-    // `strike_melee`'s `hurt_cd` stand-in (the established melee path);
+    // CanHitNPCWithMeleeHit && attackCD <= 0`. The `immune` gate is the
+    // explicit `hurt_cd` check below (before any RNG/status/OnHit work);
     // `attackCD` reads the LIVE field each slot (`:44685`) — a landed hit
     // re-arms it (`ApplyAttackCooldown` `:44880-44883`), so the walk stops.
     for idx in 0..app.npcs.len() {
         let n = &app.npcs[idx];
-        if n.hp <= 0 {
+        // `nPC.active && nPC.immune[whoAmI] == 0` (`Player.cs:44685`).
+        if n.hp <= 0 || n.hurt_cd > 0.0 {
             continue;
         }
         // `ProcessHitAgainstNPC` (`Player.cs:44705-44711`): a
@@ -13007,37 +13011,30 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
         if drop.tile_kind != 231 || drop.item.is_some() {
             continue;
         }
-        // `:53772-53776`: Gore.NewGore at ((i+1)*16+8, j*16 + {0,8,16}),
-        // zero velocity, types 300/301/302. The rolls ride the break's
-        // `UpdatePlayers` swap (`Main.rand`, `Main.cs:17754`).
-        let gx = (drop.x + 1) as f32 * TILE_PX + 8.0;
-        let gy = drop.y as f32 * TILE_PX;
-        for (gore_type, dy) in [(300, 0.0), (301, 8.0), (302, 16.0)] {
-            let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-            app.gore.new_gore(
-                rng,
-                &app.world,
-                Vec2::new(gx, gy + dy),
-                Vec2::ZERO,
-                gore_type,
-                1.0,
-            );
-        }
-        // `:53777-53796`: the nearest-player scan — |dx| + |dy| over the
-        // living players, the < 4800 gate, `NPC.SpawnOnPlayer(plr, 222)`
-        // (the 500×50 scan + `SpawnBoss` ×20 timeLeft + HasAwoken,
-        // `NPC.cs:81451-81612`). `Main.gameMenu` is always false here (the
-        // break runs in-game). The helper itself carries the netMode==1
-        // client return.
-        let queen_dist = app.player.as_ref().filter(|p| !p.dead).map(|p| {
-            (p.x - drop.x as f32 * TILE_PX).abs()
-                + (p.y - drop.y as f32 * TILE_PX).abs()
-        });
-        if queen_dist.is_some_and(|dist| dist < 4800.0) {
+        // `WorldGen.cs:53770-53798` (case 231) through the tested helper:
+        // three gores at ((i+1)*16+8, j*16 + {0,8,16}) (kicks ride the
+        // break's `UpdatePlayers` swap, `Main.cs:17754`), then the
+        // nearest-player scan + `NPC.SpawnOnPlayer(plr, 222)`.
+        let roster: Vec<(bool, bool, f32, f32)> = app
+            .player
+            .as_ref()
+            .map(|p| vec![(true, p.dead, p.x, p.y)])
+            .unwrap_or_default();
+        if crate::world_gore_a::larva_gores(
+            drop.x,
+            drop.y,
+            &mut app.gore,
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+            &app.world,
+            &roster,
+            false,
+        )
+        .is_some()
+        {
             crate::world_sim::npcs::spawn_queen_bee_on_player(
-            app,
-            Some(crate::app::RngKey::UpdatePlayers),
-        );
+                app,
+                Some(crate::app::RngKey::UpdatePlayers),
+            );
         }
     }
     app.request_edit(tx, ty, 0, 0);
@@ -13533,28 +13530,24 @@ pub(crate) fn replicated_break(
             if drop.tile_kind != 231 || drop.item.is_some() {
                 continue;
             }
-            let gx = (drop.x + 1) as f32 * TILE_PX + 8.0;
-            let gy = drop.y as f32 * TILE_PX;
-            for (gore_type, dy) in [(300, 0.0), (301, 8.0), (302, 16.0)] {
-                let rng = app.rngs.global();
-                app.gore.new_gore(
-                    rng,
-                    &app.world,
-                    Vec2::new(gx, gy + dy),
-                    Vec2::ZERO,
-                    gore_type,
-                    1.0,
-                );
-            }
-            // `:53777-53796` — the nearest living player within Manhattan
-            // 4800 px, then `NPC.SpawnOnPlayer(plr, 222)` (the 500×50 scan +
-            // `SpawnBoss` ×20 timeLeft + HasAwoken; the helper returns on a
-            // client, `NPC.cs:81453`).
-            let queen_dist = app.player.as_ref().filter(|p| !p.dead).map(|p| {
-                (p.x - drop.x as f32 * TILE_PX).abs()
-                    + (p.y - drop.y as f32 * TILE_PX).abs()
-            });
-            if queen_dist.is_some_and(|dist| dist < 4800.0) {
+            // `WorldGen.cs:53770-53798` (case 231) via the tested helper on
+            // the reader's bare global stream (`Main.rand`).
+            let roster: Vec<(bool, bool, f32, f32)> = app
+                .player
+                .as_ref()
+                .map(|p| vec![(true, p.dead, p.x, p.y)])
+                .unwrap_or_default();
+            if crate::world_gore_a::larva_gores(
+                drop.x,
+                drop.y,
+                &mut app.gore,
+                app.rngs.global(),
+                &app.world,
+                &roster,
+                false,
+            )
+            .is_some()
+            {
                 crate::world_sim::npcs::spawn_queen_bee_on_player(app, None);
             }
         }
@@ -13938,24 +13931,24 @@ fn drain_kill_side_effects(app: &mut App, kill: &edit::TileKill, key: crate::app
         if drop.tile_kind != 231 || drop.item.is_some() {
             continue;
         }
-        let gx = (drop.x + 1) as f32 * TILE_PX + 8.0;
-        let gy = drop.y as f32 * TILE_PX;
-        for (gore_type, dy) in [(300, 0.0), (301, 8.0), (302, 16.0)] {
-            let rng = app.rngs.stream(key);
-            app.gore.new_gore(
-                rng,
-                &app.world,
-                Vec2::new(gx, gy + dy),
-                Vec2::ZERO,
-                gore_type,
-                1.0,
-            );
-        }
-        let queen_dist = app.player.as_ref().filter(|p| !p.dead).map(|p| {
-            (p.x - drop.x as f32 * TILE_PX).abs()
-                + (p.y - drop.y as f32 * TILE_PX).abs()
-        });
-        if queen_dist.is_some_and(|dist| dist < 4800.0) {
+        // `WorldGen.cs:53770-53798` (case 231) via the tested helper on
+        // `key`'s stream.
+        let roster: Vec<(bool, bool, f32, f32)> = app
+            .player
+            .as_ref()
+            .map(|p| vec![(true, p.dead, p.x, p.y)])
+            .unwrap_or_default();
+        if crate::world_gore_a::larva_gores(
+            drop.x,
+            drop.y,
+            &mut app.gore,
+            app.rngs.stream(key),
+            &app.world,
+            &roster,
+            false,
+        )
+        .is_some()
+        {
             crate::world_sim::npcs::spawn_queen_bee_on_player(app, Some(key));
         }
     }
@@ -15067,8 +15060,8 @@ fn cell_drops(
         // RNG stream, and the `by_tile` fallback is refused in
         // `registry::tile_drop(225)` (it would leak the Hive Wand 1129).
         225 => Vec::new(),
-        // ED-02 — `case 3` (`WorldGen.cs:64991-65000`) and `case 73`
-        // (`:65031-65036`): the grass tufts. `frameX == 144` is the Mushroom 5
+        // ED-02 — `case 3` (`WorldGen.cs:65622-65631`) and `case 73`
+        // (`:65662-65667`): the grass tufts. `frameX == 144` is the Mushroom 5
         // variant; otherwise `KillTile_ShouldDropSeeds` rolls `Main.rand.Next(2)`
         // and, on 0, drops the Grass Seeds 283 only when the player holds 281
         // or 986. `registry::tile_drop` refuses these kinds so the
@@ -16426,7 +16419,6 @@ fn pile_186_seeds(frame_x: i32, main_rng: &mut UnifiedRandom) -> Vec<(u16, i32)>
 /// `SquareTileFrame`. The drain runs this AFTER the teleport landed
 /// (`Shellphone_Spawn` queued it before the position write; the C# clears
 /// first — same tick, no probe reads the area in between).
-/// `Player.cs:38278-38283` — the liquid wipe + `SquareTileFrame` tail.
 pub(crate) fn spawn_force_clear_area(app: &mut App, floor_x: i32, floor_y: i32) {
     for i in floor_x - 1..floor_x + 2 {
         for j in floor_y - 3..floor_y {
@@ -18187,10 +18179,10 @@ fn kill_grass_for_solids(app: &mut App, tx: i32, ty: i32, kind: u16) {
 /// `Player.BiomeTorchPlaceStyle` (`Player.cs:40633-40686`): the biome torch
 /// style for a plain torch placed with the Torch God's favour. The arm order
 /// is the C#'s verbatim — ALL twelve arms now live (W4-f33: `ZoneShimmer`
-/// `:40240` and `ZoneUndergroundDesert` `:40280` were skipped while the
+/// `:40637-40640` and `ZoneUndergroundDesert` `:40677-40680` were skipped while the
 /// `Zones` snapshot dropped the flags; the snapshot carries them now,
-/// `scene.rs::zones`). `ZoneLihzhardTemple` (`:40248`) rides `Zones.temple`;
-/// the remix desert arm (`:40284-40287`) reads the world's REMIX seed flag.
+/// `scene.rs::zones`). `ZoneLihzhardTemple` (`:40645-40648`) rides `Zones.temple`;
+/// the remix desert arm (`:40681-40684`) reads the world's REMIX seed flag.
 /// The underworld arm reads `Main.UnderworldLayer * 16` =
 /// `(height - 200) * 16` (`Main.cs:2790`).
 /// `pub(crate)`: the aiStyle-60 Shimmer stream's torch conversion calls it
@@ -18605,7 +18597,7 @@ fn resolve_melee_strike(
                 // (`:44839`) reads the pre-rapid/pre-banner value.
                 let original_damage = dmg;
                 // `int dmg = this.ApplyRapidAttackBonus(originalDamage,
-                // sItem.type, !nPC.immortal)` (`Player.cs:44291`): the
+                // sItem.type, !nPC.immortal)` (`Player.cs:44733`): the
                 // rapid-attack weapons ({2608 Falcon Blade, 3349 Dye
                 // Trader's Scimitar, 672 Cutlass}, `ItemID.cs:344`) scale by
                 // the PRE-charge `min(bonus, 0.5)` and charge +0.12 (capped
@@ -18694,7 +18686,8 @@ fn resolve_melee_strike(
                 // life / lifeMax, clamped: true)` — up to +100% at <= 10% life
                 // (the descending-range `get_lerp_value` matches C#).
                 // The Keybrand particle orchestra (`:82160-82163`,
-                // ParticleOrchestraType 0) is unported in orchestrator_dust.rs.
+                // ParticleOrchestraType 0) is emitted after the crit roll
+                // below (`orchestrator_dust::keybrand`), as in the C#.
                 if held.kind == 671 {
                     let n = &app.npcs[idx];
                     let t = n.hp as f32 / n.max_hp as f32;
@@ -18719,10 +18712,91 @@ fn resolve_melee_strike(
                 // itemRectangle, rectangle), ref crit)` right after the weapon
                 // crit roll (`:44740`): a full (or spent/recovering) Timer
                 // Crit charge forces the crit and restarts at -15.
-                if let Some(p) = app.player.as_mut() {
+                let timer_crit = if let Some(p) = app.player.as_mut() {
                     if p.try_consuming_timer_crit() {
                         crit = true;
+                        true
+                    } else {
+                        false
                     }
+                } else {
+                    false
+                };
+                // `Player.cs:28567-28598` — `TryConsumingTimerCrit`'s body:
+                // the NightsEdge request (`Spawn_NightsEdge` is draw-free,
+                // orchestrator_dust::nights_edge) then 20
+                // `Dust.NewDust(hitbox.TopLeft(), w, h, 228, 0f, 0f, 255)`
+                // over `Rectangle.Intersect(itemRectangle, rectangle)` with
+                // the per-iteration `ToRotationVector2 * NextFloat * 4f`
+                // velocity — the draws ride the `UpdatePlayers` stream ahead
+                // of Snapping Stone/DamageVar (`:44781`/`:44785`).
+                if timer_crit {
+                    let nw = bw as i32;
+                    let nh = bh as i32;
+                    let hit_l = item_rect.x.max(nx as i32);
+                    let hit_t = item_rect.y.max(ny as i32);
+                    let hit_r = (item_rect.x + item_rect.width).min(nx as i32 + nw);
+                    let hit_b = (item_rect.y + item_rect.height).min(ny as i32 + nh);
+                    let (hit_w, hit_h) = (hit_r - hit_l, hit_b - hit_t);
+                    let vector = Vec2::new(hit_l as f32, hit_t as f32);
+                    for i in 0..20 {
+                        let idx_dust = app.dust.new_dust(
+                            &mut *loot_rng,
+                            &dust_ctx,
+                            &app.world,
+                            vector,
+                            hit_w,
+                            hit_h,
+                            228,
+                            0.0,
+                            0.0,
+                            255,
+                            tr_core::particles::Color::TRANSPARENT,
+                            1.0,
+                        );
+                        let d = app.dust.slot_mut(idx_dust);
+                        d.no_light = true;
+                        d.no_gravity = true;
+                        d.scale = 0.9;
+                        d.fade_in = 1.1;
+                        d.position.y = vector.y + (hit_h / 2) as f32;
+                        d.velocity *= 0.5;
+                        d.velocity.y *= 3.0;
+                        d.velocity = crate::orchestrator_dust::to_rotation_vector2(
+                            std::f32::consts::PI / 4.0
+                                + std::f32::consts::PI / 2.0 * i as f32,
+                        ) * loot_rng.next_float()
+                            * 4.0;
+                        d.no_light_emittance = true;
+                    }
+                }
+                // `NPC.cs:82159-82163` — `NPC.KeyBrandStrike`'s
+                // `RequestParticleSpawn(clientOnly: false,
+                // ParticleOrchestraType.Keybrand, position =
+                // Hitbox.ClosestPointInRect(itemRectangle.Center))`: the
+                // synchronous `Spawn_Keybrand` (`ParticleOrchestrator.cs:
+                // 3816-3883`) draws 32 `Main.rand` values on this stream
+                // (after crit/Timer-Crit, before Snapping Stone/DamageVar).
+                if held.kind == 671 {
+                    let nw = bw as i32;
+                    let nh = bh as i32;
+                    let best = Vec2::new(
+                        (item_rect.x + item_rect.width / 2) as f32,
+                        (item_rect.y + item_rect.height / 2) as f32,
+                    );
+                    let pos = crate::projectile_ai_201_210::closest_point_in_rect(
+                        best,
+                        Vec2::new((nx as i32) as f32, (ny as i32) as f32),
+                        nw as f32,
+                        nh as f32,
+                    );
+                    let settings = crate::orchestrator_dust::OrchestraSettings {
+                        position: pos,
+                        movement: Vec2::ZERO,
+                        info: 0,
+                        invoker: app.local_id as u8,
+                    };
+                    crate::orchestrator_dust::keybrand(&settings, loot_rng);
                 }
                 // W4-e7 lane 23 — `if (this.accPyroclast) Projectile.
                 // TryMakingSnappingStoneStrike(..., ref dmg, 1)`
@@ -18834,6 +18908,15 @@ fn resolve_melee_strike(
                 // editing has direct app access, no pool borrow problem).
                 // Type 488 (the Town Slime's transformed form) has no port
                 // NpcKind row; the gate reads the raw kind id.
+                // `Player.cs:44796-44811` — items 3258 Slap Hand and 5382
+                // Waffle Iron request their particle orchestras
+                // (`ParticleOrchestrator.cs:2860-2868`: sound-only emitters,
+                // `SoundID.Item175` / `Item178` at nPC.Center).
+                if matches!(held.kind, 3258 | 5382) {
+                    let (scx, scy) = app.npcs[idx].center();
+                    let cue = if held.kind == 3258 { "Item175" } else { "Item178" };
+                    app.audio.play_at(cue, scx, scy, 1.0);
+                }
                 if cane_gate {
                     let dir = app.player.as_ref().map_or(1, |p| p.facing);
                     let luck = app.player.as_ref().map_or(0.0, |p| p.luck());
@@ -18880,6 +18963,13 @@ fn resolve_melee_strike(
                         &ctx,
                         &app.world,
                     );
+                }
+                // `Player.cs:44823-44829` — the Flymeal (5129) requests the
+                // FlyMeal orchestra (`ParticleOrchestrator.cs:2914-2917`:
+                // sound-only, `SoundID.Item16` at nPC.Center).
+                if held.kind == 5129 {
+                    let (fcx, fcy) = app.npcs[idx].center();
+                    app.audio.play_at("Item16", fcx, fcy, 1.0);
                 }
                 // `Player.cs:44835-44841` — the Bone Sword (1166) / Bone
                 // Pickaxe (1320) arm: the 4 `UpdatePlayers` draws
@@ -19561,11 +19651,12 @@ fn thrust_stab_tick(
         .unwrap_or_default();
     // `ItemCheck_MeleeHitNPCs` (`Player.cs:44243-44252`): the slot-order
     // scan; the gates are `active && immune[whoAmI] == 0 &&
-    // CanHitNPCWithMeleeHit && attackCD <= 0`. The `immune` gate rides
-    // `strike_melee`'s `hurt_cd` stand-in (the established melee path).
+    // CanHitNPCWithMeleeHit && attackCD <= 0`. The `immune` gate is the
+    // explicit `hurt_cd` check below (before any RNG/status/OnHit work).
     for idx in 0..app.npcs.len() {
         let n = &app.npcs[idx];
-        if n.hp <= 0 || n.dont_take_damage {
+        // `nPC.active && nPC.immune[whoAmI] == 0` (`Player.cs:44685`).
+        if n.hp <= 0 || n.dont_take_damage || n.hurt_cd > 0.0 {
             continue;
         }
         if n.kind.is_friendly()
@@ -27740,6 +27831,7 @@ mod tests {
             world_surface: 200.0,
             rock_layer: 400.0,
             underworld_layer: 800,
+            max_tiles_x: 1000,
             max_tiles_y: 1000,
             ..Default::default()
         }
@@ -28741,8 +28833,19 @@ mod tests {
             loot.iter().all(|(id, _)| *id == 58),
             "expert shifts num11 1 → 0: torches became hearts"
         );
-        // The coin multiplier: the same coin-branch seed pays more.
-        let seed = main_seed_for_num11(6, 500, false);
+        // The coin multiplier: the same coin-branch seed pays more (both
+        // potion draws miss so expert stays on the coin arm).
+        let seed = (1u64..1_000_000)
+            .find(|&s| {
+                let mut m = UnifiedRandom::new(s as i32);
+                if tr_core::loot::roll_luck(&mut m, 0.0, 500) == 0 {
+                    return false;
+                }
+                let _ = m.next_range(0, 35);
+                m.next_range(0, 45) != 0 && m.next_range(0, 45) != 0
+                    && m.next_range(0, 7) == 6
+            })
+            .expect("an expert coin seed");
         let (classic, _) = run_pot(&ctx, 0, 900, 0, seed, 0, 0);
         let (exp, _) = run_pot(&expert, 0, 900, 0, seed, 0, 0);
         assert!(
@@ -29874,6 +29977,16 @@ mod tests {
             loot[0].0
         );
         assert!((1..=2).contains(&loot[0].1), "stack Next(1, 3)");
+        // `InWorld(x, y, 2)` guard (`WorldGen.cs:57576-57579`): x=10 is inside
+        // the margin-2 ring of a 12-wide world (maxTilesX - 2 = 10), so the
+        // fruit lookup returns -1 and no fruit spawns.
+        let mut edge = pot_ctx();
+        edge.max_tiles_x = 12;
+        let (loot, _) = run_pot(&edge, 4, 250, 0, fruit_seed, 0, 0);
+        assert!(
+            !loot.iter().any(|(id, _)| matches!(id, 4286 | 4295)),
+            "the margin-2 guard returns -1"
+        );
         // Without dontStarveWorld the branch is unreachable (no roll).
         let ctx2 = pot_ctx();
         let (loot, _) = run_pot(&ctx2, 4, 250, 0, fruit_seed, 0, 0);

@@ -706,9 +706,13 @@ mod tests {
                            _: glam::Vec2,
                            _: i32,
                            _: &mut dyn DropRng| {};
-        s.modify_hit(3, 4678, &mut changes, &mut r, &hit, &[], &mut no_bolt);
+        let sword_intent = s.modify_hit(3, 4678, &mut changes, &mut r, &hit, &[], &mut no_bolt);
         assert_eq!(r.0, 2, "MegaSlash: 2 NextFloat");
         assert_eq!(changes.added_flat_damage, 30, "+30 flat");
+        assert!(
+            matches!(sword_intent, tr_core::whip::ProcHitIntent::SwordSlash(_)),
+            "the TrueExcalibur particle intent carries MegaSlash's point"
+        );
         // ElectricEel 5478 with two eligible nearby targets.
         let mut ee = stack();
         ee.try_apply_tag_to_npc(5478, 3, NpcKind::Zombie);
@@ -746,10 +750,15 @@ mod tests {
             bolts.push((npc.who_am_i, dmg));
         };
         let mut ee_changes = tr_core::whip::TagDamageChanges::none();
-        ee.modify_hit(3, 5478, &mut ee_changes, &mut r, &hit, &chain, &mut on_bolt);
+        let eel_intent = ee.modify_hit(3, 5478, &mut ee_changes, &mut r, &hit, &chain, &mut on_bolt);
         assert_eq!(r.0, 8, "2 bolts x (2 + 2) NextFloat");
         assert_eq!(bolts, vec![(0, 20), (2, 20)], "TryHittingNPC 20 damage each");
         assert_eq!(ee_changes.added_flat_damage, 150, "50 + 50 * 2");
+        assert_eq!(
+            eel_intent,
+            tr_core::whip::ProcHitIntent::EelBlast,
+            "the NPCHit34 sound intent fires unconditionally"
+        );
     }
 
     /// c21711-c21717 — `NPC.ResetNPCSlotData` (`NPC.cs:81725`) via
