@@ -801,7 +801,7 @@ pub fn cultist_ai_step_with_extra(
             // `:65228` — the style pick, then the `PlaySound(29, ..)`
             // case-29 pitch (`LegacySoundPlayer.cs:1041-1048`).
             let style = rng.next_range(88, 92);
-            case29_moan(style, s.x, s.y, fx, rng);
+            case29_moan(style, s.x, s.y, &mut *fx, &mut *rng);
         }
     }
 
@@ -970,7 +970,7 @@ pub fn cultist_ai_step_with_extra(
     // attenuation / playing-instance gates fold open).
     if s.local_ai0 == 0.0 {
         // `:65399` — the case-29 pitch, gated on the sound reachability.
-        case29_moan(89, s.x, s.y, fx, rng);
+        case29_moan(89, s.x, s.y, &mut *fx, &mut *rng);
         s.local_ai0 = 1.0;
         s.alpha = 255;
         s.rotation = 0.0;
@@ -999,7 +999,7 @@ pub fn cultist_ai_step_with_extra(
             s.vx *= 0.95;
             s.vy *= 0.95;
             if s.local_ai2 != 13.0 {
-                case29_moan(105, s.x, s.y, fx, rng);
+                case29_moan(105, s.x, s.y, &mut *fx, &mut *rng);
             }
             s.local_ai2 = 13.0;
         } else if s.ai1 > 300.0 {

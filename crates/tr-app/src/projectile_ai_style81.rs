@@ -318,8 +318,8 @@ pub(crate) fn influx_waver_tile_bounce(p: &mut Projectile, last_velocity: Vec2) 
 pub(crate) fn influx_waver_move(p: &mut Projectile, world: &tr_core::World) {
     if !p.tile_collide {
         // `UpdatePosition` (`:20454-20467`): the free move integrates the
-        // (un-collided) velocity.
-        p.pos += p.vel;
+        // (un-collided) velocity — wet integrates the `:16775` pre-AI capture.
+        p.pos += crate::projectile_wet::free_move_velocity(p);
         return;
     }
     let last = p.vel;

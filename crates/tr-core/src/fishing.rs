@@ -25,9 +25,10 @@
 //! Deviations (ANALYSIS "Fishing engine (M7-FISH-1)"): the chum buckets'
 //! projectile side (`ChumBucketProjectileHelper`, the +11/+6/+3 inputs ride
 //! the caller as a plain count) and `SpawnFakeFishInWater`'s sparkle/fake-fish
-//! particle draws (`Projectile.cs:20477-20581` — the port skips the particle
-//! layer AND its `Next(5)`/`Next(10)`/`NextFromList` draws, the standing
-//! dust-skip convention) are recorded; the RNG rides the caller's stream
+//! particle draws (`Projectile.cs:20477-20581` — the particle layer stays
+//! skipped, while its full `Main.rand` draw census (`Next(5)`/`Next(10)`/...)
+//! IS ported in `spawn_fake_fish_in_water` (p00725) on the caller's stream)
+//! are recorded; the RNG rides the caller's stream
 //! (`DropRng` — the app passes its `UpdateProjectiles`/`UpdatePlayers`
 //! `UnifiedRandom`, the tests a `FastRandom`).
 //!
@@ -529,6 +530,151 @@ pub fn probe_quest_fish(inputs: &AttemptInputs) -> i32 {
 pub fn fishing_check_roll(level: i32, rng: &mut dyn DropRng) -> bool {
     let num = (level + 75) / 2;
     rng.next_range(0, 100) <= num
+}
+
+/// `Collision.SolidTiles(Vector2, int, int)` (`Collision.cs:3450-3488`): the
+/// inclusive tile-rectangle scan `SpawnFakeFishInWater`'s jump-height probe
+/// reads (`Projectile.cs:20561`). Out-of-bounds edges read solid; a missing
+/// tile inside reads non-solid; an active non-inactive full-solid tile
+/// (excluding `tileSolidTop`) wins.
+fn solid_tiles_rect(world: &World, x: f32, y: f32, w: f32, h: f32) -> bool {
+    let start_x = (x / 16.0) as i32;
+    let end_x = ((x + w) / 16.0) as i32;
+    let start_y = (y / 16.0) as i32;
+    let end_y = ((y + h) / 16.0) as i32;
+    if start_x < 0 || end_x >= world.width || start_y < 0 || end_y >= world.height - 40 {
+        return true;
+    }
+    for i in start_x..=end_x {
+        for j in start_y..=end_y {
+            match world.tile(i, j) {
+                None => return false,
+                Some(t) => {
+                    if !t.inactive()
+                        && t.active()
+                        && crate::tiledata::TILE_SOLID.has(t.kind)
+                        && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// `Projectile.SpawnFakeFishInWater` (`Projectile.cs:20498-20606`) — the
+/// `Main.rand` draw census only: the C# requests LakeSparkle/FakeFish
+/// particles throughout, and the particle bodies stay skipped (the
+/// dust/particle-skip convention), but every draw is taken here in the C#
+/// order so the `FishingCheck` hit roll (`:20589-20591`) and the rest of the
+/// `UpdateProjectiles` stream stay aligned. `ctx` is the populated
+/// `FishingContext` (`PrepareFishingContext`), `rules` the vanilla table.
+pub fn spawn_fake_fish_in_water(
+    world: &World,
+    ctx: &FishingContext,
+    rules: &FishDropRuleList,
+    x: i32,
+    y: i32,
+    rng: &mut dyn DropRng,
+) {
+    let (pond_min, pond_max) = get_fishing_pond_width(world, x, y);
+    let num = 10;
+    let mut min_x = (x - num).max(pond_min);
+    let mut max_x = (x + num).min(pond_max);
+    let num2 = 1;
+    let num3 = 1;
+    let num4 = 10;
+    let num5 = 3;
+    min_x += num2;
+    max_x -= num2;
+    // `:20510-20515` — `GetDisplayableDrops` + the empty-list early return
+    // (NO draws when nothing is displayable).
+    let freqs = rules.displayable_drop_frequencies(ctx);
+    if freqs.is_empty() {
+        return;
+    }
+    let mut num6 = 0.0f32;
+    for f in &freqs {
+        num6 += *f;
+    }
+    for i in min_x..=max_x {
+        // `:20523-20535` — count the liquid column from `y` down, capped at
+        // 10 cells and stopping on air/solid/the underworld cap; fewer than
+        // 3 wet cells skips the column.
+        let mut num7 = 0;
+        let mut j = y;
+        while j < world.height - 10 {
+            let Some(t) = world.tile(i, j) else { break };
+            if t.liquid == 0 || solid(world, i, j) {
+                break;
+            }
+            if num7 >= num4 {
+                break;
+            }
+            num7 += 1;
+            j += 1;
+        }
+        if num7 < num5 {
+            continue;
+        }
+        // `:20537-20547` — the lake-sparkle roll: Next(5) == 0 then the two
+        // position draws + the NextFloat.
+        if rng.next_range(0, 5) == 0 {
+            let _spark_x = i * 16 + rng.next_range(4, 13);
+            let _spark_y =
+                y * 16 + rng.next_range(num3 * 16 + 4, num7 * 16 + 16 - num3 * 16 - 4 + 1);
+            let _spark_v = rng.next_float();
+        }
+        // `:20548-20551` — the fake-fish gate.
+        if rng.next_range(0, 10) != 0 {
+            continue;
+        }
+        // `:20552-20554` — the position + the weighted variant roll.
+        let _fish_x = i * 16 + rng.next_range(4, 13);
+        let _fish_y =
+            y * 16 + rng.next_range(num3 * 16 + 4, num7 * 16 + 16 - num3 * 16 - 4 + 1);
+        let _variant = num6 * rng.next_float();
+        // `:20556-20564` — the `_availableFishTypesToShow` weighted pick draws
+        // on `context.Random` (a context-local UnifiedRandom), not `Main.rand`.
+        // `:20565` — the jump gate.
+        let flag = rng.next_range(0, 4) == 0;
+        if flag {
+            // `:20570-20574` — the two run endpoints + the span.
+            let num10 = rng.next_range(min_x, max_x + 1);
+            let num11 = rng.next_range(min_x, max_x + 1);
+            let num12 = num10.min(num11);
+            let num13 = (num10 - num11).abs();
+            let num14 = 6;
+            let mut num15 = 0;
+            // `:20577-20584` — the up-to-6 free rows probe over the run rect.
+            let mut ry = (y * 16 - 2) as f32;
+            let mut num16 = 0;
+            while num16 < num14
+                && !solid_tiles_rect(
+                    world,
+                    (num12 * 16 + 2) as f32,
+                    ry,
+                    (num13 * 16 - 4) as f32,
+                    12.0,
+                )
+            {
+                num16 += 1;
+                ry -= 16.0;
+                num15 += 1;
+            }
+            // `:20585-20596` — the 3+ free rows take the FakeFishJump draws.
+            let num17 = 3;
+            if num15 >= num17 {
+                let num18 = rng.next_range(1, 4);
+                let num19 = num17 + num18;
+                let _num20 = rng.next_range(16 * num19, (num18 + num15) * 16);
+                let _jump_x = rng.next_range(0, 9);
+                let _jump_y = rng.next_range(0, 9);
+            }
+        }
+    }
 }
 
 /// `AI_061`'s bite accumulator (`Projectile.cs:53827-53836`): one scan step;
@@ -1441,6 +1587,22 @@ pub enum FishRarity {
 }
 
 impl FishRarity {
+    /// `FrequencyOfAppearanceForVisuals` (`AFishDropRulePopulator.cs:41-94`):
+    /// the visual weight `SpawnFakeFishInWater` sums into `num6`
+    /// (`Projectile.cs:20516-20520`).
+    pub fn frequency_of_appearance_for_visuals(self) -> f32 {
+        match self {
+            FishRarity::Any => 1.0,
+            FishRarity::Legendary => 0.1,
+            FishRarity::VeryRare => 0.25,
+            FishRarity::Rare => 0.4,
+            FishRarity::Uncommon => 0.8,
+            FishRarity::Common => 1.0,
+            FishRarity::BombNotLegendaryNotVeryRareAndUncommon => 0.6,
+            FishRarity::UncommonOrCommon => 1.0,
+        }
+    }
+
     /// The tier predicate over the rolled flags
     /// (`AFishDropRulePopulator.cs:61-93`).
     pub fn matches(self, c: &FishingContext) -> bool {
@@ -1625,6 +1787,25 @@ pub struct FishDropRuleList {
 }
 
 impl FishDropRuleList {
+    /// `FishDropRuleList.GetDisplayableDrops` (`FishDropRuleList.cs:23-46`):
+    /// the visual-frequency list `SpawnFakeFishInWater` checks for emptiness
+    /// and sums into `num6`. Only `MeetsConditions` filters (`:28` — the
+    /// rarity tier is not tested, the frequency is just read off the rule);
+    /// the per-rule item pick draws on the context-local `Random`, not
+    /// `Main.rand` (`:33`), so the item ids are not needed for stream parity.
+    pub fn displayable_drop_frequencies(&self, c: &FishingContext) -> Vec<f32> {
+        let mut out = Vec::new();
+        for rule in &self.rules {
+            if rule.conditions.iter().all(|cond| cond.matches(c)) {
+                out.push(rule.rarity.frequency_of_appearance_for_visuals());
+                if rule.is_stopper() {
+                    break;
+                }
+            }
+        }
+        out
+    }
+
     /// `TryGetItemDropType` (`:10-21`): first matching rule wins; a
     /// stopper returns `Some(0)` (no item).
     pub fn try_get_item_drop(&self, c: &FishingContext, rng: &mut dyn DropRng) -> Option<u16> {

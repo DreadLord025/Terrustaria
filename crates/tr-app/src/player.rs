@@ -1019,6 +1019,24 @@ pub(crate) struct DashDust {
     pub(crate) mount: i32,
 }
 
+/// One `Player.DashMovement` NPC hit (`Player.cs:21297-21334` Solar dash,
+/// `:21363-21389` Chillet mount dash): the tick decides the hit against the
+/// immutable roster (gates, box, the Solar crit roll on the `UpdatePlayers`
+/// stream, the flare consume, banner/penetration/defence fold); the world-sim
+/// drain applies the strike, the 608 flare blast, the
+/// `nPC.immune[whoAmI]` window and `GiveImmuneTimeForCollisionAttack`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct DashNpcStrike {
+    pub npc: usize,
+    pub amount: i32,
+    pub knockback: f32,
+    pub crit: bool,
+    pub direction: i32,
+    pub immune: i32,
+    pub collision_immune: i32,
+    pub solar_blast: Option<((f32, f32), i32)>,
+}
+
 /// One queued `SpawnFastRunParticles` dust trail (`Player.cs:20348-20429`):
 /// the tick picks the arm (wings-3/rocket-6, sailDash, desertDash, coldDash,
 /// fairyBoots, hellfireTreads, else the plain foot puff) and snapshots the
@@ -1405,6 +1423,9 @@ impl WingFrameDust {
             mounted_cx: p.mounted_center().0,
             mounted_cy: p.mounted_center().1,
             blind: p.blind,
+            // `Player.cs:29713` — `bool flag = wingsLogic != wings;`, the
+            // value every `WingFrame` dust arm writes to `noLightEmittance`.
+            no_light_emittance: p.wings_logic != p.visible_wings(),
         }
     }
 }
@@ -4196,6 +4217,11 @@ pub struct Player {
     /// (`Player.cs:6061-6066`): the forced dismount ran, the tick owns
     /// `&World` for the spot scan (`TeleportHelpers.FindClosestTeleportSpotNoSpace`).
     pending_no_space_teleport: bool,
+    /// c13349 — `Player.LaunchMinecartHook` (`Player.cs:33873-33880`) queued by
+    /// `QuickMinecart`/`QuickMinecartSnap` (`:6082`/`:6066`): the tracked tile
+    /// `(x, y)`. The drain removes the owner's hooks, spawns projectile 403 at
+    /// `(x*16+8, y*16+8)` and clears `release_hook`, all on the pool.
+    pending_minecart_hook: Option<(i32, i32)>,
     /// S1-P-i41 — the `Shellphone_Spawn` invalid-area force-clear request
     /// (`Player.cs:56895-56899`, `Spawn_ForceClearArea` `:38266-38287`):
     /// `(floor_x, floor_y)` — the kills + liquid wipes need `&mut World` and
@@ -4714,6 +4740,10 @@ pub struct Player {
     /// player tick has `&World`, so the placement decision + RNG draws happen
     /// here and the world-sim drain applies the tile writes. F4-15.
     pub pending_flower_placements: Vec<FlowerPlacement>,
+    /// `DashMovement`'s Solar (dash 3) / mount (dash 6) NPC hits
+    /// (`Player.cs:21278-21392`): queued on the tick (the roster is `&[Npc]`
+    /// there), drained by the world-sim after the player tick.
+    pub(crate) pending_dash_strikes: Vec<DashNpcStrike>,
     // `Player.shroomiteStealth` + `stealth` (`Player.cs`): the shroomite
     // armour's ranged knockback scale (`Main.cs:20342-20345`).
     pub shroomite_stealth: bool,
@@ -6501,6 +6531,7 @@ impl Player {
             pending_pet_achievement: false,
             pending_no_space_sound: None,
             pending_no_space_teleport: false,
+            pending_minecart_hook: None,
             pending_force_clear,
             last_teleport_pylon_style_used: 0,
             pending_teleport_effect: None,
@@ -6651,6 +6682,7 @@ impl Player {
             pending_pet_sounds: Vec::new(),
             pending_progression_events: Vec::new(),
             pending_flower_placements: Vec::new(),
+            pending_dash_strikes: Vec::new(),
             shroomite_stealth: false,
             // `Player.cs:1546`: `public float stealth = 1f` — the f3
             // reconcile fix (the port's old 0.0 made the Vortex recovery
@@ -7601,6 +7633,12 @@ impl Player {
         std::mem::take(&mut self.pending_no_space_teleport)
     }
 
+    /// c13349 — takes the queued `LaunchMinecartHook` target tile
+    /// (`Player.cs:33873-33880`); the caller owns the projectile pool.
+    pub(crate) fn take_minecart_hook(&mut self) -> Option<(i32, i32)> {
+        self.pending_minecart_hook.take()
+    }
+
     /// S1-P-i41 — takes the `Shellphone_Spawn` force-clear request
     /// (`Player.cs:56171`) — `(floor_x, floor_y)` of the invalid spawn area.
     pub(crate) fn take_force_clear(&mut self) -> Option<(i32, i32)> {
@@ -7725,6 +7763,11 @@ impl Player {
     /// W4-f50 — takes the Solar Flare hurt blast request (`Player.cs:38316-
     /// 38318`): `(center, damage)` for the 608 spawn + immediate Kill. The
     /// caller owns the projectile pool + NPC list (`world_sim` drain).
+    /// Takes the tick's queued `DashMovement` Solar/mount NPC hits.
+    pub(crate) fn take_dash_strikes(&mut self) -> Vec<DashNpcStrike> {
+        std::mem::take(&mut self.pending_dash_strikes)
+    }
+
     pub(crate) fn take_solar_blast(&mut self) -> Option<((f32, f32), i32)> {
         self.pending_solar_blast.take()
     }
@@ -8315,6 +8358,7 @@ impl Player {
         self.teleport_core_inline_done = None;
         self.wet_slime = 0;
         self.held_before_purge.clear();
+        self.wet_del_skipped = None;
         self.pending_hurt_dust = None;
         self.pending_football = None;
         self.pending_golf_club_kill = false;
@@ -14168,6 +14212,7 @@ impl Player {
         self.pending_pet_sounds.clear();
         self.pending_progression_events.clear();
         self.pending_flower_placements.clear();
+        self.pending_dash_strikes.clear();
         self.hover_light = None;
         // `Player.grappling[0] != -1` is rebuilt per tick by the attached
         // hook's AI (`Player.cs:28300` + `Projectile.cs:52860-52864`) — the
@@ -15176,6 +15221,7 @@ impl Player {
         // `holding()` true through the expiry tick's `UpdateLifeRegen` is
         // cleared here too (the buff scan + purge below re-arm it).
         self.held_before_purge.clear();
+        self.wet_del_skipped = None;
         // W4-f50 deviation 4 — `ResetEffects`' `boneArmor = false` /
         // `frostArmor = false` (`Player.cs:18451`/`:18453`): the
         // `ApplyArmorSoundAndDustChanges` texture-id scan re-derives them
@@ -17681,7 +17727,7 @@ impl Player {
         // call per tick either way.
         // `:26494` gate: a tongued player does not dash.
         if !grappling && !pulley_ride && !self.tongued {
-            self.dash_movement(world, input, npcs);
+            self.dash_movement(world, input, npcs, rng);
         }
         // W4-f3 — `Player.cs:26758-26765`: the wall machines — the Rat mount
         // (type 55) runs `WallClimbMovement`, everyone else `WallslideMovement`.
@@ -17730,7 +17776,7 @@ impl Player {
         // above is gated off on a ride tick).
         if pulley_ride {
             self.pulley_ride(world, fall_cap);
-            self.dash_movement(world, input, npcs); // `:26491`
+            self.dash_movement(world, input, npcs, rng); // `:26491`
         }
         }
         // `Player.cs:26799-26812`: while CCed the mount dismounts and the
@@ -20127,7 +20173,7 @@ impl Player {
     /// mounts (type 6) their own task — `TR_DASH=<1|2|3|6>` pins the
     /// capability through `pinned_dash`. The dust/gore trails are visual seams;
     /// the vanilla plays no dash sounds.
-    fn dash_movement(&mut self, world: &World, input: PlayerInput, npcs: &[Npc]) {
+    fn dash_movement(&mut self, world: &World, input: PlayerInput, npcs: &[Npc], rng: &mut dyn tr_core::loot::DropRng) {
         // `:21196-21199` — the Chillet mounts (62-65) re-arm `dashType = 6`
         // as the FIRST statement, BEFORE the `dashDelay == 0` re-sync, so the
         // mount dash survives a player-side grant. Without it the mount dash
@@ -20240,6 +20286,229 @@ impl Player {
             } else if (!input.left || self.vx >= 0.0) && (!input.right || self.vx <= 0.0) {
                 // `:21273-21276` — the no-hit decay.
                 self.vx *= 0.95;
+            }
+        }
+        // `Player.cs:21278-21337` — the Solar dash (dash == 3) NPC scan: the
+        // `width+8` box hits every eligible NPC for 150 * meleeDamage, kb 9,
+        // consumes one Solar flare on the first hit, rolls the crit
+        // (`Main.rand.Next(100) < meleeCrit` + `TryConsumingTimerCrit`), spawns
+        // the 608 blast and applies `immune[whoAmI] = 6` /
+        // `GiveImmuneTimeForCollisionAttack(4)`.
+        if self.dash == 3 && self.dash_delay < 0 {
+            let rx = (self.x + self.vx * 0.5 - 4.0) as i32;
+            let ry = (self.y + self.vy * 0.5 - 4.0) as i32;
+            let rw = self.width as i32 + 8;
+            let rh = self.body_height() as i32 + 8;
+            let dont_hurt_critters = self.dont_hurt_critters;
+            for (i, npc) in npcs.iter().enumerate() {
+                // `:21284` — active/dontTakeDamage/friendly/immune/aiStyle-112
+                // + `CanNPCBeHitByPlayerOrPlayerProjectile(nPC)`.
+                let hostile_critter = npc.ai_style_override.unwrap_or_else(|| npc.kind.ai_style())
+                    == 3
+                    && crate::npc_ai3_speeds::TURN_CRITTERS.contains(&npc.kind.cs_id());
+                if npc.hp <= 0
+                    || npc.dont_take_damage
+                    || npc.friendly
+                    || npc.immune[0] > 0
+                    || (npc.kind.ai_style() == 112 && npc.ai[2] > 1.0)
+                    || (crate::projectile::COUNTS_AS_CRITTER.contains(&npc.kind.cs_id())
+                        && dont_hurt_critters
+                        && !hostile_critter)
+                {
+                    continue;
+                }
+                let (nw, nh) = npc.size();
+                let (mut nx, mut ny) = (npc.x as i32, npc.y as i32);
+                let (mut nw_i, mut nh_i) = (nw as i32, nh as i32);
+                // `:21289-21294` — the type-668 melee rect.
+                if npc.kind.cs_id() == 668 {
+                    if let Some((r, _, _)) = crate::npc_ai_other::melee_rect(
+                        npc,
+                        (rx as f32, ry as f32, rw as f32, rh as f32),
+                    ) {
+                        nx = r.0 as i32;
+                        ny = r.1 as i32;
+                        nw_i = r.2 as i32;
+                        nh_i = r.3 as i32;
+                    }
+                }
+                // `:21295` — `rectangle2.Intersects(npcRect2) && (noTileCollide || CanHit)`.
+                if !(rx < nx + nw_i
+                    && rx + rw > nx
+                    && ry < ny + nh_i
+                    && ry + rh > ny
+                    && (npc.live_no_tile_collide
+                        || crate::world_sim::editing::player_can_hit(
+                            world,
+                            self.x,
+                            self.y,
+                            self.width,
+                            self.height,
+                            self.facing,
+                            npc,
+                        )))
+                {
+                    continue;
+                }
+                // `:21297-21301`: the first hit consumes the flare.
+                if !self.solar_dash_consumed_flare {
+                    self.solar_dash_consumed_flare = true;
+                    self.consume_solar_flare();
+                }
+                // `:21302-21317`: 150 * meleeDamage, kb 9 (kbGlove x2,
+                // kbBuff x1.5), the crit roll then the timer crit.
+                let base = (150.0 * self.melee_damage) as i32;
+                let mut knockback = 9.0f32;
+                if self.kb_glove {
+                    knockback *= 2.0;
+                }
+                if self.kb_buff {
+                    knockback *= 1.5;
+                }
+                let mut crit = (rng.next_max(100) as i32) < self.melee_crit;
+                if self.try_consuming_timer_crit() {
+                    crit = true;
+                }
+                // `:21318-21326`: the hit direction from velocity.X else facing.
+                let mut dir = self.facing;
+                if self.vx < 0.0 {
+                    dir = -1;
+                }
+                if self.vx > 0.0 {
+                    dir = 1;
+                }
+                // `ApplyDamageToNPC` (`:20584-20592`): banner DamageDealt,
+                // armor penetration, defence/crit fold (`StrikeNPC_Inner`).
+                let banner_net = crate::banners::npc_banner_net_id(npc);
+                let dealt = match self.banner_buff_for_npc(banner_net) {
+                    Some((d, _)) => (base as f32 * d) as i32,
+                    None => base,
+                };
+                let n_def = npc.defense();
+                let pen = tr_core::damage::check_armor_penetration(
+                    self.get_armor_penetration(false),
+                    0.0,
+                    n_def,
+                    npc.buffs.has_buff(69),
+                    npc.buffs.has_buff(36),
+                    npc.buffs.has_buff(203),
+                );
+                let amount = tr_core::damage::strike_npc_damage(dealt + pen, n_def, crit);
+                self.pending_dash_strikes.push(DashNpcStrike {
+                    npc: i,
+                    amount,
+                    knockback,
+                    crit,
+                    direction: dir,
+                    immune: 6,           // `:21333`
+                    collision_immune: 4, // `:21334`
+                    // `:21330-21331`: the 608 blast at Center, damage `(int)num5`.
+                    solar_blast: Some((self.center(), base)),
+                });
+            }
+        }
+        // `Player.cs:21338-21392` — the mount dash (dash == 6) NPC scan: the
+        // base box widened by 60 px toward the facing side, damage
+        // `(mount 64|65 ? 150 : 32) * minionDamage`, kb 6, no crit roll,
+        // `immune[whoAmI] = 20`, `GiveImmuneTimeForCollisionAttack(10)`.
+        if self.dash == 6 && self.dash_delay < 0 {
+            let flag = self.mount.is_active() && matches!(self.mount.kind(), 64 | 65);
+            let mut rx = (self.x + self.vx * 0.5 - 4.0) as i32;
+            let ry = (self.y + self.vy * 0.5 - 4.0) as i32;
+            let rw = self.width as i32 + 8 + 60;
+            let rh = self.body_height() as i32 + 8;
+            if self.facing == -1 {
+                rx -= 60;
+            }
+            let dont_hurt_critters = self.dont_hurt_critters;
+            for (i, npc) in npcs.iter().enumerate() {
+                let hostile_critter = npc.ai_style_override.unwrap_or_else(|| npc.kind.ai_style())
+                    == 3
+                    && crate::npc_ai3_speeds::TURN_CRITTERS.contains(&npc.kind.cs_id());
+                if npc.hp <= 0
+                    || npc.dont_take_damage
+                    || npc.friendly
+                    || npc.immune[0] > 0
+                    || (npc.kind.ai_style() == 112 && npc.ai[2] > 1.0)
+                    || (crate::projectile::COUNTS_AS_CRITTER.contains(&npc.kind.cs_id())
+                        && dont_hurt_critters
+                        && !hostile_critter)
+                {
+                    continue;
+                }
+                let (nw, nh) = npc.size();
+                let (mut nx, mut ny) = (npc.x as i32, npc.y as i32);
+                let (mut nw_i, mut nh_i) = (nw as i32, nh as i32);
+                if npc.kind.cs_id() == 668 {
+                    if let Some((r, _, _)) = crate::npc_ai_other::melee_rect(
+                        npc,
+                        (rx as f32, ry as f32, rw as f32, rh as f32),
+                    ) {
+                        nx = r.0 as i32;
+                        ny = r.1 as i32;
+                        nw_i = r.2 as i32;
+                        nh_i = r.3 as i32;
+                    }
+                }
+                if !(rx < nx + nw_i
+                    && rx + rw > nx
+                    && ry < ny + nh_i
+                    && ry + rh > ny
+                    && (npc.live_no_tile_collide
+                        || crate::world_sim::editing::player_can_hit(
+                            world,
+                            self.x,
+                            self.y,
+                            self.width,
+                            self.height,
+                            self.facing,
+                            npc,
+                        )))
+                {
+                    continue;
+                }
+                // `:21364-21374`: the damage + kb 6 (kbGlove x2, kbBuff x1.5).
+                let base = ((if flag { 150 } else { 32 }) as f32 * self.minion_damage) as i32;
+                let mut knockback = 6.0f32;
+                if self.kb_glove {
+                    knockback *= 2.0;
+                }
+                if self.kb_buff {
+                    knockback *= 1.5;
+                }
+                // `:21375-21383`: the hit direction from velocity.X else facing.
+                let mut dir = self.facing;
+                if self.vx < 0.0 {
+                    dir = -1;
+                }
+                if self.vx > 0.0 {
+                    dir = 1;
+                }
+                let banner_net = crate::banners::npc_banner_net_id(npc);
+                let dealt = match self.banner_buff_for_npc(banner_net) {
+                    Some((d, _)) => (base as f32 * d) as i32,
+                    None => base,
+                };
+                let n_def = npc.defense();
+                let pen = tr_core::damage::check_armor_penetration(
+                    self.get_armor_penetration(false),
+                    0.0,
+                    n_def,
+                    npc.buffs.has_buff(69),
+                    npc.buffs.has_buff(36),
+                    npc.buffs.has_buff(203),
+                );
+                let amount = tr_core::damage::strike_npc_damage(dealt + pen, n_def, false);
+                self.pending_dash_strikes.push(DashNpcStrike {
+                    npc: i,
+                    amount,
+                    knockback,
+                    crit: false,
+                    direction: dir,
+                    immune: 20,           // `:21388`
+                    collision_immune: 10, // `:21389`
+                    solar_blast: None,
+                });
             }
         }
         // `:21393-21396`: a mount that cannot dash kills an active EoC window.
@@ -21648,7 +21917,7 @@ impl Player {
                 let pos5 = self.rotated_relative_point(center + Vec2::new(52.0 * self.facing as f32, -6.0), 0);
                 self.pending_mount_dust.push(Req::BroomTrail {
                     pos4_base, pos5, facing: self.facing,
-                    full_rotation: self.full_rotation, vel_len: vel.length(),
+                    full_rotation: self.full_rotation, vel_len: vel.length(), snap: fold_snap,
                 });
             }
             // `:5080-5143` — the Drill-mount trail (the vector6/7 folds).
@@ -21668,15 +21937,18 @@ impl Player {
                 let spawn_point = center + Vec2::new(-10.0, -4.0) * dir;
                 self.pending_mount_dust.push(Req::SteamPuff {
                     spawn_point, dust_type: 303, vx: self.vx, frame: self.mount.frame(),
+                    snap: fold_snap,
                 });
             }
             32 => {
                 self.pending_mount_dust.push(Req::ExhaustSmoke {
-                    center, facing: self.facing, vel, dust_type: 31,
+                    center, facing: self.facing, vel, dust_type: 31, snap: fold_snap,
                 });
             }
             34 => {
-                self.pending_mount_dust.push(Req::ConfettiBurst { center, facing: self.facing, vel });
+                self.pending_mount_dust.push(Req::ConfettiBurst {
+                    center, facing: self.facing, vel, snap: fold_snap,
+                });
             }
             // `:5206-5232` — the Pixie tail.
             61 => {
@@ -23673,11 +23945,11 @@ impl Player {
         // The `wingFrame == 3` flap edge (`:27021-27043`) runs AFTER the
         // rocket→wing conversion below, in the C# order; wings 43/44 read
         // frame 4 and 49 reads frame 5 — 49's machine landed with the
-        // gap-fill; 43/48/32 cadences + rest frames are in the machine below).
+        // gap-fill; 43/48/32 cadences + rest frames are in the machine below.
         // The 12/51 machines (`:29907-29945`/`:30151-30194`) stay
-        // unconditional exclusions. The gate reads the DRAWN wing id
-        // (`wings`, `visible_wings()` — C# `WingFrame` keys every arm on
-        // `wings`, a08-p47-2).
+        // unconditional exclusions. The gate reads `wings` (the mid-Update
+        // value, `update_wings()`: zeroed on a `!CanUseWings` mount, `:26818`
+        // — C# `WingFrame` keys every arm on `wings`, a08-p47-2).
         // 28/34/39/44/45 carry a gate-qualified early return
         // (`:29786`/`:30104`/`:30532`/`:30494`/`:30453`): only when
         // `ShouldDrawWingsThatAreAlwaysAnimated()` is true does the arm own
@@ -24537,11 +24809,10 @@ impl Player {
     /// `++wingFrame > wrap` ceiling (10/10/9), `restart` = the wrapped-to
     /// frame (2), `jump_from` = the flag3 ladder edge's source frame
     /// (47/49: 3→1; 50: 2→1) and `fold_to` = the `wingFrame == 1` fold
-    /// target (10/10/3). `GetWingsFunctionalityForVisuals` (`:29704-29709`)
-    /// returns canHover/canBoost false for 47/49/50 (none is in the
-    /// 22/30/31/28/33/35/44/45 or 44/45 lists) and the stats' hover override
-    /// is −1 (`WingStatsInitializer.cs:59-61`), so the flap-step ladder
-    /// collapses to `vy > 0 ? 2 : 4`.
+    /// target (10/10/3). `GetWingsFunctionalityForVisuals(wingsLogic, ...)`
+    /// (`:29704-29709`, called at `:30200`/`:30286`/`:30372`) reads the
+    /// FUNCTIONAL `wingsLogic` slot, not the drawn `wings` (47/49/50), so the
+    /// flap-step ladder is live (`audit-4 c13391-c13394`).
     fn dev_wing_frame_machine(
         &mut self,
         wing_flap: bool,
@@ -24555,8 +24826,28 @@ impl Player {
         let mut animate = true;
         let step;
         if wing_flap {
-            // `:30208`/`:30294`/`:30380`: the collapsed ladder.
-            step = if self.vy > 0.0 { 2 } else { 4 };
+            // `:30200-30222`/`:30286-30308`/`:30372-30394`:
+            // `GetWingsFunctionalityForVisuals(wingsLogic, out canHover,
+            // out canHoverBoostHorizontally, out canBoost)` then the num22/23/24
+            // ladder (`velocity.Y * gravDir > 0` folds to `vy > 0`).
+            let wl = self.wings_logic;
+            let can_hover = matches!(wl, 22 | 30 | 31 | 28 | 33 | 35 | 44 | 45);
+            let can_boost = matches!(wl, 44 | 45);
+            // `GetWingStats(wingsToUse).DownHoverSpeedOverride != -1f`.
+            let can_hover_boost_horizontally = Self::wing_stats(wl).4 != -1.0;
+            if self.vy > 0.0 {
+                step = 2;
+            } else if can_boost && self.trying_to_hover_up() {
+                step = 3;
+            } else if !can_hover || !self.trying_to_hover_down() {
+                step = 4;
+            } else if !can_hover_boost_horizontally
+                || (!self.control_left && !self.control_right)
+            {
+                step = 6;
+            } else {
+                step = 4;
+            }
         } else if self.vy != 0.0 {
             let mut s = fall_step;
             if self.vy > 0.0 {
@@ -28138,6 +28429,15 @@ impl Player {
             h ^= (self.mount.frame() as u32).wrapping_mul(0x9E37_79B1);
             h ^= (self.mount.frame_state() as u32) << 20;
             h ^= (self.mount.player_offset() as u32) << 26;
+        }
+        // c13276 — the werewolf/merman looks (`Player.cs:36233-36270`) swap
+        // the drawn armor slots with no motion: ride the key while transformed
+        // (the default frames keep their pre-wiring key bit-for-bit).
+        if (self.were_wolf || self.force_werewolf) && !self.hide_wolf {
+            h ^= 0x57E3_1A49;
+        }
+        if self.merman && !self.hide_merman {
+            h ^= 0x9C41_D2B7;
         }
         h
     }
@@ -47556,7 +47856,7 @@ mod w4_e1b_witness_tests {
         p.dash_delay = -1; // the active-dash arm
         p.vx = 20.0; // past the threshold → the fast-decay early return
         p.vortex_stealth_active = true;
-        p.dash_movement(&w, PlayerInput::default(), &[]);
+        p.dash_movement(&w, PlayerInput::default(), &[], &mut tr_core::UnifiedRandom::default());
         assert!(!p.vortex_stealth_active, ":21541 the active dash disarms the stealth");
     }
 
@@ -48020,7 +48320,7 @@ mod w4_f3_wall_stealth_tests {
         p.sleeping = true;
         assert!(!p.can_be_pushed_by_wind(), "sleeping locks the player");
         p.sleeping = false;
-        assert!(p.can_be_pushed_by_wind(), "awake + unsat drifts again");
+        assert!(p.can_be_pushed_by_wind(), "awake + unsitting drifts again");
         // The roller skates (57) grip.
         assert!(p.set_mount(57, false));
         p.control_right = false;

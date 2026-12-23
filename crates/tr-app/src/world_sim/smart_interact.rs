@@ -266,7 +266,7 @@ fn rect_distance(x: f32, y: f32, w: f32, h: f32, px: f32, py: f32) -> f32 {
 /// (`TileReachCheckSettings.cs:45-54`, TB = 0): the CURRENT
 /// `Player.tileRangeX/Y` capped at the 20-tile `TileReachLimit`
 /// (`:20-43`), the truncation/ceil tile box. Returns `(lx, ly, hx, hy)`.
-fn simple_tile_region(p: &crate::player::Player) -> (i32, i32, i32, i32) {
+pub(crate) fn simple_tile_region(p: &crate::player::Player) -> (i32, i32, i32, i32) {
     let rx = (p.tile_range_x() as i32).min(tr_core::smart_cursor::SIMPLE_TILE_REACH_LIMIT);
     let ry = (p.tile_range_y() as i32).min(tr_core::smart_cursor::SIMPLE_TILE_REACH_LIMIT);
     let lx = (p.x / 16.0) as i32 - rx;

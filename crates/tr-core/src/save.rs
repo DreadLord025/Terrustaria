@@ -1198,10 +1198,10 @@ fn write_world_at(
     // (`WorldFile.cs:1740-1761`): the kind, the given name, the pixel
     // position, the homeless flag and the home tile. The block-A shimmer
     // list (`:1731-1739`) and the block-C `SavesAndLoads` passives
-    // (`:1763-1774`) are not carried here yet: they need new `WorldSide`
-    // fields plus the app-side fill/restore (`BLOCKED-CROSSFILE:
-    // tr-app/src/app/saveglue.rs, tr-app/src/app/mod.rs`), while the `.wld`
-    // codec already models both (`wld/sections/npcs.rs`).
+    // (`:1763-1774`) ride the v28 world-tail section (`write_flags_v23`),
+    // which the app fills and restores (`tr-app/src/app/saveglue.rs`,
+    // `tr-app/src/app/mod.rs`); the `.wld` codec models both too
+    // (`wld/sections/npcs.rs`).
     w.write_all(&(side.npcs.len() as u32).to_le_bytes())?;
     for npc in &side.npcs {
         w.write_all(&npc.kind.to_le_bytes())?;
@@ -2010,16 +2010,17 @@ pub fn parse_with_version(data: &[u8]) -> Result<(World, WorldSide, u32)> {
     // The `.trwld` only carries `World.crimson` from v18 on (the UNION head
     // byte / the v22 fixed-header copy below); the C# `.wld` writes
     // `WorldGen.crimson` unconditionally (`WorldFile.cs:1281`), so a pre-v18
-    // native file has no evil byte. Recover it from the generated evil stone
-    // instead of silently defaulting to corruption: a crimson world's body is
-    // crimstone (25), a corruption world's is ebonstone (23).
+    // native file has no evil byte. Recover it from the generated evil tiles
+    // instead of silently defaulting to corruption: the C# `TileID` ids are
+    // 23 CorruptGrass / 25 Ebonstone (corruption) and 199 CrimsonGrass / 203
+    // Crimstone (crimson) (`TileID.cs:483,487,835,843`).
     if version < 18 {
         let mut crimstone = 0usize;
         let mut ebonstone = 0usize;
         for t in &world.tiles {
             match t.kind {
-                23 => ebonstone += 1,
-                25 => crimstone += 1,
+                23 | 25 => ebonstone += 1,
+                199 | 203 => crimstone += 1,
                 _ => {}
             }
         }

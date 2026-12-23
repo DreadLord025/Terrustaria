@@ -644,15 +644,19 @@ pub fn use_potion_item(app: &mut App, held: ItemSlot) -> bool {
     // ran this tick on the prior zero state — see `start_use_timers`).
     app.swing = (app.swing_max - 1.0 / 60.0).max(0.0);
     crate::world_sim::editing::start_swing_extras(app, held.kind);
-    app.attack_cd = app.swing_max;
+    // `Player.cs:52402` (`ItemCheck_StartActualUse`): `attackCD = 0;` — the
+    // drink never arms the melee cooldown (`ApplyAttackCooldown` is called
+    // only from the melee-hit paths, `:44581`/`:44699`/`:44871`).
+    app.attack_cd = 0.0;
     app.reuse_delay = crate::prefix::prefixed_stats(held.kind, held.prefix)
         .map_or(0.0, |s| s.reuse_delay as f32 / 60.0);
     app.mine_target = None;
     app.mine_timer = 0.0;
     // `:43260-43261`: the mouth-particle pair runs from `ItemCheck`'s
     // animation block, AFTER the arming/`itemAnimation--` and BEFORE the
-    // mid-swing heal window (`:43279`) — one emission on the folded press
-    // tick (see the module header's mouth-particle note).
+    // mid-swing heal window (`:43279`) — this is the press tick's emission;
+    // the remaining animation ticks emit from `update_editing`'s swing decay
+    // (same post-decrement `itemAnimation >= 1` gate).
     emit_food_particles(app, def);
     emit_drink_particles(app, def);
     // Phase 2 — the mid-swing window folded onto this tick: the heal/mana

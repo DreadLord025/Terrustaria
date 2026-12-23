@@ -3399,10 +3399,11 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // keeps `item.type` until `itemAnimation == 0` (`:43234-43238`).
     if app.swing > 0.0
         && app.player.as_ref().is_some_and(|p| !p.just_dropped_an_item)
-        && let Some(def) = registry::get(app.swing_kind)
     {
-        crate::potions::emit_food_particles(app, def);
-        crate::potions::emit_drink_particles(app, def);
+        if let Some(def) = registry::get(app.swing_kind) {
+            crate::potions::emit_food_particles(app, def);
+            crate::potions::emit_drink_particles(app, def);
+        }
     }
     // W4-d17 follow-up — `Player.cs:43240-43243`: the Chlorophyte Claymore's
     // counter drains EVERY tick (it sits between the animation decrement
@@ -3636,7 +3637,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             let all_arm = (stress || app.settings.auto_reuse_all)
                 && def.is_some_and(|d| d.damage > 0 && (!d.channel || !channel_held));
             // The C# `TryAllowingItemReuse` arms set `releaseUseItem` with NO
-            // button gate (`:52916-52919`); the start gate's own
+            // button gate (`:53580-53583`); the start gate's own
             // `controlUseItem` half (`:43143`) is what keeps a released button
             // from starting a use. The port's gates read `mine_down` alongside
             // `mine_released`, so the force applies on any frame.
@@ -3646,22 +3647,24 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             }
         }
     }
-    // `Player.cs:42819-42822`: the animation decremented to 0 with the use
+    // `Player.cs:43229-43232`: the animation decremented to 0 with the use
     // button held and the release latch forced (the autoReuse/glove/setting
     // arms above, or a fresh press edge) arms `pendingItemReuse` — the fourth
-    // member of `UsingOrReusingItem` (`:4074`). The reuse lock must be clear
+    // member of `UsingOrReusingItem` (`:4055-4062`). The reuse lock must be clear
     // (`reuseDelay == 0`). The C# runs this INSIDE the `itemAnimation > 0`
     // block after `itemAnimation--`, so the pre-decrement `swing_was_running`
     // gate keeps an idle tick (or a head-autoReuse-zeroed item) from arming it.
+    // c23974 — the `controlUseItem` half reads the effective (UI-suppressed)
+    // use state, not the raw physical button.
     if swing_was_running
         && app.swing <= 0.0
         && app.reuse_delay <= 0.0
-        && app.mine_down
+        && effective_use_after
         && app.mine_released
     {
         app.pending_item_reuse = true;
     }
-    // `Player.cs:42824-42828`: the animation-zero tick with an aired-out held
+    // `Player.cs:43234-43238`: the animation-zero tick with an aired-out held
     // slot (`IsAir && type != 0` — the port's implicit-air `count == 0` with a
     // live kind) clears the latch the arm above may have set.
     if app.swing <= 0.0 {
@@ -3670,10 +3673,10 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             app.pending_item_reuse = false;
         }
     }
-    // `Player.ItemCheck`'s channel clear (`Player.cs:42787-42807`) runs
+    // `Player.ItemCheck`'s channel clear (`Player.cs:43197-43217`) runs
     // EVERY tick, ahead of the cursor/reach gates below — the C# clears
     // `channel` on `!flag5` (the button up, the buffered item switch
-    // `:42800-42803`, the pending inventory actions `:42796-42798`) even
+    // `:43210-43213`, the pending inventory actions `:43206-43209`) even
     // when the cursor is over the HUD or out of reach. The fullscreen map
     // (`:24799`) and the minimap hover (`MinimapFrame.cs:164`'s
     // `mouseInterface`) zero `controlUseItem` the same way, so they feed
@@ -3696,7 +3699,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             || app.mouse_interface_now()
             || app.map.as_ref().is_some_and(|m| m.open)
             || app.minimap_hover.is_some();
-        // W4-d16 — the kite override (`Player.cs:42792-42794`): while the
+        // W4-d16 — the kite override (`Player.cs:43202-43205`): while the
         // held item is a kite, flag5 reads `controlUseTile` — the RMB
         // holds the channel, the LMB release does NOT drop it.
         let kite_release = kites::kite_channel_release(&app, held);
@@ -3710,10 +3713,10 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
                     || (!holding_channel_item && !kite_hold)
                     || (held.kind != p.channel_item && !kite_hold))
             {
-                // `:42804-42807` — `if (!flag5) channel = false`; the empty
+                // `:43214-43217` — `if (!flag5) channel = false`; the empty
                 // hand drops the held channel item the same way
                 // (`HeldItem.shoot == type` no longer holds). The selection
-                // switch rides `:42800-42803`'s `HasBufferedChange` arm
+                // switch rides `:43210-43213`'s `HasBufferedChange` arm
                 // (`flag5 = false`): even a switch to ANOTHER channel item
                 // drops the latch — the new item re-arms at its own use
                 // start with its own cancel key.
@@ -3816,7 +3819,9 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     let ui_blocked = map_open || minimap_hover || cursor_blocked;
     // The use-start press edge (`:43143` `controlUseItem && releaseUseItem
     // && itemAnimation == 0`) with the UI states' `controlUseItem = false`.
-    let press_edge_ok = app.mine_released && !ui_blocked;
+    // c23974 — the `controlUseItem` half is the effective (UI-suppressed)
+    // state, so the map/minimap/HUD frames shut the start here too.
+    let press_edge_ok = effective_use_after && app.mine_released && !ui_blocked;
     // W4-g87 — the permanent power-up use arms this lane owns
     // (`ItemCheck_OwnerOnlyCode`, `Player.cs:43598-43599` + `:43606`): the
     // Demon Heart (3335, `:43598`), the Minecart Powerup (5289, `:43599`)
@@ -6254,9 +6259,10 @@ fn fishing_use(app: &mut App, held: ItemSlot, world_pos: Vec2, press_edge: bool)
 }
 
 
-/// `Player.ItemCheck_Shoot` (`Player.cs:47056-49468`) — the non-ammo shot:
-/// the aim normalized to `shootSpeed` (`:47277-47307`), the spawn at the player
-/// centre + aim*10 (`RotatedRelativePoint(MountedCenter)`, `:47196`), the
+/// `Player.ItemCheck_Shoot` (`Player.cs:47550-50078`) - the non-ammo shot:
+/// the aim normalized to `shootSpeed` (`:47775-47798`), the spawn at
+/// `pointPosition = RotatedRelativePoint(MountedCenter)` (`:47692-47693`, no
+/// `+dir*10` lead), the
 /// per-item spawn arms (the gem staves, the Spirit Flame, the Sky Fracture, the
 /// Nebula Blaze, the Bee Gun's multi-bee volley, the generic tail) and the
 /// sentry/consumable tail. Runs on the use-start tick AND on every mid-swing
@@ -6370,7 +6376,7 @@ fn fire_non_ammo_shot(
         .map_or((def.damage, def.shoot_speed, def.knock_back), |s| {
             (s.damage, s.shoot_speed, s.knock_back)
         });
-    // S1-P-i25 — `Player.cs:47151` — `KnockBack = GetWeaponKnockback(sItem,
+    // S1-P-i25 — `Player.cs:47646` — `KnockBack = GetWeaponKnockback(sItem,
     // KnockBack)` runs ONCE here, after the ammo fuse / gunProj reset and
     // BEFORE every spawn arm: the summon `minionKB` add (`:53348-53351`), the
     // melee glove's ×2 (`:53352`), the Titan buff's ×1.5 (`:53356`) and the
@@ -7019,8 +7025,8 @@ fn fire_non_ammo_shot(
         }
         // `NewProjectile(pointPosition, num4, num5, projToShoot, 0, 0f,
         // i)` (`:48582`): damage 0, knockback 0, no ai payload. The
-        // point is the C#'s `pointPosition` (the port's `spawn`, the
-        // centre + dir*10 stand-in the generic tail shares); the box
+        // point is the C#'s `pointPosition` (the port's `spawn` =
+        // `point_position`, the rotated mount anchor); the box
         // centres on it (`Projectile.cs:10876-10877`). A row-less pet
         // kind falls back to the plain spawn (the `spawn_pet_if_needed`
         // precedent — the pet-AI lane owns the rows).
@@ -7064,7 +7070,7 @@ fn fire_non_ammo_shot(
     // `damage`, not the class-multiplied `Damage` — the pool's
     // `summon_tick_block` applies `minionDamage` at `:16707`), and
     // the knockback takes `GetWeaponKnockback`'s `minionKB` bonus
-    // (`:47151`/`:53348-53351`). The `ai0/ai1` seeds ride
+    // (`:47646`/`:53348-53351`). The `ai0/ai1` seeds ride
     // `SpawnMinionOnCursor`'s item switch (`:49582-49598`).
     // Gate-merge (i25 round 2): the Clay Pot (6161) has NO
     // `SpawnMinionOnCursor` arm in the C# — it rides the generic tail
@@ -7088,7 +7094,7 @@ fn fire_non_ammo_shot(
         // spawn seam takes the top-left, so the cursor point is
         // re-centred per spawned kind (the inferno precedent,
         // `projectile.rs`'s blast spawn). `fx_kb` already carries
-        // `GetWeaponKnockback`'s fold (`:47151`, above).
+        // `GetWeaponKnockback`'s fold (`:47646`, above).
         let spawn_minion = |projectiles: &mut crate::projectile::ProjectilePool,
                             kind: u16,
                             ai0: f32,
@@ -8840,28 +8846,27 @@ fn fire_non_ammo_shot(
         // (`Utils.cs:1777-1780`) — two draws, in that order.
         if proj == 1114 {
             leaf_spawn += next_vector2_circular(loot_rng, 4.0, 4.0);
-            let angle = (loot_rng.next_double() * 0.15707963705062866
-                - loot_rng.next_double() * 0.15707963705062866) as f32;
-            let rotated = Vec2::new(vx, vy).rotate(Vec2::from_angle(angle));
+            // `Utils.RotatedByRandom` = `RotatedBy(NextDouble() * max -
+            // NextDouble() * max)`: two draws, then f64 cos/sin cast to f32
+            // (`Utils.cs:1744-1753`/`:1777-1780`).
+            let rotated = crate::bow_launch::rotated_by_random(
+                Vec2::new(vx, vy),
+                0.15707963705062866,
+                loot_rng,
+            );
             vx = rotated.x;
             vy = rotated.y;
         }
         // W4-d17 SEAL (f40 correction 1 for the lantern): the 4702 rides
-        // THIS generic tail (`Player.cs:49437`), which passes
+        // THIS generic tail (`Player.cs:50047`), which passes
         // `pointPosition` itself — no `+dir*10` lead — and `NewProjectile`
-        // centres the box (`Projectile.cs:10876-10877`). The release arm
-        // above owns the 4682 volley only; this override gives the lantern
-        // the same exact-centre geometry (the i08 boomerang precedent —
-        // the generic arm's lead stays the M4-PROJ-3 recorded deviation
-        // for OTHER kinds).
+        // centres the box (`Projectile.cs:10943-10944`). Every generic kind
+        // now spawns from `pointPosition` (the M4-PROJ-3 `+dir*10` deviation
+        // was removed).
         // W4-f40 RETIRE (the d17 `8a9e035e` adjudication): the Release
-        // Lantern 4702 rides THIS generic tail (`Player.cs:49437`), which
+        // Lantern 4702 rides THIS generic tail (`Player.cs:50047`), which
         // passes `pointPosition` itself — no `+dir*10` lead, and
-        // `NewProjectile` centres the box (`Projectile.cs:10876-10877`).
-        // The release arm above owns the 4682 volley only; this pair of
-        // corrections gives the lantern the same exact-centre geometry on
-        // d17's tail shape (the i08 boomerang precedent — the generic
-        // arm's lead is the M4-PROJ-3 recorded deviation for OTHER kinds).
+        // `NewProjectile` centres the box (`Projectile.cs:10943-10944`).
         let release_spawn = if held.kind == 4702 {
             // `Player.cs:50047` passes `pointPosition` itself; the common
             // `spawn_center` below subtracts the half box.
@@ -30848,13 +30853,10 @@ mod tests {
     /// loop-radial = 3 draws (the resync spawn-crit conversion dropped the
     /// throw-time crit).
     ///
-    /// c2740 — DEVIATION-PINNED witness, NOT a C# contract: the port's
-    /// generic spawn carries the recorded M4-PROJ-3 `+ dir * 10` lead
-    /// (`editing.rs` `spawn`), while C# `pointPosition =
-    /// RotatedRelativePoint(MountedCenter)` (`Player.cs:47692-47693`) is the
-    /// plain centre for a normal player. The expected ring below is built
-    /// from the deviated `spawn` on purpose; removing the generic +10 lead
-    /// (docs/ANALYSIS.md, M4-PROJ-3) must update the `spawn` line here too.
+    /// The expected ring below is built from the C# `pointPosition =
+    /// RotatedRelativePoint(MountedCenter)` (`Player.cs:47692-47693`), the
+    /// plain centre for a normal player (the M4-PROJ-3 `+dir*10` lead was
+    /// removed).
     #[test]
     fn s1_p_i22_the_sky_fracture_ring_draw_order() {
         let mut app = staff_app(3787, "Sky Fracture");
@@ -39552,7 +39554,7 @@ mod f297_editing_tests {
             q.local_ai[1] = -1.0; // ConsumeBait's consume-forced sentinel
             q.local_ai[2] = 2674.0; // the stored bait type
         }
-        assert!(fishing_use(&mut app, held, Vec2::new(700.0, 500.0), false));
+        assert!(fishing_use(&mut app, held, Vec2::new(700.0, 500.0), true));
         assert_eq!(
             app.inventory[7].count, 1,
             "the stored bait (2674) was drained"
@@ -39591,7 +39593,7 @@ mod f297_editing_tests {
             .rngs
             .stream(crate::app::RngKey::UpdatePlayers)
             .clone();
-        assert!(fishing_use(&mut app, held, Vec2::new(700.0, 500.0), false));
+        assert!(fishing_use(&mut app, held, Vec2::new(700.0, 500.0), true));
         assert_eq!(app.equip.ammo[0].count, 3, "no bait drained");
         assert_eq!(
             app.projectiles.slots()[slot].ai[0], 1.0,
@@ -39848,11 +39850,14 @@ mod f297_editing_tests {
             .iter()
             .find(|q| q.active)
             .expect("the bobber spawned");
+        let (bw, bh) = crate::projectile::proj_data(bobber.kind)
+            .map_or((0.0, 0.0), |d| (d.w, d.h));
+        let want_pos = point - Vec2::new(bw * 0.5, bh * 0.5);
         assert!(
-            (bobber.pos - point).length() < 1e-4,
-            "spawn = RotatedRelativePoint(MountedCenter): {:?} vs {:?}",
+            (bobber.pos - want_pos).length() < 1e-4,
+            "top-left = point - half box (Projectile.cs:10943-10944): {:?} vs {:?}",
             bobber.pos,
-            point
+            want_pos
         );
         let want_vel = (world_pos - point).normalize() * 17.0;
         assert!(

@@ -37,7 +37,7 @@
 //!   `NextVector2Circular` pairs (`:7009-7010`), and the DISCARDED
 //!   `Next(2)` of type 646 (`:7399-7402` — a draw with no consumer).
 //! * `Main.rand` — the `Dust.NewDust`/`Gore.NewGore` pool internals
-//!   (`Dust.cs:76-263`, `Gore.cs:1347-1462`), `Player.RollLuck`
+//!   (`Dust.cs:76-263`, `Gore.cs:1347-1536`), `Player.RollLuck`
 //!   (`Luck.cs:5-16` rolls `Main.rand`, NOT `_rand`) and the 565
 //!   `NewGorePerfect` arguments (`:6908`).
 //!

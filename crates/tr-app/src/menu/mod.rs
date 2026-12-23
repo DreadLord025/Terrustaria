@@ -3340,8 +3340,11 @@ mod tests {
         assert!(m.server_password.is_empty() && m.join_password.is_empty());
         assert!(!m.blink_on && m.blink_timer == 0);
         // `Main.MenuServerMode = ServerMode.Lobby | ServerMode.FriendsCanJoin`
-        // (`Main.cs:1462`): the Lobby bit starts set (AUDIT 3 c0754).
+        // (`Main.cs:1462`): the Lobby and FriendsCanJoin bits start set, the
+        // FriendsOfFriends bit does not (AUDIT 3 c0754).
         assert!(m.server_lobby);
+        assert!(m.server_friends_can_join);
+        assert!(!m.server_friends_of_friends);
     }
 
     #[test]
@@ -3818,22 +3821,23 @@ mod tests {
     #[test]
     fn server_settings_screen_matches_the_vanilla_rows() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // `Main.cs:50071-50154` (menuMode 889 branch, 1.4.6.2 lines):
+        // `Main.cs:50071-50153` (menuMode 889 branch, 1.4.6.2 lines):
         // `num2`/`num4` = 200/60; `array4 = [_, 30, 30, 30, 70, 70]`; the [135]
         // header, the Lobby toggle seeded ENABLED by the `Main.cs:1462`
         // default `Lobby | FriendsCanJoin` (AUDIT 3 c0754), the two
-        // Allowed-Users rows that stay blank until the friend bits are
-        // modelled (F184 c0767 residual; C# would show [139]/[142]), [144]
-        // Start and Back.
+        // Allowed-Users rows `Lang.menu[139]`/`[142]` (`:50097-50107`),
+        // [144] Start and Back.
         let mut m = menu(Page::ServerSettings);
         assert!(m.server_lobby, "default MenuServerMode has the Lobby bit");
+        assert!(m.server_friends_can_join);
+        assert!(!m.server_friends_of_friends);
         let items = m.items();
         let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
         let expected = [
             crate::lang::menu(135),
             crate::lang::menu(137),
-            "".to_string(),
-            "".to_string(),
+            crate::lang::menu(139),
+            crate::lang::menu(142),
             crate::lang::menu(144),
             crate::lang::menu(5),
         ];
@@ -3841,21 +3845,60 @@ mod tests {
         assert_eq!(labels, expected);
         let ys: Vec<f32> = items.iter().map(|i| i.y).collect();
         assert_eq!(ys, [0.0, 30.0, 30.0, 30.0, 70.0, 70.0]);
-        assert!(items[0].header && items[2].header && items[3].header);
-        assert!(!items[1].header && !items[4].header && !items[5].header);
+        assert!(items[0].header, "array[0] = true (`:50084`)");
+        assert!(
+            !items[1].header
+                && !items[2].header
+                && !items[3].header
+                && !items[4].header
+                && !items[5].header,
+            "array[2]/array[3] stay false while Lobby is set"
+        );
         let layout = Page::ServerSettings.layout();
         let draw_y = |i: usize| layout.y0 + layout.row * i as f32 + items[i].y;
         assert_eq!((draw_y(0), draw_y(1), draw_y(2)), (200.0, 290.0, 350.0));
         assert_eq!((draw_y(3), draw_y(4), draw_y(5)), (410.0, 510.0, 570.0));
         // The Lobby row XORs `Main.MenuServerMode & Lobby`
-        // (`Main.cs:50127-50132`): turning the bit OFF shows [136], turning
-        // it back ON shows [137].
+        // (`Main.cs:50129-50132`): turning the bit OFF shows [136], and the
+        // Lobby-off branch (`:50085-50093`) blanks + disables rows 2-3 and
+        // resets `MenuServerMode` to `None` (`:50087`).
         m.activate(1);
         assert!(!m.server_lobby);
-        assert_eq!(m.items()[1].label, crate::lang::menu(136));
+        let items = m.items();
+        assert_eq!(items[1].label, crate::lang::menu(136));
+        assert_eq!(items[2].label, "");
+        assert_eq!(items[3].label, "");
+        assert!(items[2].header && items[3].header);
+        // Back ON: [137], and the friend bits were cleared with the reset, so
+        // rows 2-3 show the [138]/[140] arms (`:50109-50119`).
         m.activate(1);
         assert!(m.server_lobby);
-        assert_eq!(m.items()[1].label, crate::lang::menu(137));
+        let items = m.items();
+        assert_eq!(items[1].label, crate::lang::menu(137));
+        assert_eq!(items[2].label, crate::lang::menu(138));
+        assert_eq!(items[3].label, crate::lang::menu(140));
+        assert!(!items[2].header && !items[3].header);
+        // Row 2 XORs FriendsCanJoin (`:50133-50136`, sound 12): [139]/[142];
+        // row 3 XORs FriendsOfFriends (`:50137-50140`): [139]/[143].
+        m.activate(2);
+        assert_eq!(m.take_cue(), Some("Menu_Tick"));
+        assert!(m.server_friends_can_join);
+        let items = m.items();
+        assert_eq!(items[2].label, crate::lang::menu(139));
+        assert_eq!(items[3].label, crate::lang::menu(142));
+        m.activate(3);
+        assert_eq!(m.take_cue(), Some("Menu_Tick"));
+        assert!(m.server_friends_of_friends);
+        let items = m.items();
+        assert_eq!(items[2].label, crate::lang::menu(139));
+        assert_eq!(items[3].label, crate::lang::menu(143));
+        // Row 2 OFF with FriendsOfFriends still ON: [138]/[141].
+        m.activate(2);
+        assert_eq!(m.take_cue(), Some("Menu_Tick"));
+        assert!(!m.server_friends_can_join);
+        let items = m.items();
+        assert_eq!(items[2].label, crate::lang::menu(138));
+        assert_eq!(items[3].label, crate::lang::menu(141));
         // Start clears the password and opens the host password screen
         // (`Main.cs:50141-50148`); Back returns to the multiplayer menu
         // (vanilla sets menuMode 6, `:50149-50152` — plan deviation).
@@ -3871,10 +3914,10 @@ mod tests {
     #[test]
     fn confirm_pages_use_the_vanilla_default_row_metrics() {
         // Modes 5/9/40 do not override `num2`/`num4`, so the vanilla defaults
-        // of 250/80 hold (`Main.cs:48419 = int num2 = 250`, `:48421 = int
-        // num4 = 80`; `:49420-49439`, `:49674-49692`, `:49440-49467`); mode
-        // 3000 sits at `num2 = 500` with `array7[0] = 0.9f` and keeps the
-        // 80 default (`:51058-51063`).
+        // of 250/80 hold (`Main.cs:49765 = int num2 = 250`, `:49767 = int
+        // num4 = 80`; mode 5 `:50766-50785`, mode 9 `:51039-51056`, mode 40
+        // `:50806-50833`); mode 3000 sits at `num2 = 500` with
+        // `array7[0] = 0.9f` and keeps the 80 default (`:51058-51070`).
         for page in [Page::ConfirmDeletePlayer, Page::ConfirmDeleteWorld, Page::ConfirmDiscard] {
             let l = page.layout();
             assert_eq!((l.y0, l.row, l.scale), (250.0, 80.0, 1.0), "{page:?}");
@@ -3885,7 +3928,8 @@ mod tests {
 
     #[test]
     fn confirm_delete_pages_match_the_vanilla_rows() {
-        // `Main.cs:49422-49425` (mode 5) and `:49676-49679` (mode 9): the
+        // `Main.cs:50768-50771` (mode 5, `:50766-50785`) and `:51041-51044`
+        // (mode 9, `:51039-51056`): the
         // `Lang.menu[46] + " " + name + "?"` header (`array[0] = true`),
         // rows 1-2 `Lang.menu[104]`/`[105]`, `num5 = 3` — three rows over the
         // 250/80 defaults. The English labels below come from the en-US
@@ -3901,11 +3945,11 @@ mod tests {
         assert!(items[0].header, "array[0] = true");
         assert!(!items[1].header && !items[2].header);
         assert!(items.iter().all(|i| i.scale == 1.0 && i.y == 0.0));
-        // Draw y = `num2 + num4 * i` (`Main.cs:51769`): 250, 330, 410.
+        // Draw y = `num2 + num4 * i` (`Main.cs:53155`): 250, 330, 410.
         let layout = Page::ConfirmDeletePlayer.layout();
         let draw_y = |i: usize| layout.y0 + layout.row * i as f32 + items[i].y;
         assert_eq!((draw_y(0), draw_y(1), draw_y(2)), (250.0, 330.0, 410.0));
-        // The world twin names the world (`:49675`).
+        // The world twin names the world (`:51041`).
         let m = Menu::open_confirm_delete_world(Settings::default(), "World 1".into());
         assert_eq!(m.page, Page::ConfirmDeleteWorld);
         assert_eq!(m.items()[0].label, "Delete World 1?");
@@ -3916,7 +3960,7 @@ mod tests {
         let mut m = Menu::open_confirm_delete_player(Settings::default(), "Bob".into());
         m.confirm_index = 3;
         assert_eq!(m.confirm_index, 3);
-        // Both rows resolve through the actions (`Main.cs:49431-49439`).
+        // Both rows resolve through the actions (`Main.cs:50773-50784`).
         let mut m = Menu::open_confirm_delete_player(Settings::default(), "Bob".into());
         assert!(matches!(m.activate(1), Action::ConfirmYes));
         assert!(matches!(m.activate(2), Action::ConfirmNo));
@@ -3934,7 +3978,7 @@ mod tests {
 
     #[test]
     fn confirm_discard_page_names_the_draft() {
-        // `Main.cs:49441-49450`: `UI.PlayerCreateDiscardWarningNoName` while
+        // `Main.cs:50806-50819`: `UI.PlayerCreateDiscardWarningNoName` while
         // `Main.PendingPlayer.name` is empty, `…WithName` ("Discard {0}?")
         // otherwise; rows `…WarningYes` / `…WarningNo`. The English labels are
         // the en-US resource values, and the ru-RU block at the end proves the
@@ -3973,7 +4017,7 @@ mod tests {
         // `Main.cs:51058-51070`: `num5 = 1`, `num2 = 500`,
         // `array7[0] = 0.9f`, `array9[0] = Lang.menu[5]`; the click (or
         // `flag5`) returns to menuMode 0 (`:51064-51069`). `num4` keeps the
-        // 80 default (`:48421`).
+        // 80 default (`:49767`).
         let m = Menu::open_credits(Settings::default());
         assert_eq!(m.page, Page::Credits);
         let items = m.items();
@@ -4440,8 +4484,9 @@ mod tests {
         // Backspace on the empty string: NO change, NO cue.
         m.key(winit::keyboard::KeyCode::Backspace);
         assert_eq!(m.take_cue(), None);
-        // The connecting overlay eats text (`:48546`'s WritingText gate is
-        // the port's `connecting` early return) — no cue.
+        // The connecting overlay (mode 14, `Main.cs:49948-49985`) is tested
+        // before the input screens in the DrawMenu chain and eats text (the
+        // port's `connecting` early return) — no cue.
         let mut m = menu(Page::JoinPassword);
         m.connecting = true;
         m.character('x');

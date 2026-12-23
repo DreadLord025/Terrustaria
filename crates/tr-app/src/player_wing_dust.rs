@@ -10,8 +10,9 @@
 //! The port keeps the drawn `wings` slot (`visible_wings()`) separate from
 //! `wings_logic`, so `wingsLogic != wings` can be true: the `WingAirVisuals`
 //! snapshot carries `no_light_emittance` and its arms write it. The
-//! `WingFrame` arms still write `false` (the `WingFrameDust` snapshot has no
-//! `no_light_emittance` field yet — cross-file follow-up). The
+//! `WingFrame` snapshot carries the same `no_light_emittance` field
+//! (`p.wings_logic != p.visible_wings()`, `Player.cs:29713`) and its arms
+//! write it (`:29762` et al.). The
 //! `shader` writes are dropped fields (`particles.rs`'s note). `gravDir` is
 //! the vanilla `1f`, so the `gravDir == -1` height folds collapse. The
 //! mid-body box arms use the C# `(float)(base.height / 2)` / `(float)(base.width / 2)`
@@ -329,7 +330,7 @@ pub(crate) fn drain_wing_frame(app: &mut App, b: WingFrameDust) {
                 d.velocity.x *= 0.1;
                 d.velocity.y = d.velocity.y + 2.0 - b.vy * 0.3;
                 d.no_gravity = true;
-                d.no_light_emittance = false;
+                d.no_light_emittance = b.no_light_emittance;
                 if count == 4 {
                     d.velocity.y += 6.0;
                 }
@@ -394,7 +395,7 @@ pub(crate) fn drain_wing_frame(app: &mut App, b: WingFrameDust) {
                 let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
                 let d = app.dust.slot_mut(idx);
                 d.no_gravity = true;
-                d.no_light_emittance = false;
+                d.no_light_emittance = b.no_light_emittance;
                 d.velocity *= 0.3;
                 if rng.next_max(10) == 0 {
                     d.fade_in = 2.0;
@@ -426,7 +427,7 @@ fn bat_sparkles(app: &mut App, b: &WingFrameDust) {
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
         let d = app.dust.slot_mut(idx);
         d.no_gravity = true;
-        d.no_light_emittance = false;
+        d.no_light_emittance = b.no_light_emittance;
         d.position = center + off;
         let delta = d.position - center;
         d.velocity = if delta == Vec2::ZERO { Vec2::ZERO } else { delta.normalize() * 2.0 };
@@ -445,7 +446,7 @@ fn bat_sparkles(app: &mut App, b: &WingFrameDust) {
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
         let d = app.dust.slot_mut(idx);
         d.no_gravity = true;
-        d.no_light_emittance = false;
+        d.no_light_emittance = b.no_light_emittance;
         d.position = center + off;
         let delta = d.position - center - shift;
         d.velocity = if delta == Vec2::ZERO { Vec2::ZERO } else { delta.normalize() * 2.0 };
@@ -489,7 +490,7 @@ fn fairy_eye_pair(app: &mut App, b: &WingFrameDust) {
             d.fade_in = 1.0;
             d.scale = 1.0;
             d.no_light = true;
-            d.no_light_emittance = false;
+            d.no_light_emittance = b.no_light_emittance;
             let corner_x = if m == 0 { b.x + x_off } else { b.x + b.width + x_off };
             d.position = Vec2::new(corner_x, b.y + b.height);
             // `:30628`/`:30633`: X = X*1 ∓ 2 − vx*0.3 (m0 −2, m1 +2).
@@ -549,7 +550,7 @@ fn leaf_orbits(app: &mut App, b: &WingFrameDust) {
             let d = app.dust.slot_mut(idx);
             d.no_gravity = true;
             d.no_light = true;
-            d.no_light_emittance = false;
+            d.no_light_emittance = b.no_light_emittance;
             d.scale = scale;
         }
     }
@@ -599,7 +600,7 @@ fn chicken_bones(app: &mut App, b: &WingFrameDust) {
             let x = (d.position - center - off).x;
             d.position.y += x * 2.0;
             d.no_gravity = true;
-            d.no_light_emittance = false;
+            d.no_light_emittance = b.no_light_emittance;
             d.no_light = true;
             d.fade_in = 0.0;
             d.velocity = Vec2::new(x * 0.5, 3.0);
@@ -615,7 +616,7 @@ fn chicken_bones(app: &mut App, b: &WingFrameDust) {
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
         let d = app.dust.slot_mut(idx);
         d.no_gravity = true;
-        d.no_light_emittance = false;
+        d.no_light_emittance = b.no_light_emittance;
         d.no_light = true;
         d.velocity *= 0.1;
         d.fade_in = 0.0;
@@ -702,7 +703,7 @@ fn heroicis(app: &mut App, b: &WingFrameDust) {
             let x = (d.position - center - off).x;
             d.position.y += x * 2.0;
             d.no_gravity = true;
-            d.no_light_emittance = false;
+            d.no_light_emittance = b.no_light_emittance;
             d.no_light = true;
             d.fade_in = 0.0;
             d.velocity = Vec2::new(x * 0.5, 2.0);
@@ -723,7 +724,7 @@ fn heroicis(app: &mut App, b: &WingFrameDust) {
             let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
             let d = app.dust.slot_mut(idx);
             d.no_gravity = true;
-            d.no_light_emittance = false;
+            d.no_light_emittance = b.no_light_emittance;
             d.no_light = true;
             d.velocity *= 0.1;
             d.fade_in = 0.0;
@@ -759,7 +760,7 @@ fn kazzymodus(app: &mut App, b: &WingFrameDust) {
             d.velocity.y = rng.next_float_direction() * 2.0;
             d.fade_in = 1.2;
             d.no_gravity = true;
-            d.no_light_emittance = false;
+            d.no_light_emittance = b.no_light_emittance;
         }
     }
     if roll(app, 4) {
@@ -774,7 +775,7 @@ fn kazzymodus(app: &mut App, b: &WingFrameDust) {
         d.velocity.y = rng.next_float() * 3.0;
         d.fade_in = 1.2;
         d.no_gravity = true;
-        d.no_light_emittance = false;
+        d.no_light_emittance = b.no_light_emittance;
     }
 }
 

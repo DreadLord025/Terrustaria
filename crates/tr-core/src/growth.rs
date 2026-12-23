@@ -2457,7 +2457,7 @@ pub fn update_world_ts_split_players(
                 life_fruit_alive,
                 rng,
                 ts.as_deref_mut(),
-                kills.as_deref_mut(),
+                reborrow_sink(&mut kills),
             );
             picks += 1;
         }
@@ -2485,7 +2485,7 @@ pub fn update_world_ts_split_players(
                 life_fruit_alive,
                 rng,
                 ts.as_deref_mut(),
-                kills.as_deref_mut(),
+                reborrow_sink(&mut kills),
                 players,
             );
             update_world_overground_tile_ts(
@@ -2500,7 +2500,7 @@ pub fn update_world_ts_split_players(
                 life_fruit_alive,
                 rng,
                 ts.as_deref_mut(),
-                kills.as_deref_mut(),
+                reborrow_sink(&mut kills),
             );
             world.grow_grass_underground = false;
             picks += 1;
@@ -2524,7 +2524,7 @@ pub fn update_world_ts_split_players(
                 life_fruit_alive,
                 rng,
                 ts.as_deref_mut(),
-                kills.as_deref_mut(),
+                reborrow_sink(&mut kills),
                 players,
             );
             picks += 1;
@@ -2659,7 +2659,7 @@ fn place_oasis_plant_runtime(
     y: i32,
     kind: u16,
     rng: &mut UnifiedRandom,
-    mut kills: Option<&mut Vec<crate::edit::TileKill>>,
+    mut kills: Option<&mut dyn GrowthSink>,
 ) {
     let num = rng.next_max(9); // `:47540` — the draw precedes the bounds gate.
     let num2 = 0i32;
@@ -2691,13 +2691,13 @@ fn place_oasis_plant_runtime(
     }
     // `:47577-47586` — the KillTile(noItem) strip across the 3×2 box
     // (`KillTile(k, l, fail: false, effectOnly: false, noItem: true)`, `:48048`):
-    // the active genRand stream and the caller's kill queue (`C1-2` seam).
+    // the active genRand stream and the caller's sink (`C1-2` seam).
     for k in (x - 1)..=(x + 1) {
         for l in (y - 1)..=y {
             if world.tile(k, l).is_some_and(|t| t.active()) {
                 if let Some(kill) = crate::edit::kill_tile(world, k, l, true, rng) {
-                    if let Some(q) = kills.as_deref_mut() {
-                        q.push(kill);
+                    if let Some(sink) = kills.as_mut() {
+                        sink.kill(world, rng, kill);
                     }
                 }
             }
@@ -2776,12 +2776,12 @@ fn check_sea_oat_runtime(
     x: i32,
     y: i32,
     rng: &mut UnifiedRandom,
-    mut kills: Option<&mut Vec<crate::edit::TileKill>>,
+    mut kills: Option<&mut dyn GrowthSink>,
 ) -> bool {
     if !sea_oat_water_check(world, x, y) {
         if let Some(kill) = crate::edit::kill_tile(world, x, y, false, rng) {
-            if let Some(q) = kills.as_deref_mut() {
-                q.push(kill);
+            if let Some(sink) = kills.as_mut() {
+                sink.kill(world, rng, kill);
             }
         }
         return false;
@@ -5401,7 +5401,7 @@ pub fn update_world_underground_tile_ts(
     life_fruit_alive: bool,
     rng: &mut UnifiedRandom,
     mut ts: Option<&mut TownSpawnWalker<'_>>,
-    mut kills: Option<&mut Vec<crate::edit::TileKill>>,
+    mut kills: Option<&mut dyn GrowthSink>,
     players: &[(bool, f32, f32, f32, f32)],
 ) {
     // The clamped box (`:73216-73231`).
@@ -5419,8 +5419,8 @@ pub fn update_world_underground_tile_ts(
     // `tileAlch`/`nactive()` below.
     if kind == 655 && !life_fruit_alive {
         if let Some(kill) = crate::edit::kill_tile(world, i, j, false, rng) {
-            if let Some(q) = kills.as_deref_mut() {
-                q.push(kill);
+            if let Some(sink) = kills.as_mut() {
+                sink.kill(world, rng, kill);
             }
         }
     }
@@ -5441,9 +5441,14 @@ pub fn update_world_underground_tile_ts(
         if world.tile(i, j).is_some_and(|t| t.wall == 62 && t.liquid == 0) {
             grow_web(world, i, j, rng);
         }
-        if let Some(ts) = ts.as_deref_mut() {
-            try_spawning_town_npc(world, i, j, ts, rng);
-        }
+        try_spawning_town_npc_inline(
+            world,
+            i,
+            j,
+            ts.as_deref_mut(),
+            reborrow_sink(&mut kills),
+            rng,
+        );
     } else if actuated {
         // `:74072`'s `nactive()` gate: an ACTUATED tile skips the growth
         // chain — the else arm (`:73801-73808`) runs the web AND the town-NPC
@@ -5451,9 +5456,14 @@ pub fn update_world_underground_tile_ts(
         if world.tile(i, j).is_some_and(|t| t.wall == 62 && t.liquid == 0) {
             grow_web(world, i, j, rng);
         }
-        if let Some(ts) = ts.as_deref_mut() {
-            try_spawning_town_npc(world, i, j, ts, rng);
-        }
+        try_spawning_town_npc_inline(
+            world,
+            i,
+            j,
+            ts.as_deref_mut(),
+            reborrow_sink(&mut kills),
+            rng,
+        );
     } else {
         underground_nactive_arms(
             world,
@@ -5508,7 +5518,7 @@ fn underground_nactive_arms(
     max_j: i32,
     rng: &mut UnifiedRandom,
     players: &[(bool, f32, f32, f32, f32)],
-    mut kills: Option<&mut Vec<crate::edit::TileKill>>,
+    mut kills: Option<&mut dyn GrowthSink>,
 ) {
     // `:73254`: the hard-mode infection arm on every ACTIVE pick (the
     // `hardModeWorldUpdates` gate inside reads the `:71501` derivation).
@@ -5533,10 +5543,10 @@ fn underground_nactive_arms(
     // second validity sweep. The sweep's `KillTile(x, i)` records ride the
     // caller's queue (`:59483`).
     if kind == 519 {
-        check_cat_tail(world, i, j, rng, kills.as_deref_mut());
+        check_cat_tail(world, i, j, rng, reborrow_sink(&mut kills));
         if world.tile(i, j).is_some_and(|t| t.active()) && rng.next_max(2) == 0 {
             grow_cat_tail(world, i, j, rng);
-            check_cat_tail(world, i, j, rng, kills.as_deref_mut());
+            check_cat_tail(world, i, j, rng, reborrow_sink(&mut kills));
         }
     }
     // `:73272-73282`: the seaweed arms — a 549 sweeps (and grows) every pick,
@@ -5624,7 +5634,7 @@ fn underground_nactive_arms(
             && rng.next_max(80) == 0
             && !crate::tree::player_los(i, j, players)
         {
-            grow_jungle_vines_444(world, i, j, rng, kills.as_deref_mut());
+            grow_jungle_vines_444(world, i, j, rng, reborrow_sink(&mut kills));
         }
     } else if kind == 396
         && rng.next_max(80) == 0

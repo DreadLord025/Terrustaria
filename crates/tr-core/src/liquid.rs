@@ -1740,6 +1740,42 @@ impl LiquidSystem {
             let replaced = here.active()
                 && match crate::edit::replace_tile_prepare(world, x, y, liquid_merge_tile_type) {
                     Some(mut plan) => {
+                        // `WorldGen.cs:63185` — `KillTile_DropItems(x, y,
+                        // tileSafely, includeLargeObjectDrops: true)` runs
+                        // BEFORE the write: the replaced cell drops its items
+                        // (the port queues the record on `edit_kills`, the
+                        // app resolves it through `cell_drops` + the
+                        // large-object arms).
+                        let mut old_drop = crate::edit::TileKill {
+                            kind: plan.old.kind,
+                            cell_kills: vec![crate::edit::CellKillEvent {
+                                x: plan.origin_x,
+                                y: plan.origin_y,
+                                kind: plan.old.kind,
+                                frame_x: plan.old.frame_x,
+                                frame_y: plan.old.frame_y,
+                            }],
+                            ..Default::default()
+                        };
+                        // `KillTile_GetItemDrops` large-object arm
+                        // (`WorldGen.cs:64601-64618`): chests 21/467 drop by
+                        // `frameX / 36`, dressers 88 and campfires 215 by
+                        // `frameX / 54`.
+                        let style = match plan.old.kind {
+                            21 | 467 => Some(i32::from(plan.old.frame_x) / 36),
+                            88 | 215 => Some(i32::from(plan.old.frame_x) / 54),
+                            _ => None,
+                        };
+                        if let Some(style) = style {
+                            old_drop.object_drops.push(crate::edit::ObjectDrop {
+                                tile_kind: plan.old.kind,
+                                x: plan.origin_x,
+                                y: plan.origin_y,
+                                item: None,
+                                style,
+                            });
+                        }
+                        self.queue_edit_kill(Some(old_drop));
                         crate::edit::replace_tile_commit(
                             world,
                             &mut plan,

@@ -3094,6 +3094,9 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Extra_289",
         // `TextureAssets.Logo2` (`Images/Logo2`, AssetInitializer.cs:788).
         "Logo2",
+        // `TextureAssets.Extra[89]` (`Images/Extra_89`) — the DD2 Wither
+        // Beasts' (568/569) materialise circle (`Main.cs:23937`).
+        "Extra_89",
 ];
 
 

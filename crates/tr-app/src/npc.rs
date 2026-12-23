@@ -4934,6 +4934,12 @@ pub struct Npc {
     /// feed prefers it over `npc_lights::snail_light`'s post-step re-derive
     /// (a04-s118-4): vanilla casts inside `AI()`, before `UpdateCollision`.
     pub snail_light: Option<(i32, i32, [f32; 3])>,
+    /// The Blazing Wheel's mid-AI `Lighting.AddLight` (`NPC.cs:24816`) —
+    /// the PRE-move `(tileX, tileY)` returned by `npc_ai_style21::ai_style21`
+    /// (the C# casts inside `AI()`, before `UpdateCollision` moves the wheel
+    /// by ±6 px). The draw feed applies the live `Main.mouseTextColor` green
+    /// term and prefers this over the post-step re-derive.
+    pub blazing_wheel_light: Option<(i32, i32)>,
     /// The LIVE `NPC.noGravity` value (`NPC.cs:45128-45129`/`:45293-45294`,
     /// the Queen Slime's AI toggle): the aiStyle-121 arm caches the write
     /// here so the FindFrame gate reads the same value the integration
@@ -6632,10 +6638,12 @@ fn attack_damage_lerp_skeletron(difficulty: f32, normal: f32, expert: f32) -> i3
 }
 
 /// The aiStyle-5 kind table (I2-2). The C#'s `AI_005_EaterOfSouls`
-/// (`NPC.cs:50244-50916`) is ONE body with per-type rows; every kind that
-/// carries aiStyle 5 routes through it. The `DataOnly` arm is the W4-d35
-/// Corruptor (94): its 94 branch (`:50318-50322`, `:50446-50478`,
-/// `:50860-50875`) is the unported AI wave's, so the no-op stands.
+/// (`NPC.cs:50841-51521`) is ONE body with per-type rows; every kind that
+/// carries aiStyle 5 routes through it. The Corruptor (94) joined the Hover
+/// arm with `HoverParams::CORRUPTOR` (audit c9684; its hover rows are
+/// `NPC.cs:50915-50919`, `:51044`, `:51072`, `:51245`, `:51258`, `:51297`,
+/// `:51316`, `:51512`; its 180-tick VileSpit spawn `:51464-51479` is still
+/// the unported 94 wave remainder).
 /// `Unhandled` exists only so the coverage test
 /// (`the_style_axis_family_guards_cover_every_kind`) can pin every future
 /// style-5 kind — the dispatch routes it to a no-op instead of panicking.
@@ -6645,7 +6653,6 @@ enum Style5Arm {
     Hover,
     Bee,
     Probe,
-    DataOnly,
     Unhandled,
 }
 
@@ -6666,10 +6673,10 @@ fn style5_arm(kind: NpcKind) -> Style5Arm {
         | NpcKind::HornetStingy
         | NpcKind::Crimera
         | NpcKind::MossHornet
-        | NpcKind::Moth => Style5Arm::Hover,
+        | NpcKind::Moth
+        | NpcKind::Corruptor => Style5Arm::Hover,
         NpcKind::Bee | NpcKind::BeeSmall => Style5Arm::Bee,
         NpcKind::Probe => Style5Arm::Probe,
-        NpcKind::Corruptor => Style5Arm::DataOnly,
         _ => Style5Arm::Unhandled,
     }
 }
@@ -6690,6 +6697,7 @@ fn style5_hover_params(kind: NpcKind) -> HoverParams {
         NpcKind::Crimera => HoverParams::CRIMERA,
         NpcKind::MossHornet => HoverParams::MOSS_HORNET,
         NpcKind::Moth => HoverParams::MOTH,
+        NpcKind::Corruptor => HoverParams::CORRUPTOR,
         // The `Hover` arm only ever receives the kinds above.
         _ => HoverParams::EATER_OF_SOULS,
     }
@@ -7788,6 +7796,7 @@ impl Npc {
             shimmerfly_threat_views: Vec::new(),
             snail_no_gravity: true,
             snail_light: None,
+            blazing_wheel_light: None,
             live_no_gravity: false,
             live_no_tile_collide: kind.no_tile_collide(),
             live_lava_immune: kind.lava_immune(),
@@ -8827,7 +8836,7 @@ impl Npc {
                 // spin hand-off's 6-gore burst (`:20365-20379`) draws the
                 // SAME `Next` stream in both seams; the dust-only seam
                 // (`gore == None`) discards the spawned slots.
-                if let Some(g) = gore {
+                if let Some(g) = gore.as_deref_mut() {
                     self.update_eye_of_cthulhu(world, player, rng, dust, dust_ctx, g);
                 } else {
                     let mut scratch = tr_core::gore::GorePool::new();
@@ -8870,7 +8879,7 @@ impl Npc {
                 // caller's stream through a scratch pool (the aiStyle-4
                 // convention), so the stream stays identical.
                 let mut scratch = tr_core::gore::GorePool::new();
-                let g = match gore {
+                let g = match gore.as_deref_mut() {
                     Some(g) => g,
                     None => &mut scratch,
                 };
@@ -8903,11 +8912,12 @@ impl Npc {
                 let cand = crate::npc_target::session_candidate(player);
                 // The `EverLastingTicker` stand-in (the zombie convention,
                 // `update_zombie`): 0 until the caller migration. The
-                // mouse_text_color 255 only shapes the RETURNED light,
-                // which this call discards — the live feed is the
-                // draw-side `npc_lights::npc_light` (it reads the App's
-                // pulsing `mouse_text_color`).
-                let _ = crate::npc_ai_style21::ai_style21(self, world, &[cand], 0, 255);
+                // mouse_text_color 255 only shapes the RETURNED light; the
+                // PRE-move tile is kept here (the snail_light precedent) and
+                // the draw feed applies the live `App.mouse_text_color` green
+                // term — C# casts inside `AI()`, before `UpdateCollision`.
+                let (lx, ly, _) = crate::npc_ai_style21::ai_style21(self, world, &[cand], 0, 255);
+                self.blazing_wheel_light = Some((lx, ly));
                 crate::npc_ai_style21::collision_move_blazing_wheel(self, world);
             }
             // `if (this.aiStyle == 7) { this.AI_007_TownEntities(); return; }`
@@ -9360,7 +9370,7 @@ impl Npc {
                         .seeds
                         .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
                 };
-                match gore {
+                match gore.as_deref_mut() {
                     Some(g) => crate::npc_ai_style31::spazmatism_ai(
                         self, world, player, rng, &env, dust, dust_ctx, g,
                     ),
@@ -9570,7 +9580,7 @@ impl Npc {
                 // scratch pool keeps the draws on the caller's stream for
                 // the dust-only seam (the aiStyle-4 convention above).
                 let mut scratch = tr_core::gore::GorePool::new();
-                let g = match gore {
+                let g = match gore.as_deref_mut() {
                     Some(g) => g,
                     None => &mut scratch,
                 };
@@ -9830,7 +9840,7 @@ impl Npc {
             // dropped this arm with its `update_rng_style83_solo` wrapper.
             83 => {
                 let mut scratch_gore = None;
-                let gore_ref: &mut tr_core::gore::GorePool = match gore {
+                let gore_ref: &mut tr_core::gore::GorePool = match gore.as_deref_mut() {
                     Some(g) => g,
                     None => scratch_gore.insert(tr_core::gore::GorePool::new()),
                 };
@@ -9843,34 +9853,34 @@ impl Npc {
             // then to `_ => {}` — the NPCs froze. Each arm now calls the
             // landed machine (the bodies are unchanged; only the wiring is
             // new) and runs the post-`AI()` integration tail.
-            86 => self.axis_style86(world, player, rng, dust, dust_ctx, gore),
-            87 => self.axis_style87(world, player, rng, dust, dust_ctx, gore),
-            88 => self.axis_style88(world, player, rng, dust, dust_ctx, gore),
-            89 => self.axis_style89(world, player, rng, dust, dust_ctx, gore),
-            90 => self.axis_style90(world, player, rng, dust, dust_ctx, gore),
-            91 => self.axis_style91(world, player, rng, dust, dust_ctx, gore),
-            92 => self.axis_style92(world, player, rng, dust, dust_ctx, gore),
-            99 => self.axis_style99(world, player, rng, dust, dust_ctx, gore),
-            100 => self.axis_style100(world, player, rng, dust, dust_ctx, gore),
-            101 => self.axis_style101(world, player, rng, dust, dust_ctx, gore),
-            102 => self.axis_style102(world, player, rng, dust, dust_ctx, gore),
-            103 => self.axis_style103(world, player, rng, dust, dust_ctx, gore),
-            104 => self.axis_style104(world, player, rng, dust, dust_ctx, gore),
-            111 => self.axis_style111(world, player, rng, dust, dust_ctx, gore),
-            116 => self.axis_style116(world, player, rng, dust, dust_ctx, gore),
-            117 => self.axis_style117(world, player, rng, dust, dust_ctx, gore),
-            118 => self.axis_style118(world, player, rng, dust, dust_ctx, gore),
-            119 => self.axis_style119(world, player, rng, dust, dust_ctx, gore),
-            121 => self.axis_style121(world, player, rng, dust, dust_ctx, gore),
-            122 => self.axis_style122(world, player, rng, dust, dust_ctx, gore),
+            86 => self.axis_style86(world, player, rng, dust, dust_ctx, gore.as_deref_mut()),
+            87 => self.axis_style87(world, player, rng, dust, dust_ctx, gore.as_deref_mut()),
+            88 => self.axis_style88(world, player, rng, dust, dust_ctx, gore.as_deref_mut()),
+            89 => self.axis_style89(world, player, rng, dust, dust_ctx, gore.as_deref_mut()),
+            90 => self.axis_style90(world, player, rng, dust, dust_ctx, gore.as_deref_mut()),
+            91 => self.axis_style91(world, player, rng, dust, dust_ctx, gore.as_deref_mut()),
+            92 => self.axis_style92(world, player, rng, dust, dust_ctx, gore.as_deref_mut()),
+            99 => self.axis_style99(world, player, rng, dust, dust_ctx, gore.as_deref_mut()),
+            100 => self.axis_style100(world, player, rng, dust, dust_ctx, gore.as_deref_mut()),
+            101 => self.axis_style101(world, player, rng, dust, dust_ctx, gore.as_deref_mut()),
+            102 => self.axis_style102(world, player, rng, dust, dust_ctx, gore.as_deref_mut()),
+            103 => self.axis_style103(world, player, rng, dust, dust_ctx, gore.as_deref_mut()),
+            104 => self.axis_style104(world, player, rng, dust, dust_ctx, gore.as_deref_mut()),
+            111 => self.axis_style111(world, player, rng, dust, dust_ctx, gore.as_deref_mut()),
+            116 => self.axis_style116(world, player, rng, dust, dust_ctx, gore.as_deref_mut()),
+            117 => self.axis_style117(world, player, rng, dust, dust_ctx, gore.as_deref_mut()),
+            118 => self.axis_style118(world, player, rng, dust, dust_ctx, gore.as_deref_mut()),
+            119 => self.axis_style119(world, player, rng, dust, dust_ctx, gore.as_deref_mut()),
+            121 => self.axis_style121(world, player, rng, dust, dust_ctx, gore.as_deref_mut()),
+            122 => self.axis_style122(world, player, rng, dust, dust_ctx, gore.as_deref_mut()),
             // `else if (this.aiStyle == 123)` (`NPC.cs:41577-41580`) — the
             // Deerclops. F3: the machine was on the kind axis and lacked
             // the home/retreat/state-6..8 movement; it claims the style now
             // (the kind arm stays for the direct-call tests).
             123 => self.update_deerclops(world, player, rng, dust, dust_ctx),
-            125 => self.axis_style125(world, player, rng, dust, dust_ctx, gore),
-            126 => self.axis_style126(world, player, rng, dust, dust_ctx, gore),
-            127 => self.axis_style127(world, player, rng, dust, dust_ctx, gore),
+            125 => self.axis_style125(world, player, rng, dust, dust_ctx, gore.as_deref_mut()),
+            126 => self.axis_style126(world, player, rng, dust, dust_ctx, gore.as_deref_mut()),
+            127 => self.axis_style127(world, player, rng, dust, dust_ctx, gore.as_deref_mut()),
             // ---- W5 npc-wire: the zero-reference style modules ----
             // Each block below wires an already-ported machine onto the
             // aiStyle axis (the W3 arch-wiring pattern). The style values
@@ -9920,7 +9930,7 @@ impl Npc {
             // wall-crawler forms (WallCreeperWall/JungleCreeperWall/
             // BlackRecluseWall/BloodCrawlerWall/DesertScorpionWall). The
             // module's `style40_step` + the expert spit/transform drains.
-            40 => self.axis_style40(world, player, rng, gore),
+            40 => self.axis_style40(world, player, rng, gore.as_deref_mut()),
             // `else if (this.aiStyle == 73)` (`NPC.cs:35102-35217`) — the
             // Martian Turret (387). F2: the adapter now calls the style-73
             // machine (the old body mistakenly called `style74_step`).
@@ -9954,7 +9964,7 @@ impl Npc {
                 // The DD2 kobold explosion quintets need the live pool; the
                 // dust-only seam rolls their draws through a scratch pool
                 // (built inside those arms, the aiStyle-4 convention).
-                self.update_kind_ai(world, player, dt, rng, dust, dust_ctx, gore)
+                self.update_kind_ai(world, player, dt, rng, dust, dust_ctx, gore.as_deref_mut())
             }
         }
         // `NPC.UpdateNPC`'s tail (`NPC.cs:91755`): `this.justHit = false`
@@ -13796,6 +13806,18 @@ impl Npc {
             self.local_ai[0] = 1.0;
         }
         self.wants_hit_dust.push(snap);
+        // `NPC.cs:85340-85342` — the 371 Detonating Bubble's HitEffect arm
+        // plays `PlaySound(4, (int)position.X, (int)position.Y, 3)` on EVERY
+        // strike (live or dead), ahead of the strike's own NPCHit3. Queue the
+        // same NPCDeath3 cue here (the death pass's `death_cue` already plays
+        // it on the fuse detonation, which bypasses `checkDead` in the C#).
+        if self.kind == NpcKind::DetonatingBubble {
+            self.wants_sound.push(crate::npc::NpcSoundRequest {
+                cue: crate::npc::NpcSoundCue::NpcDeath(3),
+                x: self.x as i32 as f32,
+                y: self.y as i32 as f32,
+            });
+        }
     }
 
     /// The projectile-hit path: identical to [`Npc::hurt`] but without the
@@ -14932,8 +14954,8 @@ impl Npc {
             // The shared hover body with the kind's `HoverParams` row: the
             // Eater (6), the Hornet (42), the Meteor Head (23), the
             // BloodSquid (619), the Parrot (252), the Hornet variants
-            // (231-235), the Crimera (173), the Moss Hornet (176) and the
-            // Moth (205).
+            // (231-235), the Crimera (173), the Moss Hornet (176), the
+            // Moth (205) and the Corruptor (94).
             Style5Arm::Hover => {
                 let params = style5_hover_params(self.kind);
                 self.update_hover(world, player, params, rng, dust, dust_ctx)
@@ -14947,9 +14969,6 @@ impl Npc {
             // shot needs the hostile-shot seam); the per-NPC step is the
             // family no-op (the Destroyer precedent).
             Style5Arm::Probe => {}
-            // The W4-d35 data-only Corruptor (94): the C# 94 rows are the
-            // unported AI wave's, so it keeps the no-op.
-            Style5Arm::DataOnly => {}
             // A future aiStyle-5 kind: no-op in release, a debug-test canary
             // (the old `unreachable!`'s role); the coverage test pins the
             // table.
@@ -16657,8 +16676,10 @@ impl Npc {
             difficulty,
             eclipse: world.eclipse,
         };
-        // The sibling repulsion scans the pool; the axis hands it the
-        // one-slot SOLO pool (the style-86 precedent).
+        // The sibling repulsion scans the pool; the live sim runs the pooled
+        // arm (`world_sim/npcs.rs`, style == 90) over the whole `App::npcs`
+        // slice, so this axis is the solo fallback (bare `update_rng` tests /
+        // non-sim callers): one-slot pool, ticker 0.
         let out = crate::npc_ai_style90::style90_step(
             std::slice::from_mut(self),
             0,
@@ -18616,7 +18637,7 @@ impl Npc {
             | NpcKind::ArmedZombieSwamp
             | NpcKind::ArmedZombieTwiggy
             | NpcKind::ArmedZombieCenx => {
-                crate::npc_ai::walker_step_fighter(
+                crate::npc_ai::walker_step_fighter_rng(
                     self,
                     world,
                     player,
@@ -18628,6 +18649,7 @@ impl Npc {
                     },
                     GRAVITY,
                     MAX_FALL,
+                    rng,
                 );
             }
             NpcKind::Goldfish | NpcKind::Piranha | NpcKind::Shark => {
@@ -32131,7 +32153,7 @@ impl Npc {
         // S1-D-3p (walker migration): the shared selection at the C#
         // position (`NPC.cs:57369`) replaces the ad-hoc facing + the
         // invented 80×40 box; the ladder write stays byte-identical.
-        crate::npc_ai::walker_step_fighter(
+        crate::npc_ai::walker_step_fighter_rng(
             self,
             world,
             player,
@@ -32143,6 +32165,7 @@ impl Npc {
             },
             GRAVITY,
             MAX_FALL,
+            rng,
         );
         if flight_flip && self.facing != 0 {
             // `NPC.cs:59161` — `TargetClosest(); spriteDirection = -direction;`
@@ -35180,12 +35203,15 @@ impl Npc {
     /// on the 300-tick counter behind the empty 3x2 box above its centre.
     fn update_vortex_headcrab(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
         let (pcx, pcy) = player.center();
-        // S1-D-3: the 428 slow arm (`NPC.cs:57881-57906`'s 0.5/0.03/0.7).
-        crate::npc_ai::walker_step_ladder(
+        let _ = (pcx, pcy);
+        // The shared AI_003_Fighters core: head flip, TargetClosest at the
+        // chase gate (`:58047`), the `:58048-58051` directionY recheck, the
+        // num49 ladder, the shared obstacle scan (the type-428 `flag5=false`
+        // reset) and the integration — every phase the C# runs for 428.
+        crate::npc_ai::walker_step_fighter_rng(
             self,
             world,
-            pcx,
-            pcy,
+            player,
             crate::npc_ai::WalkerParams {
                 speed: 1.0,
                 jump: -6.0,
@@ -35194,7 +35220,7 @@ impl Npc {
             },
             GRAVITY,
             MAX_FALL,
-            player.dead,
+            rng,
         );
         // `:58834-58841`'s rotation: grounded flat, rolling in the air.
         if self.vy == 0.0 {
@@ -66826,7 +66852,7 @@ mod w3_arch_wiring_tests {
             "18 => self.axis_style18(world, player)",
             "20 => self.axis_style20(world, player, rng)",
             "23 => self.axis_style23(world, player)",
-            "40 => self.axis_style40(world, player, rng, gore)",
+            "40 => self.axis_style40(world, player, rng, gore.as_deref_mut())",
             "73 => self.axis_style73(world, player, rng, dust, dust_ctx)",
             "112 => self.ai_112_fairy(world, player, rng, dust, dust_ctx)",
             "113 => self.ai_113_balloon(world, player, rng)",

@@ -139,9 +139,13 @@ pub(super) enum Toggle {
     PortraitPreference,
     BossBarText,
     FlashyEffectsInterface,
-    // The menuMode 889 "Steam Multiplayer" row (`Main.cs:48784-48787`): the
+    // The menuMode 889 "Steam Multiplayer" row (`Main.cs:50129-50132`): the
     // `ServerMode.Lobby` toggle. Menu state, not a config setting.
     ServerLobby,
+    // The menuMode 889 Allowed-Users rows (`Main.cs:50133-50140`): the
+    // `ServerMode.FriendsCanJoin` / `FriendsOfFriends` toggles. Menu state.
+    ServerFriendsCanJoin,
+    ServerFriendsOfFriends,
 }
 
 pub(super) enum Act {
@@ -663,11 +667,25 @@ impl Menu {
             Toggle::FlashyEffectsInterface => {
                 s.flashy_effects_interface = !s.flashy_effects_interface
             }
-            // The menuMode 889 Lobby row XORs `Main.MenuServerMode & Lobby`
-            // (`Main.cs:50127-50132`, `:1462`) — a `Main` static, not a config
-            // value, so nothing is persisted.
+            // The menuMode 889 rows XOR `Main.MenuServerMode` bits
+            // (`Main.cs:50127-50140`, `:1462`) — `Main` statics, not config
+            // values, so nothing is persisted. While the Lobby bit is off the
+            // C# resets `MenuServerMode = ServerMode.None` (`:50087`), which
+            // drops both friend bits.
             Toggle::ServerLobby => {
                 self.server_lobby = !self.server_lobby;
+                if !self.server_lobby {
+                    self.server_friends_can_join = false;
+                    self.server_friends_of_friends = false;
+                }
+                return;
+            }
+            Toggle::ServerFriendsCanJoin => {
+                self.server_friends_can_join = !self.server_friends_can_join;
+                return;
+            }
+            Toggle::ServerFriendsOfFriends => {
+                self.server_friends_of_friends = !self.server_friends_of_friends;
                 return;
             }
         }

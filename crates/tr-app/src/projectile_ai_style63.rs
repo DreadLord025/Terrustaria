@@ -353,6 +353,21 @@ pub fn spider_movement_rng(p: &mut Projectile, world: &World, rng: &mut dyn Drop
             bounce_velocity(&mut p.vel, last_velocity);
         }
         p.pos += disp;
+        // `:19879-19884` — the tail `SwitchTiles(..., 4)`: the wet arm never
+        // sets `flag2`, `flag4`/`flag5` are false (379 is not in
+        // `ForcePlateDetection`), `tileCollide` holds and the box moved.
+        if p.owner == 0 && p.pos != old_pos {
+            let (cw2, ch2, ox2, oy2) = p.collision_params();
+            p.wants_boulder_switches.push((
+                p.pos.x + ox2,
+                p.pos.y + oy2,
+                old_pos.x + ox2,
+                old_pos.y + oy2,
+                cw2 as i32,
+                ch2 as i32,
+                4,
+            ));
+        }
         return;
     }
     // `GetCollisionParams` (`:19887`): 379 keeps the row box (14×10,
@@ -366,6 +381,9 @@ pub fn spider_movement_rng(p: &mut Projectile, world: &World, rng: &mut dyn Drop
     // `:17597-17600` — `decidesManualFallThrough`: `flag6 = shouldFallThrough`.
     let fall = p.should_fall_through;
     let mut flag = false;
+    // `:17486` / `:17802` — `flag2` (the hoik sub-step loop ran): gates the
+    // `:19879` tail `SwitchTiles` (the loop parks its own per-step calls).
+    let mut flag2 = false;
     // `:17716-17724` — `num2 = Math.Min(colWidth, colHeight)`, clamped 3..16.
     let mut num2 = (cw as i32).min(ch as i32);
     if num2 < 3 {
@@ -401,6 +419,9 @@ pub fn spider_movement_rng(p: &mut Projectile, world: &World, rng: &mut dyn Drop
             if steps > 300 {
                 break;
             }
+            // `:17748` — `vector9` snapshots the box top-left at the top of
+            // the chunk.
+            let vector9 = vector;
             let mut num6 = num3;
             if num6 > num4 {
                 num6 = num4;
@@ -429,8 +450,21 @@ pub fn spider_movement_rng(p: &mut Projectile, world: &World, rng: &mut dyn Drop
                     &mut flag,
                 );
             }
-            // `flag2 = true` (`:17802`): SwitchTiles only (the `:19879`
-            // gate); no port seam, and 379 cannot cut tiles.
+            // `:17802-17806` — `flag2 = true`; the per-step `SwitchTiles`
+            // (objType 4) when the box moved (`flag4` false: 379 is not in
+            // `ForcePlateDetection`). Parked for the world-sim drain.
+            flag2 = true;
+            if p.owner == 0 && vector != vector9 {
+                p.wants_boulder_switches.push((
+                    vector.x,
+                    vector.y,
+                    vector9.x,
+                    vector9.y,
+                    cw as i32,
+                    ch as i32,
+                    4,
+                ));
+            }
             zero += velocity;
         }
         velocity = zero;
@@ -491,10 +525,25 @@ pub fn spider_movement_rng(p: &mut Projectile, world: &World, rng: &mut dyn Drop
         // exclusion list: the bounce applies to the local velocity.
         bounce_velocity(&mut velocity, last_velocity);
     }
-    // `UpdatePosition` (`:20445-20466`, dry) — `position += velocity`.
+    // `UpdatePosition` (`:20460-20467`, dry) — `position += velocity`.
     position += velocity;
     p.pos = position;
     p.vel = velocity;
+    // `:19879-19884` — the tail `SwitchTiles(..., 4)`: `!flag2` (the hoik
+    // loop already parked its per-step calls), `flag4` false (379 is not in
+    // `ForcePlateDetection`), the local owner, `tileCollide` and a moved
+    // box. `vector25 = Size/2 - (colW, colH) * anchor` is `(ox, oy)`.
+    if !flag2 && p.owner == 0 && p.pos != old_pos {
+        p.wants_boulder_switches.push((
+            p.pos.x + ox,
+            p.pos.y + oy,
+            old_pos.x + ox,
+            old_pos.y + oy,
+            cw as i32,
+            ch as i32,
+            4,
+        ));
+    }
 }
 
 /// Legacy two-argument entry used by `projectile.rs`'s aiStyle-63 arm
@@ -509,20 +558,20 @@ pub fn spider_movement(p: &mut Projectile, world: &World) {
     spider_movement_rng(p, world, &mut scratch);
 }
 
-/// `StatusNPC`'s type-379 arm (`Projectile.cs:11490-11493`): Venom (70)
+/// `StatusNPC`'s type-379 arm (`Projectile.cs:11428-11431`): Venom (70)
 /// for `60 * Next(2,5)` ticks — ONE kept draw, unconditional.
 pub fn spider_status_npc(npc: &mut Npc, rng: &mut dyn DropRng) {
     let t = 60 * rng.next_range(2, 5);
     npc.buffs.add_buff(70, t);
 }
 
-/// `Kill()`'s 379/377 dust census (`Projectile.cs:75522-75532`) belongs to the
+/// `Kill()`'s 379/377 dust census (`Projectile.cs:77108-77119`) belongs to the
 /// g65 death-dust lane (`projectile_death_dust.rs:3420-3431`): the dying slot
 /// is snapshotted at the death hook (`projectile.rs:48733-48739`) and drained
 /// at the pass tail — each of the five iterations runs `Dust.NewDust(position,
 /// width, height, 171, 0f, 0f, 100)` through `DustPool::new_dust` (the
 /// `Dust.cs:102-108` off-screen cull and `:121-155` pressure bands spend 0 or
-/// 6 internals), then the unconditional `Main.rand.Next(1, 10)` (`:75527`).
+/// 6 internals), then the unconditional `Main.rand.Next(1, 10)` (`:77113`).
 /// That is 35 draws on-screen/low-pressure and 5 off-screen (c1975).
 ///
 /// The old inline census (always 5 × 7 = 35 draws, no cull/bands) is RETIRED
@@ -532,7 +581,7 @@ pub fn spider_status_npc(npc: &mut Npc, rng: &mut dyn DropRng) {
 /// be deleted; the shim keeps the stream single-fed until then.
 pub fn spider_kill_draws(_rng: &mut dyn DropRng) {}
 
-/// One hatched BabySpider spawn (`Projectile.NewProjectile` `:77251`):
+/// One hatched BabySpider spawn (`Projectile.NewProjectile` `:78994`):
 /// the C# spawn arguments minus the stats the wiring caller reads off the
 /// egg slot (`Damage: this.damage, KnockBack: this.knockBack, Owner:
 /// this.owner`, `Type: 379`); the spawn subtracts the row's half-box
@@ -545,26 +594,26 @@ pub struct SpiderSpawn {
     pub vy: f32,
 }
 
-/// The 378 SpiderEgg's `Kill()` hatch producer (`Projectile.cs:77240-
-/// 77253`), verbatim: the local-owner gate, the `Next(2,4)` count + the
+/// The 378 SpiderEgg's `Kill()` hatch producer (`Projectile.cs:78981-
+/// 78996`), verbatim: the local-owner gate, the `Next(2,4)` count + the
 /// `Next(5) == 0` bonus, then per spawn the egg's velocity jittered by
 /// `1 + Next(-20,21) * 0.01` per axis — the X draw BEFORE the Y draw (the
 /// named-argument evaluation order: SpeedX then SpeedY). The wiring
 /// caller invokes it on the egg's death hook.
 pub fn egg_hatch(p: &Projectile, local_owner: u8, rng: &mut dyn DropRng) -> Vec<SpiderSpawn> {
     let mut out = Vec::new();
-    // `:77240` — the kind + owner gate.
+    // `:78981` — the kind + owner gate.
     if p.kind != SPIDER_EGG || p.owner != local_owner {
         return out;
     }
-    // `:77242-77246` — the count roll + the bonus.
+    // `:78983-78987` — the count roll + the bonus.
     let mut num981 = rng.next_range(2, 4);
     if rng.next_range(0, 5) == 0 {
         num981 += 1;
     }
     let cx = p.pos.x + p.w * 0.5;
     let cy = p.pos.y + p.h * 0.5;
-    // `:77247-77252` — the per-spawn jitter pair, X then Y.
+    // `:78988-78994` — the per-spawn jitter pair, X then Y.
     for _ in 0..num981 {
         let x2 = p.vel.x;
         let y8 = p.vel.y;
@@ -635,7 +684,7 @@ mod tests {
         n
     }
 
-    /// `:29320-29324` — no active owner: the direct deactivate, no draws,
+    /// `:29733-29737` — no active owner: the direct deactivate, no draws,
     /// no state advance (the velocity untouched).
     #[test]
     fn w4_d7_s63_the_owner_inactive_kill_is_direct() {
@@ -647,7 +696,7 @@ mod tests {
         assert_eq!(p.time_left, SPIDER_DEFAULTS.2, "not Kill() — timeLeft untouched");
     }
 
-    /// `:29342-29346` + `:29413` — no target: the 0.95 X drag, the
+    /// `:29755-29759` + `:29826` — no target: the 0.95 X drag, the
     /// fall-through clear, and the +0.2 gravity tail; the AI draws nothing.
     #[test]
     fn w4_d7_s63_no_target_drags_and_clears_fall_through() {
@@ -665,7 +714,7 @@ mod tests {
         assert_eq!(rng.next_range(0, 1), control.next_range(0, 1), "zero draws");
     }
 
-    /// `:29349-29377` — a target BELOW the bottom latches the fall-through
+    /// `:29762-29790` — a target BELOW the bottom latches the fall-through
     /// and steers with the grounded 5/0.08 pair (vy == 0 at the check).
     #[test]
     fn w4_d7_s63_the_grounded_pair_steers_toward_the_target() {
@@ -681,7 +730,7 @@ mod tests {
         assert!((p.vel.y - 0.2).abs() < 1e-6, "no hop, just gravity");
     }
 
-    /// `:29352-29362` — a grounded spider hops −6 when the target sits
+    /// `:29767-29775` — a grounded spider hops −6 when the target sits
     /// more than 50 px above its centre.
     #[test]
     fn w4_d7_s63_the_grounded_hop_fires_above_50px() {
@@ -697,7 +746,7 @@ mod tests {
         assert!(!p.should_fall_through, "141 < 210 bottom");
     }
 
-    /// `:29364-29368` + the clamp — any nonzero vy selects the airborne
+    /// `:29777-29781` + the clamp — any nonzero vy selects the airborne
     /// 8/0.12 pair; an over-speed X clamps to ±8.
     #[test]
     fn w4_d7_s63_the_airborne_pair_and_the_clamp() {
@@ -711,7 +760,7 @@ mod tests {
         assert!((q.vel.x - 0.12).abs() < 1e-6, "the airborne accel");
     }
 
-    /// `:18453-18463` — the bounce: X × −0.6 on any X-block; Y × −0.6 only
+    /// `:18470-18480` — the bounce: X × −0.6 on any X-block; Y × −0.6 only
     /// when lastVy > 2 (a shallow fall keeps its zeroed Y).
     #[test]
     fn w4_d7_s63_the_bounce_ladder() {
@@ -764,7 +813,7 @@ mod tests {
     }
 
     /// F055/c1974 — the `!correctSlopeCollision` slope pass
-    /// (`:17861-17907`): a slope-1 tile at (10, 20) (px x 160, y 320) with
+    /// (`:17863-17909`): a slope-1 tile at (10, 20) (px x 160, y 320) with
     /// the 14×10 box's feet one px inside (pos.y 311 → feet 321) is pulled
     /// up to the ramp line (feet 320 → pos.y 310), the change sets `flag`,
     /// the flagged move draws `Next(3)`, and the zero velocity does not
@@ -785,7 +834,7 @@ mod tests {
     }
 
     /// F055/c1974 — the `|velocity| > min(colWidth, colHeight)` sub-step
-    /// loop (`:17709-17845`): a 12 px/tick free move (over the 10 px cap)
+    /// loop (`:17716-17845`): a 12 px/tick free move (over the 10 px cap)
     /// runs two chunks (10 + 2), accumulates to the same 12 px velocity,
     /// snaps to `lastVelocity`, leaves `flag` false, draws nothing, and
     /// integrates 160 → 172.
@@ -800,7 +849,7 @@ mod tests {
         assert_eq!(p.vel, Vec2::new(12.0, 0.0), "the snap restores the exact 12");
     }
 
-    /// `:11492` — the Venom roll: ONE Next(2,5), buff 70 at 60× the roll.
+    /// `:11430` — the Venom roll: ONE Next(2,5), buff 70 at 60× the roll.
     #[test]
     fn w4_d7_s63_the_venom_roll_draws_once() {
         let mut n = npc_at(0.0, 0.0);
@@ -810,7 +859,7 @@ mod tests {
         assert_eq!(n.buffs.buff_time_of(70), 180, "60 × 3");
     }
 
-    /// c1975 — `:75522-75532` + `Dust.cs:102-108`: the 379/377 census is the
+    /// c1975 — `:77108-77119` + `Dust.cs:102-108`: the 379/377 census is the
     /// death-dust lane's: on-screen 5×(6 `NewDust` internals + `Next(1,10)`)
     /// = 35 draws and 5 dust-171 bodies; off-screen `Dust.NewDust` culls
     /// before any internals, leaving only the five unconditional `Next(1,10)`
@@ -869,7 +918,7 @@ mod tests {
         );
     }
 
-    /// `:77242-77251` — the hatch: Next(2,4) count, Next(5) bonus, then
+    /// `:78983-78994` — the hatch: Next(2,4) count, Next(5) bonus, then
     /// per spawn the X jitter BEFORE the Y jitter; the spawn rides the
     /// egg's centre with the jittered velocity.
     #[test]
@@ -893,7 +942,7 @@ mod tests {
         assert!((spawns[2].vy - (-4.0) * 1.20).abs() < 1e-5);
     }
 
-    /// `:77240` — a foreign-owned egg (or a non-egg slot) hatches nothing
+    /// `:78981` — a foreign-owned egg (or a non-egg slot) hatches nothing
     /// and draws nothing.
     #[test]
     fn w4_d7_s63_the_hatch_gate_is_kind_and_owner() {

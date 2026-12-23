@@ -15069,6 +15069,13 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // cannot stale it (a04-s068-1).
     let mut next_uid = app.next_npc_uid;
     for n in app.npcs.iter_mut() {
+        // The Brain of Cthulhu's Creeper swarm is drained by
+        // `update_brain_state` right after this block: its scatter/FTW
+        // draws already ran at the Brain's `AI_054` slot turn, so the
+        // `ftw_new_npc_draws` below must not fire a second roll for it.
+        if n.kind == NpcKind::BrainOfCthulhu {
+            continue;
+        }
         for req in n.wants_npc_spawn.drain(..) {
             let (w, h) = req.kind.size();
             let mut ball = Npc::new(req.kind, req.x - w * 0.5, req.y - h, 1, 0.0);
@@ -31122,11 +31129,13 @@ mod worm_tests {
         for x in 0..64 {
             for y in 10..800 {
                 let i = world.index(x, y);
+                // Liquid > 64 counts in the scan draw (`:52187`) but never
+                // enters the crumble guard (`TILE_SOLID`), so the ledger is
+                // free of the 1-in-100 effect-only dust burst.
                 world.tiles[i] = tr_core::Tile {
-                    kind: 1,
+                    liquid: 255,
                     ..Default::default()
                 };
-                world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
             }
         }
         let mut head = Npc::new(NpcKind::DevourerHead, 160.0, 160.0, 1, 0.0);
@@ -31136,14 +31145,24 @@ mod worm_tests {
         let mut oracle = UnifiedRandom::new(5);
         let mut next_id = 1u32;
         // Two ticks: the init pass draws the budget (one `Next(8,13)`),
-        // then each head tick draws 4 crumbles. The oracle replays the
-        // same ledger.
+        // then the head draws 4 crumbles and EVERY follower/tail spawned
+        // into the chain also scans its 4 overlapped tiles (all links spawn
+        // on the same bottom-anchored box) before its snap.
         update_worms_in(&world, Some((160.0, 176.0)), &mut npcs, &mut rng, &mut next_id);
         let _ = oracle.next_range(8, 13); // the budget
         for _ in 0..4 {
             let _ = oracle.next_max(100);
         }
-        assert_eq!(rng.next(), oracle.next(), "tick 1: budget + 4 crumbles");
+        for _ in 1..npcs.len() {
+            for _ in 0..4 {
+                let _ = oracle.next_max(100);
+            }
+        }
+        assert_eq!(
+            rng.next(),
+            oracle.next(),
+            "tick 1: budget + head 4 + each follower/tail 4 crumbles"
+        );
         // Kill the chain so tick 2 runs only a fresh head's machine.
         for n in npcs.iter_mut() {
             n.hp = 0;
@@ -31844,15 +31863,15 @@ mod worm_tests {
         assert_eq!((npcs[0].vx, npcs[0].vy), (0.0, 0.0));
     }
 
-    /// W4-c8 — the TruffleWormDigger (375) rides the worm pass's head
-    /// machine as a LONE worm: `is_worm` true but no chain (375 sits
-    /// outside the `:51301`/`:51436` lists), the 6/0.15 tunables
-    /// (`NPC.cs:51730-51734`), the 1000-px dig override (`:52205`) and
-    /// the FLEE aim inversion (`:51861-51865`). W4-c8 final compose of
-    /// W4-d22 b24977d9: the head machine is the faithful three-arm accel
-    /// (not the velocity snap) — the inversion sits BEFORE both branches
-    /// so the air stumble's num48 steer flees too; 375 is NOT on the
-    /// dig-latch type list (`:52813`). WRITTEN, NOT RUN (code-only).
+    /// W4-c8 + audit-4 c7549 — the TruffleWormDigger (375) is a LONE AI_006
+    /// worm driven ONLY by the per-NPC machine
+    /// (`npc::Npc::update_truffle_worm_digger`), never the worm pass (the
+    /// pass leaves it untouched: no chain, no draws, no move —
+    /// `NPC.cs:20877-20881` runs one `AI_006_Worms()` per slot). `is_worm`
+    /// true but no chain (375 sits outside the `:51301`/`:51436` lists), the
+    /// 6/0.15 tunables (`NPC.cs:52341-52345`), the 1000-px dig override
+    /// (`:52205`) and the FLEE aim inversion (`:52472-52476`); 375 is NOT
+    /// on the dig-latch type list (`:52813`). WRITTEN, NOT RUN (code-only).
     #[test]
     fn w4_c8_the_digger_rides_the_worm_pass_and_flees() {
         assert!(NpcKind::TruffleWormDigger.is_worm());
@@ -31872,35 +31891,43 @@ mod worm_tests {
         let mut npcs = vec![n];
         let mut rng = UnifiedRandom::new(7);
         let mut next_id = 1u32;
-        // The player sits RIGHT of the digger, above the ground (the air
-        // box is clear → flag3 false until the 1000-px override; the
-        // player is NEAR, so the override does not fire — the digger
-        // stumbles through the air arm's velocity-sign kick, then the
-        // dig aim inverts once it burrows). One tick: the head machine
-        // runs.
-        let px = 160.0 * TILE_PX;
-        let py = 112.0 * TILE_PX;
+        // The worm pass must NOT step the 375 (the double-step fix): no
+        // chain, no draw on the stream, no velocity/position change.
         crate::world_sim::npcs::update_worms_in(
             &world,
-            Some((px, py)),
+            Some((160.0 * TILE_PX, 112.0 * TILE_PX)),
             &mut npcs,
             &mut rng,
             &mut next_id,
         );
         assert_eq!(npcs.len(), 1, "the lone digger grows no chain");
-        assert!(npcs[0].worm_inited, "the pass claims it (is_worm)");
-        // The head machine ran: the rotation is the atan2 + PI/2 tail
-        // (`:52812`) and the velocity moved (the air stumble / dig steer).
-        // The digger is noGravity/noTileCollide — the raw integration
-        // (`:90495-90498`) moved it off the spawn point.
+        assert!(npcs[0].worm_inited, "the init pass still stamps it");
+        assert_eq!((npcs[0].vx, npcs[0].vy), (0.0, 0.0), "the pass does not step it");
+        assert_eq!(
+            (npcs[0].x, npcs[0].y),
+            (150.0 * TILE_PX, 112.0 * TILE_PX),
+            "the pass does not integrate it"
+        );
+        assert_eq!(rng, UnifiedRandom::new(7), "the pass draws nothing for 375");
+        // The per-NPC machine is the sole AI_006 step. The player sits
+        // RIGHT of the digger, above the ground (the air box is clear →
+        // flag3 false, the player is NEAR so the 1000-px override does not
+        // fire): the air stumble runs.
+        let mut player = crate::player::Player::spawn(&world);
+        player.x = 160.0 * TILE_PX;
+        player.y = 112.0 * TILE_PX;
+        let mut rng_m = UnifiedRandom::new(7);
+        npcs[0].update_rng(&world, &mut player, 1.0 / 60.0, &mut rng_m);
+        // The rotation is the atan2 + PI/2 tail (`:52812`) and the raw
+        // integration (`:90495-90498`) moved it off the spawn point.
         assert!(
             npcs[0].x != 150.0 * TILE_PX || npcs[0].y != 112.0 * TILE_PX,
-            "the head machine integrated the digger"
+            "the per-NPC machine integrated the digger"
         );
-        // The air arm's low-speed kick (`:51940-51950`): from rest vx == 0
-        // takes the +branch → vx = num46*1.1 = 0.165; vy = the 0.11
-        // gravity. The dig-mode latch does NOT fire for 375 (the
-        // `:52813` type list has no 375 — localAI[0] untouched).
+        // The air arm's low-speed kick: from rest vx == 0 takes the
+        // +branch → vx = num46*1.1 = 0.165; vy = the 0.11 gravity. The
+        // dig-mode latch does NOT fire for 375 (the `:52813` type list has
+        // no 375 — localAI[0] untouched).
         assert!(
             (npcs[0].vx - 0.165).abs() < 1e-4,
             "the air kick from rest: {}",
@@ -31910,7 +31937,7 @@ mod worm_tests {
         assert_eq!(npcs[0].local_ai[0], 0.0, "375 is not on the latch list");
         // The FLEE inversion: place the digger underground (flag3 true via
         // the tile scan) with the player to its RIGHT — the dig aim must
-        // point LEFT (away). The tile-snapped aim inverts (`:51861`).
+        // point LEFT (away). The tile-snapped aim inverts (`:52472-52476`).
         let mut d = Npc::new(
             NpcKind::TruffleWormDigger,
             150.0 * TILE_PX,
@@ -31919,27 +31946,20 @@ mod worm_tests {
             0.0,
         );
         d.hp = d.max_hp;
-        let mut npcs2 = vec![d];
         let mut rng2 = UnifiedRandom::new(7);
-        let mut next_id2 = 1u32;
         // Player far to the RIGHT (same row): the snapped dx is positive,
         // the inversion flips it negative → the digger burrows LEFT.
-        // W4-d22 compose: the accel approach, not the snap — from rest
-        // the X-dominant else arm (`:52155-52176`) steers vx by
-        // −num46*1.1 = −0.165 (toward the inverted aim) and the Y
-        // slow-speed nudge kicks vy by −num46 = −0.15.
-        crate::world_sim::npcs::update_worms_in(
-            &world,
-            Some((200.0 * TILE_PX, 130.0 * TILE_PX)),
-            &mut npcs2,
-            &mut rng2,
-            &mut next_id2,
-        );
-        assert!(npcs2[0].vx < 0.0, "the dig aim inverts — flees LEFT (vx {})", npcs2[0].vx);
+        // The accel approach, not the snap — from rest the X-dominant else
+        // arm (`:52766-52787`) steers vx by −num46*1.1 = −0.165 (toward the
+        // inverted aim) and the Y slow-speed nudge kicks vy by −num46 = −0.15.
+        player.x = 200.0 * TILE_PX;
+        player.y = 130.0 * TILE_PX;
+        d.update_rng(&world, &mut player, 1.0 / 60.0, &mut rng2);
+        assert!(d.vx < 0.0, "the dig aim inverts — flees LEFT (vx {})", d.vx);
         assert!(
-            (npcs2[0].vx + 0.165).abs() < 1e-4,
+            (d.vx + 0.165).abs() < 1e-4,
             "the first-tick flee accel, not the −6-snap: {}",
-            npcs2[0].vx
+            d.vx
         );
     }
 
@@ -42462,7 +42482,10 @@ mod f197_audit3_tests {
     fn c2808_dig_override_list_covers_the_four_missing_heads() {
         // Open air, head 3000+ px from the player: only the ±1000-px dig
         // override (`NPC.cs:52205`) can force the dig branch.
-        let world = flat_world(500, 300, 0.0);
+        let mut world = flat_world(500, 300, 0.0);
+        // Night: the Blood Eel's daytime gate (`NPC.cs:51756-51760`) is
+        // covered by its own witness below.
+        world.day_time = false;
         let ctx = worm_ctx(5000.0, 1600.0, 5000.0, 1600.0, false);
         for kind in [
             NpcKind::DiggerHead,
@@ -42545,7 +42568,10 @@ mod f197_audit3_tests {
     #[test]
     fn c2810_dragon_and_eel_charge_arm_skips_the_steer() {
         let mut world = flat_world(400, 400, 0.0);
-        solid_tile(&mut world, 93, 100); // forces the dig branch (overlap)
+        // Night + open air: 454/621 preset flag3 = true (`NPC.cs:52159-52166`),
+        // so the dig branch is taken without any solid tile; night keeps the
+        // Blood Eel's daytime gate (`:51756-51760`) out of the charge check.
+        world.day_time = false;
 
         // 454 below the player: `position.Y > player.position.Y` → flag8;
         // velocity.X == 0 → -= direction; *= 1.1; the steer is skipped.
@@ -42587,6 +42613,35 @@ mod f197_audit3_tests {
             eel.vx
         );
         assert_eq!(eel.vy, 0.0, "no steer while charging");
+    }
+
+    // ---- c25496/c25497/c25498: Blood Eel (621) daytime EncourageDespawn(60) + velocity.Y++ ----
+    #[test]
+    fn c25496_blood_eel_head_daytime_encourage_despawn_and_vy_kick() {
+        // `NPC.cs:51756-51760`: `if (type == 621 && Main.dayTime) { EncourageDespawn(60); velocity.Y++; }`.
+        let mut world = flat_world(500, 300, 0.0);
+        world.day_time = true;
+        let ctx = worm_ctx(5000.0, 1600.0, 5000.0, 1600.0, false);
+        let mut day = Npc::new(NpcKind::BloodEelHead, 1500.0, 1600.0, 1, 0.0);
+        day.hp = day.max_hp;
+        day.despawn_timer = -1; // the unmanaged sentinel must be lowered by EncourageDespawn(60)
+        run_head_step(&mut day, &world, &ctx);
+        assert_eq!(day.despawn_timer, 59, "EncourageDespawn(60) post-tick → 59 (`NPC.cs:51758`)");
+        // Night: no daytime arm — the sentinel is untouched.
+        world.day_time = false;
+        let mut night = Npc::new(NpcKind::BloodEelHead, 1500.0, 1600.0, 1, 0.0);
+        night.hp = night.max_hp;
+        night.despawn_timer = -1;
+        run_head_step(&mut night, &world, &ctx);
+        assert_eq!(night.despawn_timer, -1, "night: no EncourageDespawn(60)");
+        // The vy kick is observable from rest: the day twin carries the
+        // +1.0 into the steer, the night twin starts from zero.
+        assert!(
+            day.vy - night.vy > 0.9,
+            "daytime velocity.Y++ (day vy {} vs night vy {})",
+            day.vy,
+            night.vy
+        );
     }
 
     // ---- c2811: Queen Bee trigger uses the pixel safe-range helper ----

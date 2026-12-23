@@ -658,7 +658,7 @@ pub(crate) fn grow_living_tree(
 }
 
 /// [`grow_living_tree`] with `GenVars.shimmerPosition` for the
-/// `extraLivingTrees` passage abort (`WorldGen.cs:28921-28925`).
+/// `extraLivingTrees` passage abort (`WorldGen.cs:29222-29226`).
 fn grow_living_tree_ctx(
     world: &mut World,
     rng: &mut Rng,
@@ -669,8 +669,8 @@ fn grow_living_tree_ctx(
     shimmer_position: Option<(i32, i32)>,
     dual_dungeons: Option<&DualDungeonSetup>,
 ) -> bool {
-    // `WorldGen.cs:27999-28010`: the ground check. Under `skyblockWorldGen`
-    // the row RELOCATES first (`:28267-28273`: walk down to the first active,
+    // `WorldGen.cs:28269-28294`: the ground check. Under `skyblockWorldGen`
+    // the row RELOCATES first (`:28269-28282`: walk down to the first active,
     // abort past `maxTilesY - 30`, then walk up through the solid) and the
     // normal ground gates are skipped; otherwise `SolidTile(i, j + 1)` and
     // the occupied-anchor rejection apply. The ground whitelist `{0, 2, 1, 40}`
@@ -683,7 +683,7 @@ fn grow_living_tree_ctx(
         .contains(crate::seeds::MicroSeedFlags::ERROR_WORLD);
     let mut j = j;
     if skyblock {
-        // `:28267-28273`.
+        // `:28269-28282`.
         while j < world.height - 1 && world.tile(i, j).is_none_or(|t| !t.active()) {
             j += 1;
         }
@@ -729,11 +729,11 @@ fn grow_living_tree_ctx(
         return false;
     }
 
-    // `WorldGen.cs:28025-28069`: the trunk edges and the hollow flag (the RNG
+    // `WorldGen.cs:28310-28354`: the trunk edges and the hollow flag (the RNG
     // ledger lives in [`living_tree_trunk_edges`]).
     let (left, right, hollow, width) = living_tree_trunk_edges(world, rng, i, patch);
 
-    // `WorldGen.cs:28076-28101`: the clearance scan. `num8 = 5`, or
+    // `WorldGen.cs:28359-28386`: the clearance scan. `num8 = 5`, or
     // `FindLowestCloud() + 1` under `extraLivingTrees`/`extraFloatingIslands`
     // (`:28360-28365`), rows `num8..j-5`. A non-patch tree
     // rejects ANY active cell; a patch tree permits the surface/leaf family
@@ -772,11 +772,11 @@ fn grow_living_tree_ctx(
         }
     }
 
-    // `WorldGen.cs:28103`: spikes go non-solid for the whole `GrowLivingTree`
-    // call (`Main.tileSolid[48] = false`, restored at `:28603`); the body's
+    // `WorldGen.cs:28388`: spikes go non-solid for the whole `GrowLivingTree`
+    // call (`Main.tileSolid[48] = false`, restored at `:28895`); the body's
     // `SolidTile` probes below read through [`body_solid_at`].
 
-    // `WorldGen.cs:28110-28119`: the branch cadence, the taper odds and the
+    // `WorldGen.cs:28395-28404`: the branch cadence, the taper odds and the
     // wide-tree arm (`SecretSeed.extraLivingTrees && width >= 7` sets
     // `maxValue = 7`; the arm also moves the taper counters only on a
     // successful taper).
@@ -794,7 +794,7 @@ fn grow_living_tree_ctx(
     // family (`array7`).
     let mut canopies: Vec<(i32, i32, bool)> = Vec::new();
 
-    // `WorldGen.cs:28120-28195`: the upward tapering trunk, in C# order: the
+    // `WorldGen.cs:28405-28519`: the upward tapering trunk, in C# order: the
     // branch bookkeeping runs BEFORE the row is painted, `num3`/`num4` are
     // not reassigned after the arm, and `num9`/`num10` (the taper counters)
     // are what `num9 == num10` compares — NOT the row edges.
@@ -819,7 +819,7 @@ fn grow_living_tree_ctx(
         if branch_timer > branch_every {
             branch_every = rng.range(5, 15);
             branch_timer = 0;
-            // `WorldGen.cs:28138`: `array2[num] = num11 + Next(5)`.
+            // `WorldGen.cs:28423`: `array2[num] = num11 + Next(5)`.
             let base_row = row + rng.range(0, 5);
             if rng.chance(5) {
                 branch_dir = 1 - branch_dir;
@@ -833,7 +833,7 @@ fn grow_living_tree_ctx(
                         taper_l += 1;
                     }
                     if extra_living && !wall_dungeon_at(world, minl, row + 1) {
-                        // `WorldGen.cs:28157-28159`: this taper write also
+                        // `WorldGen.cs:28440-28445`: this taper write also
                         // clears `.wall` (and, unlike `place_wood`, keeps the
                         // half-brick bit).
                         place_wood_clear_wall(world, minl, row + 1);
@@ -850,10 +850,10 @@ fn grow_living_tree_ctx(
                     if wide {
                         taper_r -= 1;
                     }
-                    // `WorldGen.cs:28180` probes the LEFT edge (`num3`) even in
+                    // `WorldGen.cs:28465` probes the LEFT edge (`num3`) even in
                     // the right-taper arm; the write still lands on `num4`.
                     if extra_living && !wall_dungeon_at(world, minl, row + 1) {
-                        // `WorldGen.cs:28182-28184`: clears `.wall` too.
+                        // `WorldGen.cs:28467-28469`: clears `.wall` too.
                         place_wood_clear_wall(world, minr, row + 1);
                     }
                 }
@@ -866,7 +866,7 @@ fn grow_living_tree_ctx(
                 flag2 = false;
             }
         }
-        // `WorldGen.cs:28199-28233`: paint the row (still executes on the
+        // `WorldGen.cs:28484-28518`: paint the row (still executes on the
         // iteration that just set `flag2 = false`).
         for m in minl..=minr {
             if extra_living && !skyblock && (minr - minl) > 2 {
@@ -904,7 +904,7 @@ fn grow_living_tree_ctx(
     }
     let top_row = row;
 
-    // `WorldGen.cs:28236-28306`: the side branches off every recorded base
+    // `WorldGen.cs:28521-28592`: the side branches off every recorded base
     // EXCEPT the last (`num15 < num - 1`). Each step moves either vertically
     // (`Next(10) == 0`) or horizontally; the thicken blob records the leaf
     // centre at the CURRENT cell.
@@ -925,7 +925,7 @@ fn grow_living_tree_ctx(
                 place_wood(world, bx, by);
             }
             if rng.chance(10) {
-                // `:28259`: `(Next(2) != 0) ? +1 : -1`.
+                // `:28544`: `(Next(2) != 0) ? +1 : -1`.
                 by += if rng.chance(2) { -1 } else { 1 };
             } else {
                 bx += dir;
@@ -950,7 +950,7 @@ fn grow_living_tree_ctx(
         }
     }
 
-    // `WorldGen.cs:28308-28415`: the upper trunk and its two big-branch
+    // `WorldGen.cs:28593-28701`: the upper trunk and its two big-branch
     // canopies. Every row also records `(num20, num21)` with `array7 = false`
     // (the flattened-canopy family the old port never stored).
     let mut up_left_timer = 0;
@@ -1021,11 +1021,11 @@ fn grow_living_tree_ctx(
                 }
             }
         }
-        // `WorldGen.cs:28401-28403`: the trunk-centre push, `array7 = false`.
+        // `WorldGen.cs:28686-28688`: the trunk-centre push, `array7 = false`.
         canopies.push((cx, cy, false));
-        // `WorldGen.cs:28404-28413`: the one-in-four trunk lean.
+        // `WorldGen.cs:28689-28698`: the one-in-four trunk lean.
         if rng.chance(4) {
-            // `:28406`: `(Next(2) != 0) ? +1 : -1`.
+            // `:28691`: `(Next(2) != 0) ? +1 : -1`.
             cx += if rng.chance(2) { -1 } else { 1 };
             if !wall_dungeon_at(world, cx, cy) {
                 place_wood(world, cx, cy);
@@ -1034,8 +1034,8 @@ fn grow_living_tree_ctx(
         cy -= 1;
     }
 
-    // `WorldGen.cs:28417-28480`: the roots. The C# iterates the FIXED
-    // `minl/minr` (:28106-107), not the tapered `num3/num4`.
+    // `WorldGen.cs:28702-28772`: the roots. The C# iterates the FIXED
+    // `minl/minr` (:28391-28392), not the tapered `num3/num4`.
     for trunk_x in left..=right {
         // `num33 = Next(1, 6)` rows of wood straight down.
         let mut depth = rng.range(1, 6);
@@ -1093,7 +1093,7 @@ fn grow_living_tree_ctx(
         }
     }
 
-    // `WorldGen.cs:28485-28530`: the canopy blobs. `array7` entries (the
+    // `WorldGen.cs:28777-28821`: the canopy blobs. `array7` entries (the
     // upper-trunk branch endpoints) get the SECOND radius draw
     // `Next(6,12) + num5` and the round distance test; the flattened
     // (trunk-centre and side-branch) entries keep the first radius and the
@@ -1256,8 +1256,8 @@ fn place_wood(world: &mut World, x: i32, y: i32) {
     t.flags &= !crate::tile::FLAG_HALF_BRICK;
 }
 
-/// The `extraLivingTrees` taper writes (`WorldGen.cs:28157-28159` /
-/// `:28182-28184`): active, type 191, `wall = 0`, half-brick left untouched.
+/// The `extraLivingTrees` taper writes (`WorldGen.cs:28440-28445` /
+/// `:28467-28469`): active, type 191, `wall = 0`, half-brick left untouched.
 fn place_wood_clear_wall(world: &mut World, x: i32, y: i32) {
     let Some(t) = world.tile_mut(x, y) else {
         return;
@@ -1289,13 +1289,13 @@ fn solid_at(world: &World, x: i32, y: i32) -> bool {
 
 fn is_solid(world: &World, x: i32, y: i32) -> bool {
     // Inside `GrowLivingTree`, `Main.tileSolid[48]` is flipped false
-    // (`WorldGen.cs:28103`, restored `:28603`); no other `solid_at` caller
+    // (`WorldGen.cs:28388`, restored `:28895`); no other `solid_at` caller
     // lives outside that call tree.
     body_solid_at(world, x, y)
 }
 
 /// `SolidTile` with the `GrowLivingTree` spike flip: tile 48 reads non-solid
-/// for the whole call (`WorldGen.cs:28103`/`:28603`).
+/// for the whole call (`WorldGen.cs:28388`/`:28895`).
 fn body_solid_at(world: &World, x: i32, y: i32) -> bool {
     solid_at(world, x, y) && kind_at(world, x, y) != 48
 }
@@ -1354,7 +1354,7 @@ fn clouds_near(world: &World, x: i32, y: i32, radius: i32) -> bool {
     false
 }
 
-/// `GrowLivingTree_CanPlaceLeaves` (`WorldGen.cs:28607-28627`).
+/// `GrowLivingTree_CanPlaceLeaves` (`WorldGen.cs:28899-28919`).
 fn can_place_leaves(world: &World, x: i32, y: i32) -> bool {
     if x < 5 || y < 5 || x >= world.width - 5 || y >= world.height - 5 {
         return false;
@@ -1371,7 +1371,7 @@ fn can_place_leaves(world: &World, x: i32, y: i32) -> bool {
     !(t.kind == TILE_LIVING_WOOD || matches!(t.kind, 189 | 196 | 460 | 717 | 718 | 719))
 }
 
-/// `GrowLivingTree_MakePassage` (`WorldGen.cs:28865-29133`): the 3-wide hollow
+/// `GrowLivingTree_MakePassage` (`WorldGen.cs:29164-29434`): the 3-wide hollow
 /// passage with wall 244 lining, drifting left/right, ending at the underworld.
 /// The secret room's furniture/chest are placed by
 /// [`grow_living_tree_passage_room`] with the C#'s full RNG ledger; the
@@ -1454,7 +1454,7 @@ fn make_passage(
                 num5 = 0;
             }
         } else {
-            // `WorldGen.cs:28917`: the Underworld stop draws `Next(15, 31)` on
+            // `WorldGen.cs:29218`: the Underworld stop draws `Next(15, 31)` on
             // EVERY row.
             if num4 > world.height - 200 + rng.range(15, 31) {
                 num6 = 0;

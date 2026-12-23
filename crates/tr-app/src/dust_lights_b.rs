@@ -297,9 +297,11 @@ pub(crate) fn dust_chain_light(
                 (d.position.x / 16.0) as i32,
                 (d.position.y / 16.0) as i32,
             );
-            let n48 = r as f32 / 270.0 * s * 1.07 * (d.color.r as f32 / 255.0);
-            let n49 = g as f32 / 270.0 * s * 1.07 * (d.color.g as f32 / 255.0);
-            let n50 = b as f32 / 270.0 * s * 1.07 * (d.color.b as f32 / 255.0);
+            // `Dust.cs:1487-1489` groups as `num78 *= dust.scale * 1.07f * num81`
+            // = `(light/270) * ((scale*1.07) * color/255)`.
+            let n48 = r as f32 / 270.0 * (s * 1.07 * (d.color.r as f32 / 255.0));
+            let n49 = g as f32 / 270.0 * (s * 1.07 * (d.color.g as f32 / 255.0));
+            let n50 = b as f32 / 270.0 * (s * 1.07 * (d.color.b as f32 / 255.0));
             if (n48 as f64) < 0.05 && (n49 as f64) < 0.05 && (n50 as f64) < 0.05 {
                 return None; // `:1510-1513` — the dark kill suppresses the else light
             }

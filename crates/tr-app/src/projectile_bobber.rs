@@ -348,6 +348,12 @@ pub(crate) fn bobber_step(
             p.vel.y = 15.9;
         }
     }
+    // `:54737-54740` — the Truffle Worm bait warning for the local owner:
+    // every tick that reaches the settled test (before the `ai[1]` override)
+    // writes `displayedFishingInfo = GameUI.FishingWarning`.
+    if p.owner == inputs.local_owner && inputs.bait_type == 2673 {
+        p.wants_fishing_info = Some(FishingInfoText::FishingWarning);
+    }
     // `:53816-53819` — a running bite countdown counts as settled.
     if p.ai[1] != 0.0 {
         settled = true;
@@ -384,9 +390,43 @@ pub(crate) fn bobber_step(
     true
 }
 
+/// The `Player.displayedFishingInfo` texts the bobber writes
+/// (`Projectile.cs:54737-54740` in `AI_061` and
+/// `:20641`/`:20648`/`:20676`/`:20698` in `TryBuildFishingContext`). The arm
+/// parks the row on the projectile; the world-sim pass drains it into
+/// `Player.displayed_fishing_info` via [`FishingInfoText::format`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FishingInfoText {
+    /// `GameUI.NotEnoughWater` (`:20641`).
+    NotEnoughWater,
+    /// `GameUI.FishingWarning` (`:20648`, `:54739`).
+    FishingWarning,
+    /// `GameUI.FishingPower` (`:20676`): `fisher.fishingLevel` after the
+    /// chum bonuses, before the quality/luck scaling.
+    FishingPower(i32),
+    /// `GameUI.FullFishingPower` (`:20698`): the level after the quality
+    /// scaling and `-Math.Round(waterQuality * 100f)` as the percent arg.
+    FullFishingPower(i32, i32),
+}
+
+impl FishingInfoText {
+    /// `Language.GetTextValue` of the row at the C# write site.
+    pub fn format(self) -> String {
+        match self {
+            FishingInfoText::NotEnoughWater => crate::lang::game_ui("NotEnoughWater"),
+            FishingInfoText::FishingWarning => crate::lang::game_ui("FishingWarning"),
+            FishingInfoText::FishingPower(level) => crate::lang::game_ui_fmt("FishingPower", level),
+            FishingInfoText::FullFishingPower(level, pct) => crate::lang::text_args(
+                "GameUI.FullFishingPower",
+                &[level.to_string(), pct.to_string()],
+            ),
+        }
+    }
+}
+
 /// `FishingCheck` (`Projectile.cs:20583-20595`): the attempt builder, the
-/// (skipped) fake-fish sparkle, the hit roll and the results. The RNG draw
-/// order is the C#'s verbatim (module doc records the sparkle skip).
+/// fake-fish draw census (particles skipped), the hit roll and the results.
+/// The RNG draw order is the C#'s verbatim.
 /// `chums_at` is the pool's last-frame chum book — `GetFishingPondState`
 /// sums it into `chumsInWater` (`:21599`, the W4-d17 doc-sweep).
 fn fishing_check(
@@ -443,16 +483,52 @@ fn fishing_check(
         angler_quest_finished: inputs.angler_quest_finished,
     };
     match fishing::try_build_fishing_attempt(world, x, y, p.pos.y, &attempt_inputs, &mut zones, rng) {
-        // `:20620-20631` — the Truffle Worm's duke arm writes the countdown.
+        // `:20639-20643` — fewer than 75 water tiles shows NotEnoughWater.
+        Err(AttemptRefusal::NotEnoughWater) => {
+            p.wants_fishing_info = Some(FishingInfoText::NotEnoughWater);
+        }
+        // `:20620-20631` — the Truffle Worm's duke arm writes the countdown;
+        // `:20646-20648` wrote the warning for both arm outcomes.
         Err(AttemptRefusal::TruffleWorm { duke_arm: true }) => {
+            p.wants_fishing_info = Some(FishingInfoText::FishingWarning);
             p.ai[1] = rng.next_range(-180, -60) as f32 - 100.0;
             p.local_ai[1] = 1.0;
             p.local_ai[2] = 2673.0;
             p.net_update = true;
         }
+        Err(AttemptRefusal::TruffleWorm { duke_arm: false }) => {
+            p.wants_fishing_info = Some(FishingInfoText::FishingWarning);
+        }
+        // `:20599-20602` (submerged player) and `:20659-20662` (zero level)
+        // return before any `displayedFishingInfo` write.
         Err(_) => {}
         Ok(attempt) => {
-            // `SpawnFakeFishInWater` (`:20588`) — skipped (module doc).
+            // `:20676` / `:20696-20698` — the displayed fishing power text:
+            // the level after the chum bonuses (+11/+6/+3) is written first,
+            // then overwritten with FullFishingPower when the pond is below
+            // the needed size (the level then scaled by the quality, before
+            // the luck rolls — reconstructed from the attempt inputs the
+            // way the C# computes them).
+            let mut level = inputs.final_level
+                + if chums > 0 { 11 } else { 0 }
+                + if chums > 1 { 6 } else { 0 }
+                + if chums > 2 { 3 } else { 0 };
+            let mut info = FishingInfoText::FishingPower(level);
+            if attempt.water_tiles_count < attempt.water_needed {
+                let quality = attempt.water_tiles_count as f32 / attempt.water_needed as f32;
+                if quality < 1.0 {
+                    level = (level as f32 * quality) as i32;
+                }
+                let water_quality = 1.0 - quality;
+                // `Math.Round` is banker's rounding on the f64-widened
+                // product (`fisher.waterQuality * 100f`).
+                let pct = ((water_quality * 100.0) as f64).round_ties_even() as i32;
+                info = FishingInfoText::FullFishingPower(level, -pct);
+            }
+            p.wants_fishing_info = Some(info);
+            // `:20613` — `SpawnFakeFishInWater`: its `Main.rand` draw census
+            // runs before the hit roll (the particles stay skipped).
+            fishing::spawn_fake_fish_in_water(world, &zones, vanilla_rules(), x, y, rng);
             // `:20589-20591` — the hit roll.
             if fishing::fishing_check_roll(attempt.fishing_level, rng) {
                 let res = fishing::set_fishing_check_results(

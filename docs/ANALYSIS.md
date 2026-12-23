@@ -54957,6 +54957,13 @@ Deviations (cluster-wide):
   only; `IsCompressed` stays false, so the publish screen's
   `TryMovingToRejectionMenuIfNeeded` zip rejection
   (`UIWorkshopPublishResourcePackListItem.cs:133-147`) is unreachable.
+- **Pack ordering is ordinal** (AUDIT 4 c21094): the three views' shared
+  `Name, Version, FileName` tiebreak (`resource_pack.rs::by_name_version_file`)
+  compares ordinal UTF-8 bytes, not the C# `orderby` `Comparer<string>.Default`
+  (CurrentCulture, which folds case/accent — `"a" < "B"` in culture vs
+  `"B" < "a"` ordinal). Deliberate determinism deviation: locale collation is
+  not available in the port, and the order is the priority order of the
+  content sources. `Version` is numeric (`PackVersion`) and matches.
 - **The pack icon is the atlas fallback** (`Images/UI/DefaultResourcePackIcon`):
   `ResourcePack.CreateIcon` (`IO/ResourcePack.cs:103-111`) decodes the pack's
   own `icon.png`; the port does not decode per-pack images.

@@ -1681,15 +1681,15 @@ pub(crate) fn ai_star_spawner(
     local_owner: u8,
     starfall_x: &mut Option<f32>,
 ) -> bool {
-    // `:53096-53100` — the day kill (the remix world keeps it alive).
+    // `:54012-54016` — the day kill (the remix world keeps it alive).
     if day_time && !remix {
         p.active = false;
         p.time_left = 0;
         return false;
     }
-    // `:53101` — the age counter rides the day rate.
+    // `:54017` — the age counter rides the day rate.
     p.ai[0] += day_rate as f32;
-    // `:53102-53109` — the one-shot latch: `Star.StarFall(base.position.X)`
+    // `:54018-54025` — the one-shot latch: `Star.StarFall(base.position.X)`
     // while the local player is above the surface line.
     if p.local_ai[0] == 0.0 {
         p.local_ai[0] = 1.0;
@@ -1697,11 +1697,11 @@ pub(crate) fn ai_star_spawner(
             *starfall_x = Some(p.pos.x);
         }
     }
-    // `:53110-53113` — the owner + 180-tick gate.
+    // `:54026-54029` — the owner + 180-tick gate.
     p.owner == local_owner && p.ai[0] >= 180.0
 }
 
-/// The conversion half of `AI_148_StarSpawner` (`Projectile.cs:53114-53125`):
+/// The conversion half of `AI_148_StarSpawner` (`Projectile.cs:54030-54041`):
 /// the velocity's X shrinks to 0.35 and turns toward the locked player's
 /// centre (`ai[1] > -1` — the starfall spawn's default ai1 = 0 passes).
 pub(crate) fn star_spawner_convert(p: &mut Projectile, target_center_x: f32) {
@@ -1723,10 +1723,10 @@ pub(crate) fn star_spawner_convert(p: &mut Projectile, target_center_x: f32) {
 // below are WRITTEN NOT RUN.
 //
 // C# sources read WHOLE (the golden rule):
-// - aiStyle 72: the inline `AI()` arm `Projectile.cs:30455-30479` (the
+// - aiStyle 72: the inline `AI()` arm `Projectile.cs:30894-30918` (the
 //   Bubble 410's fade, the 0.96 drag, the one-shot scale roll, the
 //   centre-anchored box resize). `SetDefaults` `:4917-4932`.
-// - aiStyle 73: the inline `AI()` arm `:30480-30604` (the firework
+// - aiStyle 73: the inline `AI()` arm `:30919-31066` (the firework
 //   fountains 419-422's tile-338 anchor kill + the four per-kind dust
 //   choreographies). `SetDefaults` `:4951-4959`; the `NewProjectile`
 //   timeLeft-600 seed `:11033-11048`; the spawn `Player.cs:32374`.
@@ -1743,12 +1743,12 @@ pub(crate) fn star_spawner_convert(p: &mut Projectile, target_center_x: f32) {
 // every EXPLICIT `Main.rand` draw stays in the C#'s order; the dust BODIES
 // are skipped (no dust layer) and the `Dust.NewDust*` internal rolls go
 // with the dust pool (the module's convention). Per style:
-// - 72: one `Next(60, 121)` scale roll on the first tick (`:30469`).
+// - 72: one `Next(60, 121)` scale roll on the first tick (`:30908`).
 // - 73: the per-kind dust draws — see [`ai_fountain`]'s doc.
 // - 74: ZERO draws (the decay/latch are deterministic).
 // - 76: ZERO draws (the aim/pin are deterministic).
 
-/// `AI()`'s aiStyle-72 arm (`Projectile.cs:30455-30479`) — the Bubble Gun's
+/// `AI()`'s aiStyle-72 arm (`Projectile.cs:30894-30918`) — the Bubble Gun's
 /// bubble (410). The age counter, the post-3-tick alpha fade to its 50
 /// floor, the ×0.96 drag, the one-shot `Next(60, 121) / 100f` scale roll
 /// (`netUpdate` dirtied) and the centre-anchored `(int)(14 * ai[1])` box
@@ -1756,7 +1756,7 @@ pub(crate) fn star_spawner_convert(p: &mut Projectile, target_center_x: f32) {
 /// `tileCollide = true`); the wind tail runs at the dispatch (style 72 is
 /// on `ShouldUseWindPhysics`'s list, `:22128`).
 pub(crate) fn ai_bubble(p: &mut Projectile, rng: &mut dyn DropRng) {
-    // `:30457-30465` — the age counter; past the 3rd tick the alpha fades
+    // `:30896-30904` — the age counter; past the 3rd tick the alpha fades
     // 25/tick to its 50 floor.
     p.local_ai[0] += 1.0;
     if p.local_ai[0] > 3.0 {

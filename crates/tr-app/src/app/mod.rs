@@ -590,6 +590,15 @@ pub(crate) struct App {
     /// The list's scroll, in px (`UIScrollbar._viewPosition` via
     /// `UIList.DrawSelf`'s `_innerList.Top`, `UIList.cs:181`).
     pub(crate) achievements_scroll: f32,
+    /// `UIList._items`' retained order (`UIList.UpdateOrder`,
+    /// `UIList.cs:147-158`): the completed-first/id `CompareTo` snapshot
+    /// (`UIAchievementListItem.cs:262-277`). The C# sorts only on
+    /// `Add`/`Remove`/`OnActivate`/`FilterList` (`UIAchievementsMenu.cs:
+    /// 163-175,190`) and never in `Draw`/`RecalculateChildren`, so a
+    /// completion while the menu is open does NOT reorder rows until the
+    /// next rebuild (c0642). Refreshed on open and on a category toggle;
+    /// read through `ui::achievements::visible_rows_from_order`.
+    pub(crate) achievements_order: Vec<usize>,
     /// `UIDebugCommandsList`'s overlay state (W4-d85 row 7) — opened by the
     /// `/hh` debug command (`ToolkitDebugCommands.cs:42-47` →
     /// `IngameFancyUI.OpenUIState`), gated on `DebugOptions.enableDebugCommands`
@@ -2112,6 +2121,10 @@ pub(crate) struct WorldFrameKey {
     /// gate (`Player.tongued`). Non-zero only while a wall lives, so
     /// wall-free worlds keep the pre-wiring cache behaviour bit-for-bit
     /// (the waterfall/tile_anim key convention).
+    /// `Main.gfxQuality` (`TileDrawing.cs:479-486` rebuilds the sliced-block
+    /// light thresholds from it every Draw): the quality selects the 9-slice draw
+    /// arm (different pixels), so the adaptive quality must ride the key.
+    pub(crate) gfx_quality: u32,
     pub(crate) wof_key: u64,
 }
 
@@ -2187,6 +2200,7 @@ mod frame_key {
             back_gore: 0,
             moon_lord_strength: 0,
             world_revision: 0,
+            gfx_quality: 0,
             wof_key: 0,
         };
         assert_ne!(key(1.2), key(1.0), "blind's GlobalBrightness drop must change the key");
@@ -2225,6 +2239,7 @@ mod frame_key {
             back_gore: 0,
             moon_lord_strength: 0,
             world_revision: 0,
+            gfx_quality: 0,
             wof_key: 0,
         };
         let mut a = tr_core::drawdata_anim::TileAnimator::new();
@@ -2379,6 +2394,7 @@ mod frame_key {
             wof_key: 0,
             net_key: 0,
             world_revision: 0,
+            gfx_quality: 0,
         };
         let mut chests = vec![crate::chest::WorldChest {
             tile: (10, 20),
@@ -2434,6 +2450,7 @@ mod frame_key {
             wof_key: 0,
             net_key: 0,
             world_revision: 0,
+            gfx_quality: 0,
         };
         let mut a = tr_core::drawdata_cages::CritterCageAnimator::zeroed();
         let k0 = key(a.anim_key());
@@ -2482,6 +2499,7 @@ mod frame_key {
             moon_lord_strength: 0,
             wof_key: 0,
             world_revision: 0,
+            gfx_quality: 0,
         };
         // bit 0 = cloudAlpha > 0 (waterleaf), bit 1 = the deathweed moon
         // gate, bit 2 = time > 40500 (fireblossom).
@@ -2597,6 +2615,7 @@ mod frame_key {
             back_gore: 0,
             wof_key: 0,
             world_revision: 0,
+            gfx_quality: 0,
         };
         assert_ne!(key(1.0), key(0.5), "a changed strength must change the key");
         assert_eq!(key(1.0), key(1.0), "an unchanged strength must not");
@@ -4097,7 +4116,7 @@ impl App {
                 [cx, cy],
                 crate::popup_text::popup_rarity_color(rare),
                 rare == -13, // `PrepareEffects` (`PopupText.cs:397-400`)
-                false,       // the port's item table carries no expert flag
+                crate::registry::expert(kind), // `PrepareEffects` (`PopupText.cs:401`)
                 text_size,
                 self.world.height as f32 * 16.0, // `Main.bottomWorld`
             );
@@ -6293,7 +6312,13 @@ impl App {
         // them, and carried onto the App so the save writes them back. An empty
         // store for the generated worlds — `M4-TOWN-1`'s rooms wait for their
         // own follow-up, the `.wld` store is this phase's.
-        let mut town_rooms = crate::town::TownRooms::from_wld_rooms(&sections.data.town_rooms);
+        let mut town_rooms = if sections.from_wld {
+            crate::town::TownRooms::from_wld_rooms(&sections.data.town_rooms)
+        } else {
+            // v28: `SaveTownManager` (`WorldFile.cs:3447-3451`) — the native
+            // `.trwld` carries its own room triples now.
+            crate::town::TownRooms::from_wld_rooms(&sections.native.town_rooms)
+        };
         // `Main.Initialize_Entities` allocates EMPTY NPC slots
         // (`Main.cs:6981-6985`); vanilla spawns no hostile NPC at boot — the
         // loaded section (`LoadNPCs`) and the spawner (`NPC.UpdateSpawn`/
@@ -6642,7 +6667,7 @@ impl App {
         // roster replaces these spawns outright below (`Main.npc[num2++]`).
         if sections.from_wld {
             // The file's roster wins; the Guide spawn is skipped (below).
-        } else if sections.native.npcs.is_empty() {
+        } else if sections.native.npcs.is_empty() && sections.native.towers.is_empty() {
             // W4-d105 lane 5 (#37): the gen-time starter-NPC ledger — the
             // `Guide` pass (`WorldGen.cs:19685-19897`) spawned these with
             // `NPC.NewNPC` at generation. A classic world carries exactly
@@ -6751,6 +6776,15 @@ impl App {
                 // c2308: the v27 `homelessDespawn` flag (`WorldFile.cs:2951-2954`).
                 npc.homeless_despawn = rec.homeless_despawn;
                 npcs.push(npc);
+            }
+            // v28: `SaveNPCs` block C (`WorldFile.cs:1763-1774`) — the
+            // `SavesAndLoads` passives restore as live NPCs, the same tower arm
+            // `npc::from_wld` materialises for the `.wld` roster.
+            for tower in &sections.native.towers {
+                let Some(kind) = NpcKind::from_u16(tower.kind) else {
+                    continue;
+                };
+                npcs.push(Npc::new(kind, tower.x, tower.y, 1, 0.0));
             }
         }
         // `LoadNPCs` (`LoadWorld_Version2:1791`): a `.wld`'s town list IS the
@@ -7317,6 +7351,11 @@ impl App {
                     world_kills
                 };
                 tracker.kills.load_pairs(kills.into_iter());
+                // v28: `SaveBestiary` (`WorldFile.cs:3458-3462`) — the
+                // `NPCWasNearPlayerTracker`/`NPCWasChatWithTracker` credit-id
+                // sets; a pre-v28 file carries none.
+                tracker.load_sights(sections.native.bestiary_sights.iter().cloned());
+                tracker.load_chats(sections.native.bestiary_chats.iter().cloned());
             }
             // `NPC.cavernMonsterType` (`NPC.cs:6599`): the provider clamp reads
             // the world's 2x3 grid; mirror it before any completion check.
@@ -7793,6 +7832,7 @@ impl App {
             // categories all start on (`InitializePage`'s `SetState(true)`).
             achievements_open: crate::env::achievements_open(),
             achievements_scroll: 0.0,
+            achievements_order: Vec::new(),
             // `TR_DEBUG_COMMANDS_LIST` opens the debug list for the shot runs
             // (the vanilla opens on `/hh` only).
             debug_commands_open: crate::env::debug_commands_list_open(),
@@ -8313,6 +8353,9 @@ impl App {
                 transition: 0.0,
             },
         };
+        // `UIList.UpdateOrder` at `OnActivate` (`UIAchievementsMenu.cs:190`):
+        // seed the retained row-order snapshot from the loaded registry.
+        app.achievements_order = ui::achievements::sorted_row_snapshot(&app.achievements);
         // The wiring RNG (`Main.rand` in the C#, `Wiring.cs:811-812`) seeds
         // from the world; vanilla seeds it from the clock (`Main.cs:6744-6747`).
         app.wiring.seed_rand(world_seed | 1);
@@ -8342,16 +8385,16 @@ impl App {
         // load/generation tail anyway (`step_world_tail` writes every surface
         // style, `pipeline.rs:5025`). The only observable gap is the pre-load
         // menu frame (default surface styles), not a loaded/generated world.
-        // Census correction (research/64 §2): the roll fires BEFORE any world load,
-        // when `Main.maxTilesX` is still its static 0 (`Main.cs:1011` — the
-        // first writes are `autoCreate` `:4886-4896` / `LoadWorldHeader`
-        // `WorldFile.cs:1976`, both later), so it ALWAYS takes the else arm
-        // with width 0 (three `Next(0,0)` band draws — Knuth still samples —
-        // + four distinct styles + the ice/hell/jungle tail). The subsequent
-        // load's flags read (`WorldFile.cs:2058-2067`) then OVERWRITES the
-        // rolled statics: in the port the load has ALREADY run (`load_world`
-        // before `App::new`), so the boot roll's values are dead stores —
-        // every world carries its persisted (or generation-rolled) arrays.
+        // Before any world load `Main.maxTilesX` is its static initialiser
+        // 8401 (`Main.cs:1088-1094`: `rightWorld = 134400f`,
+        // `maxTilesX = (int)rightWorld / 16 + 1`), not 0 — the pre-load
+        // roll therefore runs with width 8401 (four distinct styles + the
+        // ice/hell/jungle tail), matching the literal passed below. The
+        // subsequent load's flags read (`WorldFile.cs:2058-2067`) then
+        // OVERWRITES the rolled statics: in the port the load has ALREADY run
+        // (`load_world` before `App::new`), so the boot roll's values are dead
+        // stores — every world carries its persisted (or generation-rolled)
+        // arrays.
         // The roll still executes on a DEDICATED `UnifiedRandom(world_seed)`
         // stream (the bare-`Main.rand` stand-in's seeding convention), NOT
         // `rngs.global()` — advancing the shared stand-in would shift every
@@ -8374,7 +8417,7 @@ impl App {
         // `.trwld` flags block persists every scheduler field (`save.rs`
         // writer/reader), so a load must NOT clobber it (a13-save-05-1).
         // `SetOngoingToTemps:169-172`: the sandstorm snapshot the load read out
-        // of the flags block (`_tempSandstorm*`, `LoadWorldFlags:2277-2283`)
+        // of the flags block (`_tempSandstorm*`, `LoadWorldFlags:2305-2310`)
         // restores the event's live state, exactly as the rain triple above
         // does for `Main.raining`.
         app.sandstorm.happening = app.world.sandstorm_happening;
@@ -8489,7 +8532,7 @@ impl App {
         app.world_events.manual_lanterns = app.world.lantern_night_manual;
         app.world_events.next_night_is_lantern_night =
             app.world.lantern_night_next_night_is_genuine;
-        // `LoadWorldFlags:2146-2147`: the wind target restores BOTH the
+        // `LoadWorldFlags:2172-2173`: the wind target restores BOTH the
         // target and the current (`Main.windSpeedCurrent = windSpeedTarget`).
         // The C# write is unconditional for both formats; every native
         // `.trwld` is v23 (`save::VERSION`), so a loaded world of either

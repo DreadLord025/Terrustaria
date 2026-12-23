@@ -2287,4 +2287,42 @@ mod tests {
         let wide = capture_background_zoom(Vec2::new(2560.0, 1440.0));
         assert!((wide - 171.0 / 128.0).abs() < 1e-6, "wide {wide}");
     }
+
+    /// c0385/c0388/c0389/c0391/c0392/c0394/c0395 — capture wiring witnesses:
+    /// the `mapEnabled` black overlay sits before the lens flare; the flare
+    /// gates on the live `foreground_sunlight` + `map_fullscreen`; the tile
+    /// passes consume Tile2 first, thread the `waterStyleOverride` + live
+    /// `lavaOpacity`, pad 0 and the chunk screen size.
+    #[test]
+    fn c0385_c0388_c0389_c0391_c0392_c0393_c0394_c0395_capture_wiring() {
+        let src = include_str!("capture_render.rs").replace("\r\n", "\n");
+        let chunk = &src[src.find("fn render_chunk(").unwrap()..src.find("fn save_chunk(").unwrap()];
+        let pos = |needle: &str| chunk.find(needle).unwrap_or_else(|| panic!("missing {needle}"));
+        let map = pos("if self.cw.map_enabled {");
+        let flare = pos("draw_lens_flare(");
+        assert!(map < flare, "mapEnabled overlay sits before the flare (Main.cs:58648)");
+        assert!(chunk.contains("tr_core::map::is_revealed"), "unrevealed test");
+        assert!(
+            chunk.contains("self.cw.foreground_sunlight && not_retro"),
+            "flare gates on the live foreground_sunlight, not CameraSpaceEffects"
+        );
+        assert!(chunk.contains("!self.cw.map_fullscreen"), "mapFullscreen term");
+        assert!(
+            chunk.contains("tr_render::render_to_targets_tile2_first("),
+            "capture consumes Tile2 (non-solid) before Tile (solid)"
+        );
+        assert!(
+            chunk.contains("TileFilter::ScreenExtras, tile_cam, tile_screen, &liquid_alpha, ws,"),
+            "capture passes the chunk screen to the tile pass"
+        );
+        let tiles_fn = &src[src.find("fn draw_capture_tiles(").unwrap()..src.find("fn composite_capture(").unwrap()];
+        assert!(
+            tiles_fn.contains("Some(if cw.world.blood_moon { 9 } else { ws })"),
+            "waterStyleOverride = bloodMoon ? 9 : biome.WaterStyle (Main.cs:58567)"
+        );
+        assert!(tiles_fn.contains("Some(cw.lava_opacity),"), "live lavaOpacity");
+        let layer = &src[src.find("fn render_capture_layer(").unwrap()..src.find("fn draw_capture_tiles(").unwrap()];
+        assert!(layer.contains("let tile_cam = screen_position + chunk_screen * 0.5;"));
+        assert!(layer.contains("let tile_screen = chunk_screen;"));
+    }
 }

@@ -1554,9 +1554,11 @@ mod tests {
         // (`Main.cs:64983-65019`): the moon-moon NPCs → the NPCs behind the
         // non-solid tiles → the NPCs behind the solid tiles → the players
         // locked to a tile (`DrawPlayers_BehindNPCs`, `:65018`) → the NPCs over
-        // the tiles → the cached NPC projectiles (`:65108-65109`) → the players
-        // after the projectiles (`DrawPlayers_AfterProjectiles`, `:63961`) →
-        // the cached NPCs over the players.
+        // the tiles → the cached NPC projectiles (`:65108-65109`). The
+        // after-projectile tail (`DrawPlayers_AfterProjectiles` `:63961`, the
+        // cached over-player NPCs `:63968`, `DrawItems` `:63983`) and the
+        // foreground water (`:64005`) moved to `frame/draw.rs` after the
+        // projectile pass (c1443-c1447).
         assert_eq!(
             draw_phase_calls(tiles),
             [
@@ -1566,32 +1568,36 @@ mod tests {
                 "players_behind_npcs",
                 "npcs",
                 "npcs_projectiles",
-                "player",
-                "npcs_over_players",
-                "items"
             ],
             "the entities must follow Main.cs:64983-65019"
         );
         // The frame's draw passes, in `DoDraw`'s order (`Main.cs:63392`): the
         // sky/background (`:63914`) → the world pass (`DoDraw_WallsTilesNPCs`,
-        // `:63934`) → **the projectiles** (`:63956`, ahead of items/rain/gore/
-        // dust) → the items (`:63983`) → the rain (`:63984`) → the dust
-        // (`:63998`) → the waters/wires (`:64005-64008`) → the combat text
-        // (`:64046-64104`, the `Main.combatText` walk that closes `DoDraw`) →
-        // the ordinary NPC health bars (`DrawInterface_14_EntityHealthBars`,
-        // `:47037`, called at `:45950`).
+        // `:63934`) → **the projectiles** (`:63956`) → the players after the
+        // projectiles (`:63961`) → the cached NPCs over the players (`:63968`)
+        // → the items (`:63983`) → the rain (`:63984`) → the gore (`:63987`) →
+        // the dust (`:63998`) → the waters/wires (`:64005-64008`) → the combat
+        // text (`:64046-64104`, the `Main.combatText` walk that closes
+        // `DoDraw`) → the ordinary NPC health bars
+        // (`DrawInterface_14_EntityHealthBars`, `:47037`, called at `:45950`).
         assert_eq!(
             draw_phase_calls(frame),
             [
                 "sky",
                 "world",
                 "projectiles",
+                "player",
+                "npcs_over_players",
+                "items",
                 "rain",
+                "gore",
+                "dust",
+                "waters",
                 "wires",
                 "combat_text",
                 "entity_health_bars"
             ],
-            "the draw passes must follow Main.cs:63934-64008 (projectiles before rain/wires)"
+            "the draw passes must follow Main.cs:63934-64008 (projectiles before players/items/rain/gore/dust/waters/wires)"
         );
     }
 

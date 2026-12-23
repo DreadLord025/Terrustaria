@@ -617,30 +617,21 @@ pub(crate) fn style5_spark_503(
     d: &mut ProjDust,
     gore: Option<&mut tr_core::gore::GorePool>,
 ) {
-    if d.rng.next_range(0, 16) == 0 {
-        let dir = crate::bow_launch::rotated_by(
-            rotated_by_random(Vec2::X, 1.5707963705062866, d.rng),
-            p.vel.y.atan2(p.vel.x) as f64,
-        );
-        let idx = d.new_dust(
-            world,
-            p.pos,
-            p.w as i32,
-            p.h as i32,
-            58,
-            p.vel.x * 0.5,
-            p.vel.y * 0.5,
-            150,
-            Color::default(),
-            1.2,
-        );
-        let (cx, cy) = p.center();
-        let dust = d.pool.slot_mut(idx);
-        dust.velocity = dir * 0.66;
-        dust.position = Vec2::new(cx, cy) + dir * 12.0;
-    }
-    // `:23963` — the gore gate (the body is the gore lane's skip; the gate
-    // draw stays).
+    // `:24144-24152` — the 1-in-16 dust-58 spark (RotatedByRandom(π/2)
+    // spun by `velocity.ToRotation()`): the single live implementation is
+    // `proj_trail_dust::trail_503` (the STAR_WRATH path in `projectile.rs`).
+    crate::proj_trail_dust::trail_503(
+        p.pos,
+        p.w as i32,
+        p.h as i32,
+        p.vel,
+        &mut *d.rng,
+        &mut *d.pool,
+        d.ctx,
+        world,
+    );
+    // `:24153-24160` — the gore gate (the body is the gore lane's skip; the
+    // gate draw stays).
     match gore {
         Some(g) => crate::projectile_gore_a::ai503_trail(p, g, d.rng, world),
         None => {
@@ -649,20 +640,22 @@ pub(crate) fn style5_spark_503(
     }
 }
 
-/// `:23970-23986` — the 12/955 falling star's dust-58: the on-screen gate +
+/// `:24162-24179` — the 12/955 falling star's dust-58: the on-screen gate +
 /// `Next(6)` gore pick (the gore lane's skip — the `Next(6)` and the taken
 /// branch's `SelectRandom` `Next(4)` go with it; on an anniversary world
-/// the C# RE-PICKS at `:23976-23978` — BOTH `Next(4)` draws stay on the
+/// the C# RE-PICKS at `:24168-24170` — BOTH `Next(4)` draws stay on the
 /// stream, the second wins: the g63 `036901a5e` / g16 `falling_star_trail`
 /// pin, the g63 research/240 §3.2 third-copy flag FIXED here), the
-/// `light = 0.9` write (`:23982`), then the `Next(20)` dust gate (the
+/// `light = 0.9` write (`:24174`), then the `Next(20)` dust gate (the
 /// anniversary `Next(15)` is the second `||` operand). `anniversary` is
 /// `Main.tenthAnniversaryWorld` (the pass reads `world.seeds`).
 ///
-/// NOTE (F059 c2022): the emitter matches `Projectile.cs:24162-24179`, but
-/// kind 955 does not reach it live: the style-5 dispatch in `projectile.rs`
-/// routes `STAR_CANNON_STAR` to `ai_falling_star_wired`, whose 955 tail draws
-/// only the `_dust_gate` (cross-file wiring gap, see the F059 report).
+/// NOTE (F059 c2022; audit c18978): the emitter matches
+/// `Projectile.cs:24162-24179` and IS live for kind 12 (`FALLING_STAR_NATURAL`,
+/// via `ai_falling_star_family`). Kind 955 (`STAR_CANNON_STAR`) is routed to
+/// `ai_falling_star_wired` in `projectile.rs`, whose 955 tail now sets
+/// `light = 0.9` and runs the same `Next(20)` / anniversary `Next(15)`
+/// dust-58 (`:24174-24178`) plus the `falling_star_trail` gore gate.
 pub(crate) fn style5_star_dust(
     p: &mut Projectile,
     world: &World,
@@ -670,12 +663,12 @@ pub(crate) fn style5_star_dust(
     anniversary: bool,
     gore: Option<&mut tr_core::gore::GorePool>,
 ) {
-    // `:23973-23981` — the gore gate: the on-screen test short-circuits the
+    // `:24165-24172` — the gore gate: the on-screen test short-circuits the
     // Next(6); the taken branch's SelectRandom draws Next(4). Both go with
     // the gore (the gore lane's skip), but the GATE draws stay on the stream.
     if on_screen_wide(p, d.ctx) && d.rng.next_range(0, 6) == 0 {
         let mut ty = [16u16, 17, 17, 17][d.rng.next_range(0, 4) as usize];
-        // `:23976-23978` — the anniversary RE-PICK: SelectRandom(16,16,16,17)
+        // `:24168-24170` — the anniversary RE-PICK: SelectRandom(16,16,16,17)
         // draws a SECOND Next(4) (the second value wins; both stay on the
         // stream — the g63/g16 pin, the research/240 §3.2 correction).
         if anniversary {
@@ -692,8 +685,8 @@ pub(crate) fn style5_star_dust(
             );
         }
     }
-    p.light = 0.9; // `:23982`
-    // `:23983` — the dust gate: Next(20), then the anniversary Next(15) only
+    p.light = 0.9; // `:24174`
+    // `:24175` — the dust gate: Next(20), then the anniversary Next(15) only
     // when the first failed AND the world is the anniversary one.
     if d.rng.next_range(0, 20) == 0 || (anniversary && d.rng.next_range(0, 15) == 0) {
         d.new_dust(
@@ -711,45 +704,39 @@ pub(crate) fn style5_star_dust(
     }
 }
 
-/// `:23988-24031` — the 723-726/1133 shooting-star family. The 726/725/1133
-/// arm: the on-screen `Next(24)` gore gate (skip), the 1133's `Next(6)`
-/// dust-89 gate, the `Next(3)` dust-86/87 gate (×0.5 velocity, noGravity);
-/// the 723's three-ring dust-267 pair (Blue + White, noLight/noGravity).
+/// `:24180-24224` — the 723-726/1133 shooting-star family. The 726/725 arm:
+/// the on-screen `Next(24)` gore gate (skip), the `Next(3)` dust-86 gate
+/// (×0.5 velocity, noGravity). The 1133 arm delegates to the live
+/// `proj_trail_dust::trail_1133` (`Next(6)` dust-89 + `Next(3)` dust-87).
+/// The 723's three-ring dust-267 pair (Blue + White, noLight/noGravity)
+/// delegates to the live `proj_trail_dust::trail_723`.
 pub(crate) fn style5_shooting_star(p: &Projectile, world: &World, d: &mut ProjDust) {
     if matches!(p.kind, 726 | 725 | 1133) {
-        // `:23992-23996` — the gore gate (the gore lane's skip; the gate
+        // `:24184-24188` — the gore gate (the gore lane's skip; the gate
         // draws stay).
         if on_screen_wide(p, d.ctx) && d.rng.next_range(0, 24) == 0 {
             let _ = d.rng.next_range(0, 2); // SelectRandom(16,17)
         }
-        let mut num48 = 86;
         if p.kind == 1133 {
-            num48 = 87;
-            // `:24001-24004` — the 1133's dust-89 gate.
-            if d.rng.next_range(0, 6) == 0 {
-                let idx = d.new_dust_direct(
-                    world,
-                    p.pos,
-                    p.w as i32,
-                    p.h as i32,
-                    89,
-                    0.0,
-                    0.0,
-                    127,
-                    Color::default(),
-                    1.0,
-                );
-                d.pool.slot_mut(idx).no_gravity = true;
-            }
-        }
-        // `:24006-24011` — the dust-86/87 gate.
-        if d.rng.next_range(0, 3) == 0 {
+            // `:24189-24204` — the 1133's dust-89 gate + the dust-87 gate
+            // (single live implementation, SNAKE_BAND_STAR path).
+            crate::proj_trail_dust::trail_1133(
+                p.pos,
+                p.w as i32,
+                p.h as i32,
+                &mut *d.rng,
+                &mut *d.pool,
+                d.ctx,
+                world,
+            );
+        } else if d.rng.next_range(0, 3) == 0 {
+            // `:24198-24204` — the dust-86 gate.
             let idx = d.new_dust_direct(
                 world,
                 p.pos,
                 p.w as i32,
                 p.h as i32,
-                num48,
+                86,
                 0.0,
                 0.0,
                 127,
@@ -762,48 +749,28 @@ pub(crate) fn style5_shooting_star(p: &Projectile, world: &World, d: &mut ProjDu
         }
     }
     if p.kind == 723 {
-        // `:24015-24019` — the 723's gore gate (skip; the gate draws stay).
+        // `:24209-24212` — the 723's gore gate (skip; the gate draws stay).
         if on_screen_wide(p, d.ctx) && d.rng.next_range(0, 6) == 0 {
             // Gore.NewGore(..., 17) — no pick draw (the type is literal).
         }
-        // `:24020-24029` — the three-ring dust-267 pair.
+        // `:24213-24222` — the three-ring dust-267 pair (single live
+        // implementation, MANA_CLOAK_STAR path).
         let (cx, cy) = p.center();
-        for num49 in 0..3 {
-            let num49 = num49 as f32;
-            let offset = crate::bow_launch::rotated_by(
-                Vec2::new(0.0, 12.0 * p.scale),
-                (p.pos.y / 200.0 + num49 * (std::f32::consts::PI * 2.0) + p.rot) as f64,
-            );
-            let vector7 = Vec2::new(cx, cy) + offset - p.vel * 0.5;
-            let idx = d.new_dust_perfect(
-                world,
-                vector7,
-                267,
-                Some(p.vel * 0.2 * num49),
-                0,
-                Color::new(0, 0, 255, 255), // Color.Blue
-                1.0,
-            );
-            let dust = d.pool.slot_mut(idx);
-            dust.no_light = true;
-            dust.no_gravity = true;
-            let idx = d.new_dust_perfect(
-                world,
-                vector7,
-                267,
-                Some(p.vel * 0.2 * num49),
-                0,
-                Color::WHITE,
-                0.4,
-            );
-            let dust = d.pool.slot_mut(idx);
-            dust.no_light = true;
-            dust.no_gravity = true;
-        }
+        crate::proj_trail_dust::trail_723(
+            Vec2::new(cx, cy),
+            p.pos.y,
+            p.rot,
+            p.scale,
+            p.vel,
+            &mut *d.rng,
+            &mut *d.pool,
+            d.ctx,
+            world,
+        );
     }
 }
 
-/// `:24032-24049` — the 9 Starfury star's dust-86: the on-screen `Next(20)`
+/// `:24225-24246` — the 9 Starfury star's dust-86: the on-screen `Next(20)`
 /// gore gate (skip), then the `Next(4)` dust gate (×0.7 velocity, noGravity,
 /// +0.3·vel, the `Next(2)` position pull).
 ///
@@ -812,11 +779,11 @@ pub(crate) fn style5_shooting_star(p: &Projectile, world: &World, d: &mut ProjDu
 /// implement the same `Projectile.cs:24225-24246` block; this emitter is its
 /// equivalent and has test callers only.
 pub(crate) fn style5_star9_dust(p: &Projectile, world: &World, d: &mut ProjDust) {
-    // `:24034-24038` — the gore gate (skip; the gate draws stay).
+    // `:24227-24231` — the gore gate (skip; the gate draws stay).
     if on_screen_wide(p, d.ctx) && d.rng.next_range(0, 20) == 0 {
         let _ = d.rng.next_range(16, 18); // the gore type pick
     }
-    // `:24039-24049` — the dust-86 gate.
+    // `:24232-24246` — the dust-86 gate.
     if d.rng.next_range(0, 4) == 0 {
         let idx = d.new_dust_direct(
             world,
@@ -840,7 +807,7 @@ pub(crate) fn style5_star9_dust(p: &Projectile, world: &World, d: &mut ProjDust)
     }
 }
 
-/// `:24051-24061` — the generic `ai[1] == 1 || type == 92` arm: the light
+/// `:24247-24257` — the generic `ai[1] == 1 || type == 92` arm: the light
 /// 0.9 write (the caller owns it), the `Next(10)` dust-58 gate, then the
 /// `Next(20)` gore gate (skip).
 pub(crate) fn style5_generic_dust(p: &Projectile, world: &World, d: &mut ProjDust) {
@@ -858,23 +825,27 @@ pub(crate) fn style5_generic_dust(p: &Projectile, world: &World, d: &mut ProjDus
             1.2,
         );
     }
-    // `:24058-24061` — the gore gate (skip; the gate draws stay).
+    // `:24254-24257` — the gore gate (skip; the gate draws stay).
     if d.rng.next_range(0, 20) == 0 {
         let _ = d.rng.next_range(16, 18);
     }
 }
 
-/// `:24067-24098` — the 1037/1049 comet tail: the two `Next(2)` dust gates
+/// `:24259-24302` — the 1037/1049 comet tail: the two `Next(2)` dust gates
 /// (each with the `Next(4)` type pick, the two velocity `NextFloat`s), then
 /// the `!wet` dust-6 perfect (the `NextVector2Circular(25,25)` pair).
 /// `vector9` normalizes with the unguarded XNA `Normalize` (`Projectile.cs`
-/// `:24067` — a zero velocity yields NaN, exactly like the C#).
+/// `:24263` — a zero velocity yields NaN, exactly like the C#).
 pub(crate) fn style5_comet_tail(p: &Projectile, world: &World, d: &mut ProjDust) {
     let (cx, cy) = p.center();
-    let vector9 = Vec2::new(cx, cy) + xna_normalize(p.vel) * 10.0;
+    // XNA `Vector2.Normalize`: f32 sum, f64 sqrt cast to f32, `1f/len`,
+    // then two multiplies (the `xna_normalize` helper's `v/len` divisions
+    // differ by 1 ulp).
+    let inv = 1.0f32 / ((p.vel.x * p.vel.x + p.vel.y * p.vel.y) as f64).sqrt() as f32;
+    let vector9 = Vec2::new(cx, cy) + Vec2::new(p.vel.x * inv, p.vel.y * inv) * 10.0;
     for sign in [1.0f64, -1.0f64] {
         if d.rng.next_range(0, 2) == 0 {
-            // `:24070`/`:24080` — the type arg draws Next(4) BEFORE NewDust.
+            // `:24266`/`:24279` — the type arg draws Next(4) BEFORE NewDust.
             let dust_type = if d.rng.next_range(0, 4) == 0 { 6 } else { 31 };
             let idx = d.new_dust(
                 world,
@@ -898,7 +869,7 @@ pub(crate) fn style5_comet_tail(p: &Projectile, world: &World, d: &mut ProjDust)
             dust.no_gravity = true;
         }
     }
-    // `:24088-24098` — the !wet dust-6 perfect.
+    // `:24290-24302` — the !wet dust-6 perfect.
     if !p.wet {
         let offset = next_vector2_circular(d.rng, 25.0, 25.0);
         let idx = d.new_dust_perfect(
@@ -919,9 +890,9 @@ pub(crate) fn style5_comet_tail(p: &Projectile, world: &World, d: &mut ProjDust)
 }
 
 // ---------------------------------------------------------------------------
-// Batch 4 — the aiStyle-6 first-tick burst (`Projectile.cs:24128-24150`),
+// Batch 4 — the aiStyle-6 first-tick burst (`Projectile.cs:24304-24359`),
 // the aiStyle-8 magic-bolt chain (`:24441-24515`) and the STAGED aiStyle-152
-// emitters (`:22297-22345` — the machine is the pushed W4-d16 lane's
+// emitters (`:22428-22484` — the machine is the pushed W4-d16 lane's
 // `projectile_ai_misc::ai_super_star_slash`; these emitters replace its
 // count-only skip blocks at the merge, the e2 "staged emitters" precedent).
 //
@@ -942,7 +913,7 @@ pub(crate) fn style5_comet_tail(p: &Projectile, world: &World, d: &mut ProjDust)
 // floats/ranges per dust).
 // ---------------------------------------------------------------------------
 
-/// `:24110-24150` — the aiStyle-6 first-tick (`ai[1] == 0`) dust burst: the
+/// `:24304-24359` — the aiStyle-6 first-tick (`ai[1] == 0`) dust burst: the
 /// 10/11/463/1019/1051 family's `num52` dust (the 1051's per-dust `Next(3)`
 /// type pick, the 1019/1051's noGravity/scale/velocity ladder). The caller
 /// owns the `ai[1]` latch and the `num51`/`num52` parameter ladder.
@@ -957,7 +928,7 @@ pub(crate) fn style6_burst(
 ) {
     for num53 in 0..num52 {
         if flag {
-            // `:24132` — the 1051's per-dust type pick.
+            // `:24334-24337` — the 1051's per-dust type pick.
             num51 = if d.rng.next_range(0, 3) == 0 { 309 } else { 0 };
         }
         let idx = d.new_dust(
@@ -1085,7 +1056,7 @@ pub(crate) fn style8_water_bolt_172(p: &Projectile, world: &World, d: &mut ProjD
     }
 }
 
-/// `:24309-24313` — the 95/96 cursed flame's dust-75: one puff at
+/// `:24527-24531` — the 95/96 cursed flame's dust-75: one puff at
 /// `position + velocity`, scale `3·scale`, noGravity.
 pub(crate) fn style8_cursed_flame(p: &Projectile, world: &World, d: &mut ProjDust) {
     let idx = d.new_dust(
@@ -1103,7 +1074,7 @@ pub(crate) fn style8_cursed_flame(p: &Projectile, world: &World, d: &mut ProjDus
     d.pool.slot_mut(idx).no_gravity = true;
 }
 
-/// `:24314-24323` — the 253 Ball of Frost's two dust-135 (×0.2 velocity,
+/// `:24532-24541` — the 253 Ball of Frost's two dust-135 (×0.2 velocity,
 /// scale 2, noGravity, ×0.3 velocity).
 pub(crate) fn style8_frost(p: &Projectile, world: &World, d: &mut ProjDust) {
     for _ in 0..2 {
@@ -1126,7 +1097,7 @@ pub(crate) fn style8_frost(p: &Projectile, world: &World, d: &mut ProjDust) {
     }
 }
 
-/// `:24324-24336` — the aiStyle-8 default's two dust-6 (×0.2 velocity,
+/// `:24542-24555` — the aiStyle-8 default's two dust-6 (×0.2 velocity,
 /// scale 2, noGravity, ×0.3 velocity); the 258 Golem fireball's
 /// `getGoodWorld` arm sets noLight.
 pub(crate) fn style8_default(

@@ -3220,6 +3220,16 @@ impl App {
         if hit != self.front_hover_hit {
             if hit.is_some_and(|h| self.front_hit_sounds(h)) {
                 self.audio.play_menu("Menu_Tick");
+                // c23484: the disclaimer's `OnMouseOver` handler plays 12
+                // unconditionally (`AWorkshopPublishInfoState.cs:263-268`) and
+                // the same GroupOptionButton's DrawSelf latch adds the hover
+                // 12 again on the first drawn frame (`GroupOptionButton.cs:
+                // 212-218`, `_hovered` set after the handler at `:259-263`):
+                // entering HIT_DISCLAIMER plays TWO ticks; every other HIT_*
+                // id keeps its single tick.
+                if hit == Some(crate::ui::workshop_publish_info::HIT_DISCLAIMER) {
+                    self.audio.play_menu("Menu_Tick");
+                }
             }
             self.front_hover_hit = hit;
         }
@@ -5509,6 +5519,32 @@ mod display_surface_tests {
         assert_eq!(
             surface_size_for(true, (0, 0), PhysicalSize::new(800, 600), false, hidef),
             PhysicalSize::new(800, 600)
+        );
+    }
+
+    /// c23484 — the Steam disclaimer's own `OnMouseOver` handler plays 12
+    /// unconditionally (`AWorkshopPublishInfoState.cs:263-268`, sound 12 at
+    /// :265) and the same GroupOptionButton's DrawSelf latch plays 12 again on
+    /// the first drawn hover frame (`GroupOptionButton.cs:212-218`; `_hovered`
+    /// is set after the handler at `:259-263`). Entering HIT_DISCLAIMER
+    /// therefore plays TWO Menu_Ticks; every other hit keeps one.
+    #[test]
+    fn c23484_disclaimer_hover_edge_plays_two_menu_ticks() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let before = app.audio.played_count();
+        app.front_hover_tick(Some(crate::ui::workshop_publish_info::HIT_DISCLAIMER));
+        assert_eq!(
+            app.audio.played_count(),
+            before + 2,
+            "two 12s on the disclaimer's enter edge"
+        );
+        app.front_hover_tick(Some(crate::ui::workshop_publish_info::HIT_DISCLAIMER));
+        assert_eq!(app.audio.played_count(), before + 2, "no repeat inside");
+        app.front_hover_tick(Some(crate::ui::workshop_publish_info::HIT_BACK));
+        assert_eq!(
+            app.audio.played_count(),
+            before + 3,
+            "other hits stay at one tick"
         );
     }
 }

@@ -397,7 +397,7 @@ pub fn love_struck_heart_gore(
     rng: &mut UnifiedRandom,
     world: &World,
 ) -> bool {
-    // `:91335` — the gate draw runs every qualifying tick.
+    // `:92595` — the gate draw runs every qualifying tick.
     if rng.next_max(5) != 0 {
         return false;
     }
@@ -410,7 +410,7 @@ pub fn love_struck_heart_gore(
     dir *= n;
     dir.x *= 0.66;
     let (w, h) = npc.size();
-    // `:91340` — position args, then the speed arg, then the scale arg.
+    // `:92600` — position args, then the speed arg, then the scale arg.
     let pos = Vec2::new(
         npc.x + rng.next_max(w as i32 + 1) as f32,
         npc.y + rng.next_max(h as i32 + 1) as f32,
@@ -418,7 +418,7 @@ pub fn love_struck_heart_gore(
     let vel = dir * rng.next_range(3, 6) as f32 * 0.33;
     let scale = rng.next_range(40, 121) as f32 * 0.01;
     let idx = gore.new_gore(rng, world, pos, vel, 331, scale);
-    // `:91341-91343` — the post-writes, sentinel slot included.
+    // `:92601-92603` — the post-writes, sentinel slot included.
     let g = gore.slot_mut(idx);
     g.sticky = false;
     g.velocity *= 0.4;
@@ -446,7 +446,7 @@ mod tests {
         n
     }
 
-    /// E1-E3 (`NPC.cs:32028-32030`): the trio draws X then Y per gore
+    /// E1-E3 (`NPC.cs:32305-32307`): the trio draws X then Y per gore
     /// (Next(width), Next(height)), then the two kicks — 4 draws per gore
     /// ×3; the types are 378/379/380 at `this.scale`, velocity carried.
     #[test]
@@ -481,7 +481,7 @@ mod tests {
         }
     }
 
-    /// E4/E5 (`NPC.cs:43233`/`:45424`): the crown anchors at
+    /// E4/E5 (`NPC.cs:43723`/`:45983`): the crown anchors at
     /// `Center + (-40, -height/2)` with the INTEGER half on odd heights;
     /// scale 1f (NOT this.scale), velocity carried + the two kicks only.
     #[test]
@@ -511,7 +511,7 @@ mod tests {
         assert_eq!(gore.slot(1).scale, 1.0);
     }
 
-    /// E6 (`NPC.cs:60932-60936`): the Next(60) gate runs every tick; on a
+    /// E6 (`NPC.cs:61629-61634`): the Next(60) gate runs every tick; on a
     /// fire the type Next(276,283) draws BEFORE the kicks, then the scale
     /// and X-jitter post-draws in order. A missed gate consumes ONE draw.
     #[test]
@@ -555,7 +555,7 @@ mod tests {
         assert!(!gore2.slot(0).active);
     }
 
-    /// E7 (`NPC.cs:62184-62190`): the count gate short-circuits the
+    /// E7 (`NPC.cs:62928-62934`): the count gate short-circuits the
     /// Next(3); a fired cell draws Next(3), type Next(3), the kicks, then
     /// the NextFloat Y-scale; the position snaps to (i*16+20, j*16+20)
     /// and num38 uses INTEGER |point.X - i| / 15.
@@ -594,7 +594,7 @@ mod tests {
         assert_eq!(g.position, Vec2::new(180.0, 212.0)); // (10*16+20, 12*16+20)
     }
 
-    /// E8/E10 (`NPC.cs:63247-63251`): per gore the argument draws (X, Y,
+    /// E8/E10 (`NPC.cs:64038-64042`): per gore the argument draws (X, Y,
     /// type) then the kicks, then the post spin (2 NextDouble) + radius
     /// (1 NextDouble) + the X/Y jitters — 10 draws ×5; the position lands
     /// on the UnitY spin around Center, velocity ×0.3 + the jitters.
@@ -648,11 +648,11 @@ mod tests {
             "seed 9 / width 30 must distinguish the C# grouping from spin*(radius)"
         );
         assert_eq!(rng.peek(), twin.peek(), "50 draws, the cited order");
-        // The 61-63 types are sticky-exempt (`Gore.cs:1341`).
+        // The 61-63 types are sticky-exempt (`Gore.cs:1415`).
         assert!(!gore.slot(0).sticky);
     }
 
-    /// E9 (`NPC.cs:63607-63609`): the gate is `> 100` AND `(int)%4 == 0`;
+    /// E9 (`NPC.cs:64415-64417`): the gate is `> 100` AND `(int)%4 == 0`;
     /// a fire draws the Next(2) pick then the kicks; the drip lands at
     /// Left with velocity (0,-3) kicked, scale 0.85, post X ×0.8.
     #[test]
@@ -680,7 +680,7 @@ mod tests {
         assert!((g.velocity.y - (-3.0 - ky as f32 * 0.1)).abs() < 1e-6);
     }
 
-    /// E11 (`NPC.cs:68951-68956`): the Next(30) gate, the type
+    /// E11 (`NPC.cs:69831-69837`): the Next(30) gate, the type
     /// Next(580,583) before the kicks, then the three velocity posts
     /// (half, |Y|, -|X|*direction) — the X sign flips with the facing.
     #[test]
@@ -720,7 +720,7 @@ mod tests {
         assert_eq!(rng2.peek(), twin2.peek());
     }
 
-    /// E12-E15 (`NPC.cs:71931-71934`): the quad's anchors are constants —
+    /// E12-E15 (`NPC.cs:72873-72876`): the quad's anchors are constants -
     /// only the two kicks draw per gore (8 total); the types run
     /// 619/620/621/622 in the C# order, velocity carried.
     #[test]
@@ -754,13 +754,16 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "eight kicks, nothing else");
     }
 
-    /// E16 (`NPC.cs:81352-81354`): the crossing gate is
+    /// E16 (`NPC.cs:82336-82338`): the gate is `type == 346` AND
     /// `life >= half && life - num < half` in double; only the crossing
-    /// strike spawns the 517, and it draws only the kicks.
+    /// strike of the SantaNK1 spawns the 517, and it draws only the kicks.
     #[test]
     fn w4_f4_e_the_santa_gore_fires_only_on_the_half_crossing() {
         let w = air();
-        let mut n = boss(100.0, 100.0, 40.0, 40.0);
+        let mut n = Npc::new(NpcKind::SantaNK1, 100.0, 100.0, 100, 0.0);
+        n.size_override = Some((40.0, 40.0));
+        n.hp = 0;
+        n.scale = 1.0;
         n.max_hp = 1000;
         let mut gore = GorePool::new();
         let mut rng = UnifiedRandom::new(2);
@@ -774,6 +777,14 @@ mod tests {
         // term fails.
         n.hp = 480;
         assert!(!santa_nk1_half_hp_gore(&n, &mut gore, &mut rng, &w, 20));
+        // A non-346 NPC never spawns the 517, even on the crossing.
+        let mut z = Npc::new(NpcKind::Zombie, 100.0, 100.0, 100, 0.0);
+        z.size_override = Some((40.0, 40.0));
+        z.hp = 0;
+        z.scale = 1.0;
+        z.max_hp = 1000;
+        z.hp = 510;
+        assert!(!santa_nk1_half_hp_gore(&z, &mut gore, &mut rng, &w, 20));
         assert_eq!(rng.peek(), UnifiedRandom::new(2).peek(), "the misses draw nothing");
         // The crossing: 510 - 20 = 490 < 500 <= 510.
         n.hp = 510;
@@ -786,7 +797,7 @@ mod tests {
         assert_eq!(gore.slot(0).position, Vec2::new(100.0, 100.0));
     }
 
-    /// E17 (`NPC.cs:91335-91343`): the gate, the two direction draws, the
+    /// E17 (`NPC.cs:92595-92603`): the gate, the two direction draws, the
     /// position pair, the speed, the scale, then the kicks — 8 draws on a
     /// fire; the heart's sticky clears and the velocity takes ×0.4 −0.6.
     #[test]

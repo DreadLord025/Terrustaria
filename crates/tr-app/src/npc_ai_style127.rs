@@ -1,12 +1,12 @@
 //! The aiStyle-127 family — the Pals (the Palworld crossover critters)
-//! (`NPC.AI_127_Pal`, `NPC.cs:42929-43024`, dispatched at
-//! `:41128-41131`). W4-d33, research/25 row 127, CODE-ONLY MODE (no
+//! (`NPC.AI_127_Pal`, `NPC.cs:43412-43512`, dispatched at
+//! `:41593-41595`). W4-d33, research/25 row 127, CODE-ONLY MODE (no
 //! compiler invoked; the witness tests below are written, not run).
 //!
 //! ## Census
 //!
 //! The family has TWO vanilla members: the PalworldCattivaDistressed
-//! 695 / PalworldFoxsparksDistressed 696 (`ID/NPCID.cs:12067-12069`;
+//! 695 / PalworldFoxsparksDistressed 696 (`ID/NPCID.cs:12461-12463`;
 //! `SetDefaults` rows `NPC.cs:17796-17823`). The census of
 //! `this.aiStyle = 127;` returns exactly those two hits (`:17801`,
 //! `:17815`) — no projectile-space user. The port's roster carries both
@@ -21,10 +21,10 @@
 //! ritual floor, waits for them to die, then cheers when the player
 //! approaches and drops a reward.
 //!
-//! The head (`:42931-42932`): TargetClosest; `spriteDirection =
+//! The head (`:43414-43415`): TargetClosest; `spriteDirection =
 //! -direction`.
 //!
-//! The non-client spawn (`:42933-42977`): the `localAI[0] == 0` latch
+//! The non-client spawn (`:43418-43464`): the `localAI[0] == 0` latch
 //! — `CultistRitual.CheckFloor2(Center)` finds the two captor spots;
 //! failure → `life = 0`, HitEffect, `active = false`, RETURN. Success
 //! → two `NewNPC(111)` at `spot.X*16+8, spot.Y*16-48`, the
@@ -34,20 +34,20 @@
 //! else `timeLeft = activeTime` (750). The `ai[0] == 1 && Distance <
 //! 100` cheer → state 2 (ai[1]/ai[2] zero).
 //!
-//! The pain cry (`:42978-42989`): state 0 with `soundDelay == 0` —
+//! The pain cry (`:43466-43477`): state 0 with `soundDelay == 0` -
 //! `soundDelay = Next(600, 1800)`, the per-type pain trackable.
 //!
-//! The cheer (`:42990-43014`): state 2 — the `soundDelay != -2` latch
+//! The cheer (`:43478-43502`): state 2 — the `soundDelay != -2` latch
 //! plays the joy trackable; `++ai[1] >= 120` → the non-client
 //! GiveRewerd (the item drop), `life = 0`, `active = false`, RETURN.
 //!
-//! The tail (`:43015-43023`): the 696 light `(0.5, 0.3, 0.1)`;
+//! The tail (`:43503-43511`): the 696 light `(0.5, 0.3, 0.1)`;
 //! `vx *= 0.93`; the DOUBLE-compare `(-0.1, 0.1)` zero-snap.
 //!
-//! [`pal_give_reward`] (`AI_127_Pal_GiveRewerd`, `:43026-43034`): the
+//! [`pal_give_reward`] (`AI_127_Pal_GiveRewerd`, `:43514-43522`): the
 //! `Item.NewItem(Center, 5663/5664, 1, -1)` — the outcome seam (the
 //! wiring's item-drop pass). [`pal_summon_attacker`]
-//! (`AI_127_Pal_SummonAttacker`, `:43036-43039`) is the C#'s `return 0`
+//! (`AI_127_Pal_SummonAttacker`, `:43524-43527`) is the C#'s `return 0`
 //! stub — documented, never called by the arm.
 //!
 //! ## RNG order (by construction)
@@ -58,7 +58,7 @@
 //!
 //! ## FindFrame cases 695/696
 //!
-//! `NPC.cs:66707-66766`: 695 is a pure ai[0] → row map (1 → 2, 2 → 1,
+//! `NPC.cs:67578-67637`: 695 is a pure ai[0] → row map (1 → 2, 2 → 1,
 //! else 0; frameCount 3). 696 is a raw-`frame.Y` band machine (the
 //! ai[0]==1 0..8 cycle at 4 ticks, the ai[0]==2 45..53 cycle at 4, the
 //! else 9..17 cycle at 10; frameCount 1 — the sheet is a single tall
@@ -67,7 +67,7 @@
 #![allow(dead_code)] // `pal_find_frame` is dispatched from `npc.rs::find_frame_inner`; the const tables stay test-only
 
 use crate::npc::Npc;
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{NO_TARGET, TargetCandidate, target_closest};
 use glam::Vec2;
 use tr_core::tiledata::{SET_PLATFORMS, TILE_SOLID, TILE_SOLID_TOP};
 use tr_core::{UnifiedRandom, World};
@@ -100,19 +100,19 @@ pub const PAL: PalDefaults = PalDefaults {
     friendly: true,
 };
 
-/// The per-type trackable sound names (`SoundID.cs:1714-1721`).
+/// The per-type trackable sound names (`ID/SoundID.cs:1076-1090`).
 pub const PAL_SOUNDS: [(&str, &str); 2] = [
     ("pal_cattiva_pain", "pal_cattiva_joy"),   // 695
     ("pal_foxparks_pain", "pal_foxparks_joy"), // 696
 ];
 
-/// The per-type reward item (`:43028-43032`): 695 → 5663, 696 → 5664.
+/// The per-type reward item (`:43516-43520`): 695 → 5663, 696 → 5664.
 pub const PAL_REWARDS: [i32; 2] = [5663, 5664];
 
 /// `Main.npcFrameCount[695]` = 3, `[696]` = 1 (`Main.cs:67153`).
 pub const PAL_FRAME_COUNTS: [u32; 2] = [3, 1];
 
-/// `NPC.activeTime` (`NPC.cs:95186`) — the wait-state timeLeft reset.
+/// `NPC.activeTime` (`NPC.cs:6195`) — the wait-state timeLeft reset.
 pub const ACTIVE_TIME: i32 = 750;
 
 /// The per-tick environment.
@@ -158,9 +158,9 @@ pub struct PalCaptorSpawn {
 pub struct Style127Outcome {
     /// The two captor spawn requests in C# order (the first tick).
     pub spawns: Vec<PalCaptorSpawn>,
-    /// The death flag (`:42941-42944` the floor failure / `:43010-43012`
+    /// The death flag (`:43424-43427` the floor failure / `:43498-43500`
     /// the cheer expiry): `life = 0` + `active = false`. The caller
-    /// owes the pool removal (the HitEffect on the floor failure).
+    /// owes the pool removal (the HitEffect on the floor failure only).
     pub died: bool,
     /// The floor-failure `HitEffect()` (`:43425`). The 695/696 arm is
     /// `NPC.cs:89192-89222`: 25 × `Dust.NewDust(pos, w, h, 31, 0, 0, 100,
@@ -171,23 +171,21 @@ pub struct Style127Outcome {
     /// `Next(10, 31)` then `Next(-20, 21)`; `ChildSafety` is off), so the
     /// arm owes 4 × 3 = 12 draws in that order.
     ///
-    /// The pooled path pays it through `NPC.HitEffect`'s canonical table:
-    /// `npc_hit_effect_d::town_pet_smoke_death` (dust + the four gores)
-    /// runs in `world_sim/npcs.rs`'s death batch for every dead clone,
-    /// INCLUDING the `moon_despawn_kill` bypass kills, before the loot
-    /// tail. The flag is thus informational for the pooled arm; the
-    /// unpooled `npc.rs::axis_style127` drops it
-    /// (`let _ = out.hit_effect;`) and relies on the same death pass.
-    /// Residual: the cheer-expiry termination (`:43498-43500`) never
-    /// calls `HitEffect` in the C#, but the death batch pays the burst for
-    /// both terminations (the recorded a04-s068-2 modelling).
+    /// TRUE only for the floor-failure termination (`:43425`). The
+    /// cheer-expiry termination (`:43498-43500`) never calls `HitEffect`
+    /// in the C#, so it leaves this `false`; both callers set
+    /// `Npc::skip_death_hit_effect` for a `died && !hit_effect` outcome,
+    /// and `world_sim/npcs.rs`'s death pre-pass skips `HitEffect`
+    /// (`death_hit_effect_head`/`death_hit_effect_dispatch`, hence
+    /// `npc_hit_effect_d::town_pet_smoke_death`'s 25 dust + 4 gores + RNG)
+    /// when that flag is set. The floor failure still pays the burst.
     pub hit_effect: bool,
     /// The `SoundEngine.PlaySound` trackable cues — `(name, x, y)`.
     pub sounds: Vec<(&'static str, f32, f32)>,
-    /// The GiveRewerd item drop (`:43033`) — `(item_type, x, y)`; the
+    /// The GiveRewerd item drop (`:43521`) — `(item_type, x, y)`; the
     /// wiring's `Item.NewItem(Center, type, 1, -1)` pass.
     pub reward: Option<(i32, f32, f32)>,
-    /// The 696 `Lighting.AddLight(Center, 0.5, 0.3, 0.1)` (`:43017`).
+    /// The 696 `Lighting.AddLight(Center, 0.5, 0.3, 0.1)` (`:43505`).
     pub light: Option<(f32, f32, [f32; 3])>,
 }
 
@@ -198,16 +196,21 @@ fn distance(a: Vec2, b: Vec2) -> f32 {
 }
 
 /// The target slot's candidate — the style16 `target_of` fallback.
+/// `Main.player[target]` (`NPC.cs:43456`) indexes the fixed 256-slot C#
+/// array, so the read can never miss; the port's slice may be shorter (or
+/// empty in a test / front-end tick). An unset or out-of-range slot reads
+/// the inactive `npc_target::NO_TARGET` dummy (the fixed-array inactive
+/// slot at (0,0)) instead of panicking or aliasing a live player.
 fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandidate {
-    let i = if npc.target >= 0 && (npc.target as usize) < players.len() {
-        npc.target as usize
-    } else {
-        0
-    };
-    &players[i]
+    if npc.target >= 0 {
+        if let Some(p) = players.get(npc.target as usize) {
+            return p;
+        }
+    }
+    &NO_TARGET
 }
 
-/// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70111-70132`): the
+/// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70872-70893`): the
 /// strict test; null = solid, out-of-bounds = false (the catch).
 fn solid_tile_ij(world: &World, x: i32, y: i32) -> bool {
     if x < 0 || x >= world.width || y < 0 || y >= world.height {
@@ -225,7 +228,7 @@ fn solid_tile_ij(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// `Collision.SolidTiles(startX, endX, startY, endY)`
-/// (`Collision.cs:3455-3488`): out of bounds = solid; a null tile
+/// (`Collision.cs:3468-3501`): out of bounds = solid; a null tile
 /// returns false for the whole call; active && !inactive && solid &&
 /// !solidTop counts.
 fn solid_tiles(world: &World, x0: i32, x1: i32, y0: i32, y1: i32) -> bool {
@@ -251,7 +254,7 @@ fn solid_tiles(world: &World, x0: i32, x1: i32, y0: i32, y1: i32) -> bool {
     false
 }
 
-/// `CultistRitual.CheckFloor2` (`CultistRitual.cs:133-162`): the two
+/// `CultistRitual.CheckFloor2` (`GameContent/Events/CultistRitual.cs:133-162`): the two
 /// captor spots at `Centre tile ± 6` columns (i = -3, +3 step 2, the
 /// -1/+1 skip), each dropping j = -5..12 to the first
 /// solid-or-platform cell with the headroom test. Returns the two
@@ -295,7 +298,7 @@ fn check_floor2(world: &World, center: Vec2) -> Option<[(i32, i32); 2]> {
     }
 }
 
-/// `AI_127_Pal_TryUnpackNPC` (`NPC.cs:43041-43054`): the `(int)ai-1`
+/// `AI_127_Pal_TryUnpackNPC` (`NPC.cs:43529-43542`): the `(int)ai-1`
 /// slot must be in range AND active. The env's `captors` slice carries
 /// the per-slot active flag (the wiring resolves the index).
 fn pal_try_unpack(ai_value: f32, captors: &[Option<bool>]) -> bool {
@@ -309,7 +312,7 @@ fn pal_try_unpack(ai_value: f32, captors: &[Option<bool>]) -> bool {
     }
 }
 
-/// One fixed step of the aiStyle-127 arm (`NPC.cs:42929-43024`), in C#
+/// One fixed step of the aiStyle-127 arm (`NPC.cs:43412-43512`), in C#
 /// order. `npc_type` is the vanilla id (695/696) until the roster
 /// kinds land. The caller owns the movement integration and drains
 /// [`Style127Outcome`].

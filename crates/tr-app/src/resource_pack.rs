@@ -207,16 +207,55 @@ impl ResourcePack {
     /// rejected (the C# throws; the list catches and skips,
     /// `ResourcePackList.cs:110-113`/`:130-133`).
     pub(crate) fn from_dir(path: &Path) -> Option<Self> {
-        let text = std::fs::read_to_string(path.join("pack.json")).ok()?;
+        // `StreamReader` (`ResourcePack.cs:125-128`) defaults to
+        // `detectEncodingFromByteOrderMarks = true`: a UTF-8 BOM is stripped
+        // and a UTF-16 LE/BE BOM selects that encoding, so `serde_json` (which
+        // rejects a leading U+FEFF) sees the BOM-less text `JObject.Parse` does.
+        fn utf16_text(bytes: &[u8], big_endian: bool) -> Option<String> {
+            if bytes.len() % 2 != 0 {
+                return None;
+            }
+            let units: Vec<u16> = bytes
+                .chunks_exact(2)
+                .map(|c| {
+                    if big_endian {
+                        u16::from_be_bytes([c[0], c[1]])
+                    } else {
+                        u16::from_le_bytes([c[0], c[1]])
+                    }
+                })
+                .collect();
+            String::from_utf16(&units).ok()
+        }
+        fn decode_manifest(bytes: &[u8]) -> Option<String> {
+            let text = if let Some(rest) = bytes.strip_prefix(b"\xef\xbb\xbf") {
+                String::from_utf8(rest.to_vec()).ok()?
+            } else if let Some(rest) = bytes.strip_prefix(b"\xff\xfe") {
+                utf16_text(rest, false)?
+            } else if let Some(rest) = bytes.strip_prefix(b"\xfe\xff") {
+                utf16_text(rest, true)?
+            } else {
+                String::from_utf8(bytes.to_vec()).ok()?
+            };
+            Some(text.strip_prefix('\u{feff}').unwrap_or(&text).to_string())
+        }
+        let bytes = std::fs::read(path.join("pack.json")).ok()?;
+        let text = decode_manifest(&bytes)?;
         let v: serde_json::Value = serde_json::from_str(&text).ok()?;
-        // `jObject["Name"].Value<string>()` etc. (`:130-133`) — a missing
-        // key throws in the C# (NullReferenceException), caught by the
-        // list's try/catch: the pack is skipped here too. A primitive value
-        // is coerced to text (`Value<string>`: `123` -> `"123"`, `true` ->
-        // `"True"`), not only a JSON string.
-        let name = json_text(v.get("Name")?)?;
-        let description = json_text(v.get("Description")?)?;
-        let author = json_text(v.get("Author")?)?;
+        // `val["Name"].Value<string>()` etc. (`:130-133`): Newtonsoft's
+        // `Extensions.Value<string>(IEnumerable<JToken>)` returns null for a
+        // missing key and for an explicit JSON null, so the pack is still
+        // constructed with null metadata (`ResourcePackList.cs:102`/`:127`);
+        // empty string is the port's null. A primitive value is coerced to
+        // text (`Value<string>`: `123` -> `"123"`, `true` -> `"True"`); a
+        // non-scalar token makes the C# cast throw, so it still skips the pack.
+        let field = |key: &str| match v.get(key) {
+            None | Some(serde_json::Value::Null) => Some(String::new()),
+            Some(token) => json_text(token),
+        };
+        let name = field("Name")?;
+        let description = field("Description")?;
+        let author = field("Author")?;
         let ver = v.get("Version")?;
         let version = PackVersion {
             major: version_member(ver, "major")?,
@@ -322,7 +361,8 @@ pub(crate) struct ResourcePackList {
 /// (`ResourcePackList.cs:25-37`). The C# string keys use
 /// `Comparer<string>.Default` (culture-sensitive); the port compares ordinal
 /// bytes — a deliberate deviation for determinism (locale collation is not
-/// available here).
+/// available here; recorded in docs/ANALYSIS.md "The Workshop/ResourcePack
+/// screens").
 fn by_name_version_file(a: &ResourcePack, b: &ResourcePack) -> std::cmp::Ordering {
     a.name
         .cmp(&b.name)
@@ -817,6 +857,76 @@ mod tests {
             ResourcePack::from_dir(&root.join("bad")).is_none(),
             "an explicit null in a non-nullable int member raises"
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `LoadManifest` (`ResourcePack.cs:125-128`): `StreamReader` detects and
+    /// strips a UTF-8/UTF-16 BOM and decodes UTF-16 before `JObject.Parse`;
+    /// `serde_json::from_str` would reject a leading U+FEFF (AUDIT 4 c21089 /
+    /// c21090).
+    #[test]
+    fn manifest_with_a_bom_loads() {
+        let root = temp_root("bom");
+        let json =
+            r#"{"Name":"Bom","Description":"d","Author":"a","Version":{"major":1,"minor":0}}"#;
+        let mut utf8 = vec![0xEF, 0xBB, 0xBF];
+        utf8.extend_from_slice(json.as_bytes());
+        let mut utf16le = vec![0xFF, 0xFE];
+        for u in json.encode_utf16() {
+            utf16le.extend_from_slice(&u.to_le_bytes());
+        }
+        let mut utf16be = vec![0xFE, 0xFF];
+        for u in json.encode_utf16() {
+            utf16be.extend_from_slice(&u.to_be_bytes());
+        }
+        for (dir, bytes) in [("utf8", utf8), ("le", utf16le), ("be", utf16be)] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+            std::fs::write(root.join(dir).join("pack.json"), &bytes).unwrap();
+            let pack = ResourcePack::from_dir(&root.join(dir))
+                .unwrap_or_else(|| panic!("{dir} BOM manifest should load"));
+            assert_eq!(pack.name, "Bom");
+            assert_eq!((pack.version.major, pack.version.minor), (1, 0));
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `Extensions.Value<string>` (`ResourcePack.cs:130-132`): a missing key
+    /// or an explicit JSON null yields null without an exception, so the pack
+    /// loads with empty metadata; a non-scalar token still skips it (AUDIT 4
+    /// c21091 / c21092 / c21093).
+    #[test]
+    fn manifest_with_missing_or_null_metadata_still_loads() {
+        let root = temp_root("meta");
+        std::fs::create_dir_all(root.join("missing")).unwrap();
+        std::fs::write(
+            root.join("missing").join("pack.json"),
+            r#"{"Version":{"major":2,"minor":3}}"#,
+        )
+        .unwrap();
+        let p = ResourcePack::from_dir(&root.join("missing")).expect("missing metadata loads");
+        assert_eq!(
+            (p.name.as_str(), p.description.as_str(), p.author.as_str()),
+            ("", "", "")
+        );
+        assert_eq!(p.version.formatted(), "2.3");
+        std::fs::create_dir_all(root.join("null")).unwrap();
+        std::fs::write(
+            root.join("null").join("pack.json"),
+            r#"{"Name":null,"Description":null,"Author":null,"Version":{"major":1,"minor":0}}"#,
+        )
+        .unwrap();
+        let p = ResourcePack::from_dir(&root.join("null")).expect("null metadata loads");
+        assert_eq!(
+            (p.name.as_str(), p.description.as_str(), p.author.as_str()),
+            ("", "", "")
+        );
+        std::fs::create_dir_all(root.join("object")).unwrap();
+        std::fs::write(
+            root.join("object").join("pack.json"),
+            r#"{"Name":{"x":1},"Version":{"major":1,"minor":0}}"#,
+        )
+        .unwrap();
+        assert!(ResourcePack::from_dir(&root.join("object")).is_none());
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -795,7 +795,7 @@ pub use SPIKE as SANTA_SPIKE;
 /// `Projectile.cs:9143-9153`) — the
 /// Deerclops' rubble chunk (the aiStyle-1 flight).
 pub const DEERCLOPS_ICE_CHUNK: u16 = 962;
-/// `ProjectileID.FlamingWood` (325, `Projectile.cs:3249-3259`) — the
+/// `ProjectileID.FlamingWood` (325, `Projectile.cs:4216-4226`) — the
 /// Retinazer's shot.
 pub const FLAMING_WOOD: u16 = 325;
 // ---- The Frost Moon bosses' hostile shots (S1-F-13c wiring,
@@ -961,7 +961,7 @@ pub const FLYING_KNIFE: u16 = 491;
 /// Trap fires (`Projectile.cs:1854-1863` — the Wiring emission uses 98,
 /// `Wiring.cs:1786`).
 pub const TRAP_DART: u16 = 98;
-/// The Super Dart Trap's projectile (`Projectile.cs:2707-2716`).
+/// The Super Dart Trap's projectile (`Projectile.cs:2741-2750`).
 pub const TRAP_SUPERDART: u16 = 184;
 /// The Spiky Ball Trap's projectile (`Projectile.cs:2717-2727` — the C#
 /// `SpikyBallTrap = 185`, aiStyle 14, 14×14, `timeLeft = 900`; the WIRE-1
@@ -1007,7 +1007,7 @@ pub const BEACH_BALL: u16 = 155;
 /// `try_cancel_channel` already exempts 190). W4-d4.
 pub const MECHANICAL_PIRANHA: u16 = 190;
 /// The Venom Dart Trap's projectile (the C# `VenomDartTrap = 980`,
-/// `Projectile.cs:9330-9339`; the WIRE-1 legacy named it TRAP_SPIKY).
+/// `Projectile.cs:9384-9393`; the WIRE-1 legacy named it TRAP_SPIKY).
 pub const TRAP_VENOM_DART: u16 = 980;
 /// `ProjectileID.Explosives` (108) — the explosives tile's blast
 /// (`Projectile.cs:1953-1965`; aiStyle 16, the bomb family).
@@ -1204,7 +1204,7 @@ pub const TOXIC_CLOUD: u16 = 511;
 pub const TOXIC_CLOUD_2: u16 = 512;
 pub const TOXIC_CLOUD_3: u16 = 513;
 /// `ProjectileID.GasTrap` (1007, `ProjectileID.cs:2568`) — the dart trap's
-/// poison gas, aiStyle 92 (`Projectile.cs:9558-9569`), hostile AND friendly
+/// poison gas, aiStyle 92 (`Projectile.cs:9612-9623`), hostile AND friendly
 /// AND trap. W4-d10.
 pub const GAS_TRAP: u16 = 1007;
 /// `ProjectileID.ChlorophyteClaymoreSporeCloud` (1128,
@@ -1212,7 +1212,7 @@ pub const GAS_TRAP: u16 = 1007;
 /// (`Projectile.cs:10565-10579`), the idStatic-30 pair. W4-d10.
 pub const SPORE_CLOUD: u16 = 1128;
 /// `ProjectileID.NailFriendly` (514, `ProjectileID.cs:1582`) — the Nail
-/// Gun's nail, aiStyle 93 (`Projectile.cs:5841-5850`). W4-d10.
+/// Gun's nail, aiStyle 93 (`Projectile.cs:5878-5887`). W4-d10.
 pub const NAIL_FRIENDLY: u16 = 514;
 /// `ProjectileID.CoinPortal` (518, `ProjectileID.cs:1590`) — the Coin
 /// Gun's portal, aiStyle 94 (`Projectile.cs:5879-5888`). W4-d10.
@@ -1225,7 +1225,7 @@ pub const TOXIC_BUBBLE: u16 = 523;
 pub const ICHOR_SPLASH: u16 = 524;
 /// `ProjectileID.FlyingPiggyBank` (525, `ProjectileID.cs:1604`) — the
 /// Money Trough's flying piggy bank, aiStyle 97
-/// (`Projectile.cs:5953-5961`). W4-d10.
+/// (`Projectile.cs:5993-6001`). W4-d10.
 pub const FLYING_PIGGY_BANK: u16 = 525;
 /// `ProjectileID.CultistBossParticle` (526, `ProjectileID.cs:1606`) — the
 /// Lunatic Cultist's homing particle, aiStyle 98
@@ -3251,14 +3251,15 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 (false, -2, false, -1, 150, 0.8),
             ),
-            // `Projectile.cs:1522-1535` (72) / `:1674-1687` (86) /
-            // `:1688-1701` (87): 18x18, aiStyle 11, friendly, `light = 0.9f`,
-            // `tileCollide = false`, `penetrate = -1`, `timeLeft *= 5`,
-            // `ignoreWater`, `scale = 0.8f`, `netImportant` — NO alpha line
-            // (the stock 0, `:779`).
+            // `Projectile.cs:1552-1565` (72) / `:1705-1718` (86) /
+            // `:1719-1732` (87): 18x18 pre-scale, aiStyle 11, friendly, `light
+            // = 0.9f`, `tileCollide = false`, `penetrate = -1`, `timeLeft *=
+            // 5`, `ignoreWater`, `scale = 0.8f`, `netImportant` — NO alpha
+            // line (the stock 0, `:779`). Post-scale box `(int)(18 * 0.8f)`
+            // = 14x14 (`:10727-10728`).
             BLUE_FAIRY | PINK_FAIRY | GREEN_FAIRY => (
-                18.0,
-                18.0,
+                14.0,
+                14.0,
                 11,
                 -1,
                 TIME_LEFT_DEFAULT * 5,
@@ -3297,11 +3298,12 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 (false, -2, false, -1, 255, 1.0),
             ),
-            // `:3567-3577` — the Boxing Glove (271): 20x20, penetrate
-            // −1, alpha 255, melee, scale 1.2f.
+            // `:3601-3611` — the Boxing Glove (271): 20x20 pre-scale,
+            // penetrate −1, alpha 255, melee, scale 1.2f (post-scale box
+            // `(int)(20 * 1.2f)` = 24x24, `:10727-10728`).
             BOXING_GLOVE => (
-                20.0,
-                20.0,
+                24.0,
+                24.0,
                 13,
                 -1,
                 TIME_LEFT_DEFAULT,
@@ -3391,7 +3393,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 33.0, 30.0, 92, -1, TIME_LEFT_DEFAULT, 0, true, false, false,
                 (false, -2, true, 10, 255, 1.1),
             ),
-            // W4-d10 — the Gas Trap's poison gas (`Projectile.cs:9558-9569`):
+            // W4-d10 — the Gas Trap's poison gas (`Projectile.cs:9612-9623`):
             // 55×55 POST-SCALE (the 50×50 literal folded through the
             // `SetDefaults` tail, `:10727-10728`), aiStyle 92, hostile AND
             // friendly, penetrate −1, scale 1.1, trap, hide (no port field —
@@ -3412,7 +3414,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 33.0, 33.0, 92, -1, TIME_LEFT_DEFAULT, 0, false, false, false,
                 (false, -2, true, 30, 0, 1.1),
             ),
-            // W4-d10 — the Nail Gun's nail (`Projectile.cs:5841-5850`):
+            // W4-d10 — the Nail Gun's nail (`Projectile.cs:5878-5887`):
             // 10×10, aiStyle 93, penetrate 3, alpha 255, ranged; the stock
             // tileCollide/timeLeft. The AI is `ai_nail` + the 4×4
             // collision box (`:19962`).
@@ -3442,7 +3444,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 (false, -2, true, 10, 255, 1.0),
             ),
             // W4-d10 — the Money Trough's flying piggy bank
-            // (`Projectile.cs:5953-5961`): 30×24, aiStyle 97, tileCollide
+            // (`Projectile.cs:5993-6001`): 30×24, aiStyle 97, tileCollide
             // false, timeLeft 10800, drawLayer 3 (no port field); the
             // stock penetrate 1, no damage-class flag (the bank is a
             // friendly interactable, `IsInteractable` :78832).
@@ -3787,7 +3789,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // the `:24346-24352` velocity rotation is ported beside it.
             // S1-E-21h d75 part 5.
             MEOWMERE => (16.0, 16.0, 8, 5, TIME_LEFT_DEFAULT, 0, true, false, false, (true, 10, false, -1, 0, 1.0)),
-            // `Projectile.cs:10006-10021` — the phaseblade/phaser SMALL
+            // `Projectile.cs:10059-10074` — the phaseblade/phaser SMALL
             // group (1059-1064 + 1071/1075/1101): 38x38, aiStyle 3,
             // friendly (the pool's stock true), melee, `penetrate = -1`,
             // `netImportant`, `usesLocalNPCImmunity = true` +
@@ -3796,18 +3798,19 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // the arm writes no override (the 1101's `glowMask = 372` is
             // a draw-layer field with no port carrier). S1-E-21h d75
             // part 6 — the `IsAPhaseblade` set rows (`ProjectileID.cs:192`,
-            // 19 kinds; the 1073 trap is NOT in the set, `:10038-10046`).
+            // 19 kinds; the 1073 trap is NOT in the set, `:10091-10099`).
             1059..=1064 | 1071 | 1075 | 1101 => {
                 (38.0, 38.0, 3, -1, TIME_LEFT_DEFAULT, 0, true, false, false, (true, 10, false, -1, 0, 1.0))
             }
-            // `Projectile.cs:10022-10037` — the LARGE group (1065-1070 +
+            // `Projectile.cs:10075-10090` — the LARGE group (1065-1070 +
             // 1072/1076/1102): the same arm at 46x46 (the 1102's
             // `glowMask = 373` likewise rides the unported glow layer).
             1065..=1070 | 1072 | 1076 | 1102 => {
                 (46.0, 46.0, 3, -1, TIME_LEFT_DEFAULT, 0, true, false, false, (true, 10, false, -1, 0, 1.0))
             }
-            // `Projectile.cs:10047-10058` — the 1074 White Phaseblade's
-            // OWN arm: 46x46, the same flags, no glowMask write. The
+            // `Projectile.cs:10100-10111` — the 1074 Keybrand's OWN arm
+            // (`ProjectileID.Keybrand`; `WhitePhaseblade` is 1063): 46x46,
+            // the same flags, no glowMask write. The
             // phaser's Item7/Item182 cue pair rides `ai_boomerang`'s
             // kind-gated arms (the 1074 exception at every site).
             1074 => (46.0, 46.0, 3, -1, TIME_LEFT_DEFAULT, 0, true, false, false, (true, 10, false, -1, 0, 1.0)),
@@ -3887,21 +3890,23 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 (false, -2, false, -1, 255, 1.0),
             ),
-            // `Projectile.cs:1871-1883` — the laser: 4x4, the aiStyle-1
+            // `Projectile.cs:1871-1883` — the laser: 4x4 pre-scale, the aiStyle-1
             // flight, `penetrate = 3`, `extraUpdates = 2`, `timeLeft = 2700`
             // (the AI_037 arm overrides to 300 post-spawn), `alpha = 255`
-            // (`:1879`) and `scale = 1.8f` (`:1881`).
-            DESTROYER_LASER => (4.0, 4.0, 1, 3, 2700, 2, true, false, false,
+            // (`:1879`) and `scale = 1.8f` (`:1881`). Post-scale box
+            // `(int)(4 * 1.8f)` = 7x7 (`:10727-10728`).
+            DESTROYER_LASER => (7.0, 7.0, 1, 3, 2700, 2, true, false, false,
                 (false, -2, false, -1, 255, 1.8)),
-            // `Projectile.cs:1966-1977` — the SnowBallHostile (109): 10x10,
-            // aiStyle 10, hostile, `penetrate = -1`, `scale = 0.9f`, the
+            // `Projectile.cs:1966-1977` — the SnowBallHostile (109): 10x10
+            // pre-scale, aiStyle 10, hostile, `penetrate = -1`, `scale = 0.9f`
+            // (post-scale box `(int)(10 * 0.9f)` = 9x9, `:10727-10728`), the
             // stock 3600 life (the Balla's throw overrides it to 300,
             // `NPC.cs:29088`). `knockBack = 6f` is overridden by the throw's
             // `KnockBack: 0f` (`NPC.cs:29086`); `coldDamage`/`ranged` have no
             // port field (the damage-class flags, ANALYSIS S1-D-3q).
             SNOW_BALL_HOSTILE => (
-                10.0,
-                10.0,
+                9.0,
+                9.0,
                 10,
                 -1,
                 TIME_LEFT_DEFAULT,
@@ -5422,17 +5427,19 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // `penetrate = -1`, `timeLeft = 18000`, `netImportant` — the 238
             // twin; its rain cadence 10 / cap 1 ride the arm's kind match.
             BLOOD_CLOUD_RAINING => (54.0, 28.0, 45, -1, 18000, 0, false, false, false, RESET_STATE),
-            // W4-g2 (d5 F5) — `:3274-3288`: the blood drop: 4x40, aiStyle
+            // W4-g2 (d5 F5) — `:3274-3288`: the blood drop: 4x44 post-scale
+            // (4x40 base, `(int)(40 * 1.1f)`), aiStyle
             // 45, friendly, `penetrate = 2` (the 239's 5 does NOT carry
             // over), `timeLeft = 300`, `scale = 1.1f`, magic,
             // `extraUpdates = 1`, `ignoreWater`, the id-static 10 pair. The
             // arm pins alpha 100 (`:28099`).
-            BLOOD_RAIN => (4.0, 40.0, 45, 2, 300, 1, true, false, false, (false, -2, true, 10, 0, 1.1)),
+            BLOOD_RAIN => (4.0, 44.0, 45, 2, 300, 1, true, false, false, (false, -2, true, 10, 0, 1.1)),
             // W4-g2 (d5 F5) — `:3491-3502`: the hostile rain-cloud drop:
-            // 4x40, aiStyle 45, hostile, `penetrate = -1`, `timeLeft = 120`,
+            // 4x44 post-scale (4x40 base, `(int)(40 * 1.1f)`), aiStyle 45,
+            // hostile, `penetrate = -1`, `timeLeft = 120`,
             // `scale = 1.1f`, `extraUpdates = 1`, `ignoreWater`. No class
             // flag, no immunity pair — the arm pins rotation (`:28103`).
-            RAIN_NIMBUS => (4.0, 40.0, 45, -1, 120, 1, true, false, false, (false, -2, false, -1, 0, 1.1)),
+            RAIN_NIMBUS => (4.0, 44.0, 45, -1, 120, 1, true, false, false, (false, -2, false, -1, 0, 1.1)),
             // `:3664-3674` — the Golden Shower's stream: 32x32, aiStyle 12,
             // alpha 255, `penetrate = 5`, `extraUpdates = 2`, `ignoreWater`.
             GOLDEN_SHOWER => (32.0, 32.0, 12, 5, TIME_LEFT_DEFAULT, 2, true, false, false, (false, -2, false, -1, 255, 1.0)),
@@ -5442,9 +5449,10 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // `:4088-4097` — the Bat Scepter's bat: 16x16, aiStyle 36,
             // alpha 255, `timeLeft = 600` (the stock `penetrate = 1`).
             BAT_FRIENDLY => (16.0, 16.0, 36, 1, 600, 0, true, false, false, (false, -2, false, -1, 255, 1.0)),
-            // `:4287-4296` — the Razorpine's needle: 4x4, aiStyle 1,
+            // `:4287-4296` — the Razorpine's needle: 3x3 post-scale (4x4
+            // base, `(int)(4 * 0.8f)`), aiStyle 1,
             // `scale = 0.8f`, `extraUpdates = 1`.
-            PINE_NEEDLE_FRIENDLY => (4.0, 4.0, 1, 1, TIME_LEFT_DEFAULT, 1, true, false, false, (false, -2, false, -1, 0, 0.8)),
+            PINE_NEEDLE_FRIENDLY => (3.0, 3.0, 1, 1, TIME_LEFT_DEFAULT, 1, true, false, false, (false, -2, false, -1, 0, 0.8)),
             // `:4297-4307` — the Blizzard Staff's icicle: 10x10, aiStyle 1,
             // `tileCollide = false`, `extraUpdates = 1` (coldDamage — no slot
             // field yet).
@@ -5544,10 +5552,11 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // `:2434-2446` LightBeam — 16x16, melee, `penetrate = 2`, alpha
             // 255, local-immunity 10.
             LIGHT_BEAM => (16.0, 16.0, 27, 2, TIME_LEFT_DEFAULT, 0, true, false, false, (true, 10, false, -1, 255, 1.0)),
-            // `:2447-2456` NightBeam — the 32x32 rider with `scale = 1.2f`
+            // `:2447-2456` NightBeam — 38x38 post-scale (32x32 base,
+            // `(int)(32 * 1.2f)`) with `scale = 1.2f`
             // and light 0.5, alpha 255; no local-immunity pair (the port's
             // overlay leaves the row's own group alone).
-            NIGHT_BEAM => (32.0, 32.0, 27, 1, TIME_LEFT_DEFAULT, 0, true, false, false, (false, -2, false, -1, 255, 1.2)),
+            NIGHT_BEAM => (38.0, 38.0, 27, 1, TIME_LEFT_DEFAULT, 0, true, false, false, (false, -2, false, -1, 255, 1.2)),
             // `:2591-2600` EnchantedBeam — 16x16, melee, `penetrate = 1`,
             // light 0.2, alpha 255.
             ENCHANTED_BEAM => (16.0, 16.0, 27, 1, TIME_LEFT_DEFAULT, 0, true, false, false, (false, -2, false, -1, 255, 1.0)),
@@ -5590,12 +5599,6 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // friendly, melee, `tileCollide = false`, `ignoreWater` (the
             // overlay below). The stock penetrate 1 / timeLeft 3600 stand.
             FLAMING_JACK => (30.0, 30.0, 55, 1, TIME_LEFT_DEFAULT, 0, false, false, false, RESET_STATE),
-            // W4-d6 — `:4215-4225` FlamingScythe (329): 80x80, aiStyle 56,
-            // hostile (the spawn_hostile seam), `penetrate = -1`,
-            // `tileCollide = false`, `timeLeft = 420`, `light = 0.25f`
-            // (`set_defaults_light` below). ai0/ai1 carry the blade's
-            // rotation/spriteDirection (`NPC.cs:33230`'s trailing args).
-
             // W4-d6 — `:4487-4496` WaterGun (358): 18x18, aiStyle 60,
             // alpha 255, `penetrate = -1`, `extraUpdates = 2`, `ignoreWater`
             // (the overlay below); the stock tileCollide true — the 1x1
@@ -7056,7 +7059,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
 
 
 
-            // `Projectile.cs:9558-9569` — the Gas Trap's gas (1007):
+            // `Projectile.cs:9612-9623` — the Gas Trap's gas (1007):
             // 50x50, aiStyle 92, hostile AND friendly (the port's
             // friendly default stands; the contact damage is refused by
             // `Damage_CanDealDamage` `:12448` — the gas buff is the
@@ -9231,6 +9234,9 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 | BALL_OF_FIRE | MAGIC_MISSILE | GREEN_LASER | WATER_BOLT | FLAMELASH
                 | DEMON_SCYTHE | RAINBOW_ROD_BULLET | ICE_BLOCK | PURPLE_LASER
                 | CRYSTAL_STORM | CURSED_FLAME_FRIENDLY
+                // `Projectile.cs:10445-10456` — the Daybloom Staff's shard
+                // (1114) sets `magic = true` (`:10454`).
+                | 1114
                 | GEM_BOLT_AMETHYST | GEM_BOLT_TOPAZ | GEM_BOLT_SAPPHIRE | GEM_BOLT_EMERALD
                 | GEM_BOLT_RUBY | GEM_BOLT_DIAMOND | GEM_BOLT_AMBER
                 | UNHOLY_TRIDENT | UNHOLY_TRIDENT_HOSTILE
@@ -10689,11 +10695,11 @@ mod tests {
 
     /// S1-E-21h d75 part 6 — the 19 phaseblade/phaser rows
     /// (`ProjectileID.cs:192`'s `IsAPhaseblade` set): the small group
-    /// (`Projectile.cs:10006-10021`, 38x38) and the large group
-    /// (`:10022-10037`, 46x46) + the 1074's own arm (`:10047-10058`,
+    /// (`Projectile.cs:10059-10074`, 38x38) and the large group
+    /// (`:10075-10090`, 46x46) + the 1074 Keybrand's own arm (`:10100-10111`,
     /// 46x46) — all aiStyle 3, melee, `penetrate = -1`, local immunity
     /// 10, `netImportant`; the stock reset stands. The 1073 trap
-    /// (`:10038-10046`) is NOT in the set and stays rowless.
+    /// (`:10091-10099`) is NOT in the set and stays rowless.
     #[test]
     fn s1_e_21h_d75_p6_the_phaseblade_rows_are_the_verbatim_groups() {
         for kind in [1059u16, 1060, 1061, 1062, 1063, 1064, 1065, 1066, 1067,
@@ -10720,7 +10726,7 @@ mod tests {
             assert!(!d.ignore_water, "kind {kind}");
             assert!(spawnable_kinds().contains(&kind), "kind {kind} packs");
         }
-        // The 1073 DartTrap shot is NOT a phaseblade (`:10038-10046`:
+        // The 1073 DartTrap shot is NOT a phaseblade (`:10091-10099`:
         // 10x10 aiStyle 1 hostile trap) — but it has its own row (a06-d103-2).
         let dart = proj_data(1073).expect("the 1073 row");
         assert_eq!((dart.w, dart.h), (10.0, 10.0), ":10093-10094");
@@ -10927,9 +10933,10 @@ mod tests {
             // `:3263-3273` — the settled blood cloud (the 238 twin).
             (BLOOD_CLOUD_RAINING, 54.0, 28.0, 45, -1, 18000, 0, false, 0, 1.0),
             // `:3274-3288` — the blood drop: penetrate 2, NOT the 239's 5.
-            (BLOOD_RAIN, 4.0, 40.0, 45, 2, 300, 1, true, 0, 1.1),
-            // `:3491-3502` — the hostile nimbus drop.
-            (RAIN_NIMBUS, 4.0, 40.0, 45, -1, 120, 1, true, 0, 1.1),
+            // 4x44 post-scale (`(int)(40 * 1.1f)`), scale 1.1.
+            (BLOOD_RAIN, 4.0, 44.0, 45, 2, 300, 1, true, 0, 1.1),
+            // `:3491-3502` — the hostile nimbus drop, 4x44 post-scale.
+            (RAIN_NIMBUS, 4.0, 44.0, 45, -1, 120, 1, true, 0, 1.1),
             // `:3793-3803` — the hostile beam.
             (SHADOWBEAM_HOSTILE, 4.0, 4.0, 48, -1, 100, 100, true, 0, 1.0),
             // `:3804-3814` — the hostile bolt.

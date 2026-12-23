@@ -3343,6 +3343,19 @@ pub fn town_npc_ai(
         npc.local_ai[3] += 1.0;
         npc.facing = 1;
         npc.sprite_dir = 1;
+        // `:55764-55765` — `GetMagicAuraColor().ToVector3()` at full amount,
+        // added BEFORE the `ai[1] <= 0` reset below (`:55766`). Pushed
+        // sim-side in-tick onto `wants_ai_light` at the C# AddLight point
+        // (audit 4 c12629: the post-tick draw feed read the reset state one
+        // tick late).
+        if let Some(rgb) = crate::npc_lights_b::magic_aura_color(net_id, npc.variation_index) {
+            let (cw, ch) = npc.size();
+            npc.wants_ai_light.push((
+                ((npc.x + cw / 2.0) / 16.0) as i32,
+                ((npc.y + ch / 2.0) / 16.0) as i32,
+                rgb,
+            ));
+        }
         if npc.ai[1] <= 0.0 {
             npc.ai[0] = 0.0;
             npc.ai[1] = 480.0;
@@ -4939,7 +4952,16 @@ fn town_attack_magic(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRandom, 
             });
         }
     }
-    // `:55614-55618` — the magic aura light: the light task's.
+    // `:55614-55618` — the magic aura light under `if (num67 > 0f)`:
+    // `GetMagicAuraColor().ToVector3() * num67` (`num67 = 1f` at `:55471`,
+    // never rewritten in the arm). Pushed sim-side in-tick onto
+    // `wants_ai_light` BEFORE the `ai[1] <= 0` reset below (`:55619`), at
+    // the C# AddLight point (audit 4 c12629: the post-tick draw feed read
+    // the reset state one tick late).
+    if let Some(rgb) = crate::npc_lights_b::magic_aura_color(net_id, npc.variation_index) {
+        npc.wants_ai_light
+            .push(((cx / 16.0) as i32, (cy / 16.0) as i32, rgb));
+    }
     if npc.ai[1] <= 0.0 {
         npc.ai[0] = if npc.local_ai[2] == 8.0 && c.flag17 { 8.0 } else { 0.0 };
         npc.ai[1] = cooldown as f32 + rng.next_max(cd_rand) as f32;

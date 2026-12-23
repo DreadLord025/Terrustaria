@@ -1,27 +1,27 @@
 //! The in-game options window — `IngameOptions` (`decompiled/Terraria/IngameOptions.cs`,
-//! drawn from `Main.DrawInterface_11_IngameOptionsMenu`, `Main.cs:46160-46168`).
+//! drawn from `Main.DrawInterface_11_IngameOptionsMenu`, `Main.cs:47393-47402`).
 //!
 //! The vanilla window is a 670x480 panel split in two columns
-//! (`IngameOptions.Draw`, `IngameOptions.cs:103-1441`):
+//! (`IngameOptions.Draw`, `IngameOptions.cs:113-1466`):
 //!
 //! * the **left** column is the navigation list — `General`, `Interface`, `Video`,
 //!   `Controls`, plus the action rows `Keybinds`, `Achievements`, `Close Menu`,
-//!   `Save & Exit` (`:214-330`; the `Invite Friends` row is gated by
+//!   `Save & Exit` (`:224-318`; the `Invite Friends` row is gated by
 //!   `flag5 = Main.netMode != 0` (`:188`, `num9 = 5 + (flag5 ? 1 : 0) + 2`
 //!   `:190`) and stays out — AGENTS.md
 //!   non-goals, so the port's eight rows are the vanilla's no-social count);
 //! * the **right** column is the selected category's page, one row per setting
-//!   (`:400-1441`, 17/14/14/15 slots by `num11` at `:296-330`).
+//!   (`:411-1466`, 17/14/14/15 slots by `num13` at `:326-354`).
 //!
 //! Both columns animate a per-row scale towards a hover plateau — the left
-//! `0.7..0.8` at `0.01`/frame (`:157-199`), the right by the same rule against the
-//! per-category `num4/num5/num6` (`:333-390`), with the locale shrink the vanilla
-//! applies for the long translated labels (`:105-120`, `:345-357`).
+//! `0.7..0.8` at `0.01`/frame (`:160-221`), the right by the same rule against the
+//! per-category `num5/num6/num7` (`:326-400`), with the locale shrink the vanilla
+//! applies for the long translated labels (`:120-123`, `:355-369`).
 //!
 //! The port mounts every row whose setting exists in [`crate::settings::Settings`].
 //! The Video page's two display rows are live too: they drive the winit window
 //! through [`DisplayState`] (the C# `Main.PendingResolutionWidth/Height` +
-//! `Main.ToggleFullScreen`/`Main.SetResolution`, `:876-908`). Rows the port does
+//! `Main.ToggleFullScreen`/`Main.SetResolution`, `:899-934`). Rows the port does
 //! not model are the vanilla's disabled-until-implemented rows and are listed in
 //! `docs/ANALYSIS.md` "The in-game options window (M7-UI-4)".
 
@@ -33,31 +33,31 @@ use glam::Vec2;
 use tr_core::localization::GameCulture;
 use tr_render::SpriteRenderer;
 
-/// The C# panel size (`IngameOptions.cs:126`'s `new Vector2(670f, 480f)`).
+/// The C# panel size (`IngameOptions.cs:140`'s `new Vector2(670f, 480f)`).
 pub const PANEL_W: f32 = 670.0;
 pub const PANEL_H: f32 = 480.0;
 /// `num4 = 20` (`:142`) — the padding and the left/right layout unit.
 const PAD: f32 = 20.0;
 
-/// The left column's label anchor: `vector4.X = vector3.X + vector2.X / 4f`
-/// (`:207`) and `vector4.Y = vector3.Y + num4 * 5 / 2` (`:208`).
+/// The left column's label anchor: `vector4 = new Vector2(vector3.X + vector2.X / 4f,
+/// vector3.Y + (float)(num4 * 5 / 2))` (`:191`).
 pub const LEFT_ANCHOR_X: f32 = PANEL_W / 4.0;
 pub const COLUMN_ANCHOR_Y: f32 = PAD * 5.0 / 2.0;
 /// The left column's row offset denominator is `num9 + 1` with
-/// `num9 = 5 + 2 = 7` (`:190-193`: the five categories + `Close Menu` + `Save &
+/// `num9 = 5 + 2 = 7` (`:190-192`: the five categories + `Close Menu` + `Save &
 /// Exit` + the achievements row, without the social invite arm).
 pub const LEFT_SLOTS: usize = 8;
-/// The right column's label anchor: `vector6.X = vector3.X + vector2.X * 3f / 4f`
-/// (`:359`), `vector6.Y = vector3.Y + num4 * 5 / 2` (`:360`).
+/// The right column's label anchor: `vector6 = new Vector2(vector3.X + vector2.X * 3f / 4f,
+/// vector3.Y + (float)(num4 * 5 / 2))` (`:371`).
 pub const RIGHT_ANCHOR_X: f32 = PANEL_W * 3.0 / 4.0;
 
 /// `num` — the 70 px the C# shoves the right column left when a value bar is
 /// drawn on its row (`vector6.X -= num`, `:417`, returned by `:418`).
 const BAR_SHIFT: f32 = 70.0;
 
-/// The C# `num11` — the right column's slot count per category (`:296-330`).
+/// The C# `num13` — the right column's slot count per category (`:326-354`).
 /// The video page draws 15 rows into a 14-slot pitch and compensates with its own
-/// `vector7.Y -= 2f` (`:362-365`); both quirks are kept verbatim.
+/// `vector7.Y -= 2f` (`:373-376`); both quirks are kept verbatim.
 pub fn right_slots(category: u8) -> usize {
     match category {
         0 => 17,
@@ -67,13 +67,13 @@ pub fn right_slots(category: u8) -> usize {
     }
 }
 
-/// `IngameOptions.DrawLeftSide`'s scale band (`:1457-1481`): `minscale` and
+/// `IngameOptions.DrawLeftSide`'s scale band (`:1484-1508`): `minscale` and
 /// `maxscale` default to 0.7/0.8 at `scalespeed = 0.01`.
 pub const LEFT_SCALE_MIN: f32 = 0.7;
 pub const LEFT_SCALE_MAX: f32 = 0.8;
 pub const LEFT_SCALE_SPEED: f32 = 0.01;
 
-/// The left column's row labels, in the C# order (`:214-330`):
+/// The left column's row labels, in the C# order (`:224-318`):
 /// `Lang.menu[114]` General, `[210]` Interface, `[63]` Video, `[218]` Controls,
 /// `[66]` Controls→keybinds, `[131]` Achievements, `[118]` Close Menu,
 /// `Lang.inter[35]` Save & Exit.
@@ -121,28 +121,28 @@ pub const LEFT_ROWS: [LeftRow; 8] = [
 ];
 
 /// One left-column navigation row (`IngameOptions.DrawLeftSide`'s caller args,
-/// `:214-330`).
+/// `:224-318`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LeftRow {
-    /// The `Lang.menu[i]` key (`:214-306`).
+    /// The `Lang.menu[i]` key (`:225-307`).
     pub menu: Option<u16>,
-    /// The `Lang.inter[i]` key (`:311`'s Save & Exit).
+    /// The `Lang.inter[i]` key (`:307`'s Save & Exit).
     pub inter: Option<u16>,
     pub action: LeftAction,
 }
 
-/// What a left row does on click (`:219-330`).
+/// What a left row does on click (`:224-318`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LeftAction {
-    /// `IngameOptions.category = n` + `SoundEngine.PlaySound(10)` (`:222`).
+    /// `IngameOptions.category = n` + `SoundEngine.PlaySound(10)` (`:230-231`).
     Category(u8),
-    /// `Close()` + `IngameFancyUI.OpenKeybinds()` (`:252-256`) — M7-UI-5.
+    /// `Close()` + `IngameFancyUI.OpenKeybinds()` (`:270-271`) — M7-UI-5.
     Keybinds,
-    /// `Close()` + `IngameFancyUI.OpenAchievements()` (`:288-292`).
+    /// `Close()` + `IngameFancyUI.OpenAchievements()` (`:293-294`).
     Achievements,
-    /// `Close()` (`:295-299`).
+    /// `Close()` (`:303-304`).
     Close,
-    /// `Close()` + `Main.menuMode = 10` + `WorldGen.SaveAndQuit()` (`:300-310`).
+    /// `Close()` + `Main.menuMode = 10` + `WorldGen.SaveAndQuit()` (`:312-315`).
     SaveAndExit,
 }
 
@@ -163,7 +163,7 @@ pub enum Label {
     Inter(u16),
     /// A `Language.GetTextValue(key)` row.
     Text(&'static str),
-    /// A bare `""` spacer (`:507`, `:602`, `:686`).
+    /// A bare `""` spacer (`:518`, `:613`, `:698`).
     Blank,
 }
 
@@ -171,7 +171,7 @@ pub enum Label {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowAct {
     /// A section caption (`Lang.menu[65]` Volume, `GameUI.Gameplay`, …): drawn,
-    /// `skipRightSlot = true`, never clickable (`:404-406`).
+    /// `skipRightSlot = true`, never clickable (`:414-415`).
     Header,
     /// A `DrawValueBar` row.
     Bar(Bar),
@@ -182,21 +182,21 @@ pub enum RowAct {
     Toggle(Toggle),
     /// A multi-state row (`Lang.menu[247 + mode]`, `Lang.menu[59 + qaStyle]`, …).
     Cycle(Cycle),
-    /// A live display-mode row (`IngameOptions.cs:876-908`): the window-mode
+    /// A live display-mode row (`IngameOptions.cs:899-934`): the window-mode
     /// switch and the resolution cycle.
     Display(DisplayRow),
 }
 
-/// The Video page's live display rows (`IngameOptions.cs:876-908`; the
+/// The Video page's live display rows (`IngameOptions.cs:899-934`; the
 /// borderless row is the later Settings menu's, `Main.cs:50196-50204`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DisplayRow {
     /// `Main.graphics.IsFullScreen ? Lang.menu[49] : Lang.menu[50]` →
-    /// `Main.ToggleFullScreen()` (`:876-883`, `Main.cs:66253-66261`).
+    /// `Main.ToggleFullScreen()` (`:899-910`, `Main.cs:66253-66261`).
     Fullscreen,
     /// `Lang.menu[51] + ": " + Main.PendingResolutionWidth + "x" +
     /// Main.PendingResolutionHeight` → the `Main.displayWidth/Height` cycle +
-    /// `Main.SetResolution` (`:885-908`, `:66263-66360`).
+    /// `Main.SetResolution` (`:911-934`, `:66263-66360`).
     Resolution,
     /// `Main.PendingBorderlessState` toggle + `Main.screenBorderless` apply
     /// (`Main.cs:50198-50224`). 1.4.5.8's in-game page has no such row; the
@@ -363,7 +363,7 @@ pub fn page(category: u8) -> &'static [Row] {
     }
 }
 
-/// The `General` page (`:400-689`, `num11 = 17`).
+/// The `General` page (`:411-701`, `num13 = 17`).
 static GENERAL: &[Row] = &[
     // 0 `Lang.menu[65]` "Volume" (`:403`).
     Row {
@@ -459,7 +459,7 @@ static GENERAL: &[Row] = &[
     },
 ];
 
-/// The `Interface` page (`:690-872`, `num11 = 14`).
+/// The `Interface` page (`:702-898`, `num13 = 14`).
 static INTERFACE: &[Row] = &[
     // 0 pickup text (`:693`).
     Row {
@@ -535,8 +535,8 @@ static INTERFACE: &[Row] = &[
     },
 ];
 
-/// The `Video` page (`:873-1064`, `num11 = 14` and 15 drawn rows — the vanilla's
-/// own `vector7.Y -= 2f` compensation at `:362-365`).
+/// The `Video` page (`:899-1091`, `num13 = 14` and 15 drawn rows — the vanilla's
+/// own `vector7.Y -= 2f` compensation at `:373-376`).
 static VIDEO: &[Row] = &[
     // 0 windowed/fullscreen (`:876-884`): `Main.ToggleFullScreen()`, the label
     // flips between `Lang.menu[49]` and `[50]` on the live window state.
@@ -618,7 +618,7 @@ static VIDEO: &[Row] = &[
     },
 ];
 
-/// The `Controls` page (`:1065-1441`, `num11 = 15`): the cursor-colour block
+/// The `Controls` page (`:1092-1456`, `num13 = 15`): the cursor-colour block
 /// (`:1075-1197`), the border-colour block (`:1198-1358`), the lock-on row
 /// (`:1359-1380`) and the three smart-cursor rows (`:1381-1407`). The colour
 /// rows draw **blank labels** in the C# (the bars carry the meaning); the

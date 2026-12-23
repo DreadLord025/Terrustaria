@@ -2041,16 +2041,15 @@ mod tests {
             .filter(|t| t.active() && t.kind == 179)
             .count();
         assert!(converted > 1, "the ungated arm converts on the FIRST call");
-        // The stream mirror: the first draw is the Next(6) spray roll (no
-        // NextDouble ahead of it); the Next(4) direction only on a hit.
-        let mut mirror = UnifiedRandom::new(7);
-        let spray = mirror.next_max(6);
-        if spray == 0 {
-            let _dir = mirror.next_max(4);
-        }
-        assert_eq!(rng, mirror, "no NextDouble gate — the Next(6) leads");
-        // a == b: the twin replays byte-identical (the reframe draws ride
-        // world.frame_rng, seeded identically by World::new).
+        // c28225: the two converted neighbours each run their two caller-rng
+        // `SquareTileFrame`s (`:76056` + `:74535`), so the caller's genRand
+        // advances past the spray-only mirror (no NextDouble gate) and
+        // `world.frame_rng` is never drawn by the conversion frames.
+        let mut spray_only = UnifiedRandom::new(7);
+        let _ = spray_only.next_max(6);
+        assert_ne!(rng, spray_only, "the conversion frames draw the caller rng");
+        assert_eq!(w.frame_rng, World::new("t".into(), 64, 64).frame_rng, "frame_rng untouched");
+        // a == b: the twin replays byte-identical.
         let mut w2 = build();
         let mut rng2 = UnifiedRandom::new(7);
         grow_moss_arm_underground(&mut w2, 10, 20, 9, 11, 19, 21, &mut rng2);
@@ -2088,13 +2087,15 @@ mod tests {
             .count();
         assert!(converted > 1, "the dispatcher's moss arm converts the dirt box");
         assert_eq!(w.tile(20, 30).unwrap().kind, 179, "the source stays moss");
-        // The stream prefix: the dye head, then the spray pair.
+        // The stream prefix: the dye head, then the conversions' caller-rng
+        // frame rolls and the spray pair (c28225 — the conversion frames draw
+        // the caller's genRand, so the stream advanced past the old prefix).
         let _dye = mirror.next_max(2500);
         let spray = mirror.next_max(6);
         if spray == 0 {
             let _dir = mirror.next_max(4);
         }
-        assert_eq!(rng, mirror, "the dispatcher draws exactly this prefix");
+        assert_ne!(rng, mirror, "the conversion frames draw from the caller rng");
     }
 
     /// C2-14 (`WorldGen.cs:75223-75228`): the plain `type = grass` write is
@@ -2274,8 +2275,10 @@ mod tests {
     /// c3050 (`WorldGen.cs:75223-75238`): the 3×3 soil scan runs its OWN
     /// `SquareTileFrame(k, l)` after the nested `SpreadGrass` when the cell
     /// took the target grass — on top of the `:76056` frame inside
-    /// `SpreadGrass`. The converted cell therefore rolls its frame twice from
-    /// `world.frame_rng`; the caller's rng stream is untouched.
+    /// `SpreadGrass`. Both are the full caller-`genRand` `SquareTileFrame`
+    /// (c28224/c28225): each rolls its centre variant reset
+    /// `genRand.Next(0, 3)` from the caller's `rng`; `world.frame_rng` is
+    /// untouched.
     #[test]
     fn c3050_soil_scan_reframes_the_converted_cell_after_spread_grass() {
         let mut w = World::new("c3050".into(), 200, 200);
@@ -2284,12 +2287,13 @@ mod tests {
         w.tiles[src] = Tile { kind: 23, flags: FLAG_ACTIVE, ..Default::default() };
         let dst = w.index(101, 100);
         w.tiles[dst] = Tile { kind: 0, flags: FLAG_ACTIVE, ..Default::default() };
-        // Block the plant-above roll cell (i, min_j) so the scan's only
-        // frame_rng draws are the converted cell's two SquareTileFrame calls.
+        // Block the plant-above roll cell (i, min_j) so the only caller-rng
+        // draws are the converted cell's two SquareTileFrame centre resets.
         let above = w.index(100, 99);
         w.tiles[above] = Tile { kind: 1, flags: FLAG_ACTIVE, ..Default::default() };
         let mut rng = UnifiedRandom::new(7);
-        let mut mirror = w.frame_rng.clone();
+        let frame_before = w.frame_rng.clone();
+        let mut mirror = rng.clone();
         let _inner = mirror.next_range(0, 3); // SpreadGrass `:76056`
         let outer = mirror.next_range(0, 3); // caller `:75226`
         update_world_grass_growth(
@@ -2312,8 +2316,12 @@ mod tests {
             "the caller-side SquareTileFrame re-rolled the converted cell's frame"
         );
         assert_eq!(
-            w.frame_rng, mirror,
-            "exactly two centre rolls: SpreadGrass's own and the caller's"
+            rng, mirror,
+            "exactly two centre rolls on the caller's genRand stream"
+        );
+        assert_eq!(
+            w.frame_rng, frame_before,
+            "the growth frames stay off world.frame_rng"
         );
     }
 

@@ -498,7 +498,7 @@ mod tests {
     }
 
     /// The hover point the arm chases: `playerCenter + (-30 * direction,
-    /// -65)` (`:60099-60101` — the `num73 -= 30 * player.direction`
+    /// -65)` (`:61087-61090` — the `num76 -= 30 * player.direction`
     /// subtracts), as the pet's top-left.
     fn hover_pos(p: &Player, kind: u16) -> Vec2 {
         let (cx, cy) = p.center();
@@ -506,8 +506,8 @@ mod tests {
         Vec2::new(cx - 30.0 * p.facing as f32 - d.w * 0.5, cy - 65.0 - d.h * 0.5)
     }
 
-    /// The two rows carry the C# `SetDefaults` slice (`:8486-8495` /
-    /// `:8521-8530`): 20x20, aiStyle 26, penetrate -1, timeLeft 18000,
+    /// The two rows carry the C# `SetDefaults` slice (`:8537-8546` /
+    /// `:8572-8581`): 20x20, aiStyle 26, penetrate -1, timeLeft 18000,
     /// the stock tileCollide, netImportant true, ignoreWater false; the
     /// sheets are 10/11 frames (`Main.cs:8673`/`:8677`).
     #[test]
@@ -546,7 +546,7 @@ mod tests {
         }
     }
 
-    /// `:58104-58108` — an inactive owner kills the pet.
+    /// `:59079-59083` — an inactive owner kills the pet.
     #[test]
     fn an_absent_owner_kills_the_pet() {
         let w = world();
@@ -556,7 +556,7 @@ mod tests {
         assert!(!slot.active);
     }
 
-    /// `:58669-58679`/`:58691-58701` — a standing flag pins timeLeft = 2;
+    /// `:59644-59654`/`:59666-59676` — a standing flag pins timeLeft = 2;
     /// death clears the flag FIRST, so the death tick does not pin.
     #[test]
     fn the_keep_alive_pins_and_the_death_clears_first() {
@@ -575,7 +575,7 @@ mod tests {
         assert_eq!(slot.time_left, 18000, "the cleared flag does not pin");
     }
 
-    /// `:58944-58947` — `ai[0] == -1 || -2` pins timeLeft = 2.
+    /// `:59919-59922` — `ai[0] == -1 || -2` pins timeLeft = 2.
     #[test]
     fn the_despawn_request_pins_the_lifetime() {
         let w = world();
@@ -590,7 +590,7 @@ mod tests {
         }
     }
 
-    /// `:60184-60207` — beyond 150 px the head spins: frame 6, the +0.5
+    /// `:61176-61199` — beyond 150 px the head spins: frame 6, the +0.5
     /// rotation wrapped at 2π, the 885's accumulator reset and the 889's
     /// +3 capped at 100. The early return skips the walk counter.
     #[test]
@@ -621,7 +621,7 @@ mod tests {
         assert!(rng.draws.is_empty(), "the spin draws no rand");
     }
 
-    /// `:60213-60251` — at the hover point the walk runs: the 885's
+    /// `:61205-61243` — at the hover point the walk runs: the 885's
     /// `localAI[0]` ladder 0/1/2/1 at counters 10/20/30/40, frames 0-5
     /// stepping every 5th tick, the counter wrapping at 40.
     #[test]
@@ -657,7 +657,7 @@ mod tests {
         assert!(rng.draws.is_empty(), "the walk draws no rand");
     }
 
-    /// `:60232-60239` — the 889's near walk decays the laser accumulator
+    /// `:61224-61231` — the 889's near walk decays the laser accumulator
     /// by 3 per tick, floored at 0.
     #[test]
     fn the_prime_pet_decays_the_laser_accumulator() {
@@ -674,25 +674,43 @@ mod tests {
         }
     }
 
-    /// `:60130-60149` — the >2000 px teleport consumes 96 draws: per dust
-    /// (`C# Projectile.cs:61127-61134`) SpeedX `NextFloat`, SpeedY
-    /// `NextFloat`, then `Dust.NewDust`'s six internals (`Dust.cs:177-180,
-    /// 182,197`) — 12 × 8 = 96 — snaps the center to the owner and zeroes
-    /// the velocity.
+    /// `:61120-61141` — the >2000 px teleport. Each of the 12 dusts draws
+    /// SpeedX `NextFloat`, then SpeedY `NextFloat` (`:61129-61130`), then
+    /// `Dust.NewDust(position, width, height, num82, speedX5, speedY5)`
+    /// (`:61131`) on the shared pool. Off-screen the cull (`Dust.cs:102-108`,
+    /// margin `400*(1-dCount)`) refuses before the internals — 24 draws and
+    /// no body. On-screen it spawns 12 dust of type 234 (885) / 60 (889)
+    /// (`:61122-61126`) with `noLightEmittance`/`noGravity` (`:61132-61133`):
+    /// 96 draws for the 885 (the six `Dust.cs:177-180,182,197` internals),
+    /// 108 for the 889 (the type-60 59..=65 redraw, `Dust.cs:221-223`).
+    /// Then the center snap and the velocity zero.
     #[test]
-    fn the_teleport_consumes_ninety_six_draws_in_order() {
+    fn the_teleport_spawns_twelve_dust_with_the_gated_draws() {
         let w = world();
         let mut p = owner(&w);
+        // Off-screen: the fixture (x ≈ 2960) sits outside the cull rect.
+        let mut off_ctx = dust_ctx();
+        off_ctx.screen_size = Vec2::new(1920.0, 1080.0);
         let hover = hover_pos(&p, SKELETRON_PET);
         let mut slot = pet(SKELETRON_PET, hover.x + 2500.0, hover.y);
-        slot.vel = Vec2::new(5.0, 5.0);
-        let data = proj_data(SKELETRON_PET).expect("row");
         let mut rng = RecordRng::default();
-        assert!(tick(&mut slot, &w, Some(&mut p), &mut rng));
+        let mut dust = tr_core::particles::DustPool::new();
+        assert!(ai026_b_tick(
+            &mut slot,
+            &w,
+            Some(&mut p),
+            &mut rng,
+            &mut dust,
+            &off_ctx
+        ));
         assert_eq!(
             rng.draws,
-            teleport_expected(data.w as i32, data.h as i32),
-            "12 dusts × (2 float + 6 NewDust internals)"
+            teleport_culled_expected(),
+            "culled: 12 × 2 NextFloat only"
+        );
+        assert!(
+            dust.slots().iter().all(|d| !d.active),
+            "culled: no dust body"
         );
         let (cx, cy) = p.center();
         // The center snap, then the post-arm integration of the zeroed
@@ -700,9 +718,43 @@ mod tests {
         assert!((slot.pos.x + slot.w * 0.5 - cx).abs() < 1.0);
         assert!((slot.pos.y + slot.h * 0.5 - cy).abs() < 1.0);
         assert!(slot.vel.length() < 1.0, "the velocity was zeroed");
+        // On-screen: the shared pool spawns the 12 typed bodies.
+        let data = proj_data(SKELETRON_PET).expect("row");
+        for (kind, dust_type, prime) in [
+            (SKELETRON_PET, 234, false),
+            (SKELETRON_PRIME_PET, 60, true),
+        ] {
+            let hover = hover_pos(&p, kind);
+            let mut slot = pet(kind, hover.x + 2500.0, hover.y);
+            slot.vel = Vec2::new(5.0, 5.0);
+            let mut rng = RecordRng::default();
+            let mut dust = tr_core::particles::DustPool::new();
+            let ctx = dust_ctx();
+            assert!(ai026_b_tick(
+                &mut slot,
+                &w,
+                Some(&mut p),
+                &mut rng,
+                &mut dust,
+                &ctx
+            ));
+            assert_eq!(
+                rng.draws,
+                teleport_expected(data.w as i32, data.h as i32, prime),
+                "12 dusts of type {dust_type}"
+            );
+            let live: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+            assert_eq!(live.len(), 12, "12 dust bodies");
+            for d in live {
+                assert_eq!(d.dust_type, dust_type);
+                assert!(d.no_light_emittance, "`noLightEmittance = true`");
+                assert!(d.no_gravity, "`noGravity = true`");
+            }
+            assert!(slot.vel.length() < 1.0, "the velocity was zeroed");
+        }
     }
 
-    /// `:60106-60109` — the grounded rise clamp: near, owner grounded,
+    /// `:61096-61099` — the grounded rise clamp: near, owner grounded,
     /// pet bottom above the owner's, no solid tile, rising faster than
     /// -6 → the rise is clamped BEFORE the near damping (×0.9). The
     /// fixture sits AT the hover point (dist 0 < 10) so the damping
@@ -724,8 +776,8 @@ mod tests {
         );
     }
 
-    /// `:60150-60165` — the steering's same-sign second boost has no
-    /// target-sign guard (unlike the ground machine's `:60584+`): a
+    /// `:61142-61157` — the steering's same-sign second boost has no
+    /// target-sign guard (unlike the ground machine's `:61578+`): a
     /// velocity still moving WITH its own sign after the first accel
     /// step gets the second step too.
     #[test]
@@ -741,7 +793,7 @@ mod tests {
         assert!(tick(&mut slot, &w, Some(&mut p), &mut rng));
         // dx = -8: 8.2 > -8 → -= 0.15 → 8.05 > 0 → -= 0.15 → 7.9.
         assert!((slot.vel.x - 7.9).abs() < 1e-4, "vel.x = {}", slot.vel.x);
-        // `:60182-60183` — the head faces against the owner.
+        // `:61174-61175` — the head faces against the owner.
         assert_eq!(slot.direction, -1);
         assert_eq!(slot.sprite_direction, 1);
     }

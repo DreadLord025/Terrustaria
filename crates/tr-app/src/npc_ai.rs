@@ -294,6 +294,122 @@ fn fighter_hop(npc: &mut Npc, world: &World, w: f32, h: f32) -> Option<f32> {
     None
 }
 
+/// `AI_003_Fighters`' `flag5` ground probe plus the probe-ladder driver
+/// (`NPC.cs:60525-60643`): the `(velocity.Y == 0f) | flag` gate, the floor
+/// and head-room column scan (`:60525-60561`), the type-428 reset
+/// (`:60562-60565`) and, when `flag5` holds, the `:60643-60834` ladder
+/// ([`fighter_hop`]). Runs at the C# position — the end of `AI()`, BEFORE
+/// the `UpdateNPC` gravity and `UpdateCollision` — not only after a blocked
+/// horizontal move (the gap-leap arm fires while walking freely). The
+/// `flag` half of the gate is the scarecrow 305-309 ladder's hop flag
+/// (`fx.hop_flag`), which the shared integrate does not receive — the gate
+/// here is `vy == 0` only.
+fn fighter_ground_probe(npc: &mut Npc, world: &World, w: f32, h: f32) {
+    let mut flag5 = false;
+    if npc.vy == 0.0 {
+        let num187 = (npc.y + h + 7.0) as i32 / 16;
+        let num188 = (npc.y - 9.0) as i32 / 16;
+        let num189 = npc.x as i32 / 16;
+        let num190 = (npc.x + w) as i32 / 16;
+        let num191 = (npc.x + 8.0) as i32 / 16;
+        let num192 = (npc.x + w - 8.0) as i32 / 16;
+        let mut flag24 = false;
+        for col in num191..=num192 {
+            let tile = world.tile(col, num187);
+            let tile2 = world.tile(col, num188);
+            if col >= num189 && col <= num190 && tile.is_none() {
+                flag24 = true;
+                continue;
+            }
+            if tile2.is_some() && solid_no_platforms(world, col, num188) {
+                flag5 = false;
+                break;
+            }
+            if !flag24
+                && col >= num189
+                && col <= num190
+                && tile.is_some_and(|t| {
+                    t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                })
+            {
+                flag5 = true;
+            }
+        }
+        if !flag5 && npc.vy < 0.0 {
+            npc.vy = 0.0;
+        }
+        if flag24 {
+            return;
+        }
+    }
+    // `:60562-60565` — the VortexHeadcrab (428) never runs the ladder.
+    if npc.kind.cs_id() == 428 {
+        flag5 = false;
+    }
+    if flag5 {
+        if let Some(jump) = fighter_hop(npc, world, w, h) {
+            npc.vy = jump;
+            npc.on_ground = false;
+        }
+    }
+}
+
+/// `NPC.Collision_DecideFallThroughPlatforms` (`NPC.cs:94200-94333`): the
+/// per-type / aiStyle `result = true` rows, the aiStyle-3 / aiStyle-107
+/// `directionY == 1` arms and the target-relative arms (`target_rect` is
+/// the stamped player box). The aiStyle-7 home-tile arm needs `homeTileY`
+/// (not carried on the port's `Npc`) and no walker here is aiStyle 7.
+fn decide_fall_through_platforms(npc: &Npc) -> bool {
+    let id = npc.kind.cs_id();
+    let style = npc.kind.ai_style();
+    let mut result = matches!(
+        id,
+        2 | 190 | 191 | 192 | 193 | 194 | 317 | 318 | 133 | 467 | 477 | 173 | 247 | 248 | 418
+            | 405 | 406 | 490 | 301
+    ) || matches!(style, 10 | 5 | 40 | 44 | 22 | 49 | 14);
+    if id == 469 && npc.ai[2] == 1.0 {
+        result = true;
+    }
+    if style == 3 && npc.direction_y == 1 {
+        result = true;
+    }
+    if id == 210 || id == 211 {
+        result = true;
+    }
+    // The target-relative rows read `Main.player[target]`; the sentinel
+    // target 255 (ClearTarget) has no live box. `target_rect` holds
+    // `((int)position.X, (int)position.Y, width, height)`.
+    let has_target = npc.target >= 0 && npc.target != 255;
+    let (tr, h) = (npc.target_rect, npc.size().1);
+    let target_y = tr.1 as f32;
+    let target_bottom = (tr.1 + tr.3) as f32;
+    if id == 50 && has_target && target_y > npc.y + h {
+        result = true;
+    }
+    if id == 657 && has_target && target_y > npc.y + h {
+        result = true;
+    }
+    if style == 26 && has_target && target_bottom - npc.vy > npc.y + h {
+        result = true;
+    }
+    if id == 245 && has_target && target_y > npc.y + h {
+        result = true;
+    }
+    if (542..=545).contains(&id) {
+        result = true;
+    }
+    if style == 107 && npc.direction_y == 1 {
+        result = true;
+    }
+    if style == 87 && target_y > npc.y + h {
+        result = true;
+    }
+    if id == 620 {
+        result = has_target && target_y > npc.y + h;
+    }
+    result
+}
+
 /// The gravity + tile-collision integration shared by [`walker_step`] and
 /// [`walker_step_ladder`] — the port's stand-in for `NPC.UpdateNPC`'s
 /// post-`AI()` tail, not a verbatim copy of one C# range: the gravity add +
@@ -313,17 +429,32 @@ fn fighter_hop(npc: &mut Npc, world: &World, w: f32, h: f32) -> Option<f32> {
 pub(crate) fn walker_integrate(
     npc: &mut Npc,
     world: &World,
-    params: WalkerParams,
+    _params: WalkerParams,
     gravity: f32,
     max_fall: f32,
 ) {
     let (w, h) = (npc_size_w(npc), npc_size_h(npc));
+    // `AI_003_Fighters`' `flag5` ground probe + probe ladder
+    // (`NPC.cs:60525-60834`) runs at the AI tail, BEFORE the `UpdateNPC`
+    // gravity/collision, every grounded tick — not only after a blocked
+    // horizontal move (the old blocked-X call made the gap leap unreachable
+    // while walking toward a drop). `velocity.Y == 0f` is the C# gate.
+    if npc.kind.ai_style() == 3 {
+        fighter_ground_probe(npc, world, w, h);
+    }
     // I2-5 — the flat default pair (`GRAVITY`/`MAX_FALL`) is a surface-only
     // shortcut: the C# `UpdateNPC_UpdateGravity` (`NPC.cs:90878-90955`)
     // scales gravity by the depth factor (0.25..1) and carries the wet
     // merges. Route the default pair through the shared depth-scaled
     // producer; any caller passing a custom pair keeps its explicit values.
-    if gravity == crate::npc::GRAVITY && max_fall == crate::npc::MAX_FALL {
+    let default_pair = gravity == crate::npc::GRAVITY && max_fall == crate::npc::MAX_FALL;
+    // `NPC.gravity` for `Collision.WalkDownSlope`'s gate (`NPC.cs:93807`).
+    let g = if default_pair {
+        npc.depth_gravity(world)
+    } else {
+        gravity
+    };
+    if default_pair {
         npc.apply_depth_gravity(world);
     } else {
         npc.vy = (npc.vy + gravity).min(max_fall);
@@ -333,58 +464,76 @@ pub(crate) fn walker_integrate(
     npc.old_y = npc.y;
     npc.old_direction = npc.facing;
     // R22 G4 (fix/verifier-w1): the generic `NPC.UpdateNPC` tail's ±0.005
-    // X deadband (`NPC.cs:90473-90476`) — the compares are DOUBLE in the
+    // X deadband (`NPC.cs:91712-91715`) — the compares are DOUBLE in the
     // C# (`(double)velocity.X < 0.005 && > -0.005`), zeroing the tiny
     // residual X velocity instead of drifting forever.
     if (npc.vx as f64) < 0.005 && (npc.vx as f64) > -0.005 {
         npc.vx = 0.0;
     }
-
-    let nx = npc.x + npc.vx;
-    if !crate::player::collides_rect(world, nx, npc.y, w, h) {
-        npc.x = nx;
-    } else if npc.on_ground {
-        // a04-s001-5: the C# never hops on "any horizontal block" — the
-        // hop lives in `AI_003_Fighters`' `flag5` tail, gated on walking
-        // INTO the blocked side, and the jump height comes from the
-        // FACING column's `WorldGen.SolidTileNoPlatforms` probe rows
-        // (`NPC.cs:60790-60834`). aiStyle 25 (the Present Mimic's chest
-        // machine, `NPC.cs:25538-25630`) never auto-jumps on a horizontal
-        // wall — the generic `UpdateNPC` tail only zeroes the blocked X
-        // velocity (`Collision_MoveWhileDry`, `NPC.cs:93874-93891`).
-        let hop = if npc.kind.ai_style() == 3 {
-            fighter_hop(npc, world, w, h)
-        } else if npc.kind.ai_style() == 25 {
-            None
-        } else {
-            Some(params.jump)
-        };
-        if let Some(jump) = hop {
-            npc.vy = jump;
-            npc.on_ground = false;
-        } else {
-            // The C# leaves the velocity to `Collision_MoveWhileDry`,
-            // whose collideX latch zeroes it (`NPC.cs:93874-93891`).
-            npc.vx = 0.0;
-        }
-    } else {
-        npc.vx = 0.0;
+    // `NPC.cs:93807` — `Collision_WalkDownSlopes` (velocity-only).
+    let v = crate::collision::walk_down_slope(
+        world,
+        [npc.x, npc.y],
+        [npc.vx, npc.vy],
+        w,
+        h,
+        g,
+    );
+    // `NPC.cs:93820-93827` — `fall = Collision_DecideFallThroughPlatforms()`,
+    // the `oldVelocity` latch, the collide flags reset and
+    // `ApplyTileCollision` → `Collision_MoveNormal` (`:94006-94009`):
+    // `Collision.TileCollision(cPosition, velocity, cWidth, cHeight, fall,
+    // fall)` — platforms are solid on descent unless `fall`, slopes resolve
+    // through the triangle branches instead of a square block.
+    let fall = decide_fall_through_platforms(npc);
+    npc.old_vx = v[0];
+    npc.old_vy = v[1];
+    npc.collide_x = false;
+    npc.collide_y = false;
+    let tc = crate::collision::tile_collision(
+        world,
+        [npc.x, npc.y],
+        v,
+        w,
+        h,
+        fall,
+        fall,
+    );
+    npc.vx = tc.vel[0];
+    npc.vy = tc.vel[1];
+    // `NPC.cs:93874-93891` — `Collision_MoveWhileDry`: the ceiling bump, the
+    // `oldVelocity` collide latches, the `oldPosition` stamps and the move.
+    if tc.up {
+        npc.vy = 0.01;
     }
-
-    let ny = npc.y + npc.vy;
-    if !crate::player::collides_rect(world, npc.x, ny, w, h) {
-        npc.y = ny;
-        npc.on_ground = false;
-    } else if npc.vy > 0.0 {
-        let ty = ((ny + h) / TILE_PX).floor() as i32;
-        npc.y = ty as f32 * TILE_PX - h;
-        npc.vy = 0.0;
-        npc.on_ground = true;
-    } else if npc.vy < 0.0 {
-        let ty = (ny / TILE_PX).floor() as i32;
-        npc.y = (ty + 1) as f32 * TILE_PX;
-        npc.vy = 0.0;
+    if npc.old_vx != npc.vx {
+        npc.collide_x = true;
     }
+    if npc.old_vy != npc.vy {
+        npc.collide_y = true;
+    }
+    npc.old_x = npc.x;
+    npc.old_y = npc.y;
+    npc.old_direction = npc.facing;
+    npc.x += npc.vx;
+    npc.y += npc.vy;
+    // `NPC.cs:93917-93985` — `Collision_MoveSlopesAndStairFall`:
+    // `Collision.SlopeCollision(cPosition, velocity, cWidth, cHeight,
+    // gravity, stairFall)` then the position/velocity write-back (`cPosition
+    // == position`: the tail shift is zero).
+    let sc = crate::collision::slope_collision(
+        world,
+        [npc.x, npc.y],
+        [npc.vx, npc.vy],
+        w,
+        h,
+        fall,
+    );
+    npc.x = sc.pos[0];
+    npc.y = sc.pos[1];
+    npc.vx = sc.vel[0];
+    npc.vy = sc.vel[1];
+    npc.on_ground = npc.collide_y && npc.vy >= 0.0;
 }
 
 /// `NPC.DespawnEncouragement_AIStyle3_Fighters_CanBeBusyWithAction`
@@ -464,8 +613,19 @@ pub fn walker_step_ladder(
     target_dead: bool,
 ) {
     let w = npc_size_w(npc);
+    let h = npc_size_h(npc);
     let cx = npc.x + w * 0.5;
     let dx = target_x - cx;
+    // `NPC.cs:56498-56501` — `AI_003_Fighters`' head: the target's bottom
+    // edge exactly level with the NPC's bottom flips directionY up. Every
+    // caller passes the target centre (`player.center().1`), so the bottom
+    // is centre + half the stock 20×42 player box (`player::HEIGHT`).
+    if npc.kind.ai_style() == 3 {
+        crate::npc_ai_fighter_scan::fighter_head_direction_y(
+            npc,
+            target_y + crate::player::HEIGHT * 0.5,
+        );
+    }
     // `NPC.cs:57711-57714` — num58 (the 120 teleport arm's 180).
     let num58 = if npc.kind.cs_id() == 120 { 180.0 } else { 60.0 };
     // `:58014` — the chase gate has no distance test: `ai[3] < num58` and
@@ -473,15 +633,31 @@ pub fn walker_step_ladder(
     let mut chasing = false;
     if npc.ai[3] < num58 && fighters_not_discouraged(npc, world) {
         chasing = true;
-        npc.facing = if dx >= 0.0 { 1 } else { -1 };
-        // W4-g4 lane 15 — the Confused (31) walk-direction reversal
-        // (`NPC.cs:78728-78731`, the 1.4.6.2 `SetTargetTrackingValues`
-        // tail), as `walker_step`'s generic facing.
-        if npc.buffs.find_buff_index(31).is_some() {
-            npc.facing *= -1;
+        // `NPC.cs:78690-78697` — a dead target is tracked, not faced
+        // (`TargetClosest`'s `faceTarget = false`): facing/directionY stay.
+        if !target_dead {
+            npc.facing = if dx >= 0.0 { 1 } else { -1 };
+            // W4-g4 lane 15 — the Confused (31) walk-direction reversal
+            // (`NPC.cs:78728-78731`, the 1.4.6.2 `SetTargetTrackingValues`
+            // tail), as `walker_step`'s generic facing.
+            if npc.buffs.find_buff_index(31).is_some() {
+                npc.facing *= -1;
+            }
+            // BUG-07's lockstep write, as `walker_step` (`NPC.cs:19867`).
+            npc.sprite_dir = npc.facing;
+            // `NPC.cs:78712-78724` — `SetTargetTrackingValues`' aiStyle-3
+            // bottom-edge directionY rule, then `:58048-58051`'s in-gate
+            // recheck (`player.Center.Y <= Bottom.Y` flips it back up).
+            if npc.kind.ai_style() == 3 {
+                npc.direction_y = 1;
+                if target_y + crate::player::HEIGHT * 0.5 <= npc.y + h {
+                    npc.direction_y = -1;
+                }
+                if npc.direction_y > 0 && target_y <= npc.y + h {
+                    npc.direction_y = -1;
+                }
+            }
         }
-        // BUG-07's lockstep write, as `walker_step` (`NPC.cs:19867`).
-        npc.sprite_dir = npc.facing;
     } else if !(npc.ai[2] > 0.0)
         || !fighter_can_be_busy_with_action(npc.kind.cs_id())
     {
@@ -2065,6 +2241,12 @@ mod tests {
 
     /// The bit-compare of one step's outputs (the f32 fields compare by
     /// their bit patterns — the C#-float-op replay convention).
+    /// `direction_y` is deliberately NOT compared old == new: the legacy
+    /// `walker_step` computes the centre compare (`:78712-78716`) and the
+    /// retired ladder wrote neither, while the fighter path carries the C#
+    /// aiStyle-3 bottom-edge compare (`NPC.cs:78717-78724`, directionY = -1
+    /// on this fixture); the new path's value is asserted in
+    /// [`ab_fighter_kind`].
     fn assert_step_eq(old: &Npc, new: &Npc, tick: usize) {
         assert_eq!(old.facing, new.facing, "tick {tick}: facing");
         assert_eq!(old.sprite_dir, new.sprite_dir, "tick {tick}: sprite_dir");
@@ -2115,6 +2297,14 @@ mod tests {
             }
             walker_step_fighter(&mut new, &w, &player, params, 0.4, 8.0);
             assert_step_eq(&old, &new, tick);
+            // `NPC.cs:78717-78724` — the aiStyle-3 bottom-edge compare:
+            // the player's bottom (1846 + 42 = 1888) equals the NPC's
+            // bottom (118*16 = 1888), so the fighter path writes
+            // directionY = -1 every tick (the gap-leap gate `:60829`).
+            assert_eq!(
+                new.direction_y, -1,
+                "tick {tick}: direction_y (NPC.cs:78717-78724)"
+            );
             // The new path's selection outputs: the session player is
             // slot 0 and the rect tracks it every tick. (The facing is NOT
             // pinned to a constant sign — a fast carrier reaches and
@@ -2331,9 +2521,15 @@ mod tests {
     #[test]
     fn s1_d_3p_the_discouraged_arm_wanders_instead_of_chasing() {
         // By day above the surface the skeleton does not chase: the C#
-        // `else` arm (`NPC.cs:58053-58079`) arms `EncourageDespawn(10)`,
+        // `else` arm (`NPC.cs:58053-58080`) arms `EncourageDespawn(10)`,
         // then runs the stationary `ai[0]` two-tick facing flip and the
-        // `direction == 0 → 1` fixup (a04-s001-2).
+        // `direction == 0 → 1` fixup (a04-s001-2). The speed ladder is NOT
+        // inside that arm: it runs every tick after the chase/wander gate
+        // (`:58081` chain; skeleton 21 -> the num84 arm `:58284-58418`,
+        // cap 1.5 `:58286`), so on the flip tick direction -1 with vx 0
+        // gives `velocity.X -= 0.07f` (`:58398-58413`, the write at
+        // `:58408`). A ladder-declined kind (StardustSoldier 411,
+        // excluded at `:59001`) keeps its velocity unchanged.
         let mut w = ground(); // day
         w.world_surface = 130.0; // the NPC at y ~1880 is above the surface
         let player = parked_player(&w, 60.0 * 16.0, 118.0 * 16.0 - 42.0);
@@ -2354,6 +2550,24 @@ mod tests {
         assert_eq!(n.sprite_dir, -1, "the sprite rides the flip");
         assert_eq!(n.ai[0], 0.0, "the counter wraps");
         assert_eq!(n.target, 255, "no selection ran — the ClearTarget default");
+        assert!(
+            (n.vx - (-0.07)).abs() < 1e-6,
+            "the speed ladder runs after the wander arm (:58398-58413): vx {}",
+            n.vx
+        );
+        // Ladder-declined kind: 411 is excluded from every arm (`:59001`)
+        // and 411 with ai[1] in [90,180) is day-discouraged (`:60997`
+        // chain holds, the switch default returns false), so the wander
+        // arm runs and the ladder leaves vx untouched at 0.
+        let mut d = Npc::new(NpcKind::StardustSoldier, 90.0 * 16.0, 118.0 * 16.0 - 56.0, 1, 0.0);
+        d.on_ground = true;
+        d.vx = 0.0;
+        d.vy = 0.0;
+        d.ai[1] = 100.0;
+        walker_step_fighter(&mut d, &w, &player, params, 0.4, 8.0);
+        assert_eq!(d.despawn_timer, 10, "`:58057` the declined kind still wanders");
+        assert_eq!(d.ai[0], 1.0, "the stationary counter advances");
+        assert_eq!(d.vx, 0.0, "411 is ladder-declined (:59001): vx unchanged");
     }
 
     #[test]

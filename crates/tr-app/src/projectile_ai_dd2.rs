@@ -514,7 +514,7 @@ fn impact_explosion_sleepy_octopod(
             // NextFloats (the Y scale `:70781` + the X kick's
             // `0.3+0.7*NextFloat` `:70782`).
             let amount = crate::projectile_ai_misc::kill_tile_dust_amount_fail(t.kind, t.frame_x)
-                * dust_amount_multiplIER_PLACEHOLDER;
+                * dust_amount_multiplier;
             for _ in 0..amount {
                 crate::projectile_ai_misc::kill_tile_make_tile_dust_draws(t.kind, rng);
                 new_dust_draws(rng, 16, 16); // `:70779` — `Dust.NewDust(16x16)` internals (WorldGen.cs:69922)
@@ -1420,6 +1420,19 @@ mod tests {
         World::new("t".into(), 300, 200)
     }
 
+    /// The AI_145 dust ctx: the whole 300×200-tile world on screen so the
+    /// `Dust.NewDust` cull keeps the swirl/base-ring bodies (c18063/c18065).
+    fn storm_ctx(w: &World) -> tr_core::particles::SpawnCtx {
+        tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * 16.0, w.height as f32 * 16.0),
+            max_dust_to_draw: 6000,
+        }
+    }
+
     fn proj(kind: u16) -> Projectile {
         let d = proj_data(kind).expect("the rowed kind");
         let mut p = Projectile::default();
@@ -1462,9 +1475,10 @@ mod tests {
 
     /// Tick 1 over ONE exposed dirt tile: amount 3 × 8 = 24 → the first
     /// row 24×2 floats + the second row 23×1 = 71, plus the shocked ring
-    /// 25×2 = 50 → 121 floats, plus the ring's 25 `Dust.NewDustDirect(
-    /// position, width, height, 55)` six-draw blocks (`:70814`) = 150
-    /// ranges. The counter advances to 1.
+    /// 25×2 = 50 → 121 floats. Ranges: each `KillTile_MakeTileDust` body's
+    /// `Dust.NewDust(16×16)` internals (47×6, `:70779`/`:70790`) + the
+    /// ring's 25 `Dust.NewDustDirect(position, width, height, 55)` blocks
+    /// (`:70814`, 25×6). The counter advances to 1.
     #[test]
     fn tick_one_over_one_tile_is_the_121_float_census() {
         let mut w = world();
@@ -1477,14 +1491,18 @@ mod tests {
         assert_eq!(p.ai[0], 1.0, ":70682");
         assert!(p.active);
         assert_eq!(rng.floats, 24 * 2 + 23 + 25 * 2, ":70781-70782 + 70792 + 70824-70825");
-        assert_eq!(rng.ranges.len(), 25 * 6, "the ring's NewDust internals (:70814)");
+        assert_eq!(
+            rng.ranges.len(),
+            (24 + 23) * 6 + 25 * 6,
+            "the tile-dust internals + the ring's NewDust internals (:70779/:70814)"
+        );
     }
 
     /// The same one-tile tick over GRASS (kind 2): the 121 body floats
-    /// hold, and every `KillTile_MakeTileDust` body adds its `Next(2)` type
-    /// pick (`:70779` / `:70790`) — 24 first-row + 23 second-row = 47
-    /// ranges (`WorldGen.cs:68364`, the 2/477 arm) — plus the shocked
-    /// ring's 25×6 `NewDustDirect(.., 55)` internals (`:70814`).
+    /// hold; every `KillTile_MakeTileDust` body adds its `Next(2)` type
+    /// pick (`:70779` / `:70790`) plus the six `Dust.NewDust(16×16)`
+    /// internals (47×7), and the shocked ring's 25×6 `NewDustDirect(.., 55)`
+    /// internals (`:70814`).
     #[test]
     fn tick_one_over_one_grass_tile_adds_the_make_tile_dust_picks() {
         let mut w = world();
@@ -1493,8 +1511,16 @@ mod tests {
         let mut rng = census();
         ai_monk_staff_t1_explosion(&mut p, &w, &mut rng);
         assert_eq!(rng.floats, 121, "the dust-body floats are unchanged");
-        assert_eq!(rng.ranges.len(), 24 + 23 + 25 * 6, "the type picks + the ring internals");
-        assert!(rng.ranges[..(24 + 23)].iter().all(|&r| r == (0, 2)), "the type pick");
+        assert_eq!(
+            rng.ranges.len(),
+            (24 + 23) * 7 + 25 * 6,
+            "the type picks + NewDust internals + the ring internals"
+        );
+        assert_eq!(
+            rng.ranges.iter().filter(|&&r| r == (0, 2)).count(),
+            24 + 23,
+            "the type pick"
+        );
     }
 
     /// No qualifying tile → `causedShockwaves = false` → BOTH rings:
@@ -2022,20 +2048,28 @@ mod tests {
 
     /// The airborne fall: +2 under 4, +4 past it, clamp 16; the counter
     /// decays to 0. The swirl census (min-return floats): amount 0 →
-    /// v4x = −0.1 > −1.2 → the conditional float fires → 4 floats; the
-    /// three gates all take at the census min → 3 gore rows (2 doubles +
-    /// 1 float + Next(3) + the two kicks + the SpecialAI==3 four:
-    /// 2 floats + `Next(8)` + `Next(8)` each, `Gore.cs:1464-1475`).
+    /// v4x = −0.22 > −1.2 → the conditional float fires → 4 floats, plus
+    /// the type-274 NewDust 6 internals (ranges) between x_lerp and the
+    /// conditional float; the base ring is 4 × 6 NewDustDirect internals;
+    /// the three gates all take at the census min → 3 gore rows (2 doubles
+    /// + 1 float + Next(3) + the two kicks + the SpecialAI==3 four: 2
+    /// floats + `Next(8)` + `Next(8)` each, `Gore.cs:1464-1475`).
+    /// c18063-c18066: the dust 274/31 and the 1007/1008 gores spawn into
+    /// the live pools with the C# post-writes.
     #[test]
     fn the_storm_fall_and_the_full_draw_census() {
         let w = world();
         let mut p = proj(DD2_APPRENTICE_STORM);
         p.local_ai[0] = 3.0;
+        p.vel.x = 2.0; // the +velocity.X post-writes (swirl dust and 1-in-5 gore)
         let mut rng = census();
-        ai_book_staff_storm(&mut p, &w, &mut rng);
-        assert_eq!(p.ai[0], 1.0, ":70348");
-        assert_eq!(p.vel.y, 2.0, ":70393-70396");
-        assert_eq!(p.local_ai[0], 2.0, ":70384-70388");
+        let ctx = storm_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
+        let mut gore = tr_core::gore::GorePool::new();
+        ai_book_staff_storm(&mut p, &w, &mut rng, &mut dust, &ctx, Some(&mut gore));
+        assert_eq!(p.ai[0], 1.0, ":71442");
+        assert_eq!(p.vel.y, 2.0, ":71489");
+        assert_eq!(p.local_ai[0], 2.0, ":71478-71482");
         assert_eq!(p.sound_delay, -1, ":71421 — the one-shot latch");
         assert!(
             matches!(
@@ -2052,22 +2086,61 @@ mod tests {
         assert_eq!(
             rng.floats,
             4 + 3 * 3,
-            ":70412-70428 + 3 × (1 gore velocity float + 2 SpecialAI==3 floats)"
+            ":71506-71522 + 3 × (1 gore velocity float + 2 SpecialAI==3 floats)"
         );
         assert_eq!(rng.doubles, 6, "3 × NextVector2Square(0,1)");
         assert_eq!(
             rng.ranges,
             vec![
+                // the swirl Dust.NewDust(vector6, 0, 0, 274) internals (`:71512`)
+                (0, 1), (0, 1), (-20, 21), (-20, 21), (0, 3), (-20, 21),
+                // 4 × Dust.NewDustDirect(vector7, 50, 25, 31, ...) (`:71530`)
+                (0, 46), (0, 21), (-20, 21), (-20, 21), (0, 3), (-20, 21),
+                (0, 46), (0, 21), (-20, 21), (-20, 21), (0, 3), (-20, 21),
+                (0, 46), (0, 21), (-20, 21), (-20, 21), (0, 3), (-20, 21),
+                (0, 46), (0, 21), (-20, 21), (-20, 21), (0, 3), (-20, 21),
+                // the three gates (`:71536`/`:71546`/`:71555`) + the gore rows
                 (0, 5), (0, 3), (10, 31), (-20, 21), (0, 8), (0, 8),
                 (0, 7), (0, 3), (10, 31), (-20, 21), (0, 8), (0, 8),
                 (0, 7), (0, 3), (10, 31), (-20, 21), (0, 8), (0, 8),
             ],
-            ":70442/:70452/:70461 + SelectRandom + the G3 kicks + SpecialAI==3 (Gore.cs:1464-1475)"
+            ":71512/:71530 + the gore gates + SelectRandom + the G3 kicks + SpecialAI==3 (Gore.cs:1464-1475)"
         );
+        // The dust bodies: slot 0 the type-274 swirl body (`:71512-71524`),
+        // slots 1-4 the type-31 base ring (`:71530-71532`).
+        assert_eq!(dust.slots().iter().filter(|d| d.active).count(), 5, "1 × 274 + 4 × 31");
+        let d0 = dust.slot(0);
+        assert_eq!((d0.dust_type, d0.alpha, d0.fade_in, d0.scale), (274, 211, 1.3, 0.87));
+        assert!(d0.no_gravity && d0.no_light);
+        let want6 = Vec2::new(1630.0, 905.0)
+            + Vec2::new(42.0, 210.0) * Vec2::new(-0.22, -1.0) * 0.5
+            + Vec2::new(6.0, 10.0);
+        assert!((d0.position - want6).length() < 1e-3, ":71511-71513");
+        assert_eq!(d0.velocity.x, 1.0 + 2.0 * 2.1, ":71519 + :71523");
+        assert_eq!(d0.velocity.y, -1.3, ":71522");
+        let d1 = dust.slot(1);
+        assert_eq!((d1.dust_type, d1.alpha, d1.fade_in), (31, 100, 1.1));
+        assert!(d1.no_gravity, ":71531-71532");
+        assert!((d1.position - Vec2::new(1609.0, 989.0)).length() < 1e-3);
+        assert_eq!((d1.velocity.x, d1.velocity.y), (0.0, -4.0), "speed (vel.X, -2) + kick");
+        // The three gores: branches 1-in-5 (`timeLeft` 60, alpha 50,
+        // velocity.X += vel.X) and 1-in-7 ×2 (`timeLeft` 0, alpha 80).
+        let live: Vec<_> = gore.slots().iter().filter(|g| g.active).collect();
+        assert_eq!(live.len(), 3, ":71538/:71548/:71557");
+        assert!(live.iter().all(|g| g.gore_type == 1007), "SelectRandom min → 1007");
+        assert_eq!((live[0].time_left, live[0].alpha), (60, 50), ":71539-71540");
+        assert_eq!(
+            (live[0].velocity.x, live[0].velocity.y),
+            (1.5, 0.0),
+            "SpecialAI==3 then velocity.X += 2"
+        );
+        assert_eq!((live[1].time_left, live[1].alpha), (0, 80), ":71549-71550");
+        assert_eq!((live[1].velocity.x, live[1].velocity.y), (-0.5, 0.0));
+        assert_eq!((live[2].time_left, live[2].alpha), (0, 80), ":71558-71559");
         // The velocity ladder: 2 → 4 → 8 → 12 → 16 → 16 (clamped).
         for want in [4.0, 8.0, 12.0, 16.0, 16.0] {
-            ai_book_staff_storm(&mut p, &w, &mut rng);
-            assert_eq!(p.vel.y, want, ":70393-70404");
+            ai_book_staff_storm(&mut p, &w, &mut rng, &mut dust, &ctx, Some(&mut gore));
+            assert_eq!(p.vel.y, want, ":71487-71498");
         }
         assert_eq!(p.local_ai[0], 0.0, "the floor holds");
     }

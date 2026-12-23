@@ -1802,8 +1802,11 @@ mod tests {
 
     /// W4-g89 — the Gummy Worm unlock rides the v8 unlock line's SECOND
     /// token (`Player.usedGummyWorm`, save `Player.cs:55508` / load
-    /// `:55983`); a v7 file (one token) loads with the worm absent while
-    /// the fruit half still reads.
+    /// `:55983`); a lone one-token v7 post-dye flag line is ambiguous —
+    /// it could be `ateArtisanBread` (`Player.cs:55502`/`:55969`) or
+    /// `usedAegisFruit` (`:55505`/`:55980`), loaded from SEPARATE
+    /// positional fields in C# — so the v7 back-read loads both the fruit
+    /// and the worm absent (c1229/a13-224).
     #[test]
     fn w4_g89_the_gummy_worm_unlock_round_trips_and_v7_back_reads() {
         let world = World::new("t".into(), 32, 32);
@@ -1931,11 +1934,11 @@ mod tests {
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
-    /// W4-f33 — the Torch God's Favor biome-torch pair round-trips the v7
-    /// sidecar line (`Player.unlockedBiomeTorches` / `UsingBiomeTorches`,
-    /// save `Player.cs:55500-55501` / load `:55965-55966`): the permanent
-    /// unlock survives the world reload, so the biome torches resume with
-    /// the character.
+    /// W4-f33 — the Torch God's Favor biome-torch pair round-trips the
+    /// current TRPLAYER v13 writer (`Player.unlockedBiomeTorches` /
+    /// `UsingBiomeTorches`, save `Player.cs:55500-55501` / load
+    /// `:55965-55966`): the permanent unlock survives the world reload, so
+    /// the biome torches resume with the character.
     #[test]
     fn w4_f33_the_biome_torch_pair_round_trips_the_sidecar() {
         let world = World::new("t".into(), 32, 32);
@@ -1945,13 +1948,13 @@ mod tests {
         let dir = crate::test_world_helpers::test_scratch("persist-torch-favor");
         let path = dir.join("tr-persist-torch-favor.trwld");
         save(&path, &p, [(0, 0); 50], 0, [0, 0, 0], &[0; 10], &[], 0).unwrap();
-        let s = load(&path).expect("the v7 sidecar");
+        let s = load(&path).expect("the current sidecar");
         assert!(s.unlocked_biome_torches, "the unlock persisted");
         assert!(s.using_biome_torches, "the toggle persisted");
         // The fresh player loads false.
         let fresh = Player::spawn(&world);
         save(&path, &fresh, [(0, 0); 50], 0, [0, 0, 0], &[0; 10], &[], 0).unwrap();
-        let s = load(&path).expect("the v7 sidecar");
+        let s = load(&path).expect("the current sidecar");
         assert!(!s.unlocked_biome_torches);
         assert!(!s.using_biome_torches);
         crate::test_world_helpers::remove_scratch(&dir);
@@ -1992,8 +1995,8 @@ mod tests {
     /// a v7 line with ONE token (the artisan-bread flag). f33's reader is
     /// token-count tolerant — a 1-token v7 line loads the torch pair false
     /// (the correct default for a character that never used the favor), no
-    /// error. The merge keeper reconciles the two v7 shapes into a v8 line
-    /// (ANALYSIS "The sidecar version-7 collision").
+    /// error. The current v13 superset writer carries both shapes on
+    /// separate lines (the biome-torch pair is the LAST post-dye line).
     #[test]
     fn w4_f33_a_one_token_v7_line_loads_the_torch_pair_false() {
         let dir = crate::test_world_helpers::test_scratch("persist-v7-g90");
@@ -2282,7 +2285,7 @@ mod tests {
         let path = dir.join("tr-persist-v11-superset.trwld");
         save(&path, &p, [(0, 0); 50], 0, [0; 3], &[0; 10], &[], 1 << 5).unwrap();
         let text = std::fs::read_to_string(player_path(&path)).unwrap();
-        assert!(text.starts_with("TRPLAYER 12\n"), "the superset writer emits v12");
+        assert!(text.starts_with("TRPLAYER 13\n"), "the superset writer emits v13");
         let post_dye: Vec<&str> = text.lines().skip(7).collect();
         assert_eq!(
             post_dye.len(),
@@ -2294,8 +2297,8 @@ mod tests {
             ["1 1 1 1 1 1", "420 420", "60 80", "1", "1 32"]
         );
         assert_eq!(
-            post_dye[8], "dh 0 0",
-            "the g87 live pair sentinel rides before the torch pair"
+            post_dye[8], "dh 0 0 1",
+            "the g87 live sentinel (extra/unlocked/enabled) rides before the torch pair"
         );
         assert_eq!(post_dye[9], "1 1", "the f33 torch pair rides LAST");
         let s = load(&path).expect("the superset v11 sidecar");
@@ -2384,7 +2387,9 @@ mod tests {
         for _ in 0..10 {
             line.push_str("0 ");
         }
-        // A future writer's unlock line: 7 tokens (the full vanilla set).
+        // A future writer's unlock line: six vanilla used flags (Player.cs:55977-55985)
+        // + the port-reserved token 7 (DD2; the release>=324 bool at :55971-55974
+        // is a separate discarded field, not an unlock token).
         line.push_str("\n1 1 1 1 1 1 1\n420 420\n60 80\n1\n");
         std::fs::write(player_path(&path), line).unwrap();
         let s = load(&path).expect("v10 sidecar");
@@ -2740,24 +2745,8 @@ mod tests {
 
     /// W4-g90 fold: the artisan-bread flag round-trips alone (the fresh
     /// player never ate one; the flag survives, everything else defaults).
-    #[test]
-    fn the_artisan_bread_flag_round_trips_union_b() {
-        let world = World::new("t".into(), 32, 32);
-        let mut p = Player::spawn(&world);
-        p.ate_artisan_bread = true;
-        // A distinct scratch dir: the sibling bread test owns `persist-bread`,
-        // and both run in parallel in one pid (the shared dir raced).
-        let dir = crate::test_world_helpers::test_scratch("persist-bread-union");
-        let path = dir.join("tr-persist-bread.trwld");
-        save(&path, &p, [(0, 0); 50], 0, [0, 0, 0], &[0; 10], &[], 0).unwrap();
-        let s = load(&path).expect("v11 sidecar");
-        assert!(s.ate_artisan_bread, "the flag survives the round trip");
-        assert!(!s.used_aegis_fruit, "the aegis slot stays clear");
-        let fresh = Player::spawn(&world);
-        save(&path, &fresh, [(0, 0); 50], 0, [0, 0, 0], &[0; 10], &[], 0).unwrap();
-        assert!(!load(&path).expect("v11 sidecar").ate_artisan_bread);
-        crate::test_world_helpers::remove_scratch(&dir);
-    }
+    // (c12891: the `_union_b` duplicate was removed; the original test now
+    // carries its `!used_aegis_fruit` and fresh-player assertions.)
 
     /// W4-g55 fold — the loadout block round-trips: the index, the live
     /// share word, and each stored set's armor/dye kinds + hide flags +
@@ -2768,22 +2757,46 @@ mod tests {
         let mut p = Player::spawn(&world);
         p.current_loadout_index = 1;
         p.loadouts[2].armor[0] = loadout_item(90); // Iron Helmet stored in set 2
-        p.loadouts[2].dye[1] = loadout_item(1007); // Red Dye
+        let mut red_dye = loadout_item(1007); // Red Dye — a stackable dye
+        red_dye.count = 7;
+        p.loadouts[2].dye[1] = red_dye;
         p.loadouts[2].hide[4] = true;
         p.loadouts[2].set_shared(0, true);
         let dir = crate::test_world_helpers::test_scratch("persist-loadout");
         let path = dir.join("tr-persist-loadout.trwld");
         let inv = [(0u16, 0u32); 50];
         save(&path, &p, inv, 0, [0, 0, 0], &[0; 10], &[], 1 << 5).unwrap();
-        let s = load(&path).expect("v11 sidecar");
+        let s = load(&path).expect("the current sidecar");
         assert_eq!(s.current_loadout_index, 1);
         assert_eq!(s.equip_share_flags, 1 << 5);
         assert_eq!(s.loadouts[2].armor[0].kind, 90);
         assert_eq!(s.loadouts[2].dye[1].kind, 1007);
+        // c12882: the stored slot's stack count round-trips
+        // (`EquipmentLoadout.cs:31-45`, `Item.cs:42102-42120`).
+        assert_eq!(s.loadouts[2].dye[1].count, 7, "the stored dye stack survives");
         assert!(s.loadouts[2].hide[4]);
         assert!(s.loadouts[2].is_shared(0));
         assert_eq!(s.loadouts[0], crate::loadout::EquipmentLoadout::default());
         assert_eq!(s.loadouts[1], crate::loadout::EquipmentLoadout::default());
+        // A legacy 71-token set line (kinds/hide/share/prefixes, no counts)
+        // still loads with count 1.
+        let text = std::fs::read_to_string(player_path(&path)).unwrap();
+        let legacy = text
+            .lines()
+            .map(|l| {
+                let toks: Vec<&str> = l.split_whitespace().collect();
+                if toks.len() == 101 {
+                    toks[..71].join(" ")
+                } else {
+                    l.to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(player_path(&path), format!("{legacy}\n")).unwrap();
+        let old = load(&path).expect("the 71-token set line loads");
+        assert_eq!(old.loadouts[2].dye[1].kind, 1007);
+        assert_eq!(old.loadouts[2].dye[1].count, 1, "a 71-token line carries no count");
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
@@ -2885,34 +2898,8 @@ mod tests {
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
-    /// W4-g55 — the v7 loadout block round-trips: the index, the live share
-    /// word, and each stored set's armor/dye kinds + hide flags + share word.
-    #[test]
-    fn w4_g55_the_loadout_block_round_trips_union_b() {
-        let world = World::new("t".into(), 32, 32);
-        let mut p = Player::spawn(&world);
-        p.current_loadout_index = 1;
-        p.loadouts[2].armor[0] = loadout_item(90); // Iron Helmet stored in set 2
-        p.loadouts[2].dye[1] = loadout_item(1007); // Red Dye
-        p.loadouts[2].hide[4] = true;
-        p.loadouts[2].set_shared(0, true);
-        // A distinct scratch dir: the sibling loadout test owns
-        // `persist-loadout`, and both run in parallel in one pid.
-        let dir = crate::test_world_helpers::test_scratch("persist-loadout-union");
-        let path = dir.join("tr-persist-loadout-union.trwld");
-        let inv = [(0u16, 0u32); 50];
-        save(&path, &p, inv, 0, [0, 0, 0], &[0; 10], &[], 1 << 5).unwrap();
-        let s = load(&path).expect("v7 sidecar");
-        assert_eq!(s.current_loadout_index, 1);
-        assert_eq!(s.equip_share_flags, 1 << 5);
-        assert_eq!(s.loadouts[2].armor[0].kind, 90);
-        assert_eq!(s.loadouts[2].dye[1].kind, 1007);
-        assert!(s.loadouts[2].hide[4]);
-        assert!(s.loadouts[2].is_shared(0));
-        assert_eq!(s.loadouts[0], crate::loadout::EquipmentLoadout::default());
-        assert_eq!(s.loadouts[1], crate::loadout::EquipmentLoadout::default());
-        crate::test_world_helpers::remove_scratch(&dir);
-    }
+    // (c12891: the `w4_g55_the_loadout_block_round_trips_union_b` duplicate
+    // was removed; the original test above owns the loadout round trip.)
 
 
     #[test]
@@ -3092,7 +3079,7 @@ mod tests {
         let path = dir.join("tr-persist-magic.trwld");
         save(&path, &p, [(0, 0); 50], 0, [0, 0, 0], &[0; 10], &[], 0).unwrap();
         let text = std::fs::read_to_string(player_path(&path)).unwrap();
-        assert!(text.starts_with("TRPLAYER 12\n"), "the magic rides line 1");
+        assert!(text.starts_with("TRPLAYER 13\n"), "the magic rides line 1");
         // A magic line naming an unsupported version fails the load.
         std::fs::write(player_path(&path), "TRPLAYER 99\n1.0 2.0 100\n").unwrap();
         assert!(load(&path).is_none(), "an unknown version is rejected");
@@ -3238,7 +3225,7 @@ mod tests {
         save(&path, &p, [(0, 0); 50], 0, [89, 80, 76], &dye, &[], share).unwrap();
         let text = std::fs::read_to_string(player_path(&path)).unwrap();
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines[0], "TRPLAYER 12", "the v12 header");
+        assert_eq!(lines[0], "TRPLAYER 13", "the v13 header");
         assert_eq!(
             lines[4].split_whitespace().count(),
             crate::inv::ARMOR * 3,
@@ -3345,7 +3332,7 @@ mod tests {
         std::fs::write(&side, &bad).unwrap();
         save(&path, &p, [(0, 0); 50], 0, [0; 3], &[0; 10], &[], 0).unwrap();
         assert!(
-            std::fs::read_to_string(&side).unwrap().starts_with("TRPLAYER 12\n"),
+            std::fs::read_to_string(&side).unwrap().starts_with("TRPLAYER 13\n"),
             "a non-UTF-8 sidecar does not block saving"
         );
         assert_eq!(
@@ -3357,15 +3344,15 @@ mod tests {
         std::fs::write(&side, b"not a sidecar\n").unwrap();
         save(&path, &p, [(0, 0); 50], 0, [0; 3], &[0; 10], &[], 0).unwrap();
         assert!(
-            std::fs::read_to_string(&side).unwrap().starts_with("TRPLAYER 12\n"),
+            std::fs::read_to_string(&side).unwrap().starts_with("TRPLAYER 13\n"),
             "a foreign header does not block saving"
         );
-        // An older (v11) header is still overwritten by the v12 writer.
+        // An older (v11) header is still overwritten by the v13 writer.
         std::fs::write(&side, "TRPLAYER 11\nstale\n").unwrap();
         save(&path, &p, [(0, 0); 50], 0, [0; 3], &[0; 10], &[], 0).unwrap();
         assert!(
-            std::fs::read_to_string(&side).unwrap().starts_with("TRPLAYER 12\n"),
-            "an older sidecar is replaced by v12"
+            std::fs::read_to_string(&side).unwrap().starts_with("TRPLAYER 13\n"),
+            "an older sidecar is replaced by v13"
         );
         crate::test_world_helpers::remove_scratch(&dir);
     }

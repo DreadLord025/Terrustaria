@@ -140,7 +140,10 @@ fn header_last_played_offset(name_len: usize) -> usize {
 /// before the v18 `LastPlayed`.
 #[cfg(test)]
 fn v23_section_bytes(world: &tr_core::World) -> usize {
-    153 + world.party_celebrants.len() * 4
+    // v28: the five empty side counts (shimmered, towers, town rooms,
+    // bestiary sights, bestiary chats — 5 * u32 = 20 B) always ride the v23
+    // tail before the seed text.
+    173 + world.party_celebrants.len() * 4
         + world.extra_spawn_points.len() * 4
         + world.manifest_json.len()
         // a20-002: `write_flags_v23` writes the optional seed text before the
@@ -150,6 +153,27 @@ fn v23_section_bytes(world: &tr_core::World) -> usize {
         } else {
             0
         }
+}
+
+/// The payload bytes of the v28 side block inside the v23 tail (beyond the
+/// five empty u32 counts `v23_section_bytes` already accounts for): the
+/// shimmered indices, the `SavesAndLoads` towers, the town rooms and the
+/// bestiary sight/chat credit-id strings.
+#[cfg(test)]
+fn v28_side_bytes(app: &App) -> usize {
+    let shimmered = app.shimmered_npcs.to_wld_indices().len();
+    let towers = app
+        .npcs
+        .iter()
+        .filter(|n| tr_core::wld::sections::npcs::SAVES_AND_LOADS.contains(&n.kind.net_id()))
+        .count();
+    let rooms = app.town_rooms.to_wld_rooms().len();
+    let ids = |it: &mut dyn Iterator<Item = &str>| it.map(|s| 4 + s.len()).sum::<usize>();
+    4 * shimmered
+        + 10 * towers
+        + 12 * rooms
+        + ids(&mut app.bestiary.sight_ids())
+        + ids(&mut app.bestiary.chat_ids())
 }
 
 /// The exact v21 Angler section length the `.trwld` writer emits for a world's
@@ -2029,7 +2053,7 @@ mod tests {
             claimable,
             creative_power_bytes(&app.creative_powers),
             angler_section_bytes(&app.world),
-            v23_section_bytes(&app.world),
+            v23_section_bytes(&app.world) + v28_side_bytes(&app),
         );
         assert_eq!(
             &one[stamp_at..stamp_at + 8],
@@ -3093,7 +3117,7 @@ mod chest_save_tests {
             claimable,
             creative_power_bytes(&app.creative_powers),
             angler_section_bytes(&app.world),
-            v23_section_bytes(&app.world),
+            v23_section_bytes(&app.world) + v28_side_bytes(&app),
         );
         assert_eq!(
             &second[stamp_at..stamp_at + 8],
@@ -3585,7 +3609,7 @@ mod chest_save_tests {
     #[test]
     fn c0413_v23_section_bytes_counts_the_optional_seed_text() {
         let mut world = World::new("seeds".into(), 8, 6);
-        let base = 153
+        let base = 173
             + world.party_celebrants.len() * 4
             + world.extra_spawn_points.len() * 4
             + world.manifest_json.len();

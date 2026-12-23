@@ -512,7 +512,8 @@ mod tests {
         world: &World,
         severity: f32,
     ) {
-        sand.emit_dust(metrics, severity, true, 1.0, 1.0, &sand_ctx(), world, pool);
+        let mut rng = tr_core::UnifiedRandom::new(1);
+        sand.emit_dust(&mut rng, metrics, severity, true, 1.0, 1.0, &sand_ctx(), world, pool);
     }
 
     fn live_268(pool: &DustPool) -> usize {
@@ -526,12 +527,13 @@ mod tests {
         let m = metrics_with(&[], 500);
         let mut s = Sand::new(7);
         let mut pool = DustPool::new();
-        s.emit_dust(&m, 1.0, false, 1.0, 1.0, &sand_ctx(), &w, &mut pool);
+        let mut rng = tr_core::UnifiedRandom::new(7);
+        s.emit_dust(&mut rng, &m, 1.0, false, 1.0, 1.0, &sand_ctx(), &w, &mut pool);
         assert_eq!(live_268(&pool), 0, "visuals off — no dust");
-        s.emit_dust(&m, 1.0, true, 0.005, 1.0, &sand_ctx(), &w, &mut pool);
+        s.emit_dust(&mut rng, &m, 1.0, true, 0.005, 1.0, &sand_ctx(), &w, &mut pool);
         assert_eq!(live_268(&pool), 0, "dead calm — no dust");
         let thin = metrics_with(&[], 99);
-        s.emit_dust(&thin, 1.0, true, 1.0, 1.0, &sand_ctx(), &w, &mut pool);
+        s.emit_dust(&mut rng, &thin, 1.0, true, 1.0, 1.0, &sand_ctx(), &w, &mut pool);
         assert_eq!(live_268(&pool), 0, "under 100 sand tiles — no dust");
     }
 
@@ -833,12 +835,13 @@ mod tests {
         for paused in [true, false] {
             let mut s = Sand::new(7);
             let mut pool = DustPool::new();
+            let mut rng = tr_core::UnifiedRandom::new(7);
             let ctx = SpawnCtx {
                 game_menu: !paused,
                 game_paused: paused,
                 ..sand_ctx()
             };
-            s.emit_dust(&m, 1.0, true, 1.0, 1.0, &ctx, &w, &mut pool);
+            s.emit_dust(&mut rng, &m, 1.0, true, 1.0, 1.0, &ctx, &w, &mut pool);
             assert_eq!(live_268(&pool), 0, "the ctx gate refused the emit");
             assert!(!pool.slot(DUST_SENTINEL).active, "the sentinel stays dead");
         }
@@ -863,7 +866,8 @@ mod tests {
         for wind in [0.6_f32, -0.6] {
             let mut s = Sand::new(11);
             let mut pool = DustPool::new();
-            s.emit_dust(&m, severity, true, wind, 1.0, &sand_ctx(), &w, &mut pool);
+            let mut rng = tr_core::UnifiedRandom::new(11);
+            s.emit_dust(&mut rng, &m, severity, true, wind, 1.0, &sand_ctx(), &w, &mut pool);
             let n = live_268(&pool);
             assert!(n > 0, "the storm threw sand at wind {wind}");
             let num3 = wind.signum() * (0.9 + 0.1 * wind.abs());
@@ -886,54 +890,56 @@ mod tests {
         // Dead calm: the :153 gate refuses every spawn.
         let mut s = Sand::new(11);
         let mut pool = DustPool::new();
-        s.emit_dust(&m, severity, true, 0.005, 1.0, &sand_ctx(), &w, &mut pool);
+        let mut rng = tr_core::UnifiedRandom::new(11);
+        s.emit_dust(&mut rng, &m, severity, true, 0.005, 1.0, &sand_ctx(), &w, &mut pool);
         assert_eq!(live_268(&pool), 0, "dead calm throws no debris");
     }
 
     /// DW-2.5 (the sand site) — the recorded enumeration, pinned by stream
     /// step count: one minimal emit (one attempt — `20 × 0.025` — one
     /// dust, the shuffle stopping on its first gate roll) consumes exactly 15
-    /// steps: the `Next(1)` gate 1 + the attempt gate 1 + position 2 + the
+    /// draws: the `Next(1)` gate 1 + the attempt gate 1 + position 2 + the
     /// edge-case pair 2 + the pool's 6 `NewDust` rolls + the y/x recipes 2 +
     /// the stopping shuffle gate 1 = 15 (6 pre-dust + 6 pool + 2 recipes +
-    /// 1 shuffle). The weighted colour pick rides `color_rng`, not this
-    /// stream (`WeightedRandom.cs:62`), so it is not one of the steps. The
-    /// pool's 6 replace the stand-in's 3 (jitter pair + frame) one-for-one;
-    /// the +3 unconditional steps are the C# `NewDust` velocity/scale rolls
-    /// the stand-in skipped, and the recipe consumes the rolled scale
-    /// (`Sandstorm.cs:217`, `dust.velocity.Y *= dust.scale;`; the rolled
-    /// scale is overwritten by the 0.9 at `:226`). The severity 0.025 keeps
-    /// `num8 = 20*severity` strictly under one attempt: `20f * 0.05f` is
-    /// exactly `1.0f`, so even severity 0.05 runs one attempt (`i < num8`,
-    /// `Sandstorm.cs:187`) and a second attempt needs severity > 0.05.
+    /// 1 shuffle). The weighted colour pick rides `color_rng`, not the
+    /// shared stream (`WeightedRandom.cs:62`), so it is not one of the draws.
+    /// The severity 0.025 keeps `num8 = 20*severity` strictly under one
+    /// attempt: `20f * 0.05f` is exactly `1.0f`, so even severity 0.05 runs
+    /// one attempt (`i < num8`, `Sandstorm.cs:187`) and a second attempt needs
+    /// severity > 0.05.
     #[test]
     fn s1_e_1_the_sand_stream_gains_only_the_recorded_pool_rolls() {
         let w = sand_world();
         let m = metrics_with(&[(53, 2000)], 500);
-        // `Sand::new`'s scramble makes `seed -> rng` non-obvious; the search
-        // runs whole emits until one lands on the minimal 15-step path with
-        // a single live dust.
-        for seed in 1..200u64 {
-            let mut s = Sand::new(seed);
-            let start = s.rng;
+        // The search runs whole emits on a fresh `UnifiedRandom` stream until
+        // one lands on the minimal 15-draw path with a single live dust, then
+        // pins the exact stream position against a twin advanced by the
+        // documented C# draw sequence (UnifiedRandom.Next/NextRange/NextFloat,
+        // `Sandstorm.cs:152-235` + `Dust.cs:177-197`).
+        for seed in 1..200i32 {
+            let mut s = Sand::new(seed as u64);
+            let mut rng = tr_core::UnifiedRandom::new(seed);
             let mut pool = DustPool::new();
-            s.emit_dust(&m, 0.025, true, 1.0, 1.0, &sand_ctx(), &w, &mut pool);
-            // Count the steps: replay the splitmix from `start` to the
-            // advanced state.
-            let mut twin = start;
-            let mut steps = 0u32;
-            while twin != s.rng && steps < 64 {
-                // `Sand::next_u64_at`'s shape: the state advances by the
-                // golden constant; the mix is the OUTPUT, not the next state.
-                twin = twin.wrapping_add(0x9E37_79B9_7F4A_7C15);
-                let mut z = twin;
-                z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-                z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-                let _output = z ^ (z >> 31);
-                steps += 1;
-            }
+            s.emit_dust(&mut rng, &m, 0.025, true, 1.0, 1.0, &sand_ctx(), &w, &mut pool);
+            let mut twin = tr_core::UnifiedRandom::new(seed);
+            let _ = twin.next_max(1); // `:152` gate `Next(1)`
+            let _ = twin.next_max(1); // `:189` attempt gate (`num5/4` = 1 at 500 sand)
+            let _ = twin.next_float(); // `:193` position X
+            let _ = twin.next_float(); // `:193` position Y
+            let _ = twin.next_max(3); // `:194` edge-case roll (evaluated)
+            let _ = twin.next_max(3); // `:198` `else if` roll (evaluated)
+            // Pool `NewDust` default block (`Dust.cs:177-197`): 6 draws.
+            let _ = twin.next_max(1); // position X
+            let _ = twin.next_max(1); // position Y
+            let _ = twin.next_range(-20, 21); // velocity X
+            let _ = twin.next_range(-20, 21); // velocity Y
+            let _ = twin.next_max(3); // frame row
+            let _ = twin.next_range(-20, 21); // scale
+            let _ = twin.next_float(); // `:216` velocity.Y recipe
+            let _ = twin.next_float(); // `:219` velocity.X recipe
+            let _ = twin.next_max(1); // `:232` shuffle gate (`maxValue2` = 1)
             let n = live_268(&pool);
-            if steps == 15 && n == 1 {
+            if rng == twin && n == 1 {
                 let d = pool
                     .slots()
                     .iter()

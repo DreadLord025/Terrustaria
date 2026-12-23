@@ -1520,19 +1520,12 @@ pub(crate) fn draw_tiles(
 
     // `Main.DoDraw_Waterfalls`: vanilla draws falls after the non-solid tile pass
     // and before solid tiles. E6-10: the fused `All` path emits them between
-    // the cell loops below; this first block is the gated DIRECT-SCREEN extras
-    // half, whose `DoDraw_Waterfalls` site (`Main.cs:63306-63320`) sits before
-    // its behind-tiles NPCs. Under a split tile half the falls stay in the
-    // scratch for that extras push.
-    if tile_filter == TileFilter::ScreenExtras {
-        emit_waterfall_quads(
-            r,
-            lookups,
-            anim_time,
-            &mut stats,
-            std::mem::take(&mut scratch.waterfall_quads),
-        );
-    }
+    // the cell loops below; the gated DIRECT-SCREEN extras half emits them in
+    // its tail AFTER `PostDrawTiles(false)` (foliage/vines) and BEFORE its
+    // behind-tiles NPCs (c20875: C# `DoDraw_Tiles_NonSolid` `Main.cs:64998` →
+    // `DoDraw_Waterfalls` `:64999` → `DoDraw_DrawNPCsBehindTiles` `:65011`).
+    // Under a split tile half the falls stay in the scratch for that extras
+    // push.
 
     // `DrawCachedNPCs(this.DrawCacheNPCsMoonMoon, behindTiles: true)`
     // (`Main.cs:64989`) - the Moon Lord core (398), its two hands (397) and
@@ -1746,31 +1739,14 @@ pub(crate) fn draw_tiles(
 
     // S1-G-13 consumers: the direct-screen extras block (`ScreenExtras`)
     // owns the behind-tiles NPC pass at its `DoDraw_DrawNPCsBehindTiles`
-    // site (`Main.cs:63293/63298`, between the tile2 and tile composites);
-    // the fused `All` path runs the same pass between its two solid-layer
-    // passes (below); the tile halves never draw entities.
+    // site (`Main.cs:63293/63298` / `:65011`) — AFTER `DoDraw_Waterfalls`
+    // (`:64999`) and AFTER `PostDrawTiles(false)`, so both are emitted in the
+    // extras tail below (c20875); the fused `All` path runs the same pass
+    // between its two solid-layer passes (below); the tile halves never draw
+    // entities.
     // a13-draw-03-1: the Hunter Potion flips that slot to AFTER the solid
     // composite (`Main.cs:65014-65017`), which is the `Screen` entity-tail
     // pass below, so the extras half emits it only with `!detect_creature`.
-    if tile_filter == TileFilter::ScreenExtras && !detect_creature {
-        draw_phase("npcs_behind_tiles");
-        stats.quads += draw_npcs(
-            r,
-            npc_assets,
-            npcs,
-            light,
-            style,
-            anim_time,
-            camera,
-            zoom,
-            screen,
-            crate::render::entities::NpcDrawPass::BehindTiles,
-            empress_ctx,
-            None,
-            latest_filter_strength,
-            Some(&*lookups),
-        );
-    }
 
     // `TileDrawing._vineRootsPositions` / the `TileCounterType.Vine` special
     // points (`TileDrawing.cs:120`, `:744-762`): rebuilt per draw in
@@ -1866,13 +1842,14 @@ pub(crate) fn draw_tiles(
                 // plus the 185/186 frame windows, `:21783-21798`), not just
                 // the orb family: ores/chests lift R→200 / G→170 (B
                 // untouched) and consume `_rand.Next(60)` once per admitted
-                // cell per unpaused frame. The lift runs on the RAW cell
-                // light BEFORE the actuation ghost (`GetFinalLight :4380`
-                // applies `actColor` after), and the lifted `tileLight` is
-                // what the emit battery (`:967`) and the vision chain below
-                // receive. The narrow W4-g85 `spelunker_family` (12/639) is
-                // deliberately NOT used here — it dropped the other 47 ids'
-                // highlight and their RNG draw.
+                // cell per unpaused frame. c20886: the lift is the byte-space
+                // floor inside `vision_changer_light`, fed with the
+                // brightness-applied `Lighting.GetColor` bytes
+                // (`tile_light_bytes`), and lands BEFORE the actuation ghost
+                // (`GetFinalLight :4380` applies `actColor` after) and the
+                // emit battery (`:967`). The narrow W4-g85 `spelunker_family`
+                // (12/639) is deliberately NOT used here — it dropped the
+                // other 47 ids' highlight and their RNG draw.
                 let spelunk = active
                     && player.is_some_and(|p| p.find_treasure)
                     && tr_render::animated_tiles::is_tile_spelunkable(
@@ -1880,11 +1857,6 @@ pub(crate) fn draw_tiles(
                         tile.frame_x,
                         tile.frame_y,
                     );
-                let tile_light = if spelunk {
-                    crate::render::orb_draw::spelunker_light_lift(raw_l)
-                } else {
-                    raw_l
-                };
                 // `Tile.actColor` (`Tile.cs:272-290`) via
                 // `TileDrawing.GetFinalLight` (`TileDrawing.cs:4380-4397`):
                 // an actuated (inactive) tile draws ghosted — RGB × 0.4.
@@ -2114,6 +2086,20 @@ pub(crate) fn draw_tiles(
                         &mut reverse_vine_roots,
                     );
                 }
+                // c20894: the C# switch `continue`s the vine threads and the
+                // 549 seaweed (`TileDrawing.cs:541-553`) BEFORE `DrawSingleTile`
+                // — the cell never runs the drawdata dispatch, the vision dust
+                // / `DrawTiles_EmitParticles` chain or `DrawBlack` (no tile
+                // black is registered for a vine cell). Flush an open dark
+                // strip and skip; `DrawVines`/`DrawReverseVines` draw the
+                // strip in `PostDrawTiles`.
+                if vine_cell || reverse_vine_cell {
+                    if run_start >= 0 {
+                        emit_dark_run(r, white, run_start, tx - 1, ty, &mut stats, black_off);
+                        run_start = -1;
+                    }
+                    continue;
+                }
                 let is_tree = active && tree::is_tree(tile.kind);
                 let marker = if is_tree {
                     tree::TreePart::marker(tile.frame_x, tile.frame_y)
@@ -2225,13 +2211,14 @@ pub(crate) fn draw_tiles(
                     // (W4-g12 doc-sweep: `Main.cs:17145` ticks it
                     // unconditionally; the old "0 outside the event"
                     // reading was wrong).
-                    let cell = raw_l;
-                    let cell_bytes = [
-                        (cell[0] * 255.0).min(255.0) as u8,
-                        (cell[1] * 255.0).min(255.0) as u8,
-                        (cell[2] * 255.0).min(255.0) as u8,
-                        255,
-                    ];
+                    // c20895: C# `GetTileDrawData`'s `color` is
+                    // `Lighting.GetColor(x, y)` (`TileDrawing.cs:4579`) —
+                    // `raw × GlobalBrightness × 255` truncated
+                    // (`Lighting.cs:230-233`), which the 637/638 glow tints
+                    // lerp against. Build the XNA bytes in that brightness-
+                    // applied space (`tile_light_bytes`), not from the raw map.
+                    let cell = tr_render::quality_light::tile_light_bytes(raw_l, style.brightness);
+                    let cell_bytes = [cell[0], cell[1], cell[2], 255];
                     // W4-f14: the census furniture post-pass — the C#
                     // FIRST GetTileDrawData switch's four cage case groups
                     // (TileDrawing.cs:5737-6012: big 5737-5863, small
@@ -2403,7 +2390,18 @@ pub(crate) fn draw_tiles(
                 // (danger :911 → spelunker :930 → biome :955) on the shared
                 // `leaf_rng` (`TileDrawing._rand`). a16-t03-1: `remix_world` is
                 // the hoisted seed bit above.
-                let danger = active
+                // c20896: `TileDrawing.Draw`'s switch (`:539-728`) `continue`s
+                // a special-point kind (vine threads, MultiTileVine/Grass, 27,
+                // 184 and the ShouldSwayInWind grass) BEFORE `DrawSingleTile`,
+                // so none of the DrawSingleTile-only chain below (vision dust
+                // rolls, EmitParticles battery, `flag`/DrawBlack gate) runs for
+                // it — only its own special branch's `_rand.Next(4)`.
+                let windy_grass =
+                    should_sway_in_wind(wind.sway_enabled, tile.kind, tile.frame_x);
+                let skip_single =
+                    active && draw_skips_single_tile(tile.kind, tile.frame_x, windy_grass);
+                let danger = !skip_single
+                    && active
                     && player.is_some_and(|p| p.danger_sense)
                     && tr_render::animated_tiles::is_tile_dangerous(
                         tile.kind,
@@ -2415,7 +2413,7 @@ pub(crate) fn draw_tiles(
                         world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
                         world.seeds.contains(tr_core::seeds::SeedFlags::DONT_STARVE),
                     );
-                let sight_color = if active && player.is_some_and(|p| p.biome_sight) {
+                let sight_color = if !skip_single && active && player.is_some_and(|p| p.biome_sight) {
                     tr_render::animated_tiles::is_tile_biome_sightable(tile.kind, remix_world)
                 } else {
                     None
@@ -2430,6 +2428,7 @@ pub(crate) fn draw_tiles(
                     && active_and_not_paused
                     && leaf_rng.next(tr_render::animated_tiles::DANGER_DUST_GATE) == 0;
                 let spelunker_hit = spelunk
+                    && !skip_single
                     && active_and_not_paused
                     && leaf_rng.next(tr_render::animated_tiles::SPELUNKER_DUST_GATE) == 0;
                 let biome_hit = sight_color.is_some()
@@ -2626,8 +2625,11 @@ pub(crate) fn draw_tiles(
                     // request time). Only RainbowBoulder3 (49) has a ported body
                     // (d54, `orch_dispatch`); PooFly 31 / RainbowBoulder2 48 /
                     // NatureFly 53 drop at the unported `_` arm with no draws.
-                    // The `gen_rng` slot (`WorldGen.genRand`) is unused by these
-                    // four kinds — its clone advance is discarded.
+                    // The draw path emits only PooFly 31 / RainbowBoulder2 48 /
+                    // RainbowBoulder3 49 / NatureFly 53; none of those bodies
+                    // reads `WorldGen.genRand`, so the `gen_rng` slot stays a
+                    // throwaway clone (C# `WorldGen.genRand == Main.rand`,
+                    // `WorldGen.cs:4349`; the shared stream is `orb_main_rand`).
                     let players = [player];
                     let mut gen_rng = world.frame_rng.clone();
                     for req in emit_out.particles.drain(..) {
@@ -2669,17 +2671,24 @@ pub(crate) fn draw_tiles(
                     // C# also makes when the pool is full.
                     if let Some(plan) = emit_out.rubble_dust {
                         for _ in 0..plan.count {
-                            let idx = tr_core::worldgen_dust_tile::kill_tile_make_tile_dust(
-                                tx,
-                                ty,
-                                tile,
-                                (params.disco[0], params.disco[1], params.disco[2]),
-                                orb_main_rand,
-                                &mut gen_rng,
-                                dust,
-                                orb_ctx,
-                                world,
-                            );
+                            // `WorldGen.KillTile_MakeTileDust` draws the SHARED
+                            // `WorldGen.genRand` == `Main.rand` stream
+                            // (`WorldGen.cs:4349`): route both the genRand
+                            // ladder draws and the dust spawns through the one
+                            // `orb_main_rand` snapshot (written back to
+                            // `world.frame_rng` by the caller after the pass)
+                            // instead of a throwaway clone.
+                            let idx =
+                                tr_core::worldgen_dust_tile::kill_tile_make_tile_dust_shared(
+                                    tx,
+                                    ty,
+                                    tile,
+                                    (params.disco[0], params.disco[1], params.disco[2]),
+                                    orb_main_rand,
+                                    dust,
+                                    orb_ctx,
+                                    world,
+                                );
                             let d = dust.slot_mut(idx);
                             d.position.y += 8.0;
                             d.velocity *= 0.1;
@@ -2688,6 +2697,35 @@ pub(crate) fn draw_tiles(
                             }
                         }
                     }
+                }
+                // `DrawTile_LiquidBehindTile` (`TileDrawing.cs:526-530`): C#
+                // runs it right after the active/layer test in the solid-layer
+                // pass — BEFORE the classification switch (`:539-727`) and
+                // `DrawSingleTile`'s `!flag`/black return (`:1023-1026`) — so
+                // every active solid-draw-layer cell standing in liquid gets
+                // the water mask behind its open half regardless of light
+                // (dark cells, echo-hidden cells). The helper's own gates
+                // (`:3890`, `liquids.rs` `liquid_behind_refused`) own the
+                // no-ops: non-solid kinds (518 wet, drip 373-375/461/709, vine
+                // threads) reject themselves there, so the 518/drip/vine
+                // early-continues above have no extra effect.
+                if active && tile_draw_layer_solid(tile.kind) {
+                    stats.quads += draw_tile_liquid_behind(
+                        r,
+                        world,
+                        lookups,
+                        light,
+                        style,
+                        anim_time,
+                        tx,
+                        ty,
+                        tile,
+                        water_style,
+                        waterfall,
+                        liquid_alpha,
+                        lava_opacity,
+                        true,
+                    );
                 }
                 // A3/A4: fully black cell -> greedy merged rectangle.
                 // Vanilla paints black coverage from two places, both under
@@ -2747,8 +2785,31 @@ pub(crate) fn draw_tiles(
                 if active {
                     stats.quads += push_shroom_cap(r, &dd, tile, raw_l, style, anim_time, tx, ty);
                 }
+                // C# `TileDrawing.cs:539-727`: the special-tile switch runs
+                // BEFORE `DrawSingleTile` (`:729`) and every arm that registers
+                // a special point `continue`s — 27 (`:605-610`), the
+                // MultiTileGrass family (`:611-692`), 184 (`:718-720`), the
+                // `ShouldSwayInWind` default (`:722-727`) and the MultiTileVine
+                // families (`:454-604`) — so `DrawSingleTile`'s `!flag` black
+                // return (`:1023-1026`) never applies to them: a dark special
+                // cell keeps its special draw and its `_rand.Next(4)` roll.
+                // The inline arms below are the port's rendition of that
+                // switch: let `classify_tile`'s deferred/skip cells bypass the
+                // `!gate.draw` black merge (the 491/597/617
+                // `DeferredAndSingle` arms draw through `DrawSingleTile` and
+                // stay gated; vines/drips already continued above).
+                let special_pass = matches!(
+                    crate::render::special_points::classify_tile(
+                        tile.kind,
+                        tile.frame_x,
+                        tile.frame_y,
+                        wind.sway_enabled,
+                    ),
+                    crate::render::special_points::CellClass::Deferred(_)
+                        | crate::render::special_points::CellClass::Skip
+                );
                 let tile_black = gate.draw_black && active;
-                if !gate.draw {
+                if !gate.draw && !special_pass {
                     if tile_black {
                         // S1-G-13 consumers: under a split half the tile black
                         // belongs to the tile target; the fused `All` arm merges
@@ -2810,46 +2871,12 @@ pub(crate) fn draw_tiles(
                         ]
                     })
                 });
-                // Walls are drawn in their own pass above (`Main.DrawWalls`).
-                // `DrawTile_LiquidBehindTile` (`TileDrawing.cs:521-525`): the C#
-                // runs it only in the solid-layer pass, for a cell the per-cell
-                // test admitted via `IsTileDrawLayerSolid` — i.e. the solid
-                // *draw layer* (which includes the forced ids 11/78/470/475/579),
-                // not `tileSolid`. A slope that stands in liquid draws the water
-                // mask behind its open half, so the shoreline is water instead of
-                // the parallax background; the helper's own gates
-                // (`:3858`, `liquids.rs` `liquid_behind_refused`) own the no-ops.
-                if active && tile_draw_layer_solid(tile.kind) {
-                    stats.quads += draw_tile_liquid_behind(
-                        r,
-                        world,
-                        lookups,
-                        light,
-                        style,
-                        anim_time,
-                        tx,
-                        ty,
-                        tile,
-                        water_style,
-                        waterfall,
-                        liquid_alpha,
-                        lava_opacity,
-                        true,
-                    );
-                }
                 // W4-g12: the shroom cap is emitted above, before the
                 // `!flag`/black gate (`TileDrawing.cs:994-1006` precedes
                 // `:1014`); it must not be drawn a second time here.
                 // The switch's early `return` arms (751/752 off their (0,0)
                 // frame, the palm's frond columns 323): no sprite at all.
                 if dd.skip_draw {
-                    continue;
-                }
-                // The vine cells draw in the deferred strip pass below
-                // (`DrawVines`, `TileDrawing.cs:429`) — never inline. The
-                // reverse-vine (549) cells ride `DrawReverseVines` (`:430`,
-                // W4-g83) — the switch's `continue` at `:548`.
-                if vine_cell || reverse_vine_cell {
                     continue;
                 }
                 let Some(tf) = tile_frame else {
@@ -4169,10 +4196,40 @@ pub(crate) fn draw_tiles(
             show_invisible_blocks,
         );
     }
-    // `TileDrawing.PostDrawTiles` closes before the entity tail — the
-    // direct-screen extras block stops here; the entity tail rides its own
-    // `TileFilter::Screen` pass after the tile composite.
+    // c20875: the split `ScreenExtras` block replays the C# order
+    // `DoDraw_Tiles_NonSolid` (`Main.cs:64998`, whose `DrawTileEntities(false)`
+    // is `PostDrawTiles(false)`: the multi-tile vines / foliage / vines above)
+    // → `DoDraw_Waterfalls` (`:64999`) → `DoDraw_DrawNPCsBehindTiles`
+    // (`:65011`, only without the Hunter Potion — with `detectCreature` the
+    // pass rides the `Screen` tail, `:65014-65017`). The fused `All` path runs
+    // the same order at its own seam above.
     if tile_filter == TileFilter::ScreenExtras {
+        emit_waterfall_quads(
+            r,
+            lookups,
+            anim_time,
+            &mut stats,
+            std::mem::take(&mut scratch.waterfall_quads),
+        );
+        if !detect_creature {
+            draw_phase("npcs_behind_tiles");
+            stats.quads += draw_npcs(
+                r,
+                npc_assets,
+                npcs,
+                light,
+                style,
+                anim_time,
+                camera,
+                zoom,
+                screen,
+                crate::render::entities::NpcDrawPass::BehindTiles,
+                empress_ctx,
+                None,
+                latest_filter_strength,
+                Some(&*lookups),
+            );
+        }
         // GATE RNG fix: the extras block consumed the foliage rolls; the
         // entity tail (`Screen`) draws none, but keep the stream parked.
         if scratch.leaf_rng_shared {

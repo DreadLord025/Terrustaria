@@ -127,6 +127,9 @@ impl GfxQuality {
         } else {
             0
         };
+        // `Main.gfxQuality` is the static `Main.DrawBackground`'s q/q1/q2
+        // thresholds read (`Main.cs:54277-54278`): mirror the live value.
+        crate::render::bg::set_live_gfx_quality(self.quality);
     }
 
     /// `Main.IsActive` (`Main.cs:17258`) + the draw-path re-arm
@@ -229,6 +232,9 @@ impl GfxQuality {
         } else {
             4
         };
+        // `Main.gfxQuality` static mirror for the bg pass's q/q1/q2
+        // (`Main.cs:54277-54278`): the `qaStyle` arm above may have just pinned it.
+        crate::render::bg::set_live_gfx_quality(self.quality);
     }
 }
 

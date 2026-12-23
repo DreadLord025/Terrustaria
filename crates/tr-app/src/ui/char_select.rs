@@ -1299,7 +1299,6 @@ fn draw_card(
     // sheets resolve through [`button_sheet`], never a raw ordinal.
     let play_hover = hovered_button == Some(BUTTON_PLAY);
     let fav_hover = hovered_button == Some(BUTTON_FAVORITE);
-    let cloud_hover = hovered_button == Some(BUTTON_CLOUD);
     let rename_hover = hovered_button == Some(BUTTON_RENAME);
     let delete_hover = hovered_button == Some(BUTTON_DELETE);
     draw_card_button(
@@ -1319,18 +1318,9 @@ fn draw_card(
         fav_hover,
         if entry.is_favorite { 0.8 } else { 0.4 },
     );
-    // The cloud button (`:90-100`): the inactive sheet (the port has no cloud
-    // saves), at the default `_visibilityInactive = 0.4`; the hover tint still
-    // applies and now labels `UI.MoveToCloud` (`CloudMouseOver`, `:158-168`) but
-    // the click is inert (`a11-cs-01-1`).
-    draw_card_button(
-        r,
-        lookups,
-        lookups.card_cloud[1],
-        c.cloud,
-        cloud_hover,
-        0.4,
-    );
+    // The cloud button (`:90-100`) is not created when `SocialAPI.Cloud ==
+    // null` (the port's state), so render/rename/label own the Left 52 slot
+    // (`a11-cs-01-1`).
     // Rename is ctor ordinal 3 but sheet 3 — the favourite's second sheet
     // shifts it ([`button_sheet`], Task 3b review fix 1).
     draw_card_button(
@@ -1352,11 +1342,10 @@ fn draw_card(
         0.4,
     );
 
-    // The hover labels (`:140-194`): the left label for play/favorite/cloud/
-    // rename (the cloud `CloudMouseOver` sets `_buttonLabel`, `:158-168`), the
-    // right-aligned one for delete (`DeleteMouseOver` sets `_deleteButtonLabel`,
-    // `:175-185`). `UIText.DrawSelf` (`UIText.cs:136-166`) shifts the text up
-    // `2*scale` from the element rect.
+    // The hover labels (`:140-194`): the left label for play/favorite/rename,
+    // the right-aligned one for delete (`DeleteMouseOver` sets
+    // `_deleteButtonLabel`, `:175-185`). `UIText.DrawSelf` (`UIText.cs:136-166`)
+    // shifts the text up `2*scale` from the element rect.
     if let Some(button) = hovered_button {
         let text = button_label(button, entry.is_favorite);
         if button == BUTTON_DELETE {

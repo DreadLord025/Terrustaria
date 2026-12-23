@@ -1863,4 +1863,72 @@ mod tests {
         assert_eq!(rng.pos, 0, "the gate refused the scan");
         assert!(out.is_empty());
     }
+
+    /// c18281 — the pass-level wiring: `ProjectilePool::update_dust`'s real
+    /// aiStyle-14 arm supplies the pool-owned `SpelunkerSpot` to the 473 head,
+    /// so the counter wrap draws the helper's `Next(4)` on the pass stream
+    /// (`Projectile.cs:25069-25081`) and the `== 0` roll spawns the 204
+    /// spelunker dust into the pass's `DustPool` (`SpelunkerProjectileHelper.cs:58-61`).
+    struct ZeroRng {
+        ranges: Vec<(i32, i32)>,
+    }
+    impl tr_core::loot::DropRng for ZeroRng {
+        fn next_range(&mut self, min: i32, max: i32) -> i32 {
+            self.ranges.push((min, max));
+            min
+        }
+        fn next_float(&mut self) -> f32 {
+            0.0
+        }
+    }
+
+    #[test]
+    fn w4_g78_the_live_dispatch_supplies_the_spelunker_spot() {
+        let mut w = World::new("t".into(), 80, 200);
+        let i = w.index(40, 40);
+        w.tiles[i].kind = 6; // copper ore — spelunkable
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut pool = crate::projectile::ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data(SPELUNKER_GLOWSTICK, 40.0 * 16.0, 40.0 * 16.0, 0.0, 0.0, 0, 0.0)
+            .unwrap();
+        pool.slots_mut()[slot].local_ai[0] = 9.0; // wraps this tick
+        let mut pl = crate::player::Player::spawn(&w);
+        pl.x = 40.0 * 16.0;
+        pl.y = 40.0 * 16.0;
+        let mut npcs: Vec<crate::npc::Npc> = Vec::new();
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * 16.0, w.height as f32 * 16.0),
+            max_dust_to_draw: 6000,
+        };
+        let mut rng = ZeroRng { ranges: vec![] };
+        pool.update_dust(
+            &mut w,
+            &mut npcs,
+            None,
+            None,
+            Some(&mut pl),
+            crate::projectile::YoyoInputs::default(),
+            crate::projectile::FlailInputs::default(),
+            &mut rng,
+            0,
+            true,
+            &mut dust,
+            &ctx,
+        );
+        assert!(
+            rng.ranges.contains(&(0, 4)),
+            "the live 473 head drew the helper's Next(4); draws: {:?}",
+            rng.ranges
+        );
+        assert!(
+            dust.slots().iter().any(|d| d.active && d.dust_type == 204),
+            "the 0-roll spawned the 204 spelunker dust into the pass pool"
+        );
+    }
 }

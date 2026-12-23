@@ -69,28 +69,30 @@
 //!   debuffs (`:11218-11225`: the Confused 1/3 roll, the Bleeding
 //!   duration roll) ride the same seam.
 //!
-//! RNG by construction: the AI body draws ZERO `Main.rand` (the 262's
-//! `HitTilesInACircle` is effectOnly dust — `Collision.cs:3029-3075`
-//! returns after the dust loop, whose rolls are pool-gated internals,
-//! the ai026_a precedent). The two on-hit debuff rolls are HIT-time
-//! draws on the pass's `UpdateProjectiles` stream (wired in
-//! `damage_pve`, witnessed there).
+//! RNG: the AI body's only `Main.rand` draws are dust internals — the 262
+//! return burst's `Collision.HitTilesInACircle` (`:25013`) and the
+//! `Collision.HitTiles` of every colliding tick (`:19568`), each hit cell's
+//! `WorldGen.KillTile(fail: true, effectOnly: true)` 3-dust loop
+//! (`Dust.NewDust`'s internal rolls) — plus the blocked-move
+//! `Main.rand.Next(3)` tile-cut roll (`:17964`, drawn on EVERY flagged
+//! move). All of them run on the pass's `UpdateProjectiles` stream in the
+//! C# order; the two on-hit debuff rolls are HIT-time draws on the same
+//! stream (wired in `damage_pve`, witnessed there).
 //!
 //! CODE-ONLY MODE (W4-d2): the witness tests at the bottom are WRITTEN
 //! NOT RUN; verified by re-reading the cited C# blocks and hand
 //! arithmetic.
 //!
 //! Deliberate skips (ANALYSIS "The aiStyle-13 chain weapons"): the
-//! dust visuals, `netUpdate` (the field rides, the wire is the
-//! single-player no-op), the wet/shimmer movement half (the generic
-//! Update wet block is unported for these kinds — the `:16807`
-//! precedent; the Shimmer kill `:22604-22607` is unreachable without
-//! it), the PVP hit arm (`:14702-14706`, no PVP in the port), the
-//! `HitTiles`/`HitTilesInACircle` cell scans (effectOnly dust, no
-//! state). Style 13 is NOT wind-eligible (`ShouldUseWindPhysics`
+//! `SwitchTiles` pass (`:17803-17806`, no projectile SwitchTiles seam),
+//! `netUpdate` (the field rides, the wire is the single-player no-op), the
+//! Shimmer transform (`:22604-22607`), the PVP hit arm (`:14702-14706`, no
+//! PVP in the port). Style 13 is NOT wind-eligible (`ShouldUseWindPhysics`
 //! `:22224-22259`).
 
 use glam::Vec2;
+use tr_core::loot::DropRng;
+use tr_core::particles::{DustPool, SpawnCtx};
 use tr_core::World;
 
 use crate::player::Player;
@@ -125,11 +127,15 @@ pub(crate) struct ChainTick {
 /// `Main.player[owner]` unconditionally — the ai_drill guard).
 pub(crate) fn chain_step(
     p: &mut Projectile,
-    world: &World,
+    world: &mut World,
     player: Option<&Player>,
     control_use_item: bool,
     held_shoot: Option<u16>,
     remix: bool,
+    rng: &mut dyn DropRng,
+    local_owner: u8,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
 ) -> ChainTick {
     let mut tick = ChainTick::default();
     let Some(pl) = player else {
@@ -138,16 +144,26 @@ pub(crate) fn chain_step(
         p.time_left = 0;
         return tick;
     };
+    // `:16775` — wetVelocity starts as the PRE-AI velocity snapshot.
+    let wet_vel_start = p.vel;
+    // `WorldGen.genRand`'s port mirror (`World::frame_rng` snapshot; the
+    // `projectile_ai_boulder` convention): written back before the return.
+    let mut gen_rng = world.frame_rng.clone();
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
     let (pcx, pcy) = pl.center();
-    // `:24868-24877` — flag6 = dead || the 2000-px leash.
+    // `:24868-24877` — flag6 = dead || the 2000-px leash. `Kill(); return;`
+    // leaves only AI(): `Update` still runs `HandleMovement` (`:17025`) and
+    // `UpdatePosition` (`:19878`) before the `!active` gate (`:17037`), so
+    // this sets the kill state and skips only the rest of the AI body.
     let leash = Vec2::new(pcx - center.x, pcy - center.y).length() > 2000.0;
+    let mut killed = false;
     if pl.dead || leash {
         p.kill_time_left = p.time_left;
         p.active = false;
         p.time_left = 0;
-        return tick;
+        killed = true;
     }
+    if !killed {
     // `:24879-24882` — SetDummyItemTime(5) for every kind but the 481.
     if p.kind != CHAIN_GUILLOTINE {
         tick.dummy_item_time = Some(5);
@@ -231,9 +247,23 @@ pub(crate) fn chain_step(
             } else {
                 // `:25010-25015` — the 200-radius hitbox latch (the
                 // damage_hitbox inflate consumes it), the
-                // HitTilesInACircle effectOnly dust (skipped — zero
-                // explicit rand) and the Item14 cue.
-                p.local_ai[0] = 200.0;
+                // HitTilesInACircle dust burst and the Item14 cue.
+                let num116 = 200;
+                p.local_ai[0] = num116 as f32;
+                hit_tiles_in_a_circle_dust(
+                    world,
+                    Vec2::new(
+                        p.pos.x - (num116 / 2) as f32,
+                        p.pos.y - (num116 / 2) as f32,
+                    ),
+                    p.vel,
+                    num116,
+                    num116,
+                    rng,
+                    &mut gen_rng,
+                    dust,
+                    dust_ctx,
+                );
                 p.wants_sound = Some((2, 14, p.pos.x, p.pos.y, 0.0, 1.0));
             }
         }
@@ -246,8 +276,8 @@ pub(crate) fn chain_step(
             p.kill_time_left = p.time_left;
             p.active = false;
             p.time_left = 0;
-            return tick;
-        }
+            killed = true;
+        } else {
         // `:25029-25033` — the normalized seek.
         dist = speed / dist;
         dx *= dist;
@@ -258,7 +288,9 @@ pub(crate) fn chain_step(
         if matches!(p.kind, GOLEM_FIST | BOXING_GLOVE) {
             p.sprite_direction = if p.vel.x < 0.0 { 1 } else { -1 };
         }
+        }
     }
+    if !killed {
     // `:25051-25061` — the itemRotation tail
     // (AI_AdjustPlayerItemRotationToFaceProjectile, `:22655-22680`).
     if p.kind == HARPOON {
@@ -268,70 +300,348 @@ pub(crate) fn chain_step(
     } else if matches!(p.kind, GOLEM_FIST | CHAIN_KNIFE | CHAIN_GUILLOTINE | BOXING_GLOVE) {
         tick.item_rotation = adjust_item_rotation(p, pl, held_shoot, center, 0.0);
     }
-    // The movement half (`HandleMovement`'s 3/13/69/109 arm,
-    // `:19531-19592`): the blocked-move probe (the port's
-    // `collides_rect` stand-in for `Collision.TileCollision`, which
-    // zeroes the blocked axis — the M4-PROJ-3 deviation), the 23's
-    // stick and the shared return arm. The world-edge flag (`:17916`)
-    // is aiStyle-3-ONLY — style 13 probes tiles only (the out-of-world
-    // guard at the sub-step head handles the edge). The RETURN state
-    // keeps `tileCollide = false` — no probe, the free move.
+    }
+    // `:16800-17017` — the post-AI wet probe (`Collision.WetCollision` + the
+    // honey/shimmer/lava flags) before HandleMovement reads `wet`.
+    if !p.ignore_water {
+        crate::projectile_bobber::probe_wet(p, world);
+    }
+    let mut wet_vel = wet_vel_start;
+    // `HandleMovement` (`:17483-19592`): flag6 = true (no chain kind is a
+    // projPet / on the fall-through list), ignoreDoors = false, no
+    // `correctSlopeCollision`. The RETURN state keeps `tileCollide = false`
+    // — no probe, the free move. `UpdatePosition` (`:20460-20467`)
+    // integrates `wet ? wetVelocity : velocity`.
     if p.tile_collide {
-        let nx = p.pos.x + p.vel.x;
-        let ny = p.pos.y + p.vel.y;
+        let last_velocity = p.vel;
         // `GetCollisionParams` (`:19887-19981`): the four melee chains
         // (`:19977-19981`, the 262/271/273/481 row) collide on a 10x10
         // box with the default 0.5 anchor — `Center - (colWidth,
         // colHeight) * 0.5` (`:17603`) — while the harpoon's default
-        // 4x4 box reproduces `position` exactly. `Collision.TileCollision`
-        // is then run on that box (`:17865`).
-        let (cw, ch, bx, by) = if matches!(
-            p.kind,
-            GOLEM_FIST | BOXING_GLOVE | CHAIN_KNIFE | CHAIN_GUILLOTINE
-        ) {
-            (10.0, 10.0, p.pos.x + p.w * 0.5 - 5.0, p.pos.y + p.h * 0.5 - 5.0)
+        // 4x4 box reproduces `position` exactly.
+        let (cw, ch, ox, oy) = p.collision_params();
+        let mut position = p.pos;
+        let mut vector = Vec2::new(p.pos.x + ox, p.pos.y + oy);
+        let mut velocity = p.vel;
+        let mut flag = false;
+        if p.wet {
+            // `:17626-17713` — the in-liquid arm: full-velocity
+            // TileCollision (both fall slots true), the liquid drag
+            // (shimmer 0.375 / honey 0.25 / water 0.5) with the
+            // blocked-axis restore, then the slope pass.
+            let before = velocity;
+            let tc = crate::collision::tile_collision(
+                world,
+                [vector.x, vector.y],
+                [velocity.x, velocity.y],
+                cw,
+                ch,
+                true,
+                true,
+            );
+            velocity = Vec2::new(tc.vel[0], tc.vel[1]);
+            let factor = crate::projectile_wet::wet_factor(p).unwrap_or(0.5);
+            wet_vel = velocity * factor;
+            if velocity.x != before.x {
+                wet_vel.x = velocity.x;
+            }
+            if velocity.y != before.y {
+                wet_vel.y = velocity.y;
+            }
+            slope_apply(
+                world,
+                cw,
+                ch,
+                &mut vector,
+                &mut velocity,
+                &mut position,
+                &mut flag,
+            );
         } else {
-            (p.w, p.h, p.pos.x, p.pos.y)
-        };
-        let hit_x = crate::player::collides_rect(world, nx + (bx - p.pos.x), by, cw, ch);
-        let hit_y = crate::player::collides_rect(world, bx, ny + (by - p.pos.y), cw, ch);
-        if hit_x || hit_y {
-            // `Collision.TileCollision` zeroes the blocked axis
-            // (`Collision.cs:2299-2461`); the probe stand-in applies the
-            // same zeroing.
-            if hit_x {
-                p.vel.x = 0.0;
+            // `:17716-17724` — num2 = Clamp(min(colWidth, colHeight), 3, 16).
+            let mut num2 = (cw as i32).min(ch as i32);
+            if num2 < 3 {
+                num2 = 3;
             }
-            if hit_y {
-                p.vel.y = 0.0;
+            if num2 > 16 {
+                num2 = 16;
             }
+            let num2 = num2 as f32;
+            if velocity.length() > num2 {
+                // `:17725-17845` — the hoik sub-step loop with the
+                // per-step slope pass.
+                let first = crate::collision::tile_collision(
+                    world,
+                    [vector.x, vector.y],
+                    [velocity.x, velocity.y],
+                    cw,
+                    ch,
+                    true,
+                    true,
+                );
+                let mut remaining = velocity.length();
+                let mut dir = crate::projectile::safe_normalize(velocity);
+                if first.vel[1] == 0.0 {
+                    dir.y = 0.0;
+                }
+                let mut zero = Vec2::ZERO;
+                let mut steps = 0;
+                while remaining > 0.0 {
+                    steps += 1;
+                    if steps > 300 {
+                        break;
+                    }
+                    let mut take = remaining;
+                    if take > num2 {
+                        take = num2;
+                    }
+                    remaining -= take;
+                    let chunk = dir * take;
+                    let tc = crate::collision::tile_collision(
+                        world,
+                        [vector.x, vector.y],
+                        [chunk.x, chunk.y],
+                        cw,
+                        ch,
+                        true,
+                        true,
+                    );
+                    vector += Vec2::new(tc.vel[0], tc.vel[1]);
+                    velocity = Vec2::new(tc.vel[0], tc.vel[1]);
+                    slope_apply(
+                        world,
+                        cw,
+                        ch,
+                        &mut vector,
+                        &mut velocity,
+                        &mut position,
+                        &mut flag,
+                    );
+                    // `:17803-17806` — the owner-gated SwitchTiles: no
+                    // projectile-owned switch seam for style 13.
+                    zero += velocity;
+                }
+                velocity = zero;
+                // `:17811-17818` — the last-velocity snap.
+                if (velocity.x - last_velocity.x).abs() < 0.0001 {
+                    velocity.x = last_velocity.x;
+                }
+                if (velocity.y - last_velocity.y).abs() < 0.0001 {
+                    velocity.y = last_velocity.y;
+                }
+                slope_apply(
+                    world,
+                    cw,
+                    ch,
+                    &mut vector,
+                    &mut velocity,
+                    &mut position,
+                    &mut flag,
+                );
+            } else {
+                // `:17861-17907` — the single TileCollision + slope pass.
+                let tc = crate::collision::tile_collision(
+                    world,
+                    [vector.x, vector.y],
+                    [velocity.x, velocity.y],
+                    cw,
+                    ch,
+                    true,
+                    true,
+                );
+                velocity = Vec2::new(tc.vel[0], tc.vel[1]);
+                slope_apply(
+                    world,
+                    cw,
+                    ch,
+                    &mut vector,
+                    &mut velocity,
+                    &mut position,
+                    &mut flag,
+                );
+            }
+        }
+        // `:17912-17915` — `if (lastVelocity != velocity) flag = true;`.
+        if last_velocity != velocity {
+            flag = true;
+        }
+        p.pos = position;
+        p.vel = velocity;
+        if flag {
+            // `:17920-18001` — the blocked-move tile-cut prologue (484 cut,
+            // then the Next(3) roll and the cracked-brick cut).
+            tile_cut(p, world, rng, &mut gen_rng, local_owner, dust, dust_ctx);
+            // `:19531-19592` — the shared 3/13/69/109 arm.
             if p.kind == HARPOON {
                 // `:19539-19542` — the harpoon sticks: BOTH axes zero.
                 p.vel = Vec2::ZERO;
             }
-            // `:19568` — the other kinds' Collision.HitTiles is
-            // effectOnly dust (skipped, zero explicit rand).
+            // `:19568` — Collision.HitTiles(position, velocity, width,
+            // height): every chain kind falls to the else arm (the 23 runs
+            // it on its zeroed velocity).
+            crate::projectile_ai_boulder::hit_tiles_dust(
+                world,
+                p.pos,
+                p.vel,
+                p.w as i32,
+                p.h as i32,
+                rng,
+                &mut gen_rng,
+                dust,
+                dust_ctx,
+            );
             // `:19583-19588` — style 13 arms the return WITHOUT a
             // velocity reversal (only 3/109 reverse).
             p.ai[0] = 1.0;
             p.net_update = true;
-            // `:19591` — the Dig thud (the int-id overload). The C#
-            // plays it unconditionally after the AI body, so never gate
-            // on an empty slot: the only in-module cue the tick can
-            // park is the 262's Item14 burst, which lives in the return
-            // state — that state clears `tileCollide` above, so it
-            // cannot reach this block on the same tick.
+            // `:19591` — the Dig thud (the int-id overload). The C# plays
+            // it unconditionally after the AI body, so never gate on an
+            // empty slot: the only in-module cue the tick can park is the
+            // 262's Item14 burst, which lives in the return state — that
+            // state clears `tileCollide` above, so it cannot reach this
+            // block on the same tick.
             p.wants_sound = Some((0, 0, p.pos.x, p.pos.y, 0.0, 1.0));
         }
     }
-    // `UpdatePosition` (`:20466`): integrate the POST-bounce velocity.
-    p.pos += p.vel;
+    // `UpdatePosition` (`:20460-20467`): `position += wet ? wetVelocity :
+    // velocity`.
+    p.pos += if p.wet { wet_vel } else { p.vel };
     // `AutomaticallyChangesDirection` (`:17292`): 13 at ai[0] == 1 is
     // EXCLUDED — the direction follows the X sign only outbound.
     if p.ai[0] != 1.0 {
         p.direction = if p.vel.x < 0.0 { -1 } else { 1 };
     }
+    world.frame_rng = gen_rng;
     tick
+}
+
+/// `HandleMovement`'s blocked-move tile-cut prologue (`Projectile.cs:17920-
+/// 18001`) for the style-13 kinds: the unconditional 484 cut, then the
+/// `Main.rand.Next(3)` roll (always drawn, `:17964` is the FIRST operand of
+/// the `&&` chain) gating the CrackedBricks cut. `CanCutTiles()`
+/// (`:15336-15347`) is true for every style-13 kind; the
+/// `owner == Main.myPlayer && (friendly || hostile) && damage > 0` gate
+/// stays live.
+#[allow(clippy::too_many_arguments)]
+fn tile_cut(
+    p: &mut Projectile,
+    world: &mut World,
+    rng: &mut dyn DropRng,
+    gen_rng: &mut tr_core::UnifiedRandom,
+    local_owner: u8,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+) {
+    let x0 = (((p.pos.x + p.vel.x - 1.0) / 16.0) as i32).max(0);
+    let x1 = ((((p.pos.x + p.w + p.vel.x + 1.0) / 16.0) as i32) + 1).min(world.width);
+    let y0 = (((p.pos.y + p.vel.y - 1.0) / 16.0) as i32).max(0);
+    let y1 = ((((p.pos.y + p.h + p.vel.y + 1.0) / 16.0) as i32) + 1).min(world.height);
+    let gate = p.owner == local_owner && (p.friendly || p.hostile) && p.damage > 0;
+    // `:17926-17963` — the 484 cut (the gate precedes the scan).
+    if gate {
+        for i in x0..x1 {
+            for j in y0..y1 {
+                let cut = world.tile(i, j).is_some_and(|t| {
+                    t.kind == 484 && crate::projectile_ai_boulder::can_cut_tile(world, i, j)
+                });
+                if cut {
+                    crate::projectile_ai_boulder::cut_tile_kill(
+                        p, world, i, j, rng, gen_rng, dust, dust_ctx,
+                    );
+                }
+            }
+        }
+    }
+    // `:17964` — `Main.rand.Next(3) == 0`: the draw fires on EVERY flagged
+    // move, even when the owner/damage gate is false.
+    let roll = rng.next_range(0, 3);
+    if roll != 0 || !gate {
+        return;
+    }
+    // `:17965-18001` — the cracked-brick cut.
+    for i in x0..x1 {
+        for j in y0..y1 {
+            let cut = world.tile(i, j).is_some_and(|t| {
+                t.active()
+                    && tr_core::tiledata::SET_CRACKED_BRICKS.has(t.kind)
+                    && crate::projectile_ai_boulder::can_cut_tile(world, i, j)
+            });
+            if cut {
+                crate::projectile_ai_boulder::cut_tile_kill(
+                    p, world, i, j, rng, gen_rng, dust, dust_ctx,
+                );
+            }
+        }
+    }
+}
+
+/// `Collision.SlopeCollision(vector, velocity, colWidth, colHeight, 0f,
+/// fall: true)` plus the `!correctSlopeCollision` general-arm write-back
+/// (`Projectile.cs:17670-17712`, `:17759-17800`, `:17819-17861`): flag on
+/// any position/velocity change, `position = vector + (position - vector)`
+/// and the slope's velocity. No style-13 kind is on `correctSlopeCollision`.
+fn slope_apply(
+    world: &World,
+    cw: f32,
+    ch: f32,
+    vector: &mut Vec2,
+    velocity: &mut Vec2,
+    position: &mut Vec2,
+    flag: &mut bool,
+) {
+    let sc = crate::collision::slope_collision(
+        world,
+        [vector.x, vector.y],
+        [velocity.x, velocity.y],
+        cw,
+        ch,
+        true,
+    );
+    let offset = *position - *vector;
+    if vector.x != sc.pos[0] || vector.y != sc.pos[1] {
+        *flag = true;
+    }
+    if velocity.x != sc.vel[0] || velocity.y != sc.vel[1] {
+        *flag = true;
+    }
+    *vector = Vec2::new(sc.pos[0], sc.pos[1]);
+    *position = *vector + offset;
+    *velocity = Vec2::new(sc.vel[0], sc.vel[1]);
+}
+
+/// `Collision.HitTilesInACircle` (`Collision.cs:3029-3074`, the Golem Fist's
+/// 200x200 return burst `:25013`): the circular scan's hit cells then each
+/// cell's `WorldGen.KillTile(i, j, fail: true, effectOnly: true)` dust loop
+/// (the same seam as `Collision.HitTiles`).
+#[allow(clippy::too_many_arguments)]
+fn hit_tiles_in_a_circle_dust(
+    world: &World,
+    pos: Vec2,
+    vel: Vec2,
+    width: i32,
+    height: i32,
+    rng: &mut dyn DropRng,
+    gen_rng: &mut tr_core::UnifiedRandom,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+) {
+    for (x, y) in crate::collision::hit_tiles_in_a_circle(
+        world,
+        [pos.x, pos.y],
+        [vel.x, vel.y],
+        width,
+        height,
+    ) {
+        if tr_core::edit::check_tile_breakability(world, x, y) == 2 {
+            continue;
+        }
+        let Some(tile) = world.tile(x, y).copied() else {
+            continue;
+        };
+        crate::projectile_ai_boulder::kill_tile_dust(
+            x, y, &tile, true, rng, gen_rng, dust, dust_ctx, world,
+        );
+    }
 }
 
 /// `AI_AdjustPlayerItemRotationToFaceProjectile`

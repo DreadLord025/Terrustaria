@@ -38,10 +38,9 @@
 //! `:36492-36495`/`:36729`). F369 c0551: the desert/ice getGoodWorld
 //! `if (getGoodWorldGen && genRand.Next(num) == 0) num10 = 52;` override
 //! (`:36460-36463`/`:36500-36503`, `num = 15` or 45 on a tenth-anniversary
-//! world, `:36300-36304`) is modelled behind `ChestStock`'s `get_good` /
-//! `anniversary` flags — `ChestSiteEvent` (tr-core) carries neither yet, so
-//! the production hook keeps them false until that cross-file wiring lands
-//! (F369 report, c0551 PARTIAL). A7-20 + W5-chest-order: the family mains
+//! world, `:36300-36304`) is gated on `ChestStock`'s `get_good` /
+//! `anniversary` flags — production resolves both from the world's seed flags
+//! (`FOR_THE_WORTHY` / `TENTH_ANNIVERSARY`) through `ChestSiteEvent`. A7-20 + W5-chest-order: the family mains
 //! (desert/ice/hell/style-15) are picked and prefixed BEFORE the band rows,
 //! exactly as the C# assigns `num10` before the band dispatch; the caller's
 //! preset main takes the same `Prefix(-1)` before the band, and the family

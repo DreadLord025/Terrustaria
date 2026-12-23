@@ -115,8 +115,8 @@
 use crate::npc::Npc;
 use crate::player::Player;
 use crate::projectile::{
-    can_hit, chaseable, get_chase_results, npc_center, proj_data, remap, safe_normalize_default,
-    solid_collision, solid_tile, Projectile, BEE_HIVE, BOUNCY_BOULDER, BOULDER,
+    can_hit, chaseable, full_solid, get_chase_results, npc_center, proj_data, remap,
+    safe_normalize_default, solid_collision, Projectile, BEE_HIVE, BOUNCY_BOULDER, BOULDER,
     BOULDER_THAT_SPAWNS_PET, GHOULDER, LIFE_CRYSTAL_BOULDER, LAVA_BOULDER, MINI_BOULDER,
     MOON_BOULDER, POULDER, RAINBOW_BOULDER, ROLLING_CACTUS, ROLLING_CACTUS_SPIKE, SPIDER_BOULDER,
 };
@@ -375,8 +375,11 @@ pub(crate) fn rainbow_spam_survives(siblings: &[Projectile], me: usize) -> bool 
 /// row (`j++`).
 fn rainbow_highlight_treasure(p: &Projectile, world: &World, rng: &mut dyn DropRng) {
     let c = center(p);
+    // `:20187` + `Utils.ToTileCoordinates` (`Utils.cs:1891-1894`):
+    // `new Point((int)vec.X >> 4, (int)vec.Y >> 4)` — truncate to int THEN
+    // arithmetic-shift (floors negatives), not `(c.x / 16.0) as i32`.
     let (l, t, r, b) = centered_rect(
-        Vec2::new((c.x / 16.0) as i32 as f32, (c.y / 16.0) as i32 as f32),
+        Vec2::new(((c.x as i32) >> 4) as f32, ((c.y as i32) >> 4) as f32),
         Vec2::new(5.0, 5.0),
     );
     // The C# loops are `i <= rectangle.Right` INCLUSIVE (Right = X + Width
@@ -678,7 +681,9 @@ fn cactus_spike_burst(p: &Projectile, rng: &mut dyn DropRng, local_owner: u8) ->
     let mut t = 0.0f32;
     while t < 1.0 {
         let angle = (seed + t) * std::f32::consts::TAU;
-        let mut v = Vec2::from_angle(angle) * 2.0;
+        // `:19117` + `Utils.ToRotationVector2` (`Utils.cs:1733-1736`): the
+        // double-precision Cos/Sin cast to f32 (not glam's f32 `from_angle`).
+        let mut v = Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32) * 2.0;
         if v.y > 0.0 {
             v *= -0.7;
         }
@@ -728,10 +733,15 @@ fn wall_nudge(p: &mut Projectile, world: &World) {
     for margin in [8.0f32, 24.0, 40.0] {
         let mut ty = (p.pos.y / 16.0) as i32;
         let left_x = ((p.pos.x - margin) / 16.0) as i32;
-        let left = solid_tile(world, left_x, ty) || solid_tile(world, left_x, ty + 1);
+        // `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70872-70893`) throws
+        // out of world and the catch returns false: `world.tile` None is
+        // non-solid here (unlike the shared `solid_tile`'s in-bounds null true).
+        let left = world.tile(left_x, ty).is_some_and(full_solid)
+            || world.tile(left_x, ty + 1).is_some_and(full_solid);
         let right_x = ((p.pos.x + p.w + margin) / 16.0) as i32;
         ty = (p.pos.y / 16.0) as i32;
-        let right = solid_tile(world, right_x, ty) || solid_tile(world, right_x, ty + 1);
+        let right = world.tile(right_x, ty).is_some_and(full_solid)
+            || world.tile(right_x, ty + 1).is_some_and(full_solid);
         if left {
             p.vel.x = speed;
             return;
@@ -855,15 +865,22 @@ fn ai_boulder(
             }
         }
         // `:26111-26115` — the ShimmerBlock particle settings'
-        // `NextVector2CircularEdge(w/2, h/2)` (1 float); the body skipped.
+        // `NextVector2CircularEdge(w/2, h/2)` (1 float), then the synchronous
+        // `Spawn_ShimmerBlock` body rolls (`ParticleOrchestrator.cs:2370/2374/
+        // 2375`: hue, rotation, scale — 3 `NextFloat`); the particle itself
+        // stays skipped.
         let _ = rng.next_float();
+        let _ = (rng.next_float(), rng.next_float(), rng.next_float());
     }
     // `:26117-26247` — the 1055 Ghoulder block.
     if p.kind == GHOULDER {
-        // `:26119-26126` — the ±2π rotation wrap.
-        if p.rot < -std::f32::consts::TAU {
+        // `:26119-26126` — the ±2π rotation wrap: C# widens `rotation` to
+        // double and compares with `Math.PI * 2.0`, so the f32 TAU
+        // (6.2831855f > 6.283185307…) wraps to 0 while the f32 compare did not.
+        let r = p.rot as f64;
+        if r < -std::f64::consts::PI * 2.0 {
             p.rot += std::f32::consts::TAU;
-        } else if p.rot > std::f32::consts::TAU {
+        } else if r > std::f64::consts::PI * 2.0 {
             p.rot -= std::f32::consts::TAU;
         }
         if p.ai[1] == 1.0 {
@@ -2965,6 +2982,33 @@ mod tests {
         assert!(!r.active, "the fifth X hit kills");
     }
 
+    /// `:20187` + `Utils.ToTileCoordinates` (`Utils.cs:1891-1894`):
+    /// `(int)Center >> 4` floors negative centres — Center = −5 → tile −1 →
+    /// rect −3..=2; the old truncating `/16` gave tile 0 → rect −2..=3 and
+    /// scanned the (3, 3) row/column the C# never sees.
+    #[test]
+    fn w4_d3_the_rainbow_highlight_negative_centre_tiles() {
+        let mut w = world();
+        let mut p = proj(RAINBOW_BOULDER);
+        p.pos = Vec2::new(-20.5, -20.5); // Centre = (−5, −5) (31×31 box)
+        let kind = (0u16..=700)
+            .find(|&k| td::SET_FRIENDLY_FAIRY_CAN_LURE_TO.has(k))
+            .expect("a lure kind");
+        // WorldGen.InWorld(i, j, 2) keeps only (2, 2) of the C# box (−3..=2).
+        let idx = w.index(3, 3);
+        w.tiles[idx].kind = kind;
+        w.tiles[idx].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut rng = ScriptRng::new(&[], &[]);
+        rainbow_highlight_treasure(&p, &w, &mut rng);
+        assert_eq!(rng.float_draws, 0, "tile (3, 3) lies outside the C# box");
+        let idx2 = w.index(2, 2);
+        w.tiles[idx2].kind = kind;
+        w.tiles[idx2].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut rng2 = ScriptRng::new(&[], &[]);
+        rainbow_highlight_treasure(&p, &w, &mut rng2);
+        assert_eq!(rng2.float_draws, 2, "the (2, 2) lure tile's circular pair");
+    }
+
     /// The 727 spike burst (`:19092-19105`): Next(3,6)=3 + NextFloat=0 →
     /// three spikes at t = 0, 1/3, 2/3; the downward halves flip ×−0.7.
     #[test]
@@ -3028,6 +3072,17 @@ mod tests {
         let expect = toward / 36.0;
         assert!((p.vel.x - expect.x).abs() < 1e-5);
         assert!((p.vel.y - expect.y).abs() < 1e-5, "the chase owns Y (no gravity)");
+        // `:26405-26412` — the wrap compares in f64 (`Math.PI * 2.0`): the
+        // exact f32 ±TAU (6.2831855f) exceeds it and wraps to 0.
+        for start in [std::f32::consts::TAU, -std::f32::consts::TAU] {
+            let mut r = proj(GHOULDER);
+            r.pos = Vec2::new(1600.0, 1600.0);
+            r.vel = Vec2::ZERO;
+            r.rot = start;
+            let mut rng_w = ScriptRng::new(&[], &[]);
+            ai_boulder(&mut r, &mut w2, &[], None, &mut rng_w, 0, 0, true, &mut dust, &c);
+            assert_eq!(r.rot, 0.0, "±f32 TAU wraps to 0 like the C# double compare");
+        }
     }
 
     /// The Shimmer arm (`:22504-22515`): >10 decays ×0.97, −0.7 lift, −10
@@ -3131,7 +3186,10 @@ mod tests {
         ai_boulder(&mut p, &mut w, &[], None, &mut rng, 0, 0, true, &mut dust, &c);
         assert_eq!(p.ai[1], 4.0, "the countdown");
         assert!(rng.draws.is_empty(), "no gates during the flight");
-        assert_eq!(rng.float_draws, 1, "the ShimmerBlock settings float");
+        assert_eq!(
+            rng.float_draws, 4,
+            "the ShimmerBlock settings float + the 3 Spawn_ShimmerBlock NextFloat draws"
+        );
         // ai[1] == 0: Next(4) = 1 (no bounce), Next(180) = 1 (no wander).
         p.ai[1] = 0.0;
         let mut rng2 = ScriptRng::new(&[1, 1], &[]);

@@ -940,6 +940,35 @@ fn next_magma_bg_frame() -> usize {
     magma_bg_frame(MAGMA_BG_FRAME_COUNTER.fetch_add(1, Ordering::Relaxed))
 }
 
+/// `Main.gfxQuality` (`Main.cs:1036`, default `1f`): the live adaptive-quality
+/// static the cave-smoothing thresholds read (`Main.cs:54277-54278`). C# mutates
+/// it from the fps loop (`Main.cs:17240-17257`) and the `qaStyle` arms
+/// (`Main.cs:17329-17340`); the port mirrors every write from
+/// `world_sim::gfx_quality::GfxQuality` ([`set_live_gfx_quality`]).
+static LIVE_GFX_QUALITY: AtomicU32 = AtomicU32::new(0x3f80_0000); // 1.0f32
+
+/// Mirror the live `app.gfx_quality.quality` into [`LIVE_GFX_QUALITY`]
+/// (`GfxQuality::count_frame` / `GfxQuality::apply`).
+pub(crate) fn set_live_gfx_quality(q: f32) {
+    LIVE_GFX_QUALITY.store(q.to_bits(), Ordering::Relaxed);
+}
+
+/// The live `Main.gfxQuality` ([`LIVE_GFX_QUALITY`]).
+fn live_gfx_quality() -> f32 {
+    f32::from_bits(LIVE_GFX_QUALITY.load(Ordering::Relaxed))
+}
+
+/// `Main.cs:54277-54278`: the 9-/4-slice cave smoothing thresholds from the
+/// live `gfxQuality`: `q = (int)(255*(1-gfxQuality) + 140*gfxQuality)`,
+/// `q2 = (int)(200*(1-gfxQuality) + 40*gfxQuality)` (1.0 -> 140/40,
+/// 0.0 -> 255/200).
+fn rock_slice_thresholds(gfx_quality: f32) -> (i32, i32) {
+    (
+        (255.0 * (1.0 - gfx_quality) + 140.0 * gfx_quality) as i32,
+        (200.0 * (1.0 - gfx_quality) + 40.0 * gfx_quality) as i32,
+    )
+}
+
 /// `Lighting.GlobalBrightness` inside the background pass (`Main.cs:54282` with
 /// `Lighting.cs:109-116`'s per-frame reset to 1.2, or 1.0 while the player is
 /// blinded): `G*(1-num3) + 1*num3`, `num3 = clamp((screenTop - worldSurface*16)/300)`.
@@ -1044,23 +1073,24 @@ pub(crate) fn draw_background(
     // `num3 = clamp((screenPosition.Y - worldSurface*16)/300, 0, 1)`. The
     // caller threads the live field (a17-bg-02-1/-08-1).
     let bg_brightness = background_brightness(screen_pos.y, world.world_surface, global_brightness);
-    // `Main.cs:52812-52813`: `magmaLayer` — see `magma_layer_of`.
+    // `Main.cs:54274-54276`: `magmaLayer` — see `magma_layer_of`.
     let magma_layer = magma_layer_of(world);
     // `Main.cs:54277-54278`: the rock/magma smoothing thresholds
     // `q = (int)(255*(1-gfxQuality) + 140*gfxQuality)`,
-    // `q2 = (int)(200*(1-gfxQuality) + 40*gfxQuality)`. The port has no quality
-    // auto-scaler; `Main.gfxQuality` defaults to 1.0 (→ 140 / 40).
-    let gfx_quality = 1.0f32;
-    let q1 = (255.0 * (1.0 - gfx_quality) + 140.0 * gfx_quality) as i32;
-    let q2 = (200.0 * (1.0 - gfx_quality) + 40.0 * gfx_quality) as i32;
-    // `Main.cs:52816-52818`: `drawToScreen` is false, so `drawOffset = offScreenRange`;
+    // `q2 = (int)(200*(1-gfxQuality) + 40*gfxQuality)` from the LIVE
+    // `Main.gfxQuality` (fps auto-scaler `Main.cs:17240-17257`, `qaStyle`
+    // `:17329-17340`), mirrored by `GfxQuality` into `LIVE_GFX_QUALITY`.
+    let gfx_quality = live_gfx_quality();
+    let (q1, q2) = rock_slice_thresholds(gfx_quality);
+    // `Main.cs:54279-54280`: `drawToScreen` is false, so `drawOffset = offScreenRange`;
     // `backgroundColor` is a flat 0.9 multiplier, folded into `push_cave_cell`.
     let draw_offset = Vec2::new(OFF_SCREEN_RANGE, OFF_SCREEN_RANGE);
-    // `Main.cs:52822`/`:52850`: after the passes `GlobalBrightness` becomes
-    // `1.2 - 0.2*num4` for the rest of the frame (the tiles); the port's tile light
-    // re-applies its own 1.2 (established with the dirt pass), so only the backdrop
-    // folds the ramp here.
-    // `Main.cs:52823-52840`: `PickUndergroundBackgroundStyle` + the `ugBackTransition`
+    // `Main.cs:54281-54282`/`:54305`/`:54312`: after the passes C# writes
+    // `Lighting.GlobalBrightness = 1.2 - 0.2*value` (`value = clamp((screenPosition.Y
+    // - screenHeight/2 + 200 - rockLayer*16)/300, 0, 1)`, `:54283-54284`) for the
+    // rest of the frame (the tiles). NOT ported yet: the port's tile light keeps its
+    // own 1.2/1.0 and only the backdrop folds the ramp here.
+    // `Main.cs:54285-54303`: `PickUndergroundBackgroundStyle` + the `ugBackTransition`
     // cross-fade — LIVE since W4-g72 final: the pick reads the World's rolled cave
     // arrays + the frame's SceneMetrics (`bg_style_pick_input`), the latch/decay
     // runs `ug_back_step`. W4-g72 closeout: the cross-fade OVERLAY draws
@@ -1082,7 +1112,7 @@ pub(crate) fn draw_background(
     super::bg_styles::ug_back_step(ug_back, picked, shimmer_alpha);
     let back = draw_background_update_background_styles(ug_back.style, world);
     // `Main.DrawBackground_UpdateBackgroundStyles`' second switch run
-    // (`Main.cs:53804-53810`): the OLD style's table, resolved once per frame.
+    // (`Main.cs:55266-55272`): the OLD style's table, resolved once per frame.
     let old_back = draw_background_update_background_styles(ug_back.old_style, world);
     let old_sheets: [Option<&BgTex>; 7] = old_back.map(|id| back_texture(sky, id));
     let old = UgOld {
@@ -1100,7 +1130,7 @@ pub(crate) fn draw_background(
     let dirt_sheet = back_texture(sky, back[1]);
     let rock_transition_point = get_rock_transition_point(world, dirt.h);
 
-    // `Main.cs:52844-52849`: transition → dirt → black box → rock → magma, in order —
+    // `Main.cs:54286-54311`: transition → dirt → black box → rock → magma, in order —
     // the box paints first so the light-gated rock/magma cells draw over it.
     draw_background_surface_transition_background(
         r,
@@ -4295,5 +4325,20 @@ mod w4_g70_forest_layer_tests {
         // The old f32 path yields -632 (one px off, the a17-071 flip).
         let old = (-ieee_remainder(1000.0 * 0.12, 1024.0) - 512.0) as i32 as f32;
         assert_eq!(old, -632.0);
+    }
+
+    /// c19644-c19647 — `Main.cs:54277-54278`: the cave smoothing thresholds
+    /// follow the live `Main.gfxQuality` (1.0 -> 140/40, 0.5 -> 197/120,
+    /// 0.0 -> 255/200), not a hardcoded 1.0.
+    #[test]
+    fn q_thresholds_follow_live_gfx_quality() {
+        assert_eq!(rock_slice_thresholds(1.0), (140, 40));
+        assert_eq!(rock_slice_thresholds(0.5), (197, 120));
+        assert_eq!(rock_slice_thresholds(0.0), (255, 200));
+        // The static mirror defaults to the C# `Main.gfxQuality = 1f` seed.
+        set_live_gfx_quality(0.5);
+        assert_eq!(live_gfx_quality(), 0.5);
+        set_live_gfx_quality(1.0);
+        assert_eq!(live_gfx_quality(), 1.0);
     }
 }

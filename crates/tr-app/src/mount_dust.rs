@@ -2372,6 +2372,7 @@ pub fn failed_dismount_dust(
     hitbox_h: i32,
     dust_amount: i32,
     vel: Vec2,
+    grav_dir: f32,
     player_name: &str,
     center: Vec2,
     rng: &mut UnifiedRandom,
@@ -2401,7 +2402,7 @@ pub fn failed_dismount_dust(
         if kind == 56 {
             d.scale = 0.7; // `:6418-6424` (`:6421`)
             d.velocity *= 0.4;
-            d.velocity.y += 0.5; // gravDir = 1
+            d.velocity.y += grav_dir * 0.5; // `:6423` — `gravDir * 0.5f`
         }
         if kind == 61 {
             d.scale *= 1.0 + 0.3 * rng.next_float(); // `:6425-6430`
@@ -2535,6 +2536,7 @@ pub fn generic_spawn_dust(
     r_w: i32,
     r_h: i32,
     vel: Vec2,
+    grav_dir: f32,
     player_name: &str,
     center: Vec2,
     gore: &mut GorePool,
@@ -2606,14 +2608,14 @@ pub fn generic_spawn_dust(
             // `:6573-6581` — the skates' velocity chain.
             d.velocity *= 0.8;
             d.velocity.y *= 0.75;
-            d.velocity.y += 0.25; // gravDir = 1
+            d.velocity.y += grav_dir * 0.25; // `:6578` — `gravDir * 0.25f`
             d.no_light_emittance = true;
             d.no_gravity = true;
         }
         if kind == 56 {
             d.scale = 0.7; // `:6582-6588`
             d.velocity *= 0.4;
-            d.velocity.y += 0.5;
+            d.velocity.y += grav_dir * 0.5; // `:6586` — `gravDir * 0.5f`
         }
         if kind == 61 {
             d.scale *= 1.0 + 0.3 * rng.next_float(); // `:6589-6600`
@@ -2871,17 +2873,16 @@ pub(crate) fn drain_mount_dust(
                     crate::orchestrator_dust::wof_goat_mount_flames(&s, rng, dust, ctx, world);
                 }
             }
-            MountDustRequest::Basilisk {
-                charge, center, bottom_left, width, facing, vel, vx, vy, run_speed,
-            } => {
-                // `:4129-4146` — the run pair first, then `:4147-4169` the
-                // charge dust (the emitter carries the facing break).
-                basilisk_run_dust(
-                    bottom_left, width, vx, vy, run_speed, rng, dust, ctx, world,
-                );
-                basilisk_charge_dust(
-                    charge, center, bottom_left, width, facing, vel, run_speed,
-                    rng, dust, ctx, world,
+            MountDustRequest::Basilisk { .. } => {
+                // `Mount.cs:4129-4169` — the charge trail does NOT follow the
+                // run pair directly: `mountedPlayer.FloorVisuals(Falling:
+                // true)` (`:4143`) sits between them. The live path strips the
+                // variant and drains `drain_basilisk_run` -> sandwich floor
+                // burst -> `drain_basilisk_trail` (`world_sim/player.rs`);
+                // reaching this arm is a wiring bug.
+                debug_assert!(
+                    false,
+                    "Basilisk must be drained via drain_basilisk_run/drain_basilisk_trail"
                 );
             }
             MountDustRequest::GemSparkle { spawn_point, dust_type, snap } => {
@@ -2942,8 +2943,8 @@ pub(crate) fn drain_mount_dust(
                 } else {
                     generic_spawn_dust(
                         kind, spawn_dust, spawn_dust_no_gravity, is_cart, is_dismounting,
-                        pos, facing, r_top_left, r_w, r_h, vel, player_name, center,
-                        gore, rng, dust, ctx, world,
+                        pos, facing, r_top_left, r_w, r_h, vel, player.grav_dir,
+                        player_name, center, gore, rng, dust, ctx, world,
                     );
                 }
             }

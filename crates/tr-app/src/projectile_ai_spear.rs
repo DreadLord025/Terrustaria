@@ -1168,7 +1168,7 @@ pub(crate) fn ai_north_pole_snowflake(
         }
     }
     // The 344 has its OWN gravity-chain arm (`:58026`, the block above), so
-    // the generic `ai[0] >= 15` arm (`:57568`, nested in the `:57187` else)
+    // the generic `ai[0] >= 15` arm (`:58533`, nested in the `:58151` else)
     // does NOT apply — the counter (incremented at the head) adds no extra
     // gravity.
     // `:58713-58716` — the 344/498 rotation exclusion: NO default rotation.
@@ -1198,7 +1198,7 @@ pub(crate) fn snowflake_sibling_push(all: &[Projectile], me: usize) -> f32 {
         if dist > 60.0 {
             continue;
         }
-        // `num212++` (`:57098`).
+        // `num212++` (`:58062`).
         count += 1;
         let t = get_lerp_value(0.0, 60.0, dist);
         // Remap(dist, 0, 60, 1, 0) = 1 - t.
@@ -1323,7 +1323,7 @@ mod tests {
     }
 
     /// The 21 rows carry the C# `DefaultToSpear` + per-type `SetDefaults`
-    /// (`Projectile.cs:10720-10730` + the cited type arms).
+    /// (`Projectile.cs:10776-10786` + the cited type arms).
     #[test]
     fn the_spear_rows_are_verbatim() {
         // (kind, w, h, scale, alpha) — the box is the POST-scale C# value:
@@ -1831,5 +1831,61 @@ mod tests {
         let shots = ai_north_pole_flake(&mut f0, &mut frng0, 2);
         assert!(shots.is_empty());
         assert!(frng0.draws.is_empty(), "not the local owner → no Next(7)");
+    }
+
+    /// c18555-c18559 — `Projectile.cs:46706-46711`: the Trident's wet
+    /// bubble gate `Main.rand.Next(2) == 0` guards
+    /// `Dust.NewDust(player.position, player.width, player.height, 15, 0f,
+    /// 0f, 100, default, 0.8f)`. A wet tick draws the gate; a passing gate
+    /// also spends the six default-block draws (type 15 has no tweak); a dry
+    /// tick draws nothing.
+    #[test]
+    fn the_trident_wet_gate_consumes_the_new_dust_draws_on_a_pass() {
+        let w = tr_core::World::new("t".into(), 64, 64);
+        let mut o = owner_at(Vec2::new(200.0, 200.0), 20, 20);
+        o.wet = true;
+        let mut p = spear(47, Vec2::new(4.0, 0.0));
+        let mut rng = ScriptedRng::new(&[0]);
+        ai_spears(&mut p, &w, &o, &mut rng);
+        let mut want = vec!["range(0,2)".to_string()];
+        want.extend(dust6(20, 42));
+        assert_eq!(rng.draws, want, "47 wet, gate pass: Next(2) + 6 internals");
+        let mut p = spear(47, Vec2::new(4.0, 0.0));
+        let mut rng = ScriptedRng::new(&[1]);
+        ai_spears(&mut p, &w, &o, &mut rng);
+        assert_eq!(rng.draws, vec!["range(0,2)".to_string()], "47 wet, gate fail");
+        let mut d = o;
+        d.wet = false;
+        let mut p = spear(47, Vec2::new(4.0, 0.0));
+        let mut rng = ScriptedRng::new(&[]);
+        ai_spears(&mut p, &w, &d, &mut rng);
+        assert!(rng.draws.is_empty(), "47 dry: no gate, no dust");
+    }
+
+    /// c18554 — the live-dust form routes every trailing dust through
+    /// `DustPool::new_dust`: the off-screen cull (`Dust.cs:102-108`) returns
+    /// 6000 before any default draw, so no dust internals ride the stream.
+    #[test]
+    fn the_live_spear_dust_culls_off_screen_without_the_six_draws() {
+        let w = tr_core::World::new("t".into(), 64, 64);
+        let o = owner_at(Vec2::new(200.0, 200.0), 20, 20);
+        // On-screen, low pressure: gate + three dusts (3 × 6 = 18 draws).
+        let (mut dust, ctx) = crate::projectile::scratch_dust(&w);
+        let mut p = spear(46, Vec2::new(4.0, 0.0));
+        let mut rng = ScriptedRng::new(&[]);
+        ai_spears_dust(&mut p, &w, &o, &mut rng, &mut dust, &ctx);
+        assert_eq!(rng.draws.len(), 19, "46 on-screen pool path: 1 + 3×6 draws");
+        assert!(dust.slot(0).active, "the live pool received the dust body");
+        assert_eq!(dust.slot(0).dust_type, 14, "gate-pass dust 14 first");
+        // Off-screen: the cull returns 6000 before the six default draws, so
+        // only the Next(5) gate draw runs.
+        let mut off = ctx;
+        off.screen_position = Vec2::new(5000.0, 5000.0);
+        let mut dust2 = tr_core::particles::DustPool::new();
+        let mut p = spear(46, Vec2::new(4.0, 0.0));
+        let mut rng = ScriptedRng::new(&[]);
+        ai_spears_dust(&mut p, &w, &o, &mut rng, &mut dust2, &off);
+        assert_eq!(rng.draws, vec!["range(0,5)".to_string()], "off-screen: gate only");
+        assert!(!dust2.slot(0).active, "off-screen dust body culled");
     }
 }

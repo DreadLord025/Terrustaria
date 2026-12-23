@@ -102,7 +102,7 @@ fn spawn_pickup_popup(
         affix_name: &affix_name,
         type_id: i32::from(kind),
         rare,
-        expert: false, // the port's item table carries no expert flag
+        expert: crate::registry::expert(kind), // `PopupText.cs:401` — `newItem.expert`
     };
     // `FontAssets.MouseText.MeasureString` (`PopupText.cs:222-223`/`:253`/
     // `:317`): the renderer-free `ui_font_*` twins with the bitmap estimate
@@ -130,12 +130,12 @@ fn spawn_pickup_popup(
 
 pub(crate) fn update_items(app: &mut App, dt: f32) {
     if app.is_client() {
-        // The host owns the drops: ask it to collect whatever lies in our
-        // grab rectangle and hide those locally until the next authoritative
-        // snapshot. The range is `GetItemGrabRange`'s expanded hitbox
-        // (`Player.cs:34926`, S1-P-i47) — the old 26 px circle had no C#
-        // counterpart. The client's accessory flags are the local player's
-        // LIVE flags (W4-g15 lane 5 — the `GrabFlags` seam now reads them).
+        // `Player.GrabItems` (`Player.cs:35237-35308`) also runs on the
+        // client for the local player: only a DIRECT hitbox overlap asks the
+        // host to pick the drop up (`:35249-35254`); the expanded grab
+        // rectangle is the pull range (`:35258-35306`), not pickup range.
+        // The requested drop hides locally until the host's authoritative
+        // `ItemDead` (the C# `PickupItem` → `ReplaceWith`).
         let Some(p) = app.player.as_ref() else {
             return;
         };
@@ -144,35 +144,39 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
         if p.dead {
             return;
         }
+        // `CanAcceptItemIntoInventory` (`Player.cs:35228-35235`): the
+        // Encumbering Stone (`prevent_all_item_pickups`, 4346) refuses every
+        // drop except `ItemID.Sets.IgnoresEncumberingStone`.
+        let prevent_all_pickups = p.prevent_all_item_pickups;
+        // `:35251` — a direct pickup is refused while the held slot is empty
+        // and a swing is in progress.
+        let held_swing_gate = app.inventory[app.selected].kind == 0 && app.swing > 0.0;
         let in_range = |it: &ItemDrop| {
-            // The `:34911` gate row, the client's half: shimmering and
-            // grab-delayed drops stay until the host's authoritative update.
+            // The `:35243` gate row, the client's half: shimmering drops wait,
+            // the grab delay locks its player (255 = everyone), the Encumbering
+            // Stone refuses non-ignored kinds, and a shimmered drop must nearly
+            // rest (`velocity.Length() < 0.2`).
             if it.shimmer_time != 0.0
                 || (it.grab_delay_time > 0
                     && (it.grab_delay_player == app.local_id as u8
                         || it.grab_delay_player == 255))
+                || (prevent_all_pickups && !IGNORES_ENCUMBERING_STONE.contains(&it.kind))
+                || (it.shimmered && it.vel.length() >= 0.2)
+                || held_swing_gate
             {
                 return false;
             }
-            // W4-g15 lane 5 — the client's accessory margins read the LIVE
-            // local-player flags (the host half below does the same); the
-            // old `GrabFlags::default()` refused the Gold Ring / magnet
-            // range extensions on the client's optimistic grab.
-            let flags = crate::item::GrabFlags {
-                gold_ring: p.gold_ring,
-                mana_magnet: p.mana_magnet,
-                life_magnet: p.life_magnet,
-                treasure_magnet: p.treasure_magnet,
-                journey_far_range: p.far_placement_range,
-            };
-            let range = crate::item::get_item_grab_range(it.kind, flags) as f32;
-            crate::item::grab_rect_intersects(
+            // `:35249` — `Hitbox.Intersects(worldItem.Hitbox)`: direct hitbox
+            // overlap only (the expanded grab rectangle only pulls).
+            crate::item::rects_intersect(
                 px,
                 py,
                 crate::player::WIDTH,
                 ph,
-                range,
-                it.pos,
+                it.pos.x,
+                it.pos.y,
+                crate::item::SIZE,
+                crate::item::SIZE,
             )
         };
         let ids: Vec<u32> = app

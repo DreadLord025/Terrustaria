@@ -269,13 +269,256 @@ fn census_new_dust(
     true
 }
 
+/// `Gore.NewGore`'s refusal gates (`Gore.cs:1362-1394`) — the gore-side
+/// twin of [`DustPressure`]. `blocked` folds the server / pause / worldgen
+/// guards (any of them returns 600 before drawing); `free_slots` is the
+/// number of inactive slots in `Main.gore[0..600]` (`:1382-1394`), `0`
+/// when the pool is full. A refusal returns 600 BEFORE the two velocity
+/// kicks (`:1401-1402`), so [`new_gore_kicks`] draws nothing then.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GoreAdmission {
+    /// `Main.netMode == 2` (`:1362-1365`, dropped in the single-player
+    /// port) `|| Main.gamePaused` (`:1366-1369`)
+    /// `|| WorldGen.isGeneratingOrLoadingWorld` (`:1370-1373`).
+    pub blocked: bool,
+    /// Inactive `Main.gore[0..600]` slots left (`Gore.cs:1382-1390`).
+    pub free_slots: usize,
+}
+
+impl GoreAdmission {
+    /// The live `Main.gore` stamp (`Gore.cs:1362-1394`), read off the pool
+    /// the way [`DustPressure`] reads `Main.dust`.
+    pub fn from_pool(pool: &GorePool) -> Self {
+        let free_slots = pool
+            .slots()
+            .iter()
+            .take(GORE_SLOTS)
+            .filter(|g| !g.active)
+            .count();
+        Self {
+            blocked: pool.game_paused || pool.generating,
+            free_slots,
+        }
+    }
+}
+
 /// `Gore.NewGore`'s two velocity kicks (`Gore.cs:1401-1402`): the Y
 /// lift `Next(10, 31)` FIRST, then the X kick `Next(-20, 21)`. The
 /// body (frame/sticky/scale) draws nothing else —
 /// `ChildSafety.Disabled` is true (`GameContent/ChildSafety.cs:15`).
-fn new_gore_kicks(rng: &mut UnifiedRandom) {
+/// With a live [`GoreAdmission`] a gore that `Gore.NewGore` would refuse
+/// with 600 (a guard, or the full 600-slot pool, `Gore.cs:1362-1394`)
+/// draws NOTHING, exactly like the C#; `None` is the pool-less census
+/// (assumed-empty 600-slot pool, guards clear). Returns whether the gore
+/// was admitted. The caller's ARGUMENT draws (the 478→479 `Next(3)`
+/// type pick, `NPC.cs:81969`) stay unconditional either way.
+fn new_gore_kicks(rng: &mut UnifiedRandom, gore: Option<&mut GoreAdmission>) -> bool {
+    if let Some(g) = gore {
+        if g.blocked || g.free_slots == 0 {
+            return false; // `Gore.cs:1362-1373`/`:1391-1394` — 600, zero draws
+        }
+        g.free_slots -= 1;
+    }
     let _ = rng.next_range(10, 31);
     let _ = rng.next_range(-20, 21);
+    true
+}
+
+/// Live `NPC.TransformVisuals` (`NPC.cs:81943-82013`) over the REAL
+/// pools: the same arm order and `Main.rand` sequence as
+/// [`transform_visuals`], but each dust spawn goes through
+/// [`DustPool::new_dust`] (guards `Dust.cs:77-101`, the off-screen 10×10
+/// cull `:102-108`, the pressure bands `:121-155`, the six default draws
+/// `:177-197`, the low-slot `dCount = 0` reset `:156-159`) and each gore
+/// through `GorePool::new_gore` (guards + the 600-slot scan
+/// `Gore.cs:1362-1394` + the two kicks `:1401-1402`), so the dust/gore
+/// BODIES are spawned with the arm's post-writes (position, velocity,
+/// scale, fadeIn, noGravity) instead of only replaying the draws.
+///
+/// `position` is the NPC's top-left AFTER the `Transform` swap/reposition
+/// (with `netOffset` added, `:81945`/`:82012`), `velocity` its
+/// `(vx, vy)`, `scale` its current scale, and `width`/`height` the NEW
+/// type's box. `gore = None` runs a gore arm through a scratch 600-slot
+/// pool (identical stream — the pool-less assumption; only the retained
+/// gore bodies are dropped).
+#[allow(clippy::too_many_arguments)]
+pub fn transform_visuals_live(
+    old_type: i32,
+    new_type: i32,
+    width: i32,
+    height: i32,
+    position: (f32, f32),
+    velocity: (f32, f32),
+    scale: f32,
+    rng: &mut UnifiedRandom,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+    gore: Option<&mut GorePool>,
+    world: &World,
+) -> Option<TransformCue> {
+    let (px, py) = position;
+    let (vx, vy) = velocity;
+    let pos = Vec2::new(px, py);
+    let vel = Vec2::new(vx, vy);
+    // `:81946-81955` — the vampire flip: Item8 + three gore-99 puffs at
+    // y−10, y + INTEGER height/2 − 10 (`:81951`) and y + height − 10, each
+    // `velocity *= 0.3` (the `Main.gore[600]` sentinel slot included).
+    if (old_type == 158 && new_type == 159) || (old_type == 159 && new_type == 158) {
+        let mut scratch = GorePool::new();
+        let g = match gore {
+            Some(g) => g,
+            None => &mut scratch,
+        };
+        for gy in [
+            py - 10.0,
+            py + (height / 2) as f32 - 10.0,
+            py + height as f32 - 10.0,
+        ] {
+            let idx = g.new_gore(rng, world, Vec2::new(px, gy), vel, 99, scale);
+            g.slot_mut(idx).velocity *= 0.3; // `:81950`/`:81952`/`:81954`
+        }
+        return Some(TransformCue::Item8);
+    }
+    // `:81956-81969` — the mothron hatch: 30× dust-238 (`SpeedY = −2f`)
+    // each followed by the `Next(2)` noGravity gate (`:81961-81964`), then
+    // gores 684 / 685 / 686 and `684 + Next(3)` — the type is an ARGUMENT
+    // drawn BEFORE that gore's allocator (`:81969`).
+    if old_type == 478 && new_type == 479 {
+        for _ in 0..30 {
+            let idx = dust.new_dust(
+                rng,
+                dust_ctx,
+                world,
+                pos,
+                width,
+                height,
+                238,
+                0.0,
+                -2.0,
+                0,
+                Color::default(),
+                1.0,
+            );
+            if rng.next_max(2) == 0 {
+                dust.slot_mut(idx).no_gravity = true;
+            }
+        }
+        let mut scratch = GorePool::new();
+        let g = match gore {
+            Some(g) => g,
+            None => &mut scratch,
+        };
+        for t in [684, 685, 686] {
+            let _ = g.new_gore(rng, world, pos, vel, t, scale);
+        }
+        let t = 684 + rng.next_max(3); // `:81969` the 684+Next(3) pick
+        let _ = g.new_gore(rng, world, pos, vel, t, scale);
+        return None;
+    }
+    // `:81971-81987` — the stardust growth ring: `Next(10, 21)` count as
+    // a float, the `NextFloat` phase, then per dust the `Center` 0×0
+    // type-229 spawn, the UnitY.RotatedBy seat, `×(22,22)/2` position
+    // offset, and the scale / fadeIn `NextFloat` pair (scale FIRST).
+    if old_type == 406 && new_type == 405 {
+        let count = rng.next_range(10, 21) as f32; // `:81973`
+        let angle0 = (std::f32::consts::PI * 2.0) * rng.next_float(); // `:81974`
+        // `Center` (`Entity.cs:50-57`) = position + (width/2f, height/2f).
+        let center = Vec2::new(px + width as f32 * 0.5, py + height as f32 * 0.5);
+        let vector = Vec2::new(22.0, 22.0);
+        let mut n = 0.0f32;
+        while n < count {
+            let idx = dust.new_dust(
+                rng,
+                dust_ctx,
+                world,
+                center,
+                0,
+                0,
+                229,
+                0.0,
+                0.0,
+                0,
+                Color::default(),
+                1.0,
+            );
+            // `:81979` — `num5 * ((float)Math.PI * 2f) / num3 + num4`, then
+            // `UnitY.RotatedBy(angle) = (−sin, cos)` (double sin/cos → f32).
+            let angle = n * (std::f32::consts::PI * 2.0) / count + angle0;
+            let unit = Vec2::new(
+                -(angle as f64).sin() as f32,
+                (angle as f64).cos() as f32,
+            );
+            let d_scale = 0.6 + rng.next_float() * 1.8; // `:81983`
+            let d_fade = rng.next_float() * 2.0; // `:81985`
+            let d = dust.slot_mut(idx);
+            d.position = center + unit * vector / 2.0; // `:81980`
+            d.velocity = unit; // `:81981`
+            d.no_gravity = true; // `:81982`
+            d.scale = d_scale; // `:81983`
+            d.velocity *= d.scale; // `:81984`
+            d.fade_in = d_fade; // `:81985`
+            n += 1.0;
+        }
+        return None;
+    }
+    // `:81988-81998` — the larva→hornet ring (an INDEPENDENT if): 20×
+    // `SelectRandom(Main.rand, 229, 240)` (Next(2), the type ARGUMENT),
+    // noGravity, scale `0.6 + NextFloat * 1.8`, fadeIn 0.25,
+    // `velocity *= scale / 2`.
+    if old_type == 428 && new_type == 427 {
+        for _ in 0..20 {
+            let t = [229, 240][rng.next_max(2) as usize]; // `:81992`
+            let idx = dust.new_dust(
+                rng,
+                dust_ctx,
+                world,
+                pos,
+                width,
+                height,
+                t,
+                0.0,
+                0.0,
+                0,
+                Color::default(),
+                1.0,
+            );
+            let d_scale = 0.6 + rng.next_float() * 1.8; // `:81995`
+            let d = dust.slot_mut(idx);
+            d.no_gravity = true; // `:81994`
+            d.scale = d_scale; // `:81995`
+            d.fade_in = 0.25; // `:81996`
+            d.velocity *= d_scale / 2.0; // `:81997`
+        }
+    }
+    // `:82000-82011` — the hornet→queen ring: 30×
+    // `SelectRandom(Main.rand, 229, 240, 240)` (Next(3)), `velocity *=
+    // scale * 0.75` (not /2).
+    if old_type == 427 && new_type == 426 {
+        for _ in 0..30 {
+            let t = [229, 240, 240][rng.next_max(3) as usize]; // `:82004`
+            let idx = dust.new_dust(
+                rng,
+                dust_ctx,
+                world,
+                pos,
+                width,
+                height,
+                t,
+                0.0,
+                0.0,
+                0,
+                Color::default(),
+                1.0,
+            );
+            let d_scale = 0.6 + rng.next_float() * 1.8; // `:82007`
+            let d = dust.slot_mut(idx);
+            d.no_gravity = true; // `:82006`
+            d.scale = d_scale; // `:82007`
+            d.fade_in = 0.25; // `:82008`
+            d.velocity *= d_scale * 0.75; // `:82009`
+        }
+    }
+    None
 }
 
 /// `NPC.TransformVisuals` (`NPC.cs:81943-82013`) — the draw census +
@@ -285,11 +528,12 @@ fn new_gore_kicks(rng: &mut UnifiedRandom) {
 /// the one cue the matched arm plays, `None` for every silent pair
 /// (including ALL EIGHT waterfowl pairs — the census verdict).
 ///
-/// This is the pool-less entry: the `Dust.NewDust` pressure bands are
-/// assumed clear (the documented deviation in the module header). Use
-/// [`transform_visuals_with_pressure`] for the live band, and
-/// [`transform_visuals_with_pool`] when the off-screen cull inputs
-/// ([`DustSpawn`]) are known too.
+/// This is the pool-less CENSUS entry: the `Dust.NewDust` pressure bands
+/// and gore pool are assumed clear (empty pool, guards clear — the
+/// module witnesses' draw-order oracle; the live callers use
+/// [`transform_visuals_live`]). [`transform_visuals_with_pressure`] and
+/// [`transform_visuals_with_pool`] are the same census with the dust
+/// admission inputs threaded.
 pub fn transform_visuals(
     old_type: i32,
     new_type: i32,
@@ -344,7 +588,7 @@ pub fn transform_visuals_with_pool(
     // `:81946-81955` — the vampire flip: Item8 + three gore-99.
     if (old_type == 158 && new_type == 159) || (old_type == 159 && new_type == 158) {
         for _ in 0..3 {
-            new_gore_kicks(rng);
+            let _ = new_gore_kicks(rng, None); // pool-less census: admitted
         }
         return Some(TransformCue::Item8);
     } else if old_type == 478 && new_type == 479 {
@@ -364,10 +608,10 @@ pub fn transform_visuals_with_pool(
         // `:81966-81969` — gores 684/685/686 then 684 + Next(3):
         // the type roll is the ARGUMENT, drawn before the kicks.
         for _ in 0..3 {
-            new_gore_kicks(rng);
+            let _ = new_gore_kicks(rng, None); // pool-less census: admitted
         }
         let _ = rng.next_max(3); // :81969 the 684+Next(3) pick
-        new_gore_kicks(rng);
+        let _ = new_gore_kicks(rng, None);
         return None;
     } else if old_type == 406 && new_type == 405 {
         // `:81973-81974` — the count then the angle.

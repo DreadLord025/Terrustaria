@@ -237,6 +237,7 @@ fn draw_cursor_pair(
     rainbow: bool,
     global_time: f32,
     smart: bool,
+    ui_scale: f32,
 ) {
     let rect = match cursor_sheet(lookups, smart) {
         Some(rect) => rect,
@@ -253,11 +254,24 @@ fn draw_cursor_pair(
     } else {
         state.color()
     };
-    // `Main.cs:49385-49386`
+    // `Main.cs:49385-49386`. `ui_scale` is `Main.UIScale`: the `UIScaleMatrix`
+    // batch scales every position and size by it; the fullscreen-map tail pins
+    // the renderer to 1.0 (`draw.rs`), so it passes the scale here.
     let (shadow_pos, shadow_size, main_pos, main_size) =
         cursor_sprite_geometry(mouse, size, scale, bonus);
-    r.push_ui_sprite(shadow_pos, shadow_size, uv, shadow_tint(color));
-    r.push_ui_sprite(main_pos, main_size, uv, color);
+    let s = ui_scale;
+    r.push_ui_sprite(
+        [shadow_pos[0] * s, shadow_pos[1] * s],
+        [shadow_size[0] * s, shadow_size[1] * s],
+        uv,
+        shadow_tint(color),
+    );
+    r.push_ui_sprite(
+        [main_pos[0] * s, main_pos[1] * s],
+        [main_size[0] * s, main_size[1] * s],
+        uv,
+        color,
+    );
 }
 
 /// `Main.DrawCursor`'s non-gamepad branch without the thick-cursor bonus
@@ -280,6 +294,7 @@ pub fn draw(
         rainbow,
         global_time,
         false,
+        1.0,
     );
 }
 
@@ -349,8 +364,9 @@ pub fn draw_thick(
     state: &CursorState,
     mouse: Vec2,
     border_color: [u8; 4],
+    ui_scale: f32,
 ) -> Vec2 {
-    draw_thick_smart(r, lookups, state, mouse, border_color, false)
+    draw_thick_smart(r, lookups, state, mouse, border_color, false, ui_scale)
 }
 
 /// `TextureAssets.Cursors[11 + smart.ToInt()]` (`Main.cs:49425-49426`): the
@@ -376,6 +392,7 @@ pub fn draw_thick_smart(
     mouse: Vec2,
     border_color: [u8; 4],
     smart: bool,
+    ui_scale: f32,
 ) -> Vec2 {
     let bonus = thick_cursor_bonus(border_color);
     if bonus == Vec2::ZERO {
@@ -405,7 +422,12 @@ pub fn draw_thick_smart(
             mouse.x + off[0] + 2.0 - origin[0],
             mouse.y + off[1] + 2.0 - origin[1],
         ];
-        r.push_ui_sprite(pos, [size[0] * scale, size[1] * scale], uv, tint);
+        r.push_ui_sprite(
+            [pos[0] * ui_scale, pos[1] * ui_scale],
+            [size[0] * scale * ui_scale, size[1] * scale * ui_scale],
+            uv,
+            tint,
+        );
     }
     bonus
 }
@@ -442,8 +464,19 @@ pub fn draw_with_bonus(
     bonus: Vec2,
     rainbow: bool,
     global_time: f32,
+    ui_scale: f32,
 ) {
-    draw_with_bonus_smart(r, lookups, state, mouse, bonus, rainbow, global_time, false);
+    draw_with_bonus_smart(
+        r,
+        lookups,
+        state,
+        mouse,
+        bonus,
+        rainbow,
+        global_time,
+        false,
+        ui_scale,
+    );
 }
 
 /// [`draw_with_bonus`] with `Main.SmartCursorIsUsed` (`Main.cs:46478-46480`:
@@ -462,6 +495,7 @@ pub fn draw_with_bonus_smart(
     rainbow: bool,
     global_time: f32,
     smart: bool,
+    ui_scale: f32,
 ) {
     draw_cursor_pair(
         r,
@@ -472,6 +506,7 @@ pub fn draw_with_bonus_smart(
         rainbow,
         global_time,
         smart,
+        ui_scale,
     );
 }
 
@@ -519,7 +554,7 @@ pub fn draw_thick_cursor_smart(
     border_color: [u8; 4],
     smart: bool,
 ) {
-    let bonus = draw_thick_smart(r, lookups, state, mouse, border_color, smart);
+    let bonus = draw_thick_smart(r, lookups, state, mouse, border_color, smart, 1.0);
     draw_cursor_pair(
         r,
         lookups,
@@ -529,6 +564,7 @@ pub fn draw_thick_cursor_smart(
         rainbow,
         global_time,
         smart,
+        1.0,
     );
 }
 
@@ -1223,5 +1259,226 @@ mod tests {
         lk.cursor_thick_smart = None;
         assert!(thick_sheet(&lk, true).is_none());
         assert!(thick_sheet(&lk, false).is_some());
+    }
+
+    /// The three cursor sheets the gamepad arms read on a 100x100 atlas:
+    /// `Cursor_15` (0,0,40,20), `Cursor_13` (0,30,40,20) and `Cursor_17`
+    /// (0,60,20,20) — `TextureAssets.Cursors[15]/[13]/[17]`.
+    fn gamepad_lookups() -> assets::Lookups {
+        let mut lk = assets::Lookups::default();
+        lk.atlas_size = (100, 100);
+        lk.cursor_gamepad = Some(tr_render::SheetRect {
+            x: 0,
+            y: 0,
+            width: 40,
+            height: 20,
+            plain_frame: (0, 0),
+        });
+        lk.cursor_gamepad_smart = Some(tr_render::SheetRect {
+            x: 0,
+            y: 30,
+            width: 40,
+            height: 20,
+            plain_frame: (0, 0),
+        });
+        lk.cursor_gamepad_smart_select = Some(tr_render::SheetRect {
+            x: 0,
+            y: 60,
+            width: 20,
+            height: 20,
+            plain_frame: (0, 0),
+        });
+        lk
+    }
+
+    /// `Main.DrawCursor`'s non-smart gamepad arm (`Main.cs:49375-49379`) plus
+    /// the gamepad `DrawThickCursor` ring (`:49461-49466`): four `Cursors[15]`
+    /// copies at `mouse + (1, 1)` tinted `MouseBorderColor`, then the white
+    /// `Cursors[15]` at `mouse + (2, 2)`.
+    #[test]
+    fn the_gamepad_non_smart_arm_draws_four_cursor_15_rings_and_the_white_main() {
+        let lk = gamepad_lookups();
+        let s = gamepad_cursor_sprites(
+            &lk,
+            Vec2::new(50.0, 20.0),
+            1.0,
+            [64, 64, 64, 64],
+            false,
+            false,
+            1.0,
+            Vec2::ZERO,
+            0.0,
+        );
+        assert_eq!(s.len(), 5, "four ring copies + the main cursor");
+        for (i, ring) in s[..4].iter().enumerate() {
+            // Cursors[15] whole sheet (0,0,40,20): uv [0,0,0.4,0.2]; at
+            // mouse + (1, 1) with origin Size()/2 scaled 1.1 -> top-left
+            // (51 - 22, 21 - 11) = (29, 10), size (44, 22).
+            assert_eq!(ring.pos, [29.0, 10.0], "ring {i} top-left");
+            assert_eq!(ring.size, [44.0, 22.0], "ring {i} size");
+            assert_eq!(ring.uv, [0.0, 0.0, 0.4, 0.2], "ring {i} sheet");
+            assert_eq!(ring.tint, [64.0 / 255.0; 4], "ring {i} MouseBorderColor");
+            assert_eq!(ring.rot, 0.0);
+        }
+        let main = s[4];
+        // Cursors[15] at mouse + (2, 2) = (52, 22), origin (20, 10) -> (32, 12).
+        assert_eq!(main.pos, [32.0, 12.0]);
+        assert_eq!(main.size, [40.0, 20.0]);
+        assert_eq!(main.uv, [0.0, 0.0, 0.4, 0.2]);
+        assert_eq!(main.tint, [1.0, 1.0, 1.0, 1.0], "pure White, no alpha dimming");
+        assert_eq!(main.rot, 0.0);
+    }
+
+    /// `Main.DrawCursor`'s smart gamepad arms (`Main.cs:49359-49380`) plus the
+    /// gamepad `DrawThickCursor` ring (`:49450-49469`): `Cursors[13].Frame(2,
+    /// 1, 0)` for the four ring copies and the arrow, the rotated `Cursors[17]`
+    /// pointer at the mouse, and `GamepadCursorAlpha` dimming.
+    #[test]
+    fn the_gamepad_smart_arm_draws_cursor_13_ring_and_arrow_and_the_rotated_cursor_17_pointer() {
+        let lk = gamepad_lookups();
+        // `smart = true`, `flag = false`, GamepadCursorAlpha = 0.5, the
+        // smart-select pointer at (60, 30) — far from the mouse (50, 20), so
+        // `Main.cs:49346-49358` swaps: t = pointer, t2 = mouse, flag2 on.
+        let s = gamepad_cursor_sprites(
+            &lk,
+            Vec2::new(50.0, 20.0),
+            1.0,
+            [64, 64, 64, 64],
+            true,
+            false,
+            0.5,
+            Vec2::new(60.0, 30.0),
+            1.0,
+        );
+        assert_eq!(
+            s.len(),
+            6,
+            "4 Cursor_13 rings + the Cursor_17 pointer + the Cursor_13 arrow"
+        );
+        // Ring (`Main.cs:49452-49460`): Cursors[13].Frame(2, 1, 0) = the left
+        // half of the 40x20 sheet (0,30) -> (0, 30, 20, 20), uv
+        // [0, 0.3, 0.2, 0.5] (`Utils.cs:1381-1386`, no padding); origin
+        // Frame.Size()/2 = (10, 10) scaled 1.1 -> top-left (51 - 11, 21 - 11)
+        // = (40, 10), size (22, 22). `mouseBorderColor *= GamepadCursorAlpha`
+        // sits inside the C# loop (`:49459`), so each copy truncates the
+        // previous bytes again: 64 -> 32 -> 16 -> 8 -> 4.
+        for (i, ring) in s[..4].iter().enumerate() {
+            assert_eq!(ring.uv, [0.0, 0.3, 0.2, 0.5], "ring {i} frame");
+            assert_eq!(ring.pos, [40.0, 10.0], "ring {i} top-left");
+            assert_eq!(ring.size, [22.0, 22.0], "ring {i} size");
+            let byte = 64u8 >> (i + 1);
+            assert_eq!(ring.tint, [byte as f32 / 255.0; 4], "ring {i} tint");
+            assert_eq!(ring.rot, 0.0);
+        }
+        // Pointer (`Main.cs:49360-49366`): Cursors[17] whole sheet (0,60,20,20)
+        // uv [0, 0.6, 0.2, 0.8], at t2 + bonus = mouse + (2, 2) = (52, 22),
+        // origin Size()/2 = (10, 10), rotation PI/2 * 1.0, tint
+        // White * 0.5 -> byte (byte)(255 * 0.5) = 127.
+        let ptr = s[4];
+        assert_eq!(ptr.uv, [0.0, 0.6, 0.2, 0.8]);
+        assert_eq!(ptr.size, [20.0, 20.0]);
+        assert_eq!(ptr.tint, [127.0 / 255.0; 4]);
+        assert!((ptr.rot - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
+        // top-left = anchor - R(rot) * origin; at rot = PI/2 the pivot
+        // (10, 10) rotates onto the anchor (52, 22) from (62, 12).
+        assert!((ptr.pos[0] - 62.0).abs() < 1e-4, "pointer x {}", ptr.pos[0]);
+        assert!((ptr.pos[1] - 12.0).abs() < 1e-4, "pointer y {}", ptr.pos[1]);
+        // Arrow (`Main.cs:49368-49373`): Cursors[13].Frame(2, 1, 0) at
+        // t + bonus = pointer (60, 30) + (2, 2) = (62, 32), origin (10, 10),
+        // top-left (52, 22); tint White * 0.5 * num 0.3: byte 127 then
+        // (byte)(127 * 0.3 = 38.1) = 38.
+        let arrow = s[5];
+        assert_eq!(arrow.uv, [0.0, 0.3, 0.2, 0.5]);
+        assert_eq!(arrow.pos, [52.0, 22.0]);
+        assert_eq!(arrow.size, [20.0, 20.0]);
+        assert_eq!(arrow.tint, [38.0 / 255.0; 4]);
+        assert_eq!(arrow.rot, 0.0);
+    }
+
+    /// `Main.DrawCursor`'s gamepad fallbacks: a smart-select pointer within
+    /// 1 px of the mouse (`:49350-49353`) turns the pointer off and keeps
+    /// `num = 1`; `flag` (`UILinkPointNavigator.Available && !InBuildingMode`,
+    /// `:49336`) makes both smart arms fall back to `Cursors[15]` (`:49368`,
+    /// `:49452`) while the pointer still draws (`flag2 = smart`, `:49345`).
+    #[test]
+    fn the_gamepad_smart_arms_stand_down_for_a_ui_link_point_or_a_pointer_on_the_mouse() {
+        let lk = gamepad_lookups();
+        // Transparent border: no ring (`:49472` returns Vector2.Zero).
+        let s = gamepad_cursor_sprites(
+            &lk,
+            Vec2::new(50.0, 20.0),
+            1.0,
+            [0, 0, 0, 0],
+            true,
+            false,
+            0.5,
+            Vec2::new(50.5, 20.0),
+            3.0,
+        );
+        assert_eq!(s.len(), 1, "no ring, no pointer");
+        assert_eq!(s[0].uv, [0.0, 0.3, 0.2, 0.5]);
+        assert_eq!(s[0].pos, [40.0, 10.0], "mouse + 0, origin (10, 10)");
+        assert_eq!(s[0].size, [20.0, 20.0]);
+        assert_eq!(s[0].tint, [127.0 / 255.0; 4], "num = 1 without the pointer");
+        assert_eq!(s[0].rot, 0.0);
+
+        let s = gamepad_cursor_sprites(
+            &lk,
+            Vec2::new(50.0, 20.0),
+            1.0,
+            [64, 64, 64, 64],
+            true,
+            true,
+            0.5,
+            Vec2::new(60.0, 30.0),
+            2.0,
+        );
+        assert_eq!(
+            s.len(),
+            6,
+            "4 Cursor_15 rings + the pointer + the white Cursor_15"
+        );
+        for ring in &s[..4] {
+            assert_eq!(ring.uv, [0.0, 0.0, 0.4, 0.2]);
+            assert_eq!(ring.pos, [29.0, 10.0]);
+            assert_eq!(
+                ring.tint,
+                [64.0 / 255.0; 4],
+                "the plain ring is not dimmed by GamepadCursorAlpha"
+            );
+        }
+        assert_eq!(
+            s[4].uv,
+            [0.0, 0.6, 0.2, 0.8],
+            "the Cursors[17] pointer still draws under flag"
+        );
+        assert!((s[4].rot - std::f32::consts::PI).abs() < 1e-5, "PI/2 * 2.0");
+        assert_eq!(s[5].uv, [0.0, 0.0, 0.4, 0.2], "fallback main is Cursors[15]");
+        assert_eq!(s[5].pos, [32.0, 12.0], "at the raw mouse + (2, 2)");
+        assert_eq!(s[5].tint, [1.0, 1.0, 1.0, 1.0]);
+    }
+
+    /// `Main.cs:49343-49358`: `t` starts at the mouse and `t2` at the pointer.
+    /// Without `smart` neither moves; a pointer within 1 px of the mouse turns
+    /// `flag2` off without a swap; beyond 1 px they swap so `t` is the pointer.
+    #[test]
+    fn gamepad_smart_pointer_swaps_the_pointer_and_mouse_beyond_one_pixel() {
+        let mouse = Vec2::new(5.0, 6.0);
+        assert_eq!(
+            gamepad_smart_pointer(mouse, false, Vec2::new(9.0, 9.0)),
+            (mouse, Vec2::ZERO, false)
+        );
+        assert_eq!(
+            gamepad_smart_pointer(
+                Vec2::new(5.0, 5.0),
+                true,
+                Vec2::new(5.0, 5.5)
+            ),
+            (Vec2::new(5.0, 5.0), Vec2::new(5.0, 5.5), false)
+        );
+        assert_eq!(
+            gamepad_smart_pointer(mouse, true, Vec2::new(8.0, 9.0)),
+            (Vec2::new(8.0, 9.0), mouse, true)
+        );
     }
 }

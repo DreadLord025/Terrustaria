@@ -1342,10 +1342,10 @@ mod tests {
 
     /// `:17494-17501` + `:17631` — a pet's `flag6` is its latched
     /// `should_fall_through`. Over a wooden platform (tile 19, solid-top) a
-    /// falling wet pet with `should_fall_through = false` collides (probe y
-    /// stops at the platform face: 1616 - 1610 = 6, the changed axis keeps
-    /// its post value), while `should_fall_through = true` passes through
-    /// (post y 16 → wet y 8).
+    /// falling wet pet 111 (18×18, aiStyle 26, `:2023-2032`) with
+    /// `should_fall_through = false` collides (probe y stops at the platform
+    /// face: 1616 - 1610 = 6, the changed axis keeps its post value), while
+    /// `should_fall_through = true` passes through (post y 16 → wet y 8).
     #[test]
     fn s1_p_i57_the_pet_flag6_rides_should_fall_through() {
         let mut w = World::new("plat".into(), 200, 200);
@@ -1354,10 +1354,11 @@ mod tests {
             w.tiles[i] = Tile { kind: 19, ..Default::default() };
             w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
         }
-        let mut p = shot(111);
+        let mut p = defaulted(111);
+        assert_eq!((p.w, p.h), (18.0, 18.0), "the pet 111 stock box");
         p.tile_collide = true;
         p.wet = true;
-        p.pos = Vec2::new(470.0, 1600.0);
+        p.pos = Vec2::new(470.0, 1592.0); // probe bottom 1610, platform face 1616
         p.vel = Vec2::new(0.0, 16.0);
         p.should_fall_through = false;
         assert_eq!(
@@ -1375,7 +1376,8 @@ mod tests {
 
     /// `:17493` + `:17631` — `ignoreDoors = Main.projPet[type]`: a pet's
     /// wet probe passes through a closed door (tile 10), a non-pet probe is
-    /// blocked by it.
+    /// blocked by it. The non-pet Shuriken (kind 3, 22×22, `:843-851`) uses
+    /// its 6×6 probe (`pos + (8,8)`): left 472, right 478 → x 6→2.
     #[test]
     fn s1_p_i57_pet_probes_ignore_closed_doors() {
         let mut w = World::new("door".into(), 200, 200);
@@ -1384,20 +1386,24 @@ mod tests {
             w.tiles[i] = Tile { kind: 10, ..Default::default() };
             w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
         }
-        let mut p = shot(3);
+        let mut p = defaulted(3);
         p.tile_collide = true;
         p.wet = true;
-        p.pos = Vec2::new(470.0, 101.0 * 16.0);
+        p.pos = Vec2::new(464.0, 101.0 * 16.0);
         p.vel = Vec2::new(6.0, 2.0);
         assert_eq!(
             wet_velocity(&p, &w),
             Vec2::new(2.0, 1.0),
             "non-pet: the 6×6 probe is blocked by the door (x 6→2, y 2→1)"
         );
-        p.kind = 111; // Main.projPet
-        p.should_fall_through = false;
+        let mut pet = defaulted(111); // Main.projPet, 18×18 stock box
+        pet.tile_collide = true;
+        pet.wet = true;
+        pet.pos = Vec2::new(464.0, 101.0 * 16.0);
+        pet.vel = Vec2::new(6.0, 2.0);
+        pet.should_fall_through = false;
         assert_eq!(
-            wet_velocity(&p, &w),
+            wet_velocity(&pet, &w),
             Vec2::new(3.0, 1.0),
             "pet: the door is skipped, the drag ×0.5 runs"
         );

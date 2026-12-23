@@ -6238,6 +6238,7 @@ impl App {
             &S2c::Status {
                 text: crate::lang::inter(44), // `Lang.inter[44]` (`MessageBuffer.cs:858`)
                 max: count,
+                flags: 0,
             },
         );
         // `MessageBuffer.cs:859-885` walks every listed cell through
@@ -6737,6 +6738,7 @@ impl App {
             &S2c::Status {
                 text: crate::lang::inter(44), // `Lang.inter[44]` (`MessageBuffer.cs:858`)
                 max: missing,
+                flags: 0,
             },
         );
         for sx in (psx - 1).max(0)..=(psx + 1).min(gx - 1) {
@@ -8160,8 +8162,11 @@ impl App {
             }
             // `case 9` тАФ the load progress (`MessageBuffer.cs:143-146` counts
             // received messages while `StatusMax > 0`).
-            S2c::Status { text, max } => {
+            S2c::Status { text, max, flags } => {
                 self.net_status_text = text;
+                // `MessageBuffer.cs:928-933`: the trailing flags byte keeps
+                // bits 0/1 (HideStatusTextPercent / StatusTextHasShadows).
+                self.net_status_flags = flags;
                 // `MessageBuffer.cs:927`: `StatusMax += reader.ReadInt32()`;
                 // the count is NOT reset (it grows per received message while
                 // StatusMax > 0, a14-g13-2).
@@ -9381,7 +9386,7 @@ impl App {
                 crate::chest::set_chest_slot(&mut self.world_chests, idx, ci.slot as usize, value);
             }
             // `case 33` тАФ the chest this client opened
-            // (`MessageBuffer.cs:1938-1969`): the local player's `chest` plus
+            // (`MessageBuffer.cs:1995-2058`): the local player's `chest` plus
             // the open/switch/close cues (10/12/11).
             S2c::PlayerChest(pc) => {
                 let Some(p) = self.player.as_mut() else {
@@ -9405,7 +9410,7 @@ impl App {
                 } else {
                     0
                 };
-                // `:1962-1964` - the C# assigns the index and position
+                // `:2037-2039` - the C# assigns the index and position
                 // unconditionally.
                 p.chest = idx;
                 p.chest_x = pc.x as i32;
@@ -9423,14 +9428,21 @@ impl App {
                         }
                     }
                 }
-                // `MessageBuffer.cs:2022`/`:2030`: `ItemSlot.SetGlowForChest(
-                // Main.chest[idx])` runs ONLY in the open branch (cue 10,
-                // idx != -1) and the switch branch (cue 12); the close branch
-                // (11) and the same-chest re-announce (cue 0) never glow
-                // (a18-253, a14-g16-7).
+                // `MessageBuffer.cs:2022`/`:2030` -> `ItemSlot.SetGlowForChest`
+                // (`ItemSlot.cs:452-464`): the glow arrays AND the
+                // `CoinSlot.ForceSlotState(j, 3, chest.item[j])` loop (`:461-464`)
+                // run ONLY in the open branch (cue 10, idx != -1) and the switch
+                // branch (cue 12); the close branch (11) and the same-chest
+                // re-announce (cue 0) never glow (a18-253, a14-g16-7).
                 if idx >= 0 && (cue == 10 || cue == 12) {
                     if let Some(c) = self.world_chests.get(idx as usize) {
-                        self.slot_glow.set_glow_for_chest(c.max_items);
+                        let max_items = c.max_items;
+                        self.slot_glow.set_glow_for_chest(max_items);
+                        for j in 0..max_items {
+                            let (kind, count) =
+                                c.slots.get(j).map_or((0, 0), |s| (s.kind, s.count));
+                            self.coin_slot.force_slot_state(j as i32, 3, kind, count);
+                        }
                     }
                 }
                 // `MessageBuffer.cs:2040-2043`: the gold-chest `frameX` band
@@ -9453,33 +9465,45 @@ impl App {
                     });
                 }
             }
-            // `case 47` тАФ a sign's text (`MessageBuffer.cs:2376-2405`): the
-            // record is rewritten and, when the sender is us, the editor
-            // opens (unported тАФ S1-E-26 records the gap).
+            // `case 47` тАФ a sign's text (`MessageBuffer.cs:2451-2480`): the
+            // record is rebuilt with the wire x/y (`:2466-2469`) and, when the
+            // sender is us, the editor opens (unported тАФ S1-E-26 records the gap).
             S2c::SignData(sd) => {
                 if sd.sign < 0 || sd.sign >= crate::signs::MAX_SIGNS {
-                    return; // `:2384`
+                    return; // `num35 >= 0 && num35 < 32000` (`:2459`)
+                }
+                let (sx, sy) = (sd.x as i32, sd.y as i32);
+                // `Main.sign[num35]` is a stable slot in C#; the port's dense Vec
+                // index is NOT the C# slot (netglue section trailer note), so
+                // resolve the record by the wire coordinates and adopt x/y
+                // (`:2466-2469`: `Main.sign[num35] = new Sign(); .x = x2; .y = y2`).
+                let Some(idx) = crate::signs::find_or_create(&mut self.world.signs, sx, sy) else {
+                    return;
+                };
+                if let Some(s) = self.world.signs.get_mut(idx) {
+                    s.x = sx;
+                    s.y = sy;
                 }
                 let landed = crate::signs::text_sign(
                     &mut self.world,
-                    sd.sign as usize,
-                    sd.x as i32,
-                    sd.y as i32,
+                    idx,
+                    sx,
+                    sy,
                     sd.text.clone(),
                 );
-                // `MessageBuffer.cs:2400-2403` тАФ the addressed client opens
+                // `MessageBuffer.cs:2475-2478` тАФ the addressed client opens
                 // the sign (the quiet bit suppresses it): `OpenSign` plays
                 // Menu_Open once and latches `Player.sign` + npcChatText.
                 if landed && sd.sender as u32 == self.local_id && (sd.flags & 1) == 0 {
-                    crate::signs::open_sign(self, sd.sign as i32);
+                    crate::signs::open_sign(self, idx as i32);
                 }
             }
-            // `case 50` тАФ a player's buff ids (`MessageBuffer.cs:2454-2480`):
-            // ours is skipped (`:2461-2464`), a peer's lands in its record
-            // with every time forced to 60 (`:2470-2471`).
+            // `case 50` тАФ a player's buff ids (`MessageBuffer.cs:2529-2556`):
+            // ours is skipped (`:2536-2539`), a peer's lands in its record
+            // with every time forced to 60 (`:2545-2550`).
             S2c::PlayerBuffs(pb) => {
                 if pb.player_id as u32 == self.local_id {
-                    return; // `:2461-2464`
+                    return; // `:2536-2539`
                 }
                 let peer = pb.player_id as u32;
                 self.remote_players
@@ -9584,13 +9608,13 @@ impl App {
                 self.world_key = None;
             }
             // `case 65` тАФ the host's teleport broadcast
-            // (`MessageBuffer.cs:2949-3035`): kind 0/2 teleports the subject
-            // player (`:2986`/`:3002`), kind 1 the NPC + netOffset zero
-            // (`:2997-2998`). Our own kind-0 echo is skipped (the local player
-            // is authoritative); the kind-3 ack send-back (`:2991-2994`) is
+            // (`MessageBuffer.cs:3031-3116`): kind 0/2 teleports the subject
+            // player (`:3068`/`:3084`), kind 1 the NPC + netOffset zero
+            // (`:3078-3081`). Our own kind-0 echo is skipped (the local player
+            // is authoritative); the kind-3 ack send-back (`:3073-3076`) is
             // the send path's (S1-I-4).
             S2c::TeleportEntity(t) => {
-                // `MessageBuffer.cs:3052-3064`: the bit-2 live-position
+                // `MessageBuffer.cs:3061-3064`: the bit-2 live-position
                 // substitution runs BEFORE the kind switch, so kind 1 is
                 // covered too (a14-g16-9).
                 let (tx, ty) = if t.get_pos_from_player {
@@ -9607,9 +9631,9 @@ impl App {
                 };
                 match t.kind {
                     0 | 2 => {
-                        // `:2986`/`:3002`: `Teleport` runs for ANY id,
+                        // `:3068`/`:3084`: `Teleport` runs for ANY id,
                         // including `Main.myPlayer`; kind 2 is broadcast to
-                        // all (`:3008`) so the subject receives its own echo.
+                        // all (`:3090`) so the subject receives its own echo.
                         self.apply_player_teleport(
                             t.entity as u32,
                             tx,
@@ -9645,7 +9669,7 @@ impl App {
                             )
                         });
                         if let Some((old_x, old_y, w, h, entry_extra, mult)) = old {
-                            crate::main_dust::teleport_effect(
+                            teleport_effect_global(
                                 self,
                                 crate::main_dust::EffectRect {
                                     x: old_x as i32,
@@ -9657,7 +9681,6 @@ impl App {
                                 entry_extra,
                                 mult,
                                 Vec2::new(tx, ty),
-                                crate::app::RngKey::UpdatePlayers,
                             );
                             let mut exit_extra = entry_extra;
                             if let Some(npc) = self.net_npcs.get_mut(&slot) {
@@ -9670,7 +9693,7 @@ impl App {
                                     exit_extra = npc.last_portal_color_index;
                                 }
                             }
-                            crate::main_dust::teleport_effect(
+                            teleport_effect_global(
                                 self,
                                 crate::main_dust::EffectRect {
                                     x: tx as i32,
@@ -9682,24 +9705,23 @@ impl App {
                                 exit_extra,
                                 mult,
                                 Vec2::new(old_x, old_y),
-                                crate::app::RngKey::UpdatePlayers,
                             );
                             if let Some(npc) = self.net_npcs.get_mut(&slot) {
                                 npc.teleport_time = 1.0;
                                 npc.teleport_style_id = style_i;
                                 // `MessageBuffer.cs:3080` — `netOffset *= 0f`
                                 // runs after `Teleport`.
-                                npc.net_offset = Vec2::ZERO; // `:2998`
+                                npc.net_offset = Vec2::ZERO; // `:3080`
                             }
                             self.net_npcs_dirty = true;
                         }
                     }
-                    _ => {} // kind 3 ack is host-only (`:3030`)
+                    _ => {} // kind 3 ack is host-only (`:3111-3114`)
                 }
             }
-            // `case 66` тАФ a peer's Moon Leech heal (`MessageBuffer.cs:3036-3055`):
+            // `case 66` тАФ a peer's Moon Leech heal (`MessageBuffer.cs:3118-3137`):
             // the client heals the subject (clamped) and raises the HealEffect
-            // text. C# applies to `Main.player[num70]` for every slot,
+            // text. C# applies to `Main.player[num75]` for every slot,
             // including the local player, so the local life is healed too.
             S2c::HealPlayer(h) => {
                 if h.heal > 0 {
@@ -11358,9 +11380,15 @@ impl App {
         // one write covers both entry points.
         self.cloud_field.cloud_bg_active =
             if info.world_flags[1].get(4) { 1.0 } else { 0.0 };
-        // R-L7-2 тАФ `WorldGen.TreeTops.SyncReceive`: the 13 area styles land
+        // R-L7-2 — `WorldGen.TreeTops.SyncReceive`: the 13 area styles land
         // in the world store (the C# also calls `DoTreeFX`, an empty stub).
         w.tree_tops = info.tree_tops;
+        // `MessageBuffer.cs:557`: `WorldGen.BackgroundsCache.UpdateCache()`
+        // right after `TreeTops.SyncReceive` (the styles above are already
+        // applied); `ValueChanged` latches only on `!Main.gameMenu`
+        // (`BackgroundChangeFlashInfo.cs:38-44`, c2327).
+        let game_menu = self.menu.is_some() || self.front.is_some();
+        self.bg_flash.update_cache(&self.world, game_menu);
         // The three event-state homes the C# reader owns outside World:
         // `Sandstorm.Happening` (`:576`), `BirthdayParty.ManualParty`
         // (`:571`) and `LanternNight.ManualLanterns` (`:583`). The C#
@@ -13472,6 +13500,7 @@ impl App {
                                 &S2c::Status {
                                     text: crate::lang::inter(44), // `Lang.inter[44]` (`MessageBuffer.cs:858`)
                                     max: announce,
+                                    flags: 0,
                                 },
                             );
                         }
@@ -16966,7 +16995,7 @@ mod handshake_tests {
             while let Some(ev) = client_app.net_events_for_test() {
                 if let net::ClientEvent::Frame(msg) = ev {
                     match msg {
-                        S2c::Status { text, max } => {
+                        S2c::Status { text, max, .. } => {
                             assert!(status.is_none(), "one 9 Status per stream");
                             assert!(!saw_initial, "Status precedes InitialSpawn");
                             status = Some((text, max));
@@ -27199,6 +27228,20 @@ mod message_family_tests {
         );
     }
 
+    /// c2926-c2928 — a homeless NPC (`home == None`) reports the C#
+    /// `homeTileX/homeTileY` sentinel `(-1, -1)` (`NPC.cs:6565-6567`), not
+    /// `(0, 0)`; `householdStatus` carries the homeless flag separately.
+    #[test]
+    fn c2926_a_homeless_npc_reports_the_minus_one_home_sentinel() {
+        let npc = crate::npc::Npc::new(crate::npc::NpcKind::Guide, 100.0, 48.0, 1, 0.0);
+        assert!(npc.home.is_none(), "the fresh Guide is homeless");
+        assert_eq!(
+            App::npc_view_of(&npc).home,
+            (true, -1, -1),
+            "the 60/town-home payload carries (-1, -1), not (0, 0)"
+        );
+    }
+
     /// W4-d119 phase 3 тАФ `case 60` (`MessageBuffer.cs:2695-2739`): the
     /// client's household writes. Status 2 stores the home pair + the
     /// TownManager room; status 1 clears both (the KickOut arm). The frame
@@ -32533,6 +32576,7 @@ mod f316_fix_tests {
             S2c::Status {
                 text: "Load".into(),
                 max: 5,
+                flags: 0,
             },
         );
         assert_eq!(client_app.net_status_max, 5);
@@ -32559,6 +32603,7 @@ mod f316_fix_tests {
             S2c::Status {
                 text: "Load2".into(),
                 max: 0,
+                flags: 0,
             },
         );
         assert_eq!(client_app.net_status_count, 3);

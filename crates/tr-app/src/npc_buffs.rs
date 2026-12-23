@@ -2068,10 +2068,12 @@ mod tests {
 
     #[test]
     fn dot_drain_crosses_zero_by_at_most_one_chunk_per_tick() {
-        // NPC.cs:93003-93018 — the C# loop keeps chunking (its kill half
-        // resets life to 1 and StrikeNPCNoInteraction(9999) deactivates the
-        // NPC); the port breaks at hp <= 0 so at most one chunk lands past the
-        // boundary. Bleeding(24) + Poisoned(12) = 36/tick with
+        // NPC.cs:93003-93018 — the C# loop keeps chunking and its kill half
+        // (NPC.cs:93142-93149) clamps life to 1 then runs
+        // StrikeNPCNoInteraction(9999) on netMode != 1. The port folds that
+        // kill to hp = 0 (the world_sim death retain's collect predicate);
+        // a client (netMode == 1) keeps the C# life = 1 and waits for the
+        // server. Bleeding(24) + Poisoned(12) = 36/tick with
         // ExpectedDamagePerSecond 4 → 4-damage chunks at -480; 480/36 = 13.33,
         // so the first chunk lands on tick 14 (-504, overshoot -24).
         let mut b = NpcBuffs::default();
@@ -2081,14 +2083,26 @@ mod tests {
         for _ in 0..14 {
             b.update_buffs_tick(&mut hp, 45);
         }
-        assert_eq!(hp, -2, "the death chunk takes 2 hp to -2 in one step");
+        assert_eq!(hp, 0, "the death chunk kills on the host (hp = 0 fold)");
         // Ten further ticks accumulate -360 (count -384, above the -480
         // threshold): no second chunk in the window where the collect
         // (world_sim/npcs.rs:30) would already have removed the NPC.
         for _ in 0..10 {
             b.update_buffs_tick(&mut hp, 45);
         }
-        assert_eq!(hp, -2, "no death spiral once hp <= 0");
+        assert_eq!(hp, 0, "no death spiral once hp <= 0");
+
+        // Client (netMode == 1): NPC.cs:93144-93148 sets life = 1 and skips
+        // the strike; the server's kill lands later.
+        let mut client = NpcBuffs::default();
+        client.net_mode = 1;
+        client.add_buff(30, 1000);
+        client.add_buff(20, 1000);
+        let mut client_hp = 2;
+        for _ in 0..14 {
+            client.update_buffs_tick(&mut client_hp, 45);
+        }
+        assert_eq!(client_hp, 1, "client clamps to life = 1, no client-side strike");
     }
 
     #[test]
@@ -2155,12 +2169,12 @@ mod tests {
 
     #[test]
     fn dw_3_4_drain_stops_at_zero_and_death_reaches_the_collect() {
-        // NPC.cs:93142-93149 kills via life = 1 + StrikeNPCNoInteraction(9999);
-        // the port lets hp cross 0 once and stops draining — the existing
-        // hp<=0 collect (world_sim/npcs.rs:30) then runs the normal coin/gel
-        // drop path exactly once (the dead NPC is retained out in the same
-        // update_npcs pass, so it never ticks again). A zombie: 45 hp, no
-        // poison immunity.
+        // NPC.cs:93142-93149 kills via life = 1 + StrikeNPCNoInteraction(9999):
+        // the lethal chunk clamps to 1 and the host instant kill folds to
+        // hp = 0 (the existing hp<=0 collect, world_sim/npcs.rs:30, then runs
+        // the normal coin/gel drop path exactly once; the dead NPC is
+        // retained out in the same update_npcs pass, so it never ticks
+        // again). A zombie: 45 hp, no poison immunity.
         let w = flat_world();
         let mut npc = crate::npc::Npc::spawn_zombie(&w, 20).unwrap(); // 45 hp
         npc.buffs.add_buff(20, 1000); // Poisoned: 1 damage per 10 ticks
@@ -2169,7 +2183,7 @@ mod tests {
         }
         assert_eq!(
             npc.hp, 0,
-            "45 hp drained in 45 chunks; not clamped to 1 like the C# kill half"
+            "45 hp drained in 45 chunks; the lethal chunk folds the host kill to hp = 0"
         );
         // One more tick on the dead NPC: the count sits below the chunk
         // threshold, so nothing further drains within the tick.

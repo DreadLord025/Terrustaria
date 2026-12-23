@@ -691,7 +691,7 @@ fn slope_apply(
 pub(crate) fn drone_move_rng(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
     if !p.tile_collide {
         // `:17476` — no tile pass, the free integrate (`:20466`).
-        p.pos += p.vel;
+        p.pos += crate::projectile_wet::free_move_velocity(p);
         return;
     }
     // `:17590-17595` — the 1020 rotation-gated fall-through.

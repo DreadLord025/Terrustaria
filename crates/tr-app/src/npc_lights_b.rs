@@ -1045,7 +1045,7 @@ mod tests {
         // `NPC.cs:57624-57647` — type 591: while `!wet`, the Vector2 arm
         // lights (Center.X - 36, position.Y + 24) facing left / (Center.X
         // + 28, position.Y + 24) facing right, quotient-truncated per axis
-        // (`Lighting.cs:140-143`), (1, 0.95, 0.8), with netOffset added
+        // (`Lighting.cs:139-147`), (1, 0.95, 0.8), with netOffset added
         // (`:57626`/`:57646`). Center.X = 169, position.Y + 24 = 184:
         // left (133 / 16, 184 / 16) = (8, 11).
         let mut n = Npc::new(NpcKind::ArmedTorchZombie, 160.0, 160.0, 1, 0.0);
@@ -1080,7 +1080,7 @@ mod tests {
 
     #[test]
     fn fighter_tail_martian_walker_lights_top_plus_20() {
-        // `:58408` — the Walker's 34×110 box at (160, 176): Top =
+        // `:59089` — the Walker's 34×110 box at (160, 176): Top =
         // (160+17, 176) + (0, 20) = (177, 196) → (11, 12),
         // (0.3, 0.3, 0.7). RAW position — netOffset must not move it.
         let mut n = Npc::new(NpcKind::MartianWalker, 160.0, 176.0, 1, 0.0);
@@ -1095,7 +1095,7 @@ mod tests {
         // `NPC.cs:59091-59105` — types 525/526/527 light `Top + (0, 15)`
         // with `Vector3(rgb) * scale`: (0.7, 1, 0.2)*0.5,
         // (1, 1, 0.5)*0.4, (0.6, 0.3, 1)*0.4, quotient-truncated per axis
-        // (`Lighting.cs:140-143`). The ghouls' 24x44 box at (160, 176):
+        // (`Lighting.cs:139-147`). The ghouls' 24x44 box at (160, 176):
         // Top = (172, 176); + (0, 15) = (172, 191) → tile (10, 11).
         // RAW position (the tail is unwrapped).
         for (kind, cs, want) in [
@@ -1124,33 +1124,20 @@ mod tests {
     }
 
     #[test]
-    fn slime_lantern_content_lights_behind_its_gate() {
-        // `:60343-60346` — type 1 + ai[1] == 75: (0.8, 0.7, 0.1)×0.3 at
-        // the quotient centre. The 24×18 blue slime at (160, 160):
-        // centre (172, 169) → (10, 10).
+    fn slime_lantern_and_lava_arms_are_sim_side_not_draw_fed() {
+        // Audit 4 c12625: the 75-lantern light (`NPC.cs:61038-61041`) and
+        // the LavaSlime 59 light (`:62168-62174`, netOffset `:62170`/`:62174`)
+        // are pushed onto `Npc::wants_ai_light` by
+        // `npc_ai_slime::ai_001_slimes` at the C# AddLight point. The draw
+        // feed must NOT emit them again (the double-feed).
+        let mut p = LightParams::default();
+        p.time_for_visuals = 180.0;
         let mut n = Npc::new(NpcKind::Slime, 160.0, 160.0, 1, 0.0);
-        let p = LightParams::default();
-        assert!(slime_lights(&n, &p).is_empty(), "no content yet");
         n.ai[1] = 75.0;
-        let ls = slime_lights(&n, &p);
-        assert_eq!(ls.len(), 1);
-        assert_eq!(ls[0], (10, 10, [0.8 * 0.3, 0.7 * 0.3, 0.1 * 0.3]));
-    }
-
-    #[test]
-    fn lava_slime_lights_the_offset_centre() {
-        // `:61451-61454` — the only slime arm that wraps netOffset. The
-        // LavaSlime's 24×18 box (`NPC.cs:9518-9519`) at (160, 160):
-        // centre (172, 169) → (10, 10); with offset (16, 0) the centre
-        // (188, 169) → (11, 10). (1, 0.3, 0.1).
-        let mut n = Npc::new(NpcKind::LavaSlime, 160.0, 160.0, 1, 0.0);
-        let p = LightParams::default();
-        let ls = slime_lights(&n, &p);
-        assert_eq!(ls.len(), 1);
-        assert_eq!(ls[0], (10, 10, [1.0, 0.3, 0.1]));
-        n.net_offset = glam::Vec2::new(16.0, 0.0);
-        let moved = slime_lights(&n, &p);
-        assert_eq!(moved[0], (11, 10, [1.0, 0.3, 0.1]));
+        assert!(slime_lights(&n, &p).is_empty(), "75 lantern is sim-side");
+        let mut lava = Npc::new(NpcKind::LavaSlime, 160.0, 160.0, 1, 0.0);
+        lava.net_offset = glam::Vec2::new(16.0, 0.0);
+        assert!(slime_lights(&lava, &p).is_empty(), "LavaSlime 59 is sim-side");
     }
 
     #[test]
@@ -1191,7 +1178,7 @@ mod tests {
         let blue = Npc::new(NpcKind::Slime, 160.0, 160.0, 1, 0.0);
         assert!(slime_lights(&blue, &p).is_empty());
         // The shimmer torch-id overload truncates BEFORE dividing
-        // (`Lighting.cs:151-155`) — pinned through the shared anchor.
+        // (`Lighting.cs:155-159`) — pinned through the shared anchor.
         let pos = glam::Vec2::new(175.9, 175.9);
         assert_eq!(tile_x(pos, 0.0, XAnchor::CenterTruncated), 10);
         assert_eq!(tile_x(pos, 0.0, XAnchor::Center), 10);
@@ -1202,7 +1189,7 @@ mod tests {
 
     #[test]
     fn illuminant_slime_trail_emits_nine_duplicates() {
-        // `:90838-90842` — mode 4 (138) loops oldPos.Length-1 = 9 times
+        // `:92094-92098` — mode 4 (138) loops oldPos.Length-1 = 9 times
         // over the SAME raw tile. The 24×18 box at (160.9, 176.9):
         // (int)160.9/16 = 10, (int)176.9/16 = 11.
         let n = Npc::new(NpcKind::IlluminantSlime, 160.9, 176.9, 1, 0.0);
@@ -1216,7 +1203,7 @@ mod tests {
 
     #[test]
     fn buff_vfx_lights_the_offset_tile_plus_one_row() {
-        // `:91247` — OnFire! 24 at ((int)(x/16), (int)(y/16 + 1)). The
+        // `:92507` — OnFire! 24 at ((int)(x/16), (int)(y/16 + 1)). The
         // zombie at (160, 160) + offset (0, 16): x = 10, y = (176/16+1)
         // = 12. The +1 rides INSIDE the truncation.
         let mut n = Npc::new(NpcKind::Zombie, 160.0, 160.0, 1, 0.0);
@@ -1233,7 +1220,7 @@ mod tests {
 
     #[test]
     fn undead_miner_helmet_lamp_truncates_the_centre() {
-        // `:92412` — ((int)(x + width/2)/16, (int)(y + 4)/16). The 18×40
+        // `:93691` — ((int)(x + width/2)/16, (int)(y + 4)/16). The 18×40
         // miner at (160, 160): (169/16, 164/16) = (10, 10),
         // (0.9, 0.75, 0.5). RAW position.
         let mut n = Npc::new(NpcKind::UndeadMiner, 160.0, 160.0, 1, 0.0);
@@ -1251,7 +1238,7 @@ mod tests {
         let w = air();
         let p = LightParams::default();
         // Cast before buff: UndeadMiner 44's helmet lamp (`:93691`,
-        // (10,10)) precedes OnFire! 24's buff light (`:92540`, (10,11)).
+        // (10,10)) precedes OnFire! 24's buff light (`:92507`, (10,11)).
         let mut miner = Npc::new(NpcKind::UndeadMiner, 160.0, 160.0, 1, 0.0);
         miner.buffs.add_buff(24, 600);
         assert!(miner.buffs.has_buff(24), "UndeadMiner is immune only to 20");
@@ -1259,17 +1246,18 @@ mod tests {
         assert_eq!(ls.len(), 2);
         assert_eq!(ls[0], (10, 10, [0.9, 0.75, 0.5]), "cast light first");
         assert_eq!(ls[1], (10, 11, [1.0, 0.3, 0.1]), "buff second");
-        // Buff before AI: LavaSlime 59's Betsy's Curse 203 light
-        // (`:92555`, (10,11), purple) precedes its slime arm (10,10,
-        // (1, 0.3, 0.1)). OnFire! 24 cannot be used: LavaSlime is in the
-        // SpecificallyImmuneTo {20, 24, 323} row (`NPCID.cs:751-757`).
+        // Buff-only: LavaSlime 59's slime AI light (`:62171`) is sim-side
+        // (`npc_ai_slime::ai_001_slimes` -> `wants_ai_light`), so the draw
+        // feed emits only its Betsy's Curse 203 buff light (`:92555`,
+        // (10, 11), purple) — no double feed. OnFire! 24 cannot be used:
+        // LavaSlime is in the SpecificallyImmuneTo {20, 24, 323} row
+        // (`NPCID.cs:751-757`).
         let mut lava = Npc::new(NpcKind::LavaSlime, 160.0, 160.0, 1, 0.0);
         lava.buffs.add_buff(203, 600);
         assert!(lava.buffs.has_buff(203));
         let ls = npc_lights_b(&lava, &w, &p);
-        assert_eq!(ls.len(), 2);
-        assert_eq!(ls[0], (10, 11, [0.6, 0.1, 0.9]), "buff before AI light");
-        assert_eq!(ls[1], (10, 10, [1.0, 0.3, 0.1]), "slime AI light after");
+        assert_eq!(ls.len(), 1);
+        assert_eq!(ls[0], (10, 11, [0.6, 0.1, 0.9]), "buff light; 59 AI arm is sim-side");
         // Buff before trail: an IlluminantSlime on fire emits the buff
         // light then the trail's nine duplicates; no AI arm matches 138.
         let mut n = Npc::new(NpcKind::IlluminantSlime, 160.0, 160.0, 1, 0.0);

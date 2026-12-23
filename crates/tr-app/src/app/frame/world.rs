@@ -2393,11 +2393,11 @@ mod fix_f573_tests {
     #[test]
     fn fix_f573_bg_flash_decays_on_a_stepper_blocked_frame() {
         let mut app = in_world_app();
-        app.bg_flash.update_cache(&app.world); // first snapshot: no flash
+        app.bg_flash.update_cache(&app.world, false); // first snapshot: no flash
         let mut styles = app.world.forest_bg_styles;
         styles[0] = styles[0].wrapping_add(1);
         app.world.forest_bg_styles = styles;
-        app.bg_flash.update_cache(&app.world);
+        app.bg_flash.update_cache(&app.world, false);
         assert_eq!(app.bg_flash.get_flash_power(0), 1.0, "change latches 1.0");
 
         app.stepper.toggle_paused(app.game_update_count);
@@ -2553,7 +2553,7 @@ mod fix_f573_tests {
         let phase = src
             .find(["pub(super) fn animate_tiles_phase", "(&mut self, _dt: f32)"].concat().as_str())
             .expect("animate_tiles_phase");
-        let tail = &src[phase..phase + 1600];
+        let tail = &src[phase..(phase + 4000).min(src.len())];
         assert!(
             tail.contains("step.tick(1.0 / 60.0, |_| {"),
             "animate_tiles_phase feeds its stepper 1/60, not dt"

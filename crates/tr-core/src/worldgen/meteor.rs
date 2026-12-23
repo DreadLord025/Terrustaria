@@ -1,6 +1,6 @@
 //! The meteorite generator (`WorldGen.dropMeteor` + `WorldGen.meteor`,
-//! `WorldGen.cs:6246-6549`) and the nightly resolution
-//! (`Main.HandleMeteorFall`, `Main.cs:65469-65502`).
+//! `WorldGen.cs:6183-6495`) and the nightly resolution
+//! (`Main.HandleMeteorFall`, `Main.cs:67310-67343`).
 //!
 //! The vanilla flow: the flag (`WorldGen.spawnMeteor`) raises at the
 //! night bookend (`Main.cs:65230`'s `Next(50)` after the boss-2 downing)

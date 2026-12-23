@@ -1171,7 +1171,7 @@ fn draw_group_option(
 }
 
 /// The `UITextPanel` Back/Publish label rect (`AddBackButton`/
-/// `AddPublishButton`, `:623-653`): 0.7 large, 12 px padding.
+/// `AddPublishButton`, `:628-658`): 0.7 large, 12 px padding.
 fn draw_form_button(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,

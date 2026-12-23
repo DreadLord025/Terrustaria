@@ -1052,19 +1052,52 @@ impl Menu {
         ]
     }
 
-    // menuMode 889 (`Main.cs:48726-48809`): `num2 = 200`, `num4 = 60`
-    // (`:48728-48729`), `array4 = [_, 30, 30, 30, 70, 70]`
-    // (`:48730-48734`). The `Lang.menu[135]` header (`:48736`,
-    // `array[0] = true` at `:48739`), the Lobby toggle row
-    // (`:48745`/`:48751`), two blank rows without Steam
-    // (`:48743-48747`), `Lang.menu[144]` "Start" (`:48737`) and
-    // "Back" (`:48738`).
+    // menuMode 889 (`Main.cs:50071-50153`): `num2 = 200`, `num4 = 60`
+    // (`:50073-50074`), `array4 = [_, 30, 30, 30, 70, 70]`
+    // (`:50075-50079`). The `Lang.menu[135]` header (`:50081`,
+    // `array[0] = true` at `:50084`), the Lobby toggle row
+    // (`:50085-50096`), the two Allowed-Users rows (`:50097-50120`),
+    // `Lang.menu[144]` "Start" (`:50082`) and "Back" (`:50083`).
     fn server_settings_items(&self) -> Vec<Item> {
+        // Rows 2-3 (`Main.cs:50085-50120`): blank and non-clickable headers
+        // only while the Lobby bit is clear (C# resets `MenuServerMode` to
+        // `None` at `:50087`); with Lobby set they show the friend arms
+        // `Lang.menu[138..143]` and XOR the bits (`:50133-50140`).
+        let (row2, row3) = if !self.server_lobby {
+            (
+                Item::new("", Act::None).at(30.0).heading(),
+                Item::new("", Act::None).at(30.0).heading(),
+            )
+        } else {
+            let (label2, label3) = if self.server_friends_can_join {
+                (
+                    crate::lang::menu(139),
+                    if self.server_friends_of_friends {
+                        crate::lang::menu(143)
+                    } else {
+                        crate::lang::menu(142)
+                    },
+                )
+            } else {
+                (
+                    crate::lang::menu(138),
+                    if self.server_friends_of_friends {
+                        crate::lang::menu(141)
+                    } else {
+                        crate::lang::menu(140)
+                    },
+                )
+            };
+            (
+                Item::new(label2, Act::Toggle(Toggle::ServerFriendsCanJoin)).at(30.0),
+                Item::new(label3, Act::Toggle(Toggle::ServerFriendsOfFriends)).at(30.0),
+            )
+        };
         vec![
             Item::new(crate::lang::menu(135), Act::None).heading(),
             // Row 1: `Lang.menu[136]` "Steam Multiplayer: Disabled", or
             // [137] "…: Enabled" while the Lobby bit is set. The click
-            // XORs the flag (`:48784-48787`).
+            // XORs the flag (`:50129-50132`).
             Item::new(
                 on_off(
                     self.server_lobby,
@@ -1074,18 +1107,14 @@ impl Menu {
                 Act::Toggle(Toggle::ServerLobby),
             )
             .at(30.0),
-            // Rows 2-3 (`:48743-48747`): blank and non-clickable without
-            // Steam — the vanilla lobby branch (`:48749-48777`) fills them
-            // with the Allowed Users rows only under Steam networking,
-            // which the port does not have (spec §9.1).
-            Item::new("", Act::None).at(30.0).heading(),
-            Item::new("", Act::None).at(30.0).heading(),
-            // Row 4 (`:48737`, `array4[4] = 70`): "Start" clears the
+            row2,
+            row3,
+            // Row 4 (`:50082`, `array4[4] = 70`): "Start" clears the
             // password and opens the host password screen
-            // (`:48796-48802`).
+            // (`:50141-50148`).
             Item::new(crate::lang::menu(144), Act::Nav(Page::HostPassword)).at(70.0),
-            // Row 5 (`:48738`, `array4[5] = 70`): "Back" — vanilla opens
-            // the world select (`:48804-48806`), the port returns to the
+            // Row 5 (`:50083`, `array4[5] = 70`): "Back" — vanilla returns
+            // to menuMode 6 (`:50149-50152`), the port returns to the
             // multiplayer menu (plan deviation).
             Item::new(crate::lang::menu(5), Act::Nav(Page::Multiplayer)).at(70.0),
         ]

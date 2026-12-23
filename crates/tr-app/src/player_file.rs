@@ -3259,275 +3259,6 @@ pub fn rename_player_file(path: &Path, new_name: &str) -> Result<(), PlayerFileE
     std::fs::write(path, write_player_bytes(&file))?;
     Ok(())
 }
-
-/// Strip the effective PKCS7 pad from a decrypted `.plr` body. The last byte
-/// `n` must be 1..=16 and the last `n` bytes all `n` (`RijndaelManaged`'s
-/// default padding, `Player.cs:55457-55465`). A buffer that does not validate
-/// (the port's legacy ZERO-padded 279 shape) is left untouched — it never came
-/// from the PKCS7 writer, and the re-encrypt's extra pad is harmless there.
-fn strip_pkcs7(plain: &mut Vec<u8>) {
-    let Some(&last) = plain.last() else { return };
-    let n = last as usize;
-    if !(1..=16).contains(&n) || plain.len() < n {
-        return;
-    }
-    if plain[plain.len() - n..].iter().all(|&b| b as usize == n) {
-        plain.truncate(plain.len() - n);
-    }
-}
-
-/// Re-stamp the in-file `lastTimePlayerWasSaved` (`Serialize:55632-55633`) in
-/// place. The splice keeps every other byte, so the field is located
-/// STRUCTURALLY by walking the serialized layout ([`last_saved_field_offset`])
-/// — a zero stamp or a stamp value that also occurs elsewhere in the body is
-/// still the real field (c1457). A release below the 202 gate carries no
-/// stamp field (`Deserialize:56411-56415`) and a port-only shallow shim does
-/// not reach it, so those are left unchanged.
-fn restamp_last_saved(plain: &mut [u8], version: i32, new: i64) -> bool {
-    let Some(at) = last_saved_field_offset(plain, version) else {
-        return false;
-    };
-    if at + 8 > plain.len() {
-        return false;
-    }
-    plain[at..at + 8].copy_from_slice(&new.to_le_bytes());
-    true
-}
-
-/// Byte offset of `Serialize`'s `lastTimePlayerWasSaved` field (the
-/// `fileIO.Write(value)` at `Player.cs:55633`, right after the conditional
-/// `respawnTimer`, `:55627-55631`) in a decrypted body of the given release.
-/// Mirrors the read gates of [`read_player_fields`] up through the stamp
-/// (`Deserialize:55858-56410`: name .. dead + respawnTimer). `None` when the
-/// release is below the 202 gate (no field, `:56411-56415`) or the buffer
-/// does not carry the full layout (a port-only shallow shim).
-fn last_saved_field_offset(plain: &[u8], version: i32) -> Option<usize> {
-    if version < 202 || version > RELEASE {
-        return None;
-    }
-    let mut r = Reader::new(plain);
-    // Prologue: the release i32 + the 20-byte FileMetadata at >= 135
-    // (`InternalSavePlayerFile:55461-55462`, `LoadPlayer:55804-55811`).
-    r.skip(if version >= 135 { 4 + 20 } else { 4 })?;
-    r.cs_string_lossy()?; // name (`:55861`)
-    if version >= 17 {
-        r.u8()?; // difficulty (`:55867`)
-    } else if version >= 10 {
-        r.boolean()?;
-    }
-    if version >= 138 {
-        r.u64()?; // playTime (`:55876`)
-    }
-    r.i32()?; // hair
-    if version >= 82 {
-        r.u8()?; // hairDye
-    }
-    if version >= 283 {
-        r.u8()?; // team
-    }
-    if version >= 124 {
-        r.u8()?; // hideVisibleAccessory[0..8]
-        r.u8()?; // hideVisibleAccessory[8..10]
-    } else if version >= 83 {
-        r.u8()?;
-    }
-    if version >= 119 {
-        r.u8()?; // hideMisc
-    }
-    if version >= 107 {
-        r.u8()?; // skinVariant
-    } else if version >= 18 {
-        r.boolean()?; // Male
-    }
-    r.i32()?; // statLife
-    r.i32()?; // statLifeMax
-    r.i32()?; // statMana
-    r.i32()?; // statManaMax
-    if version >= 125 {
-        r.boolean()?; // extraAccessory
-    }
-    if version >= 229 {
-        r.boolean()?; // unlockedBiomeTorches
-        r.boolean()?; // UsingBiomeTorches
-        if version >= 256 {
-            r.boolean()?; // ateArtisanBread
-        }
-        if version >= 324 {
-            r.boolean()?; // the dead 324 slot
-        }
-        if version >= 260 {
-            for _ in 0..6 {
-                r.boolean()?; // usedAegisCrystal .. usedAmbrosia
-            }
-        }
-    }
-    if version >= 182 {
-        r.boolean()?; // downedDD2EventAnyDifficulty
-    }
-    if version >= 128 {
-        r.i32()?; // taxMoney
-    }
-    if version >= 254 {
-        r.i32()?; // numberOfDeathsPVE
-        r.i32()?; // numberOfDeathsPVP
-    }
-    for _ in 0..7 * 3 {
-        r.u8()?; // hair/skin/eye/shirt/underShirt/pants/shoe RGB
-    }
-    if version >= 124 {
-        for _ in 0..20 {
-            r.i32()?; // armor type
-            r.u8()?; // armor prefix
-            if version >= 322 {
-                r.boolean()?; // armor favorited
-            }
-        }
-    } else {
-        let count = if version >= 81 { 16 } else { 11 };
-        for _ in 0..count {
-            r.i32()?;
-            r.u8()?;
-        }
-    }
-    if version >= 47 {
-        let count = if version >= 124 {
-            10
-        } else if version >= 81 {
-            8
-        } else {
-            3
-        };
-        for _ in 0..count {
-            r.i32()?; // dye type
-            r.u8()?; // dye prefix
-            if version >= 322 {
-                r.boolean()?; // dye favorited
-            }
-        }
-    }
-    let inv_count = if version >= 58 { 58 } else { 48 };
-    for _ in 0..inv_count {
-        r.i32()?; // inventory type
-        r.i32()?; // inventory stack
-        r.u8()?; // inventory prefix
-        if version >= 114 {
-            r.boolean()?; // inventory favorited
-        }
-    }
-    if version >= 117 {
-        for i in 0..5 {
-            if version < 136 && i == 1 {
-                continue; // `:56117` — no bytes for slot 1 below 136
-            }
-            r.i32()?; // miscEquips type
-            r.u8()?; // miscEquips prefix
-            r.i32()?; // miscDyes type
-            r.u8()?; // miscDyes prefix
-        }
-    }
-    let bank_count = if version >= 58 { 40 } else { 20 };
-    let bank_loops = bank_count * 2 + if version >= 182 { 40 } else { 0 };
-    for _ in 0..bank_loops {
-        r.i32()?; // bank type
-        r.i32()?; // bank stack
-        r.u8()?; // bank prefix
-    }
-    if version >= 198 {
-        for _ in 0..40 {
-            r.i32()?; // bank4 type
-            r.i32()?; // bank4 stack
-            r.u8()?; // bank4 prefix
-            if version >= 255 {
-                r.boolean()?; // bank4 favorited
-            }
-        }
-    }
-    if version >= 199 {
-        r.u8()?; // voidVaultInfo
-    }
-    if version >= 11 {
-        let count = if version >= 252 {
-            44
-        } else if version < 74 {
-            10
-        } else {
-            22
-        };
-        for _ in 0..count {
-            r.i32()?; // buffType
-            r.i32()?; // buffTime
-        }
-    }
-    for _ in 0..200 {
-        if r.i32()? == -1 {
-            break; // the spawn-point sentinel (`:55604`, `:56327`)
-        }
-        r.i32()?; // spY
-        r.i32()?; // spI
-        r.cs_string_lossy()?; // spN
-    }
-    if version >= 16 {
-        r.boolean()?; // hbLocked
-    }
-    if version >= 115 {
-        for _ in 0..13 {
-            r.boolean()?; // hideInfo
-        }
-    }
-    if version >= 98 {
-        r.i32()?; // anglerQuestsFinished
-    }
-    if version >= 162 {
-        for _ in 0..4 {
-            r.i32()?; // DpadRadial.Bindings
-        }
-    }
-    if version >= 164 {
-        let count = if version >= 230 {
-            12
-        } else if version >= 197 {
-            11
-        } else if version >= 167 {
-            10
-        } else {
-            8
-        };
-        for _ in 0..count {
-            r.i32()?; // builderAccStatus
-        }
-    }
-    if version >= 181 {
-        r.i32()?; // bartenderQuestLog
-    }
-    if version >= 200 {
-        let dead = r.boolean()?;
-        if dead {
-            r.i32()?; // respawnTimer (`:55630`, `:56408`)
-        }
-    }
-    Some(r.pos())
-}
-
-/// The name-field splice [`rename_player_file`] runs: `Serialize`'s first
-/// field (`Player.cs:55475`). For release >= 135 it sits at offset 24 — the
-/// `i32` release (`InternalSavePlayerFile:55461`) plus the 20-byte
-/// `FileMetadata` (`FileMetadata.cs:22-27`); for a pre-135 file there is no
-/// metadata and it sits at offset 4 (`prologue_len`). The 7-bit-length-prefixed
-/// string is replaced whole; every later byte keeps its value. `None` when the
-/// field cannot be walked (a truncated file).
-fn rename_plaintext_name(plain: &[u8], new_name: &str, prologue_len: usize) -> Option<Vec<u8>> {
-    let mut r = Reader::new(plain);
-    r.skip(prologue_len)?;
-    let name_start = r.pos();
-    r.cs_string_lossy()?;
-    let name_end = r.pos();
-    let mut w = Writer::new();
-    w.bytes(&plain[..name_start]);
-    w.cs_string(new_name);
-    w.bytes(&plain[name_end..]);
-    Some(w.into_inner())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -6434,15 +6165,15 @@ mod tests {
         w.into_inner()
     }
 
-    /// D3-3 (review P1-2, audit c1464) — a pre-38 file is a VALID vanilla
-    /// shape the port simply does not model (`Player.cs:55804-55811`, legacy
-    /// string-item body `:56230-56293`) and `GetFileData` never enters its
-    /// restore arm — but ONLY when the WHOLE pre-38 `Deserialize` walk is
-    /// structurally readable. A 17-byte head-only buffer is `EndOfStream` in
-    /// the C# (release 37 then reads the `Male` bool `:55931-55934`, the four
-    /// stats `:55943-55958`, 21 colour bytes and the legacy item block) ->
-    /// `UnknownError` (`:55830-55832`) -> `GetFileData` promotes the `.bak`
-    /// (`:56598-56604`).
+    /// D3-3 (review P1-2, audit c1464), c13959 — a pre-38 file is a VALID
+    /// vanilla character (`Player.cs:55804-55811`, legacy string-item body
+    /// `:56230-56293`) the port loads through the legacy walk, so
+    /// `GetFileData` never enters its restore arm. Only a buffer whose WHOLE
+    /// pre-38 `Deserialize` walk is structurally readable is accepted. A
+    /// 17-byte head-only buffer is `EndOfStream` in the C# (release 37 then
+    /// reads the `Male` bool `:55931-55934`, the four stats `:55943-55958`,
+    /// 21 colour bytes and the legacy item block) -> `UnknownError`
+    /// (`:55830-55832`) -> `GetFileData` promotes the `.bak` (`:56598-56604`).
     #[test]
     fn d3_3_a_pre_135_file_does_not_promote_the_bak() {
         let dir = crate::test_world_helpers::test_scratch("plr-pre135-bak");
@@ -6456,10 +6187,10 @@ mod tests {
             ..sample()
         }));
         std::fs::write(backup_path(&path), &bak_bytes).unwrap();
-        assert!(matches!(
-            read_player_file(&path),
-            Err(PlayerFileError::Unsupported("pre-38 legacy string items"))
-        ));
+        let ancient_loaded =
+            read_player_file(&path).expect("the valid pre-38 legacy character loads (c13959)");
+        assert_eq!(ancient_loaded.name, "Ancient");
+        assert_eq!(ancient_loaded.hair, 1);
         assert_eq!(
             std::fs::read(&path).unwrap(),
             ancient,

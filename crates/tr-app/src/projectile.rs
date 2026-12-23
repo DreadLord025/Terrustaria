@@ -4506,10 +4506,13 @@ impl Projectile {
     /// resolves through `Projectile.NewProjectile`'s seam, or `None`.
     /// `tileCollide = false` (`:874-884`) is the row's own field: the vine
     /// grows straight through walls.
-    fn ai_style4(
+    fn ai_style4_wired(
         &mut self,
+        world: &World,
         rng: &mut dyn tr_core::loot::DropRng,
         local_owner: u8,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
     ) -> Option<(u16, f32, f32, f32)> {
         // `:23706` вЂ” the orientation.
         // S1-E-21h d75 - `:23696-23705`: the Item8 head cue at `base.Center`,
@@ -4605,27 +4608,18 @@ impl Projectile {
                 }
             }
         } else {
-            // `:23784-23811` — the alpha-170 crossing dust census. The literal
+            // `:23972-24002` — the alpha-170 crossing dust census. The literal
             // `+ 5` gate applies to every kind (the C# uses 5 even though the
             // crystals add 4 per tick): 150-152 → 8 × NewDust(7); 493/494 →
             // 8 × (`Next(68,71)` + NewDust); else → 3 × NewDust(18) +
-            // 1 × NewDust(14). The bodies are skipped, the draws are not.
+            // 1 × NewDust(14). The bodies ride `style4_fade_burst`.
             if self.alpha < 170 && self.alpha + 5 >= 170 {
-                if nettle {
-                    for _ in 0..8 {
-                        Self::dust_new_dust_draws(rng, self.w as i32, self.h as i32);
-                    }
-                } else if matches!(self.kind, CRYSTAL_VILE_HEAD | CRYSTAL_VILE_SHAFT) {
-                    for _ in 0..8 {
-                        let _ = rng.next_range(68, 71); // `:23799`
-                        Self::dust_new_dust_draws(rng, self.w as i32, self.h as i32);
-                    }
-                } else {
-                    for _ in 0..3 {
-                        Self::dust_new_dust_draws(rng, self.w as i32, self.h as i32);
-                    }
-                    Self::dust_new_dust_draws(rng, self.w as i32, self.h as i32);
-                }
+                let mut d = crate::projectile_dust::ProjDust {
+                    pool: &mut *dust,
+                    ctx: dust_ctx,
+                    rng: &mut *rng,
+                };
+                crate::projectile_dust::style4_fade_burst(self, world, &mut d);
             }
             // `:23813-23824` — the fade-out: the Nettle Burst +3, the crystal
             // viles +4, the Vilethorn +5; `:23825-23828` the `alpha >= 255`
@@ -4647,6 +4641,28 @@ impl Projectile {
         // move is the settle-tick `position += velocity` of the ai[1]==0 head
         // (`:23922-23923`), already applied above.
         spawn
+    }
+
+    /// Test wrapper for the direct arm tests (the pre-wiring 3-arg shape, the
+    /// `ai_style2` precedent): dust bodies land on a scratch pool while the
+    /// draws still leave the caller's stream.
+    #[cfg(test)]
+    fn ai_style4(
+        &mut self,
+        rng: &mut dyn tr_core::loot::DropRng,
+        local_owner: u8,
+    ) -> Option<(u16, f32, f32, f32)> {
+        let mut dust = tr_core::particles::DustPool::new();
+        let world = tr_core::World::new(String::new(), 1, 1);
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(1024.0, 1024.0),
+            max_dust_to_draw: 6000,
+        };
+        self.ai_style4_wired(&world, rng, local_owner, &mut dust, &ctx)
     }
 
     /// The aiStyle-99 yoyo family вЂ” `AI_099_2_Yoyos`, `Projectile.cs:68777-
@@ -9979,8 +9995,9 @@ impl Projectile {
                 }
                 self.extra_updates = extra.min(20) as u32;
             } else if dist > 3000.0 {
+                // `:40159-40162` — `Kill()` does not return: the steer, the
+                // catch probe, the rotation tail and movement still run.
                 self.kill();
-                return;
             }
             let inv = speed / dist;
             dx *= inv;
@@ -10030,8 +10047,9 @@ impl Projectile {
                     ph as i32,
                 );
                 if proj_rect.intersects(owner_rect) {
+                    // `:40215-40218` — `Kill()` falls through to the tail
+                    // (`:40221-40234`: the 866 Next(2) dust + rotation).
                     self.kill();
-                    return;
                 }
             }
         }
@@ -12120,7 +12138,13 @@ impl Projectile {
     /// (`:25589-25593`). The dust roll (`:25594`) and the sound latch
     /// (`:25600-25605`) are SKIPPED. The bounce is the movement chain's
     /// aiStyle-21 arm (`:19299-19309`: the blocked axis reverses).
-    fn ai_music_note(&mut self, world: &World, rng: &mut dyn DropRng) {
+    fn ai_music_note(
+        &mut self,
+        world: &World,
+        rng: &mut dyn DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
         // `base.direction` is the velocity-sign stand-in (`:17016-17026`,
         // `AutomaticallyChangesDirection` true for aiStyle 21).
         self.direction = if self.vel.x < 0.0 { -1 } else { 1 };
@@ -12135,8 +12159,16 @@ impl Projectile {
             let angle = self.vel.y.atan2(self.vel.x);
             self.vel = Vec2::from_angle(angle) * (speed - self.ai[2]);
         }
-        // `:25594`: the 1-in-3 dust gate (the dust body is the skip).
-        let _ = rng.next_range(0, 3);
+        // `:25857-25863` (1.4.6.2, was `:25594`): the 1-in-3 dust-27 puff
+        // (`projectile_dust3::style21_note_puff` owns the gate draw).
+        {
+            let mut d3 = crate::projectile_dust3::ProjDust3 {
+                pool: &mut *dust,
+                ctx: dust_ctx,
+                rng: &mut *rng,
+            };
+            crate::projectile_dust3::style21_note_puff(self, world, &mut d3);
+        }
         // S1-E-21h d75 - `:25600-25605`: the one-shot note cue; the
         // `soundDelay = -1` latch stays down.
         if self.sound_delay == 0 {
@@ -24825,7 +24857,9 @@ impl Projectile {
     /// + `WorldGen.CheckAchievement` are the net/achievement layers (skipped).
     #[allow(dead_code)] // STAGED: the :17011 caller lands with the generic wet block
     pub(crate) fn shimmer(&mut self, world: &World) {
-        let style = proj_data(self.kind).map_or(255, |d| d.ai_style);
+        // W4-g78 — the live style read: the fairy glowstick's `aiStyle = 170`
+        // flip (`Projectile.cs:25065-25068`) latched in `local_ai[2]`.
+        let style = crate::projectile_ai_light_items::effective_ai_style(self);
         // `:22500` — the refusal gate: hostile non-25/17 shots, the
         // aiStyle-99 `ai[0] == -1` ghost, the aiStyle-15 `ai[0] == 2|4` flail
         // states. Reads the `hostile` field (the friendly+hostile traps
@@ -26155,7 +26189,7 @@ impl Lcg32Random {
 /// !tileSolidTop[type] && tile.slope() == 0 && !tile.halfBrick()`
 /// conjunction `WorldGen.SolidTile` (`WorldGen.cs:70119-70127`) and
 /// `Collision.CanHit`'s flank test (`Collision.cs:444-448`) share.
-fn full_solid(t: &tr_core::tile::Tile) -> bool {
+pub(crate) fn full_solid(t: &tr_core::tile::Tile) -> bool {
     t.flags & tr_core::tile::FLAG_INACTIVE == 0
         && t.active()
         && tr_core::tiledata::TILE_SOLID.has(t.kind)
@@ -28480,6 +28514,7 @@ impl ProjectilePool {
             pending_ai_lights: Vec::new(),
             mouse_text_color: 225,
             screen_width: 1280.0,
+            spelunker_helper: crate::spelunker_helper::SpelunkerProjectileHelper::default(),
             wire_kite_inputs: None,
             pending_block_mouse: false,
             pending_kite_hold: false,
@@ -33657,8 +33692,18 @@ impl ProjectilePool {
     /// hands back rides `Projectile.NewProjectile`'s seam
     /// (`:23737-23741`) вЂ” the child kind, its one-velocity-step-ahead centre
     /// and its `ai[1] + 1f` depth.
-    fn vilethorn_step(&mut self, slot: usize, rng: &mut dyn tr_core::loot::DropRng, local_owner: u8) {
-        let Some((kind, x, y, ai1)) = self.slots[slot].ai_style4(rng, local_owner) else {
+    fn vilethorn_step(
+        &mut self,
+        slot: usize,
+        rng: &mut dyn tr_core::loot::DropRng,
+        local_owner: u8,
+        world: &World,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
+        let Some((kind, x, y, ai1)) =
+            self.slots[slot].ai_style4_wired(world, rng, local_owner, dust, dust_ctx)
+        else {
             return;
         };
         let (owner, damage, knock_back, vel) = {
@@ -46277,6 +46322,41 @@ fn colliding_special_arm(
         }
     }
 
+    /// W4-g78 — drain the spelunker helper's dust requests into the pass's
+    /// pool (`SpelunkerProjectileHelper.cs:58-61`: `Dust.NewDustDirect(pos,
+    /// 16, 16, 204, 0, 0, 150, default, 0.3)` then `fadeIn = 0.75`,
+    /// `velocity *= 0.1`, `noLight = true`). The `NewDust` internal rolls
+    /// ride the caller's `UpdateProjectiles` stream (`ProjDustRng`).
+    fn drain_spelunker_dust(
+        requests: &mut Vec<crate::spelunker_helper::SpelunkerDust>,
+        rng: &mut dyn tr_core::loot::DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+        world: &World,
+    ) {
+        for s in requests.drain(..) {
+            let idx = dust.new_dust_direct(
+                &mut crate::projectile_dust::ProjDustRng(&mut *rng),
+                dust_ctx,
+                world,
+                Vec2::new(s.x, s.y),
+                16,
+                16,
+                s.dust_type,
+                0.0,
+                0.0,
+                s.alpha,
+                tr_core::particles::Color::default(),
+                s.scale,
+            );
+            if let Some(d) = dust.slots_mut().get_mut(idx) {
+                d.fade_in = s.fade_in;
+                d.velocity *= s.velocity_scale;
+                d.no_light = s.no_light;
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     #[deny(unreachable_patterns)]
     pub fn update_dust(
@@ -46307,6 +46387,10 @@ fn colliding_special_arm(
             .seeds
             .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
         self.update_count += 1;
+        // `Main.PreUpdateAllProjectiles` (`Main.cs:17535-17539`, called from
+        // `UpdateWorld_Projectiles` `:18001` BEFORE the 1000-slot walk): the
+        // spelunker helper's 10-pass dedupe clear (`W4-g78`).
+        self.spelunker_helper.on_pre_update_all_projectiles();
         // `Main.UpdateWorld_Projectiles`'s per-pass minion-budget reset: the
         // minion bookkeeping accumulates `numMinions`/`slotsMinions` over the
         // slot walk, so the head clears them (`Player.cs`'s pass contract).
@@ -47456,10 +47540,35 @@ fn colliding_special_arm(
                             if crate::projectile_ai_light_items::GLOWSTICK_KINDS
                                 .contains(&self.slots[i].kind)
                             {
-                                crate::projectile_ai_light_items::glowstick_step(
+                                // W4-g78 — the live SpelunkerSpot: the pool's
+                                // persistent helper + the pass's player/screen
+                                // snapshot feed the 473 head's counter wrap
+                                // (`Projectile.cs:25069-25081`); the helper's
+                                // dust requests drain into the pass's pool.
+                                let player_center = player.as_deref().map(|pl| {
+                                    let (cx, cy) = pl.center();
+                                    Vec2::new(cx, cy)
+                                });
+                                let screen_width = self.screen_width;
+                                let mut spot_out = Vec::new();
+                                crate::projectile_ai_light_items::glowstick_step_with_spot(
                                     &mut self.slots[i],
                                     world,
                                     rng,
+                                    Some(crate::projectile_ai_light_items::SpelunkerSpot {
+                                        helper: &mut self.spelunker_helper,
+                                        player_center,
+                                        screen_width,
+                                        net_mode_ok: true,
+                                        out: &mut spot_out,
+                                    }),
+                                );
+                                Self::drain_spelunker_dust(
+                                    &mut spot_out,
+                                    rng,
+                                    dust,
+                                    dust_ctx,
+                                    world,
                                 );
                             } else {
                             match self.slots[i].kind {
@@ -47519,10 +47628,32 @@ fn colliding_special_arm(
                         // flight/stick machine, the rotation; the stick rides
                         // HandleMovement's aiStyle-33 block (`:18619-18634`).
                         33 => {
-                            crate::projectile_ai_light_items::flare_step(
+                            // W4-g78 — the live SpelunkerSpot for the 1008
+                            // stuck arm (`Projectile.cs:27442-27449`).
+                            let player_center = player.as_deref().map(|pl| {
+                                let (cx, cy) = pl.center();
+                                Vec2::new(cx, cy)
+                            });
+                            let screen_width = self.screen_width;
+                            let mut spot_out = Vec::new();
+                            crate::projectile_ai_light_items::flare_step_with_spot(
                                 &mut self.slots[i],
                                 world,
                                 rng,
+                                Some(crate::projectile_ai_light_items::SpelunkerSpot {
+                                    helper: &mut self.spelunker_helper,
+                                    player_center,
+                                    screen_width,
+                                    net_mode_ok: true,
+                                    out: &mut spot_out,
+                                }),
+                            );
+                            Self::drain_spelunker_dust(
+                                &mut spot_out,
+                                rng,
+                                dust,
+                                dust_ctx,
+                                world,
                             );
                         }
                         // S1-P-i06 — the spear family (`AI()`'s
@@ -48469,7 +48600,7 @@ fn colliding_special_arm(
                         // pool-side step like the magnet sphere's. W4-d1: the
                         // Crystal Vile Shard pair (493/494) rides the same arm
                         // (the `:23719`/`:23746`/`:23817` variant constants).
-                        4 => self.vilethorn_step(i, rng, local_owner),
+                        4 => self.vilethorn_step(i, rng, local_owner, world, dust, dust_ctx),
                         // (Resync keep-one: the aiStyle-5 falling stars ride
                         // main's kind-gated i17 arm above — extended there
                         // with the i22 Starfury 9 / Star Cannon 955 rows.)
@@ -48477,7 +48608,7 @@ fn colliding_special_arm(
                         // 21): the Magical Harp's 76/77/78. The decel toward
                         // the ai0-scaled floor; the bounce is the movement
                         // chain's (`:19299-19309`), the dust roll SKIPPED.
-                        21 => self.slots[i].ai_music_note(world, rng),
+                        21 => self.slots[i].ai_music_note(world, rng, dust, dust_ctx),
                         // S1-P-i22 — `:46573-46591` the Sparkle Guitar note
                         // (aiStyle 167): the 856's CatmullRom arc back to the
                         // owner. The light write SKIPPED (no pool layer).
@@ -56236,11 +56367,13 @@ mod s1_e_21h_sound_tests {
             ..Default::default()
         };
         let mut rng = tr_core::UnifiedRandom::new(0);
-        p.ai_music_note(&w, &mut rng);
+        let mut dust = tr_core::particles::DustPool::new();
+        let dc = crate::projectile_dust3::test_dust_ctx(&w);
+        p.ai_music_note(&w, &mut rng, &mut dust, &dc);
         assert_eq!(p.sound_delay, -1, "the latch stays down");
         assert_eq!(p.wants_sound, Some((2, 26, 64.0, 64.0, 0.0, 1.0)));
         p.wants_sound = None;
-        p.ai_music_note(&w, &mut rng);
+        p.ai_music_note(&w, &mut rng, &mut dust, &dc);
         assert_eq!(p.wants_sound, None, "one cue per life");
     }
 
@@ -72742,8 +72875,8 @@ mod magic_data_tests {
         (ICE_BLOCK, 16.0, 16.0, 22, 1, 3600, 0, false, 0, 1.0, false, -2),
         // `:1702-1712` PurpleLaser вЂ” extraUpdates 4.
         (PURPLE_LASER, 6.0, 6.0, 1, 3, 600, 4, true, 0, 0.65, false, -2),
-        // `:1777-1790` CrystalStorm вЂ” alpha 50, scale 1.2.
-        (CRYSTAL_STORM, 8.0, 8.0, 24, 1, 600, 0, true, 50, 1.2, false, -2),
+        // `:1777-1790` CrystalStorm вЂ” alpha 50, scale 1.2; 9x9 post-scale (`:10727-10728`).
+        (CRYSTAL_STORM, 9.0, 9.0, 24, 1, 600, 0, true, 50, 1.2, false, -2),
         // `:1792-1804` CursedFlame вЂ” penetrate 2.
         (CURSED_FLAME_FRIENDLY, 16.0, 16.0, 8, 2, 3600, 0, true, 100, 1.0, false, -2),
         // `:2105-2158` + `:10739-10745` the gem bolts 121-126 вЂ” the shared
@@ -72995,8 +73128,8 @@ mod followup_data_tests {
         (TERRA_BEAM, 16.0, 16.0, 27, 3, 3600, 0, true, 255, 1.0, true, 10, false, -1),
         // `:2468-2480` LightBeam вЂ” penetrate 2, local-immunity 10.
         (LIGHT_BEAM, 16.0, 16.0, 27, 2, 3600, 0, true, 255, 1.0, true, 10, false, -1),
-        // `:2481-2491` NightBeam вЂ” the 32x32 rider, scale 1.2.
-        (NIGHT_BEAM, 32.0, 32.0, 27, 1, 3600, 0, true, 255, 1.2, false, -2, false, -1),
+        // `:2481-2491` NightBeam вЂ” 38x38 post-scale (32x32 base * 1.2), scale 1.2.
+        (NIGHT_BEAM, 38.0, 38.0, 27, 1, 3600, 0, true, 255, 1.2, false, -2, false, -1),
         // `:2625-2635` EnchantedBeam вЂ” penetrate 1.
         (ENCHANTED_BEAM, 16.0, 16.0, 27, 1, 3600, 0, true, 255, 1.0, false, -2, false, -1),
         // `:2971-2981` Leaf вЂ” 14x14, aiStyle 40, penetrate 1, timeLeft 360.
@@ -88411,7 +88544,17 @@ mod s1_p_i22_magic_guns_tomes_tests {
             .spawn_with_data_ai_owned(VILE_BASE, 2, 64.0, 64.0, 6.0, 0.0, 20, 0.0, 0.0, 0.0)
             .expect("the 7 row");
         pool.slots_mut()[slot].alpha = 50;
-        pool.vilethorn_step(slot, &mut NoDraw, 2);
+        let w = tr_core::World::new(String::new(), 1, 1);
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(1024.0, 1024.0),
+            max_dust_to_draw: 6000,
+        };
+        pool.vilethorn_step(slot, &mut NoDraw, 2, &w, &mut dust, &ctx);
         assert!(
             pool.slots().iter().any(|p| p.active && p.kind == VILE_BASE && p.ai[1] == 2.0),
             "the pool step spawns the child for the local owner"
@@ -90953,6 +91096,10 @@ mod w4_d12_portal_gate_tests {
         assert_eq!((gates[0].ai[0], gates[0].ai[1]), (found.1, 0.0));
         assert_eq!(gates[0].direction, 1);
         let first = pool.slots().iter().position(|q| q.active).unwrap();
+        // Mark the first gate, then place the same form again: the fresh
+        // spawn carries the SetDefaults state (ai[2] 0), so the mark proves
+        // `RemoveMyOldPortal` killed the old gate.
+        pool.slots_mut()[first].ai[2] = 9.0;
         pool.place_portal(&w, 0, found.0, found.1, found.2, found.3);
         let live: Vec<usize> = pool
             .slots()
@@ -90962,7 +91109,7 @@ mod w4_d12_portal_gate_tests {
             .map(|(j, _)| j)
             .collect();
         assert_eq!(live.len(), 1, "the old same-form gate is killed");
-        assert_ne!(live[0], first, "the replacement is the new gate");
+        assert_eq!(pool.slots()[live[0]].ai[2], 0.0, "the replacement is fresh");
     }
 }
 

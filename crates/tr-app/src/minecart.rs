@@ -52,6 +52,23 @@ pub(crate) struct MinecartSettings {
     pub wheel_offset: Vec2,
 }
 
+impl MinecartSettings {
+    /// `Mount.UpdateEffects` (`Mount.cs:5233-5242`) + `Player.cs:18930`:
+    /// every tick resets `MinecartSettings` to `Default`, then the
+    /// roller-skate mounts (57-60) override it: `MagnetOffset.Y -= 5`,
+    /// `MinecartTextureWidth = 4`, `MagnetOffset.X = 2`, `WheelOffset.X = 4`.
+    pub(crate) fn for_mount(kind: i32) -> Self {
+        let mut s = Self::default();
+        if crate::mount::is_roller_skates(kind) {
+            s.magnet_offset.y -= 5.0;
+            s.texture_width = 4.0;
+            s.magnet_offset.x = 2.0;
+            s.wheel_offset.x = 4.0;
+        }
+        s
+    }
+}
+
 impl Default for MinecartSettings {
     /// `Customization.Default` (`Minecart.cs:29-34`).
     fn default() -> Self {
@@ -335,7 +352,17 @@ pub(crate) fn is_pressure_plate(tile: Option<&tr_core::Tile>) -> bool {
 /// settings: `position + (width/2 − 25, height/2) + (25, 26)`. For the mounted
 /// 20×52 body the two halves cancel to the exact bottom-center.
 pub(crate) fn magnet_position(position: Vec2, width: i32, height: i32) -> Vec2 {
-    let settings = MinecartSettings::default();
+    magnet_position_with(position, width, height, MinecartSettings::default())
+}
+
+/// [`magnet_position`] with an explicit `MinecartSettings` (the roller-skate
+/// override, `Mount.cs:5233-5242`).
+pub(crate) fn magnet_position_with(
+    position: Vec2,
+    width: i32,
+    height: i32,
+    settings: MinecartSettings,
+) -> Vec2 {
     position
         + Vec2::new(
             (width / 2) as f32 - settings.texture_width / 2.0,
@@ -373,7 +400,36 @@ pub(crate) fn track_collision(
     fall_start: i32,
     track_only: bool,
 ) -> TrackFlags {
-    let settings = MinecartSettings::default();
+    track_collision_with(
+        world,
+        position,
+        velocity,
+        last_boost,
+        width,
+        height,
+        follow_down,
+        follow_up,
+        fall_start,
+        track_only,
+        MinecartSettings::default(),
+    )
+}
+
+/// [`track_collision`] with an explicit `MinecartSettings` (`Minecart.cs:562`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn track_collision_with(
+    world: &World,
+    position: &mut Vec2,
+    velocity: &mut Vec2,
+    last_boost: &mut (i32, i32),
+    width: i32,
+    height: i32,
+    follow_down: bool,
+    follow_up: bool,
+    fall_start: i32,
+    track_only: bool,
+    settings: MinecartSettings,
+) -> TrackFlags {
     // `if (followDown & followUp)` — both cancels (`Minecart.cs:564-568`).
     let (mut follow_down, mut follow_up) = (follow_down, follow_up);
     if follow_down && follow_up {
@@ -859,7 +915,18 @@ fn round_y_snap(y: f32) -> f32 {
 /// track tile. The C# checks only the tile type (`:1265-1269` — no
 /// `nactive()`), so an actuated-off track still counts.
 pub(crate) fn on_track(world: &World, position: Vec2, width: i32, height: i32) -> bool {
-    let magnet = magnet_position(position, width, height);
+    on_track_with(world, position, width, height, MinecartSettings::default())
+}
+
+/// [`on_track`] with an explicit `MinecartSettings`.
+pub(crate) fn on_track_with(
+    world: &World,
+    position: Vec2,
+    width: i32,
+    height: i32,
+    settings: MinecartSettings,
+) -> bool {
+    let magnet = magnet_position_with(position, width, height, settings);
     let x = (magnet.x / 16.0) as i32;
     let y = (magnet.y / 16.0) as i32;
     world.tile(x, y).is_some_and(|t| t.kind == 314)
@@ -878,7 +945,27 @@ pub(crate) fn get_on_track(
     width: i32,
     height: i32,
 ) -> bool {
-    let settings = MinecartSettings::default();
+    get_on_track_with(
+        world,
+        tile_x,
+        tile_y,
+        position,
+        width,
+        height,
+        MinecartSettings::default(),
+    )
+}
+
+/// [`get_on_track`] with an explicit `MinecartSettings`.
+pub(crate) fn get_on_track_with(
+    world: &World,
+    tile_x: i32,
+    tile_y: i32,
+    position: &mut Vec2,
+    width: i32,
+    height: i32,
+    settings: MinecartSettings,
+) -> bool {
     let Some(tile) = world.tile(tile_x, tile_y) else {
         return false;
     };

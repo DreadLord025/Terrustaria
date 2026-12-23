@@ -53,7 +53,7 @@ use std::path::PathBuf;
 // needs `tools/GenItemData/gen.py`, a regenerated `itemdata.rs`, those
 // consumers and a re-pin of this hash — outside this test-only job. Until
 // that cleanup lands, remember the freeze pins non-C# legacy columns too.
-const DATA_FNV1A64: u64 = 0x7cf2_a75a_d048_74be;
+const DATA_FNV1A64: u64 = 0x1ccc_099e_8e11_aa8a;
 /// `ItemID.Count` — the number of `ItemDef` rows: `public static readonly
 /// short Count = 6196;` (`ItemID.cs:13936`; the old `:14861` pin belonged to the
 /// pre-1.4.6.2 dump, the current `ItemID.cs` has 14 719 lines).

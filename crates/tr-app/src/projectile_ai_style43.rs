@@ -9,10 +9,11 @@
 //! `SetDefaults` `Projectile.cs:3158-3170`: `netImportant`,
 //! `tileCollide = false`, 14×14, friendly, `penetrate = 1`,
 //! `timeLeft = 180`, `extraUpdates = 180`, `hide = true`). The 227
-//! `proj_data` row (`projectile/data.rs:7870`) and the aiStyle-43 dispatch
-//! arm (`projectile.rs:39926`) are live (H2-7), and the death cue is the
-//! live `kill_tail_cue` 227 row (`projectile.rs:38033`; `leaf_shot_kill`
-//! keeps the draw-free intent). The 226
+//! `proj_data` row (`projectile/data.rs` `proj_data` `227 =>`) and the
+//! aiStyle-43 dispatch arm (`projectile.rs` `43 =>` → `leaf_shot_step`) are
+//! live (H2-7), and the death cue is the live `kill_tail_cue_t3` 227 row
+//! (`projectile.rs` `227 => Some((6, …))`; `leaf_shot_kill` keeps the
+//! draw-free intent). The 226
 //! leaf's spawn request (`projectile_ai_style42`) is the producer.
 //!
 //! ## The machine (verbatim)
@@ -20,7 +21,11 @@
 //! * `:28193` — `rotation = atan2(velocity.Y, velocity.X) + 3.14f`.
 //! * `:28194-28207` — the one-shot cue: `soundDelay == 0 && type == 227`
 //!   latches `soundDelay = -1`, plays sound 6 (the INT overload
-//!   `PlaySound(6, (int)X, (int)Y)` — default style 1) and spawns 8× dust
+//!   `PlaySound(6, (int)X, (int)Y)` — default style 1; the int overload
+//!   draws nothing, and case 6's pitch roll `Main.rand.Next(-30, 31)`
+//!   (`LegacySoundPlayer.cs:714`) is consumed INLINE here, BEFORE the dust
+//!   burst (c18583), then carried on the queue's `pitch_offset` term with
+//!   the style-2 pre-rolled marker) and spawns 8× dust
 //!   157 through [`crystal_leaf_burst_227`] — the W4-e3 STAGED emitter
 //!   ACTIVATED here (research/231 row 1: the 8 kept call-site `NextFloat`
 //!   draws are REPLACED by the emitter — the g63 body-skip supersede
@@ -47,13 +52,17 @@
 //! `Lighting.AddLight(PositionInWorld, new Vector3(0.05f, 0.2f, 0.1f) * 1.5f)`
 //! (`ParticleOrchestrator.cs:3151`) IS kept: it queues on `wants_ai_light` at
 //! the truncated `Center / 16` tile (a07-096). The id-6 sound rides
-//! `wants_sound` as `(6, 1, (int)X, (int)Y, …)` — the int overload truncates
-//! the position (`:28197`, `:76035`) and its default `Style = 1`
+//! `wants_sound` as `(6, 2, (int)X, (int)Y, pitch, 1.0)` — the int overload
+//! truncates the position (`:28197`, `:76035`) and its default `Style = 1`
 //! (`SoundEngine.cs:89`) is ignored by case 6 (`LegacySoundPlayer.cs:706-716`).
-//! The pass-tail drain already selects it: `world_sim/projectiles.rs:1252-1257`
-//! routes `id == 6` to the Grass façade (`audio.rs:4312-4325`, the one
-//! `Next(-30, 31)` pitch).
-//! The death cue is the live 227 `kill_tail_cue` row (`projectile.rs:38033`,
+//! Because case 6's pitch roll (`Next(-30, 31)`, `:714`) precedes the 8×
+//! dust burst in C# (c18583), the AI arm consumes the roll inline and puts
+//! the pre-rolled value on the `pitch_offset` term with the style-2 marker.
+//! The pass-tail drain's `id == 6` arm (`world_sim/projectiles.rs`
+//! `else if id == 6`) routes style 2 to the pre-pitched Grass façade
+//! (`audio.rs` `play_grass_prepitched`, no second draw) and every other
+//! id-6 cue to `audio.rs` `grass_play` (its one `Next(-30, 31)`).
+//! The death cue is the live 227 `kill_tail_cue_t3` row (`projectile.rs`,
 //! `Projectile.cs:76035`), not the AI cue route — the intent + the −1
 //! latch are the observable state.
 //! The Kill hook's 15× dust-157 bodies + their 15
@@ -63,9 +72,11 @@
 //!
 //! ## RNG contract
 //!
-//! The AI arm: per dust, the `NewDust` internals then ONE POST-spawn
-//! `NextFloat` (`:28206`), ×8, first tick only (the soundDelay latch) —
-//! the e3 emitter's draw order, no longer a bare 8-float census. The Kill
+//! The AI arm: first the id-6 Grass pitch roll (`Next(-30, 31)`,
+//! `LegacySoundPlayer.cs:714`, before the dust burst — c18583), then per
+//! dust the `NewDust` internals and ONE POST-spawn `NextFloat` (`:28206`),
+//! ×8, first tick only (the soundDelay latch) — the e3 emitter's draw
+//! order, no longer a bare 8-float census. The Kill
 //! hook draws NOTHING at the machine (the cue is draw-free); its 15
 //! `NextFloat` + internals ride the g65 death drain. Both on the
 //! `UpdateProjectiles` stream, in the C#'s order.
@@ -191,15 +202,18 @@ pub fn leaf_shot_step(
         p.sound_delay = -1;
         // `:28197` — `SoundEngine.PlaySound(6, (int)base.position.X,
         // (int)base.position.Y)`: the int overload truncates the position
-        // (a07-098); default style 1 (case 6 ignores it; the pass-tail
-        // `id == 6` arm routes the Grass façade,
-        // `world_sim/projectiles.rs:1252`).
+        // (a07-098) and draws NOTHING; case 6's one pitch roll
+        // (`LegacySoundPlayer.cs:714`, `Next(-30, 31)`) runs INLINE before
+        // the 8× dust burst below (c18583) and rides the queue's
+        // `pitch_offset` term with the style-2 pre-rolled marker (the
+        // drain's `id == 6` arm, `world_sim/projectiles.rs`).
+        let pitch_roll = rng.next_range(-30, 31);
         p.wants_sound = Some((
             6,
-            1,
+            2,
             (p.pos.x as i32) as f32,
             (p.pos.y as i32) as f32,
-            0.0,
+            pitch_roll as f32,
             1.0,
         ));
         // `:28198-28207` — the 8× dust-157 burst, pool internals + the
@@ -324,9 +338,14 @@ mod tests {
         let mut p = shot(Vec2::new(12.0, 0.0));
         leaf_shot_step(&mut p, &w, &mut dust, &mut rng, &c, 0);
         assert_eq!(p.sound_delay, -1);
+        // c18583 — the id-6 case-6 pitch roll (`Next(-30, 31)`,
+        // `LegacySoundPlayer.cs:714`) is drawn inline BEFORE the burst and
+        // rides the queue's `pitch_offset` term with the style-2 marker.
+        let mut probe = UnifiedRandom::new(43);
+        let pitch = probe.next_range(-30, 31);
         assert_eq!(
             p.wants_sound,
-            Some((6, 1, (p.pos.x as i32) as f32, (p.pos.y as i32) as f32, 0.0, 1.0))
+            Some((6, 2, (p.pos.x as i32) as f32, (p.pos.y as i32) as f32, pitch as f32, 1.0))
         );
         let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
         assert_eq!(active.len(), 8);

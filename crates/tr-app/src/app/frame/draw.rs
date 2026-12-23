@@ -1882,14 +1882,24 @@ impl App {
                                 // `NPC.cs:24815-24816` — the arm reads the
                                 // RAW `position` (no `netOffset`; contrast the
                                 // aiStyle-8 tail), so the smoothing offset must
-                                // not reach the light.
-                                let (x, y, rgb) = crate::npc_ai_style21::blazing_wheel_light(
-                                    n.x,
-                                    n.y,
-                                    (w, h),
-                                    self.mouse_text_color,
-                                );
-                                self.entity_lights.add(x, y, rgb);
+                                // not reach the light. Prefer the PRE-move tile
+                                // the sim stored from `ai_style21` (C# casts
+                                // inside `AI()`, before `UpdateCollision`); the
+                                // post-step re-derive is the fallback.
+                                if let Some((x, y)) = n.blazing_wheel_light {
+                                    let g =
+                                        0.3 + (270 - self.mouse_text_color as i32) as f32 / 400.0;
+                                    self.entity_lights.add(x, y, [0.9, g, 0.2]);
+                                } else {
+                                    let (x, y, rgb) =
+                                        crate::npc_ai_style21::blazing_wheel_light(
+                                            n.x,
+                                            n.y,
+                                            (w, h),
+                                            self.mouse_text_color,
+                                        );
+                                    self.entity_lights.add(x, y, rgb);
+                                }
                             }
                             // W4-c9 — the snail family's aiStyle-67
                             // lights (`NPC.cs:34746`/`:34750`): the
@@ -4479,6 +4489,35 @@ impl App {
                         self.rngs.global(),
                         self.gfx_quality.max_dust_to_draw,
                     );
+                    // c1443/c1449: `Main.DrawWaters()` (`Main.cs:64005`) — the
+                    // foreground liquid pass draws after `DrawDust` (`:63998`)
+                    // and before `DrawWires` (`:64008`); the fused world pass
+                    // no longer emits it. Re-tag into `fx` so it sits over the
+                    // rain/gore/dust already queued there.
+                    if !layer_targets_on {
+                        let water_start = renderer.world.len();
+                        draw_phase("waters");
+                        let _ = crate::render::tiles::draw_foreground_water(
+                            renderer,
+                            world,
+                            &*lookups,
+                            atlas.as_ref(),
+                            draw_cam,
+                            world_zoom,
+                            screen,
+                            &*light,
+                            &style,
+                            anim_time,
+                            (liquid_anim_frame, liquid_waterfall_frame),
+                            liquid_alpha,
+                            &self.scene_metrics,
+                            self.bg_style,
+                            render_player.as_ref(),
+                        );
+                        retag_world_range_to_fx(
+                            renderer, water_start, draw_cam, world_zoom, screen,
+                        );
+                    }
                     // `Main.DrawWires` (`Main.cs:64008`): the wire overlay rides
                     // the tile batch after the liquids, over the generic
                     // projectile pass (`:63956`) and under the over-wire cached
@@ -6264,6 +6303,7 @@ impl App {
                                         potion_delay: p.potion_delay,
                                         mana_potion_delay: p.mana_potion_delay,
                                         expert_mode: p.buffs.expert_mode,
+                                        player_colors: ui::PlayerColors::from_player(Some(&*p)),
                                     },
                                 },
                                 &mut self.toggle_acc_hover,
@@ -6660,6 +6700,7 @@ impl App {
                                 expert_mode: player
                                     .as_ref()
                                     .is_some_and(|p| p.buffs.expert_mode),
+                                player_colors: ui::PlayerColors::from_player(player.as_ref()),
                             },
                             m_h,
                             self.map_style,
@@ -7125,6 +7166,19 @@ impl App {
                             &self.debug_loadouts_search,
                             self.debug_loadouts_scroll,
                             ui_mouse,
+                            // `UIDebugLoadoutItem`'s `UIItemIcon` rows read the live
+                            // HUD clocks / player colours (`draw_item_icon_32_pulse`).
+                            ui::UiPulse {
+                                misc_counter: player
+                                    .as_ref()
+                                    .map_or(0, |p| p.misc_counter),
+                                disco: self.disco,
+                                global_time: anim_time % 3600.0,
+                                ess_scale: self.ess_scale,
+                                g_fade: 255,
+                                player_colors: ui::PlayerColors::from_player(player.as_ref()),
+                                ..ui::UiPulse::default()
+                            },
                         );
                     }
                     // `Main.IssueReporterIndicator.Draw` (`Main.cs:51886`,
@@ -7171,6 +7225,7 @@ impl App {
                                 expert_mode: player
                                     .as_ref()
                                     .is_some_and(|p| p.buffs.expert_mode),
+                                player_colors: ui::PlayerColors::from_player(player.as_ref()),
                             },
                         );
                     }

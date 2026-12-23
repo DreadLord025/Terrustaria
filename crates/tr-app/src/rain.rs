@@ -144,15 +144,16 @@ pub struct Rain {
     /// slot (`Rain.cs:192-199`), so the pool keeps fixed slots, never compacts.
     drops: Vec<Drop>,
     sparkles: Vec<Sparkle>,
-    /// F-13 (deep_worldsim) — a DELIBERATE DEVIATION: the C#'s
+    /// F-13 (deep_worldsim) — a recorded deviation: the C#'s
     /// `Rain.NewRain`/`Rain.Update` draw the bare `Main.rand` stream
-    /// (`Rain.cs:56-57,123,162-165,207-210`), but the port keeps its private
-    /// splitmix stream here (the `UnifiedRandom` world-tick stream is only
-    /// used by the weather/event halves). Threading `app.rngs.global()`
-    /// through `update`/`tick`/`spawn`/`update_drops` changes the drop and
-    /// splash draw stream the whole rain test suite pins; it is recorded as a
-    /// follow-up rather than folded in blind. See `docs/ANALYSIS.md`.
-    rng: u64,
+    /// (`Rain.cs:56-57,123,162-165,207-210`), while the port keeps its own
+    /// `UnifiedRandom` stream here (seeded from the world seed) for the drop
+    /// machine and the splash pool rolls. The generator IS the C#
+    /// `Terraria.Utilities.UnifiedRandom` (`UnifiedRandom.cs:28-89`), so
+    /// `range`/`rand01`/the `DustRng` seam produce the C# values draw-for-draw
+    /// from the same state; only the stream position relative to `Main.rand`
+    /// differs (documented in docs/ANALYSIS.md).
+    rng: tr_core::UnifiedRandom,
     forced: Option<f32>,
     accum: f32,
     /// `FocusHelper.AllowRain` (`FocusHelper.cs:57` = `GameplayActive` =
@@ -344,7 +345,7 @@ impl Rain {
     /// The injectable constructor (a test hook, not a behaviour — the
     /// world-tick tests pin `max_raining` through it; scene_scan precedent).
     pub(crate) fn with_forced(seed: u64, forced: Option<f32>, start_calm: bool) -> Self {
-        let rng = (seed ^ 0x2545_F491_4F6C_DD1D).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let rng = tr_core::UnifiedRandom::new(seed as i32);
         Self {
             intensity: 0.0,
             target: 0.0,
@@ -500,11 +501,11 @@ impl Rain {
         self.raining = raining;
     }
 
-    /// A test hook (not a behaviour): the Rain stream's raw state, for the
+    /// A test hook (not a behaviour): a copy of the Rain stream state, for the
     /// W4-f39 gate witnesses' draw-count pins (the stream is private).
     #[cfg(test)]
-    pub(crate) fn rng_state_for_test(&self) -> u64 {
-        self.rng
+    pub(crate) fn rng_state_for_test(&self) -> tr_core::UnifiedRandom {
+        self.rng.clone()
     }
 
     /// A test hook (not a behaviour): arms a running rain event for the
@@ -626,16 +627,9 @@ impl Rain {
         self.ramp_cloud_alpha(day_rate);
     }
 
-    fn next_u64(&mut self) -> u64 {
-        self.rng = self.rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.rng;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
     fn rand01(&mut self) -> f32 {
-        (self.next_u64() >> 40) as f32 / (1u32 << 24) as f32
+        // `Utils.NextFloat` = `(float)NextDouble()` (`Utils.cs:1225-1228`).
+        self.rng.next_float()
     }
 
     /// `Main.NewLightning` (`Main.cs:60342-60369`): the whole body is gated
@@ -661,13 +655,15 @@ impl Rain {
     }
 
     fn range(&mut self, lo: u32, hi: u32) -> u32 {
-        lo + (self.next_u64() % (hi.saturating_sub(lo).max(1) as u64)) as u32
+        // `Main.rand.Next(lo, hi)` (`UnifiedRandom.cs:121-133`): the C#
+        // Sample() multiply, not a modulo.
+        self.rng.next_range(lo as i32, hi as i32) as u32
     }
 
     /// The signed `Main.rand.Next(min, max)` — the thunder pitch draw
     /// (`Next(-10, 11)`, `LegacySoundPlayer.cs:471`) rides it.
     fn range_signed(&mut self, lo: i32, hi: i32) -> i32 {
-        lo + (self.next_u64() % (hi.saturating_sub(lo).max(1)) as u64) as i32
+        self.rng.next_range(lo, hi)
     }
 
     /// Fixed 60 Hz stepping, independent of frame rate. The drop sim and the

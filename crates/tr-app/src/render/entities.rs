@@ -5167,6 +5167,7 @@ fn player_draw_layers_with_shadow(
                     frame_extra: player.mount.frame_extra(),
                     player_offset: player.mount.player_offset(),
                     is_idle: player.mount.is_at_idle(),
+                    ability_charge_ratio: player.mount.ability_charge_ratio(),
                 })
         } else {
             None
@@ -11242,6 +11243,84 @@ pub(crate) fn draw_npcs(
             }
             continue;
         }
+        // `Main.cs:23684-23704`, `:23854-23865` — the DD2 Wither Beast
+        // (568/569) afterglow ring, drawn AHEAD of the body quad: `num57`
+        // copies around Centre at radius `num59 * num58` (4 HotPink copies
+        // with A=127 when `localAI[3] >= 60`; 3 additive (127, 0, 255)
+        // copies at 8 * (1 - t²) with `amount2 = 1` while `localAI[3] < 60`).
+        // The post-body glow mask / materialise circle reads the returned
+        // `(num57, num58, color10)`.
+        let wb_glow = if matches!(n.kind, NpcKind::DD2WitherBeast | NpcKind::DD2WitherBeastT3)
+        {
+            let global = anim_time % 3600.0;
+            let (num57, num58, num59, color10, amount2): (u32, f32, f32, [f32; 4], f32) =
+                if n.local_ai[3] < 60.0 {
+                    let t = (n.local_ai[3] / 60.0).max(0.0);
+                    (
+                        3,
+                        1.0 - t * t,
+                        8.0,
+                        [127.0 / 255.0, 0.0, 1.0, 0.0],
+                        1.0,
+                    )
+                } else {
+                    let phase = (global % 1.5) / 1.5 * std::f32::consts::TAU;
+                    (
+                        4,
+                        phase.cos() / 6.0 + 0.75,
+                        4.0,
+                        [1.0, 105.0 / 255.0, 180.0 / 255.0, 127.0 / 255.0],
+                        0.0,
+                    )
+                };
+            let lerp4 = |a: [f32; 4], b: [f32; 4], t: f32| {
+                [
+                    a[0] + (b[0] - a[0]) * t,
+                    a[1] + (b[1] - a[1]) * t,
+                    a[2] + (b[2] - a[2]) * t,
+                    a[3] + (b[3] - a[3]) * t,
+                ]
+            };
+            let alpha_f = n.alpha as f32 / 255.0;
+            // value7 = Lerp(npcColor, color10, amount=0.5); GetAlpha;
+            // Lerp(value7, color10, amount2); `*= 1 - num58`.
+            let v = lerp4([c[0], c[1], c[2], 1.0], color10, 0.5);
+            let v = [
+                v[0] * fade,
+                v[1] * fade,
+                v[2] * fade,
+                (v[3] - alpha_f).max(0.0),
+            ];
+            let v = lerp4(v, color10, amount2);
+            let dim = 1.0 - num58;
+            let v = [v[0] * dim, v[1] * dim, v[2] * dim, v[3] * dim];
+            let base = [pos[0] + size[0] * 0.5, pos[1] + size[1] * 0.5];
+            for k in 0..num57 {
+                let ang =
+                    k as f32 / num57 as f32 * std::f32::consts::TAU + n.rotation;
+                let (s, co) = ang.sin_cos();
+                let pivot = [
+                    base[0] + co * num59 * num58,
+                    base[1] + s * num59 * num58,
+                ];
+                push_centered(
+                    r,
+                    pivot,
+                    size,
+                    [size[0] * 0.5, size[1] * 0.5],
+                    uv,
+                    v,
+                    n.rotation,
+                    camera,
+                    zoom,
+                    screen,
+                );
+                quads += 1;
+            }
+            Some((num57, num58, color10))
+        } else {
+            None
+        };
         // F533 c2110 (a16-099) — `Main.cs:26007-26041` (`case 685`): the
         // BoundTownSlimeOld's oldPos[9] jelly wobble + grounded X snap.
         if n.kind == NpcKind::BoundTownSlimeOld {
@@ -11287,6 +11366,128 @@ pub(crate) fn draw_npcs(
             r.push_sprite_rot(top_left, size, uv, tint, n.rotation);
         } else {
             r.push_sprite(snap_to_screen(pos, camera, zoom, screen), size, uv, tint);
+        }
+        // `Main.cs:23911-23950` — the DD2 Wither Beast's (568/569) post-body
+        // passes once `localAI[3] >= 60`: the `GlowMask[224]` ring (num57
+        // copies at `4 * num58 + 2` plus the un-dimmed centre copy, additive
+        // `color13 = (127 - alpha) · color10`), then the 16-sprite
+        // `Extra[89]` materialise circle driven by `localAI[0]`.
+        if let Some((num57, num58, color10)) = wb_glow {
+            if n.local_ai[3] >= 60.0 {
+                let wb_base = [pos[0] + size[0] * 0.5, pos[1] + size[1] * 0.5];
+                if let Some(gt) = assets.glow_224.as_ref() {
+                    let ga = ((127.0 - n.alpha as f32) / 255.0).max(0.0);
+                    // `new Color(127-alpha,127-alpha,127-alpha,0).MultiplyRGBA(color10)`.
+                    let color13 = [
+                        ga * color10[0],
+                        ga * color10[1],
+                        ga * color10[2],
+                        0.0,
+                    ];
+                    let gh = gt.h / 17.0;
+                    let guv = flip_uv(npc_frame_uv(gt, gh, n.frame()), flip_dir <= 0);
+                    let radius = 4.0 * num58 + 2.0;
+                    let dim = 1.0 - num58;
+                    for k in 0..num57 {
+                        let ang = k as f32 / num57 as f32 * std::f32::consts::TAU
+                            + n.rotation;
+                        let (s, co) = ang.sin_cos();
+                        let pivot = [
+                            wb_base[0] + co * radius,
+                            wb_base[1] + s * radius,
+                        ];
+                        // GetAlpha(color13): rgb *= fade, A stays 0.
+                        let v = [
+                            color13[0] * fade * dim,
+                            color13[1] * fade * dim,
+                            color13[2] * fade * dim,
+                            0.0,
+                        ];
+                        push_centered(
+                            r,
+                            pivot,
+                            size,
+                            [size[0] * 0.5, size[1] * 0.5],
+                            guv,
+                            v,
+                            n.rotation,
+                            camera,
+                            zoom,
+                            screen,
+                        );
+                        quads += 1;
+                    }
+                    let v = [
+                        color13[0] * fade,
+                        color13[1] * fade,
+                        color13[2] * fade,
+                        0.0,
+                    ];
+                    push_centered(
+                        r,
+                        wb_base,
+                        size,
+                        [size[0] * 0.5, size[1] * 0.5],
+                        guv,
+                        v,
+                        n.rotation,
+                        camera,
+                        zoom,
+                        screen,
+                    );
+                    quads += 1;
+                }
+                let num79 = n.local_ai[0];
+                if num79 > 0.0 {
+                    if let Some(ring) = assets.extra_89.as_ref() {
+                        let a = ((num79 * std::f32::consts::TAU / 60.0).cos() * 0.5 + 0.5)
+                            * 32.0;
+                        let mut color14 = [
+                            180.0 / 255.0 * 0.75,
+                            90.0 / 255.0 * 0.75,
+                            0.75,
+                            a / 255.0 * 0.75,
+                        ];
+                        let mut num80 = 1.0f32;
+                        if num79 < 60.0 {
+                            let lv = num79 / 60.0;
+                            color14 = [
+                                color14[0] * lv,
+                                color14[1] * lv,
+                                color14[2] * lv,
+                                color14[3] * lv,
+                            ];
+                            num80 = 1.0 + (0.5 - 1.0) * (1.0 - lv * lv);
+                        }
+                        let (cx, cy) = n.center();
+                        let num81 = num79 * 0.0041887905;
+                        let rsize = [ring.w * num80, ring.h * num80];
+                        let rorig = [rsize[0] * 0.5, rsize[1] * 0.5];
+                        for k in 0..16u32 {
+                            let num84 =
+                                num81 + std::f32::consts::TAU * (k as f32 / 16.0);
+                            let (s, co) = num84.sin_cos();
+                            let p9 = [
+                                cx + co * 400.0 * num80,
+                                cy + s * 400.0 * num80,
+                            ];
+                            push_centered(
+                                r,
+                                p9,
+                                rsize,
+                                rorig,
+                                ring.uv,
+                                color14,
+                                num84 + std::f32::consts::PI,
+                                camera,
+                                zoom,
+                                screen,
+                            );
+                            quads += 1;
+                        }
+                    }
+                }
+            }
         }
         // F533 c2112 (a16-202) — `Main.cs:26588-26640`: the after-body
         // oldPos trails of the Goblin Summoner (471, `ai[3] < 0`), Mothron

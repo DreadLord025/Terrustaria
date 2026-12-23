@@ -4500,7 +4500,11 @@ impl App {
             let game_menu = (self.menu.is_some() || self.front.is_some());
             let panel = ui::achievements::panel_rect(screen, game_menu);
             // `UIScrollbar.LeftMouseDown` — the handle grab or track jump.
-            let rows = ui::achievements::visible_rows(&self.achievements, &self.achievements_categories);
+            let rows = ui::achievements::visible_rows_from_order(
+                &self.achievements_order,
+                &self.achievements,
+                &self.achievements_categories,
+            );
             if let Some((pos, drag)) = ui::achievements::scrollbar_press(
                 &panel,
                 rows.len(),
@@ -4539,8 +4543,17 @@ impl App {
                 // `FilterList` does NOT reset the scroll — `Recalculate`'s
                 // `SetView` clamp keeps the position in the new range
                 // (`UIList.cs:104`, `UIScrollbar.cs:75`).
+                // `FilterList` (`UIAchievementsMenu.cs:163-175`): Clear + Add
+                // each enabled row -> `UIList.UpdateOrder` re-sorts the
+                // retained order at the live completion state (the one place
+                // besides `OnActivate` where C# refreshes the order).
+                self.achievements_order = ui::achievements::sorted_row_snapshot(&self.achievements);
                 let list = ui::achievements::list_rect(&panel);
-                let now_rows = ui::achievements::visible_rows(&self.achievements, &self.achievements_categories);
+                let now_rows = ui::achievements::visible_rows_from_order(
+                    &self.achievements_order,
+                    &self.achievements,
+                    &self.achievements_categories,
+                );
                 self.achievements_scroll = self
                     .achievements_scroll
                     .clamp(0.0, ui::achievements::max_scroll(now_rows.len(), &list));
@@ -4560,7 +4573,11 @@ impl App {
         };
         let (screen, pointer) = self.interface_space();
         let panel = ui::achievements::panel_rect(screen, (self.menu.is_some() || self.front.is_some()));
-        let rows = ui::achievements::visible_rows(&self.achievements, &self.achievements_categories);
+        let rows = ui::achievements::visible_rows_from_order(
+            &self.achievements_order,
+            &self.achievements,
+            &self.achievements_categories,
+        );
         self.achievements_scroll =
             ui::achievements::scrollbar_drag(&panel, rows.len(), offset, pointer.y);
     }
@@ -4594,7 +4611,11 @@ impl App {
             self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:152`)
         }
         // `UIScrollbar.cs:113-120` — the handle rect at the current view.
-        let rows = ui::achievements::visible_rows(&self.achievements, &self.achievements_categories);
+        let rows = ui::achievements::visible_rows_from_order(
+            &self.achievements_order,
+            &self.achievements,
+            &self.achievements_categories,
+        );
         let (hover, edge) = ui::panel::scrollbar_hover_tick(
             ui::achievements::scrollbar_rect(&panel),
             ui::achievements::list_rect(&panel)[3],
@@ -5638,12 +5659,13 @@ impl App {
                                             p.banks[bi][i] = crate::item::EMPTY_SLOT;
                                         }
                                     }
-                                    crate::bank::loot_all(
+                                    crate::bank::loot_all_with_favorites(
                                         &mut p.banks[bi],
                                         &mut self.inventory,
                                         &mut self.equip.coins,
                                         &mut self.equip.ammo,
                                         None,
+                                        &fav,
                                         &mut self.audio,
                                         &mut rng,
                                     );
@@ -5653,12 +5675,13 @@ impl App {
                                         }
                                     }
                                 } else {
-                                    crate::bank::loot_all(
+                                    crate::bank::loot_all_with_favorites(
                                         &mut p.banks[bi],
                                         &mut self.inventory,
                                         &mut self.equip.coins,
                                         &mut self.equip.ammo,
                                         None,
+                                        &fav,
                                         &mut self.audio,
                                         &mut rng,
                                     );
@@ -7605,12 +7628,13 @@ impl App {
         let mut rng = std::mem::replace(self.rngs.global(), tr_core::UnifiedRandom::default());
         match id {
             // `ChestUI.LootAll` (`:393-473`).
-            0 => crate::bank::loot_all(
+            0 => crate::bank::loot_all_with_favorites(
                 &mut wc.slots,
                 &mut self.inventory,
                 &mut self.equip.coins,
                 &mut self.equip.ammo,
                 vault,
+                &fav,
                 &mut self.audio,
                 &mut rng,
             ),
@@ -8552,27 +8576,42 @@ impl App {
             // menuMode 12 row 2 (`Main.cs:50719-50725`): set `menuServer` and
             // open the character select for the Host & Play chain.
             Action::HostAndPlay => self.begin_host_and_play(),
-            // menuMode 111 (`Main.cs:50177-50239`): the front-end display rows
-            // drive the SAME helpers as the in-game Video page
-            // (`ui/ingame_options.rs`), so the two screens share one
-            // implementation. `cycle_resolution`/`toggle_fullscreen` apply to
-            // the live window; `toggle_borderless` stages the flag for Apply's
-            // `apply_display`. The menu's `DisplayState` snapshot mirrors the
-            // result for the row labels.
+            // menuMode 111 (`Main.cs:51538-51596`): the front-end Resolution
+            // rows edit ONLY the menu's pending `DisplayState` snapshot
+            // (`PendingResolutionWidth/Height`, `PendingBorderlessState`,
+            // `graphics.IsFullScreen`); the Apply row commits it
+            // (`:51585-51592`), and Back discards it.
             Action::CycleResolution => {
                 self.cycle_pending_resolution();
             }
             Action::ToggleBorderless => {
-                crate::ui::ingame_options::toggle_borderless(self);
-                self.copy_display_to_menu();
+                // `:51565-51572`: `PendingBorderlessState = !PendingBorderlessState`
+                // — the pending flag only; no live window change and no
+                // settings write until Apply.
+                if let Some(m) = self.menu.as_mut() {
+                    m.display.borderless = !m.display.borderless;
+                }
             }
             Action::ToggleFullscreen => {
-                crate::ui::ingame_options::toggle_fullscreen(self);
-                // The helper writes the EXCLUSIVE bit (`IsFullScreen`) into
-                // `display.fullscreen`; do not overwrite it from the winit
-                // surface state — a borderless window is winit-fullscreen but
-                // not exclusive (`Main.cs:66253-66261`).
-                self.copy_display_to_menu();
+                // `:51575-51579` -> `Main.ToggleFullScreen` (`:68102-68105`) ->
+                // `SetFullScreen(!graphics.IsFullScreen)` -> `SetDisplayMode(
+                // PendingResolutionWidth, PendingResolutionHeight, fullscreen)`:
+                // the pending pair is applied and the clamped result written
+                // back (`:68248-68249`); the pending borderless flag and the
+                // rest of the snapshot stay for Apply.
+                if let Some((w, h)) = self
+                    .menu
+                    .as_ref()
+                    .map(|m| (m.display.width, m.display.height))
+                {
+                    crate::ui::ingame_options::toggle_fullscreen_pending(self, w, h);
+                    let live = self.ingame_options.display;
+                    if let Some(m) = self.menu.as_mut() {
+                        m.display.width = live.width;
+                        m.display.height = live.height;
+                        m.display.fullscreen = live.fullscreen;
+                    }
+                }
             }
             Action::ApplyDisplay => {
                 // `Main.cs:51585-51592` (menuMode 111 Apply row): the pending

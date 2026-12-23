@@ -3635,24 +3635,12 @@ fn death_bursts(
         // (draws-only): each a Next(−10,11) X/Y direction pair, the
         // Next(4,9) speed, then the 370's Next(40,141) scale / the 371's
         // Next(435,438) type argument before its Next(20,100) scale, then
-        // the NewGore kicks. The 370's type 331 is fixed (no draw).
+        // the NewGore kicks. The 370's type 331 is fixed (no draw). The 30
+        // gores are `gore_death_arms`'s `370 | 371` arm (`duck_gores`) - no
+        // census here (c18889).
         370 | 371 => {
             for _ in 0..5 {
                 dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 13, 0.0, 0.0, 0, Color::default(), 1.0);
-            }
-            for _ in 0..30 {
-                let _ = rng.next_range(-10, 11);
-                let _ = rng.next_range(-10, 11);
-                let _ = rng.next_range(4, 9);
-                if s.kind == 370 {
-                    let _ = rng.next_range(40, 141);
-                } else {
-                    // C# evaluates the type argument (`:78928`) before the scale.
-                    let _ = rng.next_range(435, 438);
-                    let _ = rng.next_range(20, 100);
-                }
-                let _ = rng.next_range(10, 31);
-                let _ = rng.next_range(-20, 21);
             }
         }
         // `:78571-78594` — the 1023 Dead Cells barrel: resize 192×192
@@ -3720,19 +3708,18 @@ fn death_bursts(
             }
         }
         // `:76519-76578` — the 1078 meteor: a Next(16)==0 loot gate (→ a
-        // Next(2,7) stack draw); a Next(1,4) sound-count (no draws); the
-        // double resize (192×scale then 64) centred; 6× dust-31 alpha 100
-        // scale 1.5; the !wet-gated 24 pairs dust-6 + 4 SelectRandom fan;
-        // the 3 circular-scatter gores (`:76569-76577`) belong to
-        // `projectile_gore_i::kill1078_gores` — staged, wiring pending in
-        // `gore_death_arms` (c2018), not censused here. The owner-gated
-        // Damage unported.
+        // Next(2,7) stack draw); a Next(1,4) sound-count (no draws);
+        // 6× dust-31 alpha 100 scale 1.5; the !wet-gated 24 pairs dust-6 +
+        // 4 SelectRandom fan. The 192×scale + 64 resize, the owner-gated
+        // Damage and the 3 circular-scatter gores (`:76536-76540`,
+        // `:76569-76577`) are `gore_death_arms`'s 1078 arm
+        // (`kill1078_gores`) — no census here (c18896-c18900).
         1078 => {
             if rng.next_max(16) == 0 {
                 let _ = rng.next_range(2, 7);
             }
             let _ = rng.next_range(1, 4); // the tracked-sound count
-            // `:74994-75000`: the inline 192×scale resize runs through integer
+            // `:76530-76536`: the inline 192×scale resize runs through integer
             // halves, then `Resize(64, 64)` re-centres on `Entity.Center`
             // (float), leaving the `192*scale / 2` fractional remainder.
             let w192 = (192.0 * s.scale) as i32;
@@ -3762,7 +3749,7 @@ fn death_bursts(
                 }
             }
         }
-        // `:75533-75553` — the 80: gated ai[0] >= 0, 10× dust-67 defaults.
+        // `:77120-77140` — the 80: gated ai[0] >= 0, 10× dust-67 defaults.
         // The KillTile(127) is unported state (no draws).
         80 => {
             if s.ai0 >= 0.0 {
@@ -3771,7 +3758,7 @@ fn death_bursts(
                 }
             }
         }
-        // `:75600-75615` — the 474/172: 20× dust-26 scale 0.9 (474) /
+        // `:77187-77202` — the 474/172: 20× dust-26 scale 0.9 (474) /
         // dust-135 alpha 100 (172) defaults.
         474 => {
             for _ in 0..20 {
@@ -3783,10 +3770,10 @@ fn death_bursts(
                 dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 135, 0.0, 0.0, 100, Color::default(), 1.0);
             }
         }
-        // `:75681-75748` — the 9/503 else-branch: 10× (503 → 40, vel/=2)
+        // `:77273-77340` — the 9/503 else-branch: 10× (503 → 40, vel/=2)
         // dust-58 speed vel×0.1 alpha 150 scale 1.2; 3× (503 → 2) gore
-        // rows: the Next(16,18) type draw is UNCONDITIONAL (`:75729`), the
-        // 503 only overrides the RESULT to 16 (`:75732`) — g16's
+        // rows: the Next(16,18) type draw is UNCONDITIONAL (`:77321`), the
+        // 503 only overrides the RESULT to 16 (`:77324`) — g16's
         // `kill9_503_gores` rolls-then-overrides the same way; then kicks.
         9 | 503 => {
             let (count, gores) = if s.kind == 503 { (40, 2) } else { (10, 3) };
@@ -3806,10 +3793,10 @@ fn death_bursts(
                 }
             }
         }
-        // `:75684-75712` — the 12 sparkle ring: 7× dust-58 speed vel×0.1
+        // `:77276-77327` — the 12 sparkle ring: 7× dust-58 speed vel×0.1
         // alpha 150 scale 0.8; a num+=0.125 ring (8) of dust-278 Perfect
         // CornflowerBlue (tenth-anniversary → HotPink A/=2) + a num+=0.25
-        // ring (4) Gold; the screen-gated 7-gore loop (`:75704-75710`). The
+        // ring (4) Gold; the screen-gated 7-gore loop (`:77296-77303`). The
         // `damage < 100` extra burst (10 dust-57 + 3 gores, `:77328-77337`)
         // is unreachable (the only live type-12 spawn passes damage 1000,
         // `:54042`), so it is not ported — `docs/ANALYSIS.md:93376-93381`
@@ -3843,7 +3830,7 @@ fn death_bursts(
                 dust.slot_mut(idx).no_gravity = true;
                 num += 0.25;
             }
-            // `:75704-75710` — the 7 gores are gated on the int-truncated
+            // `:77296-77303` — the 7 gores are gated on the int-truncated
             // padded-screen hitbox (`CenteredRectangle(screenPosition + size/2,
             // size + 400)`: left/top = screenPosition − 200). Same predicate as
             // `ProjectilePool::trail_on_screen`; an off-screen death skips the
@@ -3912,7 +3899,7 @@ fn death_bursts(
                 d.scale *= 1.0 + rng.next_range(-30, 31) as f32 * 0.01;
             }
         }
-        // `:76000-76018` — the 286 ExplodingBullet: 7× dust-31 alpha 100
+        // `:77625-77661` — the 286 ExplodingBullet: 7× dust-31 alpha 100
         // scale 1.5; 3 PAIRS dust-6 alpha 100 (scale 2.5 noGravity vel×3,
         // then scale 1.5 vel×2 GRAVITY). The ONE gore at pos−(10,10)
         // (`:77642-77646`: Next(61,64) + kicks + the Next(−10,11)×0.05
@@ -3932,7 +3919,7 @@ fn death_bursts(
                 dust.slot_mut(idx).velocity *= 2.0;
             }
         }
-        // `:76308-76330` — the 41 Hellfire: 10× dust-31 alpha 100 scale
+        // `:77959-77997` — the 41 Hellfire: 10× dust-31 alpha 100 scale
         // 1.5; 5 PAIRS dust-6 alpha 100 (scale 2.5 noGravity vel×3, then
         // scale 1.5 vel×2 GRAVITY). The TWO gores (`:77976-77985`:
         // Next(61,64) + kicks + the Next(−10,11)×0.1 nudges) are
@@ -3952,7 +3939,7 @@ fn death_bursts(
                 dust.slot_mut(idx).velocity *= 2.0;
             }
         }
-        // `:75684-75712` — the 955: the 12 sparkle ring WITHOUT the
+        // `:77276-77327` — the 955: the 12 sparkle ring WITHOUT the
         // damage<100 extra burst (7 dust-58 + 8 CornflowerBlue/HotPink +
         // 4 Gold dust-278 + the screen-gated 7 gores).
         955 => {

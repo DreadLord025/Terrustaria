@@ -6741,6 +6741,7 @@ pub(crate) mod front_flow_tests {
             achievements: crate::achievements::AchievementManager::registry(),
             achievements_open: crate::env::achievements_open(),
             achievements_scroll: 0.0,
+            achievements_order: Vec::new(),
             achievements_categories: [true; 4],
             debug_commands_open: false,
             debug_commands_search: String::new(),
@@ -7262,6 +7263,8 @@ pub(crate) mod front_flow_tests {
                 transition: 0.0,
             },
         };
+        app.achievements_order =
+            crate::ui::achievements::sorted_row_snapshot(&app.achievements);
         // W4-g34 union (research/197 §4): the ctor warm-up twin — the same
         // fresh-clone form as `App::new` (seed 1, this harness's stand-in
         // seed; the live `rngs` stream stays untouched).

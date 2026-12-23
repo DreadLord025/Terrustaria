@@ -2277,29 +2277,33 @@ pub fn spawn_on_player_attempts(npc_type: i32) -> (i32, i32) {
     }
 }
 
-/// `NPC.SpawnOnPlayer`'s generic ground scan (`NPC.cs:80565-80632`) — the
+/// `NPC.SpawnOnPlayer`'s generic ground scan (`NPC.cs:81542-81612`) — the
 /// default arm the Plantera bulb's `SpawnOnPlayer(plr, 262)` rides (the
 /// per-type arms 245/370/398/… are their own ports: the Golem altar's
 /// `doors.rs::spawn_golem_on_altar`, the Duke's bobber scan). The budget is
 /// [`spawn_on_player_attempts`] (500×50, or 200×30 for 82/316): a random
 /// tile in the spawn area, refused when `nactive && tileSolid` or
-/// `wallHouse && m < 499` (the house-wall arm is unmodelled — the port has
-/// no `wallHouse` table, the `try_spawn_an_npc` precedent); descend to the
-/// first `nactive && tileSolid` cell; the LAST attempt (`flag2`) bypasses
-/// the safe-area + spawn-space gates, every other attempt needs
-/// `!safeArea.Contains` + `HasTileSpawnSpace` + `CheckNotSpawningOnScreen`.
-/// Returns the chosen ground tile — the caller runs
-/// `SpawnBoss(num10 * 16 + 8, num11 * 16, …)` (`:80631`).
+/// `wallHouse && m < num12 - 1` (I8-14: `Main.wallHouse`, the
+/// `edit::wall_house` table) or the type-50 King Slime arm
+/// `npcType == 50 && m < num14 && Main.tile[num16, num16].wall > 0`
+/// (`:81566`, keeping the vanilla `[num16, num16]` index quirk); descend to
+/// the first `nactive && tileSolid` cell; a found King Slime candidate in the
+/// first `num12 - 100` rounds must pass the two 20-tile `Collision.CanHit`
+/// probes (`:81581-81591`: the column above the tile, then the player
+/// centre), clearing `flag` and continuing the inner loop on failure; the
+/// LAST attempt (`flag2`) bypasses the safe-area + spawn-space gates, every
+/// other attempt needs `!safeArea.Contains` + `HasTileSpawnSpace` +
+/// `CheckNotSpawningOnScreen`. Returns the chosen ground tile — the caller
+/// runs `SpawnBoss(num10 * 16 + 8, num11 * 16, …)` (`:81608-81610`).
 ///
 /// I7-13: the C# declares `flag`/`num10`/`num11` OUTSIDE the `m` loop
-/// (`:80565-80567`), so a candidate that fails the on-screen test survives
-/// into the next `m`; the inner loop's `if (flag) break` (`:80619-80622`)
+/// (`:81542-81544`), so a candidate that fails the on-screen test survives
+/// into the next `m`; the inner loop's `if (flag) break` (`:81596-81599`)
 /// makes the held candidate short-circuit later attempts, and the final
 /// `flag2` attempt accepts it even when its own scan finds nothing. The
 /// port used to reset `found` per `m` and re-roll all 50 pairs.
 ///
-/// Deviations (the `try_spawn_an_npc` precedent): the type-50 EoW
-/// clearance special (`:80604-80614`) is type-gated out; the `nactive`
+/// Deviation (the `try_spawn_an_npc` precedent): the `nactive`
 /// actuated-bit refinement follows the port's spawner convention (`active()`
 /// — the actuated-spawn edge is unmodelled). The skyblock midair arm
 /// (`WorldGen.Skyblock.lowTiles`, `NPC.cs:81557-81561`, `:81572`) is live
@@ -2332,24 +2336,29 @@ pub fn spawn_on_player_tile(
             && npc_type >= 0
             && can_spawn_midair;
         for _ in 0..num13 {
-            let num15 = rng.next_range(spawn_area.left, spawn_area.right); // `:80587`.
-            let num16 = rng.next_range(spawn_area.top, spawn_area.bottom); // `:80588`.
-            // `:80589` — the solid / house-wall refusal. The house-wall arm
-            // refuses every non-final round (I8-14: `Main.wallHouse`, the
-            // `edit::wall_house` table); the type-50 `Main.tile[num16, num16]`
-            // quirk arm is type-gated out.
+            let num15 = rng.next_range(spawn_area.left, spawn_area.right); // `:81564`.
+            let num16 = rng.next_range(spawn_area.top, spawn_area.bottom); // `:81565`.
+            // `:81566` — the solid / house-wall / type-50 wall refusal. The
+            // house-wall arm refuses every non-final round (I8-14:
+            // `Main.wallHouse`, the `edit::wall_house` table); the type-50
+            // (King Slime) arm keeps the vanilla `Main.tile[num16, num16]`
+            // index quirk and refuses the first half of the budget when that
+            // cell's wall is nonzero.
             let house_wall = ctx
                 .world
                 .tile(num15, num16)
                 .is_some_and(|t| tr_core::edit::wall_house(t.wall));
-            if solid(num15, num16) || (house_wall && !flag2) {
+            let type50_wall = npc_type == 50
+                && m < num14
+                && ctx.world.tile(num16, num16).is_some_and(|t| t.wall > 0);
+            if solid(num15, num16) || (house_wall && !flag2) || type50_wall {
                 continue;
             }
             // `:81570-81580` — descend to the first solid cell (or the
             // candidate cell itself when the low-tile midair arm is armed).
             // When the descend finds nothing, the C# leaves
             // `flag`/`num10`/`num11` untouched: a candidate held from an
-            // earlier `m` stays (`:80595` updates only inside the `if`).
+            // earlier `m` stays (`:81575` updates only inside the `if`).
             for num17 in num16..spawn_area.bottom {
                 if (flag3 || solid(num15, num17))
                     && (flag2 || !safe_area.contains(num15, num16))
@@ -2358,19 +2367,55 @@ pub fn spawn_on_player_tile(
                     break;
                 }
             }
-            // `:80615-80618` — the non-final attempts need the spawn space
+            // `:81581-81591` — the type-50 (King Slime) clearance probe: a
+            // held candidate in the first `num12 - 100` rounds must pass both
+            // `Collision.CanHit` probes (`num18 = 20`: the 20-tile column
+            // above the tile, then the player centre); on failure the C#
+            // clears `flag` and continues the inner loop.
+            if let Some((x, y)) = found {
+                if npc_type == 50 && m < num12 - 100 {
+                    let num18 = 20;
+                    let hit_column = crate::projectile::can_hit(
+                        ctx.world,
+                        x as f32 * 16.0,
+                        (y - 1) as f32 * 16.0,
+                        16.0,
+                        16.0,
+                        x as f32 * 16.0,
+                        (y - 1 - num18) as f32 * 16.0,
+                        16.0,
+                        16.0,
+                    );
+                    let hit_player = crate::projectile::can_hit(
+                        ctx.world,
+                        x as f32 * 16.0,
+                        (y - 1 - num18) as f32 * 16.0,
+                        16.0,
+                        16.0,
+                        ctx.player_center.0,
+                        ctx.player_center.1,
+                        0.0,
+                        0.0,
+                    );
+                    if !hit_column || !hit_player {
+                        found = None;
+                        continue;
+                    }
+                }
+            }
+            // `:81592-81595` — the non-final attempts need the spawn space
             // for the held candidate (stale or fresh).
             if let Some((x, y)) = found {
                 if !flag2 && !has_tile_spawn_space(ctx.world, x, y) {
                     found = None;
                 }
             }
-            // `:80619-80622` — `if (flag) break` exits on a held candidate.
+            // `:81596-81599` — `if (flag) break` exits on a held candidate.
             if found.is_some() {
                 break;
             }
         }
-        // `:80624-80628` — `(!flag || flag2 || CheckNotSpawningOnScreen) &&
+        // `:81601-81604` — `(!flag || flag2 || CheckNotSpawningOnScreen) &&
         // flag`: the final attempt spawns anywhere, the others must lie
         // off-screen. A rejected on-screen candidate is NOT cleared: the C#
         // carries it into the next `m` (I7-13).
@@ -2383,7 +2428,7 @@ pub fn spawn_on_player_tile(
     None
 }
 
-/// `NPC.SpawnBoss`'s announcement switch (`NPC.cs:80697-80713`). Returns the
+/// `NPC.SpawnBoss`'s announcement switch (`NPC.cs:81676-81692`). Returns the
 /// `(text, colour)` to broadcast, or `None` for the silent list. Type 125
 /// (Retinazer) uses `Lang.misc[48]`; 50/82/126/316/398/551/662 broadcast
 /// nothing; every other type gets `Announcement.HasAwoken` over
@@ -2402,18 +2447,18 @@ pub fn boss_awoken_text(npc_type: i32) -> Option<(String, [u8; 3])> {
     }
 }
 
-/// `NPC.SpawnBoss`'s post-spawn stamp (`NPC.cs:80661-80714`) for the port's
+/// `NPC.SpawnBoss`'s post-spawn stamp (`NPC.cs:81640-81693`) for the port's
 /// single-player roster: `NewNPC` seeds `timeLeft = activeTime * 1.25` = 937
-/// (`:80772`, `activeTime = 750` `:95186`), `SpawnBoss` multiplies it ×20
-/// (`:80686`) → 18740, then the announcement mirrors both C# sites: the
-/// `NewNPC` type-50 arm (`:80787-80790`) and the [`boss_awoken_text`]
-/// switch (`:80697-80713`, where 50 is silent). The caller places the NPC
-/// by `Bottom = (X, Y)` (`NewNPC` `:80770`) and pushes it.
+/// (`NPC.cs:81751`, `activeTime = 750` `:6195`), `SpawnBoss` multiplies it
+/// ×20 (`:81665`) → 18740, then the announcement mirrors both C# sites: the
+/// `NewNPC` type-50 arm (`:81766-81769`) and the [`boss_awoken_text`]
+/// switch (`:81676-81692`, where 50 is silent). The caller places the NPC
+/// by `Bottom = (X, Y)` (`NewNPC` `:81749`) and pushes it.
 pub fn stamp_boss_spawn(n: &mut Npc, chat: &mut crate::chat::ChatMonitor, npc_type: i32) {
-    n.despawn_timer = 937 * 20; // `:80772` × `:80686`.
-    // `NPC.NewNPC`'s type-50 arm (`:80787-80790`) announces the King BEFORE
+    n.despawn_timer = 937 * 20; // `NPC.cs:81751` × `:81665`.
+    // `NPC.NewNPC`'s type-50 arm (`:81766-81769`) announces the King BEFORE
     // the `SpawnBoss` switch, which is why the switch lists 50 as silent
-    // (`:80705`). Together they produce exactly one localized line.
+    // (`:81684`). Together they produce exactly one localized line.
     if npc_type == 50 {
         let text =
             crate::lang::text_args("Announcement.HasAwoken", &[crate::lang::npc_name(npc_type)]);
@@ -2991,7 +3036,13 @@ fn spawn_npc_at_raw(
     // comparisons run on the tile coordinate — NPC.cs:4846's `spawnTileY <
     // Main.worldSurface`).
     let surface = (y as f64) <= ctx.world.world_surface * 16.0;
-    let tile_kind = ctx.world.tile(x, y / 16).map(|t| t.kind).unwrap_or(0);
+    // `SpawnAnNPC`'s `tileType` (`NPC.cs:329-337`): `FindGroundTile(spawnTileX,
+    // spawnTileY, out groundTileY); int type = Main.tile[spawnTileX,
+    // groundTileY].type;` — the GROUND tile's kind, not the spawn row's own
+    // tile (they differ on solid-top tiles, 421/422 inheritance and sky
+    // candidates).
+    let ground_y = find_ground_tile(ctx.world, x, y / 16);
+    let tile_kind = ctx.world.tile(x, ground_y).map(|t| t.kind).unwrap_or(0);
     // ---- the water ladder (`NPC.cs:1795-2082`'s arms in the vanilla
     // order) ----
     // `waterTile` (`NPC.cs:1057-1058`): liquid on both tiles above the ground
@@ -9558,6 +9609,34 @@ mod tests {
             .is_some(),
             "beyond 8% of the map the infected arm opens"
         );
+        // `NPC.cs:3711` tests `ZoneCorrupt` directly (not the zone_evil fold):
+        // with BOTH corrupt and crimson set the arm still enters and consumes
+        // `Next(maxValue)`; crimson alone refuses without a draw.
+        let mut both = ctx(&w, 25.0 * 16.0, false);
+        both.flags.zone_evil = true;
+        both.flags.zone_crimson = true;
+        both.flags.zone_corrupt = true;
+        assert!(
+            matches!(
+                try_spawn_devourer(
+                    &both,
+                    &mut UnifiedRandom::new(seed as i32),
+                    210,
+                    25 * 16,
+                    false
+                )
+                .map(|n| n.kind),
+                Some(NpcKind::DevourerHead)
+            ),
+            "ZoneCorrupt && ZoneCrimson still enters the Devourer arm"
+        );
+        let mut crimson_only = ctx(&w, 25.0 * 16.0, false);
+        crimson_only.flags.zone_evil = true;
+        crimson_only.flags.zone_crimson = true;
+        let mut rng = UnifiedRandom::new(seed as i32);
+        let before = rng.peek();
+        assert!(try_spawn_devourer(&crimson_only, &mut rng, 210, 25 * 16, false).is_none());
+        assert_eq!(rng.peek(), before, "crimson-only refuses without drawing");
     }
 
     // ---- the Martian Probe's spawn arms (M4-EVENT-4b) ----

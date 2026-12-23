@@ -44,7 +44,7 @@ use tr_core::World;
 use tr_core::loot::DropRng;
 
 use crate::npc::Npc;
-use crate::projectile::{Projectile, csign, proj_data, safe_normalize};
+use crate::projectile::{Projectile, csign, proj_data};
 
 /// The port's `Kill()` stand-in for the AI early-kill paths (the
 /// `projectile_ai_darts::kill` convention — the death hooks run on the
@@ -895,7 +895,7 @@ fn wrench_movement(p: &mut Projectile, world: &World) {
     p.pos += p.vel;
 }
 
-/// `AI()`'s aiStyle-110 block (`Projectile.cs:34066-34109`) — the 584
+/// `AI()`'s aiStyle-110 block (`Projectile.cs:34633-34677`) — the 584
 /// NurseSyringeHeal: the first-tick speed latch, the raw-`townNPC` host
 /// (`ai[0]` index) seek — die when the host is gone or not town, kill +
 /// heal on the latch-radius catch or the int-`Hitbox` overlap (the heal is
@@ -909,16 +909,18 @@ fn wrench_movement(p: &mut Projectile, world: &World) {
 /// `new Rectangle((int)position.X, (int)position.Y, width, height)`
 /// (`NPC.cs:78388`) and calls `CombatText.NewText(r, HealLife, amount)`
 /// (`NPC.cs:78399`) INLINE, whose two placement `Main.rand` draws
-/// (`CombatText.cs:88-89`) run in this slot's turn. The port's
-/// `wants_heal_text` intent carries the int-truncated hitbox rect (a07-061
-/// fixed here); the two placement draws still ride the world-sim drain at
-/// the pass tail (`world_sim/projectiles.rs`, the S1-E-21c batch
-/// convention) — a07-060 needs the dispatch to pass `rng` here and the
-/// drain a draw-free spawn (cross-file, see the F471 report).
+/// (`CombatText.cs:88-89`) run in this slot's turn. The port rolls those
+/// two jitter draws right here on `rng` (a07-060) and the
+/// `wants_heal_text` intent carries the int-truncated hitbox rect (a07-061)
+/// + the pre-rolled jitter; the world-sim drain spawns the text DRAW-FREE.
 ///
 /// Movement: 110 is not on `UpdatePosition`'s skip list (`:20456` in
 /// 1.4.6.2), so the dispatch's `kill_step` integrates the seek velocity.
-pub(crate) fn ai_nurse_syringe(p: &mut Projectile, host: Option<&mut Npc>) {
+pub(crate) fn ai_nurse_syringe(
+    p: &mut Projectile,
+    host: Option<&mut Npc>,
+    rng: &mut dyn DropRng,
+) {
     // `:34068-34071` — the speed latch.
     if p.local_ai[1] == 0.0 {
         p.local_ai[1] = p.vel.length();
@@ -957,7 +959,13 @@ pub(crate) fn ai_nurse_syringe(p: &mut Projectile, host: Option<&mut Npc>) {
             // `new Rectangle((int)position.X, (int)position.Y, width, height)`
             // (`NPC.cs:78388`) — the float NPC `position` is truncated to int
             // pixels before the HealLife text placement (a07-061).
-            p.wants_heal_text = Some(((h.x as i32) as f32, (h.y as i32) as f32, hw, hh, num822));
+            // `CombatText.NewText(r, HealLife, num822)` (`NPC.cs:78399`)
+            // (`CombatText.cs:88-89`) draws the two placement jitters INLINE
+            // on the `UpdateProjectiles` stream at their C# position (a07-060);
+            // the drain spawn stays draw-free.
+            let jx = rng.next_range(-((hw * 0.5) as i32), (hw * 0.5) as i32 + 1);
+            let jy = rng.next_range(-((hh * 0.5) as i32), (hh * 0.5) as i32 + 1);
+            p.wants_heal_text = Some(((h.x as i32) as f32, (h.y as i32) as f32, hw, hh, num822, jx, jy));
         }
     } else {
         // `:34094-34102` — the seek: normalize to the latched speed, the
@@ -1007,20 +1015,20 @@ mod tests {
     }
 
     /// The two rows keep their census styles + boxes (`Projectile.cs`
-    /// `:6107-6119` the 536, `:6397-6408` the 591).
+    /// 1.4.6.2 `:6147-6159` the 536, `:6438-6449` the 591).
     #[test]
     fn w4_d11_101_the_rows_carry_their_styles() {
         let d = proj_data(536).expect("the 536 row");
         assert_eq!(d.ai_style, 101);
-        assert_eq!((d.w, d.h), (10.0, 10.0), ":6109-6110");
-        assert!(!d.tile_collide, ":6114");
+        assert_eq!((d.w, d.h), (10.0, 10.0), ":6149-6150");
+        assert!(!d.tile_collide, ":6154");
         let d = proj_data(591).expect("the 591 row");
         assert_eq!(d.ai_style, 101);
-        assert_eq!((d.w, d.h), (8.0, 8.0), ":6399-6400");
-        assert!(!d.tile_collide, ":6404");
+        assert_eq!((d.w, d.h), (8.0, 8.0), ":6440-6441");
+        assert!(!d.tile_collide, ":6445");
     }
 
-    /// `:33168-33169` — the alpha ramp is `(int)(255 * t / 20)`: tick 1
+    /// `:33723-33725` — the alpha ramp is `(int)(255 * t / 20)`: tick 1
     /// reads 12, tick 10 reads 127, tick 20 reads 255 (then the cap kill).
     #[test]
     fn w4_d11_101_the_alpha_ramp_truncates_the_lerp() {
@@ -1035,7 +1043,7 @@ mod tests {
         assert!(p.active);
     }
 
-    /// `:33211-33214` — the 536 dies when the key probe finds no live
+    /// `:33767-33770` — the 536 dies when the key probe finds no live
     /// 535 head (the failed `TryGetActive`), and at the 20-tick cap.
     #[test]
     fn w4_d11_101_the_ray_dies_without_its_head() {
@@ -1051,7 +1059,7 @@ mod tests {
         assert!(!p.active, "tick 20: localAI[0] >= 20 -> Kill");
     }
 
-    /// `:33216` — the 536 pins `Center = head.Center - velocity`; the
+    /// `:33772` — the 536 pins `Center = head.Center - velocity`; the
     /// dispatch's `kill_step` adds the velocity back, so the net centre
     /// is the head's.
     #[test]
@@ -1067,7 +1075,7 @@ mod tests {
         assert!((p.rot - want_rot).abs() < 1e-5);
     }
 
-    /// `:33194-33201` — the 591 rides the owner's position delta and
+    /// `:33749-33757` — the 591 rides the owner's position delta and
     /// dies when its flight opposes the player's non-zero travel.
     #[test]
     fn w4_d11_101_the_mech_laser_rides_the_player_delta() {
@@ -1093,7 +1101,7 @@ mod tests {
         assert!(!p.active, "sign(vel.X) != sign(player.vx) -> Kill");
     }
 
-    /// `:33187` — a dead player (or a foreign index) kills the 591.
+    /// `:33743` — a dead player (or a foreign index) kills the 591.
     #[test]
     fn w4_d11_101_the_mech_laser_dies_with_its_player() {
         let w = world();

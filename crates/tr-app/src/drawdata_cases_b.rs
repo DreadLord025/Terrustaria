@@ -30,7 +30,7 @@
 //!   [`TemporaryAnimations`] registry (`Animation._temporaryAnimations`)
 //!   threaded into [`case_draw_data_with_temporary_animations`]; the plain
 //!   [`case_draw_data`] passes `None` (the empty-registry `false` path).
-//!   The registry is not yet wired to Wiring/Player/app (deviation below);
+//!   Wired live via `App.temporary_animations` (deviation note below);
 //!   slice A owns 441/468's second-switch glow rows.
 //!
 //! Seam: [`case_draw_data`] takes the static table's output as `base` and
