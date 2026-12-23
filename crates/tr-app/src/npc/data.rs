@@ -1193,11 +1193,10 @@ impl NpcKind {
             // the gold septet + the bait tail are d40's rows above (the
             // dup drops; c10's wiring composes onto the canonical kinds).
             // W4-d25 STYLE-26 wiring: the Unicorn mirrors W4-d35 batch C
-            // (6ed8c22f) verbatim РІР‚вЂќ protocol 440 (the vanilla 86 slot is
+            // (6ed8c22f) verbatim — protocol 709 (the vanilla 86 slot is
             // the RayGunner's; the merge keep-one). The Wolf's vanilla
-            // 155 is PlanterasTentacle's protocol slot, so it takes the
-            // next-free port-local 355 (353 BlazingWheel, 354
-            // WebbedStylist; 355/356 free across the co-lanes).
+            // 155 is PlanterasTentacle's protocol slot, so it rides the
+            // W4-d36 E4 R7-band slot 772 (port-local 355 is CyanBeetle's).
             NpcKind::Wolf => 772,
             // W4-d25 STYLE-26 wiring (commit 2): the Tumbleweed keeps its
             // vanilla id 546 (free across the co-lanes РІР‚вЂќ g10 carries only
@@ -1252,15 +1251,12 @@ impl NpcKind {
             NpcKind::FloatyGross => 754, // E8: 372 -> 754 (cs 182)
             NpcKind::LostGirl => 755, // E8: 373 -> 755 (cs 195)
             NpcKind::Nymph => 756, // E8: 374 -> 756 (cs 196)
-            // W4-g8 lane 1 batch 3 РІР‚вЂќ E8: the owned bats move to 757-760.
-            // W4-g8 lane 1 batch 4 РІР‚вЂќ E8: RedDevil moves to 761.
-            // W4-g8 machine round 3 РІР‚вЂќ the Vampire 159 census row (the
-            // VampireBat's Transform target). E8 COLLISION FIX: the pushed
-            // 388 is d37's RustyArmoredBonesAxe (the 354-399 corridor); the
-            // Vampire takes 762, the first free id above the S4 CORE max
-            // 766 (d37 SEAL fbb948172 line 1408-1411: only 762 + 788-789
-            // were free in d36's old band; 788-790 are RESERVED for d39's
-            // 3 unclaimed kinds РІР‚вЂќ `_d37_seal_final.json` carries no 762).
+            // The E8 batches 3/4 move (IceBat/Lavabat/GiantFlyingFox/
+            // VampireBat 757-760, RedDevil 761, Vampire 762) was NEVER
+            // applied: no to_u16 arm exists on 757-762. Those six kinds
+            // keep the d23 free-band ids (IceBat 401, Lavabat 402,
+            // GiantFlyingFox 403, RedDevil 404, VampireBat 405, Vampire 400)
+            // at the d23 rows below; g8's landed band stops at 756 (Nymph).
             // The dragonflies (W4-d33): the vanilla ids 595-601 are free
             // protocol slots (the to_u16 scan: no arm above rides them),
             // so they keep their vanilla ids РІР‚вЂќ the W4-e26 ladybug
@@ -1273,12 +1269,9 @@ impl NpcKind {
             NpcKind::YellowDragonfly => 600,
             NpcKind::GoldDragonfly => 601,
             // The fairy critters + the windy balloon (W4-d33 wiring): the
-            // constants-copy of d42 batch-2/3's wire rows (86182c57f /
-            // 44f007096 РІР‚вЂќ the 359/360/361/368 port-local band). KEEP-ONE
-            // (d37c-E3): the union keeps d42's numbering verbatim; the
-            // vanilla types 583-585/594 ride cs_id/net_id below (the
-            // dragonfly wiring kept its free vanilla slots; these four
-            // ride d42's band instead so the merge dedupes to one row).
+            // live arms keep their vanilla ids 583-585/594 (protocol id ==
+            // cs_id/net_id); the d42 359/360/361/368 port-local band was
+            // never applied.
             NpcKind::FairyCritterPink => 583,
             NpcKind::FairyCritterGreen => 584,
             NpcKind::FairyCritterBlue => 585,
@@ -1286,11 +1279,12 @@ impl NpcKind {
             // W4-e21 РІР‚вЂќ the bunny statue's pair (46/540): the next-free
             // port-local holes above the wyvern band (the vanilla 46 is
             // the WallOfFlesh's protocol slot, 540 is free but the pair
-            // keeps one band). `NPC.cs:9336-9347`.
+            // keeps one band). PartyBunny takes 237. `NPC.cs:9336-9347`.
             NpcKind::PartyBunny => 237,
-            // W4-f42 РІР‚вЂќ the sandstorm debris + desert family: the next-free
-            // 354..362 band (353 BlazingWheel reserved; the vanilla types
-            // ride cs_id/net_id, the bestiary rows).
+            // W4-f42: the sandstorm debris + desert family ride the
+            // free-band ids 810-814 (SandElemental..SandsharkHallow below),
+            // not the old 354..362 sketch; the vanilla types ride cs_id/net_id
+            // and the bestiary rows.
             // W4-d9 wiring (the d40 7a88c61c/45dbafc3 dragon rows, verbatim):
             // CultistDragonHead..Tail keep their vanilla ids (free in the
             // protocol space). The 521 squidhead (the d41 band, unrowed РІР‚вЂќ
@@ -1477,18 +1471,18 @@ impl NpcKind {
             NpcKind::PenguinBlack => 769,
             NpcKind::GiantTortoise => 770,
             NpcKind::IceTortoise => 771,
-            // W4-d36 E4 РІР‚вЂќ the Wolf (155) at the next R7-band slot.
-            // W4-d36 E4b РІР‚вЂќ Frankenstein (162) at the next R7-band slot
-            // (159 Vampire is g8-claimed РІР‚вЂќ their pushed tip's
-            // `Vampire => 388`, machine round 3 РІР‚вЂќ skipped).
+            // W4-d36 E4 — the Wolf (155) at the R7-band slot 772.
+            // W4-d36 E4b — Frankenstein (162) at the R7-band slot 780
+            // (159 Vampire stays on d23's 400; the pushed `Vampire => 388`
+            // was skipped).
             NpcKind::Frankenstein => 780,
             // W4-d36 E4 batch 2 РІР‚вЂќ the remaining fighters at the next
             // R7-band slots (ascending vanilla order).
             NpcKind::BlackRecluse => 774,
             NpcKind::SwampThing => 775,
             NpcKind::UndeadViking => 776,
-            // W4-d36 E4 batch 3 РІР‚вЂќ the doc-110 Р’В§1 definitive table
-            // (780 stays free; the hover trio's 781/782 are fixed).
+            // W4-d36 E4 batch 3 — the doc-110 §1 definitive table
+            // (780 is Frankenstein's; the hover trio's 781/782 are fixed).
             NpcKind::CorruptPenguin => 777,
             NpcKind::PigronCorruption => 778,
             NpcKind::PigronHallow => 779,
@@ -1516,11 +1510,11 @@ impl NpcKind {
             NpcKind::Crimera => 781,
             NpcKind::MossHornet => 782,
             NpcKind::Moth => 793,
-            // d23's g8/d43-owned rows (MERGE NOTE 5fdb002b): these kinds
-            // exist in the enum via d23's style-14 wave, but g8 (757-762)
-            // and d43 (666) are NOT in main yet, so d23 carries their id
-            // rows at its own free-band ids. RE-KEY OBLIGATION: when g8 /
-            // d43 land, move these arms to 757-762 / 666 (d37 table E3).
+            // d23's style-14 rows: g8 is already in main (745-756,
+            // PinkJellyfish..Nymph) but its E8 batches 3/4 (757-762) were
+            // never applied, so these kinds keep d23's free-band ids below.
+            // d43's VileSpitEaterOfWorlds owns 666; the VileSpitEoW alias
+            // stays on 411 (to_u16 is a bijection).
             NpcKind::IceBat => 401,
             NpcKind::Lavabat => 402,
             NpcKind::GiantFlyingFox => 403,
@@ -1540,7 +1534,7 @@ impl NpcKind {
 
     /// The protocol id decode — the inverse of [`NpcKind::to_u16`], a
     /// bijection over the whole kind roster (`S1-F-1`); the unmatched ids
-    /// (the free 62 hole + the gaps above the landed bands) decode to
+    /// (the gaps between the landed port-local bands) decode to
     /// `None` (148 = LeechTail since W-A2-3). One
     /// live arm per id: a duplicate is a hard error (`to_u16`'s guard above).
     #[deny(unreachable_patterns)]
@@ -1919,7 +1913,7 @@ impl NpcKind {
             660 => NpcKind::QueenSlimeMinionPurple,
             // The Wyvern family (`S1-D-3` wyvern): the gate-reassigned
             // 223-228 band (`to_u16` above; the vanilla 87-92 collide with
-            // the Scutlix/saucer ids). `NPCID.cs:10851-10861`.
+            // the Scutlix/saucer ids). `NPCID.cs:11245-11255`.
             223 => NpcKind::WyvernHead,
             224 => NpcKind::WyvernLegs,
             225 => NpcKind::WyvernBody,
@@ -2129,7 +2123,7 @@ impl NpcKind {
             628 => NpcKind::Dandelion,
             629 => NpcKind::IceMimic,
             630 => NpcKind::BloodMummy,
-            // W4-c10 РІР‚вЂќ the waterfowl family's vanilla ids (`to_u16` above).
+            // W4-c10 РІР‚вЂќ the waterfowl family's port-local E8 ids (vanilla 362-365 are d37's slots; `to_u16` above).
             // E8 merge: 731-734 (the 362-365 slots are d37's); the
             // Seagull/Grebe + Rat..BloodMummy band are d42's arms above.
             731 => NpcKind::Duck,
@@ -2215,11 +2209,10 @@ impl NpcKind {
             754 => NpcKind::FloatyGross, // E8: 372 -> 754
             755 => NpcKind::LostGirl, // E8: 373 -> 755
             756 => NpcKind::Nymph, // E8: 374 -> 756
-            // W4-g8 lane 1 batch 3 РІР‚вЂќ E8: the owned bats decode 757-760.
-            // W4-g8 lane 1 batch 4 РІР‚вЂќ E8: RedDevil decodes from 761.
-            // W4-g8 machine round 3 РІР‚вЂќ the Vampire 159 census row (E8
-            // COLLISION FIX: 388 is d37's RustyArmoredBonesAxe; 762 РІР‚вЂќ
-            // 788-790 stay reserved for d39's 3 unclaimed kinds).
+            // W4-g8 lane 1 batches 3/4 — the E8 757-762 re-key was NEVER
+            // applied: the six kinds decode from d23's free-band ids below
+            // (401 IceBat, 402 Lavabat, 403 GiantFlyingFox, 404 RedDevil,
+            // 405 VampireBat, 400 Vampire). 788-790 stay reserved for d39.
             // The dragonflies (W4-d33): the vanilla ids kept (`to_u16`
             // above).
             595 => NpcKind::BlackDragonfly,
@@ -2305,8 +2298,9 @@ impl NpcKind {
             604 => NpcKind::LadyBug,
             605 => NpcKind::GoldLadyBug,
             // W4-g10 lane 3 — the town pets decode at their vanilla ids
-            // (`to_u16` above; `NPCID.cs:11951`/`:11953`/`:11989`/
-            // `:12017`/`:12033-12043`).
+            // (`to_u16` above; `NPCID.cs:12345` TownCat 637 / `:12347`
+            // TownDog 638 / `:12383` TownBunny 656 / `:12411` TownSlimeBlue
+            // 670 / `:12427-12439` TownSlimeGreen..TownSlimeCopper 678-684).
             637 => NpcKind::TownCat,
             638 => NpcKind::TownDog,
             656 => NpcKind::TownBunny,
@@ -2415,7 +2409,9 @@ impl NpcKind {
             781 => NpcKind::Crimera,
             782 => NpcKind::MossHornet,
             793 => NpcKind::Moth,
-            // d23's g8/d43-owned decode arms (see the to_u16 note above).
+            // d23's flyer/spitter decode arms (the d23 free-band ids: the
+            // g8 757-762 E8 re-key was never applied; see `to_u16` above).
+            // The VileSpitEoW alias keeps its port-local slot 411.
             401 => NpcKind::IceBat,
             402 => NpcKind::Lavabat,
             403 => NpcKind::GiantFlyingFox,
@@ -2465,12 +2461,13 @@ impl NpcKind {
                 | NpcKind::DyeTrader
                 | NpcKind::TownCat
                 // The town pets + released town slimes carry vanilla
-                // `townNPC = true` too (they are residents for the housing /
-                // resident-count witnesses): the pets 637/638
-                // (`NPC.cs:17207-17224`, flag at `:17209`), the TownBunny 656
-                // (`:17295-17308`, flag at `:17297`), the TownSlimeBlue 670
-                // (`:17481-17494`, flag at `:17483`) and the town slimes
-                // 678-684 (`:17594-17607`, flag at `:17596`). The Bound*
+                // `townNPC = true` too (the raw C# flag — pets INCLUDED;
+                // callers that count residents exclude them via
+                // `is_town_pet()`, as `CollectTaxes` does): the pets 637/638
+                // (`NPC.cs:17251-17253`, flag at `:17253`), the TownBunny 656
+                // (`:17339-17341`, flag at `:17341`), the TownSlimeBlue 670
+                // (`:17525-17527`, flag at `:17527`) and the town slimes
+                // 678-684 (`:17638-17651`, flag at `:17640`). The Bound*
                 // slime items (685/687) do NOT set it.
                 | NpcKind::TownDog
                 | NpcKind::TownBunny
@@ -2508,8 +2505,8 @@ impl NpcKind {
     }
 
     /// The worm family role (`AI_006`'s type groups): the head digs, the
-    /// body links, the tail ends (`:51393`'s body list, `:51436`'s
-    /// head/mid list).
+    /// body links, the tail ends (`NPC.cs:52000-52042`'s body list,
+    /// `:52043-52085`'s head/mid list).
     pub fn is_worm(self) -> bool {
         matches!(
             self,
@@ -2529,28 +2526,29 @@ impl NpcKind {
                 | NpcKind::SolarCrawltipedeBody
                 | NpcKind::SolarCrawltipedeTail
                 // W-A2-3 (T3f): the stardust worm head IS an AI_006 kind
-                // (`NPC.cs:51564-51567`'s `flag3 = true`, the `:51740`
+                // (`NPC.cs:52171-52174`'s `flag3 = true`, the `:52351-52355`
                 // tunables) — a lone minion with no chain (type 402 sits
-                // outside the `:51301` spawn lists, so `is_worm_head`
+                // outside the `:51910` spawn list, so `is_worm_head`
                 // stays false and the init never grows links).
                 | NpcKind::StardustWormHead
-                // W4-d34: the Bone Serpent chain (`NPC.cs:51301`/`:51350`/
-                // `:51436`'s type-39/40 lists).
+                // W4-d34: the Bone Serpent chain (`NPC.cs:51910` spawn list,
+                // `:52000-52085`'s type-39/40 body/head switches).
                 | NpcKind::BoneSerpentHead
                 | NpcKind::BoneSerpentBody
                 | NpcKind::BoneSerpentTail
                 // W4-c8: the TruffleWormDigger (375) is the same shape —
-                // an AI_006 kind (`NPC.cs:13781` aiStyle 6, the `:51598`
-                // 1000-px dig list, the `:51730-51734` 6/0.15 tunables,
-                // the `:51861-51865` aim inversion) with NO chain (375
-                // sits outside the `:51301`/`:51436` lists;
-                // `is_worm_head`/`is_worm_mid` stay false).
+                // an AI_006 kind (`NPC.cs:13817-13835` aiStyle 6, the
+                // `:52205` 1000-px dig list, the `:52341-52345` 6/0.15
+                // tunables, the `:52472-52476` aim inversion) with NO chain
+                // (375 sits outside the `:51910` spawn list and the
+                // `:52000-52085` switches; `is_worm_head`/`is_worm_mid` stay
+                // false).
                 // W4-f18 batch 3 — the TruffleWormDigger 375 IS an AI_006
-                // kind (`NPC.cs:51730-51734`'s 6/0.15 tunables, the
-                // `:51598` 1000-px dig list) — a lone burrower with no
-                // chain (type 375 sits outside the `:51301` spawn lists,
-                // so `is_worm_head` stays false; the StardustWormHead
-                // precedent). Its dig aim is INVERTED (`:51861-51865`).
+                // kind (`NPC.cs:52341-52345`'s 6/0.15 tunables, the `:52205`
+                // 1000-px dig list) — a lone burrower with no chain (type 375
+                // sits outside the `:51910` spawn list, so `is_worm_head`
+                // stays false; the StardustWormHead precedent). Its dig aim
+                // is INVERTED (`:52472-52476`).
                 | NpcKind::TruffleWormDigger
                 // W4-d41 — the Dune Splicer chain (510-512): the head's
                 // own fixed-budget spawn (`NPC.cs:51253-51276`, the
@@ -2564,11 +2562,11 @@ impl NpcKind {
                 | NpcKind::TombCrawlerHead
                 | NpcKind::TombCrawlerBody
                 | NpcKind::TombCrawlerTail
-                // `NPC.cs:51301` (the AI_006 spawn list) and `:51436` (the
-                // follower switch) carry the Digger chain (95-97) and the
-                // Seeker chain (98-100); the earlier comment claiming they
-                // are unported was stale — the chase/wiring landed with
-                // W4-d35, this predicate did not.
+                // `NPC.cs:51908-51957` (the AI_006 spawn list) and
+                // `:52000-52085` (the body/head switches) carry the Digger
+                // chain (95-97) and the Seeker chain (98-100); the earlier
+                // comment claiming they are unported was stale — the
+                // chase/wiring landed with W4-d35, this predicate did not.
                 | NpcKind::DiggerHead
                 | NpcKind::DiggerBody
                 | NpcKind::DiggerTail
@@ -2601,7 +2599,7 @@ impl NpcKind {
     /// for the Destroyer (`NPC.cs:49836-49853`) and the crawltipede's own
     /// arm for its chain (`NPC.cs:51369-51392`). The Eater of Worlds is the
     /// exception: C# forces `realLife = -1` for types 13-15
-    /// (`NPC.cs:51129-51132`), so every EoW segment owns its own life.
+    /// (`NPC.cs:51736-51739`), so every EoW segment owns its own life.
     pub fn shares_carrier_life(self) -> bool {
         matches!(
             self,
@@ -4828,7 +4826,6 @@ impl NpcKind {
             NpcKind::Snatcher => "NPC_Killed_1",         // :9486
             NpcKind::CorruptGoldfish => "NPC_Killed_1",  // :9499
             NpcKind::Vulture => "NPC_Killed_31",         // :9564
-            NpcKind::Demon => "NPC_Killed_24",           // :9578
             NpcKind::BlueJellyfish => "NPC_Killed_28",   // :9592
             NpcKind::Crab => "NPC_Killed_1",             // :9649
             NpcKind::DungeonGuardian => "NPC_Killed_2",  // :9661
@@ -4909,14 +4906,7 @@ impl NpcKind {
             NpcKind::GoldMouse => "NPC_Killed_4",
             // `NPC.cs:13554`, `:14257`/`:14271`/`:14284`/`:14299`/`:14312`/
             // `:14341`, the `:14585` range row.
-            NpcKind::Worm
-            | NpcKind::GoldBird
-            | NpcKind::GoldBunny
-            | NpcKind::GoldButterfly
-            | NpcKind::GoldFrog
-            | NpcKind::GoldGrasshopper => "NPC_Killed_1",
-            // W4-d40: the SetDefaults DeathSound rows (`NPC.cs`).
-            NpcKind::GoldMouse => "NPC_Killed_4",
+            NpcKind::Worm => "NPC_Killed_1",
             NpcKind::GoldWorm => "NPC_Killed_1",
             NpcKind::BoneThrowingSkeleton
             | NpcKind::BoneThrowingSkeleton2
@@ -4980,8 +4970,7 @@ impl NpcKind {
             // rows (`NPC.cs:13554`/`:13771`/`:13786`/`:14341`/`:14585`/
             // `:16790`).
             // E8 merge: the 5 d40-owned dups dropped (rows above).
-            NpcKind::Worm
-            | NpcKind::TruffleWorm
+            NpcKind::TruffleWorm
             | NpcKind::TruffleWormDigger
             | NpcKind::Maggot => "NPC_Killed_1",
             // The snail family + its shimmer target (W4-c9): NPCDeath1
@@ -4991,31 +4980,9 @@ impl NpcKind {
             NpcKind::Snail | NpcKind::GlowingSnail | NpcKind::MagmaSnail => {
                 "NPC_Killed_1"
             }
-            // W4-c10 — the waterfowl family's `SoundID.NPCDeath1` rows
-            // (`NPC.cs:13622`/`:13634`/`:13646`/`:13658`/`:16748`/
-            // `:16760`/`:16818`/`:16830`).
-            // E8 merge: the Seagull/Grebe rows are d42's above.
-            NpcKind::Duck
-            | NpcKind::Duck2
-            | NpcKind::DuckWhite
-            | NpcKind::DuckWhite2 => "NPC_Killed_1",
-            // W4-c10 roster tail — the GoldMouse's `SoundID.NPCDeath4`
-            // (`NPC.cs:14327`, (4, 4) `ID/SoundID.cs:1318`) — the mouse
-            // squeak; every other critter `NPCDeath1`.
-            // E8 merge: the GoldMouse NPCDeath4 + the 12-critter death
-            // rows are d40/c8's above (the dup drops).
-            // W4-c6 style-59 wiring: 328 `SoundID.NPCDeath1` (`NPC.cs:13167`,
-            // `SoundID.cs:1315` = (4, 1)) — the despawn's `checkDead` plays
-            // it (`:78186-78194`); the one `Next(-10,11) * 0.01` pitch roll
-            // (`LegacySoundPlayer.cs:693`) rides the death-sound batch on
-            // the `UpdateNpcs` stream (`world_sim/npcs.rs`'s dead pass,
-            // the S1-E-21c convention — NOT the style-59 arm).
-            NpcKind::PumpkingBlade => "NPC_Killed_1",
-            // The man-eater family (W4-d23): all six NPCDeath1
-            // (`NPC.cs:9305`/`:9486`/`:10199`/`:11220`/`:12344`/`:12360`).
-            NpcKind::ManEater
-            | NpcKind::Snatcher
-            | NpcKind::Clinger
+            // The man-eater family (W4-d23): Clinger/AngryTrapper/FungiBulb/
+            // GiantFungiBulb NPCDeath1 (`NPC.cs:10199`/`:11220`/`:12344`/`:12360`).
+            NpcKind::Clinger
             | NpcKind::AngryTrapper
             | NpcKind::FungiBulb
             | NpcKind::GiantFungiBulb => "NPC_Killed_1",
@@ -5053,7 +5020,6 @@ impl NpcKind {
             // W4-d41 — the antlion charger's `SoundID.NPCDeath34`
             // (`NPC.cs:14837`) and the swarmer's `NPCDeath35` (`:14851`).
             NpcKind::GiantWalkingAntlion => "NPC_Killed_34",
-            NpcKind::GiantFlyingAntlion => "NPC_Killed_35",
             // W4-d41 — the Dune Splicer chain's `SoundID.NPCDeath1`
             // (`NPC.cs:14783`/`:14800`/`:14817`).
             NpcKind::DuneSplicerHead
@@ -5090,17 +5056,12 @@ impl NpcKind {
             NpcKind::TheBride => "NPC_Killed_2",
             // W4-d41 — the critters' `NPCDeath1` (`NPC.cs:15882`/`:15894`/
             // `:9345`), the tumbler's `NPCDeath15` (`:15981`).
-            NpcKind::SquirrelRed | NpcKind::SquirrelGold | NpcKind::PartyBunny => "NPC_Killed_1",
+            NpcKind::SquirrelRed | NpcKind::SquirrelGold => "NPC_Killed_1",
             // Doc-sweep lane 36 — `SoundID.NPCDeath1` (`NPC.cs:17577`).
             NpcKind::ShimmerSlime => "NPC_Killed_1",
-            // The Shimmerfly (W4-c9's rowing, adopted by W4-g62):
-            // NPCDeath1 (`NPC.cs:17588`).
-            NpcKind::Shimmerfly => "NPC_Killed_1",
             // W4-d42 - the roster's DeathSound rows (614's null row
             // rides the None fall-through).
             NpcKind::BartenderUnconscious => "NPC_Killed_6",
-            // Doc-sweep lane 36 — `SoundID.NPCDeath1` (`NPC.cs:17577`).
-            NpcKind::ShimmerSlime => "NPC_Killed_1",
             // The wyvern family: `SoundID.NPCDeath8` (`NPC.cs:9951`/
             // `:9968`/`:9985`/`:10003`/`:10021`/`:10039`).
             NpcKind::WyvernHead
@@ -5124,10 +5085,7 @@ impl NpcKind {
             | NpcKind::HornetStingy
             | NpcKind::JungleCreeper
             | NpcKind::JungleCreeperWall
-            | NpcKind::RainbowSlime
-            | NpcKind::FungiBulb
-            | NpcKind::GiantFungiBulb => "NPC_Killed_1",
-            NpcKind::FlyingSnake => "NPC_Killed_26",
+            | NpcKind::RainbowSlime => "NPC_Killed_1",
             NpcKind::BlackRecluseWall => "NPC_Killed_32",
             NpcKind::BloodCrawler | NpcKind::BloodCrawlerWall => "NPC_Killed_23",
             NpcKind::BloodFeeder | NpcKind::BloodJelly | NpcKind::IchorSticker => "NPC_Killed_19",
@@ -5154,7 +5112,6 @@ impl NpcKind {
             // W4-d42 - the roster's DeathSound rows (614's null row
             // rides the None fall-through).
             NpcKind::DD2LightningBug => "dd2_lightning_bug_death_0",
-            NpcKind::BartenderUnconscious => "NPC_Killed_6",
             NpcKind::WalkingAntlion => "NPC_Killed_34",
             NpcKind::LarvaeAntlion => "NPC_Killed_34",
             // W4-d42 - the roster's DeathSound rows (614's null row
@@ -5165,16 +5122,6 @@ impl NpcKind {
             NpcKind::TorchZombie => "NPC_Killed_2",
             NpcKind::ArmedTorchZombie => "NPC_Killed_2",
             NpcKind::GoldGoldfishWalker => "NPC_Killed_1",
-            // W4-d42 - the roster's DeathSound rows (614's null row
-            // rides the None fall-through).
-            // W4-d42 - the roster's DeathSound rows (614's null row
-            // rides the None fall-through).
-            NpcKind::Seagull => "NPC_Killed_1",
-            NpcKind::Seagull2 => "NPC_Killed_1",
-            // W4-d42 - the roster's DeathSound rows (614's null row
-            // rides the None fall-through).
-            NpcKind::Grebe => "NPC_Killed_1",
-            NpcKind::Grebe2 => "NPC_Killed_1",
             // W4-d42 - the roster's DeathSound rows (614's null row
             // rides the None fall-through).
             NpcKind::Rat => "NPC_Killed_4",
@@ -5206,15 +5153,11 @@ impl NpcKind {
             NpcKind::BloodMummy => "NPC_Killed_6",
             // W4-d35 (G): the 122/137/140 DeathSound rows.
             NpcKind::Gastropod => "NPC_Killed_1",
-            NpcKind::IlluminantBat => "NPC_Killed_6",
             NpcKind::PossessedArmor => "NPC_Killed_6",
             // W4-d35 (F): the 110/112/116/120/121 DeathSound rows.
             NpcKind::SkeletonArcher => "NPC_Killed_2",
-            NpcKind::VileSpit => "NPC_Killed_9",
             NpcKind::TheHungryII => "NPC_Killed_12",
             NpcKind::ChaosElemental => "NPC_Killed_6",
-            // W4-d35 (E): the 101/102/103/104/109 DeathSound rows.
-            NpcKind::Clinger => "NPC_Killed_1",
             NpcKind::AnglerFish => "NPC_Killed_1",
             NpcKind::GreenJellyfish => "NPC_Killed_28",
             NpcKind::Werewolf => "NPC_Killed_1",
@@ -5228,7 +5171,6 @@ impl NpcKind {
             // W4-d35 (C): the 85/86/93/94/95 DeathSound rows.
             NpcKind::Mimic => "NPC_Killed_6",
             NpcKind::Unicorn => "NPC_Killed_18",
-            NpcKind::GiantBat => "NPC_Killed_4",
             NpcKind::Corruptor => "NPC_Killed_1",
             NpcKind::DiggerHead => "NPC_Killed_1",
             // W4-d35 (B): the 79/80/82/83/84 DeathSound rows.
@@ -5727,8 +5669,9 @@ impl NpcKind {
             NpcKind::Wraith => true,
             // W4-d35 (C): the 94 noGravity flyers (kb>0).
             NpcKind::Corruptor => true,
-            // W4-d35 (E): the 102/103 noGravity flyers (kb>0).
-            NpcKind::AnglerFish
+            // W4-d35 (E): the 101/102/103 noGravity flyers (kb>0).
+            NpcKind::Clinger
+            | NpcKind::AnglerFish
             | NpcKind::GreenJellyfish => true,
             // W4-d35 (G): the 137 noGravity flyers (kb>0).
             NpcKind::Gastropod => true,
@@ -5737,13 +5680,9 @@ impl NpcKind {
             // kb 0.2 `:9163`). The ManEater (43) writes noGravity but kb 0
             // (`:9304`) — the Y-pop selector never reaches it (leech precedent).
             NpcKind::CursedSkull => true,
-            // W4-d34: the Harpy's aiStyle-14 head write (`NPC.cs:22851`, kb 0.6
-            // `:9369`). The Bone Serpent writes noGravity but kb 0 (`:9239`) —
-            // the Y-pop selector never reaches it (the leech precedent).
-            NpcKind::Harpy => true,
             // W4-d34 (phase 3): the CorruptGoldfish's `noGravity = true`
             // (`NPC.cs:9491`, kb 1 — no row), the Vulture's aiStyle-17 head
-            // write (`:24024`, kb 0.8 `:9562` — the live perch clear rides
+            // write (`:24168`, kb 0.8 `:9602` — the live perch clear rides
             // `live_no_gravity` via `axis_style17`) and the BlueJellyfish's
             // `noGravity = true` (`:9584`, kb 1 — no row). The Snatcher (56)
             // writes noGravity but kb 0 (`:9485`) — the Y-pop selector never
@@ -7526,7 +7465,7 @@ impl NpcKind {
             NpcKind::LavaSlime | NpcKind::CorruptSlime | NpcKind::Crimslime
             | NpcKind::SpikedIceSlime => 1.1,
             // I4-4 — 204 Spiked Jungle Slime `scale = 1.15f`
-            // (`NPC.cs:11611`); 24x18 -> 27x20.
+            // (`NPC.cs:11659`); 24x18 -> 27x20.
             NpcKind::SpikedJungleSlime => 1.15,
             NpcKind::IlluminantSlime => 1.05,
             // W4-f18 batch 4 — the cultist archers' shooter-default 1f
@@ -7876,7 +7815,7 @@ impl NpcKind {
             // (`SetDefaults` cases 51/60/66: width 22, height 18).
             NpcKind::JungleBat => (22.0, 18.0),
             NpcKind::Hellbat => (24.0, 19.0),
-            // `NPC.cs:9624-9638` (type 66): `base.width = 28;
+            // `NPC.cs:9664-9668` (type 66): `base.width = 28;
             // base.height = 48;` with no `scale` row — the demon box, not
             // the bat 22x18 (I4-5).
             NpcKind::VoodooDemon => (28.0, 48.0),
@@ -9769,19 +9708,21 @@ impl NpcKind {
     }
 
     /// `NPC.hide` (`NPC.cs:6519`) static `SetDefaults` rows. The C# has SIX:
-    /// `:14098`/`:14116`/`:14138`/`:14173` (the Moon Lord 396/397/398/401),
-    /// `:14663` (the Flying Dutchman Cannon 492) and `:16010` (the Eternia
+    /// `:14138`/`:14157`/`:14178`/`:14214` (the Moon Lord 396/397/398/401),
+    /// `:14703` (the Flying Dutchman Cannon 492) and `:16050` (the Eternia
     /// Crystal 548). This port models five of them. 492 is deliberately
-    /// omitted: C# draws it INSIDE the 491 ship arm (`Main.cs:24684-24688`),
+    /// omitted: C# draws it INSIDE the 491 ship arm (`Main.cs:25249-25265`),
     /// while the port draws it through its own dedicated arm, so hiding it
     /// here would erase the sprite (moving it into the 491 arm is a
     /// follow-up, docs/ANALYSIS.md).
     /// The Moon Lord trio is drawn by `DrawCacheNPCsMoonMoon` before the
     /// walls (`Main.cs:63271`); the 548 crystal by
     /// `DrawCacheNPCsBehindNonSolidTiles` (`Main.cs:63279`); the 401 leech
-    /// blob has no draw arm at all. The AI-driven `hide` rows (421
-    /// `ai[0] == 5` and 415 while its rider 416 exists) are not modelled
-    /// yet.
+    /// blob has no draw arm at all. The AI-driven `hide` rows are modelled:
+    /// 421 writes `self.hide = self.ai[0] == 5.0` in npc.rs's aiStyle-121
+    /// arm (`NPC.cs:37597-37620`), and the 415 mount is hidden by the
+    /// carrier-link pre-pass while an active 416 rider links to it
+    /// (`NPC.cs:59106-59117`, world_sim/npcs.rs).
     pub fn hide_default(self) -> bool {
         matches!(
             self,
@@ -13892,6 +13833,32 @@ mod f336_audit_tests {
     #[test]
     fn c1035_vampire_has_a_single_six_cap_row() {
         assert_eq!(NpcKind::Vampire.ai3_walk_speed(), Some(6.0));
+    }
+
+    /// c9527/c9530 — the aiStyle-3 walkers of the num84 group
+    /// (`NPC.cs:58284-58418`) and the num108 caps (`:59001-59082`).
+    #[test]
+    fn c9527_ai3_walk_speed_covers_num84_and_num108_walkers() {
+        for (kind, cap) in [
+            (NpcKind::GoblinScout, 1.5),
+            (NpcKind::PossessedArmor, 1.5),
+            (NpcKind::FlyingSnake, 1.5),
+            (NpcKind::GraniteGolem, 1.5),
+            (NpcKind::SporeSkeleton, 1.5),
+            (NpcKind::Medusa, 1.5),
+            (NpcKind::Fritz, 4.0),
+            (NpcKind::Nailhead, 0.75),
+            (NpcKind::Psycho, 3.75),
+            (NpcKind::ThePossessed, 3.25),
+            (NpcKind::VortexRifleman, 6.0),
+            (NpcKind::VortexSoldier, 4.0),
+            (NpcKind::RockGolem, 0.9),
+            (NpcKind::MaggotZombie, 0.8),
+            (NpcKind::MossZombie, 0.85),
+            (NpcKind::BloodZombie, 2.0),
+        ] {
+            assert_eq!(kind.ai3_walk_speed(), Some(cap), "{kind:?}");
+        }
     }
 
     /// F336 c1036/c1038 — the collapsed `size()` rows keep the C# SetDefaults

@@ -2017,12 +2017,10 @@ fn hammer_tile_hit(
                         day_time: app.world.day_time,
                         player_life_max: p.max_hp,
                         luck: p.luck(),
-                        underworld_for_bats: false,
                         flags: crate::spawner::SpawnFlags::default(),
                         bound_goblin_ok: false,
                         bound_wizard_ok: false,
                         bound_mech_ok: false,
-                        below_deep_dungeon: false,
                         invaders: false,
                         downed_golem: false,
                         downed_martians: false,
@@ -9898,9 +9896,13 @@ fn item_use_arms(
             app.mine_timer = 0.0;
             app.mining_can_hit_walls = true;
         }
-        // `:45635-45638` — `releaseUseItem` sets the pound latch (the
-        // release tick and every tick after, until a pound consumes it).
-        if in_reach && app.mine_released {
+        // `:46109-46112` — `if (releaseUseItem) poundRelease = true;` runs
+        // AFTER `Player.cs:43239` overwrote `releaseUseItem = !controlUseItem`,
+        // so the forced autoReuse release (`mine_released`) never reaches the
+        // pound latch: while the use button is held `releaseUseItem` is false
+        // and the latch cannot re-arm (`:46787` clears it). Only a released
+        // tick (`!effective_use_after`) arms it.
+        if in_reach && !effective_use_after {
             app.pound_release = true;
         }
         // `:45639-45643` — the wall pass: the finder + the hit gate +
@@ -11474,12 +11476,10 @@ fn bulb_summon_plantera(app: &mut App, bx: i32, by: i32, key: Option<crate::app:
         screen_players: &[],
         day_time: app.world.day_time,
         player_life_max: 100,
-        underworld_for_bats: false,
         flags: crate::spawner::SpawnFlags::default(),
         bound_goblin_ok: false,
         bound_wizard_ok: false,
         bound_mech_ok: false,
-        below_deep_dungeon: false,
         invaders: false,
         downed_golem: false,
         downed_martians: false,
@@ -11572,12 +11572,10 @@ fn tombstone_ghost_summon(
             day_time: app.world.day_time,
             player_life_max: p.max_hp,
             luck: p.luck(),
-            underworld_for_bats: false,
             flags: crate::spawner::SpawnFlags::default(),
             bound_goblin_ok: false,
             bound_wizard_ok: false,
             bound_mech_ok: false,
-            below_deep_dungeon: false,
             invaders: false,
             downed_golem: false,
             downed_martians: false,
@@ -11760,7 +11758,7 @@ pub(crate) fn play_kill_fail_cue(app: &mut App, tx: i32, ty: i32) {
     // `WorldGen.cs:64337` - `AttemptFossilShattering(i, j, tileCache, fail)`
     // runs on every fail tick BEFORE the `if (fail)` branch; `fail: true` keeps
     // the above-centre cell at `maxValue = 15` (`:64128`, c24184/c24190).
-    block_swap::attempt_fossil_shattering(app, tx, ty, &t, true);
+    block_swap::attempt_fossil_shattering(app, tx, ty, &t, true, false);
     // `WorldGen.cs:64338-64343` - `if (fail) { if (Main.netMode != 1 &&
     // TileID.Sets.IsShakeable[tile.type]) ShakeTree(i, j); ... }`: a net client
     // (`Main.netMode == 1`) skips ShakeTree (c24191). `genRand` IS `Main.rand`
@@ -11833,6 +11831,21 @@ fn pot_gore_drain(app: &mut App, kill: &edit::TileKill) {
             app.rngs.stream(crate::app::RngKey::UpdatePlayers),
             &app.world,
         );
+    }
+    // Kind 653 (echo pot) runs the same gore switch before its item ladder
+    // (`WorldGen.cs:57434-57510` precedes the `type == 653` block
+    // `:57511-57566`); it carries no PotEvent, its drop rides `object_drops`.
+    for drop in &kill.object_drops {
+        if drop.tile_kind == 653 {
+            crate::world_gore_b::pot_break_gores(
+                drop.style,
+                drop.x,
+                drop.y,
+                &mut app.gore,
+                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                &app.world,
+            );
+        }
     }
 }
 
@@ -12017,6 +12030,7 @@ pub(crate) fn item_use_visuals_tick(app: &mut App) {
                 item_location,
                 item_scale: scale,
                 grav_dir: 1.0,
+                pose: crate::player_dust_use::SwungPathPose::from_player(p),
                 melee_enchant: p.melee_enchant,
                 frost_burn: p.frost_burn,
                 magma_stone: p.magma_stone,
@@ -12154,7 +12168,7 @@ pub(crate) fn break_tile_no_item(app: &mut App, tx: i32, ty: i32) {
 /// modelled in the port (documented): the flower-boots ×10000 multiplier (no
 /// accessory state), the graveyard 606 swap, and 637's 653/654 pair (no
 /// `NpcKind` rows). The NPC caps are the C# `CountNPCS` checks.
-fn kill_tile_drop_bait(app: &mut App, hit: &HitCell, use_global: bool) {
+pub(crate) fn kill_tile_drop_bait(app: &mut App, hit: &HitCell, use_global: bool) {
     // `KillTile_DropBait` runs inside the item-check swap on the
     // `UpdatePlayers` stream; the replicated message reader runs outside every
     // `SwapRandom`, so its rolls ride the bare global stream
@@ -12318,28 +12332,33 @@ pub(crate) fn break_tile_fail(
     ty: i32,
     hit: Option<HitCell>,
     dust_tile: Option<tr_core::tile::Tile>,
+    use_global: bool,
 ) {
+    // c2498 — the `17` reader's fail arms run outside every `SwapRandom`
+    // (`Netplay.UpdateInMainThread`, `Main.cs:17170`), so `Main.rand` is the
+    // bare global stream there; the local tick (`break_tile_inner`) keeps the
+    // `UpdatePlayers` stream of `Player.ItemCheck` (`Main.cs:17754`).
     // `KillTile_PlaySounds(i, j, fail: true, tileCache)` (`:63558`): the
-    // 147/224 arm's `genRand.Next(2)` rolls on the `UpdatePlayers` stream
+    // 147/224 arm's `genRand.Next(2)` rolls on `Main.rand`
     // (c24877 — the pinned wrapper drew nothing).
     if let Some(hit) = &hit {
-        let sounds = edit::kill_tile_sound_with_rng(
-            hit.kind,
-            hit.frame_x,
-            true,
-            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-        );
+        let rng = if use_global {
+            app.rngs.global()
+        } else {
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers)
+        };
+        let sounds = edit::kill_tile_sound_with_rng(hit.kind, hit.frame_x, true, rng);
         let (px, py) = (tx as f32 * TILE_PX, ty as f32 * TILE_PX);
         for cue in [sounds.primary, sounds.extra, sounds.shatter]
             .into_iter()
             .flatten()
         {
-            app.audio.play_kill_cue(
-                cue,
-                px,
-                py,
-                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-            );
+            let rng = if use_global {
+                app.rngs.global()
+            } else {
+                app.rngs.stream(crate::app::RngKey::UpdatePlayers)
+            };
+            app.audio.play_kill_cue(cue, px, py, rng);
         }
     }
     // `KillTile_GetTileDustAmount(fail: true, tile)` — the 3-dust fail burst
@@ -12349,7 +12368,11 @@ pub(crate) fn break_tile_fail(
     if let Some(t) = dust_tile.as_ref().filter(|t| !matches!(t.kind, 470 | 475)) {
         let ctx = app.spawn_ctx();
         let mut gen_rng = app.world.frame_rng.clone();
-        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+        let rng = if use_global {
+            app.rngs.global()
+        } else {
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers)
+        };
         crate::world_dust_tile::tile_break_burst(
             rng,
             &mut gen_rng,
@@ -12369,7 +12392,7 @@ pub(crate) fn break_tile_fail(
     // `if (fail)` branch. The pre-kill tile is read here: the replicated host
     // suppresses the dust (`dust_tile` is None) but the shatter still runs.
     if let Some(t) = app.world.tile(tx, ty).filter(|t| t.active()).copied() {
-        block_swap::attempt_fossil_shattering(app, tx, ty, &t, true);
+        block_swap::attempt_fossil_shattering(app, tx, ty, &t, true, use_global);
     }
     // `:63715-63734` — the fail-tick type conversions.
     if let Some(cell) = app.world.tile_mut(tx, ty) {
@@ -12421,7 +12444,7 @@ pub(crate) fn replicated_break_fail(
         .tile(tx, ty)
         .filter(|t| t.active() && spawn_dust)
         .copied();
-    break_tile_fail(app, tx, ty, hit, dust_tile);
+    break_tile_fail(app, tx, ty, hit, dust_tile, true);
 }
 
 /// `WorldGen.TileFrame`'s falling check (`WorldGen.cs:81380`) +
@@ -12514,7 +12537,7 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
     let dust_tile = app.world.tile(tx, ty).filter(|t| t.active()).copied();
     app.queue_map_ring(tx, ty);
     if breakability == 1 {
-        break_tile_fail(app, tx, ty, hit, dust_tile);
+        break_tile_fail(app, tx, ty, hit, dust_tile, false);
         return;
     }
     // c2708 — C# `KillTile` order (`WorldGen.cs:64145-64550`):
@@ -12622,7 +12645,7 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
         // carries the fossil 404 kind. The helper is re-entrancy-guarded (the
         // C# `fossilBreak` static).
         if let Some(t) = &dust_tile {
-            block_swap::attempt_fossil_shattering(app, tx, ty, t, false);
+            block_swap::attempt_fossil_shattering(app, tx, ty, t, false, false);
         }
         // W4-c42 final: `PressurePlateHelper.DestroyPlate` runs inside
         // `KillTile_GetItemDrops` (`WorldGen.cs:65943-65960`, case 428) called
@@ -13145,7 +13168,7 @@ pub(crate) fn replicated_break(
     // `KillTile_PlaySounds` (`WorldGen.cs:63556-63559`): `!dedServ` — the
     // listen-server host plays, a dedicated server would not (the port is
     // always a listen host).
-    let sounds = edit::kill_tile_sound(hit.kind, hit.frame_x, false);
+    let sounds = edit::kill_tile_sound_with_rng(hit.kind, hit.frame_x, false, app.rngs.global());
     let (px, py) = (tx as f32 * TILE_PX, ty as f32 * TILE_PX);
     for cue in [sounds.primary, sounds.extra, sounds.shatter]
         .into_iter()
@@ -13503,6 +13526,20 @@ pub(crate) fn replicated_break(
             app.rngs.global(),
             &app.world,
         );
+    }
+    // Kind 653's echo pot runs the same switch before its item ladder
+    // (`WorldGen.cs:57434-57510` / `:57511-57566`).
+    for drop in &kill.object_drops {
+        if drop.tile_kind == 653 {
+            crate::world_gore_b::pot_break_gores(
+                drop.style,
+                drop.x,
+                drop.y,
+                &mut app.gore,
+                app.rngs.global(),
+                &app.world,
+            );
+        }
     }
     // `CheckOrb` case 31 (`WorldGen.cs:54772` → `:54885`): the host (netMode
     // != 1) fires SMASHING_POPPET; the client clears the core flag silently.
@@ -14015,7 +14052,12 @@ fn resolve_edit_kills_on_stream(
         // placement `KillTile` records (`hit_cells`, the pre-kill tile the
         // core snapshotted), before the check cues and the drops.
         for &(hx, hy, tile) in &kill.hit_cells {
-            let sounds = edit::kill_tile_sound(tile.kind, tile.frame_x, false);
+            let sounds = edit::kill_tile_sound_with_rng(
+                tile.kind,
+                tile.frame_x,
+                false,
+                app.rngs.stream(key),
+            );
             for cue in [sounds.primary, sounds.extra, sounds.shatter]
                 .into_iter()
                 .flatten()
@@ -19190,6 +19232,11 @@ fn resolve_melee_strike(
                 // `Player.cs:44855` — `StrikeNPC`'s `hitDirection` is the
                 // player's `direction` (facing), not a centre comparison.
                 let strike_dir = app.player.as_ref().map_or(1, |p| p.facing);
+                // `NPC.cs:82201` -> `NetMessage.cs:104-108`: the strike's `28`
+                // cascade sends the priority `23` with the PRE-hit life
+                // (`StrikeNPC_Inner`, `NPC.cs:82210`, applies the damage after
+                // the send).
+                let pre_hit_hp = app.npcs[idx].hp;
                 let landed = crate::npc::Npc::strike_melee_with_hit_direction(
                     &mut app.npcs, idx, dmg, kb, crit, Some(me), expert, strike_dir, rng,
                 );
@@ -19307,7 +19354,7 @@ fn resolve_melee_strike(
                 // `hitDirection` is the player's `direction` (`Player.cs:44855`).
                 if landed {
                     let facing = app.player.as_ref().map_or(1, |p| p.facing);
-                    app.send_npc_strike(idx, raw_dmg, kb, crit, facing > 0, dealt);
+                    app.send_npc_strike(idx, raw_dmg, kb, crit, facing > 0, dealt, pre_hit_hp);
                 }
                 // `NPC.StrikeNPC`'s sound section (`NPC.cs:81490-81554`,
                 // S1-E-21 wave C + W4-c13): the type-1 voice-override
@@ -23989,20 +24036,20 @@ mod tests {
         let mut log = Vec::new();
         // Use 1 (state 0): the single card.
         hold_cd(&mut app, screen, 1, &mut log);
-        assert_eq!(cards(&app), 1, "state 0 fires one card (:49213)");
+        assert_eq!(cards(&app), 1, "state 0 fires one card (:49820)");
         assert_eq!(app.player.as_ref().unwrap().killing_card_fire_type, 1);
         // Run the cadence out to the next shot (useTime 20).
         hold_cd(&mut app, screen, 20, &mut log);
         // Use 2 (state 1): forward + back → 3 total.
-        assert_eq!(cards(&app), 3, "state 1 adds two (:49217-49218)");
+        assert_eq!(cards(&app), 3, "state 1 adds two (:49824-49825)");
         assert_eq!(app.player.as_ref().unwrap().killing_card_fire_type, 2);
         hold_cd(&mut app, screen, 20, &mut log);
         // Use 3 (state 2): the six-card fan → 9 total.
-        assert_eq!(cards(&app), 9, "state 2 adds six (:49227-49235)");
+        assert_eq!(cards(&app), 9, "state 2 adds six (:49834-49842)");
         assert_eq!(app.player.as_ref().unwrap().killing_card_fire_type, 3);
         hold_cd(&mut app, screen, 20, &mut log);
         // Use 4 (state 3): the recall — no new card, all nine return.
-        assert_eq!(cards(&app), 9, "state 3 spawns nothing (:49238-49253)");
+        assert_eq!(cards(&app), 9, "state 3 spawns nothing (:49845-49860)");
         assert_eq!(app.player.as_ref().unwrap().killing_card_fire_type, 0, "wraps >3 → 0");
         let returning = app
             .projectiles
@@ -24011,11 +24058,11 @@ mod tests {
             .filter(|p| p.active && p.kind == crate::projectile::DEAD_CELLS_KILLING_DECK_CARD)
             .filter(|p| p.ai[0] == 2.0 && p.vel == Vec2::ZERO)
             .count();
-        assert_eq!(returning, 9, "every card takes ai0=2 / velocity 0 (:49245-49246)");
+        assert_eq!(returning, 9, "every card takes ai0=2 / velocity 0 (:49852-49853)");
     }
 
     /// W4-d12 FINAL item 3 — the state-3 pre-check's NO-active-gate census
-    /// (`Player.cs:49195-49203`): a DEAD stuck card (ai0=1, the victim died
+    /// (`Player.cs:49798-49814`): a DEAD stuck card (ai0=1, the victim died
     /// under it) still counts as outbound, so the cycle stays at 3 and the
     /// recall fires on it too — the dead card takes ai0=2 (and its inline
     /// Damage lands one more ×1.5 hit, pinned at the pool level by
@@ -24045,22 +24092,22 @@ mod tests {
         assert_eq!(
             app.projectiles.slots().iter().filter(|p| p.active && p.kind == crate::projectile::DEAD_CELLS_KILLING_DECK_CARD).count(),
             0,
-            "no fresh card — the pre-check kept the cycle at 3 (:49198 no active gate)"
+            "no fresh card — the pre-check kept the cycle at 3 (:49804 no active gate)"
         );
-        assert_eq!(app.projectiles.slots()[card].ai[0], 2.0, "the dead card was recalled (:49246)");
+        assert_eq!(app.projectiles.slots()[card].ai[0], 2.0, "the dead card was recalled (:49853)");
         assert_eq!(app.player.as_ref().unwrap().killing_card_fire_type, 0, "3 → wrap 0");
         // The next state-0 use fires the fresh single.
         hold_cd(&mut app, screen, 20, &mut log);
         assert_eq!(
             app.projectiles.slots().iter().filter(|p| p.active && p.kind == crate::projectile::DEAD_CELLS_KILLING_DECK_CARD).count(),
             1,
-            "the cycle reset — state 0 fires one card (:49213)"
+            "the cycle reset — state 0 fires one card (:49820)"
         );
     }
 
     #[test]
     fn s1_p_i15_the_remix_snowball_cannon_saves_half_its_ammo() {
-        // `Player.cs:53659-53661`: on a REMIX world the Snowball Cannon 1319
+        // `Player.cs:54326-54329`: on a REMIX world the Snowball Cannon 1319
         // saves 1/2 its snowballs; on a plain world it drains every shot. The
         // gate is `World.seeds` (`SeedFlags::REMIX`), threaded through
         // `VolleyWindows::remix_world`. Both rigs share one seed, so the
@@ -24085,10 +24132,12 @@ mod tests {
         let plain = run(false);
         let remix = run(true);
         assert_eq!(plain, 60, "a plain world drains every snowball");
-        // The mirror: per shot the remix arm's `Next(2)` (save on 0) is the
-        // shooter's ONLY `UpdatePlayers` draw — the crit rolls per-hit on
-        // `UpdateProjectiles` (S1-P-i11's spawn→hit move; the gate dropped
-        // the wire's old throw-time `crit_roll` from this mirror).
+        // The mirror: per shot the remix arm's `Next(2)` (save on 0) is
+        // followed by the Snowball Cannon's own two velocity-jitter draws
+        // (`Next(-40, 41)` per axis, `Player.cs:48009-48014`); the crit
+        // rolls per-hit on `UpdateProjectiles` (S1-P-i11's spawn→hit move;
+        // the gate dropped the wire's old throw-time `crit_roll` from this
+        // mirror).
         let mut mirror = tr_core::UnifiedRandom::new(0x5190_0519);
         let drains = (0..60)
             .filter(|_| {
@@ -24102,21 +24151,21 @@ mod tests {
             .count();
         assert_eq!(
             remix as usize, drains,
-            "the remix drain count is the mirrored Next(2) stream's"
+            "the remix drain count is the mirrored Next(2) + jitter stream's"
         );
         assert!(remix < 60, "the remix arm saved at least once");
     }
 
     #[test]
     fn test_DW_4_3_the_ammo_slots_mode_picks_alternately_behind_the_offset() {
-        // `Player.cs:53685-53725` + `:53569-53577`: with a cycling mode granted
+        // `Player.cs:54352-54392` + `:54235-54244`: with a cycling mode granted
         // the pick rotates behind the offset, and every successful pick without
         // `dontConsume` advances it. Two arrow stacks in the ammo slots: the
         // picks alternate 0/1/0/1 as the offset grows and wraps modulo the
         // count — the drain shows which stack was picked.
         let mut app = shooter_rig(435, "Cobalt Repeater", &[(0, 40, 12), (1, 40, 12)]);
         app.equip.misc_equips[0] = crate::item::ItemSlot {
-            kind: 6168, // the Ammo Cycler → AmmoSlots (`Player.cs:14528-14544`)
+            kind: 6168, // the Ammo Cycler → AmmoSlots (`Player.cs:14621-14636`)
             name: "Ammo Cycler",
             count: 1,
             prefix: 0,
@@ -24138,7 +24187,7 @@ mod tests {
 
     #[test]
     fn test_DW_4_3_the_cycling_cooldown_expires_and_resets_the_offset() {
-        // `Player.cs:53569-53575` + `Update_AmmoCycler` (`:28419-28426`): each
+        // `Player.cs:54235-54244` + `Update_AmmoCycler` (`:28635-28641`): each
         // successful non-dontConsume pick arms `cooldown = useAnimation + 120`
         // and advances the offset; the per-tick pass decrements the cooldown and
         // resets the offset at zero — so an idle cycler returns to the first
@@ -24155,7 +24204,7 @@ mod tests {
         mastery_tick(&mut app);
         hold(&mut app, screen, 26, &mut log);
         // The Cobalt Repeater's `useAnimation` 23 (`itemdata.rs` — the vanilla's
-        // `Item.cs:6488-6505`), so the cycler's cooldown is 23 + 120 ticks.
+        // `Item.cs:5631-5646`), so the cycler's cooldown is 23 + 120 ticks.
         {
             let p = app.player.as_ref().unwrap();
             assert_eq!(p.ammo_cycling.cooldown, 143, "useAnimation + 120");
@@ -24169,7 +24218,7 @@ mod tests {
             let p = app.player.as_ref().unwrap();
             assert_eq!((p.ammo_cycling.cooldown, p.ammo_cycling.offset), (1, 1));
         }
-        // The expiring tick resets the offset (`Player.cs:28419-28426`).
+        // The expiring tick resets the offset (`Player.cs:28635-28641`).
         app.player.as_mut().unwrap().ammo_cycling.tick();
         {
             let p = app.player.as_ref().unwrap();
@@ -24195,7 +24244,7 @@ mod tests {
         // their sprays always come out of the first matching stack. The offset
         // here is armed to a value that WOULD rotate a normal weapon to the
         // second stack (`5 % 2 == 1`).
-        // The Clentaminator's own volley is anim 30 / useTime 5 (`Item.cs:10501-10516`
+        // The Clentaminator's own volley is anim 30 / useTime 5 (`Item.cs:8988-9001`
         // → `itemdata.rs`): the style-5 `num` bump makes the max 31, so 6 shots
         // at the ticks 30/25/20/15/10/5, of which the first consumes —
         // `:53667`'s `itemAnimation < itemAnimationMax - useTime` window is
@@ -24767,7 +24816,14 @@ mod tests {
         assert!(app.cursor_item_icon_enabled, "the mining latch (:45622)");
         assert_eq!(app.item_icon_cache_kind, 1, "the cache tool kind");
         assert_eq!(app.item_icon_cache_time, 10, "ItemIconCacheUpdate");
-        assert_eq!(app.item_icon_cache_pos, app.mouse_pos, "the cache pos");
+        let screen = Vec2::new(app.screen_size().0, app.screen_size().1);
+        let half = screen * 0.5;
+        let expected = half + (app.mouse_pos - half) / app.render_zoom(screen);
+        assert_eq!(
+            app.item_icon_cache_pos,
+            Vec2::new((expected.x as i32) as f32, (expected.y as i32) as f32),
+            "the cache pos (SetZoom_MouseInWorld basis)"
+        );
         // The wiring tools ride the same seam (:46756-46760): the Wrench
         // 509 (tileBoost 20) latches the same way.
         let mut app = mining_app(World::new("t".into(), 64, 800), 30, 260);
@@ -25748,7 +25804,7 @@ mod tests {
     // The C# chain: `ItemCheck_UseMiningTools` (`Player.cs:45584`) → the
     // hammer arm (`:45665-45704`), `TryPoundingTile` (`:45969-46311`),
     // `TryFindingWallToHammer`/`TryHittingWall`/`PickWall`
-    // (`:45832-45967`). The pound latch (`poundRelease`, `:1502`) sets on
+    // (`:46384-46431`). The pound latch (`poundRelease`, `:1486`) sets on
     // the release (`:45635-45638`) and is consumed by the next press's
     // mining tick. WRITTEN, NOT RUN (code-only mode).
 
@@ -25764,12 +25820,11 @@ mod tests {
     /// latch, `Player.cs:42829` — after a held swing the FIRST release frame
     /// still writes false from `prev_mine_down = true`), press `press`
     /// frames (the first action tick lands ONE pound), then release and run
-    /// `hold` frames to drain the swing. (M3 sync: the Copper Hammer is
-    /// `autoReuse` (`Item.cs:31417` → `SetDefaults1(7)` `:1396`), so the
-    /// landed i12 `AutoReuseLogic` forces `releaseUseItem` every HELD tick
-    /// (`:52885`) and a held hammer keeps pounding at the useTime cadence —
-    /// the drain phase must be RELEASED to land exactly one pound per
-    /// cycle, the vanilla quick-click shape.)
+    /// `hold` frames to drain the swing. (The Copper Hammer is `autoReuse`
+    /// (`Item.cs:31417` → `SetDefaults1(7)` `:1396`), but the autoReuse
+    /// forced release is overwritten by `releaseUseItem = !controlUseItem`
+    /// (`Player.cs:43239`) before the pound latch (`:46109-46112`), so a HELD
+    /// hammer cannot re-arm the latch — only a released tick arms it.)
     fn pound_cycle(app: &mut App, hold: usize, press: usize) {
         // Drain the previous swing RELEASED first (>= 2 frames for the
         // latch), then the fresh press lands one pound on its first
@@ -25780,13 +25835,12 @@ mod tests {
         mine_frames(app, press);
     }
 
-    /// S1-P-i31 — the pound latch gates `TryPoundingTile` (`:45971`).
-    /// (M3 sync re-derivation: the Copper Hammer is `autoReuse`
-    /// (`Item.cs:31417` → `SetDefaults1(7)` `:1396`), so the landed i12
-    /// `AutoReuseLogic` forces `releaseUseItem` every held tick (`:52885`)
-    /// and the `:45635-45638` arm re-arms `poundRelease` continuously — a
-    /// HELD hammer pounds at the useTime cadence (vanilla autoswing). A
-    /// quick release+press lands exactly ONE pound per press.)
+    /// S1-P-i31 — the pound latch gates `TryPoundingTile` (`:46448`).
+    /// The latch is armed by a RELEASED tick only: `:46109-46112` reads
+    /// `releaseUseItem`, which `Player.cs:43239` overwrote to
+    /// `!controlUseItem` — so a held autoReuse hammer (the forced release at
+    /// `:53548` is overwritten before `ItemCheck_UseMiningTools` runs) cannot
+    /// re-arm it and pounds exactly ONCE per release+press.
     #[test]
     fn s1_p_i31_the_pound_needs_a_release_then_a_press() {
         let mut app = hammer_world_at(1, 30, 260);
@@ -25811,12 +25865,15 @@ mod tests {
         mine_frames(&mut app, 3);
         let t = app.world.tile(30, 260).unwrap();
         assert!(!t.half_brick() && t.slope() == 1, "the second press cycles to slope 1");
-        // The HELD autoReuse hammer keeps pounding (`:52885` forces the
-        // release latch every tick → `:45635` re-arms it): 120 held frames
-        // advance the cycle past slope 1.
+        // The HELD autoReuse hammer cannot re-arm the latch: `:43239` writes
+        // `releaseUseItem = !controlUseItem` before `:46109-46112`, so 120
+        // held frames leave the tile at slope 1 (no pound until a release).
         mine_frames(&mut app, 120);
         let t = app.world.tile(30, 260).unwrap();
-        assert!(t.slope() > 1 || t.half_brick(), "the held autoReuse hammer cycles on");
+        assert!(
+            !t.half_brick() && t.slope() == 1,
+            "the held autoReuse hammer never re-arms the pound latch"
+        );
     }
 
     /// S1-P-i31 — the full cycle over repeated presses: flat → half →
@@ -26104,10 +26161,10 @@ mod tests {
         );
     }
 
-    /// S1-P-i31 — the wall pass (`Player.cs:45832-45967`): the hammer on an
+    /// S1-P-i31 — the wall pass (`Player.cs:46384-46431`): the hammer on an
     /// exposed HOUSE wall accumulates `(int)(35 * 1.5) = 52` per hit in the
     /// WALL book; two hits (104 ≥ 100) break it and drop the wall item.
-    /// The cadence is `useTime / 2` (`:45913`).
+    /// The cadence is `useTime / 2` (`:46390`).
     #[test]
     fn s1_p_i31_the_hammer_breaks_an_exposed_house_wall() {
         let mut w = World::new("wall".into(), 64, 800);
@@ -26132,7 +26189,7 @@ mod tests {
         );
     }
 
-    /// S1-P-i31 — `CanPlayerSmashWall` (`Player.cs:45917-45940`): an
+    /// S1-P-i31 — `CanPlayerSmashWall` (`Player.cs:46394-46417`): an
     /// INTERIOR unsafe wall (every 3×3 neighbour the same unsafe wall)
     /// refuses the hammer; the same wall at the patch edge breaks.
     #[test]
@@ -26166,7 +26223,7 @@ mod tests {
     }
 
     /// S1-P-i31 — the locked golden door refuses the pound and KEEPS the
-    /// latch (`Player.cs:45989-45998`): the stone under a locked door never
+    /// latch (`Player.cs:46466-46469`): the stone under a locked door never
     /// half-bricks, and the latch survives for the next tick.
     #[test]
     fn s1_p_i31_the_locked_door_refuses_the_pound() {
@@ -26191,14 +26248,14 @@ mod tests {
     }
 
     /// W4-e20 research-71 §3b.4 — the track hammer arm
-    /// (`Player.cs:46056-46062` → `Minecart.FrameTrack(pound: true)`, mute
+    /// (`Player.cs:46533-46539` → `Minecart.FrameTrack(pound: true)`, mute
     /// FALSE): a straight front with ONE left neighbour (mask 2, options
     /// {3, 15, 23, 25}) pounds to the first same-type dead end — bumper 3 —
-    /// and the `(pound & flag4) && !mute` fail-kill (`Minecart.cs:1163-1166`)
+    /// and the `(pound & flag4) && !mute` fail-kill (`Minecart.cs:1178-1181`)
     /// fires: the Item52 cue draws EXACTLY ONE `Next(-6, 7)` pitch on the
     /// caller's stream (`LegacySoundPlayer.cs:610-634` default arm; the
     /// `GetRandomPitch` NextFloat rides the audio-only `sound_style_random`,
-    /// `SoundEngine.cs:99`). The latch clears (`:46310`). The cue pin runs
+    /// `SoundEngine.cs:99`). The latch clears (`:46787`). The cue pin runs
     /// the seam directly on a fresh stream (the mining rig's swing draws
     /// would mask the exact position); the press pin is behavioural.
     #[test]
@@ -26244,22 +26301,22 @@ mod tests {
         mine_frames(&mut app, 3);
         assert_eq!(app.world.tile(30, 260).unwrap().frame_x, 3, "1 → 3, the dead-end bumper");
         assert_eq!(app.world.tile(30, 260).unwrap().frame_y, -1);
-        // `:46310` clears the latch, but the SAME tick's tail sets it again:
-        // `if (releaseUseItem) poundRelease = true` (`:45635-45638`) and the
-        // held autoReuse hammer forces `releaseUseItem = true`
-        // (`:52883-52885`). Holding the button therefore leaves it armed.
+        // `:46787` clears the latch, and the held autoReuse tick does NOT
+        // re-arm it: `:43239` writes `releaseUseItem = !controlUseItem`
+        // before `:46109-46112`, so while the button is held it stays false.
         assert!(
-            app.pound_release,
-            "the held autoReuse release re-arms the cleared latch"
+            !app.pound_release,
+            "the held autoReuse tick leaves the cleared latch un-armed"
         );
     }
 
     /// W4-e20 research-71 §3b.4 — the unchanged pound draws NOTHING: an
-    /// isolated track (mask 0, options {0}) refuses at the count gate — one
-    /// same-type dead end, `through < 2 && dead_end < 2`
-    /// (`Minecart.cs:1069-1072`) — no write, `flag4` never reached, no
-    /// `KillTile(fail: true)`, no cue (`:1163`). The latch still clears
-    /// (`Player.cs:46310`). The no-cue condition is pinned at the module
+    /// isolated track (mask 0, options {0, 20} — frame 0 is the same-type
+    /// dead end, frame 20 is another track type) refuses at the count gate —
+    /// one same-type dead end, `through < 2 && dead_end < 2`
+    /// (`Minecart.cs:1084-1087`) — no write, `flag4` never reached, no
+    /// `KillTile(fail: true)`, no cue (`:1178`). The latch still clears
+    /// (`Player.cs:46787`). The no-cue condition is pinned at the module
     /// seam (`frame_track_hammer == false`); the press is behavioural.
     #[test]
     fn dw_e20_the_unchanged_track_pound_is_draw_free() {
@@ -26278,15 +26335,17 @@ mod tests {
         app.mine_down = true;
         mine_frames(&mut app, 3);
         assert_eq!(app.world.tile(30, 260).unwrap().frame_x, 0);
-        // The track arm clears at `:46310`, then the held autoReuse release
-        // re-arms it the same tick (`:52883-52885` -> `:45635-45638`).
+        // The track arm clears at `:46787` and the held button never re-arms
+        // it (`:43239` writes `releaseUseItem = !controlUseItem` before
+        // `:46109-46112`).
         assert!(
-            app.pound_release,
-            "the held autoReuse release re-arms the cleared latch"
+            !app.pound_release,
+            "the held autoReuse tick leaves the cleared latch un-armed"
         );
     }
 
-    /// S1-P-i31 — the flatten player-push (`WorldGen.cs:80787-80795`): a
+    /// S1-P-i31 — the flatten player-push (`WorldGen.cs:82294-82305` in
+    /// `SlopeTile` and `:82333-82344` in `PoundTile`): a
     /// player standing INSIDE the pounded cell rides to its top when the
     /// half brick clears (the un-half pound), the drop booked in gfxOffY.
     #[test]
@@ -33471,7 +33530,7 @@ pub(crate) fn use_arcane_crystal(app: &mut App) -> bool {
 }
 
 /// The Goblin Battle Standard (`Player.ItemCheck_UseEventItems`,
-/// `Player.cs:43920-43940`): the use through `CanStartInvasion(1,
+/// `Player.cs:44352-44368`): the use through `CanStartInvasion(1,
 /// ignoreDelay: true)` — the refusal leaves the stack intact — then
 /// `StartInvasion()` sizes `80 + 40 x the qualifying players` and the
 /// stack pays one (`Item.consumable`); the roar rides the eye's sound.
@@ -33479,16 +33538,16 @@ pub(crate) fn use_goblin_battle_standard(app: &mut App) -> bool {
     let Some(player) = app.player.as_ref() else {
         return false;
     };
-    // `Main.CanStartInvasion` reads `statLifeMax` (`Main.cs:64427`) — the
+    // `Main.CanStartInvasion` reads `statLifeMax` (`Main.cs:66246`) — the
     // BASE life, not the effective `statLifeMax2` (`Player.cs:32419` path);
     // the port's `life_max_base` is the statLifeMax side.
     let life_max = player.life_max_base;
     if !crate::world_sim::npcs::can_start_invasion(&app.world, life_max) {
         return false;
     }
-    // W4-e10 — `Player.cs:43926`: `PlaySound(15, (int)position.X,
+    // W4-e10 — `Player.cs:44355`: `PlaySound(15, (int)position.X,
     // (int)position.Y, 0)` — case 15 slot 0 (playing guard, no draws),
-    // BEFORE `StartInvasion` (`:43932`), at the player's top-left.
+    // BEFORE `StartInvasion` (`:44361`), at the player's top-left.
     let (plx, ply) = app
         .player
         .as_ref()
@@ -33522,7 +33581,7 @@ pub(crate) fn use_goblin_battle_standard(app: &mut App) -> bool {
 /// (`invasionType == 0` + a 200+ max-hp player; the delay folds out), the
 /// roar (`SoundID.Roar` 15), then `invasionDelay = 0; StartInvasion(2)` —
 /// the march state rides the World (the morning-roll resolve's shape).
-/// The Celestial Sigil (`Player.cs:44028-44034`'s `ItemCheck_UseBossSpawners`
+/// The Celestial Sigil (`Player.cs:44457-44464`'s `ItemCheck_UseBossSpawners`
 /// arm): the item 3601 gates on `downedGolemBoss && hardMode && !AnyDanger()
 /// && !AnyoneNearCultists()` and calls `WorldGen.StartImpendingDoom(720)` —
 /// the countdown's item value (`NPC.cs:6037`).
@@ -33542,16 +33601,16 @@ pub(crate) fn use_celestial_sigil(app: &mut App) -> bool {
     if crate::world_sim::lunar::anyone_near_cultists(app) {
         return false;
     }
-    // W4-e10 — `Player.cs:44030`: `PlaySound(15, (int)position.X,
+    // W4-e10 — `Player.cs:44459`: `PlaySound(15, (int)position.X,
     // (int)position.Y, 0)` — case 15 slot 0, after the ApplyItemTime
-    // decision, before StartImpendingDoom (`:44034`).
+    // decision, before StartImpendingDoom (`:44463`).
     let (plx, ply) = app
         .player
         .as_ref()
         .map(|p| (p.x, p.y))
         .unwrap_or((0.0, 0.0));
     app.audio.play_roar(0, plx, ply);
-    // `WorldGen.StartImpendingDoom(720)` (`Player.cs:44034`,
+    // `WorldGen.StartImpendingDoom(720)` (`Player.cs:44463`,
     // `WorldGen.cs:86750-86761`): arm the countdown, broadcast `Lang.misc[52]`
     // ("Impending doom approaches...") in `ChatColors.World`, and
     // `GetRidOfCultists` (`:86763-86776`) — the helper the net path uses too
@@ -33574,15 +33633,15 @@ pub(crate) fn use_celestial_sigil(app: &mut App) -> bool {
 }
 
 pub fn use_snow_globe(app: &mut App) -> bool {
-    // `Player.ItemCheck_UseEventItems`' Snow Globe arm (`Player.cs:43940-43951`):
+    // `Player.ItemCheck_UseEventItems`' Snow Globe arm (`Player.cs:44369-44385`):
     // `CanStartInvasion(2, ignoreDelay: true)` then `invasionDelay = 0` +
     // `StartInvasion(2)` — the shared body derives the size and the side roll
-    // (`Main.cs:64435-64486`) on the `UpdatePlayers` stream.
+    // (`Main.cs:66254-66310`) on the `UpdatePlayers` stream.
     let life_max = app.player.as_ref().map(|p| p.life_max_base).unwrap_or(0);
     if !crate::world_sim::npcs::can_start_invasion(&app.world, life_max) {
         return false;
     }
-    // W4-e10 — `Player.cs:43943`: `PlaySound(15, (int)position.X,
+    // W4-e10 — `Player.cs:44372`: `PlaySound(15, (int)position.X,
     // (int)position.Y, 0)` — case 15 slot 0, BEFORE StartInvasion(2).
     let (plx, ply) = app
         .player
@@ -33613,12 +33672,12 @@ pub fn use_snow_globe(app: &mut App) -> bool {
 }
 
 /// The shared moon-item use: `Player.ApplyItemTime`'s re-arm
-/// (`Player.cs:43976`/`:44043` — `SetItemTime(useTime)`, `:4416-4418`) plus
+/// (`Player.cs:44405`/`:44472` — `SetItemTime(useTime)`, `:4416-4418`) plus
 /// `SoundEngine.PlaySound(15, ...)` — the `SoundID.Roar` (15) both C# arms
 /// play. The C# gate is `ItemTimeIsZero && itemAnimation > 0`: the ACTION
 /// re-arms inside the running swing, the animation is untouched.
 fn apply_moon_item(app: &mut App, kind: u16) {
-    // W4-e10 — `Player.cs:43977`/`:44044`: `PlaySound(15,
+    // W4-e10 — `Player.cs:44406`/`:44473`: `PlaySound(15,
     // (int)position.X, (int)position.Y, 0)` — case 15 slot 0 (the
     // playing guard, no draws), at the player's top-left.
     let (plx, ply) = app
@@ -33642,7 +33701,7 @@ fn apply_moon_item(app: &mut App, kind: u16) {
 }
 
 /// The Pumpkin Moon Medallion 1844 (`ItemCheck_UseEventItems`,
-/// `Player.cs:43974-43985`): `!dayTime && !pumpkinMoon && !snowMoon &&
+/// `Player.cs:44403-44415`): `!dayTime && !pumpkinMoon && !snowMoon &&
 /// !DD2Event.Ongoing` — the refusal is free; otherwise `Main.startPumpkinMoon`.
 /// The `Main.NewText` row is UI — out.
 pub(crate) fn use_pumpkin_moon_medallion(app: &mut App) -> bool {
@@ -33658,7 +33717,7 @@ pub(crate) fn use_pumpkin_moon_medallion(app: &mut App) -> bool {
     true
 }
 
-/// The Naughty Present 1958 (`Player.cs:44041-44052`): the snow twin - same
+/// The Naughty Present 1958 (`Player.cs:44470-44483`): the snow twin - same
 /// gates, `Main.startSnowMoon`.
 pub(crate) fn use_naughty_present(app: &mut App) -> bool {
     if app.world.day_time
@@ -33674,21 +33733,21 @@ pub(crate) fn use_naughty_present(app: &mut App) -> bool {
 }
 
 /// W4-e10 — the Solar Tablet 2767 (`ItemCheck_UseEventItems`,
-/// `Player.cs:43988-44008`): the `Main.dayTime && !Main.eclipse` gate,
-/// then the roar FIRST (`:43990`, before `ApplyItemTime` — the reverse
+/// `Player.cs:44417-44437`): the `Main.dayTime && !Main.eclipse` gate,
+/// then the roar FIRST (`:44419`, before `ApplyItemTime` — the reverse
 /// of the invasion arms' order), the eclipse flag and the `NewText` row
 /// (the remix world reads `Lang.misc[106]`, every other `misc[20]`,
 /// `ChatColors.World`).
 /// W4-c36 — the Blood Moon Starter 4271 (`Player.ItemCheck_UseEventItems`,
-/// `Player.cs:44009-44027`): `!dayTime && !bloodMoon` — the refusal is free;
-/// otherwise progression 4 fires BEFORE the flag set (`:44015-44016`), an
+/// `Player.cs:44438-44456`): `!dayTime && !bloodMoon` — the refusal is free;
+/// otherwise progression 4 fires BEFORE the flag set (`:44444-44445`), an
 /// empty moon phase (`GetMoonPhase() == MoonPhase.Empty` = 4) bumps to
-/// 5 (`:44017-44020`), and the `Lang.misc[8]` broadcast rides the chat.
+/// 5 (`:44446-44449`), and the `Lang.misc[8]` broadcast rides the chat.
 pub(crate) fn use_blood_moon_starter(app: &mut App) -> bool {
     if app.world.day_time || app.world.blood_moon {
         return false;
     }
-    // `:44011-44012`: the roar + `ApplyItemTime` precede the flag block.
+    // `:44440-44441`: the roar + `ApplyItemTime` precede the flag block.
     apply_moon_item(app, 4271);
     let _ = app.notify_progression_net(4);
     app.world.blood_moon = true;
@@ -33704,17 +33763,17 @@ pub(crate) fn use_blood_moon_starter(app: &mut App) -> bool {
     true
 }
 
-/// W4-c36 — the Solar Tablet 2767 (`Player.cs:43988-44008`): `dayTime &&
+/// W4-c36 — the Solar Tablet 2767 (`Player.cs:44417-44437`): `dayTime &&
 /// !eclipse` — the flag set, the `Lang.misc[20]` broadcast (the remix
 /// `Lang.misc[106]` variant reads the world's REMIX seed bit), the stack
 /// pay. No achievement hook on this arm (the C# fires none).
 pub(crate) fn use_solar_tablet(app: &mut App) -> bool {
-    // `:43988`'s day/eclipse gate + `:52269`'s hardmode USE-START gate
+    // `:44417`'s day/eclipse gate + `:52930`'s hardmode USE-START gate
     // (`!Main.dayTime || Main.eclipse || !Main.hardMode`).
     if !app.world.day_time || app.world.eclipse || !app.world.hard_mode {
         return false;
     }
-    // `:43990-43991`: the roar (case 15, slot 0, draw-free) + the
+    // `:44419-44420`: the roar (case 15, slot 0, draw-free) + the
     // `ApplyItemTime` re-arm — both inside `apply_moon_item`, at the
     // top-left, BEFORE the flag block.
     apply_moon_item(app, 2767);
@@ -33773,10 +33832,10 @@ pub(crate) fn use_torch_gods_favor(app: &mut App) -> bool {
 }
 
 /// W4-c36 — the permanent power-ups, in the C#'s call order:
-/// `ItemCheck_UseManaCrystal` (`Player.cs:45274-45288`, the 109 at
-/// `statManaMax < 200`), `ItemCheck_UseLifeFruit` (`:45290-45304`, the 1291
-/// at `400 <= statLifeMax < 500`), `ItemCheck_UseLifeCrystal` (`:45306-
-/// 45320`, the 29 at `statLifeMax < 400`). Each grants the stat pair +
+/// `ItemCheck_UseManaCrystal` (`Player.cs:45746-45760`, the 109 at
+/// `statManaMax < 200`), `ItemCheck_UseLifeFruit` (`:45762-45776`, the 1291
+/// at `400 <= statLifeMax < 500`), `ItemCheck_UseLifeCrystal` (`:45778-
+/// 45792`, the 29 at `statLifeMax < 400`). Each grants the stat pair +
 /// the live pool, spawns the HealEffect/ManaEffect text, pays the stack,
 /// re-arms `ApplyItemTime` and fires its `HandleSpecialEvent` hook
 /// (`AchievementsHelper.cs:290-303`): the mana crystal completes
@@ -33796,21 +33855,24 @@ pub(crate) fn use_permanent_powerup(app: &mut App) -> bool {
     };
     let amount = match held.kind {
         109 if p.mana_max_base < 200 => {
-            // `:45279-45281`: statManaMax += 20, statManaMax2 += 20,
+            // `:45751-45753`: statManaMax += 20, statManaMax2 += 20,
             // statMana += 20 (the live cap rebase reads the base next tick).
             p.mana_max_base += 20;
             p.mana_max += 20;
             p.mana += 20;
             20
         }
-        1291 if (400..500).contains(&p.max_hp) => {
-            // `:45295-45297`: +5 to the cap pair and the live pool.
+        1291 if (400..500).contains(&p.life_max_base) => {
+            // `:45767-45769`: +5 to the cap pair (base statLifeMax + live
+            // statLifeMax2 mirror) and the live pool.
+            p.life_max_base += 5;
             p.max_hp += 5;
             p.hp += 5;
             5
         }
-        29 if p.max_hp < 400 => {
-            // `:45311-45313`: +20.
+        29 if p.life_max_base < 400 => {
+            // `:45783-45785`: +20 to both life caps and the pool.
+            p.life_max_base += 20;
             p.max_hp += 20;
             p.hp += 20;
             20
@@ -33818,9 +33880,9 @@ pub(crate) fn use_permanent_powerup(app: &mut App) -> bool {
         _ => return false,
     };
     let kind = held.kind;
-    // `ManaEffect(20)` (`:45284`) queues the HealMana text (the player's
+    // `ManaEffect(20)` (`:45756`) queues the HealMana text (the player's
     // pending seam, drained by the items pass); the life pair's
-    // `HealEffect` (`:45300`/`:45316`) spawns the HealLife text directly.
+    // `HealEffect` (`:45772`/`:45788`) spawns the HealLife text directly.
     if kind == 109 {
         if let Some(p) = app.player.as_mut() {
             p.queue_mana_effect(amount);
@@ -33828,19 +33890,24 @@ pub(crate) fn use_permanent_powerup(app: &mut App) -> bool {
     } else {
         crate::potions::spawn_heal_text(app, amount);
     }
-    // The stack pay + `ApplyItemTime` re-arm (`:45278` etc.).
+    // The stack pay (`:43728-43735`) + `ApplyItemTime` re-arm (`:45750` etc.):
+    // on the last stack the generic tail overwrites `itemTime` with the
+    // remaining `itemAnimation`.
     app.inventory[app.selected].count = app.inventory[app.selected].count.saturating_sub(1);
     if app.inventory[app.selected].count == 0 {
         app.inventory[app.selected].kind = 0;
+        app.item_time = app.swing;
+    } else {
+        app.item_time = crate::item::use_time_secs(kind);
     }
-    app.item_time = crate::item::use_time_secs(kind);
     app.mine_target = None;
     app.mine_timer = 0.0;
-    // The achievement hooks (`AchievementsHelper.cs:290-303`).
+    // The achievement hooks (`AchievementsHelper.cs:290-303`), TOPPED_OFF
+    // read on the permanent base (`statLifeMax == 500`, `statManaMax == 200`).
     let topped_off = app
         .player
         .as_ref()
-        .is_some_and(|p| p.max_hp == 500 && p.mana_max_base == 200);
+        .is_some_and(|p| p.life_max_base == 500 && p.mana_max_base == 200);
     match kind {
         109 => {
             let _ = app.achievements.complete_condition("STAR_POWER", "Use");
@@ -33854,7 +33921,7 @@ pub(crate) fn use_permanent_powerup(app: &mut App) -> bool {
                 let _ = app.achievements.complete_condition("TOPPED_OFF", "Use");
             }
         }
-        // Event 0: the C# `HandleSpecialEvent(this, 0)` (`:45318`) matches
+        // Event 0: the C# `HandleSpecialEvent(this, 0)` (`:45790`) matches
         // no switch arm — a faithful no-op.
         _ => {}
     }
@@ -33881,7 +33948,7 @@ pub(crate) fn use_suspicious_looking_eye(app: &mut App) -> bool {
     let Some(eye) = Npc::spawn_eye_of_cthulhu(&app.world, pcx, pcy) else {
         return false;
     };
-    // W4-e10 — `Player.cs:43775`: `PlaySound(15, (int)position.X,
+    // W4-e10 — `Player.cs:44204`: `PlaySound(15, (int)position.X,
     // (int)position.Y, 0)` — case 15's slot-0 roar (the playing guard,
     // no draws), at the TOP-LEFT, not the unpositioned stand-in.
     let (plx, ply) = app
@@ -33915,7 +33982,7 @@ mod loot_summon_tests {
     use super::*;
     use crate::app::flow::front_flow_tests::flow_app;
 
-    /// W4-c36 — the permanent power-ups (`Player.cs:45274-45320`): the cap
+    /// W4-c36 — the permanent power-ups (`Player.cs:45746-45792`): the cap
     /// gates, the stat grants, the stack pay and the named-row hooks.
     #[test]
     fn w4_c36_the_permanent_powerups_grant_and_complete_their_rows() {
@@ -33940,31 +34007,36 @@ mod loot_summon_tests {
         assert_eq!(app.inventory[app.selected].count, 1);
         assert!(done(&app, "STAR_POWER"));
         assert!(!done(&app, "TOPPED_OFF"));
-        // The Life Crystal: +20 life, event 0 fires no row.
+        // The Life Crystal: +20 to both life caps, event 0 fires no row.
         app.inventory[app.selected] = ItemSlot {
             kind: 29, name: "Life Crystal".into(), count: 1, prefix: 0,
         };
         assert!(use_permanent_powerup(&mut app));
+        assert_eq!(app.player.as_ref().unwrap().life_max_base, 120);
         assert_eq!(app.player.as_ref().unwrap().max_hp, 120);
         assert!(!done(&app, "GET_A_LIFE"));
-        // The Life Fruit refuses below 400 life (`:45292`).
+        // The Life Fruit refuses below 400 life (`:45764`).
         app.inventory[app.selected] = ItemSlot {
             kind: 1291, name: "Life Fruit".into(), count: 1, prefix: 0,
         };
         assert!(!use_permanent_powerup(&mut app));
         assert_eq!(app.inventory[app.selected].count, 1, "the refusal is free");
-        // At 400+: +5 and GET_A_LIFE.
+        // At 400+: +5 to both caps and GET_A_LIFE.
+        app.player.as_mut().unwrap().life_max_base = 400;
         app.player.as_mut().unwrap().max_hp = 400;
         assert!(use_permanent_powerup(&mut app));
+        assert_eq!(app.player.as_ref().unwrap().life_max_base, 405);
         assert_eq!(app.player.as_ref().unwrap().max_hp, 405);
         assert!(done(&app, "GET_A_LIFE"));
         // The 500/200 caps close TOPPED_OFF on the last fruit.
+        app.player.as_mut().unwrap().life_max_base = 495;
         app.player.as_mut().unwrap().max_hp = 495;
         app.player.as_mut().unwrap().mana_max_base = 200;
         app.inventory[app.selected] = ItemSlot {
             kind: 1291, name: "Life Fruit".into(), count: 1, prefix: 0,
         };
         assert!(use_permanent_powerup(&mut app));
+        assert_eq!(app.player.as_ref().unwrap().life_max_base, 500);
         assert!(done(&app, "TOPPED_OFF"));
         // The 500 cap refuses further fruit; re-seed the stack first (the
         // last fruit drained the slot to kind 0) so the refusal must come
@@ -34023,7 +34095,7 @@ mod loot_summon_tests {
     }
 
     /// W4-c36 — the Blood Moon Starter / Solar Tablet
-    /// (`Player.cs:44009-44027`/`:43988-44008`): the clock gates, the flag
+    /// (`Player.cs:44438-44456`/`:44417-44437`): the clock gates, the flag
     /// sets, the empty-phase bump and the stack pay.
     #[test]
     fn w4_c36_the_moon_starters_gate_on_the_clock_and_pay() {
@@ -34040,7 +34112,7 @@ mod loot_summon_tests {
         assert!(!use_blood_moon_starter(&mut app));
         assert_eq!(app.inventory[app.selected].count, 1);
         // Night with an empty phase: the flag rises, the phase bumps to 5.
-        // `MoonPhase.Empty == 4` (`Player.cs:44017-44020`, c0466 B3): the
+        // `MoonPhase.Empty == 4` (`Player.cs:44446-44449`, c0466 B3): the
         // bump tests `moonPhase % 8 == 4`, not Full (0).
         app.world.day_time = false;
         app.world.moon_phase = 4;
@@ -34054,7 +34126,7 @@ mod loot_summon_tests {
         };
         assert!(!use_blood_moon_starter(&mut app));
         // The Solar Tablet: night refuses, day+hardmode raises the eclipse
-        // (`:52269`'s hardmode USE-START gate).
+        // (`:52930`'s hardmode USE-START gate).
         app.inventory[app.selected] = ItemSlot {
             kind: 2767, name: "Solar Tablet".into(), count: 1, prefix: 0,
         };
@@ -34068,7 +34140,7 @@ mod loot_summon_tests {
 
     #[test]
     fn the_boss_summon_items_gate_and_consume() {
-        // `ItemCheck_UseBossSpawners` (`Player.cs:43751-43900`): the
+        // `ItemCheck_UseBossSpawners` (`Player.cs:44180-44348`): the
         // ungated crown/abee, the corruption/crimson gates, the
         // SummonItemCheck refusal, the stack pay.
         let mut app = flow_app(None, vec![], vec![]);
@@ -34131,7 +34203,7 @@ mod loot_summon_tests {
                 .any(|n| n.kind == NpcKind::KingSlime && n.hp > 0)
         );
         // W4-g43 doc-sweep — the Abeemination 1133's ZoneJungle USE-START
-        // gate (`Player.cs:52253-52256`): outside the jungle the use refuses
+        // gate (`Player.cs:52914-52917`): outside the jungle the use refuses
         // free; inside, the Queen Bee spawns.
         app.inventory[app.selected] = ItemSlot {
             kind: 1133,
@@ -34141,7 +34213,7 @@ mod loot_summon_tests {
         };
         assert!(
             !use_boss_summon_item(&mut app),
-            "the jungle gate holds (:52253)"
+            "the jungle gate holds (:52914)"
         );
         assert_eq!(app.inventory[app.selected].count, 1, "the refusal is free");
         app.scene_metrics.zone_jungle = true;
@@ -34235,7 +34307,7 @@ mod loot_summon_tests {
 
     #[test]
     fn the_mech_summons_night_gated_pair_and_refusals() {
-        // `ItemCheck_UseBossSpawners`' mech arms (`Player.cs:43838-43876`):
+        // `ItemCheck_UseBossSpawners`' mech arms (`Player.cs:44232-44265`):
         // day refuses free; night summons — the Eye spawns BOTH eyes, the
         // Worm the 80-budget chain, the Skull the Prime; the living-boss
         // refusal rides `SummonItemCheck`'s 125/126 pair.
@@ -34561,8 +34633,8 @@ mod loot_summon_tests {
 
     #[test]
     fn the_battle_standard_gates_and_sizing() {
-        // `Main.CanStartInvasion` (`Main.cs:64414-64432`): the 200-life
-        // gate; `StartInvasion(1)` (`:64435-64486`): 80 + 40 x qualifying.
+        // `Main.CanStartInvasion` (`Main.cs:66233-66252`): the 200-life
+        // gate; `StartInvasion(1)` (`:66254-66310`): 80 + 40 x qualifying.
         use crate::world_sim::npcs::{can_start_invasion, start_invasion};
         let mut w = tr_core::World::new("t".into(), 64, 64);
         let mut rng = tr_core::UnifiedRandom::new(1);
@@ -34577,12 +34649,12 @@ mod loot_summon_tests {
 
     #[test]
     fn the_battle_standard_starts_the_invasion_and_consumes() {
-        // `ItemCheck_UseEventItems` (`Player.cs:43920-43940`): the use
+        // `ItemCheck_UseEventItems` (`Player.cs:44352-44368`): the use
         // starts the invasion + pays the stack; the refusal keeps it.
         let mut app = flow_app(None, vec![], vec![]);
         let mut player = crate::player::Player::spawn(&app.world);
         player.max_hp = 200;
-        player.life_max_base = 200; // `statLifeMax` (`Main.cs:64427`)
+        player.life_max_base = 200; // `statLifeMax` (`Main.cs:66246`)
         player.hp = player.max_hp;
         app.player = Some(player);
         app.inventory[app.selected] = ItemSlot {
@@ -34642,7 +34714,7 @@ mod loot_summon_tests {
     }
 
     /// W4-e10 — the summon cues' RNG contract: the case-15 roar
-    /// (`PlaySound(15, x, y, 0)`, `Player.cs:43760` et al.) draws NOTHING
+    /// (`PlaySound(15, x, y, 0)`, `Player.cs:44189` et al.) draws NOTHING
     /// on `UpdatePlayers` (`LegacySoundPlayer.cs:826-842`); the
     /// Abeemination's `SoundID.Item173` style play (`:43864`) spends
     /// exactly ONE case-2 `Next(-6, 7) * 0.01` pitch roll
@@ -34681,7 +34753,7 @@ mod loot_summon_tests {
             "case 15 draws nothing"
         );
         // The Abeemination: ONE case-2 pitch roll on UpdatePlayers. Its
-        // USE-START gate needs ZoneJungle (`Player.cs:52253`).
+        // USE-START gate needs ZoneJungle (`Player.cs:52914`).
         app.scene_metrics.zone_jungle = true;
         app.inventory[app.selected] = ItemSlot {
             kind: 1133,
@@ -34735,7 +34807,7 @@ mod loot_summon_tests {
     }
 
     /// W4-e10 — the invasion items' roars ride the case-15 slot-0 seam
-    /// (`Player.cs:43926`/`:43943`/`:43960`/`:43977`/`:44030`/`:44044`):
+    /// (`Player.cs:44355`/`:44372`/`:44389`/`:44406`/`:44459`/`:44473`):
     /// one play per accepted use, at the player's top-left, no draws.
     /// The playing guard refuses a second roar while the slot is live
     /// (`LegacySoundPlayer.cs:834`) — headless the slot never fills, so
@@ -34747,7 +34819,7 @@ mod loot_summon_tests {
         player.x = 64.0;
         player.y = 64.0;
         player.max_hp = 200;
-        player.life_max_base = 200; // `statLifeMax` (`Main.cs:64427`)
+        player.life_max_base = 200; // `statLifeMax` (`Main.cs:66246`)
         app.player = Some(player);
         app.inventory[app.selected] = ItemSlot {
             kind: 602,
@@ -34771,7 +34843,7 @@ mod loot_summon_tests {
     }
 
     /// W4-e10 — the Solar Tablet 2767 / Blood Moon Starter 4271
-    /// (`Player.cs:43988-44027`): the roar plays once per accepted use
+    /// (`Player.cs:44417-44456`): the roar plays once per accepted use
     /// (case 15, draw-free), the gates refuse silently, the flags land
     /// and the starter's new-moon bump fires only on phase 0.
     #[test]
@@ -34781,7 +34853,7 @@ mod loot_summon_tests {
         player.x = 64.0;
         player.y = 64.0;
         app.player = Some(player);
-        // The Solar Tablet: day + hardmode (`:52269`).
+        // The Solar Tablet: day + hardmode (`:52930`).
         app.world.day_time = true;
         app.world.hard_mode = true;
         app.inventory[app.selected] = ItemSlot {
@@ -34813,7 +34885,7 @@ mod loot_summon_tests {
         assert_eq!(app.audio.played_count(), before);
         assert_eq!(app.inventory[app.selected].count, 1);
         // The Blood Moon Starter: night gate, the Empty-phase (4) bump
-        // (`Player.cs:44017-44020`, c0466 B3).
+        // (`Player.cs:44446-44449`, c0466 B3).
         app.world.day_time = false;
         app.world.moon_phase = 4;
         app.inventory[app.selected] = ItemSlot {
@@ -34850,7 +34922,7 @@ mod loot_summon_tests {
     }
 
     /// LOC-2 — the Celestial Sigil use now routes through
-    /// `lunar::start_impending_doom` (`Player.cs:44028-44034`,
+    /// `lunar::start_impending_doom` (`Player.cs:44457-44464`,
     /// `WorldGen.cs:86750-86776`): the broadcast is `Lang.misc[52]` in
     /// `ChatColors.World` and `GetRidOfCultists` deactivates the ritual
     /// cultists. The old inline copy sent `"The air is growing colder..."`
@@ -34931,19 +35003,19 @@ mod loot_summon_tests {
     }
 }
 
-/// `ItemCheck_UseBossSpawners`' Pirate Invasion arm (`Player.cs:43957-43984`):
+/// `ItemCheck_UseBossSpawners`' Pirate Invasion arm (`Player.cs:44386-44402`):
 /// the Pirate Map (1315) — the `CanStartInvasion(3, ignoreDelay: true)` gate,
 /// the roar (`SoundID.Roar` 15), then `invasionDelay = 0; StartInvasion(3)`,
 /// whose body sizes the pirates (`80+40n + 40+20n`) and rolls the side.
 pub fn use_pirate_map(app: &mut App) -> bool {
-    // `Player.cs:43957-43984`: `CanStartInvasion(3, ignoreDelay: true)` then
+    // `Player.cs:44386-44402`: `CanStartInvasion(3, ignoreDelay: true)` then
     // `invasionDelay = 0` + `StartInvasion(3)` — the shared body sizes the
     // army (`80+40n + 40+20n`) and rolls the side on `UpdatePlayers`.
     let life_max = app.player.as_ref().map(|p| p.life_max_base).unwrap_or(0);
     if !crate::world_sim::npcs::can_start_invasion(&app.world, life_max) {
         return false;
     }
-    // W4-e10 — `Player.cs:43960`: `PlaySound(15, (int)position.X,
+    // W4-e10 — `Player.cs:44389`: `PlaySound(15, (int)position.X,
     // (int)position.Y, 0)` — case 15 slot 0, BEFORE StartInvasion(3).
     let (plx, ply) = app
         .player

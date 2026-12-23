@@ -646,7 +646,7 @@ pub(crate) fn move_coins(
         if tallies[di] > 0 {
             let put = tallies[di].min(coin_cap(di) as u64) as u32;
             {
-                let mut slots = crate::item::carry_slots_mut(inventory, coins, None);
+                let mut slots = crate::item::carry_slots_mut(inventory, coins, Some(ammo));
                 if let Some(slot) = slots.get_mut(idx) {
                     **slot = coin_slot(di, put); // `:1182-1187`
                 }
@@ -1404,9 +1404,10 @@ mod tests {
         let mut inventory: [ItemSlot; crate::item::INV] = std::array::from_fn(|_| ItemSlot { kind: 0, name: "", count: 0, prefix: 0 });
         inventory[20] = slot(71, 200); // a grid coin stack
         let mut coins = [slot(71, 60), slot(0, 0), slot(0, 0), slot(0, 0)];
+        let mut ammo = empty_vault_ammo();
         let fav = |_: usize| false;
         let (mut audio, mut rng) = cue_rig();
-        move_coins(&mut container, &mut inventory, &mut coins, &fav, &mut audio, &mut rng);
+        move_coins(&mut container, &mut inventory, &mut coins, &mut ammo, &fav, &mut audio, &mut rng);
         assert_eq!(container[0].count, 100, "the container untouched");
         assert_eq!(inventory[20].count, 200, "the grid coins stay put");
         assert_eq!(coins[0].count, 60, "the coin rows stay put");
@@ -1423,9 +1424,10 @@ mod tests {
         inventory[0] = slot(71, 20); // the hotbar slot 0: favorited
         inventory[20] = slot(71, 30);
         let mut coins = [slot(71, 5), slot(0, 0), slot(0, 0), slot(0, 0)];
+        let mut ammo = empty_vault_ammo();
         let fav = |i: usize| i == 0; // favorite_slots = [0] — a grid index
         let (mut audio, mut rng) = cue_rig();
-        move_coins(&mut container, &mut inventory, &mut coins, &fav, &mut audio, &mut rng);
+        move_coins(&mut container, &mut inventory, &mut coins, &mut ammo, &fav, &mut audio, &mut rng);
         // The favorited grid stack stays (:1050's own-flag check); the
         // unfavored grid stack and the coin row pull (10 + 30 + 5 = 45 — no
         // carry at 45).
@@ -1434,6 +1436,37 @@ mod tests {
         assert_eq!(coins[0].count, 0, "coin row 0 pulled — pInv 50, not grid 0");
         assert_eq!(container[0].kind, 71);
         assert_eq!(container[0].count, 45, "the tallies consolidated into the container");
+    }
+
+    /// AUDIT 4 (c4081/c4082/c4084) — `ChestUI.MoveCoins` scans the whole
+    /// `pInv` 0..57 skipping only the trash slot 58 (`ChestUI.cs:1048-1050`),
+    /// so a coin stack in the ammo rows 54-57 is pulled, and overflow is
+    /// returned to that exact ammo index (`:1176-1196`).
+    #[test]
+    fn move_coins_pulls_and_returns_coins_in_the_ammo_rows() {
+        // Pull from pInv 54-57 (ammo row 1 = pInv 55).
+        let mut container = [slot(71, 10)];
+        let mut inventory: [ItemSlot; crate::item::INV] =
+            std::array::from_fn(|_| ItemSlot { kind: 0, name: "", count: 0, prefix: 0 });
+        let mut coins = [EMPTY_SLOT; 4];
+        let mut ammo = empty_vault_ammo();
+        ammo[1] = slot(71, 5);
+        let fav = |_: usize| false;
+        let (mut audio, mut rng) = cue_rig();
+        move_coins(&mut container, &mut inventory, &mut coins, &mut ammo, &fav, &mut audio, &mut rng);
+        assert_eq!(ammo[1], EMPTY_SLOT, "the ammo-row coin was pulled");
+        assert_eq!(container[0].count, 15, "10 + 5 consolidated into the container");
+        // Overflow returns to the exact ammo index the pull drained (pInv 56).
+        let mut container = [slot(72, 1)];
+        let mut coins = [EMPTY_SLOT; 4];
+        let mut ammo = empty_vault_ammo();
+        ammo[2] = slot(71, 1);
+        let (mut audio, mut rng) = cue_rig();
+        move_coins(&mut container, &mut inventory, &mut coins, &mut ammo, &fav, &mut audio, &mut rng);
+        assert_eq!(container[0].kind, 72);
+        assert_eq!(container[0].count, 1, "the silver-origin slot keeps its tier");
+        assert_eq!(ammo[2].kind, 71, "copper overflow returned to pInv 56");
+        assert_eq!(ammo[2].count, 1, "the overflow stack count");
     }
 
     #[test]

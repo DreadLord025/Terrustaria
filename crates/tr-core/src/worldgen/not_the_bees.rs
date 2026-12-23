@@ -1,13 +1,13 @@
 //! The not-the-bees world-conversion machinery (W4-g41 follow-up): the
-//! `NotTheBees` hive-cluster conversion (`WorldGen.cs:25107-25360`) and its
-//! `FinishNotTheBees` host (`:25388-25797`), dispatched from `Finish()` at
-//! `:22435-22439` BETWEEN `FinishDrunkGen` and `FinishGetGoodWorld` — the
+//! `NotTheBees` hive-cluster conversion (`WorldGen.cs:25381-25634`) and its
+//! `FinishNotTheBees` host (`:25662-26071`), dispatched from `Finish()` at
+//! `:22629-22641` BETWEEN `FinishDrunkGen` and `FinishGetGoodWorld` — the
 //! `pipeline.rs::step_seed_finish` slot this module fills. The host wires the
-//! W4-g41 `spider_wall_remover` (`spider_gem_moss.rs`, `:77279-77344`) at its
-//! two C# search-loop call sites (`:25420`, `:25433`).
+//! W4-g41 `spider_wall_remover` (`spider_gem_moss.rs`, `:78435-78514`) at its
+//! two C# search-loop call sites (`:25694`, `:25707`).
 //!
-//! Also ported here: `Spread.Wall2` (`:3416-3524`, the DST spider-web flood)
-//! and `OverGrownDungeon` (`:23971-24035`, the host's `!remix` tail). Census:
+//! Also ported here: `Spread.Wall2` (`:3343-3451`, the DST spider-web flood)
+//! and `OverGrownDungeon` (`:24236-24300`, the host's `!remix` tail). Census:
 //! `docs/research/94-not-the-bees-host-census.md`.
 //!
 //! Deviations from the C#, all deliberate and pinned here (the
@@ -16,17 +16,17 @@
 //! - **`PlaceTile`-shaped writes use the port's single-tile idiom**
 //!   (`spider_gem_moss.rs:54`): kind + active + `frame_x/y = -1` (the framer
 //!   recomputes at the pipeline end). The exceptions are the flower arm
-//!   (`:60104-60166`, `IsFitToPlaceFlowerIn` / the `Next(13)` thorn rolls /
+//!   (`:60104-60177`, `IsFitToPlaceFlowerIn` / the `Next(13)` thorn rolls /
 //!   the wall style draws): the two plant call sites ride the shared
 //!   `growth::place_flower_tile` so their `genRand` chain matches the C#;
 //!   the type-61 arm (`:60179-60227`, the jungle plant/thorns chain with the
 //!   `Next(16)`/`Next(60)`/`Next(230)`/`Next(15)`/`Next(6)` draws and the
 //!   thorns 69 branch) is ported verbatim in [`place_tile_jungle_plant`] and
 //!   called from `OverGrownDungeon`; the larva 231 rides a verbatim
-//!   `Place3x3` (`:53534-53634`, draw-free).
+//!   `Place3x3` (`:54074-54174`, draw-free).
 //! - **`TileFrame(571)` / `SquareTileFrame` ride the post-pipeline framing
 //!   seam** (the M5-STRUCT-5 idiom) — no in-pass framing.
-//! - **The `tileSolid[379]` window** (`:25394` false / `:25792` true): the
+//! - **The `tileSolid[379]` window** (`:25668` false / `:26066` true): the
 //!   port's `TILE_SOLID` boot table is immutable, so the in-window solid
 //!   tests veto 379 explicitly (`bubble_solid = false`) — the DST
 //!   `Spread.Wall2` flood included. `OverGrownDungeon` runs after the restore,
@@ -37,7 +37,7 @@
 //!   try_growing_tree_by_type}` are generic over `WorldGenRand`, so the host
 //!   passes its own `Rng` and the tree draws land on the same
 //!   `pass_rng("FinishNotTheBees")` sequence as the C# `genRand`
-//!   (`WorldGen.cs:4445`, `Main.rand`). No bridge and no extra draw.
+//!   (`WorldGen.cs:4349`, `Main.rand`). No bridge and no extra draw.
 //! - **The dungeon side is `gv.dungeon_side_left`** (M5-BIOME): the
 //!   `dungeonSide <= Left` arms read the drawn side, `>= Right` its opposite;
 //!   `OverGrownDungeon`'s Right anchor draw/overwrite runs only on a Right
@@ -128,13 +128,13 @@ const WALL_HIVE: u16 = 86;
 const WALL_LIHZAHRD: u16 = 87;
 const WALL_SPIDER: u16 = 62;
 
-/// `WorldGen.beachDistance` (`WorldGen.cs:86914`).
+/// `WorldGen.beachDistance` (`WorldGen.cs:4058`).
 const BEACH_DISTANCE: i32 = 380;
-/// `WorldGen.maxWallOut2` (`WorldGen.cs:86922`).
+/// `WorldGen.maxWallOut2` (`WorldGen.cs:4154`).
 const MAX_WALL_OUT2: i32 = 5000;
-/// `Main.tileDungeon` (`Main.cs:7992-7997`) — the six dungeon bricks.
+/// `Main.tileDungeon` (`Main.cs:8278-8283`) — the six dungeon bricks.
 const TILE_DUNGEON: [u16; 6] = [41, 43, 44, 677, 678, 679];
-/// `Main.wallDungeon` (`Main.cs:10598-10606`) — the nine dungeon walls.
+/// `Main.wallDungeon` (`Main.cs:10884-10892`) — the nine dungeon walls.
 const WALL_DUNGEON: [u16; 9] = [7, 8, 9, 94, 95, 96, 97, 98, 99];
 /// `TileID.Sets.Conversion.Grass` (`TileID.cs:86`) — hand-transcribed (the
 /// generated tables carry no Conversion.Grass set; the `trees.rs`
@@ -145,7 +145,7 @@ const WALL_GLASS: [u16; 10] = [21, 88, 89, 90, 91, 92, 241, 93, 243, 242];
 /// `WallID.Sets.CannotBeReplacedByWallSpread` (`WallID.cs:98`).
 const WALL_NO_SPREAD: [u16; 7] = [4, 40, 3, 83, 87, 244, 34];
 
-/// The bamboo 571 `TileFrame` arm (`:25459-25462`) rides the post-pipeline
+/// The bamboo 571 `TileFrame` arm (`:25733-25736`) rides the post-pipeline
 /// framer, so the id is kept as a real dependency of the const block (the
 /// `spider_gem_moss.rs` idiom).
 const _: u16 = TILE_BAMBOO;
@@ -168,7 +168,7 @@ fn active_at(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| t.active())
 }
 
-/// `WorldGen.SolidTile` (`:70111-70132`) — `bubble_solid` models the
+/// `WorldGen.SolidTile` (`:70872-70893`) — `bubble_solid` models the
 /// `tileSolid[379]` window (false inside `FinishNotTheBees`).
 fn solid_tile(world: &World, x: i32, y: i32, bubble_solid: bool) -> bool {
     let Some(t) = world.tile(x, y) else {
@@ -183,20 +183,21 @@ fn solid_tile(world: &World, x: i32, y: i32, bubble_solid: bool) -> bool {
         && (bubble_solid || t.kind != TILE_BUBBLE)
 }
 
-/// `WorldGen.SolidTile2` (`:70134-70151`) — no solidTop veto.
+/// `WorldGen.SolidTile2` (`:71253-71270`) — no solidTop veto.
 fn solid_tile2(world: &World, x: i32, y: i32, bubble_solid: bool) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
     };
     t.active()
         && td::TILE_SOLID.has(t.kind)
-        && t.slope() == 0
+        && ((td::SET_PLATFORMS.has(t.kind) && (t.half_brick() || t.top_slope()))
+            || t.slope() == 0)
         && !t.half_brick()
         && !t.inactive()
         && (bubble_solid || t.kind != TILE_BUBBLE)
 }
 
-/// `WorldGen.SolidOrSlopedTile` (`:69985-70010`, includePlatforms=false) —
+/// `WorldGen.SolidOrSlopedTile` (`:70745-70784`, includePlatforms=false) —
 /// active, tileSolid, !tileSolidTop, !inActive (no slope/half-brick veto).
 /// Used by `NotTheBees` (boot state, 379 solid). `obsidian_non_solid` models
 /// the For-the-Worthy `Main.tileSolid[56] = false` window (`WorldGen.cs:16869-16872`)
@@ -1286,6 +1287,21 @@ fn surface_strip(world: &mut World, rng: &mut Rng, cloud_row: i32, remix: bool) 
 /// unconditionally, as in the C#. `SquareTileFrame` rides the deferred
 /// framing seam (the module note).
 fn place_tile_jungle_plant(world: &mut World, rng: &mut Rng, i: i32, j: i32) {
+    // `PlaceTile`'s pre-dispatch `Clear(Tile | TilePaint | Slope)`
+    // (`:60070-60073`, `Tile.cs:744-790`): runs before the type-61 arm's
+    // below-gate (`:60181-60183`), so a refused placement still leaves the
+    // inactive target cleared; the wall, liquid and wiring survive.
+    if world.tile(i, j).is_some_and(|t| !t.active()) {
+        if let Some(t) = world.tile_mut(i, j) {
+            t.kind = 0;
+            t.frame_x = 0;
+            t.frame_y = 0;
+            t.set_paint(0);
+            t.set_slope(0);
+            t.flags &= !(FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT);
+        }
+        world.set_invisible_block(i, j, false);
+    }
     // The below-gate (`:60181-60183`).
     let Some(below) = world.tile(i, j + 1).copied() else {
         return;
@@ -1306,20 +1322,6 @@ fn place_tile_jungle_plant(world: &mut World, rng: &mut Rng, i: i32, j: i32) {
     let mut flag2 = j as f64 > world.rock_layer || remix;
     if flag {
         flag2 = false;
-    }
-    // `PlaceTile`'s free-cell `Clear(Tile | TilePaint | Slope)`
-    // (`:60070-60073`): the inactive target's kind/frames/paint/Glow/Echo/
-    // slope/halfBrick reset; the wall, liquid and wiring survive.
-    if world.tile(i, j).is_some_and(|t| !t.active()) {
-        if let Some(t) = world.tile_mut(i, j) {
-            t.kind = 0;
-            t.frame_x = 0;
-            t.frame_y = 0;
-            t.set_paint(0);
-            t.set_slope(0);
-            t.flags &= !(FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT);
-        }
-        world.set_invisible_block(i, j, false);
     }
     // `:60186-60224`: the else-if chain (the left roll of every `&` runs).
     if rng.range(0, 16) == 0 && j as f64 > world.world_surface && !flag {
@@ -2203,5 +2205,55 @@ mod tests {
             let _ = replay.range(5, 16);
         }
         assert_eq!(rng.0, replay.0, "a Left dungeon scans the Left anchor");
+    }
+
+    /// Clusters c31029-c31032: `WorldGen.SolidTile2` (`:71253-71270`): a
+    /// platform (19) with topSlope (slope 1/2) and !halfBrick is solid floor;
+    /// a half-brick platform is still rejected by the trailing `!halfBrick`.
+    #[test]
+    fn place_larva_accepts_a_top_sloped_platform_floor() {
+        let mut w = air(120, 120, 40.0, 60.0);
+        for px in 49..52 {
+            put(&mut w, px, 63, 19);
+            w.tile_mut(px, 63).unwrap().set_slope(1);
+        }
+        place_larva(&mut w, 50, 62);
+        assert_eq!(w.tiles[w.index(50, 62)].kind, TILE_LARVA);
+
+        let mut w = air(120, 120, 40.0, 60.0);
+        for px in 49..52 {
+            put(&mut w, px, 63, 19);
+            let t = w.tile_mut(px, 63).unwrap();
+            t.set_slope(1);
+            t.flags |= FLAG_HALF_BRICK;
+        }
+        place_larva(&mut w, 50, 62);
+        assert_ne!(w.tiles[w.index(50, 62)].kind, TILE_LARVA);
+    }
+
+    /// Cluster c31034: `PlaceTile`'s `Clear(Tile | TilePaint | Slope)`
+    /// (`WorldGen.cs:60070-60073`) runs before the type-61 below-gate
+    /// (`:60181-60183`), so a refused placement still clears the target.
+    #[test]
+    fn place_tile_jungle_plant_clears_target_even_when_support_refused() {
+        let mut w = air(40, 80, 20.0, 20.0);
+        {
+            let t = w.tile_mut(10, 30).unwrap();
+            t.kind = TILE_DIRT;
+            t.frame_x = 18;
+            t.frame_y = 18;
+            t.set_paint(7);
+            t.set_slope(2);
+            t.flags |= FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT;
+        }
+        w.set_invisible_block(10, 30, true);
+        place_tile_jungle_plant(&mut w, &mut Rng(9), 10, 30);
+        let t = w.tile(10, 30).unwrap();
+        assert_eq!(t.kind, 0, "kind cleared on refusal");
+        assert_eq!(t.paint(), 0, "paint cleared");
+        assert_eq!(t.slope(), 0, "slope cleared");
+        assert!(!t.half_brick(), "half-brick cleared");
+        assert!(!t.fullbright_block(), "Glow coating cleared");
+        assert!(!w.invisible_block(10, 30), "Echo coating cleared");
     }
 }

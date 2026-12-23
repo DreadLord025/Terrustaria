@@ -199,13 +199,18 @@ pub struct BuffSlots {
     pub buff_time: [i32; MAX_BUFFS],
     /// `Player.buffImmune[BuffID.Count]` (`Player.cs:1498`, `BuffID.cs:973`).
     pub buff_immune: [bool; BUFF_ID_COUNT],
-    /// `Player.resistCold` — set by the Warmth buff (124, `Player.cs:10356-10359`)
+    /// `Player.resistCold` - set by the Warmth buff (124, `Player.cs:10356-10359`)
     /// and cleared every tick by `ResetEffects`' `resistCold = false;`
     /// (`Player.cs:18835`, also `UpdateDead` `:17067`). NOTE: that per-tick clear
     /// lives in `player.rs` `reset_effects` and is still missing there, so the
     /// flag currently latches `true` forever once Warmth fires (audit
-    /// a08-b01-1 — cross-file fix).
+    /// a08-b01-1 - cross-file fix).
     pub resist_cold: bool,
+    /// c0499 — the pre-decrement `buffTime` of the 151 slot (0 when absent),
+    /// stashed by [`BuffSlots::update_buffs_tick`] so the late head grant can
+    /// apply C# `max(preHead, 2) - 1` (`Player.cs:5414`, `:9934`, `:9948`)
+    /// (`buff_effects_frame::tick_new_head_grants`).
+    pub tick_pre_151: i32,
     pub dead_cells_potion_station: bool,
     /// `Main.expertMode` (`Main.cs:2899`): `Main.Difficulty >= Expert`.
     pub expert_mode: bool,
@@ -223,6 +228,7 @@ impl Default for BuffSlots {
             buff_time: [0; MAX_BUFFS],
             buff_immune: [false; BUFF_ID_COUNT],
             resist_cold: false,
+            tick_pre_151: 0,
             dead_cells_potion_station: false,
             expert_mode: false,
             master_mode: false,
@@ -516,6 +522,12 @@ impl BuffSlots {
     /// slot decremented 1 -> 0 THIS tick still reads `buff_time == 0` and runs
     /// its expiry-tick arm once.
     pub fn update_buffs_tick(&mut self) {
+        // c0499 — stash the pre-decrement timer of the 151 slot (0 when
+        // absent) for the late head grant's `max(preHead, 2) - 1`.
+        let pre_151 = (0..MAX_BUFFS)
+            .find(|&i| self.buff_type[i] == 151)
+            .map_or(0, |i| self.buff_time[i]);
+        self.tick_pre_151 = pre_151;
         for j in 0..MAX_BUFFS {
             if self.buff_type[j] <= 0 {
                 continue;

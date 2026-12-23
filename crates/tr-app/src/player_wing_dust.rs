@@ -626,7 +626,7 @@ fn chicken_bones(app: &mut App, b: &WingFrameDust) {
     }
 }
 
-/// W4-g66 gap-fill — `Lighting.GetColor(Point)` (`Lighting.cs:180-187`) as
+/// W4-g66 gap-fill — `Lighting.GetColor(Point)` (`Lighting.cs:184-191`) as
 /// XNA bytes: the engine sample × `GlobalBrightness` (1.2, or 1.0 under
 /// the Darkness debuff — `:109-116`), the float colour ctor truncates.
 /// The Color-mode style transforms are draw-pass conventions (`gore.rs`'s
@@ -635,7 +635,8 @@ fn chicken_bones(app: &mut App, b: &WingFrameDust) {
 fn heroicis_light_lum(app: &App, b: &WingFrameDust) -> f32 {
     let tx = b.mounted_cx as i32 >> 4;
     let ty = b.mounted_cy as i32 >> 4;
-    // `Lighting.GetColor` reads `_activeEngine` (`Lighting.cs:223`): the
+    // `Lighting.GetColor` reads `_activeEngine` (`Lighting.cs:229`, after the
+    // `Main.gameMenu` check at `:224`): the
     // modern engine in Color mode, the legacy engine in White/Retro/Trippy
     // (`Lighting.cs:40-56`). `legacy_light` is never reset once created, so
     // selecting on its presence alone samples a stale legacy frame after a
@@ -649,7 +650,8 @@ fn heroicis_light_lum(app: &App, b: &WingFrameDust) -> f32 {
     };
     let brightness = if b.blind { 1.0 } else { tr_core::lighting::GLOBAL_BRIGHTNESS };
     // `Lighting.GetColor` returns BYTES: `(int)(v * brightness * 255)` clamped
-    // (`Lighting.cs:216-242`; the `main_dust::light_color_bytes` convention).
+    // (`Lighting.cs:222-250`, the `>255` clamps at `:234-245`; the
+    // `main_dust::light_color_bytes` convention).
     // The map stores normalised 0..1 floats, so the *255 is required - without
     // it every lit sample truncates to 0/1 and the HSL luminance never leaves 0.
     let num = brightness * 255.0;
@@ -868,7 +870,7 @@ mod tests {
                 default_block(&mut rng, Vec2::new(cx - 40.0, mid_y), 30, 30, scale);
             if ty == 6 {
                 // The type-6 tweak chain rides inside new_dust
-                // (`Dust.cs:214-219`): one extra draw, velocity.Y overwrite,
+                // (`Dust.cs:221-226`): one extra draw, velocity.Y overwrite,
                 // velocity.X ×0.3, scale ×0.7.
                 let vy = rng.next_range(-10, 6) as f32 * 0.1;
                 sc *= 0.7;
@@ -1102,7 +1104,7 @@ mod tests {
         for _ in 0..120 {
             p.update(&w, crate::player::PlayerInput::default());
         }
-        p.equipped[3] = 2609; // Beetle Wings — wings_logic 26
+        p.equipped[3] = 2609; // Fishron Wings — wings_logic 26
         p.update(&w, crate::player::PlayerInput::default());
         assert_eq!(p.wings_logic, 26);
         // Airborne, falling, jump held, no wing budget: the glide arm.
@@ -1120,7 +1122,7 @@ mod tests {
         let g = p.take_wing_glide_dust().expect("the glide queues");
         assert_eq!(g.wings, 26);
         assert!(g.vy > 0.0, "the pre-integration velocity");
-        assert_eq!(p.wing_frame, 2, "the Beetle glide pin");
+        assert_eq!(p.wing_frame, 2, "the Fishron glide pin");
     }
     /// `:36500-36534` — the Rudolph trail: two 1/4 gates, the
     /// facing-mirrored boxes, the type-64 tweak chain, the x0.1 fold.
@@ -1151,7 +1153,7 @@ mod tests {
                         10,
                         1.0,
                     );
-                    // The type-64 tweak (`Dust.cs:214-219`, 59..=65): velocity.X
+                    // The type-64 tweak (`Dust.cs:221-226`, 59..=65): velocity.X
                     // ×0.3, velocity.Y overwritten by the Next(-10,6) roll, then
                     // the drain's ×0.1 post-arm.
                     let vy = rng.next_range(-10, 6) as f32 * 0.1;
@@ -1675,7 +1677,7 @@ mod tests {
             let x_off = if i < 4 { -25.0 } else { -5.0 };
             let pos = center + Vec2::new(x_off, -20.0) - Vec2::new(15.0, 5.0);
             let (_, _, sc) = default_block(&mut rng, pos, 30, 10, 1.2);
-            // The type-6 tweak chain (`Dust.cs:214-224`): the extra vy draw,
+            // The type-6 tweak chain (`Dust.cs:221-226`): the extra vy draw,
             // X ×0.3, scale ×0.7 — then the arm's velocity OVERWRITES.
             let _ = rng.next_range(-10, 6);
             assert_eq!(d.dust_type, 6);

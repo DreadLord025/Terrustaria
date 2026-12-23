@@ -1154,6 +1154,7 @@ fn night_boss_spawn_slot(app: &App) -> Option<u8> {
                 p.x + crate::player::WIDTH * 0.5,
                 p.y + crate::player::HEIGHT * 0.5,
                 p.dead,
+                id as usize,
             )
         {
             return Some(id as u8);

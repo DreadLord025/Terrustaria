@@ -209,8 +209,9 @@ impl NonBreakingText {
 }
 
 /// The builder state (`WrappedTextBuilder.cs:50-71`): the completed text,
-/// the working line and its measured width. `firstLineOffset` rides the
-/// ctor (`:64-71`); the port's callers use 0.
+/// the working line and its measured width. `firstLineOffset` seeds the
+/// working width in the ctor (`:64-71`); `ChatManager.LayoutSnippets`
+/// passes the live pen X there (`ChatManager.cs:153`).
 struct WrappedTextBuilder<'a> {
     font: Option<&'a UiFont>,
     culture: GameCulture,
@@ -222,14 +223,19 @@ struct WrappedTextBuilder<'a> {
 }
 
 impl<'a> WrappedTextBuilder<'a> {
-    fn new(font: Option<&'a UiFont>, culture: GameCulture, max_width: f32) -> Self {
+    fn new(
+        font: Option<&'a UiFont>,
+        culture: GameCulture,
+        max_width: f32,
+        first_line_offset: f32,
+    ) -> Self {
         Self {
             font,
             culture,
             max_width,
             completed: Vec::new(),
             working: Vec::new(),
-            working_width: 0.0,
+            working_width: first_line_offset,
             first_line: true,
         }
     }
@@ -356,10 +362,27 @@ pub(crate) fn create_wrapped_text(
     max_width: f32,
     culture: GameCulture,
 ) -> String {
+    create_wrapped_text_offset(font, text, max_width, 0.0, culture)
+}
+
+/// `DynamicSpriteFont.CreateWrappedText(text, scale, maxWidth, firstLineOffset,
+/// culture)` (`DynamicSpriteFont.cs:320-341`, reached from
+/// `ChatManager.LayoutSnippets` `:153`): the same `maxWidth <= 0` guard, the
+/// builder seeded with `first_line_offset` as the first line's working width
+/// (`WrappedTextBuilder.cs:64-71`). A token that does not fit after the pen
+/// offset commits the empty first line and moves whole to the next row at the
+/// full `max_width` (`:93-115`).
+pub(crate) fn create_wrapped_text_offset(
+    font: Option<&UiFont>,
+    text: &str,
+    max_width: f32,
+    first_line_offset: f32,
+    culture: GameCulture,
+) -> String {
     if max_width <= 0.0 {
         return text.to_string();
     }
-    WrappedTextBuilder::new(font, culture, max_width).build(text)
+    WrappedTextBuilder::new(font, culture, max_width, first_line_offset).build(text)
 }
 
 /// `Utils.WordwrapString(text, font, maxWidth, maxLines)` (`Utils.cs:860-867`):
@@ -576,6 +599,25 @@ mod tests {
         assert_eq!(
             create_wrapped_text(Some(&f), "12345", 32.0, GameCulture::Chinese),
             "1234\n5"
+        );
+    }
+
+    /// `WrappedTextBuilder` `firstLineOffset` (`WrappedTextBuilder.cs:64-71`):
+    /// the pen offset seeds the working width; a token that does not fit
+    /// next to it commits the (empty) first line and moves whole to the next
+    /// row at the full maxWidth (c4609).
+    #[test]
+    fn first_line_offset_wraps_at_the_full_width_on_the_next_row() {
+        let f = flat_font();
+        // 64 px pen + "hello" (40 px) > 80: empty first line, word intact.
+        assert_eq!(
+            create_wrapped_text_offset(Some(&f), "hello", 80.0, 64.0, GameCulture::English),
+            "\nhello"
+        );
+        // The offset counts toward the first token's fit: 24 + 40 <= 80.
+        assert_eq!(
+            create_wrapped_text_offset(Some(&f), "hello", 80.0, 24.0, GameCulture::English),
+            "hello"
         );
     }
 

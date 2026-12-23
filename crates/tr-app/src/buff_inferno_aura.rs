@@ -103,6 +103,7 @@ pub fn inferno_aura_scan(
         rng,
         texts,
         font,
+        0,
         &mut |_npcs: &mut [Npc], _idx: usize, _rng: &mut tr_core::UnifiedRandom| {},
     )
 }
@@ -122,6 +123,7 @@ pub fn inferno_aura_scan_with_sink(
     rng: &mut tr_core::UnifiedRandom,
     texts: &mut Vec<crate::combat_text::CombatText>,
     font: Option<&crate::assets::UiFont>,
+    net_mode: u8,
     sink: &mut dyn FnMut(&mut [Npc], usize, &mut tr_core::UnifiedRandom),
 ) -> Vec<InfernoStrike> {
     let mut strikes = Vec::new();
@@ -350,7 +352,7 @@ pub fn inferno_aura_scan_with_sink(
             let location = crate::combat_text::Rect { x: nx, y: ny, width: nw, height: nh };
             let color = crate::combat_text::damage_text_color(false, false, false);
             crate::combat_text::spawn(
-                texts, location, color, text, false, false, size, 1.0, rng,
+                texts, location, color, text, false, false, size, 1.0, net_mode, rng,
             );
         }
         // The strike itself: the `realLife` pool arm + the interaction flag
@@ -996,6 +998,7 @@ mod tests {
             &mut rng,
             &mut texts,
             None,
+            0,
             &mut |_npcs: &mut [Npc], idx: usize, _rng: &mut UnifiedRandom| order.push(idx),
         );
         assert_eq!(strikes.len(), 2, "both zombies struck");

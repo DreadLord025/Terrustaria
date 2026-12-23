@@ -304,8 +304,10 @@ pub struct Wiring {
     teleport: [(f32, f32); 2],
     /// The teleport pairs computed by the last `TripWire` (`Teleport()` runs
     /// up to four times — once per colour pass, `Wiring.cs:651-661`). The app
-    /// layer drains these and moves the entities.
-    teleport_events: Vec<((f32, f32), (f32, f32))>,
+    /// layer drains these and moves the entities. The trailing `bool` is the
+    /// `blockPlayerTeleportationForOneIteration` snapshot read at `Teleport()`
+    /// time (`Wiring.cs:3225`), before `LogicGatePass` (`:714-717`) clears it.
+    teleport_events: Vec<((f32, f32), (f32, f32), bool)>,
     /// The statue spawn requests from the last `TripWire` (the statue case
     /// runs inside `HitWireSingle`).
     statue_spawns: Vec<StatueSpawn>,
@@ -1151,7 +1153,8 @@ impl Wiring {
         {
             return;
         }
-        self.teleport_events.push((pad0, pad1));
+        self.teleport_events
+            .push((pad0, pad1, self.block_player_teleportation));
         let _ = world;
     }
 
@@ -1255,7 +1258,7 @@ impl Wiring {
     }
 
     /// Drains the teleport events computed by the last `TripWire`.
-    pub fn take_teleport_events(&mut self) -> Vec<((f32, f32), (f32, f32))> {
+    pub fn take_teleport_events(&mut self) -> Vec<((f32, f32), (f32, f32), bool)> {
         std::mem::take(&mut self.teleport_events)
     }
 
@@ -1264,8 +1267,8 @@ impl Wiring {
     /// mech re-trip path would register another pair). NOT `cfg(test)` —
     /// the consumer is `tr-app`'s wiring witness (the `Rain::with_forced`
     /// injectable-constructor convention).
-    pub fn push_teleport_event_for_test(&mut self, pair: ((f32, f32), (f32, f32))) {
-        self.teleport_events.push(pair);
+    pub fn push_teleport_event_for_test(&mut self, event: ((f32, f32), (f32, f32), bool)) {
+        self.teleport_events.push(event);
     }
 
     /// Drains the announcement-box texts (case 425's `Main.NewTextMultiline`).
@@ -6135,7 +6138,8 @@ mod teleport_tests {
         wiring.trip_wire(&mut w, 9, 20, 1, 1);
         let events = wiring.take_teleport_events();
         assert_eq!(events.len(), 1, "both pads registered → one teleport");
-        let (a, b) = events[0];
+        let (a, b, blocked) = events[0];
+        assert!(!blocked, "no plate/sensor set the teleport block");
         assert_eq!(a.0, 10.0);
         assert_eq!(b.0, 30.0);
     }

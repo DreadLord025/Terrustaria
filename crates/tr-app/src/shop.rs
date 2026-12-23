@@ -3686,15 +3686,16 @@ pub fn can_bulk_buy(entry: &ShopEntry, shift_in_use: bool) -> bool {
 }
 
 /// The Stylist's hair-restyle charge (`Main.DrawHairWindow`'s inline block,
-/// `Main.cs:43786-43799`): +100000 when the hair STYLE changed, +20000 when
+/// `Main.cs:44934-44948`): +100000 when the hair STYLE changed, +20000 when
 /// the hair COLOR changed (both can stack), the Discount Card's
-/// `(int)((float)num11 * 0.8f)` truncation (`:43795-43798`), then
+/// `(int)((float)num11 * 0.8f)` truncation (`:44943-44946`), then
 /// `(int)Math.Round((float)(int)((float)num11 * PriceAdjustment) / 10000f)
-/// * 10000` (`:43799`) — the mood multiply TRUNCATES to int first, the
+/// * 10000` (`:44947-44948`) — the mood multiply TRUNCATES to int first, the
 /// /10000 rounds through `Math.Round`'s banker's default, and the result
-/// snaps to whole gold. The charge at `:43978` is this unclamped value
-/// (`BuyItem(num11)`); the `< 0 → 0` clamp at `:43808-43812` is the display
-/// half (the inputs are non-negative anyway). W4-f37: the price MATH only —
+/// snaps to whole gold. The `< 0 → 0` clamp at `:44957-44961` writes the
+/// clamped value back into `num11` (`num11 = num16`), so BOTH the label and
+/// the `BuyItem(num11)` charge at `:45127` use this clamped value.
+/// W4-f37: the price MATH only —
 /// the hair-window UI itself is the recorded M4-TOWN-17 deviation, so the
 /// helper stays pinned by its golden vectors until the window lands.
 #[allow(dead_code)]
@@ -3704,7 +3705,7 @@ pub fn hair_restyle_cost(
     mood: f32,
     discount_available: bool,
 ) -> i64 {
-    // `:43786-43794` — `int num11 = 0;` + the two change adds.
+    // `:44934-44942` — `int num11 = 0;` + the two change adds.
     let mut num11 = 0i32;
     if style_changed {
         num11 += 100000;
@@ -3712,11 +3713,11 @@ pub fn hair_restyle_cost(
     if color_changed {
         num11 += 20000;
     }
-    // `:43795-43798` — the Discount Card's f32 truncation.
+    // `:44943-44946` — the Discount Card's f32 truncation.
     if discount_available {
         num11 = (num11 as f32 * 0.8f32) as i32;
     }
-    // `:43799` — the float multiply truncates to int FIRST, then the
+    // `:44947-44948` — the float multiply truncates to int FIRST, then the
     // banker's round of the /10000f, then ×10000.
     let adjusted = (num11 as f32 * mood) as i32;
     round_half_to_even(adjusted as f32 / 10000.0) as i64 * 10000

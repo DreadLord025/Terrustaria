@@ -161,7 +161,7 @@ impl App {
     /// fill touches (`ReturnItemFromSlot` leaves `NoSound` false,
     /// `GetItemSettings.cs:17`). `fill_pickup` reports only the leftover, so
     /// count the carry slots that changed and play the cue once per fill.
-    fn fill_pickup_cues(&mut self, kind: u16, prefix: u16, count: u32) -> u32 {
+    pub(crate) fn fill_pickup_cues(&mut self, kind: u16, prefix: u16, count: u32) -> u32 {
         let inv_before = self.inventory;
         let coins_before = self.equip.coins;
         let ammo_before = self.equip.ammo;
@@ -1094,6 +1094,24 @@ impl App {
             }
             let kind = items[i];
             let ctx = j::grid_context(&self.research, kind);
+            // `OverrideLeftClick`'s cursor-2 arm (`ItemSlot.cs:709-715`): the
+            // Alt+chat share (cursor 2 lit by `evaluate_cursor_override` for
+            // contexts 29/34, `ItemSlot.cs:403-404`) appends the cell's
+            // default-stack tag (`_item.SetDefaults(type)`, stack 1,
+            // `UICreativeItemGrid.cs:24`) and consumes the press before the
+            // cursor-7 / action-5 arms.
+            if left && self.ui_left_press && self.cursor_override == crate::app::clicks::CURSOR_CHAT
+            {
+                self.ui_left_press = false;
+                let item = ItemSlot {
+                    kind,
+                    name: crate::registry::name(kind),
+                    count: 1,
+                    prefix: 0,
+                };
+                self.share_item_to_chat(&item);
+                return true;
+            }
             if left && self.ui_left_press {
                 self.ui_left_press = false;
                 if ctx == 29 {

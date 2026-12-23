@@ -298,8 +298,8 @@ pub(crate) fn ai001_slice_a_dust(
                 p.wants_sound_prepitch = Some(rng.next_range(-6, 7));
                 p.wants_sound = Some((2, 8, p.pos.x, p.pos.y, 0.0, 1.0));
             }
-            // `:56636-56655` — the 40-dust burst at 6 and the 3-dust trail
-            // past 6 (the counter is read BEFORE the `:56645` increment).
+            // `:57599-57618` — the 40-dust burst at 6 and the 3-dust trail
+            // past 6 (the counter is read BEFORE the `:57608` increment).
             crate::projectile_trail_dust::shadowflames_dust(
                 &crate::projectile_trail_dust::TrailSlot::of(p),
                 p.local_ai[0], rng, dust, dust_ctx, world,
@@ -308,13 +308,13 @@ pub(crate) fn ai001_slice_a_dust(
             finish(p, world, false, Gravity::Rest, Rot::Default, npcs, immune);
         }
         FLAMING_WOOD => {
-            // `:55164-55196` — `alpha -= 100` clamp 0; the light plot
-            // (`:55171`) stays skipped.
+            // `:56113-56145` — `alpha -= 100` clamp 0; the light plot
+            // (`:56120`) stays skipped.
             p.alpha -= 100;
             if p.alpha < 0 {
                 p.alpha = 0;
             }
-            // `:55172-55190` — W4-g63: the `alpha == 0` dust window
+            // `:56121-56139` — W4-g63: the `alpha == 0` dust window
             // RE-ARMED (the Next(3)/Next(10)/Next(4)/Next(5) draws ride
             // the pass's stream at their C# positions).
             if p.alpha == 0 {
@@ -323,7 +323,7 @@ pub(crate) fn ai001_slice_a_dust(
                     rng, dust, dust_ctx, world,
                 );
             }
-            // `:55191-55195` — `ai[1] = 1f` + `SoundID.Item42`: a plain
+            // `:56140-56144` — `ai[1] = 1f` + `SoundID.Item42`: a plain
             // legacy id-2 style (`new LegacySoundStyle(2, 42)`,
             // `SoundID.cs:498`), NOT a trackable — `LegacySoundPlayer` case 2
             // plays `Item_42` and draws the default
@@ -488,11 +488,11 @@ fn skull(
     finish(p, world, false, Gravity::Rest, Rot::Skull, npcs, immune);
 }
 
-/// The shared tail: the `flag3` counter (`:56038-56041`), the per-kind
-/// gravity arm, the rotation tail (`:57582-57752`), the `flag8` clamp
-/// (`:57753-57768` — only the +16 bound; the −16 bound is `flag4`'s,
+/// The shared tail: the `flag3` counter (`:57001-57004`), the per-kind
+/// gravity arm, the rotation tail (`:58547-58717`), the `flag8` clamp
+/// (`:58718-58734` — only the +16 bound; the −16 bound is `flag4`'s,
 /// kind 1006 only, not a slice-A kind), then the movement stand-in.
-/// W4-f20 F7: the Harpy-charm tail (`:57769-57793`) runs after the clamp,
+/// W4-f20 F7: the Harpy-charm tail (`:58735-58759`) runs after the clamp,
 /// before the movement — the C#'s own slot.
 fn finish(
     p: &mut Projectile,
@@ -503,20 +503,20 @@ fn finish(
     npcs: &[Npc],
     immune: &[i32],
 ) {
-    // `Projectile.cs:56038-56041` — `if (flag3) ai[0]++`.
+    // `Projectile.cs:57001-57004` — `if (flag3) ai[0]++`.
     if count_flight {
         p.ai[0] += 1.0;
     }
     match gravity {
         Gravity::Rest => {}
-        // `Projectile.cs:56890-56894`.
+        // `Projectile.cs:57852-57858`.
         Gravity::HostileArrow => {
             if p.ai[0] >= 20.0 {
                 p.ai[0] = 20.0;
                 p.vel.y += 0.07;
             }
         }
-        // `Projectile.cs:57568-57578` — the generic arrow gravity (the
+        // `Projectile.cs:58533-58544` — the generic arrow gravity (the
         // hostile FlamingArrow 82; `flag4` false, so the +0.1 branch).
         Gravity::GenericArrow => {
             if p.ai[0] >= 15.0 {
@@ -526,11 +526,12 @@ fn finish(
         }
     }
     // The rotation tail chain, in the C#'s order BEFORE the clamp.
-    let angle = p.vel.y.atan2(p.vel.x);
+    // C# `Math.Atan2` is double precision (`(float)Math.Atan2(...)`).
+    let angle = (p.vel.y as f64).atan2(p.vel.x as f64) as f32;
     match rot {
-        // `Projectile.cs:57750`.
+        // `Projectile.cs:58715`.
         Rot::Default => p.rot = angle + 1.57,
-        // `Projectile.cs:57588-57595`.
+        // `Projectile.cs:58551-58561`.
         Rot::Petal => {
             let spin = (p.vel.x.abs() + p.vel.y.abs()) * 0.05;
             if p.vel.x < 0.0 {
@@ -539,55 +540,67 @@ fn finish(
                 p.rot += spin;
             }
         }
-        // `Projectile.cs:57599-57607` — the direction-sign stand-in
-        // (module doc); `spriteDirection = direction` rides.
+        // `Projectile.cs:58562-58572` — `spriteDirection = direction`; the
+        // rotation faces the flight, mirrored when `direction < 0`. `direction`
+        // is the pre-move facing (updated after movement below, `:17026-17036`).
         Rot::Skull => {
-            p.sprite_direction = if p.vel.x < 0.0 { -1 } else { 1 };
-            p.rot = if p.vel.x < 0.0 {
-                (-p.vel.y).atan2(-p.vel.x)
+            p.sprite_direction = p.direction;
+            p.rot = if p.direction < 0 {
+                (0.0 - p.vel.y as f64).atan2(0.0 - p.vel.x as f64) as f32
             } else {
                 angle
             };
         }
-        // `Projectile.cs:57664-57669`.
+        // `Projectile.cs:58627-58635`.
         Rot::Scrambler => {
             p.rot = angle + std::f32::consts::PI;
-            if p.vel.x < 0.0 {
+            if p.direction == -1 {
                 p.rot += std::f32::consts::PI;
             }
         }
-        // `Projectile.cs:57746`.
+        // `Projectile.cs:58709-58712`.
         Rot::FlamingWood => p.rot = angle - std::f32::consts::FRAC_PI_2,
     }
-    // `Projectile.cs:57753-57768` — `flag8` is true for every slice-A
+    // `Projectile.cs:58718-58734` — `flag8` is true for every slice-A
     // kind (only 577 opts out); `flag4` is false, so just the +16 bound.
     if p.vel.y > 16.0 {
         p.vel.y = 16.0;
     }
-    // `Projectile.cs:57769-57793` — the Harpy-charm tail (W4-f20 F7).
+    // `Projectile.cs:58735-58759` — the Harpy-charm tail (W4-f20 F7).
     crate::projectile_harpy_charm::charm_tail(p, world, npcs, immune);
     // The movement: the port's tile-model stand-in, byte-identical to
     // `ai_style1_flight`'s probe (`HandleMovement`'s default arm
     // `Projectile.cs:19843-19848`; the blocked hit kills — the arrows
     // break on contact).
     if p.tile_collide {
-        let nx = p.pos.x + p.vel.x;
-        let ny = p.pos.y + p.vel.y;
-        let hit_x = crate::player::collides_rect(world, nx, p.pos.y, p.w, p.h);
-        let hit_y = crate::player::collides_rect(world, p.pos.x, ny, p.w, p.h);
+        // `Projectile.cs:17602-17603` + `:17865` — the dry TileCollision
+        // probes the `GetCollisionParams` box (`:19977-19981`: 10x10 for
+        // 270; `:19987-19990`: (w-12)x(h-12) for 248), not the full box.
+        let (cw, ch, ox, oy) = p.collision_params();
+        let bx = p.pos.x + ox;
+        let by = p.pos.y + oy;
+        let nx = bx + p.vel.x;
+        let ny = by + p.vel.y;
+        let hit_x = crate::player::collides_rect(world, nx, by, cw, ch);
+        let hit_y = crate::player::collides_rect(world, bx, ny, cw, ch);
         if hit_x || hit_y {
             p.active = false;
             p.time_left = 0;
         } else {
             // S1-P-i57 — the `ai_style1_flight` swap rides here too (the
-            // replica stays byte-identical): `:20441`'s `wet ? wetVelocity :
-            // velocity` via `wet_velocity` (the `:17612-17655` drag wet).
+            // replica stays byte-identical): `:20454-20463`'s `wet ? wetVelocity :
+            // velocity` via `wet_velocity_mut` (the `:17626-17713` drag wet).
             let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
             p.pos += wet_disp;
         }
     } else {
         p.pos += p.vel;
     }
+    // `Projectile.cs:17026-17036` — `AutomaticallyChangesDirection()` is
+    // true for aiStyle 1, so `direction` takes `velocity.X`'s sign AFTER
+    // the movement (zero maps to +1). The NEXT tick's `AI()` (which runs
+    // before `HandleMovement`, `:17025`) reads this snapshot.
+    p.direction = if p.vel.x < 0.0 { -1 } else { 1 };
 }
 
 // =====================================================================
@@ -653,10 +666,10 @@ mod tests {
         );
     }
 
-    /// `:55950` case 14 + `:56038-56041`: the musket ball's counter rests
-    /// at 0, so the generic `ai[0] >= 15f` gravity (`:57568`) never fires.
+    /// `:56913` case 14 + `:57001-57004`: the musket ball's counter rests
+    /// at 0, so the generic `ai[0] >= 15f` gravity (`:58533`) never fires.
     /// Hand arithmetic: 30 ticks at (2, 0) → vel stays (2, 0), ai[0] = 0,
-    /// rot = atan2(0, 2) + 1.57 = 1.57 every tick (`:57750`).
+    /// rot = atan2(0, 2) + 1.57 = 1.57 every tick (`:58715`).
     #[test]
     fn s1_d_5a_the_musket_ball_flies_straight_with_a_resting_counter() {
         let w = world();
@@ -664,13 +677,13 @@ mod tests {
         for _ in 0..30 {
             ai001_slice_a(&mut p, &w, None, &[], &[]);
         }
-        assert_eq!(p.ai[0], 0.0, "flag3 = false (`:55950`)");
+        assert_eq!(p.ai[0], 0.0, "flag3 = false (`:56913`)");
         assert_eq!(p.vel.y, 0.0, "no gravity — the generic arm is unreachable");
         assert!((p.rot - 1.57).abs() < 1e-6);
         assert!((p.pos.x - (160.0 + 60.0)).abs() < 1e-4, "2 px/tick × 30");
     }
 
-    /// `:55346-55350` latch + `:56890-56894`: the hostile arrow counts
+    /// `:56295-56299` latch + `:57852-57858`: the hostile arrow counts
     /// (`flag3` true), pins ai[0] at 20 and adds 0.07/tick from tick 20.
     /// Hand arithmetic: after 25 ticks ai[0] = 20 (pinned), gravity fired
     /// on ticks 20..25 = 6 times → vel.y ≈ 6 × 0.07 = 0.42.
@@ -681,8 +694,8 @@ mod tests {
         for _ in 0..25 {
             ai001_slice_a(&mut p, &w, None, &[], &[]);
         }
-        assert_eq!(p.ai[1], 1.0, "the first-tick latch (`:55349`)");
-        assert_eq!(p.ai[0], 20.0, "the pin (`:56892`)");
+        assert_eq!(p.ai[1], 1.0, "the first-tick latch (`:56298`)");
+        assert_eq!(p.ai[0], 20.0, "the pin (`:57856`)");
         assert!(
             (p.vel.y - 6.0 * 0.07).abs() < 1e-5,
             "6 gravity ticks × 0.07, got {}",
@@ -698,9 +711,9 @@ mod tests {
     }
 
     /// S1-D-3 W-6 — the hostile FlamingArrow 82 (the ElfArcher's shot):
-    /// the 81/82 shared latch (`:55346-55350`), the counter runs (82 is
+    /// the 81/82 shared latch (`:56295-56299`), the counter runs (82 is
     /// NOT on the flag3 skip list), and the GENERIC arrow gravity
-    /// (`:57568-57578`: pin at 15, +0.1/tick) — NOT the wooden twin's
+    /// (`:58533-58544`: pin at 15, +0.1/tick) — NOT the wooden twin's
     /// 20/0.07. Hand arithmetic: after 20 ticks ai[0] = 15 (pinned),
     /// gravity fired on ticks 15..20 = 6 times → vel.y ≈ 6 × 0.1 = 0.6.
     #[test]
@@ -710,8 +723,8 @@ mod tests {
         for _ in 0..20 {
             ai001_slice_a(&mut p, &w, None, &[], &[]);
         }
-        assert_eq!(p.ai[1], 1.0, "the first-tick latch (`:55349`)");
-        assert_eq!(p.ai[0], 15.0, "the generic pin (`:57570`)");
+        assert_eq!(p.ai[1], 1.0, "the first-tick latch (`:56298`)");
+        assert_eq!(p.ai[0], 15.0, "the generic pin (`:58535`)");
         assert!(
             (p.vel.y - 6.0 * 0.1).abs() < 1e-5,
             "6 gravity ticks × 0.1, got {}",
@@ -728,11 +741,11 @@ mod tests {
         assert_eq!((d.w, d.h), (10.0, 10.0));
         assert_eq!(d.penetrate, 1);
         assert_eq!(d.time_left, 3600);
-        assert!(!d.arrow, "the 82 arm never sets `arrow` (`:1625-1631`)");
+        assert!(!d.arrow, "the 82 arm never sets `arrow` (`:1656-1662`)");
     }
 
-    /// The six latch-only lasers/darts (`:55229`/`:55311`/`:55306`/
-    /// `:55351`/`:55321`/`:55296`): ai[1] latches to 1 on tick 1 and
+    /// The six latch-only lasers/darts (`:56178`/`:56260`/`:56255`/
+    /// `:56300`/`:56270`/`:56245`): ai[1] latches to 1 on tick 1 and
     /// holds; the counter rests; 30 ticks at (2, 0) stay flat.
     #[test]
     fn s1_d_5a_the_laser_and_dart_latches_hold_and_fly_straight() {
@@ -759,7 +772,7 @@ mod tests {
         }
     }
 
-    /// `:56699-56709`: the eye beam fades 10/tick. Hand arithmetic:
+    /// `:57662-57672`: the eye beam fades 10/tick. Hand arithmetic:
     /// alpha 255 → after 10 ticks 155; after 30 ticks 0 (clamped).
     #[test]
     fn s1_d_5a_the_golem_eye_beam_fades_ten_per_tick() {
@@ -770,17 +783,17 @@ mod tests {
             ai001_slice_a(&mut p, &w, None, &[], &[]);
         }
         assert_eq!(p.alpha, 155);
-        assert_eq!(p.ai[1], 1.0, "the `:55239` latch");
+        assert_eq!(p.ai[1], 1.0, "the `:56188` latch");
         for _ in 0..20 {
             ai001_slice_a(&mut p, &w, None, &[], &[]);
         }
         assert_eq!(p.alpha, 0, "255 − 300 clamps at 0");
-        assert_eq!(p.vel.y, 0.0, "tileCollide = false, straight (`:55972`)");
+        assert_eq!(p.vel.y, 0.0, "tileCollide = false, straight (`:56935`)");
     }
 
-    /// `:57588-57595`: the petal spins (|vx|+|vy|)·0.05 per tick, signed
+    /// `:58551-58561`: the petal spins (|vx|+|vy|)·0.05 per tick, signed
     /// by vx. Hand arithmetic: (2, 0) → +0.1/tick → rot 1.0 after 10;
-    /// (−2, 0) → −0.1/tick → rot −1.0. The counter rests (`:55970`).
+    /// (−2, 0) → −0.1/tick → rot −1.0. The counter rests (`:56933`).
     #[test]
     fn s1_d_5a_the_flower_pow_petal_spins_by_its_speed() {
         let w = world();
@@ -789,7 +802,7 @@ mod tests {
             ai001_slice_a(&mut p, &w, None, &[], &[]);
         }
         assert!((p.rot - 1.0).abs() < 1e-5, "10 × (2 × 0.05)");
-        assert_eq!(p.ai[1], 1.0, "the `:55356` latch");
+        assert_eq!(p.ai[1], 1.0, "the `:56305` latch");
         assert_eq!(p.ai[0], 0.0);
         let mut q = proj(FLOWER_POW_PETAL, -2.0, 0.0);
         for _ in 0..10 {
@@ -798,7 +811,7 @@ mod tests {
         assert!((q.rot + 1.0).abs() < 1e-5, "the negative-x sign flips");
     }
 
-    /// `:56056-56089`: the skull's speed boost and steer window. Hand
+    /// `:57019-57052`: the skull's speed boost and steer window. Hand
     /// arithmetic: start (10, 0); each tick with speed < 18 multiplies
     /// 1.02. 10·1.02^29 ≈ 17.758 < 18 → tick 30 boosts to ≈ 18.113 ≥ 18,
     /// so after 30 ticks the boost stops and ai[1] = 30 (not > 30, no
@@ -811,15 +824,15 @@ mod tests {
     fn s1_d_5a_the_skull_boosts_to_eighteen_then_steers_in_its_window() {
         let w = world();
         let mut p = proj(SKULL, 10.0, 0.0);
-        p.alpha = 255; // the SetDefaults row (`:3558-3566`)
+        p.alpha = 255; // the SetDefaults row (`:3592-3600`)
         let owner = Some((p.pos.x + p.w * 0.5, p.pos.y - 100.0));
         for _ in 0..30 {
             ai001_slice_a(&mut p, &w, owner, &[], &[]);
         }
-        assert_eq!(p.ai[1], 30.0, "ai[1]++ per tick (`:56060`)");
-        assert_eq!(p.ai[0], 0.0, "flag3 = false (`:55974`)");
-        assert_eq!(p.local_ai[0], 1.0, "the first-tick latch (`:56077`)");
-        assert_eq!(p.alpha, 0, "the 270 alpha pin (`:56661`)");
+        assert_eq!(p.ai[1], 30.0, "ai[1]++ per tick (`:57023`)");
+        assert_eq!(p.ai[0], 0.0, "flag3 = false (`:56937`)");
+        assert_eq!(p.local_ai[0], 1.0, "the first-tick latch (`:57040`)");
+        assert_eq!(p.alpha, 0, "the 270 alpha pin (`:57624`)");
         let expect = 10.0f32 * 1.02f32.powi(30);
         assert!(
             (p.vel.length() - expect).abs() < 1e-3,
@@ -833,14 +846,14 @@ mod tests {
         assert!(p.vel.y < 0.0, "the steer turns toward the owner above");
         assert!(
             (p.vel.length() - speed_before).abs() < 1e-3,
-            "the re-normalise keeps the cached speed (`:56068-56069`)"
+            "the re-normalise keeps the cached speed (`:57031-57032`)"
         );
-        // The frame machine wraps 0→1→2→0 (`:56671-56675`): 31 ticks
+        // The frame machine wraps 0→1→2→0 (`:57634-57638`): 31 ticks
         // from frame 0 → 31 % 3 = 1.
         assert_eq!(p.frame, 31 % 3);
     }
 
-    /// `:55164-55196` + `:57746`: the flaming wood fades 100/tick and
+    /// `:56113-56145` + `:58709-58712`: the flaming wood fades 100/tick and
     /// faces angle − π/2. Hand arithmetic: alpha 255 → 155 → 55 → 0;
     /// (2, 0) → rot = −π/2.
     #[test]

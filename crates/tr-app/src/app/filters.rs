@@ -199,6 +199,11 @@ const MOON_LORD_ROW_MONOLITH: usize = 1;
 struct RowState {
     active: bool,
     opacity: f32,
+    /// `ScreenShaderData._globalOpacity` (`Filter.Update`, `Filter.cs:20-24`):
+    /// latched from `Opacity` BEFORE the 1/s fade step (`FilterManager.cs:105`
+    /// ahead of `:111-116`) and on `Filter.Activate` (`Filter.cs:37-42`) — the
+    /// rendered/`IsVisible` fade, one frame behind the live `Opacity`.
+    global_opacity: f32,
     anchor: [f32; 2],
 }
 
@@ -272,6 +277,10 @@ fn manage_row(
             // node first (its opacity is not reset while it is still listed).
             list.retain(|&e| e != entry);
             insert_active(list, entry);
+            // `Filter.Activate` (`Filter.cs:37-42`): `UseGlobalOpacity(Opacity)`
+            // BEFORE the `skipTransitions` snap below; a fresh activation
+            // latches 0, a re-activation latches the preserved Opacity.
+            row.global_opacity = row.opacity;
         }
         row.active = in_zone;
     }
@@ -519,6 +528,11 @@ impl FilterDriver {
             .chain(self.minitower_rows.iter_mut())
             .chain(self.moon_lord_rows.iter_mut())
         {
+            // `Filter.Update` (`Filter.cs:20-24`) latches
+            // `UseGlobalOpacity(Opacity)` BEFORE `FilterManager.Update`
+            // steps `Opacity` (`FilterManager.cs:105,111-116`); the rendered
+            // row fade therefore trails the 1/s ramp by one frame.
+            row.global_opacity = row.opacity;
             if row.active {
                 row.opacity = (row.opacity + dt).min(1.0);
             } else {
@@ -1077,14 +1091,14 @@ impl FilterDriver {
         self.minitower_row_params = [None; 4];
         for i in 0..TOWER_ROWS.len() {
             let (_, _, use_opacity) = TOWER_ROWS[i];
-            if self.tower_rows[i].opacity * use_opacity > 0.0 {
+            if self.tower_rows[i].global_opacity * use_opacity > 0.0 {
                 let p = self.tower_row_params_at(i, inputs);
                 self.tower_row_params[i] = Some(p);
             }
         }
         for i in 0..MINITOWER_ROWS.len() {
             let (_, use_opacity) = MINITOWER_ROWS[i];
-            if self.minitower_rows[i].opacity * use_opacity > 0.0 {
+            if self.minitower_rows[i].global_opacity * use_opacity > 0.0 {
                 let p = self.minitower_row_params_at(i, inputs);
                 self.minitower_row_params[i] = Some(p);
             }
@@ -1131,7 +1145,7 @@ impl FilterDriver {
         self.moon_lord = None;
         let mut moon_lord_row_strength: [Option<f32>; 2] = [None; 2];
         for i in moon_lord_rows {
-            if self.moon_lord_rows[i].opacity > 0.0 {
+            if self.moon_lord_rows[i].global_opacity > 0.0 {
                 let (params, strength) = self.moon_lord_row_params_at(i, metrics, inputs);
                 moon_lord_row_strength[i] = Some(strength);
                 self.moon_lord_row_params[i] = Some(params);
@@ -1235,12 +1249,23 @@ impl FilterDriver {
             inputs.screen[0] / render_zoom,
             inputs.screen[1] / render_zoom,
         ];
+        // Documented coordinate-space deviation (c1096/c1097): C#
+        // `ScreenShaderData.Apply` (`ScreenShaderData.cs:142,148-149`) subtracts
+        // `Main.offScreenRange` (192 in the padded render-target path,
+        // `Main.cs:59802`) from both `uScreenPosition` and `uTargetPosition`.
+        // Rust's scene target is unpadded (surface-sized, `PostPipeline`), so
+        // the driver passes the view top-left world pixel and raw anchors:
+        // `post.wgsl`'s `world_px` adds them directly to the uv-scaled
+        // resolution, keeping distance/noise terms internally consistent.
         params.screen_position = [
             inputs.view_center[0] - params.screen_resolution[0] * 0.5,
             inputs.view_center[1] - params.screen_resolution[1] * 0.5,
         ];
         // `uImageSize[1] = image dims × scale` (`:183`); `Images/Misc/noise`
-        // is 256x256.
+        // is 256x256. C# only writes it when the pass called `UseImage`
+        // (`ScreenEffectInitializer.cs:28-41`); the port binds the noise image
+        // for every pass and its WGSL approximations (Graveyard/MoonLord/...)
+        // consume `image_size`, so it is always filled (documented convention).
         params.image_size = [256.0, 256.0];
         params
     }
@@ -1505,7 +1530,7 @@ impl FilterDriver {
         let mut params = Self::base_params(inputs);
         params.pass_index = tr_render::PassId::TOWER.0;
         params.color = [color[0], color[1], color[2], 0.0];
-        params.opacity = row.opacity * use_opacity;
+        params.opacity = row.global_opacity * use_opacity;
         params.target_pos = row.anchor;
         params
     }
@@ -1520,7 +1545,7 @@ impl FilterDriver {
         let mut params = Self::base_params(inputs);
         params.pass_index = tr_render::PassId::MINI_TOWER.0;
         params.color = [color[0], color[1], color[2], 0.0];
-        params.opacity = row.opacity * use_opacity;
+        params.opacity = row.global_opacity * use_opacity;
         params.target_pos = [0.0, 0.0];
         params
     }
@@ -1543,7 +1568,7 @@ impl FilterDriver {
     ) -> (FilterParams, f32) {
         let mut params = Self::base_params(inputs);
         params.pass_index = tr_render::PassId::MOON_LORD.0;
-        params.opacity = self.moon_lord_rows[row].opacity;
+        params.opacity = self.moon_lord_rows[row].global_opacity;
         let aim_at_player = row == MOON_LORD_ROW_MONOLITH;
         let (target, strength) = tr_core::scene::moon_lord_shader_apply(
             aim_at_player,
@@ -1601,9 +1626,20 @@ mod tests {
         let mut inputs = inputs_with(&storm);
         let mut driver = FilterDriver::new();
         // Activate the graveyard by pinning the intensity; the first call is
-        // the world-load (skip) frame, so the fade snaps to 1.
+        // the world-load (skip) frame. `Filter.Activate` pushes
+        // `UseGlobalOpacity(0)` (`Filter.cs:37-42`, Opacity zeroed by
+        // `FilterManager.cs:60`) BEFORE the skip tail snaps `Opacity = 1`
+        // (`SceneState.cs:401-411`), so the activation/skip frame draws no
+        // tint; the next frame's `Filter.Update` latches `Opacity` 1.
         state.graveyard_visual_intensity = 1.0;
         inputs.skip_transitions = true;
+        assert!(
+            driver
+                .apply_visuals(&metrics, &mut state, &inputs)
+                .is_none(),
+            "activation/skip frame pushes global opacity 0"
+        );
+        inputs.skip_transitions = false;
         let params = driver
             .apply_visuals(&metrics, &mut state, &inputs)
             .expect("graveyard active");
@@ -1613,12 +1649,20 @@ mod tests {
             [1280.0, 720.0],
             "uScreenResolution = screen / zoom"
         );
+        // Unpadded-target convention (c1096/c1097; see `base_params`): Rust
+        // passes the view top-left world pixel, not C#'s `- offScreenRange`.
         assert_eq!(
             params.screen_position,
             [1600.0 - 640.0, 400.0 - 360.0],
-            "uScreenPosition = view top-left"
+            "uScreenPosition = view top-left (unpadded-target convention)"
         );
-        assert_eq!(params.image_size, [256.0, 256.0], "noise dims × scale");
+        // Always-bound noise convention (`base_params`): C# writes uImageSize[1]
+        // only for UseImage passes, while the port's WGSL consumes it everywhere.
+        assert_eq!(
+            params.image_size,
+            [256.0, 256.0],
+            "noise dims × scale (always-bound noise convention)"
+        );
         // The graveyard block (`SceneState.cs:107-114`).
         assert_eq!(params.pass_index, tr_render::PassId::GRAVEYARD.0);
         assert_eq!(
@@ -1640,6 +1684,12 @@ mod tests {
         let mut driver = FilterDriver::new();
         state.force("BLOODMOON", 1.0);
         inputs.skip_transitions = true; // the world-load frame snaps the fade
+        // The activation/skip frame pushes `_globalOpacity` 0
+        // (`Filter.Activate`, `Filter.cs:37-42`), so the tint starts next frame.
+        assert!(driver
+            .apply_visuals(&metrics, &mut state, &inputs)
+            .is_none());
+        inputs.skip_transitions = false;
         // The view centre tile y = 400/16 = 25 — above worldSurface + 50 →
         // full opacity 0.75.
         let params = driver
@@ -1689,7 +1739,13 @@ mod tests {
         metrics.zone_sandstorm = true;
         metrics.surface_atmospherics = true;
 
-        // In the open the FOREGROUND filter dominates.
+        // In the open the FOREGROUND filter dominates. The activation/skip
+        // frame pushes `_globalOpacity` 0 (`Filter.cs:37-42`), so the storm
+        // appears from the next frame on (`Filter.Update` latches Opacity 1).
+        assert!(driver
+            .apply_visuals(&metrics, &mut state, &inputs)
+            .is_none());
+        inputs.skip_transitions = false;
         let params = driver
             .apply_visuals(&metrics, &mut state, &inputs)
             .expect("storm active");
@@ -1764,6 +1820,12 @@ mod tests {
         metrics.zone_rain = true;
         metrics.zone_snow = true;
 
+        // The activation/skip frame pushes `_globalOpacity` 0
+        // (`Filter.cs:37-42`); the tint is drawn from the next frame.
+        assert!(driver
+            .apply_visuals(&metrics, &mut state, &inputs)
+            .is_none());
+        inputs.skip_transitions = false;
         let params = driver
             .apply_visuals(&metrics, &mut state, &inputs)
             .expect("blizzard active");
@@ -1823,6 +1885,9 @@ mod tests {
                 .is_none(),
             "the tower never claims the tint slot"
         );
+        // Activation/skip frame latched `_globalOpacity` 0 (`Filter.cs:37-42`);
+        // the next frame's `Filter.Update` publishes Opacity 1.
+        driver.apply_visuals(&metrics, &mut state, &inputs);
         let tower = driver.tower.expect("the pillar tint is visible");
         assert_eq!(tower.pass_index, tr_render::PassId::TOWER.0);
         assert!((tower.opacity - 0.5).abs() < 1e-6, "Stardust UseOpacity 0.5");
@@ -1846,6 +1911,7 @@ mod tests {
         assert!(driver
             .apply_visuals(&metrics, &mut state, &inputs)
             .is_none());
+        driver.apply_visuals(&metrics, &mut state, &inputs);
         let mini = driver.minitower.expect("the monolith tint is visible");
         assert_eq!(mini.pass_index, tr_render::PassId::MINI_TOWER.0);
         assert!(
@@ -1872,6 +1938,7 @@ mod tests {
         assert!(driver
             .apply_visuals(&metrics, &mut state, &inputs)
             .is_none());
+        driver.apply_visuals(&metrics, &mut state, &inputs);
         let ml = driver.moon_lord.expect("the Moon Lord tint is visible");
         assert_eq!(ml.pass_index, tr_render::PassId::MOON_LORD.0);
         assert_eq!(
@@ -1895,11 +1962,13 @@ mod tests {
         driver.use_storm_effects = true;
         state.graveyard_visual_intensity = 1.0;
         inputs.skip_transitions = true;
+        // The activation/skip frame latches `_globalOpacity` 0 (`Filter.cs:37-42`).
+        assert!(driver.apply_visuals(metrics, state, inputs).is_none());
+        inputs.skip_transitions = false;
         let p = driver
             .apply_visuals(metrics, state, inputs)
             .expect("graveyard active");
         assert_eq!(p.pass_index, tr_render::PassId::GRAVEYARD.0);
-        inputs.skip_transitions = false;
         driver
     }
 
@@ -2058,19 +2127,32 @@ mod tests {
         inputs.skip_transitions = true;
         driver.apply_visuals(&metrics, &mut state, &inputs);
         let expected = water_distortion_intensity((500, 100), 1000, 400, 0.4, 0.5, 100.0, 180.0);
-        let water = driver
-            .water
-            .expect("WaveQuality 3 activates WaterDistortion");
-        assert!((water.intensity - expected).abs() < 1e-6, "UseIntensity");
-        assert_eq!(water.opacity, 1.0, "skip frame snaps the fade");
-        assert_eq!(water.progress, 0.0, "not in the active list before frame 1");
-        assert_eq!(water.target_pos, [0.0, 0.0], "mask is view-aligned");
-        assert_eq!(water.image_size, [256.0, 256.0]);
-        assert_eq!(water.screen_resolution, [1280.0, 720.0]);
-        // Next frame: `_progress += dt * Intensity * 0.75`.
+        // Activation frame: `FilterManager.OnActivate` zeroes `Opacity`, then
+        // `Filter.Activate` pushes that 0 into the shader `_globalOpacity`
+        // (`Filter.cs:37-42`) and the `skipTransitions` tail only writes
+        // `Filter.Opacity = 1` (`SceneState.cs:401-411`); the pass stays
+        // invisible until the next `Filter.Update` latches the snapped 1.
+        assert!(
+            driver.board.is_active(FilterId::WaterDistortion),
+            "WaveQuality 3 activates WaterDistortion"
+        );
+        assert!(driver.water.is_none(), "activation frame latches global opacity 0");
+        assert_eq!(
+            driver.board.state_opacity(FilterId::WaterDistortion),
+            1.0,
+            "skip frame snaps the fade"
+        );
+        assert_eq!(driver.water_fx.progress, 0.0, "not in the active list before frame 1");
+        // Next frame: `Filter.Update` pushes the pre-step Opacity (1) and
+        // `WaterShaderData.Update` does `_progress += dt * Intensity * 0.75`.
         inputs.skip_transitions = false;
         driver.apply_visuals(&metrics, &mut state, &inputs);
         let water = driver.water.expect("still active");
+        assert!((water.intensity - expected).abs() < 1e-6, "UseIntensity");
+        assert_eq!(water.opacity, 1.0, "rendered opacity = previous Opacity 1");
+        assert_eq!(water.target_pos, [0.0, 0.0], "mask is view-aligned");
+        assert_eq!(water.image_size, [256.0, 256.0]);
+        assert_eq!(water.screen_resolution, [1280.0, 720.0]);
         let want = (1.0 / 60.0) * expected * 0.75;
         assert!(
             (water.progress - want).abs() < 1e-7,
@@ -2106,6 +2188,9 @@ mod tests {
         let mut driver = FilterDriver::new();
         driver.wave_quality = 3;
         driver.apply_visuals(&metrics, &mut state, &inputs);
+        // The skip frame only writes `Filter.Opacity` (`SceneState.cs:401-411`);
+        // the next `Filter.Update` pushes it into `_globalOpacity` (`Filter.cs:20-24`).
+        driver.apply_visuals(&metrics, &mut state, &inputs);
         assert!(driver.water_wanted());
         assert!(
             driver.chain(false).is_empty(),
@@ -2122,7 +2207,7 @@ mod tests {
 
     #[test]
     fn test_DW_4_1_driver_heat_underworld_and_hidden() {
-        // `SceneState.cs:98-99,142-162`.
+        // `SceneState.cs:103-104,122-123,183-207`.
         let mut metrics = SceneMetrics::new();
         let mut state = SceneState::new();
         let storm = Sandstorm::new();
@@ -2131,6 +2216,18 @@ mod tests {
         let mut driver = FilterDriver::new();
         driver.wave_quality = 0;
         metrics.tile_center = (500, 140); // (140 - 80) / 120 = 0.5 -> 1.0
+        driver.apply_visuals(&metrics, &mut state, &inputs);
+        // Activation frame: `Filter.Activate` latches `_globalOpacity` 0
+        // (`Filter.cs:37-42`) before the `skipTransitions` tail writes
+        // `Filter.Opacity = 1` (`SceneState.cs:401-411`), so the pass is not
+        // visible yet.
+        assert!(driver.board.is_active(FilterId::HeatDistortion));
+        assert!(
+            driver.heat.is_none(),
+            "activation frame latches global opacity 0"
+        );
+        // Next frame: `Filter.Update` pushes the snapped 1 (`Filter.cs:20-24`).
+        inputs.skip_transitions = false;
         driver.apply_visuals(&metrics, &mut state, &inputs);
         let heat = driver.heat.expect("underworld activates HeatDistortion");
         assert!((heat.intensity - 1.0).abs() < 1e-6);
@@ -2144,7 +2241,6 @@ mod tests {
         assert_eq!(driver.chain(false)[0].pass, PassId::HEAT_DISTORTION);
 
         // Deeper: the ramp tops out at 2.
-        inputs.skip_transitions = false;
         metrics.tile_center = (500, 300);
         driver.apply_visuals(&metrics, &mut state, &inputs);
         assert!((driver.heat.expect("active").intensity - 2.0).abs() < 1e-6);

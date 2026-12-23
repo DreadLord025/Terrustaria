@@ -285,12 +285,10 @@ pub(crate) fn chest_glow_tint_scaled(
     Some(color::tint(color::lerp(value4, value5, amount)))
 }
 
-/// The unscaled `(invAlpha = 255)` entry point kept for the current
-/// `ui/slot.rs` caller, which still post-multiplies the returned tint by
-/// `scale_glow_by_inv_alpha`. With `inv_alpha = 1.0` the byte output is
-/// identical to the old single Lerp; the C#-exact path is
-/// [`chest_glow_tint_scaled`] called with `pulse.inventory_back[0]`
-/// (`ItemSlot.cs:2299-2308`).
+/// The unscaled `(invAlpha = 255)` entry point. `ui/slot.rs` now calls
+/// [`chest_glow_tint_scaled`] with `pulse.inventory_back[0]` directly
+/// (`ItemSlot.cs:2299-2308`, c23266); with `inv_alpha = 1.0` the byte output
+/// is identical to the unscaled single Lerp.
 pub(crate) fn chest_glow_tint(context: i32, time: i32, hue: f32) -> Option<[f32; 4]> {
     chest_glow_tint_scaled(context, time, hue, 1.0)
 }

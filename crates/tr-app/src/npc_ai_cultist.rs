@@ -1525,6 +1525,14 @@ pub fn cultist_ai_step_with_extra(
                 let phase =
                     (rng.next_float() - 0.5f32) * 0.3f32 * (std::f64::consts::PI as f32 * 2.0f32)
                         / 60.0f32;
+                // `:66115` + `NPC.cs:81731` — `NewNPC` consumes its
+                // getGoodWorld `Next(3)` synchronously right here, between
+                // this spoke's `NextFloat` and the next spoke's; the
+                // `wants_npc_spawn` drain must not roll 522/523 again
+                // (Audit-4 c9870/c9871).
+                if env.get_good_world {
+                    let _ = rng.next_max(3);
+                }
                 fx.npc_spawns.push(CultistNpcSpawn {
                     npc_type: 522,
                     x: sx as i32,
@@ -1601,6 +1609,12 @@ pub fn cultist_ai_step_with_extra(
                             // the aiStyle-101 anchor slot (`NPC.cs:40515`:
                             // `Main.npc[(int)ai[0]]`), with `ai1` the zero-
                             // initialised growth counter (`:40531`).
+                            // `NPC.cs:81731` — the getGoodWorld `Next(3)`
+                            // is drawn inside `NewNPC`, after this attempt's
+                            // two `NextRange` draws (c9870/c9871).
+                            if env.get_good_world {
+                                let _ = rng.next_max(3);
+                            }
                             fx.npc_spawns.push(CultistNpcSpawn {
                                 npc_type: 523,
                                 x: num58 * 16 + 8,
@@ -1687,17 +1701,35 @@ mod tests {
     }
 
     /// The idle-sound head gate's draw script (`:65226-65229` +
-    /// `LegacySoundPlayer.cs:1041-1048`): the `Next(1000)`, then on a zero
-    /// roll BOTH the style pick `Next(88, 92)` AND the case-29 pitch
-    /// `Next(-10, 11)` — a04-s013-3: the pitch draw is part of the same
-    /// branch, so every mirror must replay it (the pre-fix mirrors only
-    /// paid the style pick and agreed only because no seed in these tests
-    /// rolls a zero `Next(1000)`).
-    fn mirror_head_gate(r: &mut UnifiedRandom) {
+    /// `LegacySoundPlayer.cs:1041-1048`): the `Next(1000)` is unconditional
+    /// (when `ai[0] != -1`); on a zero roll the style pick `Next(88, 92)` is
+    /// ALWAYS paid, and the case-29 pitch `Next(-10, 11)` only when the play
+    /// reaches line 1048: `sound_plays` and that style's
+    /// `SoundInstanceZombie[style]` is not already Playing (c9872/c9873).
+    fn mirror_head_gate_busy(r: &mut UnifiedRandom, busy: &mut u8, sound_plays: bool) {
         if r.next_max(1000) == 0 {
-            let _ = r.next_range(88, 92);
-            let _ = r.next_range(-10, 11);
+            let style = r.next_range(88, 92);
+            let bit = match style {
+                88 => 1u8,
+                89 => 2,
+                90 => 4,
+                91 => 8,
+                _ => 0,
+            };
+            if sound_plays && bit != 0 && (*busy & bit) == 0 {
+                let _ = r.next_range(-10, 11);
+                *busy |= bit;
+            }
         }
+    }
+
+    /// The head gate for the DEFAULT carrier (`CultistExtra::default`:
+    /// `sound_plays = true`, `zombie_busy = 0`): one zero roll pays the style
+    /// pick and then the pitch (the picked slot starts free in a fresh call,
+    /// because `busy` is initialised from `extra.zombie_busy` per step).
+    fn mirror_head_gate(r: &mut UnifiedRandom) {
+        let mut busy = 0u8;
+        mirror_head_gate_busy(r, &mut busy, true);
     }
 
     /// `:65397-65408` + `:65409-65447` — the first tick latches
@@ -1743,24 +1775,35 @@ mod tests {
         assert_eq!(s.alpha, 0);
     }
 
-    /// `:65226-65229` - outside the intro the Next(1000) is consumed
-    /// EVERY tick; a zero roll also consumes Next(88, 92) (the
-    /// discarded sound-style draw).
+    /// `:65226-65229` + `LegacySoundPlayer.cs:1041-1048` — outside the intro
+    /// the `Next(1000)` is consumed EVERY tick; a zero roll also consumes the
+    /// style pick `Next(88, 92)` and the case-29 pitch `Next(-10, 11)` for
+    /// the default carrier. Seed 6 takes the zero branch twice in 200 ticks
+    /// (ticks 36 and 116, styles 89 and 88) — the counter proves the branch
+    /// actually ran, so dropping the zero-branch draws fails this test
+    /// (c9874).
     #[test]
     fn the_idle_sound_gate_consumes_the_cited_draws() {
         let mut s = boss();
         s.local_ai0 = 1.0; // skip the intro latch
         let env = env_at(1000.0, 0.0);
         let mut fx = CultistEffects::default();
-        let mut rng = UnifiedRandom::new(7);
-        let mut mirror = UnifiedRandom::new(7);
+        let mut rng = UnifiedRandom::new(6);
+        let mut mirror = UnifiedRandom::new(6);
+        let mut zero_rolls = 0usize;
         for _ in 0..200 {
             s.ai1 = 0.0; // hold the idle timer under 40
             cultist_ai_step(&mut s, &env, &mut [], &mut fx, &mut rng);
-            // The mirror replays the head gate exactly.
-            mirror_head_gate(&mut mirror);
+            // The mirror replays the head gate: Next(1000), then on zero the
+            // style pick and the case-29 pitch.
+            if mirror.next_max(1000) == 0 {
+                zero_rolls += 1;
+                let _ = mirror.next_range(88, 92);
+                let _ = mirror.next_range(-10, 11);
+            }
             assert_eq!(rng, mirror);
         }
+        assert!(zero_rolls > 0, "the idle test must exercise the zero branch");
     }
 
     /// `:65231` + `:65277-65280` - the half-hp fold is the INTEGER
@@ -1829,6 +1872,37 @@ mod tests {
         let _ = mirror.next_max(3);
         assert_eq!(rng, mirror);
         assert_eq!(s.ai0, 1.0, "the teleport still fired (num13 == 0 rejects the doom)");
+    }
+
+    /// `:65562-65574` — the expert Ancient-Doom `maxValue` tiers: 6 at/above
+    /// `lifeMax / 3`, 4 below it, 3 below `lifeMax / 4` (INTEGER bands, strict
+    /// `<`). `Next(maxValue) == 0` iff the sample is below `1 / maxValue`.
+    /// Seed 15's doom sample is 0.2186 (in `[1/6, 1/4)`) and seed 5's is
+    /// 0.2844 (in `[1/4, 1/3)`), so every tier is distinguishable: a constant
+    /// maxValue (or a `<=` boundary) flips at least one state (c9875).
+    #[test]
+    fn the_expert_doom_max_value_tiers_pin_the_life_bands() {
+        let mut env = env_at(1000.0, 0.0);
+        env.expert = true;
+        // ai3 = 1 is the expert half-hp fireball (num13 = 1, not 0/4/5): a
+        // zero doom roll enters state 8, otherwise state 3.
+        for (seed, life, want_ai0) in [
+            (15, CULTIST_LIFE_MAX / 3, 3.0),     // == lifeMax/3: max 6, roll 1
+            (15, CULTIST_LIFE_MAX / 3 - 1, 8.0), // below: max 4, roll 0 -> doom
+            (5, CULTIST_LIFE_MAX / 4, 3.0),      // == lifeMax/4: max 4, roll 1
+            (5, CULTIST_LIFE_MAX / 4 - 1, 8.0),  // below: max 3, roll 0 -> doom
+        ] {
+            let mut s = boss();
+            s.local_ai0 = 1.0;
+            s.ai3 = 1.0;
+            s.ai1 = 39.0; // the ++ hits 40 (the attack step)
+            s.life = life;
+            let mut fx = CultistEffects::default();
+            let mut rng = UnifiedRandom::new(seed);
+            cultist_ai_step(&mut s, &env, &mut [], &mut fx, &mut rng);
+            assert_eq!(s.ai0, want_ai0, "seed {seed} life {life}");
+            assert_eq!(s.ai1, 0.0, "the attack hand-off reset the timer");
+        }
     }
 
     /// `:65577-65617` — the solo teleport: num14 =

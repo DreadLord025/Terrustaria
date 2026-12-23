@@ -809,6 +809,7 @@ macro_rules! drain_hurt_tail {
                             false,
                             size,
                             1.0,
+                            crate::bug_net::role_net_mode(&$app.net),
                             rng,
                         );
                     }
@@ -842,7 +843,16 @@ macro_rules! drain_hurt_tail {
                     // already drew first).
                     if let Some((amount, crit)) = $p.take_hurt_text() {
                         let text = amount.to_string();
-                        let size = match $app.lookups.combat_text_font.as_ref() {
+                        // `FontAssets.CombatText[dramatic ? 1 : 0].MeasureString`
+                        // (`CombatText.cs:71-76`): `Player.Hurt` passes `Crit`
+                        // as `dramatic`, so a crit hurt text measures with the
+                        // crit font (c4977/c4978).
+                        let font = if crit {
+                            $app.lookups.combat_crit_font.as_ref()
+                        } else {
+                            $app.lookups.combat_text_font.as_ref()
+                        };
+                        let size = match font {
                             Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
                             None => [text.chars().count() as f32 * 8.0, 10.0],
                         };
@@ -862,6 +872,7 @@ macro_rules! drain_hurt_tail {
                             false,
                             size,
                             1.0,
+                            crate::bug_net::role_net_mode(&$app.net),
                             $app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                         );
                     }
@@ -1188,8 +1199,13 @@ fn drain_forbidden_storm(app: &mut App) {
 /// closure queues the snapshots; the drains therefore sit in the players phase
 /// AFTER `update_editing` (the ItemCheck port) — `frame/world.rs::players_phase`.
 pub(crate) fn drain_player_frame_dust(app: &mut App) {
-    let (walk, rudolph) = match app.player.as_mut() {
-        Some(p) => (p.take_walk_effect_dust(), p.take_rudolph_trail()),
+    let (walk, rudolph, rabbit_tick, rabbit_reset) = match app.player.as_mut() {
+        Some(p) => (
+            p.take_walk_effect_dust(),
+            p.take_rudolph_trail(),
+            p.take_rabbit_order_tick(),
+            p.take_rabbit_order_reset(),
+        ),
         None => return,
     };
     if let Some(burst) = walk {
@@ -1197,6 +1213,21 @@ pub(crate) fn drain_player_frame_dust(app: &mut App) {
     }
     if let Some(burst) = rudolph {
         crate::player_wing_dust::drain_rudolph_trail(app, burst);
+    }
+    // c13291 — `Player.cs:37936` (`rabbitOrderFrame.Reset()` in `Player.Spawn`)
+    // then `:36982-36985` (`rabbitOrderFrame.Update()` at the end of
+    // `PlayerFrame`): the two idle-state `Main.rand` rolls per tick ride the
+    // `UpdatePlayers` stream here, after the walking/Rudolph draws.
+    if rabbit_reset || rabbit_tick {
+        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+        if let Some(p) = app.player.as_mut() {
+            if rabbit_reset {
+                p.rabbit_order_reset(rng);
+            }
+            if rabbit_tick {
+                p.rabbit_order_update(rng);
+            }
+        }
     }
 }
 
@@ -3043,6 +3074,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                     &mut app.combat_texts,
                     app.lookups.combat_text_font.as_ref(),
+                    crate::bug_net::role_net_mode(&app.net),
                     &mut drain,
                 );
             }
@@ -3550,6 +3582,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     false,
                     size,
                     1.0,
+                    crate::bug_net::role_net_mode(&app.net),
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                 );
             }

@@ -330,11 +330,12 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                         continue;
                     }
                     if let Some(mut npc) = statue_npc(npc_id, x, y) {
-                        // `Wiring.cs:2471-2477`: `value = 0`, `npcSlots = 0`,
-                        // `SpawnedFromStatue`, `CanBeReplacedByOtherNPCs` — the
-                        // port models the loot-gating flag; the other three have
-                        // no field yet (ANALYSIS note).
+                        // `Wiring.cs:2546-2552`: `value = 0`, `npcSlots = 0`,
+                        // `SpawnedFromStatue`, `CanBeReplacedByOtherNPCs`.
+                        npc.value_override = Some(0.0);
+                        npc.npc_slots = 0.0;
                         npc.spawned_from_statue = true;
+                        npc.can_be_replaced_by_other_npcs = true;
                         app.npcs.push(npc);
                     }
                 }
@@ -372,7 +373,10 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                         choices[rng.next_max(choices.len() as i32) as usize]
                     };
                     if let Some(mut npc) = statue_npc(npc_id, x, y) {
+                        npc.value_override = Some(0.0);
+                        npc.npc_slots = 0.0;
                         npc.spawned_from_statue = true;
+                        npc.can_be_replaced_by_other_npcs = true;
                         app.npcs.push(npc);
                     }
                 }
@@ -464,16 +468,21 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                         .next_max(candidates.len() as i32) as usize;
                     let slot = candidates[roll];
                     let (w, h) = app.npcs[slot].size();
-                    teleport_replays.push(TeleportReplay::Npc(
+                    // `Wiring.cs:2512`/`:2540`: the statue's `NPC.Teleport`
+                    // moves the NPC INLINE during the wire flood with the C#
+                    // integer `width / 2` / `height` (before the pad
+                    // `Teleport()` walk at `:661` scans the moved box).
+                    crate::main_dust::npc_teleport(
+                        app,
                         crate::main_dust::NpcTeleportReq {
                             index: slot,
-                            new_x: x as f32 - w * 0.5,
-                            new_y: y as f32 - h - 1.0,
+                            new_x: x as f32 - (w as i32 / 2) as f32,
+                            new_y: y as f32 - (h as i32) as f32 - 1.0,
                             style: 14,
                             extra_info: 0,
                             key: crate::app::RngKey::UpdateWorldGen,
                         },
-                    ));
+                    );
                 }
                 // W4-d3 — the boulder statue's projectile 99 (`Wiring.cs:2002-
                 // 2010`): `NewProjectile((num89+1)*16, num90*16+28, 0, 0, 99,
@@ -556,14 +565,15 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                     (dx * dx + dy * dy).sqrt() <= app.world.announcement_box_range as f32
                 });
             if in_range {
-                crate::chat::broadcast_death_text(&mut app.chat, &text, [255, 192, 203]);
+                // `Wiring.cs:1204`/`:1215`: `Main.NewTextMultiline(..., pink, 460)`.
+                app.chat.new_text_with_limit(text, [255, 192, 203], 460);
             }
         }
         // `Wiring.Teleport()` per registered pad pair (`Wiring.cs:3120-3178`):
         // every living player/NPC standing in a pad's 48×48 box moves to the
         // other pad. The `teleporting` re-entry flag and the MP section sync
         // are single-player no-ops.
-        for (from, to) in app.wiring.take_teleport_events() {
+        for (from, to, block_player) in app.wiring.take_teleport_events() {
             // `Wiring.Teleport` (`Wiring.cs:3135-3174`): the pad box is the
             // 48×48 rectangle at `(x*16, y*16-48)`, and the C# walks BOTH
             // pads (`for i = 0, 1`), so an entity on either pad is sent to
@@ -590,12 +600,11 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                     let uy1 = (oy + 48).min((ey as f32 + eh) as i32);
                     ux1 >= ux0 && uy1 >= uy0
                 };
-                // c2928 known gap (cross-file: `tr-core/src/wiring.rs` must
-                // snapshot `block_player_teleportation` into the event when
-                // `teleport()` queues it): the core's `logic_gate_pass`
-                // (`Wiring.cs:714-717`) resets the flag before this drain, so
-                // the C# `Wiring.cs:3225` guard is not observable here yet.
-                if !player_done && !app.wiring.block_player_teleportation() {
+                // `Wiring.cs:3225`: the one-iteration player-teleport block
+                // is read by `Teleport()` BEFORE `LogicGatePass` clears it
+                // (`:714-717`); the core snapshots the flag into the event at
+                // queue time (the NPC loop below stays ungated per C#).
+                if !player_done && !block_player {
                     // W4-g11 union-exec: queue ONLY (the move defers to the
                     // replay so the Entry effect reads the true OLD box — the
                     // C# order Entry-at-OLD, move, Exit-at-NEW). The camera

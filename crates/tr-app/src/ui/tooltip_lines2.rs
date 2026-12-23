@@ -43,8 +43,8 @@ pub struct TooltipWorld {
     /// downedDD2EventAnyDifficulty = true;`), saved at `Player.cs:55510` /
     /// read at `:55989` (`player_file.rs:228 downed_dd2_any_difficulty`).
     /// `Main.cs:21405` reads the PLAYER flag, not the world getter.
-    /// F379/c2603 BLOCKED: the fill site (`app/frame/draw.rs:6347`) still
-    /// passes `world.downed_dd2_any()` and `Player` has no latched field yet.
+    /// F379/c2603/c1753: the fill sites (`app/frame/draw.rs`, `clicks.rs`)
+    /// pass `Player::downed_dd2_any_difficulty`. WITNESS: ui/mod.rs test below.
     pub downed_dd2_any: bool,
     /// `Main.tenthAnniversaryWorld` (`:20973`).
     pub tenth_anniversary: bool,

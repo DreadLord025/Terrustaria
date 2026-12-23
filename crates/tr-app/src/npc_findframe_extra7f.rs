@@ -33,7 +33,7 @@
 //! (the 7e ghoul ONE-group precedent) with the 8-row count
 //! (`Main.cs:2102` entry 3) widening the walk strip to rows 2..7.
 //! 534 DemonTaxCollector rides the humanoid-group case list
-//! (`:69422`) → the shared fighter walk (`:69526-70570`) with the ONE
+//! (`:69494`) → the shared fighter walk (`:69526-70570`) with the ONE
 //! per-type override `num108 = 12` (`:70443-70446` — the > 12 stride,
 //! the f27 Fritz `num108 = 9` inline precedent: the wave-B helper
 //! hard-codes > 6, so the override lands as a verbatim inline copy).
@@ -92,7 +92,7 @@ pub enum FindFrameExtra7fKind {
     /// 7c-deferred id (508 rides the 7c module).
     DesertBeast,
     /// `NPCID.DemonTaxCollector` = 534 (`NPCID.cs:12139`) — the
-    /// humanoid-group case list (`NPC.cs:69422`), the `num108 = 12`
+    /// humanoid-group case list (`NPC.cs:69494`), the `num108 = 12`
     /// stride override (`:70443-70446`).
     DemonTaxCollector,
     /// `NPCID.SlimeSpiked` = 535 (`NPCID.cs:12141`) — the slime strip
@@ -153,10 +153,10 @@ pub fn find_frame_kind_extra7f(vanilla_type: i16) -> Option<FindFrameExtra7fKind
 pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
     pub row: u32,
-    /// `NPC.frameCounter` (the C# field is a `double`, `NPC.cs:6499`;
-    /// the port's f32 is the existing `npc.rs` convention — the
-    /// integer/half accumulators here are exact in both).
-    pub counter: f32,
+    /// `NPC.frameCounter` (a `double` in C#, `NPC.cs:6499`): each
+    /// per-tick increment is computed in f32 (the C# float expression)
+    /// then widened into this f64 accumulator, matching C#.
+    pub counter: f64,
     /// `NPC.spriteDirection` (±1).
     pub sprite_dir: i32,
     /// `NPC.rotation` — no arm writes it this wave.
@@ -204,8 +204,8 @@ pub fn find_frame_extra7f(kind: FindFrameExtra7fKind, s: &mut FrameState, i: &Fr
         FindFrameExtra7fKind::DesertScorpionWall => {
             // `:74066-74070` — the 531-only 0.4 override.
             let num194: f32 = 0.4;
-            // `:74071`.
-            s.counter += (i.vx.abs() + i.vy.abs()) * num194;
+            // `:74071` — f32 product widened into the double counter.
+            s.counter += ((i.vx.abs() + i.vy.abs()) * num194) as f64;
             // `:74072-74091`.
             if s.counter < 6.0 {
                 s.row = 0;
@@ -254,7 +254,8 @@ pub fn find_frame_extra7f(kind: FindFrameExtra7fKind, s: &mut FrameState, i: &Fr
             if s.row < 2 {
                 s.row = 2;
             }
-            s.counter += 1.0 + i.vx.abs() / 2.0;
+            // `:71008` — f32 sum widened into the double counter.
+            s.counter += (1.0 + i.vx.abs() / 2.0) as f64;
             if s.counter > 6.0 {
                 s.row += 1;
                 s.counter = 0.0;
@@ -298,7 +299,8 @@ pub fn find_frame_extra7f(kind: FindFrameExtra7fKind, s: &mut FrameState, i: &Fr
                     if s.row < 2 {
                         s.row = 2;
                     }
-                    s.counter += i.vx.abs() * 2.0;
+                    // `:70467-70468` — f32 product widened, then `++`.
+                    s.counter += (i.vx.abs() * 2.0) as f64;
                     s.counter += 1.0;
                     if s.counter > 12.0 {
                         s.row += 1;
@@ -389,7 +391,8 @@ pub fn find_frame_extra7f(kind: FindFrameExtra7fKind, s: &mut FrameState, i: &Fr
                 s.counter = 0.0;
                 s.row = 0;
             } else {
-                s.counter += i.vx.abs();
+                // `:77322` — f32 |vx| widened into the double counter.
+                s.counter += i.vx.abs() as f64;
                 if s.counter < 8.0 {
                     s.row = 0;
                 } else if s.counter < 16.0 {
@@ -452,9 +455,8 @@ mod tests {
     }
 
     /// The wall scorpion's 0.4 accumulator: vx 2.5 grounded adds
-    /// EXACTLY 1.0 a tick (2.5f * 0.4f rounds to 1.0f — the pinned
-    /// cadence avoids the 1.2/tick f32-vs-double ulp drift at the
-    /// 6/12/18/24 band edges) — the row-1 band lands at tick 6
+    /// EXACTLY 1.0 a tick (2.5f * 0.4f rounds to 1.0f) — the row-1 band
+    /// lands at tick 6
     /// (counter 6.0), row 2 at tick 12, row 3 at tick 18; tick 24
     /// hits the >= 24 else: the counter zeroes but the row HOLDS 3,
     /// then tick 25 restarts at row 0.
@@ -638,6 +640,32 @@ mod tests {
         for id in [3, 165, 237, 238, 240, 508, 515, 526, 530, 533, 537] {
             assert_eq!(find_frame_kind_extra7f(id), None, "type {id}");
         }
+    }
+
+    /// Band-edge witness for the double `frameCounter` (`NPC.cs:6499`):
+    /// the f32 increment is widened into the f64 accumulator, so the
+    /// 6/12/18/24 (531) and strict `> 6.0` (532) edges cross on the
+    /// C# tick, not one tick late.
+    #[test]
+    fn f26s7f_the_double_counter_band_edges() {
+        // 531: vx 3.0 adds f32(3.0*0.4) = 1.2000000476837158 as a
+        // double — row 1 at tick 5 (6.0000002), row 2 at tick 10
+        // (12.0000005), row 3 at tick 15 (18.0000007).
+        let k = FindFrameExtra7fKind::DesertScorpionWall;
+        let r = rows_over(k, input(3.0, 0.0), 15);
+        assert_eq!(&r[..5], &[0, 0, 0, 0, 1]);
+        assert_eq!(r[9], 2);
+        assert_eq!(r[14], 3);
+        // 532: vx 0.4 adds f32(1 + 0.4/2) = 1.2000000476837158; after
+        // 5 ticks 6.000000238 > 6.0 → row 3 on tick 5 (f32 rounded the
+        // sum to exactly 6.0 and slipped to tick 6).
+        let k = FindFrameExtra7fKind::DesertBeast;
+        assert_eq!(rows_over(k, input(0.4, 0.0), 5), vec![2, 2, 2, 2, 3]);
+        // 536: vx 0.1 adds f32(0.1) = 0.10000000149011612; 80 ticks =
+        // 8.0000001192 >= 8.0 → row 1 on tick 80 (tick 79 still row 0).
+        let k = FindFrameExtra7fKind::TheBride;
+        let r = rows_over(k, input(0.1, 0.0), 80);
+        assert_eq!((r[78], r[79]), (0, 1));
     }
 
     /// The 5-kind strip sweep: every kind ticks 27 input combos

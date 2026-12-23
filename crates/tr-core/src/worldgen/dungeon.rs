@@ -3909,13 +3909,18 @@ pub fn generate_dungeon_with_data_variables(
             r.restore_inner(inner);
         }
         // `:524` — Banners. `DungeonGlobalBanners` reads
-        // `data.CanGenerateFeatureAt` (the pit-trap bounds veto) and
-        // `GetStyleForWall` over `genVars.dungeonGenerationStyles`, so the
-        // scoped entry carries `style_list` (the dual quad) + `trap_bounds`
-        // instead of the empty-gate 6-arg wrapper (c3259/c3260/c3261 live
-        // wiring). `rugged_room_bounds` stays empty: `DungeonRoomRecord` does
-        // not record the room kind yet (cross-file residual).
+        // `data.CanGenerateFeatureAt` (the pit-trap bounds veto and the
+        // generated-room term) and `GetStyleForWall` over
+        // `genVars.dungeonGenerationStyles`, so the scoped entry carries
+        // `style_list` (the dual quad), `trap_bounds` and the outer hitboxes
+        // of the generated rooms whose `style` is `BiomeRugged`
+        // (`BiomeRuggedDungeonRoom.cs:45-52`, `DungeonData.cs:157-164`).
         const BANNER_STYLES: [i32; 6] = [10, 11, 12, 13, 14, 15];
+        let rugged_room_bounds: Vec<(i32, i32, i32, i32)> = rooms
+            .iter()
+            .filter(|room| super::dungeon_features::style_is_biome_rugged(room.style))
+            .map(|room| room.outer)
+            .collect();
         super::dungeon_features::place_banners_scoped(
             world,
             &fp_light,
@@ -3925,7 +3930,7 @@ pub fn generate_dungeon_with_data_variables(
             &super::dungeon_features::BannerGate {
                 styles: style_list,
                 feature_bounds: &trap_bounds,
-                rugged_room_bounds: &[],
+                rugged_room_bounds: &rugged_room_bounds,
             },
             r,
         );

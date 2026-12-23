@@ -1,11 +1,11 @@
 //! W4-g62 — the NPC HIT dust lane: `NPC.HitEffect`'s LIVE (`life > 0`)
-//! per-kind dust arms (`NPC.cs:81654-89834`), reached from
+//! per-kind dust arms (`NPC.cs:82647-91094`), reached from
 //! `NPC.StrikeNPC_Inner`'s `HitEffect(hitDirection, num)` tail
-//! (`NPC.cs:81476-81489`). The DEATH halves of the same arms are
+//! (`NPC.cs:82474-82480`). The DEATH halves of the same arms are
 //! W4-g59/g60's lane, the spawn-side dust g61's, the hit sounds c13's
 //! (`strike_hit_cue`/`queue_hit_effect_sound`). The gore BODIES are
 //! the gore lanes' (d55/e5/f10/f5) EXCEPT the FOUR hit-half bodies
-//! batch 35 owns (`:86532`/`:86947`/`:86951`/`:88648` — the f5
+//! batch 35 owns (`:87667`/`:88082`/`:88086`/`:89797` — the f5
 //! research/111 hand-off, unowned after the f10-overrun delete);
 //! where another lane's gore call sits between dust draws its
 //! ARGUMENT draws are consumed here in C# order (the W4-e2 split
@@ -13,11 +13,11 @@
 //!
 //! Contract (the S1-E-1 pool + d50's DustPool, `tr_core::particles`):
 //! the strike captures a [`HitDustSnapshot`] at the C# `HitEffect` call
-//! moment — AFTER the damage write and the knockback (`NPC.cs:81387-
-//! 81475` precede `:81488`), so `life` is post-damage and `vx/vy` are
+//! moment — AFTER the damage write and the knockback (`NPC.cs:82218-
+//! 82471` precede `:82480`), so `life` is post-damage and `vx/vy` are
 //! post-knockback. The sim drains the queue in `update_npcs` and every
 //! draw rides the `UpdateNPCs` stream in C# statement order through the
-//! verbatim `DustPool::new_dust` (`Dust.cs:75-256`): explicit `Main.rand`
+//! verbatim `DustPool::new_dust` (`Dust.cs:76-263`): explicit `Main.rand`
 //! argument/gate draws FIRST, then the pool internals, then the
 //! post-spawn writes (the sentinel slot 6000 takes the writes exactly
 //! like the C# when the pool refuses).
@@ -29,26 +29,52 @@
 //! identical, the stream placement is the documented pool-pass fold
 //! (docs/ANALYSIS.md "The NPC hit-dust lane (W4-g62)").
 //!
+//! CITATION BASELINE: the bare `:NNNNN` figures below and in the body
+//! comments are the historical batch site ids (taken from the
+//! pre-1.4.6.2 decompile the lane was audited against); against the
+//! shipped decompiled/Terraria/NPC.cs (1.4.6.2) they are stale by about
+//! +1000..+1250 lines and MUST NOT be resolved as line numbers — the
+//! arms are identified by their NPC type ids. Current 1.4.6.2 anchors:
+//! HitEffect 82647-91094, StrikeNPC_Inner HitEffect calls 82474/82480,
+//! slime family 85832-85890 (gel NewDust :85862), gold critters
+//! 85748-85764, 516 84047-84062, 519 84063-84081 (SelectRandom :84072),
+//! 522 84082-84097, 657 82968-83012 (live 82993-83011), 658-660
+//! 83013-83046, 667 83047-83079 (live gore :83065-83070), 676
+//! 83080-83102, 405/406 84491-84514 (death 84515-84559), 402 live
+//! 84651-84686 (death 84687-84723), 370 85369-85376, 372/373
+//! 85317-85325, 374/375 86360-86369, 576/577 83415-83423, 564/565
+//! 83452-83460, 578 83481-83489, 583-585 83737-83759, 541 83594-83616,
+//! 546 83642-83664, 112/666 86515-86532, demon-eye 87584-87592, zombie
+//! group 88072-88102 (186 gate 88080-88082, 632 gate 88084-88086), bat
+//! 86930-86938, Eater-of-Souls 88648-88656, hornet 90962-90970,
+//! skeleton 89675-89683, goblin 90808-90816, mimics 89921-89953,
+//! 25 sphere 90780-90793, 33 sphere 90794-90807, 30/665 90948-90961,
+//! 690 82785-82791. Reference anchors: Dust.NewDust Dust.cs:76-263,
+//! Utils.RotatedByRandom Utils.cs:1777-1780, Utils.SelectRandom
+//! Utils.cs:2620, NPCID.Sets.IsGoldCritter NPCID.cs:4458,
+//! NPCID.Sets.TrailingMode NPCID.cs:4769, NPCID.Sets.TrailCacheLength
+//! NPCID.cs:4809, AI_121_QueenSlime_GetDustColor NPC.cs:45675-45680.
+//!
 //! Batch ledger (C# `Dust.NewDust*` line = site id), batch 1:
-//! - 84747 — the slime family's live gel (`:84721-84749`, types
+//! - 85862 — the slime family's live gel (`:85832-85890`, types
 //!   1/16/71/244/535): `dmg/lifeMax*100` × dust 4, alpha/color ride the
 //!   NPC's own rows.
-//! - 86455 — the demon-eye family (`:86449-86457`, types 2/190-194/
+//! - 87590 — the demon-eye family (`:87584-87592`, types 2/190-194/
 //!   317/318): ×100 dust 5.
-//! - 86943 — the zombie/critter group (`:86937-86967`): ×100 dust 5,
+//! - 88078 — the zombie/critter group (`:88072-88102`): ×100 dust 5,
 //!   then the 186/632 gore-gate `Next(5)` draws + the GATED BODIES
 //!   242/1217 (batch 35), the
 //!   187 SlimedZombie extra loop and the 590/591 dry triple.
 //! - 86957 — the 187 extra ×200 dust 4 (alpha 125, blue, height 24).
 //! - 86964 — the 590/591 `!wet` 3 × dust 6 (same tint, height 24).
-//! - 85803 — the bat group (`:85797-85805`, 49/51/93/150/152/226): ×30
+//! - 86936 — the bat group (`:86930-86938`, 49/51/93/150/152/226): ×30
 //!   dust 5.
-//! - 88533 — the skeleton group (`:88527-88535`): ×50 dust 26.
-//! - 89556 — the goblin group (`:89550-89558`, 26/27/28/29/73/111):
+//! - 89681 — the skeleton group (`:89675-89683`): ×50 dust 26.
+//! - 90814 — the goblin group (`:90808-90816`, 26/27/28/29/73/111):
 //!   ×100 dust 5.
-//! - 87508 — the Eater-of-Souls group (`:87502-87510`, 6/94/166): ×100
+//! - 88654 — the Eater-of-Souls group (`:88648-88656`, 6/94/166): ×100
 //!   dust 18, alpha/color/scale ride the NPC.
-//! - 89708 — the hornet group (`:89702-89710`, 42/176/205/231-235):
+//! - 90968 — the hornet group (`:90962-90970`, 42/176/205/231-235):
 //!   ×100 dust 18, alpha/color/scale ride the NPC.
 //! Batch 2 (the slime-variant/jellyfish/lava/boss/sphere arms):
 //! - 85415 — Crimslime 183 (`:85409-85417`): ×100 dust 136, (0,0),
@@ -64,21 +90,21 @@
 //!   (2·dir,-1), this.alpha, scale 1.5, per-dust Next(8)!=0 → noGravity.
 //! - 85676 — King Slime 50 (`:85670-85679`): ×300 dust 4, alpha 175,
 //!   (0,80,255,100).
-//! - 89531/89534 — the Burning Sphere 25 (`:89526-89537`): 20 PAIRS of
+//! - 90785/90789 — the Burning Sphere 25 (`:90780-90793`): 20 PAIRS of
 //!   dust 6 at (-vx·0.2,-vy·0.2), alpha 100 — scale 2 noGravity ×2, then
 //!   scale 1 ×2 (the Item10 cue is c13's lane).
 //! Batch 3 (the remaining spheres + the caster/boss live arms):
-//! - 89543/89546 — the Water Sphere 33 (`:89538-89548`): the 20-pair
+//! - 90799/90803 — the Water Sphere 33 (`:90794-90807`): the 20-pair
 //!   dust-172 shape, scales 1.2/0.6.
-//! - 89695/89698 — the Chaos Ball 30/665 (`:89690-89700`): the 20-pair
+//! - 90953/90957 — the Chaos Ball 30/665 (`:90948-90961`): the 20-pair
 //!   dust-27 shape, scales 2/1.
 //! - 89481/89482 — Meteor Head 23 (`:89470-89485`): ×100 — the Next(2)
 //!   25/6 selector BEFORE the spawn, then the dust-6 velocity pair
 //!   (vx·0.2, vy·0.2) alpha 100 scale 2 noGravity.
 //! - 89509 — Fire Imp 24 (`:89503-89512`): ×100 dust 6 at (vx,vy),
 //!   alpha 100 scale 2.5 noGravity.
-//! - 84264 — Duke Fishron 370 (`:84258-84266`): ×100 dust 5.
-//! - 84213 — Sharkron 372/373 (`:84207-84215`): ×100 dust 5.
+//! - 85375 — Duke Fishron 370 (`:85369-85376`): ×100 dust 5.
+//! - 85323 — Sharkron 372/373 (`:85317-85325`): ×100 dust 5.
 //! - 86527 — Wandering Eye 133 (`:86521-86534`): ×100 dust 5 (the
 //!   half-life eye-pop latch `:86529-86533` is draw-free — batch 35
 //!   owns the gore-1 body + the strike-time localAI[0] write).
@@ -258,7 +284,7 @@
 //!   draw ONLY when type==262 && life > lifeMax/2, integer half); the
 //!   `:87175` type-265 arm is dead inside this group.
 //! Batch 17 (the worm/demon/town-adjacent live arms):
-//! - 85248 — the Truffle Worms 374/375 (`:85244-85251`): EVERY strike
+//! - 86364 — the Truffle Worms 374/375 (`:86360-86369`): EVERY strike
 //!   (no life gate), FLAT 6 dust 165, (0,0), alpha 50 scale 1.5,
 //!   velocity ×2 + noGravity.
 //! - 85321 — 154 (`:85315-85324`): ×50 dust 67 at (vx,vy), alpha 90,
@@ -322,18 +348,18 @@
 //! - 82298 — 568/569 (`:82292-82299`): dust 5.
 //! - 82320 — 558-560 (`:82314-82321`): dust 5.
 //! - 82353 — 566/567 (`:82347-82354`): dust 236.
-//! (the same commit also lands 576/577 :82395 dust 273 + 564/565
-//! :82432 + 578 :82461 dust 5 — the ×20 group's tail rows.)
+//! (the same commit also lands 576/577 :83421 dust 273 + 564/565
+//! :83458 + 578 :83487 dust 5 — the ×20 group's tail rows.)
 //! Batch 22 (the DD2 boss/critter live arms):
-//! - 82569/82575 — the Ogre 541 (`:82562-82581`): ×200 PAIRS of dust
+//! - 83601/83608 — the Ogre 541 (`:83594-83616`): ×200 PAIRS of dust
 //!   268, colour (222,108,48)×0.7 (XNA byte truncation → 155,75,33,178),
 //!   noGravity, scale 1.5, fadeIn 0.7, velocity ×3.
-//! - 82613/82619 — the Dark Mage 546 (`:82606-82625`): ×50 PAIRS, the
+//! - 83649/83656 — the Dark Mage 546 (`:83642-83664`): ×50 PAIRS, the
 //!   (150,108,78)×0.7 tint (105,75,54,178), same writes.
 //! - 81889 — 668 (`:81883-81890`): ×100 dust 5, scale 1.2.
 //! - 81919/81923 — the Empress 636 (`:81911-81925`): ×100, the Next(2)
 //!   selector BEFORE the spawn (0 → 67 else 69).
-//! - 81786 — 690 (`:81782-81787`): EVERY strike, FLAT 10 dust 1, scale
+//! - 82789 — 690 (`:82785-82791`): EVERY strike, FLAT 10 dust 1, scale
 //!   1.2.
 //! - 82661 — 378 (`:82655-82662`): ×50 dust 7 at (0,0).
 //! Batch 23 (the cultist/fairy live arms):
@@ -343,7 +369,7 @@
 //!   scale 1.5, velocity ×1.5 + noGravity.
 //! - 84186 — 454-459 (`:84180-84189`): ×50 dust 16, (0,0), scale 1.5,
 //!   velocity ×1.5 + noGravity.
-//! - 82715 — the fairies 583-585 (`:82696-82716`): ×50 dust 278
+//! - 83756 — the fairies 583-585 (`:83737-83759`): ×50 dust 278
 //!   NewDustDirect in the (num96+4) centre box, alpha 200,
 //!   Color.Lerp(value, value2, NextFloat()) arg, scale 0.65, noGravity;
 //!   the per-type HotPink/LightPink, LimeGreen/LightSeaGreen,
@@ -397,7 +423,7 @@
 //!   (-dir,-1), Centre-Lerp 0.25 + scale 0.5.
 //! - 84598 — 482/483 (`:84592-84599`): the martian divisor, dust 240.
 //! - 84622 — 631 (`:84616-84623`): the martian divisor, dust 1.
-//! - 85399 — the Vile Spits 112/666 (`:85395-85407`): EVERY strike,
+//! - 86519 — the Vile Spits 112/666 (`:86515-86532`): EVERY strike,
 //!   FLAT 20 dust 18 at (0,0) y+2, alpha 100 scale 2; the post-spawn
 //!   Next(2)==0 → scale ×0.6 + continue, else velocity ×1.4 +
 //!   noGravity.
@@ -412,31 +438,31 @@
 //!   fadeIn ×0.85, white×0.5) when the slot is not the sentinel.
 //! - 81868 — 521 (`:81862-81871`): ×200 dust-228 NewDustDirect at
 //!   (6·dir, vy), Transparent, scale 3, noGravity + velocity ×5.
-//! - 82998/83003 — the Solar Flare 516 (`:82994-83006`): EVERY strike,
+//! - 84051/84058 — the Solar Flare 516 (`:84047-84062`): EVERY strike,
 //!   FLAT 20 dust 6 at (2.5·dir,-2.5), velocity ×3, scale +=
 //!   NextFloat; the Next(2)==0 → dust 259 noGravity sibling.
 //! - 82018 — the Queen Slime minions 658-660 (`:81991-82023`): LIVE
 //!   FLAT 7, dust 4 (659 → 243 default colour), (2·dir,-1), alpha 80,
 //!   the per-type tint, post-spawn Next(3)!=0 → noGravity (the death
 //!   40-count halves are g60's).
-//! - 82051 — 667 (`:82025-82056`): LIVE FLAT 7 dust 10, alpha 80, scale
-//!   1.1, the same gate; the LIVE 3-gore twin (`:82043-82047`) now
+//! - 83073 — 667 (`:83047-83079`): LIVE FLAT 7 dust 10, alpha 80, scale
+//!   1.1, the same gate; the LIVE 3-gore twin (`:83065-83070`) now
 //!   EMITS: per iteration the NewGore 1218 kicks (Next(10,31) Y then
 //!   Next(-20,21) X) FIRST, then the velocity OVERWRITE's Next(1,10) +
 //!   Next(4) draws (×2 / −(2.5+…) — NOT the death arm's ×2.5 / −(3+…));
 //!   the FIFTH hit-half site, g62 EMIT-AT-WIRING per e5 research/351 §4
 //!   (the old "bodies f10's legit DD2 window" mislabel superseded).
-//! - 82070 — 676 (`:82058-82077`): LIVE FLAT 8 dust 310, alpha 80,
+//! - 83092 — 676 (`:83080-83102`): LIVE FLAT 8 dust 310, alpha 80,
 //!   scale 1.1, the gate, then velocity ×1.5 + base.velocity·0.1.
 //! Batch 29 (the Queen Slime herself + the crystal ring):
-//! - 81980 — the Queen Slime 657 (`:81974-81988`): LIVE FLAT 12 dust 4,
+//! - 82999 — the Queen Slime 657 (`:82968-83012`): LIVE FLAT 12 dust 4,
 //!   (2·dir,-1), alpha 50, the GetDustColor double-Lerp (TWO NextFloat
 //!   draws: inner grey↔pink first, outer blue↔inner second,
-//!   `NPC.cs:45121-45124`), A=150; velocity ×0.3 + base.velocity·0.3;
+//!   `NPC.cs:45675-45680`), A=150; velocity ×0.3 + base.velocity·0.3;
 //!   Next(3)==0 → noGravity + scale ×1.2.
-//! - 83031 — the Eternia Crystal 522 (`:83024-83037`): EVERY strike,
+//! - 84089 — the Eternia Crystal 522 (`:84082-84097`): EVERY strike,
 //!   the RotatedByRandom(π) spinning point (TWO NextDouble draws,
-//!   Utils.cs:1697-1700), then FLAT 24 dust 66 in the 0×0 Centre box,
+//!   Utils.cs:1777-1780), then FLAT 24 dust 66 in the 0×0 Centre box,
 //!   position = Centre, velocity = spin.RotatedBy(2π·i/24) × (1.05,1)
 //!   × (0.8+NextFloat·0.4) × 2, SkyBlue, noGravity, scale +=
 //!   0.5+NextFloat.
@@ -4086,9 +4112,9 @@ mod tests {
         }
     }
 
-    /// W4-g62 batch 24 — the butterfly offset rows (`NPC.cs:85901-
-    /// 85904`/`:85924-85927`): 86+(type-base) below the last id, 138 at
-    /// it; the ×30/×20 bounds.
+    /// W4-g62 batch 24 — the butterfly offset rows (`NPC.cs:87031-
+    /// 87073`): 86+(type-base) below the last id, 138 at it; the
+    /// ×30/×20 bounds.
     #[test]
     fn w4_g62_the_butterfly_offsets_and_critter_bounds() {
         let world = air();
@@ -4137,8 +4163,8 @@ mod tests {
         }
     }
 
-    /// W4-g62 batch 26 — the antlion multiplier override (`NPC.cs:86549-
-    /// 86552`): 582 rides ×30, the rest ×100; the spectral group passes
+    /// W4-g62 batch 26 — the antlion multiplier override (`NPC.cs:87680-
+    /// 87688`): 582 rides ×30, the rest ×100; the spectral group passes
     /// this.alpha.
     #[test]
     fn w4_g62_the_antlion_override_and_spectral_alpha() {
@@ -4171,7 +4197,7 @@ mod tests {
     }
 
     /// W4-g62 batch 27 — the Vile Spit's post-spawn Next(2) branch
-    /// (`NPC.cs:85400-85406`): 0 → scale ×0.6 ONLY (continue), else
+    /// (`NPC.cs:86515-86532`): 0 → scale ×0.6 ONLY (continue), else
     /// velocity ×1.4 + noGravity; FLAT 20 even on death, the y+2 box.
     #[test]
     fn w4_g62_the_vile_spit_branch_mirrors() {
@@ -4216,7 +4242,7 @@ mod tests {
     }
 
     /// W4-g62 batch 28 — the Solar Flare's every-strike sequence
-    /// (`NPC.cs:82996-83005`): 20 × (spawn, ×3, NextFloat scale add,
+    /// (`NPC.cs:84047-84062`): 20 × (spawn, ×3, NextFloat scale add,
     /// Next(2) gate, optional 259 sibling), even on death.
     #[test]
     fn w4_g62_the_solar_flare_sequence_mirrors() {
@@ -4250,7 +4276,7 @@ mod tests {
     }
 
     /// W4-g62 batch 28 — the Rainbow Slime's gated shimmer
-    /// (`NPC.cs:81817-81834`): the Next(5) gate per iteration, the hsl
+    /// (`NPC.cs:82821-82875`): the Next(5) gate per iteration, the hsl
     /// colour, the two circular draws, the clone sibling. A seed whose
     /// first Next(5) hits pins the full sequence.
     #[test]
@@ -4313,7 +4339,7 @@ mod tests {
         assert!(dust.slots().iter().all(|d| !d.active));
         // 667 live: 3 × (2 NewGore kicks + 2 overwrite draws) then
         // 7 × (spawn + Next(3)) — the +6-draw EMIT-AT-WIRING fix
-        // (e5 research/351 §4, the fifth hit-half site :82045).
+        // (e5 research/351 §4, the fifth hit-half site `NPC.cs:83065-83069`).
         let s = snap(667, 100, 100, 10.0);
         let mut r2 = UnifiedRandom::new(233);
         let mut p2 = DustPool::new();
@@ -4323,9 +4349,9 @@ mod tests {
         let mut q2 = DustPool::new();
         let mut h2 = GorePool::new();
         for _ in 0..3 {
-            // `:82045` — kicks FIRST at (position.X, Center.Y - 10f).
+            // `NPC.cs:83067` — kicks FIRST at (position.X, Center.Y - 10f).
             let idx = h2.new_gore(&mut t2, &world, Vec2::new(100.0, 99.0), Vec2::ZERO, 1218, 1.0);
-            // `:82046` — the ×2 / −(2.5+…) overwrite (hit_dir = 1).
+            // `NPC.cs:83068` — the ×2 / −(2.5+…) overwrite (hit_dir = 1).
             let x = t2.next_range(1, 10) as f32 * 0.3 * 2.0;
             let y = 0.0 - (2.5 + t2.next_max(4) as f32 * 0.3);
             h2.slot_mut(idx).velocity = Vec2::new(x, y);
@@ -4355,7 +4381,7 @@ mod tests {
         assert!(live.iter().all(|d| d.dust_type == 310 && d.alpha == 80));
     }
 
-    /// W4-g62 batch 28 — 521's Direct burst (`NPC.cs:81866-81871`):
+    /// W4-g62 batch 28 — 521's Direct burst (`NPC.cs:82876-82898`):
     /// ×200 dust 228 at (6·dir, vy), Transparent, scale 3, ×5 noGravity.
     #[test]
     fn w4_g62_the_521_direct_burst() {
@@ -4381,7 +4407,7 @@ mod tests {
     }
 
     /// W4-g62 batch 29 — the Queen Slime's live double-Lerp colour
-    /// (`NPC.cs:81978-81987`): the INNER NextFloat rides first, A=150,
+    /// (`NPC.cs:82993-83011`): the INNER NextFloat rides first, A=150,
     /// the ×0.3 velocity + 0.3·vel add, the Next(3)==0 gate.
     #[test]
     fn w4_g62_the_queen_slime_live_shimmer() {
@@ -4425,7 +4451,7 @@ mod tests {
         assert_eq!(r2, t2);
     }
 
-    /// W4-g62 batch 29 — the crystal ring (`NPC.cs:83026-83036`): the
+    /// W4-g62 batch 29 — the crystal ring (`NPC.cs:84082-84097`): the
     /// two NextDouble spin draws FIRST, then 24 × (spawn, rotated
     /// velocity with one NextFloat, SkyBlue, scale add NextFloat).
     #[test]
@@ -4464,8 +4490,8 @@ mod tests {
     }
 
     /// W4-g62 batch 30 — the gold-critter block runs BEFORE the chain
-    /// (`NPC.cs:84637`): FLAT 10 with the Next(232,234) arg per dust;
-    /// 627 falls through to the `:85948` ×20 dust-5 arm AFTER it.
+    /// (`NPC.cs:85748-85764`): FLAT 10 with the Next(232,234) arg per dust;
+    /// 627 falls through to the `:87079-87082` ×20 dust-5 arm AFTER it.
     #[test]
     fn w4_g62_the_gold_critter_block_and_the_627_fallthrough() {
         let world = air();
@@ -4519,8 +4545,8 @@ mod tests {
         }
     }
 
-    /// W4-g62 batch 31 — the DD2 Direct bursts (`NPC.cs:82482-82484`
-    /// etc.): the per-type post-write (620 scale 1.7, 619 fadeIn 1.7,
+    /// W4-g62 batch 31 — the DD2 Direct bursts (`NPC.cs:83502-83593`):
+    /// the per-type post-write (620 scale 1.7, 619 fadeIn 1.7,
     /// 618 scale 2), velocity ×2.5; 478's FLAT 10; the crawltipede ×50.
     #[test]
     fn w4_g62_the_dd2_direct_bursts_and_the_tail() {
@@ -4650,9 +4676,9 @@ mod tests {
         assert!(p4.slots().iter().filter(|d| d.active).all(|d| d.dust_type == 227));
     }
 
-    /// W4-g62 batch 33 — the SolarGoop's trail walk (`NPC.cs:83008-
-    /// 83023`): EVERY strike (even a killing blow — no life gate), the
-    /// stride-3 walk over the RESIZED 20-slot ring (`NPCID.cs:10450`
+    /// W4-g62 batch 33 — the SolarGoop's trail walk (`NPC.cs:84063-
+    /// 84080`): EVERY strike (even a killing blow — no life gate), the
+    /// stride-3 walk over the RESIZED 20-slot ring (`NPCID.cs:4809`
     /// 519→20): slots 0/3/6/9/12/15/18 — FLAT 7 groups × 5 = 35 spawns
     /// (the TRAILCACHE WIDENING; the 10-ring stand-in walked only 4
     /// groups). (int)-truncated positions, NO zero-break (an all-zero
@@ -4667,7 +4693,8 @@ mod tests {
         let mut gore = GorePool::new();
         // A filled 20-ring with fractional visited slots: the (int)
         // cast truncates. life < 0 — a KILLING blow still fires.
-        let mut s = snap(519, -1, 1, 9999.0); // the goop's lifeMax 1
+        let mut s = snap_real(519, -1, 1, 9999.0); // the goop's lifeMax 1
+        assert_eq!((s.w, s.h), (26, 26), "519 is 26x26 (NPC.cs:15451-15452)");
         assert_eq!(s.trail_len, 20, "the 519 TrailCacheLength row");
         // The visited slots 0,3,6,9,12,15,18 carry positions; the rest
         // are non-visited filler (the walk never reads them).
@@ -4700,7 +4727,7 @@ mod tests {
             for _ in 0..5 {
                 let t = [6, 259, 158][twin_rng.next_max(3) as usize];
                 let idx = twin.new_dust(
-                    &mut twin_rng, &ctx, &world, slot, 24, 18, t,
+                    &mut twin_rng, &ctx, &world, slot, s.w, s.h, t,
                     2.5, -2.5, 0, Color::default(), 1.0,
                 );
                 let d = twin.slot_mut(idx);
@@ -4713,7 +4740,7 @@ mod tests {
         assert_eq!(dust.slots(), twin.slots());
         // The fresh all-zero ring still fires all SEVEN slot groups —
         // at (0,0) (NO zero-break, unlike the 402 arm).
-        let z = snap(519, 1, 1, 0.0);
+        let z = snap_real(519, 1, 1, 0.0);
         let mut rz = UnifiedRandom::new(271);
         let mut pz = DustPool::new();
         replay_hit_dust(&z, &mut rz, &mut pz, &mut gore, &ctx, &world);
@@ -4723,7 +4750,7 @@ mod tests {
             for _ in 0..5 {
                 let t = [6, 259, 158][tz.next_max(3) as usize];
                 let idx = qz.new_dust(
-                    &mut tz, &ctx, &world, Vec2::ZERO, 24, 18, t,
+                    &mut tz, &ctx, &world, Vec2::ZERO, z.w, z.h, t,
                     2.5, -2.5, 0, Color::default(), 1.0,
                 );
                 let d = qz.slot_mut(idx);
@@ -4737,12 +4764,12 @@ mod tests {
     }
 
     /// W4-g62 batch 34 — the Stardust Worm Head's LIVE arm (`NPC.cs:
-    /// 83565-83598`): ×(dmg/lifeMax·3) iterations of (Next(3) head 17 +
+    /// 84651-84686`): ×(dmg/lifeMax·3) iterations of (Next(3) head 17 +
     /// Next(2) head 229 + the per-slot Next(4) trail gate). The LIVE
     /// ring: slots 0-2 filled, slot 3 zero — a passing gate on slot 3
     /// BREAKS (slots 4-35 draw nothing THAT iteration; the next
     /// iteration starts its walk over). TRAILCACHE WIDENING: the walk
-    /// covers the RESIZED 36 slots (`NPCID.cs:10450` 402→36); the
+    /// covers the RESIZED 36 slots (`NPCID.cs:4809` 402→36); the
     /// fresh-ring twin draws up to 36 gates per iteration, not 10.
     /// The twin mirrors every draw.
     #[test]
@@ -4750,7 +4777,8 @@ mod tests {
         let world = air();
         let ctx = ctx();
         let mut gore = GorePool::new();
-        let mut s = snap(402, 700, 700, 700.0); // ×3 → 3 iterations
+        let mut s = snap_real(402, 700, 700, 700.0); // ×3 → 3 iterations
+        assert_eq!((s.w, s.h), (32, 32), "402 is 32x32 (NPC.cs:15048-15049)");
         assert_eq!(s.trail_len, 36, "the 402 TrailCacheLength row");
         s.old_pos[0] = Vec2::new(100.0, 100.0);
         s.old_pos[1] = Vec2::new(94.0, 101.0);
@@ -4764,13 +4792,13 @@ mod tests {
         for _ in 0..3 {
             if twin_rng.next_max(3) == 0 {
                 twin.new_dust(
-                    &mut twin_rng, &ctx, &world, Vec2::new(100.0, 100.0), 24, 18, 17,
+                    &mut twin_rng, &ctx, &world, Vec2::new(100.0, 100.0), s.w, s.h, 17,
                     1.0, -1.0, 0, Color::TRANSPARENT, 0.75,
                 );
             }
             if twin_rng.next_max(2) == 0 {
                 let idx = twin.new_dust(
-                    &mut twin_rng, &ctx, &world, Vec2::new(100.0, 100.0), 24, 18, 229,
+                    &mut twin_rng, &ctx, &world, Vec2::new(100.0, 100.0), s.w, s.h, 229,
                     0.0, 0.0, 0, Color::default(), 1.0,
                 );
                 twin.slot_mut(idx).no_gravity = true;
@@ -4782,13 +4810,13 @@ mod tests {
                     }
                     if twin_rng.next_max(3) == 0 {
                         twin.new_dust(
-                            &mut twin_rng, &ctx, &world, slot, 24, 18, 17,
+                            &mut twin_rng, &ctx, &world, slot, s.w, s.h, 17,
                             1.0, -1.0, 0, Color::TRANSPARENT, 0.75,
                         );
                     }
                     if twin_rng.next_max(2) == 0 {
                         let idx = twin.new_dust(
-                            &mut twin_rng, &ctx, &world, slot, 24, 18, 229,
+                            &mut twin_rng, &ctx, &world, slot, s.w, s.h, 229,
                             0.0, 0.0, 0, Color::default(), 1.0,
                         );
                         twin.slot_mut(idx).no_gravity = true;
@@ -4802,7 +4830,7 @@ mod tests {
         // until the FIRST passing one breaks at slot 0 (the C#'s
         // never-updated shape — g60's death witness precedent). Up to
         // 36 gate draws per iteration now (the widened ring).
-        let z = snap(402, 700, 700, 700.0);
+        let z = snap_real(402, 700, 700, 700.0);
         let mut rz = UnifiedRandom::new(277);
         let mut pz = DustPool::new();
         replay_hit_dust(&z, &mut rz, &mut pz, &mut gore, &ctx, &world);
@@ -4811,13 +4839,13 @@ mod tests {
         for _ in 0..3 {
             if tz.next_max(3) == 0 {
                 qz.new_dust(
-                    &mut tz, &ctx, &world, Vec2::new(100.0, 100.0), 24, 18, 17,
+                    &mut tz, &ctx, &world, Vec2::new(100.0, 100.0), z.w, z.h, 17,
                     1.0, -1.0, 0, Color::TRANSPARENT, 0.75,
                 );
             }
             if tz.next_max(2) == 0 {
                 let idx = qz.new_dust(
-                    &mut tz, &ctx, &world, Vec2::new(100.0, 100.0), 24, 18, 229,
+                    &mut tz, &ctx, &world, Vec2::new(100.0, 100.0), z.w, z.h, 229,
                     0.0, 0.0, 0, Color::default(), 1.0,
                 );
                 qz.slot_mut(idx).no_gravity = true;
@@ -4830,9 +4858,9 @@ mod tests {
         }
         assert_eq!(rz, tz);
         assert_eq!(pz.slots(), qz.slots());
-        // A dead snapshot draws NOTHING (the death half :83599-83632
+        // A dead snapshot draws NOTHING (the death half :84687-84723
         // is g60's site — this lane's replay stays silent).
-        let d = snap(402, 0, 700, 700.0);
+        let d = snap_real(402, 0, 700, 700.0);
         let mut rd = UnifiedRandom::new(277);
         let peek = rd.clone();
         let mut pd = DustPool::new();
@@ -4842,8 +4870,8 @@ mod tests {
     }
 
     /// W4-g62 batch 35 — the 133 WanderingEye eye-pop latch (`NPC.cs:
-    /// 86529-86533`, the g60f §12.8.3 hand-off after the f10-overrun
-    /// delete): the CAPTURE computes the gate on strike-time state
+    /// 87656-87679`, latch 87664-87668; the g60f §12.8.3 hand-off after
+    /// the f10-overrun delete): the CAPTURE computes the gate on strike-time state
     /// (`life < lifeMax*0.5f && localAI[0] == 0`, f32 casts); the
     /// replay spawns ONE gore 1 at position/velocity, scale 1f
     /// default, ZERO argument draws (only the pool's own 2 kicks).
@@ -4903,8 +4931,8 @@ mod tests {
     }
 
     /// W4-g62 batch 35 — the 632 MaggotZombie gated body (`NPC.cs:
-    /// 86949-86952`): the Next(5) draws ALWAYS after the ×100 dust-5
-    /// loop; on ==0 ONE gore 1217 at position/velocity, scale 1f
+    /// 88072-88102`, gate 88084-88087): the Next(5) draws ALWAYS after
+    /// the ×100 dust-5 loop; on ==0 ONE gore 1217 at position/velocity, scale 1f
     /// default. A seed whose gate fails spawns nothing (the gate draw
     /// still rides). Twin mirrors gate + conditional body.
     #[test]

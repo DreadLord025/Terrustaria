@@ -470,6 +470,10 @@ fn stock_band_rows(
     // rainbow flare-flare 5379 rows (`:36760`/`:37057-37066`/`:37355-37364`/
     // `:37562`/`:37784`).
     rainbow: bool,
+    // `Main.vampireSeed` (`MicroSeedFlags::VAMPIRISM`): the deep torch row's
+    // extra gate and doubled stack (`:37540-37547`) and the deep weapon arm's
+    // 1800/900 reroll (`:37368-37380`).
+    vampire: bool,
     silver_is_tungsten: bool,
     tiers: &tr_core::ores::SavedOreTiers,
     genned_shadow_key: &mut bool,
@@ -833,7 +837,20 @@ fn stock_band_rows(
                     out.push(extractinator);
                 } else {
                     match num25 {
-                        0..=5 => out.push(deep_weapon_pick(rng, num25)),
+                        0..=5 => {
+                            let mut row = deep_weapon_pick(rng, num25);
+                            // `:37366-37380`: the `if (num25 == 6) ... else`
+                            // arm runs for these picks too and rewrites the
+                            // SAME slot: the vampireSeed `Next(10) == 0` →
+                            // `Next(2)` 1800/900 row with a fresh Prefix(-1).
+                            // The errorWorld `DoErrorWorldFindChestItem` lane
+                            // (`:37381-37389`) stays deferred (seed lane).
+                            if vampire && next(rng, 10) == 0 {
+                                row.kind = if next(rng, 2) == 0 { 1800 } else { 900 };
+                                roll_prefix_on(rng, &mut row);
+                            }
+                            out.push(row);
+                        }
                         6 => {
                             let mut flare_gun = Row::plain(930);
                             roll_prefix_on(rng, &mut flare_gun);
@@ -844,10 +861,10 @@ fn stock_band_rows(
                                 out.push(Row::stacked(931, ranged(rng, 25, 51) as u32));
                             }
                         }
-                        // num25 == 6 is the FlareGun arm above; the C#'s
-                        // trailing ELSE (`:37366-37391`) carries only the
-                        // vampire/errorWorld arms (parked with the seed
-                        // lanes) — unreachable on the Next(7) pick.
+                        // num25 == 6 is the FlareGun arm above. The C# `else`
+                        // of `if (num25 == 6)` (`:37366-37390`) runs for the
+                        // 0..=5 picks too (the arm above); the `_` arm is
+                        // unreachable on the Next(7) pick.
                         _ => {}
                     }
                 }
@@ -1468,6 +1485,17 @@ fn stock_chest(
                 && !flag3
                 && !flag2
                 && (main_item == 0 || is_hell_main(main_item))));
+    // `:36533-36536`: the hell arm overwrites `num9 = 4` (and `num10`, the
+    // resolved `main_pick` below) BEFORE the later flag gates read them
+    // (`:36542-36612`): inside the hell band a style-16 temple / style-13 sky
+    // / style-12 tree chest becomes the style-4 hell chest, so flag13,
+    // flag12, flag6 and flag11 are false and the style rows/tails see 4.
+    let (flag11, flag12, flag6) = if flag8 {
+        (false, false, false)
+    } else {
+        (flag11, flag12, flag6)
+    };
+    let chest_style = if flag8 { 4 } else { chest_style };
     // The family arms SET `num10` before the band in the C#. A7-20 + this
     // task: pick that main (and its prefix) before `stock_band`, and pass
     // `has_main` so the band takes the `num10 > 0` arm: no phantom weapon
@@ -1871,17 +1899,19 @@ pub(crate) fn chest_prefix_sweep_hook() -> impl FnMut(
 
 /// The stocking-arms' test shim — the driver over a synthetic event with the
 /// anchor resolved the way the placement sites do (`context_at` + `band_for_remix`
-/// + the caller's hell gate). `(x, y)` is the chest's TOP-LEFT, exactly as
-/// `stock_placed_chest` receives it; the probes read the floor cell
-/// `(x + 1, y + 2)` (a09-CG07-7). `main_item` rides the site-side rolls (the
-/// jungle/sky cycles moved to `GenVars`, S1-A-4).
+/// + the production hell gate `floor_y > height - 205`). `(x, y)` is the
+/// chest's TOP-LEFT, exactly as `stock_placed_chest` receives it; the probes
+/// read the floor cell `(x + 1, y + 2)` (a09-CG07-7). `main_item` rides the
+/// site-side rolls (the jungle/sky cycles moved to `GenVars`, S1-A-4). The
+/// `_hell` argument is kept for the existing call sites but ignored: the gate
+/// is derived from the world like `stock_anchor` / `stock_placed_chest`.
 #[cfg(test)]
 fn stock_chest_at(
     stock: &mut ChestStock,
     w: &World,
     x: i32,
     y: i32,
-    hell: bool,
+    _hell: bool,
     chest_style: i32,
     chest_kind: u16,
     main_item: u16,
@@ -1899,7 +1929,7 @@ fn stock_chest_at(
         chest_tile_type: chest_kind,
         main_item,
         not_near_other_chests: false,
-        hell,
+        hell: floor_y > w.height - 205,
         plain_wood: None,
         ctx,
         band: tr_core::worldgen::chest_stock::band_for_remix(
@@ -2039,6 +2069,15 @@ pub(crate) fn improve_all_chest_contents(chests: &mut [WorldChest], rng: &mut dy
 /// `registry::item` verbatim. The melee arm is the C#'s own `Item.melee`
 /// FIELD (`:25013`), not the damage class.
 fn give_item_good_prefixes(slot: &mut ItemSlot, rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand) {
+    // `ItemID.Sets.Deprecated` ids end in `TurnToAir()` (`Item.cs:41112-41115`):
+    // the live item's `type` is 0, so neither `item.accessory`/`item.melee`
+    // nor `PrefixLegacy.ItemSets.GunsBows/Magic/Summon[0]` is true and no arm
+    // runs a draw. The generated row carries the air values but keeps its own
+    // id, so the raw `slot.kind` would still hit the ranged/magic sets below
+    // (4058 in GUNS_BOWS, 6171 in MAGIC) — gate on the deprecated list.
+    if crate::item_sorting::DEPRECATED_ITEMS.contains(&slot.kind) {
+        return;
+    }
     let def = match crate::registry::item(slot.kind) {
         Some(d) => d,
         None => return,
@@ -2077,12 +2116,13 @@ fn give_item_good_prefixes(slot: &mut ItemSlot, rng: &mut dyn tr_core::worldgen:
 /// rejection re-roll otherwise).
 ///
 /// Port note: the slot stores only the prefix id (`ItemSlot::prefix`) and the
-/// stats are derived from the kind's registry defaults
-/// (`prefix::prefixed_stats`), so `Item.Prefix` is modelled by
-/// `prefix::roll_prefix(kind, want, rng)`, which mirrors the C# roll /
-/// rejection / retry loop draw for draw. The C# live-item stat COMPOUNDING
-/// across repeated `Prefix` calls on one item (and its `Invariant.Assert`
-/// `prefix == 0`, `Item.cs:569`) is not modelled — the recorded prefix id is.
+/// initial live stats are derived from the kind's registry defaults plus the
+/// slot's current prefix (`prefix::prefixed_stats`); each try then runs
+/// `prefix::roll_prefix_live`, which applies the C# `Item.Prefix` multiplier
+/// block (`Item.cs:571-611`) on success, so repeated `Prefix` calls compound
+/// damage/useAnimation/mana/knockBack exactly as the C# live item does and
+/// the next `TryGetPrefixStatMultipliersForItem` (`Item.cs:1058-1073`) tests
+/// those live values.
 fn prefix_item_from_options(slot: &mut ItemSlot, options: &[u16], rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand) {
     let prefix = slot.prefix;
     // `item.Prefix(-3)` (`Item.cs:513-516`): the `CanHavePrefixes` gate —
@@ -2090,13 +2130,16 @@ fn prefix_item_from_options(slot: &mut ItemSlot, options: &[u16], rng: &mut dyn 
     if prefix::rollable_prefixes(slot.kind).is_none() {
         return;
     }
+    let Some(mut live) = prefix::prefixed_stats(slot.kind, prefix) else {
+        return;
+    };
     let mut list: Vec<u16> = options.to_vec();
     while !list.is_empty() {
         let index = (next(rng, list.len() as u64)) as usize;
         let num = list[index];
         // `item.Prefix(num)` (`:25043`): the exact id applies, or is rejected
         // into the random re-roll; `slot.prefix` takes the rolled id.
-        let rolled = prefix::roll_prefix(slot.kind, num as i32, rng);
+        let rolled = prefix::roll_prefix_live(slot.kind, num as i32, &mut live, rng);
         slot.prefix = rolled;
         if rolled == num {
             return;
@@ -2107,7 +2150,7 @@ fn prefix_item_from_options(slot: &mut ItemSlot, options: &[u16], rng: &mut dyn 
     // want == 0 and leaves the prefix the last failed try rolled in place; a
     // non-zero original runs the exact-id path (F369 c0563).
     if prefix != 0 {
-        slot.prefix = prefix::roll_prefix(slot.kind, prefix as i32, rng);
+        slot.prefix = prefix::roll_prefix_live(slot.kind, prefix as i32, &mut live, rng);
     }
 }
 
@@ -2224,8 +2267,12 @@ mod tests {
     }
 
     /// A world with the floor rows laid at 20 (like the editing test rig).
+    /// 500 tall so the surface floor rows (y = 198..200) sit ABOVE the C#
+    /// hell line `maxTilesY - 205` (295): the `stock_anchor` / `stock_chest_at`
+    /// hell gate is false on a surface witness, matching `AddBuriedChest`
+    /// (`WorldGen.cs:36531`).
     fn rig() -> World {
-        let mut w = World::new("t".into(), 200, 300);
+        let mut w = World::new("t".into(), 200, 500);
         w.world_surface = 200.0; // the floor row: y=199 sits inside the surface band
         w.rock_layer = 240.0;
         w.seed = 42;
@@ -2241,8 +2288,9 @@ mod tests {
     }
 
     /// A tall rig whose `worldSurface + 25 .. maxTilesY - 205` window holds
-    /// the `y = 198` floor row the ice-family `:36064` probe reads: the 300-row
-    /// [`rig`] makes `maxTilesY - 205 == 95`, so its ice window is empty.
+    /// the `y = 198` floor row the ice-family `:36064` probe reads: the
+    /// surface-200 [`rig`] starts its ice window at `worldSurface + 25 == 225`,
+    /// above the `y = 198` floor row.
     fn ice_rig() -> World {
         let mut w = World::new("t".into(), 200, 500);
         w.world_surface = 120.0;
@@ -2454,10 +2502,8 @@ mod tests {
         let mut w = rig();
         put_chest(&mut w, 40, 199); // the anchor: the floor row is 200
         let mut stock = ChestStock::new(0x5EED, false);
-        // This 300-tall rig puts `y > height - 205` above the real
-        // underworld line, so the `stock_anchor` hell guess would be
-        // spurious; drive the surface site explicitly (the production
-        // `stock_placed_chest` reads a full-size world's floor row).
+        // The 500-tall rig puts the floor row above `height - 205` (295), so
+        // the derived hell gate is false here — a plain surface chest.
         let mut rng = tr_core::UnifiedRandom::new(7);
         let rows = &stock_chest_at(&mut stock, &w, 40, 199, false, 0, 21, 0, &mut rng);
         assert!(
@@ -2681,9 +2727,8 @@ mod tests {
     }
 
     /// A rig tall enough for a real Deep band (`y < height - 250` past the
-    /// rock layer): the 200x300 rig collapses its band to Deepest below the
-    /// rock line, where the vanilla deep arm (`num7 < maxTilesY - 250`)
-    /// does not run.
+    /// rock layer): the 200x500 `rig` has only a ten-row Deep window below
+    /// the rock line (240..250), so the deep witnesses use this 600-tall one.
     fn deep_rig() -> World {
         let mut w = World::new("t".into(), 200, 600);
         w.world_surface = 200.0;
@@ -2772,7 +2817,9 @@ mod tests {
     /// stocked and counted once.
     #[test]
     fn styled_chests_stock_and_decode_their_style() {
-        let mut w = rig();
+        // `deep_rig` (600 tall): the floor row 199 is above the C# hell line
+        // `maxTilesY - 205 == 395`, so this is a non-hell temple chest.
+        let mut w = deep_rig();
         // A style-16 chest: the left cell at frame_x = 576 = 36 * 16
         // (`PlaceChestDirect` `:58451-58466`; `chest.rs:419`).
         for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
@@ -2793,7 +2840,7 @@ mod tests {
         let style = w.tile(60, 197).unwrap().frame_x as i32 / 36;
         assert_eq!(style, 16, "the left cell's frame_x / 36 decodes style 16");
         let slots = stock_anchor(&mut stock, &w, 60, 197, style, 21, 0, &mut rng);
-        // `flag13` (`:37406-37409` + `:37457-37469`): the Lihzahrd Furnace
+        // `flag13` (`:37822-37825` + `:37873-37885`): the Lihzahrd Furnace
         // guaranteed, then the Solar Tablet at 1/5 or the Lunar Tablet stack.
         let kinds: Vec<u16> = slots.iter().map(|s| s.kind).collect();
         assert!(
@@ -2804,10 +2851,26 @@ mod tests {
             kinds.iter().any(|k| *k == 2766 || *k == 2767),
             "a temple tablet landed: {kinds:?}"
         );
+        // `:36531-36541`: inside the hell band (`floor_y > maxTilesY - 205`)
+        // the hell arm overwrites `num9 = 4` before the flag13 gate, so a
+        // style-16 chest there is a style-4 hell chest: no furnace, no tablet.
+        let mut w_hell = deep_rig();
+        put_chest(&mut w_hell, 100, 500); // floor 502 > 600 - 205 = 395
+        let mut stock_h = ChestStock::new(0x5EED, false);
+        let mut rng_h = tr_core::UnifiedRandom::new(0x5EED);
+        let hell_rows =
+            stock_chest_at(&mut stock_h, &w_hell, 100, 500, true, 16, 21, 0, &mut rng_h);
+        let hell_kinds: Vec<u16> = hell_rows.iter().map(|s| s.kind).collect();
+        assert!(
+            !hell_kinds
+                .iter()
+                .any(|k| *k == 2195 || *k == 2766 || *k == 2767),
+            "the hell arm clears the temple rows: {hell_kinds:?}"
+        );
     }
 
     /// The 1/12 voice-change row rolls `Item.GetRandomVoiceItem`'s
-    /// fourteen-item table (`Item.cs:49427-49450`) — not a fixed item.
+    /// fourteen-item table (`Item.cs:41618-41637`) — not a fixed item.
     #[test]
     fn the_voice_change_row_rolls_the_fourteen_item_table() {
         let table = [

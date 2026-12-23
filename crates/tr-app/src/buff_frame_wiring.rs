@@ -148,10 +148,11 @@ pub fn update_buff_frame(
     // (`buffTime[i] > 0 && IsFedState[buffType[i]]`, `:12237`) reads the
     // PRE-decrement timers. The live timer head (`buffs.rs::
     // update_buffs_tick`) already ran earlier in the tick, so the slots reach
-    // this call one tick lower; the merged c0498 guard inside
-    // `buff_effects_frame::update_starving_state` recovers that pre-decrement
-    // liveness (`t >= 0` for the decrementable fed ids, `t > 0` for the
-    // TimeLeftDoesNotDecrease 334). Witness:
+    // this call one tick lower; the c0498 guard inside
+    // `buff_effects_frame::update_starving_state` (the `timers_ticked = true`
+    // argument: `t >= 0` for decrementable fed slots, `t > 0` for the
+    // TimeLeftDoesNotDecrease 334; slots dead at head entry were marked -1)
+    // recovers that pre-decrement liveness. Witness:
     // `c0509_starving_head_reads_the_pre_decrement_fed_timer_through_the_wiring`.
     let starving_granted = if frame_ctx.dont_starve {
         update_starving_state(
@@ -159,6 +160,7 @@ pub fn update_buff_frame(
             &mut frame_e,
             frame_ctx.dont_starve,
             frame_ctx.remix,
+            true,
             true,
         ) // `:9938`
     } else {
@@ -168,6 +170,9 @@ pub fn update_buff_frame(
     // this head, so the slots it just granted are decremented once on their
     // grant tick. The live timer head (`buffs.rs::update_buffs_tick`) already
     // ran earlier in the tick, so apply that owed tick to the head grants now.
+    // c0499/c4381: the 151 pre-decrement timer stashed by `update_buffs_tick`
+    // (`tick_pre_151`) gives the C# `max(preHead, 2) - 1` result (a pre-head
+    // timer of 3 stays 2, not 1).
     tick_new_head_grants(&mut p.buffs, soul_drain_granted, starving_granted);
 
     // The live set flags (`beetleDefense`/`beetleOffense`/`setSolar`, set by

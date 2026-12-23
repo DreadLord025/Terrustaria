@@ -1,5 +1,5 @@
-//! `Terraria.CombatText` (`CombatText.cs:1-232`) — the floating damage numbers
-//! and their `Draw` half (`Main.cs:62340-62396`).
+//! `Terraria.CombatText` (`CombatText.cs:1-218`) — the floating damage numbers
+//! and their `Draw` half (`Main.cs:64046-64106`).
 //!
 //! The spawn and update rules are pure functions so they test without a GPU:
 //! [`spawn`] is `CombatText.NewText` (`CombatText.cs:59-121`), [`update`] is
@@ -62,10 +62,10 @@ pub const LIFE_REGEN_NEGATIVE: [u8; 4] = [255, 140, 40, 255];
 /// The bar sheets decode at their retail 36x12 size
 /// (`TextureAssets.Hb1`/`Hb2` = `Images/HealthBar1|2`, `AssetInitializer.cs:404-405`).
 pub const BAR_WIDTH: f32 = 36.0;
-/// `TextureAssets.Hb1.Height()` (`Main.cs:21988`).
+/// `TextureAssets.Hb1.Height()` (`Main.cs:22407`).
 pub const BAR_HEIGHT: f32 = 12.0;
-/// `float num3 = 10f` (`Main.cs:45913`) — the gap under the hitbox for
-/// `HealthBarDrawSettings == 1` (`Main.cs:46021-46024`).
+/// `float num3 = 10f` (`Main.cs:47150`) — the gap under the hitbox for
+/// `HealthBarDrawSettings == 1` (`Main.cs:47250-47254`).
 pub const BAR_GAP: f32 = 10.0;
 
 /// `Rectangle` as the C# passes it (`location` — the NPC hitbox).
@@ -115,6 +115,11 @@ impl Default for CombatText {
 
 /// `CombatText.NewText(Rectangle, Color, int, bool, bool)`
 /// (`CombatText.cs:54-57`).
+///
+/// `net_mode` is `Main.netMode` (`bug_net::role_net_mode`): on the host /
+/// server (`2`) `NewText` returns `100` before the slot scan, the
+/// `MeasureString` and every `Main.rand` draw (`CombatText.cs:61-64`), so the
+/// spawn returns `None` with the pool and the RNG stream untouched.
 pub fn spawn_amount(
     pool: &mut Vec<CombatText>,
     location: Rect,
@@ -124,6 +129,7 @@ pub fn spawn_amount(
     dot: bool,
     text_size: [f32; 2],
     grav_dir: f32,
+    net_mode: u8,
     rng: &mut UnifiedRandom,
 ) -> Option<usize> {
     spawn(
@@ -135,6 +141,7 @@ pub fn spawn_amount(
         dot,
         text_size,
         grav_dir,
+        net_mode,
         rng,
     )
 }
@@ -142,7 +149,8 @@ pub fn spawn_amount(
 /// `CombatText.NewText(Rectangle, Color, int, bool, bool)` with the two
 /// placement jitter draws (`CombatText.cs:88-89`) ALREADY rolled by the
 /// caller on the same stream at the C# call point (the 584 catch,
-/// `Projectile.cs:34657`). The spawn itself consumes no RNG.
+/// `Projectile.cs:34657`). The spawn itself consumes no RNG. The
+/// `netMode == 2` head (`CombatText.cs:61-64`) still runs first.
 pub fn spawn_amount_preplaced(
     pool: &mut Vec<CombatText>,
     location: Rect,
@@ -152,6 +160,7 @@ pub fn spawn_amount_preplaced(
     dot: bool,
     text_size: [f32; 2],
     grav_dir: f32,
+    net_mode: u8,
     jitter: (i32, i32),
 ) -> Option<usize> {
     spawn_core(
@@ -163,13 +172,15 @@ pub fn spawn_amount_preplaced(
         dot,
         text_size,
         grav_dir,
+        net_mode,
         Some(jitter),
         None,
     )
 }
 
 /// `CombatText.NewText(Rectangle, Color, string, bool, bool)`
-/// (`CombatText.cs:59-121`).
+/// (`CombatText.cs:59-121`). `net_mode == 2` returns `None` (C# `return 100;`,
+/// `:61-64`) before the pool scan and any RNG draw.
 pub fn spawn(
     pool: &mut Vec<CombatText>,
     location: Rect,
@@ -179,6 +190,7 @@ pub fn spawn(
     dot: bool,
     text_size: [f32; 2],
     grav_dir: f32,
+    net_mode: u8,
     rng: &mut UnifiedRandom,
 ) -> Option<usize> {
     spawn_core(
@@ -190,6 +202,7 @@ pub fn spawn(
         dot,
         text_size,
         grav_dir,
+        net_mode,
         None,
         Some(rng),
     )
@@ -204,9 +217,15 @@ fn spawn_core(
     dot: bool,
     text_size: [f32; 2],
     grav_dir: f32,
+    net_mode: u8,
     jitter: Option<(i32, i32)>,
     mut rng: Option<&mut UnifiedRandom>,
 ) -> Option<usize> {
+    // `if (Main.netMode == 2) { return 100; }` (`CombatText.cs:61-64`): the
+    // host/server leaves the pool and Main.rand untouched.
+    if net_mode == 2 {
+        return None;
+    }
     // `for (int i = 0; i < 100; i++) { if (Main.combatText[i].active) continue;`
     // (`CombatText.cs:65-70`) — the first free slot, `100` when full
     // (`:120`).
@@ -703,6 +722,7 @@ mod tests {
             false,
             [12.0, 10.0],
             1.0,
+            0,
             &mut r,
         )
         .expect("spawn");
@@ -720,7 +740,7 @@ mod tests {
     // jitter draws (:88, :89) — 14 * 0.05f (:106).
     const CRIT_VX_SEED_12345: f32 = 0.7;
 
-    /// `CombatText.cs:221-226` / `NPC.cs:81254,81258`.
+    /// Palettes `CombatText.cs:8-18` / `NPC.cs:81254,81258`.
     #[test]
     fn a_hostile_text_uses_the_damaged_hostile_palette() {
         assert_eq!(damage_text_color(false, false, false), [255, 160, 80, 255]);
@@ -748,6 +768,7 @@ mod tests {
             true,
             [12.0, 10.0],
             1.0,
+            0,
             &mut r,
         )
         .expect("spawn");
@@ -848,14 +869,14 @@ mod tests {
         let mut pool = Vec::new();
         let mut r = rng(7);
         let loc = Rect { x: 0.0, y: 0.0, width: 32.0, height: 48.0 };
-        spawn_amount(&mut pool, loc, DAMAGED_HOSTILE, dmg, false, false, [12.0, 10.0], 1.0, &mut r);
+        spawn_amount(&mut pool, loc, DAMAGED_HOSTILE, dmg, false, false, [12.0, 10.0], 1.0, 0, &mut r);
         assert_eq!(pool[0].text, "24");
         assert!(!pool[0].crit);
         // `CalculateDamageNPCsTake` is 24.5 (double) and the crit doubles
         // BEFORE the `(int)` cast (`NPC.cs:81239`), so 24.5 * 2 = 49.
         let crit = strike_npc_damage(25, 1, true);
         assert_eq!(crit, 49);
-        spawn_amount(&mut pool, loc, DAMAGED_HOSTILE_CRIT, crit, true, false, [12.0, 10.0], 1.0, &mut r);
+        spawn_amount(&mut pool, loc, DAMAGED_HOSTILE_CRIT, crit, true, false, [12.0, 10.0], 1.0, 0, &mut r);
         assert_eq!(pool[1].text, "49");
         assert!(pool[1].crit);
     }
@@ -1002,5 +1023,32 @@ mod tests {
         // The scale multiplier expands the offset from the origin.
         let s = rotated_glyph_topleft(anchor, half, [0.0, 0.0], 2.0, 0.0);
         assert_eq!(s, [30.0, 42.0]);
+    }
+
+    /// `CombatText.cs:61-64`: `if (Main.netMode == 2) { return 100; }` — the
+    /// host/server (netMode 2) spawns nothing, leaves the pool untouched and
+    /// burns no `Main.rand` draws.
+    #[test]
+    fn a_host_net_mode_2_spawn_touches_neither_the_pool_nor_the_rng() {
+        let mut pool = Vec::new();
+        let mut r = rng(12345);
+        let mut untouched = r.clone();
+        let loc = Rect { x: 100.0, y: 100.0, width: 32.0, height: 48.0 };
+        assert_eq!(
+            spawn(&mut pool, loc, DAMAGED_HOSTILE, "48".into(), true, false, [12.0, 10.0], 1.0, 2, &mut r),
+            None,
+            "netMode == 2 returns 100 before the slot scan"
+        );
+        assert!(pool.iter().all(|t| !t.active), "no slot activated on the host");
+        assert_eq!(
+            r.next_range(-25, 26),
+            untouched.next_range(-25, 26),
+            "no RNG draw on the host"
+        );
+        // Single-player (netMode 0) still spawns.
+        assert!(
+            spawn(&mut pool, loc, DAMAGED_HOSTILE, "48".into(), false, false, [12.0, 10.0], 1.0, 0, &mut r)
+                .is_some()
+        );
     }
 }

@@ -699,7 +699,7 @@ mod tests {
 
     #[test]
     fn s1_e_7c_horrified_lives_only_while_the_wof_is_alive() {
-        // `Player.cs:10977-10989`.
+        // `Player.cs:11052-11064`.
         let mut p = player();
         let mut pool = ProjectilePool::default();
         p.buffs.add_buff(37, 60);
@@ -715,19 +715,28 @@ mod tests {
 
     #[test]
     fn s1_e_7c_horrified_del_rescans_the_compacted_slot() {
-        // Two adjacent Horrified slots, no WoF: the `j--` rescan deletes
-        // both in one pass (`Player.cs:10986-10988`).
+        // Two adjacent Horrified slots (seeded directly — `add_buff` would
+        // only raise the existing timer) followed by a live Tongued slot, no
+        // WoF: the `DelBuff(j); j--;` rescan (`Player.cs:11061-11062`) deletes
+        // both 37 slots and then processes the slot compaction moved in.
         let mut p = player();
         let mut pool = ProjectilePool::default();
-        p.buffs.add_buff(37, 60);
-        p.buffs.add_buff(37, 60);
+        p.buffs.buff_type[0] = 37;
+        p.buffs.buff_time[0] = 60;
+        p.buffs.buff_type[1] = 37;
+        p.buffs.buff_time[1] = 60;
+        p.buffs.buff_type[2] = 38;
+        p.buffs.buff_time[2] = 60;
         run(&mut p, &mut pool, &[], &mut NoTrigger);
         assert!(p.buffs.find_buff_index(37).is_none());
+        assert!(p.tongued, "the compacted slot is rescanned in the same pass");
+        assert_eq!(p.buffs.buff_type[0], 38);
+        assert_eq!(p.buffs.buff_time[0], 10);
     }
 
     #[test]
     fn s1_e_7c_tongued_pins_ten_and_sets_the_flag() {
-        // `Player.cs:10990-10994`.
+        // `Player.cs:11065-11069`.
         let mut p = player();
         let mut pool = ProjectilePool::default();
         p.buffs.add_buff(38, 60);
@@ -735,16 +744,26 @@ mod tests {
         assert!(p.tongued);
         let i = p.buffs.find_buff_index(38).unwrap();
         assert_eq!(p.buffs.buff_time[i], 10);
-        // Expiry clears the flag on the next pass (ResetEffects stand-in).
-        p.buffs.buff_time[i] = -1;
+        // Real expiry tick: 1 → 0 in the timer head (`:9942-9949` checks
+        // `buffTime <= 0` BEFORE the decrement); the arm still runs on the 0
+        // tick and re-pins the slot at 10.
+        p.buffs.buff_time[i] = 1;
+        p.buffs.update_buffs_tick();
+        assert_eq!(p.buffs.buff_time[i], 0);
+        run(&mut p, &mut pool, &[], &mut NoTrigger);
+        assert!(p.tongued, "the arm runs on the expiry tick");
+        assert_eq!(p.buffs.buff_time[i], 10, "re-pinned at 10");
+        // Once the slot is gone (`DelBuff`/purge, `Player.cs:25791-25797`) the
+        // next pass clears the flag (ResetEffects stand-in).
+        p.buffs.del_buff(i);
         run(&mut p, &mut pool, &[], &mut NoTrigger);
         assert!(!p.tongued);
     }
 
     #[test]
     fn s1_e_7c_sunflower_sets_the_flag_without_double_moving() {
-        // `Player.cs:10999-11004`: the movement half lives in the player.rs
-        // match; this pass must only set the flag.
+        // `Player.cs:11074-11079`: the movement half lives in the
+        // buff_frame_wiring.rs slot loop; this pass must only set the flag.
         let mut p = player();
         let mut pool = ProjectilePool::default();
         let before = p.move_speed;
@@ -756,7 +775,7 @@ mod tests {
 
     #[test]
     fn s1_e_7c_light_pets_spawn_once_and_pin_18000() {
-        // `Player.cs:11005-11032`, `:11254-11267`. W4-d9 wiring: the 152
+        // `Player.cs:11080-11107`, `:11329-11342`. W4-d9 wiring: the 152
         // MagicLantern arm left this loop — it sets the DEDICATED
         // `magicLantern` bool (`:11447`), not the generic pet flag; its own
         // witness (`w4_d9_the_magic_lantern_arm_*`) pins it.
@@ -787,11 +806,11 @@ mod tests {
     }
 
     /// W4-d9 wiring — the buff-152 MagicLantern arm (`Player.cs:11444-
-    /// 11451`): the dedicated `magicLantern` bool (`:11447`), the 18000
+    /// 11452`): the dedicated `magicLantern` bool (`:11447`), the 18000
     /// pin, the data-carrying 492 spawn at the player's centre (the
     /// aiStyle-90 keep-alive reads the bool, `Projectile.cs:32393-32396`).
     /// a08-bea01-6: the code-only marker is retired — the witness runs with
-    /// the suite against the arm at `buff_effects_accessory.rs:354-370`.
+    /// the suite against the `152 =>` arm below.
     #[test]
     fn w4_d9_the_magic_lantern_arm_sets_the_bool_and_spawns_the_row() {
         let mut p = player();
@@ -816,16 +835,24 @@ mod tests {
         run(&mut p, &mut pool, &[], &mut NoTrigger);
         assert_eq!(pool.slots().iter().filter(|s| s.active && s.kind == 492).count(), 1);
         assert!(p.magic_lantern, "the bool re-sets each pass");
-        // Expiry clears the bool on the next pass (the ResetEffects
-        // stand-in, `Player.cs:18485`).
-        p.buffs.buff_time[i] = -1;
+        // Real expiry tick: 1 → 0 in the timer head (`Player.cs:9942-9949`);
+        // the arm still runs on the 0 tick and re-pins the slot at 18000.
+        p.buffs.buff_time[i] = 1;
+        p.buffs.update_buffs_tick();
+        assert_eq!(p.buffs.buff_time[i], 0);
+        run(&mut p, &mut pool, &[], &mut NoTrigger);
+        assert!(p.magic_lantern, "the arm runs on the expiry tick");
+        assert_eq!(p.buffs.buff_time[i], 18000, "re-pinned at 18000");
+        // Once the slot is gone (`DelBuff`/purge, `Player.cs:25791-25797`) the
+        // next pass clears the bool (the ResetEffects stand-in).
+        p.buffs.del_buff(i);
         run(&mut p, &mut pool, &[], &mut NoTrigger);
         assert!(!p.magic_lantern);
     }
 
     #[test]
     fn s1_e_7c_fairies_pick_the_colour_and_reds_armor_forces_blue() {
-        // `Player.cs:11268-11306`.
+        // `Player.cs:11343-11381`.
         for (buff, proj) in [(27, 72u16), (101, 86), (102, 87)] {
             let mut p = player();
             let mut pool = ProjectilePool::default();
@@ -848,6 +875,28 @@ mod tests {
             assert!(pool.slots().iter().any(|s| s.active && s.kind == 72));
             assert!(!pool.slots().iter().any(|s| s.active && s.kind == 86));
             assert!(!pool.slots().iter().any(|s| s.active && s.kind == 87));
+        }
+        // c4347 — `PlayerFrame` overwrites the displayed trio in werewolf
+        // (38/21/20, `Player.cs:36233-36247`) and merman (39/22/21,
+        // `:36249-36270`) form, and an OverrideHelmet face item drops the
+        // head (`:36310-36316`); the `:11357` check then fails and buff 102
+        // keeps its green fairy 87.
+        for (wolf, merman, face) in [(true, false, 0i16), (false, true, 0), (false, false, 2)] {
+            let mut p = player();
+            let mut pool = ProjectilePool::default();
+            p.equipped[0] = 666;
+            p.equipped[1] = 667;
+            p.equipped[2] = 668;
+            p.were_wolf = wolf;
+            p.merman = merman;
+            p.face = face;
+            p.buffs.add_buff(102, 60);
+            run(&mut p, &mut pool, &[], &mut NoTrigger);
+            assert!(
+                p.pet_flags[87],
+                "wolf={wolf} merman={merman} face={face}: no Red-set override"
+            );
+            assert!(!p.pet_flags[72]);
         }
     }
 
@@ -931,8 +980,9 @@ mod tests {
                 32 => assert!(p.slow, "Slow arm :10112-10115"),
                 33 => {
                     // Weak arm `:11986-11992`: -0.051 meleeDamage after the
-                    // rabid +0.2 add, statDefense -4, weak_stacks += 1.
-                    assert_eq!(p.weak_stacks, 1);
+                    // rabid +0.2 add, statDefense -4 (the C# Weak arm is a
+                    // flat penalty; `weak_stacks` is port-internal and not
+                    // asserted here).
                     assert!((p.melee_damage - (m0 + 0.2 - 0.051)).abs() < 1e-4);
                     assert_eq!(p.stat_defense, d0 - 4);
                 }
@@ -1025,28 +1075,21 @@ mod tests {
 
     #[test]
     fn s1_e_7c_pet_table_rows_spawn_their_projectiles() {
-        // A representative slice of `PET_BUFF_ARMS` incl. the chain's tail.
-        for &(buff, proj) in &[
-            (191, 653u16),
-            (284, 881),
-            (317, 934),
-            (331, 960),
-            (345, 994),
-            (382, 1090),
-            (200, 703),
-            (218, 765),
-            (40, 111),
-            (41, 112),
-            (91, 334),
-            (92, 353),
-        ] {
+        // Every `PET_BUFF_ARMS` row plus the four separate pet arms
+        // (40/41/91/92): flag, 18000 pin and the spawned kind
+        // (`Player.cs:11108-11328`, `:11382-11480`).
+        let rows = super::PET_BUFF_ARMS
+            .iter()
+            .copied()
+            .chain([(40, 111u16), (41, 112), (91, 334), (92, 353)]);
+        for (buff, proj) in rows {
             let mut p = player();
             let mut pool = ProjectilePool::default();
             p.buffs.add_buff(buff, 60);
             run(&mut p, &mut pool, &[], &mut NoTrigger);
             assert!(p.pet_flags[usize::from(proj)], "buff {buff}");
             let i = p.buffs.find_buff_index(buff).unwrap();
-            assert_eq!(p.buffs.buff_time[i], 18000);
+            assert_eq!(p.buffs.buff_time[i], 18000, "buff {buff}");
             assert!(
                 pool.slots().iter().any(|s| s.active && s.kind == proj),
                 "buff {buff} spawns {proj}"
@@ -1056,7 +1099,7 @@ mod tests {
 
     #[test]
     fn s1_e_7c_slime_crown_duo_spawns_both_pets_with_the_offset() {
-        // `Player.cs:11197-11201` + `:12242-12253`: 881 against the facing,
+        // `Player.cs:11272-11276` + `:12318-12329`: 881 against the facing,
         // 934 along it, ±10 px; both flags set.
         let mut p = player();
         let mut pool = ProjectilePool::default();
@@ -1075,7 +1118,7 @@ mod tests {
             .iter()
             .find(|s| s.active && s.kind == 934)
             .unwrap();
-        // `Projectile.NewProjectile` (`Projectile.cs:10876-10877`) sets
+        // `Projectile.NewProjectile` (`Projectile.cs:10943-10944`) sets
         // `position = spawn - size * 0.5`, so the 20x20 pets' stored position
         // is the requested centre minus 10 px; assert the CENTRE the C# asks
         // for (cx ∓ 10), not the raw top-left.
@@ -1108,7 +1151,7 @@ mod tests {
 
     #[test]
     fn s1_e_7c_weapon_imbues_set_melee_enchant_and_clear_on_expiry() {
-        // `Player.cs:12013-12044` + the `ResetEffects` clear `:18758`.
+        // `Player.cs:12088-12119` + the `ResetEffects` clear `:18859`.
         for &(buff, enchant) in super::IMBUE_ARMS {
             let mut p = player();
             let mut pool = ProjectilePool::default();
@@ -1116,22 +1159,30 @@ mod tests {
             run(&mut p, &mut pool, &[], &mut NoTrigger);
             assert_eq!(p.melee_enchant, enchant, "buff {buff}");
         }
-        // Expiry → the next pass clears the enchant.
+        // Real expiry tick: 1 → 0 in the timer head (`:9942-9949`); the arm
+        // still runs on the 0 tick and sets the enchant.
         let mut p = player();
         let mut pool = ProjectilePool::default();
         p.buffs.add_buff(71, 60);
         run(&mut p, &mut pool, &[], &mut NoTrigger);
         assert_eq!(p.melee_enchant, 1);
         let i = p.buffs.find_buff_index(71).unwrap();
-        p.buffs.buff_time[i] = -1;
+        p.buffs.buff_time[i] = 1;
+        p.buffs.update_buffs_tick();
+        assert_eq!(p.buffs.buff_time[i], 0);
+        run(&mut p, &mut pool, &[], &mut NoTrigger);
+        assert_eq!(p.melee_enchant, 1, "the arm runs on the expiry tick");
+        // The <= 0 slot is purged after the chain (`Player.cs:25791-25797`):
+        // the next pass clears the enchant (ResetEffects stand-in, `:18859`).
+        p.buffs.del_buff(i);
         run(&mut p, &mut pool, &[], &mut NoTrigger);
         assert_eq!(p.melee_enchant, 0);
     }
 
     #[test]
     fn s1_e_7c_the_pass_leaves_other_waves_arms_alone() {
-        // A summon keep-alive (161, `Player.cs:10961`) and a wave-B id (108)
-        // must pass through untouched: no time pin, no deletion.
+        // A summon keep-alive (161, `Player.cs:11036-11051`) and a wave-B id
+        // (108) must pass through untouched: no time pin, no deletion.
         let mut p = player();
         let mut pool = ProjectilePool::default();
         p.buffs.add_buff(161, 60);
@@ -1143,45 +1194,50 @@ mod tests {
         assert_eq!(p.buffs.buff_time[i], 60, "wave B owns 108");
     }
 
-    /// c0493 — `Projectile.cs:4302-4311` (334 Puppy): the 25 rowless pet
-    /// kinds get their SetDefaults box, lifetime, penetrate and flags and the
-    /// `NewProjectile` centred position instead of the 6x6 default.
+    /// c0493 — `Projectile.cs:4302-4311` (334 Puppy): the rowless pet kinds
+    /// get their SetDefaults box, lifetime, penetrate and flags and the
+    /// `NewProjectile` centred position instead of the 6x6 default. Loops
+    /// every `PET_ROW_DEFAULTS` row (the four non-table arms 40/41/91/92
+    /// carry the first rows).
     #[test]
     fn c0493_rowless_pets_get_their_set_defaults_box_and_centre() {
-        let mut p = player();
-        let mut pool = ProjectilePool::default();
-        p.buffs.add_buff(91, 60); // Puppy → 334
-        run(&mut p, &mut pool, &[], &mut NoTrigger);
-        let (cx, cy) = p.center();
-        let s = pool
-            .slots()
-            .iter()
-            .find(|s| s.active && s.kind == 334)
-            .expect("the puppy spawned");
-        assert_eq!((s.w, s.h), (28.0, 28.0), "`Projectile.cs:4305-4306` box");
-        assert_eq!(s.time_left, 18000, "timeLeft *= 5 (`:4310`)");
-        assert_eq!((s.max_penetrate, s.penetrate), (-1, -1), "penetrate -1");
-        assert!(s.net_important, "netImportant (`:4304`)");
-        assert!(s.friendly && s.tile_collide, "friendly / stock tileCollide");
-        assert_eq!(
-            (s.pos.x, s.pos.y),
-            (cx - 14.0, cy - 14.0),
-            "NewProjectile centres the 28x28 box on the spawn point"
-        );
-        // 111 Bunny (buff 40): 18x18 (`Projectile.cs:2023-2032`).
-        let mut p = player();
-        let mut pool = ProjectilePool::default();
-        p.buffs.add_buff(40, 60);
-        run(&mut p, &mut pool, &[], &mut NoTrigger);
-        let (cx, cy) = p.center();
-        let s = pool
-            .slots()
-            .iter()
-            .find(|s| s.active && s.kind == 111)
-            .expect("the bunny spawned");
-        assert_eq!((s.w, s.h), (18.0, 18.0));
-        assert_eq!(s.time_left, 18000);
-        assert_eq!((s.pos.x, s.pos.y), (cx - 9.0, cy - 9.0));
+        for &(kind, w, h) in super::PET_ROW_DEFAULTS {
+            let buff = match kind {
+                111 => 40,
+                112 => 41,
+                334 => 91,
+                353 => 92,
+                _ => super::PET_BUFF_ARMS
+                    .iter()
+                    .find(|&&(_, proj)| proj == kind)
+                    .unwrap_or_else(|| panic!("no pet arm for {kind}"))
+                    .0,
+            };
+            let mut p = player();
+            let mut pool = ProjectilePool::default();
+            p.buffs.add_buff(buff, 60);
+            run(&mut p, &mut pool, &[], &mut NoTrigger);
+            let (cx, cy) = p.center();
+            let s = pool
+                .slots()
+                .iter()
+                .find(|s| s.active && s.kind == kind)
+                .unwrap_or_else(|| panic!("pet {kind} (buff {buff}) spawned"));
+            assert_eq!((s.w, s.h), (w, h), "pet {kind} box");
+            assert_eq!(s.time_left, 18000, "pet {kind} timeLeft *= 5");
+            assert_eq!(
+                (s.max_penetrate, s.penetrate),
+                (-1, -1),
+                "pet {kind} penetrate -1"
+            );
+            assert!(s.net_important, "pet {kind} netImportant");
+            assert!(s.friendly && s.tile_collide, "pet {kind} friendly / tileCollide");
+            assert_eq!(
+                (s.pos.x, s.pos.y),
+                (cx - w * 0.5, cy - h * 0.5),
+                "pet {kind} NewProjectile centres the box on the spawn point"
+            );
+        }
     }
 
     /// c0494 — `Player.cs:36103-36105` + `:11357`: the Red's-armor check

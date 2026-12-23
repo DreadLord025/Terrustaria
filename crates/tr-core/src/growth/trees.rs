@@ -759,6 +759,54 @@ fn reframe_tree_span(world: &mut World, cx: i32, top: i32, bottom: i32) {
     crate::framing::reframe_rect(world, cx - 3, top, cx + 3, bottom, false);
 }
 
+/// Rebuilds the `NetMessage.SendTileSquare(-1, …)` tail the C# grow bodies
+/// send when `Main.netMode == 2`: `GrowTree` `WorldGen.cs:30551-30554`
+/// `SendTileSquare(-1, i - 1, j - num2, 3, num2)`, the `GrowTreeWithSettings`
+/// twin `:31145-31148` `(-1, checkedX - 1, num - num3, 3, num3)` and the
+/// `GrowPalmTree` 1-wide tail `:27479` `(-1, i, num - num3, 1, num3)`. The
+/// phase bodies return only the bool, so the caller recovers the rectangle
+/// from the grown column: `y` is the cell the grow entry was handed (the
+/// soil row for the grass arms, the sapling row for
+/// `AttemptToGrowTreeFromSapling` — every sapling/trunk row is now the tree
+/// kind). Returns `None` when no grown trunk stands there (a refused grow or
+/// a non-tree cell).
+pub fn grown_tree_tile_square(world: &World, i: i32, y: i32) -> Option<(i32, i32, i32, i32)> {
+    let is_tree = |t: &crate::tile::Tile| {
+        t.active() && matches!(t.kind, 5 | 323 | 596 | 616 | 634 | 583..=589)
+    };
+    let kind = [y - 1, y]
+        .into_iter()
+        .find_map(|row| world.tile(i, row).filter(|t| is_tree(t)).map(|t| t.kind))?;
+    let seed_row = [y - 1, y]
+        .into_iter()
+        .find(|&row| world.tile(i, row).is_some_and(|t| is_tree(t) && t.kind == kind))?;
+    let mut top = seed_row;
+    while world
+        .tile(i, top - 1)
+        .is_some_and(|t| t.active() && t.kind == kind)
+    {
+        top -= 1;
+    }
+    let mut bottom = seed_row + 1;
+    while world
+        .tile(i, bottom)
+        .is_some_and(|t| t.active() && t.kind == kind)
+    {
+        bottom += 1;
+    }
+    let height = bottom - top;
+    if height <= 0 {
+        return None;
+    }
+    // The palm tail is the 1-wide column at `x = i`; the GrowTree /
+    // GrowTreeWithSettings tails are the 3-wide `x - 1` square.
+    if kind == 323 {
+        Some((i, top, 1, height))
+    } else {
+        Some((i - 1, top, 3, height))
+    }
+}
+
 /// `WorldGen.GrowTreeSettings.Profiles.TryGetFromTreeId` (`:3853-3884`): the
 /// tree tile kind to its profile (the gem trees 583-589, the sakura 596, the
 /// willow 616, the ash 634).

@@ -241,14 +241,14 @@ pub struct SpawnCtx {
 
 /// The per-tick inputs `Dust.UpdateDust` reads as statics (`Dust.cs:420-2423`,
 /// S1-E-3). Deliberately NOT a reuse of [`SpawnCtx`]: its `screen_height`
-/// scalar (`Dust.cs:2343`) differs in kind from the spawn cull's `screen_size`
+/// scalar (`Dust.cs:2420`) differs in kind from the spawn cull's `screen_size`
 /// box, and the update reads no menu/generating guard.
 pub struct UpdateCtx {
     /// `Main.maxDustToDraw` — the loop's budget split (`Dust.cs:432`).
     pub max_dust_to_draw: i32,
-    /// `Main.screenPosition` (`Dust.cs:2343`).
+    /// `Main.screenPosition` (`Dust.cs:2420`).
     pub screen_position: Vec2,
-    /// `Main.screenHeight` (`Dust.cs:2343`).
+    /// `Main.screen_height` (`Dust.cs:2420`).
     pub screen_height: f32,
 }
 
@@ -2421,7 +2421,7 @@ pub(crate) mod tests {
     }
 
     /// DW-1.5 — the screen-bottom kill at the exact boundary
-    /// (`Dust.cs:2343-2346`): `position.y > screenPosition.y + screenHeight`
+    /// (`Dust.cs:2420-2423`): `position.y > screenPosition.y + screenHeight`
     /// dies, the slot just above lives.
     #[test]
     fn s1_e_3_the_screen_bottom_kill_sits_at_the_exact_boundary() {

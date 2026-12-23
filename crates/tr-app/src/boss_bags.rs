@@ -1,5 +1,5 @@
 //! W4-f35 — the expert/master boss bag OPEN trees: `Player.OpenBossBag`
-//! (`Player.cs:7202-7883`), the per-bag grant switch the inventory
+//! (`Player.cs:7189-7890`), the per-bag grant switch the inventory
 //! right-click reaches through `ItemSlot.TryOpenContainer`
 //! (`UI/ItemSlot.cs:1786-1811`, the `ItemID.Sets.BossBag` gate).
 //!
@@ -12,8 +12,8 @@
 //! Hive Backpack 3333, Bone Glove 3245, Demon Heart 3335, the mech cart
 //! pieces 3354-3356, Spore Sac 3336, Shiny Stone 3337, Shrimpy Truffle
 //! 3367, …), the master-mode stack bumps (the EoW/BoC ore/ingot counts),
-//! the shared `TryGettingDevArmor` roll (`Player.cs:7885-8026`) and the
-//! bag money tail (`:7744-7882`).
+//! the shared `TryGettingDevArmor` roll (`Player.cs:7892-8033`) and the
+//! bag money tail (`:7750-7889`).
 //!
 //! Census: `docs/research/184-expert-drop-trees-census.md`.
 //!
@@ -23,7 +23,7 @@
 //! `SwapRandom` block, so the wiring feeds `NamedRngs::global()` (the
 //! bare-`Main.rand` stand-in, the reforge/chest-transfer precedent).
 //! The grant order IS the draw order: each `QuickSpawnItem`
-//! (`Player.cs:7170-7180`) runs `SetDefaults` → `Prefix(-1)` (the
+//! (`Player.cs:7157-7167`) runs `SetDefaults` → `Prefix(-1)` (the
 //! natural roll, `Item.cs:504-618`, on the SAME stream) → the stack
 //! write, so a prefixable grant's prefix draws interleave between the
 //! bag's chance rolls. [`quick_spawn`] keeps that order; the output
@@ -31,22 +31,23 @@
 //!
 //! ## The e25 boundary
 //!
-//! The money tail builds a FRESH `NPC.SetDefaults(num9)` (`:7833-7834`),
-//! whose `ScaleStats` tail (`NPC.cs:17856`) scales `value` by the
+//! The money tail builds a FRESH `NPC.SetDefaults(num10)` (`:7839-7840`),
+//! whose `ScaleStats` tail (`NPC.cs:17900`) scales `value` by the
 //! difficulty money curve: `value = (int)(value *
 //! GameDifficultyData.EnemyMoneyDropMultiplier.Sample(difficulty))`
-//! (`NPC.cs:18220`), the curve 1.0 classic / 2.5 expert+master
-//! (`DataStructures/GameDifficultyData.cs:71`). [`BagEnv::value_multiplier`]
-//! is that seam: the wiring (`app/clicks.rs:3467-3481`) passes 1.0 in a
-//! classic world and 2.5 for expert+master (`game_mode` 1 | 2). The
-//! `(int)` truncation of `ScaleStats_ByDifficulty` (`NPC.cs:18176`) is
-//! kept here.
+//! (`NPC.cs:18220`), the curve 1.0 classic / 2.5 expert / 2.5 master /
+//! 3.5 legendary (`DataStructures/GameDifficultyData.cs:71`).
+//! [`BagEnv::value_multiplier`] is that seam: the wiring
+//! (`app/clicks.rs:5394-5397`) samples the full curve through
+//! `npc_scaling::ENEMY_MONEY_KEYS` (`npc_scaling.rs:200`) at
+//! `App::world_difficulty()` (`app/mod.rs:5267-5282`). The `(int)`
+//! truncation of `ScaleStats_ByDifficulty` (`NPC.cs:18215`) is kept here.
 
 #![allow(dead_code)] // `BagEnv::default` and the replay twins are test-only seams
 
 use crate::prefix::PrefixRandom;
 
-/// One `QuickSpawnItem` grant (`Player.cs:7170-7191`): the item, the
+/// One `QuickSpawnItem` grant (`Player.cs:7157-7167`): the item, the
 /// stack and the natural-roll prefix — the `GetOrDropItem` input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BagGrant {
@@ -58,22 +59,23 @@ pub struct BagGrant {
 /// The world/player scalars the bag trees read.
 #[derive(Clone, Copy, Debug)]
 pub struct BagEnv {
-    /// `Main.masterMode` (`Player.cs:7204`) — the EoW/BoC stack bumps.
+    /// `Main.masterMode` (`Player.cs:7191`) — the EoW/BoC stack bumps.
     pub master_mode: bool,
-    /// `WorldGen.crimson` (`:7250-7251`) — the EoC bag's ore/bar kind.
+    /// `WorldGen.crimson` (`:7238-7244`) — the EoC bag's ore/bar kind.
     pub crimson: bool,
-    /// `Main.remixWorld` (`:7560`) — the Fishron bag's option 6.
+    /// `Main.remixWorld` (`:7565`) — the Fishron bag's option 6.
     pub remix: bool,
-    /// `Main.tenthAnniversaryWorld` (`:7887`) — the dev-armor 1/8 gate.
+    /// `Main.tenthAnniversaryWorld` (`:7894`) — the dev-armor 1/8 gate.
     pub tenth_anniversary: bool,
-    /// `Player.extraAccessory` (`:7380`) — the Demon Heart grant gate.
+    /// `Player.extraAccessory` (`:7384`) — the Demon Heart grant gate.
     pub extra_accessory: bool,
-    /// `Player.HasItem(3384)` (`:7726`, `Player.cs:55894-55904`) — the
+    /// `Player.HasItem(3384)` (`:7731`, `Player.cs:56621-56631`) — the
     /// Moon Lord bag's Portal Gun duplicate gate.
     pub has_portal_gun: bool,
     /// The fresh-`SetDefaults` money curve seam (the module header's
-    /// e25 boundary): 1.0 classic, 2.5 expert/master - what
-    /// `app/clicks.rs` passes (`GameDifficultyData.cs:71`).
+    /// e25 boundary): the full curve 1.0 classic / 2.5 expert / 2.5 master
+    /// / 3.5 legendary - what `app/clicks.rs` samples
+    /// (`GameDifficultyData.cs:71`).
     pub value_multiplier: f32,
 }
 
@@ -91,7 +93,7 @@ impl Default for BagEnv {
     }
 }
 
-/// `ItemID.Sets.BossBag` (`ItemID.cs:1383`): the 21 bag ids. 3861
+/// `ItemID.Sets.BossBag` (`ItemID.cs:1213`): the 21 bag ids. 3861
 /// (Ogre) / 3862 (Dark Mage) are in the set but have NO grant case in
 /// `OpenBossBag` — opening them runs only the money tail.
 pub fn is_boss_bag(kind: u16) -> bool {
@@ -111,7 +113,7 @@ pub(crate) fn range<R: PrefixRandom + ?Sized>(rng: &mut R, min: i32, max: i32) -
 }
 
 /// The per-grant sink (`QuickSpawnItem`'s `GetOrDropItem` consumer,
-/// `Player.cs:7174-7199`): the C# hands EACH rolled grant to
+/// `Player.cs:7174-7187`): the C# hands EACH rolled grant to
 /// `GetOrDropItem` between the bag's own `Main.rand.Next(...)` calls, so the
 /// `Player.GetItem` deposit and its sound 7 chime (which draws
 /// `Next(-10, 11)`) interleave with the loot rolls. A plain
@@ -128,7 +130,7 @@ impl<R: PrefixRandom + ?Sized> GrantSink<R> for Vec<BagGrant> {
 }
 
 /// `Player.QuickSpawnItem(source, int item, int stack)`
-/// (`Player.cs:7170-7180`): the `stack > 0` gate, then `SetDefaults` →
+/// (`Player.cs:7157-7167`): the `stack > 0` gate, then `SetDefaults` →
 /// `Prefix(-1)` (the natural roll on the same `Main.rand` stream,
 /// `Item.cs:504-618`) → the stack write, then the sink's inline fill. The
 /// prefix draws interleaved here ARE the C#'s loot-slot RNG order.
@@ -141,7 +143,7 @@ pub(crate) fn quick_spawn<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     stack: i32,
 ) {
     if stack <= 0 {
-        return; // `:7172`
+        return; // `:7159`
     }
     let prefix = crate::prefix::roll_prefix(item as u16, -1, rng);
     out.grant(
@@ -154,7 +156,7 @@ pub(crate) fn quick_spawn<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     );
 }
 
-/// `Player.TryGettingDevArmor` (`Player.cs:7885-8026`): the
+/// `Player.TryGettingDevArmor` (`Player.cs:7892-8033`): the
 /// `Next(tenthAnniversary ? 8 : 16) == 0` gate, then `Next(21)` picks
 /// one of the 21 dev sets; each piece rides its own `QuickSpawnItem`.
 /// Runs FIRST inside the hardmode bags' arms (3325-3332, 3860, 4782 —
@@ -164,11 +166,11 @@ fn try_getting_dev_armor<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     out: &mut S,
     tenth_anniversary: bool,
 ) {
-    // `:7887`
+    // `:7894`
     if rng.next_max(if tenth_anniversary { 8 } else { 16 }) != 0 {
         return;
     }
-    // `:7889-8024` — the 21 sets, in case order. The two torch grants
+    // `:7896-8031` — the 21 sets, in case order. The two torch grants
     // (cases 10/11) carry stack 4.
     let set = rng.next_max(21);
     let pieces: &[i32] = match set {
@@ -197,7 +199,7 @@ fn try_getting_dev_armor<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     for &p in pieces {
         quick_spawn(rng, out, p, 1);
     }
-    // `:7957` / `:7964` — the two sets' torch tails.
+    // `:7964` / `:7971` — the two sets' torch tails.
     match set {
         10 => quick_spawn(rng, out, 3024, 4),
         11 => quick_spawn(rng, out, 3599, 4),
@@ -205,9 +207,9 @@ fn try_getting_dev_armor<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     }
 }
 
-/// The bag money tail's boss map (`Player.cs:7744-7828`): bag id →
-/// the fresh `NPC.SetDefaults(num9)` type. `None` = `num9 <= 0`, the
-/// `:7829-7832` early return (no money draws at all).
+/// The bag money tail's boss map (`Player.cs:7750-7834`): bag id →
+/// the fresh `NPC.SetDefaults(num10)` type. `None` = `num10 <= 0`, the
+/// `:7835-7838` early return (no money draws at all).
 fn bag_money_boss(bag: u16) -> Option<i32> {
     Some(match bag {
         3318 => 50,
@@ -237,38 +239,38 @@ fn bag_money_boss(bag: u16) -> Option<i32> {
 
 /// The CLASSIC `NPC.SetDefaults` base values the money tail reads
 /// (the census table; `Item.buyPrice(0, g)` = `g * 10000`,
-/// `Item.cs:49417-49420`). The expert/master money curve rides
+/// `Item.cs:41608-41611`). The expert/master money curve rides
 /// [`BagEnv::value_multiplier`] (the e25 `ScaleStats` seam).
 fn boss_base_value(boss: i32) -> f32 {
     match boss {
-        50 => 10000.0,    // NPC.cs:9400
-        4 => 30000.0,     // :8717
-        13 => 800.0,      // :8919 (the EoW HEAD — the bag's num9)
-        266 => 50000.0,   // :12453
-        222 => 50000.0,   // :11869
-        35 => 50000.0,    // :9178
-        113 => 80000.0,   // :10359
-        134 => 120000.0,  // :10674
-        125 => 120000.0,  // :10536
-        127 => 120000.0,  // :10568
-        262 => 150000.0,  // :12391 buyPrice(0, 15)
-        245 => 150000.0,  // :12174 buyPrice(0, 15)
-        370 => 250000.0,  // :13715
-        439 => 100000.0,  // :14226
-        398 => 1000000.0, // :14130
-        551 => 0.0,       // :16528
-        576 => 0.0,       // :16286
-        564 => 0.0,       // :16456
-        636 => 250000.0,  // :17200
-        657 => 60000.0,   // :17322
-        668 => 50000.0,   // :17463 buyPrice(0, 5)
+        50 => 10000.0,    // NPC.cs:9440
+        4 => 30000.0,     // :8757
+        13 => 800.0,      // :8959 (the EoW HEAD — the bag's num10)
+        266 => 50000.0,   // :12493
+        222 => 50000.0,   // :11909
+        35 => 50000.0,    // :9218
+        113 => 80000.0,   // :10399
+        134 => 120000.0,  // :10714
+        125 => 120000.0,  // :10576
+        127 => 120000.0,  // :10608
+        262 => 150000.0,  // :12431 buyPrice(0, 15)
+        245 => 150000.0,  // :12214 buyPrice(0, 15)
+        370 => 250000.0,  // :13755
+        439 => 100000.0,  // :14266
+        398 => 1000000.0, // :14170
+        551 => 0.0,       // :16568
+        576 => 0.0,       // :16326
+        564 => 0.0,       // :16496
+        636 => 250000.0,  // :17244
+        657 => 60000.0,   // :17366
+        668 => 50000.0,   // :17507 buyPrice(0, 5)
         _ => 0.0,
     }
 }
 
-/// The bag money tail (`Player.cs:7833-7882`): the fresh-`SetDefaults`
+/// The bag money tail (`Player.cs:7839-7889`): the fresh-`SetDefaults`
 /// value × the difficulty seam (the `(int)` truncation of
-/// `ScaleStats_ByDifficulty`, `NPC.cs:18176`), the ±20 % spread, the
+/// `ScaleStats_ByDifficulty`, `NPC.cs:18215`), the ±20 % spread, the
 /// 1/5, 1/10, 1/15, 1/20 bonus chains, then the platinum/gold/silver/
 /// copper split — NO >50 shrink rolls here (unlike
 /// `NPCLoot_DropMoney`), the `(int)` truncations and the copper
@@ -280,10 +282,10 @@ fn bag_money<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     boss: i32,
     value_multiplier: f32,
 ) {
-    // `:7835` — the fresh NPC's value, difficulty-scaled + truncated.
+    // `:7841` — the fresh NPC's value, difficulty-scaled + truncated.
     let base = (boss_base_value(boss) * value_multiplier) as i32 as f32;
     let mut num10 = base * (1.0 + range(rng, -20, 21) as f32 * 0.01);
-    // `:7836-7851` — the four bonus chains.
+    // `:7842-7858` — the four bonus chains.
     if rng.next_max(5) == 0 {
         num10 *= 1.0 + range(rng, 5, 11) as f32 * 0.01;
     }
@@ -296,7 +298,7 @@ fn bag_money<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     if rng.next_max(20) == 0 {
         num10 *= 1.0 + range(rng, 20, 41) as f32 * 0.01;
     }
-    // `:7852-7882` — the coin split.
+    // `:7859-7889` — the coin split.
     while num10 as i32 > 0 {
         if num10 > 1000000.0 {
             let num11 = (num10 / 1000000.0) as i32;
@@ -318,19 +320,19 @@ fn bag_money<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
         }
         let mut num14 = num10 as i32;
         if num14 < 1 {
-            num14 = 1; // `:7876-7879`
+            num14 = 1; // `:7883-7886`
         }
         num10 -= num14 as f32;
         quick_spawn(rng, out, 71, num14);
     }
 }
 
-/// `Player.OpenBossBag(int type)` (`Player.cs:7202-7883`): the bag's
-/// grant switch (the C# keeps two sequential switches — `:7206-7674`
-/// and `:7675-7743`; they are disjoint per type, so one match keeps
+/// `Player.OpenBossBag(int type)` (`Player.cs:7189-7890`): the bag's
+/// grant switch (the C# keeps two sequential switches — `:7193-7679`
+/// and `:7680-7749`; they are disjoint per type, so one match keeps
 /// the same per-bag order), then the money tail. Each grant is handed to
 /// the [`GrantSink`] INSIDE its arm — `QuickSpawnItem` → `GetOrDropItem`
-/// runs between the arm's own `Main.rand` draws (`Player.cs:7174-7199`), so
+/// runs between the arm's own `Main.rand` draws (`Player.cs:7174-7187`), so
 /// a sink that fills inline reproduces the C#'s roll,prefix,chime order; a
 /// `Vec` sink only collects the grants.
 pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
@@ -340,7 +342,7 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     out: &mut S,
 ) {
     match bag {
-        // King Slime (`Player.cs:7208-7240`).
+        // King Slime (`Player.cs:7195-7227`).
         3318 => {
             if rng.next_max(2) == 0 {
                 quick_spawn(rng, out, 2430, 1); // Slimy Saddle
@@ -348,7 +350,7 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             if rng.next_max(7) == 0 {
                 quick_spawn(rng, out, 2493, 1); // King Slime Mask
             }
-            // `:7218-7224` — two DISTINCT slime-crown pieces: the
+            // `:7205-7211` — two DISTINCT slime-crown pieces: the
             // do-while re-picks the SECOND until it differs.
             let num3 = range(rng, 256, 259);
             let mut num4 = range(rng, 256, 259);
@@ -357,7 +359,7 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             }
             quick_spawn(rng, out, num3, 1);
             quick_spawn(rng, out, num4, 1);
-            // `:7225-7232` — the hook/gun either-or.
+            // `:7212-7219` — the hook/gun either-or.
             if rng.next_max(2) == 0 {
                 quick_spawn(rng, out, 2610, 1); // Slime Gun
             } else {
@@ -369,7 +371,7 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             }
             quick_spawn(rng, out, 3090, 1); // Royal Gel
         }
-        // Eye of Cthulhu (`Player.cs:7241-7254`).
+        // Eye of Cthulhu (`Player.cs:7228-7250`).
         3319 => {
             if rng.next_max(7) == 0 {
                 quick_spawn(rng, out, 2112, 1); // Eye Mask
@@ -377,29 +379,29 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             if rng.next_max(30) == 0 {
                 quick_spawn(rng, out, 1299, 1); // Binoculars
             }
-            // `:7250` — the ore stack is THREE Next(21)+10 draws
+            // `:7238-7242` — the ore stack is THREE Next(21)+10 draws
             // summed (the argument-evaluation order: left to right).
             let ore = if env.crimson { 880 } else { 56 };
             let stack = range(rng, 0, 21) + 10
                 + (range(rng, 0, 21) + 10)
                 + (range(rng, 0, 21) + 10);
             quick_spawn(rng, out, ore, stack);
-            // `:7243` — the seeds: Next(3)+1 (Corrupt 59 / Crimson 2171,
+            // `:7243-7245` — the seeds: Next(3)+1 (Corrupt 59 / Crimson 2171,
             // `ItemID.cs:1662` / `:5886`).
             let seeds = if env.crimson { 2171 } else { 59 };
             let stack = range(rng, 0, 3) + 1;
             quick_spawn(rng, out, seeds, stack);
-            // `:7252` — the Unholy Arrows: Next(31)+20.
+            // `:7246` — the Unholy Arrows: Next(31)+20.
             let stack = range(rng, 0, 31) + 20;
             quick_spawn(rng, out, 47, stack);
             quick_spawn(rng, out, 3097, 1); // Shield of Cthulhu
         }
-        // Eater of Worlds (`Player.cs:7255-7284`).
+        // Eater of Worlds (`Player.cs:7251-7284`).
         3320 => {
-            // `:7257` — the DISCARDED Next(15, 30): the C# draws num5
+            // `:7253` — the DISCARDED Next(15, 30): the C# draws num5
             // and never reads it (the stream still advances).
             let _num5 = range(rng, 15, 30);
-            // `:7258-7265` — the ore stack: master 110..135, else 80..110.
+            // `:7254-7263` — the ore stack: master 110..135, else 80..110.
             if env.master_mode {
                 let stack = range(rng, 110, 136);
                 quick_spawn(rng, out, 56, stack);
@@ -407,7 +409,7 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
                 let stack = range(rng, 80, 111);
                 quick_spawn(rng, out, 56, stack);
             }
-            // `:7266-7273` — the Shadow Scales: master 30..50, else 20..40.
+            // `:7264-7273` — the Shadow Scales: master 30..50, else 20..40.
             if env.master_mode {
                 let stack = range(rng, 30, 51);
                 quick_spawn(rng, out, 86, stack);
@@ -423,11 +425,11 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             }
             quick_spawn(rng, out, 3224, 1); // Worm Scarf (expert-exclusive)
         }
-        // Brain of Cthulhu (`Player.cs:7285-7314`).
+        // Brain of Cthulhu (`Player.cs:7285-7318`).
         3321 => {
             // `:7287` — the DISCARDED Next(20, 46) (num6, never read).
             let _num6 = range(rng, 20, 46);
-            // `:7288-7295` — the Crimtane Ore: master 110..135, else 80..110.
+            // `:7288-7297` — the Crimtane Ore: master 110..135, else 80..110.
             if env.master_mode {
                 let stack = range(rng, 110, 136);
                 quick_spawn(rng, out, 880, stack);
@@ -435,7 +437,7 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
                 let stack = range(rng, 80, 111);
                 quick_spawn(rng, out, 880, stack);
             }
-            // `:7296-7303` — the Tissue Samples: master 30..50, else 20..40.
+            // `:7298-7307` — the Tissue Samples: master 30..50, else 20..40.
             if env.master_mode {
                 let stack = range(rng, 30, 51);
                 quick_spawn(rng, out, 1329, stack);
@@ -451,12 +453,12 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             }
             quick_spawn(rng, out, 3223, 1); // Brain of Confusion (expert-exclusive)
         }
-        // Queen Bee (`Player.cs:7315-7357`).
+        // Queen Bee (`Player.cs:7319-7361`).
         3322 => {
             if rng.next_max(7) == 0 {
                 quick_spawn(rng, out, 2108, 1); // Bee Mask
             }
-            // `:7325-7337` — the weapon pick: Next(3) → 1121/1123/2888
+            // `:7325-7338` — the weapon pick: Next(3) → 1121/1123/2888
             // (the Bee Gun / Bee Keeper / the BeesKnees bow,
             // `ItemID.cs:7320`).
             let num7 = match rng.next_max(3) {
@@ -479,19 +481,19 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
                 quick_spawn(rng, out, 5483, 1); // Queen of Bees (`ItemID.cs:12510`)
             }
             quick_spawn(rng, out, 1129, 1); // Hive Wand
-            // `:7353` — the bottle pick: Next(842, 845).
+            // `:7357` — the bottle pick: Next(842, 845).
             let item = range(rng, 842, 845);
             quick_spawn(rng, out, item, 1);
-            // `:7354-7355` — the Beenades Next(10, 31), the Wax Next(17, 31).
+            // `:7358-7359` — the Beenades Next(10, 31), the Wax Next(17, 31).
             let stack = range(rng, 10, 31);
             quick_spawn(rng, out, 1130, stack);
             let stack = range(rng, 17, 31);
             quick_spawn(rng, out, 2431, stack);
         }
-        // Skeletron (`Player.cs:7358-7372`).
+        // Skeletron (`Player.cs:7362-7376`).
         3323 => {
             quick_spawn(rng, out, 3245, 1); // Bone Glove (expert-exclusive)
-            // `:7360-7371` — the weapon pick: Next(3) → 1281/1273/1313
+            // `:7363-7375` — the weapon pick: Next(3) → 1281/1273/1313
             // (the Skeletron Mask / Hand / Book of Skulls).
             match rng.next_max(3) {
                 0 => quick_spawn(rng, out, 1281, 1),
@@ -499,22 +501,22 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
                 _ => quick_spawn(rng, out, 1313, 1),
             }
         }
-        // Wall of Flesh (`Player.cs:7373-7402`).
+        // Wall of Flesh (`Player.cs:7377-7407`).
         3324 => {
             if rng.next_max(7) == 0 {
                 quick_spawn(rng, out, 2105, 1); // Flesh Mask
             }
             quick_spawn(rng, out, 367, 1); // Pwnhammer
-            // `:7380-7383` — the Demon Heart ONLY without the extra
+            // `:7384-7387` — the Demon Heart ONLY without the extra
             // accessory slot already granted (`!this.extraAccessory`).
             if !env.extra_accessory {
                 quick_spawn(rng, out, 3335, 1); // Demon Heart (expert-exclusive)
             }
-            // `:7384-7385` — the emblem: Next(4), 3 → the Summoner
+            // `:7388-7390` — the emblem: Next(4), 3 → the Summoner
             // Emblem 2998, else 489 + num8 (Sorcerer/Warrior/Ranger).
             let num8 = rng.next_max(4);
             quick_spawn(rng, out, if num8 != 3 { 489 + num8 } else { 2998 }, 1);
-            // `:7386-7400` — the weapon: Next(4) → 514/426/434/4912
+            // `:7391-7405` — the weapon: Next(4) → 514/426/434/4912
             // (Laser Rifle / Breaker Blade / Clockwork Assault Rifle /
             // Fire Whip… the 4912 row).
             match rng.next_max(4) {
@@ -524,13 +526,13 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
                 _ => quick_spawn(rng, out, 4912, 1),
             }
         }
-        // The Destroyer (`Player.cs:7403-7412`).
+        // The Destroyer (`Player.cs:7408-7417`).
         3325 => {
             try_getting_dev_armor(rng, out, env.tenth_anniversary);
             if rng.next_max(7) == 0 {
                 quick_spawn(rng, out, 2113, 1); // Destroyer Mask
             }
-            // `:7409-7410` — Souls of Might Next(25, 41), Hallowed Bars
+            // `:7414-7415` — Souls of Might Next(25, 41), Hallowed Bars
             // Next(20, 36).
             let stack = range(rng, 25, 41);
             quick_spawn(rng, out, 548, stack);
@@ -538,13 +540,13 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             quick_spawn(rng, out, 1225, stack);
             quick_spawn(rng, out, 3355, 1); // Mechanical Wagon Piece
         }
-        // The Twins (`Player.cs:7413-7422`).
+        // The Twins (`Player.cs:7418-7427`).
         3326 => {
             try_getting_dev_armor(rng, out, env.tenth_anniversary);
             if rng.next_max(7) == 0 {
                 quick_spawn(rng, out, 2106, 1); // Twin Mask
             }
-            // `:7419-7420` — Souls of Sight Next(25, 41), Hallowed Bars
+            // `:7424-7425` — Souls of Sight Next(25, 41), Hallowed Bars
             // Next(20, 36).
             let stack = range(rng, 25, 41);
             quick_spawn(rng, out, 549, stack);
@@ -552,13 +554,13 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             quick_spawn(rng, out, 1225, stack);
             quick_spawn(rng, out, 3354, 1); // Mechanical Wheel Piece
         }
-        // Skeletron Prime (`Player.cs:7423-7432`).
+        // Skeletron Prime (`Player.cs:7428-7437`).
         3327 => {
             try_getting_dev_armor(rng, out, env.tenth_anniversary);
             if rng.next_max(7) == 0 {
                 quick_spawn(rng, out, 2107, 1); // Skeletron Prime Mask
             }
-            // `:7429-7430` — Souls of Fright Next(25, 41), Hallowed Bars
+            // `:7434-7435` — Souls of Fright Next(25, 41), Hallowed Bars
             // Next(20, 36).
             let stack = range(rng, 25, 41);
             quick_spawn(rng, out, 547, stack);
@@ -566,7 +568,7 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             quick_spawn(rng, out, 1225, stack);
             quick_spawn(rng, out, 3356, 1); // Mechanical Battery Piece
         }
-        // Plantera (`Player.cs:7433-7485`).
+        // Plantera (`Player.cs:7438-7490`).
         3328 => {
             try_getting_dev_armor(rng, out, env.tenth_anniversary);
             if rng.next_max(7) == 0 {
@@ -586,7 +588,7 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             if rng.next_max(10) == 0 {
                 quick_spawn(rng, out, 3021, 1); // Thorn Hook
             }
-            // `:7457-7484` — the weapon pick: Next(8); option 0 carries
+            // `:7462-7489` — the weapon pick: Next(8); option 0 carries
             // the Grenade Launcher 758 + the Rocket I 771 Next(50, 151).
             match rng.next_max(8) {
                 0 => {
@@ -603,7 +605,7 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
                 _ => quick_spawn(rng, out, 5477, 1), // Flower Whip
             }
         }
-        // Golem (`Player.cs:7486-7527`).
+        // Golem (`Player.cs:7491-7532`).
         3329 => {
             try_getting_dev_armor(rng, out, env.tenth_anniversary);
             quick_spawn(rng, out, 3337, 1); // Shiny Stone (expert-exclusive)
@@ -616,7 +618,7 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             if rng.next_max(3) == 0 {
                 quick_spawn(rng, out, 1294, 1); // Picksaw
             }
-            // `:7501-7525` — the weapon pick: Next(7); option 0 carries
+            // `:7506-7530` — the weapon pick: Next(7); option 0 carries
             // the Stynger 1258 + the Stynger Bolts 1261 Next(60, 181).
             match rng.next_max(7) {
                 0 => {
@@ -631,11 +633,11 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
                 5 => quick_spawn(rng, out, 1296, 1), // Staff of Earth
                 _ => quick_spawn(rng, out, 1297, 1), // Golem Fist
             }
-            // `:7526` — the Beetle Husks Next(18, 24).
+            // `:7531` — the Beetle Husks Next(18, 24).
             let stack = range(rng, 18, 24);
             quick_spawn(rng, out, 2218, stack);
         }
-        // Duke Fishron (`Player.cs:7528-7570`).
+        // Duke Fishron (`Player.cs:7533-7575`).
         3330 => {
             try_getting_dev_armor(rng, out, env.tenth_anniversary);
             quick_spawn(rng, out, 3367, 1); // Shrimpy Truffle (expert-exclusive)
@@ -645,7 +647,7 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             if rng.next_max(10) == 0 {
                 quick_spawn(rng, out, 2609, 1); // Fishron Wings
             }
-            // `:7539-7569` — the weapon pick: Next(7); option 6 is the
+            // `:7544-7574` — the weapon pick: Next(7); option 6 is the
             // remix-seed swap (the Aqua Scepter 157 vs the Bubble Gun
             // 2623).
             match rng.next_max(7) {
@@ -664,14 +666,14 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
                 }
             }
         }
-        // Lunatic Cultist (`Player.cs:7571-7577`).
+        // Lunatic Cultist (`Player.cs:7576-7582`).
         3331 => {
             try_getting_dev_armor(rng, out, env.tenth_anniversary);
             if rng.next_max(7) == 0 {
                 quick_spawn(rng, out, 3372, 1); // Ancient Cultist Mask
             }
         }
-        // Moon Lord (`Player.cs:7715-7742` — the C#'s SECOND switch).
+        // Moon Lord (`Player.cs:7720-7748` — the C#'s SECOND switch).
         3332 => {
             try_getting_dev_armor(rng, out, env.tenth_anniversary);
             if rng.next_max(7) == 0 {
@@ -680,18 +682,18 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             if rng.next_max(10) == 0 {
                 quick_spawn(rng, out, 4469, 1); // Meowmere Minecart
             }
-            // `:7726-7729` — the Portal Gun ONLY without one already.
+            // `:7731-7734` — the Portal Gun ONLY without one already.
             if !env.has_portal_gun {
                 quick_spawn(rng, out, 3384, 1); // Portal Gun
             }
-            // `:7730-7733` — the Luminite Next(90, 111), then the three
+            // `:7735-7738` — the Luminite Next(90, 111), then the three
             // always-grants.
             let stack = range(rng, 90, 111);
             quick_spawn(rng, out, 3460, stack);
             quick_spawn(rng, out, 1131, 1); // Gravity Globe
             quick_spawn(rng, out, 3577, 1); // Suspicious Looking Tentacle
             quick_spawn(rng, out, 4954, 1); // Long Rainbow Trail Wings
-            // `:7734-7740` — TWO distinct weapons from the ten-option
+            // `:7739-7745` — TWO distinct weapons from the ten-option
             // list: Next(count) picks, RemoveAt shrinks the list.
             let mut list: Vec<i32> =
                 vec![3063, 3389, 3065, 1553, 3930, 3541, 3570, 3571, 3569, 5480];
@@ -702,13 +704,13 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
                 list.remove(index);
             }
         }
-        // Betsy (`Player.cs:7578-7604`).
+        // Betsy (`Player.cs:7583-7609`).
         3860 => {
             try_getting_dev_armor(rng, out, env.tenth_anniversary);
             if rng.next_max(7) == 0 {
                 quick_spawn(rng, out, 3863, 1); // Betsy Mask
             }
-            // `:7584-7598` — the weapon pick: Next(4) → 3859/3827/3870/
+            // `:7589-7603` — the weapon pick: Next(4) → 3859/3827/3870/
             // 3858 (Betsy's Bow / the Squire's Betsy sword / the
             // Apprentice's T3 staff / the Monk's T3 staff).
             match rng.next_max(4) {
@@ -720,11 +722,11 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             if rng.next_max(4) == 0 {
                 quick_spawn(rng, out, 3883, 1); // Betsy Wings
             }
-            // `:7603` — the Defender Medals Next(30, 51).
+            // `:7608` — the Defender Medals Next(30, 51).
             let stack = range(rng, 30, 51);
             quick_spawn(rng, out, 3817, stack);
         }
-        // Empress of Light (`Player.cs:7605-7643`).
+        // Empress of Light (`Player.cs:7610-7648`).
         4782 => {
             try_getting_dev_armor(rng, out, env.tenth_anniversary);
             quick_spawn(rng, out, 4989, 1); // Empress Flight Booster (expert-exclusive)
@@ -743,7 +745,7 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             if rng.next_max(20) == 0 {
                 quick_spawn(rng, out, 5075, 1); // Rainbow Cursor
             }
-            // `:7628-7642` — the weapon pick: Next(4) → 4923/4952/4953/
+            // `:7633-7647` — the weapon pick: Next(4) → 4923/4952/4953/
             // 4914 (Starlight / Nightglow / the Eventide bow / the
             // Rainbow Whip).
             match rng.next_max(4) {
@@ -753,12 +755,12 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
                 _ => quick_spawn(rng, out, 4914, 1), // Rainbow Whip
             }
         }
-        // Queen Slime (`Player.cs:7644-7673`).
+        // Queen Slime (`Player.cs:7649-7678`).
         4957 => {
             // NO dev-armor roll (the Queen Slime bag is not in the
             // hardmode dev-set group).
             quick_spawn(rng, out, 4987, 1); // Volatile Gelatin (expert-exclusive)
-            // `:7647` — the Gel Balloon 4986 stack Next(25, 76).
+            // `:7652` — the Gel Balloon 4986 stack Next(25, 76).
             let stack = range(rng, 25, 76);
             quick_spawn(rng, out, 4986, stack);
             if rng.next_max(7) == 0 {
@@ -773,7 +775,7 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             if rng.next_max(2) == 0 {
                 quick_spawn(rng, out, 4980, 1); // Queen Slime Hook
             }
-            // `:7664-7671` — two DISTINCT Crystal Ninja pieces: the
+            // `:7669-7676` — two DISTINCT Crystal Ninja pieces: the
             // do-while re-picks the FIRST slot (num) until it differs
             // from num2 (the King Slime bag re-picks the SECOND — the
             // asymmetry).
@@ -785,7 +787,7 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             quick_spawn(rng, out, num, 1);
             quick_spawn(rng, out, num2, 1);
         }
-        // Deerclops (`Player.cs:7677-7714` — the C#'s SECOND switch).
+        // Deerclops (`Player.cs:7682-7719` — the C#'s SECOND switch).
         5111 => {
             // NO dev-armor roll (the Deerclops bag is not in the
             // hardmode dev-set group).
@@ -805,7 +807,7 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             if rng.next_max(3) == 0 {
                 quick_spawn(rng, out, 5113, 1); // Dont Starve Shader Item
             }
-            // `:7699-7713` — the weapon pick: Next(4) → 5117/5118/5119/
+            // `:7704-7718` — the weapon pick: Next(4) → 5117/5118/5119/
             // 5095 (the Pew-matic Horn / Weather Pain / Houndius
             // Shootius / Lucy the Axe).
             match rng.next_max(4) {
@@ -817,7 +819,7 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
         }
         _ => {}
     }
-    // The money tail (`:7744-7882`) runs for EVERY bag id in the map —
+    // The money tail (`:7750-7889`) runs for EVERY bag id in the map —
     // including the grant-less Ogre/Dark Mage bags (3861/3862).
     if let Some(boss) = bag_money_boss(bag) {
         bag_money(rng, out, boss, env.value_multiplier);

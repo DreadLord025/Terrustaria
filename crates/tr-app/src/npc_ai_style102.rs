@@ -513,34 +513,37 @@ pub fn style102_step(npc: &mut Npc, npc_type: i32, env: &mut Style102Env<'_>) ->
                 // this very tick are already trail marks. The port spawns
                 // nothing itself (it only queues `out.shots`), so the
                 // fresh requests are folded in here, ahead of the
-                // caller's pre-gathered snapshot. `Center` is position
-                // + (7, 7): the type-658 row is 14x14
-                // (`Projectile.cs:7115-7116`). ORDERING DEVIATION
+                // caller's pre-gathered snapshot. The fresh marks are
+                // already CENTRES: `NewProjectile` treats `(item2.X*16,
+                // item2.Y*16)` as the centre of the 14x14 type-658 row
+                // (`Projectile.cs:7115-7116`, position = X - 7, Y - 7),
+                // so the C# `projectile.Center` (`:40717`) is `(s.x, s.y)`
+                // — no +(7, 7). ORDERING DEVIATION
                 // (a09-040): C# uses the post-spawn slot order, where a
                 // pre-existing 658 in a slot lower than the first free
                 // slot precedes the fresh marks; the pure module has no
                 // slot indices (see `sandnado_trail`).
                 let mut marks: Vec<Vec2> =
                     Vec::with_capacity(out.shots.len() + env.marks.len());
-                marks.extend(out.shots.iter().map(|s| Vec2::new(s.x + 7.0, s.y + 7.0)));
+                marks.extend(out.shots.iter().map(|s| Vec2::new(s.x, s.y)));
                 marks.extend_from_slice(env.marks);
                 sandnado_trail(npc, env, mouth, &marks);
             }
-            // `:40310-40311` — `_ = this.ai[0]; _ = 100f;` decompiler
+            // `:40752-40753` — `_ = this.ai[0]; _ = 100f;` decompiler
             // residue, no effect.
         }
-        // `:40313-40318` — the zero latch arms the charge.
+        // `:40755-40760` — the zero latch arms the charge.
         if npc.ai[0] == 0.0 {
             npc.ai[0] = 1.0;
             npc.net_update = true;
             charging = true;
         }
     }
-    // `:40320-40323` — justHit clears the stuck counter.
+    // `:40762-40765` — justHit clears the stuck counter.
     if npc.just_hit {
         npc.local_ai[2] = 0.0;
     }
-    // `:40324-40375` — the stuck block (flag111 is always false).
+    // `:40766-40817` — the stuck block (flag111 is always false).
     if npc.local_ai[2] >= 0.0 {
         let mut window = 16.0f32; // num1400
         let mut near_x = false; // flag118
@@ -571,12 +574,12 @@ pub fn style102_step(npc: &mut Npc, npc_type: i32, env: &mut Style102Env<'_>) ->
             npc.local_ai[2] = 0.0;
         }
         if retarget {
-            // `:40367` — TargetClosest() defaults faceTarget = true;
+            // `:40809` — TargetClosest() defaults faceTarget = true;
             // aiStyle 102 (not the fighter 3, the centre rule applies).
             target_closest(npc, env.world, env.players, true, 102, env.ticker);
         }
     } else {
-        // `:40370-40374` — the cooldown: count up, face the target.
+        // `:40812-40816` — the cooldown: count up, face the target.
         npc.local_ai[2] += 1.0;
         let p = target_of(npc, env.players);
         let (cx, _) = npc.center();
@@ -587,19 +590,19 @@ pub fn style102_step(npc: &mut Npc, npc_type: i32, env: &mut Style102Env<'_>) ->
         };
         npc.facing = face;
     }
-    // `:40376-40379` — the probe coordinates. `width / 2` is INTEGER;
-    // num1403/num1404 cast BEFORE the /16 (truncation, not the f32 div).
+    // `:40818-40821` — the probe coordinates. `width / 2` is INTEGER;
+    // num1482/num1483 cast BEFORE the /16 (truncation, not the f32 div).
     let col = ((npc.x + (w as i32 / 2) as f32) / 16.0) as i32 + npc.facing * 2;
     let row = ((npc.y + h) / 16.0) as i32;
     let foot_row = (npc.y + h) as i32 / 16;
     let foot_col = (npc.x + w / 2.0) as i32 / 16;
-    // `:40380-40384` — the charge damp + early return.
+    // `:40822-40826` — the charge damp + early return.
     if charging {
         npc.vx *= charge_damp;
         npc.vy *= charge_damp;
         return out;
     }
-    // `:40385-40400` — the forward probe (4 rows).
+    // `:40827-40842` — the forward probe (4 rows).
     for r in row..row + forward_depth {
         if probe_blocked(env.world, col, r) {
             if r <= row + 1 {
@@ -609,7 +612,7 @@ pub fn style102_step(npc: &mut Npc, npc_type: i32, env: &mut Style102Env<'_>) ->
             break;
         }
     }
-    // `:40401-40413` — the foot probe (num1380 rows; 3 for 541).
+    // `:40843-40855` — the foot probe (num1461 rows; 3 for 541).
     for r in foot_row..foot_row + foot_depth {
         if probe_blocked(env.world, foot_col, r) {
             ground_near = true;
@@ -617,7 +620,7 @@ pub fn style102_step(npc: &mut Npc, npc_type: i32, env: &mut Style102Env<'_>) ->
             break;
         }
     }
-    // `:40414-40429` — the ceiling probe (non-541 only).
+    // `:40856-40871` — the ceiling probe (non-541 only).
     if ceiling_probe {
         for r in row - ceiling_height..row {
             if probe_blocked(env.world, col, r) {
@@ -627,12 +630,12 @@ pub fn style102_step(npc: &mut Npc, npc_type: i32, env: &mut Style102Env<'_>) ->
             }
         }
     }
-    // `:40430-40434` — the jump forces gravity.
+    // `:40872-40876` — the jump forces gravity.
     if jump {
         ground_near = false;
         gravity = true;
     }
-    // `:40435-40453` — gravity vs lift.
+    // `:40877-40895` — gravity vs lift.
     if gravity {
         npc.vy += fall_accel;
         if npc.vy > fall_cap {
@@ -646,7 +649,7 @@ pub fn style102_step(npc: &mut Npc, npc_type: i32, env: &mut Style102Env<'_>) ->
             npc.vy = rise_cap;
         }
     }
-    // `:40454-40465` — the collideX bounce.
+    // `:40896-40907` — the collideX bounce.
     if npc.collide_x {
         npc.vx = npc.old_vx * -0.4;
         if npc.facing == -1 && npc.vx > 0.0 && npc.vx < 1.0 {
@@ -656,7 +659,7 @@ pub fn style102_step(npc: &mut Npc, npc_type: i32, env: &mut Style102Env<'_>) ->
             npc.vx = -1.0;
         }
     }
-    // `:40466-40477` — the collideY bounce.
+    // `:40908-40919` — the collideY bounce.
     if npc.collide_y {
         npc.vy = npc.old_vy * -0.25;
         if npc.vy > 0.0 && npc.vy < 1.0 {
@@ -666,7 +669,7 @@ pub fn style102_step(npc: &mut Npc, npc_type: i32, env: &mut Style102Env<'_>) ->
             npc.vy = -1.0;
         }
     }
-    // `:40478-40509` — the X accel arms.
+    // `:40920-40951` — the X accel arms.
     if npc.facing == -1 && npc.vx > 0.0 - top_speed_x {
         npc.vx -= accel_x;
         if npc.vx > top_speed_x {
@@ -688,8 +691,8 @@ pub fn style102_step(npc: &mut Npc, npc_type: i32, env: &mut Style102Env<'_>) ->
             npc.vx = top_speed_x;
         }
     }
-    // `:40510-40541` — the Y accel arms. The `:40523` clamp writes
-    // `0f - num1385` (the X top speed) — the C#'s own bug, VERBATIM.
+    // `:40952-40983` — the Y accel arms. The `:40965` clamp writes
+    // `0f - num1466` (the X top speed) — the C#'s own bug, VERBATIM.
     if npc.direction_y == -1 && npc.vy > 0.0 - top_speed_y {
         npc.vy -= accel_y;
         if npc.vy > top_speed_y {
@@ -698,7 +701,7 @@ pub fn style102_step(npc: &mut Npc, npc_type: i32, env: &mut Style102Env<'_>) ->
             npc.vy += accel_y * 0.75;
         }
         if npc.vy < 0.0 - top_speed_y {
-            npc.vy = 0.0 - top_speed_x; // :40523 — NOT top_speed_y.
+            npc.vy = 0.0 - top_speed_x; // :40965 — NOT top_speed_y.
         }
     } else if npc.direction_y == 1 && npc.vy < top_speed_y {
         npc.vy += accel_y;
@@ -714,25 +717,27 @@ pub fn style102_step(npc: &mut Npc, npc_type: i32, env: &mut Style102Env<'_>) ->
     out
 }
 
-/// `NPC.FindFrame` case 541 (`NPC.cs:69734-69772`) — a `(frame_row,
+/// `NPC.FindFrame` case 541 (`NPC.cs:70649-70687`) — a `(frame_row,
 /// frameCounter)` adapter over the live `npc_findframe_extra10` arm
 /// (`FindFrameExtra10Kind::SandElemental`), kept for the in-file witness.
 /// `speed_len` is `base.velocity.Length()`; the 4-row idle walk wraps at
 /// `num * 4`, and the charge arm leaves the counter UNTOUCHED (the C#
-/// writes only `frame.Y`).
+/// writes only `frame.Y`). `frameCounter` is the C# `double`
+/// (`NPC.cs:6499`, `:70676`).
 pub fn elemental_find_frame(
     frame_row: u32,
-    frame_counter: f32,
+    frame_counter: f64,
     ai0: f32,
     speed_len: f32,
-) -> (u32, f32) {
+) -> (u32, f64) {
     let mut state = FrameState {
         row: frame_row,
-        counter: f64::from(frame_counter),
+        counter: frame_counter,
         ..FrameState::default()
     };
-    // `speed_len` is a non-negative `Length()`; the live arm reads
-    // `hypot(vx, vy)`, so the X slot carries it and Y stays zero.
+    // `speed_len` is a non-negative `Length()`; the live arm reads the
+    // f32 dot product `vx*vx + vy*vy` widened to an f64 sqrt, so the X
+    // slot carries it and Y stays zero.
     let input = FrameInput {
         vx: speed_len,
         vy: 0.0,
@@ -740,7 +745,7 @@ pub fn elemental_find_frame(
         ..FrameInput::default()
     };
     find_frame_extra10(FindFrameExtra10Kind::SandElemental, &mut state, &input);
-    (state.row, state.counter as f32)
+    (state.row, state.counter)
 }
 
 #[cfg(test)]
@@ -813,7 +818,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:15898-15911` — the SetDefaults row, field by field.
+    /// `NPC.cs:15938-15951` — the SetDefaults row, field by field.
     #[test]
     fn w4_d33_s102_the_defaults_row() {
         let d = &SAND_ELEMENTAL;
@@ -828,7 +833,7 @@ mod tests {
         assert_eq!(SAND_ELEMENTAL_FRAME_COUNT, 13);
     }
 
-    /// `:40170-40182` — the 541 tuning: rotation = vx*0.04,
+    /// `:40611-40623` — the 541 tuning: rotation = vx*0.04,
     /// spriteDirection = sign(direction); the life ramp lifts the X
     /// speed/accel and the below-half kb write.
     #[test]
@@ -880,7 +885,7 @@ mod tests {
         assert_eq!(n.kb_resist_override, Some(0.0), "below half zeroes kb");
     }
 
-    /// `:40206-40218` + `:40313-40318` + `:40380-40384` — the charge
+    /// `:40647-40660` + `:40755-40760` + `:40822-40826` — the charge
     /// latches: ai0=0 arms 1 + netUpdate; the negative count-up clamps
     /// at 0 (then arms the same tick); 134 → 135 → -300; the charge
     /// damps ×0.96 and RETURNS before gravity.
@@ -925,12 +930,12 @@ mod tests {
         assert!(n.net_update);
     }
 
-    /// `:40326-40368` — the stuck counter: the anchor window counts,
+    /// `:40768-40810` — the stuck counter: the anchor window counts,
     /// 60 flips the facing + vx and rests on -180; justHit zeroes it.
     /// The raw-counter cases ride a non-541 type (the 541 head zeroes
     /// localAI[2] first — the first case pins that order) and an EMPTY
     /// player slice (the inactive-dummy `TargetClosest` fallback still
-    /// runs, `:40367`).
+    /// runs, `:40809`).
     #[test]
     fn w4_d33_s102_the_stuck_flip_and_just_hit() {
         let w = air();
@@ -958,7 +963,7 @@ mod tests {
         n.vx = 2.0;
         n.collide_x = true;
         let _ = style102_step(&mut n, 541, &mut env);
-        // The head zeroed localAI[2] (:40206); the stuck block then
+        // The head zeroed localAI[2] (:40647); the stuck block then
         // counts it back to 1 — the flip does NOT fire on this tick.
         assert_eq!(n.local_ai[2], 1.0, "the head zeroes it before the block");
         // Drive the non-541 skeleton for the raw counter (the head's
@@ -977,13 +982,15 @@ mod tests {
         assert_eq!(n.vx, -2.0);
         assert!(!n.collide_x);
         let mut n = elemental(100.0, 100.0);
+        n.local_ai[0] = 100.0; // inside the +/-16 px anchor window
+        n.local_ai[1] = 100.0;
         n.local_ai[2] = 25.0;
         n.just_hit = true;
         let _ = style102_step(&mut n, 542, &mut env);
         assert!(n.local_ai[2] <= 1.0, "justHit zeroed the counter");
     }
 
-    /// `:40189-40204` — the skirt draw census under the menu ctx: two
+    /// `:40630-40645` — the skirt draw census under the menu ctx: two
     /// Next(2) gates; a passing gate 0 draws TWO NextFloat; a passing
     /// gate 1 draws TWO NextFloat THEN TWO NextDouble (the overwrite
     /// does not skip the Lerp draws). The mirrored oracle replays it.
@@ -1022,7 +1029,7 @@ mod tests {
         assert_eq!(rng.peek(), oracle.peek(), "the skirt draw order");
     }
 
-    /// `:40223-40258` — the placement at ai0 == 54: the roll oracle
+    /// `:40664-40699` — the placement at ai0 == 54: the roll oracle
     /// (one Next(px-30, px+31) per attempt until 3 marks), the type-658
     /// zero-velocity marks at tile*16, and the client gate.
     #[test]
@@ -1037,7 +1044,7 @@ mod tests {
         let mut oracle = UnifiedRandom::new(102);
         let mut n = elemental(280.0, 120.0 * 16.0 - 76.0);
         n.ai[0] = 53.0;
-        // The trail mouth (`:40222`, vector214) — position is unchanged by
+        // The trail mouth (`:40663`, vector214) — position is unchanged by
         // the head (a zero netOffset), so the pre-step centre is exact.
         let (cx, cy) = n.center();
         let mouth = Vec2::new(cx + 50.0, cy - 6.0);
@@ -1096,7 +1103,7 @@ mod tests {
         // after the (menu-ctx no-op) NewDust.
         let handle = Vec2::new(0.0, 1500.0);
         for s in &out.shots {
-            let mark = Vec2::new(s.x + 7.0, s.y + 7.0); // Center of a 14x14
+            let mark = Vec2::new(s.x, s.y); // fresh 658 centre == spawn (X, Y)
             let v3 = catmull_rom(mouth + handle, mouth, mark, mark + handle, 0.0);
             let v4 = catmull_rom(mouth + handle, mouth, mark, mark + handle, 0.05);
             let count = if distance(v3, v4) > 10.0 {
@@ -1121,7 +1128,7 @@ mod tests {
         assert_eq!(n.ai[0], 54.0, "no -200 rest on the client");
     }
 
-    /// `:40227` + `:40260-40264` — out of the 900 px range the arm
+    /// `:40668` + `:40702-40706` — out of the 900 px range the arm
     /// rests: ai0 = -200 + netUpdate, no rolls drawn.
     #[test]
     fn w4_d33_s102_the_out_of_range_rest() {
@@ -1151,7 +1158,7 @@ mod tests {
         assert!(out.shots.is_empty());
     }
 
-    /// `:40280-40306` — the trail: at t=0 the 1500-px vertical handle
+    /// `:40722-40748` — the trail: at t=0 the 1500-px vertical handle
     /// lifts v4 ~35.6 px above v3 (the arc step > 10) → FOUR dusts per
     /// mark, each drawing TWO NextDouble after the (menu-ctx no-op)
     /// NewDust. netMode 1 keeps the placement rolls out of the stream.

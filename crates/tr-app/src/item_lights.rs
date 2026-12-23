@@ -1,11 +1,11 @@
 //! The `Main.rand`-drawing and `Main.essScale` light arms of
-//! `WorldItem.UpdateItem_VisualEffects` (`WorldItem.cs:1206-1293`, S1-E-5).
+//! `WorldItem.UpdateItem_VisualEffects` (`WorldItem.cs:1221-1681`, S1-E-5).
 //!
 //! Disjoint from [`crate::entity_lights::item_light`] (the RNG-free table):
 //! these arms draw the item-update stream, so they run **inside the fixed
-//! step** (`world_sim/items.rs`, at the C#'s `:436` call position — after the
+//! step** (`world_sim/items.rs`, at the C#'s `:445` call position — after the
 //! movement half, per drop, in `Main.item` slot order) on the `UpdateItems`
-//! swap's stream (`Main.cs:18024`), not in the frame feed. Both feeds append
+//! swap's stream (`Main.cs:18059`), not in the frame feed. Both feeds append
 //! to the same [`crate::entity_lights::EntityLights`] list pair.
 //!
 //! **Ported:** the twelve flicker arms (5043, 3191, 520/3454, 521/3455,
@@ -14,11 +14,11 @@
 //! four `Main.essScale` arms (3456-3459, RNG-free).
 //!
 //! **The dust-gated arms (W4-g15 landed them in [`crate::item_dust`]):**
-//! * 116 (`:1211-1222`): the flicker + the `Next(250) == 0` dust gate now ride
+//! * 116 (`:1229-1241`): the flicker + the `Next(250) == 0` dust gate now ride
 //!   `item_dust::meteorite_visual` (the whole arm, stream-exact). `rand_light`
 //!   still returns `None` for 116 — the items pass routes it to `item_dust`.
-//! * 501 (`:1295-1303`): dust-only, no `AddLight` — `item_dust::pixie_dust_visual`.
-//! * 75 / `BossBag` (`:1624-1648`): the light halves stay in
+//! * 501 (`:1324-1332`): dust-only, no `AddLight` — `item_dust::pixie_dust_visual`.
+//! * 75 / `BossBag` (`:1656-1680`): the light halves stay in
 //!   `entity_lights::item_light`; the `timeSinceItemSpawned % 12` dust halves
 //!   (`NextVector2CircularEdge` + two `NextFloat`s + the `NewDust` chain) now
 //!   ride `item_dust::fallen_star_sparkle` / `boss_bag_sparkle`.
@@ -29,14 +29,14 @@ use tr_core::UnifiedRandom;
 use crate::entity_lights::{XAnchor, tile_x, tile_y};
 
 /// `WorldItem.UpdateItem_VisualEffects`'s rand/essScale head
-/// (`WorldItem.cs:1206-1293`): the light this drop contributes this tick, or
+/// (`WorldItem.cs:1221-1332`): the light this drop contributes this tick, or
 /// `None`. Draws `rng` (the `UpdateItems` stream) exactly where the C# draws
 /// `Main.rand`; every other kind returns `None` without touching the stream.
 ///
 /// `pos` is the drop's top-left after the movement half and `size` its box
 /// side (`ItemDrop::SIZE`, 16 — C# `width`/`height`, equal for a drop).
 /// `ess_scale` is `Main.essScale` as of the last draw pass
-/// (`Main.cs:62264-62277`).
+/// (`Main.cs:63969-63982`).
 pub(crate) fn rand_light(
     kind: u16,
     pos: Vec2,
@@ -45,71 +45,71 @@ pub(crate) fn rand_light(
     rng: &mut UnifiedRandom,
 ) -> Option<(i32, i32, [f32; 3])> {
     // Every arm here positions by `(int)((position + size/2) / 16f)` — the
-    // rand arms literally (`:1209` etc.), the essScale arms through the
+    // rand arms literally (`:1225` etc.), the essScale arms through the
     // `AddLight(Vector2, Vector3)` overload's per-axis quotient truncation
-    // (`Lighting.cs:135-138`). One anchor for the whole head.
+    // (`Lighting.cs:139-142`). One anchor for the whole head.
     let rgb: [f32; 3] = if kind == 5043 {
-        // `:1206-1210` — the Torch God's Favor's white flicker.
+        // `:1223-1228` — the Torch God's Favor's white flicker.
         let num = rng.next_range(90, 111) as f32 * 0.01 * ((ess_scale + 0.5) / 2.0);
         [0.25 * num, 0.25 * num, 0.25 * num]
     } else if kind == 116 {
-        // `:1211-1222` — routed to `item_dust::meteorite_visual` (W4-g15):
+        // `:1229-1241` — routed to `item_dust::meteorite_visual` (W4-g15):
         // the flicker + the dust gate ride there, stream-exact.
         return None;
     } else if kind == 3191 {
-        // `:1224-1228` — the Enchanted Nightcrawler's pink flicker.
+        // `:1242-1247` — the Enchanted Nightcrawler's pink flicker.
         let num = rng.next_range(90, 111) as f32 * 0.01 * ((ess_scale + 0.5) / 2.0);
         [0.3 * num, 0.1 * num, 0.25 * num]
     } else if kind == 520 || kind == 3454 {
-        // `:1229-1233` — Soul of Light / Nebula Pickup 2.
+        // `:1248-1253` — Soul of Light / Nebula Pickup 2.
         let num = rng.next_range(90, 111) as f32 * 0.01 * ess_scale;
         [0.5 * num, 0.1 * num, 0.25 * num]
     } else if kind == 521 || kind == 3455 {
-        // `:1234-1238` — Soul of Night / Nebula Pickup 3.
+        // `:1254-1259` — Soul of Night / Nebula Pickup 3.
         let num = rng.next_range(90, 111) as f32 * 0.01 * ess_scale;
         [0.25 * num, 0.1 * num, 0.5 * num]
     } else if kind == 547 || kind == 3453 {
-        // `:1239-1243` — Soul of Fright / Nebula Pickup 1.
+        // `:1260-1265` — Soul of Fright / Nebula Pickup 1.
         let num = rng.next_range(90, 111) as f32 * 0.01 * ess_scale;
         [0.5 * num, 0.3 * num, 0.05 * num]
     } else if kind == 548 {
-        // `:1244-1248` — Soul of Might.
+        // `:1266-1271` — Soul of Might.
         let num = rng.next_range(90, 111) as f32 * 0.01 * ess_scale;
         [0.1 * num, 0.1 * num, 0.6 * num]
     } else if kind == 575 {
-        // `:1249-1253` — Soul of Flight.
+        // `:1272-1277` — Soul of Flight.
         let num = rng.next_range(90, 111) as f32 * 0.01 * ess_scale;
         [0.1 * num, 0.3 * num, 0.5 * num]
     } else if kind == 549 {
-        // `:1254-1258` — Soul of Sight.
+        // `:1278-1283` — Soul of Sight.
         let num = rng.next_range(90, 111) as f32 * 0.01 * ess_scale;
         [0.1 * num, 0.5 * num, 0.2 * num]
     } else if kind == 58 || kind == 1734 || kind == 1867 {
-        // `:1259-1263` — Heart / Candy Apple / Candy Cane.
+        // `:1284-1289` — Heart / Candy Apple / Candy Cane.
         let num = rng.next_range(90, 111) as f32 * 0.01 * (ess_scale * 0.5);
         [0.5 * num, 0.1 * num, 0.1 * num]
     } else if kind == 184 || kind == 1735 || kind == 1868 || kind == 4143 {
-        // `:1264-1268` — Star / Soul Cake / Sugar Plum / Mana Cloak Star.
+        // `:1290-1295` — Star / Soul Cake / Sugar Plum / Mana Cloak Star.
         let num = rng.next_range(90, 111) as f32 * 0.01 * (ess_scale * 0.5);
         [0.1 * num, 0.1 * num, 0.5 * num]
     } else if kind == 522 {
-        // `:1269-1273` — Cursed Flame.
+        // `:1296-1301` — Cursed Flame.
         let num = rng.next_range(90, 111) as f32 * 0.01 * (ess_scale * 0.2);
         [0.5 * num, 1.0 * num, 0.1 * num]
     } else if kind == 1332 {
-        // `:1274-1278` — Ichor's yellow flicker.
+        // `:1302-1307` — Ichor's yellow flicker.
         let num = rng.next_range(90, 111) as f32 * 0.01 * (ess_scale * 0.2);
         [1.0 * num, 1.0 * num, 0.1 * num]
     } else if kind == 3456 {
-        // `:1279-1282` — the lunar fragments (Vortex/Nebula/Solar/Stardust):
+        // `:1308-1311` — the lunar fragments (Vortex/Nebula/Solar/Stardust):
         // `Vector3 * Main.essScale`, no rand draw.
         [0.2 * ess_scale, 0.4 * ess_scale, 0.5 * ess_scale]
     } else if kind == 3457 {
-        [0.4 * ess_scale, 0.2 * ess_scale, 0.5 * ess_scale] // `:1285`
+        [0.4 * ess_scale, 0.2 * ess_scale, 0.5 * ess_scale] // `:1314`
     } else if kind == 3458 {
-        [0.5 * ess_scale, 0.4 * ess_scale, 0.2 * ess_scale] // `:1289`
+        [0.5 * ess_scale, 0.4 * ess_scale, 0.2 * ess_scale] // `:1318`
     } else if kind == 3459 {
-        [0.2 * ess_scale, 0.2 * ess_scale, 0.5 * ess_scale] // `:1293`
+        [0.2 * ess_scale, 0.2 * ess_scale, 0.5 * ess_scale] // `:1322`
     } else {
         return None;
     };
@@ -120,9 +120,9 @@ pub(crate) fn rand_light(
     ))
 }
 
-/// `Main.essScale`'s draw-pass drift (`Main.cs:62264-62277`): once per draw,
+/// `Main.essScale`'s draw-pass drift (`Main.cs:63969-63982`): once per draw,
 /// behind `!Main.gamePaused` (the caller's gate), `essScale += essDir * 0.01f`
-/// bouncing between 0.7 and 1.0. Seeded 1.0 / -1 (`Main.cs:66673-66674`).
+/// bouncing between 0.7 and 1.0. Seeded 1.0 / -1 (`Main.cs:624`, `:626`).
 /// The step-time light arms read the value the last draw left, exactly like
 /// the C# (the update runs before the draw within a frame).
 pub(crate) fn update_ess_scale(ess_scale: &mut f32, ess_dir: &mut i32) {
@@ -242,7 +242,7 @@ mod tests {
         assert_eq!(dim, [full[0] * 0.7, full[1] * 0.7, full[2] * 0.7]);
     }
 
-    /// `Main.cs:62264-62277`: the drift bounces at 1.0 and 0.7 and flips the
+    /// `Main.cs:63969-63982`: the drift bounces at 1.0 and 0.7 and flips the
     /// direction; from the 1.0/-1 seed the floor lands within ~31 draws (the
     /// f32 accumulation of 0.01 is the C#'s arithmetic too).
     #[test]

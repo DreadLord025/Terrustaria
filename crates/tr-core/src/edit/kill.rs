@@ -207,7 +207,7 @@ pub struct PotEvent {
 
 /// One cascade-killed herb cell — `CheckAlch`'s kill loop (`WorldGen.cs:46088-46091`)
 /// whose `KillTile` runs the per-cell `KillTile_DropItems` herb rolls
-/// (`KillTile_GetItemDrops`, `WorldGen.cs:65674-65698`: the herb `313 + frameX / 18`
+/// (`KillTile_GetItemDrops`, `WorldGen.cs:66310-66334`: the herb `313 + frameX / 18`
 /// plus the seed stack behind `IsHarvestableHerbWithSeed`). The app resolves the
 /// RNG rolls (phase 3); `noItem`-gated like the records (the C# drop is a
 /// `KillTile_DropItems` drop).
@@ -998,7 +998,7 @@ pub fn square_tile_frame_with_hook(
 }
 
 /// The body of `KillTile` plus the shared `WorldGen.destroyObject` flag
-/// (:4236). The guarded checks re-entered through the cascade's own `KillTile`
+/// (:4140). The guarded checks re-entered through the cascade's own `KillTile`
 /// calls early-return while the flag is set; the unguarded `CheckAlch`,
 /// `CheckOnTable1x1` and `CheckPile`-1x1 run and kill straight through it —
 /// exactly like the C# static.
@@ -2530,7 +2530,7 @@ fn square_tile_frame_ordered(
         // (inner `SquareTileFrame`), but the flag keeps the re-entered
         // guarded checks silent until the loop ends — a supported object
         // whose support died inside the loop stays put until a later break
-        // near it (`WorldGen.cs:49841` resets the flag last in `Check3x2`).
+        // near it (`WorldGen.cs:50362` resets the flag last in `Check3x2`).
         // The unguarded checks call `KillTile` plainly (:43513-43543, :46091,
         // :46910): the flag passes through unchanged, so a herb or a clay pot
         // dies inside another object's loop while that loop's own silence
@@ -2660,7 +2660,7 @@ fn square_tile_frame_ordered(
         // the orb tail follows the netMode/generatingWorld block. Not
         // `no_item`-gated.
         kill.check_cues.extend(plan.cues);
-        // The `Check*` tail's `TileFrame` ring (`WorldGen.cs:49841-49849`,
+        // The `Check*` tail's `TileFrame` ring (`WorldGen.cs:50362-50370`,
         // :50161-50168, :47499-47506): walked with `destroyObject` reset so a
         // neighbouring piece whose anchor died inside this sweep reaches its
         // own `Check*`. The port caps the recursion depth — the vanilla's
@@ -3038,7 +3038,7 @@ struct CheckPlan {
     /// Plantera summon request, recorded before the kill loop.
     bulb_summon: Option<BulbSummonEvent>,
     /// The `Check*` tail's `TileFrame` ring — only the checks that CLOSE with
-    /// one in C# (`Check3x2` `WorldGen.cs:49841-49849`, `Check3x4`
+    /// one in C# (`Check3x2` `WorldGen.cs:50362-50370`, `Check3x4`
     /// :50161-50168, `Check4x2` :47499-47506, `Check2x2` :49268-49274,
     /// `CheckChand` :52969-52975; the others — CheckOnTable1x1, Check1xX,
     /// Check2xX, Check1x2Top, Check3x3, CheckChest — have no tail, so their
@@ -7013,7 +7013,7 @@ fn check_piggy(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         // the 2x1 bbox perimeter covers the same neighbourhood.
         ring: Some(region_ring(&region)),
         bulb_summon: None,
-        // `:47232-47236` - the type-29 arm drops the bank (item 87, the
+        // `:47695-47698` - the type-29 arm drops the bank (item 87, the
         // `ObjectDrop` above carries no item - the loot seam) and plays
         // Shatter 13 at the checked cell. B3-15: only the `cues` sink below
         // records it (the C# has one `PlaySound`).
@@ -9218,7 +9218,7 @@ fn check_6x3(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> 
 /// chair's `CoordinateFullHeight`, so `frameY / 40` is the style row), both
 /// cells must be type-15 with frames `40*style` / `40*style + 18`
 /// (:43367-43369), and the support below allows platforms explicitly
-/// (:43457-43459). Drop = `GetItemDrop_Chair(style)` (:43494), 32x32 at
+/// (:43457-43459). Drop = `GetItemDrop_Chair(style)` (:43928-43932), 32x32 at
 /// (trigger x, **origin y**); style 0 → 34 (:42635).
 fn check_chair(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     let t = world.tile(x, y)?;
@@ -9263,7 +9263,7 @@ fn check_chair(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
 /// cell's `frameX` must continue the left's by 18 with both active type-18
 /// (:47016-47020), and `SolidTileAllowBottomSlope` below both cells (the
 /// default support branch, :47026-47031). Drop = `GetItemDrop_Workbenches
-/// (frameX / 36)` (:47121-47124), 32x32 at (**origin x**, trigger y); style
+/// (frameX / 36)` (:47590-47594), 32x32 at (**origin x**, trigger y); style
 /// 0 → 36 (:42447).
 fn check_bench(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     let t = world.tile(x, y)?;
@@ -9283,7 +9283,7 @@ fn check_bench(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     let region = [(ox, y), (ox + 1, y)];
     Some(CheckPlan {
         drop: Some(ObjectDrop { prefix: None,
-            // `GetItemDrop_Workbenches(frameX / 36)` (:47121).
+            // `GetItemDrop_Workbenches(frameX / 36)` (:47592).
             style: frame_x / 36,
             tile_kind: 18,
             x: ox,
@@ -9608,11 +9608,11 @@ fn check_music_box(world: &mut World, x: i32, y: i32, kind: u16) -> Option<Check
 /// (:58536-58540 — the C# reduces `frameX / 18` mod 2 per cell, so any style
 /// `>= 1` is accepted; the old raw-frame compare destroyed every styled
 /// chest on its first reframe) and `frameY == dy * 18` (:57951), plus
-/// `Main.tileSolid` below both columns (:57950-57958 — platforms pass:
+/// `Main.tileSolid` below both columns (:58549-58552 — platforms pass:
 /// `Main.tileSolid[19] = true`, `Main.cs:8179`). The support arm is gated by
 /// `Chest.CanDestroyChest` (:58549): a stocked chest keeps floating instead
 /// of vanishing with its contents. Drop = `GetItemDrop_Chests(frameX / 36,
-/// kind == 467)` (:57969-57970), 32x32 at the trigger cell.
+/// kind == 467)` (:58571-58574), 32x32 at the trigger cell.
 ///
 /// The `frameX / 18 % 2` reduction is only equivalent to the C#'s
 /// `while (num > 1) num -= 2` (`:57934-57938`, `:57948`) for a NON-negative
@@ -10211,19 +10211,19 @@ fn kill_tile_sound_inner(
 /// `WorldGen.CheckPot` (`WorldGen.cs:57352`) for the pot 28 and its echo
 /// twin 653 (`type` selects the ground rule and the drop). The 2x2 needs all
 /// four cells active of `type` with the
-/// origin derived from the frames (:56808-56817 — the column from `frameX /
+/// origin derived from the frames (:57361-57373 — the column from `frameX /
 /// 18` reduced mod 2, the row reduced mod 2 while the style accumulates
-/// `frameY / 36`) and `SolidTile2` ground under both columns (:56845-56849 —
+/// `frameY / 36`) and `SolidTile2` ground under both columns (:57402-57405 —
 /// solid-top platforms pass, `Main.tileSolid[19] = true`, `Main.cs:8179`).
 /// On a break the sound plays by style (:57412-57423, [`pot_break_sound`]),
-/// every matching cell dies (:56871-56877) and the loot event fires
-/// (:57011-57014). The Gore shards (:56878-56953) have no port mechanism
-/// (only the leaf `LeafGore`) and stay deferred — no item spawns here for
-/// tile 28 (`Item.NewItem` exists only in the 653 arm, :56955-57009).
+/// every matching cell dies (:57424-57433), the gore switch runs
+/// (:57434-57510, app-side `world_gore_b::pot_break_gores`) and the loot
+/// event fires (:57567-57569). No item spawns here for tile 28
+/// (`Item.NewItem` exists only in the 653 arm, :57511-57566).
 fn check_pot(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> {
     let t = world.tile(x, y)?;
-    let ox = x - i32::from(t.frame_x) / 18 % 2; // :56808-56811
-    let mut row = i32::from(t.frame_y) / 18; // :56812-56817
+    let ox = x - i32::from(t.frame_x) / 18 % 2; // :57361-57365
+    let mut row = i32::from(t.frame_y) / 18; // :57366-57373
     let mut style = 0;
     while row > 1 {
         row -= 2;
@@ -10235,7 +10235,7 @@ fn check_pot(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> 
     for k in ox..ox + 2 {
         for l in oy..oy + 2 {
             region.push((k, l));
-            // :56829-56837 — `active` (not `nactive`), the type, the column
+            // :57378-57390 — `active` (not `nactive`), the type, the column
             // and the style-row frame.
             let intact = world.tile(k, l).is_some_and(|c| {
                 c.active()
@@ -10254,7 +10254,7 @@ fn check_pot(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> 
                 broken = true;
             }
         } else if !solid_tile2(world, k, oy + 2) {
-            broken = true; // :56845-56849
+            broken = true; // :57402-57405
         }
     }
     if !broken {
@@ -10310,11 +10310,11 @@ fn check_pot(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> 
     })
 }
 
-/// `WorldGen.CheckPile` (`WorldGen.cs:47335`) for tile 185: a `frameY`
-/// of 18 is the 2x1 variant and routes to [`check_pile_2x1`] (:46896);
-/// otherwise the pile needs `SolidTileAllowBottomSlope` below (:46898-46902)
+/// `WorldGen.CheckPile` (`WorldGen.cs:47335-47431`) for tile 185: a `frameY`
+/// of 18 is the 2x1 variant and routes to [`check_pile_2x1`] (:47354-47356);
+/// otherwise the pile needs `SolidTileAllowBottomSlope` below (:47358-47361)
 /// and, for the ground-judged styles, the soil family under it
-/// (:46915-46969): 36-47 the snow/ice family (162/224 included), 54-59 and
+/// (:47375-47429): 36-47 the snow/ice family (162/224 included), 54-59 and
 /// 73-76 the sand families; the remaining styles judge nothing. The kill is
 /// the single cell (`KillTile(i, y)`); no item spawns for 185 (the empty
 /// per-cell group :65759+ — the coin-pile rolls of the 2x1 arm are RNG drops,
@@ -10338,7 +10338,7 @@ fn check_pile(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         cues: Vec::new(),
         });
     }
-    // :46904-46913 - only 185 carries the ground rules (the echo 649 is out
+    // :47364-47373 - only 185 carries the ground rules (the echo 649 is out
     // of scope); a dead ground cell below returns without a kill.
     if t.kind != 185 {
         return None;
@@ -10348,15 +10348,15 @@ fn check_pile(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     };
     let style = i32::from(t.frame_x) / 18;
     let grounded = match style {
-        // :46915-46931 — the snow/ice styles.
+        // :47375-47393 — the snow/ice styles.
         36..=47 => td::SET_ICES_SNOW.has(below.kind) || below.kind == 162 || below.kind == 224,
-        // :46932-46952 — the sand styles.
+        // :47394-47408 — the sand styles.
         54..=59 | 73..=76 => {
             td::SET_CONVERSION_SAND.has(below.kind)
                 || td::SET_CONVERSION_HARDENED_SAND.has(below.kind)
                 || td::SET_CONVERSION_SANDSTONE.has(below.kind)
         }
-        // :46953-46968 — the explicit empty cases and everything before 36.
+        // :47409-47429 — the explicit empty cases and everything before 36.
         _ => true,
     };
     if grounded {
@@ -10383,7 +10383,8 @@ fn check_pile(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
 /// and the style's ground family (`num5 = frameX / 36`, :47044-47086: 25-30
 /// snow/ice, 41-46 and 62-64 sand). The grass-covered variants (`frameX`
 /// 1368-1458) revert to the bare pile (`frameX -= 1368` on both cells) when
-/// neither ground cell is dirt/grass (:47040-47048) — before the style is
+/// neither ground cell is grass (2/477/492; Dirt 0 reverts too,
+/// :47508-47514) — before the style is
 /// re-judged. The coin-pile `Item.NewItem` rolls (:47142-47232) are RNG drops
 /// — phase 3.
 ///
@@ -10410,8 +10411,8 @@ fn check_pile_2x1(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckP
         broken = true;
     }
     if kind == 185 {
-        // :47041-47048 — the grass-covered variants revert on non-dirt
-        // ground (both columns).
+        // :47508-47514 — the grass-covered variants revert when neither
+        // ground cell is grass (2/477/492; Dirt 0 reverts too).
         let ground_not_dirt = |world: &World, dx: i32| {
             world
                 .tile(ox + dx, y + 1)
@@ -10594,7 +10595,7 @@ fn check_on_table_1x1(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
 }
 
 /// `WorldGen.CheckAlch` (`WorldGen.cs:46425-46757`): the herb dies when the
-/// soil below is not `nactive` or is a half brick (:45983-45990 — slopes
+/// soil below is not `nactive` or is a half brick (:46436-46443 — slopes
 /// pass: no slope test exists here), or — per the `frameX / 18` variant —
 /// when the soil is not in the variant's set ([`ALCH_SOILS`], :45998-46086)
 /// or the herb cell itself holds lava (`anyLava` — every variant except 5).
@@ -10604,10 +10605,10 @@ fn check_on_table_1x1(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
 /// multiplayer clients — the port is single-player). The unconditional
 /// `frameY = 0` (:45991) is kept as a gated write (the port's herbs always
 /// carry it). The kill is the single cell; no item spawns here (the per-cell
-/// herb drops are phase 3 — `KillTile_GetItemDrops` :65674-65698).
+/// herb drops are phase 3 — `KillTile_GetItemDrops` :66310-66334).
 fn check_alch_plan(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     let herb = *world.tile(x, y)?;
-    // :45983-45990 — the support pair.
+    // :46436-46443 — the support pair.
     let mut flag = world
         .tile(x, y + 1)
         .is_none_or(|soil| !crate::tileobject::nactive(soil) || soil.half_brick());
@@ -10663,7 +10664,7 @@ fn check_alch_plan(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         cells: killable_cells(world, &[(x, y)], kind_now),
         pot_event: None,
         // `CheckAlch`'s `KillTile` drops the herb once through the killed
-        // cell's `KillTile_DropItems` arm (`WorldGen.cs:65674-65698`). The
+        // cell's `KillTile_DropItems` arm (`WorldGen.cs:66310-66334`). The
         // app resolves that from the `CellKillEvent`; a `HerbEvent` as well
         // would roll the herb+seed pair twice.
         herb_event: None,
@@ -10912,7 +10913,7 @@ pub fn can_kill_tile(
                             return false;
                         }
                     }
-                    // `:62259-62270` — 21 Containers, 26 DemonAltar,
+                    // `:62862-62873` — 21 Containers, 26 DemonAltar,
                     // 72 MushroomTrees, 77 Hellforge, 88 Dressers,
                     // 467 Containers2, 488 FallenLog (TileID.cs:671/:681/
                     // :773/:783/:805/:1563/:1605). A different kind under the
@@ -10944,7 +10945,7 @@ pub fn can_kill_tile(
         return false;
     }
     // `:69942-69950` — the locked golden door (`is_locked_door`,
-    // `:69191-69197`); `OpenDoor` refuses the same frames (`:37654-37657`).
+    // `:69947-69954`); `OpenDoor` refuses the same frames (`:37654-37657`).
     if t.kind == 10 && is_locked_door(t) {
         return false;
     }
@@ -11585,8 +11586,11 @@ mod tests {
         // Break the stone beside the support: the 3x3 frame reaches the top
         // cell first (row-major walk), which survives (its below is the 70)
         // and draws `Next(3)` inline.
+        let expected_fy = {
+            let mut probe = rng();
+            (probe.next_max(3) * 18) as i16
+        };
         let mut stream = rng();
-        let expected_fy = (stream.next_max(3) * 18) as i16;
         let kill = kill_tile(&mut w, 11, 20, false, &mut stream).expect("the stone dies");
         let top = *w.tile(10, 19).unwrap();
         assert!(top.active(), "the top cell survives");
@@ -11663,7 +11667,7 @@ mod tests {
     }
 
     /// M1.4-TO-6: the container family above refuses the cell below
-    /// (`WorldGen.cs:62259-62270`); the same kind passes (`tile.type != type`).
+    /// (`WorldGen.cs:62862-62873`); the same kind passes (`tile.type != type`).
     #[test]
     fn the_container_family_above_refuses_can_kill_tile() {
         let mut w = ground_world();
@@ -11675,13 +11679,21 @@ mod tests {
                 "{kind} refuses below"
             );
         }
-        // The same kind under itself does not refuse (`tile.type != type`).
-        set_object_cell(&mut w, 20, 19, 1, 0, 0);
-        assert!(can_kill_tile(&w, 20, 20, |_, _| false));
+        // The same kind under itself does not refuse (`tile.type != type`):
+        // a family kind directly above the SAME kind enters the switch arm.
+        for (n, kind) in [21u16, 26, 72, 77, 88, 467, 488].into_iter().enumerate() {
+            let x = 20 + n as i32;
+            set_object_cell(&mut w, x, 20, kind, 0, 0);
+            set_object_cell(&mut w, x, 19, kind, 0, 0);
+            assert!(
+                can_kill_tile(&w, x, 20, |_, _| false),
+                "{kind} under itself passes"
+            );
+        }
     }
 
     /// M1.4-TO-6: the locked golden door refuses (`:69942-69950` through
-    /// `IsLockedDoor` `:69191-69197`); the wooden frames and the wide
+    /// `IsLockedDoor` `:69947-69954`); the wooden frames and the wide
     /// `frameX` column pass.
     #[test]
     fn the_locked_door_refuses_can_kill_tile() {
@@ -11897,8 +11909,8 @@ mod tests {
     }
 
     /// The per-check drop position rule: the bench drops at
-    /// (origin x, trigger y) (:47121-47124), the chair at (trigger x,
-    /// origin y) (:43494), everything else at the trigger cell.
+    /// (origin x, trigger y) (:47590-47594), the chair at (trigger x,
+    /// origin y) (:43928-43932), everything else at the trigger cell.
     fn expected_drop(cells: &[(i32, i32)], hit: (i32, i32), kind: u16) -> (i32, i32) {
         let trigger = expected_trigger(cells, hit);
         match kind {
@@ -11912,7 +11924,7 @@ mod tests {
     fn test_DW_3_1_bench_cascades_from_every_cell() {
         // `Check2x1` (`WorldGen.cs:47433`): hitting either cell of the 2x1
         // bench destroys the whole bench. The drop is 32x32 at
-        // (**origin x**, trigger y) (:47121-47124) — both hits resolve the
+        // (**origin x**, trigger y) (:47590-47594) — both hits resolve the
         // trigger to the surviving cell, so the drop is (10, 19) either way.
         let cells = [(10i32, 19i32), (11, 19)];
         for hit in cells {
@@ -11965,8 +11977,8 @@ mod tests {
     #[test]
     fn test_DW_3_1_chest_cascades_from_every_cell() {
         // `CheckChest` (`WorldGen.cs:58511`): frame-exact 2x2 integrity plus
-        // `Main.tileSolid` below both columns (:57950-57958 — the floor's
-        // stone passes). Drop at the check's trigger cell (:57969-57972).
+        // `Main.tileSolid` below both columns (:58549-58552 — the floor's
+        // stone passes). Drop at the check's trigger cell (:58571-58574).
         let cells: Vec<(i32, i32)> = (10..=11)
             .flat_map(|x| (18..=19).map(move |y| (x, y)))
             .collect();
@@ -11977,7 +11989,7 @@ mod tests {
             assert_eq!(kill.kind, 21);
             assert_all_gone(&w, &cells);
             let (dx, dy) = expected_drop(&cells, *hit, 21);
-            // Style 0's `GetItemDrop_Chests(0, false)` = 48 (:41680-41682).
+            // Style 0's `GetItemDrop_Chests(0, false)` = 48 (:42110-42116).
             assert_eq!(
                 kill.object_drops,
                 vec![ObjectDrop { prefix: None,
@@ -11993,7 +12005,7 @@ mod tests {
     #[test]
     fn test_DW_3_1_chair_cascades_with_origin_row_drop() {
         // `Check1x2` (`WorldGen.cs:43770`): the chair drop spawns at
-        // (trigger x, **origin y**) (:43494) — the one wooden drop position
+        // (trigger x, **origin y**) (:43928-43932) — the one wooden drop position
         // that is not the trigger cell.
         let mut w = object_world();
         assert!(place_item_tile(&mut w, 10, 19, 15, 0, 1));
@@ -12014,8 +12026,8 @@ mod tests {
     #[test]
     fn test_DW_3_1_closed_door_cascades_from_every_cell() {
         // `CheckDoorClosed` (`WorldGen.cs:88027`): `SolidTile` above and
-        // below the column (:86475-86479) and all three cells type-10. Drop
-        // = `DropDoorItem` at the check's trigger cell (:86508).
+        // below the column (:88069-88076) and all three cells type-10. Drop
+        // = `DropDoorItem` at the check's trigger cell (:88104).
         let cells = [(10i32, 17i32), (10, 18), (10, 19)];
         for hit in cells {
             let mut w = doorway_world();
@@ -12040,7 +12052,7 @@ mod tests {
     fn test_DW_3_3_open_door_cascade_right_leaf_from_every_cell() {
         // `CheckDoorOpen` (`WorldGen.cs:87933`): the right-opening leaf
         // (`frameX % 72` 0/18 → hinge = leftmost column) dies from any of
-        // its six cells; the drop is at the check's trigger cell (:86415).
+        // its six cells; the drop is at the check's trigger cell (:88010).
         let cells = [
             (10i32, 17i32),
             (11, 17),
@@ -12073,7 +12085,7 @@ mod tests {
     #[test]
     fn test_DW_3_3_open_door_cascade_left_leaf() {
         // The left-opening leaf (`frameX % 72` 36/54 → hinge = rightmost
-        // column, :86363-86368): killing the hinge-column top cell still
+        // column, :87958-87965): killing the hinge-column top cell still
         // destroys the whole 2x3 at columns 9..10. The check triggers on
         // (9, 18) — the first surviving cell in scan order.
         let mut w = doorway_world();
@@ -12167,8 +12179,8 @@ mod tests {
 
     #[test]
     fn test_DW_3_1_destroy_object_guard_defers_supported_object_pops() {
-        // `WorldGen.destroyObject` (:4236) stays true through a check's whole
-        // kill loop (`Check3x2` resets it only at :49841), so the chair's
+        // `WorldGen.destroyObject` (:4140) stays true through a check's whole
+        // kill loop (`Check3x2` resets it only at :50362), so the chair's
         // re-entered `Check1x2` (via the inner `KillTile` → `SquareTileFrame`
         // → `TileFrame` chain) early-returns. A chair standing on a chest
         // therefore SURVIVES the chest's cascade, floating, until a later
@@ -12396,7 +12408,7 @@ mod tests {
     /// Fireblossom blink rewrites the kind under the cascade's re-frame.
     /// The soil row rests on a stone row at y = 21: the pot soils 78/380 are
     /// registry kinds whose `CheckOnTable1x1` (:43534-43540) kills an
-    /// unsupported pot mid-cascade — taking the herb with it (:45983-45990)
+    /// unsupported pot mid-cascade — taking the herb with it (:46436-46443)
     /// — so the "survives on its own soils" scenario needs the pots
     /// supported, as a planted pot always is. The row is inert for the plain
     /// soils (nothing frames or judges y = 21).
@@ -12452,7 +12464,7 @@ mod tests {
                 y: 20,
                 item: Some(87),
             }],
-            "the piggy's exact check record (`WorldGen.cs:47232-47236`)"
+            "the piggy's exact check record (`WorldGen.cs:47695-47698`)"
         );
         assert!(
             kill.check_cues.contains(&(13, 1, 10, 20)),
@@ -12468,10 +12480,10 @@ mod tests {
 
     #[test]
     fn test_DW_2_1_herb_dies_without_support() {
-        // `CheckAlch` (:45983-45990): the soil below must be `nactive` —
+        // `CheckAlch` (:46436-46443): the soil below must be `nactive` —
         // breaking the soil block under the herb kills it through the cascade.
         // No check-level drop and no pot event: the herb's own
-        // `KillTile_DropItems` row (`WorldGen.cs:65674-65698`) rides the nested
+        // `KillTile_DropItems` row (`WorldGen.cs:66310-66334`) rides the nested
         // kill as a cell-kill record.
         let mut w = soil_world(2);
         set_object_cell(&mut w, 10, 19, 83, 0, 0);
@@ -12529,7 +12541,7 @@ mod tests {
 
     #[test]
     fn test_DW_2_1_herb_half_brick_kills_slope_survives() {
-        // :45983-45990 — the support test is `nactive` + `halfBrick` only:
+        // :46436-46443 — the support test is `nactive` + `halfBrick` only:
         // a half-brick soil kills the herb, a sloped one does not (no slope
         // test exists in `CheckAlch`).
         let mut w = herb_world(2, 83, 0);
@@ -12649,7 +12661,7 @@ mod tests {
         // kills the pot through its own check, and the pot's plain `KillTile`
         // re-frames the herb cell, whose `CheckAlch` sees the vanished
         // support (78 is in every style's soil set, :45998-46086) and kills
-        // it — the herb's drop roll (`KillTile_GetItemDrops` :65674-65698)
+        // it — the herb's drop roll (`KillTile_GetItemDrops` :66310-66334)
         // rides out of the nested kill as an event.
         let mut w = clay_pot_world();
         set_object_cell(&mut w, 10, 18, 83, 0, 0);
@@ -12659,7 +12671,7 @@ mod tests {
         // `CheckOnTable1x1` has no `Item.NewItem` (`WorldGen.cs:43941-43984`), so
         // the pot records no check-level drop; its own `KillTile_DropItems`
         // (78 -> 222) rides the nested cell kill. `CheckAlch` likewise drops the
-        // herb once through the killed cell (`WorldGen.cs:65674-65698`), not a
+        // herb once through the killed cell (`WorldGen.cs:66310-66334`), not a
         // separate `HerbEvent` (c0461/c0462).
         assert!(kill.object_drops.is_empty(), "no pot ObjectDrop");
         assert!(kill.herb_events.is_empty(), "no duplicate herb event");
@@ -13187,19 +13199,21 @@ mod tests {
 
     #[test]
     fn test_DW_2_4_pile_2x1_grass_cover_conversion() {
-        // :47041-47048 — the grass-covered variants (`frameX` 1368-1458)
-        // revert (`frameX -= 1368`) when neither ground cell is dirt/grass,
-        // BEFORE the style is re-judged: over stone the converted pile
-        // survives with bare frames; over dirt no conversion happens and
-        // the covered pile keeps its frames; over stone the covered snow
-        // style (1404 → 39 → 36) converts and the stone ground kills.
+        // :47508-47514 — the grass-covered variants (`frameX` 1368-1458)
+        // revert (`frameX -= 1368`) when neither ground cell is grass
+        // (2/477/492; Dirt 0 reverts too, see the Dirt-0 case below), BEFORE
+        // the style is re-judged. The reverted style index is `frameX / 36`:
+        // over stone 38 converts to 0 and 39 to 1 — neither is judged by the
+        // `switch (num5)` (:47531-47558), so the converted pile survives with
+        // bare frames; over Grass (2) no conversion happens and the covered
+        // pile keeps its frames.
         let mut w = pile_2x1_world(1, 38); // frameX 1368 over stone
         trigger_at(&mut w, 12, 19);
         assert!(w.tile(10, 19).unwrap().active(), "converted pile survives");
         assert_eq!(w.tile(10, 19).unwrap().frame_x, 0, "reverted to bare");
         assert_eq!(w.tile(11, 19).unwrap().frame_x, 18);
 
-        let mut w = pile_2x1_world(2, 38); // over dirt: no conversion
+        let mut w = pile_2x1_world(2, 38); // over Grass (2): no conversion
         trigger_at(&mut w, 12, 19);
         assert!(w.tile(10, 19).unwrap().active());
         assert_eq!(w.tile(10, 19).unwrap().frame_x, 1368, "frames kept");
@@ -13208,6 +13222,14 @@ mod tests {
         trigger_at(&mut w, 12, 19);
         assert!(w.tile(10, 19).unwrap().active(), "converted style 1 passes");
         assert_eq!(w.tile(10, 19).unwrap().frame_x, 36);
+
+        // `TileID.Dirt` is 0 and `TileID.Grass` is 2 (`ID/TileID.cs:437`/
+        // `:441`): the gate excludes only grass 2/477/492, so real Dirt 0
+        // reverts/converts like stone.
+        let mut w = pile_2x1_world(0, 38); // frameX 1368 over Dirt 0
+        trigger_at(&mut w, 12, 19);
+        assert!(w.tile(10, 19).unwrap().active(), "Dirt 0 converts and survives");
+        assert_eq!(w.tile(10, 19).unwrap().frame_x, 0, "reverted over Dirt 0");
     }
 
     /// A 3x2 pile of `kind`/`style` at (10..12, 18..19) on a `soil` floor,
@@ -13237,7 +13259,8 @@ mod tests {
 
     #[test]
     fn test_DW_2_4_pile_3x2_support_and_styles() {
-        // `Check3x2`'s 186/187 arms (:49300-49373): `SolidTileAllowBottomSlope`
+        // `Check3x2`'s 186/187 arms (:49772-49865; Check3x2 at :49678):
+        // `SolidTileAllowBottomSlope`
         // plus no Boulder per column, then the style's ground family — 186:
         // 26-31 snow/ice, 32-34 mud/70; 187: 0-5 mud/60/226, 6-8 ash,
         // 29-34 sand. Unjudged styles stand on any solid ground.
@@ -13288,8 +13311,8 @@ mod tests {
                 );
             }
         }
-        // A broken support column kills (:49396-49399 arm); no items for
-        // the piles (the empty case group, :65759+).
+        // A broken support column kills (:49866-49869 arm); no items for
+        // the piles (the empty case group, :66449-66451).
         let mut w = pile_3x2_world(186, 1, 0);
         let kill = kill_tile_rng(&mut w, 10, 20, false).unwrap();
         assert_eq!(kill.kind, 1);
@@ -13317,7 +13340,7 @@ mod tests {
 
     #[test]
     fn test_DW_2_4_187_converts_to_186_frames() {
-        // :49379-49393 — an 187 whose origin `frameX` is 756..=900 (the
+        // :49871-49885 — an 187 whose origin `frameX` is 756..=900 (the
         // snowy styles 14-16; canonical origins are 756/810/864, the 900
         // range end is only reachable on degenerate frames) over non-dirt
         // ground converts in place: every cell becomes a 186 with
@@ -13532,7 +13555,7 @@ mod tests {
         // under the pot leaves air below — no slope, no half brick, no table
         // anchor and `SolidTileAllowBottomSlope` false (:43534-43540) — the
         // pot dies. The drop record is per-cell (`KillTile_GetItemDrops`
-        // case 78 → 222, :64711-64713; resolved through `registry::tile_drop`
+        // case 78 → 222, :65342-65344; resolved through `registry::tile_drop`
         // in phase 3, so `item` is `None`).
         let mut w = clay_pot_world();
         let kill = trigger_at(&mut w, 10, 20);
@@ -13540,7 +13563,7 @@ mod tests {
         assert_all_gone(&w, &[(10, 19)]);
         // `CheckOnTable1x1` has no `Item.NewItem` (`WorldGen.cs:43941-43984`);
         // the pot's 78 -> 222 drop rides its own nested `KillTile_DropItems`
-        // (`WorldGen.cs:64711-64713`) as a cell kill, not an ObjectDrop (c0461).
+        // (`WorldGen.cs:65342-65344`) as a cell kill, not an ObjectDrop (c0461).
         assert!(kill.object_drops.is_empty(), "no check-level pot drop");
         assert!(
             kill.cell_kills
@@ -13794,7 +13817,7 @@ mod tests {
     fn test_DW_3_2_no_herb_event_rides_the_cell_kill() {
         // `CheckAlch`'s kill records the per-cell herb drop as an event —
         // the kind, the `frameX / 18` style and the cell (`KillTile_DropItems`
-        // rolls the app resolves, `WorldGen.cs:65674-65698`).
+        // rolls the app resolves, `WorldGen.cs:66310-66334`).
         let mut w = object_world();
         // The style-2 Blinkroot soil set is {0, 59, 78, 380} (:46471) and the
         // fixture's stone floor (1) is not in it: the herb dies because the
@@ -13804,7 +13827,7 @@ mod tests {
         let kill = kill_tile_rng(&mut w, 10, 20, false).unwrap();
         assert_all_gone(&w, &[(10, 19)]);
         // `CheckAlch`'s kill drops the herb once through the killed cell's
-        // `KillTile_DropItems` (`WorldGen.cs:65674-65698`); the app resolves it
+        // `KillTile_DropItems` (`WorldGen.cs:66310-66334`); the app resolves it
         // from the `CellKillEvent` (c0462), so no separate `HerbEvent` is set.
         assert!(kill.herb_events.is_empty(), "no duplicate herb event");
         assert!(
@@ -13829,7 +13852,7 @@ mod tests {
         let kill = kill_tile_rng(&mut w, 10, 20, true).unwrap();
         assert_all_gone(&w, &[(10, 19)]);
         // The herb's drop is the nested cell's `KillTile_DropItems` record
-        // (`WorldGen.cs:65674-65698`), not a `CheckAlch`-level event; the nested
+        // (`WorldGen.cs:66310-66334`), not a `CheckAlch`-level event; the nested
         // kill runs with `noItem: false` (`WorldGen.cs:46090`), so the hit
         // cell's `noItem` never suppresses it (c0462).
         assert!(kill.herb_events.is_empty(), "no duplicate herb event");
@@ -13939,9 +13962,9 @@ mod tests {
     }
 
     /// W4-g84: the Life Fruit 236 breaks whole and drops ONE item 1291 at
-    /// the trigger cell (`WorldGen.cs:48027-48030` — the check-level
+    /// the trigger cell (`WorldGen.cs:48493-48496` — the check-level
     /// `Item.NewItem`, not a per-cell drop; 236 is in the empty
-    /// `KillTile_GetItemDrops` group :65831).
+    /// `KillTile_GetItemDrops` group :66467).
     #[test]
     fn w4_g84_life_fruit_break_drops_one_1291_at_the_trigger() {
         let mut w = jungle_plant_world(236, 0);
@@ -13963,7 +13986,7 @@ mod tests {
         assert!(kill.bulb_summons.is_empty(), "the fruit never summons");
     }
 
-    /// W4-g84: the 702 replica drops the same 1291 (`:48031-48034`) and its
+    /// W4-g84: the 702 replica drops the same 1291 (`:48497-48500`) and its
     /// ground row accepts `SolidTileAllowBottomSlope` (`:47991-47996` — the
     /// 236/238 arm demands plain `SolidTile` type-60).
     #[test]
@@ -13978,7 +14001,7 @@ mod tests {
                 // The check fires on the lowest surviving cell the 3x3 walk
                 // visits ((10,19), whose `CheckJunglePlant` passes the
                 // integrity/masonry scan); `Item.NewItem` sits at the CHECK
-                // cell `i, j` (`WorldGen.cs:48031-48034`), not the snapped
+                // cell `i, j` (`WorldGen.cs:48497-48500`), not the snapped
                 // origin (10,18).
                 x: 10,
                 y: 19,
@@ -13988,8 +14011,8 @@ mod tests {
     }
 
     /// W4-g84: the bulb 238 records the summon request and drops NO item
-    /// (`:48007-48026` — the 238 arm has no `Item.NewItem`; the per-cell
-    /// group is empty :65833). The request survives `noItem` (it sits
+    /// (`:48473-48492` — the 238 arm has no `Item.NewItem`; the per-cell
+    /// group is empty :66469). The request survives `noItem` (it sits
     /// outside the drop gate, the `SpawnThingsFromPot` precedent).
     #[test]
     fn w4_g84_bulb_break_records_the_summon_and_no_item() {

@@ -107,16 +107,19 @@ pub(crate) const FLAG_BOOST_RIGHT: u8 = 1 << 5;
 pub(crate) const BOOSTER_SPEED: f32 = 4.0;
 
 /// The `TrackCollision` result — the C# `BitsByte` flags (`Minecart.cs:47-57`,
-/// filled at :589-955) plus the landing event the C# fired through
-/// `delegatesData` (`Minecart.cs:820-828`, landing sound + 10 sparks). The
-/// condition is internal march state (gated on the C# `flag9` stickiness) and
-/// is not re-derivable by callers, so Phase 3 wires the effects from this flag.
+/// filled at :589-955) plus the landing event count the C# fired through
+/// `delegatesData` (`Minecart.cs:820-828`, landing sound + 10 sparks per
+/// qualifying transition inside the march loop). The condition is internal
+/// march state (gated on the C# `flag9` stickiness) and is not re-derivable by
+/// callers, so Phase 3 wires the effects from this count.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TrackFlags {
     /// The C# `BitsByte` bits 0-5.
     pub bits: u8,
-    /// `Minecart.cs:820-828` — fell onto a rail from a real fall this call.
-    pub landing: bool,
+    /// `Minecart.cs:820-828` — how many times the landing delegates fired this
+    /// call (the C# gate sits inside the march loop, so one call can fire it
+    /// on several transitions; `0` = no landing, `1` = the usual single one).
+    pub landing_count: u8,
 }
 
 impl TrackFlags {
@@ -756,12 +759,13 @@ pub(crate) fn track_collision_with(
                         let rail = rail as usize;
                         // The landing effect gate (`:820-828`): a real fall
                         // (faster than gravity, the origin at least one row
-                        // above) fired the C# sound + 10-spark delegates.
+                        // above) fired the C# sound + 10-spark delegates; the
+                        // gate sits in the march loop, so count every pass.
                         if !sticky
                             && velocity.y > DEFAULT_GRAVITY
                             && fall_start < (position.y / 16.0) as i32 - 1
                         {
-                            result.landing = true;
+                            result.landing_count = result.landing_count.saturating_add(1);
                         }
                         // The pressure trip from above (`:829-832`).
                         if state == TrackState::AboveFront && TRACK_FRAMES[rail].track_type == 1 {
@@ -1131,8 +1135,8 @@ pub(crate) struct CartCue {
 /// `world_sim` drain turns it into the pool slot ([`spawn_spark`]); as of
 /// c0781 the drain-time body rolls are already recorded inline in `wheel_sparks`
 /// ([`SparkBodyRolls`]) so the C# gate/body interleaving is preserved.
-/// `variant` is the row's delegate (`Mount.cs:122`/`:916`/`:1013`/`:1099`/
-/// `:1107`/`:1487`); the base `Sparks` keeps the type-213 body byte-for-byte.
+/// `variant` is the row's delegate (`Mount.cs:122`/`:921`/`:1018`/`:1104`/
+/// `:1112`/`:1492`); the base `Sparks` keeps the type-213 body byte-for-byte.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SparkSpawn {
     pub(crate) pos: Vec2,
@@ -1145,24 +1149,25 @@ pub(crate) struct SparkSpawn {
 }
 
 /// The cart's `MinecartDust` delegate (`MountDelegatesData.MinecartDust`,
-/// `Mount.cs:104`). The base `Sparks` (`DelegateMethods.cs:223-242`) is the
+/// `Mount.cs:104`). The base `Sparks` (`DelegateMethods.cs:224-243`) is the
 /// type-213 wheel spark; the four variants are the unclaimed track-side dust
-/// (research/198, renamed from 67): Fart 51 (`:1099`), Terra-Fart 53 (`:1107`), Mech 11
-/// (`:1487`), Meowmere 33 (`:1013`). Every other cart row keeps `Sparks`
-/// (`SetAsMinecart` `:2751`, the hand-written 6/13/16 rows `:916`/`:1595`/
-/// `:1047`).
+/// (research/198, renamed from 67): Fart 51 (`:1104`, `SparksFart`), Terra-Fart 53
+/// (`:1112`, `SparksTerraFart`), Mech 11 (`:1492`, `SparksMech`), Meowmere 33
+/// (`:1018`, `SparksMeow`). Every other cart row keeps `Sparks`
+/// (`SetAsMinecart` `:2756`, the hand-written 6/13/16 rows `:921`/`:1600`/
+/// `:1052`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SparkVariant {
-    /// `DelegateMethods.Minecart.Sparks` — dust 213 (`:223-242`).
+    /// `DelegateMethods.Minecart.Sparks` — dust 213 (`:224-243`).
     Sparks,
-    /// `SparksFart` — dust 211, alpha 50, scale 0.8 (`:328-346`).
+    /// `SparksFart` — dust 211, alpha 50, scale 0.8 (`:329-347`).
     Fart,
     /// `SparksTerraFart` — a 50% `SparksFart` branch, else dust 107
-    /// (`:348-371`).
+    /// (`:349-372`).
     TerraFart,
-    /// `SparksMech` — dust 260, the 213 body with a +0.5 fadeIn (`:373-392`).
+    /// `SparksMech` — dust 260, the 213 body with a +0.5 fadeIn (`:374-393`).
     Mech,
-    /// `SparksMeow` — the 213 body + the Meowmere shader (`:394-414`, the
+    /// `SparksMeow` — the 213 body + the Meowmere shader (`:395-415`, the
     /// shader is the documented `Dust.shader` drop).
     Meow,
 }
@@ -1171,11 +1176,11 @@ pub(crate) enum SparkVariant {
 /// `Sparks` is the default for every cart row that does not override it.
 pub(crate) fn spark_variant_of(mount_kind: i32) -> SparkVariant {
     match mount_kind {
-        51 => SparkVariant::Fart,      // `:1099`
-        53 => SparkVariant::TerraFart, // `:1107`
-        11 => SparkVariant::Mech,      // `:1487`
-        33 => SparkVariant::Meow,      // `:1013`
-        _ => SparkVariant::Sparks,     // `:2751`/`:916`/`:1595`/`:1047`
+        51 => SparkVariant::Fart,      // `:1104`
+        53 => SparkVariant::TerraFart, // `:1112`
+        11 => SparkVariant::Mech,      // `:1492`
+        33 => SparkVariant::Meow,      // `:1018`
+        _ => SparkVariant::Sparks,     // `:2756`/`:921`/`:1600`/`:1052`
     }
 }
 
@@ -1220,7 +1225,7 @@ struct SparkBodyRolls {
 /// `UnifiedRandom` stream (`DustRng for tr_core::UnifiedRandom`, the C#
 /// `Main.rand` 56-int subtractive generator).
 struct SparkRollRecorder<'a> {
-    rng: &'a mut tr_core::UnifiedRandom,
+    rng: &'a mut dyn tr_core::loot::DropRng,
     vals: [f32; SPARK_BODY_ROLLS],
     len: usize,
 }
@@ -1746,7 +1751,7 @@ fn tick_with_light(
     max_dust_to_draw: i32,
     camera: Vec2,
     screen: Vec2,
-    zoom: f32,
+    _zoom: f32,
     world: &tr_core::World,
     player: DustPlayerSnap,
     show_sandstorm_visuals: bool,
@@ -1781,8 +1786,12 @@ fn tick_with_light(
     pool.update_dust_spawning(
         &tr_core::particles::UpdateCtx {
             max_dust_to_draw,
-            screen_position: camera,
-            screen_height: screen.y * 0.5 / zoom,
+            // `Dust.cs:2420`: `Main.screenPosition.Y + Main.screenHeight` —
+            // the unscaled top-left (`camera - screen * 0.5`, `Main.cs:64278`)
+            // and the raw backbuffer height (`Camera.UnscaledSize`), so the
+            // bottom is `camera.y + screen.y * 0.5` independent of zoom.
+            screen_position: camera - screen * 0.5,
+            screen_height: screen.y,
         },
         rng,
         spawn_ctx,
@@ -1977,11 +1986,23 @@ fn spark_origin_offset(scale: f32, zoom: f32, rot: f32) -> [f32; 2] {
 }
 
 /// `Lighting.GetColor` (`Lighting.cs:228-248`) over the raw engine colour:
-/// `(int)(channel * GlobalBrightness * 255)`, clamped to 255, alpha 255.
+/// `(int)(channel * GlobalBrightness * 255)`, clamped to 255 (upper bound
+/// only — a negative channel is not clamped and bit-packs through the shift/or
+/// exactly as the C# `PackedValue`), alpha 255.
 fn spark_light_color(raw: [f32; 3], brightness: f32) -> tr_core::particles::Color {
     let num = brightness * 255.0;
-    let byte = |v: f32| ((v * num) as i32).min(255).max(0) as u8;
-    tr_core::particles::Color::new(byte(raw[0]), byte(raw[1]), byte(raw[2]), 255)
+    let chan = |v: f32| {
+        let n = (v * num) as i32;
+        if n > 255 { 255 } else { n }
+    };
+    let (num2, num3, num4) = (chan(raw[0]), chan(raw[1]), chan(raw[2]));
+    let packed = (num2 | (num3 << 8) | (num4 << 16) | -16777216i32) as u32;
+    tr_core::particles::Color::new(
+        (packed & 0xFF) as u8,
+        ((packed >> 8) & 0xFF) as u8,
+        ((packed >> 16) & 0xFF) as u8,
+        (packed >> 24) as u8,
+    )
 }
 
 /// `Main.cs:40082`: `newColor == Color.Black` — XNA `Color.Black` is
@@ -3885,12 +3906,12 @@ mod tests {
             if (magnet.x / 16.0) as i32 == 34 {
                 over_gap = true;
                 assert!(!flags.on_track(), "the gap is not a rail");
-                assert!(!flags.landing, "no landing event over a gap");
+                assert_eq!(flags.landing_count, 0, "no landing event over a gap");
                 assert_eq!(velocity.y, 0.0, "the gap injects no gravity");
             } else if over_gap && (magnet.x / 16.0) as i32 >= 35 {
                 re_landed = true;
                 assert!(flags.on_track(), "the run resumes on the far side");
-                assert!(!flags.landing);
+                assert_eq!(flags.landing_count, 0);
             }
         }
         assert!(over_gap && re_landed);
@@ -3927,7 +3948,7 @@ mod tests {
             0,
             false,
         );
-        assert!(flags.landing, "the fall onto the rail fires the event");
+        assert!(flags.landing_count > 0, "the fall onto the rail fires the event");
         assert!(flags.on_track());
         assert_eq!(velocity.y, 0.0, "the snap levels the fall");
         assert!(
@@ -3950,7 +3971,7 @@ mod tests {
             16,
             false,
         );
-        assert!(!flags.landing, "no fall origin, no landing event");
+        assert_eq!(flags.landing_count, 0, "no fall origin, no landing event");
         assert!(flags.on_track());
     }
 
@@ -4397,6 +4418,31 @@ mod tests {
             0,
             "the −0.2 shrink crosses the 0.1 floor"
         );
+    }
+
+    /// c6769/c6770 — the `Dust.cs:2420` bottom kill is `Main.screenPosition.Y +
+    /// Main.screenHeight` = `camera.y + screen.y * 0.5`, independent of zoom
+    /// (the unscaled top-left + backbuffer height, `Main.cs:64278-64281`).
+    #[test]
+    fn dust_bottom_kill_is_zoom_independent() {
+        let cam = Vec2::ZERO;
+        let screen = Vec2::new(1600.0, 900.0);
+        // y = 300 sits inside the visible lower half at zoom 2 (bottom 450):
+        // the zoom-divided bottom (225) would have killed it early.
+        let mut pool = tr_core::particles::DustPool::new();
+        spark_slot(&mut pool, 0, 0.0, |d| {
+            d.position.y = 300.0;
+            d.no_gravity = true;
+        });
+        tick(&mut pool, &mut tr7(), 6000, cam, screen, 2.0, &tworld(), 0.0, true);
+        assert_eq!(live_type(&pool, 213), 1, "inside the zoom-independent bottom");
+        let mut pool = tr_core::particles::DustPool::new();
+        spark_slot(&mut pool, 0, 0.0, |d| {
+            d.position.y = 451.0;
+            d.no_gravity = true;
+        });
+        tick(&mut pool, &mut tr7(), 6000, cam, screen, 2.0, &tworld(), 0.0, true);
+        assert_eq!(live_type(&pool, 213), 0, "below camera.y + screen.y/2 dies");
     }
 
     /// DW-2.1/2.3 — the sparks tick is the shared `Dust.UpdateDust` loop with
@@ -5054,9 +5100,11 @@ mod tests {
             spark_light_color([0.5, 0.5, 0.5], 1.0),
             Color::new(127, 127, 127, 255)
         );
+        // Lighting.cs:231-248: Z=-0.5 -> num4 = -153 -> packed 0xFF67FFFF
+        // (only the > 255 upper clamp exists; B = 0x67 = 103).
         assert_eq!(
             spark_light_color([1.0, 2.0, -0.5], 1.2),
-            Color::new(255, 255, 0, 255)
+            Color::new(255, 255, 103, 255)
         );
         // Main.cs:40082: Color.Black is (0, 0, 0, 255), not transparent.
         assert!(dust_black_kill(Color::new(0, 0, 0, 255)));

@@ -140,7 +140,7 @@ fn draw_bubble(
             match span.kind {
                 // `UniqueDraw` boxes (`ChatManager.cs:138-148`): the shadow
                 // pass skips the item icon (`Color.Black`) but keeps its box.
-                crate::chat::ChatSnippetKind::Glyph(_) => x += 26.0,
+                crate::chat::ChatSnippetKind::Glyph { .. } => x += 26.0,
                 crate::chat::ChatSnippetKind::Item => x += 24.0,
                 _ => {
                     x += text::hud_text_run(
@@ -159,7 +159,7 @@ fn draw_bubble(
     let mut x = pos.x;
     for span in spans {
         match span.kind {
-            crate::chat::ChatSnippetKind::Glyph(_) => x += 26.0,
+            crate::chat::ChatSnippetKind::Glyph { .. } => x += 26.0,
             crate::chat::ChatSnippetKind::Item => {
                 super::draw_chat_item_icon(r, lookups, span, x, pos.y, 1.0);
                 x += 24.0;
@@ -220,7 +220,7 @@ fn snippets_size(lookups: &Lookups, spans: &[crate::chat::ChatSpan]) -> Vec2 {
                 h = h.max(y + line_h);
                 x += 24.0;
             }
-            crate::chat::ChatSnippetKind::Glyph(_) => {
+            crate::chat::ChatSnippetKind::Glyph { .. } => {
                 w = w.max(x + 26.0);
                 h = h.max(y + line_h);
                 x += 26.0;

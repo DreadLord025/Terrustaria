@@ -262,10 +262,11 @@ impl App {
     /// W4-f30 — `NPCChatPanel.OverrideChatTextWithShenanigans`
     /// (`NPCChatPanel.cs:195-213`): the Dryad's cola reminder + the post-gift
     /// reroll state machine. The C# runs it in the panel's `PrepareText`
-    /// (per draw); the port folds it into the per-frame update. The reroll
-    /// arm (`:206`) re-rolls `GetChat()` — the chat context is built from the
-    /// LIVE state, the same inputs the `talk_to_npc` open arm feeds
-    /// (`world_sim/npcs.rs`).
+    /// from `Main.GUIChatDraw` (draw time, after the whole update); the port
+    /// calls it from `frame_draw_side_state` at that draw-time slot
+    /// (c1822/c1823). The reroll arm (`:206`) re-rolls `GetChat()` — the
+    /// chat context is built from the LIVE state, the same inputs the
+    /// `talk_to_npc` open arm feeds (`world_sim/npcs.rs`).
     pub(super) fn update_dryad_chat_override(&mut self) {
         if self.talk_npc.is_none() {
             self.chat_text_override = None;
@@ -427,16 +428,6 @@ impl App {
     /// filter's `RecipeFilterHack` gate).
     fn world_step_head(&mut self) {
     self.game_update_count = self.game_update_count.wrapping_add(1);
-    // `Main.UpdateCreativeGameModeOverride` (`Main.cs:16847` → `:17294-
-    // 17305`): once per game update, the Journey difficulty slider's
-    // strength becomes `Main._gameModeDifficultyOverride`; outside a
-    // Journey world it clears (the world's own GameMode answers). The
-    // port's Journey stand-in is the session difficulty (the same one
-    // `journey_available` reads — a Journey character only joins a
-    // Journey world, `UIWorldSelect.cs:177-180`).
-    self.game_mode_difficulty_override = self
-        .creative_powers
-        .game_mode_difficulty_override(self.active_player_difficulty() == 3);
     // `WorldUpdateStepper.DrawnThisUpdate = false` at the step
     // head (`Main.cs:18027`, right after `_gameUpdateCount++` at `:18026`).
     self.stepper.drawn_this_update = false;
@@ -1986,6 +1977,15 @@ impl App {
     /// orchestrator the S1-B-1 order pin walks. Every gate arm is the
     /// branch's own, unchanged.
     pub(super) fn update_world_frame(&mut self, dt: f32, screen: Vec2) {
+        // `Main.UpdateCreativeGameModeOverride()` (`Main.cs:17122` → body
+        // `:17569-17580`): EVERY DoUpdate runs it ABOVE the focus return and
+        // the pause gate, resetting `_gameModeDifficultyOverride` and reading
+        // the Journey difficulty slider only while `!gameMenu && IsJourneyMode`
+        // (`Main.cs:2833`: `GameMode == 3` — the world's game mode, not the
+        // session/player difficulty).
+        self.game_mode_difficulty_override = self
+            .creative_powers
+            .game_mode_difficulty_override(self.world.game_mode == 3);
         // `DoUpdate_HandleChat` (`Main.cs:17434`) runs before the
         // `CanPauseGame` return (`:17469-17475`): the scroll poll and the
         // Backspace repeat machine keep ticking under an auto-pause (F8).
@@ -2180,7 +2180,6 @@ impl App {
     // frame, exactly where the original runs it (inside the draw pass).
     // E6-12: sample the C# find flag before DrawBG decrements the counter.
     let waterfall_forced = self.bg_instant == 10;
-    self.update_bg_visibility();
             // `Main.DoDraw_UpdateCameraPosition` (`Main.cs:62590-62649`, S1-B-4):
             // the camera snaps/lerps/clamps at DRAW time, ahead of every read
             // this frame's render makes of it — the update half above kept the
@@ -2190,6 +2189,13 @@ impl App {
             let mut camera_state = std::mem::take(&mut self.camera_state);
             crate::world_sim::camera::update_camera_at_draw(self, &mut camera_state);
             self.camera_state = camera_state;
+            // c1903/c1904: `Main.DrawBG` (`Main.cs:65697-65770`, called from
+            // DoDraw after `DoDraw_UpdateCameraPosition` at `:63536` and
+            // `FindWaterfalls` at `:63545`) computes the preferred forest BG
+            // style from the UPDATED camera and decrements
+            // `instantBGTransitionCounter`; run the cross-fade here, with the
+            // `waterfall_forced` sample already taken before the decrement.
+            self.update_bg_visibility();
             // `Main.cs:63545`: `FindWaterfalls(instantBGTransitionCounter ==
             // 10)` right after the draw-time camera update (E6-12 — the scan
             // now runs once per drawn frame, not on the 60 Hz accumulator).

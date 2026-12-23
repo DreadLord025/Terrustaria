@@ -34,13 +34,18 @@
 //!   placed).
 //!
 //! Deviations: `ShapeData` is a .NET `HashSet<Point16>` whose iteration order
-//! is unspecified — the port pins insertion order; the RNG-free outline chain
-//! is outcome-independent of it (a converted cell fails `OnlyTiles(53)` on
-//! any later visit), the larva Smooth chain is order-dependent in C# itself.
+//! is unspecified — the port pins insertion order; the outline chain's
+//! tile/wall kinds are outcome-independent of it (a converted cell fails
+//! `OnlyTiles(53)` on any later visit), but `PlaceWall(187)` →
+//! `SquareWallFrame(resetFrame: true)` pulls a framing reset roll from the
+//! pass stream per walled cell, so the framing variants (and the stream
+//! position) follow the walk order — as in C#'s insertion-order HashSet. The
+//! larva Smooth chain is order-dependent in C# itself.
 //! `Actions.PlaceWall`'s `WorldGen.SquareWallFrame` (self + four neighbours,
 //! `Actions.cs:536-547`) and the pit's per-cell `SquareWallFrame(x, j-1)/(x, j)`
-//! (`PitEntrance.cs:38-43`) run through `framing::reframe_walls_area`; the
-//! end-of-pass `desert.rs::cleanup_area` stays the C# `CleanupArea` reframe.
+//! (`PitEntrance.cs:38-43`) run through `framing::reframe_walls_area_with_rng`
+//! on the pass stream; the end-of-pass `desert.rs::cleanup_area` stays the C#
+//! `CleanupArea` reframe.
 
 use crate::tile::Tile;
 use crate::wiring::WireColor;

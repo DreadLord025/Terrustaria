@@ -1282,6 +1282,9 @@ pub fn draw_hud(
     // predicate. Suppresses hover highlights/tooltips and icon presses while an
     // item is in use.
     ignore_mouse_interface: bool,
+    // `Main.LocalPlayerHasPendingInventoryActions()` (`Main.cs:43731-43738`):
+    // the quick-stack/sort hover gate (`:41842`/`:41878`; c0743).
+    pending_inventory_actions: bool,
 ) {
     let zoom = zoom / ui_scale.max(1e-6);
     // `Main.LocalPlayer.hasRainbowCursor` (`Player.cs:2002`, cleared in
@@ -1920,9 +1923,10 @@ pub fn draw_hud(
             buff_right_click,
             vampire_seed,
             map_style,
-            // c23069/c23072 — `PlayerInput.IgnoreMouseInterface`: the misc
+            // c23069/c23072 - `PlayerInput.IgnoreMouseInterface`: the misc
             // page's `DrawBuffIcon` hover/cancel block is gated on it.
             ignore_mouse_interface,
+            pending_inventory_actions,
         );
         // The buttons' hover-edge ticks (`DoStatefulTickSound`, `Main.cs:3244`)
         // — played after the chest panel's audio borrow ends.
@@ -4863,7 +4867,7 @@ pub fn draw_chat(
             let mut x = 88.0 * s;
             for span in &input_spans {
                 match span.kind {
-                    crate::chat::ChatSnippetKind::Glyph(_) => x += 26.0 * s,
+                    crate::chat::ChatSnippetKind::Glyph { .. } => x += 26.0 * s,
                     // c2545: shadow pass skips the item icon (`Color.Black`) but
                     // keeps the 24 px box (`ItemTagHandler.cs:42-49`).
                     crate::chat::ChatSnippetKind::Item => x += 24.0 * s,
@@ -4886,7 +4890,7 @@ pub fn draw_chat(
         let mut x = 88.0 * s;
         for span in &input_spans {
             match span.kind {
-                crate::chat::ChatSnippetKind::Glyph(_) => {
+                crate::chat::ChatSnippetKind::Glyph { .. } => {
                     x += 26.0 * s;
                     continue;
                 }
@@ -4946,7 +4950,7 @@ pub fn draw_chat(
                 match span.kind {
                     // `ChatManager.cs:138-148`: the glyph's `UniqueDraw` is
                     // 26*scale; the row advance must match the wrap (F12).
-                    crate::chat::ChatSnippetKind::Glyph(_) => x += 26.0 * s,
+                    crate::chat::ChatSnippetKind::Glyph { .. } => x += 26.0 * s,
                     // c2545: the shadow pass passes `Color.Black`, so
                     // `ItemSnippet.UniqueDraw` skips the icon (`color !=
                     // Color.Black`, `ItemTagHandler.cs:42`) but keeps the
@@ -4969,7 +4973,7 @@ pub fn draw_chat(
         let mut x = ax;
         for span in spans {
             match span.kind {
-                crate::chat::ChatSnippetKind::Glyph(_) => {
+                crate::chat::ChatSnippetKind::Glyph { .. } => {
                     x += 26.0 * s;
                     continue;
                 }

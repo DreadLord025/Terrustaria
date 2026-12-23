@@ -50,7 +50,9 @@
 //!   golem body arm's precedent); the flags struct keeps the gate
 //!   complete for the pure witnesses. While `target == 255` (the
 //!   reserved empty slot the attached head spawns with) the arm uses
-//!   that slot's false zone flags and (0,0) centre, per `NPC.cs:31396`;
+//!   that slot's false zone flags and centre (10, 21) (the default
+//!   `new Player()` 20x42 box at (0,0), `Player.cs:56763-56766`), per
+//!   `NPC.cs:31396`;
 //!   the GLOBAL `Main.getGoodWorld` term (`:31392-31395`) still rides
 //!   the live world (the empty slot only owns the zones and centre).
 //! - `this.noTileCollide = true` (`:31400`): the port models it as the
@@ -59,11 +61,16 @@
 //! - `StrikeNPCNoInteraction(9999, 0f, 0)` (`:31403`) is ported through
 //!   `StrikeNPC_Inner`'s damage line (`NPC.cs:82220-82232`): the head
 //!   takes `9999 - defense * 0.5 = 9989` (defense 20, `:12226`) per tick
-//!   and dies on the third tick (25000 -> 15011 -> 5022 -> 0); the
+//!   and dies on the third tick (25000 -> 15011 -> 5022 -> -4967: the
+//!   `life -= num` at `:82368` is unclamped); the
 //!   `Damage >= 9999 && owner == 255` flag (`:82220`) only suppresses the
 //!   damage tracker/text, not the hp loss. `justHit = true` and the low
-//!   net-update flag ride along; the arm returns before any velocity or
-//!   counter write, and the caller's death pass owns removal at hp <= 0.
+//!   net-update flag ride along; the arm returns before any counter write
+//!   but still runs the `UpdateNPC` tail the C# executes after `AI()`
+//!   (the 0.005 vx dead-band + `position += velocity`, `:91712-91742`)
+//!   and queues the `HitEffect` dust 148 (`:86059-86067`) + `NPCHit4`
+//!   (`:82543-82546`); the caller's death pass owns removal / the 249
+//!   detach at hp <= 0 in the same tick.
 //! - `Main.netMode != 1` (`:31463`/`:31519`/`:31568`/`:31595`): the port
 //!   is single-player-hostile — the shots always request.
 //! - `GetSpawnSource_ForProjectile()`: unported spawn-source tracking,
@@ -126,15 +133,14 @@ pub fn balance_factor(flags: Style46Flags, player_center_y: f32, world_surface: 
 
 /// `NPC.AI()`'s aiStyle-46 arm (`NPC.cs:31389-31611`) — the attached
 /// Golem head's whole tick. `world.golem_present/golem_x/golem_y` carry
-/// `NPC.golemBoss` + `Main.npc[golemBoss].Center` (the sim's pre-pass
-/// snapshot, `NPC.cs:19558`). KNOWN CROSS-FILE GAP (audit 3 c1117 /
-/// a09-082): that snapshot is the body's end-of-previous-tick centre,
-/// while the C# arm reads `Main.npc[golemBoss].Center` live after the
-/// lower-slot body's `position += velocity` (`NPC.cs:91737`) in the same
-/// tick, so the tether here is one body-move stale; fixing it needs the
-/// caller's per-slot anchor write in `world_sim/npcs.rs`, not this module
-/// (the fists' `golem_vx/vy` term is aiStyle-47 only, `World.golem_vx`'s
-/// doc).
+/// `NPC.golemBoss` + `Main.npc[golemBoss].Center` (the sim's anchor,
+/// `NPC.cs:19558`). The C# arm reads `Main.npc[golemBoss].Center` live
+/// after the lower-slot body's `position += velocity` (`NPC.cs:91737`);
+/// audit 4 c25688 closes the old one-tick lag by re-stamping the anchor
+/// from the live pool at each Golem family slot turn in
+/// `world_sim/npcs.rs` before that slot's AI (lower slots are already
+/// post-integration, so the tether sees the same-tick centre). (The
+/// fists' `golem_vx/vy` term is aiStyle-47 only, `World.golem_vx`'s doc.)
 pub fn golem_head_step(
     npc: &mut Npc,
     world: &World,
@@ -146,7 +152,8 @@ pub fn golem_head_step(
     // `:31391-31399` — the balance factor reads `Main.player[this.target]`.
     // The attached head spawns with `target = 255`, the reserved EMPTY
     // player (`NPC.cs:262`/`:5253`/`:19575`), whose zone flags are
-    // both false and whose centre is the (0,0) default: the enrage `*2`
+    // both false and whose centre is the (10, 21) default (20x42 new
+    // Player at (0,0)): the enrage `*2`
     // therefore rides EVERY opening tick until the first `TargetClosest`
     // inside the phase-0 fire block (`:31451`). The `+3` good-world term
     // is GLOBAL (`Main.getGoodWorld`, `:31392-31395`), independent of the
@@ -178,9 +185,12 @@ pub fn golem_head_step(
     // and the `Damage >= 9999 && owner == 255` flag only suppresses the
     // damage text/tracker — there is NO instant-kill branch. The 25000-HP
     // head therefore survives two ticks and dies on the third
-    // (25000 -> 15011 -> 5022 -> 0). The arm returns before any velocity
-    // or counter write on each of those ticks; the caller's retirement
-    // pass owns removal once hp <= 0.
+    // (25000 -> 15011 -> 5022 -> -4967: `life -= num` has NO floor,
+    // `NPC.cs:82368`). The `return` at `:31404` exits only `AI()`;
+    // `UpdateNPC` still runs the tail after it: the 0.005 vx dead-band and
+    // `position += velocity` (`NPC.cs:91712-91742`, the head is
+    // noTileCollide), so the dying head keeps drifting with its retained
+    // velocity on each strike tick.
     if !world.golem_present {
         let mut dmg = tr_core::damage::strike_npc_damage(9999, npc.defense(), false);
         if npc.red_hat_skeletron_adjustments_enabled() {
@@ -191,10 +201,33 @@ pub fn golem_head_step(
         }
         let dmg = dmg.max(1);
         if !npc.immortal {
-            npc.hp = (npc.hp - dmg).max(0);
+            // `NPC.cs:82368` — unclamped `life -= num` (death is `hp <= 0`).
+            npc.hp -= dmg;
         }
         npc.just_hit = true;
+        // `NPC.cs:81488` -> `HitEffect`: live strikes burst dust 148
+        // (`:86059-86067`, x100 * dmg / lifeMax); the lethal tick's 249
+        // detach is owned by the sim death pass (`:86068-86073`).
+        if npc.hp > 0 {
+            npc.capture_hit_dust(dmg, 0);
+        }
+        // `NPC.cs:82543-82546` — `SoundEngine.PlaySound(HitSound, position)`:
+        // type 246's HitSound is NPCHit4 (`NPC.cs:12228`).
+        if let Some(cue) = npc.strike_hit_cue(rng) {
+            let cue = match cue {
+                crate::npc::NpcHitCue::Kind(name) => crate::npc::NpcSoundCue::KindHit(name),
+                crate::npc::NpcHitCue::Voice(name) => crate::npc::NpcSoundCue::VoiceHit(name),
+            };
+            npc.wants_sound.push(crate::npc::NpcSoundRequest {
+                cue,
+                x: npc.x,
+                y: npc.y,
+            });
+        }
         npc.net_update_low = true;
+        // `NPC.cs:91712-91715` + `:91735-91737` — the post-AI `UpdateNPC`
+        // tail: the 0.005 vx dead-band, then `position += velocity`.
+        npc.integrate_no_tile_collide(world);
         return;
     }
     let (w, _h) = npc.size();
@@ -524,13 +557,15 @@ mod tests {
         assert_eq!(head.ai[1], 33.0, "the pin lifts after the fade");
     }
 
-    /// `NPC.cs:31401-31405` + `:82220-82232` - golemBoss < 0: the 9999
-    /// StrikeNPCNoInteraction deals 9999 - 20 * 0.5 = 9989 (defense 20,
-    /// `:12226`), so the 25000-HP head survives two ticks and dies on the
-    /// third (25000 -> 15011 -> 5022 -> 0), returning before any velocity
-    /// or counter write / integration on each tick.
+    /// `NPC.cs:31401-31405` + `:82352-82369` + `:91712-91742` - golemBoss < 0:
+    /// the 9999 StrikeNPCNoInteraction deals 9999 - 20 * 0.5 = 9989 (defense
+    /// 20, `:12226`), so the 25000-HP head survives two ticks and dies on the
+    /// third (25000 -> 15011 -> 5022 -> -4967, `life -= num` is unclamped);
+    /// the `return` exits only `AI()`, so UpdateNPC's 0.005 vx dead-band and
+    /// `position += velocity` still run on every strike tick (no counter
+    /// write), and the hit tail queues dust 148 + NPCHit4.
     #[test]
-    fn s1_d_3_s46_the_body_gone_arm_kills_without_moving() {
+    fn s1_d_3_s46_the_body_gone_arm_kills_while_drifting() {
         let (mut w, player, mut head) = docked();
         w.golem_present = false;
         head.x += 50.0;
@@ -538,16 +573,29 @@ mod tests {
         head.ai[1] = 7.0;
         let mut rng = UnifiedRandom::new(1);
         let x0 = head.x;
-        for (tick, want_hp) in [15011, 5022, 0].into_iter().enumerate() {
+        for (tick, (want_hp, want_x)) in [(15011, x0 + 3.0), (5022, x0 + 6.0), (-4967, x0 + 9.0)]
+            .into_iter()
+            .enumerate()
+        {
             golem_head_step(&mut head, &w, &player, flags(), &mut rng);
             assert_eq!(head.hp, want_hp, "the 9989 strike, tick {}", tick + 1);
             assert_eq!(head.vx, 3.0, "no velocity write before the return");
             assert_eq!(head.ai[1], 7.0, "no counter write");
-            assert_eq!(head.x, x0, "no integration");
+            assert_eq!(head.x, want_x, "the post-AI position += velocity");
             assert!(head.just_hit, "StrikeNPC_Inner sets justHit (:82258)");
             assert!(head.net_update_low, "NetUpdateLowPriority (:82221)");
         }
-        assert_eq!(head.hp, 0, "the third strike kills");
+        assert_eq!(head.hp, -4967, "the third strike is unclamped (:82368)");
+        assert_eq!(
+            head.wants_hit_dust.len(),
+            2,
+            "only the two live ticks queue dust 148"
+        );
+        assert_eq!(
+            head.wants_sound.len(),
+            3,
+            "NPCHit4 (:82543-82546) on every strike tick"
+        );
     }
 
     /// `NPC.cs:31603-31610` — the tail gate is life < lifeMax / 2

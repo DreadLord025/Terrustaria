@@ -1,51 +1,27 @@
-//! W4-d38 — the catchable critters' `AI_007_TownEntities` walk subset
-//! (`NPC.cs:53578-56198`) for the Squirrel (299), the Mouse (300), the
-//! BunnySlimed (303) and the BunnyXmas (337). All four are
-//! `NPCID.Sets.TownCritter` (`NPCID.cs:4827`); the Squirrel is also
-//! `CritterThatCanTurnOnPlayers` (`:4781`). The full town machine (housing,
-//! doors, talking, sitting, the danger scan) is the town NPCs' system; the
-//! critters ride its wander/hop core, ported here as the documented subset
-//! (the `update_guide` walk-subset precedent, extended with the C#'s actual
-//! idle/walk state machine + the TownCritter hop boost).
+//! `AI_007_TownEntities`'s danger scan + danger response
+//! (`NPC.cs:54092-54236`), shared by every `NPCID.Sets.TownCritter` kind
+//! the port builds (`NPCID.cs:4827`).
 //!
-//! The state axis (`ai[0]`): 0 idle (the X deadband decay, the `ai[1]`
-//! countdown → the walk start), 1 walk (the per-type cap/accel ladder, the
-//! ledge hop, the stuck-flip). The C#'s `ai[1]` idle/walk durations draw
-//! `Main.rand` — the caller's `UpdateNPCs` stream (`Main.cs:18047`):
-//! * idle → walk (`:54344-54377`): `Next(300)` for the 200+ walk duration,
-//!   then (TownCritter) `Next(200, 400)` added. `GetWalkPrediction` returns
-//!   `avoidFalling = false` for every TownCritter (`:56338-56345`), so the
-//!   `else` flip idle (60+`Next(120)`) is unreachable and never draws.
-//! * the stuck-flip (`:54852-54868`): `Next(300)` + (TownCritter)
-//!   `Next(200, 400)`, the direction + velocity flip.
-//! * walk → idle (`:54440-54455`): `Next(300)`, then the TownCritter
-//!   `-Next(100)` (the `:54447` subtraction), `localAI[3] = 60`.
-//! * the state-8 exit (`:54915-54922`): `Next(60)` for the 60+ idle,
-//!   `Next(60)` for the 30+ `localAI[3]`.
+//! `NPC.cs:20884` `AI_007_TownEntities();` is ONE function for every
+//! aiStyle-7 kind, and the port runs it in two live machines:
+//! `npc_ai_town::town_npc_ai` (the full arm — the Squirrel 299, the Mouse
+//! 300, the GoldMouse 447, the BunnySlimed 303, the BunnyXmas 337 and the
+//! other `ai_007_town_family` kinds) and
+//! `npc_ai_town_critter::town_critter_step` (the focused Frog/Duck/
+//! DuckWhite/scorpion/gold-pair subset). Both read the same pre-stamped
+//! [`Npc::critter_danger`] field and call the same [`danger_flee`].
 //!
-//! The per-type walk rows (`:54488-54529`): the Squirrel cap 1.5 / accel
-//! 0.07 (`:54495-54498`); the Mouse (flag8, `:54064`) cap 2 / accel 1
-//! (`:54525-54529`); the bunnies the default cap 1 / accel 0.07. The ledge
-//! hop is `velocity.Y = -6f` (`:54717`), boosted ×1.2 on the takeoff tick for
-//! any wet critter (`:54813-54816`) and again for the TownCritter
-//! (`:54817-54820`, the Mouse excluded by `!flag8`; a wet TownCritter takes
-//! both).
-//!
-//! I6-9: the danger scan (`flag16`/`flag17`, `:54092-54168`) IS wired —
-//! the sim's slot pre-pass stamps [`crate::npc::Npc::critter_danger`] with
-//! the nearer hostile side (the per-NPC `&mut self` step cannot see its
-//! siblings), and [`critter_ai`] runs the `flag17`-and-not-talking arm
-//! (`:54165-54236`): a scan hit sets the 120+Next(120) walk state and faces
-//! AWAY from the nearer threat; a walking critter re-faces the same way.
-//! `PrettySafe` is -1 for every ported critter, so the `:54190` override
-//! never fires.
-//!
-//! a04-s145-2: the same pre-pass gate ([`is_critter_kind`]) covers the
-//! aiStyle-7 town critters too (361/362/364/366/367, `NPC.cs:54092-54142`),
-//! and the response arm is the shared [`danger_flee`] (extracted from
-//! [`critter_ai`] with an unchanged draw count).
-//! `npc_ai_town_critter::town_critter_step` now runs the identical code off
-//! the same stamped field (its `flag17 = false` fold is retired).
+//! * [`danger_scan`] (`:54092-54142`) folds the sibling `Main.npc[]` loop
+//!   into the sim's slot pre-pass (`world_sim/npcs.rs` filters on
+//!   [`is_critter_kind`]): the nearer hostile side (`num14`), the Squirrel
+//!   `CritterThatCanTurnOnPlayers` exemption (`:54096`),
+//!   `DangerDetectRange` -1 → 200 and the stinky-player fallback
+//!   (`:54143-54168`).
+//! * [`danger_flee`] (`:54165-54236`) is the `flag17 && !flag5` response:
+//!   the state-8 re-entry (`:54177-54186`), the
+//!   `ai[0]`-not-in-{10,12,13,14,15} guard (`:54188`), the
+//!   `GetWalkPrediction` fresh-walk arm (`:54194-54228`) and the walking
+//!   re-face (`:54230-54234`).
 //!
 //! Deliberate stand-ins (recorded in ANALYSIS): the housing/teleport-home,
 //! door-bash, talk and sit states are the town system (not the critters'

@@ -10757,35 +10757,35 @@ mod tests {
     fn the_executed_pipeline_is_120_named_steps() {
         let names = executed_pass_names();
         // WORLDGEN-CAVES: + `surface caves` (vanilla "Surface Caves",
-        // `WorldGen.cs:12162`) between `dirt-in-stone blobs` and `wavy caves`.
-        // M5-TEMPLE: + `temple part 2` (vanilla "Temple", `WorldGen.cs:17701`)
-        // and + `lihzahrd altar` (vanilla "Lihzahrd Altars", `:21943`).
+        // `WorldGen.cs:12202`) between `rock layer caves` and `wavy caves`.
+        // M5-TEMPLE: + `temple part 2` (vanilla "Temple", `WorldGen.cs:17823`)
+        // and + `lihzahrd altar` (vanilla "Lihzahrd Altars", `:22130`).
         // M5-STRUCT-5: + `spider caves` + `gem caves` + `moss` + `webs and
-        // honey` (vanilla `:17469` / `:17542` / `:17587` / `:19995`).
+        // honey` (vanilla `:17469` / `:17542` / `:17587` / `:20157`).
         // M5-DESERT-structures: + `dunes` + `full desert` (vanilla `:11551` /
-        // `:12500`).
+        // `:12543`).
         // M5-SEED-1: + `wavy caves` + `constant lava layer` + `seed finish`.
         // S1-K-2 wave A: + `mahogany trees` (vanilla "Micro Biomes",
-        // `WorldGen.cs:21105`). The Micro Biomes family sits at its vanilla
-        // slot (`:20901`), after `cave walls` (`:17711`) and before
-        // `settle liquids again` (`:21246`).
+        // `WorldGen.cs:21068` block; the `MahoganyTreeBiome` call at `:21278`).
+        // The Micro Biomes family sits at its vanilla slot (`:21068`), after
+        // `cave walls` (`:17833`) and before `settle liquids again` (`:21423`).
         // S1-K-2 wave B: + `mining explosives` (vanilla "Micro Biomes",
-        // `WorldGen.cs:21066`) between `campsites` and `mahogany trees`.
+        // `WorldGen.cs:21238`) between `campsites` and `mahogany trees`.
         // S1-K-2 wave C: + `thin ice` (vanilla "Micro Biomes",
-        // `WorldGen.cs:20941`), ahead of the pipeline-2010 shrine pair.
+        // `WorldGen.cs:21113`), ahead of the pipeline-2010 shrine pair.
         // W4-c29: + `dead man's chests` (vanilla "Micro Biomes",
-        // `WorldGen.cs:20916`) before `thin ice` (the block runs first).
+        // `WorldGen.cs:21089`) before `thin ice` (the block runs first).
         // W4-d105 lane 5: + `guide` (vanilla "Guide", `WorldGen.cs:19847`)
         // between `living trees` and `trees`, + `sunflowers` (vanilla
-        // "Sunflowers", `:19898`) between `guide` and `trees`, + `herbs`
-        // (vanilla "Herbs", `:19964`) between `trees` and `surface flora`,
-        // + `dye plants` (vanilla "Dye Plants", `:19981`) between `herbs`
-        // and `surface flora`, + `flowers` (vanilla "Flowers", `:20447`)
+        // "Sunflowers", `:20060`) between `guide` and `trees`, + `herbs`
+        // (vanilla "Herbs", `:20126`) between `trees` and `surface flora`,
+        // + `dye plants` (vanilla "Dye Plants", `:20143`) between `herbs`
+        // and `surface flora`, + `flowers` (vanilla "Flowers", `:20609`)
         // between `vines` and `muds walls in jungle`, + `mushrooms`
-        // (vanilla "Mushrooms", `:20599`) after `flowers`, + `random gems`
-        // (vanilla "Random Gems", `:20729`) after `mushrooms`, + `moss
-        // grass` (vanilla "Moss Grass", `:20769`) after `random gems`,
-        // + `larva` (vanilla "Larva", `:20868`) after `muds walls in
+        // (vanilla "Mushrooms", `:20761`) after `flowers`, + `random gems`
+        // (vanilla "Random Gems", `:20891`) after `mushrooms`, + `moss
+        // grass` (vanilla "Moss Grass", `:20932`) after `random gems`,
+        // + `larva` (vanilla "Larva", `:21035`) after `muds walls in
         // jungle`.
         // The 120 decomposition (`WorldGen.AddPasses`, 11536-22689, 109
         // AddGenerationPass calls; 112 grep hits minus the 3 overload
@@ -10835,26 +10835,29 @@ mod tests {
         let count = sorted.len();
         sorted.dedup();
         assert_eq!(sorted.len(), count, "step names must be unique");
-        // The order: the pre-scaffold generate() call order with the two
-        // M5-BIOME phase-3 insertions тАФ `mud caves to grass` right after
-        // `jungle` (vanilla `:12466` тЖТ `:12468`) and `dirt to mud` between
-        // `dirt-in-stone blobs` and `ash blobs` (satisfies the vanilla
-        // DirtToMud < Shinies and DirtToMud < Underworld relative pairs) тАФ
-        // the phase-4 move of `evil` to its vanilla slot between
-        // `ores and gems`/Shinies (`:13244`) and `liquids`/Lakes (`:14624`),
-        // the three phase-5 insertions тАФ `wet jungle` right after
-        // `altars` (vanilla `:15836` тЖТ `:15898`), `jungle plants` right
-        // after `mushroom and jungle plants` (vanilla `:20122` тЖТ `:20165`)
-        // and `muds walls in jungle` between `vines` and `floating islands`
-        // (vanilla `:20193` тЖТ `:20813`) тАФ the four M5-STRUCT-5 cave
-        // decorations (`spider caves` + `gem caves` + `moss` between `chests`
-        // and `altars`, vanilla `:17245` тЖТ `:17469` тЖТ `:17542` тЖТ `:17587`,
-        // and `webs and honey` before `mushroom and jungle plants`, vanilla
-        // `:19995` тЖТ `:20122`) тАФ and the three M5-OCEAN phase-2
-        // insertions: `ocean sand` right after `plan biome spans`
-        // (vanilla `:11551` тЖТ `:11614`), and `beaches` + `gravitating sand`
-        // between `dungeon` (`:14757`) and `ocean caves` (`:14888` тЖТ
-        // `:15138` тЖТ `:15167`).
+        // The order follows the C# `WorldGen.AddPasses` registration sequence
+        // (audit 4 c31373-c31378): the cave family first (Tunnels `:11754` →
+        // Rocks In Dirt `:11933` → … → Grass `:12465` → Jungle `:12508` →
+        // Mud Caves To Grass `:12510`), then Full Desert `:12543` → Mushroom
+        // Patches `:12592` → Marble `:12811` → Granite `:12895` → Floating
+        // Islands `:12987` → Dirt To Mud `:13183`; Corruption (`:13930`)
+        // before Lakes (`:14624`); Pyramids `:15437` → Dirt Rock Wall Runner
+        // `:15547` → Living Trees `:15562` → Wood Tree Walls `:15803` →
+        // Altars `:15836` → Wet Jungle `:15898` → Jungle Temple `:15922` →
+        // Hives `:16016` → Jungle Chests `:16070` → Settle Liquids `:16226`;
+        // the buried/surface/jungle/water chest family and Spider Caves
+        // (`:17469`) → Gem Caves (`:17542`) → Moss (`:17587`) → Temple Part 2
+        // (`:17823`) → Cave Walls (`:17833`) → Jungle Trees (`:17966`) →
+        // Floating Island Houses (`:17985`) → Quick Cleanup (`:18001`) → Pots
+        // (`:18122`) → Hellforges (`:18315`); Webs And Honey (`:20157`) after
+        // Dye Plants (`:20143`) and before Weeds (`:20226`). The M5-SEED-1
+        // `wavy caves` sits between Surface Caves (`:12202`) and Generate Ice
+        // Biome (`:12354`), and `dirt to mud` sits between Floating Islands
+        // and Silt (`:13203`; the vanilla DirtToMud < Shinies and DirtToMud <
+        // Underworld relative pairs). The three M5-OCEAN phase-2 insertions:
+        // `ocean sand` right after `dunes` (vanilla `:11551` → `:11614`), and
+        // `beaches` + `gravitating sand` between `dungeon` (`:14827`) and
+        // `ocean caves` (`:14958` → `:15120` → `:15209` → `:15239`).
         assert_eq!(
             names,
             vec![
@@ -11009,7 +11012,7 @@ mod tests {
     }
 
     /// W4-d101 pass 2: `mount caves` sits in the vanilla Mount Caves slot
-    /// (`WorldGen.cs:11784`) тАФ immediately after the Tunnels step
+    /// (`WorldGen.cs:11820`) тАФ immediately after the Tunnels step
     /// (`cave fields`, `:11754`) and before Rocks In Dirt (`:11933`, the
     /// port's `stone-in-dirt blobs`).
     #[test]
@@ -11026,13 +11029,13 @@ mod tests {
         let cpos = |n: &str| chain.iter().position(|s| *s == n).unwrap();
         assert!(cpos("Mount Caves") == cpos("Tunnels") + 1);
         assert!(cpos("Mount Caves") < cpos("Rocks In Dirt"));
-        // The later Mountain Caves opener pass (`:14873`, d102's lane) is
+        // The later Mountain Caves opener pass (`:14943`, d102's lane) is
         // a DIFFERENT declaration тАФ the anchors this step publishes feed it.
         assert!(cpos("Mountain Caves") > cpos("Dungeon"));
     }
 
     /// W4-d101 pass 3: `dirt wall backgrounds` sits in its vanilla slot
-    /// (`WorldGen.cs:11858`) тАФ immediately after Mount Caves (`:11784`)
+    /// (`WorldGen.cs:11894`) тАФ immediately after Mount Caves (`:11820`)
     /// and immediately before Rocks In Dirt (`:11933`).
     #[test]
     fn w4_d101_dirt_wall_backgrounds_sits_between_mount_caves_and_rocks_in_dirt() {
@@ -11052,10 +11055,10 @@ mod tests {
     }
 
     /// W4-d101 pass 4: `clay` sits in its vanilla slot
-    /// (`WorldGen.cs:11959`) тАФ immediately after Dirt In Rocks (`:11926`,
-    /// the port's `dirt-in-stone blobs`) and before Small Holes (`:12008`,
-    /// the next lane pass). The port's `surface caves` (`:12162`) and
-    /// `wavy caves` (`:12271`) sit between them until passes 5-7 land.
+    /// (`WorldGen.cs:11996`) тАФ immediately after Dirt In Rocks (`:11963`,
+    /// the port's `dirt-in-stone blobs`) and before Small Holes (`:12045`,
+    /// the next lane pass). The port's `surface caves` (`:12202`) and
+    /// `wavy caves` (`:12312`) sit between them until passes 5-7 land.
     #[test]
     fn w4_d101_clay_sits_after_dirt_in_rocks() {
         let names = executed_pass_names();
@@ -11073,8 +11076,8 @@ mod tests {
     }
 
     /// W4-d101 pass 5: `small holes` sits in its vanilla slot
-    /// (`WorldGen.cs:12008`) тАФ immediately after Clay (`:11959`) and
-    /// before Dirt Layer Caves (`:12067`, the next lane pass).
+    /// (`WorldGen.cs:12045`) тАФ immediately after Clay (`:11996`) and
+    /// before Dirt Layer Caves (`:12105`, the next lane pass).
     #[test]
     fn w4_d101_small_holes_sits_after_clay() {
         let names = executed_pass_names();
@@ -11092,8 +11095,8 @@ mod tests {
     }
 
     /// W4-d101 pass 6: `dirt layer caves` sits in its vanilla slot
-    /// (`WorldGen.cs:12067`) тАФ immediately after Small Holes (`:12008`)
-    /// and before Rock Layer Caves (`:12107`, the next lane pass).
+    /// (`WorldGen.cs:12105`) тАФ immediately after Small Holes (`:12045`)
+    /// and before Rock Layer Caves (`:12146`, the next lane pass).
     #[test]
     fn w4_d101_dirt_layer_caves_sits_after_small_holes() {
         let names = executed_pass_names();
@@ -11111,8 +11114,8 @@ mod tests {
     }
 
     /// W4-d101 pass 7: `rock layer caves` sits in its vanilla slot
-    /// (`WorldGen.cs:12107`) тАФ immediately after Dirt Layer Caves
-    /// (`:12067`) and immediately before Surface Caves (`:12162`).
+    /// (`WorldGen.cs:12146`) тАФ immediately after Dirt Layer Caves
+    /// (`:12105`) and immediately before Surface Caves (`:12202`).
     #[test]
     fn w4_d101_rock_layer_caves_sits_before_surface_caves() {
         let names = executed_pass_names();
@@ -11130,8 +11133,8 @@ mod tests {
     }
 
     /// W4-d101 pass 8 / pipeline-1563: `generate ice biome` sits in its
-    /// vanilla slot (`WorldGen.cs:12312`) — immediately after Wavy Caves
-    /// (`:12271`) and before Grass (`:12423`, the `micro grass` step now
+    /// vanilla slot (`WorldGen.cs:12354`) — immediately after Wavy Caves
+    /// (`:12312`) and before Grass (`:12465`, the `micro grass` step now
     /// follows it as in the AddPasses order).
     #[test]
     fn w4_d101_generate_ice_biome_sits_after_wavy_caves() {
@@ -11187,12 +11190,16 @@ mod tests {
 
     /// DW-3.3: the two M5-BIOME phase-3 steps sit in their vanilla
     /// positions тАФ `mud caves to grass` immediately after `jungle`
-    /// (vanilla `:12508` тЖТ `:12510`) and `dirt to mud` between
-    /// `dirt-in-stone blobs` and `silt` (the vanilla DirtToMud <
-    /// Shinies and DirtToMud < Underworld relative pairs, research ┬з5.3).
+    /// (vanilla `:12508` тЖТ `:12510`) and `dirt to mud` after Floating
+    /// Islands (`:12987` / `:13183`) and before `silt` (`:13203`; the
+    /// vanilla DirtToMud < Shinies and DirtToMud < Underworld relative
+    /// pairs, research ┬з5.3).
     /// M5-SEED-1 inserts the Constant's `wavy caves` between them (the
-    /// vanilla Wavy Caves slot, `:12312`), so the dirt-to-mud adjacency is
-    /// +2 now тАФ the relative pairs themselves still hold.
+    /// vanilla Wavy Caves slot, `:12312`); M5-DESERT-structures / audit 4
+    /// c31375 insert `dunes`, `full desert`, `mushroom patches`, `marble`
+    /// and `granite` before Floating Islands, so the dirt-to-mud gap from
+    /// `dirt-in-stone blobs` is +16 now тАФ the relative pairs themselves
+    /// still hold.
     #[test]
     fn test_DW_3_3_new_steps_sit_in_their_vanilla_positions() {
         let names = executed_pass_names();
@@ -11248,7 +11255,7 @@ mod tests {
     /// M5-DESERT-structures `:11551` Dunes тЖТ `:11614` Ocean Sand pair; the
     /// dunes step is after `plan biome spans`, whose planner the dunes' origin
     /// roll reads), and `beaches` + `gravitating sand` between `dungeon`
-    /// (`:14757`) and `ocean caves` (vanilla `:14888` тЖТ `:15138` тЖТ `:15167`).
+    /// (`:14827`) and `ocean caves` (vanilla `:14958` тЖТ `:15120` тЖТ `:15209` тЖТ `:15239`).
     #[test]
     fn test_DW_2_3_ocean_steps_sit_in_their_vanilla_positions() {
         let names = executed_pass_names();
@@ -11265,8 +11272,8 @@ mod tests {
         assert_eq!(pos("dither snake"), pos("dungeon") - 1);
         assert_eq!(pos("dither snake"), pos("slush") + 1);
         assert_eq!(pos("gravitating sand"), pos("beaches") + 2);
-        // A6-6: C# order is Gems (`:15050`) BEFORE GravitatingSandCleanup
-        // (`:15138`), so the gem sand-edge slide moves the sand before the
+        // A6-6: C# order is Gems (`:15120`) BEFORE GravitatingSandCleanup
+        // (`:15209`), so the gem sand-edge slide moves the sand before the
         // cleanup fills the falling-sand columns.
         assert_eq!(names[pos("beaches") + 1], "gems");
         assert_eq!(names[pos("gems") + 1], "gravitating sand");
@@ -11341,16 +11348,16 @@ mod tests {
     /// and Altars (`:15836`) to their AddPasses slot before `wet jungle`
     /// (`:15898`) and ahead of Settle Liquids (`:16226`); `slopes` follows
     /// `shell piles`. Waterfalls
-    /// (`:16610`) тЖТ Ice (`:16667`) тЖТ Wall Variety (`:16697`) per
+    /// (`:16711`) тЖТ Ice (`:16770`) тЖТ Wall Variety (`:16800`) per
     /// pipeline-1563, and `water plants` right after the M5-TEMPLE
-    /// `lihzahrd altar` (vanilla Lihzahrd Altars `:21943` тЖТ Water Plants
-    /// `:21973`).
+    /// `lihzahrd altar` (vanilla Lihzahrd Altars `:22130` тЖТ Water Plants
+    /// `:22162`).
     #[test]
     fn test_DW_4_4_late_ocean_steps_sit_in_their_vanilla_positions() {
         let names = executed_pass_names();
         let pos = |n: &str| names.iter().position(|s| *s == n).unwrap();
-        // W4-d103: the Oasis pass (`WorldGen.cs:16243`) slots between
-        // Remove Water From Sand (`:16211`) and Shell Piles (`:16266`).
+        // W4-d103: the Oasis pass (`WorldGen.cs:16338`) slots between
+        // Remove Water From Sand (`:16306`) and Shell Piles (`:16364`).
         assert_eq!(names[pos("remove water") + 1], "oasis");
         // audit 4 c31197: the ShellPilesMarblePilesAndSpikePits pass (`:16364`)
         // runs its spike (`spike pits`) and shell (`shell piles`) halves
@@ -11368,8 +11375,8 @@ mod tests {
         assert_eq!(names[pos("wood tree walls") + 1], "altars");
         assert_eq!(names[pos("altars") + 1], "wet jungle");
         assert_eq!(names[pos("slopes") + 1], "waterfalls");
-        // pipeline-1563 moved `fragile ice` (Ice `:16667`) between Waterfalls
-        // and Wall Variety (`:16697`).
+        // pipeline-1563 moved `fragile ice` (Ice `:16770`) between Waterfalls
+        // and Wall Variety (`:16800`).
         assert_eq!(names[pos("waterfalls") + 1], "fragile ice");
         assert_eq!(names[pos("fragile ice") + 1], "wall variety");
         assert_eq!(names[pos("wall variety") + 1], "life crystals");
@@ -11399,7 +11406,7 @@ mod tests {
         assert_eq!(names[pos("underground jungle trees") + 1], "floating island houses");
         assert_eq!(names[pos("floating island houses") + 1], "quick cleanup");
         // audit 4 c31184/c31188: Pots (`:18122`) sits between Quick Cleanup
-        // (`:18001`) and Hellforge (`:18187`).
+        // (`:18001`) and Hellforge (`:18315`).
         assert_eq!(names[pos("quick cleanup") + 1], "pots");
         assert_eq!(names[pos("pots") + 1], "hellforge");
         assert_eq!(names[pos("hellforge") + 1], "spreading grass");

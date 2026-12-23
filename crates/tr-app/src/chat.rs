@@ -313,8 +313,10 @@ pub enum ChatSnippetKind {
     Achievement,
     /// `ItemTagHandler.ItemSnippet` (`ItemTagHandler.cs:12-56`).
     Item,
-    /// `GlyphTagHandler.GlyphSnippet` (`GlyphTagHandler.cs:53-105`).
-    Glyph(i32),
+    /// `GlyphTagHandler.GlyphSnippet` (`GlyphTagHandler.cs:64-145`): the glyph
+    /// index (`_glyphIndex`) and the tag's `ForcedStyle` (`None` = -1 auto,
+    /// `Some(0/1/2)` = `gx`/`gp`/`gn`, `:21-26`, `:38-43`, `:55-60`).
+    Glyph { index: i32, style: Option<u8> },
 }
 
 /// A drawable snippet: the text the C# `TextSnippet.Text` carries, its
@@ -341,6 +343,16 @@ impl ChatSpan {
             kind: ChatSnippetKind::Text,
             delete_whole: false,
         }
+    }
+
+    /// A plain `TextSnippet` whose `TextOriginal` is the whole regex match:
+    /// `ChatManager.ParseMessage` (`ChatManager.cs:105-106`) overwrites
+    /// `TextOriginal` after every handler `Parse`, including the plain
+    /// fallback a failed item/glyph parse returns.
+    fn plain_with_original(text: impl Into<String>, color: [u8; 3], original: &str) -> Self {
+        let mut span = Self::plain(text, color);
+        span.text_original = original.to_string();
+        span
     }
 }
 
@@ -539,10 +551,10 @@ fn parse_item_slot(text: &str, options: &str) -> Option<crate::item::ItemSlot> {
 /// renders `[AffixName]`, `(stack)` when > 1, with the post-prefix rarity.
 fn item_span(text: &str, options: &str, original: &str, mouse_text_color: u8) -> ChatSpan {
     let Some(item) = parse_item_slot(text, options) else {
-        return ChatSpan::plain(text, [255, 255, 255]);
+        return ChatSpan::plain_with_original(text, [255, 255, 255], original);
     };
     let Some(def) = crate::itemdata::ITEMS.get(item.kind as usize) else {
-        return ChatSpan::plain(text, [255, 255, 255]);
+        return ChatSpan::plain_with_original(text, [255, 255, 255], original);
     };
     // `ItemSnippet` ctor (`:18-30`): `[AffixName]`, `(stack)` when > 1.
     let name = crate::lang::prefixed_item_name(item.kind, item.prefix);
@@ -563,24 +575,27 @@ fn item_span(text: &str, options: &str, original: &str, mouse_text_color: u8) ->
     }
 }
 
-/// `GlyphTagHandler.Parse` (`GlyphTagHandler.cs:156-167`) / the gx/gp/gn
-/// variants (`:17-61`): a numeric glyph index below 26, else the raw text.
-/// `int.TryParse` accepts a negative index (`:158` rejects only `>= 26`).
-/// The port has no `TextureAssets.TextGlyph` sheet, so the span is empty
-/// with the C# `size = 26 * scale` layout reserve.
-fn glyph_span(text: &str, original: &str) -> ChatSpan {
+/// `GlyphTagHandler.Parse` (`GlyphTagHandler.cs:267-278`) / the gx/gp/gn
+/// variants (`:15-61`): a numeric glyph index below 26 becomes a
+/// `GlyphSnippet` whose `Text` is the canonical `[g:N]`/`[gx:N]`/`[gp:N]`/
+/// `[gn:N]` and whose `ForcedStyle` is carried as `style`; any other text is
+/// the plain `TextSnippet(text)` fallback. `int.TryParse` accepts a negative
+/// index (`:269` rejects only `>= 26`). The port has no
+/// `TextureAssets.TextGlyph` sheet, so the span is not drawn (the C#
+/// `size = 26 * scale` layout reserve is kept, docs/ANALYSIS.md).
+fn glyph_span(text: &str, original: &str, style: Option<u8>, tag: &str) -> ChatSpan {
     if let Some(v) = try_parse_int(text) {
         if v < 26 {
             return ChatSpan {
-                text: String::new(),
+                text: format!("[{tag}:{v}]"),
                 color: [255, 255, 255],
-                kind: ChatSnippetKind::Glyph(v),
+                kind: ChatSnippetKind::Glyph { index: v, style },
                 delete_whole: true,
                 text_original: original.to_string(),
             };
         }
     }
-    ChatSpan::plain(text, [255, 255, 255])
+    ChatSpan::plain_with_original(text, [255, 255, 255], original)
 }
 
 /// `ChatManager.ParseMessage` (`ChatManager.cs:84-116`): walk the markup and
@@ -627,13 +642,17 @@ fn parse_message_with(text: &str, base_color: [u8; 3], mouse_text_color: u8) -> 
             "a" | "achievement" => {
                 // `AchievementTagHandler.Parse` (`:28-35`): known ->
                 // `FriendlyName.Value` LightBlue; unknown -> `TextSnippet(text)`
-                // (the default White, NOT the base colour).
+                // (the default White, NOT the base colour). Existence is
+                // `Main.Achievements.GetAchievement(text)` — the 137
+                // registered rows, not the orphan `Achievements.*_Name`
+                // localisation rows.
                 let key = crate::ui::achievements::name_key(&m.text);
                 let friendly = crate::lang::text(&key);
-                if friendly == key {
-                    let mut span = ChatSpan::plain(m.text.clone(), [255, 255, 255]);
-                    span.text_original = original.clone();
-                    span
+                if !crate::achievements_data::ROWS
+                    .iter()
+                    .any(|r| r.name == m.text.as_str())
+                {
+                    ChatSpan::plain_with_original(m.text.clone(), [255, 255, 255], &original)
                 } else {
                     ChatSpan {
                         text: friendly,
@@ -645,7 +664,10 @@ fn parse_message_with(text: &str, base_color: [u8; 3], mouse_text_color: u8) -> 
                 }
             }
             "i" | "item" => item_span(&m.text, &m.options, &original, mouse_text_color),
-            "g" | "glyph" | "gx" | "gp" | "gn" => glyph_span(&m.text, &original),
+            "g" | "glyph" => glyph_span(&m.text, &original, None, "g"),
+            "gx" => glyph_span(&m.text, &original, Some(0), "gx"),
+            "gp" => glyph_span(&m.text, &original, Some(1), "gp"),
+            "gn" => glyph_span(&m.text, &original, Some(2), "gn"),
             // `ChatManager.cs:106-109`: an unregistered tag keeps the text,
             // in the message's base colour.
             _ => ChatSpan::plain(m.text.clone(), base_color),
@@ -671,7 +693,7 @@ fn measured_snippet_width(text: &str, measure: &impl Fn(&str) -> f32) -> f32 {
         .iter()
         .map(|span| match span.kind {
             ChatSnippetKind::Item => 24.0,
-            ChatSnippetKind::Glyph(_) => 26.0,
+            ChatSnippetKind::Glyph { .. } => 26.0,
             _ => measure(&span.text),
         })
         .sum()
@@ -922,11 +944,13 @@ fn layout_snippets(
         // `[AffixName]` text width.
         let atomic = match &span.kind {
             ChatSnippetKind::Item => Some(24.0f32),
-            ChatSnippetKind::Glyph(_) => Some(26.0f32),
+            ChatSnippetKind::Glyph { .. } => Some(26.0f32),
             _ => None,
         };
         if let Some(size) = atomic {
-            if max_width > 0.0 && x + size > max_width {
+            // `maxWidth >= 0f` (`ChatManager.cs:142`): 0 is a real limit
+            // (each box wraps), only negative is the no-wrap sentinel.
+            if max_width >= 0.0 && x + size > max_width {
                 // `pos.X = 0f; pos.Y += …; line++` (`ChatManager.cs:142-147`).
                 line += 1;
                 x = 0.0;
@@ -939,12 +963,12 @@ fn layout_snippets(
         }
         let mut rest = span.text.clone();
         loop {
-            // `CreateWrappedText(..., maxWidth, pos.X, ...)`: the first line
-            // is narrowed by the live pen offset; later lines use the full
-            // width (the loop re-enters at x = 0).
-            let limit = if x > 0.0 { max_width - x } else { max_width };
-            let wrapped =
-                crate::ui::text_wrap::create_wrapped_text(font, &rest, limit, culture);
+            // `CreateWrappedText(..., maxWidth, pos.X, ...)` (`ChatManager.cs:153`):
+            // the live pen X is the builder's `firstLineOffset` and the wrap
+            // limit stays the full maxWidth; later lines re-enter at x = 0.
+            let wrapped = crate::ui::text_wrap::create_wrapped_text_offset(
+                font, &rest, max_width, x, culture,
+            );
             if let Some((head, tail)) = wrapped.split_once('\n') {
                 if !head.is_empty() {
                     let mut piece = span.clone();
@@ -1143,6 +1167,12 @@ pub struct ChatMonitor {
     pub backspace_repeat: crate::ui::keyboard::BackspaceRepeat,
     pub backspace_held: bool,
     pub backspace_held_old: bool,
+    /// Host relay capture (`Main.cs:18635-18646`): the lines appended during
+    /// the current command pass (before the 500-line cap trim), in push order,
+    /// as `(original, color, wire_text, broadcast)`. `None` outside a send;
+    /// `execute_command_with_deaths` arms it and the frame loop drains it with
+    /// [`Self::take_relay_out`] (c2035).
+    relay_out: Option<Vec<(String, [u8; 3], Option<WireText>, bool)>>,
 }
 
 impl ChatMonitor {
@@ -1267,6 +1297,10 @@ impl ChatMonitor {
             }
             None => (Vec::new(), Vec::new(), i32::MIN),
         };
+        let relay = self
+            .relay_out
+            .as_ref()
+            .map(|_| (original.clone(), color, wire_text.clone(), broadcast));
         self.messages.insert(
             0,
             ChatLine {
@@ -1287,6 +1321,9 @@ impl ChatMonitor {
         while self.messages.len() > MESSAGE_CAP {
             self.messages.pop();
         }
+        if let (Some(queue), Some(line)) = (self.relay_out.as_mut(), relay) {
+            queue.push(line);
+        }
         // `Main.NewText`'s `SoundEngine.PlaySound(12)` tail (`Main.cs:64635`;
         // the multiline twin `:64641` folds into the same append) — W4-g23
         // wires the centralized cue here; the App drains it per frame.
@@ -1299,6 +1336,14 @@ impl ChatMonitor {
     /// each (`12` → `Menu_Tick`); one cue per line, like the C# tail.
     pub fn take_pending_cues(&mut self) -> Vec<u32> {
         std::mem::take(&mut self.pending_cues)
+    }
+
+    /// c2035 — drains the lines appended by the last command pass
+    /// (`Main.cs:18635-18646`): the host relay broadcasts exactly these
+    /// (`broadcast == true`), independent of the 500-line monitor cache. The
+    /// order is push order (the C# command's call order).
+    pub fn take_relay_out(&mut self) -> Vec<(String, [u8; 3], Option<WireText>, bool)> {
+        self.relay_out.take().unwrap_or_default()
     }
 
     /// W4-g23 — the App-side drain of [`Self::take_pending_cues`]: plays each
@@ -1684,6 +1729,10 @@ impl ChatMonitor {
         // the pass (also covers direct callers, e.g. the host relay's
         // scratch monitor).
         self.pending_npc_emote_react = None;
+        // c2035 — arm the host-relay capture: every line this pass appends is
+        // relayed verbatim like the C# outgoing-message broadcast
+        // (`Main.cs:18635-18646`), independent of the 500-line monitor cache.
+        self.relay_out = Some(Vec::new());
         // `Player.ChatColor()` (`Player.cs:34745-34752`) — the Say line and
         // the overhead both ride the player's difficulty colour (K8-7).
         let say_color = chat_color(player.map_or(0, |p| p.difficulty));
@@ -2990,19 +3039,41 @@ mod tests {
         assert!(!chat.add_chat_text("[i:2]", 20, measure), "width limit refuses");
     }
 
-    /// `GlyphTagHandler.Parse` (`GlyphTagHandler.cs:115-127`): an index below
-    /// 26 is a `GlyphSnippet` (the port has no glyph sheet, so the visible
-    /// text is empty and the layout reserves 26 px); a bad index stays text.
+    /// `GlyphTagHandler.Parse` (`GlyphTagHandler.cs:15-61`, `:267-278`): an
+    /// index below 26 is a `GlyphSnippet` carrying the C# canonical text
+    /// (`[g:N]`/`[gx:N]`/`[gp:N]`/`[gn:N]`) and the tag's ForcedStyle; a bad
+    /// index stays plain text with the whole tag as `TextOriginal`.
     #[test]
     fn the_glyph_tag_becomes_a_glyph_snippet_only_below_26() {
         let mut chat = ChatMonitor::default();
         chat.new_text("[g:0]", COLOR_DEATH);
-        assert_eq!(chat.messages[0].spans[0].kind, ChatSnippetKind::Glyph(0));
-        assert!(chat.messages[0].spans[0].text.is_empty());
+        assert_eq!(
+            chat.messages[0].spans[0].kind,
+            ChatSnippetKind::Glyph { index: 0, style: None }
+        );
+        assert_eq!(chat.messages[0].spans[0].text, "[g:0]");
         assert!(chat.messages[0].spans[0].delete_whole);
+        assert_eq!(chat.messages[0].spans[0].text_original, "[g:0]");
         chat.new_text("[g:30]", COLOR_DEATH);
         assert_eq!(chat.messages[0].spans[0].text, "30");
         assert_eq!(chat.messages[0].spans[0].kind, ChatSnippetKind::Text);
+        // c4599/c4603: gx/gp/gn keep ForcedStyle 0/1/2 and their own Text.
+        let spans = parse_message("[gx:1][gp:2][gn:3]", [255, 255, 255]);
+        assert_eq!(
+            spans[0].kind,
+            ChatSnippetKind::Glyph { index: 1, style: Some(0) }
+        );
+        assert_eq!(spans[0].text, "[gx:1]");
+        assert_eq!(
+            spans[1].kind,
+            ChatSnippetKind::Glyph { index: 2, style: Some(1) }
+        );
+        assert_eq!(spans[1].text, "[gp:2]");
+        assert_eq!(
+            spans[2].kind,
+            ChatSnippetKind::Glyph { index: 3, style: Some(2) }
+        );
+        assert_eq!(spans[2].text, "[gn:3]");
     }
 
     /// `Main.GetInputText`'s whole-tag backspace (`Main.cs:20108-20112`): an
@@ -3060,6 +3131,86 @@ mod tests {
         assert_eq!(rows[1].text, "aaaa bbbb ");
     }
 
+    /// c4598 — `ChatManager.ParseMessage` (`ChatManager.cs:103-107`)
+    /// overwrites `TextOriginal` with the whole regex match after the handler
+    /// `Parse`, even when a failed item/glyph parse returns a plain snippet.
+    #[test]
+    fn failed_item_and_glyph_tags_keep_the_whole_tag_as_text_original() {
+        let spans = parse_message("[i:0][i:abc][g:99]", [255, 255, 255]);
+        assert_eq!(spans[0].text, "0");
+        assert_eq!(spans[0].text_original, "[i:0]");
+        assert_eq!(spans[1].text, "abc");
+        assert_eq!(spans[1].text_original, "[i:abc]");
+        assert_eq!(spans[2].text, "99");
+        assert_eq!(spans[2].text_original, "[g:99]");
+        assert_eq!(spans[2].kind, ChatSnippetKind::Text);
+    }
+
+    /// c4601 — `AchievementTagHandler.Parse` (`:30-35`) resolves only the
+    /// registered achievements (`Main.Achievements.GetAchievement`), not the
+    /// orphan `Achievements.*_Name` localisation rows.
+    #[test]
+    fn unregistered_achievement_names_stay_plain_text() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        assert!(
+            !crate::achievements_data::ROWS
+                .iter()
+                .any(|r| r.name == "BEHIND_THE_MASK")
+        );
+        let orphan = parse_message("[a:BEHIND_THE_MASK]", [255, 255, 255]);
+        assert_eq!(orphan[0].kind, ChatSnippetKind::Text);
+        assert_eq!(orphan[0].text, "BEHIND_THE_MASK");
+        assert_eq!(orphan[0].color, [255, 255, 255]);
+        let known = parse_message("[a:TIMBER]", [255, 255, 255]);
+        assert_eq!(known[0].kind, ChatSnippetKind::Achievement);
+        assert_eq!(known[0].color, COLOR_ACHIEVEMENT);
+    }
+
+    /// c4605-c4608 — `ChatManager.LayoutSnippets` (`ChatManager.cs:142`):
+    /// the atomic wrap gate is `maxWidth >= 0f`, so at a 0 px limit each
+    /// 24/26 px item/glyph box moves to its own (later) row.
+    #[test]
+    fn atomic_boxes_wrap_at_a_zero_width_limit() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let spans = parse_message("[i:2][i:2]", [255, 255, 255]);
+        let rows =
+            layout_snippets(None, &spans, 0.0, MAX_CHAT_LINES, crate::lang::active_culture());
+        assert!(rows[0].is_empty(), "the first box wraps off row 0");
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[1].len(), 1);
+        assert_eq!(rows[2].len(), 1);
+    }
+
+    /// c4609/c4610 — `ChatManager.LayoutSnippets` (`ChatManager.cs:153`)
+    /// passes the pen X as `CreateWrappedText`'s `firstLineOffset` with the
+    /// full `maxWidth`: a word that does not fit after the prefix moves
+    /// whole to the next row (no hyphen on the same row), and a filled row
+    /// (x == maxWidth) rolls the next span over.
+    #[test]
+    fn pen_offset_moves_the_next_word_to_the_next_row() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        // The bitmap fallback is 8 px/char: 8 chars = 64 px, limit 80.
+        let mut chat = ChatMonitor::default();
+        chat.open = true;
+        chat.new_text("[c/FF0000:aaaaaaaa]hello", COLOR_DEATH);
+        chat.prepare_wrap(None, 80);
+        assert_eq!(chat.messages[0].line_count(), 2);
+        let rows: Vec<_> = chat.visible_lines(true).collect();
+        assert_eq!(rows[0].text, "hello");
+        assert_eq!(rows[1].text, "aaaaaaaa");
+        // 10 chars fill the 80 px row exactly; the next span starts a new row.
+        let mut chat = ChatMonitor::default();
+        chat.open = true;
+        chat.new_text("[c/FF0000:aaaaaaaaaa]bb", COLOR_DEATH);
+        chat.prepare_wrap(None, 80);
+        assert_eq!(chat.messages[0].line_count(), 2);
+        let rows: Vec<_> = chat.visible_lines(true).collect();
+        assert_eq!(rows[0].text, "bb");
+        assert_eq!(rows[1].text, "aaaaaaaaaa");
+    }
+
     /// `Main.cs:18322-18330`: the scroll is a **per-update** poll of the held
     /// keys, Up winning over Down; the OS repeat path never advances it
     /// (K8-13b).
@@ -3088,9 +3239,10 @@ mod tests {
         assert_eq!(chat.start_line, 0);
     }
 
-    /// `Main.GetInputText`'s Backspace machine (`Main.cs:20089-20107`):
-    /// the press edge trims once, then the held counter fires every
-    /// `round(rate)` updates (the first fire after 16 held updates).
+    /// `Main.GetInputText`'s Backspace machine (`Main.cs:20369-20392`;
+    /// `GetInputText` starts at `:20290`): the press edge trims once, then
+    /// the held counter fires every `round(rate)` updates (the first fire
+    /// after 16 held updates).
     #[test]
     fn the_chat_backspace_repeat_is_polled_per_update() {
         let mut chat = ChatMonitor::default();
@@ -3106,9 +3258,12 @@ mod tests {
         // The 16th fires one repeat at `round(6.25) = 6`.
         chat.update();
         assert_eq!(chat.text, "abcd");
-        // The change cue is queued for the frame drain (`:18347-18350`).
+        // A repeat change is one sound 12 (`Main.cs:18627-18630`), queued for
+        // the frame drain; the press-edge sound is played directly by the
+        // event loop's Backspace arm (`app/loop.rs`, `audio.play("Menu_Tick")`
+        // -> 12 at `audio.rs`), so it never goes through `pending_cues`.
         assert_eq!(chat.take_pending_cues(), vec![12]);
-        // Releasing resets 7/15 and never trims (`:20103-20108`).
+        // Releasing resets rate 7 / count 15 and never trims (`:20383-20387`).
         chat.backspace_held = false;
         chat.update();
         assert_eq!(chat.text, "abcd");
@@ -3179,13 +3334,16 @@ mod tests {
         assert!(item_from_tag("[n:2]").is_none());
     }
 
-    /// c0533 — `AchievementTagHandler.AchievementSnippet` stores the
+    /// c0533/c4646 — `AchievementTagHandler.AchievementSnippet` stores the
     /// resolved achievement and its `OnClick` (`AchievementTagHandler.cs:21-25`)
-    /// runs `OpenAchievementsAndGoto` regardless of the tag's spelling;
-    /// `ChatInitializer.cs:14` registers `a` and `achievement`, and
-    /// `ChatManager.GetHandler` (`ChatManager.cs:67-75`) lowercases the
-    /// tag. `achievement_from_tag` therefore accepts every case of both
-    /// spellings (with an optional ignored `/options` group, `:21`).
+    /// runs `OpenAchievementsAndGoto`; `ChatInitializer.cs:14` registers `a`
+    /// and `achievement`, and `ChatManager.GetHandler` (`ChatManager.cs:67-75`)
+    /// lowercases the tag. `ChatManager.Regexes.Format` (`ChatManager.cs:21`)
+    /// caps the tag at `[a-zA-Z]{1,10}`, and `find_tag` enforces the same
+    /// cap, so the 11-letter `achievement` alias is unreachable through
+    /// `ParseMessage`; only `a`/`A` snippets reach `achievement_from_tag`.
+    /// The permissive helper still accepts both spellings in any case (with
+    /// an optional ignored `/options` group, `:21`).
     #[test]
     fn achievement_from_tag_accepts_both_spellings_in_any_case() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -3206,6 +3364,13 @@ mod tests {
             achievement_from_tag("[Achievement:FOUND_GRAVEYARD]"),
             Some("FOUND_GRAVEYARD")
         );
+        // The 11-letter alias never matches `Regexes.Format`:
+        // `parse_message` leaves the whole tag as plain text, so no click
+        // path can hand it to `achievement_from_tag`.
+        let raw = parse_message("[achievement:FOUND_GRAVEYARD]", [255, 255, 255]);
+        assert_eq!(raw.len(), 1);
+        assert_eq!(raw[0].kind, ChatSnippetKind::Text);
+        assert_eq!(raw[0].text, "[achievement:FOUND_GRAVEYARD]");
         assert_eq!(achievement_from_tag("[a/x:TIMBER]"), Some("TIMBER"));
         assert_eq!(achievement_from_tag("[a:]"), None);
         assert_eq!(achievement_from_tag("[n:Belsin]"), None);

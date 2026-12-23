@@ -136,32 +136,35 @@ fn is_fed_state(buff_type: i32) -> bool {
 /// `:12247`/`:12251` time, exactly like the C# before its `:9940-9949` loop
 /// tick: a caller whose timer head already ran (the live wiring) must call
 /// [`tick_new_head_grants`] so the just-granted slot is decremented once.
+/// No live fed-state buff is a fed slot (`buffType` in `IsFedState`) whose
+/// PRE-decrement `buffTime > 0` (`Player.cs:12237`). The live wiring's timer
+/// head (`buffs::update_buffs_tick`) already ran earlier in the tick, so the
+/// caller passes `timers_ticked = true`: a decrementable fed slot now at `0`
+/// was `1` at the head (live) and a slot that read `<= 0` at head entry was
+/// marked `-1` (dead), so `t >= 0` recovers the pre-head `> 0` exactly. 334
+/// never ticks (`TimeLeftDoesNotDecrease`), so its post-head timer IS its
+/// pre-head timer (`> 0`). Pure callers (`run_buff_frame`, the world-entry
+/// hook) pass `timers_ticked = false` and get the literal `t > 0` test.
 pub fn update_starving_state(
     slots: &mut BuffSlots,
     e: &mut FrameEffects,
     dont_starve: bool,
     remix: bool,
     with_emote: bool,
+    timers_ticked: bool,
 ) -> bool {
     let mut fed = false;
     for i in 0..MAX_BUFFS {
-        // `:12237`: `buffTime[i] > 0 && IsFedState[buffType[i]]` — the C#
-        // reads no `buffType > 0` here (0 is not fed-state either way).
-        //
-        // c0498: the live wiring runs the timer head (`buffs.rs::
-        // update_buffs_tick`, the C# `:9946-9949` decrement) BEFORE this
-        // frame, while C# `UpdateStarvingState` (`:9936-9938`) runs BEFORE
-        // that decrement. Recover the pre-decrement liveness: every fed id
-        // except 334 ticks (`BuffID.cs:22` `TimeLeftDoesNotDecrease` holds
-        // 334), so a decrementable fed slot now reading 0 was 1 before the
-        // head and still satisfies `:12237`'s `buffTime[i] > 0`. 334 never
-        // ticks, so its post-head timer IS its pre-head timer (`> 0`).
         let bt = slots.buff_type[i];
         if !is_fed_state(bt) {
             continue;
         }
         let t = slots.buff_time[i];
-        let live = if bt == 334 { t > 0 } else { t >= 0 };
+        let live = if timers_ticked && bt != 334 {
+            t >= 0
+        } else {
+            t > 0
+        };
         if live {
             fed = true;
             break;
@@ -195,14 +198,13 @@ pub fn update_starving_state(
 /// c0499 — 151 must only be ticked when the head actually pinned the timer
 /// to the granted `2`. `AddBuff_TryUpdatingExistingBuffTime`
 /// (`Player.cs:5414`) leaves an existing timer alone when it is already
-/// `>= time`; the early timer head already applied this tick's `:9948`
-/// decrement to such a slot, so decrementing again would produce `T - 2`
-/// instead of the C# `T - 1`. The pinned-to-2 case covers a fresh grant and
-/// a pre-head timer `<= 2` (raised to 2 by `AddBuff`). A pre-head timer of
-/// exactly `3` also lands on 2 after the early decrement and is
-/// indistinguishable here; full parity for that value needs the pre-grant
-/// time from `buff_frame_wiring.rs` (retail play never reaches it: the buff
-/// is only ever granted at 2, so an active slot starts at `1`).
+/// `>= time`. C# grants before the single `:9948` loop decrement, so the
+/// result is `max(preHead, 2) - 1`: a pre-head timer of `3` is left at 3 by
+/// `AddBuff(151, 2)` and decremented once to 2. Here the timer head already
+/// ran (3 → 2), so decrement only when the head actually pinned the slot to
+/// `2` — `tick_pre_151` (stashed by `buffs::update_buffs_tick`) is the
+/// pre-decrement 151 timer (`<= 2` covers a fresh grant and a timer raised
+/// to 2; a pre-head 3 already took its tick).
 pub fn tick_new_head_grants(
     slots: &mut BuffSlots,
     soul_drain_granted: bool,
@@ -210,7 +212,7 @@ pub fn tick_new_head_grants(
 ) {
     if soul_drain_granted {
         if let Some(i) = slots.find_buff_index(151) {
-            if slots.buff_time[i] == 2 {
+            if slots.buff_time[i] == 2 && slots.tick_pre_151 <= 2 {
                 slots.buff_time[i] -= 1; // `:9948`
             }
         }
@@ -292,7 +294,7 @@ pub fn run_buff_frame(ctx: &FrameContext, slots: &mut BuffSlots, s: &mut FrameSt
         slots.add_buff(151, 2); // `:9934`
     }
     if ctx.dont_starve {
-        update_starving_state(slots, &mut e, ctx.dont_starve, ctx.remix, true); // `:9938`
+        update_starving_state(slots, &mut e, ctx.dont_starve, ctx.remix, true, false); // `:9938`
     }
     update_hunger_buffs_frame(slots, &mut e, ctx.dont_starve, ctx.remix); // `:12121`
     luck_potion_diff_tail(ctx, s, &mut e); // `:12122-12126`
@@ -350,7 +352,7 @@ mod tests {
     fn s1_e_7f_starving_state_grants_well_fed_when_no_fed_buff() {
         let mut slots = BuffSlots::default();
         let mut e = FrameEffects::default();
-        update_starving_state(&mut slots, &mut e, true, false, true);
+        update_starving_state(&mut slots, &mut e, true, false, true, false);
         let i = slots.find_buff_index(332).expect("the 332 re-grant");
         assert_eq!(slots.buff_time[i], 18_000, ":12251 (no remix)");
         assert_eq!(e.emotes, vec![146], ":12255 withEmote");
@@ -360,7 +362,7 @@ mod tests {
     fn s1_e_7f_starving_state_remix_row_grants_28800() {
         let mut slots = BuffSlots::default();
         let mut e = FrameEffects::default();
-        update_starving_state(&mut slots, &mut e, true, true, true);
+        update_starving_state(&mut slots, &mut e, true, true, true, false);
         let i = slots.find_buff_index(332).unwrap();
         assert_eq!(slots.buff_time[i], 28_800, ":12247 remix AND dontStarve");
     }
@@ -372,7 +374,7 @@ mod tests {
             let mut slots = BuffSlots::default();
             slots.add_buff(fed, 100);
             let mut e = FrameEffects::default();
-            update_starving_state(&mut slots, &mut e, true, false, true);
+            update_starving_state(&mut slots, &mut e, true, false, true, false);
             assert!(e.emotes.is_empty(), "fed {fed} blocks the emote");
             if fed != 332 {
                 assert!(slots.find_buff_index(332).is_none(), "fed {fed} blocks 332");
@@ -382,17 +384,24 @@ mod tests {
 
     #[test]
     fn s1_e_7f_starving_state_dead_fed_slot_does_not_block() {
-        // :12237 reads buffTime > 0 — a zeroed fed slot is not live. 334 is
-        // the time-frozen fed id (`BuffID.cs:22` TimeLeftDoesNotDecrease), so
-        // a 0 there really was 0 before the tick; a decrementable fed id at 0
-        // was 1 at the head (c0498, next test).
-        let mut slots = BuffSlots::default();
-        slots.add_buff(334, 100);
-        let i = slots.find_buff_index(334).unwrap();
-        slots.buff_time[i] = 0;
-        let mut e = FrameEffects::default();
-        update_starving_state(&mut slots, &mut e, true, false, true);
-        assert!(slots.find_buff_index(332).is_some(), "the dead slot is skipped");
+        // :12237 reads buffTime > 0 — a zeroed fed slot is not live. A pure
+        // call (no preceding timer head) uses the literal predicate on the
+        // timers it is handed: every fed id at time 0 (type still set, e.g.
+        // after TryToResetHungerToNeutral zeroed 332/333/334) is dead and the
+        // 332 re-grant + emote 146 land.
+        for fed in [26, 206, 207, 332, 333, 334] {
+            let mut slots = BuffSlots::default();
+            slots.add_buff(fed, 100);
+            let i = slots.find_buff_index(fed).unwrap();
+            slots.buff_time[i] = 0;
+            let mut e = FrameEffects::default();
+            assert!(
+                update_starving_state(&mut slots, &mut e, true, false, true, false),
+                "fed {fed} at time 0 is dead -> 332 re-granted"
+            );
+            assert_eq!(e.emotes, vec![146], "fed {fed}: emote 146");
+            assert!(slots.find_buff_index(332).is_some(), "fed {fed}: 332 granted");
+        }
     }
 
     /// c0498 — `UpdateStarvingState` (`Player.cs:9936-9938`) scans
@@ -406,7 +415,7 @@ mod tests {
             slots.add_buff(fed, 1);
             slots.update_buffs_tick(); // C# `:9946-9949`: 1 → 0
             let mut e = FrameEffects::default();
-            let granted = update_starving_state(&mut slots, &mut e, true, false, true);
+            let granted = update_starving_state(&mut slots, &mut e, true, false, true, true);
             assert!(!granted, "fed {fed}: pre-decrement timer 1 > 0 blocks :12237");
             assert!(e.emotes.is_empty(), "fed {fed}: no early emote 146");
         }
@@ -418,7 +427,7 @@ mod tests {
         slots.buff_type[0] = 0; // the purge removes the expired slot
         slots.buff_time[0] = 0;
         let mut e = FrameEffects::default();
-        assert!(update_starving_state(&mut slots, &mut e, true, false, true));
+        assert!(update_starving_state(&mut slots, &mut e, true, false, true, true));
         let i = slots.find_buff_index(332).expect("332 granted next tick");
         assert_eq!(slots.buff_time[i], 18_000);
         assert_eq!(e.emotes, vec![146]);
@@ -428,7 +437,7 @@ mod tests {
     fn s1_e_7f_starving_state_without_emote_is_silent() {
         let mut slots = BuffSlots::default();
         let mut e = FrameEffects::default();
-        update_starving_state(&mut slots, &mut e, true, false, false);
+        update_starving_state(&mut slots, &mut e, true, false, false, false);
         assert!(slots.find_buff_index(332).is_some());
         assert!(e.emotes.is_empty(), "withEmote=false (:12253 gate)");
     }
@@ -674,6 +683,15 @@ mod tests {
         tick_new_head_grants(&mut slots, true, false);
         let i = slots.find_buff_index(151).unwrap();
         assert_eq!(slots.buff_time[i], 1, "C# 2 - 1");
+        // Pre-head 3: early tick 3 → 2, AddBuff leaves 2 (2 < 2 false),
+        // head must NOT tick again — C# max(3, 2) - 1 = 2, not 1 (c4381).
+        let mut slots = BuffSlots::default();
+        slots.add_buff(151, 3);
+        slots.update_buffs_tick();
+        slots.add_buff(151, 2);
+        tick_new_head_grants(&mut slots, true, false);
+        let i = slots.find_buff_index(151).unwrap();
+        assert_eq!(slots.buff_time[i], 2, "C# max(3, 2) - 1 = 2");
         // Pre-head 5: early tick 5 → 4, AddBuff keeps 4 (below 2? no),
         // head must NOT tick again — C# 5 - 1 = 4, not 3.
         let mut slots = BuffSlots::default();

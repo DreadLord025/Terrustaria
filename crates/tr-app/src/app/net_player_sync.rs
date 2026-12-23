@@ -70,6 +70,12 @@ pub(crate) enum PlayerSend {
     Buffs { ids: Vec<u16> },
     /// `84 PlayerStealth` (`NetMessage.cs:1197-1203`): the float.
     Stealth { stealth: f32 },
+    /// `62 SyncDodge` (`Player.cs:38038`/`:38053`/`:38115`/`:38163`): the
+    /// queued dodge handler's kind (c3147/c3148).
+    SyncDodge { kind: u8 },
+    /// `134 UpdatePlayerLuckFactors` (`Player.cs:29288-29292`): the live
+    /// luck factors (a14-g27b-1).
+    Luck { factors: net::UpdatePlayerLuckFactors },
     /// `147 SyncLoadout` (`NetMessage.cs:1624-1628`).
     Loadout { loadout: u8, hide_accessory: u16 },
     /// `5 PlayerInventory` (`NetMessage.cs:147-197`): one changed slot.

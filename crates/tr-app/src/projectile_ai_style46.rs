@@ -95,7 +95,7 @@ fn in_world(world: &World, x: i32, y: i32, fluff: i32) -> bool {
     x >= fluff && x < world.width - fluff && y >= fluff && y < world.height - fluff
 }
 
-/// `AI()`'s aiStyle-46 arm (`Projectile.cs:28107-28199`), verbatim.
+/// `AI()`'s aiStyle-46 arm (`Projectile.cs:28446-28539`), verbatim.
 /// `local_owner` is `Main.myPlayer`.
 pub fn rainbow_step(
     p: &mut Projectile,
@@ -103,7 +103,7 @@ pub fn rainbow_step(
     local_owner: u8,
 ) -> Option<RainbowBackSpawn> {
     let mut spawn = None;
-    // `:28109-28114` — the shimmer kill (NO return — verbatim).
+    // `:28448-28453` — the shimmer kill (NO return — verbatim).
     let tx = ((p.pos.x + p.w * 0.5) / 16.0) as i32;
     let ty = ((p.pos.y + p.h * 0.5) / 16.0) as i32;
     if world.tile(tx, ty).is_some_and(|t| {
@@ -113,12 +113,12 @@ pub fn rainbow_step(
     }
     let num336 = 2400;
     if p.kind == RAINBOW_FRONT {
-        // `:28118-28123` — the fluff-2 out-of-world kill.
+        // `:28457-28462` — the fluff-2 out-of-world kill.
         if !in_world(world, tx, ty, 2) {
             kill(p);
             return None;
         }
-        // `:28124-28136` — the owner-gated back-spawn cadence + life cap.
+        // `:28463-28475` — the owner-gated back-spawn cadence + life cap.
         if p.owner == local_owner {
             p.local_ai[0] += 1.0;
             if p.local_ai[0] > 4.0 {
@@ -136,7 +136,7 @@ pub fn rainbow_step(
                 p.time_left = num336;
             }
         }
-        // `:28137-28154` — the rise-weighted counter + the >30 arc.
+        // `:28476-28493` — the rise-weighted counter + the >30 arc.
         let mut num337 = 1.0f32;
         if p.vel.y < 0.0 {
             num337 -= p.vel.y / 3.0;
@@ -150,7 +150,7 @@ pub fn rainbow_step(
                 p.vel.x *= 1.05;
             }
         }
-        // `:28155-28163` — the 15.95·scale renormalization + the rotation.
+        // `:28494-28502` — the 15.95·scale renormalization + the rotation.
         let len = (p.vel.x * p.vel.x + p.vel.y * p.vel.y).sqrt();
         let num338 = 15.95 * p.scale / len;
         p.vel.x *= num338;
@@ -158,7 +158,7 @@ pub fn rainbow_step(
         p.rot = p.vel.y.atan2(p.vel.x) - 1.57;
         return spawn;
     }
-    // `:28166-28180` — the BACK's first-tick latch.
+    // `:28505-28519` — the BACK's first-tick latch.
     if p.local_ai[0] == 0.0 {
         if p.vel.x > 0.0 {
             p.sprite_direction = -1;
@@ -169,10 +169,10 @@ pub fn rainbow_step(
         p.local_ai[0] = 1.0;
         p.time_left = num336;
     }
-    // `:28181-28182` — the drift damp.
+    // `:28520-28521` — the drift damp.
     p.vel.x *= 0.98;
     p.vel.y *= 0.98;
-    // `:28183-28198` — the 4-way alpha ladder.
+    // `:28522-28538` — the 4-way alpha ladder.
     if p.rot == 0.0 {
         p.alpha = 255;
     } else if p.time_left < 10 {
@@ -238,7 +238,7 @@ mod tests {
         }
     }
 
-    /// `:28109-28114` — a shimmer centre tile kills, and the type arm
+    /// `:28448-28453` — a shimmer centre tile kills, and the type arm
     /// STILL runs (the no-return quirk): the front keeps steering.
     #[test]
     fn w4_d5_s46_the_shimmer_kill_does_not_return() {
@@ -253,7 +253,7 @@ mod tests {
         assert!((p.vel.length() - 15.95 * 1.25).abs() < 1e-3, "renormalized");
     }
 
-    /// `:28118-28123` — outside the fluff-2 margin the front dies and
+    /// `:28457-28462` — outside the fluff-2 margin the front dies and
     /// returns (no counter bump).
     #[test]
     fn w4_d5_s46_the_fluff2_margin_kills_the_front() {
@@ -285,7 +285,7 @@ mod tests {
         assert_eq!(p.local_ai[0], 0.0, "the out-of-world return skipped the front");
     }
 
-    /// `:28124-28136` — the owner-gated cadence: ticks 1-4 no spawn,
+    /// `:28463-28475` — the owner-gated cadence: ticks 1-4 no spawn,
     /// tick 5 spawns at Centre with vel × 0.001 and resets to 3 (so the
     /// next spawn is 2 ticks later); the life caps at 2400. A non-local
     /// owner never counts.
@@ -312,7 +312,7 @@ mod tests {
         assert_eq!(p.time_left, 3600, "the cap is owner-gated too");
     }
 
-    /// `:28137-28163` — the rise-weighted counter (vy −6 → +3/tick) and
+    /// `:28476-28502` — the rise-weighted counter (vy −6 → +3/tick) and
     /// the renormalization to 15.95 × scale; past 30 the arc bends down.
     #[test]
     fn w4_d5_s46_the_front_steers_at_15_95_scale() {
@@ -331,7 +331,7 @@ mod tests {
         assert!((p.rot - (p.vel.y.atan2(p.vel.x) - 1.57)).abs() < 1e-6);
     }
 
-    /// `:28166-28198` — the back's latch (spriteDirection −1 right / +1
+    /// `:28505-28538` — the back's latch (spriteDirection −1 right / +1
     /// left, life 2400), the 0.98 damp and the alpha ladder's fade-in arm
     /// (timeLeft 2395 → alpha 128).
     #[test]
@@ -343,7 +343,7 @@ mod tests {
         assert_eq!(p.local_ai[0], 1.0);
         assert_eq!(p.time_left, 2400);
         assert_eq!(p.vel, Vec2::new(10.0 * 0.98, 0.0));
-        assert_eq!(p.alpha, 255, "timeLeft 2400 > 2390 -> the fade-in arm (`:28190`)");
+        assert_eq!(p.alpha, 255, "timeLeft 2400 > 2390 -> the fade-in arm (`:28530`)");
         // The fade-in arm: 2400 − 2395 = 5 → 255 − (int)(255×5/10) = 128.
         let mut p = back();
         p.local_ai[0] = 1.0;

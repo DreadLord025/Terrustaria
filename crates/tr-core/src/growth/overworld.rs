@@ -244,6 +244,20 @@ pub(crate) fn place_flower_tile(
     if matches!(num, 3 | 24 | 201 | 637) && world.tile(i, j).is_some_and(|t| t.liquid > 0) {
         return;
     }
+    // `PlaceTile`'s pre-dispatch `Clear(Tile | TilePaint | Slope)`
+    // (`WorldGen.cs:60070-60073`): runs before the flower arm's fit gate
+    // (`:60106`), so a refused placement still clears the inactive target.
+    if world.tile(i, j).is_some_and(|t| !t.active()) {
+        if let Some(t) = world.tile_mut(i, j) {
+            t.kind = 0;
+            t.frame_x = 0;
+            t.frame_y = 0;
+            t.set_paint(0);
+            t.set_slope(0);
+            t.flags &= !(FLAG_HALF_BRICK | FLAG_FULLBRIGHT);
+        }
+        world.set_invisible_block(i, j, false);
+    }
     if !is_fit_to_place_flower_in(world, i, j, num) {
         return;
     }
@@ -387,6 +401,7 @@ pub(super) fn overworld_jungle_growth(
     min_j: i32,
     max_j: i32,
     rng: &mut UnifiedRandom,
+    mut sink: Option<&mut dyn super::GrowthSink>,
 ) {
     // `:74271`: the entry guard binds the overworld switch too.
     if !in_world_10(world, i, j) {
@@ -417,7 +432,15 @@ pub(super) fn overworld_jungle_growth(
     {
         // `:74766-74772`: the tree roll. The `&& PlayerLOS` evaluates the
         // grow first — the FX gate is unported (the T-3 precedent).
-        let _ = super::trees::try_growing_tree_by_type_runtime(world, 5, i, j, rng);
+        if super::trees::try_growing_tree_by_type_runtime(world, 5, i, j, rng) {
+            // `if (Main.netMode == 2) NetMessage.SendTileSquare(-1, i - 1,
+            // j - num2, 3, num2)` (`:30551-30554`).
+            if let Some((sx, sy, sw, sh)) = super::trees::grown_tree_tile_square(world, i, j) {
+                if let Some(sink) = sink.as_deref_mut() {
+                    sink.tile_square(world, rng, sx, sy, sw, sh);
+                }
+            }
+        }
     } else if rng.next_max(25) == 0
         && world.tile(i, min_j).is_some_and(|t| t.liquid == 0)
     {
@@ -697,7 +720,7 @@ mod tests {
         put(&mut w, 100, 199, 1); // a stone block above — no plant, no tree
         let mut rng = UnifiedRandom::new(11);
         let mut witness = UnifiedRandom::new(11);
-        overworld_jungle_growth(&mut w, 100, 200, 99, 102, 199, 202, &mut rng);
+        overworld_jungle_growth(&mut w, 100, 200, 99, 102, 199, 202, &mut rng, None);
         let _tree_roll = witness.next_max(500);
         let rose = witness.next_max(25);
         if rose == 0 {
@@ -715,7 +738,7 @@ mod tests {
             put(&mut w2, 100, 200, 60);
             let mut rng = UnifiedRandom::new(seed);
             let mut witness = UnifiedRandom::new(seed);
-            overworld_jungle_growth(&mut w2, 100, 200, 99, 102, 199, 202, &mut rng);
+            overworld_jungle_growth(&mut w2, 100, 200, 99, 102, 199, 202, &mut rng, None);
             let plant = witness.next_max(7);
             if plant != 0 {
                 let tree = witness.next_max(500);
@@ -845,7 +868,7 @@ mod tests {
         put(&mut wl, 100, 199, 1); // a stone block above — the plant gate misses
         let mut rngl = UnifiedRandom::new(5);
         let mut witnessl = UnifiedRandom::new(5);
-        overworld_jungle_growth(&mut wl, 100, 200, 99, 102, 199, 202, &mut rngl);
+        overworld_jungle_growth(&mut wl, 100, 200, 99, 102, 199, 202, &mut rngl, None);
         let _tree = witnessl.next_max(500);
         let rose = witnessl.next_max(25);
         if rose == 0 {

@@ -5298,8 +5298,12 @@ fn player_draw_layers_with_shadow(
         light_head_bright,
         light_eyebrella,
         female: !player.male(),
-        // `PlayerDrawSet.cs:1754-1768`: only the merman tilts the head.
-        head_rotation: if player.merman && !player.dead {
+        // `PlayerDrawSet.cs:1759`: `(merman || forceMerman) && !hideMerman`
+        // tilts the head.
+        head_rotation: if (player.merman || player.force_merman)
+            && !player.hide_merman
+            && !player.dead
+        {
             (player.vy * player.facing as f32 * 0.1).clamp(-0.3, 0.3)
         } else {
             0.0
@@ -5470,7 +5474,7 @@ fn player_draw_layers_with_shadow(
         // live copy; the ghost copies pass the `DrawPlayer` shadow value.
         shadow,
         misc_counter: player.misc_counter,
-        rabbit_order_frame: 0,
+        rabbit_order_frame: player.rabbit_order_frame,
         baby_bird: player.baby_bird,
         hat_stacks_4955: {
             let n = (player.equipped[0] == 4955) as i32 + (player.equipped[10] == 4955) as i32;
@@ -16483,7 +16487,7 @@ mod hide_layer_tests {
             assert!(!kind.hide_default(), "{kind:?}: visible");
             assert!(!mk(kind, 1).hide, "{kind:?}: ctor default false");
         }
-        // The C# has a sixth `hide = true` row (492, `NPC.cs:14663`), but
+        // The C# has a sixth `hide = true` row (492, `NPC.cs:14703`), but
         // the port draws 492 through its own arm instead of inside the 491
         // ship arm, so hiding it would erase it (docs/ANALYSIS.md).
         assert!(

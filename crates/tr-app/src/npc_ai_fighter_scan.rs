@@ -1,15 +1,16 @@
 //! S1-D-3z (zombie fighter audit, fix B/C) — `AI_003_Fighters`' obstacle
-//! scan tail (`NPC.cs:59831-60284`), shared by the zombie family's
-//! `update_zombie` machine: the `flag5` ground probe (`:59831-59867`), the
-//! 1-tile step-up assist (`:59872-59948`), the door bash (`:59949-60088`)
-//! and the probe jump ladder (`:60089-60203`). The scan runs at the C#'s
-//! position — after the chase/despawn arms and the `num107` velocity
-//! ladder, BEFORE the gravity + collision integration (`AI_003_Fighters`
-//! ends at `:60298`; `UpdateCollision` integrates afterwards).
+//! scan tail (`NPC.cs:60525-60992`, function `:56496-60993`), shared by
+//! the zombie family's `update_zombie` machine: the `flag5` ground probe
+//! (`:60525-60561`), the 1-tile step-up assist (`:60566-60642`), the door
+//! bash (`:60643-60782`) and the probe jump ladder (`:60783-60898`). The
+//! scan runs at the C#'s position — after the chase/despawn arms and the
+//! `num107` velocity ladder, BEFORE the gravity + collision integration
+//! (`AI_003_Fighters` ends at `:60993`; `UpdateCollision` integrates
+//! afterwards).
 //!
 //! The zombie family's folds (documented, ANALYSIS "The zombie fighter
 //! audit (S1-D-3z)"):
-//! - `flag` (the hop flag, `:59831`'s `| flag`) is set only by the
+//! - `flag` (the hop flag, `:60525`'s `| flag`) is set only by the
 //!   scarecrow 305-309 arm (`npc_ai3_speeds`' `fx.hop_flag`), carried out of
 //!   `run_ai3_ladder` as `Some(fx.hop_flag)` and threaded into the scan
 //!   (a04-s004-4): false for every zombie kind, so the ground probe runs iff
@@ -18,20 +19,21 @@
 //!   the port's one-tick `Npc::just_hit` flag (armed by the hurt paths,
 //!   cleared at the update tail — `NPC.cs:91755`). The old multi-tick
 //!   `hurt_cd > 0` stand-in (the poltergeist convention) is retired.
-//! - `flag8` (`:57067-57075`) is true for every zombie kind (none is in
+//! - `flag8` (`:57744-57752`) is true for every zombie kind (none is in
 //!   `CritterThatCanTurnOnPlayers` or the long type list).
-//! - `num57` = 60 (the type-120 row's 180 cannot fire, `:57035-57038`).
+//! - `num57` = 60 (the type-120 row's 180 cannot fire, `:57711-57714`).
 //! - The probe column `num198` rides the plain `centre + 15 * direction`
-//!   (`:59951`); the wide-body override list (`:59953`) names none of the
+//!   (`:60645`); the wide-body override list (`:60647`) names none of the
 //!   zombie types.
-//! - The expert-mode / type-586 hop (`:60149-60203`) is skipped: the port
-//!   carries no `Main.expertMode` runtime flag and 586 is not a zombie
-//!   kind. The `flag6 && ai[3] == 1` re-hop (`:60145-60148`) IS carried.
-//! - The type arms after the ladder (`:60205-60277` — the 31/294-296
+//! - The expert-mode / type-586 hop (`:60844-60898`) IS carried:
+//!   `Main.expertMode` is `npc::npc_expert_mode(world)`; 586 has no port
+//!   kind, so its inner ladder stays under the cs_id gate. The
+//!   `flag6 && ai[3] == 1` re-hop (`:60840-60843`) is carried.
+//! - The type arms after the ladder (`:60900-60972` — the 31/294-296
 //!   family, 120's ×1.1, 287's dash, 460's ×1.3) name no zombie type.
 //!
 //! RNG census (W4-g4 lane 15, folded by the W4-d22 reconcile): the door
-//! bash's only draw is `flag25`'s `Main.rand.Next(60)` (`:59997`), guarded
+//! bash's only draw is `flag25`'s `Main.rand.Next(60)` (`:60691`), guarded
 //! by `Main.player[target].ZoneGraveyard`. The zone is NOW WIRED: the sim
 //! pre-stamps `Npc::target_zone_graveyard` from
 //! `app.scene_metrics.zone_graveyard` (the d120 biome pass; the
@@ -42,8 +44,8 @@
 //! non-graveyard tick — the axis core stays draw-free there); inside one,
 //! each 60-tick bash spends exactly one `Next(60)`. The ladder, the
 //! step-up and the ground probe draw nothing. Draw position (the W4-d22
-//! retire fold): the C# rolls the moans at the head (`:57340-57367`)
-//! BEFORE this scan's bash draw (`:59997`); the port's moan emitter now
+//! retire fold): the C# rolls the moans at the head (`:58018-58045`)
+//! BEFORE this scan's bash draw (`:60691`); the port's moan emitter now
 //! runs at the sim's PRE-SLOT head position (the C# order — the old
 //! sim-tail position that put the bash draw first is retired, the
 //! S1-E-21e moan-position remainder CLOSED). The bash's world mutation
@@ -53,25 +55,22 @@
 //! the `Door_Opened` cue play there on the `UpdateNPCs` stream (the C#
 //! plays them inside `NPC.UpdateNPC` under the `Main.cs:17767` swap).
 //!
-//! Deliberate stand-ins (recorded in ANALYSIS):
-//! - `Main.getGoodWorld` — unported, false (the `npc.rs` style-9
-//!   precedent); `flag27`'s `(!bloodMoon || getGoodWorld)` folds to
-//!   `!bloodMoon`.
-//! - `player.insideUnbreakableWalls` (`flag26`, `:60002`) — no Player
-//!   field, false; the +6 bash bonus never fires.
-//! - `WorldGen.ShiftTallGate` (`:60074`) — NOW PORTED (W4-g4 P4,
-//!   `tr_core::edit::shift_tall_gate`): the gate-388 bash shifts the gate
-//!   to its open kind (389) in the drain; a refusal sets `ai[3] = num57`
-//!   (`:60077`). The bash still counts `ai[1] += 2` and plays the thud.
-//! - `WorldGen.ShiftTallGate` (`:60074`) — PORTED (W4-g24,
-//!   `edit::shift_tall_gate`); the gate-388 bash's shift + refusal
-//!   (`ai[3] = num57`) + the pitched-8 cue ride the `world_sim/npcs.rs`
-//!   drain on the UpdateNPCs stream.
-//! - `WorldGen.ShiftTallGate` (`:60074`) — NOW PORTED (W4-g4, re-pointed at
-//!   the c42 canonical `tr_core::edit::shift_tall_gate` per research/95
-//!   §3): the gate-388 bash shifts the gate to its open kind (389) in the
-//!   drain; a refusal sets `ai[3] = num57` (`:60077`). The bash still
-//!   counts `ai[1] += 2` and plays the thud.
+//! Fold notes (recorded in ANALYSIS):
+//! - `Main.getGoodWorld` is `world.seeds.contains(SeedFlags::FOR_THE_WORTHY)`
+//!   and `Main.expertMode` is `npc::npc_expert_mode(world)`; the door-bash
+//!   reset gate `(!bloodMoon || getGoodWorld) && !flag26 & flag25`
+//!   (`NPC.cs:60701-60709`) uses that seed flag.
+//! - `player.insideUnbreakableWalls` (`flag27` in the C#,
+//!   `NPC.cs:60692-60700`; alive, non-ghost) is
+//!   `SceneMetrics::inside_unbreakable_walls`, pre-stamped on the Npc target
+//!   like `target_zone_graveyard`; it cancels the reset (`:60702-60705`)
+//!   and adds the +6 bash bonus (`:60717-60720`).
+//! - `WorldGen.ShiftTallGate` (`NPC.cs:60766-60778`, call at `:60768`) —
+//!   PORTED (`tr_core::edit::shift_tall_gate`): the gate-388 bash shifts the
+//!   gate to its open kind (389) and plays the pitched-8 cue in the
+//!   `world_sim/npcs.rs` drain on the UpdateNPCs stream; a refusal sets
+//!   `ai[3] = num57` (`:60771`). The bash still counts `ai[1] += 2` and
+//!   plays the thud.
 //! - The step-up's `gfxOffY`/`stepSpeed` writes land on the NPC fields,
 //!   but the render pass does not read `gfx_off_y` yet and the decay
 //!   (`npc_ai_unicorn_b.rs:285`'s helper) is unwired — the lift itself
@@ -523,27 +522,32 @@ pub(crate) fn fighter_obstacle_scan_g(
                 // normal-night ai[1] reset, so even the flag24 types
                 // accumulate toward the open on that tick.
                 let flag25 = npc.target_zone_graveyard && rng.next_max(60) == 0;
-                // `:59998-60006` — flag26: the target inside unbreakable
-                // walls. No Player field — false (module docs).
-                let flag26 = false;
-                // `:60007-60011` — flag27: the non-blood-moon reset gate.
-                // `Main.getGoodWorld` is unported (false — the style-9
-                // precedent), so `(!bloodMoon || getGoodWorld)` folds to
-                // `!bloodMoon`.
-                let mut flag27 = (!world.blood_moon) && !flag25 && flag24;
+                // `:60692-60700` — flag27: the target inside unbreakable
+                // walls (`target >= 0 && !dead && !ghost &&
+                // insideUnbreakableWalls`), pre-stamped by the sim on
+                // `Npc::target_inside_unbreakable_walls` (the
+                // `target_zone_graveyard` convention).
+                let flag26 = npc.target_inside_unbreakable_walls;
+                // `:60701-60709` — flag28: the non-blood-moon reset gate
+                // `((!Main.bloodMoon || Main.getGoodWorld) && !flag25) &
+                // flag24` (`getGoodWorld` = the For-the-Worthy seed).
+                let get_good_world = world
+                    .seeds
+                    .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+                let mut flag27 = (!world.blood_moon || get_good_world) && !flag25 && flag24;
                 if flag26 {
                     flag27 = false;
                 }
                 if flag27 {
                     npc.ai[1] = 0.0;
                 }
-                // `:60016` — the bash push-back.
+                // `:60710` — the bash push-back.
                 npc.vx = 0.5 * (-npc.facing) as f32;
-                // `:60017-60022` — +5 per door bash, +2 per gate bash.
+                // `:60711-60716` — +5 per door bash, +2 per gate bash.
                 let num200 = if ahead.kind == 388 { 2.0 } else { 5.0 };
                 npc.ai[1] += num200;
-                // `:60023-60034` — the +6 unbreakable bonus (flag26, never
-                // fires), the type-27 GoblinThief +1 and the 31/294-296
+                // `:60717-60728` — the +6 unbreakable-walls bonus
+                // (flag27), the type-27 GoblinThief +1 and the 31/294-296
                 // AngryBones-family +6 (`else if` chain — the W4-g4 FINAL
                 // census, `55840d9a`: NOT the mummies 78-80/630; the
                 // AngryBones kinds are unported, the cs_id gate keeps the
@@ -555,10 +559,10 @@ pub(crate) fn fighter_obstacle_scan_g(
                 } else if matches!(t, 31 | 294 | 295 | 296) {
                     npc.ai[1] += 6.0;
                 }
-                // `:60035` — the bash counter resets.
+                // `:60729` — the bash counter resets.
                 npc.ai[2] = 0.0;
-                // `:60036-60045` — at 10 the door opens; the type-460
-                // always-open arm (`:60042-60045`).
+                // `:60730-60739` — at 10 the door opens; the type-460
+                // always-open arm (`:60736-60739`).
                 let mut flag28 = false;
                 if npc.ai[1] >= 10.0 {
                     flag28 = true;
@@ -567,33 +571,33 @@ pub(crate) fn fighter_obstacle_scan_g(
                 if t == 460 {
                     flag28 = true;
                 }
-                // `:60046` — the failure thud (`KillTile(fail: true)`)
+                // `:60740` — the failure thud (`KillTile(fail: true)`)
                 // plays on EVERY bash; the open request rides the drain
                 // (`world_sim/npcs.rs`), which plays the thud + the
                 // `Door_Opened` cue on the UpdateNPCs stream.
                 npc.wants_door_bash = Some((num198, num199 - 1, npc.facing, flag28));
-                // `:60047-60086` — the open itself: the port is the host
+                // `:60741-60780` — the open itself: the port is the host
                 // (netMode 0), so the `(netMode != 1 || !flag28) && flag28
                 // && netMode != 1` gate folds to `flag28`. The type-26
                 // KillTile arm names no zombie kind. The door (10) open
                 // rides `edit::open_door` in the drain; a refusal sets
-                // `ai[3] = num57` (`:60064`) there. The tall gate (388)
+                // `ai[3] = num57` (`:60758`) there. The tall gate (388)
                 // `ShiftTallGate` rides `edit::shift_tall_gate` in the
                 // drain (W4-g4 P4); a refusal sets `ai[3] = num57`
-                // (`:60077`).
+                // (`:60771`).
                 // `ShiftTallGate` is PORTED (W4-g24) — the drain shifts it
                 // and plays the pitched 8; the bash counted +2 above.
                 // `ShiftTallGate` rides `edit::shift_tall_gate` in the drain
-                // (W4-g4); a refusal sets `ai[3] = num57` (`:60077`).
+                // (W4-g4); a refusal sets `ai[3] = num57` (`:60771`).
             }
         } else {
-            // `:60089-60203` — the probe jump ladder.
-            // `:60091-60095` — num201 = spriteDirection; the type-425
+            // `:60785-60898` — the probe jump ladder.
+            // `:60785-60789` — num203 = spriteDirection; the type-425
             // VortexRifleman flips it (the flight aim faces backwards).
             let num201 = if t == 425 { -npc.sprite_dir } else { npc.sprite_dir };
-            // `:60096` — only while moving WITH the facing.
+            // `:60790` — only while moving WITH the facing.
             if (npc.vx < 0.0 && num201 == -1) || (npc.vx > 0.0 && num201 == 1) {
-                // `:60098-60110` — the 2/3-tile wall tiers (height >= 32).
+                // `:60792-60804` — the 2/3-tile wall tiers (height >= 32).
                 if h >= 32.0 && solid_tile_no_platforms(world, num198, num199 - 2) {
                     if solid_tile_no_platforms(world, num198, num199 - 3) {
                         npc.vy = -8.0;
@@ -603,17 +607,32 @@ pub(crate) fn fighter_obstacle_scan_g(
                         npc.net_update = true;
                     }
                 } else if solid_tile_no_platforms(world, num198, num199 - 1) {
-                    // `:60111-60128` — the 1-tile wall: -6f; the type-624
-                    // gnome arm (`:60113-60122`) jumps -8 and turns away
-                    // from a low ceiling — 624 has no port kind, the arm
-                    // stays documented-unreachable.
-                    npc.vy = -6.0;
+                    // `:60805-60823` — the 1-tile wall: -6f; the type-624
+                    // Gnome arm (`:60807-60817`) jumps -8f and turns away
+                    // from a low ceiling (a solid tile 8 rows above the
+                    // feet column flips direction/spriteDirection and sets
+                    // vx = 3 * direction); netUpdate on both arms.
+                    if t == 624 {
+                        npc.vy = -8.0;
+                        let num204 = ((npc.y + h) / 16.0) as i32;
+                        let col = ((npc.x + w * 0.5) / 16.0) as i32;
+                        if world
+                            .tile(col, num204 - 8)
+                            .is_some_and(crate::projectile::full_solid)
+                        {
+                            npc.facing = -npc.facing;
+                            npc.sprite_dir = npc.facing;
+                            npc.vx = 3.0 * npc.facing as f32;
+                        }
+                    } else {
+                        npc.vy = -6.0;
+                    }
                     npc.net_update = true;
                 } else if npc.y + h - (num199 as f32 * 16.0) > 20.0
                     && !top_slope(&tile_or_blank(world, num198, num199))
                     && solid_tile_no_platforms(world, num198, num199)
                 {
-                    // `:60129-60133` — the sunken-floor hop: -5f.
+                    // `:60824-60828` — the sunken-floor hop: -5f.
                     npc.vy = -5.0;
                     npc.net_update = true;
                 } else if npc.direction_y < 0
@@ -621,8 +640,8 @@ pub(crate) fn fighter_obstacle_scan_g(
                     && !solid_tile_allow_bottom_slope(world, num198, num199 + 1)
                     && !solid_tile_allow_bottom_slope(world, num198 + npc.facing, num199 + 1)
                 {
-                    // `:60134-60139` — the gap leap: -8f and vx ×1.5 (the
-                    // type-67 face-monster exclusion, `:60134`).
+                    // `:60829-60834` — the gap leap: -8f and vx ×1.5 (the
+                    // type-67 face-monster exclusion, `:60829`).
                     npc.vy = -8.0;
                     npc.vx *= 1.5;
                     npc.net_update = true;

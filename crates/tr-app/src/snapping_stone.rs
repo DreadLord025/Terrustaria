@@ -53,12 +53,13 @@
 //!   (`Projectile.cs:13368/13372/13376`), so the slot's immunity row
 //!   rides [`try_making_snapping_stone_strike_with_immunity`].
 //! * The particle VISUALS are the documented skip; the RNG draws are kept
-//!   (the census below). The melee and recharge callers hand the strike the
-//!   live `(&mut DustPool, &SpawnCtx)` and the particle bodies run through
-//!   the `orch_dust` spawners (`Dust.NewDust` cull + pressure bands +
-//!   slot occupancy, `Dust.cs:102-158`); the PVE `damage_pve` walk has no
-//!   dust borrow and falls back to the six-draw replay (`new_dust_draws`,
-//!   the `prefix.rs` pool assumption). `ChildSafety.Disabled = true`
+//!   (the census below). The melee, PVE and recharge callers hand the strike
+//!   the live `(&mut DustPool, &SpawnCtx)` and the particle bodies run
+//!   through the `orch_dust` spawners (`Dust.NewDust` cull + pressure bands
+//!   + slot occupancy, `Dust.cs:102-158`); the PVE walk threads the borrow
+//!   through `projectile.rs::damage_pve_dust`. The six-draw replay
+//!   (`new_dust_draws`, the `prefix.rs` pool assumption) remains only for
+//!   dust-free seams/tests. `ChildSafety.Disabled = true`
 //!   (`ChildSafety.cs:15`) kills the dangerous-dust branch.
 //! * The `Spawn_*` bodies' own sounds (Item72 `:605`, PyroclasticStone
 //!   `:659`, ArmletOfRuin `:746`) and the owner-side cue draw their case-2
@@ -500,7 +501,7 @@ fn spawn_particle_draws<R: StrikeRng + ?Sized>(
 /// `ParticleOrchestrator` spawners that roll each `Dust.NewDust` on the real
 /// pool (`Dust.cs:102-158` cull early-out + pressure bands + slot occupancy,
 /// then the six default draws and the type tail). Without the pool borrow
-/// (the PVE `damage_pve` walk) it falls back to the draw replay
+/// (dust-free test/seam callers) it falls back to the draw replay
 /// [`spawn_particle_draws`] (the pool assumption, six draws per dust).
 #[allow(clippy::too_many_arguments)]
 fn spawn_particle_live<R: StrikeRng + ?Sized>(

@@ -101,7 +101,7 @@
 //!   `wants_sound` (the RNG header); the `netOffset` add/subtract pairs
 //!   are kept verbatim around the spawns (zero in single-player).
 
-use crate::npc::{is_wet, Npc, NpcSoundCue, NpcSoundRequest};
+use crate::npc::{Npc, NpcSoundCue, NpcSoundRequest};
 use crate::npc_target::{target_closest, TargetCandidate};
 use crate::player::Player;
 use glam::Vec2;
@@ -176,20 +176,21 @@ pub fn style41_step(
     dust: &mut DustPool,
     dust_ctx: &SpawnCtx,
 ) {
-    // `NPC.wet` — the `CheckFacetedLiquid` cache (`NPC.cs:90474`'s write;
-    // the swimmer's `is_wet` stand-in, `npc.rs:13821`), read with the
-    // pre-resize box on the explosion tick.
-    let (w0, h0) = npc.size();
-    npc.wet = is_wet(world, npc.x, npc.y, w0, h0);
-
+    // `NPC.wet` is NOT probed here: in C# `UpdateNPC_UpdateGravity`
+    // (`NPC.cs:91614`) and `AI()` (`:91657`) read the `wet` written by the
+    // PREVIOUS tick's `UpdateCollision` -> `Collision_WaterCollision`
+    // (`:94458`/`:94463`, after AI), which the post-gravity `wet_collision`
+    // stamp at the end of this step mirrors.
     ai_041_body(npc, world, player, npc_type, rng, dust, dust_ctx);
 
     // The generic post-AI integration (`UpdateNPC`'s `UpdateCollision`,
-    // `NPC.cs:91731` / `:93805-93852`, after the gravity pass at `:91614`)
+    // `NPC.cs:91731` / `:93805-93852`, after the pre-AI gravity pass at
+    // `:91614` and the post-AI `velocity.Y += gravity` at `:91704-91711`)
     // — runs even on the AI's early-return paths, exactly like the vanilla.
     // Gravity + fall cap (`Npc::apply_depth_gravity` — the depth-scaled
-    // 0.3/10 plus the wet 0.2/7 row, `:92134-92212`), the ±0.005 f64 X
-    // deadband (`:90473-90476`), `ApplyTileCollision`'s velocity clip
+    // 0.3/10 plus the wet 0.2/7 row, computed pre-AI at `:91614` /
+    // `:92134-92212`), the ±0.005 f64 X
+    // deadband (`:91712-91715`), `ApplyTileCollision`'s velocity clip
     // (`Collision_MoveNormal` → `Collision.TileCollision`, `:94006-94009`)
     // and the dry/wet move (`Collision_MoveWhileDry` `:93874-93888` /
     // `Collision_MoveWhileWet` `:94068-94088` — a clipped axis moves at its
@@ -437,9 +438,19 @@ fn ai_041_body(
                 // `NPC.cs:30190-30195` — `life = -1; HitEffect(); active =
                 // false`: a SILENT removal (C# never calls `checkDead` on
                 // an `active = false` body, so no loot/coins/bestiary
-                // credit/death cue). The timer-0 retain drops the slot
-                // this tick (the aiStyle-104 snail convention); `HitEffect`'s
-                // gore is the same documented skip.
+                // credit/death cue). `HitEffect` (`:83696-83712`) with
+                // `life <= 0` spawns 20 type-7 dusts on the 160x160 box at
+                // position (the 5-arg `Dust.NewDust` defaults: speed 0/0,
+                // alpha 0, default colour, scale 1; `Dust.cs:177-182`).
+                for _ in 0..20 {
+                    dust.new_dust(
+                        rng, dust_ctx, world, Vec2::new(npc.x, npc.y),
+                        160, 160, 7, 0.0, 0.0, 0, Color::default(), 1.0,
+                    );
+                }
+                // The timer-0 retain drops the slot this tick (the
+                // aiStyle-104 snail convention); the HitEffect gore stays
+                // unspawned.
                 npc.despawn_timer = 0;
                 npc.damage_override = Some(0);
             }
@@ -525,8 +536,8 @@ fn ai_041_body(
         let (w, h) = npc.size();
         let cx = npc.x + w * 0.5;
         let cy = npc.y + h * 0.5;
-        let num612 = player.x + crate::player::WIDTH * 0.5 - cx;
-        let num613 = player.y + crate::player::HEIGHT * 0.5 - cy;
+        let num612 = player.x + player.width * 0.5 - cx;
+        let num613 = player.y + player.height * 0.5 - cy;
         let num614 = (num612 * num612 + num613 * num613).sqrt();
         let mut num615 = 400.0 / num614;
         num615 = if npc_type != 177 {
@@ -628,7 +639,7 @@ fn ai_041_body(
             let mut flag49 = false;
             if npc.y + h < player.y
                 && npc.x + w > player.x
-                && npc.x < player.x + crate::player::WIDTH
+                && npc.x < player.x + player.width
             {
                 flag49 = true;
                 npc.vx *= 0.92;
@@ -934,6 +945,10 @@ mod tests {
             cy - crate::player::HEIGHT * 0.5,
         );
         n.ai[2] = 1.0;
+        // Post-latch state (`NPC.cs:30132` TargetClosest picked slot 0);
+        // the port reads the one session player as `Main.player[target]`
+        // (the documented stand-in, module header).
+        n.target = 0;
         let (x0, y0) = (n.x, n.y);
         style41_step(&mut n, &w, &player, 378, &mut UnifiedRandom::new(0), &mut DustPool::new(), &permissive_ctx(&w));
         assert_eq!(n.ai[1], 5.0);
@@ -950,6 +965,7 @@ mod tests {
         );
         m.ai[2] = 1.0;
         m.ai[0] = -100000.0;
+        m.target = 0; // post-latch target (see above)
         style41_step(&mut m, &w, &far, 378, &mut UnifiedRandom::new(0), &mut DustPool::new(), &permissive_ctx(&w));
         assert_eq!(m.ai[1], 0.0, "outside the window the bomb keeps hopping");
     }
@@ -990,18 +1006,33 @@ mod tests {
         assert_eq!(n.x, x1, "the 160-box centring nets zero on X");
         assert!(n.hp > 0);
         // Tick 9: ai[2] 2 → 1, the death fires.
-        style41_step(&mut n, &w, &player, 378, &mut UnifiedRandom::new(0), &mut DustPool::new(), &permissive_ctx(&w));
+        let mut rng9 = UnifiedRandom::new(0);
+        let mut pool9 = DustPool::new();
+        style41_step(&mut n, &w, &player, 378, &mut rng9, &mut pool9, &permissive_ctx(&w));
         assert_eq!(n.ai[2], 1.0);
-        // `life = -1; active = false` — the silent deactivate: hp keeps
-        // its value, the timer-0 retain drops the slot with no death pass.
+        // `NPC.cs:30190-30195` — `life = -1; HitEffect(); active = false`:
+        // the type-378 HitEffect (`NPC.cs:83696-83712`, life <= 0 arm) rolls
+        // 20 type-7 `Dust.NewDust(position, width, height, 7)` over the
+        // 160x160 box; the timer-0 retain then drops the slot with no death
+        // pass (no checkDead for an active = false body).
+        assert_eq!(n.hp, -1, "life = -1 before HitEffect");
+        let act: Vec<usize> = (0..6000).filter(|&i| pool9.slot(i).active).collect();
+        assert_eq!(act.len(), 20, "HitEffect: 20 type-7 dusts");
+        assert!(
+            act.iter().all(|&i| pool9.slot(i).dust_type == 7),
+            "HitEffect dust type 7"
+        );
         assert_eq!(n.despawn_timer, 0, "the silent-despawn arm");
-        assert!(n.hp > 0, "the death pass never sees this body");
     }
 
-    /// `NPC.cs:29984-30013` — the wet bounce: the collideX quirk SETS
+    /// `NPC.cs:30210-30239` — the wet bounce: the collideX quirk SETS
     /// the direction to -1 (`dir *= -dir`), the collideY bounce reads
     /// oldVelocity (rising → 5, falling → -2), the buoyancy damps above
     /// 4, lifts 0.3 and caps at -4. The Derpling (177) is excluded.
+    /// `npc.wet` is the PREVIOUS tick's `Collision_WaterCollision` stamp
+    /// (`NPC.cs:94458`/`:94463`, after `AI()` at `:91657`), so the wet
+    /// arms are driven with the flag carried in; the fresh-spawn one-tick
+    /// lag is pinned by `s1_d_3_s41_the_fresh_spawn_wet_flag_lags_one_tick`.
     #[test]
     fn s1_d_3_s41_the_wet_bounce_and_buoyancy() {
         let mut w = arena();
@@ -1018,6 +1049,7 @@ mod tests {
         // would also give -1 here, but a re-aim would give +1 — the
         // absence of collideY proves the quirk, not a re-aim).
         let mut n = hopper(174, 80.0 * 16.0);
+        n.wet = true; // previous tick's Collision_WaterCollision stamp
         n.ai[2] = 1.0;
         n.ai[0] = -100000.0;
         n.facing = 1;
@@ -1031,6 +1063,7 @@ mod tests {
         // Airborne so the floor never zeroes the bounce.
         let mut m = hopper(174, 80.0 * 16.0);
         m.y -= 100.0;
+        m.wet = true; // previous tick's Collision_WaterCollision stamp
         m.ai[2] = 1.0;
         m.ai[0] = -100000.0;
         m.collide_y = true;
@@ -1041,6 +1074,7 @@ mod tests {
         // A falling oldVelocity takes the -2 arm instead.
         let mut f = hopper(174, 80.0 * 16.0);
         f.y -= 100.0;
+        f.wet = true; // previous tick's Collision_WaterCollision stamp
         f.ai[2] = 1.0;
         f.ai[0] = -100000.0;
         f.collide_y = true;
@@ -1051,6 +1085,7 @@ mod tests {
         // The buoyancy cap: a strong rise floors at -4 before gravity.
         let mut c = hopper(174, 80.0 * 16.0);
         c.y -= 100.0;
+        c.wet = true; // previous tick's Collision_WaterCollision stamp
         c.ai[2] = 1.0;
         c.target = 0;
         c.vy = -10.0;
@@ -1059,6 +1094,7 @@ mod tests {
         // The Derpling never runs the wet block.
         let mut d = hopper(177, 80.0 * 16.0);
         d.y -= 100.0;
+        d.wet = true; // previous tick's Collision_WaterCollision stamp
         d.ai[2] = 1.0;
         d.target = 0;
         d.collide_x = true;
@@ -1067,6 +1103,47 @@ mod tests {
         style41_step(&mut d, &w, &player, 177, &mut UnifiedRandom::new(0), &mut DustPool::new(), &permissive_ctx(&w));
         assert_eq!(d.facing, 1, "177 is excluded from the wet bounce");
         assert_eq!(d.vy, -10.0 + WET_GRAVITY, "no buoyancy for the Derpling");
+    }
+
+    /// c11030 — `NPC.wet` is written only by `Collision_WaterCollision`
+    /// (`NPC.cs:94458`/`:94463`) inside `UpdateCollision` (`:91731`),
+    /// which runs AFTER the tick's `AI()` (`:91657`) and gravity
+    /// (`:91614`); a fresh spawn is dry (`NPC.SetDefaults` leaves `wet`
+    /// false), so tick 1 in water takes the dry grounded path (`:30240`)
+    /// and the dry 0.3 gravity row, and the wet bounce arm (`:30210`)
+    /// plus the 0.2 water gravity row (`:92206-92210`) start on tick 2.
+    /// The stale wet flag also persists for one tick after leaving water.
+    #[test]
+    fn s1_d_3_s41_the_fresh_spawn_wet_flag_lags_one_tick() {
+        let mut w = arena();
+        for x in 0..400 {
+            for y in 0..120 {
+                let i = w.index(x, y);
+                w.tiles[i].liquid = 255;
+            }
+        }
+        let player = player_at(&w, 100.0 * 16.0, 110.0 * 16.0);
+        let mut n = hopper(174, 80.0 * 16.0);
+        assert!(!n.wet, "a fresh NPC spawns dry (NPC.SetDefaults)");
+        n.ai[2] = 1.0;
+        n.ai[0] = -100000.0;
+        n.facing = 1;
+        n.collide_x = true;
+        n.collide_y = false;
+        n.vy = 0.0;
+        // Tick 1: AI reads wet == false → no wet arm (the collideX quirk
+        // does not fire, the facing stays +1); the post-collision probe
+        // stamps wet at the END of the tick.
+        style41_step(&mut n, &w, &player, 174, &mut UnifiedRandom::new(0), &mut DustPool::new(), &permissive_ctx(&w));
+        assert_eq!(n.facing, 1, "tick 1 is dry: no wet-bounce dir quirk");
+        assert!(n.wet, "the post-collision probe stamped wet at tick end");
+        // Tick 2: the carried wet flag now drives the wet arm.
+        n.facing = 1;
+        n.collide_x = true;
+        n.collide_y = false;
+        n.vy = 0.0;
+        style41_step(&mut n, &w, &player, 174, &mut UnifiedRandom::new(0), &mut DustPool::new(), &permissive_ctx(&w));
+        assert_eq!(n.facing, -1, "tick 2 takes the wet arm (dir *= -dir)");
     }
 
     /// Audit 3 c1115 — `honeyWet`/`shimmerWet` latch while `wet` and clear
@@ -1288,7 +1365,7 @@ mod tests {
         let mut mpool = DustPool::new();
         let (cx, cy) = n.center();
         style41_step(&mut n, &w, &player, 378, &mut rng, &mut pool, &dc);
-        let g = probe.next_max(3); // the fuse gate (:29916)
+        let g = probe.next_max(3); // the fuse gate (:30139)
         if g == 0 {
             // vector72 = (-6·1, -10); anchor Center + vector72 − (5, 5).
             let idx = mpool.new_dust(
@@ -1325,10 +1402,10 @@ mod tests {
         assert_eq!(rng2, probe2, "the explosion arm draws nothing at ai[2] <= 7");
     }
 
-    /// W4-e2 (sites 29941/29945/29948) — the ai[2] > 7 explosion burst:
+    /// W4-e2 (sites 30164/30168/30172) — the ai[2] > 7 explosion burst:
     /// 8 type-31 spawns, then 32 type-6 pairs, then the 2 gores' 7 draws
     /// each (offset ×2, type, the two NewGore body kicks, the two caller
-    /// nudges — `Gore.cs:1327-1328`). The mirror replays every draw
+    /// nudges — `Gore.cs:1401-1402`). The mirror replays every draw
     /// through the same pool calls on a cloned stream and compares full
     /// state.
     #[test]
@@ -1363,13 +1440,13 @@ mod tests {
             );
         }
         for _ in 0..2 {
-            probe.next_max(100); // the gore offset X (:29954)
+            probe.next_max(100); // the gore offset X (:30179)
             probe.next_max(100); // the gore offset Y
             probe.next_range(61, 64); // the gore type
-            probe.next_range(10, 31); // NewGore body Y kick (Gore.cs:1327)
-            probe.next_range(-20, 21); // NewGore body X kick (Gore.cs:1328)
-            probe.next_range(-10, 11); // the velocity nudge X (:29956)
-            probe.next_range(-10, 11); // the velocity nudge Y (:29957)
+            probe.next_range(10, 31); // NewGore body Y kick (Gore.cs:1401)
+            probe.next_range(-20, 21); // NewGore body X kick (Gore.cs:1402)
+            probe.next_range(-10, 11); // the velocity nudge X (:30182)
+            probe.next_range(-10, 11); // the velocity nudge Y (:30183)
         }
         assert_eq!(rng, probe, "8 + 64 spawns + 10 gore args in C# order");
         let act: Vec<usize> = (0..6000).filter(|&i| pool.slot(i).active).collect();

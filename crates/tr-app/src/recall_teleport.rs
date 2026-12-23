@@ -545,6 +545,7 @@ pub(crate) fn spawn_recall(app: &mut App) {
     };
     // `:37904` StopVanityActions — StopPettingAnimal + SitUp + StopSleeping.
     p.stop_vanity_actions();
+    p.rabbit_order_reset_pending = true; // `:37936`
     // `:37909-37917` whoAmI == Main.myPlayer: Main.cameraX = 0f; Main.cameraY
     // = 0f (the draw-time camera offset the teleport transition reads), the
     // mapTime floor (`if (Main.mapTime < 5) Main.mapTime = 5;`) and

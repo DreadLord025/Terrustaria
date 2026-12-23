@@ -178,7 +178,7 @@ pub const EMOTE_NAMES: [(i32, &str); 151] = [
 pub struct EmoteGroup {
     /// `Language.GetText("UI.EmoteCategory…")` (`UIEmotesMenu.cs:91-97`).
     pub title_key: &'static str,
-    /// `_groupIndex` (`EmotesGroupListItem.cs:19`, `CompareTo` `:87-94`).
+    /// `_groupIndex` (`EmotesGroupListItem.cs:19`, `CompareTo` `:90-97`).
     pub index: i32,
     pub emotes: Vec<i32>,
 }
@@ -248,7 +248,7 @@ pub struct EmoteGates {
     pub christmas_ice_queen: bool,
     /// `NPC.downedChristmasSantank` (`:266`).
     pub christmas_santank: bool,
-    /// `DD2Event.DownedInvasionAnyDifficulty` (`:278`, `DD2Event.cs:89-98`:
+    /// `DD2Event.DownedInvasionAnyDifficulty` (`:278`, `DD2Event.cs:90-100`:
     /// T1 || T2 || T3).
     pub dd2_any: bool,
 }
@@ -445,7 +445,7 @@ pub struct EmoteSystem {
     /// The `UIEmotesMenu` wheel state: open + the scroll offset.
     pub menu_open: bool,
     /// `UIScrollbar._viewPosition` in PIXELS (`UIList.DrawSelf`'s
-    /// `_innerList.Top = -GetValue()`, `UIList.cs:179-182`) — W4-g54 replaces
+    /// `_innerList.Top = -GetValue()`, `UIList.cs:181-183`) - W4-g54 replaces
     /// the flat-roster row count with the real grouped-list scroll.
     pub scroll: f32,
     /// `InitializePage`'s seven `EmotesGroupListItem`s
@@ -460,7 +460,7 @@ pub struct EmoteSystem {
     /// only reachable in-game where the world keeps stepping.
     pub button_tick: i32,
     /// The hovered cell (`EmoteButton._hovered`, `MouseOver`/`MouseOut`
-    /// `:77-88`) — the port's hover-edge tracker for the sound-12 cue
+    /// `:78-89`) - the port's hover-edge tracker for the sound-12 cue
     /// (`loop.rs`'s `CursorMoved`, the Bug-17 front-end pattern); the draw
     /// derives its highlight from the pointer directly (house style).
     pub hover: Option<i32>,
@@ -476,7 +476,7 @@ impl EmoteGates {
     /// The world's downed flags (`NPC.downed*` statics → the port's `World`
     /// fields, `tr-core/src/world.rs:192-237`/`:368`/`:401-404`/`:450-452`).
     /// `DD2Event.DownedInvasionAnyDifficulty` is `T1 || T2 || T3`
-    /// (`DD2Event.cs:89-98`).
+    /// (`DD2Event.cs:90-100`).
     pub fn from_world(w: &tr_core::World) -> Self {
         Self {
             goblins: w.downed_goblins,
@@ -532,14 +532,15 @@ impl EmoteSystem {
     }
 
     /// `UIEmotesMenu`'s close (`IngameFancyUI.Close` `:162-188` / the pick and
-    /// Back arms `:281-286`): the state drops with the panel.
+    /// Back arms `EmoteButton.cs:91-96`, `UIEmotesMenu.cs:305-309`): the
+    /// state drops with the panel.
     pub fn close(&mut self) {
         self.menu_open = false;
         self.scroll = 0.0;
         self.hover = None;
     }
 
-    /// The wheel scroll (`UIList.ScrollWheel`, `UIList.cs:107-114`:
+    /// The wheel scroll (`UIList.ScrollWheel`, `UIList.cs:109-114`:
     /// `_scrollbar.ViewPosition -= evt.ScrollWheelValue`) in PIXELS, clamped
     /// by the `ViewPosition` setter (`UIScrollbar.cs:45`:
     /// `MathHelper.Clamp(value, 0, maxViewSize - viewSize)`). `max_scroll`
@@ -548,7 +549,7 @@ impl EmoteSystem {
         self.scroll = (self.scroll - delta).clamp(0.0, max_scroll.max(0.0));
     }
 
-    /// `UIScrollbar.LeftMouseDown`'s track jump (`UIScrollbar.cs:137-141`)
+    /// `UIScrollbar.LeftMouseDown`'s track jump (`UIScrollbar.cs:138-143`)
     /// and drag (`:109-112`) share the clamp — the caller computes the value
     /// through `panel::scrollbar_jump_value`/`scrollbar_drag_value`.
     pub fn scroll_to(&mut self, value: f32, max_scroll: f32) {
@@ -782,7 +783,7 @@ pub fn bubble_unflips(emote: i32, flip: bool) -> bool {
 }
 
 /// The emote id from the `/emoji` argument — the numeric form or the
-/// localized emoji name (`EmojiCommand.ProcessOutgoingMessage` `:44-72`: the
+/// localized emoji name (`EmojiCommand.ProcessOutgoingMessage` `:46-89`: the
 /// int parse first, then the `_byName` table built from
 /// `Lang.GetEmojiName(i)`; `LocalizedText.EqualsCommand` lower-cases the
 /// argument and compares `Value`/`EnglishValue`).
@@ -823,7 +824,7 @@ pub fn resolve(arg: &str) -> Option<i32> {
 }
 
 /// `UIEmotesMenu.GetEmotesBosses`' seasonal tail (`UIEmotesMenu.cs:250-
-/// 269`): the five event-boss emotes gated by the seasonal downed flags
+/// 268`): the five event-boss emotes gated by the seasonal downed flags
 /// — `downedHalloweenTree` → 54 (MourningWood), `downedHalloweenKing` →
 /// 55 (Pumpking), `downedChristmasTree` → 56 (Everscream),
 /// `downedChristmasIceQueen` → 57 (IceQueen), `downedChristmasSantank` →

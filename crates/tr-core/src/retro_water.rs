@@ -172,20 +172,20 @@ mod tests {
         ScreenInfo { position: [x, y], width: 640.0, height: 640.0 }
     }
 
-    /// `Main.cs:57615-57634` hand-replay: one lit lava cell at (10, 10),
+    /// `Main.cs:59226-59246` hand-replay: one lit lava cell at (10, 10),
     /// screen centred on its centre (168, 168) — distance 0, strength 1,
     /// the triple tracks the cell centre on both axes.
     #[test]
     fn one_lit_lava_cell_sums_full_strength_at_the_screen_centre() {
         let w = world_with_lava();
         let light = lit_map(&w);
-        let scan = ambient_lava_scan(&w, &light, screen_at(168.0 - 320.0, 168.0 - 320.0), false, true, false);
+        let scan = ambient_lava_scan(&w, &light, screen_at(168.0 - 320.0, 168.0 - 320.0), false, true, 192.0, false);
         assert_eq!(scan.x, 168.0);
         assert_eq!(scan.y, 168.0);
         assert!((scan.strength - 1.0).abs() < 1e-6);
     }
 
-    /// The `:57630-57634` Y quirk: the nearest-Y test reads the Y distance
+    /// The `:59242-59246` Y quirk: the nearest-Y test reads the Y distance
     /// but stores the X distance into num3 — a second cell nearer in Y but
     /// FARTHER in X still wins the Y slot (its num14 < the stored X
     /// distance), while a cell nearer in X updates num3 to the smaller X.
@@ -201,7 +201,7 @@ mod tests {
         t.flags |= FLAG_LIQUID_LAVA;
         w.tiles[i] = t;
         let light = lit_map(&w);
-        let scan = ambient_lava_scan(&w, &light, screen_at(168.0 - 320.0, 168.0 - 320.0), false, true, false);
+        let scan = ambient_lava_scan(&w, &light, screen_at(168.0 - 320.0, 168.0 - 320.0), false, true, 192.0, false);
         // Row-major order visits (10,10) first: num3 = 0 blocks every later
         // Y update (no Y distance can beat 0) — num5 stays 168.
         assert_eq!(scan.y, 168.0);
@@ -212,17 +212,17 @@ mod tests {
         assert!((scan.strength - (1.0 + 1.0 - d2 / 480.0)).abs() < 1e-4);
     }
 
-    /// `:57601` gates: a dry world stores the init triple; a solid-covered
+    /// `:59211` gates: a dry world stores the init triple; a solid-covered
     /// lava cell skips; an unlit cell skips on the foreground pass but the
-    /// bg pass ORs the brightness gate away. `:57611`: a prior drewLava
-    /// pass skips the arm AND the store (`:57932`).
+    /// bg pass ORs the brightness gate away. `:59222`: a prior drewLava
+    /// pass skips the arm AND the store (`:59558`).
     #[test]
     fn the_dry_covered_unlit_and_drew_lava_gates_skip() {
         let mut dry = World::new("test".into(), 80, 60);
         dry.world_surface = 10.0;
         let light = lit_map(&dry);
         let screen = screen_at(0.0, 0.0);
-        let empty = ambient_lava_scan(&dry, &light, screen, false, true, false);
+        let empty = ambient_lava_scan(&dry, &light, screen, false, true, 192.0, false);
         assert_eq!(empty, AmbientScan::default());
         // Covered: an active stone ABOVE-surface with lava in the same cell
         // (the raw covered test ignores the liquid) — the cell skips.
@@ -230,19 +230,19 @@ mod tests {
         let i = w.index(10, 10);
         w.tiles[i].kind = 1;
         w.tiles[i].flags |= FLAG_ACTIVE;
-        let scan = ambient_lava_scan(&w, &lit_map(&w), screen, false, true, false);
+        let scan = ambient_lava_scan(&w, &lit_map(&w), screen, false, true, 192.0, false);
         assert_eq!(scan, AmbientScan::default());
         // drewLava at entry: the arm skips and the store is gated.
         let w2 = world_with_lava();
-        let scan = ambient_lava_scan(&w2, &lit_map(&w2), screen, false, true, true);
+        let scan = ambient_lava_scan(&w2, &lit_map(&w2), screen, false, true, 192.0, true);
         assert_eq!(scan, AmbientScan::default());
         // Unlit foreground: with an EMPTY light map every cell reads black
         // (`LightMap::get` returns 0 outside its range) — the fg pass skips
         // the lava cell, the bg pass ORs the brightness gate away.
         let w3 = world_with_lava();
         let dark = LightMap::new();
-        let fg = ambient_lava_scan(&w3, &dark, screen, false, true, false);
-        let bg = ambient_lava_scan(&w3, &dark, screen, true, true, false);
+        let fg = ambient_lava_scan(&w3, &dark, screen, false, true, 192.0, false);
+        let bg = ambient_lava_scan(&w3, &dark, screen, true, true, 192.0, false);
         assert_eq!(fg, AmbientScan::default(), "the unlit cell skips the fg pass");
         assert!(bg.strength > 0.0, "the bg pass ORs the brightness gate away");
     }
@@ -250,7 +250,9 @@ mod tests {
     /// a03-W1-1: the `offScreenRange` vector is zero on the direct-to-screen
     /// path (`Main.cs:59170-59174`) — at `world_zoom <= 1.0` a lava cell just
     /// outside the view is not scanned, while the padded (`draw_to_screen =
-    /// false`) rect at zoom > 1 reaches it.
+    /// false`) rect at zoom > 1 reaches it. The padded pad is the live
+    /// `Main.offScreenRange` (`InitTargets`, `Main.cs:59802-59806`), not a
+    /// constant: a clamped-down pad stops reaching the cell.
     #[test]
     fn the_pad_follows_draw_to_screen() {
         // Only a cell at tile 45: the 640 px view at x=0 covers tiles 0..40,
@@ -265,9 +267,11 @@ mod tests {
         w.tiles[i] = t;
         let screen = screen_at(0.0, 0.0);
         let dark = LightMap::new();
-        let direct = ambient_lava_scan(&w, &dark, screen, true, true, false);
+        let direct = ambient_lava_scan(&w, &dark, screen, true, true, 192.0, false);
         assert_eq!(direct, AmbientScan::default(), "direct path scans the view only");
-        let padded = ambient_lava_scan(&w, &dark, screen, true, false, false);
+        let padded = ambient_lava_scan(&w, &dark, screen, true, false, 192.0, false);
         assert!(padded.strength > 0.0, "the padded rect reaches tile 45");
+        let clamped = ambient_lava_scan(&w, &dark, screen, true, false, 0.0, false);
+        assert_eq!(clamped, AmbientScan::default(), "a clamped offScreenRange of 0 does not reach tile 45");
     }
 }

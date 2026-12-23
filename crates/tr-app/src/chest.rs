@@ -2627,6 +2627,88 @@ pub(crate) fn try_placing_in_chest(app: &mut App, slot: usize, just_check: bool)
 /// (`ItemSlot.cs:680-686` passes the context to `TryPlacingInChest`, which
 /// reads that context's array).
 pub(crate) fn try_placing_from(app: &mut App, from: Source, just_check: bool) -> bool {
+    // `GetCurrentContainer` (`Player.cs:33812-33823`): `chest -2..-5` map to
+    // bank..bank4 and `TryPlacingInChest` (`ChestUI.cs:1205-1210`) walks that
+    // container too; `IsBlockedFromTransferIntoChest` (`:1283-1294`) refuses a
+    // favorited Piggy Bank (3213) into bank and a favorited Void Bag
+    // (4131/5325) into bank4.
+    if let Some(bi) = app
+        .player
+        .as_ref()
+        .and_then(|p| crate::bank::bank_for_chest(p.chest))
+    {
+        let mut item = from.read(app);
+        if item.kind == 0 || item.count == 0 {
+            return false;
+        }
+        let favorited = match from {
+            Source::Inv(i) => app.is_favorite(i),
+            Source::Coin(k) => app.is_favorite(crate::inv::coin_slot_index(k)),
+            Source::Ammo(k) => app.is_favorite(crate::inv::ammo_slot_index(k)),
+        };
+        if favorited && ((item.kind == 3213 && bi == 0) || (matches!(item.kind, 4131 | 5325) && bi == 3)) {
+            return false;
+        }
+        let max_items = crate::bank::BANK_SLOTS;
+        let max = registry::max_stack(item.kind);
+        let mut placeable = false;
+        {
+            let Some(player) = app.player.as_mut() else {
+                return false;
+            };
+            let bank = &mut player.banks[bi];
+            // The merge pass (`ChestUI.cs:1221-1261`) — stackable kinds only.
+            if max > 1 {
+                for i in 0..max_items {
+                    let s = bank[i];
+                    if s.count == 0 || s.count >= registry::max_stack(s.kind) || !can_stack(&item, &s) {
+                        continue;
+                    }
+                    let slot_max = registry::max_stack(s.kind);
+                    let mut num = item.count;
+                    if item.count + s.count > slot_max {
+                        num = slot_max - s.count;
+                    }
+                    if just_check {
+                        placeable = placeable || num > 0; // `:1234-1237`
+                        break;
+                    }
+                    bank[i] = ItemSlot {
+                        count: s.count + num,
+                        ..s
+                    };
+                    app.audio
+                        .play_grab_sound(-1.0, -1.0, app.rngs.global());
+                    item.count -= num;
+                    if item.count == 0 {
+                        item = EMPTY_SLOT;
+                        break;
+                    }
+                }
+            }
+            // The empty-slot pass (`ChestUI.cs:1262-1287`).
+            if item.count > 0 {
+                for j in 0..max_items {
+                    if bank[j].count != 0 {
+                        continue;
+                    }
+                    if just_check {
+                        placeable = true;
+                        break;
+                    }
+                    app.audio
+                        .play_grab_sound(-1.0, -1.0, app.rngs.global());
+                    bank[j] = item;
+                    item = EMPTY_SLOT;
+                    break;
+                }
+            }
+        }
+        if !just_check {
+            from.write(app, item);
+        }
+        return placeable;
+    }
     let chest = match app.player.as_ref() {
         Some(p) if p.chest >= 0 => p.chest as usize,
         _ => return false, // `GetCurrentContainer`'s world-chest arm (`:1213`)
@@ -2751,6 +2833,56 @@ pub(crate) fn try_placing_from(app: &mut App, from: Source, just_check: bool) ->
 /// with S1-P-i50 (immediate per-fill calls, the retry fix — not a deferred
 /// sweep).
 pub(crate) fn quick_transfer_from_slot(app: &mut App, chest_slot_idx: usize) {
+    let chest_idx = match app.player.as_ref() {
+        Some(p) if p.chest >= 0 => p.chest as usize,
+        _ => return,
+    };
+    let Some(src) = chest_slot(&app.world_chests, chest_idx, chest_slot_idx) else {
+        return;
+    };
+    if src.kind == 0 || src.count == 0 {
+        return;
+    }
+    let remainder = quick_transfer_into_player(app, src);
+    set_chest_slot(&mut app.world_chests, chest_idx, chest_slot_idx, remainder);
+}
+
+/// The cursor-8 shift-take of a bank cell (contexts 4/32, `ItemSlot.cs:772-784`):
+/// `inv[slot] = player.GetItem(inv[slot], QuickTransferFromSlot)` over the open
+/// bank (`GetCurrentContainer`, `Player.cs:33812-33823`) — the bank cell is the
+/// source, the remainder stays in it; the vault's favourite clears when the cell
+/// empties (`ItemSlot.cs:2152`'s `!item.IsAir && item.favorited`).
+pub(crate) fn quick_transfer_from_bank(app: &mut App, bi: usize, bank_slot_idx: usize) {
+    let Some(src) = app
+        .player
+        .as_ref()
+        .and_then(|p| p.banks.get(bi))
+        .and_then(|b| b.get(bank_slot_idx))
+        .copied()
+    else {
+        return;
+    };
+    if src.kind == 0 || src.count == 0 {
+        return;
+    }
+    let remainder = quick_transfer_into_player(app, src);
+    let remainder = if remainder.count == 0 {
+        EMPTY_SLOT
+    } else {
+        remainder
+    };
+    if let Some(p) = app.player.as_mut() {
+        p.banks[bi][bank_slot_idx] = remainder;
+        if bi == 3 && remainder.kind == 0 {
+            p.vault_favorites[bank_slot_idx] = false;
+        }
+    }
+}
+
+/// `Player.GetItem(item, QuickTransferFromSlot)` (`Player.cs:39330-39400`) and
+/// its fill helpers — shared by the world-chest and bank cursor-8 arms; returns
+/// the unplaced remainder (`ItemSlot { count: remainder, ..src }`).
+fn quick_transfer_into_player(app: &mut App, src: ItemSlot) -> ItemSlot {
     /// `GetItem_FillIntoOccupiedSlot`'s merge step (`Player.cs:39485-39524`):
     /// as much of `remainder` as a partial slot accepts — the accept gate is
     /// `CanItemSlotAcceptPickup` (`Player.cs:39487`): the favorited
@@ -2792,16 +2924,6 @@ pub(crate) fn quick_transfer_from_slot(app: &mut App, chest_slot_idx: usize) {
         }
     }
 
-    let chest_idx = match app.player.as_ref() {
-        Some(p) if p.chest >= 0 => p.chest as usize,
-        _ => return,
-    };
-    let Some(src) = chest_slot(&app.world_chests, chest_idx, chest_slot_idx) else {
-        return;
-    };
-    if src.kind == 0 || src.count == 0 {
-        return;
-    }
     let is_coin = registry::is_coin(src.kind); // `Item.IsACoin` (`Item.cs:373-383`)
     let mut remainder = src.count;
     // S1-E-21f — the fill chimes are `PlaySound(IsACoin ? 38 : 7)`
@@ -2814,7 +2936,6 @@ pub(crate) fn quick_transfer_from_slot(app: &mut App, chest_slot_idx: usize) {
         inventory,
         equip,
         audio,
-        world_chests,
         favorite_slots,
         achievements,
         ..
@@ -2934,21 +3055,15 @@ pub(crate) fn quick_transfer_from_slot(app: &mut App, chest_slot_idx: usize) {
             }
         }
     }
-    // `:800-812`'s `inv[slot] = ...` — the unplaced remainder stays in the
-    // chest slot (its prefix rides along; an empty remainder normalises to
-    // air).
-    set_chest_slot(
-        world_chests,
-        chest_idx,
-        chest_slot_idx,
-        ItemSlot {
-            count: remainder,
-            ..src
-        },
-    );
     // Return the bare stream with its draws consumed (the snapshot pattern) —
     // after the field borrows end.
     *app.rngs.global() = pickup_rng;
+    // The unplaced remainder stays in the source slot (its prefix rides along;
+    // an empty remainder normalises to air in the caller).
+    ItemSlot {
+        count: remainder,
+        ..src
+    }
 }
 
 // --- Rename flow (M3-CHEST-UI phase 5) ---------------------------------------

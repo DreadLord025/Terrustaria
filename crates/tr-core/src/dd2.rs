@@ -494,7 +494,7 @@ pub fn lane_spawn_roll_d1(
             }
         }
         2 => {
-            // `:1046-1050`: the goblin cap gates the branch, and only the
+            // `:1047-1052`: the goblin cap gates the branch, and only the
             // survivor's `Next(7)` consumes a roll.
             if alive_goblins < goblin_cap {
                 LaneSpawn::one(if rng01() * 7.0 >= 1.0 { 552 } else { 555 })
@@ -540,7 +540,7 @@ pub fn lane_spawn_roll_d1(
             } else {
                 None
             };
-            // `:1078-1093`: the Dark Mage's `if` is its own statement and
+            // `:1080-1095`: the Dark Mage's `if` is its own statement and
             // its `NewNPC` RUNS; the chain after it re-assigns `num4` (the
             // net-sync handle) but spawns its body TOO — both NPCs spawn.
             // B-6d: the old `chain.or(boss)` dropped the mage whenever the
@@ -555,10 +555,13 @@ pub fn lane_spawn_roll_d1(
     }
 }
 
-/// `DD2Event.Difficulty_2_SpawnMonsterFromGate` (`DD2Event.cs:1225-1435`).
+/// `DD2Event.Difficulty_2_SpawnMonsterFromGate` (`DD2Event.cs:1227-1437`).
 ///
-/// `num`/`num2`…`num6` (`:1227-1260`) are the squire, tier-3, archer,
+/// `num`/`num2`…`num6` (`:1231-1260`) are the squire, tier-3, archer,
 /// wither, flyer and ogre caps; the tier-2 mystic (`571`) reads `num6`.
+/// The `ActivePlayersCount` loop (`:1261-1267`) scales `num`/`num2` by 1.3
+/// and recomputes `num5`/`num6` from the already-scaled `num` (vanilla
+/// quirk: the wave-derived flyer/ogre bases are overwritten).
 pub fn lane_spawn_roll_d2(
     wave: i32,
     count: &dyn Fn(u16) -> i32,
@@ -566,9 +569,10 @@ pub fn lane_spawn_roll_d2(
     required: i32,
     left_gate: bool,
     rng01: impl Fn() -> f32,
+    active_players: i32,
 ) -> LaneSpawn {
-    let cap_squire = 50;
-    let cap_t3 = if wave > 5 {
+    let mut cap_squire = 50;
+    let mut cap_t3 = if wave > 5 {
         12
     } else if wave > 3 {
         10
@@ -579,8 +583,15 @@ pub fn lane_spawn_roll_d2(
     };
     let cap_archer = if wave > 4 { 7 } else { 5 };
     let cap_wither = 2;
-    let cap_flyer = if wave > 3 { 12 } else { 8 };
-    let cap_ogre = if wave > 5 { 5 } else { 3 };
+    let mut cap_flyer = if wave > 3 { 12 } else { 8 };
+    let mut cap_ogre = if wave > 5 { 5 } else { 3 };
+    // `DD2Event.cs:1261-1267`: num/num2 scale, num5/num6 derive from num.
+    for _ in 1..active_players {
+        cap_squire = (cap_squire as f64 * 1.3) as i32;
+        cap_t3 = (cap_t3 as f64 * 1.3) as i32;
+        cap_flyer = (cap_squire as f64 * 1.3) as i32;
+        cap_ogre = (cap_squire as f64 * 1.35) as i32;
+    }
     match wave {
         1 => {
             if rng01() * 20.0 < 1.0 && count(562) < cap_t3 {
@@ -610,7 +621,7 @@ pub fn lane_spawn_roll_d2(
             } else if rng01() * 8.0 < 1.0 && count(562) < cap_t3 {
                 LaneSpawn::one(562)
             } else if count(553) + count(556) < cap_squire {
-                // `:1309-1312`: `Next(4) == 0` drops the 556 beside the 553.
+                // `:1309-1316`: `Next(4) == 0` drops the 556 beside the 553.
                 LaneSpawn::pair(553, roll_second(&rng01, 4.0, 556))
             } else {
                 LaneSpawn::none()
@@ -637,10 +648,10 @@ pub fn lane_spawn_roll_d2(
             } else if rng01() * 10.0 < 1.0 && count(559) < cap_archer {
                 LaneSpawn::one(559)
             } else if rng01() * 4.0 < 1.0 && count(572) + count(574) < cap_flyer {
-                // `:1347-1349`: `Next(2) != 0` picks the hound's 574.
+                // `:1349-1351`: `Next(2) != 0` picks the hound's 574.
                 LaneSpawn::one(if rng01() * 2.0 >= 1.0 { 574 } else { 572 })
             } else if count(553) + count(556) < cap_squire {
-                // `:1353-1356`: `Next(3) == 0` drops the 556 beside the 553.
+                // `:1353-1360`: `Next(3) == 0` drops the 556 beside the 553.
                 LaneSpawn::pair(553, roll_second(&rng01, 3.0, 556))
             } else {
                 LaneSpawn::none()
@@ -652,21 +663,21 @@ pub fn lane_spawn_roll_d2(
             } else if rng01() * 17.0 < 1.0 && count(568) < cap_wither {
                 LaneSpawn::one(568)
             } else if rng01() * 5.0 < 1.0 && count(572) + count(574) < cap_flyer {
-                // `:1369-1371`: `Next(2) == 0` picks the hound's 574.
+                // `:1371-1373`: `Next(2) == 0` picks the hound's 574.
                 LaneSpawn::one(if rng01() * 2.0 < 1.0 { 574 } else { 572 })
             } else if rng01() * 9.0 < 1.0 && count(559) < cap_archer {
                 LaneSpawn::one(559)
             } else if rng01() * 3.0 < 1.0 && count(562) < cap_t3 {
                 LaneSpawn::one(562)
             } else if count(553) + count(556) < cap_squire {
-                // `:1381-1384`: `Next(3) != 0` drops the 556 beside the 553.
+                // `:1383-1389`: `Next(3) != 0` drops the 556 beside the 553.
                 LaneSpawn::pair(553, roll_second_not(&rng01, 3.0, 556))
             } else {
                 LaneSpawn::none()
             }
         }
         7 => {
-            // `:1393-1396`: the Ogre rides the chain's head, not a separate
+            // `:1394-1398`: the Ogre rides the chain's head, not a separate
             // `if` — its `!leftGate || Next(2) == 0` and the 10% kill gate.
             if (!left_gate || rng01() * 2.0 < 1.0)
                 && kill > (required as f32 * 0.1) as i32
@@ -678,12 +689,12 @@ pub fn lane_spawn_roll_d2(
             } else if rng01() * 17.0 < 1.0 && count(568) < cap_wither {
                 LaneSpawn::one(568)
             } else if rng01() * 7.0 < 1.0 && count(572) + count(574) < cap_flyer {
-                // `:1405-1407`: `Next(3) == 0` picks the hound's 574.
+                // `:1407-1409`: `Next(3) == 0` picks the hound's 574.
                 LaneSpawn::one(if rng01() * 3.0 < 1.0 { 574 } else { 572 })
             } else if rng01() * 11.0 < 1.0 && count(559) < cap_archer {
                 LaneSpawn::one(559)
             } else if count(553) + count(556) < cap_squire {
-                // `:1413-1418`: `Next(2) == 0` drops the 556 beside the 553.
+                // `:1415-1421`: `Next(2) == 0` drops the 556 beside the 553.
                 LaneSpawn::pair(553, roll_second(&rng01, 2.0, 556))
             } else {
                 LaneSpawn::none()
@@ -693,17 +704,21 @@ pub fn lane_spawn_roll_d2(
     }
 }
 
-/// `DD2Event.Difficulty_3_SpawnMonsterFromGate` (`DD2Event.cs:1530-1762`).
+/// `DD2Event.Difficulty_3_SpawnMonsterFromGate` (`DD2Event.cs:1532-1765`).
 ///
-/// `num`/`num2`…`num7` (`:1532-1574`) are the squire, tier-3, archer, drake,
+/// `num`/`num2`…`num7` (`:1536-1570`) are the squire, tier-3, archer, drake,
 /// mystic, tier-2 mystic and kobold-glider caps.
+/// The `ActivePlayersCount` loop (`:1571-1578`) scales `num`/`num2`/`num7`
+/// by 1.3 and recomputes `num5`/`num6` from the already-scaled `num`
+/// (vanilla quirk: the wave-derived mystic bases are overwritten).
 pub fn lane_spawn_roll_d3(
     wave: i32,
     count: &dyn Fn(u16) -> i32,
     rng01: impl Fn() -> f32,
+    active_players: i32,
 ) -> LaneSpawn {
-    let cap_squire = 60;
-    let cap_t3 = if wave > 5 {
+    let mut cap_squire = 60;
+    let mut cap_t3 = if wave > 5 {
         15
     } else if wave > 3 {
         12
@@ -714,15 +729,23 @@ pub fn lane_spawn_roll_d3(
     };
     let cap_archer = if wave > 4 { 10 } else { 7 };
     let cap_drake = if wave > 5 { 3 } else { 2 };
-    let cap_mystic = if wave > 3 { 18 } else { 12 };
-    let cap_mystic_t2 = if wave > 5 { 6 } else { 4 };
-    let cap_bomb = 4;
+    let mut cap_mystic = if wave > 3 { 18 } else { 12 };
+    let mut cap_mystic_t2 = if wave > 5 { 6 } else { 4 };
+    let mut cap_bomb = 4;
+    // `DD2Event.cs:1571-1578`: num/num2/num7 scale, num5/num6 derive from num.
+    for _ in 1..active_players {
+        cap_squire = (cap_squire as f64 * 1.3) as i32;
+        cap_t3 = (cap_t3 as f64 * 1.3) as i32;
+        cap_mystic = (cap_squire as f64 * 1.3) as i32;
+        cap_mystic_t2 = (cap_squire as f64 * 1.35) as i32;
+        cap_bomb = (cap_bomb as f64 * 1.3) as i32;
+    }
     match wave {
         1 => {
             if rng01() * 18.0 < 1.0 && count(563) < cap_t3 {
                 LaneSpawn::one(563)
             } else if count(554) < cap_squire {
-                // `:1586-1592`: `Next(7) == 0` drops the 557 beside the 554.
+                // `:1588-1595`: `Next(7) == 0` drops the 557 beside the 554.
                 LaneSpawn::pair(554, roll_second(&rng01, 7.0, 557))
             } else {
                 LaneSpawn::none()
@@ -736,7 +759,7 @@ pub fn lane_spawn_roll_d3(
             } else if rng01() * 3.0 < 1.0 && count(573) < cap_mystic {
                 LaneSpawn::one(573)
             } else if count(554) < cap_squire {
-                // `:1608-1614`: `Next(4) == 0` drops the 557 beside the 554.
+                // `:1610-1617`: `Next(4) == 0` drops the 557 beside the 554.
                 LaneSpawn::pair(554, roll_second(&rng01, 4.0, 557))
             } else {
                 LaneSpawn::none()
@@ -768,7 +791,7 @@ pub fn lane_spawn_roll_d3(
             } else if rng01() * 7.0 < 1.0 && count(563) < cap_t3 {
                 LaneSpawn::one(563)
             } else if rng01() * 5.0 < 1.0 && count(573) + count(575) < cap_mystic {
-                // `:1656-1658`: `Next(3) == 0` picks the frost mage's 575.
+                // `:1658-1661`: `Next(3) == 0` picks the frost mage's 575.
                 LaneSpawn::one(if rng01() * 3.0 < 1.0 { 575 } else { 573 })
             } else if count(554) < cap_squire {
                 LaneSpawn::one(554)
@@ -784,20 +807,20 @@ pub fn lane_spawn_roll_d3(
             } else if rng01() * 8.0 < 1.0 && count(571) < cap_mystic_t2 {
                 LaneSpawn::one(571)
             } else if rng01() * 7.0 < 1.0 && count(573) + count(575) < cap_mystic {
-                // `:1678-1680`: `Next(4) == 0` picks the frost mage's 575.
+                // `:1680-1683`: `Next(4) == 0` picks the frost mage's 575.
                 LaneSpawn::one(if rng01() * 4.0 < 1.0 { 575 } else { 573 })
             } else if count(554) + count(557) < cap_squire {
-                // `:1682-1688`: `Next(3) == 0` drops the 557 beside the 554.
+                // `:1684-1691`: `Next(3) == 0` drops the 557 beside the 554.
                 LaneSpawn::pair(554, roll_second(&rng01, 3.0, 557))
             } else {
                 LaneSpawn::none()
             }
         }
         6 => {
-            // `:1691-1728`: TWO INDEPENDENT `if` chains — the first
-            // (`:1692-1707`, the bosses/drake) runs its `NewNPC`, then the
-            // second (`:1708-1727`) runs its OWN; re-assigning `num8` is
-            // only the net-sync handle (`:1755-1762`), it does not un-spawn
+            // `:1693-1730`: TWO INDEPENDENT `if` chains — the first
+            // (`:1694-1709`, the bosses/drake) runs its `NewNPC`, then the
+            // second (`:1710-1729`) runs its OWN; re-assigning `num8` is
+            // only the net-sync handle (`:1757-1764`), it does not un-spawn
             // the first chain's body. B-6e: the old `second.first.or(first)`
             // dropped the first chain's body whenever the second fired.
             let first = if rng01() * 20.0 < 1.0 && count(577) == 0 {
@@ -813,7 +836,7 @@ pub fn lane_spawn_roll_d3(
             };
             // The second chain: its single-body arms fill `first` (the
             // `num8` slot); its squire arm rolls the 557 into `num8` and
-            // ALWAYS spawns the 554 into `num9` (`:1722-1726`) — carried in
+            // ALWAYS spawns the 554 into `num9` (`:1722-1729`) — carried in
             // `third` so the final pick keeps all three bodies in order.
             let second = if rng01() * 7.0 < 1.0 && count(578) < cap_bomb {
                 LaneSpawn::one(578)
@@ -823,7 +846,7 @@ pub fn lane_spawn_roll_d3(
             } else if rng01() * 5.0 < 1.0 && count(563) < cap_t3 {
                 LaneSpawn::one(563)
             } else if count(554) + count(557) < cap_squire {
-                // `:1722-1726`: the `Next(3)` 557 spawns FIRST when it hits,
+                // `:1722-1729`: the `Next(3)` 557 spawns FIRST when it hits,
                 // then the 554 squire spawns unconditionally (`num9`).
                 LaneSpawn {
                     first: roll_second(&rng01, 3.0, 557),
@@ -847,7 +870,7 @@ pub fn lane_spawn_roll_d3(
             } else if rng01() * 10.0 < 1.0 && count(563) < cap_t3 {
                 LaneSpawn::one(563)
             } else if count(554) + count(557) < cap_squire {
-                // `:1742-1747`: `Next(5) == 0` drops the 557 beside the 554.
+                // `:1744-1751`: `Next(5) == 0` drops the 557 beside the 554.
                 LaneSpawn::pair(554, roll_second(&rng01, 5.0, 557))
             } else {
                 LaneSpawn::none()
@@ -878,43 +901,43 @@ fn roll_second_not(rng01: &impl Fn() -> f32, n: f32, kind: u16) -> Option<u16> {
     }
 }
 
-/// `DD2Event.ReportLoss`'s `SetEnemySpawningOnHold(30)` (`DD2Event.cs:514`)
+/// `DD2Event.ReportLoss`'s `SetEnemySpawningOnHold(30)` (`DD2Event.cs:515`)
 /// — the loss's short spawn hold; its expiry broadcasts the loss message
-/// (`UpdateTime`, `:233-236`).
+/// (`UpdateTime`, `:220-237`).
 pub const SPAWN_HOLD_LOSS: i32 = 30;
 
-/// `DD2Event.INFO_FAILURE_INVASION_COLOR` (`DD2Event.cs:1812`) —
+/// `DD2Event.INFO_FAILURE_INVASION_COLOR` (`DD2Event.cs:46`) —
 /// `new Color(255, 0, 0)`: the loss broadcast's red.
 pub const INFO_FAILURE_INVASION_COLOR: [u8; 3] = [255, 0, 0];
 
-/// `DD2Event.INFO_START_INVASION_COLOR` (`DD2Event.cs:1811`) —
-/// `ChatColors.World` = `new Color(50, 255, 130)` (`ChatColors.cs:24`):
-/// the win broadcast's green (`WinInvasionInternal`, `:341`).
+/// `DD2Event.INFO_START_INVASION_COLOR` (`DD2Event.cs:44`) —
+/// `ChatColors.World` = `new Color(50, 255, 130)` (`ChatColors.cs:9`):
+/// the win broadcast's green (`WinInvasionInternal`, `:342`).
 pub const INFO_START_INVASION_COLOR: [u8; 3] = [50, 255, 130];
 
-/// `DD2Event.INFO_NEW_WAVE_COLOR` (`DD2Event.cs:1810`) —
+/// `DD2Event.INFO_NEW_WAVE_COLOR` (`DD2Event.cs:42`) —
 /// `new Color(175, 55, 255)`: the wave-complete broadcast's violet
-/// (`CheckProgress`, `:403`).
+/// (`CheckProgress`, `:404`).
 pub const INFO_NEW_WAVE_COLOR: [u8; 3] = [175, 55, 255];
 
-/// `DD2Event.DropMedals`'s item id (`DD2Event.cs:809`) — the Defender
+/// `DD2Event.DropMedals`'s item id (`DD2Event.cs:811`) — the Defender
 /// Medal (3817), one `numberOfMedals` stack per live Eternia Crystal.
 pub const MEDAL_ITEM: u16 = 3817;
 
-/// `DD2Event.ClearAllDD2EnergyCrystalsInChests`'s item id (`:682`) — the
+/// `DD2Event.ClearAllDD2EnergyCrystalsInChests`'s item id (`:683`) — the
 /// Elder Crystal (3822) the wipe turns to air in the open chests.
 pub const ENERGY_CRYSTAL_ITEM: u16 = 3822;
 
-/// `NPCID.Sets.BelongsToInvasionOldOnesArmy` (`NPCID.cs:10432`) — the 30
-/// ids `ClearAllDD2HostilesInGame` wipes (`DD2Event.cs:651-664`): the
+/// `NPCID.Sets.BelongsToInvasionOldOnesArmy` (`NPCID.cs:4773`) — the 30
+/// ids `ClearAllDD2HostilesInGame` wipes (`DD2Event.cs:652-665`): the
 /// crystal (548) and the portals (549) plus the contiguous 551-578 monster
 /// band. The bartender (550) is NOT in the set.
 pub fn belongs_to_ooa(id: u16) -> bool {
     id == 548 || id == 549 || (551..=578).contains(&id)
 }
 
-/// `ProjectileID.Sets.IsADD2Turret` (`ProjectileID.cs:526`) — the 12
-/// sentry projectile ids `ClearAllTowersInGame` kills (`DD2Event.cs:640-649`).
+/// `ProjectileID.Sets.IsADD2Turret` (`ProjectileID.cs:395`) — the 12
+/// sentry projectile ids `ClearAllTowersInGame` kills (`DD2Event.cs:641-650`).
 pub fn is_dd2_turret(id: u16) -> bool {
     matches!(
         id,
@@ -922,21 +945,21 @@ pub fn is_dd2_turret(id: u16) -> bool {
     )
 }
 
-/// `DD2Event.ReportLoss` (`DD2Event.cs:507-515`) — the crystal's loss
-/// scene entry (`NPC.cs:40882`): `LostThisRun = true` and the 30-tick
-/// spawn hold. The `_damageTracker.Stop(won: false)` half (`:509-512`)
+/// `DD2Event.ReportLoss` (`DD2Event.cs:508-516`) — the crystal's loss
+/// scene entry (`NPC.cs:41333`): `LostThisRun = true` and the 30-tick
+/// spawn hold. The `_damageTracker.Stop(won: false)` half (`:510-512`)
 /// is unported (the port carries no damage tracker — ANALYSIS).
 pub fn report_loss(lost: &mut bool, spawn_hold: &mut i32) {
     *lost = true;
     *spawn_hold = SPAWN_HOLD_LOSS;
 }
 
-/// `NPC.checkDead`'s crystal intercept (`NPC.cs:78087-78095`):
+/// `NPC.checkDead`'s crystal intercept (`NPC.cs:79043-79051`):
 /// `type == 548 && ai[1] != 1` — the crystal's death does NOT kill it; it
 /// flips into the loss scene (`ai[1] = 1`, `ai[0] = 0`, `life = lifeMax`,
 /// `dontTakeDamageFromHostiles = true`) and `checkDead` returns. Once the
 /// scene runs (`ai[1] == 1`) the guard no longer fires — the 600-tick end
-/// (`NPC.cs:40954-40967`) kills it for real.
+/// (`NPC.cs:41407-41420`) kills it for real.
 pub fn crystal_death_starts_loss_scene(ai1: f32) -> bool {
     ai1 != 1.0
 }
@@ -948,7 +971,7 @@ pub fn crystal_death_starts_loss_scene(ai1: f32) -> bool {
 /// sites zero it (`world_sim/npcs.rs` `update_dd2_event` / the scene-end
 /// stop — c2817 / a11-055), as does `WipeEntities` (`:309`). Returns whether
 /// the stop happened (the caller runs the wipe). The `win` arm
-/// (`WinInvasionInternal`, `:315-342` — the downed-tier flags + medals)
+/// (`WinInvasionInternal`, `:315-343` — the downed-tier flags + medals)
 /// is the victory slice's scope.
 pub fn stop_invasion_loss(ongoing: &mut bool, wave: &mut i32, wave_kills: &mut f32) -> bool {
     if !*ongoing {
@@ -1141,7 +1164,7 @@ mod loss_tests {
 
     #[test]
     fn the_wipe_sets_match_the_vanilla_factories() {
-        // `NPCID.Sets.BelongsToInvasionOldOnesArmy` (`NPCID.cs:10432`):
+        // `NPCID.Sets.BelongsToInvasionOldOnesArmy` (`NPCID.cs:4773`):
         // 548/549 + 551-578 — the bartender 550 is out.
         for id in [548, 549, 551, 564, 566, 567, 578] {
             assert!(belongs_to_ooa(id), "{id}");
@@ -1149,22 +1172,22 @@ mod loss_tests {
         for id in [0, 547, 550, 579, 650] {
             assert!(!belongs_to_ooa(id), "{id}");
         }
-        // `ProjectileID.Sets.IsADD2Turret` (`ProjectileID.cs:526`).
+        // `ProjectileID.Sets.IsADD2Turret` (`ProjectileID.cs:395`).
         for id in [663, 665, 667, 677, 678, 679, 688, 689, 690, 691, 692, 693] {
             assert!(is_dd2_turret(id), "{id}");
         }
         for id in [662, 664, 666, 668, 672, 676, 680, 687, 694, 713] {
             assert!(!is_dd2_turret(id), "{id}");
         }
-        // `ClearAllDD2EnergyCrystalsInChests`'s item (`:682`).
+        // `ClearAllDD2EnergyCrystalsInChests`'s item (`:683`).
         assert_eq!(ENERGY_CRYSTAL_ITEM, 3822);
-        // `INFO_FAILURE_INVASION_COLOR` (`:1812`) — pure red.
+        // `INFO_FAILURE_INVASION_COLOR` (`:46`) — pure red.
         assert_eq!(INFO_FAILURE_INVASION_COLOR, [255, 0, 0]);
     }
 
     #[test]
     fn the_lost_flag_refuses_the_kill_progress() {
-        // `CheckProgress`'s gate (`DD2Event.cs:364`): LostThisRun refuses
+        // `CheckProgress`'s gate (`DD2Event.cs:365`): LostThisRun refuses
         // the whole kill — no worth, no wave advance during the loss scene.
         assert!(check_progress(true, true, false, 0, 1, 59.0, 59.0, 1.0, false).is_none());
     }
@@ -1185,7 +1208,7 @@ mod lane_d3_tests {
         // 59 squires, no bombers: under the cap, the squire spawns.
         let only_squire = |t: u16| if t == 554 { 59 } else { 0 };
         assert_eq!(
-            lane_spawn_roll_d3(3, &only_squire, miss),
+            lane_spawn_roll_d3(3, &only_squire, miss, 1),
             LaneSpawn::one(554)
         );
         // 59 squires + 1 bomber = 60: the arm is capped.
@@ -1195,14 +1218,14 @@ mod lane_d3_tests {
             _ => 0,
         };
         assert_eq!(
-            lane_spawn_roll_d3(3, &capped, miss),
+            lane_spawn_roll_d3(3, &capped, miss, 1),
             LaneSpawn::none(),
             "the live 557 counts against the 60 cap"
         );
         // 60 bombers with no squires: still capped.
         let bombers = |t: u16| if t == 557 { 60 } else { 0 };
         assert_eq!(
-            lane_spawn_roll_d3(3, &bombers, miss),
+            lane_spawn_roll_d3(3, &bombers, miss, 1),
             LaneSpawn::none(),
             "the bomber count alone fills the cap"
         );

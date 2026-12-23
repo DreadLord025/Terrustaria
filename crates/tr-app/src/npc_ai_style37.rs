@@ -205,6 +205,16 @@ pub fn destroyer_segments_count(get_good_world: bool) -> i32 {
     80
 }
 
+/// `NPC.GetEaterOfWorldsSegmentsCount` (`NPC.cs:51533-51540`): 65 on
+/// Classic, 70 when `Main.expertMode` (Expert/Master, or the For-the-Worthy
+/// seed's forced expert via [`crate::npc::npc_expert_mode`]).
+pub fn eater_of_worlds_segments_count(expert: bool) -> i32 {
+    if expert {
+        return 70;
+    }
+    65
+}
+
 /// The probe launch gate — `NPC.HitEffect`'s type-135 arm
 /// (`NPC.cs:90485-90504`), called from `StrikeNPC_Inner` (`:82218`) after
 /// the knockback: a LIVING body (`life > 0`, host only) that has not

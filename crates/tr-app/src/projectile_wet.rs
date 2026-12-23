@@ -374,6 +374,14 @@ pub(crate) fn handle_movement_flag6(p: &Projectile, style: u8) -> bool {
 /// `:17686`). `None` = the slot's `vel` is untouched (dry / free-move /
 /// latch gates).
 fn wet_step(p: &Projectile, world: &World) -> (glam::Vec2, Option<glam::Vec2>) {
+    wet_step_factor(p, world, None)
+}
+
+fn wet_step_factor(
+    p: &Projectile,
+    world: &World,
+    forced: Option<f32>,
+) -> (glam::Vec2, Option<glam::Vec2>) {
     // `:16775` — `Vector2 wetVelocity = velocity;` captured BEFORE `AI()`
     // (`:16785`). Every `HandleMovement` gate that never rewrites
     // `wetVelocity` (the `:17490` free-move gate, the `:17604` latch gate,
@@ -386,7 +394,7 @@ fn wet_step(p: &Projectile, world: &World) -> (glam::Vec2, Option<glam::Vec2>) {
     // `HandleMovement`'s wet arm (`:17626-17713`), which still runs the
     // `TileCollision` + drag + slope pass and writes `velocity` back.
     let skips = update_position_skips(p);
-    let Some(f) = wet_factor(p) else {
+    let Some(f) = forced.or_else(|| wet_factor(p)) else {
         return (p.vel, None);
     };
     if !p.tile_collide {
@@ -577,6 +585,51 @@ pub(crate) fn wet_velocity(p: &Projectile, world: &World) -> glam::Vec2 {
 /// pure [`wet_velocity`] wrapper is kept `cfg(test)` only.
 pub(crate) fn wet_velocity_mut(p: &mut Projectile, world: &World) -> glam::Vec2 {
     let (disp, new_vel) = wet_step(p, world);
+    if let Some(v) = new_vel {
+        p.vel = v;
+    }
+    disp
+}
+
+/// The fused aiStyle-9 `HandleMovement` wet factor (16/34/79): the dispatch
+/// runs the generic wet machine AFTER the AI/HandleMovement arm, so `p.wet`
+/// is one tick stale. Only kind 34 (Flamelash: `!ignoreWater`, not on the
+/// `:16796-16799` clear list) can enter liquid on a tick where `p.wet` is
+/// still false; 16 and 79 set `ignoreWater`. Mirrors `:16806-16807` /
+/// `:16838-16841`: kind 34 dries out in lava, otherwise the fresh
+/// `WetCollision` probe picks the `:17628-17669` drag (honey 0.25 / shimmer
+/// 0.375 / else 0.5). `None` = dry (`p.vel` integrates).
+pub(crate) fn ai9_handle_wet(p: &Projectile, world: &World) -> Option<f32> {
+    if p.kind == 34
+        && world.height > 40
+        && crate::player::lava_collision(world, p.pos.x, p.pos.y, p.w, p.h)
+    {
+        return None;
+    }
+    if p.wet {
+        return wet_factor(p);
+    }
+    if p.kind != 34 || p.ignore_water || world.height <= 40 {
+        return None;
+    }
+    let (wet_now, honey, shimmer) =
+        crate::npc_ai_slime::wet_collision(world, p.pos.x, p.pos.y, p.w as i32, p.h as i32);
+    if !wet_now {
+        return None;
+    }
+    Some(if shimmer {
+        0.375
+    } else if honey {
+        0.25
+    } else {
+        0.5
+    })
+}
+
+/// [`wet_velocity_mut`] with an explicit drag factor (the fresh-probe
+/// [`ai9_handle_wet`] entry tick, where `p.wet` has not latched yet).
+pub(crate) fn wet_velocity_fresh_mut(p: &mut Projectile, world: &World, f: f32) -> glam::Vec2 {
+    let (disp, new_vel) = wet_step_factor(p, world, Some(f));
     if let Some(v) = new_vel {
         p.vel = v;
     }

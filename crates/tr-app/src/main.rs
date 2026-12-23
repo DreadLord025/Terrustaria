@@ -6,9 +6,9 @@
 //! Terraria-Rust: Vulkan renderer prototype for a native reimplementation.
 
 /// The original game version this port tracks. Cargo's SemVer form is
-/// `1.4.5+8` (four numeric components are not valid SemVer); user-visible
-/// strings and the exe's VERSIONINFO carry the full `1.4.5.8`.
-pub const GAME_VERSION: &str = "1.4.5.8";
+/// `1.4.6+2` (four numeric components are not valid SemVer); user-visible
+/// strings and the exe's VERSIONINFO carry the full `1.4.6.2`.
+pub const GAME_VERSION: &str = "1.4.6.2";
 
 
 mod accessory_defense;
@@ -48,7 +48,7 @@ mod buff_effects_misc;
 // the companion decision cores (`abigail_status_decision` /
 // `storm_tiger_status_decision`, `Player.cs:12274-12354`) are now consumed by
 // the live `player.rs::update_abigail_status` / `update_storm_tiger_status`
-// (`:8788`/`:8809`, incl. `STORM_TIGER_IDS` at `:8840`), so the module must
+// (incl. `STORM_TIGER_IDS` at the `player.rs` call), so the module must
 // stay compiled.
 mod buff_effects_summons;
 mod buff_effects_orbs;
@@ -111,13 +111,13 @@ mod luck;
 mod torch_god;
 mod projectile_ai_torch_god;
 // W4-f33 — the Torch God's Favor (5043) permanent-upgrade use path
-// (ItemCheck_UseTorchGodsFavor, Player.cs:45226-45243), wired at the
-// ItemCheck_OwnerOnlyCode permanent-item seam (:43600).
+// (ItemCheck_UseTorchGodsFavor, Player.cs:45698-45715), wired at the
+// ItemCheck_OwnerOnlyCode permanent-item seam (Player.cs:43864).
 mod torch_god_favor_use;
 mod wiring_stub;
 mod yoyo_string;
 // W4-d16 — the kite string + tail geometry (`Main.DrawKite`,
-// `Main.cs:37134-37569`): the pure-math half of the aiStyle-160 draw.
+// `Main.cs:38135`): the pure-math half of the aiStyle-160 draw.
 mod kite_string;
 mod item;
 mod item_dust;
@@ -135,7 +135,7 @@ mod map_npc_icons;
 mod map_player_icons;
 mod map_sections;
 // W4-g11: the Main.cs `Dust.NewDust*` sites, batch 1 of 3 — `snowing()`
-// (Main.cs:13088) + the `TeleportEffect` App-level dispatcher/seams,
+// (Main.cs:13297) + the `TeleportEffect` App-level dispatcher/seams,
 // per the claim doc (docs/research/64-dust-main-sites-claims.md) and the
 // union-exec (docs/research/116-teleport-reconcile.md).
 mod main_dust;
@@ -176,8 +176,8 @@ mod npc_ai_style64;
 mod npc_ai_style65;
 // W4-f18 first-20 port: the Butterfly 356's AI_065 machine (NPC.cs:
 // 44896-45119) — the style-axis 65 arm claims it (npc.rs).
-// W4-f18 batch 2: the town-CRITTER path of AI_007 (NPC.cs:52965-55561,
-// the TownCritter subset) — the Frog 361 / Duck 362 / DuckWhite 364 ride
+// W4-f18 batch 2: the town-CRITTER path of AI_007 (`AI_007_TownEntities`,
+// NPC.cs:53578, the TownCritter subset) — the Frog 361 / Duck 362 / DuckWhite 364 ride
 // the style-axis 7 arm (npc.rs); the full town machine stays unwired.
 mod npc_ai_town_critter;
 // W4-f18 first-20 port: the stat witnesses for the twenty kinds 355-380
@@ -974,28 +974,73 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use winit::event_loop::{ControlFlow, EventLoop};
 
-/// The primary monitor's height in physical pixels for the borderless boot
-/// UI-scale pick (`Main.cs:53722-53725`: `Screen.FromPoint(form.Location)
-/// .Bounds.Height`). winit 0.30 exposes monitors only on `ActiveEventLoop` /
-/// `Window`, not on `EventLoop`, so the Windows primary-screen metric is read
-/// directly (the event loop is already created, so winit's Windows
-/// `become_dpi_aware()` has run and the value is in physical pixels). The C#
-/// call site is Windows-only (`Platform.IsWindows`, `Main.cs:68152-68158`).
+/// The height in physical pixels of the monitor `Screen.FromPoint(form.Location)`
+/// returns for the borderless boot UI-scale pick (`Main.cs:53722-53725`): the
+/// borderless boot style sets `form.Location = (0, 0)` (`SetBorderlessFormStyle`,
+/// `Main.cs:53742-53746`), so the point is the boot form origin. winit 0.30
+/// exposes monitors only on `ActiveEventLoop` / `Window`, not on `EventLoop`,
+/// so the Win32 `MonitorFromPoint`/`GetMonitorInfoW` lookup is used (the event
+/// loop is already created, so winit's Windows `become_dpi_aware()` has run and
+/// the value is in physical pixels). The C# call site is Windows-only
+/// (`Platform.IsWindows`, `Main.cs:68149-68159`).
 #[cfg(windows)]
-fn primary_monitor_height() -> Option<u32> {
+fn boot_monitor_height() -> Option<u32> {
+    #[repr(C)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+    #[repr(C)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    #[repr(C)]
+    struct MonitorInfo {
+        cb_size: u32,
+        monitor: Rect,
+        work: Rect,
+        flags: u32,
+    }
     #[link(name = "user32")]
     unsafe extern "system" {
-        fn GetSystemMetrics(n_index: i32) -> i32;
+        fn MonitorFromPoint(pt: Point, flags: u32) -> *mut core::ffi::c_void;
+        fn GetMonitorInfoW(hmonitor: *mut core::ffi::c_void, info: *mut MonitorInfo) -> i32;
     }
-    const SM_CYSCREEN: i32 = 1;
-    // SAFETY: `GetSystemMetrics` takes an integer index and returns the
-    // requested metric; `SM_CYSCREEN` is the primary monitor height.
-    let height = unsafe { GetSystemMetrics(SM_CYSCREEN) };
-    (height > 0).then_some(height as u32)
+    const MONITOR_DEFAULTTONEAREST: u32 = 2;
+    // SAFETY: `MonitorFromPoint` takes a POINT by value and a flag and returns
+    // the monitor handle containing the point (never null with
+    // MONITOR_DEFAULTTONEAREST); `GetMonitorInfoW` fills the caller-owned
+    // MONITORINFO whose `cbSize` header is set first.
+    let hmonitor = unsafe { MonitorFromPoint(Point { x: 0, y: 0 }, MONITOR_DEFAULTTONEAREST) };
+    if hmonitor.is_null() {
+        return None;
+    }
+    let mut info = MonitorInfo {
+        cb_size: std::mem::size_of::<MonitorInfo>() as u32,
+        monitor: Rect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        },
+        work: Rect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        },
+        flags: 0,
+    };
+    let ok = unsafe { GetMonitorInfoW(hmonitor, &mut info) };
+    let height = info.monitor.bottom - info.monitor.top;
+    (ok != 0 && height > 0).then_some(height as u32)
 }
 
 #[cfg(not(windows))]
-fn primary_monitor_height() -> Option<u32> {
+fn boot_monitor_height() -> Option<u32> {
     None
 }
 
@@ -1051,6 +1096,17 @@ pub(crate) fn set_world_gen_crash_context(ctx: Option<WorldGenCrashContext>) {
     *WORLD_GEN_CRASH_CONTEXT
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = ctx;
+}
+
+/// Clears the active world-generation / world-load crash context when it goes
+/// out of scope (`WorldGen.isGeneratingOrLoadingWorld = false`,
+/// `WorldFile.cs:780`), on success, error or unwind.
+pub(crate) struct WorldGenCrashContextGuard;
+
+impl Drop for WorldGenCrashContextGuard {
+    fn drop(&mut self) {
+        set_world_gen_crash_context(None);
+    }
 }
 
 /// `Program.cs:253-262` around one report text: prepend the
@@ -1197,7 +1253,7 @@ fn run() -> Result<()> {
     let event_loop = EventLoop::new()?;
     if !settings.fullscreen {
         let monitor_height = if settings.window_borderless {
-            primary_monitor_height()
+            boot_monitor_height()
         } else {
             None
         };

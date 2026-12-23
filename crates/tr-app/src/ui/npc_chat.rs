@@ -544,7 +544,7 @@ pub(crate) fn draw_panel(
                 let mut sx = lx;
                 for span in &spans {
                     match span.kind {
-                        crate::chat::ChatSnippetKind::Glyph(_) => sx += 26.0,
+                        crate::chat::ChatSnippetKind::Glyph { .. } => sx += 26.0,
                         crate::chat::ChatSnippetKind::Item => sx += 24.0,
                         _ => {
                             sx += text::hud_text_run(
@@ -563,7 +563,7 @@ pub(crate) fn draw_panel(
             let mut sx = lx;
             for span in &spans {
                 match span.kind {
-                    crate::chat::ChatSnippetKind::Glyph(_) => {
+                    crate::chat::ChatSnippetKind::Glyph { .. } => {
                         sx += 26.0;
                         continue;
                     }

@@ -13,11 +13,15 @@
 //! [`PowerId`] order is its own — the powers it added later — so the mapping
 //! lives in the [`PERSISTENT_POWERS`] table below rather than in the enum's
 //! discriminants.
-//! Only the `IPersistentPerWorldContent` half of the registry is writable:
-//! the four `Start*Immediately` buttons (ids 1-4) and `FarPlacementRangePower`
-//! (11) are buttons, `GodmodePower` (5) and `SpawnRateSliderPerPlayerPower`
-//! (14) are per-player, and `ModifyWindDirectionAndStrength` (6) /
-//! `ModifyRainPower` (7) are sliders that do not implement the interface —
+//! Only the `IPersistentPerWorldContent` set (`FreezeTime` 0, `ModifyTimeRate` 8,
+//! `FreezeRainPower` 9, `FreezeWindDirectionAndStrength` 10,
+//! `DifficultySliderPower` 12, `StopBiomeSpreadPower` 13) is writable: the four
+//! `Start*Immediately` buttons (ids 1-4) are `ASharedButtonPower`, `GodmodePower`
+//! (5) and `FarPlacementRangePower` (11) are per-player toggles
+//! (`APerPlayerTogglePower`, persisted in the .plr),
+//! `SpawnRateSliderPerPlayerPower` (14) is a per-player slider
+//! (`APerPlayerSliderPower`, .plr), and `ModifyWindDirectionAndStrength` (6) /
+//! `ModifyRainPower` (7) are shared sliders that do not implement the interface —
 //! `SaveToWorld` never writes any of them, and `LoadFromWorld` aborts on the
 //! ids it reads back.
 //!
@@ -25,8 +29,8 @@
 //! halves below are the state owner's seam for it (Phase 7's wiring calls
 //! [`persistent_powers`] on save and [`apply_persistent`] on load).
 
-/// The power id (`CreativePowerManager`'s registration order — the
-/// `DefaultPowersEnabledIdStart = 18` prefix for the defaults).
+/// The power id (`CreativePowerManager.Register`'s registration-order wire
+/// id — the [`WIRE_POWERS`] table carries the mapping).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PowerId {
     FreezeTime,
@@ -43,7 +47,7 @@ pub enum PowerId {
     /// (`Lerp(-0.8, 0.8, cache)`, `:1209`) — not per-world content.
     WindStrength,
     /// `ModifyRainPower` (`:1330-1458`, vanilla id 7): the raw [0,1] cache
-    /// (`GetSliderValueInner` reads the live `Main.cloudAlpha`, `:1332-1335`,
+    /// (`GetSliderValueInner` reads the live `Main.cloudAlpha`, `:1351-1354`,
     /// so the cache itself is the state) — not per-world content.
     RainStrength,
     /// `FreezeRainPower` (`:1528-1560`, vanilla id 9).
@@ -53,7 +57,7 @@ pub enum PowerId {
     /// `DifficultySliderPower` (`:1007-1196`, vanilla id 12): the derived
     /// `StrengthMultiplierToGiveNPCs` (`UpdateInfoFromSliderValueCache`,
     /// `:1023-1035`), consumed by `Main.UpdateCreativeGameModeOverride`
-    /// (`Main.cs:17294-17305`).
+    /// (`Main.cs:17569-17580`).
     Difficulty,
     /// `SpawnRateSliderPerPlayerPower` (`:1596-1760`, vanilla id 14): the
     /// raw [0,1] cache, default 0.5 (`_sliderDefaultValue`, `:1603`).
@@ -116,27 +120,30 @@ impl PowerPermissionLevel {
 pub struct WirePowerId {
     pub vanilla_id: u16,
     pub port: PowerId,
+    /// The `Register` name — the server-config key
+    /// (`CreativePowerManager.cs:90-104`, matched by `journeypermission_<name>`).
+    pub config_name: &'static str,
 }
 
 /// The whole registry in registration order — the ids `TryGetPower` resolves
 /// (`CreativePowerManager.cs:60-63`) and every module-6 body carries.
 #[allow(dead_code)] // M6-CREATIVE: the netglue module-6 arm is the caller
 pub const WIRE_POWERS: &[WirePowerId] = &[
-    WirePowerId { vanilla_id: 0, port: PowerId::FreezeTime },
-    WirePowerId { vanilla_id: 1, port: PowerId::SetDay },
-    WirePowerId { vanilla_id: 2, port: PowerId::SetNoon },
-    WirePowerId { vanilla_id: 3, port: PowerId::SetNight },
-    WirePowerId { vanilla_id: 4, port: PowerId::SetMidnight },
-    WirePowerId { vanilla_id: 5, port: PowerId::Godmode },
-    WirePowerId { vanilla_id: 6, port: PowerId::WindStrength },
-    WirePowerId { vanilla_id: 7, port: PowerId::RainStrength },
-    WirePowerId { vanilla_id: 8, port: PowerId::TimeRate },
-    WirePowerId { vanilla_id: 9, port: PowerId::FreezeRain },
-    WirePowerId { vanilla_id: 10, port: PowerId::FreezeWind },
-    WirePowerId { vanilla_id: 11, port: PowerId::FarPlacementRange },
-    WirePowerId { vanilla_id: 12, port: PowerId::Difficulty },
-    WirePowerId { vanilla_id: 13, port: PowerId::StopBiomeSpread },
-    WirePowerId { vanilla_id: 14, port: PowerId::SpawnRate },
+    WirePowerId { vanilla_id: 0, port: PowerId::FreezeTime, config_name: "time_setfrozen" },
+    WirePowerId { vanilla_id: 1, port: PowerId::SetDay, config_name: "time_setdawn" },
+    WirePowerId { vanilla_id: 2, port: PowerId::SetNoon, config_name: "time_setnoon" },
+    WirePowerId { vanilla_id: 3, port: PowerId::SetNight, config_name: "time_setdusk" },
+    WirePowerId { vanilla_id: 4, port: PowerId::SetMidnight, config_name: "time_setmidnight" },
+    WirePowerId { vanilla_id: 5, port: PowerId::Godmode, config_name: "godmode" },
+    WirePowerId { vanilla_id: 6, port: PowerId::WindStrength, config_name: "wind_setstrength" },
+    WirePowerId { vanilla_id: 7, port: PowerId::RainStrength, config_name: "rain_setstrength" },
+    WirePowerId { vanilla_id: 8, port: PowerId::TimeRate, config_name: "time_setspeed" },
+    WirePowerId { vanilla_id: 9, port: PowerId::FreezeRain, config_name: "rain_setfrozen" },
+    WirePowerId { vanilla_id: 10, port: PowerId::FreezeWind, config_name: "wind_setfrozen" },
+    WirePowerId { vanilla_id: 11, port: PowerId::FarPlacementRange, config_name: "increaseplacementrange" },
+    WirePowerId { vanilla_id: 12, port: PowerId::Difficulty, config_name: "setdifficulty" },
+    WirePowerId { vanilla_id: 13, port: PowerId::StopBiomeSpread, config_name: "biomespread_setfrozen" },
+    WirePowerId { vanilla_id: 14, port: PowerId::SpawnRate, config_name: "setspawnrate" },
 ];
 
 /// `CreativePowerManager.Instance.TryGetPower(id, out power)`
@@ -165,11 +172,30 @@ pub fn time_rate_from_cache(cache: f32) -> f32 {
 pub struct CreativePowers {
     states: Vec<(PowerId, PowerState)>,
     /// `ICreativePower.CurrentPermissionLevel` (`CreativePowers.cs:40-42`
-    /// and the same pair on the other three families): written only by the
-    /// module-10 message (`NetCreativePowerPermissionsModule.cs:34`). A power
-    /// never named by one keeps `Register`'s `CanBeChangedByEveryone`
-    /// (`CreativePowerManager.cs:40-41`), so the table starts empty.
+    /// and the same pair on the other three families): written by the
+    /// module-10 message (`NetCreativePowerPermissionsModule.cs:34`) or by a
+    /// `journeypermission_` config line. A power never named keeps the
+    /// default below.
     permissions: Vec<(PowerId, PowerPermissionLevel)>,
+    /// `ICreativePower.DefaultPermissionLevel` (`CreativePowers.cs:42`):
+    /// `Register` seeds `CanBeChangedByEveryone` (`CreativePowerManager.cs:40-41`),
+    /// a `journeypermission_` line overwrites it (`CreativePowerManager.cs:80`),
+    /// and `Reset` restores `Current = Default` (`CreativePowerManager.cs:113`).
+    default_permissions: Vec<(PowerId, PowerPermissionLevel)>,
+    /// The raw `[0,1]` `_sliderCurrentValueCache` of the persistent sliders
+    /// (`TimeRate` id 8 / `Difficulty` id 12) — the C# state
+    /// (`ModifyTimeRate.Save:972`, `DifficultySliderPower.Save:1181`);
+    /// `PowerState::Slider` carries the derived rate/strength
+    /// (`UpdateInfoFromSliderValueCache`).
+    slider_caches: Vec<(PowerId, f32)>,
+    /// `Main.myPlayer` for the per-player rows (`APerPlayerSliderPower`'s
+    /// `_cachePerPlayer` split, `CreativePowers.cs:249`): 0 in single-player
+    /// and on the host; the module-6 decode / `S2c::PlayerId` updates it.
+    my_player: u8,
+    /// `APerPlayerSliderPower._cachePerPlayer` (`CreativePowers.cs:205`): the
+    /// per-player spawn-rate cache, filled with `_sliderDefaultValue` = 0.5 by
+    /// `Reset:354-360`.
+    spawn_rate_cache: [f32; 256],
 }
 
 impl CreativePowers {
@@ -180,32 +206,52 @@ impl CreativePowers {
                 (PowerId::TimeRate, PowerState::Slider(1.0)),
                 (PowerId::Godmode, PowerState::Toggle(false)),
                 // `FarPlacementRangePower`'s ctor sets `base._defaultToggleState
-                // = true` (`CreativePowers.cs:736`), and a fresh Journey world's
-                // `ResetDataForNewPlayer` copies that default (`:749-752`), so
+                // = true` (`CreativePowers.cs:740`), and a fresh Journey world's
+                // `ResetDataForNewPlayer` copies that default (`:754-757`), so
                 // the force is ON until the player turns it off (K7-X1).
                 (PowerId::FarPlacementRange, PowerState::Toggle(true)),
                 (PowerId::StopBiomeSpread, PowerState::Toggle(false)),
                 // The weather powers' fresh state: the wind target 0
                 // (`Main.windSpeedTarget` starts 0), the rain cache 0 (no
                 // event), the freezes off (`ASharedTogglePower.Reset`,
-                // `CreativePowers.cs:466-470`).
+                // `CreativePowers.cs:469-472`).
                 (PowerId::WindStrength, PowerState::Slider(0.0)),
                 (PowerId::RainStrength, PowerState::Slider(0.0)),
                 (PowerId::FreezeRain, PowerState::Toggle(false)),
                 (PowerId::FreezeWind, PowerState::Toggle(false)),
-                // `DifficultySliderPower.Reset` (`:1012-1016`): cache 0 →
+                // `DifficultySliderPower.Reset` (`:1017-1021`): cache 0 →
                 // strength 0.5 (`UpdateInfoFromSliderValueCache`).
                 (PowerId::Difficulty, PowerState::Slider(0.5)),
-                // `_sliderDefaultValue = 0.5f` (`:1580`, `ResetForPlayer`
-                // `:360-368`).
+                // `_sliderDefaultValue = 0.5f` (`:1603`, `ResetForPlayer`
+                // `:362-370`).
                 (PowerId::SpawnRate, PowerState::Slider(0.5)),
             ],
             permissions: Vec::new(),
+            default_permissions: Vec::new(),
+            // `ModifyTimeRate.Reset` / `DifficultySliderPower.Reset`:
+            // `_sliderCurrentValueCache = 0` (`:878`, `:1019`).
+            slider_caches: vec![(PowerId::TimeRate, 0.0), (PowerId::Difficulty, 0.0)],
+            my_player: 0,
+            spawn_rate_cache: [0.5; 256],
         }
     }
 
     /// `TogglePower.SetActive`'s shape — a toggle flips, a slider sets.
     pub fn set(&mut self, id: PowerId, state: PowerState) {
+        // A direct derived slider write has no raw cache: keep the sidecar in
+        // step through the section codec's canonical inverse
+        // (`ModifyTimeRate.Save:972` / `DifficultySliderPower.Save:1181`).
+        if let PowerState::Slider(v) = state {
+            let wire_id = match id {
+                PowerId::TimeRate => Some(8u16),
+                PowerId::Difficulty => Some(12u16),
+                _ => None,
+            };
+            if let Some(wire_id) = wire_id {
+                let cache = tr_core::wld::sections::creative_powers::slider_to_wire(wire_id, v);
+                self.set_slider_cache(id, cache);
+            }
+        }
         for (eid, estate) in self.states.iter_mut() {
             if *eid == id {
                 *estate = state;
@@ -213,6 +259,42 @@ impl CreativePowers {
             }
         }
         self.states.push((id, state));
+    }
+
+    /// The raw `[0,1]` `_sliderCurrentValueCache` of a persistent slider
+    /// (`TimeRate` id 8 / `Difficulty` id 12) — the value the world file
+    /// carries (`ModifyTimeRate.Save:972`, `DifficultySliderPower.Save:1181`).
+    pub fn slider_cache(&self, id: PowerId) -> Option<f32> {
+        self.slider_caches
+            .iter()
+            .find(|(pid, _)| *pid == id)
+            .map(|(_, cache)| *cache)
+    }
+
+    fn set_slider_cache(&mut self, id: PowerId, cache: f32) {
+        for (pid, current) in self.slider_caches.iter_mut() {
+            if *pid == id {
+                *current = cache;
+                return;
+            }
+        }
+        self.slider_caches.push((id, cache));
+    }
+
+    /// Sets a persistent slider from its raw `[0,1]` cache
+    /// (`ModifyTimeRate.Load:977-981` / `DifficultySliderPower.Load:1186-1190`'s
+    /// `UpdateInfoFromSliderValueCache`): the exact cache is remembered for the
+    /// save seam, the derived rate/strength is stored in `PowerState::Slider`.
+    pub fn set_slider_from_cache(&mut self, id: PowerId, cache: f32) {
+        let derived = match id {
+            PowerId::TimeRate => time_rate_from_cache(cache),
+            PowerId::Difficulty => difficulty_strength_from_cache(cache),
+            _ => cache,
+        };
+        self.set(id, PowerState::Slider(derived));
+        if matches!(id, PowerId::TimeRate | PowerId::Difficulty) {
+            self.set_slider_cache(id, cache);
+        }
     }
 
     pub fn toggle(&self, id: PowerId) -> bool {
@@ -248,13 +330,13 @@ impl CreativePowers {
     }
 
     /// `GodmodePower` (`CreativePowers.cs:695-732`): the toggle the sim reads
-    /// as `Player.creativeGodMode` (`Player.cs:25493-25497`).
+    /// as `Player.creativeGodMode` (`Player.cs:25674-25677`).
     pub fn god_mode(&self) -> bool {
         self.toggle(PowerId::Godmode)
     }
 
     /// `FarPlacementRangePower` (`CreativePowers.cs:734-772`): while it is on,
-    /// `Player.ResetEffects` doubles the tile range (`Player.cs:18815-18828`).
+    /// `Player.ResetEffects` doubles the tile range (`Player.cs:18916-18928`).
     pub fn far_placement_range(&self) -> bool {
         self.toggle(PowerId::FarPlacementRange)
     }
@@ -267,7 +349,7 @@ impl CreativePowers {
     /// `WorldGen.AllowedToSpreadInfections` as the growth/spread drivers see
     /// it: `WorldGen.UpdateWorld` seeds it to `true` and then overwrites it
     /// with `!power.Enabled` whenever the power is unlocked
-    /// (`WorldGen.cs:71502-71507`). Single-player, the power is always
+    /// (`WorldGen.cs:72270-72275`). Single-player, the power is always
     /// unlocked (`GetIsUnlocked`'s `return true`), so the toggle is the
     /// whole rule.
     pub fn allowed_to_spread_infections(&self) -> bool {
@@ -288,13 +370,13 @@ impl CreativePowers {
     }
 
     /// `FreezeRainPower.Enabled` (`CreativePowers.cs:1528-1560`) — the rain
-    /// event machine's gate (`Main.cs:64866`/`:64893`).
+    /// event machine's gate (`Main.cs:66702`/`:66730`).
     pub fn freeze_rain(&self) -> bool {
         self.toggle(PowerId::FreezeRain)
     }
 
     /// `FreezeWindDirectionAndStrength.Enabled` (`:1494-1526`) — the wind
-    /// target-walk gate (`Main.cs:58854`).
+    /// target-walk gate (`Main.cs:60494`).
     pub fn freeze_wind(&self) -> bool {
         self.toggle(PowerId::FreezeWind)
     }
@@ -302,12 +384,12 @@ impl CreativePowers {
     /// `DifficultySliderPower.StrengthMultiplierToGiveNPCs`
     /// (`:1009`, `UpdateInfoFromSliderValueCache` `:1023-1035`): the derived
     /// NPC strength multiplier, the `Main._gameModeDifficultyOverride`
-    /// source (`Main.cs:17294-17305`).
+    /// source (`Main.cs:17569-17580`).
     pub fn difficulty_strength(&self) -> f32 {
         self.slider(PowerId::Difficulty)
     }
 
-    /// `Main.UpdateCreativeGameModeOverride` (`Main.cs:17294-17305`):
+    /// `Main.UpdateCreativeGameModeOverride` (`Main.cs:17569-17580`):
     /// `Main._gameModeDifficultyOverride` — `Some(strength)` while in a
     /// Journey world with the (always-unlocked) difficulty power, else
     /// `None` (the world's own `GameMode` answers `Main.Difficulty`).
@@ -366,10 +448,12 @@ impl CreativePowers {
                     body.extend_from_slice(&self.slider(wp.port).to_le_bytes());
                 }
                 PowerId::TimeRate | PowerId::Difficulty => {
-                    let cache = tr_core::wld::sections::creative_powers::slider_to_wire(
-                        wp.vanilla_id,
-                        self.slider(wp.port),
-                    );
+                    let cache = self.slider_cache(wp.port).unwrap_or_else(|| {
+                        tr_core::wld::sections::creative_powers::slider_to_wire(
+                            wp.vanilla_id,
+                            self.slider(wp.port),
+                        )
+                    });
                     body.extend_from_slice(&cache.to_le_bytes());
                 }
                 // `APerPlayerTogglePower.OnPlayerJoining` (`:139-159`):
@@ -401,7 +485,7 @@ pub fn wind_target_from_cache(v: f32) -> f32 {
 /// `ModifyWindDirectionAndStrength.GetSliderValueInner` (`:1212-1215`):
 /// `Utils.GetLerpValue(-0.8, 0.8, Main.windSpeedTarget)` — UNCLAMPED
 /// (`Utils.cs:315-343`'s default `clamped = false`): the target walk can
-/// push past ±0.8 (`Main.cs:58935`'s ±0.85 draws), and the slider reads
+/// push past ±0.8 (`Main.cs:60555`'s ±0.85 draws), and the slider reads
 /// the out-of-range lerp verbatim.
 pub fn wind_cache_from_target(target: f32) -> f32 {
     (target + 0.8) / 1.6
@@ -518,17 +602,25 @@ impl CreativePowers {
 /// C# expresses through the class's interface membership: a toggle's
 /// `Enabled` is a `bool` (`FreezeTime.Save:1477-1480`), a slider's
 /// `_sliderCurrentValueCache` an `f32` (`ModifyTimeRate.Save:972-975`,
-/// `DifficultySliderPower.Save:1181-1184`). A slider's f32 here is the **derived
-/// rate** (1..24, `ModifyTimeRate.TargetTimeRate`); the section codec remaps
-/// it to the `[0,1]` cache the file carries in both directions — this seam
-/// never sees the cache.
+/// `DifficultySliderPower.Save:1181-1184`). For the two persistent sliders the
+/// f32 is the **raw `[0,1]` cache** the C# state carries ([`CreativePowers::slider_cache`]),
+/// written verbatim by the section codec; the derived rate/strength
+/// (`UpdateInfoFromSliderValueCache`) is never what the file holds.
 pub fn persistent_powers(powers: &CreativePowers) -> tr_core::wld::sections::WldCreativePowers {
     let mut records = Vec::new();
     for power in PERSISTENT_POWERS {
         let Some(port) = power.port else { continue };
         let value = match powers.state(port) {
             Some(PowerState::Toggle(v)) => tr_core::wld::sections::WldCreativeValue::Bool(*v),
-            Some(PowerState::Slider(v)) => tr_core::wld::sections::WldCreativeValue::F32(*v),
+            Some(PowerState::Slider(v)) => {
+                let cache = match port {
+                    PowerId::TimeRate | PowerId::Difficulty => {
+                        powers.slider_cache(port).unwrap_or(*v)
+                    }
+                    _ => *v,
+                };
+                tr_core::wld::sections::WldCreativeValue::F32(cache)
+            }
             // A button has no per-world payload, and an unregistered power
             // would have to be faked: neither writes a record.
             Some(PowerState::Button) | None => continue,
@@ -552,6 +644,15 @@ pub fn apply_persistent(
             continue; // not per-world content: the codec's abort already dropped it
         };
         let Some(port) = power.port else { continue };
+        if let tr_core::wld::sections::WldCreativeValue::F32(f) = *value {
+            if matches!(port, PowerId::TimeRate | PowerId::Difficulty) {
+                // The file carries the raw `_sliderCurrentValueCache`
+                // (`ModifyTimeRate.Load:977-981`, `DifficultySliderPower.Load:1186-1190`):
+                // derive the rate/strength through `UpdateInfoFromSliderValueCache`.
+                powers.set_slider_from_cache(port, f);
+                continue;
+            }
+        }
         let state = match *value {
             tr_core::wld::sections::WldCreativeValue::Bool(b) => PowerState::Toggle(b),
             tr_core::wld::sections::WldCreativeValue::F32(f) => PowerState::Slider(f),
@@ -570,13 +671,20 @@ pub fn apply_persistent(
 #[allow(dead_code)] // M6-CREATIVE: the netglue module 6/10 arms are the callers
 impl CreativePowers {
     /// `ICreativePower.CurrentPermissionLevel` (`CreativePowers.cs:40-42`);
-    /// a power never named by a module-10 message keeps `Register`'s
+    /// falls back to `DefaultPermissionLevel` (a `journeypermission_` config
+    /// line, `CreativePowerManager.cs:80`), then to `Register`'s
     /// `CanBeChangedByEveryone` (`CreativePowerManager.cs:40-41`).
     pub fn permission_level(&self, id: PowerId) -> PowerPermissionLevel {
         self.permissions
             .iter()
             .find(|(pid, _)| *pid == id)
             .map(|(_, level)| *level)
+            .or_else(|| {
+                self.default_permissions
+                    .iter()
+                    .find(|(pid, _)| *pid == id)
+                    .map(|(_, level)| *level)
+            })
             .unwrap_or(PowerPermissionLevel::CanBeChangedByEveryone)
     }
 
@@ -591,6 +699,70 @@ impl CreativePowers {
             }
         }
         self.permissions.push((id, level));
+    }
+
+    fn set_default_permission_level(&mut self, id: PowerId, level: PowerPermissionLevel) {
+        for (pid, current) in self.default_permissions.iter_mut() {
+            if *pid == id {
+                *current = level;
+                return;
+            }
+        }
+        self.default_permissions.push((id, level));
+    }
+
+    /// `CreativePowerManager.TryListingPermissionsFrom` (`CreativePowerManager.cs:65-84`):
+    /// parses ONE `journeypermission_<server-config-name>=<0..2>` line, clamps
+    /// the level to 0..2 and writes both `DefaultPermissionLevel` and
+    /// `CurrentPermissionLevel` (`:78-82`) of the matching power (`WIRE_POWERS`
+    /// carries the `Register` names). Returns true when the line applied.
+    /// **UNWIRED**: the port has no server-config reader yet (same seam as
+    /// `tr_core::seeds::flag_for_server_config`); wire it from the
+    /// `serverconfig.txt` load path.
+    pub fn apply_permission_config_line(&mut self, line: &str) -> bool {
+        const PREFIX: &str = "journeypermission_";
+        if line.len() < PREFIX.len()
+            || !line.as_bytes()[..PREFIX.len()].eq_ignore_ascii_case(PREFIX.as_bytes())
+        {
+            return false;
+        }
+        let Some((name, value)) = line[PREFIX.len()..].split_once('=') else {
+            return false;
+        };
+        if value.contains('=') {
+            return false;
+        }
+        // `int.TryParse(array[1].Trim(), out var result)` + `Utils.Clamp(result, 0, 2)`.
+        let Ok(result) = value.trim().parse::<i32>() else {
+            return false;
+        };
+        let level = PowerPermissionLevel::from_wire(result.clamp(0, 2) as u8);
+        let key = name.trim().to_ascii_lowercase();
+        let Some(wp) = WIRE_POWERS.iter().find(|p| p.config_name == key) else {
+            return false;
+        };
+        self.set_default_permission_level(wp.port, level);
+        self.set_permission_level(wp.port, level);
+        true
+    }
+
+    /// `CreativePowerManager.Reset`'s permission half (`CreativePowerManager.cs:109-123`):
+    /// `CurrentPermissionLevel = DefaultPermissionLevel` for every power
+    /// (clearing the module-10 / config overrides lets `permission_level` fall
+    /// back to the default).
+    pub fn reset_permissions(&mut self) {
+        self.permissions.clear();
+    }
+
+    /// `CreativePowersHelper.IsAvailableForPlayer` (`CreativePowersHelper.cs:182-197`):
+    /// the permission gate a server checks before a power acts for `user_id`
+    /// (`counts_as_host` = `Main.countsAsHostForGameplay[playerIndex]`).
+    pub fn is_available_for_player(&self, id: PowerId, counts_as_host: bool) -> bool {
+        match self.permission_level(id) {
+            PowerPermissionLevel::LockedForEveryone => false,
+            PowerPermissionLevel::CanBeChangedByHostAlone => counts_as_host,
+            PowerPermissionLevel::CanBeChangedByEveryone => true,
+        }
     }
 
     /// `NetCreativePowersModule.Deserialize` (`NetCreativePowersModule.cs:16-25`):
@@ -669,11 +841,13 @@ impl CreativePowers {
                 );
             }
             // `APerPlayerSliderPower.DeserializeNetMessage` (`:236-254`): the
-            // player byte then the cache; the local player mirrors it
-            // (`:249-253`).
+            // player byte then the cache; EVERY player's row lands in
+            // `_cachePerPlayer` (`:248`) and only the local player also
+            // mirrors it into the folded slider (`:249-253`).
             PowerId::SpawnRate => {
                 let Some(player) = r.u8() else { return false };
                 let Some(cache) = r.f32() else { return false };
+                self.spawn_rate_cache[player as usize] = cache;
                 if player == my_player {
                     self.set(power, PowerState::Slider(cache));
                 }
@@ -700,6 +874,42 @@ impl CreativePowers {
         let Some(power) = wire_power(id) else { return false };
         self.set_permission_level(power, PowerPermissionLevel::from_wire(level));
         true
+    }
+
+    /// Sets `Main.myPlayer` for the per-player rows (`CreativePowers.cs:249`).
+    pub fn set_my_player(&mut self, player: u8) {
+        self.my_player = player;
+    }
+
+    /// `SpawnRateSliderPerPlayerPower.GetShouldDisableSpawnsFor`
+    /// (`CreativePowers.cs:1607-1618`) for `player_index` (`whoAmI`): the
+    /// local player reads the folded slider (`_sliderCurrentValueCache`,
+    /// `:1613-1616`), anyone else their `_cachePerPlayer` row (`:1617`); an
+    /// index outside 0..256 answers false (`:1609-1612`).
+    pub fn spawn_rate_disabled_for(&self, player_index: usize) -> bool {
+        if player_index >= self.spawn_rate_cache.len() {
+            return false;
+        }
+        if player_index == self.my_player as usize {
+            return self.slider(PowerId::SpawnRate) == 0.0;
+        }
+        self.spawn_rate_cache[player_index] == 0.0
+    }
+
+    /// `SpawnRateSliderPerPlayerPower.GetRemappedSliderValueFor`
+    /// (`CreativePowers.cs:222-231`) for `player_index` (`whoAmI`): the
+    /// per-player x0.1..10 spawn-rate factor (`NPC.cs:766-769`); out of range
+    /// answers 1.0 (the C# `false` leaves `spawnRate` untouched).
+    pub fn spawn_rate_multiplier_for(&self, player_index: usize) -> f32 {
+        if player_index >= self.spawn_rate_cache.len() {
+            return 1.0;
+        }
+        let cache = if player_index == self.my_player as usize {
+            self.slider(PowerId::SpawnRate)
+        } else {
+            self.spawn_rate_cache[player_index]
+        };
+        spawn_rate_multiplier(cache)
     }
 }
 
@@ -859,9 +1069,11 @@ mod tests {
         for absent in [5, 6, 7, 11, 14] {
             assert!(!ids.contains(&absent), "id {absent} must not be invented");
         }
-        // A vanilla file that carries a non-persistent id still loads: the
-        // codec's unknown-id break drops the tail, and the records read so
-        // far land on the port's own powers.
+        // The load seam applies the known persistent records in the order the
+        // codec emits them; the unknown-id abort (the C# `LoadFromWorld:139-151`
+        // `break` on the first id without `IPersistentPerWorldContent`) is the
+        // codec's half, pinned by `creative_powers.rs`'s
+        // `test_DW_6_3_an_unknown_id_aborts_the_loop_and_keeps_the_earlier_values`.
         let vanilla = WldCreativePowers {
             records: vec![
                 (9, WldCreativeValue::Bool(true)),
@@ -929,6 +1141,8 @@ mod tests {
         let powers = CreativePowers {
             states: vec![(PowerId::SetDay, PowerState::Button)],
             permissions: Vec::new(),
+            my_player: 0,
+            spawn_rate_cache: [0.5; 256],
         };
         assert!(
             persistent_powers(&powers).records.is_empty(),
@@ -1143,10 +1357,17 @@ mod tests {
         body.extend_from_slice(&0.25f32.to_le_bytes());
         assert!(p.deserialize_net_message(&body, 3));
         assert_eq!(p.slider(PowerId::SpawnRate), 0.25);
-        // The same body for another local player leaves the state alone.
+        // The same body for a local player 0 still stores player 3's
+        // `_cachePerPlayer` row (`CreativePowers.cs:248`), but not the folded
+        // local slider (`:249-253`).
         let mut q = CreativePowers::new();
         assert!(q.deserialize_net_message(&body, 0));
         assert_eq!(q.slider(PowerId::SpawnRate), 0.5, "the fresh default");
+        assert!(
+            (q.spawn_rate_multiplier_for(3) - 0.55).abs() < 1e-6,
+            "player 3's row survives: cache 0.25 remaps to x0.55"
+        );
+        assert!(!q.spawn_rate_disabled_for(3));
         // `APerPlayerTogglePower` SyncOnePlayer (`:60-73`): id 11, player 0.
         let far = power_body(11, &[1, 0, 0]);
         assert!(p.deserialize_net_message(&far, 0));

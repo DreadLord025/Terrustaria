@@ -43,7 +43,7 @@
 //! The arm draws NO `Main.rand` (`:28126-28190` contains no Next/NextFloat;
 //! neither does `CanBeChasedBy`/`CanHit`). The fn takes no
 //! RNG parameter; `w4_d5_s42_the_arm_draws_no_rng` pins a `UnifiedRandom`
-//! state across the idle, scan and fire ticks).
+//! state across the idle, scan and fire ticks.
 
 use crate::npc::Npc;
 use crate::projectile::{Projectile, can_hit, chaseable};

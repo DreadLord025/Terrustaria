@@ -388,54 +388,54 @@ pub fn elf_archer_ai_retarget(
             s.direction = 1;
         }
     }
-    // `:59086-59089` — the cycle timer decrements at the shooter block's head.
+    // `:59776-59779` — the cycle timer decrements at the shooter block's head.
     if s.ai[1] > 0.0 {
         s.ai[1] -= 1.0;
     }
-    // `:59090-59097` — the justHit interrupt (flag19 feeds the 216 arm
-    // only — not carried; netUpdate is netcode).
+    // `:59781-59787` — the justHit interrupt (flag20 is the 216 arm's
+    // latch — not carried; netUpdate is netcode).
     if tick.just_hit {
         s.ai[1] = 30.0;
         s.ai[2] = 0.0;
     }
-    // `:59197-59201` — the Confused clear (BEFORE the stopped arm).
+    // `:59888-59892` — the Confused clear (BEFORE the stopped arm).
     if tick.confused {
         s.ai[1] = 0.0;
         s.ai[2] = 0.0;
     }
-    // `:59202-59629` — the stopped arm.
+    // `:59893-60321` — the stopped arm.
     if s.ai[2] > 0.0 {
-        // `:59206` — the SECOND TargetClosest() (the head call above is the
+        // `:59897` — the SECOND TargetClosest() (the head call above is the
         // first): `flag19` is true for 350 (`flag18` is the 426 row), so the
         // re-lock runs every stopped tick.
         retarget(s);
         if s.ai[1] == FIRE_TICK as f32 {
-            // `:59279` — the muzzle starts at Center (no 350 offset in
-            // `:59280-59308`).
+            // `:59970` — the muzzle starts at Center (no 350 offset in
+            // `:59971-59999`).
             let (mut muzzle_x, mut muzzle_y) = s.center();
             let (pcx, pcy) = target.center();
-            // `:59309-59310` — the aim + the ballistic lead term.
+            // `:60000-60001` — the aim + the ballistic lead term.
             let mut num165 = pcx - muzzle_x;
             let num166 = num165.abs() * 0.1;
-            // `:59344` — the lead is subtracted from the aim's Y BEFORE
+            // `:60035` — the lead is subtracted from the aim's Y BEFORE
             // the jitter.
             let mut num167 = pcy - muzzle_y - num166;
-            // `:59392-59396` — the `type != 292` else arm: draws 1-2,
+            // `:60083-60087` — the `type != 292` else arm: draws 1-2,
             // X then Y, integer ±40 (no 0.2/0.4 scale for 350).
             num165 += rng.next_range(-40, 41) as f32;
             num167 += rng.next_range(-40, 41) as f32;
-            // `:59397-59401` — the 11f normalisation (Math.Sqrt on the
+            // `:60088-60092` — the 11f normalisation (Math.Sqrt on the
             // float product — f32 sqrt is exact here).
             let num168 = SHOT_SPEED / (num165 * num165 + num167 * num167).sqrt();
             num165 *= num168;
             num167 *= num168;
-            // `:59527-59542` — the 426 interception arm never runs for
-            // 350 (vector36 stays null). `:59543-59544` — the origin
+            // `:60220-60233` — the 426 interception arm never runs for
+            // 350 (vector35 stays null). `:60234-60235` — the origin
             // rides one velocity-step along the shot.
             muzzle_x += num165;
             muzzle_y += num167;
-            // `:59550-59557` — the 290/381-392 damage folds skip 350.
-            // `:59558-59593` — netMode != 1 (always-true) and the generic
+            // `:60241-60248` — the 290/381-392 damage folds skip 350.
+            // `:60249-60285` — netMode != 1 (always-true) and the generic
             // else arm: ONE FlamingArrow, no extra draws (see header).
             shots.push(FrostArcherShot {
                 kind: SHOT_KIND,
@@ -445,23 +445,23 @@ pub fn elf_archer_ai_retarget(
                 vy: num167,
                 damage: SHOT_DAMAGE,
             });
-            // `:59595-59617` — the aim octant on the fired velocity.
+            // `:60287-60309` — the aim octant on the fired velocity.
             s.ai[2] = aim_octant(num165, num167);
         }
-        // `:59619-59623` — airborne (flag17 false) or exhausted → wake.
+        // `:60311-60315` — airborne (flag17 false) or exhausted → wake.
         if s.vy != 0.0 || s.ai[1] <= 0.0 {
             s.ai[2] = 0.0;
             s.ai[1] = 0.0;
         } else {
-            // `:59624-59628` — !flag16: the stop damp + the sprite mirror.
+            // `:60316-60320` — !flag17: the stop damp + the sprite mirror.
             s.vx *= 0.9;
             s.sprite_direction = s.direction;
         }
     }
-    // `:59630-59714` — the aggression entry (the 468 eclipse arm skips).
+    // `:60326-60406` — the aggression entry (the 468 eclipse arm skips).
     // The C#'s `|` operands are side-effect-free — && is exact.
     if s.ai[2] <= 0.0 && s.vy == 0.0 && s.ai[1] <= 0.0 && !target.dead {
-        // `:59636` — the FULL-box LOS walk (not the copter's 1×1 centre).
+        // `:60328` — the FULL-box LOS walk (not the copter's 1×1 centre).
         let mut flag21 = crate::projectile::can_hit(
             world,
             s.x,
@@ -473,26 +473,26 @@ pub fn elf_archer_ai_retarget(
             target.width,
             target.height,
         );
-        // `:59641-59644` — a fully idle player (no stealth AND no swing)
+        // `:60333-60336` — a fully idle player (no stealth AND no swing)
         // is not engaged. Carried, not folded (stealth defaults 1f).
         if target.stealth == 0.0 && target.item_animation == 0 {
             flag21 = false;
         }
         if flag21 {
-            // `:59647-59651` — the entry aim: Center → player Center,
+            // `:60339-60343` — the entry aim: Center → player Center,
             // the same |dx|*0.1 lead on Y.
             let (cx, cy) = s.center();
             let (pcx, pcy) = target.center();
             let mut num175 = pcx - cx;
             let num176 = num175.abs() * 0.1;
             let mut num177 = pcy - cy - num176;
-            // `:59652-59653` — draws 1-2, X then Y — BEFORE the range gate.
+            // `:60344-60345` — draws 1-2, X then Y — BEFORE the range gate.
             num175 += rng.next_range(-40, 41) as f32;
             num177 += rng.next_range(-40, 41) as f32;
-            // `:59654` + `:59680` — the jittered distance vs the 700f gate.
+            // `:60346` + `:60372` — the jittered distance vs the 700f gate.
             let num178 = (num175 * num175 + num177 * num177).sqrt();
             if num178 < AGGRO_RANGE {
-                // `:59683-59688` — the stop: half the walk speed, the
+                // `:60375-60380` — the stop: half the walk speed, the
                 // octant latch, the 110-tick cycle.
                 s.vx *= 0.5;
                 let num178 = 10.0 / num178;
@@ -500,40 +500,40 @@ pub fn elf_archer_ai_retarget(
                 num177 *= num178;
                 s.ai[2] = 3.0;
                 s.ai[1] = SHOT_CYCLE as f32;
-                // `:59689-59711` — the octant re-pick on the normalised
-                // aim (the :59687 `ai[2] = 3` only survives the flat arm).
+                // `:60381-60403` — the octant re-pick on the normalised
+                // aim (the `:60379` `ai[2] = 3` only survives the flat arm).
                 s.ai[2] = aim_octant(num175, num177);
             }
         }
     }
-    // `:59715-59791` — the walk velocity arm (flag16 false, num160 -1 →
+    // `:60407-60483` — the walk velocity arm (flag17 false, num160 -1 →
     // the gate is just `ai[2] <= 0`). 350 is excluded from the generic
-    // AI_003 walker (`:58322`) — this IS its walk. The stuck/jump/
+    // AI_003 walker (`:59001`) — this IS its walk. The stuck/jump/
     // collision core around it stays S1-D-3p's scope.
     if s.ai[2] <= 0.0 {
-        // flag22 (`:59757-59767`) is 381/382/520-only — false for 350.
+        // flag23 (`:60449-60459`) is 381/382/520-only — false for 350.
         if s.vx < 0.0 - WALK_CAP || s.vx > WALK_CAP {
-            // `:59768-59774` — the over-cap brake damps BOTH components,
+            // `:60460-60466` — the over-cap brake damps BOTH components,
             // grounded only.
             if s.vy == 0.0 {
                 s.vx *= WALK_BRAKE;
                 s.vy *= WALK_BRAKE;
             }
         } else if s.vx < WALK_CAP && s.direction == 1 {
-            // `:59775-59782`.
+            // `:60467-60474`.
             s.vx += WALK_ACCEL;
             if s.vx > WALK_CAP {
                 s.vx = WALK_CAP;
             }
         } else if s.vx > 0.0 - WALK_CAP && s.direction == -1 {
-            // `:59783-59790`.
+            // `:60475-60482`.
             s.vx -= WALK_ACCEL;
             if s.vx < 0.0 - WALK_CAP {
                 s.vx = 0.0 - WALK_CAP;
             }
         }
     }
-    // `:59792-59800` — the 520 arm never runs for 350.
+    // `:60484-60492` — the 520 arm never runs for 350.
 }
 
 /// The dispatch seam — claims ONLY the vanilla type id 350 (the sibling

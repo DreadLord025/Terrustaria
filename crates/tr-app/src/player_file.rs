@@ -635,7 +635,25 @@ pub fn cbc_encrypt(data: &[u8]) -> Vec<u8> {
 /// promoted `.bak` also fails, that second load error is returned (the C#
 /// returns null).
 pub fn read_player_file(path: &Path) -> Result<PlayerFile, PlayerFileError> {
-    match read_player_file_at(path) {
+    // The caller-less wrapper: a deterministic stand-in for the bare
+    // `Main.rand` stream (the C# `LoadPlayer` seeds a fresh `UnifiedRandom`
+    // when `Main.rand == null`, `Player.cs:55789-55792`). App callers that
+    // hold the shared stream pass it through [`read_player_file_with_rng`].
+    let mut rng = tr_core::UnifiedRandom::new(0);
+    read_player_file_with_rng(path, &mut rng)
+}
+
+/// [`read_player_file`] with the load-time `Main.rand` stream (`Item.cs:522`:
+/// a `.plr` load runs outside worldgen, so the unified random is the bare
+/// `Main.rand` = the app's `NamedRngs::global`). Only a saved positive prefix
+/// that `Item.Prefix(int)` rejects draws from it ([`crate::prefix::apply_loaded_prefix`]);
+/// an accepted prefix consumes no draw, so a vanilla file leaves the stream
+/// untouched.
+pub fn read_player_file_with_rng<T: crate::prefix::PrefixRandom + ?Sized>(
+    path: &Path,
+    rng: &mut T,
+) -> Result<PlayerFile, PlayerFileError> {
+    match read_player_file_at_with_rng(path, rng) {
         Ok(file) => Ok(file),
         Err(e) => {
             // `:56598`: `StatusID.Ok`/`LaterVersion` skip the restore; the port
@@ -650,7 +668,7 @@ pub fn read_player_file(path: &Path) -> Result<PlayerFile, PlayerFileError> {
             );
             // A second failure is reported as-is (the C# returns null either
             // way); the backup is already consumed at this point.
-            read_player_file_at(path)
+            read_player_file_at_with_rng(path, rng)
         }
     }
 }
@@ -687,11 +705,21 @@ pub fn read_player_name(path: &Path) -> Option<String> {
 /// `FileMetadata` + the full `Deserialize` section set. The disk-level core of
 /// [`read_player_file`] (no `.bak` restore тАФ that wrapper owns it).
 fn read_player_file_at(path: &Path) -> Result<PlayerFile, PlayerFileError> {
+    let mut rng = tr_core::UnifiedRandom::new(0);
+    read_player_file_at_with_rng(path, &mut rng)
+}
+
+/// The disk-level core with the load-time `Main.rand` stream (see
+/// [`read_player_file_with_rng`]).
+fn read_player_file_at_with_rng<T: crate::prefix::PrefixRandom + ?Sized>(
+    path: &Path,
+    rng: &mut T,
+) -> Result<PlayerFile, PlayerFileError> {
     let raw = std::fs::read(path)?;
     // c13884: the partial final block is dropped like C#'s lazy CryptoStream;
     // bytes the walk actually needs past it still fail as Truncated.
     let plain = decrypt_player_ciphertext(&raw)?;
-    let mut file = read_player_bytes(&plain)?;
+    let mut file = read_player_bytes_with_rng(&plain, rng)?;
     // `LoadPlayer:55820-55823`: a zero lastTimePlayerWasSaved falls back to
     // the file's last-write time (`File.GetLastWriteTimeUtc(path).ToBinary()`,
     // local files only тАФ the port has no cloud saves). `PlayerFileData.LastPlayed`
@@ -779,6 +807,17 @@ pub fn utc_now_binary() -> i64 {
 }
 
 fn read_player_bytes(plain: &[u8]) -> Result<PlayerFile, PlayerFileError> {
+    // The byte-walk seam without a caller stream: a deterministic
+    // `UnifiedRandom(0)` stand-in for the bare `Main.rand` (no draw unless a
+    // saved positive prefix is rejected by `Item.Prefix(int)`).
+    let mut rng = tr_core::UnifiedRandom::new(0);
+    read_player_bytes_with_rng(plain, &mut rng)
+}
+
+fn read_player_bytes_with_rng<T: crate::prefix::PrefixRandom + ?Sized>(
+    plain: &[u8],
+    rng: &mut T,
+) -> Result<PlayerFile, PlayerFileError> {
     let mut r = Reader::new(plain);
     let version = r.i32().ok_or(PlayerFileError::Truncated("version"))?;
     if version < 135 {
@@ -792,12 +831,12 @@ fn read_player_bytes(plain: &[u8]) -> Result<PlayerFile, PlayerFileError> {
         // walk: a short/corrupt pre-38 buffer is damage (`Truncated`, c1464)
         // and the restore arm runs.
         if version >= 38 {
-            return read_player_fields(&mut r, version, 0, false, 3);
+            return read_player_fields(&mut r, version, 0, false, 3, rng);
         }
         if !looks_like_legacy_player(plain) {
             return Err(PlayerFileError::Truncated("pre-135"));
         }
-        return read_player_fields(&mut r, version, 0, false, 3);
+        return read_player_fields(&mut r, version, 0, false, 3, rng);
     }
     // `FileMetadata.Read` (`FileMetadata.cs:45-71`): the magic u64, the
     // revision u32, the favorites u64.
@@ -817,7 +856,7 @@ fn read_player_bytes(plain: &[u8]) -> Result<PlayerFile, PlayerFileError> {
     let revision = r.u32().ok_or(PlayerFileError::Truncated("revision"))?;
     let favorite_bits = r.u64().ok_or(PlayerFileError::Truncated("fav"))?;
     let is_favorite = favorite_bits & 1 == 1;
-    match read_player_fields(&mut r, version, revision, is_favorite, 3) {
+    match read_player_fields(&mut r, version, revision, is_favorite, 3, rng) {
         Ok(f) => Ok(f),
         // The port's own pre-S1-J-5 subset files are stamped 279 but are
         // truncated after the inventory and miss `hideMisc`; the C# gates
@@ -829,7 +868,7 @@ fn read_player_bytes(plain: &[u8]) -> Result<PlayerFile, PlayerFileError> {
             let mut r2 = Reader::new(plain);
             r2.skip(4 + 20)
                 .ok_or(PlayerFileError::Truncated("legacy"))?;
-            match read_legacy_port_subset(&mut r2, revision, is_favorite) {
+            match read_legacy_port_subset(&mut r2, revision, is_favorite, rng) {
                 Ok(f) if envelope_ends_at(plain, r2.pos(), version) => Ok(f),
                 _ => Err(e),
             }
@@ -839,15 +878,17 @@ fn read_player_bytes(plain: &[u8]) -> Result<PlayerFile, PlayerFileError> {
         // early: inc1 at `voidVaultInfo` (`Serialize:54863`), inc2 at
         // `hideInfo` (`:54893`). The C# `Deserialize` would run off the end;
         // retry at each shallower depth so those dev characters still load
-        // (port-only shims, same pattern as the 279 one above тАФ see
+        // (port-only shims, same pattern as the 279 one above — see
         // `docs/ANALYSIS.md`).
         // D3-2: a GENUINE release-326/329 file can also hit `Truncated` (a damaged
         // vanilla character cut after `hideInfo`), and a plain version gate
-        // cannot tell the two apart. The shim therefore requires a PKCS7
-        // envelope at the walk's exact stop ([`envelope_ends_at`]): a chop
-        // inside a zero run (a vanilla character cut inside the all-zero buff
-        // pairs) cannot produce `n` bytes of value `n`, so it fails honestly
-        // and the caller restores `<path>.bak` (D3-3, a15-tw06-3).
+        // cannot tell the two apart. The shim therefore requires a write
+        // envelope at the walk's exact stop ([`envelope_ends_at`]): the
+        // pre-`6e93ec74a` writer's ZERO pad for the 326 stamp (its inc1/inc2
+        // files, c13890/c13891) or the current writer's PKCS7 pad (all 329
+        // files: a chop inside a zero run cannot produce `n` bytes of value
+        // `n`, so it fails honestly and the caller restores `<path>.bak`
+        // (D3-3, a15-tw06-3)).
         Err(e @ PlayerFileError::Truncated(_)) if version == RELEASE || version == 326 => {
             // Try the DEEPEST recoverable shim first: an inc1 cut (right
             // after `voidVaultInfo`) also satisfies depth 1, so probing depth
@@ -857,12 +898,12 @@ fn read_player_bytes(plain: &[u8]) -> Result<PlayerFile, PlayerFileError> {
             // exactly the inc1 shape — then depth 1 reads the tail it has.
             let mut r2 = Reader::new(plain);
             r2.skip(4 + 20).ok_or(PlayerFileError::Truncated("inc2"))?;
-            match read_player_fields(&mut r2, version, revision, is_favorite, 2) {
+            match read_player_fields(&mut r2, version, revision, is_favorite, 2, rng) {
                 Ok(f) if envelope_ends_at(plain, r2.pos(), version) => Ok(f),
                 Ok(_) | Err(PlayerFileError::Truncated(_)) => {
                     let mut r3 = Reader::new(plain);
                     r3.skip(4 + 20).ok_or(PlayerFileError::Truncated("inc1"))?;
-                    match read_player_fields(&mut r3, version, revision, is_favorite, 1) {
+                    match read_player_fields(&mut r3, version, revision, is_favorite, 1, rng) {
                         Ok(f) if envelope_ends_at(plain, r3.pos(), version) => Ok(f),
                         _ => Err(e),
                     }
@@ -885,29 +926,35 @@ fn read_player_bytes(plain: &[u8]) -> Result<PlayerFile, PlayerFileError> {
 /// * the current writer's PKCS7 (`Player.cs:55457-55465`,
 ///   `FlushFinalBlock`) -- `n = 16 - len % 16` bytes of value `n`, always 1..=16.
 ///
-/// The zero-pad arm is honoured ONLY for the port's 279 subset
-/// (`version == LEGACY_PORT_RELEASE`): a modern file is always PKCS7, and the
-/// alignment remainder of a *chopped* modern ciphertext is also an all-zero run
-/// whenever the cut lands in the all-zero buff pairs — the equality
-/// `tail.len() == zero_pad` holds for every `pos` within 15 bytes of the end,
-/// so it is not evidence of a completed write (a15-plr03-4 / a15-tw06-3). A
-/// release-329 chop therefore cannot satisfy the PKCS7 arm (`n` bytes of value
-/// `n`) and is refused. The reader still keeps the pad in place for parsing
-/// (`PaddingMode.None`, `:55797`), exactly like the C#.
+/// The zero-pad arm is honoured for the port-era stamps ONLY: the 279 subset
+/// (`LEGACY_PORT_RELEASE`) and 326 — the release the old inc1/inc2 writers
+/// stamped (`const RELEASE: i32 = 326` in `1d64ade22`/`0b24f2ec6`), so a
+/// genuine zero-padded 326 inc1/inc2 file (0..=15 zero bytes, or an aligned
+/// empty tail) loads through the 326 retry (c13890/c13891). The current 329
+/// stamp is always PKCS7 (`InternalSavePlayerFile`): the alignment remainder
+/// of a *chopped* modern ciphertext is also an all-zero run whenever the cut
+/// lands in the all-zero buff pairs — the equality `tail.len() == zero_pad`
+/// holds for every `pos` within 15 bytes of the end, so it is not evidence of
+/// a completed write (a15-plr03-4 / a15-tw06-3). A release-329 chop therefore
+/// cannot satisfy the PKCS7 arm (`n` bytes of value `n`) and is refused. The
+/// reader still keeps the pad in place for parsing (`PaddingMode.None`,
+/// `:55797`), exactly like the C#.
 fn envelope_ends_at(plain: &[u8], pos: usize, version: i32) -> bool {
     if pos > plain.len() || plain.len() % 16 != 0 {
         return false;
     }
+    let legacy_zero = version == LEGACY_PORT_RELEASE || version == 326;
     let tail = &plain[pos..];
     if tail.is_empty() {
         // An aligned stop with no tail is the pre-`6e93ec74a` port writer's
         // "already aligned" shape (zero pad adds no block). The current
         // writer always appends a FULL 16-byte PKCS7 block when aligned
-        // (`FlushFinalBlock`, `Player.cs:55457-55465`), so an empty tail on a
-        // modern release is a chopped file, never a completed write (c1450).
-        return version == LEGACY_PORT_RELEASE && pos % 16 == 0;
+        // (`FlushFinalBlock`, `Player.cs:55457-55465`), so an empty tail on
+        // the current 329 release is a chopped file, never a completed write
+        // (c1450).
+        return legacy_zero && pos % 16 == 0;
     }
-    if version == LEGACY_PORT_RELEASE {
+    if legacy_zero {
         // Legacy zero pad: 0..=15 bytes of 0 (empty only when `pos` is aligned).
         let zero_pad = (16 - pos % 16) % 16;
         if tail.len() == zero_pad && tail.iter().all(|&b| b == 0) {
@@ -1079,11 +1126,15 @@ fn looks_like_legacy_player(plain: &[u8]) -> bool {
 /// legacy -1..-48 ids ride verbatim (the card model carries no item-defaults
 /// tables); anything outside those bands airs like `SetDefaults` does (the
 /// ph2 equip policy). There is no `TurnToAir` in the bank read path.
-fn read_bank_item(r: &mut Reader, what: &'static str) -> Result<(i32, i32, u8), PlayerFileError> {
+fn read_bank_item<T: crate::prefix::PrefixRandom + ?Sized>(
+    r: &mut Reader,
+    what: &'static str,
+    rng: &mut T,
+) -> Result<(i32, i32, u8), PlayerFileError> {
     let id = r.i32().ok_or(PlayerFileError::Truncated(what))?;
     let stack = r.i32().ok_or(PlayerFileError::Truncated(what))?;
     let prefix = r.u8().ok_or(PlayerFileError::Truncated(what))?;
-    Ok(air_checked_triple(id, stack, prefix))
+    Ok(air_checked_triple(id, stack, prefix, rng))
 }
 
 /// The `release < 38` legacy string-item read (`Player.cs:56251-56292`):
@@ -1121,7 +1172,8 @@ fn read_legacy_stack_item(
 /// aired stack (`Item.cs:42116` / `Player.cs:55359`), and `Prefix` no-ops on
 /// the air item (`CanHavePrefixes` false, `Item.cs:515-518`) тАФ including a
 /// type-0 slot carrying a nonzero prefix byte. So: an aired id keeps the
-/// file's stack but airs the prefix; a live id rides verbatim.
+/// file's stack (a `netDefaults` no-op negative still clamps it to 0 in
+/// `air_checked_triple` below) but airs the prefix; a live id rides verbatim.
 /// `Item.netDefaults(int)`'s negative-id switch (`Item.cs:1211-1367`): the
 /// legacy ids -1..-48 name the same items the modern ids do. The port used to
 /// carry the negative id verbatim; a re-save now writes the real type, as the
@@ -1135,33 +1187,58 @@ fn net_defaults_id(id: i32) -> Option<i32> {
     }
 }
 
-/// The C# `Prefix(byte)` gate applied to a loaded prefix: a non-prefixable
-/// item carries 0 (`Item.cs:515-518`). A positive byte on a prefixable item
-/// rides. KNOWN DEVIATION (a15-plr03-3): `Prefix(int)` (`Item.cs:498-613`)
-/// additionally runs `TryGetPrefixStatMultipliersForItem` (`:1058-1073`) and,
-/// when the prefix has NO effect on this item, re-draws via `RollAPrefix` from
-/// `Main.rand` (`:546`) until one does — a load-time RNG draw the port has no
-/// seam for on this path (the effect test lives in `prefix.rs` as the private
-/// `Multipliers::rejected`). An out-of-table prefix, by contrast, MATCHES: the
-/// prefix switch has no `default` arm and returns identity multipliers
-/// (`:1041`, `:1074`), so it rides verbatim as the port does.
-fn checked_prefix(kind: i32, prefix: u8) -> u8 {
+/// The C# `Prefix(byte)` applied to a loaded prefix (`Item.Prefix(int)`,
+/// `Item.cs:498-613`): `0` and a non-prefixable item (`!CanHavePrefixes`,
+/// `:509-512`) carry 0; a positive byte on a prefixable item is validated
+/// with `TryGetPrefixStatMultipliersForItem` (`:558`, `:1058-1073`) — an
+/// effective prefix rides verbatim with NO RNG draw, an ineffective one is
+/// re-rolled through the `while (flag)` loop (`Next(4)` zero arm +
+/// `RollAPrefix`, `:535-568`) on the load-time `Main.rand` stream
+/// ([`crate::prefix::apply_loaded_prefix`] → `roll_prefix`, c13892-c13899).
+/// An out-of-table prefix is NOT rejected by the effect test: the prefix
+/// switch has no `default` arm and returns identity multipliers (`:1041`,
+/// `:1074`), so it rides verbatim like the C#.
+fn checked_prefix<T: crate::prefix::PrefixRandom + ?Sized>(
+    kind: i32,
+    prefix: u8,
+    rng: &mut T,
+) -> u8 {
     if prefix == 0 || !(1..ITEM_ID_COUNT).contains(&kind) {
         return prefix;
     }
-    if !crate::prefix::can_have_prefixes(kind as u16) {
-        return 0;
-    }
-    prefix
+    crate::prefix::apply_loaded_prefix(kind as u16, prefix, rng)
 }
 
-fn air_checked_triple(id: i32, stack: i32, prefix: u8) -> (i32, i32, u8) {
+/// The shared `netDefaults`/`stack`/`Prefix` air policy without the `maxStack = 0`
+/// clamp: an id in `1..ITEM_ID_COUNT` or the `-1..-48` band rides (prefix
+/// checked), any other id airs id+prefix and keeps the file's stack. The
+/// `_pendingRefunds` read uses this directly: that list is not in
+/// `FixLoadedData_Items` (`Player.cs:56507-56522`), so no `FixAgainstExploit`
+/// clamp runs on it.
+fn air_checked_triple_keep_stack(id: i32, stack: i32, prefix: u8) -> (i32, i32, u8) {
     if (1..ITEM_ID_COUNT).contains(&id) {
         (id, stack, checked_prefix(id, prefix))
     } else if let Some(real) = net_defaults_id(id) {
         (real, stack, checked_prefix(real, prefix))
     } else {
         (0, stack, 0)
+    }
+}
+
+fn air_checked_triple(id: i32, stack: i32, prefix: u8) -> (i32, i32, u8) {
+    // A negative id outside the `-1..-48` switch (`Item.cs:1206-1361`) is a
+    // `netDefaults` NO-OP (c13951/c13952): the slot stays the fresh `new Item()`
+    // with `maxStack = 0` (`:154-156`, `:40844-40846`), so `FixLoadedData_Items`
+    // -> `Item.FixAgainstExploit`'s `if (stack > maxStack) stack = maxStack;`
+    // (`:41687-41690`) zeroes a positive stack while the favorited bool rides.
+    // Every family using this helper (banks, inventory, temp slots, loadouts,
+    // bank4) does run `FixAgainstExploit`, so the clamp is applied here.
+    let noop_negative = id < 0 && net_defaults_id(id).is_none();
+    let (id, stack, prefix) = air_checked_triple_keep_stack(id, stack, prefix);
+    if noop_negative {
+        (0, stack.min(0), 0)
+    } else {
+        (id, stack, prefix)
     }
 }
 
@@ -1722,7 +1799,12 @@ fn read_player_fields(
         for _ in 0..n {
             let key = r.cs_string_lossy().ok_or(PlayerFileError::Truncated("sacrKey"))?;
             let val = r.i32().ok_or(PlayerFileError::Truncated("sacrVal"))?;
-            tail.research.push((key, val));
+            // `ItemsSacrificedUnlocksTracker.Load` (`:182-194`): the key is
+            // canonicalised through the ContentSamples persistent-id tables and
+            // the dictionary write is last-wins (duplicates collapse), so the
+            // re-save emits each unique canonical key once (c13904/c13905).
+            let key = crate::research::canonical_persistent_id(&key);
+            crate::research::upsert_research_row(&mut tail.research, key, val);
         }
     }
     if version >= 214 {
@@ -1864,7 +1946,7 @@ fn read_player_fields(
             let id = r.i32().ok_or(PlayerFileError::Truncated("refundItem"))?;
             let stack = r.i32().ok_or(PlayerFileError::Truncated("refundItem"))?;
             let prefix = r.u8().ok_or(PlayerFileError::Truncated("refundItem"))?;
-            tail.refunds.push(air_checked_triple(id, stack, prefix));
+            tail.refunds.push(air_checked_triple_keep_stack(id, stack, prefix));
         }
     }
     if version >= 310 {
@@ -2055,41 +2137,8 @@ fn finish_player_file(
     let pre_fix_armor = tail.armor;
     let pre_fix_loadouts = tail.loadouts.clone();
     let mut inventory = inventory;
-    for slot in inventory.iter_mut() {
-        fix_against_exploit_triple(slot);
-    }
-    for slot in tail.armor.iter_mut() {
-        fix_against_exploit_pair(slot);
-    }
-    for slot in tail.dye.iter_mut() {
-        fix_against_exploit_pair(slot);
-    }
-    for slot in tail.misc.iter_mut() {
-        fix_against_exploit_misc(slot);
-    }
-    for slot in tail
-        .bank
-        .iter_mut()
-        .chain(tail.bank2.iter_mut())
-        .chain(tail.bank3.iter_mut())
-    {
-        fix_against_exploit_triple(slot);
-    }
-    for slot in tail.bank4.iter_mut() {
-        fix_against_exploit_quad(slot);
-    }
-    for slot in tail.temp_slots.iter_mut().flatten() {
-        fix_against_exploit_triple(slot);
-    }
-    for loadout in tail.loadouts.iter_mut() {
-        for slot in loadout.armor.iter_mut().chain(loadout.dye.iter_mut()) {
-            fix_against_exploit_quad(slot);
-        }
-    }
-    air_duplicate_accessories(&mut tail.armor, |slot| slot.0, (0, 0, false));
-    for loadout in tail.loadouts.iter_mut() {
-        air_duplicate_accessories(&mut loadout.armor, |slot| slot.0, (0, 0, 0, false));
-    }
+    let mut inv_favorites = inv_favorites;
+    fix_loaded_data(&mut inventory, &mut inv_favorites, &mut tail);
     // CreativePowerManager.LoadToPlayer (`CreativePowerManager.cs:211-214`):
     // a non-Journey character (difficulty != 3) has the loaded powers RESET
     // after the walk тАФ Godmode false / FarPlacement true / SpawnRate 0.5
@@ -2171,6 +2220,67 @@ fn finish_player_file(
     }
 }
 
+/// `Player.FixLoadedData` (`Player.cs:56505-56522`): `FixLoadedData_Items`
+/// (`:56544-56553`) runs `Item.FixAgainstExploit` (`Item.cs:41680-41695`) over
+/// armor/dye/inventory/misc/banks/bank4/temp slots + the loadouts, then
+/// `FixLoadedData_EliminiateDuplicateAccessories` (`:56524-56542`) over armor
+/// and each loadout's armor. Shared by the full walk ([`finish_player_file`])
+/// and the legacy 279 subset shim ([`read_legacy_port_subset`], c13917-c13919).
+/// `TurnToAir` on a banned inventory slot also clears `favorited`
+/// (`SetDefaults(0)`, `Item.cs:41237`), hence the `inv_favorites` mask.
+fn fix_loaded_data(
+    inventory: &mut [(i32, i32, u8); 58],
+    inv_favorites: &mut u64,
+    tail: &mut PlayerTail,
+) {
+    for (i, slot) in inventory.iter_mut().enumerate() {
+        if slot.0 > 0 && crate::chest::banned_in_inventory(slot.0 as u16) {
+            *inv_favorites &= !(1u64 << i);
+        }
+        fix_against_exploit_triple(slot);
+    }
+    for slot in tail.armor.iter_mut() {
+        fix_against_exploit_pair(slot);
+    }
+    for slot in tail.dye.iter_mut() {
+        fix_against_exploit_pair(slot);
+    }
+    for slot in tail.misc.iter_mut() {
+        fix_against_exploit_misc(slot);
+    }
+    for slot in tail
+        .bank
+        .iter_mut()
+        .chain(tail.bank2.iter_mut())
+        .chain(tail.bank3.iter_mut())
+    {
+        fix_against_exploit_triple(slot);
+    }
+    for slot in tail.bank4.iter_mut() {
+        fix_against_exploit_quad(slot);
+    }
+    for slot in tail.temp_slots.iter_mut().flatten() {
+        fix_against_exploit_triple(slot);
+    }
+    for loadout in tail.loadouts.iter_mut() {
+        for slot in loadout.armor.iter_mut().chain(loadout.dye.iter_mut()) {
+            fix_against_exploit_quad(slot);
+        }
+    }
+    // `Item.IsAir` (`Item.cs:379-389`): `type > 0 ? stack <= 0 : true`. The
+    // armor rows carry no stack (a live id is never air); the loadout rows
+    // carry the file's stack (c13913).
+    air_duplicate_accessories(&mut tail.armor, |slot| slot.0, |slot| slot.0 <= 0, (0, 0, false));
+    for loadout in tail.loadouts.iter_mut() {
+        air_duplicate_accessories(
+            &mut loadout.armor,
+            |slot| slot.0,
+            |slot| slot.0 <= 0 || slot.1 <= 0,
+            (0, 0, 0, false),
+        );
+    }
+}
+
 /// `Player.FixLoadedData_EliminiateDuplicateAccessories` (`Player.cs:56524-56542`,
 /// called from `FixLoadedData` `:56517` and from `EquipmentLoadout.FixLoadedData`
 /// `EquipmentLoadout.cs:94-105`): walking the accessory slots `3..10`, every LATER
@@ -2183,13 +2293,14 @@ fn finish_player_file(
 fn air_duplicate_accessories<T: Copy>(
     slots: &mut [T; 20],
     slot_type: impl Fn(&T) -> i32,
+    is_air: impl Fn(&T) -> bool,
     air: T,
 ) {
     for i in 3..10 {
-        let held = slot_type(&slots[i]);
-        if held == 0 {
-            continue; // `item.IsAir` (`:56529-56532`)
+        if is_air(&slots[i]) {
+            continue; // `item.IsAir` (`:56529-56532`): `type > 0 ? stack <= 0 : true`
         }
+        let held = slot_type(&slots[i]);
         for j in i + 1..10 {
             if slot_type(&slots[j]) == held {
                 slots[j] = air; // `item2.TurnToAir();` (`:56536-56539`)
@@ -2397,6 +2508,20 @@ fn read_legacy_port_subset(
         }
         *slot = air_checked_triple(id, stack, prefix);
     }
+    // `LoadPlayer_LastMinuteFixes` -> `FixLoadedData` (`Player.cs:56586`,
+    // body `:56505-56522`) runs for EVERY loaded character, so this port-only
+    // 279 subset goes through the same FixAgainstExploit + duplicate-accessory
+    // pass as the full walk (c13917-c13919).
+    let mut tail = PlayerTail {
+        armor,
+        dye,
+        ..PlayerTail::default()
+    };
+    let pre_fix_armor = tail.armor;
+    let pre_fix_loadouts = tail.loadouts.clone();
+    let mut inv_favorites = inv_favorites;
+    let mut inventory = inventory;
+    fix_loaded_data(&mut inventory, &mut inv_favorites, &mut tail);
     let skin_variant = (skin_variant as i32).clamp(0, PLAYER_VARIANT_COUNT - 1) as u8;
     Ok(PlayerFile {
         name,
@@ -2455,11 +2580,11 @@ fn read_legacy_port_subset(
         research: Vec::new(),
         // W4-f44 ph2: the subset carries armour/dye + the hide BitsBytes;
         // everything past the inventory is fresh defaults.
-        armor,
-        pre_fix_armor: armor,
-        pre_fix_loadouts: Default::default(),
-        dye,
-        misc: [(0, 0, 0, 0); 5],
+        armor: tail.armor,
+        pre_fix_armor,
+        pre_fix_loadouts,
+        dye: tail.dye,
+        misc: tail.misc,
         hide_visible_accessory,
         hide_misc: 0,
         hide_info: [false; 13],
@@ -3500,8 +3625,8 @@ mod tests {
         assert_eq!((file.life, file.life_max), (100, 100));
         assert_eq!((file.mana, file.mana_max), (20, 20));
         assert_eq!(file.inventory[0], (3507, 1, 0)); // copper shortsword
-        assert_eq!(file.inventory[1], (3509, 1, 0)); // copper axe
-        assert_eq!(file.inventory[2], (3506, 1, 0)); // copper pickaxe
+        assert_eq!(file.inventory[1], (3509, 1, 0)); // copper pickaxe
+        assert_eq!(file.inventory[2], (3506, 1, 0)); // copper axe
         assert_eq!(file.inventory[3], (2, 50, 0));
         assert_eq!(file.inv_favorites, 1 << 3);
         assert_eq!(file.hair_color, [215, 90, 55]);
@@ -4572,8 +4697,8 @@ mod tests {
         // The harness's player (tools/WldFixtureHarness/Program.cs:289-307).
         let mut inventory = [(0i32, 0i32, 0u8); 58];
         inventory[0] = (3507, 1, 0); // copper shortsword
-        inventory[1] = (3509, 1, 0); // copper axe
-        inventory[2] = (3506, 1, 0); // copper pickaxe
+        inventory[1] = (3509, 1, 0); // copper pickaxe
+        inventory[2] = (3506, 1, 0); // copper axe
         inventory[3] = (2, 50, 0); // dirt x50, favorited
         let file = PlayerFileWrite {
             name: "Golden".into(),
@@ -5699,7 +5824,10 @@ mod tests {
     /// the port writer): `netDefaults` airs an out-of-band id, the stack read
     /// OVERWRITES the aired stack, `Prefix` no-ops on air, and the favourited
     /// bool rides (`Item.cs:42113-42126`). Covers all five triple families +
-    /// the type-0-with-prefix no-op + the below-(-48) negative band.
+    /// the type-0-with-prefix no-op + the below-(-48) negative band (a
+    /// `netDefaults` no-op: `maxStack` stays 0, so `FixAgainstExploit` clamps
+    /// the stack to 0 for every `FixLoadedData` family, c13951/c13952; the
+    /// refunds list is not fixed and keeps its stack).
     #[test]
     fn the_aired_slot_keeps_its_stack_and_favorited_from_the_file_bytes() {
         let plain = serialize_plaintext(&sample());
@@ -5725,7 +5853,8 @@ mod tests {
         let file = read_player_bytes(&w.into_inner()).unwrap();
         assert_eq!(file.bank[0], (0, 5, 0));
         // bank slot 1: a negative BELOW the -1..-48 band has no netDefaults
-        // case тАФ the fresh air item stays, stack rides, prefix airs.
+        // case тАФ the fresh air item stays with maxStack = 0, so
+        // FixAgainstExploit clamps stack 3 to 0; prefix airs (c13951).
         let mut w = Writer::new();
         w.bytes(&plain[..930]);
         w.i32(-49);
@@ -5733,7 +5862,7 @@ mod tests {
         w.u8(9);
         w.bytes(&plain[939..]);
         let file = read_player_bytes(&w.into_inner()).unwrap();
-        assert_eq!(file.bank[1], (0, 3, 0));
+        assert_eq!(file.bank[1], (0, 0, 0));
         // loadout 0 armor 0 at 2884 (2880 idx + 4): (6300, 2, 81, true).
         let mut w = Writer::new();
         w.bytes(&plain[..2884]);
@@ -5744,8 +5873,8 @@ mod tests {
         w.bytes(&plain[2894..]);
         let file = read_player_bytes(&w.into_inner()).unwrap();
         assert_eq!(file.loadouts[0].armor[0], (0, 2, 0, true));
-        // loadout 0 armor 1 at 2894: (-49, 3, 81, true) тАФ the below-band
-        // negative airs id+prefix, stack + favourited ride.
+        // loadout 0 armor 1 at 2894: (-49, 3, 81, true) тАФ maxStack = 0, so
+        // FixAgainstExploit clamps stack 3 to 0; id+prefix air, favorited rides.
         let mut w = Writer::new();
         w.bytes(&plain[..2894]);
         w.i32(-49);
@@ -5754,7 +5883,7 @@ mod tests {
         w.boolean(true);
         w.bytes(&plain[2904..]);
         let file = read_player_bytes(&w.into_inner()).unwrap();
-        assert_eq!(file.loadouts[0].armor[1], (0, 3, 0, true));
+        assert_eq!(file.loadouts[0].armor[1], (0, 0, 0, true));
         // temp slot 0 at 2862 (bits byte 0x01 + the triple): (6300, 7, 9).
         let mut w = Writer::new();
         w.bytes(&plain[..2862]);
@@ -5766,7 +5895,8 @@ mod tests {
         let file = read_player_bytes(&w.into_inner()).unwrap();
         assert_eq!(file.temp_slots[0], Some((0, 7, 0)));
         // temp slot 1 (bits 0x02 at 2862, the triple right after at 2863):
-        // (-49, 6, 9) тАФ the below-band negative airs id+prefix, stack rides.
+        // (-49, 6, 9) тАФ the below-band negative has maxStack 0, so
+        // FixAgainstExploit clamps stack 6 to 0; id+prefix air.
         let mut w = Writer::new();
         w.bytes(&plain[..2862]);
         w.u8(2);
@@ -5775,7 +5905,7 @@ mod tests {
         w.u8(9);
         w.bytes(&plain[2863..]); // the powers onward (the fresh file had no payload)
         let file = read_player_bytes(&w.into_inner()).unwrap();
-        assert_eq!(file.temp_slots[1], Some((0, 6, 0)));
+        assert_eq!(file.temp_slots[1], Some((0, 0, 0)));
         // refunds at 3819 (count + one triple): (6300, 4, 9) then a live one.
         let mut w = Writer::new();
         w.bytes(&plain[..3819]);
@@ -5789,7 +5919,9 @@ mod tests {
         w.bytes(&plain[3823..]); // the dialogue count tail
         let file = read_player_bytes(&w.into_inner()).unwrap();
         assert_eq!(file.refunds, vec![(0, 4, 0), (8, 99, 0)]);
-        // refund slot 1: (-49, 6, 9) тАФ the below-band negative.
+        // refund slot 1: (-49, 6, 9) тАФ the below-band negative airs id+prefix;
+        // `_pendingRefunds` is not in FixLoadedData_Items (`Player.cs:56507-56522`),
+        // so no FixAgainstExploit clamp runs and stack 6 rides.
         let mut w = Writer::new();
         w.bytes(&plain[..3819]);
         w.i32(2);
@@ -5814,8 +5946,9 @@ mod tests {
         let file = read_player_bytes(&w.into_inner()).unwrap();
         assert_eq!(file.inventory[0], (0, 0, 0));
         assert_eq!(file.inv_favorites & 1, 0, "the over-count arm drops the star");
-        // inventory slot 1 at 301: (-49, 5, 9, true) тЖТ the netDefaults
-        // no-case air keeps the stack + the star, airs the prefix.
+        // inventory slot 1 at 301: (-49, 5, 9, true) тЖТ the netDefaults no-op
+        // air keeps maxStack 0: FixAgainstExploit clamps stack 5 to 0, the
+        // star rides.
         let mut w = Writer::new();
         w.bytes(&plain[..301]);
         w.i32(-49);
@@ -5824,7 +5957,7 @@ mod tests {
         w.boolean(true);
         w.bytes(&plain[311..]);
         let file = read_player_bytes(&w.into_inner()).unwrap();
-        assert_eq!(file.inventory[1], (0, 5, 0));
+        assert_eq!(file.inventory[1], (0, 0, 0));
         assert_eq!(file.inv_favorites & 2, 2);
         // armor slot 0 at 111: (-49, 81, true) тЖТ id+prefix air, fav rides.
         let mut w = Writer::new();
@@ -6005,46 +6138,53 @@ mod tests {
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
-    /// D3-2 - a genuine vanilla release file (the current stamp 329; the shim
-    /// also accepts the 326 stamp) whose CIPHERTEXT was chopped after
-    /// `hideInfo` must not be accepted by the inc1/inc2 shim. The old
+    /// D3-2 — a genuine vanilla release file (the current 329 stamp and the
+    /// 326 stamp the inc1/inc2 shim also accepts) whose CIPHERTEXT was chopped
+    /// after `hideInfo` must not be accepted by the inc1/inc2 shim. The old
     /// shim keyed on the version alone, so the last ~1.05 KB of the character
     /// (loadouts/voice/refunds/dialogues/timestamp) silently defaulted; now the
     /// shim needs a completed write envelope at its exact stop (PKCS7 for a
     /// modern file), so the full walk's `Truncated` stands (and D3-3 restores the
-    /// `.bak`).
+    /// `.bak`). Both stamps are driven so the `version == RELEASE || version ==
+    /// 326` arm runs for each (c13953).
     #[test]
-    fn d3_2_a_truncated_vanilla_326_file_is_refused() {
-        let full_plain = serialize_plaintext(&sample());
-        let enc = cbc_encrypt(&full_plain);
-        // 3827 plaintext bytes + a 13-byte pad = 3840. Cutting 208 bytes (13
-        // whole blocks) leaves 3632 bytes of genuine vanilla data that end
-        // inside the inc3 tail (`:55617-55656`) -- the audit's repro shape.
-        let mut chopped = enc.clone();
-        chopped.truncate(enc.len() - 208);
-        let plain = cbc_decrypt(&chopped);
-        // The two shim stops are the current layout's field boundaries; the
-        // chopped buffer has no envelope at either one.
-        let inc2_end = full_plain.len() - 1055;
-        let inc1_end = full_plain.len() - 1425;
-        assert!(
-            !envelope_ends_at(&plain, inc2_end, RELEASE),
-            "a chopped ciphertext has no inc2 envelope"
-        );
-        assert!(
-            !envelope_ends_at(&plain, inc1_end, RELEASE),
-            "a chopped ciphertext has no inc1 envelope"
-        );
-        assert!(
-            matches!(
-                read_player_bytes(&plain),
-                Err(PlayerFileError::Truncated(_))
-            ),
-            "the shim must not accept a chopped vanilla file"
-        );
-        // A full vanilla file still reads (the envelope only gates the shim).
-        let full = read_player_bytes(&cbc_decrypt(&enc)).expect("the intact file reads");
-        assert_eq!(full.name, "Belsin");
+    fn d3_2_a_truncated_vanilla_326_or_329_file_is_refused() {
+        for version in [326, RELEASE] {
+            // `serialize_plaintext` stamps RELEASE (329); re-stamp the
+            // plaintext so the 326 arm is exercised too.
+            let mut full_plain = serialize_plaintext(&sample());
+            full_plain[..4].copy_from_slice(&version.to_le_bytes());
+            let enc = cbc_encrypt(&full_plain);
+            // 3827 plaintext bytes + a 13-byte pad = 3840. Cutting 208 bytes (13
+            // whole blocks) leaves 3632 bytes of genuine vanilla data that end
+            // inside the inc3 tail (`:55617-55656`) -- the audit's repro shape.
+            let mut chopped = enc.clone();
+            chopped.truncate(enc.len() - 208);
+            let plain = cbc_decrypt(&chopped);
+            // The two shim stops are the current layout's field boundaries; the
+            // chopped buffer has no envelope at either one.
+            let inc2_end = full_plain.len() - 1055;
+            let inc1_end = full_plain.len() - 1425;
+            assert!(
+                !envelope_ends_at(&plain, inc2_end, version),
+                "a chopped ciphertext has no inc2 envelope (version {version})"
+            );
+            assert!(
+                !envelope_ends_at(&plain, inc1_end, version),
+                "a chopped ciphertext has no inc1 envelope (version {version})"
+            );
+            assert!(
+                matches!(
+                    read_player_bytes(&plain),
+                    Err(PlayerFileError::Truncated(_))
+                ),
+                "the shim must not accept a chopped vanilla file (version {version})"
+            );
+            // A full vanilla file still reads (the envelope only gates the shim).
+            let full = read_player_bytes(&cbc_decrypt(&enc))
+                .unwrap_or_else(|e| panic!("the intact {version} file reads: {e:?}"));
+            assert_eq!(full.name, "Belsin");
+        }
     }
 
     /// D3-2 / a15-tw06-3 — a chop that lands INSIDE the all-zero buff run

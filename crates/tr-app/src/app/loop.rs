@@ -100,7 +100,7 @@ fn window_size_pin() -> Option<PhysicalSize<u32>> {
 /// winit fullscreen state. The persisted `settings.fullscreen`
 /// (`Main.startFullscreen`/`graphics.IsFullScreen`) picks the exclusive arm;
 /// `TR_FORCE_FULLSCREEN` keeps the QA stretch capture. (`SetDisplayMode`,
-/// `Main.cs:66268-66392`, `SetDisplayModeAsBorderless`, `:52315-52338`.)
+/// `Main.cs:68117-68281`, `SetDisplayModeAsBorderless`, `:53717-53727`.)
 fn exclusive_fullscreen_state(has_fullscreen: bool, persisted_fullscreen: bool, forced: bool) -> bool {
     has_fullscreen && (persisted_fullscreen || forced)
 }
@@ -315,35 +315,36 @@ fn force_fullscreen() -> bool {
 }
 
 /// The boot window state `resumed` derives from the persisted display block
-/// (`Main.LoadSettings`, `Main.cs:4291-4327`) before any window exists.
+/// (`Main.LoadSettings`, `Main.cs:4520-4585`) before any window exists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BootWindowMode {
     /// `TR_SHOT`/`TR_BENCH`/`TR_WINDOWED=1`: 1600×900, decorated, no override.
     DeterministicWindowed,
-    /// `Main.startFullscreen` (`Main.cs:4292`, applied by `FullscreenStartup`,
-    /// `:66439-66447`): the fullscreen arm of `SetDisplayMode` (`:66268-66390`).
+    /// `Main.startFullscreen` (`Main.cs:4548`, applied by `FullscreenStartup`,
+    /// `:68288-68296`): the fullscreen arm of `SetDisplayMode` (`:68117-68281`).
     Fullscreen,
     /// `screenBorderless && screenMaximized` — vanilla's first-run default
-    /// (`Main.cs:67004-67005`), which `SetDisplayModeAsBorderless`
-    /// (`:52315-52338`) sizes to the monitor: borderless on the whole screen.
+    /// (`Main.cs:1756-1758`), which `SetDisplayModeAsBorderless`
+    /// (`:53717-53727`) sizes to the monitor: borderless on the whole screen.
     /// Carries the monitor bounds: the C# borderless form is a decoration-free
     /// *windowed* form at `Screen.Bounds` (`ApplyBorderlessResolution`,
     /// `:53729-53740`), not a winit fullscreen state.
     BorderlessFullscreen { width: u32, height: u32 },
-    /// `screenBorderless` at the saved `DisplayWidth/DisplayHeight`
-    /// (`Main.cs:4316-4327`).
+    /// `screenBorderless` without maximize: the borderless form takes the
+    /// monitor bounds (`SetDisplayModeAsBorderless`, `Main.cs:53717-53727`),
+    /// not the saved `DisplayWidth/DisplayHeight` (those stay the restore pair).
     BorderlessWindow { width: u32, height: u32 },
-    /// `WindowMaximized` on a decorated form (`Main.cs:4293`, `:4305-4309`).
+    /// `WindowMaximized` on a decorated form (`Main.cs:4549`, `:4561-4565`).
     MaximizedWindow { width: u32, height: u32 },
-    /// The plain decorated window at the saved size (`Main.cs:4310-4313`).
+    /// The plain decorated window at the saved size (`Main.cs:4572-4583`).
     Windowed { width: u32, height: u32 },
 }
 
 /// Resolve the boot window mode from the persisted display block.
 ///
-/// Order follows `LoadSettings` (`Main.cs:4291-4327`): the deterministic
+/// Order follows `LoadSettings` (`Main.cs:4520-4585`): the deterministic
 /// harness override first, then `startFullscreen`, then the borderless form
-/// style (`screenBorderless` wins over `screenMaximized`, `:4301-4309`), then
+/// style (`screenBorderless` wins over `screenMaximized`, `:4557-4565`), then
 /// the saved `DisplayWidth/DisplayHeight`. `window_maximized` is not part of
 /// `DisplayState` (it is not a pending pair, see
 /// `ui::ingame_options::DisplayState::write_to`), so it is passed separately.
@@ -378,15 +379,15 @@ fn boot_window_mode(
     if display.borderless {
         if maximized {
             // `screenBorderless` + `screenMaximized`: the borderless form is
-            // styled first and fills the monitor (`:4301-4304`,
-            // `SetDisplayModeAsBorderless` `:52315-52338`,
+            // styled first and fills the monitor (`:4557-4559`,
+            // `SetDisplayModeAsBorderless` `:53717-53727`,
             // `ApplyBorderlessResolution` `:53729-53740`).
             BootWindowMode::BorderlessFullscreen {
                 width: monitor.width.max(1),
                 height: monitor.height.max(1),
             }
         } else {
-            // `Main.cs:52315-52338` (`SetDisplayModeAsBorderless`): a
+            // `Main.cs:53717-53727` (`SetDisplayModeAsBorderless`): a
             // borderless window takes the monitor bounds, not the saved
             // `DisplayWidth/Height` — the saved pair is the *restore* size for
             // leaving borderless/fullscreen.
@@ -411,13 +412,27 @@ fn boot_window_mode(
 }
 
 /// `KeyConfiguration.Processkey`'s `UsedMovementKey` gate
-/// (`KeyConfiguration.cs:41-44`): the arrows plus the live
-/// `Up`/`Down`/`Left`/`Right` binds mark a movement key. This is the key-up
-/// twin of the private `world_load_movement_key` predicate in `app/flow.rs`
-/// (kept identical: arrows + the four binds); it exists here because the
-/// release seam lives in this file.
+/// (`KeyConfiguration.cs:41-44`): `Up || Down || Left || Right ||
+/// HotbarPlus || HotbarMinus || ((Main.gameMenu || Main.ingameOptionsWindow)
+/// && (MenuUp || MenuDown || MenuLeft || MenuRight))`. The arrows plus the live
+/// `Up`/`Down`/`Left`/`Right` binds mark a movement key; the hotbar and Menu*
+/// triggers are not in the 14-row [`Action`] table, so they are read from the
+/// controls-profile registry (`input_profiles`) like
+/// `world_load_movement_key` in `app/flow.rs`. Called only on the front
+/// screens (the loading screen is `gameMenu == true`, `Main.cs:1969`), so the
+/// Menu* branch applies. It exists here because the release seam lives in this
+/// file. c2034.
 fn front_movement_key(app: &App, code: KeyCode) -> bool {
     use crate::input_map::Action;
+    let registry_bound = |trigger: &str| {
+        app.ingame_options
+            .controls
+            .registry
+            .current()
+            .keys(crate::input_profiles::InputMode::Keyboard, trigger)
+            .iter()
+            .any(|k| crate::input_map::parse_key(k) == Some(code))
+    };
     matches!(
         code,
         KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::ArrowLeft | KeyCode::ArrowRight
@@ -425,6 +440,12 @@ fn front_movement_key(app: &App, code: KeyCode) -> bool {
         || app.is_bound(Action::Down, code)
         || app.is_bound(Action::Left, code)
         || app.is_bound(Action::Right, code)
+        || registry_bound("HotbarPlus")
+        || registry_bound("HotbarMinus")
+        || registry_bound("MenuUp")
+        || registry_bound("MenuDown")
+        || registry_bound("MenuLeft")
+        || registry_bound("MenuRight")
 }
 
 /// The number of freshly inserted rows at the head of the chat log.
@@ -436,7 +457,9 @@ fn front_movement_key(app: &App, code: KeyCode) -> bool {
 /// head prefix ahead of the pre-send `before` snapshot. The C# host relay
 /// broadcasts what the command execution produced
 /// (`Main.cs:18635-18646`, `ChatHelper.cs:72-79`), independent of the
-/// monitor cache (a13-227).
+/// monitor cache (a13-227). Superseded in the live host path by
+/// [`crate::chat::ChatMonitor::take_relay_out`] (c2035); kept for that test.
+#[cfg(test)]
 fn chat_lines_inserted(
     before: &[crate::chat::ChatLine],
     now: &[crate::chat::ChatLine],
@@ -556,6 +579,83 @@ fn input_text_shortcut(
             KeyCode::KeyZ | KeyCode::KeyX | KeyCode::KeyC | KeyCode::KeyV | KeyCode::Insert
         ))
         || (!ctrl_arm && shift && edge && matches!(code, KeyCode::Insert | KeyCode::Delete))
+}
+
+/// One `Main.GetInputText` pass over a `UISearchBar`'s `actualContents`
+/// (`UISearchBar.cs:155`, `Main.cs:20309-20392`): the Ctrl arm (Z/X/C/V/
+/// Insert), else the Shift arm (Delete/Insert) and the typed queue, the
+/// Backspace trim (`DeleteWhole` via `ParseMessage`, else
+/// `TrimLastCharacter`) and `UITextBox.SetText`'s 50 **UTF-16**-unit cap
+/// (`UISearchBar.cs:63`, `Utils.TrimUserString`). Returns the edited text
+/// when the event is a text edit (a shortcut chord, Backspace or typed
+/// characters), `None` otherwise so the caller keeps its Enter/Escape and
+/// menu routes. `repeat` events trim like the press edge (the held-Backspace
+/// repeat machine, `Main.cs:20369-20392`). c2047-c2051.
+fn search_bar_input(
+    physical_keys: &std::collections::HashSet<KeyCode>,
+    current: &str,
+    code: KeyCode,
+    text: Option<&str>,
+    repeat: bool,
+) -> Option<String> {
+    let held = |a: KeyCode, b: KeyCode| {
+        physical_keys.contains(&a) || physical_keys.contains(&b)
+    };
+    let control = held(KeyCode::ControlLeft, KeyCode::ControlRight);
+    let shift = held(KeyCode::ShiftLeft, KeyCode::ShiftRight);
+    let alt = held(KeyCode::AltLeft, KeyCode::AltRight);
+    let edge = !repeat;
+    let mut typed = Vec::new();
+    // The typed queue lives in the non-`Ctrl && !Alt` arm (`Main.cs:20347-20363`).
+    if !control || alt {
+        if let Some(text) = text {
+            for ch in text.chars() {
+                if !ch.is_control() {
+                    typed.push(ch as u32);
+                }
+            }
+        }
+    }
+    let backspace = code == KeyCode::Backspace;
+    let shortcut = input_text_shortcut(control, alt, shift, edge, code);
+    if typed.is_empty() && !shortcut && !backspace {
+        return None;
+    }
+    let keys = crate::ui::keyboard::InputKeys {
+        control,
+        alt,
+        shift,
+        backspace,
+        backspace_old: false,
+        z_pressed: control && !alt && edge && code == KeyCode::KeyZ,
+        x_pressed: control && !alt && edge && code == KeyCode::KeyX,
+        c_pressed: control && !alt && edge && code == KeyCode::KeyC,
+        v_pressed: control && !alt && edge && code == KeyCode::KeyV,
+        insert_pressed: edge && code == KeyCode::Insert,
+        delete_pressed: edge && code == KeyCode::Delete,
+        typed,
+    };
+    // Only a paste shortcut reads the OS clipboard.
+    let paste = (control && !alt && edge && code == KeyCode::KeyV)
+        || (shift && edge && code == KeyCode::Insert);
+    let clipboard = if paste {
+        crate::ui::clipboard::get_text().unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let mut field = crate::ui::keyboard::TextField::new(current, 50);
+    let mut repeat_machine = crate::ui::keyboard::BackspaceRepeat::default();
+    let (result, copy) = crate::ui::keyboard::get_input_text(
+        &mut field,
+        &keys,
+        &mut repeat_machine,
+        &clipboard,
+        false,
+    );
+    if let Some(copy) = copy {
+        crate::ui::clipboard::set_text(&copy);
+    }
+    Some(result.text)
 }
 
 impl ApplicationHandler for App {
@@ -938,20 +1038,25 @@ impl ApplicationHandler for App {
                         // printable text appends (the 50-char cap,
                         // `UISearchBar.cs:63`).
                         if self.journey.search_writing && self.journey_search_drawn() {
-                            match code {
-                                KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape => {
-                                    self.journey.search_writing = false;
-                                }
-                                KeyCode::Backspace => {
-                                    self.journey.search.pop();
-                                }
-                                _ => {}
-                            }
-                            if let Some(text) = event.text.as_ref() {
-                                for ch in text.chars() {
-                                    if !ch.is_control() && self.journey.search.chars().count() < 50 {
-                                        self.journey.search.push(ch);
-                                    }
+                            if matches!(
+                                code,
+                                KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape
+                            ) {
+                                self.journey.search_writing = false;
+                            } else {
+                                // `UISearchBar.DrawSelf:155` — `Main.GetInputText`
+                                // over `actualContents`: clipboard/undo chords,
+                                // Backspace trim and the 50 UTF-16-unit cap
+                                // (c2047/c2048/c2049/c2050).
+                                let current = self.journey.search.clone();
+                                if let Some(edited) = search_bar_input(
+                                    &self.physical_keys,
+                                    &current,
+                                    code,
+                                    event.text.as_deref(),
+                                    false,
+                                ) {
+                                    self.journey.search = edited;
                                 }
                             }
                             return;
@@ -960,25 +1065,25 @@ impl ApplicationHandler for App {
                         // (`NewCraftingUI.cs:206`) — its buffer is the separate
                         // `crafting::SEARCH_TEXT` store, never `journey.search`.
                         if crate::ui::crafting::search_focused() {
-                            match code {
-                                KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape => {
-                                    crate::ui::crafting::set_search_focused(false);
+                            if matches!(
+                                code,
+                                KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape
+                            ) {
+                                crate::ui::crafting::set_search_focused(false);
+                            } else {
+                                // `UISearchBar.DrawSelf:155` — `Main.GetInputText`
+                                // over the crafting bar's `actualContents`
+                                // (c2047/c2049/c2051).
+                                let current = crate::ui::crafting::search_text();
+                                if let Some(edited) = search_bar_input(
+                                    &self.physical_keys,
+                                    &current,
+                                    code,
+                                    event.text.as_deref(),
+                                    false,
+                                ) {
+                                    crate::ui::crafting::set_search_text(&edited);
                                 }
-                                KeyCode::Backspace => {
-                                    let mut s = crate::ui::crafting::search_text();
-                                    s.pop();
-                                    crate::ui::crafting::set_search_text(&s);
-                                }
-                                _ => {}
-                            }
-                            if let Some(text) = event.text.as_ref() {
-                                let mut s = crate::ui::crafting::search_text();
-                                for ch in text.chars() {
-                                    if !ch.is_control() && s.chars().count() < 50 {
-                                        s.push(ch);
-                                    }
-                                }
-                                crate::ui::crafting::set_search_text(&s);
                             }
                             return;
                         }
@@ -989,18 +1094,25 @@ impl ApplicationHandler for App {
                         // `PlayerInput.WritingText` gates the chat-open
                         // and the world keys the same way.
                         if self.bestiary_open && self.bestiary_ui.search.bar.is_writing_text {
-                            match code {
-                                KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape => {
-                                    self.bestiary_search_end_input();
-                                }
-                                KeyCode::Backspace => self.bestiary_search_backspace(),
-                                _ => {}
-                            }
-                            if let Some(text) = event.text.as_ref() {
-                                for ch in text.chars() {
-                                    if !ch.is_control() {
-                                        self.bestiary_search_character(ch);
-                                    }
+                            if matches!(
+                                code,
+                                KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape
+                            ) {
+                                self.bestiary_search_end_input();
+                            } else {
+                                // `UISearchBar.DrawSelf:155` — `Main.GetInputText`
+                                // over the bestiary bar's `actualContents`
+                                // (c2047/c2049/c2051).
+                                let current =
+                                    self.bestiary_ui.search.bar.actual_contents.clone();
+                                if let Some(edited) = search_bar_input(
+                                    &self.physical_keys,
+                                    &current,
+                                    code,
+                                    event.text.as_deref(),
+                                    false,
+                                ) {
+                                    self.bestiary_search_set_text(&edited);
                                 }
                             }
                             return;
@@ -1114,7 +1226,11 @@ impl ApplicationHandler for App {
                             self.chat_key(code, event.text.as_deref());
                             return;
                         }
-                        self.world_key(code);
+                        // F9 already ran in the pre-route diagnostic pass above
+                        // (c2046) — never toggle twice from one press.
+                        if code != KeyCode::F9 {
+                            self.world_key(code);
+                        }
                     } else {
                         self.keys.remove(&code);
                         self.physical_keys.remove(&code);
@@ -1922,6 +2038,42 @@ impl App {
             .any(|k| crate::input_map::parse_key(k) == Some(code))
     }
 
+    /// The mouse half of [`Self::is_bound`]: is `button` the row's bind?
+    /// `PlayerInput.KeyboardInput` joins `MouseKeys` into the scanned list
+    /// (`PlayerInput.cs:1511-1539`), so `Mouse1`-`Mouse5` match a row like a key.
+    pub(crate) fn is_bound_mouse(
+        &self,
+        action: crate::input_map::Action,
+        button: winit::event::MouseButton,
+    ) -> bool {
+        crate::input_map::is_bound_mouse(&self.keybinds, action, button)
+    }
+
+    /// The mouse half of [`Self::is_bound_ui`]: the `KeyboardUI` profile's
+    /// `Inventory` row matched against `Mouse1`-`Mouse5`
+    /// (`PlayerInput.cs:1435-1459`, `:1506-1521`, `:1539`), so a front-end
+    /// Back rebound to a mouse button backs out like Escape.
+    pub(crate) fn is_bound_ui_mouse(
+        &self,
+        action: crate::input_map::Action,
+        button: winit::event::MouseButton,
+    ) -> bool {
+        let trigger = match action {
+            crate::input_map::Action::Inventory => "Inventory",
+            _ => return self.is_bound_mouse(action, button),
+        };
+        let Some(name) = crate::input_map::mouse_key_name(button) else {
+            return false;
+        };
+        self.ingame_options
+            .controls
+            .registry
+            .current()
+            .keys(crate::input_profiles::InputMode::KeyboardUi, trigger)
+            .iter()
+            .any(|k| k == name)
+    }
+
     /// `UIElement.LeftMouseDown`: the controls subscribed to
     /// `OnLeftMouseDown` activate on the PRESS edge, not the release
     /// `ClickEvent`. Only the Workshop publish-info form has such controls
@@ -2159,12 +2311,17 @@ impl App {
             && self.ingame_options.controls.listening.is_some()
         {
             if let Some(name) = crate::input_map::mouse_key_name(button) {
-                self.ingame_options.controls.bind_key(name);
-                // `PlayerInput.cs:1645`/`:1663` (MouseKeys arm):
-                // `SoundEngine.PlaySound(12)` on the accepted input.
-                self.audio.play_menu("Menu_Tick");
-                self.sync_controls_binds();
-                return true;
+                // `PlayerInput.cs:1662`/`:1680`: only a Keyboard/KeyboardUI
+                // listener accepts the input; a gamepad-mode listener returns
+                // false so the click still reaches the normal menu/world routes
+                // (c2045).
+                if self.ingame_options.controls.bind_key(name) {
+                    // `PlayerInput.cs:1645`/`:1663` (MouseKeys arm):
+                    // `SoundEngine.PlaySound(12)` on the accepted input.
+                    self.audio.play_menu("Menu_Tick");
+                    self.sync_controls_binds();
+                    return true;
+                }
             }
         }
         false
@@ -2480,10 +2637,28 @@ impl App {
             self.settings.display_height,
             max_screen,
         );
+        // c2028 — `Main.SetDisplayMode` (`Main.cs:68139-68171` vs `:68200-68201`):
+        // a decorated MAXIMIZED window enters the proportional arm with the
+        // saved `DisplayWidth/Height` read by `LoadSettings` (`Main.cs:4572-4583`),
+        // not the live client rect — the form is maximized separately
+        // (`:4561-4565`) and `SetDisplayModeAsBorderless` is a no-op when
+        // `screenBorderless` is false. Borderless and plain windowed keep the
+        // client rect.
+        let maximized_decorated = window.is_maximized()
+            && !self.settings.window_borderless
+            && !exclusive_fullscreen;
+        let proportional = window.fullscreen().is_some()
+            || window.is_maximized()
+            || self.settings.window_borderless;
+        let source = if maximized_decorated {
+            PhysicalSize::new(internal.0, internal.1)
+        } else {
+            size
+        };
         let target = surface_size_for(
             exclusive_fullscreen,
             internal,
-            size,
+            source,
             // The proportional over-cap clamp belongs to the
             // borderless/maximized/fullscreen arm (`Main.cs:68139`,
             // `:68160-68171`); a plain resizable window uses per-axis
@@ -2491,9 +2666,7 @@ impl App {
             // borderless window in the port (no winit fullscreen state), so
             // `screenBorderless` (`settings.window_borderless`) selects this
             // arm directly.
-            window.fullscreen().is_some()
-                || window.is_maximized()
-                || self.settings.window_borderless,
+            proportional,
             max_screen,
         );
         let Some(gpu) = self.gpu.as_mut() else {
@@ -2699,16 +2872,10 @@ impl App {
                     // runs BEFORE the chat command processor — a handled
                     // debug command (`/hh`) skips the send.
                     let debug_handled = self.try_debug_command(&text);
-                    // a13-227: snapshot the newest-first log BEFORE the send
-                    // so the host relay can diff which rows the submit
-                    // produced even when the 500-line cap stops
-                    // `messages.len()` from growing (`chat.rs` `push_text`
-                    // inserts at 0 and pops the tail).
-                    let before_log = if is_client || debug_handled {
-                        Vec::new()
-                    } else {
-                        self.chat.messages.clone()
-                    };
+                    // c2035 (a13-227): the host relay now takes the lines the
+                    // command pass itself appended (`ChatMonitor::take_relay_out`,
+                    // `Main.cs:18635-18646`) instead of diffing a pre-send
+                    // clone of the 500-line monitor cache.
                     if !debug_handled {
                         if is_client {
                             // `CreateOutgoingMessage` parses the prefix on the
@@ -2838,16 +3005,19 @@ impl App {
                         } else {
                             255u8
                         };
-                        let inserted = chat_lines_inserted(&before_log, &self.chat.messages);
+                        // c2035 — the lines the command pass produced, in push
+                        // order (C# relays the outgoing message's output
+                        // directly, `Main.cs:18635-18646`, never via the
+                        // monitor cache: an identical full log still relays and
+                        // duplicate prefixes cannot undercount). Targeted
+                        // `/help`/`/players`/`/p` lines stay local
+                        // (`ChatHelper.SendChatMessageToClient`).
                         let produced = self
                             .chat
-                            .messages
-                            .iter()
-                            .take(inserted)
-                            // Targeted `/help`/`/players`/`/p` lines stay
-                            // local (`ChatHelper.SendChatMessageToClient`).
-                            .filter(|l| l.broadcast)
-                            .map(|l| (l.original.clone(), l.color, l.wire_text.clone()))
+                            .take_relay_out()
+                            .into_iter()
+                            .filter(|l| l.3)
+                            .map(|(text, color, wire, _)| (text, color, wire))
                             .collect::<Vec<_>>();
                         if !produced.is_empty() {
                             if let crate::app::NetRole::Host(server) = &self.net {
@@ -3535,6 +3705,28 @@ impl App {
         }
     }
 
+    /// `DoUpdate_F9_ToggleLighting` (`Main.cs:18755-18770`): the Shift+F9
+    /// chord cycles `Lighting.Mode` (sound 12 BEFORE the flip, `:18761-18762`),
+    /// mirrors the mode into `settings.light_mode` (`Lighting.Mode` is one
+    /// static, `SaveSettings` writes it, `:4405`) and resets the light engine
+    /// (`Lighting.NextLightMode`, `Lighting.cs:165-173`, S1-E-19). Shared by
+    /// the pre-menu diagnostic pass (`diag_key`, c2046) and `world_key`.
+    fn toggle_lighting_chord(&mut self) {
+        self.audio.play("Menu_Tick");
+        self.light_mode = self.light_mode.next();
+        // `LightMode::ALL` port ordinal: Color 0, White 1, Retro 2, Trippy 3.
+        self.settings.light_mode = tr_core::lighting::LightMode::ALL
+            .iter()
+            .position(|m| *m == self.light_mode)
+            .unwrap_or(0) as u8;
+        if let Some(engine) = self.legacy_light.as_mut() {
+            engine.set_mode(self.light_mode);
+            engine.clear();
+        }
+        self.world_key = None;
+        log::info!("light mode: {}", self.light_mode.label());
+    }
+
     pub(crate) fn diag_key(&mut self, code: KeyCode, pressed: bool) {
         // `!drawingPlayerChat && !editSign && !editChest` (`:18428/:18456/:18494`):
         // the sign editor is the `KeyboardTail::SignEdit` front session
@@ -3604,6 +3796,22 @@ impl App {
                     self.frame_release = false; // `:18508`
                 } else {
                     self.frame_release = true; // `:18512`
+                }
+            }
+            // `DoUpdate_F9_ToggleLighting` (`:18755-18770`) — runs in the
+            // same pre-menu/pre-front pass as F7/F8/F10/F11 (`Main.cs:17427-
+            // 17434` before the `gameMenu` return at `:17441-17447` and the
+            // fancy-UI/`CanUpdateGameplay` return at `:17453`), gated only on
+            // chat/sign/chest (`gated`); the palette key is Shift+F9. The
+            // winit press edge (repeats filtered at the event-loop entry)
+            // stands in for the C# `RGBRelease` latch (c2046).
+            KeyCode::F9 => {
+                if pressed
+                    && gated
+                    && (self.physical_keys.contains(&KeyCode::ShiftLeft)
+                        || self.physical_keys.contains(&KeyCode::ShiftRight))
+                {
+                    self.toggle_lighting_chord();
                 }
             }
             _ => {}
@@ -3680,30 +3888,7 @@ impl App {
                 && !self.sign_editing()
                 && !self.chest_editing()
             {
-                // Sound 12 plays BEFORE `Lighting.NextLightMode()`
-                // (`:18761-18762`).
-                self.audio.play("Menu_Tick");
-                self.light_mode = self.light_mode.next();
-                // `Lighting.Mode` is one static in C# (`Main.cs:18762`), and
-                // `SaveSettings` writes it back (`Main.cs:4405`): mirror the
-                // toggled mode into the persisted setting (`LightMode::ALL`
-                // port ordinal: Color 0, White 1, Retro 2, Trippy 3) so a
-                // later `apply_settings` cannot roll the live mode back
-                // (c0427 / a04-005 follow-up).
-                self.settings.light_mode = tr_core::lighting::LightMode::ALL
-                    .iter()
-                    .position(|m| *m == self.light_mode)
-                    .unwrap_or(0) as u8;
-                // `Lighting.NextLightMode` (`Lighting.cs:165-173`): the Mode
-                // setter resets `renderCount` and `Lighting.Clear()` zeroes
-                // the active engine's presented values — no state leaks
-                // across the switch (S1-E-19).
-                if let Some(engine) = self.legacy_light.as_mut() {
-                    engine.set_mode(self.light_mode);
-                    engine.clear();
-                }
-                self.world_key = None;
-                log::info!("light mode: {}", self.light_mode.label());
+                self.toggle_lighting_chord();
             }
             // The F3 workbench takes the keys first while it is open: its
             // filter consumes every character, so a typed `m`/`c` or Tab must
@@ -3809,6 +3994,21 @@ impl App {
             )
         {
             self.smart_cursor_used = false;
+        }
+    }
+
+    /// The front screen's mouse press edge for the `Inventory` (Back /
+    /// `FancyExit`) row: `PlayerInput.KeyboardInput` joins `MouseKeys` into
+    /// the scanned list (`PlayerInput.cs:1511-1539`), so a front-end row
+    /// rebound to `Mouse1`-`Mouse5` backs out like Escape. Returns whether
+    /// the press matched the row.
+    fn front_mouse_back(&mut self, button: MouseButton) -> bool {
+        if self.front.is_none() || self.menu.is_some() || self.chat.open {
+            return false;
+        }
+        match self.front.clone() {
+            Some(front) => front.key_mouse(self, button),
+            None => false,
         }
     }
 
@@ -5787,6 +5987,85 @@ mod tests {
             app.light_mode, expected,
             "apply_settings keeps the toggled mode"
         );
+    }
+
+    /// c2046 — `DoUpdate_F9_ToggleLighting` (`Main.cs:18755-18770`) runs in
+    /// the pre-menu diagnostic pass (`diag_key`, called before the chat/menu/
+    /// front returns): Shift+F9 cycles the mode there, gated only on chat/
+    /// sign/chest.
+    #[test]
+    fn c2046_shift_f9_toggles_lighting_in_the_pre_menu_pass() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let before = app.light_mode;
+        // Bare F9 is inert (the Shift chord gate, `Main.cs:18758`).
+        app.physical_keys.insert(KeyCode::F9);
+        app.diag_key(KeyCode::F9, true);
+        assert_eq!(app.light_mode, before, "F9 without Shift does nothing");
+        // Shift+F9 cycles through the pre-route pass.
+        app.physical_keys.insert(KeyCode::ShiftLeft);
+        app.diag_key(KeyCode::F9, true);
+        assert_eq!(app.light_mode, before.next(), "Shift+F9 cycles the mode");
+        // `!drawingPlayerChat` closes the gate.
+        app.chat.open = true;
+        app.diag_key(KeyCode::F9, true);
+        assert_eq!(app.light_mode, before.next(), "chat gates F9");
+    }
+
+    /// c2045 — a gamepad-tab Manage Controls listener does not accept a
+    /// mouse key (`CheckRebindingProcessKeyboard` returns false for the
+    /// non-Keyboard/KeyboardUI modes), so the click passes through and the
+    /// listener stays armed.
+    #[test]
+    fn c2045_gamepad_listener_mouse_click_passes_through() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.ingame_options.open = true;
+        app.ingame_options.controls_open = true;
+        app.ingame_options.controls.listening = Some((
+            "Jump",
+            crate::input_profiles::InputMode::XBoxGamepad,
+        ));
+        assert!(!app.bind_listening_mouse(MouseButton::Left));
+        assert!(app.ingame_options.controls.listening.is_some());
+    }
+
+    /// c2047-c2051 — the search bars run `Main.GetInputText`
+    /// (`UISearchBar.cs:155`): Ctrl+Z clears, Ctrl+Shift+Delete stays in the
+    /// Ctrl arm (`Main.cs:20309`), typed text appends, Backspace trims, and
+    /// the 50 cap counts UTF-16 code units (`Utils.TrimUserString`).
+    #[test]
+    fn c2047_c2051_search_bar_input_runs_get_input_text() {
+        let mut keys = std::collections::HashSet::new();
+        keys.insert(KeyCode::ControlLeft);
+        assert_eq!(
+            search_bar_input(&keys, "iron", KeyCode::KeyZ, None, false).as_deref(),
+            Some(""),
+            "Ctrl+Z clears the box"
+        );
+        keys.insert(KeyCode::ShiftLeft);
+        assert_eq!(
+            search_bar_input(&keys, "iron", KeyCode::Delete, None, false),
+            None,
+            "Ctrl+Shift+Delete enters the Ctrl arm and ignores Delete"
+        );
+        keys.clear();
+        assert_eq!(
+            search_bar_input(&keys, "iro", KeyCode::KeyN, Some("n"), false).as_deref(),
+            Some("iron"),
+            "typed text appends"
+        );
+        assert_eq!(
+            search_bar_input(&keys, "iron", KeyCode::Backspace, None, false).as_deref(),
+            Some("iro"),
+            "Backspace trims the last character"
+        );
+        // c2050 — 24 emoji + 'a' = 49 UTF-16 units; an astral char needs two
+        // more (51) and `TrimUserString` drops the split pair.
+        let mut base = "\u{1F600}".repeat(24);
+        base.push('a');
+        let next =
+            search_bar_input(&keys, &base, KeyCode::KeyX, Some("\u{1F600}"), false).unwrap();
+        assert_eq!(next, base, "the 51st/52nd unit is trimmed whole");
+        assert_eq!(next.encode_utf16().count(), 49);
     }
 }
 

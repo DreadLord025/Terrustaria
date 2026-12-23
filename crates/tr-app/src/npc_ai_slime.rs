@@ -1596,8 +1596,8 @@ fn ai_001_slimes_impl(
                 // `Next(4) == 0`.
                 if rng.next_max(3) == 0 {
                     fx.dust.push(SlimeDustSpawn {
-                        x: npc.x - 2.0,
-                        y: npc.y - 2.0,
+                        x: npc.x + npc.net_offset.x - 2.0,
+                        y: npc.y + npc.net_offset.y - 2.0,
                         width: wi + 4,
                         height: hi + 4,
                         dust_type: 135,
@@ -1616,8 +1616,8 @@ fn ai_001_slimes_impl(
                 // :61655-61672 — the Snow Slime (the Slush twin, type 135).
                 if rng.next_max(3) == 0 {
                     fx.dust.push(SlimeDustSpawn {
-                        x: npc.x - 2.0,
-                        y: npc.y - 2.0,
+                        x: npc.x + npc.net_offset.x - 2.0,
+                        y: npc.y + npc.net_offset.y - 2.0,
                         width: wi + 4,
                         height: hi + 4,
                         dust_type: 135,
@@ -1683,8 +1683,8 @@ fn ai_001_slimes_impl(
                 // `velocity.Y -= 2/-5` and type-31 scale/fade post-writes are
                 // `SlimeDustSpawn` field gaps — cross-file drain).
                 fx.dust.push(SlimeDustSpawn {
-                    x: npc.x,
-                    y: npc.y,
+                    x: npc.x + npc.net_offset.x,
+                    y: npc.y + npc.net_offset.y,
                     width: wi,
                     height: hi,
                     dust_type: 6,
@@ -1771,9 +1771,11 @@ fn ai_001_slimes_impl(
         if rng.next_max(30) == 0 {
             // `:61776-61779` — `Dust.NewDust(position, width, height, 14,
             // 0, 0, alpha, this.color)`, velocity *= 0.3 after the spawn.
+            // C# wraps the spawn in `position += netOffset` / `-=` (`:61776`,
+            // `:61779`), so the queued spawn carries the shifted position.
             fx.dust.push(SlimeDustSpawn {
-                x: npc.x,
-                y: npc.y,
+                x: npc.x + npc.net_offset.x,
+                y: npc.y + npc.net_offset.y,
                 width: wi,
                 height: hi,
                 dust_type: 14,
@@ -1814,10 +1816,10 @@ fn ai_001_slimes_impl(
     if t == 147 {
         if rng.next_max(10) == 0 {
             // `:61805-61808` — `Dust.NewDust(position, width, height, 76)`,
-            // noGravity, velocity *= 0.1.
+            // noGravity, velocity *= 0.1. `position += netOffset` (`:61805`).
             fx.dust.push(SlimeDustSpawn {
-                x: npc.x,
-                y: npc.y,
+                x: npc.x + npc.net_offset.x,
+                y: npc.y + npc.net_offset.y,
                 width: wi,
                 height: hi,
                 dust_type: 76,
@@ -1931,11 +1933,12 @@ fn ai_001_slimes_impl(
     // :61853-61916 — the WHOLE SpikedIceSlime block.
     if t == 184 {
         // `:61855-61862` — Next(8) EVERY tick; on a hit the dust body runs
-        // at `position - velocity`, type 76, noGravity, velocity *= 0.15.
+        // at `position - velocity`, type 76, noGravity, velocity *= 0.15;
+        // C# wraps it in `position += netOffset` / `-=` (`:61857`, `:61861`).
         if rng.next_max(8) == 0 {
             fx.dust.push(SlimeDustSpawn {
-                x: npc.x - npc.vx,
-                y: npc.y - npc.vy,
+                x: npc.x - npc.vx + npc.net_offset.x,
+                y: npc.y - npc.vy + npc.net_offset.y,
                 width: wi,
                 height: hi,
                 dust_type: 76,
@@ -2108,10 +2111,13 @@ fn ai_001_slimes_impl(
                 let num40 = p.x + p.width as f32 * 0.5 - cx;
                 let num41 = p.y + p.height as f32 * 0.5 - cy;
                 let num42 = sqrt_f32(num40, num41);
-                // `CountNPCS(658)` (`:61985`) needs the `Main.npc` scan; the
-                // port's arm has no sibling list (BLOCKED-CROSSFILE: npc.rs),
-                // so it folds to 0 (`< 5` passes, the `> 4` break never runs).
-                let num43 = 0;
+                // `NPC.CountNPCS(658)` (`:61985`): the active type-658 count,
+                // the caller included (`NPC.cs:91096-91107`), stamped on the
+                // world by the sim pre-pass / 658 slot-turn refresh (the
+                // `any_life_crystal_slimes` snapshot pattern). At 5+ live
+                // minions the expert fan gate fails and the `:62020` classic
+                // lob runs instead.
+                let num43 = ctx.count_npcs_658;
                 let hit = slime_can_hit(world, npc.x, npc.y, w, h, p);
                 if ctx.expert_mode
                     && num43 < 5
@@ -2651,6 +2657,7 @@ mod tests {
             no_fossils: false,
             no_life_crystals: false,
             any_life_crystal_slimes: false,
+            count_npcs_658: 0,
         }
     }
 
@@ -3728,6 +3735,56 @@ mod tests {
             let _ = mirror.next_range(-50, 51); // 3 spikes × 3 draws
         }
         assert_eq!(rng, mirror, "exactly the nine fan jitter draws");
+    }
+
+    /// Audit 4 p01583 c10336-c10345 — `NPC.CountNPCS(658)` (`NPC.cs:61985`)
+    /// gates the 658 expert three-spike fan on `num43 < 5`; with 5+ active
+    /// type-658 minions the gate fails and the `:62020` classic lob runs
+    /// (one 920, `localAI[0] = 50`).
+    #[test]
+    fn p01583_658_five_siblings_take_the_classic_lob() {
+        let w = day_world();
+        let players = [cand(220.0, 16.0)];
+        let mut ctx = ctx_classic(&players);
+        ctx.expert_mode = true;
+        ctx.count_npcs_658 = 5; // CountNPCS(658) >= 5 -> fan gate fails
+        let mut n = slime(NpcKind::QueenSlimeMinionBlue);
+        n.ai[0] = -50.0;
+        n.vy = 0.0;
+        n.target = 0;
+        let mut rng = UnifiedRandom::new(42);
+        let mut mirror = rng.clone();
+        let fx = ai_001_slimes(&mut n, &w, &ctx, &mut rng);
+        assert_eq!(fx.shots.len(), 1, "classic lob, not the 3-spike fan (:62020)");
+        assert_eq!(fx.shots[0].kind, 920);
+        assert_eq!(n.local_ai[0], 50.0, "(:62044)");
+        let _ = mirror.next_range(0, 200);
+        assert_eq!(rng, mirror, "one Next(0, 200)");
+    }
+
+    /// Audit 4 p01583 c10332 — the 81 CorruptSlime dust (`:61776-61779`)
+    /// carries the `position += netOffset` shift around `Dust.NewDust`.
+    #[test]
+    fn p01583_81_corrupt_slime_dust_carries_net_offset() {
+        let w = day_world();
+        let players = [cand(10000.0, 16.0)];
+        let ctx = ctx_classic(&players);
+        let mut hit = None;
+        for seed in 0..1000u64 {
+            let mut n = slime(NpcKind::CorruptSlime);
+            n.ai[0] = -50.0;
+            n.net_offset = glam::Vec2::new(3.0, -2.0);
+            let base = (n.x, n.y);
+            let mut rng = UnifiedRandom::new(seed);
+            let fx = ai_001_slimes(&mut n, &w, &ctx, &mut rng);
+            if let Some(d) = fx.dust.first() {
+                hit = Some((base, d.x, d.y, d.dust_type));
+                break;
+            }
+        }
+        let (base, dx, dy, ty) = hit.expect("a Next(30) == 0 seed");
+        assert_eq!(ty, 14);
+        assert_eq!((dx, dy), (base.0 + 3.0, base.1 - 2.0));
     }
 
     /// c1071 — the 659 Pink Queen Slime minion's classic-shaped lob always

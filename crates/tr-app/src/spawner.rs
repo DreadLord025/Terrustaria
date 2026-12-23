@@ -767,12 +767,6 @@ pub struct SpawnContext<'a> {
     /// `RollLuck`/`RollOnlyBadLuck` consumers inside the spawn chain read
     /// it (W4-f32). No player (headless shots) reads the neutral 0.
     pub luck: f32,
-    /// Legacy bat-layer input: the pre-fix port flipped the deep-cavern bat
-    /// kind by this flag; the C# has no such gate — the underworld branch
-    /// (`NPC.cs:4878-4926`) spawns Hellbat (60) at `spawnTileY > maxTilesY -
-    /// 190`, and the deep-cavern chain ends at CaveBat (49, `:5246-5249`).
-    /// Retained so the cross-file `SpawnContext` literals stay untouched.
-    pub underworld_for_bats: bool,
     pub flags: SpawnFlags,
     /// The bound-Tinkerer roll gate: `downedGoblins && !savedGoblin &&
     /// !AnyNPCs(105/107)` — the world_sim pass computes it.
@@ -783,9 +777,6 @@ pub struct SpawnContext<'a> {
     /// `NPC.cs:2653`'s guards for the tied Mechanic: Skeletron downed, the
     /// rescue not yet raised, nobody bound/freed on the map.
     pub bound_mech_ok: bool,
-    /// `spawnTileY > (worldSurface * 4 + rockLayer) / 5` — the Mechanic's
-    /// deep-dungeon depth band (`NPC.cs:2653`).
-    pub below_deep_dungeon: bool,
     /// `Spawner.invaders` (`NPC.cs:395`'s `ShouldSpawnInvasionEnemies`) —
     /// gates the skyMob detection (`FindSpawnTile`'s `!this.invaders`).
     pub invaders: bool,
@@ -8209,12 +8200,10 @@ mod tests {
             day_time: day,
             player_life_max: 100,
             luck: 0.0,
-            underworld_for_bats: false,
             flags: SpawnFlags::default(),
             bound_goblin_ok: false,
             bound_wizard_ok: false,
             bound_mech_ok: false,
-            below_deep_dungeon: false,
             invaders: false,
             downed_golem: false,
             downed_martians: false,
@@ -10823,12 +10812,10 @@ mod tests {
             day_time: day,
             player_life_max: 100,
             luck: 0.0,
-            underworld_for_bats: false,
             flags: SpawnFlags::default(),
             bound_goblin_ok: false,
             bound_wizard_ok: false,
             bound_mech_ok: false,
-            below_deep_dungeon: false,
             invaders: false,
             downed_golem: false,
             downed_martians: false,
@@ -11308,7 +11295,6 @@ mod tests {
                     day_time: false,
                     player_life_max: 100,
                     luck: 0.0,
-                    underworld_for_bats: false,
                     flags: SpawnFlags {
                         moon_event: true,
                         ..SpawnFlags::default()
@@ -11316,7 +11302,6 @@ mod tests {
                     bound_goblin_ok: false,
                     bound_wizard_ok: false,
                     bound_mech_ok: false,
-                    below_deep_dungeon: false,
                     invaders: false,
                     downed_golem: false,
                     downed_martians: false,
@@ -11737,7 +11722,6 @@ mod tests {
             day_time: true,
             player_life_max: 100,
             luck: 0.0,
-            underworld_for_bats: false,
             flags: SpawnFlags {
                 hard_mode: true,
                 ..SpawnFlags::default()
@@ -11745,7 +11729,6 @@ mod tests {
             bound_goblin_ok: false,
             bound_wizard_ok: false,
             bound_mech_ok: false,
-            below_deep_dungeon: false,
             invaders: false,
             downed_golem: true,
             downed_martians: false,

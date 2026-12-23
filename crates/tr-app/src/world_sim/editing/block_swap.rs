@@ -592,6 +592,7 @@ pub(crate) fn attempt_fossil_shattering(
     y: i32,
     old: &tr_core::tile::Tile,
     fail: bool,
+    use_global: bool,
 ) {
     // `WorldGen.cs:64114` — `if (tileCache.type != 404 || Main.netMode == 1 ||
     // fossilBreak) return;`: a client leaves the shatter to the server.
@@ -616,10 +617,13 @@ pub(crate) fn attempt_fossil_shattering(
             // `UpdatePlayers` stream of the break, `Main.cs:17754`) — NOT the
             // variant-reset `frame_rng` (ED-15).
             if (k != x || l != y) && is_fossil {
-                let roll = app
-                    .rngs
-                    .stream(crate::app::RngKey::UpdatePlayers)
-                    .next_max(max_value);
+                let roll = if use_global {
+                    app.rngs.global().next_max(max_value)
+                } else {
+                    app.rngs
+                        .stream(crate::app::RngKey::UpdatePlayers)
+                        .next_max(max_value)
+                };
                 if roll == 0 {
                     // `KillTile(k, l, fail: false, effectOnly: false,
                     // noItem: true)` — the cascade runs, the drops suppress.
@@ -960,7 +964,7 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
     }
     // `:62577` — the fossil shatter (`WorldGen.ReplaceTile` calls it with
     // `fail: false`).
-    attempt_fossil_shattering(app, ax, ay, &old, false);
+    attempt_fossil_shattering(app, ax, ay, &old, false, false);
     // The rigged-chest trip (`WorldGen.cs:62586-62590`) — the
     // DoActualReplacement HEAD, AFTER the kill-effects and BEFORE the
     // write; the C# trips on the OLD tile at the anchor and only when

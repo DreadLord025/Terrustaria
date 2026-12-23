@@ -3950,9 +3950,14 @@ pub struct Player {
     /// suffocating tiles (the sands) advance — the sixth tick in the sand
     /// suffocates (`Player.ApplyTouchDamage`, `Player.cs:28996-29010`).
     pub suffocate_delay: u8,
-    /// The Space-layer gravity fade factor (`Player.cs:24668-24690`); 1.0
+    /// `Player.space_scale` (`Player.cs:24668-24690`): the Space-layer gravity
+    /// fade factor; 1.0
     /// outside the Space biome. The fall-origin gate reads `< 0.8` (F1-24).
     space_scale: f32,
+    /// `Player.gravity` (`Player.cs:2500`/`:24544`): the tick's rebased
+    /// gravity (default 0.4 * the wet/space factors), read by
+    /// `Mount.TryBeginningFlight` at PlayerFrame time (`Mount.cs:4589`).
+    gravity: f32,
     /// `Player.wasWet` (`Player.cs:27661` `flag23`): the any-liquid union
     /// BEFORE this tick's `WetCollision`, for the Lava Shark launch (F1-21).
     was_wet: bool,
@@ -4157,6 +4162,13 @@ pub struct Player {
     /// `Player.forceWerewolf` (`Player.cs:2338`): the Moon-Charm /
     /// Celestial-Shell / Wolf-Shell vanity force (`:14205-14208`).
     pub force_werewolf: bool,
+    /// `Player.forceMerman` (`Player.cs:2336`): the Moon Shell (861) /
+    /// Celestial Shell (3110) / Neptune's Shell (497) vanity force
+    /// (`ApplyEquipVanity` `:14313-14317`), cleared in `UpdateBuffs`
+    /// (`:25781`); read by the `(merman || forceMerman) & flag10` wing-zero
+    /// (`:25899-25902`, `Player.cs:36249-36270`) and the merman draw gate
+    /// (`PlayerDrawSet.cs:1759`).
+    pub force_merman: bool,
     /// `Player.hideWolf` (`Player.cs:2334`): the hidden-accessory wolf
     /// suppress (`:15138-15142`/`:15185-15188`/`:15406-15410`).
     pub hide_wolf: bool,
@@ -4554,6 +4566,18 @@ pub struct Player {
     pending_walk_effect_dust: Option<WalkEffectDust>,
     /// W4-g66 — the tick's queued Rudolph flight trail (`Player.cs:36164`).
     pending_rudolph_trail: Option<RudolphTrail>,
+    /// `Player.rabbitOrderFrame.DisplayFrame` (`Player.cs:138-203`): the
+    /// head-259 Rabbit Order egg frame (`PlayerDrawHeadLayers.cs:132`).
+    pub rabbit_order_frame: i32,
+    /// `RabbitOrderFrameHelper._frameCounter` / `_aiState` (`Player.cs:142-144`).
+    rabbit_order_frame_counter: i32,
+    rabbit_order_ai_state: i32,
+    /// `PlayerFrame`'s `head == 259 && !skipAnimatingValuesInPlayerFrame`
+    /// `rabbitOrderFrame.Update()` (`Player.cs:36982-36985`), deferred to the
+    /// `UpdatePlayers` drain for its `Main.rand` rolls.
+    rabbit_order_tick_pending: bool,
+    /// `Player.Spawn`'s `rabbitOrderFrame.Reset()` (`Player.cs:37936`).
+    pub(crate) rabbit_order_reset_pending: bool,
     /// W4-g66 — the tick's queued `WingFrame` dust call
     /// (`Player.cs:29711-30815`).
     pending_wing_frame_dust: Option<WingFrameDust>,
@@ -5209,6 +5233,12 @@ pub struct Player {
     /// `:12861-12866`). The 5342 use rides `powerups::use_shimmer_permanent`
     /// (W4-a6). Ctor `:56083`, save `:54786` / load `:55260`.
     pub used_ambrosia: bool,
+    /// `Player.downedDD2EventAnyDifficulty` (`Player.cs:1900`): the persistent
+    /// per-player "beat any DD2 tier" flag, latched from
+    /// `DD2Event.DownedInvasionAnyDifficulty` in `Player.Update`
+    /// (`:24629-24632`), saved/loaded in the `.plr` (`:55510`/`:55989`).
+    /// Read by the crystal-gear tooltip gate (`Main.cs:21405`, c1753).
+    pub downed_dd2_any_difficulty: bool,
     /// `Player.usedGalaxyPearl` (`Player.cs:844`): the 5340 Galaxy Pearl —
     /// the permanent +0.03 luck (`RecalculateLuck`, `:29142-29145`). The
     /// 5340 use rides `powerups::use_shimmer_permanent` (W4-a6). The
@@ -5684,6 +5714,8 @@ impl Player {
         self.used_galaxy_pearl = file.used_upgrades[3];
         self.used_gummy_worm = file.used_upgrades[4];
         self.used_ambrosia = file.used_upgrades[5];
+        // `:55989`: `newPlayer.downedDD2EventAnyDifficulty = fileIO.ReadBoolean();`
+        self.downed_dd2_any_difficulty = file.downed_dd2_any_difficulty;
         // The pearl's luck mirror (g90b's shape — the Player field is
         // the persistence owner, `LuckState` the per-tick consumer).
         self.luck_state.used_galaxy_pearl = file.used_upgrades[3];
@@ -5892,6 +5924,7 @@ impl Player {
         // head — the graveyard/surface checks stay quiet for the first 100
         // ticks of every entry (`reach_check`'s dead arm re-arms it too).
         self.funkytown_achievement_check_cooldown = 100;
+        self.rabbit_order_reset_pending = true; // `:37936`
         self.dead = loaded_dead;
         self.respawn_timer = loaded_respawn_timer;
         // `AdjustRespawnTimerForWorldJoining` (`Player.cs:56491-56503`): the
@@ -6757,6 +6790,7 @@ impl Player {
             sticky_break: 0,
             suffocate_delay: 0,
             space_scale: 1.0,
+            gravity: GRAVITY,
             was_wet: false,
             in_lava: false,
             gfx_off_y: 0.0,
@@ -6806,6 +6840,7 @@ impl Player {
             skin_variant: 0,
             were_wolf: false,
             force_werewolf: false,
+            force_merman: false,
             hide_wolf: false,
             hide_merman: false,
             pending_camera_x: 0.0,
@@ -6874,6 +6909,11 @@ impl Player {
             social_shadow_rocket_boots: false,
             pending_walk_effect_dust: None,
             pending_rudolph_trail: None,
+            rabbit_order_frame: 0,
+            rabbit_order_frame_counter: 0,
+            rabbit_order_ai_state: 0,
+            rabbit_order_tick_pending: false,
+            rabbit_order_reset_pending: false,
             pending_wing_frame_dust: None,
             pending_sticky_kill: None,
             pending_tile_kills: Vec::new(),
@@ -7059,6 +7099,7 @@ impl Player {
             used_aegis_crystal: false,
             used_aegis_fruit: false,
             used_ambrosia: false,
+            downed_dd2_any_difficulty: false,
             used_galaxy_pearl: false, // `Player.cs:56081`
             acc_sentry_backpack: false,
             acc_golem_sentry_backpack: false,
@@ -8561,6 +8602,9 @@ impl Player {
         // `Player.Spawn` (`Player.cs:37885`): `_funkytownAchievementCheckCooldown = 100`
         // re-arms on every spawn, the death revive included.
         self.funkytown_achievement_check_cooldown = 100;
+        // `:37936`: `rabbitOrderFrame.Reset()` — the reset's two idle-state
+        // `Main.rand` rolls run at the next `drain_player_frame_dust`.
+        self.rabbit_order_reset_pending = true;
         self.x = self.spawn_x;
         self.y = self.spawn_y;
         self.prev_x = self.x;
@@ -13076,6 +13120,19 @@ impl Player {
                 self.hide_wolf = false;
                 self.force_werewolf = true;
             }
+            // `ApplyEquipVanity` `:14313-14317`: `if (((wet && !lavaWet &&
+            // (!mount.Active || !mount.IsConsideredASlimeMount)) ||
+            // !forceWerewolf) && (type == 861 || type == 3110 || type ==
+            // 497)) { hideMerman = false; forceMerman = true; }` (c13211/12).
+            if matches!(kind, 861 | 3110 | 497)
+                && ((self.wet
+                    && !self.lava_wet
+                    && (!self.mount.is_active() || !self.mount.is_considered_a_slime_mount()))
+                    || !self.force_werewolf)
+            {
+                self.hide_merman = false;
+                self.force_merman = true;
+            }
             // `ApplyEquipVanity` `:14324` -> `UpdateFishingBobber` (`:37012-
             // 37041`): a glow bobber (5139..=5146) worn in a vanity slot
             // overrides the bobber sprite 986..993, with NO `hideVisibleAccessory`
@@ -15115,6 +15172,12 @@ impl Player {
         if self.vy == 0.0 {
             self.mount.fatigue_recovery();
         }
+        // `Player.cs:24629-24632`: the myPlayer block latches the persistent
+        // `downedDD2EventAnyDifficulty` from `DD2Event.DownedInvasionAnyDifficulty`
+        // (the OR of DownedInvasionT1/T2/T3, `DD2Event.cs:89-99`) — c1753.
+        if world.downed_dd2_any() {
+            self.downed_dd2_any_difficulty = true;
+        }
         // `Player.cs:24635-24638`: `emoteTime` decays one per tick while
         // positive (the emote bubble's display timer).
         if self.emote_time > 0 {
@@ -15438,6 +15501,9 @@ impl Player {
             // The fall-origin gate (`:25560`) reads the space term (`num6 <
             // 0.8`) later in the tick (F1-24).
             self.space_scale = space_scale;
+            // c13287 — `Player.gravity` stays live for `PlayerFrame`'s
+            // `Mount.TryBeginningFlight` (`Mount.cs:4589`).
+            self.gravity = g * space_scale;
             (g * space_scale, mf)
         };
         // `UpdateJumpHeight`'s balloon lift (`Player.cs:19701-19705`) is a
@@ -15636,9 +15702,9 @@ impl Player {
             self.fall_start = (self.y / TILE_PX) as i32;
         }
         // `Player.cs:25560-25563`: the continuous reset — jumping, liquid,
-        // slowFall keep the fall origin at the current row (the C#'s
-        // `base.wet` covers honey too — the port's water-only `in_water`
-        // stand-in stays, docs/ANALYSIS.md Phase 4).
+        // slowFall keep the fall origin at the current row (`self.wet` is ANY
+        // liquid = the C# `base.wet`; `self.in_water` is the water-only split,
+        // so the extra honey/shimmer terms below are redundant; c13214).
         if self.jump > 0
             || self.rocket_delay > 0
             || self.wet
@@ -17174,10 +17240,11 @@ impl Player {
         // `:3994`, `WingAirLogicTweaks` `:26496`). The derivation runs
         // BEFORE `UpdateEquips` (`:25814`) and reads the PREVIOUS tick's
         // `accMerman`; `accMerman = false` clears right after (`:25779`),
-        // and the shell rows re-arm it for next tick. The port folds the
-        // C#'s `base.wet` (WetCollision, any liquid) + `!lavaWet` into the
-        // water/honey/shimmer union.
-        let merman_wet = (self.wet || self.honey_wet || self.shimmer_wet)
+        // and the shell rows re-arm it for next tick. `flag10` is the C#'
+        // `wet && !lavaWet && (!mount.Active || !mount.IsConsideredASlimeMount)`
+        // — the port's `self.wet` is any liquid (`now_any_wet`), so the
+        // honey/shimmer terms are already covered (c13214).
+        let merman_wet = self.wet
             && !self.lava_wet
             && (!self.mount.is_active() || !self.mount.is_considered_a_slime_mount());
         self.merman = self.acc_merman && merman_wet;
@@ -17192,12 +17259,22 @@ impl Player {
             self.acc_flipper = true;
             self.buffs.add_buff(34, 2);
         }
-        // `Player.cs:25779-25781`: `accMerman = false; hideMerman = false`
-        // clears AFTER the derivation read the previous tick's equip;
-        // `UpdateEquips` (`:25814`) re-arms from the worn shells (`:15237`,
-        // `:15505`, `:15669`).
+        // `Player.cs:25771-25777`: `if (!flag10 && forceWerewolf)
+        // forceMerman = false; if (forceMerman & flag10) wings = 0;` — the
+        // wing-zero is derived at draw time (`visible_wings()` reads the
+        // current-tick `force_merman` the vanity pass sets), so only the
+        // werewolf cancel is state here (c13211/12).
+        if !merman_wet && self.force_werewolf {
+            self.force_merman = false;
+        }
+        // `Player.cs:25779-25781`: `accMerman = false; hideMerman = false;
+        // forceMerman = false` clears AFTER the derivation read the previous
+        // tick's equip; `UpdateEquips` (`:25814`) re-arms from the worn
+        // shells (`:15237`, `:15505`, `:15669`) and the vanity pass
+        // (`ApplyEquipVanity` `:14313-14317`).
         self.acc_merman = false;
         self.hide_merman = false;
+        self.force_merman = false;
         // `Player.cs:25782-25788`: the night werewolf-buff grant reads the
         // PREVIOUS tick's `wolfAcc` (the shell grants re-arm it at
         // `UpdateEquips` `:25814`), then `wolfAcc`/`hideWolf`/`forceWerewolf`
@@ -17278,7 +17355,7 @@ impl Player {
             if !self.is_item_slot_unlocked_and_usable(slot) {
                 continue;
             }
-            let worn = self.equipped[slot];
+            let worn = self.get_effective_armor(slot).0.kind;
             for (kind, ids) in BUFF_IMMUNITY_ROWS {
                 if *kind != worn {
                     continue;
@@ -17292,18 +17369,21 @@ impl Player {
         }
         // W4-c46 — `UpdateEquips`' wet float grant (`Player.cs:13016-13019`):
         // `base.wet && ShouldFloatInWater` arms `accFlipper` (the swim-ascent
-        // trigger the Water Strider / float family rides). The port's `wet`
-        // is water-only (the recorded Phase-4 split).
+        // trigger the Water Strider / float family rides). `self.wet` is ANY
+        // liquid (`WetCollision`, `now_any_wet`); the water-only flag is
+        // `self.in_water` (c13214).
         if self.wet && self.should_float_in_water() {
             self.acc_flipper = true;
         }
         // The bags' counterweight kind roll draws the caller's stage stream.
         // `UpdateEquips`' Eyebrella arm (`Player.cs:13083-13087`): the head
         // armor slot 0 or the vanity head slot 10 wearing 5101 fires the drip
-        // and arms `eyebrellaCloud`. `GetEffectiveArmor`'s loadout-sharing
-        // fallback (`:5690-5710`) has no port (no loadouts) — the slot itself.
+        // and arms `eyebrellaCloud`, read through `GetEffectiveArmor(0)/(10)`
+        // (`:13165-13173`, loadout-sharing fallback `:5690-5710`; c13215).
         // (g67 `356a1ac0` fold, research/134 R6.)
-        if self.equipped[0] == 5101 || self.equipped[10] == 5101 {
+        if self.get_effective_armor(0).0.kind == 5101
+            || self.get_effective_armor(10).0.kind == 5101
+        {
             self.do_eyebrella_rain_effect(world, allow_rain, rng);
             self.eyebrella_cloud = true;
         }
@@ -17350,11 +17430,19 @@ impl Player {
         // `:13024-13039` folds them): each grant adds +0.5 to its speed — the
         // Brick Layer's tile half skips torch placements (`TileID.Sets.Torches`,
         // `:13027`). The flags ride `ApplyEquipFunctional`, which runs the
-        // accessory slots 3..10 only (`:12946-12952`) — armor-slot copies
-        // never grant.
+        // accessory slots 3..10 only (`:12946-12952`) under the per-slot
+        // `IsItemSlotUnlockedAndUsable` gate (`:13031`) and reads
+        // `GetEffectiveArmor` (`:13033`) — armor-slot copies and locked slots
+        // never grant (c13216/17/18).
         let held_tile = crate::registry::place_tile(self.held_item_kind);
-        let tile_acc = self.equipped[3..10].iter().any(|k| matches!(k, 2214 | 3061 | 5126));
-        let wall_acc = self.equipped[3..10].iter().any(|k| matches!(k, 2217 | 3061 | 5126));
+        let tile_acc = (3..10).any(|s| {
+            self.is_item_slot_unlocked_and_usable(s)
+                && matches!(self.get_effective_armor(s).0.kind, 2214 | 3061 | 5126)
+        });
+        let wall_acc = (3..10).any(|s| {
+            self.is_item_slot_unlocked_and_usable(s)
+                && matches!(self.get_effective_armor(s).0.kind, 2217 | 3061 | 5126)
+        });
         if tile_acc && held_tile.is_some_and(|t| !td::SET_TORCHES.has(t)) {
             self.tile_speed_bonus += 0.5;
         }
@@ -17828,14 +17916,41 @@ impl Player {
         // which the item table does not carry yet), the Regeneration buff
         // (2, +4 at `:9950`) and the Dryad's Ward (165, +6 at `:10380`), and
         // the Celestial Stone bundle's +2 (`:13077`).
-        for &kind in self.equipped[..10].iter() {
+        // `Player.cs:13002-13013` gates `GrantArmorBenefits` per slot:
+        // `!IsAir && IsItemSlotUnlockedAndUsable(k) && (!expertOnly ||
+        // Main.expertMode) && UpdateEquips_CanItemGrantBenefits(k, item)` over
+        // `GetEffectiveArmor(k)` (c13218).
+        for slot in 0..10 {
+            if !self.is_item_slot_unlocked_and_usable(slot) {
+                continue;
+            }
+            let kind = self.get_effective_armor(slot).0.kind;
+            if kind == 0 {
+                continue;
+            }
+            let Some(def) = crate::registry::get(kind) else {
+                continue;
+            };
+            if def.expert_only && !self.buffs.expert_mode {
+                continue;
+            }
+            let can_grant = if slot < 3 {
+                match slot {
+                    0 => def.head_slot > -1,
+                    1 => def.body_slot > -1,
+                    _ => def.leg_slot > -1,
+                }
+            } else {
+                def.accessory
+            };
+            if !can_grant {
+                continue;
+            }
             // `:13208`: `lifeRegen += armorPiece.lifeRegen` — the item's own
             // row (the Band of Regeneration 2, Charm of Myths 2, Mana
             // Regeneration Band 2, Restoration Shield 2, Mystic Arts Sash 2
             // are the whole stock table).
-            if let Some(def) = crate::registry::get(kind) {
-                self.accessory_life_regen += def.life_regen;
-            }
+            self.accessory_life_regen += def.life_regen;
             self.accessory_life_regen += match kind {
                 3800 => 4,
                 3872 => 8,
@@ -19272,7 +19387,7 @@ impl Player {
             legs = 20;
             transformed_look = true;
         }
-        if self.merman && !self.hide_merman {
+        if (self.merman || self.force_merman) && !self.hide_merman {
             head = 39;
             body = 22;
             legs = 21;
@@ -19400,9 +19515,11 @@ impl Player {
                             facing: self.facing,
                         });
                     }
-                    // `:36537-36547`: `TryBeginningFlight` only fires for
-                    // hover mounts (`Mount.cs:4577` — none in this table);
-                    // the Rudolph dust trail is a visual seam.
+                    // c13286/c13287 — `:36537`: `mount.TryBeginningFlight(this, 3)`
+                    // (a guarded no-op here: this arm already requires
+                    // `!mount.CanHover()`). The Rudolph dust trail is a visual
+                    // seam.
+                    self.try_beginning_flight(world, crate::mount::FRAME_FLYING);
                     mount_frame_state = Some(crate::mount::FRAME_FLYING);
                     // W4-f6: the single animator call — `mount_update_frame`
                     // runs `Mount.UpdateFrame`'s extras head + the frame
@@ -19416,7 +19533,9 @@ impl Player {
                     mount_frame_state = Some(crate::mount::FRAME_SWIMMING);
                     self.mount_update_frame(crate::mount::FRAME_SWIMMING);
                 } else {
-                    // `:36545-36550`: plain air.
+                    // `:36545-36550`: plain air — `TryBeginningFlight(this, 2)`
+                    // first (`:36547`), then `UpdateFrame(2)` + `TryLanding`.
+                    self.try_beginning_flight(world, crate::mount::FRAME_IN_AIR);
                     mount_frame_state = Some(crate::mount::FRAME_IN_AIR);
                     self.mount_update_frame(crate::mount::FRAME_IN_AIR);
                     self.try_landing(world);
@@ -19753,12 +19872,136 @@ impl Player {
             };
             self.drawing_football = true;
         }
+        // c13291 — `Player.cs:36982-36985`: `if (head == 259 &&
+        // !skipAnimatingValuesInPlayerFrame) rabbitOrderFrame.Update();` at
+        // the end of `PlayerFrame`. The display-doll/inanimate stand-in is
+        // `is_display_doll_or_inanimate`; the idle state's `Main.rand` rolls
+        // ride `drain_player_frame_dust` (`UpdatePlayers` stream).
+        if head == 259 && !self.is_display_doll_or_inanimate {
+            self.rabbit_order_tick_pending = true;
+        }
+    }
+
+    /// `Mount.TryBeginningFlight` (`Mount.cs:4575-4593`, called from
+    /// `Player.cs:36537`/`:36547`): a hover mount (`CanHover()`) entering the
+    /// air (state 2) or flight (state 3) frame state with no up/down/jump
+    /// held and a blocked 1px-down probe (`position + (0, -0.001)`,
+    /// velocity `UnitY * gravDir`) gets the hover start: `DoesHoverIgnoresFatigue`
+    /// mounts nudge `position.Y += -0.001`, the rest cancel the fall velocity
+    /// and subtract one applied-gravity tick (`Mount.cs:4589-4591`).
+    fn try_beginning_flight(&mut self, world: &World, state: i32) {
+        if self.mount.frame_state() == state
+            || self.tongued
+            || (state != 2 && state != 3)
+            || !self.mount.can_hover()
+            || self.control_up
+            || self.control_down
+            || self.control_jump
+        {
+            return;
+        }
+        // `:4581-4582`: `Vector2 velocity = Vector2.UnitY * gravDir;` then
+        // `Collision.TileCollision(position + (0, -0.001f), velocity, ...)`.
+        let probe = collision::tile_collision(
+            world,
+            [self.x, self.y - 0.001],
+            [0.0, self.grav_dir],
+            self.width,
+            self.height,
+            false,
+            false,
+        );
+        if probe.vel[1] != 0.0 {
+            if self.mount.does_hover_ignore_fatigue() {
+                // `:4586`: `mountedPlayer.position.Y += -0.001f; return;`
+                self.y += -0.001;
+                return;
+            }
+            // `:4589-4591`: `float num = gravity * gravDir; position.Y -=
+            // velocity.Y; velocity.Y -= num;`
+            let num = self.gravity * self.grav_dir;
+            self.y -= self.vy;
+            self.vy -= num;
+        }
+    }
+
+    /// `Player.RabbitOrderFrameHelper.Update` (`Player.cs:154-178`): one tick
+    /// of the head-259 Rabbit Order egg animation. The idle state (0) rolls
+    /// `Main.rand.Next(1, 4)` + `Main.rand.Next(180, 3600)` per tick and the
+    /// `ChangeToAIState` recursion re-runs the new state in the same tick, so
+    /// the state machine runs as one loop on the caller's stream.
+    fn rabbit_order_apply_frame(
+        &mut self,
+        min: i32,
+        max: i32,
+        exit_state: i32,
+        frames_per: i32,
+    ) -> bool {
+        // `:194-201`: `DisplayFrame = Clamp(min, max); if (_frameCounter++ >=
+        // gameFramesPerDisplayFrame) { _frameCounter = 0; if (DisplayFrame++ >=
+        // displayFrameMax) ChangeToAIState(exitAIState); }`.
+        self.rabbit_order_frame = self.rabbit_order_frame.clamp(min, max);
+        let counter = self.rabbit_order_frame_counter;
+        self.rabbit_order_frame_counter = counter + 1;
+        if counter >= frames_per {
+            self.rabbit_order_frame_counter = 0;
+            let frame = self.rabbit_order_frame;
+            self.rabbit_order_frame = frame + 1;
+            if frame >= max {
+                self.rabbit_order_ai_state = exit_state;
+                self.rabbit_order_frame_counter = 0;
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(crate) fn rabbit_order_update(&mut self, rng: &mut tr_core::UnifiedRandom) {
+        loop {
+            let changed = match self.rabbit_order_ai_state {
+                0 => {
+                    // `:159`: `UpdateFrame(0, 0, Next(1, 4), Next(180, 3600))`.
+                    let exit = rng.next_range(1, 4);
+                    let frames = rng.next_range(180, 3600);
+                    self.rabbit_order_apply_frame(0, 0, exit, frames)
+                }
+                1 => self.rabbit_order_apply_frame(7, 9, 0, 20), // `:162`
+                2 => {
+                    // `:166-171`: 120 ticks only on frame 13, else 8.
+                    let frames = if self.rabbit_order_frame == 13 { 120 } else { 8 };
+                    self.rabbit_order_apply_frame(10, 16, 0, frames)
+                }
+                3 => self.rabbit_order_apply_frame(17, 26, 0, 4), // `:175`
+                _ => return,
+            };
+            if !changed {
+                return;
+            }
+        }
+    }
+
+    /// `Player.RabbitOrderFrameHelper.Reset` (`Player.cs:180-190`): back to
+    /// idle (the `ChangeToAIState(0)` call re-runs `Update()`, drawing the
+    /// idle state's two `Main.rand` rolls).
+    pub(crate) fn rabbit_order_reset(&mut self, rng: &mut tr_core::UnifiedRandom) {
+        self.rabbit_order_ai_state = 0;
+        self.rabbit_order_frame_counter = 0;
+        self.rabbit_order_update(rng);
+    }
+
+    pub(crate) fn take_rabbit_order_tick(&mut self) -> bool {
+        std::mem::take(&mut self.rabbit_order_tick_pending)
+    }
+
+    pub(crate) fn take_rabbit_order_reset(&mut self) -> bool {
+        std::mem::take(&mut self.rabbit_order_reset_pending)
     }
 
     /// `UpdateVisibleAccessories`' shield rows (`Player.cs:37101-37116`,
     /// `:37129-37132` → `UpdateVisibleAccessory` `:37263-37266`,
     /// `:37145-37150`), shield-only: the equipped `shieldSlot` rows scan
-    /// slots 3..10 (the vanity slots 13..20 have no port loadout), the
+    /// slots 3..10 (functional, `hideVisibleAccessory`-gated) then the vanity
+    /// slots 13..20 (`:37134-37144`, no hide gate), the
     /// eocDash/raised fallbacks fill an unset slot ahead of the visible
     /// pass, and the held Bouncing Shield (4760, no live 866) overrides to
     /// slot 9. `ItemIsVisuallyIncompatible`'s shield arms (`:37177-37184`):
@@ -19805,6 +20048,25 @@ impl Player {
             }
             // `:37129-37132` → `UpdateVisibleAccessory` `:37263-37266`.
             if !self.hide_visible_accessory[m] && slot > 0 {
+                self.shield = slot;
+            }
+        }
+        // c13292-c13296 — `Player.cs:37134-37144`: the vanity pass (`j` in
+        // 13..20) calls `UpdateVisibleAccessory` without the hide gate;
+        // `ItemIsVisuallyIncompatible` (`:37139`) still skips the shield when
+        // the composite back arm is raised or a food item is held.
+        for j in 13..20 {
+            if !self.is_item_slot_unlocked_and_usable(j) {
+                continue;
+            }
+            let slot = shield_slot(self.equipped[j]);
+            if slot > 0
+                && (self.composite_back.enabled
+                    || crate::sortdata::IS_FOOD.get(self.held_item_kind))
+            {
+                continue;
+            }
+            if slot > 0 {
                 self.shield = slot;
             }
         }
@@ -19895,9 +20157,9 @@ impl Player {
             }
         }
         // `:36248`/`:36266-36268`: `flag4` — wet and not lava-wet, off a slime mount —
-        // drops the wings outright (`forceMerman`, the vanity shell grant
-        // `:14313-14317`, has no port field).
-        if self.merman
+        // drops the wings outright when `merman || forceMerman` (`forceMerman`
+        // is the vanity shell grant `:14313-14317`, c13211/12).
+        if (self.merman || self.force_merman)
             && self.wet
             && !self.lava_wet
             && (!self.mount.is_active() || !self.mount.is_considered_a_slime_mount())
@@ -28943,7 +29205,10 @@ impl Player {
                     self.mount.kind(),
                 );
             }
-            if flags.landing {
+            // `Minecart.cs:820-828`: the C# gate sits inside the march loop,
+            // so each qualifying transition fires the landing sound + the
+            // 10-spark burst again; replay them `landing_count` times.
+            for _ in 0..flags.landing_count {
                 if matches!(self.mount.kind(), 51 | 53) {
                     minecart::minecart_landing_sound_fart(
                         &mut self.pending_cart_sounds,
@@ -29762,7 +30027,7 @@ impl Player {
         if (self.were_wolf || self.force_werewolf) && !self.hide_wolf {
             h ^= 0x57E3_1A49;
         }
-        if self.merman && !self.hide_merman {
+        if (self.merman || self.force_merman) && !self.hide_merman {
             h ^= 0x9C41_D2B7;
         }
         h

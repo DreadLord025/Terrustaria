@@ -148,15 +148,17 @@ pub(crate) fn draw_capture_mid_entities(
     // `ents.npcs`; `npc_in_pass` restricts BehindNonSolid to the 548
     // Eternia Crystal (`:39174-39177`), NOT every behind-tiles NPC.
     let crystal_npcs: &[crate::npc::Npc] = ents.npcs;
+    let (empress_ctx, party, filter) = capture_npc_ctx(
+        cw.world, &*cw.lookups, cw.party_is_up, cw.latest_filter_strength, ents.player,
+    );
     world_batch(gpu, renderer, camera, fb, cw.anim_time, |r| {
         crate::render::entities::draw_npcs(
             r, cw.npc_assets, crystal_npcs, cw.light, cw.style, cw.anim_time,
             camera, 1.0, screen,
             crate::render::entities::NpcDrawPass::BehindNonSolid,
-            // No empress/party/glow context exists for the chunk render.
-            None,
-            None,
-            0.0,
+            empress_ctx,
+            party,
+            filter,
             Some(&*cw.lookups),
         );
     });
@@ -175,6 +177,9 @@ pub(crate) fn draw_capture_mid_entities(
             .filter(|n| !n.hide && n.behind_tiles)
             .cloned()
             .collect();
+        let (empress_ctx, party, filter) = capture_npc_ctx(
+            cw.world, &*cw.lookups, cw.party_is_up, cw.latest_filter_strength, ents.player,
+        );
         renderer.begin_world_batch();
         crate::render::entities::draw_npcs(
             renderer,
@@ -187,13 +192,46 @@ pub(crate) fn draw_capture_mid_entities(
             1.0,
             screen,
             crate::render::entities::NpcDrawPass::BehindTiles,
-            // No empress/party/glow context exists for the chunk render.
-            None,
-            None,
-            0.0,
+            empress_ctx,
+            party,
+            filter,
             Some(&*cw.lookups),
         );
     }
+}
+
+/// The live `Main` draw context the C# `DrawNPCs`/`DrawNPCExtras` read while
+/// `DrawCapture` renders a chunk — party hats (`Main.cs:27601`), the Empress
+/// enrage gate (`:27230`) and the Moon Lord tint (`:26921`). Built from the
+/// snapshot `CaptureWorld` carries + the capture player, like the live pass
+/// (`render/tiles.rs:1852`/`:5234`), instead of the old `None`/`0.0` pins.
+/// Returns `(empress_ctx, party, latest_filter_strength)`.
+pub(crate) fn capture_npc_ctx<'a>(
+    world: &tr_core::World,
+    lookups: &'a crate::assets::Lookups,
+    party_is_up: bool,
+    latest_filter_strength: f32,
+    player: Option<&crate::player::Player>,
+) -> (
+    Option<crate::render::entities::EmpressDrawCtx>,
+    Option<(bool, u8, bool, &'a crate::assets::Lookups)>,
+    f32,
+) {
+    let empress_ctx = Some(crate::render::entities::EmpressDrawCtx {
+        day_time: world.day_time,
+        remix_world: world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
+        empress_rage_mode: world.empress_rage_mode,
+        world_surface: world.world_surface,
+        expert: player.is_some_and(|p| p.buffs.expert_mode),
+        // `NPC.CanApplyHunterPotionEffects` = `PerspectivePlayer.detectCreature`
+        // (`NPC.cs:92277-92280`): the live pass's mirror.
+        hunter_active: player.is_some_and(|p| p.detect_creature),
+    });
+    (
+        empress_ctx,
+        Some((party_is_up, world.moon_phase, world.day_time, lookups)),
+        latest_filter_strength,
+    )
 }
 
 /// The `captureEntities` waterfall arm (`Main.cs:58577-58585`):
@@ -213,8 +251,10 @@ pub(crate) fn draw_capture_waterfalls(
     gpu: &tr_render::Gpu,
     renderer: &mut SpriteRenderer,
     cw: &mut CaptureWorld<'_>,
+    ents: &mut CaptureEntities<'_>,
     camera: Vec2,
     screen: Vec2,
+    chunk_screen: Vec2,
     fb: &wgpu::TextureView,
     liquid_alpha: &[f32; 15],
 ) {
@@ -224,10 +264,15 @@ pub(crate) fn draw_capture_waterfalls(
     // world clamps apply exactly once, like the draw-time call
     // (`world_sim::liquids::find_waterfalls_at_draw`). The old `±1` pre-clamp
     // here added those margins twice and narrowed the scan (a03-W1-3).
+    // c0290/c0291: `Main.cs:58303-58305` sets `screenWidth/Height = area << 4`
+    // during the find/draw arms (the 2048 framebuffer size is only assigned at
+    // `:58673`), so the extent is the CHUNK's pixel size (`chunk_screen`,
+    // `area.Width*16`); the top-left stays `camera - screen*0.5`, the 2048²
+    // framebuffer view's origin == `screenPosition` (`area.TopLeft()*16`).
     let screen_info = tr_core::waterfall::ScreenInfo {
         position: [camera.x - screen.x * 0.5, camera.y - screen.y * 0.5],
-        width: screen.x,
-        height: screen.y,
+        width: chunk_screen.x,
+        height: chunk_screen.y,
     };
     cw.waterfall.find_waterfalls(
         cw.world,
@@ -246,9 +291,10 @@ pub(crate) fn draw_capture_waterfalls(
     cw.waterfall.set_disco_rgb(waterfall_disco);
     let (lights, _ambient_scan, _ambient_scan2) = cw.waterfall.draw_with_rng(
         cw.world, cw.light, cw.style, cw.anim_time, liquid_alpha,
-        // `Main.mouseTextColor` — the sparkle tint pulse; the capture keeps
-        // the steady 255 (the port's frame path feeds the live value).
-        255,
+        // c0292: `Main.mouseTextColor` — the sparkle tint pulse
+        // (`WaterfallManager.cs:1076`/`:1085`/`:1157-1158`); the live value
+        // `CaptureWorld` carries, not the steady 255.
+        cw.mouse_text_color,
         // `TrySparkling` draws on the global `Main.rand`
         // (`WaterfallManager.cs:1048`/`:1061-1064`): the capture passes the
         // same `main_rand` stream the frame path uses.
@@ -257,23 +303,27 @@ pub(crate) fn draw_capture_waterfalls(
         false,
     );
     let quads = cw.waterfall.take_quads();
+    // c0293: `TrySparkling` (`WaterfallManager.cs:681`/`:1048-1064`) queues the
+    // type-43 sparkle spawns during `Draw()`; C# adds them to the global dust
+    // pool and the same `DrawCapture`'s `DrawDust` (`:58629`) paints them.
+    // Drain them into the rain lane's sparkle list (the port's Dust-43
+    // stand-in, `frame/draw.rs:2767`) so the tail's `DrawRain` paints them.
+    ents.rain.spawn_sparkles(cw.waterfall.take_sparkles());
     // a13-002: `draw_capture_mid_entities` staged the behind-tiles NPC pass
     // (`DrawNPCs(behindTiles: true)`, `Main.cs:58586-58592`) into the world
     // range. Splice those quads BEHIND this batch's waterfall quads so the
     // single `render_world_only` paints waterfalls, then behind-tiles NPCs.
     let staged_npcs = renderer.take_world();
     renderer.begin_world_batch();
-    for d in &quads {
-        let Some(uv) = cw.lookups.waterfall_uv(d.texture as usize, d.source) else {
-            continue;
-        };
-        renderer.push_sprite(
-            d.pos,
-            [d.source[2] as f32, d.source[3] as f32],
-            crate::render::entities::flip_uv(uv, d.flip),
-            d.color,
-        );
-    }
+    // c0294/c0295: the C# wraps the manager in ONE `tileBatch`
+    // (`Main.cs:58579-58584`) sorted by `(LayerStack, Texture)` — every
+    // `Layer_Rain` quad under every waterfall quad — and `DrawWaterfall`'s
+    // type-25 arm draws the self-luminous base + sparkle pair
+    // (`WaterfallManager.cs:972-980`). The live emitter owns both, so share it.
+    let mut stats = crate::render::tiles::TileDrawStats::default();
+    crate::render::tiles::emit_waterfall_quads(
+        renderer, &*cw.lookups, cw.time_for_visuals, &mut stats, quads,
+    );
     renderer.world.extend(staged_npcs);
     renderer.render_world_only(gpu, fb, camera.to_array(), 1.0, cw.anim_time, None);
     // The one-frame-late swap (`LightingEngine.ApplyPerFrameLights`,
@@ -313,6 +363,12 @@ pub(crate) fn draw_capture_entity_tail(
     // sparkle pin (`tiles.rs:706`); the capture pins the chunk clock instead
     // so two identical captures stay byte-equal.
     let ghost_seed = (cw.counter as u64) ^ 0x2545_F491_4F0A_DDB7;
+    // c0287/c0288/c0289: the live `Main` NPC draw context (party hats, Empress
+    // enrage, Moon Lord tint) the C# `DrawNPCs`/`DrawNPCExtras`/`DrawNPCDirect`
+    // read during `DrawCapture`, built from the snapshot `CaptureWorld` carries.
+    let (empress_ctx, party, filter) = capture_npc_ctx(
+        cw.world, &*cw.lookups, cw.party_is_up, cw.latest_filter_strength, ents.player,
+    );
     // `DrawPlayers_BehindNPCs` (`:58604`) + `DrawNPCs()` (`:58607`) - the
     // pre-projectile world batch. The C# also interleaves
     // `DrawCachedProjs(DrawCacheProjsBehindNPCs)` (`:58605`, layer 2) here;
@@ -350,10 +406,9 @@ pub(crate) fn draw_capture_entity_tail(
             r, cw.npc_assets, &front_npcs, cw.light, cw.style, cw.anim_time,
             camera, 1.0, screen,
             crate::render::entities::NpcDrawPass::CaptureFront,
-            // No empress/party/glow context exists for the chunk render.
-            None,
-            None,
-            0.0,
+            empress_ctx,
+            party,
+            filter,
             Some(&*cw.lookups),
         );
         // `DrawCachedNPCs(DrawCacheNPCProjectiles, behindTiles: false)`
@@ -364,9 +419,9 @@ pub(crate) fn draw_capture_entity_tail(
             r, cw.npc_assets, ents.npcs, cw.light, cw.style, cw.anim_time,
             camera, 1.0, screen,
             crate::render::entities::NpcDrawPass::NPCProjectiles,
-            None,
-            None,
-            0.0,
+            empress_ctx,
+            party,
+            filter,
             Some(&*cw.lookups),
         );
     });
@@ -470,9 +525,9 @@ pub(crate) fn draw_capture_entity_tail(
             r, cw.npc_assets, ents.npcs, cw.light, cw.style, cw.anim_time,
             camera, 1.0, screen,
             crate::render::entities::NpcDrawPass::OverPlayers,
-            None,
-            None,
-            0.0,
+            empress_ctx,
+            party,
+            filter,
             Some(&*cw.lookups),
         );
         for it in ents.items {

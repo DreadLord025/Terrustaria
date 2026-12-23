@@ -44,9 +44,10 @@ mod replace;
 // coexist: the split prepare/commit pair (net-17 relay) and land-P's
 // one-call `replace_tile_write` (block_swap.rs).
 pub use replace::{
-    is_tile_replaceable, move_replace_anchor, replace_tile, replace_tile_commit,
-    replace_tile_prepare, replace_tile_write, would_tile_replacement_work, Replaced,
-    ReplaceOutcome,
+    eliminate_natural_extra, is_tile_replaceable, move_replace_anchor,
+    natural_extra_qualifies, replace_tile, replace_tile_commit,
+    replace_tile_commit_write, replace_tile_prepare, replace_tile_write,
+    would_tile_replacement_work, Replaced, ReplaceOutcome,
 };
 mod kill;
 pub use kill::{

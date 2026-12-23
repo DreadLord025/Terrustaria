@@ -969,6 +969,10 @@ pub fn draw(
     // `PlayerInput.IgnoreMouseInterface` (`Main.cs:44474`): the misc page's
     // `DrawBuffIcon` hover/cancel block is gated on it.
     ignore_mouse_interface: bool,
+    // `Main.LocalPlayerHasPendingInventoryActions()` (`Main.cs:43731-43738`):
+    // the quick-stack/sort buttons' hover gate (`:41842`/`:41878`) reads this,
+    // NOT `Main.mouseItem.IsAir` (c0743).
+    pending_inventory_actions: bool,
 ) -> InventoryHit {
     // `Main.DrawInventory`'s button pair (`Main.cs:41012-41013`):
     // `DrawBestiaryIcon` rides beside `DrawEmoteBubblesButton`. The bestiary
@@ -1857,10 +1861,10 @@ pub fn draw(
             .map(|s| (s.width as f32, s.height as f32))
             .unwrap_or((30.0, 30.0));
         // `Main.cs:41842`: the hover (and its `DoStatefulTickSound` edge) is
-        // gated on `!Main.LocalPlayerHasPendingInventoryActions()` — inert while
-        // the cursor carries a stack. `mouse_air` is `Main.mouseItem.IsAir`; the
-        // `CraftingRequests.HasPendingRequests` half is unported (see clicks.rs).
-        let stack_hover = mouse_air && quick_stack_button_hit(mouse, stack_size);
+        // gated on `!Main.LocalPlayerHasPendingInventoryActions()` - an armed
+        // banner-claim `FakeCursorItem` only (`Main.cs:43731-43738`); a held
+        // `Main.mouseItem` does not gate it (c0743).
+        let stack_hover = !pending_inventory_actions && quick_stack_button_hit(mouse, stack_size);
         let frame = (if stack_hover { 1 } else { 0 }) + (stack_to_chests_mode as usize) * 2;
         if let Some(rect) = lookups.chest_stack.get(frame).and_then(|s| s.as_ref()) {
             let (uv, w, h) = super::chrome::sheet_frame(rect, lookups.atlas_size);
@@ -1878,7 +1882,7 @@ pub fn draw(
         }
         // The sort button (`:41869-41897`): `InventorySort[hover ? 1 : 0]`.
         // `Main.cs:41878`: the same pending-action gate as the quick-stack row.
-        let sort_hover = mouse_air && sort_button_hit(mouse);
+        let sort_hover = !pending_inventory_actions && sort_button_hit(mouse);
         if let Some(rect) = lookups.inventory_sort[if sort_hover { 1 } else { 0 }].as_ref() {
             let (uv, w, h) = super::chrome::sheet_frame(rect, lookups.atlas_size);
             r.push_ui_sprite([534.0, 244.0], [w, h], uv, [1.0; 4]);
@@ -2694,5 +2698,20 @@ mod tests {
         }
         assert_eq!(scales[5], chest::BUTTON_SCALE_MIN);
         assert_eq!(scales[6], chest::BUTTON_SCALE_MIN);
+    }
+
+    /// c23256/c23257 — `TryGetSlotColor` (`ItemSlot.cs:2805-2833`) mapping:
+    /// contexts 8/10 -> palette col 0, 9/11 -> col 1, 12 -> col 2, raw bytes.
+    #[test]
+    fn loadout_highlight_rgb_maps_contexts_to_the_raw_palette() {
+        assert_eq!(loadout_highlight_rgb(0, 8), Some([50, 106, 64]));
+        assert_eq!(loadout_highlight_rgb(0, 10), Some([50, 106, 64]));
+        assert_eq!(loadout_highlight_rgb(0, 9), Some([46, 106, 98]));
+        assert_eq!(loadout_highlight_rgb(0, 11), Some([46, 106, 98]));
+        assert_eq!(loadout_highlight_rgb(0, 12), Some([45, 85, 105]));
+        assert_eq!(loadout_highlight_rgb(1, 8), Some([35, 106, 126]));
+        assert_eq!(loadout_highlight_rgb(2, 12), Some([84, 37, 87]));
+        assert_eq!(loadout_highlight_rgb(3, 8), None, "loadout out of range");
+        assert_eq!(loadout_highlight_rgb(0, 33), None, "not a Back13 context");
     }
 }

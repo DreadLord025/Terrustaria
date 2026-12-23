@@ -72,7 +72,7 @@ pub(crate) fn transformed_armor_slots(
     if (player.were_wolf || player.force_werewolf) && !player.hide_wolf {
         out = [38, 21, 20];
     }
-    if player.merman && !player.hide_merman {
+    if (player.merman || player.force_merman) && !player.hide_merman {
         out = [39, 22, 21];
     }
     out
@@ -617,7 +617,7 @@ pub(crate) fn visible_accessory_slots(player: &crate::player::Player) -> Accesso
     // `Player.cs:36238-36245` / `:36256-36263`: behind the werewolf/merman
     // look the body-supplied capes (`flag`/`flag2`) drop out.
     if ((player.were_wolf || player.force_werewolf) && !player.hide_wolf)
-        || (player.merman && !player.hide_merman)
+        || ((player.merman || player.force_merman) && !player.hide_merman)
     {
         if body_front_cape {
             out.front = -1;

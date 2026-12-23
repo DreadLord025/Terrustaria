@@ -1768,24 +1768,6 @@ pub(crate) fn shows_empty_trash_icon(context: i32, has_item: bool) -> bool {
     context == 6 && !has_item
 }
 
-/// `ItemSlot.cs:2299-2308` (1.4.6.2): the CHEST glow arm's (contexts 3/4/32)
-/// byte-level approximation — the glow plus hsl lerp is scaled by
-/// `Main.invAlpha/255` (`num8`), i.e. `Main.inventoryBack` (`Main.cs:45708`).
-/// Pass the live `UiPulse::inventory_back`, not a caller's per-context slot
-/// tint — the chest panel hardcodes `(220,)*4` (`ui/chest.rs:71`) and the
-/// Journey grid passes the default pulse (K1-22, B17). The grid arm
-/// (`:2289-2294`, contexts 0/2) pre-scales its endpoints inside
-/// [`grid_glow_tint`] per C# instead; the chest twin (`chest_glow_tint` in
-/// `ui/glow.rs`) still hands back the unscaled bytes to this helper.
-pub(crate) fn scale_glow_by_inv_alpha(glow: [f32; 4], inv_back: [f32; 4]) -> [f32; 4] {
-    [
-        glow[0] * inv_back[0],
-        glow[1] * inv_back[1],
-        glow[2] * inv_back[2],
-        glow[3] * inv_back[3],
-    ]
-}
-
 /// `ItemSlot.GetDimSlotForMouseItem` (`ItemSlot.cs:1336-1397`) for the ported
 /// contexts: with a non-air mouse item the dye slots (12/33) dim to 0.5 when
 /// the carried item is not a dye (`checkItem.dye <= 0`). This is the fallback
@@ -2040,6 +2022,24 @@ fn highlight_frame_tint(
     ]
 }
 
+/// `ItemSlot.cs:2350-2351` (1.4.6.2): the blocked-slot pulse tint.
+/// `pulseEffect.color` is byte-backed (the port carries it as `byte / 255`
+/// tint channels) and EACH XNA `Color * float` truncates every channel to a
+/// byte: `color3 = pulseEffect.color * (0.5 + 0.2*(0 - cos(t*2π*0.5 + π)))`,
+/// then `color3 *= 1 - t^4` — two byte truncations, not one folded float
+/// product (`1/255`-level difference only).
+fn blocked_pulse_tint(color: [f32; 4], t: f32) -> [f32; 4] {
+    let t = t.clamp(0.0, 1.0);
+    let angle = t * std::f32::consts::PI * 2.0 * 0.5 + std::f32::consts::PI;
+    let f = 0.5 + 0.2 * (0.0 - angle.cos());
+    let to_byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let c1 = super::color::mul(
+        [to_byte(color[0]), to_byte(color[1]), to_byte(color[2]), to_byte(color[3])],
+        f,
+    );
+    super::color::tint(super::color::mul(c1, 1.0 - t * t * t * t))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_slot_flagged(
     r: &mut SpriteRenderer,
@@ -2179,12 +2179,18 @@ fn draw_slot_flagged(
         });
     let (back, tint) = if let Some(mouse_text_color) = new_shiny {
         let n = mouse_text_color as f32 / 255.0 * 0.2 + 0.8;
-        // `:2163-2164`: `color2 = Main.inventoryBack.MultiplyRGBA((n,n,n))`.
+        // `:2163-2164`: `color2 = Main.inventoryBack.MultiplyRGBA(new Color(n,n,n))`.
+        // XNA's 3-arg `Color(n,n,n)` truncates RGB to bytes and keeps A = 255,
+        // so `Utils.MultiplyRGBA` (`Utils.cs:2108-2111`) scales only RGB (byte
+        // truncation, `(byte)((ib * s) / 255f)`) and leaves alpha at `ib[3]`.
         let ib = pulse.inventory_back;
-        (
-            lookups.ui_back15,
-            [ib[0] * n, ib[1] * n, ib[2] * n, ib[3] * n],
-        )
+        let to_byte = |c: f32| (c * 255.0).round() as u8;
+        let s = (n * 255.0) as u8;
+        let scaled = super::color::multiply_rgba(
+            [to_byte(ib[0]), to_byte(ib[1]), to_byte(ib[2]), to_byte(ib[3])],
+            [s, s, s, 255],
+        );
+        (lookups.ui_back15, super::color::tint(scaled))
     } else {
         (back, tint)
     };
@@ -2208,17 +2214,17 @@ fn draw_slot_flagged(
                 None => (back, tint),
             }
         } else {
-            // `ItemSlot.cs:2297-2310`: the chest arm (`chest_glow_tint` still
-            // returns the unscaled lerp; scaled by the pulse's inventory_back
-            // — the chest panel hardcodes `(220,)*4`, `ui/chest.rs:71`, so the
-            // pulse value is the live `Main.invAlpha` byte, K1-22/B17).
-            let chest =
-                glow.and_then(|(time, hue)| super::glow::chest_glow_tint(context, time, hue));
+            // `ItemSlot.cs:2297-2310`: the chest arm pre-scales BOTH endpoints
+            // by `num8 = Main.invAlpha / 255f` (byte-truncating `Color * float`)
+            // BEFORE the byte-space `Color.Lerp` — `chest_glow_tint_scaled`
+            // takes the live `pulse.inventory_back[0]` (`Main.invAlpha`, the
+            // chest panel hardcodes `(220,)*4` as its stand-in, `ui/chest.rs:71`,
+            // K1-22/B17); no post-multiply.
+            let chest = glow.and_then(|(time, hue)| {
+                super::glow::chest_glow_tint_scaled(context, time, hue, pulse.inventory_back[0])
+            });
             match chest {
-                Some(glow_tint) => (
-                    lookups.ui_inv_bg13,
-                    scale_glow_by_inv_alpha(glow_tint, pulse.inventory_back),
-                ),
+                Some(glow_tint) => (lookups.ui_inv_bg13, glow_tint),
                 None => (back, tint),
             }
         }
@@ -2258,15 +2264,7 @@ fn draw_slot_flagged(
     // top of the background with `0.5 + 0.2*(0 - cos(t*2π*0.5 + π))`, then
     // `*= 1 - t^4`.
     if let (Some((color, t)), true) = (slot_pulse, matches!(context, 32 | 0 | 2 | 1)) {
-        let t = t.clamp(0.0, 1.0);
-        let angle = t * std::f32::consts::PI * 2.0 * 0.5 + std::f32::consts::PI;
-        let k = (0.5 + 0.2 * (0.0 - angle.cos())) * (1.0 - t * t * t * t);
-        let pulse_tint = [
-            (color[0] * k).clamp(0.0, 1.0),
-            (color[1] * k).clamp(0.0, 1.0),
-            (color[2] * k).clamp(0.0, 1.0),
-            (color[3] * k).clamp(0.0, 1.0),
-        ];
+        let pulse_tint = blocked_pulse_tint(color, t);
         if let Some(uv) = lookups.hud_uv(lookups.ui_back21.as_ref()) {
             r.push_ui_sprite([x, y], [cell * scale, cell * scale], uv, pulse_tint);
         }
@@ -2570,7 +2568,7 @@ fn draw_slot_flagged(
         };
         let (dx, dy) = hotbar_digit_offset(x, y, selected, scale);
         let text = hotbar_digit(index);
-        // NOTE: `ItemSlot.cs:2755,2768` computes `num28 = inventoryScale * 1.4f`
+        // NOTE: `ItemSlot.cs:2761,2774,2776` computes `num29 = inventoryScale * 1.4f`
         // for the selected slot but the draw call passes `new Vector2(inventoryScale)`,
         // so the digit is not actually enlarged.
         hud_item_text_shadowed(r, lookups, dx, dy, scale, color, scale, &text);
@@ -2725,11 +2723,11 @@ mod tests {
         );
     }
 
-    /// W4-g55 — the share-badge draw geometry (`ItemSlot.cs:2738`/`:2745`):
+    /// W4-g55 — the share-badge draw geometry (`ItemSlot.cs:2734-2742`/`:2743-2751`):
     /// the sheet's whole frame at the slot `position`, `1f * inventoryScale`
     /// size, `Color.White * (0.7f * num17)` — `num17` is 1 outside the fade
-    /// animations, so both badges draw at 0.7 alpha (the ghost badge's fade
-    /// was captured BEFORE the 0.6 multiply, `:2481`).
+    /// animations, so both badges draw at 0.7 on every channel (the ghost
+    /// badge's fade was captured BEFORE the 0.6 multiply, `:2465`).
     #[test]
     fn w4_g55_the_share_badge_draws_at_the_corner_in_white_07() {
         let sheet = SheetRect {
@@ -2742,12 +2740,16 @@ mod tests {
         let (pos, size, tint) = share_badge_draw(&sheet, 500.0, 200.0, 0.85);
         assert_eq!(pos, [500.0, 200.0], "position, no centring offset");
         assert_eq!(size, [17.0, 17.0], "native 20 px * inventoryScale 0.85");
-        assert_eq!(tint, [1.0, 1.0, 1.0, 0.7], "Color.White * 0.7");
+        assert_eq!(
+            tint,
+            [178.0 / 255.0; 4],
+            "Color.White * 0.7 scales all four channels: 255 * 0.7 = 178.5 -> 178"
+        );
     }
 
     #[test]
     fn background_texture_per_context() {
-        // `ItemSlot.cs:2172-2175`: context 0 is `Inventory_Back9` for slot < 10.
+        // `ItemSlot.cs:2152-2155`: context 0 is `Inventory_Back9` for slot < 10.
         assert_eq!(context_texture_index(0, 0), 1);
         assert_eq!(context_texture_index(0, 9), 1);
         assert_eq!(context_texture_index(0, 10), 0);
@@ -2773,11 +2775,11 @@ mod tests {
         }
         // misc dye (33) is `Inventory_Back12`.
         assert_eq!(context_texture_index(33, 0), 6);
-        // the world-chest panel (3) is `Inventory_Back5` (`ItemSlot.cs:2215-2218`).
+        // the world-chest panel (3) is `Inventory_Back5` (`ItemSlot.cs:2195-2197`).
         assert_eq!(context_texture_index(3, 0), 8);
         assert_eq!(context_texture_index(3, 39), 8);
         // W4-g56 — the bank (4) / void-vault (32) slots are `Inventory_Back2`
-        // (`ItemSlot.cs:2219-2221`), index 11.
+        // (`ItemSlot.cs:2198-2201`), index 11.
         assert_eq!(context_texture_index(4, 0), 11);
         assert_eq!(context_texture_index(32, 0), 11);
     }
@@ -2821,7 +2823,7 @@ mod tests {
 
     #[test]
     fn stack_number_offset_uses_the_source_formula() {
-        // `ItemSlot.cs:2699-2706`: at rest (stackTextScale 1) the net top-left
+        // `ItemSlot.cs:2689-2700`: at rest (stackTextScale 1) the net top-left
         // is `(10, 26) * scale`, independent of `LineSpacing` (it cancels with
         // the scaled origin).
         approx(stack_number_pos(0.0, 0.0, 0.85, 17.0, 1.0, 0), (8.5, 22.1));
@@ -2876,7 +2878,7 @@ mod tests {
         assert_eq!(hotbar_ammo_count(0, &inv, &[], &[]), -1);
     }
 
-    /// G4-6 - `ItemSlot.cs:2615-2691`: the DD2 crystal, paint/coating and
+    /// G4-6 - `ItemSlot.cs:2604-2688`: the DD2 crystal, paint/coating and
     /// flexible-wand arms (the ammo/bait/tile-wand/Wire arms above).
     #[test]
     fn g4_6_hotbar_num22_counts_dd2_paint_and_flexible_wands() {
@@ -2964,7 +2966,7 @@ mod tests {
     }
 
     /// The neutral state matches `CoinSlot.UpdateDrawState`'s tail
-    /// (`CoinSlot.cs:306-311`): no jump, no pulse, no fade, scale 1.
+    /// (`CoinSlot.cs:324-329`): no jump, no pulse, no fade, scale 1.
     #[test]
     fn the_neutral_draw_state_matches_the_csharp_tail() {
         let n = neutral_draw_state();
@@ -2991,7 +2993,7 @@ mod tests {
 
     #[test]
     fn closed_hotbar_digit_offset_is_eight_four() {
-        // `ItemSlot.cs:2693-2701`: context 13 digits sit at `(8, 4) * scale` and
+        // `ItemSlot.cs:2708`: context 13 digits sit at `(8, 4) * scale` and
         // never lift on the selected slot (that is the context-0 row's rule).
         approx(closed_hotbar_digit_offset(0.0, 0.0, 0.85), (6.8, 3.4));
         approx(closed_hotbar_digit_offset(100.0, 200.0, 1.0), (108.0, 204.0));
@@ -2999,7 +3001,7 @@ mod tests {
 
     #[test]
     fn closed_hotbar_light_color_fades_with_the_scale() {
-        // `Main.cs:43615`: `new Color(255, 255, 255, (int)(75f + 150f * num2))` —
+        // `Main.cs:44760`: `new Color(255, 255, 255, (int)(75f + 150f * num2))` —
         // the alpha is truncated to 187 at the 0.75 idle scale (K1-20), 225 when
         // selected.
         let idle = closed_hotbar_light_color(0.75);
@@ -3010,7 +3012,7 @@ mod tests {
 
     #[test]
     fn closed_hotbar_metrics_match_guihotbardrawinner() {
-        // `Main.cs:43614,43639`: y `(int)(20 + 22 * (1 - scale))`, advance
+        // `Main.cs:44759-44761,44785`: y `(int)(20 + 22 * (1 - scale))`, advance
         // `(int)(52 * scale) + 4`, hover size the untruncated `52 * scale`.
         // Steady states: the selected slot at 1.0 and the rest at 0.75.
         assert_eq!(closed_hotbar_metrics(1.0), (20.0, 56.0, 52.0));
@@ -3043,12 +3045,12 @@ mod tests {
 
     #[test]
     fn equip_glyph_index_map() {
-        // `ItemSlot.cs:2406-2420` context 8: slot 0/1/2 -> 0/6/12.
+        // `ItemSlot.cs:2390-2404` context 8: slot 0/1/2 -> 0/6/12.
         assert_eq!(equip_glyph_index(8, 0), 0);
         assert_eq!(equip_glyph_index(8, 1), 6);
         assert_eq!(equip_glyph_index(8, 2), 12);
         assert_eq!(equip_glyph_index(8, 3), -1);
-        // `ItemSlot.cs:2424-2437` context 9: slot 10/11/12 -> 3/9/15.
+        // `ItemSlot.cs:2408-2421` context 9: slot 10/11/12 -> 3/9/15.
         assert_eq!(equip_glyph_index(9, 10), 3);
         assert_eq!(equip_glyph_index(9, 11), 9);
         assert_eq!(equip_glyph_index(9, 12), 15);
@@ -3095,7 +3097,7 @@ mod tests {
         // (crafting material) stays on `Inventory_Back4` (index 2).
         assert_eq!(context_texture_index(22, 0), 2);
         assert_eq!(context_texture_index(22, 5), 2);
-        // 34 rides `Inventory_Back18` (`ItemSlot.cs:2233-2240`).
+        // 34 rides `Inventory_Back18` (`ItemSlot.cs:2237-2240`).
         assert_eq!(context_texture_index(34, 0), 7);
     }
 
@@ -3113,7 +3115,7 @@ mod tests {
 
     #[test]
     fn craft_slot_tint_is_the_shifted_recolour() {
-        // `ItemSlot.cs:2270-2271` / `:2299-2300`:
+        // `ItemSlot.cs:2250-2252` / `:2280-2282`:
         // `ShiftBlueToCyanTheme((16,36,56,180) * 0.9f)` = `[10,58,74,162]`.
         assert_eq!(craft_slot_tint(), [
             10.0 / 255.0,
@@ -3127,7 +3129,7 @@ mod tests {
 
     #[test]
     fn test_DW_4_5_favorited_background_gate_matches_the_csharp_arm() {
-        // `ItemSlot.cs:2149-2156`: `!item.IsAir && item.favorited &&
+        // `ItemSlot.cs:2130-2136`: `!item.IsAir && item.favorited &&
         // ItemSlot.retainFavoriteOnMoveAt[context]`.
         let item = ItemSlot {
             kind: 9,
@@ -3157,7 +3159,7 @@ mod tests {
 
     #[test]
     fn test_DW_4_5_favorited_slot_uses_the_gold_sheet() {
-        // `ItemSlot.cs:2149-2158`: the favorited arm swaps the sheet to the
+        // `ItemSlot.cs:2130-2137`: the favorited arm swaps the sheet to the
         // gold `Inventory_Back10` and keeps `Main.inventoryBack` as the tint.
         let mut lk = assets::Lookups::default();
         lk.ui_back = Some(rect(0));
@@ -3182,10 +3184,10 @@ mod tests {
         assert_eq!(pick(0, false).map(|r| r.x), Some(9), "unfavorited hotbar row");
     }
 
-    /// W4-g79 — `DrawItem_GetColorAndScale`'s clamp (`ItemSlot.cs:2966-2975`):
+    /// W4-g79 - `DrawItem_GetColorAndScale`'s clamp (`ItemSlot.cs:2972-2987`):
     /// the longest side over `sizeLimit` scales by `sizeLimit / longest`,
-    /// under it stays 1. The slot draws pass 32 (`ItemSlot.cs:2515`), the
-    /// cursor icon pass 9999 (`Main.cs:45092` — effectively no clamp).
+    /// under it stays 1. The slot draws pass 32 (`ItemSlot.cs:2506`), the
+    /// cursor icon pass 9999 (`Main.cs:46257` - effectively no clamp).
     #[test]
     fn w4_g79_the_icon_size_limit_clamps_only_the_longer_side() {
         // A 40x24 icon at the 32 limit: 32/40 = 0.8 (the width is longest).
@@ -3198,7 +3200,7 @@ mod tests {
         assert_eq!(icon_size_limit_scale(40.0, 40.0, 9999.0), 1.0);
     }
 
-    // W4-g35 — the item-slot glow overlay (`ItemSlot.cs:2898-2933`).
+    // W4-g35 - the item-slot glow overlay (`ItemSlot.cs:2898-2940`).
 
     #[test]
     fn w4_g35_the_glow_gate_excludes_the_three_slash_items() {
@@ -3217,7 +3219,7 @@ mod tests {
 
     #[test]
     fn w4_g35_the_phase_colour_ramp_matches_get_phase_color_direct() {
-        // `Item.cs:49111-49168` — the nine `Color(num, num2, num3)` rows
+        // `Item.cs:41302-41359` — the nine `Color(num, num2, num3)` rows
         // (×255, clamped): the 1.2/1.05 channels saturate at 255.
         assert_eq!(PHASE_COLORS[0], [25, 127, 255, 255]);
         assert_eq!(PHASE_COLORS[3], [204, 25, 255, 255]);
@@ -3233,7 +3235,7 @@ mod tests {
         let over = phase_multi_lerp(1.25);
         assert_eq!(over, [77, 75, 49, 255], "amount 3 past the 1075→1059 pair");
         // `GetPhaseColor`: only the 1101/1102 shoot pair reads the ramp;
-        // `drawColor: true` forces A = 127 (`Item.cs:49102`).
+        // `drawColor: true` forces A = 127 (`Item.cs:41290-41294`).
         assert_eq!(phase_color(1101, 0, false), PHASE_COLORS[0]);
         assert_eq!(phase_color(1102, 0, true)[3], 127);
         assert_eq!(phase_color(1, 0, false), [255, 255, 255, 255]);
@@ -3300,7 +3302,7 @@ mod tests {
         assert_eq!(row(15), 0);
     }
 
-    /// W4-g56 — `ItemSlot.cs:2155-2158`: the context-32 favorite swaps to
+    /// W4-g56 - `ItemSlot.cs:2133-2136`: the context-32 favorite swaps to
     /// `Inventory_Back19` (the vault's purple frame), not the gold one; the
     /// unpacked sheet falls back to the gold frame.
     #[test]
@@ -3319,7 +3321,7 @@ mod tests {
             Some(10),
             "the grid keeps the gold frame"
         );
-        // `ItemSlot.cs:2218-2221`: contexts 4 AND 32 draw Inventory_Back2.
+        // `ItemSlot.cs:2198-2201`: contexts 4 AND 32 draw Inventory_Back2.
         lk.ui_back2 = Some(rect(2));
         assert_eq!(background_for(&lk, 4, 0).map(|r| r.x), Some(2));
         assert_eq!(background_for(&lk, 32, 7).map(|r| r.x), Some(2));
@@ -3343,17 +3345,45 @@ mod tests {
         assert!(!shows_empty_trash_icon(0, false), "the grid has no bin");
     }
 
-    /// K1-22 — the glow base/lerp are scaled by `Main.invAlpha/255`.
+    /// K1-22 / c23266 — the chest glow (`ItemSlot.cs:2299-2308`) pre-scales BOTH
+    /// endpoints by `Main.invAlpha / 255` (byte-truncating `Color * float`)
+    /// BEFORE the byte-space `Color.Lerp`, the same order as the grid arm —
+    /// no post-multiply of the already-lerped tint.
     #[test]
     fn k1_22_the_glow_scales_by_the_live_inv_alpha() {
-        let glow = [0.5, 0.25, 1.0, 1.0];
-        let inv_back = [0.8, 0.8, 0.8, 0.8];
+        // num8 = 204/255: vault base (130,62,102,255)*0.8 = (104,49,81,204),
+        // hsl(0,1,0.5)*0.8 = (204,0,0,204); Lerp 0.5 -> (154,24,40,204).
+        let scaled =
+            super::super::glow::chest_glow_tint_scaled(4, 300, 0.0, 204.0 / 255.0)
+                .expect("the vault glows");
         assert_eq!(
-            scale_glow_by_inv_alpha(glow, inv_back),
-            [0.4, 0.2, 0.8, 0.8]
+            scaled,
+            [154.0 / 255.0, 24.0 / 255.0, 40.0 / 255.0, 204.0 / 255.0]
         );
-        // A static white caller leaves it unchanged.
-        assert_eq!(scale_glow_by_inv_alpha(glow, [1.0; 4]), glow);
+        // A static white caller (`invAlpha = 255`) leaves the endpoints unscaled.
+        let full = super::super::glow::chest_glow_tint_scaled(4, 300, 0.0, 1.0)
+            .expect("the vault glows");
+        assert_eq!(
+            full,
+            [192.0 / 255.0, 31.0 / 255.0, 51.0 / 255.0, 1.0]
+        );
+    }
+
+    /// c23267 — `ItemSlot.cs:2350-2351`: the blocked-slot pulse applies TWO XNA
+    /// `Color * float` byte truncations (`pulseEffect.color * cosFactor`, then
+    /// `*= 1 - t^4`), not one folded float product.
+    #[test]
+    fn c23267_the_blocked_pulse_tint_truncates_after_each_color_scale() {
+        let color = [250.0 / 255.0, 40.0 / 255.0, 40.0 / 255.0, 1.0];
+        // t = 0.25: factor = 0.5 + 0.2*(0 - cos(1.25π)) = 0.6414; trunc(250*f) = 160,
+        // trunc(40*f) = 25, trunc(255*f) = 163; then *(1 - t^4) = *0.99609:
+        // 159, 24, 24, 162.
+        assert_eq!(
+            blocked_pulse_tint(color, 0.25),
+            [159.0 / 255.0, 24.0 / 255.0, 24.0 / 255.0, 162.0 / 255.0]
+        );
+        // t = 1: the `1 - t^4` factor zeroes every channel.
+        assert_eq!(blocked_pulse_tint(color, 1.0), [0.0; 4]);
     }
 
     /// `ItemSlot.DrawItemIcon`'s second pass (`ItemSlot.cs:2889`): the
@@ -3406,7 +3436,7 @@ mod tests {
     /// c2591 — `Main.DoUpdate_AnimateItemIcons` (`Main.cs:17004-17014`):
     /// `Main.itemAnimations[*].Frame` advances once per game update from load,
     /// independent of `Player.miscCounter` (which resets at 300,
-    /// `Player.cs:29295-29301`); the port's global clock is `pulse.global_time`
+    /// `Player.cs:29538-29544`); the port's global clock is `pulse.global_time`
     /// (`Main.GlobalTimeWrappedHourly` seconds at 60 Hz).
     #[test]
     fn c2591_the_item_animation_clock_is_global_not_misc_counter() {
@@ -3566,8 +3596,9 @@ mod tests {
             highlight_frame_tint(lk.ui_inv_bg13, &lk, bg, Some([35, 106, 126])),
             [70.0 / 255.0, 212.0 / 255.0, 252.0 / 255.0, 1.0]
         ));
-        // Until the inventory caller threads the palette (None), Back13 keeps
-        // the documented bg_tint fallback: (0.5,0.25,0.75)*255*2 clamped.
+        // Callers without a loadout (None) keep the documented bg_tint
+        // fallback: (0.5,0.25,0.75)*255*2 clamped. The inventory equip rows
+        // thread `loadout_highlight_rgb(..)` as Some (c23256).
         assert!(close(
             highlight_frame_tint(lk.ui_inv_bg13, &lk, bg, None),
             [1.0, 0.5, 1.0, 1.0]

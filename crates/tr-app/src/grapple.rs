@@ -977,7 +977,9 @@ mod tests {
         let mut h = hook(TRACK_HOOK, 40.0 * 16.0, 62.0 * 16.0);
         h.vel = Vec2::new(0.0, 1.0);
         let pc = player(40.0 * 16.0, 80.0 * 16.0);
-        let t = ai_hook(&mut h, &w, pc, false, false, None, &[]);
+        // The local owner, so the refusal is `can_latch`'s and not the
+        // `:53620` owner gate's.
+        let t = ai_hook(&mut h, &w, pc, false, true, None, &[]);
         assert!(t.attached.is_none(), "stone is not a track");
         // Now the track tile at the same spot.
         put(&mut w, 40, 62, tr_core::smart_cursor::TRACK_TILE);
@@ -995,8 +997,10 @@ mod tests {
         let pc = player(40.0 * 16.0, 80.0 * 16.0);
         let mut plain = hook(HOOK, 40.0 * 16.0, 62.0 * 16.0);
         plain.vel = Vec2::new(0.0, 1.0);
+        // The local owner, so the refusal is the tile clause's and not the
+        // `:53620` owner gate's.
         assert!(
-            ai_hook(&mut plain, &w, pc, false, false, None, &[]).attached.is_none(),
+            ai_hook(&mut plain, &w, pc, false, true, None, &[]).attached.is_none(),
             "the plain Hook refuses the trunk"
         );
         let mut squirrel = hook(SQUIRREL_HOOK, 40.0 * 16.0, 62.0 * 16.0);
@@ -1005,6 +1009,27 @@ mod tests {
         assert!(
             ai_hook(&mut squirrel, &w, pc, false, true, None, &[]).attached.is_some(),
             "the Squirrel Hook latches it"
+        );
+    }
+
+    // `:53790` — the cactus (323) is a separate disjunct: only the Squirrel
+    // Hook (865) latches it; the plain Hook refuses it.
+    #[test]
+    fn dw_2_4b_the_squirrel_hook_latches_a_cactus_the_plain_hook_refuses() {
+        let mut w = ground();
+        put(&mut w, 40, 62, 323); // a cactus
+        let pc = player(40.0 * 16.0, 80.0 * 16.0);
+        let mut plain = hook(HOOK, 40.0 * 16.0, 62.0 * 16.0);
+        plain.vel = Vec2::new(0.0, 1.0);
+        assert!(
+            ai_hook(&mut plain, &w, pc, false, true, None, &[]).attached.is_none(),
+            "the plain Hook refuses the cactus"
+        );
+        let mut squirrel = hook(SQUIRREL_HOOK, 40.0 * 16.0, 62.0 * 16.0);
+        squirrel.vel = Vec2::new(0.0, 1.0);
+        assert!(
+            ai_hook(&mut squirrel, &w, pc, false, true, None, &[]).attached.is_some(),
+            "the Squirrel Hook latches the cactus"
         );
     }
 
@@ -1030,7 +1055,10 @@ mod tests {
         // An out-of-range cell never latches.
         let mut far = hook(HOOK, -500.0, -500.0);
         far.vel = Vec2::new(1.0, 0.0);
-        assert!(ai_hook(&mut far, &w, pc, false, false, None, &[]).attached.is_none());
+        assert!(
+            ai_hook(&mut far, &w, pc, false, true, None, &[]).attached.is_none(),
+            "an out-of-range cell is not scanned and never latches"
+        );
     }
 
     // `:53498-53501` the hard cap and `:53468-53472` the owner-death kill.
@@ -1057,7 +1085,9 @@ mod tests {
 
     // `:53498-53501` — the C# `Kill()` is void: after the >2500 px cap the rest
     // of the AI still runs on the dead slot (the 256 re-aim, the 652 frame
-    // tick, the Fly distance flip), and only then does the tick end.
+    // tick, the Fly distance flip and the whole latch body), and only then does
+    // the tick end. The retract arm's < 24 px kill (`:53746-53754`) is the
+    // other void `Kill()`; its velocity write lands on a dead slot only.
     #[test]
     fn dw_2_9_the_range_cap_kills_but_the_tick_continues() {
         let w = ground();
@@ -1079,6 +1109,34 @@ mod tests {
         let t = ai_hook(&mut st, &w, player(2600.0, 0.0), false, false, None, &[]);
         assert!(t.dead);
         assert_eq!(st.frame_counter, 1, "the 652 frame counter advanced");
+        // A latchable tile past the cap still takes the whole latch body: the
+        // C# `Kill()` returns into the scan (`:53621-53690`), so the hook pins,
+        // parks the dig sound and reports the latch, then is dead.
+        let mut wl = ground();
+        put(&mut wl, 40, 62, 1);
+        let mut lt = hook(HOOK, 40.0 * 16.0, 62.0 * 16.0);
+        let pc_far = player(40.0 * 16.0, 62.0 * 16.0 + 2600.0);
+        let t = ai_hook(&mut lt, &wl, pc_far, false, true, None, &[]);
+        assert!(t.dead, "the hook is still killed past 2500 px");
+        assert!(t.latched && t.attached.is_some(), "the latch body still ran");
+        assert_eq!(t.latch_tile, Some((40, 62)), "the effect-only puff cell");
+        assert_eq!(lt.ai[0], 2.0, "the latch state held on the dead slot");
+        assert_eq!(lt.vel, Vec2::ZERO, "the latch zeroed the velocity");
+        assert_eq!(lt.damage, 0, "the latch zeroed the damage");
+        assert_eq!(
+            lt.wants_sound,
+            Some((0, 0, 40.0 * 16.0, 62.0 * 16.0, 0.0, 1.0)),
+            "the latch dig sound is parked for the pool"
+        );
+        assert!(lt.net_update, "the latch flags the sync");
+        // The retract arm's < 24 px kill (`:53746-53754`): the port returns
+        // early (the C# velocity write is unobservable on a dead slot) and
+        // reports no latch facts.
+        let mut r = hook(HOOK, 0.0, 0.0);
+        r.ai[0] = 1.0;
+        let t = ai_hook(&mut r, &wl, player(10.0, 0.0), false, true, None, &[]);
+        assert!(t.dead && t.attached.is_none() && !t.latched && t.latch_tile.is_none());
+        assert_eq!(r.ai[0], 1.0, "the retract kill does not latch");
     }
 
     // `:53756` — the attached arm is guarded by `ai[0] == 2f`; any other state
@@ -1236,8 +1294,9 @@ mod hook_multi_tests {
     fn dw_3_2_the_lunar_cycle_and_the_static_caps() {
         let mut w = crate::test_world_helpers::ground();
         let center = Vec2::new(40.0 * 16.0, 30.0 * 16.0);
-        // Four latched Lunar hooks: `num6 = 4`, so all four hold, and the next
-        // attach recycles the oldest (`num14 = 4` is only checked on latch).
+        // Four latched Lunar hooks: the `num17 = 4` attach cap
+        // (`Projectile.cs:53648-53651`), so all four hold, and the next attach
+        // recycles the oldest (`num14 > num17` is only checked on latch).
         for x in 0..6 {
             put(&mut w, 37 + x, 33, 1);
         }
@@ -1257,7 +1316,8 @@ mod hook_multi_tests {
         }
         assert_eq!(pool.hook_counts(0).1, 4, "four Lunar hooks latch");
         // The Static Hook fires twice (`num6 = 2`) but only one stays attached
-        // (`num14 = 1`), because the latch arm recycles the oldest.
+        // (`num17 = 1`, `Projectile.cs:53640-53643`), because the latch arm
+        // recycles the oldest.
         put(&mut w, 40, 33, 1);
         let mut sp = ProjectilePool::new();
         sp.spawn_hook(STATIC_HOOK, center, center + Vec2::new(0.0, 400.0), 16.0, 0, 0.0, 0, 1);
@@ -1267,11 +1327,13 @@ mod hook_multi_tests {
         for _ in 0..20 {
             tick(&mut sp, &mut w, center);
         }
-        assert_eq!(sp.hook_counts(0).1, 1, "one stays latched (num14 = 1)");
+        assert_eq!(sp.hook_counts(0).1, 1, "one stays latched (num17 = 1)");
     }
 
-    // `Player.cs:6353-6354` — the Fish Hook's two tables disagree (`num6 = 3`,
-    // `num14 = 2`): three may fly, two may latch, the third latch recycles.
+    // `Player.cs:6353-6362` — the Fish Hook's fire budget is `num6 = 3` (the
+    // 372 row is the no-op `num6 = 3`), while its attach cap is
+    // `Projectile.cs:53636-53639`'s `num17 = 2`: three may fly, two may latch,
+    // the third latch recycles (`num14 > num17`, `:53624-53667`).
     #[test]
     fn dw_3_3_the_fish_hooks_disagreeing_tables() {
         let mut w = crate::test_world_helpers::ground();
@@ -1289,7 +1351,7 @@ mod hook_multi_tests {
             tick(&mut pool, &mut w, center);
         }
         let (f, a) = pool.hook_counts(0);
-        assert_eq!(a, 2, "num14 = 2 keeps two latched (saw {f}/{a})");
+        assert_eq!(a, 2, "num17 = 2 keeps two latched (saw {f}/{a})");
     }
 
     // `Player.cs:6407-6416` — the Dual Hook's colour swap, and the asymmetry the
@@ -1301,7 +1363,7 @@ mod hook_multi_tests {
         // 73: num6 = 2 (special-cased). 74: falls through to the default 3.
         assert_eq!(fire_budget(DUAL_HOOK_BLUE).in_flight, 2);
         assert_eq!(fire_budget(DUAL_HOOK_RED).in_flight, 3, "74 keeps the default");
-        // Both share `num14 = 1` on the attach side.
+        // Both share the `num17 = 1` attach cap (`Projectile.cs:53644-53647`).
         let mut w = crate::test_world_helpers::ground();
         put(&mut w, 40, 33, 1);
         let center = Vec2::new(40.0 * 16.0, 30.0 * 16.0);
@@ -1311,7 +1373,7 @@ mod hook_multi_tests {
         for _ in 0..20 {
             tick(&mut pool, &mut w, center);
         }
-        assert_eq!(pool.hook_counts(0).1, 1, "num14 = 1 shared");
+        assert_eq!(pool.hook_counts(0).1, 1, "num17 = 1 shared");
     }
 
     // The registration is rebuilt in slot order every tick and a hook killed
@@ -1345,8 +1407,9 @@ mod hook_multi_tests {
         assert_eq!(n, 2, "the count follows the live set");
     }
 
-    // `Player.cs:22780-22907`: the pull averages every registered hook and the
-    // cap comes from `grappling[0]`'s type — a mixed pair uses the first's.
+    // `Player.cs:22926-23025` (`GetGrapplingForces`): the pull averages every
+    // registered hook and the cap comes from `grappling[0]`'s type — a mixed
+    // pair uses the first's.
     #[test]
     fn dw_4_3_the_pull_averages_them_and_caps_on_the_first() {
         let p0 = Vec2::new(100.0, 40.0);
@@ -1366,7 +1429,7 @@ mod hook_multi_tests {
         assert!(grapple_pull(&[], Vec2::ZERO, Vec2::ZERO).is_none());
     }
 
-    // `RemoveAllGrapplingHooks` (`Player.cs:33882-33886`): the jump-off kills
+    // `RemoveAllGrapplingHooks` (`Player.cs:33882-33894`): the jump-off kills
     // this owner's aiStyle-7 slots and nothing else.
     #[test]
     fn dw_3_6_the_remove_all_kills_only_the_owners_hooks() {

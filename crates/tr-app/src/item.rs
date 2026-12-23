@@ -1122,7 +1122,7 @@ pub(crate) const ITEM_GRAB_SPEED_MAX: f32 = 4.0;
 /// (`ApplySpawnOwnership`, `:296-330`), decremented per `UpdateItem`
 /// (`:450-453`). The old port's 0.35 s age gate had no C# counterpart:
 /// tile-break drops spawn `ReserveForLocalPlayer`, which in netMode 0 sets
-/// NO delay (`:300-303`).
+/// NO delay (`:304-314`).
 pub(crate) const DEFAULT_GRAB_DELAY: i32 = 100;
 /// `Player.PickupItem`'s heart family (`Player.cs:35392`): the Heart 58, the
 /// Candy Apple 1734 (Halloween) and the Candy Cane 1867 (Christmas) — the
@@ -1554,13 +1554,13 @@ pub struct ItemDrop {
     /// gate is [`Self::grab_delay_time`].
     pub age: f32,
     /// The spawn scatter's third draw (`Item.NewItem`'s velocity triplet,
-    /// Vanilla draws no positional bob
+    /// the port's pinned RNG order). Vanilla draws no positional bob
     /// (`Main.DrawItem` `Main.cs:39642-39838`); the field survives only to
     /// keep the spawn stream's draw count.
     pub phase: f32,
     /// `WorldItem.grabDelayTime` (`WorldItem.cs:26`): ticks the drop refuses
     /// every grabber (255) or one player; decremented per update
-    /// (`:441-444`).
+    /// (`:450-453`).
     pub grab_delay_time: i32,
     /// `WorldItem.grabDelayPlayer` (`WorldItem.cs:24`): the locked player
     /// index, 255 = all players (`GrabItems`' gate, `Player.cs:35243`).

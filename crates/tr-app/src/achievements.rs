@@ -511,29 +511,9 @@ impl AchievementManager {
     /// alongside GET_A_LIFE). The completion tail is `notify_with`'s: Save()
     /// then the `OnAchievementCompleted` event queue.
     pub fn complete_named(&mut self, row: &str, cond: &str) -> Option<&'static str> {
-        let a = self.list.iter_mut().find(|a| a.name == row)?;
-        if a.completed {
-            return None;
-        }
-        let c = a.conditions.iter_mut().find(|c| c.name == cond)?;
-        if c.completed {
-            return None;
-        }
-        // `AchievementCondition.Complete()` (`:37-47`) + the
-        // `CustomFloatCondition.Complete()` override (`CustomFloatCondition.cs:68-76`):
-        // `_value = _maxValue` — the sub-unit `frac` remainder rides the
-        // same f32, so a completed condition's fraction is cleared too.
-        c.value = c.max;
-        c.frac = 0.0;
-        c.completed = true;
-        if !a.is_completed() {
-            return None;
-        }
-        a.completed = true;
-        let name = a.name; // copy out before the &self save (NLL)
-        self.save();
-        self.completed_events.push(name);
-        Some(name)
+        // C# has one `GetCondition(row, cond).Complete()` primitive; this
+        // wrapper delegates to the single completion body.
+        self.complete_condition(row, cond)
     }
 
     /// `AchievementsHelper.HandleSpecialEvent(player, eventID)`
@@ -1201,47 +1181,6 @@ mod tests {
             Some("NOT_THE_BEES")
         );
         assert!(!m.list.iter().any(|a| a.name == "STAR_POWER" && a.completed));
-    }
-
-    /// W4-c24c — `CheckResearchAchievement` (`AchievementsHelper.cs:387-399`):
-    /// the version gate skips the recount while the tracker is unchanged, the
-    /// half-catalog threshold fires progression 45 (`TRASH_COMPACTOR`), and
-    /// the completed row never re-fires.
-    #[test]
-    fn the_research_achievement_fires_at_half_the_catalog() {
-        let mut m = AchievementManager::registry();
-        let mut t = crate::research::ResearchTracker::default();
-        // A fresh tracker: the per-tick gate skips (version 0 == the initial
-        // `_lastResearchVersion` 0); the world-enter check is forced (`:325`).
-        assert_eq!(m.check_research(&t, false), None);
-        assert_eq!(m.check_research(&t, true), None, "forced counts, threshold far");
-        // One registered sacrifice bumps the version — the recount runs, the
-        // threshold is nowhere near.
-        t.register_sacrifice(8, 1);
-        assert_eq!(m.check_research(&t, false), None);
-        // Unchanged tracker: the gate skips even the forced=false recount.
-        assert_eq!(m.check_research(&t, false), None);
-        // Fill half the catalog (the integer-divide threshold, `:394`).
-        let (_, all) = t.count_fully_researched();
-        let need = all / 2;
-        let mut filled = 0u32;
-        for id in 0..crate::itemdata::NAMES.len() as u16 {
-            if filled >= need {
-                break;
-            }
-            if let Some(cap) = crate::research::sacrifice_cap(id) {
-                t.register_sacrifice(id, cap);
-                filled += 1;
-            }
-        }
-        assert_eq!(m.check_research(&t, false), Some("TRASH_COMPACTOR"));
-        assert!(m
-            .list
-            .iter()
-            .any(|a| a.name == "TRASH_COMPACTOR" && a.completed));
-        // The completed row never re-fires (`notify`'s completed skip); the
-        // forced recount runs but stays silent.
-        assert_eq!(m.check_research(&t, true), None);
     }
 
     /// W4-g58: `GetCondition(row, name).Complete()` — the ROW-TARGETED

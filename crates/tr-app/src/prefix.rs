@@ -584,6 +584,26 @@ pub fn roll_prefix<T: PrefixRandom + ?Sized>(
     }
 }
 
+/// `Item.Prefix(int)`'s saved-prefix arm (`Item.cs:498-613`) for the `.plr`
+/// load walk (`Player.Deserialize` calls `Prefix(fileIO.ReadByte())` on every
+/// armor/dye/inventory/misc/bank/bank4/loadout/temp/refund slot): `0` and a
+/// non-prefixable kind (`!CanHavePrefixes`, `:509-512`) carry no prefix and
+/// take no draw; a positive byte rides when
+/// `TryGetPrefixStatMultipliersForItem` (`:558`) accepts it (identity or a
+/// visible rounded change -> no RNG) and is re-rolled through the
+/// `while (flag)` loop (`Next(4)` zero arm + `RollAPrefix`, `:535-568`) on
+/// the load-time `Main.rand` stream when it has no effect on the item.
+pub(crate) fn apply_loaded_prefix<T: PrefixRandom + ?Sized>(
+    kind: u16,
+    prefix: u8,
+    rng: &mut T,
+) -> u8 {
+    if prefix == 0 || !can_have_prefixes(kind) {
+        return 0;
+    }
+    roll_prefix(kind, i32::from(prefix), rng) as u8
+}
+
 /// `Item.Prefix`'s multiplier block (`Item.cs:570-611`) applied to a LIVE
 /// item stats snapshot — the C# mutates the `Item` fields in place.
 fn apply_prefix_stats(live: &mut PrefixedStats, prefix: u16) {
@@ -805,6 +825,30 @@ pub(crate) fn reforge_rainbow_rod_hit_draws(rng: &mut UnifiedRandom) {
 fn reforge_best_reforge_particle_draws(rng: &mut UnifiedRandom) {
     for _ in 0..8 {
         reforge_circular_draws(rng); // :3075
+    }
+}
+
+/// `UIWorldCreation.OnFinishedSettingSeed`'s secret-seed unlock burst
+/// (`UIWorldCreation.cs:854-889`, c2274): `NextVector2Circular(5,5)` (2 draws)
+/// then `Spawn_RainbowRodHit` (`:856`, 272 draws), the second
+/// `Spawn_RainbowRodHit` only when `_goBackTarget != this` (`:861-868`, the
+/// keyboard came from the Advanced tab), the same pair with `vector3`
+/// (`:869-882`), then three `Spawn_BestReforge` (`:883-889`, 16 draws each).
+/// Draw-only: the port has no `SeedParticleSystem`; the `Main.rand` stream
+/// still advances like the C#.
+pub(crate) fn secret_seed_particle_draws(rng: &mut UnifiedRandom, two_sided: bool) {
+    reforge_circular_draws(rng); // :855 — NextVector2Circular(5,5)
+    reforge_rainbow_rod_hit_draws(rng); // :856
+    if two_sided {
+        reforge_rainbow_rod_hit_draws(rng); // :863
+    }
+    reforge_circular_draws(rng); // :869 — NextVector2Circular(5,5)
+    reforge_rainbow_rod_hit_draws(rng); // :870
+    if two_sided {
+        reforge_rainbow_rod_hit_draws(rng); // :877
+    }
+    for _ in 0..3 {
+        reforge_best_reforge_particle_draws(rng); // :885
     }
 }
 

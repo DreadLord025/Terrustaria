@@ -434,6 +434,48 @@ pub fn replace_tile_commit(
     }
 }
 
+/// The write phase of [`replace_tile_commit`] with
+/// `ReplaceTile_EliminateNaturalExtras` already run by the caller: the net-17
+/// reader replays each extra `KillTile(x, y±1)` in full `KillTile` order
+/// (cue -> dust -> bait -> drops -> clear/reframe, `WorldGen.cs:63263-63270`,
+/// `:64186`/`:64328-64332`/`:64489-64493`) BEFORE this target write
+/// (`:63220-63221`), so the extras cannot be folded into the commit. The
+/// single arm performs `do_actual_replacement_single` without the extras
+/// clear; the chest/dresser/campfire area arms never kill extras (the C#
+/// `_Area` branch, `:63274-63294`) and are unchanged.
+pub fn replace_tile_commit_write(
+    world: &mut World,
+    plan: &mut ReplaceOutcome,
+    target: u16,
+    style: i32,
+    chest_holds_items: impl Fn(i32, i32) -> bool + Copy,
+    rainbow_sand: bool,
+    tenth_anniversary_plain: bool,
+) {
+    let (ax, ay) = (plan.x, plan.y);
+    if td::SET_BASIC_CHEST.has(target) {
+        do_actual_replacement_area(world, target, style, ax, ay, 2, 2, 0, 0);
+    } else if td::SET_BASIC_DRESSER.has(target) {
+        do_actual_replacement_area(world, target, style, ax, ay, 3, 2, 0, 0);
+    } else if td::SET_CAMPFIRES.has(target) {
+        let offset_y = if plan.old.frame_y >= 36 { 36 } else { 0 };
+        do_actual_replacement_area(world, target, style, ax, ay, 3, 2, 0, offset_y);
+    } else {
+        do_actual_replacement_single(
+            world,
+            target,
+            style,
+            plan.origin_x,
+            plan.origin_y,
+            ax,
+            ay,
+            chest_holds_items,
+            rainbow_sand,
+            tenth_anniversary_plain,
+        );
+    }
+}
+
 /// The one-call form: prepare + commit, no tails (the dust/sound/drop/
 /// fossil/rigged seams run only through the split phases' caller).
 pub fn replace_tile(
@@ -549,6 +591,50 @@ pub fn replace_tile_write(
 /// the stalactite/stalagmite 165 frame rows). The kills are plain
 /// `KillTile(x, y┬▒1)` тАФ the full cascade + sounds + drops, app-resolved
 /// through `Replaced::extras_kills`.
+/// `ReplaceTile_EliminateNaturalExtras`' per-side gate
+/// (`WorldGen.cs:63263`/`:63267`): `dy` is -1 (the cell above) or 1 (the
+/// cell below). True when `(x, y + dy)` is an active natural-extra tile the
+/// replacement kills; reads the world only. `x < 2 || x >= width - 2 ||
+/// y < 2 || y >= height - 2` is `InWorld(x, y, 2)` (`:63261`).
+pub fn natural_extra_qualifies(world: &World, x: i32, y: i32, dy: i32) -> bool {
+    if x < 2 || x >= world.width - 2 || y < 2 || y >= world.height - 2 {
+        return false;
+    }
+    let Some(t) = world.tile(x, y + dy) else {
+        return false;
+    };
+    if !t.active() {
+        return false;
+    }
+    match dy {
+        -1 => {
+            td::SET_REPLACE_TILE_BREAK_UP.has(t.kind)
+                || (t.kind == 165 && matches!(t.frame_y, 36 | 54 | 90))
+        }
+        1 => {
+            td::SET_REPLACE_TILE_BREAK_DOWN.has(t.kind)
+                || (t.kind == 165 && matches!(t.frame_y, 0 | 18 | 72))
+        }
+        _ => false,
+    }
+}
+
+/// One side of `ReplaceTile_EliminateNaturalExtras`
+/// (`WorldGen.cs:63263-63270`): the C# `KillTile(x, y + dy)` (`:63265` above,
+/// `:63269` below). `None` when the side does not qualify (no kill ran).
+pub fn eliminate_natural_extra(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    dy: i32,
+    rng: &mut UnifiedRandom,
+) -> Option<(i32, i32, TileKill)> {
+    if !natural_extra_qualifies(world, x, y, dy) {
+        return None;
+    }
+    kill_tile(world, x, y + dy, false, rng).map(|k| (x, y + dy, k))
+}
+
 fn eliminate_natural_extras_kills(
     world: &mut World,
     x: i32,
@@ -556,28 +642,11 @@ fn eliminate_natural_extras_kills(
     rng: &mut UnifiedRandom,
 ) -> Vec<(i32, i32, TileKill)> {
     let mut kills = Vec::new();
-    if x < 2 || x >= world.width - 2 || y < 2 || y >= world.height - 2 {
-        return kills;
+    if let Some(k) = eliminate_natural_extra(world, x, y, -1, rng) {
+        kills.push(k);
     }
-    if let Some(up) = world.tile(x, y - 1) {
-        if up.active()
-            && (td::SET_REPLACE_TILE_BREAK_UP.has(up.kind)
-                || (up.kind == 165 && matches!(up.frame_y, 36 | 54 | 90)))
-        {
-            if let Some(k) = kill_tile(world, x, y - 1, false, rng) {
-                kills.push((x, y - 1, k));
-            }
-        }
-    }
-    if let Some(down) = world.tile(x, y + 1) {
-        if down.active()
-            && (td::SET_REPLACE_TILE_BREAK_DOWN.has(down.kind)
-                || (down.kind == 165 && matches!(down.frame_y, 0 | 18 | 72)))
-        {
-            if let Some(k) = kill_tile(world, x, y + 1, false, rng) {
-                kills.push((x, y + 1, k));
-            }
-        }
+    if let Some(k) = eliminate_natural_extra(world, x, y, 1, rng) {
+        kills.push(k);
     }
     kills
 }

@@ -255,6 +255,34 @@ fn drop_request(item: i32, stack: i32, scattered: bool) -> DropRequest {
     }
 }
 
+/// The `CommonCode.DropItemFromNPC` emit sink. C# calls `Item.NewItem`
+/// (seasonal remap, prefix, velocity draws) INLINE at the moment a rule
+/// resolves (`ItemDropResolver.cs:14-36`), so a caller that must keep the
+/// `UpdateNPCs` stream order passes an emitting sink: `push` runs the drop
+/// spawn right then, before the resolver rolls the next rule/chain (or the
+/// next `DropOneByOne` chunk / coin tier). `Vec<DropRequest>` collects the
+/// requests for tests and report-only callers.
+pub trait DropSink {
+    fn push(&mut self, req: DropRequest, rng: &mut dyn DropRng);
+}
+
+impl DropSink for Vec<DropRequest> {
+    fn push(&mut self, req: DropRequest, _rng: &mut dyn DropRng) {
+        Vec::push(self, req);
+    }
+}
+
+/// The closure sink: `EmitSink(|req, rng| ...)` emits the drop inline. The
+/// engine hands back the same stream as `rng` so the sink's `Item.NewItem`
+/// draws interleave with the rule rolls exactly like C#'s `Main.rand`.
+pub struct EmitSink<F: FnMut(DropRequest, &mut dyn DropRng)>(pub F);
+
+impl<F: FnMut(DropRequest, &mut dyn DropRng)> DropSink for EmitSink<F> {
+    fn push(&mut self, req: DropRequest, rng: &mut dyn DropRng) {
+        (self.0)(req, rng);
+    }
+}
+
 /// `ItemDropAttemptResult` + `ItemDropAttemptResultState`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DropResultState {
@@ -414,12 +442,12 @@ pub trait ItemDropRule: AsChains + Send + Sync {
     fn try_dropping_item(
         &self,
         info: &mut DropAttemptInfo,
-        out: &mut Vec<DropRequest>,
+        out: &mut dyn DropSink,
     ) -> DropAttemptResult;
     fn try_nested(
         &self,
         _info: &mut DropAttemptInfo,
-        _out: &mut Vec<DropRequest>,
+        _out: &mut dyn DropSink,
     ) -> Option<DropAttemptResult> {
         None
     }
@@ -429,7 +457,7 @@ pub trait ItemDropRule: AsChains + Send + Sync {
 pub fn resolve_rule(
     rule: &dyn ItemDropRule,
     info: &mut DropAttemptInfo,
-    out: &mut Vec<DropRequest>,
+    out: &mut dyn DropSink,
 ) -> DropAttemptResult {
     if !rule.can_drop(info) {
         let result = DropAttemptResult {
@@ -450,7 +478,7 @@ fn resolve_chains(
     chains: &[ChainRule],
     info: &mut DropAttemptInfo,
     parent: &DropAttemptResult,
-    out: &mut Vec<DropRequest>,
+    out: &mut dyn DropSink,
 ) {
     for chain in chains {
         if chain.kind.can_chain_into(parent) {
@@ -569,7 +597,7 @@ pub fn try_dropping(
     db: &ItemDropDatabase,
     net_id: i32,
     info: &mut DropAttemptInfo,
-    out: &mut Vec<DropRequest>,
+    out: &mut dyn DropSink,
 ) {
     // `GetRulesForNPCID(includeGlobalDrops = true)`: the globals first.
     for rule in &db.globals {
@@ -699,7 +727,7 @@ pub fn drop_money(
     midas: bool,
     blood_moon: bool,
     extra_value: f32,
-    out: &mut Vec<DropRequest>,
+    out: &mut dyn DropSink,
 ) {
     let mut num = 0f32;
     // The luck double-roll: `NextFloat() < |luck|` rolls twice; positive luck
@@ -766,10 +794,10 @@ pub fn drop_money(
             let mut stack = count;
             while stack > 999 {
                 stack -= 999;
-                out.push(drop_request(74, 999, false));
+                out.push(drop_request(74, 999, false), &mut *rng);
             }
             num -= (1_000_000 * count) as f32;
-            out.push(drop_request(74, stack, false));
+            out.push(drop_request(74, stack, false), &mut *rng);
         } else if num > 10_000.0 {
             let mut count = (num / 10_000.0) as i32;
             if count > 50 && rng.next_range(0, 5) == 0 {
@@ -779,7 +807,7 @@ pub fn drop_money(
                 count /= rng.next_range(0, 3) + 1;
             }
             num -= (10_000 * count) as f32;
-            out.push(drop_request(73, count, false));
+            out.push(drop_request(73, count, false), &mut *rng);
         } else if num > 100.0 {
             let mut count = (num / 100.0) as i32;
             if count > 50 && rng.next_range(0, 5) == 0 {
@@ -789,7 +817,7 @@ pub fn drop_money(
                 count /= rng.next_range(0, 3) + 1;
             }
             num -= (100 * count) as f32;
-            out.push(drop_request(72, count, false));
+            out.push(drop_request(72, count, false), &mut *rng);
         } else {
             let mut count = num as i32;
             if count > 50 && rng.next_range(0, 5) == 0 {
@@ -802,7 +830,7 @@ pub fn drop_money(
                 count = 1;
             }
             num -= count as f32;
-            out.push(drop_request(71, count, false));
+            out.push(drop_request(71, count, false), &mut *rng);
         }
     }
 }
@@ -841,7 +869,7 @@ impl ItemDropRule for DropNothing {
     fn try_dropping_item(
         &self,
         _info: &mut DropAttemptInfo,
-        _out: &mut Vec<DropRequest>,
+        _out: &mut dyn DropSink,
     ) -> DropAttemptResult {
         // `DropNothing.TryDroppingItem` (`DropNothing.cs:19-25`) reports
         // `DoesntFillConditions`, not `FailedRandomRoll` (the resolver reaches
@@ -917,7 +945,7 @@ impl ItemDropRule for CommonDrop {
     fn try_dropping_item(
         &self,
         info: &mut DropAttemptInfo,
-        out: &mut Vec<DropRequest>,
+        out: &mut dyn DropSink,
     ) -> DropAttemptResult {
         // `CommonDrop.TryDroppingItem`: the stack range is inclusive of the
         // maximum (`Next(min, max + 1)`). The luck variants swap the scaled
@@ -933,7 +961,7 @@ impl ItemDropRule for CommonDrop {
         };
         if roll < self.chance_numerator {
             let stack = info.rng.next_range(self.amount_min, self.amount_max + 1);
-            out.push(drop_request(self.item, stack, false));
+            out.push(drop_request(self.item, stack, false), &mut *info.rng);
             DropAttemptResult {
                 state: DropResultState::Success,
             }
@@ -993,7 +1021,7 @@ impl ItemDropRule for CommonDropWithRerolls {
     fn try_dropping_item(
         &self,
         info: &mut DropAttemptInfo,
-        out: &mut Vec<DropRequest>,
+        out: &mut dyn DropSink,
     ) -> DropAttemptResult {
         let times = self.rerolls + 1;
         let mut flag = false;
@@ -1002,7 +1030,7 @@ impl ItemDropRule for CommonDropWithRerolls {
         }
         if flag {
             let stack = info.rng.next_range(self.amount_min, self.amount_max + 1);
-            out.push(drop_request(self.item, stack, false));
+            out.push(drop_request(self.item, stack, false), &mut *info.rng);
             DropAttemptResult {
                 state: DropResultState::Success,
             }
@@ -1069,7 +1097,7 @@ impl ItemDropRule for OneFromOptionsDrop {
     fn try_dropping_item(
         &self,
         info: &mut DropAttemptInfo,
-        out: &mut Vec<DropRequest>,
+        out: &mut dyn DropSink,
     ) -> DropAttemptResult {
         // `OneFromOptionsNotScaledWithLuckDropRule.cs:30` draws a plain
         // `Next(chanceDenominator)` — no luck float, no scaled range.
@@ -1081,7 +1109,7 @@ impl ItemDropRule for OneFromOptionsDrop {
         if roll < self.chance_numerator {
             let pick = info.rng.next_range(0, self.options.len() as i32);
             if let Some(item) = self.options.get(pick as usize) {
-                out.push(drop_request(*item, 1, false));
+                out.push(drop_request(*item, 1, false), &mut *info.rng);
             }
             DropAttemptResult {
                 state: DropResultState::Success,
@@ -1160,7 +1188,7 @@ impl ItemDropRule for ItemDropWithCondition {
     fn try_dropping_item(
         &self,
         info: &mut DropAttemptInfo,
-        out: &mut Vec<DropRequest>,
+        out: &mut dyn DropSink,
     ) -> DropAttemptResult {
         // `ItemDropWithConditionRule.TryDroppingItem` inherits
         // `CommonDrop.TryDroppingItem` (`CommonDrop.cs:34-48`) and does NOT
@@ -1169,7 +1197,7 @@ impl ItemDropRule for ItemDropWithCondition {
         // condition's RNG twice (e.g. the moon trophy gates).
         if roll_luck(info.rng, info.luck, self.chance_denominator) < self.chance_numerator {
             let stack = info.rng.next_range(self.amount_min, self.amount_max + 1);
-            out.push(drop_request(self.item, stack, false));
+            out.push(drop_request(self.item, stack, false), &mut *info.rng);
             DropAttemptResult {
                 state: DropResultState::Success,
             }
@@ -1226,7 +1254,7 @@ impl ItemDropRule for DropBasedOnExpertMode {
     fn try_dropping_item(
         &self,
         _info: &mut DropAttemptInfo,
-        _out: &mut Vec<DropRequest>,
+        _out: &mut dyn DropSink,
     ) -> DropAttemptResult {
         // The C# nested rules' plain `TryDroppingItem` reports DidNotRunCode —
         // the resolver only reaches them through `try_nested`.
@@ -1244,7 +1272,7 @@ impl ItemDropRule for DropBasedOnExpertMode {
     fn try_nested(
         &self,
         info: &mut DropAttemptInfo,
-        out: &mut Vec<DropRequest>,
+        out: &mut dyn DropSink,
     ) -> Option<DropAttemptResult> {
         Some(if info.is_expert {
             resolve_rule(self.expert.as_ref(), info, out)
@@ -1293,7 +1321,7 @@ impl ItemDropRule for DropBasedOnMasterMode {
     fn try_dropping_item(
         &self,
         _info: &mut DropAttemptInfo,
-        _out: &mut Vec<DropRequest>,
+        _out: &mut dyn DropSink,
     ) -> DropAttemptResult {
         // The C# nested rules' plain `TryDroppingItem` reports DidNotRunCode —
         // the resolver only reaches them through `try_nested`.
@@ -1311,7 +1339,7 @@ impl ItemDropRule for DropBasedOnMasterMode {
     fn try_nested(
         &self,
         info: &mut DropAttemptInfo,
-        out: &mut Vec<DropRequest>,
+        out: &mut dyn DropSink,
     ) -> Option<DropAttemptResult> {
         Some(if info.is_master {
             resolve_rule(self.master.as_ref(), info, out)
@@ -1389,7 +1417,7 @@ impl ItemDropRule for DropLocalPerClientAndResetsMoney {
     fn try_dropping_item(
         &self,
         info: &mut DropAttemptInfo,
-        out: &mut Vec<DropRequest>,
+        out: &mut dyn DropSink,
     ) -> DropAttemptResult {
         // `DropLocalPerClientAndResetsNPCMoneyTo0.TryDroppingItem`
         // (`DropLocalPerClient...cs:22-36`): the gate is the PLAIN
@@ -1399,12 +1427,15 @@ impl ItemDropRule for DropLocalPerClientAndResetsMoney {
         // consumption must not depend on the killer's luck.
         if info.rng.next_range(0, self.chance_denominator) < 1 {
             let stack = info.rng.next_range(self.amount_min, self.amount_max + 1);
-            out.push(DropRequest {
-                item: self.item,
-                stack,
-                scattered: false,
-                resets_money: true,
-            });
+            out.push(
+                DropRequest {
+                    item: self.item,
+                    stack,
+                    scattered: false,
+                    resets_money: true,
+                },
+                &mut *info.rng,
+            );
             DropAttemptResult {
                 state: DropResultState::Success,
             }
@@ -1470,7 +1501,7 @@ impl ItemDropRule for DropOneByOne {
     fn try_dropping_item(
         &self,
         info: &mut DropAttemptInfo,
-        out: &mut Vec<DropRequest>,
+        out: &mut dyn DropSink,
     ) -> DropAttemptResult {
         let p = &self.params;
         if roll_luck(info.rng, info.luck, p.chance_denominator) < p.chance_numerator {
@@ -1483,7 +1514,11 @@ impl ItemDropRule for DropOneByOne {
                 p.max_stack_per_chunk_base + info.active_players as i32 * p.bonus_max_per_player;
             for _ in 0..count {
                 let stack = info.rng.next_range(min_stack, max_stack + 1);
-                out.push(drop_request(self.item, stack, true));
+                // `DropOneByOne.cs:52-55`: each chunk's `DropItemFromNPC`
+                // (`Item.NewItem`) runs inline right after its stack draw, so
+                // its scatter/seasonal/prefix/velocity draws precede the next
+                // chunk's `Next(minStack, maxStack + 1)`.
+                out.push(drop_request(self.item, stack, true), &mut *info.rng);
             }
             DropAttemptResult {
                 state: DropResultState::Success,
@@ -1541,7 +1576,7 @@ impl ItemDropRule for DropBasedOnExtraGel {
     fn try_dropping_item(
         &self,
         _info: &mut DropAttemptInfo,
-        _out: &mut Vec<DropRequest>,
+        _out: &mut dyn DropSink,
     ) -> DropAttemptResult {
         // The C# nested rules' plain `TryDroppingItem` reports DidNotRunCode —
         // the resolver only reaches them through `try_nested`.
@@ -1559,7 +1594,7 @@ impl ItemDropRule for DropBasedOnExtraGel {
     fn try_nested(
         &self,
         info: &mut DropAttemptInfo,
-        out: &mut Vec<DropRequest>,
+        out: &mut dyn DropSink,
     ) -> Option<DropAttemptResult> {
         Some(if info.extra_gel {
             resolve_rule(self.extra.as_ref(), info, out)
@@ -2251,7 +2286,7 @@ impl ItemDropRule for LeadingConditionRule {
     fn try_dropping_item(
         &self,
         _info: &mut DropAttemptInfo,
-        _out: &mut Vec<DropRequest>,
+        _out: &mut dyn DropSink,
     ) -> DropAttemptResult {
         DropAttemptResult {
             state: DropResultState::Success,
@@ -2303,7 +2338,7 @@ impl ItemDropRule for DropPerPlayerOnThePlayer {
     fn try_dropping_item(
         &self,
         info: &mut DropAttemptInfo,
-        out: &mut Vec<DropRequest>,
+        out: &mut dyn DropSink,
     ) -> DropAttemptResult {
         // The condition rides the rule itself (the C# passes it to the
         // constructor; `CanDrop` folds it in).
@@ -2336,12 +2371,15 @@ impl ItemDropRule for DropPerPlayerOnThePlayer {
         for _ in 0..info.active_players {
             if info.rng.next_range(0, self.chance_denominator.max(1)) < 1 {
                 hit = true;
-                out.push(DropRequest {
-                    item: self.item,
-                    stack,
-                    scattered: false,
-                    resets_money: true,
-                });
+                out.push(
+                    DropRequest {
+                        item: self.item,
+                        stack,
+                        scattered: false,
+                        resets_money: true,
+                    },
+                    &mut *info.rng,
+                );
             }
         }
         // `CommonCode.cs:55` zeroes `npc.value` on the unconditional tail,
@@ -2350,12 +2388,15 @@ impl ItemDropRule for DropPerPlayerOnThePlayer {
         // skipped by the drop loop, exactly like `DropItemFromNPC`'s
         // `itemId > 0` guard).
         if !hit {
-            out.push(DropRequest {
-                item: 0,
-                stack: 0,
-                scattered: false,
-                resets_money: true,
-            });
+            out.push(
+                DropRequest {
+                    item: 0,
+                    stack: 0,
+                    scattered: false,
+                    resets_money: true,
+                },
+                &mut *info.rng,
+            );
         }
         DropAttemptResult {
             state: DropResultState::Success,
@@ -2407,7 +2448,7 @@ impl ItemDropRule for OneFromRulesRule {
     fn try_dropping_item(
         &self,
         info: &mut DropAttemptInfo,
-        out: &mut Vec<DropRequest>,
+        out: &mut dyn DropSink,
     ) -> DropAttemptResult {
         // `OneFromRulesRule.TryDroppingItem` (`OneFromRulesRule.cs:33-49`):
         // `rng.Next(chanceDenominator) == 0` gates, then `rng.Next(options.Length)`
@@ -2536,7 +2577,7 @@ impl ItemDropRule for SlimeBodyItemDropRule {
     fn try_dropping_item(
         &self,
         info: &mut DropAttemptInfo,
-        out: &mut Vec<DropRequest>,
+        out: &mut dyn DropSink,
     ) -> DropAttemptResult {
         // `TryDroppingItem` (`:23-34`): `itemId = (int)npc.ai[1]`, one
         // `Next(min, max + 1)` stack roll (the inclusive upper bound),
@@ -2545,7 +2586,7 @@ impl ItemDropRule for SlimeBodyItemDropRule {
         let item_id = info.npc.ai[1] as i32;
         let (min, max) = Self::get_drop_info(item_id);
         let stack = info.rng.next_range(min, max + 1);
-        out.push(drop_request(item_id, stack, false));
+        out.push(drop_request(item_id, stack, false), &mut *info.rng);
         DropAttemptResult {
             state: DropResultState::Success,
         }
@@ -2578,11 +2619,11 @@ impl ItemDropRule for StatueMimicItemDropRule {
     fn try_dropping_item(
         &self,
         info: &mut DropAttemptInfo,
-        out: &mut Vec<DropRequest>,
+        out: &mut dyn DropSink,
     ) -> DropAttemptResult {
         // `TryDroppingItem` (`:33-40`): the mapped item, stack 1, no roll.
         let item = statue_style_to_item(info.npc.ai[1] as i32);
-        out.push(drop_request(item, 1, false));
+        out.push(drop_request(item, 1, false), &mut *info.rng);
         DropAttemptResult {
             state: DropResultState::Success,
         }
@@ -2619,26 +2660,26 @@ impl ItemDropRule for MechBossSpawnersDropRule {
     fn try_dropping_item(
         &self,
         info: &mut DropAttemptInfo,
-        out: &mut Vec<DropRequest>,
+        out: &mut dyn DropSink,
     ) -> DropAttemptResult {
         // `TryDroppingItem` (`:25-51`): the three arms run in order — each
         // arm rolls `player.RollLuck(2500)` ONLY when its boss is un-downed
         // (`&&` short-circuits both languages); the first hit returns
         // Success and skips the rest; the fall-through is FailedRandomRoll.
         if !info.flags.downed_mech1 && roll_luck(info.rng, info.luck, 2500) == 0 {
-            out.push(drop_request(556, 1, false));
+            out.push(drop_request(556, 1, false), &mut *info.rng);
             return DropAttemptResult {
                 state: DropResultState::Success,
             };
         }
         if !info.flags.downed_mech2 && roll_luck(info.rng, info.luck, 2500) == 0 {
-            out.push(drop_request(544, 1, false));
+            out.push(drop_request(544, 1, false), &mut *info.rng);
             return DropAttemptResult {
                 state: DropResultState::Success,
             };
         }
         if !info.flags.downed_mech3 && roll_luck(info.rng, info.luck, 2500) == 0 {
-            out.push(drop_request(557, 1, false));
+            out.push(drop_request(557, 1, false), &mut *info.rng);
             return DropAttemptResult {
                 state: DropResultState::Success,
             };
@@ -2705,7 +2746,7 @@ impl ItemDropRule for FromOptionsWithoutRepeatsDropRule {
     fn try_dropping_item(
         &self,
         info: &mut DropAttemptInfo,
-        out: &mut Vec<DropRequest>,
+        out: &mut dyn DropSink,
     ) -> DropAttemptResult {
         // `TryDroppingItem` (`:25-46`): the temp list copies `dropIds`, then
         // `dropCount` iterations of `Next(list.Count)` over the SHRINKING
@@ -2718,7 +2759,7 @@ impl ItemDropRule for FromOptionsWithoutRepeatsDropRule {
             }
             let index = info.rng.next_range(0, available.len() as i32);
             let item = available[index as usize];
-            out.push(drop_request(item, 1, false));
+            out.push(drop_request(item, 1, false), &mut *info.rng);
             available.remove(index as usize);
         }
         DropAttemptResult {

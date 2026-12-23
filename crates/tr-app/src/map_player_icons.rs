@@ -343,12 +343,14 @@ pub(crate) fn remote_pin_player(world: &tr_core::World, rp: &PlayerNet) -> Playe
     p
 }
 
-/// `Main.DrawMiscMapIcons` (`Main.cs:56466-56471`): the three passes in
+/// `Main.DrawMiscMapIcons` (`Main.cs:58062-58067`): the three passes in
 /// order — the Potion-of-Return home portal, the exit portal, the last-hit
 /// golf ball. `map_top_left`/`map_offset` are the C#'s
 /// `mapTopLeft`/`mapX2Y2AndOff` pair (fullscreen: `Vector2.Zero` / the
 /// `num - 10*scale` origin; minimap: `(num12, num13)` / `(num3+num10,
-/// num4+num11)`). Returns the hovered marker's text.
+/// num4+num11)`) in RAW transform space; `fold` is `Main.MapScale` on the
+/// minimap (applied to the floored draw position/size) and `1.0` elsewhere
+/// (c6515/c6516). Returns the hovered marker's text.
 pub(crate) struct MiscIconInputs<'a> {
     pub player: Option<&'a Player>,
     /// `Main.LocalGolfState.GetLastHitBall()` — the re-validated snapshot
@@ -370,13 +372,16 @@ pub(crate) fn draw_misc_map_icons(
     fold: f32,
 ) -> Option<String> {
     let mut text = None;
+    // `Main.cs:57028-57029`: the minimap mouse is truncated into the raw
+    // transform space (`(int)(mouse / MapScale)`); `fold == 1.0` elsewhere.
+    let mouse = raw_hover_mouse(inputs.mouse, fold);
     // `DrawMapIcons_PotionOfReturnHomePosition` (`:58093-58115`).
     if let Some(p) = inputs.player {
         if let Some(home) = p.potion_of_return_home_position {
             if let Some(t) = draw_return_portal(
                 r, lookups, lookups.extra_175, home, p.height,
                 map_top_left, map_offset, clip, map_scale, draw_scale, fold,
-                inputs.mouse, "GameUI.PotionOfReturnHomePortal",
+                mouse, "GameUI.PotionOfReturnHomePortal",
             ) {
                 text = Some(t);
             }
@@ -386,7 +391,7 @@ pub(crate) fn draw_misc_map_icons(
             if let Some(t) = draw_return_portal(
                 r, lookups, lookups.extra_173, exit, p.height,
                 map_top_left, map_offset, clip, map_scale, draw_scale, fold,
-                inputs.mouse, "GameUI.PotionOfReturnExitPortal",
+                mouse, "GameUI.PotionOfReturnExitPortal",
             ) {
                 text = Some(t);
             }
@@ -396,7 +401,7 @@ pub(crate) fn draw_misc_map_icons(
     if let Some(ball) = inputs.golf_ball {
         if let Some(t) = draw_golf_marker(
             r, lookups, &ball, map_top_left, map_offset, clip, map_scale,
-            draw_scale, fold, inputs.mouse,
+            draw_scale, fold, mouse,
         ) {
             text = Some(t);
         }
@@ -404,11 +409,13 @@ pub(crate) fn draw_misc_map_icons(
     text
 }
 
-/// One Potion-of-Return portal (`Main.cs:56480-56490` / `:56501-56511`):
+/// One Potion-of-Return portal (`Main.cs:58069-58091` / `:58093-58115`):
 /// `((pos + (0, -height/2)) / 16 - mapTopLeft) * mapScale + offset`,
-/// FLOORED; the clip is `Rectangle.Contains(point)`; the sheet draws
-/// centred (`origin = size/2`) at `drawScale`, White; the hover is
-/// `Utils.CenteredRectangle(vector, size * drawScale)`.
+/// FLOORED IN RAW TRANSFORM SPACE (c6515); the clip is
+/// `Rectangle.Contains(point)` in that raw space; the sheet draws
+/// centred (`origin = size/2`) at `drawScale`, White, under the trailing
+/// `fold` (`Main.MapScale`) scale; the hover is
+/// `Utils.CenteredRectangle(vector, size * drawScale)` against the raw mouse.
 #[allow(clippy::too_many_arguments)]
 fn draw_return_portal(
     r: &mut SpriteRenderer,
@@ -421,14 +428,17 @@ fn draw_return_portal(
     clip: Option<[f32; 4]>,
     map_scale: f32,
     draw_scale: f32,
+    fold: f32,
     mouse: Vec2,
     hover_key: &str,
 ) -> Option<String> {
     let sheet = sheet?;
     let uv = lookups.hud_uv(Some(&sheet))?;
-    // `:56480`/`:56501`: `Utils.Floor` is `(int)` TRUNCATION toward zero
-    // (`Utils.cs:1702-1707` `vec.X = (int)vec.X`), NOT `Math.Floor` — the
+    // `:58079`/`:58103`: `Utils.Floor` is `(int)` TRUNCATION toward zero
+    // (`Utils.cs:1782-1787` `vec.X = (int)vec.X`), NOT `Math.Floor` — the
     // two differ for negative coordinates. W4-f29 fix F3 (research/140 §3).
+    // c6515: the floor runs in RAW transform space, before the
+    // `Matrix.CreateScale(MapScale)` batch scales the floored result.
     let v = utils_floor([
         ((pos.0) / 16.0 - map_top_left[0]) * map_scale + map_offset[0],
         ((pos.1 - player_height / 2.0) / 16.0 - map_top_left[1]) * map_scale + map_offset[1],
@@ -440,9 +450,14 @@ fn draw_return_portal(
     }
     let size = [sheet.width as f32, sheet.height as f32];
     let drawn = [size[0] * draw_scale, size[1] * draw_scale];
+    let scaled_pos = [v[0] * fold, v[1] * fold];
+    let scaled_size = [drawn[0] * fold, drawn[1] * fold];
     r.push_ui_sprite(
-        [v[0] - drawn[0] * 0.5, v[1] - drawn[1] * 0.5],
-        drawn,
+        [
+            scaled_pos[0] - scaled_size[0] * 0.5,
+            scaled_pos[1] - scaled_size[1] * 0.5,
+        ],
+        scaled_size,
         uv,
         [1.0; 4],
     );
@@ -452,11 +467,12 @@ fn draw_return_portal(
     None
 }
 
-/// The last-hit golf ball (`Main.cs:56515-56539`): `Extra_176` (the flag
+/// The last-hit golf ball (`Main.cs:58117-58144`): `Extra_176` (the flag
 /// marker) then the ball's own `Projectile[type]` frame 0, both centred on
-/// the floored transform of `ball.Center`; the hover rect is the MARKER's
-/// (`rectangle2` is captured before the ball draw, `:56528`), the text is
-/// `Projectile.Name` (`Projectile.cs:526` → `Lang.GetProjectileName`).
+/// the floored transform of `ball.Center` in RAW transform space (c6515);
+/// the hover rect is the MARKER's (`rectangle2` is captured before the ball
+/// draw, `:58133`), the text is `Projectile.Name` (`Projectile.cs:526` →
+/// `Lang.GetProjectileName`).
 #[allow(clippy::too_many_arguments)]
 fn draw_golf_marker(
     r: &mut SpriteRenderer,
@@ -467,9 +483,10 @@ fn draw_golf_marker(
     clip: Option<[f32; 4]>,
     map_scale: f32,
     draw_scale: f32,
+    fold: f32,
     mouse: Vec2,
 ) -> Option<String> {
-    // `:56522`: `Utils.Floor` = `(int)` truncation, not `Math.Floor`
+    // `:58127`: `Utils.Floor` = `(int)` truncation, not `Math.Floor`
     // (W4-f29 fix F3, research/140 §3).
     let v = utils_floor([
         (ball.center.x / 16.0 - map_top_left[0]) * map_scale + map_offset[0],
@@ -484,18 +501,26 @@ fn draw_golf_marker(
     let uv = lookups.hud_uv(Some(&sheet))?;
     let size = [sheet.width as f32, sheet.height as f32];
     let drawn = [size[0] * draw_scale, size[1] * draw_scale];
+    let scaled_pos = [v[0] * fold, v[1] * fold];
+    let scaled_size = [drawn[0] * fold, drawn[1] * fold];
     r.push_ui_sprite(
-        [v[0] - drawn[0] * 0.5, v[1] - drawn[1] * 0.5],
-        drawn,
+        [
+            scaled_pos[0] - scaled_size[0] * 0.5,
+            scaled_pos[1] - scaled_size[1] * 0.5,
+        ],
+        scaled_size,
         uv,
         [1.0; 4],
     );
     let hover = centered_rect(v, drawn);
-    // `:56529-56532`: the ball's own texture, `value.Frame()` = frame 0.
+    // `:58134-58137`: the ball's own texture, `value.Frame()` = frame 0.
     if let Some((buv, bw, bh)) = lookups.proj_frame(ball.kind as u16, 0) {
-        let bs = [bw * draw_scale, bh * draw_scale];
+        let bs = [bw * draw_scale * fold, bh * draw_scale * fold];
         r.push_ui_sprite(
-            [v[0] - bs[0] * 0.5, v[1] - bs[1] * 0.5],
+            [
+                scaled_pos[0] - bs[0] * 0.5,
+                scaled_pos[1] - bs[1] * 0.5,
+            ],
             bs,
             buv,
             [1.0; 4],
@@ -507,17 +532,30 @@ fn draw_golf_marker(
     None
 }
 
-/// `RevengeMarker.DrawMapIcon` (`CoinLossRevengeSystem.cs:252-266`): the
+/// `CoinLossRevengeSystem.cs:275-289`: the coin tier ladder — `< 100`
+/// copper, `< 10000` silver, `>= 1000000` platinum, else gold.
+fn revenge_coin_tier(coins: u64) -> usize {
+    if coins < 100 {
+        0
+    } else if coins < 10_000 {
+        1
+    } else if coins >= 1_000_000 {
+        3
+    } else {
+        2
+    }
+}
+
+/// `RevengeMarker.DrawMapIcon` (`CoinLossRevengeSystem.cs:265-290`): the
 /// coin tier picks the sheet — `< 100` copper, `< 10000` silver,
-/// `>= 1000000` platinum, else gold (`:262`; the `MapDeath` assignment at
-/// `:261` is dead) — frame `(1, 8)` row 0, centred at `drawScale`, White.
+/// `>= 1000000` platinum, else gold (`:275-289`; the `MapDeath` assignment at
+/// `:272` is dead) — frame `(1, 8)` row 0, centred at `drawScale`, White.
 /// The sheet is `TextureAssets.Coin[tier]`, the 1x8 ANIMATION strip
 /// (`AssetInitializer.cs:369`), NOT the `Item_71..74` inventory icon —
-/// W4-f29 fix F4 (research/140 §3). The clip is the transformed
-/// (UNFLOORED) position's `ToPoint`; the hover is `Utils.CenteredRectangle`.
+/// W4-f29 fix F4 (research/140 §3). The clip and hover run in RAW transform
+/// space against the raw mouse (`:271-273`/`:289`); the draw is scaled by
+/// the trailing `fold` (`Main.MapScale`, c6515/c6516).
 /// Returns the hover answer.
-/// The clip is the transformed (UNFLOORED) position's `ToPoint`; the
-/// hover is `Utils.CenteredRectangle`. Returns the hover answer.
 pub(crate) fn draw_revenge_map_icon(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -527,6 +565,7 @@ pub(crate) fn draw_revenge_map_icon(
     clip: Option<[f32; 4]>,
     map_scale: f32,
     draw_scale: f32,
+    fold: f32,
     mouse: Vec2,
 ) -> bool {
     let v = [
@@ -538,17 +577,9 @@ pub(crate) fn draw_revenge_map_icon(
             return false;
         }
     }
-    let tier = if marker.coins_value < 100 {
-        0
-    } else if marker.coins_value < 10_000 {
-        1
-    } else if marker.coins_value >= 1_000_000 {
-        3
-    } else {
-        2
-    };
+    let tier = revenge_coin_tier(marker.coins_value.max(0) as u64);
     // `TextureAssets.Coin[tier]` — the animation strip, not Item_71..74
-    // (`CoinLossRevengeSystem.cs:262`, W4-f29 fix F4).
+    // (`CoinLossRevengeSystem.cs:277`/`:281`/`:285`, W4-f29 fix F4).
     let Some(sheet) = lookups.coin_anim[tier] else {
         return false;
     };
@@ -557,16 +588,21 @@ pub(crate) fn draw_revenge_map_icon(
     let uv = lookups.health_bar_uv(&sheet, 0, 0, sheet.width, fh);
     let size = [sheet.width as f32, fh as f32];
     let drawn = [size[0] * draw_scale, size[1] * draw_scale];
+    let scaled_pos = [v[0] * fold, v[1] * fold];
+    let scaled_size = [drawn[0] * fold, drawn[1] * fold];
     r.push_ui_sprite(
-        [v[0] - drawn[0] * 0.5, v[1] - drawn[1] * 0.5],
-        drawn,
+        [
+            scaled_pos[0] - scaled_size[0] * 0.5,
+            scaled_pos[1] - scaled_size[1] * 0.5,
+        ],
+        scaled_size,
         uv,
         [1.0; 4],
     );
     rect_contains_point(centered_rect(v, drawn), [mouse.x, mouse.y])
 }
 
-/// `CoinLossRevengeSystem.DrawMapIcons` (`:482-496`): every marker draws;
+/// `CoinLossRevengeSystem.DrawMapIcons` (`:506-520`): every marker draws;
 /// the LAST hovered one wins (the C# `result` overwrite). Returns its
 /// index into `markers`.
 #[allow(clippy::too_many_arguments)]
@@ -580,11 +616,13 @@ pub(crate) fn draw_revenge_map_icons(
     map_scale: f32,
     draw_scale: f32,
     mouse: Vec2,
+    fold: f32,
 ) -> Option<usize> {
+    let mouse = raw_hover_mouse(mouse, fold);
     let mut hovered = None;
     for (i, m) in markers.iter().enumerate() {
         if draw_revenge_map_icon(
-            r, lookups, m, map_top_left, map_offset, clip, map_scale, draw_scale, mouse,
+            r, lookups, m, map_top_left, map_offset, clip, map_scale, draw_scale, fold, mouse,
         ) {
             hovered = Some(i);
         }
@@ -592,7 +630,7 @@ pub(crate) fn draw_revenge_map_icons(
     hovered
 }
 
-/// `Utils.CoinsSplit` (`Utils.cs:1048-1060`): the four denominations,
+/// `Utils.CoinsSplit` (`Utils.cs:1081-1093`): the four denominations,
 /// platinum first in the walk (index 3 down to 0).
 pub(crate) fn coins_split(count: i64) -> [i64; 4] {
     let mut out = [0i64; 4];
@@ -606,11 +644,12 @@ pub(crate) fn coins_split(count: i64) -> [i64; 4] {
     out
 }
 
-/// `RevengeMarker.UseMouseOver` (`CoinLossRevengeSystem.cs:268-273`): the
+/// `RevengeMarker.UseMouseOver` (`CoinLossRevengeSystem.cs:292-297`): the
 /// hover clears the text and draws `ItemSlot.DrawMoney(sb, "", mouse/drawScale
-/// + (-28) + (4, 0), CoinsSplit(coins), horizontal: true)`
-/// (`ItemSlot.cs:3652-3684`): four coin icons at `+ (24*i + 45, 50)` with
-/// the stack counts under them (the 999 cap, `:3672-3675`). The empty
+/// + (-28) + (4, 0), CoinsSplit(coins), horizontal: true)` — `new Vector2(-28f)`
+/// is the single-value ctor, so BOTH X and Y shift by -28 (c6519/c6520)
+/// (`ItemSlot.cs:3677-3727`): four coin icons at `+ (24*i + 45, 50)` with
+/// the stack counts under them (the 999 cap, `:3694-3697`). The empty
 /// label's `DrawBorderStringFourWay` draws nothing.
 ///
 /// `ui_scale` is `Main.UIScale`: the C# batch is `UIScaleMatrix`-scaled
@@ -626,17 +665,16 @@ pub(crate) fn draw_revenge_mouse_over(
     draw_scale: f32,
     ui_scale: f32,
 ) {
-    let base = [mouse.x / draw_scale - 28.0 + 4.0, mouse.y / draw_scale];
+    // `CoinLossRevengeSystem.cs:295`: `Main.MouseScreen / drawScale +
+    // new Vector2(-28f) + new Vector2(4f, 0f)` — XNA's `Vector2(float)`
+    // sets BOTH components (c6519/c6520).
+    let base = [mouse.x / draw_scale - 28.0 + 4.0, mouse.y / draw_scale - 28.0];
     let s = ui_scale;
     let split = coins_split(i64::from(coins_value));
-    let line = match &lookups.item_font {
-        Some(f) => f.line_spacing,
-        None => 8.0,
-    };
     for i in 0..4usize {
         let num = split[3 - i].min(999);
         let v = [base[0] + (24 * i) as f32 + 45.0, base[1] + 50.0];
-        // `CoinSlot.DrawItemCoin` (`CoinSlot.cs:240-253`):
+        // `CoinSlot.DrawItemCoin` (`CoinSlot.cs:254-272`):
         // `TextureAssets.Coin[coinType - 71]`, frame 0 of the 8-row strip,
         // centred, scale 1 (the 1024 size limit never bites a 16px coin).
         // W4-f29 fix F4: the animation strip, not the Item_71..74 icon.
@@ -653,9 +691,10 @@ pub(crate) fn draw_revenge_mouse_over(
                 [1.0; 4],
             );
         }
-        // `:3682`: the count at `(v.X - 11, v.Y + lineSpacing*0.75)`,
+        // `ItemSlot.cs:3707`: the count at `(v.X - 11, v.Y + lineSpacing*0.75)`,
         // origin `(0, lineSpacing)`, scale 0.75 — the origin shifts the
-        // draw up by `lineSpacing * 0.75`, netting `v.Y`.
+        // draw up by `lineSpacing * 0.75`, netting `v.Y` (c6521: no
+        // `line_spacing` lookup is needed).
         let tx = v[0] - 11.0;
         let ty = v[1];
         let text = num.to_string();
@@ -766,7 +805,7 @@ mod tests {
         assert!(!minimap_death_gate([108.0, 200.0], panel));
     }
 
-    /// `Utils.cs:947-950` + XNA `Rectangle.Contains`: the truncations and
+    /// `Utils.cs:961-964` + XNA `Rectangle.Contains`: the truncations and
     /// the half-open edge. `(int)(center - size/2)` truncates toward zero:
     /// 10.9 - 2.95 = 7.95 -> 7, 20.9 - 3.95 = 16.95 -> 16. XNA keeps the
     /// rect half-open: [x, x+w) x [y, y+h); the point cast also truncates.
@@ -782,12 +821,12 @@ mod tests {
         assert!(!rect_contains_point(r, [6.9, 17.0]));
     }
 
-    /// W4-f29 fix F5 — `Main.cs:56455-56462` (`DrawPlayerDeathMarker`, read
+    /// W4-f29 fix F5 — `Main.cs:58041-58060` (`DrawPlayerDeathMarker`, read
     /// in full): the FULLSCREEN hover box is the head box `(4, 2) - 14*s`
     /// with NO further shift. The `-4/-4` pair exists only in the minimap
-    /// inline copy (`:55757-55758`) — the e17 first pass wrongly applied
+    /// inline copy (`:57277-57280`) — the e17 first pass wrongly applied
     /// the minimap's net `(0, -2)` box to both branches.
-    /// `Main.cs:56455-56458`: the death hover box is the head box shifted
+    /// `Main.cs:58051-58054`: the death hover box is the head box shifted
     /// (-4, -4) — net origin pos + (0, -2) - 14*s.
     #[test]
     fn w4_e17_death_hover_box_is_the_shifted_head_box() {
@@ -826,8 +865,8 @@ mod tests {
         assert_eq!(got[1], 108.55);
     }
 
-    /// W4-f29 fix F3 — `Main.cs:56480`: the misc icon's `Utils.Floor`
-    /// transform is `(int)` truncation (`Utils.cs:1702-1707`), not
+    /// W4-f29 fix F3 — `Main.cs:58103`: the misc icon's `Utils.Floor`
+    /// transform is `(int)` truncation (`Utils.cs:1782-1787`), not
     /// `Math.Floor`.
     #[test]
     fn w4_f29_misc_icon_position_is_floored() {
@@ -856,21 +895,56 @@ mod tests {
         assert_eq!(head[2], 28.0 * s);
     }
 
-    /// `CoinLossRevengeSystem.cs:262`: the coin tiers.
+    /// `CoinLossRevengeSystem.cs:275-285`: the coin tiers (via the
+    /// production helper `revenge_coin_tier`, c6522).
     #[test]
     fn w4_e17_revenge_coin_tiers() {
-        let tier = |v: u64| {
-            if v < 100 { 0 } else if v < 10_000 { 1 } else if v >= 1_000_000 { 3 } else { 2 }
-        };
-        assert_eq!(tier(99), 0);
-        assert_eq!(tier(100), 1);
-        assert_eq!(tier(9_999), 1);
-        assert_eq!(tier(10_000), 2);
-        assert_eq!(tier(999_999), 2);
-        assert_eq!(tier(1_000_000), 3);
+        assert_eq!(revenge_coin_tier(99), 0);
+        assert_eq!(revenge_coin_tier(100), 1);
+        assert_eq!(revenge_coin_tier(9_999), 1);
+        assert_eq!(revenge_coin_tier(10_000), 2);
+        assert_eq!(revenge_coin_tier(999_999), 2);
+        assert_eq!(revenge_coin_tier(1_000_000), 3);
     }
 
-    /// `Utils.cs:1048-1060`: the split walk.
+    /// c6522 — the production ladder `draw_revenge_map_icon` indexes
+    /// `lookups.coin_anim[revenge_coin_tier(coins_value)]`.
+    #[test]
+    fn c6522_revenge_icon_uses_the_tier_helper() {
+        let src = include_str!("map_player_icons.rs");
+        assert!(src.contains("let tier = revenge_coin_tier("));
+    }
+
+    /// c6515/c6516 — the minimap misc/revenge passes floor in raw transform
+    /// space and fold `Main.MapScale` only at draw time; the hover mouse is
+    /// truncated in raw space (`Main.cs:57028-57029`).
+    #[test]
+    fn c6515_c6516_raw_floor_and_fold_hover_mouse() {
+        // raw 11.2 floors to 11, then MapScale 0.5 -> 5.5; folding first
+        // would truncate 5.6 to 5 (C# `Floor` precedes the batch scale).
+        let raw = utils_floor([11.2, 0.0]);
+        assert_eq!([raw[0] * 0.5, raw[1] * 0.5], [5.5, 0.0]);
+        // `(int)(mouse / MapScale)` raw-space mouse.
+        assert_eq!(
+            raw_hover_mouse(Vec2::new(55.3, 100.3), 0.5),
+            Vec2::new(110.0, 200.0)
+        );
+    }
+
+    /// c6519/c6520 — `UseMouseOver`'s base is `mouse/drawScale + (-28, -28)
+    /// + (4, 0)` (XNA `new Vector2(-28f)` sets both axes) and the coin row
+    /// centre is `base + (24*i + 45, 50)` (`ItemSlot.cs:3705`).
+    #[test]
+    fn c6519_c6520_revenge_mouse_over_base_offsets_y() {
+        let mouse = Vec2::new(200.0, 150.0);
+        let draw_scale = 2.0f32;
+        let base = [mouse.x / draw_scale - 28.0 + 4.0, mouse.y / draw_scale - 28.0];
+        assert_eq!(base, [76.0, 47.0]);
+        let v = [base[0] + 45.0, base[1] + 50.0];
+        assert_eq!(v[1], mouse.y / draw_scale + 22.0);
+    }
+
+    /// `Utils.cs:1081-1093`: the split walk.
     #[test]
     fn w4_e17_coins_split_matches_the_walk() {
         assert_eq!(coins_split(0), [0, 0, 0, 0]);
@@ -879,7 +953,7 @@ mod tests {
         assert_eq!(coins_split(100), [0, 1, 0, 0]);
     }
 
-    /// `Main.cs:56448-56453`: the death position at scale 2, origin
+    /// `Main.cs:58041-58049`: the death position at scale 2, origin
     /// (50, 60), death (160, 320) px = tile (10, 20), inset 10*scale:
     /// x = 10*2 + 50 - 20 = 50; y = 20*2 + 60 - (2 - 0.8) - 20 = 78.8.
     #[test]

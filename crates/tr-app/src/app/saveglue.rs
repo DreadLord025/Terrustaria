@@ -1091,8 +1091,9 @@ impl App {
             // the tiers on the world (`World::downed_dd2_any`, latched at
             // `world_sim/npcs.rs:6637-6639`); OR it with the read file's latch so
             // the flag stays sticky once earned.
-            file.downed_dd2_any_difficulty =
-                file.downed_dd2_any_difficulty || self.world.downed_dd2_any();
+            file.downed_dd2_any_difficulty = file.downed_dd2_any_difficulty
+                || p.downed_dd2_any_difficulty
+                || self.world.downed_dd2_any();
             // c3651 - `Serialize` writes the live `voidVaultInfo` (`Player.cs:55586`)
             // whose bit 0 is `IsVoidVaultEnabled` (`Player.cs:3887-3896`), refreshed
             // every tick from `HasItem(4131)` (`Player.cs:24730`); the port's live

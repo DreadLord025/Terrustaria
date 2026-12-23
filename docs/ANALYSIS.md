@@ -225,6 +225,13 @@ multiplayer-client path, never a single-player or menu one (research/42, finding
   emitted byte stream is unchanged, and a save is a user-triggered/600 s operation
   rather than a hot path, so a per-column `Vec` hoist or a column-major
   `World.tiles` is left as a future optimisation.
+- **Duplicate launch keys are first-win** (c28702/c28703): `Utils.ParseArguements`
+  (`Utils.cs:191-210`) stores every token key with `Dictionary.Add`, which throws
+  `ArgumentException` on a duplicate (case-insensitive) key, and `Program.cs:187-188`
+  leaves that uncaught, so vanilla aborts at startup. The port's
+  `save.rs::savedirectory_from_args` keeps the first `-savedirectory` value and ignores
+  later duplicates (`out.is_none()`), keeping the shell alive; non-`-savedirectory`
+  keys are not collected at all, so their duplicates are likewise ignored.
 - **GUID and worldId are 0** вЂ” the port keeps neither (the footer's worldId likewise).
 - **Seed text** (D1-2): the `.wld` header's seed text is stored verbatim on
   `World.seed_text` (`WorldFile.cs:1224` write / `:1958-1960` read) and written
@@ -336,6 +343,16 @@ multiplayer-client path, never a single-player or menu one (research/42, finding
   newer valid character with an older `.bak`. A pre-38 body whose `Deserialize`
   walk cannot complete (e.g. only a name/difficulty/hair head, `:55137-55158`)
   is reported as `Truncated` instead (damage), so the restore still runs for it.
+- **`.plr` negative stack clamps to 0 (`plr_inventory_slot`, `app/mod.rs`)**:
+  `Player.LoadPlayer` stores the raw `fileIO.ReadInt32()` stack even when it is
+  negative (`Player.cs:56083`, no check; `Item.IsAir` is `stack <= 0`,
+  `Item.cs:379-389`). The port's `ItemSlot.count` is a `u32`, so
+  `plr_inventory_slot` clamps a negative stack to 0; `stack == 0` keeps the
+  type/prefix as in C#, and both treat a non-positive stack as air at read
+  sites. The only divergence is the raw negative value of a malformed/crafted
+  `.plr` on a re-save (written as 0, `saveglue.rs`), accepted as a deliberate
+  deviation (audit c2200/c2203/c2206; widening `count` to `i32` is the
+  upgrade path).
 
 ## Autotiling
 
@@ -1480,8 +1497,9 @@ five items, each re-verified against the cited C# windows:
    documented-unported item). The scan is small (`Main.cs:57615-57634` +
    the `:57932-57936` store) and has a live consumer
    (`liquid_loop_update`'s lavafall pick/sum), so it landed as
-   `tr_core::retro_water::ambient_lava_scan`: the 192-px offScreenRange
-   view with the four `(int)` casts and 5-tile clamps, the raw
+   `tr_core::retro_water::ambient_lava_scan`: the live `offScreenRange` view
+   (`InitTargets` 192 with the `(_renderTargetMaxSize - num) / 2` clamp)
+   with the four `(int)` casts and 5-tile clamps, the raw
    `nactive && tileSolid && !tileSolidTop` covered test (NO half-brick /
    slope terms — unlike `WorldGen.SolidTile`), the `Brightness > 0 || bg`
    gate (`Lighting.cs:118-122`), the radial `1 - dist/(width*0.75)` sum
@@ -3270,7 +3288,13 @@ with the `j > 1` quirk and the one-add/one-kill balance, `UpdateCloudParallax`).
 (`app/frame/draw.rs`) runs `UpdateCloudParallax` per draw (`Main.cs:61833`) and the
 `DrawBG` `resetClouds` latch (`Main.cs:63980-63984`, `windSpeedCurrent = windSpeedTarget`
 first). `Cloud.rand` is the C#'s private static stream, pinned to the world seed (the
-`make_stars` precedent). The retired `make_clouds`/`CloudSprite` static stand-in is gone.
+`make_stars` precedent). **Deviation (L1-7):** the load-time
+`weatherCounter = WorldGen.genRand.Next(3600, 18000)` (`WorldFile.cs:777`) and the
+`:2170` `cloudBGActive` re-roll draw from the seed-only `LOAD_WEATHER_SEED` stand-in
+stream, not the live `WorldGen.genRand` state left by the preceding world-gen draws —
+`weatherCounter` is a pure function of the world seed and is not value-comparable with
+a vanilla load; the stand-in never advances `Cloud.rand`. The retired
+`make_clouds`/`CloudSprite` static stand-in is gone.
 
 The draw runs as the three `DrawSurfaceBG` passes in the original order — distant
 (`Main.cs:59334`), closer (`Main.cs:59449`), closest (`Main.cs:59520`) — over the pool in
@@ -11155,9 +11179,14 @@ Deliberate deviations / deferred:
 - **The other wrap consumers**: item tooltips and the chat monitor's
   width-limit re-parse (`ChatMessageContainer.cs:70`) still ride flat
   rows — the wrap helper is available for them (research/37 task seed).
-- **The `firstLineOffset` ctor arg** (`WrappedTextBuilder.cs:64`): the
-  port's callers use 0 (`CreateWrappedText(text, maxWidth, culture)`);
-  `LayoutSnippets`' offset form comes with the snippet markup.
+- **The `firstLineOffset` ctor arg** (`WrappedTextBuilder.cs:64`): ported as
+  `text_wrap::create_wrapped_text_offset`; `LayoutSnippets` passes the pen X
+  with the full `maxWidth` (`ChatManager.cs:153`).
+- **Glyph snippets** (`[g:…]`/`[gx:…]`/`[gp:…]`/`[gn:…]`): the port has no
+  `TextureAssets.TextGlyph` sheet, so the 26 px `UniqueDraw` box is reserved
+  but no glyph frame is drawn; the span keeps the C# `Text` (`[g:N]` etc.)
+  and `ChatSnippetKind::Glyph { index, style }` keeps the tag's ForcedStyle
+  (`GlyphTagHandler.cs:21-26`, `:120-145`, `:267-278`).
 
 ## Town housing (S1-E-11a, 2026-11-14)
 
@@ -30755,7 +30784,7 @@ chunk plus `ChumFloatingChunk_GetWaterLine` (`:552-671`, `:262-290`), the
 `SpecialAI == 2` smoke row (`:767-843`), the 411-430 pages (`:844-912`),
 `Gore_UpdateLeaf` (`:1085-1209`) and `Gore_UpdateSail` (`:1211-1271`).
 
-LOCAL-ONLY FOLD (a18-gs1-2): `Gore.Update` scans all 255 `Main.player` entries for both the `SpecialAI == 2` box (`Gore.cs:805-817`, `break` on the first hit) and the 411-430 pages box (`:865-875`, no `break`), but the App seam `AppGoreCollision::player` (`crates/tr-app/src/gore_seam.rs:53-66`) carries only the LOCAL player's box, so a remote player neither kills a gore nor feeds its `velocity.Length()` into the dust-burst scale (`num19`). That is the repo-wide single-player design (`Main.netMode == 0`), recorded here so the two scans' contract stays truthful.
+PLAYER SCAN (a18-gs1-2, fixed): `Gore.Update` scans all 255 `Main.player` entries for both the `SpecialAI == 2` box (`Gore.cs:805-817`, `break` on the first hit) and the 411-430 pages box (`:865-875`, no `break`). The App seam `AppGoreCollision::players` (`crates/tr-app/src/gore_seam.rs`) now carries every active, non-dead box in slot order — the local player plus the `remote_players` peers (`app/frame/world.rs` `gores_phase`) — and `player_rect_probe` returns the first intersecting player's `velocity.Length()` (`num19`), so the two scans match the C# in multiplayer too.
 um19). That is the repo-wide single-player design (Main.netMode == 0), recorded here so the two scans' contract stays truthful.
 
 Documented drops, each at its site: the texture-gated arms are the port's

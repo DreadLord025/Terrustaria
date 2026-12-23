@@ -301,6 +301,7 @@ pub(crate) fn chain_step(
         tick.item_rotation = adjust_item_rotation(p, pl, held_shoot, center, 0.0);
     }
     }
+    }
     // `:16800-17017` — the post-AI wet probe (`Collision.WetCollision` + the
     // honey/shimmer/lava flags) before HandleMovement reads `wet`.
     if !p.ignore_water {

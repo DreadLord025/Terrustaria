@@ -559,7 +559,12 @@ fn replicated_break_fail_checked(app: &mut App, x: i32, y: i32, spawn_dust: bool
     // (`:64186`) and BEFORE the dust loop / fail-tick conversions / re-frame
     // (c2456): only the fail cue runs.
     if matches!(tile.kind, 470 | 475) {
-        let sounds = edit::kill_tile_sound(tile.kind, tile.frame_x, true);
+        let sounds = edit::kill_tile_sound_with_rng(
+            tile.kind,
+            tile.frame_x,
+            true,
+            app.rngs.global(),
+        );
         let (px, py) = (x as f32 * TILE_PX, y as f32 * TILE_PX);
         for cue in [sounds.primary, sounds.extra, sounds.shatter]
             .into_iter()
@@ -1450,7 +1455,7 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
             // SwapRandom). c2481.
             let fail_kill = crate::minecart::frame_track_hammer(&mut app.world, x, y);
             if fail_kill {
-                let sounds = edit::kill_tile_sound(314, 0, true);
+                let sounds = edit::kill_tile_sound_with_rng(314, 0, true, app.rngs.global());
                 let (px, py) = (x as f32 * TILE_PX, y as f32 * TILE_PX);
                 for cue in [sounds.primary, sounds.extra, sounds.shatter]
                     .into_iter()
@@ -1699,7 +1704,12 @@ fn apply_door_action(app: &mut App, action: u8, x: i32, y: i32, dir: i32, host: 
             if edit::open_door(&mut app.world, x, y, dir, &mut drops, None, app.rngs.global()) {
                 if !host {
                     for (kx, ky, tile) in &kills {
-                        let sounds = edit::kill_tile_sound(tile.kind, tile.frame_x, false);
+                        let sounds = edit::kill_tile_sound_with_rng(
+                            tile.kind,
+                            tile.frame_x,
+                            false,
+                            app.rngs.global(),
+                        );
                         let (px, py) = (*kx as f32 * TILE_PX, *ky as f32 * TILE_PX);
                         for cue in [sounds.primary, sounds.extra, sounds.shatter]
                             .into_iter()
@@ -2424,26 +2434,132 @@ fn replace_tile_apply(
         && !s.contains(SeedFlags::NOT_THE_BEES)
         && !s.contains(SeedFlags::DONT_STARVE);
     // `ReplaceTile_EliminateNaturalExtras`' `KillTile(x, y±1)`
-    // (`WorldGen.cs:63263-63270`) captures its `tileCache` at entry: snapshot
-    // the two candidate cells BEFORE `replace_tile_commit` clears/overwrites
-    // them — the post-commit tile no longer carries the pre-kill frames the
-    // drop tables read (`KillTile_GetItemDrops`' `tileCache`, `:63964`).
-    let pre_kill_extra = |ex: i32, ey: i32| -> Option<crate::world_sim::editing::HitCell> {
-        app.world
-            .tile(ex, ey)
-            .filter(|t| t.active())
-            .map(|t| crate::world_sim::editing::HitCell {
-                x: ex,
-                y: ey,
-                kind: t.kind,
-                frame_x: t.frame_x,
-                frame_y: t.frame_y,
-            })
+    // (`WorldGen.cs:63259-63272`) captures its `tileCache` at entry: snapshot
+    // the two candidate cells BEFORE the kills clear/overwrite them — the
+    // post-kill tile no longer carries the pre-kill frames the drop tables and
+    // the dust loop read (`KillTile_GetItemDrops`' `tileCache`, `:63964`).
+    let pre_kill_extra = |ex: i32, ey: i32| -> Option<tr_core::Tile> {
+        app.world.tile(ex, ey).filter(|t| t.active()).copied()
     };
     let extra_up = pre_kill_extra(ax, ay - 1);
     let extra_down = pre_kill_extra(ax, ay + 1);
+    let hit_of = |t: &tr_core::Tile, ex: i32, ey: i32| crate::world_sim::editing::HitCell {
+        x: ex,
+        y: ey,
+        kind: t.kind,
+        frame_x: t.frame_x,
+        frame_y: t.frame_y,
+    };
     let holds = holds_items(&app.world_chests);
-    edit::replace_tile_commit(
+    let single_arm = !(tr_core::tiledata::SET_BASIC_CHEST.has(target)
+        || tr_core::tiledata::SET_BASIC_DRESSER.has(target)
+        || tr_core::tiledata::SET_CAMPFIRES.has(target));
+    if single_arm {
+        // `ReplaceTile_EliminateNaturalExtras` (`WorldGen.cs:63259-63272`) —
+        // `KillTile(x, y - 1)` then `KillTile(x, y + 1)`, BEFORE the target
+        // write (`:63219-63221`). Each is a FULL `KillTile` on the message
+        // handler's bare global stream (`genRand` is `Main.rand`,
+        // `WorldGen.cs:4349`; the `17` reader runs outside every
+        // `SwapRandom`, `Main.cs:17170`): cue (`:64186`) -> dust on the
+        // client (`:64328-64332`, `Dust.NewDust` refuses at `netMode == 2`)
+        // -> host `KillTile_DropBait` + `KillTile_DropItems` (`:64489-64493`)
+        // -> clear/reframe (`:64514-64548`).
+        for (dy, pre) in [(-1, extra_up), (1, extra_down)] {
+            let Some(pre_tile) = pre else { continue };
+            if !edit::natural_extra_qualifies(&app.world, ax, ay, dy) {
+                continue;
+            }
+            let (ex, ey) = (ax, ay + dy);
+            let hit = hit_of(&pre_tile, ex, ey);
+            // `KillTile_PlaySounds` (`:64186`) on the global stream, with the
+            // pre-kill `frame_x` for the style table and the 147/224
+            // `genRand.Next(2)` picker (c2529).
+            let sounds = edit::kill_tile_sound_with_rng(
+                hit.kind,
+                hit.frame_x,
+                false,
+                app.rngs.global(),
+            );
+            let (px, py) = (ex as f32 * TILE_PX, ey as f32 * TILE_PX);
+            for cue in [sounds.primary, sounds.extra, sounds.shatter]
+                .into_iter()
+                .flatten()
+            {
+                app.audio.play_kill_cue(cue, px, py, app.rngs.global());
+            }
+            // `KillTile_MakeTileDust` loop (`:64328-64332`) — client only.
+            if !host {
+                let ctx = app.spawn_ctx();
+                let mut gen_rng = app.world.frame_rng.clone();
+                let rng = app.rngs.global();
+                crate::world_dust_tile::tile_break_burst(
+                    rng,
+                    &mut gen_rng,
+                    app.disco,
+                    &mut app.dust,
+                    &ctx,
+                    &app.world,
+                    ex,
+                    ey,
+                    &pre_tile,
+                    false,
+                );
+                app.world.frame_rng = gen_rng;
+            }
+            // The `KillTile` body (clear + cascade + reframe) on the global
+            // stream.
+            let Some((_, _, kill)) =
+                edit::eliminate_natural_extra(&mut app.world, ax, ay, dy, app.rngs.global())
+            else {
+                continue;
+            };
+            // `ReplaceTile_EliminateNaturalExtras`' `KillTile(x, y±1)` are FULL
+            // kills: on the host (`netMode != 1`) they run `KillTile_DropBait`
+            // + `KillTile_DropItems` and the cascade's per-cell drops
+            // (`WorldGen.cs:64489-64493`, `:64577-64591`) — bait first, then
+            // the hit cell's `cell_drops`, the nested `cell_kills`, herbs,
+            // piles, pots and the object records (a18-021). The client
+            // discards the drops (the loot arrives as `21`).
+            if host {
+                let ctx = crate::world_sim::editing::drop_ctx(app);
+                if !kill.survived && !kill.suppress_cell_drop {
+                    crate::world_sim::editing::kill_tile_drop_bait(app, &hit, true);
+                }
+                {
+                    let rng = app.rngs.global();
+                    crate::world_sim::items::spawn_prefixed_object_drops(
+                        &mut app.items,
+                        rng,
+                        &kill.object_drops,
+                    );
+                }
+                let (drops, _portals) =
+                    crate::world_sim::editing::break_drop_events_centred(
+                        &kill,
+                        &app.world,
+                        Some(hit),
+                        false,
+                        0,
+                        app.rngs.global(),
+                        &ctx,
+                    );
+                for (id, count, px, py) in drops {
+                    let rng = app.rngs.global();
+                    // c2534 — every centred record spawns at `centre - SIZE/2`
+                    // through the centre seam (the C# `WorldItem` box top-left).
+                    crate::world_sim::items::spawn_item_drop_centre(
+                        &mut app.items,
+                        rng,
+                        id,
+                        count,
+                        Vec2::new(px, py),
+                    );
+                }
+                crate::world_sim::editing::drain_pot_spawns(app, &ctx);
+            }
+        }
+    }
+    edit::replace_tile_commit_write(
         &mut app.world,
         &mut plan,
         target,
@@ -2451,87 +2567,7 @@ fn replace_tile_apply(
         holds,
         rainbow_sand,
         tenth_plain,
-        app.rngs.global(),
     );
-    // `ReplaceTile_EliminateNaturalExtras`' `KillTile(x, y±1)` are FULL kills:
-    // on the host (`netMode != 1`) they run `KillTile_DropBait` +
-    // `KillTile_DropItems` and the cascade's per-cell drops (`WorldGen.cs:
-    // 64489-64493`, `:64577-64591`) — the hit cell's `cell_drops`, the nested
-    // `cell_kills`, herbs, piles, pots and the object records. Resolve each
-    // `plan.kills` record through `break_drop_events` with its pre-kill
-    // `HitCell` (a18-021); `plan.drops` is the `kill.object_drops` subset that
-    // `break_drop_events` already resolves at the rect centre, so the old
-    // object-only `spawn_object_drops(plan.drops)` would double-spawn it. The
-    // client discards the drops (the loot arrives as `21`).
-    if host {
-        let ctx = crate::world_sim::editing::drop_ctx(app);
-        for (kx, ky, kill) in &plan.kills {
-            let hit = if *kx == ax && *ky == ay - 1 {
-                extra_up
-            } else if *kx == ax && *ky == ay + 1 {
-                extra_down
-            } else {
-                None
-            };
-            {
-                let rng = app.rngs.global();
-                crate::world_sim::items::spawn_prefixed_object_drops(
-                    &mut app.items,
-                    rng,
-                    &kill.object_drops,
-                );
-            }
-            let (drops, _portals) = crate::world_sim::editing::break_drop_events_centred(
-                kill,
-                &app.world,
-                hit,
-                false,
-                0,
-                app.rngs.global(),
-                &ctx,
-            );
-            for (id, count, px, py) in drops {
-                let rng = app.rngs.global();
-                // c2534 — every centred record spawns at `centre - SIZE/2`
-                // through the centre seam (the C# `WorldItem` box top-left).
-                crate::world_sim::items::spawn_item_drop_centre(
-                    &mut app.items,
-                    rng,
-                    id,
-                    count,
-                    Vec2::new(px, py),
-                );
-            }
-        }
-    }
-    // `ReplaceTile_EliminateNaturalExtras`'s `KillTile` cue tables
-    // (`KillTile_PlaySounds`, `fail: false`) — the same per-case dispatcher
-    // `block_swap.rs::play_kill_sounds` runs, at each killed cell on the bare
-    // global stream (the 17 reader runs outside every SwapRandom,
-    // `WorldGen.cs:62649-62662`; c2498). The pre-kill `frame_x` feeds the
-    // cue's style table.
-    for (kx, ky, kill) in &plan.kills {
-        let frame_x = if *kx == ax && *ky == ay - 1 {
-            extra_up.map_or(0, |h| h.frame_x)
-        } else if *kx == ax && *ky == ay + 1 {
-            extra_down.map_or(0, |h| h.frame_x)
-        } else {
-            0
-        };
-        let sounds = edit::kill_tile_sound(kill.kind, frame_x, false);
-        let (px, py) = (*kx as f32 * TILE_PX, *ky as f32 * TILE_PX);
-        for cue in [sounds.primary, sounds.extra, sounds.shatter]
-            .into_iter()
-            .flatten()
-        {
-            app.audio.play_kill_cue(
-                cue,
-                px,
-                py,
-                app.rngs.global(),
-            );
-        }
-    }
     app.world_key = None;
     true
 }
@@ -2676,17 +2712,44 @@ mod tests {
                 .count(),
             3
         );
-        // Host arm (netMode 2): Dust.NewDust refuses, the sound still plays.
+        // Host arm (netMode 2): the audio listener is the host's
+        // (`listener.server = true`, frame.rs:602 `matches!(net, NetRole::Host)`),
+        // so `LegacySoundPlayer.cs:386-389` returns null BEFORE the switch:
+        // no cue and no `Main.rand` draws (`Next(3)`/`Next(-10,11)`); the host
+        // handler also passes `spawn_dust = false` (`Dust.cs:94-97`).
         let mut host = flow_app(None, vec![], vec![]);
+        host.audio.set_listener(crate::sound::Listener {
+            camera_center: (0.0, 0.0),
+            sound_volume: 1.0,
+            ambient_volume: 1.0,
+            quiet_ambient_sounds: false,
+            game_menu: false,
+            generating_or_loading: false,
+            server: true,
+        });
         let before_host_dust = host.dust.slots().iter().filter(|d| d.active).count();
         let before_host_played = host.audio.played_count();
+        let before_host_rng = host.rngs.global().peek();
         place_tile_net(&mut host, 4, 3, 22, 0, false, false);
+        assert!(
+            host.world.tile(4, 3).is_some_and(|t| t.active()),
+            "the host still places the tile"
+        );
         assert_eq!(
             host.dust.slots().iter().filter(|d| d.active).count(),
             before_host_dust,
-            "Dust.cs:94-97 refuses on netMode 2"
+            "no dust on the host arm"
         );
-        assert_eq!(host.audio.played_count(), before_host_played + 1);
+        assert_eq!(
+            host.audio.played_count(),
+            before_host_played,
+            "netMode 2: PlaySound returns null before the switch"
+        );
+        assert_eq!(
+            host.rngs.global().peek(),
+            before_host_rng,
+            "netMode 2: no Next(3)/Next(-10,11) Main.rand draws"
+        );
     }
 
     /// a18-020 — the `17` fail arms (`kind` 0/4/20 with `value == 1`) go

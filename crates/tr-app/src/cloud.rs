@@ -1300,9 +1300,11 @@ mod tests {
     }
 
     /// L1-7 — `WorldFile.LoadWorld` re-arms the counter with
-    /// `WorldGen.genRand.Next(3600, 18000)` (`WorldFile.cs:777`); the load
-    /// stream is the dedicated stand-in and never advances the deck's own
-    /// `rand` (the frame witnesses pin its draws).
+    /// `WorldGen.genRand.Next(3600, 18000)` (`WorldFile.cs:777`). Deliberate
+    /// deviation (docs/ANALYSIS.md): the port draws from the seed-only
+    /// `LOAD_WEATHER_SEED` stand-in, not the live `WorldGen.genRand` state at
+    /// the end of `LoadWorld`, so no draw-for-draw parity with the C# is
+    /// claimed; the stand-in never advances the deck's own `rand`.
     #[test]
     fn l1_7_the_world_load_arms_the_weather_counter() {
         let mut f2 = field();

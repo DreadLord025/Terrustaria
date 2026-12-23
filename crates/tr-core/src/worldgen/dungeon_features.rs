@@ -1912,7 +1912,7 @@ pub fn place_dart_trap(world: &mut World, x2: i32, y2: i32, r: &mut HallSeed) ->
     if !trap_can_continue(world, x2, y2) {
         return false;
     }
-    // `WorldGen.cs:8933-8936`: refuse a roll point within 100 of
+    // `WorldGen.cs:8883-8886`: refuse a roll point within 100 of
     // `GenVars.shimmerPosition`. The Dungeon pass runs before the Shimmer pass
     // (`WorldGen.cs:14757` vs `:15195`), so the position is still
     // `Vector2D.Zero` (the `:7039` reset). The port has no early shimmer
@@ -2495,7 +2495,7 @@ fn mayan_trap_inpass(
 /// `TileID.Banners` (`TileID.cs`): the hanging banner, one column of three.
 pub const BANNER: u16 = 91;
 
-/// `WorldGen.PlaceBanner` (`WorldGen.cs:46258-46300`): a banner hangs from a
+/// `WorldGen.PlaceBanner` (`WorldGen.cs:46714-46756`): a banner hangs from a
 /// solid, non-solid-top ceiling and occupies three rows. Styles wrap 111 to a
 /// sheet row (`num3 -= 111; num -= 1998; num2 += 54`).
 pub fn place_banner(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
@@ -2544,15 +2544,15 @@ pub fn place_banner(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
 /// The style comes from `bannerStyles` (`DungeonCrawler.cs:280-286`: 10..15)
 /// picked by the wall variant: `variant * 2 + Next(2)`.
 ///
-/// The live caller (`dungeon::generate_dungeon_with_setup`'s feature tail)
-/// already calls [`place_banners_scoped`] with `styles: style_list` and
-/// `feature_bounds: &trap_bounds`; this 6-argument wrapper is the classic/test
+/// The live caller (`dungeon::generate_dungeon_with_data_variables`'s feature
+/// tail) already calls [`place_banners_scoped`] with `styles: style_list`,
+/// `feature_bounds: &trap_bounds` and `rugged_room_bounds` built from the
+/// generated `DungeonRoomRecord`s whose `style` is `BiomeRugged`
+/// ([`style_is_biome_rugged`]); this 6-argument wrapper is the classic/test
 /// entry (empty [`BannerGate`]). The empty gate is the `styleForWall == null`
 /// fallback arm, which equals the C# result for the classic world's single
 /// style-0 wrapper (its `BannerItemTypes` is `new int[0]`,
-/// `DungeonGenerationStyles.cs:716`, so it takes the same fallback). Residual:
-/// `rugged_room_bounds` still stays `&[]` because `DungeonRoomRecord` does not
-/// record the `BiomeRugged` room kind yet.
+/// `DungeonGenerationStyles.cs:716`, so it takes the same fallback).
 ///
 /// Returns the number of banners placed.
 #[allow(clippy::too_many_arguments)]
@@ -2600,9 +2600,22 @@ pub(crate) struct BannerGate<'a> {
     /// `OuterBounds` of the generated `BiomeRuggedDungeonRoom`s: their
     /// `CanGenerateFeatureAt` refuses `DungeonGlobalBanners`
     /// (`BiomeRuggedDungeonRoom.cs:45-52`, `DungeonData.cs:157-164`). The
-    /// port's `DungeonRoomRecord` does not record the room kind yet, so the
-    /// caller lists the rugged rooms' outer hitboxes explicitly.
+    /// live caller builds this from the generated `DungeonRoomRecord`s whose
+    /// `style` is `BiomeRugged` ([`style_is_biome_rugged`]); the classic
+    /// wrapper leaves it empty.
     pub rugged_room_bounds: &'a [(i32, i32, i32, i32)],
+}
+
+/// `DungeonGenerationStyleData.BiomeRoomType == BiomeRugged` for a room's
+/// `settings.StyleData.Style` id (`DungeonGenerationStyles.cs`): Snow 2,
+/// Desert 3, Corruption 4, Crimson 5, Hallow 6, GlowingMushroom 7, Jungle 8,
+/// Beehive 9, Shimmer 11, Spider 12, LivingWood 13, LivingMahogany 14.
+/// `DualDungeonLayoutProvider.cs:519` builds a `BiomeRuggedDungeonRoom` from
+/// this field and `BiomeRuggedDungeonRoom.cs:45-52` vetoes
+/// `DungeonGlobalBanners`/`DungeonGlobalPaintings` over its `OuterBounds`
+/// (`DungeonData.cs:157-164`). Styles 0/1/10/15 are `BiomeStructured`.
+pub(crate) fn style_is_biome_rugged(style: u8) -> bool {
+    matches!(style, 2..=9 | 11..=14)
 }
 
 /// `DungeonBounds.Contains` (`DungeonBounds.cs:175-182`) over hitboxes: XNA
@@ -3162,7 +3175,7 @@ mod tests {
         );
         assert_eq!(placed_switch.frame_y, 0, "case 136 leaves frameY 0");
         // The wire walk sets the switch's cell and walks x-then-y to the
-        // light's tile (`DungeonGlobalLights.cs:203-216`; the light sits at
+        // light's tile (`DungeonGlobalLights.cs:181-202`; the light sits at
         // (30, 62)).
         assert!(
             w.wires.get(sx, sy, crate::wiring::WireColor::Red),
@@ -3218,7 +3231,7 @@ mod tests {
     }
 
     /// `WorldGen.PlaceChand`'s 3x3 write with its frame math
-    /// (`WorldGen.cs:52745-52760`): style 27 → frame_y 1458 rows, frame_x
+    /// (`WorldGen.cs:53260-53331`): style 27 → frame_y 1458 rows, frame_x
     /// 0/18/36 across.
     #[test]
     fn a_chandelier_is_a_three_by_three_block() {
@@ -3351,7 +3364,8 @@ mod tests {
     /// static populated before `WorldGen.Reset` (`Main.cs:7663-7687`), and the
     /// port's generated worlds size/populate it in
     /// `worldgen::pipeline::boot_statics`. A fixture that runs the faithful
-    /// `PlaceTile` tail must mirror that boot: `TileFrame` KEEPS a
+    /// `PlaceTile` tail must mirror that boot (this fixture calls
+    /// `boot_statics`): `TileFrame` KEEPS a
     /// frame-important object's stored frames and only autotiles ordinary
     /// blocks (`WorldGen.cs:82863-82877`), so an empty mirror turns the
     /// just-placed banner/plate/dart (91/135/137, `PlaceTile` cases at
@@ -3359,7 +3373,7 @@ mod tests {
     /// a block frame inside `SquareTileFrame`.
     fn framed_world(name: &str, width: i32, height: i32) -> World {
         let mut w = World::new(name.to_string(), width, height);
-        w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+        super::super::pipeline::boot_statics(&mut w);
         w
     }
 
@@ -3401,7 +3415,7 @@ mod tests {
     fn a_dart_trap_lands_with_its_plate_and_wire() {
         let (mut w, _fp) = trap_corridor(240, 40);
         let mut r = HallSeed::new(0x1234);
-        // `WorldGen.cs:8933-8936`: the roll point must sit >= 100 tiles from
+        // `WorldGen.cs:8883-8886`: the roll point must sit >= 100 tiles from
         // `GenVars.shimmerPosition`. The Dungeon pass runs before the Shimmer
         // pass, so that centre is still `Vector2D.Zero` (`WorldGen.cs:7039`);
         // the old fixture's (60, 61) is only 85.6 away and the faithful guard
@@ -3477,7 +3491,7 @@ mod tests {
     fn a_room_too_narrow_pockets_no_dart() {
         // Pillars 4 apart: neither side clears the `> 5` distance. The roll
         // point must still pass the `shimmerPosition`-Zero guard
-        // (`WorldGen.cs:8933`), so (82, 61) — 101.9 away — not (60, 61).
+        // (`WorldGen.cs:8883`), so (82, 61) — 101.9 away — not (60, 61).
         let (mut w, _fp) = trap_corridor(120, 4);
         let mut r = HallSeed::new(9);
         assert!(!place_dart_trap(&mut w, 82, 61, &mut r));
@@ -3488,7 +3502,7 @@ mod tests {
     }
 
     /// `DungeonGlobalTraps.Traps` spends `8.4 * maxTilesX / 4200` traps
-    /// (`DungeonGlobalTraps.cs:37`).
+    /// (`DungeonGlobalTraps.cs:31`).
     #[test]
     fn the_trap_pass_spends_its_budget() {
         let (mut w, fp) = trap_corridor(4200, 40);
@@ -3539,7 +3553,7 @@ mod tests {
         (w, fp)
     }
 
-    /// `WorldGen.PlaceBanner` (`WorldGen.cs:46258-46300`): three rows hanging
+    /// `WorldGen.PlaceBanner` (`WorldGen.cs:46714-46756`): three rows hanging
     /// from a solid, non-solid-top ceiling, `frame_y` 0/18/36 and `frame_x =
     /// style * 18`.
     #[test]
@@ -3989,6 +4003,22 @@ mod tests {
             .filter(|t| t.kind == BANNER && t.active())
             .count();
         (placed, cells, r)
+    }
+
+    /// c30454 — the `BiomeRugged` style ids (`DungeonGenerationStyles.cs`
+    /// `BiomeRoomType = DungeonRoomType.BiomeRugged`): 2..=9 and 11..=14;
+    /// 0/1/10/15 are `BiomeStructured`.
+    #[test]
+    fn biome_rugged_styles_match_dungeon_generation_styles() {
+        for style in 2..=9u8 {
+            assert!(style_is_biome_rugged(style), "style {style} is BiomeRugged");
+        }
+        for style in 11..=14u8 {
+            assert!(style_is_biome_rugged(style), "style {style} is BiomeRugged");
+        }
+        for style in [0u8, 1, 10, 15] {
+            assert!(!style_is_biome_rugged(style), "style {style} is BiomeStructured");
+        }
     }
 
     /// c3259 — `DungeonData.CanGenerateFeatureAt`'s generated-feature and

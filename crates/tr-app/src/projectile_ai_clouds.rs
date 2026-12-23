@@ -1,50 +1,50 @@
 //! W4-d19 follow-up — aiStyle 92, the drifting cloud family: the inline
-//! `AI()` arm `Projectile.cs:32558-32820`. The style's FIVE `SetDefaults`
-//! rows (the whole census): 511/512/513 ToxicCloud (`:5805-5840`, the
+//! `AI()` arm `Projectile.cs:33085-33366`. The style's FIVE `SetDefaults`
+//! rows (the whole census): 511/512/513 ToxicCloud (`:5842-5877`, the
 //! Poison Staff's magic clouds, `UseGroupStaticImmunity(511)`), 1007
-//! GasTrap (`:9558-9569`, the dart trap's gas, hostile + friendly + trap +
-//! hide) and 1128 ChlorophyteClaymoreSporeCloud (`:10565-10579`, the
+//! GasTrap (`:9612-9623`, the dart trap's gas, hostile + friendly + trap +
+//! hide) and 1128 ChlorophyteClaymoreSporeCloud (`:10621-10635`, the
 //! Chlorophyte Claymore's spore child — the W4-d19 aiStyle-190 spore
 //! machine's spawn payload, `projectile_ai_sword_styles::ClaymoreSpores`).
 //!
 //! C# sources read WHOLE (the golden rule):
-//! - the arm `Projectile.cs:32558-32820` (the three kind flags, the
+//! - the arm `Projectile.cs:33085-33366` (the three kind flags, the
 //!   lifetime caps, the per-kind scale/opacity curves, the mutual
 //!   repulsion scans, the wall-bounce ladder, the 1007 gas buff);
-//! - `Collision.IsWorldPointSolid` `Collision.cs:1434-1491` (the bounce
+//! - `Collision.IsWorldPointSolid` `Collision.cs:1437-1494` (the bounce
 //!   probe — ported as `collision::is_world_point_solid`);
-//! - `ApplyBuffTo` `Projectile.cs:12391-12398` (the trap + deadMansSweater
+//! - `ApplyBuffTo` `Projectile.cs:12337-12344` (the trap + deadMansSweater
 //!   halving — F4-13 wired the 1007 gas trap's player half);
-//! - `Main.projFrames[1128] = 5` (`Main.cs:8726`) — the first-tick frame
+//! - `Main.projFrames[1128] = 5` (`Main.cs:9012`) — the first-tick frame
 //!   roll's bound.
 //!
 //! RNG contract (the `UpdateProjectiles` stream): the arm's ONLY explicit
 //! draw is the 1128 first-tick `frame = Main.rand.Next(projFrames[type])`
-//! (`:32565`, one `Next(5)` while `ai[0] == 0`). The 1007 first-tick
-//! `ParticleOrchestrator.BroadcastParticleSpawn` (`:32574-32578`) is the
+//! (`:33092`, one `Next(5)` while `ai[0] == 0`). The 1007 first-tick
+//! `ParticleOrchestrator.BroadcastParticleSpawn` (`:33101-33105`) is the
 //! particle layer's skip — no explicit call-site draw. ZERO other draws:
 //! the repulsion scans, the bounce ladder and the gas buff are rand-free.
 //!
-//! Movement: the arm keeps `tileCollide = false` (`:32567`), so the
+//! Movement: the arm keeps `tileCollide = false` (`:33094`), so the
 //! dispatch's post-arm `kill_step` is the free `position += velocity`
-//! (`UpdatePosition` `:20445`; none of the five kinds sits in the `:20435`
+//! (`UpdatePosition` `:20466`; none of the five kinds sits in the `:20456`
 //! skip list). `HandleMovement` runs even on the lifetime-kill tick
-//! (`:17015` before the `!active` return `:17027`).
+//! (`:17025` before the `!active` return `:17037`).
 //!
 //! A POOL-side step (the `dragon_step` shape): the two repulsion scans
-//! (`:32638-32705`) read AND write the OTHER cloud slots' velocities, so
+//! (`:33165-33243`) read AND write the OTHER cloud slots' velocities, so
 //! the arm takes the whole slot slice plus its own index (the C# `whoAmI`
-//! — the rotation seed `:32625` and the zero-delta tie-break `:32655`).
+//! — the rotation seed `:33151-33152` and the zero-delta tie-break `:33187-33196`).
 //!
 //! KEEP-ONE (research/26g-clouds-keep-one.md): W4-d10's `b34ad73c` ported
 //! the same arm into `projectile_ai_91_100.rs::ai_clouds`. This module is
 //! the surviving canonical copy (the faithful superset — the shared
 //! `collision::is_world_point_solid`, the 190 spore drain, the ungated
 //! gas player lane); the d10-only hunk folded here is the GasTrap
-//! broadcast's Item16 cue (`ParticleOrchestrator.cs:2913`). d10's private
+//! broadcast's Item16 cue (`ParticleOrchestrator.cs:2926`). d10's private
 //! `world_point_solid` is superseded by `collision.rs` (its `(x/16) as
 //! i32` truncates toward zero vs the C# `ToTileCoordinates` floor,
-//! `Utils.cs:1807-1810` — unreachable under the fluff-1 gate, but the
+//! `Utils.cs:1891-1894` — unreachable under the fluff-1 gate, but the
 //! shared copy is structurally verbatim).
 //!
 //! KEEP-ONE STATUS (a07-clouds-01 + c17853/c17854): the keep-one is
@@ -57,17 +57,19 @@
 //! the canonical row (`:2925`) already names `cloud_family_step`.
 //!
 //! Documented deviations (also `docs/ANALYSIS.md` "W4-d19 spore children"):
-//! * the 1007 `hide = true` (`:9568`) has no port field (the draw seam);
+//! * the 1007 `hide = true` (`:9622`) is ported (`data::set_defaults_hide`
+//!   feeds the spawn row + `apply_row_defaults`, and the `DrawProjectiles`
+//!   skip `Main.cs:22618` lives in `capture_entities.rs`);
 //! * the 1007 GasTrap particle broadcast's GasParticle bodies are the
 //!   particle layer's skip; its `Spawn_GasTrap` body
-//!   (`ParticleOrchestrator.cs:2911-2953`, the 12+10 particles'
+//!   (`ParticleOrchestrator.cs:2924-2968`, the 12+10 particles'
 //!   NextFloat/RotatedByRandom/Next draws) is replayed draw-for-draw at
 //!   the first tick (`gas_trap_particle_draws`, 110 Main.rand draws); its
-//!   Item16 cue (`:2913`) queues through `wants_sound` (the W4-d10 fold);
-//! * `ApplyBuffTo`'s `trap && deadMansSweater` halving (`:12393-12396`):
+//!   Item16 cue (`:2926`) queues through `wants_sound` (the W4-d10 fold);
+//! * `ApplyBuffTo`'s `trap && deadMansSweater` halving (`:12339-12342`):
 //!   the 1007 IS a trap, so F4-13 halves the player's Poisoned time when the
 //!   Dead Man's Sweater is worn;
-//! * the bounce ladder's fallback `Normalize()` calls (`:32724` etc.) use
+//! * the bounce ladder's fallback `Normalize()` calls (`:33263` etc.) use
 //!   the house safe-normalize (the C# XNA Normalize NaNs on a zero delta;
 //!   the yoyo dropped-twin precedent) — the zero delta is reachable only
 //!   in the second ladder's ±16 probe when the first ladder's mirror
@@ -75,11 +77,11 @@
 //! * the `Main.netMode` gates fold to single-player (netMode 0): the
 //!   particle broadcast runs (skipped), the gas player buff runs, the NPC
 //!   scan runs;
-//! * the 1129 blade-slam child (aiStyle 209) is W4-d21's claim — its row +
-//!   `ai_claymore_blade_slam` arm landed on `task/W4-d21-proj-ai-201-210`
-//!   (verified verbatim against `AI_209_ChlorophyteClaymoreBladeSlam`
-//!   `:69622-69631`). The 190 drain spawns it through the data seam, which
-//!   no-ops until that row merges (the documented cross-branch contract).
+//! * the 1129 blade-slam child (aiStyle 209) landed with W4-d21 — its row +
+//!   `ai_claymore_blade_slam` arm (`AI_209_ChlorophyteClaymoreBladeSlam`
+//!   `:70694-70703`). The 190 drain spawns it through the data seam and the
+//!   seam is LIVE (BATCH-D: the 1129 row + the aiStyle-209 arm merged), so
+//!   the slam spawns (the 26g cross-branch contract composed).
 //!
 //! Code-only round (W4-d19): the witness tests below are WRITTEN NOT RUN.
 
@@ -111,7 +113,7 @@ fn set_center(p: &mut Projectile, c: Vec2) {
     p.pos = c - Vec2::new(p.w * 0.5, p.h * 0.5);
 }
 
-/// `Vector2.SafeNormalize(fallback)` (`Utils.cs:1837-1846`).
+/// `Vector2.SafeNormalize(fallback)` (`Utils.cs:1928-1935`).
 fn safe_normalize(v: Vec2, fallback: Vec2) -> Vec2 {
     if v == Vec2::ZERO || v.is_nan() { fallback } else { v.normalize() }
 }
@@ -123,7 +125,7 @@ fn hitbox_intersects(a: &Projectile, b: &Projectile) -> bool {
     ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah
 }
 
-/// `Kill()`'s state core (`Projectile.cs:70644-70650`) — the death-hook
+/// `Kill()`'s state core (`Projectile.cs:71767-71785`) — the death-hook
 /// visuals are the pool-wide kill-dust skip (the sword-styles convention).
 fn kill(p: &mut Projectile) {
     p.kill_time_left = p.time_left;
@@ -193,12 +195,12 @@ pub(crate) fn cloud_family_step(
         slots[i].wants_sound = Some((2, 16, cx, cy, 0.0, 1.0));
         gas_trap_particle_draws(rng);
     }
-    // `:32580-32584` — the age; a hit cloud (ai[1] >= 1) ages triple.
+    // `:33107-33111` — the age; a hit cloud (ai[1] >= 1) ages triple.
     slots[i].ai[0] += 1.0;
     if slots[i].ai[1] >= 1.0 {
         slots[i].ai[0] += 2.0;
     }
-    // `:32585-32593` — the lifetime cap: 260 stock, 80 for the gas, the
+    // `:33112-33120` — the lifetime cap: 260 stock, 80 for the gas, the
     // 1128's ai[1] seed (220 when the bloom passed none).
     let mut num763 = 260.0f32;
     if flag44 {
@@ -207,8 +209,8 @@ pub(crate) fn cloud_family_step(
     if flag46 {
         num763 = if slots[i].ai[1] == 0.0 { 220.0 } else { slots[i].ai[1] };
     }
-    // `:32594-32599` — the kill pins ai[0] AT the cap and returns (the
-    // post-arm kill_step still integrates, `:17015`). The 1007 death has
+    // `:33121-33126` — the kill pins ai[0] AT the cap and returns (the
+    // post-arm kill_step still integrates, `:17025`). The 1007 death has
     // no Kill() dust arm (the census — the gas just expires).
     if slots[i].ai[0] > num763 {
         kill(&mut slots[i]);
@@ -217,7 +219,7 @@ pub(crate) fn cloud_family_step(
     }
     let from_value2 = slots[i].ai[0] / num763;
     cloud_scale_and_opacity(&mut slots[i], flag44, flag46, from_value2);
-    // `:32624-32625` — the spin: the whoAmI seed + the direction accrual.
+    // `:33151-33152` — the spin: the whoAmI seed + the direction accrual.
     slots[i].local_ai[0] += slots[i].direction as f32;
     slots[i].rot = i as f32 * 0.4002029
         + slots[i].local_ai[0] * (std::f32::consts::PI * 2.0) / 480.0;

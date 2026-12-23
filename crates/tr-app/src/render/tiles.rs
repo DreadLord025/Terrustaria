@@ -825,7 +825,7 @@ fn draw_windy_grass_cell(
 /// `WaterfallDraw` list into `r`. Shared by the fused `All` path's
 /// non-solid→falls→solid split and the gated `ScreenExtras` direct-screen
 /// block (E6-10).
-fn emit_waterfall_quads(
+pub(crate) fn emit_waterfall_quads(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     time_for_visuals: f64,

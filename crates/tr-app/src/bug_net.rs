@@ -81,8 +81,8 @@
 //! (c0526), the statue/frog poof broadcasts `106` on the host (c0522), the
 //! release swing scales with `tileSpeed` and the census gates the use start
 //! only (c0525), `NewNPC`'s For-the-Worthy roll swaps 46→614 / 62→66
-//! (c0527); `CanBeReplacedByOtherNPCs` still has no `Npc` field (cross-file
-//! `npc.rs`, c0528 PARTIAL).
+//! (c0527); the statue-form explosive bunny also sets
+//! `can_be_replaced_by_other_npcs` (`NPC.cs:81120`, c0528).
 
 use glam::Vec2;
 use tr_core::{TILE_PX, UnifiedRandom};
@@ -481,9 +481,9 @@ pub(crate) enum CatchOutcome {
     /// client spawns no item; the host's `CatchNPC(i, who)` converts.
     ClientSend,
     /// Type 687: `TryTeleportingCaughtMysticFrog` (`NPC.cs:80878-80881`,
-    /// `:80836-80861`) — teleport on a found spot, else the statue-style
-    /// poof. The port has no kind 687 (roster gap), so this arm is coded
-    /// for parity and unreachable today.
+    /// `:80836-80861`) — teleport to a found spot (`center*16` anchor) and
+    /// stay active, else the statue-style poof. Kind 687 is
+    /// `NpcKind::BoundTownSlimeYellow` in the roster, so the arm is reachable.
     MysticFrog,
     /// `SpawnedFromStatue`: poof + deactivate, NO item
     /// (`NPC.cs:80882-80889`).
@@ -675,25 +675,27 @@ pub(crate) fn update_bug_net(app: &mut App) -> bool {
     if app.mine_down
         && !app.inventory_open
         && app.swing <= 0.0
-        && app.attack_cd <= 0.0
         && app.reuse_delay <= 0.0
     {
         let secs = crate::item::use_animation_secs_of(held.kind, held.prefix);
         app.swing_max = secs;
-        app.swing = secs;
+        // Post-decrement convention: the C# start arms `itemAnimation =
+        // itemAnimationMax` then the same tick's `:43224` `--` leaves
+        // `max - 1` (as `start_use_timers` folds the same `-1`). `attackCD` is
+        // zeroed by `StartActualUse` (`:52402`); the C# start gate (`:43143`)
+        // has no attackCD term.
+        app.swing = (secs - ONE_TICK_SECS).max(0.0);
         crate::world_sim::editing::start_swing_extras(app, held.kind);
-        app.attack_cd = secs;
+        app.attack_cd = 0.0;
     }
     if app.swing <= 0.0 {
         return true;
     }
-    // The integer tick counts the thirds compare (`Player.cs:45141`).
-    // The swing start lands inside this pass, so `app.swing` here still
-    // holds the un-decremented `useAnimation`; the C# reads `itemAnimation`
-    // after `Player.cs:42814`'s decrement, i.e. one tick less. The
-    // `anim > 0` gate is the C# `itemAnimation > 0` catch gate
-    // (`Player.cs:43654`) — it also drops the port's extra final tick.
-    let anim = (app.swing * 60.0).round() as i32 - 1;
+    // The integer tick counts the thirds compare (`Player.cs:45613`/`:45623`).
+    // `app.swing` already holds the post-decrement `itemAnimation` (`max - 1`
+    // on the start tick, mirroring `Player.cs:43224`); the `anim > 0` gate is
+    // the C# `itemAnimation > 0` catch gate (`Player.cs:44063`).
+    let anim = (app.swing * 60.0).round() as i32;
     if anim <= 0 {
         return true;
     }
@@ -854,9 +856,11 @@ pub(crate) fn catch_npc(app: &mut App, i: usize, who: u8) -> bool {
             true
         }
         CatchOutcome::MysticFrog | CatchOutcome::StatuePoof => {
-            // `NPC.cs:80878-80889`: the frog teleports when a spot is
-            // found (`AI_AttemptToFindTeleportSpot` is unported — kind
-            // 687 has no roster row), else both arms poof + deactivate
+            // `NPC.cs:80878-80881` + `:80836-80861` (`TryTeleportingCaughtMysticFrog`):
+            // the mystic frog searches for a spot (`AI_AttemptToFindTeleportSpot`
+            // with range 15, telefrag 8); on success `Teleport(newPos, 13)` keeps
+            // it active (no item), else it falls through to the poof + deactivate.
+            // The statue arm (`NPC.cs:80882-80889`) always poofs + deactivates
             // with NO item. W4-g61 wiring: the `Utils.PoofOfSmoke`
             // visuals (`Utils.cs:1105-1120`) drain through the g61
             // module at `Center - (20,20)` (`:80855`/`:80884`) on the
@@ -865,6 +869,34 @@ pub(crate) fn catch_npc(app: &mut App, i: usize, who: u8) -> bool {
             // Convert arm's item spawn rides the same stream). The
             // `23` despawn rides the net cadence's gone-diff; the host
             // broadcasts the `106` smoke poof below (c0522, `NPC.cs:80888`).
+            if matches!(outcome, CatchOutcome::MysticFrog) {
+                let spot = if let Some(p) = app.player.as_ref() {
+                    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                    crate::npc::caught_mystic_frog_teleport_spot(&app.world, p, cx, cy, rng)
+                } else {
+                    None
+                };
+                if let Some((tx, ty)) = spot {
+                    // `NPC.cs:80850-80852`: `newPos = (chosenTile.X*16 -
+                    // (float)(width/2), chosenTile.Y*16 - height)` (integer
+                    // width/2); `SendData(23)` then `Teleport(newPos, 13)`.
+                    let (nw, nh) = app.npcs.get(i).map_or((0.0, 0.0), |n| n.size());
+                    let new_x = tx as f32 * 16.0 - ((nw as i32) / 2) as f32;
+                    let new_y = ty as f32 * 16.0 - nh;
+                    crate::main_dust::npc_teleport(
+                        app,
+                        crate::main_dust::NpcTeleportReq {
+                            index: i,
+                            new_x,
+                            new_y,
+                            style: 13,
+                            extra_info: 0,
+                            key: crate::app::RngKey::UpdatePlayers,
+                        },
+                    );
+                    return false;
+                }
+            }
             let poof_at = Vec2::new(cx - 20.0, cy - 20.0);
             let ctx = app.spawn_ctx();
             let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
@@ -874,7 +906,7 @@ pub(crate) fn catch_npc(app: &mut App, i: usize, who: u8) -> bool {
                 dust_ctx: &ctx,
                 gore: &mut app.gore,
                 rng,
-                // The poof plays no sound (`Utils.cs:1078-1093`).
+                // The poof plays no sound (`Utils.cs:1105-1120`).
                 play_sound: &mut |_, _, _, _, _| {},
             };
             crate::npc_spawn_visuals::poof_of_smoke(&mut env, poof_at);
@@ -894,11 +926,12 @@ pub(crate) fn catch_npc(app: &mut App, i: usize, who: u8) -> bool {
         CatchOutcome::Convert => {
             // `NPC.cs:80890-80898`: `Item.NewItem` of `catchItem` at
             // `(int)player[who].Center.X/Y` under
-            // `DefaultAssignNewItemsToPlayer(who)` (`Item.cs:49753-49765`
+            // `DefaultAssignNewItemsToPlayer(who)` (`Item.cs:41945-41957`
             // → `ReserveForLocalPlayer`). The port's `Item.NewItem` seam
-            // keeps its pinned draw order (the velocity/phase triplet,
-            // ANALYSIS); critter items are not prefixable, so the
-            // `Prefix(0)` arm draws nothing on either side.
+            // draws the C# velocity pair (`Item.cs:41941-41942`, the
+            // `Next(-30,31)`/`Next(-40,-15)` two-draw order); critter items
+            // are not prefixable, so the `Prefix(0)` arm draws nothing on
+            // either side.
             let (cx, cy) = if who == app.local_id as u8 {
                 app.player
                     .as_ref()
@@ -993,7 +1026,13 @@ pub(crate) fn catch_npc(app: &mut App, i: usize, who: u8) -> bool {
 /// `pub(crate)` since W4-d125: the Lacewing death gate's
 /// `AnyInteractions` SP/host split reads it (`NPC.cs:78722-78742`).
 pub(crate) fn app_net_mode(app: &App) -> u8 {
-    match app.net {
+    role_net_mode(&app.net)
+}
+
+/// [`app_net_mode`] from the role alone: callers holding a disjoint `App`
+/// field borrow (e.g. `app.player` on loan) pass `&app.net`.
+pub(crate) fn role_net_mode(net: &crate::app::NetRole) -> u8 {
+    match net {
         crate::app::NetRole::Host(_) => 2,
         crate::app::NetRole::Client(_) => 1,
         crate::app::NetRole::Off => 0,
@@ -1114,7 +1153,7 @@ pub(crate) fn update_critter_release(app: &mut App, world_pos: Vec2) -> bool {
     if !app.mine_down || app.inventory_open || app.place_down {
         return false;
     }
-    if app.swing <= 0.0 && app.attack_cd <= 0.0 && app.reuse_delay <= 0.0 {
+    if app.swing <= 0.0 && app.reuse_delay <= 0.0 {
         // `Player.cs:52777` (`CanUseItem`): `makeNPC > 0 &&
         // !CanReleaseNPCs` refuses the USE START only — the census is the
         // live pool + this player's releases. An ongoing swing is never
@@ -1141,10 +1180,10 @@ pub(crate) fn update_critter_release(app: &mut App, world_pos: Vec2) -> bool {
         // `Player.cs:43224`: the same `ItemCheck` pass decrements `itemAnimation`
         // right after `ApplyItemAnimation` arms it, so every later gate and the
         // auto-reuse early-out see `max - 1` (`start_use_timers` convention,
-        // `editing.rs:723`; cf. `update_bug_net`'s `anim = round(swing*60) - 1`).
+        // `editing.rs:723`). `StartActualUse` zeroes `attackCD` (`Player.cs:52402`).
         app.swing = (secs - ONE_TICK_SECS).max(0.0);
         crate::world_sim::editing::start_swing_extras(app, held.kind);
-        app.attack_cd = secs;
+        app.attack_cd = 0.0;
     }
     if app.swing <= 0.0 || app.item_time > 0.0 {
         return true;
@@ -1407,9 +1446,8 @@ fn release_npc_impl(
         npc.spawned_from_statue = true;
         // `NPC.cs:81119-81121`: `Style > 2` also sets
         // `CanBeReplacedByOtherNPCs = true` (read by `GetAvailableNPCSlot`,
-        // `NPC.cs:81801-81804`). The port's `Npc` has no field for it
-        // (cross-file `npc.rs`, c0528 PARTIAL) — the loot gate rides
-        // spawned_from_statue.
+        // `NPC.cs:81801-81804`).
+        npc.can_be_replaced_by_other_npcs = true;
     }
     npc.net_update = true;
     app.npcs.push(npc);
@@ -1587,7 +1625,7 @@ mod tests {
     /// one; the Dolphin 615 (`:16935-16947`) and the Orca 692
     /// (`:17753-17766`) write NO catchItem row (the `:8486` reset's 0),
     /// and neither is in `Main.npcCatchable` (`Main.cs:9612-9704` — the
-    /// list jumps 614 → 616, and 692 never appears). The five enemies
+    /// list jumps 614 → 616, and 692 never appears). The four enemies
     /// (57/157/241/465) carry none either. The fishing side never spawns
     /// them: `FishingCheck_RollEnemySpawns` (`Projectile.cs:20804-20835`)
     /// rolls only 682/620/621/586/587/618, and the item-drop populator
@@ -1605,7 +1643,7 @@ mod tests {
             assert_eq!(catch_item(t, 0.0), 0, "{t} has no catchItem row");
             assert!(!npc_catchable(t), "{t} is NOT in Main.npcCatchable");
         }
-        // The five enemies: no catch row either.
+        // The four enemies: no catch row either.
         for t in [57, 157, 241, 465] {
             assert_eq!(catch_item(t, 0.0), 0, "{t} has no catchItem row");
             assert!(!npc_catchable(t), "{t} is NOT release-catchable");
@@ -1837,6 +1875,28 @@ mod tests {
         let plan = release_plan(614, 4, 1, &mut rng);
         assert!(plan.statue_form);
         assert_eq!(plan.direction, Some(-1)); // 4-2=2 → dir -1
+    }
+
+    /// c4539/c4540/c4541 — `NPC.cs:81119-81121`: the statue-form 614 release
+    /// (`Style > 2`) sets `SpawnedFromStatue` AND `CanBeReplacedByOtherNPCs`;
+    /// the plain form leaves both false.
+    #[test]
+    fn c4539_statue_form_bunny_release_sets_replaceable_flag() {
+        use crate::app::flow::front_flow_tests::flow_app;
+        use crate::npc::NpcKind;
+        let mut app = flow_app(None, vec![], vec![]);
+        let who = app.local_id as u8;
+        release_npc(&mut app, 1000, 1000, 614, 4, who);
+        let n = app.npcs.last().expect("the statue-form bunny spawns");
+        assert_eq!(n.kind, NpcKind::ExplosiveBunny);
+        assert!(n.spawned_from_statue, "NPC.cs:81119");
+        assert!(n.can_be_replaced_by_other_npcs, "NPC.cs:81120");
+        let mut app = flow_app(None, vec![], vec![]);
+        let who = app.local_id as u8;
+        release_npc(&mut app, 1000, 1000, 614, 0, who);
+        let n = app.npcs.last().expect("the plain bunny spawns");
+        assert!(!n.spawned_from_statue);
+        assert!(!n.can_be_replaced_by_other_npcs);
     }
 
     /// W4-c8 sweep — the nine aiStyle-66 kinds in the catch chain: the
@@ -2181,9 +2241,41 @@ mod tests {
         assert_eq!(pkt.packed, crate::net::pack_half_vector2(100.0, 50.25));
     }
 
+    /// Reads framed packets from a loopback peer until the socket goes quiet,
+    /// returning the packed `106` (`S2c::PoofOfSmoke`) payloads seen.
+    fn c0522_read_poof_packets(sock: &mut std::net::TcpStream) -> Vec<u32> {
+        use std::io::Read;
+        sock.set_read_timeout(Some(std::time::Duration::from_millis(400)))
+            .unwrap();
+        let mut packed = Vec::new();
+        loop {
+            let mut hdr = [0u8; 2];
+            if sock.read_exact(&mut hdr).is_err() {
+                break;
+            }
+            let len = u16::from_le_bytes(hdr) as usize;
+            if len < 3 {
+                break;
+            }
+            let mut body = vec![0u8; len - 2];
+            if sock.read_exact(&mut body).is_err() {
+                break;
+            }
+            if body[0] == crate::net::id::POOF_OF_SMOKE {
+                if let Some(crate::net::S2c::PoofOfSmoke(p)) =
+                    crate::net::S2c::decode(body[0], &mut crate::net::NetReader::new(&body[1..]))
+                {
+                    packed.push(p.packed);
+                }
+            }
+        }
+        packed
+    }
+
     /// c0522 host path: the statue poof still poofs locally, spawns NO item
-    /// and now re-broadcasts the `106` (`S2c::PoofOfSmoke`) — with no
-    /// clients attached the broadcast is a no-op and the catch deactivates.
+    /// and re-broadcasts the `106` (`S2c::PoofOfSmoke`) at `Center - (20,20)`
+    /// (`NPC.cs:80884-80888`). Observed through a loopback peer on the host
+    /// server; with the role `Off` no `106` is emitted. (c4544)
     #[test]
     fn c0522_statue_poof_broadcasts_on_the_host() {
         use crate::app::flow::front_flow_tests::flow_app;
@@ -2191,15 +2283,53 @@ mod tests {
         app.world = tr_core::World::new("poof".into(), 40, 40);
         app.world.compute_column_surface();
         app.gfx_quality.max_dust_to_draw = 6000;
-        app.net = crate::app::NetRole::Host(
-            crate::net::Server::start(0, String::new()).unwrap(),
-        );
+        let server = crate::net::Server::start(0, String::new()).unwrap();
+        let mut peer = std::net::TcpStream::connect(server.addr()).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while server.client_count() < 1 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(server.client_count(), 1, "the loopback peer registered");
+        // The `SendData` fan-out gate: State 10 opens `slot.broadcast`.
+        server.set_state(1, crate::net::slot_state::IN_WORLD);
+        app.net = crate::app::NetRole::Host(server);
         let mut n = Npc::new(crate::npc::NpcKind::Goldfish, 100.0, 100.0, 1, 0.0);
         n.spawned_from_statue = true;
         n.hp = n.max_hp;
+        let (cx, cy) = n.center();
         app.npcs.push(n);
         assert!(catch_npc(&mut app, 0, 0), "the statue arm deactivates");
         assert!(app.items.is_empty(), "the statue poof spawns NO item");
+        let expected =
+            crate::net::pack_half_vector2((cx - 20.0) as i32 as f32, cy - 20.0);
+        let got = c0522_read_poof_packets(&mut peer);
+        assert_eq!(got, vec![expected], "the host broadcasts `106` at Center-(20,20)");
+
+        // `NetRole::Off` (SP): the same catch on a live server it is NOT
+        // attached to emits no `106` at all.
+        let off_server = crate::net::Server::start(0, String::new()).unwrap();
+        let mut off_peer = std::net::TcpStream::connect(off_server.addr()).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while off_server.client_count() < 1 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(off_server.client_count(), 1, "the observer peer registered");
+        off_server.set_state(1, crate::net::slot_state::IN_WORLD);
+        let mut sp = flow_app(None, vec![], vec![]);
+        sp.world = tr_core::World::new("poof".into(), 40, 40);
+        sp.world.compute_column_surface();
+        sp.gfx_quality.max_dust_to_draw = 6000;
+        sp.net = crate::app::NetRole::Off;
+        let mut sn = Npc::new(crate::npc::NpcKind::Goldfish, 100.0, 100.0, 1, 0.0);
+        sn.spawned_from_statue = true;
+        sn.hp = sn.max_hp;
+        sp.npcs.push(sn);
+        assert!(catch_npc(&mut sp, 0, 0), "the SP statue arm deactivates");
+        assert!(sp.items.is_empty(), "the SP statue poof spawns NO item");
+        assert!(
+            c0522_read_poof_packets(&mut off_peer).is_empty(),
+            "no `106` leaves the Off role"
+        );
     }
 
     // ---- c0525: the critter swing's tileSpeed arm + the census gate ----

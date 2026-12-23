@@ -15,8 +15,8 @@
 //! (`:24168` true every tick, `:24171` false on the perched `ai[0] == 0`
 //! tick). Both kinds exist (`NpcKind::Vulture` 61 / `NpcKind::Raven`
 //! 301, `npc/data.rs`) and W5 npc-wire claims this machine on the style
-//! axis (`npc.rs:10128` `17 => self.axis_style17(world, player)`, the
-//! adapter at `npc.rs:18314`), so this module is LIVE for both members.
+//! axis (`npc.rs` `17 => self.axis_style17(world, player)`, the
+//! adapter `axis_style17`), so this module is LIVE for both members.
 //!
 //! ## The machine
 //!
@@ -46,11 +46,11 @@
 //! integrate position: the C# arm ends before `UpdateCollision`. The
 //! per-tick `noGravity` write leaves as the return value (the port's
 //! `Npc` has no `no_gravity` field — the `npc_ai_style50` outcome
-//! convention); the wiring caller owns the movement split. NOTE
-//! (a04-s074-3): that caller's gate ORs in `kind.no_gravity()`, which is
-//! `true` for the Vulture, so the perch tick's returned `false` is
-//! currently swallowed and the C# `:24027` write has no effect; the fix
-//! lives in the `npc.rs` gate (cross-file).
+//! convention); the wiring caller owns the movement split. The adapter
+//! honours the returned flag (a04-s074-3): `npc.rs` `axis_style17` feeds
+//! it into `axis_band_integrate`, and `axis_band_integrate_fall` applies
+//! gravity only `if !no_gravity`, so the perch tick's `false` reaches the
+//! integrator.
 //! `Main.netMode != 1` folds to true (the port is single-player).
 //!
 //! ## RNG by construction
@@ -62,19 +62,20 @@
 //! `the_style17_arm_draws_no_rng` pins a `UnifiedRandom` state across
 //! the perch, startle, flight and wet ticks (written, not run).
 use crate::npc::Npc;
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use tr_core::World;
 
-/// The target slot's candidate — the `npc_ai_style16.rs::target_of`
-/// fallback (the C# indexes `Main.player[this.target]`, 255 slots always
-/// exist; an unset/stale slot reads slot 0).
+/// The target slot's candidate — `Main.player[this.target]` (`NPC.cs:24182`,
+/// `:24192`, `:24251-24252`): a direct slot read. The C# array is a fixed
+/// 256 slots (`Main.cs:1834`), so a sentinel/stale slot (e.g. the fresh-NPC
+/// `target = 255`, or a slot beyond the port's slice) reads the inactive
+/// dummy (`npc_target::NO_TARGET`, `dead = false`, pos `0,0`), NOT slot 0.
+/// Same helper as `npc_ai_style18.rs::target_of`.
 fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandidate {
-    let i = if npc.target >= 0 && (npc.target as usize) < players.len() {
-        npc.target as usize
-    } else {
-        0
-    };
-    &players[i]
+    usize::try_from(npc.target)
+        .ok()
+        .and_then(|i| players.get(i))
+        .unwrap_or(&NO_TARGET)
 }
 
 /// XNA `Rectangle.Intersects` (`Rectangle.cs`): strict `<` on both axes

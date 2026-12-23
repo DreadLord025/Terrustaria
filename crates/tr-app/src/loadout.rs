@@ -39,8 +39,10 @@ pub struct ItemRecord {
     pub index: usize,
     /// `ItemID.Search.GetName(item.type)` — the const name.
     pub kind_name: String,
-    pub prefix: u16,
-    pub stack: u32,
+    /// `ItemRecord.Prefix` is a C# `int` (`ScenarioTestLoadout.cs:21`):
+    /// negative values carry `Item.Prefix`'s `-1..-4` sentinels.
+    pub prefix: i32,
+    pub stack: i32,
 }
 
 /// `ScenarioTestLoadout.BuffRecord` (`:25-32`).
@@ -54,8 +56,8 @@ pub struct BuffRecord {
 /// `ScenarioTestLoadout.MinionRecord` (`:34-39`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MinionRecord {
-    pub item_type: u16,
-    pub item_prefix: u16,
+    pub item_type: i32,
+    pub item_prefix: i32,
 }
 
 /// `ScenarioTestLoadout` (`:41-65`) — every field Newtonsoft serialises
@@ -104,49 +106,115 @@ pub fn buff_id_for_name(name: &str) -> Option<i32> {
         .map(|(id, _)| *id)
 }
 
+/// Newtonsoft's member lookup (`DefaultContractResolver`'s
+/// `JsonPropertyCollection.GetClosestMatchProperty`): an exact key wins,
+/// otherwise the first key equal ignoring ASCII case.
+fn get_ci<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+    let obj = v.as_object()?;
+    obj.get(key).or_else(|| {
+        obj.iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(key))
+            .map(|(_, x)| x)
+    })
+}
+
 /// Newtonsoft's known list fields: a present value must be an array
 /// (`ScenarioTestLoadout.cs:41-65`); absent or `null` keeps the empty list.
 fn list_or_missing(v: &serde_json::Value, key: &str) -> bool {
-    v.get(key).is_none_or(|x| x.is_null() || x.is_array())
+    get_ci(v, key).is_none_or(|x| x.is_null() || x.is_array())
 }
 
 /// A known `string` field holding a container is the type mismatch
 /// Newtonsoft aborts the whole file on (`:195`, caught by
 /// `TryReadFromFilePath` `:234-237`); the walk below would skip it.
 fn scalar_or_missing(v: &serde_json::Value, key: &str) -> bool {
-    v.get(key).is_none_or(|x| !x.is_array() && !x.is_object())
+    get_ci(v, key).is_none_or(|x| !x.is_array() && !x.is_object())
 }
 
-/// Newtonsoft's `int` binding (`ScenarioTestLoadout.cs:14-53`): a JSON
-/// integer or a numeric string (`"5"` -> 5). A float, boolean, container,
-/// `null` or non-numeric string (`"Prefix":"x"`, the audit's example) is the
-/// mismatch it throws on (`:195`, caught by `TryReadFromFilePath` `:234-237`);
-/// the walk below would silently default it.
-fn int_value_of(x: &serde_json::Value) -> Option<i64> {
-    if let Some(i) = x.as_i64() {
-        Some(i)
-    } else if let Some(u) = x.as_u64() {
-        i64::try_from(u).ok()
-    } else {
-        x.as_str()?.parse::<i64>().ok()
+/// `Convert.ToInt32(double)`: banker's rounding, rejecting NaN/∞ and
+/// anything outside the `int` range (C# `OverflowException`).
+fn int_from_f64(f: f64) -> Option<i32> {
+    if !f.is_finite() {
+        return None;
+    }
+    let r = f.round_ties_even();
+    if r < f64::from(i32::MIN) || r > f64::from(i32::MAX) {
+        return None;
+    }
+    Some(r as i32)
+}
+
+/// Newtonsoft's `int` binding (`ScenarioTestLoadout.cs:14-53`,
+/// `ConvertUtils.ConvertOrCast`): a JSON integer, a float token rounded by
+/// `Convert.ToInt32`, a bool (0/1) or a numeric string (trimmed,
+/// `int.TryParse`). `null`, a container, a non-numeric string or a value
+/// outside `Int32` is the mismatch the C# throws on (`:195`, caught by
+/// `TryReadFromFilePath` `:234-237`).
+fn int_value_of(x: &serde_json::Value) -> Option<i32> {
+    match x {
+        serde_json::Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                i32::try_from(i).ok()
+            } else if let Some(u) = n.as_u64() {
+                i32::try_from(u).ok()
+            } else {
+                int_from_f64(n.as_f64()?)
+            }
+        }
+        serde_json::Value::String(s) => s.trim().parse::<i32>().ok(),
+        serde_json::Value::Bool(b) => Some(i32::from(*b)),
+        _ => None,
     }
 }
 
 fn int_or_missing(v: &serde_json::Value, key: &str) -> bool {
-    v.get(key).is_none_or(|x| int_value_of(x).is_some())
+    get_ci(v, key).is_none_or(|x| int_value_of(x).is_some())
 }
 
 /// The bound `int` value; `None` for an absent key (the field's default).
-fn int_value(v: &serde_json::Value, key: &str) -> Option<i64> {
-    v.get(key).and_then(int_value_of)
+fn int_value(v: &serde_json::Value, key: &str) -> Option<i32> {
+    get_ci(v, key).and_then(int_value_of)
 }
 
-/// A known `bool` field: the shipped files carry a JSON boolean, and null
-/// throws in Newtonsoft; the walk below would default it to `false`. The
-/// string/number coercion Newtonsoft also accepts (`"true"`, 1) is not
-/// reproduced (no shipped file uses it).
+/// Newtonsoft's `bool` binding (`ConvertUtils.ConvertOrCast`): a JSON bool,
+/// a number (`Convert.ToBoolean`: 0 = false, any other value = true), or a
+/// `"true"`/`"false"` string (trimmed, case-insensitive; `bool.TryParse`).
+/// `null`, containers and other strings throw in the C# (`:195`).
+fn bool_value_of(x: &serde_json::Value) -> Option<bool> {
+    match x {
+        serde_json::Value::Bool(b) => Some(*b),
+        serde_json::Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Some(i != 0)
+            } else if let Some(u) = n.as_u64() {
+                Some(u != 0)
+            } else {
+                n.as_f64().map(|f| f != 0.0)
+            }
+        }
+        serde_json::Value::String(s) => {
+            let t = s.trim();
+            if t.eq_ignore_ascii_case("true") {
+                Some(true)
+            } else if t.eq_ignore_ascii_case("false") {
+                Some(false)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The bound `bool` value; `None` for an absent key (the field's default).
+fn bool_value(v: &serde_json::Value, key: &str) -> Option<bool> {
+    get_ci(v, key).and_then(bool_value_of)
+}
+
+/// A known `bool` field: absent passes (the default), a present value must
+/// be Newtonsoft-coercible; `null` and containers throw in the C#.
 fn bool_or_missing(v: &serde_json::Value, key: &str) -> bool {
-    v.get(key).is_none_or(|x| x.is_boolean())
+    get_ci(v, key).is_none_or(|x| bool_value_of(x).is_some())
 }
 
 /// `ScenarioTestLoadout.Apply(Item[] items, List<ItemRecord>)` writes
@@ -157,7 +225,7 @@ fn bool_or_missing(v: &serde_json::Value, key: &str) -> bool {
 /// record later in [`apply_items`].
 fn read_items(v: &serde_json::Value, key: &str, slot_count: usize) -> Option<Vec<ItemRecord>> {
     let mut out = Vec::new();
-    if let Some(arr) = v.get(key).and_then(|x| x.as_array()) {
+    if let Some(arr) = get_ci(v, key).and_then(|x| x.as_array()) {
         for e in arr {
             let ints = ["Index", "Prefix", "Stack"];
             if !e.is_object()
@@ -166,21 +234,30 @@ fn read_items(v: &serde_json::Value, key: &str, slot_count: usize) -> Option<Vec
             {
                 return None; // a record the C# cannot bind
             }
-            let Some(kind_name) = e.get("Type").and_then(|x| x.as_str()) else {
+            let Some(kind_name) = get_ci(e, "Type").and_then(|x| x.as_str()) else {
                 continue;
             };
-            let index = int_value(e, "Index").unwrap_or(0) as usize;
-            // A negative index wraps to a huge `usize` above, so this also
-            // catches the C# negative index. An unresolvable name skips the
-            // write in the C# (`TryGetId` false), so its index is never read.
-            if item_id_for_name(kind_name).is_some() && index >= slot_count {
-                return None;
-            }
+            let raw_index = int_value(e, "Index").unwrap_or(0);
+            // A resolvable record's index must fit the target array (the C#
+            // `items[record.Index]` write / `IndexOutOfRangeException`); an
+            // unresolvable name skips the write in the C#, so its index is
+            // never read.
+            let index = if item_id_for_name(kind_name).is_some() {
+                let idx = usize::try_from(raw_index).ok()?;
+                if idx >= slot_count {
+                    return None;
+                }
+                idx
+            } else {
+                usize::try_from(raw_index).unwrap_or(0)
+            };
             out.push(ItemRecord {
                 index,
                 kind_name: kind_name.to_string(),
-                prefix: int_value(e, "Prefix").unwrap_or(0) as u16,
-                stack: int_value(e, "Stack").unwrap_or(0) as u32,
+                prefix: int_value(e, "Prefix").unwrap_or(0),
+                // `Item.stack` is a C# `int`; a negative stack is `IsAir`
+                // (`Item.cs:385-388`), represented as the port's 0.
+                stack: int_value(e, "Stack").unwrap_or(0).max(0),
             });
         }
     }

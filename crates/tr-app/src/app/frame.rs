@@ -210,7 +210,8 @@ impl App {
     /// **accepted** update — menus and focus pauses included — exactly like the
     /// vanilla's Update/Draw head, so it must stay out of the in-world branch.
     /// The DRAW-side interface state (the reforge head, the IngameOptions
-    /// hover, the Settings button, the equip page, the mouse-carried object)
+    /// hover, the Settings button, the equip page, the mouse-carried object,
+    /// the NPC chat panel)
     /// lives in [`App::frame_draw_side_state`], because the C# computes it in
     /// `DrawInterface` after the whole update (a13-frame-01-4).
     ///
@@ -445,6 +446,8 @@ impl App {
                     s.tail,
                     crate::app::flow::KeyboardTail::ChestRename
                         | crate::app::flow::KeyboardTail::SignEdit
+                        | crate::app::flow::KeyboardTail::DebugCommandSearch
+                        | crate::app::flow::KeyboardTail::DebugLoadoutSearch
                 )
         );
         let game_menu = self.menu.is_some() || (self.front.is_some() && !in_world_keyboard);
@@ -535,6 +538,11 @@ impl App {
                 self.audio.play_menu(cue);
             }
         } else {
+            // `Main.GUIChatDraw` (`Main.cs:47949-47955`) → `NPCChatPanel.Draw`
+            // → `PrepareText` (`NPCChatPanel.cs:190-215`): the Dryad cola
+            // display override + reroll `GetChat` state machine run at the
+            // draw-time slot (c1822/c1823).
+            self.update_dryad_chat_override();
             // `Main.DrawInterface_26_InterfaceLogic3` (`Main.cs:46896-46909`):
             // with the inventory closed, `InReforgeMenu = false` and the slot item
             // returns through `dropItemCheck` (`Player.cs:5123-5127`); C# leaves
@@ -749,6 +757,8 @@ impl App {
                     s.tail,
                     crate::app::flow::KeyboardTail::ChestRename
                         | crate::app::flow::KeyboardTail::SignEdit
+                        | crate::app::flow::KeyboardTail::DebugCommandSearch
+                        | crate::app::flow::KeyboardTail::DebugLoadoutSearch
                 )
         );
         // `Main.Camera.Center` + the volume sliders for `LegacySoundPlayer.PlaySound`.
@@ -1236,6 +1246,8 @@ impl App {
                     s.tail,
                     crate::app::flow::KeyboardTail::ChestRename
                         | crate::app::flow::KeyboardTail::SignEdit
+                        | crate::app::flow::KeyboardTail::DebugCommandSearch
+                        | crate::app::flow::KeyboardTail::DebugLoadoutSearch
                 )
         );
         if !self.capture.is_capturing() {

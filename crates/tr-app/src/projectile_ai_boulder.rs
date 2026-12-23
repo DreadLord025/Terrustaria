@@ -1180,11 +1180,24 @@ fn dig(
 
 /// Queue one `KillTile_PlaySounds` cue set (`WorldGen.cs:67064-67212`) on the
 /// slot's cut-sound queue in C# play order: the primary cue, the extra cue
-/// (231), then the `!fail` shatter tail. The pinned
-/// [`tr_core::edit::kill_tile_sound`] table draws nothing (the cut kinds
-/// 481-484 never consume RNG in `KillTile_PlaySounds`).
-fn queue_kill_sounds(p: &mut Projectile, kind: u16, frame_x: i16, fail: bool, x: i32, y: i32) {
-    let sounds = tr_core::edit::kill_tile_sound(kind, frame_x, fail);
+/// (231), then the `!fail` shatter tail. 147/224 roll `genRand.Next(2)` on
+/// the active stream (cut kinds 481-484 never consume RNG in C#).
+fn queue_kill_sounds(
+    p: &mut Projectile,
+    kind: u16,
+    frame_x: i16,
+    fail: bool,
+    x: i32,
+    y: i32,
+    rng: Option<&mut tr_core::UnifiedRandom>,
+) {
+    let sounds = match rng {
+        Some(r) => tr_core::edit::kill_tile_sound_with_rng(kind, frame_x, fail, r),
+        None => {
+            let mut scratch = tr_core::UnifiedRandom::new(0);
+            tr_core::edit::kill_tile_sound_with_rng(kind, frame_x, fail, &mut scratch)
+        }
+    };
     let px = x as f32 * 16.0;
     let py = y as f32 * 16.0;
     for cue in [sounds.primary, sounds.extra, sounds.shatter].into_iter().flatten() {
@@ -1245,7 +1258,7 @@ pub(crate) fn cut_tile_kill(
     }
     let fail = breakability == 1;
     // `:64184-64187` — `KillTile_PlaySounds` runs BEFORE the dust loop.
-    queue_kill_sounds(p, tile.kind, tile.frame_x, fail, x, y);
+    queue_kill_sounds(p, tile.kind, tile.frame_x, fail, x, y, rng.as_unified_random());
     kill_tile_dust(x, y, &tile, fail, rng, gen_rng, dust, dust_ctx, &*world);
     let kill = if let Some(ur) = rng.as_unified_random() {
         // `:64460-64461` — the cascaded 481-483 child's own `KillTile`: its
@@ -1255,7 +1268,7 @@ pub(crate) fn cut_tile_kill(
                         nx: i32,
                         ny: i32,
                         nt: &tr_core::tile::Tile| {
-            queue_kill_sounds(p, nt.kind, nt.frame_x, false, nx, ny);
+            queue_kill_sounds(p, nt.kind, nt.frame_x, false, nx, ny, Some(&mut *ur));
             let dr: &mut dyn DropRng = ur;
             kill_tile_dust(nx, ny, nt, false, dr, gen_rng, dust, dust_ctx, w);
         };
@@ -1311,7 +1324,7 @@ pub(crate) fn cut_tile_kill(
     // (the 484 dust amount is 0). The `cell_kills` bucket runs in kill order.
     for ck in &kill.cell_kills {
         if ck.kind == 484 {
-            queue_kill_sounds(p, ck.kind, ck.frame_x, false, ck.x, ck.y);
+            queue_kill_sounds(p, ck.kind, ck.frame_x, false, ck.x, ck.y, rng.as_unified_random());
         }
     }
     // `:64489-64493` — the kill's item/object drops (a support-popped torch

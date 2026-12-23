@@ -955,6 +955,15 @@ pub(crate) trait FrontScreenBehaviours {
     /// feeding the focused text box). Default: nothing — the keyboard
     /// session is the one text box; the world controls stay parked.
     fn key(&self, _app: &mut App, _event: &KeyEvent) {}
+
+    /// The mouse press edge of the screen's `Inventory` (Back / `FancyExit`)
+    /// row: `PlayerInput.KeyboardInput` joins `MouseKeys` onto the scanned
+    /// list (`PlayerInput.cs:1511-1539`), so a `KeyboardUI` row rebound to
+    /// `Mouse1`-`Mouse5` backs out like Escape. Returns whether the press
+    /// matched the row.
+    fn key_mouse(&self, _app: &mut App, _button: winit::event::MouseButton) -> bool {
+        false
+    }
 }
 
 /// `KeyConfiguration.Processkey`'s `UsedMovementKey` gate
@@ -2872,6 +2881,35 @@ impl FrontScreenBehaviours for FrontScreen {
     }
 
     fn key(&self, app: &mut App, event: &KeyEvent) {
+        self.screen_key(app, Some(event), None);
+    }
+
+    fn key_mouse(&self, app: &mut App, button: winit::event::MouseButton) -> bool {
+        let ui_profile = !matches!(self, FrontScreen::Keyboard(_));
+        let back = if ui_profile {
+            app.is_bound_ui_mouse(crate::input_map::Action::Inventory, button)
+        } else {
+            app.is_bound_mouse(crate::input_map::Action::Inventory, button)
+        };
+        if back {
+            self.screen_key(app, None, Some(button));
+        }
+        back
+    }
+}
+
+impl FrontScreen {
+    /// Shared body of [`FrontScreenBehaviours::key`] and
+    /// [`FrontScreenBehaviours::key_mouse`]: the keyboard arm passes
+    /// `Some(event)`; the mouse arm passes `Some(button)` for the joined
+    /// `MouseKeys` press (`PlayerInput.cs:1511-1539`), so a front-screen
+    /// `Inventory` (Back) row rebound to `Mouse1`-`Mouse5` fires like Escape.
+    fn screen_key(
+        &self,
+        app: &mut App,
+        event: Option<&KeyEvent>,
+        mouse: Option<winit::event::MouseButton>,
+    ) {
         // `UILinksInitializer.FancyExit` (`UILinksInitializer.cs:2312-2347`)
         // is driven by `PlayerInput.Triggers.JustPressed.Inventory` (default
         // Escape, `input_profiles.rs`). Every front screen routes its Back
@@ -2880,14 +2918,22 @@ impl FrontScreenBehaviours for FrontScreen {
         // `Main.gameMenu && !WritingText`; the virtual keyboard (`!WritingText`
         // false) keeps the gameplay Keyboard table.
         let ui_profile = !matches!(self, FrontScreen::Keyboard(_));
-        let back = matches!(
-            event.physical_key,
-            PhysicalKey::Code(code) if if ui_profile {
-                app.is_bound_ui(crate::input_map::Action::Inventory, code)
+        let back = match (event, mouse) {
+            (Some(event), _) => matches!(
+                event.physical_key,
+                PhysicalKey::Code(code) if if ui_profile {
+                    app.is_bound_ui(crate::input_map::Action::Inventory, code)
+                } else {
+                    app.is_bound(crate::input_map::Action::Inventory, code)
+                }
+            ),
+            (None, Some(button)) => if ui_profile {
+                app.is_bound_ui_mouse(crate::input_map::Action::Inventory, button)
             } else {
-                app.is_bound(crate::input_map::Action::Inventory, code)
-            }
-        );
+                app.is_bound_mouse(crate::input_map::Action::Inventory, button)
+            },
+            (None, None) => false,
+        };
         match self {
             // The keyboard is the one front screen with text input:
             // `Main.GetInputText` edits its text every frame
@@ -2922,6 +2968,7 @@ impl FrontScreenBehaviours for FrontScreen {
                 let held = |c: KeyCode| app.physical_keys.contains(&c);
                 let ctrl_only = (held(KeyCode::ControlLeft) || held(KeyCode::ControlRight))
                     && !(held(KeyCode::AltLeft) || held(KeyCode::AltRight));
+                let Some(event) = event else { return; };
                 match event.physical_key {
                     PhysicalKey::Code(KeyCode::Backspace) => app.keyboard_backspace(),
                     PhysicalKey::Code(KeyCode::Escape) if !ctrl_only => {
@@ -2947,6 +2994,12 @@ impl FrontScreenBehaviours for FrontScreen {
             // `TR_DEBUG` stand-in (W4-f23 closeout item 1: the driver lands
             // as an overlay over the loading screen, not a new FrontScreen).
             FrontScreen::WorldLoad(_) => {
+                let Some(event) = event else {
+                    if back {
+                        app.world_load_queue_abort();
+                    }
+                    return;
+                };
                 if let PhysicalKey::Code(code) = event.physical_key {
                     // `UIWorldGenDebug.Open()` (`:52`) is an independent `if`
                     // in `UIWorldLoad.Update` (`:50-58`) — not an `else` of the

@@ -1,7 +1,6 @@
 //! W4-d5 (aiStyle-41) — the FlowerPetal (221), `Projectile.AI`'s
 //! `else if (this.aiStyle == 41)` block (`Projectile.cs:28117-28125`),
-//! ported 1:1 as a PURE machine (code-only mode: no compiler/tests were
-//! run on this branch; the witness tests below are written, not executed).
+//! ported 1:1 as a PURE machine.
 //!
 //! ## Census (research/156 row 41 — was 26d, registry §3)
 //!

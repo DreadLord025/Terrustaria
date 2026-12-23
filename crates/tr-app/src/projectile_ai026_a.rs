@@ -1226,6 +1226,32 @@ mod tests {
         p
     }
 
+    /// The dust ctx for the pet witnesses: the 64×64 test world's own box
+    /// (0,0)-(1024,1024) is the screen, so in-world pets are on-screen for
+    /// `Dust.NewDust`'s cull (`Dust.cs:102-108`); a pet past it (the
+    /// >2000-px teleport at x=3000) is culled — 2 `NextFloat` per dust,
+    /// 24 per teleport.
+    fn pet_dust_ctx(w: &World) -> tr_core::particles::SpawnCtx {
+        tr_core::particles::SpawnCtx {
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * 16.0, w.height as f32 * 16.0),
+            max_dust_to_draw: 6000,
+            ..Default::default()
+        }
+    }
+
+    /// The 6-arg [`ai026_a_tick`] on a scratch pool + [`pet_dust_ctx`].
+    fn pet_tick(
+        p: &mut Projectile,
+        w: &World,
+        pl: Option<&mut Player>,
+        rng: &mut dyn DropRng,
+    ) -> bool {
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = pet_dust_ctx(w);
+        ai026_a_tick(p, w, pl, rng, &mut dust, &ctx)
+    }
+
     /// The 14 rows carry the C# `SetDefaults` slice (the box, aiStyle 26,
     /// penetrate -1, timeLeft 18000, the stock tileCollide, the
     /// netImportant/ignoreWater overlays).
@@ -1290,26 +1316,26 @@ mod tests {
         let mut slime = pet(SLIME_MINION, 480.0, 480.0);
         let before = slime.clone();
         let mut rng = RecordRng::default();
-        assert!(!ai026_a_tick(&mut slime, &w, Some(&mut p), &mut rng));
+        assert!(!pet_tick(&mut slime, &w, Some(&mut p), &mut rng));
         assert_eq!(slime.pos, before.pos);
         assert_eq!(slime.vel, before.vel);
         assert_eq!(slime.time_left, before.time_left);
         assert!(rng.draws.is_empty(), "no rand for a non-slice kind");
     }
 
-    /// `:58104-58108` — the unresolved owner kills the slot.
+    /// `:59079-59083` — the unresolved owner kills the slot.
     #[test]
     fn the_ownerless_pet_dies() {
         let w = world();
         let mut p = pet(BABY_EATER, 480.0, 480.0);
         let mut rng = RecordRng::default();
-        assert!(ai026_a_tick(&mut p, &w, None, &mut rng));
+        assert!(pet_tick(&mut p, &w, None, &mut rng));
         assert!(!p.active);
     }
 
-    /// The keep-alive blocks (`:58284-58294` etc.): a live flag pins
+    /// The keep-alive blocks (`:59259-59269` etc.): a live flag pins
     /// timeLeft = 2; on the death tick the C# CLEARS the flag first
-    /// (`:58286-58289`) and only then reads it (`:58290`), so the death
+    /// (`:59261-59264`) and only then reads it (`:59265`), so the death
     /// tick no longer pins.
     #[test]
     fn the_keep_alive_flag_pins_and_death_clears() {
@@ -1319,19 +1345,19 @@ mod tests {
         let mut pet = pet(BABY_EATER, 480.0, 480.0);
         pet.time_left = 500;
         let mut rng = RecordRng::default();
-        ai026_a_tick(&mut pet, &w, Some(&mut p), &mut rng);
+        pet_tick(&mut pet, &w, Some(&mut p), &mut rng);
         assert_eq!(pet.time_left, 2, "the live flag pins");
         p.dead = true;
         pet.time_left = 500;
-        ai026_a_tick(&mut pet, &w, Some(&mut p), &mut rng);
+        pet_tick(&mut pet, &w, Some(&mut p), &mut rng);
         assert!(!p.eater, "death clears the flag");
-        assert_eq!(pet.time_left, 500, "the cleared flag does not pin (`:58286-58292`)");
+        assert_eq!(pet.time_left, 500, "the cleared flag does not pin (`:59261-59267`)");
         pet.time_left = 500;
-        ai026_a_tick(&mut pet, &w, Some(&mut p), &mut rng);
+        pet_tick(&mut pet, &w, Some(&mut p), &mut rng);
         assert_eq!(pet.time_left, 500, "the cleared flag no longer pins");
     }
 
-    /// `:58944-58947` — `ai[0] == -1/-2` pins timeLeft = 2.
+    /// `:59919-59922` — `ai[0] == -1/-2` (flag11, `:59175`) pins timeLeft = 2.
     #[test]
     fn the_despawn_ai_pins_the_lifetime() {
         let w = world();
@@ -1341,12 +1367,12 @@ mod tests {
             pet.ai[0] = ai0;
             pet.time_left = 900;
             let mut rng = RecordRng::default();
-            ai026_a_tick(&mut pet, &w, Some(&mut p), &mut rng);
+            pet_tick(&mut pet, &w, Some(&mut p), &mut rng);
             assert_eq!(pet.time_left, 2, "ai[0] = {ai0}");
         }
     }
 
-    /// The flyer group's jitter order (`:59446-59447`): Y first, then X,
+    /// The flyer group's jitter order (`:60428-60429`): Y first, then X,
     /// both `Next(-10, 21)`; the 892/894 pair draws NOTHING.
     #[test]
     fn the_flyer_jitter_draws_y_then_x_and_the_892_894_skip() {
@@ -1355,7 +1381,7 @@ mod tests {
         // Far enough that no teleport fires (dist < 2000).
         let mut hornet = pet(BABY_HORNET, 800.0, 500.0);
         let mut rng = RecordRng::default();
-        ai026_a_tick(&mut hornet, &w, Some(&mut p), &mut rng);
+        pet_tick(&mut hornet, &w, Some(&mut p), &mut rng);
         assert_eq!(
             rng.draws,
             vec!["range(-10,21)".to_string(), "range(-10,21)".to_string()],
@@ -1364,20 +1390,22 @@ mod tests {
         for kind in [DUKE_FISHRON_PET, MOON_LORD_PET] {
             let mut pet = pet(kind, 800.0, 500.0);
             let mut rng = RecordRng::default();
-            ai026_a_tick(&mut pet, &w, Some(&mut p), &mut rng);
+            pet_tick(&mut pet, &w, Some(&mut p), &mut rng);
             assert!(rng.draws.is_empty(), "kind {kind} draws no jitter");
         }
     }
 
-    /// The teleport consumes 96 draws: per dust (`:59179-59186`, C#
-    /// `Projectile.cs:60157-60164`) two `NextFloat` (SpeedX then SpeedY)
-    /// followed by `Dust.NewDust`'s six internals (`Dust.cs:177-180,182,197`)
-    /// — 12 × 8 = 96 (`:59182`/`:59314`/`:59655`/`:59996`) — and snaps the
+    /// The off-screen teleport consumes 24 draws: per dust (`:60157-60164`,
+    /// `:60292-60299`, `:60635-60642`, `:60980-60987`) two `NextFloat`
+    /// (SpeedX then SpeedY) and `Dust.NewDust`'s screen-rect cull
+    /// (`Dust.cs:102-108`) refuses before the six internals
+    /// (`Dust.cs:177-180,182,197`) — 12 × 2 = 24 — and snaps the
     /// center onto the owner with zero velocity. The 175/197/199 teleport
-    /// BEFORE their steering (`:59177`/`:59309`/`:59991` precede `:59193`/
-    /// `:59325`/`:60007`), so the snapped-zero velocity takes one steering
-    /// step from the PRE-teleport normalized target; the flyer group teleports
-    /// AFTER its steering (`:59638`), so its velocity stays zero.
+    /// BEFORE their steering (`:60154`/`:60289`/`:60977` precede
+    /// `:60172`/`:60307`/`:60995`), so the snapped-zero velocity takes one
+    /// steering step from the PRE-teleport normalized target; the flyer
+    /// group teleports AFTER its steering (`:60620`), so its velocity stays
+    /// zero.
     #[test]
     fn the_teleport_consumes_96_draws_and_snaps() {
         let w = world();
@@ -1389,20 +1417,20 @@ mod tests {
             let expected =
                 teleport_expected(data.w as i32, data.h as i32);
             let mut rng = RecordRng::default();
-            ai026_a_tick(&mut pet, &w, Some(&mut p), &mut rng);
+            pet_tick(&mut pet, &w, Some(&mut p), &mut rng);
             // The flyer group draws its Y-then-X jitter BEFORE the
             // teleport; the 197 draws its Next(10) AFTER its steering
-            // (`:59357`); the 175/199 draw only the teleport dusts.
+            // (`:60339`); the 175/199 draw only the teleport dusts.
             if kind == BABY_HORNET {
                 let mut full = vec!["range(-10,21)".to_string(), "range(-10,21)".to_string()];
                 full.extend(expected);
-                assert_eq!(rng.draws, full, "2 jitter + 96 teleport draws");
+                assert_eq!(rng.draws, full, "2 jitter + 24 off-screen teleport draws");
             } else if kind == BABY_SKELETRON_HEAD {
                 let mut full = expected;
                 full.push("range(0,10)".to_string());
-                assert_eq!(rng.draws, full, "96 teleport draws + Next(10)");
+                assert_eq!(rng.draws, full, "24 off-screen teleport draws + Next(10)");
             } else {
-                assert_eq!(rng.draws, expected, "kind {kind}: 12 dusts × 8 draws");
+                assert_eq!(rng.draws, expected, "kind {kind}: 12 dusts × 2 floats (culled)");
             }
             let (cx, cy) = p.center();
             let snapped = Vec2::new(cx - pet.w * 0.5, cy - pet.h * 0.5);
@@ -1423,9 +1451,9 @@ mod tests {
         }
     }
 
-    /// The 175's dominant-axis gate (`:59193-59230`): at (300, 500) the
+    /// The 175's dominant-axis gate (`:60172-60209`): at (300, 500) the
     /// owner delta is (200, 0) — normalized to (7, 0), accel 0.1, only X
-    /// steers; `rotation = atan2(vy, vx) - 1.57` (`:59231`).
+    /// steers; `rotation = atan2(vy, vx) - 1.57` (`:60210`).
     #[test]
     fn the_eater_steers_the_dominant_axis() {
         let w = world();
@@ -1433,14 +1461,14 @@ mod tests {
         let mut pet = pet(BABY_EATER, 300.0, 500.0);
         pet.vel = Vec2::new(0.0, 5.0);
         let mut rng = RecordRng::default();
-        ai026_a_tick(&mut pet, &w, Some(&mut p), &mut rng);
+        pet_tick(&mut pet, &w, Some(&mut p), &mut rng);
         assert!((pet.vel.x - 0.1).abs() < 1e-6, "X accelerates");
         assert_eq!(pet.vel.y, 5.0, "Y untouched (|dx| > |dy|)");
         assert!((pet.rot - (5.0f32.atan2(0.1) - 1.57)).abs() < 1e-6);
         assert!(rng.draws.is_empty(), "the 175 draws no jitter");
     }
 
-    /// The 175's close band (`:59143-59166`): inside 150 the target
+    /// The 175's close band (`:60120-60143`): inside 150 the target
     /// clamps to ±2 and the accel drops to 0.01; a fast velocity damps
     /// 0.99 first.
     #[test]
@@ -1452,13 +1480,13 @@ mod tests {
         let mut pet = pet(BABY_EATER, cx - 17.0 - 100.0, cy - 17.0);
         pet.vel = Vec2::new(3.0, 0.0);
         let mut rng = RecordRng::default();
-        ai026_a_tick(&mut pet, &w, Some(&mut p), &mut rng);
+        pet_tick(&mut pet, &w, Some(&mut p), &mut rng);
         // dist 100 < 150: damp 3 → 2.97, the target clamps 100 → 2,
         // vel 2.97 > 2 → -0.01 (the double-step is off at accel 0.01).
         assert!((pet.vel.x - 2.96).abs() < 1e-4, "damp then steer: {}", pet.vel.x);
     }
 
-    /// The 197's spin latch (`:59258-59261`, `:59357-59376`): dist > 500
+    /// The 197's spin latch (`:60235-60240`, `:60339-60358`): dist > 500
     /// sets localAI[0] = 10000, the per-tick `Next(10)` pushes it past
     /// 10000, localAI[1] latches the velocity sign and the rotation spins
     /// 0.25/tick. RecordRng's `Next(10)` returns the min (0), so the
@@ -1470,7 +1498,7 @@ mod tests {
         let mut p = owner(&w);
         let mut pet = pet(BABY_SKELETRON_HEAD, 1100.0, 500.0);
         let mut rng = RecordRng::default();
-        ai026_a_tick(&mut pet, &w, Some(&mut p), &mut rng);
+        pet_tick(&mut pet, &w, Some(&mut p), &mut rng);
         assert_eq!(pet.local_ai[0], 10000.0, "the dist > 500 latch + Next(10)=0");
         assert_eq!(pet.local_ai[1], 0.0, "10000 is not > 10000 — no spin yet");
         assert_eq!(rng.draws, vec!["range(0,10)".to_string()], "one Next(10)");
@@ -1483,18 +1511,18 @@ mod tests {
         pet.local_ai[0] = 10001.0;
         pet.local_ai[1] = 0.0;
         pet.rot = 0.0;
-        ai026_a_tick(&mut pet, &w, Some(&mut p), &mut rng);
+        pet_tick(&mut pet, &w, Some(&mut p), &mut rng);
         assert_eq!(pet.local_ai[1], -1.0, "the velocity sign latch");
         assert!((pet.rot - -0.25).abs() < 1e-6, "the spin step");
-        // The accumulator resets past 12000 (`:59372-59375`): 12001 + 0 >
+        // The accumulator resets past 12000 (`:60354-60357`): 12001 + 0 >
         // 12000 → reset to 0 (the close placement keeps the re-latch off).
         pet.local_ai[0] = 12001.0;
         pet.local_ai[1] = 1.0;
-        ai026_a_tick(&mut pet, &w, Some(&mut p), &mut rng);
+        pet_tick(&mut pet, &w, Some(&mut p), &mut rng);
         assert_eq!(pet.local_ai[0], 0.0, "the >12000 reset");
     }
 
-    /// The 197's rotation ease (`:59377-59397`): below the spin latch the
+    /// The 197's rotation ease (`:60359-60379`): below the spin latch the
     /// rotation eases toward `vx * 0.1` at `(|vx| + |vy|) * 0.01`/tick.
     #[test]
     fn the_skeletron_head_eases_toward_the_velocity_tilt() {
@@ -1507,7 +1535,7 @@ mod tests {
         pet.vel = Vec2::new(1.0, 2.0);
         pet.rot = 0.5;
         let mut rng = RecordRng::default();
-        ai026_a_tick(&mut pet, &w, Some(&mut p), &mut rng);
+        pet_tick(&mut pet, &w, Some(&mut p), &mut rng);
         // vx steers 1 → 1.01 (target clamps to 2); vy 2 > dy 0 → 1.99
         // (accel 0.01, no double-step). Ease target 0.101, step
         // (1.01 + 1.99) * 0.01 = 0.03 → rot 0.47; the second `rot <
@@ -1516,7 +1544,7 @@ mod tests {
         assert_eq!(pet.local_ai[1], 0.0, "the spin sign clears");
     }
 
-    /// The 892/894/901 speed quirk (`:59468-59475`): the `6 if < 200`
+    /// The 892/894/901 speed quirk (`:60450-60457`): the `6 if < 200`
     /// write is dead — the unconditional overwrite gives 9 below 400 and
     /// 12 at/above. The steering witness pins the far-accel ladder (0.4
     /// in the 100-200 band, 0.7 beyond 400); the speed itself is pinned
@@ -1532,18 +1560,18 @@ mod tests {
         // keeps accel 0.4; both axes steer one step off zero.
         let mut duke = pet(DUKE_FISHRON_PET, cx - 10.0 + 80.0, cy - 10.0);
         let mut rng = RecordRng::default();
-        ai026_a_tick(&mut duke, &w, Some(&mut p), &mut rng);
+        pet_tick(&mut duke, &w, Some(&mut p), &mut rng);
         assert!((duke.vel.x - -0.4).abs() < 1e-6, "accel 0.4: {}", duke.vel.x);
         assert!((duke.vel.y - -0.4).abs() < 1e-6);
         assert!(rng.draws.is_empty(), "the 892 draws no jitter");
         // Beyond 400: dx = -560, dy = -60 → dist ≈ 563 → accel 0.7.
         let mut far = pet(DUKE_FISHRON_PET, cx - 10.0 + 500.0, cy - 10.0);
         let mut rng = RecordRng::default();
-        ai026_a_tick(&mut far, &w, Some(&mut p), &mut rng);
+        pet_tick(&mut far, &w, Some(&mut p), &mut rng);
         assert!((far.vel.x - -0.7).abs() < 1e-6, "the > 400 accel: {}", far.vel.x);
     }
 
-    /// The grounded reset (`:59488-59495`): dist < 100, owner vy == 0,
+    /// The grounded reset (`:60470-60477`): dist < 100, owner vy == 0,
     /// the flyer's bottom ≤ the owner's bottom and a clear box → ai[0]
     /// resets and vy floors at -6.
     #[test]
@@ -1559,7 +1587,7 @@ mod tests {
         hornet.ai[0] = 3.0;
         hornet.vel = Vec2::new(0.0, -10.0);
         let mut rng = RecordRng::default();
-        ai026_a_tick(&mut hornet, &w, Some(&mut p), &mut rng);
+        pet_tick(&mut hornet, &w, Some(&mut p), &mut rng);
         assert_eq!(hornet.ai[0], 0.0, "the reset fires");
         // vy floors at -6; the far branch (dist ≥ 50) keeps accel 0.1
         // (dist < 100) and normalizes to 14 → target (-9.9, -9.9). Both
@@ -1572,12 +1600,12 @@ mod tests {
         p2.vy = 1.0;
         let mut pet2 = pet(BABY_HORNET, cx - 13.0 - 25.0, cy - 13.0 - 25.0);
         pet2.ai[0] = 3.0;
-        ai026_a_tick(&mut pet2, &w, Some(&mut p2), &mut rng);
+        pet_tick(&mut pet2, &w, Some(&mut p2), &mut rng);
         assert_eq!(pet2.ai[0], 3.0, "the owner must stand");
     }
 
     /// The 892's close damp is 0.95 (the C# typo `892 || 892`,
-    /// `:59500-59507`); every other group type damps 0.99.
+    /// `:60482-60489`); every other group type damps 0.99.
     #[test]
     fn the_duke_fishron_pet_damps_095() {
         let w = world();
@@ -1589,28 +1617,29 @@ mod tests {
         let mut pet = pet(DUKE_FISHRON_PET, cx - 10.0 - 60.0, cy - 10.0 - 60.0);
         pet.vel = Vec2::new(4.0, 0.0);
         let mut rng = RecordRng::default();
-        ai026_a_tick(&mut pet, &w, Some(&mut p), &mut rng);
+        pet_tick(&mut pet, &w, Some(&mut p), &mut rng);
         // Damp 4 → 3.8 first; the target (0, 0) steers X down 0.01 → 3.79
         // (accel 0.01, no double-step off a positive velocity... 3.79 > 0
         // and accel 0.01 ≤ 0.05 → no double). The witness is the 0.95.
         assert!((pet.vel.x - 3.79).abs() < 0.02, "0.95 damp: {}", pet.vel.x);
     }
 
-    /// The wisp's flight latch (`:59872-59875`, `:59826-59837`): idle at
+    /// The wisp's flight latch (`:60856-60859`, `:60811-60821`): idle at
     /// dist > 200 sets localAI[0] = 1 (no draws); the next tick flies at
     /// speed 12 with frames clamped into 5-9 and emits the two type-156
-    /// flight dusts, each spending its six `Dust.NewDust` internals
-    /// (`Dust.cs:177-180,182,197`) — 12 draws (`:59862-59869`).
+    /// flight dusts (`:60846-60853`) through the pooled `Dust.NewDust` port —
+    /// on-screen on the empty pool each pays its six internals
+    /// (`Dust.cs:177-180,182,197`) — 12 draws.
     #[test]
     fn the_wisp_latches_flight_at_200_and_flies_at_12() {
         let w = world();
         let mut p = owner(&w);
         let mut pet = pet(WISP, 800.0, 500.0);
         let mut rng = RecordRng::default();
-        ai026_a_tick(&mut pet, &w, Some(&mut p), &mut rng);
+        pet_tick(&mut pet, &w, Some(&mut p), &mut rng);
         assert_eq!(pet.local_ai[0], 1.0, "the latch");
         assert!(rng.draws.is_empty(), "the idle tick draws nothing");
-        ai026_a_tick(&mut pet, &w, Some(&mut p), &mut rng);
+        pet_tick(&mut pet, &w, Some(&mut p), &mut rng);
         assert!(pet.vel.length() <= 12.0 + 1e-3, "speed 12 cap");
         assert!(pet.vel.length() > 11.0, "still far — full speed");
         assert!((5..=9).contains(&pet.frame), "flight frames: {}", pet.frame);
@@ -1622,7 +1651,7 @@ mod tests {
         );
     }
 
-    /// The wisp's flight exit (`:59818-59825`): dist < 10 with the owner
+    /// The wisp's flight exit (`:60802-60809`): dist < 10 with the owner
     /// slow (|vx| + |vy| < 5) and grounded clears the latch.
     #[test]
     fn the_wisp_exits_flight_when_the_owner_stands() {
@@ -1634,11 +1663,11 @@ mod tests {
         let mut pet = pet(WISP, cx - 12.0, cy - 60.0 + 5.0 - 12.0);
         pet.local_ai[0] = 1.0;
         let mut rng = RecordRng::default();
-        ai026_a_tick(&mut pet, &w, Some(&mut p), &mut rng);
+        pet_tick(&mut pet, &w, Some(&mut p), &mut rng);
         assert_eq!(pet.local_ai[0], 0.0, "the exit");
     }
 
-    /// The wisp's idle snap (`:59885-59897`): dist < 10 sets the velocity
+    /// The wisp's idle snap (`:60869-60881`): dist < 10 sets the velocity
     /// to the delta, and dist < 5 integrates it immediately and zeroes
     /// the velocity (the accel drops to 0).
     #[test]
@@ -1650,7 +1679,7 @@ mod tests {
         let mut pet = pet(WISP, cx - 12.0, cy - 60.0 + 3.0 - 12.0);
         let start = pet.pos;
         let mut rng = RecordRng::default();
-        ai026_a_tick(&mut pet, &w, Some(&mut p), &mut rng);
+        pet_tick(&mut pet, &w, Some(&mut p), &mut rng);
         // The snap integrates (0, -3) inside the arm, zeroes vel, then
         // UpdatePosition adds the zero velocity.
         assert_eq!(pet.pos, start + Vec2::new(0.0, -3.0));
@@ -1658,7 +1687,7 @@ mod tests {
         assert_eq!(pet.direction, -1, "the idle facing flip");
     }
 
-    /// The wisp's control offsets (`:59790-59809`): controlRight shifts
+    /// The wisp's control offsets (`:60774-60793`): controlRight shifts
     /// the target +120 X, controlDown +120 Y (else up -120 and the -60).
     #[test]
     fn the_wisp_target_rides_the_controls() {
@@ -1671,12 +1700,12 @@ mod tests {
         // (< 200, no latch; > 10, no snap).
         let mut pet = pet(WISP, cx - 12.0, cy - 12.0);
         let mut rng = RecordRng::default();
-        ai026_a_tick(&mut pet, &w, Some(&mut p), &mut rng);
+        pet_tick(&mut pet, &w, Some(&mut p), &mut rng);
         // Steering toward (120, 120) * 5/170: both axes accelerate +0.2.
         assert!(pet.vel.x > 0.0 && pet.vel.y > 0.0, "down-right target");
     }
 
-    /// The tiki's frame convergence (`:60042-60072`): at dist ≥ 50 the
+    /// The tiki's frame convergence (`:61030-61060`): at dist ≥ 50 the
     /// counter gates 7 ticks, then the frame steps toward 2 (moving
     /// left) or 6 (moving right).
     #[test]
@@ -1687,21 +1716,21 @@ mod tests {
         pet.frame = 0;
         let mut rng = RecordRng::default();
         for _ in 0..7 {
-            ai026_a_tick(&mut pet, &w, Some(&mut p), &mut rng);
+            pet_tick(&mut pet, &w, Some(&mut p), &mut rng);
         }
         assert_eq!(pet.frame, 1, "the 7th tick steps once");
         // Moving right (the owner is to the right) → converge to 6: five
         // more 7-tick gates (the pet keeps closing, but stays ≥ 50 px for
         // all 42 ticks — the snap at < 4 never fires inside the window).
         for _ in 0..35 {
-            ai026_a_tick(&mut pet, &w, Some(&mut p), &mut rng);
+            pet_tick(&mut pet, &w, Some(&mut p), &mut rng);
         }
         assert_eq!(pet.frame, 6, "the right convergence");
         assert_eq!(pet.sprite_direction, 1, "the tiki's sprite pin");
         assert_eq!(pet.direction, -1, "direction = -owner.direction");
     }
 
-    /// The tiki's idle cycle (`:60073-60089`): below 50 the frame steps
+    /// The tiki's idle cycle (`:61061-61077`): below 50 the frame steps
     /// by `direction` every 7 ticks and wraps 0-7.
     #[test]
     fn the_tiki_idle_cycle_wraps_by_direction() {
@@ -1713,13 +1742,13 @@ mod tests {
         pet.frame = 0;
         let mut rng = RecordRng::default();
         for _ in 0..7 {
-            ai026_a_tick(&mut pet, &w, Some(&mut p), &mut rng);
+            pet_tick(&mut pet, &w, Some(&mut p), &mut rng);
         }
         // direction = -1 → frame 0 - 1 = -1 → wraps to 7.
         assert_eq!(pet.frame, 7, "the negative wrap");
     }
 
-    /// The 774's sine hover (`:59429-59441`): at miscCounter = 15 the
+    /// The 774's sine hover (`:60411-60423`): at miscCounter = 15 the
     /// sine is 1, the lerp 1. The zero-gate reads the PRE-offset delta
     /// MINUS the (70·dir, 60) offset — a pet at the owner center sees
     /// |(-70, -60)| ≈ 92 > 50 → sine zeroed; a pet 70 left / 60 up sees
@@ -1734,7 +1763,7 @@ mod tests {
         // zeroed → target (-70, -60): the pup steers up and left.
         let mut far = pet(SHARK_PUP, cx - 13.0, cy - 13.0);
         let mut rng = RecordRng::default();
-        ai026_a_tick(&mut far, &w, Some(&mut p), &mut rng);
+        pet_tick(&mut far, &w, Some(&mut p), &mut rng);
         assert!(far.vel.y < 0.0, "the zeroed-sine target");
         assert!(far.vel.x < 0.0);
         // Pet center 70 left / 60 up: gate |(0, 0)| ≤ 50 → sine = lerp =
@@ -1742,12 +1771,12 @@ mod tests {
         // delta → target (-10, 0): X steers left, Y untouched.
         let mut near = pet(SHARK_PUP, cx - 60.0 - 13.0, cy - 60.0 - 13.0);
         let mut rng = RecordRng::default();
-        ai026_a_tick(&mut near, &w, Some(&mut p), &mut rng);
+        pet_tick(&mut near, &w, Some(&mut p), &mut rng);
         assert!(near.vel.x < 0.0, "the -70 X offset");
         assert_eq!(near.vel.y, 0.0, "the -8/+8 cancellation");
     }
 
-    /// The 774/1046 idle direction flip (`:59718-59722`, `:59735-59739`):
+    /// The 774/1046 idle direction flip (`:60700-60706`, `:60715-60723`):
     /// owner speed < 2 and target length < 10 → direction =
     /// -owner.direction. The sine hover's target is (dx - 70·dir, dy - 60
     /// + lerp·-8 + sine·8); at miscCounter = 15 (sine = lerp = 1) the Y
@@ -1767,14 +1796,15 @@ mod tests {
             // stands still → the flip fires.
             let mut pet = pet(kind, cx - 70.0 - 13.0, cy - 60.0 - 13.0);
             let mut rng = RecordRng::default();
-            ai026_a_tick(&mut pet, &w, Some(&mut p), &mut rng);
+            pet_tick(&mut pet, &w, Some(&mut p), &mut rng);
             assert_eq!(pet.direction, -1, "kind {kind} flips to -owner.dir");
             assert_eq!(pet.sprite_direction, -1);
         }
     }
 
-    /// The 817's ping-pong frame machine (`:59756-59770`): rate 5, range
-    /// 0-2, cycle 20 — the counter sawtooths and the frame reflects.
+    /// The 817's ping-pong frame machine (`:60669-60675`, `:60740-60754`):
+    /// rate 5, range 0-2, cycle 20 — the counter sawtooths and the frame
+    /// reflects.
     #[test]
     fn the_butterfly_ping_pongs_its_frames() {
         let w = world();
@@ -1783,7 +1813,7 @@ mod tests {
         let mut rng = RecordRng::default();
         let mut frames = Vec::new();
         for _ in 0..20 {
-            ai026_a_tick(&mut pet, &w, Some(&mut p), &mut rng);
+            pet_tick(&mut pet, &w, Some(&mut p), &mut rng);
             frames.push(pet.frame);
         }
         // The counter sawtooths 1..19 then wraps to 0 at tick 20; frame =
@@ -1799,10 +1829,10 @@ mod tests {
         assert_eq!(frames[19], 0, "the cycle wrap");
     }
 
-    /// The 815's far frames (`:59674-59684`): original dist > 400 →
-    /// frames 6-9; the 901's (`:59692-59703`): > 200 → rate 3, frames
+    /// The 815's far frames (`:60658-60668`): original dist > 400 →
+    /// frames 6-9; the 901's (`:60676-60687`): > 200 → rate 3, frames
     /// 6-11. The band switch resets the frame to the band's FIRST on the
-    /// entry tick (the `frame < num53` reset, `:59775-59778`).
+    /// entry tick (the `frame < num55` reset, `:60759-60762`).
     #[test]
     fn the_harpy_and_betsy_switch_frame_bands_when_far() {
         let w = world();
@@ -1810,22 +1840,22 @@ mod tests {
         let mut harpy = pet(LIL_HARPY, 1000.0, 500.0);
         let mut rng = RecordRng::default();
         for _ in 0..5 {
-            ai026_a_tick(&mut harpy, &w, Some(&mut p), &mut rng);
+            pet_tick(&mut harpy, &w, Some(&mut p), &mut rng);
         }
         // The 5th tick is the band entry: frame 0 + 1 = 1 < 6 → reset 6.
         assert_eq!(harpy.frame, 6, "harpy far band entry");
         for _ in 0..5 {
-            ai026_a_tick(&mut harpy, &w, Some(&mut p), &mut rng);
+            pet_tick(&mut harpy, &w, Some(&mut p), &mut rng);
         }
         assert_eq!(harpy.frame, 7, "harpy far band step");
         let mut betsy = pet(DD2_BETSY_PET, 800.0, 500.0);
         for _ in 0..3 {
-            ai026_a_tick(&mut betsy, &w, Some(&mut p), &mut rng);
+            pet_tick(&mut betsy, &w, Some(&mut p), &mut rng);
         }
         assert_eq!(betsy.frame, 6, "betsy far band entry");
     }
 
-    /// The 1046's far band (`:59741-59753`): dist ≥ 400 → frames 4-5
+    /// The 1046's far band (`:60715-60727`): dist ≥ 400 → frames 4-5
     /// (+6 dry offset → 10-11), rate 6.
     #[test]
     fn the_pufferfish_far_band_rides_the_dry_offset() {
@@ -1834,12 +1864,12 @@ mod tests {
         let mut pet = pet(PUFFERFISH, 1000.0, 500.0);
         let mut rng = RecordRng::default();
         for _ in 0..6 {
-            ai026_a_tick(&mut pet, &w, Some(&mut p), &mut rng);
+            pet_tick(&mut pet, &w, Some(&mut p), &mut rng);
         }
         assert!((10..=11).contains(&pet.frame), "far + dry: {}", pet.frame);
     }
 
-    /// `UpdatePosition` (`:20445`): the dispatch integrates the velocity
+    /// `UpdatePosition` (`:20454`): the dispatch integrates the velocity
     /// after the arm — the 175 at rest far from the owner moves by its
     /// steered velocity.
     #[test]
@@ -1849,7 +1879,7 @@ mod tests {
         let mut pet = pet(BABY_EATER, 300.0, 500.0);
         let start = pet.pos;
         let mut rng = RecordRng::default();
-        ai026_a_tick(&mut pet, &w, Some(&mut p), &mut rng);
+        pet_tick(&mut pet, &w, Some(&mut p), &mut rng);
         assert_eq!(pet.pos, start + pet.vel, "position += velocity");
         assert!(!pet.tile_collide, "the arm cleared tileCollide");
     }
@@ -1868,13 +1898,13 @@ mod tests {
         wet.wet = true;
         let wet_start = wet.pos;
         let mut rng = RecordRng::default();
-        ai026_a_tick(&mut wet, &w, Some(&mut p), &mut rng);
+        pet_tick(&mut wet, &w, Some(&mut p), &mut rng);
         assert!((wet.vel.x - 0.1).abs() < 1e-6, "X steers: {}", wet.vel.x);
         assert_eq!(wet.pos, wet_start + Vec2::new(0.0, 5.0), "the pre-AI capture");
         let mut dry = pet(BABY_EATER, 300.0, 500.0);
         dry.vel = Vec2::new(0.0, 5.0);
         let dry_start = dry.pos;
-        ai026_a_tick(&mut dry, &w, Some(&mut p), &mut rng);
+        pet_tick(&mut dry, &w, Some(&mut p), &mut rng);
         assert_eq!(dry.pos, dry_start + Vec2::new(0.1, 5.0), "dry: post-AI velocity");
     }
 

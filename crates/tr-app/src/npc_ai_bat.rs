@@ -804,14 +804,14 @@ pub fn ai_style_8_step(
             );
         }
         if let Some((tx, ty)) = found {
-            // `:21099-21104` — the destination rides ai[2]/ai[3]; the
-            // placement happens on the NEXT tick (`:20855`).
+            // `:21185-21190` — the destination rides ai[2]/ai[3]; the
+            // placement happens on the NEXT tick (`:20925`).
             npc.ai[1] = num88 as f32;
             npc.ai[2] = tx as f32;
             npc.ai[3] = ty as f32;
         }
         npc.net_update = true;
-        // `:21106-21111` — the 693 localAI reset (W4-g5): the book-
+        // `:21192-21197` — the 693 localAI reset (W4-g5): the book-
         // teleport cooldown re-arms to 650, the clock and facing reset.
         if npc.kind == NpcKind::LibrarianSkeleton {
             npc.local_ai[0] = 0.0;
@@ -900,7 +900,7 @@ pub fn ai_style_8_step(
                 });
             }
         } else if npc.ai[1] == num89 {
-            // `:21261-21369` — the standard shoot tick. W4-d38 ports the
+            // `:21261-21370` — the standard shoot tick. W4-d38 ports the
             // 281-286 projectile arm (`:21263-21314`); the 693 book shot
             // (`:21335-21350`) and the 172 shadow beam (`:21351-21366`) are
             // ported below (W4-g5).
@@ -976,19 +976,13 @@ pub fn ai_style_8_step(
                 } else {
                     npc.wants_hostile_shot.push((proj, sx, sy, ax, ay, dmg));
                 }
-                // `:21225` — localAI[0] = 0.
+                // `:21312` — localAI[0] = 0.
                 npc.local_ai[0] = 0.0;
             } else {
-            // `:21175-21277` — the standard shoot tick. The 281-286
-            // projectile arm (`:21177-21227`) is the d38 branch's claim;
-            // the 693/172 arms are ported here (W4-g5).
-            // `:21175-21277` — the standard shoot tick. The 281-286
-            // projectile arm (`:21177-21227`) and the 172 arm are
-            // deferred with their kinds. W4-d43: the LibrarianSkeleton
-            // (693) is ported, but its book shot (projectile 1092 via
-            // `AI_FindNearbyBook`, `NPC.cs:62308`) is a documented skip —
-            // the book-search feed is unplumbed (the kind casts silently).
-            // S1-E-21g — `NPC.cs:21230-21233`: the cast's Item8 puff
+            // `:21315-21370` — the else arm of the standard shoot tick: the
+            // Item8 puff, the 29/45/32 spawns (`:21323-21334`), the 693 book
+            // shot (`:21335-21350`) and the 172 shadow beam (`:21351-21366`).
+            // S1-E-21g — `NPC.cs:21317-21320`: the cast's Item8 puff
             // (`this.type != 172` — the Rune Wizard is silent).
             if npc.kind != NpcKind::RuneWizard {
                 npc.wants_sound.push(crate::npc::NpcSoundRequest {
@@ -998,7 +992,7 @@ pub fn ai_style_8_step(
                 });
             }
             let (w, h) = npc.size();
-            // `:21238`/`:21242`/`:21246` — `(int)pos.X + width/2,
+            // `:21325`/`:21329`/`:21333` — `(int)pos.X + width/2,
             // (int)pos.Y - 8` (NPC.NewNPC's Bottom convention, `:80770`).
             let (sx, sy) = (
                 npc.x as i32 as f32 + (w as i32 / 2) as f32,
@@ -1009,13 +1003,13 @@ pub fn ai_style_8_step(
                     shot = Some(CasterShot { kind: NpcKind::ChaosBall, x: sx, y: sy, ai3: 0.0 });
                 }
                 NpcKind::Tim => {
-                    // `:21242` — `NPC.NewNPC(..., 665)`; the ChaosBallTim
+                    // `:21329` — `NPC.NewNPC(..., 665)`; the ChaosBallTim
                     // clone keeps its own kind (W4-d43: identical stats,
                     // own bestiary credit — `NPCID.cs:1443-1456`).
                     shot = Some(CasterShot { kind: NpcKind::ChaosBallTim, x: sx, y: sy, ai3: 0.0 });
                 }
                 NpcKind::DarkCaster => {
-                    // `:21246` — the Water Sphere 33 carries
+                    // `:21333` — the Water Sphere 33 carries
                     // `ai[3] = flag4 ? 1 : 0`.
                     shot = Some(CasterShot {
                         kind: NpcKind::WaterSphere,
@@ -1025,7 +1019,7 @@ pub fn ai_style_8_step(
                     });
                 }
                 NpcKind::RuneWizard => {
-                    // `:21264-21274` — the shadow beam (W4-g5): the 129
+                    // `:21351-21366` — the shadow beam (W4-g5): the 129
                     // RuneBlast at speed 10, damage 40, timeLeft 300. The
                     // spawn point is the body CENTRE (`pos + size*0.5`);
                     // the aim jitters ±10 (two Next(-10,11), X then Y).
@@ -1036,14 +1030,14 @@ pub fn ai_style_8_step(
                     let inv = 10.0 / (ax * ax + ay * ay).sqrt();
                     ax *= inv;
                     ay *= inv;
-                    // `:21271` — the 129 at damage 40; the timeLeft = 300
+                    // `:21361-21364` — the 129 at damage 40; the timeLeft = 300
                     // post-spawn write rides the drain's override list.
                     npc.wants_hostile_shot.push((129, cx, cy, ax, ay, 40));
-                    // `:21273` — localAI[0] = 0.
+                    // `:21365` — localAI[0] = 0.
                     npc.local_ai[0] = 0.0;
                 }
                 NpcKind::LibrarianSkeleton => {
-                    // `:21248-21263` — the book shot (W4-g5): the 1092
+                    // `:21335-21350` — the book shot (W4-g5): the 1092
                     // LibrarianSkeletonBook at damage 13, ai0 = 0, ai1 =
                     // 45, ai2 = target. The spawn point is a nearby book
                     // (`AI_FindNearbyBook`) or the body centre + a
@@ -1068,7 +1062,7 @@ pub fn ai_style_8_step(
                         let sin = (angle as f64).sin() as f32;
                         (cx + cos * 30.0 * radius, cy + sin * 15.0 * radius)
                     };
-                    // `:21262` — the 1092 at damage 13, ai0 = 0, ai1 = 45,
+                    // `:21349` — the 1092 at damage 13, ai0 = 0, ai1 = 45,
                     // ai2 = this.target. The port's single player folds
                     // ai2 to 0 (the saucer-missile convention).
                     npc.wants_hostile_shot_ai.push(crate::npc::HostileShotAi {
@@ -1088,15 +1082,16 @@ pub fn ai_style_8_step(
             }
         }
         }
-    // `:21279-21374` — the per-type dust/light tail: the lights are the
+    // `:21371-21469` — the per-type dust/light tail: the lights are the
     // frame pass's feed (`npc_lights.rs::npc_light`, S1-E-5). W4-d52
     // wires the ported kinds' dust arms (the netOffset pair
-    // `:21279`/`:21374` nets to zero single-player): 29/45 the Next(5)
-    // gate + type-27 (`:21282-21288`, site 21284), 32 the Next(3) gate +
-    // type-172 (`:21292-21299`, site 21294), the else group (24) the
-    // Next(6) gate + type-6 (`:21366-21372`, site 21368). 533 draws
-    // NOTHING (light only, `:21358-21361`); 172/693/281-286's arms are
-    // unported-kind skips.
+    // `:21371`/`:21469` nets to zero single-player): 29/45 the Next(5)
+    // gate + type-27 (`:21372-21381`, site 21374), 32 the Next(3) gate +
+    // type-172 (`:21382-21392`, site 21384), the else group (24) the
+    // Next(6) gate + type-6 (`:21461-21468`, site 21463). 533 draws
+    // NOTHING (light only, `:21453-21456`); the 693 arm is light only
+    // (`:21393-21401`), the 172 alpha dust (`:21402-21421`) and the
+    // 281-286 arms (`:21422-21452`) are ported in `caster_ambient_dust`.
     caster_ambient_dust(npc, rng, dust, dust_ctx, world);
     // The generic movement tail — `NPC.UpdateNPC`'s gravity + `UpdateCollision`
     // (`NPC.cs:91704-91732`, `:93805-93985`) runs after `AI()` returns; the
@@ -1111,7 +1106,7 @@ pub fn ai_style_8_step(
     shot
 }
 
-/// `NPC.AI_GlobalFiringDistanceCheck` (`NPC.cs:55835-55841`): the target's
+/// `NPC.AI_GlobalFiringDistanceCheck` (`NPC.cs:56475-56481`): the target's
 /// centre point seeds `Utils.CenteredRectangle(center, MaxWorldViewSize)`
 /// (1920×1200, `Main.cs:677-681`/`:66714`), deflated by 50 per side, and the
 /// shoot position's truncated point must sit inside. Both `.ToPoint()`
@@ -1125,11 +1120,11 @@ pub fn global_firing_distance_check(shoot: (f32, f32), target: (f32, f32)) -> bo
     sx >= rx && sx < rx + rw && sy >= ry && sy < ry + rh
 }
 
-/// W4-d52 — one 50-dust teleport burst (`NPC.cs:20863-20922` departure /
-/// `:20932-20991` arrival — the two loops are per-type identical). Per
+/// W4-d52 — one 50-dust teleport burst (`NPC.cs:20933-21000` departure /
+/// `:21010-21077` arrival — the two loops are per-type identical). Per
 /// kind: 29/45 → type 27 with the `Next(1,3)` scale ARGUMENT (drawn even
 /// when `NewDust` culls), 32 → type 172 scale 1.5, 693 → type 269 scale
-/// 1.5 White through `Dust.NewDustDirect` (`:20880-20885`/`:20949-20954`,
+/// 1.5 White through `Dust.NewDustDirect` (`:20952-20956`/`:21029-21033`,
 /// the NaN velocity zeroed) plus `noLight`/`noGravity`, 283/284 → type 173
 /// (bare `NewDust` args, then ×2 velocity + absolute scale 1.4), 285/286 →
 /// type 174 scale 1.5, 281/282 → type 175 scale 1.5, 172 → type 106 scale
@@ -1149,7 +1144,7 @@ fn caster_teleport_burst(
     let (wi, hi) = (w as i32, h as i32);
     for _ in 0..50 {
         match npc.kind {
-            // `:20865-20873` / `:20934-20942` — 29/45, type 27.
+            // `:20935-20942` / `:21012-21020` — 29/45, type 27.
             NpcKind::GoblinSorcerer | NpcKind::Tim => {
                 // The scale argument draws FIRST (even on a cull).
                 let scale_arg = rng.next_range(1, 3) as f32;
@@ -1158,12 +1153,12 @@ fn caster_teleport_burst(
                 );
                 let d = dust.slot_mut(idx);
                 d.velocity *= 3.0;
-                // `:20869` reads the dust's FINAL scale (post-NewDust).
+                // `:21017` reads the dust's FINAL scale (post-NewDust).
                 if d.scale > 1.0 {
                     d.no_gravity = true;
                 }
             }
-            // `:20874-20879` / `:20943-20948` — 32, type 172.
+            // `:20945-20950` / `:21022-21027` — 32, type 172.
             NpcKind::DarkCaster => {
                 let idx = dust.new_dust(
                     rng, ctx, world, pos, wi, hi, 172, 0.0, 0.0, 100, Color::default(), 1.5,
@@ -1172,7 +1167,7 @@ fn caster_teleport_burst(
                 d.velocity *= 3.0;
                 d.no_gravity = true;
             }
-            // `:20880-20885` / `:20949-20954` — 693, type 269 (NewDustDirect,
+            // `:20952-20956` / `:21029-21033` — 693, type 269 (NewDustDirect,
             // white colour, no `velocity *= 3`; sets `noLight`).
             NpcKind::LibrarianSkeleton => {
                 let idx = dust.new_dust_direct(
@@ -1182,7 +1177,7 @@ fn caster_teleport_burst(
                 d.no_light = true;
                 d.no_gravity = true;
             }
-            // `:20886-20891` / `:20955-20960` — 283/284, type 173 with the
+            // `:20958-20963` / `:21042-21047` — 283/284, type 173 with the
             // BARE `NewDust` args (alpha 0, stock scale 1) then
             // `velocity *= 2f`, `scale = 1.4f`.
             NpcKind::Necromancer | NpcKind::NecromancerArmored => {
@@ -1193,7 +1188,7 @@ fn caster_teleport_burst(
                 d.velocity *= 2.0;
                 d.scale = 1.4;
             }
-            // `:20892-20897` / `:20961-20966` — 285/286, type 174 scale 1.5.
+            // `:20965-20970` / `:21049-21054` — 285/286, type 174 scale 1.5.
             NpcKind::DiabolistRed | NpcKind::DiabolistWhite => {
                 let idx = dust.new_dust(
                     rng, ctx, world, pos, wi, hi, 174, 0.0, 0.0, 100, Color::default(), 1.5,
@@ -1202,7 +1197,7 @@ fn caster_teleport_burst(
                 d.velocity *= 3.0;
                 d.no_gravity = true;
             }
-            // `:20898-20903` / `:20967-20972` — 281/282, type 175 scale 1.5.
+            // `:20972-20977` / `:21056-21061` — 281/282, type 175 scale 1.5.
             NpcKind::RaggedCaster | NpcKind::RaggedCasterOpenCoat => {
                 let idx = dust.new_dust(
                     rng, ctx, world, pos, wi, hi, 175, 0.0, 0.0, 100, Color::default(), 1.5,
@@ -1211,7 +1206,7 @@ fn caster_teleport_burst(
                 d.velocity *= 3.0;
                 d.no_gravity = true;
             }
-            // `:20904-20909` / `:20973-20978` — 172, type 106 scale 2.5.
+            // `:20979-20984` / `:21035-21040` — 172, type 106 scale 2.5.
             NpcKind::RuneWizard => {
                 let idx = dust.new_dust(
                     rng, ctx, world, pos, wi, hi, 106, 0.0, 0.0, 100, Color::default(), 2.5,
@@ -1220,7 +1215,7 @@ fn caster_teleport_burst(
                 d.velocity *= 3.0;
                 d.no_gravity = true;
             }
-            // `:20910-20915` / `:20979-20984` — 533, type 27 scale 2.5.
+            // `:20986-20991` / `:21063-21068` — 533, type 27 scale 2.5.
             NpcKind::DesertDjinn => {
                 let idx = dust.new_dust(
                     rng, ctx, world, pos, wi, hi, 27, 0.0, 0.0, 100, Color::default(), 2.5,
@@ -1229,7 +1224,7 @@ fn caster_teleport_burst(
                 d.velocity *= 3.0;
                 d.no_gravity = true;
             }
-            // `:20916-20921` / `:20985-20990` — the else group: only the Fire
+            // `:20993-20998` / `:21070-21075` — the else group: only the Fire
             // Imp (24) reaches it among aiStyle-8 types, type 6 scale 2.5.
             NpcKind::FireImp => {
                 let idx = dust.new_dust(
@@ -1239,19 +1234,19 @@ fn caster_teleport_burst(
                 d.velocity *= 3.0;
                 d.no_gravity = true;
             }
-            // No other aiStyle-8 kind exists (`NPC.cs:20817`); keep the
+            // No other aiStyle-8 kind exists (`NPC.cs:20887`); keep the
             // fall-through silent rather than silently emitting type 6.
             _ => {}
         }
     }
 }
 
-/// W4-d52 — the caster's per-tick ambient dust tail (`NPC.cs:21279-21374`):
-/// 29/45 the `Next(5)==0` gate + type 27 (`:21282-21288`), 32 the
-/// `Next(3)!=0` gate + type 172 (`:21292-21299`), the else group (24) the
-/// `Next(6)==0` gate + type 6 (`:21366-21372`). 533 draws NOTHING (light
-/// only). The gate draw runs EVERY tick for the gated kinds. Position is
-/// `(x, y + 2)`; the unported kinds' arms are cited skips.
+/// W4-d52 — the caster's per-tick ambient dust tail (`NPC.cs:21371-21469`):
+/// 29/45 the `Next(5)==0` gate + type 27 (`:21372-21381`), 32 the
+/// `Next(3)!=0` gate + type 172 (`:21382-21392`), the else group (24) the
+/// `Next(6)==0` gate + type 6 (`:21461-21468`). 533 draws NOTHING (light
+/// only, `:21453-21456`). The gate draw runs EVERY tick for the gated kinds.
+/// Position is `(x, y + 2)`; 172/693/281-286 have their own arms below.
 fn caster_ambient_dust(
     npc: &Npc,
     rng: &mut UnifiedRandom,
@@ -1265,7 +1260,7 @@ fn caster_ambient_dust(
     let (wi, hi) = (w as i32, h as i32);
     match npc.kind {
         NpcKind::GoblinSorcerer | NpcKind::Tim => {
-            // `:21282` — Next(5) == 0 gates the dust.
+            // `:21374` — Next(5) == 0 gates the dust.
             if rng.next_max(5) != 0 {
                 return;
             }
@@ -1279,7 +1274,7 @@ fn caster_ambient_dust(
             d.velocity.y = -2.0;
         }
         NpcKind::DarkCaster => {
-            // `:21292` — Next(3) != 0 gates the dust.
+            // `:21384` — Next(3) != 0 gates the dust.
             if rng.next_max(3) == 0 {
                 return;
             }
@@ -1294,14 +1289,14 @@ fn caster_ambient_dust(
             d.velocity.y -= 1.0;
         }
         NpcKind::DesertDjinn => {
-            // `:21358-21361` — light only, no dust, no draw.
+            // `:21453-21456` — light only, no dust, no draw.
         }
         NpcKind::LibrarianSkeleton => {
-            // `:21301-21309` — light only (the 693's remap glow), no dust,
+            // `:21393-21401` — light only (the 693's remap glow), no dust,
             // no draw.
         }
         NpcKind::RuneWizard => {
-            // `:21310-21325` — 172's alpha dust: `num112` iterations
+            // `:21402-21421` — 172's alpha dust: `num117` iterations
             // (1, or 2 while fully faded), each rolling `Next(255) >
             // 255 - alpha`; a pass spawns one type-106 dust + the two
             // Next(30) velocity scales + the Next(6) scale bump.
@@ -1323,7 +1318,7 @@ fn caster_ambient_dust(
                 }
             }
         }
-        // `:21329-21336` — 283/284 (Necromancer): Next(2)==0 gates type 173,
+        // `:21422-21430` — 283/284 (Necromancer): Next(2)==0 gates type 173,
         // box-sized at the NPC's velocity (0/0), then the ×0.5 damp.
         NpcKind::Necromancer | NpcKind::NecromancerArmored => {
             if rng.next_max(2) != 0 {
@@ -1336,7 +1331,7 @@ fn caster_ambient_dust(
             d.velocity.x *= 0.5;
             d.velocity.y *= 0.5;
         }
-        // `:21338-21346` — 285/286 (Diabolist): Next(2)==0 gates type 174,
+        // `:21431-21441` — 285/286 (Diabolist): Next(2)==0 gates type 174,
         // speed ×0.2, alpha 100; then noGravity, ×0.4 and the -0.7 lift.
         NpcKind::DiabolistRed | NpcKind::DiabolistWhite => {
             if rng.next_max(2) != 0 {
@@ -1351,7 +1346,7 @@ fn caster_ambient_dust(
             d.velocity *= 0.4;
             d.velocity.y -= 0.7;
         }
-        // `:21348-21358` — 281/282 (Ragged Caster): Next(2)==0 gates type 175,
+        // `:21442-21452` — 281/282 (Ragged Caster): Next(2)==0 gates type 175,
         // speed ×0.2, alpha 100, scale 0.1; noGravity, ×0.5, fadeIn 1.2.
         NpcKind::RaggedCaster | NpcKind::RaggedCasterOpenCoat => {
             if rng.next_max(2) != 0 {
@@ -1367,7 +1362,7 @@ fn caster_ambient_dust(
             d.fade_in = 1.2;
         }
         _ => {
-            // `:21366` — the else group (24), Next(6) == 0 gates the dust.
+            // `:21461` — the else group (24), Next(6) == 0 gates the dust.
             if rng.next_max(6) != 0 {
                 return;
             }
@@ -1461,7 +1456,7 @@ mod tests {
         ai_style_8_step(n, w, p, rng, &mut dust, &ctx)
     }
 
-    /// `NPC.cs:20836-20843` + `:20993` — the first tick inits ai[0] to 500
+    /// `NPC.cs:20906-20913` + `:21079` — the first tick inits ai[0] to 500
     /// and the same tick's increment leaves 501; hand arithmetic:
     /// 0 → 500 → 501, then +1 per tick.
     #[test]
@@ -1477,7 +1472,7 @@ mod tests {
         assert_eq!(n.ai[0], 502.0);
     }
 
-    /// `NPC.cs:21069-21073` + `:21113-21116` + `:21175` — the trigger at
+    /// `NPC.cs:21155-21159` + `:21199-21202` + `:21175` — the trigger at
     /// ai[0] == 100 sets ai[1] = 30, the SAME tick's countdown reads 29;
     /// the shoot fires when the countdown reaches 25 (five ticks later:
     /// 29, 28, 27, 26, 25).
@@ -1507,14 +1502,14 @@ mod tests {
             }
         }
         let s = fired.expect("the 25 tick fires");
-        // `:21242` — `NPC.NewNPC(..., 665)`; the port's ChaosBallTim kind.
+        // `:21329` — `NPC.NewNPC(..., 665)`; the port's ChaosBallTim kind.
         assert_eq!(s.kind, NpcKind::ChaosBallTim);
-        // `:21242` — Bottom = ((int)x + width/2, (int)y - 8).
+        // `:21329` — Bottom = ((int)x + width/2, (int)y - 8).
         assert_eq!(s.x, n.x as i32 as f32 + 9.0);
         assert_eq!(s.y, n.y as i32 as f32 - 8.0);
     }
 
-    /// `NPC.cs:21164-21173` — the Fire Imp fires at ai[1] == 10, twenty
+    /// `NPC.cs:21250-21260` — the Fire Imp fires at ai[1] == 10, twenty
     /// ticks after the 30 windup, at `(int)x + w/2 + direction*8, (int)y+20`.
     #[test]
     fn the_fire_imp_fires_at_10_with_the_direction_offset() {
@@ -1538,7 +1533,7 @@ mod tests {
         assert_eq!(s.y, n.y as i32 as f32 + 20.0);
     }
 
-    /// `NPC.cs:21031-21038` + `:21079-21082` — the Djinn's single 180
+    /// `NPC.cs:21117-21123` + `:21165-21168` — the Djinn's single 180
     /// trigger sets 181 (reads 180 after the same-tick decrement) and the
     /// 360 wrap resets to 1 via the 650 block. W4-f42: the curse volley
     /// fires on the %30 ticks (ai[1] = 120/90/60/30/0) into the
@@ -1580,7 +1575,7 @@ mod tests {
             for shot in n.wants_hostile_shot_ai.drain(..) {
                 assert_eq!(shot.kind, crate::projectile::DESERT_DJINN_CURSE);
                 assert_eq!(shot.damage, 0);
-                assert_eq!(shot.ai0, n.target as f32, "ai0 = this.target (:21155)");
+                assert_eq!(shot.ai0, n.target as f32, "ai0 = this.target (:21241)");
                 // The tile centre: x*16+8, y*16+8.
                 assert_eq!(shot.x % 16.0, 8.0);
                 assert_eq!(shot.y % 16.0, 8.0);
@@ -1597,11 +1592,11 @@ mod tests {
         assert!(curses >= 5, "the %30 volley fired (got {curses})");
     }
 
-    /// `NPC.cs:21061-21068` — the red-hat double-step: the unconditional
-    /// `ai[0]++` (`:20993`) plus flag4's second `++` with the odd rollback.
+    /// `NPC.cs:21147-21154` — the red-hat double-step: the unconditional
+    /// `ai[0]++` (`:21079`) plus flag4's second `++` with the odd rollback.
     /// From an EVEN counter the pair advances +2 and lands even; the
     /// red-hat casters therefore cast twice as fast. Hand arithmetic from
-    /// ai[0]=98: `:20993` ++→99, flag4 ++→100 (even, kept) → the 100
+    /// ai[0]=98: `:21079` ++→99, flag4 ++→100 (even, kept) → the 100
     /// trigger winds ai[1]=30, the same-tick `--` reads 29.
     #[test]
     fn the_red_hat_double_step_hits_the_trigger_twice_as_fast() {
@@ -1616,7 +1611,7 @@ mod tests {
         assert!(s.is_none(), "the 29 windup has not reached 25");
         assert_eq!(n.ai[0], 100.0, "98 +2 (the flag4 double-step)");
         assert_eq!(n.ai[1], 29.0, "the 100 trigger's 30 minus the same-tick --");
-        assert_eq!(n.local_ai[3], 1.0, "the latch (:20825)");
+        assert_eq!(n.local_ai[3], 1.0, "the latch (:20895)");
         assert_eq!(n.ai[0] % 2.0, 0.0, "flag4 always lands the counter even");
         // A non-latched caster from 98 advances only +1 → 99, no trigger.
         let mut m = Npc::new(NpcKind::Tim, 96.0 * 16.0, 120.0 * 16.0 - 40.0, 1, 0.0);
@@ -1628,7 +1623,7 @@ mod tests {
         assert_eq!(m.ai[1], 0.0, "99 is not a trigger tick");
     }
 
-    /// `NPC.cs:18952-18953` — the search draws exactly two Next calls per
+    /// `NPC.cs:19000-19001` — the search draws exactly two Next calls per
     /// attempt, X first then Y: a stream fork proves the first successful
     /// attempt consumed the same two draws in the same order.
     #[test]
@@ -1677,7 +1672,7 @@ mod tests {
         assert!(pairs >= 1);
     }
 
-    /// `NPC.cs:18944-18948` — beyond 2000 Manhattan px the attempt counter
+    /// `NPC.cs:18992` — beyond 2000 Manhattan px the attempt counter
     /// starts at 100: zero draws, no spot.
     #[test]
     fn the_far_target_burns_no_draws() {
@@ -1701,7 +1696,7 @@ mod tests {
         assert_eq!(rng, before, "the >2000 gate consumes no draws");
     }
 
-    /// `NPC.cs:18960-18966` — the Dark Caster's dungeon-wall gate: on a
+    /// `NPC.cs:19008-19014` — the Dark Caster's dungeon-wall gate: on a
     /// wall-less world with no Skeletron the search rejects every spot
     /// (but still draws its pairs); a live head opens the gate.
     #[test]
@@ -1735,7 +1730,7 @@ mod tests {
         assert!(spot2.is_some(), "AnyNPCs(35) opens the gate");
     }
 
-    /// `NPC.cs:18960-18966` — the 693 rides the SAME dungeon-wall gate as
+    /// `NPC.cs:19008-19014` — the 693 rides the SAME dungeon-wall gate as
     /// the 32 (the C#'s `(type == 32 || (type >= 281 && type <= 286) ||
     /// type == 693)` group): on a wall-less world with no Skeletron the
     /// shared fallback search rejects every spot; a live head opens it.
@@ -1817,7 +1812,7 @@ mod tests {
         assert!(spot2.is_none(), "drained lava still rejects (Tile.lava())");
     }
 
-    /// `NPC.cs:55835-55841` — the firing rect: the target centre ±(960,600)
+    /// `NPC.cs:56475-56481` — the firing rect: the target centre ±(960,600)
     /// deflated 50 → ±(910,550); the boundary points truncate first.
     #[test]
     fn the_firing_rect_is_the_deflated_max_world_view() {
@@ -1831,7 +1826,7 @@ mod tests {
         assert!(global_firing_distance_check((2509.9, 1600.0), target));
     }
 
-    /// `NPC.cs:20855-20930` — the pending teleport places the body on the
+    /// `NPC.cs:20925-21008` — the pending teleport places the body on the
     /// NEXT tick: ai[2]/ai[3] hold the tile, the placement zeroes the
     /// velocity and the pair; X centres with INTEGER width/2.
     #[test]
@@ -1857,7 +1852,7 @@ mod tests {
 
     // ---- W4-g5 draw-parity witnesses (written, NOT run — code-only) ----
 
-    /// `NPC.cs:20863-20922` + `:20932-20991` + `:21282` — the Tim arrival
+    /// `NPC.cs:20933-21000` + `:21010-21077` + `:21374` — the Tim arrival
     /// tick consumes EXACTLY 101 draws: 50 `Next(1, 3)` scale arguments
     /// per burst × 2 bursts, then the ambient `Next(5)`. A mirror stream
     /// replaying that sequence from the same seed must land on the arm's
@@ -1921,7 +1916,7 @@ mod tests {
         }
     }
 
-    /// W4-d52 — `NPC.cs:20863-20922` / `:20932-20991`: the 50-dust burst's
+    /// W4-d52 — `NPC.cs:20933-21000` / `:21010-21077`: the 50-dust burst's
     /// draw census per ported kind. 29/45 draw the `Next(1,3)` scale
     /// ARGUMENT before every block (even on a cull); 32/533/24 use
     /// constant scales. The mirror replays one burst per kind from one
@@ -2044,7 +2039,7 @@ mod tests {
     /// caller's stream, around the placement. The mirror replays the
     /// Tim census: 2 x 50 x (the `Next(1,3)` argument + the 27 block).
     /// The teleport search itself draws nothing here (ai[2]/ai[3] are
-    /// pre-armed, the `:20855` gate takes the placement directly).
+    /// pre-armed, the `:20925` gate takes the placement directly).
     #[test]
     fn w4_d52_the_teleport_tick_draws_both_bursts() {
         let w = ground_air();
@@ -2067,7 +2062,7 @@ mod tests {
         assert_eq!(rng, mirror, "100 (Next(1,3) + NewDust) + one Next(5)");
     }
 
-    /// `NPC.cs:20874-20879` + `:21292` — the Dark Caster's bursts use the
+    /// `NPC.cs:20945-20950` + `:21384` — the Dark Caster's bursts use the
     /// CONSTANT 1.5 scale (zero draws); the arrival tick spends only the
     /// ambient `Next(3)`.
     #[test]
@@ -2091,7 +2086,7 @@ mod tests {
         assert_eq!(rng, mirror, "100 NewDust + one Next(3)");
     }
 
-    /// `NPC.cs:21282`/`:21292`/`:21358-21366` — the plain-tick ambient
+    /// `NPC.cs:21374`/`:21384`/`:21453-21468` — the plain-tick ambient
     /// census: 29/45 one `Next(5)`, 32 one `Next(3)`, 24 one `Next(6)`,
     /// 533 NOTHING (light only). No windup, no search on these ticks.
     #[test]
@@ -2115,8 +2110,8 @@ mod tests {
             let mut mirror = UnifiedRandom::new(7);
             if let Some(max) = gate {
                 // The gate draw runs every tick; a pass is `== 0` for the
-                // 29/45/24 arms and `!= 0` for the 32 (`:21282`/`:21292`/
-                // `:21366`). A pass then runs the NewDust internals.
+                // 29/45/24 arms and `!= 0` for the 32 (`:21374`/`:21384`/
+                // `:21461`). A pass then runs the NewDust internals.
                 let draw = mirror.next_max(max);
                 let pass = if kind == NpcKind::DarkCaster { draw != 0 } else { draw == 0 };
                 if pass {
@@ -2159,7 +2154,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:18937`/`:21097`/`:21101` — the W4-d128 L1 fix: the Fire
+    /// `NPC.cs:18985`/`:21183`/`:21187` — the W4-d128 L1 fix: the Fire
     /// Imp's teleport search rides the DEFAULT radius 20 (the probe's
     /// bounds are ±20, NOT num88 = 5), while the post-teleport windup
     /// stays `ai[1] = 5`.
@@ -2199,7 +2194,7 @@ mod tests {
         assert!(pairs >= 1);
     }
 
-    /// `NPC.cs:21117-21160` — the volley window tick (ai[1] 121 → 120):
+    /// `NPC.cs:21203-21249` — the volley window tick (ai[1] 121 → 120):
     /// the search consumes whole X-then-Y pairs in the ±6 bounds until
     /// the accepted tile; the queued curse sits at that tile's centre
     /// with `ai0 = target`. The Djinn's ambient draws nothing, so the
@@ -2215,7 +2210,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(7);
         ai_style_8_step_draws(&mut n, &w, &p, &mut rng);
         assert_eq!(n.ai[1], 120.0);
-        assert_eq!(n.wants_sound.len(), 1, "the window's Item8 (:21121)");
+        assert_eq!(n.wants_sound.len(), 1, "the window's Item8 (:21207)");
         // The one shared search (`npc_ai_caster::djinn_curse_search`) queues
         // on the host-shot-ai lane (`:21155`), not the legacy tuple lane.
         let shot = n
@@ -2223,7 +2218,7 @@ mod tests {
             .first()
             .expect("a curse queued");
         assert_eq!(shot.kind, crate::projectile::DESERT_DJINN_CURSE);
-        assert_eq!(shot.ai0, n.target as f32, "ai0 = this.target (:21155)");
+        assert_eq!(shot.ai0, n.target as f32, "ai0 = this.target (:21241)");
         let (cx, cy) = (shot.x, shot.y);
         // The tile centre: (x*16+8, y*16+8).
         assert_eq!((cx as i32 - 8) % 16, 0);
@@ -2248,7 +2243,7 @@ mod tests {
         assert_eq!(last, (tx, ty), "the curse rides the LAST drawn pair");
     }
 
-    /// `NPC.cs:21133-21136` — beyond 2000 px the volley's length gate
+    /// `NPC.cs:21219-21222` — beyond 2000 px the volley's length gate
     /// draws NOTHING (the Item8 still plays); no curse queues.
     #[test]
     fn w4_g5_the_far_volley_window_burns_no_draws() {
@@ -2268,10 +2263,10 @@ mod tests {
 
     // ---- W4-g5 — the RuneWizard (172) / LibrarianSkeleton (693) witnesses
     // (written, NOT run — code-only mode). Every constant pins to its C#
-    // literal (`NPC.cs:11154-11167`/`:17723-17735` SetDefaults,
-    // `:20844-21325` the caster arms). ----
+    // literal (`NPC.cs:11194-11207`/`:17767-17780` SetDefaults,
+    // `:20914-21421` the caster arms). ----
 
-    /// `NPC.cs:20844-20854` — the 172's alpha ramp: alpha++ toward 255
+    /// `NPC.cs:20914-20924` — the 172's alpha ramp: alpha++ toward 255
     /// every tick, a strike (justHit) resets it to 0.
     #[test]
     fn w4_g5_the_rune_wizard_alpha_ramps_and_a_strike_resets_it() {

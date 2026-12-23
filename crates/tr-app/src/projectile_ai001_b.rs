@@ -1,35 +1,35 @@
 
 //! S1-D-5 slice B — `AI_001`'s per-type arms for the higher-id rowed kinds
-//! (`Projectile.cs:54002-57794`). The port ran ONE generic flight
-//! (`Projectile::ai_arrow` → `ai_style1_flight`, projectile.rs:5057) for
+//! (`Projectile.cs:54933-58760`, the aiStyle-1 inline region). The port ran ONE generic flight
+//! (`Projectile::ai_arrow` → `ai_style1_flight`, projectile.rs:12633-12715) for
 //! every aiStyle-1 kind; the C# has ~142 per-type branches inside the one
 //! method. This module ports the upper-half rowed kinds (slice A,
 //! `task/S1-D-5-aistyle1-types-a`, takes the low-id arrow family); the kind
-//! set is [`SLICE_B_KINDS`] and the dispatch seam in `ProjectilePool::update`'s
-//! aiStyle-1 arm (projectile.rs:11053) gates on [`covers`] ONLY — every other
-//! kind keeps the generic flight BYTE-IDENTICAL.
+//! set is [`SLICE_B_KINDS`] and the dispatch seam in
+//! `ProjectilePool::update_dust`'s aiStyle-1 arm (projectile.rs:49813) gates
+//! on [`covers`] ONLY — every other kind keeps the generic flight BYTE-IDENTICAL.
 //!
-//! Kind set (9 after the merge-time dedupe): 449 SaucerLaser,
+//! Kind set (10 after the merge-time dedupe): 449 SaucerLaser,
 //! 462 PhantasmalBolt, 581 VortexDart, 601 CannonExplosive,
-//! 622 BlowupSmokeMoonlord, 680 BallistaShot, 686 BetsyFireball,
-//! 962 DeerclopsIceChunk, 980 TrapVenomDart. The six overlap kinds
-//! (259/270/325/389/436/438) are owned by slice A
-//! (`projectile_ai001_a`, landed first); their arms below are kept as
-//! citation-verified reference but [`covers`] never claims them, so the
-//! dispatch never double-applies.
+//! 606 ScutlixLaser (the mount's fired beam), 622 BlowupSmokeMoonlord,
+//! 680 BallistaShot, 686 BetsyFireball, 962 DeerclopsIceChunk,
+//! 980 TrapVenomDart. The six overlap kinds (259/270/325/389/436/438) are
+//! owned by slice A (`projectile_ai001_a`, landed first); their arms below
+//! are kept as citation-verified reference but [`covers`] never claims them,
+//! so the dispatch never double-applies.
 //!
 //! Structure mirrors `AI_001`'s own order:
-//! 1. the hook group above the counter (`:54066-55671`),
-//! 2. the `flag3` counter switch (`:55945-56041`),
-//! 3. the hook group below the counter (`:56056-56709`),
-//! 4. the pre-rotation/gravity else-if chain (`:56753-57580`) — the 962 arm
-//!    (`:57876`), the 680 arm (`:57471`), the 686 ladder (`:57522`) and the
-//!    generic `ai[0] >= 15` arm (`:57568`) are mutually exclusive,
-//! 5. the rotation tail (`:57582-57752`),
-//! 6. the upper-bound clamp (`:57753-57768`) + movement.
+//! 1. the hook group above the counter (`:54944-56907`),
+//! 2. the `flag3` counter switch (`:56908-57004`),
+//! 3. the hook group below the counter (`:57005-57715`),
+//! 4. the pre-rotation/gravity else-if chain (`:57716-58545`) — the 962 arm
+//!    (`:57876`), the 680 arm (`:58436`), the 686 ladder (`:58487`) and the
+//!    generic `ai[0] >= 15` arm (`:58533`) are mutually exclusive,
+//! 5. the rotation tail (`:58547-58717`),
+//! 6. the upper-bound clamp (`:58718-58734`) + movement.
 //!
 //! Movement is NOT in `AI_001` — it rides `HandleMovement`; the port's
-//! established stand-in is `ai_style1_flight`'s tail (projectile.rs:5064-5080:
+//! established stand-in is `ai_style1_flight`'s tail (projectile.rs:12661-12714:
 //! the upper-bound clamp, the default rotation, the kill-on-tile integration).
 //! This module replicates that tail in [`finish_flight`] (rotation before the
 //! `+16` clamp, as the C# orders it) so the 680/686/962 kinds can substitute

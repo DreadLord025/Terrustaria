@@ -30,7 +30,7 @@ const CURSOR_TO_CHEST: i32 = 9;
 const CURSOR_FAVORITE: i32 = 3;
 /// The chat-share override's cursor id — `Main.cursorOverride = 2`
 /// (`ItemSlot.cs:583-586`).
-const CURSOR_CHAT: i32 = 2;
+pub(crate) const CURSOR_CHAT: i32 = 2;
 /// `AlternateClickAction.Trash`'s cursor id (`ItemSlot.cs:174`): the
 /// Shift-click quick-trash (`GetAlternateClickAction`'s `!DisableQuickTrash`
 /// arm, `:659-661`).
@@ -137,6 +137,62 @@ fn left_click_movement(held: &mut ItemSlot, target: &mut ItemSlot) -> bool {
         std::mem::swap(held, target);
     }
     held.count > 0 || target.count > 0
+}
+
+/// `ItemSlot.LeftClick` case-0's favourite half (`MouseItemSwap`
+/// `ItemSlot.cs:1227-1235`, `:952-971`, `:362-366`): `left_click_movement`
+/// plus the `retainFavoriteOnMoveAt[context]` rule (`retain` is true for
+/// contexts 0/1/2/32, false for 3/4/6). Returns `(moved, slot_fav,
+/// cursor_fav)`: the slot's and the cursor item's favourite bit after the
+/// move. With `retain` the bits travel with the stacks (a swap exchanges
+/// them, a take/place moves the bit onto the cursor/slot, a merge keeps the
+/// slot's bit and the cursor's while a remainder stays); without it both
+/// sides clear.
+fn left_click_movement_fav(
+    held: &mut ItemSlot,
+    target: &mut ItemSlot,
+    cursor_fav: bool,
+    slot_fav: bool,
+    retain: bool,
+) -> (bool, bool, bool) {
+    let max = registry::max_stack(target.kind);
+    let took = held.count == 0;
+    let placed = !took && target.count == 0;
+    let merged = !took
+        && !placed
+        && target.kind == held.kind
+        && target.prefix == held.prefix
+        && target.count < max;
+    let moved = left_click_movement(held, target);
+    if !retain {
+        return (moved, false, false);
+    }
+    let (slot_fav, cursor_fav) = if took {
+        (false, slot_fav)
+    } else if placed {
+        (cursor_fav, false)
+    } else if merged {
+        (slot_fav, cursor_fav && held.count > 0)
+    } else {
+        (cursor_fav, slot_fav)
+    };
+    (
+        moved,
+        slot_fav && target.count > 0,
+        cursor_fav && held.count > 0,
+    )
+}
+
+/// Write one `App.favorite_slots` membership key (`toggle_favorite`'s
+/// storage: grid 0..50, coin 50..54, ammo 54..58).
+fn set_favorite_slot(favs: &mut Vec<usize>, idx: usize, on: bool) {
+    if on {
+        if !favs.contains(&idx) {
+            favs.push(idx);
+        }
+    } else {
+        favs.retain(|&f| f != idx);
+    }
 }
 
 /// The favorite key of a ctx-1/ctx-2 cell — the vanilla inventory numbering
@@ -942,7 +998,7 @@ impl App {
             for span in &line.spans {
                 let (w, h) = match span.kind {
                     crate::chat::ChatSnippetKind::Item => (24.0, 24.0),
-                    crate::chat::ChatSnippetKind::Glyph(_) => (26.0, 26.0),
+                    crate::chat::ChatSnippetKind::Glyph { .. } => (26.0, 26.0),
                     _ => crate::ui::text_wrap::measure_string(font, &span.text),
                 };
                 if matches!(
@@ -1429,7 +1485,9 @@ impl App {
         // stack's `Item.dye`, the same bit the draw path passes (`ui/mod.rs`).
         // The old literal `false` refused a held dye, so the tab highlighted
         // and then did nothing (B1).
-        let mouse_item_is_dye = crate::itemdata::ITEMS[self.mouse_item.kind as usize].dye > 0;
+        let mouse_item_is_dye = crate::itemdata::ITEMS
+            .get(self.mouse_item.kind as usize)
+            .is_some_and(|d| d.dye > 0);
         if ui::chrome::page_tab_hit(
             Vec2::new(sw, sh),
             num20 - 32.0,
@@ -3558,7 +3616,11 @@ impl App {
                 .as_ref()
                 .map_or(false, |p| p.buffs.expert_mode),
             downed_plant_boss: self.world.downed_plant_boss,
-            downed_dd2_any: self.world.downed_dd2_any(),
+            // `Main.cs:21405`: the per-player persistent flag (c1753).
+            downed_dd2_any: self
+                .player
+                .as_ref()
+                .is_some_and(|p| p.downed_dd2_any_difficulty),
             tenth_anniversary: self
                 .world
                 .seeds
@@ -5977,10 +6039,23 @@ impl App {
             // page 0; pressing another selects it. The effect is scoped to
             // `Main.EquipPageSelected` — `Main.EquipPage` is re-derived every
             // frame in `frame()` (`:42864-42867`).
-            let num20 = 174.0 + m_h;
+            // `Main.cs:42231-42240`: `int num20 = 174 + mH;` collapsed by
+            // `(int)(56f * inventoryScale * (num19 - 9))` while
+            // `screenHeight < 950 && num19 >= 10` (both extra accessory rows
+            // shown) BEFORE `DrawPageIcons(num20 - 32)` — the same origin the
+            // draw (`ui/mod.rs`) and `mouse_interface_now` use.
+            let num20 = ui::inventory::equip_page_base_y(
+                screen.y,
+                m_h,
+                ui::inventory::ExtraAccessoryShow::of(self.player.as_ref()),
+            );
             // `Main.cs:42793`: tab 2 accepts a held dye (`Main.mouseItem.dye >
             // 0`) — the click gate must see the same bit as the draw (B1).
-            let mouse_item_is_dye = crate::itemdata::ITEMS[self.mouse_item.kind as usize].dye > 0;
+            // `ITEMS.get`: an unknown kind reads `dye = 0` like the C# field
+            // (no panic on an out-of-range kind).
+            let mouse_item_is_dye = crate::itemdata::ITEMS
+                .get(self.mouse_item.kind as usize)
+                .is_some_and(|d| d.dye > 0);
             if let Some(tab) = ui::chrome::page_tab_hit(
                 screen,
                 num20 - 32.0,
@@ -6092,7 +6167,13 @@ impl App {
                 && !local_player_has_pending_inventory_actions(self)
                 && ui::inventory::reforge_slot_hit(mouse, cell)
             {
-                if self.cursor_override == CURSOR_UNEQUIP {
+                if self.cursor_override == CURSOR_CHAT {
+                    // `OverrideLeftClick`'s cursor-2 arm (`ItemSlot.cs:709-715`):
+                    // the Alt+chat share appends the reforge slot's tag and
+                    // consumes the press before the cursor-7 / movement arms.
+                    let item = self.reforge_slot;
+                    self.share_item_to_chat(&item);
+                } else if self.cursor_override == CURSOR_UNEQUIP {
                     // `OverrideLeftClick`'s cursor-7 arm (`ItemSlot.cs:749-771`)
                     // over the ctx-5 reforge slot (`Main.cs:42771`, F499 c0075):
                     // the `GetItem(QuickTransferFromSlot)` transfer + sound 12.
@@ -6243,6 +6324,7 @@ impl App {
                                     &mut p.banks[bi],
                                     &mut self.inventory,
                                     &mut self.equip.coins,
+                                    &mut self.equip.ammo,
                                     &fav,
                                     &mut self.audio,
                                     &mut rng,
@@ -6263,6 +6345,7 @@ impl App {
                                     &mut p.banks[bi],
                                     &mut self.inventory,
                                     &mut self.equip.coins,
+                                    &mut self.equip.ammo,
                                     &fav,
                                     &mut self.audio,
                                     &mut rng,
@@ -6543,12 +6626,16 @@ impl App {
                             if self.swap_equip_click(None, &mut item) {
                                 if let Some(p) = self.player.as_mut() {
                                     p.banks[bi][bank_idx] = item;
-                                    // The source's favourite clears with the
-                                    // move (`retainFavoriteOnMoveAt` keeps 32
-                                    // on a plain move, but `EquipSwap`'s
-                                    // `SwapClearFavorite` clears it — the
-                                    // ctx-0 grid arm's same write).
-                                    p.vault_favorites[bank_idx] = false;
+                                    // `EquipSwap`'s `SwapClearFavorite` clears
+                                    // the source item's favourited (`:3644`), and
+                                    // only the void vault (bank4, bi == 3, ctx 32)
+                                    // carries a favourite bit; the ctx-4 banks
+                                    // (piggy/safe/forge) have no favourite of
+                                    // their own and must never touch the vault's
+                                    // positional `vault_favorites[bank_idx]`.
+                                    if bi == 3 {
+                                        p.vault_favorites[bank_idx] = false;
+                                    }
                                 }
                             }
                         }
@@ -6693,6 +6780,19 @@ impl App {
             self.shop_npc.is_some(),
             self.crafting_open,
         );
+        if left
+            && self.inventory_open
+            && !local_player_has_pending_inventory_actions(self)
+            && self.cursor_override == CURSOR_CHAT
+            && ui::inventory::trash_slot_at(self.hud_pointer(), trash_shifted)
+        {
+            // `OverrideLeftClick`'s cursor-2 arm (`ItemSlot.cs:709-715`): the
+            // Alt+chat share appends the trash slot's tag and consumes the
+            // press before the cursor-7 / swap arms.
+            let item = self.equip.trash;
+            self.share_item_to_chat(&item);
+            return;
+        }
         if left
             && self.inventory_open
             && !local_player_has_pending_inventory_actions(self)
@@ -7030,12 +7130,25 @@ impl App {
             // The action-0 movement shared with the chest grid
             // (`left_click_movement`); the C# plays 7 when an item sits on
             // either side after the move (`ItemSlot.cs:1004-1011`).
-            if left_click_movement(&mut held, &mut target) {
+            // `retainFavoriteOnMoveAt[0] = true` (`:362`): the favourite bit
+            // travels with the stacked item (`MouseItemSwap` `:1227-1235`).
+            let slot_fav = self.is_favorite(slot);
+            let cursor_fav = self.mouse_favorited;
+            let (moved, slot_fav, cursor_fav) = left_click_movement_fav(
+                &mut held,
+                &mut target,
+                cursor_fav,
+                slot_fav,
+                true,
+            );
+            if moved {
                 // W4-d79 — case-7 Grab pitch + pool, bare stream
                 // (`ItemSlot.cs:1004-1011`).
                 self.audio
                     .play_grab_sound(-1.0, -1.0, self.rngs.global());
             }
+            set_favorite_slot(&mut self.favorite_slots, slot, slot_fav);
+            self.mouse_favorited = cursor_fav;
             self.mouse_item = held;
             self.inventory[slot] = target;
             // `CoinSlot.ForceSlotState(slot, context, inv[slot])` — the
@@ -7644,7 +7757,11 @@ impl App {
     /// (`CoinSlot.cs:294-308`).
     fn quick_transfer_slot_to_backpack(&mut self, item: &mut ItemSlot) {
         if !item.is_air() {
-            let left = self.fill_pickup(item.kind, item.prefix, item.count);
+            // `Player.GetItem`'s per-fill chime (`SoundEngine.PlaySound(newItem.IsACoin
+            // ? 38 : 7)`, `Player.cs:39879-39882`/`:39947-39950`): QuickTransferFromSlot
+            // leaves `NoSound` false (`GetItemSettings.cs:15`), so each accepted fill
+            // plays the cue (and draws the case-7 pitch RNG) before the closing 12.
+            let left = self.fill_pickup_cues(item.kind, item.prefix, item.count);
             item.count = left;
             if left == 0 {
                 *item = EMPTY_SLOT;
@@ -7670,7 +7787,7 @@ impl App {
     /// append `ItemTagHandler.GenerateTag(item)` to the chat and play 12 when
     /// it fit. The world-item path opens the chat first (`Main.cs:39814-39821`);
     /// the inventory row rides `Main.drawingPlayerChat` (`:611-615`).
-    fn share_item_to_chat(&mut self, item: &ItemSlot) {
+    pub(crate) fn share_item_to_chat(&mut self, item: &ItemSlot) {
         if item.count == 0 {
             return;
         }
@@ -7759,6 +7876,70 @@ impl App {
                                 return;
                             }
                         }
+                    }
+                }
+            }
+            // `ItemSlot.cs:583-586` + `:379-380`: the reforge slot (context 5,
+            // `Main.cs:42771`) and the trash slot (context 6, `Main.cs:43497`)
+            // are in `canShareAt`, so Alt+hover with the chat open over a
+            // non-air stack lights the chat-share cursor; the left press
+            // appends the tag (`OverrideLeftClick` `:709-715`).
+            {
+                let cell = self.lookups.ui_back.map_or(52.0, |b| b.width as f32);
+                let mouse = self.hud_pointer();
+                if self.in_reforge_menu && ui::inventory::reforge_slot_hit(mouse, cell) {
+                    if !self.reforge_slot.is_air()
+                        && self.chat.open
+                        && chest::can_share_at(5)
+                    {
+                        self.cursor_override = CURSOR_CHAT;
+                        return;
+                    }
+                }
+                let trash_shifted = ui::inventory::chest_or_shop_ui_visible(
+                    self.open_container(),
+                    self.shop_npc.is_some(),
+                    self.crafting_open,
+                );
+                if ui::inventory::trash_slot_at(mouse, trash_shifted)
+                    && !self.equip.trash.is_air()
+                    && self.chat.open
+                    && chest::can_share_at(6)
+                {
+                    self.cursor_override = CURSOR_CHAT;
+                    return;
+                }
+            }
+            // `ItemSlot.cs:403-404` + `:583-586`: the Journey duplication
+            // grid's contexts 29/34 (`UICreativeItemGrid.cs:21`) are in
+            // `canShareAt`; Alt+hover with the chat open lights cursor 2 and
+            // the left press appends the cell's default-stack tag
+            // (`OverrideLeftClick` `:709-715`; `journey_duplication_clicks`
+            // consumes the press).
+            if self.journey.enabled
+                && self.journey.category == ui::journey::CATEGORY_DUPLICATION
+                && self.journey_available()
+            {
+                let (sw, sh) = self.hud_screen_size();
+                let (ts, ps, pis) = ui::journey::sheet_sizes(&self.lookups);
+                let l = ui::journey::layout(Vec2::new(sw, sh), self.journey.enabled, ts, ps, pis);
+                let items = ui::journey::grid_items(
+                    &self.research,
+                    &self.journey.filters,
+                    &self.journey.search,
+                    self.player.as_ref(),
+                    self.active_player_difficulty(),
+                );
+                if let Some(i) = ui::journey::grid_hit(
+                    l.list,
+                    self.journey.scroll,
+                    items.len(),
+                    self.hud_pointer(),
+                ) {
+                    let ctx = ui::journey::grid_context(&self.research, items[i]);
+                    if self.chat.open && chest::can_share_at(ctx) {
+                        self.cursor_override = CURSOR_CHAT;
+                        return;
                     }
                 }
             }
@@ -8053,7 +8234,7 @@ impl App {
         }
         let vault_enabled = self.player.as_ref().is_some_and(|p| p.void_vault_enabled);
         let vault = self.player.as_ref().map(|p| &p.banks[3]);
-        if crate::item::item_space(
+        let space = crate::item::item_space(
             &self.inventory,
             &self.equip.ammo,
             s.kind,
@@ -8061,9 +8242,11 @@ impl App {
             |idx| self.is_favorite(idx),
             if vault_enabled { vault } else { None },
             |i| self.player.as_ref().is_some_and(|p| p.vault_favorites[i]),
-        )
-        .can_take
-        {
+        );
+        // `ItemSpaceStatus.CanTakeItemToPersonalInventory` (`Player.cs:246-256`):
+        // `CanTakeItem && !ItemIsGoingToVoidVault` — a vault-only fit is not
+        // personal-inventory room (`chest.rs::inventory_has_room_for_prefixed`).
+        if space.can_take && !space.to_void_vault {
             return true;
         }
         // The coin half (`Player.cs:39163-39167`): a coin's scan covers the
@@ -8183,6 +8366,20 @@ impl App {
         // sends one 32 per changed slot after the bulk transfer).
         let before = wc.slots.clone();
         let favs = self.favorite_slots.clone();
+        // `ChestUI.DepositAll`'s processed rows (`ChestUI.cs:559-561`: `num`
+        // 49..10 with `stack > 0 && type > 0 && !favorited`): each ends with
+        // `CoinSlot.ForceSlotState(num, 0, player.inventory[num])` (`:652`).
+        let deposit_rows: Vec<usize> = if id == 1 {
+            (10..50)
+                .rev()
+                .filter(|&num| {
+                    let s = self.inventory[num];
+                    s.count > 0 && s.kind > 0 && !favs.contains(&num)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let fav = move |i: usize| favs.contains(&i);
         let Some(p) = self.player.as_mut() else {
             return;
@@ -8221,6 +8418,7 @@ impl App {
                     &mut wc.slots,
                     &mut self.inventory,
                     &mut self.equip.coins,
+                    &mut self.equip.ammo,
                     &fav,
                     &mut self.audio,
                     &mut rng,
@@ -8260,10 +8458,42 @@ impl App {
             }
         }
         *self.rngs.global() = rng;
-        // W4-c28: the bulk-transfer `32` fan-out — one per changed slot
-        // (`ChestUI.cs:813-819`'s post-pass loop; LootAll/DepositAll send
-        // per-fill inline, the port diffs the whole pass — same slot set).
-        self.send_chest_item_diff(idx as i32, &before);
+        // `ChestUI.cs:408` — LootAll's `CoinSlot.ForceSlotState(i, 3,
+        // chest.item[i])` for every slot that held an item before the drain
+        // (`:398`); `:652` — DepositAll's `ForceSlotState(num, 0,
+        // player.inventory[num])` for every processed row.
+        if id == 0 {
+            for (i, pre) in before.iter().enumerate() {
+                if pre.kind > 0 {
+                    let after = wc.slots.get(i).copied().unwrap_or(EMPTY_SLOT);
+                    self.coin_slot
+                        .force_slot_state(i as i32, 3, after.kind, after.count);
+                }
+            }
+        } else if id == 1 {
+            for num in deposit_rows {
+                let after = self.inventory[num];
+                self.coin_slot
+                    .force_slot_state(num as i32, 0, after.kind, after.count);
+            }
+        }
+        // W4-c28: the bulk-transfer `32` fan-out. C# `ChestUI.QuickStack`
+        // (`:809-815`) sends one `32` for EVERY chest slot (changed or not),
+        // and LootAll (`:404-407`) sends one for every slot whose pre-loot
+        // `type > 0` even when `GetItem` left it unchanged. Only DepositAll
+        // and Restock send per actually-written slot (`:548`/`:945`), where
+        // the changed-slot diff is the same slot set.
+        if id == 2 {
+            self.send_chest_item_all(idx as i32);
+        } else if id == 0 {
+            for (slot, pre) in before.iter().enumerate() {
+                if pre.kind > 0 {
+                    self.send_chest_item(idx as i32, slot);
+                }
+            }
+        } else {
+            self.send_chest_item_diff(idx as i32, &before);
+        }
     }
 
     /// `ChestUI.cs:304-306` → `ItemSorting.SortChest` (`ItemSorting.cs:1629-1653`)
@@ -8328,7 +8558,22 @@ impl App {
         self.quick_stack_banks();
         // The world-chest transfer (`QuickStackToNearbyChests`, `:251-266`).
         let favs = self.favorite_slots.clone();
-        let fav = move |i: usize| favs.contains(&i);
+        // Void-vault (`Bank4_0 + j` = 700 + j) favourites live in
+        // `Player.vault_favorites`, never in `App.favorite_slots` (which is
+        // capped at INV_SLOTS = 58); C# `AddQuickStackableItems` (`:397`)
+        // skips `item.favorited` on the vault items themselves.
+        let vault_favs = self
+            .player
+            .as_ref()
+            .map(|p| p.vault_favorites)
+            .unwrap_or([false; crate::bank::BANK_SLOTS]);
+        let fav = move |i: usize| {
+            if let Some(j) = i.checked_sub(crate::quick_stack::BANK4_0) {
+                vault_favs.get(j).copied().unwrap_or(false)
+            } else {
+                favs.contains(&i)
+            }
+        };
         let use_void = crate::chest::use_void_bag(self);
         // `Main.netMode == 1` (`QuickStacking.cs:259-263` →
         // `SendQuickStackToNearbyChests`, `:289-299`): lock + send one `5` per
@@ -8616,6 +8861,7 @@ impl App {
                 &mut p.banks[bi],
                 &mut self.inventory,
                 &mut self.equip.coins,
+                &mut self.equip.ammo,
                 &fav,
                 &mut self.audio,
                 &mut rng,
@@ -8757,6 +9003,11 @@ impl App {
             return;
         }
         let chest_idx = self.open_container() as usize;
+        // `ItemSlot.Handle` (`ItemSlot.cs:560-568`) always calls `RightClick`
+        // after `LeftClick`: an override, a busy refusal or the movement ends
+        // only the LEFT pass, so the left arms `break 'left` and the
+        // `right_held` block below still runs in the same frame.
+        'left: {
         // `OverrideLeftClick`'s cursor-2 arm (`ItemSlot.cs:709-715`): the
         // Alt+chat share appends the cell's tag and consumes the press
         // before the cursor-8/6/10 arms and the movement (`LeftClick`
@@ -8764,7 +9015,7 @@ impl App {
         if left && self.cursor_override == CURSOR_CHAT {
             let item = chest::chest_slot(&self.world_chests, chest_idx, abs).unwrap_or(EMPTY_SLOT);
             self.share_item_to_chat(&item);
-            return;
+            break 'left;
         }
         if left && self.cursor_override == CURSOR_FROM_CHEST {
             // `OverrideLeftClick`'s cursor-8 arm (`ItemSlot.cs:772-784`):
@@ -8779,7 +9030,7 @@ impl App {
                 chest::chest_slot(&self.world_chests, chest_idx, abs).unwrap_or(EMPTY_SLOT);
             self.coin_slot
                 .force_slot_state(abs as i32, 3, remaining.kind, remaining.count);
-            return;
+            break 'left;
         }
         // `OverrideLeftClick`'s cursor-6/10 arms (`ItemSlot.cs:731-748` /
         // `:823-841`) over a ctx-3 cell: the Shift quick-trash / sell. The
@@ -8811,7 +9062,7 @@ impl App {
                 self.send_chest_item(chest_idx as i32, abs);
                 self.coin_slot.force_slot_state(abs as i32, 3, 0, 0);
             }
-            return;
+            break 'left;
         }
         if left && self.cursor_override == CURSOR_SELL {
             let target =
@@ -8839,15 +9090,13 @@ impl App {
                     }
                 }
             }
-            return;
+            break 'left;
         }
-        // The busy gates (S1-P-i48): `LeftClick` `:922-926` /
-        // `RightClick` `:1644-1647` — the same swing/itemTime refusals the
-        // grid arm applies.
-        if (left && (self.swing > 0.0 || self.item_time > 0.0))
-            || (!left && self.swing > 0.0)
-        {
-            return;
+        // The left busy gate (`LeftClick` `:895`: `itemAnimation != 0 ||
+        // itemTime != 0`) refuses only the left pass; `RightClick` checks
+        // only `itemAnimation > 0` (`:1622-1625`) in its own gate below.
+        if left && (self.swing > 0.0 || self.item_time > 0.0) {
+            break 'left;
         }
         if left {
             let mut held = self.mouse_item;
@@ -8875,7 +9124,10 @@ impl App {
             // `:1014` — the ctx-3 left-click's `32` (W4-c28 container cadence).
             self.send_chest_item(chest_idx as i32, abs);
         }
-        if right_held {
+        } // 'left
+        // `RightClick`'s `itemAnimation > 0` refusal (`ItemSlot.cs:1622-1625`
+        // — `itemTime` gates `LeftClick` only, `:895`).
+        if right_held && self.swing <= 0.0 {
             // `RightClick`'s ctx-3 swap block (`ItemSlot.cs:1658-1697`,
             // S1-P-i48): an air cursor or one that cannot stack with the
             // cell enters the `HasItemSwap` cycle then the `SwapEquip`
@@ -13958,6 +14210,63 @@ mod tests {
         assert_eq!(app.equip_page_selected, 0, "the press was refused");
     }
 
+    /// c0693-c0695 (`Main.cs:42231-42240`): with both extra accessory rows on a
+    /// short screen `num20` collapses by `(int)(56 * 0.85 * 1) = 47` px before
+    /// `DrawPageIcons(num20 - 32)`; the tab hitbox follows
+    /// `equip_page_base_y`, not the raw `174 + mH`.
+    #[test]
+    fn c0693_page_tab_click_follows_the_collapsed_base_y() {
+        let mut app = inv_app();
+        {
+            let p = app.player.as_mut().unwrap();
+            p.extra_accessory = true;
+            p.buffs.expert_mode = true;
+            p.buffs.master_mode = true;
+        }
+        let show = ui::inventory::ExtraAccessoryShow::of(app.player.as_ref());
+        assert_eq!(show.count(), 2, "both extra accessory rows shown");
+        let (sw, sh) = app.hud_screen_size();
+        assert!(sh < 950.0, "the collapse needs a short screen");
+        for i in [2usize, 4, 8] {
+            app.lookups.page_icons[i] = Some(tr_render::SheetRect {
+                x: 0,
+                y: 0,
+                width: 22,
+                height: 18,
+                plain_frame: (0, 0),
+            });
+        }
+        let y = ui::inventory::equip_page_base_y(sh, app.main_m_h(), show) - 32.0;
+        let uncollapsed = 174.0 + app.main_m_h() - 32.0;
+        assert_eq!(y, uncollapsed - 47.0, "`(int)(56 * 0.85 * 1)` = 47");
+        // The collapsed bar: tab 2 (index 0) is hit and selected.
+        app.mouse_pos = Vec2::new(ui::chrome::page_tab_x(sw, 0) + 4.0, y + 4.0);
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.equip_page_selected, 2, "tab 2 hit at the collapsed y");
+        // The old uncollapsed y no longer hits a tab.
+        let mut app = inv_app();
+        {
+            let p = app.player.as_mut().unwrap();
+            p.extra_accessory = true;
+            p.buffs.expert_mode = true;
+            p.buffs.master_mode = true;
+        }
+        for i in [2usize, 4, 8] {
+            app.lookups.page_icons[i] = Some(tr_render::SheetRect {
+                x: 0,
+                y: 0,
+                width: 22,
+                height: 18,
+                plain_frame: (0, 0),
+            });
+        }
+        app.mouse_pos = Vec2::new(ui::chrome::page_tab_x(sw, 0) + 4.0, uncollapsed + 4.0);
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.equip_page_selected, 0, "no tab at the old y");
+    }
+
     /// `Main.cs:43810-43828`: a press on the toggle flips `hostile`, arms the
     /// 300-tick cooldown and plays `SoundEngine.PlaySound(12)`. A second press
     /// inside the cooldown does nothing.
@@ -13996,6 +14305,42 @@ mod tests {
         app.handle_inventory_clicks();
         assert_eq!(app.player.as_ref().unwrap().team, 1, "joined the Red team");
         assert_eq!(app.team_cooldown, ui::chrome::TEAM_COOLDOWN_LEN);
+    }
+
+    /// c0689-c0692 (`Main.cs:43897-43904`): a single-player team-cell click on
+    /// a Team-Based Spawns world runs `Player.Spawn(TeamSwap)` (immunity 60,
+    /// velocity zeroed, `:38015`/`:37988-37989`); without the seed the click
+    /// only writes `team`.
+    #[test]
+    fn c0689_sp_team_click_runs_the_teamswap_spawn_with_the_seed() {
+        let mut app = pvp_app();
+        app.world.extra_spawn_points = vec![(100, 120), (40, 100)];
+        let (_, team0) = pvp_points(&app);
+        app.mouse_pos = team0 + Vec2::new(20.0, 0.0);
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(p.team, 1, "the team write still lands");
+        assert_eq!(p.immune_time, 0, "no seed: no Spawn(TeamSwap)");
+        let mut app = pvp_app();
+        app.world
+            .micro_seeds
+            .insert(tr_core::seeds::MicroSeedFlags::TEAM_BASED_SPAWNS);
+        app.world.extra_spawn_points = vec![(100, 120), (40, 100)];
+        {
+            let p = app.player.as_mut().unwrap();
+            p.immune_time = 0;
+            p.vx = 3.0;
+            p.vy = 4.0;
+        }
+        let (_, team0) = pvp_points(&app);
+        app.mouse_pos = team0 + Vec2::new(20.0, 0.0);
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(p.team, 1);
+        assert_eq!(p.immune_time, 60, "Player.cs:38015 TeamSwap immunity");
+        assert_eq!((p.vx, p.vy), (0.0, 0.0), "velocity zeroed (`:37988-37989`)");
     }
 
     /// The cooldown decays once per frame (`Main.cs:17048-17051`) and never

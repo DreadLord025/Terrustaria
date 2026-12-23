@@ -221,8 +221,13 @@ impl EventSkies {
     }
 
     /// The balloon draw gate (`PartySky.cs:182`).
-    pub(crate) fn party_draw_visible(&self, screen_y: f32, world_surface_px: f32) -> bool {
-        screen_y <= world_surface_px && self.party_opacity > 0.0
+    pub(crate) fn party_draw_visible(
+        &self,
+        screen_y: f32,
+        world_surface_px: f32,
+        game_menu: bool,
+    ) -> bool {
+        !game_menu && screen_y <= world_surface_px && self.party_opacity > 0.0
     }
 
     /// `PartySky.Draw`'s menu clear (`PartySky.cs:173-181`): on a front
@@ -348,16 +353,49 @@ fn party_tint(sky: [f32; 3], depth: f32, opacity: f32) -> [f32; 4] {
     b.map(|c| ((c as f32 * opacity) as u8) as f32 / 255.0)
 }
 
+/// `PartySky.Draw`'s position maths (`PartySky.cs:231-239`) in the bg pass'
+/// LOGICAL px: the depth parallax about `vector`, minus `origin`
+/// (`Main.screenPosition` after `BackgroundViewMatrix.Translation`), then the
+/// 4000-px X wrap (`(position.X + 500f) % 4000f`, negative wrap add, `- 500f`).
+fn balloon_logical_pos(position: Vec2, depth: f32, vector: Vec2, origin: Vec2) -> Vec2 {
+    let par = Vec2::new(1.0 / depth, 0.9 / depth);
+    let mut pos = (position - vector) * par + vector - origin;
+    pos.x = (pos.x + 500.0) % 4000.0;
+    if pos.x < 0.0 {
+        pos.x += 4000.0;
+    }
+    pos.x -= 500.0;
+    pos
+}
+
+/// XNA `Rectangle(-1000, -1000, logical.x + 1000, logical.y + 1000)
+/// .Contains((int)position.X, (int)position.Y)` (`PartySky.cs:206`, `:240`).
+/// `Contains` tests `x < X + Width`, so the right/bottom edges close at the
+/// LOGICAL `screenWidth`/`screenHeight`.
+fn balloon_in_screen(pos: Vec2, logical: Vec2) -> bool {
+    let (px, py) = (pos.x as i32, pos.y as i32);
+    !(px < -1000
+        || py < -1000
+        || px >= -1000 + (logical.x as i32 + 1000)
+        || py >= -1000 + (logical.y as i32 + 1000))
+}
+
 /// `PartySky.Draw` (`PartySky.cs:171-245`): the depth-parallax balloons, the
 /// sky-colour tint and the 3x3 animated grid, drawn as ONE `DrawToDepth`
 /// band `[min_depth, max_depth)`. W4-c39 exec (research/114 §1e follow-up
 /// 1): the balloons ride the SAME `SkyManager` depth tracker as the
 /// ambience (the f40 `lantern_sky` shape) — the `num`/`num2` index walk
 /// (`:185-198`) culls to the band, so the near balloons draw in front of
-/// the near trees instead of one flush batch over everything. The view
-/// maths move to the unscaled `screenPosition` convention + the integer
-/// halves + the zoom-scaled screen push + the `>=` cull edges
-/// (`Rectangle.Contains`, `:240`), matching the bg/ambience pass.
+/// the near trees instead of one flush batch over everything.
+///
+/// The C# runs under `PlayerInput.SetZoom_Background` + the
+/// `BackgroundViewMatrix` (`Main.cs:63703`, `:63736-63737`): `origin` is the
+/// logical view top-left (`Main.screenPosition` post-`Translation`), `logical`
+/// the logical `screenWidth/Height`, `zoom` the matrix' `ForcedMinimumZoom`
+/// (`RenderZoom`), and `screen` the physical framebuffer. The view maths, the
+/// cull and the `vector` centre are in LOGICAL px; the final push lifts `pos`
+/// and `size` by `zoom` (the `slime_sky::draw_band` shape).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_balloons_band(
     r: &mut tr_render::SpriteRenderer,
     skies: &EventSkies,
@@ -365,14 +403,17 @@ pub(crate) fn draw_balloons_band(
     camera: Vec2,
     zoom: f32,
     screen: Vec2,
+    origin: Vec2,
+    logical: Vec2,
+    game_menu: bool,
     sky_color: [f32; 3],
     surface_px: f32,
     min_depth: f32,
     max_depth: f32,
 ) {
     // `:182`: the underground / menu / opacity gate. `Main.screenPosition.Y`
-    // is the unscaled view top-left (`camera.y - screen.y*0.5`).
-    if !skies.party_draw_visible(camera.y - screen.y * 0.5, surface_px) {
+    // is the bg pass' logical view top-left (`origin.y`).
+    if !skies.party_draw_visible(origin.y, surface_px, game_menu) {
         return;
     }
     // `:185-198`: the depth-band index walk (the balloons are sorted
@@ -382,10 +423,9 @@ pub(crate) fn draw_balloons_band(
     };
     let (aw, ah) = (lookups.atlas_size.0 as f32, lookups.atlas_size.1 as f32);
     // `:205`: `vector = screenPosition + (screenWidth>>1, screenHeight>>1)`
-    // — the integer halves, the unscaled view top-left.
-    let screen_position = camera - screen * 0.5;
-    let vector = screen_position
-        + Vec2::new((screen.x as i32 >> 1) as f32, (screen.y as i32 >> 1) as f32);
+    // — the LOGICAL screen width/height integer halves.
+    let vector = origin
+        + Vec2::new((logical.x as i32 >> 1) as f32, (logical.y as i32 >> 1) as f32);
     for k in num..num2 {
         let b = &skies.balloons[k as usize];
         if !b.active {
@@ -397,26 +437,12 @@ pub(crate) fn draw_balloons_band(
         // The depth colour ladder (`:211-230`) + the Draw's `* Opacity`
         // (`:242`): every step an XNA byte multiply (see `party_tint`).
         let color = party_tint(sky_color, b.depth, skies.party_opacity);
-        // `:231-233`: the parallax about the view centre + the X wrap, in
-        // screen pixels relative to the view top-left.
+        // `:231-239`: the parallax about the view centre + the X wrap, in
+        // LOGICAL screen pixels relative to the view top-left.
         let par = Vec2::new(1.0 / b.depth, 0.9 / b.depth);
-        let mut pos = (b.position - vector) * par + vector - screen_position;
-        pos.x = (pos.x + 500.0) % 4000.0;
-        if pos.x < 0.0 {
-            pos.x += 4000.0;
-        }
-        pos.x -= 500.0;
-        // `:240`: `Rectangle.Contains((int)X, (int)Y)` — the int-truncated
-        // point against (-1000, -1000, screen+1000, screen+1000). XNA
-        // `Contains` tests `x < X + Width`, so the right / bottom edges close
-        // at `screenWidth` / `screenHeight` (the `-1000 + (screen + 1000)`
-        // form), not at `screen + 1000`.
-        let (px, py) = (pos.x as i32, pos.y as i32);
-        if px < -1000
-            || py < -1000
-            || px >= -1000 + (screen.x as i32 + 1000)
-            || py >= -1000 + (screen.y as i32 + 1000)
-        {
+        let pos = balloon_logical_pos(b.position, b.depth, vector, origin);
+        // `:240`: `Rectangle.Contains((int)X, (int)Y)` in logical px.
+        if !balloon_in_screen(pos, logical) {
             continue;
         }
         let (col, row) = b.frame_cell();
@@ -429,14 +455,24 @@ pub(crate) fn draw_balloons_band(
             (rect.y + (row + 1) * frame_h) as f32 / ah,
         ];
         // `scale: vector2.X * 2`, `origin: Vector2.Zero` (top-left anchor). The
-        // bg sky batch is 1:1 (`BackgroundViewMatrix.Zoom = ForcedMinimumZoom`,
-        // `Main.cs:61998`), so the source size IS the final pixel size — the
-        // game zoom must NOT be applied here (the `slime_sky` draw has the same
-        // 1:1 shape). `push_screen` cancels its own zoom divide; the earlier
-        // `size * zoom` inflated the balloons by the game zoom at zoom != 1 (F4).
+        // logical position/size are lifted to framebuffer px by the
+        // `BackgroundViewMatrix` zoom (`Main.cs:63703`) at `push_screen`, which
+        // cancels its own zoom divide (the `slime_sky::draw_band` shape).
         let scale = par.x * 2.0;
-        let size = [frame_w as f32 * scale, frame_h as f32 * scale];
-        crate::render::bg::push_screen(r, camera, zoom, screen, [pos.x, pos.y], size, uv, color);
+        let size = [
+            frame_w as f32 * scale * zoom,
+            frame_h as f32 * scale * zoom,
+        ];
+        crate::render::bg::push_screen(
+            r,
+            camera,
+            zoom,
+            screen,
+            [pos.x * zoom, pos.y * zoom],
+            size,
+            uv,
+            color,
+        );
     }
 }
 
@@ -644,5 +680,60 @@ mod tests {
         skies.update_party(0, 0.0, &ctx());
         let after: Vec<i32> = skies.balloons.iter().map(|b| b.frame_counter).collect();
         assert_eq!(before, after, "latch false + dayRate 0 returns before the loop");
+    }
+
+    /// `PartySky.Draw`'s menu clear (`PartySky.cs:173-181`): an active sky on
+    /// a front screen drops `_active`/`_leaving` and every balloon's `Active`
+    /// before the `:182` `Main.gameMenu` return.
+    #[test]
+    fn party_menu_clear_drops_the_sky_and_every_balloon() {
+        let mut skies = EventSkies::new(7);
+        skies.activate_party(&ctx());
+        skies.deactivate_party();
+        assert!(skies.party_active && skies.party_leaving);
+        assert!(skies.balloons.iter().all(|b| b.active));
+        skies.menu_clear();
+        assert!(!skies.party_active, "`_active = false` (`:175`)");
+        assert!(!skies.party_leaving, "`_leaving = false` (`:176`)");
+        assert!(
+            skies.balloons.iter().all(|b| !b.active),
+            "every balloon off (`:177-180`)"
+        );
+    }
+
+    /// c5526/c5529 — `PartySky.cs:182`: `Main.gameMenu` is a term of the draw
+    /// return gate alongside the underground and opacity checks.
+    #[test]
+    fn c5526_the_party_gate_returns_false_on_the_menu() {
+        let mut skies = EventSkies::new(7);
+        skies.ramp_party_opacity(true);
+        assert!(skies.party_draw_visible(100.0, 4800.0, false));
+        assert!(!skies.party_draw_visible(100.0, 4800.0, true), "Main.gameMenu returns (`:182`)");
+        assert!(!skies.party_draw_visible(5000.0, 4800.0, false), "below the surface");
+    }
+
+    /// c5527/c5528 — the party draw maths runs in the background pass' LOGICAL
+    /// px (`SetZoom_Background`, `Main.cs:63736-63737`): at a 2560x1440
+    /// framebuffer with `RenderZoom = 171/128` the logical screen is 1916x1077.
+    #[test]
+    fn c5527_the_balloon_position_and_cull_use_the_logical_screen() {
+        let q = 171.0_f32 / 128.0;
+        let scale = 1.0 / q;
+        let screen = Vec2::new(2560.0, 1440.0);
+        let logical = Vec2::new(
+            (screen.x * scale) as i32 as f32,
+            (screen.y * scale) as i32 as f32,
+        );
+        assert_eq!(logical, Vec2::new(1916.0, 1077.0));
+        let origin = Vec2::new(0.0, -100.0);
+        let vector = origin + Vec2::new((logical.x as i32 >> 1) as f32, (logical.y as i32 >> 1) as f32);
+        assert_eq!(vector, Vec2::new(958.0, 438.0));
+        // A balloon at the view centre projects to half the logical screen.
+        let pos = balloon_logical_pos(vector, 2.0, vector, origin);
+        assert!((pos.x - 958.0).abs() < 1e-3 && (pos.y - 538.0).abs() < 1e-3);
+        assert!(balloon_in_screen(pos, logical));
+        // The cull closes at the LOGICAL edges, not the physical ones.
+        assert!(!balloon_in_screen(Vec2::new(1916.0, 0.0), logical));
+        assert!(balloon_in_screen(Vec2::new(1915.0, 1076.0), logical));
     }
 }

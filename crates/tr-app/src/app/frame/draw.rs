@@ -734,14 +734,16 @@ fn frame_rate_from_history(history: &std::collections::VecDeque<f32>) -> u32 {
 /// + "ms)"` when `netMode == 1` (`:21917-21920`; the port's `Ping.CurrentPing`
 /// is `App.net_rtt_ms`, passed only for a client). `Main.debugWords` (`:686`)
 /// has no writer anywhere in 1.4.6.2 (always `""`), so the `" " + debugWords`
-/// tail (`:21930`) adds no glyphs; `DebugOptions.Shared_ServerPing` and the
-/// net-diagnostics byte suffix (`:21921-21928`) have no port state.
+/// tail (`:21930`) adds no glyphs; `DebugOptions.Shared_ServerPing` (`:21921-
+/// 21924`) is `App.debug_shared.server_ping`; the net-diagnostics byte suffix
+/// (`:21925-21928`) has no port state.
 fn draw_fps_text(
     frame_rate: u32,
     update_rate: u32,
     liquid_count: usize,
     gfx_quality: f32,
     ping_ms: Option<u32>,
+    server_ping: i32,
 ) -> String {
     let mut text = format!(
         "{frame_rate}fps {update_rate}ups ({liquid_count}) ({}%)",
@@ -752,6 +754,12 @@ fn draw_fps_text(
         // Ping.CurrentPing + "ms)";`
         use std::fmt::Write as _;
         let _ = write!(text, " ({ms}ms)");
+    }
+    if server_ping > 0 {
+        // `Main.cs:21921-21924`: `if (DebugOptions.Shared_ServerPing > 0)
+        // text = text + " target ~" + DebugOptions.Shared_ServerPing + "ms";`
+        use std::fmt::Write as _;
+        let _ = write!(text, " target ~{server_ping}ms");
     }
     text
 }
@@ -1452,13 +1460,15 @@ impl App {
             // reads `player[myPlayer].Center` — captured before the field
             // destructure below borrows `self.player` immutably.
             let player_center = self.player.as_ref().map(|p| p.center());
-            // `LanternSky.Draw` (`LanternSky.cs:156-165`): on a front screen
-            // the sky clears its latch and every lantern BEFORE the
-            // `Main.gameMenu` return, so the lantern band never draws behind
-            // the menu. Parked before the field destructure below (the clear
-            // mutates `self.lantern_sky`, which the block borrows).
+            // `LanternSky.Draw` (`LanternSky.cs:156-165`) and `PartySky.Draw`
+            // (`PartySky.cs:173-181`): on a front screen both skies clear
+            // their latch and every lantern/balloon BEFORE the
+            // `Main.gameMenu` return, so neither band draws behind the menu.
+            // Parked before the field destructure below (the clear mutates
+            // `self.lantern_sky`/`self.event_skies`, which the block borrows).
             if self.menu.is_some() || self.front.is_some() {
                 self.lantern_sky.menu_clear();
+                self.event_skies.menu_clear();
             }
 
             {
@@ -2970,6 +2980,18 @@ impl App {
                                 | tr_core::lighting::LightMode::Trippy
                         ) && (prev_render_count == 1 || prev_render_count == 2)
                         {
+                            // Live `Main.offScreenRange` (`InitTargets`,
+                            // `Main.cs:59794-59806`): the same pure layout
+                            // math the target family uses — 192, clamped to
+                            // `(_renderTargetMaxSize - num) / 2` when the
+                            // padded width overflows the cap.
+                            let off_screen_range = tr_render::init_target_layout(
+                                (screen.x as u32, screen.y as u32),
+                                true,  // FNA runs the HiDef profile
+                                false, // `SupportWideScreen = false` (`Main.cs:1927`)
+                                tr_render::RENDER_TARGET_MAX_HIDEF,
+                            )
+                            .offscreen_range as f32;
                             let scan = tr_core::retro_water::ambient_lava_scan(
                                 world,
                                 light,
@@ -2990,6 +3012,7 @@ impl App {
                                 // M11 == 1 (`Main.cs:2784-2793`) — this
                                 // `world_zoom` is that M11 (a03-W1-1).
                                 world_zoom <= 1.0,
+                                off_screen_range,
                                 false,
                             );
                             self.ambient_lava = (scan.strength, scan.x, scan.y);
@@ -5739,13 +5762,31 @@ impl App {
                             // (`:55309-55329`): the icon frame shared by the
                             // layer walk, revenge/misc markers and the panel
                             // clip (`c0142`).
+                            let mm_origin_raw =
+                                ui::minimap::minimap_origin_raw(screen, map_scale);
                             let (misc_top_left, misc_offset, misc_scale, mm_panel) =
                                 minimap_icon_frame(
                                     view_center,
                                     m.minimap_scale,
                                     map_scale,
-                                    ui::minimap::minimap_origin_raw(screen, map_scale),
+                                    mm_origin_raw,
                                 );
+                            // c6515/c6516: the C# misc/revenge passes floor, clip and
+                            // hover in the RAW transform space (`Main.cs:58079`/`:58103`/
+                            // `:58127`, `CoinLossRevengeSystem.cs:271-273`/`:289`) and
+                            // only the `Matrix.CreateScale(MapScale)` batch scales the
+                            // floored result (`Main.cs:56833-56836`, `:57228`).
+                            let mm_raw_scale = m.minimap_scale.clamp(0.2, 3.0);
+                            let mm_raw_sub = [
+                                -(view_center[0] - view_center[0].floor()) * mm_raw_scale,
+                                -(view_center[1] - view_center[1].floor()) * mm_raw_scale,
+                            ];
+                            let mm_raw_offset = [
+                                mm_origin_raw[0] + mm_raw_sub[0],
+                                mm_origin_raw[1] + mm_raw_sub[1],
+                            ];
+                            let mm_raw_panel =
+                                [mm_origin_raw[0], mm_origin_raw[1], 240.0, 240.0];
                             let digtoise =
                                 crate::map_layers::digtoise_marker(player.as_ref(), projectiles);
                             let near_pylon = player.as_ref().is_some_and(|p| {
@@ -5797,11 +5838,12 @@ impl App {
                                 lookups,
                                 &self.revenge_markers,
                                 misc_top_left,
-                                misc_offset,
-                                Some(mm_panel),
-                                misc_scale,
-                                num46 * map_scale,
+                                mm_raw_offset,
+                                Some(mm_raw_panel),
+                                mm_raw_scale,
+                                num46,
                                 ui_mouse,
+                                map_scale,
                             );
                             let golf_ball = self.golf_state.last_hit_golf_ball().and_then(|stored| {
                                 let live = projectiles.slots().get(stored.who_am_i).map(|q| {
@@ -5829,10 +5871,11 @@ impl App {
                                     mouse: ui_mouse,
                                 },
                                 misc_top_left,
-                                misc_offset,
-                                Some(mm_panel),
-                                misc_scale,
-                                num46 * map_scale,
+                                mm_raw_offset,
+                                Some(mm_raw_panel),
+                                mm_raw_scale,
+                                num46,
+                                map_scale,
                             );
                             // `Main.cs:55709`: `DrawNPCMapIcons2` — the
                             // minimap's boss/town head pass, between the
@@ -6266,6 +6309,7 @@ impl App {
                                 num5,
                                 num37,
                                 ui_mouse,
+                                1.0,
                             );
                             let ov_golf_ball = self.golf_state.last_hit_golf_ball().and_then(|stored| {
                                 let live = projectiles.slots().get(stored.who_am_i).map(|q| {
@@ -6297,6 +6341,7 @@ impl App {
                                 None,
                                 num5,
                                 num37,
+                                1.0,
                             );
                             // `Main.cs:57147-57159`: the revenge marker's
                             // UseMouseOver runs BETWEEN the misc icons and
@@ -6673,7 +6718,7 @@ impl App {
                                     disco: self.disco,
                                     global_time: anim_time % 3600.0,
                                     ess_scale: self.ess_scale,
-                                    g_fade: 255,
+                                    g_fade: crate::item::main_g_fade(anim_time),
                                 inventory_back: self.inv_pulse.inventory_back(),
                                     highlight_new_items: settings.highlight_new_items,
                                     new_and_shiny: self.new_and_shiny,
@@ -7037,7 +7082,7 @@ impl App {
                                         ),
                                         holding_item: !self.mouse_item.is_air(),
                                         ess_scale: self.ess_scale,
-                                        g_fade: 255,
+                                        g_fade: crate::item::main_g_fade(anim_time),
                                         inventory_back: self.inv_pulse.inventory_back(),
                                     highlight_new_items: settings.highlight_new_items,
                                     new_and_shiny: self.new_and_shiny,
@@ -7308,14 +7353,15 @@ impl App {
                             );
                         }
 
-                        // `WorldUpdateStepper.DrawHUD` (`Main.cs:62409`, the
+                        // `WorldUpdateStepper.DrawHUD` (`Main.cs:64120`, the
                         // UIScale batch after DrawFPS; `WorldUpdateStepper.cs:51-57`):
                         // the `Updates Since Paused` border string, bottom-right at
                         // `ScreenSize - (5, 22)` with anchorx 1 — the right edge sits
                         // at `screen.x - 5`. The guard is the stepper's own `Paused`
                         // (`:53-54`), so it draws while stepper-paused regardless of
-                        // `game_paused`; `Color.White` at scale 1. `Main.cs:62409`
-                        // sits inside the `!Main.hideUI` block, so F11 suppresses it.
+                        // `game_paused`; `Color.White` at scale 1. `Main.cs:64118-64120`
+                        // sits inside the `!Main.hideUI` block (`:64039`), so F11
+                        // suppresses it (c1749).
                         if !self.hide_ui {
                             if let Some(text) = self.stepper.hud_text(self.game_update_count) {
                                 let w = hud_text_width(renderer, lookups, &text, 1.0);
@@ -7380,7 +7426,7 @@ impl App {
                             self.equip_page,
                             *selected,
                             // `Player.selectedItemState.HasActiveOverride`
-                            // (`Player.cs:444`).
+                            // (`Player.cs:428`, tested at `:438`; c1749).
                             self.selection.has_active_override(),
                             // `Player.selectedItemState.Hotbar`
                             // (`Player.cs:472-475`).
@@ -7705,13 +7751,14 @@ impl App {
                                     .as_ref()
                                     .map_or(false, |p| p.buffs.expert_mode),
                                 downed_plant_boss: world.downed_plant_boss,
-                                // `DD2Event.DownedInvasionAnyDifficulty`
-                                // (`DD2Event.cs:89-99`) = T1 ‖ T2 ‖ T3 —
-                                // `Player.cs:24450-24453` latches it into
-                                // the .plr flag; NOT the `dd2_won` sentinel
-                                // (research/128 §4.2: a T1 win already
-                                // satisfies the getter).
-                                downed_dd2_any: world.downed_dd2_any(),
+                                // `Player.downedDD2EventAnyDifficulty` (`Player.cs:1900`);
+                                // `Main.cs:21405` reads the persistent per-player flag
+                                // (`:24629-24632` latches it from `DD2Event.
+                                // DownedInvasionAnyDifficulty` = T1 ‖ T2 ‖ T3), NOT
+                                // the world getter (c1753).
+                                downed_dd2_any: player
+                                    .as_ref()
+                                    .is_some_and(|p| p.downed_dd2_any_difficulty),
                                 tenth_anniversary: world
                                     .seeds
                                     .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY),
@@ -7808,8 +7855,11 @@ impl App {
                             ui_scale,
                             self.minimap_hover.is_some(),
                             death,
-                            // c22256 — `PlayerInput.IgnoreMouseInterface`.
+                            // c22256 - `PlayerInput.IgnoreMouseInterface`.
                             self.ignore_mouse_interface(),
+                            // `Main.LocalPlayerHasPendingInventoryActions()`
+                            // (`Main.cs:43731-43738`; c0743).
+                            crate::app::clicks::local_player_has_pending_inventory_actions(self),
                         );
                         // c22830 — `NPCChatPanel.Close` (`NPCChatPanel.cs:54-57`,
                         // `:267-276`): the draw's `CanHoldConversation` false arm
@@ -7966,7 +8016,7 @@ impl App {
                                 disco: self.disco,
                                 global_time: anim_time % 3600.0,
                                 ess_scale: self.ess_scale,
-                                g_fade: 255,
+                                g_fade: crate::item::main_g_fade(anim_time),
                                 player_colors: ui::PlayerColors::from_player(player.as_ref()),
                                 ..ui::UiPulse::default()
                             },
@@ -8004,7 +8054,7 @@ impl App {
                                 thick_mouse: ui::cursor::is_thick_mouse(settings.mouse_border_color),
                                 holding_item: !self.mouse_item.is_air(),
                                 ess_scale: self.ess_scale,
-                                g_fade: 255,
+                                g_fade: crate::item::main_g_fade(anim_time),
                                 inventory_back: self.inv_pulse.inventory_back(),
                                     highlight_new_items: settings.highlight_new_items,
                                     new_and_shiny: self.new_and_shiny,
@@ -8259,6 +8309,7 @@ impl App {
                                     map.scale,
                                     num77,
                                     ui_mouse,
+                                    1.0,
                                 );
                                 let golf_ball = self.golf_state.last_hit_golf_ball().and_then(|stored| {
                                     let live = projectiles.slots().get(stored.who_am_i).map(|q| {
@@ -8290,6 +8341,7 @@ impl App {
                                     None,
                                     map.scale,
                                     num77,
+                                    1.0,
                                 );
                                 // `Main.cs:57456`: `DrawNPCMapIcons` — the
                                 // boss/town head pass, AFTER the revenge/
@@ -8632,13 +8684,17 @@ impl App {
                                 // `Main.cs:63864`: `DrawFPS` (`:21910-21945`),
                                 // `(4, screenHeight - 24)` logical.
                                 let show_fps = self.show_frame_rate || self.draw_diag > 0;
-                                if show_fps {
+                                if show_fps
+                                    && !crate::env::no_hud()
+                                    && !self.hide_ui
+                                {
                                     let text = draw_fps_text(
                                         frame_rate_from_history(frame_history),
-                                        60,
+                                        self.gfx_quality.update_rate,
                                         liquids.num_liquid_total(),
                                         self.gfx_quality.quality,
                                         self.is_client().then_some(self.net_rtt_ms),
+                                        self.debug_shared.server_ping,
                                     );
                                     let c = self.mouse_text_color as f32 / 255.0;
                                     hud_text(
@@ -9716,6 +9772,30 @@ mod w4_f23_closeout_craft_list_tests {
             craft::try_refocusing_recipe(&empty, old_recipe, app.focus_recipe),
             0,
             "an emptied list pins the focus to 0"
+        );
+    }
+
+    /// Audit-4 c1797: `craft_raw_and_owned` feeds `App.guide_item` into
+    /// `Recipe.UpdateRecipeList`'s guide branch (`Recipe.cs:235-241`); a
+    /// non-air guide item replaces the list with `CollectGuideRecipes`, an
+    /// air one (`kind == 0`) falls through to the normal list.
+    #[test]
+    fn audit4_c1797_the_guide_item_state_reaches_the_raw_list() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        app.inventory_open = true;
+        let normal = app.craft_raw_list();
+        assert!(!normal.iter().any(|&r| craft::RECIPES[r].create.0 == 2243));
+        app.guide_item = crate::item::ItemSlot {
+            kind: 170,
+            name: "Guide",
+            count: 1,
+            prefix: 0,
+        };
+        let guided = app.craft_raw_list();
+        assert!(
+            guided.iter().any(|&r| craft::RECIPES[r].create.0 == 2243),
+            "a non-air guide item replaces the available list"
         );
     }
 }
@@ -10972,12 +11052,16 @@ mod audit3_f500_tests {
     /// (`netMode == 1`), the `Ping.CurrentPing` suffix (`c1529`).
     #[test]
     fn c0149_draw_fps_text_appends_liquid_and_quality_suffixes() {
-        assert_eq!(draw_fps_text(60, 60, 12, 0.857, None), "60fps 60ups (12) (85%)");
-        assert_eq!(draw_fps_text(0, 60, 0, 1.0, None), "0fps 60ups (0) (100%)");
-        assert_eq!(draw_fps_text(59, 60, 3000, 0.0, None), "59fps 60ups (3000) (0%)");
+        assert_eq!(draw_fps_text(60, 60, 12, 0.857, None, 0), "60fps 60ups (12) (85%)");
+        assert_eq!(draw_fps_text(0, 60, 0, 1.0, None, 0), "0fps 60ups (0) (100%)");
+        assert_eq!(draw_fps_text(59, 60, 3000, 0.0, None, 0), "59fps 60ups (3000) (0%)");
         assert_eq!(
-            draw_fps_text(60, 60, 12, 0.857, Some(42)),
+            draw_fps_text(60, 60, 12, 0.857, Some(42), 0),
             "60fps 60ups (12) (85%) (42ms)"
+        );
+        assert_eq!(
+            draw_fps_text(60, 60, 12, 0.857, Some(42), 120),
+            "60fps 60ups (12) (85%) (42ms) target ~120ms"
         );
     }
 

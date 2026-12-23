@@ -39,9 +39,11 @@
 //!
 //! Every `NewDust` draws the 6 default-block internals (position X/Y
 //! `Next(w-4)`/`Next(h-4)`, velocity X/Y `Next(-20,21)`, frame row
-//! `Next(3)`, scale `Next(-20,21)`), plus the per-type tweak (type 6 hits
-//! the `Dust.cs:221-226` +1 `Next(-10,6)`; types 57/58/64/67/135/169/172 etc.
-//! hit their own — the pool owns them). The argument draws (the type
+//! `Next(3)`, scale `Next(-20,21)`), plus the `Dust.cs:221-226` per-type tweak
+//! (+1 `Next(-10,6)`) for types 6, 75, 135, 169, 59..=65 (incl. 64) and the
+//! other ids listed there; 57/58/67/172 have NO NewDust tweak (their type
+//! checks are in UpdateDust/Draw, not NewDust) — the pool owns the tweak. The
+//! argument draws (the type
 //! pick, the swung-path `NextFloat`) ride BEFORE the internals (C#
 //! left-to-right). The post-spawn writes are arithmetic (no draws) except
 //! the 3063 `hslToRgb(NextFloat())` colour and the 795-802 scale
@@ -64,7 +66,10 @@
 //! * The swung-path arms (121, 795-802) read `GetPointOnSwungItemPath`
 //!   (`melee_swing::point_on_swung_item_path`, `Player.cs:45205-45215`)
 //!   with the caller's `itemRotation`/`itemLocation`/`itemScale`; the
-//!   `gravDir` is the port's normal 1f.
+//!   `gravDir` is the port's normal 1f. The result passes through
+//!   `RotatedRelativePoint` (`Player.cs:4214-4238`, `:45214`) via the
+//!   [`SwungPathPose`] snapshot (rotation, mount offset, `gfxOffY`,
+//!   sleeping/sitting offsets).
 //! * `Main.hslToRgb` (`Main.cs:49221`) is `ui::color::hsl_to_rgb` (the
 //!   byte-exact single banker's rounding); the 3063 colour writes the
 //!   result as sRGB bytes (alpha 255 — the 3-arg C# overload defaults
@@ -74,6 +79,68 @@ use glam::Vec2;
 use tr_core::dust_table::lerp_color;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
+
+/// The `Player.RotatedRelativePoint(pos)` (`Player.cs:4212-4239`) inputs for
+/// the swung-path dust arms (`:45214`): the default `reverseRotation = false`,
+/// `addGfxOffY = true`, `pushFromOriginHack = 0`. `Default` is the identity
+/// (no rotation, no gfx offset, no mount/sit/sleep offset).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SwungPathPose {
+    /// `fullRotation`, or 0 while sleeping (`:4214-4218`).
+    pub rotation: f32,
+    /// `Bottom` = `(x + width/2, y + height)`.
+    pub bottom: [f32; 2],
+    /// `Player.gfxOffY`.
+    pub gfx_off_y: f32,
+    /// `mount.PlayerOffset` (`num2 = PlayerOffset / 2 + 4`, `:4220`).
+    pub mount_player_offset: i32,
+    /// `GetSleepingOffsetInfo` / `GetSittingOffsetInfo` offset added after
+    /// the rotation (`:4228-4237`), zero when neither.
+    pub pose_offset: [f32; 2],
+}
+
+impl SwungPathPose {
+    /// Snapshot the pose from the live player.
+    pub fn from_player(p: &crate::player::Player) -> Self {
+        let mut pose_offset = [0.0f32, 0.0];
+        if p.sleeping {
+            // `sleeping.GetSleepingOffsetInfo` (`PlayerSleepingHelper.cs:33-43`):
+            // `visualOffsetOfBedBase * Directions` (X mirrored to the facing).
+            let off = crate::render::player_layers::bed_visual_offset(p.sleeping_style);
+            pose_offset[0] += p.facing as f32 * off[0];
+            pose_offset[1] += off[1];
+        }
+        if p.sitting {
+            // `sitting.GetSittingOffsetInfo` (`:4233-4236`).
+            pose_offset[0] += p.seat_pos_offset.0;
+            pose_offset[1] += p.seat_pos_offset.1 + p.seat_y_offset as f32;
+        }
+        Self {
+            rotation: if p.sleeping { 0.0 } else { p.full_rotation },
+            bottom: [p.x + p.width * 0.5, p.y + p.height],
+            gfx_off_y: p.gfx_off_y,
+            mount_player_offset: p.mount.player_offset(),
+            pose_offset,
+        }
+    }
+
+    /// `Player.RotatedRelativePoint(pos)` (`Player.cs:4212-4239`). The rotations
+    /// use the C# `RotatedBy` (double cos/sin of the widened f32 angle, cast
+    /// to f32 before the products — `rotate` below).
+    pub(crate) fn rotated_relative_point(&self, pos: [f32; 2]) -> [f32; 2] {
+        let num = self.rotation;
+        // `Vector2 vector = Bottom + new Vector2(0f, gfxOffY)`.
+        let pivot = Vec2::new(self.bottom[0], self.bottom[1] + self.gfx_off_y);
+        // `int num2 = mount.PlayerOffset / 2 + 4` (integer division).
+        let num2 = (self.mount_player_offset / 2 + 4) as f32;
+        let vector2 = Vec2::new(0.0, -num2) + rotate(Vec2::new(0.0, num2), num);
+        // `if (addGfxOffY) pos.Y += gfxOffY`.
+        let mut p = Vec2::new(pos[0], pos[1] + self.gfx_off_y);
+        p = pivot + rotate(p - pivot, num) + vector2;
+        p += Vec2::new(self.pose_offset[0], self.pose_offset[1]);
+        [p.x, p.y]
+    }
+}
 
 /// The item-use snapshot the dust arms read — the same `itemRectangle` +
 /// direction/velocity the gore lane's `ItemUseGoreState` carries, plus the
@@ -95,6 +162,9 @@ pub struct ItemUseDustState {
     pub item_location: [f32; 2],
     pub item_scale: f32,
     pub grav_dir: f32,
+    /// `Player.RotatedRelativePoint`'s pose inputs (`Player.cs:4212-4239`),
+    /// applied to the swung-path point (`:45214`).
+    pub pose: SwungPathPose,
     /// `Player.meleeEnchant` (the flask rows), `frostBurn`, `magmaStone`.
     pub melee_enchant: u8,
     pub frost_burn: bool,
@@ -229,6 +299,10 @@ pub fn item_use_dust_post(
                 70.0, 70.0, t, state.item_scale, state.item_rotation,
                 state.item_location, state.direction, state.grav_dir, 0.0,
             );
+            // `GetPointOnSwungItemPath` ends with `RotatedRelativePoint`
+            // (`Player.cs:45214`, `:4212-4239`): the pose adds `gfxOffY`,
+            // fullRotation, the mount offset and the sleep/sit offsets.
+            let loc = state.pose.rotated_relative_point(loc);
             let angle = std::f32::consts::FRAC_PI_2 * state.direction as f32 * state.grav_dir;
             let vel = rotate(Vec2::new(outward[0], outward[1]), angle) * 4.0;
             let idx = dust.new_dust_perfect(
@@ -307,6 +381,9 @@ pub fn item_use_dust_post(
                 60.0, 60.0, t, state.item_scale, state.item_rotation,
                 state.item_location, state.direction, state.grav_dir, 0.0,
             );
+            // `GetPointOnSwungItemPath` ends with `RotatedRelativePoint`
+            // (`Player.cs:45214`, `:4212-4239`).
+            let loc = state.pose.rotated_relative_point(loc);
             let angle = std::f32::consts::FRAC_PI_2 * state.direction as f32 * state.grav_dir;
             let vector = rotate(Vec2::new(outward[0], outward[1]), angle);
             let scale = 0.7 + rng.next_float() * 0.6;
@@ -672,6 +749,7 @@ mod tests {
             item_location: [0.0, 0.0],
             item_scale: 1.0,
             grav_dir: 1.0,
+            pose: SwungPathPose::default(),
             melee_enchant: 0,
             frost_burn: false,
             magma_stone: false,
@@ -784,6 +862,44 @@ mod tests {
             lerp_color(Color::new(255, 178, 127, 255), Color::WHITE, t),
             "the 63/65 warm base lerps white by NextFloat^3"
         );
+    }
+
+    /// c13875/c13876 — `GetPointOnSwungItemPath` passes its point through
+    /// `RotatedRelativePoint` (`Player.cs:45214`, `:4212-4239`): the pose adds
+    /// `gfxOffY` (`:4223-4226`) and rotates about `Bottom + (0, gfxOffY)` by
+    /// `fullRotation` (`:4227`); the mount offset and the sleeping/sitting
+    /// offsets follow.
+    #[test]
+    fn c13876_swung_path_pose_applies_gfx_off_y_and_rotation() {
+        // No rotation: pure gfxOffY translation (at rest vector2 == 0).
+        let rest = SwungPathPose {
+            bottom: [110.0, 242.0],
+            gfx_off_y: 6.0,
+            ..SwungPathPose::default()
+        };
+        let p = rest.rotated_relative_point([120.0, 230.0]);
+        assert_eq!(p, [120.0, 236.0], "gfxOffY adds to Y (`:4225`)");
+
+        // Quarter turn about Bottom + (0, gfxOffY): (10,-12) -> (12,10).
+        let turned = SwungPathPose {
+            rotation: std::f32::consts::FRAC_PI_2,
+            bottom: [110.0, 242.0],
+            gfx_off_y: 0.0,
+            ..SwungPathPose::default()
+        };
+        let q = turned.rotated_relative_point([120.0, 230.0]);
+        // C# RotatedBy uses the f32-rounded PI/2 cos (~-4.37e-8), not exact 0.
+        assert!((q[0] - 122.0).abs() < 1e-4, "x {q:?}");
+        assert!((q[1] - 252.0).abs() < 1e-4, "y {q:?}");
+
+        // Sleeping: fullRotation is forced to 0 (`:4215-4218`), pose offset adds.
+        let asleep = SwungPathPose {
+            rotation: 0.0,
+            bottom: [110.0, 242.0],
+            pose_offset: [-11.0, 1.0],
+            ..SwungPathPose::default()
+        };
+        assert_eq!(asleep.rotated_relative_point([120.0, 230.0]), [109.0, 231.0]);
     }
 
     /// c1444 — `Utils.cs:1744-1753` `RotatedBy`: the C# casts the double

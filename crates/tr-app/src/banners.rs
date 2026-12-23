@@ -342,7 +342,7 @@ pub(crate) fn broadcast_count_updates(
     }
 }
 
-/// `NPC.AnyInteractions` (`NPC.cs:78722-78742`): in single-player
+/// `NPC.AnyInteractions` (`NPC.cs:79676-79696`): in single-player
 /// (`netMode == 0`) only the local player's (`Main.myPlayer`) interaction
 /// flag counts; in every other mode the C# scans all 255 slots. The port's
 /// death pass runs on the host / single-player (never a client). In single

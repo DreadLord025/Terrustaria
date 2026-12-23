@@ -73,7 +73,7 @@ pub use plantera::generate_plantera_bulb_on_all_mechs_defeated;
 pub use trees::{
     attempt_grow_tree_from_sapling, attempt_grow_tree_from_sapling_ext, empty_tile_check,
     grow_palm_tree, grow_shroom, grow_tree, grow_tree_profile_from_item,
-    grow_tree_with_settings, is_common_sapling, is_tile_type_fit_for_tree,
+    grow_tree_with_settings, grown_tree_tile_square, is_common_sapling, is_tile_type_fit_for_tree,
     try_growing_tree_by_type, GrowTreeSettings, GroundTestKind, WallTestKind, COMMON_SAPLINGS,
     TREE_SOILS,
 };
@@ -202,6 +202,23 @@ pub trait GrowthSink {
     /// `netMode == 2` sends `SendData(112)` kind 1. The default drops the
     /// pure-world request (no FX store).
     fn tree_grow_fx(&mut self, _world: &mut World, _rng: &mut UnifiedRandom, _x: i32, _y: i32) {}
+
+    /// `NetMessage.SendTileSquare(-1, x, y, w, h)` on a successful runtime
+    /// tree grow (`WorldGen.cs:30551-30554` GrowTree, `:31145-31148`
+    /// GrowTreeWithSettings, `:27479` GrowPalmTree): the app relays the `20`
+    /// on the host (`netMode == 2`); SP/client are no-ops. Resolved at the
+    /// grow point with the live world + `UpdateWorldGen` stream (the square
+    /// body reads the live tiles). The default drops the pure-world request.
+    fn tile_square(
+        &mut self,
+        _world: &mut World,
+        _rng: &mut UnifiedRandom,
+        _x: i32,
+        _y: i32,
+        _w: i32,
+        _h: i32,
+    ) {
+    }
 }
 
 impl GrowthSink for Vec<crate::edit::TileKill> {
@@ -1435,6 +1452,7 @@ fn overworld_mushroom_growth(
     min_j: i32,
     max_j: i32,
     rng: &mut UnifiedRandom,
+    mut sink: Option<&mut dyn GrowthSink>,
 ) {
     // `:74271`: the entry guard binds the overworld switch too.
     if !overworld::in_world_10(world, i, j) {
@@ -1491,8 +1509,16 @@ fn overworld_mushroom_growth(
         // The tree roll (`:75552-75559`): Next(300), then TryGrowingTreeByType(5).
         // The `& flag10` (PlayerLOS) evaluates the grow regardless — the FX
         // gate only suppresses the cosmetic shake (unported).
-        if rng.next_max(300) == 0 {
-            let _ = crate::growth::trees::try_growing_tree_by_type_runtime(world, 5, i, j, rng);
+        if rng.next_max(300) == 0
+            && crate::growth::trees::try_growing_tree_by_type_runtime(world, 5, i, j, rng)
+        {
+            // `if (Main.netMode == 2) NetMessage.SendTileSquare(-1, i - 1,
+            // j - num2, 3, num2)` (`:30551-30554`).
+            if let Some((sx, sy, sw, sh)) = trees::grown_tree_tile_square(world, i, j) {
+                if let Some(sink) = sink.as_deref_mut() {
+                    sink.tile_square(world, rng, sx, sy, sw, sh);
+                }
+            }
         }
     }
     // The 3×3 mud→mushroom-grass scan (`:75561-75582`). `color5` is the
@@ -1740,7 +1766,7 @@ pub fn update_world_overground_tile_ts_players(
             } else if kind_now == 60 {
                 // `:72194-72197`: `UpdateWorld_GrassGrowth(underground: false)`.
                 overworld::overworld_jungle_growth(
-                    world, x, y, min_i, max_i, min_j, max_j, rng,
+                    world, x, y, min_i, max_i, min_j, max_j, rng, reborrow_sink(&mut kills),
                 );
             } else if kind_now == 226 {
                 overworld::overworld_jungle_plant_growth(world, x, y, min_j, rng);
@@ -1943,9 +1969,13 @@ pub fn update_world_overground_tile_ts_players(
         if grass_pass {
             let allowed = world.allowed_to_spread_infections;
             match kind_now {
-                70 => overworld_mushroom_growth(world, x, y, min_i, max_i, min_j, max_j, rng),
+                70 => overworld_mushroom_growth(
+                    world, x, y, min_i, max_i, min_j, max_j, rng, reborrow_sink(&mut kills),
+                ),
                 60 => {
-                    overworld::overworld_jungle_growth(world, x, y, min_i, max_i, min_j, max_j, rng)
+                    overworld::overworld_jungle_growth(
+                        world, x, y, min_i, max_i, min_j, max_j, rng, reborrow_sink(&mut kills),
+                    )
                 }
                 226 => overworld::overworld_jungle_plant_growth(world, x, y, min_j, rng),
                 633 => overworld::overworld_ash_growth(world, x, y, min_i, max_i, min_j, max_j, rng),
@@ -1972,15 +2002,26 @@ pub fn update_world_overground_tile_ts_players(
         // runs its `flag && PlayerLOS(x, y)` -> `TreeGrowFXCheck(x, y)` tail
         // (`WorldGen.cs:73661-73664`) through the FX entry + growth sink.
         let mut sapling_fx: Vec<(i32, i32)> = Vec::new();
+        let mut sapling_grew = false;
         if kind_now == 20 && rng.next_max(20) == 0 {
-            let _ = trees::attempt_grow_tree_from_sapling_fx(
+            sapling_grew |= trees::attempt_grow_tree_from_sapling_fx(
                 world, x, y, false, 0, false, 0, players, &mut sapling_fx, rng,
             );
         }
         if (kind_now == 595 || kind_now == 615) && rng.next_max(5) == 0 {
-            let _ = trees::attempt_grow_tree_from_sapling_fx(
+            sapling_grew |= trees::attempt_grow_tree_from_sapling_fx(
                 world, x, y, false, 0, false, 0, players, &mut sapling_fx, rng,
             );
+        }
+        // The grow bodies' `if (Main.netMode == 2) SendTileSquare(-1, …)`
+        // tail (`WorldGen.cs:30551-30554` / `:31145-31148` / `:27479`), sent
+        // BEFORE the `TreeGrowFXCheck` follow-up (`:73661-73664`).
+        if sapling_grew {
+            if let Some((sx, sy, sw, sh)) = trees::grown_tree_tile_square(world, x, y) {
+                if let Some(sink) = reborrow_sink(&mut kills) {
+                    sink.tile_square(world, rng, sx, sy, sw, sh);
+                }
+            }
         }
         if let Some(sink) = reborrow_sink(&mut kills) {
             for (fx_x, fx_y) in sapling_fx {
@@ -5679,10 +5720,11 @@ fn underground_nactive_arms(
             max_j,
             allowed_to_spread,
             rng,
-                    // g17 FX seam: threaded as a default context until the
+            // g17 FX seam: threaded as a default context until the
             // `update_world` loop collects real player LOS boxes.
             &GrowthFxCtx::default(),
             &mut Vec::new(),
+            reborrow_sink(&mut kills),
         );
         if matches!(kind, 32 | 352) && rng.next_max(3) == 0 {
             if kind == 32 {

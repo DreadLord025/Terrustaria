@@ -922,6 +922,26 @@ pub fn walker_step_fighter_rng(
         walker_step_ladder(npc, world, pcx, pcy, params, gravity, max_fall, player.dead);
         return;
     }
+    fighter_ai3_tail_rng(npc, world, player, params, rng);
+    walker_integrate(npc, world, params, gravity, max_fall);
+}
+
+/// `AI_003_Fighters`' shared body after the per-type block — the
+/// `:56500`/`:57693-57758` head flags, the `:58014` chase gate
+/// (`TargetClosest()` at `:58047`), the `:58053` discouraged/wander arm, the
+/// `:58081-59082` velocity ladder and the `:60525-60990` obstacle scan —
+/// WITHOUT the gravity/collision integration. Returns `true` when the chase
+/// arm ran. [`walker_step_fighter_rng`] runs this then [`walker_integrate`];
+/// a kind with a per-tick `noGravity`/`noTileCollide` state (the Goblin
+/// Summoner 471's `ai[3] < 0` shadowflame phase, `NPC.cs:57143-57144`)
+/// runs this and its own integration.
+pub fn fighter_ai3_tail_rng(
+    npc: &mut Npc,
+    world: &World,
+    player: &crate::player::Player,
+    params: WalkerParams,
+    rng: &mut tr_core::UnifiedRandom,
+) -> bool {
     // `:56500` — the unconditional bottom-aligned reset at the head of
     // `AI_003_Fighters`, before the chase gate. The in-gate `:58048-58051`
     // recheck below subsumes it while chasing but not in the discouraged arm.
@@ -964,7 +984,14 @@ pub fn walker_step_fighter_rng(
     // the direct `facing * speed` fallback stays chase-only for the declined
     // kinds.
     let (pcx, pcy) = player.center();
-    let ladder = run_ai3_ladder(npc, world, pcx, pcy, gravity, player.dead);
+    let ladder = run_ai3_ladder(
+        npc,
+        world,
+        pcx,
+        pcy,
+        crate::npc::GRAVITY,
+        player.dead,
+    );
     if chasing && ladder.is_none() {
         npc.vx = npc.facing as f32 * params.speed;
     }
@@ -983,7 +1010,7 @@ pub fn walker_step_fighter_rng(
         num57,
         player.center(),
     );
-    walker_integrate(npc, world, params, gravity, max_fall);
+    chasing
 }
 
 /// The RETIRED v1 flyer archetype's fly-and-bob step (W4-b2b: was

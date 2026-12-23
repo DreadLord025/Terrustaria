@@ -800,8 +800,8 @@ impl Ambience {
         self.drain_pending_spawns(ctx);
     }
 
-    /// `AmbienceServer.Update` (`:96-128`). Draw census (re-read 2026-11-14):
-    /// `Next(600,7200)` (`:132`), `Next(num)` for the visible-player pick
+    /// `AmbienceServer.Update` (`:96-129`). Draw census (re-read 2026-11-14):
+    /// `Next(600,7200)` (`:133`), `Next(num)` for the visible-player pick
     /// (`:170-178`), `Next(5)` for the priority trick (`:117-123`, skipped
     /// when the secondary pool is empty), `Next(num)` for the pool pick
     /// (`:126`), and one bare `Next()` for the relay seed
@@ -878,7 +878,7 @@ impl Ambience {
         self.pending_spawns.push((ty, seed, Some(player.id)));
     }
 
-    /// `AmbienceServer.ResetSpawnTime` (`:130-137`): `Next(600, 7200)`, halved
+    /// `AmbienceServer.ResetSpawnTime` (`:131-138`): `Next(600, 7200)`, halved
     /// on tenth-anniversary worlds (W4-f39 Phase B compose — the port HAS the
     /// seed now; the draw itself is unchanged, only the post-divide).
     fn reset_spawn_time(&mut self, ctx: &AmbienceCtx, rng: &mut UnifiedRandom) {
@@ -1032,7 +1032,8 @@ impl Ambience {
         }
     }
 
-    /// `AmbientSky.Spawn` (`:1391-1485`): the factory switch. Each
+    /// `AmbientSky.Spawn` (`:1425-1537`, switch `:1446-1532`): the factory
+    /// switch. Each
     /// constructor's RNG draw order is normative — keep it in sync with the
     /// C# lines cited per arm.
     pub(crate) fn spawn(&mut self, ctx: &AmbienceCtx, ty: SkyEntityType, seed: i32) {
@@ -1053,7 +1054,7 @@ impl Ambience {
         player: u8,
     ) {
         if ty == BoneSerpent {
-            // No case in `AmbientSky.Spawn` (`:1394-1480`): the packet is
+            // No case in `AmbientSky.Spawn` (`:1425-1537`): the packet is
             // silently ignored, exactly as the original does.
             return;
         }
@@ -1114,7 +1115,7 @@ impl Ambience {
             e.net_player = player;
             e.net_sent = i != 0;
         }
-        // `AmbientSky._entities` is a `SlotVector<SkyEntity>(500)` (`:1320`);
+        // `AmbientSky._entities` is a `SlotVector<SkyEntity>(500)` (`:1348`);
         // `SlotVector.Add` drops the NEW entity once the 500 slots are taken
         // (the ctors' RNG draws above still happen, as in the C#).
         self.entities.truncate(500);
@@ -1259,7 +1260,7 @@ fn spawn_flier_prologue(
     ctx: &AmbienceCtx,
     kind: SkyKind,
     frames: u32,
-    // The C# `+ band` term (`:194`, `:238`, ...).
+    // The C# `+ band` term (`:201`, `:246`, ...).
     y_band: f32,
     // The C# multiplier's subtrahend: `worldSurface*16 - band_span`. The
     // butterflies/pixie family subtracts the band itself (4000); the other
@@ -2352,8 +2353,8 @@ mod tests {
     }
 
     /// DW-5.1 — the scheduler's draw census on the bare-`Main.rand` stand-in
-    /// (`global()`), re-read from `AmbienceServer.cs:96-176`:
-    /// `Next(600,7200)` (`:130-137`) → `Next(num)` for the visible-player
+    /// (`global()`), re-read from `AmbienceServer.cs:96-129`:
+    /// `Next(600,7200)` (`:131-138`) → `Next(num)` for the visible-player
     /// pick (`:170-178`) → `Next(5)` for the priority trick (`:117-123`,
     /// skipped when the secondary pool is empty) → `Next(num)` for the pool
     /// pick (`:126`) → one bare `Next()` for the relay seed

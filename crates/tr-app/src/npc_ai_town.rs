@@ -197,7 +197,11 @@ pub fn is_town_slime(net_id: i32) -> bool {
 }
 
 /// `NPCID.Sets.TownCritter` (`ID/NPCID.cs:4827`): the 49 town critters —
-/// none has a ported kind; the fn exists for the arm's gates.
+/// many have ported kinds (e.g. 46/148/149/299/300/361/445/447/610/616/
+/// 617/625). The `:53891-53908` critter head itself runs ahead of
+/// `town_npc_ai` in `Npc::town_critter_head_prepass` (`npc.rs`) for the
+/// kinds that reach the family arm, and in `npc_ai_critter` for the
+/// focused subset.
 pub fn town_critter(net_id: i32) -> bool {
     matches!(
         net_id,
@@ -603,6 +607,9 @@ pub fn town_attack_damage(normal_damage: f32, difficulty_multiplier: f32) -> i32
 #[derive(Clone, Copy, Debug)]
 pub struct TownPlayer {
     pub candidate: TargetCandidate,
+    /// `Player.luck` (`Player.cs:3070`) — the `CritterThatCanTurnOnPlayers`
+    /// bad-luck roll (`Player.RollOnlyBadLuckExtreme(3000)`, `NPC.cs:54010`).
+    pub luck: f32,
     /// `Player.talkNPC` (`NPC.cs:53932`) — the NPC index being talked to.
     pub talk_npc: i32,
     /// `Player.stinky` (buff 120) — the stink-potion flee target
@@ -648,6 +655,9 @@ pub struct TownNpcView {
     pub life_max: i32,
     /// `aiStyle == 7 && townNPC` — the sitting-occupancy gates.
     pub town_ai7: bool,
+    /// `NPC.townNPC` (`NPC.cs:6551`) — the Nurse's heal scan tests the
+    /// bare flag (`:56062`), not the aiStyle-7 pair.
+    pub town_npc: bool,
     /// `NPC.CanBeTalkedTo` (`NPC.cs:6676-6686`).
     pub can_be_talked_to: bool,
     /// The door latch (`closeDoor`) — the chatter busy test
@@ -706,6 +716,7 @@ impl TownNpcView {
             life: n.hp,
             life_max: n.max_hp,
             town_ai7: town_npc && n.kind.ai_style() == 7,
+            town_npc,
             // `NPC.CanBeTalkedTo` (`NPC.cs:6676-6686`): `isLikeATownNPC &&
             // aiStyle == 7` and vertical rest.
             can_be_talked_to: town_like && n.vy == 0.0,
@@ -743,6 +754,7 @@ impl TownNpcView {
 }
 
 /// The read-only per-tick inputs the C# arm takes from `Main` statics.
+#[derive(Clone, Copy)]
 pub struct TownEnv<'a> {
     pub world: &'a World,
     /// `Main.dayTime` / `Main.raining` / `Main.eclipse` / `Main.slimeRain`.
@@ -762,6 +774,12 @@ pub struct TownEnv<'a> {
     /// The OTHER NPCs in `Main.npc[]` slot order, `who_am_i` excluded by
     /// the caller (the C# skips `m == base.whoAmI` itself).
     pub npcs: &'a [(usize, TownNpcView)],
+    /// The owning NPC's own slot view (`Main.npc[who_am_i]`): `npcs`
+    /// excludes it, but the C# direct-indexes `Main.npc[]` including the
+    /// self slot (heal bolt `:55441`, heal scan `:56062`, the
+    /// stinky-player target quirk `:55117`). `town_npc_ai` refreshes it
+    /// from the live NPC before the attack bodies / ladder.
+    pub self_view: Option<(usize, TownNpcView)>,
     /// `Main.dungeonX/dungeonY` — the Old Man's home (`NPC.cs:53964`).
     pub dungeon_x: i32,
     pub dungeon_y: i32,
@@ -874,17 +892,11 @@ impl TownEnvFlags {
     /// `player.buffs.expert_mode` read).
     ///
     /// FEEDER-CANONICAL (W4-g90 retire, the b3 receipt — research/135
-    /// §11): b3's phase-1 tip `96a5d88f0` builds its `TownEnv` INLINE in
-    /// `npc.rs::ai_007_town_family` and folds `combat_book_two: false`
-    /// ("volume two unported") — STALE on that branch: the g90 world
-    /// flag (`World.combat_book_volume_two_was_used`) is the carrier.
-    /// This builder reads BOTH books live; every other scalar agrees
-    /// with b3's inline env field-for-field (the retire census). At the
-    /// merge b3's arm builds its env through `from_world(...).env(...)`
-    /// (the live lists + the per-NPC homeless seam ride `env`), and the
-    /// arm's `town_stat_bonuses` call (`npc_ai_town.rs:2509`) dedupes
-    /// onto the `update_npcs` feeder pre-pass — same inputs → same
-    /// writes, RNG-free, idempotent (the reset-then-read base).
+    /// §11): b3's phase-1 tip `96a5d88f0` built its `TownEnv` INLINE in
+    /// `npc.rs::ai_007_town_family` with `combat_book_two: false`
+    /// ("volume two unported"); that fold is GONE — the arm now feeds
+    /// `combat_book_two: world.combat_book_volume_two_was_used`, the same
+    /// carrier this builder reads. The feeder path reads BOTH books live.
     pub fn from_world(world: &World, expert_mode: bool) -> Self {
         Self {
             day_time: world.day_time,
@@ -990,6 +1002,7 @@ impl TownEnvFlags {
             master_mode: self.master_mode,
             players,
             npcs,
+            self_view: None,
             dungeon_x: self.dungeon_x,
             dungeon_y: self.dungeon_y,
             combat_book: self.combat_book,
@@ -1327,7 +1340,7 @@ fn in_world(world: &World, x: i32, y: i32) -> bool {
     x >= 0 && y >= 0 && x < world.width && y < world.height
 }
 
-/// `WorldGen.InWorld(x, y, fluff)` (`WorldGen.cs:9688-9695`).
+/// `WorldGen.InWorld(x, y, fluff)` (`WorldGen.cs:9640-9647`).
 fn in_world_fluff(world: &World, x: i32, y: i32, fluff: i32) -> bool {
     x >= fluff && x < world.width - fluff && y >= fluff && y < world.height - fluff
 }
@@ -1358,7 +1371,7 @@ pub(crate) fn top_slope(t: &Tile) -> bool {
 }
 
 /// `Collision.SolidTiles(startX, endX, startY, endY)`
-/// (`Collision.cs:3455-3488`): out-of-bounds counts as SOLID, a null
+/// (`Collision.cs:3468-3501`): out-of-bounds counts as SOLID, a null
 /// tile returns false, the per-tile test is
 /// `active && !inActive && tileSolid && !tileSolidTop`.
 pub(crate) fn solid_tiles(world: &World, x0: i32, x1: i32, y0: i32, y1: i32) -> bool {
@@ -1378,7 +1391,7 @@ pub(crate) fn solid_tiles(world: &World, x0: i32, x1: i32, y0: i32, y1: i32) -> 
     false
 }
 
-/// `Collision.SolidTilesVersatile` (`Collision.cs:3437-3448`): swap the
+/// `Collision.SolidTilesVersatile` (`Collision.cs:3450-3461`): swap the
 /// reversed bounds, then `SolidTiles`.
 pub(crate) fn solid_tiles_versatile(world: &World, x0: i32, x1: i32, y0: i32, y1: i32) -> bool {
     let (x0, x1) = if x0 > x1 { (x1, x0) } else { (x0, x1) };
@@ -1419,7 +1432,7 @@ fn solid_or_sloped_or_platform(t: &Tile) -> bool {
     (solid || platform) && !t.inactive()
 }
 
-/// `Utils.PlotLine` (`Utils.cs:2238-2292`) — the Bresenham walk with
+/// `Utils.PlotLine` (`Utils.cs:2351-2405`) — the Bresenham walk with
 /// the `jump: false` double-plot on the minor-axis step. `plot` returns
 /// false to abort (the C# `TileActionAttempt` convention).
 fn plot_line(x0: i32, y0: i32, x1: i32, y1: i32, jump: bool, plot: &mut dyn FnMut(i32, i32) -> bool) -> bool {
@@ -1471,7 +1484,7 @@ fn plot_line(x0: i32, y0: i32, x1: i32, y1: i32, jump: bool, plot: &mut dyn FnMu
     true
 }
 
-/// `DelegateMethods.SearchAvoidedByNPCs` (`DelegateMethods.cs:896-911`):
+/// `DelegateMethods.SearchAvoidedByNPCs` (`DelegateMethods.cs:900-915`):
 /// out-of-world/null → false (abort), inactive or not-avoided → true
 /// (keep plotting), avoided → false.
 fn search_avoided_by_npcs(world: &World, x: i32, y: i32) -> bool {
@@ -1602,7 +1615,7 @@ pub(crate) fn town_step_up(world: &World, npc: &mut Npc, holds_matching: bool) {
     npc.vy = vel[1];
 }
 
-/// `Utils.RandomVector2(Main.rand, min, max)` (`Utils.cs:2431-2434`):
+/// `Utils.RandomVector2(Main.rand, min, max)` (`Utils.cs:2591-2594`):
 /// TWO `NextDouble` draws, X then Y.
 fn random_vector2(rng: &mut UnifiedRandom, min: f32, max: f32) -> (f32, f32) {
     let x = (max - min) * rng.next_double() as f32 + min;
@@ -1637,7 +1650,7 @@ fn to_direction_int(b: bool) -> i32 {
     }
 }
 
-/// `Entity.DirectionTo` (`Entity.cs:205-207`) — `Vector2.Normalize(Destination - Center)`:
+/// `Entity.DirectionTo` (`Entity.cs:205-208`) — `Vector2.Normalize(Destination - Center)`:
 /// XNA computes `num = x*x + y*y` in f32, `len = (float)Math.Sqrt((double)num)`,
 /// `inv = 1f / len`, then multiplies (`x * inv`, `y * inv`). On a zero delta
 /// `0 * +inf = (NaN, NaN)`, the exact arm the aim guards test (`aim_guard`
@@ -2047,7 +2060,11 @@ pub fn town_stat_bonuses(
     } else {
         10
     };
-    let mut defense = stats.def_defense + if dryad_ward { ward_add } else { 0 };
+    // `:53615/:53619/:53623` read the PERSISTENT `defDefense` field
+    // (`Npc::def_defense_override`; `None` = the kind row in `stats`), which
+    // is what gives the infected-seed Dryad its one-tick lag (`:53749`).
+    let mut defense = npc.def_defense_override.unwrap_or(stats.def_defense)
+        + if dryad_ward { ward_add } else { 0 };
     if !npc.kind.is_town_npc_like() {
         // The block is isLikeATownNPC-gated; the non-town aiStyle-7
         // users (none ported) skip it. The defense write above still
@@ -2100,13 +2117,10 @@ pub fn town_stat_bonuses(
     boss(env.downed_cultist, 0.15, 20);
     // `:53745-53751` — the infected-seed Dryad: flag2 (the flee-TOWARD
     // marker, returned via the caller's env read), full heal and immortal.
-    // The `defDefense = 99999` half is seeded into `stats` by the caller
-    // (`town_npc_ai`, before this ladder) because the C# writes the
-    // persistent field there; this tick's `defense` was computed at
-    // `:53615` from the pre-block base, matching the C#'s lag. Residual:
-    // the C# field starts from the kind row on the FIRST infected tick;
-    // the port has no persistent per-NPC `defDefense`, so the seeded
-    // base is 99999 from the first tick (cross-file `Npc` field needed).
+    // The `defDefense = 99999` write persists on `Npc::def_defense_override`
+    // (`town_npc_ai` writes it right after this ladder — nothing below
+    // reads `defDefense`), so `defense` above used the previous tick's
+    // base and 99999 takes effect on the NEXT tick, as in the C#.
     if env.infected_seed && net_id == 20 {
         npc.hp = npc.max_hp;
         npc.immortal = true;
@@ -2139,12 +2153,6 @@ pub fn town_stat_bonuses(
 // The main arm
 // ---------------------------------------------------------------------
 
-/// `AI_007_TownEntities` (`NPC.cs:53578-56198`) — the whole town-NPC
-/// tick. `door` is the caller-carried door latch (the C#'s
-/// closeDoor/doorX/doorY fields), `stats` the kind defaults, `who_am_i`
-/// the NPC's `Main.npc[]` slot. The generic UpdateNPC tail (gravity,
-/// integration, collision) is the caller's — this fn never integrates.
-#[allow(clippy::too_many_arguments)]
 /// `AI_007_TownEntities_Shimmer_TeleportToLandingSpot` +
 /// `ScanForBestSpotToLandOn` (`NPC.cs:56200-56279`): the four expanding
 /// scans (top 1..29 step 2, home 1..29, top 30-or-0..59 allowSolidTop,
@@ -2250,7 +2258,7 @@ fn shimmer_teleport_to_landing_spot(
 /// `ShimmerHelper.IsSpotShimmerFree` (`ShimmerHelper.cs:67-82`): the body
 /// box must be solid-free, the 100-px column below it must HIT solid
 /// (allowSolidTop widens the support test), and the body+100 box must not
-/// touch shimmer liquid. `Collision.SolidCollision` (`:2700-2778`).
+/// touch shimmer liquid. `Collision.SolidCollision` (`Collision.cs:2748-2790`).
 fn shimmer_spot_free(world: &World, x: f32, y: f32, w: i32, h: i32, allow_top: bool) -> bool {
     if solid_collision_box(world, x, y, w, h, false) {
         return false;
@@ -2263,7 +2271,7 @@ fn shimmer_spot_free(world: &World, x: f32, y: f32, w: i32, h: i32, allow_top: b
 }
 
 /// `Collision.SolidCollision(Position, Width, Height, acceptTopSurfaces)`
-/// (`Collision.cs:2735-2778`): active, not actuated; solid-not-top, OR
+/// (`Collision.cs:2748-2790`): active, not actuated; solid-not-top, OR
 /// (acceptTop) solid-top frameY==0 / platform proper-top-frame. The
 /// half-brick 8-px lift, strict overlap.
 fn solid_collision_box(world: &World, x: f32, y: f32, w: i32, h: i32, accept_top: bool) -> bool {
@@ -2303,7 +2311,7 @@ fn solid_collision_box(world: &World, x: f32, y: f32, w: i32, h: i32, accept_top
     false
 }
 
-/// `WorldGen.PlatformProperTopFrame` (`WorldGen.cs:70153-70165`):
+/// `WorldGen.PlatformProperTopFrame` (`WorldGen.cs:70914-70925`):
 /// `frameX / 18` in 0..7, 12..16 or 25..26.
 fn platform_proper_top_frame(frame_x: i16) -> bool {
     let num = frame_x as i32 / 18;
@@ -2390,7 +2398,7 @@ fn town_shimmer_state25(
     let gate = shimmer_remap(npc.ai[1], 30.0, 60.0, 1.0, 0.5);
     if rng.next_float() > gate {
         // NextVector2FromRectangle(hitbox) + NextVector2Circular(8, 0)
-        // + (0, 4) — Utils.cs:1256-1268 (two + two NextFloat draws).
+        // + (0, 4) — Utils.cs:1283-1296 (two + two NextFloat draws).
         let rx = hb.0 + rng.next_float() * hb.2;
         let ry = hb.1 + rng.next_float() * hb.3;
         let ang = std::f32::consts::TAU * rng.next_float();
@@ -2398,7 +2406,7 @@ fn town_shimmer_state25(
         let (ux, uy) = (ang.cos(), ang.sin());
         let px = rx + ux * 8.0 * rad;
         let py = ry + uy * 0.0 * rad + 4.0;
-        // (0,-2).RotatedBy(num5 * 2pi * 0.11) — Utils.cs:1675-1684.
+        // (0,-2).RotatedBy(num5 * 2pi * 0.11) — Utils.cs:1744-1753.
         let rot = (num5 * std::f32::consts::TAU * 0.11) as f64;
         let (rc, rs) = (rot.cos() as f32, rot.sin() as f32);
         let (vx, vy) = (0.0 * rc - (-2.0) * rs, 0.0 * rs + (-2.0) * rc);
@@ -2536,6 +2544,7 @@ pub fn town_shimmer_step(
     }
     let players = [TownPlayer {
         candidate: crate::npc_target::session_candidate(player),
+        luck: player.luck(),
         // `Player.talkNPC` lives on the App — the solo seam reads nobody
         // talking (the b3 phase-1 fold).
         talk_npc: -1,
@@ -2555,6 +2564,7 @@ pub fn town_shimmer_step(
         master_mode: false,
         players: &players,
         npcs: &[],
+        self_view: None,
         dungeon_x: 0,
         dungeon_y: 0,
         combat_book: world.combat_book_was_used,
@@ -2628,6 +2638,12 @@ pub fn town_shimmer_step(
     out.shimmer_town_progression
 }
 
+/// `AI_007_TownEntities` (`NPC.cs:53578-56198`) — the whole town-NPC
+/// tick. `door` is the caller-carried door latch (the C#'s
+/// closeDoor/doorX/doorY fields), `stats` the kind defaults, `who_am_i`
+/// the NPC's `Main.npc[]` slot. The generic UpdateNPC tail (gravity,
+/// integration, collision) is the caller's — this fn never integrates.
+#[allow(clippy::too_many_arguments)]
 pub fn town_npc_ai(
     npc: &mut Npc,
     env: &TownEnv<'_>,
@@ -2786,9 +2802,13 @@ pub fn town_npc_ai(
     }
 
     // `:53891-53912` — the town-critter facing + the homeless home
-    // stamp. No ported kind is a TownCritter; the else arm runs.
+    // stamp. The critter head (`TargetClosest`, facing and the first-tick
+    // home stamp, `NPC.cs:53891-53908`) runs BEFORE `town_npc_ai` in
+    // `Npc::town_critter_head_prepass` (`npc.rs`), so the critter branch
+    // here is intentionally empty (the else arm runs for the rest).
     if town_critter(net_id) && npc.target == 255 {
-        // The critter TargetClosest + facing: unported kinds, cited.
+        // Ported by `Npc::town_critter_head_prepass` (`npc.rs`): the
+        // `NPC.cs:53891-53908` TargetClosest + facing + home stamp.
     } else if npc.home.is_none() && npc.vy == 0.0 && !env.shimmering {
         // `:53909-53911` — `UpdateHomeTileState(homeless, Center.X/16, ...)`:
         // forwards the live `NPC.homeless` flag (false for a fresh spawn, so
@@ -2864,16 +2884,12 @@ pub fn town_npc_ai(
             npc.net_update = true;
         }
     }
-    // `:53971-53987` — the Travelling Merchant: homeless on every tick (day
-    // included), night departure.
+    // `:53971-53987` — the Travelling Merchant: homeless on every tick
+    // (day included), night home stamp + departure.
     if net_id == 368 {
-        // `:53973` — `this.homeless = true` unconditionally. The port folds
-        // the flag into `home == None`, so latch it on every tick.
-        out.home_updates.push(HomeTileUpdate {
-            homeless: true,
-            x: (cx / 16.0) as i32,
-            y: (npc.y + h + 2.0) as i32 / 16,
-        });
+        // `:53973` — `this.homeless = true` unconditionally (the separate
+        // flag, `NPC.cs:6557`; it does not touch the home tile coords).
+        npc.homeless = true;
         if !env.day_time {
             // `:53976-53979` — the night `UpdateHomeTileState` is suppressed
             // while the merchant is shimmering.
@@ -2914,52 +2930,51 @@ pub fn town_npc_ai(
     // arm fires instead of being a comment (a04-s141-1).
     if critter_turns_on_players(net_id) {
         if env.net_mode != 1 {
-            // `Player.FindClosest(position, width, height)`
-            // (`Player.cs:4942-4967`): the Manhattan scan over active+alive
-            // slots, integer halves.
-            let qx = npc.x + (w as i32 / 2) as f32;
-            let qy = npc.y + (h as i32 / 2) as f32;
-            let mut best: Option<(usize, f32)> = None;
-            for (i, p) in env.players.iter().enumerate() {
-                let c = &p.candidate;
-                if c.active && !c.dead {
-                    let d = (c.x + (c.width / 2) as f32 - qx).abs()
-                        + (c.y + (c.height / 2) as f32 - qy).abs();
-                    if best.map_or(true, |(_, bd)| d < bd) {
-                        best = Some((i, d));
-                    }
-                }
-            }
-            if let Some((i, _)) = best {
-                let c = &env.players[i].candidate;
-                // `Collision.CanHit(this, Main.player[num9])`.
-                let can_hit = crate::projectile::can_hit(
-                    world,
+            // `Player.FindClosest(position, width, height)` (`Player.cs:4937-4962`):
+            // the default is the first ACTIVE slot (dead allowed, else slot 0),
+            // then the nearest active+alive slot overrides it. C# always
+            // evaluates the CanHit/roll test on the returned slot, even a dead
+            // fallback.
+            let cands: Vec<crate::npc_target::TargetCandidate> =
+                env.players.iter().map(|p| p.candidate).collect();
+            let (c, luck) = if cands.is_empty() {
+                (&crate::npc_target::NO_TARGET, 0.0f32)
+            } else {
+                let j = crate::npc_ai_style24::find_closest_player(
+                    &cands,
                     npc.x,
                     npc.y,
-                    w,
-                    h,
-                    c.x,
-                    c.y,
-                    c.width as f32,
-                    c.height as f32,
+                    w as i32,
+                    h as i32,
                 );
-                // `Collision.CanHit(this, Main.player[num9]) &&
-                // (Main.player[num9].RollOnlyBadLuckExtreme(3000) == 0 ||
-                // Main.player[num9].IsThisCenx())` (`:54010`). The roll sits
-                // inside the `can_hit` branch, matching the C# `&&`
-                // short-circuit. The town snapshot still carries no
-                // `Player.luck` (`TownPlayer` has no `luck` field), so the
-                // roll runs at 0.0 — draw-free and false for every
-                // non-negative luck; a negative-luck enrage stays pending
-                // that cross-file feed. `IsThisCenx` rides the sim's
-                // `player_is_cenx` pre-stamp.
-                if can_hit
-                    && (crate::npc_ai_style24::roll_only_bad_luck_extreme(0.0, 3000, rng) == 0
-                        || npc.player_is_cenx)
-                {
-                    npc.ai[3] = 2.0;
-                }
+                (&cands[j], env.players[j].luck)
+            };
+            // `Collision.CanHit(this, Main.player[num9])`.
+            let can_hit = crate::projectile::can_hit(
+                world,
+                npc.x,
+                npc.y,
+                w,
+                h,
+                c.x,
+                c.y,
+                c.width as f32,
+                c.height as f32,
+            );
+            // `Collision.CanHit(this, Main.player[num9]) &&
+            // (Main.player[num9].RollOnlyBadLuckExtreme(3000) == 0 ||
+            // Main.player[num9].IsThisCenx())` (`:54010-54013`). The roll sits
+            // inside the `can_hit` branch, matching the C# `&&` short-circuit,
+            // and reads the chosen player's `Player.luck` (`Player.cs:18309-18312`
+            // -> `Luck.cs:53-60`: only luck < 0 draws). `IsThisCenx` rides the
+            // sim's `player_is_cenx` pre-stamp; the enrage also sets
+            // `netUpdate = true` (`:54013`).
+            if can_hit
+                && (crate::npc_ai_style24::roll_only_bad_luck_extreme(luck, 3000, rng) == 0
+                    || npc.player_is_cenx)
+            {
+                npc.ai[3] = 2.0;
+                npc.net_update = true;
             }
         }
         // `if (ai[3] != 0f) { ... aiStyle = 3; }` — the fighters machine takes
@@ -3308,9 +3323,17 @@ pub fn town_npc_ai(
             npc.net_update = true;
         }
     } else if npc.ai[0] == 10.0 {
-        town_attack_ranged_arc(npc, env, rng, out, AttackCtx { num2, num14, num15, num16, flag17, who_am_i });
+        let env_s = TownEnv {
+            self_view: Some((who_am_i, TownNpcView::from_live(npc))),
+            ..*env
+        };
+        town_attack_ranged_arc(npc, &env_s, rng, out, AttackCtx { num2, num14, num15, num16, flag17, who_am_i });
     } else if npc.ai[0] == 12.0 {
-        town_attack_straight(npc, env, rng, out, AttackCtx { num2, num14, num15, num16, flag17, who_am_i });
+        let env_s = TownEnv {
+            self_view: Some((who_am_i, TownNpcView::from_live(npc))),
+            ..*env
+        };
+        town_attack_straight(npc, &env_s, rng, out, AttackCtx { num2, num14, num15, num16, flag17, who_am_i });
     } else if npc.ai[0] == 13.0 {
         // `:55430-55459` — the Nurse's heal bolt (projectile 584).
         npc.vx *= 0.8;
@@ -3320,9 +3343,16 @@ pub fn town_npc_ai(
         npc.ai[1] -= 1.0;
         npc.local_ai[3] += 1.0;
         if npc.local_ai[3] == 1.0 && env.net_mode != 1 {
+            // `:55441` — `Main.npc[(int)ai[2]]` directly: the slot may
+            // be the Nurse's own (`who_am_i`), which `env.npcs` omits.
             let target_slot = npc.ai[2] as usize;
-            if let Some((_, target)) = env.npcs.iter().find(|(s, _)| *s == target_slot) {
-                let (tcx, tcy) = target.center();
+            let target_center = env
+                .npcs
+                .iter()
+                .find(|(s, _)| *s == target_slot)
+                .map(|(_, v)| v.center())
+                .or_else(|| (target_slot == who_am_i).then(|| (npc.x + w / 2.0, npc.y + h / 2.0)));
+            if let Some((tcx, tcy)) = target_center {
                 let mut vec3 = direction_to(cx, cy, tcx, tcy - 20.0);
                 if vec3.0.is_nan() || vec3.1.is_nan() || sign_f(vec3.0) == -npc.sprite_dir {
                     vec3 = (npc.sprite_dir as f32, -1.0);
@@ -3351,9 +3381,17 @@ pub fn town_npc_ai(
             npc.net_update = true;
         }
     } else if npc.ai[0] == 14.0 {
-        town_attack_magic(npc, env, rng, out, AttackCtx { num2, num14, num15, num16, flag17, who_am_i });
+        let env_s = TownEnv {
+            self_view: Some((who_am_i, TownNpcView::from_live(npc))),
+            ..*env
+        };
+        town_attack_magic(npc, &env_s, rng, out, AttackCtx { num2, num14, num15, num16, flag17, who_am_i });
     } else if npc.ai[0] == 15.0 {
-        town_attack_melee(npc, env, rng, out, AttackCtx { num2, num14, num15, num16, flag17, who_am_i });
+        let env_s = TownEnv {
+            self_view: Some((who_am_i, TownNpcView::from_live(npc))),
+            ..*env
+        };
+        town_attack_melee(npc, &env_s, rng, out, AttackCtx { num2, num14, num15, num16, flag17, who_am_i });
     } else if npc.ai[0] == 24.0 {
         // `:55757-55774` — the shimmer-arrival pose: face right, decay.
         npc.vx *= 0.8;
@@ -3386,6 +3424,9 @@ pub fn town_npc_ai(
     // `:55775-55830` — the slime/sea-critter water tails (no ported
     // kind is a slime/strider; the branches evaluate false).
     if flag14 && npc.wet {
+        // `:55777` — the live `Center.X` (the state machine above may
+        // have moved the NPC; the pre-state value is stale).
+        let cx = npc.x + w / 2.0;
         let num86 = (cx / 16.0) as i32;
         if npc.collide_x || (num86 < 5 && npc.facing == -1) || (num86 > world.width - 5 && npc.facing == 1) {
             npc.facing *= -1;
@@ -3399,6 +3440,9 @@ pub fn town_npc_ai(
         }
     }
     if flag13 && npc.wet {
+        // `:55798-55808` — re-read the live `Center` after the state machine.
+        let cx = npc.x + w / 2.0;
+        let cy = npc.y + h / 2.0;
         if flag10 {
             npc.ai[1] = 50.0;
         }
@@ -3408,7 +3452,8 @@ pub fn town_npc_ai(
             npc.vx *= -0.25;
             npc.net_update = true;
         }
-        if let Some(water_line) = crate::collision::get_water_line(world, (cx / 16.0) as i32, (cy / 16.0) as i32) {
+        // `:55806` — `Center.ToTileCoordinates()` = `(int)v >> 4`.
+        if let Some(water_line) = crate::collision::get_water_line(world, (cx as i32) >> 4, (cy as i32) >> 4) {
             let num90 = cy + 1.0;
             if cy > water_line {
                 npc.vy -= 0.8;
@@ -4508,7 +4553,20 @@ fn aim_guard(vec: (f32, f32), sprite_dir: i32, fallback_y: f32) -> (f32, f32) {
 /// NPC list, a player-slot index simply finds whatever NPC sits there
 /// (or nothing).
 fn target_view<'a>(env: &'a TownEnv<'_>, slot: i32) -> Option<&'a TownNpcView> {
-    env.npcs.iter().find(|(s, _)| *s == slot as usize).map(|(_, v)| v)
+    if slot < 0 {
+        return None;
+    }
+    env.npcs
+        .iter()
+        .find(|(s, _)| *s == slot as usize)
+        .map(|(_, v)| v)
+        .or_else(|| {
+            // `Main.npc[who_am_i]` — the self slot is absent from `npcs`.
+            env.self_view
+                .as_ref()
+                .filter(|(s, _)| *s == slot as usize)
+                .map(|(_, v)| v)
+        })
 }
 
 fn target_center(env: &TownEnv<'_>, slot: i32) -> (f32, f32) {
@@ -4520,7 +4578,12 @@ fn target_x_of(env: &TownEnv<'_>, slot: i32) -> f32 {
 }
 
 fn target_distance(env: &TownEnv<'_>, cx: f32, cy: f32, slot: i32) -> f32 {
-    target_view(env, slot).map(|v| v.distance(cx, cy)).unwrap_or(f32::MAX)
+    // `Main.npc[slot]` is always an object: an unused slot's Center is
+    // (0,0) (`NPC.width/height` default 0) and a present-but-inactive
+    // slot keeps its stored box — the C# reads a real Vector2.Distance
+    // (`:55117`), never a MAX sentinel.
+    let (tx, ty) = target_center(env, slot);
+    ((tx - cx) * (tx - cx) + (ty - cy) * (ty - cy)).sqrt()
 }
 
 fn target_can_hit(env: &TownEnv<'_>, cx: f32, cy: f32, slot: i32) -> bool {
@@ -4993,7 +5056,7 @@ fn town_attack_magic(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRandom, 
 
 /// Attack 15 — the melee swing (`NPC.cs:55628-55756`). The sweep emits
 /// [`TownStrike`] requests; `GetSwingStats`/`TweakSwingStats`
-/// (`NPC.cs:66485-66609`) build the item rect.
+/// (`NPC.cs:67347-67472`) build the item rect.
 fn town_attack_melee(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRandom, out: &mut TownOutputs, c: AttackCtx) {
     let net_id = npc.kind.net_id();
     let (w, h) = npc.size();
@@ -5021,6 +5084,8 @@ fn town_attack_melee(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRandom, 
     }
     let dmg = town_attack_damage(dmg as f32 * c.num2, env.town_damage_multiplier);
     if attack_time(net_id) as f32 == npc.ai[1] {
+        npc.frame_counter = 0.0;
+        npc.frame_counter_f64 = 0.0;
         npc.local_ai[3] = 0.0;
     }
     npc.vx *= 0.8;
@@ -5029,7 +5094,7 @@ fn town_attack_melee(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRandom, 
         // `:55693-55700` — the swing rect.
         let swing_max = attack_time(net_id) * 2;
         let swing_current = npc.ai[1] as i32;
-        let (sx, sy) = get_swing_stats(cx, npc.y, swing_max, swing_current, npc.sprite_dir, item_w, item_h);
+        let (sx, sy, _swing_rotation) = get_swing_stats(cx, npc.y, swing_max, swing_current, npc.sprite_dir, item_w, item_h);
         let mut rect = (sx as i32 as f32, sy as i32 as f32, item_w as f32, item_h as f32);
         if npc.sprite_dir == -1 {
             rect.0 -= item_w as f32;
@@ -5043,7 +5108,11 @@ fn town_attack_melee(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRandom, 
                 && !other.dont_take_damage
                 && !other.friendly
                 && other.damage > 0
-                && rect_intersects(rect, (other.x, other.y, other.width, other.height))
+                && rect_intersects(
+                    rect,
+                    // `nPC2.Hitbox` (Entity.cs:171-176): int-truncated position.
+                    (other.x as i32 as f32, other.y as i32 as f32, other.width as i32 as f32, other.height as i32 as f32),
+                )
                 && (other.no_tile_collide
                     || crate::projectile::can_hit(
                         env.world, npc.x, npc.y, w, h, other.x, other.y, other.width, other.height,
@@ -5098,12 +5167,15 @@ fn town_attack_melee(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRandom, 
     }
 }
 
-/// `NPC.GetSwingStats` (`NPC.cs:66485-66585`) — the swing's item
-/// position through the three 1/3 phases. Returns the position only
-/// (the rotation tuple element is the draw seam's).
-fn get_swing_stats(center_x: f32, pos_y: f32, swing_max: i32, swing_current: i32, aim_dir: i32, item_w: i32, item_h: i32) -> (f32, f32) {
+/// `NPC.GetSwingStats` (`NPC.cs:67347-67448`) — the swing's item
+/// position through the three 1/3 phases, plus the C# rotation element
+/// (`:67446`; the held-item draw seam that consumes it — Main.cs:28036-28039,
+/// 28081-28084 — is not ported yet).
+fn get_swing_stats(center_x: f32, pos_y: f32, swing_max: i32, swing_current: i32, aim_dir: i32, item_w: i32, item_h: i32) -> (f32, f32, f32) {
     let cur = swing_current as f64;
     let max = swing_max as f64;
+    let rot = (swing_current as f32 / swing_max as f32 - 0.5f32) * (-(aim_dir as f32)) * 3.5f32
+        - (aim_dir as f32) * 0.3f32;
     if cur < max * 0.333 {
         let mut num = 10.0f32;
         if item_w > 32 {
@@ -5118,7 +5190,7 @@ fn get_swing_stats(center_x: f32, pos_y: f32, swing_max: i32, swing_current: i32
         if item_w >= 92 {
             num = 38.0;
         }
-        (center_x + (item_w as f32 * 0.5 - num) * aim_dir as f32, pos_y + 24.0)
+        (center_x + (item_w as f32 * 0.5 - num) * aim_dir as f32, pos_y + 24.0, rot)
     } else if cur < max * 0.666 {
         let mut num2 = 10.0f32;
         if item_w > 32 {
@@ -5144,7 +5216,7 @@ fn get_swing_stats(center_x: f32, pos_y: f32, swing_max: i32, swing_current: i32
         if item_h > 64 {
             num2 = 14.0;
         }
-        (x, pos_y + num2)
+        (x, pos_y + num2, rot)
     } else {
         let mut num3 = 6.0f32;
         if item_w > 32 {
@@ -5173,11 +5245,11 @@ fn get_swing_stats(center_x: f32, pos_y: f32, swing_max: i32, swing_current: i32
         if item_h > 64 {
             num3 = 14.0;
         }
-        (x, pos_y + num3)
+        (x, pos_y + num3, rot)
     }
 }
 
-/// `NPC.TweakSwingStats` (`NPC.cs:66587-66609`) — the phase-1/3 rect
+/// `NPC.TweakSwingStats` (`NPC.cs:67450-67472`) — the phase-1/3 rect
 /// inflation (the middle phase leaves the rect alone).
 fn tweak_swing_stats(rect: &mut (f32, f32, f32, f32), swing_max: i32, swing_current: i32, aim_dir: i32) {
     let cur = swing_current as f64;
@@ -5226,6 +5298,7 @@ mod tests {
             net_mode: 0,
             players,
             npcs,
+            self_view: None,
             dungeon_x: 100,
             dungeon_y: 100,
             combat_book: false,
@@ -5290,6 +5363,7 @@ mod tests {
                 npc_type_no_aggro: false,
                 tank_pet: None,
             },
+            luck: 0.0,
             talk_npc: -1,
             stinky: false,
             sitting: false,
@@ -5807,6 +5881,7 @@ mod tests {
             life: 250,
             life_max: 250,
             town_ai7: true,
+            town_npc: true,
             can_be_talked_to: true,
             close_door: false,
             has_buff_165: false,
@@ -5891,7 +5966,7 @@ mod tests {
     /// applied AFTER it (both books: 2× each). The `:53645-53648` full-heal
     /// on growth (`&` non-short-circuit) fires when the NPC was at full
     /// life before the reset — the 5336 use arm's world flag
-    /// (`Player.cs:45342`) feeds `env.combat_book_two`.
+    /// (`Player.cs:45809-45820`) feeds `env.combat_book_two`.
     #[test]
     fn w4_g89e_the_vol_two_book_stacks_the_same_bonus_and_heals_on_growth() {
         let w = ground();
@@ -5992,9 +6067,10 @@ mod tests {
         assert_eq!(slime.ai[1], 180.0 + switness.next_max(240) as f32);
     }
 
-    /// `NPC.cs:55136`/`:55152-55154` — the attack-10 cooldown draws
-    /// Next(maxValue) TWICE (ai[1] then localAI[1]/[3]); the shot
-    /// jitter draws two NextDouble even at range 0.
+    /// `NPC.cs:55128` (the shot jitter, `Utils.RandomVector2`) and
+    /// `:55152-55154` — the attack-10 cooldown draws Next(maxValue) TWICE
+    /// (ai[1] then localAI[1]/[3]); the shot jitter draws two NextDouble
+    /// even at range 0.
     #[test]
     fn s1_d_3_town_the_attack_cooldown_draws_twice() {
         let w = ground();
@@ -6050,20 +6126,64 @@ mod tests {
     /// hit proves the comments still name those lines, nothing more.
     #[test]
     fn s1_d_3_town_the_citations_are_present() {
+        // Scan only the production part before `#[cfg(test)]`: including this
+        // test module would let the assert literals satisfy themselves
+        // (audit 4 c11612).
         let src = include_str!("npc_ai_town.rs");
-        assert!(src.contains("NPC.cs:53578-56198"));
-        assert!(src.contains("NPC.cs:53407-53474"));
-        assert!(src.contains("NPC.cs:56311-56383"));
-        assert!(src.contains("NPC.cs:56281-56309"));
-        assert!(src.contains("NPC.cs:53476-53514"));
-        assert!(src.contains("NPC.cs:56390-56425"));
-        assert!(src.contains("ID/NPCID.cs:4841"));
-        assert!(src.contains("Collision.cs:3709-3712"));
+        let prod = src.split("#[cfg(test)]").next().unwrap_or("");
+        assert!(prod.contains("NPC.cs:53578-56198"));
+        assert!(prod.contains("NPC.cs:53407-53474"));
+        assert!(prod.contains("NPC.cs:56311-56383"));
+        assert!(prod.contains("NPC.cs:56281-56309"));
+        assert!(prod.contains("NPC.cs:53476-53514"));
+        assert!(prod.contains("NPC.cs:56390-56425"));
+        assert!(prod.contains("ID/NPCID.cs:4841"));
+        assert!(prod.contains("Collision.cs:3709-3712"));
         // A shifted range could still hit a stale literal: pin the C# names
         // of the arm and its shimmer helpers too.
-        assert!(src.contains("AI_007_TownEntities"));
-        assert!(src.contains("AI_007_TownEntities_Shimmer_TeleportToLandingSpot"));
-        assert!(src.contains("AI_007_TownEntities_TeleportToHome"));
+        assert!(prod.contains("AI_007_TownEntities"));
+        assert!(prod.contains("AI_007_TownEntities_Shimmer_TeleportToLandingSpot"));
+        assert!(prod.contains("AI_007_TownEntities_TeleportToHome"));
+        // Verify the cited lines against the live 1.4.6.2 `decompiled/` tree
+        // (audit 4 c11616): a text hit above only proves the comment names a
+        // range; these checks prove each range still resolves to the named C#
+        // construct (a shifted/stale literal fails).
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../decompiled");
+        let checks: [(&str, usize, &str); 8] = [
+            ("Terraria/NPC.cs", 53578, "private void AI_007_TownEntities()"),
+            ("Terraria/NPC.cs", 53407, "private void AI_007_FindGoodRestingSpot("),
+            ("Terraria/NPC.cs", 56311, "private void AI_007_TownEntities_GetWalkPrediction("),
+            ("Terraria/NPC.cs", 56281, "private void AI_007_TownEntities_TeleportToHome("),
+            ("Terraria/NPC.cs", 53476, "private void AI_007_TryForcingSitting("),
+            ("Terraria/NPC.cs", 56390, "private void AI_007_AttemptToPlayIdleAnimationsForPets("),
+            ("Terraria/ID/NPCID.cs", 4841, "public static int[] DangerDetectRange"),
+            ("Terraria/Collision.cs", 3709, "if (specialChecksMode == 1)"),
+        ];
+        let mut cache: std::collections::HashMap<&str, Vec<String>> =
+            std::collections::HashMap::new();
+        for (rel, line, want) in checks {
+            let lines = cache.entry(rel).or_insert_with(|| {
+                let path = root.join(rel);
+                std::fs::read_to_string(&path)
+                    .unwrap_or_else(|e| {
+                        panic!(
+                            "{} could not be read ({e}) - the C# source lives in the \
+                             gitignored `decompiled/` tree; create the junction \
+                             (`cmd /c mklink /J decompiled ..\\Terraria-Rust\\decompiled`) \
+                             before running the suite",
+                            path.display()
+                        )
+                    })
+                    .lines()
+                    .map(|l| l.trim().to_string())
+                    .collect::<Vec<String>>()
+            });
+            let got = lines.get(line - 1).map(String::as_str).unwrap_or("");
+            assert!(
+                got.contains(want),
+                "{rel}:{line} is `{got}`, expected `{want}`"
+            );
+        }
     }
 
     // -----------------------------------------------------------------
@@ -6275,9 +6395,10 @@ mod tests {
     /// (player.RollOnlyBadLuckExtreme(3000) == 0 || player.IsThisCenx())`.
     /// The `can_hit` conjunct is evaluated FIRST (a blocked critter never
     /// turns, even for Cenx); with a clear line the Cenx bypass turns the
-    /// Squirrel on (`ai[3] = 2`) and the `lifeMax == 5` stat bump follows.
-    /// The luck roll still runs at 0.0 — the `Player.luck` feed into
-    /// `TownPlayer` is cross-file and remains PARTIAL.
+    /// Squirrel on (`ai[3] = 2`, `netUpdate = true`) and the `lifeMax == 5`
+    /// stat bump follows. The luck roll reads `Player.luck` from the chosen
+    /// `TownPlayer` (`TownPlayer.luck`), so a negative-luck player draws
+    /// (`Luck.cs:53-60`).
     #[test]
     fn f257_c1149_critter_turn_on_short_circuits_on_can_hit() {
         let w = ground();
@@ -6296,6 +6417,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(41);
         town_npc_ai(&mut n, &e, squirrel_stats, &mut door, &mut doors, 0, &mut rng, &mut out);
         assert_eq!(n.ai[3], 2.0, "IsThisCenx() enrages the critter when CanHit");
+        assert!(n.net_update, "the enrage sets netUpdate = true (`:54013`)");
         assert_eq!(n.ai_style_override, Some(3));
         assert_eq!(n.max_hp, 25);
         assert_eq!(n.hp, 25);
@@ -6342,6 +6464,29 @@ mod tests {
             &mut out3,
         );
         assert_eq!(n3.ai[3], 0.0, "luck 0.0 rolls -1 (the vanilla answer)");
+
+        // Negative Player.luck (`Luck.cs:53-60`): NextFloat() < 0 - luck always
+        // holds for -2.0, so Next(300) is drawn — the roll consumes RNG
+        // relative to the luck 0.0 run on the same seed.
+        let mut n4 = Npc::new(NpcKind::Squirrel, 60.0 * 16.0, 120.0 * 16.0 - sh, 1, 0.0);
+        let mut neg_player = player(66.0 * 16.0, 120.0 * 16.0 - 42.0);
+        neg_player.luck = -2.0;
+        let neg_players = vec![neg_player];
+        let e_neg = env(&w, &neg_players, &npcs);
+        let mut door4 = TownDoorLatch::default();
+        let mut out4 = TownOutputs::default();
+        let mut rng_neg = UnifiedRandom::new(43);
+        town_npc_ai(&mut n4, &e_neg, squirrel_stats, &mut door4, &mut doors, 0, &mut rng_neg, &mut out4);
+        let mut n5 = Npc::new(NpcKind::Squirrel, 60.0 * 16.0, 120.0 * 16.0 - sh, 1, 0.0);
+        let mut door5 = TownDoorLatch::default();
+        let mut out5 = TownOutputs::default();
+        let mut rng_zero = UnifiedRandom::new(43);
+        town_npc_ai(&mut n5, &e, squirrel_stats, &mut door5, &mut doors, 0, &mut rng_zero, &mut out5);
+        assert_ne!(
+            rng_neg.next_max(1_000_000),
+            rng_zero.next_max(1_000_000),
+            "negative luck draws NextFloat()/Next(300) at the enrage roll"
+        );
     }
 
     // ---- W4-g90: the App town-tick feeder (WRITTEN NOT RUN, code-only) ----
@@ -6349,9 +6494,9 @@ mod tests {
     /// The feeder's flag set carries BOTH combat books off the live
     /// World flags (`NPC.cs:53631-53644` — book one AND volume two each
     /// add +250 lifeMax / ×0.8 num3 / +0.25 num2 / +8 defense), plus the
-    /// boss ladder's world reads. This is the piece the b3 phase-1 env
-    /// folded false (`combat_book_two: false, // volume two unported`)
-    /// that the g90 world flag now feeds.
+    /// boss ladder's world reads. The b3 arm (`npc.rs::ai_007_town_family`)
+    /// feeds the same `World.combat_book_volume_two_was_used` (the old
+    /// "volume two unported" fold is gone).
     #[test]
     fn w4_g90_the_env_flags_feed_both_books_and_the_boss_ladder() {
         let mut w = ground();
@@ -6407,7 +6552,7 @@ mod tests {
         assert_eq!(first.1, second.1);
         assert_eq!(n.hp, hp1);
         assert_eq!(n.defense_override, def1);
-        // The Guide's base defense is 30 (`NPC.cs:9057`), not the town 15.
+        // The Guide's base defense is 30 (`NPC.cs:9097`), not the town 15.
         assert_eq!(n.defense_override, Some(30 + 8 + 2), "book + EoC");
         // The tipsy buff feeds through the SAME seam (`NPC.cs:53764`).
         n.buffs.add_buff(25, 600);
@@ -6417,134 +6562,51 @@ mod tests {
         assert!((d3 - first.1 * 0.9).abs() < 1e-5);
     }
 
-    /// W4-g90 RETIRE — the b3-dedup receipt witness 1/2 (WRITTEN NOT
-    /// RUN): the feeder's `from_world` env and b3's phase-1 INLINE env
-    /// (`npc.rs::ai_007_town_family`, tip `96a5d88f0`) agree on every
-    /// scalar EXCEPT `combat_book_two` — b3 folds it false ("volume two
-    /// unported", stale: the g90 world flag is the carrier). The census
-    /// pins the field-for-field claim; witness 2/2 pins the ladder delta.
+    /// W4-g90 retire (audit 4 c11617/c11618/c11619): the b3 arm
+    /// (`npc.rs::ai_007_town_family`) now feeds `combat_book_two:
+    /// world.combat_book_volume_two_was_used`, so the old "volume two
+    /// unported" fold is gone. The live feeder path
+    /// (`TownEnvFlags::from_world(...).env(...)`) carries both books, and the
+    /// ladder (`NPC.cs:53631-53660`, Guide def 30 at `NPC.cs:9097`) writes
+    /// 750 HP / def 30 + 8 + 8 + 2 (downed EoC) = 48; volume two alone + EoC
+    /// is 500 HP / def 30 + 8 + 2 = 40.
     #[test]
-    fn w4_g90_the_b3_inline_env_matches_from_world_except_book_two() {
+    fn w4_g90_both_books_through_from_world_match_the_csharp_ladder() {
         let mut w = ground();
         w.combat_book_was_used = true;
         w.combat_book_volume_two_was_used = true;
         w.downed_eoc = true;
-        let b3 = TownEnv {
-            world: &w,
-            day_time: w.day_time,
-            raining: w.raining,
-            eclipse: w.eclipse,
-            slime_rain: w.slime_rain,
-            storming: false,
-            net_mode: 0,
-            expert_mode: false,
-            master_mode: false,
-            players: &[],
-            npcs: &[],
-            dungeon_x: 0,
-            dungeon_y: 0,
-            combat_book: w.combat_book_was_used,
-            combat_book_two: false, // the b3 fold — the ONE divergence
-            party_up: false,
-            skyblock_low_tiles: false,
-            infected_seed: w.seeds.contains(tr_core::seeds::SeedFlags::ZENITH),
-            only_shimmer_ocean: false,
-            x_mas: false,
-            town_damage_multiplier: 1.0,
-            downed_slime_king: w.downed_slime_king,
-            downed_boss1: w.downed_eoc,
-            downed_deerclops: w.downed_deerclops,
-            downed_boss2: w.downed_eow,
-            downed_boss3: w.downed_skeletron,
-            downed_queen_bee: w.downed_queen_bee,
-            hard_mode: w.hard_mode,
-            downed_queen_slime: w.downed_queen_slime,
-            downed_mech1: w.downed_mech_boss1,
-            downed_mech2: w.downed_mech_boss2,
-            downed_mech3: w.downed_mech_boss3,
-            downed_plant: w.downed_plant_boss,
-            downed_empress: false,
-            downed_fishron: w.downed_fishron,
-            downed_golem: w.downed_golem,
-            downed_cultist: w.downed_ancient_cultist,
-            homeless: false,
-            breath: 200,
-            shimmering: false,
-            time_for_visual_effects: 0.0,
-        };
-        let feeder_flags = TownEnvFlags::from_world(&w, false);
-        let feeder = feeder_flags.env(&w, &[], &[], false);
-        // The scalar census: every field EXCEPT combat_book_two agrees.
-        assert_eq!(feeder.day_time, b3.day_time);
-        assert_eq!(feeder.raining, b3.raining);
-        assert_eq!(feeder.eclipse, b3.eclipse);
-        assert_eq!(feeder.slime_rain, b3.slime_rain);
-        assert_eq!(feeder.storming, b3.storming);
-        assert_eq!(feeder.net_mode, b3.net_mode);
-        assert_eq!(feeder.expert_mode, b3.expert_mode);
-        assert_eq!(feeder.master_mode, b3.master_mode);
-        assert_eq!(feeder.dungeon_x, b3.dungeon_x);
-        assert_eq!(feeder.dungeon_y, b3.dungeon_y);
-        assert_eq!(feeder.combat_book, b3.combat_book);
-        assert!(feeder.combat_book_two && !b3.combat_book_two, "the ONE fold");
-        assert_eq!(feeder.party_up, b3.party_up);
-        assert_eq!(feeder.skyblock_low_tiles, b3.skyblock_low_tiles);
-        assert_eq!(feeder.infected_seed, b3.infected_seed);
-        assert_eq!(feeder.only_shimmer_ocean, b3.only_shimmer_ocean);
-        assert_eq!(feeder.x_mas, b3.x_mas);
-        assert_eq!(feeder.town_damage_multiplier, b3.town_damage_multiplier);
-        assert_eq!(feeder.downed_slime_king, b3.downed_slime_king);
-        assert_eq!(feeder.downed_boss1, b3.downed_boss1);
-        assert_eq!(feeder.downed_deerclops, b3.downed_deerclops);
-        assert_eq!(feeder.downed_boss2, b3.downed_boss2);
-        assert_eq!(feeder.downed_boss3, b3.downed_boss3);
-        assert_eq!(feeder.downed_queen_bee, b3.downed_queen_bee);
-        assert_eq!(feeder.hard_mode, b3.hard_mode);
-        assert_eq!(feeder.downed_queen_slime, b3.downed_queen_slime);
-        assert_eq!(feeder.downed_mech1, b3.downed_mech1);
-        assert_eq!(feeder.downed_mech2, b3.downed_mech2);
-        assert_eq!(feeder.downed_mech3, b3.downed_mech3);
-        assert_eq!(feeder.downed_plant, b3.downed_plant);
-        assert_eq!(feeder.downed_empress, b3.downed_empress);
-        assert_eq!(feeder.downed_fishron, b3.downed_fishron);
-        assert_eq!(feeder.downed_golem, b3.downed_golem);
-        assert_eq!(feeder.downed_cultist, b3.downed_cultist);
-        assert_eq!(feeder.homeless, b3.homeless);
-        assert_eq!(feeder.breath, b3.breath);
-        assert_eq!(feeder.shimmering, b3.shimmering);
-    }
-
-    /// W4-g90 RETIRE — the b3-dedup receipt witness 2/2 (WRITTEN NOT
-    /// RUN): with both books up the feeder's ladder writes 750 HP /
-    /// def 46 while b3's book-two-false fold writes 500 HP / def 38 —
-    /// the delta is exactly one ladder row (+250 HP / +8 def / +0.25
-    /// num2 / ×0.8 num3). The merge dedup (b3's arm env through
-    /// `from_world(...).env(...)`, its `:2509` ladder call onto the
-    /// feeder pre-pass) restores it mechanically: same inputs → same
-    /// writes, zero draws (the idempotence witness above).
-    #[test]
-    fn w4_g90_the_b3_book_two_fold_drops_exactly_one_ladder_row() {
-        let mut w = ground();
-        w.combat_book_was_used = true;
-        w.combat_book_volume_two_was_used = true;
-        w.downed_eoc = true;
-        let feeder_flags = TownEnvFlags::from_world(&w, false);
-        let b3_flags = TownEnvFlags::from_world(&w, false);
-        let feeder = feeder_flags.env(&w, &[], &[], false);
-        let mut b3 = b3_flags.env(&w, &[], &[], false);
-        b3.combat_book_two = false; // the b3 phase-1 fold
-        let mut n_feed = guide(0.0, 0.0, None);
-        let mut n_b3 = guide(0.0, 0.0, None);
-        let (f2, f3) = town_stat_bonuses(&mut n_feed, guide_stats(), &feeder, false, false);
-        let (b2, b3v) = town_stat_bonuses(&mut n_b3, guide_stats(), &b3, false, false);
-        assert_eq!(n_feed.max_hp, 750, "the feeder feeds BOTH books");
-        assert_eq!(n_b3.max_hp, 500, "b3's fold drops book two's +250");
-        assert_eq!(n_feed.hp, 750, "the full-heal-on-growth both ways");
-        assert_eq!(n_b3.hp, 500);
-        assert_eq!(n_feed.defense_override, Some(30 + 8 + 8 + 2));
-        assert_eq!(n_b3.defense_override, Some(30 + 8 + 2));
-        assert!((f2 - b2 - 0.25).abs() < 1e-5, "one +0.25 num2 row");
-        assert!((f3 - b3v * 0.8).abs() < 1e-5, "one ×0.8 num3 row");
+        let flags = TownEnvFlags::from_world(&w, false);
+        let both = flags.env(&w, &[], &[], false);
+        assert!(both.combat_book && both.combat_book_two, "both books fed");
+        let mut n_both = guide(0.0, 0.0, None);
+        let (num2, num3) = town_stat_bonuses(&mut n_both, guide_stats(), &both, false, false);
+        // `NPC.cs:53631-53644` (+250 lifeMax, +0.25 num2, ×0.8 num3, +8 def
+        // per book) and `:53655-53660` (downedBoss1: +0.05 num2, ×0.985
+        // num3, +2 def).
+        assert_eq!(n_both.max_hp, 750, "250 + 250 + 250");
+        assert_eq!(n_both.hp, 750, "the full-heal-on-growth (:53645-53648)");
+        assert_eq!(n_both.defense_override, Some(30 + 8 + 8 + 2), "def 48");
+        assert!((num2 - 1.55).abs() < 1e-5, "num2 {num2}");
+        assert!(
+            (num3 - 2.0f32 * 0.8 * 0.8 * 0.985).abs() < 1e-5,
+            "num3 {num3}"
+        );
+        // Volume two alone (`NPC.cs:53638-53644`) + EoC: 500 HP / def 40.
+        w.combat_book_was_used = false;
+        let flags2 = TownEnvFlags::from_world(&w, false);
+        let two_only = flags2.env(&w, &[], &[], false);
+        assert!(two_only.combat_book_two);
+        let mut n_two = guide(0.0, 0.0, None);
+        let (num2b, num3b) = town_stat_bonuses(&mut n_two, guide_stats(), &two_only, false, false);
+        assert_eq!(n_two.max_hp, 500, "the vol-two +250 (:53638-53644)");
+        assert_eq!(n_two.hp, 500);
+        assert_eq!(n_two.defense_override, Some(30 + 8 + 2), "def 40");
+        assert!((num2b - 1.30).abs() < 1e-5, "1 + 0.25 + 0.05, num2 {num2b}");
+        assert!(
+            (num3b - 2.0f32 * 0.8 * 0.985).abs() < 1e-5,
+            "num3 {num3b}"
+        );
     }
 
     /// WorldGen.SolidTile as the in-file callers invoke it
@@ -6613,6 +6675,11 @@ mod tests {
         // hook rebuilds the multiplier from the same formula.
         let flags = TownEnvFlags::from_world(&w, false).with_difficulty_override(&w, Some(1.0));
         assert!((flags.town_damage_multiplier - 1.5).abs() < 1e-5);
+        assert!(flags.expert_mode, "override 1.0 + FTW = Expert");
+        assert!(!flags.master_mode);
+        let master_flags =
+            TownEnvFlags::from_world(&w, false).with_difficulty_override(&w, Some(2.0));
+        assert!(master_flags.master_mode, "override 2.0 + FTW = Master");
     }
 
     /// c1139 — `Utils.ToTileCoordinates` (`Utils.cs:1891-1894`) is
@@ -6765,6 +6832,7 @@ mod tests {
             life: 250,
             life_max: 250,
             town_ai7: true,
+            town_npc: true,
             can_be_talked_to: true,
             close_door: false,
             has_buff_165: false,
@@ -6789,7 +6857,7 @@ mod tests {
     }
 
     /// F617 c1143 — `Entity.DirectionTo` is `Vector2.Normalize(Destination -
-    /// Center)` (`Entity.cs:203-206`): XNA computes `1f / (float)Math.Sqrt(x*x
+    /// Center)` (`Entity.cs:205-208`): XNA computes `1f / (float)Math.Sqrt(x*x
     /// + y*y)`, so a zero delta is `0 * +inf` = `(NaN, NaN)`. The aim guards
     /// (`aim_guard` `:55123-55126`, the Nurse's heal-bolt `is_nan` arm in
     /// `:55430-55459`) key on that NaN; returning `(0, 0)` disarmed them.
@@ -6836,6 +6904,7 @@ mod tests {
             life: 250,
             life_max: 250,
             town_ai7: true,
+            town_npc: true,
             can_be_talked_to: true,
             close_door: false,
             has_buff_165: false,

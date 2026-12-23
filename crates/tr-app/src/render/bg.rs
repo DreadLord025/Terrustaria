@@ -2181,6 +2181,8 @@ pub(crate) struct AmbiencePass<'a> {
     pub event_skies: &'a crate::event_skies::EventSkies,
     pub party_last: &'a mut f32,
     pub party_surface_px: f32,
+    /// `Main.gameMenu` (`PartySky.cs:182`).
+    pub party_game_menu: bool,
     /// W4-f39: the SlimeSky rides the same depth boundaries (the c39
     /// `draw_balloons_band` shape) — `None` outside the event.
     pub slime_sky: Option<&'a crate::slime_sky::SlimeSky>,
@@ -2860,6 +2862,14 @@ fn draw_party_band_min(r: &mut SpriteRenderer, p: &mut AmbiencePass<'_>, min_dep
     if *p.party_last <= min_depth {
         return;
     }
+    // The bg pass' logical view top-left and logical screen size
+    // (`PlayerInput.SetZoom_Background`, `Main.cs:63703`, `:63736-63737`).
+    let origin = p.ctx.camera - p.ctx.screen * 0.5 / p.ctx.zoom;
+    let inv = 1.0 / p.ctx.zoom;
+    let logical = Vec2::new(
+        (p.ctx.screen.x * inv) as i32 as f32,
+        (p.ctx.screen.y * inv) as i32 as f32,
+    );
     crate::event_skies::draw_balloons_band(
         r,
         p.event_skies,
@@ -2867,6 +2877,9 @@ fn draw_party_band_min(r: &mut SpriteRenderer, p: &mut AmbiencePass<'_>, min_dep
         p.ctx.camera,
         p.ctx.zoom,
         p.ctx.screen,
+        origin,
+        logical,
+        p.party_game_menu,
         p.ctx.color_of_the_skies,
         p.party_surface_px,
         min_depth,

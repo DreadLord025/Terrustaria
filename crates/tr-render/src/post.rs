@@ -56,7 +56,12 @@ pub struct FilterParams {
     pub direction: [f32; 2],
     /// `uScreenResolution` (`:147`) = `UnscaledScreenSize` (`:96`).
     pub screen_resolution: [f32; 2],
-    /// `uScreenPosition` (`:148`) = `UnscaledScreenPosition - offScreenRange` (`:148`).
+    /// `uScreenPosition` (`:148`): the port's scene target is unpadded
+    /// (surface-sized, unlike C#'s `offScreenRange`-padded target, `Main.cs:59802`),
+    /// so this carries the view's top-left world pixel directly — the
+    /// documented deviation from `UnscaledScreenPosition - offScreenRange`
+    /// (`:142,148`); `post.wgsl`'s `world_px` adds it to the uv-scaled
+    /// resolution.
     pub screen_position: [f32; 2],
     /// `uImageSize[1]` — image dims * scale (`:183`); the noise image is slot 0
     /// of the C# `_uAssetImages` array (textures 1..4 on the device).

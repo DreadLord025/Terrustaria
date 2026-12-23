@@ -3165,7 +3165,7 @@ impl Audio {
         // variance 0 (`SoundStyle.cs:42`), before the legacy gate.
         let draw = self.sound_style_random.next_float();
         let pitch_offset = sound::get_random_pitch(style.pitch_variance, draw);
-        self.npc_hit_play(cue, style, pitch_offset, 1.0, x, y, rng)
+        self.npc_hit_play(cue, style, pitch_offset, 1.0, x, y, None, rng)
     }
 
     /// c17769 — the `volumeScale`-carrying peer of
@@ -3192,7 +3192,7 @@ impl Audio {
         // variance 0 (`SoundStyle.cs:42`), before the legacy gate.
         let draw = self.sound_style_random.next_float();
         let pitch_offset = sound::get_random_pitch(style.pitch_variance, draw);
-        self.npc_hit_play(cue, style, pitch_offset, volume_scale, x, y, rng)
+        self.npc_hit_play(cue, style, pitch_offset, volume_scale, x, y, None, rng)
     }
 
     /// W4-g49 `58 InstrumentSound` — the int-overload instrument play
@@ -3376,12 +3376,37 @@ impl Audio {
             _ => return None,
         };
         let style = npc_sound_style(cue, "NPC_Hit_", 3)?;
-        self.npc_hit_play(cue, style, 0.0, 1.0, x, y, rng)
+        self.npc_hit_play(cue, style, 0.0, 1.0, x, y, None, rng)
+    }
+
+    /// `SoundEngine.PlaySound(3, pos)` whose case-3 pitch roll
+    /// `Main.rand.Next(-10, 11)` (`LegacySoundPlayer.cs:670`) was already
+    /// consumed at the call site (the EoC's `:20253`/`:20431` int-play sites:
+    /// the roll lands BEFORE the burst's dust/gore draws): plays with that
+    /// pre-rolled pitch — no second `Main.rand` draw (the
+    /// `play_npc_death_int_prepitched` convention).
+    pub fn play_npc_hit_int_prepitched(
+        &mut self,
+        style_num: i32,
+        x: f32,
+        y: f32,
+        pitch_roll: i32,
+        rng: &mut tr_core::unified_random::UnifiedRandom,
+    ) -> Option<&'static str> {
+        let (x, y) = (x.trunc(), y.trunc());
+        let cue = match style_num {
+            1 => "NPC_Hit_1",
+            _ => return None,
+        };
+        let style = npc_sound_style(cue, "NPC_Hit_", 3)?;
+        self.npc_hit_play(cue, style, 0.0, 1.0, x, y, Some(pitch_roll), rng)
     }
 
     /// The shared case-3 tail of both hit overloads: the attenuation gate
     /// (`LegacySoundPlayer.cs:369-436`), the case-3 maths (`:646-672`),
-    /// the slot Stop+re-create (`:663-667`) and the emit.
+    /// the slot Stop+re-create (`:663-667`) and the emit. `pre_pitched`
+    /// carries a pitch roll already drawn at the call site (`Some(roll)` =
+    /// no second draw).
     fn npc_hit_play(
         &mut self,
         cue: &'static str,
@@ -3390,6 +3415,7 @@ impl Audio {
         call_volume_scale: f32,
         x: f32,
         y: f32,
+        pre_pitched: Option<i32>,
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
         // AUDIT-3 c0441 — a case-42 hit is a style-façade play
@@ -3414,9 +3440,13 @@ impl Audio {
             (style.volume, pitch_offset.clamp(-1.0, 1.0))
         } else {
             let playing_57 = self.npc_hit_slots[57].as_ref().is_some_and(|s| !s.empty());
-            let (tweak, pitch) = sound::npc_hit_case3(style.style, playing_57, &mut |lo, hi| {
-                rng.next_range(lo, hi)
-            })?;
+            let (tweak, pitch) = if let Some(pre) = pre_pitched {
+                sound::npc_hit_case3(style.style, playing_57, &mut |_, _| pre)?
+            } else {
+                sound::npc_hit_case3(style.style, playing_57, &mut |lo, hi| {
+                    rng.next_range(lo, hi)
+                })?
+            };
             (
                 style.volume * tweak,
                 (pitch + pitch_offset).clamp(-1.0, 1.0),
@@ -4581,7 +4611,7 @@ impl Audio {
         };
         let style = npc_sound_style(cue, if sound_id == 3 { "NPC_Hit_" } else { "NPC_Killed_" }, sound_id as u8)?;
         if sound_id == 3 {
-            self.npc_hit_play(cue, style, 0.0, 1.0, x, y, rng)
+            self.npc_hit_play(cue, style, 0.0, 1.0, x, y, None, rng)
         } else {
             self.npc_death_play(cue, style, 0.0, 1.0, x, y, rng, None)
         }
@@ -5039,7 +5069,7 @@ impl Audio {
             let offset = pitch_offset + sound::get_random_pitch(style_def.pitch_variance, draw);
             let name = SFX_CUES.iter().map(|(n, _)| *n).find(|n| *n == cue)?;
             return if id == 3 {
-                self.npc_hit_play(name, style_def, offset, volume_scale, x, y, rng)
+                self.npc_hit_play(name, style_def, offset, volume_scale, x, y, None, rng)
             } else {
                 self.npc_death_play(name, style_def, offset, volume_scale, x, y, rng, None)
             };
@@ -5224,7 +5254,7 @@ impl Audio {
                         } else {
                             0.0
                         };
-                        return self.npc_hit_play(cue, sdef, pitch, scale, x, y, rng);
+                        return self.npc_hit_play(cue, sdef, pitch, scale, x, y, None, rng);
                     }
                 }
             }

@@ -181,21 +181,10 @@ impl Style30Env<'static> {
 
 /// `NPC.TargetClosest()` (`NPC.cs:77652-77666`) through the shared
 /// selection (`npc_target.rs`) — the single session player as slot 0,
-/// the stock aggro/no-aggro/tank values (the S1-D-3p convention).
+/// carrying the live `width`/`height`/`aggro`/`swing_active` and the
+/// per-kind `npcTypeNoAggro` flag.
 fn target_closest(npc: &mut Npc, world: &World, player: &Player) {
-    let cand = crate::npc_target::TargetCandidate {
-        active: true,
-        dead: player.dead,
-        ghost: false,
-        x: player.x,
-        y: player.y,
-        width: crate::player::WIDTH as i32,
-        height: crate::player::HEIGHT as i32,
-        aggro: 0,
-        item_animation: player.frame_inputs.swing_anim as i32,
-        npc_type_no_aggro: false,
-        tank_pet: None,
-    };
+    let cand = crate::npc_target::session_candidate_for(player, npc.kind);
     // The `EverLastingTicker` stamp's only reader is the unported
     // target-line fade — 0 until the caller migration (S1-D-3p).
     crate::npc_target::target_closest(npc, world, &[cand], true, 30, 0);
@@ -279,10 +268,11 @@ pub fn twin_time_left_scan(
 }
 
 /// One fixed step of the Retinazer (type 125) through the aiStyle-30
-/// arm (`NPC.cs:26405-27014`), ending with the `noTileCollide`
-/// integration (`NPC.cs:90494-90498` — `position += velocity`, no tile
-/// interaction; the `oldVelocity` capture + collide-flag reset ride the
-/// `UpdateCollision` tail convention, `:92538-92540`/`:92605-92607`).
+/// arm (`NPC.cs:26405-27014`), ending with `NPC.Update`'s unconditional
+/// X dead-band and the `noTileCollide` integration (`Npc::
+/// integrate_no_tile_collide`, `NPC.cs:91712-91741`). The scratch gore
+/// pool keeps callers without a live world pool (tests) on the same
+/// RNG stream; the dispatch uses [`retinazer_ai_with_gore`].
 /// The caller's `rng` is the `UpdateNPCs` stream; the draw order is the
 /// module header's list.
 pub fn retinazer_ai(
@@ -294,16 +284,29 @@ pub fn retinazer_ai(
     dust: &mut tr_core::particles::DustPool,
     dust_ctx: &tr_core::particles::SpawnCtx,
 ) {
+    let mut scratch = tr_core::gore::GorePool::new();
+    retinazer_ai_with_gore(npc, world, player, rng, env, dust, dust_ctx, &mut scratch);
+}
+
+/// [`retinazer_ai`] with the live `Main.gore` pool for the spin
+/// transition's six gores (`NPC.cs:26932-26937`); the style-axis dispatch
+/// passes the live world pool (the style31 shape).
+pub fn retinazer_ai_with_gore(
+    npc: &mut Npc,
+    world: &World,
+    player: &Player,
+    rng: &mut UnifiedRandom,
+    env: &Style30Env,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
+    gore: &mut tr_core::gore::GorePool,
+) {
     debug_assert_eq!(npc.kind, NpcKind::Retinazer);
-    ai_body(npc, world, player, rng, env, dust, dust_ctx);
+    ai_body(npc, world, player, rng, env, dust, dust_ctx, gore);
     // The C#'s `return`s leave `AI()` only — `NPC.Update`'s
-    // `noTileCollide` integration (`:90494-90498`) still runs.
-    npc.old_vx = npc.vx;
-    npc.old_vy = npc.vy;
-    npc.collide_x = false;
-    npc.collide_y = false;
-    npc.x += npc.vx;
-    npc.y += npc.vy;
+    // unconditional X dead-band (`NPC.cs:91712-91715`) and the
+    // `noTileCollide` integration (`:91735-91741`) still run.
+    npc.integrate_no_tile_collide(world);
 }
 
 /// The arm body proper — every `return` mirrors the C#'s `return` out
@@ -316,6 +319,7 @@ fn ai_body(
     env: &Style30Env,
     dust: &mut tr_core::particles::DustPool,
     dust_ctx: &tr_core::particles::SpawnCtx,
+    gore: &mut tr_core::gore::GorePool,
 ) {
     let (w, h) = npc.size();
     // `:26407-26410` — the invalid-target retarget.
@@ -615,19 +619,24 @@ fn ai_body(
             if npc.ai[0] == 3.0 {
                 npc.ai[2] = 0.0;
             } else {
-                // `:26746-26757` — the transition burst: the sounds
-                // (3, 15) are skipped. The gore bodies (143/7/6) are
-                // d55's, but every draw is consumed in C# order: per
-                // gore the 2 argument rolls (`:26749-26751`) then
-                // `Gore.NewGore`'s own 2 kicks (`Gore.cs:1327-1328`),
-                // 2 x 3 x 4 = 24, spawned into a scratch pool so the
-                // slots are dropped (the style-4 dust-only precedent).
-                let mut gore_pool = tr_core::gore::GorePool::new();
+                // `:26746-26757` (1.4.6.2 `:26929-26943`) — the transition
+                // burst: `PlaySound(3, x, y)` (`:26931`, the int hit overload,
+                // cue 3 -> NpcHit(1)), then the six gores (2 x {143, 7, 6})
+                // into the live pool (`:26932-26937`), then the 20 dusts,
+                // then `PlaySound(15, x, y, 0)` (`:26942` -> Roar(0)). Per
+                // gore the 2 argument rolls (`:26934-26936`) then
+                // `Gore.NewGore`'s own 2 kicks (`Gore.cs:1401-1402`),
+                // 2 x 3 x 4 = 24 draws.
+                npc.wants_sound.push(crate::npc::NpcSoundRequest {
+                    cue: crate::npc::NpcSoundCue::NpcHit(1),
+                    x: npc.x,
+                    y: npc.y,
+                });
                 for _ in 0..2 {
                     for gore_type in [143, 7, 6] {
                         let gx = rng.next_range(-30, 31) as f32 * 0.2;
                         let gy = rng.next_range(-30, 31) as f32 * 0.2;
-                        gore_pool.new_gore(
+                        gore.new_gore(
                             rng,
                             world,
                             glam::Vec2::new(npc.x, npc.y),
@@ -642,6 +651,11 @@ fn ai_body(
                 crate::npc_dust::twin_spin_burst(
                     npc.x, npc.y, w as i32, h as i32, rng, dust, dust_ctx, world,
                 );
+                npc.wants_sound.push(crate::npc::NpcSoundRequest {
+                    cue: crate::npc::NpcSoundCue::Roar(0),
+                    x: npc.x,
+                    y: npc.y,
+                });
             }
         }
         // `:26760` — the per-tick spin dust: the 2 argument draws then
@@ -661,9 +675,12 @@ fn ai_body(
     // `:26773-26775` — phase 3: the HitSound write (`:26958-26960`,
     // SoundID.NPCHit4) rides the phase-conditioned cue override in
     // `Npc::strike_hit_cue` (a04-s090-3, the Spazmatism shape); the
-    // damage/defense writes ride the overrides. C# reads the LIVE difficulty-scaled `defDamage`
-    // (`:18165`,`:18178`; expert doubles 45 → 90) and `defDefense` 10
-    // (`NPC.cs:10527-10528`): (int)(defDamage * 1.5), defDefense + 10.
+    // damage/defense writes ride the overrides. C# reads the LIVE
+    // difficulty-scaled `defDamage` (`:18165`,`:18178`; expert doubles
+    // 45 → 90, then the 125-126 tweak `NPC.cs:18427-18432` x0.85 gives
+    // round_bankers(90 * 0.85) = 76, so phase 3 writes (int)(76 * 1.5) = 114)
+    // and `defDefense` 10 (`NPC.cs:10527-10528`): (int)(defDamage * 1.5),
+    // defDefense + 10.
     let def_damage = npc
         .difficulty_damage
         .unwrap_or_else(|| npc.kind.contact_damage());

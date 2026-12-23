@@ -1,17 +1,17 @@
 //! W4-f37 doc-sweep — the Stylist's hair-restyle window STATE machine
 //! (`Main.OpenHairWindow`/`CancelHairWindow`/`BuyHairWindow`/`DrawHairWindow`,
-//! `Main.cs:43653-44138`). The window's DRAW (the HairStyleBack panel, the
+//! `Main.cs:44800-45293`). The window's DRAW (the HairStyleBack panel, the
 //! 15-cell style grid, the HSL slider rows, the Buy/Cancel labels) is the
 //! recorded M4-TOWN-17 deviation — this module ports the state transitions,
 //! the price read and the force-close gate, the `npc_ai_town` precedent
 //! (the machine lands unwired behind witnesses until the UI wave).
 //!
-//! Lane split: the scroll step (`hair_window_scroll`, `Main.cs:43726-43785`)
-//! and the cell pick (`hair_cell_pick`, `:44110-44119`) are W4-g22's pure
+//! Lane split: the scroll step (`hair_window_scroll`, `Main.cs:44873-44933`)
+//! and the cell pick (`hair_cell_pick`, `:45265-45275`) are W4-g22's pure
 //! fns (`main_sounds.rs`, its batch-2 census) — this module does NOT
 //! duplicate them; the grid/wheel wiring calls them when the UI lands. The
 //! open/cancel/buy cues (10/11/18) ride the existing `play_menu_sound` /
-//! `Audio::play("Coins")` seams. `Main.UnlockedMaxHair` (`:43695-43707`) is
+//! `Audio::play("Coins")` seams. `Main.UnlockedMaxHair` (`:44842-44854`) is
 //! DEAD CODE in the decompilation (definition only, zero callers — the
 //! window reads `AvailableHairstyles.Count`), so it stays unported.
 //!
@@ -52,7 +52,7 @@ pub fn stylist_hairstyles(
     list
 }
 
-/// `Main.OpenHairWindow` (`Main.cs:43653-43664`): the HSL bars reset to the
+/// `Main.OpenHairWindow` (`Main.cs:44800-44811`): the HSL bars reset to the
 /// −1 "seed on first draw" sentinel, the inventory closes, the chat text
 /// clears, the current hair style/colour latch into `oldHairStyle`/
 /// `oldHairColor`, the window opens and sound 10 plays. The port's
@@ -61,40 +61,42 @@ pub fn stylist_hairstyles(
 /// gate reads `npcShop != 0` and cancels, so the Stylist's shop and the
 /// window are mutually exclusive by the gate, not by the open).
 pub fn open(app: &mut App) {
-    app.hair_h_bar = -1.0; // `:43655`
-    app.hair_l_bar = -1.0; // `:43656`
-    app.hair_s_bar = -1.0; // `:43657`
-    app.inventory_open = false; // `:43658`
-    app.npc_chat_text.clear(); // `:43659`
+    app.hair_h_bar = -1.0; // `:44802`
+    app.hair_l_bar = -1.0; // `:44803`
+    app.hair_s_bar = -1.0; // `:44804`
+    app.inventory_open = false; // `:44805`
+    app.npc_chat_text.clear(); // `:44806`
     if let Some(p) = app.player.as_ref() {
-        app.old_hair_style = p.hair; // `:43660`
-        app.old_hair_color = p.hair_color; // `:43661`
+        app.old_hair_style = p.hair; // `:44807`
+        app.old_hair_color = p.hair_color; // `:44808`
     }
-    app.hair_window = true; // `:43662`
-    // `:43653-43664` touches none of the transient draw state: `hairStart`
-    // is written only inside `DrawHairWindow` (`:43734/43739/43758/43772/
-    // 43780/43784`) and `grabColorSlider` only on `!mouseLeft` (`:43990-43994`),
+    app.hair_window = true; // `:44809`
+    // `:44800-44811` touches none of the transient draw state: `hairStart`
+    // is written only inside `DrawHairWindow` (`:44882/44887/44906/44920/
+    // 44928/44932`) and `grabColorSlider` only on `!mouseLeft` (`:45139-45143`),
     // so a re-opened window keeps its (clamped) grid page.
-    crate::chest::play_menu_sound(app, 10); // `:43663`
+    crate::chest::play_menu_sound(app, 10); // `:44810`
 }
 
-/// `Main.CancelHairWindow` (`Main.cs:43666-43683`): restore the latched
+/// `Main.CancelHairWindow` (`Main.cs:44813-44830`): restore the latched
 /// style/colour, close the window, `SetTalkNPC(-1)` ONLY when the talked
 /// NPC is the Stylist (353), and sound 11 unless `quiet`. The port's
 /// `SetTalkNPC(-1)` is the `talk_npc = None` + `shop_mood = 1.0` pair (the
 /// `world_sim/npcs.rs:196-201` close convention — the mood latch resets).
-/// `ContentSamples.FixItemsUsingPlayerColours` (`:43681`) is the dye-item
-/// colour refresh, unported (no dye-item colour cache).
+/// `ContentSamples.FixItemsUsingPlayerColours` (`:44828`) is implicit: the
+/// port has no dye-item colour cache — `ui::slot::item_color` /
+/// `item::world_item_color` read the live player colours (269/270/271/
+/// 5104-5106/5136/5305) on every draw, so they are always current.
 pub fn cancel(app: &mut App, quiet: bool) {
     if !app.hair_window {
         return;
     }
     if let Some(p) = app.player.as_mut() {
-        p.hair = app.old_hair_style; // `:43670`
-        p.hair_color = app.old_hair_color; // `:43671`
+        p.hair = app.old_hair_style; // `:44817`
+        p.hair_color = app.old_hair_color; // `:44818`
     }
-    app.hair_window = false; // `:43672`
-    // `:43673-43676` — the Stylist-only talk close. batch-L: routed through
+    app.hair_window = false; // `:44819`
+    // `:44820-44823` — the Stylist-only talk close. batch-L: routed through
     // the `set_talk_npc` seam (resets BOTH latches — `shop_mood` + the g58
     // `shopping_settings` NotInShop, research/68 §6).
     if let Some(i) = app.talk_npc {
@@ -103,24 +105,24 @@ pub fn cancel(app: &mut App, quiet: bool) {
         }
     }
     if !quiet {
-        crate::chest::play_menu_sound(app, 11); // `:43679`
+        crate::chest::play_menu_sound(app, 11); // `:44826`
     }
 }
 
-/// `Main.BuyHairWindow` (`Main.cs:43685-43693`): sound 18, close the
+/// `Main.BuyHairWindow` (`Main.cs:44832-44840`): sound 18, close the
 /// window, `SetTalkNPC(-1)` (unconditional — the buy always ends the talk),
 /// `npcChatCornerItem = 0`. The bought style/colour STAY on the player (the
 /// cancel's restore is the only revert). The `NetMessage.SendData(4)`
-/// (`:43691`) is the MP player-sync, unported; `FixItemsUsingPlayerColours`
-/// (`:43692`) as above.
+/// (`:44838`) is the MP player-sync, unported; `FixItemsUsingPlayerColours`
+/// (`:44839`) is implicit as in `cancel` (live player colours, no cache).
 pub fn buy(app: &mut App) {
-    app.audio.play_single_voice("Coins", -1.0, -1.0); // `:43687` — sound 18 (d79 case-18 pool path, no draws/no Stop)
-    app.hair_window = false; // `:43688`
-    app.set_talk_npc(None); // `:43689` — SetTalkNPC(-1), both latches reset
-    // `:43690` — npcChatCornerItem = 0 (the port carries no corner item).
+    app.audio.play_single_voice("Coins", -1.0, -1.0); // `:44834` — sound 18 (d79 case-18 pool path, no draws/no Stop)
+    app.hair_window = false; // `:44835`
+    app.set_talk_npc(None); // `:44836` — SetTalkNPC(-1), both latches reset
+    // `:44837` — npcChatCornerItem = 0 (the port carries no corner item).
 }
 
-/// `Main.DrawHairWindow`'s force-close gate (`Main.cs:43711-43715`): the
+/// `Main.DrawHairWindow`'s force-close gate (`Main.cs:44858-44862`): the
 /// window cancels when the chat text is non-empty, the inventory opens, a
 /// chest opens, the shop opens (`npcShop != 0`), the talk ends
 /// (`talkNPC == -1`) or the Guide craft menu opens. The port's collapsed
@@ -138,12 +140,12 @@ pub fn force_close_gate(app: &mut App) -> bool {
         || app.talk_npc.is_none() // `talkNPC == -1`
         || app.crafting_open; // `Main.InGuideCraftMenu`
     if gate {
-        cancel(app, false); // `:43713` — the loud cancel
+        cancel(app, false); // `:44860` — the loud cancel
     }
     gate
 }
 
-/// `Main.DrawHairWindow`'s price block (`Main.cs:43786-43799`): the
+/// `Main.DrawHairWindow`'s price block (`Main.cs:44934-44948`): the
 /// style-change +100000 / colour-change +20000 adds, the Discount Card
 /// ×0.8 truncation, the mood multiply (truncates to int first) and the
 /// banker's /10000 round ×10000. The change flags read the LATCHED
@@ -155,12 +157,12 @@ pub fn restyle_price(app: &App) -> i64 {
     let Some(p) = app.player.as_ref() else {
         return 0;
     };
-    let style_changed = p.hair != app.old_hair_style; // `:43787`
-    let color_changed = p.hair_color != app.old_hair_color; // `:43791`
+    let style_changed = p.hair != app.old_hair_style; // `:44935`
+    let color_changed = p.hair_color != app.old_hair_color; // `:44939`
     crate::shop::hair_restyle_cost(
         style_changed,
         color_changed,
-        // `Main.cs:43799` reads the TALK latch (research/241 §4: "when it
+        // `Main.cs:44947` reads the TALK latch (research/241 §4: "when it
         // lands its read is the latch too" — the window IS live on this
         // tree, batch-L repoint).
         app.shopping_settings.price_adjustment,
@@ -168,21 +170,22 @@ pub fn restyle_price(app: &App) -> i64 {
     )
 }
 
-/// `Main.DrawHairWindow`'s Buy-label text (`Main.cs:43800-43852`): the
+/// `Main.DrawHairWindow`'s Buy-label text (`Main.cs:44949-45001`): the
 /// price's coin split into the `Lang.inter[15..18]` platinum/gold/silver/
 /// copper names (each non-zero denomination appends `"{n} {name} "`), then
 /// `GameUI.BuyWithValue` formats `"Buy ({0})"`; a zero price answers the
-/// bare `GameUI.Buy`. The `< 0 → 0` clamp (`:43808-43812`) is display-only
-/// (the charge at `:43978` is the unclamped `num11`). The trailing space
+/// bare `GameUI.Buy`. The `< 0 → 0` clamp (`:44957-44961`) is written back
+/// into `num11` (`num11 = num16`), so it governs BOTH the label and the
+/// `BuyItem(num11)` charge (`:45127`). The trailing space
 /// inside the parens is the C#'s `text2` build (each append ends `" "`).
 pub fn buy_label(app: &App) -> String {
-    let price = restyle_price(app).max(0); // `:43808-43812` display clamp
+    let price = restyle_price(app).max(0); // `:44957-44961` the num11 clamp
     if price == 0 {
-        return crate::lang::game_ui("Buy"); // `:43851`
+        return crate::lang::game_ui("Buy"); // `:44998-45001`
     }
     let mut num = price;
     let mut text2 = String::new();
-    // `:43813-43847` — the four denominations, each `>=` gate then subtract.
+    // `:44962-44996` — the four denominations, each `>=` gate then subtract.
     let platinum = num / 1_000_000;
     num -= platinum * 1_000_000;
     let gold = num / 10_000;
@@ -202,32 +205,32 @@ pub fn buy_label(app: &App) -> String {
     if copper > 0 {
         text2 += &format!("{} {} ", copper, crate::lang::inter(18));
     }
-    // `:43848` — `Language.GetTextValue("GameUI.BuyWithValue", text2)`.
+    // `:44997` — `Language.GetTextValue("GameUI.BuyWithValue", text2)`.
     crate::lang::text_args("GameUI.BuyWithValue", &[text2])
 }
 
-/// `Main.DrawHairWindow`'s HSL seeding + recompose (`Main.cs:43996-44092`):
+/// `Main.DrawHairWindow`'s HSL seeding + recompose (`Main.cs:45144-45247`):
 /// on the first slider frame the −1 bars seed from `rgbToHsl(hairColor)`;
 /// afterwards the bars drive `hairColor = hslToRgb(h, s, l)`. The luminosity
-/// bar floors at 0.15 (`num28 = 0.15f`, `:44066`): a grab stores
-/// `l = t * (1 - 0.15) + 0.15` (`:44089`). The port reuses the menu's
+/// bar floors at 0.15 (`num29 = 0.15f`, `:45218`): a grab stores
+/// `l = t * (1 - 0.15) + 0.15` (`:45243`). The port reuses the menu's
 /// `seed_hsl_bars`/`recompose_sel_color` shape (`menu/mod.rs:1026-1048`)
 /// through the `ui::color` fns; the slider DRAG itself is the UI wave's
-/// (the `ui::sliders::color_sliders_update` seam, `Main.cs:51102-51284`'s
+/// (the `ui::sliders::color_sliders_update` seam, `Main.cs:52489-52668`'s
 /// twin — the hair window's rows are the same grab semantics).
 pub fn seed_and_recompose(app: &mut App) {
     let Some(p) = app.player.as_ref() else {
         return;
     };
     let sel = [p.hair_color[0], p.hair_color[1], p.hair_color[2], 255];
-    // `:44001-44007` — the −1 sentinel seeds from the current colour.
+    // `:45150-45156` — the −1 sentinel seeds from the current colour.
     if app.hair_h_bar == -1.0 || app.hair_s_bar == -1.0 || app.hair_l_bar == -1.0 {
         let (h, s, l) = crate::ui::color::rgb_to_hsl(sel);
         app.hair_h_bar = h as f32;
         app.hair_s_bar = s as f32;
         app.hair_l_bar = l as f32;
     }
-    // `:44091-44092` — `selColor = hslToRgb(hBar, sBar, lBar)`, then
+    // `:45246-45247` — `selColor = hslToRgb(hBar, sBar, lBar)`, then
     // `player.hairColor = selColor`.
     let c = crate::ui::color::hsl_to_rgb(
         app.hair_h_bar as f64,
@@ -240,11 +243,11 @@ pub fn seed_and_recompose(app: &mut App) {
     }
 }
 
-/// `Main.DrawHairWindow`'s Buy/Cancel click tail (`Main.cs:43974-43989`):
+/// `Main.DrawHairWindow`'s Buy/Cancel click tail (`Main.cs:45123-45138`):
 /// on the left press edge, the Buy hover charges `BuyItem(num11)` and a
 /// successful buy routes to `BuyHairWindow`; the Cancel hover routes to
 /// `CancelHairWindow`. The Buy focus is armed only for `num11 > 0`
-/// (`:43860-43874`), so a zero-price label is not clickable. The port's
+/// (`:45009-45013`), so a zero-price label is not clickable. The port's
 /// `BuyItem` is the aggregate-purse gate (`self.coins >= price`, the
 /// recorded coin model) — the charge deducts and the buy closes the window.
 /// Returns true when a click fired.
@@ -253,18 +256,18 @@ pub fn buy_cancel_click(app: &mut App, left_edge: bool) -> bool {
         return false;
     }
     if app.hair_buy_hover {
-        // `:43860` — the buy label is focusable only for `num11 > 0`;
-        // `:43978` — `BuyItem(num11)`: the purse gate then the charge.
+        // `:45009` — the buy label is focusable only for `num11 > 0`;
+        // `:45127` — `BuyItem(num11)`: the purse gate then the charge.
         let price = restyle_price(app);
         if price > 0 && app.coins >= price as u64 {
             app.coins -= price as u64;
-            buy(app); // `:43980`
+            buy(app); // `:45129`
             return true;
         }
         return false; // the purse refused — the window stays open
     }
     if app.hair_cancel_hover {
-        cancel(app, false); // `:43986`
+        cancel(app, false); // `:45135`
         return true;
     }
     false
@@ -289,7 +292,7 @@ mod tests {
         app
     }
 
-    /// `OpenHairWindow` (`:43653-43664`): the bars reset to −1, the
+    /// `OpenHairWindow` (`:44800-44811`): the bars reset to −1, the
     /// inventory closes, the chat clears, the style/colour latch, the
     /// window opens, sound 10.
     #[test]
@@ -311,7 +314,7 @@ mod tests {
         assert_eq!(app.audio.played_count(), before + 1, "sound 10");
     }
 
-    /// `CancelHairWindow` (`:43666-43683`): the style/colour restore, the
+    /// `CancelHairWindow` (`:44813-44830`): the style/colour restore, the
     /// window closes, the Stylist talk ends (mood latch 1.0), sound 11.
     /// A non-Stylist talk is NOT closed by the cancel.
     #[test]
@@ -346,7 +349,7 @@ mod tests {
         assert_eq!(app3.talk_npc, Some(0), "the Guide talk stays");
     }
 
-    /// `BuyHairWindow` (`:43685-43693`): sound 18, the window closes, the
+    /// `BuyHairWindow` (`:44832-44840`): sound 18, the window closes, the
     /// talk ends unconditionally, the bought style STAYS.
     #[test]
     fn the_buy_keeps_the_style_and_ends_the_talk() {
@@ -364,7 +367,7 @@ mod tests {
         assert_eq!(app.audio.played_count(), before + 1, "sound 18");
     }
 
-    /// The force-close gate (`:43711-43715`): each of the six conditions
+    /// The force-close gate (`:44858-44862`): each of the six conditions
     /// cancels the window; a live Stylist talk with no overlay keeps it.
     #[test]
     fn the_force_close_gate_cancels_on_each_condition() {
@@ -390,7 +393,7 @@ mod tests {
         }
     }
 
-    /// The price block (`:43786-43799`): the style/colour change flags read
+    /// The price block (`:44934-44948`): the style/colour change flags read
     /// the latch, the mood multiply and the banker's round. The f32-bits
     /// vectors are `shop::hair_restyle_cost`'s own witnesses; this pins the
     /// flag resolution + the latch read.
@@ -417,7 +420,7 @@ mod tests {
         assert_eq!(restyle_price(&app), 90000);
     }
 
-    /// The Buy label (`:43800-43852`): the coin split + the BuyWithValue
+    /// The Buy label (`:44949-45001`): the coin split + the BuyWithValue
     /// format, the zero price answers the bare Buy.
     #[test]
     fn the_buy_label_splits_the_coins_and_formats() {
@@ -436,7 +439,7 @@ mod tests {
         assert_eq!(buy_label(&app), "Buy (10 gold )");
     }
 
-    /// The HSL seed/recompose (`:44001-44092`): the −1 bars seed from the
+    /// The HSL seed/recompose (`:45150-45247`): the −1 bars seed from the
     /// current colour, the recompose writes the hair tint back.
     #[test]
     fn the_hsl_seed_and_recompose_round_trips() {
@@ -454,7 +457,7 @@ mod tests {
         assert!((l as f32 - app.hair_l_bar).abs() < 1e-3);
     }
 
-    /// The Buy/Cancel click tail (`:43974-43989`): the Buy hover charges
+    /// The Buy/Cancel click tail (`:45123-45138`): the Buy hover charges
     /// the purse and closes; a short purse refuses; the Cancel hover
     /// restores.
     #[test]

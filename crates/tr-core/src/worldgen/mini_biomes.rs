@@ -79,11 +79,12 @@ use crate::world::World;
 use std::collections::BTreeSet;
 
 /// `WorldGen.SolidTile` (`WorldGen.cs:70872-70893`) — the same fold the
-/// `evil` pass's copy carries (out-of-bounds reads as solid, no
+/// `evil` pass's copy carries (out-of-bounds reads as not solid: the C#
+/// index throw is caught and returns false, `:70889-70892`; no
 /// `tileSolidTop`, no half-brick, no slope).
 pub(crate) fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
-        return true;
+        return false;
     };
     if (t.kind == 190 && !world.tile_solid_190) || (t.kind == 192 && !world.tile_solid_192) {
         return false;
@@ -153,6 +154,11 @@ fn put(world: &mut World, x: i32, y: i32, kind: u16) {
     if t.wall == 0 {
         t.wall_frame = 0;
     }
+    // `Clear(~(Wiring | Actuator))` also runs `ClearBlockPaintAndCoating`
+    // and `ClearWallPaintAndCoating` (`Tile.cs:759-766`, `:904-916`): the
+    // block Echo coating and the wall paint/Glow/Echo coating live in
+    // `World::extras` bit 0x20 and bits 0x1F/0x40/0x80.
+    world.set_extras_at(i, 0);
 }
 
 /// `Actions.SetTileKeepWall` (`Actions.cs:272-307`): saves the wall and the
@@ -174,6 +180,11 @@ fn set_tile_keep_wall(world: &mut World, x: i32, y: i32, kind: u16) {
         t.wall = wall;
         t.wall_frame = wall_frame;
     }
+    // `Clear(~(Wiring | Actuator))` clears the block Echo coating and the
+    // wall paint/Glow/Echo coating (`Tile.cs:759-766`, `:904-916`), stored
+    // in `World::extras` in the port.
+    let idx = world.index(x, y);
+    world.set_extras_at(idx, 0);
 }
 
 /// `Shapes.Circle` (`Shapes.cs:9-50`): the row walk — for each row the
@@ -1593,9 +1604,8 @@ fn age_room_mushroom(
 }
 
 /// `WorldGen.SetupStatueList` (`WorldGen.cs:4353-4392`): the 44 base
-/// `(105, style)` rows with the two overrides (34 → the jug 349 style 0,
-/// 43 → the jug 349 style 0, 43 → style 50), then the 29 appended styles — 73
-/// entries, verbatim order.
+/// `(105, i)` rows with the two overrides (34 → (349, 0), 43 → (105, 50)),
+/// then the 29 appended styles — 73 entries, verbatim order.
 const STATUE_LIST: [(u16, i32); 73] = [
     (105, 0), (105, 1), (105, 2), (105, 3), (105, 4), (105, 5), (105, 6), (105, 7),
     (105, 8), (105, 9), (105, 10), (105, 11), (105, 12), (105, 13), (105, 14), (105, 15),
@@ -1615,7 +1625,7 @@ struct HousePainting {
     style: i32,
 }
 
-/// `WorldGen.RandHousePicture` (`WorldGen.cs:35709-35836`).
+/// `WorldGen.RandHousePicture` (`WorldGen.cs:35709-35876`).
 fn rand_house_picture(r: &mut super::Rng) -> HousePainting {
     let mut num = r.range(0, 4);
     if num >= 3 && r.range(0, 2) != 0 {
@@ -1734,6 +1744,9 @@ fn clear_tile_and_paint_slope(world: &mut World, x: i32, y: i32) {
             | crate::tile::FLAG_HALF_BRICK
             | crate::tile::FLAG_FULLBRIGHT);
     }
+    // `ClearBlockPaintAndCoating` (`Tile.cs:904-909`) also clears the Echo
+    // coating (`invisibleBlock`), stored in `World::extras` in the port.
+    world.set_invisible_block(x, y, false);
 }
 
 /// The frame-important boot bit update (`Main.tileFrameImportant`,
@@ -1748,8 +1761,8 @@ fn house_mark_important(world: &mut World, kind: u16) {
 
 /// `WorldGen.PlaceTile`'s platform arm 19 (`WorldGen.cs:60818-60822`): the
 /// prologue bounds/empty gate (`Main.tileSolid[19]` is true, `Main.cs:8179`),
-/// the inactive-anchor `Tile.Clear(Tile | TilePaint | Slope)`, then
-/// `frameY = 18 * style`, active, kind 19.
+/// the inactive-anchor `Tile.Clear(Tile | TilePaint | Slope)`
+/// (`WorldGen.cs:60070-60073`), then `frameY = 18 * style`, active, kind 19.
 fn place_platform_action(world: &mut World, x: i32, y: i32, style: i32) {
     if x < 0 || y < 0 || x >= world.width || y >= world.height {
         return;
@@ -1769,6 +1782,9 @@ fn place_platform_action(world: &mut World, x: i32, y: i32, style: i32) {
     t.frame_y = (18 * style) as i16;
     t.flags |= FLAG_ACTIVE;
     t.kind = 19;
+    // `Tile.Clear(Tile | TilePaint | Slope)`'s `ClearBlockPaintAndCoating`
+    // (`Tile.cs:904-909`) clears the Echo coating (`invisibleBlock`).
+    world.set_invisible_block(x, y, false);
 }
 
 /// `WorldGen.PlaceDoor` (`WorldGen.cs:32083-32115`): the two-anchor ceiling/
@@ -1904,8 +1920,8 @@ fn place_stairs(
             }
             // `Actions.Clear()` → `Tile.ClearEverything` then
             // `Actions.PlaceWall(WallType)` (`Actions.cs:146-153`, `:524-549`).
+            super::desert_entrances::clear_everything(world, x, by);
             if let Some(t) = world.tile_mut(x, by) {
-                *t = Tile::default();
                 t.wall = wall_type;
             }
             place_platform_action(world, x, by, platform_style);
@@ -2023,16 +2039,28 @@ fn place_platforms(
                 continue;
             }
             // `Actions.ClearMetadata` (`Tile.cs:261-270`): zero liquid,
-            // flags/headers and frames, keeping the kind, wall and wall
-            // frames.
+            // headers and frames — `bTileHeader2/3` zero `wallFrameX/Y` and
+            // the frame numbers, `bTileHeader` zeroes the wall paint and the
+            // coating, `sTileHeader` zeroes the wires — keeping only the
+            // kind and the wall.
             if let Some(t) = world.tile_mut(x, py) {
                 let kind = t.kind;
                 let wall = t.wall;
-                let wall_frame = t.wall_frame;
                 *t = Tile::default();
                 t.kind = kind;
                 t.wall = wall;
-                t.wall_frame = wall_frame;
+            }
+            let idx = world.index(x, py);
+            world.set_frame_number(idx, 0);
+            world.set_wall_frame_number(idx, 0);
+            world.set_extras_at(idx, 0);
+            for color in [
+                crate::wiring::WireColor::Red,
+                crate::wiring::WireColor::Blue,
+                crate::wiring::WireColor::Green,
+                crate::wiring::WireColor::Yellow,
+            ] {
+                world.wires.set(x, py, color, false);
             }
             place_platform_action(world, x, py, platform_style);
         }

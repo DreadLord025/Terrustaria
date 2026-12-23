@@ -150,17 +150,18 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// serialized either; `frame_world`'s seed-pinned re-roll restores the same
 /// values), and the v<=23 reader keeps the old row-major layout.
 ///
-/// **Not** in this version, and why: the TownManager rooms
-/// (`WorldFile.cs:3447-3451`), the bestiary sights/chats
-/// (`Bestiary.Sights`/`Chats`) and the CreativePowers table live on the
-/// App side in this port (`tr-app/src/town.rs`, `bestiary.rs`, `creative.rs`),
-/// and `tr-core` cannot see them — they need a `WorldSide` twin on the app's
-/// save path, which is the recorded M6-SAVE-1b remainder. `Main.weatherCounter`
-/// is re-armed on every load (`WorldFile.cs:777`), so it is intentionally not a
-/// file field (L1-7 closes the live re-arm instead). The vanilla's own
-/// file-absent temps (`_tempSandstorm*`/`_tempParty*`/`_tempLanternNight*` - no
-/// writer or loader site in `WorldFile.cs`) reset on load by design, so the
-/// port saves none of them either (S1-J-7).
+/// The App-side tables that used to be missing all ride `WorldSide` now: the
+/// per-world Journey powers (v20 `creative_powers`), the TownManager rooms
+/// (`WorldFile.cs:3447-3451`, v28 `town_rooms`) and the bestiary sights/chats
+/// (`SaveBestiary` `WorldFile.cs:3458-3462`, v28 `bestiary_sights`/
+/// `bestiary_chats`), each filled and restored by the app save path
+/// (`tr-app/src/app/saveglue.rs`, `tr-app/src/app/mod.rs`).
+/// `Main.weatherCounter` is re-armed on every load (`WorldFile.cs:777`), so it
+/// is intentionally not a file field (L1-7 closes the live re-arm instead).
+/// The `SaveWorldFlags` event snapshot (`_tempSandstorm*`/`_tempParty*`/
+/// `_tempLanternNight*`, `WorldFile.cs:1378-1389`, `:1398-1401`) is written
+/// both by the C# and by the port's v23 `write_flags_v23`/`read_flags_v23`
+/// tail (S1-J-7).
 /// The on-disk format version. v24 has always carried the 115-byte v18 UNION
 /// head: the 107-byte batch-M layout never shipped, so the head is not gated
 /// on a separate sentinel/version (the seven v18 witnesses pin 115).
@@ -354,8 +355,9 @@ pub fn default_world_dir() -> Option<PathBuf> {
 /// single spaces, and the key is stored lower-cased. The `=` form is **not** a
 /// key/value separator in the C# (the whole token becomes a different key), and
 /// a key with no value maps to the empty string. A duplicate key throws in the
-/// C# `Dictionary.Add`; the port keeps the first occurrence rather than aborting
-/// the shell.
+/// C# `Dictionary.Add` (`Program.cs:187` leaves it uncaught, so the game
+/// aborts); the port keeps the first occurrence rather than aborting the
+/// shell — the deviation is recorded in `docs/ANALYSIS.md`.
 fn savedirectory_override() -> Option<PathBuf> {
     savedirectory_from_args(std::env::args_os().skip(1))
 }
@@ -369,7 +371,8 @@ where
     use std::ffi::{OsStr, OsString};
 
     fn commit(key: &str, value: &OsStr, out: &mut Option<PathBuf>) {
-        // `Utils.cs:193`/`:210`: `dictionary.Add(text.ToLower(), text2)`.
+        // `Utils.cs:193`/`:210`: `dictionary.Add(text.ToLower(), text2)`. A
+        // duplicate key aborts the C#; the port keeps the first (docs/ANALYSIS.md).
         if key.to_lowercase() == "-savedirectory" && out.is_none() {
             *out = Some(PathBuf::from(value.to_os_string()));
         }
@@ -4996,7 +4999,7 @@ mod tests {
             Some(PathBuf::from("E:\\w"))
         );
         // Duplicate keys throw in the C# `Dictionary.Add`; the port keeps
-        // the first (documented on `savedirectory_override`).
+        // the first (documented on `savedirectory_override`, `docs/ANALYSIS.md`).
         assert_eq!(
             savedirectory_from_args(os_args(&["-savedirectory", "A", "-savedirectory", "B"])),
             Some(PathBuf::from("A"))

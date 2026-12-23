@@ -14,9 +14,9 @@
 //! (69/73/74/83/84/93, then 94/101/102/103/116/120).
 //!
 //! Shape: the kinds ARE in `NpcKind` (the roster waves landed) and are
-//! dispatched live from `npc.rs::find_frame` (`npc.rs:22613-22624`),
+//! dispatched live from `npc.rs::find_frame_inner` (its 12 `NpcKind` arms),
 //! which routes each of these `NpcKind`s to `Npc::find_frame_wave_low2`
-//! (`npc.rs:35807-35827`, the copy-in/copy-out bridge). The frame
+//! (the copy-in/copy-out bridge in `npc.rs`). The frame
 //! machines stay pure functions over a small [`FrameState`]/
 //! [`FrameInput`] pair — the `npc_findframe_a.rs` / `npc_findframe_b.rs`
 //! (S1-D-3 waves A/B) / `npc_findframe_mid1.rs` (W4-d46) precedent. The
@@ -30,7 +30,7 @@
 //! C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
 //! `NPC.cs:67558`) cancels out of every comparison, exactly as in
 //! `npc.rs::find_frame`'s existing arms. The per-kind row counts are
-//! `Main.npcFrameCount` (`Main.cs:67082`'s 697-entry initializer), counted
+//! `Main.npcFrameCount` (`Main.cs:2047-2119`'s 697-entry initializer), counted
 //! entry-by-entry in [`FindFrameLow2Kind::frame_count`] and cross-checked
 //! against the port's own `render/entities.rs::NPC_FRAME_COUNT` table.
 //!
@@ -40,7 +40,7 @@
 //!   (`NPC.cs:69541-70398`) — the port's fighter machines do not model
 //!   them (the `npc_findframe_b.rs::humanoid_fighter_frame` precedent);
 //!   the 73/120 fighters' turn counter leaves `ai[0]` at 0/1
-//!   (`NPC.cs:57381-57397`). Both are aiStyle-3 fighters with NO
+//!   (`NPC.cs:58059-58075`). Both are aiStyle-3 fighters with NO
 //!   `townNPC` row (`NPC.cs:9772-9786`/`:10493-10505`), so
 //!   `num57 = ExtraFramesCount` never applies (`isLikeATownNPC` is
 //!   `townNPC || type == 453`, `:6887-6897`); the 120's `:70562`
@@ -121,30 +121,30 @@ impl FindFrameLow2Kind {
     }
 
     /// `Main.npcFrameCount[type]` — the row counts counted entry-by-entry
-    /// out of the 697-entry initializer (`Main.cs:67082-67153`; entry
-    /// `type` sits on line `67084 + type / 10`, slot `type % 10`),
+    /// out of the 697-entry initializer (`Main.cs:2047-2119`; entry
+    /// `type` sits on line `2049 + type / 10`, slot `type % 10`),
     /// cross-checked against `render/entities.rs::NPC_FRAME_COUNT`.
     pub fn frame_count(self) -> u32 {
         match self {
-            // Main.cs:67090 (entries 60-69): 69 = 5.
+            // Main.cs:2055 (entries 60-69): 69 = 5.
             Self::Antlion => 5,
-            // Main.cs:67091 (entries 70-79): 73 = 16, 74 = 5.
+            // Main.cs:2056 (entries 70-79): 73 = 16, 74 = 5.
             Self::GoblinScout => 16,
             Self::Bird => 5,
-            // Main.cs:67092 (entries 80-89): 83/84 = 6.
+            // Main.cs:2057 (entries 80-89): 83/84 = 6.
             Self::CursedHammer => 6,
             Self::EnchantedSword => 6,
-            // Main.cs:67093 (entries 90-99): 93 = 4, 94 = 3.
+            // Main.cs:2058 (entries 90-99): 93 = 4, 94 = 3.
             Self::GiantBat => 4,
             Self::Corruptor => 3,
-            // Main.cs:67094 (entries 100-109): 101 = 5, 102 = 6,
+            // Main.cs:2059 (entries 100-109): 101 = 5, 102 = 6,
             // 103 = 7.
             Self::Clinger => 5,
             Self::AnglerFish => 6,
             Self::GreenJellyfish => 7,
-            // Main.cs:67095 (entries 110-119): 116 = 6.
+            // Main.cs:2060 (entries 110-119): 116 = 6.
             Self::TheHungryII => 6,
-            // Main.cs:67096 (entries 120-129): 120 = 15.
+            // Main.cs:2061 (entries 120-129): 120 = 15.
             Self::ChaosElemental => 15,
         }
     }
@@ -152,8 +152,8 @@ impl FindFrameLow2Kind {
 
 /// The `cs_id`-keyed vanilla-id seam (the W4-d46 mid-1 precedent): map a
 /// kind's vanilla `NPC.type` onto its slice-2 machine. There is no
-/// production caller — the live bridge (`Npc::find_frame_wave_low2`,
-/// `npc.rs:35807-35827`) keys on `NpcKind`, not `cs_id` — so only the
+/// production caller — the live bridge (`Npc::find_frame_wave_low2`)
+/// keys on `NpcKind`, not `cs_id` — so only the
 /// tests exercise this map.
 pub fn find_frame_kind_for_cs_id(cs_id: u16) -> Option<FindFrameLow2Kind> {
     match cs_id {
@@ -180,8 +180,8 @@ pub fn find_frame_kind_for_cs_id(cs_id: u16) -> Option<FindFrameLow2Kind> {
 pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
     pub row: u32,
-    /// `NPC.frameCounter`.
-    pub counter: f32,
+    /// `NPC.frameCounter` (C# `double`).
+    pub counter: f64,
     /// `NPC.spriteDirection` (±1).
     pub sprite_dir: i32,
     /// `NPC.rotation` — only the tilt arms (74/93/116) write it.
@@ -452,12 +452,12 @@ pub fn find_frame_low2(kind: FindFrameLow2Kind, s: &mut FrameState, i: &FrameInp
             // `:75040-75049`.
             if i.vx > 0.0 {
                 s.sprite_dir = 1;
-                s.rotation = i.vy.atan2(i.vx);
+                s.rotation = (i.vy as f64).atan2(i.vx as f64) as f32;
             }
             if i.vx < 0.0 {
                 s.sprite_dir = -1;
                 // The original adds the literal `3.14f`, not PI.
-                s.rotation = i.vy.atan2(i.vx) + 3.14;
+                s.rotation = ((i.vy as f64).atan2(i.vx as f64) as f32) + 3.14;
             }
             // `:75050-75059`.
             s.counter += 1.0;
@@ -482,50 +482,33 @@ pub fn find_frame_low2(kind: FindFrameLow2Kind, s: &mut FrameState, i: &FrameInp
     }
 }
 
-/// The humanoid-group fighter walk (`NPC.cs:69513-70570`) for this
-/// slice's non-town members (73/120): the grounded flip
-/// (`:69526-69539` — only `direction` ±1 writes), the idle snap
-/// (`:70430-70434` — row 0; neither member is the 140/489 idle-row-1
-/// pair), the `|vx| * 2 + 1` accumulator stepping every > 6 over rows
-/// 2..count-1 (`:70467-70499` — `num108` = 6, `num109` = row 2,
-/// `num57` = 0), and the airborne row 1 (`:70559-70560`) → the
-/// `:70562-70565` pin-0 tail for the 120 (`air_row0`). The town
-/// `ai[0]` pose zones (`:69541-70398`) are unreachable for these
-/// aiStyle-3 fighters (`NPC.cs:57381-57397`) and are not carried —
-/// the `npc_findframe_b.rs::humanoid_fighter_frame` precedent.
+/// Delegates the humanoid-group fighter walk (`NPC.cs:69513-70570`) for
+/// this slice's non-town members (73/120) to the wave-B keep-one helper
+/// `npc_findframe_b.rs::humanoid_fighter_frame` (`idle_row1 = false`:
+/// row 0; neither member is the 140/489 idle-row-1 pair; `num57` = 0;
+/// the 120's `:70562-70565` pin-0 tail rides `air_row0`). The town
+/// `ai[0]` pose zones (`NPC.cs:69541-70398`) are unreachable for these
+/// aiStyle-3 fighters (`NPC.cs:58059-58075`) and are not carried.
+/// Re-seeds the f64 `counter` (`NPC.frameCounter` is a C# `double`).
 fn humanoid_fighter_low2(s: &mut FrameState, i: &FrameInput, count: u32, air_row0: bool) {
-    if i.vy == 0.0 {
-        if i.direction == 1 {
-            s.sprite_dir = 1;
-        }
-        if i.direction == -1 {
-            s.sprite_dir = -1;
-        }
-        if i.vx == 0.0 {
-            // `NPC.cs:70430-70434`.
-            s.row = 0;
-            s.counter = 0.0;
-        } else {
-            // `NPC.cs:70467-70499` — the floor, the |vx| * 2 add THEN
-            // the ++, the > 6 step, the wrap (num57 = 0).
-            if s.row < 2 {
-                s.row = 2;
-            }
-            s.counter += i.vx.abs() * 2.0;
-            s.counter += 1.0;
-            if s.counter > 6.0 {
-                s.row += 1;
-                s.counter = 0.0;
-            }
-            if s.row >= count {
-                s.row = 2;
-            }
-        }
-    } else {
-        // `NPC.cs:70559-70565`: the group's air row 1, then the pin.
-        s.counter = 0.0;
-        s.row = if air_row0 { 0 } else { 1 };
-    }
+    let bi = crate::npc_findframe_b::FrameInput {
+        vx: i.vx,
+        vy: i.vy,
+        direction: i.direction,
+        wet: i.wet,
+        ai: i.ai,
+    };
+    let mut bs = crate::npc_findframe_b::FrameState {
+        row: s.row,
+        counter: s.counter,
+        sprite_dir: s.sprite_dir,
+        rotation: s.rotation,
+    };
+    crate::npc_findframe_b::humanoid_fighter_frame(&mut bs, &bi, count, air_row0, false);
+    s.row = bs.row;
+    s.counter = bs.counter;
+    s.sprite_dir = bs.sprite_dir;
+    s.rotation = bs.rotation;
 }
 
 #[cfg(test)]
@@ -547,7 +530,7 @@ mod tests {
     }
 
     /// The batch-1 `Main.npcFrameCount` rows, counted entry-by-entry
-    /// out of the `Main.cs:67082` initializer (the line/slot arithmetic
+    /// out of the `Main.cs:2047-2119` initializer (the line/slot arithmetic
     /// in `frame_count`'s doc).
     #[test]
     fn the_batch_1_frame_counts_match_the_main_initializer() {
@@ -605,6 +588,21 @@ mod tests {
         s.counter = 6.0;
         find_frame_low2(FindFrameLow2Kind::GoblinScout, &mut s, &i);
         assert_eq!(s.row, 2);
+    }
+
+    /// The fighter walk counter is the C# `double` (`NPC.cs:6499`): at
+    /// `vx = 0.1f` the 5th tick reaches 6.0000000149 > 6 and steps
+    /// (an f32 accumulator lands on exactly 6.0 and steps on tick 6).
+    #[test]
+    fn the_goblin_scout_walk_counter_is_double() {
+        let mut s = FrameState::default();
+        let i = input(0.1, 0.0);
+        let mut rows = Vec::new();
+        for _ in 0..6 {
+            find_frame_low2(FindFrameLow2Kind::GoblinScout, &mut s, &i);
+            rows.push(s.row);
+        }
+        assert_eq!(rows, [2, 2, 2, 2, 3, 3]);
     }
 
     /// The Goblin Scout's idle row 0 + air row 1 (`NPC.cs:70430-70434`,
@@ -831,7 +829,7 @@ mod tests {
         }
         assert_eq!(rows, [0, 0, 0, 0, 1, 1, 1, 1, 1, 2]);
         assert_eq!(s.sprite_dir, 1);
-        assert_eq!(s.rotation, 2.0f32.atan2(2.0));
+        assert_eq!(s.rotation, (2.0f64).atan2(2.0) as f32);
         // vx < 0: the -1 face + the 3.14f literal.
         find_frame_low2(FindFrameLow2Kind::TheHungryII, &mut s, &input(-2.0, 0.0));
         assert_eq!(s.sprite_dir, -1);
@@ -906,5 +904,18 @@ mod tests {
         ] {
             assert_eq!(find_frame_kind_for_cs_id(id), None, "id {id}");
         }
+    }
+
+    /// Audit 4 c12258/c12259: the fighter walk counter accumulates in
+    /// f64 (C# `NPC.frameCounter` is `double`, `NPC.cs:6499`,
+    /// `:70467-70468`): at vx 0.1f the double sum is 6.0000000149 on
+    /// tick 5 (> 6 → step), where an f32 accumulator sits at exactly
+    /// 6.0 and steps a tick late. Both the 73 and the 120 ride the
+    /// delegated `npc_findframe_b::humanoid_fighter_frame`.
+    #[test]
+    fn the_fighter_walk_steps_on_tick_five_at_tenth_velocity() {
+        let five = |kind| rows_over(kind, input(0.1, 0.0), 5);
+        assert_eq!(five(FindFrameLow2Kind::GoblinScout), [2, 2, 2, 2, 3]);
+        assert_eq!(five(FindFrameLow2Kind::ChaosElemental), [2, 2, 2, 2, 3]);
     }
 }

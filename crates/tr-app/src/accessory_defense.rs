@@ -68,7 +68,7 @@ pub fn apply_defense_accessories(p: &mut Player) {
         if !p.is_item_slot_unlocked_and_usable(slot) {
             continue; // `Player.cs:13031` gate
         }
-        let kind = p.equipped[slot];
+        let kind = p.get_effective_armor(slot).0.kind;
         match kind {
             // `Player.cs:15310-15314` — the Obsidian Shield: the Cobalt
             // Shield's knockback immunity plus the Obsidian Skull's fire

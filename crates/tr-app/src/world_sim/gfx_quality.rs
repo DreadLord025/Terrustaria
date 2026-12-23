@@ -106,11 +106,17 @@ impl GfxQuality {
         let now = Instant::now();
         let start = *self.window_start.get_or_insert(now);
         if now.duration_since(start) < Duration::from_secs(1) {
+            // `:17307`: `uCount++` runs on every Update, window roll or not.
+            self.u_count += 1;
             return;
         }
         // `fpsTimer.Restart()` (`:17266`): the next window starts at `now`,
         // so a 3.5 s window does not donate its overshoot to the next one.
         self.window_start = Some(now);
+        // `:17263`/`:17269`: latch `updateRate = uCount`, then `uCount = 0`;
+        // the `uCount++` of this update follows below (c1745).
+        self.update_rate = self.u_count;
+        self.u_count = 1;
         let fps = self.fps_count as f32;
         self.fps_count = 0;
         // `:17240-17249`: the climb arm and the drop arm.
@@ -380,6 +386,19 @@ mod tests {
     fn tick(gfx: &mut GfxQuality, frames: u32) {
         gfx.window_start = Some(Instant::now() - Duration::from_millis(1001));
         gfx.count_frame(0.0, frames);
+    }
+
+    /// c1745 — `Main.updateRate = uCount` (`Main.cs:17263`): the latched
+    /// per-second update count, reset to 1 on the rolling update.
+    #[test]
+    fn c1745_update_rate_latches_the_second_window_update_count() {
+        let mut gfx = GfxQuality::default();
+        gfx.count_frame(0.0, 1);
+        gfx.count_frame(0.0, 1);
+        tick(&mut gfx, 60);
+        assert_eq!(gfx.update_rate, 2, "two updates counted before the roll");
+        tick(&mut gfx, 60);
+        assert_eq!(gfx.update_rate, 1, "the roll update starts the new window");
     }
 
     /// S1-B-6 — the adaptive loop (`Main.cs:17240-17277`): 60 fps climbs

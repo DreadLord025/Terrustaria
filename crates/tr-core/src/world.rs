@@ -396,6 +396,12 @@ pub struct World {
     /// before the NPC loop (the C# static reads the live list); the slime
     /// item-content init reads it (`:60452`).
     pub any_life_crystal_slimes: bool,
+    /// `NPC.CountNPCS(658)` (`NPC.cs:61985`) — the per-tick snapshot of the
+    /// active type-658 (Queen Slime blue minion) NPC count, the caller
+    /// included. `world_sim::npcs::update_npcs` stamps it before the NPC
+    /// loop and refreshes it at each 658 slot turn (the C# static reads the
+    /// live list); the 658 slime arm reads it via `SlimeCtx::count_npcs_658`.
+    pub count_npcs_658: i32,
     /// Bumped by every tile/wall/liquid mutation; the light (D2) and instance (G6)
     /// caches key on it so an edit invalidates them. Loading does not bump it.
     pub revision: u64,
@@ -1483,6 +1489,7 @@ impl World {
             skyblock_no_fossils: false,
             skyblock_no_life_crystals: false,
             any_life_crystal_slimes: false,
+            count_npcs_658: 0,
             revision: 0,
             extras: std::collections::HashMap::new(),
             eclipse: false,
