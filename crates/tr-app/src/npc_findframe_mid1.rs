@@ -888,6 +888,23 @@ pub(crate) struct TownPoseFx {
     pub partner_inc: Option<(u32, usize)>,
 }
 
+/// `NPC.cs:69422-69512` — the `FindFrame` humanoid-group case list: the
+/// only arm that runs the `ai[0]` pose chain (and so its emote/dust side
+/// effects). `town_pose_fx_tail` runs after every slot's FindFrame, so the
+/// side effects gate on the vanilla `NPC.type` here.
+fn is_humanoid_group_type(cs_id: u16) -> bool {
+    matches!(
+        cs_id,
+        17 | 18 | 19 | 20 | 21 | 22 | 26 | 27 | 28 | 31 | 37 | 38 | 44 | 54 | 73 | 77 | 78 | 79
+            | 80 | 104 | 107 | 108 | 120 | 124 | 140 | 142 | 159 | 160 | 162 | 167 | 178 | 181
+            | 185 | 196 | 197 | 198 | 201 | 202 | 203 | 207 | 208 | 209 | 212 | 213 | 227 | 228
+            | 229 | 287 | 294 | 295 | 296 | 310 | 311 | 312 | 313 | 314 | 322 | 323 | 324 | 326
+            | 338 | 339 | 340 | 353 | 368 | 369 | 441 | 453 | 460 | 462 | 463 | 489 | 534 | 550
+            | 588 | 630 | 632 | 633 | 635 | 637 | 638 | 656 | 663 | 670 | 678 | 679 | 680 | 681
+            | 682 | 683 | 684
+    )
+}
+
 /// Audit 4 c12273-c12278/c12280 — the live side-effect pass of the humanoid
 /// town pose chain ([`humanoid_town_pose_full`]). The machine itself stays
 /// pure; this reads its post-tick state and emits the C# effects: the
@@ -918,7 +935,7 @@ pub(crate) fn town_pose_fx_tail(
         return fx;
     }
     let count = npc.kind.humanoid_frame_count();
-    if count == 0 {
+    if count == 0 || !is_humanoid_group_type(npc.kind.cs_id()) {
         return fx;
     }
     let num60 = count.saturating_sub(npc.kind.attack_frame_count());
@@ -986,21 +1003,9 @@ pub(crate) fn town_pose_fx_tail(
             d.velocity /= 2.0;
             d.scale = 0.8;
         }
-        if rng.next_max(30) == 0 {
-            let gtype = rng.next_range(580, 583);
-            let idx = gore.new_gore(
-                rng,
-                world,
-                glam::Vec2::new(cx - dir * 8.0, cy),
-                glam::Vec2::ZERO,
-                gtype,
-                1.0,
-            );
-            let g = gore.slot_mut(idx);
-            g.velocity /= 2.0;
-            g.velocity.y = g.velocity.y.abs();
-            g.velocity.x = -g.velocity.x.abs() * dir;
-        }
+        // `:69831-69838` — the `Next(30)` gore 580..582 arm (the function
+        // owns the gate/type/pos/post-writes verbatim).
+        crate::npc_hit_effect_e::town_bunny_ear_flick_gore(npc, gore, rng, world);
     }
     if net_mode == 1 {
         return fx;

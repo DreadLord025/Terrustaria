@@ -88,8 +88,8 @@
 //!   state; at the merge the gore census drops from ONE side only
 //!   (research/361's drop-hunk), never both.
 //! * The tick-3 fuse spark's 10× dust-31 + 5×2 dust-6 (`:28630-28651`)
-//!   ride g63's `projectile_trail_dust.rs::bunny_burst` (STAGED, its
-//!   activation contract cites this module). The ONE gore
+//!   ride `projectile_trail_dust.rs::bunny_burst_dust` on the live pool
+//!   (wired below). The ONE gore
 //!   `Next(61,64)` + kicks (`:28652-28661`) is emitted on the live path by
 //!   `projectile_gore_b::ai49_tombstone_landing` (scale 1.5).
 #![allow(dead_code)] // `bunny_kill`/`bunny_bounce` are the witness-pinned reference bodies; the live copies are `Projectile::bunny_move` / `ProjectilePool::bunny_kill_tail`
@@ -124,8 +124,8 @@ pub fn bunny_step(p: &mut Projectile, rng: &mut dyn DropRng) {
 
 /// The LIVE entry: same machine, but the tick-3 fuse spark emits its 10 smoke
 /// puffs + 5 ember pairs through the dust pool at the C# point (after the
-/// gravity/rotation writes, before the gore draws) — the g63 `bunny_burst`
-/// contract — and the ONE `Gore.NewGore` (`:28652-28661`) through the gore
+/// gravity/rotation writes, before the gore draws) through `bunny_burst_dust`
+/// — and the ONE `Gore.NewGore` (`:28652-28661`) through the gore
 /// pool (`projectile_gore_b::ai49_tombstone_landing`, scale 1.5).
 pub fn bunny_step_with_dust(
     p: &mut Projectile,
@@ -192,8 +192,8 @@ fn bunny_step_inner(
         }
         p.alpha = 0;
         // `:28628-28662` — the tick-3 fuse spark: the dust loops' bodies
-        // are g63's STAGED `bunny_burst` (research/361 §3 — activation
-        // adds the pool internals, no explicit dust draws exist here);
+        // are `projectile_trail_dust::bunny_burst_dust` (wired on the live
+        // path, no explicit dust draws exist here);
         // the ONE gore draws Next(61,64) + its kicks (g16's body seam).
         if p.ai[0] == 3.0 {
             // `:28630-28651` — the dust bodies (the live path emits them here;

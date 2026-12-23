@@ -53,9 +53,10 @@
 //!    `Player.cs:17475-17499`, the `Player.cs:25627-25628` seam right after
 //!    the smart-cursor re-point); [`draw_tile_outlines`] scans the lists and
 //!    resolves each cell's framed rect through the same `draw_data` chain
-//!    the tile pass uses. The pass rides the always-rebuilt world-effect
-//!    range (the `pylons.rs` convention) — the G6 `WorldFrameKey` is
-//!    untouched, so the outline tracks the mouse every frame.
+//!    the tile pass uses. The pass rides the fused `world` range on the
+//!    inter-layer key between the tile passes and the entity tail (z-order
+//!    section below) — the G6 `WorldFrameKey` is untouched, so the outline
+//!    tracks the mouse every frame.
 //! 2. The `HighlightMask` sheets are packed by `assets.rs`
 //!    (`AssetInitializer.cs:661-666`: one `Misc/TileOutlines/Tiles_{kind}`
 //!    per `HasOutlines` id, 95 sheets); [`tile_outline_quad`] returns the

@@ -401,7 +401,7 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
         // (`tree::player_los` reads the 1.2× NPC.sWidth/sHeight box).
         let mut los_players: Vec<(bool, f32, f32, f32, f32)> = Vec::new();
         if let Some(p) = app.player.as_ref() {
-            los_players.push((true, p.x, p.y, crate::player::WIDTH, crate::player::HEIGHT));
+            los_players.push((true, p.x, p.y, p.width, p.height));
         }
         for p in app.remote_players.values() {
             los_players.push((true, p.x, p.y, crate::player::WIDTH, crate::player::HEIGHT));

@@ -921,10 +921,13 @@ fn catch_npc_with_host(
                     // `:80852` — `Teleport(newPos, 13)` (`NPC.cs:82015-82038`):
                     // Entry/Exit style-13 effects + the position write +
                     // `teleportTime`/`teleportStyle` grants.
+                    let (old_x, old_y) = app.npcs.get(i).map_or((0.0, 0.0), |n| (n.x, n.y));
                     crate::main_dust::npc_teleport(
                         app,
                         crate::main_dust::NpcTeleportReq {
                             index: i,
+                            old_x,
+                            old_y,
                             new_x,
                             new_y,
                             style: 13,

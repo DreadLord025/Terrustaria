@@ -2493,6 +2493,10 @@ impl ItemDropRule for DropPerPlayerOnThePlayer {
                             scattered: false,
                             resets_money: true,
                             player_slot: Some(p.slot),
+                            // `CommonCode.cs:48`: a plain `Item.NewItem`
+                            // (`noBroadcast: false`), not `MakeInstanced`.
+                            instanced: false,
+                            interaction_required: false,
                         },
                         &mut *info.rng,
                     );
@@ -2507,6 +2511,8 @@ impl ItemDropRule for DropPerPlayerOnThePlayer {
                     scattered: false,
                     resets_money: true,
                     player_slot: None,
+                    instanced: false,
+                    interaction_required: false,
                 },
                 &mut *info.rng,
             );
@@ -2524,6 +2530,8 @@ impl ItemDropRule for DropPerPlayerOnThePlayer {
                     scattered: false,
                     resets_money: true,
                     player_slot: None,
+                    instanced: false,
+                    interaction_required: false,
                 },
                 &mut *info.rng,
             );
@@ -3448,6 +3456,11 @@ mod tests {
         resolve_rule(rule.as_ref(), &mut i, &mut out);
         assert_eq!(out[0].item, 123);
         assert!(out[0].resets_money);
+        // c28545 — `CommonCode.DropItemLocalPerClientAndSetNPCMoneyTo0`
+        // (`CommonCode.cs:25-33`): `noBroadcast: true` + `MakeInstanced` with
+        // the default `interactionRequired: true`.
+        assert!(out[0].instanced, "the boss bag is a per-client instanced drop");
+        assert!(out[0].interaction_required);
         // Normal mode: the bag is DropNothing (no resets either).
         let mut rng = crate::tile_light::FastRandom::new(17);
         let mut out = Vec::new();
@@ -4176,6 +4189,8 @@ mod s1_e_14_tests {
                     scattered: false,
                     resets_money: false,
                     player_slot: None,
+                    instanced: false,
+                    interaction_required: false,
                 }
             );
             assert!(
@@ -4212,6 +4227,8 @@ mod s1_e_14_tests {
                     scattered: false,
                     resets_money: false,
                     player_slot: None,
+                    instanced: false,
+                    interaction_required: false,
                 }
             );
         }
@@ -4264,6 +4281,8 @@ mod s1_e_14_tests {
                 scattered: false,
                 resets_money: false,
                 player_slot: None,
+                instanced: false,
+                interaction_required: false,
             }
         );
     }
@@ -4380,6 +4399,8 @@ mod s1_e_14_tests {
                 scattered: false,
                 resets_money: false,
                 player_slot: None,
+                instanced: false,
+                interaction_required: false,
             }
         );
         // No roll: the stream stays at its first draw.
@@ -4435,6 +4456,8 @@ mod s1_e_14_tests {
                 scattered: false,
                 resets_money: false,
                 player_slot: None,
+                instanced: false,
+                interaction_required: false,
             }
         );
         assert!(rng.values.is_empty());
@@ -4715,6 +4738,8 @@ mod s1_e_14_tests {
                 scattered: false,
                 resets_money: false,
                 player_slot: None,
+                instanced: false,
+                interaction_required: false,
             }
         );
         assert_eq!(rng.ranges, [(0, 1)]);
@@ -4905,6 +4930,8 @@ mod s1_e_14_tests {
                 scattered: false,
                 resets_money: true,
                 player_slot: Some(2),
+                instanced: false,
+                interaction_required: false,
             }]
         );
         drop(i);
@@ -4929,6 +4956,8 @@ mod s1_e_14_tests {
                 scattered: false,
                 resets_money: true,
                 player_slot: None,
+                instanced: false,
+                interaction_required: false,
             }]
         );
         drop(i);

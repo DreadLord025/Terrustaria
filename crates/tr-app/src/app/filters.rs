@@ -11,8 +11,8 @@
 //! one winner.
 //!
 //! The C# routine reads `Main.*` statics; the port passes them per frame
-//! through [`SceneVisualInputs`]. The `Noir` parameter block is ported and
-//! unit-tested but has no M1 activation path (the monolith is M4 content).
+//! through [`SceneVisualInputs`]. The `Noir`/Sepia/CRT/Test2 monolith rows
+//! activate from the scanned monolith metrics and the worn-item shader flags.
 //! HeatDistortion/WaterDistortion ARE ported (phase 4: the board slots, the
 //! `heat_zone_flags`/`heat_distortion_intensity`/`water_distortion_intensity`
 //! formulas, the WGSL distortion passes 8/9 + the water mask); the compiled
@@ -150,6 +150,32 @@ pub(crate) struct SceneVisualInputs<'a> {
     /// `ApplyShader` 4054 `:14354-14356`): the third term of
     /// `ManageSpecialBiomeVisuals("BloodMoon", ...)` (`SceneState.cs:116`).
     pub(crate) blood_moon_monolith_shader: bool,
+    /// `perspectivePlayer.vortexMonolithShader` (`Player.cs:2012`,
+    /// `ApplyShader` 3536): `SceneState.cs:111` term.
+    pub(crate) vortex_monolith_shader: bool,
+    /// `perspectivePlayer.nebulaMonolithShader` (`:2010`, 3537): `:112`.
+    pub(crate) nebula_monolith_shader: bool,
+    /// `perspectivePlayer.stardustMonolithShader` (`:2008`, 3538): `:113`.
+    pub(crate) stardust_monolith_shader: bool,
+    /// `perspectivePlayer.solarMonolithShader` (`:2014`, 3539): `:114`.
+    pub(crate) solar_monolith_shader: bool,
+    /// `perspectivePlayer.moonLordMonolithShader` (`:2016`, 4318): `:115`.
+    pub(crate) moon_lord_monolith_shader: bool,
+    /// `perspectivePlayer.noirShader` (`Player.cs:1990`, 5655): `:126`.
+    pub(crate) noir_shader: bool,
+    /// `perspectivePlayer.dontStarveShader` (`:1988`, 5113): `:125`.
+    pub(crate) dont_starve_shader: bool,
+    /// `perspectivePlayer.CRTMonolithShader` (`:2022`, 5598): `:127`.
+    pub(crate) crt_monolith_shader: bool,
+    /// `perspectivePlayer.retroMonolithShader` (`:2024`, 5599): `:128`.
+    pub(crate) retro_monolith_shader: bool,
+    /// `Main.onlyDontStarveWorld` (`Main.cs:2861-2871`): `:125`.
+    pub(crate) only_dont_starve_world: bool,
+    /// `Main.dayTime` / `Main.time` / `Main.moonPhase` — the
+    /// `SepiaScreenShaderData.Update` inputs (`SepiaScreenShaderData.cs:14-64`).
+    pub(crate) day_time: bool,
+    pub(crate) world_time: f64,
+    pub(crate) moon_phase: i32,
     /// `FocusHelper.GameplayActive` (`FocusHelper.cs:11-17`): the window is
     /// selected and the game is not paused. `FocusHelper.UpdateVisualEffects`
     /// gates the Sandstorm/Blizzard texture scroll (`SandstormShaderData.cs:15-18`,
@@ -899,10 +925,9 @@ impl FilterDriver {
 
         // The `ManageSpecialBiomeVisuals` subset, in the source's call order
         // (the activation order is the same-priority tie-break). Aurora (`:95`)
-        // and Sepia/CRT/Test2 (`:101,103-104`) have no activation reader. Noir
-        // (`:102`) activates off the scanned `noir_monolith` metric below
-        // (the `|| perspectivePlayer.noirShader` term is unported, like the
-        // other player monolith-shader flags).
+        // is a `SkyManager` visual and has no activation reader; the
+        // monolith/story rows Sepia/Noir/CRT/Test2 (`:125-128`) are managed
+        // below off their scanned monolith metrics and worn-item shader flags.
         let (heat_underworld, heat_desert) = heat_zone_flags(
             metrics.tile_center.1,
             inputs.max_tiles_y,
@@ -961,13 +986,19 @@ impl FilterDriver {
         );
         // `SceneState.cs:111-114`: the four monolith mini-tower tints
         // (`FilterMiniTower`, Medium), gated on `ActiveMonolithType` and
-        // suppressed while a tower is close (`flag4`), each its own
-        // `Filters.Scene` row with its own fade. The
-        // `|| perspectivePlayer.*MonolithShader` terms of `:111-114` are not
-        // ported (no player monolith-shader state — c0089, ANALYSIS).
+        // suppressed while a tower is close (`flag4`), OR the worn monolith
+        // shader (`perspectivePlayer.*MonolithShader`), each its own
+        // `Filters.Scene` row with its own fade.
         let mut minitower_on = false;
         for i in 0..MINITOWER_ROWS.len() {
-            let in_zone = !tower_close && metrics.active_monolith_type == i as i32;
+            let player_shader = match i {
+                0 => inputs.vortex_monolith_shader,
+                1 => inputs.nebula_monolith_shader,
+                2 => inputs.stardust_monolith_shader,
+                _ => inputs.solar_monolith_shader,
+            };
+            let in_zone =
+                (!tower_close && metrics.active_monolith_type == i as i32) || player_shader;
             minitower_on |= in_zone;
             manage_row(
                 &mut self.active_order,
@@ -981,12 +1012,12 @@ impl FilterDriver {
         self.board
             .manage(FilterId::MiniTower, minitower_on, inputs.skip_transitions);
         // `SceneState.cs:115`: `ManageSpecialBiomeVisuals("MonolithMoonLord",
-        // !flag4 && ActiveMonolithType == 4)` — its own `Filters.Scene` row
-        // (`ScreenEffectInitializer.cs:24`, aimAtPlayer:true, Medium), separate
-        // from the VeryHigh `MoonLord` row (`:22`). The
-        // `|| perspectivePlayer.moonLordMonolithShader` term of `:115` is not
-        // ported (no player monolith-shader state — c0089, ANALYSIS).
-        let monolith_moon_lord = !tower_close && metrics.active_monolith_type == 4;
+        // (!flag4 && ActiveMonolithType == 4) || perspectivePlayer.moonLordMonolithShader)`
+        // — its own `Filters.Scene` row (`ScreenEffectInitializer.cs:24`,
+        // aimAtPlayer:true, Medium), separate from the VeryHigh `MoonLord` row
+        // (`:22`).
+        let monolith_moon_lord = (!tower_close && metrics.active_monolith_type == 4)
+            || inputs.moon_lord_monolith_shader;
         manage_row(
             &mut self.active_order,
             ActiveEntry::MoonLordRow(MOON_LORD_ROW_MONOLITH),
@@ -1064,12 +1095,30 @@ impl FilterDriver {
             state.graveyard_visual_intensity > 0.0,
             inputs.skip_transitions,
         );
-        // `SceneState.cs:126`: `metrics.NoirMonolith || perspectivePlayer.noirShader`
-        // — the monolith metric is read; the perspective-player shader flag is not
-        // ported (no player monolith-shader state — c0089, ANALYSIS).
+        // `SceneState.cs:125`: `Main.onlyDontStarveWorld ^ (dontStarveShader ||
+        // RadioThingMonolith)` (XOR).
+        self.manage(
+            FilterId::Sepia,
+            inputs.only_dont_starve_world
+                ^ (inputs.dont_starve_shader || metrics.radio_thing_monolith),
+            inputs.skip_transitions,
+        );
+        // `SceneState.cs:126`: `metrics.NoirMonolith || perspectivePlayer.noirShader`.
         self.manage(
             FilterId::Noir,
-            metrics.noir_monolith,
+            metrics.noir_monolith || inputs.noir_shader,
+            inputs.skip_transitions,
+        );
+        // `SceneState.cs:127`: `metrics.CRTMonolith || perspectivePlayer.CRTMonolithShader`.
+        self.manage(
+            FilterId::Crt,
+            metrics.crt_monolith || inputs.crt_monolith_shader,
+            inputs.skip_transitions,
+        );
+        // `SceneState.cs:128`: `metrics.RetroMonolith || perspectivePlayer.retroMonolithShader`.
+        self.manage(
+            FilterId::Test2,
+            metrics.retro_monolith || inputs.retro_monolith_shader,
             inputs.skip_transitions,
         );
         // `SceneState.cs:129`: `Main.WaveQuality > 0`.
@@ -1534,6 +1583,33 @@ impl FilterDriver {
                 params.intensity = intensity;
                 params.image_offset = image_offset;
             }
+            FilterId::Sepia => {
+                // `SepiaScreenShaderData.Update` (`SepiaScreenShaderData.cs:14-64`):
+                // `UseIntensity`, `UseProgress`, `UseColor` rewritten every frame
+                // the filter sits in the list (`Filter.Update`).
+                params.pass_index = tr_render::PassId::SEPIA.0;
+                let (color, intensity, progress) = tr_core::scene::sepia_shader_params(
+                    inputs.view_center[1] / 16.0,
+                    inputs.world_surface as f32,
+                    inputs.cloud_alpha,
+                    inputs.day_time,
+                    inputs.world_time as f32,
+                    inputs.moon_phase,
+                    state.blood_moon,
+                );
+                params.color = [color[0], color[1], color[2], 0.0];
+                params.intensity = intensity;
+                params.progress = progress;
+            }
+            FilterId::Crt => {
+                // `ScreenShaderData("FilterCRT")` (`ScreenEffectInitializer.cs:47`):
+                // no parameter writes beyond the shared `Apply` defaults.
+                params.pass_index = tr_render::PassId::CRT.0;
+            }
+            FilterId::Test2 => {
+                // `ScreenShaderData("FilterTest2")` (`ScreenEffectInitializer.cs:46`).
+                params.pass_index = tr_render::PassId::TEST2.0;
+            }
             FilterId::BloodMoon => {
                 // `ScreenEffectInitializer.cs:27`'s UseColor(2, -0.8, -0.6) +
                 // `BloodMoonScreenShaderData.Update`'s depth opacity (`:15,24`).
@@ -1726,6 +1802,19 @@ mod tests {
             moon_lord_npcs: &[],
             sun_scorch_counter: 0,
             blood_moon_monolith_shader: false,
+            vortex_monolith_shader: false,
+            nebula_monolith_shader: false,
+            stardust_monolith_shader: false,
+            solar_monolith_shader: false,
+            moon_lord_monolith_shader: false,
+            noir_shader: false,
+            dont_starve_shader: false,
+            crt_monolith_shader: false,
+            retro_monolith_shader: false,
+            only_dont_starve_world: false,
+            day_time: true,
+            world_time: 0.0,
+            moon_phase: 0,
             update_visual_effects: true,
         }
     }
@@ -3215,6 +3304,37 @@ mod tests {
             .chain(false)
             .iter()
             .any(|p| p.pass == tr_render::PassId::NOIR));
+    }
+
+    /// c1065/c1067-c1071: the Sepia/Noir/CRT/Test2 monolith rows activate
+    /// from the scanned metrics or the worn-item `PerspectivePlayer` shader
+    /// flags (`SceneState.cs:111-128`).
+    #[test]
+    fn monolith_story_filters_and_player_shader_flags_activate() {
+        let mut metrics = SceneMetrics::new();
+        metrics.center = [1600.0, 400.0];
+        metrics.crt_monolith = true;
+        metrics.retro_monolith = true;
+        let mut state = SceneState::new();
+        let storm = Sandstorm::new();
+        let mut inputs = inputs_with(&storm);
+        inputs.skip_transitions = true;
+        inputs.only_dont_starve_world = true;
+        inputs.vortex_monolith_shader = true;
+        let mut driver = FilterDriver::new();
+        driver.use_heat_distortion = false;
+        driver.wave_quality = 0;
+        driver.apply_visuals(&metrics, &mut state, &inputs);
+        assert!(driver.board.is_active(FilterId::Crt));
+        assert!(driver.board.is_active(FilterId::Test2));
+        // `onlyDontStarveWorld ^ (dontStarveShader || RadioThingMonolith)`.
+        assert!(driver.board.is_active(FilterId::Sepia));
+        // `(!flag4 && ActiveMonolithType == 0) || vortexMonolithShader`.
+        assert!(driver.minitower_rows[0].active);
+        // The XOR flips off once the Radio Thing monolith is nearby.
+        metrics.radio_thing_monolith = true;
+        driver.apply_visuals(&metrics, &mut state, &inputs);
+        assert!(!driver.board.is_active(FilterId::Sepia));
     }
 
     /// c1080/c1081/c1082: `uScreenResolution` divides by the 1/128-quantised

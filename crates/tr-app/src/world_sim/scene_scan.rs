@@ -607,6 +607,10 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
         npcs,
         ..
     } = app;
+    // `Main.bloodMoon` (`SceneState.cs:116`): the live world event flag drives
+    // the BloodMoon filter gate (`SceneState::update` never touches it). Synced
+    // before the `TR_*` pins so `TR_BLOODMOON` can still pin it on.
+    scene_state.blood_moon = world.blood_moon;
     // The TR_ pins re-read per frame (idempotent; the parse glue of phase 1).
     // The world tick earlier this frame gates its sandstorm arm on
     // `forced_severity` too, so the pin holds from the first tick.
@@ -1055,6 +1059,41 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
         blood_moon_monolith_shader: player
             .as_ref()
             .is_some_and(|p| p.blood_moon_monolith_shader),
+        // `SceneState.cs:111-128` `perspectivePlayer.*MonolithShader` /
+        // `noirShader` / `dontStarveShader` terms (`Player.ApplyShader`).
+        vortex_monolith_shader: player.as_ref().is_some_and(|p| p.vortex_monolith_shader),
+        nebula_monolith_shader: player.as_ref().is_some_and(|p| p.nebula_monolith_shader),
+        stardust_monolith_shader: player.as_ref().is_some_and(|p| p.stardust_monolith_shader),
+        solar_monolith_shader: player.as_ref().is_some_and(|p| p.solar_monolith_shader),
+        moon_lord_monolith_shader: player
+            .as_ref()
+            .is_some_and(|p| p.moon_lord_monolith_shader),
+        noir_shader: player.as_ref().is_some_and(|p| p.noir_shader),
+        dont_starve_shader: player.as_ref().is_some_and(|p| p.dont_starve_shader),
+        crt_monolith_shader: player
+            .as_ref()
+            .is_some_and(|p| p.crt_monolith_shader),
+        retro_monolith_shader: player
+            .as_ref()
+            .is_some_and(|p| p.retro_monolith_shader),
+        // `Main.onlyDontStarveWorld` (`Main.cs:2861-2871`).
+        only_dont_starve_world: {
+            let s = world.seeds;
+            use tr_core::seeds::SeedFlags as F;
+            s.contains(F::DONT_STARVE)
+                && !s.contains(F::DRUNK)
+                && !s.contains(F::FOR_THE_WORTHY)
+                && !s.contains(F::TENTH_ANNIVERSARY)
+                && !s.contains(F::NOT_THE_BEES)
+                && !s.contains(F::REMIX)
+                && !s.contains(F::NO_TRAPS)
+                && !s.contains(F::ZENITH)
+                && !s.contains(F::SKYBLOCK)
+        },
+        // `SepiaScreenShaderData.Update` (`SepiaScreenShaderData.cs:16-47`).
+        day_time: world.day_time,
+        world_time: raw_time,
+        moon_phase: world.moon_phase,
         // `FocusHelper.GameplayActive` (`FocusHelper.cs:11-17`): gates the
         // WaterDistortion progress and the storm shaders' texture scroll.
         update_visual_effects: app.window_focused && !app.game_paused,

@@ -4932,6 +4932,29 @@ impl App {
                             filter_driver.latest_filter_strength,
                             params.mouse_text_color,
                         );
+                        // `LegacyPlayerRenderer.cs:176` — `DrawPlayer_07_LeinforsHairShampoo`
+                        // runs inside the local player's legacy draw, between
+                        // `06_WebbedDebuffBack` and `08_Backpacks`. The local
+                        // player drew last at the call above, so its type-204
+                        // dust feed (the bare `Main.rand` slot,
+                        // `PlayerDrawLayers.cs:398-433`) lands right here.
+                        // (Remote peers are drawn from net snapshots inside
+                        // `draw_post_projectile_players_and_npcs`; their feed
+                        // is not threaded out.)
+                        if let Some(pl) = render_player.as_ref() {
+                            crate::main_dust::leinfors_hair_feed(
+                                pl,
+                                tail_held,
+                                tail_armor,
+                                light,
+                                &style,
+                                anim_time,
+                                world,
+                                self.rngs.global(),
+                                dust,
+                                &draw_spawn_ctx,
+                            );
+                        }
                         // `Main.cs:63969-63982`: the `essScale` drift sits
                         // between the over-player NPCs and `DrawItems`, behind
                         // `!Main.gamePaused` — the items below read the stepped
@@ -6874,7 +6897,7 @@ impl App {
                                     ..ui::UiPulse::default()
                                 },
                                 ui_mouse,
-                                &mut self.sign_text_blinker,
+                                &mut self.text_blinker,
                                 &sign_ctx,
                                 &self.chat.ime_composition,
                                 &mut sign_ime_anchor_out,
@@ -7357,10 +7380,11 @@ impl App {
                         // (C# only updates `_isHoveringOverHandle` inside the
                         // gate, `:105-121`).
                         if self.crafting_open {
-                            let cl = ui::crafting::layout(
+                            let cl = ui::crafting::layout_with_guide(
                                 ui_screen,
                                 ui::crafting::title_width_for(lookups, self.craft_filter.as_ref()),
                                 false,
+                                self.in_guide_craft_menu,
                             );
                             let content_h =
                                 ui::crafting::grid_content_height(&cl, craft_shown.len());
@@ -7419,8 +7443,11 @@ impl App {
                             && !journey_menu_enabled;
                         if self.crafting_open {
                             // `CraftingUI.cs:339`: the hover flag ends
-                            // `&& !PlayerInput.IgnoreMouseInterface`.
+                            // `&& !PlayerInput.IgnoreMouseInterface`; the
+                            // guide menu never draws the nearby toggle
+                            // (`NewCraftingUI.cs:496`).
                             let nearby_hover = !self.ignore_mouse_interface()
+                                && !self.in_guide_craft_menu
                                 && ui::crafting::nearby_toggle_hit(
                                     ui_screen,
                                     ui_mouse,
@@ -7434,9 +7461,10 @@ impl App {
                             }
                         } else if inventory_toggles_visible {
                             let nearby_hover = !self.ignore_mouse_interface()
-                                && ui::crafting::inventory_nearby_toggle_hit(
+                                && ui::crafting::inventory_nearby_toggle_hit_for(
                                     ui_screen,
                                     ui_mouse,
+                                    self.in_guide_craft_menu,
                                 );
                             if ui::crafting::stateful_tick_sound(
                                 &mut self.nearby_crafting_mouse_over,
@@ -7656,6 +7684,7 @@ impl App {
                             difficulty,
                             self.inventory_open,
                             self.crafting_open,
+                            self.in_guide_craft_menu,
                             tile_entity_anchor_in_use,
                             self.craft_filters.active_flags(),
                             // `NewCraftingUI._filter`: the open station filter.
@@ -7908,7 +7937,7 @@ impl App {
                             player.as_ref().is_some_and(|p| p.sign >= 0),
                             matches!(front.as_ref(), Some(crate::app::flow::FrontScreen::Keyboard(s)) if s.tail == crate::app::flow::KeyboardTail::SignEdit),
                             chest_editing,
-                            &mut self.sign_text_blinker,
+                            &mut self.text_blinker,
                             &mut sign_ime_anchor,
                             // `Main.signBubble`/`signX`/`signY` — the
                             // placed-sign bubble anchor (W4-f22).
@@ -9092,6 +9121,7 @@ impl App {
                                     lookups,
                                     close_screen,
                                     &mut self.chat,
+                                    &mut self.text_blinker,
                                     close_scale,
                                     ui::UiPulse {
                                         text: self.mouse_text_color as f32 / 255.0,

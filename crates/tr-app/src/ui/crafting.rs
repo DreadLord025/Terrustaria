@@ -363,14 +363,37 @@ pub(crate) fn inventory_nearby_toggle_for(screen: Vec2, guide_mode: bool) -> Opt
 /// Left-press hit test for [`inventory_grid_toggle`] — the same strict ±15 px
 /// square as the open-state toggle (`CraftingUI.cs:274`).
 pub(crate) fn inventory_grid_toggle_hit(screen: Vec2, mouse_pos: Vec2) -> bool {
-    let p = inventory_grid_toggle(screen);
+    inventory_grid_toggle_hit_for(screen, mouse_pos, false)
+}
+
+/// [`inventory_grid_toggle_hit`] with the `Main.InGuideCraftMenu` base
+/// (`300` vs `450`, `Main.cs:42820`).
+pub(crate) fn inventory_grid_toggle_hit_for(
+    screen: Vec2,
+    mouse_pos: Vec2,
+    guide_mode: bool,
+) -> bool {
+    let p = inventory_grid_toggle_for(screen, guide_mode);
     toggle_hover(mouse_pos, p[0], p[1])
 }
 
 /// Left-press hit test for [`inventory_nearby_toggle`]
 /// (`CraftingUI.cs:339`'s strict ±15 px square).
 pub(crate) fn inventory_nearby_toggle_hit(screen: Vec2, mouse_pos: Vec2) -> bool {
-    let p = inventory_nearby_toggle(screen);
+    inventory_nearby_toggle_hit_for(screen, mouse_pos, false)
+}
+
+/// [`inventory_nearby_toggle_hit`] with the `!InGuideCraftMenu` gate
+/// (`Main.cs:42822`): the guide menu never draws the toggle, so it never
+/// hit-tests there.
+pub(crate) fn inventory_nearby_toggle_hit_for(
+    screen: Vec2,
+    mouse_pos: Vec2,
+    guide_mode: bool,
+) -> bool {
+    let Some(p) = inventory_nearby_toggle_for(screen, guide_mode) else {
+        return false;
+    };
     toggle_hover(mouse_pos, p[0], p[1])
 }
 
@@ -623,7 +646,39 @@ pub(crate) fn hit_test_with_ignore(
     filter: Option<&crate::craft::CraftingFilter>,
     ignore_mouse_interface: bool,
 ) -> Option<usize> {
-    let l = layout(screen, title_width(lookups, filter), false);
+    hit_test_with_ignore_for(
+        screen,
+        lookups,
+        mouse,
+        available,
+        scroll,
+        filter,
+        ignore_mouse_interface,
+        false,
+    )
+}
+
+/// [`hit_test_with_ignore`] with the `Main.InGuideCraftMenu` grid height
+/// (`130` vs `77`, `NewCraftingUI.cs:411`): the guide layout lifts the grid's
+/// top edge by 53 px, so the cell hit boxes must use the same layout the draw
+/// pass builds.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn hit_test_with_ignore_for(
+    screen: Vec2,
+    lookups: &assets::Lookups,
+    mouse: Vec2,
+    available: &[usize],
+    scroll: f32,
+    filter: Option<&crate::craft::CraftingFilter>,
+    ignore_mouse_interface: bool,
+    guide_mode: bool,
+) -> Option<usize> {
+    let l = layout_with_guide(
+        screen,
+        title_width(lookups, filter),
+        false,
+        guide_mode,
+    );
     let scroll = clamp_scroll(scroll, &l, available.len());
     let (start, end) = grid_cull_range(&l, available.len(), scroll);
     if ignore_mouse_interface || !in_rect(mouse, l.list) {
@@ -1062,7 +1117,7 @@ pub fn draw(
     world_crimson: bool,
     difficulty_3_and_creative_unblocked: bool,
     filter_flags: [bool; 11],
-    // W4-g35: the item-slot glow clocks (`ItemSlot.cs:2891-2929`).
+    // W4-g35: the item-slot glow clocks (`ItemSlot.cs:488-525` `UpdateInterface`).
     pulse: super::UiPulse,
     selected_recipe_index: Option<usize>,
     inventory_back: [f32; 4],
@@ -1890,8 +1945,8 @@ fn draw_owned_item_count(
     );
 }
 
-/// `ItemSlot.DrawItemIcon`'s `DrawSlot` product half (`ItemSlot.cs:2515`,
-/// `:2880-2881` via `DrawItem_GetColorAndScale` `:2966-2975`): the item's
+/// `ItemSlot.DrawItemIcon`'s `DrawSlot` product half (`ItemSlot.cs:2506`,
+/// `:2880-2887` via `DrawItem_GetColorAndScale` `:2972-2987`): the item's
 /// sprite centred on `cell`'s centre at `scale * fit`, where `fit` shrinks a
 /// sprite that exceeds the 32 px size limit, tinted by the slot's `lightColor`.
 /// Mirrors the grid loop's icon arm; a sprite-less item falls back to the tile
@@ -1911,7 +1966,7 @@ fn draw_recipe_product(
     });
     if icon.is_none() {
         // Sprite-less placeholder mirroring `DrawItemIcon`'s anchor
-        // (`ItemSlot.cs:2515`): a `32 * scale` box centred on the cell, so the
+        // (`ItemSlot.cs:2506`): a `32 * scale` box centred on the cell, so the
         // sub-44 material cells (`scale = 0.7 * num`) shrink it too.
         r.push_ui_sprite(
             [
@@ -2141,6 +2196,7 @@ pub fn draw_inventory_toggles(
     pulse: super::UiPulse,
     craft_from_nearby_chests: bool,
     ignore_mouse_interface: bool,
+    guide_mode: bool,
 ) {
     // `CraftingUI.cs:274`/`:339`: both toggle hover flags end
     // `&& !PlayerInput.IgnoreMouseInterface`.
@@ -2149,20 +2205,23 @@ pub fn draw_inventory_toggles(
     } else {
         mouse_pos
     };
-    let g = inventory_grid_toggle(screen);
+    // `Main.cs:42819-42820`: `(94, (InGuideCraftMenu ? 300 : 450) + num53)`.
+    let g = inventory_grid_toggle_for(screen, guide_mode);
     // `num = 2` when the modern grid is not visible (`CraftingUI.cs:281-283`).
     draw_grid_toggle(r, lookups, screen, mouse_pos, pulse, g[0], g[1], 2);
-    let n = inventory_nearby_toggle(screen);
-    draw_nearby_toggle(
-        r,
-        lookups,
-        screen,
-        mouse_pos,
-        pulse,
-        n[0],
-        n[1],
-        craft_from_nearby_chests,
-    );
+    // `Main.cs:42822`: the nearby toggle only draws outside the guide menu.
+    if let Some(n) = inventory_nearby_toggle_for(screen, guide_mode) {
+        draw_nearby_toggle(
+            r,
+            lookups,
+            screen,
+            mouse_pos,
+            pulse,
+            n[0],
+            n[1],
+            craft_from_nearby_chests,
+        );
+    }
 }
 
 /// `Main.DoStatefulTickSound(ref bool flag, bool state)` (`Main.cs:3449-3458`):
@@ -2245,12 +2304,13 @@ pub(crate) fn grid_toggle_tick_cue(
     shift: bool,
     panel_open: bool,
     ignore_mouse_interface: bool,
+    guide_mode: bool,
 ) -> bool {
     let hovered = !ignore_mouse_interface
         && if panel_open {
             grid_toggle_hit(screen, mouse, shift)
         } else {
-            inventory_grid_toggle_hit(screen, mouse)
+            inventory_grid_toggle_hit_for(screen, mouse, guide_mode)
         };
     GRID_TOGGLE_MOUSE_OVER.with(|f| {
         let mut flag = f.get();
@@ -3518,6 +3578,27 @@ mod tests {
         assert!(inventory_nearby_toggle_hit(
             screen,
             Vec2::new(94.0, 640.0)
+        ));
+        // The guide menu (`Main.cs:42820`, `:42822`): base 300 instead of 450
+        // (300 + 150 = 450 here) and no nearby toggle at all.
+        assert_eq!(
+            inventory_grid_toggle_for(screen, true),
+            [94.0, 450.0]
+        );
+        assert_eq!(inventory_nearby_toggle_for(screen, true), None);
+        assert!(inventory_grid_toggle_hit_for(
+            screen,
+            Vec2::new(94.0, 450.0),
+            true
+        ));
+        assert!(!inventory_grid_toggle_hit(
+            screen,
+            Vec2::new(94.0, 450.0)
+        ));
+        assert!(!inventory_nearby_toggle_hit_for(
+            screen,
+            Vec2::new(94.0, 490.0),
+            true
         ));
         // The sub-700 branch: `(600 - 508) / 2 = 46` → `450 + 46 = 496`.
         assert_eq!(inventory_grid_toggle(Vec2::new(1600.0, 600.0)), [94.0, 496.0]);

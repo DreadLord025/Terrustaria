@@ -139,7 +139,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
         let Some(p) = app.player.as_ref() else {
             return;
         };
-        let (px, py, ph) = (p.x, p.y, p.height);
+        let (px, py, pw, ph) = (p.x, p.y, p.width, p.height);
         // `Player.cs:27426-27428` — a dead player grabs nothing.
         if p.dead {
             return;
@@ -171,7 +171,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             crate::item::rects_intersect(
                 px,
                 py,
-                crate::player::WIDTH,
+                pw,
                 ph,
                 it.pos.x,
                 it.pos.y,
@@ -380,7 +380,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             }
             // The player scalars the grab reads, snapshotted so the vault
             // write below can take `player` mutably.
-            let (px, py, ph, pvx) = (pl.x, pl.y, pl.height, pl.vx);
+            let (px, py, pw, ph, pvx) = (pl.x, pl.y, pl.width, pl.height, pl.vx);
             let pc = Vec2::new(pl.center().0, pl.center().1);
             let (mana, mana_max) = (pl.mana, pl.mana_max);
             let vault_enabled = pl.void_vault_enabled;
@@ -401,7 +401,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             if crate::item::rects_intersect(
                 px,
                 py,
-                crate::player::WIDTH,
+                pw,
                 ph,
                 drop_pos.x,
                 drop_pos.y,
@@ -492,7 +492,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                             let location = crate::combat_text::Rect {
                                 x: (p.x as i32) as f32,
                                 y: (p.y as i32) as f32,
-                                width: crate::player::WIDTH,
+                                width: p.width,
                                 height: p.height,
                             };
                             crate::combat_text::spawn_amount(
@@ -540,7 +540,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                         let location = crate::combat_text::Rect {
                             x: p.x,
                             y: p.y,
-                            width: crate::player::WIDTH,
+                            width: p.width,
                             height: p.height,
                         };
                         crate::combat_text::spawn_amount(
@@ -599,7 +599,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                         let location = crate::combat_text::Rect {
                             x: p.x,
                             y: p.y,
-                            width: crate::player::WIDTH,
+                            width: p.width,
                             height: p.height,
                         };
                         crate::combat_text::spawn_amount(
@@ -976,7 +976,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             if !crate::item::grab_rect_intersects(
                 px,
                 py,
-                crate::player::WIDTH,
+                pw,
                 ph,
                 range,
                 drop_pos,
@@ -2553,6 +2553,30 @@ pub(crate) fn drop_item_check(app: &mut App, right_click_drop: bool) {
     // `:5113-5116`: ...then the timer counts down one per check.
     if app.no_throw > 0 {
         app.no_throw -= 1;
+    }
+    // `:5113-5117` — a closed guide crafting menu returns `Main.guideItem`
+    // (`App.guide_item`) to the inventory (`GetOrDropItem`, `ReturnItemFromSlot`:
+    // the pickup stack first, the overflow as a world drop at the player's
+    // centre with the prefix preserved) and airs the slot.
+    if !app.in_guide_craft_menu && app.guide_item.kind > 0 {
+        let it = app.guide_item;
+        let pending = app.fill_pickup(it.kind, it.prefix, it.count);
+        app.guide_item = crate::item::EMPTY_SLOT;
+        if pending > 0 {
+            let (cx, cy) = app
+                .player
+                .as_ref()
+                .map(|p| p.center())
+                .unwrap_or((app.camera.x, app.camera.y));
+            spawn_inventory_overflow_drop(
+                &mut app.items,
+                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                it.kind,
+                pending,
+                Vec2::new(cx, cy),
+                it.prefix,
+            );
+        }
     }
     // `:5141-5146` — a closed inventory returns the cursor stack first
     // (`GetOrDropItem(Main.mouseItem, ReturnItemFromSlot)`,

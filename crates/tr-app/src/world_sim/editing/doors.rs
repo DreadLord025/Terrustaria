@@ -1732,14 +1732,15 @@ fn crafting_filter_tail(app: &mut App, kind: u16, tx: i32, ty: i32) -> bool {
     };
     if !app.crafting_open {
         // `NewCraftingUI.Open` (`NewCraftingUI.cs:887-890`): opening while the
-        // inventory is closed or without an open chest (`Main.InGuideCraftMenu`
-        // is unported — always false, app/mod.rs:4432) runs
-        // `IngameUIWindows.CloseAll(quiet: true)` first (the port's live-window
-        // teardown, `signs::close_all_windows_quiet`). `Main.PipsCurrentPage =
-        // Recipes` is the only page in the port (`ui/crafting.rs:1923`); the
-        // re-filter branch's `InGuideCraftMenu` teardown (`:946-951`) has no
-        // port state to clear (c24959).
-        if !app.inventory_open || app.player.as_ref().map_or(true, |p| p.chest == -1) {
+        // inventory is closed or without an open chest AND outside the guide
+        // crafting menu runs `IngameUIWindows.CloseAll(quiet: true)` first (the
+        // port's live-window teardown, `signs::close_all_windows_quiet`).
+        // `Main.PipsCurrentPage = Recipes` is the only page in the port
+        // (`ui/crafting.rs:1923`).
+        if !app.inventory_open
+            || (app.player.as_ref().map_or(true, |p| p.chest == -1)
+                && !app.in_guide_craft_menu)
+        {
             crate::signs::close_all_windows_quiet(app);
         }
         app.craft_filter = Some(filter);
@@ -1751,8 +1752,16 @@ fn crafting_filter_tail(app: &mut App, kind: u16, tx: i32, ty: i32) -> bool {
         app.inventory_open = true; // `Open`: `Main.playerInventory = true` (`:885`)
         let _ = app.audio.play_menu("Menu_Open"); // `SoundEngine.PlaySound(10)` (`:902`)
     } else if app.craft_filter != Some(filter) {
+        // `NewCraftingUI.cs:946-951`: a filter switch while the guide crafting
+        // menu is open closes the guide menu (`SetTalkNPC(-1)`,
+        // `InGuideCraftMenu = false`, `dropItemCheck` returns `guideItem`).
+        if app.in_guide_craft_menu {
+            app.set_talk_npc(None);
+            app.in_guide_craft_menu = false;
+            crate::world_sim::items::drop_item_check(app, false);
+        }
         app.craft_filter = Some(filter);
-        app.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:946`)
+        app.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:952`)
     } else if app.craft_opened_without_filter {
         // `:949-953`: `_openedWithoutFilter` → `SetFilter(null)` + 12.
         app.craft_filter = None;

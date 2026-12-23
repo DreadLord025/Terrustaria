@@ -4778,14 +4778,17 @@ mod tests {
         w.tiles[inner_i].flags |= crate::tile::FLAG_HALF_BRICK;
         w.tiles[inner_i].set_paint(9);
         // An inactive cell carrying a wall still runs `Framing.WallFrame`.
-        w.tiles[w.index(11, 10)].wall = 2;
+        let wall_inactive = w.index(11, 10);
+        w.tiles[wall_inactive].wall = 2;
         // Active tiles with a wall: an ordinary wall 2 and the wall-21
         // two-draw quirk. The pre-set variant must be overwritten.
         solid(&mut w, 12, 12, 1);
-        w.tiles[w.index(12, 12)].wall = 2;
-        w.set_frame_number(w.index(12, 12), 1);
+        let active12 = w.index(12, 12);
+        w.tiles[active12].wall = 2;
+        w.set_frame_number(active12, 1);
         solid(&mut w, 13, 12, 1);
-        w.tiles[w.index(13, 12)].wall = 21;
+        let active13 = w.index(13, 12);
+        w.tiles[active13].wall = 21;
         // Expected stream: x-outer / y-inner over the widened section rect,
         // skipping the five-tile tile edge; per cell the tile reset roll runs
         // first, then the wall reset roll (`Reframe`: `TileFrame` then
@@ -5160,10 +5163,10 @@ mod tests {
     fn c3029_cleanup_area_interleaves_the_wall_roll_before_the_five_tile_rolls() {
         use crate::unified_random::UnifiedRandom;
         let mut w = World::new("t".into(), 24, 24);
-        for y in 1..23 {
-            for x in 1..23 {
+        for y in 1..23i32 {
+            for x in 1..23i32 {
                 solid(&mut w, x, y, 1);
-                let i = y * 24 + x;
+                let i = w.index(x, y);
                 // A wall in every cell; the wall-21 quirk sits on the right
                 // column of the cleanup rect so both draw shapes are used.
                 w.tiles[i].wall = if x == 9 { 21 } else { 2 };

@@ -14501,8 +14501,10 @@ split into a small flight core and a heavy kill path.
 Deviations: `SelfHurtPlayers()` (the bomb's self-damage) and the
 explosion visuals (dust/gore/sound) are M2-DEATH/M4-PROJ polish; the
 hardmode `CanExplodeTile` gates stay closed until M5-HARDFORCE; the wall
-breaks discard the wall item (the C# `KillWall` drops nothing in the
-explosion path either); the water-bomb transforms (784-807) and the
+breaks dropped nothing here (the C# `KillWall` drops the wall item via
+`KillWall_DropItems` on every break); c15673/c15674 now resolve the
+explosion `KillTile`/`KillWall` drops, hit-cell sound/dust and check cues
+through the pass-tail queues on the live stream; the water-bomb transforms (784-807) and the
 special bombs (910/911, 102, 773) are out of the ported kinds.
 
 ## Rocket & dart ammo (S1-P-i16)

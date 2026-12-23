@@ -2147,8 +2147,8 @@ fn angler_quest_chat(app: &mut App, turn_in: bool) -> String {
 /// ...)` → `worldItem.Center = center` (`Item.cs:41928`). The gift item is
 /// built by `SetDefaults` only (the C# `QuickSpawnItem(Item)` path never
 /// calls `Prefix(-1)`), so the overflow carries prefix 0 and draws NO prefix
-/// roll (`Item.cs:49730`); `Item.NewItem`'s two integer scatter draws
-/// (`:49749-49750`), the `OverflowProtectionTimeOffset` age (`:41944`) and
+/// roll (`Item.cs:41922`); `Item.NewItem`'s two integer scatter draws
+/// (`:41941-41942`), the `OverflowProtectionTimeOffset` age (`:41944`) and
 /// the world-drop slot bookkeeping all ride
 /// [`crate::world_sim::items::spawn_item_drop_centre_prefix`], which places
 /// the box at the player's `Center - SIZE/2`.
@@ -2193,29 +2193,14 @@ impl crate::angler::RewardSink for AnglerFillSink<'_> {
     }
 }
 
-/// The Angler's own position plays no part (the C# `this` is the player).
-fn give_angler_reward(app: &mut App, _angler_idx: usize) {
-    let quests_done = app.player.as_ref().map_or(0, |p| p.angler_quests_finished);
-    let hard_mode = app.world.hard_mode;
-    // `GetAnglerReward`'s `questItemType` — the 5303/5302 Jellyfish arm
-    // gates on the current quest fish (`Player.cs:57089-57098`).
-    let quest_item = crate::angler::QUEST_POOL[app.world.angler_quest as usize];
-    // `:57038` (with `:56306`'s `currentShoppingSettings.PriceAdjustment`):
-    // the Angler's mood multiplier — the TALK-OPEN LATCH (`Player.cs:4377`).
-    // The vanilla turn-in is the AnglerQuest chat button (`Condition:
-    // TalkNPCType == 369`, `NPCInteractions.cs:137-140`), so the latch is
-    // live; the port's collapsed right-click latched through `talk_to_npc`
-    // ahead of this dispatch. His rows ARE ported (`happiness.rs`: Like Ocean
-    // / Dislike Desert `PersonalityDatabasePopulator.cs:97-101`, the neighbor
-    // switch `AllPersonalitiesModifier.cs:141-158`) — the old constants-off
-    // 1.0 was stale. A direct headless call with no latch keeps NotInShop
-    // 1.0.
-    let adjustment = app.shopping_settings.price_adjustment;
-    // `DropAnglerAccByMissing`'s scan (`Player.cs:57336-57395`): the 59-slot
-    // `inventory` array (`:57341-57345`) — the 50-slot grid, the four coin
-    // rows, the four ammo rows and slot 58 (`equip.trash`) — then the armor
-    // slots, the four banks and the stored loadouts' Armor (the Dye arrays
-    // are not scanned, `:57371-57378`).
+/// The `DropAnglerAccByMissing` owned-item scan (`Player.cs:57336-57395`):
+/// the 59-slot `inventory` array (`:57341-57345`) — the 50-slot grid, the
+/// four coin rows, the four ammo rows and slot 58 (`equip.trash`) — then
+/// the armor slots, the four banks and the stored loadouts' Armor (the Dye
+/// arrays are not scanned, `:57371-57378`). Shared by `give_angler_reward`
+/// and its W4-g55 witness so the loadout branch is read through the
+/// production collector.
+fn angler_owned_ids(app: &App) -> Vec<u16> {
     let mut owned: Vec<u16> = app
         .inventory
         .iter()
@@ -2252,6 +2237,29 @@ fn give_angler_reward(app: &mut App, _angler_idx: usize) {
             );
         }
     }
+    owned
+}
+
+/// The Angler's own position plays no part (the C# `this` is the player).
+fn give_angler_reward(app: &mut App, _angler_idx: usize) {
+    let quests_done = app.player.as_ref().map_or(0, |p| p.angler_quests_finished);
+    let hard_mode = app.world.hard_mode;
+    // `GetAnglerReward`'s `questItemType` — the 5303/5302 Jellyfish arm
+    // gates on the current quest fish (`Player.cs:57089-57098`).
+    let quest_item = crate::angler::QUEST_POOL[app.world.angler_quest as usize];
+    // `:57038` (with `:56306`'s `currentShoppingSettings.PriceAdjustment`):
+    // the Angler's mood multiplier — the TALK-OPEN LATCH (`Player.cs:4377`).
+    // The vanilla turn-in is the AnglerQuest chat button (`Condition:
+    // TalkNPCType == 369`, `NPCInteractions.cs:137-140`), so the latch is
+    // live; the port's collapsed right-click latched through `talk_to_npc`
+    // ahead of this dispatch. His rows ARE ported (`happiness.rs`: Like Ocean
+    // / Dislike Desert `PersonalityDatabasePopulator.cs:97-101`, the neighbor
+    // switch `AllPersonalitiesModifier.cs:141-158`) — the old constants-off
+    // 1.0 was stale. A direct headless call with no latch keeps NotInShop
+    // 1.0.
+    let adjustment = app.shopping_settings.price_adjustment;
+    // `DropAnglerAccByMissing`'s owned scan (`Player.cs:57336-57395`).
+    let owned = angler_owned_ids(app);
     let expert_mode = {
         // `Main.expertMode => Main.Difficulty >= GameDifficultyLevel.Expert`
         // (`Main.cs:2899`): the world GameMode base is Classic=1 / Expert=2 /
@@ -2599,7 +2607,7 @@ fn sleeping_spawn_water_tile(world: &World, tx: i32, ty: i32) -> bool {
 /// ground) to the first solid tile (`NPC.cs:991-993`).
 fn sleeping_spawn_ground_row(world: &World, p: &crate::player::Player) -> i32 {
     let tx = (p.x / TILE_PX) as i32;
-    let mut ty = ((p.y + crate::player::HEIGHT) / TILE_PX) as i32;
+    let mut ty = ((p.y + p.height) / TILE_PX) as i32;
     for _ in 0..40 {
         let solid = world.tile(tx, ty).is_some_and(|t| {
             t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind)
@@ -8603,8 +8611,8 @@ fn dd2_wave_text(wave: i32, roster: &[u16]) -> String {
 /// bottom-centre at `(num10 * 16 + 8, num11 * 16)` (`:81608-81610`) —
 /// `timeLeft *= 20` (`:81665`, 551 is in the silent announcement list
 /// `:81684-81691`). It rides the `UpdateTime` stream
-/// (`Main.UpdateTime` → `DD2Event.UpdateTime`, `Main.cs:66804`); the `:925`
-/// latch arms even when no spot validates (`:81606`, c25586).
+/// (`Main.UpdateTime` → `DD2Event.UpdateTime`, `Main.cs:66804`); the
+/// `DD2Event.cs:927` latch arms even when no spot validates (`:81606`, c25586).
 fn dd2_summon_betsy(app: &mut App) {
     if app.world.dd2_betsy_spawned {
         return;
@@ -8646,7 +8654,7 @@ fn dd2_summon_betsy(app: &mut App) {
             app.npcs.push(betsy);
         }
     }
-    app.world.dd2_betsy_spawned = true; // `:925`
+    app.world.dd2_betsy_spawned = true; // `DD2Event.cs:927`
 }
 
 /// The kind id's reverse — the wave rosters' NPC ids to the port's kinds.
@@ -10760,10 +10768,13 @@ fn drain_town_outputs(app: &mut App) {
         // The NPC is already at the target, so the move is a no-op and both
         // rectangles are its current box.
         if let Some((tx, ty, style)) = out.shimmer_teleport {
+            let (old_x, old_y) = (app.npcs[i].x, app.npcs[i].y);
             crate::main_dust::npc_teleport(
                 app,
                 crate::main_dust::NpcTeleportReq {
                     index: i,
+                    old_x,
+                    old_y,
                     new_x: tx,
                     new_y: ty,
                     style,
@@ -15340,9 +15351,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                     let ny = n.y as i32;
                                     let px = p.x as i32;
                                     let py = p.y as i32;
-                                    nx < px + crate::player::WIDTH as i32
+                                    nx < px + p.width as i32
                                         && nx + nw as i32 > px
-                                        && ny < py + crate::player::HEIGHT as i32
+                                        && ny < py + p.height as i32
                                         && ny + nh as i32 > py
                                 };
                                 let idle = crate::ambient_sound::fighter_idle_counter(
@@ -15907,7 +15918,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                 // `Main.player[proj.owner].Center`: the single
                                 // session player is the port's owner slot 0.
                                 let oc = Vec2::new(
-                                    session_player.x + crate::player::WIDTH * 0.5,
+                                    session_player.x + session_player.width * 0.5,
                                     session_player.y + session_player.height * 0.5,
                                 );
                                 let sites = app.projectiles.reflect_projectiles_in_rect(
@@ -15998,11 +16009,56 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         // after the buff/transform stage (audit 4 c7622-c7624).
                         npcs[i].latch_old_target_direction();
                         slot_idle_sounds(npcs, i, npcs_rng, &mut *audio);
+                        // Audit 4 p00371 c11326-c11331 — the 390/416 first-tick
+                        // carrier spawn is SYNCHRONOUS in the C#
+                        // (`NPC.cs:35884-35890`/`:35901-35907`: `ai[0] =
+                        // NewNPC(...)`, then the host check and the ride block
+                        // `:36035-36131` run the same tick). Allocate the
+                        // 391/415 into the pool here, link `carrier_uid`, write
+                        // the slot-aligned `ai[0]` and let `style75_step` fall
+                        // through into the ride instead of deferring a tick.
+                        let mut style75_carrier_spawned = false;
+                        if npcs[i].local_ai[0] == 0.0
+                            && npcs[i].hp > 0
+                            && matches!(
+                                npcs[i].kind,
+                                NpcKind::ScutlixRider | NpcKind::SolarDrakomireRider
+                            )
+                        {
+                            let kind = if npcs[i].kind == NpcKind::ScutlixRider {
+                                NpcKind::Scutlix
+                            } else {
+                                NpcKind::SolarDrakomire
+                            };
+                            let (w, h) = npcs[i].size();
+                            let cx = (npcs[i].x + w * 0.5).trunc();
+                            let cy = (npcs[i].y + h * 0.5).trunc();
+                            let (cw, ch) = kind.size();
+                            let mut c = Npc::new(kind, cx - cw * 0.5, cy - ch, 0, 0.0);
+                            c.hp = c.max_hp;
+                            c.encourage_despawn(Npc::NEW_NPC_TIME_LEFT);
+                            let uid = app.next_npc_uid;
+                            app.next_npc_uid += 1;
+                            c.uid = uid;
+                            let slot = npcs.len();
+                            npcs.push(c);
+                            npcs[i].carrier_uid = uid;
+                            npcs[i].ai[0] = slot as f32;
+                            // `NPC.NewNPC`'s For-the-Worthy roll (`:81731-81741`).
+                            ftw_new_npc_draw(
+                                npcs_rng,
+                                world
+                                    .seeds
+                                    .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
+                            );
+                            style75_carrier_spawned = true;
+                        }
                         let ctx = crate::npc_ai_style75::Style75Ctx {
                             difficulty: style75_difficulty,
                             expert: style75_expert,
                             just_hit: npcs[i].just_hit,
                             ticker: 0,
+                            listener: Some(audio.listener()),
                         };
                         let out = crate::npc_ai_style75::style75_step(
                             npcs, i, world, &players, &ctx, dust, &dust_spawn_ctx, npcs_rng,
@@ -16032,9 +16088,13 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             );
                         }
                         // The carrier spawn / Transform requests queue for
-                        // the sim's resolve passes (below).
+                        // the sim's resolve passes (below). A carrier already
+                        // allocated synchronously above (p00371 c11326-c11331)
+                        // is not requested again.
                         if let Some((ty, x, y)) = out.spawn_carrier {
-                            npcs[i].wants_mount_carrier = Some((ty, x, y));
+                            if !style75_carrier_spawned {
+                                npcs[i].wants_mount_carrier = Some((ty, x, y));
+                            }
                         }
                         if let Some(ty) = out.transform {
                             npcs[i].wants_transform = Some(ty);
@@ -17242,9 +17302,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             let rh = crate::spawner::S_HEIGHT + hi * 2;
             let px = p.x as i32;
             let py = p.y as i32;
-            let hit = rx < px + crate::player::WIDTH as i32
+            let hit = rx < px + p.width as i32
                 && px < rx + rw
-                && ry < py + crate::player::HEIGHT as i32
+                && ry < py + p.height as i32
                 && py < ry + rh;
             if hit {
                 p.on_lady_bug_nearby((ncx, ncy), ty == 605);
@@ -20699,6 +20759,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             expert: difficulty >= 2.0,
             just_hit: false,
             ticker: 0,
+            listener: Some(app.audio.listener()),
         };
         let dust_ctx = app.spawn_ctx();
         for slot in new_cannon_slots {
@@ -24038,7 +24099,7 @@ fn do_death_events_switch_inner(
             let mut players: Vec<(bool, f32, f32, f32, f32)> =
                 Vec::with_capacity(1 + app.remote_players.len());
             if let Some(p) = app.player.as_ref() {
-                players.push((true, p.x, p.y, crate::player::WIDTH, crate::player::HEIGHT));
+                players.push((true, p.x, p.y, p.width, p.height));
             }
             for (&id, p) in app.remote_players.iter() {
                 if id == app.local_id {
@@ -30293,8 +30354,8 @@ mod drone_tests {
         player.y = 100.0 * TILE_PX;
         let (ncx, ncy) = n.center();
         let (pcx, pcy) = (
-            player.x + crate::player::WIDTH * 0.5,
-            player.y + crate::player::HEIGHT * 0.5,
+            player.x + player.width * 0.5,
+            player.y + player.height * 0.5,
         );
         assert!(
             ((ncx - pcx) * (ncx - pcx) + (ncy - pcy) * (ncy - pcy)).sqrt() > 64.0,
@@ -30847,6 +30908,7 @@ mod rider_tests {
             expert: false,
             just_hit: false,
             ticker: 0,
+            listener: None,
         };
         let dust_ctx = tr_core::particles::SpawnCtx {
             game_menu: false,
@@ -32499,7 +32561,7 @@ mod dd2_goblin_tests {
     fn the_dd2_support_walks_and_the_skeletons_materialize() {
         // The support rows (`NPC.cs`'s 555-567): the bombers (50/200/700
         // HP) and the throwers (60/300/1000) march through the harness;
-        // the etherian skeletons ride the materialize cycle — their
+        // the etherian skeletons ride the 120-tick materialize cycle — their
         // `localAI[3]` (the port's `caster_counter`) counts the spawn-in.
         let (_app, mut player) = app_with_player();
         let world = surface_world();
@@ -32531,6 +32593,20 @@ mod dd2_goblin_tests {
         let (b_end, _) = b.center();
         assert!((b_end - b_x).abs() > 10.0, "the bomber walked");
         assert_eq!(s.caster_counter, s_before + 60, "the materialize ticks");
+        // `NPC.cs:64351-64370`: the 120-tick gate — below 120 the skeleton is
+        // `dontTakeDamage = true` and `velocity.X = 0`; at 120 it clears.
+        for _ in 60..120 {
+            s.update_rng(&world, &mut player, 1.0 / 60.0, &mut rng);
+            assert!(s.dont_take_damage, "the materialize immunity holds");
+            assert_eq!(s.vx, 0.0, "the frozen X holds");
+        }
+        assert_eq!(s.caster_counter, s_before + 120, "the gate hits 120");
+        assert!(s.dont_take_damage, "the 120th materialize tick is still immune");
+        // The next tick sees `localAI[3] >= 120` (`flag33`) and clears it.
+        s.update_rng(&world, &mut player, 1.0 / 60.0, &mut rng);
+        assert!(!s.dont_take_damage, "the immunity clears at 120");
+        assert_eq!(s.caster_counter, 120, "the counter stops at 120");
+        assert_ne!(s.vx, 0.0, "the walk begins after the materialize");
     }
     #[test]
     fn the_javelin_thrower_throws_the_spear_at_82() {
@@ -32656,10 +32732,11 @@ mod dd2_goblin_tests {
     }
     #[test]
     fn the_dark_mage_materializes_then_casts() {
-        // `AI_109_DarkMage` (`NPC.cs:66645+`): the materialize runs
-        // 60 ticks of `localAI[3]` (the port's caster_counter), then the
-        // cast cycle fires the shadowflame 675 (40 dmg) / the summon
-        // marker 673 in their ai[0] windows.
+        // `AI_109_DarkMage` (`NPC.cs:66645-66714`): the materialize runs
+        // 60 ticks of `localAI[3]` (the port's caster_counter); the natural
+        // re-arm then picks the shadowflame round (`ai[1] = 0`, `ai[0] = 97`,
+        // `:66771-66772`) and the 675 (40 dmg) leaves at `ai[0] == 32`
+        // (`:66706-66714`).
         let (_app, mut player) = app_with_player();
         let world = surface_world();
         let mut rng = UnifiedRandom::new(7);
@@ -32667,35 +32744,60 @@ mod dd2_goblin_tests {
         n.hp = n.max_hp;
         player.x = 160.0 * TILE_PX;
         player.y = 118.0 * TILE_PX;
-        // The materialize.
+        // The materialize + the re-arm's first pick (tick 61).
         for _ in 0..61 {
             n.update_rng(&world, &mut player, 1.0 / 60.0, &mut rng);
         }
         assert_eq!(n.caster_counter, 60, "the materialize ran");
-        // The re-arm + the cast cycle: arm the shadowflame phase.
-        n.ai[1] = 0.0;
-        n.ai[0] = 97.0;
-        let mut saw_flame = false;
-        let mut saw_summon = false;
-        for _ in 0..200 {
+        assert_eq!(n.ai[1], 0.0, "the re-arm picked the shadowflame round");
+        assert_eq!(n.ai[0], 97.0, "the re-arm armed ai[0] (`:66772`)");
+        let mut flame = None;
+        for _ in 0..80 {
             n.update_rng(&world, &mut player, 1.0 / 60.0, &mut rng);
-            for s in n.wants_hostile_shot.iter() {
-                if s.0 == 675 {
-                    saw_flame = true;
-                }
-            }
-            // W4-d14 doc-sweep item 4: the 673 marker moved to the ai-shot
-            // list (the local-owner seam, `NPC.cs:65846`).
-            for s in n.wants_hostile_shot_ai.iter() {
-                if s.kind == 673 {
-                    saw_summon = true;
-                }
-            }
-            if saw_flame || saw_summon {
+            if let Some(s) = n.wants_hostile_shot.iter().find(|s| s.0 == 675) {
+                flame = Some(*s);
                 break;
             }
         }
-        assert!(saw_flame || saw_summon, "the mage cast");
+        let f = flame.expect("the shadowflame fires at ai[0] == 32");
+        assert_eq!(f.5, 40, "the 675's damage (`:66712`)");
+        assert!(
+            n.wants_hostile_shot.iter().all(|s| s.0 != 673),
+            "no summon marker in the shadowflame round"
+        );
+    }
+
+    #[test]
+    fn the_dark_mage_summon_round_fires_the_673_marker() {
+        // The `ai[1] == 2` round (`NPC.cs:66701-66705`): with three dead
+        // goblin spots within 800 px the re-arm keeps the summon round and
+        // arms `ai[0] = 183` (`:66778`); the 673 marker leaves at
+        // `ai[0] == 64` (`:66701-66704`) and `RaiseGoblins` spawns the
+        // skeleton (`wants_sphere`).
+        let (_app, mut player) = app_with_player();
+        let mut world = surface_world();
+        world.dd2_dead_goblin_spots = vec![(2320.0, 1900.0); 3];
+        let mut rng = UnifiedRandom::new(7);
+        let mut n = Npc::new(NpcKind::DD2DarkMage, 145.0 * TILE_PX, 1500.0, 1, 0.0);
+        n.hp = n.max_hp;
+        player.x = 160.0 * TILE_PX;
+        player.y = 118.0 * TILE_PX;
+        for _ in 0..61 {
+            n.update_rng(&world, &mut player, 1.0 / 60.0, &mut rng);
+        }
+        assert_eq!(n.caster_counter, 60, "the materialize ran");
+        assert_eq!(n.ai[1], 2.0, "the re-arm kept the summon round");
+        assert_eq!(n.ai[0], 183.0, "the summon round's ai[0] (`:66778`)");
+        let mut marker = None;
+        for _ in 0..140 {
+            n.update_rng(&world, &mut player, 1.0 / 60.0, &mut rng);
+            if let Some(s) = n.wants_hostile_shot.iter().find(|s| s.0 == 673) {
+                marker = Some(*s);
+                break;
+            }
+        }
+        assert!(marker.is_some(), "the 673 marker fires at ai[0] == 64");
+        assert!(!n.wants_sphere.is_empty(), "RaiseGoblins raised a skeleton");
     }
     #[test]
     fn betsy_hovers_in_then_approaches_and_breaths() {
@@ -32726,10 +32828,10 @@ mod dd2_goblin_tests {
     }
     #[test]
     fn betsy_flame_breaths_and_volleys_the_fireballs() {
-        // `AI_110_Betsy`'s phases 3-6 (`NPC.cs:62727-62986`): the flame
-        // breath repositions to the 600-px offset and 687s at 35; the
-        // volley repositions to 1500 px and 686s at 35; the circle flight
-        // rotates; the dash lunges.
+        // `AI_110_Betsy`'s flame breath (`NPC.cs:62727-62782`) and fireball
+        // volley (`:62783-62840`): the breath repositions to the 600-px
+        // offset and 687s at 35 with the 10-speed sideways velocity; the
+        // volley repositions to 1500 px and 686s at 35.
         let (_app, mut player) = app_with_player();
         let world = surface_world();
         let mut rng = UnifiedRandom::new(7);
@@ -32757,25 +32859,30 @@ mod dd2_goblin_tests {
         assert_eq!(b.kind, 687, "the breath");
         assert_eq!(b.ai1, 5.0, "ai1 names the breathing NPC (`:62762`)");
         assert_eq!(b.damage, 35, "num3's breath damage");
-        assert!(b.vx.abs() == 10.0 && b.vy == 0.0, "the 10-speed sideways breath");
+        assert!(
+            (b.vx.abs() - 10.0).abs() < 1e-3 && b.vy.abs() < 1e-3,
+            "the 10-speed sideways breath"
+        );
         // Phase 4 (the volley).
         let mut m = Npc::new(NpcKind::DD2Betsy, 100.0 * TILE_PX, 1400.0, 1, 0.0);
         m.hp = m.max_hp;
         m.ai[0] = 4.0;
         m.ai[1] = 0.0;
-        let mut saw_volley = false;
+        let mut volley = None;
         for _ in 0..80 {
             m.update_rng(&world, &mut player, 1.0 / 60.0, &mut rng);
-            if !m.wants_hostile_shot.is_empty() {
-                saw_volley = true;
+            if let Some(s) = m.wants_hostile_shot.first().copied() {
+                volley = Some(s);
                 break;
             }
         }
-        assert!(saw_volley, "the volley fires");
+        let v = volley.expect("the volley fires");
+        assert_eq!(v.0, 686, "the volley's fireball (`:62826`)");
+        assert_eq!(v.5, 35, "num4's volley damage (`:62587`)");
     }
     #[test]
     fn the_wither_beast_pulses_and_self_heals() {
-        // `AI_107_ImprovedWalkers`'s WitherBeast arm (`NPC.cs:65900-65990`):
+        // `AI_107_ImprovedWalkers`'s WitherBeast arm (`NPC.cs:64150-64238`):
         // the aura phase's 60-tick self-heal (`lifeMax / 20` capped to the
         // missing hp) and the walk through the harness.
         let (_app, mut player) = app_with_player();
@@ -32804,14 +32911,14 @@ mod dd2_goblin_tests {
         assert_eq!(n.hp, 350, "the tick-61 heal (C# heals on tick 1 and 61)");
     }
     #[test]
-    fn the_eternia_crystal_shields_then_opens() {
+    fn the_eternia_crystal_arms_180_and_opens_the_lanes() {
         // `AI()`'s aiStyle-105 spawn-in arm (`NPC.cs:41175-41204`): 548's
-        // SetDefaults (`:15998-16032`) and this arm apply NO shield. `ai[0]`
+        // SetDefaults (`:16038-16072`) and this arm apply NO shield. `ai[0]`
         // starts at 0 (`SetDefaults` writes nothing), so the FIRST AI tick
         // rearms it to 180, flags `netUpdate` and — once per crystal
         // (`localAI[0]` 0 -> 1, `:41187-41194`) — requests the two 549 lane
-        // portals. The test name is historical; the assertions pin the real
-        // contract.
+        // portals. The old name claimed a spawn-in shield the assertions
+        // disprove; the assertions pin the real contract.
         let (_app, mut player) = app_with_player();
         let world = surface_world();
         let mut rng = UnifiedRandom::new(7);
@@ -32845,8 +32952,8 @@ mod dd2_goblin_tests {
         assert!(!n.dont_take_damage, "the crystal stays vulnerable");
     }
 
-    /// W4-f4 — site 40834 (`NPC.cs:40804-40842`): the win-scene ambient
-    /// ring. At ai[0] = 250 (num1418 = 0.33, the >=240 step) nine gate
+    /// W4-f4 — the win-scene ambient ring (`NPC.cs:41253-41291`): at
+    /// ai[0] = 250 (num1499 = 0.33, the >=240 step) nine gate
     /// draws run; a pass draws the angle + radial + the velocity's
     /// `0f*NextFloat()` term, then rolls new_dust_perfect (type 264). A
     /// mirrored stream re-derives every draw in order. The pool is the
@@ -32910,7 +33017,7 @@ mod dd2_goblin_tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-f4 — site 40851 (`NPC.cs:40843-40858`): the win pulse ring at
+    /// W4-f4 — the win pulse ring (`NPC.cs:41292-41309`): at
     /// ai[0] = 100 draws ONE angle then 120 radials + 120 perfect spawns
     /// (type 264, transparent color). A non-pulse tick (ai[0] = 30) draws
     /// only the nine ambient gates, no pulse.
@@ -32938,8 +33045,8 @@ mod dd2_goblin_tests {
         }
     }
 
-    /// W4-f4 — site 40947 (`NPC.cs:40905-40953`): the loss-scene ambient
-    /// ring. At ai[0] = 200 (num1429 = 0.23, the ≥180 step) twelve gate
+    /// W4-f4 — the loss-scene ambient ring (`NPC.cs:41356-41406`): at
+    /// ai[0] = 200 (num1510 = 0.23, the ≥180 step) twelve gate
     /// draws run; a pass draws the angle + radial + the velocity's own
     /// NextFloat, then rolls new_dust_perfect (type 240, NO color write).
     /// A mirrored stream re-derives every draw.
@@ -33016,7 +33123,8 @@ mod crystal_summon_tests {
         w.compute_column_surface();
         // The stand column at tiles (150, 119..122), frames 0/18/36/54: the
         // bottom row (150, 122, frameY 54) is what `SummonCrystalDirect`
-        // re-reads (F357 c2746, `Player.cs:32706-32719`, `DD2Event.cs:589-596`).
+        // re-reads (F357 c2746, `Player.cs:32706-32719`,
+        // `GameContent/Events/DD2Event.cs:589-596`).
         for (dy, fy) in [(0i32, 0i16), (1, 18), (2, 36), (3, 54)] {
             let i = w.index(150, 119 + dy);
             w.tiles[i].kind = 466;
@@ -33030,7 +33138,7 @@ mod crystal_summon_tests {
 
     #[test]
     fn the_crystal_on_the_stand_starts_the_army() {
-        // `ItemCheck_Wiring_Gate`'s Eternia arm (`Player.cs:32425-32444`):
+        // `ItemCheck_Wiring_Gate`'s Eternia arm (`Player.cs:32702-32747`):
         // the 3828 over the stand 466 summons the crystal + starts the
         // event; the item consumes.
         let mut app = base_app();
@@ -33066,7 +33174,7 @@ mod crystal_summon_tests {
             "the crystal spawned"
         );
         assert_eq!(app.inventory[app.selected].count, 0, "the item consumed");
-        // `DropStarterCrystals` (`DD2Event.cs:929-942`, `SummonCrystalDirect`'s
+        // `DropStarterCrystals` (`DD2Event.cs:931-944`, `SummonCrystalDirect`'s
         // `:598` call, W4-d124): FIVE 2-stack energy crystals (3822) at the
         // crystal's centre — the point (anchor*16 + (40, 64)) minus the
         // crystal's half-box, + half-box back = exactly (sx, sy).
@@ -33095,7 +33203,7 @@ mod crystal_summon_tests {
         // RNG census: the summon's gates draw nothing (the arena walker is
         // zero-RNG, S1-E-12d); each of the five `Item.NewItem` calls draws the
         // velocity PAIR `Next(-30,31)*0.1` / `Next(-40,-15)*0.1`
-        // (`Item.cs:49749-49750`), and `Prefix(-1)` draws nothing for 3822
+        // (`Item.cs:41941-41942`), and `Prefix(-1)` draws nothing for 3822
         // (`Item.cs:511-518`, not prefixable) — 2 draws per drop, 10 total.
         let mut fresh = tr_core::UnifiedRandom::new(0x5E17);
         let mut control = base_app();
@@ -33186,7 +33294,7 @@ mod dd2_portal_wire_tests {
         // The stand's 4-row column at (150, 116..119), frames 0/18/36/54 —
         // the real 5x4 stand's tile rows (`WorldGen.Place5x4`,
         // `WorldGen.cs:60149`). The click lands on the top row (116, frameY
-        // 0 → `num28 = 116 + 3 = 119`, `Player.cs:32407-32417`) and
+        // 0 → `num28 = 116 + 3 = 119`, `Player.cs:32706-32719`) and
         // `SummonCrystalDirect` re-reads THAT bottom row `(150, 119)` and
         // requires it active 466 (`DD2Event.cs:589-596`, c2746): its frameY
         // 54 gives `sy = 119*16 - 54/18*16 + 64 = 1920`, so the crystal's
@@ -33224,12 +33332,12 @@ mod dd2_portal_wire_tests {
     }
 
     #[test]
-    fn the_crystal_use_spawns_two_lane_portals_at_tick_180() {
+    fn the_crystal_use_spawns_two_lane_portals_on_first_tick() {
         // `NPC.cs:41175-41204`: `ai[0]` starts at 0 (`SetDefaults` writes
         // nothing), so the FIRST AI tick rearms it to 180 and — once
-        // (`localAI[0]` 0 -> 1) — spawns the two 549s. The old test pinned
-        // the invented "spawn after a 180-tick shield"; the C# has no such
-        // countdown gate, only the rearm that follows the spawn.
+        // (`localAI[0]` 0 -> 1) — spawns the two 549s. The old name pinned
+        // an "after a 180-tick shield" delay; the C# has no such countdown
+        // gate, only the rearm that follows the spawn.
         // The stand anchor (150, 116) → spawn point (2440, 1920)
         // (`DD2Event.cs:590-594`); the crystal's Bottom column is 2440/16 =
         // 152, its row drops to the floor 120 (`CheckArenaScore`'s 4-down
@@ -33284,7 +33392,7 @@ mod dd2_portal_wire_tests {
     fn the_lanes_activate_once_the_portals_exist() {
         // The dead-code-revived proof: with the portals live, the landed
         // aiStyle-106 machine (`update_dd2_lane`) opens spawn attempts at
-        // the wave-1 rate (90, `DD2Event.cs:953-975`) and the tier-1 roll
+        // the wave-1 rate (90, `DD2Event.cs:955-977`) and the tier-1 roll
         // spawns the goblin (552) — the whole chain from the item use.
         let mut app = base_app();
         summon(&mut app);
@@ -33305,7 +33413,7 @@ mod dd2_portal_wire_tests {
 
     #[test]
     fn a_short_arena_refuses_the_use_with_the_bartender_warning() {
-        // `WouldFailSpawningHere` (`DD2Event.cs:603-613`): < 60 walkable
+        // `WouldFailSpawningHere` (`DD2Event.cs:604-614`): < 60 walkable
         // tiles on either side refuses; `FailureMessage` (`:614-627`)
         // broadcasts the yellow warning; nothing consumes.
         let mut app = base_app();
@@ -33678,7 +33786,9 @@ mod dd2_loss_tests {
             0.0,
         );
         n.hp = n.max_hp;
-        n.caster_counter = 200; // past the spawn-in shield
+        // The portal spawn's one-shot latch is `local_ai[0]` (`NPC.cs:41191`);
+        // seeded as already fired so a helper crystal spawns no 549 portals.
+        n.local_ai[0] = 1.0;
         app.npcs.push(n);
     }
 
@@ -34048,7 +34158,9 @@ mod dd2_victory_tests {
             0.0,
         );
         n.hp = n.max_hp;
-        n.caster_counter = 200; // past the spawn-in shield
+        // The portal spawn's one-shot latch is `local_ai[0]` (`NPC.cs:41191`);
+        // seeded as already fired so a helper crystal spawns no 549 portals.
+        n.local_ai[0] = 1.0;
         app.npcs.push(n);
     }
 
@@ -34425,7 +34537,7 @@ mod dd2_victory_tests {
             1,
             "SummonBetsy (`:231`)"
         );
-        assert!(app.world.dd2_betsy_spawned, "`:925`'s latch");
+        assert!(app.world.dd2_betsy_spawned, "DD2Event.cs:927's latch");
         // A second crossing: the broadcast rides again, Betsy does not.
         app.world.dd2_spawn_hold = 1;
         update_npcs(&mut app, 1.0 / 60.0);
@@ -44089,18 +44201,10 @@ mod fishron_wiring_tests {
         app.player.as_mut().unwrap().loadouts[1].armor[3] = crate::item::ItemSlot {
             kind: 3721, name: crate::registry::name(3721), count: 1, prefix: 0,
         };
-        // The caller's owned-ids collection (the loadout half): the stored
+        // The production owned-ids collector `give_angler_reward` reads
+        // (`Player.cs:57371-57378`'s stored-loadout scan): the stored
         // armor's non-air kinds feed the same filter the inventory does.
-        let owned: Vec<u16> = app
-            .player
-            .as_ref()
-            .unwrap()
-            .loadouts
-            .iter()
-            .flat_map(|l| l.armor.iter())
-            .filter(|s| s.kind != 0 && s.count > 0)
-            .map(|s| s.kind)
-            .collect();
+        let owned = angler_owned_ids(&app);
         assert_eq!(
             owned,
             vec![3721],
@@ -47098,11 +47202,11 @@ mod fix15_boss_regression {
     }
 
     /// Review P2 - `NPC.SpawnMechQueen` (`NPC.cs:19833-19859`): the four
-    /// bosses + two probes share the Prime's centre as a NewNPC Bottom
-    /// anchor (`position.Y = Center.Y - height`), the Prime carries
-    /// `ai[3] = <its slot>`, the probes `ai[2] = <destroyer slot>` /
-    /// `ai[3] = ±1`, and the announcement is `Lang.misc[107]` (no
-    /// `HasAwoken` for 127/126).
+    /// bosses + two probes share the `(int)`-truncated Prime centre
+    /// (`:19852-19856`) as a NewNPC Bottom anchor (`position.Y = Center.Y - height`),
+    /// the Prime carries `ai[3] = <its slot>` (`SpawnBoss` latch `:81648-81652`),
+    /// the probes `ai[2] = <destroyer slot>` / `ai[3] = ±1`, and the
+    /// announcement is `Lang.misc[107]` (no `HasAwoken` for 127/126).
     #[test]
     fn review_p2_the_mech_queen_spawns_on_the_bottom_anchor() {
         let mut app = flat_app();
@@ -48123,22 +48227,47 @@ mod f197_audit3_tests {
         app.world.seeds |= tr_core::seeds::SeedFlags::REMIX
             | tr_core::seeds::SeedFlags::FOR_THE_WORTHY;
         spawn_mech_queen(&mut app, 0);
-        for kind in [
-            NpcKind::Retinazer,
-            NpcKind::Spazmatism,
-            NpcKind::TheDestroyer,
-            NpcKind::Probe,
-        ] {
-            let n = app
-                .npcs
-                .iter()
-                .find(|n| n.kind == kind)
-                .unwrap_or_else(|| panic!("{kind:?} spawned"));
-            assert_eq!(
-                n.despawn_timer,
-                Npc::NEW_NPC_TIME_LEFT,
-                "{kind:?}: NewNPC's activeTime*1.25 (:19852-19856, :81751)"
-            );
+        // `NPC.cs:19850-19856`: `SpawnOnPlayer(127)` then `NewNPC` 125 x1,
+        // 126 x1, 134 x1 and 139 x2 (two Probes, ai[3] -1 / +1, ai[2] = the
+        // Destroyer slot).
+        let count = |kind: NpcKind| app.npcs.iter().filter(|n| n.kind == kind).count();
+        assert_eq!(count(NpcKind::SkeletronPrime), 1, "127 x1");
+        assert_eq!(count(NpcKind::Retinazer), 1, "125 x1");
+        assert_eq!(count(NpcKind::Spazmatism), 1, "126 x1");
+        assert_eq!(count(NpcKind::TheDestroyer), 1, "134 x1");
+        assert_eq!(count(NpcKind::Probe), 2, "139 x2 (both Probes)");
+        assert_eq!(app.npcs.len(), 6, "the full 5-part set + the Prime");
+        let destroyer_slot = app
+            .npcs
+            .iter()
+            .position(|n| n.kind == NpcKind::TheDestroyer)
+            .expect("the Destroyer spawned") as f32;
+        let mut probe_ai3: Vec<f32> = app
+            .npcs
+            .iter()
+            .filter(|n| n.kind == NpcKind::Probe)
+            .map(|p| {
+                assert_eq!(p.ai[2], destroyer_slot, "Probe ai[2] = Destroyer slot");
+                p.ai[3]
+            })
+            .collect();
+        probe_ai3.sort_by(f32::total_cmp);
+        assert_eq!(probe_ai3, vec![-1.0, 1.0], "the Probes' ai[3] pins");
+        for n in &app.npcs {
+            if matches!(
+                n.kind,
+                NpcKind::Retinazer
+                    | NpcKind::Spazmatism
+                    | NpcKind::TheDestroyer
+                    | NpcKind::Probe
+            ) {
+                assert_eq!(
+                    n.despawn_timer,
+                    Npc::NEW_NPC_TIME_LEFT,
+                    "{:?}: NewNPC's activeTime*1.25 (:19852-19856, :81751)",
+                    n.kind
+                );
+            }
         }
     }
 
@@ -48522,7 +48651,7 @@ mod f197_audit3_tests {
             n.hp = n.max_hp;
             run_head_step(&mut n, &world, &ctx);
             // The dig branch's steer from rest nudges vy negative
-            // (`:52191-52196`); the air branch would add +0.11 gravity.
+            // (`:52766-52786`); the air branch would add +0.11 gravity.
             assert!(
                 n.vy < 0.0,
                 "{kind:?}: the 1000-px override forced the dig branch (vy = {})",
@@ -49619,7 +49748,7 @@ mod f545_audit3_tests {
             "SpawnBoss's timeLeft *= 20 (`NPC.cs:81665`)"
         );
         assert_eq!(betsy.hp, betsy.max_hp);
-        assert!(app.world.dd2_betsy_spawned, "`:925`'s latch");
+        assert!(app.world.dd2_betsy_spawned, "DD2Event.cs:927's latch");
     }
 
     // ---- c2815: second gate counts the first gate's same-tick spawn ----

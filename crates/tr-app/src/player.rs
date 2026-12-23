@@ -2187,6 +2187,28 @@ pub struct Player {
     /// `:14308`); `ResetEffects` clears it (`:18569`). Fed into
     /// `SceneMetrics::shimmer_monolith_shader` (`SceneState.cs:331`).
     pub shimmer_monolith_shader: bool,
+    /// `Player.noirShader` (`Player.cs:1990`): the Noir Monolith (5655) arms
+    /// it in `ApplyShader` (`:14366-14368`); `ResetEffects` clears it
+    /// (`:18561`). Feeds `SceneState.cs:126`.
+    pub noir_shader: bool,
+    /// `Player.dontStarveShader` (`Player.cs:1988`): the Dont Starve
+    /// Monolith (5113) arms it in `ApplyShader` (`:14369-14371`);
+    /// `ResetEffects` clears it (`:18560`). Feeds `SceneState.cs:125`.
+    pub dont_starve_shader: bool,
+    /// `Player.stardustMonolithShader` (`Player.cs:2008`, 3538 `:14339-14341`).
+    pub stardust_monolith_shader: bool,
+    /// `Player.nebulaMonolithShader` (`Player.cs:2010`, 3537 `:14342-14344`).
+    pub nebula_monolith_shader: bool,
+    /// `Player.vortexMonolithShader` (`Player.cs:2012`, 3536 `:14345-14347`).
+    pub vortex_monolith_shader: bool,
+    /// `Player.solarMonolithShader` (`Player.cs:2014`, 3539 `:14348-14350`).
+    pub solar_monolith_shader: bool,
+    /// `Player.moonLordMonolithShader` (`Player.cs:2016`, 4318 `:14351-14353`).
+    pub moon_lord_monolith_shader: bool,
+    /// `Player.CRTMonolithShader` (`Player.cs:2022`, 5598 `:14360-14362`).
+    pub crt_monolith_shader: bool,
+    /// `Player.retroMonolithShader` (`Player.cs:2024`, 5599 `:14363-14365`).
+    pub retro_monolith_shader: bool,
     /// Buff 13 (Battle): the spawner's ×0.5 rate / ×2 cap (`:10076-10079`).
     pub enemy_spawns: bool,
     /// Buff 15 (WaterWalking): the liquid-surface walk — collision half
@@ -7419,6 +7441,15 @@ impl Player {
             remote_vision_for_drone: false,
             shimmer_monolith_shader: false,
             blood_moon_monolith_shader: false,
+            noir_shader: false,
+            dont_starve_shader: false,
+            stardust_monolith_shader: false,
+            nebula_monolith_shader: false,
+            vortex_monolith_shader: false,
+            solar_monolith_shader: false,
+            moon_lord_monolith_shader: false,
+            crt_monolith_shader: false,
+            retro_monolith_shader: false,
             enemy_spawns: false,
             water_walk: false,
             water_walk2: false,
@@ -13899,11 +13930,10 @@ impl Player {
             if kind == 5452 {
                 self.remote_vision_for_drone = true;
             }
-            // `ApplyEquipVanity` `:14308` → `ApplyShader(5347)` (`:14357-14359`):
-            // a vanity-worn Shimmer Monolith arms the shimmer trigger.
-            if kind == 5347 {
-                self.shimmer_monolith_shader = true;
-            }
+            // `ApplyEquipVanity` `:14308` → `ApplyShader(type)`
+            // (`:14335-14373`): the worn monolith / story-shader items arm the
+            // `*MonolithShader` / `noirShader` / `dontStarveShader` flags.
+            self.apply_monolith_shader(kind);
             if kind == 3580 {
                 self.yoraiz0r_eye = n as i32 - 2;
             }
@@ -13915,13 +13945,7 @@ impl Player {
             if kind == 5345 {
                 self.can_see_invisible_blocks = true;
             }
-            // `ApplyEquipVanity` `:14308` -> `ApplyShader(4054)`
-            // (`:14354-14356`): a vanity-worn Blood Moon Monolith arms
-            // `bloodMoonMonolithShader`.
-            if kind == 4054 {
-                self.blood_moon_monolith_shader = true;
-            }
-            // a08-p28-4 — `ApplyEquipVanity` `:14294-14298` (the ONLY writer
+            // `ApplyEquipVanity` `:14294-14298` (the ONLY writer
             // of forceWerewolf): Moon Charm 861 / Celestial Shell 3110 /
             // Wolf Shell 485 force the werewolf look.
             if matches!(kind, 861 | 3110 | 485) {
@@ -14166,6 +14190,28 @@ impl Player {
         self.pending_music_box_cue.take()
     }
 
+    /// `Player.ApplyShader` (`Player.cs:14335-14373`): the worn/held monolith
+    /// and story-shader items arm the `*MonolithShader` / `noirShader` /
+    /// `dontStarveShader` flags that `SceneState.cs:111-128` ORs into the
+    /// filter gates. Called from `ApplyEquipVanity` (`:14308`) and
+    /// `ApplyEquipFunctional` (`:14879`).
+    fn apply_monolith_shader(&mut self, item_type: u16) {
+        match item_type {
+            3538 => self.stardust_monolith_shader = true,
+            3537 => self.nebula_monolith_shader = true,
+            3536 => self.vortex_monolith_shader = true,
+            3539 => self.solar_monolith_shader = true,
+            4318 => self.moon_lord_monolith_shader = true,
+            4054 => self.blood_moon_monolith_shader = true,
+            5347 => self.shimmer_monolith_shader = true,
+            5598 => self.crt_monolith_shader = true,
+            5599 => self.retro_monolith_shader = true,
+            5655 => self.noir_shader = true,
+            5113 => self.dont_starve_shader = true,
+            _ => {}
+        }
+    }
+
     fn apply_equip_functional(
         &mut self,
         item_slot: usize,
@@ -14224,11 +14270,10 @@ impl Player {
             // `ApplyMusicBox(currentItem)` (`:16072`) for every other worn item.
             self.apply_music_box_kind(kind);
         }
-        // `Player.cs:14879` -> `ApplyShader(4054)` (`:14354-14356`):
-        // `bloodMoonMonolithShader` — a functional-slot Blood Moon Monolith.
-        if kind == 4054 {
-            self.blood_moon_monolith_shader = true;
-        }
+        // `Player.cs:14879` → `ApplyShader(currentItem.type)`
+        // (`:14335-14373`): the worn monolith / story-shader items arm the
+        // `*MonolithShader` / `noirShader` / `dontStarveShader` flags.
+        self.apply_monolith_shader(kind);
         // `Player.cs:14467-14470` — the four DD2 sentry accessories arm
         // `dd2Accessory` (consumed by the `UpdateEquips` post-loop row,
         // `:13090-13094`).
@@ -16899,6 +16944,18 @@ impl Player {
         // `Player.cs:18568`: `bloodMoonMonolithShader = false` — the 4054
         // functional/vanity rows in `update_equips` re-arm it per tick.
         self.blood_moon_monolith_shader = false;
+        // `Player.cs:18560-18571`: the remaining `ApplyShader` flags clear in
+        // `ResetEffects`; the worn 3536-3539/4318/5598/5599/5655/5113 rows in
+        // `update_equips` re-arm them per tick.
+        self.noir_shader = false;
+        self.dont_starve_shader = false;
+        self.stardust_monolith_shader = false;
+        self.nebula_monolith_shader = false;
+        self.vortex_monolith_shader = false;
+        self.solar_monolith_shader = false;
+        self.moon_lord_monolith_shader = false;
+        self.crt_monolith_shader = false;
+        self.retro_monolith_shader = false;
         self.enemy_spawns = false;
         self.water_walk = false;
         self.water_walk2 = false;
@@ -25545,6 +25602,17 @@ impl Player {
         }
         self.old_x = new_x;
         self.old_y = new_y - 1.0;
+    }
+
+    /// The wiring pad hook's inline move (c27092): runs the movement core at
+    /// the C# `Wiring.Teleport` point (`Wiring.cs:3237`) inside the wire flood
+    /// and arms the c1339 latch so the post-step `main_dust::player_teleport`
+    /// replay skips its duplicate `teleport_move_core` call (the Entry/Exit
+    /// effects and the grants still replay, Entry at the old box captured by
+    /// `queue_teleport_effect`).
+    pub(crate) fn teleport_move_inline_latch(&mut self, new_x: f32, new_y: f32, style: i32) {
+        self.teleport_move_core(new_x, new_y, style);
+        self.teleport_core_inline_done = Some((new_x, new_y, style));
     }
 
     /// `Player.Shellphone_Spawn` (`Player.cs:56891-56908`): the world-spawn
@@ -48892,7 +48960,7 @@ mod tests {
         let mut p = player_with_accessory(3245);
         let (cx, cy) = p.center();
         let mouse = Vec2::new(cx + 100.0, cy);
-        assert!(p.take_bone_glove_throw(true, 10, mouse).is_none() == false);
+        assert!(p.take_bone_glove_throw(true, 10, mouse).is_some());
         assert_eq!(p.bone_glove_timer, 60, "the throw arms boneGloveTimer = 60");
         assert!(
             p.take_bone_glove_throw(true, 10, mouse).is_none(),
@@ -48903,8 +48971,9 @@ mod tests {
         assert!(q.take_bone_glove_throw(true, 0, mouse).is_none(), "sItem.damage <= 0");
         assert_eq!(q.bone_glove_timer, 0);
         let mut r = player_with_accessory(3245);
-        let (sx, sy, vx, vy) = r.take_bone_glove_throw(true, 10, mouse).expect("throw");
-        assert_eq!((sx, sy), (cx, cy), "spawn at Center");
+        let (rcx, rcy) = r.center();
+        let (sx, sy, vx, vy) = r.take_bone_glove_throw(true, 10, Vec2::new(rcx + 100.0, rcy)).expect("throw");
+        assert_eq!((sx, sy), (rcx, rcy), "spawn at Center");
         assert!((vx * vx + vy * vy).sqrt() - 10.0 < 1e-3, "speed 10");
         assert!(vx > 0.0, "aims toward the mouse");
     }

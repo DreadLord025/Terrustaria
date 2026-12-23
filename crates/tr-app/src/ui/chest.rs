@@ -182,13 +182,10 @@ pub(crate) fn draw(
 /// In the C# those two ints are **one** instance-wide pair: this chest rename,
 /// the chat input (`Main.cs:42019-42030`), the NPC chat (`:49900-49911`,
 /// `:50023-50034`) and sign text (`:52192-52203`) all advance and read the
-/// same counter, so the blink phase carries across editors. The port still
-/// gives each editor its own blinker (`App::text_blinker` here,
-/// `App::sign_text_blinker`, chat's own timer at `ui/mod.rs:410`) — a known
-/// divergence (a10-s11-1). Unifying it means advancing this one
-/// `App::text_blinker` from the chat update and dropping
-/// `App::sign_text_blinker` (`app/frame/draw.rs` + `chat.rs`), i.e. outside
-/// this module.
+/// same counter, so the blink phase carries across editors. The port keeps
+/// that one pair in `App::text_blinker` (c22228): the chest rename, the
+/// chat draw (`ui::draw_chat`), the NPC chat/sign panel (`ui::npc_chat::
+/// draw_panel`) and the sign keyboard's inline name line all advance/read it.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct TextBlinker {
     /// `textBlinkerCount`.

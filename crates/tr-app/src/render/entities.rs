@@ -5122,7 +5122,7 @@ fn visible_wings_for_draw(p: &Player) -> i32 {
 /// (`GolfCartSomebodySaveMe`), 23 (`WitchBroom`) and 45 (`SpookyWood`)
 /// (`:327-338`) WITHOUT re-running the helper, so `posOffset`/`seatYOffset`
 /// stay zero in the mount-only case.
-fn sitting_draw_state(player: &Player) -> (bool, [f32; 2], i32) {
+pub(crate) fn sitting_draw_state(player: &Player) -> (bool, [f32; 2], i32) {
     let is_sitting = player.sitting
         || (player.mount.is_active()
             && player.mount.data().is_some_and(|d| matches!(d.id, 17 | 23 | 45)));
@@ -5144,7 +5144,7 @@ fn sitting_draw_state(player: &Player) -> (bool, [f32; 2], i32) {
 /// sleeping manager always yields `sleepingIndex == 0` (`Main.sleepingManager`
 /// is the multiplayer registry — the `update_sleeping` SP no-op), so the
 /// second term is zero.
-fn sleeping_pos_offset(player: &Player) -> [f32; 2] {
+pub(crate) fn sleeping_pos_offset(player: &Player) -> [f32; 2] {
     let off = super::player_layers::bed_visual_offset(player.sleeping_style);
     [off[0] * player.facing as f32, off[1]]
 }

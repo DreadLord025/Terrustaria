@@ -2653,8 +2653,11 @@ mod tests {
             }
         }
         let mut p = proj(524);
+        let w = World::new("t".into(), 300, 200);
+        let ctx = on_ctx();
+        let mut pool = tr_core::particles::DustPool::new();
         let mut rng = TakenRng { ranges: Vec::new() };
-        ai_ichor_splash(&mut p, &mut rng);
+        ai_ichor_splash(&mut p, &mut rng, &w, &mut pool, &ctx);
         assert!((p.ai[0] - 0.6).abs() < 1e-6);
         assert!((p.vel.y - 0.008).abs() < 1e-6);
         assert_eq!(rng.ranges.len(), 14, "2 gates + 2 x 6 NewDust internals");
@@ -2666,7 +2669,7 @@ mod tests {
         assert_eq!(rng.ranges[7], (0, 3), "the second gate");
         // The 500 kill (the C# keeps running the dust + gravity after).
         p.ai[0] = 499.8;
-        ai_ichor_splash(&mut p, &mut rng);
+        ai_ichor_splash(&mut p, &mut rng, &w, &mut pool, &ctx);
         assert!(!p.active);
         assert_eq!(rng.ranges.len(), 28, "the post-kill gates still draw");
     }
@@ -2824,8 +2827,11 @@ mod tests {
         p.ai[0] = 1704.0;
         p.ai[1] = 804.0;
         p.vel = Vec2::new(5.0, 0.0);
+        let w = World::new("t".into(), 300, 200);
+        let ctx = on_ctx();
+        let mut pool = tr_core::particles::DustPool::new();
         let mut rng = CensusRng::default();
-        ai_cultist_particle(&mut p, &mut rng);
+        ai_cultist_particle(&mut p, &mut rng, &w, &mut pool, &ctx);
         // lerp(5, 15, 0.1) = 6.
         assert!((p.vel.x - 6.0).abs() < 1e-5);
         assert_eq!(rng.floats, 2, "the 2-dust trail");
@@ -2852,7 +2858,7 @@ mod tests {
         q.ai[1] = 804.0;
         q.vel = Vec2::new(6.0, 0.0);
         let mut rng2 = CensusRng::default();
-        ai_cultist_particle(&mut q, &mut rng2);
+        ai_cultist_particle(&mut q, &mut rng2, &w, &mut pool, &ctx);
         assert!(!q.active);
         assert_eq!(rng2.floats, 0, "the arrival precedes the trail");
         assert!(rng2.ranges.is_empty(), "no dust internals on arrival");

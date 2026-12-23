@@ -167,17 +167,17 @@ pub(super) fn overworld_grass_growth(
                 || (matches!(num10, 23 | 661 | 199 | 662)
                     && matches!(type2, 2 | 109 | 477 | 492))
             {
-                spread_grass_colored(world, num19, num20, 0, grass as u16, color, rng);
+                spread_grass_colored(world, num19, num20, 0, grass as u16, color, rng, sink.as_deref_mut());
                 if num18 > -1 {
-                    spread_grass_colored(world, num19, num20, 59, num18 as u16, color, rng);
+                    spread_grass_colored(world, num19, num20, 59, num18 as u16, color, rng, sink.as_deref_mut());
                 }
                 if allowed && matches!(num10, 23 | 199 | 661 | 662) {
-                    spread_grass_colored(world, num19, num20, 2, grass as u16, color, rng);
-                    spread_grass_colored(world, num19, num20, 109, grass as u16, color, rng);
-                    spread_grass_colored(world, num19, num20, 477, grass as u16, color, rng);
-                    spread_grass_colored(world, num19, num20, 492, grass as u16, color, rng);
+                    spread_grass_colored(world, num19, num20, 2, grass as u16, color, rng, sink.as_deref_mut());
+                    spread_grass_colored(world, num19, num20, 109, grass as u16, color, rng, sink.as_deref_mut());
+                    spread_grass_colored(world, num19, num20, 477, grass as u16, color, rng, sink.as_deref_mut());
+                    spread_grass_colored(world, num19, num20, 492, grass as u16, color, rng, sink.as_deref_mut());
                     if num18 > -1 {
-                        spread_grass_colored(world, num19, num20, 60, num18 as u16, color, rng);
+                        spread_grass_colored(world, num19, num20, 60, num18 as u16, color, rng, sink.as_deref_mut());
                     }
                 }
                 // `:75492-75496`: the caller-side `SquareTileFrame(num19,
@@ -198,20 +198,20 @@ pub(super) fn overworld_grass_growth(
             if type2 == 0
                 || (matches!(num10, 109 | 492) && matches!(type2, 2 | 477 | 23 | 199))
             {
-                spread_grass_colored(world, num19, num20, 0, grass as u16, color, rng);
+                spread_grass_colored(world, num19, num20, 0, grass as u16, color, rng, sink.as_deref_mut());
                 if num10 == 109 {
-                    spread_grass_colored(world, num19, num20, 2, grass as u16, color, rng);
+                    spread_grass_colored(world, num19, num20, 2, grass as u16, color, rng, sink.as_deref_mut());
                 }
                 match num10 {
-                    492 => spread_grass_colored(world, num19, num20, 477, grass as u16, color, rng),
-                    109 => spread_grass_colored(world, num19, num20, 477, 492, color, rng),
+                    492 => spread_grass_colored(world, num19, num20, 477, grass as u16, color, rng, sink.as_deref_mut()),
+                    109 => spread_grass_colored(world, num19, num20, 477, 492, color, rng, sink.as_deref_mut()),
                     _ => {}
                 }
                 if matches!(num10, 492 | 109) && allowed {
-                    spread_grass_colored(world, num19, num20, 23, 109, color, rng);
+                    spread_grass_colored(world, num19, num20, 23, 109, color, rng, sink.as_deref_mut());
                 }
                 if matches!(num10, 492 | 109) && allowed {
-                    spread_grass_colored(world, num19, num20, 199, 109, color, rng);
+                    spread_grass_colored(world, num19, num20, 199, 109, color, rng, sink.as_deref_mut());
                 }
                 // `:75522-75526`: the hallow block's caller-side
                 // `SquareTileFrame` + `flag7` latch.
@@ -521,7 +521,7 @@ pub(super) fn overworld_jungle_growth(
                     .tile(num21, num22)
                     .is_some_and(|t| t.active() && t.kind == 59)
             {
-                spread_grass_colored(world, num21, num22, 59, 60, color, rng);
+                spread_grass_colored(world, num21, num22, 59, 60, color, rng, sink.as_deref_mut());
                 // `:75633-75637`: the caller-side `SquareTileFrame` after the
                 // nested `SpreadGrass` took the jungle grass.
                 if world.tile(num21, num22).is_some_and(|t| t.kind == 60) {
@@ -701,7 +701,7 @@ pub(super) fn overworld_ash_growth(
                     .tile(num11, num12)
                     .is_some_and(|t| t.active() && t.kind == 57)
             {
-                spread_grass_colored(world, num11, num12, 57, 633, color, rng);
+                spread_grass_colored(world, num11, num12, 57, 633, color, rng, sink.as_deref_mut());
                 // `:75684-75688`: the caller-side `SquareTileFrame` after the
                 // nested `SpreadGrass` took the ash grass.
                 if world.tile(num11, num12).is_some_and(|t| t.kind == 633) {

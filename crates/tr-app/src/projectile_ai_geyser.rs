@@ -44,6 +44,7 @@
 use glam::Vec2;
 use tr_core::World;
 use tr_core::loot::DropRng;
+use tr_core::particles::{DustPool, SpawnCtx};
 
 use crate::projectile::{OGRE_STOMP, Projectile, csign};
 
@@ -62,6 +63,7 @@ fn kill(p: &mut Projectile) {
 /// slot-scan pressure bands (`:121-155`) and the ChildSafety re-type
 /// (`:201-220`) depend on unmodelled `Main.dust` occupancy / the child-safe
 /// flag and stay with the dust layer (`ChildSafety.Disabled == true`).
+#[allow(dead_code)] // superseded by the style126 emitters on the live path (c19019)
 fn new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
     let w = width.max(5);
     let h = height.max(5);
@@ -76,6 +78,7 @@ fn new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
 /// `Dust.NewDust`'s type-set velocity redraw (`Dust.cs:221-226`): the
 /// geyser's dust types 6 and 158 each take ONE `Next(-10, 6)` after the
 /// default block. Type 259 (and the state-0 type 31) take none.
+#[allow(dead_code)]
 fn new_dust_type_redraw(rng: &mut dyn DropRng, dust_type: i32) {
     if dust_type == 6 || dust_type == 158 {
         let _ = rng.next_range(-10, 6); // `:223`
@@ -85,6 +88,7 @@ fn new_dust_type_redraw(rng: &mut dyn DropRng, dust_type: i32) {
 /// `Utils.SelectRandom<int>(Main.rand, 6, 259, 158)` (`Utils.cs:2620-2623`):
 /// `choices[Next(3)]` — one `Next(3)` draw. Returns the chosen dust type; the
 /// body is a skipped visual, the draw is consumed in order.
+#[allow(dead_code)]
 fn geyser_dust_type(rng: &mut dyn DropRng) -> i32 {
     match rng.next_range(0, 3) {
         0 => 6,
@@ -115,6 +119,8 @@ impl Projectile {
         world: &World,
         rng: &mut dyn DropRng,
         local_owner: u8,
+        dust: &mut DustPool,
+        dust_ctx: &SpawnCtx,
     ) -> Vec<StompChild> {
         let mut children = Vec::new();
         // `:36430-36431` — the column direction and the dust customData tag.
@@ -148,12 +154,15 @@ impl Projectile {
             if self.ai[1] >= 60.0 {
                 kill(self);
             }
-            // `:36446-36453` — 3 dust 31: the NewDust six-draw block (type 31
-            // takes no redraw), then two Next(5) (scale + fadeIn).
-            for _ in 0..3 {
-                new_dust_draws(rng, self.w as i32, self.h as i32);
-                let _ = rng.next_range(0, 5); // scale `:36449`
-                let _ = rng.next_range(0, 5); // fadeIn `:36450`
+            // `:36446-36453` — 3 dust 31 on the live pool (emitter owns the
+            // NewDust internals + the two Next(5) per dust).
+            {
+                let mut d = crate::projectile_dust::ProjDust {
+                    pool: &mut *dust,
+                    ctx: dust_ctx,
+                    rng: &mut *rng,
+                };
+                crate::projectile_dust::style126_column_rise(self, world, &mut d);
             }
         }
         // `:36455-36458` — only state 1 continues.
@@ -233,14 +242,13 @@ impl Projectile {
         // `:36503-36523` — the first-solid burst (once) + the Item34 cue.
         if self.local_ai[0] == 0.0 {
             self.local_ai[0] = 1.0;
-            for _ in 0..60 {
-                let dust_type = geyser_dust_type(rng); // SelectRandom(6,259,158) `:36508`
-                new_dust_draws(rng, self.w as i32, self.h as i32);
-                new_dust_type_redraw(rng, dust_type);
-                let _ = rng.next_float(); // scale `:36515`
-                if num938 == -1 {
-                    let _ = rng.next_range(0, 4); // `:36518`
-                }
+            {
+                let mut d = crate::projectile_dust::ProjDust {
+                    pool: &mut *dust,
+                    ctx: dust_ctx,
+                    rng: &mut *rng,
+                };
+                crate::projectile_dust::style126_column_burst(self, world, &mut d, num938);
             }
             // `SoundID.Item34` (`:36523`) at base.position — the pool's cue.
             let (x, y) = (self.pos.x, self.pos.y);
@@ -248,60 +256,64 @@ impl Projectile {
         }
         // `:36525-36542` — the downward plume (num938 == 1), 9 dust.
         if num938 == 1 {
-            for _ in 0..9 {
-                let dust_type = geyser_dust_type(rng); // SelectRandom `:36529`
-                new_dust_draws(rng, self.w as i32, self.h as i32);
-                new_dust_type_redraw(rng, dust_type);
-                let _ = rng.next_float(); // scale `:36536`
-                if num938 == -1 {
-                    let _ = rng.next_range(0, 4); // `:36539` (dead: num938 == 1)
-                }
-            }
+            let mut d = crate::projectile_dust::ProjDust {
+                pool: &mut *dust,
+                ctx: dust_ctx,
+                rng: &mut *rng,
+            };
+            crate::projectile_dust::style126_column_plume(self, world, &mut d, num938);
         }
         // `:36545-36551` — the column dust span.
         let mut num951 = ((self.ai[1] / 60.0 * self.h) as i32) * 3;
         if num951 > self.h as i32 {
             num951 = self.h as i32;
         }
-        let _vector156 = self.pos
+        let vector156 = self.pos
             + if num938 == -1 {
                 Vec2::new(0.0, self.h - num951 as f32)
             } else {
                 Vec2::ZERO
             };
-        let _vector157 = self.pos
+        let vector157 = self.pos
             + if num938 == -1 {
                 Vec2::new(0.0, self.h)
             } else {
                 Vec2::ZERO
             };
-        // `:36552-36583` — the column dust, 6 iterations.
-        for _ in 0..6 {
-            if rng.next_range(0, 3) < 2 {
-                // `:36556` — the type-6 NewDust six-draw block + redraw, then
-                // the branch pick:
-                new_dust_draws(rng, self.w as i32, num951);
-                new_dust_type_redraw(rng, 6);
-                if rng.next_range(0, 6) < 3 {
-                    // `:36563-36573` — the lerp/velocity arm draws nothing.
-                } else {
-                    // `:36578` — the DirectionFrom velocity arm draws nothing.
-                }
-            }
+        // `:36552-36583` — the column dust, 6 iterations (live emitter).
+        {
+            let mut d = crate::projectile_dust::ProjDust {
+                pool: &mut *dust,
+                ctx: dust_ctx,
+                rng: &mut *rng,
+            };
+            crate::projectile_dust::style126_column_body(
+                self,
+                world,
+                &mut d,
+                num938,
+                vector156,
+                vector157.y,
+                num951,
+            );
         }
-        // `:36584-36600` — the top dust, 6 iterations.
-        for _ in 0..6 {
-            if !(rng.next_float() < 0.5) {
-                let dust_type = geyser_dust_type(rng); // SelectRandom `:36588`
-                new_dust_draws(rng, self.w as i32, num951);
-                new_dust_type_redraw(rng, dust_type);
-                let _ = rng.next_float(); // scale `:36594`
-                if num938 == -1 {
-                    let _ = rng.next_range(0, 4); // `:36595`
-                }
-            }
+        // `:36584-36600` — the top dust, 6 iterations (live emitter).
+        {
+            let mut d = crate::projectile_dust::ProjDust {
+                pool: &mut *dust,
+                ctx: dust_ctx,
+                rng: &mut *rng,
+            };
+            crate::projectile_dust::style126_column_tail(
+                self,
+                world,
+                &mut d,
+                num938,
+                vector156,
+                num951,
+            );
         }
-        let _ = num939; // the dust customData tag (no dust layer)
+        let _ = num939; // the dust customData tag (now stored by the emitters)
         children
     }
 }
@@ -313,6 +325,15 @@ mod w4_d13_style126_tests {
 
     fn world() -> World {
         World::new("t".into(), 64, 64)
+    }
+
+    fn on_ctx() -> tr_core::particles::SpawnCtx {
+        tr_core::particles::SpawnCtx {
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(8192.0, 4096.0),
+            max_dust_to_draw: 6000,
+            ..tr_core::particles::SpawnCtx::default()
+        }
     }
 
     fn column(kind: u16, pos: Vec2, vy: f32) -> Projectile {
@@ -370,7 +391,9 @@ mod w4_d13_style126_tests {
         let w = world();
         let mut p = column(GEYSER_TRAP, Vec2::new(200.0, 200.0), -8.0);
         let mut rng = CensusRng { ranges: Vec::new(), floats: 0 };
-        let kids = p.ai_geyser_stomp(&w, &mut rng, 0);
+        let ctx = on_ctx();
+        let mut pool = tr_core::particles::DustPool::new();
+        let kids = p.ai_geyser_stomp(&w, &mut rng, 0, &mut pool, &ctx);
         assert!(kids.is_empty(), "the geyser spawns no children");
         assert_eq!(p.ai[0], 1.0, "the anchor latch");
         assert_eq!(p.ai[1], 2.0, "reset to 0 then state-0 ++ then state-1 ++");
@@ -398,7 +421,9 @@ mod w4_d13_style126_tests {
         p.local_ai[0] = 1.0; // skip the first-solid burst
         p.local_ai[1] = 0.0;
         let mut rng = CensusRng { ranges: Vec::new(), floats: 0 };
-        let kids = p.ai_geyser_stomp(&w, &mut rng, 0);
+        let ctx = on_ctx();
+        let mut pool = tr_core::particles::DustPool::new();
+        let kids = p.ai_geyser_stomp(&w, &mut rng, 0, &mut pool, &ctx);
         assert_eq!(kids.len(), 2, "the two ±50 children");
         let bottom = Vec2::new(215.0, 200.0 + p.h);
         assert_eq!(kids[0].x, bottom.x - 50.0);
@@ -419,7 +444,9 @@ mod w4_d13_style126_tests {
         p.local_ai[0] = 1.0;
         p.local_ai[1] = 2.0;
         let mut rng = CensusRng { ranges: Vec::new(), floats: 0 };
-        let _ = p.ai_geyser_stomp(&w, &mut rng, 0);
+        let ctx = on_ctx();
+        let mut pool = tr_core::particles::DustPool::new();
+        let _ = p.ai_geyser_stomp(&w, &mut rng, 0, &mut pool, &ctx);
         // num943 = 320 − 2·64 = 192; the scan steps 16..192 → height 192.
         assert_eq!(p.h, 192.0, "the |localAI[1]|·64 cap");
     }

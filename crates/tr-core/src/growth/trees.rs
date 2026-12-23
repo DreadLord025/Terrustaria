@@ -848,6 +848,7 @@ pub(crate) fn kill_invalid_tree_above(
     j: i32,
     new_floor: u16,
     rng: &mut crate::UnifiedRandom,
+    mut sink: Option<&mut dyn super::GrowthSink>,
 ) {
     if new_floor as usize >= crate::tiledata::TILE_COUNT {
         return;
@@ -932,9 +933,14 @@ pub(crate) fn kill_invalid_tree_above(
                 new_floor,
                 tree_kind,
                 new_tree,
+                sink.as_deref_mut(),
             );
-        } else {
-            let _ = crate::edit::kill_tile(world, i, j - 1, false, rng);
+        } else if let Some(kill) = crate::edit::kill_tile(world, i, j - 1, false, rng) {
+            // `:55403` — the plain `KillTile` arm's record goes to the growth
+            // sink at the kill point (the C# resolves its drops/FX inline).
+            if let Some(sink) = sink.as_deref_mut() {
+                sink.kill(world, rng, kill);
+            }
         }
     }
 }

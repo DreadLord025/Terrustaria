@@ -819,6 +819,54 @@ fn target_sticker_step_core(
     sink: &mut StickerDust<'_>,
     stage: StickerStage,
 ) -> bool {
+    let transitioned = target_sticker_step_body(p, world, npcs, rng, owner, sink, stage);
+    // `Projectile.cs:41576` — the AI body's last statement is
+    // `AI_113_UpdateDrawLayer()` (`:41579-41599`). The split transition tick
+    // (`StopBeforeReturn` then `ResumeReturn`) runs the C#-end update once,
+    // on the ResumeReturn half (the AI call ends after the return block).
+    if !matches!(stage, StickerStage::StopBeforeReturn) {
+        update_113_draw_layer(p, npcs);
+    }
+    transitioned
+}
+
+/// `AI_113_UpdateDrawLayer` (`Projectile.cs:41579-41599`): every aiStyle-113
+/// projectile draws in cache layer 3, or behind (1) / in front of (2) the NPC
+/// it is pinned to (`ai[0] == 1`, `ai[1]` the `Main.npc` slot, whose
+/// `behindTiles` picks the side). Kinds 614 (`STARDUST_CELL_MINION_SHOT`)
+/// and 975 (`BLOOD_BUTCHERER`) return before any write (`:41581-41584`).
+/// A slot outside the pool or an inactive / 492 (`FlyingDutchmanCannon`) NPC
+/// leaves layer 3; the port's `hp > 0` is the C# `nPC.active` stand-in.
+fn update_113_draw_layer(p: &mut Projectile, npcs: &[Npc]) {
+    use crate::npc::NpcKind;
+    if p.kind == crate::projectile::STARDUST_CELL_MINION_SHOT
+        || p.kind == crate::projectile::BLOOD_BUTCHERER
+    {
+        return;
+    }
+    p.draw_layer = 3;
+    if p.ai[0] != 1.0 {
+        return;
+    }
+    let num = p.ai[1] as i32;
+    if num < 0 || num as usize >= npcs.len() {
+        return;
+    }
+    let n = &npcs[num as usize];
+    if n.hp > 0 && n.kind != NpcKind::FlyingDutchmanCannon {
+        p.draw_layer = if n.behind_tiles { 1 } else { 2 };
+    }
+}
+
+fn target_sticker_step_body(
+    p: &mut Projectile,
+    world: &World,
+    npcs: &[Npc],
+    rng: &mut dyn DropRng,
+    owner: Option<StickerOwner>,
+    sink: &mut StickerDust<'_>,
+    stage: StickerStage,
+) -> bool {
     use crate::projectile::{
         DAYBREAK, DEAD_CELLS_KILLING_DECK_CARD, STARDUST_CELL_MINION_SHOT, TENTACLE_SPIKE,
         BLOOD_BUTCHERER,
@@ -1250,7 +1298,8 @@ fn target_sticker_step_core(
         }
     }
     // `:41568-41575` — the 614/636 light casts: SKIPPED (no light layer).
-    // `AI_113_UpdateDrawLayer` (`:41579-41599`): draw-only, the F3 skip.
+    // `AI_113_UpdateDrawLayer` (`:41576` -> `:41579-41599`) runs in the
+    // `target_sticker_step_core` wrapper after the body returns.
     // Movement: the kill-on-tile stand-in; the card sticks to tiles instead
     // (`HandleMovement`'s 1024 arm `:18303-18318`).
     if card && p.tile_collide && p.ai[0] < 2.0 {
@@ -1295,10 +1344,18 @@ fn target_sticker_step_core(
 
 /// `AI()`'s aiStyle-36 arm (`Projectile.cs:27622-27802`) for the bees
 /// (181/566), the 189 and the 307 (c1991; the 316 is the pool-side
-/// `ai_bat`). `npcs` feeds the homing scan. Zero RNG (the arm's only rand
-/// riders are the 307/316 dust, other kinds — skipped with their draws like
-/// the rest of the module).
-pub(crate) fn bee_step(p: &mut Projectile, world: &World, npcs: &[Npc]) {
+/// `ai_bat`). `npcs` feeds the homing scan. The 307's three type-184 dusts
+/// (`:27653-27663`) ride `projectile_trail_dust::tiny_eater_trail` on the
+/// live pool (the single-source emitter); the other kinds draw nothing
+/// from `Main.rand` here.
+pub(crate) fn bee_step(
+    p: &mut Projectile,
+    world: &World,
+    npcs: &[Npc],
+    rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
+) {
     // `:27624-27627` — a bee drowns on contact with water (not honey or
     // shimmer); `type != 307` is the exemption (`:27624`).
     if p.kind != 307 && p.wet && !p.honey_wet && !p.shimmer_wet {
@@ -1318,8 +1375,7 @@ pub(crate) fn bee_step(p: &mut Projectile, world: &World, npcs: &[Npc]) {
     // `:27640-27697` — the 307 branch vs the non-307 branch.
     if p.kind == 307 {
         // `:27640-27652` — `rotation = Atan2(velocity.Y, velocity.X) - 1.57f`,
-        // 6-tick frameCounter, 2-frame wrap. The three type-184 dusts
-        // (`:27653-27663`) are the module's documented dust skip.
+        // 6-tick frameCounter, 2-frame wrap.
         p.rot = p.vel.y.atan2(p.vel.x) - 1.57;
         p.frame_counter += 1;
         if p.frame_counter >= 6 {
@@ -1328,6 +1384,12 @@ pub(crate) fn bee_step(p: &mut Projectile, world: &World, npcs: &[Npc]) {
         }
         if p.frame >= 2 {
             p.frame = 0;
+        }
+        // `:27653-27663` — the three type-184 dusts at `Center − v/3·i`,
+        // box w×h, position pinned, velocity zeroed, scale 0.5 (WIRED).
+        {
+            let slot = crate::projectile_trail_dust::TrailSlot::of(&*p);
+            crate::projectile_trail_dust::tiny_eater_trail(&slot, rng, dust, dust_ctx, world);
         }
     } else {
         // `:27667-27696` — the sprite direction off the velocity sign,
@@ -1880,6 +1942,14 @@ mod tests {
         )
     }
 
+    /// W4-g63 wiring — the live `bee_step` (rng + dust seams) over the
+    /// scratch pool: the 307's dust-184 trail lands on the permissive ctx.
+    fn call_bee_step(p: &mut Projectile, w: &World, npcs: &[Npc]) {
+        let (mut dust, dctx) = scratch_dust(w);
+        let mut rng = tr_core::UnifiedRandom::default();
+        bee_step(p, w, npcs, &mut rng, &mut dust, &dctx);
+    }
+
     /// The javelin (507) flies straight for 60 ticks, then falls 0.3/tick with
     /// the 0.98 X decay (`Projectile.cs:57473-57477`).
     #[test]
@@ -2005,7 +2075,7 @@ mod tests {
         let mut n = Npc::new(crate::npc::NpcKind::Zombie, 600.0, 500.0, 0, 0.0);
         n.hp = n.max_hp;
         n.max_hp = 100;
-        bee_step(&mut p, &w, &[n]);
+        call_bee_step(&mut p, &w, &[n]);
         // The target is to the right (+X): the bee accelerates +0.1.
         assert!(p.vel.x > 0.0, "the bee steers toward the NPC");
         assert_eq!(p.extra_updates, 0, "alpha 0 collapses extraUpdates");
@@ -3217,7 +3287,7 @@ mod tests {
         p.frame_counter = 5;
         p.frame = 1;
         p.ai[0] = 1.0; // below the scan pin: no target yet
-        bee_step(&mut p, &w, &[]);
+        call_bee_step(&mut p, &w, &[]);
         assert!(
             (p.rot - (std::f32::consts::FRAC_PI_2 - 1.57)).abs() < 1e-5,
             "307 rotation = atan2(vy,vx) - 1.57 (:27642)"
@@ -3237,7 +3307,7 @@ mod tests {
         sf.vel = Vec2::new(5.0, 0.0);
         sf.sprite_direction = -1;
         sf.ai[0] = 1.0;
-        bee_step(&mut sf, &w, &[]);
+        call_bee_step(&mut sf, &w, &[]);
         assert_eq!(sf.sprite_direction, -1, "307 does not run the sprite flip (:27667)");
         assert!(
             (sf.rot - (-1.57)).abs() < 1e-5,
@@ -3248,7 +3318,7 @@ mod tests {
         q.pos = Vec2::new(500.0, 500.0);
         q.vel = Vec2::new(10.0, 0.0);
         q.ai[0] = 1.0;
-        bee_step(&mut q, &w, &[]);
+        call_bee_step(&mut q, &w, &[]);
         assert!(
             (q.vel.x - 9.8).abs() < 1e-5,
             "189 speed 9 / accel 0.2 (:27734-27738)"
@@ -3265,7 +3335,7 @@ mod tests {
         s.vel = Vec2::ZERO;
         s.ai[0] = 30.0;
         s.friendly = false;
-        bee_step(&mut s, &w, std::slice::from_ref(&n));
+        call_bee_step(&mut s, &w, std::slice::from_ref(&n));
         assert!(s.friendly, "the 307 turns friendly on a found target (:27730)");
         assert!(s.vel.x < 0.0, "the 307 chases the wet NPC (:27708)");
         let mut b = proj(BEE);
@@ -3273,7 +3343,7 @@ mod tests {
         b.vel = Vec2::new(10.0, 0.0);
         b.ai[0] = 30.0;
         b.friendly = false;
-        bee_step(&mut b, &w, std::slice::from_ref(&n));
+        call_bee_step(&mut b, &w, std::slice::from_ref(&n));
         assert!(!b.friendly, "the 181 does not turn friendly");
         assert!(
             (b.vel.x - 9.9).abs() < 1e-5,

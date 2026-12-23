@@ -684,6 +684,12 @@ pub(crate) struct PlayerHitFlags {
     /// `Player.frostBurn` (`Projectile.cs:11456`) — buff 324 for
     /// `60 * Next(5, 15)`.
     pub frost_burn: bool,
+    /// `Player.meleeEnchant` (`Projectile.cs:11128`) — the flask imbue 0..8.
+    pub melee_enchant: u8,
+    /// `Player.magmaStone` (`Projectile.cs:11460`) — OnFire3 323 on melee hits.
+    pub magma_stone: bool,
+    /// `Player.setHuntressT2` (`Projectile.cs:11371`) — the 694-696 Oiled arm.
+    pub set_huntress_t2: bool,
 }
 
 impl PlayerHitFlags {
@@ -693,6 +699,9 @@ impl PlayerHitFlags {
         acc_poison_barb: false,
         catalyst_band: false,
         frost_burn: false,
+        melee_enchant: 0,
+        magma_stone: false,
+        set_huntress_t2: false,
     };
 }
 
@@ -745,10 +754,10 @@ pub(crate) fn status_npc_projectile_flags(
         npc.buffs.add_buff(398, 300);
     }
     status_npc_flags(
+        Some(p),
         p.kind,
         npc,
         rng,
-        p.melee || p.ranged,
         if enchant_ok { flags } else { PlayerHitFlags::NONE },
     );
 }

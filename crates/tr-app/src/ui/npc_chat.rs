@@ -1361,11 +1361,11 @@ mod tests {
         crate::lang::init(tr_core::localization::GameCulture::English);
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
         // A sign record + the open latch (the OpenSign state).
-        app.world.signs.push(tr_core::wld::sections::WldSign {
+        app.world.signs.push(Some(tr_core::wld::sections::WldSign {
             text: "stored".into(),
             x: 2,
             y: 2,
-        });
+        }));
         // `Sign.TextSign` (`Sign.cs:29-38`) only writes when the record's tile
         // is a live sign (`Main.tileSign`); otherwise it KillSigns. Give the
         // record its tile (55 = Sign) so the submit exercises the write arm.
@@ -1404,7 +1404,12 @@ mod tests {
         app.ui_left_press = true;
         app.handle_npc_chat_clicks();
         assert!(!app.sign_editing(), "SubmitSignText closed the editor");
-        assert_eq!(app.world.signs[0].text, "written");
+        assert_eq!(
+            tr_core::wld::sections::signs::get(&app.world.signs, 0)
+                .expect("slot 0")
+                .text,
+            "written"
+        );
         assert_eq!(app.player.as_ref().unwrap().sign, 0, "the sign stays open");
     }
 

@@ -43,6 +43,8 @@ use std::f32::consts::PI;
 
 use glam::Vec2;
 use tr_core::loot::DropRng;
+use tr_core::particles::{DustPool, SpawnCtx};
+use tr_core::World;
 
 use crate::npc::Npc;
 use crate::projectile::{chaseable, npc_center, Projectile, INFLUX_WAVER};
@@ -70,6 +72,7 @@ fn to_rotation(v: Vec2) -> f32 {
 /// `Utils.SelectRandom<int>(Main.rand, 226, 229)` (`Utils.cs:2620-2623`):
 /// `choices[Next(choices.Length)]` — one `Next(2)` draw. The dust colour is
 /// a skipped visual; the draw is consumed in order.
+#[allow(dead_code)] // superseded by the style81 emitter on the live path (c18994)
 fn influx_dust_colour(rng: &mut dyn DropRng) {
     let _ = rng.next_range(0, 2);
 }
@@ -84,6 +87,7 @@ fn influx_dust_colour(rng: &mut dyn DropRng) {
 /// layer — an accepted deviation (the staged `projectile_dust::
 /// style81_influx_spark_451` rides `DustPool::new_dust`, which models
 /// both). `NewDust` is called with a `4 * 2` box (`:31500`).
+#[allow(dead_code)]
 fn new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
     let w = width.max(5);
     let h = height.max(5);
@@ -119,7 +123,14 @@ fn nearest_chaseable(p: &Projectile, npcs: &[Npc], range: f32) -> (i32, Vec2) {
 
 /// `AI()`'s aiStyle-81 arm (`Projectile.cs:31482-31704`). `npcs` is the live
 /// NPC list (the homing scan), `rng` the `UpdateProjectiles` stream.
-pub(crate) fn ai_influx_waver(p: &mut Projectile, npcs: &[Npc], rng: &mut dyn DropRng) {
+pub(crate) fn ai_influx_waver(
+    p: &mut Projectile,
+    npcs: &[Npc],
+    rng: &mut dyn DropRng,
+    world: &World,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+) {
     // `:31484-31486` — the penetrate snapshot + the speed scale.
     let num618 = p.penetrate;
     let num619 = (vec_length(p.vel) / 11.0).max(1.0);
@@ -128,12 +139,13 @@ pub(crate) fn ai_influx_waver(p: &mut Projectile, npcs: &[Npc], rng: &mut dyn Dr
         p.tile_collide = true;
         p.local_ai[0] += 1.0;
         if p.local_ai[0] > 7.0 {
-            // `:31491-31507` — the dust is a skipped body, but its
-            // SelectRandom + NewDust six-draw block + Next(6) gate are on
-            // the stream in this order.
-            influx_dust_colour(rng);
-            new_dust_draws(rng, 8, 8);
-            let _ = rng.next_range(0, 6); // the noGravity gate (`:31503`)
+            // `:31493-31506` — the rotated-corner spark on the live pool.
+            let mut d = crate::projectile_dust::ProjDust {
+                pool: &mut *dust,
+                ctx: dust_ctx,
+                rng: &mut *rng,
+            };
+            crate::projectile_dust::style81_influx_spark_451(p, world, &mut d, 1.0, true);
         }
         let num624 = 0.01 * num619;
         let num625 = (5.0 * num619) as i32;
@@ -154,11 +166,13 @@ pub(crate) fn ai_influx_waver(p: &mut Projectile, npcs: &[Npc], rng: &mut dyn Dr
         p.tile_collide = true;
         p.local_ai[0] += 1.0;
         if p.local_ai[0] > 7.0 {
-            // `:31529-31545` — SelectRandom + the NewDust six-draw block,
-            // then the Next(6) noGravity gate.
-            influx_dust_colour(rng);
-            new_dust_draws(rng, 8, 8);
-            let _ = rng.next_range(0, 6); // the noGravity gate (`:31541`)
+            // `:31529-31544` — the rotated-corner spark on the live pool.
+            let mut d = crate::projectile_dust::ProjDust {
+                pool: &mut *dust,
+                ctx: dust_ctx,
+                rng: &mut *rng,
+            };
+            crate::projectile_dust::style81_influx_spark_451(p, world, &mut d, 1.0, true);
         }
         let num632 = 0.01;
         let num633 = 5;
@@ -223,11 +237,15 @@ pub(crate) fn ai_influx_waver(p: &mut Projectile, npcs: &[Npc], rng: &mut dyn Dr
             let n = &npcs[num639 as usize];
             p.pos += Vec2::new(n.vx, n.vy);
         }
-        // `:31627-31641` — the 1/3 dust gate, then the NewDust six-draw
-        // block (the body itself is a skipped visual).
+        // `:31627-31641` — the 1/3 dust gate + the rotated-corner spark
+        // (scale 0.6, unconditional noGravity) on the live pool.
         if rng.next_range(0, 3) == 0 {
-            influx_dust_colour(rng);
-            new_dust_draws(rng, 8, 8);
+            let mut d = crate::projectile_dust::ProjDust {
+                pool: &mut *dust,
+                ctx: dust_ctx,
+                rng: &mut *rng,
+            };
+            crate::projectile_dust::style81_influx_spark_451(p, world, &mut d, 0.6, false);
         }
     } else if p.ai[0] >= (1 + num618) as f32 && p.ai[0] < (1 + num618 * 2) as f32 {
         // `:31643-31701` — the strike decay leg.
@@ -255,10 +273,16 @@ pub(crate) fn ai_influx_waver(p: &mut Projectile, npcs: &[Npc], rng: &mut dyn Dr
             let n = &npcs[num647 as usize];
             p.pos += Vec2::new(n.vx, n.vy);
         }
-        // `:31690-31700` — SelectRandom, then the NewDust six-draw block
-        // (the body itself is a skipped visual).
-        influx_dust_colour(rng);
-        new_dust_draws(rng, 8, 8);
+        // `:31690-31700` — the rotated-corner spark (scale 0.6) on the live
+        // pool.
+        {
+            let mut d = crate::projectile_dust::ProjDust {
+                pool: &mut *dust,
+                ctx: dust_ctx,
+                rng: &mut *rng,
+            };
+            crate::projectile_dust::style81_influx_spark_451(p, world, &mut d, 0.6, false);
+        }
     }
     // `:31702-31703` — the light (skipped: the ProjLight seam owns lights).
 }
@@ -642,6 +666,15 @@ mod tests {
         }
     }
 
+    fn on_ctx() -> SpawnCtx {
+        SpawnCtx {
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(8192.0, 4096.0),
+            max_dust_to_draw: 6000,
+            ..SpawnCtx::default()
+        }
+    }
+
     fn proj(vx: f32, vy: f32) -> Projectile {
         let d = proj_data(INFLUX_WAVER).expect("the 451 row");
         let mut p = Projectile::default();
@@ -684,11 +717,14 @@ mod tests {
         p.ai[0] = -1.0;
         p.alpha = 255;
         let mut rng = Recorder::new(1);
+        let w = World::new("t".into(), 300, 200);
+        let ctx = on_ctx();
+        let mut pool = DustPool::new();
         // num619 = max(1, 11/11) = 1; num627 = min(7, 7/1) = 7. The fade
         // starts at localAI[0] > 7; alpha 255 + 5 > 75 clamps to 75 and
         // hands off on the first fade tick (the 8th).
         for _ in 0..8 {
-            ai_influx_waver(&mut p, &[], &mut rng);
+            ai_influx_waver(&mut p, &[], &mut rng, &w, &mut pool, &ctx);
         }
         assert_eq!(p.ai[0], 0.0, "the launch hands off at alpha 75");
         assert_eq!(p.alpha, 75);
@@ -703,15 +739,18 @@ mod tests {
         p.alpha = 0;
         p.local_ai[0] = 8.0; // past the num636 = min(7, 7*1) = 7 threshold
         let mut rng = Recorder::new(1);
+        let w = World::new("t".into(), 300, 200);
+        let ctx = on_ctx();
+        let mut pool = DustPool::new();
         // 15 ticks of +5 reach alpha 75; the flip fires at alpha > 75, so
         // the 16th tick clamps back to 75 and sets localAI[1] = 1.
         for _ in 0..16 {
-            ai_influx_waver(&mut p, &[], &mut rng);
+            ai_influx_waver(&mut p, &[], &mut rng, &w, &mut pool, &ctx);
         }
         assert_eq!(p.alpha, 75);
         assert_eq!(p.local_ai[1], 1.0);
         for _ in 0..15 {
-            ai_influx_waver(&mut p, &[], &mut rng);
+            ai_influx_waver(&mut p, &[], &mut rng, &w, &mut pool, &ctx);
         }
         assert_eq!(p.alpha, 0);
         assert_eq!(p.local_ai[1], 0.0);
@@ -772,7 +811,10 @@ mod tests {
         n.hp = n.max_hp;
         let npcs = vec![n];
         let mut rng = Recorder::new(1);
-        ai_influx_waver(&mut p, &npcs, &mut rng);
+        let w = World::new("t".into(), 300, 200);
+        let ctx = on_ctx();
+        let mut pool = DustPool::new();
+        ai_influx_waver(&mut p, &npcs, &mut rng, &w, &mut pool, &ctx);
         assert_eq!(p.ai[0], 5.0, "the teleport jumps ai[0] by penetrate");
         assert!(p.net_update);
         assert_eq!(rng.floats, 1, "the teleport's one NextDouble");
@@ -816,7 +858,10 @@ mod tests {
         n.hp = n.max_hp;
         let npcs = vec![n];
         let mut rng = RollRng(roll);
-        ai_influx_waver(&mut p, &npcs, &mut rng);
+        let w = World::new("t".into(), 300, 200);
+        let ctx = on_ctx();
+        let mut pool = DustPool::new();
+        ai_influx_waver(&mut p, &npcs, &mut rng, &w, &mut pool, &ctx);
         let nc = npc_center(&npcs[0]);
         let expected_pos = nc + expected - Vec2::new(p.w, p.h) / 2.0;
         let old_pos = nc + old - Vec2::new(p.w, p.h) / 2.0;

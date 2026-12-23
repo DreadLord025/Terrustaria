@@ -3714,7 +3714,7 @@ fn spread_dirt_grass(
     }
     // `flag2` (`:76038`) is dead for dirt 0 (`Conversion.Grass` holds
     // 2/23/199/109/477/492, `TileID.cs:86`) тАФ the plain write runs.
-    crate::growth::kill_invalid_tree_above(world, i, j, TILE_GRASS, &mut rng.0);
+    crate::growth::kill_invalid_tree_above(world, i, j, TILE_GRASS, &mut rng.0, None);
     if let Some(t) = world.tile_mut(i, j) {
         t.kind = TILE_GRASS;
     }

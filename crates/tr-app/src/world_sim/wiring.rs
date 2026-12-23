@@ -270,6 +270,131 @@ enum TeleportReplay {
     Npc(crate::main_dust::NpcTeleportReq),
 }
 
+/// One pad pair's entity half (`Wiring.Teleport`, `Wiring.cs:3209-3265`): the
+/// pad boxes are the 48×48 rectangles at `(x*16, y*16-48)` (`:3209-3217`) and
+/// the C# walks BOTH pads (`for i = 0, 1`), so an entity on either pad is sent
+/// to the other. Within each pad the player loop (`:3227-3243`) runs before
+/// the NPC pool in index order (`:3245-3256`); the `teleporting` flag set by
+/// the first pass keeps the just-arrived entity from being sent back (the
+/// port's `player_done`/`npc_done`), and the NPC gates are `lifeMax > 5`,
+/// `!boss`, `!noTileCollide` and the `TeleportationImmune` set (`:3247-3250`).
+/// Every hit queues its effect replay (Entry at the OLD box, Exit at the NEW,
+/// `Entry-at-OLD → move → Exit-at-NEW`); `move_now` (c27092) is the in-flood
+/// hook path: the movement core runs HERE, at the C# `Teleport()` point
+/// (`:3237`/`:3253`), so `LogicGatePass` and the later mechs of the same
+/// `UpdateMech` pass read the moved positions. Returns whether an entity moved
+/// (the hook caller re-stamps the entity boxes).
+fn queue_pad_pair(
+    player: &mut Option<Player>,
+    npcs: &mut [Npc],
+    replays: &mut Vec<TeleportReplay>,
+    from: (f32, f32),
+    to: (f32, f32),
+    block_player: bool,
+    move_now: bool,
+) -> bool {
+    let pad = |p: (f32, f32)| ((p.0 * 16.0) as i32, (p.1 * 16.0) as i32 - 48);
+    let (ax, ay) = pad(from);
+    let (bx, by) = pad(to);
+    let mut moved = false;
+    let mut player_done = false;
+    let mut npc_done: Vec<usize> = Vec::new();
+    for (ox, oy, dx, dy) in [
+        (ax, ay, (bx - ax) as f32, (by - ay) as f32),
+        (bx, by, (ax - bx) as f32, (ay - by) as f32),
+    ] {
+        // `TeleporterHitboxIntersects` (`Wiring.cs:3268-3276`): the union of
+        // the 48×48 box and the entity box fits both spans.
+        let hits = |ex: f32, ey: f32, ew: f32, eh: f32| {
+            let ux0 = ox.max(ex as i32);
+            let uy0 = oy.max(ey as i32);
+            let ux1 = (ox + 48).min((ex as f32 + ew) as i32);
+            let uy1 = (oy + 48).min((ey as f32 + eh) as i32);
+            ux1 >= ux0 && uy1 >= uy0
+        };
+        // `Wiring.cs:3225`: the one-iteration player-teleport block is read by
+        // `Teleport()` BEFORE `LogicGatePass` clears it (`:714-717`); the core
+        // snapshots the flag into the event at queue time (the NPC loop below
+        // stays ungated per C#).
+        if !player_done && !block_player {
+            if let Some(p) = player.as_mut() {
+                let px = p.x;
+                let py = p.y;
+                // `TeleporterHitboxIntersects` reads `Main.player[j].Hitbox`
+                // (`Wiring.cs:3229`), the live `width`/`height`
+                // (`Entity.cs:171-176`), not the default constants.
+                let pw = p.width;
+                let ph = p.height;
+                if !p.dead && hits(px, py, pw, ph) {
+                    player_done = true;
+                    p.queue_teleport_effect(px + dx, py + dy, 0, 0);
+                    if let Some((ox2, oy2, nx, ny, style, e2, ei, mult)) =
+                        p.take_teleport_effect()
+                    {
+                        replays.push(TeleportReplay::Player(
+                            crate::main_dust::PlayerTeleportReq {
+                                old_x: ox2,
+                                old_y: oy2,
+                                new_x: nx,
+                                new_y: ny,
+                                style,
+                                extra_info2: e2,
+                                extra_info: ei,
+                                mult,
+                                key: crate::app::RngKey::UpdateWorldGen,
+                            },
+                        ));
+                        if move_now {
+                            // `Wiring.cs:3237`: `Main.player[j].Teleport(vector2)`
+                            // — the move at the pad's hit point (style 0).
+                            p.teleport_move_inline_latch(nx, ny, style);
+                            moved = true;
+                        }
+                    }
+                }
+            }
+        }
+        // `Wiring.cs:3245-3256`: the NPC gates — `lifeMax > 5`, `!boss`,
+        // `!noTileCollide` and the `TeleportationImmune` set; each hit NPC
+        // rides `NPC.Teleport` (`:3253`, the default style 0).
+        for idx in 0..npcs.len() {
+            if npc_done.contains(&idx) {
+                continue;
+            }
+            let n = &npcs[idx];
+            if n.max_hp > 5
+                && n.hp > 0
+                && !n.kind.is_boss_kind()
+                && !n.kind.no_tile_collide()
+                && !teleportation_immune(n.kind)
+            {
+                let (w, h) = n.size();
+                if hits(n.x, n.y, w, h) {
+                    npc_done.push(idx);
+                    let (old_x, old_y) = (n.x, n.y);
+                    replays.push(TeleportReplay::Npc(crate::main_dust::NpcTeleportReq {
+                        index: idx,
+                        old_x,
+                        old_y,
+                        new_x: old_x + dx,
+                        new_y: old_y + dy,
+                        style: 0,
+                        extra_info: 0,
+                        key: crate::app::RngKey::UpdateWorldGen,
+                    }));
+                    if move_now {
+                        let n = &mut npcs[idx];
+                        n.x = old_x + dx;
+                        n.y = old_y + dy;
+                        moved = true;
+                    }
+                }
+            }
+        }
+    }
+    moved
+}
+
 /// Fixed 60 Hz wiring stepping: the mech queue's timers/traps plus the
 /// teleporter events computed by the last `TripWire` (`Wiring.cs:651-661`).
 /// The engine half (`Wiring::update` + the pad pairs) lives in

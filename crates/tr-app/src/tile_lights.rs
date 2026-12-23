@@ -38,11 +38,13 @@
 //! [`flood_fill_light_open_stop`] / [`spread_light_open_stop`] (items 870
 //! / 4776: `projectile.rs` FAIRY_GLOWSTICK, `player_lights.rs` 4776) and
 //! [`cast_light_open_stop_scale`] (the golf-cart `EmitGolfCartlight`,
-//! `player_lights.rs::golf_cart_lights`). Still without a runtime caller:
-//! - [`cast_light`] — the generic `PlotTileLine(..., CastLight)` rays sit
-//!   in `Projectile.DrawLaser` (455/461/537/642), `AI_136_BetsyBreath`
-//!   (`Projectile.cs:69872-69874`) and the Rainbow Crystal Explosion
-//!   (`:34820`); those draw/AI arms emit no light yet;
+//! `player_lights.rs::golf_cart_lights`) and [`cast_light`] via
+//! [`cast_light_line`] (the `Projectile.cs` aiStyle-84 `PlotTileLine(...,
+//! CastLight)` rays 455/461/537/642/632 at `:32135`/`:32181`/`:32210`/
+//! `:32158`/`:32266`, the 644 Rainbow Crystal shard at `:34820` and
+//! `AI_136_BetsyBreath` at `:69872-69874`, queued AI-side on
+//! `Projectile::wants_ai_lights` -> `pending_ai_lights` -> `EntityLights`).
+//! Still without a runtime caller:
 //! - [`cast_light_open_stop_for_solids`] — no `DelegateMethods` caller in
 //!   1.4.6.2 (kept as a ported delegate);
 //! - [`mushroom_tree_light`] — `render/foliage.rs::tree_marker_light`
@@ -54,8 +56,8 @@
 //! constructed `:191`), so [`mushroom_tree_light`] takes a
 //! `tr_core::UnifiedRandom`. Every other arm here is RNG-free.
 
-#![allow(dead_code)] // `cast_light` / `cast_light_open_stop_for_solids` have
-                     // no runtime caller yet (module header).
+#![allow(dead_code)] // `cast_light_open_stop_for_solids` has no C# caller in
+                     // 1.4.6.2 (module header).
 
 use glam::Vec2;
 use tr_core::TILE_PX;
@@ -272,6 +274,33 @@ pub(crate) fn cast_light(
     }
     out.push((x, y, env.rgb)); // `:725`
     true
+}
+
+/// `Utils.PlotTileLine(start, end, width, DelegateMethods.CastLight)`: the
+/// shared Bresenham centre line + width band (`storm_lightning::
+/// plot_tile_line`, `Utils.cs:2445-2485`) driven with [`cast_light`] —
+/// every in-bounds tile on the band gets `rgb` and an out-of-bounds cell
+/// aborts the walk (the C# `false` return). `rgb` is the
+/// `DelegateMethods.v3_1` colour the C# caller sets before the walk.
+pub(crate) fn cast_light_line(
+    world: &tr_core::World,
+    start: Vec2,
+    end: Vec2,
+    width: f32,
+    rgb: [f32; 3],
+    out: &mut Vec<(i32, i32, [f32; 3])>,
+) {
+    let env = CastLightEnv {
+        rgb,
+        origin: Vec2::ZERO,
+        range: 0.0,
+    };
+    crate::storm_lightning::plot_tile_line(
+        (start.x as f64, start.y as f64),
+        (end.x as f64, end.y as f64),
+        width as f64,
+        &mut |x, y| cast_light(world, x, y, &env, out),
+    );
 }
 
 /// `DelegateMethods.CastLightOpen` (`DelegateMethods.cs:729-744`): bounds +
@@ -567,6 +596,38 @@ mod tests {
         assert!(!cast_light(&w, 64, 10, &env(), &mut out));
         assert!(!cast_light(&w, 10, 64, &env(), &mut out));
         assert_eq!(out.len(), 1);
+    }
+
+    #[test]
+    fn cast_light_line_walks_the_width_band_and_lights_solids() {
+        // `Utils.cs:2445-2485` + `DelegateMethods.cs:715-727`: a 16-px ray at
+        // y=160 (tile row 10) from x=160 to 176, width 8 -> the band spans
+        // rows 9..=10 on x 10..=11; CastLight lights solids too.
+        let w = cast_world();
+        let mut out = Vec::new();
+        cast_light_line(
+            &w,
+            Vec2::new(160.0, 160.0),
+            Vec2::new(176.0, 160.0),
+            8.0,
+            [0.3, 0.6, 0.9],
+            &mut out,
+        );
+        let mut cells: Vec<(i32, i32)> = out.iter().map(|&(x, y, _)| (x, y)).collect();
+        cells.sort();
+        assert_eq!(cells, vec![(10, 9), (10, 10), (11, 9), (11, 10)]);
+        assert!(out.iter().all(|&(_, _, c)| c == [0.3, 0.6, 0.9]));
+        // Off-array: `CastLight` returns false -> the walk aborts, no push.
+        let mut oob = Vec::new();
+        cast_light_line(
+            &w,
+            Vec2::new(1000.0, 1000.0),
+            Vec2::new(1100.0, 1000.0),
+            8.0,
+            [0.3, 0.6, 0.9],
+            &mut oob,
+        );
+        assert!(oob.is_empty());
     }
 
     #[test]

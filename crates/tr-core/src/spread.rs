@@ -1359,7 +1359,7 @@ fn try_kill_invalid_tree_above(
             // The frame rolls draw the caller's stream, so the active RNG
             // advances exactly as in the C# (no genRand stand-in here).
             let mut rng = rng;
-            crate::tree::convert_tree_and_ground(world, &mut rng, x, y - 1, new_floor, tree, new_tree);
+            crate::tree::convert_tree_and_ground(world, &mut rng, x, y - 1, new_floor, tree, new_tree, None);
         } else {
             let _ = crate::edit::kill_tile(world, x, y - 1, false, rng);
         }
@@ -2821,9 +2821,9 @@ fn moss_pocket_fill(world: &World, origin: (i32, i32), shape: &mut MossShape) ->
         if visited.contains(&(x, y)) {
             continue;
         }
-        // `Modifiers.IsNotSolid` (`Modifiers.cs:573-583`) — inactive or not
-        // solid-or-sloped (`WorldGen.cs:69985-70009`: tileSolid, not
-        // tileSolidTop, not wired-inactive; slopes/half-bricks pass).
+        // `Modifiers.IsNotSolid` (`Modifiers.cs:563-573`) — inactive or not
+        // solid-or-sloped (`WorldGen.SolidOrSlopedTile`, `WorldGen.cs:70745-70770`:
+        // tileSolid, not tileSolidTop, not wired-inactive; slopes/half-bricks pass).
         let not_solid = !world.tile(x, y).is_some_and(|t| {
             t.active()
                 && crate::tiledata::TILE_SOLID.has(t.kind)

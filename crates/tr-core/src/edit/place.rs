@@ -96,7 +96,7 @@ pub fn place_tile_with_entities(
     rng: &mut UnifiedRandom,
     forced: bool,
 ) -> bool {
-    place_tile_with_entities_collect(world, x, y, kind, entity_free, rng, &mut Vec::new())
+    place_tile_with_entities_collect(world, x, y, kind, entity_free, rng, &mut Vec::new(), forced)
 }
 
 /// [`place_tile_with_entities`] with the caller's kill collector: the
@@ -111,6 +111,7 @@ fn place_tile_with_entities_collect(
     entity_free: bool,
     rng: &mut UnifiedRandom,
     kills: &mut Vec<super::TileKill>,
+    forced: bool,
 ) -> bool {
     // `WorldGen.cs:59946-59949` - `if (num >= TileID.Count) return false;`,
     // the very first gate: an out-of-range kind from the net packet 17 read
@@ -324,7 +325,7 @@ fn place_tile_with_entities_collect(
             touch(world, x, y);
         }
         if placed {
-            square_tile_frame(world, x, y);
+            square_tile_frame_into(world, x, y, kills);
         }
         return placed;
     }
@@ -347,7 +348,7 @@ fn place_tile_with_entities_collect(
             touch(world, x, y);
         }
         if placed {
-            square_tile_frame(world, x, y);
+            square_tile_frame_into(world, x, y, kills);
         }
         return placed;
     }
@@ -376,7 +377,7 @@ fn place_tile_with_entities_collect(
             touch(world, x, y);
         }
         if placed {
-            square_tile_frame(world, x, y);
+            square_tile_frame_into(world, x, y, kills);
         }
         return placed;
     }
@@ -392,7 +393,7 @@ fn place_tile_with_entities_collect(
         ensure_frame_important(world, 81);
         world.tiles[i] = tile;
         touch(world, x, y);
-        square_tile_frame(world, x, y);
+        square_tile_frame_into(world, x, y, kills);
         return true;
     }
     // `:60179-60227` — the vine arm (61): the cell below must be active,
@@ -423,7 +424,7 @@ fn place_tile_with_entities_collect(
                     cell.flags |= crate::tile::FLAG_ACTIVE;
                     cell.kind = 69;
                 }
-                square_tile_frame(world, x, y);
+                square_tile_frame_into(world, x, y, kills);
             } else if (rng.next_max(60) == 0) & flag2 {
                 let cell = &mut world.tiles[i];
                 cell.flags |= crate::tile::FLAG_ACTIVE;
@@ -457,14 +458,14 @@ fn place_tile_with_entities_collect(
             touch(world, x, y);
         }
         if placed {
-            square_tile_frame(world, x, y);
+            square_tile_frame_into(world, x, y, kills);
         }
         return placed;
     }
     // `:60277-60287` — the crystal shard (129): the multi-directional anchor
     // gate + style column (style 0 on the legacy wrapper).
     if num == 129 {
-        return place_crystal_shard(world, x, y, 0);
+        return place_crystal_shard(world, x, y, 0, kills);
     }
     // `:60288-60299` — the exposed-gems arm (178): the multi-directional
     // anchor gate, then `frameY = genRand.Next(3) * 18`.
@@ -485,7 +486,7 @@ fn place_tile_with_entities_collect(
             touch(world, x, y);
         }
         if placed {
-            square_tile_frame(world, x, y);
+            square_tile_frame_into(world, x, y, kills);
         }
         return placed;
     }
@@ -508,7 +509,7 @@ fn place_tile_with_entities_collect(
             cell.flags |= crate::tile::FLAG_ACTIVE;
             cell.frame_x = 0;
             cell.frame_y = fy;
-            square_tile_frame(world, x, y);
+            square_tile_frame_into(world, x, y, kills);
         }
         let any_moss_brick = neighbours.iter().any(|&(nx, ny)| {
             world.tile(nx, ny).is_some_and(|n| {
@@ -522,20 +523,20 @@ fn place_tile_with_entities_collect(
             cell.flags |= crate::tile::FLAG_ACTIVE;
             cell.frame_x = 0;
             cell.frame_y = fy;
-            square_tile_frame(world, x, y);
+            square_tile_frame_into(world, x, y, kills);
         }
         let placed = world.tiles[i].active();
         if placed || world.tiles[i] != t {
             touch(world, x, y);
         }
         if placed {
-            square_tile_frame(world, x, y);
+            square_tile_frame_into(world, x, y, kills);
         }
         return placed;
     }
     // `:60347-60352` — the trap arm (137).
     if num == 137 {
-        return place_trap(world, x, y, 0, false);
+        return place_trap(world, x, y, 0, forced, kills);
     }
     // `:60353-60372` / `:60374-60393` — the hanging-decor arms 136/442: a
     // supported side or floor writes the tile; 136 additionally accepts a
@@ -554,7 +555,7 @@ fn place_tile_with_entities_collect(
             touch(world, x, y);
         }
         if placed {
-            square_tile_frame(world, x, y);
+            square_tile_frame_into(world, x, y, kills);
         }
         return placed;
     }
@@ -563,16 +564,16 @@ fn place_tile_with_entities_collect(
     // (style 0) reuse the same helpers as the item dispatcher instead of the
     // plain default write.
     if num == 227 {
-        return place_dye_item(world, x, y, 0);
+        return place_dye_item(world, x, y, 0, kills);
     }
     if num == 19 {
-        return place_platform(world, x, y, 0, false);
+        return place_platform(world, x, y, 0, forced, kills);
     }
     if num == 380 {
-        return place_planter_box(world, x, y, 0, false);
+        return place_planter_box(world, x, y, 0, forced, kills);
     }
     if num == 314 {
-        return place_track(world, x, y, 0);
+        return place_track(world, x, y, 0, kills);
     }
     // `:60228-60231` — lily pad (518): `PlaceLilyPad(i, j)`.
     if num == 518 {
@@ -710,7 +711,7 @@ fn place_tile_with_entities_collect(
     // dead — the table carries no second torch kind).
     // `SquareTileFrame(i, j)` (`WorldGen.cs:81694-81705`) is the exact 3x3
     // walk; the radius-2 `after_edit` superset would touch 16 extra cells.
-    square_tile_frame(world, x, y);
+    square_tile_frame_into(world, x, y, kills);
     true
 }
 
@@ -833,7 +834,7 @@ fn place_tile_forced_collect(
     // assigns the merge frames). `result = true` (`:60262`). Exact 3x3
     // `SquareTileFrame` (`WorldGen.cs:81694-81705`), not the radius-2
     // `after_edit` superset.
-    square_tile_frame(world, x, y);
+    square_tile_frame_into(world, x, y, kills);
     true
 }
 
@@ -1219,7 +1220,7 @@ fn place_item_tile_impl(
             // `SquareWallFrame` here, a18-p2-2); `reframe_tiles_area` leaves
             // `frame_important` tiles intact, so the object's stored frames
             // survive (DW-1.6 guarantee).
-            square_tile_frame(world, x, y);
+            square_tile_frame_into(world, x, y, kills);
             if placed {
                 // `TileObjectData.CallPostPlacementPlayerHook(tileTargetX,
                 // tileTargetY, tileToCreate, style, direction, data.alternate,
@@ -1309,30 +1310,30 @@ fn place_legacy_tile(
             if td::SET_TRUNCATES_WALLS.has(occupant) {
                 framing::reframe_walls_area(world, x, y, 1, true);
             }
-            square_tile_frame(world, x, y);
+            square_tile_frame_into(world, x, y, kills);
         }
         return placed;
     }
     if kind == 380 {
-        return place_planter_box(world, x, y, style, forced);
+        return place_planter_box(world, x, y, style, forced, kills);
     }
     if kind == 19 {
-        return place_platform(world, x, y, style, forced);
+        return place_platform(world, x, y, style, forced, kills);
     }
     if kind == 314 {
-        return place_track(world, x, y, style);
+        return place_track(world, x, y, style, kills);
     }
     if kind == 4 {
         return place_torch_collect(world, x, y, style, kills);
     }
     if kind == 129 {
-        return place_crystal_shard(world, x, y, style);
+        return place_crystal_shard(world, x, y, style, kills);
     }
     if kind == 137 {
-        return place_trap(world, x, y, style, forced);
+        return place_trap(world, x, y, style, forced, kills);
     }
     if kind == 227 {
-        return place_dye_item(world, x, y, style);
+        return place_dye_item(world, x, y, style, kills);
     }
     // `WorldGen.cs:60525-60529` — the 165 stalactite arm: `PlaceTight(i, j)`
     // (`:38738-38761`) then `SquareTileFrame(i, j)`. The `genRand` draws
@@ -1396,7 +1397,7 @@ fn place_legacy_tile(
                     cell.flags |= crate::tile::FLAG_ACTIVE;
                     cell.kind = 69;
                 }
-                square_tile_frame(world, x, y);
+                square_tile_frame_into(world, x, y, kills);
             } else if rng.next_max(60) == 0 && flag2 {
                 if let Some(cell) = world.tile_mut(x, y) {
                     cell.flags |= crate::tile::FLAG_ACTIVE;
@@ -1538,7 +1539,7 @@ fn place_legacy_tile(
                 cell.frame_y = frame_y;
             }
             ensure_frame_important(world, 184); // `Main.cs:7700`
-            square_tile_frame(world, x, y);
+            square_tile_frame_into(world, x, y, kills);
         }
         let moss_brick = td::SET_TILE_MOSS_BRICK.has(lk) && lsolid
             || td::SET_TILE_MOSS_BRICK.has(rk) && rsolid
@@ -1553,7 +1554,7 @@ fn place_legacy_tile(
                 cell.frame_y = frame_y;
             }
             ensure_frame_important(world, 184);
-            square_tile_frame(world, x, y);
+            square_tile_frame_into(world, x, y, kills);
         }
         return finish_legacy_arm_tail(world, x, y, prev, kills);
     }
@@ -1566,7 +1567,7 @@ fn place_legacy_tile(
         px < cx + 16.0 && px + pw > cx && py < cy + 16.0 && py + ph > cy
     });
     // Legacy single-tile route (`WorldGen.PlaceTile`).
-    place_tile_with_entities(world, x, y, kind, entity_free, rng, forced)
+    place_tile_with_entities_collect(world, x, y, kind, entity_free, rng, kills, forced)
 }
 
 /// `WorldGen.SquareTileFrame(x, y)` (`WorldGen.cs:81694-81705`, default
@@ -1741,7 +1742,13 @@ fn finish_legacy_arm_tail(
 /// frame even when `PlaceDye` refuses); the common tail (`:60852-60859`) then
 /// runs `SquareTileFrame` again and answers `true` when the cell ends active.
 /// The `:60070-60079` pre-Clear/reset runs before the arm.
-fn place_dye_item(world: &mut World, x: i32, y: i32, style: i32) -> bool {
+fn place_dye_item(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    style: i32,
+    kills: &mut Vec<super::TileKill>,
+) -> bool {
     let Some(prev) = world.tile(x, y).copied() else {
         return false;
     };
@@ -1760,7 +1767,7 @@ fn place_dye_item(world: &mut World, x: i32, y: i32, style: i32) -> bool {
         touch(world, x, y);
     }
     // The case-227 `SquareTileFrame` runs even on a `PlaceDye` refusal.
-    square_tile_frame(world, x, y);
+    square_tile_frame_into(world, x, y, kills);
     placed
 }
 
@@ -1769,7 +1776,14 @@ fn place_dye_item(world: &mut World, x: i32, y: i32, style: i32) -> bool {
 /// `frameX`/`frameY` on the empty cell first). Tile 137 is solid
 /// (`Main.tileSolid[137]`), so the `:59970` occupancy gate refuses an active
 /// occupant before the Clear.
-fn place_trap(world: &mut World, x: i32, y: i32, style: i32, forced: bool) -> bool {
+fn place_trap(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    style: i32,
+    forced: bool,
+    kills: &mut Vec<super::TileKill>,
+) -> bool {
     let Some(prev) = world.tile(x, y).copied() else {
         return false;
     };
@@ -1793,7 +1807,7 @@ fn place_trap(world: &mut World, x: i32, y: i32, style: i32, forced: bool) -> bo
     world.tiles[i] = tile;
     touch(world, x, y);
     ensure_frame_important(world, 137); // `Main.cs:7717`
-    square_tile_frame(world, x, y);
+    square_tile_frame_into(world, x, y, kills);
     true
 }
 
@@ -1806,7 +1820,13 @@ fn place_trap(world: &mut World, x: i32, y: i32, style: i32, forced: bool) -> bo
 /// answers `true` when an active occupant survived. Tile 129 is not solid, so
 /// the `:59970` gate lets an active cell reach the arm; the `:60070-60079`
 /// pre-Clear/reset runs first.
-fn place_crystal_shard(world: &mut World, x: i32, y: i32, style: i32) -> bool {
+fn place_crystal_shard(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    style: i32,
+    kills: &mut Vec<super::TileKill>,
+) -> bool {
     let Some(prev) = world.tile(x, y).copied() else {
         return false;
     };
@@ -1840,7 +1860,7 @@ fn place_crystal_shard(world: &mut World, x: i32, y: i32, style: i32) -> bool {
         touch(world, x, y);
     }
     if placed {
-        square_tile_frame(world, x, y);
+        square_tile_frame_into(world, x, y, kills);
     }
     placed
 }
@@ -2308,7 +2328,14 @@ pub fn place_alch(world: &mut World, x: i32, y: i32, style: i32) -> bool {
 /// Tile 380 is NOT
 /// registered in `TileObjectData` (vanilla routes it through this legacy
 /// branch), so it never joins [`crate::tileobject::TABLE`].
-fn place_planter_box(world: &mut World, x: i32, y: i32, style: i32, forced: bool) -> bool {
+fn place_planter_box(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    style: i32,
+    forced: bool,
+    kills: &mut Vec<super::TileKill>,
+) -> bool {
     let Some(prev) = world.tile(x, y).copied() else {
         return false;
     };
@@ -2343,7 +2370,7 @@ fn place_planter_box(world: &mut World, x: i32, y: i32, style: i32, forced: bool
     world.tiles[i] = tile;
     touch(world, x, y);
     ensure_frame_important(world, 380); // `Main.cs:7918`
-    square_tile_frame(world, x, y);
+    square_tile_frame_into(world, x, y, kills);
     true
 }
 
@@ -2360,7 +2387,13 @@ fn place_planter_box(world: &mut World, x: i32, y: i32, style: i32, forced: bool
 /// placeStyles 0/1/2, `Item.cs:23502-23515`/`:24197`/`:26148-26163`); an
 /// unregistered style writes only the frameY −1 (the C# switch has no
 /// default). Research-71 §6 census — the f11 lane never ported PlaceTrack.
-fn place_track(world: &mut World, x: i32, y: i32, style: i32) -> bool {
+fn place_track(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    style: i32,
+    kills: &mut Vec<super::TileKill>,
+) -> bool {
     let Some(prev) = world.tile(x, y).copied() else {
         return false;
     };
@@ -2402,7 +2435,7 @@ fn place_track(world: &mut World, x: i32, y: i32, style: i32) -> bool {
     }
     touch(world, x, y);
     ensure_frame_important(world, 314); // `Main.cs:7755`
-    square_tile_frame(world, x, y);
+    square_tile_frame_into(world, x, y, kills);
     true
 }
 
@@ -2415,7 +2448,14 @@ fn place_track(world: &mut World, x: i32, y: i32, style: i32) -> bool {
 /// (`Main.cs:7940`): mirroring it keeps the style's `frameY` through the
 /// re-frame (the generic block chain would otherwise clobber it with a
 /// merge-frame — the pre-fix defect, the platform drew as a plain block).
-fn place_platform(world: &mut World, x: i32, y: i32, style: i32, forced: bool) -> bool {
+fn place_platform(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    style: i32,
+    forced: bool,
+    kills: &mut Vec<super::TileKill>,
+) -> bool {
     let Some(prev) = world.tile(x, y).copied() else {
         return false;
     };
@@ -2448,7 +2488,7 @@ fn place_platform(world: &mut World, x: i32, y: i32, style: i32, forced: bool) -
     world.tiles[i] = tile;
     touch(world, x, y);
     ensure_frame_important(world, 19); // `Main.cs:7940`
-    square_tile_frame(world, x, y);
+    square_tile_frame_into(world, x, y, kills);
     true
 }
 

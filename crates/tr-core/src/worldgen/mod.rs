@@ -60,7 +60,7 @@ pub(crate) use ocean::place_lily_pad;
 mod passes1;
 mod passes2;
 pub mod pipeline;
-mod place_helpers;
+pub(crate) mod place_helpers;
 pub(crate) use place_helpers::place_2x2;
 pub mod progress;
 mod seed_tails;

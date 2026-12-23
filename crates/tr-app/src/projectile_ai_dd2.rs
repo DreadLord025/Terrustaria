@@ -243,6 +243,9 @@ pub(crate) fn ai_monk_staff_t2_and_3(
     o: &Dd2Owner,
     local_owner: u8,
     rng: &mut dyn DropRng,
+    world: &World,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
 ) -> Dd2Tick {
     let mut tick = Dd2Tick::default();
     // `:70892-70895` — the anchor, the facing, the heldProj claim and the
@@ -259,9 +262,9 @@ pub(crate) fn ai_monk_staff_t2_and_3(
     // `:70901-71036` — the frozen owner holds the swing pose.
     if !o.frozen {
         if p.kind == MONK_STAFF_T2 {
-            swing_t2(p, o, vector, rng);
+            swing_t2(p, o, vector, world, rng, dust, dust_ctx);
         } else if p.kind == MONK_STAFF_T3_ALT {
-            swing_t3_alt(p, o, vector, local_owner, rng, &mut tick);
+            swing_t3_alt(p, o, vector, who_am_i, local_owner, world, rng, dust, dust_ctx, &mut tick);
         }
     }
     // `:71037-71041` — the local owner's animation end kills and arms the
@@ -277,7 +280,15 @@ pub(crate) fn ai_monk_staff_t2_and_3(
 /// The 699 arm (`Projectile.cs:70903-70954`): the alpha fade, the
 /// `localAI[0]` countdown, the swing arc position/rotation and the two
 /// dust trails' draw census.
-fn swing_t2(p: &mut Projectile, o: &Dd2Owner, vector: Vec2, rng: &mut dyn DropRng) {
+fn swing_t2(
+    p: &mut Projectile,
+    o: &Dd2Owner,
+    vector: Vec2,
+    world: &World,
+    rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
+) {
     // `:70905-70915` — the facing pin, the −127 alpha fade (floor 0) and
     // the localAI[0] countdown.
     p.sprite_direction = o.direction;
@@ -311,23 +322,79 @@ fn swing_t2(p: &mut Projectile, o: &Dd2Owner, vector: Vec2, rng: &mut dyn DropRn
     // `:70929-70931` — the dead `DirectionTo(Center)` discard stays dead;
     // vector3 (the aim direction) and vector4 (the safe velocity
     // direction) feed dust only.
-    let _vector3 = direction_to(vector, target);
-    let _vector4 = safe_normalize_or(p.vel, Vec2::Y);
-    // `:70932-70941` — the two trail dusts: ONE NextFloat each (the
-    // scale `:70938`); the position/velocity writes are the dust skip.
-    let num5 = 2.0f32;
+    let vector3 = direction_to(vector, target);
+    let vector4 = safe_normalize_or(p.vel, Vec2::Y);
+    // `:70932-70941` — the two trail dusts: each `Dust.NewDustDirect(
+    // Center, 14, 14, 228, 0, 0, 110)` (six internals + the type-228
+    // `Next(-10, 6)`), then ONE `NextFloat` (the scale `:70938`), then
+    // the post-spawn writes.
+    let num6 = 2.0f32;
     let mut i = 0.0f32;
-    while i < num5 {
-        let _ = rng.next_float(); // `:70938`
+    while i < num6 {
+        let idx = dust.new_dust_direct(
+            &mut crate::projectile_dust::ProjDustRng(rng),
+            dust_ctx,
+            world,
+            center,
+            14,
+            14,
+            228,
+            0.0,
+            0.0,
+            110,
+            tr_core::particles::Color::default(),
+            1.0,
+        );
+        let dir = direction_to(vector, dust.slot_mut(idx).position) * 2.0;
+        {
+            let d = dust.slot_mut(idx);
+            d.velocity = dir;
+            d.position = center
+                + crate::bow_launch::rotated_by(
+                    vector4,
+                    (num * (std::f32::consts::PI * 2.0) * 2.0
+                        + i / num6 * (std::f32::consts::PI * 2.0)) as f64,
+                ) * 10.0;
+        }
+        let scale_roll = rng.next_float(); // `:70938`
+        {
+            let d = dust.slot_mut(idx);
+            d.scale = 1.0 + 0.6 * scale_roll;
+            d.velocity += vector4 * 3.0;
+            d.no_gravity = true;
+        }
         i += 1.0;
     }
-    // `:70942-70954` — the one-shot 1-in-3 sparkle: the gate draw, then
-    // TWO floats on the taken branch (scale `:70949` + fadeIn `:70950`).
+    // `:70942-70954` — the one-shot 1-in-3 sparkle: the gate draw, then the
+    // `Dust.NewDustDirect(Center, 20, 20, 228, 0, 0, 110)` (six internals +
+    // the type-228 tweak), then the scale (`:70949`) + fadeIn (`:70950`)
+    // floats and the post-spawn writes.
     if rng.next_range(0, 3) == 0 {
-        let _ = rng.next_float(); // `:70949`
-        let _ = rng.next_float(); // `:70950`
+        let idx = dust.new_dust_direct(
+            &mut crate::projectile_dust::ProjDustRng(rng),
+            dust_ctx,
+            world,
+            center,
+            20,
+            20,
+            228,
+            0.0,
+            0.0,
+            110,
+            tr_core::particles::Color::default(),
+            1.0,
+        );
+        let dir = direction_to(vector, dust.slot_mut(idx).position) * 2.0;
+        let scale_roll = rng.next_float(); // `:70949`
+        let fade_roll = rng.next_float(); // `:70950`
+        let d = dust.slot_mut(idx);
+        d.velocity = dir;
+        d.position = center + vector3 * -110.0;
+        d.scale = 0.45 + 0.4 * scale_roll;
+        d.fade_in = 0.7 + 0.4 * fade_roll;
+        d.no_gravity = true;
+        d.no_light = true;
     }
-    let _ = center;
 }
 
 /// The 708 arm (`Projectile.cs:70956-71035`): the same swing arc with the
@@ -337,8 +404,12 @@ fn swing_t3_alt(
     p: &mut Projectile,
     o: &Dd2Owner,
     vector: Vec2,
+    who_am_i: usize,
     local_owner: u8,
+    world: &World,
     rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
     tick: &mut Dd2Tick,
 ) {
     // `:70958` — `Lighting.AddLight(player.Center, 0.75f, 0.9f, 1.15f)`:
@@ -407,17 +478,37 @@ fn swing_t3_alt(
     }
     // `:71000-71034` — the dust gates: k = 0, 2 (the `k += 2` loop); the
     // k = 1/3 switch arms are unreachable (the C#'s own dead branches).
-    // Per gate: Next(6); the taken branch one NextFloat (`:71022`) +
-    // one Next(3) (`:71028`).
+    // Per gate: Next(6); the taken branch spawns
+    // `Dust.NewDustDirect(position, width, height, 226, 0, 0, 100)` (six
+    // internals; type 226 has no tweak), then one NextFloat (`:71022`) and
+    // the Next(3) flip (`:71028`) with the post-spawn writes (`:71023-71032`).
     for k in [0i32, 2] {
         let (num10, mut num11) = if k == 2 { (0.5f32, 1.25f32) } else { (1.0, 1.0) };
         if rng.next_range(0, 6) != 0 {
             num11 *= 1.2;
-            let _ = rng.next_float(); // `:71022` — the velocity scale
-            let _ = num10 * num11; // the dust velocity write (the skip)
-            if rng.next_range(0, 3) == 0 {
-                // `:71030-71031` — the noGravity/fadeIn flip: no draws.
-            }
+            let idx = dust.new_dust_direct(
+                &mut crate::projectile_dust::ProjDustRng(rng),
+                dust_ctx,
+                world,
+                p.pos,
+                p.w as i32,
+                p.h as i32,
+                226,
+                0.0,
+                0.0,
+                100,
+                tr_core::particles::Color::default(),
+                1.0,
+            );
+            let speed_roll = rng.next_float(); // `:71022`
+            let flip = rng.next_range(0, 3) == 0; // `:71028`
+            let d = dust.slot_mut(idx);
+            d.velocity = vector6 * (4.0 + 4.0 * speed_roll) * num11 * num10;
+            d.no_gravity = !flip;
+            d.no_light = true;
+            d.scale = 0.75;
+            d.fade_in = if flip { 0.0 } else { 0.8 };
+            d.custom_projectile = Some(who_am_i); // `:71027` customData = this
         }
     }
 }
@@ -436,7 +527,14 @@ fn kill(p: &mut Projectile) {
 /// explosion range is the WIDTH (`:70680`); the counter kills past 20
 /// and the tick-1 arm runs both impact helpers. The `scanAreaStart.X / 2`
 /// discards (`:70678-70679`) are C# dead reads — not carried.
-pub(crate) fn ai_monk_staff_t1_explosion(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
+pub(crate) fn ai_monk_staff_t1_explosion(
+    p: &mut Projectile,
+    world: &World,
+    rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
+    disco: [u8; 3],
+) {
     // `:70676-70681` — the tile span (`ToTileCoordinates` =
     // `(int)vec.X >> 4`, `Utils.cs:1807-1810`).
     let x0 = (p.pos.x as i32) >> 4;
@@ -451,9 +549,23 @@ pub(crate) fn ai_monk_staff_t1_explosion(p: &mut Projectile, world: &World, rng:
     } else if p.ai[0] == 1.0 {
         // `:70689` — `base.Bottom` = (x + w/2, y + h) (`Entity.cs:122`).
         let bottom = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h);
-        let shocked = impact_explosion_sleepy_octopod(p, world, rng, 8, bottom, x0, y0, x1, y1, explosion_range);
+        let shocked = impact_explosion_sleepy_octopod(
+            p,
+            world,
+            rng,
+            dust,
+            dust_ctx,
+            disco,
+            8,
+            bottom,
+            x0,
+            y0,
+            x1,
+            y1,
+            explosion_range,
+        );
         // `:70690` — the ring origin backs off 10× the velocity.
-        impact_explosion2_sleepy_octopod(p, rng, bottom - p.vel * 10.0, shocked);
+        impact_explosion2_sleepy_octopod(p, world, rng, dust, dust_ctx, bottom - p.vel * 10.0, shocked);
     }
 }
 
@@ -471,9 +583,12 @@ pub(crate) fn ai_monk_staff_t1_explosion(p: &mut Projectile, world: &World, rng:
 /// the X kick `:70793` is fixed — no draw). `KillTile_GetTileDustAmount`
 /// rides the misc module's port (`WorldGen.cs:66597-66685`).
 fn impact_explosion_sleepy_octopod(
-    _p: &Projectile,
+    p: &Projectile,
     world: &World,
     rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
+    disco: [u8; 3],
     dust_amount_multiplier: i32,
     origin: Vec2,
     x0: i32,
@@ -507,24 +622,55 @@ fn impact_explosion_sleepy_octopod(
                 continue;
             }
             // `:70776-70785` — the first dust row: each body's
-            // `KillTile_MakeTileDust` type draws (`:70779`), then TWO
-            // NextFloats (the Y scale `:70781` + the X kick's
-            // `0.3+0.7*NextFloat` `:70782`).
+            // `KillTile_MakeTileDust` body (`:70779`: the full ladder +
+            // `Dust.NewDust(16×16)` spawn/interior draws; scripted streams
+            // replay the ladder + the six internals), then the two
+            // NextFloats (`:70781` Y scale + `:70782` X kick), with the
+            // C# post-writes (`:70780-70784`, num = 3, num2 = 4, num3 = 0.75).
             let amount = crate::projectile_ai_misc::kill_tile_dust_amount_fail(t.kind, t.frame_x)
                 * dust_amount_multiplier;
             for _ in 0..amount {
-                crate::projectile_ai_misc::kill_tile_make_tile_dust_draws(t.kind, rng);
-                new_dust_draws(rng, 16, 16); // `:70779` — `Dust.NewDust(16x16)` internals (WorldGen.cs:69922)
-                let _ = rng.next_float();
-                let _ = rng.next_float();
+                let spawned = if let Some(ur) = rng.as_unified_random() {
+                    Some(tr_core::worldgen_dust_tile::kill_tile_make_tile_dust_shared(
+                        i, j, t, disco, ur, dust, dust_ctx, world,
+                    ))
+                } else {
+                    crate::projectile_ai_misc::kill_tile_make_tile_dust_draws(t.kind, rng);
+                    new_dust_draws(rng, 16, 16); // `:70779` — `Dust.NewDust(16x16)` internals (WorldGen.cs:69922)
+                    None
+                };
+                let vy_roll = rng.next_float(); // `:70781`
+                let vx_roll = rng.next_float(); // `:70782`
+                if let Some(idx) = spawned {
+                    let d = dust.slot_mut(idx);
+                    d.velocity.y -= 3.0 + 4.0 * 1.5; // `:70780`
+                    d.velocity.y *= vy_roll;
+                    d.velocity.x += p.vel.x * 3.0 * (0.3 + 0.7 * vx_roll);
+                    d.scale *= 0.75;
+                    d.scale += 4.0 * 0.03;
+                }
             }
             // `:70786-70796` — num2 = 4 >= 2: the second row, amount−1
-            // dusts, each with its `KillTile_MakeTileDust` type draws
-            // (`:70790`) then ONE NextFloat (`:70792`).
+            // dusts, each `KillTile_MakeTileDust` (`:70790`) then ONE
+            // NextFloat (`:70792`) with the C# post-writes (`:70791-70794`).
             for _ in 0..(amount - 1) {
-                crate::projectile_ai_misc::kill_tile_make_tile_dust_draws(t.kind, rng);
-                new_dust_draws(rng, 16, 16); // `:70790` — `Dust.NewDust(16x16)` internals
-                let _ = rng.next_float();
+                let spawned = if let Some(ur) = rng.as_unified_random() {
+                    Some(tr_core::worldgen_dust_tile::kill_tile_make_tile_dust_shared(
+                        i, j, t, disco, ur, dust, dust_ctx, world,
+                    ))
+                } else {
+                    crate::projectile_ai_misc::kill_tile_make_tile_dust_draws(t.kind, rng);
+                    new_dust_draws(rng, 16, 16); // `:70790` — `Dust.NewDust(16x16)` internals
+                    None
+                };
+                let vy_roll = rng.next_float(); // `:70792`
+                if let Some(idx) = spawned {
+                    let d = dust.slot_mut(idx);
+                    d.velocity.y -= 1.0 + 4.0; // `:70791`
+                    d.velocity.y *= vy_roll;
+                    d.velocity.x += p.vel.x * 3.0;
+                    d.scale *= 0.75;
+                }
             }
             if amount > 0 {
                 caused_shockwaves = true;
@@ -537,8 +683,11 @@ fn impact_explosion_sleepy_octopod(
 /// `Dust.NewDust`'s six default-block draws (`Dust.cs:177-182`, `:197`):
 /// the two box `Next(max(w,5)-4)` / `Next(max(h,5)-4)`, the velocity
 /// `Next(-20, 21)` pair, the frame `Next(3)` and the scale
-/// `Next(-20, 21)` (`projectile_ai_misc.rs:2913-2922` shape). The dust
-/// BODY is the pool's; this is the stream step of `Dust.NewDustDirect`.
+/// `Next(-20, 21)` (`projectile_ai_misc.rs:2913-2922` shape). The scripted
+/// (non-`UnifiedRandom`) census streams replay `KillTile_MakeTileDust`'s
+/// ladder through this + `new_dust_draws`; the live path spawns the real
+/// `Dust` bodies through the pool (which runs the same draws + the
+/// per-type tweak, `Dust.cs:221-223`).
 fn new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
     let w = width.max(5);
     let h = height.max(5);
@@ -548,21 +697,6 @@ fn new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
     let _ = rng.next_range(-20, 21); // `Dust.cs:180` velocity.Y
     let _ = rng.next_max(3); // `Dust.cs:182` frame.Y
     let _ = rng.next_range(-20, 21); // `Dust.cs:197` scale
-}
-
-/// [`new_dust_draws`] plus the per-type tweak (`Dust.cs:221-223`): the
-/// listed types redraw `velocity.Y = Next(-10, 6) * 0.1f` (one extra draw)
-/// — 228 (the 699/700 trail dusts) and 135 (the 702 ghost sparkle) are
-/// both in the set.
-fn new_dust_draws_typed(rng: &mut dyn DropRng, width: i32, height: i32, dust_type: i32) {
-    new_dust_draws(rng, width, height);
-    if matches!(
-        dust_type,
-        228 | 279 | 269 | 135 | 6 | 242 | 75 | 169 | 29 | 59..=65 | 158 | 293..=298 | 302 | 307
-            | 310
-    ) {
-        let _ = rng.next_range(-10, 6); // `Dust.cs:223`
-    }
 }
 
 /// One `Utils.PlotTileLine(.., DelegateMethods.CastLightOpen)` walk for
@@ -607,16 +741,73 @@ fn cast_line_light(
 /// `NewDustDirect(position, width, height, 55)` (`:70833`) with ONE each
 /// (the fadeIn `:70840` — the X kick `:70839` is fixed). The
 /// rotations/colour/dust bodies are the pool's skip.
-fn impact_explosion2_sleepy_octopod(p: &Projectile, rng: &mut dyn DropRng, _origin: Vec2, shocked: bool) {
-    for _ in 0..25 {
-        new_dust_draws(rng, p.w as i32, p.h as i32); // `:70814` — `Dust.NewDustDirect(position, width, height, 55)`
-        let _ = rng.next_float(); // `:70824`
-        let _ = rng.next_float(); // `:70825`
+fn impact_explosion2_sleepy_octopod(
+    p: &Projectile,
+    world: &World,
+    rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
+    origin: Vec2,
+    shocked: bool,
+) {
+    let color = tr_core::particles::Color::new(20, 255, 100, 200); // `:70810`
+    for n in 0..25 {
+        let angle = n as f32 * (std::f32::consts::PI * 2.0) / 25.0;
+        let vector2 = rotated_by(Vec2::new(7.0, 0.0), angle as f64) * Vec2::new(1.0, 0.7);
+        let idx = dust.new_dust_direct(
+            &mut crate::projectile_dust::ProjDustRng(rng),
+            dust_ctx,
+            world,
+            p.pos,
+            p.w as i32,
+            p.h as i32,
+            55,
+            0.0,
+            0.0,
+            0,
+            tr_core::particles::Color::default(),
+            1.0,
+        ); // `:70814` — `Dust.NewDustDirect(position, width, height, 55)`
+        let vx_roll = rng.next_float(); // `:70824`
+        let fade_roll = rng.next_float(); // `:70825`
+        let d = dust.slot_mut(idx);
+        d.alpha = if shocked { 0 } else { 50 }; // `:70815-70819`
+        d.color = color;
+        d.position = origin + vector2;
+        d.velocity.y -= 3.0;
+        d.velocity.x *= 0.5;
+        d.velocity.x += p.vel.x * 3.0 * (0.3 + 0.7 * vx_roll);
+        d.fade_in = 0.5 + fade_roll * 0.5;
+        d.no_light = true;
     }
     if !shocked {
-        for _ in 0..25 {
-            new_dust_draws(rng, p.w as i32, p.h as i32); // `:70833`
-            let _ = rng.next_float(); // `:70840`
+        for n in 0..25 {
+            let angle = n as f32 * (std::f32::consts::PI * 2.0) / 25.0;
+            let vector3 = rotated_by(Vec2::new(7.0, 0.0), angle as f64) * Vec2::new(1.0, 0.7);
+            let idx = dust.new_dust_direct(
+                &mut crate::projectile_dust::ProjDustRng(rng),
+                dust_ctx,
+                world,
+                p.pos,
+                p.w as i32,
+                p.h as i32,
+                55,
+                0.0,
+                0.0,
+                0,
+                tr_core::particles::Color::default(),
+                1.0,
+            ); // `:70833` — `Dust.NewDustDirect(position, width, height, 55)`
+            let fade_roll = rng.next_float(); // `:70840`
+            let d = dust.slot_mut(idx);
+            d.alpha = 100; // `:70834`
+            d.color = color;
+            d.position = origin + vector3;
+            d.velocity.y -= 5.0;
+            d.velocity.x *= 0.8;
+            d.velocity.x += p.vel.x * 3.0;
+            d.fade_in = 0.5 + fade_roll * 0.5;
+            d.no_light = true;
         }
     }
 }
@@ -635,7 +826,13 @@ fn impact_explosion2_sleepy_octopod(p: &Projectile, rng: &mut dyn DropRng, _orig
 /// 0, 0, 110)` (`:71112`: six internals + the type-228 `Next(-10, 6)`,
 /// `Dust.cs:177-182`/`:197`/`:223`) then ONE `NextFloat` (the scale
 /// `:71115`).
-pub(crate) fn ai_monk_staff_t2_ghast(p: &mut Projectile, rng: &mut dyn DropRng) {
+pub(crate) fn ai_monk_staff_t2_ghast(
+    p: &mut Projectile,
+    world: &World,
+    rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
+) {
     // `:71052-71068` — the tracked sound: `if (ai[0] == 0f) localAI[1] =
     // PlayTrackedSound(DD2_GhastlyGlaiveImpactGhost, Center).ToFloat()`;
     // then `GetActiveSound(localAI[1])`: null → `localAI[1] =
@@ -685,13 +882,41 @@ pub(crate) fn ai_monk_staff_t2_ghast(p: &mut Projectile, rng: &mut dyn DropRng) 
     // `:71105-71119` — the 10..34 trail window: two dusts, each
     // `Dust.NewDustDirect(Center, 14, 14, 228, 0, 0, 110)` (`:71112`: the
     // six `NewDust` internals + the type-228 `Next(-10, 6)`) then ONE
-    // `NextFloat` (the scale `:71115`); the dust bodies are the pool skip.
+    // `NextFloat` (the scale `:71115`), with the post-spawn writes
+    // (`:71113-71117`).
     if p.ai[0] >= 10.0 && p.ai[0] < 34.0 {
+        let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+        let vector = safe_normalize_or(p.vel, Vec2::Y); // `:71107`
+        let num = p.ai[0] / 60.0; // `:71108`
         let num2 = 2.0f32;
         let mut i = 0.0f32;
         while i < num2 {
-            new_dust_draws_typed(rng, 14, 14, 228); // `:71112`
-            let _ = rng.next_float(); // `:71115`
+            let idx = dust.new_dust_direct(
+                &mut crate::projectile_dust::ProjDustRng(rng),
+                dust_ctx,
+                world,
+                center,
+                14,
+                14,
+                228,
+                0.0,
+                0.0,
+                110,
+                tr_core::particles::Color::default(),
+                1.0,
+            ); // `:71112`
+            let scale_roll = rng.next_float(); // `:71115`
+            let d = dust.slot_mut(idx);
+            d.velocity = vector * 2.0;
+            d.position = center
+                + rotated_by(
+                    vector,
+                    (num * (std::f32::consts::PI * 2.0) * 2.0
+                        + i / num2 * (std::f32::consts::PI * 2.0)) as f64,
+                ) * 7.0;
+            d.scale = 1.0 + 0.6 * scale_roll;
+            d.velocity += vector * 3.0;
+            d.no_gravity = true;
             i += 1.0;
         }
     }
@@ -728,6 +953,8 @@ pub(crate) fn ai_dd2_pet(
     world: &World,
     rng: &mut dyn DropRng,
     shakes: &mut Vec<Dd2Shake>,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
 ) {
     // `:71125-71133` — the parameter block.
     let mut num = 4.0f32; // the leash radius
@@ -757,17 +984,45 @@ pub(crate) fn ai_dd2_pet(
             num2 = 10;
             flag2 = false;
             num = 6.0;
-            // `:71153-71170` — the sparkle: the rotated offset feeds dust
-            // only; the gate + the `Dust.NewDustDirect(Center + vector3,
-            // 4, 4, 135)` internals + branch draws stay.
+            // `:71153-71170` — the sparkle: the rotated offset feeds
+            // `Dust.NewDustDirect(Center + vector3, 4, 4, 135, 0, 0, 100)`
+            // (`:71156`), then the Next(3)/Next(2) branch and the scale
+            // NextFloat (`:71169`) with the C# post-writes (`:71159-71169`).
+            let vector3 = rotated_by(
+                Vec2::new(if p.sprite_direction == -1 { -6.0 } else { -2.0 }, -26.0),
+                p.rot as f64,
+            );
             if rng.next_range(0, 24) == 0 {
-                new_dust_draws_typed(rng, 4, 4, 135); // `:71156`
+                let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+                let idx = dust.new_dust_direct(
+                    &mut crate::projectile_dust::ProjDustRng(rng),
+                    dust_ctx,
+                    world,
+                    center + vector3,
+                    4,
+                    4,
+                    135,
+                    0.0,
+                    0.0,
+                    100,
+                    tr_core::particles::Color::default(),
+                    1.0,
+                ); // `:71156`
                 if rng.next_range(0, 3) != 0 {
-                    // `:71159-71161` — the noGravity arm: no draws.
+                    // `:71159-71161` — the noGravity arm.
+                    let d = dust.slot_mut(idx);
+                    d.no_gravity = true;
+                    d.velocity.y -= 3.0;
+                    d.no_light = true;
                 } else if rng.next_range(0, 2) != 0 {
-                    // `:71165` — the noLight arm: no draws.
+                    // `:71165` — the noLight arm.
+                    dust.slot_mut(idx).no_light = true;
                 }
-                let _ = rng.next_float(); // `:71169` — the scale kick
+                let scale_roll = rng.next_float(); // `:71169`
+                let d = dust.slot_mut(idx);
+                d.velocity *= 0.5;
+                d.velocity.y -= 0.9;
+                d.scale += 0.1 + scale_roll * 0.6;
             }
             // `Projectile.cs:71171-71175` — `v3_1 = (0.3, 0.5, 1)` then
             // four `PlotTileLine(..., CastLightOpen)` casts: the pet's own
@@ -825,18 +1080,50 @@ pub(crate) fn ai_dd2_pet(
                 p.local_ai[1] *= 0.9;
                 if p.vel.length() > 0.1 && rng.next_range(0, 30) == 0 {
                     // `:71220` — the slow sparkle `Dust.NewDustDirect(
-                    // position - velocity, width, height, 292, ...)`: the
-                    // six `NewDust` internals (`Dust.cs:177-182`/`:197`;
-                    // type 292 has no tweak); the dust body is the pool skip.
-                    new_dust_draws(rng, p.w as i32, p.h as i32); // `:71220`
+                    // position - velocity, width, height, 292, velocity.X *
+                    // 0.5, velocity.Y * 0.5, 150)`: six `NewDust` internals
+                    // (type 292 has no tweak), then the post-writes
+                    // (`:71221-71222`).
+                    let idx = dust.new_dust_direct(
+                        &mut crate::projectile_dust::ProjDustRng(rng),
+                        dust_ctx,
+                        world,
+                        p.pos - p.vel,
+                        p.w as i32,
+                        p.h as i32,
+                        292,
+                        p.vel.x * 0.5,
+                        p.vel.y * 0.5,
+                        150,
+                        tr_core::particles::Color::default(),
+                        1.0,
+                    ); // `:71220`
+                    let d = dust.slot_mut(idx);
+                    d.velocity *= 0.3;
+                    d.no_light_emittance = true;
                 }
             } else {
                 // `:71228` — the dead Hitbox.Intersects read: the skip
                 // (result discarded in the C# too).
                 if rng.next_range(0, 15) == 0 {
                     // `:71231` — the fast sparkle `Dust.NewDustDirect(
-                    // position - velocity, width, height, 292, ...)` internals.
-                    new_dust_draws(rng, p.w as i32, p.h as i32); // `:71231`
+                    // position - velocity, width, height, 292, velocity.X *
+                    // 0.5, velocity.Y * 0.5, 150, default, 0.9)`.
+                    let idx = dust.new_dust_direct(
+                        &mut crate::projectile_dust::ProjDustRng(rng),
+                        dust_ctx,
+                        world,
+                        p.pos - p.vel,
+                        p.w as i32,
+                        p.h as i32,
+                        292,
+                        p.vel.x * 0.5,
+                        p.vel.y * 0.5,
+                        150,
+                        tr_core::particles::Color::default(),
+                        0.9,
+                    ); // `:71231`
+                    dust.slot_mut(idx).no_light_emittance = true;
                 }
             }
             // `:70150-70155` — the opacity triangle: `num11 =

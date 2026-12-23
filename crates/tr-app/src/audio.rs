@@ -2122,6 +2122,15 @@ impl Audio {
         self.listener = listener;
     }
 
+    /// The current listener probe (`Main.Camera.Center` + the volume
+    /// sliders) the attenuation walk reads — the in-step style75
+    /// Item12/Item39 pitch gate (`npc_ai_style75.rs::item_pitch_draw`,
+    /// audit 4 p00372 c11333/c11334) reads the same state its drain
+    /// (`play_npc_item_cue_prepitched` → `play_item_style`) gates on.
+    pub fn listener(&self) -> Listener {
+        self.listener
+    }
+
     /// `Main.starGame` (`WorldGen.cs:11238-11241`): the Everything seed's
     /// `SeedFlags::ZENITH` (the same derivation as `world_sim/weather.rs`).
     /// AUDIT-4 c3938-c3940 — the case-37/38 volume arms read it.

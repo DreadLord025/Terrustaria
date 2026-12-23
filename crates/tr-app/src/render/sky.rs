@@ -1543,6 +1543,185 @@ pub(crate) fn should_draw_surface_background(
     (!remix || game_menu) && !map_fullscreen
 }
 
+/// `Main.DrawStarsInBackground` (`Main.cs:64745-64773`) + `DrawStar`
+/// (`:64775-64889`) — the shared star field for the live sky pass
+/// (`draw_sky`, natural pass only) and `Main.DrawCapture`'s
+/// `captureBackground` head (`Main.cs:58439-58442` natural, `:58514-58533`
+/// artificial). `scene_logical` is the `SceneArea` `(totalWidth, totalHeight)`,
+/// `bg_top_y` its `bgTopY`, and each sprite lands at
+/// `fb = origin + scale * logical` (live: `origin = 0`, `scale = zoom`; the
+/// capture: the re-framed `spriteBatchBeginner` transform, `Main.cs:58384-58421`).
+/// `artificial` selects the shimmer pass's `color *= shimmerAlpha` dim
+/// (`:64819-64822`) instead of the natural `color *= 1 - shimmerAlpha`
+/// (`:64825`). The `shimmerAlpha != 1f` gate is the CALLER's (`:62086`,
+/// `:58439`): the artificial pass runs at `shimmerAlpha == 1f`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_stars_in_background(
+    r: &mut SpriteRenderer,
+    camera: Vec2,
+    screen: Vec2,
+    // The matching `render_back` view zoom/screen: the push helpers map
+    // `pos` straight to framebuffer px only when the two agree.
+    push_zoom: f32,
+    scale: f32,
+    origin: Vec2,
+    world: &World,
+    stars: &mut [crate::star_field::Star],
+    star_assets: &[Option<BgTex>],
+    sky_color: [f32; 3],
+    shimmer_alpha: f32,
+    graveyard: f32,
+    cloud_alpha: f32,
+    atmo: f32,
+    map_fullscreen: bool,
+    scene_logical: Vec2,
+    bg_top_y: f32,
+    artificial: bool,
+) {
+    if map_fullscreen {
+        return;
+    }
+    // `:64751-64760`: the graveyard opacity (and it kills the field at
+    // intensity >= 1/1.4).
+    let remix_stars = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+    let mut star_opacity = 1.0f32;
+    if graveyard > 0.0 {
+        let n2 = 1.0 - graveyard * 1.4;
+        if n2 <= 0.0 {
+            return;
+        }
+        star_opacity *= n2;
+    }
+    // `:64761-64765`: the shimmer dims the sky colour the brightness reads
+    // — XNA's byte multiply (`(byte)(c * 255 * (1 - shimmerAlpha))`).
+    let star_sky = if shimmer_alpha > 0.0 {
+        sky_color.map(|c| ((c * 255.0) * (1.0 - shimmer_alpha)) as u8)
+    } else {
+        sky_color.map(|c| (c * 255.0) as u8)
+    };
+    let sky_r = star_sky[0] as i32;
+    // `:64766`: visibility is driven by the sky colour alone —
+    // `255 * (1 - cloudAlpha * atmo) - skyR - 25 <= 0` hides the field —
+    // the remix world always draws (first arm).
+    if !(remix_stars || 255.0 * (1.0 - cloud_alpha * atmo) - sky_r as f32 - 25.0 > 0.0) {
+        return;
+    }
+    // `:64829-64833`: the tiny-surface worlds pin bgTopY to 0.
+    let star_top = if world.world_surface <= 30.0 { 0.0 } else { bg_top_y };
+    for (i, s) in stars.iter_mut().enumerate() {
+        if s.hidden {
+            continue;
+        }
+        let Some(st) = star_assets.get(s.tex).and_then(|t| *t) else {
+            continue;
+        };
+        // `DrawStar`'s greyscale brightness (`Main.cs:64784-64796`):
+        // `(255 - skyChannel - 100) * twinkle * (1 - fadeIn)` per
+        // channel, averaged, ×1.4, capped at 255.
+        let num2 = 1.0 - s.fade_in;
+        let ch = |c: u8| ((255 - c as i32 - 100) as f32 * s.twinkle * num2) as i32;
+        let n3 = ch(star_sky[0]);
+        let n4 = ch(star_sky[1]);
+        let n3 = (n3 + ch(star_sky[2]) + n4) / 3;
+        if n3 <= 0 {
+            continue;
+        }
+        let v = ((n3 as f64 * 1.4) as i32).min(255) as u8;
+        // `:64802`: `color *= starOpacity` — XNA's byte multiply over the
+        // `default` Color (R/G/B assigned, alpha stays 0: `:64782`, `:64799-64802`).
+        let vb = ((v as f32 * star_opacity) as i32) as u8;
+        let mut color = [vb, vb, vb, 0];
+        // `:64803-64827`: the shimmer recolour — one channel per index
+        // class scales by twinkle² (the `1 - num*0` factor is a no-op),
+        // lerped by the shimmer alpha; the artificial pass then scales by
+        // `shimmerAlpha`, the natural pass by `1 - shimmerAlpha`.
+        if shimmer_alpha > 0.0 {
+            let mut value = color;
+            let t2 = s.twinkle * s.twinkle;
+            match i % 3 {
+                0 => value[1] = (color[1] as f32 * t2) as u8,
+                1 => value[2] = (color[2] as f32 * t2) as u8,
+                _ => value[0] = (color[0] as f32 * t2) as u8,
+            }
+            color = std::array::from_fn(|c| {
+                (color[c] as f32 + (value[c] as f32 - color[c] as f32) * shimmer_alpha) as u8
+            });
+            let dim = if artificial {
+                shimmer_alpha
+            } else {
+                1.0 - shimmer_alpha
+            };
+            color = color.map(|c| (c as f32 * dim) as u8);
+        }
+        // `DrawStar` `:64828-64853`: the design-space position mapped onto
+        // the LOGICAL `sceneArea` and shifted by its `bgTopY`; the wrap
+        // applies only to NON-falling stars (`:64835`); the background
+        // matrix then maps `logical -> origin + scale * logical`.
+        let [lx, ly] = star_screen_pos(
+            [s.x, s.y],
+            star_top,
+            scene_logical,
+            1.0,
+            s.falling,
+        );
+        let px = origin.x + lx * scale;
+        let py = origin.y + ly * scale;
+        let colorf = color.map(|c| c as f32 / 255.0);
+        // `:64856-64872`: the falling trail — up to 29 ghosts behind
+        // the head at `fallSpeed * j * 0.4`, scale and colour fading
+        // by `1 - j/30`.
+        if s.falling {
+            // `Main.cs:64858`: `theStar.fadeIn = 0f;` — cleared only on a
+            // drawn falling frame, AFTER the brightness was derived from the
+            // residual `fadeIn` (`:64783`) and after the `num3 <= 0` early
+            // out (`:64788`). A star that starts falling with `fadeIn == 1`
+            // (fresh noon respawn) therefore stays invisible while falling.
+            s.fade_in = 0.0;
+            let n = s.fall_time.min(30);
+            for j in 1..n {
+                let jf = j as f32;
+                let fade = 1.0 - jf / 30.0;
+                let k = s.scale * fade;
+                let ghost = color.map(|c| (c as f32 * fade) as u8);
+                // `:64867`/`:64872`: `fallSpeed * j * 0.4f` is logical,
+                // so the trail offset is lifted by `scale` to device px.
+                let [ox, oy] = star_trail_offset([s.fall_speed_x, s.fall_speed_y], jf, scale);
+                push_screen_rot(
+                    r,
+                    camera,
+                    push_zoom,
+                    screen,
+                    [px - ox, py - oy],
+                    [st.w * k * s.twinkle * scale, st.h * k * s.twinkle * scale],
+                    st.uv,
+                    ghost.map(|c| c as f32 / 255.0),
+                    s.rotation,
+                );
+            }
+        }
+        // `Main.cs:64888`: `tex.Size() * scale * twinkle`, rotated about
+        // the centre. The decompile builds the colour from `default` and
+        // assigns only R/G/B (`:64799-64802`), so alpha stays 0: under the
+        // premultiplied `AlphaBlend` (One, OneMinusSrcAlpha) a zero-alpha
+        // tint leaves the destination untouched and ADDS the tinted star
+        // rgb, exactly like XNA's `BlendState.AlphaBlend`.
+        let k = s.scale * s.twinkle;
+        push_screen_rot(
+            r,
+            camera,
+            push_zoom,
+            screen,
+            [px, py],
+            // C# star size is logical px; the background matrix scales it by
+            // `scale` to framebuffer px.
+            [st.w * k * scale, st.h * k * scale],
+            st.uv,
+            colorf,
+            s.rotation,
+        );
+    }
+}
+
 pub(crate) fn draw_sky(
     r: &mut SpriteRenderer,
     camera: Vec2,
@@ -1784,143 +1963,29 @@ pub(crate) fn draw_sky(
     // `DrawStarsInBackground` (`Main.cs:64745-64772`) + `DrawStar`
     // (`:64775-64889`), W4-g70 lane 8: the LIVE pool (`crate::star_field`)
     // with the graveyard opacity, the shimmer dim, the fadeIn fade and the
-    // falling-star trail. Visibility is driven by the sky colour alone —
-    // `255 * (1 - cloudAlpha * atmo) - skyR - 25 <= 0` hides the field —
-    // so it fades out across dawn instead of switching off at a fixed hour.
-    // The remix world always draws (`:64766`'s first arm).
-    let remix_stars = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
-    let mut star_opacity = 1.0f32;
-    if graveyard > 0.0 {
-        let n2 = 1.0 - graveyard * 1.4;
-        if n2 <= 0.0 {
-            star_opacity = 0.0;
-        } else {
-            star_opacity *= n2;
-        }
-    }
-    // `:64761-64765`: the shimmer dims the sky colour the brightness reads
-    // — XNA's byte multiply (`(byte)(c * 255 * (1 - shimmerAlpha))`).
-    let star_sky = if shimmer_alpha > 0.0 {
-        sky_color.map(|c| ((c * 255.0) * (1.0 - shimmer_alpha)) as u8)
-    } else {
-        sky_color.map(|c| (c * 255.0) as u8)
-    };
-    let sky_r = star_sky[0] as i32;
-    // `Main.cs:62086`: the natural star pass skips at shimmerAlpha == 1
-    // (the artificial pass at `:62203` draws them instead — no port caller).
-    let stars_visible = shimmer_alpha != 1.0
-        && star_opacity > 0.0
-        && (remix_stars || 255.0 * (1.0 - cloud_alpha * atmo) - sky_r as f32 - 25.0 > 0.0);
-    if !map_fullscreen && stars_visible {
-        // `:64829-64833`: the tiny-surface worlds pin bgTopY to 0.
-        let star_top = if world.world_surface <= 30.0 { 0.0 } else { bg_top_y };
-        for (i, s) in stars.iter_mut().enumerate() {
-            if s.hidden {
-                continue;
-            }
-            let Some(st) = sky.stars.get(s.tex).and_then(|t| *t) else {
-                continue;
-            };
-            // `DrawStar`'s greyscale brightness (`Main.cs:64784-64796`):
-            // `(255 - skyChannel - 100) * twinkle * (1 - fadeIn)` per
-            // channel, averaged, ×1.4, capped at 255.
-            let num2 = 1.0 - s.fade_in;
-            let ch = |c: u8| ((255 - c as i32 - 100) as f32 * s.twinkle * num2) as i32;
-            let n3 = ch(star_sky[0]);
-            let n4 = ch(star_sky[1]);
-            let n3 = (n3 + ch(star_sky[2]) + n4) / 3;
-            if n3 <= 0 {
-                continue;
-            }
-            let v = ((n3 as f64 * 1.4) as i32).min(255) as u8;
-            // `:64802`: `color *= starOpacity` — XNA's byte multiply over the
-            // `default` Color (R/G/B assigned, alpha stays 0: `:64782`, `:64799-64802`).
-            let vb = ((v as f32 * star_opacity) as i32) as u8;
-            let mut color = [vb, vb, vb, 0];
-            // `:64803-64827`: the shimmer recolour — one channel per index
-            // class scales by twinkle² (the `1 - num*0` factor is a no-op),
-            // lerped by the shimmer alpha; the natural pass then scales by
-            // `1 - shimmerAlpha` (the artificial pass at `:62203` is the
-            // shimmer overlay's own — no port caller yet).
-            if shimmer_alpha > 0.0 {
-                let mut value = color;
-                let t2 = s.twinkle * s.twinkle;
-                match i % 3 {
-                    0 => value[1] = (color[1] as f32 * t2) as u8,
-                    1 => value[2] = (color[2] as f32 * t2) as u8,
-                    _ => value[0] = (color[0] as f32 * t2) as u8,
-                }
-                color = std::array::from_fn(|c| {
-                    (color[c] as f32 + (value[c] as f32 - color[c] as f32) * shimmer_alpha) as u8
-                });
-                let dim = 1.0 - shimmer_alpha;
-                color = color.map(|c| (c as f32 * dim) as u8);
-            }
-            // `DrawStar` `:64828-64853`: the
-            // design-space position mapped onto the LOGICAL `sceneArea` and
-            // shifted by its `bgTopY`; the wrap applies only to NON-falling
-            // stars (`:64835`); the background matrix scales it by `zoom`.
-            let [px, py] = star_screen_pos(
-                [s.x, s.y],
-                star_top,
-                screen_logical,
-                zoom,
-                s.falling,
-            );
-            let colorf = color.map(|c| c as f32 / 255.0);
-            // `:64856-64872`: the falling trail — up to 29 ghosts behind
-            // the head at `fallSpeed * j * 0.4`, scale and colour fading
-            // by `1 - j/30`.
-            if s.falling {
-                // `Main.cs:64858`: `theStar.fadeIn = 0f;` — cleared only on a
-                // drawn falling frame, AFTER the brightness was derived from the
-                // residual `fadeIn` (`:64783`) and after the `num3 <= 0` early
-                // out (`:64788`). A star that starts falling with `fadeIn == 1`
-                // (fresh noon respawn) therefore stays invisible while falling.
-                s.fade_in = 0.0;
-                let n = s.fall_time.min(30);
-                for j in 1..n {
-                    let jf = j as f32;
-                    let fade = 1.0 - jf / 30.0;
-                    let k = s.scale * fade;
-                    let ghost = color.map(|c| (c as f32 * fade) as u8);
-                    // `:64867`/`:64872`: `fallSpeed * j * 0.4f` is logical,
-                    // so the trail offset is lifted by `zoom` to device px.
-                    let [ox, oy] = star_trail_offset([s.fall_speed_x, s.fall_speed_y], jf, zoom);
-                    push_screen_rot(
-                        r,
-                        camera,
-                        zoom,
-                        screen,
-                        [px - ox, py - oy],
-                        [st.w * k * s.twinkle * zoom, st.h * k * s.twinkle * zoom],
-                        st.uv,
-                        ghost.map(|c| c as f32 / 255.0),
-                        s.rotation,
-                    );
-                }
-            }
-            // `Main.cs:64888`: `tex.Size() * scale * twinkle`, rotated about
-            // the centre. The decompile builds the colour from `default` and
-            // assigns only R/G/B (`:64799-64802`), so alpha stays 0: under the
-            // premultiplied `AlphaBlend` (One, OneMinusSrcAlpha) a zero-alpha
-            // tint leaves the destination untouched and ADDS the tinted star
-            // rgb, exactly like XNA's `BlendState.AlphaBlend`.
-            let k = s.scale * s.twinkle;
-            push_screen_rot(
-                r,
-                camera,
-                zoom,
-                screen,
-                [px, py],
-                // C# star size is logical px; convert to the framebuffer class
-                // `push_screen_rot` divides by `zoom` (B2), like the other stars.
-                [st.w * k * zoom, st.h * k * zoom],
-                st.uv,
-                colorf,
-                s.rotation,
-            );
-        }
+    // falling-star trail. `Main.cs:62086`: the natural pass skips at
+    // `shimmerAlpha == 1`.
+    if shimmer_alpha != 1.0 {
+        draw_stars_in_background(
+            r,
+            camera,
+            screen,
+            zoom,
+            zoom,
+            Vec2::ZERO,
+            world,
+            stars,
+            &sky.stars,
+            sky_color,
+            shimmer_alpha,
+            graveyard,
+            cloud_alpha,
+            atmo,
+            map_fullscreen,
+            screen_logical,
+            bg_top_y,
+            false,
+        );
     }
 
     // `DrawSunAndMoon` (`Main.cs:64562-64743`): the sun and the moon ride the

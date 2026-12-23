@@ -1067,9 +1067,9 @@ mod tests {
 
     /// W4-f22 — the lazy kill-on-break (`WorldGen.cs:44124-44127`): breaking
     /// a sign tile kills its record at the frame-decoded origin; the open
-    /// index becomes a NULL SLOT (past the store) so the lazy `sign_tick`
-    /// closes the dialog + editor with sound 11, exactly like the C#
-    /// null-in-place + next-tick close.
+    /// C# `Sign.KillSign` nulls the slot IN PLACE: the open slot reads `None`
+    /// on the next `sign_tick`, which closes the dialog + editor with sound
+    /// 11 (the null-in-place + next-tick close).
     #[test]
     fn breaking_the_open_sign_kills_the_record_and_closes_the_editor() {
         let mut app = sign_app();

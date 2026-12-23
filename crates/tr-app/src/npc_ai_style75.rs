@@ -114,7 +114,11 @@
 //! is consumed IN-STEP at the C# call position and returned aligned on
 //! [`Style75Out::sound_pitches`] (audit 4 p00964 c25751): the caller
 //! replays that roll through `Audio::play_npc_item_cue_prepitched` so no
-//! second pitch draw lands after the arm's dust draws.
+//! second pitch draw lands after the arm's dust draws. The roll is taken
+//! only past the `LegacySoundPlayer.PlaySound` volume/attenuation gate
+//! (`:369-436`) when [`Style75Ctx::listener`] is set (audit 4 p00372
+//! c11333/c11334): muted, server, loading or >= 2500 px from the camera
+//! centre draws nothing, matching C#.
 //! `TargetClosest` is the deterministic Manhattan scan
 //! (`npc_target::target_closest`, S1-D-3p) — no draws.
 //! `NewNPC`/`Transform`/`DiscourageDespawn` draw nothing.
@@ -339,13 +343,31 @@ fn attack_damage_for_projectiles(difficulty: f32, normal: f32, expert: f32) -> i
     (normal + (expert - normal) * t) as i32
 }
 
-/// One `LegacySoundPlayer.PlaySound` case-2 pitch draw for an Item39
-/// play (`SoundID.Item39 = (2, 39)`, `ID/SoundID.cs:1422`): style 39
-/// takes the default arm of the pitch switch (`LegacySoundPlayer.cs:
-/// 610-634`, `:631-633`), consuming ONE `Main.rand.Next(-6, 7)` on the
-/// caller's `UpdateNPCs` stream. The stateful playback stays deferred on
-/// [`Style75Out::sounds`]; only the RNG draw is consumed here.
-fn item39_pitch_draw(rng: &mut UnifiedRandom) -> i32 {
+/// One `LegacySoundPlayer.PlaySound` case-2 pitch draw for an Item12 / Item39
+/// play (`SoundID.Item12 = (2, 12)`, `ID/SoundID.cs:438`;
+/// `Item39 = (2, 39)`): both take the default arm of the pitch switch
+/// (`LegacySoundPlayer.cs:610-634`, `:631-633`), consuming ONE
+/// `Main.rand.Next(-6, 7)` on the caller's `UpdateNPCs` stream. The switch
+/// runs INSIDE `if (flag)` only after the `:369-436` volume/attenuation walk
+/// passed: `Main.soundVolume == 0`, `isGeneratingOrLoadingWorld`,
+/// `netMode == 2` or a play position >= `SoundAttenuationDistance` (2500 px)
+/// from `Main.Camera.Center` returns null BEFORE the draw (C# draws 0
+/// there). `listener: Some(l)` re-runs that gate with the same truncating
+/// call as the drain (`SoundEngine.cs:88-91`); `None` is a headless caller
+/// without the audio state (solo tests) and rolls unconditionally. The
+/// stateful playback stays deferred on [`Style75Out::sounds`]; only the RNG
+/// draw is consumed here (audit 4 p00372 c11333/c11334).
+fn item_pitch_draw(
+    rng: &mut UnifiedRandom,
+    listener: Option<crate::sound::Listener>,
+    x: f32,
+    y: f32,
+) -> i32 {
+    if let Some(l) = listener {
+        if crate::sound::play_sound(2, x.trunc(), y.trunc(), l, 1.0).is_none() {
+            return 0;
+        }
+    }
     rng.next_range(-6, 7)
 }
 
@@ -399,32 +421,43 @@ pub fn style75_step(
     // `:35506-35522` — the 390 ScutlixRider (its own `if`, not part of
     // the 416 chain below).
     if ty == 390 {
+        let mut spawn_requested = false;
         if npcs[me].local_ai[0] == 0.0 {
-            // `:35508-35514` — the one-time carrier spawn (netMode != 1
-            // is the single-player constant). The slot write is the
-            // caller's (module docs: the one-tick fold).
+            // `:35884-35897` — the one-time carrier spawn (netMode != 1
+            // is the single-player constant). The caller pre-spawns the
+            // 391 and writes `ai[0]` synchronously (the C# `NewNPC`
+            // fall-through), so the host check below rides the fresh
+            // carrier THIS tick (audit 4 p00371 c11326-c11331); when the
+            // request is not yet honoured (solo one-slot pool) the
+            // documented one-tick fold returns after the request.
             npcs[me].local_ai[0] = 1.0;
             let c = center(&npcs[me]);
             out.spawn_carrier = Some((391, c.x.trunc(), c.y.trunc()));
             npcs[me].net_update = true;
-            return out;
+            spawn_requested = true;
         }
         let num1058 = npcs[me].ai[0] as i32;
         if host_is(npcs, num1058, 391) {
             discourage_despawn(&mut npcs[me]);
             num1055 = num1058;
             vector132 = Vec2::new(0.0, -14.0); // UnitY * -14f (:35520)
+        } else if spawn_requested {
+            return out;
         }
     }
     // `:35523-35658` — the 416/392/393/394/492 else-if chain.
     if ty == 416 {
+        let mut spawn_requested = false;
         if npcs[me].local_ai[0] == 0.0 {
-            // `:35525-35531` — the Drakomire spawn.
+            // `:35901-35914` — the Drakomire spawn; the caller's
+            // synchronous `ai[0] = NewNPC(...)` lets the host check and
+            // ride block run this same tick (audit 4 p00371
+            // c11326-c11331), else the one-tick fold.
             npcs[me].local_ai[0] = 1.0;
             let c = center(&npcs[me]);
             out.spawn_carrier = Some((415, c.x.trunc(), c.y.trunc()));
             npcs[me].net_update = true;
-            return out;
+            spawn_requested = true;
         }
         let num1060 = npcs[me].ai[0] as i32;
         if host_is(npcs, num1060, 415) {
@@ -433,6 +466,8 @@ pub fn style75_step(
             // `:35537` — (-carrier.spriteDirection * 10, -30).
             let sd = npcs[num1060 as usize].sprite_dir;
             vector132 = Vec2::new(-(sd as f32) * 10.0, -30.0);
+        } else if spawn_requested {
+            return out;
         }
     } else if ty == 392 {
         let num1061 = npcs[me].ai[0] as i32;
@@ -829,8 +864,10 @@ pub fn style75_step(
                 let c = center(&npcs[me]);
                 out.sounds.push((39, c.x, c.y)); // Item39 (:36227)
                 // `NPC.cs:36227` — the play's case-2 pitch draw fires in
-                // the same arm, after the one NextDouble jitter.
-                out.sound_pitches.push(item39_pitch_draw(rng));
+                // the same arm, after the one NextDouble jitter, behind
+                // the PlaySound gate (`:369-436`).
+                out.sound_pitches
+                    .push(item_pitch_draw(rng, ctx.listener, c.x, c.y));
             }
         }
     }
@@ -884,8 +921,10 @@ pub fn style75_step(
                 out.sounds.push((12, c.x, c.y)); // Item12 (:36273)
                 // `NPC.cs:36273` — the play's case-2 default-arm pitch
                 // draw (`LegacySoundPlayer.cs:632`, one `Next(-6, 7)`)
-                // fires in the same arm, right after the 449 projectile.
-                out.sound_pitches.push(rng.next_range(-6, 7));
+                // fires in the same arm, right after the 449 projectile,
+                // behind the PlaySound gate (`:369-436`).
+                out.sound_pitches
+                    .push(item_pitch_draw(rng, ctx.listener, c.x, c.y));
             }
         }
     }
@@ -924,8 +963,10 @@ pub fn style75_step(
             // `NPC.cs:36301` — the play's case-2 default-arm pitch
             // draw (`LegacySoundPlayer.cs:632`, one `Next(-6, 7)`)
             // fires in the same arm, right after the 447 projectile and
-            // BEFORE the battery rolls (`:36360+`) and dust draws.
-            out.sound_pitches.push(rng.next_range(-6, 7));
+            // BEFORE the battery rolls (`:36360+`) and dust draws, behind
+            // the PlaySound gate (`:369-436`).
+            out.sound_pitches
+                .push(item_pitch_draw(rng, ctx.listener, c.x, c.y));
         }
     }
     // `:36304-36336` — the battery windows + the roll bounds.
@@ -983,8 +1024,10 @@ pub fn style75_step(
             });
             out.sounds.push((39, c.x, c.y)); // Item39 (:36370)
             // `NPC.cs:36370` — the case-2 pitch draw (`:632`) runs inside
-            // the same arm, before the next gate and the dust block.
-            out.sound_pitches.push(item39_pitch_draw(rng));
+            // the same arm, before the next gate and the dust block, behind
+            // the PlaySound gate (`:369-436`).
+            out.sound_pitches
+                .push(item_pitch_draw(rng, ctx.listener, c.x, c.y));
         }
         if flag87 && rng.next_max(max_value4) == 0 {
             // `:36376-36379` — the right-side mirror (+X).
@@ -1007,8 +1050,10 @@ pub fn style75_step(
                 scale: None,
             });
             out.sounds.push((39, c.x, c.y)); // Item39 (:36382)
-            // `NPC.cs:36382` — the case-2 pitch draw (`:632`).
-            out.sound_pitches.push(item39_pitch_draw(rng));
+            // `NPC.cs:36382` — the case-2 pitch draw (`:632`), behind the
+            // PlaySound gate (`:369-436`).
+            out.sound_pitches
+                .push(item_pitch_draw(rng, ctx.listener, c.x, c.y));
         }
     }
     // `:36385-36412` — the cannon-side (upward) emitters.
@@ -1034,8 +1079,10 @@ pub fn style75_step(
                 scale: None,
             });
             out.sounds.push((39, c.x, c.y)); // Item39 (:36398)
-            // `NPC.cs:36398` — the case-2 pitch draw (`:632`).
-            out.sound_pitches.push(item39_pitch_draw(rng));
+            // `NPC.cs:36398` — the case-2 pitch draw (`:632`), behind the
+            // PlaySound gate (`:369-436`).
+            out.sound_pitches
+                .push(item_pitch_draw(rng, ctx.listener, c.x, c.y));
         }
         if flag89 && rng.next_max(max_value5) == 0 {
             // `:36404-36405` — the right-side mirror.
@@ -1058,8 +1105,10 @@ pub fn style75_step(
                 scale: None,
             });
             out.sounds.push((39, c.x, c.y)); // Item39 (:36410)
-            // `NPC.cs:36410` — the case-2 pitch draw (`:632`).
-            out.sound_pitches.push(item39_pitch_draw(rng));
+            // `NPC.cs:36410` — the case-2 pitch draw (`:632`), behind the
+            // PlaySound gate (`:369-436`).
+            out.sound_pitches
+                .push(item_pitch_draw(rng, ctx.listener, c.x, c.y));
         }
     }
     // `:36413-36444` — the four dead-crew dust emitters. Each gate is
@@ -1153,7 +1202,40 @@ mod tests {
             expert: false,
             just_hit: false,
             ticker: 0,
+            listener: None,
         }
+    }
+
+    /// The in-step Item12/Item39 case-2 roll is taken only past the
+    /// `LegacySoundPlayer.PlaySound` wall (`:369-436`, audit 4 p00372
+    /// c11333/c11334): muted or >= 2500 px from the camera centre draws
+    /// NOTHING (`PlaySound` returns null before the case-2 switch); an
+    /// audible listener draws exactly ONE `Next(-6, 7)`.
+    #[test]
+    fn item_pitch_draw_respects_the_play_sound_gate() {
+        let mut base = crate::sound::Listener {
+            camera_center: (0.0, 0.0),
+            sound_volume: 1.0,
+            ambient_volume: 1.0,
+            quiet_ambient_sounds: false,
+            game_menu: false,
+            generating_or_loading: false,
+            server: false,
+        };
+        let mut rng = UnifiedRandom::new(99);
+        let start = rng.clone();
+        // Muted (`Main.soundVolume == 0`, type 2 < 30): no draw.
+        base.sound_volume = 0.0;
+        assert_eq!(item_pitch_draw(&mut rng, Some(base), 100.0, 100.0), 0);
+        // At/over SoundAttenuationDistance (2500 px): flag false, no draw.
+        base.sound_volume = 1.0;
+        assert_eq!(item_pitch_draw(&mut rng, Some(base), 2500.0, 0.0), 0);
+        assert_eq!(rng, start, "a refused play draws nothing");
+        // Audible (distance 2499 < 2500): exactly one Next(-6, 7).
+        let mut oracle = start.clone();
+        let want = oracle.next_range(-6, 7);
+        assert_eq!(item_pitch_draw(&mut rng, Some(base), 2499.0, 0.0), want);
+        assert_eq!(rng, oracle, "one draw per audible play");
     }
 
     fn dust_ctx() -> SpawnCtx {

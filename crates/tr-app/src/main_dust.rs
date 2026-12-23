@@ -653,6 +653,193 @@ pub(crate) fn item_sparkle_feed(
     }
 }
 
+/// `PlayerDrawLayers.cs:398-433` — `DrawPlayer_07_LeinforsHairShampoo`, called
+/// from `LegacyPlayerRenderer.cs:176` between `06_WebbedDebuffBack` and
+/// `08_Backpacks`. The Leinfors Accessory (item 3929 → `Player.leinforsHair`,
+/// `Player.cs:37317-37320`) dusts type 204 on `Main.rand`. Ported as a
+/// draw-call feed in the `main_dust` style: the local player's feed runs right
+/// after `draw_post_projectile_players_and_npcs` in `app/frame/draw.rs` on
+/// the bare `Main.rand` slot (`rngs.global()`).
+///
+/// Gate (`:400`): `leinforsHair && (fullHair || hatHair ||
+/// drawsBackHairWithoutHeadgear || head == -1 || head == 0) && hair != 12 &&
+/// shadow == 0 && rgbToHsl(colorHead).Z > 0.2`. Then in C# order:
+/// - `rand.Next(20) == 0 && !hatHair` → 20x14 rect 20 px against gravity;
+/// - `rand.Next(40) == 0 && hatHair` → 5x5 rect 10 px against gravity and to
+///   the facing side;
+/// - `velocity.X != 0 && backHairDraw && rand.Next(15) == 0` → 4x30 rect
+///   14 px behind the facing side.
+/// Each spawn is `NewDust(rect.TopLeft(), w, h, 204, 0, 0, 150, default, 0.3)`
+/// then `fadeIn = 1`, `velocity *= 0.1`, `noLight = true` (`DustCache.Add` has
+/// no port; `shader` is a dropped Dust field, `tr_core::particles`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn leinfors_hair_feed(
+    player: &crate::player::Player,
+    held: Option<(u16, f32, u16)>,
+    armor: crate::render::entities::ArmorKinds,
+    light: &tr_core::lighting::LightMap,
+    style: &tr_core::lighting::LightStyle,
+    anim_time: f32,
+    world: &World,
+    rng: &mut UnifiedRandom,
+    pool: &mut DustPool,
+    ctx: &SpawnCtx,
+) {
+    // `Player.leinforsHair` (`Player.cs:37317-37320`): only a VISIBLE 3929
+    // sets it (`UpdateVisibleAccessory`).
+    if !crate::render::player_layers::visible_accessory_slots(player).leinfors_hair {
+        return;
+    }
+    // The `PlayerDrawSet` head trio: the visible armor slots, the
+    // werewolf/merman override and the `PlayerFrame` OverrideHelmet clears
+    // (`render/entities.rs` `player_draw_layers_with_shadow`).
+    let [head_kind, body_kind, legs_kind] =
+        crate::render::player_layers::visible_armor_kinds(player, armor);
+    let [head_armor, _body_armor, _leg_armor] = crate::render::player_layers::transformed_armor_slots(
+        player,
+        [
+            crate::registry::get(head_kind).map_or(-1, |d| d.head_slot),
+            crate::registry::get(body_kind).map_or(-1, |d| d.body_slot),
+            crate::registry::get(legs_kind).map_or(-1, |d| d.leg_slot),
+        ],
+    );
+    let mut head_armor = head_armor;
+    let mut face = player.face;
+    let mut face_head = player.face_head;
+    if head_armor > 0 && face > 0 && (head_armor != 287 || face != 23) {
+        if crate::id_tables::FACE_OVERRIDE_HELMET.contains(&(face as i32)) {
+            head_armor = -1;
+            face_head = -1;
+        } else if !crate::id_tables::FACE_DRAW_IN_UNDER_HAIR.contains(&(face as i32)) {
+            face = -1;
+        }
+    }
+    let hs = crate::render::player_layers::hair_settings(head_armor, face, face_head, player.hair);
+    let swing = held.map_or(0.0, |(_, s, _)| s);
+    let shadow = crate::render::player_layers::draw_shadow_for(player.invis, swing);
+    let hair_gate = hs.full_hair
+        || hs.hat_hair
+        || hs.draws_back_hair_without_headgear
+        || head_armor == -1
+        || head_armor == 0;
+    if !(hair_gate && player.hair != 12 && shadow == 0.0) {
+        return;
+    }
+    // `PlayerDrawSet.Position` (the same mount/sit/sleep/gfx adjusted hitbox
+    // top-left `player_draw_layers_with_shadow` builds).
+    let (_sitting, seat_pos_offset, _seat_y) =
+        crate::render::entities::sitting_draw_state(player);
+    let sleep_pos_offset = if player.sleeping {
+        crate::render::entities::sleeping_pos_offset(player)
+    } else {
+        [0.0, 0.0]
+    };
+    let (mount_player_offset, mount_visual_x) = if player.mount.is_active() {
+        let d = player.mount.data();
+        (
+            player.mount.player_offset() as f32,
+            d.map_or(0.0, |d| {
+                crate::render::player_layers::mount_visual_offset_x(d.id, player.facing as f32)
+            }),
+        )
+    } else {
+        (0.0, 0.0)
+    };
+    let position_x = player.x + seat_pos_offset[0] + sleep_pos_offset[0] + mount_visual_x;
+    let position_y = player.y + player.gfx_off_y + seat_pos_offset[1] + sleep_pos_offset[1]
+        - mount_player_offset;
+    // `PlayerDrawSet.cs:444`: `colorHead = GetImmuneAlpha(
+    // Lighting.GetColorClamped(tx, tyHead, drawPlayer.skinColor), shadow)` —
+    // `GetColorClamped` is the head light sample × `skinColor`, and
+    // `GetImmuneAlpha` is the identity at `shadow == 0`. `rgbToHsl(colorHead).Z`
+    // (`Main.cs:49293`) is `(max + min) / 2`. The later draw-set overrides
+    // (stealth/doll/buff colours) are not mirrored — the base sample decides
+    // the `> 0.2` gate.
+    let player_height = player.height;
+    let tx = ((position_x + player.width * 0.5) / tr_core::TILE_PX as f32) as i32;
+    let (ty_head, _ty_body, _ty_legs) = crate::render::player_layers::player_light_tiles(
+        position_y,
+        player_height,
+        tr_core::TILE_PX as f32,
+    );
+    let light_head = style.shade_plain(light.get(tx, ty_head), tx, ty_head, anim_time);
+    let skin = [
+        player.skin_color[0] as f32 / 255.0,
+        player.skin_color[1] as f32 / 255.0,
+        player.skin_color[2] as f32 / 255.0,
+    ];
+    let mut lo = f32::INFINITY;
+    let mut hi = f32::NEG_INFINITY;
+    for i in 0..3 {
+        let c = (light_head[i] * skin[i]).clamp(0.0, 1.0);
+        lo = lo.min(c);
+        hi = hi.max(c);
+    }
+    if (lo + hi) * 0.5 <= 0.2 {
+        return;
+    }
+    // `drawinfo.Position + drawinfo.drawPlayer.Size / 2f` — `Size` is the
+    // live hitbox `(width, height)`.
+    let center = Vec2::new(
+        position_x + player.width * 0.5,
+        position_y + player_height * 0.5,
+    );
+    let grav = player.grav_dir;
+    let dir = player.facing as f32;
+    // `Utils.CenteredRectangle(center + offset, size)` (`Utils.cs:961-964`):
+    // `Rectangle((int)(c.X - sx/2), (int)(c.Y - sy/2), (int)sx, (int)sy)`, then
+    // `Dust.NewDust(r.TopLeft(), r.Width, r.Height, ...)`.
+    let rect = |offset: Vec2, size: Vec2| -> (Vec2, i32, i32) {
+        let c = center + offset;
+        (
+            Vec2::new(
+                (c.x - size.x * 0.5) as i32 as f32,
+                (c.y - size.y * 0.5) as i32 as f32,
+            ),
+            size.x as i32,
+            size.y as i32,
+        )
+    };
+    let spawn = |(pos, w, h): (Vec2, i32, i32),
+                 rng: &mut UnifiedRandom,
+                 pool: &mut DustPool| {
+        // C# writes `Main.dust[num]` even for the 6000 sentinel; the pool's
+        // `slot_mut` mirrors that.
+        let idx = pool.new_dust(
+            rng, ctx, world, pos, w, h, 204, 0.0, 0.0, 150, Color::default(), 0.3,
+        );
+        let d = pool.slot_mut(idx);
+        d.fade_in = 1.0; // `:406`
+        d.velocity *= 0.1; // `:407`
+        d.no_light = true; // `:408`
+    };
+    // `:402-411` — the RNG draw is unconditional once the outer gate passes
+    // (`rand.Next(20) == 0` then `!hatHair`).
+    if rng.next_max(20) == 0 && !hs.hat_hair {
+        spawn(
+            rect(Vec2::new(0.0, grav * -20.0), Vec2::new(20.0, 14.0)),
+            rng,
+            pool,
+        );
+    }
+    // `:412-421`.
+    if rng.next_max(40) == 0 && hs.hat_hair {
+        spawn(
+            rect(Vec2::new(dir * -10.0, grav * -10.0), Vec2::new(5.0, 5.0)),
+            rng,
+            pool,
+        );
+    }
+    // `:422-431` — the Next(15) is only drawn when the first two terms hold.
+    if player.vx != 0.0 && hs.back_hair_draw && rng.next_max(15) == 0 {
+        spawn(
+            rect(Vec2::new(dir * -14.0, 0.0), Vec2::new(4.0, 30.0)),
+            rng,
+            pool,
+        );
+    }
+}
+
 /// `:25288-25295` — the hand→core link lookup: a live type-397 hand whose
 /// `ai[2]` equals `side` and whose `carrier_uid` is the core's (`ai[3] ==
 /// whoAmI`, `NPC.cs:41227`). Split out so the predicate is observable — the
@@ -3095,9 +3282,13 @@ fn player_teleport_with(app: &mut App, req: PlayerTeleportReq, effects_done: boo
 /// box (`:82024`), the position write (`:82025`), the Exit at the NEW box
 /// (`:82031`), the grants (`:82032-82033`). `index` is the NPC's slot in
 /// `App::npcs`; `key` the caller's pass stream (`UpdateWorldGen` for the
-/// pads, `Wiring.cs:3170`).
+/// pads, `Wiring.cs:3253`). `old_x`/`old_y` are the box the Entry effect
+/// reads: the wiring pad hook moves the NPC at the C# `Teleport()` point
+/// (`c27092`), so the replay cannot read the old position off the live NPC.
 pub(crate) struct NpcTeleportReq {
     pub index: usize,
+    pub old_x: f32,
+    pub old_y: f32,
     pub new_x: f32,
     pub new_y: f32,
     pub style: i32,
@@ -3117,8 +3308,8 @@ pub(crate) fn npc_teleport(app: &mut App, req: NpcTeleportReq) {
     let extra_info2 = if req.style == 4 { n.last_portal_color_index } else { 0 };
     // `:82022` — `teleportTime > 0 ? 0.3 : 1`.
     let mult = if n.teleport_time > 0.0 { 0.3 } else { 1.0 };
-    let old_rect = EffectRect { x: n.x as i32, y: n.y as i32, width: w, height: h };
-    let old_pos = Vec2::new(n.x, n.y);
+    let old_rect = EffectRect { x: req.old_x as i32, y: req.old_y as i32, width: w, height: h };
+    let old_pos = Vec2::new(req.old_x, req.old_y);
     // `:82024` — the Entry effect BEFORE the position write; style 10's
     // `otherPosition` is newPos on this leg (gap 2, `NPC.cs:82024`).
     teleport_effect(
@@ -4032,7 +4223,16 @@ mod tests_union_b {
         });
         npc_teleport(
             &mut app,
-            NpcTeleportReq { index: 0, new_x: 300.0, new_y: 200.0, style: 4, extra_info: 5, key: KEY },
+            NpcTeleportReq {
+                index: 0,
+                old_x: 100.0,
+                old_y: 100.0,
+                new_x: 300.0,
+                new_y: 200.0,
+                style: 4,
+                extra_info: 5,
+                key: KEY,
+            },
         );
         assert_eq!((app.npcs[0].x, app.npcs[0].y), (300.0, 200.0));
         assert_eq!(app.npcs[0].teleport_time, 1.0);
@@ -4085,6 +4285,8 @@ mod tests_union_b {
             &mut app,
             NpcTeleportReq {
                 index: 0,
+                old_x: 300.0,
+                old_y: 600.0,
                 new_x: 500.0,
                 new_y: 700.0,
                 style: 0,
@@ -4125,7 +4327,16 @@ mod tests_union_b {
         let before = app.rngs.stream(KEY).clone();
         npc_teleport(
             &mut app,
-            NpcTeleportReq { index: 0, new_x: 500.0, new_y: 700.0, style: 0, extra_info: 0, key: KEY },
+            NpcTeleportReq {
+                index: 0,
+                old_x: 500.0,
+                old_y: 700.0,
+                new_x: 500.0,
+                new_y: 700.0,
+                style: 0,
+                extra_info: 0,
+                key: KEY,
+            },
         );
         let expected = ((wi * hi / 5) as f32 * 0.3) as usize;
         assert_eq!(live(&app).len() - per_burst * 2, expected * 2);

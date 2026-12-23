@@ -225,7 +225,9 @@ pub(crate) struct CaptureWorld<'a> {
     pub live_screen_position_x: f32,
     /// The live `StarField` pool (`Main.Star[]`): `DrawCapture`'s
     /// `DrawStarsInBackground` (`Main.cs:58439-58442`, `:58514-58533`).
-    pub stars: &'a [crate::star_field::Star],
+    /// `&mut` because `DrawStar` clears `fadeIn` on a drawn falling frame
+    /// (`Main.cs:64858`), like the C# live statics.
+    pub stars: &'a mut [crate::star_field::Star],
     /// `FocusHelper.AllowSkyMovement` — advances the storm `cloudBGX` during
     /// the capture too, like the live statics.
     pub allow_sky_movement: bool,
@@ -505,9 +507,10 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         // layer target and composited AFTER MoonMoon and `BackWater` (c0035
         // order inversion). Only the underground backdrop stays in the
         // `Background` layer composite.
-        // PARTIAL (c0038): `DrawStarsInBackground` (`Main.cs:58439-58442` +
-        // the artificial pass `:58514-58533`) needs the live `StarField` pool
-        // (`App.stars`), which `CaptureWorld` does not carry (cross-file).
+        // `Main.cs:58439-58442` / `:58514-58533`: the captureBackground
+        // head's `sceneArea` (after clamp) + `spriteBatchBeginner` transform,
+        // kept for the artificial star pass after `DrawLiquid(bg: true)`.
+        let mut capture_head_scene: Option<(f32, f32, f32, Vec2, f32)> = None;
         if settings.capture_background {
             let parked = self.renderer.take_back();
             self.renderer.begin_back_batch();
@@ -531,7 +534,13 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
             // min-screen inflate + world-border clamp (`:58415-58421`).
             // `capture_bg_frame` carries the logical screenPosition.Y /
             // worldRect size and the framebuffer map `origin + scale * local`.
-            let (capture_bg_head_y, capture_scene_width, capture_bg_frame, capture_bg_left) = {
+            let (
+                capture_bg_head_y,
+                capture_scene_width,
+                capture_scene_height,
+                capture_bg_frame,
+                capture_bg_left,
+            ) = {
                 let world = self.cw.world;
                 // `Utils.Remap` (`Utils.cs:350-353`): clamped Lerp over double.
                 let remap = |from_value: f64,
@@ -621,6 +630,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                     (
                         tl.y,
                         ww as f32,
+                        wh as f32,
                         crate::render::sky::CaptureBgOverride {
                             view_top: tl.y,
                             screen_logical: Vec2::new(ww as f32, wh as f32),
@@ -697,6 +707,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                     (
                         tl.y,
                         ww as f32,
+                        wh as f32,
                         crate::render::sky::CaptureBgOverride {
                             view_top: tl.y,
                             screen_logical: Vec2::new(ww as f32, wh as f32),
@@ -709,6 +720,52 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                     )
                 }
             };
+            // `Main.cs:58426-58431`: `sceneArea = { bgTopY, totalWidth =
+            // screenWidth, totalHeight = screenHeight }` after the worldRect
+            // inflate + black-border clamp.
+            let head_scene_top =
+                tr_core::sky::sky_bg_top_y(capture_bg_head_y, self.cw.world.world_surface);
+            capture_head_scene = Some((
+                capture_scene_width,
+                capture_scene_height,
+                head_scene_top as f32,
+                capture_bg_frame.origin,
+                capture_bg_frame.scale,
+            ));
+            // `Main.cs:58433-58438`: the cloud field is scaled by
+            // `vector7 = (screenWidth, screenHeight) / (num6, num7)` for the
+            // head and restored after; the port's cloud field is drawn
+            // unscaled from the live pool (documented approximation).
+            // `Main.cs:58439-58442`: `DrawStarsInBackground(sceneArea,
+            // artificial: false)` — the natural star field, gated on
+            // `screenPosition.Y < worldSurface * 16 + 16 && shimmerAlpha != 1f`
+            // (`DrawStarsInBackground` itself also returns on `netMode == 2`),
+            // drawn under the head `sceneArea` + `spriteBatchBeginner` transform.
+            if self.cw.net_mode != 2
+                && self.cw.shimmer_alpha != 1.0
+                && (capture_bg_head_y as f64) < self.cw.world.world_surface * 16.0 + 16.0
+            {
+                crate::render::sky::draw_stars_in_background(
+                    &mut self.renderer,
+                    camera,
+                    screen,
+                    1.0,
+                    capture_bg_frame.scale,
+                    capture_bg_frame.origin,
+                    self.cw.world,
+                    &mut *self.cw.stars,
+                    &self.cw.sky.stars,
+                    sky_back.tint,
+                    self.cw.shimmer_alpha,
+                    self.cw.graveyard_visual_intensity,
+                    self.cw.rain_cloud_alpha,
+                    sky_back.atmo,
+                    false,
+                    Vec2::new(capture_scene_width, capture_scene_height),
+                    head_scene_top as f32,
+                    false,
+                );
+            }
             // `Main.cs:58443-58446`: `if ((double)(screenPosition.Y / 16f) <
             // worldSurface + 2.0) DrawSunAndMoon(...)`.
             if ((capture_bg_head_y / 16.0_f32) as f64) < self.cw.world.world_surface + 2.0 {
@@ -721,7 +778,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                     self.cw.sky,
                     self.cw.world.time,
                     self.cw.world.day_time,
-                    tr_core::sky::sky_bg_top_y(capture_bg_head_y, self.cw.world.world_surface),
+                    head_scene_top,
                     capture_scene_width,
                     sky_back.atmo,
                     self.cw.rain_cloud_alpha,
@@ -731,6 +788,10 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                     sky_back.sun,
                     sky_back.moon,
                     player_head_slot,
+                    // `Main.cs:58423-58424`: the sun/moon draw inside the
+                    // `spriteBatchBeginner` transform (`fb = origin + scale * local`).
+                    capture_bg_frame.origin,
+                    capture_bg_frame.scale,
                 );
             }
             // `Main.cs:58447` — `DrawSurfaceBG(spriteBatchBeginner,
@@ -1062,6 +1123,66 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         // `DrawLiquid(bg: true, ...)` (`:56895-56901`): the background liquid
         // pass (the `BackWater` target) draws before `DrawBackground`/`DrawWalls`.
         composite_capture(gpu, renderer, &*capture_family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::BackWater);
+        // `Main.cs:58514-58533`: the artificial star pass after
+        // `DrawLiquid(bg: true)` (`:58506`) and before `DrawBackground`
+        // (`:58537`) — `(shimmerAlpha > 0f) & captureBackground`. The
+        // `CameraSpaceEffects` arm reuses the head `sceneArea` +
+        // `spriteBatchBeginner` transform (`sceneArea2 = sceneArea`,
+        // `spriteBatchBeginner2 = spriteBatchBeginner`); the else arm fits the
+        // WHOLE capture area: `num19 = clamp(max(Area.Width, Area.Height)*16 /
+        // 2048, 1, 3)`, `sceneArea2 = { totalWidth = ceil(Area.Width*16/num19),
+        // totalHeight = ceil(Area.Height*16/num19), bgTopY = 0 }` under
+        // `Scale(num19) * Translate(Area.TopLeft*16 - screenPosition)`.
+        if capture_background
+            && self.cw.shimmer_alpha > 0.0
+            && self.cw.net_mode != 2
+        {
+            let (art_w, art_h, art_top, art_origin, art_scale) =
+                if settings.camera_space_effects {
+                    capture_head_scene.unwrap_or((0.0, 0.0, 0.0, Vec2::ZERO, 1.0))
+                } else {
+                    let num19 = (((settings.area.width.max(settings.area.height) * 16) as f32)
+                        / 2048.0)
+                        .clamp(1.0, 3.0);
+                    let total_w = (((settings.area.width * 16) as f32) / num19).ceil();
+                    let total_h = (((settings.area.height * 16) as f32) / num19).ceil();
+                    let area_tl = Vec2::new(
+                        (settings.area.x * 16) as f32,
+                        (settings.area.y * 16) as f32,
+                    );
+                    (
+                        total_w,
+                        total_h,
+                        0.0,
+                        (area_tl - screen_position) * num19,
+                        num19,
+                    )
+                };
+            let parked = renderer.take_back();
+            renderer.begin_back_batch();
+            crate::render::sky::draw_stars_in_background(
+                renderer,
+                camera,
+                screen,
+                1.0,
+                art_scale,
+                art_origin,
+                self.cw.world,
+                &mut *self.cw.stars,
+                &self.cw.sky.stars,
+                sky_back.tint,
+                self.cw.shimmer_alpha,
+                self.cw.graveyard_visual_intensity,
+                self.cw.rain_cloud_alpha,
+                sky_back.atmo,
+                false,
+                Vec2::new(art_w, art_h),
+                art_top,
+                true,
+            );
+            renderer.render_back(gpu, &fb, camera.to_array(), 1.0, anim_time, None);
+            renderer.restore_back(parked);
+        }
         composite_capture(gpu, renderer, &*capture_family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::Background);
         composite_capture(gpu, renderer, &*capture_family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::Wall);
         if let Some(ents) = self.entities.as_ref() {
@@ -2092,6 +2213,11 @@ fn draw_sun_and_moon_capture(
     sun_color: [u8; 3],
     moon_color: [u8; 3],
     player_head_slot: i16,
+    // `Main.cs:58423-58424`: the sun/moon quads (and the `DrawSun` flares)
+    // draw inside the `spriteBatchBeginner` transform: `fb = bg_origin +
+    // bg_scale * local` (logical scene px -> framebuffer px).
+    bg_origin: Vec2,
+    bg_scale: f32,
 ) {
     let remix = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
     let drunk = world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK);
@@ -2108,6 +2234,9 @@ fn draw_sun_and_moon_capture(
             // `num5 *= 1.1f` in the day branch (`Main.cs:64628`).
             // `Main.cs:64659`: `num4 + sunModY`.
             body.y += world.sun_mod_y as f32;
+            // `Main.cs:58423`/`:58412`/`:58418`: `fb = origin + scale * local`.
+            body.x = bg_origin.x + body.x * bg_scale;
+            body.y = bg_origin.y + body.y * bg_scale;
             body.scale *= 1.1;
             // `num12 = 1f - tempMushroomInfluence - cloudAlpha * 1.5f * atmo`
             // (`:64629-64630`).
@@ -2146,7 +2275,10 @@ fn draw_sun_and_moon_capture(
             if flag {
                 color2[3] = byte((sun_color[2] as f32 - 60.0) * num12);
             }
-            let size = [tex.w * body.scale * zoom, tex.h * body.scale * zoom];
+            let size = [
+                tex.w * body.scale * zoom * bg_scale,
+                tex.h * body.scale * zoom * bg_scale,
+            ];
             let to_f = |c: [u8; 4]| c.map(|v| v as f32 / 255.0);
             push_screen_rot(
                 r, camera, zoom, screen,
@@ -2173,7 +2305,7 @@ fn draw_sun_and_moon_capture(
                     push_screen_rot(
                         r, camera, zoom, screen,
                         [body.x, body.y],
-                        [f1.w * scale * zoom, f1.h * scale * zoom],
+                        [f1.w * scale * zoom * bg_scale, f1.h * scale * zoom * bg_scale],
                         f1.uv,
                         [strength, strength, strength, 0.0],
                         0.0,
@@ -2189,7 +2321,7 @@ fn draw_sun_and_moon_capture(
                     push_screen_rot(
                         r, camera, zoom, screen,
                         [body.x, body.y],
-                        [f2.w * scale * zoom, f2.h * scale * zoom],
+                        [f2.w * scale * zoom * bg_scale, f2.h * scale * zoom * bg_scale],
                         f2.uv,
                         [strength, strength, strength, 0.0],
                         0.0,
@@ -2237,17 +2369,23 @@ fn draw_sun_and_moon_capture(
         );
         // `Main.cs:64678`: `num7 + moonModY`.
         body.y += world.moon_mod_y as f32;
+        // `Main.cs:58423`/`:58412`/`:58418`: `fb = origin + scale * local`.
+        body.x = bg_origin.x + body.x * bg_scale;
+        body.y = bg_origin.y + body.y * bg_scale;
         // `new Rectangle(0, width * moonPhase, width, width)`: one phase row
         // (`:64685` PumpkinMoon, `:64689` SnowMoon, `:64693` Moon[num]); the
         // Smiley is one whole frame rotated `num9/2 + π` (`:64681`).
         let phase_row = |m: crate::render::BgTex| moon_phase_row_uv(&m, world.moon_phase);
-        let size = [moon_w * body.scale * zoom, moon_w * body.scale * zoom];
+        let size = [
+            moon_w * body.scale * zoom * bg_scale,
+            moon_w * body.scale * zoom * bg_scale,
+        ];
         if drunk {
             if let Some(m) = sky.moon_smiley {
                 push_screen_rot(
                     r, camera, zoom, screen,
                     [body.x, body.y],
-                    [m.w * body.scale * zoom, m.h * body.scale * zoom],
+                    [m.w * body.scale * zoom * bg_scale, m.h * body.scale * zoom * bg_scale],
                     m.uv,
                     mc4,
                     body.rotation / 2.0 + std::f32::consts::PI,

@@ -7823,7 +7823,6 @@ pub(crate) mod front_flow_tests {
             tracked_boss: std::cell::Cell::new(None),
             npc_chat_last_hovered: -1,
             sign_cancel_cache: String::new(),
-            sign_text_blinker: crate::ui::chest::TextBlinker::default(),
             sign_hover: -1, // `Main.cs:2231`
             sign_bubble: false,
             sign_x: 0,
@@ -7898,6 +7897,7 @@ pub(crate) mod front_flow_tests {
             },
             inventory_open: false,
             crafting_open: false,
+            in_guide_craft_menu: false,
             world_chests: Vec::new(),
             chest_scroll_row: 0,
             chest_button_scales: [0.0; 7],

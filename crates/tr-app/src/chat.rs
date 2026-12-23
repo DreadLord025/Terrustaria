@@ -626,7 +626,7 @@ pub fn parse_message(text: &str, base_color: [u8; 3]) -> Vec<ChatSpan> {
 /// [`parse_message`] carrying the live `Main.rand` stream: the `[i/pN:…]`
 /// `Item.Prefix` reroll (`Item.cs:538-568`) draws on `rng`, exactly like
 /// `ChatManager.ParseMessage` → `ItemTagHandler.Parse` → `item.Prefix`.
-pub fn parse_message_rng(
+pub(crate) fn parse_message_rng(
     text: &str,
     base_color: [u8; 3],
     rng: &mut dyn crate::prefix::PrefixRandom,
@@ -1178,12 +1178,6 @@ pub struct ChatMonitor {
     /// (`ItemTagHandler.ItemSnippet.OnHover`, `ItemTagHandler.cs:29-33`).
     /// The HUD draw merges it into the tooltip hover chain (F4).
     pub(crate) hover_item: Option<crate::item::ItemSlot>,
-    /// `Main.textBlinkerCount` — frames since the cursor last toggled
-    /// (advanced by the chat draw via [`Self::blink_frame`],
-    /// `Main.cs:42017-42031`).
-    pub blink_timer: u32,
-    /// `Main.textBlinkerState`: `1` draws the `|` cursor.
-    pub blink_on: bool,
     /// `RemadeChatMonitor._startChatLine` (`RemadeChatMonitor.cs:22`): the
     /// scrollback offset in **lines** from the newest one (a wrapped
     /// container contributes its `LineCount`, `:57-70`). `Main.DoUpdate_HandleChat`
@@ -1281,7 +1275,7 @@ impl ChatMonitor {
     /// [`Self::new_text`] over the live `Main.rand` stream
     /// (`NamedRngs::global`): the `[i/pN:…]` `Item.Prefix` reroll draws on it
     /// (`Item.cs:538-568`).
-    pub fn new_text_rng(
+    pub(crate) fn new_text_rng(
         &mut self,
         text: impl Into<String>,
         color: [u8; 3],
@@ -1347,7 +1341,7 @@ impl ChatMonitor {
     /// [`Self::new_text_wire`] over the live `Main.rand` stream: the parsed
     /// form's `[i/pN:…]` `Item.Prefix` reroll draws on `rng` (the wire form is
     /// untouched).
-    pub fn new_text_wire_rng(
+    pub(crate) fn new_text_wire_rng(
         &mut self,
         text: impl Into<String>,
         original: impl Into<String>,
@@ -1623,21 +1617,6 @@ impl ChatMonitor {
             }
         }
         self.backspace_held_old = self.backspace_held;
-    }
-
-    /// `Main.DrawPlayerChat`'s cursor blinker (`Main.cs:42017-42031`):
-    /// `textBlinkerCount++`, toggle `textBlinkerState` at 20 — advanced once
-    /// per RENDERED frame while the input is open (`ui::draw_chat` calls
-    /// this), not per fixed 60 Hz update.
-    pub fn blink_frame(&mut self) {
-        if !self.open {
-            return;
-        }
-        self.blink_timer = self.blink_timer.wrapping_add(1);
-        if self.blink_timer >= 20 {
-            self.blink_timer = 0;
-            self.blink_on = !self.blink_on;
-        }
     }
 
     /// `chatMonitor.Update()` (`Main.cs:17282`) → each container's
@@ -2803,37 +2782,31 @@ mod tests {
 
     /// `Main.cs:42017-42031`: the blinker toggles every 20 rendered frames
     /// (`DrawPlayerChat`) while the input is open and only then; the fixed
-    /// 60 Hz `input_tick` no longer advances it.
+    /// 60 Hz `input_tick` never advances it. Since c22228 the chat shares the
+    /// ONE App-wide `Main.instance.textBlinkerCount/State` pair
+    /// (`ui::chest::TextBlinker`, `App::text_blinker`), advanced by
+    /// `ui::draw_chat` under its `chat.open` gate.
     #[test]
     fn the_text_blinker_toggles_every_twenty_frames_while_open() {
+        let mut b = crate::ui::chest::TextBlinker::default();
+        for _ in 0..19 {
+            b.advance();
+        }
+        assert!(!b.on, "19 frames show no cursor");
+        assert_eq!(b.count, 19);
+        b.advance();
+        assert!(b.on, "the 20th frame toggles the cursor on");
+        assert_eq!(b.count, 0);
+        for _ in 0..20 {
+            b.advance();
+        }
+        assert!(!b.on, "the 40th frame toggles it back off");
+        // The fixed 60 Hz update does not advance the counter.
         let mut chat = ChatMonitor::default();
         chat.open = true;
-        for _ in 0..19 {
-            chat.blink_frame();
-        }
-        assert!(!chat.blink_on, "19 frames show no cursor");
-        assert_eq!(chat.blink_timer, 19);
-        chat.blink_frame();
-        assert!(chat.blink_on, "the 20th frame toggles the cursor on");
-        assert_eq!(chat.blink_timer, 0);
-        for _ in 0..20 {
-            chat.blink_frame();
-        }
-        assert!(!chat.blink_on, "the 40th frame toggles it back off");
-        // Closed: the counter freezes (`drawingPlayerChat` gate).
-        chat.open = true;
-        chat.blink_frame();
-        let frozen = chat.blink_timer;
-        chat.open = false;
-        for _ in 0..50 {
-            chat.blink_frame();
-        }
-        assert_eq!(chat.blink_timer, frozen);
-        // The fixed 60 Hz update does not advance the counter.
-        chat.open = true;
-        let before = chat.blink_timer;
+        let before = b.count;
         chat.update();
-        assert_eq!(chat.blink_timer, before);
+        assert_eq!(b.count, before);
     }
 
     /// `AchievementTagHandler` (`AchievementTagHandler.cs:18-34`): the

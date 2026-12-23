@@ -617,7 +617,7 @@ impl App {
             // before the disjoint field borrows).
             live_screen_position_y,
             live_screen_position_x,
-            stars: &self.stars.stars,
+            stars: &mut self.stars.stars,
             allow_sky_movement: self.window_focused && !self.game_paused,
             bg_style: self.bg_style,
             ug_back: &mut self.ug_back,

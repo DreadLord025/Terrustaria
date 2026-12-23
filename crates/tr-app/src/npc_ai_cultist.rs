@@ -191,10 +191,10 @@
 //!   (`:66115-66117`). `NPC.NewNPC`'s own `getGoodWorld` `Next(3)`
 //!   roll (`NPC.cs:81731-81741`) is paid per drained spawn by the
 //!   `wants_npc_spawn` drain (`world_sim/npcs.rs`, `ftw_new_npc_draws`)
-//!   in the step's push order — this covers the 522/523 requests; the
-//!   solo path emits no 440 clone spawns yet (`fx.clone_spawns` is
-//!   ignored by `npc.rs::ai_084_cultist`), so their roll lands only once
-//!   kind 440 spawning is wired.
+//!   in the step's push order — this covers the 522/523 requests (the 440
+//!   clone spawns are appended at the boss's slot turn by
+//!   `world_sim/npcs.rs`, which pays the same `Next(3)` per spawn —
+//!   Audit-4 c9835/c9859).
 
 // a04-s012-7: NO module-wide `#![allow(dead_code)]` — the step's seam
 // structs are `pub` (reachable, so no lint fires) and the only remaining

@@ -265,10 +265,6 @@ pub(crate) struct App {
     /// `CacheCanceledInput(1)` parks it (`:1031-1037`), the restore key
     /// spends it (`RestoreCanceledInput`, `:1039-1047`). W4-f22.
     pub(crate) sign_cancel_cache: String,
-    /// `NPCChatPanel.textBlinkerCount/State` (`NPCChatPanel.cs:254-261`) —
-    /// the sign-edit caret's blinker, advanced only while the edit text
-    /// draws (the chest editor owns its own, `App.text_blinker`). W4-f22.
-    pub(crate) sign_text_blinker: ui::chest::TextBlinker,
     /// `Main.signHover` (`Main.cs:2231`, declared init -1): the hovered
     /// sign's record index — the bubble-latch scan sets it
     /// (`Player.cs:32108-32111`), `MouseOversClear` (`Main.cs:47750`)
@@ -742,6 +738,13 @@ pub(crate) struct App {
     /// (`NewCraftingUI`, `Main.cs:41706-41709`); `TR_NOCRAFT=1` hides it,
     /// `TR_CRAFT=1` forces it on.
     pub(crate) crafting_open: bool,
+    /// `Main.InGuideCraftMenu` (`Main.cs:1941`): the Guide's reverse-craft menu.
+    /// Set by `NPCChatText_GuideReverseCrafting` (`Main.cs:41099-41111`), cleared
+    /// when a chest/shop opens, the talkNPC clears, the reforge menu opens
+    /// (`Main.cs:42778-42783`), the inventory closes (`Main.cs:46902-46909`) or
+    /// a station filter switch (`NewCraftingUI.cs:946-951`); the port's
+    /// `App.guide_item` is `Main.guideItem`.
+    pub(crate) in_guide_craft_menu: bool,
     /// The world chest item stores (`Main.chest[]`'s `Chest.item`) the
     /// crafting reads; the chest UI/storage fills it (`M3-CHEST-UI`,
     /// `M6-SAVE-2`) — in-memory for now.
@@ -4806,11 +4809,9 @@ impl App {
     /// (`:42735-42760`, only while `reforgeItem.type > 0`): the scale ramps
     /// +0.02/frame toward 1 while hovered, −0.02 toward 1 while not
     /// (`:42654-42665`), and an unhovered button clears the cooldown
-    /// (`:42661`). The force-close (`:42667-42671`) fires when a chest opens
-    /// or the shop closes (the port's collapsed `talkNPC == -1`/`npcShop != 0`
-    /// pair — the menu rides beside the Tinkerer shop); the C#'s
-    /// `InGuideCraftMenu` arm is unported (false — not `crafting_open`, which
-    /// is `NewCraftingUI.Visible`).
+    /// (`:42661`). The force-close (`:42667-42671`) fires when a chest opens,
+    /// the shop closes or the guide crafting menu is open (`in_guide_craft_menu`,
+    /// not `crafting_open`, which is `NewCraftingUI.Visible`).
     pub(crate) fn update_reforge_menu(&mut self) {
         if !self.in_reforge_menu {
             return;
@@ -4835,13 +4836,14 @@ impl App {
         // so an open shop (`npcShop != 0` -> `shop_npc.is_some()`) closes the
         // reforge menu and returns its item (`dropItemCheck`). A container
         // opening (`open_container`) also force-closes, the C#'s `chest != -1`.
-        // `Main.InGuideCraftMenu` is the Guide's reverse-craft menu, which is
-        // unported (`ui/mod.rs:1737`: the guide slot cannot be opened yet) so
-        // that arm is false; the modern crafting panel is NOT part of this
+        // `Main.InGuideCraftMenu` is the Guide's reverse-craft menu (the port's
+        // `App.in_guide_craft_menu`, `Main.cs:1941`), which also force-closes
+        // the reforge menu. The modern crafting panel is NOT part of this
         // gate (`NewCraftingUI.Visible` is drawn independently, `Main.cs:42800`,
         // and the port's `crafting_open` is `NewCraftingUI.Visible`).
         let force_close = self.open_container() != crate::bank::CHEST_CLOSED
-            || self.shop_npc.is_some();
+            || self.shop_npc.is_some()
+            || self.in_guide_craft_menu;
         if force_close {
             self.in_reforge_menu = false;
             // C# `:42667-42671` never resets `mouseReforge` here — the latch is
@@ -8197,7 +8199,6 @@ impl App {
             destroyer_hb: std::cell::Cell::new(Vec2::ZERO),
             npc_chat_last_hovered: -1,
             sign_cancel_cache: String::new(),
-            sign_text_blinker: ui::chest::TextBlinker::default(),
             sign_hover: -1, // `Main.cs:2231`
             sign_bubble: false,
             sign_x: 0,
@@ -8674,6 +8675,9 @@ impl App {
                 crate::env::craft_open(),
                 crate::env::no_craft(),
             ),
+            // `Main.InGuideCraftMenu` starts false (`Main.cs:1941` inverts to
+            // a fresh static): only `NPCChatText_GuideReverseCrafting` sets it.
+            in_guide_craft_menu: false,
             // The load-time loot roll (the hoist above), merged with the
             // `TR_CHEST` fixture's own chests (they keep their slots; the roll's
             // anchors append) — the `.trwld` path. A `.wld`'s store is built

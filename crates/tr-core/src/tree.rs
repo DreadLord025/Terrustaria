@@ -932,6 +932,25 @@ fn convert_tree_and_ground_branches(world: &mut World, x: i32, y: i32, new_type:
     }
 }
 
+/// `WorldGen.KillTile(x, y)` inside [`convert_tree_and_ground`]
+/// (`:55486`/`:55503`/`:55507`): the `TileKill` record (the port's only
+/// carrier for the drops / tree events / sounds / FX the C# executes inline)
+/// goes to the caller's growth sink at the kill point; `None` keeps the pure
+/// world walk (worldgen / tests).
+fn kill_tree_cell_with_sink(
+    world: &mut World,
+    rng: &mut crate::UnifiedRandom,
+    x: i32,
+    y: i32,
+    sink: &mut Option<&mut dyn crate::growth::GrowthSink>,
+) {
+    if let Some(kill) = crate::edit::kill_tile(world, x, y, false, rng) {
+        if let Some(sink) = sink.as_deref_mut() {
+            sink.kill(world, rng, kill);
+        }
+    }
+}
+
 /// `WorldGen.ConvertTreeAndGround(x, y, newFloorType, oldTreeType,
 /// newTreeType)` (`WorldGen.cs:55456-55606`, W4-f25 helper C7): the tree
 /// standing on the converted ground cell re-types to the new tree family
@@ -948,6 +967,8 @@ fn convert_tree_and_ground_branches(world: &mut World, x: i32, y: i32, new_type:
 /// growth copy is NOT kill-only. The two copies are duplicated — a candidate
 /// for de-dup per the "extract a shared helper" rule.
 /// The `NetMessage.SendTileSquare` tail (`:55605`) is MP-only.
+/// `sink` receives the three `KillTile` records (`:55486`/`:55503`/`:55507`)
+/// at the kill point (the growth pass resolves the drops/FX inline).
 pub fn convert_tree_and_ground(
     world: &mut World,
     rng: &mut crate::UnifiedRandom,
@@ -956,6 +977,7 @@ pub fn convert_tree_and_ground(
     new_floor_type: u16,
     old_tree_type: u16,
     new_tree_type: u16,
+    mut sink: Option<&mut dyn crate::growth::GrowthSink>,
 ) {
     // `:55458-55461` — InWorld(5).
     if x < 5 || y < 5 || x >= world.width - 5 || y >= world.height - 5 {
@@ -991,7 +1013,7 @@ pub fn convert_tree_and_ground(
     }
     // `:55484-55492` — a branch/root marker at the base dies instead.
     if is_tile_a_tree_branch(world, x, y).is_some() || is_tile_a_tree_root(world, x, y).is_some() {
-        let _ = crate::edit::kill_tile(world, x, y, false, rng);
+        kill_tree_cell_with_sink(world, rng, x, y, &mut sink);
         return;
     }
     // `:55493-55511` — converting INTO a palm: the side branch/root markers
@@ -1007,12 +1029,12 @@ pub fn convert_tree_and_ground(
                 if is_tile_a_tree_branch(world, x - 1, y - i) == Some(1)
                     || is_tile_a_tree_root(world, x - 1, y - i) == Some(1)
                 {
-                    let _ = crate::edit::kill_tile(world, x - 1, y - i, false, rng);
+                    kill_tree_cell_with_sink(world, rng, x - 1, y - i, &mut sink);
                 }
                 if is_tile_a_tree_branch(world, x + 1, y - i) == Some(-1)
                     || is_tile_a_tree_root(world, x + 1, y - i) == Some(-1)
                 {
-                    let _ = crate::edit::kill_tile(world, x + 1, y - i, false, rng);
+                    kill_tree_cell_with_sink(world, rng, x + 1, y - i, &mut sink);
                 }
             }
         }
@@ -1508,7 +1530,7 @@ mod tests {
         }
         put(&mut w, 30, 21, 2);
         let mut rng = crate::UnifiedRandom::new(7);
-        convert_tree_and_ground(&mut w, &mut rng, 30, 20, 53, 5, 323);
+        convert_tree_and_ground(&mut w, &mut rng, 30, 20, 53, 5, 323, None);
         // The walk: y-2=18 is a trunk (num2 → 2), y-3=17 inactive breaks.
         // The base takes frameX 66 / frameY 0 (`:55539-55542`).
         let base = w.tile(30, 20).unwrap();
@@ -1534,7 +1556,7 @@ mod tests {
         }
         put(&mut w, 30, 21, 53);
         let mut rng = crate::UnifiedRandom::new(11);
-        convert_tree_and_ground(&mut w, &mut rng, 30, 20, 2, 323, 5);
+        convert_tree_and_ground(&mut w, &mut rng, 30, 20, 2, 323, 5, None);
         // The base: frameX 0, frameY 22*Next(0,3) (`:55531-55532`).
         let base = w.tile(30, 20).unwrap();
         assert_eq!(base.kind, 5);
@@ -1574,7 +1596,7 @@ mod tests {
         w.tiles[i].frame_y = 66;
         let mut rng = crate::UnifiedRandom::new(3);
         // old != 323: the _Branches path, RNG-free.
-        convert_tree_and_ground(&mut w, &mut rng, 30, 20, 109, 5, 596);
+        convert_tree_and_ground(&mut w, &mut rng, 30, 20, 109, 5, 596, None);
         assert_eq!(w.tile(29, 19).unwrap().kind, 596, "the left marker retypes");
         assert_eq!(w.tile(31, 19).unwrap().kind, 596, "the right marker retypes");
         assert_eq!(w.tile(30, 20).unwrap().kind, 596);
@@ -1586,7 +1608,7 @@ mod tests {
         w2.tiles[i].frame_x = 44;
         w2.tiles[i].frame_y = 198;
         put(&mut w2, 30, 21, 2);
-        convert_tree_and_ground(&mut w2, &mut rng, 30, 20, 53, 5, 323);
+        convert_tree_and_ground(&mut w2, &mut rng, 30, 20, 53, 5, 323, None);
         assert!(
             !w2.tile(30, 20).unwrap().active(),
             "the marker base is killed"

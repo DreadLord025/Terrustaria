@@ -43,7 +43,7 @@
 //!   the witnesses replay them after the kicks.
 //!
 //! See docs/ANALYSIS.md "The Projectile gore sites (W4-g16)".
-#![allow(dead_code)] // wiring deferred (code-only mode)
+#![allow(dead_code)] // sites 37-40 await the AI_026 881/934/854/875 machine
 
 use crate::projectile::Projectile;
 use crate::projectile_gore_c::celeb2_gore;

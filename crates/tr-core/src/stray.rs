@@ -154,7 +154,7 @@ fn send_walker(
 /// walkable floor span around `arena_center` (world px). Returns
 /// `(xLeftEnd, xRightEnd)` in TILE coordinates, already nudged by the
 /// `:97-98` `X++`/`X--` (the crystal's caller adds its own ±2 on top,
-/// `NPC.cs:40748-40749`).
+/// `NPC.cs:41195-41196`).
 ///
 /// `walkerWidthInTiles` (default 5) is accepted and UNUSED by the C# —
 /// kept out of the signature; `walkerHeightInTiles` is 10 at the only

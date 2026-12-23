@@ -187,6 +187,61 @@ pub(crate) fn place_1x2(world: &mut World, rng: &mut Rng, x: i32, y: i32, kind: 
     }
 }
 
+/// [`place_1x2`] on the caller's runtime `genRand` (`Main.rand` /
+/// `UnifiedRandom`): the edit-path `WorldGen.PlaceTile` arms pass the active
+/// runtime stream, not a worldgen pass RNG. The stream is moved into the
+/// `PassRng` newtype for the call and moved back, so the draw is the same.
+pub(crate) fn place_1x2_runtime(
+    world: &mut World,
+    rng: &mut crate::UnifiedRandom,
+    x: i32,
+    y: i32,
+    kind: u16,
+    style: i32,
+) {
+    let mut pr = super::noise::PassRng(std::mem::replace(
+        rng,
+        crate::UnifiedRandom::new(0),
+    ));
+    place_1x2(world, &mut pr, x, y, kind, style);
+    *rng = pr.0;
+}
+
+/// [`place_on_table_1x1`] on the caller's runtime `genRand` — see
+/// [`place_1x2_runtime`].
+pub(crate) fn place_on_table_1x1_runtime(
+    world: &mut World,
+    rng: &mut crate::UnifiedRandom,
+    x: i32,
+    y: i32,
+    kind: i32,
+    style: i32,
+) {
+    let mut pr = super::noise::PassRng(std::mem::replace(
+        rng,
+        crate::UnifiedRandom::new(0),
+    ));
+    place_on_table_1x1(world, &mut pr, x, y, kind, style);
+    *rng = pr.0;
+}
+
+/// [`place_1x1`] on the caller's runtime `genRand` — see [`place_1x2_runtime`].
+pub(crate) fn place_1x1_runtime(
+    world: &mut World,
+    rng: &mut crate::UnifiedRandom,
+    x: i32,
+    y: i32,
+    kind: i32,
+    style: i32,
+) {
+    let mut pr = super::noise::PassRng(std::mem::replace(
+        rng,
+        crate::UnifiedRandom::new(0),
+    ));
+    place_1x1(world, &mut pr, x, y, kind, style);
+    *rng = pr.0;
+}
+
 /// `WorldGen.Place2x1` (`WorldGen.cs:47831-47869`): the two-wide, one-tall
 /// object at `(x, y)`/`(x+1, y)`, `frameX = 36 * style + col * 18`,
 /// `frameY = 0`. Two floor arms (`:47849-47857`): the general kinds need

@@ -1055,6 +1055,11 @@ pub fn draw_hud(
     difficulty: f32,
     inventory_open: bool,
     crafting_open: bool,
+    // `Main.InGuideCraftMenu` (`Main.cs:1941`): the Guide's reverse-craft menu
+    // is open (`App.in_guide_craft_menu`). Selects the `NewCraftingUI` guide
+    // branches (`NewCraftingUI.cs:411,441-459`), the guide layout and the
+    // closed toggle positions (`Main.cs:42820-42822`).
+    in_guide_craft_menu: bool,
     // `Player.tileEntityAnchor.InUse` (`Player.cs:2912`) — part of the
     // `Main.DrawInventory` closed-crafting-toggle gate (`Main.cs:42804`).
     tile_entity_anchor_in_use: bool,
@@ -1224,12 +1229,13 @@ pub fn draw_hud(
     // (`Main.cs:46713` — `(npcChatText != "" || sign != -1) && !editChest`),
     // `CanHoldConversation`'s sign arm (`NPCChatPanel.cs:276-283`), the
     // `OpenSign` interaction's `Main.editSign` label switch
-    // (`NPCInteractions.cs:22-29`) and the panel's own caret blinker
-    // (`NPCChatPanel.cs:254-261`).
+    // (`NPCInteractions.cs:22-29`) and the panel's caret blinker
+    // (`NPCChatPanel.cs:254-261` — the ONE App-wide `Main.instance.
+    // textBlinkerCount/State`, `App::text_blinker`).
     sign_open: bool,
     edit_sign: bool,
     chest_editing: bool,
-    sign_blinker: &mut chest::TextBlinker,
+    text_blinker: &mut chest::TextBlinker,
     // `Main.imePanelAnchor` (`Main.cs:41917-41924`, the sign editor's
     // `NPCChatPanel.cs:253` `vector2 + (0, 54)` target, xAnchor 0): recorded
     // by `npc_chat::draw_panel` for the window layer's `set_ime_cursor_area`.
@@ -1534,7 +1540,7 @@ pub fn draw_hud(
                 npc_chat_text,
                 pulse,
                 mouse_pos,
-                sign_blinker,
+                text_blinker,
                 &chat_ctx,
                 // `Platform.Get<IImeService>().CompositionString`
                 // (`NPCChatPanel.cs:244`): the live winit preedit, shared with
@@ -2418,11 +2424,10 @@ pub fn draw_hud(
             chest_panel.audio.play_menu("Menu_Tick");
         }
         // `Main.cs:42800-42803`: with `NewCraftingUI.Visible` the crafting panel is
-        // drawn after `Main.DrawInventory`'s own passes. The guide slot cannot be
-        // opened in the port yet (the guide arm is unported; the old
-        // unconditional guide-text call was removed in bug 2026-11-30 C-10), so
-        // `guide_mode` stays off, and a fresh character has neither expert mode
-        // nor the creative inventory unblocked.
+        // drawn after `Main.DrawInventory`'s own passes. `in_guide_craft_menu` is
+        // the `Main.InGuideCraftMenu` twin (`Main.cs:1941`, set by
+        // `NPCChatText_GuideReverseCrafting` `:41104`), and a fresh character has
+        // neither expert mode nor the creative inventory unblocked.
         if crafting_open {
             // `NewCraftingUI.UpdateContents` (`NewCraftingUI.cs:596-617`): the
             // persistent `_filteredRecipes` list carries the FitsFilter
@@ -2439,7 +2444,7 @@ pub fn draw_hud(
                 craft_raw,
                 &craft_shown_filtered,
                 craft_owned,
-                false,
+                in_guide_craft_menu,
                 guide_item,
                 world.crimson,
                 // `NewCraftingUI.cs:486-489`: difficulty 3 + `!Blocked`. The
@@ -2478,7 +2483,7 @@ pub fn draw_hud(
             // drawn tooltip is the pending mouse text (`:46103`), so feed the
             // hover item into the shared tooltip pass below instead of drawing
             // it inline ahead of layers 38/40.
-            let craft_hovered = crafting::hit_test_with_ignore(
+            let craft_hovered = crafting::hit_test_with_ignore_for(
                 screen,
                 lookups,
                 mouse_pos,
@@ -2486,6 +2491,7 @@ pub fn draw_hud(
                 craft_scroll,
                 craft_filter,
                 ignore_mouse_interface,
+                in_guide_craft_menu,
             );
             if let Some(idx) = craft_hovered {
                 let (kind, count) = crate::craft::RECIPES[idx].create;
@@ -2517,7 +2523,9 @@ pub fn draw_hud(
             // (`:477-481`, `CraftingUI.cs:430-444`). Its `HoverItem` +
             // context 22 (`MouseHover(item, 22)`) overwrite any grid-cell
             // hover from the base pass (c22308/c22312/c22313/c22314).
-            let craft_detail = crafting::layout(screen, 0.0, journey.is_some()).detail;
+            let craft_detail =
+                crafting::layout_with_guide(screen, 0.0, journey.is_some(), in_guide_craft_menu)
+                    .detail;
             let craft_detail_entry = crafting::detail_recipe_entry(
                 craft_hovered.map(|idx| {
                     let mut entry = crafting_grid::RecipeEntry::new(idx);
@@ -2604,6 +2612,7 @@ pub fn draw_hud(
                 pulse,
                 craft_from_nearby_chests,
                 ignore_mouse_interface,
+                in_guide_craft_menu,
             );
         }
     } else if !options_window_open {
@@ -2797,7 +2806,7 @@ pub fn draw_hud(
         // The HUD batch already carries `Main.UIScale` in the renderer, so
         // the chat coordinates are logical (`1.0`); the fullscreen-map tail
         // passes the applied scale itself.
-        draw_chat(r, lookups, screen, chat_state, 1.0, pulse, glyph_style);
+        draw_chat(r, lookups, screen, chat_state, text_blinker, 1.0, pulse, glyph_style);
     }
     // `Main.DrawInterface_35_YouDied` (`Main.cs:46488-46559`): layer 35,
     // after the chat (34) and before the layer-36 cursor. K10-12. Layer 35 is
@@ -5324,14 +5333,16 @@ pub fn draw_chat(
     lookups: &assets::Lookups,
     screen: Vec2,
     chat: &mut crate::chat::ChatMonitor,
+    blinker: &mut chest::TextBlinker,
     ui_scale: f32,
     pulse: UiPulse,
     glyph_style: i32,
 ) {
-    // `textBlinkerCount`/`textBlinkerState` (`Main.cs:42017-42031`) — 20-frame
-    // toggle, like the menu input screens. The counter advances once per
-    // rendered frame while the input is open (`ChatMonitor::blink_frame`,
-    // called below), exactly as `DrawPlayerChat` does.
+    // `textBlinkerCount`/`textBlinkerState` (`Main.cs:42017-42031`) — the ONE
+    // App-wide blinker (`App::text_blinker`), 20-frame toggle. The counter
+    // advances once per rendered frame while the input is open (below),
+    // exactly as `DrawPlayerChat` does; the chest rename, NPC chat and sign
+    // editors share the same pair in the C#.
     // `RemadeChatMonitor.DrawChat` (`:55-97`): the newest-first log, 22 px
     // rows, `_showCount = 10` (`:25`); closed, the walk breaks at the
     // first line whose 600-tick timer expired (`:79-82`) — see
@@ -5351,8 +5362,8 @@ pub fn draw_chat(
         chat.ime_anchor = None;
     }
     if chat.open {
-        // `Main.cs:42017-42031`: the blinker advances once per drawn frame.
-        chat.blink_frame();
+        // `Main.cs:42017-42031`: the shared blinker advances once per drawn frame.
+        blinker.advance();
         // `DoUpdate_HandleChat` only runs while `drawingPlayerChat`
         // (`Main.cs:18579-18585`); the input trim is part of that pass.
         chat.trim_input_width(width_limit, |t| {
@@ -5438,7 +5449,7 @@ pub fn draw_chat(
         // The live IME composition (`Platform.Get<IImeService>().CompositionString`,
         // `:42063-42067`) is fed from winit `Ime::Preedit`/`Commit` in
         // `app/loop.rs` onto `ChatMonitor::ime_composition`.
-        let input_spans = chat_input_spans(&chat.text, &chat.ime_composition, chat.blink_on);
+        let input_spans = chat_input_spans(&chat.text, &chat.ime_composition, blinker.on);
         let input_y = (screen.y - 30.0) * s;
         for [dx, dy] in CHAT_SHADOW {
             let mut x = 88.0 * s;

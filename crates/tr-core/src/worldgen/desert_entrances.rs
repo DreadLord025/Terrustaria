@@ -1115,17 +1115,62 @@ mod w4_g40_tests {
         }
     }
 
-    /// The chambers direction draw (`ChambersEntrance.cs:33`): Next(2) != 0
-    /// -> 1 else -1 — a ZERO draw yields -1 (the old chance(2) inverted it).
+    /// The chambers direction draw (`ChambersEntrance.cs:54`): `Next(2) != 0`
+    /// -> 1 else -1 — a ZERO draw yields `num2 = -1`, so the mouth stub sits
+    /// at `position.X - num2*26 = position.X + 26` (`:57`) and the first
+    /// tunnel opens to the RIGHT. Drives production `chambers_place_at` and
+    /// reads the carved air instead of re-evaluating the ternary.
     #[test]
     fn w4_g40_chambers_direction_zero_draw_yields_minus_one() {
-        // Find a seed whose first Knuth `Next(2)` is 0.
+        let position = (150, 50);
+        let origin = (position.0, position.1 + 2);
+        // Replay the mouth's Blotches draws (`:50`) to learn the `Next(2)`
+        // draw (`:54`) production consumes next, and find a seed whose draw
+        // is 0 (the old chance(2) inverted it).
+        let mut scratch = World::new("replay".into(), 1, 1);
         let seed = (1u64..)
-            .find(|&s| Rng(s).range(0, 2) == 0)
+            .find(|&s| {
+                let mut replay = Rng(s);
+                circle(&mut scratch, origin, 24, 12, |_w, _x, _y| {
+                    let _ = replay.next_f64();
+                    if replay.next_f64() < 0.3 {
+                        let _ = replay.range(1 - 2, 1);
+                        let _ = replay.range(0, 2);
+                        let _ = replay.range(1 - 2, 1);
+                        let _ = replay.range(0, 2);
+                    }
+                });
+                replay.range(0, 2) == 0
+            })
             .expect("a zero Next(2) seed exists");
+        let mut world = stone_world(600, 400, 40);
+        let desc = geom(&world);
         let mut rng = Rng(seed);
-        let dir = if rng.range(0, 2) != 0 { 1 } else { -1 };
-        assert_eq!(dir, -1, "the zero draw must yield -1");
+        chambers_place_at(&mut world, &desc, position, &mut rng);
+        // The tunnel's first 2x4 step (`:70-84`) clears the solid cells at
+        // the stub `(position.X - num2*26, position.Y - 8)` .. +4 rows; the
+        // mouth's Circle(24, 12) only reaches |dx| <= 16 in those rows and no
+        // chamber room (y >= 58) touches them.
+        let (mut left, mut right) = (0usize, 0usize);
+        for y in position.1 - 8..position.1 - 4 {
+            for x in 0..600 {
+                let dx = x - position.0;
+                if dx.abs() <= 24 {
+                    continue;
+                }
+                let i = world.index(x, y);
+                if world.tiles[i].active() {
+                    continue;
+                }
+                if dx < 0 {
+                    left += 1;
+                } else {
+                    right += 1;
+                }
+            }
+        }
+        assert!(right > 0, "num2 = -1 puts the mouth stub at position.X + 26 (right air {right})");
+        assert_eq!(left, 0, "no tunnel air on the LEFT stub column rows");
     }
 
     /// a==b: the whole entrance family over a fixed seed replays
@@ -1277,9 +1322,11 @@ mod tests {
     }
 
     /// W4-g40: the anthill blowout's Expand(1) clears walls on the 3x3 box
-    /// around EACH circle cell (`AnthillEntrance.cs:48`) — a wall-187 cell
+    /// around EACH circle cell (`AnthillEntrance.cs:51`) — a wall-187 cell
     /// adjacent to the blowout circle loses its wall even outside any
-    /// enlarged ellipse.
+    /// enlarged ellipse. The tail (SetTile(53), narrowed at that height) and
+    /// the shaft ring (x ± 2) never reach the row asserted here, so pre-wall
+    /// 187 would survive without the blowout's Expand(1)+PlaceWall(0).
     #[test]
     fn w4_g40_anthill_blowout_expands_the_wall_clear() {
         let (mut world, desc) = fixture();
@@ -1290,16 +1337,29 @@ mod tests {
                 world.tiles[i].wall = WALL_SANDSTONE;
             }
         }
+        // The first hole's geometry (`AnthillEntrance.cs:11-19`): `Next(2,4)`
+        // holes then `Next(15,18)` per hole; origin = position + (0, 6), the
+        // blowout at origin.Y - (hr * 1.5) + 3 (`:51`).
+        let mut probe = Rng(0x5EED);
+        let num = probe.range(2, 4);
+        let hole_radius = probe.range(15, 18);
+        let x = ((1.0 / (num + 1) as f64 * desc.surface.width() as f64) as i32) + desc.desert.left();
+        let top_origin = (x, desc.surface.height(x) + 6 - (hole_radius as f64 * 1.5) as i32 + 3);
         let mut rng = Rng(0x5EED);
         anthill_place(&mut world, &desc, &mut rng);
-        // The blowout ran: some pre-walled cell near the surface lost 187.
-        let cleared = (100..300)
-            .flat_map(|x| (40..70).map(move |y| (x, y)))
-            .filter(|&(x, y)| {
-                let i = world.index(x, y);
-                world.tiles[i].wall == 0
-            })
-            .count();
-        assert!(cleared > 0, "the blowout's Expand clears walls ({cleared})");
+        // Row top_origin.Y + 3 cuts the blowout's Expand(1) ring at its widest
+        // row: x ± (hr/2 + 1) are only reachable by Expand(1), x ± (hr/2 + 2)
+        // are outside it and keep 187.
+        let row = top_origin.1 + 3;
+        for &(dx, want) in &[
+            (-(hole_radius / 2 + 1), 0u16),
+            (hole_radius / 2 + 1, 0u16),
+            (-(hole_radius / 2 + 2), WALL_SANDSTONE),
+            (hole_radius / 2 + 2, WALL_SANDSTONE),
+        ] {
+            let cx = top_origin.0 + dx;
+            let i = world.index(cx, row);
+            assert_eq!(world.tiles[i].wall, want, "blowout Expand(1) wall at ({cx},{row})");
+        }
     }
 }

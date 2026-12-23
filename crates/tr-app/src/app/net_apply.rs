@@ -1119,6 +1119,9 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
             let holds = holds_items(&app.world_chests);
             if edit::pound_tile(&mut app.world, x, y, false, holds, app.rngs.global()) {
                 app.world_key = None;
+                // `WorldGen.cs:82330` — `KillTile(fail: true, effectOnly: true)`:
+                // the mannequin/rack/TE item arms drop before the cue (c2460).
+                slope_pound_effect_only(app, x, y, true);
                 // `WorldGen.cs:82333-82344`: a cleared half-brick pushes
                 // every live player out of the cell to its top.
                 if app.world.tile(x, y).is_some_and(|t| !t.half_brick()) {
@@ -1153,6 +1156,9 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
             let holds = holds_items(&app.world_chests);
             if edit::slope_tile(&mut app.world, x, y, e.value as u8, false, holds, app.rngs.global()) {
                 app.world_key = None;
+                // `WorldGen.cs:82289` — `KillTile(fail: true, effectOnly: true)`:
+                // the mannequin/rack/TE item arms drop before the cue (c2460).
+                slope_pound_effect_only(app, x, y, true);
                 // `WorldGen.cs:82293-82305`: a resulting slope of 0 pushes
                 // every live player out of the cell to its top.
                 if app.world.tile(x, y).is_some_and(|t| t.slope() == 0) {
@@ -1282,6 +1288,9 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
                 let holds = holds_items(&app.world_chests);
                 if edit::pound_tile(&mut app.world, x, y, false, holds, app.rngs.global()) {
                     app.world_key = None;
+                    // `WorldGen.cs:82330` — `KillTile(fail: true, effectOnly: true)`:
+                    // the mannequin/rack/TE item arms drop before the cue (c2460).
+                    slope_pound_effect_only(app, x, y, true);
                     // `WorldGen.cs:82333-82344` (via `PoundTile`): a cleared
                     // half-brick pushes every live player out of the cell.
                     if app.world.tile(x, y).is_some_and(|t| !t.half_brick()) {

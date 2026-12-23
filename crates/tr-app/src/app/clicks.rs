@@ -1003,7 +1003,7 @@ impl App {
             let input = crate::ui::chat_input_spans(
                 &self.chat.text,
                 &self.chat.ime_composition,
-                self.chat.blink_on,
+                self.text_blinker.on,
             );
             for span in &input {
                 let (w, h) = match span.kind {
@@ -1620,12 +1620,14 @@ impl App {
             // `:346`), and `Main.DrawInventory` runs them while the panel is
             // closed — the K2-8 open path. The same `:42804` gate that hides
             // the draw also disables their hit/`mouseInterface` arm.
-            && (crate::ui::crafting::inventory_grid_toggle_hit(
+            && (crate::ui::crafting::inventory_grid_toggle_hit_for(
                 Vec2::new(sw, sh),
                 self.hud_pointer(),
-            ) || crate::ui::crafting::inventory_nearby_toggle_hit(
+                self.in_guide_craft_menu,
+            ) || crate::ui::crafting::inventory_nearby_toggle_hit_for(
                 Vec2::new(sw, sh),
                 self.hud_pointer(),
+                self.in_guide_craft_menu,
             ))
         {
             return true;
@@ -2846,6 +2848,25 @@ impl App {
         if self.crafting_open && !self.inventory_open {
             self.crafting_open = false;
         }
+        // `Main.cs:46905`: with the inventory closed the guide crafting menu
+        // clears too (`InGuideCraftMenu = false`).
+        if !self.inventory_open {
+            self.in_guide_craft_menu = false;
+        }
+        // `Main.cs:42776-42783`: an open chest/shop, a cleared talkNPC or the
+        // reforge menu closes the guide crafting menu: `InGuideCraftMenu = false`,
+        // `NewCraftingUI.Close(quiet: true, returnToInventory: true)` and
+        // `player.dropItemCheck()` (returns `guideItem`, `Player.cs:5113-5117`).
+        if self.in_guide_craft_menu
+            && (self.open_container() != crate::bank::CHEST_CLOSED
+                || self.shop_npc.is_some()
+                || self.talk_npc.is_none()
+                || self.in_reforge_menu)
+        {
+            self.in_guide_craft_menu = false;
+            self.crafting_open = false;
+            crate::world_sim::items::drop_item_check(self, false);
+        }
         // The modern panel only draws inside `Main.DrawInventory`
         // (`Main.cs:42800-42804`), so visibility is `crafting_open &&
         // inventory_open`.
@@ -2912,6 +2933,7 @@ impl App {
                 shift,
                 panel_visible,
                 ignore_mouse_interface,
+                self.in_guide_craft_menu,
             )
         {
             self.audio.play_menu("Menu_Tick");
@@ -2931,7 +2953,11 @@ impl App {
             // K2-8 open half that makes the close reversible.
             if self.inventory_open
                 && self.ui_left_press
-                && ui::crafting::inventory_grid_toggle_hit(screen, self.hud_pointer())
+                && ui::crafting::inventory_grid_toggle_hit_for(
+                    screen,
+                    self.hud_pointer(),
+                    self.in_guide_craft_menu,
+                )
             {
                 self.crafting_open = true;
                 // `NewCraftingUI.Open` (`NewCraftingUI.cs:893`): the click
@@ -2956,7 +2982,11 @@ impl App {
             // edge (`CraftingUI.cs:347` reads `mouseLeft && mouseLeftRelease`).
             if self.ui_left_press
                 && self.inventory_open
-                && ui::crafting::inventory_nearby_toggle_hit(screen, self.hud_pointer())
+                && ui::crafting::inventory_nearby_toggle_hit_for(
+                    screen,
+                    self.hud_pointer(),
+                    self.in_guide_craft_menu,
+                )
             {
                 self.settings.craft_from_nearby_chests =
                     !self.settings.craft_from_nearby_chests;
@@ -3244,6 +3274,7 @@ impl App {
         // either-button arms (a held click must not re-flip every frame).
         if !ignore_mouse_interface
             && self.ui_left_press
+            && !self.in_guide_craft_menu
             && ui::crafting::nearby_toggle_hit(screen, self.hud_pointer(), shift)
         {
             self.settings.craft_from_nearby_chests = !self.settings.craft_from_nearby_chests;
@@ -3418,7 +3449,7 @@ impl App {
             }
             (idx, focus_pos)
         } else {
-            let Some(idx) = ui::crafting::hit_test_with_ignore(
+            let Some(idx) = ui::crafting::hit_test_with_ignore_for(
                 screen,
                 &self.lookups,
                 self.hud_pointer(),
@@ -3426,6 +3457,7 @@ impl App {
                 self.craft_scroll,
                 self.craft_filter.as_ref(),
                 ignore_mouse_interface,
+                self.in_guide_craft_menu,
             )
             else {
                 // `NewCraftingUI.Draw`'s `mouseInterface` (`:395-400`): a press
@@ -3814,10 +3846,11 @@ impl App {
             return false;
         }
         let (sw, sh) = self.hud_screen_size();
-        let l = ui::crafting::layout(
+        let l = ui::crafting::layout_with_guide(
             Vec2::new(sw, sh),
             ui::crafting::title_width_for(&self.lookups, self.craft_filter.as_ref()),
             false,
+            self.in_guide_craft_menu,
         );
         let n = self.craft_shown_list().len();
         if ui::crafting::wheel_target(&l, n, self.hud_pointer()) {
@@ -3835,10 +3868,11 @@ impl App {
             return false;
         }
         let (sw, sh) = self.hud_screen_size();
-        let l = ui::crafting::layout(
+        let l = ui::crafting::layout_with_guide(
             Vec2::new(sw, sh),
             ui::crafting::title_width_for(&self.lookups, self.craft_filter.as_ref()),
             false,
+            self.in_guide_craft_menu,
         );
         let n = self.craft_shown_list().len();
         let Some((scroll, drag)) =
@@ -4050,6 +4084,17 @@ impl App {
                 self.inventory_open = true;
                 self.npc_chat_text.clear();
                 crate::chest::play_menu_sound(self, 12);
+                // `Main.cs:41104`: `InGuideCraftMenu = true`; the modern grid
+                // opens the panel quietly (`NewCraftingUI.Open(quiet: true)`).
+                self.in_guide_craft_menu = true;
+                // `Main.cs:42667`: opening the guide menu while the reforge
+                // menu is up closes the reforge menu first (`dropItemCheck`
+                // returns its slot item); InReforgeMenu is checked before
+                // InGuideCraftMenu in DrawInventory (`:42650` vs `:42776`).
+                if self.in_reforge_menu {
+                    self.in_reforge_menu = false;
+                    self.return_reforge_slot();
+                }
                 self.crafting_open = true; // `InGuideCraftMenu` + `NewCraftingUI.Open`
                 // `NewCraftingUI.Open` (`NewCraftingUI.cs:893`) arms the
                 // craft-click lock (`:43399`'s `flag3`).

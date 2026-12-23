@@ -513,7 +513,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             wet: p.wet,
             player_vel: Vec2::new(p.vx, p.vy),
             player_pos: Vec2::new(p.x, p.y),
-            player_w: crate::player::WIDTH,
+            player_w: p.width,
             player_h: p.height,
             // `Main.myPlayer` — the `owner == Main.myPlayer` sub-shot gates
             // (`Projectile.cs:46714` etc.).
@@ -571,7 +571,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             // 71174-71175`) — the 702 ghost's owner light walks.
             player_vel: Vec2::new(p.vx, p.vy),
             player_left: Vec2::new(p.x, p.y + p.height * 0.5),
-            player_right: Vec2::new(p.x + crate::player::WIDTH, p.y + p.height * 0.5),
+            player_right: Vec2::new(p.x + p.width, p.y + p.height * 0.5),
         }
     });
     app.projectiles.set_dd2_owner(dd2_owner);
@@ -900,7 +900,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             // synchronous aiStyle-150 tee placement needs them on the pool.
             tee_reach: crate::projectile_ai_golf::simple_tee_reach(
                 Vec2::new(p.x, p.y),
-                Vec2::new(crate::player::WIDTH, p.height),
+                Vec2::new(p.width, p.height),
                 p.tile_range_x(),
                 p.tile_range_y(),
                 app.world.width,
@@ -1771,6 +1771,22 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // drain at the pass tail (the C# sends inline at each AddBuff,
     // `NPC.cs:89932-89935` client `53` / `:89979-89982` host `54`).
     app.drain_npc_buff_sends();
+    // W4-d53 / c26859 — the tick's `Dust.NewDust` bursts (`Projectile.cs:
+    // 16700-16703` enchantment visuals, `:17036-17077` the arrow trail,
+    // `:17117-17125` the stationary Vortex-bolt puff, `:16843-16996` the wet
+    // entry/exit splash): the pass snapshotted each at the C# read moment;
+    // the drain replays the chain on the SAME `UpdateProjectiles` stream
+    // through the live `DustPool` (the `player_dust` / S1-E-21c queue→drain
+    // convention — the C# draws mid-walk, the port at the tail).
+    // Drained AHEAD of the projectile sound cues: the arrow-trail family
+    // (`:17046-17088`) draws its trail dust BEFORE `Kill()`'s sound play
+    // (`:77181`/`:77197`/`:77205`/`:77221`/`:77253`/`:77261`), whose case
+    // pitch roll lands in the `drain_proj_sounds` loop below, and the kill
+    // dust loop follows that play (`:77182`/`:77254`/`:77262` — the
+    // pass-tail `drain_death_dust` below). Order: trail -> cue -> kill burst.
+    for burst in app.projectiles.drain_dust_bursts() {
+        crate::projectile_dust::drain(app, burst);
+    }
     // S1-E-21h — the projectile-family cue plays (the AI arms' first-tick
     // latches, the boomerang whoosh, the missile hum, the bomb blast): the
     // style play's case-2 draws ride the SAME `UpdateProjectiles` stream
@@ -2463,16 +2479,14 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             }
         }
     }
-    // W4-d53 — the tick's `Dust.NewDust` bursts (`Projectile.cs:16700-16703`
-    // enchantment visuals, `:17036-17077` the arrow trail, `:17117-17125` the
-    // stationary Vortex-bolt puff, `:16843-16996` the wet entry/exit splash):
-    // the pass snapshotted each at the C# read moment; the drain replays the
-    // chain on the SAME `UpdateProjectiles` stream through the live
-    // `DustPool` (the `player_dust` / S1-E-21c queue→drain convention — the
-    // C# draws mid-walk, the port at the tail).
-    for burst in app.projectiles.drain_dust_bursts() {
-        crate::projectile_dust::drain(app, burst);
-    }
+    // c26859 — the tick's `Dust.NewDust` burst drain (`drain_dust_bursts`:
+    // `Projectile.cs:16700-16703` enchantment visuals, `:17036-17077` the
+    // arrow trail, `:17117-17125` the stationary Vortex-bolt puff,
+    // `:16843-16996` the wet entry/exit splash) runs ABOVE, ahead of the
+    // `drain_proj_sounds` loop: the arrow-trail dust precedes `Kill()`'s
+    // sound play (`Projectile.cs:17046-17088` -> `:77181-77272`), whose case
+    // pitch roll lands on the `UpdateProjectiles` stream in that loop, and
+    // the kill dust burst follows the play (the `drain_death_dust` below).
     // S1-P-i35 — the bobber death hook's catch drain (`Projectile.cs:73258-
     // 73266` → `AI_061_FishingBobber_GiveItemToPlayer` → `QuickSpawnItem` →
     // `GetOrDropItem`): the item fills the owner's inventory first
@@ -3635,16 +3649,18 @@ mod s1_e_21h_sound_stream_tests {
     /// hit; here it is spawned with `time_left = 1` so the lifetime block
     /// kills it on tick 1 without a target.
     ///
-    /// AUDIT a06-444: the kill is NOT draw-free — `Kill()`'s type-5 arm
-    /// (`Projectile.cs:77259-77272`) plays `SoundID.Item10` then runs 60
+    /// AUDIT a06-444 + c26859: the kill is NOT draw-free — `Kill()`'s type-5
+    /// arm (`Projectile.cs:77259-77272`) plays `SoundID.Item10` then runs 60
     /// iterations of `Main.rand.Next(3)` + `Dust.NewDust(position, width,
     /// height, 15/57/58, velocity.X * 0.5f, velocity.Y * 0.5f, 150, default,
     /// 1.5f)`; the port replays the burst (`projectile_death_dust.rs`'s
     /// kind-5 arm) on the `UpdateProjectiles` stream at the pass tail, AFTER
     /// the cue drain (`PlaySound` precedes the loop in the C#). Both runs
     /// therefore expect the 420-draw dust witness: 60 x (`Next(3)` + six
-    /// `NewDust` draws at `Dust.cs:177-197`), with the audible case's one
-    /// `Next(-6, 7)` case-2 pitch prepended.
+    /// `NewDust` draws at `Dust.cs:177-197`). C# order (c26859): the
+    /// per-tick AI trail (`:17079-17088`) first, then the audible case's one
+    /// `Next(-6, 7)` case-2 pitch (`:77261`), then the 60-dust burst
+    /// (`:77262-77271`).
     #[test]
     fn s1_e_21h_f1_the_death_cue_draws_ride_update_projectiles_only_when_audible() {
         use crate::projectile::JESTERS_ARROW;
@@ -3709,15 +3725,16 @@ mod s1_e_21h_sound_stream_tests {
                 key.name()
             );
         }
-        // Audible: the Item10 cue's ONE case-2 default pitch draw
-        // (`Next(-6, 7)`) precedes the burst (PlaySound `:77261`, loop `:77262`).
+        // Audible: the 7-draw AI trail (`:17079-17088`) precedes the Item10
+        // cue's ONE case-2 default pitch draw (`Next(-6, 7)`, `:77261`),
+        // which precedes the burst loop (`:77262`).
         let mut app = dying_star_app();
         app.audio.set_listener(listener(1.0));
         update_projectiles(&mut app, 1.0 / 60.0);
         let mut witness = UnifiedRandom::new(0);
-        let _ = witness.next_range(-6, 7);
         let _ = witness.next_max(3);
         witness_new_dust(&mut witness, 10, 10);
+        let _ = witness.next_range(-6, 7);
         for _ in 0..60 {
             let _ = witness.next_max(3);
             witness_new_dust(&mut witness, 10, 10);
@@ -3725,7 +3742,7 @@ mod s1_e_21h_sound_stream_tests {
         assert_eq!(
             *app.rngs.stream(RngKey::UpdateProjectiles),
             witness,
-            "one case-2 pitch draw for the death cue, the 7-draw AI trail, then the 60-dust burst"
+            "the 7-draw AI trail, one case-2 pitch draw for the death cue, then the 60-dust burst"
         );
         let arrow_dusts = (0..tr_core::particles::DUST_SENTINEL)
             .filter(|&i| {

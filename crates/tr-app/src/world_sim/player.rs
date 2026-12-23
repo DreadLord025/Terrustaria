@@ -2453,9 +2453,9 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     ) {
                         app.world.bed_spawn = None;
                         p.spawn_x = app.world.spawn_x as f32 * tr_core::TILE_PX + 8.0
-                            - crate::player::WIDTH as f32 * 0.5;
+                            - p.width * 0.5;
                         p.spawn_y = app.world.spawn_y as f32 * tr_core::TILE_PX
-                            - crate::player::HEIGHT as f32;
+                            - p.height;
                     }
                 }
                 // `Player.Spawn`'s position pick (`Player.cs:37969-37982`):
@@ -4012,7 +4012,7 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             // with the pre-rolled scales and draws no `Next(20, 26)`.
             if p.take_mana_full() {
                 app.audio.play_max_mana_sound();
-                let (pos, w, h) = (glam::Vec2::new(p.x, p.y), crate::player::WIDTH as i32, p.height as i32);
+                let (pos, w, h) = (glam::Vec2::new(p.x, p.y), p.width as i32, p.height as i32);
                 for scale in p.pending_mana_full_scales() {
                     let idx = app.dust.new_dust(
                         app.rngs.stream(crate::app::RngKey::UpdatePlayers),

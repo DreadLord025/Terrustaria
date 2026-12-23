@@ -6,8 +6,8 @@
 //! latch instead of `ai[0]`, the missing init/despawn/hover-reset
 //! `TargetClosest`s, the missing `EncourageDespawn(500)`, the invented
 //! per-tick facing write and world-bottom kill). The axis arm
-//! `ai_032_prime_head_family` wires it; the v1 fn stays as the
-//! direct-call reference the old pins read.
+//! `ai_032_prime_head_family` wires it; the v1 `update_prime` fn was
+//! deleted once its last pin was retargeted to the live arm.
 //!
 //! The only type on this style is `NPCID.SkeletronPrime` (127); its
 //! `SetDefaults` row (`NPC.cs:10596-10612`): 80×102, aiStyle 32,

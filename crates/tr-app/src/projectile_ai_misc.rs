@@ -1,5 +1,5 @@
 //! S1-D-4 unarmed styles — the four data-rowed projectile styles with NO
-//! dispatch arm (census ┬з3c, `docs/research/50-entity-ai-census.md` on
+//! dispatch arm (census §3c, `docs/research/50-entity-ai-census.md` on
 //! `origin/docs/entity-ai-census`): **31** (PureSpray 145), **147**
 //! (Celebration Mk2 rockets 715-718), **181** (FairyQueenRangedItemShot 932)
 //! and **193** (Flamethrower Flames 85). 194 (R56) and 120 (R62) are other
@@ -2777,7 +2777,7 @@ pub(crate) fn ai_mount_crosshair(
 /// `−direction·2π·0.02` bank), the 70 re-arm (`-Next(120,600)`), the
 /// speed-preserving `SafeNormalize(UnitY)` steer, and the non-loop
 /// float (the `Lerp(0.15,0.05,|wind|)` bob step on the `timeLeft % 40`
-/// half-cycle, the ┬▒2 Y clamp, the `wind·0.006` X drift clamped ┬▒6, the
+/// half-cycle, the ±2 Y clamp, the `wind·0.006` X drift clamped ±6, the
 /// X-sign flip re-arm `-Next(120,300)`).
 ///
 /// RNG: the three `Main.rand.Next` draws are the glide TIMERS (`ai[0]`),
@@ -4269,7 +4269,7 @@ pub(crate) fn ai_true_nights_edge(
         }
         if p.damage != 0 {
             // The 5-ray LOS probe (`:42388-42404`): num8 = 80, the rays at
-            // ┬▒0.25·(π/4) around the velocity angle; a clear ray keeps damage.
+            // ±0.25·(π/4) around the velocity angle; a clear ray keeps damage.
             let num8 = 80.0f32;
             let mut flag = false;
             let num9 = to_rotation(p.vel);
@@ -4529,7 +4529,7 @@ mod tests {
         n
     }
 
-    /// The four rows keep their census ┬з3c styles (the data half of the
+    /// The four rows keep their census §3c styles (the data half of the
     /// task — the rows already exist, the arms are what this module adds).
     #[test]
     fn s1_d_4_unarmed_the_four_rows_carry_their_styles() {
@@ -5165,7 +5165,7 @@ mod tests {
         let mut rng = census();
         create_ground_explosion(&p, &w, &mut rng, 40.0, 20, 100, 2, 10, 2, None);
         // Radius = 128/2 + 100 = 164: the centre tile is inside; the
-        // fluffed box spans ┬▒(4 + 20) tiles but only (100, 50) is solid.
+        // fluffed box spans ±(4 + 20) tiles but only (100, 50) is solid.
         // 4 layers × ((3 + 2) floats + 5 × 6 NewDust internals) + 4 Next(3) gates.
         assert_eq!(rng.floats, 4 * 5);
         assert_eq!(rng.ranges.len(), 4 * (5 * 6 + 1));

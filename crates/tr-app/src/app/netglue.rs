@@ -2805,10 +2805,14 @@ impl App {
                         // Style-4 portal-colour hand-off, the Exit effect at the
                         // NEW box, `teleportTime = 1`, `teleportStyle = Style`;
                         // then `MessageBuffer.cs:3080` `netOffset *= 0f`.
+                        let (old_x, old_y) =
+                            self.npcs.get(t.entity as usize).map_or((0.0, 0.0), |n| (n.x, n.y));
                         crate::main_dust::npc_teleport(
                             self,
                             crate::main_dust::NpcTeleportReq {
                                 index: t.entity as usize,
+                                old_x,
+                                old_y,
                                 new_x: t.x,
                                 new_y: t.y,
                                 style: t.style as i32,

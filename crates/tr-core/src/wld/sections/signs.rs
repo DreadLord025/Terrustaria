@@ -137,7 +137,7 @@ pub fn alloc_slot(slots: &mut Vec<Option<WldSign>>) -> Option<usize> {
 /// Drop trailing null slots: in C# every slot past the last record is null
 /// (`LoadSigns:2902-2905`), so trimming is the same observable state.
 pub fn trim(slots: &mut Vec<Option<WldSign>>) {
-    while matches!(slots.last(), Some(None)) {
+    while slots.last().is_some_and(|s| s.is_none()) {
         slots.pop();
     }
 }

@@ -155,12 +155,12 @@ pub fn update_world_grass_growth(
                 // cell took the target grass (the SpreadGrass-internal
                 // `:76056` frame is separate — the C# frames the cell twice).
                 if n.kind == soil as u16 {
-                    spread_grass_colored(world, k, l, soil as u16, grass as u16, color, rng);
+                    spread_grass_colored(world, k, l, soil as u16, grass as u16, color, rng, sink.as_deref_mut());
                     if world.tile(k, l).is_some_and(|t| t.kind == grass as u16) {
                         super::decorations::square_tile_frame_runtime(world, k, l, true, rng);
                     }
                 } else if soil2 > -1 && grass2 > -1 && n.kind == soil2 as u16 {
-                    spread_grass_colored(world, k, l, soil2 as u16, grass2 as u16, color, rng);
+                    spread_grass_colored(world, k, l, soil2 as u16, grass2 as u16, color, rng, sink.as_deref_mut());
                     if world.tile(k, l).is_some_and(|t| t.kind == grass2 as u16) {
                         super::decorations::square_tile_frame_runtime(world, k, l, true, rng);
                     }
@@ -306,6 +306,7 @@ pub fn spread_grass_rng(
         &mut grass_spread,
         rng,
         true,
+        None,
     );
 }
 
@@ -349,6 +350,7 @@ pub fn spread_grass_bubble_rng(
         &mut grass_spread,
         rng,
         bubble_solid,
+        None,
     );
 }
 
@@ -362,6 +364,7 @@ pub(crate) fn spread_grass_colored(
     grass: u16,
     color: BlockColor,
     rng: &mut crate::UnifiedRandom,
+    mut sink: Option<&mut dyn super::GrowthSink>,
 ) {
     // The runtime arm is `repeat: false` and not generation-time
     // (`:75223,75232` pass `repeat: false`).
@@ -378,6 +381,7 @@ pub(crate) fn spread_grass_colored(
         &mut grass_spread,
         rng,
         true,
+        sink.as_deref_mut(),
     );
 }
 
@@ -393,6 +397,7 @@ fn spread_grass_impl(
     grass_spread: &mut i32,
     rng: &mut crate::UnifiedRandom,
     bubble_solid: bool,
+    mut sink: Option<&mut dyn super::GrowthSink>,
 ) {
     // `!InWorld(i, j, 10)` (`:75982`).
     if i < 10 || j < 10 || i >= world.width as i32 - 10 || j >= world.height as i32 - 10 {
@@ -525,7 +530,7 @@ fn spread_grass_impl(
         // tree cross-kill / frame rolls ride the caller's stream (a03-P1-2).
         crate::spread::convert_hallow_cell_halves_rng(world, i, j, true, false, &mut *rng);
     } else {
-        kill_invalid_tree_above(world, i, j, grass, &mut *rng);
+        kill_invalid_tree_above(world, i, j, grass, &mut *rng, sink.as_deref_mut());
         // `Main.tile[i, j].type = (ushort)grass` (`:76055`) — a FIELD write:
         // the cell's wall/liquid/frames survive (the vine-arm precedent,
         // W4-g42 GROWTH FINAL; the old whole-Tile replacement zeroed them).
@@ -593,6 +598,7 @@ fn spread_grass_impl(
                         grass_spread,
                         &mut *rng,
                         bubble_solid,
+                        sink.as_deref_mut(),
                     );
                     *grass_spread -= 1;
                 }
@@ -706,13 +712,13 @@ fn moss_conversion(this_type: u16, other_type: u16) -> u16 {
 /// `:73200-73203` / `:74541-74544`): the paint/coating copy and the `color`
 /// argument of `SpreadGrass` are ported ([`block_color_at`] →
 /// [`spread_grass_colored`] / [`copy_paint_and_coating`]).
-pub(super) fn grow_moss_arm(world: &mut World, i: i32, j: i32, min_i: i32, max_i: i32, min_j: i32, max_j: i32, rng: &mut UnifiedRandom) {
+pub(super) fn grow_moss_arm(world: &mut World, i: i32, j: i32, min_i: i32, max_i: i32, min_j: i32, max_j: i32, rng: &mut UnifiedRandom, mut sink: Option<&mut dyn super::GrowthSink>) {
     // `:73178`: the overground-only `NextDouble() < 0.5` gate. The underground
     // twin (`:74519`) has NO such gate — it calls [`moss_arm_body`] directly.
     if rng.next_double() >= 0.5 {
         return;
     }
-    moss_arm_body(world, i, j, min_i, max_i, min_j, max_j, rng);
+    moss_arm_body(world, i, j, min_i, max_i, min_j, max_j, rng, sink.as_deref_mut());
 }
 
 /// `UpdateWorld_UndergroundTile`'s moss branch (`WorldGen.cs:74519-74575`):
@@ -720,8 +726,8 @@ pub(super) fn grow_moss_arm(world: &mut World, i: i32, j: i32, min_i: i32, max_i
 /// active moss/moss-brick pick converts its box and rolls the 184 spray. The
 /// `flag9` net gate (`:74541-74544`, `netMode == 2 & flag9`) is netcode and
 /// parks with the rest of the growth netcode.
-pub(super) fn grow_moss_arm_underground(world: &mut World, i: i32, j: i32, min_i: i32, max_i: i32, min_j: i32, max_j: i32, rng: &mut UnifiedRandom) {
-    moss_arm_body(world, i, j, min_i, max_i, min_j, max_j, rng);
+pub(super) fn grow_moss_arm_underground(world: &mut World, i: i32, j: i32, min_i: i32, max_i: i32, min_j: i32, max_j: i32, rng: &mut UnifiedRandom, mut sink: Option<&mut dyn super::GrowthSink>) {
+    moss_arm_body(world, i, j, min_i, max_i, min_j, max_j, rng, sink.as_deref_mut());
 }
 
 /// The shared moss-arm body (`WorldGen.cs:73178-73235` overground /
@@ -735,7 +741,7 @@ pub(super) fn grow_moss_arm_underground(world: &mut World, i: i32, j: i32, min_i
 /// `frameY = Next(3)*18`, `SquareTileFrame`), then copies the source cell's
 /// paint/coating (`:73227`/`:74568`). The C2-13 fix carries the support gate,
 /// the frame roll, the re-frame and the colour copy; only the netcode parks.
-fn moss_arm_body(world: &mut World, i: i32, j: i32, min_i: i32, max_i: i32, min_j: i32, max_j: i32, rng: &mut UnifiedRandom) {
+fn moss_arm_body(world: &mut World, i: i32, j: i32, min_i: i32, max_i: i32, min_j: i32, max_j: i32, rng: &mut UnifiedRandom, mut sink: Option<&mut dyn super::GrowthSink>) {
     let Some(tile) = world.tile(i, j) else {
         return;
     };
@@ -757,7 +763,7 @@ fn moss_arm_body(world: &mut World, i: i32, j: i32, min_i: i32, max_i: i32, min_
             // unconditionally: an unmapped pair yields `num19 == 0`, and
             // `SpreadGrass` then writes dirt 0 (`:76055`) rather than skipping.
             let converted = moss_conversion(this_type, neighbour.kind);
-            spread_grass_colored(world, m, n, neighbour.kind, converted, color, rng);
+            spread_grass_colored(world, m, n, neighbour.kind, converted, color, rng, sink.as_deref_mut());
             if world.tile(m, n).is_some_and(|t| t.kind == converted) {
                 // `SquareTileFrame(num17, num18)` (`WorldGen.cs:73192-73196` /
                 // `:74533-74537` = nine `TileFrame`s, `:81694-81705`): the
@@ -1926,7 +1932,7 @@ mod tests {
         let mut converted = false;
         for _ in 0..64 {
             let before = moss_neighbours(&w);
-            grow_moss_arm(&mut w, 10, 20, 9, 11, 19, 21, &mut rng);
+            grow_moss_arm(&mut w, 10, 20, 9, 11, 19, 21, &mut rng, None);
             if moss_neighbours(&w) > before {
                 converted = true;
                 break;
@@ -2102,7 +2108,7 @@ mod tests {
         // gate roll can refuse it).
         let mut w = build();
         let mut rng = UnifiedRandom::new(7);
-        grow_moss_arm_underground(&mut w, 10, 20, 9, 11, 19, 21, &mut rng);
+        grow_moss_arm_underground(&mut w, 10, 20, 9, 11, 19, 21, &mut rng, None);
         let converted = w
             .tiles
             .iter()
@@ -2120,7 +2126,7 @@ mod tests {
         // a == b: the twin replays byte-identical.
         let mut w2 = build();
         let mut rng2 = UnifiedRandom::new(7);
-        grow_moss_arm_underground(&mut w2, 10, 20, 9, 11, 19, 21, &mut rng2);
+        grow_moss_arm_underground(&mut w2, 10, 20, 9, 11, 19, 21, &mut rng2, None);
         assert_eq!(rng, rng2, "a == b stream");
         assert_eq!(w.tiles, w2.tiles, "a == b tiles");
     }
@@ -2196,7 +2202,7 @@ mod tests {
             echo: true,
         };
         let mut rng = UnifiedRandom::new(5);
-        spread_grass_colored(&mut w, 100, 100, 0, 2, color, &mut rng);
+        spread_grass_colored(&mut w, 100, 100, 0, 2, color, &mut rng, None);
         let t = *w.tile(100, 100).unwrap();
         assert_eq!(t.kind, 2, "the dirt converted");
         assert_eq!(t.paint(), 7, "UseBlockColors copied the source paint");
@@ -2446,7 +2452,7 @@ mod tests {
             w.set_invisible_wall(x, y, true);
         }
         let mut rng = UnifiedRandom::new(7);
-        grow_moss_arm_underground(&mut w, 11, 20, 10, 12, 19, 21, &mut rng);
+        grow_moss_arm_underground(&mut w, 11, 20, 10, 12, 19, 21, &mut rng, None);
         let t = *w.tile(10, 20).unwrap();
         assert_eq!(t.kind, 179, "the moss guard converted the dirt neighbour");
         assert!(

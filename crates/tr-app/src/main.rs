@@ -549,7 +549,7 @@ mod projectile_ai067_b;
 // W4-d13 — the aiStyle-124 pet family (650/882/888/895/896/898/957): the
 // keep-alive pins, the home-spot ladder, the flight/idle frame machines,
 // the 957 ground bounce and the 650 ore scan + steering tail
-// (`Projectile.cs:34970-35696`). Code-only — witnesses written not run.
+// (`Projectile.cs:35560-36290`). Code-only — witnesses written not run.
 mod projectile_ai_pets124;
 // W4-d13 — the aiStyle-125 Wire Kite (651): the channel mouse-follow, the
 // three kill gates and the owner tail (`Projectile.cs:35697-35833`).
@@ -692,7 +692,7 @@ mod projectile_ai_darts;
 // projectile_bird_droppings.rs is retired (audit 4 q00115) — the live arm
 // (projectile.rs) dispatches to projectile_ai_misc::ai_bird_droppings.
 // W4-d1: the aiStyle-6 powder/fertilizer cloud (10/11/463/1019/1051 —
-// Projectile.cs:24100-24228): the 0.95 decay + 180-tick kill, the one-shot
+// Projectile.cs:24304-24436): the 0.95 decay + 180-tick kill, the one-shot
 // dust burst (the 1051's 50 Next(3) draws stay), the owner-gated Convert
 // tile scan (types 11/1/4) + the fertilizer sapling growth (genRand defers
 // to the pass). The rows + the dispatch arm are wired in projectile.rs.
@@ -718,7 +718,7 @@ mod projectile_special_bullets;
 // projectile.rs (module doc + docs/ANALYSIS.md "The thrown consumables").
 mod projectile_ai_thrown;
 // W4-g64 (the d13 machine port, dust-wired) — the aiStyle-124 pet machine
-// (`Projectile.cs:34970-35696`): the home-spot ladder, the frame machines,
+// (`Projectile.cs:35560-36290`): the home-spot ladder, the frame machines,
 // the 957 ground-bounce column scan and the 650 ore scan + steering tail;
 // the 895/898 flight sparkles + the 650's 204 pair ride proj_trail_dust.
 // S1-D-4 empress proj: the Empress of Light's five projectile AIs

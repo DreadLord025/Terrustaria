@@ -57,7 +57,7 @@
 //!
 //! Witnesses: WRITTEN NOT RUN (code-only mode, no cargo per the lane
 //! directive). See docs/research/211-npc-gore-wave-e-claims.md.
-#![allow(dead_code)] // PARTIALLY WIRED (wave 3): E1-E6 + E8-E10 + E12-E15 + E17 are live at their hosts (E6 via npc_ai_slime::ai_001_slimes_with_gore, E17 via npc::buff_apply_vfx); E16's gore is spawned inline by npc_hit_dust::replay_hit_dust; E7 (Betsy phase-6 sweep) and E11 (TaxCollector 229 ai[0]==11 grumble) await their host machines
+#![allow(dead_code)] // ALL WIRED: E1-E6, E8-E10, E12-E15, E17 at their hosts (E6 via npc_ai_slime::ai_001_slimes_with_gore, E17 via npc::buff_apply_vfx); E16's gore is spawned inline by npc_hit_dust::replay_hit_dust; E7 via npc::update_betsy_fx phase-6 sweep; E11 via npc_findframe_mid1::town_pose_fx_tail (TaxCollector 229 ai[0]==11 counter-50 burst)
 
 use crate::npc::Npc;
 use glam::Vec2;

@@ -2459,6 +2459,46 @@ mod tests {
         assert!(!w3.tile(20, 60).unwrap().active(), "the half-brick below refuses");
     }
 
+    /// c29936: `PlaceTile`'s pre-dispatch `Tile.Clear(Tile | TilePaint |
+    /// Slope)` (`WorldGen.cs:60070-60073`) wipes a stale inactive target's
+    /// type/frames/slope/half-brick/paint/Glow/Echo before the direct 61/71
+    /// writers, leaving `FLAG_INACTIVE` (C# `inActive`) alone.
+    #[test]
+    fn c29936_direct_writers_clear_the_inactive_target() {
+        let stale = |w: &mut World, x: i32, y: i32| {
+            let t = tile_mut(w, x, y);
+            t.kind = 5;
+            t.frame_x = 36;
+            t.frame_y = 54;
+            t.flags |= FLAG_HALF_BRICK | FLAG_FULLBRIGHT | FLAG_INACTIVE;
+            t.set_paint(3);
+            t.set_slope(2);
+            w.set_invisible_block(x, y, true);
+        };
+        // 71 on a mushroom-grass below.
+        let mut w = World::new("t".into(), 40, 80);
+        set_kind(&mut w, 20, 61, TILE_MUSHROOM_GRASS, true);
+        stale(&mut w, 20, 60);
+        let mut rng = Rng(0x5EED);
+        place_tile_glowing_mushroom(&mut w, 20, 60, 50.0, &mut rng);
+        let t = *w.tile(20, 60).unwrap();
+        assert!(t.active() && t.kind == TILE_GLOWING_MUSHROOM, "71 placed");
+        assert!(t.frame_y == 0 && t.slope() == 0 && !t.half_brick(), "slope/half-brick/frameY cleared");
+        assert!(t.paint() == 0 && !t.fullbright_block() && !w.invisible_block(20, 60), "paint/coatings cleared");
+        assert!(t.inactive(), "inActive survives Clear(Tile)");
+        // 61 on a jungle-grass below; j below surface/rock keeps kind 61.
+        let mut w = World::new("t".into(), 30, 40);
+        set_kind(&mut w, 10, 31, TILE_JUNGLE_GRASS, true);
+        stale(&mut w, 10, 30);
+        let mut rng = Rng(0);
+        place_tile_jungle_plant(&mut w, 10, 30, 100.0, 100.0, &mut rng);
+        let t = *w.tile(10, 30).unwrap();
+        assert!(t.active() && t.kind == TILE_JUNGLE_PLANTS, "61 placed");
+        assert!(t.frame_y == 0 && t.slope() == 0 && !t.half_brick(), "slope/half-brick/frameY cleared");
+        assert!(t.paint() == 0 && !t.fullbright_block() && !w.invisible_block(10, 30), "paint/coatings cleared");
+        assert!(t.inactive(), "inActive survives Clear(Tile)");
+    }
+
     // --- DW-5.2: JunglePlantsPart2 -------------------------------------------------
 
     /// The grass-row setter for the detritus fixtures.

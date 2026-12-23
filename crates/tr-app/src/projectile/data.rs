@@ -132,7 +132,7 @@ pub const FERTILIZER: u16 = 1019;
 /// (`:24208-24211`).
 pub const SUPER_FERTILIZER: u16 = 1051;
 /// The aiStyle-6 powder/fertilizer family — the style's five rowed kinds
-/// (`Projectile.cs:24100-24228`'s inline arm; W4-d1).
+/// (`Projectile.cs:24304-24436`'s inline arm; W4-d1).
 pub const POWDER_KINDS: [u16; 5] =
     [PURIFICATION_POWDER, VILE_POWDER, VICIOUS_POWDER, FERTILIZER, SUPER_FERTILIZER];
 /// `ProjectileID.Grenade` (30) — the thrown aiStyle-16 bomb
@@ -1941,7 +1941,7 @@ pub const ICE_QUEEN_PET: u16 = 898;
 /// (`ProjectileID.cs:2703`).
 pub const GLOMMER_PET: u16 = 957;
 /// The seven aiStyle-124 rows — `AI()`'s `else if (this.aiStyle == 124)`
-/// (`Projectile.cs:34970-35696`): the 650 light pet + the six flying pets
+/// (`Projectile.cs:35560-36290`): the 650 light pet + the six flying pets
 /// (the d13 `STYLE124_PETS` set; only 895/898/957 are `proj_data`-rowed on
 /// this branch, the rest arrive with d13's merge).
 pub const STYLE124_PETS: [u16; 7] = [
@@ -3198,12 +3198,17 @@ pub(crate) fn set_defaults_glow_mask(kind: u16) -> i16 {
 ///
 /// Deliberate ceiling: the runtime `drawLayer` writes outside `SetDefaults`
 /// are not mirrored here except `AI_175_TitaniumStormShards` (`:46151`, the
-/// 908 shard's 3/4 flip in `projectile_ai_misc.rs`). The `DefaultTo*`
-/// helpers' `drawLayer = 7` (`:10765-10841`: whip / spear / drill-chainsaw /
-/// flail / yoyo / shortsword) and the `AI_001`/`AI_165_Whip`/`AI_099_2_Yoyos`/
-/// `AI_015_Flails`/`AI_DisplayDoll`/`AI_113_UpdateDrawLayer` writes are not
-/// modeled, so those kinds keep the stock 0 and keep drawing in the layer-0
-/// slot instead of vanishing behind the held-item draw.
+/// 908 shard's 3/4 flip in `projectile_ai_misc.rs`) and
+/// `AI_113_UpdateDrawLayer` (`:41579-41599`, `projectile_ai_thrown.rs`'s
+/// `update_113_draw_layer` for the aiStyle-113 sticker family). The
+/// `DefaultTo*` helpers' `drawLayer = 7` (`:10765-10841`: whip / spear /
+/// drill-chainsaw / flail / yoyo / shortsword) and the `AI_015_Flails`
+/// (`:44610`, 26/35 `ai[2] == 1` → 0), `AI_165_Whip` (`:48550`, released → 0),
+/// `AI_099_2_Yoyos` (`:68897`, not held → 0), `AI_026` (`:60042`/`:60088`/
+/// `:60094`, 1094/1113 → 7/0) and `AI_001` writes are not modeled, so those
+/// kinds keep the stock 0 and keep drawing in the layer-0 slot instead of
+/// vanishing behind the held-item draw (`AI_DisplayDoll`'s `:22739-23336`
+/// writes are the `te_furniture` doll path's own `draw_layer` field).
 pub(crate) fn set_defaults_draw_layer(kind: u16) -> u8 {
     match kind {
         // `drawLayer = 1`: 578/579/813 `:6332`, 617 `:6693`, 641 `:6967`.
@@ -3222,11 +3227,11 @@ pub(crate) fn set_defaults_draw_layer(kind: u16) -> u8 {
         // `drawLayer = 6`: the 857 Final Fractal `:8285`.
         857 => 6,
         // `drawLayer = 7`: 439 `:5135`, 445 `:5207`, 536 `:6155`, 591 `:6446`,
-        // 611 `:6617`, 615 `:6668`, 630/705 `:6815`, 633 `:6839`, 697 `:7420`,
-        // 699 `:7455`, 707 `:7527`, 708 `:7544`, 714 `:7623`, 735 `:7785`,
-        // 927 `:8840`, 1040 `:9883`.
-        439 | 445 | 536 | 591 | 611 | 615 | 630 | 633 | 697 | 699 | 705 | 707 | 708 | 714 | 735
-        | 927 | 1040 => 7,
+        // 595 `:6483`, 611 `:6617`, 615 `:6668`, 630/705 `:6815`, 633 `:6839`,
+        // 697 `:7420`, 699 `:7455`, 707 `:7527`, 708 `:7544`, 714 `:7623`,
+        // 735 `:7785`, 927 `:8840`, 1040 `:9883`.
+        439 | 445 | 536 | 591 | 595 | 611 | 615 | 630 | 633 | 697 | 699 | 705 | 707 | 708 | 714
+        | 735 | 927 | 1040 => 7,
         // `drawLayer = 8`: 460 `:5349`, 535 `:6142`, 600 `:6539`.
         460 | 535 | 600 => 8,
         // `drawLayer = 0` stock (`:770`) and the 556-561/1079 counterweight
@@ -3248,6 +3253,25 @@ pub(crate) fn set_defaults_hide(kind: u16) -> bool {
         227 | 441 | 453 | 461 | 608 | 722 | 819 | 831 | 970 | 975 | 1007 | 1044 | 1121 | 1125
             | 1131 | 1132
     )
+}
+
+/// `Projectile.usesOwnerLight`'s `SetDefaults` slice (`Projectile.cs:425`,
+/// reset false `:771`): the default `projectileColor` samples the owner's
+/// `mountedCenter` tile instead of the projectile centre (`Main.cs:30353-30356`).
+/// The 17 explicit `usesOwnerLight = true` rows — 439 `:5136`, 445 `:5208`,
+/// 460 `:5350`, 535 `:6143`, 536 `:6156`, 591 `:6447`, 600 `:6540`, 611
+/// `:6618`, 615 `:6669`, 630/705 `:6816`, 697 `:7421`, 699 `:7456`, 707
+/// `:7528`, 708 `:7545`, 714 `:7624`, 1040 `:9884` — plus the three
+/// `DefaultTo*` helpers (`DefaultToSpear` `:10783`, `DefaultToDrillOrChainsaw`
+/// `:10795`, `DefaultToShortsword` `:10842`). No runtime writes.
+pub(crate) fn set_defaults_uses_owner_light(kind: u16) -> bool {
+    matches!(
+        kind,
+        439 | 445 | 460 | 535 | 536 | 591 | 600 | 611 | 615 | 630 | 697 | 699 | 705 | 707 | 708
+            | 714 | 1040
+    ) || SPEAR_KINDS.contains(&kind)
+        || DRILL_CHAINSAW_KINDS.contains(&kind)
+        || is_rapier_stab(kind)
 }
 
 /// The ported families' `SetDefaults` slice. The spear trap's spear (186,
@@ -6760,20 +6784,20 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // `Projectile.cs:9908-9917` (1046 Pufferfish): 26x26.
             PUFFERFISH => (26.0, 26.0, 26, -1, 18000, 0, true, false, false, RESET_STATE),
             // W4-g64 (the d13 314fa6cd row port) — the aiStyle-124 pets this
-            // lane's trail arms ride (`AI()` `Projectile.cs:34970-35696`):
+            // lane's trail arms ride (`AI()` `Projectile.cs:35560-36290`):
             // the Fairy Queen pet (`:8553-8565`), the Ice Queen pet
             // (`:8576-8588`) and the Glommer pet (`:9034-9046`). Every row:
             // 20x20, `penetrate = -1`, `netImportant`, `timeLeft *= 5`
             // (3600 → 18000), `friendly = true` (the pool default),
             // `ignoreWater`, `tileCollide = false`; `manualDirectionChange`
             // is a draw-side field with no pool consumer (the arm writes
-            // `direction`/`spriteDirection` itself, `:35007`). The 650/882/
+            // `direction`/`spriteDirection` itself, `:35597`). The 650/882/
             // 888/896 rows stay d13's (the ladder consts are named above).
             FAIRY_QUEEN_PET | ICE_QUEEN_PET | GLOMMER_PET => {
                 (20.0, 20.0, 124, -1, 18000, 0, false, false, false, RESET_STATE)
             }
-            // W4-d13 — the aiStyle-124 pets (`AI()` `Projectile.cs:34970-
-            // 35696`): the Suspicious Looking Tentacle (`:6977-6989`), the
+            // W4-d13 — the aiStyle-124 pets (`AI()` `Projectile.cs:35560-
+            // 36290`): the Suspicious Looking Tentacle (`:6977-6989`), the
             // Eye of Cthulhu pet (`:8461-8473`), the Twins pet (`:8508-8520`),
             // the Fairy Queen / Pumpking pair (`:8553-8565`), the Ice Queen
             // pet (`:8576-8588`) and the Glommer pet (`:9034-9046`). Every
@@ -6781,7 +6805,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // (3600 → 18000), `friendly = true` (the pool default),
             // `ignoreWater`, `tileCollide = false`; `manualDirectionChange`
             // is a draw-side field with no pool consumer (the arm writes
-            // `direction`/`spriteDirection` itself, `:35007`).
+            // `direction`/`spriteDirection` itself, `:35597`).
             SUSPICIOUS_TENTACLE | EOC_PET | TWINS_PET  | PUMPKING_PET
               => {
                 (20.0, 20.0, 124, -1, 18000, 0, false, false, false, RESET_STATE)

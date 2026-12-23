@@ -1558,7 +1558,7 @@ fn overworld_mushroom_growth(
                     .tile(num23, num24)
                     .is_some_and(|t| t.active() && t.kind == 59)
             {
-                grass::spread_grass_colored(world, num23, num24, 59, 70, color, rng);
+                grass::spread_grass_colored(world, num23, num24, 59, 70, color, rng, sink.as_deref_mut());
             }
         }
     }
@@ -2037,7 +2037,7 @@ pub fn update_world_overground_tile_ts_players(
         if crate::tiledata::TILE_MOSS.has(kind_now)
             || crate::tiledata::SET_TILE_MOSS_BRICK.has(kind_now)
         {
-            grow_moss_arm(world, x, y, min_i, max_i, min_j, max_j, rng);
+            grow_moss_arm(world, x, y, min_i, max_i, min_j, max_j, rng, reborrow_sink(&mut kills));
         }
         // The sapling arms (`:73237-73257`): `AttemptToGrowTreeFromSapling`
         // runs its `flag && PlayerLOS(x, y)` -> `TreeGrowFXCheck(x, y)` tail
@@ -6092,7 +6092,7 @@ fn underground_nactive_arms(
     // the vine arm). The 444/396 arms follow the spread chain below.
     kind = world.tile(i, j).map(|t| t.kind).unwrap_or(kind);
     if crate::tiledata::TILE_MOSS.has(kind) || crate::tiledata::SET_TILE_MOSS_BRICK.has(kind) {
-        grow_moss_arm_underground(world, i, j, min_i, max_i, min_j, max_j, rng);
+        grow_moss_arm_underground(world, i, j, min_i, max_i, min_j, max_j, rng, reborrow_sink(&mut kills));
     }
     // The grass family + the spikes (`:74100-74115`). The C# `else if`
     // chain does NOT return — the walk continues to the sapling arms

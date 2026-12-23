@@ -162,6 +162,10 @@ pub(crate) struct AccessorySlots {
     /// Floating Tube (item 4404) arms the `Extra[105]` overlay
     /// (`PlayerDrawSet.cs:1797`).
     pub has_floating_tube: bool,
+    /// `Player.leinforsHair` (`Player.cs:2004`, `:37317-37320`): a visible
+    /// Leinfors Accessory (item 3929) arms the `07_LeinforsHairShampoo`
+    /// dust pass (`PlayerDrawLayers.cs:398-433`).
+    pub leinfors_hair: bool,
     /// `Player.hasUnicornHorn`/`hasAngelHalo` (`Player.cs:1998-2000`,
     /// `:37325-37332`): visible items 4563 / 1987.
     pub has_unicorn_horn: bool,
@@ -233,6 +237,7 @@ impl Default for AccessorySlots {
             balloon: -1,
             balloon_front: -1,
             has_floating_tube: false,
+            leinfors_hair: false,
             has_unicorn_horn: false,
             has_angel_halo: false,
             hand_on: -1,
@@ -470,6 +475,10 @@ pub(crate) fn visible_accessory_slots(player: &crate::player::Player) -> Accesso
         // `hasFloatingTube` (`PlayerDrawSet.cs:1797`).
         if kind == 4404 {
             out.has_floating_tube = true;
+        }
+        // `Player.cs:37317-37320`: item 3929 arms `leinforsHair`.
+        if kind == 3929 {
+            out.leinfors_hair = true;
         }
         // `Player.cs:37325-37332`: a visible Unicorn Horn (4563) / Angel Halo
         // (1987) arms the 22_FaceAcc extra layers.
@@ -17410,6 +17419,20 @@ mod w5_player_visual_tests {
             "{:?}",
             g.pos
         );
+    }
+
+    /// c20402 — `Player.cs:37317-37320`: a visible Leinfors Accessory (3929)
+    /// arms `leinforsHair`, the `DrawPlayer_07_LeinforsHairShampoo` gate
+    /// (`PlayerDrawLayers.cs:400`); a hidden row does not.
+    #[test]
+    fn c20402_leinfors_hair_tracks_the_visible_3929_accessory() {
+        let w = tr_core::World::new("t".into(), 64, 800);
+        let mut p = crate::player::Player::spawn(&w);
+        assert!(!visible_accessory_slots(&p).leinfors_hair);
+        p.equipped[3] = 3929;
+        assert!(visible_accessory_slots(&p).leinfors_hair);
+        p.hide_visible_accessory[3] = true;
+        assert!(!visible_accessory_slots(&p).leinfors_hair);
     }
 
     /// a16-129 (c2147) — `Player.cs:9674-9681` + `:9685-9826`: `UpdateDyes`

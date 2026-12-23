@@ -1986,7 +1986,7 @@ fn hammer_tile_hit(
         // so a 1-HP smasher still takes the point.
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
         if let Some(p) = app.player.as_mut() {
-            let from_x = p.x + crate::player::WIDTH * 0.5 + facing as f32 * TILE_PX;
+            let from_x = p.x + p.width * 0.5 + facing as f32 * TILE_PX;
             // The C# `Hurt(ByOther(4), statLife / 2, -direction)` takes
             // the default `cooldownCounter = -1` (General) — the
             // retaliate lane (`ImmunityCooldownID.Sets.Retaliate`
@@ -3576,7 +3576,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             if let Some(p) = app.player.as_ref() {
                 let (pos, w, h) = (
                     glam::Vec2::new(p.x, p.y),
-                    crate::player::WIDTH as i32,
+                    p.width as i32,
                     p.height as i32,
                 );
                 let ctx = app.spawn_ctx();
@@ -7741,13 +7741,14 @@ fn fire_non_ammo_shot(
         if to_mouse.length() < 100.0 {
             // The disjoint-parts resolver — the seam's `p` read borrow is
             // parked for the call (the parts take only what they need).
-            let (px, py, ph, trx, try_, equipped, armor_usable) = {
+            let (px, py, pw, ph, trx, try_, equipped, armor_usable) = {
                 let pl = app.player.as_ref().unwrap();
                 let armor_usable: [bool; 20] =
                     std::array::from_fn(|i| pl.is_item_slot_unlocked_and_usable(i));
                 (
                     pl.x,
                     pl.y,
+                    pl.width,
                     pl.height,
                     pl.tile_range_x(),
                     pl.tile_range_y(),
@@ -7761,7 +7762,7 @@ fn fire_non_ammo_shot(
                 world_pos,
                 world_pos,
                 Vec2::new(px, py),
-                Vec2::new(crate::player::WIDTH, ph),
+                Vec2::new(pw, ph),
                 trx,
                 try_,
                 app.selected,
@@ -8243,14 +8244,14 @@ fn fire_non_ammo_shot(
         let (_pcx, pcy) = p.mounted_center();
         let mouse_x = world_pos.x;
         let left = p.x;
-        let right = p.x + crate::player::WIDTH;
+        let right = p.x + p.width;
         let mut side = -1.0f32;
         if mouse_x < left {
             side = 1.0;
         } else if mouse_x <= right && loot_rng.next_range(0, 2) == 0 {
             side = 1.0;
         }
-        let star_x = p.x + crate::player::WIDTH * 0.5
+        let star_x = p.x + p.width * 0.5
             + loot_rng.next_range(0, 201) as f32 * side
             + (mouse_x - p.x);
         let star_spawn = Vec2::new(star_x, pcy - 600.0);
@@ -8511,7 +8512,7 @@ fn fire_non_ammo_shot(
         // (the port keeps gravDir 1, no gravity flip).
         let (cx, cy) = p.mounted_center();
         for n in 0..2 {
-            let sky_x = p.x + crate::player::WIDTH * 0.5
+            let sky_x = p.x + p.width * 0.5
                 + loot_rng.next_range(0, 201) as f32 * -(p.facing as f32)
                 + (world_pos.x - p.x);
             let sx = (sky_x + cx) / 2.0 + loot_rng.next_range(-200, 201) as f32;
@@ -9792,8 +9793,8 @@ fn melee_swing_tick(
         p.facing,
         1.0, // gravDir — the port has no gravity-flip field yet
         [p.x, p.y],
-        crate::player::WIDTH,
-        crate::player::HEIGHT,
+        p.width,
+        p.height,
         frame_w,
         frame_h,
         0.0, // mountOffset — HeightOffsetHitboxCenter stands at 0
@@ -9812,7 +9813,7 @@ fn melee_swing_tick(
     let (pcx, _) = p.center();
     let melee_pen = p.get_armor_penetration(true);
     let (ppx, ppy, ppw, pph, pfacing) =
-        (p.x, p.y, crate::player::WIDTH, p.height, p.facing);
+        (p.x, p.y, p.width, p.height, p.facing);
     let (kill_guide, kill_clothier) = p.doll_flags();
     let hits_town_npc = matches!(held.kind, 5129 | 3351);
     let held_fx = crate::prefix::prefixed_stats(held.kind, held.prefix);
@@ -12462,8 +12463,8 @@ pub(crate) fn item_use_visuals_tick(app: &mut App) {
                 p.facing,
                 1.0,
                 [p.x, p.y],
-                crate::player::WIDTH,
-                crate::player::HEIGHT,
+                p.width,
+                p.height,
                 frame_w,
                 frame_h,
                 mount_offset,
@@ -12488,7 +12489,7 @@ pub(crate) fn item_use_visuals_tick(app: &mut App) {
             let (loc, _) = crate::player::thrust_item_placement(
                 p.x,
                 p.y,
-                crate::player::WIDTH,
+                p.width,
                 p.facing as f32,
                 remaining,
                 frame_w,
@@ -12513,7 +12514,7 @@ pub(crate) fn item_use_visuals_tick(app: &mut App) {
         12 => {
             let headgear = crate::player::offsets_player_headgear_y((p.body_frame / 56) as usize);
             item_location = [
-                p.x + crate::player::WIDTH * 0.5 - 8.0 * p.facing as f32,
+                p.x + p.width * 0.5 - 8.0 * p.facing as f32,
                 p.y + 40.0 + p.height_offset_hitbox_center() + headgear,
             ];
             None
@@ -15872,7 +15873,7 @@ fn sword_pile_roll(frame_x: i32, rng: &mut UnifiedRandom) -> Option<u16> {
 /// `Initialize_Items`: `Item.headType[item.headSlot] = item.type`): the item
 /// whose `headSlot/bodySlot/legSlot` equals the mannequin's stored slot. Part
 /// 0/1/2 selects head/body/legs; slot 0 and out-of-range slots drop nothing.
-fn mannequin_item(part: i32, slot: i32) -> Option<u16> {
+pub(crate) fn mannequin_item(part: i32, slot: i32) -> Option<u16> {
     if slot <= 0 {
         return None;
     }
@@ -18965,7 +18966,7 @@ pub(crate) fn lift_player_from_flattened_cell(app: &mut App, x: i32, y: i32) {
     let rect_y = y as f32 * TILE_PX;
     if let Some(p) = app.player.as_mut() {
         if !p.dead
-            && p.x + crate::player::WIDTH > rect_x
+            && p.x + p.width > rect_x
             && p.x < rect_x + TILE_PX
             && p.y + p.height > rect_y
             && p.y < rect_y + TILE_PX
@@ -20646,6 +20647,7 @@ fn resolve_melee_strike(
                             let (mx, my) = p.mounted_center();
                             Vec2::new(mx, my)
                         });
+                        let melee_flags = app.player.as_ref().map(|p| p.melee_on_hit_flags());
                         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
                         let _ = app.projectiles.spawn_melee_sticker_proc(
                             crate::projectile::TENTACLE_SPIKE,
@@ -20656,6 +20658,7 @@ fn resolve_melee_strike(
                             proc_damage,
                             kb,
                             rng,
+                            melee_flags,
                         );
                         if let Some(p) = app.player.as_mut() {
                             p.spawn_tentacle_spikes = false;
@@ -20671,6 +20674,7 @@ fn resolve_melee_strike(
                             let (mx, my) = p.mounted_center();
                             Vec2::new(mx, my)
                         });
+                        let melee_flags = app.player.as_ref().map(|p| p.melee_on_hit_flags());
                         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
                         let _ = app.projectiles.spawn_melee_sticker_proc(
                             crate::projectile::BLOOD_BUTCHERER,
@@ -20681,6 +20685,7 @@ fn resolve_melee_strike(
                             proc_damage,
                             kb,
                             rng,
+                            melee_flags,
                         );
                         if let Some(p) = app.player.as_mut() {
                             p.spawn_blood_butcherer = false;
@@ -21037,7 +21042,7 @@ fn thrust_stab_tick(
     let (loc, _rot) = crate::player::thrust_item_placement(
         p.x,
         p.y,
-        crate::player::WIDTH,
+        p.width,
         p.facing as f32,
         remaining,
         frame_w,
@@ -21064,7 +21069,7 @@ fn thrust_stab_tick(
     let (pcx, _) = p.center();
     let melee_pen = p.get_armor_penetration(true);
     let (ppx, ppy, ppw, pph, pfacing) =
-        (p.x, p.y, crate::player::WIDTH, p.height, p.facing);
+        (p.x, p.y, p.width, p.height, p.facing);
     let (kill_guide, kill_clothier) = p.doll_flags();
     let dont_hurt_critters = p.dont_hurt_critters;
     let hits_town_npc = matches!(held.kind, 5129 | 3351);
@@ -38615,7 +38620,7 @@ mod use_loop_tests {
     /// A staged world for the sentry landing scan: 64 wide, a solid floor row
     /// at `floor_y`, the player + camera + cursor near column 30. W4-a8: the
     /// fixtures park the cursor OUT of the tile reach — the sentry use-start
-    /// (`Player.cs:42733`) and `PickSentryLandingSpot` (`:50135-50153`) carry
+    /// (`Player.cs:43143`) and `PickSentryLandingSpot` (`:50135-50153`) carry
     /// no reach gate. The cursor's world point is returned for the assertions.
     fn sentry_app(item: u16, floor_y: i32, cursor_dy: f32) -> (crate::app::App, Vec2) {
         let mut w = tr_core::World::new("t".into(), 64, 800);
@@ -38653,7 +38658,7 @@ mod use_loop_tests {
     /// One fresh press of the held sentry staff. The press edge arms the
     /// prior-frame release (`mine_released = true`, `mine_prev_down = false`)
     /// — the sentry staves are NOT autoReuse, so the fire gate reads
-    /// `controlUseItem && releaseUseItem` (`Player.cs:42733`); the
+    /// `controlUseItem && releaseUseItem` (`Player.cs:43143`); the
     /// `sentry_use_tests` fixture's latch, transplanted.
     fn sentry_fire(app: &mut crate::app::App) {
         app.mine_down = true;
@@ -38671,7 +38676,7 @@ mod use_loop_tests {
     #[test]
     fn i25_the_frost_hydra_lands_above_the_floor_with_the_ai0_seed() {
         // W4-a8: the cursor parks OUT of the tile reach (row 287) — the
-        // sentry arm has no reach gate (`Player.cs:42733`/`:50135-50153`).
+        // sentry arm has no reach gate (`Player.cs:43143`/`:50135-50153`).
         let (mut app, cursor) = sentry_app(1572, 300, -160.0); // cursor row 287, floor 300
         app.player.as_mut().unwrap().minion_damage = 2.0;
         sentry_fire(&mut app);
@@ -38687,14 +38692,14 @@ mod use_loop_tests {
         assert_eq!(p.pos.y, 299.0 * 16.0 - 24.0 - 37.0, "one row above the floor, centred");
         assert_eq!(p.pos.x, cursor.x - 40.0, "the cursor X, centred (80/2)");
         assert_eq!((p.vel.x, p.vel.y), (0.0, 15.0), "the vy = 15 drop");
-        assert_eq!(p.ai[0], 60.0, "the Frost Hydra ai0 seed (`:48198`)");
+        assert_eq!(p.ai[0], 60.0, "the Frost Hydra ai0 seed (`:48759`)");
         assert_eq!(p.damage, 200, "the SCALED damage (100 * 2)");
-        assert_eq!(p.original_damage, 100, "the UNSCALED originalDamage (`:48209`)");
+        assert_eq!(p.original_damage, 100, "the UNSCALED originalDamage (`:48771`)");
         assert!(p.sentry, "the sentry identification");
     }
 
     /// S1-P-i25 round 2 — the Houndius Shootius (5119 → 966) seeds `ai0 = 90`
-    /// (`:48200-48201`) and lands above the floor like the Hydra.
+    /// (`:48762-48763`) and lands above the floor like the Hydra.
     #[test]
     fn i25_the_houndius_seeds_ai0_90() {
         let (mut app, _cursor) = sentry_app(5119, 300, -160.0);
@@ -38705,13 +38710,13 @@ mod use_loop_tests {
             .iter()
             .find(|s| s.active && s.kind == 966)
             .expect("the Houndius spawned");
-        assert_eq!(p.ai[0], 90.0, "the Houndius ai0 seed (`:48201`)");
+        assert_eq!(p.ai[0], 90.0, "the Houndius ai0 seed (`:48763`)");
         assert_eq!(p.vel.y, 15.0, "the vy = 15 drop");
         assert_eq!(p.pos.y, 299.0 * 16.0 - 24.0 - 30.0, "above the floor, centred (60/2)");
     }
 
     /// S1-P-i25 round 2 — the Rainbow Crystal (3571 → 643) SKIPS the landing
-    /// scan (`:49527`'s `num`): it lands at the cursor ROW even with solid
+    /// scan (`:50137`'s `num`): it lands at the cursor ROW even with solid
     /// floor below, `ai0 = 0`, `vy = 15`.
     #[test]
     fn i25_the_rainbow_crystal_skips_the_scan_to_the_cursor_row() {
@@ -38734,7 +38739,7 @@ mod use_loop_tests {
     }
 
     /// S1-P-i25 round 2 — the Dead Cells Barnacle (5463 → 1025) lands at the
-    /// cursor's exact world Y with `vy = 0` (`:48203-48206`), `ai0 = 0`.
+    /// cursor's exact world Y with `vy = 0` (`:48765-48767`), `ai0 = 0`.
     #[test]
     fn i25_the_barnacle_lands_at_the_cursor_row_with_zero_velocity() {
         let (mut app, cursor) = sentry_app(5463, 300, -160.0);
@@ -39172,7 +39177,7 @@ mod sentry_use_tests {
     }
 
     /// The DD2 use gate refuses before any tier is downed and outside the
-    /// event (`:52739-52746`): no swing, no spawn, no crystal payment. A
+    /// event (`:52743-52746`): no swing, no spawn, no crystal payment. A
     /// downed tier opens it (the resting spot's tile-above is clear air).
     #[test]
     fn the_dd2_popper_refuses_without_a_downed_tier() {
@@ -40087,7 +40092,7 @@ mod item_mechanics {
         let (sw, sh) = app.screen_size();
         app.mouse_pos = Vec2::new(sw * 0.5 + 80.0, sh * 0.5);
         app.mine_down = true;
-        // The press edge (`Player.cs:42733`'s `controlUseItem && releaseUseItem`):
+        // The press edge (`Player.cs:43143`'s `controlUseItem && releaseUseItem`):
         // the non-autoReuse thrown kinds (the shuriken, the waters, the
         // grenades, …) only fire on a FRESH press — the previous frame must
         // read released-and-not-down, or `throw_ready` refuses the first
@@ -40102,7 +40107,7 @@ mod item_mechanics {
     // WRITTEN NOT RUN (code-only swarm). The P1 census bug: the old heal arm
     // computed `sick` but never read it and ran on every `mine_down` tick —
     // holding LMB drained the whole stack and re-armed buff 21 forever. The
-    // fix gates the consumable arms on the `Player.cs:42733` press edge
+    // fix gates the consumable arms on the `Player.cs:43143` press edge
     // (`controlUseItem && releaseUseItem && itemAnimation == 0`) and routes
     // the drink through `potions::use_potion_item` (the `:52878` sickness
     // gate reads `potionDelay`, not the buff slot).
@@ -40276,7 +40281,7 @@ mod item_mechanics {
     /// W4-d17 SEAL (f40 correction 1, exact-centre) — both release spawns
     /// take the C# `pointPosition` (the rotated mount anchor, no `+dir*10`
     /// lead) and `NewProjectile` centres the box (`Projectile.cs:
-    /// 10876-10877`): every dove's and the lantern's box CENTRE lands on
+    /// 10943-10944`): every dove's and the lantern's box CENTRE lands on
     /// the player centre exactly. The 851/855 rows are LIVE on this branch
     /// (d17's own machine commits) — the geometry pins directly.
     #[test]
@@ -40296,7 +40301,7 @@ mod item_mechanics {
                 assert!(
                     (s.pos.x + s.w * 0.5 - pcx).abs() < 1e-3
                         && (s.pos.y + s.h * 0.5 - pcy).abs() < 1e-3,
-                    "{kind}: exact-centre spawn (:48963/:50047 + :10876)"
+                    "{kind}: exact-centre spawn (:48963/:50047 + :10943)"
                 );
             }
         }
@@ -40367,7 +40372,7 @@ mod item_mechanics {
         );
         // The spawn Y is the upper third, passed as a CENTRE to NewProjectile
         // (`Player.cs:47725`); the C# then applies `position.Y = Y -
-        // height*0.5` (`Projectile.cs:10876-10877`, c0464 B10). The port's
+        // height*0.5` (`Projectile.cs:10943-10944`, c0464 B10). The port's
         // seam takes the top-left, so the stored y is the centre minus half
         // the projectile height.
         let expected_y = py + (ph as i32 / 3) as f32 - shot.h * 0.5;
@@ -40395,7 +40400,8 @@ mod item_mechanics {
     }
 
     /// The water bottles carry no `ranged` flag, so they skip the not-consume
-    /// roll chain and always consume (`Item.cs:6285-6318`, `Player.cs:43283`).
+    /// roll chain and always consume (`Player.cs:43694-43712`: the roll chain
+    /// gates on `item.ranged`, which the water bottles never set; `Item.cs:5454-5468`).
     #[test]
     fn s1_p_i28_holy_water_always_consumes() {
         let mut app = thrown_app(422, 3);
@@ -40476,7 +40482,7 @@ mod s1_p_i08_throw_tests {
         };
         app.mine_down = true;
         // The press edge: the non-autoReuse boomerangs fire on it
-        // (`Player.cs:42733`'s `controlUseItem && releaseUseItem`).
+        // (`Player.cs:43143`'s `controlUseItem && releaseUseItem`).
         app.mine_prev_down = false;
         app.mine_released = true;
         let (sw, sh) = app.screen_size();
@@ -40534,7 +40540,7 @@ mod s1_p_i08_throw_tests {
     fn s1_p_i08_the_throw_spawns_at_the_exact_center() {
         // `Player.cs:47693` + `:50047`: `pointPosition = RotatedRelativePoint
         // (MountedCenter)` — the player center with no rotation/mount
-        // offsets; `NewProjectile` centers the box on it (`:10876-10877`).
+        // offsets; `NewProjectile` centers the box on it (`:10943-10944`).
         // The old generic arm spawned at center + dir * 10.
         let mut app = boomerang_app(284, "Wooden Boomerang");
         fire_once(&mut app);
@@ -40717,7 +40723,7 @@ mod s1_p_i08_throw_tests {
         // PER HIT in `Damage_PVE_Inner` (`Projectile.cs:12883-12917`) on the
         // `UpdateProjectiles` stream — `ItemCheck_Shoot`'s generic tail
         // (`Player.cs:50047`) carries no crit roll (the only throw-time
-        // crit in the shoot path is the Zenith's melee arm, `:48859`).
+        // crit in the shoot path is the one `Next(100) < meleeCrit` arm, `:49457`).
         // S1-P-i11 moved the port's spawn-time roll to the hit; the i08
         // witness's "one crit draw" pinned the pre-i11 deviation. Two
         // identical seeds give byte-equal spawns; the stream is untouched.
@@ -40860,7 +40866,7 @@ mod s1_p_i08_throw_tests {
     #[test]
     fn a_buff_potion_press_grants_its_buff_through_sickness() {
         // Ironskin 292 (buffType 5, buffTime 28800): NOT potion-flagged, so
-        // the sickness clock does not gate it (`Item.cs:4858-4871`).
+        // the sickness clock does not gate it (`Item.cs:4281-4292`).
         let mut app = potion_press_app(292, 3);
         app.player.as_mut().unwrap().potion_delay = 3000;
         update_editing(&mut app, 1.0 / 60.0, DRINK_SCREEN);

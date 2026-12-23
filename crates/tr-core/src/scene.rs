@@ -2837,6 +2837,15 @@ pub enum FilterId {
     /// `Filters.Scene["Noir"]` (`:29`); monolith-gated (`metrics.noir_monolith`,
 /// tile 725 with `frame_y >= 54`; `SceneState.cs:126`).
     Noir,
+    /// `Filters.Scene["Sepia"]` (`:28`, `SepiaScreenShaderData`),
+    /// `EffectPriority.Medium`; `SceneState.cs:125`.
+    Sepia,
+    /// `Filters.Scene["CRT"]` (`:47`), `EffectPriority.VeryHigh`;
+    /// `SceneState.cs:127`.
+    Crt,
+    /// `Filters.Scene["Test2"]` (`:46`), `EffectPriority.VeryHigh`;
+    /// `SceneState.cs:128`.
+    Test2,
     /// `Filters.Scene["Sandstorm"]` — the foreground Filter (`:30-31`).
     Sandstorm,
     /// `Overlays.Scene["Sandstorm"]` — the background overlay twin (`:32-33`).
@@ -2872,10 +2881,13 @@ pub enum FilterId {
 impl FilterId {
     /// The board set, in `ScreenEffectInitializer.Load` order (the inert
     /// tower/monolith/MoonLord ids appended last).
-    pub const ALL: [FilterId; 13] = [
+    pub const ALL: [FilterId; 16] = [
         FilterId::Graveyard,
         FilterId::BloodMoon,
         FilterId::Noir,
+        FilterId::Sepia,
+        FilterId::Crt,
+        FilterId::Test2,
         FilterId::Sandstorm,
         FilterId::SandstormOverlay,
         FilterId::Blizzard,
@@ -2900,10 +2912,13 @@ impl FilterId {
     /// The post-pass competitors — the `Filters.Scene` entries only. The
     /// overlays render inside the scene (vanilla `RenderLayers.Landscape`),
     /// never in `FilterManager.EndCapture`.
-    pub const FILTERS: [FilterId; 5] = [
+    pub const FILTERS: [FilterId; 8] = [
         FilterId::Graveyard,
         FilterId::BloodMoon,
         FilterId::Noir,
+        FilterId::Sepia,
+        FilterId::Crt,
+        FilterId::Test2,
         FilterId::Sandstorm,
         FilterId::Blizzard,
     ];
@@ -2914,6 +2929,9 @@ impl FilterId {
             FilterId::Graveyard => "Graveyard",
             FilterId::BloodMoon => "BloodMoon",
             FilterId::Noir => "Noir",
+            FilterId::Sepia => "Sepia",
+            FilterId::Crt => "CRT",
+            FilterId::Test2 => "Test2",
             FilterId::Sandstorm => "Sandstorm",
             FilterId::SandstormOverlay => "SandstormOverlay",
             FilterId::Blizzard => "Blizzard",
@@ -2931,14 +2949,18 @@ impl FilterId {
     /// (`ScreenEffectInitializer.cs:25-39`).
     pub fn priority(self) -> EffectPriority {
         match self {
-            FilterId::Graveyard | FilterId::BloodMoon | FilterId::Noir => EffectPriority::Medium,
+            FilterId::Graveyard | FilterId::BloodMoon | FilterId::Noir | FilterId::Sepia => {
+                EffectPriority::Medium
+            }
             FilterId::Sandstorm
             | FilterId::SandstormOverlay
             | FilterId::Blizzard
             | FilterId::BlizzardOverlay => EffectPriority::High,
             // `ScreenEffectInitializer.cs:40-41`.
             FilterId::HeatDistortion => EffectPriority::Low,
-            FilterId::WaterDistortion => EffectPriority::VeryHigh,
+            FilterId::WaterDistortion | FilterId::Crt | FilterId::Test2 => {
+                EffectPriority::VeryHigh
+            }
             // `:23` — the MoonLordScreenShaderData shake row.
             FilterId::MoonLordShake => EffectPriority::VeryHigh,
             // The tower rows (`FilterTower`, High) and the monolith
@@ -3015,7 +3037,7 @@ impl Default for FilterSlot {
 /// filter per frame — vanilla's stacking collapses to the last entry).
 #[derive(Debug)]
 pub struct FilterBoard {
-    slots: [FilterSlot; 13],
+    slots: [FilterSlot; 16],
     /// `FilterManager._activeFilters` (`FilterManager.cs:13`): the live
     /// `Filters.Scene` list in its exact insertion order (`OnActivate`
     /// `:44-81`, removed by `Update` `:117-124`). Overlays live in
@@ -3435,6 +3457,92 @@ pub fn noir_intensity(
     let base = remap(brightness, 0.5, 0.1, 0.0, 0.2);
     let deep = lerp(0.1, base, surface_leg);
     lerp(deep, 0.15, underworld_leg)
+}
+
+/// `Utils.GetDayTimeAs24FloatStartingFromMidnight` (`Utils.cs:770-777`).
+fn day_time_as_24(time: f32, day_time: bool) -> f32 {
+    if day_time {
+        4.5 + (time / 54000.0) * 15.0
+    } else {
+        19.5 + (time / 32400.0) * 9.0
+    }
+}
+
+/// `Utils.GetDayTimeAsDirectionIn24HClock` (`Utils.cs:784-787`):
+/// `new Vector2(0, -1).RotatedBy(t / 24 * 2π)` -> `(sin, -cos)`.
+fn day_time_direction(t: f32) -> [f32; 2] {
+    let a = t / 24.0 * std::f32::consts::TAU;
+    [a.sin(), -a.cos()]
+}
+
+/// `SepiaScreenShaderData.Update` (`SepiaScreenShaderData.cs:14-64`): the
+/// Sepia filter's per-frame `(color, intensity, progress)`. The caller's
+/// `view_center_tile_y` is `(Main.screenPosition.Y + Main.screenHeight / 2) / 16`,
+/// `world_time` is `Main.time`; `moon_phase == 0` is `MoonPhase.Full`. The
+/// `Main.starGame` override (`:26-34`) is not ported (no `starsHit` state).
+pub fn sepia_shader_params(
+    view_center_tile_y: f32,
+    world_surface: f32,
+    cloud_alpha: f32,
+    day_time: bool,
+    world_time: f32,
+    moon_phase: i32,
+    blood_moon: bool,
+) -> ([f32; 3], f32, f32) {
+    let num = 1.0 - smooth_step(world_surface, world_surface + 30.0, view_center_tile_y);
+    let vector = [0.191, -0.054, -0.221];
+    let mut value = vector;
+    let value2 = [vector[0] * 0.5, vector[1] * 0.5, vector[2] * 0.5];
+    let value3 = [0.0, -0.03, 0.15];
+    let value4 = [-0.11, 0.01, 0.16];
+    let dir = day_time_direction(day_time_as_24(world_time, day_time));
+    let dir2 = day_time_direction(4.5);
+    let dir3 = day_time_direction(0.0);
+    let dot = |a: [f32; 2], b: [f32; 2]| a[0] * b[0] + a[1] * b[1];
+    let from_value = dot(dir, dir3);
+    let from_value2 = dot(dir, dir2);
+    let mut nightlight_power = remap(from_value, -0.2, 0.1, 0.0, 1.0);
+    let mut daylight_power = remap(from_value, 0.1, -1.0, 0.0, 1.0);
+    let mut dawn_power = remap(from_value2, 0.66, 1.0, 0.0, 1.0);
+    let mut moon_power = 0.0;
+    if !day_time {
+        let mut n = (world_time / 32400.0) * 2.0;
+        if n > 1.0 {
+            n = 2.0 - n;
+        }
+        moon_power = remap(n, 0.0, 0.25, 0.0, 1.0);
+    }
+    let mut num2 = nightlight_power * 0.13;
+    if !day_time {
+        if moon_phase == 0 {
+            value = [-0.19, 0.01, 0.22];
+            num2 += 0.07 * moon_power;
+        }
+        if blood_moon {
+            value = [0.2, -0.1, -0.221];
+            num2 = 0.2;
+        }
+    }
+    nightlight_power *= num;
+    daylight_power *= num;
+    moon_power *= num;
+    dawn_power *= num;
+    let intensity = 1.4 - daylight_power * 0.2;
+    let mut progress = 0.3 - num2 * nightlight_power;
+    progress = lerp(progress, 0.1, cloud_alpha);
+    progress = lerp(progress, 0.2, 1.0 - num);
+    let vlerp = |a: [f32; 3], b: [f32; 3], t: f32| {
+        [
+            lerp(a[0], b[0], t),
+            lerp(a[1], b[1], t),
+            lerp(a[2], b[2], t),
+        ]
+    };
+    let mut color = vlerp(vector, value, moon_power);
+    color = vlerp(color, value3, dawn_power);
+    color = vlerp(color, value4, cloud_alpha);
+    color = vlerp(color, value2, 1.0 - num);
+    (color, intensity, progress)
 }
 
 /// `SceneState.cs:149-151`: the Noir dither offset re-rolls from
