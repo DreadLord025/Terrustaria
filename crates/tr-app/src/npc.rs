@@ -4932,8 +4932,9 @@ pub struct Npc {
     /// [`NpcKind::lava_immune`]; the aiStyle-112 FairyCritter arm rewrites it
     /// per state (`NPC.cs:48671` entry true, `:48694`/`:48735` state-0/1
     /// false) and `lava_collision_combat` reads it. The ore-slime branch's
-    /// `lavaImmune = true` (`AI_001_Slimes`, `NPC.cs:61408-61410`) has no
-    /// producer yet (ANALYSIS).
+    /// `lavaImmune = true` (`AI_001_Slimes`, `NPC.cs:61408-61410`) is
+    /// written by `npc_ai_slime.rs`'s `364 | 1104 | 365 | 1105 | 366 | 1106`
+    /// arm.
     pub live_lava_immune: bool,
     /// `NPC.reflectsProjectiles` (`NPC.cs:6593`): the FTW-only spin arms,
     /// the Mech Queen and the Solar Selenian's dive (`update_solar_selenian`)
@@ -7675,8 +7676,9 @@ impl Npc {
                 NpcKind::SleepingAngler => 0.9,
                 // 535 Spike Slime 1.1 (`NPC.cs:15833`).
                 NpcKind::SlimeSpiked => 1.1,
-                // 666 Vile Spit (EoW) 0.9 (`NPC.cs:17418`).
-                NpcKind::VileSpitEaterOfWorlds => 0.9,
+                // 666 Vile Spit (EoW) 0.9 (`NPC.cs:17418`); the port-local
+                // `VileSpitEoW` alias (also 666, `:17475`) shares the row.
+                NpcKind::VileSpitEaterOfWorlds | NpcKind::VileSpitEoW => 0.9,
                 _ => 1.0,
             });
         // I4-4: the C# `SetDefaults` tail (`NPC.cs:17810-17811`) scales
@@ -46535,9 +46537,9 @@ impl Npc {
             player.get_armor_penetration(false),
             0.0,
             self.defense(),
-            self.buffs.has_buff(69),
-            self.buffs.has_buff(36),
-            self.buffs.has_buff(203),
+            self.last_buff_flags.ichor,
+            self.last_buff_flags.broken_armor,
+            self.last_buff_flags.betsys_curse,
         )
     }
 
@@ -83131,6 +83133,8 @@ mod f506_tests {
         let spit_alias = Npc::new(NpcKind::VileSpitEoW, 0.0, 0.0, 1, 0.0);
         assert_eq!(spit_alias.alpha, 80);
         assert_eq!(spit_alias.alpha, spit.alpha);
+        assert_eq!(spit_alias.scale, 0.9);
+        assert_eq!(spit_alias.scale, spit.scale);
         let lace = Npc::new(NpcKind::PrismaticLacewing, 0.0, 0.0, 1, 0.0);
         let lace_alias = Npc::new(NpcKind::EmpressButterfly, 0.0, 0.0, 1, 0.0);
         assert_eq!(lace_alias.knock_back_resist(), lace.knock_back_resist());

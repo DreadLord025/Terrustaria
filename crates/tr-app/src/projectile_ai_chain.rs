@@ -118,6 +118,36 @@ pub(crate) struct ChainTick {
     pub dummy_item_time: Option<i32>,
 }
 
+/// The owner box `Main.player[owner]` the style-13 machine reads: built
+/// from the live `Player` for the local owner, from the synced peer
+/// snapshot for a foreign one (Audit 4 c16107).
+#[derive(Clone, Copy)]
+pub(crate) struct ChainOwner {
+    pub x: f32,
+    pub y: f32,
+    pub width: i32,
+    pub height: i32,
+    pub dead: bool,
+    pub center: (f32, f32),
+    pub mounted_center: (f32, f32),
+    pub gfx_off_y: f32,
+}
+
+impl ChainOwner {
+    pub(crate) fn of_player(pl: &Player) -> Self {
+        ChainOwner {
+            x: pl.x,
+            y: pl.y,
+            width: pl.width as i32,
+            height: pl.height as i32,
+            dead: pl.dead,
+            center: pl.center(),
+            mounted_center: pl.mounted_center(),
+            gfx_off_y: pl.gfx_off_y,
+        }
+    }
+}
+
 /// One aiStyle-13 tick: the AI body + the blocked-move response + the
 /// free integration + the outbound direction flip. `control_use_item`
 /// is the raw use button (`Player.controlUseItem`, the flail seam's
@@ -125,10 +155,13 @@ pub(crate) struct ChainTick {
 /// (`player.HeldItem.shoot`); `remix` is `Main.remixWorld` (the 273's
 /// flip threshold). `None` player kills the orphan (the C# reads
 /// `Main.player[owner]` unconditionally — the ai_drill guard).
+/// `remote_owner` carries the synced peer's `Main.player[owner]` box for
+/// a foreign-owned chain (`player` is then `None`, Audit 4 c16107).
 pub(crate) fn chain_step(
     p: &mut Projectile,
     world: &mut World,
     player: Option<&Player>,
+    remote_owner: Option<ChainOwner>,
     control_use_item: bool,
     held_shoot: Option<u16>,
     remix: bool,
@@ -138,11 +171,15 @@ pub(crate) fn chain_step(
     dust_ctx: &SpawnCtx,
 ) -> ChainTick {
     let mut tick = ChainTick::default();
-    let Some(pl) = player else {
-        p.kill_time_left = p.time_left;
-        p.active = false;
-        p.time_left = 0;
-        return tick;
+    let owner = match (player, remote_owner) {
+        (Some(pl), _) => ChainOwner::of_player(pl),
+        (None, Some(remote)) => remote,
+        (None, None) => {
+            p.kill_time_left = p.time_left;
+            p.active = false;
+            p.time_left = 0;
+            return tick;
+        }
     };
     // `:16775` — wetVelocity starts as the PRE-AI velocity snapshot.
     let wet_vel_start = p.vel;
@@ -150,14 +187,14 @@ pub(crate) fn chain_step(
     // `projectile_ai_boulder` convention): written back before the return.
     let mut gen_rng = world.frame_rng.clone();
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
-    let (pcx, pcy) = pl.center();
+    let (pcx, pcy) = owner.center;
     // `:24868-24877` — flag6 = dead || the 2000-px leash. `Kill(); return;`
     // leaves only AI(): `Update` still runs `HandleMovement` (`:17025`) and
     // `UpdatePosition` (`:19878`) before the `!active` gate (`:17037`), so
     // this sets the kill state and skips only the rest of the AI body.
     let leash = Vec2::new(pcx - center.x, pcy - center.y).length() > 2000.0;
     let mut killed = false;
-    if pl.dead || leash {
+    if owner.dead || leash {
         p.kill_time_left = p.time_left;
         p.active = false;
         p.time_left = 0;
@@ -179,8 +216,8 @@ pub(crate) fn chain_step(
     }
     // `:24906-24909` — vector12 / num113 / num114 / num115: the owner
     // delta off the INTEGER player box halves.
-    let mut dx = pl.x + (pl.width as i32 / 2) as f32 - center.x;
-    let mut dy = pl.y + (pl.height as i32 / 2) as f32 - center.y;
+    let mut dx = owner.x + (owner.width / 2) as f32 - center.x;
+    let mut dy = owner.y + (owner.height / 2) as f32 - center.y;
     let mut dist = (dx * dx + dy * dy).sqrt();
     // `:24910-24913` — the harpoon's button-release flip.
     if p.kind == HARPOON && p.ai[1] > 10.0 && !control_use_item {
@@ -295,10 +332,10 @@ pub(crate) fn chain_step(
     // (AI_AdjustPlayerItemRotationToFaceProjectile, `:22655-22680`).
     if p.kind == HARPOON {
         if p.ai[0] == 0.0 {
-            tick.item_rotation = adjust_item_rotation(p, pl, held_shoot, center, 50.0);
+            tick.item_rotation = adjust_item_rotation(p, &owner, held_shoot, center, 50.0);
         }
     } else if matches!(p.kind, GOLEM_FIST | CHAIN_KNIFE | CHAIN_GUILLOTINE | BOXING_GLOVE) {
-        tick.item_rotation = adjust_item_rotation(p, pl, held_shoot, center, 0.0);
+        tick.item_rotation = adjust_item_rotation(p, &owner, held_shoot, center, 0.0);
     }
     }
     }
@@ -651,7 +688,7 @@ fn hit_tiles_in_a_circle_dust(
 /// minSpeed dead zone. `None` = no write (the C#'s early returns).
 fn adjust_item_rotation(
     p: &Projectile,
-    pl: &Player,
+    pl: &ChainOwner,
     held_shoot: Option<u16>,
     center: Vec2,
     min_speed: f32,
@@ -667,7 +704,7 @@ fn adjust_item_rotation(
         return None;
     }
     // `:22669-22670` — the MountedCenter aim (+ gfxOffY on Y).
-    let (mx, my) = pl.mounted_center();
+    let (mx, my) = pl.mounted_center;
     let x = mx - center.x;
     let y = my + pl.gfx_off_y - center.y;
     // `:22671-22678` — the minSpeed dead zone, then the left-side flip.
@@ -734,7 +771,7 @@ mod tests {
             screen_size: Vec2::new(world.width as f32 * 16.0, world.height as f32 * 16.0),
             ..Default::default()
         };
-        chain_step(p, world, pl, use_item, held, remix, &mut rng, 0, &mut dust, &ctx)
+        chain_step(p, world, pl, None, use_item, held, remix, &mut rng, 0, &mut dust, &ctx)
     }
 
     #[test]
@@ -1073,7 +1110,7 @@ mod tests {
                 screen_size: Vec2::new(w.width as f32 * 16.0, w.height as f32 * 16.0),
                 ..Default::default()
             };
-            chain_step(p, w, Some(&pl), true, None, false, rng, 0, &mut dust, &ctx)
+            chain_step(p, w, Some(&pl), None, true, None, false, rng, 0, &mut dust, &ctx)
         };
         // Air tick: the tile probe leaves the velocity unchanged → no flag.
         let mut w = air_world();

@@ -505,6 +505,9 @@ pub(crate) fn sphere_pulse(
     dust: &mut DustPool,
     dust_ctx: &SpawnCtx,
 ) {
+    // `:31133-31153` — the tracked-cue decay on `localAI[0]`'s handle (c16068):
+    // `GetActiveSound` null → `SlotId.Invalid`, else Volume −0.05 / stop at 0.
+    p.wants_tracked = Some(crate::projectile::ProjTrackedCue::TrackedVolumeDecay { idx: 0 });
     // `:30687-30711` — the fade: ai[1] == 1 (the 442's Kill pulled it in)
     // ramps alpha +51 to the 255 kill; otherwise the −50 fade-in.
     if p.ai[1] == 1.0 {

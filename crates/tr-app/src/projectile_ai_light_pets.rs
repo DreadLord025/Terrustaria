@@ -97,7 +97,23 @@ fn new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
 /// unconditionally); `None` kills the orphan (the `ai_drill` guard).
 #[allow(dead_code)] // test-only legacy mirror: the live arm calls `light_pet_step_dust`
 pub(crate) fn light_pet_step(p: &mut Projectile, player: Option<&Player>, rng: &mut dyn DropRng) {
-    light_pet_step_inner(p, player, rng, None);
+    light_pet_step_inner(p, player, None, rng, None);
+}
+
+/// The owner state `AI_011` reads (`Main.player[owner]`): the live `Player`
+/// for the local owner, the synced peer snapshot for a foreign one
+/// (Audit 4 c16107).
+pub(crate) struct LightPetOwner {
+    pub x: f32,
+    pub y: f32,
+    pub width: i32,
+    pub height: i32,
+    pub dead: bool,
+    /// `Player.petFlags[kind]` (`:24415-24439`); a synced foreign pet keeps
+    /// its owner buff (`true`).
+    pub pet_flag: bool,
+    pub control_up: bool,
+    pub control_down: bool,
 }
 
 /// The live-dust form of the aiStyle-11 tick: the 1-in-6 fairy puff is
@@ -116,22 +132,51 @@ pub(crate) fn light_pet_step_dust(
     dust: &mut DustPool,
     ctx: &SpawnCtx,
 ) {
-    light_pet_step_inner(p, player, rng, Some((world, dust, ctx)));
+    light_pet_step_inner(p, player, None, rng, Some((world, dust, ctx)));
+}
+
+/// Live-dispatch form with the foreign owner's synced snapshot
+/// (`Main.player[owner]` when `owner != Main.myPlayer`, Audit 4 c16107).
+pub(crate) fn light_pet_step_dust_owned(
+    p: &mut Projectile,
+    player: Option<&Player>,
+    remote_owner: Option<LightPetOwner>,
+    rng: &mut dyn DropRng,
+    world: &World,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+) {
+    light_pet_step_inner(p, player, remote_owner, rng, Some((world, dust, ctx)));
 }
 
 fn light_pet_step_inner(
     p: &mut Projectile,
     player: Option<&Player>,
+    remote_owner: Option<LightPetOwner>,
     rng: &mut dyn DropRng,
     dust_seam: Option<(&World, &mut DustPool, &SpawnCtx)>,
 ) {
-    let Some(pl) = player else {
-        // No owner resolved — the C# cannot read `Main.player[owner]`;
-        // the port's orphan guard (the ai026_a dead-owner precedent).
-        p.kill_time_left = p.time_left;
-        p.active = false;
-        p.time_left = 0;
-        return;
+    let kind = p.kind;
+    let owner = match (player, remote_owner) {
+        (Some(pl), _) => LightPetOwner {
+            x: pl.x,
+            y: pl.y,
+            width: pl.width as i32,
+            height: pl.height as i32,
+            dead: pl.dead,
+            pet_flag: pl.pet_flags[usize::from(kind)],
+            control_up: pl.control_up,
+            control_down: pl.control_down,
+        },
+        (None, Some(remote)) => remote,
+        (None, None) => {
+            // No owner resolved — the C# cannot read `Main.player[owner]`;
+            // the port's orphan guard (the ai026_a dead-owner precedent).
+            p.kill_time_left = p.time_left;
+            p.active = false;
+            p.time_left = 0;
+            return;
+        }
     };
     // `:24591` — `flag5 = type == 72 || type == 86 || type == 87`.
     let fairy = matches!(p.kind, BLUE_FAIRY | PINK_FAIRY | GREEN_FAIRY);
@@ -197,11 +242,11 @@ fn light_pet_step_inner(
     // `:24415-24439` — the keep-alive pin (the AFFIRMATIVE flag read —
     // the buff pass re-grants `pet_flags[kind]` every tick; a lapsed
     // buff leaves it false and the 2-tick life runs out).
-    if pl.pet_flags[usize::from(p.kind)] {
+    if owner.pet_flag {
         p.time_left = 2;
     }
     // `:24440-24499` — the follow block / the dead-owner kill.
-    if pl.dead {
+    if owner.dead {
         // `:24498` — `this.Kill()`. `Update` does not stop at the kill: it
         // still runs the free-move `UpdatePosition` step (`:17015` →
         // `:20445`) and the `AutomaticallyChangesDirection` write
@@ -221,19 +266,19 @@ fn light_pet_step_inner(
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
     // `:24448-24449` — the owner centre: `(float)(width / 2)` is the
     // C# INTEGER division of the int box (20/2 = 10, 42/2 = 21).
-    let mut dx = pl.x + (pl.width as i32 / 2) as f32 - center.x;
-    let mut dy = pl.y + (pl.height as i32 / 2) as f32 - center.y;
+    let mut dx = owner.x + (owner.width / 2) as f32 - center.x;
+    let mut dy = owner.y + (owner.height / 2) as f32 - center.y;
     // `:24450-24451` — num86 = 800 (the teleport), num87 = 70 (the band).
     let teleport_range = 800.0;
     let mut band = 70.0;
     if p.kind == SHADOW_ORB {
         // `:24452-24466` — the orb's controlUp/controlDown target shift.
-        if pl.control_up {
-            dy = pl.y - 40.0 - center.y;
+        if owner.control_up {
+            dy = owner.y - 40.0 - center.y;
             dx -= 6.0;
             band = 4.0;
-        } else if pl.control_down {
-            dy = pl.y + pl.height + 40.0 - center.y;
+        } else if owner.control_down {
+            dy = owner.y + owner.height as f32 + 40.0 - center.y;
             dx -= 6.0;
             band = 4.0;
         }
@@ -248,8 +293,8 @@ fn light_pet_step_inner(
     if dist > teleport_range {
         // `:24473-24477` — the teleport onto the owner centre, the box
         // halves INTEGER-divided (`(float)(base.width / 2)`).
-        p.pos.x = pl.x + (pl.width as i32 / 2) as f32 - (p.w as i32 / 2) as f32;
-        p.pos.y = pl.y + (pl.height as i32 / 2) as f32 - (p.h as i32 / 2) as f32;
+        p.pos.x = owner.x + (owner.width / 2) as f32 - (p.w as i32 / 2) as f32;
+        p.pos.y = owner.y + (owner.height / 2) as f32 - (p.h as i32 / 2) as f32;
     } else if dist > band {
         // `:24478-24490` — the normalized seek at num83, the fairy-only
         // overshoot cap to num89 = dist − band.

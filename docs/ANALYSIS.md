@@ -13521,6 +13521,21 @@ Deviations:
   `ResetNPCSlotData` (`:609-618`). After a compaction a live local-immunity
   entry may point one slot off for at most its remaining cooldown вЂ” revisit
   with the data-oriented NPC slots (M4 plan).
+- **`AI_136_BetsyBreath`'s `ai[1]` host link indexes the compacted NPC
+  `Vec`, not a fixed `Main.npc` slot** (`Projectile.cs:69849-69860`): the C#
+  guard `ai[1] < 0f || ai[1] > Main.maxNPCs` (200) then indexes the fixed
+  201-slot `Main.npc` array, whose slots are all pre-instantiated default
+  NPCs (`Main.cs:1724`, `:6981`), so an in-range `ai[1]` with no live host
+  (e.g. `5f` against a one-element list) still anchors the breath to that
+  slot's `Center` and never kills there. The port stores NPCs in the
+  compacted `Vec<Npc>` (`npc.rs`) and Betsy's 687 spawn stamps
+  `ai[1] = self.slot` (the compacted index), so AI_136 resolves
+  `npcs.get(host_index as usize)` and kills on a miss (`projectile.rs`'s
+  `136 =>` arm; the same stale-index caveat as NPC immunity above). The
+  `the_host_guard_kills_on_a_bad_index` witness pins this deviation
+  (`ai[1] = -1/201` kill; `ai[1] = 5` kills on the compacted miss) -- it is
+  a documented port deviation, not C# parity. Revisit with the stable-slot
+  NPC table (M4 plan).
 - **Multiplayer bookkeeping is not ported**: `ProjectileKey`/
   `slotGenerations`, `netSpam`/`netImportant` (the recycle treats every slot as
   recyclable) and the owner-sync asserts вЂ” single-player.

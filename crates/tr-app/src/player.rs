@@ -22316,9 +22316,9 @@ impl Player {
                     self.get_armor_penetration(false),
                     0.0,
                     n_def,
-                    npc.buffs.has_buff(69),
-                    npc.buffs.has_buff(36),
-                    npc.buffs.has_buff(203),
+                    npc.last_buff_flags.ichor,
+                    npc.last_buff_flags.broken_armor,
+                    npc.last_buff_flags.betsys_curse,
                 );
                 let amount = tr_core::damage::strike_npc_damage(dealt + pen, n_def, false);
                 let (immune, collision_immune) = if arm == 2 { (12, 12) } else { (10, 6) };
@@ -22793,9 +22793,9 @@ impl Player {
                     self.get_armor_penetration(false),
                     0.0,
                     n_def,
-                    npc.buffs.has_buff(69),
-                    npc.buffs.has_buff(36),
-                    npc.buffs.has_buff(203),
+                    npc.last_buff_flags.ichor,
+                    npc.last_buff_flags.broken_armor,
+                    npc.last_buff_flags.betsys_curse,
                 );
                 let amount = tr_core::damage::strike_npc_damage(dealt + pen, n_def, crit);
                 self.pending_dash_strikes.push(DashNpcStrike {
@@ -22898,9 +22898,9 @@ impl Player {
                     self.get_armor_penetration(false),
                     0.0,
                     n_def,
-                    npc.buffs.has_buff(69),
-                    npc.buffs.has_buff(36),
-                    npc.buffs.has_buff(203),
+                    npc.last_buff_flags.ichor,
+                    npc.last_buff_flags.broken_armor,
+                    npc.last_buff_flags.betsys_curse,
                 );
                 let amount = tr_core::damage::strike_npc_damage(dealt + pen, n_def, false);
                 self.pending_dash_strikes.push(DashNpcStrike {

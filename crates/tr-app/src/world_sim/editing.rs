@@ -13793,13 +13793,16 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
     }
     // B3-5 - the thorn (40) / cracked-brick (736-738) debris projectiles
     // (`WorldGen.cs:64413` / `:64468-64479`): velocity (0, 0.41), damage 20 (15 for
-    // the thorn shard).
+    // the thorn shard). Audit 4 c16115 — `NewProjectile` centres the box:
+    // subtract the spawned kind's half-box (10x10 -> i*16+3, j*16+3).
     for (bx, by, ptype) in &kill.brick_debris {
         let damage = if *ptype == 40 { 15 } else { 20 };
+        let (hw, hh) = crate::projectile::proj_data(*ptype)
+            .map_or((5.0, 5.0), |d| (d.w * 0.5, d.h * 0.5));
         let _ = app.projectiles.spawn_with_data(
             *ptype,
-            *bx as f32 * TILE_PX + 8.0,
-            *by as f32 * TILE_PX + 8.0,
+            *bx as f32 * TILE_PX + 8.0 - hw,
+            *by as f32 * TILE_PX + 8.0 - hh,
             0.0,
             0.41,
             damage,
@@ -14301,10 +14304,13 @@ pub(crate) fn replicated_break(
     if spawn_drops {
         for (bx, by, ptype) in &kill.brick_debris {
             let damage = if *ptype == 40 { 15 } else { 20 };
+            // Audit 4 c16115 — `NewProjectile` centres the box.
+            let (hw, hh) = crate::projectile::proj_data(*ptype)
+                .map_or((5.0, 5.0), |d| (d.w * 0.5, d.h * 0.5));
             let _ = app.projectiles.spawn_with_data(
                 *ptype,
-                *bx as f32 * TILE_PX + 8.0,
-                *by as f32 * TILE_PX + 8.0,
+                *bx as f32 * TILE_PX + 8.0 - hw,
+                *by as f32 * TILE_PX + 8.0 - hh,
                 0.0,
                 0.41,
                 damage,
@@ -14824,10 +14830,13 @@ fn drain_kill_side_effects(app: &mut App, kill: &edit::TileKill, key: Option<cra
     }
     for (bx, by, ptype) in &kill.brick_debris {
         let damage = if *ptype == 40 { 15 } else { 20 };
+        // Audit 4 c16115 — `NewProjectile` centres the box.
+        let (hw, hh) = crate::projectile::proj_data(*ptype)
+            .map_or((5.0, 5.0), |d| (d.w * 0.5, d.h * 0.5));
         let _ = app.projectiles.spawn_with_data(
             *ptype,
-            *bx as f32 * TILE_PX + 8.0,
-            *by as f32 * TILE_PX + 8.0,
+            *bx as f32 * TILE_PX + 8.0 - hw,
+            *by as f32 * TILE_PX + 8.0 - hh,
             0.0,
             0.41,
             damage,

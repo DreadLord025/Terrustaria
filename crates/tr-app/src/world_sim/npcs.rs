@@ -13512,7 +13512,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                     flags.storming = app.wind.storming;
                     // `Main.netMode` (`bug_net::app_net_mode`: Client 1 / Host 2):
                     // the C# town ladder gates on `Main.netMode != 1` (`NPC.cs:53752`).
-                    flags.net_mode = crate::bug_net::app_net_mode(app) as i32;
+                    flags.net_mode = crate::bug_net::role_net_mode(&app.net) as i32;
                     for n in npcs.iter_mut() {
                         // The C# gate: the block lives inside the
                         // aiStyle-7 arm; the defense reset (`NPC.cs:53613-
@@ -13647,14 +13647,13 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             }
                             n.alt_texture = new_alt;
                             if old_alt != new_alt {
-                                let mut no_sound = |_, _, _, _, _| {};
                                 let mut alt_env = crate::npc_spawn_visuals::SpawnVisualsEnv {
                                     world,
                                     dust: &mut *dust,
                                     dust_ctx: &dust_ctx,
                                     gore: &mut *gore,
                                     rng: &mut *npcs_rng,
-                                    play_sound: &mut no_sound,
+                                    play_sound: &mut |_, _, _, _, _| {},
                                 };
                                 crate::npc_spawn_visuals::make_transition_effects_for_texture_changes(
                                     &mut alt_env,

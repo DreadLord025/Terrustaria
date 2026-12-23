@@ -1045,14 +1045,14 @@ fn solid_tile_344(world: &World, x: i32, y: i32) -> bool {
     world.in_bounds(x, y) && crate::projectile::solid_tile(world, x, y)
 }
 
-/// `AI()`'s aiStyle-57 arm (`Projectile.cs:29233-29271`) — the NorthPole's
-/// snowflake (343): the 30-tick counter then the +0.25 gravity (cap 16) and
+/// `AI()`'s aiStyle-57 arm (`Projectile.cs:29233-29271`) — the NorthPoleSpear
+/// (343): the 30-tick counter then the +0.25 gravity (cap 16) and
 /// the 0.995 X friction, the rotation, the alpha-50 fade-in, and the
 /// owner-gated 344 spawn cadence (`localAI[1]` = `Next(7)` first tick, then
 /// `localAI[0]` counts to `8 + localAI[1]`, spawning 344 with damage * 0.7,
 /// knockback * 0.55, `ai1 = Next(3)`). The two `Next` draws are
 /// behaviour-feeding (the cadence + the 344 frame) — KEPT, in order.
-pub(crate) fn ai_north_pole_flake(
+pub(crate) fn ai_north_pole_spear(
     p: &mut Projectile,
     rng: &mut dyn DropRng,
     local_owner: u8,
@@ -1823,13 +1823,13 @@ mod tests {
         let mut f = spear(343, Vec2::new(1.0, 0.0));
         f.owner = 2;
         let mut frng = ScriptedRng::new(&[1, 0]);
-        let shots = ai_north_pole_flake(&mut f, &mut frng, 2);
+        let shots = ai_north_pole_spear(&mut f, &mut frng, 2);
         assert!(shots.is_empty(), "tick 1 of cadence 9");
         assert_eq!(frng.draws, vec!["range(0,7)".to_string()]);
         // Owner 0 with local_owner 2: no draw and no spawn.
         let mut f0 = spear(343, Vec2::new(1.0, 0.0));
         let mut frng0 = ScriptedRng::new(&[]);
-        let shots = ai_north_pole_flake(&mut f0, &mut frng0, 2);
+        let shots = ai_north_pole_spear(&mut f0, &mut frng0, 2);
         assert!(shots.is_empty());
         assert!(frng0.draws.is_empty(), "not the local owner → no Next(7)");
     }

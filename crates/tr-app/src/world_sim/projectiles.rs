@@ -138,6 +138,23 @@ fn apply_proj_tracked_cue(
                 }
             }
         }
+        ProjTrackedCue::TrackedVolumeDecay { idx } => {
+            // `Projectile.cs:31133-31153` (aiStyle 77): `GetActiveSound(
+            // SlotId.FromFloat(localAI[idx]))`; a sound at Volume 0 is stopped
+            // and the handle invalidated, else its Volume decays by 0.05; a
+            // null lookup stores `SlotId.Invalid` (c16068). ZERO gameplay draws.
+            let h = SlotId::from_float(p.local_ai[idx]);
+            match audio.get_active_sound_mut(h) {
+                None => p.local_ai[idx] = SlotId::INVALID.to_float(),
+                Some(s) => {
+                    if s.volume == 0.0 {
+                        s.stop();
+                        p.local_ai[idx] = SlotId::INVALID.to_float();
+                    }
+                    s.volume = (s.volume - 0.05).max(0.0);
+                }
+            }
+        }
         ProjTrackedCue::EngineLoop { style, vol, pitch } => {
             // `:38904-38917` / `:41668-41681`: the ensure
             // (`GetActiveSound(localAI[2]) == null && vol != 0`) then the
@@ -949,7 +966,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
                     let cx = x as f32 + w as f32 * 0.5;
                     let cy = y as f32 + h as f32 * 0.5;
                     (
-                        **id as u8,
+                        *id as u8,
                         crate::projectile_ai_golf::GolfClubPlayer {
                             active: true,
                             center: Vec2::new(cx, cy),
@@ -2412,6 +2429,12 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // at the pass tail (the golf cup-chat precedent).
     for text in app.projectiles.drain_ball_chats() {
         app.chat.new_text(text, crate::chat::COLOR_SERVER_MESSAGE);
+    }
+    // c15350/c15351 — `PortalHelper.SupportedTilesAreFine`'s broken-octant
+    // `Main.NewText("Broken portal! ...")` (`PortalHelper.cs:500-502`):
+    // `Main.NewText(string)`'s default white.
+    for text in app.projectiles.drain_portal_chats() {
+        app.chat.new_text(text, [255, 255, 255]);
     }
     // W4-d4 — the Mechanical Piranha's `SetDummyItemTime(5)`
     // (`Projectile.cs:27528`): the C# calls it per active piranha per
