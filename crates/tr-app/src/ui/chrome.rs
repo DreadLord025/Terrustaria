@@ -847,10 +847,10 @@ pub fn pvp_click(state: &PvpIconState, hit: &PvpHit) -> Option<PvpClick> {
 }
 
 // ---------------------------------------------------------------------------
-// Hotbar lock icon — `Main.DrawHotbarLockIcon` (`Main.cs:42479-42516`)
+// Hotbar lock icon — `Main.DrawHotbarLockIcon` (`Main.cs:43612-43649`)
 // ---------------------------------------------------------------------------
 
-/// `Main.cs:42481-42486`: `num = 21 + pivotTopLeftY` (here `0`), or the pivot
+/// `Main.cs:43614-43619`: `num = 21 + pivotTopLeftY` (here `0`), or the pivot
 /// itself when the side tools are pushed up.
 fn hotbar_lock_y(push_side_tools_up: bool) -> f32 {
     if push_side_tools_up {
@@ -860,14 +860,15 @@ fn hotbar_lock_y(push_side_tools_up: bool) -> f32 {
     }
 }
 
-/// `Main.DrawHotbarLockIcon(0, 0, pushSideToolsUp)` (`Main.cs:42479-42516`).
+/// `Main.DrawHotbarLockIcon(0, 0, pushSideToolsUp)` (`Main.cs:43612-43649`,
+/// called from `DrawInventory` at `:42132`).
 ///
 /// W4-g21 batch 5 host 71: the icon now draws. `TextureAssets.HbLock[hbLocked
 /// ? 0 : 1]` = `Images/Lock_0`/`Lock_1` (`AssetInitializer.cs:475-476`), sliced
 /// `Frame(2)` (two horizontal frames, the idle column 0); the hover overlay is
-/// `Frame(2, 1, 1)` (column 1) in `Main.OurFavoriteColor` (`:42513`). Scale 0.9
-/// (`:42487`). The hover-edge tick (`DoStatefulTickSound(ref hotbarLockMouseOver,
-/// flag)`, `:42515`) is returned for the caller to play (the audio borrow stays
+/// `Frame(2, 1, 1)` (column 1) in `Main.OurFavoriteColor` (`:43646`). Scale 0.9
+/// (`:43620`). The hover-edge tick (`DoStatefulTickSound(ref hotbarLockMouseOver,
+/// flag)`, `:43648`) is returned for the caller to play (the audio borrow stays
 /// with the chest panel during the draw). `hb_locked` is `Player.hbLocked`.
 ///
 /// On hover the C# also claims `player[myPlayer].mouseInterface = true`
@@ -875,7 +876,8 @@ fn hotbar_lock_y(push_side_tools_up: bool) -> f32 {
 /// the label from [`hotbar_lock_hover_text`]) and sets `mouseText = true`
 /// (`:43636`); wiring the label into the pending-mouse-text pass and the
 /// `mouseText`/`mouseInterface` frame claims is the caller's half (`ui/mod.rs`,
-/// cross-file — F590 c2458).
+/// cross-file — F590 c2458). The hover carries `!PlayerInput.IgnoreMouseInterface`
+/// (`:43624`), passed as `ignore_mouse_interface`.
 pub fn draw_hotbar_lock(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -883,25 +885,31 @@ pub fn draw_hotbar_lock(
     hb_locked: bool,
     mouse: Vec2,
     hover: &mut bool,
+    ignore_mouse_interface: bool,
 ) -> bool {
     let y = hotbar_lock_y(push_side_tools_up);
-    // `value.Frame(2)` (`:42489`): the sheet halved into two columns; the idle
-    // draw uses column 0, the hover overlay column 1 (`:42513`).
+    // `value.Frame(2)` (`:43622`): the sheet halved into two columns; the idle
+    // draw uses column 0, the hover overlay column 1 (`:43646`).
     let Some(rect) = lookups.hb_lock[if hb_locked { 0 } else { 1 }] else {
         return false;
     };
     let f = frame(&rect, lookups.atlas_size, 2, 1, 0, 0);
-    // `:42491`: the hover box is the FRAME size × 0.9, strict on all edges.
-    // The C# compares its int `Main.mouseX`/`mouseY` against these bounds, so
-    // the continuous pointer is truncated first (F4).
+    // `:43624`: the hover box is the FRAME size × 0.9, strict on all edges,
+    // gated `!PlayerInput.IgnoreMouseInterface`. The C# compares its int
+    // `Main.mouseX`/`mouseY` against these bounds, so the continuous pointer
+    // is truncated first (F4).
     let (mx, my) = (mouse.x as i32, mouse.y as i32);
-    let hovered = mx > 0 && (mx as f32) < f.w * 0.9 && my > y as i32 && (my as f32) < y + f.h * 0.9;
+    let hovered = !ignore_mouse_interface
+        && mx > 0
+        && (mx as f32) < f.w * 0.9
+        && my > y as i32
+        && (my as f32) < y + f.h * 0.9;
     r.push_ui_sprite([0.0, y], [f.w * 0.9, f.h * 0.9], f.uv, WHITE);
     if hovered {
         let hl = frame(&rect, lookups.atlas_size, 2, 1, 1, 0);
         r.push_ui_sprite([0.0, y], [hl.w * 0.9, hl.h * 0.9], hl.uv, FAVORITE);
     }
-    // `DoStatefulTickSound(ref hotbarLockMouseOver, flag)` (`:42515` → `:3244`).
+    // `DoStatefulTickSound(ref hotbarLockMouseOver, flag)` (`:43648` → `:3449-3459`).
     stateful_tick(hover, hovered)
 }
 
@@ -920,8 +928,8 @@ pub fn hotbar_lock_hover_text(hovered: bool, hb_locked: bool) -> Option<String> 
 }
 
 /// `Main.DoStatefulTickSound(ref bool flag, bool state)`
-/// (`Main.cs:3237-3247`): the latch updates on every change; the tick
-/// (`PlaySound(12)`, `:3244`) fires on the ENTER edge only — `if (flag)`
+/// (`Main.cs:3449-3459`): the latch updates on every change; the tick
+/// (`PlaySound(12)`, `:3456`) fires on the ENTER edge only — `if (flag)`
 /// gates the play, so the exit edge is silent. Pure so the edge is testable
 /// without a GPU renderer. W4-g21 batch 5.
 pub fn stateful_tick(hover: &mut bool, hovered: bool) -> bool {
@@ -931,20 +939,22 @@ pub fn stateful_tick(hover: &mut bool, hovered: bool) -> bool {
 }
 
 /// `Main.DrawBlockReplacementIcon(0, 0, pushSideToolsUp, 0)`
-/// (`Main.cs:42518-42556`). W4-g21 batch 5 host 72.
+/// (`Main.cs:43651-43689`). W4-g21 batch 5 host 72.
 ///
 /// `TextureAssets.blockReplaceIcon[0]` (`Images/UI/BlockReplace_0`) sliced
 /// `Frame(3, 1, enabled ? 0 : 1)` — column 0 when replacement is ON
 /// (`builderAccStatus[10] == 0`), column 1 when OFF; the hover overlay is
-/// column 2 in `OurFavoriteColor` (`:42552`). `y = 44` (or `23` pushed up),
+/// column 2 in `OurFavoriteColor` (`:43685`). `y = 44` (or `23` pushed up),
 /// scale 0.9. Returns whether hovered (the caller feeds the shared
-/// `toggleAccMouseOver` latch, `:47575-47578`).
+/// `toggleAccMouseOver` latch, `:48901-48914`). The hover carries
+/// `!PlayerInput.IgnoreMouseInterface` (`:43669`).
 pub fn draw_block_replace_icon(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     push_side_tools_up: bool,
     enabled: bool,
     mouse: Vec2,
+    ignore_mouse_interface: bool,
 ) -> bool {
     let y = if push_side_tools_up { 23.0 } else { 44.0 };
     let Some(rect) = lookups.block_replace else {
@@ -952,10 +962,15 @@ pub fn draw_block_replace_icon(
     };
     let col = if enabled { 0 } else { 1 };
     let f = frame(&rect, lookups.atlas_size, 3, 1, col, 0);
-    // The C# compares its int `Main.mouseX`/`mouseY` against these bounds, so
-    // the continuous pointer is truncated first (F4).
+    // The C# compares its int `Main.mouseX`/`mouseY` against these bounds and
+    // gates the hover on `!PlayerInput.IgnoreMouseInterface` (`:43669`), so the
+    // continuous pointer is truncated first (F4).
     let (mx, my) = (mouse.x as i32, mouse.y as i32);
-    let hovered = mx > 0 && (mx as f32) < f.w * 0.9 && my > y as i32 && (my as f32) < y + f.h * 0.9;
+    let hovered = !ignore_mouse_interface
+        && mx > 0
+        && (mx as f32) < f.w * 0.9
+        && my > y as i32
+        && (my as f32) < y + f.h * 0.9;
     r.push_ui_sprite([0.0, y], [f.w * 0.9, f.h * 0.9], f.uv, WHITE);
     if hovered {
         let hl = frame(&rect, lookups.atlas_size, 3, 1, 2, 0);
@@ -965,19 +980,21 @@ pub fn draw_block_replace_icon(
 }
 
 /// `Main.DrawTorchBiomeSwapIcon(0, 0, pushSideToolsUp, 1)`
-/// (`Main.cs:42558-42596`). W4-g21 batch 5 host 73.
+/// (`Main.cs:43691-43729`). W4-g21 batch 5 host 73.
 ///
 /// `TextureAssets.Extra[211]` sliced `Frame(4, 1, enabled ? 1 : 0)` — column 1
 /// when the biome swap is ON (`builderAccStatus[11] == 0`), column 0 when OFF;
-/// the hover overlay is `Frame(4, 1, enabled ? 3 : 2)` (`:42592`). `y = 68`
+/// the hover overlay is `Frame(4, 1, enabled ? 3 : 2)` (`:43725`). `y = 68`
 /// (or `47` pushed up), scale 0.9. The icon draws only while
-/// `unlockedBiomeTorches` (`Main.cs:47580`). Returns whether hovered.
+/// `unlockedBiomeTorches` (`Main.cs:48906`). Returns whether hovered; the
+/// hover carries `!PlayerInput.IgnoreMouseInterface` (`:43709`).
 pub fn draw_torch_biome_icon(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     push_side_tools_up: bool,
     enabled: bool,
     mouse: Vec2,
+    ignore_mouse_interface: bool,
 ) -> bool {
     let y = if push_side_tools_up { 47.0 } else { 68.0 };
     let Some(rect) = lookups.torch_biome else {
@@ -985,10 +1002,15 @@ pub fn draw_torch_biome_icon(
     };
     let col = if enabled { 1 } else { 0 };
     let f = frame(&rect, lookups.atlas_size, 4, 1, col, 0);
-    // The C# compares its int `Main.mouseX`/`mouseY` against these bounds, so
-    // the continuous pointer is truncated first (F4).
+    // The C# compares its int `Main.mouseX`/`mouseY` against these bounds and
+    // gates the hover on `!PlayerInput.IgnoreMouseInterface` (`:43709`), so the
+    // continuous pointer is truncated first (F4).
     let (mx, my) = (mouse.x as i32, mouse.y as i32);
-    let hovered = mx > 0 && (mx as f32) < f.w * 0.9 && my > y as i32 && (my as f32) < y + f.h * 0.9;
+    let hovered = !ignore_mouse_interface
+        && mx > 0
+        && (mx as f32) < f.w * 0.9
+        && my > y as i32
+        && (my as f32) < y + f.h * 0.9;
     r.push_ui_sprite([0.0, y], [f.w * 0.9, f.h * 0.9], f.uv, WHITE);
     if hovered {
         let hl = frame(&rect, lookups.atlas_size, 4, 1, if enabled { 3 } else { 2 }, 0);
@@ -997,9 +1019,9 @@ pub fn draw_torch_biome_icon(
     hovered
 }
 
-/// `Main.GetBuilderAccsCountToShow` (`Main.cs:47592-47597`): the total icon
+/// `Main.GetBuilderAccsCountToShow` (`Main.cs:48918-48923`): the total icon
 /// count the `pushSideToolsUp` gate reads (`totalDrawnIcons >= 10`,
-/// `:41043`/`:47370`). Exact C# sum: `InfoAccMechShowWires*6 + rulerLine +
+/// `:42129`/`:48682`). Exact C# sum: `InfoAccMechShowWires*6 + rulerLine +
 /// rulerGrid + autoActuator + autoPaint + blockReplaceIcons(1) +
 /// torchGodIcons(0|1)` — max 12. `ruler_line` starts ON (`ResetEffects`,
 /// `Player.cs:18693`), `ruler_grid`/`auto_paint` re-derive per tick from the
@@ -1024,73 +1046,100 @@ pub fn builder_accs_count_to_show(
         + torch_god_icons
 }
 
-/// The hotbar-lock icon's hover box (`Main.cs:42491`): the `Frame(2)` cell
-/// size × 0.9 at `(0, hotbar_lock_y)`, strict on all edges. The click handler
-/// shares the draw's geometry. W4-g21 batch 5 host 71.
-pub fn hotbar_lock_hit(lookups: &assets::Lookups, push_side_tools_up: bool, mouse: Vec2) -> bool {
+/// The hotbar-lock icon's hover box (`Main.cs:43624`): the `Frame(2)` cell
+/// size × 0.9 at `(0, hotbar_lock_y)`, strict on all edges, gated
+/// `!PlayerInput.IgnoreMouseInterface`. The click handler shares the draw's
+/// geometry. W4-g21 batch 5 host 71.
+pub fn hotbar_lock_hit(
+    lookups: &assets::Lookups,
+    push_side_tools_up: bool,
+    mouse: Vec2,
+    ignore_mouse_interface: bool,
+) -> bool {
+    if ignore_mouse_interface {
+        return false;
+    }
     let Some(rect) = lookups.hb_lock[0].or(lookups.hb_lock[1]) else {
         return false;
     };
     let w = (rect.width / 2) as f32;
     let h = rect.height as f32;
     let y = hotbar_lock_y(push_side_tools_up);
-    // `Main.cs:42491` reads the int `Main.mouseX`/`mouseY` (F4).
+    // `Main.cs:43624` reads the int `Main.mouseX`/`mouseY` (F4).
     let (mx, my) = (mouse.x as i32, mouse.y as i32);
     mx > 0 && (mx as f32) < w * 0.9 && my > y as i32 && (my as f32) < y + h * 0.9
 }
 
-/// The block-replacement icon's hover box (`Main.cs:42536`): the `Frame(3,1)`
-/// cell size × 0.9 at `(0, 44|23)`, strict on all edges. W4-g21 batch 5 host 72.
-pub fn block_replace_hit(lookups: &assets::Lookups, push_side_tools_up: bool, mouse: Vec2) -> bool {
+/// The block-replacement icon's hover box (`Main.cs:43669`): the `Frame(3,1)`
+/// cell size × 0.9 at `(0, 44|23)`, strict on all edges, gated
+/// `!PlayerInput.IgnoreMouseInterface`. W4-g21 batch 5 host 72.
+pub fn block_replace_hit(
+    lookups: &assets::Lookups,
+    push_side_tools_up: bool,
+    mouse: Vec2,
+    ignore_mouse_interface: bool,
+) -> bool {
+    if ignore_mouse_interface {
+        return false;
+    }
     let Some(rect) = lookups.block_replace else {
         return false;
     };
     let w = (rect.width / 3) as f32;
     let h = rect.height as f32;
     let y = if push_side_tools_up { 23.0 } else { 44.0 };
-    // `Main.cs:42536` reads the int `Main.mouseX`/`mouseY` (F4).
+    // `Main.cs:43669` reads the int `Main.mouseX`/`mouseY` (F4).
     let (mx, my) = (mouse.x as i32, mouse.y as i32);
     mx > 0 && (mx as f32) < w * 0.9 && my > y as i32 && (my as f32) < y + h * 0.9
 }
 
-/// The torch-biome-swap icon's hover box (`Main.cs:42576`): the `Frame(4,1)`
-/// cell size × 0.9 at `(0, 68|47)`, strict on all edges. W4-g21 batch 5 host 73.
-pub fn torch_biome_hit(lookups: &assets::Lookups, push_side_tools_up: bool, mouse: Vec2) -> bool {
+/// The torch-biome-swap icon's hover box (`Main.cs:43709`): the `Frame(4,1)`
+/// cell size × 0.9 at `(0, 68|47)`, strict on all edges, gated
+/// `!PlayerInput.IgnoreMouseInterface`. W4-g21 batch 5 host 73.
+pub fn torch_biome_hit(
+    lookups: &assets::Lookups,
+    push_side_tools_up: bool,
+    mouse: Vec2,
+    ignore_mouse_interface: bool,
+) -> bool {
+    if ignore_mouse_interface {
+        return false;
+    }
     let Some(rect) = lookups.torch_biome else {
         return false;
     };
     let w = (rect.width / 4) as f32;
     let h = rect.height as f32;
     let y = if push_side_tools_up { 47.0 } else { 68.0 };
-    // `Main.cs:42576` reads the int `Main.mouseX`/`mouseY` (F4).
+    // `Main.cs:43709` reads the int `Main.mouseX`/`mouseY` (F4).
     let (mx, my) = (mouse.x as i32, mouse.y as i32);
     mx > 0 && (mx as f32) < w * 0.9 && my > y as i32 && (my as f32) < y + h * 0.9
 }
 
 // ---------------------------------------------------------------------------
-// Map-style icon row — `Main.DrawInventory` (`Main.cs:41055-41126`)
+// Map-style icon row — `Main.DrawInventory` (`Main.cs:42141-42212`)
 // ---------------------------------------------------------------------------
 
-/// `Main.cs:41087`: the hover/click test is `32` px wide and `30` px tall (the
+/// `Main.cs:42173`: the hover/click test is `32` px wide and `30` px tall (the
 /// C# literals), inclusive on every edge (`mouseX >= num16 && mouseX <= num16
 /// + 32 && mouseY >= num17 && mouseY <= num17 + 30`).
 pub const MAP_ICON_HIT: [f32; 2] = [32.0, 30.0];
 
-/// `Main.cs:41070-41087`: icon `k`'s top-left. At 1600x900 (>= 940 width):
-/// `(screenWidth - 440 + k*32 - num14, 40)` with `num14 = 0` (`:41070`).
-/// The `< 940` branch (`:41061-41068,41076-41080`) stacks vertically at
-/// `(screenWidth - 40, -200 + k*32)`, kept for fidelity.
+/// `Main.cs:42145-42161`: icon `k`'s top-left. At 1600x900 (>= 940 width):
+/// `(screenWidth - 440 + k*32 - num14, 40)` with `num14 = 0` (`:42145-42146`,
+/// `:42156`, `:42160-42161`). The `< 940` branch (`:42147-42154,42162-42166`)
+/// stacks vertically at `(screenWidth - 40, -200 + k*32)`, kept for fidelity.
 pub fn map_icon_rect(k: usize, screen: Vec2) -> [f32; 2] {
-    // `if (Main.screenWidth < 940) flag = true` (`:41061-41064`).
+    // `if (screenWidth < 940) flag = true` (`:42147-42150`).
     map_icon_rect_flag(k, screen, screen.x < 940.0)
 }
 
-/// The branched form, with `flag` the source's local (`:41058,41063`), so the
+/// The branched form, with `flag` the source's local (`:42144,42149`), so the
 /// kept-dead `< 940` geometry stays testable at the 1600x900 reference frame.
 fn map_icon_rect_flag(k: usize, screen: Vec2, flag: bool) -> [f32; 2] {
-    // `int num12 = num3 - 440; int num13 = 40 + num4` (`:41059-41060`, `num3 =
+    // `int num12 = num3 - 440; int num13 = 40 + num4` (`:42145-42146`, `num3 =
     // screenWidth`, `num4 = 0`); the flag branch rewrites both
-    // (`num12 = num5 - 40; num13 = num6 - 200`, `:41067-41068`, `num5 =
+    // (`num12 = num5 - 40; num13 = num6 - 200`, `:42153-42154`, `num5 =
     // screenWidth`, `num6 = 0`). `num3`/`num5` are C# **ints**, so the logical
     // (`physical / UIScale`) screen truncates before the arithmetic — the hit
     // box and the sprite then share one integral origin.
@@ -1100,28 +1149,28 @@ fn map_icon_rect_flag(k: usize, screen: Vec2, flag: bool) -> [f32; 2] {
     } else {
         (sw - 440.0, 40.0)
     };
-    // `int num14 = 0` (`:41070`): never reassigned in the loop (`:41071-41124`).
+    // `int num14 = 0` (`:42156`): never reassigned in the loop (`:42157-42210`).
     let num14 = 0.0;
     if flag {
-        // `num16 = num12; num17 = num13 + k * 32 - num14` (`:41078-41079`).
+        // `num16 = num12; num17 = num13 + k * 32 - num14` (`:42164-42165`).
         [num12, num13 + k as f32 * 32.0 - num14]
     } else {
-        // `num16 = num12 + k * 32 - num14; num17 = num13` (`:41074-41075`).
+        // `num16 = num12 + k * 32 - num14; num17 = num13` (`:42160-42161`).
         [num12 + k as f32 * 32.0 - num14, num13]
     }
 }
 
 /// The `Color(num15, num15, num15, num15)` tint and the `MapIcon[num18]` sheet
-/// index of one icon (`Main.cs:41073-41090,41123`): `120` base, `200` when the
+/// index of one icon (`Main.cs:42167-42176,42209`): `120` base, `200` when the
 /// icon is the active style (`k > 0 && Main.mapStyle == k - 1`,
-/// `:41083-41086` — `k = 0` is never "active"), `255` + the `Map_{k+4}` sheet
-/// while hovered (`:41087-41090`). The sheet index indexes `Lookups::map_icons`
+/// `:42169-42172` — `k = 0` is never "active"), `255` + the `Map_{k+4}` sheet
+/// while hovered (`:42173-42176`). The sheet index indexes `Lookups::map_icons`
 /// (`Images/Map_0..7`, `AssetInitializer.cs:386-389`).
 pub fn map_icon_appearance(k: usize, map_style: i32, hovered: bool) -> ([f32; 4], usize) {
-    // `int num18 = k` (`:41081`); hovered adds 4 (`num18 += 4`, `:41090`).
+    // `int num18 = k` (`:42167`); hovered adds 4 (`num18 += 4`, `:42176`).
     let sheet = if hovered { k + 4 } else { k };
-    // `num15 = 120` (`:41082`), `num15 = 200` (`:41085`), `num15 = 255`
-    // (`:41089`).
+    // `num15 = 120` (`:42168`), `num15 = 200` (`:42171`), `num15 = 255`
+    // (`:42175`).
     let byte = if hovered {
         255
     } else if k > 0 && map_style == k as i32 - 1 {
@@ -1134,7 +1183,7 @@ pub fn map_icon_appearance(k: usize, map_style: i32, hovered: bool) -> ([f32; 4]
 }
 
 /// `Main.DoStatefulTickSound(ref Main.mapStyleMouseOver, num19)`
-/// (`Main.cs:41126`): fed the hovered icon's index (`-1` when none — the C#
+/// (`Main.cs:42212`): fed the hovered icon's index (`-1` when none — the C#
 /// ticks the state even while `Main.mapEnabled` is false). Reports whether the
 /// caller plays `PlaySound(12)` on the enter edge.
 pub fn map_style_hover_tick(hovered: Option<usize>) -> bool {
@@ -1146,18 +1195,18 @@ pub fn map_style_hover_tick(hovered: Option<usize>) -> bool {
     })
 }
 
-/// `Main.DrawInventory`'s row (`Main.cs:41055-41126`): the four `MapIcon[k]`
+/// `Main.DrawInventory`'s row (`Main.cs:42141-42212`): the four `MapIcon[k]`
 /// sheets (fullscreen map, map off, the minimap, the overlay) at
 /// `map_icon_rect`, tinted per `map_icon_appearance`, drawn with the full-frame
-/// source rect at scale 1 (`:41123`). `map_style` is `Main.mapStyle` and
+/// source rect at scale 1 (`:42209`). `map_style` is `Main.mapStyle` and
 /// `map_enabled` is `Main.mapEnabled` — the whole row sits behind
-/// `if (Main.mapEnabled)` (`:41056`), so a disabled map draws nothing (B4).
+/// `if (Main.mapEnabled)` (`:42142`), so a disabled map draws nothing (B4).
 ///
 /// Returns the hover latch's enter-edge tick (`DoStatefulTickSound(ref
-/// Main.mapStyleMouseOver, state)`, `:41126`); the caller plays `PlaySound(12)`.
+/// Main.mapStyleMouseOver, state)`, `:42212`); the caller plays `PlaySound(12)`.
 /// The latch is fed `-1` when the row is disabled or nothing is hovered. The
-/// clicks' `PlaySound(10)/(12)` (`:41100,41109-41119`) landed with W4-g21 in
-/// `app/clicks.rs`'s map-icon arm.
+/// clicks' `PlaySound(10)/(12)` (`:42186,42195,42200,42205`) landed with W4-g21
+/// in `app/clicks.rs`'s map-icon arm.
 pub fn draw_map_style_icons(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -1165,16 +1214,19 @@ pub fn draw_map_style_icons(
     map_style: i32,
     mouse_pos: Vec2,
     map_enabled: bool,
+    ignore_mouse_interface: bool,
 ) -> bool {
     let mut hover: i32 = -1;
     if map_enabled {
-        // `:41087` compares the int `Main.mouseX`/`mouseY` (F4).
+        // `:42173` compares the int `Main.mouseX`/`mouseY` (F4).
         let (mx, my) = (mouse_pos.x as i32, mouse_pos.y as i32);
         for k in 0..4usize {
             let pos = map_icon_rect(k, screen);
-            // `Main.cs:41087`: inclusive on all four edges.
+            // `Main.cs:42173`: inclusive on all four edges, gated
+            // `!PlayerInput.IgnoreMouseInterface`.
             let (x, y) = (pos[0] as i32, pos[1] as i32);
-            let hovered = mx >= x
+            let hovered = !ignore_mouse_interface
+                && mx >= x
                 && mx <= x + MAP_ICON_HIT[0] as i32
                 && my >= y
                 && my <= y + MAP_ICON_HIT[1] as i32;
@@ -1189,7 +1241,7 @@ pub fn draw_map_style_icons(
                 continue;
             };
             // `spriteBatch.Draw(..., new Vector2(num16, num17), Rectangle(0, 0,
-            // Width, Height), Color(num15, ...))` (`:41123`): scale 1, whole sheet.
+            // Width, Height), Color(num15, ...))` (`:42209`): scale 1, whole sheet.
             r.push_ui_sprite(pos, [rect.width as f32, rect.height as f32], uv, tint);
         }
     }
@@ -1230,7 +1282,7 @@ pub fn fullmap_close_hover(pos: [f32; 2], mouse: Vec2) -> bool {
         && my <= y + MAP_ICON_HIT[1] as i32
 }
 
-/// `Main.cs:56024-56035`: the hover flips the sheet to `MapIcon[4]` (`Map_4`,
+/// `Main.cs:57554-57559`: the hover flips the sheet to `MapIcon[4]` (`Map_4`,
 /// the hovered fullscreen-map icon — the same sheet the inventory row's `k=0`
 /// hover picks) and the tint to `Color(255, 255, 255, 255)`; unhovered it is
 /// `MapIcon[0]` at `Color(130, 130, 130, 130)`.
@@ -1240,11 +1292,11 @@ pub fn fullmap_close_button_appearance(hovered: bool) -> ([f32; 4], usize) {
     ([c, c, c, c], if hovered { 4 } else { 0 })
 }
 
-/// The close button's draw half (`Main.cs:56035`): the whole `MapIcon[n]`
+/// The close button's draw half (`Main.cs:57567`): the whole `MapIcon[n]`
 /// sheet at scale 1, origin zero. The C# batch is `Main.UIScaleMatrix`
-/// (`:56012`), so a logical position/size must be scaled back into the
+/// (`:57544`), so a logical position/size must be scaled back into the
 /// physical target (`screen` is logical, `ui_scale` = `Main.UIScale`). The
-/// `!UIWorldGenDebug.IsActive` gate (`:56014`) has no port counterpart.
+/// `!UIWorldGenDebug.IsActive` gate (`:57546`) has no port counterpart.
 pub fn draw_fullmap_close_button(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,

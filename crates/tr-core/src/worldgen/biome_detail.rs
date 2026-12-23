@@ -479,13 +479,13 @@ fn place_tree_tile(world: &mut World, x: i32, y: i32, frame_x: i16, frame_y: i16
 // --- the wet surface jungle ---------------------------------------------------
 
 /// The wet surface jungle (`SurfaceWaterInJungle` "Wet Jungle",
-/// `WorldGen.cs:15810-15833`): no RNG — per column, scanning down from
+/// `WorldGen.cs:15898-15921`): no RNG — per column, scanning down from
 /// `GenVars.worldSurfaceLow` while `j < worldSurface − 1.0`, the first
 /// active tile breaks the scan; on jungle grass the two tiles above fill
 /// with water (`liquid = 255`, `liquidType(0)` = clear the lava/honey/
 /// shimmer bits).
 ///
-/// The `!SecretSeed.noSurface.Enabled` gate (`WorldGen.cs:15812`, A6-5)
+/// The `!SecretSeed.noSurface.Enabled` gate (`WorldGen.cs:15900`, A6-5)
 /// lives in the caller (`pipeline::step_wet_jungle`) — this body is the
 /// ungated inner loop.
 pub(crate) fn pass_wet_jungle(world: &mut World, world_surface_low: f64, world_surface: f64) {
@@ -514,13 +514,13 @@ pub(crate) fn pass_wet_jungle(world: &mut World, world_surface_low: f64, world_s
 // --- the jungle plant arms ----------------------------------------------------
 
 /// The glowing-mushroom and jungle plants
-/// (`GlowingMushroomPlantsUndergroundAndJunglePlants`, `:20122-20164`): the
+/// (`GlowingMushroomPlantsUndergroundAndJunglePlants`, `:20284-20326`): the
 /// tile-70 mushroom arm is verbatim (W4-g42 G5) — the triple
 /// `TryGrowingTreeByType(5, i, j)` retry (each gated on the above-cell still
 /// free) then `PlaceTile(i, j-1, 71, mute: true)`; the jungle arms are
 /// faithful — tile 60 grows plant 61 on every free cell, tile 226 (the temple
 /// brick) draws `Next(5)` against the `TooManyJunglePlantsNearby` density
-/// gate (`:20155`). The `PlaceTile(…, 61)` internals draw too
+/// gate (`:20317`). The `PlaceTile(…, 61)` internals draw too
 /// (`:59581-59625`); the pass runs on its own
 /// `pass_rng("Glowing Mushrooms and Jungle Plants")`.
 pub(crate) fn pass_mushroom_and_jungle_plants(
@@ -604,7 +604,7 @@ fn place_tile_glowing_mushroom(world: &mut World, i: i32, j: i32, world_surface:
             for _ in 0..num4 {
                 crate::worldgen::ocean::grow_cat_tail_gen(world, px, py, rng);
             }
-            crate::edit::square_tile_frame_gen(world, px, py, &mut rng.0);
+            crate::edit::square_tile_frame_gen_worldgen(world, px, py, &mut rng.0);
             return;
         }
     }
@@ -662,7 +662,7 @@ fn place_tile_jungle_plant(
         t.kind = TILE_JUNGLE_THORNS;
         t.flags |= FLAG_ACTIVE;
         // `SquareTileFrame(i, j)` (`:60193`) — the pass-stream 3×3 TileFrame.
-        crate::edit::square_tile_frame_gen(world, i, j, &mut rng.0);
+        crate::edit::square_tile_frame_gen_worldgen(world, i, j, &mut rng.0);
     } else if rng.range(0, 60) == 0 && flag2 {
         let t = &mut world.tiles[idx];
         t.kind = TILE_JUNGLE_PLANTS;
@@ -994,7 +994,7 @@ pub(crate) fn solid_tile(world: &World, x: i32, y: i32) -> bool {
 // --- the jungle mud walls -----------------------------------------------------
 
 /// `DirtWallsIntoMudWallsInJungleAndJungleMinMax` "Muds Walls In Jungle"
-/// (`WorldGen.cs:20813-20866`): the left→right and right→left surface scans
+/// (`WorldGen.cs:20980-21034`): the left→right and right→left surface scans
 /// (rows `j < worldSurface + 20`, columns `[5, maxTilesX − 5)`) write the
 /// returned `GenVars.jungleMinX/jungleMaxX` pair — 0/0 when no surface
 /// jungle exists (the C# initialises the locals to 0 and assigns

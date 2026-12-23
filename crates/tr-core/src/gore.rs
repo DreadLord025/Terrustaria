@@ -582,9 +582,9 @@ impl GorePool {
         &mut self.slots[i]
     }
 
-    /// `Gore.NewGorePerfect` (`Gore.cs:1273-1279`): `NewGoreDirect`, then the
-    /// position/velocity overwrite. Returns [`GORE_SENTINEL`] untouched on a
-    /// refused spawn (the C# `Main.gore[600]` read).
+    /// `Gore.NewGorePerfect` (`Gore.cs:1347-1353`): `NewGoreDirect`, then the
+    /// position/velocity overwrite. Like the C# (`Main.gore[600]`), a refused
+    /// spawn still writes slot 600 before returning [`GORE_SENTINEL`].
     pub fn new_gore_perfect<R: GoreRng + ?Sized>(
         &mut self,
         rng: &mut R,
@@ -595,15 +595,13 @@ impl GorePool {
         scale: f32,
     ) -> usize {
         let num = self.new_gore(rng, world, position, velocity, gore_type, scale);
-        if num != GORE_SENTINEL {
-            let gore = self.slot_mut(num);
-            gore.position = position;
-            gore.velocity = velocity;
-        }
+        let gore = self.slot_mut(num);
+        gore.position = position;
+        gore.velocity = velocity;
         num
     }
 
-    /// `Gore.NewGoreDirect` (`Gore.cs:1281-1284`): `NewGore`, then the slot
+    /// `Gore.NewGoreDirect` (`Gore.cs:1355-1358`): `NewGore`, then the slot
     /// reference (the returned index; [`GORE_SENTINEL`] when refused).
     pub fn new_gore_direct<R: GoreRng + ?Sized>(
         &mut self,
@@ -617,7 +615,7 @@ impl GorePool {
         self.new_gore(rng, world, position, velocity, gore_type, scale)
     }
 
-    /// `Gore.NewGore` (`Gore.cs:1286-1462`) — the only allocator, verbatim:
+    /// `Gore.NewGore` (`Gore.cs:1360-1536`) — the only allocator, verbatim:
     /// guards → first-inactive-slot scan → default block → ChildSafety →
     /// sticky/timeLeft chain → per-type arms → out-of-world deactivate.
     /// Returns the slot index, or [`GORE_SENTINEL`]. Every roll hits the
@@ -631,27 +629,27 @@ impl GorePool {
         gore_type: i32,
         scale: f32,
     ) -> usize {
-        // `Main.netMode == 2` (`Gore.cs:1288-1291`): server-only, dropped
-        // (single-player port). `Main.gamePaused` (`:1292-1295`) and
-        // `WorldGen.isGeneratingOrLoadingWorld` (`:1296-1299`) read the
+        // `Main.netMode == 2` (`Gore.cs:1362-1365`): server-only, dropped
+        // (single-player port). `Main.gamePaused` (`:1366-1369`) and
+        // `WorldGen.isGeneratingOrLoadingWorld` (`:1370-1373`) read the
         // C# statics; the port mirrors both onto the pool (`game_paused` /
         // `generating`) so every call site keeps its signature. The
-        // `Main.rand == null` re-seed (`:1300-1303`) has no port equivalent:
+        // `Main.rand == null` re-seed (`:1374-1377`) has no port equivalent:
         // streams are caller-owned and never null.
         if self.game_paused {
-            // `Gore.cs:1292-1295`.
+            // `Gore.cs:1366-1369`.
             return GORE_SENTINEL;
         }
         if self.generating {
-            // `Gore.cs:1296-1299`.
+            // `Gore.cs:1370-1373`.
             return GORE_SENTINEL;
         }
         if gore_type == -1 {
-            // `Gore.cs:1304-1307`.
+            // `Gore.cs:1378-1381`.
             return GORE_SENTINEL;
         }
         let mut num = GORE_SENTINEL;
-        // First-inactive-slot scan (`Gore.cs:1308-1320`); the sentinel stands
+        // First-inactive-slot scan (`Gore.cs:1382-1394`); the sentinel stands
         // when the pool is full.
         for (i, slot) in self.slots[..GORE_SLOTS].iter().enumerate() {
             if !slot.active {
@@ -663,7 +661,7 @@ impl GorePool {
             return num;
         }
         let mut gore_type = gore_type;
-        // Default block (`Gore.cs:1321-1333`).
+        // Default block (`Gore.cs:1395-1407`).
         {
             let gore = self.slot_mut(num);
             gore.frame = SpriteFrame::new(1, 1);
@@ -687,14 +685,14 @@ impl GorePool {
             gore.rotation = 0.0;
             gore.scale = scale;
         }
-        // ChildSafety arm (`Gore.cs:1334-1340`).
+        // ChildSafety arm (`Gore.cs:1408-1414`).
         if !self.child_safety.disabled && ChildSafety::dangerous_gore(gore_type) {
             gore_type = rng.next_range(11, 14);
             self.slot_mut(num).gore_type = gore_type;
             self.slot_mut(num).scale = rng.next_float() * 0.5 + 0.5;
             self.slot_mut(num).velocity /= 2.0;
         }
-        // Sticky/timeLeft chain (`Gore.cs:1341-1354`).
+        // Sticky/timeLeft chain (`Gore.cs:1415-1428`).
         if self.gore_time == 0
             || matches!(gore_type, 11 | 12 | 13 | 16 | 17 | 61 | 62 | 63 | 99 | 220 | 221 | 222
                 | 435 | 436 | 437)
@@ -703,18 +701,18 @@ impl GorePool {
             let gore = self.slot_mut(num);
             gore.sticky = false;
         } else if (375..=377).contains(&gore_type) {
-            // `Gore.cs:1345-1349`.
+            // `Gore.cs:1419-1423`.
             let gore = self.slot_mut(num);
             gore.sticky = false;
             gore.alpha = 100;
         } else {
-            // `Gore.cs:1350-1354`.
+            // `Gore.cs:1424-1428`.
             let gore_time = self.gore_time;
             let gore = self.slot_mut(num);
             gore.sticky = true;
             gore.time_left = gore_time;
         }
-        // `GoreID.Sets.IsDrip` arm (`Gore.cs:1355-1360`): the drip types get a
+        // `GoreID.Sets.IsDrip` arm (`Gore.cs:1429-1434`): the drip types get a
         // 15-row sheet, sit behind the tiles and live three times as long.
         if gore_type >= 0
             && (gore_type as usize) < crate::gore_id::GORE_COUNT
@@ -726,7 +724,7 @@ impl GorePool {
             gore.behind_tiles = true;
             gore.time_left = gore_time * 3;
         }
-        // Type 16/17 arm (`Gore.cs:1361-1366`).
+        // Type 16/17 arm (`Gore.cs:1435-1440`).
         if gore_type == 16 || gore_type == 17 {
             let gore = self.slot_mut(num);
             gore.alpha = 100;
@@ -734,18 +732,18 @@ impl GorePool {
             gore.light = 1.0;
         }
         if (570..=572).contains(&gore_type) {
-            // `Gore.cs:1367-1370`.
+            // `Gore.cs:1441-1444`.
             self.slot_mut(num).velocity = velocity;
         }
         if gore_type == 1201 || gore_type == 1208 {
-            // `Gore.cs:1371-1374`.
+            // `Gore.cs:1445-1448`.
             self.slot_mut(num).frame = SpriteFrame::new(1, 4);
         }
         if gore_type == 1217 || gore_type == 1218 {
-            // `Gore.cs:1375-1378`.
+            // `Gore.cs:1449-1452`.
             self.slot_mut(num).frame = SpriteFrame::new(1, 3);
         }
-        // `Gore.cs:1379-1389` (type 1225): the frame/timeLeft/sticky writes
+        // `Gore.cs:1453-1463` (type 1225): the frame/timeLeft/sticky writes
         // are unconditional; the position adjust rides the loaded-texture
         // gate (W4-g68 wiring-2: `texture_sizes` IS the `IsLoaded` test).
         // The C# reads the RAW asset `Width()/Height()` (`Utils.cs:1301-
@@ -764,16 +762,16 @@ impl GorePool {
                 gore.position.y = position.y - h as f32 * scale / 2.0;
             }
         }
-        // `GoreID.Sets.SpecialAI` arms (`Gore.cs:1390-1406`), the 411-430
-        // (`:1407-1421`), 907-909 (`:1422-1429`) and SpecialAI == 2
-        // (`:1430-1441`) chains.
+        // `GoreID.Sets.SpecialAI` arms (`Gore.cs:1464-1480`), the 411-430
+        // (`:1481-1495`), 907-909 (`:1496-1503`) and SpecialAI == 2
+        // (`:1504-1515`) chains.
         let special_ai = if gore_type >= 0 && (gore_type as usize) < crate::gore_id::GORE_COUNT {
             crate::gore_id::special_ai(gore_type as usize)
         } else {
             0
         };
         if special_ai == 3 {
-            // `Gore.cs:1391-1402`: the velocity rolls first, then the sheet's
+            // `Gore.cs:1465-1476`: the velocity rolls first, then the sheet's
             // row and the frame counter — four draws, in that order.
             let vel_x = (rng.next_float() - 0.5) * 1.0;
             let vel_y = rng.next_float() * (std::f32::consts::PI * 2.0);
@@ -795,12 +793,12 @@ impl GorePool {
             gore.frame_counter = counter as u8;
         }
         if special_ai == 1 {
-            // `Gore.cs:1403-1406`: two `NextFloat` draws, no other roll.
+            // `Gore.cs:1477-1480`: two `NextFloat` draws, no other roll.
             let vel_x = (rng.next_float() - 0.5) * 3.0;
             let vel_y = rng.next_float() * (std::f32::consts::PI * 2.0);
             self.slot_mut(num).velocity = Vec2::new(vel_x, vel_y);
         }
-        // The 411-430 arm (`Gore.cs:1407-1421`), behind the loaded-texture
+        // The 411-430 arm (`Gore.cs:1481-1495`), behind the loaded-texture
         // gate (W4-g68 wiring-2). The C# order: the X/Y position adjusts
         // (Y is the FULL height, not half), the velocity.Y then velocity.X
         // scale rolls, the `Next(4)*5` type bump, the timeLeft roll — and
@@ -826,7 +824,7 @@ impl GorePool {
                 gore.time_left = life;
                 gore.sticky = true;
                 if gore_time == 0 {
-                    // `:1417-1420`: the fifth draw, only in the zero-time
+                    // `:1491-1494`: the fifth draw, only in the zero-time
                     // branch (the roll above still fired).
                     let life = rng.next_range(150, 600);
                     self.slot_mut(num).time_left = life;
@@ -834,7 +832,7 @@ impl GorePool {
             }
         }
         if (907..=909).contains(&gore_type) {
-            // `Gore.cs:1422-1429`: the sheet row, then the frame counter.
+            // `Gore.cs:1496-1503`: the sheet row, then the frame counter.
             let row = rng.next_max(3);
             let counter = rng.next_max(5);
             let gore = self.slot_mut(num);
@@ -845,7 +843,7 @@ impl GorePool {
             gore.rotation = 0.0;
         }
         if special_ai == 2 {
-            // `Gore.cs:1430-1441`: the sticky flag is unconditional; the
+            // `Gore.cs:1504-1515`: the sticky flag is unconditional; the
             // alpha/velocity/position/timeLeft writes + the ONE timeLeft
             // roll sit behind `TextureAssets.Gore[Type].IsLoaded`
             // (W4-g68 wiring-2). The velocity resets to the ARGUMENT
@@ -865,7 +863,7 @@ impl GorePool {
             }
         }
         match special_ai {
-            // `Gore.cs:1442-1456`: the 4/5/6 rows.
+            // `Gore.cs:1516-1530`: the 4/5/6 rows.
             4 => {
                 let gore = self.slot_mut(num);
                 gore.alpha = 254;
@@ -883,7 +881,7 @@ impl GorePool {
             }
             _ => {}
         }
-        // Deactivate if outside of the world (`Gore.cs:1457-1460`): returns
+        // Deactivate if outside of the world (`Gore.cs:1531-1534`): returns
         // the sentinel with the slot left inactive — the C#'s own shape.
         if self.deactivate_if_outside_of_world(num, world) {
             return GORE_SENTINEL;
@@ -894,7 +892,7 @@ impl GorePool {
         num
     }
 
-    /// `Gore.DeactivateIfOutsideOfWorld` (`Gore.cs:292-306`), private in the
+    /// `Gore.DeactivateIfOutsideOfWorld` (`Gore.cs:297-311`), private in the
     /// C#: `position.ToTileCoordinates()` (`Utils.cs:1807-1810`, the `>> 4`
     /// shift), then the `InWorld` fluff-0 bounds (`WorldGen.cs:9688-9695`) and
     /// the `Main.tile[x, y] == null` probe. The port's `World` answers
@@ -918,17 +916,16 @@ impl GorePool {
     }
 }
 
-/// `WorldGen.SolidTile` (`WorldGen.cs:69957-69974` and `:70111-70121`) — the
-/// solid test of the leaf/cloud arms: a null tile counts as solid, otherwise
-/// the tile must be active (and not framed off), solid, not a solid-top, not
-/// a half brick and not sloped. The living-wood blocks (192) and mushroom
-/// blocks (190) are walk-through after the worldgen pass (`WorldGen.cs:16606-16607`),
-/// as in the port's collision.
+/// `WorldGen.SolidTile` (`WorldGen.cs:70717-70734`) — the solid test of the
+/// leaf/cloud arms: a null tile counts as solid, otherwise the tile must be
+/// active (and not framed off), solid, not a solid-top, not a half brick and
+/// not sloped. `Main.tileSolid[190]` and `[192]` are true at runtime
+/// (`Main.cs:10579`/`:10544`, restored at `WorldGen.cs:19608-19609`), so
+/// MushroomBlock/LeafBlock follow the same test.
 fn solid_tile(tile: Option<&crate::tile::Tile>) -> bool {
     let Some(t) = tile else { return true; };
     t.active()
         && !t.inactive()
-        && !matches!(t.kind, 190 | 192)
         && crate::tiledata::TILE_SOLID.has(t.kind)
         && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
         && !t.half_brick()

@@ -2,8 +2,8 @@
 //! / `InterfaceScaleType` (`Terraria/UI/GameInterfaceLayer.cs`,
 //! `LegacyGameInterfaceLayer.cs`, `InterfaceScaleType.cs`) and the vanilla
 //! 43-layer table `Main.SetupDrawInterfaceLayers` builds
-//! (`Main.cs:44712-44921`), plus `DrawInterface`'s stop-on-false walk
-//! (`Main.cs:44930-44935`).
+//! (`Main.cs:45876-46084`), plus `DrawInterface`'s stop-on-false walk
+//! (`Main.cs:46087-46098`).
 //!
 //! Screen-model ruling: `app/frame.rs` still draws the HUD in its fixed code
 //! order (research 18 deviation 6 / the "Layer stack" seed); this ports the

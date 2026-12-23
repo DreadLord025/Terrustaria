@@ -113,7 +113,7 @@ pub const ANTLION: AntlionDefaults = AntlionDefaults {
     behind_tiles: true,
 };
 
-/// The per-tick movement flags the arm writes (`:24510-24516`).
+/// The per-tick movement flags the arm writes (`:24660-24666`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ai19Outcome {
     pub no_gravity: bool,
@@ -123,17 +123,17 @@ pub struct Ai19Outcome {
 /// The side effects beyond the NPC state.
 #[derive(Clone, Debug, Default)]
 pub struct Ai19Effects {
-    /// The SandBallFalling 31 requests (`:24462`/`:24477`): dmg 10,
+    /// The SandBallFalling 31 requests (`:24610`/`:24627`): dmg 10,
     /// `ai0 = 2`; the drain owes `timeLeft = 300` + `friendly = false`.
     pub shots: Vec<HostileShotAi>,
-    /// `PlaySound(SoundID.Item5, position)` (`:24449`) — `(5, x, y)`;
+    /// `PlaySound(SoundID.Item5, position)` (`:24595`) — `(5, x, y)`;
     /// `SoundID.Item5 = (2, 5)` (`ID/SoundID.cs:1388`).
     pub sounds: Vec<(i32, f32, f32)>,
 }
 
 /// The target slot's candidate (the `npc_ai_style16.rs::target_of`
 /// fallback — an unset/stale slot reads slot 0). `Main.player[this.target]`
-/// (`NPC.cs:24410`) indexes the fixed 256-slot C# array, so the read can
+/// (`NPC.cs:24555`) indexes the fixed 256-slot C# array, so the read can
 /// never miss; the port's slot-indexed slice may be shorter (or empty in a
 /// test / front-end tick), so a missing slot falls back to the inactive C#
 /// dummy (`npc_target::NO_TARGET`) instead of panicking.
@@ -146,7 +146,7 @@ fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandida
     players.get(i).unwrap_or(&NO_TARGET)
 }
 
-/// The aiStyle-19 arm (`NPC.cs:24407-24536`). One fixed step; the dust
+/// The aiStyle-19 arm (`NPC.cs:24552-24687`). One fixed step; the dust
 /// runs in-step on the caller's pool + stream. Returns the movement
 /// flags + the shot/sound requests.
 pub fn ai_style19(
@@ -159,22 +159,27 @@ pub fn ai_style19(
     dust_ctx: &SpawnCtx,
 ) -> (Ai19Outcome, Ai19Effects) {
     let mut fx = Ai19Effects::default();
-    // The pre-probe flag state: the C# field keeps its defaults until
-    // the probe writes (the Antlion's SetDefaults has gravity on).
-    let mut outcome = Ai19Outcome { no_gravity: false, no_tile_collide: false };
+    // The pre-probe flag state: the C# `noGravity`/`noTileCollide` fields
+    // keep their last written value across ticks (the Antlion's SetDefaults
+    // leaves gravity on), and the catch return at `:24683-24686` does not
+    // write them, so the live fields stand.
+    let mut outcome = Ai19Outcome {
+        no_gravity: npc.live_no_gravity,
+        no_tile_collide: npc.live_no_tile_collide,
+    };
     let (w, h) = npc.size();
-    // `:24409` — the every-tick re-aim.
+    // `:24554` — the every-tick re-aim.
     target_closest(npc, world, players, true, 19, ticker);
     let p = target_of(npc, players);
-    // `:24411-24417` — the 12-speed aim: centre X vs the player's TOP Y.
+    // `:24556-24563` — the 12-speed aim: centre X vs the player's TOP Y.
     let num273 = 12.0f32;
     let (cx, cy) = (npc.x + w * 0.5, npc.y + h * 0.5);
-    let mut num274 = p.x + (p.width / 2) as f32 - cx;
+    let mut num274 = p.x + p.width as f32 * 0.5 - cx;
     let mut num275 = p.y - cy;
     let num276 = num273 / (num274 * num274 + num275 * num275).sqrt();
     num274 *= num276;
     num275 *= num276;
-    // `:24418-24444` — the directionY < 0 aim block.
+    // `:24565-24590` — the directionY < 0 aim block.
     let mut flag28 = false;
     if npc.direction_y < 0 {
         // `NPC.cs:24567` — `rotation = (float)(Math.Atan2(num288, num287) + 1.57);`
@@ -192,7 +197,7 @@ pub fn ai_style19(
         }
         if npc.vx != 0.0 {
             npc.vx *= 0.9;
-            // `:24438` — the C# OR quirk: `> -0.1 || < 0.1` is always
+            // `:24584` — the C# OR quirk: `> -0.1 || < 0.1` is always
             // true, so the decay ALWAYS zeroes vx.
             if npc.vx > -0.1 || npc.vx < 0.1 {
                 npc.vx = 0.0;
@@ -200,19 +205,19 @@ pub fn ai_style19(
             }
         }
     }
-    // `:24445-24452` — the cooldown: the Item5 play at exactly 200.
+    // `:24591-24598` — the cooldown: the Item5 play at exactly 200.
     if npc.ai[0] > 0.0 {
         if npc.ai[0] == 200.0 {
             fx.sounds.push((5, npc.x, npc.y));
         }
         npc.ai[0] -= 1.0;
     }
-    // `:24453-24484` — the shot arm at ai[0] == 0.
+    // `:24599-24634` — the shot arm at ai[0] == 0.
     if npc.ai[0] == 0.0 {
         let num277 = (cx / 16.0) as i32;
         let num278 = ((npc.y + h + 8.0) / 16.0) as i32;
         if flag28 {
-            // `:24459` — the firing-distance rect + the box CanHit.
+            // `:24605` — the firing-distance rect + the box CanHit.
             let (pcx, pcy) = (p.x + p.width as f32 * 0.5, p.y + p.height as f32 * 0.5);
             if crate::npc_ai_style14::global_firing_distance_check(cx, cy, pcx, pcy)
                 && crate::projectile::can_hit(
@@ -227,7 +232,7 @@ pub fn ai_style19(
                 npc.net_update = true;
             }
         } else if world.tile(num277, num278).is_some_and(|t| t.kind == 421 || t.kind == 422) {
-            // `:24470-24483` — the conveyor shot along rotation − 1.57.
+            // `:24618-24633` — the conveyor shot along rotation − 1.57.
             // (`WorldGen.InWorld` folds into the `tile` None check.)
             let num280 = npc.rotation - 1.57;
             // `NPC.cs:24620-24623` — `Vector2((float)Math.Cos(num295),
@@ -243,9 +248,9 @@ pub fn ai_style19(
             npc.net_update = true;
         }
     }
-    // `:24485-24507` — the three-column feet probe. The C# null-tile
+    // `:24635-24657` — the three-column feet probe. The C# null-tile
     // allocations are dead code in-world; an out-of-world read throws
-    // into the catch (`:24532-24535`) → return with the flags unwritten.
+    // into the catch (`:24683-24686`) → return with the flags unwritten.
     let num282 = npc.x as i32 / 16;
     let num283 = (npc.x + (w as i32 / 2) as f32) as i32 / 16;
     let num284 = (npc.x + w) as i32 / 16;
@@ -268,16 +273,20 @@ pub fn ai_style19(
         );
     };
     if a || b || c {
-        // `:24508-24514` — grounded: phase through, rise at 0.2.
+        // `:24658-24664` — grounded: phase through, rise at 0.2.
         outcome.no_gravity = true;
         outcome.no_tile_collide = true;
+        npc.live_no_gravity = true;
+        npc.live_no_tile_collide = true;
         npc.vy = -0.2;
         return (outcome, fx);
     }
-    // `:24515-24516` — airborne: gravity + collision back on.
+    // `:24665-24666` — airborne: gravity + collision back on.
     outcome.no_gravity = false;
     outcome.no_tile_collide = false;
-    // `:24517-24529` — the 1/2-gated sand dust. The netOffset ride is
+    npc.live_no_gravity = false;
+    npc.live_no_tile_collide = false;
+    // `:24667-24680` — the 1/2-gated sand dust. The netOffset ride is
     // folded into the spawn position (the C# moves the body for the
     // call only — `position += netOffset` / `-= netOffset`).
     if rng.next_max(2) == 0 {
@@ -289,10 +298,10 @@ pub fn ai_style19(
             rng, dust_ctx, world, pos, w as i32 + 8, 24, 32,
             0.0, npc.vy / 2.0, 0, Color::default(), 1.0,
         );
-        // `:24521-24522` — the velocity overwrite.
+        // `:24671-24672` — the velocity overwrite.
         dust.slot_mut(idx).velocity.x *= 0.4;
         dust.slot_mut(idx).velocity.y *= -1.0;
-        // `:24523-24527` — the second 1/2 roll.
+        // `:24673-24677` — the second 1/2 roll.
         if rng.next_max(2) == 0 {
             dust.slot_mut(idx).no_gravity = true;
             dust.slot_mut(idx).scale += 0.2;
@@ -304,7 +313,7 @@ pub fn ai_style19(
 #[cfg(test)]
 mod tests {
     //! Witness tests — WRITTEN, NOT RUN (code-only mode). Each pins one
-    //! C# branch against its citation (`NPC.cs:24407-24536`).
+    //! C# branch against its citation (`NPC.cs:24552-24687`).
     use super::*;
     use crate::npc::NpcKind;
     use tr_core::tile::{Tile, FLAG_ACTIVE};
@@ -366,7 +375,7 @@ mod tests {
         }
     }
 
-    /// The `SetDefaults` row (`NPC.cs:9666-9679`).
+    /// The `SetDefaults` row (`NPC.cs:9706-9719`).
     #[test]
     fn the_defaults_row_matches_the_census() {
         assert_eq!((ANTLION.width, ANTLION.height), (24, 24));
@@ -379,7 +388,7 @@ mod tests {
         assert!(ANTLION.behind_tiles);
     }
 
-    /// `:24508-24514` — the grounded probe: noGravity + noTileCollide,
+    /// `:24658-24664` — the grounded probe: noGravity + noTileCollide,
     /// vy = −0.2, and NO dust draw (the stream is untouched).
     #[test]
     fn the_grounded_antlion_phases_and_draws_nothing() {
@@ -398,8 +407,8 @@ mod tests {
         assert!(fx.shots.is_empty());
     }
 
-    /// `:24418-24444` — the directionY<0 block: the rotation clamp, the
-    /// always-true OR quirk zeroes vx. TargetClosest (the `:24409` head)
+    /// `:24565-24590` — the directionY<0 block: the rotation clamp, the
+    /// always-true OR quirk zeroes vx. TargetClosest (the `:24554` head)
     /// writes directionY from the target's side, so the arming target must
     /// be ABOVE the antlion.
     #[test]
@@ -439,7 +448,7 @@ mod tests {
         let mut dust = DustPool::new();
         ai_style19(&mut n, &w, &[p], 0, &mut rng, &mut dust, &dust_ctx());
         let (cx, cy) = (1600.0f32 + 12.0, 300.0f32 + 12.0);
-        let mut num274 = 1620.0f32 + (20 / 2) as f32 - cx;
+        let mut num274 = 1620.0f32 + 20.0f32 * 0.5 - cx;
         let mut num275 = 250.0f32 - cy;
         let num276 = 12.0f32 / (num274 * num274 + num275 * num275).sqrt();
         num274 *= num276;
@@ -449,7 +458,7 @@ mod tests {
         assert_eq!(n.rotation, 0.28175864f32);
     }
 
-    /// `:24445-24484` — the cooldown + the aimed shot: ai[0] counts
+    /// `:24591-24634` — the cooldown + the aimed shot: ai[0] counts
     /// down; at 0 with flag28 the SandBall 31 fires (dmg 10, ai0 2) and
     /// re-arms 200; the NEXT tick plays Item5 then decrements.
     #[test]
@@ -474,7 +483,7 @@ mod tests {
         assert!(fx2.shots.is_empty(), "the cooldown blocks the shot");
     }
 
-    /// `:24470-24483` — the conveyor arm: a 421/422 tile under the feet
+    /// `:24618-24633` — the conveyor arm: a 421/422 tile under the feet
     /// fires along rotation − 1.57 even without flag28.
     #[test]
     fn the_conveyor_shot_fires_along_the_rotation() {
@@ -489,7 +498,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(5);
         let mut dust = DustPool::new();
         // The target BELOW keeps directionY = +1 so the rotation/flag28
-        // arm is shut and the conveyor branch (`:24470`) is the shot.
+        // arm is shut and the conveyor branch (`:24618`) is the shot.
         let (_, fx) = ai_style19(&mut n, &w, &[cand(1620.0, 700.0)], 0, &mut rng, &mut dust, &dust_ctx());
         assert_eq!(fx.shots.len(), 1);
         let s = &fx.shots[0];
@@ -502,7 +511,7 @@ mod tests {
         assert_eq!(n.ai[0], 200.0);
     }
 
-    /// `:24517-24527` — the airborne dust gates: the stream mirror pins
+    /// `:24667-24677` — the airborne dust gates: the stream mirror pins
     /// the Next(2) gate, the pool draws and the second Next(2) in order.
     #[test]
     fn the_airborne_dust_gates_mirror_the_stream() {

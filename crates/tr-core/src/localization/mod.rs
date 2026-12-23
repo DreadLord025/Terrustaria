@@ -26,7 +26,7 @@ use self::json::expand_copy_commands;
 
 pub use culture::{CULTURES, GameCulture};
 use format::VariableText;
-pub use format::{Substitution, format_net, format_net_strict};
+pub use format::{Substitution, format_net, format_net_strict, format_net_values};
 
 /// `LanguageManager.VariationSeparatorSign`.
 pub const VARIATION_SEPARATOR_SIGN: char = '$';
@@ -438,6 +438,18 @@ impl LanguageManager {
     pub fn get_text_value_args(&self, key: &str, args: &[String]) -> String {
         match self.localized_texts.get(key) {
             Some(text) => text.format(&|name| self.substitution(name), args),
+            None => key.to_string(),
+        }
+    }
+
+    /// `LanguageManager.GetTextValue(key, args)` with boxed typed arguments
+    /// (the C# callers passing an `int`/`double`, e.g. the prefix tooltip
+    /// stats at `Main.cs:21559`/`:21566`): numeric specifiers apply.
+    pub fn get_text_value_values(&self, key: &str, args: &[Substitution]) -> String {
+        match self.localized_texts.get(key) {
+            Some(text) => {
+                format_net_values(&text.value_with(&|name| self.substitution(name)), args)
+            }
             None => key.to_string(),
         }
     }

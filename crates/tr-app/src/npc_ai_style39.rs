@@ -9,27 +9,27 @@
 //! wind-up) was deleted when the wrapper moved onto this function.
 //!
 //! The five kinds on this style (`SetDefaults`, `NPC.cs`):
-//! * `NPCID.GiantTortoise` 153 (`:10930-10943`): 46×32, dmg 80, def 30,
+//! * `NPCID.GiantTortoise` 153 (`:10970-10984`): 46×32, dmg 80, def 30,
 //!   lifeMax 470, kb 0.3, `noGravity = false`.
-//! * `NPCID.IceTortoise` 154 (`:10945-10959`): 46×32, dmg 55, def 28,
+//! * `NPCID.IceTortoise` 154 (`:10985-11000`): 46×32, dmg 55, def 28,
 //!   lifeMax 400, kb 0.3, `noGravity = false`, coldDamage.
-//! * `NPCID.GiantShelly`/`GiantShelly2` 496/497 (`:14678-14689`): 28×22,
+//! * `NPCID.GiantShelly`/`GiantShelly2` 496/497 (`:14718-14730`): 28×22,
 //!   dmg 16, def 12, lifeMax 50, kb 0.75 — the `type >= 496 && <= 497`
 //!   branches below (the 0.5 walk cap, the +2/+4 aggro, the 0.5-tick
 //!   counters, the 1.5× lunge damage, the ×0.75 lunge speed, the state-0
 //!   early return).
-//! * `NPCID.SolarSroller` 417 (`:15355-15367`): 46×52, dmg 80, def 34,
+//! * `NPCID.SolarSroller` 417 (`:15395-15407`): 46×52, dmg 80, def 34,
 //!   lifeMax 700, kb 0 — the ONLY kind that takes the ball states 6/5
-//!   (`:29412-29419` collapses 52 → 32, `:29636-29641` restores).
+//!   (`:29629-29636` collapses 52 → 32, `:29858-29863` restores).
 //! The port has only `NpcKind::SolarSroller` today; the type branches ride
 //! [`Style39Type`] until the wiring round adds the tortoise/shelly kinds
 //! (the caller sets `size_override` for the unported sizes).
 //!
 //! RNG by construction: the arm DOES draw `Main.rand`, so the fn takes
 //! `rng: &mut UnifiedRandom` — and W4-e2 wires the six dust sites
-//! (29214/29427/29540/29555/29558/29572) through the S1-E-1 `DustPool`
+//! (29430/29644/29758/29774/29778/29794) through the S1-E-1 `DustPool`
 //! (`new_dust`) on that SAME stream, exactly like the C#'s `Main.dust`.
-//! The four gore bodies (`:29564`) stay W4-d55's lane: their ARGUMENT
+//! The four gore bodies (`:29783-29790`) stay W4-d55's lane: their ARGUMENT
 //! draws run here in order, and the two `NewGore`-internal draws
 //! (`Gore.cs:1401-1402`) are replayed ONLY when `Gore.NewGore` would reach
 //! them — its early-outs (the pure server `Main.netMode == 2`, paused,
@@ -38,57 +38,58 @@
 //! [`SpawnCtx`]; the pool/netMode pair is the caller's (see the FX note
 //! below). The bodies themselves are not spawned yet.
 //! Every draw is consumed in C# order, cited at its site:
-//! * `:29212` `Next(10) == 0` — the 154 head dust gate; on 0 the
-//!   `NewDust` body draws (type 67 hits no per-type tweak, `Dust.cs:214-252`).
-//! * `:29418` `Next(2, 5)` — the 417 ball revolutions (2..=4).
-//! * `:29424` `Next(3) < 2` — the 154 lunge dust gate + the same 67 body.
-//! * `:29537` `Next(3) < 2` — the 417 ball dust gate; the type-6 body
-//!   ADDS the `Next(-10, 6)` vy re-roll (`Dust.cs:215-219` — 6 is in the
+//! * `:29428` `Next(10) == 0` — the 154 head dust gate; on 0 the
+//!   `NewDust` body draws (type 67 hits no per-type tweak, `Dust.cs:221-259`).
+//! * `:29635` `Next(2, 5)` — the 417 ball revolutions (2..=4).
+//! * `:29641` `Next(3) < 2` — the 154 lunge dust gate + the same 67 body.
+//! * `:29755` `Next(3) < 2` — the 417 ball dust gate; the type-6 body
+//!   ADDS the `Next(-10, 6)` vy re-roll (`Dust.cs:221-226` — 6 is in the
 //!   tweak set) after the 6 default-block draws (7 total).
-//! * `:29547-29581` the `ai[3] > 0` FX block. On `ai[3] == 1` FIRST the
+//! * `:29766-29803` the `ai[3] > 0` FX block. On `ai[3] == 1` FIRST the
 //!   32 dust PAIRS (each: a scale-2.5 spawn then a scale-1.5 spawn, both
-//!   type 6 → 7 draws each, `:29555-29559`), THEN the 4 gores — each
+//!   type 6 → 7 draws each, `:29774/29778`), THEN the 4 gores — each
 //!   `Next(100)` ×2 (the spawn offsets), `Next(61, 64)` (the type), the
 //!   `NewGore` body's `Next(10, 31)` + `Next(-20, 21)` (`Gore.cs:1401-1402`;
 //!   61-63 are safe/sticky/drip-free types — no further draws), then
 //!   `Next(-10, 11)` ×2 (the velocity nudges) — 7 draws ×4 when NewGore
 //!   accepts, 5 ×4 when its early-outs fire (the body pair is skipped).
-//!   Then, EVERY `ai[3] > 0` tick, the 5 type-31 dust spawns (7 draws
+//!   Then, EVERY `ai[3] > 0` tick, the 5 type-31 dust spawns (6 draws
 //!   each, no tweak) each followed by its `NextFloat()` velocity scale
-//!   (`:29573` — the float draw runs even when `NewDust` refuses the spawn).
+//!   (`:29795` — the float draw runs even when `NewDust` refuses the spawn).
 //! The `netOffset` round trips around the spawns are kept VERBATIM (not
 //! folded into the spawn argument) so the float rounding of the restored
 //! position matches; zero in single-player. `TargetClosest`
-//! (`NPC.cs:77652-77781`) is RNG-free. The stream witnesses below replay
+//! (`NPC.cs:78605-78737`) is RNG-free. The stream witnesses below replay
 //! the cited draws by hand and compare full stream state.
 //!
 //! One seam stays OUTSIDE this arm by construction: the ball's `ai[2]`
 //! revolution decrement, the `ai[3] = 1` bounce arming and the ×0.9
 //! `oldVelocity` reflection live in `Collision_MoveSolarSroller`
-//! (`NPC.cs:92736-92757`), which `update_solar_sroller` folds into its
+//! (`NPC.cs:94019-94040`), which `update_solar_sroller` folds into its
 //! integrate tail (the AI arm itself never decrements `ai[2]`).
 //!
 //! Caller-owned (outside `AI()`, documented like style28's integration
-//! note): the position integration + gravity (`NPC.cs:90459-90472`), the
-//! `gfxOffY` ease-down (`:90396-90419`), the sroller bounce pass
-//! (`:92736-92757`), and `FindFrame`'s style-39 tail (`:77292-77368`:
+//! note): the position integration (`NPC.cs:93805-93890`) + gravity
+//! (`:91704-91711`), the `gfxOffY` ease-down (`:91630-91654`), the sroller
+//! bounce pass (`:94019-94040`), and `FindFrame`'s style-39 tail
+//! (`:78245-78321`:
 //! `type != 417` zeroes the rotation, `frameCounter += |vx| * 1.1`, the
-//! 6-px frame bands). The `noGravity = false` write (`:29496`) is a
+//! 6-px frame bands). The `noGravity = false` write (`:29714`) is a
 //! redundant reset — all five kinds are `noGravity = false` by default
 //! and no code in the style arms it true — so it is a cited no-op here
 //! (the port's gravity pipeline always applies gravity to these kinds).
 //! The `position ± netOffset` pairs around the dust spawns
-//! (`:29211/:29218`, `:29426/:29430`, `:29539/:29544`, `:29549/:29580`)
+//! (`:29427/:29435`, `:29643/:29648`, `:29757/:29763`, `:29768/:29802`)
 //! run verbatim — the spawn reads the offset position, then the position
 //! is restored by subtraction (zero net effect in single-player).
 //!
 //! Stand-ins (the port's `Npc` has no such fields, same convention as
 //! style28's context): `gfxOffY`/`stepSpeed`/`knockBackResist` ride
-//! [`Style39Context`] (the C# fields `NPC.cs:6095/:6097` + the
+//! [`Style39Context`] (the C# fields `NPC.cs:6109/:6111` + the
 //! `knockBackResist` write sites); `justHit` rides `ctx.just_hit` — the
 //! wrapper passes the port's one-tick `Npc::just_hit` (armed on the strike
 //! tick, cleared in the update tail: the C# `this.justHit` exactly, last
-//! set at `NPC.cs:29419`/`29495`, cleared at `:90516`), NOT a widened
+//! set at `NPC.cs:29419`/`29495`, cleared at `:91755`), NOT a widened
 //! `hurt_cd > 0`; `this.type` rides `ctx.kind`; `defDamage`/`defDefense`
 //! ride the [`Style39Type`] table (the `SetDefaults` rows above — the C#
 //! copies damage/defense into them at the end of `SetDefaults`).
@@ -106,15 +107,15 @@ use tr_core::{UnifiedRandom, World};
 /// future tortoise/shelly kinds) onto this enum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style39Type {
-    /// `NPCID.GiantTortoise` 153 (`NPC.cs:10930-10943`).
+    /// `NPCID.GiantTortoise` 153 (`NPC.cs:10970-10984`).
     GiantTortoise,
-    /// `NPCID.IceTortoise` 154 (`NPC.cs:10945-10959`).
+    /// `NPCID.IceTortoise` 154 (`NPC.cs:10985-11000`).
     IceTortoise,
-    /// `NPCID.GiantShelly`/`GiantShelly2` 496/497 (`NPC.cs:14678-14689`)
+    /// `NPCID.GiantShelly`/`GiantShelly2` 496/497 (`NPC.cs:14718-14730`)
     /// — the arm's `type >= 496 && type <= 497` branches treat the pair
     /// identically, so one variant covers both.
     GiantShelly,
-    /// `NPCID.SolarSroller` 417 (`NPC.cs:15355-15367`).
+    /// `NPCID.SolarSroller` 417 (`NPC.cs:15395-15407`).
     SolarSroller,
 }
 
@@ -166,10 +167,10 @@ impl Style39Type {
 pub struct Style39Context {
     /// `this.type` — the per-kind branch axis.
     pub kind: Style39Type,
-    /// `NPC.difficulty` (`NPC.cs:6535`, default 1 = Classic;
-    /// `GameDifficultyLevel.cs:17-21`).
+    /// `NPC.difficulty` (`NPC.cs:6549`, default 1 = Classic;
+    /// `GameDifficultyLevel.cs:5-11`).
     pub difficulty: f32,
-    /// `this.justHit` (`NPC.cs:29203/:29278`) — the wrapper passes the
+    /// `this.justHit` (`NPC.cs:6467`) — the wrapper passes the
     /// port's one-tick `Npc::just_hit` (armed in `StrikeNPC`, cleared in the
     /// update tail), exactly the C# flag; NOT a `hurt_cd > 0` widening.
     pub just_hit: bool,
@@ -177,12 +178,12 @@ pub struct Style39Context {
     /// stand-in as style28/`update_zombie`).
     pub ticker: u64,
     /// `NPC.gfxOffY` (`NPC.cs:6095`) — IN/OUT: the step-up probe adds the
-    /// lift (`:29189`); the caller owns the ease-down (`:90396-90419`).
+    /// lift (`:29405`); the caller owns the ease-down (`:91630-91654`).
     pub gfx_off_y: f32,
-    /// `NPC.stepSpeed` (`NPC.cs:6097`) — OUT: 0.75/1.5 (`:29193/:29197`).
+    /// `NPC.stepSpeed` (`NPC.cs:6111`) — OUT: 0.75/1.5 (`:29409/:29413`).
     pub step_speed: f32,
     /// `NPC.knockBackResist` — OUT: the state-0 difficulty-scaled write
-    /// (`:29266/:29270`) and the ball's 0 (`:29536`).
+    /// (`:29481-29488`) and the ball's 0 (`:29754`).
     pub knockback_resist: f32,
 }
 
@@ -192,7 +193,7 @@ pub struct Style39Context {
 /// GetLerpValue(fromMin, fromMax, value, clamped: true))`, and
 /// `GetLerpValue` (`Utils.cs:315-343`) clamps then divides;
 /// `MathHelper.Lerp` is `value1 + (value2 - value1) * amount`. Classic =
-/// 1, Expert = 2 (`GameDifficultyLevel.cs:18-19`).
+/// 1, Expert = 2 (`GameDifficultyLevel.cs:7-9`).
 fn attack_damage_lerp(difficulty: f32, normal: f32, expert: f32) -> i32 {
     let t = if difficulty < 1.0 {
         0.0

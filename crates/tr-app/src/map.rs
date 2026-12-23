@@ -946,8 +946,11 @@ impl WorldMap {
             dirty: Vec::new(),
             uploaded: false,
             needs_full_upload: false,
-            reset_pos: true,
-            // `Main.cs:66758-66759`: `PanTargetMapFullscreen = false`,
+            // `Main.cs:926`: `Main.resetMapFull` defaults false and the
+            // world clear never touches it; only the map-open paths arm it
+            // (`Player.cs:29358`, `Main.cs:42190`), matching `set_open`.
+            reset_pos: false,
+            // `Main.cs:932-933`: `PanTargetMapFullscreen = false`,
             // `PanTargetMapFullscreenEnd = (-1, -1)` — no pan armed.
             pan_target: None,
             pings: Vec::new(),
@@ -1244,9 +1247,11 @@ impl WorldMap {
     /// `GetMapTileXnaColor` and blits the 200x150 cache at the target
     /// offset; the port writes the same pixels as one region upload. The
     /// section rect is NOT inset-clamped here (that clamp is
-    /// `UnlockMapSection`'s, `WorldMap.cs:111-119`) — the draw covers the
-    /// full section, clipped to the world bounds (the C# target grid
-    /// covers every vanilla world size exactly, `MapRenderer.cs:93-102`).
+    /// `UnlockMapSection`'s, `WorldMap.cs:111-119`) — the C# draw walks the
+    /// full 200x150 rect and indexes `Main.Map` unclamped (`:340-348`; the
+    /// target grid covers every vanilla world size exactly,
+    /// `MapRenderer.cs:93-102`). Clipping to the world bounds and returning
+    /// `None` for an off-world section are port-only defensive guards.
     /// W4-f46 salvage, research/84 §6.2.
     pub fn draw_to_map_section(
         &mut self,
@@ -1263,8 +1268,9 @@ impl WorldMap {
     }
 
     /// The GPU-free pixel half of [`Self::draw_to_map_section`]
-    /// (`MapRenderer.cs:318-348`): the section's clamped rect and its
-    /// row-major colour cache. Returns `None` for an off-world section.
+    /// (`MapRenderer.cs:318-348`): the section rect (clipped to the world as
+    /// a port-only guard; the C# is unclamped) and its row-major colour
+    /// cache. Returns `None` for an off-world section (also a port guard).
     /// The witnesses exercise this directly (no renderer needed).
     pub fn section_pixels(
         &self,
@@ -3429,8 +3435,8 @@ mod tests {
     /// `Main.mapDelay > 0` the `MinimapUpdate` state decrements it INSTEAD
     /// of exporting. `ProcessArea` runs once per state, so the decrement is
     /// once per FOUR calls, not every frame; the static ctor arms 2
-    /// (`Main.cs:66504`) and the world-load reset re-arms it
-    /// (`WorldGen.cs:6947`). The port's `WorldMap::update` gates on the same
+    /// (`Main.cs:232`) and the world-load reset re-arms it
+    /// (`WorldGen.cs:6895`). The port's `WorldMap::update` gates on the same
     /// counter at the same cadence.
     #[test]
     fn w4_e18_the_map_delay_skips_the_first_two_exports() {
@@ -3452,7 +3458,7 @@ mod tests {
             &LightParams::default(),
         );
         let mut m = WorldMap::new(&world);
-        assert_eq!(m.map_delay(), 2, "the Main.cs:66504 ctor value");
+        assert_eq!(m.map_delay(), 2, "the Main.cs:232 ctor value");
         // The first `MinimapUpdate` (call 1) decrements to 1 and skips. The
         // calls between it and the next `MinimapUpdate` leave the counter
         // alone (`ProcessArea` switches on the state).
@@ -3476,7 +3482,7 @@ mod tests {
         m.update(&world, Some(&p), &light, true, 0.016);
         assert!(m.tiles[world.index(px, py)].light > 0, "the export runs");
         assert!(m.update_map.is_some(), "the slot arms");
-        // The world-load re-arm (`WorldGen.cs:6947`) skips two again.
+        // The world-load re-arm (`WorldGen.cs:6895`) skips two again.
         let mut m = WorldMap::new(&world);
         m.reset_map_delay();
         m.update(&world, Some(&p), &light, true, 0.016);
@@ -3556,7 +3562,7 @@ mod tests {
     /// W4-e18 first half (written, not run — code-only): `ExportToMiniMap`
     /// arms `Main.updateMap = area` (`LightingEngine.cs:269`) on every
     /// completed export — the revealed rect, half-open extents as [x, y,
-    /// w, h]. The consume arm (`Main.cs:61886-61894`) nulls it after the
+    /// w, h]. The consume arm (`Main.cs:63590-63598`) nulls it after the
     /// draw; a second export re-arms it.
     #[test]
     fn w4_e18_the_export_arms_update_map_with_the_revealed_rect() {
@@ -3577,7 +3583,7 @@ mod tests {
         );
         let mut m = WorldMap::new(&world);
         m.map_delay = 0; // the updateMap witness, not the mapDelay one
-        assert!(m.update_map.is_none(), "Main.cs:799 starts null");
+        assert!(m.update_map.is_none(), "Main.cs:882 starts null");
         m.update(&world, Some(&p), &light, true, 0.016);
         let rect = m.update_map.expect("`LightingEngine.cs:269` arms the slot");
         // The scene box ∩ the light rect ∩ the 40-inset world — the same
@@ -3651,8 +3657,8 @@ mod tests {
     /// W4-e18 first half (written, not run — code-only): the `.map` load
     /// arms the staged-upload gate (`WorldMap.cs:211-214`: `loadMap = true`,
     /// `refreshMap = false`); the bulk upload's `DrawToMap` tail
-    /// (`MapRenderer.cs:196-199`) clears it. While armed, the reveal driver
-    /// (`Main.cs:61863`'s `!Main.loadMap`) must not walk.
+    /// (`MapRenderer.cs:197-200`) clears it. While armed, the reveal driver
+    /// (`Main.cs:63567`'s `!Main.loadMap`) must not walk.
     #[test]
     fn w4_e18_the_map_load_arms_the_staged_upload_gate() {
         let world = test_world();
@@ -3671,23 +3677,23 @@ mod tests {
     }
 
     /// W4-e18 residual census (written, not run — code-only): the
-    /// `DrawToMap` tail (`MapRenderer.cs:196-199`) — `mapReady = true`,
+    /// `DrawToMap` tail (`MapRenderer.cs:197-200`) — `mapReady = true`,
     /// `loadMapLastX = 0`, `loadMap = false`, `loadMapLock = false` — and
     /// the load arms all three (`WorldMap.cs:211-213`).
     #[test]
     fn w4_e18_the_draw_tail_sets_ready_and_lifts_the_load_lock() {
         let world = test_world();
         let mut m = WorldMap::new(&world);
-        assert!(!m.map_ready, "Main.cs:797 starts false");
+        assert!(!m.map_ready, "Main.cs:880 starts false");
         assert!(!m.load_map_lock);
         m.load_map = true;
         m.load_map_lock = true;
         m.load_map_last_x = 17;
         m.draw_to_map_queues();
-        assert!(m.map_ready, "`:196`");
-        assert_eq!(m.load_map_last_x, 0, "`:197`");
-        assert!(!m.load_map, "`:198`");
-        assert!(!m.load_map_lock, "`:199`");
+        assert!(m.map_ready, "`:197`");
+        assert_eq!(m.load_map_last_x, 0, "`:198`");
+        assert!(!m.load_map, "`:199`");
+        assert!(!m.load_map_lock, "`:200`");
     }
 
     /// W4-e18 residual census (written, not run — code-only): the `.map`
@@ -3748,25 +3754,34 @@ mod tests {
         assert_eq!(unlock, 1, "flat");
     }
 
-    /// W4-f46 witness (written, not run — code-only): `DrawToMap_Section`'s
-    /// pixel cache (`MapRenderer.cs:328-335`) — the section's clamped rect,
-    /// row-major, revealed tiles opaque and unrevealed transparent. The
-    /// 200x150 section at (0, 0) on the 200x128 world clips to 200x128.
+    /// W4-f46 witness (written, not run — code-only): `DrawToMap_Section`
+    /// (`MapRenderer.cs:318-348`) paints the full 200x150 section row-major,
+    /// revealed tiles opaque and unrevealed transparent. The C# indexes
+    /// `Main.Map` unclamped; the port's world clip / `None` off-world guard
+    /// is a defensive deviation (vanilla worlds cover whole sections).
     #[test]
     fn w4_f46_section_pixels_paint_revealed_opaque_and_dark_transparent() {
-        let world = ground_world(); // 200x128
+        // 200x300 holds one full 200x150 section (the 200x128 ground_world
+        // would clip it, which is the port guard, not C# behaviour).
+        let mut world = World::new("t".into(), 200, 300);
+        let i = world.index(100, 70);
+        world.tiles[i] = Tile {
+            kind: 1,
+            ..Default::default()
+        };
+        world.tiles[i].flags |= FLAG_ACTIVE;
         let mut m = WorldMap::new(&world);
         // Reveal one interior tile; the rest stay dark.
         assert!(update_map_lighting(&world, &mut m.tiles, 100, 70, 200));
         let (x0, y0, w, h, rgba) = m.section_pixels(&world, 0, 0).unwrap();
-        assert_eq!((x0, y0, w, h), (0, 0, 200, 128), "the section clips to the world");
-        assert_eq!(rgba.len(), 200 * 128);
+        assert_eq!((x0, y0, w, h), (0, 0, 200, 150), "a full 200x150 section");
+        assert_eq!(rgba.len(), 200 * 150);
         // The revealed tile is opaque; a dark tile is transparent.
         let lit = rgba[70 * 200 + 100];
         assert_eq!(lit[3], 255, "the revealed tile is opaque");
         assert_ne!(&lit[..3], &[0, 0, 0], "the revealed tile carries colour");
         assert_eq!(rgba[0], [0, 0, 0, 0], "a dark tile is transparent");
-        // An off-world section paints nothing.
+        // An off-world section paints nothing (port-only guard: C# throws).
         assert!(m.section_pixels(&world, 5, 5).is_none());
     }
 
@@ -3804,17 +3819,17 @@ mod tests {
     }
 
     /// W4-f46 witness (written, not run — code-only): the world-load
-    /// construction arms `Main.clearMap = true` (`WorldGen.cs:6982`); the
-    /// rest of the `clearWorld` map reset (`:6983-6986`) is the defaults.
+    /// construction arms `Main.clearMap = true` (`WorldGen.cs:6930`); the
+    /// rest of the `clearWorld` map reset (`:6931-6934`) is the defaults.
     #[test]
     fn w4_f46_the_constructor_arms_clear_map_like_the_world_clear() {
         let world = test_world();
         let m = WorldMap::new(&world);
-        assert!(m.clear_map, "`WorldGen.cs:6982`");
-        assert_eq!(m.map_time(), 0, "`:6983`");
-        assert!(m.update_map.is_none(), "`:6984`");
-        assert!(!m.map_ready, "`:6985`");
-        assert!(!m.refresh_map, "`:6986`");
+        assert!(m.clear_map, "`WorldGen.cs:6930`");
+        assert_eq!(m.map_time(), 0, "`:6931`");
+        assert!(m.update_map.is_none(), "`:6932`");
+        assert!(!m.map_ready, "`:6933`");
+        assert!(!m.refresh_map, "`:6934`");
     }
 
     // ---- Task 6b: fullscreen zoom / pan / minimap geometry ----
@@ -3830,7 +3845,7 @@ mod tests {
 
     #[test]
     fn scale_clamp_matches_vanilla() {
-        // `Main.cs:55387-55395`.
+        // `Main.cs:56894-56902`.
         assert_eq!(
             map_scale_clamp(1600.0, 4200, 0.1),
             1600.0 / 4200.0 * 0.599
@@ -3840,7 +3855,7 @@ mod tests {
 
     #[test]
     fn wheel_zoom_matches_vanilla() {
-        // `Player.cs:25197`.
+        // `Player.cs:25371-25376`.
         assert_eq!(map_wheel_scale(2.0, 120.0), 2.0 * 1.3);
         assert_eq!(map_wheel_scale(2.0, -120.0), 2.0 * 0.7);
         assert_eq!(map_wheel_scale(2.0, 0.0), 2.0);
@@ -3848,16 +3863,16 @@ mod tests {
 
     #[test]
     fn key_zoom_matches_vanilla() {
-        // `Player.cs:24900-24907`.
+        // `Player.cs:25078-25084`.
         assert_eq!(map_key_scale(2.0, true), 2.1);
         assert_eq!(map_key_scale(2.0, false), 1.9);
     }
 
     /// W4-f46 dup fold (written, not run - code-only): the g53/e18 alpha
-    /// helpers — `map_key_alpha` steps ±0.015 (`Player.cs:24921-24928`/
-    /// `:24940-24947`), `map_alpha_clamp` is the draw-side 0.01..1
-    /// (`Main.cs:55523-55530`/`:55559-55566`), `overlay_scale_clamp` is
-    /// `[screen_w/world_w, 16*RenderZoom]` (`:55550-55558`) with the two
+    /// helpers — `map_key_alpha` steps ±0.015 (`Player.cs:25099-25105`/
+    /// `:25118-25124`), `map_alpha_clamp` is the draw-side 0.01..1
+    /// (`Main.cs:57077-57086`), `overlay_scale_clamp` is
+    /// `[screen_w/world_w, 16*RenderZoom]` (`Main.cs:57068-57076`) with the two
     /// ifs in C# order (cap wins on an inverted range).
     #[test]
     fn w4_f46_alpha_and_overlay_clamps_match_the_draw_side() {
@@ -3870,7 +3885,7 @@ mod tests {
         assert_eq!(overlay_scale_clamp(1600.0, 4200, 1.0, 0.1), 1600.0 / 4200.0);
         assert_eq!(overlay_scale_clamp(1600.0, 4200, 1.0, 100.0), 16.0);
         assert_eq!(overlay_scale_clamp(1600.0, 4200, 2.0, 2.5), 2.5);
-        // Inverted range (tiny zoom): the cap if runs LAST (`:55555`).
+        // Inverted range (tiny zoom): the cap if runs LAST (`Main.cs:57073-57076`).
         assert_eq!(overlay_scale_clamp(1600.0, 100, 0.01, 2.5), 0.16);
     }
 
@@ -3917,38 +3932,38 @@ mod tests {
     }
 
     /// W4-e18 D18 draw arm (written, not run - code-only): the style-2
-    /// overlay's draw-side clamps (`Main.cs:55550-55566`) — scale floor
-    /// `screenWidth/maxTilesX` (`:55550-55554`), cap `16*RenderZoom`
-    /// (`:55555-55558`, the cap wins on an inverted range), alpha `0.01..1`
-    /// (`:55559-55566`); the state seeds are 2.5/0.35 (`Main.cs:66754-66755`).
+    /// overlay's draw-side clamps (`Main.cs:57068-57086`) — scale floor
+    /// `screenWidth/maxTilesX` (`:57068-57072`), cap `16*RenderZoom`
+    /// (`:57073-57076`, the cap wins on an inverted range), alpha `0.01..1`
+    /// (`:57077-57086`); the state seeds are 2.5/0.35 (`Main.cs:918`/`:920`).
     #[test]
     fn w4_e18_the_overlay_clamps_match_the_draw_side() {
         let w = test_world();
         let mut m = WorldMap::new(&w);
-        assert_eq!(m.overlay_scale, 2.5, "the Main.cs:66754 default");
-        assert_eq!(m.overlay_alpha, 0.35, "the Main.cs:66755 default");
+        assert_eq!(m.overlay_scale, 2.5, "the Main.cs:918 default");
+        assert_eq!(m.overlay_alpha, 0.35, "the Main.cs:920 default");
         // 1600/4200 floor ~ 0.381, cap 16*1.0; 2.5 rides between them.
         m.clamp_overlay_axes(1600.0, 4200, 1.0);
         assert_eq!(m.overlay_scale, 2.5);
         assert_eq!(m.overlay_alpha, 0.35);
         m.overlay_scale = 0.1;
         m.clamp_overlay_axes(1600.0, 4200, 1.0);
-        assert_eq!(m.overlay_scale, 1600.0 / 4200.0, "the :55551 floor");
+        assert_eq!(m.overlay_scale, 1600.0 / 4200.0, "the `:57068-57072` floor");
         m.overlay_scale = 100.0;
         m.clamp_overlay_axes(1600.0, 4200, 1.0);
-        assert_eq!(m.overlay_scale, 16.0, "the :55555 cap");
-        // Inverted range (tiny zoom): floor first, cap LAST (`:55555`).
+        assert_eq!(m.overlay_scale, 16.0, "the `:57073-57076` cap");
+        // Inverted range (tiny zoom): floor first, cap LAST (`:57073-57076`).
         m.overlay_scale = 2.5;
         m.clamp_overlay_axes(1600.0, 4200, 0.01);
         assert_eq!(m.overlay_scale, 16.0 * 0.01, "the cap wins the inversion");
-        // The alpha clamps ride the same pass (`:55559-55566`).
+        // The alpha clamps ride the same pass (`:57077-57086`).
         m.overlay_alpha = 0.0;
         m.clamp_overlay_axes(1600.0, 4200, 1.0);
         assert_eq!(m.overlay_alpha, 0.01);
         m.overlay_alpha = 2.0;
         m.clamp_overlay_axes(1600.0, 4200, 1.0);
         assert_eq!(m.overlay_alpha, 1.0);
-        // The key helpers the input rows use (`Player.cs:24932-24947`).
+        // The key helpers the input rows use (`Player.cs:25099-25124`).
         assert_eq!(map_key_scale(2.5, true), 2.5 * 1.05);
         assert_eq!(map_key_scale(2.5, false), 2.5 * 0.95);
         assert_eq!(map_key_alpha(0.35, true), 0.35 + 0.015);

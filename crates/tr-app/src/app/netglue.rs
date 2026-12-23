@@ -923,7 +923,11 @@ impl App {
             // The host forces the subject to the sender (`:2531-2535`), reads
             // the ids, gives each 60 ticks and relays to the others.
             C2s::PlayerBuffs(pb) => {
-                self.remote_players.entry(id).or_default().buffs = pb.buffs.clone();
+                let peer = self.remote_players.entry(id).or_default();
+                // `MessageBuffer.cs:2545-2550`: every listed id gets time 60
+                // and the tail is cleared (the host relay below is `:2553`).
+                peer.buff_time = vec![60; pb.buffs.len()];
+                peer.buffs = pb.buffs.clone();
                 server.broadcast_except(
                     &S2c::PlayerBuffs(net::PlayerBuffs {
                         player_id: id as u8,
@@ -4305,7 +4309,7 @@ impl App {
                                     // Peer `lifeMagnet` = the Heartreach buff 105
                                     // (`Player.cs:10138-10141`); the accessory
                                     // flags are not synced on the peer snapshot.
-                                    let life_magnet = peer.buffs.contains(&105);
+                                    let life_magnet = peer.has_live_buff(105);
                                     (
                                         peer.x,
                                         peer.y,
@@ -4803,7 +4807,7 @@ impl App {
             let Some(pl) = self.player.as_ref() else {
                 return;
             };
-            if pl.dead || pl.creative_god_mode {
+            if pl.dead || pl.creative_god_mode || pl.debug_god_mode {
                 return; // `KillMe`'s head gate (`Player.cs:39188-39191`)
             }
             let (dx, dy) = (pl.x, pl.y);
@@ -10897,14 +10901,20 @@ impl App {
                     return; // `:2536-2539`
                 }
                 let peer = pb.player_id as u32;
-                self.remote_players
+                let peer_rec = self
+                    .remote_players
                     .entry(peer)
                     .or_insert_with(|| net::PlayerNet {
                         id: peer,
                         name: String::new(),
                         ..Default::default()
-                    })
-                    .buffs = pb.buffs; // the `60`-tick times are not part of the port's peer record
+                    });
+                // `MessageBuffer.cs:2545-2550`: every listed buff gets time 60
+                // and the tail is cleared; `Player.UpdateBuffs` only decrements
+                // `whoAmI == Main.myPlayer` (`Player.cs:9946-9949`), so a
+                // peer's times stay 60 until the next `50`.
+                peer_rec.buff_time = vec![60; pb.buffs.len()];
+                peer_rec.buffs = pb.buffs;
             }
             // `case 54` — an NPC's buff pairs (`MessageBuffer.cs:2659-2675`):
             // the client's copy of the NPC gets exactly the listed debuffs.
@@ -11810,6 +11820,11 @@ impl App {
                     }
                     return;
                 }
+                // `TileEntity.Read(reader, 329, networkSend: true)`
+                // (`MessageBuffer.cs:3382`) runs `item.Prefix(byte)` in every
+                // `ReadExtraData` (`TEItemFrame.cs:51`): install the tr-app
+                // validator before the 86 record is decoded.
+                crate::prefix::install_te_prefix_validator();
                 let mut r = tr_core::binio::Reader::new(&t.record);
                 let Some(mut entity) = tr_core::tile_entities::TileEntity::read_net(&mut r)
                 else {
@@ -16835,6 +16850,33 @@ impl App {
             x,
             y,
         );
+    }
+
+    /// `BirthdayParty.ToggleManualParty` (`BirthdayParty.cs:145-164`): an MP
+    /// client only sends `111 ToggleParty` and leaves its local flag alone;
+    /// SP/host flip `ManualParty`, and on a `PartyIsUp` edge the host
+    /// re-pushes the world header (`SendData(7)`, `:160`) while a raised
+    /// party credits THROW_A_PARTY 25 (`CheckForAchievement`, `:162` →
+    /// `98` on a host, the listener in SP). c24941/c24942.
+    pub(crate) fn toggle_manual_party(&mut self) {
+        if let NetRole::Client(client) = &self.net {
+            client.send(&C2s::ToggleParty);
+            return;
+        }
+        let was_up = crate::world_events::party_is_up(&self.world_events);
+        self.world_events.manual_party = !self.world_events.manual_party;
+        let now_up = crate::world_events::party_is_up(&self.world_events);
+        if was_up != now_up {
+            if matches!(self.net, NetRole::Host(_)) {
+                let info = self.world_info_synced();
+                if let NetRole::Host(server) = &self.net {
+                    server.broadcast(&S2c::WorldInfo(Box::new(info)));
+                }
+            }
+            if now_up {
+                let _ = self.notify_progression_net(25);
+            }
+        }
     }
 
     /// `NetMessage.SendData(106, -1, -1, null, (int)X, Y)`
@@ -23536,6 +23578,11 @@ mod handshake_tests {
         assert_eq!(peer.mana, 180, "42 statMana (`MessageBuffer.cs:275`)");
         assert_eq!(peer.max_mana, 200, "42 statManaMax");
         assert_eq!(peer.buffs, vec![59, 31], "50 live buff ids (`:276`)");
+        assert_eq!(
+            peer.buff_time,
+            vec![60, 60],
+            "50 forces buffTime 60 (`MessageBuffer.cs:2545-2550`)"
+        );
         let lo = peer.loadout.expect("147 stored (`:277`)");
         assert_eq!(lo.player_id, client_app.local_id as u8);
         assert_eq!(lo.loadout, 1, "CurrentLoadoutIndex");

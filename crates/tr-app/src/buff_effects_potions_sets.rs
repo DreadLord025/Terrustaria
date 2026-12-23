@@ -1,8 +1,8 @@
-//! RETIRED (not compiled): `main.rs:55-59` no longer declares
-//! `mod buff_effects_potions_sets;` — the potion/armor-set tier arms are the
-//! duplicate `buff_effects_orbs.rs` / `buff_effects_boosters.rs`
-//! implementations already routed live from `buff_frame_wiring.rs:39-47`
-//! (`Player.cs:10393-10536`). The file stays on disk uncompiled so
+//! Test-only census (`#[cfg(test)] mod buff_effects_potions_sets;` in
+//! `main.rs`): the potion/armor-set tier arms are the duplicate
+//! `buff_effects_orbs.rs` / `buff_effects_boosters.rs` implementations
+//! already routed live from `buff_frame_wiring.rs:39-47`
+//! (`Player.cs:10393-10536`). The module compiles only for its tests so
 //! `anchors.txt:1105/1766` keep resolving.
 //!
 //! S1-E-7 wave C second block (W4-c17) — the MANA-POTION / ARMOR-SET tier arms
@@ -32,7 +32,7 @@
 //! zeroes them every frame, `Player.cs:18602-18606`/`:18856`).
 //!
 //! Buff 94's live half already runs through `potions::apply_mana_sickness_arm`
-//! (`player.rs:6501`); this table MIRRORS it for the merged scan and must not
+//! (`player.rs:17177`, the `:10393-10402` arm); this table MIRRORS it for the merged scan and must not
 //! be wired twice. The `DebugOptions.ManaPotionDelay` mirror (`:10395-10398`)
 //! is constants-off (false retail static), same as the potions module.
 //!
@@ -57,8 +57,9 @@ pub struct PotionEffectContext {
     pub latest_mana_potion_duration: f32,
 }
 
-/// The armor-set flags the tier arms gate on (`UpdateArmorSets` /
-/// `UpdateEquips` write them; `ResetEffects` clears, `Player.cs:25799-25801`).
+/// The armor-set flags the tier arms gate on: `Player.Update` clears them
+/// after `UpdateBuffs` (`Player.cs:25799-25801`), then `UpdateEquips` ->
+/// `UpdateArmorSets` (`:25814`/`:25866`) rebuild them for the next tick.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SetBonusFlags {
     /// `beetleDefense` — the Beetle Shell set (`Player.cs:16603`).
@@ -143,7 +144,10 @@ pub fn apply_potion_set_effect_arm(
 /// The slot-ordered driver over the block's ids — the C# `for j` chain
 /// (`Player.cs:9940`) restricted to `:10393-10536`. The caller runs the timer
 /// tick FIRST (`buffs.rs::update_buffs_tick`, the `:9946-9949` decrement);
-/// this driver does NOT decrement.
+/// this driver does NOT decrement. C#'s skip (`:9942-9945`) runs BEFORE that
+/// decrement, so a slot that reached 0 this tick (`1 -> 0`) still runs its
+/// arm, while a slot dead at loop entry is marked `-1` by
+/// `update_buffs_tick`: the post-tick gate is therefore `buff_time < 0`.
 ///
 /// Every arm returns the caller's NEXT slot index — the C# local `j` after
 /// the arm plus the `for` loop's `j++` — the same next-index contract as
@@ -173,8 +177,11 @@ pub fn update_potion_set_buff_arms(
     let mut j = 0usize;
     while j < MAX_BUFFS {
         let buff = slots.buff_type[j];
-        if buff <= 0 || slots.buff_time[j] <= 0 {
-            j += 1; // `:9942-9945` — `buffType[j] <= 0 || buffTime[j] <= 0`
+        // Post-tick (`update_buffs_tick` already decremented and marked
+        // dead-at-entry slots `-1`), `< 0` mirrors the C# pre-decrement
+        // `:9942-9945` skip so the 1 -> 0 expiry tick still runs its arm.
+        if buff <= 0 || slots.buff_time[j] < 0 {
+            j += 1; // `:9942-9945` — pre-decrement `buffType[j] <= 0 || buffTime[j] <= 0`
             continue;
         }
         let next = match buff {
@@ -648,11 +655,25 @@ mod tests {
         let mut s = BuffSlots::default();
         s.add_buff(5, 600);  // Ironskin — wave A's owner
         s.add_buff(62, 600); // Ice Barrier — the live partial, NOT this block
-        s.buff_type[2] = 95; // a time-0 beetle slot: the `:9942` guard skips
-        s.buff_time[2] = 0;
+        s.buff_type[2] = 95; // a dead-at-entry beetle slot: update_buffs_tick
+        s.buff_time[2] = -1; // marks it -1, so the `:9942` guard skips
         let before = s.clone();
         let e = run(&mut s, SetBonusFlags::default());
         assert_eq!(s, before, "no writes outside the block's live ids");
         assert_eq!(e, PotionSetEffects::default());
+    }
+
+    #[test]
+    fn s1_e_7c17_expiry_tick_time_0_still_runs_the_arm() {
+        // C# `:9942` skips BEFORE the `:9948` decrement: a 1 -> 0 slot still
+        // runs its arm this tick (`:10417-10419` pins the timer back to 5).
+        let mut s = BuffSlots::default();
+        s.add_buff(96, 1);
+        s.buff_time[0] = 0; // the post-tick value of the 1 -> 0 expiry tick
+        let sets = SetBonusFlags { beetle_defense: true, ..Default::default() };
+        let e = run(&mut s, sets);
+        assert_eq!(s.buff_time[0], 5);
+        assert_eq!(e.beetle_orbs, 2);
+        assert!(e.beetle_buff);
     }
 }

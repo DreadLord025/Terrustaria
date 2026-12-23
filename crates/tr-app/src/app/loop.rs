@@ -1344,30 +1344,13 @@ impl ApplicationHandler for App {
                 // Sum the raw units per frame (`frame_count` groups the
                 // events between two ticks; `PlayerInput` re-bases
                 // `ScrollWheelValueOld` every frame) and truncate once.
-                let raw = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => {
-                        y * crate::ui::char_select::WHEEL_STEP
-                    }
-                    MouseScrollDelta::PixelDelta(p) => {
-                        p.y as f32 / 60.0 * crate::ui::char_select::WHEEL_STEP
-                    }
-                };
                 // c2081 — `Player.Update`'s fullscreen-map zoom reads the
                 // per-update sum `PlayerInput.ScrollWheelDelta` and applies a
-                // single multiplier (`Player.cs:25369-25377`), so queue the
-                // raw delta here and flush it once per player update
-                // (`flush_map_wheel_zoom`); two notches in one update give
-                // `1 + 2*0.3 = 1.6`, not `1.3^2`.
-                self.map_wheel_pending += raw;
-                let (acc_frame, mut accum) = self.wheel_accum;
-                if acc_frame != self.frame_count {
-                    accum = 0.0;
-                    self.wheel_accum.0 = self.frame_count;
-                }
-                accum += raw;
-                let step = (accum / crate::ui::char_select::WHEEL_STEP) as i32;
-                accum -= step as f32 * crate::ui::char_select::WHEEL_STEP;
-                self.wheel_accum.1 = accum;
+                // single multiplier (`Player.cs:25369-25377`), so
+                // `world_wheel_step` queues the raw delta and flushes it once
+                // per player update (`flush_map_wheel_zoom`); two notches in
+                // one update give `1 + 2*0.3 = 1.6`, not `1.3^2`.
+                let step = self.world_wheel_step(delta);
                 if step == 0 {
                     // `PlayerInput.ScrollWheelDeltaForUI == 0` (`:219`): no
                     // element receives a wheel event this frame.
@@ -1625,39 +1608,15 @@ impl ApplicationHandler for App {
                     {
                         crate::ui::chest::scroll(self, ui_delta, self.hud_pointer());
                     }
-                    if step != 0 && self.hotbar_wheel_allowed() {
-                        // S1-P-i54 — `HandleHotbarControls` (`Player.cs:
-                        // 31766-31796`): `num += ScrollWheelDelta / -120`
-                        // (`:31790`) — wheel-UP (+120) steps BACKWARD — and
-                        // the offset applies to the HOTBAR latch
-                        // (`selectedItemState.Hotbar`, :31794), not the live
-                        // slot — an overridden selection (smart-select)
-                        // does not shift the cycle base. The request
-                        // buffers (`Select`); the apply runs on the player
-                        // tick (`selectedItemState.Update`, `:25218`). The
-                        // 12 cue plays at the request (`Select`, `:506`).
-                        let target = crate::hotbar::clamp_hotbar_offset(
-                            self.selection.hotbar as i32 - step,
-                        );
-                        // `Player.cs:482`: `player.inventory[item].IsAir` — the
-                        // caller supplies the REAL flag (a12-s34-4), not `false`.
-                        let item_is_air = self
-                            .inventory
-                            .get(target)
-                            .is_some_and(|s| s.is_air());
-                        if self.selection.select(self.selected, target, item_is_air) {
-                            self.audio.play_menu("Menu_Tick");
-                        }
-                        // `Select`'s afk resets (`Player.cs:499-500`) sit PAST
-                        // the `:482-485` air refusal — the refused arm keeps the
-                        // counters.
-                        if target < 10 || !item_is_air {
-                            if let Some(p) = self.player.as_mut() {
-                                p.afk_counter = 0;
-                                p.afk_counter_for_kiting = 0;
-                            }
-                        }
-                    }
+                    // S1-P-i54 — `HandleHotbarControls` (`Player.cs:
+                    // 31766-31796`): `num += ScrollWheelDelta / -120`
+                    // (`:31790`) — wheel-UP (+120) steps BACKWARD — and
+                    // the offset applies to the HOTBAR latch
+                    // (`selectedItemState.Hotbar`, :31794), not the live
+                    // slot. The request buffers (`Select`); the apply runs
+                    // on the player tick (`selectedItemState.Update`). The
+                    // 12 cue plays at the request (`Select`, `:506`).
+                    self.apply_hotbar_wheel(step);
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
@@ -2766,6 +2725,61 @@ impl App {
             && !self.bestiary_open
             && !self.emotes.menu_open
             && !self.ingame_options.open
+    }
+
+    /// S1-P-i54 — one wheel event's raw 120-unit delta and integer notch step
+    /// (`PlayerInput.ScrollWheelDelta`, `PlayerInput.cs:898-902`; c2058: a lone
+    /// fractional winit delta is 0, never `round()`ed up, and the per-frame sum
+    /// truncates once with the C# division `Player.cs:32085` `/-120`,
+    /// `:25371` `/120`). Wheel-UP (`y > 0`) is a positive step, which the
+    /// hotbar arm turns into `hotbar - step` (`num += ScrollWheelDelta / -120`).
+    pub(crate) fn world_wheel_step(&mut self, delta: MouseScrollDelta) -> i32 {
+        let raw = match delta {
+            MouseScrollDelta::LineDelta(_, y) => y * crate::ui::char_select::WHEEL_STEP,
+            MouseScrollDelta::PixelDelta(p) => {
+                p.y as f32 / 60.0 * crate::ui::char_select::WHEEL_STEP
+            }
+        };
+        // c2081 — the fullscreen-map zoom's per-update `ScrollWheelDelta` sum.
+        self.map_wheel_pending += raw;
+        let (acc_frame, mut accum) = self.wheel_accum;
+        if acc_frame != self.frame_count {
+            accum = 0.0;
+            self.wheel_accum.0 = self.frame_count;
+        }
+        accum += raw;
+        let step = (accum / crate::ui::char_select::WHEEL_STEP) as i32;
+        accum -= step as f32 * crate::ui::char_select::WHEEL_STEP;
+        self.wheel_accum.1 = accum;
+        step
+    }
+
+    /// S1-P-i54 — the hotbar wheel arm (`Player.cs:32085` `num +=
+    /// ScrollWheelDelta / -120` → `ClampHotbarOffset(Hotbar + num)`, `:32089`;
+    /// `HandleHotbarControls` `:31766-31796`): `step` is the `+delta/120` notch
+    /// count from [`Self::world_wheel_step`], so the target is
+    /// `hotbar - step` (wheel-UP steps BACKWARD) on the HOTBAR latch, not the
+    /// live/overridden slot. `Select` buffers the request; the player tick
+    /// applies it (`selectedItemState.Update`).
+    pub(crate) fn apply_hotbar_wheel(&mut self, step: i32) {
+        if step == 0 || !self.hotbar_wheel_allowed() {
+            return;
+        }
+        let target = crate::hotbar::clamp_hotbar_offset(self.selection.hotbar as i32 - step);
+        // `Player.cs:482`: `player.inventory[item].IsAir` — the REAL flag
+        // (a12-s34-4), not `false`.
+        let item_is_air = self.inventory.get(target).is_some_and(|s| s.is_air());
+        if self.selection.select(self.selected, target, item_is_air) {
+            self.audio.play_menu("Menu_Tick");
+        }
+        // `Select`'s afk resets (`Player.cs:499-500`) sit PAST the `:482-485`
+        // air refusal — the refused arm keeps the counters.
+        if target < 10 || !item_is_air {
+            if let Some(p) = self.player.as_mut() {
+                p.afk_counter = 0;
+                p.afk_counter_for_kiting = 0;
+            }
+        }
     }
 
     /// The emote wheel's `UIList` rect when the pointer is over it, else

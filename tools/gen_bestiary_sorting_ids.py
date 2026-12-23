@@ -471,7 +471,7 @@ rows = []
 for net in range(-65, NPC_COUNT):
     st = set_defaults_negative(net) if net < 0 else set_defaults_positive(net)
     if net in hide:
-        continue  # RemoveAll(ShouldHideBestiaryEntry) (:771)
+        continue  # RemoveAll(ShouldHideBestiaryEntry) (:757)
     key = (
         town_prio(net),
         not st["townNPC"],

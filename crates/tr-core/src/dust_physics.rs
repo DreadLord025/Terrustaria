@@ -271,7 +271,9 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
     // `:499-529` — PinkPhaseblade 325: AddLight (`:514`) + the Player/Projectile
     // customData follower (`:516-528`) — both dropped (light = S1-E-5, follower kind not carried).
     // `:530-575` — the gem dusts 86-92/286: AddLight (`:574`) only — S1-E-5.
-    // `:576-591` — the gem dusts' Player/Projectile customData follower — dropped.
+    // `:576-591` — the gem dusts' Player/Projectile customData follower — the
+    // Projectile half (`customData is Projectile`) runs in the dust-pass hook
+    // (`minecart.rs`, `Dust::custom_projectile`); the Player half is dropped.
     // `:592-596` — AmberBolt 262: AddLight (`:595`) only — S1-E-5.
     // `:597-604` — type 240's Projectile customData follower — dropped.
     // `:605-608` — type 329: the solid-contact shrink.
@@ -752,7 +754,7 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
         d.velocity.y *= 0.98;
         d.velocity.x *= 0.98;
         d.scale += 0.02;
-        d.light_scale_sample = d.scale; // `:1682-1694` — AddLight reads the post-grow scale
+        d.light_scale_sample = d.scale; // `:1683-1694` — AddLight reads the post-grow scale
         if d.no_light {
             d.no_light = false;
         }
@@ -1335,7 +1337,7 @@ mod tests {
         (matched, solid, wet, spawns)
     }
 
-    // ---- pre-move (`:468-472`, the 35 arm stripped — research/69 §4) ----
+    // ---- pre-move (`:475-480`, the 35 arm stripped — research/69 §4) ----
 
     #[test]
     fn w4_d50_pre_move_the_299_family_shrink_lift_and_the_stripped_35_arm() {

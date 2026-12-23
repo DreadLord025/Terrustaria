@@ -2943,6 +2943,29 @@ fn apply_file_loadouts(p: &mut crate::player::Player, file: &crate::player_file:
     });
 }
 
+/// W4-g88 — the sidecar's permanent life/mana cap pair (`Player.Deserialize`'s
+/// `statLifeMax` / `statManaMax` read, `Player.cs:55943-55954`): the life pair
+/// (`:55943-55948`) and the mana pair (`:55950-55954`). `App::new` applies it
+/// BEFORE the hp clamp (`p.hp = saved.hp.clamp(...)`) so a saved 405-life
+/// character keeps its 405 hp. Shared with the `crystals.rs` round-trip
+/// witness so the test pins this live apply order instead of a copy (p02510).
+pub(crate) fn apply_saved_permanent_maxima(
+    p: &mut crate::player::Player,
+    saved: &persist::SavedPlayer,
+) {
+    if let Some((base, effective)) = saved.life_max {
+        // c2290 — the effective half is raw file data (never validated by
+        // persist.rs); floor both at 1 so the hp clamp can never see
+        // min > max on a corrupt sidecar.
+        p.life_max_base = base.max(1);
+        p.max_hp = effective.max(1);
+    }
+    if let Some((base, effective)) = saved.mana_max {
+        p.mana_max_base = base;
+        p.mana_max = effective;
+    }
+}
+
 /// `NewCraftingUI.Visible`'s boot state (`NewCraftingUI.cs:240`): false — the
 /// panel opens only through the closed grid toggle (`CraftingUI.cs:295-315` →
 /// `NewCraftingUI.cs:918-928`), a station filter (`Player.cs:33611-33615`) or
@@ -2954,7 +2977,7 @@ fn boot_crafting_open(chest_open: bool, craft_override: bool, no_craft: bool) ->
     !chest_open && craft_override && !no_craft
 }
 
-/// `Player.cs:55279-55285`'s `ReadRGB()` colour into the live `[u8; 4]`
+/// `Player.cs:56003-56007`'s `ReadRGB()` colour into the live `[u8; 4]`
 /// fields (XNA `Color` alpha 255).
 fn rgba_from_rgb(rgb: [u8; 3]) -> [u8; 4] {
     [rgb[0], rgb[1], rgb[2], 255]
@@ -3069,15 +3092,23 @@ impl App {
         self.settings.applied_ui_scale(sw, sh)
     }
 
-    /// The logical (`screen / Main.UIScale`) HUD screen — the space every
+    /// `PlayerInput.SetZoom_Scaled` (`PlayerInput.cs:2579-2586`): scale the
+    /// original screen by the f32 reciprocal of `Main.UIScale` and truncate —
+    /// `1920x1080` at `UIScale 1.2` gives `1600x900`, while a direct division
+    /// rounds to `1599x899`.
+    pub(crate) fn hud_scaled_screen(sw: f32, sh: f32, s: f32) -> (f32, f32) {
+        let inv = 1.0 / s;
+        ((sw * inv) as i32 as f32, (sh * inv) as i32 as f32)
+    }
+
+    /// The logical (`screen * (1 / Main.UIScale)`) HUD screen — the space every
     /// in-world HUD hit test and the scaled UI draw use. `SetZoom_Scaled`
     /// assigns `Main.screenWidth/Height` through an `(int)` cast
-    /// (`PlayerInput.cs:2581-2586`), so the port truncates exactly the same
-    /// way (a13-mod-03-2).
+    /// (`PlayerInput.cs:2539`, `:2581-2586`), so the port truncates exactly
+    /// the same way (a13-mod-03-2).
     pub(crate) fn hud_screen_size(&self) -> (f32, f32) {
         let (sw, sh) = self.screen_size();
-        let s = self.hud_ui_scale();
-        ((sw / s) as i32 as f32, (sh / s) as i32 as f32)
+        Self::hud_scaled_screen(sw, sh, self.hud_ui_scale())
     }
 
     /// The logical HUD pointer (`PlayerInput.SetZoom_Scaled`, `:2581-2586`):
@@ -5343,7 +5374,7 @@ impl App {
             m.reset_map_delay();
         }
         // W4-f30 — `Player.Hooks.EnterWorld`'s forced research check
-        // (`Player.cs:325` → `AchievementsHelper.CheckResearchAchievement(
+        // (`Player.cs:321` → `AchievementsHelper.CheckResearchAchievement(
         // forced: true)`): the world-entry re-count fires 45 (TRASH_COMPACTOR)
         // if half the researchable catalogue is already complete. The tracker
         // loads empty until the Journey sacrifice UI lands (M6-SAVE's world
@@ -6716,7 +6747,7 @@ impl App {
         // restores its `.map` too (the boot path calls this in `main.rs`).
         self.load_map();
         self.enter_loaded_world();
-        // W4-g24 — `playWorldCallBack`'s tail (`WorldGen.cs:6843`):
+        // W4-g24 — `playWorldCallBack`'s tail (`WorldGen.cs:6789`):
         // `SoundEngine.PlaySound(11)` after the spawn (`:6840`) — the
         // world-enter close cue. Case 11 (`LegacySoundPlayer.cs:760-768`)
         // draws NOTHING; the 2D play rides no RNG stream. The net client
@@ -6962,7 +6993,7 @@ impl App {
         let mut inventory: [ItemSlot; INV] =
             crate::player::Player::starter_inventory(fallback_difficulty, &mut boot_prefix_rng);
         // The played card's `.plr` IS the character's inventory
-        // (`Player.LoadPlayer`'s 58-slot walk, `Player.cs:55340-55362`; the
+        // (`Player.LoadPlayer`'s 58-slot walk, `Player.cs:56067-56090`; the
         // port keeps the 10x5 grid here and coins/ammo in `EquipSlots`). A
         // `.plr`-backed session never keeps the boot kit — no dirt/stone/
         // torch/shuriken beside the created character's tools.
@@ -6999,18 +7030,10 @@ impl App {
                     // session. Applied BEFORE the hp clamp below so a
                     // saved 405-life character keeps its 405 hp. Older
                     // sidecars (None/false) keep the fresh defaults.
-                    if let Some((base, effective)) = saved.life_max {
-                        // c2290 — the effective half is raw file data (never
-                        // validated by persist.rs); floor both at 1 so the hp
-                        // clamp below can never see min > max on a corrupt
-                        // sidecar.
-                        p.life_max_base = base.max(1);
-                        p.max_hp = effective.max(1);
-                    }
-                    if let Some((base, effective)) = saved.mana_max {
-                        p.mana_max_base = base;
-                        p.mana_max = effective;
-                    }
+                    // p02510 — the shared apply helper (below the file-loadout
+                    // helper) so the crystals round-trip witness pins this
+                    // exact order rather than a copy.
+                    apply_saved_permanent_maxima(p, &saved);
                     // a13-217 — `Player.statMana` (`Player.cs:55949`, the
                     // `:55955-55958` 400 clamp already applied by the reader,
                     // `persist.rs:668-671`): the sidecar's live pool token,
@@ -7117,7 +7140,7 @@ impl App {
                     // The `.trplayer` inventory is the port's session MIRROR
                     // of `Player.inventory`; vanilla keeps the items on the
                     // character file, so a played `.plr` is authoritative
-                    // (`Player.cs:55340-55362` — the 58-slot load already ran
+                    // (`Player.cs:56067-56090` — the 58-slot load already ran
                     // above). Only a file-less session (a debug/fake card)
                     // restores the world-side mirror.
                     if loaded_character.is_none() {
@@ -9049,57 +9072,6 @@ impl App {
         app.sandstorm.time_left = app.world.sandstorm_time_left;
         app.sandstorm.severity = app.world.sandstorm_severity;
         app.sandstorm.intended_severity = app.world.sandstorm_intended_severity;
-        // `WorldFile.cs:783-786`: the load tail runs
-        // `if (Main.slimeRainTime > 0.0) Main.StartSlimeRain(announce: false)`,
-        // which sets the live flag and clears the kill count. `StartSlimeRain`
-        // keeps a non-zero clock (the re-arm only fires from a spent one), so
-        // no RNG is drawn here.
-        if app.world.slime_rain_time > 0.0 {
-            // C# `clearWorld` (`Main.cs:53643-53651`) leaves the live flags
-            // down before `LoadWorld`: `slimeRain = false`,
-            // `slimeWarningTime = 0` and `raining = false` (`SetOngoingToTemps`
-            // restores the saved `_tempRaining` only AFTER `LoadWorld` returns,
-            // `WorldFile.cs:155-160`). The port's `.trwld` persists the runtime
-            // `slime_rain` flag, and its `world.raining` is already restored
-            // above, so clear the flag and feed the stale pre-restore `false`
-            // rain gate exactly as the C# sees them: `StartSlimeRain` then sets
-            // `slime_rain = true`, resets `slime_rain_kills = 0` and lets the
-            // sky activate (c2332-c2335).
-            app.world.slime_rain = false;
-            app.world.slime_warning_time = 0;
-            // `StartSlimeRain(announce: false)` (`WorldFile.cs:783-786`): a
-            // mid-rain save must NOT re-arm the 420-tick warning
-            // (`Main.cs:66610-66614` sits inside `if (announce)`; a20-s11-2).
-            let started = crate::world_sim::weather::start_slime_rain_announce(
-                &mut app.world,
-                false,
-                false,
-                app.rngs.stream(crate::app::RngKey::UpdateTime),
-            );
-            // `StartSlimeRain`'s early returns (`Main.cs:66580-66583`,
-            // `:66597-66600`) skip `SkyManager.Instance.Activate("Slime")`
-            // (`:66609`): activate the slime sky only when the rain actually
-            // started (c0228).
-            if started {
-                // a17-slm-01-7 — `StartSlimeRain`'s `Activate("Slime")` inside
-                // the load tail (`WorldFile.cs:783-786`): `GenerateSlimes` runs
-                // at the load edge instead of the first in-world update, and
-                // `was_up = true` consumes the edge so `ambience_phase` does
-                // not regenerate with the live camera. The context is the
-                // install-time camera — the C# menu-time `Main.screenPosition`
-                // is not retained in `App::new` (recorded residual in the
-                // report).
-                let (_, sh) = app.screen_size();
-                let slime_ctx = crate::slime_sky::SlimeSkyCtx {
-                    screen_position_y: app.camera.y - sh * 0.5,
-                    screen_height: sh,
-                    max_tiles_x: app.world.width,
-                    max_tiles_y: app.world.height,
-                    world_surface: app.world.world_surface,
-                };
-                app.slime_sky.activate_from_load(&slime_ctx);
-            }
-        }
         // The world-load liquid settle (`IO/WorldFile.cs:733-764`): the C#
         // runs `QuickWater` + `WaterCheck` + the `quickSettle` drain + a final
         // `WaterCheck` right after the sections load, before the world goes
@@ -9441,6 +9413,11 @@ pub(crate) fn load_world(world_path: &Path) -> Result<(World, WorldSections)> {
         return Ok((world, WorldSections::default()));
     }
     let t0 = Instant::now();
+    // `Item.Prefix(byte)` on the TE `ReadExtraData` path (`TEItemFrame.cs:50-51`)
+    // reads the tr-app prefix tables through the tr-core decode hook
+    // (`prefix::validate_te_prefix`); install it before the `.trwld`/`.wld`
+    // readers decode any item triple.
+    crate::prefix::install_te_prefix_validator();
     let (mut world, sections) = if is_native_trwld(world_path) {
         let (mut world, native, native_version) = save::load_with_version(&world_path)?;
         // `LoadWorld_LastMinuteFixes` -> `FixAgainstExploits` (`WorldFile.cs:
@@ -9517,10 +9494,11 @@ pub(crate) fn load_world(world_path: &Path) -> Result<(World, WorldSections)> {
     //   all, reads as absent; a v >= 18 `.trwld` stores its GUID verbatim
     //   (`save.rs` v18 head), so the roll is gated on the header version, not
     //   on the value.
-    // * `WorldFileData.GetFileData` (`IO/WorldFile.cs:315-322`): a file with
-    //   no LastPlayed field falls back to `File.GetLastWriteTimeUtc(file)`.
-    //   The port's zero stamp (a pre-v18 `.trwld`, a pre-284 `.wld`, or a
-    //   never-saved world) takes the same mtime fallback.
+    // * `WorldFileData.GetFileData` (`IO/WorldFile.cs:315-322`) and `LoadHeader`
+    //   (`:2072-2075`): only a file whose format carries no LastPlayed field
+    //   (a pre-284 `.wld` / pre-v18 `.trwld`) falls back to
+    //   `File.GetLastWriteTimeUtc(file)`; a v >= 284 `.wld` keeps the stored
+    //   `DateTime.FromBinary` value, 0 (`DateTime.MinValue`) included (c2354).
     let guid_absent = !sections.from_wld
         && sections.native_version < 18
         && world.unique_id == [0u8; 16];
@@ -9532,7 +9510,16 @@ pub(crate) fn load_world(world_path: &Path) -> Result<(World, WorldSections)> {
         guid[8] = (guid[8] & 0x3F) | 0x80;
         world.unique_id = guid;
     }
-    if world.last_played == 0 {
+    // The mtime fallback is gated on the FIELD being absent from the format
+    // (`WorldFile.cs:315-322` / `:2072-2075`), not on the stored value being
+    // zero: a v >= 284 `.wld` (or v >= 18 `.trwld`) keeps its stored stamp,
+    // even `0` (`DateTime.MinValue`) (c2354).
+    let last_played_absent = if sections.from_wld {
+        sections.version < 284
+    } else {
+        sections.native_version < 18
+    };
+    if last_played_absent {
         if let Some(stamp) = tr_core::clock::file_mtime_binary(world_path) {
             world.last_played = stamp;
         }
@@ -9549,72 +9536,61 @@ pub(crate) fn load_world(world_path: &Path) -> Result<(World, WorldSections)> {
     // `TR_POOL=tx,ty,w,h,kind`: fill a rectangle with liquid at load (0 water,
     // 1 lava, 2 honey, 3 shimmer) so the honey/shimmer draw passes and the
     // waterfall types stay screenshotable without the biomes that produce them.
-    if let Some(v) = crate::env::pool_rect() {
-        let mut it = v.split(',');
-        let vals: Result<Vec<i64>, _> = it.map(|x| x.trim().parse::<i64>()).collect();
-        if let Ok(vals) = vals
-            && vals.len() == 5
-        {
-            let (tx, ty, tw, th, kind) = (
-                vals[0] as i32,
-                vals[1] as i32,
-                vals[2] as i32,
-                vals[3] as i32,
-                vals[4] as i32,
-            );
-            let kind_flag: u8 = match kind {
-                1 => tr_core::tile::FLAG_LIQUID_LAVA,
-                2 => tr_core::tile::FLAG_LIQUID_HONEY,
-                3 => tr_core::tile::FLAG_LIQUID_SHIMMER,
-                _ => 0,
-            };
-            for x in tx..(tx + tw) {
-                for y in ty..(ty + th) {
-                    if let Some(t) = world.tile_mut(x, y) {
-                        // A pure liquid cell: the tile body stays inactive and
-                        // only the liquid byte plus the kind flags are set.
-                        t.kind = 0;
-                        t.flags &= !(tr_core::tile::FLAG_LIQUID_LAVA
-                            | tr_core::tile::FLAG_LIQUID_HONEY
-                            | tr_core::tile::FLAG_LIQUID_SHIMMER);
-                        t.flags |= kind_flag;
-                        t.liquid = 255;
-                    }
+    if let Some(v) = crate::env::pool_rect()
+        && let Some(vals) = crate::env::tr_nums(&v)
+        && vals.len() == 5
+        && let Some((tx, ty, x1, y1)) = tr_rect(&vals)
+        && let Ok(kind) = i32::try_from(vals[4])
+    {
+        let kind_flag: u8 = match kind {
+            1 => tr_core::tile::FLAG_LIQUID_LAVA,
+            2 => tr_core::tile::FLAG_LIQUID_HONEY,
+            3 => tr_core::tile::FLAG_LIQUID_SHIMMER,
+            _ => 0,
+        };
+        for x in tx..x1 {
+            for y in ty..y1 {
+                if let Some(t) = world.tile_mut(x, y) {
+                    // A pure liquid cell: the tile body is reset (no FLAG_ACTIVE,
+                    // slope, half-brick, actuator or stale frame) and only the
+                    // liquid byte plus the kind flags are set; the wall, wall
+                    // frame and paint survive (c2356-c2361).
+                    let (wall, wall_frame, paint) = (t.wall, t.wall_frame, t.paint());
+                    *t = tr_core::tile::Tile {
+                        wall,
+                        wall_frame,
+                        liquid: 255,
+                        flags: kind_flag,
+                        ..Default::default()
+                    };
+                    t.set_paint(paint);
                 }
             }
-            world.revision = world.revision.wrapping_add(1);
         }
+        world.revision = world.revision.wrapping_add(1);
     }
     // `TR_PAINT=tx,ty,w,h,paint[,wall]`: paint a rectangle of tiles (and walls
     // with the optional 6th value) at load, so the paint recolor and the wall
     // paint path stay screenshotable without a paint item. paint 29 = shadow,
     // 30 = negative, 31 = illuminant.
-    if let Some(v) = crate::env::paint_rect() {
-        let mut it = v.split(',');
-        let vals: Result<Vec<i64>, _> = it.map(|x| x.trim().parse::<i64>()).collect();
-        if let Ok(vals) = vals
-            && (vals.len() == 5 || vals.len() == 6)
-        {
-            let (tx, ty, tw, th, paint) = (
-                vals[0] as i32,
-                vals[1] as i32,
-                vals[2] as i32,
-                vals[3] as i32,
-                vals[4] as u8,
-            );
-            let wall_paint = if vals.len() == 6 { vals[5] as u8 } else { 0 };
-            for x in tx..(tx + tw) {
-                for y in ty..(ty + th) {
-                    if let Some(t) = world.tile_mut(x, y) {
-                        t.set_paint(paint);
-                    }
-                    if wall_paint != 0 {
-                        world.set_wall_paint(x, y, wall_paint);
-                    }
+    if let Some(v) = crate::env::paint_rect()
+        && let Some(vals) = crate::env::tr_nums(&v)
+        && (vals.len() == 5 || vals.len() == 6)
+        && let Some((tx, ty, x1, y1)) = tr_rect(&vals)
+        && let Ok(paint) = u8::try_from(vals[4])
+        && let Ok(wall_paint) = u8::try_from(*vals.get(5).unwrap_or(&0))
+    {
+        for x in tx..x1 {
+            for y in ty..y1 {
+                if let Some(t) = world.tile_mut(x, y) {
+                    t.set_paint(paint);
+                }
+                if wall_paint != 0 {
+                    world.set_wall_paint(x, y, wall_paint);
                 }
             }
-            world.revision = world.revision.wrapping_add(1);
         }
+        world.revision = world.revision.wrapping_add(1);
     }
     // `TR_FILL=tx,ty,w,h,kind[;...]`: fill rectangles with a tile kind at
     // load (the `TR_POOL` shape for tiles) — builds the floor/ceiling rows
@@ -9645,12 +9621,13 @@ pub(crate) fn load_world(world_path: &Path) -> Result<(World, WorldSections)> {
     if let Some(p) = crate::env::moon_phase() {
         world.moon_phase = i32::from(p & 7);
     }
-    // `TR_TIME=<ticks>` pins the raw world clock — the dawn/dusk windows the
-    // `TR_DAY` day-half mapping cannot reach (the sunrise visibility spans
-    // ticks 0..10800, the sunset 43200..54000).
-    if let Some(t) = crate::env::time_pin() {
+    // `TR_TIME=<ticks>` (or `night:<ticks>` / `day:<ticks>`) pins the raw world
+    // clock — the dawn/dusk windows and, with the `night:` selector, the night
+    // ticks 0..16200 the `TR_DAY` mapping cannot reach (sunrise visibility
+    // spans day ticks 0..10800, sunset 43200..54000).
+    if let Some((day_time, t)) = crate::env::time_pin() {
         world.time = t;
-        world.day_time = t < 54000.0;
+        world.day_time = day_time;
     }
     // `TR_SUNDIAL=1`/`TR_MOONDIAL=1`: arm the dial fast-forwards at start
     // (BG-21's screenshot pins). The flags only — `sundialing()` would also
@@ -9665,26 +9642,18 @@ pub(crate) fn load_world(world_path: &Path) -> Result<(World, WorldSections)> {
     // `invisibleWall` bits (`WorldGen.paintCoatTile` case 2 / `paintCoatWall`,
     // `WorldGen.cs:44134-44217`) — so the light pass's invisible handling stays
     // screenshotable without a coating item.
-    if let Some(v) = crate::env::echo_rect() {
-        let mut it = v.split(',');
-        let vals: Result<Vec<i64>, _> = it.map(|x| x.trim().parse::<i64>()).collect();
-        if let Ok(vals) = vals
-            && vals.len() == 4
-        {
-            let (tx, ty, tw, th) = (
-                vals[0] as i32,
-                vals[1] as i32,
-                vals[2] as i32,
-                vals[3] as i32,
-            );
-            for x in tx..(tx + tw) {
-                for y in ty..(ty + th) {
-                    world.set_invisible_block(x, y, true);
-                    world.set_invisible_wall(x, y, true);
-                }
+    if let Some(v) = crate::env::echo_rect()
+        && let Some(vals) = crate::env::tr_nums(&v)
+        && vals.len() == 4
+        && let Some((tx, ty, x1, y1)) = tr_rect(&vals)
+    {
+        for x in tx..x1 {
+            for y in ty..y1 {
+                world.set_invisible_block(x, y, true);
+                world.set_invisible_wall(x, y, true);
             }
-            world.revision = world.revision.wrapping_add(1);
         }
+        world.revision = world.revision.wrapping_add(1);
     }
 
     let t_frame = Instant::now();
@@ -9699,10 +9668,9 @@ pub(crate) fn load_world(world_path: &Path) -> Result<(World, WorldSections)> {
     let wall_frame_ms = t_walls.elapsed().as_secs_f32() * 1000.0;
     world.compute_column_surface();
     world.compute_chunks();
-    // `WorldFile.cs:766`: `WorldGen.Skyblock.ScanTiles()` at load — the
-    // low-tiles flag the scene snow/desert thresholds read (W4-g67
-    // `f8c4b659` fold, research/134 R5).
-    world.scan_skyblock_low_tiles();
+    // `WorldGen.Skyblock.ScanTiles()` (`WorldFile.cs:782`) is NOT here: the
+    // C# runs it in the load tail after the liquid settle and
+    // `NPC.setFireFlyChance()`, so `App::new` owns the call (c2366/c2367).
     // Torches are important tiles; generated saves written before the hotbar existed
     // may lack this bit.
     if world.frame_important.len() > 4 {
@@ -9759,6 +9727,19 @@ pub(crate) fn load_world(world_path: &Path) -> Result<(World, WorldSections)> {
 // the render fixture for the M1.4-TO-4 kinds (sunflower 2x4, pots, clay pot,
 // herbs, piles, planter box), staged without the placement route.
 
+/// Checked load-hook rectangle (`tx,ty,w,h` from `vals[0..4]`) returning the
+/// half-open cell extent `(tx, ty, tx+w, ty+h)`: every token must fit `i32`
+/// and the far edge must not overflow (`i32::try_from` + `checked_add`, the
+/// `TR_PLACE`/`TR_TILES` convention documented in `env::tr_nums`) — `None`
+/// drops the whole group (c2355).
+fn tr_rect(vals: &[i64]) -> Option<(i32, i32, i32, i32)> {
+    let tx = i32::try_from(*vals.first()?).ok()?;
+    let ty = i32::try_from(*vals.get(1)?).ok()?;
+    let tw = i32::try_from(*vals.get(2)?).ok()?;
+    let th = i32::try_from(*vals.get(3)?).ok()?;
+    Some((tx, ty, tx.checked_add(tw)?, ty.checked_add(th)?))
+}
+
 fn apply_tr_fill(world: &mut World, v: &str) {
     let mut touched = false;
     for group in v.split(';') {
@@ -9768,15 +9749,14 @@ fn apply_tr_fill(world: &mut World, v: &str) {
         if nums.len() != 5 {
             continue;
         }
-        let (tx, ty, tw, th, kind) = (
-            nums[0] as i32,
-            nums[1] as i32,
-            nums[2] as i32,
-            nums[3] as i32,
-            nums[4] as u16,
-        );
-        for x in tx..(tx + tw) {
-            for y in ty..(ty + th) {
+        let Some((tx, ty, x1, y1)) = tr_rect(&nums) else {
+            continue;
+        };
+        let Ok(kind) = u16::try_from(nums[4]) else {
+            continue;
+        };
+        for x in tx..x1 {
+            for y in ty..y1 {
                 if let Some(t) = world.tile_mut(x, y) {
                     // A fresh solid cell, the way worldgen writes one.
                     *t = tr_core::tile::Tile {
@@ -10615,7 +10595,7 @@ pub(crate) fn terrstaria_world() -> Result<PathBuf> {
         // `GenOptions::default()` carries no seed flags — no remix table.
         let mut chest_stock = crate::chest_gen::chest_stock_hook(seed, false);
         let mut chest_prefix_sweep = crate::chest_gen::chest_prefix_sweep_hook();
-        let world = worldgen::generate_with_chest_sweep(
+        let mut world = worldgen::generate_with_chest_sweep(
             &worldgen::GenOptions {
                 seed,
                 ..Default::default()
@@ -10624,6 +10604,11 @@ pub(crate) fn terrstaria_world() -> Result<PathBuf> {
             Some(&mut chest_prefix_sweep),
             Some(crate::registry::item_rare),
         );
+        // `WorldFile.CreateMetadata` (`IO/WorldFile.cs:604-608`): the
+        // generated demo world carries a created-world identity — CreationTime,
+        // WorldGeneratorVersion and a v4 GUID (the `WorldId` already rode the
+        // pipeline's Reset draw, `WorldGen.cs:11364`).
+        tr_core::wld::stamp_created_identity(&mut world, &mut tr_core::wld::identity_rng());
         // The gen-time chest loot rides the save's native v7 section (S1-A-4).
         let side = save::WorldSide {
             chests: world.chests.clone(),
@@ -10769,7 +10754,7 @@ pub(crate) mod tr_hooks {
 
     /// The played `.plr` IS the character: `App::new` hydrates its look
     /// (`Player.cs:55882` hair / `:55937` skinVariant / `:56003-56009` colours) and inventory
-    /// (`:55340-55362`) onto the spawned player, instead of keeping the fresh
+    /// (`:56067-56090`) onto the spawned player, instead of keeping the fresh
     /// spawn's default look and the boot kit (dirt/stone/torch/shuriken). A
     /// created character's file carries only the three copper tools.
     #[test]
@@ -11004,7 +10989,7 @@ pub(crate) mod tr_hooks {
         assert!(app.menu.is_some(), "the boot App opens the lobby");
 
         // The Play: the world swaps in and the lobby must not come back.
-        // W4-g24 — `playWorldCallBack`'s tail (`WorldGen.cs:6843`): the
+        // W4-g24 — `playWorldCallBack`'s tail (`WorldGen.cs:6789`): the
         // world-enter plays the Menu_Close (11) exactly once per swap.
         let plays_before = app.audio.played_count();
         app.swap_world(&paths[1]).expect("first swap");
@@ -11124,7 +11109,7 @@ pub(crate) mod tr_hooks {
         // The per-world power re-loaded from the new world (off), not carried.
         assert!(!app.creative_powers.toggle(crate::creative::PowerId::FreezeTime));
         // The world-enter forced research check ran on the carried tracker
-        // (Player.cs:325) — a 2-row tracker stays far from the half threshold.
+        // (Player.cs:321) — a 2-row tracker stays far from the half threshold.
         assert!(
             !app.achievements.list.iter().any(|a| a.name == "TRASH_COMPACTOR" && a.completed),
             "the carried tracker is far from half the catalog"
@@ -11509,7 +11494,7 @@ pub(crate) mod tr_hooks {
         assert_eq!((world.sundial_cooldown, world.moondial_cooldown), (0, 0));
     }
 
-    /// f2 L1-1 — `WorldFile.cs:2203` hands the dense kill array to
+    /// f2 L1-1 — `IO/WorldFile.cs:2229` hands the dense kill array to
     /// `BannerSystem.Load`, so an App's banner seed for a `.wld` must read
     /// `World.banner_kill_counts`, NOT the (empty) native side section. The
     /// duplicate binding this pins used to shadow the world branch, so a
@@ -11621,10 +11606,10 @@ mod s1_g_7_tests {
 
     #[test]
     fn forced_minimum_zoom_matches_the_c_sharp_computation() {
-        // Main.cs:61989-61994: `val = screenWidth / MaxWorldViewSize.X`,
+        // Main.cs:63694-63699: `val = screenWidth / MaxWorldViewSize.X`,
         // `ForcedMinimumZoom = max(max(1f, val), screenHeight /
         // MaxWorldViewSize.Y)` — the floor keeps the visible world inside the
-        // 1920x1200 design size (Main.cs:677-681). At or below it the floor
+        // 1920x1200 design size (Main.cs:758-762). At or below it the floor
         // is 1; either arm alone lifts it.
         assert_eq!(App::forced_minimum_zoom((1920.0, 1200.0)), 1.0);
         assert_eq!(App::forced_minimum_zoom((960.0, 600.0)), 1.0);
@@ -11639,10 +11624,10 @@ mod s1_g_7_tests {
 
     #[test]
     fn support_wide_screen_is_the_c_sharp_init_default() {
-        // Main.cs:67046 (`Main.SupportWideScreen = false`): the port carries
+        // Main.cs:1927 (`Main.SupportWideScreen = false`): the port carries
         // no settings row for it, so the computed arm runs and the toggle
         // stays unported (S1-G-7). The arm itself: `Main.SupportWideScreen`
-        // forces the floor to 1f (`:61992-61994`).
+        // forces the floor to 1f (`:63697-63699`).
         assert!(!App::SUPPORT_WIDE_SCREEN);
     }
 }
@@ -11651,10 +11636,10 @@ mod s1_g_7_tests {
 mod s1_e_18_tests {
     use super::*;
 
-    /// `NPCChatText_DoNurseHeal` (`Main.cs:40104-40111`): inside the
+    /// `NPCChatText_DoNurseHeal` (`Main.cs:41172-41179`): inside the
     /// `BuyItem(healCost)` success arm, `AchievementsHelper.HandleNurseService`
     /// adds the paid copper to FREQUENT_FLYER's `Pay` float
-    /// (`AchievementsHelper.cs:407-410`). A purse too short never reaches it.
+    /// (`AchievementsHelper.cs:406-409`). A purse too short never reaches it.
     #[test]
     fn the_nurse_heal_credits_the_paid_copper_to_frequent_flyer() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -11666,7 +11651,7 @@ mod s1_e_18_tests {
         let mut nurse = crate::npc::Npc::new(crate::npc::NpcKind::Nurse, 32.0, 100.0, 1, 0.0);
         nurse.hp = nurse.max_hp;
         app.npcs.push(nurse);
-        // The heal reads the TALK-OPEN latch (`Player.cs:4389`) — the
+        // The heal reads the TALK-OPEN latch (`Player.cs:4377`) — the
         // vanilla opens the dialog before the Heal button exists.
         app.set_talk_npc(Some(0));
         let cost = app.nurse_heal_cost();
@@ -11698,8 +11683,8 @@ mod s1_e_18_tests {
 
     /// W4-g58 nurse-latch fix: `GetNurseHealCost` (`Main.cs:41169`) reads the
     /// LATCHED `currentShoppingSettings.PriceAdjustment` — the talk-open
-    /// write (`Player.SetTalkNPC`, `Player.cs:4389`, the `Main.cs:42939`
-    /// HoverOverNPCs → `:43081` chain). Mood changes BETWEEN the talk and
+    /// write (`Player.SetTalkNPC`, `Player.cs:4377`, the `Main.cs:44073`
+    /// HoverOverNPCs → `:44124` chain). Mood changes BETWEEN the talk and
     /// the heal do not change the cost; only a fresh `SetTalkNPC` re-latch
     /// picks the new mood up.
     #[test]
@@ -11716,7 +11701,7 @@ mod s1_e_18_tests {
         nurse.hp = nurse.max_hp;
         nurse.home = None;
         app.npcs.push(nurse);
-        app.set_talk_npc(Some(0)); // the latch (`Player.cs:4389`)
+        app.set_talk_npc(Some(0)); // the latch (`Player.cs:4377`)
         assert_eq!(app.shopping_settings.price_adjustment, 1.5);
         let cost = app.nurse_heal_cost();
         assert!(cost > 0);
@@ -11738,7 +11723,7 @@ mod s1_e_18_tests {
     }
 
     /// W4-g58: `Player.SetTalkNPC`'s ≤0.82 achievement arm
-    /// (`Player.cs:4391-4394` → `HandleSpecialEvent(20)` →
+    /// (`Player.cs:4379-4382` → `HandleSpecialEvent(20)` →
     /// `TALK_TO_NPC_AT_MAX_HAPPINESS`/"Do", `AchievementsHelper.cs:355-357`).
     /// The homeless sentinel (1.5) never fires it; a max-happiness housed
     /// NPC does — and ONLY that row completes (the "Do" flag is shared).
@@ -11789,9 +11774,9 @@ mod s1_e_18_tests {
     }
 
     /// W4-f37 doc-sweep — `NPCChatText_DoNurseHeal`'s dialog ladder
-    /// (`Main.cs:40113-40128`): the band reads the PRE-heal life against
+    /// (`Main.cs:41182-41197`): the band reads the PRE-heal life against
     /// `statLifeMax2` — `< 0.25` → 227, `< 0.5` → 228, `< 0.75` → 229,
-    /// else 230 — and the `HealEffect` text (`:40112`) carries the missing
+    /// else 230 — and the `HealEffect` text (`:41181`) carries the missing
     /// amount. The exact-quarter boundaries fall to the NEXT band (the
     /// compares are strict `<`).
     #[test]
@@ -11803,7 +11788,7 @@ mod s1_e_18_tests {
             let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
             let mut player = crate::player::Player::spawn(&app.world);
             player.max_hp = 400;
-            // The band reads the EFFECTIVE cap (`Main.cs:40113-40128`'s
+            // The band reads the EFFECTIVE cap (`Main.cs:41182-41197`'s
             // `statLifeMax2`), not the base `max_hp`.
             player.stat_life_max2 = 400;
             player.hp = hp;
@@ -11834,9 +11819,9 @@ mod s1_e_18_tests {
         }
     }
 
-    /// W4-f37 doc-sweep — the refused heal (`Main.cs:40140-40155`): one
+    /// W4-f37 doc-sweep — the refused heal (`Main.cs:41209-41224`): one
     /// `Next(3)` on the bare-`Main.rand` stand-in picks 52/53/54; the
-    /// nothing-to-heal arm (`:40157-40175`) draws `Next(3)` then RE-DRAWS
+    /// nothing-to-heal arm (`:41226-41245`) draws `Next(3)` then RE-DRAWS
     /// `Next(1, 3)` while ChildSafety is ON (both draws spend the stream),
     /// so the blood line 55 never answers under the gate.
     #[test]
@@ -12297,7 +12282,7 @@ mod s1_p_i44_tests {
         merchant.home = None;
         app.npcs.push(merchant);
         app.player = Some(crate::player::Player::spawn(&app.world));
-        app.set_talk_npc(Some(0)); // the latch (`Player.cs:4389`)
+        app.set_talk_npc(Some(0)); // the latch (`Player.cs:4377`)
         assert_eq!(app.shopping_settings.price_adjustment, 1.5);
         // The stale shop capture says 1.0 — the C# charge ignores it:
         // the Mining Helmet 88 (40000) buys at 40000 × 1.5 = 60000

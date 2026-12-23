@@ -697,11 +697,11 @@ fn world_rows(
             format!("Pause World: {}", if stepper_paused { "ON" } else { "OFF" }),
             if stepper_paused { R } else { G },
         ),
-        // S1-E-34 — the debug god-mode toggle. It rides a *separate* field
-        // (`Player.debug_god_mode`); the player tick ORs it into
-        // `creative_god_mode`, so the Journey power's own flag is never
-        // clobbered and `Player.Hurt`'s god-mode gate (`Player.cs:38555-38558`)
-        // still swallows every hit.
+        // S1-E-34 — the debug god-mode toggle. It rides a *separate*,
+        // port-only field (`Player.debug_god_mode`; C# has no debug god flag):
+        // the Journey power's `creative_god_mode` is never clobbered, and the
+        // god-mode gates (`Hurt`, `KillMe`, `Update_NPCCollision`, the pool
+        // refill) check `creative_god_mode || debug_god_mode`.
         (
             format!("God Mode: {}", if god_mode { "ON" } else { "OFF" }),
             if god_mode { R } else { G },
@@ -1335,7 +1335,7 @@ fn spawn_boss(app: &mut App, kind: NpcKind) {
             .npcs
             .iter()
             .filter(|n| n.hp > 0)
-            .map(|n| n.kind.net_id())
+            .map(|n| crate::world_sim::npcs::npc_own_net_id(n))
             .collect();
         app.achievements.mecha_mayhem_clear(ids.into_iter());
     }
@@ -1345,7 +1345,7 @@ fn spawn_boss(app: &mut App, kind: NpcKind) {
             .npcs
             .iter()
             .filter(|n| n.hp > 0)
-            .map(|n| n.kind.net_id())
+            .map(|n| crate::world_sim::npcs::npc_own_net_id(n))
             .collect();
         app.achievements.mecha_mayhem_start(ids.into_iter());
     }
@@ -1483,9 +1483,9 @@ fn world_click(app: &mut App, row: usize) {
             app.stepper.toggle_paused(app.game_update_count);
         }
         11 => {
-            // S1-E-34 — god mode: flip the debug flag, which the player tick
-            // ORs into `creative_god_mode` (the journey power's own flag must
-            // not be clobbered, so the toggle rides a separate field).
+            // S1-E-34 — god mode: flip the port-only debug flag. It stays
+            // separate from the Journey power's `creative_god_mode`; the
+            // god-mode gates OR the two flags directly.
             if let Some(p) = app.player.as_mut() {
                 p.debug_god_mode = !p.debug_god_mode;
             }

@@ -20,7 +20,7 @@ use crate::npc::{Npc, NpcKind};
 use crate::player::Player;
 use crate::registry;
 
-use super::super::items::{spawn_item_drop_centre, spawn_item_drop_px};
+use super::super::items::spawn_item_drop_centre;
 
 /// The right-click interaction hook (the port's `TileInteractionsUse`):
 /// dispatches the world interaction at `(tx, ty)` through
@@ -946,11 +946,11 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
     }
     let direction = app.player.as_ref().map(|p| p.facing).unwrap_or(1);
     // W4-g24 — the trapdoor/tall-gate arms (`TileInteractionsUse`'s
-    // 386/387 branch `Player.cs:32290-32303` and the 388/389 branch
-    // `:32304-32312`): both consume the click (`flag2 = true`) before the
+    // 386/387 branch `Player.cs:32591-32604` and the 388/389 branch
+    // `:32605-32613`): both consume the click (`flag2 = true`) before the
     // shift attempt. The trapdoor tries the player's side first, then the
-    // mirror on a refuse (`:32294-32298`); the tall gate's `closing` is the
-    // OPEN kind (389 → close). The cues ride the UpdatePlayers stream (the
+    // mirror on a refuse (`:32595-32599`); the tall gate's `closing` is the
+    // OPEN kind (389 → close, `:32608`). The cues ride the UpdatePlayers stream (the
     // tile use runs in `Player.ItemCheck`, `Main.cs:17754`); the pitched
     // case-8/9 draws happen only after the attenuation gate.
     let door_kind = app.world.tile(tx, ty).filter(|t| t.active()).map(|t| t.kind);
@@ -961,10 +961,10 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         let center_y = app.player.as_ref().map(|p| p.center().1);
         let tile_top = ty as f32 * TILE_PX;
         let above = center_y.is_some_and(|cy| tile_top > cy);
-        // W5-10 (F2) — `Player.cs:32301`: the `19` direction byte is
+        // W5-10 (F2) — `Player.cs:32602`: the `19` direction byte is
         // `num24 * Math.Sign((myY * 16) - base.Center.Y)`, i.e. the sign of
         // the tile top relative to the player centre (0 on an exact hit),
-        // negated when only the mirrored retry shifted (`num24 = -1`, `:32297`).
+        // negated when only the mirrored retry shifted (`num24 = -1`, `:32598`).
         let side_sign = match center_y {
             Some(cy) if tile_top > cy => 1,
             Some(cy) if tile_top < cy => -1,
@@ -988,7 +988,7 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         let (res, cue, attempt) = if res1.shifted {
             (res1, cue1, 1i32)
         } else {
-            // `:32295-32298` — the mirror attempt with the flipped side.
+            // `:32595-32599` — the mirror attempt with the flipped side.
             // The C# passes `myX, myY` (the ORIGINAL click) to both calls;
             // each `GetTopLeftAndStyles` re-snaps from there.
             let (res2, cue2) = edit::shift_trapdoor(
@@ -1043,7 +1043,7 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
                 app.rngs.stream(crate::app::RngKey::UpdatePlayers),
             );
         }
-        // W5-10 (F2) — `Player.cs:32301`: the record uses `num24 != 0` (an
+        // W5-10 (F2) — `Player.cs:32600-32602`: the record uses `num24 != 0` (an
         // attempt shifted) and action `2 + (!flag3)` — 3 for the closed 386,
         // 2 for the open 387 — with the sign byte above.
         if attempt != 0 {
@@ -1061,7 +1061,7 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         return true;
     }
     if matches!(door_kind, Some(388 | 389)) {
-        let closing = door_kind == Some(389); // `:32307` — flag4
+        let closing = door_kind == Some(389); // `:32608` — flag4
         let (player, npcs, peers) = (&app.player, &app.npcs, &app.remote_players);
         let blocked =
             |x: i32, y: i32| cell_blocked_by_entity_peers(player.as_ref(), peers, npcs, x, y);
@@ -1084,7 +1084,7 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
                 app.rngs.stream(crate::app::RngKey::UpdatePlayers),
             );
         }
-        // W5-10 (F2) — `Player.cs:32310`: `if (WorldGen.ShiftTallGate(...))`
+        // W5-10 (F2) — `Player.cs:32609-32611`: `if (WorldGen.ShiftTallGate(...))`
         // sends action `4 + flag4` — 4 for the open 388, 5 for the closed
         // 389 — and the message carries no direction byte.
         if res.shifted {
@@ -1097,13 +1097,13 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
     }
     // B5-10 - capture the pre-attempt kind: the C# sends `19` on the
     // `Main.tile[myX,myY].type != 10` condition after `OpenDoor`, not on the
-    // open's success (`Player.cs:32841-32853`).
+    // open's success (`Player.cs:33153-33165`).
     let door_pre_kind = app.world.tile(tx, ty).map(|t| t.kind);
     // W5-10 (F2) — the C# sends `OpenDoor(direction)` first and only retries
     // with `-direction` while the cell is still a closed door
-    // (`Player.cs:32841-32852`). The read-only twin of `open_door`'s
+    // (`Player.cs:33153-33164`). The read-only twin of `open_door`'s
     // pre-write gates tells us whether the first attempt changed the cell —
-    // opened OR its validate-kill removed it (`:32842`) — needed to tell the
+    // opened OR its validate-kill removed it (`:33154`) — needed to tell the
     // first-attempt byte from the mirrored one below; `CleanupOnly` also
     // counts (a18-e4-2).
     let first_open_ok = door_pre_kind == Some(10)
@@ -1200,7 +1200,7 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         // gate folds it into `MonolithToggle { x, y }` below (the Mech-28 cue
         // and the THROW_A_PARTY up-edge are unchanged).
         edit::TileInteraction::MonolithToggle { x, y } => {
-            // `Player.cs:32271-32277` (W4-c42 final — the g78 research/76
+            // `Player.cs:32572-32578` (W4-c42 final — the g78 research/76
             // contested-seam request): `flag2 = true` + `PlaySound(28,
             // myX*16, myY*16, 0)` + `GamepadEnableGrappleCooldown()` +
             // `WorldGen.SwitchMonolith(myX, myY)`. The Mech-28 pitch draw
@@ -1213,9 +1213,21 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
                 app.rngs.stream(crate::app::RngKey::UpdatePlayers),
             );
             if let Some(p) = app.player.as_mut() {
-                p.gamepad_enable_grapple_cooldown(); // `:32275`
+                p.gamepad_enable_grapple_cooldown(); // `:32576`
             }
+            let (tile_kind, frame_x, frame_y) = app
+                .world
+                .tile(*x, *y)
+                .map(|t| (t.kind, t.frame_x, t.frame_y))
+                .unwrap_or((0, 0, 0));
             app.wiring.use_switch_monolith(&mut app.world, *x, *y);
+            // c24940 — `WorldGen.SwitchMonolith`'s tail
+            // `NetMessage.SendTileSquare(-1, num3, num4, num, num2)`
+            // (`WorldGen.cs:51675`): the 2×3 anchor (3×3 for tile 733).
+            let w = if tile_kind == 733 { 3 } else { 2 };
+            let ax = *x - i32::from(frame_x / 18) % w;
+            let ay = *y - i32::from(frame_y / 18) % 3;
+            app.send_tile_square_echo(ax, ay, w, 3);
             app.world_key = None;
             return true;
         }
@@ -1225,7 +1237,7 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             direction,
             seat_offset,
         } => {
-            // `Player.cs:32313-32330`: the 40-px snap gate
+            // `Player.cs:32614-32631`: the 40-px snap gate
             // (`IsWithinSnappngRangeToTile`) wraps the `sitting.SitDown`
             // call. `flag2 = true` and `GamepadEnableGrappleCooldown` are
             // INSIDE the gate: an out-of-range click leaves the press
@@ -1241,13 +1253,13 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
                 .as_ref()
                 .is_some_and(|p| within_snapping_range(p, tx, ty, 40.0));
             if !snapped {
-                // `Player.cs:32315`/`32324`: `flag2` stays false — the click
+                // `Player.cs:32616`/`:32625`: `flag2` stays false — the click
                 // is not consumed and the held-item place path may run.
                 return false;
             }
             if let Some(p) = app.player.as_mut() {
-                // B5-18 - `Player.cs:32318`/`:32327`: `GamepadEnableGrapple-
-                // Cooldown()` runs before `SitDown`.
+                // B5-18 - `Player.cs:32619`/`:32628`: `GamepadEnableGrapple-
+                // Cooldown()` runs before `SitDown` (`:32620`/`:32629`).
                 p.gamepad_enable_grapple_cooldown();
                 p.sit_down(&app.world, *seat_x, *seat_y, *direction, *seat_offset);
                 // `sit_down` toggles off at the same seat — the flag
@@ -1378,7 +1390,7 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             buff_time,
         } => {
             // W4-e10 + W4-f41 — the seven station-buff arms
-            // (`Player.cs:32594-32635`): `AddBuff(id, time)` THEN the
+            // (`Player.cs:32895-32936`): `AddBuff(id, time)` THEN the
             // `SoundID.ItemNN` style façade at `base.position` (the
             // player's TOP-LEFT, not the tile). The style is the soundid
             // row's own: the façade consumes the audio-only
@@ -1388,11 +1400,11 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             // tweaks (37 ×0.5, 179's `WithVolume(0.6)`) folding into the
             // gain. The click is consumed (`flag2 = true`).
             let style_name = match *buff_type {
-                192 => "Item2",     // the Slice of Cake — Sugar Rush (:32604)
-                366 => "Item179",   // Dead Cells Potion Station (:32616)
-                159 => "Item37",    // Sharpening Station (:32622)
-                93 => "Item149",    // Ammo Box (:32634)
-                _ => "Item4",       // 29 / 348 / 150 (:32598/:32610/:32628)
+                192 => "Item2",     // the Slice of Cake — Sugar Rush (:32904)
+                366 => "Item179",   // Dead Cells Potion Station (:32916)
+                159 => "Item37",    // Sharpening Station (:32922)
+                93 => "Item149",    // Ammo Box (:32934)
+                _ => "Item4",       // 29 / 348 / 150 (:32898/:32910/:32928)
             };
             let (plx, ply) = app
                 .player
@@ -1425,12 +1437,14 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             return true;
         }
         edit::TileInteraction::CandleToggled => {
-            // `Player.cs:32378-32390`: the frameX flip runs in the core
-            // dispatch; the arm then sets `flag2` and arms the quick-grapple
-            // lock. The `NetMessage.SendTileSquare(-1, myX, myY)` is the
-            // unported MP tile broadcast (the standing net gap).
+            // `Player.cs:32679-32691`: the frameX flip runs in the core
+            // dispatch; the arm sends `NetMessage.SendTileSquare(-1, myX,
+            // myY)` (`:32688`), sets `flag2` and arms the quick-grapple
+            // lock (`:32689-32690`). c24940 — the 1×1 square rides the host
+            // echo (`app.send_tile_square_echo`, SP/client no-op).
+            app.send_tile_square_echo(tx, ty, 1, 1);
             if let Some(p) = app.player.as_mut() {
-                p.gamepad_enable_grapple_cooldown(); // `:32389`
+                p.gamepad_enable_grapple_cooldown(); // `:32690`
             }
             app.world_key = None;
             return true;
@@ -1442,7 +1456,7 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             object_drops,
         } => {
             // W4-e10 — the five right-click toggle arms
-            // (`Player.cs:32228-32284`): ALL play `PlaySound(28,
+            // (`Player.cs:32529-32585`): ALL play `PlaySound(28,
             // myX * 16, myY * 16, 0)` at the CLICKED cell's top-left
             // BEFORE the toggle — the Mech-28 seam (case 28,
             // `LegacySoundPlayer.cs:995-1009`: the slot-0 playing guard,
@@ -1460,14 +1474,26 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
                 .map(|t| (t.frame_x, t.frame_y))
                 .unwrap_or((0, 0));
             match kind {
-                // `:32232`: `WorldGen.SwitchMB` — the 2×2 frameX flip.
-                139 => app.wiring.switch_mb(&mut app.world, *x, *y, frame.0, frame.1),
-                // `:32269`: `WorldGen.SwitchFountain` — the 2×4 frameY flip.
+                // `:32532-32533`: `WorldGen.SwitchMB` — the 2×2 frameX flip.
+                139 => {
+                    app.wiring.switch_mb(&mut app.world, *x, *y, frame.0, frame.1);
+                    // c24940 — `SwitchMB`'s tail `SendTileSquare(-1, num,
+                    // num2, 2, 2)` (`WorldGen.cs:51527`) at the 2×2 anchor.
+                    let ax = *x - i32::from(frame.0 / 18) % 2;
+                    let ay = *y - i32::from(frame.1 / 18) % 2;
+                    app.send_tile_square_echo(ax, ay, 2, 2);
+                }
+                // `:32570`: `WorldGen.SwitchFountain` — the 2×4 frameY flip.
                 207 => {
                     app.wiring
-                        .switch_fountain(&mut app.world, *x, *y, frame.0, frame.1)
+                        .switch_fountain(&mut app.world, *x, *y, frame.0, frame.1);
+                    // c24940 — `SwitchFountain`'s tail `SendTileSquare(-1,
+                    // num, num2, 2, 4)` (`WorldGen.cs:51725`) at the anchor.
+                    let ax = *x - i32::from(frame.0 / 18) % 2;
+                    let ay = *y - i32::from(frame.1 / 18) % 4;
+                    app.send_tile_square_echo(ax, ay, 2, 4);
                 }
-                // `:32276`: `WorldGen.SwitchMonolith` — and `:32275`'s
+                // `:32577`: `WorldGen.SwitchMonolith` — and `:32576`'s
                 // `GamepadEnableGrappleCooldown` (`_quickGrappleCooldown = 3`,
                 // `Player.cs:24157-24160`) arms the quick-grapple lock.
                 410 | 480 | 509 | 657 | 658 | 720 | 721 | 725 | 733 => {
@@ -1475,26 +1501,44 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
                         p.gamepad_enable_grapple_cooldown();
                     }
                     app.wiring
-                        .switch_monolith(&mut app.world, *x, *y, *kind, frame.0, frame.1)
+                        .switch_monolith(&mut app.world, *x, *y, *kind, frame.0, frame.1);
+                    // c24940 — `SwitchMonolith`'s tail `SendTileSquare(-1,
+                    // num3, num4, num, num2)` (`WorldGen.cs:51675`): the
+                    // 2×3 anchor (3×3 for tile 733).
+                    let w = if *kind == 733 { 3 } else { 2 };
+                    let ax = *x - i32::from(frame.0 / 18) % w;
+                    let ay = *y - i32::from(frame.1 / 18) % 3;
+                    app.send_tile_square_echo(ax, ay, w, 3);
                 }
-                // `:32283`: `BirthdayParty.ToggleManualParty`
-                // (`BirthdayParty.cs:145-163`): the flag flip, then the
-                // up-state edge credits THROW_A_PARTY (25) — the same
-                // request the wiring case-455 arm drains. The `:32282`
+                // `:32584`: `BirthdayParty.ToggleManualParty`
+                // (`BirthdayParty.cs:145-164`): c24941/c24942 — an MP client
+                // only sends `111 ToggleParty`; SP/host flip, the host
+                // re-pushes `7` on a `PartyIsUp` edge and a raised party
+                // credits THROW_A_PARTY (25). The `:32583`
                 // `GamepadEnableGrappleCooldown` rides it too.
                 455 => {
                     if let Some(p) = app.player.as_mut() {
                         p.gamepad_enable_grapple_cooldown();
                     }
-                    let was_up = crate::world_events::party_is_up(&app.world_events);
-                    app.world_events.manual_party = !app.world_events.manual_party;
-                    if !was_up && crate::world_events::party_is_up(&app.world_events) {
-                        let _ = app.achievements.notify_progression(25);
-                    }
+                    app.toggle_manual_party();
                 }
                 // The campfire's frameY flip already ran in the core
                 // dispatch (`edit::interact_at`'s inline arm).
-                _ => {}
+                _ => {
+                    // c24940 — `Player.cs:32545-32563`: only an intact 3×2
+                    // flips and runs `NetMessage.SendTileSquare(-1, num21,
+                    // num22, 3, 2)` (`:32563`); a mismatching square was
+                    // killed by the validate (the drops below, no square).
+                    if app
+                        .world
+                        .tile(*x, *y)
+                        .is_some_and(|t| t.active() && t.kind == *kind)
+                    {
+                        let ax = *x - i32::from(frame.0 % 54 / 18);
+                        let ay = *y - i32::from(frame.1 % 36 / 18);
+                        app.send_tile_square_echo(ax, ay, 3, 2);
+                    }
+                }
             }
             // a18-e2-2 — the campfire's `ValidateTileSquareIsActiveAndOfType`
             // cleanup killed every matching cell of a mismatching 3×2
@@ -1506,7 +1550,12 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
                 if let Some(id) = crate::registry::object_drop(d.tile_kind, d.style) {
                     let (px, py) = d.spawn_center_px();
                     let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-                    spawn_item_drop_px(&mut app.items, rng, id, 1, Vec2::new(px, py));
+                    // c24943-c24949 — `spawn_center_px` is the C#
+                    // `Item.NewItem(X, Y, W, H)` rect CENTRE
+                    // (`Item.cs:41841-41844`), so it goes through the centre
+                    // seam (`centre - SIZE/2`, no +1 px bias) like
+                    // `spawn_shift_drops`; the old px call landed +9/+8 px off.
+                    spawn_item_drop_centre(&mut app.items, rng, id, 1, Vec2::new(px, py));
                 }
             }
             app.world_key = None;
@@ -1570,9 +1619,11 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         // The tile-interaction drops ride the `UpdatePlayers` stream (the
         // interaction runs in `Player.ItemCheck`, `Main.cs:17754`). The
         // positions are PIXELS — the C# `Item.NewItem` rect centre (the g78
-        // FIX-ONCE, `ObjectDrop::spawn_center_px`).
+        // FIX-ONCE, `ObjectDrop::spawn_center_px`) — so they go through the
+        // centre seam (`spawn_item_drop_centre`, c24943-c24949), not the
+        // top-left +1 px `spawn_item_drop_px`.
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-        spawn_item_drop_px(&mut app.items, rng, id, 1, Vec2::new(px, py));
+        spawn_item_drop_centre(&mut app.items, rng, id, 1, Vec2::new(px, py));
     }
     if let Some(cue) = cue {
         // S1-E-21i — the door open/close plays upgrade to the faithful
@@ -1690,7 +1741,7 @@ fn crafting_filter_tail(app: &mut App, kind: u16, tx: i32, ty: i32) -> bool {
         // (`_preventCraftingBecauseClickWasUsedToChangeFocusedRecipe = true`).
         app.prevent_craft_click = true;
         app.inventory_open = true; // `Open`: `Main.playerInventory = true` (`:885`)
-        app.audio.play("Menu_Open"); // `SoundEngine.PlaySound(10)` (`:896`)
+        let _ = app.audio.play_menu("Menu_Open"); // `SoundEngine.PlaySound(10)` (`:902`)
     } else if app.craft_filter != Some(filter) {
         app.craft_filter = Some(filter);
         app.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:946`)
@@ -1997,10 +2048,13 @@ mod entity_gate_peer_tests {
 /// I8-3). `PredictedTownDoors` (in `npc_ai_town`) decided each attempt's
 /// success inline off the read-only `tr_core::edit::*_would_succeed` twins
 /// (the arm only holds `&World`); this runs the real
-/// `WorldGen.{OpenDoor,CloseDoor,ShiftTallGate}` bodies and plays the
+/// `WorldGen.{OpenDoor,CloseDoor,ShiftTallGate}` bodies, plays the
 /// pitched 8/9 cues on the caller's `UpdateNPCs` stream — the zombie
-/// door-bash drain's sanctioned post-tick placement. Returns whether any
-/// world mutation landed.
+/// door-bash drain's sanctioned post-tick placement. Returns the
+/// `NetMessage.SendData(19, -1, -1, null, action, x, y, direction)` payloads
+/// (`action` 0 open / 1 close / 4 tall gate open / 5 tall gate close,
+/// `NPC.cs:54464`/`:54476`/`:54678`/`:54687`/`:54696`) for the live owner to
+/// broadcast; non-empty means a world mutation landed.
 pub(crate) fn apply_town_door_ops(
     world: &mut tr_core::World,
     audio: &mut crate::audio::Audio,
@@ -2008,9 +2062,9 @@ pub(crate) fn apply_town_door_ops(
     cell_blocked: &dyn Fn(i32, i32) -> bool,
     ops: &[crate::npc_ai_town::TownDoorAttempt],
     drops: &mut Vec<edit::ObjectDrop>,
-) -> bool {
+) -> Vec<(u8, i32, i32, i32)> {
     use crate::npc_ai_town::TownDoorAttempt;
-    let mut changed = false;
+    let mut toggles = Vec::new();
     for op in ops {
         match *op {
             TownDoorAttempt::Open { x, y, direction } => {
@@ -2022,11 +2076,11 @@ pub(crate) fn apply_town_door_ops(
                         y as f32 * TILE_PX,
                         rng,
                     );
-                    changed = true;
+                    toggles.push((0, x, y, direction));
                 }
                 drops.append(&mut local);
             }
-            TownDoorAttempt::Close { x, y } => {
+            TownDoorAttempt::Close { x, y, direction } => {
                 let mut local = Vec::new();
                 if edit::close_door(world, x, y, false, cell_blocked, &mut local, None, rng) {
                     audio.play_door_sound(
@@ -2035,7 +2089,7 @@ pub(crate) fn apply_town_door_ops(
                         y as f32 * TILE_PX,
                         rng,
                     );
-                    changed = true;
+                    toggles.push((1, x, y, direction));
                 }
                 drops.append(&mut local);
             }
@@ -2044,16 +2098,16 @@ pub(crate) fn apply_town_door_ops(
                     edit::shift_tall_gate(world, x, y, closing, false, cell_blocked, rng);
                 drops.extend(res.object_drops);
                 if let Some((cx, cy)) = cue {
-                    // `:51762` — both directions play the OPEN cue.
+                    // `:52293` — both directions play the OPEN cue.
                     audio.play_door_sound(true, cx as f32, cy as f32, rng);
                 }
                 if res.shifted {
-                    changed = true;
+                    toggles.push((if closing { 5 } else { 4 }, x, y, 0));
                 }
             }
         }
     }
-    changed
+    toggles
 }
 
 /// The REAL `TownDoorOps` (W4-g24 doc-sweep — the W4-b3 phase-2 seam): the
@@ -2063,8 +2117,8 @@ pub(crate) fn apply_town_door_ops(
 /// success cues — b3's phase-1 `NoOpTownDoors` (every attempt false) is
 /// replaced by this adapter when the town lane adopts it. The cues ride
 /// the `UpdateNpcs` stream: the C# plays them inside `NPC.UpdateNPC` under
-/// the `Main.cs:17767` swap (the zombie bash drain's convention,
-/// `world_sim/npcs.rs`). The cleanup drops spawn on the same stream (the
+/// the `Main.cs:18047-18050` `SwapRandom("UpdateNPCs")` block (the zombie
+/// bash drain's convention, `world_sim/npcs.rs`). The cleanup drops spawn on the same stream (the
 /// bash drain's shape).
 // The production consumer is the b3 phase-2 town wiring (the aiStyle-7
 // dispatch still routes through `update_guide` on this branch); the test
@@ -2076,8 +2130,10 @@ pub(crate) struct AppTownDoors<'a> {
 }
 
 impl crate::npc_ai_town::TownDoorOps for AppTownDoors<'_> {
-    /// `WorldGen.OpenDoor` (`WorldGen.cs:37630-37784`): the pitched 8 at
-    /// `(i*16, j*16)` (`:37727`) on success only; the refusal is silent.
+    /// `WorldGen.OpenDoor` (`WorldGen.cs:38046-38185`): the pitched 8 at
+    /// `(i*16, j*16)` (`:38143`) on success only; the refusal is silent.
+    /// The `NetMessage.SendData(19, ..., 0, x, y, direction)` rides the same
+    /// success (`NPC.cs:54678`/`:54687`).
     fn open_door(&mut self, x: i32, y: i32, direction: i32) -> bool {
         let mut drops = Vec::new();
         let opened = edit::open_door(&mut self.app.world, x, y, direction, &mut drops, None, self.app.rngs.stream(crate::app::RngKey::UpdateNpcs));
@@ -2092,15 +2148,18 @@ impl crate::npc_ai_town::TownDoorOps for AppTownDoors<'_> {
                 y as f32 * TILE_PX,
                 self.app.rngs.stream(crate::app::RngKey::UpdateNpcs),
             );
+            self.app.send_door_toggle(0, x, y, direction);
             self.app.world_key = None;
         }
         opened
     }
 
-    /// `WorldGen.CloseDoor` (`WorldGen.cs:31805-31910`): the pitched 9 at
-    /// `(i*16, j*16)` (`:31908`) on success only. `forced = false` — the
-    /// town arm calls the plain overload (`NPC.cs:53838`).
-    fn close_door(&mut self, x: i32, y: i32) -> bool {
+    /// `WorldGen.CloseDoor` (`WorldGen.cs:32115-32220`): the pitched 9 at
+    /// `(i*16, j*16)` (`:32218`) on success only. `forced = false` — the
+    /// town arm calls the plain overload (`NPC.cs:53838`). The
+    /// `NetMessage.SendData(19, ..., 1, x, y, direction)` rides the success
+    /// (`NPC.cs:54464`).
+    fn close_door(&mut self, x: i32, y: i32, direction: i32) -> bool {
         let mut drops = Vec::new();
         let (player, npcs, peers) = (&self.app.player, &self.app.npcs, &self.app.remote_players);
         let blocked =
@@ -2114,17 +2173,19 @@ impl crate::npc_ai_town::TownDoorOps for AppTownDoors<'_> {
                 y as f32 * TILE_PX,
                 self.app.rngs.stream(crate::app::RngKey::UpdateNpcs),
             );
+            self.app.send_door_toggle(1, x, y, direction);
             self.app.world_key = None;
         }
         spawn_town_door_drops(self.app, &drops);
         closed
     }
 
-    /// `WorldGen.ShiftTallGate` (`WorldGen.cs:51723-51775`, PORTED —
+    /// `WorldGen.ShiftTallGate` (`WorldGen.cs:52254-52307`, PORTED —
     /// W4-g24 batch 2): the pitched 8 at the returned cue position
-    /// (`:51762`, both directions play the OPEN cue — one play site).
+    /// (`:52293`, both directions play the OPEN cue — one play site).
     /// `forced = false` — the town arm calls the plain overload
-    /// (`NPC.cs:53850`/`:54065`).
+    /// (`NPC.cs:53850`/`:54065`). The `NetMessage.SendData(19, ..., 5|4, x, y)`
+    /// rides the success (`NPC.cs:54476`/`:54696`).
     fn shift_tall_gate(&mut self, x: i32, y: i32, closing: bool) -> bool {
         let (player, npcs, peers) = (&self.app.player, &self.app.npcs, &self.app.remote_players);
         let blocked =
@@ -2146,6 +2207,10 @@ impl crate::npc_ai_town::TownDoorOps for AppTownDoors<'_> {
                 self.app.rngs.stream(crate::app::RngKey::UpdateNpcs),
             );
             self.app.world_key = None;
+        }
+        if res.shifted {
+            self.app
+                .send_door_toggle(if closing { 5 } else { 4 }, x, y, 0);
         }
         spawn_town_door_drops(self.app, &res.object_drops);
         res.shifted
@@ -2568,7 +2633,8 @@ mod tests {
     /// W4-g24 doc-sweep — the REAL `TownDoorOps` (`AppTownDoors`, the
     /// W4-b3 phase-2 seam): the open/close/gate attempts mutate the world
     /// AND play the pitched cues on the `UpdateNpcs` stream (the C# plays
-    /// inside `NPC.UpdateNPC`, `Main.cs:17767`). Each success draws exactly
+    /// inside `NPC.UpdateNPC`, `Main.cs:18047-18050`'s
+    /// `SwapRandom("UpdateNPCs")` block). Each success draws exactly
     /// ONE `Next(-20, 21)` pitch (`LegacySoundPlayer.cs:736`/:747); the
     /// wrong-kind refusal is silent and draw-free.
     #[test]
@@ -2615,13 +2681,13 @@ mod tests {
         assert_eq!(app.world.tile(10, 18).unwrap().kind, 11, "the door opened");
         assert_eq!(app.audio.played_count(), before + 1, "the pitched 8");
         assert_eq!(
-            app.rngs.stream(crate::app::RngKey::UpdateNpcs).peek(),
-            witness.peek(),
+            *app.rngs.stream(crate::app::RngKey::UpdateNpcs),
+            witness,
             "exactly one door-pitch draw on UpdateNpcs"
         );
         // Close: the pitched 9, the hinge turns back to 10.
         let before = app.audio.played_count();
-        assert!(AppTownDoors { app: &mut app }.close_door(10, 18));
+        assert!(AppTownDoors { app: &mut app }.close_door(10, 18, 1));
         assert_eq!(app.audio.played_count(), before + 1, "the pitched 9");
         assert_eq!(app.world.tile(10, 18).unwrap().kind, 10, "the door closed");
         // The tall gate: a closed 388 column at (15, 14-18) opens through
@@ -2644,15 +2710,109 @@ mod tests {
         assert_eq!(app.world.tile(15, 14).unwrap().kind, 389, "the gate opened");
         assert_eq!(app.audio.played_count(), before + 1, "the gate cue");
         // The wrong-kind refusal: silent, draw-free.
-        let peek = app.rngs.stream(crate::app::RngKey::UpdateNpcs).peek();
+        let snap = app
+            .rngs
+            .stream(crate::app::RngKey::UpdateNpcs)
+            .clone();
         let before = app.audio.played_count();
         assert!(!AppTownDoors { app: &mut app }.open_door(20, 18, 1));
         assert_eq!(app.audio.played_count(), before, "no cue on refusal");
         assert_eq!(
-            app.rngs.stream(crate::app::RngKey::UpdateNpcs).peek(),
-            peek,
+            *app.rngs.stream(crate::app::RngKey::UpdateNpcs),
+            snap,
             "the refusal draws nothing"
         );
+    }
+
+    /// c24962 — the post-tick apply pass returns the `NetMessage.SendData(19)`
+    /// payloads for every successful mutation in op order: action 0 open /
+    /// 1 close / 4 tall-gate open / 5 tall-gate close, keeping the original
+    /// direction (incl. the mirrored `-direction` open, `NPC.cs:54678`/`:54687`).
+    #[test]
+    fn c24962_town_door_ops_return_the_message_19_toggles() {
+        use crate::npc_ai_town::TownDoorAttempt;
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = object_world();
+        // Closed doors at columns 10 and 22, rows 17-19.
+        for col in [10, 22] {
+            for (row, fy) in [(17, 0i16), (18, 18), (19, 36)] {
+                let i = app.world.index(col, row);
+                app.world.tiles[i] = Tile {
+                    kind: 10,
+                    frame_x: 0,
+                    frame_y: fy,
+                    flags: FLAG_ACTIVE,
+                    ..Default::default()
+                };
+            }
+        }
+        // An open door at column 20 (close target).
+        for (row, fy) in [(17, 0i16), (18, 18), (19, 36)] {
+            let i = app.world.index(20, row);
+            app.world.tiles[i] = Tile {
+                kind: 11,
+                frame_x: 0,
+                frame_y: fy,
+                flags: FLAG_ACTIVE,
+                ..Default::default()
+            };
+        }
+        app.world.frame_important[10] = true;
+        app.world.frame_important[11] = true;
+        // A closed 388 column at (15, 14-18) and an open 389 column at (18, 14-18).
+        let fys = [0i16, 18, 34, 50, 66];
+        for (col, kind) in [(15u16, 388u16), (18, 389)] {
+            for (row, fy) in fys.iter().enumerate() {
+                let i = app.world.index(col, 14 + row as i32);
+                app.world.tiles[i] = Tile {
+                    kind,
+                    frame_x: 0,
+                    frame_y: *fy,
+                    flags: FLAG_ACTIVE,
+                    ..Default::default()
+                };
+            }
+        }
+        app.world.frame_important[388] = true;
+        app.world.frame_important[389] = true;
+        app.player = Some(Player::spawn(&app.world));
+        let ops = [
+            TownDoorAttempt::Open { x: 10, y: 18, direction: 1 },
+            TownDoorAttempt::Open { x: 22, y: 18, direction: -1 },
+            TownDoorAttempt::Close { x: 20, y: 18, direction: -1 },
+            TownDoorAttempt::Shift { x: 15, y: 16, closing: false },
+            TownDoorAttempt::Shift { x: 18, y: 16, closing: true },
+        ];
+        let mut drops = Vec::new();
+        let toggles = apply_town_door_ops(
+            &mut app.world,
+            &mut app.audio,
+            app.rngs.stream(crate::app::RngKey::UpdateNpcs),
+            &|_, _| false,
+            &ops,
+            &mut drops,
+        );
+        assert_eq!(
+            toggles,
+            vec![
+                (0, 10, 18, 1),
+                (0, 22, 18, -1),
+                (1, 20, 18, -1),
+                (4, 15, 16, 0),
+                (5, 18, 16, 0),
+            ],
+            "one msg-19 payload per success, op order, direction kept"
+        );
+        // A refused op (no door at the cell) returns no toggle.
+        let refused = apply_town_door_ops(
+            &mut app.world,
+            &mut app.audio,
+            app.rngs.stream(crate::app::RngKey::UpdateNpcs),
+            &|_, _| false,
+            &[TownDoorAttempt::Open { x: 30, y: 30, direction: 1 }],
+            &mut drops,
+        );
+        assert!(refused.is_empty(), "the refusal sends nothing");
     }
 
     /// W4-g24 FINAL — the b3 co-lane adoption contract: the b3 phase-1
@@ -2696,7 +2856,7 @@ mod tests {
             let mut adapter = AppTownDoors { app: &mut app };
             let doors: &mut dyn TownDoorOps = &mut adapter;
             assert!(doors.open_door(10, 18, 1), "the dyn open lands");
-            assert!(doors.close_door(10, 18), "the dyn close lands");
+            assert!(doors.close_door(10, 18, 1), "the dyn close lands");
         }
         assert_eq!(
             app.audio.played_count(),
@@ -2803,7 +2963,7 @@ mod tests {
             }],
         })
         .unwrap();
-        assert_eq!(cue, Some("Door_Opened")); // PlaySound(8), WorldGen.cs:37732
+        assert_eq!(cue, Some("Door_Opened")); // PlaySound(8), WorldGen.cs:38143
         // GetDoorItem(0) = 25; the 16x16 door rect centre (10*16+8, 18*16+8)
         // — the g78 FIX-ONCE (`ObjectDrop::spawn_center_px`).
         assert_eq!(events, vec![(25, 168.0, 296.0)]);
@@ -2812,7 +2972,7 @@ mod tests {
             object_drops: vec![],
         })
         .unwrap();
-        assert_eq!(cue, Some("Door_Closed")); // PlaySound(9), WorldGen.cs:31906
+        assert_eq!(cue, Some("Door_Closed")); // PlaySound(9), WorldGen.cs:32218
         assert!(events.is_empty());
 
         // The blocked path carries cleanup drops with no cue — `PlaySound`
@@ -2836,7 +2996,7 @@ mod tests {
 
     #[test]
     fn w4_e28_the_crystal_ball_grants_clairvoyance_and_plays_item4() {
-        // `Player.cs:32594-32599`: the click on tile 125 grants buff 29 for
+        // `Player.cs:32895-32900`: the click on tile 125 grants buff 29 for
         // 108000 ticks (30 min) and plays `SoundID.Item4` at the PLAYER's
         // position. The click is consumed; the cell keeps its kind.
         let mut app = station_app(125);
@@ -2845,10 +3005,10 @@ mod tests {
         let p = app.player.as_ref().unwrap();
         let slot = p.buffs.find_buff_index(29).expect("Clairvoyance granted");
         assert_eq!(p.buffs.buff_time[slot], 108000);
-        // The arm's Item4 (`:32598`) PLUS the unconditional
+        // The arm's Item4 (`:32899`) PLUS the unconditional
         // `GetCraftingFilterForTile` tail (`:33597-33603`): the crystal ball is
         // a `TileUsedInRecipes` station (27 recipes require 125), so the panel
-        // opens with `SoundEngine.PlaySound(10)` (`NewCraftingUI.cs:896`).
+        // opens with `SoundEngine.PlaySound(10)` (`NewCraftingUI.cs:902`).
         assert_eq!(app.audio.played_count(), played0 + 2, "Item4 + Menu_Open");
         assert_eq!(
             app.craft_filter,
@@ -2937,9 +3097,9 @@ mod tests {
 
     #[test]
     fn w4_e28_the_ammo_box_grants_buff_93_and_plays_item149() {
-        // `Player.cs:32630-32635`: tile 287 grants buff 93 for 108000 ticks
+        // `Player.cs:32931-32936`: tile 287 grants buff 93 for 108000 ticks
         // and plays `SoundID.Item149`. The buff's effect arm
-        // (`:10078-10081`) sets `ammoBox` — the 1/5 not-consume roll's flag.
+        // (`:10153-10155`) sets `ammoBox` — the 1/5 not-consume roll's flag.
         let mut app = station_app(287);
         let played0 = app.audio.played_count();
         assert!(interact_tile(&mut app, 10, 19));
@@ -2948,7 +3108,7 @@ mod tests {
         assert_eq!(p.buffs.buff_time[slot], 108000);
         assert_eq!(app.audio.played_count(), played0 + 1);
         // The effect lands through the sim's buff-flag seam
-        // (`grant_ammo_mastery`, the `:10080` arm — the buff loop's flag
+        // (`grant_ammo_mastery`, the `:10155` arm — the buff loop's flag
         // the 1/5 not-consume roll reads).
         let mut p = app.player.take().unwrap();
         crate::world_sim::player::grant_ammo_mastery(
@@ -2963,7 +3123,7 @@ mod tests {
     #[test]
     fn w4_e28_the_station_grants_draw_no_rng() {
         // The C# arms call `AddBuff` then the `SoundID.Item4` style façade
-        // (`Player.cs:32597-32598`): the `GetRandomPitch` NextFloat rides
+        // (`Player.cs:32898-32899`): the `GetRandomPitch` NextFloat rides
         // the audio-only stream, case 2's ONE `Next(-6, 7) * 0.01` pitch
         // draw rides `UpdatePlayers` (`LegacySoundPlayer.cs:632`) per
         // audible click. The global stream never moves.
@@ -2978,7 +3138,7 @@ mod tests {
             "the one case-2 pitch draw, nothing else"
         );
         assert_eq!(*app.rngs.global(), global0, "global untouched");
-        // The re-click refreshes the time in place (`Player.cs:5402-5426`)
+        // The re-click refreshes the time in place (`Player.cs:5397-5421`)
         // and draws its own pitch roll.
         let _ = mirror.next_range(-6, 7); // click 2's case-2 pitch
         assert!(interact_tile(&mut app, 10, 19));
@@ -2995,7 +3155,7 @@ mod tests {
 
     #[test]
     fn w4_f34_the_cake_war_table_and_dead_cells_station_grant_their_buffs() {
-        // `Player.cs:32600-32617`: tile 621 grants buff 192 (Sugar Rush) for
+        // `Player.cs:32901-32918`: tile 621 grants buff 192 (Sugar Rush) for
         // 7200 ticks + Item2; tile 464 grants 348 (War Table) for 108000 +
         // Item4; tile 699 grants 366 for 108000 + Item179. Each consumes the
         // click, plays its Item cue at the player position and writes no world.
@@ -3021,7 +3181,7 @@ mod tests {
 
     #[test]
     fn w4_f34_the_sharpening_and_bewitching_tables_grant_their_buffs() {
-        // `Player.cs:32618-32629`: tile 377 grants buff 159 (Sharpened) for
+        // `Player.cs:32919-32930`: tile 377 grants buff 159 (Sharpened) for
         // 108000 ticks + Item37 (the case-2 ×0.5 volume rides the arm);
         // tile 354 grants 150 (Bewitched) for 108000 + Item4.
         for (kind, buff) in [(377u16, 159), (354u16, 150)] {
@@ -3036,15 +3196,12 @@ mod tests {
     }
 
     #[test]
-    fn w4_f34_the_neighbour_grants_draw_no_rng_and_refresh_not_stack() {
-        // RNG-free verify (the e28 pattern): the C# arms call only `AddBuff`
-        // + `PlaySound` — the plain `play_at` seam draws no pitch roll. The
-        // re-click refreshes in place (`AddBuff_TryUpdatingExistingBuffTime`,
-        // The C# arms call `AddBuff` + the `SoundID.ItemNN` style façade —
-        // one case-2 `Next(-6, 7)` pitch roll per audible click on
-        // `UpdatePlayers` (the e10 witness). The re-click refreshes in place
-        // (`AddBuff_TryUpdatingExistingBuffTime`, `Player.cs:5402-5426`),
-        // never stacks; the cake's 7200 stays 7200.
+    fn w4_f34_the_neighbour_grants_draw_one_pitch_roll_and_refresh_not_stack() {
+        // The C# arms call `AddBuff` + the `SoundID.ItemNN` style façade
+        // (`Player.cs:32931-32936`, `LegacySoundPlayer.cs:632`): one case-2
+        // `Next(-6, 7)` pitch roll per audible click on `UpdatePlayers`.
+        // The re-click refreshes in place (`AddBuff_TryUpdatingExistingBuffTime`,
+        // `Player.cs:5397-5421`), never stacks; the cake's 7200 stays 7200.
         for (kind, buff, time) in [(621u16, 192, 7_200), (699u16, 366, 108_000)] {
             let mut app = station_app(kind);
             let mut mirror = app.rngs.stream(crate::app::RngKey::UpdatePlayers).clone();
@@ -3069,7 +3226,7 @@ mod tests {
     fn dw_2_1_interaction_events_map_dial_results_to_cue() {
         use edit::TileInteraction;
         // The fired dial plays `SoundID.Item4` and spawns no drops — the
-        // dial arms kill no tiles (`Player.cs:32642`/:32652).
+        // dial arms kill no tiles (`Player.cs:32943`/:32952).
         let (cue, events) =
             interaction_events(TileInteraction::DialStarted { sundial: true }).unwrap();
         assert_eq!(cue, Some("Item_4"));
@@ -3079,7 +3236,8 @@ mod tests {
         assert_eq!(cue, Some("Item_4"));
         assert!(events.is_empty());
         // The refused gate stays consumed-but-silent (`flag2 = true`,
-        // `Player.cs:32637`; no `PlaySound` behind the `:32638`/:32648 gate).
+        // `Player.cs:32939`/`:32948`; no `PlaySound` behind the `:32940`/:32949`
+        // gate).
         let (cue, events) = interaction_events(TileInteraction::DialRefused).unwrap();
         assert_eq!(cue, None);
         assert!(events.is_empty());
@@ -3429,7 +3587,7 @@ mod tests {
         );
     }
 
-    /// W4-f41 — the party monolith's right-click (`Player.cs:32278-32284`):
+    /// W4-f41 — the party monolith's right-click (`Player.cs:32579-32585`):
     /// the click is consumed, the mech cue plays (`PlaySound(28)`), and
     /// `BirthdayParty.ToggleManualParty` flips the manual party — the
     /// up-edge credits THROW_A_PARTY (25), the down-edge credits nothing
@@ -3446,7 +3604,7 @@ mod tests {
         assert!(app.world_events.manual_party, "the toggle raised the party");
         assert!(
             app.audio.played_count() > cues0,
-            "the mech cue played (:32281)"
+            "the mech cue played (:32582)"
         );
         // The up-edge credit (the wiring lane's progression probe shape).
         assert!(
@@ -3475,9 +3633,9 @@ mod tests {
 
     #[test]
     fn w4_e28_the_ammo_box_grants_buff_93_and_plays_item149_union_b() {
-        // `Player.cs:32630-32635`: tile 287 grants buff 93 for 108000 ticks
+        // `Player.cs:32931-32936`: tile 287 grants buff 93 for 108000 ticks
         // and plays `SoundID.Item149`. The buff's effect arm
-        // (`:10078-10081`) sets `ammoBox` — the 1/5 not-consume roll's flag.
+        // (`:10153-10155`) sets `ammoBox` — the 1/5 not-consume roll's flag.
         let mut app = station_app(287);
         let played0 = app.audio.played_count();
         assert!(interact_tile(&mut app, 10, 19));
@@ -3504,7 +3662,7 @@ mod tests {
             "the one case-2 pitch draw"
         );
         assert_eq!(*app.rngs.global(), global0, "global untouched");
-        // The re-click refreshes the time in place (`Player.cs:5402-5426`)
+        // The re-click refreshes the time in place (`Player.cs:5397-5421`)
         // and draws its own pitch roll.
         let _ = mirror.next_range(-6, 7); // click 2
         assert!(interact_tile(&mut app, 10, 19));
@@ -3568,7 +3726,7 @@ mod tests {
         );
         assert_eq!(*app.rngs.global(), global0, "global untouched");
         assert_eq!(app.audio.played_count(), played0 + 1, "the Item_2 cue");
-        // The re-click refreshes in place (`Player.cs:5402-5426`) and draws
+        // The re-click refreshes in place (`Player.cs:5397-5421`) and draws
         // the pitch roll again — the faithful path is not draw-free.
         let _ = witness.next_range(-6, 7);
         assert!(interact_tile(&mut app, 10, 19), "the re-click");
@@ -3653,14 +3811,27 @@ mod tests {
         assert_eq!(golem.x, 30.0 * 16.0 + 8.0 - 70.0, "the altar column, bottom-centre");
         assert_eq!(golem.y, 25.0 * 16.0 - 140.0, "the (20+20+36)/3 row, bottom-centre");
         assert_eq!(golem.target, 0, "the summon targets the player (:80528)");
-        // A living Golem refuses the re-summon; hardmode off refuses too.
+        // A living Golem refuses the re-summon (the `!NPC.AnyNPCs(245)` gate,
+        // `Player.cs:33076`).
         interact_tile(&mut app, 30, 30);
         assert_eq!(app.inventory[app.selected].count, 1, "the living-boss gate");
-        for n in app.npcs.iter_mut() {
-            if n.kind == NpcKind::Golem {
-                n.hp = 0;
-            }
-        }
+        // The Golem dies (the roster's retain-remove at the death tick,
+        // `npc_ai_town`/`npcs.rs`) while hardmode and Plantera stay down: the
+        // AnyNPCs(245) release alone frees the altar and a second spawn pays.
+        app.npcs.retain(|n| n.kind != NpcKind::Golem);
+        app.inventory[app.selected].count = 2;
+        interact_tile(&mut app, 30, 30);
+        assert_eq!(
+            app.inventory[app.selected].count, 1,
+            "the dead-Golem release pays one cell"
+        );
+        assert!(
+            app.npcs.iter().any(|n| n.kind == NpcKind::Golem && n.hp > 0),
+            "a second Golem spawns once the first is gone"
+        );
+        // Separately, with no Golem alive, hardmode off refuses free
+        // (`Player.cs:33076`'s `Main.hardMode`).
+        app.npcs.retain(|n| n.kind != NpcKind::Golem);
         app.world.hard_mode = false;
         app.inventory[app.selected].count = 2;
         interact_tile(&mut app, 30, 30);
@@ -3669,14 +3840,12 @@ mod tests {
             "the hardmode gate refuses free"
         );
         assert!(
-            app.npcs
-                .iter()
-                .all(|n| n.kind != NpcKind::Golem || n.hp == 0),
-            "the hardmode gate refuses"
+            app.npcs.iter().all(|n| n.kind != NpcKind::Golem),
+            "the hardmode gate spawns nothing"
         );
     }
 
-    /// W4-e10 — the buff-station family (`Player.cs:32594-32634`): each of the
+    /// W4-e10 — the buff-station family (`Player.cs:32895-32936`): each of the
     /// seven right-click buff tiles grants its buff for the fixed duration,
     /// THEN plays its `SoundID.ItemNN` style at the player's TOP-LEFT — ONE
     /// case-2 `Next(-6, 7)` pitch draw on `UpdatePlayers` after the gate (the
@@ -3717,12 +3886,12 @@ mod tests {
             let _ = mirror.next_range(-6, 7); // the one case-2 pitch draw
             let before = app.audio.played_count();
             assert!(interact_tile(&mut app, 10, 19), "tile {kind} fires");
-            // `Player.cs:32594-32635` is ONE if/else-if chain followed by the
+            // `Player.cs:32895-32936` is ONE if/else-if chain followed by the
             // UNCONDITIONAL `GetCraftingFilterForTile` tail (`:33597-33603`),
             // so a buff station that is also a recipe station (`TileUsedInRecipes`
             // — of these seven only 125 and 699, the latter through the
             // `TileCountsAs` 699→13 link) plays the Item chime AND the
-            // panel's `SoundEngine.PlaySound(10)` (`:896`).
+            // panel's `SoundEngine.PlaySound(10)` (`NewCraftingUI.cs:902`).
             let recipe_station = matches!(kind, 125 | 699);
             let cues = if recipe_station { 2 } else { 1 };
             assert_eq!(
@@ -3761,8 +3930,8 @@ mod tests {
             "the unconditional station tail runs after the buff arm"
         );
         assert!(app.crafting_open, "the station tail opened the panel");
-        // The silent twin: volume 0 refuses the draw, but the buff still lands
-        // (the C# `AddBuff` runs before the play, `:32597` < `:32598`).
+        // The silent twin: volume 0 refuses BOTH cues, but the buff still lands
+        // (the C# `AddBuff` runs before the play, `:32898` < `:32899`).
         let mut w = object_world();
         set_tile(&mut w, 10, 19, 125);
         let mut app = flow_app(None, vec![], vec![]);
@@ -3780,15 +3949,17 @@ mod tests {
         let rng_before = app.rngs.stream(crate::app::RngKey::UpdatePlayers).clone();
         let before = app.audio.played_count();
         assert!(interact_tile(&mut app, 10, 19));
-        // The POSITIONED `SoundID.Item4` (`:32598`) is attenuation-gated and
-        // refuses at SFX volume 0, but the f124/699-style station tail's
-        // `SoundEngine.PlaySound(10)` is the 2D int overload (`Audio::play` =
-        // `play_at(.., -1.0, -1.0, ..)`, no position → no attenuation), so the
-        // panel cue still counts: exactly ONE cue (a leaked Item4 would make 2).
+        // `LegacySoundPlayer.cs:369-372`: `Main.soundVolume == 0f && (type < 30
+        // || type > 35)` returns null BEFORE the position walk, so both the
+        // positioned `SoundID.Item4` (type 2, `:32899`) and the 2D
+        // `SoundEngine.PlaySound(10)` (type 10, `NewCraftingUI.cs:902`) are
+        // refused: zero audible cues and no play counted (the played seam
+        // increments only after the gate); the buff and the RNG stream are the
+        // observables.
         assert_eq!(
             app.audio.played_count(),
-            before + 1,
-            "the panel's 2D Menu_Open; the positioned Item4 is refused"
+            before,
+            "volume 0 refuses both Menu_Open (type 10) and Item4 (type 2)"
         );
         assert_eq!(
             *app.rngs.stream(crate::app::RngKey::UpdatePlayers),
@@ -3801,11 +3972,12 @@ mod tests {
         );
     }
 
-    /// W4-e10 gap census — the sign arm (`Player.cs:32693-32723`): the
+    /// W4-e10 gap census — the sign arm (`Player.cs:33003-33034`): the
     /// right-click on a sign tile opens it single-player (`OpenSign(
-    /// Sign.ReadSign)` `:32706` — create-if-missing, ONE Menu_Open
-    /// `:33547`, the record's text into the chat line); a re-click on the
-    /// OPEN sign closes it with ONE Menu_Close (`:32699` → `:33537`).
+    /// Sign.ReadSign)` `:33016` — create-if-missing, ONE Menu_Open
+    /// `Player.cs:33867`, the record's text into the chat line); a re-click on
+    /// the OPEN sign closes it with ONE Menu_Close (`:33007-33011` →
+    /// `Player.cs:33857`).
     /// Both consume the click; neither draws gameplay RNG.
     #[test]
     fn w4_e10_the_sign_arm_opens_then_closes_with_one_menu_cue_each() {
@@ -3826,15 +3998,15 @@ mod tests {
         let before = app.audio.played_count();
         // The right half's click decodes the same origin (`signs::origin`).
         assert!(interact_tile(&mut app, 11, 18), "the sign consumes the click");
-        assert_eq!(app.audio.played_count(), before + 1, "`:33547` Menu_Open");
+        assert_eq!(app.audio.played_count(), before + 1, "`:33867` Menu_Open");
         assert_eq!(app.player.as_ref().unwrap().sign, 0, "the latch");
         assert_eq!(app.world.signs.len(), 1, "ReadSign create-if-missing");
         assert!(app.npc_chat_text.is_empty(), "the fresh record's text");
         // The re-click closes (the same-sign probe), ONE Menu_Close.
         let mid = app.audio.played_count();
         assert!(interact_tile(&mut app, 10, 18));
-        assert_eq!(app.audio.played_count(), mid + 1, "`:33537` Menu_Close");
-        assert_eq!(app.player.as_ref().unwrap().sign, -1, "`:32699`");
+        assert_eq!(app.audio.played_count(), mid + 1, "`:33857` Menu_Close");
+        assert_eq!(app.player.as_ref().unwrap().sign, -1, "`:33009`");
         assert_eq!(
             *app.rngs.stream(crate::app::RngKey::UpdatePlayers),
             rng_before,
@@ -3842,7 +4014,7 @@ mod tests {
         );
     }
     /// W4-d8 DOC-SWEEP (5) — the firework fountain's right-click arm
-    /// (`Player.cs:32355-32377`, WRITTEN NOT RUN): the anchor shifts up on
+    /// (`Player.cs:32656-32678`, WRITTEN NOT RUN): the anchor shifts up on
     /// the bottom row (frameY 18), the dedupe blocks a second fountain on
     /// the same anchor, the spawn rolls `419 + Next(4)` with ai0/ai1 = the
     /// anchor tile, damage 0, zero velocity.
@@ -3889,17 +4061,17 @@ mod tests {
         assert_eq!(
             app.projectiles.slots().iter().filter(|p| p.active).count(),
             1,
-            "the anchor dedupe (`:32363-32371`)"
+            "the anchor dedupe (`:32664-32672`)"
         );
         // A click on the TOP-RIGHT cell (31, 30): the C# anchor normalises
-        // Y only (`num25 = myY`, decremented on frameY 18, `:32358-32362`);
+        // Y only (`num25 = myY`, decremented on frameY 18, `:32659-32663`);
         // `myX` stays the clicked column, so (31, 30) is a DIFFERENT anchor
-        // and spawns its own fountain (`:32366`'s ai0 == myX).
+        // and spawns its own fountain (`:32667`'s ai0 == myX).
         assert!(interact_tile(&mut app, 31, 30));
         assert_eq!(
             app.projectiles.slots().iter().filter(|p| p.active).count(),
             2,
-            "the clicked column is the anchor X (`:32366`)"
+            "the clicked column is the anchor X (`:32667`)"
         );
         // Kill the fountain: the next click spawns a fresh one.
         for p in app.projectiles.slots_mut() {
@@ -3916,7 +4088,7 @@ mod tests {
         );
     }
     /// W4-c42 FINAL (the g78 research/76 contested-seam request): the
-    /// Echo Monolith 657's RIGHT-CLICK use arm (`Player.cs:32271-32277`) —
+    /// Echo Monolith 657's RIGHT-CLICK use arm (`Player.cs:32572-32578`) —
     /// `PlaySound(28)` + `GamepadEnableGrappleCooldown` (3 ticks) +
     /// `SwitchMonolith`: the 2×3 body flips frameY ±54 (the e21 nine-kind
     /// gate's kept body), the click is consumed, the frames toggle back on
@@ -3967,8 +4139,8 @@ mod tests {
         // `Wiring.running` tail is inert, `WorldGen.cs:51137`).
         assert!(app.wiring.take_door_cues().is_empty());
     }
-    /// W4-c36 DOC-SWEEP — the locked Lihzahrd door (`Player.cs:32792-32834`
-    /// + `WorldGen.UnlockDoor` `:37599-37627`): a Temple Key pays, the three
+    /// W4-c36 DOC-SWEEP — the locked Lihzahrd door (`Player.cs:33105-33150`
+    /// + `WorldGen.UnlockDoor` `WorldGen.cs:38015-38044`): a Temple Key pays, the three
     /// locked cells shift +54 frameY, TEMPLE_RAIDER completes; no key keeps
     /// the door locked and consumes the click; the void-bag bank4 fallback
     /// pays from the vault. WRITTEN NOT RUN (code-only mode).
@@ -4043,14 +4215,14 @@ mod tests {
         );
     }
     /// W4-c28: the door right-click fires the `19 ToggleDoorState` send
-    /// decision (`Player.cs:32844`/`:32861`). The `19` id parks until d90's
-    /// `DOOR_TOGGLE` codec, so the send is a recorded no-op — this pins that
-    /// the interaction still opens/closes the door and reaches the send arm
-    /// without a panic (the decision is wired at the fired cue, not the
-    /// blocked one). A closed door (tile 10) at (10, 18), floor row 20, the
-    /// stone ceiling row 16 (`CanPlace`'s upper `SolidTile` anchor — the
-    /// core `doorway_world` fixture shape), the player parked clear of the
-    /// opening column.
+    /// decision (`Player.cs:33153-33174`: `NetMessage.SendData(19, -1, -1,
+    /// null, 0|1, myX, myY, direction)` after `WorldGen.OpenDoor`/`CloseDoor`).
+    /// A `NetRole::Client` app reaches the send arm and puts the `C2s::
+    /// DoorToggle` on the wire (action 0 on open, 1 on close at the clicked
+    /// cell); the interaction still opens/closes the door locally. A closed
+    /// door (tile 10) at (10, 18), floor row 20, the stone ceiling row 16
+    /// (`CanPlace`'s upper `SolidTile` anchor — the core `doorway_world`
+    /// fixture shape), the player parked clear of the opening column.
     #[test]
     fn the_door_click_fires_the_19_send_decision_on_open_and_close() {
         let mut w = object_world();
@@ -4065,12 +4237,36 @@ mod tests {
         player.y = 17.0 * 16.0;
         player.facing = 1;
         app.player = Some(player);
-        // The open: tile 10 → 11, the DoorOpened cue → the action-0 send arm.
+        // The open: tile 10 → 11, the DoorOpened cue → the action-0 send.
+        let rx = client_frame_capture(&mut app);
         assert!(interact_tile(&mut app, 10, 18), "the open consumed the click");
         assert_eq!(app.world.tile(10, 18).map(|t| t.kind), Some(11), "the door opened");
-        // The close: tile 11 → 10, the DoorClosed cue → the action-1 send arm.
+        let msg = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the client sent 19 on open");
+        assert!(
+            matches!(
+                &msg,
+                crate::net::C2s::DoorToggle(d)
+                    if d.action == 0 && d.x == 10 && d.y == 18 && d.direction == 1
+            ),
+            "19 action 0 at the clicked cell"
+        );
+        // The close: tile 11 → 10, the DoorClosed cue → the action-1 send.
+        let rx = client_frame_capture(&mut app);
         assert!(interact_tile(&mut app, 10, 18), "the close consumed the click");
         assert_eq!(app.world.tile(10, 18).map(|t| t.kind), Some(10), "the door closed");
+        let msg = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the client sent 19 on close");
+        assert!(
+            matches!(
+                &msg,
+                crate::net::C2s::DoorToggle(d)
+                    if d.action == 1 && d.x == 10 && d.y == 18 && d.direction == 1
+            ),
+            "19 action 1 at the clicked cell"
+        );
     }
 
     /// I9-21 — `Player.cs:32702-32748` + `DD2Event.cs:1765-1801`: a

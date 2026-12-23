@@ -796,7 +796,7 @@ pub fn style35_step(
             }
         }
     }
-    // No `position += velocity` here: noTileCollide (`NPC.cs:90498`).
+    // No `position += velocity` here: noTileCollide (`NPC.cs:91737`).
 }
 
 /// `NPC.AI()`'s aiStyle-36 arm - the Prime Laser (`NPC.cs:28963-29197`),
@@ -804,9 +804,9 @@ pub fn style35_step(
 /// aimed at the player, the 800-tick `ai[2]++` into state 1 (the
 /// player-flanking position at playerCentre − 350/− 20 with an 80-tick
 /// volley), the 200-tick return to 0. NO desync hysteresis, NO state 99;
-/// states other than 0/3/1 return (`:28914-28917`). `rng` is `Main.rand`:
-/// two `Next(-40, 41)` draws (X then Y) per volley (`:28904-28905` /
-/// `:28982-28983`), zero otherwise.
+/// states other than 0/3/1 return (`:29120-29123`). `rng` is `Main.rand`:
+/// two `Next(-40, 41)` draws (X then Y) per volley (`:29110-29111` /
+/// `:29189-29190`), zero otherwise.
 pub fn style36_step(
     npc: &mut Npc,
     world: &World,
@@ -814,9 +814,9 @@ pub fn style36_step(
     players: &[TargetCandidate],
     rng: &mut UnifiedRandom,
 ) {
-    // `:28759` — the truncated seat flip, BEFORE the despawn gate.
+    // `:28965` — the truncated seat flip, BEFORE the despawn gate.
     npc.sprite_dir = -(npc.ai[0] as i32);
-    // `:28760-28769` — the head-gone despawn: `active = false` → the
+    // `:28966-28975` — the head-gone despawn: `active = false` → the
     // hp-0 convention plus `moon_despawn_kill` (no `DeathSound`
     // cue/draw; the HitEffect gore still runs).
     if !ctx.head_active || ctx.head_ai_style != 32 {
@@ -831,16 +831,16 @@ pub fn style36_step(
     let half_w = (w as i32 / 2) as f32;
     let head_cx = ctx.head_x + (ctx.head_width / 2) as f32;
     if npc.ai[2] == 0.0 || npc.ai[2] == 3.0 {
-        // `:28770-28911` — the dock hover + the 200-tick volley.
+        // `:28976-29117` — the dock hover + the 200-tick volley.
         if ctx.head_ai1 == 3.0 {
-            // `:28772-28775`.
+            // `:28978-28981`.
             npc.encourage_despawn(10);
         }
         if ctx.head_ai1 != 0.0 {
-            // `:28776-28827` — the head attacks: the −100/−120·side
+            // `:28982-29033` — the head attacks: the −100/−120·side
             // anchor, and the shot cadence pre-loads +3 per tick.
             npc.local_ai[0] += 3.0;
-            // `:28779-28802` — the Y point head.Y − 100 (TOP edges,
+            // `:28985-29008` — the Y point head.Y − 100 (TOP edges,
             // STRICT both ways), ±0.07 steps, ±6 caps.
             if npc.y > ctx.head_y - 100.0 {
                 if npc.vy > 0.0 {
@@ -859,7 +859,7 @@ pub fn style36_step(
                     npc.vy = -6.0;
                 }
             }
-            // `:28803-28826` — the X point headCentre − 120·ai[0]
+            // `:29009-29032` — the X point headCentre − 120·ai[0]
             // (CENTRES, integer halves), ±0.1 steps, ±8 caps.
             if npc.x + half_w > head_cx - 120.0 * npc.ai[0] {
                 if npc.vx > 0.0 {
@@ -880,9 +880,9 @@ pub fn style36_step(
                 }
             }
         } else {
-            // `:28828-28885` — the head hovers: the −100/−180·side
+            // `:29034-29091` — the head hovers: the −100/−180·side
             // anchor and the 800-tick advance.
-            // `:28830-28836` — the advance FIRST: ai[2]++ (0 → 1; from
+            // `:29036-29042` — the advance FIRST: ai[2]++ (0 → 1; from
             // 3 it would go to 4, which then returns forever — the C#
             // never enters 3 from inside this arm; kept verbatim).
             npc.ai[3] += 1.0;

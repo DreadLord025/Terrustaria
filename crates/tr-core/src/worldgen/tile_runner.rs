@@ -196,23 +196,43 @@ fn wall_at(world: &World, x: i32, y: i32) -> u16 {
     world.tile(x, y).map_or(0, |t| t.wall)
 }
 
+/// Whether `(x, y)` lies inside the genuine `Dirt Wall Backgrounds` dirt-wall
+/// band of its column (`WorldGen.cs:11906-11915`): the pass paints wall 2
+/// only on rows `y < worldSurface + 10` with `y <= worldSurface + num[x]`, so
+/// outside that band a `WALL_DIRT` is the port's `fill_terrain` baseline
+/// stand-in for vanilla's still-empty wall 0, never a wall the C# sees as 2.
+fn in_dirt_wall_band(world: &World, world_surface: f64, x: i32, y: i32) -> bool {
+    let Some(&depth) = world.dirt_wall_band.get(x.max(0) as usize) else {
+        return false;
+    };
+    y >= 0
+        && depth >= 0
+        && (y as f64) < world_surface + 10.0
+        && (y as f64) <= world_surface + depth as f64
+}
+
 /// The mud-wall arm's write (`WorldGen.cs:78009`/`:78014` → `PlaceWall`,
 /// `:75967-75975`, empty-wall-only). Vanilla reaches the arm with wall 0
-/// below ~`worldSurface + 10` — `Dirt Wall Backgrounds` (`:11894-11929`) is
-/// the only pre-jungle wall writer and stops there — while the port's
-/// `fill_terrain` pre-walls every solid row (dirt 2 / stone 1 / sandstone
-/// 187, plus the hardened-sand 216 baseline). Those baseline walls stand in
-/// for vanilla's wall-0 region, so they stay writable; every other wall (the
-/// arm's own 15/64 included) keeps its id, exactly as `PlaceWall` leaves it.
-fn place_mud_arm_wall(world: &mut World, k: i32, l: i32, wall: u16) {
+/// below its `Dirt Wall Backgrounds` band — `:11894-11932` is the only
+/// pre-jungle wall writer there — while the port's `fill_terrain` pre-walls
+/// every solid row (dirt 2 / stone 1 / sandstone 187, plus the hardened-sand
+/// 216 baseline). Those baseline walls stand in for vanilla's wall-0 region,
+/// so they stay writable; every other wall (the arm's own 15/64 included)
+/// keeps its id, exactly as `PlaceWall` leaves it. Inside the genuine band a
+/// `WALL_DIRT` is the pass's real dirt wall 2 (`in_dirt_wall_band`), which
+/// `PlaceWall`'s `wall == 0` check leaves untouched.
+fn place_mud_arm_wall(world: &mut World, k: i32, l: i32, wall: u16, world_surface: f64) {
     if k <= 1 || l <= 1 || k >= world.width - 2 || l >= world.height - 2 {
         return;
     }
+    // The empty-wall rule mapped onto the port's baseline: wall 0 plus the
+    // pre-laid stone/dirt/sandstone/hardened-sand ids, except a band dirt 2.
+    let band_dirt = in_dirt_wall_band(world, world_surface, k, l);
     if let Some(tile) = world.tile_mut(k, l) {
-        // The empty-wall rule mapped onto the port's baseline: wall 0 plus
-        // the pre-laid stone/dirt/sandstone/hardened-sand ids.
-        let baseline = [0, WALL_STONE, WALL_DIRT, WALL_SANDSTONE, 216];
-        if baseline.contains(&tile.wall) {
+        let writable = tile.wall == 0
+            || matches!(tile.wall, WALL_STONE | WALL_SANDSTONE | 216)
+            || (tile.wall == WALL_DIRT && !band_dirt);
+        if writable {
             tile.wall = wall;
         }
     }
@@ -474,19 +494,18 @@ pub(crate) fn tile_runner(
                 // and `Next(0, 4)` only inside the 0.45 disc.
                 //
                 // The dirt veto is `Main.tile[k, l - 1].wall != 2` (`:78003`).
-                // Vanilla only ever meets wall 2 down to
-                // `Main.worldSurface + 10.0`: `Dirt Wall Backgrounds`
-                // (`:11894-11929`, the loop bound `j < Main.worldSurface +
-                // 10.0` at `:11915`) is the only pre-jungle wall writer and
-                // stops there. The port's `fill_terrain` pre-walls every solid
-                // row (dirt 2 / stone 1 / sandstone 187, `terrain.rs:349-356`),
-                // so below that band its `WALL_DIRT` stands in for vanilla's
-                // still-empty wall 0 and must not veto — otherwise the whole
-                // dirt band short-circuits and never gets its 15/64 lining.
+                // Vanilla only ever meets wall 2 down to the column's
+                // `Dirt Wall Backgrounds` stop `Main.worldSurface + num[k]`
+                // (`:11906-11915`, modelled in `world.dirt_wall_band`). The
+                // port's `fill_terrain` pre-walls every solid row (dirt 2 /
+                // stone 1 / sandstone 187, `terrain.rs:548-584`), so below
+                // that per-column band its `WALL_DIRT` stands in for vanilla's
+                // still-empty wall 0 and must not veto — inside the band the
+                // veto fires exactly as in C#.
                 if opts.mud_wall
                     && (l as f64) > world_surface
                     && !(wall_at(world, k, l - 1) == WALL_DIRT
-                        && ((l - 1) as f64) < world_surface + 10.0)
+                        && in_dirt_wall_band(world, world_surface, k, l - 1))
                     && l < world.height - 210 - rng.range(0, 3)
                     && manhattan < strength * 0.45 * (1.0 + rng.range(-10, 11) as f64 * 0.01)
                 {
@@ -496,14 +515,14 @@ pub(crate) fn tile_runner(
                             && wall_at(world, k - 1, l) != WALL_JUNGLE_UNSAFE
                             && wall_at(world, k + 1, l) != WALL_JUNGLE_UNSAFE
                         {
-                            place_mud_arm_wall(world, k, l, WALL_MUD_UNSAFE);
+                            place_mud_arm_wall(world, k, l, WALL_MUD_UNSAFE, world_surface);
                         }
                     } else if wall_at(world, k, l - 1) != WALL_MUD_UNSAFE
                         && wall_at(world, k, l + 1) != WALL_MUD_UNSAFE
                         && wall_at(world, k - 1, l) != WALL_MUD_UNSAFE
                         && wall_at(world, k + 1, l) != WALL_MUD_UNSAFE
                     {
-                        place_mud_arm_wall(world, k, l, WALL_JUNGLE_UNSAFE);
+                        place_mud_arm_wall(world, k, l, WALL_JUNGLE_UNSAFE, world_surface);
                     }
                 }
                 // The `type < 0` liquid-carving path (`WorldGen.cs:78017-78041`):
@@ -1013,9 +1032,9 @@ mod tests {
     /// DW-2.1: the `mudWall` wall arm ledger. A strength-4 single-step runner
     /// at (50, 50) covers the rect k,l ∈ 48..52 (16 candidates). With every
     /// tile passing the surface/wall-above gates, the replay per candidate is
-    /// the 0.5-disc wobble (`:76871`), then `Next(3)` (`:76875`), the
-    /// 0.45-disc wobble (`:76875`), and `Next(0, 4)` exactly when the
-    /// candidate sits inside the 0.45 disc (`:76877`) — Manhattan ≤ 1 always
+    /// the 0.5-disc wobble (`:77999`), then `Next(3)` (`:78003`), the
+    /// 0.45-disc wobble (`:78003`), and `Next(0, 4)` exactly when the
+    /// candidate sits inside the 0.45 disc (`:78005`) — Manhattan ≤ 1 always
     /// passes it (threshold spans [1.62, 1.98]), Manhattan ≥ 2 never does.
     #[test]
     fn mud_wall_arm_replays_the_csharp_draws() {
@@ -1046,12 +1065,12 @@ mod tests {
                 let w1 = replay.range(-10, 11) as f64;
                 let manhattan = ((k - 50).abs() + (l - 50).abs()) as f64;
                 if manhattan >= 4.0 * 0.5 * (1.0 + w1 * 0.015) {
-                    continue; // :76871
+                    continue; // :77999
                 }
-                replay.range(0, 3); // :76875 — the band draw
-                let w2 = replay.range(-10, 11) as f64; // :76875 — the 0.45 wobble
+                replay.range(0, 3); // :78003 — the band draw
+                let w2 = replay.range(-10, 11) as f64; // :78003 — the 0.45 wobble
                 if manhattan < 4.0 * 0.45 * (1.0 + w2 * 0.01) {
-                    replay.range(0, 4); // :76877 — the lava-line split draw
+                    replay.range(0, 4); // :78005 — the lava-line split draw
                 }
             }
         }
@@ -1061,10 +1080,10 @@ mod tests {
     }
 
     /// The wall arm places 15 below the lava-line pocket and 64 above it
-    /// (`:76877-76887`), only through `PlaceWall`'s empty-wall rule
-    /// (`:75125-75144`), and never onto a tile whose neighbour already carries
-    /// the other wall. The Manhattan-≤1 tiles always qualify; Manhattan-3/4
-    /// tiles never pass the 0.5 disc.
+    /// (`:78003-78016`), only through `PlaceWall`'s empty-wall rule
+    /// (`:75957-75976`, the `wall == 0` check at `:75967`), and never onto a
+    /// tile whose neighbour already carries the other wall. The Manhattan-≤1
+    /// tiles always qualify; Manhattan-3/4 tiles never pass the 0.5 disc.
     #[test]
     fn mud_wall_places_15_or_64_by_the_lava_line() {
         let always: &[(i32, i32)] = &[(50, 50), (49, 50), (51, 50), (50, 49), (50, 51)];
@@ -1122,11 +1141,13 @@ mod tests {
             "no mud wall above the lava pocket"
         );
         // (c) a neighbour already carrying 64 blocks the 15 write on the tile
-        // next to it (`:76879`), and PlaceWall never overwrites a wall
-        // (`:75135`). `world_surface` 45 keeps the rect inside the genuine
-        // `worldSurface + 10` dirt-wall band (`:11915`), where the wall-above
-        // veto (`:78003`) still fires.
+        // next to it (`:78007`), and PlaceWall never overwrites a wall
+        // (`:75967`). `world_surface` 45 with a column band depth of 5 puts
+        // rows 45..=50 inside the genuine `worldSurface + num` dirt-wall band,
+        // where both the wall-above veto (`:78003`) and the `wall == 0` write
+        // rule hold.
         let mut world = stone_world_sized(200, 400);
+        world.dirt_wall_band = vec![5; 200];
         let flags = world.seeds;
         let idx = world.index(49, 50);
         world.tiles[idx].wall = 64;
@@ -1162,15 +1183,22 @@ mod tests {
     }
 
     /// The wall-above veto is scoped to the genuine vanilla dirt-wall band:
-    /// `Dirt Wall Backgrounds` stops at `Main.worldSurface + 10.0`
-    /// (`WorldGen.cs:11915`), so a deeper `WALL_DIRT` is the port's stand-in
-    /// for vanilla's still-empty wall 0 and must not stop the 15/64 lining
-    /// (`:78003`).
+    /// `Dirt Wall Backgrounds` stops at each column's `Main.worldSurface + num`
+    /// with `num <= 10` (`WorldGen.cs:11906-11915`), modelled in
+    /// `world.dirt_wall_band`. Below that band a `WALL_DIRT` is the port's
+    /// `fill_terrain` baseline stand-in for vanilla's still-empty wall 0
+    /// (documented deviation, `docs/ANALYSIS.md` "sub-vanilla valves/gates"):
+    /// it does not veto the 15/64 lining (`:78003`) and is rewritable like
+    /// wall 0; inside the band a dirt wall 2 vetoes and keeps its id, as
+    /// `PlaceWall` (`:75967`) leaves it.
     #[test]
     fn mud_wall_arm_does_not_veto_on_the_deep_baseline_dirt_wall() {
+        // (a) A pre-walled dirt-baseline tile far below the band (band depth
+        // 3 → the genuine band ends at row 3): the baseline stands in for
+        // vanilla wall 0, so the lining writes 64 over it as C# would on 0.
         let mut world = stone_world_sized(200, 400);
+        world.dirt_wall_band = vec![3; 200];
         let flags = world.seeds;
-        // A pre-walled dirt-band tile far below `worldSurface + 10`.
         let idx = world.index(50, 50);
         world.tiles[idx].wall = WALL_DIRT;
         tile_runner(
@@ -1191,25 +1219,64 @@ mod tests {
         assert_eq!(
             world.tile(50, 50).unwrap().wall,
             64,
-            "the deep baseline dirt wall does not veto its own lining"
+            "the deep baseline dirt wall stands in for wall 0 and takes the lining"
         );
         assert_eq!(
             world.tile(50, 51).unwrap().wall,
             64,
-            "nor the tile below it"
+            "nor does it veto the tile below it"
+        );
+        // (b) The same dirt wall inside the genuine band (surface 45, depth 5
+        // → band through row 50): C# vetoes the arm on the wall 2 above and
+        // PlaceWall leaves the wall 2 target untouched.
+        let mut world = stone_world_sized(200, 400);
+        world.dirt_wall_band = vec![5; 200];
+        let flags = world.seeds;
+        let idx = world.index(50, 50);
+        world.tiles[idx].wall = WALL_DIRT;
+        tile_runner(
+            &mut world,
+            &mut Rng(0xDEAD_BEEF),
+            50,
+            50,
+            4.0,
+            1,
+            7,
+            45.0,
+            &TileRunnerOpts {
+                mud_wall: true,
+                lava_line: 200.0,
+                flags, ..TileRunnerOpts::default()
+            },
+        );
+        assert_eq!(
+            world.tile(50, 50).unwrap().wall,
+            2,
+            "PlaceWall leaves the genuine band dirt wall 2"
+        );
+        assert_eq!(
+            world.tile(50, 51).unwrap().wall,
+            0,
+            "the genuine band dirt wall above vetoes the tile below it"
+        );
+        assert_eq!(
+            world.tile(50, 49).unwrap().wall,
+            64,
+            "the clear cell above still receives the lining"
         );
     }
 
     /// The arm's gates short-circuit before their draws: a genuine (in-band)
-    /// dirt wall above (`:76875`/`:78003`) or a candidate at/above the
-    /// surface leaves the ledger at the plain walk — no `Next(3)`, no 0.45
-    /// wobble, no `Next(0, 4)`.
+    /// dirt wall above (`:78003`) or a candidate at/above the surface leaves
+    /// the ledger at the plain walk — no `Next(3)`, no 0.45 wobble, no
+    /// `Next(0, 4)`.
     #[test]
     fn mud_wall_arm_short_circuits_without_draws() {
         // (a) every wall-above read sees a *genuine* dirt wall 2: the rect
-        // sits inside `worldSurface + 10` (47..51 < 45 + 10), the only band
-        // where `Dirt Wall Backgrounds` (`:11915`) writes wall 2.
+        // sits inside `worldSurface + num` (band depth 7 → rows through 52),
+        // the band `Dirt Wall Backgrounds` (`:11906-11915`) paints wall 2 in.
         let mut world = stone_world_sized(200, 400);
+        world.dirt_wall_band = vec![7; 200];
         let flags = world.seeds;
         for tile in world.tiles.iter_mut() {
             tile.wall = 2;
@@ -1271,7 +1338,7 @@ mod tests {
 
     /// DW-2.1: a negative kind walks and draws the full C# sequence — the old
     /// port early-returned before any draw, the C# never does
-    /// (`:76889-76913` sits inside the tile loop). No per-tile draws beyond
+    /// (`:78017-78041` sits inside the tile loop). No per-tile draws beyond
     /// the 0.5 wobble exist on this path.
     #[test]
     fn negative_kind_draws_the_full_csharp_walk() {
@@ -1305,7 +1372,7 @@ mod tests {
         );
     }
 
-    /// The `type < 0` path (`:76889-76913`): -1 hollows pockets, -2 fills
+    /// The `type < 0` path (`:78017-78041`): -1 hollows pockets, -2 fills
     /// them with water above `waterLine` / lava below `lavaLine`, sand
     /// survives both, and every non-sand tile is deactivated.
     #[test]
@@ -1416,9 +1483,12 @@ mod tests {
 
     /// DW-2.1: the kind-59 ledger — the stone protection `case 1` draws
     /// `Next(-50, 50)` for every active stone candidate that passes the 0.5
-    /// disc (`:76962-76967`, the draw precedes the comparison), and the depth
-    /// clamps draw nothing. Below a surface of 0 the protection can never
-    /// fire, so the disc centre turns to mud.
+    /// disc (`:78090-78094`, the draw precedes the comparison), and the depth
+    /// clamps draw nothing. With `world_surface` 0, `Next(-50, 50)` tops out
+    /// at 49, so only rows `l >= 49` can never be protected (the centre row
+    /// 50 among them); a top-row `l = 48` tile would be protected if its draw
+    /// returned 49, though with this seed every `l = 48` candidate misses the
+    /// 0.5-disc wobble. The disc centre therefore turns to mud.
     #[test]
     fn kind_59_ledger_includes_the_stone_draws() {
         let mut world = stone_world();
@@ -1444,9 +1514,9 @@ mod tests {
                 let w1 = replay.range(-10, 11) as f64;
                 let manhattan = ((k - 50).abs() + (l - 50).abs()) as f64;
                 if manhattan >= 4.0 * 0.5 * (1.0 + w1 * 0.015) {
-                    continue; // :76871
+                    continue; // :77999
                 }
-                replay.range(-50, 50); // :76963 — the stone wobble
+                replay.range(-50, 50); // :78091 — the stone wobble
             }
         }
         replay.range(-10, 11);
@@ -1455,7 +1525,7 @@ mod tests {
         assert_eq!(world.tile(50, 50).unwrap().kind, 59, "centre mudded");
     }
 
-    /// The kind-59 liquid clear (`:76995-76999`): every liquid at/below the
+    /// The kind-59 liquid clear (`:78123-78127`): every liquid at/below the
     /// water line inside the disc is emptied and de-lava'd — even on a
     /// protected tile, because the clear runs after the flag4 chain. Tiles
     /// outside the disc keep their liquid.
@@ -1465,7 +1535,9 @@ mod tests {
         let flags = world.seeds;
         add_liquid(&mut world, 50, 50, 255, true);
         add_liquid(&mut world, 49, 50, 128, false);
-        put(&mut world, 50, 51, 41, 0); // silver brick: generation-protected
+        // blue dungeon brick (tile 41, excluded from
+        // CanBeClearedDuringGeneration): generation-protected
+        put(&mut world, 50, 51, 41, 0);
         add_liquid(&mut world, 50, 51, 255, true);
         add_liquid(&mut world, 52, 52, 255, true); // outside the disc
         tile_runner(
@@ -1499,9 +1571,9 @@ mod tests {
         );
     }
 
-    /// DW-3.5: the slope-clear flag reads `SaveSlopes` (`WorldGen.cs:76802`,
-    /// `TileID.cs:468-471`/`:496`) — solid runner kinds keep the slope of the
-    /// tile they replace, the eight non-solid `NonSolidSaveSlopes` kinds keep
+    /// DW-3.5: the slope-clear flag reads `SaveSlopes` (`WorldGen.cs:77930`,
+    /// `TileID.cs:141`/`:179`/`:429-432`) — solid runner kinds keep the slope
+    /// of the tile they replace, the eight non-solid `NonSolidSaveSlopes` kinds keep
     /// theirs, and other non-solid kinds clear. The base tile is replaceable
     /// dirt either way (the flag keys on the runner kind).
     #[test]
@@ -1511,7 +1583,7 @@ mod tests {
         assert!(!TILE_SOLID.has(131));
         for (runner_kind, base, saved) in [(59i32, 0u16, true), (131, 1, true), (3, 0, false)] {
             // The kind-131 base must be stone: 131 is in `Main.tileStone`,
-            // so the runner protects every non-stone tile (`:76926`).
+            // so the runner protects every non-stone tile (`:78054`).
             let mut world = World::new("t".into(), 200, 200);
             let flags = world.seeds;
             let idx = world.index(100, 100);
@@ -1552,7 +1624,7 @@ mod tests {
         }
     }
 
-    /// The kind-59 depth clamps (`:77123-77141`): above `rockLayer + 100` the
+    /// The kind-59 depth clamps (`:78251-78269`): above `rockLayer + 100` the
     /// walker dives at exactly one tile per step; in the free band it drifts
     /// at most half a tile per step. Neither clamp draws.
     #[test]
@@ -1650,7 +1722,7 @@ mod tests {
 
     /// M5-SEED-1 (a): the For The Worthy world is a *different* world — the
     /// `±120%` strength jitter and the `Next(3)` extra steps
-    /// (`WorldGen.cs:76783-76788`) move both the painted disc and the draw
+    /// (`WorldGen.cs:77911-77915`) move both the painted disc and the draw
     /// ledger, on the same stream, for the same call.
     #[test]
     fn for_the_worthy_paints_a_different_world_than_the_classic() {
@@ -1669,7 +1741,7 @@ mod tests {
 
     /// M5-SEED-1 (a): the `type != 57` gate — ash runners never take the
     /// for-the-worthy modifiers, so an ash walk is byte-identical across the
-    /// two worlds (`WorldGen.cs:76783`).
+    /// two worlds (`WorldGen.cs:77911`).
     #[test]
     fn for_the_worthy_leaves_ash_runners_alone() {
         let (classic, classic_state) = walk_once(TILE_ASH as i32, SeedFlags::none(), 0x5EED);
@@ -1681,7 +1753,7 @@ mod tests {
 
     /// M5-SEED-1 (a): the entry draws in the C# order — the `±120%` strength
     /// jitter, then `Next(3)` extra steps, *before* the two velocity draws and
-    /// the `num3` lottery (`WorldGen.cs:76783-76806`). The sweep picks a stream
+    /// the `num3` lottery (`WorldGen.cs:77911-77948`). The sweep picks a stream
     /// whose steps bump is 0, so the walk is a single iteration and the replay
     /// below is the complete ledger.
     #[test]
@@ -1721,8 +1793,8 @@ mod tests {
 
     /// M5-SEED-1 (b): the drunk world is a different world — the two entry
     /// jitters, the per-step teleport gate, the ladder gate and the extra X
-    /// nudge (`WorldGen.cs:76774-76788`, `:76823-76827`, `:77003`,
-    /// `:77088-77091`) all draw off the same stream.
+    /// nudge (`WorldGen.cs:77902-77916`, `:77951-77955`, `:78131`,
+    /// `:78216-78219`) all draw off the same stream.
     #[test]
     fn drunk_world_draws_differently_than_the_classic() {
         for &seed in &[0x5EEDu64, 7, 42, 0x0CEA] {
@@ -1737,22 +1809,29 @@ mod tests {
         }
     }
 
-    /// M5-SEED-1 (b): the drunk ledger, draw by draw — the `status ±80%`
-    /// entry pair first, then the velocity pair, then the `num3` lottery
-    /// (a drunk world takes the `else if`, since the not-the-bees gate is
-    /// off), then per step the 1-in-30 teleport gate, the ladder gate, and the
-    /// three X/Y drift draws (`:76816`, `:76823`, `:77003`, `:77088`).
-    /// The seed sweep keeps `steps` at 1 after the truncating jitter, so the
-    /// walk is a single iteration.
+    /// M5-SEED-1 (b): the drunk ledger, draw by draw — the `±80%` entry pair
+    /// first, then the velocity pair, then the `num3` lottery (a drunk world
+    /// takes the `else if`, since the not-the-bees gate is off), then per step
+    /// the 1-in-30 teleport gate, the ladder gate, and the three X/Y drift
+    /// draws (`:77951`, `:78131`, `:78215`, `:78218`, `:78230`).
+    /// The seed sweep keeps `steps` at 1 after the truncating jitter and
+    /// requires the teleport gate to miss, so the walk is a single iteration
+    /// with no teleport draw or position shift.
     #[test]
     fn drunk_world_draws_the_csharp_ledger() {
         let seed = (1u64..=512)
             .find(|&s| {
                 let mut probe = Rng(s);
                 let strength_jitter = probe.range(-80, 81);
-                strength_jitter >= 0 && probe.range(-80, 81) >= 0
+                if strength_jitter < 0 || probe.range(-80, 81) < 0 {
+                    return false;
+                }
+                probe.range(-10, 11); // vx
+                probe.range(-10, 11); // vy
+                probe.range(0, 4); // the num3 lottery
+                probe.range(0, 30) != 0 // the teleport gate misses this step
             })
-            .expect("a stream whose drunk jitters keep the disc painted");
+            .expect("a stream whose drunk jitters keep the disc painted and miss the teleport gate");
         let (painted, state) = walk_once(7, SeedFlags::from(SeedFlags::DRUNK), seed);
         let mut replay = Rng(seed);
         let jitter = replay.range(-80, 81) as f64;
@@ -1761,8 +1840,9 @@ mod tests {
         replay.range(-10, 11); // vx
         replay.range(-10, 11); // vy
         replay.range(0, 4); // the num3 lottery
-        // One iteration: the teleport gate draws on *every* drunk step.
-        replay.range(0, 30);
+        // One iteration: the teleport gate draws on *every* drunk step; the
+        // sweep guarantees it misses (`WorldGen.cs:77951`).
+        assert_ne!(replay.range(0, 30), 0, "the teleport gate misses");
         let half = strength * 0.5;
         let left = (50.0 - half) as i32;
         let right = (50.0 + half) as i32;
@@ -1773,7 +1853,7 @@ mod tests {
         }
         replay.range(0, 3); // the drunk ladder gate (drawn once per step)
         replay.range(-10, 11); // the X drift
-        replay.range(-10, 11); // the drunk X nudge (`:77090`)
+        replay.range(-10, 11); // the drunk X nudge (`:78218`)
         replay.range(-10, 11); // the Y drift
         assert_eq!(state, replay.0, "drunk ledger for seed {seed}");
         let wobbles = ((right - left) * (right - left)) as usize;
@@ -1781,7 +1861,56 @@ mod tests {
         assert!(painted.len() <= wobbles, "the disc fits the ledger's rect");
     }
 
-    /// M5-SEED-1 (b): the drunk ash skip (`WorldGen.cs:76866-76868`) — no ash
+    /// M5-SEED-1 (b): the drunk teleport-hit branch (`WorldGen.cs:77951-77955`)
+    /// — when the per-step `Next(30)` gate returns 0, C# spends two extra
+    /// `Next(-100, 101)` draws and shifts the walker by `draw * 0.05` on each
+    /// axis *before* the disc rect is computed. The replay below applies that
+    /// shift to the centre, so the ledger only matches if the port draws and
+    /// moves in the same order.
+    #[test]
+    fn drunk_world_teleport_hit_shifts_the_centre() {
+        let seed = (1u64..=512)
+            .find(|&s| {
+                let mut probe = Rng(s);
+                let strength_jitter = probe.range(-80, 81);
+                if strength_jitter < 0 || probe.range(-80, 81) < 0 {
+                    return false;
+                }
+                probe.range(-10, 11); // vx
+                probe.range(-10, 11); // vy
+                probe.range(0, 4); // the num3 lottery
+                probe.range(0, 30) == 0 // the 1-in-30 teleport gate hits
+            })
+            .expect("a stream whose drunk teleport gate hits");
+        let (_, state) = walk_once(7, SeedFlags::from(SeedFlags::DRUNK), seed);
+        let mut replay = Rng(seed);
+        let jitter = replay.range(-80, 81) as f64;
+        let strength = 8.0 * (1.0 + jitter * 0.01);
+        replay.range(-80, 81); // the steps jitter (>= 0: `steps` stays 1)
+        replay.range(-10, 11); // vx
+        replay.range(-10, 11); // vy
+        replay.range(0, 4); // the num3 lottery
+        assert_eq!(replay.range(0, 30), 0, "the teleport gate hits");
+        let centre_x = 50.0 + replay.range(-100, 101) as f64 * 0.05;
+        let centre_y = 50.0 + replay.range(-100, 101) as f64 * 0.05;
+        let half = strength * 0.5;
+        let left = (centre_x - half) as i32;
+        let right = (centre_x + half) as i32;
+        let top = (centre_y - half) as i32;
+        let bottom = (centre_y + half) as i32;
+        for _ in left..right {
+            for _ in top..bottom {
+                replay.range(-10, 11); // the 0.5-disc wobble
+            }
+        }
+        replay.range(0, 3); // the drunk ladder gate (drawn once per step)
+        replay.range(-10, 11); // the X drift
+        replay.range(-10, 11); // the drunk X nudge (`:78218`)
+        replay.range(-10, 11); // the Y drift
+        assert_eq!(state, replay.0, "drunk teleport-hit ledger for seed {seed}");
+    }
+
+    /// M5-SEED-1 (b): the drunk ash skip (`WorldGen.cs:77994-77997`) — no ash
     /// candidate above `maxTilesY - 300` is ever touched in a drunk world,
     /// while a classic world paints the whole disc.
     #[test]
@@ -1834,10 +1963,10 @@ mod tests {
     }
 
     /// M5-SEED-1 (c): the not-the-bees + don't-starve lottery
-    /// (`WorldGen.cs:76806-76808`) draws `Next(3)` first and, on a hit, skips
+    /// (`WorldGen.cs:77934-77938`) draws `Next(3)` first and, on a hit, skips
     /// the `Next(4)` below — the ledger is one draw shorter, not just
     /// differently assigned. The lottery is the *third* draw of a call: the
-    /// two velocity draws precede it (`:76789-76791`).
+    /// two velocity draws precede it (`:77923-77924`).
     #[test]
     fn not_the_bees_and_dont_starve_lottery_skips_the_next_four() {
         let flags = SeedFlags::from(SeedFlags::NOT_THE_BEES | SeedFlags::DONT_STARVE);
@@ -1905,9 +2034,9 @@ mod tests {
     }
 
     /// M5-SEED-1 (c): the lottery's payoff — `num3 = 2` fills honey in the
-    /// `type < 0` pool (`:76898` → `Tile.liquidType(2)`, `Tile.cs:226-228`),
+    /// `type < 0` pool (`:78026` → `Tile.liquidType(2)`, `Tile.cs:226-228`),
     /// where a classic world fills water. The world is wider than the beach
-    /// margin so the `:76860-76863` reset does not fire (it cancels `num3`
+    /// margin so the `:77988-77991` reset does not fire (it cancels `num3`
     /// inside ±430 columns of either edge — a 200-wide world is all beach).
     #[test]
     fn not_the_bees_and_dont_starve_fill_honey() {
@@ -1942,25 +2071,31 @@ mod tests {
         assert_eq!(filled.liquid_kind(), LiquidKind::Honey, "num3 = 2 is honey");
     }
 
-    // --- S1-A-7: the C#-differential parity proof ----------------------------
+    // --- S1-A-7: the C#-differential parity proof (currently IGNORED) --------
     //
-    // The port's worldgen draws xorshift64 where vanilla draws the Knuth
-    // subtractive UnifiedRandom (research/35 deviation #5), so a full world is
-    // NOT byte-comparable with a C#-generated one by design. What IS provable is
-    // the ALGORITHM: feed the verbatim C# WorldGen.TileRunner the PORT's stream
-    // and the two tile arrays must agree field-by-field. The C# side is
-    // tools/WorldGenParityHarness (DIFF mode): it extracts TileRunner verbatim
-    // from the decompile, replays the port's xorshift64 draws, and dumps the
+    // History: the port's worldgen drew xorshift64 where vanilla draws the
+    // Knuth subtractive UnifiedRandom (research/35 deviation #5), so a full
+    // world was NOT byte-comparable with a C#-generated one by design. What IS
+    // provable is the ALGORITHM: feed the verbatim C# WorldGen.TileRunner the
+    // PORT's stream and the two tile arrays must agree field-by-field. The C#
+    // side is tools/WorldGenParityHarness (DIFF mode): it extracts TileRunner
+    // verbatim from the decompile, replays the port's stream, and dumps the
     // post-runner tile array to assets/test/parity_tiles.bin. This test replays
     // the SAME scenario on the port and compares every tile + the final stream
-    // state. Regen:
+    // state.
+    //
+    // A1-1 then moved the port onto the Knuth UnifiedRandom, so the existing
+    // parity_tiles.bin (generated from the retired xorshift64 stream) and the
+    // pinned state below are stale; the test carries `#[ignore]` until the
+    // harness DIFF mode is taught the Knuth stream and the dump is regenerated:
     //   python tools/WorldGenParityHarness/extract.py
     //   dotnet run --project tools/WorldGenParityHarness -- assets/test diff <state>
-    // where <state> = Xorshift64::from_seed(42).0 (pinned below).
+    // where <state> is the old Xorshift64::from_seed(42).0 (pinned below).
 
-    /// The port's seed-42 stream state (`Xorshift64::from_seed(42).0`), the
-    /// initial state the C# DIFF harness replays. Pinned so a change to the
-    /// splitmix finaliser is caught here, not silently re-based.
+    /// The retired xorshift64 seed-42 state (`Xorshift64::from_seed(42).0`) the
+    /// stale C# DIFF harness dump was generated from. Until the oracle is
+    /// regenerated on the Knuth stream it only seeds the ignored replay; the
+    /// old splitmix-finaliser pin no longer proves the live stream.
     const S1_A_7_PORT_SEED42_STATE: u64 = 0xbdd7_3226_2feb_6e95;
 
     /// The C# DIFF harness's post-runner tile dump (x-major, 11 bytes/tile:
@@ -1991,7 +2126,7 @@ mod tests {
             world.tiles[idx].kind = kind;
             world.tiles[idx].flags |= FLAG_ACTIVE;
         };
-        put(&mut world, 40, 100, 41);  // silver brick: generation-protected
+        put(&mut world, 40, 100, 41);  // blue dungeon brick: generation-protected
         put(&mut world, 41, 100, 10);  // frame-important door: guard skips
         put(&mut world, 42, 100, 53);  // sand above the surface: protected
         put(&mut world, 43, 100, 396); // sandstone: yields to ore

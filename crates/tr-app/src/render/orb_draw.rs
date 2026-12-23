@@ -5,9 +5,9 @@
 //! The orb family's draw-side behaviour splits across three C# sites, all
 //! keyed on the SAME break-stage bit — `frameX >= 36` (the crimson heart
 //! half of the sheet; `WorldGen.AddShadowOrb` writes `+36` for
-//! `crimsonHeart`, `WorldGen.cs:32111-32115`):
+//! `crimsonHeart`, `WorldGen.cs:32405-32426`):
 //!
-//! 1. **The glow pulse** — `TileLightScanner.cs:2965-2983`: the per-tile
+//! 1. **The glow pulse** — `TileLightScanner.cs:2985-3003`: the per-tile
 //!    `FastRandom.Next(-5, 6) * 0.0025f` jitter, purple `(0.31+n, 0.1,
 //!    0.44+2n)` for the orb stage, orange `(0.5+2n, 0.2+n, 0.1)` for the
 //!    heart stage. ALREADY LANDED in `tr_core::tile_light::scanner`
@@ -19,12 +19,12 @@
 //!    `velocity.X *= 0.3`; orb stage spawns dust 14; both alpha 100.
 //!    [`orb_ambient_dust`] ports it verbatim.
 //! 3. **The hammer-break stages** — `WorldGen.KillTile`'s dust loop
-//!    (`WorldGen.cs:63699-63703`) → `KillTile_GetTileDustAmount`
-//!    (`:66601-66606`, the default 3-fail / 10-break counts) →
-//!    `KillTile_MakeTileDust`'s stage arm (`:68966-68969`): heart stage
+//!    (`WorldGen.cs:64328-64332`) → `KillTile_GetTileDustAmount`
+//!    (`:67239-67244`, the default 3-fail / 10-break counts) →
+//!    `KillTile_MakeTileDust`'s stage arm (`:69712-69715`): heart stage
 //!    dust 5 (NO draw), orb stage `genRand.Next(2) != 0 ? 1 : 14` (one
-//!    `Main.rand` draw — `genRand` IS `Main.rand`, `WorldGen.cs:4445`),
-//!    then the plain `Dust.NewDust(pos, 16, 16, num)` tail (`:69166`,
+//!    `Main.rand` draw — `genRand` IS `Main.rand`, `WorldGen.cs:4349`),
+//!    then the plain `Dust.NewDust(pos, 16, 16, num)` tail (`:69922`,
 //!    alpha 0, scale 1 — none of the special spawn arms match 31/696).
 //!    [`orb_break_dust_type`] / [`orb_break_burst`] port the family slice.
 //!
@@ -33,7 +33,7 @@
 //! ManaCrystal 639 blue ([`orb_shine_sparkle`]). Census pin: the C# colour
 //! line `:7655` also lists 665 (LifeCrystalBoulder), but
 //! `Main.tileShine[665]` is never written (only `[12] = 300`
-//! `Main.cs:7518` and `[639] = 300` `Main.cs:9652`), so the `:7556` gate
+//! `Main.cs:7804` and `[639] = 300` `Main.cs:9938`), so the `:7556` gate
 //! `tileShine[type] > 0` never admits 665 — the colour row is dead code.
 //!
 //! **WIRING STATE (updated 2026-12-18, F557).**
@@ -258,7 +258,7 @@ pub(crate) fn orb_ambient_dust(
     }
     let pos = Vec2::new((i * 16) as f32, (j * 16) as f32);
     if heart {
-        // `:7339-7341` — dust 5, alpha 100, then the velocity clamp.
+        // `:7482-7484` — dust 5, alpha 100, then the velocity clamp.
         let n = dust.new_dust(
             main_rand, ctx, world, pos, 16, 16, 5, 0.0, 0.0, 100, Color::default(), 1.0,
         );
@@ -266,7 +266,7 @@ pub(crate) fn orb_ambient_dust(
         d.velocity.y = 0.0;
         d.velocity.x *= 0.3;
     } else {
-        // `:7345` — dust 14, alpha 100, no tweak.
+        // `:7488` — dust 14, alpha 100, no tweak.
         dust.new_dust(
             main_rand, ctx, world, pos, 16, 16, 14, 0.0, 0.0, 100, Color::default(), 1.0,
         );
@@ -275,15 +275,15 @@ pub(crate) fn orb_ambient_dust(
 }
 
 /// The shine-arm slice for the Heart 12 / ManaCrystal 639
-/// (`TileDrawing.cs:7413-7432` gate + `:7511-7518` colours + `:7527-7528`
+/// (`TileDrawing.cs:7556-7575` gate + `:7655-7662` colours + `:7671-7672`
 /// spawn). `light` is the cell's `tileLight` BYTES (the C# compares
 /// `<= 20` per channel). Both kinds carry `Main.tileShine = 300`
 /// (`Main.cs:7518` / `:9652`); 665's colour row is dead (see the module
 /// doc census pin) and every other kind is out of this slice.
 ///
-/// Draw order: the dark-light early return draws NOTHING (`:7415-7418`);
-/// `num42 = max(R,G,B) / 30` is integer arithmetic (`:7419-7428`); the
-/// `Next(300)` is drawn BEFORE the `>= num42` miss test (`:7429` — a miss
+/// Draw order: the dark-light early return draws NOTHING (`:7558-7561`);
+/// `num42 = max(R,G,B) / 30` is integer arithmetic (`:7562-7571`); the
+/// `Next(300)` is drawn BEFORE the `>= num42` miss test (`:7572` — a miss
 /// still consumes the draw); 12/639 have no frame-window terms.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn orb_shine_sparkle(
@@ -297,28 +297,28 @@ pub(crate) fn orb_shine_sparkle(
     kind: u16,
     light: Color,
 ) -> bool {
-    // `:7413` — `Main.tileShine[typeCache] > 0`; the family's live rows.
+    // `:7556` — `Main.tileShine[typeCache] > 0`; the family's live rows.
     let shine = match kind {
         12 | 639 => 300,
         _ => return false,
     };
-    // `:7415-7418` — the dark early return, zero draws.
+    // `:7558-7561` — the dark early return, zero draws.
     if light.r <= 20 && light.b <= 20 && light.g <= 20 {
         return false;
     }
-    // `:7419-7428` — the byte max, then the INTEGER /30.
+    // `:7562-7571` — the byte max, then the INTEGER /30.
     let num42 = light.r.max(light.g).max(light.b) as i32 / 30;
-    // `:7429` — the roll FIRST; `>=` misses (strict spawn below).
+    // `:7572` — the roll FIRST; `>=` misses (strict spawn below).
     if rand.next_max(shine) >= num42 {
         return false;
     }
-    // `:7511-7518` — Heart red, ManaCrystal blue (alpha 255).
+    // `:7655-7662` — Heart red, ManaCrystal blue (alpha 255).
     let color = if kind == 12 {
         Color::new(255, 0, 0, 255)
     } else {
         Color::new(0, 0, 255, 255)
     };
-    // `:7527-7528` — dust 43, alpha 254, scale 0.5, velocity zeroed.
+    // `:7671-7672` — dust 43, alpha 254, scale 0.5, velocity zeroed.
     let pos = Vec2::new((i * 16) as f32, (j * 16) as f32);
     let n = dust.new_dust(
         main_rand, ctx, world, pos, 16, 16, 43, 0.0, 0.0, 254, color, 0.5,
@@ -584,8 +584,8 @@ mod tests {
     #[test]
     fn shine_665_is_dead_code_tile_shine_never_written() {
         // Census pin: Main.tileShine[665] has no write (only [12]=300
-        // Main.cs:7518, [639]=300 :9652) — the :7511 colour row for 665
-        // is unreachable through the :7413 gate.
+        // Main.cs:7518, [639]=300 :9652) — the :7655 colour row for 665
+        // is unreachable through the :7556 gate.
         let w = world();
         let mut pool = DustPool::new();
         let mut gate = ScriptRand::new(&[]);

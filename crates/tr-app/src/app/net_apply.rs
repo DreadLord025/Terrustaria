@@ -759,7 +759,7 @@ fn replace_wall_net(app: &mut App, x: i32, y: i32, target: u16, host: bool) {
 /// weapons rack 471 / food platter 520 drops the held item and RETURNS before
 /// the dust loop. The anchor decode + `TeKind` match mirror `te_item_break`
 /// (`tr-core/edit/kill.rs:1041-1108`).
-fn slope_pound_te_returns(
+pub(crate) fn slope_pound_te_returns(
     world: &tr_core::World,
     tile: &tr_core::tile::Tile,
     x: i32,
@@ -1223,6 +1223,18 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
                 }
             }
         }
+        // Port-internal frame edit (kind 24, c24353/c24359): the placement-tail
+        // `SpinChairs`/`SpinTraps`/`AdjustPlants` fixups (`Player.cs:41249-41301`)
+        // replicate their post-placement `frameX` write; `value` carries the
+        // new `frame_x`. The generic tail relay (`:1329-1339`) forwards the
+        // same body to the other clients.
+        24 => {
+            if let Some(t) = app.world.tile_mut(x, y) {
+                t.frame_x = e.value;
+            }
+            app.world.mark_chunk(x, y);
+            app.world_key = None;
+        }
         _ => {}
     }
     // `MessageBuffer.cs:1207-1208` — the `DefaultAssignNewItemsToPlayer(whoAmI)`
@@ -1560,6 +1572,15 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
                     client_slope_pound_tail(app, x, y);
                 }
             }
+        }
+        // Port-internal frame edit (kind 24, c24353/c24359): `value` carries
+        // the new `frame_x` the placement-tail spin/adjust hooks wrote.
+        24 => {
+            if let Some(t) = app.world.tile_mut(x, y) {
+                t.frame_x = e.value;
+            }
+            app.world.mark_chunk(x, y);
+            app.world_key = None;
         }
         _ => {}
     }

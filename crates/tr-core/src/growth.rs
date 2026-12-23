@@ -1773,7 +1773,7 @@ pub fn update_world_overground_tile_ts_players(
             } else if kind_now == 60 {
                 // `:72999-73002`: `UpdateWorld_GrassGrowth(underground: false)`.
                 overworld::overworld_jungle_growth(
-                    world, x, y, min_i, max_i, min_j, max_j, rng, reborrow_sink(&mut kills),
+                    world, x, y, min_i, max_i, min_j, max_j, rng, reborrow_sink(&mut kills), players,
                 );
             } else if kind_now == 226 {
                 overworld::overworld_jungle_plant_growth(world, x, y, min_j, rng);
@@ -1988,13 +1988,15 @@ pub fn update_world_overground_tile_ts_players(
                 ),
                 60 => {
                     overworld::overworld_jungle_growth(
-                        world, x, y, min_i, max_i, min_j, max_j, rng, reborrow_sink(&mut kills),
+                        world, x, y, min_i, max_i, min_j, max_j, rng, reborrow_sink(&mut kills), players,
                     )
                 }
                 226 => overworld::overworld_jungle_plant_growth(world, x, y, min_j, rng),
-                633 => overworld::overworld_ash_growth(world, x, y, min_i, max_i, min_j, max_j, rng),
+                633 => overworld::overworld_ash_growth(
+                    world, x, y, min_i, max_i, min_j, max_j, rng, reborrow_sink(&mut kills),
+                ),
                 _ => overworld::overworld_grass_growth(
-                    world, x, y, min_i, max_i, min_j, max_j, allowed, rng,
+                    world, x, y, min_i, max_i, min_j, max_j, allowed, rng, reborrow_sink(&mut kills),
                 ),
             }
             // The thorn arms (`:73163-73174`): C# re-reads the live type after
@@ -4105,7 +4107,7 @@ pub(super) mod tests {
         put(&mut w, 100, 200, 2, 0); // the grass seed cell
         put(&mut w, 101, 200, 0, 0); // the dirt neighbour
         let mut rng = UnifiedRandom::new(7);
-        overworld::overworld_grass_growth(&mut w, 100, 200, 99, 102, 199, 202, true, &mut rng);
+        overworld::overworld_grass_growth(&mut w, 100, 200, 99, 102, 199, 202, true, &mut rng, None);
         assert!(
             w.tile(101, 200).is_some_and(|t| t.kind == 2),
             "the dirt converted to grass"

@@ -2208,7 +2208,7 @@ fn place_workbench(
         t.frame_x = (36 * style + col * 18) as i16;
         t.frame_y = 0;
     }
-    crate::edit::square_tile_frame_gen(world, x, y, gen_rng);
+    crate::edit::square_tile_frame_gen_worldgen(world, x, y, gen_rng);
     true
 }
 
@@ -2356,7 +2356,7 @@ fn place_statue(
             t.frame_y = (num2 + row * 18) as i16;
         }
     }
-    crate::edit::square_tile_frame_gen(world, x, y, gen_rng);
+    crate::edit::square_tile_frame_gen_worldgen(world, x, y, gen_rng);
     true
 }
 
@@ -3052,7 +3052,7 @@ pub(crate) fn pass_lihzahrd_altar(world: &mut World, l_altar_x: i32, l_altar_y: 
     }
     for k in 0..3 {
         for l in 0..2 {
-            crate::edit::square_tile_frame_gen(world, x + k, y + l, &mut gen_rng);
+            crate::edit::square_tile_frame_gen_worldgen(world, x + k, y + l, &mut gen_rng);
         }
     }
 }

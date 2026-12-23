@@ -449,13 +449,13 @@ fn rotated_unit_y_random(rng: &mut UnifiedRandom, max_radians: f64) -> (f32, f32
     (-(angle.sin() as f32), angle.cos() as f32)
 }
 
-/// The ambient per-type dust, shared shape — W4-e2 sites 39200/39209
-/// (493, plume 135), 39230/39239 (507, plume 242, Color.Black),
-/// 39253/39262 (422, plume 229, Color.Black), 39353/39362 (517, plume 6):
+/// The ambient per-type dust, shared shape — W4-e2 sites 39625/39634
+/// (493, plume 135), 39655/39664 (507, plume 242, Color.Black),
+/// 39678/39687 (422, plume 229, Color.Black), 39778/39787 (517, plume 6):
 /// one `Next(5)` gate (the 241 body dust) then three `Next(5)` gates (the
 /// top plume). The bodies now ride the live pool; the gate draws stay in
 /// C# order. `plume_black` is the Nebula/Vortex `color = Color.Black`
-/// write (`:39244`/`:39267`); Stardust/Solar leave the spawn colour.
+/// write (`:39669`/`:39692`); Stardust/Solar leave the spawn colour.
 fn ambient_dust(
     npc: &Npc,
     world: &World,
@@ -781,21 +781,21 @@ pub fn pillar_ai_step(
     // the Center setter (Entity.cs:56-59)
     npc.x = ccx - w * 0.5;
     npc.y = ccy - h * 0.5;
-    // ---- the surface arms (:39178-39189) ----
+    // ---- the surface arms (:39603-39614) ----
     if !ctx.has_world_surface {
         if npc.y < 640.0 {
-            // :39182 — (float)Main.rockLayer * 16f.
+            // :39607 — (float)Main.rockLayer * 16f.
             npc.y = world.rock_layer as f32 * 16.0;
             npc.net_update = true;
         }
     } else if !ctx.remix_world
         && !ctx.get_good_world
-        // :39186 — the DOUBLE comparison on Bottom.Y.
+        // :39611 — the DOUBLE comparison on Bottom.Y.
         && (npc.y + h) as f64 > world.world_surface * 16.0 - 100.0
     {
         npc.y = world.world_surface as f32 * 16.0 - h - 100.0;
     }
-    // ---- the bob cycle (:39190-39195) ----
+    // ---- the bob cycle (:39615-39620) ----
     npc.ai[0] += 1.0;
     if npc.ai[0] >= 300.0 {
         npc.ai[0] = 0.0;
@@ -804,16 +804,16 @@ pub fn pillar_ai_step(
     // ---- the per-type arms ----
     match npc.kind {
         NpcKind::StardustTower => {
-            // :39196-39224 — the ambient dust (W4-e2 sites 39200/39209,
+            // :39621-39650 — the ambient dust (W4-e2 sites 39625/39634,
             // plume 135, spawn colour) + the ai[1] cooldown.
             ambient_dust(npc, world, rng, dust, dust_ctx, 135, false);
             if npc.ai[1] > 0.0 {
                 npc.ai[1] -= 1.0;
             }
-            // :39221-39224 — `SpawnStardustMark_StardustTower`
-            // (`:43821-43907`): the gate then the BFS mark tree.
+            // :39646-39649 — `SpawnStardustMark_StardustTower`
+            // (`:44315-44401`): the gate then the BFS mark tree.
             let (ccx, ccy) = (npc.x + w * 0.5, npc.y + h * 0.5);
-            // `:39221` — `Main.player[target].active` is folded true: the
+            // `:39646` — `Main.player[target].active` is folded true: the
             // port has a single live local player and no `Player.active`
             // (the `mount_dust.rs` `player_active` fold precedent), so only
             // `!dead` needs to be read here.
@@ -826,52 +826,52 @@ pub fn pillar_ai_step(
             }
         }
         NpcKind::NebulaTower => {
-            // :39226-39247 — dust only (W4-e2 sites 39230/39239, plume
+            // :39651-39673 — dust only (W4-e2 sites 39655/39664, plume
             // 242, Color.Black); the C# has NO attack arm here (nebula
             // mobs come from the zone spawn pool).
             ambient_dust(npc, world, rng, dust, dust_ctx, 242, true);
         }
         NpcKind::VortexTower => {
-            // :39249-39274 — the ambient dust (W4-e2 sites 39253/39262,
+            // :39674-39699 — the ambient dust (W4-e2 sites 39678/39687,
             // plume 229, Color.Black) + the ai[1] cooldown.
             ambient_dust(npc, world, rng, dust, dust_ctx, 229, true);
             if npc.ai[1] > 0.0 {
                 npc.ai[1] -= 1.0;
             }
-            // :39275-39345 — the two attack arms (3240-px no-LOS ritual +
+            // :39700-39771 — the two attack arms (3240-px no-LOS ritual +
             // 1080-px window pick).
             vortex_attack_arms(npc, world, player, rng, ctx.roster, fx);
         }
         NpcKind::SolarTower => {
-            // :39347-39382 — the FULL solar arm. W4-e2 sites 39353/39362:
+            // :39772-39807 — the FULL solar arm. W4-e2 sites 39778/39787:
             // the ambient dust, plume 6, spawn colour.
             ambient_dust(npc, world, rng, dust, dust_ctx, 6, false);
             if npc.ai[1] > 0.0 {
                 npc.ai[1] -= 1.0;
             }
-            // :39374 — netMode != 1 folds true; the target gates. The
+            // :39799 — netMode != 1 folds true; the target gates. The
             // C# reads base.Distance / base.position HERE, after the
             // hover + clamps above — recompute the centre.
             let (cx, cy) = (npc.x + w * 0.5, npc.y + h * 0.5);
-            // `:39374` — `Main.player[target].active` folded true (single live
+            // `:39799` — `Main.player[target].active` folded true (single live
             // local player; no `Player.active` in the port).
             if npc.ai[1] <= 0.0
                 && !player.dead
                 && distance(pcx, pcy, cx, cy) < 1080.0
                 && player.y - npc.y < 700.0
             {
-                // :39376 — vector198 = Top + (-w*0.33, -20) +
+                // :39801 — vector198 = Top + (-w*0.33, -20) +
                 // (w*0.66, 20) * RandomVector2(0, 1). `Entity.Top.X` IS
                 // `position.X + width/2` (`Entity.cs:86-90`). The X draw
-                // precedes the Y draw (Utils.cs:2431-2434). I9-23.
+                // precedes the Y draw (Utils.cs:2591-2594). I9-23.
                 let rx = rng.next_float();
                 let ry = rng.next_float();
                 let spawn_x = npc.x + w * 0.5 + (-w * 0.33) + w * 0.66 * rx;
                 let spawn_y = npc.y - 20.0 + 20.0 * ry;
-                // :39377 — -UnitY.RotatedByRandom(0.7853981852531433) *
+                // :39802 — -UnitY.RotatedByRandom(0.7853981852531433) *
                 // (7 + NextFloat*5). RotatedByRandom draws NextDouble()*max
-                // - NextDouble()*max (Utils.cs:1697-1700); RotatedBy on
-                // (0,1) gives (-sin, cos) (Utils.cs:1675-1684), negated →
+                // - NextDouble()*max (Utils.cs:1777-1780); RotatedBy on
+                // (0,1) gives (-sin, cos) (Utils.cs:1744-1753), negated →
                 // (sin, -cos).
                 let max_radians = 0.7853981852531433f64;
                 let angle =
@@ -879,8 +879,8 @@ pub fn pillar_ai_step(
                 let cos = angle.cos() as f32;
                 let sin = angle.sin() as f32;
                 let speed = 7.0 + rng.next_float() * 5.0;
-                // :39378-39381 — NewNPC bottom-anchors at the (int) cast
-                // (NPC.cs:80770); the velocity + netUpdate ride the
+                // :39803-39806 — NewNPC bottom-anchors at the (int) cast
+                // (NPC.cs:81749); the velocity + netUpdate ride the
                 // resolver; ai[1] = 60.
                 fx.solar_goop = Some(SolarGoopSpawn {
                     bottom_x: spawn_x as i32,
@@ -895,10 +895,17 @@ pub fn pillar_ai_step(
     }
 }
 
-/// `WorldGen.SolidTile` (`WorldGen.cs:70111-70126`): a null cell reads
+/// `WorldGen.SolidTile` (`WorldGen.cs:70872-70893`): a null cell reads
 /// SOLID; otherwise the tile must be active, NON-actuated (`!inActive()`),
-/// solid, not a solid top, not a half brick, no slope.
+/// solid, not a solid top, not a half brick, no slope. An out-of-bounds
+/// index throws inside the C# `try` and the empty `catch` returns false;
+/// `World::tile` yields `None` only out of bounds (the port's grid is
+/// dense, no null cells), so out-of-bounds returns false here and the
+/// `None` arm keeps the null-cell semantics for an in-bounds lookup.
 fn pillar_solid_tile(world: &World, x: i32, y: i32) -> bool {
+    if !world.in_bounds(x, y) {
+        return false;
+    }
     let Some(t) = world.tile(x, y) else {
         return true;
     };

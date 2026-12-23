@@ -1229,13 +1229,15 @@ pub enum SavedState {
 /// `NoOpTownDoors` placeholder is gone; the tall-gate attempt uses the
 /// ported `tr_core::edit::shift_tall_gate_would_succeed`.
 pub trait TownDoorOps {
-    /// `WorldGen.OpenDoor(x, y, direction)` (`WorldGen.cs:37630`).
+    /// `WorldGen.OpenDoor(x, y, direction)` (`WorldGen.cs:38046`).
     fn open_door(&mut self, x: i32, y: i32, direction: i32) -> bool;
-    /// `WorldGen.CloseDoor(x, y)` (`WorldGen.cs:31810`).
-    fn close_door(&mut self, x: i32, y: i32) -> bool;
+    /// `WorldGen.CloseDoor(x, y)` (`WorldGen.cs:32115`); `direction` is the
+    /// NPC's live `direction` (the `NetMessage.SendData(19, ..., direction)`
+    /// argument, `NPC.cs:54464`).
+    fn close_door(&mut self, x: i32, y: i32, direction: i32) -> bool;
     /// `WorldGen.ShiftTallGate(x, y, closing)` — the canonical body is
     /// `tr_core::edit::shift_tall_gate` (`edit/shift.rs`,
-    /// `WorldGen.cs:51723-51775`). [`PredictedTownDoors`] below predicts it
+    /// `WorldGen.cs:52254-52307`). [`PredictedTownDoors`] below predicts it
     /// with `shift_tall_gate_would_succeed` and records the mutation for
     /// the post-arm drain; the C# attempt sites are `WorldGen.OpenDoor` /
     /// `ShiftTallGate` at `NPC.cs:54673-54691` and `CloseDoor` /
@@ -1249,11 +1251,12 @@ pub trait TownDoorOps {
 /// borrow-split drain, the zombie door-bash precedent).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TownDoorAttempt {
-    /// `WorldGen.OpenDoor(x, y, direction)` (`WorldGen.cs:37630`).
+    /// `WorldGen.OpenDoor(x, y, direction)` (`WorldGen.cs:38046`).
     Open { x: i32, y: i32, direction: i32 },
-    /// `WorldGen.CloseDoor(x, y)` (`WorldGen.cs:31805`).
-    Close { x: i32, y: i32 },
-    /// `WorldGen.ShiftTallGate(x, y, closing)` (`WorldGen.cs:51723`).
+    /// `WorldGen.CloseDoor(x, y)` (`WorldGen.cs:32115`); `direction` is the
+    /// NPC's live `direction` at the close call (`NPC.cs:54464`).
+    Close { x: i32, y: i32, direction: i32 },
+    /// `WorldGen.ShiftTallGate(x, y, closing)` (`WorldGen.cs:52254`).
     Shift { x: i32, y: i32, closing: bool },
 }
 
@@ -1304,13 +1307,13 @@ impl TownDoorOps for PredictedTownDoors<'_> {
         verdict == tr_core::edit::DoorPrediction::Succeeds
     }
 
-    fn close_door(&mut self, x: i32, y: i32) -> bool {
+    fn close_door(&mut self, x: i32, y: i32, direction: i32) -> bool {
         let blocked = self.blocked;
         let verdict = tr_core::edit::close_door_would_succeed(self.world, x, y, &|bx, by| {
             cell_blocked_rects(blocked, bx, by)
         });
         if verdict != tr_core::edit::DoorPrediction::Refused {
-            self.ops.push(TownDoorAttempt::Close { x, y });
+            self.ops.push(TownDoorAttempt::Close { x, y, direction });
         }
         verdict == tr_core::edit::DoorPrediction::Succeeds
     }
@@ -4015,7 +4018,7 @@ fn town_state_walk(
             || (npc.y + h / 2.0) / 16.0 < (door.door_y - 4) as f32;
         match tile_kind {
             Some(11) => {
-                if doors.close_door(door.door_x, door.door_y) {
+                if doors.close_door(door.door_x, door.door_y, npc.facing) {
                     door.close_door = false;
                 }
                 if far {
@@ -5477,8 +5480,8 @@ mod tests {
             self.attempts.push((x, y, direction, false));
             self.succeed
         }
-        fn close_door(&mut self, x: i32, y: i32) -> bool {
-            self.attempts.push((x, y, 0, false));
+        fn close_door(&mut self, x: i32, y: i32, direction: i32) -> bool {
+            self.attempts.push((x, y, direction, false));
             self.succeed
         }
         fn shift_tall_gate(&mut self, x: i32, y: i32, _closing: bool) -> bool {
@@ -5901,8 +5904,11 @@ mod tests {
         assert_eq!(w.tile(61, 117).map(|t| t.kind), Some(11));
         // The opened pair predicts + closes again.
         let mut rec2 = PredictedTownDoors::new(&w, &[]);
-        assert!(rec2.close_door(61, 117), "the open door predicts close");
-        assert_eq!(rec2.ops, vec![TownDoorAttempt::Close { x: 61, y: 117 }]);
+        assert!(rec2.close_door(61, 117, 1), "the open door predicts close");
+        assert_eq!(
+            rec2.ops,
+            vec![TownDoorAttempt::Close { x: 61, y: 117, direction: 1 }]
+        );
         assert!(tr_core::edit::close_door(
             &mut w,
             61,

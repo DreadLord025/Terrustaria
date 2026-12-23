@@ -8706,7 +8706,8 @@ mod hell_fort_tests {
             let mut t = Tile { kind, flags: FLAG_ACTIVE, ..Default::default() };
             setup(&mut t);
             w.tiles[idx] = t;
-            w.tiles[w.index(21, 22)] =
+            let idx2 = w.index(21, 22);
+            w.tiles[idx2] =
                 Tile { kind: 1, flags: FLAG_ACTIVE, ..Default::default() };
             place_chest_kind(&mut w, 20, 20, TILE_CHEST, 0)
         };

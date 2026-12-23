@@ -318,6 +318,44 @@ for (int j = 0; j < TileCount; j++)
     mergesWithAll[j] = !excluded && mainBools["tileSolid"][j] && !mainBools["tileSolidTop"][j];
 }
 
+// `Main.Initialize_TileAndNPCData2` sweeps every solid kind into
+// `tileNoSunLight` (`Main.cs:8673-8681`) and then applies the post-sweep
+// overrides (`:8682-8697`); Data1's `:10270`/`:10280` `false` writes run
+// BEFORE that sweep (`:6894-6895`) and are overwritten. The literal pass is
+// file order (Data2 before Data1), so replay the sweep over the final
+// `tileSolid` table and then the post-sweep lines.
+{
+    for (int j = 0; j < TileCount; j++)
+    {
+        if (mainBools["tileSolid"][j]) mainBools["tileNoSunLight"][j] = true;
+    }
+    var sweepLine = FindLine(mainLines, "if (tileSolid[l])");
+    var data1Line = FindLine(mainLines, "private static void Initialize_TileAndNPCData1");
+    for (int i = sweepLine + 1; i < data1Line; i++)
+    {
+        var nm = Regex.Match(mainLines[i],
+            @"^\s*(?:Main\.)?tileNoSunLight\[(\d+)\]\s*=\s*(true|false)\s*;");
+        if (!nm.Success) continue;
+        var id = int.Parse(nm.Groups[1].Value);
+        if (id >= 0 && id < TileCount)
+            mainBools["tileNoSunLight"][id] = nm.Groups[2].Value == "true";
+    }
+}
+
+// `Main.SetupTileMerge` (`Main.cs:3825-3829`) fills the `TileID.cs:397`
+// `CreateBoolSet()` stub — emit the derived set under that C# name too
+// (the populated `MERGES_WITH_ALL` mirrors it).
+sets["BlockMergesWithMergeAllBlock"] =
+    new SortedSet<int>(Enumerable.Range(0, TileCount).Where(i => mergesWithAll[i]));
+
+// `TileID.Sets.PostSetupContent` (`TileID.cs:427-434`) fills `SaveSlopes`
+// from `Main.tileSolid || NonSolidSaveSlopes` after Data1/Data2.
+var nonSolidSaveSlopes = sets.TryGetValue("NonSolidSaveSlopes", out var nssSet)
+    ? nssSet
+    : new SortedSet<int>();
+sets["SaveSlopes"] = new SortedSet<int>(Enumerable.Range(0, TileCount)
+    .Where(i => mainBools["tileSolid"][i] || nonSolidSaveSlopes.Contains(i)));
+
 // ---------------------------------------------------------------- int sets
 // `CreateIntSet(defaultState, id, value, id, value, ...)` — used for
 // `TileID.Sets.NeedsGrassFramingDirt` (which dirt a grass variant frames as).
@@ -846,9 +884,10 @@ foreach (var (name, table) in valueSets.OrderBy(kv => kv.Key, StringComparer.Ord
     sbSets.AppendLine("];");
 }
 
-// `Main.tileOreFinderPriority` (`Main.cs:6404-6440`): the metal-detector
-// priority per tile type, written as a sparse block of assignments over the
-// zero default (S1-L-1's `SceneMetrics.UpdateOreFinder`).
+// `Main.tileOreFinderPriority` (`Main.cs:6687-6722`, `SetTileValue`; declared
+// at `Main.cs:1510`): the metal-detector priority per tile type, written as a
+// sparse block of assignments over the zero default (S1-L-1's
+// `SceneMetrics.UpdateOreFinder`).
 {
     var oreFinder = new short[TileCount];
     foreach (Match m in Regex.Matches(mainSrc,
@@ -860,7 +899,7 @@ foreach (var (name, table) in valueSets.OrderBy(kv => kv.Key, StringComparer.Ord
     }
     sbSets.AppendLine();
     sbSets.AppendLine("/// `Main.tileOreFinderPriority`: the per-tile metal-detector priority");
-    sbSets.AppendLine("/// (`Main.cs:6404-6440`), 0 = not an ore.");
+    sbSets.AppendLine("/// (`Main.cs:6687-6722`, `SetTileValue`; declared at `Main.cs:1510`), 0 = not an ore.");
     sbSets.AppendLine("pub static ORE_FINDER_PRIORITY: [i16; super::TILE_COUNT] = [");
     for (int i = 0; i < TileCount; i += 16)
     {

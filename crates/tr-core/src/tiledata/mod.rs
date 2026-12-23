@@ -154,4 +154,43 @@ mod s1_f_8_tests {
             "Data1 runs before Data2's snapshot"
         );
     }
+
+    /// The runtime-filled `TileID.Sets` tables and the solid sweep of
+    /// `Main.tileNoSunLight` are emitted with their final C# contents
+    /// (`Main.cs:3828`, `TileID.cs:429-432`, `Main.cs:8673-8697`).
+    #[test]
+    fn runtime_filled_sets_and_nosun_sweep_are_generated() {
+        // `Main.SetupTileMerge` (`Main.cs:3825-3829`) fills the C#-named table;
+        // it must equal the populated `MERGES_WITH_ALL` alias.
+        for id in 0..TILE_COUNT as u16 {
+            assert_eq!(
+                SET_BLOCK_MERGES_WITH_MERGE_ALL_BLOCK.has(id),
+                MERGES_WITH_ALL.has(id),
+                "BlockMergesWithMergeAllBlock[{id}]"
+            );
+        }
+        assert!(SET_BLOCK_MERGES_WITH_MERGE_ALL_BLOCK.has(1));
+        assert!(SET_BLOCK_MERGES_WITH_MERGE_ALL_BLOCK.has(255));
+        assert!(SET_BLOCK_MERGES_WITH_MERGE_ALL_BLOCK.has(727));
+        for id in [10u16, 387, 541, 435] {
+            assert!(!SET_BLOCK_MERGES_WITH_MERGE_ALL_BLOCK.has(id));
+        }
+        // `TileID.Sets.PostSetupContent` (`TileID.cs:429-432`): tileSolid || NonSolidSaveSlopes.
+        for id in 0..TILE_COUNT as u16 {
+            let expected = TILE_SOLID.has(id)
+                || [131u16, 336, 340, 341, 342, 343, 344, 351].contains(&id);
+            assert_eq!(SET_SAVE_SLOPES.has(id), expected, "SaveSlopes[{id}]");
+        }
+        assert!(SET_SAVE_SLOPES.has(1));
+        assert!(SET_SAVE_SLOPES.has(131));
+        assert!(!SET_SAVE_SLOPES.has(13));
+        // `Main.tileNoSunLight` after the solid sweep (`Main.cs:8673-8697`).
+        for id in [0u16, 1, 53, 284, 427, 435, 727] {
+            assert!(TILE_NO_SUN_LIGHT.has(id), "sweep-included {id}");
+        }
+        for id in [546u16, 379, 54, 328, 459, 19, 189, 196, 48, 232, 460, 541, 388, 748, 750] {
+            assert!(!TILE_NO_SUN_LIGHT.has(id), "post-sweep clear {id}");
+        }
+        assert!(TILE_NO_SUN_LIGHT.has(11));
+    }
 }

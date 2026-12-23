@@ -139,7 +139,7 @@ fn rect(
     }
 }
 
-/// `Utils.PlotLine` (`Utils.cs:2238-2292`): the Bresenham walk — `jump: true`
+/// `Utils.PlotLine` (`Utils.cs:2351-2405`): the Bresenham walk - `jump: true`
 /// (the tail plotter's outer walk) skips the stepped cell, `jump: false` (its
 /// inner width walks) plots it.
 pub(crate) fn plot_line(mut plot: impl FnMut(i32, i32), x0: i32, y0: i32, x1: i32, y1: i32, jump: bool) {
@@ -185,14 +185,14 @@ pub(crate) fn plot_line(mut plot: impl FnMut(i32, i32), x0: i32, y0: i32, x1: i3
     }
 }
 
-/// `Vector2D.ToTileCoordinates` (`Utils.cs:1812-1815`): `(int)v >> 4` — the
+/// `Vector2D.ToTileCoordinates` (`Utils.cs:1896-1900`): `(int)v >> 4` - the
 /// arithmetic shift floors negatives (the old port truncated).
 fn tile_coord(v: f64) -> i32 {
     (v as i32) >> 4
 }
 
 /// `Shapes.Tail` (`Shapes.cs:181-198`) + `Utils.PlotTileTale`
-/// (`Utils.cs:2352-2379`): a tapering thick line — the tail is `width` wide at
+/// (`Utils.cs:2487-2538`): a tapering thick line - the tail is `width` wide at
 /// the start and shrinks to a point at the end (both scaled by 16, the C#'s
 /// `<< 4` tile coordinates). The perpendicular offsets are computed from the
 /// START point every step (`:2372-2373`), not the walked cell.
@@ -1264,7 +1264,7 @@ mod tests {
     }
 
     /// W4-g40: `Shapes.Tail`'s `ToTileCoordinates` floors negatives
-    /// (`Utils.cs:1812-1815`, `(int)v >> 4`) — the old truncation differed
+    /// (`Utils.cs:1896-1900`, `(int)v >> 4`) - the old truncation differed
     /// below zero. The upward anthill tail's perpendicular offsets stay on
     /// the floor convention.
     #[test]

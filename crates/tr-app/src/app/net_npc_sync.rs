@@ -893,7 +893,7 @@ mod tests {
         (0..n).map(|_| NpcNetState::default()).collect()
     }
 
-    // --- the 23 cadence gate (NPC.cs:90602-90618) ---
+    // --- the 23 cadence gate (NPC.cs:91841-91857) ---
 
     #[test]
     fn a_single_flag_sends_one_23_then_the_spam_decays_silently() {
@@ -903,7 +903,7 @@ mod tests {
         let mut out = Vec::new();
         st.net_update = true;
         update_network_code(&mut st, &v, 0, 2, &p, NPC_STREAM_SPEED, &mut out);
-        // One 23 per connected client, netSpam = 30 - 1 (NPC.cs:90607/90617).
+        // One 23 per connected client, netSpam = 30 - 1 (NPC.cs:91844-91847/91854-91856).
         assert_eq!(
             out,
             vec![
@@ -918,11 +918,11 @@ mod tests {
             ]
         );
         assert_eq!(st.net_spam, 29);
-        // No further flags: the tail clears netUpdate (NPC.cs:90515), the
+        // No further flags: the tail clears netUpdate (NPC.cs:91754), the
         // counter decays 1/tick, nothing sends.
         for _ in 0..29 {
             out.clear();
-            st.net_update = false; // the UpdateNPC tail, NPC.cs:90515
+            st.net_update = false; // the UpdateNPC tail, NPC.cs:91754
             update_network_code(&mut st, &v, 0, 2, &p, NPC_STREAM_SPEED, &mut out);
             assert!(
                 out.is_empty(),
@@ -939,7 +939,7 @@ mod tests {
         let mut st = NpcNetState::default();
         let v = mob();
         let mut out = Vec::new();
-        // The gate is netSpam <= 3*30 (NPC.cs:90605): four back-to-back
+        // The gate is netSpam <= 3*30 (NPC.cs:91844): four back-to-back
         // flagged ticks all send (spam 29/58/87/116 after the decrement).
         for k in 0..4 {
             out.clear();
@@ -996,7 +996,7 @@ mod tests {
         let mut out = Vec::new();
         st.net_update = true;
         update_network_code(&mut st, &v, 0, 2, &p, NPC_STREAM_SPEED, &mut out);
-        assert_eq!(st.net_spam, 4); // +5 then -1 (NPC.cs:90604)
+        assert_eq!(st.net_spam, 4); // +5 then -1 (NPC.cs:91843-91846/91854-91856)
         assert_eq!(
             out,
             vec![
@@ -1064,7 +1064,7 @@ mod tests {
         let mut out = Vec::new();
         // Four back-to-back forced sends bank 4*30; the 4th exceeds the
         // limit*30 gate AFTER the send (netSpam 90 > 90 is false at 90, so
-        // the 4th still sends; the 5th defers). NPC.cs:90605.
+        // the 4th still sends; the 5th defers). NPC.cs:91844.
         for k in 0..4 {
             st.net_update = true;
             update_network_code(&mut st, &v, 0, 2, &p, NPC_STREAM_SPEED, &mut out);
@@ -1092,7 +1092,7 @@ mod tests {
     #[test]
     fn ignore_spam_limit_and_low_priority_match_the_csharp_helpers() {
         let mut st = NpcNetState::default();
-        // NPC.cs:90571: netUpdate false -> subtract one packet's worth.
+        // NPC.cs:91810-91814: netUpdate false -> subtract one packet's worth.
         st.net_spam = 30;
         net_update_ignore_spam_limit(&mut st, false);
         assert_eq!(st.net_spam, 0);
@@ -1105,11 +1105,11 @@ mod tests {
         st.net_spam = 16;
         net_update_ignore_spam_limit(&mut st, true);
         assert_eq!(st.net_spam, 11);
-        // Low priority only arms the full-cooldown flag (NPC.cs:90580).
+        // Low priority only arms the full-cooldown flag (NPC.cs:91817-91820).
         let mut st = NpcNetState::default();
         net_update_low_priority(&mut st);
         assert!(st.pending_full_spam_cooldown && !st.net_update);
-        // It fires only at netSpam == 0 (NPC.cs:90602).
+        // It fires only at netSpam == 0 (NPC.cs:91841).
         let p = players_two();
         let v = mob();
         let mut out = Vec::new();
@@ -1144,7 +1144,7 @@ mod tests {
         update_network_code(&mut st, &v, 0, 0, &p, NPC_STREAM_SPEED, &mut out);
         update_network_code(&mut st, &v, 0, 1, &p, NPC_STREAM_SPEED, &mut out);
         assert!(out.is_empty(), "netMode 0/1 never run the server gate");
-        // The inactive flag still arms on the client (NPC.cs:90586-90589).
+        // The inactive flag still arms on the client (NPC.cs:91825-91828).
         let mut dead = mob();
         dead.active = false;
         st.net_update = false;
@@ -1162,7 +1162,7 @@ mod tests {
         v.life = 0;
         let mut states = vec![st.clone()];
         let out = npc_sync_tick(&mut states, &[v], 2, &p, NPC_STREAM_SPEED);
-        // NPC.cs:90598-90601 zeroes netSpam; the priority arm sends at once.
+        // NPC.cs:91837-91840 zeroes netSpam; the priority arm sends at once.
         assert_eq!(
             out,
             vec![
@@ -1179,11 +1179,11 @@ mod tests {
         assert_eq!(states[0].net_spam, 29); // 0 + 30 - 1
         assert!(
             !states[0].net_update,
-            "the tail clears netUpdate (NPC.cs:90389/90515)"
+            "the tail clears netUpdate (NPC.cs:91623/91754)"
         );
     }
 
-    // --- the 23 fan-out culling (NetMessage.cs:1719-1749) ---
+    // --- the 23 fan-out culling (NetMessage.cs:1824-1854) ---
 
     #[test]
     fn an_inactive_section_is_skipped_four_times_then_forced() {
@@ -1211,7 +1211,7 @@ mod tests {
         st.net_update = true;
         st.net_spam = 0;
         update_network_code(&mut st, &v, 0, 2, &p, NPC_STREAM_SPEED, &mut out);
-        // The 5th send forces through and resets the counter (NetMessage.cs:1745).
+        // The 5th send forces through and resets the counter (NetMessage.cs:1850).
         assert_eq!(
             out,
             vec![
@@ -1266,7 +1266,7 @@ mod tests {
         st.sync[1].skipped_syncs = 2;
         let v = mob();
         let mut out = Vec::new();
-        // No cadence send this tick; only the recheck fires (NPC.cs:90665).
+        // No cadence send this tick; only the recheck fires (NPC.cs:91921-91923).
         p[1].section_active = true;
         update_network_code(&mut st, &v, 0, 2, &p, NPC_STREAM_SPEED, &mut out);
         assert_eq!(
@@ -1279,7 +1279,7 @@ mod tests {
         assert_eq!(st.sync[1], PlayerNetSyncState::default());
     }
 
-    // --- the proximity stream (NPC.cs:90633-90658) ---
+    // --- the proximity stream (NPC.cs:91873-91914) ---
 
     #[test]
     fn the_stream_fires_every_30_ticks_with_distance_banded_counters() {
@@ -1305,7 +1305,7 @@ mod tests {
             section_active: true,
         };
         let mut v = mob();
-        v.proximity_sync = true; // NPCID.cs:10454 (396/397/398)
+        v.proximity_sync = true; // NPCID.cs:4817 (true for all types except 396/397/398, the Moon Lord parts)
         let mut st = NpcNetState::default();
         let mut out = Vec::new();
         for _ in 0..29 {
@@ -1353,7 +1353,7 @@ mod tests {
         let mut v = mob();
         v.proximity_sync = true;
         v.vx = 0.25;
-        v.vy = 0.25; // sum 0.5 -> the <= 0.5 gate blocks (NPC.cs:90635)
+        v.vy = 0.25; // sum 0.5 -> the <= 0.5 gate blocks (NPC.cs:91875)
         update_network_code(&mut st, &v, 0, 2, &p, NPC_STREAM_SPEED, &mut out);
         assert!(out.is_empty() && st.net_stream == 29);
         v.vx = 0.6;
@@ -1415,7 +1415,7 @@ mod tests {
         assert!(out.is_empty(), "an unconnected slot is never sent to");
     }
 
-    // --- the 28 strike path (NPC.cs:81218, NetMessage.cs:102-107/1751-1762) ---
+    // --- the 28 strike path (NPC.cs:82172-82216, NetMessage.cs:104-109/1856-1866) ---
 
     #[test]
     fn a_client_strike_sends_28_and_a_dead_npc_sends_nothing() {
@@ -1430,10 +1430,10 @@ mod tests {
         let mut dead = mob();
         dead.life = 0;
         client_strike(&mut st, &dead, 3, 1, -1, 0, 0, "", false, &mut out);
-        assert!(out.is_empty(), "NPC.cs:81199-81202 blocks a dead target");
+        assert!(out.is_empty(), "NPC.cs:82182-82185 blocks a dead target");
     }
 
-    // --- the 162 pending-damage queue (NPC.cs:90672-90727, W4-g51 id-162) ---
+    // --- the 162 pending-damage queue (NPC.cs:91928-91983, W4-g51 id-162) ---
 
     /// `PushPendingDamage` + `AddStrikeDamage` + `GetPendingDamage`: two
     /// strikes on one slot sum; a generation bump breaks the match; a second
@@ -1459,7 +1459,7 @@ mod tests {
     }
 
     /// `AckDamage` pops FIFO; an empty queue is the C#'s assert (the port
-    /// no-ops, `NPC.cs:90705-90708`).
+    /// no-ops, `NPC.cs:91959-91969`).
     #[test]
     fn w4_g51_the_ack_pops_fifo_and_an_empty_queue_no_ops() {
         let mut q = Vec::new();
@@ -1666,7 +1666,7 @@ mod tests {
         );
     }
 
-    // --- the buff sites (NPC.cs:91190-91287, 93152-93171, 81131-81135) ---
+    // --- the buff sites (NPC.cs:91190-91287, 93152-93171, 82111-82115) ---
 
     /// One unified event journal for the buff ordering tests: the `SendSink`
     /// outbox and the mutation closure both append to the same `Vec<Ev>`, so
@@ -1815,7 +1815,7 @@ mod tests {
 
     #[test]
     fn the_137_removal_request_is_gated_off_by_the_empty_buffid_set() {
-        // BuffID.cs:48 creates CanBeRemovedByNetMessage empty; the request
+        // BuffID.cs:24 creates CanBeRemovedByNetMessage empty; the request
         // never reaches the wire in this decompilation.
         let mut out = Vec::new();
         let mut compacted = false;
@@ -1850,8 +1850,14 @@ mod tests {
         assert!(out.is_empty());
     }
 
-    // --- the 153 DoT site (NPC.cs:93105-93124) ---
+    // --- the 153 DoT site (dead `ApplyEelWhipDoT` parity, NPC.cs:93105-93124) ---
 
+    /// Dead-function parity witness for `ApplyEelWhipDoT` (`NPC.cs:93105-93124`),
+    /// which has zero call sites in 1.4.6.2. The LIVE `markedByEelWhip` DoT is
+    /// the DOTTally `none.Add(100, 50)` inside `UpdateNPC_BuffApplyDOTs`
+    /// (`NPC.cs:92921-92924`, ported in `npc_buffs.rs`); `flush_npc_outbox` in
+    /// `netglue.rs` drops `NpcSend::DebuffDot`, so this helper is conservative
+    /// dead-code parity only and must not be read as the live 153 path.
     #[test]
     fn the_eel_whip_dot_fires_every_60th_tick_on_the_server_and_client() {
         let mut counter = 0;
@@ -1907,9 +1913,10 @@ mod tests {
         let mut out = Vec::new();
         st.net_update = true;
         update_network_code(&mut st, &v, 0, 2, &p, NPC_STREAM_SPEED, &mut out);
-        // First observation counts as a change (old* start at the C#
-        // defaults 0/false; the port's None differs only on the very first
-        // tick of a homeless-at-(0,0) NPC, which never has a head index).
+        // First observation counts as a change: the C# field-initialiser
+        // defaults are (false, -1, -1) (`NPC.cs:6571-6575`) and the port's
+        // `NpcNetState::default` matches them, so the home (false, 100, 200)
+        // always differs on the first tick (no None / special case).
         assert_eq!(
             out,
             vec![
@@ -1972,7 +1979,7 @@ mod tests {
         let mut out = Vec::new();
         st.net_update = true;
         update_network_code(&mut st, &v, 0, 2, &p, NPC_STREAM_SPEED, &mut out);
-        // Clamped to 30 first (NPC.cs:90596), so the gate passes.
+        // Clamped to 30 first (NPC.cs:91835), so the gate passes.
         assert_eq!(
             out,
             vec![
@@ -2000,7 +2007,7 @@ mod tests {
         }
         let views = [mob(), mob(), mob()];
         let out = npc_sync_tick(&mut sts, &views, 2, &p, NPC_STREAM_SPEED);
-        // Main.cs:17948-17952: slot order; two clients per slot.
+        // Main.cs:18228-18232: slot order; two clients per slot.
         let slots: Vec<i16> = out
             .iter()
             .map(|s| match s {
@@ -2009,6 +2016,6 @@ mod tests {
             })
             .collect();
         assert_eq!(slots, vec![0, 0, 1, 1, 2, 2]);
-        assert!(sts.iter().all(|st| !st.net_update), "NPC.cs:90515");
+        assert!(sts.iter().all(|st| !st.net_update), "NPC.cs:91754");
     }
 }

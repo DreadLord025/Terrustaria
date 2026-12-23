@@ -171,18 +171,47 @@ impl PassId {
     /// active off `ClosestNPCPosition[398]`/`ActiveMonolithType`
     /// (`SceneState.cs:109`/`:115`). Body in `post.wgsl`.
     pub const MOON_LORD: PassId = PassId(13);
+    /// `FilterInvert` (`ScreenEffectInitializer.cs:26`, `ScreenShaderData`,
+    /// no parameters): `1 - rgb` (`post.wgsl` approximation, plan A2).
+    pub const INVERT: PassId = PassId(14);
+    /// `FilterSepia` (`SepiaScreenShaderData`, `Images/DSTNoise`,
+    /// `ScreenEffectInitializer.cs:28`): sepia wash driven by `uColor`/
+    /// `uProgress`/`uIntensity`. Body in `post.wgsl`.
+    pub const SEPIA: PassId = PassId(15);
+    /// `FilterCrystalDestructionColor` (`ScreenEffectInitializer.cs:42`,
+    /// `UseColor(1, 0, 0.75)`, `UseIntensity(1)`, `UseOpacity(0.8)`).
+    pub const CRYSTAL_DESTRUCTION_COLOR: PassId = PassId(16);
+    /// `FilterCrystalDestructionVortex` (`ScreenEffectInitializer.cs:43`,
+    /// `Images/Misc/noise`): noise-driven swirl. Body in `post.wgsl`.
+    pub const CRYSTAL_DESTRUCTION_VORTEX: PassId = PassId(17);
+    /// `FilterCrystalWin` (`ScreenEffectInitializer.cs:44`, no parameters).
+    pub const CRYSTAL_WIN: PassId = PassId(18);
+    /// `FilterTest` (`ScreenEffectInitializer.cs:45`, test content).
+    pub const TEST: PassId = PassId(19);
+    /// `FilterTest2` (`ScreenEffectInitializer.cs:46`): the Retro monolith's
+    /// filter (`SceneState.cs:128`). Body in `post.wgsl`.
+    pub const TEST2: PassId = PassId(20);
+    /// `FilterCRT` (`ScreenEffectInitializer.cs:47`): the CRT monolith's
+    /// filter (`SceneState.cs:127`). Body in `post.wgsl`.
+    pub const CRT: PassId = PassId(21);
+    /// `FilterTest3` (`ScreenEffectInitializer.cs:48`, `Images/Extra_156`,
+    /// test content).
+    pub const TEST3: PassId = PassId(22);
 }
 
 /// Filter name → vanilla pass name → WGSL pass index. Rows are the
 /// `Filters.Scene["…"]` registrations of `ScreenEffectInitializer.Load`
 /// (`ScreenEffectInitializer.cs:14-48`), pass names verbatim as they appear in
 /// `ScreenShader.xnb` (DW-2.4; the XNB also carries `FilterColor`, which no
-/// initializer row uses). Indices: 0 = passthrough; phase 3 wired the
-/// tint/noise subset (Graveyard/Noir/BloodMoon/Sandstorm/Blizzard × fg/bg);
-/// the tower/monolith/MoonLord rows point at [`PassId::TOWER`]/
+/// initializer row uses). Indices: 0 = passthrough (only unknown keys); phase 3
+/// wired the tint/noise subset (Graveyard/Noir/BloodMoon/Sandstorm/Blizzard ×
+/// fg/bg); the tower/monolith/MoonLord rows point at [`PassId::TOWER`]/
 /// [`PassId::MINI_TOWER`]/[`PassId::MOON_LORD`] (post_140, shader arms in
-/// `post.wgsl`) — until those arms and an activation reader land the rows stay
-/// visually inert. Unported rows still resolve to the passthrough.
+/// `post.wgsl`) — until an activation reader lands those rows stay visually
+/// inert. Every initializer pass now has its own WGSL arm (the Sepia/CRT/
+/// Test2/Crystal*/test rows included, c32185-c32189); the Sepia/CRT/Test2
+/// activation readers (`SceneState.cs:125-128`) stay unported (documented in
+/// docs/ANALYSIS.md), so those keys are never driven yet.
 pub const PASS_TABLE: &[(&str, &str, u32)] = &[
     // (Filters.Scene key, ScreenShader.fx pass name, WGSL pass index)
     ("Nebula", "FilterTower", 11),
@@ -197,9 +226,9 @@ pub const PASS_TABLE: &[(&str, &str, u32)] = &[
     ("MoonLordShake", "FilterMoonLordShake", 10),
     ("MonolithMoonLord", "FilterMoonLord", 13),
     ("Graveyard", "FilterGraveyard", 1),
-    ("testInvert", "FilterInvert", 0),
+    ("testInvert", "FilterInvert", 14),
     ("BloodMoon", "FilterBloodMoon", 3),
-    ("Sepia", "FilterSepia", 0),
+    ("Sepia", "FilterSepia", 15),
     ("Noir", "FilterNoir", 2),
     ("Sandstorm", "FilterSandstormForeground", 4),
     ("SandstormOverlay", "FilterSandstormBackground", 5),
@@ -210,18 +239,18 @@ pub const PASS_TABLE: &[(&str, &str, u32)] = &[
     (
         "CrystalDestructionColor",
         "FilterCrystalDestructionColor",
-        0,
+        16,
     ),
     (
         "CrystalDestructionVortex",
         "FilterCrystalDestructionVortex",
-        0,
+        17,
     ),
-    ("CrystalWin", "FilterCrystalWin", 0),
-    ("Test", "FilterTest", 0),
-    ("Test2", "FilterTest2", 0),
-    ("CRT", "FilterCRT", 0),
-    ("Test3", "FilterTest3", 0),
+    ("CrystalWin", "FilterCrystalWin", 18),
+    ("Test", "FilterTest", 19),
+    ("Test2", "FilterTest2", 20),
+    ("CRT", "FilterCRT", 21),
+    ("Test3", "FilterTest3", 22),
 ];
 
 /// Filter name → WGSL pass id. Unknown filter names run the passthrough (a filter
@@ -949,7 +978,16 @@ mod tests {
                 "FilterTower" => PassId::TOWER,
                 "FilterMiniTower" => PassId::MINI_TOWER,
                 "FilterMoonLord" => PassId::MOON_LORD,
-                // Not ported: Sepia/CRT/test/crystal passes (M4/test content).
+                // c32185-c32189: the remaining initializer passes.
+                "FilterInvert" => PassId::INVERT,
+                "FilterSepia" => PassId::SEPIA,
+                "FilterCrystalDestructionColor" => PassId::CRYSTAL_DESTRUCTION_COLOR,
+                "FilterCrystalDestructionVortex" => PassId::CRYSTAL_DESTRUCTION_VORTEX,
+                "FilterCrystalWin" => PassId::CRYSTAL_WIN,
+                "FilterTest" => PassId::TEST,
+                "FilterTest2" => PassId::TEST2,
+                "FilterCRT" => PassId::CRT,
+                "FilterTest3" => PassId::TEST3,
                 _ => PassId::PASSTHROUGH,
             };
             assert_eq!(

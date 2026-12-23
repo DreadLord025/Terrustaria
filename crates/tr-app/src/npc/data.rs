@@ -3475,12 +3475,13 @@ impl NpcKind {
         })
     }
 
-    /// `NPC.HitSound` (`NPC.cs:6475`, the per-kind `SetDefaults` assignment)
+    /// `NPC.HitSound` (`NPC.cs:6489`, the per-kind `SetDefaults` assignment)
     /// — the cue the strike plays (`NPC.StrikeNPC`, `:81544-81553`).
     ///
     /// `None` is the C#'s `null` (`NPC.cs:8577`): the kinds with no row in
     /// `SetDefaults` play no hit sound. The cue names are the legacy asset
     /// names — the sound id 3 family is `NPC_Hit_N` (`SoundID.NPCHitN`).
+    #[deny(unreachable_patterns)]
     pub fn hit_sound(self) -> Option<&'static str> {
         Some(match self {
             NpcKind::Slime => "NPC_Hit_1",
@@ -4240,7 +4241,7 @@ impl NpcKind {
             // W4-d9 wiring (d40 rows): the 521 squidhead NPCHit1
             // (`NPC.cs:15776`).
             NpcKind::AncientCultistSquidhead => "NPC_Hit_1",
-            // W7-lane05 — the Sand Elemental's NPCHit23 (`NPC.cs:15906`)
+            NpcKind::PalworldCattivaDistressed => "pal_cattiva_pain",
             NpcKind::PalworldFoxsparksDistressed => "pal_foxparks_pain",
             NpcKind::OwlMimic => "NPC_Hit_1",
             NpcKind::StatueMimic => "NPC_Hit_58",
@@ -4343,9 +4344,10 @@ impl NpcKind {
         })
     }
 
-    /// `NPC.DeathSound` (`NPC.cs:6477`) — the cue the death plays
-    /// (`NPC.checkDead`, `:91852`). The sound id 4 family is the
+    /// `NPC.DeathSound` (`NPC.cs:6491`) — the cue the death plays
+    /// (`NPC.checkDead`, `:78996`). The sound id 4 family is the
     /// `NPC_Killed_N` assets (`SoundID.NPCDeathN`).
+    #[deny(unreachable_patterns)]
     pub fn death_sound(self) -> Option<&'static str> {
         Some(match self {
             NpcKind::Slime => "NPC_Killed_1",
@@ -4354,7 +4356,7 @@ impl NpcKind {
             NpcKind::KingSlime => "NPC_Killed_1",
             NpcKind::EyeOfCthulhu => "NPC_Killed_1",
             NpcKind::Hungry => "NPC_Killed_11",
-            // 117-119 share NPCDeath12 (`NPC.cs:10415`/`:10431`/`:10447`).
+            // 117-119 share NPCDeath12 (`NPC.cs:10455`/`:10471`/`:10487`).
             NpcKind::LeechHead | NpcKind::LeechBody | NpcKind::LeechTail => "NPC_Killed_12",
             NpcKind::ServantOfCthulhu => "NPC_Killed_1",
             NpcKind::WanderingEye => "NPC_Killed_1",
@@ -4366,12 +4368,12 @@ impl NpcKind {
             NpcKind::Hellbat => "NPC_Killed_4",
             NpcKind::VoodooDemon => "NPC_Killed_24",
             // The aiStyle-14 flyer family (W4-d23): NPCDeath1 for 48/660
-            // (`NPC.cs:9370`/`:17347`), NPCDeath4 for
-            // 93/150/151/152/634 (`:10058`/`:10896`/`:10911`/`:10926`/
-            // `:17172`), NPCDeath6 for 137/158/159 (`:10745`/`:15477`/
-            // `:15490`), NPCDeath24 for 62/156 (`:9578`/`:10985`),
-            // NPCDeath26 for 226 (`:11922`). The Slimer 121 writes NO
-            // DeathSound row (`:10466-10478`) — the `_ => return None`
+            // (`NPC.cs:9410`/`:17391`), NPCDeath4 for
+            // 93/150/151/152/634 (`:10098`/`:10936`/`:10951`/`:10967`/
+            // `:17216`), NPCDeath6 for 137/158/159 (`:10785`/`:15517`/
+            // `:15530`), NPCDeath24 for 62/156 (`:9618`/`:11025`),
+            // NPCDeath26 for 226 (`:11962`). The Slimer 121 writes NO
+            // DeathSound row (`:10506-10520`) — the `_ => return None`
             // fallthrough (the C# null default).
             NpcKind::Harpy | NpcKind::QueenSlimeMinionPurple => "NPC_Killed_1",
             NpcKind::GiantBat
@@ -4450,7 +4452,7 @@ impl NpcKind {
             NpcKind::SkeletronHead => "NPC_Killed_2",
             NpcKind::WallOfFlesh => "NPC_Killed_10",
             NpcKind::TheDestroyer => "NPC_Killed_14",
-            // 135/136/139 (`NPC.cs:10690`/`:10710`/`:10730`): NPCDeath14.
+            // 135/136/139 (`NPC.cs:10730`/`:10750`/`:10770`): NPCDeath14.
             NpcKind::TheDestroyerBody | NpcKind::TheDestroyerTail | NpcKind::Probe => "NPC_Killed_14",
             NpcKind::SkeletronPrime => "NPC_Killed_14",
             NpcKind::Retinazer => "NPC_Killed_14",
@@ -8349,6 +8351,7 @@ impl NpcKind {
     /// (`Wiring.cs:2424`/`:2452`) all speak C# ids. Rows arrive with the
     /// kinds; `u16::MAX` marks a kind the caps can never match (the C#'s
     /// `MechSpawn` counts by type, and no statue spawns an unmapped kind).
+    #[deny(unreachable_patterns)]
     pub(crate) fn cs_id(self) -> u16 {
         match self {
             NpcKind::Slime => 1,
@@ -8587,8 +8590,8 @@ impl NpcKind {
             NpcKind::RockGolem => 631,
             NpcKind::MaggotZombie => 632,
             NpcKind::SporeSkeleton => 635,
-            // `NPCID.HallowBoss = 636` (`NPCID.cs:11949`, the Empress;
-            // `NPC.cs:17188-17206`). 773 was the port-local `to_u16`
+            // `NPCID.HallowBoss = 636` (`NPCID.cs:12343`, the Empress;
+            // `NPC.cs:17232-17250`). 773 was the port-local `to_u16`
             // protocol id copied into `cs_id` (I4-6); the twin
             // `EmpressOfLight` arm above already carries 636.
             NpcKind::HallowBoss => 636,
@@ -8605,39 +8608,33 @@ impl NpcKind {
             // (the Hide=true exclusions with no credit-fold).
             NpcKind::TargetDummy => 488,
             // W4-d41 — the cavern crawdads/shellies' vanilla types
-            // (`NPCID.cs:11661-11667`). The 1-variants keep hand rows; the
-            // 2-variants have NO hand row — like every folded segment
-            // family (the Destroyer body/tail precedent, the L-B gate fix)
-            // they fall through to the folded bestiary net id (494/496),
-            // keeping s1_f_3's cs_id==net_id invariant. The C# type gates
-            // still work: the ladder's charge family matches 494|495
-            // identically, and the shelly AI reads `Style39Type`, not
-            // cs_id. The REAL draw types ride render_key/texture_net_id.
+            // (`NPCID.cs:11661-11667`). Both 1- and 2-variants carry hand
+            // rows (the 2-variants 495/497 ride the I4-1 block below).
+            // The C# type gates still work: the ladder's charge family
+            // matches 494|495 identically, and the shelly AI reads
+            // `Style39Type`, not cs_id. The REAL draw types ride
+            // render_key/texture_net_id.
             NpcKind::Crawdad => 494,
             NpcKind::GiantShelly => 496,
             // W4-d41 — the salamanders: 498 keeps its hand row; 499-506
-            // have NO hand row — they fold onto 499's bestiary net id
-            // (`ContentSamples.cs:1021-1025` maps ALL of 498-506 to the
-            // 499 credit), keeping s1_f_3's cs_id==net_id invariant.
-            // The shooter block's type gates read the 498..=506 RANGE,
-            // which 499 satisfies identically; the REAL draw types ride
-            // render_key/texture_net_id.
+            // now carry their own I4-1 hand rows below (`ContentSamples.cs:
+            // 1021-1025` still folds their bestiary CREDIT onto 499).
+            // The shooter block's type gates read the 498..=506 RANGE;
+            // the REAL draw types ride render_key/texture_net_id.
             NpcKind::Salamander => 498,
             // W4-d41 — the antlions keep their vanilla types
             // (`NPCID.cs:11687-11689`); the Dune Splicer head keeps its
-            // own (510). The body/tail have NO hand row — they fold onto
-            // the head's bestiary net id (the worm-family precedent,
-            // s1_f_3's cs_id==net_id invariant); the chain's type gates
-            // read the KIND, and the REAL draw types ride
-            // render_key/texture_net_id.
+            // own (510), and the body/tail carry the I4-1 hand rows below
+            // (511/512); the chain's type gates read the KIND, and the
+            // REAL draw types ride render_key/texture_net_id.
             NpcKind::GiantWalkingAntlion => 508,
             NpcKind::DuneSplicerHead => 510,
-            // W4-d41 — the Tomb Crawler head keeps its own (513); the
-            // body/tail fold onto the head's bestiary net id (the
-            // worm-family precedent). The solar fragments keep their
-            // own (516/519 — Hide=true, no bestiary entry, so cs_id
-            // falls through to the sentinel unless hand-rowed; the
-            // hand rows keep the C# type gates readable).
+            // W4-d41 — the Tomb Crawler head keeps its own (513) and the
+            // body/tail carry the I4-1 hand rows below (514/515). The
+            // solar fragments keep their own (516/519 — Hide=true, no
+            // bestiary entry, so cs_id falls through to the sentinel
+            // unless hand-rowed; the hand rows keep the C# type gates
+            // readable).
             NpcKind::TombCrawlerHead => 513,
             NpcKind::SolarGoop => 519,
             // W4-d41 — the ancient orbs + the desert ghouls keep their
@@ -8651,11 +8648,10 @@ impl NpcKind {
             NpcKind::DesertGhoulCrimson => 526,
             // W4-d41 — the hallowed ghoul + the lamias keep their vanilla
             // types (`NPCID.cs:11731-11735`); the sand poacher walker
-            // keeps its own (530). The wall form (531) folds onto the
-            // walker's bestiary net id (`ContentSamples.cs:1038`) — NO
-            // hand row (the worm-family precedent, s1_f_3's
-            // cs_id==net_id invariant); the wall-crawler's type gates
-            // read the KIND, and the REAL draw type rides
+            // keeps its own (530), and the wall form (531) carries its
+            // I4-1 hand row below (`ContentSamples.cs:1038` still folds
+            // its bestiary CREDIT onto the walker); the wall-crawler's
+            // type gates read the KIND, and the REAL draw type rides
             // render_key/texture_net_id.
             NpcKind::DesertGhoulHallow => 527,
             NpcKind::DesertLamiaLight => 528,
@@ -9007,6 +9003,17 @@ impl NpcKind {
             NpcKind::DuneSplicerTail => 512,
             NpcKind::TombCrawlerBody => 514,
             NpcKind::TombCrawlerTail => 515,
+            // Audit 4 c26042/c26043 — the Golem family's C# NPCID rows
+            // (`NPCID.cs:11561-11569`): Golem 245, GolemHead 246,
+            // GolemFistLeft 247, GolemFistRight 248, GolemHeadFree 249.
+            // The bestiary CREDIT still folds the parts onto the body 245
+            // (`try_entry_for_npc`); `cs_id` is the C# `NPC.type` and keeps
+            // each part's own id.
+            NpcKind::Golem => 245,
+            NpcKind::GolemHead => 246,
+            NpcKind::GolemFistLeft => 247,
+            NpcKind::GolemFistRight => 248,
+            NpcKind::GolemHeadFree => 249,
             // S1-F-3: the remaining kinds ride the generated loot-db net ids
             // (`bestiary.rs`'s entries are the C#'s `NPC.type` values) — the
             // hand table above keeps the roster-verified rows; the negative
@@ -9030,23 +9037,23 @@ impl NpcKind {
         }
     }
 
-    /// `NPCID.Sets.TrailCacheLength` (`NPCID.cs:10450`), the FULL
+    /// `NPCID.Sets.TrailCacheLength` (`NPCID.cs:4809`), the FULL
     /// table: `CreateIntSet(10, 402, 36, 519, 20, 522, 20, 620, 20,
     /// 677, 60, 685, 10)` — default 10; only four kinds deviate
     /// (685's explicit 10 IS the default; the max is 677's 60).
-    /// `SetDefaults` reads it at `NPC.cs:8456` and resizes
-    /// `oldPos`/`oldRot` (`:8458-8462`), then zeroes the whole array
-    /// (`:8463-8468`). The port keeps max-size `[Vec2; 60]` storage
+    /// `SetDefaults` reads it at `NPC.cs:8496` and resizes
+    /// `oldPos`/`oldRot` (`:8498-8502`), then zeroes the whole array
+    /// (`:8503-8508`). The port keeps max-size `[Vec2; 60]` storage
     /// and this logical length (`Npc.trail_len`). I4-12 — every deviating
     /// row is present (402→36, 519/522/620→20, 677→60; 685's explicit 10
     /// is the default). The `update_trails` mode table keys on the same
     /// vanilla ids.
     pub fn trail_cache_length(self) -> usize {
         match self {
-            // 402 — the Stardust Worm Head, 36 slots (`:10450`).
+            // 402 — the Stardust Worm Head, 36 slots (`:4809`).
             NpcKind::StardustWormHead => 36,
-            // 677 — the Shimmerfly, 60 slots: the census MAX (`:10450`).
-            // I4-12 — the four missing rows (`NPCID.cs:10450`): the three
+            // 677 — the Shimmerfly, 60 slots: the census MAX (`:4809`).
+            // I4-12 — the four missing rows (`NPCID.cs:4809`): the three
             // 20-slot kinds (519 SolarGoop / 522 AncientLight / 620
             // GoblinShark) and 677's 60.
             NpcKind::SolarGoop | NpcKind::AncientLight | NpcKind::GoblinShark => 20,
@@ -9055,7 +9062,7 @@ impl NpcKind {
         }
     }
 
-    /// The humanoid walkers' `Main.npcFrameCount` rows (`Main.cs:67082`):
+    /// The humanoid walkers' `Main.npcFrameCount` rows (`Main.cs:2047`):
     /// the town group (17 Merchant / 18 Nurse / 19 ArmsDealer / 20 Dryad /
     /// 22 Guide / 38 Demolitionist / 54 Clothier / 107 Tinkerer / 227
     /// Painter / 228 WitchDoctor), the invasion goblins (26 Peon / 27
@@ -9063,6 +9070,7 @@ impl NpcKind {
     /// / 44 UndeadMiner) all ride `FindFrame`'s humanoid-group arm
     /// (`NPC.cs:68547-69587`). The Zombie (9) has no case and a single
     /// frame.
+    #[deny(unreachable_patterns)]
     pub fn humanoid_frame_count(self) -> u32 {
         match self {
             NpcKind::Guide | NpcKind::WitchDoctor | NpcKind::TravellingMerchant => 26,
@@ -9084,11 +9092,11 @@ impl NpcKind {
             | NpcKind::Princess
             | NpcKind::PartyGirl
             // W4-d120 — the Truffle/Steampunker's 23-row strips
-            // (`Main.npcFrameCount[160/178]`, `Main.cs:67082`).
+            // (`Main.npcFrameCount[160/178]`, `Main.cs:2047`).
             | NpcKind::Truffle
             | NpcKind::Steampunker => 23,
             NpcKind::Dryad => 21,
-            // W4-d120 — Santa's 25 / the Cyborg's 26 (`Main.cs:67082`).
+            // W4-d120 — Santa's 25 / the Cyborg's 26 (`Main.cs:2047`).
             NpcKind::SantaClaus => 25,
             NpcKind::Cyborg => 26,
             NpcKind::GoblinArcher => 21,
@@ -9104,47 +9112,47 @@ impl NpcKind {
             NpcKind::OldMan => 21,
             // The Vampire (159, W4-d23) rides `FindFrame`'s humanoid-group
             // case list (`NPC.cs:68569`) on its 15-frame strip
-            // (`Main.npcFrameCount[159]` = 15, `Main.cs:67082`); the C#'s
-            // `ExtraFramesCount` set carries no 159 (`NPCID.cs:10464`),
+            // (`Main.npcFrameCount[159]` = 15, `Main.cs:2047`); the C#'s
+            // `ExtraFramesCount` set carries no 159 (`NPCID.cs:4837`),
             // so the walk band wraps at 15.
             NpcKind::Vampire => 15,
             NpcKind::MaggotZombie => 16,
             NpcKind::SporeSkeleton => 16,
             // W4-d36 E4b — Frankenstein rides `FindFrame`'s humanoid-group
             // case list (`NPC.cs:68571`) on its 15-frame strip
-            // (`Main.npcFrameCount[162]`, `Main.cs:67082`).
+            // (`Main.npcFrameCount[162]`, `Main.cs:2047`).
             NpcKind::Frankenstein
             // W4-d36 E4 batch 2 — the Undead Viking rides the same
             // humanoid-group case list (`NPC.cs:68572`), 15-frame strip.
             | NpcKind::UndeadViking
             // W4-d36 E4 batch 4 — the Armored Viking rides the same
             // humanoid-group case list (`NPC.cs:68577`), 15-frame strip
-            // (`Main.npcFrameCount[197]`, `Main.cs:67082`).
+            // (`Main.npcFrameCount[197]`, `Main.cs:2047`).
             | NpcKind::ArmoredViking => 15,
             // W4-d36 E4 batch 5 — the Headache / Misassembled Skeletons
             // ride the same humanoid-group case list (`NPC.cs:68579-
             // 68580`) on their 15-frame strips (`Main.npcFrameCount
-            // [201/202]`, `Main.cs:67104`; no ExtraFramesCount row —
-            // `NPCID.cs:10464` skips both).
+            // [201/202]`, `Main.cs:2047`; no ExtraFramesCount row —
+            // `NPCID.cs:4837` skips both).
             NpcKind::HeadacheSkeleton
             | NpcKind::MisassembledSkeleton => 15,
             // W4-d36 E4 batch 5 — the Pantless Skeleton rides the same
             // humanoid-group case list (`NPC.cs:68581`) on its 16-frame
-            // strip (`Main.npcFrameCount[203]`, `Main.cs:67104`).
+            // strip (`Main.npcFrameCount[203]`, `Main.cs:2047`).
             NpcKind::PantlessSkeleton => 16,
             // W4-d36 E4 batch 3 — the Face Monster rides the same
             // humanoid-group case list (`NPC.cs:68574`) on its 16-frame
-            // strip (`Main.npcFrameCount[181]`, `Main.cs:67082`; no
-            // ExtraFramesCount row — `NPCID.cs:10464` skips 181).
+            // strip (`Main.npcFrameCount[181]`, `Main.cs:2047`; no
+            // ExtraFramesCount row — `NPCID.cs:4837` skips 181).
             NpcKind::FaceMonster => 16,
             // W4-d36 E4 batch 4 — the Lihzahrd rides the same humanoid-
             // group case list (`NPC.cs:68578`) on its 16-frame strip
-            // (`Main.npcFrameCount[198]`, `Main.cs:67082`; no
-            // ExtraFramesCount row — `NPCID.cs:10464` skips 198).
+            // (`Main.npcFrameCount[198]`, `Main.cs:2047`; no
+            // ExtraFramesCount row — `NPCID.cs:4837` skips 198).
             NpcKind::Lihzahrd => 16,
             // W4-d36 E4 batch 4 — the Snow Flinx rides the humanoid-group
             // case list (`NPC.cs:68575`) on its 12-frame strip
-            // (`Main.npcFrameCount[185]`, `Main.cs:67082`).
+            // (`Main.npcFrameCount[185]`, `Main.cs:2047`).
             NpcKind::SnowFlinx => 12,
             // The Zombie Elf trio (`S1-F-13c`): `FindFrame`'s humanoid-group
             // case list carries 338-340 (`NPC.cs:68603-68605`) on their
@@ -9171,7 +9179,7 @@ impl NpcKind {
             // humanoid-group case list (`NPC.cs:68569`) on its 15-frame
             // strip (`Main.npcFrameCount[159]` = 15, `Main.cs:67100`).
             // W4-f42 — the mummies' 16-frame humanoid strips
-            // (`Main.npcFrameCount[78/79/80/630]` = 16, `Main.cs:67082`).
+            // (`Main.npcFrameCount[78/79/80/630]` = 16, `Main.cs:2047`).
             // W4-g10 lane 3 — the town pets' `Main.npcFrameCount` rows:
             // 637/638 = 28, 656 = 27, the town slimes 670/678-684 = 14
             // (`Main.cs`'s npcFrameCount init; `FindFrame`'s pet branches
@@ -9187,18 +9195,18 @@ impl NpcKind {
             | NpcKind::TownSlimeYellow
             | NpcKind::TownSlimeCopper => 14,
             // W4-d36 census batch 0 — the penguins' 12-frame colour-band
-            // strip (`Main.npcFrameCount[148/149]`, `Main.cs:67082`).
+            // strip (`Main.npcFrameCount[148/149]`, `Main.cs:2047`).
             // W4-d36 E4 batch 3 — the Corrupt Penguin rides the same
-            // 12-frame strip (`Main.npcFrameCount[168]`, `Main.cs:67082`;
+            // 12-frame strip (`Main.npcFrameCount[168]`, `Main.cs:2047`;
             // it never rolls the colour band, `NPC.cs:53162`).
             NpcKind::Penguin
             | NpcKind::PenguinBlack
             | NpcKind::CorruptPenguin => 12,
             // W4-f42 — the mummies' 16-frame humanoid strips
-            // (`Main.npcFrameCount[78/79/80/630]` = 16, `Main.cs:67082`).
+            // (`Main.npcFrameCount[78/79/80/630]` = 16, `Main.cs:2047`).
             NpcKind::Mummy | NpcKind::DarkMummy | NpcKind::BloodMummy | NpcKind::LightMummy => 16,
             // I4-11 — the 20 humanoid-group strips that returned 1. The
-            // values are `Main.npcFrameCount` (`Main.cs:67082`):
+            // values are `Main.npcFrameCount` (`Main.cs:2047`):
             // 453→26, 550→25, 73→16, 77→15, 104→16, 120→15, 140→15,
             // 212/213→16, Splinterling 326→14, Butcher 460→16, Fritz
             // 462→9, Nailhead 463→16, BloodZombie 489→9,
@@ -9228,7 +9236,7 @@ impl NpcKind {
         }
     }
 
-    /// `NPCID.Sets.ExtraFramesCount` (`NPCID.cs:10464`) — the rows the
+    /// `NPCID.Sets.ExtraFramesCount` (`NPCID.cs:4837`) — the rows the
     /// vanilla reserves at the *bottom* of a town sheet for the attack
     /// poses. `FindFrame`'s humanoid arm wraps the walk band at
     /// `Main.npcFrameCount - ExtraFramesCount` (`NPC.cs:69534`'s `num57`
@@ -9237,6 +9245,7 @@ impl NpcKind {
     /// while it is merely walking. Only the kinds the town machine
     /// animates today carry a value; everything else is 0 (the C#
     /// `CreateIntSet` default).
+    #[deny(unreachable_patterns)]
     pub fn extra_frames_count(self) -> u32 {
         match self {
             NpcKind::Guide | NpcKind::WitchDoctor | NpcKind::TravellingMerchant => 10,
@@ -9255,25 +9264,25 @@ impl NpcKind {
             | NpcKind::Clothier
             | NpcKind::Wizard
             | NpcKind::Princess
-            // W4-d120 — the Truffle's 7 attack rows (`NPCID.cs:10464`).
+            // W4-d120 — the Truffle's 7 attack rows (`NPCID.cs:4837`).
             | NpcKind::Truffle => 7,
-            // I4-10 — the Stylist (353) is a 9-row kind (`NPCID.cs:10464`),
+            // I4-10 — the Stylist (353) is a 9-row kind (`NPCID.cs:4837`),
             // not part of the Dryad's 7-group; the Skeleton Merchant (453)
             // and the Tavernkeep (550) are 9 too.
             NpcKind::Stylist | NpcKind::SkeletonMerchant | NpcKind::DD2Bartender => 9,
             NpcKind::Angler | NpcKind::Mechanic => 9,
-            // W4-d34: the Old Man's `ExtraFramesCount[37] = 5` (`NPCID.cs:10464`).
+            // W4-d34: the Old Man's `ExtraFramesCount[37] = 5` (`NPCID.cs:4837`).
             NpcKind::OldMan => 5,
             // W4-d37 — the Pirate (229) reserves 10 attack rows
-            // (`NPCID.cs:10464`'s ExtraFramesCount set: `229, 10`).
+            // (`NPCID.cs:4837`'s ExtraFramesCount set: `229, 10`).
             NpcKind::Pirate => 10,
             // W4-d120 — Santa/Steampunker 9, the Cyborg 10
-            // (`NPCID.cs:10464`'s ExtraFramesCount rows).
+            // (`NPCID.cs:4837`'s ExtraFramesCount rows).
             NpcKind::SantaClaus | NpcKind::Steampunker => 9,
             NpcKind::Cyborg => 10,
             // W4-g10 lane 3 — the town pets' `ExtraFramesCount` rows
             // W4-g10 lane 3 - the town pets' `ExtraFramesCount` rows
-            // (`NPCID.cs:10464`): 637 = 18, 638 = 11, 656 = 20, the town
+            // (`NPCID.cs:4837`): 637 = 18, 638 = 11, 656 = 20, the town
             // slimes = 6 - the reserved bottom rows the pet idle poses
             // (`NPC.cs:68680-68917`'s state-20/21/22 arms) animate through.
             NpcKind::TownCat => 18,
@@ -9491,7 +9500,7 @@ impl NpcKind {
     #[deny(unreachable_patterns)]
     pub(crate) fn max_hp(self) -> i32 {
         match self {
-            NpcKind::Slime => 25,         // NPC.cs:8572
+            NpcKind::Slime => 25,         // NPC.cs:8612-8619 (lifeMax at :8619)
             NpcKind::DemonEye => 60,      // case 2
             NpcKind::WanderingEye => 300, // case 133
             NpcKind::Zombie => 45,

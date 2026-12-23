@@ -1398,23 +1398,47 @@ mod tests {
     #[test]
     fn s1_p_i13_the_betsy_bow_fires_six_fanned_arrows() {
         // Six arrows (the -2.5..<3 loop), kind 710 forced, the fan rotation
-        // π/180*-direction. NO RNG, NO noDropItem.
-        let mut app = rig(0x5EED);
-        let cursor = cursor_right(&app);
-        let seed_stream = stream_of(&mut app);
-        fire(&mut app, 3859, 1, 14.0, 43, 4.5, cursor, 30, 29);
-        let shots = live(&app);
-        assert_eq!(shots.len(), 6, "the six-iteration fan loop");
-        for s in &shots {
-            assert_eq!(s.kind, 710, "projToShoot forced to 710 (`:49347`)");
-            assert!(!s.no_drop_item, "the Betsy fan drops its arrows");
+        // π/180*-direction (`Player.cs:49344-49355`). NO RNG, NO noDropItem.
+        // Both facings: the +1 fan and the direction == -1 mirror.
+        for dir in [1i32, -1] {
+            let mut app = rig(0x5EED);
+            let (cx, cy) = app.player.as_ref().unwrap().center();
+            let cursor = Vec2::new(cx + 80.0 * dir as f32, cy);
+            let (frame, _) = launch_frame(&mut app, cursor, 14.0, None).expect("player");
+            assert_eq!(frame.direction, dir, "the cursor side picks the facing");
+            let seed_stream = stream_of(&mut app);
+            fire(&mut app, 3859, 1, 14.0, 43, 4.5, cursor, 30, 29);
+            let shots = live(&app);
+            assert_eq!(shots.len(), 6, "the six-iteration fan loop");
+            for s in &shots {
+                assert_eq!(s.kind, 710, "projToShoot forced to 710 (`:49347`)");
+                assert!(!s.no_drop_item, "the Betsy fan drops its arrows");
+            }
+            // The exact C# velocities (`:49346-49353`):
+            // vector51 = (num4,num5)*0.8f, vector52 = vector51.SafeNormalize(-UnitY),
+            // num175 = (float)PI / 180f * (float)(-direction);
+            // for num176 = -2.5; num176 < 3; num176++:
+            // (vector51 + vector52*num176*0.5f).RotatedBy(num176 * num175).
+            let v51 = frame.vel * 0.8f32;
+            let v52 = safe_normalize(v51, -Vec2::Y);
+            let num175 = (std::f32::consts::PI / 180.0) * -(dir as f32);
+            for (k, s) in shots.iter().enumerate() {
+                let num176 = -2.5f32 + k as f32;
+                let base = v51 + (v52 * num176) * 0.5f32;
+                let angle = (num176 * num175) as f64;
+                let (c, sn) = (angle.cos() as f32, angle.sin() as f32);
+                let exp = Vec2::new(base.x * c - base.y * sn, base.x * sn + base.y * c);
+                assert!(
+                    (s.vel.x - exp.x).abs() < 1e-5 && (s.vel.y - exp.y).abs() < 1e-5,
+                    "dir {dir} shot {k}: vel ({}, {}) vs C# fan ({}, {})",
+                    s.vel.x,
+                    s.vel.y,
+                    exp.x,
+                    exp.y
+                );
+            }
+            assert_eq!(stream_of(&mut app), seed_stream, "the Betsy fan draws nothing");
         }
-        // The fan spreads the velocity direction.
-        assert!(
-            (shots[0].vel.y - shots[5].vel.y).abs() > 1e-3,
-            "the fan rotates the velocities"
-        );
-        assert_eq!(stream_of(&mut app), seed_stream, "the Betsy fan draws nothing");
     }
 
     // ---- the Hellwing Bow (`Player.cs:48080-48088`) -----------------------

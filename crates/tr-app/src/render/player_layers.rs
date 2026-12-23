@@ -689,7 +689,7 @@ fn armor_drawn_when_invisible(slot: i16, invis: bool) -> bool {
     !invis || !matches!(slot, 21 | 22)
 }
 
-/// `Player.GetHairSettings` (`Player.cs:16788-16919`): the five hair booleans
+/// `Player.GetHairSettings` (`Player.cs:16890-17021`): the five hair booleans
 /// the head/back-hair layers read. `hideHair` also flips on a
 /// `PreventHairDraw` face accessory (`:16905-16908`, slots 2/3/4/19) and on
 /// any non-zero `faceHead` while a head slot is worn (`:16909-16912`).
@@ -734,7 +734,7 @@ pub(crate) fn back_hair_draw(hair: i32) -> bool {
         && hair < 116
 }
 
-/// `Player.GetHairSettings` (`Player.cs:16788-16919`). `face`/`face_head` are
+/// `Player.GetHairSettings` (`Player.cs:16890-17021`). `face`/`face_head` are
 /// the worn face accessory's `ArmorIDs.Face` slot and its face-head twin
 /// (`Player.cs:1688/1696`); both are −1 when none is worn.
 pub(crate) fn hair_settings(head_armor: i16, face: i16, face_head: i16, hair: i32) -> HairSettings {
@@ -880,7 +880,7 @@ pub(crate) enum PlayerPart {
     /// `DrawPlayer_21_Head`'s plain/skin-dyed overlays (`:2344-2356`,
     /// `:2445-2486`) stamped with `skinDyePacked`/0.
     HelmetOverlay,
-    /// `DrawPlayer_09_Wings` (`PlayerDrawLayers.cs:635-1068`): the worn
+    /// `DrawPlayer_09_Wings` (`PlayerDrawLayers.cs:655-1105`): the worn
     /// wing strip's animated band (plus its glow-mask overlay).
     Wings,
     /// The composite chest armor pieces (`12_Skin_Composite` /
@@ -2004,7 +2004,7 @@ pub(crate) fn wing_vector(origin: [f32; 2]) -> [f32; 2] {
     [origin[0] + 20.0, origin[1] + 31.0]
 }
 
-/// `DrawPlayer_09_Wings` (`PlayerDrawLayers.cs:635-1068`). The C# draws one
+/// `DrawPlayer_09_Wings` (`PlayerDrawLayers.cs:655-1105`). The C# draws one
 /// animated band per style (plus a handful of style-specific overlays); the
 /// port mirrors the band geometry, the per-style row count/offset/tint, the
 /// glow-mask overlay, the style-22 `ItemFlame[1866]` trail, the style-40

@@ -620,7 +620,7 @@ pub fn apply_ladder(c: &mut LadderCtx) -> Option<((f32, f32), LadderFx)> {
 mod tests {
     //! S1-D-3 (speed table) — tests-as-code, NOT run in this task's
     //! code-only mode. Every assertion pins a constant to its C# literal
-    //! (`NPC.cs:57403-58401`); the expected values are hand-derived from
+    //! (`NPC.cs:58081-59082`); the expected values are hand-derived from
     //! the same branch order the module ports.
 
     use super::*;
@@ -662,29 +662,29 @@ mod tests {
         apply_ladder(&mut c).expect("the arm claims the type").0 .0
     }
 
-    // ---- `NPC.cs:57403-57440` — the 159 spin arm ----
+    // ---- `NPC.cs:58081-58118` — the 159 spin arm ----
 
     #[test]
     fn the_159_arm_pins_6_cap_007_accel_and_the_turn_brakes() {
-        // `:57422` accel 0.07, `:57425` cap 6.
+        // `:58100` accel 0.07, `:58103` cap 6.
         assert_eq!(vx(159, 0.0), 0.07);
         assert_eq!(vx(159, 5.99), 6.0);
-        // `:57405-57408` — the 159-only turn brake ×0.95, then the
-        // dir -1 arm's grounded counter ×0.99 (`:57430-57433`):
+        // `:58083-58086` — the 159-only turn brake ×0.95, then the
+        // dir -1 arm's grounded counter ×0.99 (`:58108-58111`):
         // 2 × 0.95 = 1.9, × 0.99 = 1.881, - 0.07 = 1.811.
         let mut c = ctx(159);
         c.vx = 2.0;
         c.direction = -1;
         let out = apply_ladder(&mut c).unwrap().0 .0;
         assert!((out - 1.811).abs() < 1e-5, "{out}");
-        // `:57418-57421` — the grounded counter-drift ×0.99. vx -1 with
-        // dir 1 ALSO trips the 159 turn brake (`:57405`): -1 × 0.95 ×
+        // `:58096-58099` — the grounded counter-drift ×0.99. vx -1 with
+        // dir 1 ALSO trips the 159 turn brake (`:58083`): -1 × 0.95 ×
         // 0.99 + 0.07 = -0.8705.
         let mut c = ctx(159);
         c.vx = -1.0;
         let out = apply_ladder(&mut c).unwrap().0 .0;
         assert!((out - (-1.0 * 0.95 * 0.99 + 0.07)).abs() < 1e-5, "{out}");
-        // `:57409-57414` — over-cap grounded brakes BOTH components ×0.8.
+        // `:58087-58092` — over-cap grounded brakes BOTH components ×0.8.
         let mut c = ctx(159);
         c.vx = 7.0;
         c.vy = 0.0;
@@ -695,15 +695,15 @@ mod tests {
         assert!(apply_ladder(&mut c).is_none());
     }
 
-    // ---- `NPC.cs:57441-57485` — the turn-on-player critters ----
+    // ---- `NPC.cs:58119-58163` — the turn-on-player critters ----
 
     #[test]
     fn the_critter_arm_pins_35_cap_01_accel_and_the_hop() {
         for t in TURN_CRITTERS {
-            assert_eq!(vx(t, 0.0), 0.1, "type {t}: `:57467` accel 0.1");
-            assert_eq!(vx(t, 3.49), 3.5, "type {t}: `:57453` cap 3.5");
+            assert_eq!(vx(t, 0.0), 0.1, "type {t}: `:58145` accel 0.1");
+            assert_eq!(vx(t, 3.49), 3.5, "type {t}: `:58131` cap 3.5");
         }
-        // `:57447-57451` — the hop: grounded, |dx| in (0,100), moving
+        // `:58125-58129` — the hop: grounded, |dx| in (0,100), moving
         // toward the living player: vy = -4, vx += direction * 3.
         let mut c = ctx(299);
         c.center_x = 0.0;
@@ -713,13 +713,13 @@ mod tests {
         assert_eq!(vy, -4.0);
         // 0.5 + 3 = 3.5, then the accel arm clamps at 3.5.
         assert_eq!(vx, 3.5);
-        // The dead target never hops (`:57443`).
+        // The dead target never hops (`:58121`).
         let mut c = ctx(299);
         c.target_center_x = 50.0;
         c.target_dead = true;
         c.vx = 0.5;
         assert_eq!(apply_ladder(&mut c).unwrap().0 .1, 0.0);
-        // |dx| == 0 or >= 100 never hops (`:57447`).
+        // |dx| == 0 or >= 100 never hops (`:58125`).
         let mut c = ctx(299);
         c.target_center_x = 0.0;
         c.vx = 0.5;
@@ -734,20 +734,20 @@ mod tests {
 
     #[test]
     fn the_199_arm_pins_4_cap_01_accel() {
-        assert_eq!(vx(199, 0.0), 0.1); // `:57501`
-        assert_eq!(vx(199, 3.99), 4.0); // `:57488`/`:57504`
-        // `:57497-57500` counter ×0.8.
+        assert_eq!(vx(199, 0.0), 0.1); // `:58179`
+        assert_eq!(vx(199, 3.99), 4.0); // `:58166`/`:58182`
+        // `:58175-58178` counter ×0.8.
         assert!((vx(199, -1.0) - (-0.8 + 0.1)).abs() < 1e-6);
     }
 
     #[test]
     fn the_cap3_group_pins_3_cap_007_accel_099_counter() {
         for t in [120u16, 166, 213, 258, 528, 529] {
-            assert_eq!(vx(t, 0.0), 0.07, "type {t}: `:57535`");
-            assert_eq!(vx(t, 2.99), 3.0, "type {t}: `:57522` cap 3");
+            assert_eq!(vx(t, 0.0), 0.07, "type {t}: `:58213`");
+            assert_eq!(vx(t, 2.99), 3.0, "type {t}: `:58200` cap 3");
             assert!(
                 (vx(t, -1.0) - (-0.99 + 0.07)).abs() < 1e-6,
-                "type {t}: `:57533` ×0.99"
+                "type {t}: `:58211` ×0.99"
             );
         }
     }
@@ -758,9 +758,9 @@ mod tests {
             461u16, 27, 77, 104, 163, 162, 196, 197, 212, 257, 326, 524, 525, 526, 527, 530,
             236,
         ] {
-            assert_eq!(vx(t, 0.0), 0.07, "type {t}: `:57565`");
-            assert_eq!(vx(t, 1.99), 2.0, "type {t}: `:57556` cap 2");
-            // NO counter brake (`:57563-57569`): -1 + 0.07, not -0.99+0.07.
+            assert_eq!(vx(t, 0.0), 0.07, "type {t}: `:58243`");
+            assert_eq!(vx(t, 1.99), 2.0, "type {t}: `:58234` cap 2");
+            // NO counter brake (`:58241-58247`): -1 + 0.07, not -0.99+0.07.
             assert!((vx(t, -1.0) - (-1.0 + 0.07)).abs() < 1e-6, "type {t}");
         }
         // The frost siblings decline their cap-2 ids.
@@ -772,22 +772,22 @@ mod tests {
 
     #[test]
     fn the_109_arm_pins_2_cap_004_accel() {
-        assert_eq!(vx(109, 0.0), 0.04); // `:57591`
-        assert_eq!(vx(109, 1.99), 2.0); // `:57582` cap 2
+        assert_eq!(vx(109, 0.0), 0.04); // `:58269`
+        assert_eq!(vx(109, 1.99), 2.0); // `:58260` cap 2
     }
 
-    // ---- `NPC.cs:57606-57740` — the num83 group ----
+    // ---- `NPC.cs:58284-58418` — the num83 group ----
 
     #[test]
     fn the_num83_group_pins_the_base_and_every_row() {
-        // The base 1.5 (`:57608`) for the un-overridden members.
+        // The base 1.5 (`:58286`) for the un-overridden members.
         for t in [26u16, 31, 47, 73, 140, 164, 239, 167, 168, 185, 198, 217, 218, 219, 226,
             181, 254, 464, 470, 482, 635]
         {
-            assert_eq!(vx(t, 0.0), 0.07, "type {t}: `:57714` accel 0.07");
+            assert_eq!(vx(t, 0.0), 0.07, "type {t}: `:58392` accel 0.07");
             assert_eq!(vx(t, 1.49), 1.5, "type {t}: base 1.5");
         }
-        // The per-type rows (`:57613-57692`).
+        // The per-type rows (`:58291-58370`).
         let rows: [(u16, f32); 14] = [
             (294, 2.0),
             (295, 1.75),
@@ -807,8 +807,8 @@ mod tests {
         for (t, cap) in rows {
             assert_eq!(vx(t, cap - 0.01), cap, "type {t} cap {cap}");
         }
-        assert_eq!(vx(631, 0.89), 0.9); // `:57687`
-        // The life-scaled rows (`:57675`, `:57691`): half life.
+        assert_eq!(vx(631, 0.89), 0.9); // `:58365`
+        // The life-scaled rows (`:58353`, `:58369`): half life.
         let mut c = ctx(480);
         c.life = 50;
         c.vx = 2.49;
@@ -817,7 +817,7 @@ mod tests {
         c.life = 50;
         c.vx = 3.24;
         assert_eq!(apply_ladder(&mut c).unwrap().0 .0, 3.25); // 1.5 + 0.5*3.5
-        // The scale row (`:57693-57696`): 21 at scale 0.5 → 1.5 * 1.5.
+        // The scale row (`:58371-58374`): 21 at scale 0.5 → 1.5 * 1.5.
         let mut c = ctx(21);
         c.scale = 0.5;
         c.vx = 2.24;
@@ -828,15 +828,15 @@ mod tests {
         c.vx = 2.24;
         assert!((apply_ladder(&mut c).unwrap().0 .0 - 2.25).abs() < 1e-6);
         assert_eq!(vx(26, 1.49), 1.5);
-        // The 466 opposing brake (`:57706-57709`): vx -3, dir 1 →
+        // The 466 opposing brake (`:58384-58387`): vx -3, dir 1 →
         // -3 × 0.9 + 0.07 = -2.63.
         assert!((vx(466, -3.0) - (-2.63)).abs() < 1e-6);
-        // The 586 grounded opposing brake (`:57710-57713`): vx -1.2
+        // The 586 grounded opposing brake (`:58388-58391`): vx -1.2
         // (inside the full-life cap 1.5) → -1.2 × 0.9 + 0.07 = -1.01.
         let mut c = ctx(586);
         c.vx = -1.2;
         assert!((apply_ladder(&mut c).unwrap().0 .0 - (-1.01)).abs() < 1e-5);
-        // The 462 post-arm (`:57736-57739`): grounded, dir 1, vx -1 →
+        // The 462 post-arm (`:58414-58417`): grounded, dir 1, vx -1 →
         // the accel arm adds 0.07 (still < 0), then ×0.9.
         assert!((vx(462, -1.0) - (-0.93 * 0.9)).abs() < 1e-6);
         // The frost siblings decline their num83 ids.
@@ -846,7 +846,7 @@ mod tests {
         }
     }
 
-    // ---- `NPC.cs:57741-57816` — the num84 group ----
+    // ---- `NPC.cs:58419-58494` — the num84 group ----
 
     #[test]
     fn the_num84_group_pins_every_row_and_the_scale_factor() {
@@ -865,9 +865,9 @@ mod tests {
             (280, 2.5),
         ];
         for (t, cap) in rows {
-            assert_eq!(vx(t, 0.0), 0.07, "type {t}: `:57802` accel 0.07");
+            assert_eq!(vx(t, 0.0), 0.07, "type {t}: `:58480` accel 0.07");
             assert_eq!(vx(t, cap - 0.01), cap, "type {t} cap {cap}");
-            // ALL rows scale (`:57792`): scale 0.5 → factor 1+(1-0.5) =
+            // ALL rows scale (`:58470`): scale 0.5 → factor 1+(1-0.5) =
             // 1.5, so the cap grows ×1.5.
             let mut c = ctx(t);
             c.scale = 0.5;
@@ -878,7 +878,7 @@ mod tests {
             );
         }
     }
-    // ---- `NPC.cs:57817-57880` — the num85 scarecrow group ----
+    // ---- `NPC.cs:58495-58558` — the num85 scarecrow group ----
 
     #[test]
     fn the_num85_pairs_pin_the_five_caps() {
@@ -895,16 +895,25 @@ mod tests {
             (314, 1.0),
         ] {
             if t >= 310 {
-                // The plain accel half (`:57857-57879`).
-                assert_eq!(vx(t, 0.0), 0.07, "type {t}: `:57866`");
+                // The plain accel half (`:58535-58556`).
+                assert_eq!(vx(t, 0.0), 0.07, "type {t}: `:58544`");
                 assert_eq!(vx(t, cap - 0.01), cap, "type {t} cap {cap}");
+            } else {
+                // The hop half (`:58520-58528`): grounded vx 0.1 × 0.85
+                // = 0.085 < 0.3 snaps to the row's cap at vy -7.
+                let mut c = ctx(t);
+                c.vx = 0.1;
+                let ((vx, vy), fx) = apply_ladder(&mut c).unwrap();
+                assert_eq!(vx, cap, "type {t} hop cap {cap}");
+                assert_eq!(vy, -7.0, "type {t} hop vy");
+                assert!(fx.hop_flag, "type {t} hop flag");
             }
         }
     }
 
     #[test]
     fn the_scarecrow_hop_machine_pins_085_decay_03_snap_minus7_hop() {
-        // `:57842-57850` — grounded: ×0.85, then the ±0.3 snap hops.
+        // `:58520-58528` — grounded: ×0.85, then the ±0.3 snap hops.
         let mut c = ctx(305);
         c.vx = 1.0;
         let (vx, vy) = apply_ladder(&mut c).unwrap().0;
@@ -912,16 +921,16 @@ mod tests {
         let mut c = ctx(305);
         c.vx = 0.3; // 0.3 × 0.85 = 0.255 < 0.3 → hop
         let ((vx, vy), fx) = apply_ladder(&mut c).unwrap();
-        assert_eq!(vy, -7.0); // `:57848`
-        assert_eq!(vx, 2.0); // num85 * direction (`:57849`)
-        assert!(fx.hop_flag); // `:57847`
+        assert_eq!(vy, -7.0); // `:58526`
+        assert_eq!(vx, 2.0); // num85 * direction (`:58527`)
+        assert!(fx.hop_flag); // `:58525`
         // Left-facing hop: vx = -num85.
         let mut c = ctx(309);
         c.vx = -0.3;
         c.direction = -1;
         let ((vx, vy), _) = apply_ladder(&mut c).unwrap();
         assert_eq!((vx, vy), (-1.0, -7.0));
-        // `:57852-57855` — airborne, sprite == direction: the 10:1 lerp.
+        // `:58530-58533` — airborne, sprite == direction: the 10:1 lerp.
         let mut c = ctx(305);
         c.vy = -3.0;
         c.vx = 1.0;
@@ -940,27 +949,27 @@ mod tests {
     #[test]
     fn the_67_220_428_arm_pins_05_cap_003_accel_07_brake() {
         for t in [67u16, 220, 428] {
-            assert_eq!(vx(t, 0.0), 0.03, "type {t}: `:57892`");
-            assert_eq!(vx(t, 0.49), 0.5, "type {t}: `:57883` cap 0.5");
+            assert_eq!(vx(t, 0.0), 0.03, "type {t}: `:58570`");
+            assert_eq!(vx(t, 0.49), 0.5, "type {t}: `:58561` cap 0.5");
             let mut c = ctx(t);
             c.vx = 1.0;
             let (vx, vy) = apply_ladder(&mut c).unwrap().0;
-            assert_eq!((vx, vy), (0.7, 0.0), "type {t}: `:57887` ×0.7");
+            assert_eq!((vx, vy), (0.7, 0.0), "type {t}: `:58565` ×0.7");
         }
     }
 
     #[test]
     fn the_78_79_80_630_arm_pins_the_half_life_rage() {
-        // Full life: 1 / 0.05 (`:57909-57910`); 79/630 ×1.5 (`:57918`).
+        // Full life: 1 / 0.05 (`:58587-58588`); 79/630 ×1.5 (`:58596`).
         assert_eq!(vx(78, 0.0), 0.05);
         assert_eq!(vx(78, 0.99), 1.0);
         assert_eq!(vx(80, 0.99), 1.0);
         assert_eq!(vx(79, 1.49), 1.5);
         assert_eq!(vx(630, 1.49), 1.5);
-        // Half life: 2 / 0.1 (`:57913-57914`), the ×1.5 still applies.
+        // Half life: 2 / 0.1 (`:58591-58592`), the ×1.5 still applies.
         for (t, cap) in [(78u16, 2.0f32), (80, 2.0), (79, 3.0), (630, 3.0)] {
             let mut c = ctx(t);
-            c.life = 49; // lifeMax/2 = 50 (integer division, `:57911`)
+            c.life = 49; // lifeMax/2 = 50 (integer division, `:58589`)
             c.vx = cap - 0.01;
             assert!((apply_ladder(&mut c).unwrap().0 .0 - cap).abs() < 1e-5);
             let mut c = ctx(t);
@@ -971,13 +980,13 @@ mod tests {
 
     #[test]
     fn the_287_arm_pins_5_cap_02_accel() {
-        assert_eq!(vx(287, 0.0), 0.2); // `:57947`
-        assert_eq!(vx(287, 4.99), 5.0); // `:57946`
+        assert_eq!(vx(287, 0.0), 0.2); // `:58625`
+        assert_eq!(vx(287, 4.99), 5.0); // `:58624`
     }
 
     #[test]
     fn the_243_and_251_arms_pin_the_life_scaled_pairs() {
-        // 243: 1 + frac*1.5 cap, 0.07 + frac*0.15 accel (`:57974-57977`).
+        // 243: 1 + frac*1.5 cap, 0.07 + frac*0.15 accel (`:58652-58655`).
         assert_eq!(vx(243, 0.0), 0.07);
         let mut c = ctx(243);
         c.life = 50;
@@ -986,7 +995,7 @@ mod tests {
         c.life = 50;
         c.vx = 1.74;
         assert!((apply_ladder(&mut c).unwrap().0 .0 - 1.75).abs() < 1e-5);
-        // 251: 1 + frac*2 cap, 0.08 + frac*0.2 accel (`:58004-58007`).
+        // 251: 1 + frac*2 cap, 0.08 + frac*0.2 accel (`:58682-58685`).
         assert_eq!(vx(251, 0.0), 0.08);
         let mut c = ctx(251);
         c.life = 50;
@@ -999,28 +1008,28 @@ mod tests {
 
     #[test]
     fn the_386_arm_pins_the_ai2_work_brake_and_the_15_015_walk() {
-        // ai[2] > 0, grounded: ×0.8 (`:58034-58040`).
+        // ai[2] > 0, grounded: ×0.8 (`:58712-58717`).
         let mut c = ctx(386);
         c.ai2 = 1.0;
         c.vx = 1.0;
         assert_eq!(apply_ladder(&mut c).unwrap().0 .0, 0.8);
-        // ai[2] == 0: 1.5 cap / 0.15 accel (`:58043-58044`).
+        // ai[2] == 0: 1.5 cap / 0.15 accel (`:58721-58722`).
         assert_eq!(vx(386, 0.0), 0.15);
         assert_eq!(vx(386, 1.49), 1.5);
     }
-    // ---- `NPC.cs:58070-58138` — the 460 staged-accel arm ----
+    // ---- `NPC.cs:58748-58816` — the 460 staged-accel arm ----
 
     #[test]
     fn the_460_arm_pins_the_eight_08_stages_and_the_life_cap() {
-        // Full life: cap 3 (`:58072` + `:58106`), accel 0.1 at rest.
+        // Full life: cap 3 (`:58750` + `:58784`), accel 0.1 at rest.
         assert_eq!(vx(460, 0.0), 0.1);
         assert_eq!(vx(460, 2.99), 3.0);
-        // Half life: cap 3 + 0.5*3 = 4.5 (`:58106`).
+        // Half life: cap 3 + 0.5*3 = 4.5 (`:58784`).
         let mut c = ctx(460);
         c.life = 50;
         c.vx = 4.49;
         assert!((apply_ladder(&mut c).unwrap().0 .0 - 4.5).abs() < 1e-5);
-        // The accel stages (`:58074-58105`): |vx| 2.2 crosses ONE >2
+        // The accel stages (`:58752-58783`): |vx| 2.2 crosses ONE >2
         // stage → 0.1 × 0.8 = 0.08; 2.6 crosses >2 and >2.5 → 0.064.
         let mut c = ctx(460);
         c.life = 1; // cap ≈ 5.97 so the accel arm runs
@@ -1030,7 +1039,7 @@ mod tests {
         c.life = 1;
         c.vx = 2.6;
         assert!((apply_ladder(&mut c).unwrap().0 .0 - (2.6 + 0.064)).abs() < 1e-5);
-        // The counter ×0.93 has NO ground check (`:58116-58119`).
+        // The counter ×0.93 has NO ground check (`:58794-58797`).
         let mut c = ctx(460);
         c.life = 1;
         c.vx = -1.0;
@@ -1038,27 +1047,27 @@ mod tests {
         assert!((apply_ladder(&mut c).unwrap().0 .0 - (-0.93 + 0.1)).abs() < 1e-5);
     }
 
-    // ---- `NPC.cs:58139-58202` — the lerp machine ----
+    // ---- `NPC.cs:58817-58880` — the lerp machine ----
 
     #[test]
     fn the_lerp_machine_pins_the_508_580_rows() {
-        // At rest, dir 1: (0*10 + 2.5)/11 (`:58141-58142`, `:58195`).
+        // At rest, dir 1: (0*10 + 2.5)/11 (`:58819-58820`, `:58873`).
         let mut c = ctx(508);
         assert!((apply_ladder(&mut c).unwrap().0 .0 - 2.5 / 11.0).abs() < 1e-6);
-        // |vx| > 2.75 → 3.5 / 90 (`:58159-58163`): (3*90 + 3.5)/91.
+        // |vx| > 2.75 → 3.5 / 90 (`:58837-58841`): (3*90 + 3.5)/91.
         let mut c = ctx(580);
         c.vx = 3.0;
         assert!((apply_ladder(&mut c).unwrap().0 .0 - (3.0 * 90.0 + 3.5) / 91.0).abs() < 1e-5);
-        // |vx| > 2.25 (double) → 3 / 70 (`:58164-58168`).
+        // |vx| > 2.25 (double) → 3 / 70 (`:58842-58846`).
         let mut c = ctx(508);
         c.vx = 2.5;
         assert!((apply_ladder(&mut c).unwrap().0 .0 - (2.5 * 70.0 + 3.0) / 71.0).abs() < 1e-5);
-        // Airborne |vy| > gravity → num99 ×3 (`:58180-58188`): at rest
+        // Airborne |vy| > gravity → num99 ×3 (`:58858-58866`): at rest
         // the weight is 30 → 2.5/31.
         let mut c = ctx(508);
         c.vy = 1.0;
         assert!((apply_ladder(&mut c).unwrap().0 .0 - 2.5 / 31.0).abs() < 1e-6);
-        // The near-ground counter brake scales BOTH (`:58169-58179`):
+        // The near-ground counter brake scales BOTH (`:58847-58857`):
         // vx 1, dir -1, vy 0.2 → vx 0.95, vy 0.19, then the far-target
         // nudge is skipped (dir -1 with vx > 0 hits neither lerp arm;
         // |dx| 200 > 20 but |vy| 0.19 <= 0.3 → ×0.99 - 0.025).
@@ -1073,24 +1082,24 @@ mod tests {
 
     #[test]
     fn the_lerp_machine_pins_the_582_rows() {
-        // At rest: 2.25 / 7 → 2.25/8 (`:58146-58147`).
+        // At rest: 2.25 / 7 → 2.25/8 (`:58824-58825`).
         let mut c = ctx(582);
         assert!((apply_ladder(&mut c).unwrap().0 .0 - 2.25 / 8.0).abs() < 1e-6);
-        // |vx| > 2.5 → 3 / 82 (`:58148-58152`).
+        // |vx| > 2.5 → 3 / 82 (`:58826-58830`).
         let mut c = ctx(582);
         c.vx = 3.0;
         assert!((apply_ladder(&mut c).unwrap().0 .0 - (3.0 * 82.0 + 3.0) / 83.0).abs() < 1e-5);
-        // |vx| > 2 → 2.75 / 62 (`:58153-58157`).
+        // |vx| > 2 → 2.75 / 62 (`:58831-58835`).
         let mut c = ctx(582);
         c.vx = 2.2;
         assert!((apply_ladder(&mut c).unwrap().0 .0 - (2.2 * 62.0 + 2.75) / 63.0).abs() < 1e-5);
-        // Airborne weight ×2, not ×3 (`:58183-58186`): 2.25/15.
+        // Airborne weight ×2, not ×3 (`:58861-58864`): 2.25/15.
         let mut c = ctx(582);
         c.vy = 1.0;
         assert!((apply_ladder(&mut c).unwrap().0 .0 - 2.25 / 15.0).abs() < 1e-6);
     }
 
-    // ---- `NPC.cs:58203-58261` — the carrier group ----
+    // ---- `NPC.cs:58881-58939` — the carrier group ----
 
     #[test]
     fn the_carrier_group_pins_the_six_param_triples() {
@@ -1113,7 +1122,7 @@ mod tests {
         }
     }
 
-    // ---- `NPC.cs:58262-58321` — the charge family ----
+    // ---- `NPC.cs:58940-58999` — the charge family ----
 
     #[test]
     fn the_charge_family_pins_the_walk_and_the_stop() {
@@ -1122,12 +1131,12 @@ mod tests {
         let ((vx, _), fx) = apply_ladder(&mut c).unwrap();
         assert_eq!(vx, 0.07);
         assert_eq!(fx.damage, Some(20));
-        // Scale 0.5 → cap 1.5 (`:58267`).
+        // Scale 0.5 → cap 1.5 (`:58946`).
         let mut c = ctx(431);
         c.scale = 0.5;
         c.vx = 1.49;
         assert!((apply_ladder(&mut c).unwrap().0 .0 - 1.5).abs() < 1e-5);
-        // The stop (`:58291-58303`): night, alive target, dist < 50,
+        // The stop (`:58970-58983`): night, alive target, dist < 50,
         // CanHit → vx ×0.7 and ai[2] = 1. (vx 1.0 sits AT the cap 1, so
         // the accel arm's `vx < num105` guard skips — the C# does too.)
         let mut c = ctx(430);
@@ -1136,7 +1145,7 @@ mod tests {
         let ((vx, _), fx) = apply_ladder(&mut c).unwrap();
         assert!((vx - 1.0 * 0.7).abs() < 1e-6);
         assert_eq!(fx.ai2, Some(1.0));
-        // 494/495 use the 42-px range (`:58295-58298`): dist 45 stops
+        // 494/495 use the 42-px range (`:58974-58977`): dist 45 stops
         // for 430 but not for 494.
         let mut c = ctx(494);
         c.vx = 1.0;
@@ -1148,7 +1157,7 @@ mod tests {
         c.target_center_x = 45.0;
         let (_, fx) = apply_ladder(&mut c).unwrap();
         assert_eq!(fx.ai2, Some(1.0));
-        // Day above the surface never stops (`:58291`).
+        // Day above the surface never stops (`:58970`).
         let mut c = ctx(430);
         c.vx = 1.0;
         c.target_center_x = 30.0;
@@ -1172,7 +1181,7 @@ mod tests {
 
     #[test]
     fn the_charge_state_pins_15_damage_09_decay_and_the_resets() {
-        // ai[2] > 0 (`:58306-58320`): damage = (int)(defDamage * 1.5),
+        // ai[2] > 0 (`:58985-58999`): damage = (int)(defDamage * 1.5),
         // ai[3] = 1, vx ×0.9, ai[2]++.
         let mut c = ctx(430);
         c.ai2 = 1.0;
@@ -1182,12 +1191,12 @@ mod tests {
         assert_eq!(fx.damage, Some(30)); // (20 as f64 * 1.5) as i32
         assert_eq!(fx.ai3, Some(1.0));
         assert_eq!(fx.ai2, Some(2.0));
-        // The ±0.1 (double) snap (`:58311-58314`).
+        // The ±0.1 (double) snap (`:58990-58993`).
         let mut c = ctx(430);
         c.ai2 = 1.0;
         c.vx = 0.1; // 0.1 × 0.9 = 0.09 < 0.1 → 0
         assert_eq!(apply_ladder(&mut c).unwrap().0 .0, 0.0);
-        // The 20-tick reset (`:58316-58319`).
+        // The 20-tick reset (`:58994-58997`).
         let mut c = ctx(430);
         c.ai2 = 19.0;
         assert_eq!(apply_ladder(&mut c).unwrap().1.ai2, Some(0.0));
@@ -1222,7 +1231,7 @@ mod tests {
         assert_eq!(apply_ladder(&mut c).unwrap().1.ai2, Some(2.0));
     }
 
-    // ---- `NPC.cs:58322-58401` — the num107 default arm ----
+    // ---- `NPC.cs:59001-59082` — the num107 default arm ----
 
     #[test]
     fn the_default_arm_pins_the_rows_and_the_scale_set() {
@@ -1239,16 +1248,16 @@ mod tests {
             (691, 0.85),
         ];
         for (t, cap) in rows {
-            assert_eq!(vx(t, 0.0), 0.07, "type {t}: `:58387` accel 0.07");
+            assert_eq!(vx(t, 0.0), 0.07, "type {t}: `:59068` accel 0.07");
             assert!((vx(t, cap - 0.01) - cap).abs() < 1e-5, "type {t} cap");
         }
-        // The base 1 (`:58324`) — the zombie (3), the warrior (28), the
+        // The base 1 (`:59003`) — the zombie (3), the warrior (28), the
         // miner (44), the DD2 fighters (552/566) and every unlisted id.
         for t in [3u16, 28, 44, 552, 566, 423] {
             assert_eq!(vx(t, 0.0), 0.07, "type {t}");
             assert_eq!(vx(t, 0.99), 1.0, "type {t} base cap 1");
         }
-        // The scale set (`:58374-58377`): 3/132/186-189/200/223/331/332.
+        // The scale set (`:59055-59058`): 3/132/186-189/200/223/331/332.
         for t in [3u16, 132, 186, 187, 188, 189, 200, 223, 331, 332] {
             let base = match t {
                 132 => 0.95,
@@ -1277,23 +1286,49 @@ mod tests {
 
     #[test]
     fn the_489_row_pins_the_distance_scaled_cap() {
-        // `:58365-58373` — dist 200 → 200*0.0025 = 0.5 → (2.5-0.5)*0.8
-        // = 1.6; the scale row applies (489 is in the set).
+        // `:59044-59053` — dist 200 → 200*0.0025 = 0.5 → (2.5-0.5)*0.8
+        // = 1.6; the scale row applies (489 is in the set, pinned below).
         let mut c = ctx(489);
         c.target_center_x = 200.0;
         c.vx = 1.59;
         assert!((apply_ladder(&mut c).unwrap().0 .0 - 1.6).abs() < 1e-5);
-        // The 1.5 clamp (`:58368-58371`): dist 1000 → 2.5 → clamp 1.5
+        // The 1.5 clamp (`:59048-59050`): dist 1000 → 2.5 → clamp 1.5
         // → (2.5-1.5)*0.8 = 0.8.
         let mut c = ctx(489);
         c.target_center_x = 1000.0;
         c.vx = 0.79;
         assert!((apply_ladder(&mut c).unwrap().0 .0 - 0.8).abs() < 1e-5);
+        // The scale row (`:59055-59058`) for 489: (2.5-0.5)*0.8*1.5 = 2.4.
+        let mut c = ctx(489);
+        c.target_center_x = 200.0;
+        c.scale = 0.5;
+        c.vx = 2.39;
+        assert!((apply_ladder(&mut c).unwrap().0 .0 - 2.4).abs() < 1e-5);
+        // The expert branch (`:59052`): (3-0.5)*0.8 = 2.0 at default scale.
+        let mut c = ctx(489);
+        c.target_center_x = 200.0;
+        c.expert = true;
+        c.vx = 1.99;
+        assert!((apply_ladder(&mut c).unwrap().0 .0 - 2.0).abs() < 1e-5);
+        // Expert + scale at dist 200: (3-0.5)*0.8*1.5 = 3.0.
+        let mut c = ctx(489);
+        c.target_center_x = 200.0;
+        c.expert = true;
+        c.scale = 0.5;
+        c.vx = 2.99;
+        assert!((apply_ladder(&mut c).unwrap().0 .0 - 3.0).abs() < 1e-5);
+        // Expert + scale at the dist clamp: (3-1.5)*0.8*1.5 = 1.8.
+        let mut c = ctx(489);
+        c.target_center_x = 1000.0;
+        c.expert = true;
+        c.scale = 0.5;
+        c.vx = 1.79;
+        assert!((apply_ladder(&mut c).unwrap().0 .0 - 1.8).abs() < 1e-5);
     }
 
     #[test]
     fn the_shooter_exclusions_and_frost_block_decline() {
-        // The `:58322` exclusion list — the shooter block owns them.
+        // The `:59001` exclusion list — the shooter block owns them.
         for t in [
             110u16, 111, 206, 214, 215, 216, 290, 291, 292, 293, 350, 379, 380, 381, 382,
             449, 450, 451, 452, 468, 481, 411, 409, 498, 499, 500, 501, 502, 503, 504, 505,

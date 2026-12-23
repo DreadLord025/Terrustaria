@@ -1302,7 +1302,10 @@ mod tests {
     /// W4-d8 DOC-SWEEP (3) — 606 (`:55720-55776` + `:6571-6582`): the
     /// Scutlix beam's +5 ramp caps at 150 (tick 30: 5×30 = 150), the fade
     /// 25, the resting counter (`:56977`), and the ai[1] != 0 countdown
-    /// kills at ≤ 0 (tick 30 of the countdown: 150 − 30×5 = 0).
+    /// kills at ≤ 0 (tick 30 of the countdown: 150 − 30×5 = 0). The tile
+    /// contact is the C# latch+stick (`:18294-18301` + the `:17604`/
+    /// `:20454-20459` skips) — covered by
+    /// `the_scutlix_beam_sticks_in_the_tile_and_holds`, no kill-on-tile.
     #[test]
     fn the_scutlix_beam_ramps_five_to_150_and_counts_down() {
         let w = air();
@@ -1328,37 +1331,6 @@ mod tests {
         assert!(!p.active);
         assert_eq!(p.time_left, 0);
     }
-    /// M2-MOUNT-4 — 606 (`:55720-55776`): the Scutlix laser rides the same
-    /// group with the 150/5 constants (`:55744-55748`): the +5 ramp caps at
-    /// 150 (tick 30: 5×30 = 150), the ai[1] != 0 countdown kills at ≤ 0.
-    /// The resting counter (`:56977`) keeps the gravity off. The tile
-    /// contact keeps the port's kill-on-tile stand-in (the 449 sibling's
-    /// convention — the C# `:18294-18301` bounce latch + `:20456`
-    /// UpdatePosition skip are the documented slice-B deviation, ANALYSIS).
-    #[test]
-    fn m4_the_scutlix_laser_ramps_150_by_5_and_counts_down() {
-        let w = air();
-        let mut p = shot(SCUTLIX_LASER);
-        assert_eq!(p.alpha, 255, "the row's alpha");
-        assert_eq!(p.extra_updates, 2, "the row's extraUpdates");
-        p.alpha = 255;
-        for _ in 0..30 {
-            step(&mut p, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0));
-        }
-        assert_eq!(p.local_ai[0], 150.0, "5×30 caps at 150");
-        assert_eq!(p.alpha, 0, "255 − 30×25 clamps");
-        assert_eq!(p.ai[0], 0.0, "the resting counter");
-        p.ai[1] = 1.0;
-        for _ in 0..29 {
-            step(&mut p, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0));
-            assert!(p.active);
-        }
-        assert_eq!(p.local_ai[0], 5.0); // 150 − 29×5
-        step(&mut p, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0)); // 5 − 5 = 0 ≤ 0 → Kill
-        assert!(!p.active);
-        assert_eq!(p.time_left, 0);
-    }
-
     /// W4-d8 DOC-SWEEP (3) — the 606's blocked-move stick
     /// (`:18294-18301` + the `:17604`/`:20456-20459` skips): a beam flying
     /// into a tile latches ai[1] = 1, takes ONE last step with the

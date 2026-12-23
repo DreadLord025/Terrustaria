@@ -31,7 +31,7 @@
 //! dust loops (`:49180`, `:49448`, `:49660`: per dust j,
 //! `Main.rand.NextDouble()` THEN `Main.rand.Next(3, 8)`, 7 dust per
 //! charge tick), the state-7 trail-bubble scale
-//! `Main.rand.Next(80, 121)/100f` (`:49481`), and the `Dust.NewDust`
+//! `Main.rand.Next(80, 121)/100f` (`:50066`), and the `Dust.NewDust`
 //! pool internals of every dust site (`:49029` and the three charge
 //! trails; the ring itself passes zero explicit draws). W4-f4 arms the
 //! four sites: the adapter calls [`fishron_dust_sites`] PRE-step on the

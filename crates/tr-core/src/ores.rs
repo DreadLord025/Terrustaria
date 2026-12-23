@@ -475,9 +475,10 @@ mod tests {
     #[test]
     fn the_bands_stay_separate() {
         // The three smashes: the cobalt band (200+), the mythril (400+),
-        // the adamantite (666+). The world is the C#-minimum 4200 wide —
-        // the tier-3 blob count `(scale·310 − 170)·0.85/3` needs the full
-        // scale (the small worlds genuinely get 0 blobs for tier 3).
+        // the adamantite ((2·400 + 800)/3 = 533+). The world is the
+        // C#-minimum 4200 wide (scale 1) — the tier-3 blob count
+        // `(310 − 170)·0.85/(2/3 + 1) = 119` blobs (small worlds genuinely
+        // get 0 blobs for tier 3).
         let mut w = World::new("t".into(), 4200, 800);
         w.world_surface = 200.0;
         w.rock_layer = 400.0;
@@ -531,23 +532,28 @@ mod tests {
         assert!(can_smash_altar(&w, true, 100), "hammer 100 allows");
     }
 
-    /// `:48934`/`:48937`/`:49043`: the denominator is the smash generation
+    /// `:49422-49428`/`:49534`: the denominator is the smash generation
     /// `altarCount/3 + 1` (not the tier) and the loop runs `ceil`.
     #[test]
     fn the_blob_count_uses_the_generation_denominator_and_ceil() {
         // The first smash: (310 − 0)·0.85/1 = 263.5 → 264.
-        assert_eq!(blob_count(1.0, 0, 1, 1.0), 264);
+        assert_eq!(blob_count(1.0, 0, 1, false, false), 264);
         // The fourth smash (altarCount 3 → generation 2): 131.75 → 132.
-        assert_eq!(blob_count(1.0, 0, 2, 1.0), 132);
+        assert_eq!(blob_count(1.0, 0, 2, false, false), 132);
         // The seventh smash (generation 3): 87.83 → 88. The old `tier + 1`
         // denominator stayed at 1 for every tier-0 smash and over-placed ore.
-        assert_eq!(blob_count(1.0, 0, 3, 1.0), 88);
-        // A fractional count rounds UP (`:49043`'s double comparison), e.g.
+        assert_eq!(blob_count(1.0, 0, 3, false, false), 88);
+        // A fractional count rounds UP (`:49534`'s double comparison), e.g.
         // the 1200-wide world on the 101st generation: 0.745 → 1 blob.
-        assert_eq!(blob_count(1200.0 / 4200.0, 0, 101, 1.0), 1);
+        assert_eq!(blob_count(1200.0 / 4200.0, 0, 101, false, false), 1);
+        // The tier-0 cobalt multiplier applies on the base in C# order:
+        // ((310·0.85) · 0.9) · 1.05 ≈ 249.01 → 250 (alternate = 221).
+        assert_eq!(blob_count(1.0, 0, 1, true, true), 250);
+        // And the plain cobalt (107): (310·0.85) · 1.05 = 276.675 → 277.
+        assert_eq!(blob_count(1.0, 0, 1, false, true), 277);
     }
 
-    /// `:49055`/`:49067`: the classic y draw runs unconditionally, then the
+    /// `:49546`/`:49558`: the classic y draw runs unconditionally, then the
     /// remix arm draws a SECOND y over the inverted band.
     #[test]
     fn the_remix_band_consumes_both_y_draws() {
@@ -564,7 +570,7 @@ mod tests {
     }
 
     /// W4-d103 tail (P6): the drunk adamantite pre-flip
-    /// (`WorldGen.cs:48939-48948`) runs on EVERY smash — a tier-0 smash
+    /// (`WorldGen.cs:49430-49440`) runs on EVERY smash — a tier-0 smash
     /// flips the already-set adamantite 111 → 223 before the cobalt arm.
     #[test]
     fn w4_d103_p6_the_drunk_preflip_moves_the_adamantite_on_every_smash() {
@@ -577,12 +583,12 @@ mod tests {
         let mut rng = UnifiedRandom::new(4);
         let _ = smash_altar(&mut w, &mut tiers, 0, &mut rng);
         assert_eq!(tiers.adamantite, 223, "the pre-flip ran on the tier-0 smash");
-        // The next smash flips it back (`:48945-48947`).
+        // The next smash flips it back (`:49436-49438`).
         let _ = smash_altar(&mut w, &mut tiers, 1, &mut rng);
         assert_eq!(tiers.adamantite, 111, "the pre-flip toggles");
     }
 
-    /// W4-d103 tail (P6): the drunk mythril in-arm flip (`:48976-48985`) —
+    /// W4-d103 tail (P6): the drunk mythril in-arm flip (`:49467-49477`) —
     /// a tier-1 smash with mythril already 108 flips it to 222 and seeds
     /// the orichalcum band.
     #[test]
@@ -600,7 +606,7 @@ mod tests {
     }
 
     /// W4-d103 tail (P6): the drunk cobalt in-default-arm flip
-    /// (`:49008-49017`) — a tier-2 smash flips the cobalt pair (the C#'s
+    /// (`:49499-49509`) — a tier-2 smash flips the cobalt pair (the C#'s
     /// asymmetry: the adamantite arm flips COBALT).
     #[test]
     fn w4_d103_p6_the_drunk_default_arm_flips_the_cobalt() {
@@ -615,7 +621,7 @@ mod tests {
         assert_eq!(tiers.cobalt, 221, "the default arm flipped the cobalt");
     }
 
-    /// W4-d103 tail (P6): the remix band (`:49055-49067`) — the cobalt
+    /// W4-d103 tail (P6): the remix band (`:49546-49559`) — the cobalt
     /// blobs draw the CLASSIC y `worldSurface .. height − 150` first, then
     /// redraw over `worldSurface + 15 .. maxTilesX − 350` (the inverted
     /// band). The mirror replays both draws.
@@ -635,8 +641,8 @@ mod tests {
         if ore == 221 {
             blobs *= 0.899_999_976_158_142_1;
         }
-        // The first blob's draws: x, then the CLASSIC y band (`:49055`),
-        // then the REMIX inverted y redraw (`:49067`).
+        // The first blob's draws: x, then the CLASSIC y band (`:49546`),
+        // then the REMIX inverted y redraw (`:49558`).
         let _x = mirror.next_range(100, w.width - 100);
         let classic_lo = w.world_surface as i32;
         let classic_hi = w.height - 150;
@@ -661,7 +667,7 @@ mod tests {
         assert!(blobs > 0.0);
     }
 
-    /// W4-d103 tail (P7): the OreRunner velocity drift (`:48915-48923`) —
+    /// W4-d103 tail (P7): the OreRunner velocity drift (`:49403-49412`) —
     /// the walk's vx drifts by `Next(-10, 11) · 0.05` per step, clamped to
     /// ±1. The mirror consumes the two velocity draws + the per-step drift
     /// draws and proves the stream order (the wobble draws interleave).
@@ -676,7 +682,7 @@ mod tests {
         ore_runner(&mut w2, 600, 400, 6, 4, 107, &mut rng2);
         assert_eq!(rng, rng2, "a == b stream");
         assert_eq!(w.tiles, w2.tiles, "a == b tiles");
-        // The mud walk stops above the sky (`:48843-48846`): a 59 runner
+        // The mud walk stops above the sky (`:49332-49335`): a 59 runner
         // starting above row 0 zeroes num2 at the loop top, runs ONE
         // zero-radius iteration (num = strength·0/steps = 0, the empty box
         // draws nothing), takes the drift draw, then exits (num == 0).

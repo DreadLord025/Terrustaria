@@ -884,7 +884,7 @@ fn remote_player_health_bar(
     settings: u8,
 ) -> Option<(f32, f32, i32)> {
     let ghost = rp.control_flags_b.get(6);
-    let invis = rp.buffs.contains(&10);
+    let invis = rp.has_live_buff(10);
     if rp.dead || ghost || invis || settings == 0 {
         return None;
     }
@@ -4292,6 +4292,10 @@ impl App {
                             // portal colour (`PortalHelper.cs:383-391`).
                             crate::bug_net::role_net_mode(&self.net),
                             self.local_id as i32,
+                            // c5263: `Main.LocalPlayer.Center.X` — the live
+                            // local player, unfiltered by `dead` (C# reads it
+                            // while dead, `TileDrawing.cs:5194`).
+                            player.as_ref().map(|p| p.center().0),
                         );
                         world.frame_rng = orb_rand;
                         *world_key = Some(key);
@@ -9209,6 +9213,9 @@ impl App {
                                 screen,
                                 sky_zoom: bg_zoom,
                                 cave_parallax: cave_parallax(settings.parallax_scroll),
+                                // `filters[...]`: the local player's center for
+                                // the 579 eye row (`TileDrawing.cs:5194`, c5263).
+                                local_player_center_x: player.as_ref().map(|p| p.center().0),
                                 player: render_player.as_ref(),
                                 player_assets,
                                 held,

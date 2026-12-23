@@ -1,9 +1,9 @@
 //! W4-g41 finish gap 2: the remix world's own tail —
-//! `WorldGen.FinishRemixWorld` (`WorldGen.cs:26350-26770`), dispatched from
-//! `GenerateWorld`'s tail LAST of the classic tails (`:22444-22447`, after
+//! `WorldGen.FinishRemixWorld` (`WorldGen.cs:26624-27045`), dispatched from
+//! `GenerateWorld`'s tail LAST of the classic tails (`:22642-22645`, after
 //! `FinishGetGoodWorld`). Seam: `pipeline.rs::step_seed_finish`'s remix
 //! slot; the pass continues the ONE shared FinalCleanup stream
-//! (`gv.final_cleanup_rng`, `WorldGen.cs:22141-22490`), so a classic
+//! (`gv.final_cleanup_rng`, `WorldGen.cs:22335-22688`), so a classic
 //! world's pipeline is untouched only because the seed gate returns before
 //! any draw (the `finish_seeds.rs` contract). d107's pushed ANALYSIS defers this host
 //! ("`FinishRemixWorld`'s cloud/wall conversions) is deferred") — the
@@ -13,11 +13,11 @@
 //!
 //! What the pass ports, arm by arm:
 //!
-//! - The 25-border cloud/sunplate sweep (`:26352-26432`): the deepest
+//! - The 25-border cloud/sunplate sweep (`:26627-26706`): the deepest
 //!   cloud row `num`, the flesh-195 / lesion-474 conversion under
 //!   `!tenth || ftw` (the drunk `crimsonLeft` half-split `Next(-2,3)`),
 //!   and the cloud-wall 73/82 → flesh-wall-77 / lesion-wall-233 arm.
-//! - The 25-border conversion sweep (`:26433-26585`): the inland
+//! - The 25-border conversion sweep (`:26707-26859`): the inland
 //!   above-surface band (`l > num || errorWorld || surfaceIsInSpace`,
 //!   between the `beachDistance` 380 margins) — wall-87 liquid → water,
 //!   the FTW lava / NTB honey / drunk+anniversary shimmer drip arms with
@@ -27,24 +27,24 @@
 //!   else `Convert(crimson ? 4 : 1)`; the per-cell `Next(19,22)`
 //!   marble-178 / granite-180 wall clear; the obsidian-56 kill; the
 //!   below-rock-layer active-dirt-0 → 2 fill with the 8-neighbour veto.
-//! - The spawn-box liquid clear (`:26587-26632`, the `randomSpawn`
+//! - The spawn-box liquid clear (`:26861-26906`, the `randomSpawn`
 //!   micro-seed veto): the 0.38-0.62 × `maxTilesY-200..-125` box,
 //!   hellstone 58 → ash 57, the 230/56/659 deactivates.
-//! - `AddTrees(undergroundOnly: true)` (`:26633`, body `:31365-31447`):
+//! - `AddTrees(undergroundOnly: true)` (`:26907`, body `:31668-31754`):
 //!   the two head `NextDouble` draws run even under `undergroundOnly`;
 //!   the remix underground loop grows vanity 616/596 on grass-2 at 1/7
 //!   (anniversary: always) else the kind-5 forest tree.
-//! - The `!tenth || ftw` dungeon repaint (`:26634-26717`): per-column
+//! - The `!tenth || ftw` dungeon repaint (`:26908-26991`): per-column
 //!   colour 22 (drunk half-split / crimson → 13), the dungeon bricks +
 //!   cracked, the dungeon walls at wallColour 25 + the platform-19 arm,
 //!   the anniversary living-wood / sandstone arms, the 226 / 61-on-226 /
 //!   trap-137 colour2 band, the `!noSurface` wall-244 / wall-34 / wall-87
 //!   arms.
-//! - The ash-plants restyle (`:26718-26733`): `maxTilesX/4200 * Next(2,5)`
+//! - The ash-plants restyle (`:26992-27008`): `maxTilesX/4200 * Next(2,5)`
 //!   clusters, kind 637 → frameX `18 * Next(6,11)` (`Main.rand == genRand`,
-//!   `:4445` — the same stream).
-//! - The NTB hive-wall strip (`:26734-26758`) and the full-map lily-pad
-//!   `CheckLilyPad` sweep (`:26760-26769`, body `:59203-59309`).
+//!   `:4349` — the same stream).
+//! - The NTB hive-wall strip (`:27009-27033`) and the full-map lily-pad
+//!   `CheckLilyPad` sweep (`:27035-27044`, body `:59800-59907`).
 //!
 //! Deviations (the census pins them all):
 //!
@@ -64,9 +64,9 @@
 //!   re-checked for `liquid > 0`, repeating while wet.
 //! - **The tree calls thread the pass stream**: `AddTrees`' two density
 //!   rolls and every `TryGrowingTreeByType`/`GrowTree` draw ride the ONE
-//!   pass stream (`genRand == Main.rand`, `:4445`), so the ash-plants
+//!   pass stream (`genRand == Main.rand`, `:4349`), so the ash-plants
 //!   restyle after the call resumes at the C# position.
-//!   The kind-5 arm calls `grow_tree` directly (the NTB `:25788` precedent).
+//!   The kind-5 arm calls `grow_tree` directly (the `:30650-30652` case-5 arm).
 //! - **`TileFrame`/`SquareTileFrame`** ride the post-pipeline framer (the
 //!   M5-STRUCT-5 idiom) — the 82/83/84 herb re-frames and the pad-move
 //!   re-frames draw nothing in-pass.
@@ -77,13 +77,13 @@
 //!   seed-reset `convert_cell_flavor` wrapper is NOT the live path here.
 //!   The shared hallow map is GERunner's, a superset of `Convert`'s case 2
 //!   in one arm that matters here: it maps the corrupt/crimson jungle
-//!   grass 661/662 → 60, while `Convert(2)` (`:55176-55260`) has NO
+//!   grass 661/662 → 60, while `Convert(2)` (`:55730-55814`) has NO
 //!   `Conversion.JungleGrass` arm — so the host RESTORES a 661/662 cell
-//!   after the shared call, keeping the C# state for the `:26524`
+//!   after the shared call, keeping the C# state for the `:26798`
 //!   replacement arm. The other map differences ride the shared seam's
 //!   own documented deviations.
 //! - **`PlaceTile(110)`** ports the flower arm's wall-gated schedule
-//!   (`:59507-59580` + `IsFitToPlaceFlowerIn` `:58231-58251`) verbatim —
+//!   (`:60104-60178` + `IsFitToPlaceFlowerIn` `:58820-58840`) verbatim —
 //!   the 110 floor test is `{109, 492}`, the draws are `Next(50)` /
 //!   `Next(35)` / `NextFromList(14)` / `Next(6)`.
 
@@ -101,9 +101,9 @@ use crate::world::World;
 
 // --- the tile/wall ids the sweeps read --------------------------------------
 
-/// `Main.tileDungeon` (`Main.cs:7992-7997`) — the six dungeon bricks.
+/// `Main.tileDungeon` (`Main.cs:8278-8283`) — the six dungeon bricks.
 const TILE_DUNGEON: [u16; 6] = [41, 43, 44, 677, 678, 679];
-/// `Main.wallDungeon` (`Main.cs:10598-10606`) — the nine dungeon walls.
+/// `Main.wallDungeon` (`Main.cs:10884-10892`) — the nine dungeon walls.
 const WALL_DUNGEON: [u16; 9] = [7, 8, 9, 94, 95, 96, 97, 98, 99];
 
 const TILE_DIRT: u16 = 0;
@@ -149,17 +149,17 @@ const WALL_GRANITE_UNSAFE: u16 = 180;
 const WALL_LESION_BLOCK: u16 = 233;
 const WALL_LIVING_WOOD_UNSAFE: u16 = 244;
 
-/// `WorldGen.beachDistance` (`WorldGen.cs:86914`).
+/// `WorldGen.beachDistance` (`WorldGen.cs:4058`).
 const BEACH_DISTANCE: i32 = 380;
 
-/// `WallID.Sets.AllowsPlantsToGrow` (`WallID.cs:97`) — hand-transcribed
+/// `WallID.Sets.AllowsPlantsToGrow` (`WallID.cs:58`) — hand-transcribed
 /// (the `trees.rs` precedent; the generated tables carry no such set).
 const ALLOWS_PLANTS_TO_GROW: [u16; 27] = [
     0, 150, 138, 145, 107, 152, 140, 139, 141, 106, 245, 315, 317, 63, 64, 65, 66, 67, 68, 69, 81, 70,
     264, 268, 265, 74, 80,
 ];
 
-/// The `PlaceTile(110)` wall-arm `NextFromList` (`:59560`) — 14 entries.
+/// The `PlaceTile(110)` wall-arm `NextFromList` (`:60159`) — 14 entries.
 const PLANT_FRAMES: [i32; 14] = [6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
 
 // --- small helpers ----------------------------------------------------------
@@ -176,7 +176,7 @@ fn active_at(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| t.active())
 }
 
-/// `WorldGen.SolidTile` (`:70111-70132`) — the boot table (no window open
+/// `WorldGen.SolidTile` (`:70872-70893`) — the boot table (no window open
 /// during this tail; 379 reads solid).
 fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
@@ -208,7 +208,7 @@ fn remix_quick_water(sys: &mut LiquidSystem, world: &mut World, rng: &mut Rng) {
 
 // --- the pass body ----------------------------------------------------------
 
-/// `WorldGen.FinishRemixWorld` (`WorldGen.cs:26350-26770`): the remix
+/// `WorldGen.FinishRemixWorld` (`WorldGen.cs:26624-27045`): the remix
 /// world's tail — the cloud/wall evil conversions, the surface conversion
 /// band, the spawn-box clear, the underground trees, the dungeon repaint,
 /// the ash-plants restyle, the NTB hive-wall strip and the lily-pad sweep.
@@ -234,7 +234,7 @@ pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, rng: &mut Rng,
     liquid_sys.set_gen_shimmer_position(gv.shimmer_position);
     liquid_sys.set_gen_dungeon_context(Some(super::settle_liquids::dungeon_context(world, gv)));
 
-    // `:26352-26432` — the cloud/sunplate sweep (records the deepest row).
+    // `:26627-26706` — the cloud/sunplate sweep (records the deepest row).
     let mut num = 0i32;
     for i in 25..width - 25 {
         for j in 25..height - 25 {
@@ -246,7 +246,7 @@ pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, rng: &mut Rng,
                 if j > num {
                     num = j;
                 }
-                // `:26363-26395` — the tile conversion (!tenth || ftw).
+                // `:26631-26669` — the tile conversion (!tenth || ftw).
                 if !tenth || ftw {
                     let new_kind = if drunk {
                         let left = i < width / 2 + rng.range(-2, 3);
@@ -265,7 +265,7 @@ pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, rng: &mut Rng,
                     set_kind(world, i, j, new_kind);
                 }
             }
-            // `:26397-26430` — the cloud-wall arm (the continue gate).
+            // `:26671-26705` — the cloud-wall arm (the continue gate).
             if (wall != WALL_CLOUD && wall != WALL_DISC) || (tenth && !ftw) {
                 continue;
             }
@@ -289,7 +289,7 @@ pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, rng: &mut Rng,
         }
     }
 
-    // `:26433-26585` — the conversion sweep.
+    // `:26707-26859` — the conversion sweep.
     let conversion_flavor = if opts.crimson {
         ConversionFlavor::Crimson
     } else {
@@ -299,7 +299,7 @@ pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, rng: &mut Rng,
     let surface_in_space = micro.contains(MicroSeedFlags::SURFACE_IS_IN_SPACE);
     for k in 25..width - 25 {
         for l in 25..height - 25 {
-            // `:26442-26516` — the inland above-surface band.
+            // `:26711-26790` — the inland above-surface band.
             if (l > num || error_world || surface_in_space)
                 && (l as f64) < world.world_surface
                 && k > BEACH_DISTANCE
@@ -307,12 +307,12 @@ pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, rng: &mut Rng,
             {
                 remix_band_cell(world, k, l, ftw, ntb, drunk, tenth);
             }
-            // `:26517-26571` — the surface conversion band (the Next(3)
+            // `:26791-26845` — the surface conversion band (the Next(3)
             // draw runs for EVERY cell — the C# computes the condition
             // first).
             if (l as f64) < world.world_surface + rng.range(0, 3) as f64 {
                 if tenth && !ftw {
-                    // `:26519-26543` — the anniversary Hallow arm.
+                    // `:26793-26818` — the anniversary Hallow arm.
                     let wall = wall_at(world, k, l);
                     if wall != WALL_EBONSTONE_UNSAFE && wall != WALL_CRIMSTONE_UNSAFE {
                         let pre_kind = kind_at(world, k, l);
@@ -334,7 +334,7 @@ pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, rng: &mut Rng,
                             if solid_tile(world, k, l) && !active_at(world, k, l - 1) {
                                 place_hallow_plant(world, rng, k, l);
                             }
-                            // `:26532-26541` — the 7×7 mud kill.
+                            // `:26806-26815` — the 7×7 mud kill.
                             for m in k - 3..=k + 3 {
                                 for n in l - 3..=l + 3 {
                                     if kind_at(world, m, n) == TILE_MUD {
@@ -345,7 +345,7 @@ pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, rng: &mut Rng,
                         }
                     }
                 } else if drunk {
-                    // `:26545-26566` — the drunk half-split.
+                    // `:26819-26840` — the drunk half-split.
                     let left = k < width / 2 + rng.range(-2, 3);
                     let flavor = if crimson_left {
                         if left { ConversionFlavor::Crimson } else { ConversionFlavor::Corruption }
@@ -356,11 +356,11 @@ pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, rng: &mut Rng,
                     };
                     convert_cell_flavor_rng(world, k, l, flavor, true, &mut rng.0);
                 } else {
-                    // `:26567-26570` — the world-flavour conversion.
+                    // `:26841-26843` — the world-flavour conversion.
                     convert_cell_flavor_rng(world, k, l, conversion_flavor, true, &mut rng.0);
                 }
             }
-            // `:26572-26575` — the marble/granite wall clear (the
+            // `:26846-26849` — the marble/granite wall clear (the
             // Next(19,22) draw runs for EVERY cell).
             if (l as f64) < world.world_surface - rng.range(19, 22) as f64 {
                 let wall = wall_at(world, k, l);
@@ -370,11 +370,11 @@ pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, rng: &mut Rng,
                     }
                 }
             }
-            // `:26576-26579` — the obsidian kill.
+            // `:26850-26853` — the obsidian kill.
             if active_at(world, k, l) && kind_at(world, k, l) == TILE_OBSIDIAN {
                 kill_tile_legacy(world, k, l, true);
             }
-            // `:26580-26583` — the below-rock-layer dirt fill.
+            // `:26854-26857` — the below-rock-layer dirt fill.
             if (l as f64) > world.rock_layer
                 && l < height - 350
                 && kind_at(world, k, l) == TILE_DIRT
@@ -433,15 +433,15 @@ pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, rng: &mut Rng,
         }
     }
 
-    // `:26633` — AddTrees(undergroundOnly: true) (`:31365-31447`).
+    // `:26907` — AddTrees(undergroundOnly: true) (`:31668-31754`).
     add_trees_underground(world, rng, tenth);
 
-    // `:26634-26717` — the dungeon repaint (!tenth || ftw).
+    // `:26908-26991` — the dungeon repaint (!tenth || ftw).
     if !tenth || ftw {
         dungeon_repaint(world, drunk, crimson_left, opts.crimson, tenth, no_surface);
     }
 
-    // `:26718-26733` — the ash-plants restyle.
+    // `:26992-27008` — the ash-plants restyle.
     let clusters = width as f64 / 4200.0 * rng.range(2, 5) as f64;
     let mut c = 0i32;
     while (c as f64) < clusters {
@@ -460,7 +460,7 @@ pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, rng: &mut Rng,
         c += 1;
     }
 
-    // `:26734-26758` — the NTB hive-wall strip.
+    // `:27009-27033` — the NTB hive-wall strip.
     if ntb {
         hive_wall_strip(world);
     }
@@ -468,7 +468,7 @@ pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, rng: &mut Rng,
     // `:27034` — Liquid.QuickWater(-2) before the full-map lily-pad sweep.
     remix_quick_water(&mut liquid_sys, world, rng);
 
-    // `:26760-26769` — the full-map lily-pad sweep.
+    // `:27035-27044` — the full-map lily-pad sweep.
     for x in 0..width {
         for y in 0..height {
             if kind_at(world, x, y) == TILE_LILY_PAD {
@@ -478,7 +478,7 @@ pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, rng: &mut Rng,
     }
 }
 
-/// The inland band cell (`:26444-26515`): the wall-87 water arm, then the
+/// The inland band cell (`:26716-26789`): the wall-87 water arm, then the
 /// FTW / NTB / drunk+anniversary drip arms (mutually exclusive else-if).
 fn remix_band_cell(world: &mut World, k: i32, l: i32, ftw: bool, ntb: bool, drunk: bool, tenth: bool) {
     let (wall, liquid, kind) = {
@@ -496,7 +496,7 @@ fn remix_band_cell(world: &mut World, k: i32, l: i32, ftw: bool, ntb: bool, drun
         return;
     }
     if ftw {
-        // `:26451-26473` — the FTW lava arm.
+        // `:26725-26747` — the FTW lava arm.
         if liquid > 0 {
             if td::TILE_LAVA_DEATH.has(kind) {
                 kill_tile_legacy(world, k, l, true);
@@ -513,7 +513,7 @@ fn remix_band_cell(world: &mut World, k: i32, l: i32, ftw: bool, ntb: bool, drun
         }
         // The 82/83/84 TileFrame rides the framer (module note).
     } else if ntb {
-        // `:26474-26492` — the NTB honey arm.
+        // `:26748-26766` — the NTB honey arm.
         if liquid > 0 {
             if let Some(t) = world.tile_mut(k, l) {
                 t.set_liquid_kind(LiquidKind::Honey);
@@ -526,7 +526,7 @@ fn remix_band_cell(world: &mut World, k: i32, l: i32, ftw: bool, ntb: bool, drun
             kill_tile_legacy(world, k, l, true);
         }
     } else if drunk && tenth {
-        // `:26493-26515` — the drunk+anniversary shimmer arm.
+        // `:26767-26789` — the drunk+anniversary shimmer arm.
         if liquid > 0 {
             if td::TILE_LAVA_DEATH.has(kind) {
                 kill_tile_legacy(world, k, l, true);
@@ -544,8 +544,8 @@ fn remix_band_cell(world: &mut World, k: i32, l: i32, ftw: bool, ntb: bool, drun
     }
 }
 
-/// `WorldGen.PlaceTile(k, l, 110)`'s flower arm (`:59507-59580`): the
-/// `IsFitToPlaceFlowerIn` floor test (`:58231-58251` — for 110 the floor
+/// `WorldGen.PlaceTile(k, l, 110)`'s flower arm (`:60104-60178`): the
+/// `IsFitToPlaceFlowerIn` floor test (`:58820-58840` — for 110 the floor
 /// must be 109/492, active, slope 0, !halfBrick), then the wall-gated
 /// schedule over `AllowsPlantsToGrow` on BOTH walls. The cell itself is
 /// the just-converted 109 grass (active) — the arm overwrites it with the
@@ -565,14 +565,14 @@ fn place_hallow_plant(world: &mut World, rng: &mut Rng, k: i32, l: i32) {
     if !ALLOWS_PLANTS_TO_GROW.contains(&wall) || !ALLOWS_PLANTS_TO_GROW.contains(&floor_wall) {
         return;
     }
-    // `:59544` — Next(50)==0 (the 24/201 Next(40) clause short-circuits).
+    // `:60142` — Next(50)==0 (the 24/201 Next(40) clause short-circuits).
     let frame_x = if rng.range(0, 50) == 0 {
         144
     } else if rng.range(0, 35) == 0 || (63..=70).contains(&wall) {
-        // `:59560` — NextFromList over the 14-entry list.
+        // `:60159` — NextFromList over the 14-entry list.
         18 * PLANT_FRAMES[rng.range(0, PLANT_FRAMES.len() as i32) as usize]
     } else {
-        // `:59576` — Next(6) * 18.
+        // `:60174` — Next(6) * 18.
         18 * rng.range(0, 6)
     };
     if let Some(t) = world.tile_mut(k, l) {
@@ -582,7 +582,7 @@ fn place_hallow_plant(world: &mut World, rng: &mut Rng, k: i32, l: i32) {
     }
 }
 
-/// `WorldGen.AddTrees(undergroundOnly: true)` (`:31365-31447`): the two
+/// `WorldGen.AddTrees(undergroundOnly: true)` (`:31668-31754`): the two
 /// head `NextDouble` draws run even under `undergroundOnly` (the surface
 /// loop is skipped); the remix underground loop walks
 /// `worldSurface..maxTilesY-300` growing vanity trees on grass-2 at 1/7
@@ -590,13 +590,13 @@ fn place_hallow_plant(world: &mut World, rng: &mut Rng, k: i32, l: i32) {
 /// pass stream itself (C# `genRand`), so the ash-plants restyle after this
 /// call resumes at the C# position (`:26992-26993`).
 fn add_trees_underground(world: &mut World, rng: &mut Rng, tenth: bool) {
-    // `:31366-31367` — the two beach densities, drawn and discarded.
+    // `:31670-31671` — the two beach densities, drawn and discarded.
     let _palm_left = 0.1 + rng.next_f64() * 0.35;
     let _palm_right = 0.1 + rng.next_f64() * 0.35;
     // The tree calls draw the pass stream itself (the C# `genRand ==
-    // Main.rand`, `:4445`), so `AddTrees`' unbounded tree draws advance it
+    // Main.rand`, `:4349`), so `AddTrees`' unbounded tree draws advance it
     // exactly as the host does and the downstream restyle stays in order.
-    // `:31420-31446` — the remix-only underground loop.
+    // `:31730-31753` — the remix-only underground loop.
     let y0 = world.world_surface as i32;
     let y1 = world.height - 300;
     for k in 1..world.width - 1 {
@@ -616,7 +616,7 @@ fn add_trees_underground(world: &mut World, rng: &mut Rng, tenth: bool) {
     }
 }
 
-/// The dungeon repaint (`:26634-26717`): the per-column colour pair, the
+/// The dungeon repaint (`:26908-26991`): the per-column colour pair, the
 /// brick/wall/platform arms and the colour2 band.
 fn dungeon_repaint(world: &mut World, drunk: bool, crimson_left: bool, crimson: bool, tenth: bool, no_surface: bool) {
     let (width, height) = (world.width, world.height);
@@ -643,7 +643,7 @@ fn dungeon_repaint(world: &mut World, drunk: bool, crimson_left: bool, crimson: 
             }
             if WALL_DUNGEON.contains(&wall) {
                 world.set_wall_paint(x, y, 25);
-                // `:26662-26665` — the platform arm reads the kind even on
+                // `:26936-26939` — the platform arm reads the kind even on
                 // an inactive cell (the C# has no active gate here).
                 if kind == TILE_PLATFORM && frame_y != 180 {
                     world.tiles[i].set_paint(color);
@@ -686,7 +686,7 @@ fn dungeon_repaint(world: &mut World, drunk: bool, crimson_left: bool, crimson: 
     }
 }
 
-/// The NTB hive-wall strip (`:26734-26758`): per column above the surface,
+/// The NTB hive-wall strip (`:27009-27033`): per column above the surface,
 /// wall 86 clears until the first active tile; the 5-down/2-side
 /// wall+active pattern re-arms the clear.
 fn hive_wall_strip(world: &mut World) {
@@ -719,7 +719,7 @@ fn hive_wall_strip(world: &mut World) {
     }
 }
 
-/// `WorldGen.CheckLilyPad` (`:59203-59309`): a pad on non-water dies; the
+/// `WorldGen.CheckLilyPad` (`:59800-59907`): a pad on non-water dies; the
 /// down-scan finds the first solid non-top floor (the `maxTilesY-50` cap),
 /// the floor kind picks the frame row (grass 2/477 → 0, hallow 109/116 →
 /// 18, jungle 60 → 36 — the C#'s duplicated `type == 109` clause is dead),
@@ -760,7 +760,7 @@ fn check_lily_pad(world: &mut World, x: i32, y: i32) {
             t.frame_y = frame_row;
         }
     }
-    // `:59251-59267` — the move UP into an inactive liquid cell above.
+    // `:59848-59864` — the move UP into an inactive liquid cell above.
     let above = world.tile(x, y - 1).map(|t| (t.liquid, t.active()));
     if let Some((liquid, active)) = above {
         if liquid > 0 && !active {
@@ -768,7 +768,7 @@ fn check_lily_pad(world: &mut World, x: i32, y: i32) {
             return;
         }
     }
-    // `:59268-59300` — else the move DOWN (the liquid-0 gate).
+    // `:59865-59898` — else the move DOWN (the liquid-0 gate).
     if world.tile(x, y).is_some_and(|t| t.liquid != 0) {
         return;
     }
@@ -777,7 +777,7 @@ fn check_lily_pad(world: &mut World, x: i32, y: i32) {
         move_pad(world, x, y, x, y + 1);
         return;
     }
-    // `:59292-59300` — an active non-platform non-solid floor kills the pad.
+    // `:59889-59907` — an active non-platform non-solid floor kills the pad.
     let floor = world.tile(x, y + 1);
     if floor.is_some_and(|t| {
         !td::SET_PLATFORMS.has(t.kind) && (!td::TILE_SOLID.has(t.kind) || td::TILE_SOLID_TOP.has(t.kind))
@@ -786,7 +786,7 @@ fn check_lily_pad(world: &mut World, x: i32, y: i32) {
     }
 }
 
-/// The pad move (`:59253-59266` / `:59275-59288`): the target takes the
+/// The pad move (`:59850-59863` / `:59874-59887`): the target takes the
 /// pad's frames + paint, halfBrick/slope cleared; the source deactivates
 /// to kind 0. The `SquareTileFrame` rides the framer (module note).
 fn move_pad(world: &mut World, sx: i32, sy: i32, tx: i32, ty: i32) {

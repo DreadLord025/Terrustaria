@@ -1721,6 +1721,9 @@ fn draw_capture_tiles(
         noir_opacity,
         cw.net_mode,
         cw.my_player,
+        // c5263: `Main.LocalPlayer.Center.X` — the unfiltered local player
+        // (`cw.perspective_player` = `self.player`, alive while dead).
+        cw.perspective_player.map(|p| p.center().0),
     )
 }
 

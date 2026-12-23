@@ -346,15 +346,11 @@ pub fn first_display_index(info_display_indices: &[Option<i32>]) -> Option<i32> 
 /// [`portrait_backdrop`] entry point keeps the `WorldGen.crimson == false`
 /// corrupt default for call sites that do not thread the world state yet.
 ///
-/// NOTE: the generator stores these wrapped tags as PLAIN rows (the wrap is a
-/// different Info object, so `preferred` stays false — see
-/// `tools/gen_bestiary_tags.py`), unlike the plain
-/// `BestiaryPortraitBackgroundProviderPreferenceInfoElement` rows. So the
-/// world-evil arm is matched by tag id, not by the `preferred` flag.
-const WORLD_EVIL_PREFERENCE: &[(i32, u32, u32)] = &[
-    (533, 30, 35), // CorruptUndergroundDesert / CrimsonUndergroundDesert
-    (529, 30, 35),
-];
+/// NOTE: the two wraps are materialized by `tools/gen_bestiary_tags.py` in
+/// `bestiary_tags::WORLD_EVIL_PREFERENCE` (`(net id, corrupt tag id, crimson
+/// tag id)`, parsed from `ModifyEntriesThatNeedIt:546`/`:548`) — a DIFFERENT
+/// Info object from the spawn-condition tags, so the world-evil arm is
+/// matched by tag id, not by the `preferred` flag.
 
 /// The Moon Lord's own background provider
 /// (`MoonLordPortraitBackgroundProviderBestiaryInfoElement.cs:10-18`, added
@@ -394,15 +390,16 @@ pub fn portrait_backdrop_for_evil(net_id: i32, crimson: bool) -> Option<(&'stati
     let tags = crate::bestiary_tags::entry_tags(net_id);
     // The preference-matched tag ids, in entry order. A plain `preferred`
     // row matches its own tag; a world-evil row matches the world's arm.
-    let evil = WORLD_EVIL_PREFERENCE.iter().find(|&&(id, _, _)| id == net_id);
+    let evil = crate::bestiary_tags::WORLD_EVIL_PREFERENCE
+        .iter()
+        .find(|&&(id, _, _)| id == net_id);
     let matched = |t: &crate::bestiary_tags::EntryTag| -> bool {
         if let Some(&(_, corrupt, crimson_tag)) = evil {
             // `BestiaryPortraitBackgroundBasedOnWorldEvilProviderPreferenceInfoElement`
             // `Matches`: `WorldGen.crimson` → the crimson provider, else the
-            // corrupt one. The generator keeps these rows plain
-            // (`preferred == false`), so match the tag id directly —
-            // requiring the plain-wrap `preferred` flag here would never
-            // match and fall through to the entry-order image.
+            // corrupt one. The generated wrap is a separate object, so match
+            // the arm's tag id directly — the plain-wrap `preferred` flag
+            // never marks it.
             t.tag == if crimson { crimson_tag } else { corrupt }
         } else {
             t.preferred
@@ -419,10 +416,12 @@ pub fn portrait_backdrop_for_evil(net_id: i32, crimson: bool) -> Option<(&'stati
         }
     }
     let matched_won = image.is_some();
-    // Pass 2: every provider in entry order — the LAST image when no
-    // matched one won (`:67-70`, the assignment has no `== null` guard, so
-    // every provider overwrites), and the LAST background color
-    // (`:71-75`).
+    // Pass 2: every provider in entry order (`:58-76`): null images are
+    // skipped (`continue`, `:63-66`), the LAST non-null image wins only when
+    // no preference-matched provider won (`if (!flag2)`, `:67-70` — `flag2`
+    // is set only by pass 1 and never inside this loop), and the LAST
+    // non-null background color wins across all image providers (`:71-75`,
+    // even after a preference match in pass 1 set the color).
     let mut color: Option<[u8; 4]> = None;
     for t in tags {
         let def = &crate::bestiary_tags::TAGS[t.tag as usize];
@@ -914,10 +913,12 @@ pub fn portrait_overlays(net_id: i32) -> Vec<(&'static str, Option<[u8; 4]>)> {
     let tags = crate::bestiary_tags::entry_tags(net_id);
     // `flag2` — a preference-matched provider with an image won (`:43-57`),
     // the same pass-1 pick `portrait_backdrop` runs.
-    let evil = WORLD_EVIL_PREFERENCE.iter().find(|&&(id, _, _)| id == net_id);
+    let evil = crate::bestiary_tags::WORLD_EVIL_PREFERENCE
+        .iter()
+        .find(|&&(id, _, _)| id == net_id);
     let matched_won = tags.iter().any(|t| {
-        // The world-evil wrap matches by tag id (its generator rows are
-        // plain, `preferred == false`), like `portrait_backdrop`'s pass 1.
+        // The generated world-evil wrap matches by tag id (it is a separate
+        // Info object, not a `preferred` row), like `portrait_backdrop`'s pass 1.
         let matched = if let Some(&(_, corrupt, _)) = evil {
             t.tag == corrupt
         } else {
@@ -2034,7 +2035,7 @@ fn portrait_anchor_nudge(kind: NpcKind, icon_scale: Option<f32>) -> f32 {
 /// `GetAlpha` forces White for `IsABestiaryIconDummy` (`NPC.cs:94684-94694`,
 /// `a11-best-03-7`), so the slime variants' `NPC.color` never reaches the icon.
 ///
-/// c21946/c21947 — `Main.GlobalTimeWrappedHourly` for the icon's time-driven
+/// c21956/c21957 — `Main.GlobalTimeWrappedHourly` for the icon's time-driven
 /// arms (`Main.cs:24423-24453`): `draw_screen_pulsed` parks the frame's
 /// `UiPulse::global_time` here because `draw_portrait` is reached through the
 /// fixed-arity `draw_card`/`draw_info_row` seams.
@@ -4690,9 +4691,9 @@ fn condition_description(c: tr_core::loot::Cond, master: bool) -> Option<String>
     Some(crate::lang::text(key))
 }
 
-/// `ItemDropBestiaryInfoElement.ShouldShowItem` (`ItemDropBestiaryInfoElement.
-/// cs:31-46`): a drop row survives only when every condition's
-/// `CanShowItemDropInUI()` is true for the live world.
+/// `ItemDropBestiaryInfoElement.ShouldShowItem` (`ItemDropBestiaryInfoElement.cs:31-46`):
+/// a drop row survives only when every condition's `CanShowItemDropInUI()`
+/// is true for the live world.
 fn drop_row_visible(
     row: &tr_core::loot::DropRateInfo,
     world: &crate::bestiary_filter::DropUiWorld,
@@ -6709,10 +6710,16 @@ mod tests {
     #[test]
     fn c2390_the_floater_centre_uses_the_integer_rectangle_center() {
         let iconbox = [100.0, 100.0, 189.0, 108.0];
+        // EoC's real box is 100x110 (`NPC.cs:8743-8746`): Center = (100 + 94,
+        // 100 + 54) = (194, 154); the Center setter subtracts (50, 55); EoC's
+        // offset (25, -30); floor of (169, 69) -> (169, 69).
+        let ([x, y], _, _) = portrait_layout(4, true, 100.0, 110.0, iconbox, false);
+        assert_eq!([x, y], [169.0, 69.0]);
+        // Synthetic odd-width case (not a real NPC box) exercising the integer
+        // `Rectangle.Center` rounding: Center = (100 + 94, 100 + 54) =
+        // (194, 154); the Center setter subtracts (50.5, 55); EoC's offset
+        // (25, -30); floor of (168.5, 69) -> (168, 69).
         let ([x, y], _, _) = portrait_layout(4, true, 101.0, 110.0, iconbox, false);
-        // Center = (100 + 94, 100 + 54) = (194, 154); the Center setter
-        // subtracts (50.5, 55); EoC's offset (25, -30); floor of
-        // (168.5, 69) -> (168, 69).
         assert_eq!([x, y], [168.0, 69.0]);
         // Even widths keep the same result as before (100 + 34 - 50 + 25).
         let ([x, y], _, _) = portrait_layout(
@@ -6790,9 +6797,10 @@ mod tests {
         // (`UnlockableNPCEntryIcon.cs:112-118`), then the wet arm lifts 4.
         let iconbox = [0.0, 0.0, 68.0, 68.0];
         assert!(super::super::bestiary_draw_offsets::no_gravity(692));
-        let ([_, y], _, _) = portrait_layout(692, true, 66.0, 66.0, iconbox, false);
-        // (68 - 66)/2 + Position.Y(4) = 5, floored, then -4 = 1.
-        assert_eq!(y, 1.0);
+        let ([_, y], _, _) = portrait_layout(692, true, 120.0, 34.0, iconbox, false);
+        // Orca's SetDefaults box is 120x34 (`NPC.cs:17753-17757`):
+        // (68 - 34)/2 + Position.Y(4) = 21, floored, then wet -4 = 17.
+        assert_eq!(y, 17.0);
     }
 
     #[test]
@@ -7076,9 +7084,12 @@ mod tests {
 
     #[test]
     fn w5_the_portrait_fallback_takes_the_last_image_and_tier_zero_draws_none() {
-        // F2 — `NPCPortraitInfoElement.cs:58-70`: the fallback loop has no
-        // `== null` guard, so the LAST image provider wins. 122's tags are
-        // NightTime (MapBG1) then TheHallow (MapBG8).
+        // F2 — `NPCPortraitInfoElement.cs:42-76`: the preference-matched loop
+        // (`:43-57`) takes the FIRST non-null provider and breaks (`flag2 =
+        // true`); the fallback loop skips null images (`continue`, `:63-66`)
+        // and overwrites the image only while `!flag2` (`:67-70`), so with no
+        // preference match the LAST non-null image provider wins. 122's tags
+        // are NightTime (MapBG1) then TheHallow (MapBG8).
         assert_eq!(portrait_backdrop(122).expect("backdrop").0, "MapBG8");
         // 152: NightTime then Jungle (MapBG9).
         assert_eq!(portrait_backdrop(152).expect("backdrop").0, "MapBG9");
@@ -7684,12 +7695,29 @@ mod tests {
         // UndergroundCorruption (tag 27, MapBG23) plain — the preferred
         // TheCorruption wins both image and color (200, 200, 200).
         assert_eq!(portrait_backdrop(6), Some(("MapBG6", [200, 200, 200, 255])));
+        // The Corrupt Slime (81) carries the same rows (TheCorruption plain +
+        // preferred, UndergroundCorruption plain): the preference-matched
+        // TheCorruption supplies the image and color.
+        assert_eq!(portrait_backdrop(81), Some(("MapBG6", [200, 200, 200, 255])));
     }
 
     #[test]
-    fn the_backdrop_falls_back_to_the_first_image_in_entry_order() {
-        // `:58-70`: no matched image → the first provider with one. The
-        // Guide (22) carries only Surface (tag 0, MapBG1, no color) → White.
+    fn the_backdrop_falls_back_to_the_last_image_in_entry_order() {
+        // `:58-76`: no preference match (`flag2 == false`) → every non-null
+        // provider overwrites the image, so the LAST one with an image wins;
+        // the color is the last non-null color among image providers, even
+        // when a preferred provider matched. The multi-provider 122
+        // (NightTime MapBG1 → TheHallow MapBG8) pins the order.
+        assert_eq!(portrait_backdrop(122).expect("backdrop").0, "MapBG8");
+        // Doctor Bones (52) carries Jungle (tag 20, MapBG9, no color) plain +
+        // preferred, UndergroundJungle (tag 21), NightTime (tag 5, tint
+        // (35, 40, 40)) and the Moon overlay: the preferred provider wins the
+        // image while the plain tag's color still lands (`:71-75`).
+        assert_eq!(
+            portrait_backdrop(52),
+            Some(("MapBG9", [35, 40, 40, 255]))
+        );
+        // The Guide (22) carries only Surface (tag 0, MapBG1, no color) → White.
         assert_eq!(portrait_backdrop(22), Some(("MapBG1", [255, 255, 255, 255])));
         // The Demon Eye (2) carries only NightTime (tag 5, MapBG1, the
         // (35, 40, 40) night tint).
@@ -7813,38 +7841,28 @@ mod tests {
         );
     }
 
-    /// `TryGivingEntryFlavorTextIfItIsMissing` (`:773-800`): the Burning
-    /// Sphere (25) has no `npc_BurningSphere` flavor row, so its Underworld
-    /// tag supplies `biome_TheUnderworld`; the Chaos Ball (30) rides the
-    /// Goblins invasion. Entries WITH a per-NPC row (the Guide 22, the
-    /// Meteor Head 23) carry no fallback. The table is the C# spawn-tag
-    /// scan and is independent of `database.Entries` — the Burning Sphere is
-    /// Hide=true and has no 546-row, but its tag row still resolves.
+    /// `TryGivingEntryFlavorTextIfItIsMissing` (`BestiaryDatabaseNPCsPopulator.cs:685-714`,
+    /// run by `ApplyPass` at `:549`): the pass walks only the registered
+    /// `_entries`, and every one of the 546 roster entries already carries a
+    /// `Bestiary_FlavorText.npc_<Const>` row — the factory adds the element, so
+    /// `:687-690` returns early and the biome fallback never fires for a
+    /// visible entry. The hidden ids (`25`/`30`/`128`, `Hide = true`) are
+    /// never registered: `FindEntryByNPCID` hands them the shared, cleared
+    /// `_trashEntry` (`BestiaryDatabase.cs:52-60`), so `flavor_fallback_key`
+    /// returns `None` for them too.
     #[test]
-    fn the_biome_flavor_fallback_fills_the_missing_rows() {
+    fn the_biome_flavor_fallback_is_dead_for_hidden_ids() {
         use crate::bestiary_tags::flavor_fallback_key;
-        assert_eq!(flavor_fallback_key(25), Some("Bestiary_BiomeText.biome_TheUnderworld"));
-        assert_eq!(flavor_fallback_key(30), Some("Bestiary_BiomeText.biome_Goblins"));
+        assert_eq!(flavor_fallback_key(25), None);
+        assert_eq!(flavor_fallback_key(30), None);
+        assert_eq!(flavor_fallback_key(128), None);
         assert_eq!(flavor_fallback_key(22), None);
         assert_eq!(flavor_fallback_key(23), None);
-        // The fallback shows from tier 2 like the per-NPC row
-        // (`FlavorTextBestiaryInfoElement.cs:20-23`). The Burning Sphere
-        // (25) is hidden from the vanilla database, so build its entry
-        // shape here instead of looking it up in `ENTRIES`.
-        let entry = crate::bestiary::BestiaryEntryDef {
-            credit_id: "BurningSphere",
-            net_id: 25,
-            kind: crate::npc::NpcKind::BurningSphere,
-            variant: None,
-            quick_unlock: false,
-            name: "Burning Sphere",
-        };
-        assert!(flavor_text(&entry, UnlockState::CanShowPortraitOnly).is_none());
-        let got = flavor_text(&entry, UnlockState::CanShowStats).expect("the biome fallback");
-        assert_eq!(got, crate::lang::text("Bestiary_BiomeText.biome_TheUnderworld"));
-        // The highest-DisplayTextPriority scan: the PrimeCannon (128) carries
-        // only the NightTime tag row, so its fallback is biome_NightTime.
-        assert_eq!(flavor_fallback_key(128), Some("Bestiary_BiomeText.biome_NightTime"));
+        // A visible entry's factory key exists (`:687-690` early return): the
+        // Guide (22) carries its own per-NPC row, not a biome fallback.
+        let entry = crate::bestiary::ENTRIES.iter().find(|e| e.net_id == 22).unwrap();
+        assert_eq!(flavor_text_key(entry), "Bestiary_FlavorText.npc_Guide");
+        assert!(crate::bestiary_tags::entry_tags(25).is_empty());
     }
 
     /// `FilterProviderInfoElement.ProvideUIElement` (`:55-95`): the Misc

@@ -51,7 +51,7 @@
 //! | `DrawStyleOffset` / `DrawFrameOffsets` (`TileObjectCoordsModule`) | `draw_style_offset` / `draw_frame_offsets` |
 //! | `Alternates` (`addAlternate` :2097) | `alternates` |
 //! | `SubTiles` (`addSubTile` :2015) | `subtiles` |
-//! | `TryGetTileBounds` :5163-5194 | [`try_get_tile_bounds`] (W4-d113 coordinate walk; its `GetTileData(Tile)` seam :5167 is [`get_tile_data_for_tile`], wired by the production entry) |
+//! | `TryGetTileBounds` :5164-5195 | [`try_get_tile_bounds`] (W4-d113 coordinate walk; its `GetTileData(Tile)` seam :5168 is [`get_tile_data_for_tile`], wired by the production entry) |
 //!
 //! Not ported (follow-ups, by design):
 //! - **Placement-preview draw** (`TileObject.DrawPreview`, `TileObject.cs:855-953`):
@@ -73,12 +73,12 @@
 //!   `tileobject/hooks.rs`; the TE hooks stay `None`.
 //! - **`GetStyleOverride` resolution — DONE (W4-e11; W4-d112 landed the same
 //!   body under the name `resolve_tile_def`)**: the tile-based
-//!   `GetTileData(Tile)` overload (:5196-5261) is
+//!   `GetTileData(Tile)` overload (:5197-5262) is
 //!   [`get_tile_data_for_tile`], with [`resolve_tile_def`] the delegating
 //!   alias — the frameX/frameY style decode, the three `GetStyle_*` overrides
-//!   (:5294-5327), the `StyleLineSkip` re-decode and the sub-tile/alternate
-//!   range walk. Its consumers are the `TryGetTileBounds` caller (:5163-5194)
-//!   and the tile-based `CheckWaterDeath`/`CheckLavaDeath` (:5083-5119), plus
+//!   (:5295-5328), the `StyleLineSkip` re-decode and the sub-tile/alternate
+//!   range walk. Its consumers are the `TryGetTileBounds` caller (:5164-5195)
+//!   and the tile-based `CheckWaterDeath`/`CheckLavaDeath` (:5084-5120), plus
 //!   `object_tiles_at`, which decodes the anchor cell's frames against the
 //!   resolved def's own coordinate grid (see its doc); the framing/liquid-death
 //!   consumers wire in with their own tasks. The `Liquid.cs:1190` settlement
@@ -93,9 +93,9 @@
 //!   dead code when `onlyCheck=false` (verified by reading; the rectangle and
 //!   `num10`/`num11` are not read after :332). Smart-cursor/preview is app work.
 //!   **Wave B (S1-F-7b) landed the random-style half**: the `Main.rand` path
-//!   (`Main.rand.Next` TileObject.cs:787/:819) draws on the caller's
+//!   (`Main.rand.Next` TileObject.cs:792/:824) draws on the caller's
 //!   `UnifiedRandom`, and [`RandomCache`] ports the `randomCache` stickiness
-//!   (:764-792/:796-824). The preview's cache writeback (:826-837) stays out
+//!   (:767-798/:799-830). The preview's cache writeback (:831-843) stays out
 //!   with the preview: `randomCache` is written ONLY inside `onlyCheck`
 //!   (verified: no other writer in the tree), so a port without the preview
 //!   never sticks — the cache starts `None` and every `CanPlace` draws fresh.
@@ -132,19 +132,19 @@ mod hooks;
 pub use registry::{BY_KIND, FRAME_IMPORTANT, KILL_TILE_NO_CELL_DROP, TABLE};
 
 /// `TileObjectData.GetStyleOverride` (`TileObjectData.cs:728-748`, the three
-/// implementations :5294-5327). The frameY-based resolution is the tile-based
-/// `GetTileData(Tile)` overload (:5196-5261), ported as
+/// implementations :5295-5328). The frameY-based resolution is the tile-based
+/// `GetTileData(Tile)` overload (:5197-5262), ported as
 /// [`get_tile_data_for_tile`] (W4-e11); [`resolve_tile_def`] (W4-d112) is the
 /// delegating alias. The tag itself is generated data (`TileObjectDef::get_style_override`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum GetStyleOverride {
     #[default]
     None,
-    /// `GetStyle_Detritus` (:5294-5301): `frameY >= 36` -> `SubTiles[0]`.
+    /// `GetStyle_Detritus` (:5295-5302): `frameY >= 36` -> `SubTiles[0]`.
     Detritus,
-    /// `GetStyle_SmallPiles` (:5303-5310): `frameY >= 18` -> `SubTiles[0]`.
+    /// `GetStyle_SmallPiles` (:5304-5311): `frameY >= 18` -> `SubTiles[0]`.
     SmallPiles,
-    /// `GetStyle_Stalactite` (:5312-5327): `frameY >= 90/72/36` -> `SubTiles[2/1/0]`.
+    /// `GetStyle_Stalactite` (:5313-5328): `frameY >= 90/72/36` -> `SubTiles[2/1/0]`.
     Stalactite,
 }
 
@@ -321,8 +321,8 @@ pub struct TileObjectDef {
     /// by `Calculate` (:1823-1826); `CheckLavaDeath` (:5097-5119) reads it.
     pub lava_death: bool,
     /// `UsesCustomCanPlace` (:144-155) — the `CustomPlace(type, style)` routing
-    /// flag (:5016-5037): `Player.PlaceThing_Tiles_TryPlacing`
-    /// (`Player.cs:39771`) sends only these kinds through `TileObject.CanPlace`.
+    /// flag (:5017-5038): `Player.PlaceThing_Tiles_TryPlacing`
+    /// (`Player.cs:40164`) sends only these kinds through `TileObject.CanPlace`.
     pub uses_custom_can_place: bool,
     /// `UsesGlobalLiquidChecks` (:157-168) — `ApplyNaturalObjectRules`
     /// (:1847-1851) sets it; `CheckWaterDeath`/`CheckLavaDeath` then read the
@@ -333,7 +333,7 @@ pub struct TileObjectDef {
     pub hook_check_if_can_place: PlacementHook,
     pub hook_place_override: PlacementHook,
     /// `HookPostPlaceMyPlayer` (:684-704) — the tile-entity / chest
-    /// after-placement hook (`CallPostPlacementPlayerHook` :5269-5283).
+    /// after-placement hook (`CallPostPlacementPlayerHook` :5270-5284).
     /// Documented callback seam (wave A): the body reads runtime state.
     pub hook_post_place_my_player: PlacementHook,
     pub coordinate_heights: &'static [i32],
@@ -419,11 +419,11 @@ pub struct TileObjectInstance {
 
 /// The read side of `TileObjectPreviewData.randomCache`
 /// (`TileObjectPreviewData.cs:29-31`, the fields `CanPlace` reads at
-/// `TileObject.cs:769-774`/:801-806: `Type`, `Coordinates`, `ObjectStart`,
+/// `TileObject.cs:769-785`/:801-818: `Type`, `Coordinates`, `ObjectStart`,
 /// `Random`). The C# static lives on [`World::tile_object_random_cache`];
 /// a fresh `new TileObjectPreviewData()` zero-initialises every field
 /// (`Random = 0`, NOT `Reset()`'s -1 — `Reset` :177-192 is never called on
-/// the random cache). The writeback (`TileObject.cs:826-837`) happens only
+/// the random cache). The writeback (`TileObject.cs:831-843`) happens only
 /// under `onlyCheck`, which the port does not run (module doc), so the
 /// production cache stays `None` and every `CanPlace` draws fresh; tests
 /// inject a cache to exercise the stickiness branch 1:1.
@@ -439,7 +439,7 @@ pub struct RandomCache {
     pub random: i32,
 }
 
-/// `Main.tileAlch` (`Main.cs:7806-7808`): the three herb-stage tiles the legacy
+/// `Main.tileAlch` (`Main.cs:8092-8094`): the three herb-stage tiles the legacy
 /// `WorldGen.PlaceTile` dispatcher routes to `PlaceAlch` (`WorldGen.cs:60177-60181`).
 pub const TILE_ALCH: &[u16] = &[82, 83, 84];
 
@@ -512,7 +512,7 @@ const TILE_CUT: &[u16] = &[
 ];
 
 /// `Main.tileTable` (`Main.cs` `tileTable` assignments, 81 ids): the 76 literal
-/// writes plus the `:9986-9995` team-platform loop (435..=439, `:9992`).
+/// writes plus the `:10272-10281` team-platform loop (435..=439, `:10278`).
 const TILE_TABLE: &[u16] = &[
     14, 18, 19, 87, 88, 101, 114, 275, 276, 277, 278, 279, 280, 281, 285, 286, 296, 297, 298, 299,
     309, 310, 339, 358, 359, 361, 362, 363, 364, 376, 380, 391, 392, 393, 394, 405, 413, 414, 427,
@@ -521,11 +521,11 @@ const TILE_TABLE: &[u16] = &[
     603, 604, 605, 606, 607, 608, 609, 610, 611, 612, 619, 629, 632, 640, 643, 644, 645, 710,
 ];
 
-/// `Main.tileHammer` (`Main.cs:7204-7207`, 4 ids): the tiles only a
+/// `Main.tileHammer` (`Main.cs:7490-7493`, 4 ids): the tiles only a
 /// hammer breaks.
 const TILE_HAMMER: &[u16] = &[26, 695, 31, 696];
 
-/// `Main.tileAxe` (`Main.cs:7208-7223`, 16 ids): the tiles only an axe
+/// `Main.tileAxe` (`Main.cs:7494-7509`, 16 ids): the tiles only an axe
 /// breaks (the tree trunks and the vanity/gem tops).
 const TILE_AXE: &[u16] = &[
     5, 72, 80, 488, 704, 323, 596, 616, 634, 589, 584, 588, 586, 587, 585, 583,
@@ -538,10 +538,10 @@ pub fn def_for_tile(kind: u16) -> Option<&'static TileObjectDef> {
     BY_KIND.get(kind as usize).copied().flatten()
 }
 
-/// `TileObjectData.CustomPlace(type, style)` (`TileObjectData.cs:5016-5037`):
+/// `TileObjectData.CustomPlace(type, style)` (`TileObjectData.cs:5017-5038`):
 /// the placement-routing flag — a registered def whose style-resolved
 /// `UsesCustomCanPlace` is true. `Player.PlaceThing_Tiles_TryPlacing`
-/// (`Player.cs:39771`) gates the `TileObject.CanPlace` route on this (with the
+/// (`Player.cs:40164`) gates the `TileObject.CanPlace` route on this (with the
 /// explicit 82/227/4 exclusions), NOT on mere registration: the natural
 /// objects (pots 28, piles 185/186/187, plants, platforms 19) are registered
 /// but route through the legacy `WorldGen.PlaceTile`.
@@ -566,7 +566,7 @@ pub fn frame_important(kind: u16) -> bool {
 }
 
 /// The `Player.PlaceThing_Tiles_TryPlacing` registry-route gate
-/// (`Player.cs:39771-39772`): `TileObjectData.CustomPlace(tileToCreate,
+/// (`Player.cs:40164`): `TileObjectData.CustomPlace(tileToCreate,
 /// placeStyle) && tileToCreate != 82 && tileToCreate != 227 && tileToCreate
 /// != 4`. The kinds that pass ride `TileObject.CanPlace`/`Place`; everything
 /// else (the natural objects — pots, piles, plants, platforms, torches, dye
@@ -585,7 +585,7 @@ pub fn kill_tile_no_cell_drop(kind: u16) -> bool {
 }
 
 /// `TileObjectData.GetTileData(type, style, alternate)` for an already-resolved
-/// tile def (`TileObjectData.cs:5126-5161`): `style` picks a sub-tile,
+/// tile def (`TileObjectData.cs:5127-5162`): `style` picks a sub-tile,
 /// `alternate - 1` indexes the alternates (`alternate = 0` → the def itself,
 /// which is how the `CanPlace` loop addresses the base def); an out-of-range
 /// alternate keeps the resolved def (W4-e12, :5150-5159).
@@ -594,12 +594,12 @@ pub fn get_tile_data(
     style: i32,
     alternate: i32,
 ) -> Option<&'static TileObjectDef> {
-    debug_assert!(style >= 0, "GetTileData throws on a negative style (:5129)");
+    debug_assert!(style >= 0, "GetTileData throws on a negative style (:5133-5135)");
     if style < 0 {
         return None;
     }
     let mut resolved = def;
-    // :5139-5147 — `SubTiles[style]` when present (the C# list is null-padded;
+    // :5142-5150 — `SubTiles[style]` when present (the C# list is null-padded;
     // the port stores the non-null entries as (style, def) pairs).
     if let Some((_, sub)) = resolved
         .subtiles
@@ -608,14 +608,14 @@ pub fn get_tile_data(
     {
         resolved = sub;
     }
-    // :5148-5157 — `alternate--`, then index the alternates. C# replaces the
+    // :5151-5160 — `alternate--`, then index the alternates. C# replaces the
     // def ONLY with a non-null in-range entry; a null slot or an index past
-    // the list KEEPS the current def (:5152-5159). W4-e12: the old `?` here
+    // the list KEEPS the current def (:5153-5160). W4-e12: the old `?` here
     // answered None on an out-of-range alternate — a divergence for the
     // `TileObject.Place`/`DrawPreview` callers that carry an arbitrary
     // `alternate` (the `CanPlace` loop only ever passes 0..=AlternatesCount,
     // :203-208, so it never noticed).
-    // :5148-5157 — `alternate--`, then index the alternates. C# `alternate--`
+    // :5151-5160 — `alternate--`, then index the alternates. C# `alternate--`
     // runs unchecked (:5151), so `i32::MIN` wraps to `i32::MAX` and the
     // in-range guard just keeps the current def; `wrapping_sub` reproduces
     // that instead of panicking in debug.
@@ -629,14 +629,14 @@ pub fn get_tile_data(
 }
 
 /// `TileObjectData.TryGetTileBounds(x, y, out bounds)`
-/// (`TileObjectData.cs:5163-5194`) — the coordinate walk (W4-d113, the
+/// (`TileObjectData.cs:5164-5195`) — the coordinate walk (W4-d113, the
 /// research/08 "coordinate pickup" consumer): a placed cell's frames locate
 /// the object's top-left by stepping back one tile per `CoordinateWidth`
 /// column and per `CoordinateHeights[i]` row, then the bounds carry the
 /// RESOLVED def's `Width`/`Height`. Returns `(x, y, width, height)`; `None`
 /// when the tile-based resolution fails.
 ///
-/// `resolve` is the `GetTileData(Tile)` seam (:5167, the :5196-5261
+/// `resolve` is the `GetTileData(Tile)` seam (:5168, the :5197-5262
 /// overload — the frameX/frameY style decode + the `GetStyleOverride`
 /// hook). That overload is W4-d112's claim (`resolve_tile_def`); this walk
 /// takes it as a parameter so the two land independently and the merge
@@ -650,13 +650,13 @@ pub fn try_get_tile_bounds_with_resolve(
     y: i32,
     resolve: fn(&Tile) -> Option<&'static TileObjectDef>,
 ) -> Option<(i32, i32, i32, i32)> {
-    // :5165-5171 — `bounds = (x, y, 1, 1)`; `GetTileData(tile)` gates. The
+    // :5166-5172 — `bounds = (x, y, 1, 1)`; `GetTileData(tile)` gates. The
     // C# reads `Main.tile[x, y]` unguarded (out-of-bounds throws); the port's
     // `world.tile` returns None instead — documented degradation.
     let tile = world.tile(x, y)?;
     let def = resolve(tile)?;
     let (mut bx, mut by) = (x, y);
-    // :5172-5175 — the frame remainder inside the style cell.
+    // :5173-5176 — the frame remainder inside the style cell.
     let cfw = def.coordinate_full_width();
     let cfh = def.coordinate_full_height();
     // C# never sees a zero divisor (every def is built through `Calculate`
@@ -667,13 +667,13 @@ pub fn try_get_tile_bounds_with_resolve(
     }
     let mut num3 = tile.frame_x as i32 - (tile.frame_x as i32 / cfw) * cfw;
     let mut num4 = tile.frame_y as i32 - (tile.frame_y as i32 / cfh) * cfh;
-    // :5176-5181 — step left one tile per coordinate column.
+    // :5177-5182 — step left one tile per coordinate column.
     let coordinate_width = def.coordinate_width;
     while num3 >= coordinate_width {
         num3 -= coordinate_width;
         bx -= 1;
     }
-    // :5182-5190 — step up one tile per coordinate row (every height, no
+    // :5183-5191 — step up one tile per coordinate row (every height, no
     // early exit — the C# loop runs the full array).
     for h in def.coordinate_heights {
         if num4 >= *h {
@@ -681,7 +681,7 @@ pub fn try_get_tile_bounds_with_resolve(
             by -= 1;
         }
     }
-    // :5191-5193 — the bounds are the object's tile extents.
+    // :5192-5194 — the bounds are the object's tile extents.
     Some((bx, by, def.width, def.height))
 }
 /// `TileObjectData.GetTileData(Tile)` (`TileObjectData.cs:5196-5261`) — the
@@ -706,21 +706,21 @@ pub fn resolve_tile_def(tile: &Tile) -> Option<&'static TileObjectDef> {
     get_tile_data_for_tile(tile)
 }
 
-/// `TileObjectData.CallPostPlacementPlayerHook` (`TileObjectData.cs:5269-5283`)
+/// `TileObjectData.CallPostPlacementPlayerHook` (`TileObjectData.cs:5270-5284`)
 /// — the after-placement hook INVOCATION consumer (W4-d114): resolves
 /// `GetTileData(type, style, data.alternate)`, subtracts the def's `Origin`
 /// when the hook wants processed coordinates, and calls the hook. Returns
 /// `hookResult == badReturn` — the C# quirk verbatim: for the chest
 /// (`badReturn = -1`, `Chest.AfterPlacement_Hook` returns -1 on FAILURE,
 /// `Chest.cs:559-567`) this answers `true` when the hook FAILED. Both C#
-/// call sites (`Player.cs:40144`, `:45816`) ignore the return value.
+/// call sites (`Player.cs:40541`, `:46292`) ignore the return value.
 ///
 /// The `alternate` parameter is part of the C# signature but the body reads
-/// only `data.alternate` (:5271/:5276/:5282) — kept 1:1. Wave A keeps every
+/// only `data.alternate` (:5272/:5276/:5283) — kept 1:1. Wave A keeps every
 /// generated hook body as a documented callback (`hook: None`, see
 /// [`PlacementHook::callback`]), so this answers `false` for every registry
 /// def today; the invocation seam is what the chest/TE tasks wire into.
-/// A negative style throws in C# (:5132-5135); the port degrades to `false`
+/// A negative style throws in C# (:5133-5135); the port degrades to `false`
 /// (the [`check_liquid_placement`] precedent).
 #[allow(unused_variables)]
 pub fn call_post_placement_player_hook(
@@ -736,7 +736,7 @@ pub fn call_post_placement_player_hook(
     if style < 0 {
         return false;
     }
-    // :5271 — `GetTileData(type, style, data.alternate)`.
+    // :5272 — `GetTileData(type, style, data.alternate)`.
     let Some(def) = def_for_tile(kind) else {
         return false;
     };
@@ -762,23 +762,23 @@ pub fn call_post_placement_player_hook_with_def(
     tile_data: &TileObjectDef,
     data: &TileObjectInstance,
 ) -> bool {
-    // :5272-5275 — the `_placementHooks == null` / `hook == null` gates (the
+    // :5273-5276 — the `_placementHooks == null` / `hook == null` gates (the
     // port folds both into `hook: None`).
     let Some(hook_fn) = tile_data.hook_post_place_my_player.hook else {
         return false;
     };
     let hook = tile_data.hook_post_place_my_player;
     let (mut x, mut y) = (tile_x, tile_y);
-    // :5277-5281 — processed coordinates arrive origin-relative.
+    // :5277-5282 — processed coordinates arrive origin-relative.
     if hook.processed_coordinates {
         x -= tile_data.origin.x;
         y -= tile_data.origin.y;
     }
-    // :5282 — `== badReturn`, NOT `!=` (see the doc quirk).
+    // :5283 — `== badReturn`, NOT `!=` (see the doc quirk).
     hook_fn(world, x, y, kind, style, dir, data.alternate) == hook.bad_return
 }
 
-/// `TileObjectData.OriginToTopLeft` (`TileObjectData.cs:5285-5292`) — the
+/// `TileObjectData.OriginToTopLeft` (`TileObjectData.cs:5286-5293`) — the
 /// coordinate helper `Chest.AfterPlacement_Hook` opens with (`Chest.cs:562`):
 /// a resolved def shifts the anchor point back by its `Origin`; an
 /// unregistered kind (or a negative style — the C# throw, degraded like
@@ -800,9 +800,9 @@ pub fn origin_to_top_left(kind: u16, style: i32, base_coords: Point16) -> Point1
 }
 
 /// `TileObjectData.CheckWaterDeath(int type, int style)`
-/// (`TileObjectData.cs:5073-5081`) — the style-indexed liquid-death consumer
+/// (`TileObjectData.cs:5074-5082`) — the style-indexed liquid-death consumer
 /// of `ApplyNaturalObjectRules` (:1847-1851 sets `UsesGlobalLiquidChecks`;
-/// W4-d114 takes the (type, style) overloads, the Tile overloads :5083-5119
+/// W4-d114 takes the (type, style) overloads, the Tile overloads :5084-5120
 /// are W4-e11's). A def that opted out of the global checks answers its own
 /// `WaterDeath`; a natural-object def (or an unregistered kind) answers the
 /// global `Main.tileWaterDeath` table ([`TILE_WATER_DEATH`]). Negative style:
@@ -822,7 +822,7 @@ pub fn check_water_death_for_style(kind: u16, style: i32) -> bool {
 }
 
 /// `TileObjectData.CheckLavaDeath(int type, int style)`
-/// (`TileObjectData.cs:5097-5105`) — the lava twin of
+/// (`TileObjectData.cs:5098-5106`) — the lava twin of
 /// [`check_water_death_for_style`]; the global table is the generated
 /// `TILE_LAVA_DEATH` bitset (`Main.tileLavaDeath`, `Main.cs:7233-8218`).
 pub fn check_lava_death_for_style(kind: u16, style: i32) -> bool {
@@ -1169,12 +1169,12 @@ pub fn breakable_when_placing(kind: u16) -> bool {
     crate::tiledata::SET_BREAKABLE_WHEN_PLACING.has(kind)
 }
 
-/// Membership in [`TILE_HAMMER`] (`Main.tileHammer`, `Main.cs:7204-7207`).
+/// Membership in [`TILE_HAMMER`] (`Main.tileHammer`, `Main.cs:7490-7493`).
 pub fn tile_hammer(kind: u16) -> bool {
     TILE_HAMMER.contains(&kind)
 }
 
-/// Membership in [`TILE_AXE`] (`Main.tileAxe`, `Main.cs:7208-7223`).
+/// Membership in [`TILE_AXE`] (`Main.tileAxe`, `Main.cs:7494-7509`).
 pub fn tile_axe(kind: u16) -> bool {
     TILE_AXE.contains(&kind)
 }
@@ -4355,7 +4355,7 @@ mod tests {
     fn test_DW_1_2_herbs_registered_but_legacy_routed() {
         // The registry slice: all three herb stages resolve (`def_for_tile`),
         // the seed style sub-tiles are reachable, and the `tileAlch` set
-        // drives the legacy routing (`Main.cs:7806-7808`).
+        // drives the legacy routing (`Main.cs:8092-8094`).
         for kind in [82u16, 83, 84] {
             let def = def_for_tile(kind).unwrap();
             assert_eq!(def.kind, kind);

@@ -509,7 +509,7 @@ impl App {
     /// (`SceneState.Update` is its tail, `Main.cs:18096`), so they must run
     /// after `update_world_frame`, not in the update head — otherwise the
     /// world tick reads one frame of stale/early UI state.
-    fn frame_draw_side_state(&mut self) {
+    pub(crate) fn frame_draw_side_state(&mut self) {
         // `DrawInterface`'s layer walk stops at the first layer that returns
         // false (`Main.cs:46094-46098`): layer 8 (`hideUI`, `:47408-47416`) and
         // layer 10 (`CaptureManager.Instance.Active` — the capture-selection

@@ -1,6 +1,6 @@
-//! The `Generate Ice Biome` pass (`WorldGen.cs:12312-12422`, W4-d101 pass
+//! The `Generate Ice Biome` pass (`WorldGen.cs:12354-12464`, W4-d101 pass
 //! 8): the snow column walk that retypes the terrain into the snow biome.
-//! The Reset-side origin draws (`:11378-11414`) live in
+//! The Reset-side origin draws (`:11396-11446`) live in
 //! `pipeline.rs::reset_genvars`; this module walks the rows.
 
 use super::noise::Rng;
@@ -10,7 +10,7 @@ use super::{TILE_ICE, TILE_SNOW};
 use crate::seeds::SeedFlags;
 use crate::world::World;
 
-/// The retype switch (`WorldGen.cs:12361-12373`, `:12400-12412`): dirt 0 /
+/// The retype switch (`WorldGen.cs:12399-12415`, `:12438-12454`): dirt 0 /
 /// grass 2 / corrupt grass 23 / clay 40 / sand 53 → snow 147, stone 1 →
 /// ice 161, and a dirt wall 2 → snow wall 40. The C# reads `.type`/`.wall`
 /// WITHOUT an active check — an inactive cell's stored kind retypes too;
@@ -29,40 +29,40 @@ fn retype(world: &mut World, x: i32, y: i32) {
     }
 }
 
-/// The pass body (`WorldGen.cs:12312-12422`). `snowTop = worldSurface`;
+/// The pass body (`WorldGen.cs:12354-12464`). `snowTop = worldSurface`;
 /// the solid retype runs to `num = lavaLine - Next(160, 200)`, the fringe
 /// drip (the `num5` random-depth walk) below it down to
 /// `num2 = lavaLine` (remix: `maxTilesY - 250`, a SECOND `Next(160, 200)`
-/// draw — the first always fires, `:12318` vs `:12323`). Per row: the two
+/// draw — the first always fires, `:12360` vs `:12365`). Per row: the two
 /// drift draws, the i>0 averaging with the previous row's stored bounds
 /// (C# int division truncates toward zero — Rust's `/` matches), the
 /// dungeon-side bias `Next(4)` (`++` when the rolled side is Right, `--`
 /// otherwise — the side follows `gv.dungeon_location`), then the
 /// per-column retype. Publishes `snowMinX/snowMaxX/snowBottom` for d102's
-/// Slush sweep (`:14697`).
+/// Slush sweep (`:14767`).
 pub(crate) fn pass_ice_biome(world: &mut World, gv: &mut GenVars, rng: &mut Rng, layers: &Layers) {
     let height = world.height;
     let remix = world.seeds.contains(SeedFlags::REMIX);
-    gv.snow_top = layers.world_surface as i32; // `:12317`
+    gv.snow_top = layers.world_surface as i32; // `:12359`
     // The C# allocates the row arrays at maxTilesY in Reset
-    // (`WorldGen.cs:11178-11179`); the port sizes them here when unset.
+    // (`WorldGen.cs:11204-11205`); the port sizes them here when unset.
     if gv.snow_min_x.len() != height as usize {
         gv.snow_min_x = vec![0; height as usize];
         gv.snow_max_x = vec![0; height as usize];
     }
-    let mut num = gv.lava_line - rng.range(160, 200); // `:12318`
+    let mut num = gv.lava_line - rng.range(160, 200); // `:12360`
     let mut num2 = gv.lava_line;
     if remix {
         num2 = height - 250;
-        num = num2 - rng.range(160, 200); // `:12323` — the second draw
+        num = num2 - rng.range(160, 200); // `:12365` — the second draw
     }
     let mut num3 = gv.snow_origin_left;
     let mut num4 = gv.snow_origin_right;
     let mut num5 = 10;
-    // The dungeon-side bias (`:12338-12350`): one `Next(4)` per row; on a
+    // The dungeon-side bias (`:12375-12392`): one `Next(4)` per row; on a
     // hit the rolled side nudges both bounds (Right `++`, Left/None `--`).
     // The port's dungeon rides `gv.dungeon_location`; the C# compare is
-    // `dungeonSide >= DungeonSide.Right` (Right = 1, `DungeonSide.cs:13-15`).
+    // `dungeonSide >= DungeonSide.Right` (Right = 1, `DungeonSide.cs:5-9`).
     let dungeon_side = if gv.dungeon_location > world.width / 2 { 1 } else { -1 };
     for i in 0..=num2 - 140 {
         num3 += rng.range(-4, 4);
@@ -86,7 +86,7 @@ pub(crate) fn pass_ice_biome(world: &mut World, gv: &mut GenVars, rng: &mut Rng,
             if i < num {
                 retype(world, j, i);
             } else {
-                // The fringe drip (`:12377-12393`): the depth walk with
+                // The fringe drip (`:12417-12436`): the depth walk with
                 // its two nested 1-in-3 widenings and the 0..50 clamps.
                 num5 += rng.range(-3, 4);
                 if rng.range(0, 3) == 0 {
@@ -106,7 +106,7 @@ pub(crate) fn pass_ice_biome(world: &mut World, gv: &mut GenVars, rng: &mut Rng,
             }
         }
         if gv.snow_bottom < i {
-            gv.snow_bottom = i; // `:12416-12419`
+            gv.snow_bottom = i; // `:12458-12461`
         }
     }
 }
@@ -147,7 +147,7 @@ mod tests {
 
     /// The walk retypes the band into snow/ice, converts the dirt walls,
     /// and publishes the row bounds + snowTop/snowBottom
-    /// (`WorldGen.cs:12317`, `:12351-12352`, `:12416-12419`).
+    /// (`WorldGen.cs:12359`, `:12393-12394`, `:12458-12461`).
     #[test]
     fn the_ice_walk_retypes_and_publishes_the_snow_bounds() {
         let (mut world, mut gv, layers) = canvas();

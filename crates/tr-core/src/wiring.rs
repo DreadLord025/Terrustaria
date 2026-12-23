@@ -1204,7 +1204,9 @@ impl Wiring {
     /// 42-49`): snapshot the pressed keys and `MoveAwayFrom` each for that
     /// player only — plates held by someone else stay down without a poke.
     pub fn release_player_plates(&mut self, world: &mut World, player: u8) {
-        let keys: Vec<(i32, i32)> = self.pressure_plates_pressed.keys().copied().collect();
+        // `PressurePlatesPressed.Keys.ToArray()` enumerates the dictionary in
+        // slot order; the removals free slots in that same order.
+        let keys: Vec<(i32, i32)> = self.plate_slots.iter().flatten().copied().collect();
         for (i, j) in keys {
             self.release_plate_for(world, i, j, player);
         }

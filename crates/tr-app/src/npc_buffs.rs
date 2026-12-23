@@ -2475,6 +2475,21 @@ mod tests {
         }
     }
 
+    /// c2706: `53 AddNpcBuff` carries a `u16` id; an out-of-range id must be
+    /// dropped before `buff_immune[type]` (port-only guard like buffs.rs),
+    /// with no buff applied and no queued net send.
+    #[test]
+    fn add_buff_rejects_out_of_range_ids_without_panicking() {
+        let mut b = NpcBuffs::for_kind(NpcKind::Zombie);
+        for bad in [0, BUFF_ID_COUNT as i32, u16::MAX as i32] {
+            b.add_buff(bad, 60);
+        }
+        assert!(b.buff_type.iter().all(|&t| t == 0));
+        assert!(b.buff_time.iter().all(|&t| t == 0));
+        assert!(b.take_net_sends().is_empty());
+        assert!(b.take_client_sends().is_empty());
+    }
+
     #[test]
     fn dw_3_5_accelerate_poisons_doubles_the_boostable_part() {
         // NPC.cs:92965-92972 — num2 = loss - boosted + boosted*2; AddPoison,

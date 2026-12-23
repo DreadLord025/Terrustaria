@@ -52,21 +52,26 @@ mod buff_effects_misc;
 // stay compiled.
 mod buff_effects_summons;
 mod buff_effects_orbs;
-// `buff_effects_potions_sets` (S1-E-7 wave C second block, c17) is RETIRED:
-// its potion/armor-set tier arms are the duplicate `buff_effects_orbs.rs` /
-// `buff_effects_boosters.rs` implementations already routed live from
-// `buff_frame_wiring.rs:39-47` (`Player.cs:10318-10461`). The file stays on
-// disk uncompiled so `anchors.txt:1105/1766` keep resolving.
+// `buff_effects_potions_sets` (S1-E-7 wave C second block, c17) is a
+// test-only census: its potion/armor-set tier arms are the duplicate
+// `buff_effects_orbs.rs` / `buff_effects_boosters.rs` implementations
+// already routed live from `buff_frame_wiring.rs:39-47`
+// (`Player.cs:10318-10461`), so it is gated to `cfg(test)` like
+// `buff_effects_tail` (its witnesses run, the dead table stays out of the
+// production build) and the file stays on disk so the `anchors.txt:1105/1766`
+// rows keep resolving.
+#[cfg(test)]
+mod buff_effects_potions_sets;
 mod buff_effects_status;
 mod buffs;
 mod buff_effects_accessory;
 mod buff_effects_boosters;
-// `buff_effects_tail` (S1-E-7 wave H) is census-only: a repo-wide grep finds
-// no production caller of `apply_tail_effect_arm`, and the live 396/62 owners
-// are `buff_effects_boosters.rs::apply_booster_effect_arm` (routed from
-// `buff_frame_wiring.rs:280`). Gated to `cfg(test)` so the 40-id census tests
-// still run while the dead table stays out of the production build; the
-// `anchors.txt:1235/1770` rows keep resolving because the file stays on disk.
+// `buff_effects_tail` (S1-E-7 wave H) is census-only: the dead accumulator and
+// duplicate 396/62 arms were removed (audit 4), and the live 396/62 owners are
+// `buff_effects_boosters.rs::apply_booster_effect_arm` (routed from
+// `buff_frame_wiring.rs`'s `matches!(buff, 192 | 321 | 396 | 62)` arm). Gated
+// to `cfg(test)` so the 40-id `TAIL_CENSUS` ownership witness still runs while
+// the file stays on disk for the `anchors.txt` rows (`pub const TAIL_CENSUS`).
 #[cfg(test)]
 mod buff_effects_tail;
 mod buff_frame_wiring;

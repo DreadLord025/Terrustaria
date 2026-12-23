@@ -667,9 +667,12 @@ mod tests {
             world.creation_time, job.created.creation_time,
             "the saved CreationTime is the pre-spawn stamp, not the worker tail"
         );
+        // Both stamps are compared as their stored UTC ticks (the kind bits
+        // masked off): the created stamp is Local-kind and `from_binary_ticks`
+        // adds the host offset, while `before` is Utc-kind.
+        let utc_ticks = |binary: i64| binary & !(0xC000_0000_0000_0000u64 as i64);
         assert!(
-            tr_core::clock::from_binary_ticks(job.created.creation_time)
-                >= tr_core::clock::from_binary_ticks(before),
+            utc_ticks(job.created.creation_time) >= utc_ticks(before),
             "the stamp was taken after the pre-spawn clock read"
         );
         assert_eq!(world.unique_id, job.created.unique_id);

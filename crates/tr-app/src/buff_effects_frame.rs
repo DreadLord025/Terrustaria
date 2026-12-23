@@ -334,16 +334,21 @@ mod tests {
     #[test]
     fn s1_e_7f_soul_drain_refreshes_every_tick() {
         // The C# re-grants per tick while the counter runs; AddBuff's
-        // existing-buff branch keeps the max (2), never stacks.
+        // existing-buff branch keeps the max (2), never stacks, and the same
+        // tick's `:9948` decrement (`tick_new_head_grants`) leaves the steady
+        // end-of-tick timer at 1, not 2. Drive the live order: timer head
+        // (`:9940-9949`) first, then the head grant + owed tick.
         let mut c = ctx();
         c.soul_drain = 1;
         let mut slots = BuffSlots::default();
         let mut s = FrameState::default();
         for _ in 0..5 {
+            slots.update_buffs_tick();
             let _ = run_buff_frame(&c, &mut slots, &mut s);
+            tick_new_head_grants(&mut slots, true, false);
         }
         let i = slots.find_buff_index(151).unwrap();
-        assert_eq!(slots.buff_time[i], 2, "the 2-tick pin, not 10");
+        assert_eq!(slots.buff_time[i], 1, "steady end-of-tick timer: 2 granted, 1 after :9948");
     }
 
     // ---- UpdateStarvingState (:12228-12258) ------------------------------

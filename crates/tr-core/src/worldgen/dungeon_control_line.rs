@@ -1,4 +1,4 @@
-//! The `DungeonControlLine` (`GameContent/Biomes/DungeonControlLine.cs:9-285`)
+//! The `DungeonControlLine` (`GameContent/Biomes/DungeonControlLine.cs:9-382`)
 //! paint/query half now lives in [`super::dither_snake`] — the WIRED
 //! `apply_dither_snake_pass` (`pipeline.rs`: `gv.dither_snakes =
 //! dither_snake::apply_dither_snake_pass(...)`). This module only carries the

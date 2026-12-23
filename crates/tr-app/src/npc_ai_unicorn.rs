@@ -13,7 +13,7 @@
 //! (`:63613-63618`) and the rotation tail (`:63668-63672`).
 //!
 //! RNG (`Main.rand` rides the `UpdateNPCs` stream —
-//! `Main.cs:17767-17769`'s `SwapRandom("UpdateNPCs")` around
+//! `Main.cs:18047-18049`'s `SwapRandom("UpdateNPCs")` around
 //! `NPC.UpdateNPC`): the machine's only draws are the Horseman's
 //! gallop-dust arm (`NPC.cs:63175-63187`: `Next(3)`, then the two
 //! `NextFloat()` position jitters) and its 480-tick pumpkin lob
@@ -86,15 +86,17 @@ fn tile_or_blank(world: &World, x: i32, y: i32) -> Tile {
     world.tile(x, y).copied().unwrap_or_default()
 }
 
-/// The player slot `Main.player[this.target]` reads (`NPC.cs:63211`).
-/// `SetDefaults`' `ClearTarget` sets 255 (`NPC.cs:42924-42927`); the port
-/// has one session player at slot 0 and `target_closest` picks it on the
-/// machine's first tick, so a still-255 target reads the session player
-/// (documented in ANALYSIS — the C# would index the inactive slot-255
-/// dummy at the world origin for exactly that first tick).
-fn target_player<'a>(npc: &Npc, player: &'a Player) -> &'a Player {
-    let _ = npc.target;
-    player
+/// The player slot `Main.player[this.target]` reads (`NPC.cs:63211-63217`).
+/// `ClearTarget` sets 255 (`NPC.cs:43407-43410`) and `Main.player` is the
+/// 256-slot array (`Main.cs:1834`), so a `target` other than the port's
+/// tracked session player at slot 0 reads the inactive slot-255 dummy at
+/// the world origin (stock 20x42 box, every flag false — `npc_target::NO_TARGET`).
+fn target_slot(npc: &Npc, player: &Player) -> TargetCandidate {
+    if npc.target == 0 {
+        crate::npc_target::session_candidate(player)
+    } else {
+        crate::npc_target::NO_TARGET
+    }
 }
 
 /// W4-f42 — the session-player `TargetCandidate` (the inline shape the
@@ -308,7 +310,7 @@ pub(crate) fn unicorn_step_with_dust(
     }
     // `:63198-63209` — the 300 cap, the justHit reset (the ONE-TICK
     // `Npc::just_hit` strike flag — armed by every accepted hit, cleared
-    // once per NPC update, `NPC.cs:6467`/`:91755`; NOT the ~11-tick
+    // once per NPC update, `NPC.cs:91624`/`:91755`; NOT the ~11-tick
     // `hurt_cd` cooldown), the netUpdate at exactly 30.
     if npc.ai[3] > num * num2 {
         npc.ai[3] = 0.0;
@@ -323,8 +325,8 @@ pub(crate) fn unicorn_step_with_dust(
     // num7 to the player's TOP (`position.Y`, not Centre.Y — verbatim),
     // num8 the Euclidean length; inside 200 px a moving NPC clears the
     // stuck counter.
-    let p = target_player(npc, player);
-    let pcx = p.x + crate::player::WIDTH * 0.5;
+    let p = target_slot(npc, player);
+    let pcx = p.x + p.width as f32 * 0.5;
     let cx = npc.x + w * 0.5;
     let cy = npc.y + h * 0.5;
     let num6 = pcx - cx;
@@ -341,7 +343,7 @@ pub(crate) fn unicorn_step_with_dust(
         // one-sided tests live in a block so the `<`/`>` comparisons
         // never parse as const generics.
         let ncx = npc.x + (w as i32 / 2) as f32;
-        let pcx_int = p.x + (crate::player::WIDTH as i32 / 2) as f32;
+        let pcx_int = p.x + (p.width / 2) as f32;
         if (ncx < pcx_int && npc.vx > 0.0) || (ncx > pcx_int && npc.vx < 0.0) {
             npc.vy -= 4.0;
         }
@@ -368,7 +370,7 @@ pub(crate) fn unicorn_step_with_dust(
     // session player IS the target (the `zone_desert` pre-stamp).
     if tumbler && !npc.zone_desert {
         let num9 = npc.facing;
-        let cand = cand_of(p, npc.kind);
+        let cand = cand_of(player, npc.kind);
         target_closest(npc, world, &[cand], true, 26, 0);
         if !npc.zone_desert {
             npc.encourage_despawn(10);
@@ -794,6 +796,28 @@ mod tests {
         assert!(n.ai[3] >= before + 2.0, "the turn arms both increments");
     }
 
+    /// The target slot (`NPC.cs:63211-63217`): the `ClearTarget` sentinel
+    /// 255 reads the inactive slot-255 dummy at the origin (`Main.cs:1834`),
+    /// NOT the session player — a 255-target hound beside the player does
+    /// not take the <200 px counter clear.
+    #[test]
+    fn s1_f_13b2_target_255_reads_the_origin_dummy_not_the_session_player() {
+        let w = ground();
+        let p = player_at(&w, 60.0, 99.0);
+        let mut n = grounded(NpcKind::Hellhound, &w, 60.0, 1);
+        n.target = 255;
+        n.ai[3] = 10.0;
+        n.vx = 1.0;
+        n.unicorn_stuck_x = n.x - 5.0; // moved: the frozen-x term is off
+        n.old_target = 0;
+        n.old_direction = 1;
+        n.old_direction_y = 1;
+        let mut rng = UnifiedRandom::new(0);
+        unicorn_step(&mut n, &w, &p, &mut rng);
+        assert_eq!(n.ai[3], 10.0, "the origin dummy is >200 px away: no clear");
+        assert_eq!(n.target, 0, "TargetClosest lands on the session player");
+    }
+
     /// The walk core's per-type rows (`:63381-63433` + `:63466-63488`):
     /// the Horseman accelerates 0.07/tick to the 6 cap with the 0.95
     /// turnaround damping; the Hellhound nudges 0.1 inside ±3 then rides
@@ -1125,17 +1149,21 @@ mod tests {
             n.frame = 5;
             n.local_ai[0] = 0.0; // keep the lob shut
             let gate = witness.next_max(3);
+            // The dust queue site sits before the walk core, so its payload
+            // reads the PRE-step body (`NPC.cs:63177-63181`).
+            let (x0, y0, vx0, vy0) = (n.x, n.y, n.vx, n.vy);
             unicorn_step(&mut n, &w, &p, &mut rng);
             if gate != 0 {
                 let jx = witness.next_float() * 60.0;
                 let jy = witness.next_float() * 8.0;
-                let _d = n.wants_gallop_dust.pop().expect("the spawn queued");
+                let d = n.wants_gallop_dust.pop().expect("the spawn queued");
                 let (bw, bh) = n.size();
-                // The queued position rides the POST-tick body (the
-                // queue site reads pre-walk values; the machine moved
-                // the body after) — pin the jitter shape instead: the
-                // spawn exists and its velocity is the pre-dust body's.
-                let _ = (jx, jy, bw, bh);
+                // `Bottom + (-30, -8) + (NextFloat()*60, NextFloat()*8)` on the
+                // pre-step body, and the body's velocity (`NPC.cs:63177-63181`).
+                assert_eq!(d.x, x0 + bw * 0.5 - 30.0 + jx, "the dust x jitter");
+                assert_eq!(d.y, y0 + bh - 8.0 + jy, "the dust y jitter");
+                assert_eq!(d.vx, vx0, "the dust rides the pre-step vx");
+                assert_eq!(d.vy, vy0, "the dust rides the pre-step vy");
                 spawned = true;
                 break;
             } else {
@@ -1164,7 +1192,11 @@ mod tests {
         }
         assert!(hd.wants_hostile_shot_ai.is_empty(), "the Hellhound lobs nothing");
         assert!(hd.wants_gallop_dust.is_empty(), "the Hellhound spawns no dust");
-        assert_eq!(rng.next(), witness.next(), "the Hellhound drew from the stream");
+        assert_eq!(
+            rng.next(),
+            witness.next(),
+            "the Hellhound must draw nothing from the stream"
+        );
         // The Horseman on row 5: the band is entered — the gate ALWAYS
         // fires and the taken branch adds the two jitter NextFloats
         // (x then y, `NPC.cs:63179-63181`).

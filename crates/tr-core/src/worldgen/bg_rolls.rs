@@ -19,7 +19,7 @@
 //! * the [`boot_reroll_backgrounds`] helper (the `Main.cs:6879-6888` boot
 //!   sequence) draws on the bare-`Main.rand` stand-in
 //!   ([`crate::unified_random::UnifiedRandom`]) — helper only, no production
-//!   caller yet (`App::new` inlines just the cave leg, A9-5).
+//!   caller yet (`App::new` does not replay the boot roll at all, A9-5).
 //!
 //! No global state, no side effects: the `World` writes the vanilla does
 //! (`setBG`, `Main.treeX`/…) are the caller's job, kept out so the rolls stay

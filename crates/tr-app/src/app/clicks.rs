@@ -5006,7 +5006,7 @@ impl App {
 
     /// `UIDebugLoadoutsList`'s clicks (W4-d85 row 8) — the commands list's
     /// twin: Back closes, a row applies the loadout
-    /// (`UIDebugLoadoutItem.LeftClick`, `:143-148`), the search box opens
+    /// (`UIDebugLoadoutItem.LeftClick`, `:149-154`), the search box opens
     /// the keyboard.
     pub(crate) fn handle_debug_loadouts_clicks(&mut self) {
         if !self.debug_loadouts_open || (!self.ui_left_press && !self.ui_right_press) {
@@ -5089,7 +5089,7 @@ impl App {
                 self.debug_loadouts_scroll_drag = drag;
             }
             ui::debug_loadouts::Click::Row(i) => {
-                // `LeftClick` (`UIDebugLoadoutItem.cs:143-148`): close,
+                // `LeftClick` (`UIDebugLoadoutItem.cs:149-154`): close,
                 // `Loadout.Apply(Main.LocalPlayer)`, the Command-color
                 // notice.
                 let entry = self.debug_loadouts[i].clone();
@@ -12649,9 +12649,13 @@ mod tests {
 
     /// DW-3.1 — LootAll on a world chest drains it into the player: the
     /// coins ride the coin rows first (`Player.GetItem`'s isACoin arm,
-    /// `Player.cs:39719-39733`), the overflow stays in the chest with the
-    /// vault disabled (`LootAllFromBank`'s default settings — the port's
-    /// `void_vault_enabled` gates `CanGoIntoVoidVault`).
+    /// `Player.cs:39719-39789`, `:39729-39733`), the overflow stays in the
+    /// chest because the port's `void_vault_enabled` gates `CanGoIntoVault`.
+    /// A world chest (`player.chest > -1`) takes
+    /// `GetItemSettings.LootAllFromChest` (`CanGoIntoVoidVault = true`,
+    /// `GetItemSettings.cs:11`, `ChestUI.cs:392`); `LootAllFromBank` (the
+    /// default, `CanGoIntoVoidVault = false`) is only for the banks
+    /// (`chest < 0`).
     #[test]
     fn test_DW_3_1_loot_all_drains_a_world_chest_coins_first_and_keeps_overflow() {
         let mut app = stocked_chest_app(vec![slot(9, 5), slot(71, 50), slot(3, 500)]);
@@ -12686,7 +12690,7 @@ mod tests {
     }
 
     /// S1-H-8 — the Sort button (id 4) runs `ItemSorting.SortChest`
-    /// (`ChestUI.cs:304-306`) over the open world chest: the layer engine
+    /// (`ChestUI.cs:299-301`) over the open world chest: the layer engine
     /// reorders the slots so the `Weapons - Melee` sword sorts before the
     /// `Last - Tiles (Common)` block, compacting into the low slots.
     #[test]
@@ -12705,7 +12709,7 @@ mod tests {
     }
 
     /// DW-3.1 — with the void vault enabled (`IsVoidVaultEnabled`,
-    /// `Player.cs:24550-24553`) the overflow fills the vault first
+    /// `Player.cs:3887-3896`) the overflow fills the vault first
     /// (`GetItem`'s per-item last resort, `Player.cs:39784-39787`).
     #[test]
     fn test_DW_3_1_loot_all_overflow_fills_the_void_vault_when_enabled() {
@@ -12738,8 +12742,8 @@ mod tests {
 
     /// DW-3.2 — DepositAll on a world chest = MoveCoins + the rows 49..=10
     /// descending scan, the favorited rows stay, the leftovers park in the
-    /// first empty slot (`ChestUI.cs:540-659`). A coin-less chest is the
-    /// `:1048-1051` MoveCoins no-op — the coin rows stay put and the grid
+    /// first empty slot (`ChestUI.cs:536-655`). A coin-less chest is the
+    /// `:1044-1047` MoveCoins no-op — the coin rows stay put and the grid
     /// stacks park as plain stacks; with a coin in the chest the pre-pass
     /// consolidates into it.
     #[test]
@@ -12760,7 +12764,7 @@ mod tests {
         assert_eq!(chest[0].count, 700, "the wood merged");
         assert!(
             !chest.iter().any(|s| s.kind == 72),
-            "no consolidation into a coin-less chest (`:1048-1051`)"
+            "no consolidation into a coin-less chest (`:1044-1047`)"
         );
         assert!(
             chest.iter().any(|s| s.kind == 71 && s.count == 100),
@@ -12793,12 +12797,12 @@ mod tests {
         assert_eq!(app.inventory[20].count, 0);
         assert_eq!(app.inventory[30].count, 0);
         // The descending order: one free slot — row 40 scans before row 20
-        // (`ChestUI.cs:563`'s `for num = 49; num >= 10; num--`).
+        // (`ChestUI.cs:559`'s `for num = 49; num >= 10; num--`).
         let mut slots = vec![slot(3, 9999); DEFAULT_MAX_ITEMS as usize - 1];
         slots.push(EMPTY_SLOT);
         let mut app = stocked_chest_app(slots);
-        app.inventory[20] = slot(41, 1); // the torch: scanned last
-        app.inventory[40] = slot(43, 5); // the arrows: scanned first
+        app.inventory[20] = slot(41, 1); // Flaming Arrow (41): scanned last
+        app.inventory[40] = slot(43, 5); // Suspicious Looking Eye (43): scanned first
         ready_buttons(&mut app);
         app.mouse_pos = Vec2::new(510.0, 326.0);
         app.ui_left_press = true;
@@ -12812,8 +12816,8 @@ mod tests {
     }
 
     /// DW-3.3 — QuickStack on a world chest performs NO MoveCoins and only
-    /// merges types the chest already holds (`ChestUI.cs:661-825` — the
-    /// MoveCoins arms :670-685 cover the bank kinds only).
+    /// merges types the chest already holds (`ChestUI.cs:657-821` — the
+    /// MoveCoins arms :666-681 cover the bank kinds only).
     #[test]
     fn test_DW_3_3_quick_stack_world_merges_only_held_types_without_move_coins() {
         let mut app = stocked_chest_app(vec![slot(9, 100)]);
@@ -12837,9 +12841,9 @@ mod tests {
     }
 
     /// DW-3.3 — the bank regression: the bank QuickStack keeps its MoveCoins
-    /// pre-pass (`ChestUI.cs:670-685`) — with a coin in the bank it pulls the
+    /// pre-pass (`ChestUI.cs:666-681`) — with a coin in the bank it pulls the
     /// player's coins and consolidates into the bank's coin slot; with a
-    /// coin-less bank it is the `:1048-1051` no-op and nothing moves.
+    /// coin-less bank it is the `:1044-1047` no-op and nothing moves.
     #[test]
     fn test_DW_3_3_quick_stack_bank_keeps_the_move_coins_pre_pass() {
         let mut app = bank_app();
@@ -12861,7 +12865,7 @@ mod tests {
         assert_eq!(bank[2].count, 0);
         assert_eq!(app.inventory[20].count, 0);
         assert_eq!(app.inventory[22].count, 0, "the grid coins drained");
-        // The coin-less bank: the pre-pass is the `:1048-1051` no-op — the
+        // The coin-less bank: the pre-pass is the `:1044-1047` no-op — the
         // player's coins stay put.
         let mut app = bank_app();
         app.player.as_mut().unwrap().banks[0][0] = slot(9, 100);
@@ -12883,7 +12887,7 @@ mod tests {
     }
 
     /// DW-3.4 — Restock from a world chest fills unprefixed demanded stacks
-    /// only (`ChestUI.cs:871-995`); prefixed chest stacks never move
+    /// only (`ChestUI.cs:867-991`); prefixed chest stacks never move
     /// (:917's `prefix != 0` gate).
     #[test]
     fn test_DW_3_4_restock_fills_unprefixed_demanded_stacks_only() {
@@ -12994,13 +12998,22 @@ mod tests {
         assert_eq!(app.settings.stack_to_chests_mode, 1, "the mode cycled");
         assert_eq!(app.audio.played_count(), before + 1, "`PlaySound(10)` (`:42952`)");
         // The sort button's left press (534, 244) runs SortInventory + sound 12.
-        app.inventory[11] = slot(2, 30);
-        app.inventory[12] = slot(9, 20);
+        // Seed the storage rows in reverse name order: `Last - Tiles (Common),
+        // Walls` sorts by item name (`ItemSorting.cs:1078-1095`), so "Dirt
+        // Block" (2) must land ahead of "Wood" (9) and both compact into the
+        // first storage rows (10, 11).
+        app.inventory[11] = slot(9, 20);
+        app.inventory[12] = slot(2, 30);
         app.mouse_pos = Vec2::new(540.0, 250.0);
         let before = app.audio.played_count();
         app.ui_left_press = true;
         app.handle_inventory_clicks();
         assert_eq!(app.audio.played_count(), before + 1, "`PlaySound(12)` (`:42985`)");
+        assert_eq!(app.inventory[10].kind, 2, "the Dirt Block sorted first");
+        assert_eq!(app.inventory[10].count, 30);
+        assert_eq!(app.inventory[11].kind, 9, "the Wood followed it");
+        assert_eq!(app.inventory[11].count, 20);
+        assert_eq!(app.inventory[12], EMPTY_SLOT, "the old tail slot was cleared");
     }
 
     /// c0815/c0816/c0817 — Quick Stack All must skip a favourited Void Vault
@@ -13096,10 +13109,10 @@ mod tests {
     }
 
     /// DW-3.6 — the bank DepositAll call site gains the MoveCoins pre-pass
-    /// per `ChestUI.cs:543-562` (it runs for every container kind): with a
+    /// per `ChestUI.cs:541-557` (it runs for every container kind): with a
     /// coin in the bank the scattered coins consolidate into the bank on
-    /// deposit; with a coin-less bank the pre-pass is the `:1048-1051`
-    /// no-op — the grid stacks park as plain stacks (:563-655) and the coin
+    /// deposit; with a coin-less bank the pre-pass is the `:1044-1047`
+    /// no-op — the grid stacks park as plain stacks (:559-655) and the coin
     /// rows stay put.
     #[test]
     fn test_DW_3_6_bank_deposit_all_consolidates_coins_into_the_bank() {
@@ -13160,7 +13173,7 @@ mod tests {
     }
 
     /// Dirty — a chest holding only coin types merges nothing on QuickStack
-    /// (the coin exclusion rides the target side, `ChestUI.cs:703-714`), and
+    /// (the coin exclusion rides the target side, `ChestUI.cs:699-710`), and
     /// no MoveCoins runs for a world chest.
     #[test]
     fn quick_stack_with_a_chest_holding_only_coins_merges_nothing() {
@@ -13244,8 +13257,17 @@ mod tests {
         );
         let (pw, ph) = app.screen_size();
         let (sw, sh) = app.hud_screen_size();
-        assert_eq!(sw, (pw / scale) as i32 as f32);
-        assert_eq!(sh, (ph / scale) as i32 as f32);
+        // `SetZoom_Scaled` multiplies by the f32 reciprocal (`1f / UIScale`),
+        // not a division (`PlayerInput.cs:2539`, `:2579-2586`).
+        assert_eq!(sw, (pw * inv) as i32 as f32);
+        assert_eq!(sh, (ph * inv) as i32 as f32);
+        // The 1920x1080 @ UIScale 1.2 case where the two formulas diverge by
+        // one pixel in f32: C# lands on 1600x900, a division on 1599x899.
+        assert_eq!(
+            App::hud_scaled_screen(1920.0, 1080.0, 1.2),
+            (1600.0, 900.0),
+            "1920x1080 at UIScale 1.2 truncates to 1600x900"
+        );
     }
 
     /// Confirm P1 witness: the Settings button's per-frame layout (the same
@@ -13314,7 +13336,7 @@ mod tests {
         assert!(!app.ui_left_press, "the press was consumed");
     }
 
-    /// W4-d85 row 8 — `UIDebugLoadoutItem.LeftClick` (`:143-148`): the row
+    /// W4-d85 row 8 — `UIDebugLoadoutItem.LeftClick` (`:149-154`): the row
     /// click closes, applies the loadout to the player and appends the
     /// Command-color notice.
     #[test]
@@ -15461,7 +15483,7 @@ mod tests {
         assert_eq!((p.vx, p.vy), (0.0, 0.0), "velocity zeroed (`:37988-37989`)");
     }
 
-    /// The cooldown decays once per frame (`Main.cs:17048-17051`) and never
+    /// The cooldown decays once per frame (`Main.cs:17323-17326`) and never
     /// below zero.
     #[test]
     fn team_cooldown_decays_per_frame() {
@@ -15480,7 +15502,7 @@ mod tests {
     }
 
     /// The icons are inert while the gates are closed (`Main.netMode != 1`
-    /// without the pin, `Main.cs:2909`).
+    /// without the pin, `Main.cs:3121`).
     #[test]
     fn pvp_click_is_inert_without_the_gates() {
         let mut app = inv_app();
@@ -15535,24 +15557,36 @@ mod tests {
         // An equipped-armour cell (ctx 8, index 0).
         app.mouse_pos = equip_mouse(&app, 0, 8, 0);
         assert!(app.mouse_interface_now(), "the armour column blocks world use");
-        // A page tab (`Main.DrawPageIcons`).
+        // A page tab (`Main.DrawPageIcons`). The harness loads no atlas, so
+        // seed the native 22x18 tab sheets as `page_tab_click_switches_the_equipment_page`
+        // does, otherwise `page_tab_sizes` is all zeros and the hit test can
+        // never fire.
+        for i in [2usize, 4, 8] {
+            app.lookups.page_icons[i] = Some(tr_render::SheetRect {
+                x: 0,
+                y: 0,
+                width: 22,
+                height: 18,
+                plain_frame: (0, 0),
+            });
+        }
         let (sw, _) = app.screen_size();
+        let tab_mouse = Vec2::new(
+            ui::chrome::page_tab_x(sw, 1) + 4.0,
+            174.0 + app.main_m_h() - 30.0,
+        );
         let tab = ui::chrome::page_tab_hit(
             Vec2::new(sw, app.screen_size().1),
             174.0 + app.main_m_h() - 32.0,
-            Vec2::new(ui::chrome::page_tab_x(sw, 1) + 4.0, 174.0 + app.main_m_h() - 30.0),
+            tab_mouse,
             (0, 0),
             false,
             ui::chrome::page_tab_sizes(&app.lookups),
             false,
         );
-        if tab.is_some() {
-            app.mouse_pos = Vec2::new(
-                ui::chrome::page_tab_x(sw, 1) + 4.0,
-                174.0 + app.main_m_h() - 30.0,
-            );
-            assert!(app.mouse_interface_now(), "the page tabs block world use");
-        }
+        assert!(tab.is_some(), "the middle tab hit box is live");
+        app.mouse_pos = tab_mouse;
+        assert!(app.mouse_interface_now(), "the page tabs block world use");
         // A blank point outside every interface surface.
         app.mouse_pos = Vec2::new(300.0, 500.0);
         assert!(!app.mouse_interface_now(), "empty world space stays free");
@@ -15622,9 +15656,12 @@ mod tests {
     }
 
     /// Right-press the grid's first cell with a single `kind` in it —
-    /// `RightClick`'s `:1689-1696` arm.
+    /// `RightClick`'s paced-pickup arm (`:1678-1691`).
     fn right_click_grid0(kind: u16) -> App {
         let mut app = inv_app();
+        // Seed a NON-zero selection so `SwapEquip`'s `Main.EquipPageSelected`
+        // reset (`ItemSlot.cs:3308`, `:3318-3356`, `:3374`) is observable.
+        app.equip_page_selected = 2;
         app.inventory[0] = slot(kind, 1);
         app.mouse_pos = INV_SLOT_0;
         app.ui_right_press = true;
@@ -15632,25 +15669,26 @@ mod tests {
         app
     }
 
-    /// `SwapEquip`'s arm ladder (`ItemSlot.cs:3291-3358`) through the grid
+    /// `SwapEquip`'s arm ladder (`ItemSlot.cs:3295-3384`) through the grid
     /// right-click, and `Main.EquipPageSelected` following the item.
     #[test]
     fn s1_h_5_right_click_swaps_the_equipment_rows() {
         let a = right_click_grid0(89);
         assert_eq!(a.equip.armor[0], slot(89, 1), "helmet -> armor[0]");
         assert_eq!(a.inventory[0].count, 0, "the grid cell emptied");
-        assert_eq!(a.equip_page_selected, 0, "`:3296`");
+        assert_eq!(a.equip_page_selected, 0, "`:3374` ArmorSwap reset the page");
 
         let a = right_click_grid0(1007);
         assert_eq!(a.equip.dye[0], slot(1007, 1), "dye -> dye[0]");
-        assert_eq!(a.dye_swap_counter, 1, "`:3564` advanced");
+        assert_eq!(a.dye_swap_counter, 1, "`:3589` advanced");
+        assert_eq!(a.equip_page_selected, 0, "`:3308` DyeSwap reset the page");
 
         let a = right_click_grid0(84);
         assert_eq!(a.equip.misc_equips[4], slot(84, 1), "grapple -> misc[4]");
         assert_eq!(
             a.equip_page_selected,
             crate::ui::inventory::EQUIP_PAGE_MISC,
-            "`:3306`"
+            "`:3318`"
         );
 
         let a = right_click_grid0(1914);
@@ -15663,15 +15701,15 @@ mod tests {
         assert_eq!(a.equip.misc_equips[0], slot(603, 1), "vanity pet -> misc[0]");
 
         // A plain sword has no arm: the ladder falls through to the paced
-        // pickup (`:1700-1713`) and the sword rides the cursor.
+        // pickup (`:1678-1691`) and the sword rides the cursor.
         let a = right_click_grid0(4);
         assert_eq!(a.inventory[0].count, 0, "picked up, not equipped");
         assert_eq!(a.mouse_item, slot(4, 1));
         assert_eq!(a.equip.misc_equips[0].count, 0);
     }
 
-    /// `SwapEquip`'s `SwapClearFavorite` (`:3635`): the port's positional
-    /// favourite table drops the cell the item left.
+    /// `SwapEquip`'s `SwapClearFavorite` (`ItemSlot.cs:1237-1242`): the port's
+    /// positional favourite table drops the cell the item left.
     #[test]
     fn s1_h_5_the_swap_clears_the_grid_favourite() {
         let mut app = inv_app();
@@ -15750,8 +15788,8 @@ mod tests {
         assert!(!app.equip_slot_shared(8, 0), "the emptied cell's share cleared");
     }
 
-    /// `RightClick`'s context 9/11 arm (`:1678-1684`) -> `SwapVanityEquip`
-    /// (`:1867-1899`): the vanity row and its real counterpart trade.
+    /// `RightClick`'s context 9/11 arm (`ItemSlot.cs:1656-1662`) -> `SwapVanityEquip`
+    /// (`:1845-1877`): the vanity row and its real counterpart trade.
     #[test]
     fn s1_h_5_right_click_swaps_a_vanity_row() {
         let mut app = inv_app();
@@ -15768,7 +15806,7 @@ mod tests {
     // S1-P-i48 — the accessory equip interaction fixes.
     // ------------------------------------------------------------------
 
-    /// `CanEquipInArmorSlot`'s duplicate half (`ItemSlot.cs:1469-1481`)
+    /// `CanEquipInArmorSlot`'s duplicate half (`ItemSlot.cs:1444-1455`)
     /// through the click: a second Copper Watch refuses every OTHER real
     /// accessory slot, but its own occupied slot still takes the one-for-one
     /// swap (`LeftClick` action 1, `:1020-1023`).
@@ -15784,7 +15822,7 @@ mod tests {
         assert_eq!(app.equip.armor[4].count, 0, "the duplicate refused");
         assert_eq!(app.mouse_item, slot(15, 1), "the cursor keeps it");
         // The collision slot itself accepts the placement
-        // (`CanEquipAccessoryInSlot` `:3535` — `slot == collisionSlot`); a
+        // (`CanEquipAccessoryInSlot` `:3556-3562` — `slot == collisionSlot`); a
         // DIFFERENT prefix makes `IsNotTheSameAs` true (`Item.cs:42039-42046`)
         // so the one-for-one swap (`:1020-1023`) runs.
         app.mouse_item = prefixed(15, 1, 65);
@@ -15795,10 +15833,10 @@ mod tests {
         assert_eq!(app.mouse_item, slot(15, 1), "the old watch came back");
     }
 
-    /// The vanity column's duplicate half (`ItemSlot.cs:1477-1480`): a
+    /// The vanity column's duplicate half (`ItemSlot.cs:1452-1455`): a
     /// vanity placement refuses when the REAL column already wears the same
     /// kind (`HasSameItemInSlot(check, AccSlots)`). The show+stats pair is
-    /// the RIGHT-click `ArmorSwap` path's business (`:3589` checks the
+    /// the RIGHT-click `ArmorSwap` path's business (`:3614` checks the
     /// opposite column only), not the left-click gate's.
     #[test]
     fn s1_p_i48_the_vanity_column_refuses_a_worn_real_accessory() {
@@ -15808,14 +15846,14 @@ mod tests {
         app.mouse_pos = equip_mouse(&app, 0, 11, 13);
         app.ui_left_press = true;
         app.handle_inventory_clicks();
-        assert_eq!(app.equip.armor[13].count, 0, "`:1479` HasSameItemInSlot(AccSlots)");
+        assert_eq!(app.equip.armor[13].count, 0, "`:1452-1455` HasSameItemInSlot(AccSlots)");
         assert_eq!(app.mouse_item, slot(15, 1));
     }
 
-    /// `CanEquipBothAccessories`' two-wings arm (`ItemSlot.cs:3457-3464`)
+    /// `CanEquipBothAccessories`' two-wings arm (`ItemSlot.cs:3482-3489`)
     /// through the right-click ladder: with Demon Wings worn, a right-click
     /// on Angel Wings lands on the WORN wing's slot (the collision target,
-    /// `ArmorSwap` `:3609-3614`) — it swaps the wings, never doubles them.
+    /// `ArmorSwap` `:3634-3639`) — it swaps the wings, never doubles them.
     #[test]
     fn s1_p_i48_the_second_wings_pair_swaps_the_worn_slot() {
         let mut app = inv_app();
@@ -15845,8 +15883,9 @@ mod tests {
 
     /// `TryItemSwap` through the grid right-click (`ItemSlot.cs:1646-1653`):
     /// an Ammo Cycler cycles its mode IN PLACE instead of equipping, plays
-    /// the Unlock cue (`AfterItemSwap` `:2001`), arms `stackSplit = 30`
-    /// (`:2007`) and consumes the press edge (`:2008`).
+    /// the Unlock cue (`AfterItemSwap`, `ItemSlot.cs:1975-1987`: `PlaySound(22)`
+    /// at `:1979`), arms `stackSplit = 30` (`:1985`) and consumes the press
+    /// edge (`:1986`).
     #[test]
     fn s1_p_i48_right_click_cycles_the_ammo_cycler_in_place() {
         let mut app = inv_app();
@@ -15857,8 +15896,8 @@ mod tests {
         app.handle_inventory_clicks();
         assert_eq!(app.inventory[0].kind, 6169, "6168 -> 6169 (`:1973-1976`)");
         assert_eq!(app.equip.armor[3].count, 0, "NOT equipped");
-        assert_eq!(app.stack_split, 30, "`:2007`");
-        assert!(!app.ui_right_press, "`:2008` consumed the edge");
+        assert_eq!(app.stack_split, 30, "`:1985`");
+        assert!(!app.ui_right_press, "`:1986` consumed the edge");
         assert_eq!(app.audio.played_count(), before + 1, "one cue");
         // The full cycle returns to the start.
         for expect in [6193u16, 6194, 6168] {
@@ -15869,7 +15908,7 @@ mod tests {
     }
 
     /// The same cycle on a WORN cycler (ctx 10, `canItemSwapAt[10]`,
-    /// `ItemSlot.cs:455`): the mode changes in the accessory slot.
+    /// `ItemSlot.cs:427`): the mode changes in the accessory slot.
     #[test]
     fn s1_p_i48_right_click_cycles_a_worn_cycler() {
         let mut app = inv_app();
@@ -15901,7 +15940,7 @@ mod tests {
         app.handle_inventory_clicks();
         assert_eq!(app.equip.armor[0], slot(89, 1), "the swing refused the right");
         assert_eq!(app.mouse_item.count, 0);
-        // itemTime alone blocks the LEFT (`:923`'s `itemTime != 0`).
+        // itemTime alone blocks the LEFT (`:895`'s `itemTime != 0`).
         app.swing = 0.0;
         app.item_time = 0.1;
         app.mouse_item = slot(80, 1);
@@ -15909,7 +15948,7 @@ mod tests {
         app.ui_left_press = true;
         app.handle_inventory_clicks();
         assert_eq!(app.equip.armor[1].count, 0, "itemTime refused the left");
-        // ... but not the right (`:1644` reads itemAnimation only).
+        // ... but not the right (`:1622` reads itemAnimation only).
         app.mouse_item = EMPTY_SLOT;
         app.mouse_pos = equip_mouse(&app, 0, 8, 0);
         app.ui_right_press = true;
@@ -15919,21 +15958,22 @@ mod tests {
 
     /// The Demon Heart unlock through the ladder (S1-P-i48): with rows 3..=7
     /// full, a new accessory falls back to row 3 while locked
-    /// (`IsItemSlotUnlockedAndUsable` `:12585-12595`), and lands on row 8
+    /// (`IsItemSlotUnlockedAndUsable`, `Player.cs:12656-12681`), and lands on row 8
     /// once `extraAccessory` + expert mode arm — the SAME gate the sim's
-    /// grant loop reads (`Player.cs:12948`).
+    /// grant loop reads (`Player.cs:18387-18393`).
     #[test]
     fn s1_p_i48_the_demon_heart_opens_row_eight_to_the_ladder() {
         let mut app = inv_app();
-        for i in 3..8 {
-            app.equip.armor[i] = slot(16 + i as u16, 1);
+        // Real accessories (Copper Watch, Silver Watch, Aglet, Demon/Angel Wings).
+        for (i, kind) in [15u16, 16, 285, 492, 493].into_iter().enumerate() {
+            app.equip.armor[3 + i] = slot(kind, 1);
         }
         app.inventory[0] = slot(212, 1);
         app.mouse_pos = INV_SLOT_0;
         app.ui_right_press = true;
         app.handle_inventory_clicks();
-        assert_eq!(app.equip.armor[3], slot(212, 1), "locked: the :3618 fallback");
-        assert_eq!(app.inventory[0].kind, 16 + 3, "the old row-3 item came back");
+        assert_eq!(app.equip.armor[3], slot(212, 1), "locked: the :3643 fallback");
+        assert_eq!(app.inventory[0].kind, 15, "the old row-3 item came back");
         // Unlock and retry with a fresh accessory.
         let p = app.player.as_mut().unwrap();
         p.extra_accessory = true;
@@ -15945,10 +15985,10 @@ mod tests {
         assert_eq!(app.inventory[0].count, 0);
     }
 
-    /// S1-P-i48 — the ctx-3 chest `RightClick` ladder (`ItemSlot.cs:1667-1675`
-    /// with `canItemSwapAt[3]` `:454`): a single wearable in a chest cell
+    /// S1-P-i48 — the ctx-3 chest `RightClick` ladder (`ItemSlot.cs:1663-1675`
+    /// with `canItemSwapAt[3]` `:426`): a single wearable in a chest cell
     /// right-clicks into its equipment row on the press edge (the `SwapEquip`
-    /// arm, `:3348-3358` -> `ArmorSwap`), NOT onto the cursor.
+    /// arm, `:3371-3378` -> `ArmorSwap`), NOT onto the cursor.
     #[test]
     fn s1_p_i48_the_chest_cell_right_click_equips_a_wearable() {
         let mut app = chest_app(vec![slot(15, 1)]);
@@ -15972,29 +16012,29 @@ mod tests {
             "cycled, not equipped"
         );
         assert_eq!(app.equip.armor[3].count, 0);
-        assert_eq!(app.stack_split, 30, "`AfterItemSwap` `:2007`");
+        assert_eq!(app.stack_split, 30, "`AfterItemSwap` `:1985`");
     }
 
     /// S1-P-i53 — the accessory vanity pair swaps through the ctx-11 arm
-    /// too (`ItemSlot.cs:1678-1684`): a real accessory in `armor[3]` and a
+    /// too (`ItemSlot.cs:1656-1662`): a real accessory in `armor[3]` and a
     /// vanity one in `armor[13]` trade on the vanity cell's right-click —
-    /// `CanEquipAccessoryInSlot` (`:3531-3538`) admits the swap while no
+    /// `CanEquipAccessoryInSlot` (`:3556-3562`) admits the swap while no
     /// OTHER slot carries an incompatible accessory.
     #[test]
     fn s1_p_i53_right_click_swaps_the_accessory_vanity_pair() {
         let mut app = inv_app();
         app.equip.armor[3] = slot(15, 1); // Copper Watch — real accessory
-        app.equip.armor[13] = slot(16, 1); // Aglet — vanity accessory
+        app.equip.armor[13] = slot(16, 1); // Silver Watch — vanity accessory
         app.mouse_pos = equip_mouse(&app, 0, 11, 13);
         app.ui_right_press = true;
         app.handle_inventory_clicks();
-        assert_eq!(app.equip.armor[3], slot(16, 1), "the real row took the aglet");
+        assert_eq!(app.equip.armor[3], slot(16, 1), "the real row took the Silver Watch");
         assert_eq!(app.equip.armor[13], slot(15, 1), "the vanity row the watch");
     }
 
     /// S1-P-i53 — the ammo row (ctx 2) has NO `SwapEquip` arm: the C#'s
-    /// `:1667-1675` switch covers contexts 0/3/4/32 only (`InventoryAmmo =
-    /// 2`, `ItemSlot.cs:48`), so a single ammo stack right-clicks into the
+    /// `:1663-1675` switch covers contexts 0/3/4/32 only (`InventoryAmmo =
+    /// 2`, `ItemSlot.cs:41`), so a single ammo stack right-clicks into the
     /// paced pickup — no "quick-equip" jump exists in the source.
     #[test]
     fn s1_p_i53_the_ammo_row_right_click_only_splits() {
@@ -16003,7 +16043,7 @@ mod tests {
         app.mouse_pos = AMMO_SLOT_0;
         app.ui_right_press = true;
         app.handle_inventory_clicks();
-        assert_eq!(app.mouse_item, slot(40, 1), "one onto the cursor (`:1707`)");
+        assert_eq!(app.mouse_item, slot(40, 1), "one onto the cursor (`:1687`)");
         assert_eq!(app.equip.ammo[0].count, 0, "the cell drained, nothing equipped");
         assert_eq!(app.equip_page_selected, 0, "no equip-page jump");
     }
@@ -16172,9 +16212,9 @@ mod s1_h_7_tests {
 
     #[test]
     fn the_first_click_focuses_and_the_next_crafts() {
-        // `Main.cs:42295-42299`: the unfocused click selects
+        // `Main.cs:43427-43433`: the unfocused click selects
         // (`focusRecipe`, `stackSplit = 15`, the lock, MenuTick) and the
-        // focused click crafts (`:42266-42290`).
+        // focused click crafts (`:43397-43425`).
         let mut app = craft_app();
         // Torch x3 = 1 gel + 1 wood, by hand (recipes_gen row 0).
         app.inventory[0] = crate::item::ItemSlot {
@@ -16193,7 +16233,7 @@ mod s1_h_7_tests {
         app.mouse_pos = mouse;
         // The torch (row 0) starts UNfocused — `Main.focusRecipe` defaults
         // to 0 and the torch IS row 0, so the test parks the focus on
-        // another row to exercise the select step (`Main.cs:42295-42299`).
+        // another row to exercise the select step (`Main.cs:43427-43433`).
         app.focus_recipe = 1;
         // The first press: the focus.
         app.ui_left_press = true;
@@ -16224,7 +16264,7 @@ mod s1_h_7_tests {
     /// `UISearchBar.IsWritingText`, the keyboard seam's characters
     /// (`GetInputText`, `UISearchBar.cs:155-165`) narrow the shown grid through
     /// `ItemFilters.BySearch`, and a click on the detail craft slot
-    /// (`NewCraftingUI.cs:456-459`) crafts the selected recipe.
+    /// (`NewCraftingUI.cs:460-463`) crafts the selected recipe.
     #[test]
     fn the_crafting_search_and_detail_slot_are_live() {
         let mut app = craft_app();
@@ -16251,7 +16291,7 @@ mod s1_h_7_tests {
             false,
         );
         // The magnifier button (`UIWrappedSearchBar.cs:102-109`) toggles the
-        // input (`Click_SearchArea` `:222-228`), on the UIState RELEASE
+        // input (`Click_SearchArea` `:223-229`), on the UIState RELEASE
         // (`UserInterface.cs:247-256`) of a press that landed on it.
         app.mouse_pos = Vec2::new(l.search_button[0] + 2.0, l.search_button[1] + 2.0);
         app.ui_left_press = true;
@@ -16264,7 +16304,7 @@ mod s1_h_7_tests {
         app.ui_left_release = true;
         assert!(app.handle_crafting_clicks(), "the release fires the click");
         assert!(ui::crafting::search_focused(), "the magnifier focused the box");
-        // K7-X2: the crafting bar has its OWN buffer (`NewCraftingUI.cs:206`)
+        // K7-X2: the crafting bar has its OWN buffer (`NewCraftingUI.cs:208`)
         // — the keyboard seam writes `crafting::SEARCH_TEXT`, NOT the Journey
         // duplication bar's `journey.search` (`UICreativeInfiniteItemsDisplay
         // .cs:173-178`).
@@ -16285,7 +16325,7 @@ mod s1_h_7_tests {
             visible.iter().any(|&r| craft::RECIPES[r].create.0 == 8),
             "the torch product survives its own name search"
         );
-        // Focus the torch and click the 52x52 craft slot (`:456`): the
+        // Focus the torch and click the 52x52 craft slot (`:460-463`): the
         // `HandleCraftSlot(recipeEntry, 42)` arm crafts the focused row.
         let adj = craft::scan_adjacent(&app.world, app.player.as_ref().unwrap(), (5, 3));
         let in_range = craft::chests_in_range(
@@ -16310,16 +16350,21 @@ mod s1_h_7_tests {
             .iter()
             .position(|&r| craft::RECIPES[r].create.0 == 8)
             .unwrap();
-        app.focus_recipe = torch_pos as i32;
         // c0083: the detail craft slot acts on `SelectedEntry`
-        // (`NewCraftingUI.cs:451-452`/`:511`), seeded by `OnActivate` from
-        // `availableRecipe[focusRecipe]` (`:910`) — not on a raw-list
-        // position fallback. Assert the selection the arm consumes.
-        app.selected_recipe = Some(raw[torch_pos]);
+        // (`NewCraftingUI.cs:451-452`/`:511`), not on a raw-list position
+        // fallback. Drive the REAL select path (`HandleCraftSlot`'s grid arm,
+        // `NewCraftingUI.cs:506-511`): the grid press sets `selected_recipe`
+        // and `focus_recipe`.
+        app.mouse_pos = torch_mouse(&app);
+        app.stack_split = 0;
+        app.prevent_craft_click = false;
+        app.ui_left_press = true;
+        app.mine_down = true;
+        assert!(app.handle_crafting_clicks(), "the grid cell press is consumed");
         assert_eq!(
             app.selected_recipe,
             Some(raw[torch_pos]),
-            "the craft slot needs a selection"
+            "the grid click selected the torch"
         );
         app.mouse_pos = Vec2::new(l.detail[0] + 20.0, l.detail[1] + 20.0);
         app.stack_split = 0;
@@ -16393,7 +16438,7 @@ mod s1_h_7_tests {
 
     #[test]
     fn shift_crafts_ten_at_once() {
-        // `Main.cs:42272-42274`: `num *= 10` behind `ItemSlot.ShiftInUse`.
+        // `Main.cs:43404-43407`: `num2 *= 10` behind `ItemSlot.ShiftInUse`.
         let mut app = craft_app();
         app.inventory[0] = crate::item::ItemSlot {
             kind: 9,
@@ -16411,7 +16456,7 @@ mod s1_h_7_tests {
         app.mouse_pos = mouse;
         // The torch (row 0) is pre-focused (`Main.focusRecipe` defaults to
         // 0) - one shift-click crafts the x10
-        // (`Main.cs:42272-42274`). c0083: the focused-grid arm reads
+        // (`Main.cs:43404-43407`). c0083: the focused-grid arm reads
         // `_selectedRecipeIndex`, which `OnActivate` seeds from
         // `Main.availableRecipe[Main.focusRecipe]` (`NewCraftingUI.cs:910`);
         // the process-wide panel latch starts visible, so this App (opened
@@ -16458,10 +16503,10 @@ mod s1_h_7_tests {
     }
 
     /// W4-f23 doc-sweep: the RIGHT button crafts exactly like the left —
-    /// `HandleCraftSlot`'s select arm (`NewCraftingUI.cs:505`) and
-    /// `HoverOverCraftingItemButton` (`Main.cs:42254-42255`) OR both
-    /// buttons. There is no craft-max: the bulk arm is Shift x10 only
-    /// (`:42272-42274`).
+    /// `HandleCraftSlot`'s select arm (`NewCraftingUI.cs:506-511`, the right
+    /// arm at `:509`) and `HoverOverCraftingItemButton` (`Main.cs:43380-43385`)
+    /// OR both buttons. There is no craft-max: the bulk arm is Shift x10 only
+    /// (`:43404-43407`).
     #[test]
     fn the_right_button_selects_and_crafts_like_the_left() {
         let mut app = craft_app();
@@ -16479,7 +16524,7 @@ mod s1_h_7_tests {
         };
         app.mouse_pos = torch_mouse(&app);
         app.focus_recipe = 1; // park the focus off the torch row
-        // The right press edge selects (`:505`'s right arm).
+        // The right press edge selects (`:509`'s right arm).
         app.ui_right_press = true;
         app.place_down = true;
         assert!(app.handle_crafting_clicks());
@@ -16505,8 +16550,8 @@ mod s1_h_7_tests {
     }
 
     /// W4-f23 doc-sweep: the HELD right button keeps the held-repeat alive
-    /// (`flag2 = mouseLeft || mouseRight`, `Main.cs:42255`) — the lock and
-    /// the recipe pin survive while either button is down (`:42301-42305`).
+    /// (`flag2 = mouseLeft || mouseRight`, `Main.cs:43385`) — the lock and
+    /// the recipe pin survive while either button is down (`:43434-43438`).
     #[test]
     fn a_held_right_button_keeps_the_craft_locks() {
         let mut app = craft_app();
@@ -16914,7 +16959,7 @@ mod s1_h_7_tests {
         // in `prefix::tests::natural_roll_matches_the_csharp_stream`) gives the
         // first natural roll of the Iron Pickaxe (kind 1) from
         // `UnifiedRandom(11)` as prefix 2. The craft interaction is
-        // menu-contexted in the C# (`Main.cs` ~17180, outside every swap), so
+        // menu-contexted in the C# (outside every swap), so
         // the roll rides the bare-`Main.rand` stand-in `global()` — the
         // S1-A-11 re-point of the former `App::prefix_rng`.
         // The registry is seeded 11 so the roll is a non-zero prefix (the

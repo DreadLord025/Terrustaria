@@ -10,8 +10,9 @@
 //! Moved here from the UNWIRED `tr-app/src/render/special_tiles.rs` slice
 //! (S1-G-1e) so the frame selection lives in the render crate; the app's
 //! `render/tiles.rs` wires it after the drawdata dispatch (W4-d58). The
-//! `typeCache == 378` training-dummy half (`:4364-4391`) needs
-//! `TETrainingDummy` + `Main.npc[npc].frame` and stays unported.
+//! `typeCache == 378` training-dummy half (`:4364-4391`) lives next to it
+//! as [`training_dummy_anchor`] / [`training_dummy_adjust`] and is wired in
+//! `render/tiles.rs` for tile kind 378.
 
 /// The chest block's writes to the draw data: `addFrX`/`addFrY`, the
 /// bottom-row height clamp and the optional glow rect (golden-chest styles
@@ -101,6 +102,36 @@ pub fn chest_frame_adjust(
         height_override,
         glow_src,
     }
+}
+
+/// The `_trainingDummyTileEntityPositions` key (`TileDrawing.cs:4368-4376`):
+/// the 378 frame's top-left cell — step left off the 36 px anchor grid and
+/// up by `frameY / 18` rows when `frameY` is not on the 54 px grid.
+pub fn training_dummy_anchor(x: i32, y: i32, frame_x: i16, frame_y: i16) -> (i32, i32) {
+    let mut key = (x, y);
+    if frame_x % 36 != 0 {
+        key.0 -= 1;
+    }
+    if frame_y % 54 != 0 {
+        key.1 -= frame_y as i32 / 18;
+    }
+    key
+}
+
+/// `CacheSpecialDraws_Part2`'s `typeCache == 378` training-dummy branch
+/// (`TileDrawing.cs:4364-4391`). When the TETrainingDummy at
+/// [`training_dummy_anchor`] has a tied NPC (`npc != -1`), C# sets
+/// `addFrY = ((Main.npc[npc].frame.Y / 55) * 54 + tileFrameY) - tileFrameY`.
+/// The NPC `frame.Y / 55` is the dummy's sheet row (`NPC.cs:71791` writes
+/// `frame.Y = row * num`, `num` the 55 px frame height; the port's
+/// `Npc::frame` is that row), so `npc_frame_row` is the row and the result
+/// is `row * 54`. `None` = no entity / `npc == -1` → `addFrY` 0.
+pub fn training_dummy_adjust(tile_frame_y: i16, npc_frame_row: Option<i32>) -> i16 {
+    let Some(row) = npc_frame_row else {
+        return 0;
+    };
+    let num6 = row * 54 + tile_frame_y as i32;
+    (num6 - tile_frame_y as i32) as i16
 }
 
 #[cfg(test)]
@@ -194,5 +225,31 @@ mod tests {
             chest_frame_adjust(21, 18, 18, 16, 16, Some(1)),
             chest_frame_adjust(21, 18, 18, 16, 16, Some(1))
         );
+    }
+
+    #[test]
+    fn training_dummy_anchor_steps_off_the_36_and_54_grids() {
+        // TileDrawing.cs:4368-4376: frameX % 36 -> X--; frameY % 54 ->
+        // Y -= frameY / 18.
+        assert_eq!(training_dummy_anchor(10, 20, 0, 0), (10, 20));
+        assert_eq!(training_dummy_anchor(11, 20, 18, 0), (10, 20));
+        assert_eq!(training_dummy_anchor(10, 20, 0, 54), (10, 20));
+        // Left column (frameX 18) at frameY 54*2 is still on the 54 grid.
+        assert_eq!(training_dummy_anchor(11, 20, 18, 108), (10, 20));
+        // frameY 54*2 + 18 = 126: off the 54 grid, 126/18 = 7 rows up.
+        assert_eq!(training_dummy_anchor(10, 20, 0, 126), (10, 13));
+        assert_eq!(training_dummy_anchor(11, 21, 18, 36), (10, 19));
+    }
+
+    #[test]
+    fn training_dummy_adjust_shifts_by_the_npc_frame_row() {
+        // TileDrawing.cs:4386-4389: (frame.Y / 55) * 54; rows 0/1/2 -> 0/54/108.
+        assert_eq!(training_dummy_adjust(0, None), 0);
+        assert_eq!(training_dummy_adjust(0, Some(0)), 0);
+        assert_eq!(training_dummy_adjust(0, Some(1)), 54);
+        assert_eq!(training_dummy_adjust(0, Some(2)), 108);
+        // The +tileFrameY then -tileFrameY cancels for every cell row.
+        assert_eq!(training_dummy_adjust(54, Some(1)), 54);
+        assert_eq!(training_dummy_adjust(108, Some(2)), 108);
     }
 }

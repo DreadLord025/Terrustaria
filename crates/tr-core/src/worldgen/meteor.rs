@@ -268,7 +268,7 @@ pub fn meteor(
             // and `Framing.cs:390`) come from the same caller stream, aliased
             // into `frame_rng` for the call (c3285): tile centre roll first,
             // then wall centre roll, per cell as in the C#.
-            crate::edit::square_tile_frame_gen(world, x, y, rng);
+            crate::edit::square_tile_frame_gen_worldgen(world, x, y, rng);
             frame_on_gen_rng(world, rng, |w| {
                 crate::framing::reframe_tiles_area(w, x, y, 1, true);
             });
@@ -324,7 +324,7 @@ pub fn meteor(
                 // tile variant roll (`TileFrameCosmetic` `genRand.Next(0, 3)`,
                 // `:83217`) from that same stream (c3285; no wall frame in
                 // this phase).
-                crate::edit::square_tile_frame_gen(world, x, y, rng);
+                crate::edit::square_tile_frame_gen_worldgen(world, x, y, rng);
                 frame_on_gen_rng(world, rng, |w| {
                     crate::framing::reframe_tiles_area(w, x, y, 1, true);
                 });

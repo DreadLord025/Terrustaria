@@ -1054,14 +1054,33 @@ pub(crate) fn moon_phase() -> Option<u8> {
     })
 }
 
-/// `TR_TIME=<ticks>` pins the raw world clock (the dawn/dusk windows the
-/// `TR_DAY` half mapping cannot reach); non-finite values are rejected.
-pub(crate) fn time_pin() -> Option<f64> {
-    static V: OnceLock<Option<f64>> = OnceLock::new();
+/// Parse `TR_TIME=<ticks>` / `TR_TIME=night:<ticks>` / `TR_TIME=day:<ticks>`
+/// into `(day_time, ticks)`. Plain `<ticks>` keeps the day-window rule
+/// (`day_time = t < 54000`); the `night:` / `day:` prefixes force the clock
+/// half, so the night ticks 0..32400 (`day_time = false`, midnight 16200) are
+/// expressible — plain `TR_TIME=20000` is forced to day, as is every t < 54000
+/// (c2364). Non-finite values are rejected.
+fn parse_time_pin(raw: &str) -> Option<(bool, f64)> {
+    let v = raw.trim();
+    if let Some(t) = v.strip_prefix("night:") {
+        return parse_finite_f64(t.trim()).map(|t| (false, t));
+    }
+    if let Some(t) = v.strip_prefix("day:") {
+        return parse_finite_f64(t.trim()).map(|t| (true, t));
+    }
+    parse_finite_f64(v).map(|t| (t < 54000.0, t))
+}
+
+/// `TR_TIME=<ticks>` (or `night:<ticks>` / `day:<ticks>`) pins the raw world
+/// clock — the dawn/dusk windows the `TR_DAY` mapping cannot reach and, with
+/// the `night:` selector, the night ticks 0..16200; non-finite values are
+/// rejected.
+pub(crate) fn time_pin() -> Option<(bool, f64)> {
+    static V: OnceLock<Option<(bool, f64)>> = OnceLock::new();
     *V.get_or_init(|| {
         std::env::var("TR_TIME")
             .ok()
-            .and_then(|v| parse_finite_f64(&v))
+            .and_then(|v| parse_time_pin(&v))
     })
 }
 
@@ -1520,6 +1539,20 @@ mod tests {
         assert_eq!(day_clock(1.0), (true, 27000.0));
         assert_eq!(day_clock(-1.0), (false, 16200.0));
         assert_eq!(day_clock(2.0), (true, 27000.0));
+    }
+
+    #[test]
+    fn c2364_time_pin_reaches_night_ticks_with_the_night_selector() {
+        // c2364: plain ticks keep the day-window rule; `night:`/`day:` force
+        // the clock half so night ticks 0..16200 become expressible.
+        assert_eq!(parse_time_pin("20000"), Some((true, 20000.0)));
+        assert_eq!(parse_time_pin("43200"), Some((true, 43200.0)));
+        assert_eq!(parse_time_pin("night:20000"), Some((false, 20000.0)));
+        assert_eq!(parse_time_pin("night:0"), Some((false, 0.0)));
+        assert_eq!(parse_time_pin("day: 13500 "), Some((true, 13500.0)));
+        assert_eq!(parse_time_pin("night:NaN"), None);
+        assert_eq!(parse_time_pin("inf"), None);
+        assert_eq!(parse_time_pin("abc"), None);
     }
 
     #[test]

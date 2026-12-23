@@ -48,14 +48,16 @@
 //! ported `DustPool::new_dust`) then one `Next(6)` pick. The
 //! first-tick burst adds 13 `NewDust` internals BEFORE the trail.
 //! The dissolve's `HitEffect(0, 9999.0)` runs the type-519 arm
-//! (`NPC.cs:84063-84081`): the `oldPos` trail sampled at indices
-//! 0/3/6/9 (`oldPos.Length = 10`, `NPC.cs:6133`, step 3), 5 dusts per
-//! site, each `Utils.SelectRandom(Main.rand, 6, 259, 158)` (ONE
-//! `Next(3)`, `Utils.cs`'s `choices[Next(len)]`) evaluated BEFORE the
-//! `NewDust` internals, then `scale += NextFloat()`. The port's `Npc`
-//! has no `oldPos` array — [`style99_step`] takes it as the wiring
-//! seam parameter (the `projectile.rs:560` `old_pos` precedent); the
-//! witnesses pass the zero trail.
+//! (`NPC.cs:84063-84081`): `oldPos` was resized at SetDefaults to
+//! `TrailCacheLength[519]` = 20 (`NPC.cs:8493-8502`,
+//! `NPCID.cs:4809`), so the trail is sampled at indices
+//! 0/3/6/9/12/15/18 (7 sites), 5 dusts per site, each
+//! `Utils.SelectRandom(Main.rand, 6, 259, 158)` (ONE `Next(3)`,
+//! `Utils.cs`'s `choices[Next(len)]`) evaluated BEFORE the `NewDust`
+//! internals, then `scale += NextFloat()` = 35 dusts, 70 explicit
+//! draws. The port's `Npc` has no `oldPos` array — [`style99_step`]
+//! takes it as the wiring seam parameter (the `projectile.rs:560`
+//! `old_pos` precedent); the witnesses pass the zero trail.
 //!
 //! `HitEffect`'s other gates draw nothing for 519: not a town NPC, no
 //! daybreak, no other `type ==` arm matches (the arm at `:84063-84081`
@@ -157,7 +159,8 @@ fn normalize_xna(x: f32, y: f32) -> (f32, f32) {
 }
 
 /// The `HitEffect(0, 9999.0)` type-519 arm (`NPC.cs:84063-84081`),
-/// verbatim: the `oldPos` trail at indices 0/3/6/9, 5 dusts per site
+/// verbatim: the `oldPos` trail (length `TrailCacheLength[519]` = 20,
+/// sites 0/3/6/9/12/15/18) at indices 0/3/6/…, 5 dusts per site
 /// (`SelectRandom(6, 259, 158)` — one `Next(3)` BEFORE the `NewDust`
 /// internals — at the `(int)`-truncated trail point, box-sized, speed
 /// `(0, -2.5)` for `hitDirection = 0`, alpha 200, velocity ×2.4, `scale
@@ -234,7 +237,12 @@ pub fn style99_step(
         npc.y = npc.old_y;
         npc.ai[1] += 1.0;
         if npc.ai[1] >= 5.0 {
-            goop_hit_effect(npc, old_pos, 0, env);
+            // `:40377` — `HitEffect(0, 9999.0)`: the 519 arm's oldPos dust
+            // loop is guarded by `if (type == 519)` (`NPC.cs:84063`); other
+            // types run their own arms (none in vanilla reach aiStyle 99).
+            if npc_type == 519 {
+                goop_hit_effect(npc, old_pos, 0, env);
+            }
             out.died = true;
         }
         return out;
@@ -387,7 +395,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(99);
         let mut n = goop(100.0, 100.0);
         n.vy = 0.0;
-        let trail = [Vec2::ZERO; 10];
+        let trail = [Vec2::ZERO; 20];
         let mut env = Style99Env { world: &w, dust: &mut pool, dust_ctx: &c, rng: &mut rng };
         let out = style99_step(&mut n, 519, &trail, &mut env);
         assert_eq!(n.ai[0], 1.0);
@@ -401,7 +409,8 @@ mod tests {
     /// `:40370-40381` — the dissolve freezes at oldPosition, counts 5
     /// ticks, then fires the HitEffect + death seam. Under the menu
     /// ctx each NewDust refuses BEFORE its internals, but the HitEffect's
-    /// own `SelectRandom` + `NextFloat` still draw: 4 sites × 5 = 40.
+    /// own `SelectRandom` + `NextFloat` still draw: 7 sites × 5 = 35
+    /// dusts / 70 draws (`oldPos.Length` = TrailCacheLength[519] = 20).
     #[test]
     fn w4_d33_s99_the_dissolve_snaps_back_and_dies_at_five() {
         let w = air();
@@ -414,7 +423,7 @@ mod tests {
         n.ai[0] = 1.0;
         n.vx = 3.0;
         n.vy = 4.0;
-        let trail = [Vec2::ZERO; 10];
+        let trail = [Vec2::ZERO; 20];
         let mut env = Style99Env { world: &w, dust: &mut pool, dust_ctx: &c, rng: &mut rng };
         for tick in 1..=5 {
             let out = style99_step(&mut n, 519, &trail, &mut env);
@@ -423,18 +432,38 @@ mod tests {
             assert_eq!(n.ai[1], tick as f32);
             assert_eq!(out.died, tick == 5, "the death fires at 5 only");
         }
-        // `:84066-84081` — the tick-5 HitEffect: 4 oldPos sites (0/3/6/9),
-        // 5 dusts each, each dust drawing `SelectRandom(6,259,158)`'s
-        // Next(3) and `scale += NextFloat()`. NewDust itself refuses on
-        // the menu ctx before any internal draw.
+        // `:84066-84081` — the tick-5 HitEffect: 7 oldPos sites
+        // (0/3/6/9/12/15/18 of the 20-slot 519 trail), 5 dusts each, each
+        // dust drawing `SelectRandom(6,259,158)`'s Next(3) and
+        // `scale += NextFloat()`. NewDust itself refuses on the menu ctx
+        // before any internal draw.
         let mut oracle = UnifiedRandom::new(99);
-        for _ in 0..4 {
+        for _ in 0..7 {
             for _ in 0..5 {
                 let _ = oracle.next_max(3);
                 let _ = oracle.next_float();
             }
         }
         assert_eq!(rng.peek(), oracle.peek(), "the tick-5 HitEffect draws");
+    }
+
+    /// `:40377` / `:84063` — a non-519 dissolve still expires at 5 but
+    /// never runs the 519-only `oldPos` dust arm (a 10-slot trail is just
+    /// an arbitrary slice here; no RNG draws).
+    #[test]
+    fn w4_d33_s99_a_non_519_dissolve_skips_the_goop_dust() {
+        let w = air();
+        let mut pool = DustPool::new();
+        let c = menu_ctx();
+        let mut rng = UnifiedRandom::new(99);
+        let mut n = goop(100.0, 100.0);
+        n.ai[0] = 1.0;
+        n.ai[1] = 4.0;
+        let trail = [Vec2::ZERO; 10];
+        let mut env = Style99Env { world: &w, dust: &mut pool, dust_ctx: &c, rng: &mut rng };
+        let out = style99_step(&mut n, 516, &trail, &mut env);
+        assert!(out.died);
+        assert_eq!(rng.peek(), UnifiedRandom::new(99).peek(), "non-519 draws nothing");
     }
 
     /// `:40382-40387` — the fall accelerates 0.2/tick, caps at 12,
@@ -476,7 +505,7 @@ mod tests {
         let mut n = goop(100.0, 100.0);
         n.ai[0] = 2.0;
         n.vy = 1.0;
-        let trail = [Vec2::ZERO; 10];
+        let trail = [Vec2::ZERO; 20];
         let mut env = Style99Env { world: &w, dust: &mut pool, dust_ctx: &c, rng: &mut rng };
         let _ = style99_step(&mut n, 519, &trail, &mut env);
         assert_eq!(n.local_ai[0], 1.0, "the burst latch");
@@ -488,27 +517,28 @@ mod tests {
         assert_eq!(rng.peek(), oracle.peek(), "the trail draw order");
     }
 
-    /// `:84063-84081` — the HitEffect trail census: 4 sites × 5 dusts ×
-    /// (one Next(3) SelectRandom + one NextFloat) = 40 explicit draws
-    /// under the menu ctx, in site order.
+    /// `:84063-84081` — the HitEffect trail census: 7 sites × 5 dusts ×
+    /// (one Next(3) SelectRandom + one NextFloat) = 70 explicit draws
+    /// under the menu ctx, in site order (`oldPos.Length` =
+    /// TrailCacheLength[519] = 20, `NPCID.cs:4809`).
     #[test]
-    fn w4_d33_s99_the_hit_effect_trail_draws_forty() {
+    fn w4_d33_s99_the_hit_effect_trail_draws_seventy() {
         let w = air();
         let mut pool = DustPool::new();
         let c = menu_ctx();
         let mut rng = UnifiedRandom::new(519);
         let mut oracle = UnifiedRandom::new(519);
         let n = goop(100.0, 100.0);
-        let trail = [Vec2::ZERO; 10];
+        let trail = [Vec2::ZERO; 20];
         let mut env = Style99Env { world: &w, dust: &mut pool, dust_ctx: &c, rng: &mut rng };
         goop_hit_effect(&n, &trail, 0, &mut env);
-        for _ in 0..4 {
+        for _ in 0..7 {
             for _ in 0..5 {
                 oracle.next_max(3);
                 oracle.next_float();
             }
         }
-        assert_eq!(rng.peek(), oracle.peek(), "4 sites x 5 dusts x 2 draws");
+        assert_eq!(rng.peek(), oracle.peek(), "7 sites x 5 dusts x 2 draws");
     }
 
     /// The full-pool stream parity: the first fall tick on the REAL
@@ -518,7 +548,7 @@ mod tests {
     fn w4_d33_s99_the_full_pool_first_tick_is_twin_stable() {
         let w = air();
         let c = spawn_ctx();
-        let trail = [Vec2::ZERO; 10];
+        let trail = [Vec2::ZERO; 20];
         let mut a = goop(600.0, 600.0);
         a.ai[0] = 2.0;
         a.vy = 1.0;

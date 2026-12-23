@@ -1423,7 +1423,7 @@ fn kill_tile_tail(world: &mut World, x: i32, y: i32, rng: &mut super::Rng) {
     // `:64546-64548`: type = 0, inActive(false), SquareTileFrame(i, j).
     world.tiles[i].kind = 0;
     world.tiles[i].flags &= !FLAG_INACTIVE;
-    crate::edit::square_tile_frame_gen(world, x, y, &mut rng.0);
+    crate::edit::square_tile_frame_gen_worldgen(world, x, y, &mut rng.0);
 }
 
 /// The tidy sweep's per-tile arm (`:12696-12754`): rail-shaped grass dies, the

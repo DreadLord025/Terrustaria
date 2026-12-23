@@ -2,12 +2,12 @@
 //! 68)` arm of `NPC.AI` (`NPC.cs:34982-35242`), shared by exactly FOUR
 //! vanilla types whose `SetDefaults` rows assign `this.aiStyle = 68` (the
 //! census: `Select-String "aiStyle = 68;"` over `NPC.cs` — 4 hits, no
-//! dynamic reassignment): Duck2 363 (`NPC.cs:13625-13636`), DuckWhite2 365
-//! (`:13649-13660`), Seagull2 603 (`:16751-16762`), Grebe2 609
-//! (`:16821-16832`). All four are the swimming "2" forms of the aiStyle-7
+//! dynamic reassignment): Duck2 363 (`NPC.cs:13665-13676`), DuckWhite2 365
+//! (`:13689-13700`), Seagull2 603 (`:16792-16803`), Grebe2 609
+//! (`:16863-16874`). All four are the swimming "2" forms of the aiStyle-7
 //! walkers Duck 362 / DuckWhite 364 / Seagull 602 / Grebe 608 — the landing
 //! arm transforms back via `Transform(this.type - 1, 0f, 200 +
-//! Main.rand.Next(200))` (`:34760`). Some inline `:NNNNN` comments here
+//! Main.rand.Next(200))` (`:35123`). Some inline `:NNNNN` comments here
 //! predate the 1.4.6.2 decompile — the full `NPC.cs:...` anchors and the
 //! arm `34982-35242` are authoritative.
 //!
@@ -18,25 +18,25 @@
 //! adapter feeds the player seam, drains the 1080 request through
 //! `wants_hostile_shot` and flips the kind on the dry landing's
 //! transform), the walkers' `AI_007` takeoff gate rides
-//! `npc.rs::waterfowl_walker_step` (`NPC.cs:53180-53184`), and the 1080
+//! `npc.rs::waterfowl_walker_step` (`NPC.cs:53793-53797`), and the 1080
 //! BirdDroppings projectile rows + `AI_200` arm live in
 //! `projectile/data.rs` + `projectile_bird_droppings.rs`. The module's
 //! pure fns are UNCHANGED — the wiring reads them verbatim (the
 //! `size_override` carrier fixtures below stay valid: the live kinds
 //! carry the same boxes through `NpcKind::size`).
 //!
-//! The one `TargetClosest()` site (`NPC.cs:34641`) rides the shared
+//! The one `TargetClosest()` site (`NPC.cs:35000`) rides the shared
 //! selection helper (`crate::npc_target::target_closest`,
-//! `NPC.cs:77652-77781`); the `Player.FindClosest` site (`:34627`) and the
+//! `NPC.cs:78605-78737`); the `Player.FindClosest` site (`:34986`) and the
 //! whole poop gate reuse the style-24 module's ports UNMODIFIED
 //! (`find_closest_player`, `roll_only_bad_luck_extreme`, `is_this_cenx`,
 //! `bird_that_can_poop` — the four types are in `NPCID.Sets.BirdThatCanPoop`,
-//! `NPCID.cs:10435`).
+//! `NPCID.cs:4779`).
 //!
 //! RNG: the arm has exactly TWO draw sites, both gated —
-//! 1. the poop gate's `RollOnlyBadLuckExtreme(50)` (`:34629`, the
-//!    conditional `NextFloat()` + `Next(5)` pair, `Luck.cs:53-60`), and
-//! 2. the landing transform's `Main.rand.Next(200)` (`:34760`), drawn ONLY
+//! 1. the poop gate's `RollOnlyBadLuckExtreme(50)` (`:34988`, the
+//!    conditional `NextFloat()` + `Next(5)` pair, `GameContent/Luck.cs:53-60`), and
+//! 2. the landing transform's `Main.rand.Next(200)` (`:35123`), drawn ONLY
 //!    on a dry landing tick (`ai[1] >= 300` and grounded/wet) of one of the
 //!    four types with `netMode != 1`.
 //! Every other path (the swim, the flight, the bounces, the probe, the
@@ -66,16 +66,16 @@ pub struct WaterfowlDefaults {
 }
 
 /// The 4 style-68 rows. Every row: 28×22, damage 0, defense 0, lifeMax 5,
-/// NPCHit1/NPCDeath1, value 0 (the `SetDefaults` default, `NPC.cs:8544`).
+/// NPCHit1/NPCDeath1, value 0 (the `SetDefaults` default, `NPC.cs:8584`).
 /// Citations are the per-type blocks.
 pub const STYLE68_BIRDS: &[WaterfowlDefaults] = &[
-    // NPC.cs:13625-13636 — Duck2 (catchItem 2122, the Duck's item).
+    // NPC.cs:13665-13676 — Duck2 (catchItem 2122, the Duck's item).
     WaterfowlDefaults { ty: 363, width: 28, height: 22, life_max: 5, catch_item: 2122, walker_ty: 362 },
-    // NPC.cs:13649-13660 — DuckWhite2 (catchItem 2123).
+    // NPC.cs:13689-13700 — DuckWhite2 (catchItem 2123).
     WaterfowlDefaults { ty: 365, width: 28, height: 22, life_max: 5, catch_item: 2123, walker_ty: 364 },
-    // NPC.cs:16751-16762 — Seagull2 (catchItem 4359).
+    // NPC.cs:16792-16803 — Seagull2 (catchItem 4359).
     WaterfowlDefaults { ty: 603, width: 28, height: 22, life_max: 5, catch_item: 4359, walker_ty: 602 },
-    // NPC.cs:16821-16832 — Grebe2 (catchItem 4374).
+    // NPC.cs:16863-16874 — Grebe2 (catchItem 4374).
     WaterfowlDefaults { ty: 609, width: 28, height: 22, life_max: 5, catch_item: 4374, walker_ty: 608 },
 ];
 
@@ -88,8 +88,8 @@ pub struct Style68Ctx<'a> {
     /// for the shared poop gate.
     pub players: &'a [Style24Player],
     /// `Main.netMode` — the port runs 0 (single-player); 1 suppresses the
-    /// poop gate (`:34625`), returns after the swim (`:34716-34719`) and
-    /// skips the landing transform (`:34756`).
+    /// poop gate (`:34984`), returns after the swim (`:35079-35082`) and
+    /// skips the landing transform (`:35119`).
     pub net_mode: i32,
     /// `Main.EverLastingTicker` for the selection's `targetSetFrame`.
     pub ticker: u64,
@@ -100,31 +100,33 @@ pub struct Style68Ctx<'a> {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Style68Outcome {
     /// `Projectile.NewProjectile(..., player.Center.X, base.Center.Y, 0f,
-    /// 0f, 1080, 0, 0f)` (`NPC.cs:34632`): the BirdDroppings 1080, zero
+    /// 0f, 1080, 0, 0f)` (`NPC.cs:34991`): the BirdDroppings 1080, zero
     /// velocity/damage/knockback, at the carried (x, y).
     pub poop_shot: Option<(f32, f32)>,
     /// `this.Transform(this.type - 1, 0f, 200 + Main.rand.Next(200))`
-    /// (`NPC.cs:34760`) — the dry landing's walker reveal: (newType, ai1).
+    /// (`NPC.cs:35123`) — the dry landing's walker reveal: (newType, ai1).
     /// The core reset is applied to the slot in-place ([`transform_core`]);
     /// the full `SetDefaults` (sounds, value, the visuals) rides the wiring.
     pub transform: Option<(i32, f32)>,
-    /// The arm's last `noGravity` write (`:34635` true, `:34638` false in
-    /// the perch arm, `:34670` true again in the swim) — the `Npc` slot has
+    /// The arm's last `noGravity` write (`:34994` true, `:34997` false in
+    /// the perch arm, `:35030` true again in the swim) — the `Npc` slot has
     /// no `noGravity` field yet. The dry landing's `Transform` clears it
     /// through `SetDefaults` (`:8575`), so that branch yields false too.
     pub no_gravity: bool,
 }
 
-/// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70111-70132`): active, in
+/// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70872-70893`): active, in
 /// `Main.tileSolid`, NOT in `Main.tileSolidTop`, not half-brick, slope 0,
-/// not actuated-inactive; a null tile (outside the array) is `true` — the
-/// port's `World::tile` returns `None` there, matching. (The same shape as
+/// not actuated-inactive; an out-of-bounds read throws on the fixed
+/// `Main.tile` array and the C# `catch` falls through to `false` — the
+/// port's `World::tile` returns `None` there, so `None` is `false` too.
+/// (The same shape as
 /// `drawdata_cases_a.rs::solid_tile` / `grapple.rs::solid_tile`; kept local
 /// so those files stay byte-identical this round — the shared-helper
 /// extraction is the wiring step's, the `npc_ai_style16.rs` precedent.)
 fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
-        return true;
+        return false;
     };
     t.active()
         && TILE_SOLID.has(t.kind)
@@ -134,36 +136,36 @@ fn solid_tile(world: &World, x: i32, y: i32) -> bool {
         && !t.inactive()
 }
 
-/// `Collision.CanHit(Entity, Entity)` (`Collision.cs:371-374`) over the
-/// port's shared walk (`crate::projectile::can_hit`, `Collision.cs:381-479`).
+/// `Collision.CanHit(Entity, Entity)` (`Collision.cs:373-376`) over the
+/// port's shared walk (`crate::projectile::can_hit`, `Collision.cs:383-480`).
 fn can_hit_boxes(world: &World, ax: f32, ay: f32, aw: f32, ah: f32, bx: f32, by: f32, bw: f32, bh: f32) -> bool {
     crate::projectile::can_hit(world, ax, ay, aw, ah, bx, by, bw, bh)
 }
 
 /// The shared selection with this arm's fixed arguments —
 /// `this.TargetClosest()` defaults `faceTarget = true`
-/// (`NPC.cs:77652`), `aiStyle` 68 (not the fighter 3, so the centre rule
-/// applies, `:77761`).
+/// (`NPC.cs:78605`), `aiStyle` 68 (not the fighter 3, so the centre rule
+/// applies, `:78717`).
 fn select_target(npc: &mut Npc, world: &World, cands: &[TargetCandidate], ticker: u64) {
-    // C# calls `TargetClosest()` unconditionally (`NPC.cs:34641`); an empty
+    // C# calls `TargetClosest()` unconditionally (`NPC.cs:35000`); an empty
     // candidate slice falls back to the inactive dummy slot inside
     // `set_target_tracking_values`, so the guard is NOT needed.
     target_closest(npc, world, cands, true, 68, ticker);
 }
 
-/// The core of `NPC.Transform(type - 1, 0f, ai1)` (`NPC.cs:81084-81145`)
+/// The core of `NPC.Transform(type - 1, 0f, ai1)` (`NPC.cs:82064-82125`)
 /// that the rest of the sim observes: the ±height reposition around
-/// `SetDefaults` (`:81092-81100` — old height 22 down, new height 26 up →
-/// net −4), the `ai[]`/`localAI[]` zeroing (`SetDefaults`, `:8564-8571`),
-/// the `ClearTarget` 255 sentinel (`:8539`), `netUpdate = true` (`:8530`),
-/// the collide-flag reset (`:8527-8528`), the `TargetClosest()` (`:81101`,
+/// `SetDefaults` (`:82072-82080` — old height 22 down, new height 26 up →
+/// net −4), the `ai[]`/`localAI[]` zeroing (`SetDefaults`, `:8604-8611`),
+/// the `ClearTarget` 255 sentinel (`:8579`), `netUpdate = true` (`:8570`),
+/// the collide-flag reset (`:8567-8568`), the `TargetClosest()` (`:82081`,
 /// now on the NEW type's aiStyle 7 — neither 68 nor 7 is the fighter 3, so
 /// the selection is identical), the life rescale `life * lifeMax /
-/// oldLifeMax` floored at 1 (`:81106-81110`, integer division; both rows
+/// oldLifeMax` floored at 1 (`:82086-82090`, integer division; both rows
 /// are lifeMax 5 so the life passes through), and THEN the ai overrides
-/// (`:81111-81114`: ai[0] = 0, ai[1] = the drawn 200..399). The walker
-/// rows: 22×26, aiStyle 7, lifeMax 5 (`NPC.cs:13613-13624`/`:13637-13648`/
-/// `:16739-16750`/`:16809-16820`). The value/knockback/sound/visual halves
+/// (`:82091-82094`: ai[0] = 0, ai[1] = the drawn 200..399). The walker
+/// rows: 22×26, aiStyle 7, lifeMax 5 (`NPC.cs:13653-13664`/`:13677-13688`/
+/// `:16780-16791`/`:16851-16862`). The value/knockback/sound/visual halves
 /// (`TransformVisuals`, `GiveTownUniqueDataToNPCsThatNeedIt`) are the
 /// wiring's full-`Transform` job — recorded in ANALYSIS. `SetDefaults` also
 /// clears `noGravity` (`:8575`); that is not a slot write here — the caller
@@ -172,28 +174,28 @@ fn transform_core(npc: &mut Npc, world: &World, cands: &[TargetCandidate], ticke
     let (_, old_h) = npc.size();
     let old_life = npc.hp;
     let old_life_max = npc.max_hp;
-    // :81094 — `position.Y += height` (the OLD height).
+    // :82074 — `position.Y += height` (the OLD height).
     npc.y += old_h;
-    // :81096 SetDefaults(newType) — the observable subset.
+    // :82076 SetDefaults(newType) — the observable subset.
     npc.size_override = Some((22.0, 26.0)); // the four walker rows
-    npc.ai = [0.0; 4]; // :8564-8567
-    npc.local_ai = [0.0; 4]; // :8568-8571
-    npc.target = 255; // ClearTarget, :8539
-    npc.old_target = npc.target; // :8540
-    npc.target_rect = (0, 0, 0, 0); // :8541
-    npc.net_update = true; // :8530
-    npc.collide_x = false; // :8527-8528
+    npc.ai = [0.0; 4]; // :8604-8607
+    npc.local_ai = [0.0; 4]; // :8608-8611
+    npc.target = 255; // ClearTarget, :8579
+    npc.old_target = npc.target; // :8580
+    npc.target_rect = (0, 0, 0, 0); // :8581
+    npc.net_update = true; // :8570
+    npc.collide_x = false; // :8567-8568
     npc.collide_y = false;
     npc.max_hp = 5; // the walker rows' lifeMax
-    // :81099 — `position.Y -= height` (the NEW height).
+    // :82079 — `position.Y -= height` (the NEW height).
     npc.y -= 26.0;
-    // :81101 — TargetClosest on the new type (aiStyle 7). C# calls it
-    // unconditionally (`NPC.cs:81101`); an empty candidate slice falls back
+    // :82081 — TargetClosest on the new type (aiStyle 7). C# calls it
+    // unconditionally (`NPC.cs:82081`); an empty candidate slice falls back
     // to the inactive dummy slot inside `set_target_tracking_values`.
     target_closest(npc, world, cands, true, 7, ticker);
-    // :81106-81110 — the integer rescale, floored at 1.
+    // :82086-82090 — the integer rescale, floored at 1.
     npc.hp = (old_life * npc.max_hp / old_life_max).max(1);
-    // :81111-81114 — the ai overrides AFTER the reset (ai0 = 0f default).
+    // :82091-82094 — the ai overrides AFTER the reset (ai0 = 0f default).
     npc.ai[0] = 0.0;
     npc.ai[1] = ai1;
     // The type flip itself rides `Style68Outcome::transform` (the port's
@@ -218,13 +220,13 @@ pub fn ai_style_68(
     let (wi, hi) = (w as i32, h as i32);
     let (cx, cy) = (npc.x + w * 0.5, npc.y + h * 0.5); // Entity.Center, Entity.cs:50-55
 
-    // :34625-34634 — the poop gate (the style-24 gate verbatim, same set).
+    // :34984-34993 — the poop gate (the style-24 gate verbatim, same set).
     if ctx.net_mode != 1 && npc.ai[0] == 1.0 && bird_that_can_poop(ty) && npc.local_ai[3] == 0.0 {
-        // :34627 — Player.FindClosest(base.position, base.width, base.height).
+        // :34986 — Player.FindClosest(base.position, base.width, base.height).
         let j = find_closest_player(&cands, npc.x, npc.y, wi, hi);
         if let Some(p) = ctx.players.get(j) {
             let pc = &p.candidate;
-            // :34628-34629 — Center.X inside the player's [Left.X, Right.X]
+            // :34987-34988 — Center.X inside the player's [Left.X, Right.X]
             // (Entity.cs:62-84), the player's Top.Y (= position.Y) strictly
             // BELOW the bird's Bottom.Y (= position.Y + height), line of
             // sight, then the roll == 0 OR the Cenx bypass — the roll is
@@ -236,7 +238,7 @@ pub fn ai_style_68(
                 && can_hit_boxes(world, npc.x, npc.y, w, h, pc.x, pc.y, pc.width as f32, pc.height as f32)
                 && (roll_only_bad_luck_extreme(p.luck, 50, rng) == 0 || p.is_cenx)
             {
-                // :34631-34632.
+                // :34990-34991.
                 npc.local_ai[3] = 1.0;
                 let pcx = pc.x + pc.width as f32 / 2.0; // player Center.X
                 out.poop_shot = Some((pcx, cy));
@@ -244,27 +246,27 @@ pub fn ai_style_68(
         }
     }
 
-    // :34635 — `this.noGravity = true`.
+    // :34994 — `this.noGravity = true`.
     out.no_gravity = true;
 
     if npc.ai[0] == 0.0 {
-        // :34636-34735 — the swimming perch.
-        out.no_gravity = false; // :34638
-        // :34639-34645 — keep the OLD facing when there WAS a target:
+        // :34995-35098 — the swimming perch.
+        out.no_gravity = false; // :34997
+        // :34998-35004 — keep the OLD facing when there WAS a target:
         // num999 = direction, num1000 = the OLD target; TargetClosest may
         // re-face, but the old direction wins when num1000 >= 0 && the old
         // direction was non-zero.
         let old_dir = npc.facing;
         let old_target = npc.target;
-        select_target(npc, world, &cands, ctx.ticker); // :34641
+        select_target(npc, world, &cands, ctx.ticker); // :35000
         if old_target >= 0 && old_dir != 0 {
-            npc.facing = old_dir; // :34644
+            npc.facing = old_dir; // :35003
         }
-        // :34646-34715 — the wet swim. The gate column is the INTEGER
+        // :35005-35078 — the wet swim. The gate column is the INTEGER
         // division of the truncated probe X (`(int)(Center.X + (width/2 +
-        // 8) * direction) / 16`, :34646 — cast FIRST, then int /16), the
+        // 8) * direction) / 16`, :35005 — cast FIRST, then int /16), the
         // row is `(int)(Center.Y / 16f)`; InWorld fluff 5
-        // (WorldGen.cs:9688-9695).
+        // (WorldGen.cs:9640-9647).
         let probe_col = (cx + ((wi / 2 + 8) * npc.facing) as f32) as i32 / 16;
         let probe_row = (cy / 16.0) as i32;
         let in_world = probe_col >= 5
@@ -272,12 +274,12 @@ pub fn ai_style_68(
             && probe_row >= 5
             && probe_row < world.height - 5;
         if npc.wet && in_world {
-            // :34648 — the 19/20 blend toward 2·direction.
+            // :35008 — the 19/20 blend toward 2·direction.
             npc.vx = (npc.vx * 19.0 + 2.0 * npc.facing as f32) / 20.0;
-            // :34649-34652 — the three probe rows: centre, top, feet.
+            // :35009-35012 — the three probe rows: centre, top, feet.
             let j3 = (npc.y / 16.0) as i32;
             let feet_row = ((npc.y + h) / 16.0) as i32;
-            // :34661 — the obstacle/bank flip: the 5-tile world margin
+            // :35021 — the obstacle/bank flip: the 5-tile world margin
             // (the STRICT `> maxTilesX - 5` kept, unlike InWorld's `>=`),
             // any of the three SolidTile probes, or a dry feet cell.
             let feet_liquid = world.tile(probe_col, feet_row).map_or(0, |t| t.liquid);
@@ -288,15 +290,15 @@ pub fn ai_style_68(
                 || solid_tile(world, probe_col, feet_row)
                 || feet_liquid == 0
             {
-                npc.facing *= -1; // :34663
+                npc.facing *= -1; // :35023
             }
-            npc.sprite_dir = npc.facing; // :34665
-            // :34666-34669 — a sinking velocity halves.
+            npc.sprite_dir = npc.facing; // :35025
+            // :35026-35029 — a sinking velocity halves.
             if npc.vy > 0.0 {
                 npc.vy *= 0.5;
             }
-            out.no_gravity = true; // :34670
-            // :34671-34698 — the water line: the CENTRE column/row now
+            out.no_gravity = true; // :35030
+            // :35031-35061 — the water line: the CENTRE column/row now
             // (`(int)(Center.X / 16f)`), the default line is the feet; the
             // first liquid-bearing row of (row−1, row, row+1) sets the
             // surface at that row's bottom minus `liquid / 16` (INTEGER
@@ -305,19 +307,19 @@ pub fn ai_style_68(
             let col2 = (cx / 16.0) as i32;
             let row2 = (cy / 16.0) as i32;
             let liq = |r: i32| -> i32 { world.tile(col2, r).map_or(0, |t| t.liquid as i32) };
-            let mut line = npc.y + h; // :34673
+            let mut line = npc.y + h; // :35033
             if liq(row2 - 1) > 0 {
-                // :34688.
+                // :35048.
                 line = (row2 * 16) as f32 - (liq(row2 - 1) / 16) as f32;
             } else if liq(row2) > 0 {
-                // :34692.
+                // :35053.
                 line = ((row2 + 1) * 16) as f32 - (liq(row2) / 16) as f32;
             } else if liq(row2 + 1) > 0 {
-                // :34696.
+                // :35058.
                 line = ((row2 + 2) * 16) as f32 - (liq(row2 + 1) / 16) as f32;
             }
-            line -= 6.0; // :34698
-            // :34699-34714 — the hover: below the line rise −0.1 (cap −8)
+            line -= 6.0; // :35061
+            // :35062-35077 — the hover: below the line rise −0.1 (cap −8)
             // with the one-step-ahead snap; at/above it pin to the line.
             if cy > line {
                 npc.vy -= 0.1;
@@ -331,11 +333,11 @@ pub fn ai_style_68(
                 npc.vy = line - cy;
             }
         }
-        // :34716-34719 — the client stops here.
+        // :35079-35082 — the client stops here.
         if ctx.net_mode == 1 {
             return out;
         }
-        // :34720-34726 — dry: take off at once (no impulse).
+        // :35083-35089 — dry: take off at once (no impulse).
         if !npc.wet {
             npc.ai[0] = 1.0;
             npc.net_update = true;
@@ -554,7 +556,7 @@ mod tests {
     /// only scans 15 rows below the feet (rows 63..78), so the floor
     /// never reads as ground. NOTE the bird's own feet row 63 stays DRY
     /// here: a swim fixture that must NOT take the dry-feet flip
-    /// (`NPC.cs:34661`) calls `wet_feet` below (the flutter/full-cycle
+    /// (`NPC.cs:35021`) calls `wet_feet` below (the flutter/full-cycle
     /// witnesses deliberately ride the dry-feet line = feet path).
     fn pool() -> World {
         let mut w = air();
@@ -566,11 +568,11 @@ mod tests {
     }
 
     /// Liquid at the bird's own cells: a bird at (1000, 1000) has centre
-    /// row 63 / feet row 63 (`(int)((Y + height) / 16f)`, `:34652`) and
-    /// probe columns 62 (facing -1) / 64 (facing +1) (`:34649`), so rows
+    /// row 63 / feet row 63 (`(int)((Y + height) / 16f)`, `:35012`) and
+    /// probe columns 62 (facing -1) / 64 (facing +1) (`:35009`), so rows
     /// 62..64 × cols 61..65 carry liquid 255 — the swim's dry-feet flip
-    /// (`:34661`) stays quiet and the water line reads row 62's surface
-    /// (`:34686-34688`: 63*16 − 255/16 = 993, −6 → 987).
+    /// (`:35021`) stays quiet and the water line reads row 62's surface
+    /// (`:35046-35050`: 63*16 − 255/16 = 993, −6 → 987).
     fn wet_feet(w: &mut World) {
         for r in 62..=64 {
             for col in 61..=65 {
@@ -584,8 +586,8 @@ mod tests {
         Style68Ctx { players, net_mode: 0, ticker: 7 }
     }
 
-    /// `NPC.cs:13625-13636`, `:13649-13660`, `:16751-16762`,
-    /// `:16821-16832` — the 4 SetDefaults rows (the census).
+    /// `NPC.cs:13665-13676`, `:13689-13700`, `:16792-16803`,
+    /// `:16863-16874` — the 4 SetDefaults rows (the census).
     #[test]
     fn the_style68_rows_match_set_defaults() {
         assert_eq!(STYLE68_BIRDS.len(), 4, "the census: exactly four aiStyle = 68 rows");
@@ -595,7 +597,7 @@ mod tests {
         }
         let items: Vec<i32> = STYLE68_BIRDS.iter().map(|r| r.catch_item).collect();
         assert_eq!(items, vec![2122, 2123, 4359, 4374]);
-        // All four are in BirdThatCanPoop (NPCID.cs:10435); the walkers
+        // All four are in BirdThatCanPoop (NPCID.cs:4779); the walkers
         // (362/364/602/608) are NOT.
         for r in STYLE68_BIRDS {
             assert!(bird_that_can_poop(r.ty));

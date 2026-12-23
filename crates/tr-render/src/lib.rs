@@ -24,7 +24,10 @@ pub use animated_tiles::{
     VisionDust, VisionLight, BIOME_DUST_GATE, DANGER_DUST_GATE, SPELUNKER_DUST_GATE,
 };
 pub use atlas::{Atlas, AtlasImage, SheetLayout, SheetRect};
-pub use chest_frames::{chest_anchor, chest_frame_adjust, ChestFrameAdjust};
+pub use chest_frames::{
+    chest_anchor, chest_frame_adjust, training_dummy_adjust, training_dummy_anchor,
+    ChestFrameAdjust,
+};
 pub use clip::{intersect as clip_intersect, ClipStack, NO_CLIP};
 pub use composite::TargetCompositor;
 pub use font_atlas::{FontAtlas, FontPageData, PageRect};

@@ -1123,7 +1123,13 @@ fn chasm_runner(
     stone: u16,
     wall: u16,
 ) {
-    let num = world_surface; // the noSurface override is a secret seed
+    // `double num = Main.worldSurface; if (SecretSeed.noSurface.Enabled)
+    // num = Main.rockLayer;` (`:76872-76876`).
+    let num = if world.micro_seeds.contains(MicroSeedFlags::NO_SURFACE) {
+        rock_layer
+    } else {
+        world_surface
+    };
     let mut flag = false; // the side caverns
     let mut flag2 = false; // the orb
     let mut flag3 = false; // the never-re-armed altar-search arm (`:76977`)
@@ -1352,9 +1358,11 @@ fn chasm_runner(
 /// `WorldGen.ChasmRunnerSideways` (`WorldGen.cs:76091-76293`): the horizontal
 /// side-cavern walker — velocity homing on the start Y, the unconditional
 /// wall pass through `PlaceWall`, and the Demonite TileRunner tail
-/// (`:76284-76292`). Note the ebonstone constants are used verbatim (the C#
-/// reads `GenVars.ebonStone` here even on crimson worlds — the function is
-/// only reachable from the corruption path).
+/// (`:76284-76292`). Reached from both branches under `flipInfections`
+/// (`ChasmRunner` from the crimson branch, C# `:14116-14139`); `stone`/`wall`
+/// carry `GenVars.ebonStone`/`GenVars.ebonStoneWall` supplied by the caller
+/// (25/3 classic, 203/83 under the swap) — the C# reads the globals at
+/// `:76254-76279`.
 #[allow(clippy::too_many_arguments)]
 fn chasm_runner_sideways(
     world: &mut World,
@@ -1363,7 +1371,7 @@ fn chasm_runner_sideways(
     j: i32,
     direction: i32,
     steps: i32,
-    world_surface: f64,
+    _world_surface: f64,
     rock_layer: f64,
     stone: u16,
     wall: u16,
@@ -1390,8 +1398,13 @@ fn chasm_runner_sideways(
         } else {
             num2 -= rng.range(0, 4) as f64;
         }
-        // The rock-layer cut-off (`:76153-76157`).
-        if py > rock_layer && num > 0.0 {
+        // The rock-layer cut-off (`:76153-76157`): suppressed on noSurface.
+        if py > rock_layer
+            && num > 0.0
+            && !world
+                .micro_seeds
+                .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
+        {
             num = 0.0;
         }
         num -= 1.0;
@@ -1519,6 +1532,8 @@ fn chasm_runner_sideways(
     }
     // The Demonite tail (`:76284-76292`): `Next(3) == 0` → walk down to the
     // first active tile → `TileRunner(x, y, Next(2, 6), Next(3, 7), 22)`.
+    // `TileRunner` reads the genuine `Main.worldSurface` (`world.world_surface`),
+    // not the pass-local noSurface-remapped anchor.
     if rng.range(0, 3) == 0 {
         let num9 = px as i32;
         let mut num10 = py as i32;
@@ -1537,7 +1552,7 @@ fn chasm_runner_sideways(
             strength as f64,
             tail_steps,
             TILE_DEMONITE as i32,
-            world_surface,
+            world.world_surface,
             &TileRunnerOpts { flags: world.seeds, ..TileRunnerOpts::default() },
         );
     }
@@ -2031,7 +2046,7 @@ fn crim_place_hearts(world: &mut World, rng: &mut Rng, hearts: &[(i32, i32)]) {
     }
 }
 
-/// `WorldGen.AddShadowOrb` (`WorldGen.cs:32095-32132`) — no RNG: the bounds
+/// `WorldGen.AddShadowOrb` (`WorldGen.cs:32405-32442`) — no RNG: the bounds
 /// guard, the abort when any of the 2x2 already holds an orb, then the 2x2
 /// tile 31 with frames `0/18` (+36 on `frameX` for a crimson heart).
 pub fn add_shadow_orb(world: &mut World, x: i32, y: i32, crimson_heart: bool) {
@@ -2080,7 +2095,7 @@ fn can_evil_replace(world: &World, x: i32, y: i32) -> bool {
     true
 }
 
-/// `WorldGen.IsTileNearby` (`WorldGen.cs:8862-8884`) — no RNG; the step is 1
+/// `WorldGen.IsTileNearby` (`WorldGen.cs:8810-8832`) — no RNG; the step is 1
 /// except for tile 235 (not placed by this pass).
 fn is_tile_nearby(world: &World, x: i32, y: i32, kind: u16, distance: i32) -> bool {
     let step = if kind == 235 { 3 } else { 1 };
@@ -2088,7 +2103,7 @@ fn is_tile_nearby(world: &World, x: i32, y: i32, kind: u16, distance: i32) -> bo
     while i <= x + distance {
         let mut j = y - distance;
         while j <= y + distance {
-            // `WorldGen.InWorld(i, j)` — fluff 0 (`:9688-9695`).
+            // `WorldGen.InWorld(i, j)` — fluff 0 (`:9640-9647`).
             if i >= 0 && i < world.width && j >= 0 && j < world.height {
                 if world
                     .tile(i, j)
@@ -2104,66 +2119,18 @@ fn is_tile_nearby(world: &World, x: i32, y: i32, kind: u16, distance: i32) -> bo
     false
 }
 
-/// `WorldGen.Place3x2` (`WorldGen.cs:52066-52196`) — the bounds guard, the
-/// clear scan over the 3x2 body (the campfire 215 liquid veto —
-/// `TileID.Sets.Campfires = {215}`, `TileID.cs:616`), the solid floor under
-/// every column (`SolidTile2`), then the frame write (`frameX = 54 * style
-/// + dx * 18`, `frameY = dy * 18`). The 14-style-25 arm scans/writes one
-/// row (`:52073-52080`, `:52151-52170`). The boulder check
-/// (`TileID.Sets.Boulders`) is skipped — no boulder tiles exist during
-/// worldgen in the port (D20); the 88 chest-table and 186/187 pile arms
-/// stay with their callers. Shared with the island houses (W4-d104).
+/// `WorldGen.Place3x2` (`WorldGen.cs:52604-52734`) — delegates to the shared
+/// `place_helpers::place_3x2` (the full port: the campfire 215 liquid veto —
+/// `TileID.Sets.Campfires = {215}`, `TileID.cs:407` — the 14-style-25 one-row
+/// arm, the 285/286/298/299/310/361-364/582/619 solid-top floor arm, the
+/// 186/187 pile and 26 boulder vetoes, the 88 chest arm, and the frame
+/// writes `frameX = 54 * style + dx * 18`, `frameY = dy * 18`). Shared with
+/// the island houses (W4-d104).
 pub(crate) fn place_3x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
-    if x < 5 || x > world.width - 5 || y < 5 || y > world.height - 5 {
-        return;
-    }
-    let flag = kind == 14 && style == 25;
-    let mut flag2 = true;
-    let num = if flag { y } else { y - 1 };
-    for i in (x - 1)..(x + 2) {
-        for j in num..(y + 1) {
-            if let Some(t) = world.tile(i, j) {
-                if t.active() {
-                    flag2 = false;
-                }
-                if kind == 215 && t.liquid > 0 {
-                    flag2 = false;
-                }
-            }
-        }
-        // The `default` case (`:52104-52112`): the boulder check (D20) and
-        // the all-columns solid floor.
-        if !solid_tile2(world, i, y + 1) {
-            flag2 = false;
-        }
-    }
-    if flag2 {
-        let num2 = (54 * style) as i16;
-        // The frame writes (`:52151-52195`), in the C# row-major order.
-        let write = |world: &mut World, x: i32, y: i32, frame_x: i16, frame_y: i16| {
-            if let Some(t) = world.tile_mut(x, y) {
-                t.flags |= FLAG_ACTIVE;
-                t.kind = kind;
-                t.frame_x = frame_x;
-                t.frame_y = frame_y;
-            }
-        };
-        if flag {
-            write(world, x - 1, y, num2, 0);
-            write(world, x, y, num2 + 18, 0);
-            write(world, x + 1, y, num2 + 36, 0);
-            return;
-        }
-        write(world, x - 1, y - 1, num2, 0);
-        write(world, x, y - 1, num2 + 18, 0);
-        write(world, x + 1, y - 1, num2 + 36, 0);
-        write(world, x - 1, y, num2, 18);
-        write(world, x, y, num2 + 18, 18);
-        write(world, x + 1, y, num2 + 36, 18);
-    }
+    super::place_helpers::place_3x2(world, x, y, kind, style);
 }
 
-/// `WorldGen.oceanDepths` (`WorldGen.cs:10963-10973`) — no RNG; the ocean
+/// `WorldGen.oceanDepths` (`WorldGen.cs:10989-11000`) — no RNG; the ocean
 /// level and the ±`beachDistance` margins.
 fn ocean_depths(world: &World, x: i32, y: i32, ocean_level: f64) -> bool {
     if y as f64 > ocean_level {
@@ -2175,7 +2142,7 @@ fn ocean_depths(world: &World, x: i32, y: i32, ocean_level: f64) -> bool {
     false
 }
 
-/// `WorldGen.SolidTile` (`WorldGen.cs:70111-70131`) — no RNG; an
+/// `WorldGen.SolidTile` (`WorldGen.cs:70872-70893`) — no RNG; an
 /// out-of-bounds tile reads as solid (`Main.tile[i, j] == null → true`).
 fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
@@ -2196,6 +2163,7 @@ fn solid_tile(world: &World, x: i32, y: i32) -> bool {
 /// No `tileSolidTop` exclusion. An out-of-range read throws into the C#
 /// `catch` (`:71266-71268`) and returns false; the port's grid is dense, so
 /// `world.tile` is `None` exactly out of bounds.
+#[allow(dead_code)]
 fn solid_tile2(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
@@ -2223,8 +2191,8 @@ fn solid_tile2(world: &World, x: i32, y: i32) -> bool {
 /// trees exist during generation, so
 /// `TryConvertingOrKillingTreesAbove...` is a no-op. `repeat` is the C#'s
 /// parameter (`:75978`) — every generation call takes the default `true`
-/// (the evil calls AND the Spreading Grass pass's live `:18334` call;
-/// the `repeat: false` at `:18339` is the dead catch arm — research/86
+/// (the evil calls AND the Spreading Grass pass's live `:18463` call;
+/// the `repeat: false` at `:18468` is the dead catch arm — research/86
 /// §6.1).
 pub(crate) fn spread_evil_grass(
     world: &mut World,
@@ -3157,12 +3125,16 @@ mod tests {
         ((centre, start, end), rep.0)
     }
 
-    /// The C# classic band transcription (`WorldGen.cs:14022-14107`) WITH the
-    /// snow/jungle shrink arms and the dungeon-overlap fallthrough: the C#
-    /// only sets `flag2 = false` at `:14064` and still runs the `!remixWorldGen`
-    /// block (`:14066-14107`), shrinking `num11/num12` / `num13/num14`.
-    /// `legacy_continue` reproduces the pre-fix Rust `continue` bug for the
-    /// contrast check.
+    /// The C# classic band transcription (`WorldGen.cs:14022-14107` crimson /
+    /// `:14352-14434` corruption twin) WITH the snow/jungle shrink arms, the
+    /// crimson-only dungeon-side 400-clamp (`:14054-14061`) and the
+    /// dungeon-overlap fallthrough: the C# only sets `flag2 = false` at
+    /// `:14064` and still runs the `!remixWorldGen` block (`:14066-14107`),
+    /// shrinking `num11/num12` / `num13/num14`. `crimson` enables the
+    /// `:14054-14061` clamp (the corruption twin has none);
+    /// `dungeon_side_left` is the drawn dungeon side (`dungeonSide <= Left`
+    /// vs `>= Right`). `legacy_continue` reproduces the pre-fix Rust
+    /// `continue` bug for the contrast check.
     fn shrinking_band_transcription(
         seed: u64,
         max_x: i32,
@@ -3170,6 +3142,8 @@ mod tests {
         snow: (i32, i32),
         jungle: (i32, i32),
         legacy_continue: bool,
+        crimson: bool,
+        dungeon_side_left: bool,
     ) -> ((i32, i32, i32), crate::UnifiedRandom, bool) {
         let mut rep = Rng(seed);
         let (mut snow, mut jungle) = (snow, jungle);
@@ -3190,6 +3164,16 @@ mod tests {
             }
             if centre > end - 50 {
                 centre = end - 50;
+            }
+            // The crimson-only dungeon-side 400-clamps (`:14054-14061`).
+            if crimson {
+                if dungeon_side_left {
+                    if start < 400 {
+                        start = 400;
+                    }
+                } else if start > max_x - 400 {
+                    start = max_x - 400;
+                }
             }
             let dungeon_overlap = start < dungeon_location + 100 && end > dungeon_location - 100;
             if dungeon_overlap && legacy_continue {
@@ -3248,12 +3232,14 @@ mod tests {
                 false,
             )
             .expect("the retry terminated");
-            let (want, want_state, hit) =
-                shrinking_band_transcription(seed, 1800, 900, (0, 1800), (0, 1800), false);
+            let (want, want_state, hit) = shrinking_band_transcription(
+                seed, 1800, 900, (0, 1800), (0, 1800), false, false, false,
+            );
             assert_eq!(got, want, "seed {seed}: settled band");
             assert_eq!(rng.0, want_state, "seed {seed}: final stream state");
-            let (legacy, legacy_state, _) =
-                shrinking_band_transcription(seed, 1800, 900, (0, 1800), (0, 1800), true);
+            let (legacy, legacy_state, _) = shrinking_band_transcription(
+                seed, 1800, 900, (0, 1800), (0, 1800), true, false, false,
+            );
             if hit {
                 hits += 1;
             }
@@ -3263,6 +3249,68 @@ mod tests {
         }
         assert!(hits > 0, "the scenario exercised a dungeon overlap + snow shrink");
         assert!(diverged > 0, "the pre-fix continue diverges from the C# ledger");
+    }
+
+    /// c30579 (`WorldGen.cs:14054-14061` crimson / `:14352-14434` corruption
+    /// twin): the crimson band's dungeon-side 400-clamp exists only on the
+    /// crimson arm (`dungeonSide <= Left && num16 < 400 → 400`, else-if
+    /// `dungeonSide >= Right && num16 > maxTilesX - 400 → maxTilesX - 400`);
+    /// the corruption twin has no clamp. The production band is replayed
+    /// against the transcription with the clamp on both dungeon sides.
+    #[test]
+    fn crimson_band_400_clamp_matches_the_c_ledger() {
+        let (world, _surface, _rock) = flat_world(60, 1800, 300);
+        let mut clamped = 0;
+        for seed in 0..256u64 {
+            for dungeon_side_left in [true, false] {
+                let mut rng = Rng(seed);
+                let got = evil_band_retry(
+                    &world,
+                    &mut rng,
+                    (1790, 10),
+                    (1790, 10),
+                    1700,
+                    dungeon_side_left,
+                    true,
+                    false,
+                    false,
+                )
+                .expect("the retry terminated");
+                let (want, want_state, _) = shrinking_band_transcription(
+                    seed,
+                    1800,
+                    1700,
+                    (1790, 10),
+                    (1790, 10),
+                    false,
+                    true,
+                    dungeon_side_left,
+                );
+                assert_eq!(got, want, "seed {seed}: crimson band");
+                assert_eq!(rng.0, want_state, "seed {seed}: final stream state");
+                assert!(
+                    got.1 >= 400,
+                    "seed {seed}: the crimson dungeon-side clamp ({})",
+                    got.1
+                );
+                if dungeon_side_left {
+                    let (unclamped, _, _) = shrinking_band_transcription(
+                        seed,
+                        1800,
+                        1700,
+                        (1790, 10),
+                        (1790, 10),
+                        false,
+                        false,
+                        false,
+                    );
+                    if unclamped.1 < 400 {
+                        clamped += 1;
+                    }
+                }
+            }
+        }
+        assert!(clamped > 0, "the crimson 400-clamp fired ({clamped} seeds)");
     }
 
     /// DW-4.3: the band-retry ledger — the draw sequence replayed from the
@@ -3502,36 +3550,94 @@ mod tests {
     }
 
     /// DW-4.3: the shell draw ledger — the per-column/per-tile draw order of
-    /// `evil_shell` replayed against the implementation on identical worlds.
+    /// `evil_shell` replayed against the implementation on identical worlds
+    /// (`WorldGen.cs:14160-14251` crimson / `:14486-14577` corruption twin,
+    /// the shell's corner/row `Next(2)` gates, the `noSurface` wall
+    /// pre-conversion and the `surfaceIsInSpace` scan start). The band world
+    /// is painted with every convertible kind (dirt, sand, grass, jungle
+    /// grass, ice, sandstone, hardened sand, stone) and both desert walls
+    /// (216/187) so the conversion arms actually fire, and the run covers the
+    /// classic / `NO_SURFACE` / `SURFACE_IS_IN_SPACE` / both micro-seed sets.
     #[test]
     fn test_DW_4_3_shell_draw_ledger() {
-        let (mut wa, surface, _rock) = flat_world(60, 2000, 200);
-        let mut wb = wa.clone();
         let band = (500i32, 700i32);
-        let seed = 0x5111u64;
-        evil_shell(&mut wa, &mut Rng(seed), band, 40.0, surface, false);
-        // --- the transcription (WorldGen.cs:14486-14577, corruption twin) ---
-        let mut rep = Rng(seed);
-        let (num, num2) = (40.0f64, surface);
-        let (num16, num17) = band;
-        let mut num23 = num2 + 40.0;
-        for num24 in num16..num17 {
-            num23 += rep.range(-2, 3) as f64;
-            if num23 < num2 + 30.0 {
-                num23 = num2 + 30.0;
+        for (case, micro) in [
+            MicroSeedFlags::none(),
+            MicroSeedFlags::from_sum(MicroSeedFlags::NO_SURFACE),
+            MicroSeedFlags::from_sum(MicroSeedFlags::SURFACE_IS_IN_SPACE),
+            MicroSeedFlags::from_sum(
+                MicroSeedFlags::NO_SURFACE | MicroSeedFlags::SURFACE_IS_IN_SPACE,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let seed = 0x5111u64 + case as u64;
+            let (mut wa, surface, _rock) = flat_world(60, 2000, 200);
+            // Paint columns 500..700, rows 45..88: the surface line `num23`
+            // sits in [90, 110] and `num25` starts at 40 (or 0 under
+            // surfaceIsInSpace), so every painted row lies inside the scan.
+            for x in 500..700 {
+                for y in 45..89 {
+                    let idx = wa.index(x, y);
+                    let mut t = Tile::default();
+                    t.kind = match (x + y) % 8 {
+                        0 => 0u16, // dirt — the SpreadGrass arm
+                        1 => TILE_SAND,
+                        2 => TILE_GRASS,
+                        3 => TILE_JUNGLE_GRASS,
+                        4 => TILE_ICE,
+                        5 => TILE_SANDSTONE,
+                        6 => TILE_HARDENED_SAND,
+                        _ => TILE_STONE,
+                    };
+                    t.wall = match x % 3 {
+                        0 => WALL_HARDENED_SAND,
+                        1 => WALL_SANDSTONE,
+                        _ => 2,
+                    };
+                    t.flags |= FLAG_ACTIVE;
+                    wa.tiles[idx] = t;
+                }
             }
-            if num23 > num2 + 50.0 {
-                num23 = num2 + 50.0;
-            }
-            let mut flag3 = false;
-            let num25 = num;
-            let mut num26 = num25 as i32;
-            while (num26 as f64) < num23 {
-                let col_gate = num24 > num16 + 1 && num24 < num17 - 2;
-                let row_gate = !((num26 as f64) <= num25 + 1.0) && !((num26 as f64) >= num23 - 2.0);
-                if col_gate || rep.range(0, 2) != 0 {
-                    if row_gate || rep.range(0, 2) != 0 {
-                        if active_at(&wb, num24, num26) {
+            wa.micro_seeds = micro;
+            let mut wb = wa.clone();
+            let mut impl_rng = Rng(seed);
+            evil_shell(&mut wa, &mut impl_rng, band, 40.0, surface, false);
+            // --- the transcription (WorldGen.cs:14486-14577, corruption twin) ---
+            let mut rep = Rng(seed);
+            let (num, num2) = (40.0f64, surface);
+            let (num16, num17) = band;
+            let surface_is_in_space = micro.contains(MicroSeedFlags::SURFACE_IS_IN_SPACE);
+            let no_surface = micro.contains(MicroSeedFlags::NO_SURFACE);
+            let mut num23 = num2 + 40.0;
+            for num24 in num16..num17 {
+                num23 += rep.range(-2, 3) as f64;
+                if num23 < num2 + 30.0 {
+                    num23 = num2 + 30.0;
+                }
+                if num23 > num2 + 50.0 {
+                    num23 = num2 + 50.0;
+                }
+                let mut flag3 = false;
+                let num25 = if surface_is_in_space { 0.0 } else { num };
+                let mut num26 = num25 as i32;
+                while (num26 as f64) < num23 {
+                    let col_gate = num24 > num16 + 1 && num24 < num17 - 2;
+                    let row_gate =
+                        !((num26 as f64) <= num25 + 1.0) && !((num26 as f64) >= num23 - 2.0);
+                    if col_gate || rep.range(0, 2) != 0 {
+                        if row_gate || rep.range(0, 2) != 0 {
+                            // The noSurface wall pre-conversion (`:14508-14517`).
+                            if no_surface {
+                                let wall = wall_at(&wb, num24, num26);
+                                if wall == WALL_HARDENED_SAND {
+                                    set_wall(&mut wb, num24, num26, WALL_CORRUPT_HARDENED_SAND);
+                                } else if wall == WALL_SANDSTONE {
+                                    set_wall(&mut wb, num24, num26, WALL_CORRUPT_SANDSTONE);
+                                }
+                            }
+                            if active_at(&wb, num24, num26) {
                             if kind_at(&wb, num24, num26) == TILE_SAND
                                 && num24 >= num16 + rep.range(0, 5)
                                 && num24 <= num17 - rep.range(0, 5)
@@ -3600,12 +3706,14 @@ mod tests {
         // The ledger: tile-identical worlds and the same final stream state.
         for (i, (a, b)) in wa.tiles.iter().zip(&wb.tiles).enumerate() {
             assert_eq!(
-                (a.kind, a.wall, a.flags),
-                (b.kind, b.wall, b.flags),
+                (a.kind, a.wall, a.flags, a.frame_x, a.frame_y),
+                (b.kind, b.wall, b.flags, b.frame_x, b.frame_y),
                 "tile mismatch at ({},{})",
                 i as i32 % 2000,
                 i as i32 / 2000
             );
+        }
+        assert_eq!(impl_rng.0, rep.0, "the final stream state");
         }
     }
 
@@ -3619,7 +3727,8 @@ mod tests {
         let mut wb = wa.clone();
         let seed = 0x5C47u64;
         let ocean_level = (surface + rock) / 2.0 + 40.0;
-        altar_scatter(&mut wa, &mut Rng(seed), (500, 700), surface, ocean_level);
+        let mut impl_rng = Rng(seed);
+        altar_scatter(&mut wa, &mut impl_rng, (500, 700), surface, ocean_level);
         // --- the transcription ---
         let mut rep = Rng(seed);
         let (num16, num17, num2) = (500i32, 700i32, surface);
@@ -3672,13 +3781,14 @@ mod tests {
         }
         for (i, (a, b)) in wa.tiles.iter().zip(&wb.tiles).enumerate() {
             assert_eq!(
-                (a.kind, a.flags),
-                (b.kind, b.flags),
+                (a.kind, a.wall, a.flags, a.frame_x, a.frame_y),
+                (b.kind, b.wall, b.flags, b.frame_x, b.frame_y),
                 "tile mismatch at ({},{})",
                 i as i32 % 2000,
                 i as i32 / 2000
             );
         }
+        assert_eq!(impl_rng.0, rep.0, "the final stream state");
     }
 
     /// The ledger transcription of `ChasmRunner` (`WorldGen.cs:76836-77097`)
@@ -3694,7 +3804,11 @@ mod tests {
         world_surface: f64,
         rock_layer: f64,
     ) {
-        let num = world_surface;
+        let num = if world.micro_seeds.contains(MicroSeedFlags::NO_SURFACE) {
+            rock_layer
+        } else {
+            world_surface
+        };
         let mut flag = false;
         let mut flag2 = false;
         let mut flag3 = false;
@@ -3899,7 +4013,7 @@ mod tests {
         j: i32,
         direction: i32,
         steps: i32,
-        world_surface: f64,
+        _world_surface: f64,
         rock_layer: f64,
     ) {
         let mut num = steps as f64;
@@ -3922,7 +4036,12 @@ mod tests {
             } else {
                 num2 -= rng.range(0, 4) as f64;
             }
-            if py > rock_layer && num > 0.0 {
+            if py > rock_layer
+                && num > 0.0
+                && !world
+                    .micro_seeds
+                    .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
+            {
                 num = 0.0;
             }
             num -= 1.0;
@@ -4059,7 +4178,7 @@ mod tests {
                 strength as f64,
                 tail_steps,
                 TILE_DEMONITE as i32,
-                world_surface,
+                world.world_surface,
                 &TileRunnerOpts { flags: world.seeds, ..TileRunnerOpts::default() },
             );
         }

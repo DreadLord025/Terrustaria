@@ -563,6 +563,11 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             suspicious_looking_tentacle: p
                 .pet_flags[usize::from(crate::projectile::SUSPICIOUS_TENTACLE)],
             player_pos: Vec2::new(p.x, p.y),
+            // `player.velocity` / `player.Left`/`Right` (`Projectile.cs:
+            // 71174-71175`) — the 702 ghost's owner light walks.
+            player_vel: Vec2::new(p.vx, p.vy),
+            player_left: Vec2::new(p.x, p.y + p.height * 0.5),
+            player_right: Vec2::new(p.x + crate::player::WIDTH, p.y + p.height * 0.5),
         }
     });
     app.projectiles.set_dd2_owner(dd2_owner);
@@ -1345,12 +1350,12 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         }
     }
     // W4-d15 — the 144 arm's 1050 shake-tick effects
-    // (`Projectile.cs:70217-70229`): the arm queues x/y + the localAI[2]
+    // (`Projectile.cs:71301-71314`): the arm queues x/y + the localAI[2]
     // snapshot; the dust, sound, the three `Main.rand` draws and the
     // drops all resolve here on the `UpdateProjectiles` stream in C#
     // order (dust → sound → Next(100)/Next(20)/Next(5) → DropItems).
     // The dust
-    // body (`KillTile_MakeTileDust`, `:70218`) is the d54/g14 lane's
+    // body (`KillTile_MakeTileDust`, `:71302`) is the d54/g14 lane's
     // (`tr_core::worldgen_dust_tile::kill_tile_make_tile_dust`, d54 tip
     // `ac132be1` — the full `:66687-69169` ladder incl. every shakeable
     // kind's arm: the 5 trunk ground-walk `:68160`, the 323 palm
@@ -1361,9 +1366,9 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // entry (`kill_tile_make_tile_dust_shared`) runs both the explicit
     // draws and the ladder's `genRand` arms on the `UpdateProjectiles`
     // stream, because C# `WorldGen.genRand` IS `Main.rand` (`WorldGen.cs:4349`).
-    // The C# order stays dust `:70218` → sounds `:70219` →
-    // drops `:70228`. The sound plays
-    // through the break-cue table (`fail: true`, `:70219`); the drop
+    // The C# order stays dust `:71302` → sounds `:71303` →
+    // drops `:71312`. The sound plays
+    // through the break-cue table (`fail: true`, `:71303`); the drop
     // gate runs the `KillTile_DropItems` per-cell rolls WITHOUT killing
     // the tile.
     for shake in app.projectiles.take_dd2_shakes() {
@@ -1371,7 +1376,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             continue;
         };
         let (px, py) = (shake.x as f32 * 16.0, shake.y as f32 * 16.0);
-        // `KillTile_MakeTileDust(x, y, tileCache)` (`:70218`): the full
+        // `KillTile_MakeTileDust(x, y, tileCache)` (`:71302`): the full
         // d54/g14 body NOW SPAWNS (the tree-shake dust was previously
         // censused but never emitted). Both the explicit draws and the
         // ladder's `genRand` arms ride the one `UpdateProjectiles`
@@ -1389,29 +1394,29 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             &ctx,
             &app.world,
         );
-        // `KillTile_PlaySounds(x, y, fail: true, tileCache)` (`:70219`).
+        // `KillTile_PlaySounds(x, y, fail: true, tileCache)` (`:71303`).
         let sounds = tr_core::edit::kill_tile_sound_with_rng(tile.kind, tile.frame_x, true, rng);
         for cue in [sounds.primary, sounds.extra, sounds.shatter].into_iter().flatten() {
             if let Some((name, volume)) = crate::world_sim::editing::kill_cue(cue) {
                 app.audio.play_at(name, px, py, volume);
             }
         }
-        // `int num10 = 200 + Main.rand.Next(100);` (`:70221`) then the
-        // conditional `Next(20)` (`:70222`) — drawn AFTER the dust/sound
-        // like the C# (`Projectile.cs:71302-71305`; the arm used to draw
+        // `int num10 = 200 + Main.rand.Next(100);` (`:71304`) then the
+        // conditional `Next(20)` (`:71305`) — drawn AFTER the dust/sound
+        // like the C# (`Projectile.cs:71304-71306`; the arm used to draw
         // them inline before this drain, inverting the stream order).
         let mut num10 = 200 + rng.next_range(0, 100);
         if rng.next_range(0, 20) == 0 {
             num10 /= 8;
         }
         // `Main.netMode != 1 && localAI[2] >= (float)num10 && Main.rand.Next(5) == 0`
-        // (`:70224-70225`): the short-circuit keeps `Next(5)` conditional
+        // (`:71309`): the short-circuit keeps `Next(5)` conditional
         // on the counter snapshot; the taken branch zeroes `localAI[2]`.
         if shake.ai2 >= num10 as f32 && rng.next_range(0, 5) == 0 {
             if let Some(s) = app.projectiles.slots_mut().get_mut(shake.slot) {
                 s.local_ai[2] = 0.0;
             }
-            // `KillTile_DropItems(x, y, tileCache)` (`:70228`): the
+            // `KillTile_DropItems(x, y, tileCache)` (`:71312`): the
             // bonus-wood roll reads the closest player's held axe
             // (`WorldGen.cs:66255-66256` — the port's one player).
             let axe_power = crate::registry::get(app.inventory[app.selected].kind)
@@ -1818,7 +1823,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             app.audio.play_fighter_moan(29, style, x.trunc(), y.trunc(), app.rngs.stream(crate::app::RngKey::UpdateProjectiles));
         } else if id == 3 && style == 29 {
             // S1-E-21h d75 part 4 — the 1054 SpiderBoulder's death cue
-            // (`Projectile.cs:74865`, `PlaySound(SoundID.NPCHit29, x, y)`).
+            // (`Projectile.cs:76395`, `PlaySound(SoundID.NPCHit29, x, y)`).
             // d3's `boulder_kill` parks the (3, 29) tuple; the C# call is
             // the STYLE overload (one audio-only GetRandomPitch), so the
             // drain routes to wave C's style façade — case 3's one
@@ -1828,7 +1833,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             app.audio.play_npc_hit_sound("NPC_Hit_29", x, y, app.rngs.stream(crate::app::RngKey::UpdateProjectiles));
         } else if id == 4 && style == -6 {
             // S1-E-21h d75 part 4 + d77 compose — the 1055 Ghoulder's death
-            // cue (`Projectile.cs:74869`, `PlaySound(SoundID.NPCDeath6, x,
+            // cue (`Projectile.cs:76399`, `PlaySound(SoundID.NPCDeath6, x,
             // y)`): the STYLE overload — case 4's one `Next(-10, 11)` pitch
             // after the gate (the 10 playing guard is style-10-only), the
             // GetRandomPitch NextFloat audio-only. d3's `boulder_kill`
@@ -2009,9 +2014,11 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     if app.projectiles.drain_grave_mistake() {
         let _ = app.notify_progression_net(36);
     }
-    // `AI_103`'s mark spawn (`Projectile.cs:33467-33475`): the stardust
-    // tower's mark resolves into the NPC vec here (the pool can't grow it).
-    let ftw = app.world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+    // `AI_103`'s mark spawn (`Projectile.cs:34035`): the stardust tower's
+    // mark resolves into the NPC vec here (the pool can't grow it). The
+    // For-the-Worthy `Next(3)` inside `NPC.NewNPC` (`NPC.cs:81731`) is
+    // already drawn at the spawn site by the producer (`wants_mark_spawn`
+    // carries the resolved kind) — the drain draws nothing.
     for (kind, x, y, vx, vy) in app.projectiles.drain_mark_spawns() {
         // c14949-14952 — kind 614's `vx` slot carries `NPC.ReleaseNPC`'s
         // Style 3/4 (`Projectile.cs:18861-18863`), not a velocity.
@@ -2028,14 +2035,6 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         } else {
             kind
         };
-        // `NPC.NewNPC`'s For-the-Worthy `Next(3)` gate (`NPC.cs:81731`) rides
-        // the `UpdateProjectiles` stream once per spawn (`Projectile.cs:34419`
-        // /`:34451` /`:34035` / `NPC.cs:81078`'s 614 release).
-        let kind = new_npc_ftw_type(
-            ftw,
-            app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
-            kind,
-        );
         // The payload is a vanilla NPCID type (402/405/407/427/619/614):
         // resolve it in the NET-id space first (the ritual drain's
         // convention), and DROP an unknown kind instead of substituting a
@@ -2049,16 +2048,27 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         // `Center.X, Bottom.Y`, so the top-left is `(x - w/2, y - h)`.
         let (w, h) = k.size();
         let mut n = crate::npc::Npc::new(k, x - w * 0.5, y - h, 1, 0.0);
+        // `NPC.NewNPC` stamps `timeLeft = (int)(activeTime * 1.25)` = 937
+        // (`NPC.cs:81751`) for every spawn (ReleaseNPC routes through NewNPC).
+        n.stamp_new_npc_window();
         n.slime = slime;
         n.hp = n.max_hp;
         n.vx = vx;
         n.vy = vy;
-        n.worm_id = 1;
+        // No chain id here: `update_worms` allocates one from `next_worm_id`
+        // for `is_worm` kinds (the 402 StardustWormHead); hardcoding 1
+        // collided with the first real worm chain (C# NewNPC assigns none).
+        // 427/619 set netUpdate = true (`Projectile.cs:34421`/`:34452`), 614
+        // through ReleaseNPC (`NPC.cs:81132`); the stardust marks do not.
+        n.net_update = kind == 614 || kind == 619 || kind == 427;
         if let Some(style) = release_style {
             // c14949-14952 — `NPC.ReleaseNPC`'s case 614 (`NPC.cs:81111-81133`):
             // Style > 2 sets the statue/replacement flags and drops to 1/2;
             // Style 1 faces +1, Style 2 faces -1, otherwise the player's facing.
+            // `idOut` = `owner` and the release only runs on `Main.myPlayer ==
+            // owner` (`Projectile.cs:18859`), so `who` is the local player.
             let mut style = style;
+            n.release_owner = app.local_id as u8;
             if style > 2 {
                 style -= 2;
                 n.spawned_from_statue = true;
@@ -2091,18 +2101,13 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // convention, `world_sim/npcs.rs`'s carrier pre-pass).
     for (slot, npc_type, x, y) in app.projectiles.drain_ritual_npc_spawns() {
         // c18677 — the C# `Main.netMode != 1` guard (`Projectile.cs:32869`):
-        // a client skips the 300-tick spawn (and its Next(3) draw).
+        // a client skips the 300-tick spawn.
         if app.is_client() {
             continue;
         }
-        // `NPC.NewNPC`'s For-the-Worthy `Next(3)` gate (`NPC.cs:81731`):
-        // one draw per call on the `UpdateProjectiles` stream
-        // (`Projectile.cs:32873`/`:32877`).
-        let npc_type = new_npc_ftw_type(
-            ftw,
-            app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
-            npc_type,
-        );
+        // `NPC.NewNPC`'s For-the-Worthy `Next(3)` gate (`NPC.cs:81731`) was
+        // drawn at the 300-tick AI site by the producer (`Projectile.cs:32873`
+        // /`:32877`); the payload already carries the resolved kind.
         // `NPC.NewNPC(..., 454/521, ...)` takes an NPCID TYPE id, so the
         // kind resolves through `from_u16` (the 454/521 rows,
         // `data.rs:1829`/`:2118`, ported from `NPC.cs:15768-15779`); the
@@ -2117,6 +2122,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         };
         let (w, h) = kind.size();
         let mut n = crate::npc::Npc::new(kind, x - w * 0.5, y - h, 1, 0.0);
+        n.stamp_new_npc_window();
         n.slime = slime;
         n.hp = n.max_hp;
         n.net_update = true;
@@ -2179,12 +2185,14 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // the hard-coded Damage 50 / KnockBack 1f / `ai1 = Next(80)`. The queue
     // stores the C# centre, so the spawn subtracts the child's half extents
     // (`:10876-10877`, the fork precedent).
-    for (owner, x, y, vx, vy, ai0, ai1) in app.projectiles.drain_ritual_bolts() {
+    for (_owner, x, y, vx, vy, ai0, ai1) in app.projectiles.drain_ritual_bolts() {
         let d = crate::projectile::proj_data(crate::projectile::VORTEX_RITUAL_BOLT);
         let (hw, hh) = d.map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
+        // `Projectile.cs:34408`: the child's owner is `Main.myPlayer` (the
+        // local player), not the parent marker's `p.owner`.
         app.projectiles.spawn_with_data_ai_owned(
             crate::projectile::VORTEX_RITUAL_BOLT,
-            owner,
+            app.local_id as u8,
             x - hw,
             y - hh,
             vx,
@@ -2243,14 +2251,9 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // style71 machine reads them on its first tick (the sway amplitude
     // and the rise speed).
     for (npc_type, x, y, vx, vy, ai2, ai3) in app.projectiles.drain_shark_spawns() {
-        // `NPC.NewNPC`'s For-the-Worthy `Next(3)` gate (`NPC.cs:81731`):
-        // one draw per shark on the `UpdateProjectiles` stream
-        // (`Projectile.cs:29922`), before the type is matched.
-        let npc_type = new_npc_ftw_type(
-            ftw,
-            app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
-            npc_type,
-        );
+        // `NPC.NewNPC`'s For-the-Worthy `Next(3)` gate (`NPC.cs:81731`) was
+        // drawn at the cloud's spawn site by the producer (`Projectile.cs:
+        // 29922`); the payload carries the resolved type.
         let kind = match npc_type {
             372 => crate::npc::NpcKind::Sharkron,
             373 => crate::npc::NpcKind::Sharkron2,
@@ -2261,6 +2264,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         // (`Projectile.cs:29922`): the float centre truncates to int before
         // the `Bottom = (X, Y)` placement.
         let mut n = crate::npc::Npc::new(kind, x.trunc() - w * 0.5, y.trunc() - h, 1, 0.0);
+        n.stamp_new_npc_window();
         n.hp = n.max_hp;
         n.vx = vx;
         n.vy = vy;

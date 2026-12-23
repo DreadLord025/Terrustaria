@@ -4402,7 +4402,7 @@ mod liquid_settle {
     #[test]
     fn the_buffer_overflow_marks_checking_and_the_promotion_swap_removes() {
         // `LiquidBuffer.cs:11-27`: AddBuffer caps at maxLiquidBuffer - 2
-        // and marks checkingLiquid; the promotion (`Liquid.cs:1125-1130`)
+        // and marks checkingLiquid; the promotion (`Liquid.cs:1129-1139`)
         // clears the bit, re-queues, and DelBuffer(0) moves the LAST
         // buffered entry into slot 0 (not a FIFO shift).
         let mut w = basin(9, 8);
@@ -4490,7 +4490,7 @@ mod liquid_settle {
 
     #[test]
     fn the_promotion_delbuffers_even_when_addwater_refuses_the_cell() {
-        // R-12-5 driver census (`Liquid.cs:1125-1130`): the promotion loop
+        // R-12-5 driver census (`Liquid.cs:1129-1139`): the promotion loop
         // clears checkingLiquid, calls AddWater and DelBuffer(0)
         // UNCONDITIONALLY — a buffered cell whose liquid drained away
         // before its promotion is refused by AddWater (`:1172` liquid==0)
@@ -4859,7 +4859,7 @@ mod liquid_force_settle {
 
     #[test]
     fn the_panic_settle_drains_five_rows_per_update() {
-        // `Liquid.cs:1022-1054`: panicMode walks five QuickWater rows
+        // `Liquid.cs:1014-1064`: panicMode walks five QuickWater rows
         // bottom-up per update; reaching row 2 drops the mode.
         let mut w = shaft(9, 60, 50, 4);
         put_as(&mut w, 10, 55, 100, 0);
@@ -5521,7 +5521,7 @@ mod liquid_evaporation {
 
     #[test]
     fn the_retire_sweep_splices_backwards_and_the_lily_tail_runs_on_drained_cells() {
-        // `Liquid.cs:1109-1119` walks the list backwards; `:1580-1598` runs the
+        // `Liquid.cs:1118-1128` walks the list backwards; `:1580-1598` runs the
         // alch/lily tail even when the cell drained to 0 (no early return).
         // A lily pad 518 over a full (255) below with a dry above takes the
         // `CheckLilyPad` arm; here the pad's below is empty so the pad sinks.
@@ -5991,7 +5991,7 @@ mod liquid_delwater {
 
     #[test]
     fn the_buffer_promotion_clears_checking_and_resets_delay() {
-        // `Liquid.cs:1125-1130` + `LiquidBuffer.cs:11-20`: a buffered cell is
+        // `Liquid.cs:1129-1139` + `LiquidBuffer.cs:11-20`: a buffered cell is
         // marked checkingLiquid; the cycle-end promotion clears it, AddWater
         // re-queues with delay 0, DelBuffer swap-removes the slot. The
         // promotion count is the live active count (`num8 = numLiquid`), so a

@@ -259,8 +259,9 @@ fn place_flower_above(
 /// 3/24/110/201/637): the `IsFitToPlaceFlowerIn` soil gate, the thorn
 /// conversions (24→32 / 201→352 at `Next(13)`), the planter-box style list,
 /// the wall-gated odd-frame rolls and the plain `Next(6)` frame. RNG order
-/// is the C# chain verbatim; the `SquareTileFrame` re-frame is the framer's
-/// job (ANALYSIS). Shared by the overworld plant rolls and the underground
+/// is the C# chain verbatim; the thorn branches run their own `:60112`/
+/// `:60118` `SquareTileFrame` and the caller runs `PlaceTile`'s tail frame
+/// (`:60858`). Shared by the overworld plant rolls and the underground
 /// slice's `PlaceTile(i, minJ, num3)` (`:75198`).
 pub(crate) fn place_flower_tile(
     world: &mut World,
@@ -274,7 +275,7 @@ pub(crate) fn place_flower_tile(
     // a03-G6-2): the C# gate is `tile.liquid > 0 || tile.checkingLiquid()`;
     // the port's `Tile` (12 bytes, every flag bit taken; `tile.rs:3-38`)
     // carries no transient checking-liquid bit — it lives on the runtime
-    // `LiquidSystem` (`liquid.rs:91-92`, private `is_checking` at `:563`), and
+    // `LiquidSystem` (`liquid.rs:91-92`, private `is_checking` at `:712`), and
     // no growth caller receives that system (the grass dispatcher
     // `grass.rs:80` and the worldgen callers have none). Only the
     // `liquid > 0` disjunct is modelled, so a liquid==0 cell with the
@@ -751,7 +752,7 @@ mod tests {
             put(&mut w, 100, 200, 2); // the grass source, no walls
             let mut rng = UnifiedRandom::new(seed);
             let mut witness = UnifiedRandom::new(seed);
-            overworld_grass_growth(&mut w, 100, 200, 99, 102, 199, 202, true, &mut rng);
+            overworld_grass_growth(&mut w, 100, 200, 99, 102, 199, 202, true, &mut rng, None);
             let roll = witness.next_max(12);
             if roll == 0 {
                 // The flower ladder: Next(50), then Next(35) on the miss,
@@ -793,10 +794,10 @@ mod tests {
     }
 
     /// W4-g42 D2: the overworld spread ladder — the corrupt grass 23
-    /// converts the plain grass 2 neighbour (`:74651`, the infection arm
+    /// converts the plain grass 2 neighbour (`:75483`, the infection arm
     /// the underground slice never ran on the surface) and the mud twin
-    /// 661 spreads over the mud 59 (`:74647`). The thorn remap 32→23
-    /// returns early when the spread is frozen (`:74596-74599`).
+    /// 661 spreads over the mud 59 (`:75479`). The thorn remap 32→23
+    /// returns early when the spread is frozen (`:75426-75431`).
     #[test]
     fn w4_g42_d2_overworld_evil_ladder_converts_grass_and_mud() {
         let mut w = world();
@@ -804,7 +805,7 @@ mod tests {
         put(&mut w, 101, 200, 2); // the plain-grass neighbour
         put(&mut w, 102, 200, 59); // the mud neighbour (air above → exposed)
         let mut rng = UnifiedRandom::new(7);
-        overworld_grass_growth(&mut w, 100, 200, 99, 103, 199, 201, true, &mut rng);
+        overworld_grass_growth(&mut w, 100, 200, 99, 103, 199, 201, true, &mut rng, None);
         assert_eq!(w.tile(101, 200).unwrap().kind, 23, "the plain grass corrupts");
         assert_eq!(w.tile(102, 200).unwrap().kind, 661, "the mud grows the corrupt twin");
         // The frozen spread: the thorn 32 remaps to 23 then RETURNS — no
@@ -815,14 +816,14 @@ mod tests {
         put(&mut w2, 101, 200, 2);
         let mut rng2 = UnifiedRandom::new(7);
         let mut witness = UnifiedRandom::new(7);
-        overworld_grass_growth(&mut w2, 100, 200, 99, 102, 199, 202, false, &mut rng2);
+        overworld_grass_growth(&mut w2, 100, 200, 99, 102, 199, 202, false, &mut rng2, None);
         assert_eq!(w2.tile(101, 200).unwrap().kind, 2, "the frozen spread converts nothing");
         assert_eq!(rng2, witness, "the thorn arm draws nothing (no plant row for 32)");
     }
 
     /// W4-g42 D2: the overworld jungle case-60 draw ladder — the `Next(7)`
-    /// plant roll, ELSE `Next(500)` tree, ELSE `Next(25)` rose (`:74754-
-    /// 74791`). With the cell above OCCUPIED by a non-plant tile the first
+    /// plant roll, ELSE `Next(500)` tree, ELSE `Next(25)` rose (`:75586-
+    /// 75623`). With the cell above OCCUPIED by a non-plant tile the first
     /// arm's gate fails without a draw, the Next(500) draws (a hit still
     /// misses the plant gate — the stone is no 61/74/69), the Next(25)
     /// draws; a rose-gate hit draws Next(8) + Next(12) (both placements
@@ -834,7 +835,7 @@ mod tests {
         put(&mut w, 100, 199, 1); // a stone block above — no plant, no tree
         let mut rng = UnifiedRandom::new(11);
         let mut witness = UnifiedRandom::new(11);
-        overworld_jungle_growth(&mut w, 100, 200, 99, 102, 199, 202, &mut rng, None);
+        overworld_jungle_growth(&mut w, 100, 200, 99, 102, 199, 202, &mut rng, None, &[]);
         let _tree_roll = witness.next_max(500);
         let rose = witness.next_max(25);
         if rose == 0 {
@@ -852,7 +853,7 @@ mod tests {
             put(&mut w2, 100, 200, 60);
             let mut rng = UnifiedRandom::new(seed);
             let mut witness = UnifiedRandom::new(seed);
-            overworld_jungle_growth(&mut w2, 100, 200, 99, 102, 199, 202, &mut rng, None);
+            overworld_jungle_growth(&mut w2, 100, 200, 99, 102, 199, 202, &mut rng, None, &[]);
             let plant = witness.next_max(7);
             if plant != 0 {
                 let tree = witness.next_max(500);
@@ -874,7 +875,7 @@ mod tests {
     /// roll draws only when the cell above is free; on a hit the flower
     /// ladder runs (wall 0 is in the plant set — the Next(50)/Next(35)/
     /// Next(6) chain, the 637 style list is 5 items). The 3×3 scan spreads
-    /// the ash grass over the ash 57 neighbours (`:74849-74851`).
+    /// the ash grass over the ash 57 neighbours (`:75681-75684`).
     #[test]
     fn w4_g42_d2_overworld_ash_plant_roll_and_spread() {
         let mut hit = false;
@@ -884,7 +885,7 @@ mod tests {
             put(&mut w, 101, 200, 57); // the ash neighbour
             let mut rng = UnifiedRandom::new(seed);
             let mut witness = UnifiedRandom::new(seed);
-            overworld_ash_growth(&mut w, 100, 200, 99, 102, 199, 202, &mut rng);
+            overworld_ash_growth(&mut w, 100, 200, 99, 102, 199, 202, &mut rng, None);
             let roll = witness.next_max(10);
             if roll == 0 {
                 let odd = witness.next_max(50);
@@ -899,9 +900,12 @@ mod tests {
                 }
                 hit = true;
             }
-            // c28225: the ash-57 conversion's `SquareTileFrame` centre reset
-            // draws `Next(0, 3)` from the caller's genRand after the plant arm.
-            let _spread_frame = witness.next_range(0, 3);
+            // c28225/c28259: the ash-57 conversion's two `SquareTileFrame`
+            // centre resets draw `Next(0, 3)` each from the caller's genRand
+            // after the plant arm: the `SpreadGrass`-internal `:76056` frame,
+            // then the caller-side `:75686` frame.
+            let _inner_spread_frame = witness.next_range(0, 3);
+            let _caller_spread_frame = witness.next_range(0, 3);
             assert_eq!(rng, witness, "seed {seed}: the draw chain matches");
             assert_eq!(w.tile(101, 200).unwrap().kind, 633, "the ash spreads over the ash soil");
         }
@@ -912,12 +916,12 @@ mod tests {
         put(&mut w2, 100, 199, 1);
         let mut rng2 = UnifiedRandom::new(7);
         let witness2 = UnifiedRandom::new(7);
-        overworld_ash_growth(&mut w2, 100, 200, 99, 102, 199, 202, &mut rng2);
+        overworld_ash_growth(&mut w2, 100, 200, 99, 102, 199, 202, &mut rng2, None);
         assert_eq!(rng2, witness2, "the occupied cell above spends no draw");
     }
 
     /// W4-g42 D2: the overworld case-226 density veto — the `Next(7)` roll
-    /// draws BEFORE the `TooManyJunglePlantsNearby` scan (`:74816`'s `&&`
+    /// draws BEFORE the `TooManyJunglePlantsNearby` scan (`:75648`'s `&&`
     /// order), and three 61/74 plants in the ±9×±5 box refuse the placement.
     #[test]
     fn w4_g42_d2_overworld_jungle_plant_density_veto_spends_the_roll() {
@@ -941,7 +945,7 @@ mod tests {
         assert!(!placed_any, "the crowded box never places");
     }
 
-    /// W4-g42 GROWTH FINAL: the `:74271` InWorld(i,j,10) entry guard binds
+    /// W4-g42 GROWTH FINAL: the `:75103` InWorld(i,j,10) entry guard binds
     /// the OVERWORLD switch too (it sits before the `if (underground)`
     /// split) — a grass cell at the margin draws NOTHING. The `nactive()`
     /// caller gate (`:72216`/`:73252`) folds in as well for the grass arm:
@@ -955,7 +959,7 @@ mod tests {
         put(&mut w, 100, 9, 2);
         let mut rng = UnifiedRandom::new(5);
         let witness = UnifiedRandom::new(5);
-        overworld_grass_growth(&mut w, 100, 9, 99, 102, 8, 11, true, &mut rng);
+        overworld_grass_growth(&mut w, 100, 9, 99, 102, 8, 11, true, &mut rng, None);
         assert_eq!(rng, witness, "the margin cell draws nothing");
         // The actuated control: the same cell in-world but actuated.
         let mut w = world();
@@ -965,7 +969,7 @@ mod tests {
         put(&mut w, 101, 200, 0); // the dirt neighbour the arm would convert
         let mut rng = UnifiedRandom::new(5);
         let witness = UnifiedRandom::new(5);
-        overworld_grass_growth(&mut w, 100, 200, 99, 102, 199, 202, true, &mut rng);
+        overworld_grass_growth(&mut w, 100, 200, 99, 102, 199, 202, true, &mut rng, None);
         assert_eq!(rng, witness, "the actuated cell draws nothing");
         assert_eq!(w.tile(101, 200).unwrap().kind, 0, "no spread off the actuated grass");
         // The liquid-arm control: an actuated (FLAG_INACTIVE) kind-60 cell is
@@ -973,7 +977,7 @@ mod tests {
         // gates only `active()`, and `UpdateWorld_GrassGrowth` itself
         // (`:75101-75106`) has no `nactive()` test. With a stone above the
         // Next(7) gate short-circuits and the chain is Next(500) → Next(25) +
-        // the rose styles (`:74754-74791`); the old arm-level guard skipped it.
+        // the rose styles (`:75586-75623`); the old arm-level guard skipped it.
         let mut wl = world();
         put(&mut wl, 100, 200, 60);
         let idx = wl.index(100, 200);
@@ -982,7 +986,7 @@ mod tests {
         put(&mut wl, 100, 199, 1); // a stone block above — the plant gate misses
         let mut rngl = UnifiedRandom::new(5);
         let mut witnessl = UnifiedRandom::new(5);
-        overworld_jungle_growth(&mut wl, 100, 200, 99, 102, 199, 202, &mut rngl, None);
+        overworld_jungle_growth(&mut wl, 100, 200, 99, 102, 199, 202, &mut rngl, None, &[]);
         let _tree = witnessl.next_max(500);
         let rose = witnessl.next_max(25);
         if rose == 0 {

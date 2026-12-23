@@ -2,14 +2,14 @@
 //! `DungeonGlobal*` furniture family the W4 lanes left open:
 //!
 //! - the cracked-brick solidity toggle + chance roll
-//!   (`WorldGen.SetCrackedBrickSolidity`, `WorldGen.cs:11022-11027`;
+//!   (`WorldGen.SetCrackedBrickSolidity`, `WorldGen.cs:11048-11053`;
 //!   `DungeonHallSettings.CrackedBrickChance`, `DungeonHallSettings.cs:15`;
 //!   the `NextDouble() <= chance` roll, `LegacyDungeonHall.cs:209-211`),
 //! - the dual `isDungeonTile`/`isCrackedBrick`/… set clones + the
 //!   `IsConsidered*` family (`DungeonCrawler.cs:133-183`,
-//!   `DungeonUtils.cs:1809-1957`),
+//!   `DungeonUtils.cs:1851-1999`),
 //! - the room-object helpers `GenerateDungeonWaterCandle`/`PotionBottle`/
-//!   `Pot`/`Book` + `FirstSolid` (`DungeonUtils.cs:373-413/:532-561`),
+//!   `Pot`/`Book` + `FirstSolid` (`DungeonUtils.cs:387-428/:532-561`),
 //! - the shelf-style rolls (`DungeonCrawler.cs:260-271`) and the
 //!   `DungeonGlobalBookshelves` pass (`DungeonGlobalBookshelves.cs:23-207`),
 //! - the GroundFurniture selection layer (R2): the wall-keyed default
@@ -61,10 +61,10 @@ use super::place_helpers::{
 
 // --- the cracked-brick family ----------------------------------------------
 
-/// `WorldGen.SetCrackedBrickSolidity` (`WorldGen.cs:11022-11027`): the C#
+/// `WorldGen.SetCrackedBrickSolidity` (`WorldGen.cs:11048-11053`): the C#
 /// mutates `Main.tileSolid[481/482/483]` — false while the crawl runs
-/// (`DungeonCrawler.MakeDungeon`, `:350`), true after `SmoothWorld`
-/// (`WorldGen.cs:16422`), false again at its tail (`:16608`).
+/// (`DungeonCrawler.MakeDungeon`, `:369`), true after `SmoothWorld`
+/// (`WorldGen.cs:16521`), false again at its tail (`:16709`).
 ///
 /// The port's `tiledata::TILE_SOLID` is a GENERATED static table (never
 /// hand-edited), so there is no mutable solidity table to poke. This port
@@ -80,7 +80,7 @@ pub struct CrackedSolidity(pub bool);
 impl CrackedSolidity {
     /// `Main.tileSolid[kind]` with the `SetCrackedBrickSolidity` override
     /// applied to the cracked triple (`TileID.Sets.CrackedBricks`,
-    /// `TileID.cs:498`: 481/482/483).
+    /// `TileID.cs:183`: 481/482/483).
     pub fn solid_kind(&self, kind: u16) -> bool {
         if crate::tiledata::SET_CRACKED_BRICKS.has(kind) {
             return self.0;
@@ -91,8 +91,8 @@ impl CrackedSolidity {
 
 /// `DungeonHallSettings.CrackedBrickChance` (`DungeonHallSettings.cs:15`)
 /// — the default 0.166 the legacy halls roll against. The dual layout
-/// overrides it to 1.0 (`DualDungeonLayoutProvider.cs:137`) and the
-/// entrance/dual pins to 0.0 (`DungeonCrawler.cs:538/:758/:768`).
+/// overrides it to 1.0 (`DualDungeonLayoutProvider.cs:148`) and the
+/// entrance/dual pins to 0.0 (`DungeonCrawler.cs:567/:796/:806`).
 pub const CRACKED_BRICK_CHANCE: f64 = 0.166;
 
 /// `DungeonHallSettings.ZigzagChance` (`DungeonHallSettings.cs:19`) — the
@@ -564,14 +564,15 @@ pub(crate) fn style_at<'a>(styles: &'a [RoomStyle], idx: usize) -> &'a RoomStyle
 
 /// `ItemID.Sets.DerivedPlacementDetails[item].tileStyle` for the platform
 /// items the style rows name — the boot-static `placeStyle` values
-/// (`ItemID.cs:304-325` derives them from `Item.SetDefaults`):
-/// 94 → 0 (Item.cs:2466-2476, no placeStyle), 631 → 1 (:8722), 632 → 2
-/// (:8734), 633 → 3 (:8746), 913 → 5 (:11917), 2549 → 18 (:24710),
-/// 2629 → 23 / 2630 → 24 (`21 + type - 2627`, :25628-25642),
+/// (`ItemID.cs:46/:1437` derives them from `Item.SetDefaults`):
+/// 94 → 0 (Item.cs:2283-2291, no placeStyle), 631 → 1 (:7499-7508), 632 → 2
+/// (:7509-7518), 633 → 3 (:7519-7528), 913 → 5 (:10136-10145), 2549 → 18
+/// (:20773-20782), 2629 → 23 / 2630 → 24 (`21 + type - 2627`, :21561-21573),
 /// 3903 → 30 / 3906 → 33 / 3907 → 34 / 3908 → 35 (`30 + type - 3903`,
-/// :34540-34552), 3957 → 37 (:35086), 4311 → 42 (:36940), 4416 → 43
-/// (:37437), 5562 → 50 (:43840), 5770 → 55 (:45185), 5791 → 56 (:45311),
-/// 5812 → 57 (:45437). Every one places tile 19 (platform).
+/// :29266-29277), 3957 → 37 (:29722-29731), 4311 → 42 (:31248-31251),
+/// 4416 → 43 (:31645-31648), 5562 → 50 (:37072-37075), 5770 → 55
+/// (:38097-38100), 5791 → 56 (:38183-38186), 5812 → 57 (:38269-38272).
+/// Every one places tile 19 (platform).
 fn platform_item_style(item: i32) -> i32 {
     match item {
         94 => 0,
@@ -618,7 +619,7 @@ pub(crate) fn get_platform_style(s: &RoomStyle, r: &mut HallSeed) -> i32 {
 /// `WallID.Sets.Glass` (`WallID.cs:46`).
 const WALL_GLASS: &[u16] = &[21, 88, 89, 90, 91, 92, 241, 93, 243, 242];
 
-/// `Main.tileDungeon` (`Main.cs:7992-7997`) — the six dungeon bricks.
+/// `Main.tileDungeon` (`Main.cs:8278-8283`) — the six dungeon bricks.
 /// `dungeon_features::DUNGEON_TILES` is the same six (the cracked bricks are
 /// `TileID.Sets.CrackedBricks`, a separate table); the IsConsidered* family
 /// reads the C# statics verbatim here.
@@ -657,7 +658,7 @@ impl DungeonTileSets {
     pub fn build(styles: &[RoomStyle], dual: bool) -> Self {
         let mut s = DungeonTileSets {
             is_dungeon_tile: MAIN_TILE_DUNGEON.to_vec(),
-            is_cracked_brick: vec![481, 482, 483], // TileID.Sets.CrackedBricks (TileID.cs:498)
+            is_cracked_brick: vec![481, 482, 483], // TileID.Sets.CrackedBricks (TileID.cs:183)
             is_pit_trap_tile: vec![481, 482, 483],
             is_dungeon_wall: DUNGEON_WALLS.to_vec(),
             is_dungeon_wall_edge: DUNGEON_WALLS.to_vec(),

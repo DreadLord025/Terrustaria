@@ -1290,7 +1290,7 @@ pub(crate) fn credit_id_for_net(net_id: i32) -> &'static str {
 /// batch-J (e23/c37) gate-based provider dispatch, kept beside main's
 /// kill-count [`unlock_state`] and the generic-sight [`unlock_state_world`]:
 /// the data-driven `bestiary_data::gate` table is the C# populator's
-/// override walk (`BestiaryDatabaseNPCsPopulator.cs:649-730`).
+/// override walk (`BestiaryDatabaseNPCsPopulator.cs:513-662`).
 pub fn unlock_state_gate(entry: &BestiaryEntryDef, tracker: &WorldBestiary) -> UnlockState {
     // The world's `NPC.cavernMonsterType` grid rides the tracker (synced at
     // load + `136 SyncCavernMonsterType`), so every UI/filter/completion
@@ -2326,20 +2326,23 @@ mod tests {
         let lava = ENTRIES.iter().find(|e| e.net_id == 59).unwrap();
         assert_eq!(crate::bestiary_data::rarity_stars(lava), 1);
         // The 170/180/171 trio rides the 3-star row, not the 2-star one
-        // (`ContentSamples.cs:1194-1196`).
+        // (`ID/ContentSamples.cs:1180-1182`).
         assert_eq!(crate::bestiary_data::stars_override(170), Some(3));
         assert_eq!(crate::bestiary_data::stars_override(180), Some(3));
         assert_eq!(crate::bestiary_data::stars_override(171), Some(3));
-        // The seven rows the first data pass dropped are back.
+        // The six rows the first data pass dropped are back.
         for id in [47, 57, 168, 464, 465, 470] {
             assert_eq!(crate::bestiary_data::stars_override(id), Some(3));
         }
         assert_eq!(crate::bestiary_data::stars_override(301), Some(2));
+        // The Eternia Crystal 548 is Hide=true (no roster row) - pin its
+        // formula value directly: 0+14+1000/4 = 264 -> +1.5 -> 2.
+        assert_eq!(crate::bestiary_data::stars_from_stats(0, false, 0, 14, 1000), 2);
     }
 
     /// W4-c37: the whole-roster star census — every entry's
     /// `NpcBestiaryRarityStars` value, derived from the C# (`FillNpcRarities`
-    /// override rows `ContentSamples.cs:1106-1242` first, else the
+    /// override rows `ID/ContentSamples.cs:1092-1228` first, else the
     /// `GetNPCBestiaryRarityStarsCount` formula over the Classic
     /// `SetDefaults` sample with the fresh-Main progression flags false).
     /// 546 rows, one per `ContentSamples.NpcBestiarySortingId` entry.
@@ -2380,7 +2383,7 @@ mod tests {
 
     /// W5-bestiary-credit F1 — the `ModifyNPCIds` folds the old generator
     /// dropped: the nine scarecrow variants share `Scarecrow1`
-    /// (`ContentSamples.cs:1072-1080`), and the aliased rows carry the
+    /// (`ID/ContentSamples.cs:1058-1066`), and the aliased rows carry the
     /// C# credit string, not their own NPCID const name.
     #[test]
     fn w5_bestiary_credits_follow_the_content_samples_map() {
@@ -2402,7 +2405,7 @@ mod tests {
         );
     }
 
-    /// W4-c37: the star formula (`ContentSamples.cs:1245-1306`) — the
+    /// W4-c37: the star formula (`ID/ContentSamples.cs:1231-1293`) — the
     /// rarity bump, the boss +0.5, the `damage + defense + lifeMax/4`
     /// bulk ladder, the 5-cap and the int truncation.
     #[test]
@@ -2427,7 +2430,7 @@ mod tests {
     }
 
     /// W4-c37: the threshold pins — the ladder's full count is the banner
-    /// chain's `KillsToBanner` (default 50, `ItemID.cs:1303-1304`), and
+    /// chain's `KillsToBanner` (default 50, `ID/ItemID.cs:1072-1074`), and
     /// the ½/⅕ steps land on the C#'s integer divisions.
     #[test]
     fn w4_c37_the_threshold_pins() {
@@ -2756,7 +2759,7 @@ mod tests {
                 UnlockState::NotKnownAtAll
             );
         }
-        // `ModifyNPCIds` hidden folds: 593 → 592 ("GoldGoldfish", `:1049`),
+        // `ModifyNPCIds` hidden folds: 593 → 592 ("GoldGoldfish", `:1035`),
         // the 595-598/600 dragonflies → 599 "RedDragonfly" (`:1029-1033`).
         assert_eq!(credit_id_for_net(593), "GoldGoldfish");
         assert_eq!(credit_id_for_net(595), "RedDragonfly");
@@ -2859,7 +2862,7 @@ mod w4_c7_seal_tests {
     /// (`:4034`) / cs_id ∉ {594, 686}. The 549 DD2LanePortal passes the
     /// RAW gate (hp 5 `:3470`, dmg 0 `:3835`) but is Hide
     /// (`NPCID.cs:4910-4915`) — the populator's `GetExclusions`
-    /// (`BestiaryDatabaseNPCsPopulator.cs:870-886`) never registers it,
+    /// (`BestiaryDatabaseNPCsPopulator.cs:784-800`) never registers it,
     /// so c8's fold row keeps the kill provider (the counter-case).
     #[test]
     fn w4_c7_seal_the_sight_gate_auto_covers_the_firefly_four() {
@@ -2885,9 +2888,9 @@ mod w4_c7_seal_tests {
     }
 
     /// research/350 §4 — c7's gold kinds: NONE. The 14-member
-    /// `NPCID.Sets.GoldCrittersCollection` (`NPCID.cs:10121-10125`,
+    /// `NPCID.Sets.GoldCrittersCollection` (`NPCID.cs:4452-4456`,
     /// verbatim) contains no firefly id; the 13-row provider dictionary
-    /// (`BestiaryDatabaseNPCsPopulator.cs:703-716`, verbatim pairs) has
+    /// (`BestiaryDatabaseNPCsPopulator.cs:615-632`, verbatim pairs) has
     /// no firefly key — 356 appears ONLY as the 444 GoldButterfly's
     /// peer (the row activates when the f18/d39 keep-one lands the
     /// canonical Butterfly, research/350 §3).
@@ -2932,7 +2935,7 @@ mod w4_c7_seal_tests {
         assert_eq!(butterfly.1, &[356], "the GoldButterfly peer contract");
     }
     /// W4-d122 remainder census — `Chest.BestiaryGirl_IsFairyTorchAvailable`
-    /// (`Chest.cs:3544-3559`): ALL THREE fairy-critter sightings needed,
+    /// (`Chest.cs:3549-3564`): ALL THREE fairy-critter sightings needed,
     /// and the critter provider reads SIGHTS not kills
     /// (`CritterUICollectionInfoProvider.cs:15-21`). Written, not run.
     #[test]

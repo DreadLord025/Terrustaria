@@ -1114,7 +1114,7 @@ mod tests {
         assert!(fired);
         assert_eq!(rng, witness, "Next(18,24) + per dust (NewDust six + type-61 tweak draw)");
         let active: Vec<_> = pool.slots().iter().filter(|p| p.active).collect();
-        assert_eq!(active.len(), count, "Next(18,24) dust, got {count}");
+        assert_eq!(active.len(), count as usize, "Next(18,24) dust, got {count}");
         for (p, (pos, vel, scale)) in active.iter().zip(expected.iter()) {
             assert_eq!(p.dust_type, 61);
             assert_eq!(p.alpha, 0);

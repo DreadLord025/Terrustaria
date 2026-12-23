@@ -6,14 +6,15 @@
 //! `:10884-11480`, D `:11481-12143` + the pet head): this module is a PURE
 //! effect table вЂ” `apply_tail_effect_arm` matches one `buffType[j]` id and
 //! folds its MISSING writes into a `TailEffects` accumulator, exactly like
-//! the C# arm writes into the `Player` fields. NOTE (audit v2): the "wiring
+//! the C# arm writes into the `Player` fields. NOTE (audit 4): the "wiring
 //! rides the waves' merge step" step was never taken - a repo-wide grep finds
 //! no production caller of `apply_tail_effect_arm`; the live 396/62 owners are
 //! `buff_effects_boosters.rs::apply_booster_effect_arm` (routed from
-//! `buff_frame_wiring.rs:280`), so this table is census-only / dead code in
-//! production. It is gated `#[cfg(test)]` at `main.rs:64` (2026-12-13): the
-//! 40-id census tests still run, the table stays out of the production build,
-//! and `anchors.txt:1235/1770` keep resolving (the file stays on disk).
+//! `buff_frame_wiring.rs`'s `matches!(buff, 192 | 321 | 396 | 62)` arm), so the
+//! dead duplicate 396/62 arms and the unused `TailEffects` accumulator were
+//! removed (audit 4). This module is gated `#[cfg(test)]` at `main.rs:70-71`
+//! and keeps only the 40-row `TAIL_CENSUS` ownership witness; the file stays
+//! on disk so the `anchors.txt` rows (`pub const TAIL_CENSUS`) keep resolving.
 //! Nothing here touches `BuffSlots` (`buffs.rs`).
 //!
 //! Already-ported ids in the range are WITNESS-ONLY here (the dispatch
@@ -29,7 +30,7 @@
 //!   `player.rs::SUMMON_BUFF_ARMS` + `run_baby_bird_arm`; the
 //!   `TAIL_CENSUS` table below pins the census per id.
 //! - 62 Ice Barrier's `endurance += 0.25` half (`:10543`) вЂ” is owned by
-//!   `buff_effects_boosters.rs::ice_barrier_arm` (`:329` `e.endurance += 0.25;`,
+//!   `buff_effects_boosters.rs::ice_barrier_arm` (`:337` `e.endurance += 0.25;`,
 //!   the restored C# `:10543`); `player.rs` folds its inline endurance-only
 //!   half out (`player.rs:14314-14325`), so that scan arm does NOT own it.
 //!   This table adds only the flag, the frame counter pair, the light request
@@ -46,165 +47,6 @@
 //! (`Player.cs:25672` в†’ `:25747`). The orb-tier/level assignments
 //! (`beetleOrbs`/`beetleBuff`/`solarShields` `:18602-18606`, the nebula trio
 //! `:18856`) belong to the keep-one orb module, `buff_effects_orbs.rs`.
-
-/// The per-tick context the arms read besides `buffType`/`buffTime`.
-/// `whoAmI == Main.myPlayer` collapses to true in the single-player port,
-/// matching every other ported `UpdateBuffs` arm.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct TailEffectContext {
-    /// `statLife` / `statLifeMax2` вЂ” the Ice Barrier half-life gate
-    /// (`Player.cs:10539`, a `double` compare in the C#).
-    pub hp: i32,
-    pub max_hp2: i32,
-    /// `beetleOrbs` вЂ” the tier ladders compare against the count the
-    /// earlier slots this tick left (`:10421`, `:10486`).
-    pub beetle_orbs: i32,
-    /// `beetleDefense` / `beetleOffense` вЂ” the Beetle set-bonus gates
-    /// (`:10441`, `:10508`; `ApplySetBonus_Beetle*` `:16601-16683`).
-    pub beetle_defense: bool,
-    pub beetle_offense: bool,
-    /// `solarShields` / `setSolar` вЂ” the Solar Flare ladder + gate
-    /// (`:10456`, `:10476`).
-    pub solar_shields: i32,
-    pub set_solar: bool,
-    /// `iceBarrierFrameCounter` / `iceBarrierFrame` вЂ” the 3-tick / 12-frame
-    /// animation pair (`:10544-10552`); NOT reset per tick (the barrier
-    /// keeps its phase across ticks).
-    pub ice_barrier_frame_counter: i32,
-    pub ice_barrier_frame: i32,
-    /// `latestManaPotionDamageBonus` / `latestManaPotionDuration` вЂ” the
-    /// Mana Heat decay inputs (`:10405-10410`; the producer is
-    /// `Player.TryApplyManaHeat` `:52666-52674`, ported as
-    /// `player.rs::try_apply_mana_heat`).
-    pub latest_mana_potion_damage_bonus: f32,
-    pub latest_mana_potion_duration: f32,
-}
-
-/// One tick's accumulated writes of this module's tail ids (396/62). The
-/// orb-family fields below are the d74 request vocabulary kept for the
-/// canonical 1:1 mapping (`docs/research/W4-g27-orb-keep-one.md`); those
-/// arms live in `buff_effects_orbs.rs`, so this module no longer writes
-/// them, and the flags so set are OR / the stats ADD per slot as the C#
-/// chain does.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct TailEffects {
-    /// `DelBuff(j)` (`:10425`/`:10444`/`:10460`/`:10479`/`:10490`/`:10511`/
-    /// `:10557`).
-    pub delete_buff: bool,
-    /// The `j--` rescan after the delete вЂ” every delete in this block
-    /// rescans (the compaction shifts the next buff into slot `j`).
-    pub rescan_slot: bool,
-    /// The lower-tier purge loop (`:10430-10437`, `:10465-10472`,
-    /// `:10495-10502`): `DelBuff(m); m--` for every slot whose type lies in
-    /// the inclusive id range вЂ” recorded, the wiring walks the slots.
-    pub clear_buff_range: Option<(i32, i32)>,
-    /// `buffTime[j] = вЂ¦` вЂ” the 5-pin (`:10419`, `:10454`) and the nebula
-    /// step's 480 (`:12153`).
-    pub buff_time_set: Option<i32>,
-    /// The nebula step's `buffType[b]--` (`:12152`).
-    pub buff_type_decrement: bool,
-    /// `manaHeat += вЂ¦` (`:10415`) вЂ” per-slot add onto the tick's 1f base.
-    pub mana_heat_add: f32,
-    /// The `latestManaPotionDuration == 0 в†’ 1` guard ASSIGNS the field
-    /// (`:10406-10409`) вЂ” a real side effect the wiring must copy back.
-    pub latest_mana_potion_duration_fix: bool,
-    /// `beetleOrbs = num` (`:10440`, `:10505`; zeroed on the gate failure
-    /// `:10443`/`:10510`) вЂ” assignment, last live slot wins.
-    pub beetle_orbs_set: Option<i32>,
-    /// `beetleBuff = true` (`:10449`, `:10516`).
-    pub beetle_buff: bool,
-    /// `solarShields = num` (`:10475`; zeroed `:10478`).
-    pub solar_shields_set: Option<i32>,
-    /// `nebulaLevelMana/Life/Damage` (`:12148`, post-step `:12151`) вЂ”
-    /// assignments per slot (the C# `ref` reassigns; last slot wins).
-    pub nebula_level_mana: Option<i32>,
-    pub nebula_level_life: Option<i32>,
-    pub nebula_level_damage: Option<i32>,
-    /// `iceBarrier = true` (`:10542`).
-    pub ice_barrier: bool,
-    /// The post-increment frame pair (`:10544-10552`) вЂ” assignments.
-    pub ice_barrier_frame_counter: Option<i32>,
-    pub ice_barrier_frame: Option<i32>,
-    /// `Lighting.AddLight((int)(Center.X/16), (int)(Center.Y/16), вЂ¦)`
-    /// (`:10541`) вЂ” RGB only; the tile coords ride the wiring (the light
-    /// itself is already ported in `player_lights.rs`, witness there).
-    pub ice_barrier_light: Option<[f32; 3]>,
-    // Stat adds (per-slot, summed like the C# chain).
-    /// `meleeDamage += 0.1 * orbs` (`:10506`) + the nebula damage tier.
-    pub melee_damage: f32,
-    /// `meleeSpeed += 0.1 * orbs` (`:10507`).
-    pub melee_speed: f32,
-    /// `rangedDamage`/`magicDamage`/`minionDamage += 0.15 * level`
-    /// (`:10533-10535`).
-    pub ranged_damage: f32,
-    pub magic_damage: f32,
-    pub minion_damage: f32,
-    /// `lifeRegen += 6 * nebulaLevelLife` (`:10526`).
-    pub life_regen: i32,
-}
-
-/// One arm of the `UpdateBuffs` post-debuff tail (`Player.cs:10393-10883`).
-/// Returns `true` when the id is handled HERE (the caller's `else if` chain
-/// stops), `false` for ids outside this wave's missing set вЂ” including the
-/// witness-only ids (94, the 19 summon keep-alives) whose live effect path
-/// already exists. Intended as the dispatch hook the scan would wire per
-/// active slot, in slot order. NOTE (audit v2): no production dispatcher
-/// calls this today - the live 396/62 arms are
-/// `buff_effects_boosters.rs::apply_booster_effect_arm`; only the
-/// `#[cfg(test)]` census below exercises this function.
-pub fn apply_tail_effect_arm(
-    e: &mut TailEffects,
-    buff_type: i32,
-    buff_time: i32,
-    ctx: &TailEffectContext,
-) -> bool {
-    match buff_type {
-        // `Player.cs:10403-10416` вЂ” Mana Heat (396): the latest-potion
-        // bonus decays linearly with the buff's remaining time.
-        396 => {
-            let mut bonus = ctx.latest_mana_potion_damage_bonus; // `:10405`
-            let duration = if ctx.latest_mana_potion_duration == 0.0 {
-                e.latest_mana_potion_duration_fix = true; // `:10406-10409`
-                1.0
-            } else {
-                ctx.latest_mana_potion_duration
-            };
-            let ratio = buff_time as f32 / duration; // `:10410`
-            bonus *= ratio; // `:10411-10414` (the `0f == 0f` arm is always taken)
-            e.mana_heat_add += bonus; // `:10415`
-        }
-        // `:10537-10560` вЂ” Ice Barrier (62): at or below half life the
-        // flag + light + frame pair (the endurance +0.25 half already
-        // rides `buff_effects_boosters.rs::ice_barrier_arm` вЂ” NOT duplicated
-        // here); above half life the buff dies and the slot rescans.
-        62 => {
-            if (ctx.hp as f64) <= (ctx.max_hp2 as f64) * 0.5 {
-                // `:10539` вЂ” the C# casts both to double.
-                e.ice_barrier_light = Some([0.1, 0.2, 0.45]); // `:10541`
-                e.ice_barrier = true; // `:10542`
-                let mut counter = ctx.ice_barrier_frame_counter + 1; // `:10544`
-                let mut frame = ctx.ice_barrier_frame;
-                if counter > 2 {
-                    // `:10545-10553`
-                    counter = 0;
-                    frame += 1;
-                    if frame >= 12 {
-                        frame = 0;
-                    }
-                }
-                e.ice_barrier_frame_counter = Some(counter);
-                e.ice_barrier_frame = Some(frame);
-            } else {
-                e.delete_buff = true; // `:10557-10558`
-                e.rescan_slot = true;
-            }
-        }
-        // 94 + the 18 lunar-orb ids + the 19 summon keep-alives: witness-only,
-        // handled elsewhere (orb module / player scan / summon arms).
-        _ => return false,
-    }
-    true
-}
 
 /// Where a tail id's LIVE effect path lives (the census the tests read).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

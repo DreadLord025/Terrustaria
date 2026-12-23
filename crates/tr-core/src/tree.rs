@@ -561,7 +561,7 @@ pub fn foliage_at(
     None
 }
 
-/// `GetCommonTreeFoliageData`'s ground switch (`WorldGen.cs:62898-62922`):
+/// `GetCommonTreeFoliageData`'s ground switch (`WorldGen.cs:63512-63548`):
 /// only these kinds end the downward walk; every other cell falls through.
 #[inline]
 pub fn is_common_ground(kind: u16) -> bool {
@@ -690,7 +690,7 @@ pub fn tree_leaf(
     (tree_frame, pass_style, height_add)
 }
 
-/// `WorldGen.TreeGrowFXCheck` (`WorldGen.cs:29345-29382`): the height/style
+/// `WorldGen.TreeGrowFXCheck` (`WorldGen.cs:29646-29683`): the height/style
 /// scan over a grown tree's trunk column. Returns
 /// `Some((height, pass_style))` when the FX should fire (`treeHeight > 0 &&
 /// passStyle > 0`), `None` otherwise. The netMode-2 SendData arm drops
@@ -699,7 +699,7 @@ pub fn tree_leaf(
 pub fn tree_grow_fx_check(world: &World, x: i32, y: i32) -> Option<(i32, i32)> {
     let mut tree_height = 1;
     let mut top: Option<(u16, i16, i16)> = None;
-    // `:29349-29358` — the upward walk over the GetsCheckedForLeaves cells.
+    // `:29651-29660` — the upward walk over the GetsCheckedForLeaves cells.
     for num in 1..100 {
         let Some(t) = world.tile(x, y - num) else { break };
         if !t.active() || !crate::tiledata::SET_GETS_CHECKED_FOR_LEAVES.has(t.kind) {
@@ -708,7 +708,7 @@ pub fn tree_grow_fx_check(world: &World, x: i32, y: i32) -> Option<(i32, i32)> {
         top = Some((t.kind, t.frame_x, t.frame_y));
         tree_height += 1;
     }
-    // `:29359-29370` — the downward walk (max 4 cells), then GetTreeLeaf.
+    // `:29661-29671` — the downward walk (max 4 cells), then GetTreeLeaf.
     let mut pass_style = -1;
     for i in 1..5 {
         let Some(t) = world.tile(x, y + i) else { break };
@@ -723,7 +723,7 @@ pub fn tree_grow_fx_check(world: &World, x: i32, y: i32) -> Option<(i32, i32)> {
         }
         break;
     }
-    // `:29371-29381`.
+    // `:29672-29682`.
     if tree_height > 0 && pass_style > 0 {
         Some((tree_height, pass_style))
     } else {
@@ -731,13 +731,13 @@ pub fn tree_grow_fx_check(world: &World, x: i32, y: i32) -> Option<(i32, i32)> {
     }
 }
 
-/// `WorldGen.PlayerLOS` (`WorldGen.cs:69443-69454`): the 16×16 tile rect
+/// `WorldGen.PlayerLOS` (`WorldGen.cs:70199-70214`): the 16×16 tile rect
 /// intersects the player's 1.2×sWidth/sHeight screen box (the
 /// `NPC.sWidth/sHeight` 1920/1200 constants). `players` is the roster
 /// snapshot `(active, x, y, width, height)` per slot — the single-player
 /// port passes one. RNG-free.
 pub fn player_los(x: i32, y: i32, players: &[(bool, f32, f32, f32, f32)]) -> bool {
-    // `NPC.sWidth`/`sHeight` (`NPC.cs:6767-6769`).
+    // `NPC.sWidth`/`sHeight` (`NPC.cs:6798-6800`).
     let (s_width, s_height) = (1920.0f64, 1200.0f64);
     let rx = x * 16;
     let ry = y * 16;
@@ -745,7 +745,7 @@ pub fn player_los(x: i32, y: i32, players: &[(bool, f32, f32, f32, f32)]) -> boo
         if !active {
             continue;
         }
-        // The C#'s double-then-int truncation (`:69449`).
+        // The C#'s double-then-int truncation (`:70206`).
         let bx = (px as f64 + w as f64 * 0.5 - s_width * 0.6) as i32;
         let by = (py as f64 + h as f64 * 0.5 - s_height * 0.6) as i32;
         let bw = (s_width * 1.2) as i32;
@@ -758,7 +758,7 @@ pub fn player_los(x: i32, y: i32, players: &[(bool, f32, f32, f32, f32)]) -> boo
     false
 }
 
-/// `WorldGen.IsTileALeafyTreeTop` (`WorldGen.cs:29674-29691`): the palm
+/// `WorldGen.IsTileALeafyTreeTop` (`WorldGen.cs:29976-29995`): the palm
 /// canopy (323, frameX >= 88) or a top marker (frameX 22, frameY 198-242)
 /// of a GetsCheckedForLeaves kind.
 pub fn is_tile_a_leafy_tree_top(world: &World, x: i32, y: i32) -> bool {
@@ -773,10 +773,10 @@ pub fn is_tile_a_leafy_tree_top(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// `Collision.SolidTiles(startX, endX, startY, endY)` (`Collision.cs:
-/// 3455-3485`): the bounds refusals (start < 0, endX >= width, endY >=
+/// 3468-3501`): the bounds refusals (start < 0, endX >= width, endY >=
 /// height - 40 → true), then the inclusive scan for an active,
 /// non-actuated, solid, non-solid-top cell. A null tile answers false for
-/// the WHOLE call (`Collision.cs:3477-3480` returns immediately, it does
+/// the WHOLE call (`Collision.cs:3490-3493` returns immediately, it does
 /// not skip to the next cell — C4-3).
 pub fn solid_tiles(world: &World, start_x: i32, end_x: i32, start_y: i32, end_y: i32) -> bool {
     if start_x < 0 || end_x >= world.width || start_y < 0 || end_y >= world.height - 40 {
@@ -797,47 +797,47 @@ pub fn solid_tiles(world: &World, start_x: i32, end_x: i32, start_y: i32, end_y:
     false
 }
 
-/// `WorldGen.ShakeTree`'s resolved shake site (`WorldGen.cs:63137-63162`):
+/// `WorldGen.ShakeTree`'s resolved shake site (`WorldGen.cs:63763-63788`):
 /// the family, the trunk column's ground cell (`bottom_x`), the walked
 /// leafy-top row (`bottom_y`) and the ORIGINAL ground row (`ground_row`,
-/// the C# `num` of `:63138`). The loot ladder (`:63163-63403`) and the FX
-/// tail (`:63404-63417`) both read this site — the dedupe/walk runs ONCE.
+/// the C# `num` of `:63764`). The loot ladder (`:63789-64031`) and the FX
+/// tail (`:64032-64046`) both read this site — the dedupe/walk runs ONCE.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShakeTreeSite {
     pub tree_type: TreeType,
     pub bottom_x: i32,
-    /// The walked leafy-top row (the C# `bottomY` after `:63153-63158`).
+    /// The walked leafy-top row (the C# `bottomY` after `:63779-63784`).
     pub bottom_y: i32,
-    /// The original ground row (the C# `num`, `:63138`).
+    /// The original ground row (the C# `num`, `:63764`).
     pub ground_row: i32,
 }
 
-/// `WorldGen.ShakeTree`'s dedupe/walk slice (`WorldGen.cs:63133-63162`):
+/// `WorldGen.ShakeTree`'s dedupe/walk slice (`WorldGen.cs:63759-63788`):
 /// the 500-shake cap, the `GetTreeTypeAndTreeBottom` family probe, the
 /// per-day dedupe + record, the `IsShakeable` trunk walk up to the leafy
 /// top, then the `IsTileALeafyTreeTop` + `SolidTiles` refusal. Returns the
 /// resolved [`ShakeTreeSite`] (the loot ladder + FX tail share it), or
 /// `None` on any refusal. RNG-free.
 pub fn shake_tree_resolve(world: &mut World, i: i32, j: i32) -> Option<ShakeTreeSite> {
-    // `:63133-63136` — the 500-shake cap (`maxTreeShakes`, `:86960`).
+    // `:63759-63762` — the 500-shake cap (`maxTreeShakes`, `:4311`).
     if world.tree_shakes.len() >= 500 {
         return None;
     }
-    // `:63137-63142` — the family + the ground cell. `num` keeps the
-    // ORIGINAL ground row (`:63138`) — the FX tail's GetTreeLeaf reads
-    // it as the ground tile (`:63406`).
+    // `:63763-63768` — the family + the ground cell. `num` keeps the
+    // ORIGINAL ground row (`:63764`) — the FX tail's GetTreeLeaf reads
+    // it as the ground tile (`:64035`).
     let (tree_type, bottom_x, mut bottom_y) = tree_type_and_bottom(world, i, j);
     let ground_row = bottom_y;
     if tree_type == TreeType::None {
         return None;
     }
-    // `:63143-63149` — the per-day dedupe.
+    // `:63769-63775` — the per-day dedupe.
     if world.tree_shakes.contains(&(bottom_x, bottom_y)) {
         return None;
     }
-    // `:63150-63152` — the record.
+    // `:63776-63778` — the record.
     world.tree_shakes.push((bottom_x, bottom_y));
-    // `:63153-63158` — the trunk walk up to the leafy top.
+    // `:63779-63784` — the trunk walk up to the leafy top.
     bottom_y -= 1;
     while bottom_y > 10
         && world
@@ -847,7 +847,7 @@ pub fn shake_tree_resolve(world: &mut World, i: i32, j: i32) -> Option<ShakeTree
         bottom_y -= 1;
     }
     bottom_y += 1;
-    // `:63159-63162` — the leafy-top + the 5x5 solid refusal.
+    // `:63785-63788` — the leafy-top + the 5x5 solid refusal.
     if !is_tile_a_leafy_tree_top(world, bottom_x, bottom_y)
         || solid_tiles(world, bottom_x - 2, bottom_x + 2, bottom_y - 2, bottom_y + 2)
     {
@@ -856,7 +856,7 @@ pub fn shake_tree_resolve(world: &mut World, i: i32, j: i32) -> Option<ShakeTree
     Some(ShakeTreeSite { tree_type, bottom_x, bottom_y, ground_row })
 }
 
-/// `WorldGen.ShakeTree`'s FX tail (`WorldGen.cs:63404-63417`): the
+/// `WorldGen.ShakeTree`'s FX tail (`WorldGen.cs:64032-64046`): the
 /// `GetTreeLeaf` probe (the TOP tile is the walked leafy cell, the GROUND
 /// tile is the original ground row) → `TreeGrowFX(bottomX, bottomY, 1,
 /// passStyle, hitTree: true)`. Returns the FX request
@@ -877,7 +877,7 @@ pub fn shake_tree_fx_at(world: &World, site: &ShakeTreeSite) -> Option<(i32, i32
         top.frame_y,
         ground.kind,
     );
-    // `:63407` — `passStyle != -1` fires the FX (the C# height arg is 1).
+    // `:64036` — `passStyle != -1` fires the FX (the C# height arg is 1).
     if pass_style != -1 {
         Some((site.bottom_x, site.bottom_y, pass_style))
     } else {
@@ -885,9 +885,9 @@ pub fn shake_tree_fx_at(world: &World, site: &ShakeTreeSite) -> Option<(i32, i32
     }
 }
 
-/// `WorldGen.ShakeTree` (`WorldGen.cs:63131-63418`)'s FX slice: the
+/// `WorldGen.ShakeTree` (`WorldGen.cs:63757-64047`)'s FX slice: the
 /// dedupe/walk ([`shake_tree_resolve`]) then the FX tail
-/// ([`shake_tree_fx_at`]). The loot ladder (`:63163-63403`) runs BETWEEN
+/// ([`shake_tree_fx_at`]). The loot ladder (`:63789-64031`) runs BETWEEN
 /// them in the C# — the app's axe fail tick resolves the site once, runs
 /// the loot ladder (`world_sim::editing::shake_loot`), then this FX tail.
 /// This combined entry keeps the FX-only callers/tests whole.
@@ -896,11 +896,12 @@ pub fn shake_tree_fx(world: &mut World, i: i32, j: i32) -> Option<(i32, i32, i32
     shake_tree_fx_at(world, &site)
 }
 
-/// `WorldGen.IsPalmOasisTree` (`WorldGen.cs:27205-27212`): a palm column
-/// inside the beach margins (`beachDistance` = 380, `:86914`) is an oasis
-/// tree — the shake's palm critter/acorn arms refuse it.
+/// `WorldGen.IsPalmOasisTree` (`WorldGen.cs:27483-27490`): a palm column
+/// on the inland strip (`380 <= x <= maxTilesX - 380`; `beachDistance` = 380,
+/// `:4058`) is an oasis tree; palms in the two 380-tile beach margins return
+/// false — the shake's palm critter/acorn arms refuse it.
 pub fn is_palm_oasis_tree(x: i32, max_tiles_x: i32) -> bool {
-    // `WorldGen.beachDistance` (`WorldGen.cs:86914`).
+    // `WorldGen.beachDistance` (`WorldGen.cs:4058`).
     const BEACH_DISTANCE: i32 = 380;
     if x >= BEACH_DISTANCE {
         return x <= max_tiles_x - BEACH_DISTANCE;
@@ -909,11 +910,11 @@ pub fn is_palm_oasis_tree(x: i32, max_tiles_x: i32) -> bool {
 }
 
 /// `WorldGen.ConvertTreeAndGround_Branches(x, y, newType)`
-/// (`WorldGen.cs:55054-55065`, W4-f25 helper C7): the left neighbour that is
+/// (`WorldGen.cs:55608-55619`, W4-f25 helper C7): the left neighbour that is
 /// a branch/root marker pointing RIGHT (+1, its trunk is this column) and
 /// the right neighbour pointing LEFT (-1) re-type to the new tree kind.
 fn convert_tree_and_ground_branches(world: &mut World, x: i32, y: i32, new_type: u16) {
-    // `:55057-55060` — the left cell's +1 markers.
+    // `:55611-55614` — the left cell's +1 markers.
     if is_tile_a_tree_branch(world, x - 1, y) == Some(1)
         || is_tile_a_tree_root(world, x - 1, y) == Some(1)
     {
@@ -921,7 +922,7 @@ fn convert_tree_and_ground_branches(world: &mut World, x: i32, y: i32, new_type:
             t.kind = new_type;
         }
     }
-    // `:55061-55064` — the right cell's -1 markers.
+    // `:55615-55618` — the right cell's -1 markers.
     if is_tile_a_tree_branch(world, x + 1, y) == Some(-1)
         || is_tile_a_tree_root(world, x + 1, y) == Some(-1)
     {
@@ -932,11 +933,11 @@ fn convert_tree_and_ground_branches(world: &mut World, x: i32, y: i32, new_type:
 }
 
 /// `WorldGen.ConvertTreeAndGround(x, y, newFloorType, oldTreeType,
-/// newTreeType)` (`WorldGen.cs:54902-55052`, W4-f25 helper C7): the tree
+/// newTreeType)` (`WorldGen.cs:55456-55606`, W4-f25 helper C7): the tree
 /// standing on the converted ground cell re-types to the new tree family
 /// (the 596/616 vanity → 5/323 and 5 ↔ 323 conversions of
 /// `TryConvertingOrKillingTreesAboveIfTheyWouldBecomeInvalid`
-/// `:54855-54896`). `rng` is the caller's `WorldGen.genRand` stream (the
+/// `:55356-55454`). `rng` is the caller's `WorldGen.genRand` stream (the
 /// g39 explicit-stream precedent) — the frame rolls draw in C# order.
 /// WIRED: BOTH peers route the `!flag` switch through this helper —
 /// `spread::try_kill_invalid_tree_above` (the Convert/clentaminator path, which
@@ -946,7 +947,7 @@ fn convert_tree_and_ground_branches(world: &mut World, x: i32, y: i32, new_type:
 /// `growth/trees.rs:691-737` reaches the same cross-conversion arms), so the
 /// growth copy is NOT kill-only. The two copies are duplicated — a candidate
 /// for de-dup per the "extract a shared helper" rule.
-/// The `NetMessage.SendTileSquare` tail (`:55051`) is MP-only.
+/// The `NetMessage.SendTileSquare` tail (`:55605`) is MP-only.
 pub fn convert_tree_and_ground(
     world: &mut World,
     rng: &mut crate::UnifiedRandom,
@@ -956,18 +957,18 @@ pub fn convert_tree_and_ground(
     old_tree_type: u16,
     new_tree_type: u16,
 ) {
-    // `:54904-54907` — InWorld(5).
+    // `:55458-55461` — InWorld(5).
     if x < 5 || y < 5 || x >= world.width - 5 || y >= world.height - 5 {
         return;
     }
-    // `:54908-54912` — the ground cell below must be active (the final
+    // `:55462-55466` — the ground cell below must be active (the final
     // `tile.type = newFloorType` write targets it).
     if !world.tile(x, y + 1).is_some_and(|t| t.active()) {
         return;
     }
-    // `:54913-54929` — the trunk-height walk: num counts down from 100,
+    // `:55467-55483` — the trunk-height walk: num counts down from 100,
     // num2 counts the trunk cells above. The C#'s branch test inside the
-    // loop reads the FIXED `y - 1` cell (`:54924`), not `y - 1 - num2` —
+    // loop reads the FIXED `y - 1` cell (`:55478`), not `y - 1 - num2` —
     // the quirk kept verbatim.
     let mut num = 100;
     let mut num2 = 1;
@@ -988,17 +989,17 @@ pub fn convert_tree_and_ground(
         }
         num2 += 1;
     }
-    // `:54930-54938` — a branch/root marker at the base dies instead.
+    // `:55484-55492` — a branch/root marker at the base dies instead.
     if is_tile_a_tree_branch(world, x, y).is_some() || is_tile_a_tree_root(world, x, y).is_some() {
         let _ = crate::edit::kill_tile(world, x, y, false, rng);
         return;
     }
-    // `:54939-54957` — converting INTO a palm: the side branch/root markers
+    // `:55493-55511` — converting INTO a palm: the side branch/root markers
     // pointing at this column die along the whole height.
     if new_tree_type == 323 {
         for i in 0..=num2 {
             if world.tile(x, y - i).is_some_and(|t| t.active()) {
-                // C4-1 — `WorldGen.KillTile` at `:54949`/`:54953` draws on the
+                // C4-1 — `WorldGen.KillTile` at `:55503`/`:55507` draws on the
                 // LIVE `genRand`, not a seed-fresh stream (`kill_tile_legacy`
                 // seeds `UnifiedRandom::new(world.seed)`, which desynchronised
                 // the trunk's own lottery frames). The caller's `rng` IS that
@@ -1016,7 +1017,7 @@ pub fn convert_tree_and_ground(
             }
         }
     }
-    // `:54958-55049` — the column re-type: the base (j == 0), the top
+    // `:55512-55603` — the column re-type: the base (j == 0), the top
     // (j == num2) and the middle cells each carry their own frame rolls.
     for j in 0..=num2 {
         if !world.tile(x, y - j).is_some_and(|t| t.active()) {
@@ -1026,7 +1027,7 @@ pub fn convert_tree_and_ground(
             t.kind = new_tree_type;
         }
         if j == 0 {
-            // `:54968-54991` — the base cell.
+            // `:55522-55545` — the base cell.
             match new_tree_type {
                 5 | 596 | 616 => {
                     if old_tree_type == 323 {
@@ -1049,7 +1050,7 @@ pub fn convert_tree_and_ground(
             continue;
         }
         if j == num2 {
-            // `:54992-55015` — the top cell.
+            // `:55546-55569` — the top cell.
             match new_tree_type {
                 5 | 596 | 616 => {
                     if old_tree_type == 323 {
@@ -1071,7 +1072,7 @@ pub fn convert_tree_and_ground(
             }
             continue;
         }
-        // `:55016-55048` — the middle cells: the palm-origin branch lottery
+        // `:55570-55602` — the middle cells: the palm-origin branch lottery
         // (Next(2) gate, then the second Next(2), then the frame row).
         match new_tree_type {
             5 | 596 | 616 => {
@@ -1109,14 +1110,14 @@ pub fn convert_tree_and_ground(
             _ => {}
         }
     }
-    // `:55050` — the ground cell takes the new floor type.
+    // `:55604` — the ground cell takes the new floor type.
     if let Some(t) = world.tile_mut(x, y + 1) {
         t.kind = new_floor_type;
     }
 }
 
 /// `WorldGen.IsTileATreeBranch(x, y, out offsetToTrunk)`
-/// (`WorldGen.cs:29717-29740`, W4-f25 helper C6): the cell is a trunk-kind
+/// (`WorldGen.cs:30019-30042`, W4-f25 helper C6): the cell is a trunk-kind
 /// tile (NOT the palm 323) whose marker frame is a BRANCH — frameX 44 at
 /// frameY 198/220/242 or frameX 66 at frameY 0/22/44 reads offset +1 (the
 /// trunk sits one column right); frameX 66 at frameY 198/220/242 or frameX
@@ -1125,22 +1126,22 @@ pub fn convert_tree_and_ground(
 /// trunk-height walk + the side-marker arms); ConsideredSolidTileForAnchor
 /// `:53903` (unported) is the other C# caller.
 pub fn is_tile_a_tree_branch(world: &World, x: i32, y: i32) -> Option<i32> {
-    // `:29720-29723` — InWorld(2).
+    // `:30022-30025` — InWorld(2).
     if x < 2 || y < 2 || x >= world.width - 2 || y >= world.height - 2 {
         return None;
     }
-    // `:29724-29728` — null / inactive / palm / non-trunk refuse.
+    // `:30026-30030` — null / inactive / palm / non-trunk refuse.
     let t = world.tile(x, y)?;
     if !t.active() || t.kind == 323 || !is_tree_trunk(t.kind) {
         return None;
     }
-    // `:29729-29733` — the +1 markers.
+    // `:30031-30035` — the +1 markers.
     if (t.frame_x == 44 && matches!(t.frame_y, 198 | 220 | 242))
         || (t.frame_x == 66 && matches!(t.frame_y, 0 | 22 | 44))
     {
         return Some(1);
     }
-    // `:29734-29738` — the -1 markers.
+    // `:30036-30040` — the -1 markers.
     if (t.frame_x == 66 && matches!(t.frame_y, 198 | 220 | 242))
         || (t.frame_x == 88 && matches!(t.frame_y, 66 | 88 | 110))
     {
@@ -1150,24 +1151,24 @@ pub fn is_tile_a_tree_branch(world: &World, x: i32, y: i32) -> Option<i32> {
 }
 
 /// `WorldGen.IsTileATreeRoot(x, y, out offsetToTrunk)`
-/// (`WorldGen.cs:29742-29765`, W4-f25 helper C6): the same trunk-kind gate,
+/// (`WorldGen.cs:30044-30067`, W4-f25 helper C6): the same trunk-kind gate,
 /// the ROOT markers — frameX 44 at frameY 132/154/176 reads offset +1,
 /// frameX 22 at the same rows reads offset -1. UNWIRED (C7's consumer).
 pub fn is_tile_a_tree_root(world: &World, x: i32, y: i32) -> Option<i32> {
-    // `:29745-29748` — InWorld(2).
+    // `:30047-30050` — InWorld(2).
     if x < 2 || y < 2 || x >= world.width - 2 || y >= world.height - 2 {
         return None;
     }
-    // `:29749-29753`.
+    // `:30051-30055`.
     let t = world.tile(x, y)?;
     if !t.active() || t.kind == 323 || !is_tree_trunk(t.kind) {
         return None;
     }
-    // `:29754-29758` — the +1 root markers.
+    // `:30056-30060` — the +1 root markers.
     if t.frame_x == 44 && matches!(t.frame_y, 132 | 154 | 176) {
         return Some(1);
     }
-    // `:29759-29763` — the -1 root markers.
+    // `:30061-30065` — the -1 root markers.
     if t.frame_x == 22 && matches!(t.frame_y, 132 | 154 | 176) {
         return Some(-1);
     }
@@ -1204,7 +1205,7 @@ mod tests {
         w
     }
 
-    /// `WorldGen.cs:29345-29382` — the check scans the trunk column up
+    /// `WorldGen.cs:29646-29683` — the check scans the trunk column up
     /// from the base, counts the GetsCheckedForLeaves cells, and the
     /// ground tile under the base names the leaf family (dirt → 910).
     #[test]
@@ -1219,7 +1220,7 @@ mod tests {
         assert_eq!(tree_grow_fx_check(&empty, 10, 19), None);
     }
 
-    /// `WorldGen.cs:29408-29434` — the vanity/gem/ash top-kind overrides
+    /// `WorldGen.cs:29711-29735` — the vanity/gem/ash top-kind overrides
     /// outrank the ground table; the hallowed ground adds 5 to the height.
     #[test]
     fn w4_g17_the_tree_leaf_overrides_and_hallow_height() {
@@ -1239,10 +1240,10 @@ mod tests {
         assert_ne!(style1, style);
     }
 
-    /// `WorldGen.cs:63131-63162` + `:63404-63417` — the shake records the
+    /// `WorldGen.cs:63757-63788` + `:64032-64046` — the shake records the
     /// ground cell (row 20), dedupes per day, and the FX tail resolves the
     /// walked leafy top's style (hitTree: true, height 1). The trunk walk
-    /// (`:63153-63158`) climbs from the ground to the canopy marker (row
+    /// (`:63779-63784`) climbs from the ground to the canopy marker (row
     /// 15 for the height-5 fx_tree), so the FX fires at the LEAFY TOP row,
     /// not the ground row (the C# `bottomY` after the walk).
     #[test]
@@ -1280,9 +1281,9 @@ mod tests {
         assert!(shake_tree_resolve(&mut w, 10, 17).is_none());
     }
 
-    /// `WorldGen.cs:27205-27212` — `IsPalmOasisTree`: a palm column inside
-    /// the beach margins (beachDistance 380) is an oasis tree; the edges
-    /// are not.
+    /// `WorldGen.cs:27483-27490` — `IsPalmOasisTree`: a palm column on the
+    /// inland strip (380 <= x <= maxTilesX - 380; beachDistance 380) is an
+    /// oasis tree; palms in the two beach margins are not.
     #[test]
     fn w4_g17_the_palm_oasis_tree_beach_margins() {
         // A 4000-wide world: the margins are [0, 380) and (3620, 4000].
@@ -1293,7 +1294,7 @@ mod tests {
         assert!(is_palm_oasis_tree(3620, 4000), "the right margin edge is oasis");
     }
 
-    /// `WorldGen.cs:69443-69454` — the LOS box is the 1.2×screen rect
+    /// `WorldGen.cs:70199-70214` — the LOS box is the 1.2×screen rect
     /// centred on the player; a far cell refuses.
     #[test]
     fn w4_g17_the_player_los_box() {
@@ -1370,7 +1371,7 @@ mod tests {
     fn trunk_probe_walks_the_start_kind_and_shifts_by_marker() {
         // Three trunk columns x=19/20/21, y=10..13, on snow/corrupt/crimson
         // ground. GetTreeBiome shifts the probe column by the marker frame
-        // (TileDrawing.cs:1740-1771) and then walks down cells of the START
+        // `(TileDrawing.cs:1760-1794)` and then walks down cells of the START
         // kind (kind 5 here).
         let mut w = World::new("t".into(), 64, 64);
         for x in 19..=21 {
@@ -1398,7 +1399,7 @@ mod tests {
         assert_eq!(trunk_sheet_offset_at(&w, 20, 10, 5, 66, 66), 176 * 1);
         assert_eq!(trunk_sheet_offset_at(&w, 20, 10, 5, 88, 132), 176 * 1);
         // The variant trunks keep their own sheets — no shift
-        // (TileDrawing.cs:4650-4662).
+        // (TileDrawing.cs:4704-4716).
         for kind in [583u16, 584, 585, 586, 587, 588, 589, 596, 616, 634] {
             assert_eq!(trunk_sheet_offset_at(&w, 20, 10, kind, 0, 0), 0);
         }
@@ -1406,7 +1407,7 @@ mod tests {
 
     #[test]
     fn trunk_probe_stops_at_a_foreign_kind_not_at_any_non_tree() {
-        // GetTreeBiome walks while type == START type (TileDrawing.cs:1772):
+        // GetTreeBiome walks while type == START type (TileDrawing.cs:1792):
         // a foreign active tile mid-column stops the walk and IS the ground.
         let mut w = World::new("t".into(), 64, 64);
         put(&mut w, 20, 10, 5);
@@ -1426,12 +1427,12 @@ mod tests {
     }
 
     // W4-f25 helper C6 — IsTileATreeBranch / IsTileATreeRoot
-    // (`WorldGen.cs:29717-29765`). WRITTEN NOT RUN (code-only round).
+    // (`WorldGen.cs:30019-30067`). WRITTEN NOT RUN (code-only round).
 
     #[test]
     fn w4_f25_c6_the_branch_markers_and_offsets() {
         let mut w = World::new("t".into(), 64, 64);
-        // The +1 markers (`:29729-29733`).
+        // The +1 markers (`:30031-30035`).
         for (fx, fy) in [(44i16, 198i16), (44, 220), (44, 242), (66, 0), (66, 22), (66, 44)] {
             put(&mut w, 20, 10, 5);
             let i = w.index(20, 10);
@@ -1439,7 +1440,7 @@ mod tests {
             w.tiles[i].frame_y = fy;
             assert_eq!(is_tile_a_tree_branch(&w, 20, 10), Some(1), "{fx},{fy}");
         }
-        // The -1 markers (`:29734-29738`).
+        // The -1 markers (`:30036-30040`).
         for (fx, fy) in [(66i16, 198i16), (66, 220), (66, 242), (88, 66), (88, 88), (88, 110)] {
             let i = w.index(20, 10);
             w.tiles[i].frame_x = fx;
@@ -1495,7 +1496,7 @@ mod tests {
         assert_eq!(is_tile_a_tree_root(&w, 21, 10), None);
     }
 
-    // W4-f25 helper C7 — ConvertTreeAndGround (`WorldGen.cs:54902-55065`).
+    // W4-f25 helper C7 — ConvertTreeAndGround (`WorldGen.cs:55456-55619`).
     // WRITTEN NOT RUN (code-only round).
 
     #[test]
@@ -1509,19 +1510,19 @@ mod tests {
         let mut rng = crate::UnifiedRandom::new(7);
         convert_tree_and_ground(&mut w, &mut rng, 30, 20, 53, 5, 323);
         // The walk: y-2=18 is a trunk (num2 → 2), y-3=17 inactive breaks.
-        // The base takes frameX 66 / frameY 0 (`:54985-54988`).
+        // The base takes frameX 66 / frameY 0 (`:55539-55542`).
         let base = w.tile(30, 20).unwrap();
         assert_eq!(base.kind, 323);
         assert_eq!((base.frame_x, base.frame_y), (66, 0));
-        // The middle cell's column roll Next(0,3) (`:55045`).
+        // The middle cell's column roll Next(0,3) (`:55599`).
         let mid = w.tile(30, 19).unwrap();
         assert_eq!(mid.kind, 323);
         assert!(matches!(mid.frame_x, 0 | 22 | 44) && mid.frame_y == 0);
-        // The top's Next(4,7) (`:55010`).
+        // The top's Next(4,7) (`:55564`).
         let top = w.tile(30, 18).unwrap();
         assert_eq!(top.kind, 323);
         assert!(matches!(top.frame_x, 88 | 110 | 132) && top.frame_y == 0);
-        // The ground cell takes the new floor (`:55050`).
+        // The ground cell takes the new floor (`:55604`).
         assert_eq!(w.tile(30, 21).unwrap().kind, 53);
     }
 
@@ -1534,17 +1535,17 @@ mod tests {
         put(&mut w, 30, 21, 53);
         let mut rng = crate::UnifiedRandom::new(11);
         convert_tree_and_ground(&mut w, &mut rng, 30, 20, 2, 323, 5);
-        // The base: frameX 0, frameY 22*Next(0,3) (`:54977-54978`).
+        // The base: frameX 0, frameY 22*Next(0,3) (`:55531-55532`).
         let base = w.tile(30, 20).unwrap();
         assert_eq!(base.kind, 5);
         assert_eq!(base.frame_x, 0);
         assert!(matches!(base.frame_y, 0 | 22 | 44));
-        // The top: frameX 22, frameY 22*Next(9,12) (`:55001-55002`).
+        // The top: frameX 22, frameY 22*Next(9,12) (`:55555-55556`).
         let top = w.tile(30, 17).unwrap();
         assert_eq!(top.kind, 5);
         assert_eq!(top.frame_x, 22);
         assert!(matches!(top.frame_y, 198 | 220 | 242));
-        // The middle cells: the branch lottery rows (`:55023-55037`).
+        // The middle cells: the branch lottery rows (`:55577-55591`).
         for y in [18, 19] {
             let t = w.tile(30, y).unwrap();
             assert_eq!(t.kind, 5);
@@ -1578,7 +1579,7 @@ mod tests {
         assert_eq!(w.tile(31, 19).unwrap().kind, 596, "the right marker retypes");
         assert_eq!(w.tile(30, 20).unwrap().kind, 596);
         assert_eq!(w.tile(30, 21).unwrap().kind, 109);
-        // A base cell that IS a branch marker dies instead (`:54930-54938`).
+        // A base cell that IS a branch marker dies instead (`:55484-55492`).
         let mut w2 = World::new("t".into(), 64, 64);
         put(&mut w2, 30, 20, 5);
         let i = w2.index(30, 20);

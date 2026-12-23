@@ -1,6 +1,6 @@
 //! The Journey "infinite items" display's state machines — W4-d82
 //! (research/18b row 22): `UICreativeInfiniteItemsDisplay`
-//! (`GameContent/UI/Elements/UICreativeInfiniteItemsDisplay.cs:15-578`).
+//! (`GameContent/UI/Elements/UICreativeInfiniteItemsDisplay.cs:15-606`).
 //!
 //! The class is the creative menu's two-page body (the infinites grid + the
 //! research/sacrifice window). The retained tree (panels, cogs, pistons,
@@ -10,7 +10,7 @@
 //! tracker-edit rebuild gate. The grid geometry rides `ui::item_collection`,
 //! the filter board `craft_filter::FilterBoard`.
 //!
-//! RNG deviation (docs/ANALYSIS.md): the `:351-364` particle burst rolls
+//! RNG deviation (docs/ANALYSIS.md): the `:375-392` particle burst rolls
 //! `Main.rand.NextVector2Circular` 15 times at `timeLeft == 56`; the port keeps
 //! the *schedule* (when the burst fires) but not the rolls, so wiring it cannot
 //! perturb the shared stream before the particle seam exists.
@@ -25,33 +25,33 @@ pub enum Page {
     InfiniteItemsResearch,
 }
 
-/// `SetPageTypeToShow` (`:500-503`): Research shows the sacrifice container.
+/// `SetPageTypeToShow` (`:528-531`): Research shows the sacrifice container.
 pub fn show_sacrifices(page: Page) -> bool {
     page == Page::InfiniteItemsResearch
 }
 
-/// `BeginSacrificeAnimation` (`:482-485`): the timer arms to 60.
+/// `BeginSacrificeAnimation` (`:510-513`): the timer arms to 60.
 pub const SACRIFICE_ANIMATION_FRAMES: i32 = 60;
 
-/// `GetSacrificeAnimationProgress` (`:495-498`):
+/// `GetSacrificeAnimationProgress` (`:523-526`):
 /// `GetLerpValue(60, 0, timeLeft, clamped)` — 0 at arm, 1 at expiry.
 pub fn sacrifice_progress(time_left: i32) -> f32 {
     get_lerp_value(60.0, 0.0, time_left as f32, true)
 }
 
-/// `UpdateSacrificeAnimation` (`:487-493`): a positive timer loses one frame.
+/// `UpdateSacrificeAnimation` (`:515-521`): a positive timer loses one frame.
 pub fn tick_sacrifice_animation(time_left: &mut i32) {
     if *time_left > 0 {
         *time_left -= 1;
     }
 }
 
-/// `UpdateVisualFrame`'s piston frame pick (`:341-346`): while the animation
+/// `UpdateVisualFrame`'s piston frame pick (`:346-374`): while the animation
 /// runs, the progress thresholds select frame row 1..8; an idle timer keeps 0.
 /// The cascade is the source's nested ternary, top-down.
 pub fn piston_frame_y(progress: f32, animating: bool) -> i32 {
     if !animating {
-        return 0; // `:341` frameY = 0
+        return 0; // `:346` frameY = 0
     }
     let num4 = 0.1f32;
     let num5 = 1.0f32 / 15.0;
@@ -74,7 +74,7 @@ pub fn piston_frame_y(progress: f32, animating: bool) -> i32 {
     }
 }
 
-/// `UpdateVisualFrame`'s cog speed (`:332-340`): the base step 0.05 scales by
+/// `UpdateVisualFrame`'s cog speed (`:332-345`): the base step 0.05 scales by
 /// `1 + lerp² * 2` where `lerp = GetLerpValue(1, 0.7, progress, clamped)`; the
 /// three cog pairs offset by `2·step`, `1.1428572·step`, `-1·step` (the big
 /// pair counter-rotates). Returns `(small, medium, big)` rotation deltas.
@@ -87,13 +87,13 @@ pub fn cog_rotation_offsets(progress: f32) -> [f32; 3] {
     [2.0 * num, num2 * num, (0.0 - num3) * num]
 }
 
-/// `OffsetRotationsForCogs` (`:375-379`): a pair's two cogs spin opposite ways.
+/// `OffsetRotationsForCogs` (`:403-407`): a pair's two cogs spin opposite ways.
 pub fn offset_pair(rotations: &mut [f32; 2], delta: f32) {
     rotations[0] += delta;
     rotations[1] -= delta;
 }
 
-/// The sound/particle schedule inside `UpdateVisualFrame` (`:347-370`): at
+/// The sound/particle schedule inside `UpdateVisualFrame` (`:375-398`): at
 /// `timeLeft == 56` play 63 + spawn the 15-particle burst; at `timeLeft == 40`
 /// with `_researchComplete` play 64 and clear the flag. Returns
 /// `(play_63, spawn_burst, play_64)` for this frame.
@@ -103,14 +103,14 @@ pub fn sacrifice_sound_events(time_left: i32, research_complete: bool) -> (bool,
     (play_63, play_63, play_64)
 }
 
-/// The particle burst's constants (`:350-363`): 15 particles, acceleration
+/// The particle burst's constants (`:378-390`): 15 particles, acceleration
 /// `(0, 0.16350001)`, scale offset `-1/60` per frame. The velocity rolls are
 /// the RNG deviation above; the count + physics are ported.
 pub const BURST_COUNT: usize = 15;
 pub const BURST_ACCELERATION: [f32; 2] = [0.0, 0.16350001];
 pub const BURST_SCALE_OFFSET: f32 = -1.0 / 60.0;
 
-/// `descriptionText_OnUpdate`'s remember/forget latch (`:404-434`, `:468-480`).
+/// `descriptionText_OnUpdate`'s remember/forget latch (`:432-462`, `:496-508`).
 /// The text shows the last sacrificed item's `(have/needed)` while the slot is
 /// empty, `???` when nothing was remembered (or it was already complete), `X`
 /// when the slot item has no sacrifice numbers, else the live `(have/needed)`.
@@ -125,22 +125,22 @@ pub struct SacrificeMemory {
 }
 
 impl SacrificeMemory {
-    /// `RememberItemSacrifice` (`:468-473`).
+    /// `RememberItemSacrifice` (`:496-501`).
     pub fn remember(&mut self, item_id: i32, had: i32, needed: i32) {
         self.item_id = item_id;
         self.had = had;
         self.needed = needed;
     }
 
-    /// `ForgetItemSacrifice` (`:475-480`).
+    /// `ForgetItemSacrifice` (`:503-508`).
     pub fn forget(&mut self) {
         *self = Self::default();
     }
 }
 
-/// The description text pick (`:404-434`). Inputs: whether the cursor carries
-/// an item (`!Main.mouseItem.IsAir`, `:409` — forces a forget), the slot's
-/// checked id + numbers (`GetSacrificeNumbers`, `:407`), and the memory.
+/// The description text pick (`:432-462`). Inputs: whether the cursor carries
+/// an item (`!Main.mouseItem.IsAir`, `:437` - forces a forget), the slot's
+/// checked id + numbers (`GetSacrificeNumbers`, `:435`), and the memory.
 /// Returns the string the `UIText.SetText` receives; the memory is mutated
 /// exactly as the source's forget arms do.
 pub fn description_text(
@@ -152,20 +152,20 @@ pub fn description_text(
     mem: &mut SacrificeMemory,
 ) -> String {
     if !mouse_item_is_air {
-        mem.forget(); // `:409-412`
+        mem.forget(); // `:437-440`
     }
     if checked_id == 0 {
-        // `:413-424` — the empty slot: the remembered incomplete pair, else ???.
+        // `:441-452` — the empty slot: the remembered incomplete pair, else ???.
         if mem.item_id != 0 && mem.needed != mem.had {
             return format!("({}/{})", mem.had, mem.needed);
         }
         return "???".to_string();
     }
-    mem.forget(); // `:425`
+    mem.forget(); // `:453`
     if !numbers_ok {
-        "X".to_string() // `:426-429`
+        "X".to_string() // `:454-457`
     } else {
-        format!("({have}/{needed})") // `:430-433`
+        format!("({have}/{needed})") // `:458-461`
     }
 }
 
@@ -206,16 +206,16 @@ pub fn sacrifice_outcome(
     }
 }
 
-/// `UICreativeInfiniteItemsDisplay_OnUpdate`'s rebuild gate (`:505-529`): the
+/// `UICreativeInfiniteItemsDisplay_OnUpdate`'s rebuild gate (`:533-547`): the
 /// contents rebuild when the tracker object changes (reset the version to -1)
 /// or its `LastEditId` differs from the last checked one. Returns whether
 /// `UpdateContents` runs this update.
 pub fn needs_rebuild(last_edit_id: i32, last_checked: &mut i32, tracker_changed: bool) -> bool {
     if tracker_changed {
-        *last_checked = -1; // `:509-513`
+        *last_checked = -1; // `:537-541`
     }
     if *last_checked != last_edit_id {
-        *last_checked = last_edit_id; // `:515-518`
+        *last_checked = last_edit_id; // `:543-546`
         return true;
     }
     false
@@ -225,7 +225,7 @@ pub fn needs_rebuild(last_edit_id: i32, last_checked: &mut i32, tracker_changed:
 mod tests {
     use super::*;
 
-    /// The progress + frame cascade (`:341-346`, `:495-498`): at arm (60) the
+    /// The progress + frame cascade (`:346-374`, `:523-526`): at arm (60) the
     /// progress is 0 → frame 1; at expiry (0) it is 1 → frame 8; idle → 0.
     #[test]
     fn the_piston_frame_follows_the_progress_cascade() {
@@ -245,7 +245,7 @@ mod tests {
         assert_eq!(t, 0, "the timer never goes negative");
     }
 
-    /// The cog speed + the sound schedule (`:332-340`, `:347-370`).
+    /// The cog speed + the sound schedule (`:332-345`, `:375-398`).
     #[test]
     fn the_cogs_speed_up_and_the_sounds_fire_on_schedule() {
         // At progress 0 (rest) the lerp saturates high: num = 0.05*3, so the
@@ -266,7 +266,7 @@ mod tests {
         assert_eq!(BURST_COUNT, 15);
     }
 
-    /// The description latch (`:404-434`): empty slot + incomplete memory shows
+    /// The description latch (`:432-462`): empty slot + incomplete memory shows
     /// the pair; a carried cursor item forgets; a live slot shows X or the pair.
     #[test]
     fn the_description_text_remembers_and_forgets() {
@@ -289,7 +289,7 @@ mod tests {
         assert_eq!(description_text(true, 9, false, 0, 0, &mut mem), "X");
     }
 
-    /// The sacrifice outcome + rebuild gate (`:441-458`, `:505-529`).
+    /// The sacrifice outcome + rebuild gate (`:469-486`, `:533-547`).
     #[test]
     fn the_sacrifice_outcome_and_rebuild_gate() {
         let (anim, done, rem) =

@@ -1182,7 +1182,7 @@ mod tests {
     /// >2000-px case (`:60159-60161` etc.): `Dust.NewDust`'s screen-rect cull
     /// (`Dust.cs:102-108`) returns 6000 BEFORE any internal draw, so per dust
     /// only the two `NextFloat` speed arguments are consumed — 2 × 12 = 24.
-    /// A visible dust adds the six internals (`new_dust_expected`) -> 96.
+    /// A visible dust adds the six internals (`new_dust_expected`) -> 12 × 8 = 96.
     fn teleport_expected(_width: i32, _height: i32) -> Vec<String> {
         let mut out = Vec::with_capacity(12 * 2);
         for _ in 0..12 {
@@ -1407,7 +1407,7 @@ mod tests {
     /// group teleports AFTER its steering (`:60620`), so its velocity stays
     /// zero.
     #[test]
-    fn the_teleport_consumes_96_draws_and_snaps() {
+    fn the_teleport_consumes_24_draws_and_snaps() {
         let w = world();
         let mut p = owner(&w);
         for kind in [BABY_EATER, BABY_SKELETRON_HEAD, BABY_HORNET, TIKI_SPIRIT] {
@@ -1452,8 +1452,9 @@ mod tests {
     }
 
     /// The 175's dominant-axis gate (`:60172-60209`): at (300, 500) the
-    /// owner delta is (200, 0) — normalized to (7, 0), accel 0.1, only X
-    /// steers; `rotation = atan2(vy, vx) - 1.57` (`:60210`).
+    /// eater center (317, 517) vs the owner center (510, 521) is delta
+    /// (193, 4) — normalized to (7, 0.145), accel 0.1, only X steers;
+    /// `rotation = atan2(vy, vx) - 1.57` (`:60210`).
     #[test]
     fn the_eater_steers_the_dominant_axis() {
         let w = world();
@@ -1502,16 +1503,21 @@ mod tests {
         assert_eq!(pet.local_ai[0], 10000.0, "the dist > 500 latch + Next(10)=0");
         assert_eq!(pet.local_ai[1], 0.0, "10000 is not > 10000 — no spin yet");
         assert_eq!(rng.draws, vec!["range(0,10)".to_string()], "one Next(10)");
-        // Seed past the latch: 10001 > 10000 → the sign latch reads the
-        // steered velocity (negative — the owner is to the left) and the
-        // rotation spins -0.25. The pet is still > 500 away, so the head
-        // re-latches 10000 first; seed 10001 via a close placement instead.
+        // Seed past the latch via a close placement: the pet center is
+        // 100 px LEFT of the owner's (the owner is to the RIGHT: dx =
+        // +100, clamped to +2, `:60262-60269`), so the close-band accel
+        // 0.01 (`:60307-60314`) steers velocity.X UP from the explicit
+        // -0.2 to -0.19 — still < 0, so the sign latch (`:60342-60352`)
+        // gives -1 and the rotation spins -0.25. The placement is inside
+        // 500, so the dist > 500 re-latch stays off and 10001 survives.
         let (cx, cy) = p.center();
         pet.pos = Vec2::new(cx - 21.0 - 100.0, cy - 21.0);
+        pet.vel = Vec2::new(-0.2, 0.0);
         pet.local_ai[0] = 10001.0;
         pet.local_ai[1] = 0.0;
         pet.rot = 0.0;
         pet_tick(&mut pet, &w, Some(&mut p), &mut rng);
+        assert!((pet.vel.x - -0.19).abs() < 1e-6, "steers toward the owner (+2): {}", pet.vel.x);
         assert_eq!(pet.local_ai[1], -1.0, "the velocity sign latch");
         assert!((pet.rot - -0.25).abs() < 1e-6, "the spin step");
         // The accumulator resets past 12000 (`:60354-60357`): 12001 + 0 >
@@ -1751,8 +1757,11 @@ mod tests {
     /// The 774's sine hover (`:60411-60423`): at miscCounter = 15 the
     /// sine is 1, the lerp 1. The zero-gate reads the PRE-offset delta
     /// MINUS the (70·dir, 60) offset — a pet at the owner center sees
-    /// |(-70, -60)| ≈ 92 > 50 → sine zeroed; a pet 70 left / 60 up sees
-    /// |(0, 0)| ≤ 50 → the sine survives and its -8/+8 Y terms cancel.
+    /// |(-70, -60)| ≈ 92 > 50 → sine zeroed; a pet 60 left / 60 up sees
+    /// |(-10, 0)| ≤ 50 → the sine survives and its -8/+8 Y terms cancel
+    /// (target (-10, 0)). At miscCounter = 45 (sine = -1, lerp = 0) the
+    /// gate is actually witnessed: gate-on gives dy = -8 (vel.y < 0),
+    /// whereas the ungated sine (+0.5) would give dy = +4 (vel.y > 0).
     #[test]
     fn the_shark_pup_hovers_on_the_sine() {
         let w = world();
@@ -1766,14 +1775,27 @@ mod tests {
         pet_tick(&mut far, &w, Some(&mut p), &mut rng);
         assert!(far.vel.y < 0.0, "the zeroed-sine target");
         assert!(far.vel.x < 0.0);
-        // Pet center 70 left / 60 up: gate |(0, 0)| ≤ 50 → sine = lerp =
-        // 1 survives; the Y offset -60 + 1*-8 + 1*8 = -60 cancels the 60
-        // delta → target (-10, 0): X steers left, Y untouched.
+        // Pet center 60 left / 60 up: gate |(60 - 70, 60 - 60)| =
+        // |(-10, 0)| ≤ 50 → sine = lerp = 1 survives; the Y offset
+        // -60 + 1*-8 + 1*8 = -60 cancels the 60 delta → target (-10, 0):
+        // X steers left, Y untouched.
         let mut near = pet(SHARK_PUP, cx - 60.0 - 13.0, cy - 60.0 - 13.0);
         let mut rng = RecordRng::default();
         pet_tick(&mut near, &w, Some(&mut p), &mut rng);
-        assert!(near.vel.x < 0.0, "the -70 X offset");
+        assert!(near.vel.x < 0.0, "target x = 60 - 70 = -10 steers left");
         assert_eq!(near.vel.y, 0.0, "the -8/+8 cancellation");
+        // Gate witness: miscCounter = 45 → sine = -1, lerp = 0 → the
+        // gate-on Y offset is -60 - 8 = -68 → dy = 60 - 68 = -8; the
+        // same fixture without the gate would keep sine = +0.5 → dy =
+        // 60 - 60 + 4 = +4 (vel.y up), so vel.y < 0 pins the gate.
+        p.misc_counter = 45;
+        let mut gated = pet(SHARK_PUP, cx - 60.0 - 13.0, cy - 60.0 - 13.0);
+        pet_tick(&mut gated, &w, Some(&mut p), &mut rng);
+        assert!(gated.vel.x < 0.0, "gated target x = -10");
+        assert!(
+            gated.vel.y < 0.0,
+            "gate-on dy = -8 steers down (ungated +4 would steer up)"
+        );
     }
 
     /// The 774/1046 idle direction flip (`:60700-60706`, `:60715-60723`):

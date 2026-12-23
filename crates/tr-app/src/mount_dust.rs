@@ -4098,22 +4098,34 @@ mod tests_union_b {
         let pos4 = Vec2::new(500.0, 500.0);
         let pos5 = Vec2::new(552.0, 494.0);
         // vel_len 0 -> num12 = 0.1. The impl's FIRST NextFloat is the pos4
-        // jitter (`:4898`, inert at facing 0); the gate is the SECOND.
+        // jitter (`:4898`, non-zero at facing 1); the gate is the SECOND.
+        // Require a seed whose gate passes AND at least one of the 8 Next(15)
+        // gates fires, so the spawn body is actually exercised.
         let mut seed = 0;
         loop {
             let mut probe = UnifiedRandom::new(seed);
             let _ = probe.next_float(); // the pos4 jitter
             if probe.next_float() <= 0.1 {
-                break;
+                let _ = probe.next_float(); // num13
+                let mut hits = 0;
+                for _ in 0..8 {
+                    if probe.next_max(15) == 0 {
+                        hits += 1;
+                    }
+                }
+                if hits > 0 {
+                    break;
+                }
             }
             seed += 1;
         }
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(seed);
-        assert!(broom_trinket_trail(pos4, 0, |v| v, pos5, 0.0, 0.0, &mut rng, &mut pool, &c, &w));
+        assert!(broom_trinket_trail(pos4, 1, |v| v, pos5, 0.0, 0.0, &mut rng, &mut pool, &c, &w));
         let mut mpool = DustPool::new();
         let mut mirror = UnifiedRandom::new(seed);
-        let _ = mirror.next_float(); // the pos4 jitter (`:4898`)
+        let jitter = mirror.next_float(); // the pos4 jitter (`:4898`)
+        let pos4_j = pos4 + Vec2::new(-20.0 * jitter, 0.0); // facing 1
         let _ = mirror.next_float(); // the gate (`:4902`)
         let num13 = mirror.next_float();
         let mut num14 = 0.0f32;
@@ -4127,7 +4139,7 @@ mod tests_union_b {
                 );
                 let spoke = rotated_by(unit * Vec2::new(0.5, 1.0) * 4.0, 0.0);
                 let idx = mpool.new_dust_perfect(
-                    &mut mirror, &c, &w, pos4 + spoke, 43, Some(Vec2::ZERO), 254,
+                    &mut mirror, &c, &w, pos4_j + spoke, 43, Some(Vec2::ZERO), 254,
                     Color::new(255, 255, 0, 255), 0.3,
                 );
                 let md = mpool.slot_mut(idx);
@@ -4138,10 +4150,14 @@ mod tests_union_b {
             }
             num14 += 0.125;
         }
+        assert!(fired > 0, "the seed search requires at least one fired spoke");
         assert_eq!(active(&pool).len(), fired);
         for i in 0..fired {
             assert_eq!(pool.slot(i).position, mpool.slot(i).position);
             assert_eq!(pool.slot(i).velocity, mpool.slot(i).velocity);
+            assert_eq!(pool.slot(i).dust_type, 43);
+            assert_eq!(pool.slot(i).fade_in, 0.3);
+            assert!(pool.slot(i).no_light_emittance);
         }
         assert_eq!(rng.next(), mirror.next());
         // A failed gate (the SECOND NextFloat > num12) spawns nothing, two
@@ -4157,7 +4173,7 @@ mod tests_union_b {
         }
         let mut fpool = DustPool::new();
         let mut frng = UnifiedRandom::new(fseed);
-        assert!(!broom_trinket_trail(pos4, 0, |v| v, pos5, 0.0, 0.0, &mut frng, &mut fpool, &c, &w));
+        assert!(!broom_trinket_trail(pos4, 1, |v| v, pos5, 0.0, 0.0, &mut frng, &mut fpool, &c, &w));
         assert!(active(&fpool).is_empty());
         let mut probe = UnifiedRandom::new(fseed);
         let _ = probe.next_float(); // the pos4 jitter
@@ -4440,9 +4456,18 @@ mod tests_union_b {
         }
         assert_eq!(active(&pool).len(), total);
         assert!(clones > 0, "some Next(3) gates fire over 100 dusts");
-        // The first dust's record matches the mirror.
-        assert_eq!(pool.slot(0).velocity, mpool.slot(0).velocity);
-        assert_eq!(pool.slot(0).scale, mpool.slot(0).scale);
+        // Every slot, clones included, matches the mirror's records
+        // (`Mount.cs:6466-6472`: white, half-scale, zero alpha).
+        for i in active(&pool) {
+            let (a, b) = (pool.slot(i), mpool.slot(i));
+            assert_eq!(a.position, b.position, "slot {i}");
+            assert_eq!(a.velocity, b.velocity, "slot {i}");
+            assert_eq!(a.scale, b.scale, "slot {i}");
+            assert_eq!(a.color, b.color, "slot {i}");
+            assert_eq!(a.alpha, b.alpha, "slot {i}");
+            assert_eq!(a.no_gravity, b.no_gravity, "slot {i}");
+            assert_eq!(a.no_light, b.no_light, "slot {i}");
+        }
         assert_eq!(pool.slot(0).dust_type, 267);
         assert!(pool.slot(0).no_light);
         assert_eq!(rng.next(), mirror.next());
@@ -4486,9 +4511,20 @@ mod tests_union_b {
             }
         }
         assert_eq!(active(&pool).len(), total);
+        assert!(total > 100, "some Next(3) gates fire over 100 dusts");
+        // Every slot, clones included, matches the mirror's records
+        // (`Mount.cs:6488-6494`: white, half-scale, zero alpha).
+        for i in active(&pool) {
+            let (a, b) = (pool.slot(i), mpool.slot(i));
+            assert_eq!(a.position, b.position, "slot {i}");
+            assert_eq!(a.velocity, b.velocity, "slot {i}");
+            assert_eq!(a.scale, b.scale, "slot {i}");
+            assert_eq!(a.color, b.color, "slot {i}");
+            assert_eq!(a.alpha, b.alpha, "slot {i}");
+            assert_eq!(a.no_gravity, b.no_gravity, "slot {i}");
+            assert_eq!(a.no_light, b.no_light, "slot {i}");
+        }
         assert_eq!(pool.slot(0).dust_type, 306);
-        assert_eq!(pool.slot(0).velocity, mpool.slot(0).velocity);
-        assert_eq!(pool.slot(0).scale, mpool.slot(0).scale);
         assert_eq!(rng.next(), mirror.next());
     }
 
@@ -4562,27 +4598,60 @@ mod tests_union_b {
             assert_eq!(skate.slot(i).scale, smpool.slot(i).scale);
         }
         assert_eq!(srng.next(), smirror.next());
-        // Pixie (61): 100 iterations, each spends the Next(5) continue gate
-        // (`Mount.cs:6567`); only a pass spawns the fairy-coloured dust, so
-        // the pool is non-empty but well under the full count.
+        // Pixie (61, `Mount.cs:2491-2492`: spawnDust 43, spawnDustNoGravity
+        // true): 100 iterations, each spends the Next(5) continue gate
+        // (`Mount.cs:6567`); only a pass spawns the fairy-coloured type-43
+        // dust, so the pool is non-empty but well under the full count. The
+        // mirror replays the gate, the type-61 arm (`:6589-6600`) and the
+        // no-gravity branch (`:6601-6604`), so no Next(2) gate draws.
         let mut pixie = DustPool::new();
         let mut pixie_gore = GorePool::new();
         let mut prng = UnifiedRandom::new(61);
         generic_spawn_dust(
-            61, 0, false, false, false, tl, 1, tl, 40, 10, vel, 1.0, "Player", center,
+            61, 43, true, false, false, tl, 1, tl, 40, 10, vel, 1.0, "Player", center,
             &mut pixie_gore, &mut prng, &mut pixie, &c, &w,
-        );
-        let pixie_count = active(&pixie).len();
-        assert!(
-            pixie_count > 0 && pixie_count < 100,
-            "the Next(5) gate drops most iterations (got {pixie_count})"
         );
         // The type-61 colour pick is RNG-free (`:6507-6509`): every dust
         // carries the fairy hue 0.27 output.
         let fairy = fairy_queen_weapons_color_full("Player", true, center, center, 0.27, 1.0, 0.15, 1.0, 0.7);
-        for i in active(&pixie) {
-            assert_eq!(pixie.slot(i).color, fairy);
+        let mut pmpool = DustPool::new();
+        let mut pmirror = UnifiedRandom::new(61);
+        let r_center = tl + Vec2::new(20.0, 5.0); // Rectangle.Center (40/2, 10/2)
+        let mut pcount = 0;
+        for _ in 0..100 {
+            if pmirror.next_max(5) != 0 {
+                continue;
+            }
+            let idx = pmpool.new_dust(
+                &mut pmirror, &c, &w, tl, 40, 10, 43, 0.0, 0.0, 0, fairy, 1.0,
+            );
+            let md = pmpool.slot_mut(idx);
+            md.scale += pmirror.next_range(-10, 21) as f32 * 0.01;
+            md.scale *= 1.0 + 0.3 * pmirror.next_float();
+            md.position = md.position + (r_center - md.position) * 0.7;
+            md.velocity *= -2.0;
+            md.velocity.y -= 1.0;
+            md.velocity += vel * pmirror.next_float();
+            md.no_gravity = true;
+            md.velocity += vel * 0.8;
+            pcount += 1;
         }
+        let pixie_count = active(&pixie).len();
+        assert_eq!(pixie_count, pcount, "the Next(5) gate pass count");
+        assert!(
+            pixie_count > 0 && pixie_count < 100,
+            "the Next(5) gate drops most iterations (got {pixie_count})"
+        );
+        for i in active(&pixie) {
+            let (a, b) = (pixie.slot(i), pmpool.slot(i));
+            assert_eq!(a.color, fairy);
+            assert_eq!(a.dust_type, 43, "C# mounts[61] spawnDust = 43");
+            assert!(a.no_gravity, "C# mounts[61] spawnDustNoGravity = true");
+            assert_eq!(a.position, b.position, "slot {i}");
+            assert_eq!(a.velocity, b.velocity, "slot {i}");
+            assert_eq!(a.scale, b.scale, "slot {i}");
+        }
+        assert_eq!(prng.next(), pmirror.next(), "no Next(2) draw on the no-gravity branch");
     }
 
     /// W4-f6 WIRING — the request-channel drain: a Spawn request routed

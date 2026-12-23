@@ -2,23 +2,25 @@
 //! from the material row's tail through the bestiary notes
 //! (`Main.cs:21029-21761`), the gate repairs the first half's rows need
 //! (`:21072`/`:21121-21155`/`:21158-21206`/`:21220-21231`/`:21280-21297`/
-//! `:21324-21340`) and the name-colour override (`:20756` +
+//! `:21324-21341`) and the name-colour override (`:20756` +
 //! `GetItemNameColor` `:20955-21027`). The first half (the hover name through
 //! the material row, S1-E-20) stays in `tooltip.rs`; this module owns every
 //! line-kind after it plus the shared context the rows read.
 //!
 //! Deferred, cited (ANALYSIS "The tooltip lines' second half (W4-f28)"):
-//! the loadout SharedFrom row (`:21040-21042` — `GetSharedLoadoutItem`
-//! unported; the rest of the loadout head IS live, the e16 salvage per
-//! research/128 §5-e16.4), the Journey research rows (`:21736-21749` — no
-//! sacrifice tracker
-//! wired into the session), the bestiary-notes rows (`:21752-21760` —
-//! `Item.BestiaryNotes` is only written by `UIBestiaryInfoItemLine.cs:155`,
-//! whose hover line is unported), the shop lines
-//! (`MouseText_DrawItemTooltip_AddShopLines`, `:20845-20953` — the recorded
-//! S1-P-i44 chrome follow-up), `NewCraftingUI.AddTooltipLines` (`:20759-20762`)
-//! and the yoyo-logo draw arm (`:20804-20843` — the row's " " placeholder is
-//! emitted; the OneDropLogo texture pass is render work).
+//! the loadout SharedFrom row (`:21037-21043` — `shared_from_loadout` is the
+//! one `HoverFlags` field the loadout port does not fill in production; the
+//! rest of the loadout head IS live, the e16 salvage per research/128
+//! §5-e16.4), the shop lines (`MouseText_DrawItemTooltip_AddShopLines`,
+//! `:20845-20953` — the recorded S1-P-i44 chrome follow-up),
+//! `NewCraftingUI.AddTooltipLines` (`:20759-20762`) and the yoyo-logo draw
+//! arm (`:20806-20836` — the row's " " placeholder is emitted; the
+//! OneDropLogo texture pass is render work).
+//!
+//! Live through their seams: the Journey research rows (`:21736-21751`, the
+//! sacrifice tracker rides `TooltipContext.research`, filled in `ui/mod.rs`)
+//! and the bestiary-notes rows (`:21752-21760`, `Item.BestiaryNotes` written
+//! by `UIBestiaryInfoItemLine.cs:158` and folded from `TooltipContext`).
 
 use crate::itemdata::ItemDef;
 
@@ -33,9 +35,9 @@ pub(crate) const PREFIX_POSITIVE: [f32; 4] = [120.0 / 255.0, 190.0 / 255.0, 120.
 /// C# static's port stand-in; the draw site fills them from the App.
 #[derive(Clone, Copy, Debug)]
 pub struct TooltipWorld {
-    /// `Main.expertMode` — the well-fed expert row (`Main.cs:21005`).
+    /// `Main.expertMode` — the well-fed expert row (`Main.cs:21410`).
     pub expert_mode: bool,
-    /// `NPC.downedPlantBoss` — the cursed-by-Plantera swap (`:20961`).
+    /// `NPC.downedPlantBoss` — the cursed-by-Plantera swap (`:21366`).
     pub downed_plant_boss: bool,
     /// `Player.downedDD2EventAnyDifficulty` — the crystal-gear warning
     /// (`Main.cs:21405`). `Player.cs:24629-24632` latches the .plr flag from
@@ -46,28 +48,29 @@ pub struct TooltipWorld {
     /// F379/c2603/c1753: the fill sites (`app/frame/draw.rs`, `clicks.rs`)
     /// pass `Player::downed_dd2_any_difficulty`. WITNESS: ui/mod.rs test below.
     pub downed_dd2_any: bool,
-    /// `Main.tenthAnniversaryWorld` (`:20973`).
+    /// `Main.tenthAnniversaryWorld` (`:21378`).
     pub tenth_anniversary: bool,
-    /// `Main.getGoodWorld` (`:20978`).
+    /// `Main.getGoodWorld` (`:21383`).
     pub get_good_world: bool,
     /// `SpecialSeedFeatures.Mechdusa` (`SpecialSeedFeatures.cs:119-129`:
     /// `remixWorld && getGoodWorld`).
     pub mechdusa: bool,
     /// `Main.npcShop > 0` — the Discount Card / Greedy Ring's shopping row
-    /// (`:20818`).
+    /// (`:21222`).
     pub npc_shop: bool,
-    /// The local player's `Main.masterColor` (`Main.cs:1235`, the −13
+    /// The local player's `Main.masterColor` (`Main.cs:1334`, the −13
     /// master-rarity name pulse, `DoUpdate_AnimateCursorColors`
-    /// `:18225-18235`). Init 1f (`Main.Initialize`, `:66833`).
+    /// `:18493-18516`). Init 1f (`Main.cs:1334`).
     pub master_color: f32,
-    /// `Main.DiscoR/G/B` (`Main.cs:959-963`, `DoUpdate_AnimateDiscoRGB`
-    /// `:19591-19648`) — the −12 expert name colour. Init (255, 0, 0).
+    /// `Main.DiscoR/G/B` (`Main.cs:1042-1046`, `DoUpdate_AnimateDiscoRGB`
+    /// `:19871-19928`) — the −12 expert name colour. Init (255, 0, 0).
     pub disco: [u8; 3],
 }
 
 impl TooltipWorld {
-    /// The `Main.Initialize` stock (`:66780`, `:66833-66834`) — the value a
-    /// context-free read (tests, menus) sees.
+    /// The field-initialiser stock (`Main.cs:1334` `masterColor = 1f`,
+    /// `:1042-1046` `DiscoR = 255` / `DiscoG = 0` / `DiscoB = 0`) — the value
+    /// a context-free read (tests, menus) sees.
     pub const STOCK: Self = Self {
         expert_mode: false,
         downed_plant_boss: false,
@@ -94,32 +97,32 @@ impl Default for TooltipWorld {
 }
 
 /// The hovered INSTANCE's state beyond the kind defaults — the flags
-/// `ItemSlot.MouseHover` stamps (`ItemSlot.cs:3183-3198`) and the inventory
+/// `ItemSlot.MouseHover` stamps (`ItemSlot.cs:3176-3211`) and the inventory
 /// favourite flag. The kind defaults ride the `ItemDef`; a prefixed hover's
 /// stat deltas ride `prefix::prefixed_stats_of` through [`hover_stats`].
 #[derive(Clone, Copy, Debug)]
 pub struct HoverFlags<'a> {
-    /// `Item.tooltipContext` (`ItemSlot.cs:3184`): the hovered slot's
+    /// `Item.tooltipContext` (`ItemSlot.cs:3196`): the hovered slot's
     /// `ItemSlot.Draw` context — 0 grid / 1 coin / 2 ammo / 8,10 worn
     /// armour / 9,11 social vanity / 12 dye / 16-20 misc equips / 33 misc
     /// dye / 6 trash / 4 bank / 13 hotbar / 22 craft. −1 = no slot context
     /// (the e16 full HoverRef→ctx map, research/128 §4.3).
     pub context: i32,
-    /// `Item.favorited` (`Main.cs:20655`).
+    /// `Item.favorited` (`Main.cs:21054`).
     pub favorited: bool,
-    /// `Item.social` — context 9/11's stamp (`ItemSlot.cs:3191-3193`).
+    /// `Item.social` — context 9/11's stamp (`ItemSlot.cs:3203-3205`).
     pub social: bool,
-    /// `Item.wornArmor` - context 8's stamp (`ItemSlot.cs:3188-3189`).
+    /// `Item.wornArmor` - context 8's stamp (`ItemSlot.cs:3200-3201`).
     pub worn_armor: bool,
     /// W4-f28 — `ItemSlot.GetSharedLoadoutItem`'s `sharedFromLoadout`
-    /// output (`ItemSlot.cs:2839-2846`, the 0-based loadout index): the
+    /// output (`ItemSlot.cs:2845-2852`, the 0-based loadout index): the
     /// hovered air slot's shared item came from this loadout. The g55
     /// loadout port fills it (`Player.get_effective_armor`'s
     /// `Option<usize>`); until then `None` — the SharedFrom row
-    /// (`Main.cs:20641-20644`) stays unreachable (docs/ANALYSIS.md).
+    /// (`Main.cs:21037-21043`) stays unreachable (docs/ANALYSIS.md).
     pub shared_from_loadout: Option<usize>,
     /// `Item.BestiaryNotes` — the bestiary hover line's cache
-    /// (`UIBestiaryInfoItemLine.cs:155`, printed `Main.cs:21334-21342`).
+    /// (`UIBestiaryInfoItemLine.cs:158`, printed `Main.cs:21752-21760`).
     /// The row-set head (`item_tooltip_rows`) folds the context's
     /// `bestiary_notes` field into this one here, so the C# block is emitted
     /// from a single sink at its C# slot (before `AddShopLines`).
@@ -139,16 +142,16 @@ impl<'a> Default for HoverFlags<'a> {
     }
 }
 
-/// `ItemSlot.canLoadoutShareAt` (`ItemSlot.cs:395-399`): contexts 8-12
+/// `ItemSlot.canLoadoutShareAt` (`ItemSlot.cs:367-371`): contexts 8-12
 /// (the armour/vanity/accessory/dye columns) — the loadout-share arm of
-/// the tooltip head (`Main.cs:20638`). The table lives in
+/// the tooltip head (`Main.cs:21037`). The table lives in
 /// `super::tooltip_sets` (the ONE home, research/128 §3); this seam keeps
 /// the first half's `tooltip_lines2::can_loadout_share_at` call path.
 pub fn can_loadout_share_at(context: i32) -> bool {
     super::tooltip_sets::can_loadout_share_at(context)
 }
 
-/// `Item.GetVisualCritChance` (`Item.cs:637-645`): the crit row's per-item
+/// `Item.GetVisualCritChance` (`Item.cs:632-640`): the crit row's per-item
 /// value — the Revolver 2269 adds the player's charging bonus, clamped
 /// [0, 100] (`MathHelper.Clamp` on floats, then the int cast).
 pub fn visual_crit_chance(
@@ -167,7 +170,7 @@ pub fn visual_crit_chance(
 }
 
 /// The hovered instance's effective stats — the prefix applied over the
-/// CALLER's row (`Item.Prefix`, `Item.cs:576-586`, through
+/// CALLER's row (`Item.Prefix`, `Item.cs:571-612`, through
 /// `prefix::prefixed_stats_of` — the e16 caller seam, research/128 §3:
 /// the C#'s `HoverItem` IS the hovered instance, so a witness-overridden
 /// row must reach the prefixed math; the registry re-read cannot see it).
@@ -193,15 +196,15 @@ pub fn tooltip_name_color(rare: i32, expert: bool, diff: u8, world: &TooltipWorl
 /// The gate repairs + the second half's rows, in the C#'s emission order.
 /// The FIRST half (`tooltip.rs::item_tooltip_lines`) owns the hover name
 /// through the material row; this appends everything after
-/// `Main.cs:20937`, and the first half calls the gate helpers below for the
+/// `Main.cs:21029`, and the first half calls the gate helpers below for the
 /// rows it already emits.
 ///
 /// `lines` arrives holding the first half's rows; `old_kb` is the instance
-/// knockback the first half captured at `Main.cs:20333` BEFORE the
+/// knockback the first half captured at `Main.cs:20729` BEFORE the
 /// glove/buff/shroomite scales (research/128 §5-e16.3); `share_hint_flag`
-/// is the head's `flag2` latch (`Main.cs:20651` — the unfavourited
+/// is the head's `flag2` latch (`Main.cs:21050` — the unfavourited
 /// shareable slot); `yoyo_logo` returns the row index the OneDropLogo
-/// draws over (`Main.cs:21019`'s `yoyoLogo`), or `None`.
+/// draws over (`Main.cs:21424`'s `yoyoLogo`), or `None`.
 #[allow(clippy::too_many_arguments)]
 pub fn append_second_half(
     kind: u16,
@@ -213,7 +216,7 @@ pub fn append_second_half(
     flags: HoverFlags<'_>,
     world: &TooltipWorld,
     player: Option<&crate::player::Player>,
-    // W4-f28 — the Journey research rows' inputs (`Main.cs:21318`): the
+    // W4-f28 — the Journey research rows' inputs (`Main.cs:21736`): the
     // character's difficulty (3 = Journey) and the session sacrifice
     // tracker (the c24 App field; `None` until that port lands).
     difficulty: u8,
@@ -221,7 +224,7 @@ pub fn append_second_half(
     lines: &mut Vec<(String, [f32; 4])>,
 ) -> Option<usize> {
     let white = [1.0, 1.0, 1.0, 1.0];
-    // `:20942-20946` — the Wireable row: a placed trigger/mechanism tile,
+    // `:21347-21351` — the Wireable row: a placed trigger/mechanism tile,
     // with the tile-105 statue exception. Both the tile bitsets and the
     // statue carve-out live in `tooltip_sets` (the ONE home, `a12-s12-4`);
     // NOTE the C#'s single `&` — both sides always evaluate, which is
@@ -229,7 +232,7 @@ pub fn append_second_half(
     if super::tooltip_sets::wireable(kind, d.tile) {
         lines.push((crate::lang::common_item_tooltip("Wireable"), white));
     }
-    // `:20947-20951` — the chest / piggy-bank-family Container row.
+    // `:21352-21356` — the chest / piggy-bank-family Container row.
     if matches!(d.tile, Some(21) | Some(467)) {
         lines.push((crate::lang::common_item_tooltip("Container"), white));
     }

@@ -143,30 +143,30 @@ pub fn get_alpha(d: &Dust, new_color: Color) -> Color {
         }
         _ => {}
     }
-    // `:2456-2726` - the `default:` block.
+    // `:2533-2802` - the `default:` block.
     if d.dust_type == 304 {
-        return scale_color(Color::WHITE, num); // `:2458-2461`
+        return scale_color(Color::WHITE, num); // `:2535-2538`
     }
     if d.dust_type == 306 {
-        return scale_color(d.color, num); // `:2462-2465`
+        return scale_color(d.color, num); // `:2539-2542`
     }
     if d.dust_type == 292 {
-        return Color::WHITE; // `:2466-2469`
+        return Color::WHITE; // `:2543-2546`
     }
     if d.dust_type == 259 {
-        return Color::new(230, 230, 230, 230); // `:2470-2473`
+        return Color::new(230, 230, 230, 230); // `:2547-2550`
     }
     if d.dust_type == 261 {
-        return Color::new(230, 230, 230, 115); // `:2474-2477`
+        return Color::new(230, 230, 230, 115); // `:2551-2554`
     }
     if d.dust_type == 254 || d.dust_type == 255 {
-        return Color::new(255, 255, 255, 0); // `:2478-2481`
+        return Color::new(255, 255, 255, 0); // `:2555-2558`
     }
     if d.dust_type == 258 {
-        return Color::new(150, 50, 50, 0); // `:2482-2485`
+        return Color::new(150, 50, 50, 0); // `:2559-2562`
     }
     if d.dust_type == 263 || d.dust_type == 264 {
-        // `:2486-2489` - integer halving on R and A, full +127 on G/B, then a
+        // `:2563-2566` - integer halving on R and A, full +127 on G/B, then a
         // 0.5 scale of the byte-cast colour.
         let c = Color::new(
             byte(d.color.r as i32 / 2 + 127),
@@ -177,7 +177,7 @@ pub fn get_alpha(d: &Dust, new_color: Color) -> Color {
         return scale_color(c, 0.5);
     }
     if d.dust_type == 235 {
-        return Color::new(255, 255, 255, 0); // `:2490-2493`
+        return Color::new(255, 255, 255, 0); // `:2567-2570`
     }
     if ((86..=91).contains(&d.dust_type)
         || d.dust_type == 262
@@ -186,70 +186,70 @@ pub fn get_alpha(d: &Dust, new_color: Color) -> Color {
         || d.dust_type == 325)
         && !d.no_light
     {
-        return Color::new(255, 255, 255, 0); // `:2494-2497`
+        return Color::new(255, 255, 255, 0); // `:2571-2574`
     }
     if d.dust_type == 213 || d.dust_type == 260 {
-        let n = (d.scale / 2.5 * 255.0) as i32; // `:2500`
+        let n = (d.scale / 2.5 * 255.0) as i32; // `:2577`
         return Color::new(byte(n), byte(n), byte(n), byte(n));
     }
     if d.dust_type == 64 && d.alpha == 255 && d.no_light {
-        return Color::new(255, 255, 255, 0); // `:2503-2506`
+        return Color::new(255, 255, 255, 0); // `:2580-2583`
     }
     if d.dust_type == 197 {
-        return Color::new(250, 250, 250, 150); // `:2507-2510`
+        return Color::new(250, 250, 250, 150); // `:2584-2587`
     }
     if (110..=114).contains(&d.dust_type)
         || d.dust_type == 311
         || d.dust_type == 312
         || d.dust_type == 313
     {
-        return Color::new(200, 200, 200, 0); // `:2511-2514`
+        return Color::new(200, 200, 200, 0); // `:2588-2591`
     }
     if d.dust_type == 204 {
-        return Color::new(255, 255, 255, 0); // `:2515-2518`
+        return Color::new(255, 255, 255, 0); // `:2592-2595`
     }
     if d.dust_type == 181 {
-        return Color::new(200, 200, 200, 0); // `:2519-2522`
+        return Color::new(200, 200, 200, 0); // `:2596-2599`
     }
     if d.dust_type == 182 || d.dust_type == 206 {
-        return Color::new(255, 255, 255, 0); // `:2523-2526`
+        return Color::new(255, 255, 255, 0); // `:2600-2603`
     }
     if d.dust_type == 159 {
-        return Color::new(250, 250, 250, 50); // `:2527-2530`
+        return Color::new(250, 250, 250, 50); // `:2604-2607`
     }
     if d.dust_type == 163 || d.dust_type == 205 {
-        return Color::new(250, 250, 250, 0); // `:2531-2534`
+        return Color::new(250, 250, 250, 0); // `:2608-2611`
     }
     if d.dust_type == 170 {
-        return Color::new(200, 200, 200, 100); // `:2535-2538`
+        return Color::new(200, 200, 200, 100); // `:2612-2615`
     }
     if d.dust_type == 180 {
-        return Color::new(200, 200, 200, 0); // `:2539-2542`
+        return Color::new(200, 200, 200, 0); // `:2616-2619`
     }
     if d.dust_type == 175 {
-        return Color::new(200, 200, 200, 0); // `:2543-2546`
+        return Color::new(200, 200, 200, 0); // `:2620-2623`
     }
     if d.dust_type == 183 {
-        return Color::new(50, 0, 0, 0); // `:2547-2550`
+        return Color::new(50, 0, 0, 0); // `:2624-2627`
     }
     if d.dust_type == 172 {
-        return Color::new(250, 250, 250, 150); // `:2551-2554`
+        return Color::new(250, 250, 250, 150); // `:2628-2631`
     }
     if d.dust_type == 160 || d.dust_type == 162 || d.dust_type == 164 || d.dust_type == 173 {
-        let n = (250.0 * d.scale) as i32; // `:2557`
+        let n = (250.0 * d.scale) as i32; // `:2634`
         return Color::new(byte(n), byte(n), byte(n), 0);
     }
     if d.dust_type == 92 || d.dust_type == 106 || d.dust_type == 107 {
-        return Color::new(255, 255, 255, 0); // `:2560-2563`
+        return Color::new(255, 255, 255, 0); // `:2637-2640`
     }
     if d.dust_type == 185 {
-        return Color::new(200, 200, 255, 125); // `:2564-2567`
+        return Color::new(200, 200, 255, 125); // `:2641-2644`
     }
     if d.dust_type == 127 || d.dust_type == 187 {
-        return Color::new(new_color.r, new_color.g, new_color.b, 25); // `:2568-2571`
+        return Color::new(new_color.r, new_color.g, new_color.b, 25); // `:2645-2648`
     }
     if d.dust_type == 156 || d.dust_type == 230 || d.dust_type == 234 {
-        return Color::new(255, 255, 255, 0); // `:2572-2575`
+        return Color::new(255, 255, 255, 0); // `:2649-2652`
     }
     if d.dust_type == 270 {
         return Color::new(
@@ -257,7 +257,7 @@ pub fn get_alpha(d: &Dust, new_color: Color) -> Color {
             byte(new_color.g as i32 / 2 + 127),
             byte(new_color.b as i32 / 2 + 127),
             25,
-        ); // `:2576-2579`
+        ); // `:2653-2656`
     }
     if d.dust_type == 271 {
         return Color::new(
@@ -265,43 +265,43 @@ pub fn get_alpha(d: &Dust, new_color: Color) -> Color {
             byte(new_color.g as i32 / 2 + 127),
             byte(new_color.b as i32 / 2 + 127),
             127,
-        ); // `:2580-2583`
+        ); // `:2657-2660`
     }
     if matches!(
         d.dust_type,
         6 | 242 | 174 | 135 | 75 | 20 | 21 | 231 | 169 | 130
             ..=134 | 158 | 293 | 294 | 295 | 296 | 297 | 298 | 307 | 310
     ) {
-        return Color::new(new_color.r, new_color.g, new_color.b, 25); // `:2584-2587`
+        return Color::new(new_color.r, new_color.g, new_color.b, 25); // `:2661-2664`
     }
     if d.dust_type == 278 {
-        // `:2588-2593`.
+        // `:2665-2670`.
         let [r, g, b] = mul_rgb(new_color, d.color);
         return Color::new(r, g, b, 25);
     }
     if (219..=223).contains(&d.dust_type) {
-        let c = lerp_color(new_color, Color::WHITE, 0.5); // `:2594-2598`
+        let c = lerp_color(new_color, Color::WHITE, 0.5); // `:2671-2675`
         return Color::new(c.r, c.g, c.b, 25);
     }
     if d.dust_type == 226 || d.dust_type == 272 || d.dust_type == 228 {
-        let c = lerp_color(new_color, Color::WHITE, 0.8); // `:2599-2608`
+        let c = lerp_color(new_color, Color::WHITE, 0.8); // `:2676-2685`
         return Color::new(c.r, c.g, c.b, 25);
     }
     if d.dust_type == 279 {
-        // `:2609-2614` - the original alpha survives the lerp, then the whole
+        // `:2686-2691` - the original alpha survives the lerp, then the whole
         // colour scales by `min(scale, 1)`.
         let a = new_color.a;
         let c = lerp_color(new_color, Color::WHITE, 0.8);
         return scale_color(Color::new(c.r, c.g, c.b, a), d.scale.min(1.0));
     }
     if d.dust_type == 229 || d.dust_type == 269 {
-        let c = lerp_color(new_color, Color::WHITE, 0.6); // `:2615-2619`
+        let c = lerp_color(new_color, Color::WHITE, 0.6); // `:2692-2696`
         return Color::new(c.r, c.g, c.b, 25);
     }
     if (d.dust_type == 68 || d.dust_type == 70) && d.no_gravity {
-        return Color::new(255, 255, 255, 0); // `:2620-2623`
+        return Color::new(255, 255, 255, 0); // `:2697-2700`
     }
-    // `:2627-2651` (type 157, `Main.mouseTextColor`) and `:2658-2676` (type
+    // `:2704-2728` (type 157, `Main.mouseTextColor`) and `:2735-2753` (type
     // 327, `Main.rand` + `Main.Disco*` + `Main.dayTime`) need Main globals —
     // they are ported at `get_alpha_with_globals` (G3/G4). Type 327 is gated
     // on `!Main.dayTime`, so by day the C# itself falls through to the
@@ -309,14 +309,14 @@ pub fn get_alpha(d: &Dust, new_color: Color) -> Color {
     // 157 has no such gate: the C# always reads `Main.mouseTextColor`, so the
     // invariant `dust_type != 157` is asserted at the top of this fn (B557-1).
     if d.dust_type == 284 {
-        // `:2652-2657` - the Vector4 product; the alpha is overwritten.
+        // `:2729-2734` - the Vector4 product; the alpha is overwritten.
         let [r, g, b] = mul_rgb(new_color, d.color);
         return Color::new(r, g, b, d.color.a);
     }
     if d.dust_type == 58 {
-        return Color::new(255, 255, 255, 0); // `:2677-2680`
+        return Color::new(255, 255, 255, 0); // `:2754-2757`
     }
-    // `:2681-2711` - the slow-fade lists and the small constant returns.
+    // `:2758-2788` - the slow-fade lists and the small constant returns.
     let num = if matches!(
         d.dust_type,
         15 | 274 | 20 | 21 | 29 | 35 | 41 | 44 | 27 | 45 | 55 | 56 | 57 | 58 | 73 | 74
@@ -326,23 +326,23 @@ pub fn get_alpha(d: &Dust, new_color: Color) -> Color {
         (num + 9.0) / 10.0
     } else {
         if (244..=247).contains(&d.dust_type) {
-            return Color::new(255, 255, 255, 0); // `:2691-2694`
+            return Color::new(255, 255, 255, 0); // `:2768-2771`
         }
         if d.dust_type == 66 {
-            return Color::new(new_color.r, new_color.g, new_color.b, 0); // `:2695-2698`
+            return Color::new(new_color.r, new_color.g, new_color.b, 0); // `:2772-2775`
         }
         if d.dust_type == 267 {
-            return Color::new(d.color.r, d.color.g, d.color.b, 0); // `:2699-2702`
+            return Color::new(d.color.r, d.color.g, d.color.b, 0); // `:2776-2779`
         }
         if d.dust_type == 71 {
-            return Color::new(200, 200, 200, 0); // `:2703-2706`
+            return Color::new(200, 200, 200, 0); // `:2780-2783`
         }
         if d.dust_type == 72 {
-            return Color::new(200, 200, 200, 200); // `:2707-2710`
+            return Color::new(200, 200, 200, 200); // `:2784-2787`
         }
         num
     };
-    // `:2712-2724`.
+    // `:2789-2801`.
     let r = byte((new_color.r as f32 * num) as i32);
     let g = byte((new_color.g as f32 * num) as i32);
     let b = byte((new_color.b as f32 * num) as i32);
@@ -352,12 +352,12 @@ pub fn get_alpha(d: &Dust, new_color: Color) -> Color {
 
 /// [`get_alpha`] plus the two globals-reading arms at their exact C#
 /// positions (W4-d54 gap-closure G3/G4, research/131 §7.2). Types 157/327
-/// match NO earlier arm of `Dust.cs:2427-2623` (mechanical set check), so
+/// match NO earlier arm of `Dust.cs:2504-2700` (mechanical set check), so
 /// gating on the type first is behaviour-identical to splicing the arms
 /// into the chain; every other type — and 327 by day, where the `!dayTime`
 /// gate fails and the C# falls to the default formula — delegates to the
 /// pure entry WITHOUT touching `rng`. `rng` is the DRAW-pass `Main.rand`
-/// (`Dust.cs:2660-2662` draws there, not in `UpdateDust`).
+/// (`Dust.cs:2737-2739` draws there, not in `UpdateDust`).
 pub fn get_alpha_with_globals(
     d: &Dust,
     new_color: Color,
@@ -366,7 +366,7 @@ pub fn get_alpha_with_globals(
 ) -> Color {
     if !d.full_bright {
         if d.dust_type == 157 {
-            // `:2629-2650` — num4/5/6 all start at 255, scale by
+            // `:2706-2727` — num4/5/6 all start at 255, scale by
             // `mouseTextColor / 100f - 1.6f`, +50, clamp >255 only (the
             // ctor byte-casts negatives, the module `byte` convention).
             let num7 = globals.mouse_text_color as f32 / 100.0 - 1.6;
@@ -378,7 +378,7 @@ pub fn get_alpha_with_globals(
             return Color::new(byte(n), byte(n), byte(n), byte(a2));
         }
         if d.dust_type == 327 && !globals.day_time {
-            // `:2658-2675` — THREE NextFloat draws on the draw-pass stream.
+            // `:2735-2753` — THREE NextFloat draws on the draw-pass stream.
             // VERBATIM QUIRK: the C# is `(int)(sum) * 255` — the cast binds
             // to the sum (max 0.04 + 0.1 + 255/800 < 1), so each channel
             // computes 0 and the `> newColor` lifts never fire; the colour
@@ -409,11 +409,11 @@ pub fn get_alpha_with_globals(
     get_alpha(d, new_color)
 }
 
-/// `Dust.GetColor(Color newColor)` (`Dust.cs:2729-2772`): the overlay pass -
+/// `Dust.GetColor(Color newColor)` (`Dust.cs:2806-2850`): the overlay pass -
 /// `this.color - (255 - newColor)` per channel, clamped to `0..=255`.
 pub fn get_color(d: &Dust, new_color: Color) -> Color {
     if d.dust_type == 284 {
-        return Color::TRANSPARENT; // `:2731-2734`
+        return Color::TRANSPARENT; // `:2809-2812`
     }
     let ch = |c: u8, n: u8| byte((c as i32 - (255 - n as i32)).clamp(0, 255));
     Color::new(
@@ -424,7 +424,7 @@ pub fn get_color(d: &Dust, new_color: Color) -> Color {
     )
 }
 
-/// `Dust.GetVisualRotation` (`Dust.cs:2774-2781`): 304 draws unrotated.
+/// `Dust.GetVisualRotation` (`Dust.cs:2852-2859`): 304 draws unrotated.
 pub fn get_visual_rotation(d: &Dust) -> f32 {
     if d.dust_type == 304 {
         return 0.0;
@@ -432,7 +432,7 @@ pub fn get_visual_rotation(d: &Dust) -> f32 {
     d.rotation
 }
 
-/// `Dust.GetVisualScale` (`Dust.cs:2783-2790`): 304 draws at scale 1.
+/// `Dust.GetVisualScale` (`Dust.cs:2861-2868`): 304 draws at scale 1.
 pub fn get_visual_scale(d: &Dust) -> f32 {
     if d.dust_type == 304 {
         return 1.0;
@@ -456,20 +456,20 @@ mod tests {
     /// The light colour the draw pass sampled: mid grey, opaque.
     const LIGHT: Color = Color::new(128, 128, 128, 255);
 
-    /// S1-E-2 - the `GetAlpha` `switch` arms (`Dust.cs:2432-2455`) and the
-    /// `fullBright` short-circuit (`:2427-2430`).
+    /// S1-E-2 - the `GetAlpha` `switch` arms (`Dust.cs:2509-2532`) and the
+    /// `fullBright` short-circuit (`:2504-2507`).
     #[test]
     fn s1_e_2_get_alpha_switch_and_full_bright() {
-        assert_eq!(get_alpha(&at(323), LIGHT), Color::WHITE, ":2434");
+        assert_eq!(get_alpha(&at(323), LIGHT), Color::WHITE, ":2511");
         assert_eq!(
             get_alpha(&at(308), LIGHT),
             Color::new(225, 200, 250, 190),
-            ":2436"
+            ":2513"
         );
         assert_eq!(
             get_alpha(&at(309), LIGHT),
             Color::new(225, 200, 250, 190),
-            ":2437"
+            ":2514"
         );
         // 324 scales that colour by the alpha fraction `(255-alpha)/255`.
         let d = Dust {
@@ -479,19 +479,19 @@ mod tests {
         assert_eq!(
             get_alpha(&d, LIGHT),
             Color::new(225, 200, 250, 190),
-            ":2440"
+            ":2517"
         );
         let d = Dust {
             alpha: 255,
             ..at(324)
         };
-        assert_eq!(get_alpha(&d, LIGHT), Color::TRANSPARENT, ":2440 alpha 255");
-        // The four-colour nested switch (`:2448-2453`).
+        assert_eq!(get_alpha(&d, LIGHT), Color::TRANSPARENT, ":2517 alpha 255");
+        // The four-colour nested switch (`:2525-2530`).
         assert_eq!(get_alpha(&at(299), LIGHT), Color::new(50, 255, 50, 200));
         assert_eq!(get_alpha(&at(300), LIGHT), Color::new(50, 200, 255, 255));
         assert_eq!(get_alpha(&at(301), LIGHT), Color::new(255, 50, 125, 200));
         assert_eq!(get_alpha(&at(305), LIGHT), Color::new(200, 50, 200, 200));
-        // `fullBright` wins over every arm (`:2427`).
+        // `fullBright` wins over every arm (`:2504`).
         let d = Dust {
             full_bright: true,
             ..at(299)
@@ -500,47 +500,47 @@ mod tests {
     }
 
     /// S1-E-2 - the constant-colour `default:` arms
-    /// (`Dust.cs:2458-2623`), each asserted against the C# literal.
+    /// (`Dust.cs:2535-2700`), each asserted against the C# literal.
     #[test]
     fn s1_e_2_get_alpha_constant_arms() {
         let cases: &[(i32, Color)] = &[
-            (292, Color::new(255, 255, 255, 255)), // `:2466`
-            (259, Color::new(230, 230, 230, 230)), // `:2470`
-            (261, Color::new(230, 230, 230, 115)), // `:2474`
-            (254, Color::new(255, 255, 255, 0)),   // `:2478`
-            (255, Color::new(255, 255, 255, 0)),   // `:2478`
-            (258, Color::new(150, 50, 50, 0)),     // `:2482`
-            (235, Color::new(255, 255, 255, 0)),   // `:2490`
-            (197, Color::new(250, 250, 250, 150)), // `:2507`
-            (204, Color::new(255, 255, 255, 0)),   // `:2515`
-            (181, Color::new(200, 200, 200, 0)),   // `:2519`
-            (182, Color::new(255, 255, 255, 0)),   // `:2523`
-            (206, Color::new(255, 255, 255, 0)),   // `:2523`
-            (159, Color::new(250, 250, 250, 50)),  // `:2527`
-            (163, Color::new(250, 250, 250, 0)),   // `:2531`
-            (205, Color::new(250, 250, 250, 0)),   // `:2531`
-            (170, Color::new(200, 200, 200, 100)), // `:2535`
-            (180, Color::new(200, 200, 200, 0)),   // `:2539`
-            (175, Color::new(200, 200, 200, 0)),   // `:2543`
-            (183, Color::new(50, 0, 0, 0)),        // `:2547`
-            (172, Color::new(250, 250, 250, 150)), // `:2551`
-            (92, Color::new(255, 255, 255, 0)),    // `:2560`
-            (106, Color::new(255, 255, 255, 0)),   // `:2560`
-            (107, Color::new(255, 255, 255, 0)),   // `:2560`
-            (185, Color::new(200, 200, 255, 125)), // `:2564`
-            (156, Color::new(255, 255, 255, 0)),   // `:2572`
-            (230, Color::new(255, 255, 255, 0)),   // `:2572`
-            (234, Color::new(255, 255, 255, 0)),   // `:2572`
-            (58, Color::new(255, 255, 255, 0)),    // `:2677`
-            (244, Color::new(255, 255, 255, 0)),   // `:2691`
-            (247, Color::new(255, 255, 255, 0)),   // `:2691`
-            (71, Color::new(200, 200, 200, 0)),    // `:2703`
-            (72, Color::new(200, 200, 200, 200)),  // `:2707`
+            (292, Color::new(255, 255, 255, 255)), // `:2543`
+            (259, Color::new(230, 230, 230, 230)), // `:2547`
+            (261, Color::new(230, 230, 230, 115)), // `:2551`
+            (254, Color::new(255, 255, 255, 0)),   // `:2555`
+            (255, Color::new(255, 255, 255, 0)),   // `:2555`
+            (258, Color::new(150, 50, 50, 0)),     // `:2559`
+            (235, Color::new(255, 255, 255, 0)),   // `:2567`
+            (197, Color::new(250, 250, 250, 150)), // `:2584`
+            (204, Color::new(255, 255, 255, 0)),   // `:2592`
+            (181, Color::new(200, 200, 200, 0)),   // `:2596`
+            (182, Color::new(255, 255, 255, 0)),   // `:2600`
+            (206, Color::new(255, 255, 255, 0)),   // `:2600`
+            (159, Color::new(250, 250, 250, 50)),  // `:2604`
+            (163, Color::new(250, 250, 250, 0)),   // `:2608`
+            (205, Color::new(250, 250, 250, 0)),   // `:2608`
+            (170, Color::new(200, 200, 200, 100)), // `:2612`
+            (180, Color::new(200, 200, 200, 0)),   // `:2616`
+            (175, Color::new(200, 200, 200, 0)),   // `:2620`
+            (183, Color::new(50, 0, 0, 0)),        // `:2624`
+            (172, Color::new(250, 250, 250, 150)), // `:2628`
+            (92, Color::new(255, 255, 255, 0)),    // `:2637`
+            (106, Color::new(255, 255, 255, 0)),   // `:2637`
+            (107, Color::new(255, 255, 255, 0)),   // `:2637`
+            (185, Color::new(200, 200, 255, 125)), // `:2641`
+            (156, Color::new(255, 255, 255, 0)),   // `:2649`
+            (230, Color::new(255, 255, 255, 0)),   // `:2649`
+            (234, Color::new(255, 255, 255, 0)),   // `:2649`
+            (58, Color::new(255, 255, 255, 0)),    // `:2754`
+            (244, Color::new(255, 255, 255, 0)),   // `:2768`
+            (247, Color::new(255, 255, 255, 0)),   // `:2768`
+            (71, Color::new(200, 200, 200, 0)),    // `:2780`
+            (72, Color::new(200, 200, 200, 200)),  // `:2784`
         ];
         for &(t, want) in cases {
             assert_eq!(get_alpha(&at(t), LIGHT), want, "type {t}");
         }
-        // `:2511` - the 110..=114 / 311..=313 grey family.
+        // `:2588` - the 110..=114 / 311..=313 grey family.
         for t in [110, 111, 112, 113, 114, 311, 312, 313] {
             assert_eq!(
                 get_alpha(&at(t), LIGHT),
@@ -548,7 +548,7 @@ mod tests {
                 "type {t}"
             );
         }
-        // `:2584` - the 25-alpha "light through" family.
+        // `:2661` - the 25-alpha "light through" family.
         for t in [
             6, 242, 174, 135, 75, 20, 21, 231, 169, 130, 131, 132, 133, 134, 158, 293, 294, 295,
             296, 297, 298, 307, 310,
@@ -559,7 +559,7 @@ mod tests {
                 "type {t}"
             );
         }
-        // `:2494` - the noLight gate on the gem/torch family.
+        // `:2571` - the noLight gate on the gem/torch family.
         for t in [86, 87, 88, 89, 90, 91, 262, 286, 138, 325] {
             assert_eq!(
                 get_alpha(&at(t), LIGHT),
@@ -576,7 +576,7 @@ mod tests {
                 "type {t} noLight"
             );
         }
-        // `:2503` - type 64 needs both alpha 255 and noLight.
+        // `:2580` - type 64 needs both alpha 255 and noLight.
         let d = Dust {
             alpha: 255,
             no_light: true,
@@ -594,7 +594,7 @@ mod tests {
             ),
             Color::new(255, 255, 255, 0)
         );
-        // `:2620` - 68/70 need noGravity.
+        // `:2697` - 68/70 need noGravity.
         for t in [68, 70] {
             let d = Dust {
                 no_gravity: true,
@@ -614,10 +614,10 @@ mod tests {
     }
 
     /// S1-E-2 - the formula arms: `this.color`/`scale`/`newColor` operands
-    /// (`Dust.cs:2458-2657`).
+    /// (`Dust.cs:2535-2734`).
     #[test]
     fn s1_e_2_get_alpha_formula_arms() {
-        // `:2462` - 306 is `this.color * num`.
+        // `:2539` - 306 is `this.color * num`.
         let d = Dust {
             alpha: 0,
             color: Color::new(40, 80, 120, 200),
@@ -631,15 +631,15 @@ mod tests {
         };
         // (255-51)/255 = 0.8 → 32 / 64 / 96 / 160.
         assert_eq!(get_alpha(&d, LIGHT), Color::new(32, 64, 96, 160));
-        // `:2458` - 304 is `Color.White * num`.
+        // `:2535` - 304 is `Color.White * num`.
         assert_eq!(get_alpha(&at(304), LIGHT), Color::WHITE);
-        // `:2486` - 263/264 halve R and A, +127 G/B, then scale 0.5.
+        // `:2563` - 263/264 halve R and A, +127 G/B, then scale 0.5.
         let d = Dust {
             color: Color::new(100, 50, 25, 80),
             ..at(263)
         };
         assert_eq!(get_alpha(&d, LIGHT), Color::new(88, 88, 76, 5));
-        // `:2500` - 213/260 derive the grey from scale/2.5.
+        // `:2577` - 213/260 derive the grey from scale/2.5.
         let d = Dust {
             scale: 2.5,
             ..at(213)
@@ -650,24 +650,24 @@ mod tests {
             ..at(260)
         };
         assert_eq!(get_alpha(&d, LIGHT), Color::new(127, 127, 127, 127));
-        // `:2557` - 160/162/164/173 are 250*scale grey.
+        // `:2634` - 160/162/164/173 are 250*scale grey.
         let d = Dust {
             scale: 0.5,
             ..at(162)
         };
         assert_eq!(get_alpha(&d, LIGHT), Color::new(125, 125, 125, 0));
-        // `:2568` - 127/187 pass the light colour through with alpha 25.
+        // `:2645` - 127/187 pass the light colour through with alpha 25.
         assert_eq!(get_alpha(&at(127), LIGHT), Color::new(128, 128, 128, 25));
-        // `:2576`/`:2580` - 270/271 halve the light and add 127.
+        // `:2653`/`:2657` - 270/271 halve the light and add 127.
         assert_eq!(get_alpha(&at(270), LIGHT), Color::new(191, 191, 191, 25));
         assert_eq!(get_alpha(&at(271), LIGHT), Color::new(191, 191, 191, 127));
-        // `:2595` - 219..=223 lerp the light halfway to white.
+        // `:2673` - 219..=223 lerp the light halfway to white.
         assert_eq!(get_alpha(&at(219), LIGHT), Color::new(191, 191, 191, 25));
-        // `:2601` - 226/272/228 lerp 0.8 of the way.
+        // `:2678` - 226/272/228 lerp 0.8 of the way.
         assert_eq!(get_alpha(&at(228), LIGHT), Color::new(229, 229, 229, 25));
-        // `:2613` - 229/269 lerp 0.6.
+        // `:2694` - 229/269 lerp 0.6.
         assert_eq!(get_alpha(&at(269), LIGHT), Color::new(204, 204, 204, 25));
-        // `:2609` - 279 keeps the light's own alpha through the lerp, then
+        // `:2686-2691` - 279 keeps the light's own alpha through the lerp, then
         // scales the whole colour by min(scale, 1).
         let d = Dust {
             scale: 0.5,
@@ -679,7 +679,7 @@ mod tests {
             ..at(279)
         };
         assert_eq!(get_alpha(&d, LIGHT), Color::new(229, 229, 229, 255));
-        // `:2590`/`:2654` - the Vector3/Vector4 products, 278 vs 284's alpha.
+        // `:2667`/`:2731` - the Vector3/Vector4 products, 278 vs 284's alpha.
         let d = Dust {
             color: Color::new(255, 128, 0, 16),
             ..at(278)
@@ -690,7 +690,7 @@ mod tests {
             ..at(284)
         };
         assert_eq!(get_alpha(&d, LIGHT), Color::new(128, 64, 0, 16));
-        // `:2695`/`:2699` - 66 uses the light's rgb, 267 its own.
+        // `:2772`/`:2776` - 66 uses the light's rgb, 267 its own.
         assert_eq!(get_alpha(&at(66), LIGHT), Color::new(128, 128, 128, 0));
         let d = Dust {
             color: Color::new(1, 2, 3, 200),
@@ -700,26 +700,26 @@ mod tests {
     }
 
     /// S1-E-2 - the default tail: the two slow-fade divisors and the
-    /// `newColor * num`, `A - alpha` formula (`Dust.cs:2681-2724`).
+    /// `newColor * num`, `A - alpha` formula (`Dust.cs:2758-2801`).
     #[test]
     fn s1_e_2_get_alpha_default_tail() {
         let light = Color::new(200, 100, 50, 255);
-        // `:2712-2724` - alpha 0 means num 1, so the light passes through.
+        // `:2789-2801` - alpha 0 means num 1, so the light passes through.
         assert_eq!(get_alpha(&at(63), light), light);
-        // `:2681` - the 16-type list fades at a quarter rate:
+        // `:2758` - the 16-type list fades at a quarter rate:
         // alpha 127 → num 0.50196 → (num+3)/4 = 0.8754.
         let d = Dust {
             alpha: 127,
             ..at(15)
         };
         assert_eq!(get_alpha(&d, light), Color::new(175, 87, 43, 128));
-        // `:2685` - type 43 fades at a tenth rate: (0.50196+9)/10 = 0.95.
+        // `:2762` - type 43 fades at a tenth rate: (0.50196+9)/10 = 0.95.
         let d = Dust {
             alpha: 127,
             ..at(43)
         };
         assert_eq!(get_alpha(&d, light), Color::new(190, 95, 47, 128));
-        // `:2715` - the alpha channel is `newColor.A - alpha`, clamped.
+        // `:2792` - the alpha channel is `newColor.A - alpha`, clamped.
         let d = Dust {
             alpha: 40,
             ..at(63)
@@ -732,11 +732,11 @@ mod tests {
         assert_eq!(get_alpha(&d, Color::new(255, 255, 255, 255)).a, 215);
     }
 
-    /// S1-E-2 - `GetColor` (`Dust.cs:2729-2772`) and the two visual
-    /// accessors (`:2774-2790`).
+    /// S1-E-2 - `GetColor` (`Dust.cs:2806-2850`) and the two visual
+    /// accessors (`:2852-2868`).
     #[test]
     fn s1_e_2_get_color_and_visual_accessors() {
-        // `:2731` - 284 is transparent on the overlay pass.
+        // `:2809-2812` - 284 is transparent on the overlay pass.
         assert_eq!(get_color(&at(284), Color::WHITE), Color::TRANSPARENT);
         // The default: `color - (255 - newColor)` per channel.
         let d = Dust {
@@ -750,7 +750,7 @@ mod tests {
             get_color(&d, Color::new(128, 128, 128, 128)),
             Color::new(73, 0, 0, 0)
         );
-        // `:2776`/`:2785` - 304 draws unrotated at scale 1; everyone else
+        // `:2854`/`:2863` - 304 draws unrotated at scale 1; everyone else
         // reports its own record.
         let d = Dust {
             rotation: 0.75,
@@ -768,7 +768,7 @@ mod tests {
         assert_eq!(get_visual_scale(&d), 0.25);
     }
 
-    /// W4-d54 G3 — the type-157 arm (`Dust.cs:2627-2651`): the
+    /// W4-d54 G3 — the type-157 arm (`Dust.cs:2704-2728`): the
     /// `mouseTextColor / 100f - 1.6f` scale, +50 clamp, alpha `100f * num7`.
     #[test]
     fn w4_d54_g3_get_alpha_157_mouse_text_pulse() {
@@ -793,7 +793,7 @@ mod tests {
         );
         // No RNG draws in this arm.
         assert_eq!(rng.peek(), crate::unified_random::UnifiedRandom::new(1).peek());
-        // fullBright still wins (`:2427`).
+        // fullBright still wins (`:2504`).
         let d = Dust { full_bright: true, ..at(157) };
         assert_eq!(get_alpha_with_globals(&d, LIGHT, &g(225), &mut rng), Color::WHITE);
     }
@@ -820,7 +820,7 @@ mod tests {
         }
     }
 
-    /// W4-d54 G4 — the type-327 arm (`Dust.cs:2658-2676`): the night gate,
+    /// W4-d54 G4 — the type-327 arm (`Dust.cs:2735-2753`): the night gate,
     /// THREE draw-pass NextFloat draws, and the verbatim `(int)(sum) * 255`
     /// quirk (the sum is always < 1, so the colour passes through unchanged
     /// while the stream still advances three steps).

@@ -39,8 +39,8 @@ pub fn implemented() -> bool {
 
 /// `LoadWeightedPressurePlates:3435-3445`: `Reset()` (the caller's fresh
 /// store replaces any earlier one — see [`apply_loaded`]) and
-/// `NeedsFirstUpdate = true` are load-time state the port has no system for,
-/// so this half is the count and the points.
+/// `NeedsFirstUpdate = true` are load-time state the wiring carries
+/// (`Wiring::load_pressure_plates`), so this half is the count and the points.
 ///
 /// A repeated point is refused: the C#'s `PressurePlatesPressed.Add` would
 /// throw `ArgumentException` on the duplicate key (`:3443`), so a stream
@@ -304,5 +304,10 @@ mod tests {
         wiring.load_pressure_plates(&world);
         assert!(wiring.plate_is_pressed(4, 5));
         assert_eq!(world.pressure_plates, vec![plate(4, 5)]);
+        // `PressurePlateHelper.Update` (`PressurePlateHelper.cs:19-31`): the
+        // first update pokes the loaded keys and clears the dictionary.
+        wiring.pressure_plate_wakeup(&mut world);
+        assert!(!wiring.plate_is_pressed(4, 5));
+        assert!(world.pressure_plates.is_empty());
     }
 }

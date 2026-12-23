@@ -1,23 +1,23 @@
 //! The dust layer: the `Dust` record and the 6000-slot pressure-gated pool of
 //! `Main.dust`, with the verbatim `NewDust` spawn family
-//! (`decompiled/Terraria/Dust.cs:10-407`).
+//! (`decompiled/Terraria/Dust.cs:55-408`, `NewDust` at `:76-263`).
 //!
 //! The C# keeps the pool as the static `Main.dust[6001]` array plus three
 //! static pressure counters (`Dust.dCount`, `lavaBubbles`, `SandStormCount`,
-//! `Dust.cs:12-16`); the port carries them on [`DustPool`], which the App owns
+//! `Dust.cs:13-17`); the port carries them on [`DustPool`], which the App owns
 //! (Phase 2 of S1-E-1). Slot 6000 is the sentinel the C# returns when a spawn
 //! is refused — it is never scanned, never drawn ([`DUST_SENTINEL`]).
 //!
 //! Everything player-visible here is a 1:1 transcription: the guard chain
-//! (`:77-101`), the off-screen cull with the `400*(1-dCount)` margin
-//! (`:89-97`), the first-inactive-slot scan and the five pressure bands rolled
-//! on the caller's `UnifiedRandom` (`:103-152`), the default block with the
-//! per-100 frame shift (`:153-193`), the `ChildSafety` re-type arm
-//! (`:194-213`) and the per-type tweak chain (`:214-252`).
+//! (`:78-101`), the off-screen cull with the `400*(1-dCount)` margin
+//! (`:102-108`), the first-inactive-slot scan and the five pressure bands rolled
+//! on the caller's `UnifiedRandom` (`:110-159`), the default block with the
+//! per-100 frame shift (`:160-200`), the `ChildSafety` re-type arm
+//! (`:201-220`) and the per-type tweak chain (`:221-259`).
 //!
 //! Documented drops (each at its site below): the `Main.rand == null`
 //! re-seed, the `Main.netMode == 2` server guard, the dead `Main.NoPooling`
-//! realloc arm (`Main.cs:67208` sets it `false`), and the `shader` /
+//! realloc arm (`Main.cs:2279` sets it `false`), and the `shader` /
 //! `customData` record fields (the port has no draw-shader chain; the
 //! `customData` followers live in `UpdateDust`, task S1-E-3).
 //!
@@ -42,7 +42,7 @@ pub trait DustRng {
     fn next_max(&mut self, max: i32) -> i32;
     /// `Next(min, max)` — `[min, max)`.
     fn next_range(&mut self, min: i32, max: i32) -> i32;
-    /// `Utils.NextFloat` (`Utils.cs:1198-1201`).
+    /// `Utils.NextFloat` (`Utils.cs:1225-1228`).
     fn next_float(&mut self) -> f32;
 }
 
@@ -59,8 +59,8 @@ impl DustRng for UnifiedRandom {
 }
 
 /// The refuse sentinel: `NewDust` returns 6000 when no slot is taken
-/// (`Dust.cs:79` and passim); `Main.dust[6000]` exists but is never scanned
-/// (`Main.cs:66985`, scan `Dust.cs:103`).
+/// (`Dust.cs:80` and passim); `Main.dust[6000]` exists but is never scanned
+/// (`Main.cs:1716`, scan `Dust.cs:110`).
 pub const DUST_SENTINEL: usize = 6000;
 
 /// `DustID.Count` — the upper bound of the `Type` range guard
@@ -71,7 +71,7 @@ pub const DUST_ID_COUNT: i32 = 332;
 /// The C# unchecked `(int)` float cast (ECMA-335 `conv.i4`): NaN and any
 /// out-of-range value (incl. ±inf) become `int.MinValue` on the x86
 /// `cvttss2si` the vanilla runs — NOT Rust's saturating `as i32`. Used by
-/// the `NewDust` cull rectangle (`Dust.cs:97-98`), whose position can drift
+/// the `NewDust` cull rectangle (`Dust.cs:102-103`), whose position can drift
 /// to a degenerate value (velocity is never clamped before it moves).
 fn csharp_int_cast(x: f32) -> i32 {
     // The in-range window: [-2^31, 2^31). NaN fails `contains`.
@@ -84,7 +84,7 @@ fn csharp_int_cast(x: f32) -> i32 {
 
 /// XNA `Microsoft.Xna.Framework.Color` as sRGB bytes — the C# `Dust.color`
 /// carrier. `default(Color)` and `Color.Transparent` are both all-zero
-/// (`Dust.cs:204`, cf. `MapHelper.cs:214/1696`); the draw side converts to
+/// (`Dust.cs:211`, cf. `MapHelper.cs:214/1696`); the draw side converts to
 /// linear `[f32; 4]` when this record is rendered (E-3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Color {
@@ -101,7 +101,7 @@ impl Color {
     /// option slots at `(0,0,0,0)` and the counter at `MapHelper.cs:1696`
     /// stops only when `array8[num18] == Color.Transparent` (a
     /// white-at-alpha-0 reading would force every `tileOptionCounts` row to
-    /// 13). The ChildSafety re-type (`Dust.cs:204`) writes this one.
+    /// 13). The ChildSafety re-type (`Dust.cs:211`) writes this one.
     pub const TRANSPARENT: Color = Color {
         r: 0,
         g: 0,
@@ -121,18 +121,18 @@ impl Color {
     }
 }
 
-/// One dust record — `Dust.cs:10-52` with the three statics moved to
-/// [`DustPool`]. `shader` (`ArmorShaderData`, `Dust.cs:48`) is dropped: the
-/// port has no draw-time shader chain. `customData` (`Dust.cs:50`) is carried
+/// One dust record — `Dust.cs:11-53` with the three statics moved to
+/// [`DustPool`]. `shader` (`ArmorShaderData`, `Dust.cs:49`) is dropped: the
+/// port has no draw-time shader chain. `customData` (`Dust.cs:51`) is carried
 /// only for the tag kinds the follower arms read: a `Color`
 /// ([`Dust::custom_color`]), an NPC slot ([`Dust::custom_npc`]), a follower
 /// point ([`Dust::custom_vec`]), an int tag ([`Dust::custom_int`]) and a
 /// float tag ([`Dust::custom_float`]).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Dust {
-    /// The slot's own index, written once at pool init (`Main.cs:6686-6689`).
+    /// The slot's own index, written once at pool init (`Main.cs:6971-6975`).
     /// `CloneDust`'s early return compares it against `maxDustToDraw`
-    /// (`Dust.cs:265`).
+    /// (`Dust.cs:272`).
     pub dust_index: usize,
     pub position: Vec2,
     pub velocity: Vec2,
@@ -144,7 +144,7 @@ pub struct Dust {
     pub no_light_emittance: bool,
     pub full_bright: bool,
     pub active: bool,
-    /// C# `Dust.type` (`Dust.cs:40`).
+    /// C# `Dust.type` (`Dust.cs:41`).
     pub dust_type: i32,
     pub color: Color,
     /// C# `Dust.customData` when it holds a `Color` (`Dust.cs:50`, `:2347`) —
@@ -187,8 +187,8 @@ pub struct Dust {
     /// copied by `CloneDust` (`:291`).
     pub custom_projectile: Option<usize>,
     pub alpha: i32,
-    /// C# `Rectangle frame` (`Dust.cs:46`) — the 8×8 sheet cell
-    /// (`frame.X = 10*Type`, per-100 shift, `Dust.cs:174-188`).
+    /// C# `Rectangle frame` (`Dust.cs:47`) — the 8×8 sheet cell
+    /// (`frame.X = 10*Type`, per-100 shift, `Dust.cs:181-193`).
     pub frame_x: i32,
     pub frame_y: i32,
     pub frame_w: i32,
@@ -223,7 +223,7 @@ pub struct Dust {
 }
 
 impl Dust {
-    /// `Dust.HackFrame` (`Dust.cs:298-309`): recompute the sheet cell for a
+    /// `Dust.HackFrame` (`Dust.cs:305-316`): recompute the sheet cell for a
     /// new type, drawing the row on the passed stream (`Main.rand.Next(3)`).
     pub fn hack_frame(&mut self, rng: &mut UnifiedRandom, dust_type: i32) {
         self.frame_x = 10 * dust_type;
@@ -239,12 +239,12 @@ impl Dust {
 
 /// `Terraria.GameContent.ChildSafety` — the blood gate. The C# `SafeDust`
 /// table is `CreateBoolSet(true, 5, 227, 273, 237, 248, 249, 250, 251)`
-/// (`ChildSafety.cs:32`); `SetFactory.CreateBoolSet` fills the default state
+/// (`ChildSafety.cs:13`); `SetFactory.CreateBoolSet` fills the default state
 /// and flips the listed ids (`SetFactory.cs:97-109`), so `DangerousDust(id)`
 /// is true exactly for the listed ids.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChildSafety {
-    /// `ChildSafety.Disabled` — `true` by default (`ChildSafety.cs:33`), i.e.
+    /// `ChildSafety.Disabled` — `true` by default (`ChildSafety.cs:15`), i.e.
     /// the gate is off until the App arms it (`Settings::blood` off → armed).
     pub disabled: bool,
 }
@@ -255,7 +255,7 @@ impl Default for ChildSafety {
     }
 }
 
-/// The dust ids `DangerousDust` re-types to 16 (`ChildSafety.cs:32` — the
+/// The dust ids `DangerousDust` re-types to 16 (`ChildSafety.cs:13` — the
 /// blood family).
 const DANGEROUS_DUST: &[i32] = &[5, 227, 273, 237, 248, 249, 250, 251];
 
@@ -268,26 +268,26 @@ impl ChildSafety {
 }
 
 /// The per-call inputs the C# reads as `Main` statics during `NewDust`
-/// (`Dust.cs:77-97`). There is no `netMode` field: the port is single-player
-/// and the `netMode == 2` server guard (`Dust.cs:93-96`) is a documented drop.
+/// (`Dust.cs:78-101`). There is no `netMode` field: the port is single-player
+/// and the `netMode == 2` server guard (`Dust.cs:94-97`) is a documented drop.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct SpawnCtx {
-    /// `Main.gameMenu` (`Dust.cs:77`).
+    /// `Main.gameMenu` (`Dust.cs:78`).
     pub game_menu: bool,
-    /// `Main.gamePaused` (`Dust.cs:85`).
+    /// `Main.gamePaused` (`Dust.cs:86`).
     pub game_paused: bool,
-    /// `WorldGen.isGeneratingOrLoadingWorld` (`Dust.cs:89`).
+    /// `WorldGen.isGeneratingOrLoadingWorld` (`Dust.cs:90`).
     pub generating: bool,
-    /// `Main.screenPosition` (`Dust.cs:98`).
+    /// `Main.screenPosition` (`Dust.cs:103`).
     pub screen_position: Vec2,
-    /// `Main.screenWidth` / `Main.screenHeight` (`Dust.cs:98`), as exact
+    /// `Main.screenWidth` / `Main.screenHeight` (`Dust.cs:103`), as exact
     /// whole floats.
     pub screen_size: Vec2,
-    /// `Main.maxDustToDraw` — the live per-frame value (`Dust.cs:114` passim).
+    /// `Main.maxDustToDraw` — the live per-frame value (`Dust.cs:121` passim).
     pub max_dust_to_draw: i32,
 }
 
-/// The per-tick inputs `Dust.UpdateDust` reads as statics (`Dust.cs:420-2423`,
+/// The per-tick inputs `Dust.UpdateDust` reads as statics (`Dust.cs:428-2500`,
 /// S1-E-3). Deliberately NOT a reuse of [`SpawnCtx`]: its `screen_height`
 /// scalar (`Dust.cs:2420`) differs in kind from the spawn cull's `screen_size`
 /// box, and the update reads no menu/generating guard.
@@ -301,33 +301,33 @@ pub struct UpdateCtx {
 }
 
 /// The wet probe seam for the type-34 arm: `Collision.WetCollision(pos, 4, 4)`
-/// (`Dust.cs:248`). The port's probe lives in `tr-app` (`player.rs::
+/// (`Dust.cs:255`). The port's probe lives in `tr-app` (`player.rs::
 /// wet_collision`, the `Collision.cs:1572-1651` port), which tr-core cannot
 /// depend on — the App injects it once at pool init. `None` = always dry (a
 /// world with no liquid never reports wet), so type 34 then deactivates.
 type WetProbe = Box<dyn Fn(&World, f32, f32, f32, f32) -> bool>;
 
 /// The `Main.dust` pool: 6001 slots (0..6000 scanned, 6000 the sentinel) plus
-/// the three C# statics (`Dust.cs:12-16`) and `Main.snowDust` (`Main.cs:621`,
+/// the three C# statics (`Dust.cs:13-17`) and `Main.snowDust` (`Main.cs:702`,
 /// a Main static the type-76 arm feeds — W4-d130).
 pub struct DustPool {
     slots: Vec<Dust>,
-    /// `Dust.dCount` — pool pressure for the cull margin (`Dust.cs:97`); the
-    /// low band resets it (`:151`), `UpdateDust` increments it (`:440`, E-3).
+    /// `Dust.dCount` — pool pressure for the cull margin (`Dust.cs:102`); the
+    /// low band resets it (`:158`), `UpdateDust` increments it (`:448`, E-3).
     pub d_count: f32,
-    /// `Dust.lavaBubbles` (`Dust.cs:14`); the head reset (`:427`) + the
-    /// inline type-35 increment (`:475`) maintain it — the retro lava-bubble
-    /// draw gate reads it (`Main.cs:57785`, W4-g13's canonical increment).
+    /// `Dust.lavaBubbles` (`Dust.cs:15`); the head reset (`:435`) + the
+    /// inline type-35 increment (`:483`) maintain it — the retro lava-bubble
+    /// draw gate reads it (`Main.cs:59398`, W4-g13's canonical increment).
     pub lava_bubbles: i32,
-    /// `Dust.SandStormCount` (`Dust.cs:15`); its consumers are E-3.
+    /// `Dust.SandStormCount` (`Dust.cs:17`); its consumers are E-3.
     pub sand_storm_count: i32,
-    /// `Main.snowDust` (`Main.cs:621`): reset per `UpdateDust` head
-    /// (`Dust.cs:428`), `++` per live type-76 slot (`Dust.cs:1747`); the
-    /// snowfall budget reads it (`Main.cs:13057`). The shared tick's
+    /// `Main.snowDust` (`Main.cs:702`): reset per `UpdateDust` head
+    /// (`Dust.cs:436`), `++` per live type-76 slot (`Dust.cs:1822`); the
+    /// snowfall budget reads it (`Main.cs:13326`). The shared tick's
     /// `type_chain` 76 arm feeds it through the env delta (W4-d50 wiring,
     /// the d54 ONE-EDIT hunk `84eb739b` — the d130 field union).
     pub snow_dust: i32,
-    /// The blood gate; `disabled` defaults `true` (`ChildSafety.cs:33`).
+    /// The blood gate; `disabled` defaults `true` (`ChildSafety.cs:15`).
     pub child_safety: ChildSafety,
     wet_probe: Option<WetProbe>,
 }
@@ -340,7 +340,7 @@ impl Default for DustPool {
 
 impl DustPool {
     /// `Main.dust = new Dust[6001]` with `dustIndex = j` per slot
-    /// (`Main.cs:66985`, `:6686-6689`).
+    /// (`Main.cs:1716`, `:6971-6975`).
     pub fn new() -> Self {
         Self::with_slots(DUST_SENTINEL)
     }
@@ -391,12 +391,12 @@ impl DustPool {
         &mut self.slots[i]
     }
 
-    /// Inject the type-34 wet probe (`Dust.cs:248`); see [`WetProbe`].
+    /// Inject the type-34 wet probe (`Dust.cs:255`); see [`WetProbe`].
     pub fn set_wet_probe(&mut self, probe: WetProbe) {
         self.wet_probe = Some(probe);
     }
 
-    /// `Dust.UpdateDust` (`Dust.cs:420-2423`) — the generic per-tick loop,
+    /// `Dust.UpdateDust` (`Dust.cs:428-2500`) — the generic per-tick loop,
     /// verbatim (S1-E-3): the head + counter resets, the `i < maxDustToDraw`
     /// split whose `else` arm kills the past-budget slots (`:2393-2395`),
     /// `dCount++` per active slot (`:440`), the `scale > 10` kill (no

@@ -522,7 +522,7 @@ thread_local! {
 }
 
 /// `WorldGen.isGeneratingOrLoadingWorld` inside a framing cascade.
-fn generating_or_loading_frame() -> bool {
+pub(crate) fn generating_or_loading_frame() -> bool {
     GEN_OR_LOADING_DEPTH.with(|d| d.get() > 0)
 }
 
@@ -824,6 +824,21 @@ pub(crate) fn square_tile_frame_gen(world: &mut World, x: i32, y: i32, rng: &mut
     let mut destroy_object = false;
     let mut kill = TileKill::default();
     square_tile_frame(world, x, y, &mut destroy_object, &mut kill, rng, &|_, _| false, true);
+}
+
+/// [`square_tile_frame_gen`] with the caller's live `genRand` stream under
+/// `WorldGen.isGeneratingOrLoadingWorld` (`GEN_OR_LOADING_DEPTH`) — for the
+/// worldgen passes that post-date the legacy stand-in. The `Check*` arms read
+/// the depth flag (e.g. `CheckCatTail`'s `isGeneratingOrLoadingWorld ||`
+/// short-circuit, `WorldGen.cs:59444`/`:59448`).
+pub(crate) fn square_tile_frame_gen_worldgen(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    rng: &mut UnifiedRandom,
+) {
+    let _gen = enter_depth(&GEN_OR_LOADING_DEPTH, 64);
+    square_tile_frame_gen(world, x, y, rng);
 }
 
 /// `WorldGen.SquareTileFrame(i, j)` with the default `resetFrame: true`
@@ -2295,6 +2310,32 @@ pub(crate) fn tile_frame_at(
     rng: &mut UnifiedRandom,
 ) {
     tile_frame_single(world, x, y, destroy_object, kill, rng);
+}
+
+/// [`tile_frame_at`] with the C# per-cell `resetFrame` flag — the centre cell
+/// of a `SquareTileFrame(i, j, resetFrame)` carries it (`WorldGen.cs:81700`),
+/// the ring cells default to `false` (`:82837`).
+pub(crate) fn tile_frame_at_reset(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    reset_frame: bool,
+    destroy_object: &mut bool,
+    kill: &mut TileKill,
+    rng: &mut UnifiedRandom,
+) {
+    square_tile_frame_ordered(
+        world,
+        x,
+        y,
+        destroy_object,
+        kill,
+        rng,
+        &|_, _| false,
+        reset_frame,
+        true,
+        None,
+    );
 }
 
 /// Single-cell `WorldGen.TileFrame(i, j, resetFrame)` for worldgen callers
@@ -15772,7 +15813,7 @@ mod tests {
         place_2x2(&mut w, 639);
         w.tile_mut(10, 19).unwrap().flags |= crate::tile::FLAG_INACTIVE;
         assert!(check_orb(&mut w, 9, 18, &mut rng()).is_some(), "actuated crystal cell breaks");
-        // The C# integrity scan reads only `nactive` + type (`WorldGen.cs:54189-54209`):
+        // The C# integrity scan reads only `nactive` + type (`WorldGen.cs:54713-54757`):
         // a cell with a WRONG frame on an intact orb must NOT break — the port
         // deliberately keeps no frame compare.
         let mut w = object_world();
@@ -15784,7 +15825,7 @@ mod tests {
         );
         // The drop is recorded at the ORIGIN, not the trigger: a break probed
         // from the bottom-right cell still spawns at (origin_x, origin_y)
-        // (`WorldGen.cs:54229`/`:54780`).
+        // (`WorldGen.cs:54779-54784`).
         let mut w = object_world();
         place_2x2(&mut w, 12);
         *w.tile_mut(9, 20).unwrap() = Tile::default();
@@ -16296,7 +16337,7 @@ mod tests {
                 // Exactly ONE furniture item for the whole object: the C#
                 // `CheckSign`/`Framing_CheckTile` clears the region and then
                 // spawns a single `NewItem` (`WorldGen.cs:44184`,
-                // `TEWeaponsRack.cs:121`).
+                // `TEWeaponsRack.cs:122`).
                 assert_eq!(
                     second
                         .object_drops
@@ -16325,7 +16366,7 @@ mod tests {
                 }
             }
             // The rack's 48x48 furniture rect centres at +24/+24
-            // (`TEWeaponsRack.cs:121`); the frame's 32x32 at +16/+16
+            // (`TEWeaponsRack.cs:122`); the frame's 32x32 at +16/+16
             // (`WorldGen.cs:44184`).
             if kind == 395 || kind == 471 {
                 let (cx, cy) = second.object_drops[0].spawn_center_px();
@@ -17214,7 +17255,7 @@ mod tests {
             1,
             "a chest above the boulder's second origin fails"
         );
-        // `:63007-63019` - the tree trunk above: the mid-column frames let the
+        // `:63012-63019` - the tree trunk above: the mid-column frames let the
         // break pass (0), the root/link frames refuse (2).
         let mut w = World::new("gate".into(), 32, 32);
         set_active(&mut w, 10, 20, 1);
@@ -17231,7 +17272,7 @@ mod tests {
             2,
             "a root/link frame refuses"
         );
-        // `:62420-62427` — the palm 323: the trunk frames (66/220) refuse, the
+        // `:63020-63027` — the palm 323: the trunk frames (66/220) refuse, the
         // crown frames pass.
         let mut w = World::new("gate".into(), 32, 32);
         set_active(&mut w, 10, 20, 1);
@@ -17243,7 +17284,7 @@ mod tests {
             0,
             "a palm crown frame passes"
         );
-        // `:62430-62437` — the cactus 80 above: `frameX / 18` in 0..=1 or 4..=5
+        // `:63030-63037` — the cactus 80 above: `frameX / 18` in 0..=1 or 4..=5
         // refuses, the other styles pass.
         let mut w = World::new("gate".into(), 32, 32);
         set_active(&mut w, 10, 20, 1);

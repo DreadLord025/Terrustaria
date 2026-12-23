@@ -1562,16 +1562,15 @@ mod tests {
             assert!(n.ai[0] < 650.0, "the wrap keeps the counter under 650");
             // The window ticks: ai[1] AFTER the decrement hits a %30
             // multiple below the 5th (`:21119`).
+            let mut window_tick = false;
             if before_windup > 0.0 {
                 let after = n.ai[1];
                 if after % 30.0 == 0.0 && after / 30.0 < 5.0 && before_windup >= after {
                     window_ticks += 1;
+                    window_tick = true;
                 }
             }
-            curses += n.wants_djinn_curse.len();
-            n.wants_djinn_curse.clear();
-            assert!(s.is_none(), "the curse rides the shot-ai lane, not a sphere");
-            assert!(n.ai[0] < 650.0, "the wrap keeps the counter under 650");
+            let mut queued = 0;
             for shot in n.wants_hostile_shot_ai.drain(..) {
                 assert_eq!(shot.kind, crate::projectile::DESERT_DJINN_CURSE);
                 assert_eq!(shot.damage, 0);
@@ -1579,7 +1578,15 @@ mod tests {
                 // The tile centre: x*16+8, y*16+8.
                 assert_eq!(shot.x % 16.0, 8.0);
                 assert_eq!(shot.y % 16.0, 8.0);
-                curses += 1;
+                queued += 1;
+            }
+            if window_tick {
+                // C# NPC.cs:21241 issues exactly one 596 projectile per
+                // accepted tile (the single wanted lane, no legacy tuple).
+                assert_eq!(queued, 1, "each %30 window tick queues one 596 curse");
+                curses += queued;
+            } else {
+                assert_eq!(queued, 0, "the curse rides only the %30 window ticks");
             }
             if before == 359.0 {
                 assert_eq!(n.ai[0], 1.0, "360 -> 650 -> 1 in one tick");
@@ -1588,8 +1595,8 @@ mod tests {
         }
         assert!(wrapped, "the Djinn wrapped at 360 within 400 ticks");
         assert!(window_ticks > 0, "the 181 windup crossed %30 window ticks");
-        assert!(curses > 0, "the volley queued curse requests");
-        assert!(curses >= 5, "the %30 volley fired (got {curses})");
+        assert_eq!(window_ticks, 5, "all five %30 window ticks (120/90/60/30/0)");
+        assert_eq!(curses, 5, "one 596 curse per window tick (got {curses})");
     }
 
     /// `NPC.cs:21147-21154` — the red-hat double-step: the unconditional
@@ -1853,10 +1860,11 @@ mod tests {
     // ---- W4-g5 draw-parity witnesses (written, NOT run — code-only) ----
 
     /// `NPC.cs:20933-21000` + `:21010-21077` + `:21374` — the Tim arrival
-    /// tick consumes EXACTLY 101 draws: 50 `Next(1, 3)` scale arguments
-    /// per burst × 2 bursts, then the ambient `Next(5)`. A mirror stream
-    /// replaying that sequence from the same seed must land on the arm's
-    /// stream state (the five-probe convention's exact-replay form).
+    /// tick consumes EXACTLY 701 draws: 2 × 50 × (`Next(1, 3)` scale
+    /// argument + 6 `Dust.NewDust` draws), then the ambient `Next(5)`.
+    /// A mirror stream replaying that sequence from the same seed must land
+    /// on the arm's stream state (the five-probe convention's exact-replay
+    /// form).
     #[test]
     fn w4_g5_the_tim_arrival_tick_draws_100_burst_scales_plus_the_ambient() {
         let w = ground_air();
@@ -1887,8 +1895,10 @@ mod tests {
                 burst_block(&mut probe, 27, bw, bh);
             }
         }
-        let _ambient = probe.next_max(5);
-        assert_eq!(rng.peek(), probe.peek(), "the 101-draw arrival census");
+        if probe.next_max(5) == 0 {
+            burst_block(&mut probe, 27, bw, bh);
+        }
+        assert_eq!(rng.peek(), probe.peek(), "the 701-draw arrival census");
         assert_eq!(n.ai[2], 0.0);
         assert_eq!(n.ai[3], 0.0);
     }
@@ -1971,7 +1981,7 @@ mod tests {
             match kind {
                 NpcKind::GoblinSorcerer | NpcKind::Tim => {
                     assert_eq!(d.dust_type, 27);
-                    assert!(d.scale > 1.0 || !d.no_gravity);
+                    assert_eq!(d.no_gravity, d.scale > 1.0, "noGravity iff scale > 1 (:21017)");
                 }
                 NpcKind::DarkCaster => {
                     assert_eq!(d.dust_type, 172);
@@ -2058,13 +2068,16 @@ mod tests {
             let _ = mirror.next_range(1, 3); // the two bursts' scale ARGUMENTS
             burst_block(&mut mirror, 27, bw, bh); // each NewDust's internals
         }
-        let _ = mirror.next_max(5); // the ambient gate
-        assert_eq!(rng, mirror, "100 (Next(1,3) + NewDust) + one Next(5)");
+        if mirror.next_max(5) == 0 {
+            // A gate pass (`:21374`) spends the ambient 27 NewDust block.
+            burst_block(&mut mirror, 27, bw, bh);
+        }
+        assert_eq!(rng, mirror, "100 (Next(1,3) + NewDust) + Next(5) (+ ambient 27 block on a pass)");
     }
 
     /// `NPC.cs:20945-20950` + `:21384` — the Dark Caster's bursts use the
-    /// CONSTANT 1.5 scale (zero draws); the arrival tick spends only the
-    /// ambient `Next(3)`.
+    /// CONSTANT 1.5 scale (zero draws); the pending-teleport tick spends the
+    /// ambient `Next(3)` gate plus, on a pass (`!= 0`), one type-172 dust block.
     #[test]
     fn w4_g5_the_dark_caster_arrival_draws_only_the_ambient_next3() {
         let w = ground_air();
@@ -2082,8 +2095,11 @@ mod tests {
         for _ in 0..100 {
             burst_block(&mut mirror, 172, bw, bh); // both bursts' internals
         }
-        let _ = mirror.next_max(3); // the ambient gate
-        assert_eq!(rng, mirror, "100 NewDust + one Next(3)");
+        if mirror.next_max(3) != 0 {
+            // A gate pass (`:21384`) spends the ambient 172 NewDust block.
+            burst_block(&mut mirror, 172, bw, bh);
+        }
+        assert_eq!(rng, mirror, "100 NewDust + Next(3) (+ ambient 172 block on a pass)");
     }
 
     /// `NPC.cs:21374`/`:21384`/`:21453-21468` — the plain-tick ambient

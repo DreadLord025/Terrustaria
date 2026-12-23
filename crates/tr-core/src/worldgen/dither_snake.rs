@@ -12,7 +12,7 @@
 //! Structure mapping: the C#'s `DitherSnake : List<DungeonControlLine>`
 //! with per-line `Prev`/`Next` object links becomes a `Vec<ControlLine>`
 //! whose neighbours are `index ┬▒ 1` (the `Add` override links consecutive
-//! entries only, `DitherSnake.cs:16-26`); `Style` identity comparisons
+//! entries only, `DitherSnake.cs:23-33`); `Style` identity comparisons
 //! (`==` on the shared statics) become the `StyleId` enum's equality тАФ the
 //! style-0 entry is one per dungeon colour, so two lists' style-0 entries
 //! never meet inside one snake. The per-pass `genRand` is the port's
@@ -75,21 +75,21 @@ pub(crate) mod wall_tiers {
 pub(crate) enum StyleId {
     /// `GetCurrentDungeonStyle` тАФ tier Dungeon(3), EdgeDither false.
     Dungeon0(DungeonColor),
-    /// `DungeonGenerationStyles.Cavern` (`:307-351`).
+    /// `DungeonGenerationStyles.Cavern` (`:186-226`).
     Cavern,
-    /// `DungeonGenerationStyles.Corruption` (`:434-473`).
+    /// `DungeonGenerationStyles.Corruption` (`:311-351`).
     Corruption,
-    /// `DungeonGenerationStyles.Crimson` (`:474-513`).
+    /// `DungeonGenerationStyles.Crimson` (`:352-392`).
     Crimson,
-    /// `DungeonGenerationStyles.Jungle` (`:714-759`).
+    /// `DungeonGenerationStyles.Jungle` (`:598-640`).
     Jungle,
-    /// `DungeonGenerationStyles.Snow` (`:352-392`).
+    /// `DungeonGenerationStyles.Snow` (`:227-268`).
     Snow,
-    /// `DungeonGenerationStyles.Desert` (`:393-433`).
+    /// `DungeonGenerationStyles.Desert` (`:269-310`).
     Desert,
-    /// `DungeonGenerationStyles.Hallow` (`:553-593`).
+    /// `DungeonGenerationStyles.Hallow` (`:433-474`).
     Hallow,
-    /// `DungeonGenerationStyles.Temple` (`:760-797`) тАФ a `TempleStyleData`
+    /// `DungeonGenerationStyles.Temple` (`:641-679`) тАФ a `TempleStyleData`
     /// whose initializer sets no tier, so the field default тИТ1
     /// (`DungeonGenerationStyleData.cs:13`) stands.
     Temple,
@@ -114,14 +114,14 @@ impl SnakeStyle {
         // DungeonGenerationStyles.cs anchors on each arm.
         let (brick_tile, brick_wall, tier, edge_dither) = match id {
             StyleId::Dungeon0(c) => (c.brick_tile(), c.brick_wall(), wall_tiers::DUNGEON, false),
-            StyleId::Cavern => (38, 349, wall_tiers::EARLY_GAME, true), // :310-343
-            StyleId::Corruption => (25, 3, wall_tiers::EVIL_BOSS, true), // :437-471
-            StyleId::Crimson => (203, 83, wall_tiers::EVIL_BOSS, true), // :477-511
-            StyleId::Jungle => (59, 64, wall_tiers::JUNGLE_BOSS, true), // :717-752
-            StyleId::Snow => (161, 71, wall_tiers::EARLY_GAME, true),  // :355-390
-            StyleId::Desert => (396, 187, wall_tiers::EARLY_GAME, false), // :396-431
-            StyleId::Hallow => (117, 28, wall_tiers::HALLOW, true),    // :556-590
-            StyleId::Temple => (226, 87, -1, false),                   // :760-795
+            StyleId::Cavern => (38, 349, wall_tiers::EARLY_GAME, true), // :189-223
+            StyleId::Corruption => (25, 3, wall_tiers::EVIL_BOSS, true), // :314-348
+            StyleId::Crimson => (203, 83, wall_tiers::EVIL_BOSS, true), // :355-389
+            StyleId::Jungle => (59, 64, wall_tiers::JUNGLE_BOSS, true), // :601-637
+            StyleId::Snow => (161, 71, wall_tiers::EARLY_GAME, true),  // :230-265
+            StyleId::Desert => (396, 187, wall_tiers::EARLY_GAME, false), // :272-307
+            StyleId::Hallow => (117, 28, wall_tiers::HALLOW, true),    // :436-471
+            StyleId::Temple => (226, 87, -1, false),                   // :644-676
         };
         SnakeStyle { id, brick_tile, brick_wall, tier, edge_dither }
     }
@@ -132,8 +132,11 @@ impl From<super::dungeon_control_line::SnakeStyle> for SnakeStyle {
     /// which carries the `dungeon_control_line::SnakeStyle` paint fields) onto
     /// this pass's `StyleId`-carrying row. The brick/wall pair identifies the
     /// style (`DungeonGenerationStyles` statics, `DungeonGenerationStyles.cs`);
-    /// the rolled current-dungeon colour has no fixed pair, so it maps to the
-    /// identity-only `Dungeon0` arm.
+    /// the rolled current-dungeon style is `GetCurrentDungeonStyle`
+    /// (`DungeonGenerationStyles.cs:680-720`): its brick tile is the rolled
+    /// colour's (41/43/44, `DungeonCrawler.cs:63-92`) and its wall may be the
+    /// drunk-rolled one (`:94-108`), so the colour is recovered from the brick
+    /// tile and kept as `Dungeon0(color)`.
     fn from(s: super::dungeon_control_line::SnakeStyle) -> SnakeStyle {
         let id = match (s.brick_tile, s.brick_wall) {
             (38, 349) => StyleId::Cavern,
@@ -144,6 +147,9 @@ impl From<super::dungeon_control_line::SnakeStyle> for SnakeStyle {
             (396, 187) => StyleId::Desert,
             (117, 28) => StyleId::Hallow,
             (226, 87) => StyleId::Temple,
+            (41, _) => StyleId::Dungeon0(DungeonColor::Blue),
+            (43, _) => StyleId::Dungeon0(DungeonColor::Green),
+            (44, _) => StyleId::Dungeon0(DungeonColor::Pink),
             _ => StyleId::Dungeon0(DungeonColor::Blue),
         };
         SnakeStyle {
@@ -217,7 +223,7 @@ impl Vec2D {
         Vec2D::new(self.x * n, self.y * n)
     }
 
-    /// `Utils.SafeNormalize` (`Utils.cs:1846-1853`): only the exact zero
+    /// `Utils.SafeNormalize` (`Utils.cs:1937-1949`): only the exact zero
     /// vector falls back (no NaN guard on the double overload).
     fn safe_normalize(self, default: Vec2D) -> Vec2D {
         if self == Vec2D::ZERO {
@@ -227,11 +233,13 @@ impl Vec2D {
         }
     }
 
-    /// `Utils.RotatedBy` (`Utils.cs:1686-1695`) тАФ rotate about `center`.
+    /// `Utils.RotatedBy` (`Utils.cs:1755-1775`) тАФ rotate about `center`;
+    /// the C# `result.X += v.X*c - v.Y*s` groups the difference before the
+    /// add, so the parenthesisation is kept.
     fn rotated_by(self, radians: f64, center: Vec2D) -> Vec2D {
         let (c, s) = (radians.cos(), radians.sin());
         let v = self - center;
-        Vec2D::new(center.x + v.x * c - v.y * s, center.y + v.x * s + v.y * c)
+        Vec2D::new(center.x + (v.x * c - v.y * s), center.y + (v.x * s + v.y * c))
     }
 
     /// `Utils.Lerp` (`Utils.cs:107-110`) per component (`Vector2D.Lerp`).
@@ -239,7 +247,7 @@ impl Vec2D {
         Vec2D::new(lerp(self.x, o.x, t), lerp(self.y, o.y, t))
     }
 
-    /// `Utils.ToPoint` (`Utils.cs:1822-1825`) тАФ the `(int)` truncation.
+    /// `Utils.ToPoint` (`Utils.cs:1908-1913`) тАФ the `(int)` truncation.
     fn to_point(self) -> (i32, i32) {
         (self.x as i32, self.y as i32)
     }
@@ -294,7 +302,7 @@ pub(crate) fn lerp(a: f64, b: f64, t: f64) -> f64 {
 }
 
 /// `Utils.Remap` with `clamped: true` (`Utils.cs:350-353` +
-/// `GetLerpValue` `:730-758` тАФ the clamp arms, then the unclamped fraction).
+/// `GetLerpValue` `:740-768` тАФ the clamp arms, then the unclamped fraction).
 fn remap(v: f64, from_min: f64, from_max: f64, to_min: f64, to_max: f64) -> f64 {
     let t = if from_min < from_max {
         if v < from_min {
@@ -314,7 +322,7 @@ fn remap(v: f64, from_min: f64, from_max: f64, to_min: f64, to_max: f64) -> f64 
     lerp(to_min, to_max, t)
 }
 
-/// One `DungeonControlLine` (`DungeonControlLine.cs:9-285`). `Index` is the
+/// One `DungeonControlLine` (`DungeonControlLine.cs:9-382`). `Index` is the
 /// snake-vec position; `Prev`/`Next` are `index тИТ 1`/`index + 1` (the `Add`
 /// override chains consecutive lines only). The normals/cross-tangent are
 /// cached by `Paint(Rectangle)`/`IsSelfIntersecting` in the C#; the port
@@ -329,7 +337,7 @@ pub(crate) struct ControlLine {
     pub start_radius: f64,
     pub end_radius: f64,
     /// `NormalizedLineDirection` тАФ `SafeNormalize(UnitX)` in the ctor
-    /// (`:66-68`).
+    /// (`:88-90`).
     pub direction: Vec2D,
     pub style: SnakeStyle,
     /// `ProgressionStage` (`:64`) тАФ the style-band index the builder passes.
@@ -338,7 +346,7 @@ pub(crate) struct ControlLine {
 }
 
 impl ControlLine {
-    /// The public ctor (`DungeonControlLine.cs:58-69`).
+    /// The public ctor (`DungeonControlLine.cs:68-91`).
     pub fn new(
         start: Vec2D,
         end: Vec2D,
@@ -368,7 +376,7 @@ impl ControlLine {
     }
 
     fn start_normal(&self) -> Vec2D {
-        // `CacheNormals` (`:71-76`).
+        // `CacheNormals` (`:93-104`).
         Vec2D::new(self.start_tangent.y, 0.0 - self.start_tangent.x)
     }
 
@@ -380,7 +388,7 @@ impl ControlLine {
         self.start_tangent.cross(self.end_tangent)
     }
 
-    /// `CanPaint` (`:78-115`) тАФ returns `(distance, normalizedLineProgress)`
+    /// `CanPaint` (`:106-162`) тАФ returns `(distance, normalizedLineProgress)`
     /// or `None` when the point belongs to a neighbour line. `has_prev`/
     /// `has_next` stand in for the C#'s null link tests.
     fn can_paint(
@@ -418,7 +426,7 @@ impl ControlLine {
         Some((distance, num6))
     }
 
-    /// `GetStyleWithDitheredTransition` (`:157-171`) тАФ the Bayer-ordered
+    /// `GetStyleWithDitheredTransition` (`:204-218`) тАФ the Bayer-ordered
     /// blend across a style change. The caller hands the neighbour styles
     /// (the C# reads `Prev.Style`/`Next.Style`).
     fn style_with_dithered_transition(
@@ -450,7 +458,7 @@ impl ControlLine {
         self.style
     }
 
-    /// `IsSelfIntersecting` (`:235-247`) тАФ the normals' cross-division
+    /// `IsSelfIntersecting` (`:284-304`) тАФ the normals' cross-division
     /// test against the end radii.
     fn is_self_intersecting(&self) -> bool {
         let (sn, en) = (self.start_normal(), self.end_normal());
@@ -464,7 +472,7 @@ impl ControlLine {
         true
     }
 
-    /// `AdjustTangentsToPreventSelfIntersection` (`:249-268`) тАФ the local
+    /// `AdjustTangentsToPreventSelfIntersection` (`:306-351`) тАФ the local
     /// half; the neighbour writes ride [`DitherSnake::adjust_tangents`].
     /// Returns `(changed, new_start, new_end)`.
     fn adjust_tangents(&self) -> (bool, Vec2D, Vec2D) {
@@ -476,7 +484,7 @@ impl ControlLine {
         (true, st, et)
     }
 
-    /// `IsInsideBorder` (`:270-277`) тАФ `BorderWidth` 4 (`:39`).
+    /// `IsInsideBorder` (`:353-360`) тАФ `BorderWidth` 4 (`:39`).
     fn is_inside_border(&self, x: i32, y: i32, has_prev: bool, has_next: bool, safe: f64) -> bool {
         match self.can_paint(x, y, has_prev, has_next) {
             Some((distance, progress)) => {
@@ -486,7 +494,7 @@ impl ControlLine {
         }
     }
 
-    /// `GetPotentialRoomPosition` (`:279-284`).
+    /// `GetPotentialRoomPosition` (`:362-381`).
     fn potential_room_position(
         &self,
         along: f64,
@@ -502,7 +510,7 @@ impl ControlLine {
         self.start.lerp(self.end, along) + dir * num * offset
     }
 
-    /// `Paint(int, int)` (`:117-155`) тАФ the tile write: ClearEverything тЖТ
+    /// `Paint(int, int)` (`:164-202`) тАФ the tile write: ClearEverything тЖТ
     /// active brick + style wall, then the unbreakable-wall 350 band (the
     /// `wallColor` tier byte, +16 on the inner 2 px). `safe` is
     /// `DungeonControlLine.NormalizedDistanceSafeFromDither`.
@@ -541,6 +549,10 @@ impl ControlLine {
             ..Default::default()
         };
         world.set_extras_at(i, 0);
+        // `ClearEverything` also zeroes `bTileHeader2` (`frameNumber` and
+        // `wallFrameNumber`, `Tile.cs:117`), kept in `World.variants`.
+        world.set_frame_number(i, 0);
+        world.set_wall_frame_number(i, 0);
         // `ClearEverything` also zeroes the `sTileHeader` wire bits
         // (`Tile.cs:623-672`); the port keeps those in the sparse `World.wires`
         // (`world.rs`), so strip all four colours at this cell.
@@ -563,7 +575,7 @@ impl ControlLine {
         }
     }
 
-    /// `Paint(Rectangle)` (`:217-233`) — CacheNormals, the start/end point
+    /// `Paint(Rectangle)` (`:264-282`) — CacheNormals, the start/end point
     /// union inflated by `(int)max(radius)`, intersected with the bounds,
     /// then the column-major tile walk. `bounds` is the outer potential
     /// dungeon hitbox as its half-open `(left, top, right, bottom)` (the C#
@@ -591,7 +603,7 @@ impl ControlLine {
         let (ex, ey) = self.end.to_point();
         // `Rectangle.Union` of the two 1×1 point rects puts the right/bottom
         // edge at `max + 1`; `Inflate((int)num)` then subtracts `num` from the
-        // left/top and adds it to the right/bottom (`DungeonControlLine.cs:223`).
+        // left/top and adds it to the right/bottom (`DungeonControlLine.cs:273`).
         let l = (sx.min(ex) - num as i32).max(bl);
         let t = (sy.min(ey) - num as i32).max(bt);
         let r = (sx.max(ex) + 1 + num as i32).min(br);
@@ -599,7 +611,7 @@ impl ControlLine {
         // `Rectangle.Intersect` (`DungeonControlLine.cs:274`): an empty
         // overlap leaves the Rust inclusive loops vacuous, while the C#
         // `Rectangle.Empty` (Right = Bottom = 0) still runs `Paint(0, 0)`
-        // once through its `i <= Right` / `j <= Bottom` walk (`:274-279`).
+        // once through its `i <= Right` / `j <= Bottom` walk (`:275-281`).
         // That arm is unreachable here: the producer's lines lie inside the
         // outer dungeon bounds, so the clamped union is never empty (and the
         // `None` arm above covers "no hitbox" before the walk).
@@ -611,12 +623,12 @@ impl ControlLine {
     }
 }
 
-/// `DungeonControlLine.SkipPaintForEdge` (`:173-215`) — the edge fade:
+/// `DungeonControlLine.SkipPaintForEdge` (`:220-262`) — the edge fade:
 /// inside the safe band nothing skips; outside it the non-dither styles
 /// hard-cut at 0.25, the dither styles Bayer-skip, then the four RNG
 /// frays (`NextFloat ≤ 0.95·(1−num)`, `Next(3) != 0` under 3/32,
 /// `Next(2) == 0` under 1/8, `Next(4) == 0` under 5/32). `NextFloat` is
-/// `(float)NextDouble` (`Utils.cs:1198-1201`), so the drawn fraction is
+/// `(float)NextDouble` (`Utils.cs:1225-1228`), so the drawn fraction is
 /// rounded through f32 before the `<= num2` comparison.
 fn skip_paint_for_edge(
     world: &World,
@@ -660,19 +672,19 @@ fn skip_paint_for_edge(
     false
 }
 
-/// `DitherSnake` (`DitherSnake.cs:10-199`) тАФ the linked chain as a vec.
+/// `DitherSnake` (`DitherSnake.cs:10-303`) тАФ the linked chain as a vec.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct DitherSnake {
     pub lines: Vec<ControlLine>,
 }
 
 impl DitherSnake {
-    /// The `Add` override (`:16-26`) тАФ index = position, links consecutive.
+    /// The `Add` override (`:23-33`) тАФ index = position, links consecutive.
     pub fn add(&mut self, line: ControlLine) {
         self.lines.push(line);
     }
 
-    /// `GetClosestLineTo` (`:28-42`) тАФ the first strictly-closest centre.
+    /// `GetClosestLineTo` (`:35-53`) тАФ the first strictly-closest centre.
     fn closest_line_to(&self, pos: Vec2D) -> usize {
         let mut result = 0;
         let mut num = f64::MAX;
@@ -686,7 +698,7 @@ impl DitherSnake {
         result
     }
 
-    /// `GetLineContaining` (`:44-63`) тАФ the depth-3 tangent walk; `None`
+    /// `GetLineContaining` (`:55-85`) тАФ the depth-3 tangent walk; `None`
     /// at depth 3. `guess` defaults to the closest line.
     fn line_containing(&self, pos: Vec2D, guess: Option<usize>, depth: i32) -> Option<usize> {
         let guess = guess.unwrap_or_else(|| self.closest_line_to(pos));
@@ -703,7 +715,7 @@ impl DitherSnake {
         Some(guess)
     }
 
-    /// `GetPositionAlongSnake` (`:65-73`) тАФ index + progress, the failed
+    /// `GetPositionAlongSnake` (`:87-98`) тАФ index + progress, the failed
     /// CanPaint falling back to 0.5. (The C# dereferences a null
     /// lineContaining unguarded; the depth-3 walk cannot return null for
     /// a point the closest-line guess starts from with < 3 lines of drift,
@@ -718,7 +730,7 @@ impl DitherSnake {
         idx as f64 + progress
     }
 
-    /// `IsCircleInsideBorderWithStyle` (`:75-83`).
+    /// `IsCircleInsideBorderWithStyle` (`:100-110`).
     pub fn is_circle_inside_border_with_style(
         &self,
         style: StyleId,
@@ -733,8 +745,8 @@ impl DitherSnake {
         false
     }
 
-    /// `IsCircleInsideBorderWithMatchingStyle` (`:85-103`) тАФ the 12 test
-    /// points on the `ExtraBuffer`-inflated circle (`:193-198`:
+    /// `IsCircleInsideBorderWithMatchingStyle` (`:112-139`) тАФ the 12 test
+    /// points on the `ExtraBuffer`-inflated circle (`:21`:
     /// `1/cos(╧А/6)`), each walked from the nearby line.
     pub fn is_circle_inside_border_with_matching_style(
         &self,
@@ -746,7 +758,7 @@ impl DitherSnake {
         let num = radius as f64 * (1.0 / (std::f64::consts::PI / 6.0).cos());
         let style = self.lines[nearby].style.id;
         for i in 0..12 {
-            // `CircleTestPoints[i]` тАФ UnitX rotated by 2╧А┬╖i/12 (`:195-196`).
+            // `CircleTestPoints[i]` тАФ UnitX rotated by 2╧А┬╖i/12 (`:12-19`).
             let point = Vec2D::UNIT_X.rotated_by(std::f64::consts::PI * 2.0 * i as f64 / 12.0, Vec2D::ZERO);
             let p = center + point * num;
             let Some(idx) = self.line_containing(p, Some(nearby), 0) else {
@@ -763,7 +775,7 @@ impl DitherSnake {
         true
     }
 
-    /// `GetRoomPositionInsideBorder` (`:105-139`) тАФ the four shrinking
+    /// `GetRoomPositionInsideBorder` (`:141-204`) тАФ the four shrinking
     /// attempts (├Ч0.8), the Top/Center/Bottom classification against the
     /// two extreme offsets, the centre fallback.
     pub fn room_position_inside_border(
@@ -800,7 +812,7 @@ impl DitherSnake {
         (line.center(), SnakeOrientation::Center)
     }
 
-    /// `SetTangents` (`:141-152`) тАФ the averaged joint tangents; the last
+    /// `SetTangents` (`:206-234`) тАФ the averaged joint tangents; the last
     /// line's end tangent is `-direction`.
     pub fn set_tangents(&mut self) {
         let n = self.lines.len();
@@ -814,9 +826,9 @@ impl DitherSnake {
         self.lines[n - 1].end_tangent = -self.lines[n - 1].direction;
     }
 
-    /// `AdjustTangentsToPreventSelfIntersection` (`:154-171`) тАФ up to 100
+    /// `AdjustTangentsToPreventSelfIntersection` (`:236-256`) тАФ up to 100
     /// sweeps until no line changes; the neighbour writes (`Prev.End =
-    /// тИТStart`, `Next.Start = тИТEnd`, `DungeonControlLine.cs:257-266`)
+    /// тИТStart`, `Next.Start = тИТEnd`, `DungeonControlLine.cs:340-349`)
     /// apply only when the link exists, the local tangent only then too.
     pub fn adjust_tangents_to_prevent_self_intersection(&mut self) {
         for _ in 0..100 {
@@ -842,7 +854,7 @@ impl DitherSnake {
         }
     }
 
-    /// `IsLineInsideBorder(from, to, halfWidth)` (`:173-181`) тАФ the two
+    /// `IsLineInsideBorder(from, to, halfWidth)` (`:258-288`) тАФ the two
     /// offset rails of the half-width band.
     pub fn is_line_inside_border_width(
         &self,
@@ -861,12 +873,12 @@ impl DitherSnake {
         false
     }
 
-    /// `IsLineInsideBorder(from, to)` (`:183-191`) тАФ the Bresenham walk
+    /// `IsLineInsideBorder(from, to)` (`:290-302`) тАФ the Bresenham walk
     /// (`Utils.PlotLine`, `jump: true`) carrying the containing-line guess
     /// forward; any failed cell aborts. The port's shared `plot_line`
     /// (`desert_entrances.rs`) plots without a return value, so this keeps
-    /// the same walk with the bool short-circuit inline (`Utils.cs:2238-
-    /// 2292`).
+    /// the same walk with the bool short-circuit inline (`Utils.cs:2351-
+    /// 2405`).
     pub fn is_line_inside_border(&self, from: Vec2D, to: Vec2D, safe: f64) -> bool {
         let (x0, y0) = from.to_point();
         let (x1, y1) = to.to_point();
@@ -919,7 +931,7 @@ impl DitherSnake {
     }
 }
 
-/// `DitherSnakePass.CalculateDungeonDitherSnake` (`DitherSnakePass.cs:44-133`)
+/// `DitherSnakePass.CalculateDungeonDitherSnake` (`DitherSnakePass.cs:50-190`)
 /// тАФ the serpentine control-point walk: `num2 = (int)(20┬╖maxTilesX/4200)`
 /// columns per style band, the row direction flipping per band and with
 /// the dungeon side, the two radius random-walks (`NextDouble` lerp within
@@ -959,7 +971,7 @@ pub(crate) fn calculate_dungeon_dither_snake(
     let origin = Vec2D::new(bx as f64 + num11, by as f64 + num12);
     let extent = Vec2D::new(bw as f64 - num11 * 2.0, bh as f64 - num12 * 2.0);
     let num13 = (num7 - num8).min(extent.x * num3 / 2.0);
-    // `_ = dungeonGenerationStyles[0]` (`:66`) тАФ a read, no effect.
+    // `_ = dungeonGenerationStyles[0]` (`:120`) тАФ a read, no effect.
     let mut start_radius = num7;
     let mut start = Vec2D::ZERO;
     let num14 = num2 * count;
@@ -1000,10 +1012,10 @@ pub(crate) fn calculate_dungeon_dither_snake(
         start = point;
         start_radius = num22;
         if num18 == num2 - 1 && num19 != count - 1 {
-            // The turnaround arc (`:109-125`): rotate the row-end point
+            // The turnaround arc (`:164-182`): rotate the row-end point
             // about the half-row-down centre, squash x toward the centre,
             // one CurveLine per 0.05 step; the arc consumes the next
-            // column's iteration (`i++` at `:124`).
+            // column's iteration (`i++` at `:181`).
             let anchor = point;
             let center = anchor.lerp(anchor + extent * Vec2D::new(0.0, num4), 0.5);
             let mut num24 = num9;
@@ -1030,7 +1042,7 @@ pub(crate) fn calculate_dungeon_dither_snake(
     snake
 }
 
-/// `DitherSnakePass.GenerateDungeonDitherSnake` (`DitherSnakePass.cs:33-42`)
+/// `DitherSnakePass.GenerateDungeonDitherSnake` (`DitherSnakePass.cs:39-48`)
 /// тАФ paint every line over the outer bounds' hitbox.
 fn generate_dungeon_dither_snake(
     world: &mut World,
@@ -1047,21 +1059,21 @@ fn generate_dungeon_dither_snake(
     }
 }
 
-/// The Reset dual block's dither constant (`WorldGen.cs:11465` тЖТ
-/// `GenVars.cs:305-315` тЖТ `DungeonControlLine.NormalizedDistanceSafeFromDither`):
+/// The Reset dual block's dither constant (`WorldGen.cs:11498-11499` тЖТ
+/// `WorldBuilding/GenVars.cs:304-312` тЖТ `DungeonControlLine.NormalizedDistanceSafeFromDither`):
 /// `1 тИТ 0.075┬╖maxTilesY/1200`.
 pub(crate) fn normalized_distance_safe_from_dither(max_tiles_y: i32) -> f64 {
     1.0 - 0.075 * (max_tiles_y as f64 / 1200.0)
 }
 
-/// `GenVars.dungeonBeachPadding` (`GenVars.cs:452`): the 50-tile inset the
+/// `GenVars.dungeonBeachPadding` (`WorldBuilding/GenVars.cs:208`): the 50-tile inset the
 /// Reset location rolls keep from the beaches.
 pub(crate) const DUNGEON_BEACH_PADDING: i32 = 50;
 
-/// The Reset dungeon-location draw (`WorldGen.cs:11441-11447` /
-/// `:11454-11461`): left = `Next(leftBeachEnd + 50, (int)(maxTilesX*0.2))`,
+/// The Reset dungeon-location draw (`WorldGen.cs:11475` / `:11479`, dual
+/// repeats `:11489` / `:11493`): left = `Next(leftBeachEnd + 50, (int)(maxTilesX*0.2))`,
 /// right = `Next((int)(maxTilesX*0.8), rightBeachStart - 50)`
-/// (`dungeonBeachPadding` 50, `GenVars.cs:452`).
+/// (`dungeonBeachPadding` 50, `WorldBuilding/GenVars.cs:208`).
 pub(crate) fn roll_dungeon_location(
     rng: &mut Rng,
     max_tiles_x: i32,
@@ -1082,7 +1094,7 @@ pub(crate) fn roll_dungeon_location(
     }
 }
 
-/// `DitherSnakePass.ApplyPass` (`DitherSnakePass.cs:22-31`) тАФ dungeon 0
+/// `DitherSnakePass.ApplyPass` (`DitherSnakePass.cs:28-37`) тАФ dungeon 0
 /// calculates + paints, then dungeon 1. The port's step adapter supplies
 /// the per-dungeon (styles, bounds, side, location) tuples the Reset/Dunes
 /// setup drew; the C#'s `progress.Set` fractions ride the boundary feed.
@@ -1116,7 +1128,7 @@ mod tests {
     use super::*;
 
     /// The Bayer matrix is the C# row-major literal, verbatim
-    /// (`DitherSnakePass.cs:137-143`).
+    /// (`DitherSnakePass.cs:15-21`).
     #[test]
     fn the_bayer_matrix_matches_the_csharp_literal() {
         assert_eq!(BAYER_DITHER[0], [0.0, 0.5, 0.125, 0.625]);
@@ -1170,7 +1182,32 @@ mod tests {
         assert_eq!(ids, vec![StyleId::Snow, StyleId::Desert, StyleId::Hallow, StyleId::Temple]);
     }
 
-    /// `ApplyPass`'s snake publication (`DitherSnakePass.cs:31-36`): dungeon 0
+    /// The `From<dungeon_control_line::SnakeStyle>` bridge recovers the rolled
+    /// current-dungeon colour from its brick tile (41/43/44, `DungeonCrawler.cs:63-92`)
+    /// even with the drunk-rolled wall (`:94-108`), so Green/Pink do not
+    /// collapse to `Dungeon0(Blue)` (`GetCurrentDungeonStyle`,
+    /// `DungeonGenerationStyles.cs:680-720`).
+    #[test]
+    fn from_snake_style_keeps_the_rolled_dungeon_colour() {
+        use super::super::dungeon_control_line::SnakeStyle as GvStyle;
+        for color in [DungeonColor::Blue, DungeonColor::Green, DungeonColor::Pink] {
+            for wall in [7u16, 8, 9] {
+                let gv = GvStyle {
+                    brick_tile: color.brick_tile(),
+                    brick_wall: wall,
+                    unbreakable_tier: wall_tiers::DUNGEON,
+                    edge_dither: false,
+                };
+                let s = SnakeStyle::from(gv);
+                assert_eq!(s.id, StyleId::Dungeon0(color), "{color:?} wall {wall}");
+                assert_eq!((s.brick_tile, s.brick_wall), (color.brick_tile(), wall));
+            }
+        }
+        let cavern = GvStyle { brick_tile: 38, brick_wall: 349, unbreakable_tier: 0, edge_dither: true };
+        assert_eq!(SnakeStyle::from(cavern).id, StyleId::Cavern);
+    }
+
+    /// `ApplyPass`'s snake publication (`DitherSnakePass.cs:28-37`): dungeon 0
     /// calculates + paints, then dungeon 1 (`:32`/`:35`), so the pass yields
     /// one snake per dungeon in DUNGEON ORDER. The witness pins the
     /// per-dungeon wiring (each chain carries only its own dungeon's style
@@ -1247,7 +1284,7 @@ mod tests {
         }
     }
 
-    /// `NormalizedDistanceSafeFromDither` (`WorldGen.cs:11465`):
+    /// `NormalizedDistanceSafeFromDither` (`WorldGen.cs:11498-11499`):
     /// `1 тИТ 0.075┬╖maxTilesY/1200` тАФ 0.925 on the default 1200-high world.
     #[test]
     fn the_safe_constant_matches_the_reset_draw() {
@@ -1255,7 +1292,7 @@ mod tests {
         assert_eq!(normalized_distance_safe_from_dither(2400), 1.0 - 0.15);
     }
 
-    /// The bounds math (`DungeonUtils.cs:2067-2087` + the clamped setters):
+    /// The bounds math (`DungeonUtils.cs:2113-2133` + the clamped setters):
     /// on a 4200├Ч1200 world with worldSurface 300, the left dungeon spans
     /// x 210..1889 тАФ the C# float literals matter: `(0.5 тИТ 0.05f)` is
     /// 0.44999999925494194, ├Ч4200 = 1889.9999968тАж тЖТ (int) 1889 тАФ y 310..990
@@ -1292,7 +1329,7 @@ mod tests {
     }
 
     /// `CanPaint`'s interior algebra on an axis-aligned line
-    /// (`DungeonControlLine.cs:78-115`): start (0,0), end (10,0), tangents
+    /// (`DungeonControlLine.cs:106-162`): start (0,0), end (10,0), tangents
     /// ┬▒UnitX тАФ a point mid-line at distance 3 has progress 0.5 and
     /// distance 3; before the start (no prev) it clamps to progress 0.
     #[test]
@@ -1338,7 +1375,7 @@ mod tests {
         assert!((d - 49.0 / 17.0).abs() > 0.5, "the cross term must bite");
     }
 
-    /// The border query (`IsInsideBorder`, `:270-277`): distance <
+    /// The border query (`IsInsideBorder`, `:353-360`): distance <
     /// lerp(radius)┬╖safe тИТ 4. With radius 10 and safe 0.925 the border is
     /// 5.25 тАФ distance 3 inside, distance 6 outside.
     #[test]
@@ -1358,7 +1395,7 @@ mod tests {
         assert!(!line.is_inside_border(5, 6, true, true, 0.925));
     }
 
-    /// `SetTangents` (`DitherSnake.cs:141-152`): the joint tangent is the
+    /// `SetTangents` (`DitherSnake.cs:206-234`): the joint tangent is the
     /// safe-normalized direction sum; the last end tangent is тИТdirection.
     #[test]
     fn set_tangents_averages_the_joints() {
@@ -1377,7 +1414,7 @@ mod tests {
     }
 
     /// The builder's a == b determinism: the same seed and args produce the
-    /// same control points, radii and tangents (`DitherSnakePass.cs:44-133`
+    /// same control points, radii and tangents (`DitherSnakePass.cs:50-190`
     /// тАФ the two `NextDouble` walks and the arc chain).
     #[test]
     fn the_builder_is_deterministic_for_a_seed() {
@@ -1438,7 +1475,7 @@ mod tests {
     }
 
     /// The paint driver writes the style bricks + walls and the 350 band
-    /// (`DungeonControlLine.Paint`, `:117-155`), deterministically (a == b
+    /// (`DungeonControlLine.Paint`, `:164-202`), deterministically (a == b
     /// over the tile grid).
     #[test]
     fn the_paint_driver_writes_the_band_deterministically() {
@@ -1474,7 +1511,7 @@ mod tests {
         assert!(bricks > 0, "the Cavern band paints ({bricks})");
     }
 
-    /// The location rolls (`WorldGen.cs:11441-11447`): the left dungeon draws
+    /// The location rolls (`WorldGen.cs:11475`/`:11479`): the left dungeon draws
     /// `Next(leftBeachEnd + 50, (int)(maxTilesX*0.2))`, the right
     /// `Next((int)(maxTilesX*0.8), rightBeachStart - 50)` - EXACTLY one
     /// `Next(lo, hi)` sample each (`draws_consumed == Some(1)`), so the four
@@ -1484,7 +1521,7 @@ mod tests {
     fn the_location_rolls_pin_the_exact_values_and_the_one_draw_ledger() {
         assert_eq!(
             DUNGEON_BEACH_PADDING, 50,
-            "`GenVars.dungeonBeachPadding` (`GenVars.cs:452`)"
+            "`GenVars.dungeonBeachPadding` (`WorldBuilding/GenVars.cs:208`)"
         );
         for (seed, left, right) in [
             (1u64, 531i32, 3456i32),
@@ -1538,7 +1575,7 @@ mod tests {
     }
 
     /// The paint driver's exact per-band bytes + draw ledger
-    /// (`DungeonControlLine.Paint` `:117-155`, `SkipPaintForEdge` `:173-215`).
+    /// (`DungeonControlLine.Paint` `:164-202`, `SkipPaintForEdge` `:220-262`).
     /// One straight line per tier, painted through the chord-midpoint column
     /// only: every visited cell lies inside the safe band, so the run consumes
     /// **zero** draws, and each tier writes its own byte set -- the brick wall
@@ -1598,7 +1635,7 @@ mod tests {
         }
     }
 
-    /// The out-of-band fray's draw order (`DungeonControlLine.cs:245-259`):
+    /// The out-of-band fray's draw order (`DungeonControlLine.cs:244-260`):
     /// a cell just outside the safe band whose Bayer entry loses
     /// (0.625 < 2/3) consumes exactly one `NextFloat` draw and is skipped.
     #[test]

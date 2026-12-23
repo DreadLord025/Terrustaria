@@ -86,6 +86,145 @@ fn system_time_to_ticks(time: SystemTime) -> i64 {
     }
 }
 
+/// The host's local UTC offset (in ticks, positive east of Greenwich) at the
+/// UTC instant `utc_ticks` — the `TimeZoneInfo.Local.GetUtcOffset` value the
+/// `DateTime.FromBinary` Local arm adds back. Windows asks the OS for the
+/// date-specific rule (`SystemTimeToTzSpecificLocalTime`, the same call
+/// `ui::world_select` shifts the created date with); unix asks POSIX
+/// `localtime_r`; a target with neither keeps the UTC stand-in (0).
+fn local_offset_ticks(utc_ticks: i64) -> i64 {
+    let utc_secs = (utc_ticks - TICKS_AT_UNIX_EPOCH).div_euclid(10_000_000);
+    local_offset_secs_from_utc(utc_secs).map_or(0, |secs| secs * 10_000_000)
+}
+
+/// Days since 1970-01-01 -> `(year, month, day)`'s inverse (Howard Hinnant).
+#[cfg(any(windows, unix))]
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let m = i64::from(month);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// Local UTC offset in seconds for a UTC unix second — Win32
+/// `SystemTimeToTzSpecificLocalTime` (`kernel32`), the date-specific rule.
+#[cfg(windows)]
+fn local_offset_secs_from_utc(utc_secs: i64) -> Option<i64> {
+    /// `SYSTEMTIME` (`minwinbase.h`): eight consecutive `WORD`s.
+    type SystemTime = [u16; 8];
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        /// `BOOL SystemTimeToTzSpecificLocalTime(const TIME_ZONE_INFORMATION *,
+        /// const SYSTEMTIME *, LPSYSTEMTIME)` — `system` ABI; a null zone asks
+        /// for the host's current zone (the .NET `TimeZoneInfo.Local` rule).
+        fn SystemTimeToTzSpecificLocalTime(
+            time_zone: *const core::ffi::c_void,
+            universal: *const SystemTime,
+            local: *mut SystemTime,
+        ) -> i32;
+    }
+
+    let days = utc_secs.div_euclid(86_400);
+    let (year, month, day) = crate::season::civil_from_days(days);
+    if !(1..=9999).contains(&year) {
+        return None; // out of SYSTEMTIME's year range
+    }
+    let rem = utc_secs.rem_euclid(86_400);
+    let utc: SystemTime = [
+        year as u16,
+        month as u16,
+        0, // day of week: the API ignores it on input
+        day as u16,
+        (rem / 3600) as u16,
+        ((rem / 60) % 60) as u16,
+        (rem % 60) as u16,
+        0,
+    ];
+    let mut local: SystemTime = [0; 8];
+    // SAFETY: both pointers name live `SYSTEMTIME` buffers for the call; the
+    // API keeps no reference afterwards, and a null zone-info pointer is the
+    // documented "current time zone" request.
+    let ok = unsafe { SystemTimeToTzSpecificLocalTime(core::ptr::null(), &utc, &mut local) };
+    if ok == 0 || local[1] == 0 {
+        return None; // unreadable clock
+    }
+    let local_days = days_from_civil(i64::from(local[0]), u32::from(local[1]), u32::from(local[3]));
+    let local_secs = local_days * 86_400
+        + i64::from(local[4]) * 3600
+        + i64::from(local[5]) * 60
+        + i64::from(local[6]);
+    Some(local_secs - utc_secs)
+}
+
+/// Local UTC offset in seconds for a UTC unix second — POSIX `localtime_r`.
+#[cfg(unix)]
+fn local_offset_secs_from_utc(utc_secs: i64) -> Option<i64> {
+    /// POSIX `struct tm`, first nine `int` fields (the layout `localtime_r`
+    /// fills; the same prefix on glibc, musl, macOS and the BSDs). The trailing
+    /// slack absorbs the platform-specific `tm_gmtoff`/`tm_zone` tail.
+    #[repr(C)]
+    struct Tm {
+        tm_sec: i32,
+        tm_min: i32,
+        tm_hour: i32,
+        tm_mday: i32,
+        tm_mon: i32,
+        tm_year: i32,
+        tm_wday: i32,
+        tm_yday: i32,
+        tm_isdst: i32,
+        _tail: [u8; 32],
+    }
+
+    /// `time_t` width follows the target pointer width on every POSIX ABI.
+    #[cfg(target_pointer_width = "64")]
+    type TimeT = i64;
+    #[cfg(not(target_pointer_width = "64"))]
+    type TimeT = i32;
+
+    unsafe extern "C" {
+        /// `struct tm *localtime_r(const time_t *timep, struct tm *result);`
+        unsafe fn localtime_r(timep: *const TimeT, result: *mut Tm) -> *mut Tm;
+    }
+
+    let secs = utc_secs as TimeT;
+    let mut tm = Tm {
+        tm_sec: 0,
+        tm_min: 0,
+        tm_hour: 0,
+        tm_mday: 0,
+        tm_mon: 0,
+        tm_year: 0,
+        tm_wday: 0,
+        tm_yday: 0,
+        tm_isdst: 0,
+        _tail: [0; 32],
+    };
+    // SAFETY: `secs` is a live `time_t` and `tm` a live, correctly sized
+    // `struct tm` buffer; `localtime_r` keeps no pointer past the call.
+    let ret = unsafe { localtime_r(&secs, &mut tm) };
+    if ret.is_null() || (tm.tm_mon == 0 && tm.tm_mday == 0) {
+        return None;
+    }
+    let local_days =
+        days_from_civil(i64::from(tm.tm_year) + 1900, (tm.tm_mon + 1) as u32, tm.tm_mday as u32);
+    let local_secs = local_days * 86_400
+        + i64::from(tm.tm_hour) * 3600
+        + i64::from(tm.tm_min) * 60
+        + i64::from(tm.tm_sec);
+    Some(local_secs - utc_secs)
+}
+
+/// No local-time seam on this target: the documented UTC stand-in (0).
+#[cfg(not(any(windows, unix)))]
+fn local_offset_secs_from_utc(_utc_secs: i64) -> Option<i64> {
+    None
+}
+
 /// `File.GetLastWriteTimeUtc(path).ToBinary()` — the load-side fallbacks
 /// (`WorldFile.cs:321`, `Player.cs:55822`). `GetLastWriteTimeUtc` returns a
 /// Utc-kind DateTime, so the stamp carries bit 62. A pre-1970 mtime stays a
@@ -129,9 +268,18 @@ mod tests {
         assert_eq!(unix_to_ticks(0, 0), TICKS_AT_UNIX_EPOCH);
         // 999_999_999 ns = 9_999_999 ticks (the sub-100ns remainder drops).
         assert_eq!(unix_to_ticks(0, 999_999_999), TICKS_AT_UNIX_EPOCH + 9_999_999);
-        // The kind bits round-trip off, both Utc and a foreign Local stamp.
-        let local = TICKS_AT_UNIX_EPOCH | (0x8000_0000_0000_0000u64 as i64);
-        assert_eq!(from_binary_ticks(local), TICKS_AT_UNIX_EPOCH);
+        // The Utc / Unspecified kind bits round-trip off as stored ticks.
+        assert_eq!(
+            from_binary_ticks(TICKS_AT_UNIX_EPOCH | KIND_UTC),
+            TICKS_AT_UNIX_EPOCH
+        );
+        assert_eq!(from_binary_ticks(TICKS_AT_UNIX_EPOCH), TICKS_AT_UNIX_EPOCH);
+        // `DateTime.FromBinary`'s Local arm adds the host's local offset back.
+        let local = TICKS_AT_UNIX_EPOCH | KIND_LOCAL;
+        assert_eq!(
+            from_binary_ticks(local),
+            TICKS_AT_UNIX_EPOCH + local_offset_ticks(TICKS_AT_UNIX_EPOCH)
+        );
     }
 
     #[test]

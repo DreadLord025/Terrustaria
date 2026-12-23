@@ -46,7 +46,8 @@ pub struct ShopFlags {
     /// mech bosses and the martian invasion.
     pub life_max_400: bool,
     pub mana_max_200: bool,
-    pub coins_over_gold: bool,
+    /// The purse's copper total ≥ 1,000,000 (1 platinum, `Chest.cs:2739`).
+    pub coins_over_platinum: bool,
     pub party_girl_present: bool,
     pub downed_mech_any: bool,
     pub downed_mech_1: bool,
@@ -160,7 +161,9 @@ pub struct ShopFlags {
     pub halloween: bool,
     pub xmas: bool,
     /// W4-f39: `Main.tenthAnniversaryWorld && !Main.getGoodWorld` — the
-    /// Princess's anniversary block (`Chest.cs:3436-3468`). The port's
+    /// `SetupTravelShop` extra-slot branch (`Chest.cs:1303-1310`), NOT the
+    /// Princess's anniversary block (that gate is the bare
+    /// `Main.tenthAnniversaryWorld`, `Chest.cs:3439`). The port's
     /// `getGoodWorld` is the FOR_THE_WORTHY seed.
     pub anniversary_not_ftw: bool,
     /// `NPC.downedPirates` — the anniversary block's pirate-gated moon-phase
@@ -232,7 +235,7 @@ impl Default for ShopFlags {
             downed_boss3: false,
             life_max_400: false,
             mana_max_200: false,
-            coins_over_gold: false,
+            coins_over_platinum: false,
             party_girl_present: false,
             downed_mech_any: false,
             downed_mech_1: false,
@@ -511,9 +514,9 @@ pub enum StockWhen {
     LifeMax400,
     /// `statManaMax >= 200` (`:2709`) — the Mana Hair Dye row.
     ManaMax200,
-    /// The purse's copper total ≥ 1,000,000 (`:2743`) — the Money Hair
-    /// Dye row.
-    CoinsOverGold,
+    /// The purse's copper total ≥ 1,000,000 (1 platinum, `:2739`) — the
+    /// Money Hair Dye row.
+    CoinsOverPlatinum,
     /// The moon-phase/day parity pair (`:2747`): even phase + day OR odd
     /// phase + night — the Time Hair Dye row.
     MoonPhaseDayParity,
@@ -1247,7 +1250,7 @@ fn setup_shop_with_any(
             row(1979, StockWhen::Always),
             row(1977, StockWhen::LifeMax400),
             row(1978, StockWhen::ManaMax200),
-            row(1980, StockWhen::CoinsOverGold),
+            row(1980, StockWhen::CoinsOverPlatinum),
             row(1981, StockWhen::MoonPhaseDayParity),
             // `:2748-2752`: `player[myPlayer].team != 0 && Main.netMode == 1`
             // — the Team Hair Dye 1982 (multiplayer client only).
@@ -3164,7 +3167,7 @@ fn stock_gate(
             StockWhen::MoonPhaseOdd => moon_phase % 2 == 1,
             StockWhen::LifeMax400 => flags.life_max_400,
             StockWhen::ManaMax200 => flags.mana_max_200,
-            StockWhen::CoinsOverGold => flags.coins_over_gold,
+            StockWhen::CoinsOverPlatinum => flags.coins_over_platinum,
             StockWhen::MoonPhaseDayParity => (moon_phase % 2 == 0) == !flags.night,
             StockWhen::PartyGirlPresent => flags.party_girl_present,
             StockWhen::PartyIsUp => flags.party_is_up,
@@ -4174,7 +4177,7 @@ mod tests {
 
     #[test]
     fn the_merchant_stock_carries_the_base_rows() {
-        // `Chest.cs:1371-1483`: the day/easy-mode base stock (88/87/35/
+        // `Chest.cs:1367-1479`: the day/easy-mode base stock (88/87/35/
         // 1991/3509/3506/8/28/110/40/42/965/1786) + the gated rows.
         let stock = resolve_stock(1, &ShopFlags::default(), &[]);
         for id in [88, 87, 35, 1991, 3509, 3506, 8, 28, 110, 40, 42, 965, 1786] {
@@ -4360,7 +4363,7 @@ mod tests {
 
     #[test]
     fn the_reforge_cost_follows_the_inline_block() {
-        // `Main.cs:41584-41591`: the value × the stack (long), the Discount
+        // `Main.cs:42679-42685`: the value × the stack (long), the Discount
         // Card ×0.8 (double, truncate), × the mood (float, truncate), then the
         // integer /3 — 2000 copper at mood 1 = 666, the happiness 1.25 =
         // 833; the <1 → 1 clamp is the display only, so a value-0 item
@@ -4373,7 +4376,7 @@ mod tests {
 
     #[test]
     fn the_reforge_cost_discount_card_arm() {
-        // `Main.cs:41587-41590`: `num53 = (long)((double)num53 * 0.8)` runs
+        // `Main.cs:42680-42685`: `num56 = (long)((double)num56 * 0.8)` runs
         // BEFORE the mood multiply. 2000 → 1600 → /3 = 533 (not 666); at
         // mood 1.25 the float multiply truncates 1600×1.25 = 2000 → /3 = 666.
         assert_eq!(reforge_cost(2000, 1, 1.0, true), 533);
@@ -4397,7 +4400,7 @@ mod tests {
         assert!(resolve_stock(30, &ShopFlags::default(), &[]).is_empty());
     }
 
-    /// W4-f37 — the Stylist's hair-restyle charge (`Main.cs:43786-43799`):
+    /// W4-f37 — the Stylist's hair-restyle charge (`Main.cs:44934-44948`):
     /// the style +100000 / color +20000 adds, the Discount Card's f32 ×0.8
     /// truncation, the mood's float multiply truncating to int FIRST, then
     /// the banker's round of /10000 and the whole-gold snap.
@@ -4440,7 +4443,7 @@ mod tests {
     /// luck rolls, the main loop, the painting tail) and the output proves
     /// the bundle rows travel with their heads (`_AddToShop`'s tails) and the
     /// duplicate suppression holds across all 40 slots.
-    /// W4-d122 shop 1 — the Merchant (`Chest.cs:1371-1483`, the registry
+    /// W4-d122 shop 1 — the Merchant (`Chest.cs:1367-1479`, the registry
     /// `NPCInteractions.Shop(17, 1)`, `NPCInteractions.cs:488`): the FULL
     /// num order, every gate verbatim — the notTheBees block, the
     /// jungle-or-anniversary-bees arm, the happy-windy-day Pin Wheel, the
@@ -6005,7 +6008,7 @@ mod town5_tests {
 
     /// W4-d122 fifth round — the Stylist (case 18, `Chest.cs:2698-2790`):
     /// the Coins gate's row + the graveyard tail. The Money Hair Dye 1980
-    /// rides `num2 >= 1000000` (`:2743`, the 54-slot copper scan's total),
+    /// rides `num2 >= 1000000` (1 platinum, `:2739`, the coin scan's total),
     /// and the Pretty Mirror 5577 is the case's LAST row under
     /// `ZoneGraveyard` (`:2785-2788`), after the always-on 5104. Written,
     /// not run (code-only).
@@ -6014,12 +6017,12 @@ mod town5_tests {
         // Classic day phase 0: the two heads + the parity row + 5104.
         let base = resolve_stock_moon(18, &ShopFlags::default(), &[], 0);
         assert_eq!(base, vec![1990, 1979, 1981, 5104]);
-        assert!(!base.contains(&1980), "no Money Hair Dye below 1g");
+        assert!(!base.contains(&1980), "no Money Hair Dye below 1 platinum (1,000,000 copper)");
         assert!(!base.contains(&5577), "no Pretty Mirror outside the graveyard");
         // The Coins gate opens the 1980 row BETWEEN the mana row and the
-        // parity row (`:2743-2746`'s num slot).
+        // parity row (`:2739-2742`'s num slot).
         let rich = ShopFlags {
-            coins_over_gold: true,
+            coins_over_platinum: true,
             life_max_400: true,
             mana_max_200: true,
             ..Default::default()
@@ -6040,7 +6043,7 @@ mod town5_tests {
         let full = ShopFlags {
             life_max_400: true,
             mana_max_200: true,
-            coins_over_gold: true,
+            coins_over_platinum: true,
             party_girl_present: true,
             hard_mode: true,
             downed_mech_1: true,

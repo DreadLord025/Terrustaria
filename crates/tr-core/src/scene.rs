@@ -110,9 +110,14 @@ pub struct SceneMetrics {
     /// rides [`Self::zone_dungeon`]).
     pub zone_shimmer: bool,
     /// `metrics.PerspectivePlayer.shimmering` read by `SceneState`'s shimmer
-    /// visuals (`SceneState.cs:285`): buff 353's absorbed-shimmer state, not
+    /// visuals (`SceneState.cs:331`): buff 353's absorbed-shimmer state, not
     /// the raw `shimmerWet` pool contact.
     pub player_shimmering: bool,
+    /// `metrics.PerspectivePlayer.shimmerMonolithShader` (`SceneState.cs:331`):
+    /// set while the Shimmer Monolith (item 5347) is worn in a functional or
+    /// vanity slot (`Player.ApplyShader` `Player.cs:14357-14359`, cleared in
+    /// `ResetEffects` `:18569`). The scan driver fills it from the player.
+    pub shimmer_monolith_shader: bool,
     // — the M2-BUFF-5 auras (`SceneMetrics.ScanTiles`, `:380-411`) —
     /// `HasCampfire`: a `Campfires` tile (215) with `frameY < 36` (the lit
     /// frames) or tile 405 with `frameX < 54` (`:380-383, 396-399`).
@@ -159,6 +164,16 @@ pub struct SceneMetrics {
     /// `metrics.ZoneOverworldHeight` (`:673`): between the sky band and
     /// the surface.
     pub zone_overworld_height: bool,
+    /// `Main.invasionType` (`SceneState.cs:432`/`:456`/`:476`/`:500`): the
+    /// goblin/pirate/martian/frost-legion gate of the RGB peripheral probe.
+    /// Driver-filled; 0 = none.
+    pub invasion_type: i32,
+    /// `DD2Event.Ongoing` (`SceneState.cs:496`): the Old One's Army gate of
+    /// the RGB peripheral probe. Driver-filled.
+    pub dd2_event_ongoing: bool,
+    /// `NPC.IsDeerclopsHostile()` (`NPC.cs:44487-44509`) for the Deerclops
+    /// row of the RGB peripheral probe (`SceneState.cs:492`). Driver-filled.
+    pub deerclops_hostile: bool,
     /// `metrics.BelowSurface` (`:674`): the centre is under the surface.
     pub below_surface: bool,
     /// `metrics.ZoneDirtLayerHeight` (`:675`).
@@ -491,7 +506,7 @@ pub fn tile_is_visible(
     true
 }
 
-/// `Main.WallLightAt(i, j, showInvisibleWalls)` (`Main.cs:55169-55181`),
+/// `Main.WallLightAt(i, j, showInvisibleWalls)` (`Main.cs:56664-56681`),
 /// verbatim: a `Main.wallLight[wall]` wall always lights the background
 /// cell; otherwise a HIDDEN Echo-coated wall counts as light (the
 /// `!showInvisibleWalls → return tile.invisibleWall()` arm — the coating
@@ -510,13 +525,13 @@ pub fn wall_light_at(wall_is_light: bool, invisible_wall: bool, show_invisible: 
     true
 }
 
-/// `Main.wallDungeon` (`Main.cs:10596-10607`): the brick/background walls
+/// `Main.wallDungeon` (`Main.cs:10882-10892`): the brick/background walls
 /// the dungeon zone requires behind the scan centre.
 pub fn is_dungeon_wall(wall: u16) -> bool {
     matches!(wall, 7 | 8 | 9 | 94..=99)
 }
 
-/// `SceneMetrics.SnowTileThreshold` (`SceneMetrics.cs:154-163`): the skyblock
+/// `SceneMetrics.SnowTileThreshold` (`SceneMetrics.cs:154-164`): the skyblock
 /// low-tiles flag picks 300 (`SnowTileSkyblockThreshold`) over the normal 1500.
 /// `WorldGen.Skyblock.lowTiles` rides `World.skyblock_low_tiles`.
 /// (g67 `f8c4b659` fold, research/134 R5.)
@@ -538,7 +553,7 @@ pub fn desert_tile_threshold(skyblock_low_tiles: bool) -> i32 {
     }
 }
 
-/// `SceneMetrics.IsValidForOreFinder` (`SceneMetrics.cs:888-903`): the metal
+/// `SceneMetrics.IsValidForOreFinder` (`SceneMetrics.cs:895-910`): the metal
 /// detector skips the frame variants that are not the ore itself — tile 227's
 /// placed-metal frames 272..=374 and tile 129's crystal shard frames 324+.
 pub fn is_valid_for_ore_finder(tile: &crate::tile::Tile) -> bool {
@@ -550,7 +565,16 @@ pub fn is_valid_for_ore_finder(tile: &crate::tile::Tile) -> bool {
 }
 
 impl SceneMetrics {
-    /// `SceneMetrics.WithinRangeOfNPC` (`SceneMetrics.cs:905-913`): the
+    /// `SceneMetrics.AnyNPCs` (`SceneMetrics.cs:317-320`):
+    /// `ClosestNPCPosition[type] != Vector2.Zero` — any active NPC of that
+    /// type seen by `ScanNPCPositions`.
+    pub fn any_npcs(&self, npc_type: usize) -> bool {
+        self.closest_npc_position
+            .get(npc_type)
+            .is_some_and(|&pos| pos != [0.0, 0.0])
+    }
+
+    /// `SceneMetrics.WithinRangeOfNPC` (`SceneMetrics.cs:912-920`): the
     /// nearest active NPC of `npc_type` (stored in world pixels) within
     /// `range` of the scan centre.
     pub fn within_range_of_npc(&self, npc_type: usize, range: f64) -> bool {
@@ -612,6 +636,7 @@ impl SceneMetrics {
             underground_for_shimmering: false,
             zone_shimmer: false,
             player_shimmering: false,
+            shimmer_monolith_shader: false,
             tile_counts: vec![0; TILE_COUNT],
             ocean_sand_tile_count: 0,
             sand_tile_count: 0,
@@ -656,6 +681,9 @@ impl SceneMetrics {
             zone_dungeon: false,
             zone_sky_height: false,
             zone_overworld_height: false,
+            invasion_type: 0,
+            dd2_event_ongoing: false,
+            deerclops_hostile: false,
             below_surface: false,
             zone_dirt_layer_height: false,
             zone_rock_layer_height: false,
@@ -778,52 +806,52 @@ impl SceneMetrics {
     }
 
     /// `metrics.EnoughTilesForGraveyard` (`SceneMetrics.cs:272`; threshold
-    /// `GraveyardTileThreshold`, `:941`).
+    /// `GraveyardTileThreshold`, `:64`).
     pub fn enough_tiles_for_graveyard(&self) -> bool {
         self.graveyard_tile_count >= thresholds::GRAVEYARD_TILE
     }
 
-    /// `metrics.EnoughTilesForJungle` (`SceneMetrics.cs:251`).
+    /// `metrics.EnoughTilesForJungle` (`SceneMetrics.cs:254`).
     pub fn enough_tiles_for_jungle(&self) -> bool {
         self.jungle_tile_count >= thresholds::JUNGLE_TILE
     }
 
-    /// `metrics.EnoughTilesForHallow` (`SceneMetrics.cs:253`).
+    /// `metrics.EnoughTilesForHallow` (`SceneMetrics.cs:256`).
     pub fn enough_tiles_for_hallow(&self) -> bool {
         self.holy_tile_count >= thresholds::HALLOW_TILE
     }
 
-    /// `metrics.EnoughTilesForCorruption` (`SceneMetrics.cs:265`).
+    /// `metrics.EnoughTilesForCorruption` (`SceneMetrics.cs:264`).
     pub fn enough_tiles_for_corruption(&self) -> bool {
         self.evil_tile_count >= thresholds::CORRUPTION_TILE
     }
 
-    /// `metrics.EnoughTilesForCrimson` (`SceneMetrics.cs:267`).
+    /// `metrics.EnoughTilesForCrimson` (`SceneMetrics.cs:266`).
     pub fn enough_tiles_for_crimson(&self) -> bool {
         self.blood_tile_count >= thresholds::CRIMSON_TILE
     }
 
-    /// `metrics.EnoughTilesForShimmer` (`SceneMetrics.cs:249`): the type-3
+    /// `metrics.EnoughTilesForShimmer` (`SceneMetrics.cs:252`): the type-3
     /// liquid cells in the window (the scan's liquid counting feeds it).
     pub fn enough_tiles_for_shimmer(&self) -> bool {
         self.shimmer_tile_count >= thresholds::SHIMMER_TILE
     }
 
-    /// `metrics.EnoughTilesForGlowingMushroom` (`SceneMetrics.cs:257`).
+    /// `metrics.EnoughTilesForGlowingMushroom` (`SceneMetrics.cs:260`).
     pub fn enough_tiles_for_glowing_mushroom(&self) -> bool {
         self.mushroom_tile_count >= thresholds::MUSHROOM_TILE
     }
 
-    /// `SceneMetrics.AggregateTileCounts` (`SceneMetrics.cs:573-660`).
+    /// `SceneMetrics.AggregateTileCounts` (`SceneMetrics.cs:586-666`).
     /// The `HasGardenGnome` marker landed with W4-e26 (the luck input); the
-    /// `infectedSeed ×3` sunflower scaling (`:581-585`) and the remixWorld
-    /// id-set branch (`:598-608`) read the driver-copied world flags.
+    /// `infectedSeed ×3` sunflower scaling (`:588-592`) and the remixWorld
+    /// id-set branch (`:605-616`) read the driver-copied world flags.
     pub fn aggregate_tile_counts(&mut self) {
-        // `num = -10` (`:581`), tripled to `-30` on the infection seed
-        // (`:582-585`): each sunflower counts as −10 evil/blood tiles
+        // `num = -10` (`:588`), tripled to `-30` on the infection seed
+        // (`:589-592`): each sunflower counts as −10 evil/blood tiles
         // (vanilla's sunflower suppression).
         let sunflower_term: i32 = self.count(27) * if self.infected_seed { -30 } else { -10 };
-        // `SceneMetrics.cs:589`:
+        // `SceneMetrics.cs:603`:
         self.holy_tile_count = self.count(109)
             + self.count(492)
             + self.count(110)
@@ -833,7 +861,7 @@ impl SceneMetrics {
             + self.count(164)
             + self.count(403)
             + self.count(402);
-        // `SceneMetrics.cs:590`:
+        // `SceneMetrics.cs:604`:
         self.snow_tile_count = self.count(147)
             + self.count(148)
             + self.count(161)
@@ -841,7 +869,7 @@ impl SceneMetrics {
             + self.count(164)
             + self.count(163)
             + self.count(200);
-        // `SceneMetrics.cs:598-608`: the remix branch drops 226 from the
+        // `SceneMetrics.cs:605-616`: the remix branch drops 226 from the
         // jungle set and adds the remix-only 474 (evil) / 195 (blood) tiles;
         // the non-remix branch keeps 226.
         if self.remix_world {
@@ -897,12 +925,12 @@ impl SceneMetrics {
                 + self.count(352)
                 + sunflower_term;
         }
-        // `SceneMetrics.cs:610`: the glowing-mushroom block set.
+        // `SceneMetrics.cs:617`: the glowing-mushroom block set.
         self.mushroom_tile_count =
             self.count(70) + self.count(71) + self.count(72) + self.count(528);
-        // `SceneMetrics.cs:595`: `HoneyBlockCount = _tileCounts[229]`.
+        // `SceneMetrics.cs:602`: `HoneyBlockCount = _tileCounts[229]`.
         self.honey_block_count = self.count(229);
-        // `SceneMetrics.cs:611-612`:
+        // `SceneMetrics.cs:618-619`:
         self.meteor_tile_count = self.count(37);
         self.dungeon_tile_count = self.count(41)
             + self.count(43)
@@ -910,7 +938,7 @@ impl SceneMetrics {
             + self.count(481)
             + self.count(482)
             + self.count(483);
-        // `SceneMetrics.cs:625`:
+        // `SceneMetrics.cs:620`:
         self.sand_tile_count = self.count(53)
             + self.count(112)
             + self.count(116)
@@ -923,9 +951,9 @@ impl SceneMetrics {
             + self.count(400)
             + self.count(403)
             + self.count(401);
-        // `SceneMetrics.cs:615-624`: tombstones minus half the sunflowers
+        // `SceneMetrics.cs:622-631`: tombstones minus half the sunflowers
         // (integer division), floored at zero; `HasSunflower` rides the same
-        // counts (`:617-624`) — any tile 27 raises it, a graveyard above
+        // counts (`:622-631`) — any tile 27 raises it, a graveyard above
         // `GraveyardTileMin` (16) cancels it.
         self.graveyard_tile_count = self.count(85) - self.count(27) / 2;
         self.has_sunflower = self.count(27) > 0;
@@ -935,17 +963,17 @@ impl SceneMetrics {
         if self.graveyard_tile_count > thresholds::GRAVEYARD_TILE_MIN {
             self.has_sunflower = false;
         }
-        // `SceneMetrics.cs:590-593`: any garden gnome (tile 567) in the
+        // `SceneMetrics.cs:597-600`: any garden gnome (tile 567) in the
         // window raises the marker — no graveyard cancel (that is the
         // sunflower's rule only). W4-e26: the luck +0.2 input.
         self.has_garden_gnome = self.count(567) > 0;
-        // `SceneMetrics.cs:629-639`: clamp each sum at zero before the
+        // `SceneMetrics.cs:636-647`: clamp each sum at zero before the
         // cross-subtraction.
         self.holy_tile_count = self.holy_tile_count.max(0);
         self.evil_tile_count = self.evil_tile_count.max(0);
         self.blood_tile_count = self.blood_tile_count.max(0);
-        // `SceneMetrics.cs:645-653`: the holy/evil/blood cross-subtraction, in
-        // the original order, then clamp again (`:655-664`).
+        // `SceneMetrics.cs:648-652`: the holy/evil/blood cross-subtraction, in
+        // the original order, then clamp again (`:653-664`).
         let holy_before = self.holy_tile_count;
         self.holy_tile_count -= self.evil_tile_count;
         self.holy_tile_count -= self.blood_tile_count;
@@ -954,15 +982,15 @@ impl SceneMetrics {
         self.holy_tile_count = self.holy_tile_count.max(0);
         self.evil_tile_count = self.evil_tile_count.max(0);
         self.blood_tile_count = self.blood_tile_count.max(0);
-        // `SceneMetrics.cs:658`: `Math.Max(0, SandTileCount - OceanSandTileCount)`.
+        // `SceneMetrics.cs:665`: `Math.Max(0, SandTileCount - OceanSandTileCount)`.
         self.desert_sand_tile_count = (self.sand_tile_count - self.ocean_sand_tile_count).max(0);
     }
 
-    /// `SceneMetrics.ScanOnScreenTiles` (`SceneMetrics.cs:450-577`): the
+    /// `SceneMetrics.ScanOnScreenTiles` (`SceneMetrics.cs:453-584`): the
     /// visual-area pass — the clock, the music box, the fountain colour and
     /// the monolith states. `area` is the C#'s `visualScanArea` as
     /// `(left, top, right, bottom)` in tiles, already inflated by 28
-    /// (`Main.cs:62536-62537`); the C# re-clamps it to the world here.
+    /// (`Main.cs:64247-64248`); the C# re-clamps it to the world here.
     pub fn scan_on_screen_tiles(&mut self, world: &World, area: (i32, i32, i32, i32)) {
         // `WorldUtils.ClampToWorld` (`WorldBuilding/WorldUtils.cs:9-14`, fluff 0).
         let left = area.0.clamp(0, world.width);
@@ -974,16 +1002,16 @@ impl SceneMetrics {
                 let Some(tile) = world.tile(x, y) else {
                     continue;
                 };
-                // `:458-461`: absent or inactive tiles are skipped.
+                // `:460-464`: absent or inactive tiles are skipped.
                 if !tile.active() {
                     continue;
                 }
-                // `:462-465`.
+                // `:465-468`.
                 if tile.kind == 104 {
                     self.has_clock = true;
                 }
                 match tile.kind {
-                    // `:468-481`: the music box — `frameY / 36` is the track,
+                    // `:471-484`: the music box — `frameY / 36` is the track,
                     // 100 the silent box.
                     139 => {
                         if tile.frame_x >= 36 {
@@ -995,7 +1023,7 @@ impl SceneMetrics {
                             }
                         }
                     }
-                    // `:482-522`: the fountain colour, keyed on the frame
+                    // `:485-525`: the fountain colour, keyed on the frame
                     // column (`frameX / 36`) of the flowing frame.
                     207 => {
                         if tile.frame_y >= 72 {
@@ -1014,7 +1042,7 @@ impl SceneMetrics {
                             };
                         }
                     }
-                    // `:523-534`: the four pillar monoliths share tile 410
+                    // `:526-538`: the four pillar monoliths share tile 410
                     // (`frameX / 36` picks one), the Moon Lord's is 509.
                     410 => {
                         if tile.frame_y >= 56 {
@@ -1026,7 +1054,7 @@ impl SceneMetrics {
                             self.active_monolith_type = 4;
                         }
                     }
-                    // `:535-573`: the six single-purpose monoliths.
+                    // `:539-580`: the six single-purpose monoliths.
                     480 => {
                         self.blood_moon_monolith = self.blood_moon_monolith || tile.frame_y >= 54
                     }
@@ -1049,15 +1077,15 @@ impl SceneMetrics {
         self.tile_counts[id as usize] as i32
     }
 
-    /// `SceneMetrics.UpdateOreFinder` (`SceneMetrics.cs:867-886`): keep the
+    /// `SceneMetrics.UpdateOreFinder` (`SceneMetrics.cs:874-893`): keep the
     /// highest-priority ore, nearest first. Called from `ScanTiles` per active
-    /// tile (`:445`), so the position rides the scan window.
+    /// tile (`:448`), so the position rides the scan window.
     pub fn update_ore_finder(&mut self, pos: (i32, i32), tile: &crate::tile::Tile) {
         let priority = crate::tiledata::ORE_FINDER_PRIORITY[tile.kind as usize];
         if priority <= 0 {
             return;
         }
-        // `num2` = the standing winner's priority, -1 when none (`:874`).
+        // `num2` = the standing winner's priority, -1 when none (`:881`).
         let best = if self.best_ore_type < 0 {
             -1
         } else {
@@ -1162,10 +1190,10 @@ impl SceneMetrics {
         // downstream consumers: `Rain.MakeRain`'s `!ZoneRain` early-out
         // (`Rain.cs:32`, `rain.rs::spawn`) stops rain DROP spawns in the
         // storm zone, and the rain ambience cue's `ZoneRain && !ZoneSnow`
-        // gate (`Main.cs:11554`) fades track 28 out; the blizzard pair
+        // gate (`Main.cs:11857`) fades track 28 out; the blizzard pair
         // (`SceneState.cs:78`) needs ZoneRain too. `Main.raining` itself
         // stays up — the event keeps draining its rainTime through the
-        // storm (`Main.cs:64874`), and the rain resumes when the storm's
+        // storm (`Main.cs:66710`), and the rain resumes when the storm's
         // zone gate drops.
         // `SceneMetrics.cs:705`:
         self.zone_rain = raining && self.surface_atmospherics;
@@ -1202,11 +1230,11 @@ impl SceneMetrics {
             .tile(self.tile_center.0, self.tile_center.1)
             .map(|t| t.wall)
             .unwrap_or(0);
-        self.zone_lihzhard_temple = wall == 87; // `:694`
-        self.zone_granite = wall == 184 || wall == 180; // `:695`
-        self.zone_marble = wall == 183 || wall == 178; // `:696`
-        self.zone_hive = wall == 108 || wall == 86; // `:697`
-        self.zone_gem_cave = (48..=53).contains(&wall); // `:698`
+        self.zone_lihzhard_temple = wall == 87; // `:693`
+        self.zone_granite = wall == 184 || wall == 180; // `:694`
+        self.zone_marble = wall == 183 || wall == 178; // `:695`
+        self.zone_hive = wall == 108 || wall == 86; // `:696`
+        self.zone_gem_cave = (48..=53).contains(&wall); // `:697`
 
         // `:699`: the desert zone + under the surface + a sandstone wall
         // (the conversion sets + 223) + no house wall (`Main.wallHouse`,
@@ -1235,7 +1263,7 @@ impl SceneMetrics {
         }
         let (x, y) = self.tile_center;
         let mut flags = DualDungeonZoneFlags::default();
-        // `:712`: `for (i = 0; i < 300 && (!CanScan || !ScanZonesFor); i++)`.
+        // `:719`: `for (i = 0; i < 300 && (!CanScan || !ScanZonesFor); i++)`.
         // `CanScan` short-circuits `ScanZonesFor`, so the row only scans when
         // its first cell is a solid, non-boulder, non-plate tile.
         let mut i = 0;
@@ -1249,7 +1277,7 @@ impl SceneMetrics {
             i += 1;
         }
         let wall = world.tile(x, y).map(|t| t.wall).unwrap_or(0);
-        // `:715`: `ZoneDungeon = f.ZoneDungeon && Main.wallDungeon[wall]`.
+        // `:722`: `ZoneDungeon = f.ZoneDungeon && Main.wallDungeon[wall]`.
         self.zone_dungeon = flags.zone_dungeon && is_dungeon_wall(wall);
         self.zone_snow = flags.zone_snow;
         self.zone_glowshroom = flags.zone_glowshroom;
@@ -1258,7 +1286,7 @@ impl SceneMetrics {
         self.zone_jungle = flags.zone_jungle;
         self.zone_hallow = flags.zone_hallow;
         self.zone_lihzhard_temple = flags.zone_lihzhard_temple;
-        // `:723`: the desert wall triple gate + no house wall (the FULL
+        // `:730`: the desert wall triple gate + no house wall (the FULL
         // `Main.wallHouse` table via `crate::edit::wall_house`).
         self.zone_underground_desert = flags.zone_underground_desert
             && (SANDSTONE_WALLS.contains(&wall)
@@ -1428,22 +1456,21 @@ fn dual_dungeon_scan_zones(
     result
 }
 
-/// `DungeonGenerationStyles.Cavern.BrickWallType` (`DungeonGenerationStyles.cs:313`).
+/// `DungeonGenerationStyles.Cavern.BrickWallType` (`DungeonGenerationStyles.cs:192`).
 const CAVERN_BRICK_WALL: u16 = 349;
-/// `DungeonGenerationStyles.Temple.BrickWallType` (`:765`).
+/// `DungeonGenerationStyles.Temple.BrickWallType` (`:646`).
 const TEMPLE_BRICK_WALL: u16 = 87;
-/// `WallID.Sets.DualDungeonsJungleBiomeWalls` (`WallID.cs:87`):
+/// `WallID.Sets.DualDungeonsJungleBiomeWalls` (`WallID.cs:38`):
 /// `CreateBoolSet(64, 204, 205, 206, 207, 15)`.
 const DUAL_DUNGEONS_JUNGLE_WALLS: [u16; 6] = [64, 204, 205, 206, 207, 15];
 
 // `Main.wallHouse` is the FULL 279-id table; it lives in one place,
 // [`crate::edit::wall_house`], and the underground-desert zone (here and in
-// the dual-dungeons rescan) refuses those walls through it. `Main.cs:9741-9789`
-// + `:10353-10577`.
+// the dual-dungeons rescan) refuses those walls through it. `Main.cs:10027-10863`.
 
-/// `WallID.Sets.Conversion.Sandstone` (`WallID.cs:42`).
+/// `WallID.Sets.Conversion.Sandstone` (`WallID.cs:21`).
 const SANDSTONE_WALLS: [u16; 8] = [187, 220, 222, 221, 275, 308, 310, 309];
-/// `WallID.Sets.Conversion.HardenedSand` (`WallID.cs:43`).
+/// `WallID.Sets.Conversion.HardenedSand` (`WallID.cs:23`).
 const HARDENED_SAND_WALLS: [u16; 8] = [216, 217, 219, 218, 304, 305, 307, 306];
 
 // W4-d129 census witnesses (written-not-run, code-only lane): the
@@ -1506,7 +1533,7 @@ mod s1_l_1_zone_tests {
 
     #[test]
     fn the_wall_zones_follow_scene_metrics_694_699() {
-        // `SceneMetrics.cs:694-699`: the centre tile's wall picks the
+        // `SceneMetrics.cs:693-699`: the centre tile's wall picks the
         // temple/granite/marble/hive/gem-cave zones.
         let mut w = World::new("t".into(), 200, 200);
         let (tx, ty) = (100i32, 100i32);
@@ -1568,7 +1595,7 @@ mod s1_l_1_zone_tests {
 
     #[test]
     fn the_candle_zones_follow_the_counters() {
-        // `SceneMetrics.cs:706-708`.
+        // `SceneMetrics.cs:713-715`.
         let mut m = metrics_at(50);
         m.calculate_zones(100.0, 400, 200.0, 1000, 500, false, false);
         assert!(!m.zone_water_candle);
@@ -1597,7 +1624,7 @@ mod s1_l_1_zone_tests {
             "Player.ZoneGlowshroom copies SceneMetrics.ZoneGlowshroom (Player.cs:16809)"
         );
 
-        // `SceneMetrics.cs:716-724`: the dual-dungeon rescan overwrites the
+        // `SceneMetrics.cs:716-731`: the dual-dungeon rescan overwrites the
         // tile-derived flag; `zones()` reads the stored field, not a recompute.
         let mut w = World::new("t".into(), 200, 200);
         w.micro_seeds
@@ -1622,9 +1649,9 @@ mod s1_l_1_zone_tests {
     }
 }
 
-/// `WorldGen.oceanDepths` (`WorldGen.cs:…`): the beach bands at the world's
+/// `WorldGen.oceanDepths` (`WorldGen.cs:10989-11000`): the beach bands at the world's
 /// left/right edges, above `oceanLevel` = `(worldSurface + rockLayer)/2 + 40`
-/// (`WorldGen.cs:4447`). `WorldGen.beachDistance` = 380 (`WorldGen.cs:86914`).
+/// (`WorldGen.cs:4351`). `WorldGen.beachDistance` = 380 (`WorldGen.cs:4058`).
 pub fn ocean_depths(world_surface: f64, rock_layer: f64, x: i32, max_tiles_x: i32, y: i32) -> bool {
     const BEACH_DISTANCE: i32 = 380;
     let ocean_level = (world_surface + rock_layer) / 2.0 + 40.0;
@@ -1634,7 +1661,7 @@ pub fn ocean_depths(world_surface: f64, rock_layer: f64, x: i32, max_tiles_x: i3
     x < BEACH_DISTANCE || x > max_tiles_x - BEACH_DISTANCE
 }
 
-/// `TileID.Sets.isDesertBiomeSand` (`TileID.cs:501`): the sands that count as
+/// `TileID.Sets.isDesertBiomeSand` (`TileID.cs:189`): the sands that count as
 /// ocean/desert sand.
 pub fn is_desert_biome_sand(kind: u16) -> bool {
     matches!(kind, 53 | 397 | 396 | 400 | 403 | 401)
@@ -1853,7 +1880,7 @@ impl Sandstorm {
     }
 }
 
-/// `Utils.CenteredRectangle(center, size).Contains(point)` (`Utils.cs:952`) in
+/// `Utils.CenteredRectangle(center, size).Contains(point)` (`Utils.cs:961`) in
 /// the form the Moonlord draw gates use: `half` are the rect's half extents,
 /// and the containment is left/top-inclusive, right/bottom-exclusive on the
 /// truncated point (`(int)(center - size/2)`, `(int)size`).
@@ -1908,7 +1935,7 @@ impl MoonlordPiece {
     /// rect is NOT divided by the world zoom (it lives in world pixels, like
     /// `screenPosition`). `centre` is the port's view centre in world pixels.
     /// `Rectangle.Contains(Point)` truncates `position` toward zero and is
-    /// left/top-inclusive but right/bottom-exclusive (`Utils.cs:952`, XNA
+    /// left/top-inclusive but right/bottom-exclusive (`Utils.cs:961`, XNA
     /// `Rectangle.Contains`).
     pub fn in_draw_range(&self, centre: [f32; 2], screen: [f32; 2], _zoom: f32) -> bool {
         let half = [screen[0] * 0.5 + 500.0, screen[1] * 0.5 + 500.0];
@@ -1972,7 +1999,7 @@ impl MoonlordExplosion {
 }
 
 /// The `DangerousDungeonCurse` tier ladder
-/// (`DualDungeonUnbreakableWallTiers.cs:7-29`).
+/// (`DualDungeonUnbreakableWallTiers.cs:5-15`).
 pub mod curse_tiers {
     pub const EARLY_GAME: i32 = 0;
     pub const EVIL_BOSS: i32 = 1;
@@ -1983,7 +2010,7 @@ pub mod curse_tiers {
 }
 
 /// `DangerousDungeonCurse.GetProgressPlayerNeedsToMatch`
-/// (`DangerousDungeonCurse.cs:5-27`): the tier the player's own zones demand.
+/// (`DangerousDungeonCurse.cs:7-30`): the tier the player's own zones demand.
 pub fn curse_progress_needed(
     zone_lihzahrd_temple: bool,
     zone_hallow: bool,
@@ -2036,9 +2063,9 @@ pub fn curse_progress_safely(
     curse_tiers::EARLY_GAME
 }
 
-/// `UnbreakableWallScan.ScanDistance` (`UnbreakableWallScan.cs:88`).
+/// `UnbreakableWallScan.ScanDistance` (`UnbreakableWallScan.cs:30`).
 const UNBREAKABLE_SCAN_DISTANCE: i32 = 250;
-/// `UnbreakableWallScan.Directions` (`:89-99`): the 8 rays, clockwise from +X.
+/// `UnbreakableWallScan.Directions` (`:32-42`): the 8 rays, clockwise from +X.
 const UNBREAKABLE_SCAN_DIRECTIONS: [(i32, i32); 8] = [
     (1, 0),
     (1, 1),
@@ -2050,7 +2077,7 @@ const UNBREAKABLE_SCAN_DIRECTIONS: [(i32, i32); 8] = [
     (1, -1),
 ];
 
-/// `UnbreakableWallScan.InsideUnbreakableWalls` (`:39-59`): every 45° sector
+/// `UnbreakableWallScan.InsideUnbreakableWalls` (`:50-69`): every 45° sector
 /// must see the unbreakable wall (350) with a paint id >= 16 within 250 tiles.
 pub fn inside_unbreakable_walls(world: &World, tx: i32, ty: i32) -> bool {
     let mut num = 0u8;
@@ -2059,7 +2086,7 @@ pub fn inside_unbreakable_walls(world: &World, tx: i32, ty: i32) -> bool {
             num |= 1 << i;
         }
     }
-    // `:50-57`: eight rotations of the low 5 bits; any empty 5-sector window
+    // `:60-67`: eight rotations of the low 5 bits; any empty 5-sector window
     // fails.
     for _ in 0..UNBREAKABLE_SCAN_DIRECTIONS.len() {
         if num & 0x1f == 0 {
@@ -2070,7 +2097,7 @@ pub fn inside_unbreakable_walls(world: &World, tx: i32, ty: i32) -> bool {
     true
 }
 
-/// `UnbreakableWallScan.LineScan` (`:61-84`): walk the ray out to 250 tiles.
+/// `UnbreakableWallScan.LineScan` (`:71-94`): walk the ray out to 250 tiles.
 fn unbreakable_line_scan(world: &World, mut x: i32, mut y: i32, dx: i32, dy: i32) -> bool {
     for _ in 0..UNBREAKABLE_SCAN_DISTANCE {
         let Some(tile) = world.tile(x, y) else {
@@ -2133,13 +2160,12 @@ pub struct SceneState {
     pub skip_transitions: bool,
     /// `ScreenObstruction.screenObstruction` (`ScreenObstruction.cs:11`).
     pub screen_obstruction: f32,
-    /// `ScreenObstruction.lastSpeed` (`:9`; the static ctor `:72` sets 0.1).
+    /// `ScreenObstruction.lastSpeed` (`:9`, initialised to 0.1).
     pub obstruction_last_speed: f32,
     /// `ScreenDarkness.screenObstruction` (`ScreenDarkness.cs:8`).
     pub screen_darkness: f32,
-    /// `ScreenDarkness.frontColor` (`:10`; the static ctor `:54` is
-    /// `Color(0, 0, 120)`), straight r,g,b,a floats — a writer's `* 0.3f`
-    /// bake is already folded in.
+    /// `ScreenDarkness.frontColor` (`:10` is `Color(0, 0, 120)`), straight
+    /// r,g,b,a floats — a writer's `* 0.3f` bake is already folded in.
     pub screen_darkness_front: [f32; 4],
     /// `MoonlordDeathDrama.whitening` (`MoonlordDeathDrama.cs:151`).
     pub moonlord_whitening: f32,
@@ -2154,7 +2180,7 @@ pub struct SceneState {
     /// `Main.bloodMoon` — the only M1 reader is the phase-3 BloodMoon filter;
     /// set through [`SceneState::force`].
     pub blood_moon: bool,
-    /// `Main.getGoodWorld` (`SceneState.cs:261`): the FTW seed flag
+    /// `Main.getGoodWorld` (`SceneState.cs:307`): the FTW seed flag
     /// (`SeedFlags::FOR_THE_WORTHY`), fed by the scene-scan glue each frame.
     /// Gates the `UpdateLightDecay` 0.6/0.88/0.94 arms.
     pub for_the_worthy: bool,
@@ -2164,12 +2190,19 @@ pub struct SceneState {
     /// The `TR_GRAVEYARD` pin: when set, `update` holds the intensity instead
     /// of fading it toward the tile-derived target.
     pub forced_graveyard: Option<f32>,
+    /// `CommonConditions.Boss.HighestTierBossOrEvent` — the tier ladder
+    /// `SceneState.UpdateRGBPeriheralProbe` (`SceneState.cs:420-517`) computes
+    /// every tick from the scanned NPCs, `Main.invasionType` and
+    /// `DD2Event.Ongoing` (the RGB/Chroma boss condition consumer is not
+    /// ported yet; this is the computed value it will read).
+    pub highest_tier_boss_or_event: i32,
 }
 
 impl SceneState {
-    /// `SceneState.Reset` (`SceneState.cs:44-54`).
+    /// `SceneState.Reset` (`SceneState.cs:49-59`).
     pub fn new() -> Self {
         let mut state = Self {
+            highest_tier_boss_or_event: 0,
             air_light_decay: 1.0,
             solid_light_decay: 1.0,
             outside_weather_effect_intensity: 1.0,
@@ -2201,7 +2234,7 @@ impl SceneState {
         state
     }
 
-    /// `SceneState.Reset` (`SceneState.cs:44-54`); the graveyard intensity is
+    /// `SceneState.Reset` (`SceneState.cs:49-59`); the graveyard intensity is
     /// zeroed with the world (`Main.cs:19860`). The TR_ pins clear too — the
     /// per-frame env glue (`scene_scan::apply_scene_forces_from_env`) re-applies
     /// them on the next tick.
@@ -2213,7 +2246,7 @@ impl SceneState {
         self.graveyard_visual_intensity = 0.0;
         self.deerclops_blizzard_smoothed = 0.0;
         self.blizzard_sound_volume = 0.0;
-        // `SceneState.cs:53`: `_shimmerBrightenDelay = 0f`.
+        // `SceneState.cs:57`: `_shimmerBrightenDelay = 0f`.
         self.shimmer_brighten_delay = 0.0;
         // The world-init clears (`Main.cs:66771-66772`) — not part of
         // `SceneState.Reset`, but the port's reset is the world-reload seam,
@@ -2227,16 +2260,19 @@ impl SceneState {
         self.forced_graveyard = None;
     }
 
-    /// `SceneState.Update` (`SceneState.cs:56-62`), tr-core subset: the
-    /// graveyard intensity fade, the light decays and the outside-weather
-    /// intensity backing; then `skip_transitions = false` (`:62`). (The vanilla
-    /// body also drives the filter params and the map capture — the filter
-    /// driver is phase 3, the map capture already lives in `tr-core/map`.)
+    /// `SceneState.Update` (`SceneState.cs:61-66`), tr-core subset: the
+    /// RGB peripheral probe, the graveyard intensity fade, the light decays
+    /// and the outside-weather intensity backing; then `skip_transitions =
+    /// false` (`:65`). (The vanilla body also drives the filter params and the
+    /// map capture — the filter driver is phase 3, the map capture already
+    /// lives in `tr-core/map`.)
     pub fn update(&mut self, metrics: &SceneMetrics) {
         let skip = self.skip_transitions;
-        // `SceneState.cs:76` → `UpdateShimmer` (`:283-309`).
+        // `SceneState.cs:95` → `UpdateRGBPeriheralProbe` (`:420-517`).
+        self.update_rgb_periheral_probe(metrics);
+        // `SceneState.cs:97` → `UpdateShimmer` (`:329-355`).
         self.update_shimmer(metrics);
-        // `SceneState.cs:72` → `UpdateGraveyard` (`:368-371`): fade toward the
+        // `SceneState.cs:96` → `UpdateGraveyard` (`:414-418`): fade toward the
         // count-derived 0..1 target (0.02/tick in, 0.1/tick out).
         let target = get_lerp_value(
             thresholds::GRAVEYARD_TILE_MIN as f32,
@@ -2255,9 +2291,9 @@ impl SceneState {
                 0.1,
             ),
         }
-        // `SceneState.cs:74` → `UpdateLightDecay` (`:255-281`): the targets are
+        // `SceneState.cs:98` → `UpdateLightDecay` (`:301-327`): the targets are
         // `1 - shimmerAlpha * {0, 0.3}` with the `getGoodWorld` NPC terms —
-        // shimmer arm is `1 - Main.shimmerAlpha * 0.3` (`:260`); the port has
+        // shimmer arm is `1 - Main.shimmerAlpha * 0.3` (`:306`); the port has
         // and the `getGoodWorld` FTW arms `0.6/0.88/0.94` on both.
         // `Main.getGoodWorld` is `SeedFlags::FOR_THE_WORTHY`, fed per frame
         // by the scene-scan glue.
@@ -2284,7 +2320,7 @@ impl SceneState {
             0.005,
             0.005,
         );
-        // `SceneState.cs:134-135`: the backing value chases -0.1 behind a
+        // `SceneState.cs:175-176`: the backing value chases -0.1 behind a
         // backwall, 1.1 in the open; the intensity clamps it to 0..1.
         move_towards_impl(
             skip,
@@ -2296,7 +2332,7 @@ impl SceneState {
         self.outside_weather_effect_intensity = self
             .outside_weather_effect_intensity_backing
             .clamp(0.0, 1.0);
-        // `SceneState.cs:167-174`: the Deerclops-near blizzard fade, inside the
+        // `SceneState.cs:212-224`: the Deerclops-near blizzard fade, inside the
         // `ZoneRain && ZoneSnow` (blizzard) gate.
         if metrics.zone_rain && metrics.zone_snow {
             move_towards_impl(
@@ -2307,13 +2343,93 @@ impl SceneState {
                 0.0033333334,
             );
         }
-        // `SceneState.cs:75-77`: the three screen-effect state machines, in
+        // `SceneState.cs:99-101`: the three screen-effect state machines, in
         // exactly this order (obstruction → darkness → moon lord drama).
         self.update_screen_obstruction(metrics);
         self.update_screen_darkness(metrics);
         self.update_moonlord_death_drama(metrics);
-        // `SceneState.cs:62`:
+        // `SceneState.cs:65`:
         self.skip_transitions = false;
+    }
+
+    /// `SceneState.UpdateRGBPeriheralProbe` (`SceneState.cs:420-517`): the
+    /// ordered boss/event tier ladder — the last matching row wins — stored
+    /// in `CommonConditions.Boss.HighestTierBossOrEvent` (`:516`). The RGB
+    /// peripheral consumer is unported; the value is computed each tick in
+    /// the C# call position (before the graveyard/shimmer updates).
+    fn update_rgb_periheral_probe(&mut self, metrics: &SceneMetrics) {
+        let mut highest_tier_boss_or_event = 0;
+        let zone_overworld_height = metrics.zone_overworld_height;
+        if metrics.any_npcs(4) {
+            highest_tier_boss_or_event = 4;
+        }
+        if metrics.any_npcs(50) {
+            highest_tier_boss_or_event = 50;
+        }
+        if zone_overworld_height && metrics.invasion_type == 1 {
+            highest_tier_boss_or_event = -1;
+        }
+        if metrics.any_npcs(13) {
+            highest_tier_boss_or_event = 13;
+        }
+        if metrics.any_npcs(266) {
+            highest_tier_boss_or_event = 266;
+        }
+        if metrics.any_npcs(222) {
+            highest_tier_boss_or_event = 222;
+        }
+        if metrics.any_npcs(35) {
+            highest_tier_boss_or_event = 35;
+        }
+        if metrics.any_npcs(113) {
+            highest_tier_boss_or_event = 113;
+        }
+        if zone_overworld_height && metrics.invasion_type == 2 {
+            highest_tier_boss_or_event = -2;
+        }
+        if metrics.any_npcs(657) {
+            highest_tier_boss_or_event = 657;
+        }
+        if metrics.any_npcs(126) || metrics.any_npcs(125) {
+            highest_tier_boss_or_event = 126;
+        }
+        if metrics.any_npcs(134) {
+            highest_tier_boss_or_event = 134;
+        }
+        if metrics.any_npcs(127) {
+            highest_tier_boss_or_event = 127;
+        }
+        if zone_overworld_height && metrics.invasion_type == 3 {
+            highest_tier_boss_or_event = -3;
+        }
+        if metrics.any_npcs(262) {
+            highest_tier_boss_or_event = 262;
+        }
+        if metrics.any_npcs(245) {
+            highest_tier_boss_or_event = 245;
+        }
+        if metrics.any_npcs(636) {
+            highest_tier_boss_or_event = 636;
+        }
+        if metrics.any_npcs(668) && metrics.deerclops_hostile {
+            highest_tier_boss_or_event = 668;
+        }
+        if metrics.dd2_event_ongoing {
+            highest_tier_boss_or_event = -6;
+        }
+        if zone_overworld_height && metrics.invasion_type == 4 {
+            highest_tier_boss_or_event = -4;
+        }
+        if metrics.any_npcs(439) {
+            highest_tier_boss_or_event = 439;
+        }
+        if metrics.any_npcs(370) {
+            highest_tier_boss_or_event = 370;
+        }
+        if metrics.any_npcs(398) {
+            highest_tier_boss_or_event = 398;
+        }
+        self.highest_tier_boss_or_event = highest_tier_boss_or_event;
     }
 
     /// `ScreenObstruction.Update` (`ScreenObstruction.cs:13-46`): the
@@ -2391,7 +2507,7 @@ impl SceneState {
         move_towards_impl(skip, &mut self.screen_darkness, target, amount, amount);
     }
 
-    /// `MoonlordDeathDrama.Update` (`MoonlordDeathDrama.cs:155-193`): tick the
+    /// `MoonlordDeathDrama.Update` (`MoonlordDeathDrama.cs:158-196`): tick the
     /// pieces and blasts, then fade `whitening` toward the light the Moon Lord's
     /// death requested this frame.
     fn update_moonlord_death_drama(&mut self, metrics: &SceneMetrics) {
@@ -2416,7 +2532,7 @@ impl SceneState {
                 j += 1;
             }
         }
-        // `:177-190` — any light source within 2000 px keeps the request alive.
+        // `:180-193` — any light source within 2000 px keeps the request alive.
         let mut in_range = false;
         for spot in &self.moonlord_light_sources {
             let dx = metrics.center[0] - spot[0];
@@ -2436,7 +2552,7 @@ impl SceneState {
         self.moonlord_requested_light = 0.0;
     }
 
-    /// `MoonlordDeathDrama.ThrowPieces` (`MoonlordDeathDrama.cs:227-238`): the
+    /// `MoonlordDeathDrama.ThrowPieces` (`MoonlordDeathDrama.cs:231-242`): the
     /// four flung body parts, seeded by `DramaSeed` from its own stream.
     /// W4-d70 DOC-SWEEP: the Moon Lord core's death (`NPC.cs:82681`'s
     /// `HitEffect(0, 1337)` arm) calls it through the sim's death pass.
@@ -2448,7 +2564,7 @@ impl SceneState {
                 + std::f32::consts::PI;
             [-a.sin(), a.cos()]
         };
-        // `:231-237`: origin, spawn offset from the core, velocity scale.
+        // `:235-241`: origin, spawn offset from the core, velocity scale.
         const PARTS: [(&str, [f32; 2], [f32; 2], f32); 4] = [
             ("Misc/MoonExplosion/Spine", [64.0, 150.0], [0.0, 50.0], 6.0),
             ("Misc/MoonExplosion/Shoulder", [40.0, 120.0], [50.0, -120.0], 10.0),
@@ -2469,7 +2585,7 @@ impl SceneState {
         }
     }
 
-    /// `MoonlordDeathDrama.AddExplosion` (`MoonlordDeathDrama.cs:240-243`): one
+    /// `MoonlordDeathDrama.AddExplosion` (`MoonlordDeathDrama.cs:244-247`): one
     /// 7-frame blast at `spot`, the frame speed from the shared `Main.rand`
     /// stream. W4-d70 DOC-SWEEP: the crash drama's dust-storm spots
     /// (`NPC.cs:41364`) call it through the sim's request drain.
@@ -2489,19 +2605,22 @@ impl SceneState {
         });
     }
 
-    /// `MoonlordDeathDrama.RequestLight` (`:245-256`): register a light spot and
+    /// `MoonlordDeathDrama.RequestLight` (`MoonlordDeathDrama.cs:249-260`): register a light spot and
     /// raise this frame's whitening request (clamped to 1). W4-d70 DOC-SWEEP:
     /// the core's phase ramps + the DD2 crystal's win/loss scenes call it
     /// through the sim's request drain.
     pub fn request_light(&mut self, light: f32, spot: [f32; 2]) {
         self.moonlord_light_sources.push(spot);
-        let light = light.min(1.0);
+        // `:252-255`: `if (light > 1f) light = 1f;` — a NaN `light` stays NaN
+        // (the comparison is false) and then fails `requestedLight < light`,
+        // leaving the request unchanged (`f32::min` would turn NaN into 1.0).
+        let light = if light > 1.0 { 1.0 } else { light };
         if self.moonlord_requested_light < light {
             self.moonlord_requested_light = light;
         }
     }
 
-    /// `SceneState.MoveTowards(ref value, target, amount)` (`:472-477`).
+    /// `SceneState.MoveTowards(ref value, target, amount)` (`SceneState.cs:519-522`).
     pub fn move_towards(&self, value: &mut f32, target: f32, amount: f32) {
         move_towards_impl(self.skip_transitions, value, target, amount, amount);
     }
@@ -2579,7 +2698,7 @@ impl SceneState {
         }
     }
 
-    /// `SceneState.MoveTowards(ref value, target, inc, dec)` (`:479-491`).
+    /// `SceneState.MoveTowards(ref value, target, inc, dec)` (`SceneState.cs:524-538`).
     pub fn move_towards_inc_dec(&self, value: &mut f32, target: f32, inc: f32, dec: f32) {
         move_towards_impl(self.skip_transitions, value, target, inc, dec);
     }
@@ -2600,7 +2719,7 @@ impl SceneState {
 }
 
 /// The shared body of both `SceneState.MoveTowards` overloads
-/// (`SceneState.cs:479-491`).
+/// (`SceneState.cs:519-538`).
 fn move_towards_impl(skip_transitions: bool, value: &mut f32, target: f32, inc: f32, dec: f32) {
     if skip_transitions {
         *value = target;
@@ -3346,7 +3465,7 @@ pub fn sandstorm_background_opacity(severity: f32, outside_weather: f32) -> f32 
     (severity * 1.5).min(1.0) * (1.0 - outside_weather)
 }
 
-/// `SceneState.cs:163-188` — the Blizzard parameters. `cloud_alpha` is
+/// `SceneState.cs:212-227` — the Blizzard parameters. `cloud_alpha` is
 /// `Main.cloudAlpha`, `deerclops_smoothed` is
 /// `_deerclopsBlizzardSmoothedEffect` (the deerclops-proximity fade — no M1
 /// spawner, so the driver passes 0 and both Lerps are no-ops). Returns
@@ -3365,14 +3484,14 @@ pub fn blizzard_foreground_params(
 
 // --- Distortion filters (M1.4-BG-18 phase 4) ---
 
-/// `WaterShaderData.cs:126-127`: the per-frame progress clock
+/// `WaterShaderData.cs:119-122`: the per-frame progress clock
 /// (`_progress += dt * Intensity * 0.75; _progress %= 86400`). `Intensity` is
 /// the shader's last `UseIntensity` (the initializer's 1 until `ApplyVisuals`
 /// sets it, `ScreenEffectInitializer.cs:42`). `Update` runs only while the
 /// filter sits in the active list (`FilterManager.Update`, `:90-127`).
 #[derive(Clone, Copy, Debug)]
 pub struct WaterShader {
-    /// `WaterShaderData._progress` (`WaterShaderData.cs:72`) — `uProgress`.
+    /// `WaterShaderData._progress` (`WaterShaderData.cs:67`) — `uProgress`.
     pub progress: f32,
     /// `ScreenShaderData.Intensity` (`UseIntensity`).
     pub intensity: f32,
@@ -3387,7 +3506,7 @@ impl WaterShader {
         }
     }
 
-    /// `WaterShaderData.Update` (`WaterShaderData.cs:117-134`, progress part;
+    /// `WaterShaderData.Update` (`WaterShaderData.cs:112-129`, progress part;
     /// the wave-quality toggles and the ripple `_queuedSteps` belong to the
     /// unported entity-wave buffer).
     pub fn update(&mut self, dt: f32) {
@@ -3396,14 +3515,14 @@ impl WaterShader {
     }
 }
 
-/// `SceneState.cs:105`: `ManageSpecialBiomeVisuals("WaterDistortion",
+/// `SceneState.cs:129`: `ManageSpecialBiomeVisuals("WaterDistortion",
 /// Main.WaveQuality > 0)`. `Main.WaveQuality` defaults to 3
-/// (`Main.cs:66571`) and clamps to 0..=3 on load (`:4439-4446`).
+/// (`Main.cs:435`) and clamps to 0..=3 on load (`:4695-4703`).
 pub fn water_distortion_active(wave_quality: i32) -> bool {
     wave_quality > 0
 }
 
-/// `SceneState.cs:128-132` — the WaterDistortion `UseIntensity` value:
+/// `SceneState.cs:159-173` — the WaterDistortion `UseIntensity` value:
 /// wind + rain + world-edge terms, faded to 0.75 flat with depth below the
 /// surface (`num5`) and ramped up again near the underworld, clamped to
 /// 0..=2.5.
@@ -3417,23 +3536,23 @@ pub fn water_distortion_intensity(
     rock_layer: f64,
 ) -> f32 {
     let half_x = max_tiles_x as f32 * 0.5;
-    // `:128` — distance from the nearest world edge.
+    // `:159` — distance from the nearest world edge.
     let edge_dist = half_x - (tile_center.0 as f32 - half_x).abs();
-    // `:129`
+    // `:160-166`
     let num4 = 1.0
         + wind_speed_current.abs() * 1.25
         + max_raining.clamp(0.0, 1.0) * 1.25
         + -((((edge_dist - 380.0) / 100.0).clamp(0.0, 1.0)) * 0.5 - 0.25);
-    // `:130` — `(float)((double)Y - worldSurface) / (float)(rockLayer - worldSurface)`.
+    // `:167` — `(float)((double)Y - worldSurface) / (float)(rockLayer - worldSurface)`.
     let depth =
         ((tile_center.1 as f64 - world_surface) as f32) / ((rock_layer - world_surface) as f32);
     let num5 = 1.0 - (3.0 * depth).clamp(0.0, 1.0);
-    // `:131`
+    // `:169-171`
     let underworld = ((max_tiles_y - tile_center.1 - 200) as f32 / 300.0).clamp(0.0, 1.0);
     (num4 * num5 + (0.9 - underworld * 0.9) + (1.0 - num5) * 0.75).clamp(0.0, 2.5)
 }
 
-/// `SceneState.cs:79-80`: the two zone flags that gate HeatDistortion —
+/// `SceneState.cs:103-104`: the two zone flags that gate HeatDistortion —
 /// `flag2` (the underworld band, `Y > maxTilesY - 320`) and `flag3` (surface
 /// desert without rain or sandstorm). Returns `(flag2, flag3)`.
 pub fn heat_zone_flags(
@@ -3450,9 +3569,9 @@ pub fn heat_zone_flags(
     )
 }
 
-/// `SceneState.cs:98-99`: `UseHeatDistortion & ((flag2 | flag3) ||
+/// `SceneState.cs:122-123`: `UseHeatDistortion & ((flag2 | flag3) ||
 /// sunScorchCounter > 0)`. `Main.UseHeatDistortion` defaults true
-/// (`Main.cs:66573`).
+/// (`Main.cs:439`).
 pub fn heat_distortion_active(
     use_heat_distortion: bool,
     flag2: bool,
@@ -3462,8 +3581,8 @@ pub fn heat_distortion_active(
     use_heat_distortion && (flag2 || flag3 || sun_scorch_counter > 0)
 }
 
-/// `SceneState.cs:145-160` — the HeatDistortion `UseIntensity` value (the
-/// caller also sets `IsHidden = intensity <= 0`, `:161`): the sun-scorch
+/// `SceneState.cs:186-206` — the HeatDistortion `UseIntensity` value (the
+/// caller also sets `IsHidden = intensity <= 0`, `:206`): the sun-scorch
 /// ramp, the underworld ramp, or the desert surface term scaled by the
 /// outside-weather fade, clear sky and tile brightness.
 #[allow(clippy::too_many_arguments)]
@@ -3503,7 +3622,7 @@ pub fn is_desert_bg_style(bg_style: i32) -> bool {
 // `FilterMoonLordShake` / `MonolithMoonLord` rows share this shader
 // (`ScreenEffectInitializer.cs:22-24`). Its `Apply` override picks a world
 // target (`UpdateMoonLordIndex`) and publishes `LatestFilterStrength`, the
-// value `Main.GetMoonLordColoring` (`Main.cs:26323-26332`) lerps the Moon
+// value `Main.GetMoonLordColoring` (`Main.cs:26919-26928`) lerps the Moon
 // Lord's parts toward `(183, 255, 255)` with. The S1-G-6 tick driver feeds the
 // shake's `UseIntensity`; this is the target/strength half it left inert.
 
@@ -3522,7 +3641,7 @@ pub struct MoonLordShaderNpc {
 }
 
 /// `NPC.MoonLordAttacksArray2`'s duration row (`NPC.InitializeMoonLordAttacks2`,
-/// `NPC.cs:6968-7008`, `[1, j]`): the ten attack lengths the deathray sequencer
+/// `NPC.cs:6999-7042`, `[1, j]`): the ten attack lengths the deathray sequencer
 /// walks. The attack-id row `[0, j]` is not read by `UpdateMoonLordIndex`.
 pub const MOON_LORD_ATTACK_DURATIONS: [i32; 10] = [53, 90, 53, 135, 53, 200, 53, 375, 53, 135];
 
@@ -3608,9 +3727,9 @@ pub fn moon_lord_shader_apply(
     (target, strength)
 }
 
-/// `Main.GetMoonLordColoring` (`Main.cs:26323-26332`): the Moon Lord parts'
+/// `Main.GetMoonLordColoring` (`Main.cs:26919-26928`): the Moon Lord parts'
 /// tint — `Color.Lerp(White, (183, 255, 255), LatestFilterStrength)`, returned
-/// as sRGB bytes. The `:26326-26330` branch reads `ai[3]`/`ai[0]` into
+/// as sRGB bytes. The `:26922-26926` branch reads `ai[3]`/`ai[0]` into
 /// discarded locals (no effect on the colour), so it is a no-op here.
 pub fn moon_lord_coloring(latest_filter_strength: f32) -> [u8; 3] {
     let t = latest_filter_strength;
@@ -3627,7 +3746,7 @@ mod tests {
 
     // --- W4-g78: the Echo-sight gate + IsVisible (WRITTEN NOT RUN) ---
 
-    /// `Main.ShouldShowInvisibleBlocksAndWalls` (`Main.cs:58023-58030`):
+    /// `Main.ShouldShowInvisibleBlocksAndWalls` (`Main.cs:59650-59657`):
     /// the monolith wins outright; otherwise the perspective player's
     /// `CanSeeInvisibleBlocks` decides; neither → hidden.
     #[test]
@@ -3639,7 +3758,7 @@ mod tests {
         assert!(should_show_invisible_blocks_and_walls(true, true));
     }
 
-    /// `SceneMetrics.ScanOnScreenTiles`' 657 arm (`SceneMetrics.cs:541-546`):
+    /// `SceneMetrics.ScanOnScreenTiles`' 657 arm (`SceneMetrics.cs:545-550`):
     /// tile 657 with `frameY >= 54` (the lit frame row) sets `EchoMonolith`;
     /// the unlit row (frameY 0/18/36) and an inactive tile do not.
     #[test]
@@ -3696,7 +3815,7 @@ mod tests {
         }
     }
 
-    /// `Main.WallLightAt(i, j, showInvisibleWalls)` (`Main.cs:55169-55181`):
+    /// `Main.WallLightAt(i, j, showInvisibleWalls)` (`Main.cs:56664-56681`):
     /// the wallLight table wins; else the hidden coating bit counts as
     /// light, the shown one does not.
     #[test]
@@ -3722,13 +3841,13 @@ mod tests {
         m
     }
 
-    // --- AggregateTileCounts (SceneMetrics.cs:573-660) ---
+    // --- AggregateTileCounts (SceneMetrics.cs:586-665) ---
 
     #[test]
     fn holy_and_snow_sums_match_source_id_lists() {
-        // `SceneMetrics.cs:589-590`: 164 belongs to BOTH sums.
+        // `SceneMetrics.cs:603-604`: 164 belongs to BOTH sums.
         // Snow ids 163/200 also belong to the evil/blood sums
-        // (`SceneMetrics.cs:613-614`), so this id-list test uses the snow-only
+        // (`SceneMetrics.cs:614-615`), so this id-list test uses the snow-only
         // ids 147/148/161/162 and a holy sum that survives the
         // cross-subtraction (no evil/blood tiles in the window).
         let mut m = metrics_with_counts(&[
@@ -3753,7 +3872,7 @@ mod tests {
 
     #[test]
     fn sand_sums_match_source_id_list() {
-        // `SceneMetrics.cs:613`.
+        // `SceneMetrics.cs:620`.
         let mut m = metrics_with_counts(&[
             (53, 1),
             (112, 2),
@@ -3777,7 +3896,7 @@ mod tests {
 
     #[test]
     fn graveyard_is_tombstones_minus_half_sunflowers_floored_at_zero() {
-        // `SceneMetrics.cs:615-624`: `counts[85] - counts[27]/2` (integer
+        // `SceneMetrics.cs:622-635`: `counts[85] - counts[27]/2` (integer
         // division), floored at zero.
         let mut m = metrics_with_counts(&[(85, 30), (27, 10)]);
         m.aggregate_tile_counts();
@@ -3794,7 +3913,7 @@ mod tests {
 
     #[test]
     fn garden_gnome_marker_rides_tile_567_with_no_graveyard_cancel() {
-        // W4-e26 — `SceneMetrics.cs:590-593`: any tile 567 raises
+        // W4-e26 — `SceneMetrics.cs:597-600`: any tile 567 raises
         // `HasGardenGnome`; unlike the sunflower it has NO graveyard cancel.
         let mut m = metrics_with_counts(&[(567, 1)]);
         m.aggregate_tile_counts();
@@ -3812,7 +3931,7 @@ mod tests {
 
     #[test]
     fn desert_sand_subtracts_ocean_sand_floored_at_zero() {
-        // `SceneMetrics.cs:658`. The sand sum is re-derived from the window
+        // `SceneMetrics.cs:665`. The sand sum is re-derived from the window
         // counts; the ocean count is filled by the scan (`:377-379`).
         let mut m = metrics_with_counts(&[(53, 100)]);
         m.ocean_sand_tile_count = 40;
@@ -3826,7 +3945,7 @@ mod tests {
         assert_eq!(m.desert_sand_tile_count, 0);
     }
 
-    // --- CalculateZones (SceneMetrics.cs:662-707) ---
+    // --- CalculateZones (SceneMetrics.cs:668-732) ---
 
     /// W4-g67 (folded `f8c4b659`) — the skyblock-aware snow/desert thresholds
     /// (`SceneMetrics.cs:154-176`): 300 when `Skyblock.lowTiles`, else 1500, and

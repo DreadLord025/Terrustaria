@@ -1035,7 +1035,12 @@ fn tokenize_custom_section(section: &str) -> Vec<CustomToken> {
 /// `(12.345).ToString("0.0")` = "12.3", `(5).ToString("#.##")` = "5"), `,` is
 /// the group placeholder, `%`/`‰` scale by 100/1000. `sign` is the leading `-`
 /// for a single-section spec (a negative section carries its own).
-fn render_custom_section(section: &str, magnitude: CustomMagnitude, sign: &str) -> String {
+fn render_custom_section(
+    section: &str,
+    magnitude: CustomMagnitude,
+    sign: &str,
+    culture: FmtCulture,
+) -> String {
     let tokens = tokenize_custom_section(section);
     let decimal_at = tokens.iter().position(|t| matches!(t, CustomToken::Dot));
     let (int_tokens, frac_tokens) = match decimal_at {
@@ -1145,12 +1150,12 @@ fn render_custom_section(section: &str, magnitude: CustomMagnitude, sign: &str) 
             }
             CustomToken::Comma if is_group_marker(i) => {}
             CustomToken::Comma => rendered.push(','),
-            CustomToken::Dot => rendered.push('.'),
+            CustomToken::Dot => rendered.push(decimal_separator(culture)),
             CustomToken::Literal(c) | CustomToken::Percent(c) => rendered.push(*c),
         }
     }
     if let Some(at) = integer_at {
-        rendered.insert_str(at, &group_digits(&integer_digits));
+        rendered.insert_str(at, &group_digits(&integer_digits, group_separator(culture)));
     }
     if decimal_at.is_some() {
         let frac_holes: Vec<usize> = frac_tokens
@@ -1192,72 +1197,28 @@ fn render_custom_section(section: &str, magnitude: CustomMagnitude, sign: &str) 
                     j += 1;
                 }
                 CustomToken::Comma => frac_out.push(','),
-                CustomToken::Dot => frac_out.push('.'),
+                CustomToken::Dot => frac_out.push(decimal_separator(culture)),
                 CustomToken::Literal(c) | CustomToken::Percent(c) => frac_out.push(*c),
             }
         }
         if frac_holes.is_empty() || emit_holes > 0 {
-            rendered.push('.');
+            rendered.push(decimal_separator(culture));
         }
         rendered.push_str(&frac_out);
     }
     format!("{sign}{rendered}")
 }
 
-/// The `{0:spec}` formatter. A single-section standard specifier
-/// (`D`/`N`/`F`/`G`/`E`/`P`/`X` plus an optional precision) is delegated to
-/// [`apply_standard_spec`]; everything else is the custom grammar .NET's
-/// `string.Format` runs on the boxed substitution (`VariableText.cs:109` /
-/// `LocalizedText.cs:166`), including the tooltip's `{0:+0;-#}` rows
-/// (`CommonItemTooltip.PrefixArmorPenetration` / `PrefixTagDamage`,
-/// `Main.cs:21141`/`:21148`): up to three `;`-separated sections
-/// (positive;negative;zero), each with `0` mandatory digit holes, `#`
-/// optional-digit holes around the `.` decimal position, `,` grouping
-/// (`(1234).ToString("#,#")` = "1,234"), `%`/`‰` scaling, quoted/escaped
-/// literals, and integral or floating arguments. With one section the sign
-/// prints outside it; with a negative section the magnitude prints WITHOUT
-/// the sign (the section's literals carry it). A literal-only spec renders its
-/// literals (`(5).ToString("abc")` = "abc"). A non-numeric argument or an
-/// unrecognised spec passes through unchanged (the port's defensive stand-in
-/// for C#'s `FormatException`). Custom exponent specifiers (`E+0`/`e+0`) are
-/// not implemented (documented in `docs/ANALYSIS.md`).
-fn apply_format_spec(arg: &str, spec: &str) -> String {
-    if spec.is_empty() {
-        return arg.to_string();
-    }
-    // Custom numeric format vs standard specifier (.NET's rule): a
-    // multi-section spec is always custom; a single-section spec is standard
-    // when it is one alphabetic char optionally followed by digits (N0, D5,
-    // F2) and is handled for integral and floating arguments alike.
-    let multi_section = spec.contains(';');
-    if !multi_section {
-        let mut chars = spec.chars();
-        if let Some(first) = chars.next() {
-            if first.is_ascii_alphabetic() && chars.all(|c| c.is_ascii_digit()) {
-                return apply_standard_spec(arg, spec).unwrap_or_else(|| arg.to_string());
-            }
-        }
-    }
-    // The custom numeric grammar covers integral (`Int64`) and floating
-    // (`double`) substitutions; a non-numeric argument keeps the rendered text.
-    let (is_negative, is_zero, magnitude) = if let Ok(value) = arg.parse::<i64>() {
-        (
-            value < 0,
-            value == 0,
-            CustomMagnitude::Int(value.unsigned_abs()),
-        )
-    } else if let Ok(value) = arg.parse::<f64>() {
-        if let Some(special) = format_net_special(value) {
-            return special.to_string();
-        }
-        (
-            value < 0.0,
-            value == 0.0,
-            CustomMagnitude::Float(value.abs()),
-        )
-    } else {
-        return arg.to_string();
-    };
+/// Render a one/multi-section `;`-separated custom format spec for a boxed
+/// value (`positive;negative;zero`; with a negative section the magnitude
+/// prints without the sign, the section's literals carry it).
+fn render_custom_format(
+    spec: &str,
+    is_negative: bool,
+    is_zero: bool,
+    magnitude: CustomMagnitude,
+    culture: FmtCulture,
+) -> String {
     let sections: Vec<&str> = spec.split(';').collect();
     let (section, sign) = if sections.len() >= 2 {
         if is_negative {
@@ -1281,7 +1242,71 @@ fn apply_format_spec(arg: &str, spec: &str) -> String {
     } else {
         (sections[0], "")
     };
-    render_custom_section(section, magnitude, sign)
+    render_custom_section(section, magnitude, sign, culture)
+}
+
+/// The `{0:spec}` formatter for a boxed `Int64` argument. A single-section
+/// standard specifier is delegated to [`apply_int_standard_spec`]; everything
+/// else is the custom grammar .NET's `string.Format` runs on the boxed
+/// substitution (`VariableText.cs:109` / `LocalizedText.cs:166`), including
+/// the tooltip's `{0:+0;-#}` rows (`CommonItemTooltip.PrefixArmorPenetration`
+/// / `PrefixTagDamage`, `Main.cs:21559`/`:21566`). A literal-only spec renders
+/// its literals (`(5).ToString("abc")` = "abc"); an unrecognised spec passes
+/// the argument through unchanged (the port's defensive stand-in for C#'s
+/// `FormatException`). Custom exponent specifiers (`E+0`/`e+0`) are not
+/// implemented (documented in `docs/ANALYSIS.md`).
+fn apply_int_format(value: i64, spec: &str, culture: FmtCulture) -> String {
+    if spec.is_empty() {
+        return value.to_string();
+    }
+    // Custom numeric format vs standard specifier (.NET's rule): a
+    // multi-section spec is always custom; a single-section spec is standard
+    // when it is one alphabetic char optionally followed by digits (N0, D5,
+    // F2).
+    if !spec.contains(';') {
+        if let Some((code, rest)) = standard_shape(spec) {
+            if let Some(precision) = spec_precision(rest) {
+                return apply_int_standard_spec(value, code, precision, culture)
+                    .unwrap_or_else(|| value.to_string());
+            }
+            return value.to_string();
+        }
+    }
+    render_custom_format(
+        spec,
+        value < 0,
+        value == 0,
+        CustomMagnitude::Int(value.unsigned_abs()),
+        culture,
+    )
+}
+
+/// The `{0:spec}` formatter for a boxed `double` argument (`D`/`X` are not
+/// valid double specifiers and leave the rendered argument).
+fn apply_float_format(value: f64, spec: &str, culture: FmtCulture) -> String {
+    let rendered = || format_net_double(value);
+    if spec.is_empty() {
+        return rendered();
+    }
+    if !spec.contains(';') {
+        if let Some((code, rest)) = standard_shape(spec) {
+            if let Some(precision) = spec_precision(rest) {
+                return apply_float_standard_spec(value, code, precision, culture)
+                    .unwrap_or_else(rendered);
+            }
+            return rendered();
+        }
+    }
+    if let Some(special) = format_net_special(value, culture) {
+        return special;
+    }
+    render_custom_format(
+        spec,
+        value < 0.0,
+        value == 0.0,
+        CustomMagnitude::Float(value.abs()),
+        culture,
+    )
 }
 
 #[cfg(test)]
@@ -1370,16 +1395,17 @@ mod w4_f28_tests {
     /// 9.223372036854776E+18; `G<n>` still goes through the double path.
     #[test]
     fn general_g0_keeps_exact_integer_digits() {
+        use super::{format_net_values, Substitution};
         assert_eq!(
-            format_net("{0:G}", &["9223372036854775807".into()]),
+            format_net_values("{0:G}", &[Substitution::Int(9223372036854775807)]),
             "9223372036854775807"
         );
         assert_eq!(
-            format_net("{0:G0}", &["9223372036854775807".into()]),
+            format_net_values("{0:G0}", &[Substitution::Int(9223372036854775807)]),
             "9223372036854775807"
         );
         assert_eq!(
-            format_net("{0:G}", &["123456789012345678".into()]),
+            format_net_values("{0:G}", &[Substitution::Int(123456789012345678)]),
             "123456789012345678"
         );
     }
@@ -1392,25 +1418,28 @@ mod w4_f28_tests {
     /// ignored (`string.Format("{0 ,5}", 42)` = "   42").
     #[test]
     fn custom_numeric_specs_honour_the_decimal_point_and_floats() {
-        assert_eq!(format_net("{0:0.0}", &["5".into()]), "5.0");
-        assert_eq!(format_net("{0:0.0}", &["42".into()]), "42.0");
-        assert_eq!(format_net("{0:0.00}", &["5".into()]), "5.00");
-        assert_eq!(format_net("{0:00.00}", &["5".into()]), "05.00");
-        assert_eq!(format_net("{0:0.00}", &["1234".into()]), "1234.00");
-        assert_eq!(format_net("{0:#.##}", &["5".into()]), "5");
-        assert_eq!(format_net("{0:0.0}", &["12.345".into()]), "12.3");
-        assert_eq!(format_net("{0:0.0}", &["2.567".into()]), "2.6");
-        assert_eq!(format_net("{0:0.0}", &["7.26".into()]), "7.3");
-        assert_eq!(format_net("{0:0.0}", &["1.25".into()]), "1.2");
-        assert_eq!(format_net("{0:0.00}", &["5.5".into()]), "5.50");
-        assert_eq!(format_net("{0:#.##}", &["5.5".into()]), "5.5");
-        assert_eq!(format_net("{0:0000}", &["1.25".into()]), "0001");
-        assert_eq!(format_net("{0:0%}", &["5".into()]), "500%");
-        assert_eq!(format_net("{0:0%}", &["0.5".into()]), "50%");
-        assert_eq!(format_net("{0:+0.0;-#.0}", &["-2.5".into()]), "-2.5");
-        assert_eq!(format_net("{0:\"x\"0}", &["5".into()]), "x5");
-        assert_eq!(format_net("{0 ,5}", &["42".into()]), "   42");
-        assert_eq!(format_net("{0, 5}", &["42".into()]), "   42");
+        use super::{format_net_values, Substitution};
+        let i = |v: i64| Substitution::Int(v);
+        let f = |v: f64| Substitution::Float(v);
+        assert_eq!(format_net_values("{0:0.0}", &[i(5)]), "5.0");
+        assert_eq!(format_net_values("{0:0.0}", &[i(42)]), "42.0");
+        assert_eq!(format_net_values("{0:0.00}", &[i(5)]), "5.00");
+        assert_eq!(format_net_values("{0:00.00}", &[i(5)]), "05.00");
+        assert_eq!(format_net_values("{0:0.00}", &[i(1234)]), "1234.00");
+        assert_eq!(format_net_values("{0:#.##}", &[i(5)]), "5");
+        assert_eq!(format_net_values("{0:0.0}", &[f(12.345)]), "12.3");
+        assert_eq!(format_net_values("{0:0.0}", &[f(2.567)]), "2.6");
+        assert_eq!(format_net_values("{0:0.0}", &[f(7.26)]), "7.3");
+        assert_eq!(format_net_values("{0:0.0}", &[f(1.25)]), "1.2");
+        assert_eq!(format_net_values("{0:0.00}", &[f(5.5)]), "5.50");
+        assert_eq!(format_net_values("{0:#.##}", &[f(5.5)]), "5.5");
+        assert_eq!(format_net_values("{0:0000}", &[f(1.25)]), "0001");
+        assert_eq!(format_net_values("{0:0%}", &[i(5)]), "500%");
+        assert_eq!(format_net_values("{0:0%}", &[f(0.5)]), "50%");
+        assert_eq!(format_net_values("{0:+0.0;-#.0}", &[f(-2.5)]), "-2.5");
+        assert_eq!(format_net_values("{0:\"x\"0}", &[i(5)]), "x5");
+        assert_eq!(format_net_values("{0 ,5}", &[i(42)]), "   42");
+        assert_eq!(format_net_values("{0, 5}", &[i(42)]), "   42");
     }
 
     /// .NET Core 3.0+ (`VariableText.cs:109` -> `StringBuilder.AppendFormat`):

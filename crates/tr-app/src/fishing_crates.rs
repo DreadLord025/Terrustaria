@@ -852,8 +852,9 @@ mod tests {
     #[test]
     fn w4_f35_wooden_crate_zero_script_grants_the_whole_pass_and_tails() {
         // The all-zero pass: the 1/40 Sailfish Boots 3200 clears flag3
-        // first; the 1/20 accessory pick + the 1/50 Extractinator gates
-        // still DRAW (no flag3 guard); the coin arm's 1/3 gold lands
+        // first; the 1/20 accessory pick is UNGUARDED and still DRAWS,
+        // while the 1/50 Extractinator gate is flag3-guarded and SKIPS
+        // here (no draw); the coin arm's 1/3 gold lands
         // 73 ×1, the 1/7 bars pick 12 (Copper Bar) ×4, the 1/7 potion
         // pick 288 (Obsidian Skin) ×1 — one pass. Tails: the 1/3 healing
         // 28 ×5 + the 1/3 bait (the 2/3 gate != 0 is FALSE at zero →
@@ -1355,8 +1356,9 @@ mod tests {
         // 0 → 22, stack 6; the hardmode Next(3)!=0 gate MISSES at zero
         // — no re-pick either mode). The shared tails: 288 ×2, 188 ×5,
         // 2676 ×2 (the bait Next(2)!=0 false → Master). Per-biome tails
-        // all hit at zero. The lava 174/175 re-types are OVERWRITTEN by
-        // the hardmode re-picks (364/381) — the C# order.
+        // all hit at zero. The lava bar 174 is OVERWRITTEN by the 364
+        // hardmode bar re-pick; the ore 175 stays (the hardmode
+        // Next(3)!=0 re-pick gate MISSES at zero) — the C# order.
         let rows: &[(u16, &[u16], &[u32])] = &[
             (3203, &[162, 73, 12, 22, 288, 188, 2676], &[1, 5, 20, 6, 2, 5, 2]),
             (
@@ -1390,7 +1392,7 @@ mod tests {
                 &[158, 73, 364, 22, 288, 188, 2676, 5226, 751, 4978],
                 &[1, 5, 20, 6, 2, 5, 2, 1, 50, 1],
             ),
-            // The Hallowed crate has NO weapon arm (`:8595-8914`).
+            // The Hallowed crate has NO weapon arm (`:8624-8960`).
             (3207, &[73, 12, 22, 288, 188, 2676], &[5, 20, 6, 2, 5, 2]),
             (
                 3986,
@@ -1474,7 +1476,7 @@ mod tests {
     #[test]
     fn w4_f35_frozen_crate_remix_swaps_the_ice_blade_pick() {
         // Script the weapon pick to 3 (Ice Blade 1319): the remix seed
-        // swaps it to the Ice Bow 725 AFTER the pick (`:8688-8691`).
+        // swaps it to the Ice Bow 725 AFTER the pick (`Player.cs:8722-8725`).
         let mut rng = ScriptRng::new(&[0, 3]);
         let mut out = Vec::new();
         let env = CrateEnv { remix: true, ..Default::default() };
@@ -1489,7 +1491,7 @@ mod tests {
 
     #[test]
     fn w4_f35_sky_crate_low_tiles_seam_gates_the_sky_mill() {
-        // `:9153` — the lowTiles gate: false draws NOTHING (the seam
+        // `Player.cs:9216` — the lowTiles gate: false draws NOTHING (the seam
         // off), true draws the Next(3) and hits at zero (2197).
         let mut off = ScriptRng::new(&[]);
         let mut out_off = Vec::new();
@@ -1509,7 +1511,7 @@ mod tests {
 
     #[test]
     fn w4_f35_hallowed_hardmode_soul_stack_is_redrawn() {
-        // `:9237/:9245` — the second soul row draws range(2,6) FIRST,
+        // `Player.cs:9306/:9314` — the second soul row draws range(2,6) FIRST,
         // then the 3986 arm OVERWRITES it with range(4,11). Script the
         // two draws apart: the shared tails all miss (4→1, 2→1, 2→1),
         // the first soul gate 2→0 (520, the range(2,6)→4 draw at 1 →
@@ -1532,7 +1534,7 @@ mod tests {
     }
 
     /// A SECOND transcription of the shared loop + tails
-    /// (`Player.cs:8595-9249`) on a twin `UnifiedRandom`, kept only as a
+    /// (`Player.cs:8035-9319`) on a twin `UnifiedRandom`, kept only as a
     /// drift check against `shared_crate_loop`/`shared_crate_tails`: it
     /// restates the production expressions, so it is NOT an independent
     /// C# oracle. The independent witnesses are the hand-traced
@@ -1772,7 +1774,7 @@ mod tests {
         (w, r)
     }
 
-    /// The shared tails replay (`Player.cs:8915-9249`).
+    /// The shared tails replay (`Player.cs:8961-9318`).
     fn shared_tails_replay(
         r: &mut UnifiedRandom,
         w: &mut Vec<BagGrant>,
@@ -1998,7 +2000,7 @@ mod tests {
     #[test]
     fn w4_f35_shared_crate_golden_rows_are_literal_and_independent() {
         // NOT derived from `shared_replay`: these grants and the post-open
-        // stream fingerprint were traced from `Player.cs:8595-9249` on a
+        // stream fingerprint were traced from `Player.cs:8035-9319` on a
         // standalone seed-42 `UnifiedRandom` (the `tr-core` golden vector),
         // so they catch a drift both the port and its transcription share.
         //

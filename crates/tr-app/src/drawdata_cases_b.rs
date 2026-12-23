@@ -817,13 +817,17 @@ mod tests {
         // Below the surface: no wind -> addFrY keeps tileFrame*38.
         let d = dd(489, 6, 40, 18, 36, 2, 0, &e);
         assert_eq!((d.top, d.add_fr_y), (2, 76));
-        // Liquid in the 2x3 probe region blocks the wind.
+        // Liquid in the 2x3 probe region blocks the wind. tileFrame 2 so a
+        // spin would show (7*54 = 378) instead of the kept 2*38 = 76.
         set_tile(&mut w, 5, 2, 1, 10);
         let e = env(&w, &wind, &wiring, CaseInputs::default());
-        assert_eq!(dd(489, 6, 4, 18, 36, 0, 0, &e).add_fr_y, 0);
-        wind.world_surface = 100.0;
-        let e = env(&w, &wind, &wiring, CaseInputs::default());
-        assert_eq!(dd(489, 6, 4, 18, 36, 0, 0, &e).add_fr_y, 0);
+        assert_eq!(dd(489, 6, 4, 18, 36, 2, 0, &e).add_fr_y, 76);
+        // The altitude gate alone: a fresh world (no liquid tile) with the
+        // surface dropped below the anchored probe y=2 (c5266/c5267).
+        let w2 = world();
+        wind.world_surface = 1.0;
+        let e = env(&w2, &wind, &wiring, CaseInputs::default());
+        assert_eq!(dd(489, 6, 4, 18, 36, 2, 0, &e).add_fr_y, 76);
     }
 
     #[test]
@@ -854,9 +858,16 @@ mod tests {
         let e = env(&w, &wind, &wiring, inputs);
         assert_eq!(dd(490, 2, 4, 0, 0, 11, 0, &e).add_fr_y, 0);
         // The probe origin is sheet-relative: fx 36, fy 36 at (6,4) -> (4,2).
+        // Strong wind bob 2 -> n13 = 2; tf 0 -> n12 = 2 -> 72. The surface
+        // 3.0 passes the anchored y=2 but refuses the raw y=4, so a raw-origin
+        // probe would return 0 instead of 72 (c5266).
+        wind.speed_current = 0.8;
+        wind.world_surface = 3.0;
         inputs.weather_vane_bobframe = 2;
         let e = env(&w, &wind, &wiring, inputs);
-        assert_eq!(dd(490, 6, 4, 36, 36, 0, 0, &e).add_fr_y, 0); // calm bob 2 -> 0
+        assert_eq!(dd(490, 6, 4, 36, 36, 0, 0, &e).add_fr_y, 2 * 36);
+        // Raw y=4 is not below the surface 3.0 -> no wind -> 0.
+        assert_eq!(dd(490, 4, 4, 0, 0, 0, 0, &e).add_fr_y, 0);
     }
 
     #[test]

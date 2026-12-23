@@ -97,15 +97,16 @@ const CART_JUMP_SPEED: f32 = 5.15;
 /// `mountData.buff` for the minecart (`Mount.cs:920`) — `AddBuff(buff, 3600)`
 /// on mount (`Mount.cs:6226`), cleared on dismount (`:6151`).
 const CART_MOUNT_BUFF: i32 = 118;
-/// `Player.cs:28148-28150`: `(int)(Min(1, |vx| / mount.RunSpeed) * 20)`.
+/// `Player.cs:28359-28362`: `(int)(Min(1, |vx| / mount.RunSpeed) * 20)`.
 /// Split out so the ramp speed divisor is testable (c1318: Super Cart 20 vs
-/// the base cart 13); a zero run speed (inactive/unknown row) has no ramp.
+/// the base cart 13). Literal C# float semantics: `|vx|/0` = +inf ->
+/// `Math.Min(1f, inf) * 20f` = 20, while `0/0` = NaN and .NET `Math.Min(1f,
+/// NaN)` is NaN -> `(int)NaN` = 0 (Rust's `f32::min` ignores NaN, so the NaN
+/// arm stays explicit).
 fn cart_ramp_time_ticks(vx: f32, run_speed: f32) -> i32 {
-    if run_speed > 0.0 {
-        (1.0f32.min(vx.abs() / run_speed) * 20.0) as i32
-    } else {
-        0
-    }
+    let ratio = vx.abs() / run_speed;
+    let ramp = if ratio.is_nan() { ratio } else { 1.0f32.min(ratio) };
+    (ramp * 20.0) as i32
 }
 /// The mounted body height: `42 + heightBoost` (`SetMount`, `Mount.cs:6270`;
 /// `heightBoost = 10`, `Mount.cs:923`). The width stays 20.
@@ -3557,12 +3558,12 @@ pub struct Player {
     /// `Main.UpdateWorld_Players` refills the three pools
     /// (`Main.cs:17869-17873`).
     pub creative_god_mode: bool,
-    /// S1-E-34 — the F3 panel's debug god mode. `Player.ResetEffects`
-    /// rewrites `creative_god_mode` from the journey power every tick
-    /// (`Player.cs:18789` / `:25493-25497`), so a debug toggle needs its own
-    /// field: the tick ORs it into `creative_god_mode`, which keeps the three
-    /// existing god-mode gates (`Hurt`, `KillMe`, `Update_NPCCollision` and
-    /// the pool refill) working unchanged.
+    /// S1-E-34 — the F3 panel's debug god mode (port-only; there is no
+    /// `debugGodMode` in C#). It stays SEPARATE from `creative_god_mode`
+    /// (`Player.cs:18890` / `:25674-25677` refresh that from the journey
+    /// `GodmodePower`) and each god-mode gate checks
+    /// `creative_god_mode || debug_god_mode` (Hurt, KillMe,
+    /// `Update_NPCCollision`, the pool refill, world-border death).
     pub debug_god_mode: bool,
     /// `Player.immune` (`Player.cs:2636`-ish): the spawn i-frames flag —
     /// true while `immuneTime` counts down (`UpdateImmunity`,
@@ -4085,7 +4086,7 @@ pub struct Player {
     /// from — tile coords, `(0, 0)` = none (`Minecart.cs:832-847`, `:894-897`).
     pub last_boost: (i32, i32),
     /// `Player.cartRampTime` (`Player.cs:2102`): the gravity-freeze ticks a ramp
-    /// launch grants (`Player.cs:28148-28150`), consumed by the gravity gate
+    /// launch grants (`Player.cs:28359-28362`), consumed by the gravity gate
     /// (`:27352-27359`).
     pub cart_ramp_time: i32,
     /// `Player.fullRotation` / `fullRotationOrigin` (`Player.cs:1594-1596`): the
@@ -4173,12 +4174,16 @@ pub struct Player {
     /// the case draws nothing, the drain plays `Drown` on no stream.
     pending_drown_sound: bool,
     /// W4-e10 — the full-bar mana trigger (`Player.UpdateManaRegen`'s
-    /// last-point arm, `Player.cs:19550-19559`: `PlaySound(25)` —
-    /// UNPOSITIONED, case 25 no draws — then 5 type-45 dust with the
-    /// `Next(20, 26) * 0.1` scale rolls). A bare flag: the drain plays
-    /// `MaxMana` and spawns the dust on `UpdatePlayers` (the
+    /// last-point arm, `Player.cs:19662-19673`: `PlaySound(25)` —
+    /// UNPOSITIONED, case 25 no draws — then 5 type-45 dust). A bare flag:
+    /// the drain plays `MaxMana` and spawns the dust on `UpdatePlayers` (the
     /// `pending_drown_sound` convention).
     pending_mana_full: bool,
+    /// Audit-4 c19578 — the five `(float)Main.rand.Next(20, 26) * 0.1f` dust
+    /// scales rolled INLINE inside `UpdateManaRegen` (`Player.cs:19664-19667`)
+    /// at the C# point on the UpdatePlayers stream (before the rest of
+    /// `Player.Update`), queued for the drain's 5-dust spawn.
+    pending_mana_full_scales: [f32; 5],
     /// W4-e10 — the petrification transition (`Player.cs:25219-25233`):
     /// `stoned != lastStoned` plays `PlaySound(0, position)` (case 0 Dig,
     /// positioned at the top-left) and spawns 20 type-1 dust, each with a
@@ -4188,11 +4193,13 @@ pub struct Player {
     /// c26658 — the box is snapshotted at the edge (pre-movement, the C#
     /// `:25398` slot); the drain uses it instead of the post-move position.
     pending_stoned_transition: Option<StonedDust>,
-    /// W4-e10 — the hive/honey landing cue (`Player.MakeFloorDust`'s
-    /// Falling arm, `Player.cs:23830`: `PlaySound(SoundID.Item177,
-    /// (int)Center.X, (int)Bottom.Y)`) — `(x, y)` truncated in the drain;
+    /// W4-e10 — the Stinky landing cue (`Player.MakeFloorDust`'s
+    /// Falling arm, `Player.cs:24004-24007`: `PlaySound(SoundID.Item177,
+    /// (int)Center.X, (int)Bottom.Y)` on the Poop Block 666 / Poulder 712
+    /// tiles, whose floor also grants Stinky buff 120 at `:23908-23911`) —
+    /// `(x, y)` truncated in the drain;
     /// the style façade's case-2 pitch draw rides `UpdatePlayers`.
-    pending_honey_land_sound: Option<(f32, f32)>,
+    pending_stinky_land_sound: Option<(f32, f32)>,
     /// S1-E-21f — the wing-flap latch `Player.flapSound` (`Player.cs:1114`):
     /// the `wingFrame == 3` edge plays `SoundID.Item32` once (`:26848-26852`),
     /// the off-frame clears it (`:26856`). The port's flap cadence is the
@@ -5733,6 +5740,9 @@ pub(crate) struct QuickGrappleInputs<'a> {
     /// `inventory[58].type == 4743` (`Player.cs:12998-13001`, the mouse slot
     /// half of `UpdateEquips`' Football scan; c13185).
     pub(crate) mouse_has_football: bool,
+    /// `inventory[50..58].type == 4743` (`Player.cs:12983-12992` over the
+    /// coin/ammo rows; the C# scans all 58 slots — c26645).
+    pub(crate) coins_ammo_has_football: bool,
 }
 
 impl Player {
@@ -6974,8 +6984,9 @@ impl Player {
             wet_del_skipped: None,
             pending_drown_sound: false,
             pending_mana_full: false,
+            pending_mana_full_scales: [0.0; 5],
             pending_stoned_transition: None,
-            pending_honey_land_sound: None,
+            pending_stinky_land_sound: None,
             flap_sound: false,
             wing_frame: 0,
             wing_frame_counter: 0,
@@ -7976,16 +7987,22 @@ impl Player {
         std::mem::take(&mut self.pending_mana_full)
     }
 
+    /// Audit-4 c19578 — the five pre-rolled `Next(20, 26) * 0.1f` scales of the
+    /// pending full-bar burst (taken inline at the `UpdateManaRegen` C# point).
+    pub(crate) fn pending_mana_full_scales(&self) -> [f32; 5] {
+        self.pending_mana_full_scales
+    }
+
     /// W4-e10 — takes the petrification-transition flag
     /// (`Player.cs:25225`, `PlaySound(0, position)` + the 20-dust burst).
     pub(crate) fn take_stoned_transition(&mut self) -> Option<StonedDust> {
         self.pending_stoned_transition.take()
     }
 
-    /// W4-e10 — takes the hive/honey landing cue
-    /// (`Player.cs:23830`, `SoundID.Item177` at `(Center.X, Bottom.Y)`).
-    pub(crate) fn take_honey_land_sound(&mut self) -> Option<(f32, f32)> {
-        self.pending_honey_land_sound.take()
+    /// W4-e10 — takes the Stinky (Poop Block 666 / Poulder 712) landing cue
+    /// (`Player.cs:24004-24007`, `SoundID.Item177` at `(Center.X, Bottom.Y)`).
+    pub(crate) fn take_stinky_land_sound(&mut self) -> Option<(f32, f32)> {
+        self.pending_stinky_land_sound.take()
     }
     /// S1-E-21f — takes the wing-flap `SoundID.Item32` play
     /// (`Player.cs:26850`) — `(style_index, position.X, position.Y)`.
@@ -8988,8 +9005,9 @@ impl Player {
         self.pending_splash_sound = None;
         self.pending_drown_sound = false;
         self.pending_mana_full = false;
+        self.pending_mana_full_scales = [0.0; 5];
         self.pending_stoned_transition = None;
-        self.pending_honey_land_sound = None;
+        self.pending_stinky_land_sound = None;
         self.pending_flap_sound = None;
         self.pending_dismount = false;
         self.pending_dodge_sends.clear();
@@ -9054,7 +9072,7 @@ impl Player {
     ) {
         // `Player.KillMe`'s head (`Player.cs:39188-39191`): the godmode power
         // (and an already-dead player) refuses the death entirely.
-        if self.creative_god_mode || self.dead {
+        if self.creative_god_mode || self.debug_god_mode || self.dead {
             return;
         }
         // `Player.KillMe` (`Player.cs:39196`): `StopVanityActions()` right
@@ -10069,6 +10087,27 @@ impl Player {
         d.use_sound // `:17439`
     }
 
+    /// c26638 — play a pet/light-pet `UseSound` at its `UpdatePet`/
+    /// `UpdatePetLight` grant slot (`Player.cs:17407`/`:17439`), so the
+    /// `LegacySoundPlayer` case-2 pitch draw (`Next(-6, 7)`) rides the
+    /// `UpdatePlayers` stream before UpdateEquips/regen/movement draws
+    /// (`Main.cs:18034`); falls back to the pending queue when the caller has
+    /// no live `Audio`/`UnifiedRandom` (test wrappers).
+    fn play_pet_use_sound(
+        &mut self,
+        style: u16,
+        rng: &mut dyn tr_core::loot::DropRng,
+        quick_grapple: Option<&mut QuickGrappleInputs<'_>>,
+    ) {
+        if let Some(q) = quick_grapple {
+            if let Some(ur) = rng.as_unified_random() {
+                q.audio.play_use_sound(style, self.x, self.y, 0.0, ur);
+                return;
+            }
+        }
+        self.pending_pet_sounds.push((style, self.x, self.y));
+    }
+
     /// `Player.TogglePet` (`Player.cs:17443-17450`): the misc-equip page's pet
     /// tick (`Main.cs:42326-42333`) flips `hideMisc[0]`; hiding clears the
     /// equipped pet's buff (`miscEquips[0].buffType`). The App owns
@@ -10722,7 +10761,7 @@ impl Player {
     /// godmode player's three pools refill to their maxima after `Player.Update`
     /// (which includes the ItemCheck mana payment).
     pub(crate) fn refill_creative_god_mode(&mut self) {
-        if self.creative_god_mode {
+        if self.creative_god_mode || self.debug_god_mode {
             self.hp = self.max_hp;
             self.mana = self.mana_max;
             self.breath = crate::player::BREATH_MAX;
@@ -11387,8 +11426,10 @@ impl Player {
         }
         // `Player.Hurt`'s creative-godmode arm (`Player.cs:38555-38558`): the
         // journey godmode power swallows the hit outright — before the
-        // iframes, the defense reduction and the knockback.
-        if self.creative_god_mode {
+        // iframes, the defense reduction and the knockback. The port-only
+        // `debug_god_mode` is ORed here, not folded into `creative_god_mode`
+        // (C# has no debug god flag).
+        if self.creative_god_mode || self.debug_god_mode {
             return false;
         }
         // `Player.Hurt`'s cooldown gate (`Player.cs:38560`):
@@ -17765,17 +17806,20 @@ impl Player {
         // BEFORE the werewolf clear/`UpdateEquips`. ONE implementation (the
         // `update_pet_*_grant` pair); the removed `update_pet_persistence`
         // twin folded the Carrot-603 gate FALSE and caused a second `Next(3)`
-        // when `AddBuff` refused. The `UseSound` plays at the PRE-movement
-        // `base.position` the C# samples here — queue it for the sim seam.
+        // when `AddBuff` refused. c26638 — the `UseSound` plays INLINE here at
+        // the C# `:17407`/`:17439` slot (`QuickGrappleInputs.audio` carries
+        // the live `Audio`, the pitch draw rides `rng`), so the case-2
+        // `Next(-6,7)` lands before UpdateEquips/movement draws; the pending
+        // queue stays only for the no-audio test wrappers.
         if let Some(misc) = misc_equips {
             if let Some(pet) = misc.first() {
                 if let Some(style) = self.update_pet_grant(pet) {
-                    self.pending_pet_sounds.push((style, self.x, self.y));
+                    self.play_pet_use_sound(style, rng, quick_grapple.as_mut());
                 }
             }
             if let Some(light) = misc.get(1) {
                 if let Some(style) = self.update_light_pet_grant(light, rng) {
-                    self.pending_pet_sounds.push((style, self.x, self.y));
+                    self.play_pet_use_sound(style, rng, quick_grapple.as_mut());
                 }
             }
         }
@@ -17875,15 +17919,12 @@ impl Player {
                 _ => {}
             }
         }
-        if let Some(misc) = misc_equips {
-            for slot in misc.iter() {
-                match slot.kind {
-                    6160 => self.acc_sharp_barb = true,
-                    6168 | 6169 | 6193 | 6194 => self.acc_ammo_cycler_damage = true,
-                    _ => {}
-                }
-            }
-        }
+        // c26640 — `miscEquips` is NOT an `ApplyEquipFunctional` host:
+        // `Player.cs:13029-13035` scans `GetEffectiveArmor(3..9)` only, while
+        // miscEquips hold the pet/light/cart/mount/hook rows (`:17401-17458`,
+        // `:22844-22846`, `:6470-6489`). The old misc scan (6160 / the 6168/
+        // 6169/6193/6194 cyclers) granted the flags from a pet/light/hook
+        // slot that vanilla ignores; removed.
         // `Player.cs:25810-25813`: `if (_portalPhysicsTime > 0) _portalPhysicsTime--;`
         // runs BEFORE UpdateEquips.
         if self.portal_physics_time > 0 {
@@ -17894,10 +17935,10 @@ impl Player {
         // SAME tick, before `Hurt`/`PlayerFrame` read it (c13185). `ResetEffects`
         // cleared the flag above; the world-sim tail scan stays as a mirror.
         if let Some(inv) = inventory {
-            self.has_football = inv.iter().any(|s| s.count > 0 && s.kind == 4743)
-                || quick_grapple
-                    .as_ref()
-                    .is_some_and(|q| q.mouse_has_football);
+            self.has_football = inv.iter().any(|s| s.kind == 4743)
+                || quick_grapple.as_ref().is_some_and(|q| {
+                    q.mouse_has_football || q.coins_ammo_has_football
+                });
             // c26598 — `Player.cs:12981`/`:12983-12988`:
             // `RefreshAutoKitingFromItemTypeAndSlot` pins `selectedKite`
             // here, AFTER `ResetEffects` cleared it (`:18533`). The
@@ -19320,6 +19361,11 @@ impl Player {
         // pulley tick the ride calls it itself (`:26491`) — same slot, one
         // call per tick either way.
         // `:26494` gate: a tongued player does not dash.
+        if !grappling && !self.tongued {
+            // `:26930-26937`: an unequipped wing/rocket tier zeroes its budget
+            // here, before DashMovement / the wall machines / CarpetMovement.
+            self.zero_unequipped_flight_budgets();
+        }
         if !grappling && !pulley_ride && !self.tongued {
             self.dash_movement(world, input, npcs, rng);
         }
@@ -25110,6 +25156,247 @@ impl Player {
         self.vy = 0.0;
     }
 
+    /// `Player.MagicConch` (`Player.cs:56825-56889`): the ocean-side scan
+    /// (`TeleportHelpers.RequestMagicConchTeleportPosition`), `Teleport` style
+    /// 5 with the current position fallback. Returns `(new_x, new_y, style,
+    /// get_pos_from_player)` — the host's `65` reply args (`:56875`/`:56886`,
+    /// the failure arm passes the trailing `1` = `number6`).
+    pub fn magic_conch(&mut self, world: &World) -> (f32, f32, i32, bool) {
+        let flag = self.x / 16.0 < (world.width / 2) as f32;
+        // `:56829-56839`: `num`/`num2` = 50 and the dead `num3` computation
+        // (never read by the scan, which derives its own x from `rightOcean`).
+        let num4: i32 = if flag { 1 } else { -1 };
+        let mut flag2 = true;
+        let mut landing = request_magic_conch_teleport_position(world, self, -num4, flag);
+        if landing.is_none() {
+            flag2 = false;
+            landing = request_magic_conch_teleport_position(world, self, num4, !flag);
+            if landing.is_some() {
+                flag2 = true;
+            }
+        }
+        if flag2 {
+            let lp = landing.unwrap_or((0, 0));
+            // `:56865`: `landingPoint.ToWorldCoordinates(8, 16) - (width/2, height)`.
+            let new_x = lp.0 as f32 * 16.0 + 8.0 - self.width / 2.0;
+            let new_y = lp.1 as f32 * 16.0 + 16.0 - self.height;
+            self.teleport_style(new_x, new_y, 5);
+            self.vx = 0.0;
+            self.vy = 0.0;
+            (new_x, new_y, 5, false)
+        } else {
+            // `:56880-56882`: the current position, velocity (0, 0.001).
+            let (new_x, new_y) = (self.x, self.y);
+            self.teleport_style(new_x, new_y, 5);
+            self.vx = 0.0;
+            self.vy = 0.001;
+            (new_x, new_y, 5, true)
+        }
+    }
+
+    /// `Player.DemonConch` (`Player.cs:56910-56990`): the underworld
+    /// `Utils.CheckForGoodTeleportationSpot` ladder with the `Next(2)` corner
+    /// draw, `Teleport` style 7. Returns `(new_x, new_y, style,
+    /// get_pos_from_player)`.
+    pub fn demon_conch(
+        &mut self,
+        world: &World,
+        rng: &mut tr_core::UnifiedRandom,
+    ) -> (f32, f32, i32, bool) {
+        let mut can_spawn = false;
+        let mut num = world.width / 2;
+        let num2 = 100;
+        let num3 = num2 / 2;
+        let teleport_start_y = world.height - 200 + 20; // `Main.UnderworldLayer + 20`
+        let teleport_range_y = 80;
+        let settings = TpAttemptSettings {
+            teleportee_size: (self.width, self.height),
+            mostly_solid_floor: true,
+            avoid_lava: true,
+            avoid_any_liquid: true,
+            avoid_hurt_tiles: true,
+            avoid_walls: true,
+            attempts_before_giving_up: 1000,
+            maximum_fall_distance: 100,
+            strict_range: false,
+            allow_solid_top_floor: true,
+        };
+        let mut vector = check_for_good_teleportation_spot(
+            world,
+            &mut can_spawn,
+            num - num3,
+            num2,
+            teleport_start_y,
+            teleport_range_y,
+            &settings,
+            rng,
+        );
+        if !can_spawn {
+            vector = check_for_good_teleportation_spot(
+                world,
+                &mut can_spawn,
+                num - num2,
+                num3,
+                teleport_start_y,
+                teleport_range_y,
+                &settings,
+                rng,
+            );
+        }
+        if !can_spawn {
+            vector = check_for_good_teleportation_spot(
+                world,
+                &mut can_spawn,
+                num + num3,
+                num3,
+                teleport_start_y,
+                teleport_range_y,
+                &settings,
+                rng,
+            );
+        }
+        if !can_spawn {
+            // `:56943-56966`: the corner ladder, `Main.rand.Next(2)` first.
+            let flag = rng.next_max(2) == 0;
+            num = if flag { num2 * 3 } else { world.width - num2 * 3 };
+            vector = check_for_good_teleportation_spot(
+                world,
+                &mut can_spawn,
+                num - num3,
+                num3,
+                teleport_start_y,
+                teleport_range_y,
+                &settings,
+                rng,
+            );
+            if !can_spawn {
+                vector = check_for_good_teleportation_spot(
+                    world,
+                    &mut can_spawn,
+                    num - num2,
+                    num3,
+                    teleport_start_y,
+                    teleport_range_y,
+                    &settings,
+                    rng,
+                );
+            }
+            if !can_spawn {
+                vector = check_for_good_teleportation_spot(
+                    world,
+                    &mut can_spawn,
+                    num + num3,
+                    num3,
+                    teleport_start_y,
+                    teleport_range_y,
+                    &settings,
+                    rng,
+                );
+            }
+            if !can_spawn {
+                num = if flag { world.width - num2 * 3 } else { num2 * 3 };
+                vector = check_for_good_teleportation_spot(
+                    world,
+                    &mut can_spawn,
+                    num - num3,
+                    num3,
+                    teleport_start_y,
+                    teleport_range_y,
+                    &settings,
+                    rng,
+                );
+                if !can_spawn {
+                    vector = check_for_good_teleportation_spot(
+                        world,
+                        &mut can_spawn,
+                        num - num2,
+                        num3,
+                        teleport_start_y,
+                        teleport_range_y,
+                        &settings,
+                        rng,
+                    );
+                }
+                if !can_spawn {
+                    vector = check_for_good_teleportation_spot(
+                        world,
+                        &mut can_spawn,
+                        num + num3,
+                        num3,
+                        teleport_start_y,
+                        teleport_range_y,
+                        &settings,
+                        rng,
+                    );
+                }
+            }
+        }
+        if can_spawn {
+            let (new_x, new_y) = (vector[0], vector[1]);
+            self.teleport_style(new_x, new_y, 7);
+            self.vx = 0.0;
+            self.vy = 0.0;
+            (new_x, new_y, 7, false)
+        } else {
+            let (new_x, new_y) = (self.x, self.y);
+            self.teleport_style(new_x, new_y, 7);
+            self.vx = 0.0;
+            self.vy = 0.001;
+            (new_x, new_y, 7, true)
+        }
+    }
+
+    /// `Player.TeleportationPotion` (`Player.cs:56992-57031`): the full-map
+    /// `Utils.CheckForGoodTeleportationSpot` scan (above the underworld,
+    /// avoiding lava and hurt tiles), `Teleport` style 2. Returns `(new_x,
+    /// new_y, style, get_pos_from_player)`.
+    pub fn teleportation_potion(
+        &mut self,
+        world: &World,
+        rng: &mut tr_core::UnifiedRandom,
+    ) -> (f32, f32, i32, bool) {
+        let mut can_spawn = false;
+        let teleport_start_x = 100;
+        let teleport_range_x = world.width - 200;
+        let teleport_start_y = 100;
+        let underworld_layer = world.height - 200;
+        let settings = TpAttemptSettings {
+            teleportee_size: (self.width, self.height),
+            mostly_solid_floor: false,
+            avoid_lava: true,
+            avoid_any_liquid: false,
+            avoid_hurt_tiles: true,
+            avoid_walls: false,
+            attempts_before_giving_up: 1000,
+            maximum_fall_distance: 100,
+            strict_range: false,
+            allow_solid_top_floor: false,
+        };
+        let vector = check_for_good_teleportation_spot(
+            world,
+            &mut can_spawn,
+            teleport_start_x,
+            teleport_range_x,
+            teleport_start_y,
+            underworld_layer,
+            &settings,
+            rng,
+        );
+        if can_spawn {
+            let (new_x, new_y) = (vector[0], vector[1]);
+            self.teleport_style(new_x, new_y, 2);
+            self.vx = 0.0;
+            self.vy = 0.0;
+            (new_x, new_y, 2, false)
+        } else {
+            let (new_x, new_y) = (self.x, self.y);
+            self.teleport_style(new_x, new_y, 2);
+            self.vx = 0.0;
+            self.vy = 0.0;
+            (new_x, new_y, 2, true)
+        }
+    }
+
     /// `Player.UsingSuperCart` (`Player.cs:3953-3967`): the Super Cart counts
     /// only when it is both unlocked and enabled.
     pub fn using_super_cart(&self) -> bool {
@@ -25776,27 +26063,37 @@ impl Player {
         }
     }
 
+    /// `Player.cs:26930-26937`: an unequipped wing/rocket tier zeroes its
+    /// budget at the C# Update slot, before `DashMovement` (`:26942`), the
+    /// wall machines (`:26945-26949`) and `CarpetMovement` (`:26951`) read
+    /// the raw `wingTime`/`rocketTime` fields.
+    fn zero_unequipped_flight_budgets(&mut self) {
+        if self.wings_logic == 0 {
+            self.wing_time = 0.0;
+        }
+        if self.rocket_boots == 0 {
+            self.rocket_time = 0;
+        }
+    }
+
     /// W4-g66 gap-fill — `Player.CarpetMovement` (`Player.cs:22007-22055`):
     /// the Magic Carpet glide — no dust, the vy pin + the frame machine.
     /// The nine `canJumpAgain_X` gates read the port's table (the C# flags
     /// are false unless an extra jump is mid-flight).
     fn carpet_movement(&mut self, gravity: f32) {
         let mut glide = false;
-        // `:26930-26937` runs BEFORE the carpet in the C# tick (the port's
-        // zeroing lives at the flight-section head, later): an unequipped
-        // tier's budget reads as zero here. KEEP-ONE (the f3 wall batch
-        // reads the raw fields — this synthesized zero-read is the
-        // C#-faithful form; ANALYSIS "the f3 wall/carpet keep-one").
-        let wing_time = if self.wings_logic == 0 { 0.0 } else { self.wing_time };
-        let rocket_time = if self.rocket_boots == 0 { 0 } else { self.rocket_time };
+        // `:22010` reads the RAW `rocketTime`/`wingTime` fields: the
+        // unequipped-tier zeroing (`:26930-26937`) runs at its own Update
+        // slot (`zero_unequipped_flight_budgets`, before `DashMovement` / the
+        // wall machines), so this helper stays a literal port.
         // `:22010`: the big gate.
         if !self.grappling_active
             && self.carpet
             && !self.can_jump_again.iter().any(|&c| c)
             && self.jump == 0
             && self.vy != 0.0
-            && rocket_time == 0
-            && wing_time == 0.0
+            && self.rocket_time == 0
+            && self.wing_time == 0.0
             && !self.mount.is_active()
         {
             // `:22012-22016`: the launch consumes the latch.
@@ -25835,7 +26132,7 @@ impl Player {
         }
     }
 
-    /// The flight section (`Player.cs:26930-27537`): the budget zeroing,
+    /// The flight section (`Player.cs:26953-27537`):
     /// `canRocket`, the ground refills, `flag19`, the CCed arm, `WingMovement`,
     /// `WingFrame`, the rocket→wing conversion, the flap edge, the rocket
     /// trigger + thrust, and the !flag19 else-if chain (hover mount, flying
@@ -25863,13 +26160,9 @@ impl Player {
         // latch (`:28268-28272`) and `move_vanilla`'s StepDown/StepUp
         // comparisons (`:28249/:28260`) read; `gravity_out` carries it back.
         let mut gravity = *gravity_out;
-        // `:26930-26937`: an unequipped tier zeroes its budget.
-        if self.wings_logic == 0 {
-            self.wing_time = 0.0;
-        }
-        if self.rocket_boots == 0 {
-            self.rocket_time = 0;
-        }
+        // `:26930-26937` (the unequipped-tier budget zeroing) runs at its C#
+        // Update slot, before `DashMovement`/`CarpetMovement`
+        // (`zero_unequipped_flight_budgets`, update()).
         // `:26953-26956`: wings or a mount cancel the sandstorm hover.
         if self.wings_logic > 0 || self.mount.is_active() {
             self.sand_storm = false;
@@ -27894,8 +28187,8 @@ impl Player {
             vy: self.vy,
         });
 
-        // W4-e10 — `MakeFloorDust`'s hive-landing cue (`Player.cs:24004-
-        // 24007`): the `Falling` arm on the Hive 666 / Honey Block 712
+        // W4-e10 — `MakeFloorDust`'s Stinky landing cue (`Player.cs:24004-
+        // 24007`): the `Falling` arm on the Poop Block 666 / Poulder 712
         // plays `SoundID.Item177` at `((int)Center.X, (int)Bottom.Y)`.
         // The `!wet && !mount.Cart` gate is `FloorVisuals`' own
         // (`:23916`); the slope carve-out (`:23912-23915`) zeroes the
@@ -27909,7 +28202,7 @@ impl Player {
             && !(self.mount.is_active() && crate::mount::is_cart(self.mount.kind()))
         {
             let (cx, _) = self.center();
-            self.pending_honey_land_sound = Some((cx, self.y + self.height));
+            self.pending_stinky_land_sound = Some((cx, self.y + self.height));
         }
     }
 
@@ -28201,13 +28494,18 @@ impl Player {
             }
         }
         // `:57767-57781` — the Stardust Guardian rest-spot dust ring.
-        if self.stardust_guardian && self.has_minion_rest_target() {
-            self.pending_stardust_guardian_dust = Some(StardustGuardianDust {
-                x: self.minion_rest_target_point.x,
-                y: self.minion_rest_target_point.y,
-                misc_counter: self.misc_counter,
-            });
-        }
+        // c26633 — always re-assign so a ghost/dead tick that does not drain
+        // cannot leave a stale burst for the next live tick.
+        self.pending_stardust_guardian_dust =
+            if self.stardust_guardian && self.has_minion_rest_target() {
+                Some(StardustGuardianDust {
+                    x: self.minion_rest_target_point.x,
+                    y: self.minion_rest_target_point.y,
+                    misc_counter: self.misc_counter,
+                })
+            } else {
+                None
+            };
     }
 
     /// Take the queued Stardust Guardian rest-spot dust ring (if any) for the
@@ -29442,12 +29740,18 @@ impl Player {
                 crate::regen::ManaRegenFlags {
                     item_in_use: self.mana_regen_item_in_use,
                 },
+                rng,
             );
             if refilled {
-                // W4-e10 — `Player.cs:19550-19559`: the last-point chunk
+                // W4-e10 — `Player.cs:19662-19673`: the last-point chunk
                 // queues the full-bar chime + dust (the drain owns the
-                // audio device and the UpdatePlayers stream).
+                // audio device and the UpdatePlayers stream). Audit-4 c19578:
+                // the five `Next(20, 26)` scale draws ran INLINE in
+                // `update_mana_regen` at the C# point; the drain replays only
+                // the `NewDust` spawns with those scales.
                 self.pending_mana_full = true;
+                self.pending_mana_full_scales =
+                    self.regen.mana_full_scales.take().unwrap_or([0.0; 5]);
             }
             // W4-e1 — drain the regen dust events into the queues (the
             // `UpdatePlayers` stream replays them in the world_sim seam).
@@ -29669,7 +29973,11 @@ impl Player {
                 // `:24247-24254` — the KillMe below `topWorld+num-height`
                 // (`PlayerDeathReason.ByOther(19)`, progression event 44).
                 // `KillMe`'s head (`:39188-39191`) refuses god mode / the dead.
-                if !self.dead && !self.creative_god_mode && self.y < top_world + num - body_h {
+                if !self.dead
+                    && !self.creative_god_mode
+                    && !self.debug_god_mode
+                    && self.y < top_world + num - body_h
+                {
                     self.death_reason = Some(crate::net::PlayerDeathReason::by_other(19));
                     self.start_death(world, false, false);
                     self.pending_progression_events.push(44);
@@ -29694,7 +30002,7 @@ impl Player {
         let skyblock = world.seeds.contains(tr_core::seeds::SeedFlags::SKYBLOCK);
         if self.y > bottom_world - num {
             // `:24280-24283` — the skyblock `KillMe(ByOther(21))`.
-            if skyblock && !self.dead && !self.creative_god_mode {
+            if skyblock && !self.dead && !self.creative_god_mode && !self.debug_god_mode {
                 self.death_reason = Some(crate::net::PlayerDeathReason::by_other(21));
                 self.start_death(world, false, false);
             }
@@ -29703,7 +30011,9 @@ impl Player {
             self.vy = 0.0;
         }
         // `:24288-24298`: `flag = creativeGodMode || !skyblockWorld`.
-        if (self.creative_god_mode || !skyblock) && self.y > bottom_world - num - body_h {
+        if (self.creative_god_mode || self.debug_god_mode || !skyblock)
+            && self.y > bottom_world - num - body_h
+        {
             self.y = bottom_world - num - body_h;
             self.vy = 0.0;
         }
@@ -31594,6 +31904,475 @@ pub fn find_closest_teleport_spot_no_space(world: &World, player: &mut Player) -
         }
     }
     best
+}
+
+/// `Utils.RandomTeleportationAttemptSettings` (`Utils.cs:38-69`), the fields
+/// `CheckForGoodTeleportationSpot` reads. `tilesToAvoid`/`tilesToAvoidRange`/
+/// `specializedConditions` stay at their defaults for the three conch/potion
+/// callers (never set), and `teleporteeVelocity`/`gravity` are only handed to
+/// the ignored `SlopeCollision` call (see below), so they are omitted.
+struct TpAttemptSettings {
+    teleportee_size: (f32, f32),
+    mostly_solid_floor: bool,
+    avoid_lava: bool,
+    avoid_any_liquid: bool,
+    avoid_hurt_tiles: bool,
+    avoid_walls: bool,
+    attempts_before_giving_up: i32,
+    maximum_fall_distance: i32,
+    strict_range: bool,
+    allow_solid_top_floor: bool,
+}
+
+/// `WorldGen.InWorld(x, y, fluff)` (`WorldGen.cs:9640-9647`).
+fn tp_in_world(world: &World, x: i32, y: i32, fluff: i32) -> bool {
+    x >= fluff && x < world.width - fluff && y >= fluff && y < world.height - fluff
+}
+
+/// `WorldGen.SolidOrSlopedTile(x, y, includePlatforms)` (`WorldGen.cs`).
+fn tp_solid_or_sloped(world: &World, x: i32, y: i32, include_platforms: bool) -> bool {
+    world
+        .tile(x, y)
+        .is_some_and(|t| collision::solid_or_sloped_tile(t, include_platforms))
+}
+
+/// `WorldGen.SolidTileAllowBottomSlope` (`WorldGen.cs:70928-70950`).
+fn tp_solid_tile_allow_bottom_slope(world: &World, x: i32, y: i32) -> bool {
+    if !tp_in_world(world, x, y, 0) {
+        return true;
+    }
+    let Some(t) = world.tile(x, y) else {
+        return true;
+    };
+    t.active()
+        && (td::TILE_SOLID.has(t.kind) || td::TILE_SOLID_TOP.has(t.kind))
+        && (!t.top_slope()
+            || (td::SET_PLATFORMS.has(t.kind) && platform_proper_top_frame(t.frame_x)))
+        && !t.half_brick()
+        && !t.inactive()
+}
+
+/// `Collision.AnyHurtingTiles` (`Collision.cs:3123-3126`) -> `HurtTiles(...,
+/// null)`: the null player always hurts on the hot-tile arm (`fire_walk` false).
+fn tp_hurting_tiles(world: &World, x: f32, y: f32, w: f32, h: f32) -> bool {
+    let good_world = world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+    let dont_starve = world.seeds.contains(tr_core::seeds::SeedFlags::DONT_STARVE);
+    crate::touch_damage::hurt_tiles(
+        world,
+        x,
+        y,
+        w as i32,
+        h as i32,
+        good_world,
+        dont_starve,
+        false,
+    )
+    .is_some()
+}
+
+/// `TeleportHelpers.IsInSolidTilesExtended` (`TeleportHelpers.cs:263-298`):
+/// lava, hurt tiles, solid box, then the four ±16 px `TileCollision` probes
+/// (`fallThrough`/`fall2` true). The C#'s unused `playerVelocity` and the
+/// `gravDir` argument (the port's `tile_collision` is the gravDir=1 form) are
+/// omitted.
+fn tp_is_in_solid_tiles_extended(world: &World, pos: [f32; 2], w: f32, h: f32) -> bool {
+    if lava_collision(world, pos[0], pos[1], w, h) {
+        return true;
+    }
+    if tp_hurting_tiles(world, pos[0], pos[1], w, h) {
+        return true;
+    }
+    if Player::solid_collision(world, pos[0], pos[1], w, h) {
+        return true;
+    }
+    for v in [
+        [16.0f32, 0.0],
+        [-16.0, 0.0],
+        [0.0, 16.0],
+        [0.0, -16.0],
+    ] {
+        let tc = collision::tile_collision(
+            world,
+            [pos[0] - v[0], pos[1] - v[1]],
+            v,
+            w,
+            h,
+            true,
+            true,
+        );
+        if tc.vel[0] != v[0] || tc.vel[1] != v[1] {
+            return true;
+        }
+    }
+    false
+}
+
+/// `TeleportHelpers.RequestMagicConchTeleportPosition`
+/// (`TeleportHelpers.cs:49-239`): the ocean-column scan (x 40 or maxTilesX-40,
+/// from y 50 down to the first floor/liquid), with the `Skyblock.lowTiles`
+/// band and the 20-row floor snap. Returns the landing cell.
+pub fn request_magic_conch_teleport_position(
+    world: &World,
+    player: &Player,
+    crawl_offset_x: i32,
+    right_ocean: bool,
+) -> Option<(i32, i32)> {
+    let num = 40;
+    let num2 = 0;
+    let x = if right_ocean { world.width - num } else { num };
+    let y = 50;
+    let num3 = world.world_surface as i32 - num2;
+    let mut point = (x, y);
+    let num4 = 1;
+    let num5 = -1;
+    let num6 = 1;
+    let mut num7 = 0;
+    let mut num8 = 5000;
+    let vector = [player.width * 0.5, player.height];
+    let num9 = 40;
+    let mut flag = tp_solid_or_sloped(world, point.0, point.1, true);
+    let mut num10 = 0;
+    let num11 = 400;
+    if world.skyblock_low_tiles {
+        num8 = num11 * ((world.world_surface as i32) - 10);
+    }
+    while num7 < num8 && num10 < num11 {
+        num7 += 1;
+        let tile = world.tile(point.0, point.1).copied();
+        let tile2 = world.tile(point.0, point.1 + num6).copied();
+        let flag2 = tp_solid_or_sloped(world, point.0, point.1, true)
+            || tile.is_some_and(|t| t.liquid > 0);
+        let flag3 = tp_solid_or_sloped(world, point.0, point.1 + num6, true)
+            || tile2.is_some_and(|t| t.liquid > 0);
+        if !flag2 && !flag3 {
+            let wet = |tx: i32, ty: i32| {
+                tp_solid_or_sloped(world, tx, ty, true)
+                    || world.tile(tx, ty).is_some_and(|t| t.liquid > 0)
+            };
+            let num12 = wet(point.0 - 1, point.1);
+            let flag4 = wet(point.0 + 1, point.1);
+            let flag5 = wet(point.0 - 1, point.1 + num6);
+            let flag6 = wet(point.0 + 1, point.1 + num6);
+            if !num12 && !flag4 && !flag5 && !flag6 {
+                point.1 += num4;
+                if world.skyblock_low_tiles && point.1 >= num3 {
+                    point.1 = y;
+                    point.0 += crawl_offset_x;
+                    num10 += 1;
+                }
+                continue;
+            }
+        }
+        let test_pos = [
+            (point.0 * 16 + 8) as f32 - vector[0],
+            (point.1 * 16 + 15) as f32 - vector[1],
+        ];
+        if tp_is_in_solid_tiles_extended(world, test_pos, player.width, player.height) {
+            point.1 += if flag { num4 } else { num5 };
+            continue;
+        }
+        if flag2 {
+            point.1 += if flag { num4 } else { num5 };
+            continue;
+        }
+        flag = false;
+        let test_below = [test_pos[0], test_pos[1] + 16.0];
+        if !tp_is_in_solid_tiles_extended(world, test_below, player.width, player.height)
+            && !flag3
+            && (point.1 as f64) < world.world_surface
+        {
+            point.1 += num4;
+            if world.skyblock_low_tiles && point.1 >= num3 {
+                point.1 = y;
+                point.0 += crawl_offset_x;
+                num10 += 1;
+            }
+            continue;
+        }
+        if tile2.is_some_and(|t| t.liquid > 0)
+            && !tp_solid_or_sloped(world, point.0, point.1 + num6, true)
+        {
+            point.0 += crawl_offset_x;
+            num10 += 1;
+            continue;
+        }
+        let dangerous =
+            |tx: i32, ty: i32| teleport_tile_is_dangerous(world, tx, ty, player.fire_walk);
+        if dangerous(point.0 - crawl_offset_x, point.1) || dangerous(point.0, point.1) {
+            point.0 += crawl_offset_x;
+            num10 += 1;
+            continue;
+        }
+        if dangerous(point.0 - crawl_offset_x, point.1 + num6)
+            || dangerous(point.0, point.1 + num6)
+        {
+            point.0 += crawl_offset_x;
+            num10 += 1;
+            continue;
+        }
+        if point.1 < num9 {
+            point.1 += num4;
+            continue;
+        }
+        if !world.skyblock_low_tiles
+            && !tp_solid_or_sloped(world, point.0, point.1 + num6, true)
+        {
+            point.0 += crawl_offset_x;
+            num10 += 1;
+        }
+        break;
+    }
+    if num7 == num8 || num10 >= num11 {
+        return None;
+    }
+    if !tp_in_world(world, point.0, point.1, 40) {
+        return None;
+    }
+    let mut num13 = 20;
+    if world.skyblock_low_tiles {
+        num13 = 10;
+    }
+    let solid_or_wet = |tx: i32, ty: i32| {
+        tp_solid_or_sloped(world, tx, ty, true)
+            || world.tile(tx, ty).is_some_and(|t| t.liquid > 0)
+    };
+    let mut flag7 = solid_or_wet(point.0, point.1);
+    if !flag7 {
+        for i in 0..num13 {
+            let num14 = point.1 + i;
+            if solid_or_wet(point.0, num14) {
+                flag7 = true;
+                point.1 += (i - 1).max(0);
+                break;
+            }
+        }
+    }
+    if world.skyblock_low_tiles {
+        if !flag7 {
+            for j in 0..num13 {
+                let num15 = point.1 + j;
+                if solid_or_wet(point.0 - 1, num15) {
+                    flag7 = true;
+                    point.0 -= 1;
+                    point.1 += (j - 1).max(0);
+                    break;
+                }
+            }
+        }
+        if !flag7 {
+            for k in 0..num13 {
+                let num16 = point.1 + k;
+                if solid_or_wet(point.0 + 1, num16) {
+                    flag7 = true;
+                    point.0 += 1;
+                    point.1 += (k - 1).max(0);
+                    break;
+                }
+            }
+        }
+    }
+    if !flag7 {
+        return None;
+    }
+    Some(point)
+}
+
+/// `Utils.CheckForGoodTeleportationSpot` (`Utils.cs:518-649`): the rejection
+/// loop drawing `Main.rand.Next(rect.Left, rect.Right + 1)` / `.Top/Bottom + 1`
+/// per attempt, clamping to the 45-tile border, the fall scan, the floor/
+/// liquid/wall/hurt/solid probes and the four `TileCollision` clearance probes.
+/// `CheckForGoodTeleportationSpot_CheckNoInvalidTiles` is a no-op for the
+/// default `tilesToAvoidRange == 0`. Returns the landing top-left vector.
+#[allow(clippy::too_many_arguments)]
+fn check_for_good_teleportation_spot(
+    world: &World,
+    can_spawn: &mut bool,
+    teleport_start_x: i32,
+    teleport_range_x: i32,
+    teleport_start_y: i32,
+    teleport_range_y: i32,
+    settings: &TpAttemptSettings,
+    rng: &mut tr_core::UnifiedRandom,
+) -> [f32; 2] {
+    let num = settings.teleportee_size.0 as i32;
+    let num2 = settings.teleportee_size.1 as i32;
+    let rect_left = teleport_start_x;
+    let rect_top = teleport_start_y;
+    let rect_right = teleport_start_x + teleport_range_x + 1;
+    let rect_bottom = teleport_start_y + teleport_range_y + 1;
+    let in_rect =
+        |x: i32, y: i32| x >= rect_left && x < rect_right && y >= rect_top && y < rect_bottom;
+    let mut attempts = 0;
+    let mut num4 = 0i32;
+    let mut num5 = 0i32;
+    let num6 = num;
+    let mut vector = [
+        num4 as f32 * 16.0 + (-num6 / 2 + 8) as f32,
+        num5 as f32 * 16.0 - num2 as f32,
+    ];
+    while !*can_spawn && attempts < settings.attempts_before_giving_up {
+        attempts += 1;
+        num4 = rng.next_range(rect_left, rect_right + 1);
+        num5 = rng.next_range(rect_top, rect_bottom + 1);
+        let num7 = 45;
+        num4 = utils_clamp(num4, num7, world.width - num7);
+        num5 = utils_clamp(num5, num7, world.height - num7);
+        if settings.strict_range && !in_rect(num4, num5) {
+            continue;
+        }
+        vector = [
+            num4 as f32 * 16.0 + (-num6 / 2 + 8) as f32,
+            num5 as f32 * 16.0 - num2 as f32,
+        ];
+        if collides_filtered(
+            world,
+            vector[0],
+            vector[1],
+            num6 as f32,
+            num2 as f32,
+            false,
+            true,
+            false,
+        ) {
+            continue;
+        }
+        // `Main.tile[num4, num5]` (an absent tile is `new Tile()`: wall 0).
+        let wall = world.tile(num4, num5).map_or(0, |t| t.wall);
+        if (settings.avoid_walls && wall > 0)
+            || (wall == 87 && !world.downed_plant_boss)
+            || (wall_dungeon(wall) && (num5 as f64) > world.world_surface && !world.downed_skeletron)
+        {
+            continue;
+        }
+        let mut flag = false;
+        let mut num8 = 0;
+        while num8 < settings.maximum_fall_distance {
+            if settings.strict_range && !in_rect(num4, num5 + num8) {
+                flag = true;
+                break;
+            }
+            vector = [
+                num4 as f32 * 16.0 + (-num6 / 2 + 8) as f32,
+                (num5 + num8) as f32 * 16.0 - num2 as f32,
+            ];
+            // `:571` `Collision.SlopeCollision(vector, teleporteeVelocity,
+            // num6, num2, grav)` returns its result and both Vector2 args are
+            // by-value structs, so the C#'s ignored return is a no-op here too.
+            if !collides_filtered(
+                world,
+                vector[0],
+                vector[1],
+                num6 as f32,
+                (num2 + 1) as f32,
+                false,
+                true,
+                settings.allow_solid_top_floor,
+            ) {
+                num8 += 1;
+                continue;
+            }
+            let tile2 = world.tile(num4, num5 + num8);
+            if tile2.is_some_and(|t| {
+                t.active() && !t.inactive() && td::TILE_SOLID.has(t.kind)
+            }) {
+                break;
+            }
+            num8 += 1;
+        }
+        if flag {
+            continue;
+        }
+        let num9 = (vector[0] as i32) / 16;
+        let num10 = (vector[1] as i32) / 16;
+        let num11 = ((vector[0] + num6 as f32 * 0.5) as i32) / 16;
+        let num12 = ((vector[1] + num2 as f32) as i32) / 16;
+        // `Framing.GetTileSafely` — an absent cell is an empty tile.
+        let t_safely = world.tile(num9, num10).copied().unwrap_or_default();
+        let t_s2 = world.tile(num11, num12).copied().unwrap_or_default();
+        let t_s3 = world.tile(num11 - 1, num12).copied().unwrap_or_default();
+        let t_s4 = world.tile(num11 + 1, num12).copied().unwrap_or_default();
+        if settings.avoid_any_liquid && t_s2.liquid > 0 {
+            continue;
+        }
+        if settings.mostly_solid_floor {
+            let flag2;
+            let flag3;
+            if settings.allow_solid_top_floor {
+                flag2 = !t_s3.inactive()
+                    && tp_solid_tile_allow_bottom_slope(world, num11 - 1, num12);
+                flag3 = !t_s4.inactive()
+                    && tp_solid_tile_allow_bottom_slope(world, num11 + 1, num12);
+            } else {
+                flag2 = t_s3.active()
+                    && !t_s3.inactive()
+                    && td::TILE_SOLID.has(t_s3.kind)
+                    && !td::TILE_SOLID_TOP.has(t_s3.kind);
+                flag3 = t_s4.active()
+                    && !t_s4.inactive()
+                    && td::TILE_SOLID.has(t_s4.kind)
+                    && !td::TILE_SOLID_TOP.has(t_s4.kind);
+            }
+            if !flag2 && !flag3 {
+                continue;
+            }
+        }
+        if (settings.avoid_walls && t_safely.wall > 0)
+            || (settings.avoid_any_liquid
+                && wet_collision(world, vector[0], vector[1], num6 as f32, num2 as f32))
+            || (settings.avoid_lava
+                && lava_collision(world, vector[0], vector[1], num6 as f32, num2 as f32))
+            || (settings.avoid_hurt_tiles
+                && tp_hurting_tiles(world, vector[0], vector[1], num6 as f32, num2 as f32))
+            || collides_filtered(
+                world,
+                vector[0],
+                vector[1],
+                num6 as f32,
+                num2 as f32,
+                false,
+                true,
+                settings.allow_solid_top_floor,
+            )
+            || num8 >= settings.maximum_fall_distance - 1
+        {
+            continue;
+        }
+        let mut blocked = false;
+        for v in [
+            [16.0f32, 0.0],
+            [-16.0, 0.0],
+            [0.0, 16.0],
+            [0.0, -16.0],
+        ] {
+            let tc = collision::tile_collision(
+                world,
+                [vector[0] - v[0], vector[1] - v[1]],
+                v,
+                num6 as f32,
+                num2 as f32,
+                false,
+                false,
+            );
+            if tc.vel[0] != v[0] || tc.vel[1] != v[1] {
+                blocked = true;
+                break;
+            }
+        }
+        if blocked {
+            continue;
+        }
+        if world
+            .micro_seeds
+            .contains(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS)
+            && tr_core::scene::inside_unbreakable_walls(world, num9, num10)
+        {
+            continue;
+        }
+        *can_spawn = true;
+        num5 += num8;
+        break;
+    }
+    vector
 }
 
 /// `WorldGen.PlatformProperTopFrame` (`WorldGen.cs:70914-70926`): the
@@ -36410,6 +37189,31 @@ mod tests {
             p.vampire_seed_sunlight_exposure(&w, false);
             assert!(p.vampire_burning_in_sunlight, "wall {wall} burns");
         }
+    }
+
+    /// c21692/c21693 — `Main.ShouldShowInvisibleBlocksAndWalls()`
+    /// (`Main.cs:59650-59657`): a walled column of invisible walls burns while
+    /// hidden; the Echo Monolith or the player's `CanSeeInvisibleBlocks`
+    /// (Spectre Goggles 4409 / vanity Echo Monolith 5345) reveals the wall.
+    #[test]
+    fn the_sun_exposure_honors_should_show_invisible_blocks_and_walls() {
+        let mut w = vampire_world();
+        for y in 0..=50 {
+            let i = w.index(10, y);
+            w.tiles[i].wall = 1;
+            w.set_invisible_wall(10, y, true);
+        }
+        let mut p = vampire_player(&w, 50);
+        p.vampire_seed_sunlight_exposure(&w, false);
+        assert!(p.vampire_burning_in_sunlight, "hidden invisible wall is open");
+        p.vampire_burning_in_sunlight = false;
+        p.can_see_invisible_blocks = true;
+        p.vampire_seed_sunlight_exposure(&w, false);
+        assert!(!p.vampire_burning_in_sunlight, "Spectre Goggles reveal the wall");
+        p.can_see_invisible_blocks = false;
+        p.scene_echo_monolith = true;
+        p.vampire_seed_sunlight_exposure(&w, false);
+        assert!(!p.vampire_burning_in_sunlight, "the Echo Monolith reveals the wall");
     }
 
     /// The RNG contract: the granter draws nothing — `vampire_seed_sunlight_exposure`
@@ -52443,10 +53247,10 @@ mod w4_f3_carpet_tests {
         assert_eq!(r.carpet_frame, -1, "wingTime != 0 refuses (:22010)");
     }
 
-    /// W4-f3 keep-one (the g66 b2dcd063 union arm): the C# `:26930-26937`
-    /// zeroes an UNEQUIPPED tier's budget before the `:22010` gate reads it.
-    /// A stale `wingTime`/`rocketTime` left over from a just-unequipped tier
-    /// must NOT block the launch — the gate shadow-reads zero.
+    /// `:26930-26937` zeroes an UNEQUIPPED tier's budget at its Update slot
+    /// before the `:22010` gate; `carpet_movement` itself reads the RAW
+    /// fields, like the C# `CarpetMovement`. A direct helper call with a
+    /// stale budget refuses; after the Update-slot zeroing it launches.
     #[test]
     fn w4_f3_the_carpet_gate_shadow_reads_the_unequipped_budgets() {
         let w = ground_world();
@@ -52456,7 +53260,12 @@ mod w4_f3_carpet_tests {
         p.rocket_boots = 0; // no rocket tier
         p.rocket_time = 7; // a STALE rocket budget
         p.carpet_movement(GRAVITY);
-        assert!(p.carpet_frame >= 0, "the stale budgets read zero (:26930-26937)");
+        assert_eq!(p.carpet_frame, -1, "raw stale budgets refuse (:22010)");
+        assert_eq!(p.carpet_time, 0, "no launch on raw residuals");
+        p.zero_unequipped_flight_budgets(); // the :26930-26937 Update slot
+        assert_eq!((p.wing_time, p.rocket_time), (0.0, 0), ":26932/:26936");
+        p.carpet_movement(GRAVITY);
+        assert!(p.carpet_frame >= 0, "the zeroed budgets arm the glide");
         assert_eq!(p.carpet_time, 299, "the launch armed (:22015)");
         // …and an EQUIPPED rocket tier's live budget still refuses.
         let mut q = carpet_ready(&w);
@@ -53139,18 +53948,65 @@ mod w4_f3_carpet_tests {
         p.wall_climb_movement(&w, 0.4);
         assert_eq!(p.vy, 4.0);
         assert!(p.take_wall_dust().is_some());
-        // Level 1 (claws only): up −2.
+        // Level 1 (claws only): up −2, and the same probe-gated dust.
         p.spiked_boots = 1;
         p.control_down = false;
         p.control_up = true;
         p.vy = 1.0;
         p.wall_climb_movement(&w, 0.4);
         assert_eq!(p.vy, -2.0);
+        let b = p.take_wall_dust().expect("the claws-only climb puffs");
+        assert!(b.rat_mount, "the Rat halves the scale on the claws-only arm");
         // Not the Rat → the whole method returns.
         assert!(p.dismount(&w, true), "the Rat dismounts");
         p.vy = 1.0;
         p.wall_climb_movement(&w, 0.4);
         assert_eq!(p.vy, 1.0, "no Rat, no climb");
+        // The solid-tile probe (`:21817`/`:21841`/`:21892`): a solid tile at
+        // Center + (0, vy).SafeNormalize(Zero) * 10 skips the dust. Center
+        // (297, 615): the up probe lands at (297, 605) -> tile (18, 37);
+        // the down probe at (297, 625) -> tile (18, 39). The wall tile
+        // (19, 38) stays solid, so the climb itself still runs.
+        for y in [37, 39] {
+            let i = w.index(18, y);
+            w.tiles[i].kind = 1;
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let mut s = Player::spawn(&w);
+        assert!(s.set_mount(55, false), "the Rat mounts");
+        s.x = 290.0;
+        s.y = 608.0;
+        s.slide_dir = 1;
+        s.control_right = true;
+        s.control_up = true;
+        s.spiked_boots = 2;
+        s.vy = 1.0;
+        s.wall_climb_movement(&w, 0.4);
+        assert_eq!(s.vy, -3.0, "the climb-up still moves");
+        assert!(
+            s.take_wall_dust().is_none(),
+            "a solid up-probe tile skips the dust (:21817)"
+        );
+        s.control_up = false;
+        s.control_down = true;
+        s.vy = 1.0;
+        s.wall_climb_movement(&w, 0.4);
+        assert_eq!(s.vy, 4.0);
+        assert!(
+            s.take_wall_dust().is_none(),
+            "a solid down-probe tile skips the dust (:21841)"
+        );
+        // The claws-only arm probes the same way (`:21892`).
+        s.control_down = false;
+        s.control_up = true;
+        s.spiked_boots = 1;
+        s.vy = 1.0;
+        s.wall_climb_movement(&w, 0.4);
+        assert_eq!(s.vy, -2.0);
+        assert!(
+            s.take_wall_dust().is_none(),
+            "the claws-only arm's solid probe skips the dust (:21892)"
+        );
     }
 
     /// `:22007-22055` — the Carpet glide: the launch consumes the latch,
@@ -53333,11 +54189,23 @@ mod w4_f3_carpet_tests {
     }
 
     /// The appearance producer: the session draft's colours land on the
-    /// live player at world entry; no draft keeps the ctor initializers.
+    /// live player at world entry; with no draft the constructor defaults
+    /// survive (`Player.cs:2542`/`:2546`), and clearing the draft does not
+    /// overwrite the colours already applied.
     #[test]
     fn w4_g66_the_session_appearance_lands_on_the_player() {
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
         app.player = Some(Player::spawn(&app.world));
+        // No draft yet: the fresh player keeps the ctor initializers
+        // ([105, 90, 75, 255] / [160, 180, 215, 255], Player.cs:2542/:2546).
+        assert!(app.session_draft.is_none());
+        app.apply_session_appearance();
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(p.eye_color, [105, 90, 75, 255], "ctor eyeColor survives");
+        assert_eq!(
+            p.under_shirt_color, [160, 180, 215, 255],
+            "ctor shirtColor survives"
+        );
         let mut draft = crate::ui::char_creation::NewPlayerDraft::new();
         draft.eye_color = [10, 200, 30, 255];
         draft.undershirt_color = [200, 10, 30, 255];
@@ -53346,11 +54214,12 @@ mod w4_f3_carpet_tests {
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.eye_color, [10, 200, 30, 255]);
         assert_eq!(p.under_shirt_color, [200, 10, 30, 255]);
-        // No draft → the defaults survive.
+        // Clearing the draft does not overwrite the applied colours.
         app.session_draft = None;
         app.apply_session_appearance();
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.eye_color, [10, 200, 30, 255], "no draft, no overwrite");
+        assert_eq!(p.under_shirt_color, [200, 10, 30, 255]);
     }
 
     // -- W4-g66 final: the f3 wall/carpet keep-one inputs --------------------
@@ -53393,10 +54262,11 @@ mod w4_f3_carpet_tests {
         assert_eq!(r.carpet_frame, -1, "the :26284 clear fires");
     }
 
-    /// `:26930-26937` — the carpet gate reads the ZEROED budgets: a bare
-    /// tier's residual wing/rocket budget reads as zero (the C# zeroes
-    /// before `CarpetMovement`), so the glide still launches. The f3 raw
-    /// read would refuse here — the keep-one verdict keeps the zero-read.
+    /// `:26930-26937` — the unequipped-tier zeroing runs at its C# Update
+    /// slot, BEFORE the wall machines and `CarpetMovement`; the `:22010` gate
+    /// reads the RAW fields. A direct helper call with a bare tier's residual
+    /// wing/rocket budget therefore refuses, and a full Update tick zeroes
+    /// them first so the glide launches.
     #[test]
     fn w4_g66_final_the_carpet_gate_reads_zeroed_budgets() {
         let w = ground_world();
@@ -53410,8 +54280,34 @@ mod w4_f3_carpet_tests {
         p.rocket_boots = 0;
         p.rocket_time = 30; // residual — :26936 zeroes it first
         p.carpet_movement(0.4);
-        assert_eq!(p.carpet_time, 299, "the launch arms despite residuals");
-        assert!(p.carpet_frame >= 0, "the glide pose lands");
+        assert_eq!(p.carpet_time, 0, "raw residuals refuse the launch (:22010)");
+        assert_eq!(p.carpet_frame, -1);
+        // The full tick: the Update-slot zeroing clears the unequipped
+        // budgets before `CarpetMovement` reads them.
+        let mut f = Player::spawn(&w);
+        f.equipped[3] = 934; // the Magic Carpet grant (:15136)
+        f.x = 10.0 * TILE_PX;
+        f.y = 20.0 * TILE_PX; // airborne
+        f.vx = 0.0;
+        f.vy = 2.0;
+        f.jump = 0;
+        f.can_jump_again = [false; 9];
+        f.can_carpet = true;
+        f.wings_logic = 0;
+        f.wing_time = 50.0;
+        f.rocket_boots = 0;
+        f.rocket_time = 30;
+        f.update(
+            &w,
+            PlayerInput {
+                jump: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(f.wing_time, 0.0, ":26932 zeroed the unequipped wings");
+        assert_eq!(f.rocket_time, 0, ":26936 zeroed the unequipped rocket");
+        assert_eq!(f.carpet_time, 299, "the launch arms on the zeroed budgets");
+        assert!(f.carpet_frame >= 0, "the glide pose lands");
         // An EQUIPPED tier's live budget still refuses (`:22010`).
         let mut q = Player::spawn(&w);
         q.carpet = true;
@@ -53815,7 +54711,7 @@ mod audit3_f085_tests {
         );
     }
 
-    /// c1318 — `Player.cs:28361` / `:28148-28150`: the ramp freeze divides
+    /// c1318 — `Player.cs:28359-28362`: the ramp freeze divides
     /// by `mount.RunSpeed` (Super Cart 20), not the base-cart 13.
     #[test]
     fn audit3_c1318_cart_ramp_divides_by_mount_run_speed() {
@@ -53826,7 +54722,11 @@ mod audit3_f085_tests {
             "Super Cart RunSpeed 20 -> 10 ticks at |vx| 10"
         );
         assert_eq!(cart_ramp_time_ticks(20.0, 20.0), 20);
-        assert_eq!(cart_ramp_time_ticks(10.0, 0.0), 0, "guarded divisor");
+        // C# float semantics (`:28361`): no zero guard — 10f/0f = +inf ->
+        // Min(1, inf) * 20 = 20; 0f/0f = NaN -> (int)NaN = 0.
+        assert_eq!(cart_ramp_time_ticks(10.0, 0.0), 20, "10/0 = +inf -> 20");
+        assert_eq!(cart_ramp_time_ticks(0.0, 0.0), 0, "0/0 = NaN -> 0");
+        assert_eq!(cart_ramp_time_ticks(0.0, 13.0), 0, "at rest no ramp");
         let w = ground_world();
         let mut p = Player::spawn(&w);
         p.mount_cart();

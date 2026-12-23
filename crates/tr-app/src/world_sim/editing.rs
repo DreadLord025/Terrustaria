@@ -1677,7 +1677,7 @@ fn drill_channel_start(app: &mut App, held: ItemSlot, world_pos: Vec2) -> bool {
 }
 
 /// Whether a drill/chainsaw projectile is live for the local player — the
-/// channel hold gate (`Projectile.cs:25563`'s `SetDummyItemTime(2)` keeps
+/// channel hold gate (`Projectile.cs:25825`'s `SetDummyItemTime(2)` keeps
 /// the item animation alive while the tool lives; the chainsaws share the
 /// aiStyle-20 machine, S1-P-i30).
 fn drill_live(app: &App, held: ItemSlot) -> bool {
@@ -18483,6 +18483,11 @@ pub(crate) fn place_tile(app: &mut App, tx: i32, ty: i32, kind: u16) -> bool {
         // against the new piece (research-71 §6 census).
         crate::minecart::refit_tracks_around(&mut app.world, tx, ty);
     }
+    // `Player.cs:40549` — `NetMessage.SendData(17, -1, -1, null, 1, tx, ty,
+    // tileToCreate, style)` runs BEFORE every `PlaceIt` tail hook, so the
+    // tail hooks' slope/frame fixups (kinds 14/24) replicate AFTER the
+    // placement and land on the placed tile (c24353/c24358/c24359).
+    app.request_edit(tx, ty, 1, kind);
     // B5-19/B5-4/B5-3/B5-1/B5-2 - the `PlaceIt` tail hooks
     // (`Player.cs:40550-40567`), in the C# order. The spin arms run on the
     // LEGACY route only (`!newObjectType`); AdjustPlants/TriggerLogicLamp/
@@ -18511,7 +18516,6 @@ pub(crate) fn place_tile(app: &mut App, tx: i32, ty: i32, kind: u16) -> bool {
         ty,
         1,
     );
-    app.request_edit(tx, ty, 1, kind);
     // `PlaceThing_Tiles_PlaceIt_AutoPaintAndActuate` (`Player.cs:40163`) —
     // the tail pass, after the placement's own net 17/1 (`:40152`). Both
     // halves ported (`auto_actuator.rs` + `auto_paint.rs`). The pass burns
@@ -18943,10 +18947,16 @@ fn spin_smart_platform(app: &mut App, tx: i32, ty: i32, kind: u16) {
         w.tile(x, y)
             .is_some_and(|t| t.active() && td::SET_PLATFORMS.has(t.kind))
     };
+    // `Player.cs:41081` — the early-out 3×3 scan tests `Platforms[tile.type]`
+    // ONLY (no `active()`); `GetSmartPlatformSlope` keeps its own `active()`
+    // checks (c24360-c24363).
+    let neighbour_platform = |w: &tr_core::World, x: i32, y: i32| {
+        w.tile(x, y).is_some_and(|t| td::SET_PLATFORMS.has(t.kind))
+    };
     let mut any = false;
     for i in -1..=1 {
         for j in -1..=1 {
-            if (i != 0 || j != 0) && platform(&app.world, tx + i, ty + j) {
+            if (i != 0 || j != 0) && neighbour_platform(&app.world, tx + i, ty + j) {
                 any = true;
             }
         }
@@ -18956,7 +18966,10 @@ fn spin_smart_platform(app: &mut App, tx: i32, ty: i32, kind: u16) {
     }
     let slope = get_smart_platform_slope(&app.world, tx, ty);
     if slope != 0 {
-        slope_quiet(app, tx, ty, slope as u8);
+        // `Player.cs:41096` — the central call is `noEffects: true,
+        // quiet: false`; the neighbour calls below are `noEffects: false`
+        // (`:41112`/`:41116`/`:41137`/`:41150`/`:41161`), all `quiet: false`.
+        slope_tile_cue(app, tx, ty, slope as u8, true, false);
         let (nx, ny) = if slope == 1 { (-1, -1) } else { (1, -1) };
         if platform(&app.world, tx + nx, ty + ny)
             && app.world.tile(tx + nx, ty + ny).is_some_and(|t| t.slope() == 0)
@@ -18969,13 +18982,13 @@ fn spin_smart_platform(app: &mut App, tx: i32, ty: i32, kind: u16) {
                 !(t.active() && td::SET_PLATFORMS.has(t.kind) && t.half_brick())
             });
             if next2_ok {
-                slope_quiet(app, tx + nx, ty + ny, slope as u8);
+                slope_tile_cue(app, tx + nx, ty + ny, slope as u8, false, false);
                 if app
                     .world
                     .tile(tx + 2 * nx, ty + 2 * ny)
                     .is_some_and(|t| t.active() && td::SET_PLATFORMS.has(t.kind) && t.slope() == 0)
                 {
-                    slope_quiet(app, tx + 2 * nx, ty + 2 * ny, slope as u8);
+                    slope_tile_cue(app, tx + 2 * nx, ty + 2 * ny, slope as u8, false, false);
                 }
             }
         }
@@ -18986,7 +18999,7 @@ fn spin_smart_platform(app: &mut App, tx: i32, ty: i32, kind: u16) {
             let left = platform(&app.world, tx + sx + 1, ty + sy);
             let right = platform(&app.world, tx + sx - 1, ty + sy);
             if !left && !right {
-                slope_quiet(app, tx + sx, ty + sy, slope as u8);
+                slope_tile_cue(app, tx + sx, ty + sy, slope as u8, false, false);
             }
         }
         return;
@@ -19005,7 +19018,7 @@ fn spin_smart_platform(app: &mut App, tx: i32, ty: i32, kind: u16) {
                             || b.slope() as i32 == want
                     });
                     if ok {
-                        slope_quiet(app, tx + sx, ty, 0);
+                        slope_tile_cue(app, tx + sx, ty, 0, false, false);
                     }
                 }
             }
@@ -19391,6 +19404,16 @@ pub(crate) fn apply_edit_styled(
         }
         7 => {
             edit::paint_coat_wall(world, x, y, tile as u8);
+            None
+        }
+        // Port-internal frame edit (c24353/c24359): the placement-tail
+        // `SpinChairs`/`SpinTraps`/`AdjustPlants` fixups replicate their
+        // `frameX` write as a tile-square frame update; `tile` carries the
+        // new `frame_x`.
+        24 => {
+            if let Some(t) = world.tile_mut(x, y) {
+                t.frame_x = tile as i16;
+            }
             None
         }
         _ => None,
@@ -19942,7 +19965,7 @@ fn resolve_melee_strike(
                 // `UpdatePlayers` stream in the C#'s block order (the
                 // `melee_on_hit.rs` module doc); an immune NPC still
                 // consumes them (the C# evaluates the duration argument
-                // before `NPC.AddBuff`'s guard, `NPC.cs:89928`).
+                // before `NPC.AddBuff`'s guard, `NPC.cs:91192-91195`).
                 let enchant_flags = app.player.as_ref().map(|p| p.melee_on_hit_flags());
                 if let Some(flags) = enchant_flags {
                     let status_rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
@@ -20090,10 +20113,10 @@ fn resolve_melee_strike(
                 // — the player's own penetration sum (the Shark Tooth
                 // Necklace 3212, the Honey Comb 4007, the Sharpened buff 159's
                 // melee-only +12 via `get_armor_penetration(true)`,
-                // `Player.cs:9927-9930`) joins the Flymeal's full percent.
+                // `Player.cs:10002-10004`) joins the Flymeal's full percent.
                 // W4-f13 / audit4 c24409: the victim's debuff bonuses (ichor 69
                 // +15 / broken armor 36 +20 / Betsy's curse 203 +40,
-                // `NPC.cs:81149-81160`, the defense/2 cap `:81166-81169`) read
+                // `NPC.cs:82127-82140`, the defense/2 cap `:82146-82150`) read
                 // the LATCHED `this.ichor`/`brokenArmor`/`betsysCurse` booleans
                 // (`UpdateNPC_BuffSetFlags`, `:93283-93290`/`:93363-93366`),
                 // mirrored by `Npc::last_buff_flags`. `AddBuff` (called by
@@ -21520,7 +21543,7 @@ mod tests {
         );
     }
 
-    /// H6-5 — `ProcessHitAgainstNPC`'s `OnHit` seam (`Player.cs:44392-44395`)
+    /// H6-5 — `ProcessHitAgainstNPC`'s `OnHit` seam (`Player.cs:44843-44846`)
     /// now runs the Orichalcum `onHitPetal` arm: a real melee hit with the
     /// flag armed spawns the 221 and sets the shared 20-tick `petalTimer`
     /// (`:6966`). Before this fix the arm only fired from projectile hits.
@@ -21551,7 +21574,7 @@ mod tests {
     }
 
     /// W4-f48 parry wave — `ProcessHitAgainstNPC`'s ParryDamageBuff arm
-    /// (`Player.cs:44307-44312`): buff 198 ×5s the next melee strike
+    /// (`Player.cs:44749-44754`): buff 198 ×5s the next melee strike
     /// (pre-`DamageVar`) and consumes the flag AND the buff. WRITTEN NOT
     /// RUN (code-only mode). The base sword hit reads 7 on this rig's
     /// pristine `UpdatePlayers` stream (the bug_09 pin above); ×5 = 35
@@ -21587,7 +21610,7 @@ mod tests {
     }
 
     /// W4-f48 parry wave — the ×5 is MELEE-only (`sItem.melee`,
-    /// `Player.cs:44307`): a non-melee held row keeps the buff armed.
+    /// `Player.cs:44749`): a non-melee held row keeps the buff armed.
     /// WRITTEN NOT RUN (code-only mode).
     #[test]
     fn w4_f48_parry_buff_198_leaves_non_melee_strikes_alone() {
@@ -21608,7 +21631,7 @@ mod tests {
 
 
     /// M3-EQUIP-20 — the melee penetration row raises the hit
-    /// (`Player.cs:44383` `num2 += nPC.checkArmorPenetration(...)`).
+    /// (`Player.cs:44852` `num3 += nPC.checkArmorPenetration(...)`).
     #[test]
     fn m3_equip_20_the_penetration_raises_the_melee_hit() {
         // The same wooden sword as BUG-09's rig: 7 through DamageVar, the
@@ -21676,7 +21699,7 @@ mod tests {
         if let Some(p) = app.player.as_mut() {
             p.melee_damage = 10.0;
             p.melee_crit = 0;
-            // Sharpened 159's derived field (`Player.cs:9927-9930`, the
+            // Sharpened 159's derived field (`Player.cs:10002-10004`, the
             // `player.rs` buff arm) — set directly like `m3_equip_20`'s
             // necklace penetration.
             p.melee_armor_penetration = if sharpened { 12 } else { 0 };
@@ -21687,10 +21710,10 @@ mod tests {
     }
 
     /// W4-f13 — the melee HIT's `checkArmorPenetration` reads the victim's
-    /// ichor (69) +15 and broken armor (36) +20 (`NPC.cs:81149-81156`,
-    /// called from `Player.cs:44400`): on the defense-24 dummy ichor folds
+    /// ichor (69) +15 and broken armor (36) +20 (`NPC.cs:82127-82140`,
+    /// called from `Player.cs:44852`): on the defense-24 dummy ichor folds
     /// as 15/2 = 7, broken armor as 20/2 = 10. BOTH together sum to 35 >
-    /// 24, so the `:81166-81169` cap fires: the lift is defense/2 = 12,
+    /// 24, so the `:82146-82150` cap fires: the lift is defense/2 = 12,
     /// NOT (15+20)/2 = 17 — the cap compares the SUM against the defense
     /// before halving. WRITTEN NOT RUN (code-only mode).
     #[test]
@@ -21704,9 +21727,9 @@ mod tests {
         assert_eq!(both - plain, 12, "15+20 = 35 > 24 caps at 24/2 = 12");
     }
 
-    /// W4-f13 — Betsy's curse (203) adds +40 (`NPC.cs:81157-81160`), over
+    /// W4-f13 — Betsy's curse (203) adds +40 (`NPC.cs:82137-82140`), over
     /// the defense-24 dummy so the lift caps at 12; Sharpened 159's
-    /// melee-only +12 (`Player.cs:9927-9930`) folds through the existing
+    /// melee-only +12 (`Player.cs:10002-10004`) folds through the existing
     /// `get_armor_penetration(true)` read as 12/2 = 6, and stacked with
     /// the curse (52 total) the cap holds at 12 — +6 over the sharpened
     /// plain hit. WRITTEN NOT RUN (code-only mode).
@@ -21722,7 +21745,7 @@ mod tests {
     }
 
     /// S1-P-i10 — the Bee Keeper's Confused lands unconditionally
-    /// (`Player.StatusToNPC` `Player.cs:6613-6615`, called at `:44391`
+    /// (`Player.StatusToNPC` `Player.cs:6603-6605`, called at `:44842`
     /// BEFORE the strike): 31 for a fixed 120, no roll. The slime is
     /// only immune to 20 (`NPCID.cs:6079-6084`), so 31 sticks.
     #[test]
@@ -21743,7 +21766,7 @@ mod tests {
     /// true on the press tick after `:43224`), so the PRESS-tick strike
     /// already spawns the pre-pinned 971 (`TentacleSpike_TrySpiking`
     /// `:44160-44172`): ai0=1, ai1=victim, the StatusNPC TentacleSpike
-    /// debuff 337/540 (`Projectile.cs:11343-11346`), and the latch consumes.
+    /// debuff 337/540 (`Projectile.cs:11280-11283`), and the latch consumes.
     /// The 971 draws NOTHING (the 975's rotation is the only draw in the
     /// pair).
     #[test]
@@ -21778,13 +21801,13 @@ mod tests {
         // The StatusNPC at spawn grants TentacleSpike 337 for 540.
         let n = &a.npcs[0];
         let slot = n.buffs.find_buff_index(337).expect("the 337 debuff lands at spawn");
-        assert_eq!(n.buffs.buff_time[slot], 540, "the fixed 540 (:11345)");
+        assert_eq!(n.buffs.buff_time[slot], 540, "the fixed 540 (:11282)");
     }
 
     /// W4-d12 DOC-SWEEP item 4 — the Blood Butcherer (795) melee on-hit proc:
     /// the same shape as the 971 but the velocity rotates by
     /// `NextFloatDirection() * π/4` (ONE `NextDouble`, `Player.cs:44180`) and
-    /// the StatusNPC grants BloodButcherer 344/540 (`Projectile.cs:11347-11350`).
+    /// the StatusNPC grants BloodButcherer 344/540 (`Projectile.cs:11284-11287`).
     #[test]
     fn w4_d12_doc_sweep_the_blood_butcherer_procs_a_pinned_975() {
         let mut a = melee_app();
@@ -21807,7 +21830,7 @@ mod tests {
         );
         let n = &a.npcs[0];
         let slot = n.buffs.find_buff_index(344).expect("the 344 debuff lands at spawn");
-        assert_eq!(n.buffs.buff_time[slot], 540, "the fixed 540 (:11349)");
+        assert_eq!(n.buffs.buff_time[slot], 540, "the fixed 540 (:11284-11286)");
     }
 
     /// W4-d12 FINAL item 1 — the Fiery Greatsword / Volcano (121) melee
@@ -21816,9 +21839,9 @@ mod tests {
     /// of the same tick's `ItemCheck_MeleeHitNPCs` (`:44102`), so the
     /// PRESS-tick strike lands through the armed 121 blade-line gate and
     /// spawns the 978 explosion at the victim's centre
-    /// (`Volcano_TrySpawningVolcano` `:44150-44158`): ai0=0 / ai1=2, velocity
+    /// (`Volcano_TrySpawningVolcano` `:44585-44594`): ai0=0 / ai1=2, velocity
     /// (0, -1·gravDir), damage `(int)(dmg * 0.75)` = 30 on the sword's 40
-    /// (`:44487`). NO StatusNPC at the 978 spawn; the melee hit's own
+    /// (`:44938-44941`). NO StatusNPC at the 978 spawn; the melee hit's own
     /// StatusToNPC rolls 121's 50% OnFire (`Player.cs:6567-6572`; the 978's
     /// own StatusNPC is `Projectile.cs:11296-11299`), and NO cap.
     #[test]
@@ -21852,7 +21875,7 @@ mod tests {
             .expect("the press-tick landed hit spawns the 978 explosion");
         assert_eq!(boom.ai[0], 0.0, "ai0 = 0 (:44155)");
         assert_eq!(boom.ai[1], 2.0, "ai1 = 2 (:44155)");
-        assert_eq!(boom.damage, 30, "(int)(40 * 0.75) (:44487)");
+        assert_eq!(boom.damage, 30, "(int)(40 * 0.75) (:44938-44941)");
         assert_eq!(boom.vel.x, 0.0, "velocity X = 0 (:44155)");
         assert!(boom.vel.y <= -1.0, "velocity Y = -1·gravDir (:44155)");
         // The centre→top-left recentre (`Projectile.cs:10876-10877`): the
@@ -21876,7 +21899,7 @@ mod tests {
     }
 
     /// W4-d12 FINAL item 1 — the killing-blow contrast: the Volcano gate is
-    /// `HittableForOnHitRewards` (NO liveness term, `NPC.cs:90043-90050`),
+    /// `HittableForOnHitRewards` (NO liveness term, `NPC.cs:91307-91314`),
     /// so the strike that KILLS the victim still spawns the 978 — while the
     /// 971's `CanBeChasedBy` gate refuses the same blow (`:44162`).
     #[test]
@@ -21922,7 +21945,7 @@ mod tests {
     }
 
     /// S1-P-i10 — the Magma Stone's OnFire3 ALWAYS lands (the 360/240/120
-    /// ladder, `Player.cs:6552-6566`) and its 1-2 draws shift the
+    /// ladder, `Player.cs:6542-6556`) and its 1-2 draws shift the
     /// `UpdatePlayers` stream vs the same hit without the flag (the
     /// DW-3.2 stream-divergence pattern). The flag is the derived field
     /// the hit reads — set directly like `m3_equip_20`'s penetration
@@ -21945,7 +21968,7 @@ mod tests {
         let slot = n.buffs.find_buff_index(323).expect("OnFire3 always lands");
         assert!(
             [120, 240, 360].contains(&n.buffs.buff_time[slot]),
-            "the ladder's three fixed times (:6556/:6560/:6564)"
+            "the ladder's three fixed times (:6546/:6550/:6554)"
         );
         assert_ne!(
             *a.rngs.stream(crate::app::RngKey::UpdatePlayers),
@@ -21956,7 +21979,7 @@ mod tests {
 
     /// S1-P-i10 — the Flask of Venom adds Venom 70 (60 * Next(5, 10))
     /// AND PotentAcid 395 (fixed 60) on the melee hit
-    /// (`Player.cs:6506-6510`).
+    /// (`Player.cs:6497-6498`).
     #[test]
     fn s1_p_i10_the_venom_flask_adds_both_debuffs_on_the_melee_hit() {
         let mut a = melee_app();
@@ -21969,7 +21992,7 @@ mod tests {
         let t = n.buffs.buff_time[v];
         assert!((300..600).contains(&t) && t % 60 == 0, "60 * Next(5, 10) = {t}");
         let p = n.buffs.find_buff_index(395).expect("PotentAcid lands");
-        assert_eq!(n.buffs.buff_time[p], 60, "the fixed 60 (:6509)");
+        assert_eq!(n.buffs.buff_time[p], 60, "the fixed 60 (:6497)");
     }
 
     /// S1-P-i10 — the Poison flask's draw is consumed even though the
@@ -22001,8 +22024,8 @@ mod tests {
         );
     }
 
-    /// S1-P-i10 — the Flymeal's Stinky 120 (fixed 300, `:6571-6574`)
-    /// lands on the town NPC it is allowed to slap (the `:44274`
+    /// S1-P-i10 — the Flymeal's Stinky 120 (fixed 300, `:6561-6564`)
+    /// lands on the town NPC it is allowed to slap (the `:44714`
     /// friendly-gate exception, BUG-10's rig).
     #[test]
     fn s1_p_i10_the_flymeal_stinks_up_the_guide() {
@@ -22017,10 +22040,10 @@ mod tests {
         mine_frames(&mut a, 1);
         let n = &a.npcs[0];
         let slot = n.buffs.find_buff_index(120).expect("Stinky lands");
-        assert_eq!(n.buffs.buff_time[slot], 300, "the fixed 300 (:6573)");
+        assert_eq!(n.buffs.buff_time[slot], 300, "the fixed 300 (:6563)");
     }
 
-    /// W4-d115 — the melee `OnHit` seam (`Player.cs:44392-44395`,
+    /// W4-d115 — the melee `OnHit` seam (`Player.cs:44843-44846`,
     /// `if (nPC.life > 5) OnHit`): the Hallowed flag grants buff 59 on the
     /// landed swing, the `life > 5` gate refuses a near-dead victim, and
     /// the grant consumes no `UpdatePlayers` draw (the arm is RNG-free).
@@ -22031,9 +22054,10 @@ mod tests {
         a.inventory[a.selected].count = 1;
         a.player.as_mut().unwrap().on_hit_dodge = true;
         mine_frames(&mut a, 1);
+        let stream_armed = a.rngs.stream(crate::app::RngKey::UpdatePlayers).clone();
         let p = a.player.as_ref().unwrap();
         let i = p.buffs.find_buff_index(59).expect("the strike grants buff 59");
-        assert_eq!(p.buffs.buff_time[i], 1800, "AddBuff(59, 1800) (:6940)");
+        assert_eq!(p.buffs.buff_time[i], 1800, "AddBuff(59, 1800) (:6930)");
         // The life gate: a 5-life victim never reaches OnHit.
         let mut b = melee_app();
         b.inventory[b.selected].kind = 24;
@@ -22043,7 +22067,7 @@ mod tests {
         mine_frames(&mut b, 1);
         assert!(
             b.player.as_ref().unwrap().buffs.find_buff_index(59).is_none(),
-            "life <= 5 skips OnHit (:44392)"
+            "life <= 5 skips OnHit (:44843)"
         );
         // The unarmed control: no flag, no grant, and the stream matches —
         // the grant arm draws nothing either way.
@@ -22052,13 +22076,18 @@ mod tests {
         c.inventory[c.selected].count = 1;
         mine_frames(&mut c, 1);
         assert!(c.player.as_ref().unwrap().buffs.find_buff_index(59).is_none());
+        assert_eq!(
+            *c.rngs.stream(crate::app::RngKey::UpdatePlayers),
+            stream_armed,
+            "the grant arm draws nothing — the UpdatePlayers stream matches the unarmed control"
+        );
     }
 
     /// BUG-10: melee on a town NPC is refused (`ProcessHitAgainstNPC`'s
-    /// friendly gate, `Player.cs:44272-44276`) — the Guide Voodoo Doll (267)
+    /// friendly gate, `Player.cs:44714-44717`) — the Guide Voodoo Doll (267)
     /// and the Clothier's Voodoo Doll (1307) are the melee exceptions, and
     /// they only arm while WORN (`ApplyEquipFunctional` over the accessory
-    /// slots 3..10, `Player.cs:14368`/`:12948-12954`).
+    /// slots 3..9, `Player.cs:15223-15230`/`:12964-12971`).
     #[test]
     fn bug_10_melee_refuses_the_town_npcs() {
         // A Guide standing inside the swing arc (W4-a1: the rect, not the
@@ -22157,8 +22186,8 @@ mod tests {
     /// BUG-10, the two item exceptions: the Flymeal (5129) and the Tax
     /// Collector's Stick of Doom (3351) are the only melee items the C#
     /// lets through the friendly gate on a town NPC
-    /// (`Player.cs:44274`), and the cane's hit is forced to one damage
-    /// (`:44300-44304`) while the Flymeal doubles (x4 on the Nurse).
+    /// (`Player.cs:44714`), and the cane's hit is forced to one damage
+    /// (`:44734-44737`) while the Flymeal doubles (x4 on the Nurse).
     #[test]
     fn bug_10_flymeal_and_stick_of_doom_hit_the_town() {
         // The Flymeal on a Guide: `isLikeATownNPC`-gated, so it lands.
@@ -22173,7 +22202,7 @@ mod tests {
         let hp = a.npcs[0].hp;
         mine_frames(&mut a, 1);
         assert!(a.npcs[0].hp < hp, "the Flymeal gets through the friendly gate");
-        // `Player.cs:44377-44387` — the Flymeal's `townNPC` branch fires
+        // `Player.cs:44830-44833` — the Flymeal's `townNPC` branch fires
         // TERRARIST (42).
         assert!(
             progression(&a, 42),
@@ -22208,8 +22237,8 @@ mod tests {
         mine_frames(&mut c, 1);
         assert!(c.npcs[0].hp < hp, "the hostile is still hittable");
         // S1-E-18d — the `townNPC` predicate: a plain slime never credits
-        // TERRARIST, and the Stick of Doom is a different item (`:44345` is
-        // gated on 5129, `:44377` too).
+        // TERRARIST, and the Stick of Doom is a different item (`:44823` is
+        // gated on 5129, `:44830` too).
         assert!(!progression(&c, 42), "a hostile credits nothing");
         assert!(!progression(&b, 42), "the Stick of Doom is not the Flymeal");
     }
@@ -22243,7 +22272,7 @@ mod tests {
         // W4-a1: the swing rect is FACING-dependent (the old cursor-point
         // stand-in was not) — park the slime inside the right-facing arc,
         // the `thrust_app` precedent: the player's top-left is (528, 4160),
-        // the START-third rect of a 24x28 frame spans [516,564)x[4131,4170),
+        // the START-third rect of a 24x28 frame spans [504,552)x[4131,4170),
         // so the 24x18 slime at (546, 4160) intersects on the first tick.
         npc.x = 546.0;
         npc.y = 260.0 * TILE_PX;
@@ -22262,13 +22291,13 @@ mod tests {
     /// hit. Two slimes inside the right-facing START rect: the tick-1 scan
     /// hits slot 0 and `ApplyAttackCooldown` (`:44880-44883`) arms
     /// `attackCD = max(1, (int)(20 * 0.33)) = 6`, so the LIVE per-slot gate
-    /// (`:44246`) skips slot 1 until the cooldown decays. Phase-2 census:
+    /// (`:44685`) skips slot 1 until the cooldown decays. Phase-2 census:
     /// the ONE real decay is `world_sim/npcs.rs:4070` (`update_npcs`, the
-    /// `attackCD--` of `Player.cs:24710-24712`), which the live loop runs
+    /// `attackCD--` of `Player.cs:24890`), which the live loop runs
     /// BEFORE the editing pass (`frame/world.rs` npcs→editing) — the seam
     /// itself never decays `attack_cd`, so the rig's hand-mirror below is
     /// the SAME single decrement, not a second one. At tick 7 slot 0's
-    /// per-NPC lock (`:44414`, 20 − 6 = 14) still refuses the re-hit and
+    /// per-NPC lock (`:44866`, 20 − 6 = 14) still refuses the re-hit and
     /// slot 1 takes its OWN strike. WRITTEN NOT RUN (code-only mode).
     #[test]
     fn w4_a1_the_swing_rect_hits_every_npc_in_the_arc() {
@@ -22392,7 +22421,7 @@ mod tests {
     /// W4-a1 phase 2 witness 4 — the pacing census pin: the swing seam
     /// decays ONLY the per-NPC melee locks (`UpdateMeleeHitCooldowns`,
     /// `Player.cs:43664`, inside `ItemCheck`), NEVER `attack_cd` — the
-    /// `attackCD--` (`Player.cs:24710-24712`) lives once per tick in
+    /// `attackCD--` (`Player.cs:24890`) lives once per tick in
     /// `world_sim/npcs.rs:4070` (`update_npcs`), which the real loop runs
     /// ahead of the editing pass. A mid-swing miss tick leaves a seeded
     /// `attack_cd` untouched and decrements each lock exactly once; the
@@ -22431,7 +22460,7 @@ mod tests {
     /// (S1-P-i05): the two melee arms are mutually exclusive per tick
     /// (the thrust takes only `use_style == 3`, the swing only
     /// `use_style == 1` AND `!thrust_took`), and ONE landed thrust strike
-    /// re-arms `attack_cd` so the LIVE per-slot gate (`:44246`) refuses
+    /// re-arms `attack_cd` so the LIVE per-slot gate (`:44685`) refuses
     /// every later slot the same tick — no double-hit. WRITTEN NOT RUN
     /// (code-only mode).
     #[test]
@@ -22468,7 +22497,7 @@ mod tests {
     }
 
     /// W4-a1 phase 2 witness 6 — a REFUSED strike keeps the thrust walk
-    /// going (`ItemCheck_MeleeHitNPCs`, `Player.cs:44245-44252` — the C#
+    /// going (`ItemCheck_MeleeHitNPCs`, `Player.cs:44680-44692` — the C#
     /// loop never breaks): slot 0 sits in the `hurt_cd` immune window
     /// (`strike_melee`'s `nPC.immune[whoAmI] == 0` stand-in), so its
     /// resolve lands nothing and re-arms nothing — the scan walks on and
@@ -22494,7 +22523,7 @@ mod tests {
 
     /// S1-P-i05 — the useStyle-3 (Thrust) stab-sweep rig: the `melee_app`
     /// shape with the Umbrella (946 — the only style-3 melee weapon pair
-    /// in 1.4.5.8, `Item.cs:12320-12332`) held and the slime parked
+    /// in 1.4.5.8, `Item.cs:10473-10484`) held and the slime parked
     /// inside the stab's reach. The player stands at x = 33 tiles
     /// (`mining_app`'s tx+3), facing right; the stab rect at mid-stab
     /// spans roughly [player.x + 5, player.x + 56] (the 44-wide frame,
@@ -22580,7 +22609,7 @@ mod tests {
     /// `Player.cs:51657-51698`): the swing arms at the umbrella's 22-tick
     /// `useAnimation`, `attackCD` clears and the melee cooldowns reset.
     /// The wind-up third (`itemAnimation` 21..15, > max * 0.666) is `dontAttack`
-    /// (`:45168-45172`) — no damage before the stab arm.
+    /// (`:45640-45644`) — no damage before the stab arm.
     #[test]
     fn s1_p_i05_the_press_starts_the_stab_and_the_windup_never_hits() {
         let mut app = thrust_app();
@@ -22713,9 +22742,9 @@ mod tests {
         guide.max_hp = 250;
         guide.uid = app.npcs[0].uid;
         app.npcs[0] = guide;
-        // The friendly gate (`Player.cs:44272-44276`) refuses a town NPC
+        // The friendly gate (`Player.cs:44714-44717`) refuses a town NPC
         // unless the Guide Voodoo Doll is WORN (`ApplyEquipFunctional`
-        // `:14368`; `doll_flags` reads `equipped[3..10]`), so the hit — and
+        // `:15223-15230`; `doll_flags` reads `equipped[3..10]`), so the hit — and
         // therefore the friendly text pair — only happens with the doll.
         app.player.as_mut().unwrap().equipped[3] = 267;
         app.mine_released = true;
@@ -22735,7 +22764,7 @@ mod tests {
     }
 
     /// The one-hit-per-swing lock (`meleeNPCHitCooldown`,
-    /// `Player.cs:44246`/`:44414`): the landed hit re-arms the cooldown to
+    /// `Player.cs:44685`/`:44866`): the landed hit re-arms the cooldown to
     /// the current `itemAnimation` and `ApplyAttackCooldown`
     /// (`:44880-44883`) sets `attackCD = max(1, (int)(max * 0.33))` — the
     /// rest of the stab ticks cannot re-hit the same NPC.
@@ -22787,7 +22816,7 @@ mod tests {
     }
 
     /// The direction lock through the sim: the umbrella's `useTurn` is
-    /// false (`Item.cs:12320+` carries no useTurn), so the facing holds
+    /// false (`Item.cs:10473-10484` carries no useTurn), so the facing holds
     /// through the stab even with the opposite run key held
     /// (`Player.cs:19837`). The `frame_inputs` refresh rides
     /// `world_sim::player::update_player` — the real wiring path; the
@@ -22808,7 +22837,7 @@ mod tests {
     }
 
     /// RNG purity (the clone-mirror contract): the wind-up tick
-    /// (`dontAttack`, `Player.cs:45168-45172`) and a non-intersecting stab
+    /// (`dontAttack`, `Player.cs:45640-45644`) and a non-intersecting stab
     /// tick draw NOTHING — the C#'s `ItemCheck_GetMeleeHitbox` + the
     /// `ItemCheck_MeleeHitNPCs` scan are pure until a hit lands
     /// (`ProcessHitAgainstNPC`'s rolls, `:44298+`). The witness clones the
@@ -34939,7 +34968,7 @@ pub(crate) fn use_boss_summon_item(app: &mut App) -> bool {
                 .npcs
                 .iter()
                 .filter(|n| n.hp > 0)
-                .map(|n| n.kind.net_id())
+                .map(|n| crate::world_sim::npcs::npc_own_net_id(n))
                 .collect();
             app.achievements.mecha_mayhem_clear(ids.into_iter());
             let mut eye = summon_boss_at_ground(kind, sx, sy);
@@ -34952,7 +34981,7 @@ pub(crate) fn use_boss_summon_item(app: &mut App) -> bool {
                 .npcs
                 .iter()
                 .filter(|n| n.hp > 0)
-                .map(|n| n.kind.net_id())
+                .map(|n| crate::world_sim::npcs::npc_own_net_id(n))
                 .collect();
             app.achievements.mecha_mayhem_start(ids.into_iter());
             let net_id = kind.net_id();
@@ -35009,7 +35038,7 @@ pub(crate) fn use_boss_summon_item(app: &mut App) -> bool {
     // bookends are tied to the boss landing.
     let is_mech = matches!(item, 556 | 557) && boss.is_some();
     if is_mech {
-        let ids: Vec<i32> = app.npcs.iter().filter(|n| n.hp > 0).map(|n| n.kind.net_id()).collect();
+        let ids: Vec<i32> = app.npcs.iter().filter(|n| n.hp > 0).map(|n| crate::world_sim::npcs::npc_own_net_id(n)).collect();
         app.achievements.mecha_mayhem_clear(ids.into_iter());
     }
     // `Player.cs:43728-43735` — the generic consumable tail: one stack per
@@ -35035,7 +35064,7 @@ pub(crate) fn use_boss_summon_item(app: &mut App) -> bool {
     // `MechaMayhem_Start` AFTER the spawn (`NPC.cs:81663-81664`): the scan now
     // includes the new boss. `mayhemOK` arms only with all three families.
     if is_mech {
-        let ids: Vec<i32> = app.npcs.iter().filter(|n| n.hp > 0).map(|n| n.kind.net_id()).collect();
+        let ids: Vec<i32> = app.npcs.iter().filter(|n| n.hp > 0).map(|n| crate::world_sim::npcs::npc_own_net_id(n)).collect();
         app.achievements.mecha_mayhem_start(ids.into_iter());
     }
     app.mine_target = None;

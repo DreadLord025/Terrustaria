@@ -922,8 +922,8 @@ impl ManageControlsState {
     /// and the profile allows editing, its `_SlideGamepadAction` runs. The
     /// menu's gamepad `_SlideGamepadAction` for sp3..sp8 is
     /// `HandleSliderHorizontalInput(value, 0, 0.95, deadzone, 0.35)` (`:457-504`),
-    /// sp18 is the 3-arg form (`:608-617`), sp19 the `INV_MOVE_OPTION_CD`
-    /// cooldown step (`:622-638`) — the port's `step_*` methods. `stick_x` is
+    /// sp18 is the 3-arg form (`:615-624`), sp19 the `INV_MOVE_OPTION_CD`
+    /// cooldown step (`:633-650`) — the port's `step_*` methods. `stick_x` is
     /// the caller's left-stick poll (`GamepadThumbstickLeft.X`); the port has
     /// no gamepad axis source yet, so the host passes `0.0` (the no-deflection
     /// value: `HandleSliderHorizontalInput` leaves the value unchanged).
@@ -1275,10 +1275,10 @@ impl ManageControlsState {
 }
 
 /// The shared border rule of the four `ManageBorder*` handlers
-/// (`:828-861`, `:868-901`): `hover` = None (no hover), Some(true) (first
+/// (`:839-901`): `hover` = None (no hover), Some(true) (first
 /// button hovered), Some(false) (second hovered). The C# only repaints the
 /// pair on a hover transition — `ManageBorder*On` on enter, `...Off` on leave
-/// — and the click handlers (`:812-837`, `:863-877`) never touch a colour, so
+/// — and the click handlers (`:823-837`, `:863-877`) never touch a colour, so
 /// a click while hovered leaves the OLD active tab's Silver until hover-out.
 /// Silver (192,192,192) marks the active tab at rest, Black the inactive; the
 /// hovered border is `Main.OurFavoriteColor` regardless. Until the pair's
@@ -1310,10 +1310,10 @@ fn tab_borders(
 }
 
 /// The `Buttons.DPad*` names in family order 1..4 (`SnapButtonClick`
-/// `:765-772`): Up, Right, Down, Left.
+/// `:776-783`): Up, Right, Down, Left.
 const DPAD_DIRS: [&str; 4] = ["DPadUp", "DPadRight", "DPadDown", "DPadLeft"];
 
-/// Clear one dpad family in BOTH gamepad modes (`:747-754` etc.).
+/// Clear one dpad family in BOTH gamepad modes (`:758-775` etc.).
 fn clear_dpad_family(profile: &mut crate::input_profiles::PlayerInputProfile, family: &str) {
     for mode in [InputMode::XBoxGamepad, InputMode::XBoxGamepadUi] {
         let slot = mode.slot().expect("gamepad modes have slots");
@@ -1327,7 +1327,7 @@ fn clear_dpad_family(profile: &mut crate::input_profiles::PlayerInputProfile, fa
 }
 
 /// Bind one dpad family to the canonical directions in BOTH gamepad modes
-/// (`:765-772` etc.) — a fresh single-element list per trigger.
+/// (`:776-783` etc.) — a fresh single-element list per trigger.
 fn bind_dpad_family(profile: &mut crate::input_profiles::PlayerInputProfile, family: &str) {
     for mode in [InputMode::XBoxGamepad, InputMode::XBoxGamepadUi] {
         let slot = mode.slot().expect("gamepad modes have slots");
@@ -1671,7 +1671,7 @@ pub struct ControlsContent {
     pub height: f32,
 }
 
-/// `BindGroup::height()` with the C# `totalHeight + 30 + 16` (`:382-384`).
+/// `BindGroup::height()` with the C# `totalHeight + 30 + 16` (`:388-390`).
 fn group_height(group: &BindGroup) -> f32 {
     let lines = group.rows.iter().filter(|r| r.h_align != 1.0).count();
     let padding = if lines == 1 { 0.0 } else { ROW_PADDING };
@@ -1679,7 +1679,7 @@ fn group_height(group: &BindGroup) -> f32 {
 }
 
 /// `UIList`'s inner (viewport) height: the list's `PaddingBottom = 5`
-/// (`UIManageControls.cs:235`) shrinks `GetInnerDimensions().Height`
+/// (`UIManageControls.cs:240`) shrinks `GetInnerDimensions().Height`
 /// (`UIElement.cs:301`), which is what `UpdateScrollbar` feeds `SetView`
 /// (`UIList.cs:134-135`).
 pub fn list_view(list: [f32; 4]) -> f32 {
@@ -1714,12 +1714,12 @@ pub fn place(state: &ManageControlsState, list: [f32; 4]) -> ControlsContent {
         });
         let rows_top = group_top + GROUP_TITLE_H + GROUP_TITLE_H / 5.0;
         // The rows are children of the group `UIPanel`'s inner `UIList`
-        // (`UIManageControls.cs:323-335`): `UIPanel.SetPadding(12)` in its ctor
+        // (`UIManageControls.cs:328-340`): `UIPanel.SetPadding(12)` in its ctor
         // (`UIPanel.cs:32`) shrinks the row parent to the panel's **inner**
         // rect, so the row origin/width come from there, not from the outer
-        // list rect (`:418-431`). `Width.Set(-5f, 0.5f)` is `0.5*W - 5` over
+        // list rect (`:423-437`). `Width.Set(-5f, 0.5f)` is `0.5*W - 5` over
         // that inner width; the half-single-line branch is a bare `0.5*W`
-        // (`:400-406`).
+        // (`:404-412`).
         let rows_x = list[0] + PANEL_PADDING;
         let row_w = (list[2] - PANEL_PADDING * 2.0).max(0.0);
         let thin_w = (row_w * 0.5 - ROW_PADDING).max(0.0);
@@ -1729,7 +1729,7 @@ pub fn place(state: &ManageControlsState, list: [f32; 4]) -> ControlsContent {
         while i < group.rows.len() {
             let placed = group.rows[i];
             // `CreateElementGroup` puts a thin pair's two rows in ONE
-            // `UISortableElement` (`:417-431`): the `HAlign = 1` partner shares
+            // `UISortableElement` (`:423-437`): the `HAlign = 1` partner shares
             // the previous line's y.
             let row_line = if placed.h_align == 1.0 {
                 line.saturating_sub(1)
@@ -1739,15 +1739,15 @@ pub fn place(state: &ManageControlsState, list: [f32; 4]) -> ControlsContent {
             let y = rows_top + row_line as f32 * (ROW_H + ROW_PADDING);
             let (x, w) = match (placed.h_align, placed.width.px) {
                 // `_BindingsHalfSingleLine`: `Width.Set(0f, 0.5f)`, HAlign 0.5
-                // (`:400-406`) — a bare half-width element centred in the inner
+                // (`:404-412`) — a bare half-width element centred in the inner
                 // rect.
                 (0.5, 0.0) => (rows_x + (row_w - single_w) * 0.5, single_w),
                 // Thin partner: `HAlign = 1f` right-aligns `0.5W - 5`
-                // (`:425-430`).
+                // (`:431-436`).
                 (1.0, _) => (rows_x + row_w - thin_w, thin_w),
-                // Thin first half: default HAlign 0 (`:417-421`).
+                // Thin first half: default HAlign 0 (`:423-427`).
                 (_, p) if p < 0.0 => (rows_x, thin_w),
-                // Full line: `Width.Set(0f, 1f)` (`:408-415`).
+                // Full line: `Width.Set(0f, 1f)` (`:414-422`).
                 _ => (rows_x, row_w),
             };
             out.rows.push(PlacedBindRow {
@@ -1951,7 +1951,7 @@ fn row_value_text(
 }
 
 /// A row's title and value, from the live profile. The special controls carry
-/// the C# label keys (`CreatePanel`, `:439-692`); the plain binds read
+/// the C# label keys (`CreatePanel`, `:441-703`); the plain binds read
 /// `UIKeybindingListItem.GetFriendlyName` (`UIKeybindingListItem.cs:114-176`).
 pub fn row_text(state: &ManageControlsState, bind: &str, mode: InputMode) -> (String, String) {
     let k = state.registry.current();
@@ -2059,7 +2059,7 @@ pub fn row_slider_value(state: &ManageControlsState, bind: &str) -> Option<f32> 
     }
 }
 
-/// A toggle row's state (`CreatePanel`'s `Func<bool>` closures, `:439-692`).
+/// A toggle row's state (`CreatePanel`'s `Func<bool>` closures, `:441-703`).
 fn row_toggle_on(state: &ManageControlsState, bind: &str) -> bool {
     let k = state.registry.current();
     match bind {
@@ -2074,7 +2074,7 @@ fn row_toggle_on(state: &ManageControlsState, bind: &str) -> bool {
     }
 }
 
-/// The bind slot a row edits (`CreatePanel`'s switch, `:435-692` — `None` for
+/// The bind slot a row edits (`CreatePanel`'s switch, `:441-703` — `None` for
 /// the plain binds, whose rebind needs the unported `PlayerInput.ListenFor`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RowAction {
@@ -2110,14 +2110,14 @@ pub fn draw_screen(
     let content = place(state, l.list);
     let scroll = state.scroll.clamp(0.0, scroll_max(&content, l.list));
 
-    // The `UIPanel` 9-slice (`:138-142`): background `(33, 43, 79) * 0.8`, black
+    // The `UIPanel` 9-slice (`:143-147`): background `(33, 43, 79) * 0.8`, black
     // border (the `UIPanel` defaults).
     crate::ui::panel::draw_panel(
         r,
         lookups,
         lookups.ui_panel_bg,
         l.panel,
-        // `UIManageControls.cs:141`: `new Color(33, 43, 79) * 0.8f` — XNA
+        // `UIManageControls.cs:146`: `new Color(33, 43, 79) * 0.8f` — XNA
         // scales every channel (incl. alpha), so RGB is multiplied too.
         crate::ui::color::tint(crate::ui::color::mul([33, 43, 79, 255], 0.8)),
     );
@@ -2129,7 +2129,7 @@ pub fn draw_screen(
         [0.0, 0.0, 0.0, 1.0],
     );
 
-    // The `UI.Keybindings` title plate (`:248-254`) and `UI.Back` (`:255-265`).
+    // The `UI.Keybindings` title plate (`:253-259`) and `UI.Back` (`:260-270`).
     let title_style = uistate::TextPanelStyle {
         text_scale: 0.7,
         large: true,
@@ -2141,7 +2141,7 @@ pub fn draw_screen(
     let title_text_w = crate::ui::text::death_font_width(lookups, &title).unwrap_or(120.0);
     // `UITextPanel.SetText` (`UITextPanel.cs:132-134`): `MinWidth =
     // MeasureString * _textScale + PaddingLeft + PaddingRight`. The C# title
-    // panel sets no `Width` (`UIManageControls.cs:248-254`), so the layout
+    // panel sets no `Width` (`UIManageControls.cs:253-259`), so the layout
     // clamps 0 up to `MinWidth` (`UIElement.cs:315`) — pass a zero width hint so
     // the plate is exactly the measured title + 30, with no 220 px floor (F11).
     let grown = uistate::text_panel_rect(
@@ -2149,7 +2149,7 @@ pub fn draw_screen(
         title_text_w,
         [l.title[0], l.title[1], 0.0, l.title[3]],
     );
-    // `HAlign = 0.5f` + `Left.Set(-10f)` (`UIManageControls.cs:249-251`): the
+    // `HAlign = 0.5f` + `Left.Set(-10f)` (`UIManageControls.cs:255-256`): the
     // grown plate is centred on the layout anchor, which is itself the container
     // centre shifted 10 px left by `Left`.
     let title_rect = [
@@ -2162,8 +2162,8 @@ pub fn draw_screen(
     let back_style = uistate::TextPanelStyle {
         text_scale: 0.7,
         large: true,
-        // `UIManageControls.cs:255-265` leaves `uITextPanel2` on the
-        // `UIPanel` default padding 12; only the title applies 15 (`:252`).
+        // `UIManageControls.cs:260-270` leaves `uITextPanel2` on the
+        // `UIPanel` default padding 12; only the title applies 15 (`:257`).
         padding: 12.0,
         bg: uistate::TEXT_PANEL_BG,
         border: uistate::TEXT_PANEL_BORDER,
@@ -2173,15 +2173,15 @@ pub fn draw_screen(
     let back_hover = crate::ui::in_rect(mouse, l.back);
     uistate::draw_text_panel(r, lookups, l.back, &back_style, &back, back_w, back_hover);
 
-    // The keyboard/gamepad tabs (`:143-176`) and the gameplay/menu pair
-    // (`:177-210`): the `Settings_Inputs` 2x2 frames with the separate border
-    // sheet tinted by the `ManageBorder*` rule (`:828-890`). Hovering either
+    // The keyboard/gamepad tabs (`:148-215`) and the gameplay/menu pair
+    // (`:182-199`): the `Settings_Inputs` 2x2 frames with the separate border
+    // sheet tinted by the `ManageBorder*` rule (`:839-901`). Hovering either
     // sibling paints both borders through the same pair.
     //
     // `UserInterface.Update` hands MouseOver only to the topmost child from
     // `GetElementAt` (`UserInterface.cs:206-215`, `UIElement.cs:330-344`), an
     // exclusive reverse-append scan: `_uilist` > `_buttonProfile` >
-    // `_buttonStyle` > the tabs (`UIManageControls.cs:143-242`). Where the
+    // `_buttonStyle` > the tabs (`UIManageControls.cs:148-242`). Where the
     // glyph/profile plates or the list cover a tab (narrow window), the tab
     // never gets OnMouseOver and `ManageBorder*On` never fires. Same hit-test
     // precedence as `click_screen`.
@@ -2246,7 +2246,7 @@ pub fn draw_screen(
         crate::ui::color::tint(menu_border),
     );
 
-    // The glyph-surface + profile buttons (`:211-230`): `UIKeybindingSimpleListItem`
+    // The glyph-surface + profile buttons (`:216-235`): `UIKeybindingSimpleListItem`
     // rows — `Utils.DrawSettings2Panel` + `FontAssets.ItemStack` at `(X+8, Y+8)`
     // with the hover colour multiply, NOT the `UITextPanel` 9-slice (finding P1).
     let glyph_label = crate::lang::text(state.glyph_label_key());
@@ -2286,7 +2286,7 @@ pub fn draw_screen(
         if let Some(menu) = key {
             let text = crate::lang::menu(menu);
             let w = crate::ui::text::ui_font_width(lookups, &text, 0.7).unwrap_or(80.0);
-            // `new UITextPanel<LocalizedText>(text, 0.7f)` (`:376`): the default
+            // `new UITextPanel<LocalizedText>(text, 0.7f)` (`:381`): the default
             // (large=false) panel — `MinWidth = textSize.X + 24`, `MinHeight =
             // 16 * 0.7 + 24 = 35.2`, `BackgroundColor = (63,82,151)*0.7`
             // (`UITextPanel.cs:132-134`, `UIPanel.cs:20`), black border.
@@ -2326,7 +2326,7 @@ pub fn draw_screen(
 
     r.pop_clip();
 
-    // The scrollbar (`:240-247`), the `UIScrollbar` **default** Blue theme
+    // The scrollbar (`:245-252`), the `UIScrollbar` **default** Blue theme
     // (`Images/UI/Scrollbar`, `UIScrollbar.cs:56-66`), view = the list's inner
     // height (`UIList.cs:134-135`).
     let view = list_view(l.list).max(1.0);
@@ -2362,7 +2362,7 @@ pub fn draw_screen(
         max_view,
         scroll,
         // `UIScrollbar.AutoHide` defaults `false` and is never set here
-        // (`UIScrollbar.cs:29`, `UIManageControls.cs:240-247`).
+        // (`UIScrollbar.cs:29`, `UIManageControls.cs:245-252`).
         false,
         lookups.ui_scrollbar_blue,
         handle_alpha,
@@ -2781,7 +2781,7 @@ pub fn click_screen(
 /// What the host must do after a click.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ControlsAction {
-    /// `GoBackClick` (`:937-941`): `IngameFancyUI.Close()` — the caller returns
+    /// `GoBackClick` (`:949-953`): `IngameFancyUI.Close()` — the caller returns
     /// to gameplay.
     Back,
 }
@@ -2831,7 +2831,7 @@ mod tests {
         assert_eq!(rows[6].width, Style::new(0.0, 0.5));
         assert_eq!(rows[6].h_align, 0.5);
         // sp20 is half-single in the lists, but the thin-pair arm consumes
-        // its partner WITHOUT re-checking the lists (`:423-431`) — Dash
+        // its partner WITHOUT re-checking the lists (`:428-437`) — Dash
         // pairs with sp20 as a thin row. sp21 IS full-line; sp9 half-single.
         let gp = place_rows(&GAMEPLAY_BINDS_KEYBOARD);
         let dash = gp.iter().position(|r| r.bind == "Dash").unwrap();
@@ -2990,7 +2990,7 @@ mod tests {
         assert_eq!(s.registry.current().inventory_move_cd, 4);
     }
 
-    /// The sp3-sp8 gamepad step (`:457` etc.): sp4 uses the constant 0.35
+    /// The sp3-sp8 gamepad step (`:463` etc.): sp4 uses the constant 0.35
     /// deadzone, sp3 the profile's InterfaceDeadzoneX; at rest nothing moves.
     #[test]
     fn the_deadzone_sliders_step_with_their_own_deadzones() {
@@ -3123,12 +3123,12 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // The resolved screen (`OnInitialize`, `:131-266`) and the list pass
+    // The resolved screen (`OnInitialize`, `:130-272`) and the list pass
     // -----------------------------------------------------------------------
 
-    /// The container styles (`:131-137`): 80% wide capped at 600, HAlign 0.5,
-    /// top 120 in-game / 220 in the menu (`:694-705`), the panel `-110` tall
-    /// (`:140`), Back half-minus-10 at the bottom (`:255-265`).
+    /// The container styles (`:136-142`): 80% wide capped at 600, HAlign 0.5,
+    /// top 120 in-game / 220 in the menu (`:705-721`), the panel `-110` tall
+    /// (`:145`), Back half-minus-10 at the bottom (`:260-270`).
     #[test]
     fn the_screen_resolves_the_c_sharp_container() {
         let mut s = ManageControlsState::new();
@@ -3146,8 +3146,8 @@ mod tests {
         assert_eq!(l.back, [660.0 + 300.0 - 145.0, 985.0, 290.0, 50.0]);
         // The title plate sits 45 px above the container (`Top.Set(-45f)`) and
         // its HAlign anchor is the container centre shifted left 10
-        // (`Left.Set(-10f)`, `:251`). `title_w = 220` is only that anchor: the
-        // C# sets no `Width` (`:248-254`), so `draw_screen` re-centres the
+        // (`Left.Set(-10f)`, `:256`). `title_w = 220` is only that anchor: the
+        // C# sets no `Width` (`:253-259`), so `draw_screen` re-centres the
         // measured `MinWidth` plate (`UITextPanel.cs:132-134`) on this centre.
         assert_eq!(l.title[1], 75.0);
         assert_eq!(
@@ -3159,16 +3159,16 @@ mod tests {
         assert_eq!(l.list[1] + l.list[3], l.inner[1] + l.inner[3]);
         // `UIList.PaddingBottom = 5` shrinks the scroll viewport (`UIList.cs:134`).
         assert_eq!(list_view(l.list), 771.0);
-        // The scrollbar is `inner height - 67`, bottom margin 11 (`:242-245`).
+        // The scrollbar is `inner height - 67`, bottom margin 11 (`:247-250`).
         assert_eq!(l.scrollbar, [1228.0, 188.0, 20.0, 759.0]);
         // `UIImageFramed` sizes the cells to the frame (`UIImageFramed.cs:20-21`,
-        // `:143-160`): `Settings_Inputs` 136x68 → 68x34 halves (`_2` 68x68 →
+        // `:148-165`): `Settings_Inputs` 136x68 → 68x34 halves (`_2` 68x68 →
         // 34x34). The C# Left offsets stay 0 / 76 / 172 / 212.
         assert_eq!(l.keyboard, [672.0, 140.0, 68.0, 34.0]);
         assert_eq!(l.gamepad, [748.0, 140.0, 68.0, 34.0]);
         assert_eq!(l.gameplay, [844.0, 140.0, 34.0, 34.0]);
         assert_eq!(l.menu, [884.0, 140.0, 34.0, 34.0]);
-        // The menu container moves the panel down (`:694-705`).
+        // The menu container moves the panel down (`:705-721`).
         s.on_activate(true);
         let l = layout(Vec2::new(1920.0, 1080.0), &s);
         assert_eq!(l.outer[1], 220.0);
@@ -3191,7 +3191,7 @@ mod tests {
         assert_eq!(c.rows[0].bind, "MouseLeft");
         assert_eq!(c.rows[1].bind, "MouseRight");
         // K3-9: the rows are the group panel's inner list, not the outer list
-        // (`UIPanel.SetPadding(12)`, `UIManageControls.cs:323-335`): 527 wide
+        // (`UIPanel.SetPadding(12)`, `UIManageControls.cs:328-340`): 527 wide
         // at x 524 for the 1600x900 [512,182,551,596] list.
         let rows_x = l.list[0] + PANEL_PADDING;
         let row_w = l.list[2] - PANEL_PADDING * 2.0;
@@ -3238,7 +3238,7 @@ mod tests {
     }
 
     /// The click table: the tabs switch the list, a toggle row runs its own
-    /// source action (`sp20` = `click_dash_toggle`, `:651-663`) and Back
+    /// source action (`sp20` = `click_dash_toggle`, `:651-667`) and Back
     /// reports `GoBackClick` (`:949-953`).
     #[test]
     fn the_click_table_routes_the_tabs_rows_and_back() {
@@ -3663,7 +3663,7 @@ mod tests {
         assert_eq!(s.slider_lock, None);
     }
 
-    /// The row label table (`CreatePanel`, `:435-692`): the special rows carry
+    /// The row label table (`CreatePanel`, `:441-703`): the special rows carry
     /// their `Lang.menu`/`UI.*` keys, the plain binds the friendly-name table.
     #[test]
     fn the_row_text_table_reads_the_source_keys() {

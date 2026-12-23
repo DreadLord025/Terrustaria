@@ -921,7 +921,7 @@ mod s1_l12b_tests {
     }
 
     /// W4-g49 `57`'s display consumer — `Lang.GetDryadWorldStatusDialog`
-    /// (`Lang.cs:251-293`): the eight status arms + the balance verdict.
+    /// (`Lang.cs:251-310`): the eight status arms + the balance verdict.
     #[test]
     fn w4_g49_dryad_world_status_dialog_arms_and_verdicts() {
         let _guard = test_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -1036,10 +1036,10 @@ mod s1_l12c_tests {
 /// (`PlayerInput.CurrentProfile.InputModes[InputMode.Keyboard].KeyStatus`).
 /// The port stores the gameplay binds as the single-key config rows; the
 /// trigger mapping is `PlayerInput.ManageVersion_1_3`'s table
-/// (`PlayerInput.cs:819-841`). The mouse triggers carry the preset's
-/// `Mouse1`/`Mouse2` (`PlayerInput.cs:2054-2055`); `LockOn`, `HotbarMinus` and
-/// `HotbarPlus` are unbound on the keyboard preset (`PlayerInput.cs:2053-2091`
-/// never adds them), so their lists stay empty.
+/// (`PlayerInput.cs:820-856`, table `:823-845`). The mouse triggers carry the
+/// preset's `Mouse1`/`Mouse2` (`PlayerInput.cs:2089-2090`); `LockOn`,
+/// `HotbarMinus` and `HotbarPlus` are unbound on the keyboard preset
+/// (`PlayerInput.cs:2088-2127` never adds them), so their lists stay empty.
 fn trigger_keys(binds: &[String; crate::input_map::BIND_COUNT], trigger: &str) -> Vec<String> {
     use crate::input_map::Action;
     let action = match trigger {
@@ -1059,7 +1059,7 @@ fn trigger_keys(binds: &[String; crate::input_map::BIND_COUNT], trigger: &str) -
     vec![binds[action.index()].clone()]
 }
 
-/// `PlayerInput.LocalizeKey` (`PlayerInput.cs:1951-1962`): only the two mouse
+/// `PlayerInput.LocalizeKey` (`PlayerInput.cs:1986-1997`): only the two mouse
 /// keys read localized names; every other key name passes through unchanged.
 /// `get_text` resolves a `Controls.*` key (the global manager in the refresh,
 /// the locked manager in [`refresh_culture_substitutions`]).
@@ -1071,7 +1071,7 @@ fn localize_key(key: &str, get_text: impl Fn(&str) -> String) -> String {
     }
 }
 
-/// `PlayerInput.GenerateRawInputList` (`PlayerInput.cs:1978-1990`): the
+/// `PlayerInput.GenerateRawInputList` (`PlayerInput.cs:2013-2025`): the
 /// localized keys joined with "/", or "" for an empty list.
 fn generate_raw_input_list(keys: &[String]) -> String {
     keys.iter()
@@ -1113,6 +1113,12 @@ pub fn text_args(key: &str, args: &[String]) -> String {
     manager().lock().unwrap().get_text_value_args(key, args)
 }
 
+/// `Language.GetTextValue(key, args)` with boxed typed arguments (C# `int`/
+/// `double` callers, e.g. the prefix tooltip's `{0:+0;-#}` rows).
+pub fn text_args_values(key: &str, args: &[Substitution]) -> String {
+    manager().lock().unwrap().get_text_value_values(key, args)
+}
+
 /// `LocalizedText.FormatWith(substitutes)` (`ReLogic.Localization`,
 /// the `ArmorSetBonus.GetTooltipFor*` callers, `ArmorSetBonus.cs:202-220`):
 /// the value with the caller's NAMED substitutions applied. The C# reflects
@@ -1138,7 +1144,7 @@ pub fn text_format_with(key: &str, args: &[(&str, Substitution)]) -> String {
 /// global substitutions? A row without tokens (or an unknown key, whose
 /// placeholder carries none) answers true. The loading tips' reroll loop
 /// (`GameTipsProvider.cs:37-49`) and `Lang.CreateDialogFilter`'s default
-/// (`Lang.cs:422-425`) are the C# consumers.
+/// (`Lang.cs:453-456`) are the C# consumers.
 pub fn conditions_met(key: &str) -> bool {
     let mut m = manager().lock().unwrap();
     let text = m.get_text(key).clone();
@@ -1149,7 +1155,7 @@ pub fn conditions_met(key: &str) -> bool {
 /// (`LocalizedText.cs:70-78`, S1-L-12b): `Some(formatted)` when every
 /// condition and variable of the row resolves through the global
 /// substitutions; `None` when the gate fails (the caller keeps its previous
-/// text — the Guide's help-text gate, `Main.cs:39254`).
+/// text — the Guide's help-text gate, `Main.cs:40321`).
 pub fn value_if_conditions_met(key: &str) -> Option<String> {
     let mut m = manager().lock().unwrap();
     let text = m.get_text(key).clone();
@@ -1157,39 +1163,40 @@ pub fn value_if_conditions_met(key: &str) -> Option<String> {
 }
 
 /// `Language.GetTextValue("GameUI.<name>", args)` — the `GameUI` category
-/// rows the tooltip prints (`Main.cs:20805-20816`'s fishing rows).
+/// rows the tooltip prints (`Main.cs:21208-21219`'s fishing rows).
 pub fn game_ui_fmt(key: &str, value: i32) -> String {
-    text_args(
+    text_args_values(
         &format!("GameUI.{key}"),
-        &[value.to_string()],
+        &[Substitution::Int(i64::from(value))],
     )
 }
 
 /// `Language.GetTextValue("GameUI.<name>")` — the `GameUI` rows without an
-/// argument (the tooltip's `BaitRequired`, `Main.cs:20809`).
+/// argument (the tooltip's `BaitRequired`, `Main.cs:21212`).
 pub fn game_ui(key: &str) -> String {
     text(&format!("GameUI.{key}"))
 }
 
 /// `Language.GetTextValue("CommonItemTooltip.<name>")` — the tooltip's item
-/// rows (`Main.cs:20876-20904`).
+/// rows (`Main.cs:21286-21296`).
 pub fn common_item_tooltip(key: &str) -> String {
     text(&format!("CommonItemTooltip.{key}"))
 }
 
 /// `Language.GetTextValue("CommonItemTooltip.<name>", value)` — the same rows
-/// with their numeric argument (the life / mana / mana-cost rows).
+/// with their numeric argument (the life / mana / mana-cost rows; the C#
+/// boxes an `int`, so `{0:+0;-#}` on the prefix rows formats the sign).
 pub fn common_item_tooltip_fmt(key: &str, value: i32) -> String {
-    text_args(
+    text_args_values(
         &format!("CommonItemTooltip.{key}"),
-        &[value.to_string()],
+        &[Substitution::Int(i64::from(value))],
     )
 }
 
 /// `Lang.GetPrefixedItemName(id, prefixType)` (`Lang.cs:225-239`): the
 /// prefix's name + the item's name through the `CombineFormat.Prefix` format
-/// ("{PrefixName} {ItemName}", `Lang.cs:1228`). `Item.AffixName`
-/// (`Item.cs:1194-1201`) falls back to the plain name when the prefix is 0.
+/// ("{PrefixName} {ItemName}", `Lang.cs:75`). `Item.AffixName`
+/// (`Item.cs:1189-1196`) falls back to the plain name when the prefix is 0.
 pub fn prefixed_item_name(id: u16, prefix: u16) -> String {
     if prefix == 0 {
         return item_name(id);
@@ -1220,16 +1227,16 @@ pub fn prefixed_item_name(id: u16, prefix: u16) -> String {
 /// `Lang.GetTooltip(itemId)` (`Lang.cs:193-196`) + `ItemTooltip.Lines`
 /// (`ItemTooltip.cs:21-32,66-81`): the per-item tooltip text from the
 /// `ItemTooltip.<ItemID const name>` language key (the cache the C# builds
-/// from `ItemID`'s field names, `Lang.cs:537-549`). `None` when the item
+/// from `ItemID`'s field names, `Lang.cs:568-581`). `None` when the item
 /// carries no tooltip text — the `!_text.HasValue` arm (`ItemTooltip.cs:71`,
 /// `HasValue` = `EnglishValue != Key`, `LocalizedText.cs:33`) and the
-/// `ItemTooltip.None` slot at id 0 (`Lang.cs:539,546` — zero lines,
+/// `ItemTooltip.None` slot at id 0 (`Lang.cs:570,577` — zero lines,
 /// `ItemTooltip.cs:26-28`; W4-c21).
 pub fn item_tooltip_text(id: u16) -> Option<String> {
     let Some(name) = crate::itemdata::NAMES.get(id as usize) else {
         return None;
     };
-    // The `ItemTooltip.None` slot (`Lang.cs:539,546` fills only `id > 0`):
+    // The `ItemTooltip.None` slot (`Lang.cs:570,577` fills only `id > 0`):
     // zero lines (`ItemTooltip.cs:26-28`), not one empty line.
     if id == 0 {
         return None;
@@ -1265,20 +1272,20 @@ pub(crate) fn test_register_source(name: &str, text: &str) {
     m.reload_language(GameCulture::English);
 }
 
-/// `Lang.menu[i].Value` — the key is `LegacyMenu.{i}` (`Lang.cs:481`).
+/// `Lang.menu[i].Value` — the key is `LegacyMenu.{i}` (`Lang.cs:510-513`).
 pub fn menu(i: usize) -> String {
     text(&format!("LegacyMenu.{i}"))
 }
 
 /// `Lang.tip[i].Value` — the tooltip rows; the key is `LegacyTooltip.{i}`
-/// (`Lang.cs:497`). The item hover text reads them through
-/// `MouseText_DrawItemTooltip_GetLinesInfo` (`Main.cs:20631-20800`).
+/// (`Lang.cs:526-529`). The item hover text reads them through
+/// `MouseText_DrawItemTooltip_GetLinesInfo` (`Main.cs:20757, 21029`).
 pub fn tip(i: usize) -> String {
     text(&format!("LegacyTooltip.{i}"))
 }
 
 /// `Lang.inter[i].Value` — the interface rows (the tooltip's shop/upgrade
-/// lines); the key is `LegacyInterface.{i}` (`Lang.cs:485`).
+/// lines); the key is `LegacyInterface.{i}` (`Lang.cs:514-517`).
 pub fn inter(i: usize) -> String {
     text(&format!("LegacyInterface.{i}"))
 }
@@ -1342,8 +1349,8 @@ fn item_id_from_net_id(id: i32) -> i32 {
 
 /// `Lang.GetItemName(id)` / `Lang.GetItemNameValue(id)` (`Lang.cs:198-209`,
 /// `:220-223`): `ItemName.{const name}`, falling back to the bundled English
-/// name for ids the resources do not cover (the manager answers a missing key
-/// with the key itself).
+/// name only when no localization sources are loaded; with resources loaded a
+/// missing key answers the key itself, like `Language.GetText`.
 ///
 /// A negative id remaps through `ItemID.FromNetId((short)id)` first
 /// (`Lang.cs:200-203`, e.g. -24 -> 3769): the C# cast to `short` runs before
@@ -1366,7 +1373,7 @@ pub fn item_name_net(id: i32) -> String {
     }
     let key = format!("ItemName.{}", crate::itemdata::NAMES[id]);
     let value = text(&key);
-    if value == key {
+    if value == key && manager().lock().unwrap().sources().is_empty() {
         crate::itemdata::ITEMS[id].name.to_string()
     } else {
         value
@@ -1385,9 +1392,9 @@ pub fn dialog(i: i32) -> String {
     text(&format!("LegacyDialog.{i}"))
 }
 
-/// `Lang.GetDryadWorldStatusDialog` (`Lang.cs:251-293`): the Dryad's
+/// `Lang.GetDryadWorldStatusDialog` (`Lang.cs:251-310`): the Dryad's
 /// world-status report — the `WorldGen.tGood/tEvil/tBlood` census percentages
-/// (the `57 Unknown57` client store, `MessageBuffer.cs:2634-2636`) turned
+/// (the `57 Unknown57` client store, `MessageBuffer.cs:2716-2718`) turned
 /// into the `DryadSpecialText.WorldStatus*` line plus the
 /// `WorldDescription*` balance verdict. Returns `(text, worldIsEntirelyPure)`;
 /// the pure arm returns early (no verdict suffix, `:286-288`). W4-g49.
@@ -1441,7 +1448,7 @@ pub fn category_size(category: &str) -> usize {
 }
 
 /// `Language.SelectRandom(Lang.CreateDialogFilter(prefix))`
-/// (`LanguageManager.cs:392-411`) — a random text from the category; the
+/// (`LanguageManager.cs:404-423`) — a random text from the category; the
 /// caller draws the index so the stream stays the caller's.
 pub fn random_from_category(category: &str, index: usize) -> String {
     let mut m = manager().lock().unwrap();
@@ -1455,13 +1462,13 @@ pub fn random_from_category(category: &str, index: usize) -> String {
 /// categories, so the sub-category prefixes (`DyeTraderSpecialText.HasPlant`,
 /// `AnglerSpecialText.BloodMoonFishing`) resolve through the flat text table
 /// instead. The C# `FindAll` walks `_localizedTexts` in insertion (= JSON
-/// file) order (`LanguageManager.cs:392-411`); `LanguageManager::find_all`
+/// file) order (`LanguageManager.cs:391-402`); `LanguageManager::find_all`
 /// already preserves that order via `text_order`, so no sort here.
 ///
 /// `check_conditions` is the C# filter's optional parameter: its default
 /// `true` also requires `text.ConditionsMet` (`Lang.cs:455`), so a conditional
 /// row whose `{?Name}` gate fails never joins the pool. Only
-/// `RandomWorldName_Composition.` passes `false` (`UIWorldCreation.cs:1006`);
+/// `RandomWorldName_Composition.` passes `false` (`UIWorldCreation.cs:1011`);
 /// the composition `{Adjective}`/`{Location}`/`{Noun}` placeholders are
 /// formatting substitutions, not dialog conditions.
 ///
@@ -1480,7 +1487,7 @@ pub fn dialog_prefix_keys(prefix: &str, check_conditions: bool) -> Vec<String> {
 
 /// The matching-row count of `Lang.CreateDialogFilter(prefix)`
 /// (`Lang.cs:453-456`) — the `num` `SelectRandom` counts before its
-/// `Next(num)` (`LanguageManager.cs:394-402`). The prefix carries its
+/// `Next(num)` (`LanguageManager.cs:406-413`). The prefix carries its
 /// trailing dot like the C# callers ("NurseChatter."); the conditional
 /// rows (`{?Day}`…) only count while their global substitutions hold.
 pub fn dialog_count(prefix: &str) -> usize {
@@ -1489,8 +1496,8 @@ pub fn dialog_count(prefix: &str) -> usize {
 
 /// `Language.SelectRandom(Lang.CreateDialogFilter(prefix))` with the
 /// caller's drawn index — the REVERSE pick (`--num == index`,
-/// `LanguageManager.cs:403-409`): index 0 answers the last matching row.
-/// "" when nothing matches (`LocalizedText.Empty`, `:410`). The caller
+/// `LanguageManager.cs:415-421`): index 0 answers the last matching row.
+/// "" when nothing matches (`LocalizedText.Empty`, `:422`). The caller
 /// must pay the `Next(count)` draw even for count 0 (the C# does,
 /// `UnifiedRandom.cs:140`).
 pub fn select_dialog(prefix: &str, index: i32) -> String {
@@ -1501,7 +1508,7 @@ pub fn select_dialog(prefix: &str, index: i32) -> String {
 
 /// `Language.FindAll(Lang.CreateDialogFilter(prefix))[index].Value` —
 /// the FORWARD row the `NPC.GetChat` mixed arms read (`array[num - k]`,
-/// `NPC.cs:93976-93984`). "" past the end (`LocalizedText.Empty`).
+/// `NPC.cs:95303-95305`). "" past the end (`LocalizedText.Empty`).
 pub fn dialog_row(prefix: &str, index: usize) -> String {
     let mut m = manager().lock().unwrap();
     m.dialog_row(prefix, index)
@@ -1509,7 +1516,7 @@ pub fn dialog_row(prefix: &str, index: usize) -> String {
 }
 
 /// `GameCulture.FromLegacyId` — the language-menu rows are 1-based legacy ids
-/// (`Main.cs:48520` passes `selectedMenu` straight through).
+/// (`Main.cs:49833, 49867` passes `selectedMenu` straight through).
 pub fn culture_from_legacy_id(id: i32) -> GameCulture {
     GameCulture::from_legacy_id(id)
 }
@@ -1643,7 +1650,7 @@ pub fn buff_description(id: i32) -> String {
 }
 
 /// `Lang.GetEmojiName(id)` (`Lang.cs:211-218`): `EmojiName.{const name}`,
-/// bounded by `0..EmoteID.Count` (= 151, the cache length `Lang.cs:1226`) —
+/// bounded by `0..EmoteID.Count` (= 151, the cache length `Lang.cs:71`) —
 /// an out-of-range id answers `LocalizedText.Empty` (W4-c21, the
 /// `GetProjectileName` bounds convention). The C# leaves a missing entry
 /// blank (`leaveMissingEntriesBlank`, `Lang.cs:494`), so an in-cache id with
@@ -1726,8 +1733,8 @@ pub fn projectile_name(id: i32) -> String {
 /// `Lang._itemTooltipCache[id]` (`Lang.cs:568-581`, the cache declared at
 /// `:69`):
 /// `ItemTooltip.{const name}` — the item's own tooltip row. The C# fills only
-/// `0 < id < ItemID.Count` (`:546`); every other slot stays `ItemTooltip.None`
-/// (`:539`, zero lines). The port answers the empty string for those ids
+/// `0 < id < ItemID.Count` (`:577`); every other slot stays `ItemTooltip.None`
+/// (`:570`, zero lines). The port answers the empty string for those ids
 /// instead of the C# IndexOutOfRange (the W4-c21 bounds convention).
 pub fn item_tooltip(id: u16) -> String {
     if id == 0 || id as usize >= crate::itemdata::NAMES.len() {
@@ -1738,7 +1745,7 @@ pub fn item_tooltip(id: u16) -> String {
 
 /// `Lang.GetMapObjectName(id)` (`Lang.cs:77-84`): the map legend row of a
 /// color-lookup id — the C# indexes `_mapLegendCache[id]` (sized
-/// `MapHelper.LookupCount()`, `Lang.cs:560`); an id outside the cache answers
+/// `MapHelper.LookupCount()`, `Lang.cs:591`); an id outside the cache answers
 /// empty rather than the C# IndexOutOfRange (the W4-c21 bounds convention,
 /// as does the `_mapLegendCache == null` arm `:79-83`).
 pub fn map_object_name(lookup_id: usize) -> String {
@@ -1761,7 +1768,7 @@ pub fn map_object_name_for_tile(tile: u16, option: u8) -> String {
 }
 
 /// One map legend row: a `MapObject.*` key, an item-name row, or an
-/// NPC-name row (`Lang.cs:799`, the Skeleton trophy).
+/// NPC-name row (`Lang.cs:830`, the Skeleton trophy).
 #[derive(Clone, Copy)]
 enum MapLegendRow {
     Key(&'static str),
@@ -1772,9 +1779,9 @@ enum MapLegendRow {
 /// The map legend cache — `Lang.BuildMapAtlas` (`Lang.cs:585-1042`): the
 /// lookup-id indexed table the C# fills with the `MapObject.*` keys and the
 /// `itemNameCache[N]` rows. Fill ORDER is the C#'s: the tree-trunk loop runs
-/// FIRST (`:565-572`), then the explicit rows (`:573+`) overwrite — tile 72
-/// is a tree trunk (`TileID.cs:487`) but its explicit row wins with
-/// `MapObject.GiantMushroom` (`Lang.cs:665`, W4-c21).
+/// FIRST (`:596-602`), then the explicit rows (`:604+`) overwrite — tile 72
+/// is a tree trunk (`TileID.cs:161`) but its explicit row wins with
+/// `MapObject.GiantMushroom` (`Lang.cs:696`, W4-c21).
 fn map_legend_rows() -> &'static [Option<MapLegendRow>] {
     use std::sync::OnceLock;
     static ROWS: OnceLock<Vec<Option<MapLegendRow>>> = OnceLock::new();
@@ -1787,13 +1794,13 @@ fn map_legend_rows() -> &'static [Option<MapLegendRow>] {
                 rows[lookup] = Some(row);
             }
         };
-        // `:565-572`: every tree trunk reads "MapObject.Tree".
+        // `:596-602`: every tree trunk reads "MapObject.Tree".
         for tile in 0..table.tile_lookup.len() {
             if tr_core::tileobject::is_a_tree_trunk(tile as u16) {
                 put(tile as u16, 0, MapLegendRow::Key("MapObject.Tree"));
             }
         }
-        // `:573+`: the explicit rows, overwriting the trunk defaults.
+        // `:604+`: the explicit rows, overwriting the trunk defaults.
         for (tile, option, kind, value) in crate::lang_tables::MAP_LEGEND {
             if *kind == "key" {
                 put(*tile, *option, MapLegendRow::Key(value));
@@ -1924,9 +1931,9 @@ mod tests {
         // The projectile names — `ProjectileID.BoneJavelin` is id 598.
         assert_eq!(projectile_name(598), "Bone Javelin");
         // The map legend — the `MapObject.Iron` row (tile 6), the tree
-        // trunks (`Lang.BuildMapAtlas` `:565-572` — the C#'s
+        // trunks (`Lang.BuildMapAtlas` `:596-602` — the C#'s
         // `TileID.Sets.IsATreeTrunk` starts at tile 5) and the item-name
-        // rows (`:574-575`).
+        // rows (`:604-605`).
         assert_eq!(map_object_name_for_tile(6, 0), "Iron");
         assert_eq!(map_object_name_for_tile(5, 0), "Tree");
         assert_eq!(map_object_name_for_tile(4, 0), item_name(8));
@@ -2116,6 +2123,9 @@ mod tests {
             );
         };
         init(GameCulture::English);
+        // A missing `ItemName.*` row answers the key text like `Language.GetText`
+        // (`LanguageManager.cs:449-456`) — `ItemID.OgreMask` = 3847 ships no row.
+        assert_eq!(item_name(3847), "ItemName.OgreMask");
         set_language(GameCulture::Russian);
         assert_eq!(menu(14), "Настройки");
         // The `Language.*` rows are localized in every culture — each name in
@@ -2164,7 +2174,7 @@ mod tests {
         // admits it, and the shipped `ProjectileName.None` row IS the empty
         // string — so 0 answers empty exactly like the C# cache row.
         assert_eq!(projectile_name(0), "");
-        // Negative ids and ids at/over `Count` answer Empty (`:443`).
+        // Negative ids and ids at/over `Count` answer Empty (`:474`).
         assert_eq!(projectile_name(-1), "");
         assert_eq!(projectile_name(crate::projectile_id::PROJECTILE_COUNT), "");
         assert_eq!(projectile_name(i32::MAX), "");
@@ -2244,10 +2254,10 @@ mod tests {
     }
 
     /// W4-c21 — `Lang.GetMapObjectName` (`Lang.cs:77-84`) indexes
-    /// `_mapLegendCache` sized `MapHelper.LookupCount()` (`:560`); an
+    /// `_mapLegendCache` sized `MapHelper.LookupCount()` (`:591`); an
     /// out-of-cache lookup id answers empty (the port's bounds convention).
-    /// The fill order is the C#'s: tree trunks first (`:565-572`), explicit
-    /// rows after (`:573+`) — tile 72 IS a trunk (`TileID.cs:161`) but its
+    /// The fill order is the C#'s: tree trunks first (`:596-602`), explicit
+    /// rows after (`:604+`) — tile 72 IS a trunk (`TileID.cs:161`) but its
     /// explicit row overwrites Tree with GiantMushroom (`Lang.cs:696`).
     #[test]
     fn w4_c21_map_object_name_bounds_and_fill_order() {

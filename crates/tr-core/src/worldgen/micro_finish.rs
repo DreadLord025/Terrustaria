@@ -302,7 +302,7 @@ fn actually_no_traps(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFl
                         t.kind = spikes;
                         t.flags |= crate::tile::FLAG_ACTIVE;
                     }
-                    crate::edit::square_tile_frame_gen(world, m, n, &mut rng.0);
+                    crate::edit::square_tile_frame_gen_worldgen(world, m, n, &mut rng.0);
                     if micro.contains(MicroSeedFlags::COAT_EVERYTHING_ECHO) {
                         world.set_invisible_block(m, n, true);
                     }
@@ -732,7 +732,7 @@ fn rainbow_stuff(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFlags)
             // `TileFrameImportant` → `Check2x2`, the inactive ring cells take
             // the `:82847-82852` clear).
             if active_at(world, x, y) && kind_at(world, x, y) == 126 {
-                crate::edit::square_tile_frame_gen(world, x, y, &mut rng.0);
+                crate::edit::square_tile_frame_gen_worldgen(world, x, y, &mut rng.0);
             }
             // `Place2x2` has no return; the C# `PlaceTile` result is true iff
             // the (x, y) cell is active afterwards (the cell was empty above).

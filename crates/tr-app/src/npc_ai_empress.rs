@@ -1278,7 +1278,7 @@ pub fn empress_ai_step(
                         if flag2 {
                             // `:47176-47181` — the expert lead-aim. The
                             // lead is LEFT-associated f32: `(Velocity *
-                            // 20f) * num78` (`:47178`). `origin.DirectionTo`
+                            // 20f) * num80` (`:47178`). `origin.DirectionTo`
                             // is `Vector2.Normalize`, which is UNGUARDED
                             // (zero → NaN), so an exact overlap makes the
                             // lerp NaN and the closing
@@ -2167,15 +2167,15 @@ mod tests {
 
     #[test]
     fn the_ethereal_lances_ring_and_the_motion_flip() {
-        // `:46906-47014` — hand-traced tick 0, classic: num83 = 0,
+        // `:46906-47014` — hand-traced tick 0, classic: num85 = 0,
         // angle = π/8 → dir ≈ (0.92388, 0.38268); the classic outward
-        // push +0.5 → normalize ≈ (0.97815, 0.26287). The STILL target
-        // FLIPS the ring too: `:46390` SafeNormalize(Vector2.UnitY)
+        // push +0.5 → normalize ≈ (0.96573, 0.25955). The STILL target
+        // FLIPS the ring too: `:46953` SafeNormalize(Vector2.UnitY)
         // turns zero velocity into (0,1), whose dot with ring_dir is
-        // ring_dir.Y = +0.26287 > 0 → vector30 *= -1 BEFORE the spawn.
-        // spawn = targetCentre(400,0) - dir×300 (`:46396` vector32 =
-        // center3 + vector30*num84 - vel*30, vel = 0);
-        // ai0 = atan2 of (lead - spawn) = atan2(+78.86, +293.44).
+        // ring_dir.Y = +0.25955 > 0 → vector29 *= -1 BEFORE the spawn.
+        // spawn = targetCentre(400,0) - dir×300 (`:46959` vector31 =
+        // center4 + vector29*num86 - vel*30, vel = 0);
+        // ai0 = atan2 of (lead - spawn) = atan2(+77.87, +289.72).
         let mut s = state_at_center(0.0, 0.0);
         s.ai0 = 4.0;
         let env = env_night();
@@ -2185,7 +2185,7 @@ mod tests {
         assert_eq!(rng, witness, "the lance state draws NO gameplay RNG");
         let lances = proj(&out, 919);
         assert_eq!(lances.len(), 1);
-        // `:46374` — the ring angle is FLOAT arithmetic in the C#
+        // `:46937` — the ring angle is FLOAT arithmetic in the C#
         // ((float)Math.PI / 8f); mirror the f32 rounding, then the
         // RotatedBy cos/sin (the module's rotated_by seam).
         let a32 = (PI / 8.0) as f32;
@@ -2205,7 +2205,7 @@ mod tests {
             _ => unreachable!(),
         }
         // The motion flip: target velocity along +dir → dot > 0 → the
-        // ring direction flips before the spawn, AND `:46396` subtracts
+        // ring direction flips before the spawn, AND `:46959` subtracts
         // the target's velocity × 30 from the spawn (the lead term):
         // x = 400 − ux·300 − vx·30.
         let mut s2 = state_at_center(0.0, 0.0);
@@ -2271,7 +2271,7 @@ mod tests {
         let ring = proj(&out, 872);
         assert_eq!(ring.len(), 13);
         let num62 = PI * 2.0 * start;
-        // bolt 0: num64 = 0 → angle = π/2 + num62; dir = UnitY rotated;
+        // bolt 0: num66 = 0 → angle = π/2 + num62; dir = UnitY rotated;
         // pos = muzzle + dir rotated -π/2 × 30; vel = dir × 8.
         let angle = PI / 2.0 + num62;
         // Hand-derived (independent of `rotated_by`): dir = (-sin, cos),
@@ -2360,7 +2360,7 @@ mod tests {
         let lances = proj(&out, 919);
         assert_eq!(lances.len(), 14);
         // Wall 0: centre2 = (400,0) + (-975,0) = (-575,0); span (0,1950);
-        // origin = (-575, 1950×(num78-0.5)); dir (1,0) → ai0 = 0.
+        // origin = (-575, 1950×(num80-0.5)); dir (1,0) → ai0 = 0.
         match lances[0] {
             EmpressRequest::Projectile { x, y, ai0, ai1, damage, .. } => {
                 assert_eq!(x, -575.0f32);
@@ -2371,7 +2371,7 @@ mod tests {
             }
             _ => unreachable!(),
         }
-        // The 14th lance: num78 == 1.0 exactly (hand-traced f32).
+        // The 14th lance: num80 == 1.0 exactly (hand-traced f32).
         match lances[13] {
             EmpressRequest::Projectile { y, ai1, .. } => {
                 assert_eq!(ai1, 1.0f32);
@@ -2379,7 +2379,7 @@ mod tests {
             }
             _ => unreachable!(),
         }
-        // Expert wall 0: num74 = 975, centre2 = (-87.5, 0), 18 lances.
+        // Expert wall 0: num76 = 975, centre2 = (-87.5, 0), 18 lances.
         let mut s2 = state_at_center(0.0, 0.0);
         s2.ai0 = 7.0;
         let mut env2 = env_night();
@@ -2396,10 +2396,10 @@ mod tests {
             _ => unreachable!(),
         }
         // Walls 1..3 classic (`:47146-47160`). Arms 4/5 are UNREACHABLE
-        // classic — the window is `num69 * 4 = 240`, so ai1 only walks
+        // classic — the window is `num72 = num71 * 4 = 240`, so ai1 only walks
         // {0, 60, 120, 180}. Expected with target (400,0), boss (0,0),
-        // num74 = 1950, num73 = 150: centre2, span, and the constant
-        // `vector26` dir; origin = centre2 + span*(num78 - 0.5).
+        // num76 = 1950, num75 = 150: centre2, span, and the constant
+        // `vector26` dir; origin = centre2 + span*(num80 - 0.5).
         let close = |a: f32, b: f32| (a - b).abs() < 1e-2;
         let classic_walls = [
             // (tick, centre2.x, centre2.y, span.x, span.y, dir ai0)
@@ -2424,7 +2424,7 @@ mod tests {
                 }
                 _ => unreachable!(),
             }
-            // num78 hits exactly 1.0 f32 on the 14th add of 1/13, so the
+            // num80 hits exactly 1.0 f32 on the 14th add of 1/13, so the
             // last origin is centre2 + span/2 — that pins the span.
             match lances[13] {
                 EmpressRequest::Projectile { x, y, ai1: arg, .. } => {
@@ -2436,8 +2436,8 @@ mod tests {
             }
         }
         // Walls 1..5 expert (`:47139-47171`) — all six arms are reachable
-        // here (the window is `num69 * 6 = 240`). num74 halves to 975 and
-        // num73 grows to 200, so num73/2 = 100 while the 0.4/1.4 factors
+        // here (the window is `num72 = num71 * 6 = 240`). num76 halves to 975
+        // and num75 grows to 200, so num75/2 = 100 while the 0.4/1.4 factors
         // stay. Arms 4/5 take `DirectionTo` on the ALREADY-mutated centre
         // (`:47164`, `:47169`) — the expected ai0 is hand-traced with the
         // target at (400,0) and a zero target velocity (no lead).
@@ -2479,8 +2479,8 @@ mod tests {
                 }
                 _ => unreachable!(),
             };
-            // The span: last.x - first.x = span.x * num78_last (and same
-            // for y) — the reported ai1 carries num78_last, so a wrong
+            // The span: last.x - first.x = span.x * num80_last (and same
+            // for y) — the reported ai1 carries num80_last, so a wrong
             // span vector breaks the identity.
             match lances[17] {
                 EmpressRequest::Projectile { x, y, ai1: arg, .. } => {
@@ -2650,7 +2650,7 @@ mod tests {
         // `:47367-47415` — the rise (0,-12) ×0.95; streaks every 6
         // ticks in 10..60; the angle = 2π×(ai1-10)/50; the extra-shot
         // rotation index is `ai1 % num22` (always 0 here), NOT the
-        // quotient (`:46825`).
+        // quotient (`:47398`).
         let mut s = state_at_center(0.0, 0.0);
         s.ai0 = 12.0;
         s.target = 0;

@@ -161,6 +161,27 @@ pub(crate) fn explicit_prefix_without_reroll(kind: u16, prefix_want: u16) -> u16
     prefix_want
 }
 
+/// The TE `ReadExtraData` decode gate (`TEItemFrame.cs:50-51` and its five
+/// twins: `item.netDefaults(short); item.Prefix(reader.ReadByte());`), installed
+/// into tr-core (`tr_core::tile_entities::set_te_prefix_validator`). `0` and
+/// non-prefixable kinds collapse to 0 (`Item.cs:505-512`); a prefix whose
+/// rounded stat change is invisible on the kind (`TryGetPrefixStatMultipliers
+/// ForItem`, `:558-562`) resets to 0. The C# retries a rejected byte through
+/// `Next(4)` / `RollAPrefix` on `Main.rand`; `TeItem::read` carries no RNG, so
+/// the re-roll is not reproduced here (the placing/sync paths that do hold the
+/// stream call [`roll_prefix`] directly).
+fn validate_te_prefix(kind: u16, prefix: u8) -> u8 {
+    explicit_prefix_without_reroll(kind, u16::from(prefix)) as u8
+}
+
+/// Installs [`validate_te_prefix`] into tr-core (idempotent). Called at the TE
+/// decode entries: `app::load_world` (`.wld`/`.trwld`), `net::TileBlock::
+/// decode_from` (the `10` trailer) and the `86` `TileEntitySharing` handler in
+/// `app::netglue`.
+pub(crate) fn install_te_prefix_validator() {
+    tr_core::tile_entities::set_te_prefix_validator(validate_te_prefix);
+}
+
 // The `21`/`90` ItemDrop reader applies `worldItem2.Prefix(num159)`
 // (`MessageBuffer.cs:1530-1533`) — `Item.Prefix(exact)`, NOT the
 // `CanRollPrefix` membership list (`Item.cs:615-630`): an explicit positive
@@ -1692,6 +1713,55 @@ mod tests {
         assert_eq!(rollable_prefixes(950), Some(PREFIXES_FOR_ACCESSORIES));
         // The denial-list guide doll (267) stays excluded regardless.
         assert_eq!(rollable_prefixes(267), None);
+    }
+
+    /// The TE `ReadExtraData` decode gate (`TEItemFrame.cs:50-51`):
+    /// `TeItem::read` routes a non-zero kind's wire byte through
+    /// [`validate_te_prefix`] (`Item.Prefix(byte)`, `Item.cs:505-512`,
+    /// `:558-562`).
+    #[test]
+    fn te_item_read_validates_the_wire_prefix_like_item_prefix() {
+        // Non-prefixable kinds (29 Life Crystal, 75 Fallen Star) drop any byte.
+        assert_eq!(validate_te_prefix(29, 81), 0);
+        assert_eq!(validate_te_prefix(75, 42), 0);
+        // Prefixable sword (3507 Copper Shortsword): valid Legendary 81 stays;
+        // Keen 3 rounds 5 * 1.05 back to 5 and is rejected to 0.
+        assert_eq!(validate_te_prefix(3507, 81), 81);
+        assert_eq!(validate_te_prefix(3507, 3), 0);
+        // Prefix 7 only changes size, never rejected by `:1058-1074`.
+        assert_eq!(validate_te_prefix(3521, 7), 7);
+        // End-to-end through the tr-core hook installed at app boot.
+        install_te_prefix_validator();
+        let mut w = tr_core::binio::Writer::new();
+        w.i16(29);
+        w.u8(81);
+        w.i16(1);
+        let item =
+            tr_core::tile_entities::TeItem::read(&mut tr_core::binio::Reader::new(&w.into_inner()))
+                .expect("triple");
+        assert_eq!(
+            item,
+            tr_core::tile_entities::TeItem {
+                kind: 29,
+                prefix: 0,
+                stack: 1,
+            }
+        );
+        let mut w = tr_core::binio::Writer::new();
+        w.i16(3507);
+        w.u8(81);
+        w.i16(1);
+        let item =
+            tr_core::tile_entities::TeItem::read(&mut tr_core::binio::Reader::new(&w.into_inner()))
+                .expect("triple");
+        assert_eq!(
+            item,
+            tr_core::tile_entities::TeItem {
+                kind: 3507,
+                prefix: 81,
+                stack: 1,
+            }
+        );
     }
 
     #[test]

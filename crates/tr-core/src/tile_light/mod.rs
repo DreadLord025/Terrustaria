@@ -132,22 +132,20 @@ pub fn light_blocked(tile: &Tile, invisible_block: bool, draw_invisible: bool) -
 }
 
 /// Effective `Main.tileNoSunLight[kind]` after the static init
-/// (`Main.cs:8673-8697`). The generated `TILE_NO_SUN_LIGHT` only carries the
-/// explicit assignment lines; the static ctor also runs a sweep
+/// (`Main.cs:8673-8697`). The generated `TILE_NO_SUN_LIGHT` carries the full
+/// final set: the explicit assignment lines plus the sweep
 /// `for (l = 0; l < TileID.Count; l++) if (Main.tileSolid[l]) Main.tileNoSunLight[l] = true;`
-/// (`:8673-8681`). That sweep lives in `Initialize_TileAndNPCData2`, which is
-/// called AFTER `Initialize_TileAndNPCData1` (`Main.cs:6894-6895`), so it sees
-/// the *final* `tileSolid` table — every solid kind is no-sun except the
-/// post-sweep clears at `:8682-8697` (the `SUN_TRANSPARENT_SOLID` list below).
-/// The `tileNoSunLight[427] = false` / `[435..439] = false` lines at
-/// `:10270,10272-10280` run in `Initialize_TileAndNPCData1`, i.e. BEFORE the sweep, and
-/// are therefore overwritten. `ApplySurfaceLight`/`ApplyHellLight`/
-/// `UpdateLightToSkyColor` all read this array (`TileLightScanner.cs:3170,
-/// :3190, :3267, :3273`; `LegacyLighting.cs:457`), so they must use this predicate, not the
-/// raw table.
-///
-/// B2-1 closed the generator's loop gap, so `TILE_SOLID` now includes the
-/// 435-439 / 255-268 / 727-732 writes and this predicate covers them too.
+/// (`:8673-8681`) minus the post-sweep clears at `:8682-8697`. That sweep lives
+/// in `Initialize_TileAndNPCData2`, which is called AFTER
+/// `Initialize_TileAndNPCData1` (`Main.cs:6894-6895`), so it sees the *final*
+/// `tileSolid` table — every solid kind is no-sun except the post-sweep clears
+/// (the `SUN_TRANSPARENT_SOLID` list below). The `tileNoSunLight[427] = false`
+/// / `[435..439] = false` lines at `:10270,10272-10280` run in
+/// `Initialize_TileAndNPCData1`, i.e. BEFORE the sweep, and are therefore
+/// overwritten. `ApplySurfaceLight`/`ApplyHellLight`/`UpdateLightToSkyColor`
+/// all read this array (`TileLightScanner.cs:3170, :3190, :3267, :3273`;
+/// `LegacyLighting.cs:457`), so they use this predicate (identical to the
+/// generated table).
 pub fn tile_no_sun_light(kind: u16) -> bool {
     /// `Main.tileNoSunLight[...] = false` at `Main.cs:8682-8697`, applied after
     /// the solid sweep: solid kinds that still transmit direct sun light.
@@ -508,25 +506,23 @@ mod tests {
         assert_eq!(c, [0.0; 3], "non-light wall gets no hell seed");
     }
 
-    /// E1-7: the effective `Main.tileNoSunLight` (`Main.cs:8673-8697`). The
-    /// solid sweep lives at the end of `Initialize_TileAndNPCData2`
-    /// (`:8673-8681`), which runs AFTER `Initialize_TileAndNPCData1`
-    /// (`:6894-6895`), so it sees the final `tileSolid` table. Every solid
-    /// kind is therefore no-sun except the post-sweep clears; the
-    /// `tileNoSunLight[427]/[435..439] = false` lines at `:10270,10272-10280` are in
-    /// Data1 (before the sweep) and get overwritten. The generated
-    /// `TILE_NO_SUN_LIGHT` carries only the raw assignment lines.
+    /// E1-7: `Main.tileNoSunLight` (`Main.cs:8673-8697`). The solid sweep
+    /// lives at the end of `Initialize_TileAndNPCData2` (`:8673-8681`), which
+    /// runs AFTER `Initialize_TileAndNPCData1` (`:6894-6895`), so it sees the
+    /// final `tileSolid` table. Every solid kind is therefore no-sun except the
+    /// post-sweep clears; the `tileNoSunLight[427]/[435..439] = false` lines at
+    /// `:10270,10272-10280` are in Data1 (before the sweep) and get
+    /// overwritten. The generated `TILE_NO_SUN_LIGHT` now carries the final
+    /// post-sweep set itself.
     #[test]
     fn e1_7_effective_no_sun_restores_the_solid_sweep() {
-        // Raw table misses the sweep's solid base. Team blocks 727-732 are now
-        // part of TILE_SOLID (B2-1 closed the generator loop gap), so the sweep
-        // already sets their no-sun bit; `tile_no_sun_light(727..=732)` is true
-        // and matches the C# `for` loop at Main.cs:10256-10260 plus the sweep
-        // at :8677.
+        // The generated table includes the sweep's solid base: team blocks
+        // 727-732 are part of TILE_SOLID (B2-1 closed the loop gap) and the
+        // sweep (`:8677`) sets their no-sun bit.
         for k in [0u16, 1, 53, 284, 427, 446] {
             assert!(
-                !crate::tiledata::TILE_NO_SUN_LIGHT.has(k),
-                "raw table omits {k}"
+                crate::tiledata::TILE_NO_SUN_LIGHT.has(k),
+                "generated table includes the solid sweep for {k}"
             );
             assert!(tile_no_sun_light(k), "effective no-sun must include {k}");
         }
@@ -534,6 +530,10 @@ mod tests {
         for k in [
             546u16, 379, 54, 328, 459, 19, 189, 196, 48, 232, 460, 541, 388, 748, 750,
         ] {
+            assert!(
+                !crate::tiledata::TILE_NO_SUN_LIGHT.has(k),
+                "generated table clears {k}"
+            );
             assert!(!tile_no_sun_light(k), "cleared kind {k} transmits the sun");
         }
         // Explicit `= true` rows outside the sweep stay true.

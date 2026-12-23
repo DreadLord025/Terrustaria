@@ -258,11 +258,10 @@ pub fn shield_parry_ghost(parry_time_left: i32) -> Option<(f32, f32, f32)> {
 /// `cShield` inside the same arm — after `shield = shieldSlot`, if
 /// `cShieldFallback != -1` then `cShield = cShieldFallback`
 /// (`:37104-37107` for the `eocDash` twin, `:37112-37115` for the
-/// `shieldRaised` arm). This fn returns only the slot id; a caller
-/// wiring the layer must mirror that two-line write. The live
-/// `render/player_layers::shield_layers` currently has no `cShield`
-/// producer (every shield copy draws plain), so the fallback has no
-/// consumer yet.
+/// `shieldRaised` arm). This fn returns only the slot id; the live
+/// `render/player_layers::visible_accessory_slots` produces the dye
+/// (`out.c_shield = dye`) and `PlayerPart::Shield` applies it
+/// (`s.c_shield`), matching the C# two-line write.
 pub fn raised_shield_slot(
     current_shield: i32,
     raise_or_eoc_dash: bool,
@@ -432,8 +431,9 @@ mod tests {
     }
 
     /// `:3107-3122` — the parry ghost fades over the 20-tick window:
-    /// at 20 the copy is fully bright, scale 2.5, pushed 1.5 out; at 1
-    /// it is nearly gone; at 0 the gate closes.
+    /// at 20 the copy is fully faded (factor 0), scale 2.5, pushed 1.5
+    /// out; at 1 it is nearly full brightness (push 0.075, scale 1.075);
+    /// at 0 the gate closes.
     #[test]
     fn w4_d115_lane19_the_parry_ghost_fades_over_20_ticks() {
         assert!(shield_parry_ghost(0).is_none());

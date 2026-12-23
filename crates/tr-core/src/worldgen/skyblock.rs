@@ -2028,4 +2028,65 @@ mod tests {
             "no floor, nothing placed"
         );
     }
+
+    /// Audit 4 c31520: `place_object` 220/139 follow `Place3x3`/`PlaceMB`
+    /// (`WorldGen.cs:54074-54174` / `:51808-51857`) with the strict floor
+    /// gates and exact frames (the registry's anchors were looser).
+    #[test]
+    fn c31520_place_object_220_139_use_place3x3_and_placemb() {
+        let mut rng = crate::worldgen::noise::Rng::from_seed(7);
+        // 220 (style 0): 3x3 at cols 29..=31, rows 37..=39, stone floor row 40.
+        let mut w = crate::world::World::new("sky".into(), 64, 64);
+        for x in 0..64 {
+            let i = w.index(x, 40);
+            w.tiles[i] = crate::tile::Tile {
+                kind: 1,
+                flags: FLAG_ACTIVE,
+                ..Default::default()
+            };
+        }
+        place_object(&mut w, &mut rng, 30, 39, 220, 0);
+        for row in 0..3 {
+            for col in 0..3 {
+                let t = w.tile(29 + col, 37 + row).unwrap();
+                assert!(t.active());
+                assert_eq!(t.kind, 220);
+                assert_eq!((t.frame_x, t.frame_y), ((col * 18) as i16, (row * 18) as i16));
+            }
+        }
+        // 139 (style 87): 2x2 at cols 30..=31, rows 38..=39.
+        let mut w = crate::world::World::new("sky".into(), 64, 64);
+        for x in 0..64 {
+            let i = w.index(x, 40);
+            w.tiles[i] = crate::tile::Tile {
+                kind: 1,
+                flags: FLAG_ACTIVE,
+                ..Default::default()
+            };
+        }
+        place_object(&mut w, &mut rng, 30, 39, 139, 87);
+        for row in 0..2 {
+            for col in 0..2 {
+                let t = w.tile(30 + col, 38 + row).unwrap();
+                assert!(t.active());
+                assert_eq!(t.kind, 139);
+                assert_eq!(t.frame_x, (col * 18) as i16);
+                assert_eq!(t.frame_y, (87 * 36 + row * 18) as i16);
+            }
+        }
+        // A floor that is neither solid nor a table refuses the music box.
+        let mut w = crate::world::World::new("sky".into(), 64, 64);
+        for x in 0..64 {
+            let i = w.index(x, 40);
+            w.tiles[i] = crate::tile::Tile {
+                kind: 3,
+                flags: FLAG_ACTIVE,
+                ..Default::default()
+            };
+        }
+        place_object(&mut w, &mut rng, 30, 39, 139, 87);
+        assert!(
+            !(38..=39).any(|y| (30..=31).any(|x| w.tile(x, y).is_some_and(|t| t.kind == 139)))
+        );
+    }
 }

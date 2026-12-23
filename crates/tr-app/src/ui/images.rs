@@ -120,7 +120,7 @@ pub struct ImageElement {
     pub image_scale: f32,
     /// `Rotation` (`:14`), radians, XNA `SpriteBatch.Draw` rotation.
     pub rotation: f32,
-    /// `ScaleToFit` (`:16`): the stretch-to-rect draw arm (`:82-86`).
+    /// `ScaleToFit` (`:16`): the stretch-to-rect draw arm (`:86-90`).
     pub scale_to_fit: bool,
     /// `AllowResizingDimensions = true` (`:18`): `SetImage` resizes the element
     /// to the texture (`:52-56`).
@@ -132,10 +132,10 @@ pub struct ImageElement {
     /// `Frame` (`:24`): `None` = the whole sheet (XNA's null `Rectangle?`).
     pub frame: Option<[i32; 4]>,
     /// `RemoveFloatingPointsFromDrawPosition` (`:26`): floor the draw pos
-    /// (`:94-97`).
+    /// (`:98-101`).
     pub remove_floating_points_from_draw_position: bool,
     /// `UseTextureSizeForOrigin = true` (`:28`): the origin/centring vector is
-    /// the texture size, not the element size (`:89-92`).
+    /// the texture size, not the element size (`:93-96`).
     pub use_texture_size_for_origin: bool,
     /// `Width`/`Height` — the element style the ctor's `SetImage` pins to the
     /// texture (`:54-55`).
@@ -174,18 +174,18 @@ impl ImageElement {
         }
     }
 
-    /// `DrawSelf`'s geometry (`UIImage.cs:70-99`). `rect` is the calculated
+    /// `DrawSelf`'s geometry (`UIImage.cs:70-102`). `rect` is the calculated
     /// style `[x, y, w, h]`, `texture_size` the bound sheet's pixels.
     ///
-    /// - `ScaleToFit` (`:82-86`): `Fit` — the sheet stretched to
+    /// - `ScaleToFit` (`:86-90`): `Fit` — the sheet stretched to
     ///   `ToRectangle()` (`CalculatedStyle.cs:15-18`, int truncation), the
     ///   `Frame` sub-rect kept, no rotation/scale/origin.
-    /// - otherwise (`:87-98`): `At` — pos = `position + v2*(1-scale)/2 +
+    /// - otherwise (`:91-102`): `At` — pos = `position + v2*(1-scale)/2 +
     ///   v2*normalizedOrigin` with `v2` the texture size when
-    ///   `UseTextureSizeForOrigin` else the element size (`:89-92`), floored
-    ///   per-component when `RemoveFloatingPointsFromDrawPosition` (`:94-97`,
+    ///   `UseTextureSizeForOrigin` else the element size (`:93-96`), floored
+    ///   per-component when `RemoveFloatingPointsFromDrawPosition` (`:98-101`,
     ///   `Vector2.Floor`); the draw origin is `textureSize * normalizedOrigin`
-    ///   (`:98`), the scale `ImageScale`, the rotation `Rotation`.
+    ///   (`:102`), the scale `ImageScale`, the rotation `Rotation`.
     pub fn draw_geometry(&self, rect: [f32; 4], texture_size: [f32; 2]) -> ImageDraw {
         if self.scale_to_fit {
             return ImageDraw::Fit {
@@ -200,35 +200,35 @@ impl ImageElement {
         let v2 = if self.use_texture_size_for_origin {
             texture_size // `:91`
         } else {
-            [rect[2], rect[3]] // `:88`
+            [rect[2], rect[3]] // `:92`
         };
         let mut pos = [
             rect[0] + v2[0] * (1.0 - self.image_scale) / 2.0
                 + v2[0] * self.normalized_origin[0],
             rect[1] + v2[1] * (1.0 - self.image_scale) / 2.0
                 + v2[1] * self.normalized_origin[1],
-        ]; // `:93`
+        ]; // `:97`
         if self.remove_floating_points_from_draw_position {
-            pos = [pos[0].floor(), pos[1].floor()]; // `:96`
+            pos = [pos[0].floor(), pos[1].floor()]; // `:100`
         }
         ImageDraw::At {
             pos,
             origin: [
                 texture_size[0] * self.normalized_origin[0],
                 texture_size[1] * self.normalized_origin[1],
-            ], // `:98` `vector * NormalizedOrigin`
+            ], // `:102` `vector * NormalizedOrigin`
             scale: self.image_scale,
             rotation: self.rotation,
         }
     }
 }
 
-/// The two `UIImage.DrawSelf` arms (`UIImage.cs:82-98`).
+/// The two `UIImage.DrawSelf` arms (`UIImage.cs:86-102`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ImageDraw {
-    /// The `ScaleToFit` stretch (`:84`): destination `ToRectangle()`.
+    /// The `ScaleToFit` stretch (`:88`): destination `ToRectangle()`.
     Fit { rect: [i32; 4] },
-    /// The positioned draw (`:98`): top-left `pos`, XNA origin/scale/rotation.
+    /// The positioned draw (`:102`): top-left `pos`, XNA origin/scale/rotation.
     At {
         pos: [f32; 2],
         origin: [f32; 2],
@@ -270,8 +270,8 @@ impl FramedImage {
 
     /// `SetFrame(frameCountHorizontal, frameCountVertical, frameX, frameY,
     /// sizeOffsetX, sizeOffsetY)` (`:40-43`): `texture.Frame(...)`
-    /// (`Utils.cs:1344-1349` — integer cell division) then `OffsetSize`
-    /// (`Utils.cs:1328-1333` — the offsets add to width/height only).
+    /// (`Utils.cs:1381-1386` — integer cell division) then `OffsetSize`
+    /// (`Utils.cs:1365-1370` — the offsets add to width/height only).
     pub fn set_frame_grid(
         &mut self,
         texture_size: [i32; 2],
@@ -282,14 +282,14 @@ impl FramedImage {
         size_offset_x: i32,
         size_offset_y: i32,
     ) {
-        let w = texture_size[0] / horizontal_frames; // `Utils.cs:1346`
-        let h = texture_size[1] / vertical_frames; // `:1347`
+        let w = texture_size[0] / horizontal_frames; // `Utils.cs:1383`
+        let h = texture_size[1] / vertical_frames; // `:1384`
         self.set_frame([
             w * frame_x,
             h * frame_y,
             w + size_offset_x,
             h + size_offset_y,
-        ]); // `:1348` + `OffsetSize`
+        ]); // `:1385` + `OffsetSize`
     }
 }
 
@@ -515,7 +515,7 @@ mod element_tests {
     }
 
 
-    /// The default draw (`UIImage.cs:93-98`): scale 1, origin 0 — the position
+    /// The default draw (`UIImage.cs:97-102`): scale 1, origin 0 — the position
     /// is the element position untouched, the origin zero; `SetImage` sizes
     /// the element to the sheet (`:52-56`) and honours the resize gate.
     #[test]
@@ -537,11 +537,11 @@ mod element_tests {
         assert_eq!(img.size, [30.0, 20.0], "the gate keeps the old size");
     }
 
-    /// The centring maths (`UIImage.cs:93`): at scale 0.5 with a 40x20 texture
+    /// The centring maths (`UIImage.cs:97`): at scale 0.5 with a 40x20 texture
     /// the pos shifts by `(10, 5)`; `NormalizedOrigin (0.5, 0.5)` adds another
-    /// `(20, 10)` and the draw origin becomes `(20, 10)` (`:98`). The floor
-    /// gate (`:94-97`) truncates the fraction; `UseTextureSizeForOrigin=false`
-    /// switches the vector to the element size (`:88-92`).
+    /// `(20, 10)` and the draw origin becomes `(20, 10)` (`:102`). The floor
+    /// gate (`:98-101`) truncates the fraction; `UseTextureSizeForOrigin=false`
+    /// switches the vector to the element size (`:92-96`).
     #[test]
     fn scale_origin_and_floor_follow_the_draw_self_maths() {
         let mut img = ImageElement::default();
@@ -571,7 +571,7 @@ mod element_tests {
         );
     }
 
-    /// `ScaleToFit` (`UIImage.cs:82-86`): the destination is `ToRectangle()`
+    /// `ScaleToFit` (`UIImage.cs:86-90`): the destination is `ToRectangle()`
     /// — every component int-truncated (`CalculatedStyle.cs:17`).
     #[test]
     fn scale_to_fit_truncates_the_destination_rectangle() {
@@ -584,7 +584,7 @@ mod element_tests {
     }
 
     /// `UIImageFramed`'s grid slice (`UIImageFramed.cs:40-43` →
-    /// `Utils.cs:1344-1349` + `:1328-1333`): a 100x60 sheet in 3x2 frames,
+    /// `Utils.cs:1381-1386` + `:1365-1370`): a 100x60 sheet in 3x2 frames,
     /// cell (1, 1) with offsets (+2, -4) — integer division 33x30, pos
     /// (33, 30), size (35, 26); the element size follows the frame.
     #[test]
@@ -602,7 +602,7 @@ mod element_tests {
     /// `UIImageWithBorder` (`UIImageWithBorder.cs:14-40`): the ctor's
     /// `SetBorder` overwrites the image's size with the border's, and the
     /// border draw centres on the **border** size even when the base image
-    /// uses the element size for its own origin (`:60-61` vs `UIImage.cs:89`).
+    /// uses the element size for its own origin (`:60-61` vs `UIImage.cs:93`).
     #[test]
     fn the_border_sizes_the_element_and_centres_on_itself() {
         let mut b = BorderedImage::new([20.0, 20.0], [30.0, 30.0]);

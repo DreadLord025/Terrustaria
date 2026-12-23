@@ -4,13 +4,13 @@
 //! `TEFoodPlatter.cs`, `TEHatRack.cs`).
 //!
 //! Source map (line numbers into `decompiled/Terraria/`):
-//! - registration order → the entity ids (`TileEntitiesManager.cs:27-40`):
+//! - registration order → the entity ids (`TileEntitiesManager.cs:26-39`):
 //!   0 TrainingDummy, 1 ItemFrame, 2 LogicSensor, 3 DisplayDoll, 4
 //!   WeaponsRack, 5 HatRack, 6 FoodPlatter, 7 TeleportationPylon, 8
 //!   DeadCellsDisplayJar, 9 KiteAnchor, 10 CritterAnchor
-//! - the `ByID`/`ByPosition` books (`TileEntity.cs:18-22`), the id assignment
-//!   (`AssignNewID` `:40-43`)
-//! - the per-TE `ValidTile` frame checks: ItemFrame (`TEItemFrame.cs:37-43`,
+//! - the `ByID`/`ByPosition` books (`TileEntity.cs:21-23`), the id assignment
+//!   (`AssignNewID` `:39-42`)
+//! - the per-TE `ValidTile` frame checks: ItemFrame (`TEItemFrame.cs:31-38`,
 //!   tile 395, `frameY == 0 && frameX % 36 == 0`), WeaponsRack
 //!   (`TEWeaponsRack.cs:33-36`, tile 471, `frameY == 0 && frameX % 54 == 0`),
 //!   FoodPlatter (`TEFoodPlatter.cs:32-36`, tile 520, `frameY == 0`),
@@ -22,10 +22,11 @@
 //! - the save/load record: `TileEntity.Write`/`Read` + `WriteInner`
 //!   (`TileEntity.cs:173-197`) — the type byte, the StoredID, the position,
 //!   then the TE's `WriteExtraData` — and the world-file section
-//!   `SaveTileEntities`/`LoadTileEntities` (`WorldFile.cs:3302-3357`)
+//!   `SaveTileEntities`/`LoadTileEntities` (`WorldFile.cs:3364-3375` /
+//!   `:3377-3419`)
 //! - the save/load halves: the books' `ByID`-order iteration and the
-//!   one-record insert (`SaveTileEntities:3306-3310` /
-//!   `LoadTileEntities:3316-3358`), with the entity-level wire format itself in
+//!   one-record insert (`SaveTileEntities:3368-3372` /
+//!   `LoadTileEntities:3382-3391`), with the entity-level wire format itself in
 //!   `crate::wld::sections::tile_entities`.
 //!
 //! Deviations (ANALYSIS "Tile entities (M7-TE-1)"): the behaviour halves —
@@ -39,9 +40,30 @@
 //! anchors' `short itemType` is kept as `TeData::Anchor`.
 
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 use crate::binio::{Reader, Writer};
 use crate::world::World;
+
+/// The `Item.Prefix(byte)` decode seam (`Item.cs:498-613`): every TE
+/// `ReadExtraData` runs `item.netDefaults(short); item.Prefix(byte);
+/// item.stack = short` (`TEItemFrame.cs:49-52` and its five twins). The
+/// rollable-prefix tables and `TryGetPrefixStatMultipliersForItem` live in
+/// `tr-app` (`prefix::roll_prefix` / `prefix::rollable_prefixes`), which
+/// tr-core cannot depend on, so the app installs its validator once before
+/// any world/network decode (`tr_core::tile_entities::set_te_prefix_validator`
+/// is called by `tr_app::prefix::install_te_prefix_validator`). `None` (a
+/// tr-core-only codec test) keeps only the type-0 clamp.
+type TePrefixValidator = fn(u16, u8) -> u8;
+
+static TE_PREFIX_VALIDATOR: OnceLock<TePrefixValidator> = OnceLock::new();
+
+/// Installs tr-app's `Item.Prefix(byte)` validator for [`TeItem::read`] (the
+/// first installed validator wins; calling it again with the same fn is a
+/// no-op).
+pub fn set_te_prefix_validator(validate: TePrefixValidator) {
+    let _ = TE_PREFIX_VALIDATOR.set(validate);
+}
 
 /// The wire/save item triple (`TEItemFrame.WriteExtraData`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -78,12 +100,21 @@ impl TeItem {
         let prefix = r.u8()?;
         let stack = r.i16()? as u16;
         // `ReadExtraData` runs `item.Prefix(prefix)` on the item after
-        // `item.netDefaults(type)` (`TEItemFrame.cs:50-51`): `Prefix(0)`
-        // returns false at once and a type-0 item has no rollable prefixes
-        // (`CanHavePrefixes` → `GetRollablePrefixes() == null`,
-        // `Item.cs:487-490`, `:1096-1132`), so a type clamped to air keeps
-        // the `ResetStats` prefix 0 instead of the wire byte.
-        let prefix = if kind == 0 { 0 } else { prefix };
+        // `item.netDefaults(type)` (`TEItemFrame.cs:50-51`,
+        // `Item.cs:498-613`): `Prefix(0)` returns false at once and a type-0
+        // item has no rollable prefixes (`CanHavePrefixes` →
+        // `GetRollablePrefixes() == null`, `Item.cs:487-490`, `:1096-1132`),
+        // so a type clamped to air keeps the `ResetStats` prefix 0 instead of
+        // the wire byte. Every other kind routes the byte through the
+        // installed tr-app validator (`0` for a non-prefixable kind or a
+        // prefix the kind's stat check rejects, `Item.cs:505-512`, `:558-562`).
+        let prefix = if kind == 0 {
+            0
+        } else {
+            TE_PREFIX_VALIDATOR
+                .get()
+                .map_or(prefix, |validate| validate(kind, prefix))
+        };
         Some(Self {
             kind,
             prefix,
@@ -195,7 +226,7 @@ impl TeKind {
             return false;
         }
         match self {
-            // `frameY != 0 || frameX % 36 != 0` (`TEItemFrame.cs:39-42`).
+            // `frameY != 0 || frameX % 36 != 0` (`TEItemFrame.cs:33`).
             TeKind::ItemFrame => t.frame_y == 0 && t.frame_x % 36 == 0,
             // `frameY != 0 || frameX % 54 != 0` (`TEWeaponsRack.cs:35`).
             TeKind::WeaponsRack => t.frame_y == 0 && t.frame_x % 54 == 0,

@@ -34,8 +34,9 @@
 //! Deliberate skips (recorded in docs/ANALYSIS.md "W4-d49 FindFrame
 //! wave D"): the `IsABestiaryIconDummy` branch of the grasshopper arm
 //! (`NPC.cs:71875-71887` — the port has no bestiary dummy), and the
-//! case-group siblings outside this wave's 12 (446 GoldGrasshopper,
-//! 591 ArmedZombieCenx2 — later waves). The scorpion arm is the SAME
+//! case-group siblings outside this wave's 12 (446 GoldGrasshopper —
+//! later wave; 591 ArmedTorchZombie is already ported/owned by
+//! `npc_findframe_extra7g`/`npc_findframe_extra11`). The scorpion arm is the SAME
 //! machine as wave C's 366 (`case 366 : case 367`, `NPC.cs:77772`); the
 //! verbatim twin landed here so this branch compiled alone, and the
 //! integration merge deduped it to wave C's shared
@@ -489,7 +490,7 @@ mod tests {
         assert_eq!(rows[13], 2);
         assert_eq!(rows[20], 3);
         assert_eq!(rows[27], 1); // >= num*4 wraps to num (row 1)
-        // The idle snap (`:71126-71131`).
+        // The idle snap (`NPC.cs:72046-72047`).
         find_frame_high2(FindFrameKind::TruffleWorm, &mut s, &input(0.0, 0.0));
         assert_eq!((s.row, s.counter), (0, 0.0));
     }
@@ -617,11 +618,11 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:71822-71832`: the grounded flip only writes on direction
-    /// ±1 — direction 0 leaves `spriteDirection` unchanged (the live
-    /// inline `npc.rs` arm still copies `walker_frame`'s unconditional
-    /// `spriteDirection = direction` — AUDIT 3 F198 c1181; routing it
-    /// through this machine is cross-file).
+    /// `NPC.cs:71822-71831`: the grounded flip only writes on direction
+    /// ±1 — direction 0 leaves `spriteDirection` unchanged. The live
+    /// inline `npc.rs` arm routes ArmedZombie 430-434 through
+    /// `walker_frame`, whose grounded flip is gated the same way, so both
+    /// paths agree with the C#.
     #[test]
     fn armed_zombie_grounded_flip_is_gated_on_unit_direction() {
         for kind in [

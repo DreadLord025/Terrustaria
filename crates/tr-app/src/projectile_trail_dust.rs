@@ -372,14 +372,16 @@ pub(crate) fn falling_star_sparkle(
 
 /// Sites 24536/24546 — the Ball of Frost 253's 2× dust 135
 /// (`Projectile.cs:24532-24541`) and the default arm's 2× dust 6
-/// (`:24542-24555`, the 15/258 kinds ≤ 400; the 258's getGoodWorld
-/// noLight write folds false — the classic port, `Main.cs:66841`).
-/// Both: speeds v×0.2, alpha 100, scale 2, noGravity, velocity ×0.3
-/// per axis. `frost` picks the 135 arm.
+/// (`:24542-24555`, the 15/258 kinds ≤ 400): both speeds v×0.2,
+/// alpha 100, scale 2, noGravity, velocity ×0.3 per axis; the 258's
+/// `getGoodWorld` noLight write (`:24547-24550`) applies when
+/// `kind == 258 && get_good_world`. `frost` picks the 135 arm.
 #[allow(dead_code)]
 pub(crate) fn caster_default_trail(
     p: &TrailSlot,
     frost: bool,
+    kind: u16,
+    get_good_world: bool,
     rng: &mut dyn DropRng,
     dust: &mut DustPool,
     ctx: &SpawnCtx,
@@ -392,7 +394,10 @@ pub(crate) fn caster_default_trail(
             dust_type, p.vel.x * 0.2, p.vel.y * 0.2, 100, Color::default(), 2.0,
         );
         let d = dust.slot_mut(idx);
-        // `:24547-24550` — the 258 getGoodWorld noLight (false here).
+        // `:24547-24550` — the 258 getGoodWorld noLight.
+        if !frost && kind == 258 && get_good_world {
+            d.no_light = true;
+        }
         d.no_gravity = true; // `:24537` / `:24551`
         d.velocity.x *= 0.3; // `:24538` / `:24552`
         d.velocity.y *= 0.3; // `:24539` / `:24553`
@@ -897,10 +902,10 @@ pub(crate) fn trident_pulse_dust(
 // aiStyle 28 — the Frost Bolt family (`Projectile.cs:26857-26984`).
 // ---------------------------------------------------------------------------
 
-/// Site 26633 — the Frost Blast 309's per-tick 3× dust 185
-/// (`Projectile.cs:26629-26637`): speeds = velocity, alpha 50, scale
+/// Site 26939 — the Frost Blast 309's per-tick 3× dust 185
+/// (`Projectile.cs:26935-26944`): speeds = velocity, alpha 50, scale
 /// 1.2, noGravity, velocity ×0.3. The 118/119/128/129/177 variants
-/// (`:26602-26647`) are unrowed — their emitters land with their rows.
+/// (`:26905-26955`) are unrowed — their emitters land with their rows.
 #[allow(dead_code)]
 pub(crate) fn frost_blast_trail(
     p: &TrailSlot,
@@ -915,17 +920,17 @@ pub(crate) fn frost_blast_trail(
             185, p.vel.x, p.vel.y, 50, Color::default(), 1.2,
         );
         let d = dust.slot_mut(idx);
-        d.no_gravity = true; // `:26634`
-        d.velocity *= 0.3; // `:26635`
+        d.no_gravity = true; // `:26940`
+        d.velocity *= 0.3; // `:26942`
     }
 }
 
 // ---------------------------------------------------------------------------
-// aiStyle 50 — the Inferno Fork family (`Projectile.cs:28323-28401`).
+// aiStyle 50 — the Inferno Fork family (`Projectile.cs:28672-28760`).
 // ---------------------------------------------------------------------------
 
-/// Site 28354 — the Inferno bolt 295's whole AI arm: 8× dust 174
-/// (`Projectile.cs:28350-28359`), alpha 100, scale 1.2, noGravity,
+/// Site 28709 — the Inferno bolt 295's whole AI arm: 8× dust 174
+/// (`Projectile.cs:28705-28717`), alpha 100, scale 1.2, noGravity,
 /// velocity ×0.5 + v×0.1. No gate draws.
 pub(crate) fn inferno_bolt_trail(
     p: &TrailSlot,
@@ -940,19 +945,19 @@ pub(crate) fn inferno_bolt_trail(
             174, 0.0, 0.0, 100, Color::default(), 1.2,
         );
         let d = dust.slot_mut(idx);
-        d.no_gravity = true; // `:28355`
-        d.velocity *= 0.5; // `:28356`
-        d.velocity += p.vel * 0.1; // `:28357`
+        d.no_gravity = true; // `:28710`
+        d.velocity *= 0.5; // `:28712`
+        d.velocity += p.vel * 0.1; // `:28714`
     }
 }
 
-/// Site 28392 — the Inferno blast 296's fade-window burst
-/// (`Projectile.cs:28371-28400`): `num350 = 25 - (ai[0]-180)/2` once
+/// Site 28751 — the Inferno blast 296's fade-window burst
+/// (`Projectile.cs:28728-28759`): `num360 = 25 - (ai[0]-180)/2` once
 /// `ai[0] > 540`, ×0.7 for the 296; the loop spawns that many dusts 174
 /// (scale 1.5), each with the THREE argument draws (Next(-10,11) ×2 +
 /// Next(3,9) the speed divisor) BEFORE the call, then the position
 /// jitter Next(-10,11) ×2 AFTER. `count` is the machine's resolved
-/// num350 (the kill at <= 0 already ran). The velocity is the
+/// num360 (the kill at <= 0 already ran). The velocity is the
 /// normalized jitter × the speed factor.
 pub(crate) fn inferno_blast_burst(
     p: &TrailSlot,
@@ -964,34 +969,34 @@ pub(crate) fn inferno_blast_burst(
 ) {
     let center = p.center();
     for _ in 0..count {
-        // `:28387-28391` — the three argument draws + the normalize.
+        // `:28744-28750` — the three argument draws + the normalize.
         let mut jx = rng.next_range(-10, 11) as f32;
         let mut jy = rng.next_range(-10, 11) as f32;
         let factor = rng.next_range(3, 9) as f32 / (jx * jx + jy * jy).sqrt();
         jx *= factor;
         jy *= factor;
-        // `:28392` — the spawn (scale 1.5).
+        // `:28751` — the spawn (scale 1.5).
         let idx = dust.new_dust(
             &mut DustDraw(rng), ctx, world, p.pos, p.w as i32, p.h as i32,
             174, 0.0, 0.0, 100, Color::default(), 1.5,
         );
         let d = dust.slot_mut(idx);
-        d.no_gravity = true; // `:28393`
-        d.position.x = center.x; // `:28394`
-        d.position.y = center.y; // `:28395`
-        d.position.x += rng.next_range(-10, 11) as f32; // `:28396`
-        d.position.y += rng.next_range(-10, 11) as f32; // `:28397`
-        d.velocity.x = jx; // `:28398`
-        d.velocity.y = jy; // `:28399`
+        d.no_gravity = true; // `:28752`
+        d.position.x = center.x; // `:28753`
+        d.position.y = center.y; // `:28754`
+        d.position.x += rng.next_range(-10, 11) as f32; // `:28755`
+        d.position.y += rng.next_range(-10, 11) as f32; // `:28756`
+        d.velocity.x = jx; // `:28757`
+        d.velocity.y = jy; // `:28758`
     }
 }
 
 // ---------------------------------------------------------------------------
-// aiStyle 51 — the Spectre Staff family (`Projectile.cs:28402-28503`).
+// aiStyle 51 — the Spectre Staff family (`Projectile.cs:28761-28864`).
 // ---------------------------------------------------------------------------
 
-/// Site 28411 — the friendly Lost Soul 297's post-4 burst
-/// (`Projectile.cs:28404-28415`): once `localAI[0] > 4`, 5× dust 175
+/// Site 28770 — the friendly Lost Soul 297's post-4 burst
+/// (`Projectile.cs:28763-28776`): once `localAI[0] > 4`, 5× dust 175
 /// (scale 2, noGravity, velocity zeroed). No gate draws.
 #[allow(dead_code)]
 pub(crate) fn spectre_soul_burst(
@@ -1007,13 +1012,13 @@ pub(crate) fn spectre_soul_burst(
             175, 0.0, 0.0, 100, Color::default(), 2.0,
         );
         let d = dust.slot_mut(idx);
-        d.no_gravity = true; // `:28412`
-        d.velocity *= 0.0; // `:28413`
+        d.no_gravity = true; // `:28771`
+        d.velocity *= 0.0; // `:28773`
     }
 }
 
-/// Site 28426 — the hostile Lost Soul 293's per-tick 9× dust 175
-/// (`Projectile.cs:28424-28429`): scale 1.3, noGravity, velocity zeroed.
+/// Site 28786 — the hostile Lost Soul 293's per-tick 9× dust 175
+/// (`Projectile.cs:28784-28790`): scale 1.3, noGravity, velocity zeroed.
 /// No gate draws (the sound latch is the machine's).
 #[allow(dead_code)]
 pub(crate) fn spectre_hostile_trail(
@@ -1029,17 +1034,17 @@ pub(crate) fn spectre_hostile_trail(
             175, 0.0, 0.0, 100, Color::default(), 1.3,
         );
         let d = dust.slot_mut(idx);
-        d.no_gravity = true; // `:28427`
-        d.velocity *= 0.0; // `:28428`
+        d.no_gravity = true; // `:28787`
+        d.velocity *= 0.0; // `:28789`
     }
 }
 
 // ---------------------------------------------------------------------------
-// aiStyle 23 — the Eye Fire / Flames Trap (`Projectile.cs:25861-25935`).
+// aiStyle 23 — the Eye Fire / Flames Trap (`Projectile.cs:26130-26211`).
 // ---------------------------------------------------------------------------
 
-/// Site 25900 — the Eye Fire 101 / Flames Trap 188 launch-ramp dust
-/// (`Projectile.cs:25875-25928`): past `ai[0] > 7`, the 8/9/10 scale
+/// Site 26169 — the Eye Fire 101 / Flames Trap 188 launch-ramp dust
+/// (`Projectile.cs:26144-26204`): past `ai[0] > 7`, the 8/9/10 scale
 /// ladder (0.25/0.5/0.75, else 1), the counter++, then the type pick
 /// (101 → 75, else 6). The `num192 == 6 || Next(2) == 0` gate (the
 /// 188's 6 short-circuits it; the 101's 75 draws), one dust at v×0.2
@@ -1058,7 +1063,7 @@ pub(crate) fn eye_fire_ramp_dust(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    // `:25877-25889` — the scale ladder.
+    // `:26144-26158` — the scale ladder.
     let num191 = if ramp == 8.0 {
         0.25
     } else if ramp == 9.0 {
@@ -1068,20 +1073,20 @@ pub(crate) fn eye_fire_ramp_dust(
     } else {
         1.0
     };
-    // `:25891-25895` — the type pick.
+    // `:26160-26164` — the type pick.
     let num192 = if kind == 101 { 75 } else { 6 };
-    // `:25896` — `num192 == 6 || Next(2) == 0`: the 188 (type 6)
+    // `:26165` — `num192 == 6 || Next(2) == 0`: the 188 (type 6)
     // short-circuits the gate; the 101 (type 75) draws the Next(2).
     if num192 != 6 && rng.next_range(0, 2) != 0 {
         return;
     }
-    // `:25900` — the spawn (scale 1, the default).
+    // `:26169` — the spawn (scale 1, the default).
     let idx = dust.new_dust(
         &mut DustDraw(rng), ctx, world, p.pos, p.w as i32, p.h as i32,
         num192, p.vel.x * 0.2, p.vel.y * 0.2, 100, Color::default(), 1.0,
     );
     let d = dust.slot_mut(idx);
-    // `:25901-25907` — the boost gate: `Next(3) != 0 || (75 && Next(3)==0)`.
+    // `:26171-26178` — the boost gate: `Next(3) != 0 || (75 && Next(3)==0)`.
     // The first Next(3) always draws; the second only when the first == 0
     // AND the type is 75 (the `||` right operand's `&&`).
     let first = rng.next_range(0, 3);
@@ -1092,13 +1097,13 @@ pub(crate) fn eye_fire_ramp_dust(
         d.velocity.x *= 2.0;
         d.velocity.y *= 2.0;
     }
-    // `:25908-25915` — the 188 ×1.25 vs ×1.5 scale.
+    // `:26179-26188` — the 188 ×1.25 vs ×1.5 scale.
     d.scale *= if kind == 188 { 1.25 } else { 1.5 };
-    // `:25916-25918` — the ×1.2 velocity + the ×num191 scale.
+    // `:26189-26192` — the ×1.2 velocity + the ×num191 scale.
     d.velocity.x *= 1.2;
     d.velocity.y *= 1.2;
     d.scale *= num191;
-    // `:25919-25926` — the 75's velocity += v (+ the !noGravity ×0.5).
+    // `:26193-26202` — the 75's velocity += v (+ the !noGravity ×0.5).
     if num192 == 75 {
         d.velocity += p.vel;
         if !d.no_gravity {
@@ -1108,11 +1113,11 @@ pub(crate) fn eye_fire_ramp_dust(
 }
 
 // ---------------------------------------------------------------------------
-// aiStyle 59 — the Spectre Wrath (`Projectile.cs:28938-28993`).
+// aiStyle 52 — the Spectre Wrath (`Projectile.cs:28865-28923`).
 // ---------------------------------------------------------------------------
 
-/// Site 28987 — the Spectre Wrath 356's per-tick 5-point ring
-/// (`Projectile.cs:28983-28992`): five dusts 175 (scale 1.3, noGravity,
+/// Site 28915 — the Spectre Wrath 356's per-tick 5-point ring
+/// (`Projectile.cs:28911-28921`): five dusts 175 (scale 1.3, noGravity,
 /// velocity zeroed) at `position - (vx*0.2*i, -vy*0.2*i)` — the X
 /// offset subtracts `vx*0.2*i`, the Y subtracts `(0 - vy*0.2)*i` (so
 /// the Y trail rides +vy). No gate draws; the ring runs every tick
@@ -1126,17 +1131,17 @@ pub(crate) fn spectre_wrath_ring(
     world: &World,
 ) {
     for i in 0..5 {
-        let ox = p.vel.x * 0.2 * i as f32; // `:28985`
-        let oy = (0.0 - p.vel.y * 0.2) * i as f32; // `:28986`
+        let ox = p.vel.x * 0.2 * i as f32; // `:28913`
+        let oy = (0.0 - p.vel.y * 0.2) * i as f32; // `:28914`
         let idx = dust.new_dust(
             &mut DustDraw(rng), ctx, world, p.pos, p.w as i32, p.h as i32,
             175, 0.0, 0.0, 100, Color::default(), 1.3,
         );
         let d = dust.slot_mut(idx);
-        d.no_gravity = true; // `:28988`
-        d.velocity *= 0.0; // `:28989`
-        d.position.x -= ox; // `:28990`
-        d.position.y -= oy; // `:28991`
+        d.no_gravity = true; // `:28916`
+        d.velocity *= 0.0; // `:28918`
+        d.position.x -= ox; // `:28919`
+        d.position.y -= oy; // `:28920`
     }
 }
 
@@ -1145,13 +1150,14 @@ pub(crate) fn spectre_wrath_ring(
 // ---------------------------------------------------------------------------
 
 /// Site 29963 — the Sharknado bolt 385's post-10 six-dust ring
-/// (`Projectile.cs:29955-29970`): six dusts 172 (scale 1.4, noGravity,
+/// (`Projectile.cs:29957-29970`): six dusts 172 (scale 1.4, noGravity,
 /// noLight) at the rotated box-edge point + the random velocity vector;
 /// each draws `NextDouble()` (the angle) + `Next(3,8)` (the speed)
 /// BEFORE the spawn, then velocity /= 4 and −= velocity. The C# uses
-/// the f64 literal π (3.1415927410125732) for the angle and the f32
-/// `Math.PI / num503` for the per-dust rotation. `center` is the bolt's
-/// Centre; the machine passes the live velocity.
+/// the f64 literal π (3.1415927410125732) for the angle and the double
+/// `(double)(i - (6/2 - 1)) * Math.PI / 6` rotation (`RotatedBy(double)`
+/// evaluates Cos/Sin in double then casts, `Utils.cs:1744-1752`).
+/// `center` is the bolt's Centre; the machine passes the live velocity.
 pub(crate) fn sharknado_bolt_ring(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -1163,15 +1169,21 @@ pub(crate) fn sharknado_bolt_ring(
     let center = p.center();
     let norm = p.vel.normalize_or_zero();
     for i in 0..num503 {
-        // `:29960` — the box-edge point, rotated by (i - (6/2 - 1))·π/6.
+        // `:29960-29961` — the box-edge point, rotated by (i - (6/2 - 1))·π/6
+        // in double trig.
         let edge = norm * Vec2::new(p.w / 2.0, p.h) * 0.75;
-        let angle = (i - (num503 / 2 - 1)) as f32 * std::f32::consts::PI / num503 as f32;
-        let vector37 = crate::projectile::rotate(edge, angle) + center;
+        let angle = (i - (num503 / 2 - 1)) as f64 * std::f64::consts::PI / num503 as f64;
+        let (sin_a, cos_a) = (angle.sin() as f32, angle.cos() as f32);
+        let vector37 = Vec2::new(
+            edge.x * cos_a - edge.y * sin_a,
+            edge.x * sin_a + edge.y * cos_a,
+        ) + center;
         // `:29962` — the two argument draws: the NextDouble angle (the
-        // f64 π literal) + the Next(3,8) speed.
+        // f64 π literal) + the Next(3,8) speed. `ToRotationVector2` is
+        // double trig on the widened f32 angle (`Utils.cs:1733-1736`).
         let a = (rng.next_double() * 3.1415927410125732) as f32 - std::f32::consts::FRAC_PI_2;
         let speed = rng.next_range(3, 8) as f32;
-        let vector38 = Vec2::new(a.cos(), a.sin()) * speed;
+        let vector38 = crate::projectile::rotation_vector(a) * speed;
         // `:29963` — the spawn at vector37 + vector38, speeds vector38×2.
         let idx = dust.new_dust(
             &mut DustDraw(rng), ctx, world, vector37 + vector38, 0, 0,
@@ -1186,11 +1198,11 @@ pub(crate) fn sharknado_bolt_ring(
 }
 
 // ---------------------------------------------------------------------------
-// aiStyle 68 — the Molotov cocktail (`Projectile.cs:30166-30238`).
+// aiStyle 68 — the Molotov cocktail (`Projectile.cs:30595-30670`).
 // ---------------------------------------------------------------------------
 
-/// Site 30202 — the Molotov 399's `alpha == 0` fire dust
-/// (`Projectile.cs:30189-30207`, flag34 = type 399): the (4,−8) spin
+/// Site 30631 — the Molotov 399's `alpha == 0` fire dust
+/// (`Projectile.cs:30618-30637`, flag34 = type 399): the (4,−8) spin
 /// point (X −4 when direction == −1) rotated by the rotation, one
 /// dust 6 at `Center + spin − (5,5)`, box 4×4, scale 1.5, noGravity;
 /// velocity = velocity×0.25 + Normalize(spin), then rotated by
@@ -1205,24 +1217,24 @@ pub(crate) fn molotov_fire_dust(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    // `:30193-30199` — the spin point.
+    // `:30622-30628` — the spin point.
     let mut spin = Vec2::new(4.0, -8.0);
     if p.direction == -1 {
         spin.x = -4.0;
     }
     let spin = crate::projectile::rotate(spin, rotation);
-    // `:30202` — the spawn at Center + spin − (5,5).
+    // `:30631` — the spawn at Center + spin − (5,5).
     let idx = dust.new_dust(
         &mut DustDraw(rng), ctx, world,
         p.center() + spin - Vec2::splat(5.0), 4, 4,
         6, 0.0, 0.0, 0, Color::default(), 1.0,
     );
     let d = dust.slot_mut(idx);
-    d.scale = 1.5; // `:30203`
-    d.no_gravity = true; // `:30204`
-    // `:30205` — velocity×0.25 + Normalize(spin).
+    d.scale = 1.5; // `:30632`
+    d.no_gravity = true; // `:30633`
+    // `:30634` — velocity×0.25 + Normalize(spin).
     d.velocity = d.velocity * 0.25 + spin.normalize_or_zero();
-    // `:30206` — the −π/2·direction rotation.
+    // `:30635` — the −π/2·direction rotation.
     d.velocity = crate::projectile::rotate(
         d.velocity,
         -std::f32::consts::FRAC_PI_2 * p.direction as f32,
@@ -1231,14 +1243,14 @@ pub(crate) fn molotov_fire_dust(
 
 // ---------------------------------------------------------------------------
 // AI_001 — the aiStyle-1 per-kind trail arms (kinds ≤400, batch 5).
-// `Projectile.cs:54002-57825`. The contested slice modules (ai001_a/b/c/d,
+// `Projectile.cs:54933-58800`. The contested slice modules (ai001_a/b/c/d,
 // special_arrows, projectile_special_bullets, projectile_ai_frostmoon,
 // ai_blizzard) keep their flight machines; these emitters ride the C#
 // statement positions through the machines' dust seams (research/66).
 // ---------------------------------------------------------------------------
 
-/// Sites 55485/55487 — the Hellfire Arrow 41's per-tick pair
-/// (`Projectile.cs:55483-55489`): dust 31 (alpha 100, scale 1.6) then
+/// Sites 56434/56436 — the Hellfire Arrow 41's per-tick pair
+/// (`Projectile.cs:56432-56438`): dust 31 (alpha 100, scale 1.6) then
 /// dust 6 (alpha 100, scale 2), both noGravity, at position, box w×h.
 /// NO explicit draws — the pool internals only.
 pub(crate) fn hellfire_arrow_dust(
@@ -1252,16 +1264,16 @@ pub(crate) fn hellfire_arrow_dust(
         &mut DustDraw(rng), ctx, world, p.pos, p.w as i32, p.h as i32,
         31, 0.0, 0.0, 100, Color::default(), 1.6,
     );
-    dust.slot_mut(idx).no_gravity = true; // `:55486`
+    dust.slot_mut(idx).no_gravity = true; // `:56435`
     let idx = dust.new_dust(
         &mut DustDraw(rng), ctx, world, p.pos, p.w as i32, p.h as i32,
         6, 0.0, 0.0, 100, Color::default(), 2.0,
     );
-    dust.slot_mut(idx).no_gravity = true; // `:55488`
+    dust.slot_mut(idx).no_gravity = true; // `:56437`
 }
 
-/// Site 55005 — the Venom Arrow 282's per-tick dust 171 (`Projectile.cs:
-/// 55003-55011`): alpha 100, then the `Next(1,10)*0.1` scale (the draw
+/// Site 55954 — the Venom Arrow 282's per-tick dust 171 (`Projectile.cs:
+/// 55952-55960`): alpha 100, then the `Next(1,10)*0.1` scale (the draw
 /// runs AFTER the spawn — a post-spawn write, not an argument),
 /// noGravity, fadeIn 1.5, velocity ×0.25 + v×0.25.
 pub(crate) fn venom_arrow_dust(
@@ -1276,15 +1288,15 @@ pub(crate) fn venom_arrow_dust(
         171, 0.0, 0.0, 100, Color::default(), 1.0,
     );
     let d = dust.slot_mut(idx);
-    d.scale = rng.next_range(1, 10) as f32 * 0.1; // `:55006`
-    d.no_gravity = true; // `:55007`
-    d.fade_in = 1.5; // `:55008`
-    d.velocity *= 0.25; // `:55009`
-    d.velocity += p.vel * 0.25; // `:55010`
+    d.scale = rng.next_range(1, 10) as f32 * 0.1; // `:55955`
+    d.no_gravity = true; // `:55956`
+    d.fade_in = 1.5; // `:55957`
+    d.velocity *= 0.25; // `:55958`
+    d.velocity += p.vel * 0.25; // `:55959`
 }
 
-/// Site 57251 — the Frost Arrow 120's dust 67 trail (`Projectile.cs:
-/// 57249-57259`, inside the gravity else-if chain — it runs EVERY tick
+/// Site 58215 — the Frost Arrow 120's dust 67 trail (`Projectile.cs:
+/// 58213-58223`, inside the gravity else-if chain — it runs EVERY tick
 /// the kind reaches its arm, before the 30-tick gravity pin): one dust
 /// at `position - velocity`, box w×h, speeds = velocity, alpha 100,
 /// scale 1.2; noGravity, velocity ×0.3. No explicit draws.
@@ -1300,12 +1312,12 @@ pub(crate) fn frost_arrow_trail(
         67, p.vel.x, p.vel.y, 100, Color::default(), 1.2,
     );
     let d = dust.slot_mut(idx);
-    d.no_gravity = true; // `:57252`
-    d.velocity *= 0.3; // `:57253`
+    d.no_gravity = true; // `:58216`
+    d.velocity *= 0.3; // `:58217`
 }
 
-/// Site 56951 — the Blizzard icicle 337's 1-in-2 sparkle (`Projectile.cs:
-/// 56938-56955`): the `Next(2) == 0` gate draws every tick the arm runs;
+/// Site 57913 — the Blizzard icicle 337's 1-in-2 sparkle (`Projectile.cs:
+/// 57902-57919`): the `Next(2) == 0` gate draws every tick the arm runs;
 /// taken → one dust 197 at position, box w×h, defaults (alpha 0, scale
 /// 1); velocity ×0.5, noGravity.
 pub(crate) fn blizzard_sparkle(
@@ -1315,7 +1327,7 @@ pub(crate) fn blizzard_sparkle(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    // `:56949` — the gate, always drawn.
+    // `:57913` — the gate, always drawn.
     if rng.next_range(0, 2) != 0 {
         return;
     }
@@ -1324,12 +1336,12 @@ pub(crate) fn blizzard_sparkle(
         197, 0.0, 0.0, 0, Color::default(), 1.0,
     );
     let d = dust.slot_mut(idx);
-    d.velocity *= 0.5; // `:56952`
-    d.no_gravity = true; // `:56953`
+    d.velocity *= 0.5; // `:57916`
+    d.no_gravity = true; // `:57917`
 }
 
-/// Sites 55143/55152 — the SantaNK1 Missile 350's `alpha == 0` window
-/// (`Projectile.cs:55138-55157`, AFTER the machine's alpha −100 fade):
+/// Sites 56092/56101 — the SantaNK1 Missile 350's `alpha == 0` window
+/// (`Projectile.cs:56087-56106`, AFTER the machine's alpha −100 fade):
 /// the `Next(3) != 0` gate → dust 6 at `Center − (2,4) − v×0.5`, box
 /// 4×4, alpha 100; scale ×= `1.3 + Next(10)*0.05` (the draw AFTER the
 /// spawn), velocity ×0.2, noGravity + noLight, velocity += v×0.25.
@@ -1343,38 +1355,38 @@ pub(crate) fn santa_missile_dust(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    let at = p.center() - Vec2::new(2.0, 4.0) - p.vel * 0.5; // `:55143`
-    // `:55141` — the first gate, always drawn inside the window.
+    let at = p.center() - Vec2::new(2.0, 4.0) - p.vel * 0.5; // `:56092`
+    // `:56090` — the first gate, always drawn inside the window.
     if rng.next_range(0, 3) != 0 {
         let idx = dust.new_dust(
             &mut DustDraw(rng), ctx, world, at, 4, 4,
             6, 0.0, 0.0, 100, Color::default(), 1.0,
         );
         let d = dust.slot_mut(idx);
-        d.scale *= 1.3 + rng.next_range(0, 10) as f32 * 0.05; // `:55144`
-        d.velocity *= 0.2; // `:55145`
-        d.no_gravity = true; // `:55146`
-        d.no_light = true; // `:55147`
-        d.velocity += p.vel * 0.25; // `:55148`
+        d.scale *= 1.3 + rng.next_range(0, 10) as f32 * 0.05; // `:56093`
+        d.velocity *= 0.2; // `:56094`
+        d.no_gravity = true; // `:56095`
+        d.no_light = true; // `:56096`
+        d.velocity += p.vel * 0.25; // `:56097`
     }
-    // `:55150` — the second gate, always drawn.
+    // `:56099` — the second gate, always drawn.
     if rng.next_range(0, 4) == 0 {
         let idx = dust.new_dust(
             &mut DustDraw(rng), ctx, world, at, 4, 4,
             31, 0.0, 0.0, 100, Color::default(), 0.5,
         );
         let d = dust.slot_mut(idx);
-        d.fade_in = 0.6 + rng.next_range(0, 5) as f32 * 0.1; // `:55153`
-        d.velocity *= 0.05; // `:55154`
-        d.velocity += p.vel * 0.25; // `:55155`
+        d.fade_in = 0.6 + rng.next_range(0, 5) as f32 * 0.1; // `:56102`
+        d.velocity *= 0.05; // `:56103`
+        d.velocity += p.vel * 0.25; // `:56104`
     }
 }
 
-/// Sites 55177/55186 — the Flaming Wood 325's `alpha == 0` window
-/// (`Projectile.cs:55172-55190`, the 350 twin with its own constants):
+/// Sites 56126/56135 — the Flaming Wood 325's `alpha == 0` window
+/// (`Projectile.cs:56121-56139`, the 350 twin with its own constants):
 /// `Next(3) != 0` → dust 6, scale ×= `1.2 + Next(10)*0.05`; `Next(4) ==
 /// 0` → dust 31, fadeIn = `0.5 + Next(5)*0.05`, velocity ×0.05 (NO
-/// velocity += v — the 350's `:55155` has no twin here).
+/// velocity += v — the 350's `:56104` has no twin here).
 pub(crate) fn flaming_wood_dust(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -1382,18 +1394,18 @@ pub(crate) fn flaming_wood_dust(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    let at = p.center() - Vec2::new(2.0, 4.0) - p.vel * 0.5; // `:55177`
+    let at = p.center() - Vec2::new(2.0, 4.0) - p.vel * 0.5; // `:56126`
     if rng.next_range(0, 3) != 0 {
         let idx = dust.new_dust(
             &mut DustDraw(rng), ctx, world, at, 4, 4,
             6, 0.0, 0.0, 100, Color::default(), 1.0,
         );
         let d = dust.slot_mut(idx);
-        d.scale *= 1.2 + rng.next_range(0, 10) as f32 * 0.05; // `:55178`
-        d.velocity *= 0.2; // `:55179`
-        d.no_gravity = true; // `:55180`
-        d.no_light = true; // `:55181`
-        d.velocity += p.vel * 0.25; // `:55182`
+        d.scale *= 1.2 + rng.next_range(0, 10) as f32 * 0.05; // `:56127`
+        d.velocity *= 0.2; // `:56128`
+        d.no_gravity = true; // `:56129`
+        d.no_light = true; // `:56130`
+        d.velocity += p.vel * 0.25; // `:56131`
     }
     if rng.next_range(0, 4) == 0 {
         let idx = dust.new_dust(
@@ -1401,13 +1413,13 @@ pub(crate) fn flaming_wood_dust(
             31, 0.0, 0.0, 100, Color::default(), 0.5,
         );
         let d = dust.slot_mut(idx);
-        d.fade_in = 0.5 + rng.next_range(0, 5) as f32 * 0.05; // `:55187`
-        d.velocity *= 0.05; // `:55188`
+        d.fade_in = 0.5 + rng.next_range(0, 5) as f32 * 0.05; // `:56136`
+        d.velocity *= 0.05; // `:56137`
     }
 }
 
-/// Site 56081 — the Skull 270's first-tick 10× dust 5 burst
-/// (`Projectile.cs:56075-56088`, inside the `localAI[0] == 0` latch the
+/// Site 57044 — the Skull 270's first-tick 10× dust 5 burst
+/// (`Projectile.cs:57038-57051`, inside the `localAI[0] == 0` latch the
 /// machine already runs): speeds = velocity, alpha 0, scale 2,
 /// noGravity; velocity = Normalize(Center − dust.position) × −5 + v/2.
 /// No explicit draws (the sound latch is the machine's).
@@ -1425,16 +1437,16 @@ pub(crate) fn skull_first_burst(
             5, p.vel.x, p.vel.y, 0, Color::default(), 2.0,
         );
         let d = dust.slot_mut(idx);
-        d.no_gravity = true; // `:56082`
-        // `:56083-56086` — the inward-then-out velocity.
+        d.no_gravity = true; // `:57045`
+        // `:57046-57049` — the inward-then-out velocity.
         d.velocity = (center - d.position).normalize_or_zero();
         d.velocity *= -5.0;
         d.velocity += p.vel / 2.0;
     }
 }
 
-/// Site 56680 — the Skull 270's per-tick 2× dust 5 trail (`Projectile.cs:
-/// 56676-56686`, the `type == 270` arm of the 270/837 block): dust 5 at
+/// Site 57643 — the Skull 270's per-tick 2× dust 5 trail (`Projectile.cs:
+/// 57639-57649`, the `type == 270` arm of the 270/837 block): dust 5 at
 /// `position + (4,4)`, box (w−8)×(h−8), speeds = v×0.2, alpha 100,
 /// scale 1.5; position −= v, noGravity, velocity ×0.3. No explicit draws.
 pub(crate) fn skull_trail(
@@ -1451,14 +1463,14 @@ pub(crate) fn skull_trail(
             5, p.vel.x * 0.2, p.vel.y * 0.2, 100, Color::default(), 1.5,
         );
         let d = dust.slot_mut(idx);
-        d.position -= p.vel; // `:56681`
-        d.no_gravity = true; // `:56682`
-        d.velocity *= 0.3; // `:56683-56684`
+        d.position -= p.vel; // `:57644`
+        d.no_gravity = true; // `:57645`
+        d.velocity *= 0.3; // `:57646-57647`
     }
 }
 
-/// Site 56722 — the Poison Fang 265's `alpha == 0` dust 163 (`Projectile.
-/// cs:56710-56727`, AFTER the machine's alpha −50 fade): speeds =
+/// Site 57685 — the Poison Fang 265's `alpha == 0` dust 163 (`Projectile.
+/// cs:57673-57690`, AFTER the machine's alpha −50 fade): speeds =
 /// velocity, alpha 100, scale 1.2; noGravity, velocity ×0.3 − v×0.4.
 /// No explicit draws. The 355 VenomFang twin ([`venom_fang_dust`]) shares
 /// the shape with dust 205.
@@ -1474,13 +1486,13 @@ pub(crate) fn poison_fang_dust(
         163, p.vel.x, p.vel.y, 100, Color::default(), 1.2,
     );
     let d = dust.slot_mut(idx);
-    d.no_gravity = true; // `:56723`
-    d.velocity *= 0.3; // `:56724`
-    d.velocity -= p.vel * 0.4; // `:56725`
+    d.no_gravity = true; // `:57686`
+    d.velocity *= 0.3; // `:57687`
+    d.velocity -= p.vel * 0.4; // `:57688`
 }
 
-/// Site 56740 — the Venom Fang 355's `alpha == 0` dust 205 (`Projectile.
-/// cs:56728-56745`): the 265 twin with dust 205. No explicit draws.
+/// Site 57703 — the Venom Fang 355's `alpha == 0` dust 205 (`Projectile.
+/// cs:57691-57708`): the 265 twin with dust 205. No explicit draws.
 pub(crate) fn venom_fang_dust(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -1493,13 +1505,13 @@ pub(crate) fn venom_fang_dust(
         205, p.vel.x, p.vel.y, 100, Color::default(), 1.2,
     );
     let d = dust.slot_mut(idx);
-    d.no_gravity = true; // `:56741`
-    d.velocity *= 0.3; // `:56742`
-    d.velocity -= p.vel * 0.4; // `:56743`
+    d.no_gravity = true; // `:57704`
+    d.velocity *= 0.3; // `:57705`
+    d.velocity -= p.vel * 0.4; // `:57706`
 }
 
-/// Site 56786 — the Chlorophyte Bullet 207's `alpha < 170` 10-point trail
-/// (`Projectile.cs:56778-56793`, the 207/837 block's 207 arm): ten dusts
+/// Site 57749 — the Chlorophyte Bullet 207's `alpha < 170` 10-point trail
+/// (`Projectile.cs:57741-57756`, the 207/837 block's 207 arm): ten dusts
 /// 75 at `position − v/10·i` (i = 0..9), box 1×1; alpha = the slot's
 /// alpha, position pinned to the trail point, velocity ×0, noGravity.
 /// No explicit draws. The 357 PulseBolt twin ([`pulse_bolt_trail`]) uses
@@ -1512,29 +1524,29 @@ pub(crate) fn chlorophyte_bullet_trail(
     world: &World,
 ) {
     for i in 0..10 {
-        let x = p.pos.x - p.vel.x / 10.0 * i as f32; // `:56784`
-        let y = p.pos.y - p.vel.y / 10.0 * i as f32; // `:56785`
+        let x = p.pos.x - p.vel.x / 10.0 * i as f32; // `:57747`
+        let y = p.pos.y - p.vel.y / 10.0 * i as f32; // `:57748`
         let idx = dust.new_dust(
             &mut DustDraw(rng), ctx, world, Vec2::new(x, y), 1, 1,
             75, 0.0, 0.0, 0, Color::default(), 1.0,
         );
         let d = dust.slot_mut(idx);
-        d.alpha = p.alpha; // `:56787`
-        d.position = Vec2::new(x, y); // `:56788-56789`
-        d.velocity *= 0.0; // `:56790`
-        d.no_gravity = true; // `:56791`
+        d.alpha = p.alpha; // `:57750`
+        d.position = Vec2::new(x, y); // `:57751-57752`
+        d.velocity *= 0.0; // `:57753`
+        d.no_gravity = true; // `:57754`
     }
 }
 
-/// Site 56761 — the Pulse Bolt 357's `alpha < 170` 10-point trail
-/// (`Projectile.cs:56753-56768`): the 207 twin with dust 206. UNWIRED on
+/// Site 57724 — the Pulse Bolt 357's `alpha < 170` 10-point trail
+/// (`Projectile.cs:57716-57731`): the 207 twin with dust 206. UNWIRED on
 /// this branch — the 357's flight arm is W4-f20 slice D
 /// (`projectile_ai001_d`, 4bd2f496; the f20 tip was 5aa190e3 at the
 /// first cross-note — slice E added on top, D unchanged), not yet
 /// merged. CROSS-NOTE for f20c:
 /// this emitter is READY for slice D — the row is already in main
 /// (`data.rs:3289`); the wiring is one `step_dust` variant + this call
-/// gated `alpha < 170` BEFORE the fade-25 (`:56769`, the trail copies
+/// gated `alpha < 170` BEFORE the fade-25 (`:57734`, the trail copies
 /// the PRE-fade alpha onto every dust). The full seam is research/199.
 /// RETIRE refresh: the f20 tip is now 31386266 (F4/F6/F7/F3/F5 past
 /// slice E) — slice D still unchanged underneath; F7 widened
@@ -1552,17 +1564,17 @@ pub(crate) fn pulse_bolt_trail(
     world: &World,
 ) {
     for i in 0..10 {
-        let x = p.pos.x - p.vel.x / 10.0 * i as f32; // `:56759`
-        let y = p.pos.y - p.vel.y / 10.0 * i as f32; // `:56760`
+        let x = p.pos.x - p.vel.x / 10.0 * i as f32; // `:57722`
+        let y = p.pos.y - p.vel.y / 10.0 * i as f32; // `:57723`
         let idx = dust.new_dust(
             &mut DustDraw(rng), ctx, world, Vec2::new(x, y), 1, 1,
             206, 0.0, 0.0, 0, Color::default(), 1.0,
         );
         let d = dust.slot_mut(idx);
-        d.alpha = p.alpha; // `:56762`
-        d.position = Vec2::new(x, y); // `:56763-56764`
-        d.velocity *= 0.0; // `:56765`
-        d.no_gravity = true; // `:56766`
+        d.alpha = p.alpha; // `:57725`
+        d.position = Vec2::new(x, y); // `:57726-57727`
+        d.velocity *= 0.0; // `:57728`
+        d.no_gravity = true; // `:57729`
     }
 }
 
@@ -1573,8 +1585,8 @@ pub(crate) fn pulse_bolt_trail(
 // They activate when the d-lanes row the kind. Cited at the C# AI site.
 // ---------------------------------------------------------------------------
 
-/// Site 23213 — the Magic Dagger 93's 1-in-5 head dust (`Projectile.cs:
-/// 23211-23218`, the aiStyle-2 arm's head, AFTER the wind term): the
+/// Site 23369 — the Magic Dagger 93's 1-in-5 head dust (`Projectile.cs:
+/// 23367-23374`, the aiStyle-2 arm's head, AFTER the wind term): the
 /// `Next(5) == 0` gate draws every tick; taken → one dust 57 at position,
 /// box w×h, speeds = `v×0.2 + (direction*3, 0)`, alpha 100; noGravity,
 /// fadeIn 1, velocity ×0.3. UNWIRED (no 93 row).
@@ -1586,7 +1598,7 @@ pub(crate) fn magic_dagger_drip(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    // `:23211` — the gate, always drawn.
+    // `:23367` — the gate, always drawn.
     if rng.next_range(0, 5) != 0 {
         return;
     }
@@ -1596,16 +1608,16 @@ pub(crate) fn magic_dagger_drip(
         100, Color::default(), 1.0,
     );
     let d = dust.slot_mut(idx);
-    d.no_gravity = true; // `:23214`
-    d.fade_in = 1.0; // `:23215`
-    d.velocity *= 0.3; // `:23216-23217`
+    d.no_gravity = true; // `:23370`
+    d.fade_in = 1.0; // `:23371`
+    d.velocity *= 0.3; // `:23372-23373`
 }
 
-/// Site 24406 — the fairy 1-in-6 sparkle (`Projectile.cs:24395-24409`,
-/// the aiStyle-11 light-pet head): the `Next(6) == 0` gate draws every
+/// Site 24624 — the fairy 1-in-6 sparkle (`Projectile.cs:24589-24628`,
+/// the aiStyle-11 light-pet head): the `Next(6) == 0` gate (`:24613`) draws every
 /// tick; taken → one dust (56 blue / 73 pink / 74 green, the `dust_type`
 /// argument the machine picks) at position, box w×h, alpha 200, scale
-/// 0.8; velocity ×0.3. The shader write (`:24408`) is a visual, skipped.
+/// 0.8; velocity ×0.3 (`:24626`). The shader write (`:24627`) is a visual, skipped.
 /// UNWIRED at this tip (the 72/86/87 fairy rows are W4-d2's, unmerged).
 #[allow(dead_code)]
 pub(crate) fn fairy_sparkle(
@@ -1616,7 +1628,7 @@ pub(crate) fn fairy_sparkle(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    // `:24395` — the gate, always drawn.
+    // `:24613` — the gate, always drawn.
     if rng.next_range(0, 6) != 0 {
         return;
     }
@@ -1624,18 +1636,21 @@ pub(crate) fn fairy_sparkle(
         &mut DustDraw(rng), ctx, world, p.pos, p.w as i32, p.h as i32,
         dust_type, 0.0, 0.0, 200, Color::default(), 0.8,
     );
-    dust.slot_mut(idx).velocity *= 0.3; // `:24407`
+    dust.slot_mut(idx).velocity *= 0.3; // `:24626`
 }
 
-/// Site 23985 — the natural FallingStar 12's 1-in-20 sparkle (`Projectile.
-/// cs:23970-23987`, the `type == 12 || type == 955` block): the screen-
-/// gated gore (`:23973-23981`, the `Next(6)` gate + the SelectRandom
+/// Site 24175 — the natural FallingStar 12's 1-in-20 sparkle (`Projectile.
+/// cs:24162-24179`, the `type == 12 || type == 955` block): the screen-
+/// gated gore (`:24165-24173`, the `Next(6)` gate + the SelectRandom
 /// 16/17/17/17 type pick, the anniversary 16/16/16/17 RE-PICK — both
-/// `Next(4)` draws stay, the second wins) then the
-/// light 0.9 (`:23982`) then the `Next(20) == 0 || (anniversary &&
-/// Next(15) == 0)` dust gate → dust 58 at v×0.5, alpha 150, scale 1.2.
-/// The gore ARGUMENT draws are consumed (the body is W4-d55's). UNWIRED
-/// at this tip (the 12 row is W4-d15's, unmerged).
+/// `Next(4)` draws stay, the second wins — then `Gore.NewGore`
+/// `:24172` and its internal velocity kicks `Next(10,31)` + `Next(-20,21)`,
+/// `Gore.cs:1401-1402`; 16/17 are ChildSafety-safe, no re-type draws)
+/// then the light 0.9 (`:24174`) then the `Next(20) == 0 || (anniversary &&
+/// Next(15) == 0)` dust gate (`:24175`) → dust 58 at v×0.5, alpha 150,
+/// scale 1.2. The gore body is W4-d55's (`projectile_gore_a::
+/// falling_star_trail`). UNWIRED at this tip (the 12 row is W4-d15's,
+/// unmerged).
 #[allow(dead_code)]
 pub(crate) fn natural_falling_star_sparkle(
     p: &TrailSlot,
@@ -1645,13 +1660,13 @@ pub(crate) fn natural_falling_star_sparkle(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    // `:23973-23981` — the screen-gated gore: the `Next(6)` gate draws
+    // `:24165-24173` — the screen-gated gore: the `Next(6)` gate draws
     // ONLY when `base.Hitbox` intersects `Utils.CenteredRectangle(
     // Main.screenPosition + screen/2, screen + (400,400))` (the C# `&&`
     // short-circuit; XNA `Rectangle.Intersects` strict `<`). The taken
     // branch draws the SelectRandom type (one `Next(4)` —
     // `Utils.SelectRandom` over 4 entries). On an anniversary world the C#
-    // RE-PICKS (`:23976-23978`) — BOTH `Next(4)` draws stay on the
+    // RE-PICKS (`:24168-24171`) — BOTH `Next(4)` draws stay on the
     // stream, the second value wins (the g16 `falling_star_trail` pin).
     let on_screen = {
         let sw = ctx.screen_size.x;
@@ -1671,8 +1686,13 @@ pub(crate) fn natural_falling_star_sparkle(
         if tenth_anniversary {
             let _ = rng.next_range(0, 4); // SelectRandom(16,16,16,17)
         }
+        // `:24172` — Gore.NewGore's internal velocity kicks in order
+        // (`Gore.cs:1401-1402`): Next(10,31) then Next(-20,21). The 16/17
+        // types are ChildSafety-safe (SAFE_GORE), so no re-type draws.
+        let _ = rng.next_range(10, 31);
+        let _ = rng.next_range(-20, 21);
     }
-    // `:23983` — the dust gate: `Next(20) == 0 || (anniversary && Next(15)==0)`.
+    // `:24175` — the dust gate: `Next(20) == 0 || (anniversary && Next(15)==0)`.
     // The Next(20) always draws; the Next(15) only on anniversary + a
     // refused Next(20) (the `||` short-circuit).
     let take = rng.next_range(0, 20) == 0
@@ -1685,8 +1705,8 @@ pub(crate) fn natural_falling_star_sparkle(
     }
 }
 
-/// Site 26606 — the Icewater Spit 177's 3× dust 137 trail (`Projectile.cs:
-/// 26602-26610`, the aiStyle-28 frost family): per dust the alpha argument
+/// Site 26909 — the Icewater Spit 177's 3× dust 137 trail (`Projectile.cs:
+/// 26905-26914`, the aiStyle-28 frost family): per dust the alpha argument
 /// `Next(0,101)` and the scale argument `1 + Next(-20,40)*0.01` draw BEFORE
 /// the spawn; speeds = velocity, box w×h; noGravity, velocity ×0.3.
 /// UNWIRED (no 177 row).
@@ -1699,7 +1719,7 @@ pub(crate) fn icewater_spit_trail(
     world: &World,
 ) {
     for _ in 0..3 {
-        // `:26606` — the two argument draws (alpha, then scale).
+        // `:26909` — the two argument draws (alpha, then scale).
         let alpha = rng.next_range(0, 101);
         let scale = 1.0 + rng.next_range(-20, 40) as f32 * 0.01;
         let idx = dust.new_dust(
@@ -1707,13 +1727,13 @@ pub(crate) fn icewater_spit_trail(
             137, p.vel.x, p.vel.y, alpha, Color::default(), scale,
         );
         let d = dust.slot_mut(idx);
-        d.no_gravity = true; // `:26607`
-        d.velocity *= 0.3; // `:26608`
+        d.no_gravity = true; // `:26910`
+        d.velocity *= 0.3; // `:26912`
     }
 }
 
-/// Site 26615 — the Ice Bolt 118's 2× dust 92 trail (`Projectile.cs:
-/// 26611-26619`): speeds = velocity, alpha 50, scale 1.2; noGravity,
+/// Site 26919 — the Ice Bolt 118's 2× dust 92 trail (`Projectile.cs:
+/// 26915-26924`): speeds = velocity, alpha 50, scale 1.2; noGravity,
 /// velocity ×0.3. No explicit draws. UNWIRED (no 118 row).
 #[allow(dead_code)]
 pub(crate) fn ice_bolt_trail(
@@ -1729,13 +1749,13 @@ pub(crate) fn ice_bolt_trail(
             92, p.vel.x, p.vel.y, 50, Color::default(), 1.2,
         );
         let d = dust.slot_mut(idx);
-        d.no_gravity = true; // `:26616`
-        d.velocity *= 0.3; // `:26617`
+        d.no_gravity = true; // `:26920`
+        d.velocity *= 0.3; // `:26922`
     }
 }
 
-/// Site 26624 — the 119/128/359 frost trio's 3× dust 92 trail
-/// (`Projectile.cs:26620-26628`): the 118 shape with 3 dusts. The 359
+/// Site 26929 — the 119/128/359 frost trio's 3× dust 92 trail
+/// (`Projectile.cs:26925-26934`): the 118 shape with 3 dusts. The 359
 /// FrostBolt is rowed (batch 2's `frost_blast_trail` is the 309 twin);
 /// the 119 FrostBoltSword stays UNWIRED (no row on any pushed tip);
 /// the 128 FrostBlastHostile is ROWED on W4-g8 `0a4b76e3f` (retire
@@ -1755,13 +1775,13 @@ pub(crate) fn frost_sword_trail(
             92, p.vel.x, p.vel.y, 50, Color::default(), 1.2,
         );
         let d = dust.slot_mut(idx);
-        d.no_gravity = true; // `:26625`
-        d.velocity *= 0.3; // `:26626`
+        d.no_gravity = true; // `:26930`
+        d.velocity *= 0.3; // `:26932`
     }
 }
 
-/// Site 26642 — the Rune Blast 129's 6× dust 106 trail (`Projectile.cs:
-/// 26638-26647`): speeds = velocity, alpha 100; noGravity, then the
+/// Site 26949 — the Rune Blast 129's 6× dust 106 trail (`Projectile.cs:
+/// 26945-26956`): speeds = velocity, alpha 100; noGravity, then the
 /// velocity ×`(0.1 + Next(4)*0.1)` and scale ×`(1 + Next(5)*0.1)`
 /// post-spawn draws (one Next(4) + one Next(5) per dust, AFTER the spawn).
 /// UNWIRED on this branch — the 129 row landed on W4-g5 `96f074959`
@@ -1781,14 +1801,14 @@ pub(crate) fn rune_blast_trail(
             106, p.vel.x, p.vel.y, 100, Color::default(), 1.0,
         );
         let d = dust.slot_mut(idx);
-        d.no_gravity = true; // `:26643`
-        d.velocity *= 0.1 + rng.next_range(0, 4) as f32 * 0.1; // `:26644`
-        d.scale *= 1.0 + rng.next_range(0, 5) as f32 * 0.1; // `:26645`
+        d.no_gravity = true; // `:26950`
+        d.velocity *= 0.1 + rng.next_range(0, 4) as f32 * 0.1; // `:26952`
+        d.scale *= 1.0 + rng.next_range(0, 5) as f32 * 0.1; // `:26954`
     }
 }
 
-/// Site 24903 — the Smoke Bomb 196's `Next(1,3)`-count dust 31 burst
-/// (`Projectile.cs:24898-24910`, the aiStyle-14 arm): the count draws
+/// Site 25140 — the Smoke Bomb 196's `Next(1,3)`-count dust 31 burst
+/// (`Projectile.cs:25135-25149`, the aiStyle-14 arm): the count draws
 /// FIRST (`Next(1,3)` = 1 or 2 dusts), then per dust the spawn (alpha
 /// 100) followed by the post-spawn draws: alpha += `Next(100)`, velocity
 /// ×0.3, velocity.X += `Next(-10,11)*0.025`, velocity.Y −= `0.4 +
@@ -1801,7 +1821,7 @@ pub(crate) fn smoke_bomb_burst(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    // `:24900` — the count argument draw.
+    // `:25137` — the count argument draw.
     let count = rng.next_range(1, 3);
     for _ in 0..count {
         let idx = dust.new_dust(
@@ -1809,16 +1829,16 @@ pub(crate) fn smoke_bomb_burst(
             31, 0.0, 0.0, 100, Color::default(), 1.0,
         );
         let d = dust.slot_mut(idx);
-        d.alpha += rng.next_range(0, 100); // `:24904`
-        d.velocity *= 0.3; // `:24905`
-        d.velocity.x += rng.next_range(-10, 11) as f32 * 0.025; // `:24906`
-        d.velocity.y -= 0.4 + rng.next_range(-3, 14) as f32 * 0.15; // `:24907`
-        d.fade_in = 1.25 + rng.next_range(0, 20) as f32 * 0.15; // `:24908`
+        d.alpha += rng.next_range(0, 100); // `:25142`
+        d.velocity *= 0.3; // `:25144`
+        d.velocity.x += rng.next_range(-10, 11) as f32 * 0.025; // `:25145`
+        d.velocity.y -= 0.4 + rng.next_range(-3, 14) as f32 * 0.15; // `:25146`
+        d.fade_in = 1.25 + rng.next_range(0, 20) as f32 * 0.15; // `:25147`
     }
 }
 
-/// Sites 25032/25038 — the Boulder Staff of Earth 261's `localAI[0] > 0`
-/// dust window (`Projectile.cs:25017-25042`, the aiStyle-14 arm): the
+/// Sites 25271/25278 — the Boulder Staff of Earth 261's `localAI[0] > 0`
+/// dust window (`Projectile.cs:25256-25283`, the aiStyle-14 arm): the
 /// machine decrements localAI[0] and computes `maxValue` (5, doubled to
 /// 10 below 20, tripled to 15 below 10); the `Next(maxValue) == 0` gate →
 /// dust 31 Perfect at `Center + NextVector2Circular(w/2, h/2)`, velocity
@@ -1836,7 +1856,7 @@ pub(crate) fn boulder_staff_dust(
     world: &World,
 ) {
     let center = p.center();
-    // `:25030-25035` — the first gate + the dust 31 Perfect.
+    // `:25269-25275` — the first gate + the dust 31 Perfect.
     if rng.next_range(0, max_value) == 0 {
         // The circular point: TWO NextFloat draws (the unit angle + the
         // radius scale), consumed as the position ARGUMENT before the spawn.
@@ -1848,10 +1868,10 @@ pub(crate) fn boulder_staff_dust(
         );
         let d = dust.slot_mut(idx);
         d.position = point; // NewDustPerfect pins the position
-        d.velocity *= 0.33; // `:25033`
-        d.scale = 0.7; // `:25034`
+        d.velocity *= 0.33; // `:25273`
+        d.scale = 0.7; // `:25274`
     }
-    // `:25036-25041` — the second gate + the dust 228 Perfect.
+    // `:25276-25282` — the second gate + the dust 228 Perfect.
     if rng.next_range(0, max_value) == 0 {
         let point = center
             + next_vector2_circular(rng, (p.w as i32 / 2) as f32, (p.h as i32 / 2) as f32);

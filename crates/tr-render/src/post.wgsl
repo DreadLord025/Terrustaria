@@ -289,6 +289,76 @@ fn pass_moon_lord(uv: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(mix(scene.rgb, tinted, amount), scene.a);
 }
 
+// Passes 14-22 (c32185-c32189): the remaining initializer pass bodies. The
+// compiled `ScreenShader.fx` HLSL is not translated (plan A2) — these are
+// visual-match approximations driven by the same `ScreenShaderData` parameters
+// the initializer rows set (`ScreenEffectInitializer.cs:26-48`).
+fn pass_invert(scene: vec4<f32>) -> vec4<f32> {
+    return vec4<f32>(
+        vec3<f32>(1.0) - clamp(scene.rgb, vec3<f32>(0.0), vec3<f32>(1.0)),
+        scene.a,
+    );
+}
+
+fn pass_sepia(scene: vec4<f32>, noise: f32) -> vec4<f32> {
+    let lum = dot(scene.rgb, vec3<f32>(0.299, 0.587, 0.114));
+    let sepia = vec3<f32>(1.2, 1.0, 0.8) * lum + (params.color.rgb - vec3<f32>(0.0)) * params.progress;
+    let amount = clamp(
+        (clamp(params.intensity, 0.0, 1.4) / 1.4 + (noise - 0.5) * 0.05) * clamp(params.opacity, 0.0, 1.0),
+        0.0,
+        1.0,
+    );
+    return vec4<f32>(mix(scene.rgb, clamp(sepia, vec3<f32>(0.0), vec3<f32>(1.0)), amount), scene.a);
+}
+
+fn pass_crystal_color(scene: vec4<f32>) -> vec4<f32> {
+    let tinted = clamp(scene.rgb * params.color.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    let amount = clamp(params.opacity * params.intensity, 0.0, 1.0);
+    return vec4<f32>(mix(scene.rgb, tinted, amount), scene.a);
+}
+
+fn pass_crystal_vortex(uv: vec2<f32>, noise: f32) -> vec4<f32> {
+    let d = uv - vec2<f32>(0.5, 0.5);
+    let angle = (noise - 0.5) * 0.6 * clamp(params.intensity, 0.0, 1.0)
+        * clamp(params.opacity, 0.0, 1.0);
+    let cs = vec2<f32>(cos(angle), sin(angle));
+    let r = vec2<f32>(d.x * cs.x - d.y * cs.y, d.x * cs.y + d.y * cs.x);
+    let spun = clamp(vec2<f32>(0.5, 0.5) + r, vec2<f32>(0.0), vec2<f32>(1.0));
+    return textureSampleLevel(scene_tex, scene_sampler, spun, 0.0);
+}
+
+fn pass_crystal_win(scene: vec4<f32>) -> vec4<f32> {
+    let amount = clamp(params.opacity, 0.0, 1.0) * 0.35;
+    return vec4<f32>(mix(scene.rgb, vec3<f32>(1.0), amount), scene.a);
+}
+
+fn pass_test(scene: vec4<f32>) -> vec4<f32> {
+    let lum = dot(scene.rgb, vec3<f32>(0.299, 0.587, 0.114));
+    let q = floor(lum * 4.0) / 4.0;
+    return vec4<f32>(mix(scene.rgb, vec3<f32>(q), 0.5), scene.a);
+}
+
+fn pass_test2(scene: vec4<f32>, uv: vec2<f32>) -> vec4<f32> {
+    let scan = 0.85 + 0.15 * sin(uv.y * params.screen_resolution.y * 3.14159265);
+    let d = uv - vec2<f32>(0.5, 0.5);
+    let vig = clamp(1.0 - dot(d, d) * 1.4, 0.0, 1.0);
+    let rgb = scene.rgb * vec3<f32>(1.05, 1.0, 0.9) * (scan * (0.6 + 0.4 * vig));
+    return vec4<f32>(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), scene.a);
+}
+
+fn pass_crt(scene: vec4<f32>, uv: vec2<f32>) -> vec4<f32> {
+    let scan = 0.8 + 0.2 * sin(uv.y * params.screen_resolution.y * 3.14159265);
+    let d = uv - vec2<f32>(0.5, 0.5);
+    let vig = clamp(1.0 - dot(d, d) * 1.6, 0.0, 1.0);
+    let rgb = scene.rgb * scan * (0.55 + 0.45 * vig) * vec3<f32>(0.9, 1.0, 1.1);
+    return vec4<f32>(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), scene.a);
+}
+
+fn pass_test3(scene: vec4<f32>, noise: f32) -> vec4<f32> {
+    let f = step(0.5, noise);
+    return vec4<f32>(mix(scene.rgb, scene.bgr, 0.35 * f), scene.a);
+}
+
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // Passes 0-7 sample the scene at `in.uv` exactly (byte-identical to the
@@ -342,6 +412,33 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         }
         case 13u: {
             result = pass_moon_lord(in.uv);
+        }
+        case 14u: {
+            result = pass_invert(scene);
+        }
+        case 15u: {
+            result = pass_sepia(scene, noir_noise);
+        }
+        case 16u: {
+            result = pass_crystal_color(scene);
+        }
+        case 17u: {
+            result = pass_crystal_vortex(in.uv, noir_noise);
+        }
+        case 18u: {
+            result = pass_crystal_win(scene);
+        }
+        case 19u: {
+            result = pass_test(scene);
+        }
+        case 20u: {
+            result = pass_test2(scene, in.uv);
+        }
+        case 21u: {
+            result = pass_crt(scene, in.uv);
+        }
+        case 22u: {
+            result = pass_test3(scene, noir_noise);
         }
         default: {
             result = pass_passthrough(scene);

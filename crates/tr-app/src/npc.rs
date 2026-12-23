@@ -4926,11 +4926,11 @@ pub struct Npc {
     /// `target = 255`, so their own aiStyle-70 init draws the four RNG
     /// values (`npc_ai_style70`'s documented census).
     pub wants_fishron_bubbles: Vec<(f32, f32)>,
-    /// Fishron's phase-2 Cthulunado trail bubbles (`NPC.cs:49476-49481`):
+    /// Fishron's phase-2 Cthulunado trail bubbles (`NPC.cs:50056-50066`):
     /// (x, y, vx, vy, target, ai3-scale). The spawned 371 inherits the
     /// boss's target + the rotated 6-speed velocity AT THE SPAWN SITE, and
     /// the adapter draws `ai[3] = Main.rand.Next(80, 121) / 100f`
-    /// (`:49481`) on the UpdateNPCs stream AT REQUEST TIME — the C# draws
+    /// (`:50066`) on the UpdateNPCs stream AT REQUEST TIME — the C# draws
     /// it inside the boss's own AI tick, so the draw order is preserved
     /// (a post-pass drain would reorder it against the other NPCs' draws).
     /// The preset target short-circuits the bubble's own four-draw init
@@ -5637,6 +5637,12 @@ pub struct Npc {
     /// pre-pass convention: the AI's `&World` borrow cannot see siblings).
     /// Outside the sim it stays empty (the solo scan pushes nothing).
     pub stardust_cell_siblings: Vec<(f32, f32)>,
+    /// Audit 4 c8360 — the Moon Lord free eye 400's same-type separation
+    /// pool (`NPC.cs:43030-43052`): the OTHER active type-400 NPCs' top-left
+    /// positions `(x, y)` in `Main.npc` slot order (the `stardust_cell_siblings`
+    /// live-stamp convention: the AI's `&World` borrow cannot see siblings).
+    /// Outside the sim it stays empty (the solo scan pushes nothing).
+    pub true_eye_siblings: Vec<(f32, f32)>,
     /// F034 c0954 — the Brain Suckler 421's same-type separation pool
     /// (`NPC.cs:37599-37620`): the OTHER active type-421 NPCs' top-left
     /// positions `(x, y)` in `Main.npc` slot order (the `stardust_cell_siblings`
@@ -8316,6 +8322,7 @@ impl Npc {
             wind_speed_target: 0.0,
             tumbleweed_siblings: Vec::new(),
         stardust_cell_siblings: Vec::new(),
+            true_eye_siblings: Vec::new(),
             brain_suckler_siblings: Vec::new(),
             vortex_hunter_siblings: Vec::new(),
             vortex_rifleman_siblings: Vec::new(),
@@ -10159,7 +10166,7 @@ impl Npc {
             // 370 is the style's only user; the faithful pure core
             // (`npc_ai_fishron`, ad41a646) claims the arm. The one draw
             // the boss's tick makes is the trail bubble's scale
-            // (`Main.rand.Next(80, 121)`, `NPC.cs:49481`) — the adapter
+            // (`Main.rand.Next(80, 121)`, `NPC.cs:50066`) — the adapter
             // draws it at request time on the caller's stream.
             69 => self.ai_069_fishron(world, player, rng, dust, dust_ctx),
             // `else if (this.aiStyle == 68)` (`NPC.cs:34982-35242`) — the
@@ -12879,7 +12886,7 @@ impl Npc {
             | NpcKind::WyvernBody2
             | NpcKind::WyvernBody3
             | NpcKind::WyvernTail => 20,
-            // `NPC.cs:9057`: the Guide's defense is 30, not the town 15.
+            // `NPC.cs:9097`: the Guide's defense is 30, not the town 15.
             NpcKind::Guide => 30,
             // `SetDefaults` case 17: defense 15.
             NpcKind::Merchant => 15,
@@ -21042,18 +21049,26 @@ impl Npc {
         } else {
             // The C# leaves `frame.Y` alone in the last branch (its 0..32
             // accumulator laps at row 1), so the row is not written there.
-            self.frame_counter += self.vx.abs();
-            if self.frame_counter < 8.0 {
+            // `frameCounter` is a `double` (`NPC.cs:6499`): accumulate the
+            // f32 `|vx|` in the f64 mirror, re-seeding it when the f32
+            // mirror was written elsewhere.
+            if self.frame_counter_f64 as f32 != self.frame_counter {
+                self.frame_counter_f64 = self.frame_counter as f64;
+            }
+            self.frame_counter_f64 += self.vx.abs() as f64;
+            if self.frame_counter_f64 < 8.0 {
                 self.frame = 0;
-            } else if self.frame_counter < 16.0 {
+            } else if self.frame_counter_f64 < 16.0 {
                 self.frame = 1;
-            } else if self.frame_counter < 24.0 {
+            } else if self.frame_counter_f64 < 24.0 {
                 self.frame = 2;
-            } else if self.frame_counter < 32.0 {
+            } else if self.frame_counter_f64 < 32.0 {
                 self.frame = 1;
             } else {
+                self.frame_counter_f64 = 0.0;
                 self.frame_counter = 0.0;
             }
+            self.frame_counter = self.frame_counter_f64 as f32;
         }
     }
 
@@ -27865,31 +27880,9 @@ impl Npc {
         self.local_ai[0] = s.local_ai0;
     }
 
-    /// The extra-13 bridge — the DD2 skeleton/drakin walks; same copy shape.
-    fn find_frame_wave_extra13(
-        &mut self,
-        kind: crate::npc_findframe_extra13::FindFrameExtra13Kind,
-    ) {
-        let mut s = crate::npc_findframe_extra13::FrameState {
-            row: self.frame,
-            counter: self.frame_counter,
-            sprite_dir: self.sprite_dir,
-            rotation: self.rotation,
-        };
-        let i = crate::npc_findframe_extra13::FrameInput {
-            vx: self.vx,
-            vy: self.vy,
-            direction: self.facing,
-            ai0: self.ai[0],
-            ai1: self.ai[1],
-            ai2: self.ai[2],
-        };
-        crate::npc_findframe_extra13::find_frame_extra13(kind, &mut s, &i);
-        self.frame = s.row;
-        self.frame_counter = s.counter;
-        self.sprite_dir = s.sprite_dir;
-        self.rotation = s.rotation;
-    }
+    // AUDIT 4 c12041: the dead `find_frame_wave_extra13` bridge (zero call
+    // sites; live DD2Skeleton/DD2Drakin dispatch goes through
+    // `find_frame_extra12`) was removed — one implementation remains.
 
     /// The extra-7b bridge (`npc_findframe_extra7b`): the caller resolves the
     /// crawler slope probe and the Target Dummy's `frameX >= 36` read; the
@@ -36761,8 +36754,8 @@ impl Npc {
         }
     }
 
-    /// The Moon Lord attack-table sequencer (`AI_078`'s `:41600-41626`,
-    /// `AI_079`'s `:42104-42133`, `AI_081`'s `:42476-42493`): the 5-entry
+    /// The Moon Lord attack-table sequencer (`AI_078`'s `NPC.cs:42062-42091`,
+    /// `AI_079`'s `:42573-42602`, `AI_081`'s `:42945-42972`): the 5-entry
     /// (or the True Eye's 10-entry) walk over the (attack, duration) rows
     /// — returns the picked index, the ticks inside the attack and the
     /// attack's own duration.
@@ -36821,7 +36814,7 @@ impl Npc {
             [(1, 70), (0, 50), (3, 90), (0, 60), (2, 330)]
         };
         let num = if self.ai[2] == 0.0 { -1.0f32 } else { 1.0f32 };
-        // `:41586-41587` — `spriteDirection`, NOT `direction`.
+        // `NPC.cs:42050-42051` — `spriteDirection`, NOT `direction`.
         self.sprite_dir = num as i32;
         // `NPC.cs:42052-42055`: the eyelid-close tick pops every attached
         // explosive owned by the local player (`IsAnNPCAttachedExplosive`
@@ -36851,14 +36844,14 @@ impl Npc {
         let (w, h) = self.size();
         let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
         let (pcx, pcy) = player.center();
-        // The anchor (`:41642`/`:41663`'s slot): the core's centre +
+        // The anchor (`NPC.cs:42106`/`:42127`'s slot): the core's centre +
         // (±350, -100).
         let (ax, ay) = (self.carrier_x + 350.0 * num, self.carrier_y - 100.0);
         match self.ai[0] as i32 {
             -2 => {
-                // `:41628-41653`'s death hover: the side slot at the 6-px
+                // `NPC.cs:42092-42118`'s death hover: the side slot at the 6-px
                 // cap over the 0.3 step + the midpoint lerp. S1-D-3: the
-                // `damage = 0` + the `ai[1]` 32-tick wrap (`:41630-41641`,
+                // `damage = 0` + the `ai[1]` 32-tick wrap (`NPC.cs:42097-42105`,
                 // the eyelid pulse the death hover keeps riding) were
                 // missing — `checkDead`'s 397 arm zeroes `ai[1]` on entry
                 // (`:78065`) and the wrap keeps the corpse animating.
@@ -36876,7 +36869,7 @@ impl Npc {
                 moon_hover_fly(&mut self.vx, &mut self.vy, dx, dy, d);
             }
             0 => {
-                // `:41655-41675`'s hover: the iris closes at 0.05/tick.
+                // `NPC.cs:42119-42139`'s hover: the iris closes at 0.05/tick.
                 num4 = 3;
                 self.moon_local[1] = (self.moon_local[1] - 0.05).max(0.0);
                 let (dx, dy) = (ax - cx, ay - cy);
@@ -36884,14 +36877,14 @@ impl Npc {
                 moon_hover_fly(&mut self.vx, &mut self.vy, dx, dy, d);
             }
             1 => {
-                // `:41676-41717`'s Phantasmal Eyes: the 56-tick eyelid
+                // `NPC.cs:42140-42182`'s Phantasmal Eyes: the 56-tick eyelid
                 // cycle (`7 × 4` half-point ticks) fires the 452 (30) every
                 // 4 ticks from the ellipse muzzle. S1-D-3: the close
                 // threshold is 56 (not 66), the cadence is `% 4 == 0`, the
                 // muzzle rides `Vector2FromElipse` at the CONSTANT
                 // `vector.Length() * 0.4` radius, the velocity is the
                 // ellipse normal × 8 and each shot draws its `ai1`
-                // (`:41704`).
+                // (`NPC.cs:42168`).
                 let (ex, ey) = (30.0f32, 66.0f32);
                 let ring_len = (ex * ex + ey * ey).sqrt();
                 if num2 >= 56.0 {
@@ -36912,7 +36905,7 @@ impl Npc {
                         );
                         let ml = (mx * mx + my * my).sqrt();
                         let (nx, ny) = if ml > 0.0 { (mx / ml, my / ml) } else { (0.0, 0.0) };
-                        // `:41704`'s ai1: `(2π·NextDouble() − π)/30 +
+                        // `NPC.cs:42168`'s ai1: `(2π·NextDouble() − π)/30 +
                         // π/180·num`.
                         let ai1 = (std::f32::consts::TAU * rng.next_double() as f32
                             - std::f32::consts::PI)
@@ -36939,18 +36932,18 @@ impl Npc {
                 }
             }
             2 => {
-                // `:41718-41817`'s flood: the six 454s (40) on the 30-tick
+                // `NPC.cs:42183-42283`'s flood: the six 454s (40) on the 30-tick
                 // cadence, the SmoothStep ride out and back, the release
                 // wave at the 292nd tick.
                 self.moon_local[1] = (self.moon_local[1] - 0.05).max(0.0);
-                // `:41725-41728`'s ride anchors.
+                // `NPC.cs:42190-42193`'s ride anchors.
                 let (bx, by) = (
                     self.carrier_x + 220.0 * num + 100.0 * num,
                     self.carrier_y - 60.0 - 50.0,
                 );
                 let (ox, oy) = (400.0 * num, -60.0);
                 if num2 < 30.0 {
-                    // `:41729-41738`: the SmoothStep toward the anchor at
+                    // `NPC.cs:42194-42203`: the SmoothStep toward the anchor at
                     // min(8, dist).
                     let (dx, dy) = (bx - cx, by - cy);
                     let d = (dx * dx + dy * dy).sqrt();
@@ -36965,7 +36958,7 @@ impl Npc {
                     num4 = 1;
                     let t = num2 - 30.0;
                     if (t as i64) % 30 == 0 {
-                        // `:41743-41750`: the six-shot fan.
+                        // `NPC.cs:42208-42216`: the six-shot fan.
                         let i = (t as i64) / 30;
                         let mut vx = 5.0 * num;
                         let mut vy = -8.0f32;
@@ -36989,7 +36982,7 @@ impl Npc {
                                 scale: None,
                             });
                     }
-                    // `:41752-41758`: the SmoothStep slide at the 20-px
+                    // `NPC.cs:42217-42224`: the SmoothStep slide at the 20-px
                     // cap over the 0.5 lerp.
                     let f = (num2 - 30.0) / 180.0;
                     let (sx, sy) = smooth_step2(bx, by, bx + ox, by + oy, f);
@@ -37027,7 +37020,7 @@ impl Npc {
                         let (nx, ny) = if d > 0.0 { (dx / d, dy / d) } else { (0.0, 1.0) };
                         self.wants_hand454_release = Some((nx * 12.0, ny * 12.0));
                     }
-                    // `:41799-41805`: the ride back at the 14-px cap over
+                    // `NPC.cs:42264-42270`: the ride back at the 14-px cap over
                     // the 0.1 lerp.
                     let f = 1.0 - (num2 - 270.0) / 30.0;
                     let (sx, sy) = smooth_step2(bx, by, bx + ox, by + oy, f);
@@ -37053,7 +37046,7 @@ impl Npc {
                 }
             }
             _ => {
-                // `:41819-41846`'s retargeting laser: the shared aim block
+                // `NPC.cs:42284-42313`'s retargeting laser: the shared aim block
                 // (the player-velocity×20 lead, the AngleLerp, the ellipse
                 // muzzle). S1-D-3: the port aimed raw, without the lead,
                 // and fired along the ellipse normal. The S1-E-21g
@@ -37104,7 +37097,7 @@ impl Npc {
         );
         self.x = ncx - w * 0.5;
         self.y = ncy - h * 0.5;
-        // `:41866-41882`'s eyelid frame counter: `num4 * 7`, clamped
+        // `NPC.cs:42333-42349`'s eyelid frame counter: `num4 * 7`, clamped
         // [0, 21] — it gates `dontTakeDamage` at the arm's top.
         let target = (num4 * 7) as f32;
         if target > self.frame_counter {
@@ -37374,8 +37367,8 @@ impl Npc {
     /// push on the release window was wrong and is gone); the 229 dust (the
     /// orbit's pair, the deathray's 60/120 fan) is unmodelled, so its draws
     /// are absent; the eye's rotation eases are render-only and unmodelled;
-    /// the drift's 100-px sibling separation (`:42556-42577`) needs the
-    /// sibling list and is deferred (S1-D-3).
+    /// the drift's 100-px sibling separation (`:43030-43052`) rides the
+    /// sim-stamped `true_eye_siblings` pool (audit 4 c8360).
     fn update_true_eye(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
         // `:42461-42464`'s roar (S1-D-3: both draws were missing — they
         // ride the stream BEFORE the orphan guard, every tick the eye
@@ -37714,7 +37707,7 @@ impl Npc {
                 // `:42538-42578`'s drift (0 and the -2 hold): the aim
                 // eases at the player's led centre, the iris ramps to 0.7,
                 // the hover 200 px above at the 24-px cap over the /30
-                // blend. The 100-px sibling separation is deferred.
+                // blend, then the `:43030-43052` 100-px sibling separation.
                 let (lx, ly) = (pcx + player.vx * 20.0 - cx, pcy + player.vy * 20.0 - cy);
                 self.moon_local[0] = angle_lerp(self.moon_local[0], ly.atan2(lx), 0.5);
                 self.moon_local[1] = (self.moon_local[1] + 0.05).min(0.7);
@@ -37724,6 +37717,25 @@ impl Npc {
                 if d > 0.0 {
                     self.vx = (self.vx * 29.0 + dx / d * 24.0) / 30.0;
                     self.vy = (self.vy * 29.0 + dy / d * 24.0) / 30.0;
+                }
+                // Audit 4 c8360 — `:43030-43052`: every other active type-400
+                // slot within 100 px of this eye's centre pushes it ±1.25 on
+                // each axis by the top-left `position` comparison.
+                let siblings = self.true_eye_siblings.clone();
+                for &(sx, sy) in &siblings {
+                    let (scx, scy) = (sx + w * 0.5, sy + h * 0.5);
+                    if (cx - scx).hypot(cy - scy) < 100.0 {
+                        if self.x < sx {
+                            self.vx -= 1.25;
+                        } else {
+                            self.vx += 1.25;
+                        }
+                        if self.y < sy {
+                            self.vy -= 1.25;
+                        } else {
+                            self.vy += 1.25;
+                        }
+                    }
                 }
             }
         }
@@ -37782,7 +37794,14 @@ impl Npc {
         if self.ai[3] < 60.0 && crate::npc_ai::fighters_not_discouraged(self, world) {
             let cand = crate::npc_target::session_candidate_for(player, self.kind);
             crate::npc_target::target_closest(self, world, &[cand], true, 3, 0);
-            self.sprite_dir = self.facing;
+            // Audit 4 c8362 — TargetClosest/SetTargetTrackingValues never
+            // write `spriteDirection`; the 411's FindFrame keeps it at
+            // `-direction` (`:71561`/`:71569`), so a walking soldier never
+            // passes the `:60790` hop gate. Only 409's FindFrame pins
+            // `spriteDirection = direction` (`:71608`).
+            if !soldier {
+                self.sprite_dir = self.facing;
+            }
             if self.direction_y > 0 && pcy <= self.y + h {
                 self.direction_y = -1;
             }
@@ -37867,14 +37886,22 @@ impl Npc {
                 self.net_update = true;
                 if soldier {
                     // `:60266-60269` — 411 fires the 537 with `ai0 = 0`,
-                    // `ai1 = whoAmI` from the centre.
+                    // `ai1 = whoAmI` from `chaserPosition2`, which carries the
+                    // `:60234-60235` `+= (num166, num168)` step (num165 = 1 for
+                    // 411, so `Center + (ax, ay)` — audit 4 c8365-c8367).
+                    // `:60164` — `num170 = GetAttackDamage_ForProjectiles(60, 45)`
+                    // (`:7086-7089`): 60 Classic, 45 Expert/Master (c8363/c8364).
                     self.wants_hostile_shot_ai.push(crate::npc::HostileShotAi {
                         kind: 537,
-                        x: cx,
-                        y: cy,
+                        x: cx + ax,
+                        y: cy + ay,
                         vx: ax,
                         vy: ay,
-                        damage: 60,
+                        damage: crate::npc_ai_style37::attack_damage_for_projectiles(
+                            self.difficulty,
+                            60.0,
+                            45.0,
+                        ),
                         ai0: 0.0,
                         ai1: self.slot as f32,
                         scale: None,
@@ -40498,6 +40525,7 @@ impl Npc {
             // `:64207-64214` — the 400-px wither debuff (buff 195, 3 ticks).
             if !player.dead
                 && !player.creative_god_mode
+                && !player.debug_god_mode
                 && (pcx - cx).hypot(pcy - cy) < 400.0
             {
                 player.buffs.add_buff(195, 3);
@@ -42096,6 +42124,7 @@ impl Npc {
                 if (self.ai[1] as i32) % 4 == 0 && self.ai[1] >= 28.0 {
                     if !player.dead
                         && !player.creative_god_mode
+                        && !player.debug_god_mode
                         && player.buffs.find_buff_index(32).is_none()
                         && ((cx - pcx).powi(2) + (cy - pcy).powi(2)).sqrt() < 800.0
                     {
@@ -43792,7 +43821,9 @@ impl Npc {
         // `Player.Update_NPCCollision`'s head (`Player.cs:31321-31324`): the
         // journey godmode power returns before the whole collision pass — no
         // NPC contact damage and none of the EoC shield-dash arm below.
-        if player.creative_god_mode {
+        // The port-only `debug_god_mode` is ORed here (not folded into
+        // `creative_god_mode`; C# has no debug god flag).
+        if player.creative_god_mode || player.debug_god_mode {
             return;
         }
         // `Player.cs:31644` (`Update_NPCCollision`): `dash == 2 && i == eocHit
@@ -46913,13 +46944,19 @@ impl Npc {
     /// `FindFrame` fields out, run one tick, copy them back (the
     /// `find_frame_wave_a` precedent). `direction` is `facing` (the
     /// C#'s `Entity.direction`); `wet` rides the NPC's own field (the
-    /// BloodFeeder's swim/flop split, `NPC.cs:74191`), `ai` the
-    /// BloodJelly's `ai[1]` pulse gate (`:73921`), `ai_action` the
-    /// RainbowSlime's `num2` motion class (`:66696-66704`).
+    /// BloodFeeder's swim/flop split, `NPC.cs:75139`), `ai` the
+    /// BloodJelly's `ai[1]` pulse gate (`:74869`), `ai_action` the
+    /// RainbowSlime's `num2` motion class (`:67560-67575`).
     fn find_frame_wave_extra4(&mut self, kind: crate::npc_findframe_extra4::FindFrameExtra4Kind) {
+        // The C# `frameCounter` is a `double` (`NPC.cs:6499`): the counter
+        // rides `frame_counter_f64`, re-seeded from the f32 mirror if the
+        // latter was written elsewhere (the find_frame_wave_high2 rule).
+        if self.frame_counter_f64 as f32 != self.frame_counter {
+            self.frame_counter_f64 = self.frame_counter as f64;
+        }
         let mut s = crate::npc_findframe_extra4::FrameState {
             row: self.frame,
-            counter: self.frame_counter,
+            counter: self.frame_counter_f64,
             sprite_dir: self.sprite_dir,
             rotation: self.rotation,
         };
@@ -46933,7 +46970,8 @@ impl Npc {
         };
         crate::npc_findframe_extra4::find_frame_extra4(kind, &mut s, &i);
         self.frame = s.row;
-        self.frame_counter = s.counter;
+        self.frame_counter_f64 = s.counter;
+        self.frame_counter = s.counter as f32;
         self.sprite_dir = s.sprite_dir;
         self.rotation = s.rotation;
     }
@@ -46945,7 +46983,7 @@ impl Npc {
     /// C#'s `Entity.direction`); `ai[2]` rides the NPC's own field (the
     /// cultist archers' bow-draw frame / the armed zombies' swing band,
     /// `NPC.cs:71590-71596`/`:70887-70905`); `local_ai[0]` the truffle
-    /// worm's `-2f` pin (`:71122`).
+    /// worm's `-2f` pin (`NPC.cs:72040`).
     fn find_frame_wave_high2(&mut self, kind: crate::npc_findframe_high2::FindFrameKind) {
         // Shares wave C's `FrameState`; the C# `frameCounter` is a `double`
         // (`NPC.cs:6499`), so the counter rides `frame_counter_f64`.
@@ -47511,7 +47549,121 @@ mod s1_d_3_moonlord_rng_witnesses {
         assert_eq!(rng.peek(), mirror.peek(), "one draw per shot");
     }
 
-// RESTORE-6b: e2 floater test fn recovered from HEAD.
+    /// Audit 4 c8324-c8329 — `NPC.cs:42327-42331`: the C# clamps
+    /// `Center + velocity` on the PRE-move centre inside AI_078
+    /// (`Center = clamp(C0 + v) − v`) and UpdateNPC's tail then adds `v`
+    /// once, so the tick ends at `clamp(C0 + v)`. The port integrates inline
+    /// before the clamp, so the clamp must run on the integrated centre with
+    /// no second velocity term.
+    #[test]
+    fn the_hand_frame_box_clamps_once_on_the_integrated_centre() {
+        let w = world();
+        let p = player(&w);
+        let mut hand = Npc::new(NpcKind::MoonLordHand, 110.0 * TILE_PX, 90.0 * TILE_PX, 1, 0.0);
+        hand.hp = hand.max_hp;
+        hand.moon_core_alive = true;
+        hand.carrier_x = 150.0 * TILE_PX;
+        hand.carrier_y = 100.0 * TILE_PX;
+        hand.ai[2] = 0.0; // num = -1
+        // ai[1] 70 -> 71: attack 1 (eyes, elapsed 50, num2 = 21) — the arm
+        // leaves vx/vy untouched, so the clamp sees a known velocity.
+        hand.ai[1] = 70.0;
+        let (hw, hh) = hand.size();
+        // Frame box for num = -1: x in [cx-700, cx-330], y in [cy-210, cy-60].
+        let hi_x = hand.carrier_x - 330.0;
+        let lo_y = hand.carrier_y - 210.0;
+        // Centre starts 5 px inside the right edge with vx = +9: the
+        // integrated centre overshoots by 4 -> clamp(C0 + v) = hi_x. The
+        // old double-velocity term landed on hi_x - 9 instead.
+        hand.x = hi_x - 5.0 - hw * 0.5;
+        hand.y = lo_y + 3.0 - hh * 0.5;
+        hand.vx = 9.0;
+        hand.vy = -9.0;
+        hand.update_moon_lord_hand(&w, &p, &mut UnifiedRandom::new(7));
+        let cx = hand.x + hw * 0.5;
+        let cy = hand.y + hh * 0.5;
+        assert!((cx - hi_x).abs() < 0.01, "clamp(C0 + v) at hi_x: {cx}");
+        assert!((cy - lo_y).abs() < 0.01, "clamp(C0 + v) at lo_y: {cy}");
+    }
+
+    /// Audit 4 p00272 — `AI_078`'s flood 454s carry `ai0 = 0, ai1 = whoAmI`
+    /// (`NPC.cs:42215`) on the ai-payload seam, the 292nd-tick release queues
+    /// `wants_hand454_release` instead of a fresh 462 (`NPC.cs:42243-42262`),
+    /// and the `frameCounter == 19` / `localAI[3] == 13` ticks raise
+    /// `wants_pop_attached` (`NPC.cs:42052-42055` / `:42561-42564`).
+    #[test]
+    fn p00272_the_hand_flood_carries_the_owner_tag_and_releases_the_owned_454s() {
+        let w = world();
+        let p = player(&w);
+        // Flood: ai[1] 149 -> 150 = attack 2 (elapsed 120), num2 30, t 0.
+        let mut hand = Npc::new(NpcKind::MoonLordHand, 110.0 * TILE_PX, 90.0 * TILE_PX, 1, 0.0);
+        hand.hp = hand.max_hp;
+        hand.moon_core_alive = true;
+        hand.slot = 3;
+        hand.carrier_x = 150.0 * TILE_PX;
+        hand.carrier_y = 100.0 * TILE_PX;
+        hand.ai[2] = 0.0;
+        hand.ai[1] = 149.0;
+        let mut rng = UnifiedRandom::new(42);
+        hand.update_moon_lord_hand(&w, &p, &mut rng);
+        assert!(hand.wants_hostile_shot.is_empty(), "no plain-list 454");
+        let shot = hand
+            .wants_hostile_shot_ai
+            .iter()
+            .find(|s| s.kind == 454)
+            .expect("the flood fan fires");
+        assert_eq!(shot.damage, 40);
+        assert_eq!(shot.ai0, 0.0);
+        assert_eq!(shot.ai1, 3.0, "ai1 = whoAmI");
+        // Release: attack 2 at num2 292 (ai[1] 411 -> 412).
+        let mut rel = Npc::new(NpcKind::MoonLordHand, 110.0 * TILE_PX, 90.0 * TILE_PX, 1, 0.0);
+        rel.hp = rel.max_hp;
+        rel.moon_core_alive = true;
+        rel.slot = 3;
+        rel.carrier_x = 150.0 * TILE_PX;
+        rel.carrier_y = 100.0 * TILE_PX;
+        rel.ai[2] = 0.0;
+        rel.ai[1] = 411.0;
+        let mut rng = UnifiedRandom::new(42);
+        rel.update_moon_lord_hand(&w, &p, &mut rng);
+        let (rvx, rvy) = rel.wants_hand454_release.expect("the release request");
+        assert!(
+            ((rvx * rvx + rvy * rvy).sqrt() - 12.0).abs() < 1e-3,
+            "the 12-px lance"
+        );
+        assert!(
+            rel.wants_hostile_shot.is_empty(),
+            "no fresh 462 on the release tick"
+        );
+        // Hand eyelid close: frameCounter == 19 while damageable.
+        let mut pop = Npc::new(NpcKind::MoonLordHand, 110.0 * TILE_PX, 90.0 * TILE_PX, 1, 0.0);
+        pop.hp = pop.max_hp;
+        pop.moon_core_alive = true;
+        pop.carrier_x = 150.0 * TILE_PX;
+        pop.carrier_y = 100.0 * TILE_PX;
+        pop.ai[2] = 0.0;
+        pop.ai[1] = 1.0;
+        pop.frame_counter = 19.0;
+        pop.dont_take_damage = false;
+        let mut rng = UnifiedRandom::new(42);
+        pop.update_moon_lord_hand(&w, &p, &mut rng);
+        assert!(pop.wants_pop_attached, "the hand frameCounter == 19 pop");
+        // Head eyelid close: localAI[3] == 13 while damageable.
+        let mut head = Npc::new(NpcKind::MoonLordHead, 110.0 * TILE_PX, 90.0 * TILE_PX, 1, 0.0);
+        head.hp = head.max_hp;
+        head.moon_core_alive = true;
+        head.carrier_x = 150.0 * TILE_PX;
+        head.carrier_y = 100.0 * TILE_PX;
+        head.moon_local[3] = 13.0;
+        head.dont_take_damage = false;
+        head.ai[0] = 0.0;
+        head.ai[1] = 1.0;
+        let mut rng = UnifiedRandom::new(42);
+        head.update_moon_lord_head(&w, &p, &mut rng);
+        assert!(head.wants_pop_attached, "the head localAI[3] == 13 pop");
+    }
+
+    // RESTORE-6b: e2 floater test fn recovered from HEAD.
     /// c0999 (W4-e2 batch 6) — the Nebula Floater's fade-entry burst
     /// (`NPC.cs:39942-39965`): at `ai[1] == 1` the `localAI[3]` one-shot
     /// plays Item8 + the 20×242 burst, `ai[3]` counts down 3 → 2 → 1 → 0
@@ -55172,12 +55324,12 @@ mod tests {
         }
     }
 
-    /// W4-c8 — the family's `FindFrame` cases (`NPC.cs:71109-71155` +
+    /// W4-c8 — the family's `FindFrame` cases (`NPC.cs:72027-72073` +
     /// `:72774-72883`), driven through `find_frame` directly. WRITTEN,
     /// NOT RUN (code-only mode).
     #[test]
     fn w4_c8_the_findframe_cases_match_the_csharp() {
-        // `case 375` (:71109-71120): the 4-tick cycle over 4 rows, wrap
+        // `case 375` (:72027-72038): the 4-tick cycle over 4 rows, wrap
         // to 0. The advances land on ticks 5/10/15/20.
         let mut d = Npc::new(NpcKind::TruffleWormDigger, 100.0, 100.0, 1, 0.0);
         for _ in 0..4 {
@@ -55191,23 +55343,23 @@ mod tests {
         }
         assert_eq!(d.frame, 0, "tick 20 wraps 3 -> 0");
         assert_eq!(d.frame_counter, 0.0);
-        // `case 374` (:71121-71155): grounded + still pins row 0; the
+        // `case 374` (:72039-72073): grounded + still pins row 0; the
         // localAI[0] = -2 marker every tick.
         let mut t = Npc::new(NpcKind::TruffleWorm, 100.0, 100.0, 1, 0.0);
         t.vx = 0.0;
         t.vy = 0.0;
         t.frame = 3;
         t.find_frame();
-        assert_eq!(t.frame, 0, ":71128 the still pin");
+        assert_eq!(t.frame, 0, ":72046 the still pin");
         assert_eq!(t.frame_counter, 0.0);
-        assert_eq!(t.local_ai[0], -2.0, ":71122");
-        assert_eq!(t.rotation, 0.0, ":71125");
+        assert_eq!(t.local_ai[0], -2.0, ":72040");
+        assert_eq!(t.rotation, 0.0, ":72043");
         // Grounded + moving: the 6-tick cycle wraps to row 1 (NOT 0).
         t.vx = 0.6;
         for _ in 0..28 {
             t.find_frame();
         }
-        assert_eq!(t.frame, 1, "the 4th advance wraps 3 -> 1 (:71139)");
+        assert_eq!(t.frame, 1, "the 4th advance wraps 3 -> 1 (:72057)");
         // Airborne: the 3-tick spin + the direction * 0.1 tilt.
         let mut a = Npc::new(NpcKind::TruffleWorm, 100.0, 100.0, 1, 0.0);
         a.vy = 1.0;
@@ -55215,8 +55367,8 @@ mod tests {
         for _ in 0..16 {
             a.find_frame();
         }
-        assert_eq!(a.frame, 1, "the airborne wrap is row 1 too (:71152)");
-        assert!((a.rotation - 1.6).abs() < 1e-5, ":71144 the tilt accumulates");
+        assert_eq!(a.frame, 1, "the airborne wrap is row 1 too (:72070)");
+        assert!((a.rotation - 1.6).abs() < 1e-5, ":72062 the tilt accumulates");
         // `case 357/448/484/606` (:72774-72828): grounded + still pins
         // row 1 (`frame.Y = num`); the 12-tick two-frame cycle.
         let mut w = Npc::new(NpcKind::Worm, 100.0, 100.0, 1, 0.0);
@@ -55763,7 +55915,7 @@ mod tests {
         let flags = crate::shop::ShopFlags {
             life_max_400: true,
             mana_max_200: true,
-            coins_over_gold: true,
+            coins_over_platinum: true,
             party_girl_present: true,
             downed_mech_1: true,
             downed_mech_2: true,
@@ -72214,7 +72366,7 @@ mod w5_npc_stats_tests {
         }
     }
 
-    /// F-8 — the Guide is defense 30 (`NPC.cs:9057`), not the town 15.
+    /// F-8 — the Guide is defense 30 (`NPC.cs:9097`), not the town 15.
     /// WRITTEN NOT RUN (code-only).
     #[test]
     fn w5_npc_stats_guide_defense_is_30() {
@@ -73282,6 +73434,38 @@ mod f445_tests {
         g.facing = 1;
         g.update_vortex_rifleman(&w, &player, &mut rng);
         assert_eq!(g.sprite_dir, g.facing, "grounded sprite rides facing");
+    }
+
+    /// Audit 4 p00270 c8286-c8293 — `NPC.cs:59154-59157`/`59250`/`59260-59263`:
+    /// a Confused (buff 31) VortexRifleman clears the `ai[2]` leap latch,
+    /// cannot leap and its salvo timer is pinned to 0.
+    #[test]
+    fn p00270_confused_vortex_rifleman_gates() {
+        let w = air_world();
+        let mut rng = UnifiedRandom::new(1);
+        // Airborne with the flight latch set: `velocity.Y == 0f || confused`
+        // clears ai[2] (`:59154-59157`) and `confused` pins ai[3] (`:59260`).
+        let mut n = Npc::new(NpcKind::VortexRifleman, 100.0, 100.0, 1, 0.0);
+        n.rifleman_rearmed = true;
+        n.ai = [0.0, 0.0, 1.0, 10.0];
+        n.vy = -3.0;
+        n.buffs.add_buff(31, 600);
+        let far = Player::spawn(&w);
+        n.update_vortex_rifleman(&w, &far, &mut rng);
+        assert_eq!(n.ai[2], 0.0, "confused clears the leap latch");
+        assert_eq!(n.ai[3], 0.0, "confused pins the salvo timer");
+        // Grounded with the player 100 px above: the `:59250` leap arm needs
+        // `!confused`, so the confused rifleman stays grounded.
+        let mut leap = Npc::new(NpcKind::VortexRifleman, 100.0, 400.0, 1, 0.0);
+        leap.rifleman_rearmed = true;
+        leap.ai = [0.0, 0.0, 0.0, 0.0];
+        leap.vy = 0.0;
+        leap.buffs.add_buff(31, 600);
+        let mut above = Player::spawn(&w);
+        above.x = 100.0;
+        above.y = 10.0;
+        leap.update_vortex_rifleman(&w, &above, &mut rng);
+        assert_eq!(leap.ai[2], 0.0, "confused blocks the leap");
     }
 }
 

@@ -385,14 +385,14 @@ pub struct CritterVoice {
 }
 
 /// The legacy zombie-family cases behind the critter table's ids
-/// (`LegacySoundPlayer.cs:1051-1076`'s 44/46 and `:1099-1213`'s
+/// (`LegacySoundPlayer.cs:1051-1097`'s 44/46 and `:1109-1218`'s
 /// 30/31/32/67/68/69/33), each consuming its `Main.rand` draws in the C#'s
 /// order — slot picks, the rare-swap arms and the pitch — inside the port's
 /// per-NPC stream. `roll(min, max)` stands in for `Main.rand.Next(min, max)`
 /// (max exclusive, min may be negative); `is_playing(slot)` stands in for
 /// `SoundInstanceZombie[slot].State == Playing` (the guard returns null =
-/// silent, `:1064-1069` and friends). `style` carries the critter table's
-/// `Style` argument (case 32's slot — the per-type variation, `:1133`).
+/// silent, `:1072-1079` and friends). `style` carries the critter table's
+/// `Style` argument (case 32's slot — the per-type variation, `:1140`).
 pub fn critter_legacy_voice(
     legacy_id: u32,
     style: u32,
@@ -407,13 +407,13 @@ pub fn critter_legacy_voice(
         legacy_type: legacy_id,
     };
     match legacy_id {
-        // `:1051-1062`: `Next(106, 109)` slot pick, no guard (the old
+        // `:1051-1058`: `Next(106, 109)` slot pick, no guard (the old
         // instance is overwritten and keeps playing), ×0.2, `Next(-70, 1)`.
         44 => {
             let slot = roll(106, 109).max(0) as usize;
             Some(voice(slot, 0.2, roll(-70, 1)))
         }
-        // `:1063-1076`: the 110/111 guards, then `Next(110, 112)` and the
+        // `:1071-1097`: the 110/111 guards, then `Next(110, 112)` and the
         // rare `Next(300) == 0` swap arm (`Next(3) == 0 → 114`, else
         // `Next(2) != 0 → 112` else 113); ×0.9, `Next(-10, 11)`.
         46 => {
@@ -1032,6 +1032,13 @@ pub fn fighter_walker_kind(kind: crate::npc::NpcKind) -> bool {
             // stays draw-free for them.
             | CultistArcherBlue
             | CultistArcherWhite
+            // Audit 4 p00275 c8361 — the Stardust 409/411 pair run the shared
+            // `AI_003_Fighters` head too (`NPC.cs:57797-57826` runs for every
+            // AI_003 type; both sit in the `:57776-57777` flag10 switch and
+            // freeze while `ai[2] > 0`). Neither is in the `:58018-58042` moan
+            // lists, so the moan emitter stays draw-free for them.
+            | StardustSpiderBig
+            | StardustSoldier
     )
 }
 
@@ -1140,7 +1147,7 @@ pub fn fighter_idle_counter(
 /// switch (`:60999-61022`): the case-listed types (409/415/419/425/427-429/
 /// 508/524-527/580/582) and 528/529/530/532 break to `return true`, every
 /// other type returns `NPCID.Sets.CritterThatCanTurnOnPlayers[npcID]`
-/// (`NPCID.cs:10436`: 645/639/644/642/643/641/640/299/539/538 — false for
+/// (`NPCID.cs:4781`: 645/639/644/642/643/641/640/299/539/538 — false for
 /// the zombie 3 and the skeleton 21). A condition failure falls through to
 /// `return true` (`:61024`) — the excluded moan types (the mummies 78-80/
 /// 630, the face monster 181, 110, 31/77/291-296) are NOT discouraged even
@@ -1227,7 +1234,7 @@ pub fn fighter_not_discouraged(
             409 | 415 | 419 | 425 | 427 | 428 | 429 | 508 | 524 | 525 | 526 | 527 | 580 | 582 => {}
             _ => {
                 if !matches!(npc_type, 528 | 529 | 530 | 532) {
-                    // `NPCID.Sets.CritterThatCanTurnOnPlayers` (`NPCID.cs:10436`).
+                    // `NPCID.Sets.CritterThatCanTurnOnPlayers` (`NPCID.cs:4781`).
                     return matches!(npc_type, 645 | 639 | 644 | 642 | 643 | 641 | 640 | 299 | 539 | 538);
                 }
             }
@@ -2813,7 +2820,7 @@ mod tests {
 
     #[test]
     fn thunder_cue_pick_rerolls_while_the_slot_is_playing() {
-        // `LegacySoundPlayer.cs:456-464`: every draw lands on a playing slot
+        // `LegacySoundPlayer.cs:456-468`: every draw lands on a playing slot
         // for the first four re-rolls, then the engine frees up — the pick
         // takes the fifth draw's slot. 1 initial + 4 re-rolls + the pitch.
         let mut state = Rolls::new();
@@ -2828,7 +2835,7 @@ mod tests {
         assert_eq!(state.calls, 6, "1 initial + 4 re-rolls + the pitch");
         // All six slots busy for the whole loop: the pick stops after the
         // six re-rolls (1 + 6 slot draws) and steals the last pick's slot
-        // (`:466-467`'s Stop()), then still draws the pitch.
+        // (`:469-472`'s Stop()), then still draws the pitch.
         let mut state = Rolls::new();
         let (cue, picked, _) = thunder_cue_pick(
             &mut signed_roll(&mut state, &|lo, hi, call| {
@@ -2846,7 +2853,7 @@ mod tests {
         // a19-asound-tests-1-13 — drive ALL six merge kinds, not just the
         // lava-water / shimmer-water pair: the three `Liquids*` rows ride
         // the trackable type 42 (3 variations, volume 1, no legacy pitch
-        // roll, `SoundID.cs:1600-1602`), the three shimmer arms share
+        // roll, `SoundID.cs:848-852`), the three shimmer arms share
         // `PlaySound(19, x, y, Style 4)` → `SoundSplash[4]` with volume
         // ×0.75 and `Next(-20, 1)` (`LegacySoundPlayer.cs:871-884`).
         for (event, cue) in [
@@ -2881,9 +2888,9 @@ mod tests {
         // Case 44 is pinned by `w4_c10_the_quack_and_cry_voices_draw_in_order`
         // (a19-asound-tests-1-11: one witness, not two).
 
-        // Case 46 (`:1063-1076`): the 110/111 guards return null; then the
+        // Case 46 (`:1071-1097`): the 110/111 guards return null; then the
         // slot draw, the rare `Next(300)` swap (`Next(3) == 0 → 114`) and
-        // the pitch — four draws in the C#'s order when the swap fires.
+        // the pitch — five draws in the C#'s order when the swap fires.
         let mut state = Rolls::new();
         assert!(
             critter_legacy_voice(46, 1, &mut signed_roll(&mut state, &|_, _, _| Some(0)), &|s| {
@@ -2905,7 +2912,7 @@ mod tests {
                 _ => Some(-10), // the pitch
             }),
             // The guards run before the pick: a busy 110 or 111 blocks the
-            // cue outright (`:1064-1069`) — the first block pins that. Here
+            // cue outright (`:1072-1079`) — the first block pins that. Here
             // both are free.
             &|_| false,
         )
@@ -2915,7 +2922,7 @@ mod tests {
         assert_eq!(voice.volume_mult, 0.9);
         assert_eq!(state.calls, 5, "slot + Next(300) + Next(3) + Next(2) + pitch");
 
-        // Case 32 (`:1133-1143`): the Style is the slot, behind the guard;
+        // Case 32 (`:1140-1150`): the Style is the slot, behind the guard;
         // ×0.15, `Next(-70, 26)`.
         let mut state = Rolls::new();
         assert!(
@@ -2945,7 +2952,7 @@ mod tests {
         assert!((voice.pitch - 0.25).abs() < 1e-6);
         assert_eq!(state.calls, 1);
 
-        // Case 30 (`:1099-1124`): `Next(10, 12)` without the rare arm keeps
+        // Case 30 (`:1109-1131`): `Next(10, 12)` without the rare arm keeps
         // the `Next(-70, 1)` pitch; ×0.75.
         let mut state = Rolls::new();
         let voice = critter_legacy_voice(
@@ -2964,7 +2971,7 @@ mod tests {
         assert_eq!(voice.volume_mult, 0.75);
         assert!((voice.pitch + 0.7).abs() < 1e-6);
 
-        // Case 33 (`:1200-1213`): slot 15 behind the guard; ×0.2,
+        // Case 33 (`:1207-1218`): slot 15 behind the guard; ×0.2,
         // `Next(-10, 31)`.
         let mut state = Rolls::new();
         let voice = critter_legacy_voice(
@@ -3145,8 +3152,8 @@ mod tests {
     }
 
     /// W4-c10 sweep — the waterfowl voice arms: case 30 (the duck
-    /// quack, `LegacySoundPlayer.cs:1099-1124`) and case 44 (the
-    /// seagull cry, `:1051-1062`) resolve the zombie bank in the C#
+    /// quack, `LegacySoundPlayer.cs:1109-1131`) and case 44 (the
+    /// seagull cry, `:1051-1058`) resolve the zombie bank in the C#
     /// draw order. Case 30: `Next(10, 12)` slot, `Next(300)` rare
     /// re-target (the playing guard on 12 blocks BEFORE any further
     /// draw), the pitch range splits on the re-target.
@@ -3168,7 +3175,7 @@ mod tests {
         assert_eq!(voice.slot, 10);
         assert_eq!(voice.asset, "Zombie_10");
         assert_eq!(voice.volume_mult, 0.75);
-        // `:1117` — `(float)Next(-70, 1) * 0.01f`: f32 multiply, not /100.
+        // `:1124` — `(float)Next(-70, 1) * 0.01f`: f32 multiply, not /100.
         assert_eq!(voice.pitch, -40.0f32 * 0.01);
         assert_eq!(state.calls, 3, "slot + Next(300) + pitch");
         // Case 30 re-target: Next(300) == 0, slot 12 free → the pitch
@@ -3447,6 +3454,30 @@ mod tests {
     #[test]
     fn s1_e_21e_the_moan_arms_roll_in_the_c_order() {
         use tr_core::UnifiedRandom;
+        // The play stand-in consumes the legacy case's own draws on the
+        // passed stream, like `Audio::play_fighter_moan` (every playing
+        // guard is free headless): case 14 default `Next(3)` (`:817`),
+        // styles 489/586 `Next(21, 24)` (`:808`), case 26 `Next(3, 5)` +
+        // `Next(-10, 11)` (`:971`/`:975`), case 29 `Next(-10, 11)` (`:1048`).
+        fn record(plays: &mut Vec<(u32, i32)>, c: u32, s: i32, r: &mut tr_core::UnifiedRandom) {
+            plays.push((c, s));
+            match c {
+                14 if s == 489 || s == 586 => {
+                    let _ = r.next_range(21, 24);
+                }
+                14 => {
+                    let _ = r.next_max(3);
+                }
+                26 => {
+                    let _ = r.next_range(3, 5);
+                    let _ = r.next_range(-10, 11);
+                }
+                29 => {
+                    let _ = r.next_range(-10, 11);
+                }
+                _ => {}
+            }
+        }
         // Seed 1: `Next(1000)` fails — the zombie's arm consumes exactly
         // one draw and plays nothing.
         let mut rng = UnifiedRandom::new(1);
@@ -3463,8 +3494,11 @@ mod tests {
         let mut rng = UnifiedRandom::new(146);
         let mut witness = UnifiedRandom::new(146);
         let _ = witness.next_max(1000);
+        let _ = witness.next_max(3); // the case-14 default slot draw
         let mut plays: Vec<(u32, i32)> = Vec::new();
-        fighter_ambient_moans(3, 0.0, true, 0.0, &mut rng, &mut |c, s, _| plays.push((c, s)));
+        fighter_ambient_moans(3, 0.0, true, 0.0, &mut rng, &mut |c, s, r| {
+            record(&mut plays, c, s, r)
+        });
         assert_eq!(plays, vec![(14, 1)]);
         assert_eq!(rng.peek(), witness.peek());
 
@@ -3474,9 +3508,10 @@ mod tests {
             let mut rng = UnifiedRandom::new(146);
             let mut witness = UnifiedRandom::new(146);
             let _ = witness.next_max(800);
+            let _ = witness.next_range(21, 24); // the case-14 489/586 slot draw
             let mut plays: Vec<(u32, i32)> = Vec::new();
-            fighter_ambient_moans(npc_type, 0.0, true, 0.0, &mut rng, &mut |c, s, _| {
-                plays.push((c, s))
+            fighter_ambient_moans(npc_type, 0.0, true, 0.0, &mut rng, &mut |c, s, r| {
+                record(&mut plays, c, s, r)
             });
             assert_eq!(plays, vec![(14, npc_type)]);
             assert_eq!(rng.peek(), witness.peek());
@@ -3487,9 +3522,11 @@ mod tests {
             let mut rng = UnifiedRandom::new(146);
             let mut witness = UnifiedRandom::new(146);
             let _ = witness.next_max(500);
+            let _ = witness.next_range(3, 5); // the case-26 slot draw
+            let _ = witness.next_range(-10, 11); // the case-26 pitch draw
             let mut plays: Vec<(u32, i32)> = Vec::new();
-            fighter_ambient_moans(npc_type, 0.0, true, 0.0, &mut rng, &mut |c, s, _| {
-                plays.push((c, s))
+            fighter_ambient_moans(npc_type, 0.0, true, 0.0, &mut rng, &mut |c, s, r| {
+                record(&mut plays, c, s, r)
             });
             assert_eq!(plays, vec![(26, 1)], "type {npc_type}");
             assert_eq!(rng.peek(), witness.peek());
@@ -3501,9 +3538,10 @@ mod tests {
             let mut rng = UnifiedRandom::new(146);
             let mut witness = UnifiedRandom::new(146);
             let _ = witness.next_max(500);
+            let _ = witness.next_range(-10, 11); // the case-29 pitch draw
             let mut plays: Vec<(u32, i32)> = Vec::new();
-            fighter_ambient_moans(npc_type, 0.0, true, 0.0, &mut rng, &mut |c, s, _| {
-                plays.push((c, s))
+            fighter_ambient_moans(npc_type, 0.0, true, 0.0, &mut rng, &mut |c, s, r| {
+                record(&mut plays, c, s, r)
             });
             assert_eq!(plays, vec![(29, style)], "type {npc_type}");
             assert_eq!(rng.peek(), witness.peek());
@@ -3515,9 +3553,10 @@ mod tests {
             let mut rng = UnifiedRandom::new(146);
             let mut witness = UnifiedRandom::new(146);
             let _ = witness.next_max(1000);
+            let _ = witness.next_max(3); // the case-14 default slot draw
             let mut plays: Vec<(u32, i32)> = Vec::new();
-            fighter_ambient_moans(npc_type, 0.0, true, 0.0, &mut rng, &mut |c, s, _| {
-                plays.push((c, s))
+            fighter_ambient_moans(npc_type, 0.0, true, 0.0, &mut rng, &mut |c, s, r| {
+                record(&mut plays, c, s, r)
             });
             assert_eq!(plays, vec![(14, 1)], "type {npc_type}");
             assert_eq!(rng.peek(), witness.peek());
@@ -3525,13 +3564,19 @@ mod tests {
 
         // The type-162 Frankenstein matches BOTH the zombie-family 1000
         // arm AND its own 500 arm — the arms are NOT else-chained. Seed
-        // 34995 hits 0 on both: two plays, two rolls, in the C#'s order.
-        let mut rng = UnifiedRandom::new(34995);
-        let mut witness = UnifiedRandom::new(34995);
+        // 104314 hits 0 on both: the arm rolls and the plays' own draws
+        // interleave exactly as in C# — `Next(1000)`, the case-14
+        // `Next(3)`, `Next(500)`, the case-29 `Next(-10, 11)`.
+        let mut rng = UnifiedRandom::new(104314);
+        let mut witness = UnifiedRandom::new(104314);
         let _ = witness.next_max(1000);
+        let _ = witness.next_max(3); // the case-14 default slot draw
         let _ = witness.next_max(500);
+        let _ = witness.next_range(-10, 11); // the case-29 pitch draw
         let mut plays: Vec<(u32, i32)> = Vec::new();
-        fighter_ambient_moans(162, 0.0, true, 0.0, &mut rng, &mut |c, s, _| plays.push((c, s)));
+        fighter_ambient_moans(162, 0.0, true, 0.0, &mut rng, &mut |c, s, r| {
+            record(&mut plays, c, s, r)
+        });
         assert_eq!(plays, vec![(14, 1), (29, 6)]);
         assert_eq!(rng.peek(), witness.peek(), "both arms' rolls consumed");
         // Seed 580: the first arm fails, the second hits — the failed roll
@@ -3540,8 +3585,11 @@ mod tests {
         let mut witness = UnifiedRandom::new(580);
         let _ = witness.next_max(1000);
         let _ = witness.next_max(500);
+        let _ = witness.next_range(-10, 11); // the case-29 pitch draw
         let mut plays: Vec<(u32, i32)> = Vec::new();
-        fighter_ambient_moans(162, 0.0, true, 0.0, &mut rng, &mut |c, s, _| plays.push((c, s)));
+        fighter_ambient_moans(162, 0.0, true, 0.0, &mut rng, &mut |c, s, r| {
+            record(&mut plays, c, s, r)
+        });
         assert_eq!(plays, vec![(29, 6)]);
         assert_eq!(rng.peek(), witness.peek());
 
@@ -3575,12 +3623,12 @@ mod tests {
         assert_eq!(rng.peek(), peek);
     }
 
-    /// S1-D-3z — the fifteen zombie variants (the ten wave-A kinds + the
+    /// S1-D-3z — the sixteen zombie variants (the eleven wave-A kinds + the
     /// five holiday kinds) are plain `update_zombie` walkers: their `ai[3]`
     /// is free for the idle counter (`fighter_walker_kind`) and the holiday
     /// types 319-321/331-332 sit in the C#'s zombie-family 1000-roll moan
-    /// arm (`NPC.cs:58018`), consuming exactly ONE draw per qualifying
-    /// tick on the caller stream.
+    /// arm (`NPC.cs:58018`), consuming one gate roll per qualifying tick
+    /// on the caller stream plus the case-14 `Next(3)` slot draw on a hit.
     #[test]
     fn s1_d_3z_the_zombie_variants_are_walker_kinds_and_moan_once() {
         use crate::npc::NpcKind;
@@ -3605,18 +3653,21 @@ mod tests {
         ] {
             assert!(fighter_walker_kind(kind), "{kind:?} is a plain walker");
         }
-        // Each holiday type draws the family's one `Next(1000)` (seed 146
-        // hits 0 → case 14 style 1; seed 1 fails → still one draw).
+        // Each holiday type draws the family's `Next(1000)` gate roll
+        // (seed 146 hits 0 → case 14 style 1, whose own `Next(3)` slot draw
+        // rides the play; seed 1 fails → still one draw).
         for npc_type in [319, 320, 321, 331, 332] {
             let mut rng = UnifiedRandom::new(146);
             let mut witness = UnifiedRandom::new(146);
             let _ = witness.next_max(1000);
+            let _ = witness.next_max(3); // the case-14 default slot draw
             let mut plays: Vec<(u32, i32)> = Vec::new();
-            fighter_ambient_moans(npc_type, 0.0, true, 0.0, &mut rng, &mut |c, s, _| {
-                plays.push((c, s))
+            fighter_ambient_moans(npc_type, 0.0, true, 0.0, &mut rng, &mut |c, s, r| {
+                plays.push((c, s));
+                let _ = r.next_max(3); // the case-14 default slot draw
             });
             assert_eq!(plays, vec![(14, 1)], "type {npc_type}");
-            assert_eq!(rng.peek(), witness.peek(), "type {npc_type}: one roll");
+            assert_eq!(rng.peek(), witness.peek(), "type {npc_type}: gate + slot");
 
             let mut rng = UnifiedRandom::new(1);
             let mut witness = UnifiedRandom::new(1);
@@ -3660,7 +3711,7 @@ mod tests {
 
     /// S1-E-21e — `fighter_not_discouraged`'s table
     /// (`NPC.cs:60995-61025`): the `:60997` condition, the switch's
-    /// case-list / critter-set default and the `:60329` early-exit tail.
+    /// case-list / critter-set default and the `:61024` early-exit tail.
     /// The excluded moan types are NOT discouraged even by day above the
     /// surface — the Lead-review witness.
     #[test]
@@ -3713,7 +3764,7 @@ mod tests {
         assert!(fighter_not_discouraged(411, 100.0, 800.0, false, true, false, false, false, 0, false, 50.0, 0.0)); // < 90
         assert!(!fighter_not_discouraged(411, 100.0, 800.0, false, true, false, false, false, 0, false, 100.0, 0.0)); // in-band
         // The switch's default: a critter-set member returns TRUE by day
-        // (`NPCID.cs:10436`), the case-listed and 528-532 types break to
+        // (`NPCID.cs:4781`), the case-listed and 528-532 types break to
         // the tail's TRUE.
         assert!(gate(299, true), "the critter set returns true");
         assert!(gate(425, true), "the case list breaks to true");
@@ -4242,8 +4293,15 @@ mod tests {
                     &mut |style, r| {
                         plays.push(style);
                         // The case-19 pitch draw rides the same stream
-                        // after the burst (the caller's play contract).
-                        let _ = r.next_range(-10, 11);
+                        // after the burst (the caller's play contract):
+                        // styles 4/5 (shimmer) draw `Next(-20, 1)`
+                        // (`LegacySoundPlayer.cs:884`), the rest
+                        // `Next(-10, 11)` (`:888`).
+                        let _ = if style == 4 || style == 5 {
+                            r.next_range(-20, 1)
+                        } else {
+                            r.next_range(-10, 11)
+                        };
                     },
                 );
             }
@@ -4300,7 +4358,11 @@ mod tests {
                     });
                 }
             }
-            let _ = witness.next_range(-10, 11);
+            let _ = if style == 4 || style == 5 {
+                witness.next_range(-20, 1) // the case-19 shimmer pitch
+            } else {
+                witness.next_range(-10, 11) // the case-19 default pitch
+            };
             if shimmer_col {
                 for (i, want) in colors.iter().enumerate() {
                     assert_eq!(pool.slot(i).color, *want, "{label}: particle {i} colour");

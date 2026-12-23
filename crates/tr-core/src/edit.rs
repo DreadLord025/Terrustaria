@@ -73,10 +73,11 @@ mod shift;
 // 52127`/`:52254-52307`), the `HitWireSingle` arms `Wiring.cs:1440-1460` call.
 pub use shift::{shift_tall_gate as shift_tall_gate_wired, shift_trapdoor as shift_trapdoor_wired};
 pub(crate) use kill::{
-    remove_tile, solid_tile2, solid_tile_allow_bottom_slope, solid_tile_allow_left_slope,
-    solid_tile_allow_right_slope, solid_tile_allow_top_slope, square_tile_frame_gen,
-    square_tile_frame_gen_legacy, square_tile_frame_gen_legacy_runtime, tile_frame_at,
-    tile_frame_at_gen, tile_frame_gen_legacy,
+    generating_or_loading_frame, remove_tile, solid_tile2, solid_tile_allow_bottom_slope,
+    solid_tile_allow_left_slope, solid_tile_allow_right_slope, solid_tile_allow_top_slope,
+    square_tile_frame_gen, square_tile_frame_gen_legacy, square_tile_frame_gen_legacy_runtime,
+    square_tile_frame_gen_worldgen, tile_frame_at, tile_frame_at_gen, tile_frame_at_reset,
+    tile_frame_gen_legacy,
 };
 
 /// `WallID.UnbreakableBlockWall` / `WallID.Count - 1` region used by the dungeon

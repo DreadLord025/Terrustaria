@@ -125,6 +125,10 @@ pub(crate) struct LayerFrame<'a> {
     /// entity arms, `Main.cs:63265-63305`); the tile-target callbacks never
     /// draw them (the `TileFilter` halves gate them out).
     pub player: Option<&'a crate::player::Player>,
+    /// `Main.LocalPlayer.Center.X` (the UNFILTERED local player, `None` only
+    /// when absent): `TileDrawing.cs:5194` (case 579) reads it even while the
+    /// entity player is dead (`player` above is filtered `!dead`, c5263).
+    pub local_player_center_x: Option<f32>,
     pub player_assets: &'a PlayerAssets,
     pub held: Option<(u16, f32, u16)>,
     pub armor: ArmorKinds,
@@ -804,6 +808,7 @@ fn draw_tile_pass(
         frame.noir_opacity,
         frame.net_mode,
         frame.my_player,
+        frame.local_player_center_x,
     )
 }
 

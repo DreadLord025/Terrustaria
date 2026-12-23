@@ -578,7 +578,7 @@ mod tests {
         }
     }
 
-    // `NPC.cs:13444-13456` — the SetDefaults AI inputs the state carries.
+    // `NPC.cs:13484-13496` — the SetDefaults AI inputs the state carries.
     #[test]
     fn elf_archer_defaults_match_the_set_defaults_row() {
         let s = FrostMobBState::elf_archer(1000.0, 600.0);
@@ -588,9 +588,9 @@ mod tests {
         assert_eq!(ELF_ARCHER_AI_STYLE, 3);
     }
 
-    // ---- the aggression entry (NPC.cs:59634-59714) ----
+    // ---- the aggression entry (NPC.cs:60326-60406) ----
 
-    /// `:59680-59688` — a grounded idle archer with LOS inside 700px
+    /// `:60344-60403` (jitter `:60344-60345`, gate `:60372`) — a grounded idle archer with LOS inside 700px
     /// stops: vx halves, ai[1] = 110, ai[2] = the octant (3 for the flat
     /// right aim). Two draws consumed, in X-then-Y order.
     #[test]
@@ -616,7 +616,7 @@ mod tests {
         }
     }
 
-    /// `:59634` — airborne / timers / dead player block the entry and
+    /// `:60326` — airborne / timers / dead player block the entry and
     /// draw NOTHING (the walk arm still runs).
     #[test]
     fn entry_gates_draw_nothing_when_blocked() {
@@ -645,7 +645,7 @@ mod tests {
         }
     }
 
-    /// `:59641-59644` — the stealth/swing refusal: a fully idle player
+    /// `:60333-60336` — the stealth/swing refusal: a fully idle player
     /// (stealth == 0 AND itemAnimation == 0) is not engaged — no stop,
     /// no draws. Either field non-zero re-opens the gate.
     #[test]
@@ -669,7 +669,7 @@ mod tests {
         assert_eq!(s.ai[1], 110.0);
     }
 
-    /// `:59652-59680` — the two jitter draws fire BEFORE the range gate:
+    /// `:60344-60372` — the two jitter draws fire BEFORE the range gate:
     /// a gate-passing entry beyond 700px still consumes them but never
     /// stops.
     #[test]
@@ -690,7 +690,7 @@ mod tests {
         }
     }
 
-    // ---- the fire tick (NPC.cs:59202-59618) ----
+    // ---- the fire tick (NPC.cs:59893-60310) ----
 
     /// The RNG WITNESS: at ai[1] == 55 the fire draws exactly two
     /// Next(-40, 41) (X then Y) and the shot is the exact composition —
@@ -702,7 +702,7 @@ mod tests {
         let w = air();
         let mut s = FrostMobBState::elf_archer(1000.0, 600.0);
         s.ai[2] = 3.0;
-        s.ai[1] = 56.0; // the :59088 decrement lands on 55
+        s.ai[1] = 56.0; // the :59776-59779 decrement lands on 55
         let t = target(1300.0, 600.0);
         let mut rng = UnifiedRandom::new(12345);
         let mut shots = Vec::new();
@@ -732,7 +732,7 @@ mod tests {
                 damage: 45,
             }
         );
-        // `:59595-59617` — the octant re-pick on the fired velocity.
+        // `:60287-60309` — the octant re-pick on the fired velocity.
         assert_eq!(s.ai[2], aim_octant(ax, ay));
         // Stream alignment: the next draws match the replay's continuation.
         for _ in 0..8 {
@@ -742,7 +742,7 @@ mod tests {
 
     /// The other half of the witness: a stopped tick that is NOT the
     /// fire tick consumes ZERO draws and only runs the stop damp +
-    /// sprite mirror (`:59626-59627`).
+    /// sprite mirror (`:60318-60319`).
     #[test]
     fn stopped_non_fire_ticks_leave_the_stream_untouched() {
         let w = air();
@@ -765,7 +765,7 @@ mod tests {
         }
     }
 
-    /// `:59619-59623` — going airborne mid-stop wakes the archer
+    /// `:60311-60315` — going airborne mid-stop wakes the archer
     /// (ai[2] = ai[1] = 0) with no draws; the walk arm then runs.
     #[test]
     fn airborne_wakes_the_stop() {
@@ -785,7 +785,7 @@ mod tests {
         }
     }
 
-    /// `:59091-59097` — the justHit interrupt drops ai[1] to 30 (below
+    /// `:59781-59787` — the justHit interrupt drops ai[1] to 30 (below
     /// the fire tick 55) and clears the octant: no shot can leak, and
     /// the grounded archer re-enters on the SAME tick (ai[1] <= 0 fails
     /// — 30 > 0 — so it walks instead; the entry resumes 30 ticks later).
@@ -807,7 +807,7 @@ mod tests {
         }
     }
 
-    /// `:59197-59201` — Confused zeroes both timers before the stopped
+    /// `:59888-59892` — Confused zeroes both timers before the stopped
     /// arm; the grounded archer then re-enters the same tick (the entry
     /// gates pass), drawing the entry's two — never the fire's.
     #[test]
@@ -860,7 +860,7 @@ mod tests {
         }
         assert_eq!(s.ai[1], 1.0);
         assert_eq!(shots.len(), 1);
-        // Tick 111: the decrement hits 0 → the wake (`:59619-59623`),
+        // Tick 111: the decrement hits 0 → the wake (`:60311-60315`),
         // then the entry re-latches on the SAME tick (grounded, gates
         // pass) — the C# has no gap between the cycles.
         elf_archer_ai(&mut s, &w, &t, ArcherTick::default(), &mut rng, &mut shots);
@@ -876,11 +876,11 @@ mod tests {
         }
     }
 
-    // ---- the walk arm (NPC.cs:59715-59791) ----
+    // ---- the walk arm (NPC.cs:60407-60483) ----
 
-    /// `:59717-59719` + `:59775-59790` — the cap-1 walk with the 0.07
+    /// `:60409-60411` + `:60467-60482` — the cap-1 walk with the 0.07
     /// accel (the defaults, NOT the sibling walker table's rows — 350 is
-    /// excluded from that walker by `:58322`).
+    /// excluded from that walker by `:59001`).
     #[test]
     fn walk_accelerates_to_the_default_cap() {
         let w = air();
@@ -905,7 +905,7 @@ mod tests {
         assert_eq!(s3.vx, -0.07);
     }
 
-    /// `:59768-59774` — the over-cap brake damps BOTH components ×0.8
+    /// `:60460-60466` — the over-cap brake damps BOTH components ×0.8
     /// when grounded; airborne it does not fire (and the accel arms are
     /// skipped — the velocity is untouched).
     #[test]

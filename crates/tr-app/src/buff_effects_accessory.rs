@@ -1243,6 +1243,12 @@ mod tests {
     /// c0494 — `Player.cs:36103-36105` + `:11357`: the Red's-armor check
     /// reads the DISPLAYED head/body/legs trio (effective social slot when
     /// worn, else the functional slot), not the functional column alone.
+    /// c4361 — the displayed trio is the one `PlayerFrame` rewrites before
+    /// `UpdateBuffs` reads it: the werewolf (38/21/20, `:36233-36247`),
+    /// merman (39/22/21, `:36249-36270`) looks and an `OverrideHelmet` face
+    /// (`head = -1`, `:36310-36316`) break the Red's set, so the buff keeps
+    /// its own fairy (the port applies those look overrides inline instead of
+    /// a one-tick-stale cache; `SetMatch` has no port table).
     #[test]
     fn c0494_fairy_check_reads_the_displayed_armor_trio() {
         // Social Red's set (10..12 → texture ids 45/26/25) over a non-Red
@@ -1275,5 +1281,24 @@ mod tests {
         assert!(p.pet_flags[87], "hidden functional Red set is not displayed");
         assert!(pool.slots().iter().any(|s| s.active && s.kind == 87));
         assert!(!p.pet_flags[72]);
+        // c4361 — the displayed trio is what `PlayerFrame` leaves behind
+        // (`:36233-36270`, `:36310-36316`): werewolf 38/21/20, merman
+        // 39/22/21 and a face 2 (`OverrideHelmet`) head = -1 all miss the
+        // 45/26/25 Red's set, so buff 102 spawns its own green fairy 87.
+        for (wolf, merman, face) in [(true, false, 0i16), (false, true, 0), (false, false, 2)] {
+            let mut p = player();
+            let mut pool = ProjectilePool::default();
+            p.equipped[0] = 666;
+            p.equipped[1] = 667;
+            p.equipped[2] = 668;
+            p.were_wolf = wolf;
+            p.merman = merman;
+            p.face = face;
+            p.buffs.add_buff(102, 60);
+            run(&mut p, &mut pool, &[], &mut NoTrigger);
+            assert!(p.pet_flags[87], "wolf={wolf} merman={merman} face={face}");
+            assert!(!p.pet_flags[72]);
+            assert!(pool.slots().iter().any(|s| s.active && s.kind == 87));
+        }
     }
 }

@@ -320,9 +320,11 @@ mod tests {
     use crate::app::flow::front_flow_tests::flow_app;
     use crate::player::Player;
     use crate::registry;
+    use glam::Vec2;
     use tr_core::World;
 
     const ONE_TICK_SECS: f32 = 1.0 / 60.0;
+    const SCREEN: Vec2 = Vec2::new(1280.0, 720.0);
 
     /// The life_fruit.rs rig convention: the crystal selected, audio
     /// MUTED (the sound draws are audio-only; muting keeps the RNG
@@ -364,6 +366,28 @@ mod tests {
         app.swing = (app.swing - ONE_TICK_SECS).max(0.0);
         app.item_time = (app.item_time - ONE_TICK_SECS).max(0.0);
         life_crystal_item_check(app, false);
+    }
+
+    /// `rig` placed for the LIVE seam (`update_editing`, the `powerups.rs`
+    /// witness convention): the player at the cursor cell's centre, the
+    /// pointer on empty screen, one released idle frame armed.
+    fn live_rig(kind: u16, count: u32, life_max: i32) -> App {
+        let mut app = rig(kind, count, life_max);
+        {
+            let p = app.player.as_mut().unwrap();
+            p.x = 4.0 * tr_core::TILE_PX;
+            p.y = 4.0 * tr_core::TILE_PX;
+        }
+        app.camera = Vec2::new(4.0 * tr_core::TILE_PX + 8.0, 4.0 * tr_core::TILE_PX + 8.0);
+        app.mouse_pos = Vec2::new(640.0, 360.0);
+        app.mine_down = false;
+        app.mine_prev_down = false;
+        app.mine_released = true;
+        app
+    }
+
+    fn live_tick(app: &mut App) {
+        crate::world_sim::editing::update_editing(app, ONE_TICK_SECS, SCREEN);
     }
 
     /// `:45308-45313`: at the fresh 100 cap the crystal grants +20 to
@@ -647,18 +671,12 @@ mod tests {
         let saved = crate::persist::load(&path).expect("the v7 superset sidecar");
         assert_eq!(saved.life_max, Some((120, 120)), "the permanent +20 saved");
         assert_eq!(saved.mana_max, Some((20, 20)), "the fresh mana pair saved");
-        // The loader's apply order (app/mod.rs): maxima first, THEN the
-        // hp clamp.
+        // p02510 c5119 — the REAL loader apply (`App::new` → the shared
+        // `crate::app::apply_saved_permanent_maxima`): maxima first, THEN
+        // the hp clamp, never a hand-rolled copy.
         let mut fresh = Player::spawn(&app.world);
-        if let Some((base, effective)) = saved.life_max {
-            fresh.life_max_base = base;
-            fresh.max_hp = effective;
-        }
-        if let Some((base, effective)) = saved.mana_max {
-            fresh.mana_max_base = base;
-            fresh.mana_max = effective;
-        }
-        fresh.hp = saved.hp.clamp(1, fresh.max_hp);
+        crate::app::apply_saved_permanent_maxima(&mut fresh, &saved);
+        fresh.hp = saved.hp.clamp(0, fresh.max_hp.max(1));
         assert_eq!(fresh.life_max_base, 120);
         assert_eq!(fresh.mana_max_base, 20);
         // The reloaded gate still fires: 120 < 400.

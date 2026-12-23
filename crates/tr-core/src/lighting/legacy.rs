@@ -1924,8 +1924,8 @@ mod tests {
 
     /// BUG-27: `Main.tileNoSunLight` starts TRUE for every `Main.tileSolid`
     /// type at the `Main.cs:8673-8681` sweep before the post-sweep clears.
-    /// The generated `TILE_NO_SUN_LIGHT` carries only the override lines, so
-    /// `tile_light::tile_no_sun_light` adds the final `TILE_SOLID` base;
+    /// The generated `TILE_NO_SUN_LIGHT` carries that final set, and
+    /// `tile_light::tile_no_sun_light` returns the same predicate;
     /// otherwise a buried sand cell (and every above-surface block) takes full
     /// sky light and draws glaring white in White/Retro/Trippy while Color
     /// draws it dark.
@@ -1946,12 +1946,12 @@ mod tests {
             "sand is a solid tile"
         );
         assert!(
-            !crate::tiledata::TILE_NO_SUN_LIGHT.has(53),
-            "the raw table omits the solid sweep (the data gap this guards)"
+            crate::tiledata::TILE_NO_SUN_LIGHT.has(53),
+            "the generated table carries the solid sweep"
         );
         assert!(
             tile_light::tile_no_sun_light(53),
-            "the effective table restores the solid base"
+            "the effective table matches the generated one"
         );
         let mut engine = LegacyLighting::new(LightMode::White);
         let (pos, size) = camera();

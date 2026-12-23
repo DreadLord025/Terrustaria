@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use anyhow::{Context, Result};
 
-use super::format::{format_net_double, is_net_word_char};
+use super::format::{format_net_double_invariant, is_net_word_char};
 use super::{GameCulture, LanguageManager, LocalizedText};
 
 impl LanguageManager {
@@ -76,7 +76,7 @@ fn number_to_net_string(n: &serde_json::Number) -> String {
         return u.to_string();
     }
     match n.as_f64() {
-        Some(f) => format_net_double(f),
+        Some(f) => format_net_double_invariant(f),
         None => n.to_string(),
     }
 }

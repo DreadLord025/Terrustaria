@@ -264,14 +264,15 @@ pub(crate) fn grant_ammo_mastery(
 pub(crate) fn grant_mechanical_accs(
     p: &mut Player,
     inventory: &[ItemSlot],
+    coins: &[ItemSlot],
+    ammo: &[ItemSlot],
     armor: &[ItemSlot; ARMOR],
     held_kind: u16,
 ) {
     // The inventory scan (`UpdateEquips`, `Player.cs:12983-12997`): the port's
     // 50-slot grid plus the coin/ammo rows the C# keeps in the same 58-slot
-    // array. The caller hands the grid; the coin/ammo rows carry no mech
-    // accessory, so the grid scan is the whole reachable set.
-    for slot in inventory {
+    // array (c26645 — the C# loop walks all 58 slots).
+    for slot in inventory.iter().chain(coins).chain(ammo) {
         refresh_mechanical_acc_from_item_type(p, slot.kind);
     }
     // c2852 — `Player.cs:12993-12996` + `:13014-13025`: while the Void Bag
@@ -1919,7 +1920,11 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
         // far-placement tile-range toggle (`:18916-18928`). Same dead/ghost
         // gate as the block above (`:25672` after the early returns).
         if !p.dead && !p.ghost {
-            p.creative_god_mode = power_god_mode || p.debug_god_mode;
+            // `Player.cs:18890` clears and `:25674-25677` re-reads only the
+            // journey `GodmodePower`: the C# has no debug god flag, so the
+            // port-only `debug_god_mode` stays separate and is ORed at the
+            // individual god-mode gates.
+            p.creative_god_mode = power_god_mode;
             p.far_placement_range = power_far_placement && journey_mode;
         }
         // The `Player.SceneMetrics` snapshot (`Main.SceneMetrics` is the
@@ -2918,6 +2923,14 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     pending_inventory_actions: !app.mouse_item.is_air()
                         || app.fake_cursor.item_type() != 0,
                     mouse_has_football: app.mouse_item.kind == 4743,
+                    // c26645 — the coin/ammo rows (C# inventory[50..58]) of the
+                    // UpdateEquips 58-slot Football scan.
+                    coins_ammo_has_football: app
+                        .equip
+                        .coins
+                        .iter()
+                        .chain(app.equip.ammo.iter())
+                        .any(|s| s.kind == 4743),
                 }),
                 // `PlayerFrame` (`Player.cs:28499`) is deferred to
                 // `update_player_frames` after the ItemCheck port.
@@ -3335,6 +3348,8 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             grant_mechanical_accs(
                 p,
                 &app.inventory,
+                &app.equip.coins,
+                &app.equip.ammo,
                 &app.equip.armor,
                 app.inventory[app.selected].kind,
             );
@@ -3840,22 +3855,19 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             // c26656 — `UpdateManaRegen` (`Player.cs:26179` → `:19664-19670`):
             // the full-bar mana trigger — the unpositioned case-25 chime (no
             // draws), then 5 type-45 dust over the player's box (alpha 255,
-            // `default` colour, the `Next(20, 26) * 0.1` scale draw BEFORE
+            // `default` colour, the `Next(20, 26) * 0.1` scale argument BEFORE
             // each `NewDust`'s internals, noLight + noGravity, velocity
             // halved), all on `UpdatePlayers` (`Main.cs:18034`). C# order:
             // UpdateLifeRegen (`:26161`) → UpdateManaRegen (`:26179`) →
-            // movement (`:26873`), so the drain sits after the e1 regen lanes
-            // and ahead of the step-sound drain (it used to run first, at the
-            // top of the pass).
+            // movement (`:26873`). Audit-4 c19578: the five `Next(20, 26)`
+            // scale draws now run INLINE inside `update_mana_regen` at the C#
+            // point (`Player.cs:19664-19667`, before the rest of
+            // `Player.Update`); this drain replays only the `NewDust` spawns
+            // with the pre-rolled scales and draws no `Next(20, 26)`.
             if p.take_mana_full() {
                 app.audio.play_max_mana_sound();
                 let (pos, w, h) = (glam::Vec2::new(p.x, p.y), crate::player::WIDTH as i32, p.height as i32);
-                for _ in 0..5 {
-                    let scale = app
-                        .rngs
-                        .stream(crate::app::RngKey::UpdatePlayers)
-                        .next_range(20, 26) as f32
-                        * 0.1;
+                for scale in p.pending_mana_full_scales() {
                     let idx = app.dust.new_dust(
                         app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                         &spawn_ctx,
@@ -4571,13 +4583,13 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     app.disco,
                 );
             }
-            // W4-e10 — the hive/honey landing cue (`Player.cs:24004-24007`,
-            // `MakeFloorDust` via `FloorVisuals` `:28481`): the
-            // `SoundID.Item177` style façade at `((int)Center.X,
-            // (int)Bottom.Y)` plays BEFORE the 20-dust `MakeFloorDust` loop
-            // (`:24009-24219`); the case-2 default pitch draw (`Next(-6, 7) *
-            // 0.01`) rides `UpdatePlayers` after the gate.
-            if let Some((sx, sy)) = p.take_honey_land_sound() {
+            // W4-e10 — the Stinky landing cue (`Player.cs:24004-24007`,
+            // `MakeFloorDust` via `FloorVisuals` `:28481`, Poop Block 666 /
+            // Poulder 712): the `SoundID.Item177` style façade at
+            // `((int)Center.X, (int)Bottom.Y)` plays BEFORE the 20-dust
+            // `MakeFloorDust` loop (`:24009-24219`); the case-2 default pitch
+            // draw (`Next(-6, 7) * 0.01`) rides `UpdatePlayers` after the gate.
+            if let Some((sx, sy)) = p.take_stinky_land_sound() {
                 app.audio.play_proj_sound(
                     (2, 177),
                     sx,
@@ -5949,11 +5961,12 @@ mod tests {
         assert_eq!(app.map_style, 1, "0 → 1");
     }
 
-    /// S1-E-34 — the F3 debug god mode rides `debug_god_mode` and the tick
-    /// ORs it into `creative_god_mode`, so `Hurt`'s first gate
-    /// (`Player.cs:38550-38558`) swallows the hit even with the journey power
-    /// off. The two flags stay independent: the power's own toggle still
-    /// drives its own half.
+    /// S1-E-34 — the F3 debug god mode is a PORT-ONLY flag (there is no
+    /// `debugGodMode` in C#): `creative_god_mode` is refreshed solely from the
+    /// Journey `GodmodePower` (`Player.cs:18890` clears, `:25674-25677` sets),
+    /// so with the power off it stays false. The debug flag is ORed at the
+    /// god-mode gates instead (`Hurt` `:38555-38558`, `KillMe`
+    /// `:39188-39191`, `Update_NPCCollision`, the pool refill).
     #[test]
     fn s1_e_34_the_debug_god_mode_swallows_the_hit_with_the_power_off() {
         let mut app = ammo_app();
@@ -5966,19 +5979,27 @@ mod tests {
         tick_ammo(&mut app);
         let p = app.player.as_ref().unwrap();
         assert!(
-            p.creative_god_mode,
-            "the tick ORs the debug flag onto the power flag"
+            !p.creative_god_mode,
+            "C# creativeGodMode comes only from GodmodePower (off here)"
         );
-        assert_eq!(p.hp, p.max_hp, "the pool refill still runs");
+        assert_eq!(p.hp, p.max_hp, "the debug-god pool refill still runs");
         let p = app.player.as_mut().unwrap();
         p.hurt_cd = 0.0;
+        p.immune = false;
         assert!(
             !p.hurt(10, 0.0, &mut tr_core::UnifiedRandom::default(), true),
-            "the god-mode gate swallows the hit"
+            "the separate debug-god gate swallows the hit"
         );
 
-        // Off again: the next tick clears the flag and the hit path is live.
+        // Off again: the hit path is live while creative_god_mode stays false.
         app.player.as_mut().unwrap().debug_god_mode = false;
+        let p = app.player.as_mut().unwrap();
+        p.hurt_cd = 0.0;
+        p.immune = false;
+        assert!(
+            p.hurt(10, 0.0, &mut tr_core::UnifiedRandom::default(), true),
+            "with the debug flag off the hit lands"
+        );
         tick_ammo(&mut app);
         assert!(!app.player.as_ref().unwrap().creative_god_mode);
     }
@@ -6007,7 +6028,7 @@ mod tests {
         let t = app
             .combat_texts
             .iter()
-            .find(|t| t.active)
+            .find(|t| t.active && t.color == crate::combat_text::HEAL_MANA)
             .expect("the HealMana text spawned");
         assert_eq!(t.text, "20");
         assert_eq!(t.color, crate::combat_text::HEAL_MANA);
@@ -6026,21 +6047,45 @@ mod tests {
                 key.name()
             );
         }
-        // A one-shot: the next tick without a new hurt adds no text.
+        // `Player.Hurt` also spawns its own damage text (`:38738`), so both
+        // entries are active; select/count only the HealMana ones.
+        assert_eq!(
+            app.combat_texts
+                .iter()
+                .filter(|t| t.active && t.color == crate::combat_text::HEAL_MANA)
+                .count(),
+            1,
+            "one HealMana entry"
+        );
+        assert!(
+            app.combat_texts.iter().filter(|t| t.active).count() >= 2,
+            "Hurt's HealMana + damage texts both spawned"
+        );
+        // A one-shot: the next tick without a new hurt adds no HealMana text.
+        let active_before = app.combat_texts.iter().filter(|t| t.active).count();
         tick_ammo(&mut app);
         assert_eq!(
-            app.combat_texts.iter().filter(|t| t.active).count(),
+            app.combat_texts
+                .iter()
+                .filter(|t| t.active && t.color == crate::combat_text::HEAL_MANA)
+                .count(),
             1,
             "the queued amount drained exactly once"
         );
+        assert!(
+            app.combat_texts.iter().filter(|t| t.active).count() <= active_before,
+            "no new text spawned on the idle tick"
+        );
     }
 
-    /// W4-d79 — the full-mana refill drain (`Player.cs:19662-19673`): the
-    /// flag4-gated trigger queues at the regen fill; the drain plays the
-    /// unpositioned case-25 chime (draw-free) and rolls EXACTLY the 5×
-    /// `Next(20, 26)` scale + 5×6 `NewDust` draws on `UpdatePlayers`, then
-    /// the tick's own revolver-decay `Next(3)` — the twin replays the whole
-    /// spend. Every other stage stream stays pristine.
+    /// W4-d79 / audit-4 c19578 — the full-mana refill drain
+    /// (`Player.cs:19662-19673`): the flag4-gated trigger rolls the 5×
+    /// `Next(20, 26)` scale draws INLINE inside `update_mana_regen` at the C#
+    /// point (the player tick, before the movement tail); the drain plays the
+    /// unpositioned case-25 chime (draw-free) and runs only the 5×6 `NewDust`
+    /// internals on `UpdatePlayers`, then the tick's own revolver-decay
+    /// `Next(3)` — the twin replays the whole spend. Every other stage stream
+    /// stays pristine.
     #[test]
     fn w4_d79_the_mana_refill_drains_the_chime_and_five_dust_draws() {
         let mut app = ammo_app();
@@ -6061,12 +6106,17 @@ mod tests {
         app.gfx_quality.max_dust_to_draw = 6000;
         let played_before = app.audio.played_count();
         let mut twin = app.rngs.stream(RngKey::UpdatePlayers).clone();
-        // The 5× burst: scale draw FIRST (`:19667`), then the spawn's six
-        // (`Dust.cs:177-182` — pos X/Y, vel X/Y, frame Y, scale jitter);
-        // dust 45 rides no ChildSafety/per-type draw arm.
-        let mut want_scales = Vec::new();
+        // The 5× scales FIRST (the inline `Next(20, 26) * 0.1` draws inside
+        // `update_mana_regen` at the C# `:19665-19667` point), then the drain's
+        // spawns: six `NewDust` internals each (`Dust.cs:177-182` — pos X/Y,
+        // vel X/Y, frame Y, scale jitter); dust 45 rides no ChildSafety /
+        // per-type draw arm.
+        let mut pre_scales = Vec::new();
         for _ in 0..5 {
-            let s = twin.next_range(20, 26) as f32 * 0.1;
+            pre_scales.push(twin.next_range(20, 26) as f32 * 0.1);
+        }
+        let mut want_scales = Vec::new();
+        for s in pre_scales {
             twin.next_max(16); // width 20 − 4
             twin.next_max(38); // height 42 − 4
             twin.next_range(-20, 21);
@@ -6087,7 +6137,7 @@ mod tests {
         assert_eq!(
             *app.rngs.stream(RngKey::UpdatePlayers),
             twin,
-            "exactly the 5×(1+6) burst draws"
+            "exactly the 5 Next(20,26) scales (inline at the C# point) + 5×6 NewDust internals"
         );
         // The five dust-45 slots: alpha 255, noLight/noGravity, ×0.5
         // velocity, the rolled scale factor (`:19667-19670`).
@@ -6180,8 +6230,13 @@ mod tests {
         app.audio.set_listener(l);
         let played_before = app.audio.played_count();
         let mut twin = app.rngs.stream(RngKey::UpdatePlayers).clone();
+        // Audit-4 c19578 — the five `Next(20, 26)` scale draws run INLINE in
+        // `update_mana_regen` at the C# point; the drain then runs the 5×6
+        // `NewDust` internals.
         for _ in 0..5 {
             twin.next_range(20, 26);
+        }
+        for _ in 0..5 {
             twin.next_max(16);
             twin.next_max(38);
             twin.next_range(-20, 21);
@@ -7626,18 +7681,20 @@ mod tests {
         assert_eq!(flagged, no_gravity, "the Next(2) arms landed");
     }
 
-    /// W4-e10 — the hive/honey landing cue (`Player.cs:24004-24007`): a falling
-    /// landing on the Hive 666 queues the `SoundID.Item177` style play BEFORE
+    /// W4-e10 — the Stinky landing cue (`Player.cs:24004-24007`): a falling
+    /// landing on the Poop Block 666 (or Poulder 712; Hive is 225, Honey is
+    /// buff 48 — these tiles grant buff 120 Stinky, `:23908-23911`) queues the
+    /// `SoundID.Item177` style play BEFORE
     /// the 20-dust `MakeFloorDust` loop (`:24009-24219`); the tick draws the
     /// case-2 default pitch (`Next(-6, 7)`) then 20x the NewDust chain
     /// (6 draws) + `Next(4)` (`:24185`) + `Next(3)` (`:24201`), then the
     /// `ItemCheck` non-Revolver decay `Next(3)` (`:43105`). A standing tick
     /// (falling false) stays silent.
     #[test]
-    fn w4_e10_the_hive_landing_plays_item177_once() {
+    fn w4_e10_the_stinky_landing_plays_item177_once() {
         let mut app = flow_app(None, vec![], vec![]);
         app.world = crate::test_world_helpers::ground();
-        // Replace the surface row under the spawn column with Hive 666.
+        // Replace the surface row under the spawn column with Poop Block 666.
         let mut p = Player::spawn(&app.world);
         let col = ((p.x + p.width * 0.5) / 16.0) as i32;
         for tx in (col - 2)..=(col + 2) {
@@ -7647,10 +7704,10 @@ mod tests {
         // Park one tick above the surface with a falling velocity. The
         // landing tick's `Collision.TileCollision` returns the clipped move
         // vector (`Player.cs:23745-23748` `position += velocity`), so the body
-        // snaps to the hive top with the 6-px gap as the velocity residual;
+        // snaps to the Poop Block top with the 6-px gap as the velocity residual;
         // the NEXT tick's zero move settles `vy` and the `velocity.Y == 0f`
         // gate fires `FloorVisuals(falling)` (`Player.cs:28479-28481`) with
-        // the pre-move falling latch (`:28267-28275`). The hive itself zeroes
+        // the pre-move falling latch (`:28267-28275`). The tile itself zeroes
         // the fall-damage counter (`Player.cs:25520-25522`), and the
         // fall_start pin keeps the grace honest.
         p.y = 120.0 * 16.0 - p.height - 6.0;
@@ -7670,8 +7727,8 @@ mod tests {
         app.gfx_quality.max_dust_to_draw = 6000;
         let seed = 0x4849_5645i32;
         *app.rngs.stream(RngKey::UpdatePlayers) = UnifiedRandom::new(seed);
-        // Tick 1: the landing tick — the body reaches the hive top and keeps
-        // the TileCollision gap as its residual velocity; no FloorVisuals
+        // Tick 1: the landing tick — the body reaches the Poop Block top and
+        // keeps the TileCollision gap as its residual velocity; no FloorVisuals
         // yet (`velocity.Y != 0`).
         update_player(&mut app, 1.0 / 60.0);
         {
@@ -7759,9 +7816,13 @@ mod tests {
                 }
             }
             // The bed's bottom cell at (20, 19); the spawn cell (20, 20).
+            // `frame_x: 36` is the C# pair for it: `num36 = myX - frameX/18
+            // + 2 = 20 - 2 + 2 = 20` (`Player.cs:32958-32978`; frame_x 0
+            // would give (22, 20)).
             let bed = w.index(20, 19);
             w.tiles[bed] = Tile {
                 kind: 79,
+                frame_x: 36,
                 frame_y: 18,
                 ..Default::default()
             };
@@ -7916,30 +7977,113 @@ mod tests {
     /// (`Player.cs:32020-32026`): per dust the `Next(10,16) * 0.1` scale
     /// ARGUMENT evaluates before `Dust.NewDust`'s internal rolls, all ten
     /// on the `UpdatePlayers` stream (the ShieldRaise call runs inside
-    /// `Player.Update`). WRITTEN NOT RUN (code-only mode).
+    /// `Player.Update`). The witness pins exactly ten active type-45 dusts
+    /// with the post-arms and the stream twin: the tick's stream equals a
+    /// prefix + 10x(Next(10,16) then the six NewDust draws) + a suffix.
     #[test]
     fn w4_f48_parry_the_ready_burst_draws_scale_then_spawn_per_dust() {
         let mut app = flow_app(None, vec![], vec![]);
+        app.world = crate::test_world_helpers::ground();
         let mut p = Player::spawn(&app.world);
+        // Park on the surface so the tick stands still (the burst anchor then
+        // equals the pre-tick centre), like the floor-dust fixture.
+        p.y = 120.0 * 16.0 - p.height;
+        p.vy = 0.0;
+        p.fall_start = 117;
         // The queue stands in for the zero-cooldown tick (the countdown
         // witness in player.rs pins the arming); the camera parks on the
         // player so the off-screen cull passes.
         p.facing = 1;
         p.shield_parry_cooldown = 1;
-        app.camera = glam::Vec2::new(p.center().0, p.center().1);
+        let (pcx, pcy) = p.center();
+        app.camera = Vec2::new(pcx, pcy);
         app.player = Some(p);
-        let before = app.rngs.stream(RngKey::UpdatePlayers).clone();
+        app.gfx_quality.max_dust_to_draw = 6000;
+        let seed = 0x5041_5252i32;
+        *app.rngs.stream(RngKey::UpdatePlayers) = UnifiedRandom::new(seed);
+        let base = app.rngs.stream(RngKey::UpdatePlayers).clone();
         update_player(&mut app, 1.0 / 60.0);
         let after = app.rngs.stream(RngKey::UpdatePlayers).clone();
-        assert_ne!(before, after, "the burst drew on UpdatePlayers");
-        // The twin: the first draw of the burst chain is the scale roll
-        // `Next(10,16)` — replay it off the pre-burst stream state. The
-        // tick's own player draws precede the burst, so the witness only
-        // pins that the stream MOVED and the first burst draw is a
-        // Next(10,16) (the full replay would need the tick's draw census;
-        // the dust-count + no_light/no_gravity post-arms are the pool's).
-        let active = app.dust.slots().iter().filter(|d| d.active).count();
-        assert!(active <= 10, "at most the ten-dust burst spawned");
+        // C# `Player.cs:32022`: anchor = Center + (direction * 6, -14) for
+        // direction +1.
+        let ax = pcx + 6.0;
+        let ay = pcy - 14.0;
+        // 1. The burst: exactly ten active type-45 dusts.
+        let actual: Vec<usize> = (0..tr_core::particles::DUST_SENTINEL)
+            .filter(|&i| {
+                let d = app.dust.slot(i);
+                d.active && d.dust_type == 45
+            })
+            .collect();
+        assert_eq!(actual.len(), 10, "the ten-dust parry burst");
+        // 2. The stream twin: every `UnifiedRandom` draw advances exactly one
+        // InternalSample, so a walk of `next_max(2)` replays any P-draw prefix
+        // and M-draw suffix around the ten-dust burst chain.
+        let burst = |rng: &mut UnifiedRandom| {
+            for _ in 0..10 {
+                let _ = rng.next_range(10, 16); // the scale ARGUMENT first
+                let _ = rng.next_max(6); // NewDust w=10: pos.X
+                let _ = rng.next_max(12); // NewDust h=16: pos.Y
+                let _ = rng.next_range(-20, 21); // velocity.X
+                let _ = rng.next_range(-20, 21); // velocity.Y
+                let _ = rng.next_max(3); // frame.Y
+                let _ = rng.next_range(-20, 21); // scale jitter
+            }
+        };
+        let mut found: Option<UnifiedRandom> = None;
+        'search: for p_draws in 0..=200 {
+            let mut probe = base.clone();
+            for _ in 0..p_draws {
+                let _ = probe.next_max(2);
+            }
+            let pre_burst = probe.clone();
+            burst(&mut probe);
+            for _ in 0..=200 {
+                if probe == after {
+                    found = Some(pre_burst);
+                    break 'search;
+                }
+                let _ = probe.next_max(2);
+            }
+        }
+        let mut twin = found.expect(
+            "the tick's UpdatePlayers stream is prefix + 10x(Next(10,16) + six NewDust draws) + suffix",
+        );
+        // 3. Every dust matches the twin's field writes (position, velocity
+        // * 0.5, frame.Y, scale) + the burst's post-arms (`:32023-32025`).
+        for (k, &i) in actual.iter().enumerate() {
+            let arg = twin.next_range(10, 16) as f32 * 0.1;
+            let ex = ax + twin.next_max(6) as f32 + 4.0;
+            let ey = ay + twin.next_max(12) as f32 + 4.0;
+            let evx = twin.next_range(-20, 21) as f32 * 0.1 * 0.5;
+            let evy = twin.next_range(-20, 21) as f32 * 0.1 * 0.5;
+            let efy = 10 * twin.next_max(3);
+            let es = (1.0 + twin.next_range(-20, 21) as f32 * 0.01) * arg;
+            let d = app.dust.slot(i);
+            assert!(d.no_light, "dust {k}: noLight = true (:32023)");
+            assert!(d.no_gravity, "dust {k}: noGravity = true (:32024)");
+            assert_eq!(d.alpha, 255, "dust {k}: alpha");
+            assert_eq!(
+                d.color,
+                tr_core::particles::Color::new(255, 100, 0, 127),
+                "dust {k}: colour"
+            );
+            assert!((d.position.x - ex).abs() < 1e-4, "dust {k}: x");
+            assert!((d.position.y - ey).abs() < 1e-4, "dust {k}: y");
+            assert!(
+                (d.velocity.x - evx).abs() < 1e-6,
+                "dust {k}: velocity.x * 0.5"
+            );
+            assert!(
+                (d.velocity.y - evy).abs() < 1e-6,
+                "dust {k}: velocity.y * 0.5"
+            );
+            assert_eq!(d.frame_y, efy, "dust {k}: frame.Y");
+            assert!(
+                (d.scale - es).abs() < 1e-6,
+                "dust {k}: scale = Next(10,16) * 0.1 times the jitter"
+            );
+        }
     }
 
     #[test]
@@ -7976,24 +8120,34 @@ mod tests {
     fn s1_p_i54_the_wheel_cycles_the_hotbar_latch_backward() {
         // `Player.cs:32085` (`ScrollWheelDelta / -120`: wheel-up steps
         // BACK) + `:32089` (the cycle base is the latched Hotbar, not the
-        // live/overridden slot).
+        // live/overridden slot). A real LineDelta wheel notch UP is driven
+        // through the input seam (`world_wheel_step` → `apply_hotbar_wheel`).
         let mut app = switch_app();
         app.selection.hotbar = 7;
         app.selected = 2; // an overridden live slot
         app.selection.overridden = 7;
-        // One wheel notch UP (step +1): 7 - 1 = 6, NOT 2 + 1 = 3.
-        let target = crate::hotbar::clamp_hotbar_offset(app.selection.hotbar as i32 - 1);
-        assert!(app.selection.select(app.selected, target, false));
+        // One wheel notch UP (`LineDelta y = +1` → raw +120 → step +1):
+        // 7 - 1 = 6, NOT 2 + 1 = 3.
+        let step = app.world_wheel_step(winit::event::MouseScrollDelta::LineDelta(0.0, 1.0));
+        assert_eq!(step, 1, "wheel-UP is a +1 notch (the C# -120 division)");
+        app.apply_hotbar_wheel(step);
         update_player(&mut app, 1.0 / 60.0);
         assert_eq!(app.selected, 6);
         assert_eq!(app.selection.hotbar, 6);
         // The wrap: notch up from 0 lands on 9 (`ClampHotbarOffset`,
         // `:32190-32201`).
         app.selection.hotbar = 0;
-        let target = crate::hotbar::clamp_hotbar_offset(-1);
-        assert!(app.selection.select(app.selected, target, false));
+        let step = app.world_wheel_step(winit::event::MouseScrollDelta::LineDelta(0.0, 1.0));
+        assert_eq!(step, 1);
+        app.apply_hotbar_wheel(step);
         update_player(&mut app, 1.0 / 60.0);
         assert_eq!(app.selected, 9);
+        // Wheel-DOWN (`y = -1` → step -1) forward: 9 → 0 wrap.
+        let step = app.world_wheel_step(winit::event::MouseScrollDelta::LineDelta(0.0, -1.0));
+        assert_eq!(step, -1, "wheel-DOWN is a -1 notch");
+        app.apply_hotbar_wheel(step);
+        update_player(&mut app, 1.0 / 60.0);
+        assert_eq!(app.selected, 0, "ClampHotbarOffset(9 + 1) wraps to 0");
     }
 
     #[test]
@@ -8500,7 +8654,7 @@ mod tests {
         /// 3381 +1/+1, 3382/3383 +2, the 1158-1161 range +1, the equipped
         /// accessories 1864/1845 +1, 1167 no delta.
         #[test]
-        fn test_DW_2_3_the_armor_and_held_rows_move_the_budgets() {
+        fn test_DW_2_3_the_armor_and_accessory_rows_move_the_budgets() {
             // c0561 B3: `grant_summon_caps` now applies the C# slot gates —
             // slots 0/1/2 need `head_slot`/`body_slot`/`leg_slot` and 3..10
             // need `accessory` (`Player.cs:12952-12973`). Each row must sit

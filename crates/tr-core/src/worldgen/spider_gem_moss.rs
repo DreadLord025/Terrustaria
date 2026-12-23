@@ -241,8 +241,10 @@ fn solid_tile(world: &World, x: i32, y: i32, bubble_solid: bool) -> bool {
 /// `WorldGen.SolidTile2` (`WorldGen.cs:71253-71270`) — the pile-seat solidity:
 /// `active && tileSolid && ((Platform && (halfBrick || topSlope)) || slope
 /// == 0) && !halfBrick && !inActive`. Unlike `SolidTile` it does not exclude
-/// `tileSolidTop`.
-fn solid_tile2(world: &World, x: i32, y: i32) -> bool {
+/// `tileSolidTop`. `bubble_solid` models the `Main.tileSolid[379]` window
+/// (`:17473` false through Spider Caves, `:17970` true for Stalac/Webs), as in
+/// [`solid_tile`].
+fn solid_tile2(world: &World, x: i32, y: i32, bubble_solid: bool) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
     };
@@ -252,6 +254,7 @@ fn solid_tile2(world: &World, x: i32, y: i32) -> bool {
             || t.slope() == 0)
         && !t.half_brick()
         && (t.flags & crate::tile::FLAG_INACTIVE) == 0
+        && (bubble_solid || t.kind != 379)
 }
 
 // --- the pocket measure ------------------------------------------------------
@@ -999,25 +1002,25 @@ pub(crate) fn pass_stalac(
     let ocean_level = (world_surface + rock_layer) / 2.0 + 40.0;
     let (width, height) = (world.width, world.height);
     let surface = world_surface as i32;
-    // `:22043-22118` — i from 20 to maxTilesX-20.
+    // `:22231-22312` — i from 20 to maxTilesX-20.
     for i in 20..width - 20 {
-        // `:22046-22090` — the underground band, j from worldSurface to
+        // `:22239-22283` — the underground band, j from worldSurface to
         // maxTilesY-20.
         for j in surface..height - 20 {
-            // `:22048-22077` — the gem-tree arm: the anniversary/drunk flags
+            // `:22241-22270` — the gem-tree arm: the anniversary/drunk flags
             // short-circuit the Next(5); the above cell must hold no liquid.
             let above_dry = world.tile(i, j - 1).is_some_and(|t| t.liquid == 0);
             if (anniversary || drunk || rng.next_max(5) == 0) && above_dry {
                 let num2 = rng.next_max(7);
-                // `:22052-22075` — the gem-tree kind table (583..589).
+                // `:22243-22269` — the gem-tree kind table (583..589).
                 let tree_tile_type: u16 = 583 + num2 as u16;
                 crate::growth::try_growing_tree_by_type(world, tree_tile_type, i, j, rng);
             }
-            // `:22078-22089` — the stalactite arm: not ocean depths, the cell
+            // `:22271-22282` — the stalactite arm: not ocean depths, the cell
             // inactive, 1-in-5.
             let cell_inactive = world.tile(i, j).is_some_and(|t| !t.active());
             if !ocean_depths(world, i, j, ocean_level) && cell_inactive && rng.next_max(5) == 0 {
-                // `:22080-22083` — flatten the support above when it is a
+                // `:22273-22276` — flatten the support above when it is a
                 // speleothem support and both cells are inactive.
                 let above_kind = world.tile(i, j - 1).map_or(0, |t| t.kind);
                 if speleothem_support(above_kind)
@@ -1028,7 +1031,7 @@ pub(crate) fn pass_stalac(
                         t.set_slope(0);
                     }
                 }
-                // `:22084-22087` — the same for the support below.
+                // `:22277-22280` — the same for the support below.
                 let below_kind = world.tile(i, j + 1).map_or(0, |t| t.kind);
                 if speleothem_support(below_kind)
                     && world.tile(i, j).is_some_and(|t| !t.active())
@@ -1038,13 +1041,13 @@ pub(crate) fn pass_stalac(
                         t.set_slope(0);
                     }
                 }
-                // `:22088` — PlaceTight (the support check rides inside).
+                // `:22281` — PlaceTight (the support check rides inside).
                 place_tight(world, rng, i, j, false);
             }
         }
-        // `:22091-22117` — the surface band, k from 5 to worldSurface.
+        // `:22284-22310` — the surface band, k from 5 to worldSurface.
         for k in 5..surface {
-            // `:22093-22100` — the snow/ice ceiling arm.
+            // `:22286-22293` — the snow/ice ceiling arm.
             let above = world.tile(i, k - 1).copied().unwrap_or_default();
             if above.active() && matches!(above.kind, 147 | 161) && rng.next_max(5) == 0 {
                 if world.tile(i, k).is_some_and(|t| !t.active())
@@ -1056,7 +1059,7 @@ pub(crate) fn pass_stalac(
                 }
                 place_tight(world, rng, i, k, false);
             }
-            // `:22101-22108` — the ebonstone/crimstone ceiling arm.
+            // `:22294-22301` — the ebonstone/crimstone ceiling arm.
             let above = world.tile(i, k - 1).copied().unwrap_or_default();
             if above.active() && matches!(above.kind, 25 | 203) && rng.next_max(5) == 0 {
                 if world.tile(i, k).is_some_and(|t| !t.active())
@@ -1068,7 +1071,7 @@ pub(crate) fn pass_stalac(
                 }
                 place_tight(world, rng, i, k, false);
             }
-            // `:22109-22116` — the ebonstone/crimstone floor arm.
+            // `:22302-22309` — the ebonstone/crimstone floor arm.
             let below = world.tile(i, k + 1).copied().unwrap_or_default();
             if below.active() && matches!(below.kind, 25 | 203) && rng.next_max(5) == 0 {
                 if world.tile(i, k).is_some_and(|t| !t.active())
@@ -1088,6 +1091,20 @@ pub(crate) fn pass_stalac(
 /// plus the style frame pair. Shared with the pyramid chamber's pot row
 /// (W4-c33).
 pub(crate) fn place_pot(world: &mut World, rng: &mut Rng, x: i32, y: i32, style: i32) -> bool {
+    place_pot_bubble(world, rng, x, y, style, true)
+}
+
+/// [`place_pot`] with the `Main.tileSolid[379]` window explicit: `false` from
+/// `Spread.Spider` (`:3668`, inside the Spider Caves window `:17473`), `true`
+/// from the Stalac/pyramid callers.
+fn place_pot_bubble(
+    world: &mut World,
+    rng: &mut Rng,
+    x: i32,
+    y: i32,
+    style: i32,
+    bubble_solid: bool,
+) -> bool {
     // `:54611-54614` — the remix centre veto (W4-g41 FINAL): the 0.48-0.52
     // x band below `maxTilesY - 220` refuses the pot. The C# sets
     // `flag = false` and keeps scanning, but a false flag returns before
@@ -1117,6 +1134,7 @@ pub(crate) fn place_pot(world: &mut World, rng: &mut Rng, x: i32, y: i32, style:
                 || t.half_brick()
                 || t.slope() != 0
                 || !TILE_SOLID.has(t.kind)
+                || (!bubble_solid && t.kind == 379)
         }) {
             ok = false;
         }
@@ -1150,6 +1168,20 @@ pub(crate) fn place_small_pile(
     pile_style: i32,
     pile_size: i32,
 ) -> bool {
+    place_small_pile_bubble(world, x, y, pile_style, pile_size, true)
+}
+
+/// [`place_small_pile`] with the `Main.tileSolid[379]` window explicit: `false`
+/// from `Spread.Spider` (`:3684`, `:3688`, inside the Spider Caves window
+/// `:17473`), `true` from the other callers.
+pub(crate) fn place_small_pile_bubble(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    pile_style: i32,
+    pile_size: i32,
+    bubble_solid: bool,
+) -> bool {
     let frame_y = (pile_size * 18) as i16;
     let frame_x = (pile_style * 18) as i16;
     // `Tile.anyLava` (`Tile.cs:410-415`) — a positive amount AND the lava
@@ -1162,8 +1194,8 @@ pub(crate) fn place_small_pile(
     }
     if pile_size == 1 {
         let frame_x = (pile_style * 36) as i16;
-        let seat = solid_tile2(world, x, y + 1)
-            && solid_tile2(world, x + 1, y + 1)
+        let seat = solid_tile2(world, x, y + 1, bubble_solid)
+            && solid_tile2(world, x + 1, y + 1, bubble_solid)
             && !world.tile(x, y).is_some_and(|t| t.active())
             && !world.tile(x + 1, y).is_some_and(|t| t.active());
         if !seat {
@@ -1185,7 +1217,9 @@ pub(crate) fn place_small_pile(
             }
         }
         true
-    } else if solid_tile2(world, x, y + 1) && !world.tile(x, y).is_some_and(|t| t.active()) {
+    } else if solid_tile2(world, x, y + 1, bubble_solid)
+        && !world.tile(x, y).is_some_and(|t| t.active())
+    {
         if let Some(t) = world.tile_mut(x, y) {
             t.kind = TILE_SMALL_PILES;
             t.flags |= FLAG_ACTIVE;
@@ -1203,7 +1237,14 @@ pub(crate) fn place_small_pile(
 /// `InvalidTileForPilesOrSpeleothems` boulder veto and `SolidTile2` floor,
 /// then the row-major six-cell write (`frameX = 54*style + dx*18`,
 /// `frameY = dy*18`). `PlaceTile(187)` routes here (`:60585-60600`).
-fn place_large_pile_3x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32) -> bool {
+fn place_large_pile_3x2(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    kind: u16,
+    style: i32,
+    bubble_solid: bool,
+) -> bool {
     // `:52606` — `x < 5 || x > Main.maxTilesX - 5 || y < 5 || y > Main.maxTilesY - 5`
     // is the C# guard; the bound is INCLUSIVE at `maxTiles - 5`.
     if x < 5 || y < 5 || x > world.width - 5 || y > world.height - 5 {
@@ -1221,7 +1262,7 @@ fn place_large_pile_3x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32
             ok = false;
         }
         // `:52656` — the coordinate SolidTile2 overload.
-        if !solid_tile2(world, i, y + 1) {
+        if !solid_tile2(world, i, y + 1, bubble_solid) {
             ok = false;
         }
     }
@@ -1260,6 +1301,17 @@ fn place_framed(world: &mut World, x: i32, y: i32, kind: u16, frame_x: i32) -> b
     if world.tile(x, y).is_some_and(|t| t.active()) {
         return false;
     }
+    // `:60070-60073` — `PlaceTile`'s head clears the inactive cell before the
+    // type arm (`Clear(Tile | TilePaint | Slope)`, `Tile.cs:744-777`).
+    if let Some(t) = world.tile_mut(x, y) {
+        t.kind = 0;
+        t.flags &= !(FLAG_ACTIVE | FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT);
+        t.frame_x = 0;
+        t.frame_y = 0;
+        t.set_paint(0);
+        t.set_slope(0);
+    }
+    world.set_invisible_block(x, y, false);
     if let Some(t) = world.tile_mut(x, y) {
         t.kind = kind;
         t.flags |= FLAG_ACTIVE;
@@ -1353,6 +1405,17 @@ fn place_exposed_gem(world: &mut World, rng: &mut Rng, x: i32, y: i32, style: i3
     if world.tile(x, y).is_some_and(|t| t.active()) {
         return false;
     }
+    // `:60070-60073` — `PlaceTile`'s head clears the inactive cell before the
+    // type arm (`Clear(Tile | TilePaint | Slope)`, `Tile.cs:744-777`).
+    if let Some(t) = world.tile_mut(x, y) {
+        t.kind = 0;
+        t.flags &= !(FLAG_ACTIVE | FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT);
+        t.frame_x = 0;
+        t.frame_y = 0;
+        t.set_paint(0);
+        t.set_slope(0);
+    }
+    world.set_invisible_block(x, y, false);
     if check_and_adjust_multi_directional_tile(world, x, y).is_none() {
         return false;
     }
@@ -1363,7 +1426,7 @@ fn place_exposed_gem(world: &mut World, rng: &mut Rng, x: i32, y: i32, style: i3
         t.frame_x = (style * 18) as i16;
         t.frame_y = row as i16;
     }
-    crate::edit::square_tile_frame_gen(world, x, y, &mut rng.0);
+    crate::edit::square_tile_frame_gen_worldgen(world, x, y, &mut rng.0);
     true
 }
 
@@ -1386,15 +1449,30 @@ fn near_other_chests(world: &World, x: i32, y: i32) -> bool {
     false
 }
 
-/// `WorldGen.AddBuriedChest`'s ±2 exclusion at the scanned row `(i, k)`
-/// (`WorldGen.cs:36365-36375`): an active boulder (`TileID.Sets.Boulders`),
-/// demon altar 26 (`TileID.DemonAltar`) or Lihzahrd altar 237
-/// (`TileID.LihzahrdAltar`) inside `InWorld(n, m, 100)` vetoes the chest.
+/// `WorldGen.AddBuriedChest`'s early vetoes at the scanned row `(i, k)`
+/// (`WorldGen.cs:36322-36375`): the `anyShimmer` (:36322) and active larva
+/// 231 (:36326) returns, the remix centre band `0.37w < i < 0.63w && k >
+/// maxTilesY - 250` (:36361-36364), and the ±2 exclusion — an active boulder
+/// (`TileID.Sets.Boulders`), demon altar 26 (`TileID.DemonAltar`) or
+/// Lihzahrd altar 237 (`TileID.LihzahrdAltar`) inside `InWorld(n, m, 100)`.
 /// `Spread.Spider`'s `AddBuriedChest(item.X, item.Y, 939, ...)` call
 /// (`WorldGen.cs:3664`) starts the scan at `j = item.Y` and walks down to the
 /// first solid row (`:36305`, `:36376-36379`), so the open seat row and the
 /// floor row below it are both checked.
 fn buried_chest_blocked(world: &World, i: i32, k: i32) -> bool {
+    if world
+        .tile(i, k)
+        .is_some_and(|t| t.any_shimmer() || (t.active() && t.kind == 231))
+    {
+        return true;
+    }
+    if world.seeds.contains(crate::seeds::SeedFlags::REMIX)
+        && (i as f64) > world.width as f64 * 0.37
+        && (i as f64) < world.width as f64 * 0.63
+        && k > world.height - 250
+    {
+        return true;
+    }
     for n in (i - 2)..=(i + 2) {
         for m in (k - 2)..=(k + 2) {
             if in_world(world, n, m, 100)
@@ -1448,7 +1526,9 @@ fn spread_spider(
             if solid_tile(world, item.0, item.1, false) || has_real_wall(world, item.0, item.1) {
                 let active = world.tile(item.0, item.1).is_some_and(|t| t.active());
                 let wall = world.tile(item.0, item.1).map(|t| t.wall).unwrap_or(1);
-                if active && BASELINE_WALLS.contains(&wall) {
+                // `:3648-3651` — C# paints `tile.wall == 0`; the port maps that
+                // to literal 0 plus the pre-laid [`BASELINE_WALLS`].
+                if active && (wall == 0 || BASELINE_WALLS.contains(&wall)) {
                     if let Some(t) = world.tile_mut(item.0, item.1) {
                         t.wall = WALL_SPIDER;
                     }
@@ -1538,7 +1618,7 @@ fn spread_spider(
                         }
                     } else {
                         let style = rng.range(19, 21);
-                        place_pot(world, rng, item.0, item.1, style);
+                        place_pot_bubble(world, rng, item.0, item.1, style, false);
                     }
                 }
                 let active = world.tile(item.0, item.1).is_some_and(|t| t.active());
@@ -1560,15 +1640,29 @@ fn spread_spider(
                                 t.flags &= !(FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT);
                             }
                         }
-                        place_large_pile_3x2(world, item.0, item.1, TILE_LARGE_PILES, style);
+                        place_large_pile_3x2(world, item.0, item.1, TILE_LARGE_PILES, style, false);
                         if rng.range(0, 3) == 0 {
                             let active = world.tile(item.0, item.1).is_some_and(|t| t.active());
                             if !active {
-                                place_small_pile(world, item.0, item.1, 34 + rng.range(0, 4), 1);
+                                place_small_pile_bubble(
+                                    world,
+                                    item.0,
+                                    item.1,
+                                    34 + rng.range(0, 4),
+                                    1,
+                                    false,
+                                );
                             }
                             let active = world.tile(item.0, item.1).is_some_and(|t| t.active());
                             if !active {
-                                place_small_pile(world, item.0, item.1, 48 + rng.range(0, 6), 0);
+                                place_small_pile_bubble(
+                                    world,
+                                    item.0,
+                                    item.1,
+                                    48 + rng.range(0, 6),
+                                    0,
+                                    false,
+                                );
                             }
                         }
                     }
@@ -1586,7 +1680,7 @@ fn spread_spider(
 
 // --- the moss ----------------------------------------------------------------
 
-/// `WorldGen.randMoss` (`WorldGen.cs:9764-9781`) — the neon pick and the three
+/// `WorldGen.randMoss` (`WorldGen.cs:9716-9733`) — the neon pick and the three
 /// distinct region moss indices.
 fn rand_moss(rng: &mut Rng) -> ([usize; 3], usize) {
     let neon = rng.range(0, 4) as usize;
@@ -1603,7 +1697,7 @@ fn rand_moss(rng: &mut Rng) -> ([usize; 3], usize) {
     (moss_type, neon)
 }
 
-/// `WorldGen.setMoss` (`WorldGen.cs:9878-9884`) — the x-banded moss pair the
+/// `WorldGen.setMoss` (`WorldGen.cs:9852-9858`) — the x-banded moss pair the
 /// C# parks in `GenVars` (`mossWall`/`mossTile`).
 fn set_moss(world: &World, x: i32, moss_type: &[usize; 3]) -> (u16, u16) {
     let region = if (x as f64) < world.width as f64 * 0.334 {
@@ -1617,7 +1711,7 @@ fn set_moss(world: &World, x: i32, moss_type: &[usize; 3]) -> (u16, u16) {
     ((WALL_MOSS_BASE + kind as u16), MOSS_TILES[kind])
 }
 
-/// `Spread.Moss` (`WorldGen.cs:3526-3592`) — the BFS paints the cave moss wall
+/// `Spread.Moss` (`WorldGen.cs:3453-3519`) — the BFS paints the cave moss wall
 /// over the region and converts the stone it can see to the moss tile.
 fn spread_moss(world: &mut World, x: i32, y: i32, moss_wall: u16, moss_tile: u16) {
     if !in_world(world, x, y, 0) {
@@ -1640,7 +1734,9 @@ fn spread_moss(world: &mut World, x: i32, y: i32, moss_wall: u16, moss_tile: u16
             if solid_tile(world, item.0, item.1, false) || has_real_wall(world, item.0, item.1) {
                 if let Some(t) = world.tile_mut(item.0, item.1) {
                     if t.active() {
-                        if BASELINE_WALLS.contains(&t.wall) {
+                        // `:3485-3488` — C# paints `tile.wall == 0`; the port
+                        // maps that to literal 0 plus [`BASELINE_WALLS`].
+                        if t.wall == 0 || BASELINE_WALLS.contains(&t.wall) {
                             t.wall = moss_wall;
                         }
                         if t.kind == TILE_STONE {
@@ -1820,24 +1916,24 @@ fn spider_chain(world: &World) -> (i32, i32, i32, i32) {
     (retries, attempts, min_count, max_count)
 }
 
-/// The neon-moss anchor `num4` (`WorldGen.cs:17491-17516`): the C# chain is
+/// The neon-moss anchor `num4` (`WorldGen.cs:17612-17637`): the C# chain is
 /// `remix → tenthAnniversary → getGoodWorldGen → else if !drunkWorldGen`.
 /// - remix: `Next(100, w-100)` then overwritten with `Next(0.3w, 0.7w)`
 ///   (`:17612-17616`, two draws);
 /// - tenthAnniversary: `if (Next(2) == 0) randMoss(justNeon: true)`
-///   (`:17496-17502`) — one `Next(2)` and, half the time, the `Next(4)`
-///   neon-list draw; that draw overwrites the live `neonMossType` (`:9766`),
+///   (`:17617-17623`) — one `Next(2)` and, half the time, the `Next(4)`
+///   neon-list draw; that draw overwrites the live `neonMossType` (`:9718`),
 ///   so the caller adopts it;
-/// - for-the-worthy: re-roll until outside 0.42-0.48 (`:17503-17508`);
+/// - for-the-worthy: re-roll until outside 0.42-0.48 (`:17624-17630`);
 /// - **classic (`!drunk`)**: re-roll until outside 0.38-0.62
-///   (`:17510-17516`) — the centre-band avoidance the old port skipped;
+///   (`:17631-17637`) — the centre-band avoidance the old port skipped;
 /// - drunk: no re-roll (the port's one draw).
 fn neon_moss_x(rng: &mut Rng, width: i32, flags: crate::seeds::SeedFlags) -> i32 {
     neon_moss_anchor(rng, width, flags).0
 }
 
 /// [`neon_moss_x`] plus the neon index drawn by the tenth-anniversary arm's
-/// `randMoss(justNeon: true)` (`WorldGen.cs:17496-17502,9764-9781`), if any.
+/// `randMoss(justNeon: true)` (`WorldGen.cs:17617-17623,9716-9733`), if any.
 fn neon_moss_anchor(
     rng: &mut Rng,
     width: i32,
@@ -1853,7 +1949,7 @@ fn neon_moss_anchor(
             (width as f64 * 0.7) as i32,
         );
     } else if flags.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY) {
-        // `:17496-17502` — `Next(2)`; on 0 an extra `randMoss(justNeon)`.
+        // `:17617-17623` — `Next(2)`; on 0 an extra `randMoss(justNeon)`.
         if rng.range(0, 2) == 0 {
             drawn_neon = Some(rng.range(0, 4) as usize);
         }
@@ -1862,7 +1958,7 @@ fn neon_moss_anchor(
             x = rng.range(100, width - 100);
         }
     } else if !flags.contains(crate::seeds::SeedFlags::DRUNK) {
-        // `:17510-17516`: the classic world avoids the central 0.38-0.62.
+        // `:17631-17637`: the classic world avoids the central 0.38-0.62.
         while (x as f64) > width as f64 * 0.38 && (x as f64) < width as f64 * 0.62 {
             x = rng.range(100, width - 100);
         }

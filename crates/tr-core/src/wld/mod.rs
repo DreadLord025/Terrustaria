@@ -7014,7 +7014,7 @@ mod tests {
     /// W4-f45 — the downed-flag census lands at its C# byte offsets and
     /// follows the C# read gates. downedClown is ungated (`:2125`), the five
     /// seasonal bosses read from 131 (`:2243-2247`), downedEmpressOfLight
-    /// from 223 (`:2396`). Written, NOT run (code-only mode).
+    /// from 223 (`:2396`).
     #[test]
     fn w4_f45_the_downed_census_lands_at_the_csharp_offsets_and_gates() {
         // v326: patch each census byte into the independent `flags_tail`
@@ -7085,7 +7085,7 @@ mod tests {
     /// W4-f45 — the eight secret-seed bytes are the `InitializeSecretSeeds`
     /// mirrors of `World.micro_seeds` (`WorldGen.cs:536-574`): each byte
     /// lands its bit at its C# tail offset and follows its read gate
-    /// (`LoadWorldFlags:2488-2537`). Written, NOT run (code-only mode).
+    /// (`LoadWorldFlags:2488-2537`).
     #[test]
     fn w4_f45_the_secret_seed_bytes_mirror_the_micro_seed_bits() {
         use crate::seeds::MicroSeedFlags as MS;
@@ -7192,7 +7192,7 @@ mod tests {
     /// list, lantern quad), the wind target, savedBartender and the dungeon
     /// anchor / crimson flavour land at their C# offsets; the restored
     /// invasion/cultist/banner read gates (`LoadWorldFlags:2206-2233`) walk
-    /// the old-version blocks correctly. Written, NOT run (code-only mode).
+    /// the old-version blocks correctly.
     #[test]
     fn w4_f45_the_event_snapshots_and_flavour_land_and_the_old_gates_walk() {
         // v326: patch the event snapshots + flavour into the independent
@@ -7285,7 +7285,6 @@ mod tests {
     /// W4-f45 Ph3 — `Main.FakeLoadInvasionStart` (`Main.cs:66307-66333`): the
     /// pre-107 `invasionSizeStart` re-derivation. The per-type (base, step)
     /// ladder, then `base + ceil((size - base) / step) * step` when positive.
-    /// Written, NOT run (code-only mode).
     #[test]
     fn w4_f45_fake_load_invasion_start_rederives_the_start_size() {
         // Drive the reader at v106 with a live invasion pair: the synthetic
@@ -7317,7 +7316,6 @@ mod tests {
 
     /// W4-f45 Ph4 — the banner kill array, the angler name list and the seven
     /// spawn unlocks land at their C# offsets and follow their read gates.
-    /// Written, NOT run (code-only mode).
     #[test]
     fn w4_f45_the_banner_tally_angler_list_and_unlocks_land() {
         // v326: patch two banner entries + the seven unlock bytes into the
@@ -7415,7 +7413,7 @@ mod tests {
     /// W4-f45 — `Main.GameMode` lands at the flags block's first field and
     /// follows the C# read gates: the i32 from 209 (`:2009-2011`), the expert bool
     /// from 112 (`:2055-2057`), the v208 master byte (`:2063-2066`), classic below
-    /// 112 (`:2059-2061`). Written, NOT run (code-only mode).
+    /// 112 (`:2059-2061`).
     #[test]
     fn w4_f45_the_game_mode_lands_at_the_csharp_offsets_and_gates() {
         let flags_start = flags_start_in_synthetic;
@@ -7466,11 +7464,11 @@ mod tests {
     }
 
     /// W4-f45 — the tree/cave zone tables + ice/jungle styles land at their C#
-    /// offsets (`WorldFile.cs:1270-1285` write, `LoadWorldFlags:2077-2093`
+    /// offsets (`WorldFile.cs:1270-1286` write, `LoadWorldFlags:2077-2093`
     /// read, ungated — present in every version that carries the flags block)
-    /// and the gen roll fills them per size. Written, NOT run (code-only mode).
+    /// and round-trip through the writer.
     #[test]
-    fn w4_f45_the_tree_cave_tables_land_and_the_gen_roll_fills_them() {
+    fn w4_f45_the_tree_cave_tables_land_at_their_csharp_offsets() {
         // v326: patch the 16 i32s (treeX[3]@0, treeStyle[4]@12, caveBackX[3]@28,
         // caveBackStyle[4]@40, ice@56, jungle@60 — relative to the prefix that
         // follows moonType) into the independent table and read them back.
@@ -7508,7 +7506,7 @@ mod tests {
     /// (`WorldFile.cs:1343-1344`, ungated) and round-trip; the load reads the
     /// stored cloudBGActive into the World mirror (the C# re-rolls the live
     /// timer at `:2168-2173`, the g69 lane's machine — the mirror keeps the
-    /// file value for the round-trip). Written, NOT run (code-only mode).
+    /// file value for the round-trip).
     #[test]
     fn w4_f45_the_cloud_pair_lands_at_the_csharp_offsets() {
         let mut data = fixture();
@@ -7544,8 +7542,7 @@ mod tests {
 
     /// W4-f45 — `afterPartyOfDoom` lands at tail 37 (`WorldFile.cs:1322`) and
     /// follows the v257 read gate (`:2133`); the gen arm stamps it for the
-    /// getfixedboi anniversary world (`WorldGen.cs:11128-11137`). Written, NOT
-    /// run (code-only mode).
+    /// getfixedboi anniversary world (`WorldGen.cs:11154-11162`, stamp `:11161`).
     #[test]
     fn w4_f45_the_after_party_of_doom_lands_and_gates() {
         let mut data = fixture();
@@ -7580,8 +7577,8 @@ mod tests {
     }
 
     /// W4-f45 — `meteorShowerCount`/`coinRain` land at tail 2051/2055
-    /// (`WorldFile.cs:1422-1423`) and follow the v291 read gate (`:2488-2497`).
-    /// Written, NOT run (code-only mode).
+    /// (`WorldFile.cs:1439-1440`) and follow the v291 read gate
+    /// (`LoadWorldFlags:2514-2523`).
     #[test]
     fn w4_f45_the_starfall_pair_lands_and_gates() {
         let mut data = fixture();
@@ -7620,9 +7617,10 @@ mod tests {
     }
 
     /// W4-f45 — `extraSpawnPoints` lands at tail 2060 (the count byte) + the
-    /// (i16, i16) pairs (`WorldFile.cs:1425`, `ExtraSpawnPointManager.cs:436-456`)
-    /// and follows the v297 read gate (`:2498-2507`). Variable-length, like the
-    /// angler list. Written, NOT run (code-only mode).
+    /// (i16, i16) pairs (`WorldFile.cs:1442`,
+    /// `GameContent/ExtraSpawnPointManager.cs:437-457`)
+    /// and follows the v297 read gate (`LoadWorldFlags:2524-2533`).
+    /// Variable-length, like the angler list.
     #[test]
     fn w4_f45_the_extra_spawn_points_land_and_gate() {
         // A world with two anchors round-trips the list (the owned-world sweep
@@ -7672,7 +7670,7 @@ mod tests {
     /// W4-f45 — `boughtCat/Dog/Bunny` land at tail 2021/2022/2023
     /// (`WorldFile.cs:1409-1411`) and follow the v217 read gate (`:2382-2393`).
     /// The license use-setters (`Player.cs:45352-45366`) ride the item-use lane
-    /// (the f43 consumers read the latches). Written, NOT run (code-only mode).
+    /// (the f43 consumers read the latches).
     #[test]
     fn w4_f45_the_pet_licenses_land_and_gate() {
         let mut data = fixture();
@@ -7720,7 +7718,7 @@ mod tests {
     /// tail 2036/2037 (`WorldFile.cs:1424-1425`) and follow the v259/v260 read
     /// gates (`:2442-2457`). The g89b boosters lane co-claims the consumers
     /// (`npc_ai_town.rs`'s `combat_book_two` env); the use-setters
-    /// (`Player.cs:45337-45383`) ride the item-use lane. Written, NOT run.
+    /// (`Player.cs:45337-45383`) ride the item-use lane.
     #[test]
     fn w4_f45_the_booster_pair_lands_and_gates() {
         let mut data = fixture();
@@ -7769,7 +7767,7 @@ mod tests {
     /// 2038/2039/2040/2043/2044 (`WorldFile.cs:1426-1432`) and follow the v261
     /// read gate (`:2458-2477`). The town-slime kinds are unported, so the
     /// latches round-trip (the green arrival setter rides the f43 town-slime
-    /// lane; the doom party clears green). Written, NOT run (code-only mode).
+    /// lane; the doom party clears green).
     #[test]
     fn w4_f45_the_remaining_slime_unlocks_land_and_gate() {
         let mut data = fixture();
@@ -7878,7 +7876,7 @@ mod tests {
     /// W4-f45 FINAL — the legacy u32 window (`LoadWorldFlags:2540-2543`): the
     /// 299..312 files carry a u32 between the last seed byte and the manifest
     /// string; 313+ dropped it. The `flags_tail` table now carries the window
-    /// (the Ph2 v304 witness's offset was re-pinned with it). Written, NOT run.
+    /// (the Ph2 v304 witness's offset was re-pinned with it).
     #[test]
     fn w4_f45_final_the_legacy_u32_window_walks() {
         use crate::seeds::MicroSeedFlags as MS;
@@ -7909,7 +7907,7 @@ mod tests {
     /// carries the rainsForAYear secret ("bring a towel" — the community
     /// plaintext, verified against the registered code
     /// `xYBNU5Soje9VhQHNQXETDKbwlc+7XZau`, `WorldGen.cs:349`, through the
-    /// game's own BCrypt walk). Written, NOT run (code-only mode).
+    /// game's own BCrypt walk).
     #[test]
     fn w4_f45_final_fix_endless_rain_worlds_clears_the_year_long_bug_rain() {
         // A v317 file with a year-long rain snapshot (tail 67/68..72/72..76).

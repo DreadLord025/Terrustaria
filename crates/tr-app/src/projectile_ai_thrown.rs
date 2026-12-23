@@ -166,9 +166,10 @@ fn tile_collision_vel(
             if !t.active() || t.inactive() {
                 continue;
             }
-            let solid = tr_core::tiledata::TILE_SOLID.has(t.kind);
             let solid_top = tr_core::tiledata::TILE_SOLID_TOP.has(t.kind);
-            if !solid && !solid_top {
+            let solid = tr_core::tiledata::TILE_SOLID.has(t.kind)
+                || (solid_top && t.frame_y == 0);
+            if !solid {
                 continue;
             }
             let tx = i as f32 * 16.0;
@@ -732,6 +733,7 @@ pub(crate) fn target_sticker_step(
 /// behaviour, but the aiStyle-113 dust bodies are emitted through `dust` (the
 /// six `Dust.NewDust` internals land inside `DustPool::new_dust*`, C# order,
 /// with the Dust.cs screen-rectangle cull and maxDustToDraw gates).
+#[allow(dead_code)] // Full single-call entry; the live dispatch uses target_sticker_step_dusted_to_return
 pub(crate) fn target_sticker_step_dusted(
     p: &mut Projectile,
     world: &World,
@@ -2971,7 +2973,7 @@ mod tests {
         p.pos = Vec2::new(500.0, 500.0);
         p.vel = Vec2::new(3.0, 20.0);
         let mut rng = census();
-        target_sticker_step_dusted(&mut p, &w, &[], &mut rng, None, &mut dust, &dctx);
+        target_sticker_step_dusted_to_return(&mut p, &w, &[], &mut rng, None, &mut dust, &dctx);
         assert_eq!((rng.ints, rng.floats, rng.doubles), (37, 12, 0));
         let live: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
         assert_eq!(live.len(), 6, "the six tick-1 dusts");
@@ -2988,7 +2990,7 @@ mod tests {
         b.local_ai[1] = 1.0;
         let mut dust2 = DustPool::new();
         let mut rng2 = census();
-        target_sticker_step_dusted(
+        target_sticker_step_dusted_to_return(
             &mut b,
             &w,
             &[n.clone(), n],
@@ -3009,15 +3011,18 @@ mod tests {
     /// 636/971/975 collide with a 10×10 box at `Center - (10,10)*0.5`
     /// (`:17602-17603`), NOT the full 16×16 row box; the 614 keeps its full
     /// 16×16 box (not in the list). Tile (31,30) spans px 496..512 × 480..496.
+    /// c18750 — `Collision.TileCollision` (`Collision.cs:2303-2459`) resolves
+    /// only a directional entry from OUTSIDE the tile: the probes enter from
+    /// the left; a static or pre-overlapping box keeps `lastVelocity ==
+    /// velocity` (`:17912`) and is NOT a hit.
     #[test]
     fn c1987_flying_stickers_use_the_10x10_collision_box() {
         let mut w = empty_world();
         let i = w.index(31, 30);
         w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
         w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
-        // A 16×16 sticker at (481,480): the full box spans x 481..497 and
-        // touches tile 31, while the centred 10×10 box spans x 484..494
-        // (tile 30 only).
+        // A 16×16 sticker at (481,480): the 10×10 box spans x 484..494
+        // (tile 30 only) → misses tile (31,30).
         for kind in [598u16, 636, 971, 975] {
             let mut p = proj(kind);
             p.active = true;
@@ -3025,19 +3030,45 @@ mod tests {
             p.vel = Vec2::ZERO;
             kill_step(&mut p, &w);
             assert!(p.active, "kind {kind}: the 10×10 box misses tile (31,30)");
-            // A centred hit: at (488,482) the 10×10 box spans 491..501 ×
-            // 485..495 → overlaps tile (31,30) → the default kill arm.
+            // c18750 negative: at (488,482) the 10×10 box spans 491..501 ×
+            // 485..495 (overlaps tile 31) but a zero-velocity probe is not a
+            // directional entry → stays live.
             p.pos = Vec2::new(488.0, 482.0);
             kill_step(&mut p, &w);
-            assert!(!p.active, "kind {kind}: the centred 10×10 box hits");
+            assert!(p.active, "kind {kind}: a static overlapping box is not a hit");
+            // Enter tile (31,30) from the left: at (480,480) the 10×10 box is
+            // 483..493 pre-move (right edge 493 <= 496) and 487..497 after
+            // vel (4,0) → directional entry → the default kill arm.
+            p.pos = Vec2::new(480.0, 480.0);
+            p.vel = Vec2::new(4.0, 0.0);
+            kill_step(&mut p, &w);
+            assert!(!p.active, "kind {kind}: the 10×10 box enters tile (31,30) and dies");
+            // c18750 negative: the same box already overlapping tile 31 pre-move
+            // (pos (488,482), vel (4,0)) → `TileCollision` returns velocity
+            // unchanged → not killed.
+            p.active = true;
+            p.pos = Vec2::new(488.0, 482.0);
+            p.vel = Vec2::new(4.0, 0.0);
+            kill_step(&mut p, &w);
+            assert!(p.active, "kind {kind}: a pre-overlapping box is not a directional hit");
         }
-        // The 614 (not in the 10×10 list) keeps the full 16×16 box and dies.
+        // The 614 (not in the 10×10 list) keeps the full 16×16 box: at
+        // (480,480) its right edge is 496 (flush with the tile face) and
+        // 500 after vel (4,0) → from the left → dies.
         let mut c = proj(crate::projectile::STARDUST_CELL_MINION_SHOT);
         c.active = true;
-        c.pos = Vec2::new(481.0, 480.0);
-        c.vel = Vec2::ZERO;
+        c.pos = Vec2::new(480.0, 480.0);
+        c.vel = Vec2::new(4.0, 0.0);
         kill_step(&mut c, &w);
-        assert!(!c.active, "the 614 keeps the full 16×16 box");
+        assert!(!c.active, "the 614 keeps the full 16×16 box and dies on entry");
+        // c18750 negative: at (481,480) the 16×16 box already overlaps tile 31
+        // (right edge 497) and is static → no hit.
+        let mut c0 = proj(crate::projectile::STARDUST_CELL_MINION_SHOT);
+        c0.active = true;
+        c0.pos = Vec2::new(481.0, 480.0);
+        c0.vel = Vec2::ZERO;
+        kill_step(&mut c0, &w);
+        assert!(c0.active, "the 614 static pre-overlapping box is not a hit");
         // The box is CENTRED: at (494,480) the 10×10 box spans x 497..507
         // (tile 31+), while a top-left 10×10 box would touch tile (30,30).
         let mut w2 = empty_world();
@@ -3056,7 +3087,10 @@ mod tests {
     /// (669, 14×14) collides with a 10×10 box at `Center - (10,10)*0.5`
     /// (`:17602-17603`) = `pos + (2,2)`; the 399 keeps its full row box
     /// (`:19889-19891`). The HandleMovement-68 arm (`:19800-19806`) primes
-    /// the bottle on the blocked step.
+    /// the bottle on the blocked step. c18750 — `Collision.TileCollision`
+    /// (`Collision.cs:2303-2459`) directional entry only: a static or
+    /// pre-overlapping box keeps `lastVelocity == velocity` (`:17912`) and
+    /// does NOT prime.
     #[test]
     fn c1988_ale_collides_with_the_10x10_box() {
         let mut w = empty_world();
@@ -3065,8 +3099,7 @@ mod tests {
         w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
         let (mut dust, dctx) = scratch_dust(&w);
         let mut rng = census();
-        // ALE at (483,480): the full 14×14 box spans x 483..497 → touches
-        // tile (31,30), while the centred 10×10 box spans x 485..495 (tile 30
+        // ALE at (483,480) static: the 10×10 box spans x 485..495 (tile 30
         // only) → unblocked, timeLeft untouched.
         let mut a = proj(ALE);
         a.pos = Vec2::new(483.0, 480.0);
@@ -3074,21 +3107,48 @@ mod tests {
         molotov_step(&mut a, &w, &mut rng, &mut dust, &dctx);
         assert_eq!(a.time_left, 3600, "the 10×10 box misses tile (31,30)");
         assert_eq!(a.alpha, 255, "no prime");
-        // ALE at (495,480): the centred 10×10 box spans 497..507 → blocked.
+        // ALE at (484,480) moving (4,0): the 10×10 box is 486..496 pre-move
+        // (right edge flush with the tile's left face) and 490..500 after
+        // the step → directional entry from the left → blocked → primed.
         let mut b = proj(ALE);
-        b.pos = Vec2::new(495.0, 480.0);
+        b.pos = Vec2::new(484.0, 480.0);
         b.vel = Vec2::new(4.0, 0.0);
         molotov_step(&mut b, &w, &mut rng, &mut dust, &dctx);
         assert_eq!(b.time_left, 3, "the blocked step primes the Ale (:19804)");
         assert_eq!(b.vel, Vec2::ZERO, "velocity *= 0 (:19802)");
         assert_eq!(b.alpha, 255);
-        // The 399 (14×14 row) at (483,480): full box spans 483..497 → blocked.
+        // c18750 negatives: a static Ale just beside the tile (495,480 →
+        // 10×10 box 497..507, no overlap) and a PRE-OVERLAPPING Ale at
+        // (493,480) moving (4,0) (box 495..505 already overlaps tile 31) are
+        // not primed — `TileCollision` returns velocity unchanged (`:2459`).
+        let mut a0 = proj(ALE);
+        a0.pos = Vec2::new(495.0, 480.0);
+        a0.vel = Vec2::ZERO;
+        molotov_step(&mut a0, &w, &mut rng, &mut dust, &dctx);
+        assert_eq!(a0.time_left, 3600, "a static Ale beside the tile is not primed");
+        let mut a1 = proj(ALE);
+        a1.pos = Vec2::new(493.0, 480.0);
+        a1.vel = Vec2::new(4.0, 0.0);
+        molotov_step(&mut a1, &w, &mut rng, &mut dust, &dctx);
+        assert_eq!(a1.time_left, 3600, "a pre-overlapping Ale is not primed");
+        assert_eq!(a1.vel, Vec2::new(4.0, 0.0), "velocity unchanged (:2459)");
+        // The 399 (14×14 row) at (482,480) moving (4,0): full box 482..496
+        // pre-move (right edge flush) → 486..500 after → from the left → primed.
         let mut m = proj(MOLOTOV_COCKTAIL);
-        m.pos = Vec2::new(483.0, 480.0);
+        m.pos = Vec2::new(482.0, 480.0);
         m.vel = Vec2::new(4.0, 0.0);
         m.alpha = 100; // avoid the dust window draws
         molotov_step(&mut m, &w, &mut rng, &mut dust, &dctx);
         assert_eq!(m.time_left, 3, "the 399 keeps the full row box");
+        // c18750 negative: the 399 at (483,480) moving (4,0) has its full box
+        // at 483..497 — already overlapping tile 31 pre-move → not primed.
+        let mut m1 = proj(MOLOTOV_COCKTAIL);
+        m1.pos = Vec2::new(483.0, 480.0);
+        m1.vel = Vec2::new(4.0, 0.0);
+        m1.alpha = 100;
+        molotov_step(&mut m1, &w, &mut rng, &mut dust, &dctx);
+        assert_eq!(m1.time_left, 3600, "a pre-overlapping 399 is not primed");
+        assert_eq!(m1.vel, Vec2::new(4.0, 0.0));
         // The box is CENTRED: ALE at (494,480) has its 10×10 box at x
         // 496..506, which misses a tile (30,30) (spans 480..496).
         let mut w2 = empty_world();
@@ -3111,6 +3171,42 @@ mod tests {
     #[test]
     fn c1991_bee_step_307_and_189_arms() {
         let w = empty_world();
+        // c18751 — `proj_data` now carries the 189/307 `SetDefaults` rows
+        // (`Projectile.cs:2798-2812` / `:4020-4030`); before this the test ran
+        // `Projectile::default()` stats (rowless kinds).
+        let d189 = crate::projectile::proj_data(189).expect("the 189 row");
+        assert_eq!(
+            (
+                d189.w,
+                d189.h,
+                d189.ai_style,
+                d189.penetrate,
+                d189.time_left,
+                d189.extra_updates,
+                d189.alpha
+            ),
+            (8.0, 8.0, 36, 3, 600, 3, 255),
+            "189: 8x8, aiStyle 36, penetrate 3, alpha 255, timeLeft 600, extraUpdates 3"
+        );
+        assert!(
+            d189.magic && d189.uses_id_static_immunity && d189.id_static_hit_cooldown == 10,
+            "189: magic + idStatic 10 (`:2807-2810`)"
+        );
+        let d307 = crate::projectile::proj_data(307).expect("the 307 row");
+        assert_eq!(
+            (
+                d307.w,
+                d307.h,
+                d307.ai_style,
+                d307.penetrate,
+                d307.time_left,
+                d307.extra_updates,
+                d307.alpha
+            ),
+            (16.0, 16.0, 36, 1, 600, 3, 255),
+            "307: 16x16, aiStyle 36, penetrate 1, alpha 255, timeLeft 600, extraUpdates 3"
+        );
+        assert!(d307.melee, "307: melee (`:4028`)");
         // 307 rotation: vel (0,10) → atan2(10,0) - 1.57.
         let mut p = proj(307);
         p.pos = Vec2::new(500.0, 500.0);

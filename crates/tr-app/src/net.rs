@@ -1613,8 +1613,15 @@ pub struct PlayerNet {
     /// bank4/loadout ids).
     pub inventory: HashMap<i16, NetItem>,
     /// `Main.player[id].buffType[]`'s live ids, fed by `50 PlayerBuffs`
-    /// (`MessageBuffer.cs:2454-2480` sets every listed buff's time to 60).
+    /// (`MessageBuffer.cs:2529-2556` sets every listed buff's time to 60).
     pub buffs: Vec<u16>,
+    /// `Main.player[id].buffTime[]` for the peer: `50 PlayerBuffs` forces every
+    /// listed buff to 60 and clears the tail (`MessageBuffer.cs:2545-2550`).
+    /// `Player.UpdateBuffs` decrements only `whoAmI == Main.myPlayer`
+    /// (`Player.cs:9946-9949`), so a peer's stored times stay 60 until the next
+    /// `50` (never ticked down here) — the `buffTime > 0` gate then keeps the
+    /// buff live as C# does.
+    pub buff_time: Vec<i32>,
     /// `Main.player[id].flameRingScale`/`.flameRingRot` (`Player.cs:934-936`,
     /// defaults 1.0/0.0) — the per-slot Inferno Potion ring counters
     /// `Main.DrawInfernoRings` advances (`Main.cs:66051-66074`). The peer is
@@ -1922,6 +1929,7 @@ impl Default for PlayerNet {
             off_y: 0.0,
             inventory: HashMap::new(),
             buffs: Vec::new(),
+            buff_time: Vec::new(),
             flame_ring_scale: 1.0,
             flame_ring_rot: 0.0,
             chest: None,
@@ -2027,6 +2035,16 @@ impl Default for PlayerNet {
 }
 
 impl PlayerNet {
+    /// The peer's buff `buff_type` is live: C# reads a buff slot only while
+    /// `buffType[j] > 0 && buffTime[j] > 0` (`Player.cs:9942`). A record built
+    /// with a bare `buffs` list (no times) keeps the id match.
+    pub fn has_live_buff(&self, buff_type: u16) -> bool {
+        match self.buffs.iter().position(|b| *b == buff_type) {
+            Some(i) => self.buff_time.get(i).is_none_or(|t| *t > 0),
+            None => false,
+        }
+    }
+
     /// `Player.getRect()` (`Player.cs:42518-42521`: `new Rectangle((int)position.X,
     /// (int)position.Y, width, height)`) for the unsimulated peer.
     /// `ResizeHitbox` (`Player.cs:29450-29465`) gives every active slot
@@ -9152,6 +9170,10 @@ impl TileBlock {
 
     /// Parses a `10` body (the reader threads strip the length+id already).
     pub fn decode_from(r: &mut NetReader) -> Option<Self> {
+        // The trailer's tile entities are `TileEntity.Read` → `ReadExtraData`
+        // → `item.Prefix(byte)` (`MessageBuffer.cs:2454`, `TEItemFrame.cs:51`);
+        // install the tr-app validator before `read_cs_save` decodes any triple.
+        crate::prefix::install_te_prefix_validator();
         let blob = r.rest()?;
         let dec = DeflateDecoder::new(blob);
         // Bound the inflation (decompression bomb, AUDIT 18/a18-100): the C#
@@ -17636,11 +17658,24 @@ mod tests {
             other => panic!("expected 86, got {:?}", other.msg_id()),
         }
         // The record decodes back to the entity (the id rides the body head).
+        // `Item.Prefix(byte)` on the decode path (`TEItemFrame.cs:50-51`,
+        // `Item.cs:505-512`): kind 29 (Life Crystal) is not prefixable, so the
+        // wire byte 81 collapses to 0 — install the tr-app validator so the
+        // check is deterministic regardless of test order.
+        crate::prefix::install_te_prefix_validator();
         let back = TileEntity::read_net(&mut tr_core::binio::Reader::new(&record))
             .expect("record decodes");
         assert_eq!(back.kind, TeKind::ItemFrame);
         assert_eq!((back.x, back.y), (120, 340));
-        assert_eq!(back.data, e.data);
+        assert_eq!(
+            back.data,
+            TeData::Item(Some(TeItem {
+                kind: 29,
+                prefix: 0,
+                stack: 1,
+            })),
+            "a non-prefixable TE item drops its wire prefix (Item.cs:505-512)"
+        );
         // The removal shape: id + false, no record.
         let gone = TileEntitySharing {
             id: 7,

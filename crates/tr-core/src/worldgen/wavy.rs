@@ -126,7 +126,7 @@ fn kill_tile_gen(world: &mut World, rng: &mut Rng, x: i32, y: i32, flags: SeedFl
     // `:64546-64548`: type = 0, inActive(false), SquareTileFrame(i, j).
     world.tiles[i].kind = 0;
     world.tiles[i].flags &= !FLAG_INACTIVE;
-    crate::edit::square_tile_frame_gen(world, x, y, &mut rng.0);
+    crate::edit::square_tile_frame_gen_worldgen(world, x, y, &mut rng.0);
 }
 
 /// A `Main.tile[x, y].wall` read. An out-of-bounds cell is air, exactly like

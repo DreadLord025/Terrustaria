@@ -1178,7 +1178,7 @@ mod tests {
         }
     }
 
-    /// `:32821-32825` — a forced dust spawn (gate draw == 0): the slot
+    /// `:33113-33118` — a forced dust spawn (gate draw == 0): the slot
     /// lands, type 245, alpha 254, scale ×0.25 then the ×0.2 velocity
     /// damp; the position rides the square draws + the 10×14 box.
     #[test]
@@ -1223,7 +1223,7 @@ mod tests {
         }
     }
 
-    /// `:32873-32885` — the ornament lob: the 60<ai[1]<240 window, the
+    /// `:33169-33199` — the ornament lob: the 60<ai[1]<240 window, the
     /// %15 cadence, the origin (+20/+60 offsets), the |dx|*0.3 lift and
     /// |dx|*0.004 gain (NO cap), the −Next(50,201) lob, the ×0.01 speed
     /// jitters, ai1 LAST; Type 346 constant (no kind draw).
@@ -1285,7 +1285,7 @@ mod tests {
         assert_eq!((s3.ai[0], s3.ai[1]), (0.0, 0.0));
     }
 
-    /// `:32787-32791` — the day flee: EncourageDespawn(10) lowers
+    /// `:33079-33083` — the day flee: EncourageDespawn(10) lowers
     /// timeLeft, speed 8, ZERO draws; the movement tail still runs.
     #[test]
     fn everscream_day_flee_draws_nothing() {
@@ -1311,7 +1311,7 @@ mod tests {
         assert_eq!(s.time_left, 10);
     }
 
-    /// `:32970-33042` — the movement tail: the <50px damp (with the
+    /// `:33288-33360` — the movement tail: the <50px damp (with the
     /// ±0.1 snap-to-zero), the (vx*20 ± num836)/21 approach, the
     /// over-player drop and the 10f fall cap.
     #[test]
@@ -1347,10 +1347,11 @@ mod tests {
         assert_eq!(s3.vy, 10.0);
     }
 
-    /// `:33062` + `:33292-33298` / `:34071` + `:34206-34212` — the attack
-    /// arms set the damp flag (`flag61`/`flag63`), so a moving boss stops
-    /// drifting while it attacks; `:33063-33070` / `:34030-34041` pick the
-    /// approach speed from the hp bands (`num891`=3/4, `num980`=3/4/5).
+    /// `:33062` + `:33119` + `:33173` + `:33288-33299` / `:34027` +
+    /// `:34071` + `:34202-34213` — the attack arms set the damp flag
+    /// (C# `flag62`/`flag64`), so a moving boss stops drifting while it
+    /// attacks; `:33063-33070` / `:34030-34041` pick the approach speed
+    /// from the hp bands (`num891`=2/3/4, `num980`=2/3/4/5).
     #[test]
     fn floater_damp_flags_and_hp_bands() {
         let w = air();
@@ -1376,7 +1377,7 @@ mod tests {
         everscream_ai(&mut s2, &w, &far, &mut rng2, &mut shots2, &mut dust2, &dust_ctx());
         assert_eq!(s2.vx, 3.0 * 0.9, "phase-2 damp (`flag61`)");
         // Santa's volley (`ai[0] == 1`): `flag63` damps a far target (the
-        // damp is unconditional, `flag64` only gates the shot).
+        // damp is unconditional, `flag65` only gates the shot).
         let mut k = FrostBossBState::santa_nk1(1000.0, 600.0);
         k.ai[0] = 1.0;
         k.ai[1] = 15.0;
@@ -1414,10 +1415,10 @@ mod tests {
         }
     }
 
-    // ---- SantaNK1 (NPC.cs:33681-33921) ----
+    // ---- SantaNK1 (NPC.cs:34018-34275) ----
 
     /// The test-side transcription of Santa's attack block
-    /// (`NPC.cs:33769-33847`) on the probe stream. The three trigger
+    /// (`NPC.cs:34110-34201`) on the probe stream. The three trigger
     /// rolls fire EVERY tick — on any seed the Spike may add a shot or
     /// a window may (re)trigger and increment on the SAME tick (→2/3,
     /// never 1/2 after a trigger) — so the witnesses replay the whole
@@ -1429,14 +1430,14 @@ mod tests {
         probe: &mut UnifiedRandom,
         s: &FrostBossBState,
         t: &FrostBossBTarget,
-        flag64: bool,
+        flag65: bool,
     ) -> (f32, f32, Vec<FrostBossBShot>) {
         let mut shots = Vec::new();
         let mut la1 = s.local_ai[1];
         let mut la2 = s.local_ai[2];
         let (cx, cy) = s.center();
         let (pcx, pcy) = t.center();
-        // `:33771-33791` — the hp-scaled denominators.
+        // `:34112-34132` — the hp-scaled denominators.
         let (d1, d2, d3) = if (s.life as f64) < (s.life_max as f64) * 0.25 {
             (300, 600, 1350)
         } else if (s.life as f64) < (s.life_max as f64) * 0.5 {
@@ -1446,7 +1447,7 @@ mod tests {
         } else {
             (600, 1200, 2700)
         };
-        // `:33792-33799` — the Spike.
+        // `:34133-34144` — the Spike.
         if probe.next_max(d1) == 0 {
             let ox = cx - (s.direction * 24) as f32;
             let oy = cy - 64.0;
@@ -1463,13 +1464,13 @@ mod tests {
                 ai1: 0.0,
             });
         }
-        // `:33800-33824` — the Missile trigger + window.
+        // `:34145-34173` — the Missile trigger + window.
         if probe.next_max(d2) == 0 {
             la1 = 1.0;
         }
         if la1 >= 1.0 {
             la1 += 1.0;
-            if flag64 && la1 % 12.0 == 0.0 {
+            if flag65 && la1 % 12.0 == 0.0 {
                 let ox = cx - (s.direction * 24) as f32;
                 let oy = cy - 64.0;
                 let mut ax = pcx - ox;
@@ -1494,7 +1495,7 @@ mod tests {
                 la1 = 0.0;
             }
         }
-        // `:33825-33846` — the Present trigger + window (no flag64).
+        // `:34174-34200` — the Present trigger + window (no flag65).
         if probe.next_max(d3) == 0 {
             la2 = 2.0;
         }
@@ -1526,9 +1527,9 @@ mod tests {
     /// The shared Santa witness: run one tick against a same-seeded
     /// probe that replays the volley (when applicable) then the whole
     /// attack block; assert the exact shot list, both windows and the
-    /// stream alignment for 8 further draws. `flag64` is derived here
-    /// from the same box the impl reads (`:33691-33692`) instead of
-    /// being supplied by the caller.
+    /// stream alignment for 8 further draws. `flag65` (C#'s active &&
+    /// !dead && <=2000px gate) is derived here from the same box the impl
+    /// reads (`:34028-34029`) instead of being supplied by the caller.
     fn santa_tick_witness(
         s: &mut FrostBossBState,
         w: &World,
@@ -1543,12 +1544,12 @@ mod tests {
         let (wcx, wcy) = before.center();
         let (wpcx, wpcy) = t.center();
         let (wdx, wdy) = (wcx - wpcx, wcy - wpcy);
-        let flag64 =
+        let flag65 =
             t.active && !t.dead && ((wdx * wdx + wdy * wdy) as f64).sqrt() as f32 <= 2000.0;
         santa_nk1_ai(s, w, t, &mut rng, &mut shots);
         let mut expected = Vec::new();
         if let Some(cadence) = volley {
-            // `:33750-33760` — the volley fires on the cadence tick.
+            // `:34068-34109` — the volley fires on the cadence tick.
             assert!((before.ai[1] + 1.0) % cadence == 0.0);
             let (cx, cy) = before.center();
             let (pcx, pcy) = t.center();
@@ -1572,7 +1573,7 @@ mod tests {
                 ai1: 0.0,
             });
         }
-        let (la1, la2, block_shots) = santa_attack_block_probe(&mut probe, &before, t, flag64);
+        let (la1, la2, block_shots) = santa_attack_block_probe(&mut probe, &before, t, flag65);
         expected.extend(block_shots);
         assert_eq!(shots, expected, "seed {seed}");
         assert_eq!(s.local_ai[1], la1, "seed {seed}");
@@ -1582,7 +1583,7 @@ mod tests {
         }
     }
 
-    /// `:33720-33730` — the idle: 300 ticks then the volley flip; the
+    /// `:34057-34067` — the idle: 300 ticks then the volley flip; the
     /// three attack rolls STILL fire every idle tick (the full-block
     /// witness covers any seed, triggers included).
     #[test]
@@ -1600,7 +1601,7 @@ mod tests {
         assert_eq!((s2.ai[0], s2.ai[1]), (0.0, 101.0));
     }
 
-    /// `:33737-33760` — the volley: the hp-tiered cadence (16/14/11/8),
+    /// `:34068-34109` — the volley: the hp-tiered cadence (16/14/11/8),
     /// the origin-Y draw FIRST, the centre aim + ±40 jitters, the 15f
     /// normalisation, the ×0.015 speed jitters; Type 180, Damage 36.
     /// The full-block witness follows the volley draws on every tier.
@@ -1630,10 +1631,10 @@ mod tests {
         assert_eq!((s3.ai[0], s3.ai[1]), (0.0, 0.0));
     }
 
-    /// `:33692` + `:33735` — flag64 gates the volley AND the Missile
-    /// window: a dead target suppresses those shots AND their draws;
-    /// the three trigger rolls still fire and the Present window is
-    /// NOT flag64-gated (`:33829-33846`).
+    /// `:34029` + `:34072` + `:34153` — flag65 gates the volley AND the
+    /// Missile window: a dead target suppresses those shots AND their
+    /// draws; the three trigger rolls still fire and the Present window
+    /// is NOT flag65-gated (`:34174-34200`).
     #[test]
     fn santa_dead_target_suppresses_the_volley_not_the_rolls() {
         let w = air();
@@ -1641,12 +1642,12 @@ mod tests {
         t.dead = true;
         let mut s = FrostBossBState::santa_nk1(1000.0, 600.0);
         s.ai[0] = 1.0;
-        s.ai[1] = 15.0; // 16 % 16 == 0 would fire if flag64
+        s.ai[1] = 15.0; // 16 % 16 == 0 would fire if flag65
         s.local_ai[1] = 11.0; // the Missile window would fire too
         s.local_ai[2] = 8.0; // the Present window fires regardless
         santa_tick_witness(&mut s, &w, &t, 11, None);
-        // The >2000px arm of flag64: same suppression (the witness
-        // derives flag64 from the same box).
+        // The >2000px arm of flag65: same suppression (the witness
+        // derives flag65 from the same box).
         let far = target(9000.0, 700.0);
         let mut s2 = FrostBossBState::santa_nk1(1000.0, 600.0);
         s2.ai[0] = 1.0;
@@ -1655,13 +1656,13 @@ mod tests {
         santa_tick_witness(&mut s2, &w, &far, 11, None);
     }
 
-    /// `:34028-34029` — the flag64 radius bound: a target whose centre
+    /// `:34028-34029` — the flag65 radius bound: a target whose centre
     /// sits at exactly 2000px still fires (`<=`); at 2001px nothing in
     /// the volley/Missile arms draws. Santa's centre is (1056, 670) and
     /// the target's is `(x + 10, y + 21)`, so the boxes below place the
     /// centres at 2000 and 2001 px on a pure +X line (exact in f32).
     #[test]
-    fn santa_flag64_radius_is_inclusive_at_2000() {
+    fn santa_flag65_radius_is_inclusive_at_2000() {
         let w = air();
         let t_near = target(1056.0 + 2000.0 - 10.0, 670.0 - 21.0);
         let mut s = FrostBossBState::santa_nk1(1000.0, 600.0);
@@ -1672,11 +1673,11 @@ mod tests {
         let mut s2 = FrostBossBState::santa_nk1(1000.0, 600.0);
         s2.ai[0] = 1.0;
         s2.ai[1] = 15.0;
-        s2.local_ai[1] = 11.0; // would fire the Missile at 12 if flag64
+        s2.local_ai[1] = 11.0; // would fire the Missile at 12 if flag65
         santa_tick_witness(&mut s2, &w, &t_far, 21, None);
     }
 
-    /// `:34133-34143` — the Spike: on Next(600)==0 the behind-origin
+    /// `:34133-34144` — the Spike: on Next(600)==0 the behind-origin
     /// (−direction*24, −64), the Next(1,100)*direction X speed against
     /// the 1f Y, normalised; Type 352, Damage 80. A seed whose first
     /// roll hits pins the payload through the full-block witness.
@@ -1742,13 +1743,13 @@ mod tests {
     /// `:34174-34200` — the Present window: the trigger sets
     /// localAI[2]=2 and increments the same tick (→3), fires at %9,
     /// the Next(-100,101) X aim against −300f, the 11f normalisation,
-    /// the ×0.01 jitters; NOT flag64-gated (a dead target still gets
+    /// the ×0.01 jitters; NOT flag65-gated (a dead target still gets
     /// presents — the witness runs with a dead target here).
     #[test]
     fn santa_present_window_draw_order() {
         let w = air();
         let mut t = target(1100.0, 700.0);
-        t.dead = true; // the window ignores flag64
+        t.dead = true; // the window ignores flag65
         let mut s = FrostBossBState::santa_nk1(1000.0, 600.0);
         s.local_ai[2] = 8.0; // increments to 9 → fires
         santa_tick_witness(&mut s, &w, &t, 555, None);
@@ -1768,14 +1769,14 @@ mod tests {
         w.day_time = true;
         let t = target(5000.0, 700.0);
         let mut s = FrostBossBState::santa_nk1(1000.0, 600.0);
-        // 5000px away: the witness derives flag64 = false from the box,
+        // 5000px away: the witness derives flag65 = false from the box,
         // so the volley and the Missile window stay suppressed here.
         santa_tick_witness(&mut s, &w, &t, 8, None);
         assert_eq!(s.time_left, 10);
         assert!(s.despawn_encouraged);
         // vx nudged to 0.1, then the approach: (0.1*20 + 8)/21.
         assert_eq!(s.vx, (0.1f32 * 20.0 + 8.0) / 21.0);
-        // `:34048-34056` — a NEAR target (flag64 true) with the volley
+        // `:34048-34056` — a NEAR target (flag65 true) with the volley
         // state armed on a day tick: the day arm pre-empts the volley
         // chain, so 16 % 16 draws no shot and the state is untouched,
         // while the three attack rolls still fire.

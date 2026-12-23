@@ -526,7 +526,6 @@ fn cattail_base_y(world: &World, tx: i32, ty: i32) -> i32 {
 /// `ClimbCatTail` height. `render/tiles.rs`'s 519 arm wires this gate (it
 /// calls `cattail_should_draw` and skips the cell), and [`cattail_sway`]
 /// keeps a finite fallback for the skipped case.
-#[allow(dead_code)] // the render/tiles.rs 519 arm gates on this at the cross-file wiring
 pub(crate) fn cattail_should_draw(world: &World, tx: i32, ty: i32) -> bool {
     let base_y = cattail_base_y(world, tx, ty);
     let Some(base) = world.tile(tx, base_y) else {
@@ -567,10 +566,9 @@ pub(crate) fn cattail_sway(
     // C#: `num4 = ClimbCatTail(x, num3); num3 -= num4 - 1;` (`:8985-8986`).
     // With height == 0 (base at tile row <= 10) topLeftY becomes
     // `base_y + 1` and the cell loop `for j < topLeftY + sizeY` (`:9144`)
-    // draws NOTHING. The inline caller cannot skip yet (F557: the gate is
-    // [`cattail_should_draw`], wired in `render/tiles.rs` at the follow-up);
-    // return a finite neutral value instead of the old `.max(1)` clamp that
-    // drew a cell C# skips.
+    // draws NOTHING. The inline caller gates on [`cattail_should_draw`]
+    // (wired in `render/tiles.rs`); return a finite neutral value instead of
+    // the old `.max(1)` clamp that drew a cell C# skips.
     if height == 0 {
         return BulbSway {
             dy: 0.0,
@@ -656,8 +654,8 @@ mod tests {
     // W4-g84 witness 1 — the per-cell transform of `DrawMultiTileGrassInWind`
     // for the 2×2 bulb: the pivot reconstructs the SAME bottom-centre anchor
     // `(tlx*16 + 16, tly*16 + 32 - 2)` from every cell (the case-238
-    // `tileTop = 2` rides `vector2`, `:8982`), the top row's num3 is 0.5 and
-    // the bottom row's is the 0-guard 0.1 (`:8964-8968`), so dy/rot scale
+    // `tileTop = 2` rides `vector2`, `:9173`), the top row's num3 is 0.5 and
+    // the bottom row's is the 0-guard 0.1 (`:9155-9159`), so dy/rot scale
     // exactly 5:1 between the rows, and rot = cycle * 0.15 * num3.
     #[test]
     fn w4_g84_bulb_sway_transform_per_cell() {
@@ -723,9 +721,9 @@ mod tests {
     }
 
     // W4-g84 witness 3 — the gates freeze the bulb: `!InAPlaceWithWind`
-    // (a blocking wall inside the 2×2 window) zeroes num3 (`:8969-8972`),
-    // `sway_enabled = false` zeroes the cycle (`GetWindCycle :7678-7681`),
-    // and a calm wind (|wind| < 0.08) zeroes the lerp (`:7699`). The pivot
+    // (a blocking wall inside the 2×2 window) zeroes num3 (`:9160-9163`),
+    // `sway_enabled = false` zeroes the cycle (`GetWindCycle :7827-7832`),
+    // and a calm wind (|wind| < 0.08) zeroes the lerp (`:7851`). The pivot
     // survives — the static draw keeps the anchor geometry.
     #[test]
     fn w4_g84_bulb_sway_gates_freeze_the_object() {
@@ -752,9 +750,9 @@ mod tests {
 
     // W4-g84 witness 4 — the surface band: a bulb BELOW `Main.worldSurface`
     // (the jungle underground, where bulbs actually grow) gets cycle 0 from
-    // `GetWindCycle`'s `y < worldSurface` gate (`:7693-7696`) — the object
+    // `GetWindCycle`'s `y < worldSurface` gate (`:7845-7848`) — the object
     // draws static there, exactly like the C# special pass. The remix
-    // world flips the band (`:7683-7690`).
+    // world flips the band (`:7835-7842`).
     #[test]
     fn w4_g84_bulb_sway_surface_band() {
         let world = bulb_world(10, 20, 0);
@@ -771,8 +769,8 @@ mod tests {
     // bulb's 2×2 grid and 0.15 factor but carry NO `GetTileDrawData` case, so
     // `tileTop = 0` (vs 238's 2): the bottom-centre anchor is the same
     // `(tlx*16+16, tly*16+32)` but the pivot's Y is 2 px LARGER (the cell's
-    // `vector2` has no +2). The shared registration `:606-613` and size arm
-    // `:8760-8764` cover all three; only 238 animates (`:5441-5444`).
+    // `vector2` has no +2). The shared registration `:611-618` and size arm
+    // `:8947-8951` cover all three; only 238 animates (`:5548-5551`).
     #[test]
     fn w4_g84_life_fruit_siblings_use_top_zero() {
         let wind = windy();
@@ -810,11 +808,11 @@ mod tests {
         let larva = grass_sway_2x2(&wind, &world, 10, 20, 0, 0, 2, 0.0, 0.15, false);
         // Literal C# anchor: bottom-centre `(tlx*16+16, tly*16+32)`, tileTop 2.
         assert_eq!(larva.pivot, [16.0, 30.0]);
-        // Top-row num3 = 0.5 (`:8964`: 1 - (0+1)/2), 0.15 factor (`:8937`).
+        // Top-row num3 = 0.5 (`:9155`: 1 - (0+1)/2), 0.15 factor (`:9129`).
         assert_eq!(larva.dy, cycle.abs() * 2.0 * 0.5);
         assert_eq!(larva.rot, cycle * 0.15 * 0.5);
         // Same object, bottom cell: row-1 num3 hits the 0-guard 0.1
-        // (`:8965-8968`), so dy/rot scale 5:1 with the top cell — pinning that
+        // (`:9156-9159`), so dy/rot scale 5:1 with the top cell — pinning that
         // the same tileTop 2 rides every row.
         let larva_b = grass_sway_2x2(&wind, &world, 10, 21, 0, 18, 2, 0.0, 0.15, false);
         assert_eq!(larva_b.pivot, [16.0, 14.0]);
@@ -823,7 +821,7 @@ mod tests {
     }
 
     // W4-g84 follow-up witness 7 — the dragonfly jars 521-527 freeze: the
-    // `num = 0`, `flag = false` arm (`:8940-8949`) zeroes num3 regardless of
+    // `num = 0`, `flag = false` arm (`:9131-9140`) zeroes num3 regardless of
     // wind, so dy AND rot are 0 even in a live wind; the pivot survives (the
     // static draw keeps the anchor geometry).
     #[test]
@@ -899,7 +897,7 @@ mod tests {
         assert_eq!(mid.pivot, [16.0, 30.0]);
         assert_eq!(bot.pivot, [16.0, 14.0]);
         // The ladder is the C# `1f - (row + 1) / 3f` evaluated in f32
-        // (`TileDrawing.cs:8959-8963`), NOT the algebraically equal `2/3`
+        // (`TileDrawing.cs:9155-9163`), NOT the algebraically equal `2/3`
         // (the two round to different f32 values at row 1).
         let n3 = |row: i32| {
             let mut v = 1.0f32 - (row as f32 + 1.0) / 3.0;
@@ -914,7 +912,7 @@ mod tests {
     }
 
     // W4-g84 follow-up witness 10 — the 493 golf flag's wind-sign flip +
-    // ∓6 px shift (`:8983-8997`): on frame row 0 a right-blowing wind
+    // ∓6 px shift (`:9174-9188`): on frame row 0 a right-blowing wind
     // (speed >= 0) flips the sprite and shifts +6; a left wind keeps the
     // base flip and shifts -6. The bottom row (frameY 18) never flips or
     // shifts. The 1×2 anchor is `(tlx*16+8, tly*16+32)`.
@@ -1073,7 +1071,8 @@ mod tests {
         assert_eq!(climb_cat_tail(&w, 10, 10), 0);
         assert!(!cattail_should_draw(&w, 10, 10));
         // height == 0 must stay finite (no div-by-zero); the neutral value
-        // is only a fallback until the tiles.rs arm calls the gate.
+        // is a fallback for the case where `render/tiles.rs` skips the cell
+        // via `cattail_should_draw`.
         let s = cattail_sway(&wind, &w, 10, 10, 2, 0.0);
         assert_eq!((s.dy, s.rot, s.pivot), (0.0, 0.0, [0.0, 0.0]));
 

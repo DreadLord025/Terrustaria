@@ -327,19 +327,19 @@ pub fn spin_tick_dust(
 mod tests {
     use super::*;
 
-    /// `NPC.cs:20270-20284`: the 2800-hp eye flips `ai[0] = 1` strictly below
+    /// `NPC.cs:20336-20348`: the 2800-hp eye flips `ai[0] = 1` strictly below
     /// half health; the expert gate moves to 65%.
     #[test]
     fn phase2_threshold() {
         assert!(!enters_spin_phase(1400, 2800, false), "exactly 50% still hovers");
         assert!(enters_spin_phase(1399, 2800, false), "below 50% spins");
         assert!(enters_spin_phase(1, 2800, false));
-        // Expert: `num27 = 0.65f` → 1820 hp is the boundary.
+        // Expert: `num28 = 0.65f` → 1820 hp is the boundary.
         assert!(!enters_spin_phase(1820, 2800, true));
         assert!(enters_spin_phase(1819, 2800, true));
     }
 
-    /// `NPC.cs:20140-20158` / `:20478-20496`: the dive locks the normalized
+    /// `NPC.cs:20261-20282` / `:20565-20591`: the dive locks the normalized
     /// aim at 6 px/tick (phase 1) or 6.8 px/tick (phase 3).
     #[test]
     fn dash_velocity_pinned() {
@@ -351,13 +351,15 @@ mod tests {
         let (vx, vy) = dash_velocity((0.0, 0.0), (3.0, 4.0), PHASE_FINAL);
         assert!((vx - 4.08).abs() < 1e-5, "phase 3 vx {vx}");
         assert!((vy - 5.44).abs() < 1e-5, "phase 3 vy {vy}");
-        // The eye's own 100x110 box is not the aim point: the C# aims from
-        // the centre, so a zero-length delta yields no NaN.
-        assert_eq!(dash_velocity((5.0, 5.0), (5.0, 5.0), PHASE_HOVER), (0.0, 0.0));
+        // The C# aims from the exact centre and divides unconditionally
+        // (`NPC.cs:20276-20279`, `:20585-20588`): a zero-length aim is
+        // `numN / 0f = +Inf`, then `0f * Inf = NaN` on both axes.
+        let (vx, vy) = dash_velocity((5.0, 5.0), (5.0, 5.0), PHASE_HOVER);
+        assert!(vx.is_nan() && vy.is_nan(), "zero-length aim {vx}, {vy}");
     }
 
-    /// `NPC.cs:20128-20138`: the hover's `ai[3]` burst fires at 110 ticks;
-    /// the expert `num16 *= 0.4f` makes it 44.
+    /// `NPC.cs:20215-20224`: the hover's `ai[3]` burst fires at 110 ticks;
+    /// the expert `num17 *= 0.4f` makes it 44.
     #[test]
     fn servants_on_schedule() {
         assert_eq!(servant_period(false), 110);
@@ -368,7 +370,7 @@ mod tests {
         assert!(servant_due(44.0, true));
     }
 
-    /// `NPC.cs:20066-20073`: `Main.IsItDay() | dead` is the whole gate.
+    /// `NPC.cs:20133-20138`: `Main.IsItDay() | dead` is the whole gate.
     #[test]
     fn the_eye_flees_at_dawn() {
         assert!(flees_at_dawn(true, false));
@@ -395,7 +397,7 @@ mod tests {
     }
 
     /// One type-5 `NewDust` default block on an empty pool under the
-    /// 50 % band (`Dust.cs:153-193`): the two position rolls, the
+    /// 50 % band (`Dust.cs:160-200`): the two position rolls, the
     /// velocity pair, the frame `Next(3)`, the scale roll — type 5 has
     /// no per-type tweak and is not a ChildSafety dust.
     fn type5_draws(r: &mut tr_core::UnifiedRandom, box_w: i32, box_h: i32) {
@@ -407,7 +409,7 @@ mod tests {
         r.next_range(-20, 21);
     }
 
-    /// `NPC.cs:20062-20066` — the drip's `Next(5)` gate draws EVERY tick;
+    /// `NPC.cs:20126-20131` — the drip's `Next(5)` gate draws EVERY tick;
     /// on a pass one type-5 block (box 100 x 55 for the 100x110 eye).
     /// The mirror replays 300 ticks from one seed.
     #[test]
@@ -432,7 +434,7 @@ mod tests {
         assert!(passes > 20 && passes < 100, "the 1-in-5 gate fired {passes}/300");
     }
 
-    /// `NPC.cs:20064-20066` — the drip's fields: position
+    /// `NPC.cs:20128-20131` — the drip's fields: position
     /// `(x, y + height*0.25)` + the block rolls, velocity
     /// `(roll*0.1 + vx) * 0.5` / `(roll*0.1 + 2) * 0.1`.
     #[test]
@@ -465,7 +467,7 @@ mod tests {
         assert!((d.velocity.y - vy).abs() < 1e-6);
     }
 
-    /// `NPC.cs:20189-20192` — the servant burst: exactly ten type-5
+    /// `NPC.cs:20254-20257` — the servant burst: exactly ten type-5
     /// blocks (20x20), speeds the launch velocity * 0.4, no post writes.
     #[test]
     fn w4_d52_servant_burst_draws_ten_blocks() {
@@ -491,13 +493,13 @@ mod tests {
         assert!((d.velocity.y - vy).abs() < 1e-6);
     }
 
-    /// `NPC.cs:20365-20374` — the hand-off burst: 2 x 3 gores (types
+    /// `NPC.cs:20431-20442` — the hand-off burst: 2 x 3 gores (types
     /// 8/7/6, DangerousGore — the armed ChildSafety arm adds the
     /// `Next(11,14)` re-type + the `NextFloat` scale per gore,
-    /// `Gore.cs:1334-1339`), each with the argument pair
-    /// `Next(-30,31)` x2 then the `Gore.cs:1327-1328` Y/X kicks; then 20
+    /// `Gore.cs:1408-1414`), each with the argument pair
+    /// `Next(-30,31)` x2 then the `Gore.cs:1401-1402` Y/X kicks; then 20
     /// type-5 blocks with the same argument-pair recipe. Both
-    /// ChildSafety states mirrored.
+    /// ChildSafety states mirrored; the gores go through the pool.
     #[test]
     fn w4_d52_spin_handoff_burst_draws_match_the_oracle() {
         let w = dust_world();
@@ -506,7 +508,11 @@ mod tests {
             let mut rng = tr_core::UnifiedRandom::new(52);
             let mut probe = tr_core::UnifiedRandom::new(52);
             let mut dust = tr_core::particles::DustPool::new();
-            spin_handoff_burst(1600.0, 1600.0, 100, 110, armed, &mut rng, &mut dust, &ctx, &w);
+            let mut gore = tr_core::gore::GorePool::new();
+            gore.child_safety.disabled = !armed;
+            spin_handoff_burst(
+                1600.0, 1600.0, 100, 110, &mut rng, &mut gore, &mut dust, &ctx, &w,
+            );
             for _ in 0..2 {
                 for _gore in 0..3 {
                     probe.next_range(-30, 31);
@@ -526,10 +532,11 @@ mod tests {
             }
             assert_eq!(rng.peek(), probe.peek(), "handoff stream (armed={armed})");
             assert_eq!(dust.slots().iter().filter(|s| s.active).count(), 20);
+            assert_eq!(gore.slots().iter().filter(|s| s.active).count(), 6);
         }
     }
 
-    /// `NPC.cs:20379` — the per-tick spin drip: one argument pair + one
+    /// `NPC.cs:20446` — the per-tick spin drip: one argument pair + one
     /// type-5 block EVERY tick, no gate. The mirror replays 100 ticks.
     #[test]
     fn w4_d52_spin_tick_dust_draws_every_tick() {

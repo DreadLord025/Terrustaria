@@ -78,8 +78,9 @@ pub(crate) fn collect_vine_root(
     // `for (int num = j - 1; num > 0; num--)` (`:753`).
     for num in (1..j).rev() {
         // `WorldGen.BottomEdgeCanBeAttachedTo(i, num) || !tile.active()`
-        // (`:756`); an out-of-world cell reads as attachable, like the C#'s
-        // `tile == null` arm (`WorldGen.cs:71206-71209`).
+        // (`:756`); an out-of-world cell reads false (the C# `Main.tile` throw
+        // caught at `WorldGen.cs:71215-71217`), the `tile == null` true arm
+        // (`:71206-71209`) is in-world only.
         let attach = tr_core::torch::bottom_edge_can_be_attached_to(world, x, num);
         let active = world.tile(x, num).is_some_and(|t| t.active());
         if attach || !active {
@@ -436,9 +437,9 @@ pub(crate) fn collect_reverse_vine_root(
     let mut y = j;
     // `for (int k = j; k < Main.maxTilesY; k++)` (`:767`).
     for k in j..world.height {
-        // `WorldGen.TopEdgeCanBeAttachedTo(i, k) || !tile.active()` (`:770`);
-        // an out-of-world cell reads as attachable (the `tile == null` arm,
-        // `WorldGen.cs:70385-70388`).
+        // `WorldGen.TopEdgeCanBeAttachedTo(i, k) || !tile.active()` (`:776`);
+        // an out-of-world cell reads false (the C# `Main.tile` throw caught at
+        // `WorldGen.cs:71155-71158`); the `tile == null` arm is `:71146-71149`.
         let attach = tr_core::torch::top_edge_can_be_attached_to(world, x, k);
         let active = world.tile(x, k).is_some_and(|t| t.active());
         if attach || !active {
@@ -777,7 +778,7 @@ mod tests {
         assert_eq!(roots, vec![(10, 19)]);
     }
 
-    // `BottomEdgeCanBeAttachedTo` (`WorldGen.cs:70440-70458`): solid +
+    // `BottomEdgeCanBeAttachedTo` (`WorldGen.cs:71201-71219`): solid +
     // not-solidTop + no bottom slope + not actuated off + not tileNoAttach.
     // NOTE: unlike the TOP edge, the bottom edge has NO halfBrick check.
     #[test]
@@ -802,9 +803,11 @@ mod tests {
         w.tiles[i].flags |= tr_core::tile::FLAG_INACTIVE;
         assert!(!bottom(&w, 10, 19));
         w.tiles[i].flags &= !tr_core::tile::FLAG_INACTIVE;
-        // Out of world reads as attachable (the `tile == null` arm).
-        assert!(bottom(&w, 10, -1));
-        assert!(bottom(&w, 1000, 19));
+        // Out of world reads false: the C# `Main.tile` index throws and the
+        // empty `catch` returns false (`WorldGen.cs:71215-71218`); the
+        // `tile == null` true arm is in-world only.
+        assert!(!bottom(&w, 10, -1));
+        assert!(!bottom(&w, 1000, 19));
     }
 
     // Calm air (`TileDrawing.cs:9039-9043`, `:9088`, `:9130`): the cycle is 0

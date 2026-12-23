@@ -54,11 +54,11 @@ pub(crate) const TILE_RAIN_CLOUD: u16 = 196;
 /// (`flood_cloud_walls_bbox`). The island HOUSE interiors carry the
 /// sunplate wall 82 (the g44 IslandHouse survivor, research/87).
 pub(crate) const WALL_CLOUD: u16 = 73;
-/// `TileID.Sunplate` (`TileID.cs:1033`) — the island house's frame.
+/// `TileID.Sunplate` (`TileID.cs:841`) — the island house's frame.
 const TILE_SUNPLATE: u16 = 202;
-/// `WallID.DiscWall` (`WallID.cs:269`) — the house interior.
+/// `WallID.DiscWall` (`WallID.cs:233`) — the house interior.
 const WALL_DISC: u16 = 82;
-/// `WallID.Glass` (`WallID.cs:147`) — the house window strips.
+/// `WallID.Glass` (`WallID.cs:111`) — the house window strips.
 const WALL_GLASS: u16 = 21;
 
 /// `CloudIsland` (`WorldGen.cs:79388-79827`) / `CloudLake`
@@ -1094,7 +1094,7 @@ pub(crate) fn pass_floating_islands(
     }
     // `:13015`: `num4 = num + GenVars.skyLakes`.
     let num4 = num + gv.sky_lakes;
-    let underworld_layer = world.height - 200; // `Main.cs:2790`
+    let underworld_layer = world.height - 200; // `Main.cs:3000`
     for i in 0..num4 {
         // `:13016-13024`: the attempt budget — the width, `/42` skyblock.
         let mut num5 = world.width;
@@ -1172,7 +1172,7 @@ pub(crate) fn pass_floating_islands(
             }
             // `:13083`: `num11 = Next(90, num6 - 100)` — the empty
             // band skips (the sub-vanilla valve). `Next(90, 90)` still
-            // draws one `Sample()` (`UnifiedRandom.cs:120-132`); the
+            // draws one `Sample()` (`UnifiedRandom.cs:121-132`); the
             // port's `range(90, 90)` mirrors that.
             if num6 - 100 < 90 {
                 continue;
@@ -1305,13 +1305,13 @@ mod furniture {
     use super::*;
     use crate::tiledata as td;
 
-    /// `WorldGen.SolidTile` (`WorldGen.cs:70111-70133`) — the house-scan
+    /// `WorldGen.SolidTile` (`WorldGen.cs:70872-70892`) — the house-scan
     /// predicate; the port's `edit::solid_tile` twin (OOB → false).
     pub(super) fn solid(world: &World, x: i32, y: i32) -> bool {
         crate::edit::solid_tile(world, x, y)
     }
 
-    /// `WorldGen.SolidTile2` (`:70134-70150`) — the furniture floor gate.
+    /// `WorldGen.SolidTile2` (`:71253-71270`) — the furniture floor gate.
     pub(super) fn solid2(world: &World, x: i32, y: i32) -> bool {
         crate::edit::solid_tile2(world, x, y)
     }
@@ -1326,7 +1326,7 @@ mod furniture {
         t.flags |= FLAG_ACTIVE;
         t.frame_x = fx;
         t.frame_y = fy;
-        // The frame-important boot bits (`Main.cs:7637`/`:7641`/`:7649` —
+        // The frame-important boot bits (`Main.cs:7923`/`:7927`/`:7935` -
         // the door 10, the table 14, the chair 15): the framer keeps the
         // stored frames (the temple/dungeon `mark_important` precedent).
         if world.frame_important.len() > kind as usize {
@@ -1334,9 +1334,9 @@ mod furniture {
         }
     }
 
-    /// `PlaceDoor` (`WorldGen.cs:31773-31803`): the ceiling/floor gate,
+    /// `PlaceDoor` (`WorldGen.cs:32083-32113`): the ceiling/floor gate,
     /// then three rows with one `Next(3)` frame-variant roll EACH
-    /// (`:31786`/`:31790`/`:31794`).
+    /// (`:32096`/`:32100`/`:32104`).
     pub(super) fn place_door(world: &mut World, x: i32, y: i32, style: i32, rng: &mut super::super::Rng) -> bool {
         let num3 = 54 * (style / 36);
         let num4 = 54 * (style % 36);
@@ -1353,7 +1353,7 @@ mod furniture {
         true
     }
 
-    /// `PlaceTile`'s door arm (`WorldGen.cs:59843-59883`): the up-hang
+    /// `PlaceTile`'s door arm (`WorldGen.cs:60440-60479`): the up-hang
     /// (two free rows under a solid ceiling) else the down-hang (two free
     /// rows over a solid floor), else the refusal.
     pub(super) fn place_tile_door(world: &mut World, x: i32, y: i32, style: i32, rng: &mut super::super::Rng) -> bool {
@@ -1374,9 +1374,9 @@ mod furniture {
         }
     }
 
-    /// `Place3x2`'s default path (`WorldGen.cs:52066-52195`) — the table
+    /// `Place3x2`'s default path (`WorldGen.cs:52604-52734`) — the table
     /// 14 / the corrupt table 469 (`PlaceTile` case 469 → Place3x2,
-    /// `:60000-60003`): the 3×2 body empty, the floor `SolidTile2` under
+    /// `:60590-60600`): the 3×2 body empty, the floor `SolidTile2` under
     /// all three columns, `frameX = 54 * style + col * 18`,
     /// `frameY = row * 18`. The 14/25 campfire-style offset and the
     /// boulder/pile vetoes never fire on the house's styles (7/5/2).
@@ -1413,7 +1413,7 @@ mod furniture {
         true
     }
 
-    /// `Place1x2` (`WorldGen.cs:46652-46679`) — the chair 15: the floor
+    /// `Place1x2` (`WorldGen.cs:47109-47136`) — the chair 15: the floor
     /// `SolidTile2`, the top cell free, `frameY = 40 * style + row * 18`,
     /// `frameX = 0` (the sapling roll is kind-20 only).
     pub(super) fn place_chair(world: &mut World, x: i32, y: i32, style: i32) -> bool {
@@ -1426,8 +1426,8 @@ mod furniture {
         true
     }
 
-    /// `Place2xX` (`WorldGen.cs:39663-39722`) for the fountain 207
-    /// (`num3 = 4`, `:39684-39687`): the 2×4 body empty, the floor
+    /// `Place2xX` (`WorldGen.cs:40098-40157`) for the fountain 207
+    /// (`num3 = 4`, `:40119-40122`): the 2×4 body empty, the floor
     /// `SolidTile2` under both columns, `frameX = 36*style + col*18`,
     /// `frameY = row*18`. The 105/104 statue/clock arms stay with their
     /// callers (the temple precedent).
@@ -1462,7 +1462,7 @@ mod furniture {
         true
     }
 
-    /// `SwitchFountain` (`WorldGen.cs:51150-51197`): walk the frame back
+    /// `SwitchFountain` (`WorldGen.cs:51678-51726`): walk the frame back
     /// to the fountain's top-left cell, then flip `frameY` by ±72 over
     /// the 2×4 body (the on/off state). The `Wiring.running` SkipWire
     /// tail + `NetMessage` never fire during worldgen.
@@ -1495,19 +1495,19 @@ mod furniture {
     }
 }
 
-/// `IslandHouse` (`WorldGen.cs:79203-79484`), ALL arms: the dungeon-wall
-/// abort, the drunk crimson-half split (`:79217-79220`), the door-side
+/// `IslandHouse` (`WorldGen.cs:80589-80884`), ALL arms: the dungeon-wall
+/// abort, the drunk crimson-half split (`:80615-80618`), the door-side
 /// flip + the size rolls, the ground scan, the sunplate shell + the
 /// disc-wall interior, the door carve + the remix 5/38 / classic 9 door
-/// (`:79323-79337`), the opposite wall column, the chest (the S1-A-4
+/// (`:80721-80735`), the opposite wall column, the chest (the S1-A-4
 /// cycle), the fountain scatter + SwitchFountain (islandStyle > 0,
-/// `:79377-79392`), the window strips + banners under the classic /
+/// `:80775-80791`), the window strips + banners under the classic /
 /// anniversary-not-getGood gate, the remix evil-flavour table/chairs
-/// (`:79421-79435`), the style-1 palms (`:79462-79483`). The chest
+/// (`:80819-80831`), the style-1 palms (`:80862-80884`). The chest
 /// placement rides the FULL `buried_chest::add_buried_chest` core (the
 /// d103 salvage graft, research/87 §KEEP-3) + the `stock_placed_chest`
 /// hook — the down-scan vetoes (shimmer/larva-231/±2 boulder+altar),
-/// the flag12 remix evil retype (`:36176-36196`) and the errorWorld
+/// the flag12 remix evil retype (`:36592-36612`) and the errorWorld
 /// style shuffle all run at the house's call, exactly the C#.
 #[allow(clippy::too_many_arguments)]
 fn island_house(
@@ -1526,7 +1526,7 @@ fn island_house(
     sky_count: &mut u32,
     gv_hell: &mut usize,
 ) {
-    // `:79205-79216`: the ±30 dungeon-wall abort (`Main.wallDungeon` +
+    // `:80605-80614`: the ±30 dungeon-wall abort (`Main.wallDungeon` +
     // the temple wall 87 + the evil walls 3/83).
     for k in (i - 30)..=(i + 30) {
         for l in (j - 30)..=(j + 30) {
@@ -1541,18 +1541,18 @@ fn island_house(
             }
         }
     }
-    // `:79217-79220`: the drunk half-split evil flavour — the remix
+    // `:80615-80618`: the drunk half-split evil flavour — the remix
     // furniture arms read it.
     let mut flag = crimson;
     if drunk {
         flag = (crimson_left && i < world.width / 2)
             || (!crimson_left && i > world.width / 2);
     }
-    // `:79224-79230`: the door-side flip + the size rolls (draw order).
+    // `:80621-80628`: the door-side flip + the size rolls (draw order).
     let num2 = if rng.range(0, 2) == 0 { -1 } else { 1 };
     let num3 = rng.range(7, 12);
     let num4 = rng.range(5, 7);
-    // `:79231-79247`: the ground scan at the door-side column — the first
+    // `:80629-80645`: the ground scan at the door-side column — the first
     // row in [j-15, j+30) with a wall, active and solid (the leaf/wood
     // kinds excluded). Below the surface line the C# takes j-5 flat; the
     // port's islands sit above it (the y clamp), so the scan is the arm
@@ -1576,13 +1576,13 @@ fn island_house(
             }
         }
     }
-    // `:79223`/`:79232-79247`: on a scan miss the C# leaves
+    // `:80621`/`:80636-80645`: on a scan miss the C# leaves
     // `vector2D.Y` at the incoming `j` (initialised `new Vector2D(i, j)`)
     // and still builds the house — `skyIslandHouseCount++` runs. The port
     // builds at `j` too; the wall flood guarantees a hit on the discs, so
     // this only fires on a degenerate body.
     let vy = ground_y.unwrap_or(j);
-    // `:79249-79283`: the outer sunplate shell (the top corners skipped).
+    // `:80667-80681`: the outer sunplate shell (the top corners skipped).
     let (num5, num6) = (i - num3 - 1, i + num3 + 1);
     let (num7, num8) = (vy - num4 - 1, vy + 2);
     for n in num5..=num6 {
@@ -1603,7 +1603,7 @@ fn island_house(
             t.set_slope(0);
         }
     }
-    // `:79284-79314`: the interior carve — the disc wall where the cell
+    // `:80682-80712`: the interior carve — the disc wall where the cell
     // carried no wall (the top corners skipped).
     let (ix0, ix1) = (i - num3, i + num3);
     let (iy0, iy1) = (vy - num4, vy + 1);
@@ -1623,9 +1623,9 @@ fn island_house(
             }
         }
     }
-    // `:79315-79337`: the door carve (5 wide, 3 tall) + the door — the
+    // `:80713-80735`: the door carve (5 wide, 3 tall) + the door — the
     // remix (!anniversary || getGood) arm splits crimson 5 / corrupt 38
-    // (`:79323-79332`), else the classic 9 (`:79336`).
+    // (`:80721-80730`), else the classic 9 (`:80734`).
     let mut num12 = i + (num3 + 1) * num2;
     let num13 = vy;
     for n in (num12 - 2)..=(num12 + 2) {
@@ -1643,7 +1643,7 @@ fn island_house(
         9
     };
     furniture::place_tile_door(world, num12, num13, door_style, rng);
-    // `:79338-79347`: the opposite wall column.
+    // `:80736-80745`: the opposite wall column.
     num12 = i + (num3 + 1) * -num2 - num2;
     for y in iy0..=(iy1 + 1) {
         if num12 < 0 || y < 0 || num12 >= world.width || y >= world.height {
@@ -1658,7 +1658,7 @@ fn island_house(
         t.flags &= !FLAG_HALF_BRICK;
         t.set_slope(0);
     }
-    // `:79348-79376`: the chest — the `skyIslandHouseCount` cycle (the
+    // `:80746-80774`: the chest — the `skyIslandHouseCount` cycle (the
     // `> 3 → Next(4)` re-roll), the style 13 / getGood 2, the anchor
     // `(i, num13 - 3)` through the full AddBuriedChest core.
     let mut num16 = *sky_count;
@@ -1673,12 +1673,12 @@ fn island_house(
     };
     let chest_style = if get_good { 2 } else { 13 };
     // `AddBuriedChest(i, num13 - 3, mainItemInChest, false, 13/2, false, 0)`
-    // (`:79371`/`:79375`) through the FULL core (`:35877-36217` — the
+    // (`:80769`/`:80773`) through the FULL core (`:36293-37984` — the
     // research/87 §KEEP-3 salvage graft): the down-scan with the
     // shimmer/larva-231 aborts, the ±2 boulder/altar-26/237 exclusion
     // (fluff 100), the flag15 default, the errorWorld style shuffle and
     // the flag12 remix evil retype (crimson 43 wood / corrupt 3 mahogany
-    // 467, `:36176-36196`) — the arms the compact stand-in omitted. On a
+    // 467, `:36592-36612`) — the arms the compact stand-in omitted. On a
     // fresh sunplate island floor the vetoes are inert and the scan lands
     // on the floor row `num13 + 1`; the 2×2 occupies rows `num13 - 1`/
     // `num13` (the core returns the top-left `(i - 1, k - 2)`).
@@ -1695,7 +1695,7 @@ fn island_house(
         crimson_left,
         dual_dungeons: world.micro_seeds.contains(MicroSeedFlags::DUAL_DUNGEONS),
     };
-    // `GenVars.desertHiveHigh/Low`'s Reset sentinels (`:11147-11148`:
+    // `GenVars.desertHiveHigh/Low`'s Reset sentinels (`:11173-11174`:
     // maxTilesY / 0) until the hive bounds land; the desert arm never
     // fires on the sky band (main > 0, above the surface) either way.
     let placed = super::buried_chest::add_buried_chest(
@@ -1732,7 +1732,7 @@ fn island_house(
             p.flag12,
         );
     }
-    // `:79377-79392`: the fountain scatter (islandStyle > 0 — the drunk
+    // `:80775-80791`: the fountain scatter (islandStyle > 0 — the drunk
     // snow 3 / desert 1 islands and the remix/getGood styles 4/5/6): the
     // 100000-attempt search, the first 50000 refuse sunplate cells, then
     // Place2xX(207, islandStyle) + SwitchFountain on the first landing.
@@ -1752,10 +1752,10 @@ fn island_house(
             }
         }
     }
-    // `:79394`: the counter increments once per house, after the place.
+    // `:80792`: the counter increments once per house, after the place.
     *sky_count += 1;
-    // `:79395-79419`: the wall-21 window strips — the classic /
-    // anniversary-without-getGood arm (`:79395`).
+    // `:80793-80817`: the wall-21 window strips — the classic /
+    // anniversary-without-getGood arm (`:80793`).
     if !remix || (anniversary && !get_good) {
         let num20 = i - num3 / 2 + 1;
         let num21 = i + num3 / 2 - 1;
@@ -1778,11 +1778,11 @@ fn island_house(
             }
         }
     }
-    // `:79420-79443`: the table + the two chairs — the remix
+    // `:80818-80841`: the table + the two chairs — the remix
     // (!anniversary || getGood) arm takes crimson table 14 style 5 +
     // chairs 15 style 8, else the corrupt table 469 style 2 + chairs 38
-    // (`:79421-79435`); the classic arm keeps 14/7 + 15/10
-    // (`:79438-79440`).
+    // (`:80819-80831`); the classic arm keeps 14/7 + 15/10
+    // (`:80836-80838`).
     let num28 = i + (num3 / 2 + 1) * -num2;
     let (table_kind, table_style, chair_style) =
         if remix && (!anniversary || get_good) {
@@ -1793,7 +1793,7 @@ fn island_house(
     furniture::place_table(world, num28, iy1 - 1, table_kind, table_style);
     furniture::place_chair(world, num28 - 2, iy1 - 1, chair_style);
     furniture::place_chair(world, num28 + 2, iy1 - 1, chair_style);
-    // `:79442-79443`: the left chair's frameX flip — UNCONDITIONAL in the
+    // `:80840-80841`: the left chair's frameX flip — UNCONDITIONAL in the
     // C# (it adds 18 to whatever sits at the two cells, even a failed
     // chair place).
     for dy in 0..2 {
@@ -1803,15 +1803,15 @@ fn island_house(
             world.tiles[idx].frame_x += 18;
         }
     }
-    // `:79444-79461`: the three banners (`Next(7,10)` styles) — the same
-    // classic / anniversary gate as the windows (`:79444`).
+    // `:80842-80861`: the three banners (`Next(7,10)` styles) — the same
+    // classic / anniversary gate as the windows (`:80842`).
     if !remix || (anniversary && !get_good) {
         super::dungeon_features::place_banner(world, ix0 + 1, iy0, 91, rng.range(7, 10));
         super::dungeon_features::place_banner(world, ix1 - 1, iy0, 91, rng.range(7, 10));
         let (bx, by) = if num2 > 0 { (ix0, iy0 + 1) } else { (ix1, iy0 + 1) };
         super::dungeon_features::place_banner(world, bx, by, 91, rng.range(7, 10));
     }
-    // `:79462-79483`: the desert island's palms (islandStyle == 1): the
+    // `:80862-80884`: the desert island's palms (islandStyle == 1): the
     // Next(3,6) budget, the 100000-attempt scatter, TryGrowingTreeByType
     // (323) = GrowPalmTree(x, y+1, 0, false) — the shared ocean port.
     if island_style != 1 {
@@ -1833,13 +1833,13 @@ fn island_house(
     }
 }
 
-/// The `FloatingIslandHouses` pass (`WorldGen.cs:17859-17874`): a house
+/// The `FloatingIslandHouses` pass (`WorldGen.cs:17985-18000`): a house
 /// on every non-lake island of the ledger, in placement order. The
-/// `Skyblock.denyFloatingIslands` gate (`:17861`) matches. The ledger
+/// `Skyblock.denyFloatingIslands` gate (`:17987`) matches. The ledger
 /// rides a snapshot (the C# reads the GenVars statics while `IslandHouse`
 /// mutates only `skyIslandHouseCount` — the port's `&mut GenVars` carries
 /// that counter back the same way). The seed flags ride the world
-/// (`Reset` `:11115-11123`) + the caller's crimson (`WorldGen.crimson`,
+/// (`Reset` `:11141-11150`) + the caller's crimson (`WorldGen.crimson`,
 /// the `opts.crimson` twin).
 pub(crate) fn pass_floating_island_houses(
     world: &mut World,
@@ -1868,7 +1868,7 @@ pub(crate) fn pass_floating_island_houses(
         })
         .collect();
     for (x, y, style, lake) in ledger {
-        // `:17868-17871`: the lake skip.
+        // `:17994-17997`: the lake skip.
         if lake {
             continue;
         }
@@ -1898,7 +1898,7 @@ mod tests {
     use crate::worldgen::noise::Rng;
 
     /// A wide sky world with the ground far below the island band: the
-    /// column scan (`:13010-13018`) finds the ground row 520, the y roll
+    /// column scan (`:13070-13078`) finds the ground row 520, the y roll
     /// `Next(90, 420)` stays well above it.
     fn sky_world(width: i32, height: i32, ground: i32) -> World {
         let mut w = World::new("fi".into(), width, height);
@@ -1915,7 +1915,7 @@ mod tests {
 
     fn gv_with_lakes(width: i32) -> GenVars {
         let mut gv = GenVars::default();
-        // The Reset skyLakes block (`WorldGen.cs:11182-11190`).
+        // The Reset skyLakes block (`WorldGen.cs:11208-11216`).
         gv.sky_lakes = 1;
         if width > 8000 {
             gv.sky_lakes += 1;
@@ -1935,7 +1935,7 @@ mod tests {
     }
 
     /// A guaranteed house ground: a wide solid dirt slab carrying the
-    /// cloud wall, so `IslandHouse`'s ground scan (`:79238-79247`) always
+    /// cloud wall, so `IslandHouse`'s ground scan (`:80636-80645`) always
     /// finds `wall > 0 && active && SolidTile` regardless of the compact
     /// disc's exact cap geometry. The slab top row is `top`; the scan
     /// lands on it and the house floor sits at `top`.
@@ -1950,9 +1950,9 @@ mod tests {
         }
     }
 
-    /// The count formula + the skyLakes budget (`:12934`, `:11182-11190`,
-    /// `:12955`): 4200 → 3+1, 6400 → 5+2, 8400 → 6+3 islands, the tail
-    /// `skyLakes` of them lakes (`num2 >= num`, `:13051`).
+    /// The count formula + the skyLakes budget (`:12994`, `:11208-11216`,
+    /// `:13015`): 4200 → 3+1, 6400 → 5+2, 8400 → 6+3 islands, the tail
+    /// `skyLakes` of them lakes (`num2 >= num`, `:13111`).
     #[test]
     fn the_count_formula_and_the_sky_lakes_tail() {
         for (width, dry, lakes) in [(4200i32, 3usize, 1usize), (6400, 5, 2), (8400, 6, 3)] {
@@ -1969,22 +1969,35 @@ mod tests {
         }
     }
 
-    /// The errorWorld triple (`:12936-12939`): a lone errorWorld seed has
+    /// The errorWorld triple (`:12996-12999`): a lone errorWorld seed has
     /// `errorWorldAdjustment(1.0) = 1 < 3` → `num *= 3` BEFORE `num3`, so
-    /// the 4200 world attempts 9+1 islands and the house cap base triples.
+    /// the 4200 world places 9 dry + 1 lake islands (10 total; an untripled
+    /// 3+1 run would place only 4) and the house cap base triples.
     #[test]
     fn the_error_world_triple_carries_into_the_cap_base() {
         let mut w = sky_world(4200, 1200, 520);
         w.micro_seeds |= MicroSeedFlags::ERROR_WORLD;
         assert_eq!(error_world_adjustment(1.0, &w), 1);
         let mut gv = gv_with_lakes(4200);
-        pass_floating_islands(&mut w, &mut gv, &mut Rng(7), 520.0, false);
-        // 9 dry + 1 lake attempted; the deep y re-roll may bury some, but
-        // every placed island past index 8 is a lake (the num2 >= 9 tail).
-        assert!(gv.sky_lake.len() >= 2, "the tripled count places islands");
+        let placed = pass_floating_islands(&mut w, &mut gv, &mut Rng(7), 520.0, false);
+        // Strict counts: the untripled 3+1 run yields 4 entries, so these
+        // assertions fail if the errorWorld `* 3` is dropped.
+        assert_eq!(placed as usize, 10, "the tripled count places 9+1 islands");
+        assert_eq!(gv.sky_lake.len(), 10, "the tripled count places 9+1 islands");
         let dry = gv.sky_lake.iter().filter(|l| !**l).count();
-        assert!(dry <= 9, "at most the tripled num dry islands");
-        // The errorWorld spawn-exclusion skip (`:12974`): an island MAY
+        assert_eq!(dry, 9, "the tripled num dry islands");
+        assert!(gv.sky_lake[9], "the num2 >= 9 tail island is a lake");
+        // The tripled cap base (`num3 = 9` → `num3 * 2 = 18`): under
+        // extraFloatingIslands the post-loop cap uses the tripled num3,
+        // not the untripled `3 * 2 = 6`.
+        let mut ext = sky_world(4200, 1200, 520);
+        ext.micro_seeds |= MicroSeedFlags::ERROR_WORLD | MicroSeedFlags::EXTRA_FLOATING_ISLANDS;
+        let mut gv2 = gv_with_lakes(4200);
+        pass_floating_islands(&mut ext, &mut gv2, &mut Rng(42), 520.0, false);
+        assert_eq!(gv2.sky_lakes, 10, "the 10x arm multiplies skyLakes");
+        assert!(gv2.num_island_houses > 6, "the cap base tripled past 6");
+        assert!(gv2.num_island_houses <= 18, "the cap is the tripled num3 * 2");
+        // The errorWorld spawn-exclusion skip (`:13034`): an island MAY
         // sit over spawn — the classic control never does (below).
     }
 
@@ -2021,10 +2034,11 @@ mod tests {
         }
     }
 
-    /// The extraFloatingIslands multipliers (`:12942-12954`) + the house
-    /// cap (`:13117-13120`): the 10x arm attempts 30+10 islands, the
-    /// ledger truncates to `num3 * 2 = 6`; the crowded 2x arm attempts
-    /// 6+2 and caps at 6 too; the skyblock passthrough keeps 3+1.
+    /// The extraFloatingIslands multipliers (`:13002-13014`) + the house
+    /// cap (`:13177-13180`): the 10x arm attempts 30+10 islands, the
+    /// ledger truncates to `num3 * 2 = 6`; the crowded 2x arm (6 active
+    /// seeds → errorWorldAdjustment(1.0) = 2 < 3 → num3 = 9) attempts
+    /// 18+2 and caps at `9 * 2 = 18`; the skyblock passthrough keeps 3+1.
     #[test]
     fn the_multipliers_and_the_post_loop_house_cap() {
         let mut w = sky_world(4200, 1200, 520);
@@ -2049,6 +2063,8 @@ mod tests {
         let mut gv2 = gv_with_lakes(4200);
         pass_floating_islands(&mut crowded, &mut gv2, &mut Rng(42), 520.0, false);
         assert_eq!(gv2.sky_lakes, 2, "the reduced 2x arm");
+        assert_eq!(gv2.num_island_houses, 18, "the tripled cap is num3 * 2");
+        assert!(gv2.island_house_x.len() > 6, "the discs keep placing");
 
         let mut skyblock = sky_world(4200, 1200, 520);
         skyblock.micro_seeds |= MicroSeedFlags::EXTRA_FLOATING_ISLANDS;

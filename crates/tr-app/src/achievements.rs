@@ -548,7 +548,7 @@ impl AchievementManager {
     }
 
     /// `Main.Achievements.GetCondition(row, name).Complete()`
-    /// (`AchievementsHelper.cs`'s `HandleSpecialEvent` arms) — the ROW-NAMED
+    /// (`GameContent/Achievements/AchievementsHelper.cs`'s `HandleSpecialEvent` arms) — the ROW-NAMED
     /// complete the broadcast `notify_custom` cannot express: nine rows
     /// share the `CustomFlagCondition("Use")` key (`achievements_data.rs` —
     /// STAR_POWER, GET_A_LIFE, NOT_THE_BEES, THROWING_LINES,
@@ -557,10 +557,11 @@ impl AchievementManager {
     /// special event completes EXACTLY its own row's condition
     /// (`AchievementCondition.Complete()` sets the flag and fires the
     /// row's `OnConditionComplete`, `Achievement.cs:93-108`), not every
-    /// listener of the key. (The potions.rs drowning arm's broadcast
-    /// `notify_custom("Use")` predates this seam — its over-completion is
-    /// the recorded deviation to fix when the special-event dispatcher
-    /// absorbs it.) W4-f33.
+    /// listener of the key. (The old broadcast `notify_custom("Use")` has no
+    /// production caller left; potions.rs's drowning arm already calls
+    /// `complete_condition("DRINK_BOTTLED_WATER_WHILE_DROWNING", "Use")`,
+    /// matching C# `HandleSpecialEvent` case 25, `GameContent/Achievements/AchievementsHelper.cs:370-372`.)
+    /// W4-f33.
     pub fn complete_condition(&mut self, row: &str, cond: &str) -> Option<&'static str> {
         let mut done = None;
         {
@@ -593,24 +594,24 @@ impl AchievementManager {
     }
 
     /// `AchievementsHelper.HandleSpecialEvent(player, eventID)`
-    /// (`AchievementsHelper.cs:282-380`) — the `whoAmI != Main.myPlayer`
-    /// head folds (the port's single player). Every arm of the C# switch
-    /// (`:288-379`) is ported here except ids 1/2 (STAR_POWER / GET_A_LIFE):
-    /// those need the player's `statLifeMax`/`statManaMax` for the TOPPED_OFF
-    /// double-check and live in [`Self::handle_special_event_life_mana`]
-    /// (`:290-303`). An unknown id is a no-op like the C# switch's missing
-    /// default; the Life Crystal's id 0 has no C# arm either. Several arms
-    /// (6, 9, 17, 20-22 …) still have no production caller — their trigger
-    /// sites are separate systems (I10-6 note), but the arm table itself is
-    /// complete.
+    /// (`GameContent/Achievements/AchievementsHelper.cs:282-380`) — the
+    /// `whoAmI != Main.myPlayer` head folds (the port's single player). Every
+    /// arm of the C# switch (`:288-379`) is ported here except ids 1/2
+    /// (STAR_POWER / GET_A_LIFE): those need the player's
+    /// `statLifeMax`/`statManaMax` for the TOPPED_OFF double-check and live in
+    /// [`Self::handle_special_event_life_mana`] (`:290-303`). An unknown id is
+    /// a no-op like the C# switch's missing default; the Life Crystal's id 0
+    /// has no C# arm either. Ids 6, 24 and 27 are wired from production
+    /// (`world_sim/editing.rs:5849`, `torch_god_favor_use.rs:117`,
+    /// `app/clicks.rs:3963`).
     pub fn handle_special_event(&mut self, event_id: i32) -> Option<&'static str> {
         match event_id {
-            // `AchievementsHelper.cs:304-306` (case 3).
+            // `GameContent/Achievements/AchievementsHelper.cs:304-306` (case 3).
             3 => self.complete_condition("NOT_THE_BEES", "Use"),
             // `:307-309` (case 4).
             4 => self.complete_condition("WATCH_YOUR_STEP", "Hit"),
-            // `:310-312` (case 6) — the 9-minion summon; the minion hook that
-            // calls this id is not ported yet (I10-6).
+            // `:310-312` (case 6) — the 9-minion summon, wired from
+            // `world_sim/editing.rs:5849` (C# `Player.cs:52451-52454`).
             6 => self.complete_condition("YOU_AND_WHAT_ARMY", "Spawn"),
             // `:313-315` (case 5).
             5 => self.complete_condition("RAINBOWS_AND_UNICORNS", "Use"),
@@ -661,7 +662,7 @@ impl AchievementManager {
     }
 
     /// `AchievementsHelper.DoClassicTitleScreenAchievement`
-    /// (`AchievementsHelper.cs:382-385`): the classic title screen's
+    /// (`GameContent/Achievements/AchievementsHelper.cs:382-385`): the classic title screen's
     /// sun/moon grab completes GOING_OLDSCHOOL "Do". The drag surface itself
     /// is a front-end system the port has not built yet (I10-6c note), so
     /// this seam is ready for the call site.
@@ -685,21 +686,21 @@ impl AchievementManager {
     }
 
     /// `((CustomIntCondition)Main.Achievements.GetCondition(row, name)).Value++`
-    /// / `+= amount` (`AchievementsHelper.cs:403`, `:413-417`, `:427`).
+    /// / `+= amount` (`GameContent/Achievements/AchievementsHelper.cs:403`, `:413-417`, `:427`).
     pub fn notify_custom_int(&mut self, name: &'static str, amount: i32) -> Option<&'static str> {
         self.notify_with(CondKind::CustomInt(name, 0), NotifyAmount::Int(amount))
     }
 
     /// `((CustomFloatCondition)Main.Achievements.GetCondition(row, name)).Value += amount`
-    /// (`AchievementsHelper.cs:408`, `:422`).
+    /// (`GameContent/Achievements/AchievementsHelper.cs:408`, `:422`).
     pub fn notify_custom_float(&mut self, name: &'static str, amount: f32) -> Option<&'static str> {
         self.notify_with(CondKind::CustomFloat(name, 0), NotifyAmount::Float(amount))
     }
 
-    /// `AchievementManager.Save()` (`AchievementManager.cs:57-63`): write the
+    /// `AchievementManager.Save()` (`AchievementManager.cs:59-65`): write the
     /// bound `_savePath`. A manager with no path (a headless test App) is a
     /// no-op — the port binds the path at bootstrap, its stand-in for the C#
-    /// constructor's `Main.SavePath/achievements.dat` (`:51`).
+    /// constructor's `Main.SavePath/achievements.dat` (`:53`).
     pub fn save(&self) {
         let Some(path) = &self.save_path else { return };
         if let Err(e) = save(path, self) {
@@ -714,7 +715,7 @@ impl AchievementManager {
         self.notify(CondKind::ItemCraft(item))
     }
 
-    /// `AchievementsHelper.ScanForMechs` (`AchievementsHelper.cs:485-504`):
+    /// `AchievementsHelper.ScanForMechs` (`GameContent/Achievements/AchievementsHelper.cs:485-504`):
     /// scans the active roster for Skeletron Prime (127), the Destroyer (134)
     /// and BOTH Twins (125 AND 126). `active_net_ids` yields the net id of
     /// every living NPC, in slot order (the C# walks `Main.npc[0..maxNPCs]`).
@@ -732,8 +733,8 @@ impl AchievementManager {
         (prime, destroyer, twin_126 && twin_125)
     }
 
-    /// `AchievementsHelper.MechaMayhem_Clear` (`AchievementsHelper.cs:430-439`):
-    /// called from `NPC.SpawnBoss` BEFORE a mech spawns (`NPC.cs:80664-80668`).
+    /// `AchievementsHelper.MechaMayhem_Clear` (`GameContent/Achievements/AchievementsHelper.cs:430-439`):
+    /// called from `NPC.SpawnBoss` BEFORE a mech spawns (`NPC.cs:81643-81647`).
     /// When NO mech family is alive the three down-latches reset (a fresh run).
     pub fn mecha_mayhem_clear(&mut self, active_net_ids: impl Iterator<Item = i32>) {
         let (prime, destroyer, twins) = Self::scan_for_mechs(active_net_ids);
@@ -744,17 +745,17 @@ impl AchievementManager {
         }
     }
 
-    /// `AchievementsHelper.MechaMayhem_Start` (`AchievementsHelper.cs:441-445`):
-    /// called from `NPC.SpawnBoss` AFTER a mech spawns (`NPC.cs:80682-80685`).
+    /// `AchievementsHelper.MechaMayhem_Start` (`GameContent/Achievements/AchievementsHelper.cs:441-445`):
+    /// called from `NPC.SpawnBoss` AFTER a mech spawns (`NPC.cs:81661-81664`).
     /// `mayhemOK` arms only when Prime + Destroyer + BOTH Twins are all alive.
     pub fn mecha_mayhem_start(&mut self, active_net_ids: impl Iterator<Item = i32>) {
         let (prime, destroyer, twins) = Self::scan_for_mechs(active_net_ids);
         self.mecha_mayhem.ok = prime & destroyer & twins;
     }
 
-    /// `AchievementsHelper.MechaMayhem_Kill` (`AchievementsHelper.cs:447-483`):
+    /// `AchievementsHelper.MechaMayhem_Kill` (`GameContent/Achievements/AchievementsHelper.cs:447-483`):
     /// called from `NPC.CountKillForAchievements` on a mech death
-    /// (`NPC.cs:79842`/`:79847`). `just_killed` is the dead NPC's net id;
+    /// (`NPC.cs:80814`/`:80819`). `just_killed` is the dead NPC's own net id;
     /// `any_npcs` answers `NPC.AnyNPCs(id)` over the living roster (the dying
     /// NPC is already out). Returns whether progression 21 (MECHA_MAYHEM)
     /// fires — the caller routes it through `notify_progression_net`.
@@ -815,7 +816,7 @@ impl AchievementManager {
         idx
     }
 
-    /// `Load` (`AchievementManager.cs:86-108` shape): the saved condition
+    /// `Load` (`AchievementManager.cs:106-170` shape): the saved condition
     /// states overwrite, the completed flags follow the conditions.
     pub fn load_pairs(&mut self, rows: impl Iterator<Item = (String, Vec<(String, i32, f32, bool)>)>) {
         for (name, conds) in rows {
@@ -874,7 +875,7 @@ fn matches_kind(stored: CondKind, event: CondKind) -> bool {
 
 /// `AchievementManager.Save`/`Load` narrowed to the port's text format — the
 /// vanilla file is Rijndael-CBC+BSON with the "RELOGIC-TERRARIA" key
-/// (`AchievementManager.cs:40-79`); the port writes
+/// (`AchievementManager.cs:41-99`, key `:55`, Rijndael `:80`); the port writes
 /// `Terrustaria/achievements.trdat` (the deviation keeps the vanilla
 /// install's real file untouched).
 pub fn save(path: &Path, manager: &AchievementManager) -> std::io::Result<()> {

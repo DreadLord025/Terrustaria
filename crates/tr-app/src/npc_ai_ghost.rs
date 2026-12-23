@@ -1,27 +1,27 @@
 //! W4-d38 — the Ghost's (316) aiStyle-22 machine: `NPC.AI()`'s
-//! `else if (this.aiStyle == 22)` arm (`NPC.cs:24666-25234`) with the
+//! `else if (this.aiStyle == 22)` arm (`NPC.cs:24818-25402`) with the
 //! type-316 branches. The Poltergeist (330) rides `npc_ai_poltergeist.rs`,
 //! the Drippler (490) `npc_ai_drippler.rs`; this module carries the 316 rows:
-//! - the far/dead-target gate (`:24686-24713`): the player dead or >3000 px
+//! - the far/dead-target gate (`:24838-24865`): the player dead or >3000 px
 //!   away → the `ai[3] == 1` fade (the NPCDeath55 cry once, the Opacity
 //!   −0.025/tick → deactivation) OR the retarget + EncourageDespawn(10) +
 //!   the flee drift;
-//! - the dwell anchor / −200 dash (`:24722-24788` — the generic rows, the
+//! - the dwell anchor / −200 dash (`:24874-24940` — the generic rows, the
 //!   ±16 px X / ±40 px Y window, the 60-tick dash flip);
-//! - the floor probe (`:24789-24995` — num294 = 3, the ahead-column scan);
-//! - the 0.1 gravity / 3 cap (`:25058-25071`), the flee −0.05 lift
-//!   (`:25060-25062`), the −0.1 rise brake / −4 floor (`:25094-25101`);
-//! - the num320 = 2 X/Y caps (`:25135`, the 0.1/0.04 accel, the 0.05/0.03
-//!   brakes, `:25169-25233`).
+//! - the floor probe (`:24941-24945`, `:25139-25164` — num294 = 3, the ahead-column scan);
+//! - the 0.1 gravity / 3 cap (`:25207-25241`), the flee −0.05 lift
+//!   (`:25228-25235`), the −0.1 rise brake / −4 floor (`:25262-25269`);
+//! - the num320 = 2 X/Y caps (`:25303`, the 0.1/0.04 accel, the 0.05/0.03
+//!   brakes, `:25337-25401`).
 //!
-//! `SetDefaults` (`NPC.cs:12991-13006`): noGravity + noTileCollide, 24x44,
+//! `SetDefaults` (`NPC.cs:13031-13046`): noGravity + noTileCollide, 24x44,
 //! aiStyle 22, dmg 15, def 4, 50 HP, kb 0.5, NPCHit1/NPCDeath6, alpha 100,
 //! value 90. The body integrates WITHOUT tile collision, through the shared
-//! `Npc::integrate_no_tile_collide` (`NPC.cs:90495-90502`); the collideX/Y
-//! bounces (`:25111-25134`) are dead under noTileCollide (the flags never set).
+//! `Npc::integrate_no_tile_collide` (`NPC.cs:91733-91742`); the collideX/Y
+//! bounces (`:25279-25302`) are dead under noTileCollide (the flags never set).
 //!
 //! RNG: the flee drift's `Main.rand.Next(-1, 2) * 1.5f` when `velocity.X ==
-//! 0f` (`:24716-24720`) — the caller's `UpdateNPCs` stream, exactly once per
+//! 0f` (`:24868-24872`) — the caller's `UpdateNPCs` stream, exactly once per
 //! such tick (the drippler/poltergeist precedent). The dwell/dash/probe/
 //! approach tails draw nothing.
 //!
@@ -42,30 +42,30 @@ fn target_closest(npc: &mut Npc, world: &World, player: &Player) {
 }
 
 /// One fixed step of the Ghost (type 316) through the aiStyle-22 arm
-/// (`NPC.cs:24666-25234`), ending with the noTileCollide integration.
+/// (`NPC.cs:24818-25402`), ending with the noTileCollide integration.
 pub fn ghost_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut UnifiedRandom) {
     debug_assert_eq!(npc.kind, NpcKind::Ghost);
     let (w, h) = npc.size();
     let (cx, cy) = npc.center();
     let (pcx, pcy) = player.center();
     let dist = ((pcx - cx) * (pcx - cx) + (pcy - cy) * (pcy - cy)).sqrt();
-    // `:24682-24685` — justHit resets the dwell/dash counter. The repo's
-    // one-tick `just_hit` (`NPC.cs:6453`/`:90516`), not the ~11-tick
+    // `:24834-24837` — justHit resets the dwell/dash counter. The repo's
+    // one-tick `just_hit` (`NPC.cs:6467`/`:91755`), not the ~11-tick
     // `hurt_cd` window.
     if npc.just_hit {
         npc.ai[2] = 0.0;
     }
-    // `:24668-24681` — flag30/flag31: the Ghost has no day-flee (the 330/253/
+    // `:24820-24833` — flag30/flag31: the Ghost has no day-flee (the 330/253/
     // 490 rows); flag31 arms only via the far/dead gate below.
     let mut flee = false;
-    // `:24709` — flag30: the far/dead re-target arm forces the fall
-    // (`flag34 = true`, `:25030-25038`), even if the floor probe below sees
+    // `:24861` — flag30: the far/dead re-target arm forces the fall
+    // (`flag34 = true`, `:25198-25206`), even if the floor probe below sees
     // a solid.
     let mut force_fall = false;
-    // `:24686-24713` — the far/dead-target gate.
+    // `:24838-24865` — the far/dead-target gate.
     if player.dead || dist > 3000.0 {
         if npc.ai[3] == 1.0 {
-            // `:24688-24702` — the fade: the NPCDeath55 cry once, the
+            // `:24840-24854` — the fade: the NPCDeath55 cry once, the
             // Opacity −0.025/tick → deactivation.
             if npc.local_ai[3] == 0.0 {
                 npc.local_ai[3] = 1.0;
@@ -76,7 +76,7 @@ pub fn ghost_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unified
                 });
             }
             flee = true;
-            // `:24696-24701` — `Opacity -= 0.025f`, where
+            // `:24848-24853` — `Opacity -= 0.025f`, where
             // `Opacity = 1 - alpha/255` and the setter clamps
             // `(1 - value) * 255` to 0..255: alpha climbs 100 -> 255
             // (~26 ticks) and the body DEACTIVATES at `Opacity <= 0`.
@@ -93,7 +93,7 @@ pub fn ghost_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unified
                 npc.net_update = true;
             }
         } else {
-            // `:24703-24712` — retarget; still far/dead → EncourageDespawn(10)
+            // `:24855-24864` — retarget; still far/dead → EncourageDespawn(10)
             // + the flee.
             target_closest(npc, world, player);
             let (pcx2, pcy2) = player.center();
@@ -101,20 +101,20 @@ pub fn ghost_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unified
             if player.dead || dist2 > 3000.0 {
                 npc.encourage_despawn(10);
                 flee = true;
-                // `:24709-24710` — `flag30 = true; flag31 = true;`.
+                // `:24861-24862` — `flag30 = true; flag31 = true;`.
                 force_fall = true;
             }
         }
     }
     if flee {
-        // `:24714-24721` — the flee drift: one Next(-1, 2) draw ONLY while
+        // `:24866-24873` — the flee drift: one Next(-1, 2) draw ONLY while
         // the body is parked.
         if npc.vx == 0.0 {
             npc.vx = rng.next_range(-1, 2) as f32 * 1.5;
             npc.net_update = true;
         }
     } else if npc.ai[2] >= 0.0 {
-        // `:24722-24764` — the dwell anchor (the generic rows).
+        // `:24874-24916` — the dwell anchor (the generic rows).
         let mut num291 = 16.0;
         let mut near_x = false;
         let mut near_y = false;
@@ -130,7 +130,7 @@ pub fn ghost_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unified
         if near_x && near_y {
             npc.ai[2] += 1.0;
             if npc.ai[2] >= 60.0 {
-                // `:24747-24754` — the −200 dash flip.
+                // `:24899-24906` — the −200 dash flip.
                 npc.ai[2] = -200.0;
                 npc.facing *= -1;
                 npc.vx *= -1.0;
@@ -138,7 +138,7 @@ pub fn ghost_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unified
                 npc.net_update = true;
             }
         } else {
-            // `:24756-24762` — the anchor re-latch.
+            // `:24908-24914` — the anchor re-latch.
             npc.ai[0] = npc.x;
             npc.ai[1] = npc.y;
             npc.ai[2] = 0.0;
@@ -146,16 +146,16 @@ pub fn ghost_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unified
         }
         target_closest(npc, world, player);
     } else {
-        // `:24770-24788` — the dash: the generic +1 creep, the facing away.
+        // `:24922-24940` — the dash: the generic +1 creep, the facing away.
         npc.ai[2] += 1.0;
         npc.facing = if pcx > cx { -1 } else { 1 };
     }
-    // `:24789-24995` — the floor probe: num294 = 3 (the 316 default), the
+    // `:24941-24945`, `:25139-25164` — the floor probe: num294 = 3 (the 316 default), the
     // ahead column at the feet row, the solid/liquid scan.
     let num292 = ((npc.x + w * 0.5) / 16.0) as i32 + npc.facing * 2;
     let num293 = ((npc.y + h) / 16.0) as i32;
     let mut fall = true;
-    // `:25039-25071` — flag35 is computed (kept 1:1) but the Ghost's
+    // `:25198-25241` — flag35 is computed (kept 1:1) but the Ghost's
     // generic rise arm never reads it.
     let mut _near_floor = false;
     let num294 = 3;
@@ -176,16 +176,16 @@ pub fn ghost_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unified
             }
         }
     }
-    // `:25030-25038` — flag30 forces the fall: `flag34 = true` even if the
+    // `:25198-25206` — flag30 forces the fall: `flag34 = true` even if the
     // floor probe found a solid below (the far/dead re-target arm).
     if force_fall {
         fall = true;
     }
-    // `:25039-25072` — the gravity arm: the 316 default (+0.1, cap 3), the
-    // flee −0.05 lift (`:25060-25062`).
+    // `:25207-25241` — the gravity arm: the 316 default (+0.1, cap 3), the
+    // flee −0.05 lift (`:25228-25235`).
     if fall {
         npc.vy += 0.1;
-        // `:25058-25071` — the 316 flee arm caps at 6; the plain arm at 3.
+        // `:25227-25240` — the 316 flee arm caps at 6; the plain arm at 3.
         // (The two arms are exclusive in the C#; merging them into one
         // ladder would cap the fleeing body at 3.)
         if npc.kind == NpcKind::Ghost && flee {
@@ -197,7 +197,7 @@ pub fn ghost_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unified
             npc.vy = 3.0;
         }
     } else {
-        // `:25094-25101` — the generic rise brake: −0.1 while rising
+        // `:25262-25269` — the generic rise brake: −0.1 while rising
         // against the vertical facing, the −4 floor. (flag35 is the
         // 75/169 arms only; the Ghost has no floor term here.)
         if npc.direction_y < 0 && npc.vy > 0.0 {
@@ -207,7 +207,7 @@ pub fn ghost_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unified
             npc.vy = -4.0;
         }
     }
-    // `:25135-25233` — num320 = 2 (the 316 default): the X approach (0.1
+    // `:25303-25368` — num320 = 2 (the 316 default): the X approach (0.1
     // accel, the 0.1 double-add, the 0.05 brake, the ±2 clamp).
     let max_x = 2.0;
     if npc.facing == -1 && npc.vx > -max_x {
@@ -231,7 +231,7 @@ pub fn ghost_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unified
             npc.vx = max_x;
         }
     }
-    // The Y approach (`:25222` — num320 = 1.5 for everything but type 490:
+    // The Y approach (`:25369` — num320 = 1.5 for everything but type 490:
     // 0.04 accel, 0.05 double-add, 0.03 brake).
     let max_y = 1.5;
     if npc.direction_y == -1 && npc.vy > -max_y {
@@ -255,11 +255,11 @@ pub fn ghost_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unified
             npc.vy = max_y;
         }
     }
-    // `NPC.cs:90495-90502` — the noTileCollide arm: `oldPosition = position`,
+    // `NPC.cs:91733-91742` — the noTileCollide arm: `oldPosition = position`,
     // `oldDirection = direction`, `position += velocity`, then the
     // `WetCollision` → `TryRemovingWaterPerishableEffects(false)` strip.
     // This arm does NOT write `oldVelocity` (that latch lives only in
-    // `UpdateCollision`, `:92538`); the collideX/Y bounces are dead here
+    // `UpdateCollision`, `:93821`); the collideX/Y bounces are dead here
     // (the flags are never set without `UpdateCollision`).
     npc.integrate_no_tile_collide(world);
 }
@@ -267,7 +267,7 @@ pub fn ghost_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unified
 #[cfg(test)]
 mod tests {
     //! W4-d38 — tests-as-code, WRITTEN NOT RUN (code-only mode). Every
-    //! constant pins to its C# literal (`NPC.cs:24666-25234`, the 316 rows).
+    //! constant pins to its C# literal (`NPC.cs:24818-25402`, the 316 rows).
     use super::*;
     use crate::npc::Npc;
 
@@ -276,7 +276,7 @@ mod tests {
     }
 
     /// The far-target flee drift draws one Next(-1, 2) when parked
-    /// (`NPC.cs:24716-24720`); the dwell/dash tails draw nothing.
+    /// (`NPC.cs:24868-24872`); the dwell/dash tails draw nothing.
     #[test]
     fn w4_d38_the_ghost_flee_draws_one() {
         let w = air();
@@ -289,8 +289,8 @@ mod tests {
         let drift = witness.next_range(-1, 2) as f32 * 1.5;
         ghost_ai(&mut n, &w, &player, &mut rng);
         assert_eq!(rng.peek(), witness.peek(), "the one flee draw");
-        // `:24714-24721` drifts ±1.5; the same tick's X approach
-        // (`:25135-25222`, facing 1 toward the far player) then adds
+        // `:24866-24873` drifts ±1.5; the same tick's X approach
+        // (`:25303-25368`, facing 1 toward the far player) then adds
         // +0.1 and, when still negative, the 0.05 brake. The drift does
         // NOT survive verbatim as the final velocity.
         assert_eq!(n.facing, 1, "TargetClosest faces the player to the right");
@@ -305,7 +305,7 @@ mod tests {
         assert_eq!(n.vx, want, "the ±1.5 drift then the X approach");
     }
 
-    /// The Ghost's FindFrame (`NPC.cs:74834-74885`): the vx-sign flip +
+    /// The Ghost's FindFrame (`NPC.cs:75783-75835`): the vx-sign flip +
     /// vx*0.1 tilt, the 6-tick flap over the 4-row strip.
     #[test]
     fn w4_d38_the_ghost_frame() {

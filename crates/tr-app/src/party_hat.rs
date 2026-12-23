@@ -1,6 +1,6 @@
 //! The birthday-party town-NPC hats (`NPC.UsesPartyHat` / `GetPartyHatColor`,
-//! `NPC.cs:66611-66659`) and their draw (`Main.DrawNPCExtras`'s
-//! `!beforeDraw && n.UsesPartyHat()` block, `Main.cs:26914-27188`).
+//! `NPC.cs:67474-67523`) and their draw (`Main.DrawNPCExtras`'s
+//! `!beforeDraw && n.UsesPartyHat()` block, `Main.cs:27601-27877`).
 //!
 //! While `BirthdayParty.PartyIsUp` every town NPC (bar the bound forms, the
 //! Tax Collector and the Zoologist) wears a coloured party hat; the colour
@@ -17,7 +17,7 @@
 //! (`hat_type_offsets`'s `shimmer` arm); the `IsABestiaryIconDummy` /
 //! `IsAPortraitDummy` gates fold to false (the port draws no bestiary/portrait
 //! dummies through this pass). The town-pet / town-slime special cases
-//! (`:26945-27028`, types 637/638/656 and 670/678-684) ARE ported: those
+//! (`:27632-27715`, types 637/638/656 and 670/678-684) ARE ported: those
 //! kinds ship (`npc/data.rs` `WIRE_IDS`) and hold the `townNPC` flag.
 
 use crate::npc::Npc;
@@ -36,14 +36,14 @@ pub(crate) enum PartyHatColor {
     White = 5,
 }
 
-/// `NPC.UsesPartyHat` (`NPC.cs:66611-66634`): the bound old man (37), the
+/// `NPC.UsesPartyHat` (`NPC.cs:67474-67497`): the bound old man (37), the
 /// skeleton merchant (453) and the Zoologist (633) never wear one; the
 /// Dryad's (20) variation 1 (the shimmer form) skips it; `ForcePartyHatOn`
 /// forces it (unported — no writer); otherwise a town NPC with a non-empty
 /// frame wears one iff `BirthdayParty.PartyIsUp`.
 ///
 /// W4-c39 exec (research/114 §0.3): the C# property has NO life gate — the
-/// `life <= 0` term lives in the CALLERS (`HitEffect` `:81660` gates
+/// `life <= 0` term lives in the CALLERS (`HitEffect` `:82656` gates
 /// `townNPC && life <= 0 && UsesPartyHat()`; the `UpdateNPC`-drawn roster
 /// supplies the living half implicitly). The earlier `hp > 0` baked in
 /// here made the predicate always false on a corpse, so the death-gore
@@ -53,7 +53,7 @@ pub(crate) enum PartyHatColor {
 ///
 /// The port's [`NpcKind::is_town_npc_flag`] is the C# `townNPC` boolean: the
 /// `is_town_npc_like` set MINUS the Skeleton Merchant (453), whose
-/// `isLikeATownNPC` row never sets `townNPC` (`NPC.cs:6856-6864`). The
+/// `isLikeATownNPC` row never sets `townNPC` (`NPC.cs:6887-6897`). The
 /// explicit exclusions above are the Tax Collector (441), the bound old man
 /// (37) — both hold `townNPC = true` — and the Zoologist (633). Town pets
 /// keep the flag, so they wear the hat (the C# has no `IsTownPet` gate
@@ -72,7 +72,7 @@ pub(crate) fn uses_party_hat(n: &Npc, party_is_up: bool) -> bool {
     n.kind.is_town_npc_flag() && party_is_up
 }
 
-/// `NPC.GetPartyHatColor` (`NPC.cs:66636-66659`): the name-hash colour.
+/// `NPC.GetPartyHatColor` (`NPC.cs:67499-67523`): the name-hash colour.
 /// `num = name.Length + name[0]`, `num2 = moonPhase` (−1 in the day), then
 /// `num += whoAmI + num2 * (whoAmI % 2 == 0 ? 1 : -1)`; the `< 0 → +5`,
 /// `% 5`, `== 0 → ++` chain lands in 1..=5. `name` is `GivenOrTypeName`
@@ -116,7 +116,7 @@ pub(crate) fn party_hat_color(
     }
 }
 
-/// The hat strip's frame column (`Main.cs:26923-26939`): Blue 0 (the default
+/// The hat strip's frame column (`Main.cs:27610-27626`): Blue 0 (the default
 /// `num2 = 0`), Pink 16, Cyan 17, Purple 18, White 19; `Frame(20, 1, num2 % 20)`.
 pub(crate) fn hat_frame_column(color: PartyHatColor) -> u32 {
     match color {
@@ -128,21 +128,21 @@ pub(crate) fn hat_frame_column(color: PartyHatColor) -> u32 {
     }
 }
 
-/// `NPCID.Sets.IsTownSlime` (`NPCID.cs:10119`): the eight town slimes. The
+/// `NPCID.Sets.IsTownSlime` (`NPCID.cs:4448`): the eight town slimes. The
 /// per-hat block flips the sprite direction and picks the slime `num3`/`num4`
-/// rows (`Main.cs:27001-27028`).
+/// rows (`Main.cs:27688-27715`).
 fn is_town_slime(ty: i32) -> bool {
     matches!(ty, 670 | 678 | 679 | 680 | 681 | 682 | 683 | 684)
 }
 
-/// `NPCID.Sets.HatOffsetY` (`NPCID.cs:10462`) for the ported town roster —
-/// the per-type Y nudge added to the hat anchor (`Main.cs:27066`). Types
+/// `NPCID.Sets.HatOffsetY` (`NPCID.cs:4833`) for the ported town roster —
+/// the per-type Y nudge added to the hat anchor (`Main.cs:27753`). Types
 /// absent from the set answer the factory default 0.
 fn hat_offset_y(ty: i32) -> i32 {
     match ty {
         227 => 4,
         107 | 108 | 208 | 124 | 588 | 663 => 2,
-        // `NPCID.cs:10462`: Santa 142→2, Truffle 160→-10, Cyborg 209→4.
+        // `NPCID.cs:4833`: Santa 142→2, Truffle 160→-10, Cyborg 209→4.
         142 => 2,
         160 => -10,
         209 => 4,
@@ -151,7 +151,7 @@ fn hat_offset_y(ty: i32) -> i32 {
         54 => 4,
         369 => 6,
         353 => -2,
-        // `NPCID.cs:10462`: the Pirate 229→4, the Tavernkeep 550→-2, the town
+        // `NPCID.cs:4833`: the Pirate 229→4, the Tavernkeep 550→-2, the town
         // bunny 656→4 (the cat 637/dog 638/slimes 670/678-684 are 0 = the
         // default). 37/441/453/633 are 4/6/2/-2 there but never wear a hat
         // (`uses_party_hat` excludes 37/441/633; 453 is not `townNPC`).
@@ -162,10 +162,10 @@ fn hat_offset_y(ty: i32) -> i32 {
     }
 }
 
-/// `NPCID.Sets.NPCFramingGroup` (`NPCID.cs:10486`) → the
-/// `TownNPCsFramingGroups` row (`:10488-10537`). The ported kinds land in
+/// `NPCID.Sets.NPCFramingGroup` (`NPCID.cs:4881`) → the
+/// `TownNPCsFramingGroups` row (`:4885-4934`). The ported kinds land in
 /// groups 0-7; the per-frame Y offset is `array[frame]` (clamped to 0 when
-/// the frame index runs past the row, `Main.cs:26918-26921`).
+/// the frame index runs past the row, `Main.cs:27603-27608`).
 fn framing_group_offset(ty: i32, frame: u32) -> i32 {
     const GROUP0: [i32; 26] = [
         0, 0, 0, -2, -2, -2, 0, 0, 0, 0, -2, -2, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -176,11 +176,11 @@ fn framing_group_offset(ty: i32, frame: u32) -> i32 {
     const GROUP2: [i32; 25] = [
         0, 0, 0, -2, -2, -2, 0, 0, -2, -2, -2, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     ];
-    // `NPCID.cs:10486`/`:10508-10513`: Truffle 160 rides group 3.
+    // `NPCID.cs:4881`/`:4905-4910`: Truffle 160 rides group 3.
     const GROUP3: [i32; 22] = [
         0, 0, -2, 0, 0, 0, 0, -2, -2, -2, 0, 0, 0, 0, -2, -2, 0, 0, 0, 0, 0, 0,
     ];
-    // `NPCID.cs:10488-10537` groups 4-7: the town cat 637, dog 638, bunny 656
+    // `NPCID.cs:4885-4934` groups 4-7: the town cat 637, dog 638, bunny 656
     // and the eight town slimes 670/678-684.
     const GROUP4: [i32; 28] = [
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 4, 6, 4, 2, 2, -2, -4, -6, -4, -2, -4, -4, -6, -6,
@@ -196,11 +196,11 @@ fn framing_group_offset(ty: i32, frame: u32) -> i32 {
     ];
     const GROUP7: [i32; 14] = [0, -2, 0, -2, -4, -6, -4, -2, 0, 0, 2, 2, 4, 2];
     let group = match ty {
-        // `NPCID.cs:10486`: Steampunker 178 → group 1, Truffle 160 → group 3.
+        // `NPCID.cs:4881`: Steampunker 178 → group 1, Truffle 160 → group 3.
         18 | 20 | 208 | 178 | 124 | 353 | 633 => 1,
         369 => 2,
         160 => 3,
-        // `NPCID.cs:10486`: the town pets ride groups 4-7.
+        // `NPCID.cs:4881`: the town pets ride groups 4-7.
         637 => 4,
         638 => 5,
         656 => 6,
@@ -226,26 +226,26 @@ fn framing_group_offset(ty: i32, frame: u32) -> i32 {
 }
 
 /// The hat anchor's per-type X/Y nudges and the `ai[0] == 5` (attack-pose)
-/// lift (`Main.cs:26942-27163`). Returns `(num3, num4, num6, num7)`:
-/// * `num3` — the base X offset (`Main.cs:26945-27028`): Princess 663 → 1,
+/// lift (`Main.cs:27629-27851`). Returns `(num3, num4, num6, num7)`:
+/// * `num3` — the base X offset (`Main.cs:27632-27715`): Princess 663 → 1,
 ///   the town cat 637 → 6, dog 638 → 12, bunny 656 → 6, and the town slimes'
 ///   per-type rows (the 637/656 per-frame tweaks ride `hat_draw`, which has
 ///   the frame index);
-/// * `num4` — the base Y offset (`Main.cs:27016-27022`: town slime 682 → 2,
+/// * `num4` — the base Y offset (`Main.cs:27703-27710`: town slime 682 → 2,
 ///   683 → -2, else 0);
 /// * the shimmer-variant `num3`/`num4` overrides (`Main.cs:27716-27747`, the
 ///   `NPC.IsShimmerVariant` arm) ride the `shimmer` flag;
-/// * `num6` — the `ai[0] == 5` Y lift (`Main.cs:27067-27099`, per-type, else 0
+/// * `num6` — the `ai[0] == 5` Y lift (`Main.cs:27755-27786`, per-type, else 0
 ///   when not attacking);
-/// * `num7` — the closing X offset (`Main.cs:27110-27162`).
+/// * `num7` — the closing X offset (`Main.cs:27798-27849`).
 fn hat_type_offsets(ty: i32, attacking: bool, shimmer: bool) -> (i32, i32, i32, i32) {
     let mut num3 = match ty {
-        // `Main.cs:26945-27000`: the Princess / town cat / dog / bunny base.
+        // `Main.cs:27632-27687`: the Princess / town cat / dog / bunny base.
         663 => 1,
         637 => 6,
         638 => 12,
         656 => 6,
-        // `Main.cs:27001-27028`: the town slimes' switch (default → 1).
+        // `Main.cs:27691-27714`: the town slimes' switch (default → 1).
         678 | 680 => 1,
         670 | 679 => -1,
         681 => -2,
@@ -288,9 +288,9 @@ fn hat_type_offsets(ty: i32, attacking: bool, shimmer: bool) -> (i32, i32, i32, 
             38 => -8,
             124 => -2,
             588 => -4,
-            // `Main.cs:27087-27089`: the Mechanic and the Steampunker (178).
+            // `Main.cs:27774-27777`: the Mechanic and the Steampunker (178).
             108 | 178 => -6,
-            // `Main.cs:27091-27097`: the town cat 637 and the Princess 663.
+            // `Main.cs:27778-27785`: the town cat 637 and the Princess 663.
             637 => -12,
             663 => -8,
             _ => -4,
@@ -301,23 +301,23 @@ fn hat_type_offsets(ty: i32, attacking: bool, shimmer: bool) -> (i32, i32, i32, 
     let num7 = match ty {
         588 => 0,
         227 => -4,
-        // `Main.cs:27122-27126`: 228 and the slimes 678/681/682 are −2.
+        // `Main.cs:27809-27814`: 228 and the slimes 678/681/682 are −2.
         228 | 678 | 681 | 682 => -2,
-        // `Main.cs:27128-27145`: 229/637/638/656/670/679/680/683/684 join −1.
+        // `Main.cs:27815-27833`: 229/637/638/656/670/679/680/683/684 join −1.
         17 | 18 | 19 | 20 | 22 | 124 | 229 | 353 | 633 | 637 | 638 | 656 | 670 | 679 | 680
         | 683 | 684 => -1,
-        // `Main.cs:27147-27156`: Truffle 160 and Cyborg 209 are −3.
+        // `Main.cs:27834-27843`: Truffle 160 and Cyborg 209 are −3.
         38 | 54 | 107 | 108 | 160 | 207 | 209 => -3,
-        // `Main.cs:27157-27161`: Steampunker 178 is +1 with 208/369.
+        // `Main.cs:27844-27848`: Steampunker 178 is +1 with 208/369.
         178 | 208 | 369 => 1,
-        // `Main.cs:27113-27115`: the Tavernkeep 550.
+        // `Main.cs:27800-27802`: the Tavernkeep 550.
         550 => -4,
         _ => 0,
     };
     (num3, num4, num6, num7)
 }
 
-/// The hat's world-space draw anchor + scale (`Main.cs:27061-27188`), for a
+/// The hat's world-space draw anchor + scale (`Main.cs:27748-27877`), for a
 /// drawn town NPC. `frame_h` is the NPC sheet's per-frame height (the
 /// `n.frame.Y / n.frame.Height` row index is `n.frame()`); `sheet_w`/`sheet_h`
 /// the hat strip's native size. Returns the anchor (the C# `bottom` after the
@@ -337,7 +337,7 @@ pub(crate) struct HatDraw {
     /// `n.scale`.
     pub scale: f32,
     /// The horizontal flip (`spriteDirection == 1` flips, the NPC draw rule;
-    /// a town slime inverts it, `Main.cs:27167-27170`).
+    /// a town slime inverts it, `Main.cs:27855-27858`).
     pub flip: bool,
     /// The strip column.
     pub column: u32,
@@ -359,8 +359,8 @@ pub(crate) fn hat_draw(
     // The port's `frame` is the row index already (the C# `n.frame.Y /
     // n.frame.Height`); a zero-height frame answers row 0.
     let frame_row = if frame_h > 0.0 { n.frame() } else { 0 };
-    // `Main.cs:27001-27003`: a town slime flips `num5` for the anchor, and the
-    // draw XORs `FlipHorizontally` (`:27167-27170`) — the port's `flip` is
+    // `Main.cs:27688-27690`: a town slime flips `num5` for the anchor, and the
+    // draw XORs `FlipHorizontally` (`:27855-27858`) — the port's `flip` is
     // `num5 == 1`, so negating here reproduces both at once.
     let mut num5 = n.sprite_dir; // `n.spriteDirection`
     if is_town_slime(ty) {
@@ -371,7 +371,7 @@ pub(crate) fn hat_draw(
         n.ai[0] == 5.0,
         crate::npc_hit_effect_a::is_shimmer_variant(ty, n.variation_index),
     );
-    // `Main.cs:26949-26999`: the town-cat 637 / bunny 656 `num3` per-frame
+    // `Main.cs:27639-27686`: the town-cat 637 / bunny 656 `num3` per-frame
     // tweaks. C# clamps the frame index to 0 past the group row first, but
     // every case below sits under the 28/26-long group rows, so it cannot
     // differ.
@@ -396,14 +396,14 @@ pub(crate) fn hat_draw(
     vy += num4 as f32;
     vy += hat_offset_y(ty) as f32;
     vy += num6 as f32;
-    // `Main.cs:27101-27108`: the Pirate/Bartender attack-pose X nudges.
+    // `Main.cs:27788-27795`: the Pirate/Bartender attack-pose X nudges.
     if ty == 229 && n.ai[0] == 12.0 {
         vx -= num5 as f32 * 4.0;
     }
     if ty == 550 && n.ai[0] == 5.0 {
         vx += num5 as f32 * 7.0;
     }
-    // The closing X fold (`:27163-27164`): `num7 * num5 + 4 * num5`.
+    // The closing X fold (`:27850-27851`): `num7 * num5 + 4 * num5`.
     vx += num7 as f32 * num5 as f32;
     vx += 4.0 * num5 as f32;
     // `bottom = n.Bottom; bottom += vector * n.scale`.
@@ -414,7 +414,7 @@ pub(crate) fn hat_draw(
     let cell_w = cell_w - 2.0;
     let cell_h = cell_h - 2.0;
     // `origin = rectangle.Size() - new Vector2(rectangle.Width / 2, 12)` —
-    // `rectangle.Width` is an int, so `/ 2` truncates (`Main.cs:27109`).
+    // `rectangle.Width` is an int, so `/ 2` truncates (`Main.cs:27796`).
     let origin = [cell_w - ((cell_w as i32) / 2) as f32, cell_h - 12.0];
     HatDraw {
         anchor,
@@ -441,7 +441,7 @@ pub(crate) fn hat_draw(
 mod tests {
     use super::*;
 
-    /// W4-c39 — `GetPartyHatColor`'s name-hash chain (`NPC.cs:66642-66658`):
+    /// W4-c39 — `GetPartyHatColor`'s name-hash chain (`NPC.cs:67505-67522`):
     /// the `< 0 → +5`, `% 5`, `== 0 → ++` fold lands every input in 1..=5,
     /// and the day-time moon-phase decrement shifts the colour.
     #[test]
@@ -495,7 +495,7 @@ mod tests {
         assert_eq!(party_hat_color("\u{0414}", 0, 0, false), PartyHatColor::Blue);
     }
 
-    /// W4-c39 — the hat strip columns (`Main.cs:26923-26939`): Blue 0,
+    /// W4-c39 — the hat strip columns (`Main.cs:27610-27626`): Blue 0,
     /// Pink 16, Cyan 17, Purple 18, White 19.
     #[test]
     fn w4_c39_the_hat_columns_match_the_strip() {
@@ -512,7 +512,7 @@ mod tests {
 
     /// W4-c39 exec (research/114 §0.3) — `UsesPartyHat` has NO life gate:
     /// the predicate answers the same on a corpse as on a living NPC (the
-    /// `life <= 0` term is the CALLER's, `HitEffect` `:81660`). The earlier
+    /// `life <= 0` term is the CALLER's, `HitEffect` `:82656`). The earlier
     /// baked `hp > 0` made it always false on a corpse.
     #[test]
     fn w4_c39_uses_party_hat_is_life_agnostic() {
@@ -532,8 +532,8 @@ mod tests {
     }
 
     /// I9-26 — `NPC.UsesPartyHat`'s body is `frame.Height > 0 && townNPC`
-    /// (`NPC.cs:66629`). The Skeleton Merchant (453) is `isLikeATownNPC`, NOT
-    /// `townNPC` (`:6856-6864`), so it must not hat; the pre-fix
+    /// (`NPC.cs:67492`). The Skeleton Merchant (453) is `isLikeATownNPC`, NOT
+    /// `townNPC` (`:6887-6897`), so it must not hat; the pre-fix
     /// `is_town_npc_like` arm dressed it. A town pet DOES hold `townNPC =
     /// true` and keeps its hat.
     #[test]
@@ -561,7 +561,7 @@ mod w5_npc_stats_tests {
 
     /// F-11..F-13 — the party-hat offsets for the ported town kinds:
     /// Santa 142, Truffle 160, Steampunker 178, Cyborg 209.
-    /// `NPCID.cs:10462/10486`, `Main.cs:27066-27162`. WRITTEN NOT RUN
+    /// `NPCID.cs:4833/4881`, `Main.cs:27753-27849`. WRITTEN NOT RUN
     /// (code-only).
     #[test]
     fn w5_npc_stats_party_hat_offsets_match_csharp() {

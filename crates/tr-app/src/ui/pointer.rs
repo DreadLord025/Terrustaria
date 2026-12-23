@@ -47,22 +47,22 @@ pub const STATE_CHANGE_CLICK_DISABLE_MS: f64 = 200.0;
 /// `LastClicked`/`mouseElement`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PointerCache {
-    /// `InputPointerCache.WasDown` (`:17`) — the button's state at the previous
+    /// `InputPointerCache.WasDown` (`:19`) — the button's state at the previous
     /// observation, which makes the press/release edges (`HandleClick`'s
-    /// `isDown && !cache.WasDown`, `:232`).
+    /// `isDown && !cache.WasDown`, `:236`).
     pub(crate) was_down: bool,
-    /// `InputPointerCache.LastDown` (`:19`) — the element that took the press.
+    /// `InputPointerCache.LastDown` (`:21`) — the element that took the press.
     pub(crate) last_down: Option<u32>,
-    /// `InputPointerCache.LastClicked` (`:21`) — the last *clicked* element, the
-    /// double-click comparison (`:236`).
+    /// `InputPointerCache.LastClicked` (`:23`) — the last *clicked* element, the
+    /// double-click comparison (`:240`).
     pub(crate) last_clicked: Option<u32>,
     /// The pressed element's rect at press time — the C#'s `LastDown` object
     /// reference. The release's `lastDown.ContainsPoint` test
-    /// (`UserInterface.cs:246`) reads the element, not the current hit table,
+    /// (`UserInterface.cs:250`) reads the element, not the current hit table,
     /// so the rect must be captured on the press (`low finding 3`).
     pub(crate) last_down_rect: Option<[f32; 4]>,
     /// The C# fires `MouseDownEvent` **and** `DoubleClickEvent` on the same
-    /// (second) press (`UserInterface.cs:236-244`); the port keeps the single
+    /// (second) press (`UserInterface.cs:236-246`); the port keeps the single
     /// `PointerEvent` and exposes the paired `Down` through this flag so a
     /// `LeftMouseDown` consumer can replay it. The flag is **per button**, like
     /// the cache itself — a Right press must not clear a Left pairing.
@@ -73,7 +73,7 @@ pub struct PointerCache {
     /// so a `MouseUp` consumer can replay it. The flag is **per button**, like
     /// the cache itself — a Right release must not disturb a Left pairing.
     pub(crate) last_release_also_up: bool,
-    /// `InputPointerCache.LastTimeDown` (`:15`) — ms of the last press.
+    /// `InputPointerCache.LastTimeDown` (`:17`) — ms of the last press.
     pub(crate) last_time_down_ms: f64,
 }
 
@@ -134,9 +134,9 @@ pub enum PointerEvent {
     /// [`PointerState::last_clicked`] (the C# fires the handler on its
     /// `lastDown`, `:249-253`).
     Click,
-    /// `element.LeftDoubleClick/RghtDoubleClick(evt)` (`:238`).
+    /// `element.LeftDoubleClick/RghtDoubleClick(evt)` (`:242`).
     DoubleClick,
-    /// `element.ScrollWheel(UIScrollWheelEvent)` (`UserInterface.cs:221`): the
+    /// `element.ScrollWheel(UIScrollWheelEvent)` (`UserInterface.cs:225`): the
     /// one-shot wheel dispatch, fired only when an element is under the pointer.
     /// The delta is the accumulated `PlayerInput.ScrollWheelDeltaForUI` the
     /// machine consumed.
@@ -153,7 +153,7 @@ pub struct PointerState {
     /// `_clickDisabledTimeRemaining` (`:97`) — ms left of the state-change
     /// lockout.
     click_disabled_ms: f64,
-    /// `PlayerInput.ScrollWheelDeltaForUI` (`:219-222`) — the wheel delta the
+    /// `PlayerInput.ScrollWheelDeltaForUI` (`:223-227`) — the wheel delta the
     /// input layer accumulates and `Update` consumes **once** per frame.
     scroll_delta_for_ui: i32,
 }
@@ -170,19 +170,13 @@ impl Default for PointerState {
 }
 
 impl PointerState {
-    /// `UserInterface.cs:203-204` — the lockout countdown, in ms, before the
+    /// `UserInterface.cs:207-208` — the lockout countdown, in ms, before the
     /// handles that consume it.
     pub fn tick(&mut self, dt_ms: f64) {
         self.click_disabled_ms = (self.click_disabled_ms - dt_ms).max(0.0);
     }
 
-    /// `Update`'s `flag2` (`:204`) — the click lockout is live.
-    /// The left button's held state (`UserInterface`'s `MouseLeft`) — the
-    /// window's bar drag reads it while the lock is armed (`:424`).
-    pub fn left_held(&self) -> bool {
-        self.left.was_down
-    }
-
+    /// `Update`'s `flag2` (`:208`) — the click lockout is live.
     pub fn clicks_disabled(&self) -> bool {
         self.click_disabled_ms > 0.0
     }
@@ -221,9 +215,9 @@ impl PointerState {
         }
     }
 
-    /// `InputPointerCache.LastDown` (`UserInterface.cs:19`) — the element that
+    /// `InputPointerCache.LastDown` (`UserInterface.cs:21`) — the element that
     /// took `button`'s press, `None` between releases. The C# resolves the
-    /// release handlers from this `lastDown` (`:245-252`), so a caller holding
+    /// release handlers from this `lastDown` (`:249-256`), so a caller holding
     /// only the bare [`PointerEvent::Click`] can act on the pressed element
     /// through this id instead of re-hitting the live pointer (the a12-s03-1
     /// stored-rect click).
@@ -234,9 +228,9 @@ impl PointerState {
         }
     }
 
-    /// `InputPointerCache.LastClicked` (`UserInterface.cs:21`) — the element the
+    /// `InputPointerCache.LastClicked` (`UserInterface.cs:23`) — the element the
     /// last [`PointerEvent::Click`] fired on (`cache.LastClicked = cache.LastDown`,
-    /// `:249`), cleared by the next double-click press (`:243`). Read it after a
+    /// `:253`), cleared by the next double-click press (`:243`). Read it after a
     /// `Click` to dispatch to the element that took the press rather than to
     /// whatever is under the live pointer.
     pub fn last_clicked(&self, button: PointerButton) -> Option<u32> {
@@ -259,10 +253,14 @@ impl PointerState {
         self.click_disabled_ms = self.click_disabled_ms.max(STATE_CHANGE_CLICK_DISABLE_MS);
     }
 
-    /// The press edge of `HandleClick` (`UserInterface.cs:232-242`): the
+    /// The press edge of `HandleClick` (`UserInterface.cs:236-246`): the
     /// `MouseDown` delegate, the double-click test and the `LastTimeDown` write.
     /// `now_ms` is the clock, `hit` the element under the pointer (`None` = no
-    /// element, the C#'s `mouseElement == null` guard at `:232`).
+    /// element, the C#'s `mouseElement == null` guard at `:236`).
+    ///
+    /// Id-only test/legacy helper (no release point or rect). A press that has
+    /// the pressed element's geometry must use [`PointerState::press_at`] so the
+    /// release can run the C#'s `lastDown.ContainsPoint(MousePosition)`.
     pub fn press(
         &mut self,
         now_ms: f64,
@@ -341,6 +339,13 @@ impl PointerState {
     /// This is the id-only pair with [`PointerState::press`]; a press that
     /// carried a rect ([`PointerState::press_at`]) must be released through
     /// [`PointerState::release_at`], which can test that rect.
+    ///
+    /// Approximation (no rect): `hit == Some(last_down)` stands in for
+    /// `lastDown.ContainsPoint(MousePosition)` (`:250`), so it diverges when
+    /// another element is hit while the pointer is still inside `lastDown`'s
+    /// rect (C# clicks `lastDown`, this returns `Up`). Tests/legacy only —
+    /// production releases go through [`PointerState::release_at_live`], which
+    /// tests the live rect.
     pub fn release(
         &mut self,
         now_ms: f64,
@@ -365,8 +370,9 @@ impl PointerState {
             return None;
         }
         let last_down = cache.last_down.expect("checked above");
-        // `if (lastDown.ContainsPoint(this.MousePosition))` (`:250`) — the port's
-        // analogue is the element still under the pointer.
+        // `if (lastDown.ContainsPoint(this.MousePosition))` (`:250`) — id-only
+        // fallback: the element still under the pointer stands in for the rect
+        // test (see the approximation note above; tests/legacy only).
         let clicked = hit == Some(last_down);
         if clicked {
             // `cache.ClickEvent(...); cache.LastClicked = cache.LastDown;` (`:252-253`).
@@ -466,25 +472,30 @@ impl PointerState {
         false
     }
 
-    /// `PlayerInput`'s wheel accumulation into `ScrollWheelDeltaForUI` — the sum
-    /// `UserInterface.Update` later reads at `:219` (`+=` in
-    /// `PlayerInput.HandleInput`, so two notches in one frame add).
+    /// `PlayerInput.MouseInput`'s raw wheel accumulator (`ScrollWheelValue +=
+    /// MouseInfo.ScrollWheelValue`, `PlayerInput.cs:1419`; reset each
+    /// `UpdateInput` at `:877-878`), which the same update copies into
+    /// `ScrollWheelDeltaForUI = ScrollWheelDelta` (`:902-903`). `UserInterface.Update`
+    /// reads that field at `:223`. The port models it as one per-frame sum: the
+    /// callers (`app/loop.rs`) queue the notches and consume them immediately
+    /// in the same wheel arm, so two notches in one frame add — as they do in
+    /// C#'s `ScrollWheelValue`.
     pub fn queue_scroll(&mut self, delta: i32) {
         self.scroll_delta_for_ui += delta;
     }
 
-    /// `Update`'s scroll arm (`UserInterface.cs:219-223`): the pending delta is
+    /// `Update`'s scroll arm (`UserInterface.cs:223-227`): the pending delta is
     /// dispatched to the element under the pointer (`hit` is `GetElementAt`'s
     /// result) and the accumulator is zeroed **whatever the hit**
-    /// (`PlayerInput.ScrollWheelDeltaForUI = 0`, `:222`). A zero delta fires
-    /// nothing (`:219`'s `!= 0` guard) and leaves nothing pending.
+    /// (`PlayerInput.ScrollWheelDeltaForUI = 0`, `:226`). A zero delta fires
+    /// nothing (`:223`'s `!= 0` guard) and leaves nothing pending.
     pub fn scroll_wheel(&mut self, hit: Option<u32>) -> Option<PointerEvent> {
         let delta = self.scroll_delta_for_ui;
         self.scroll_delta_for_ui = 0;
         if delta == 0 {
             return None;
         }
-        // `uIElement?.ScrollWheel(...)` (`:221`) — the null-conditional means a
+        // `uIElement?.ScrollWheel(...)` (`:225`) — the null-conditional means a
         // miss raises no event, but the `= 0` above still consumed the delta.
         hit.map(|_| PointerEvent::ScrollWheel { delta })
     }

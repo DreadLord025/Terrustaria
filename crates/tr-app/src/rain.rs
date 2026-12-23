@@ -581,6 +581,20 @@ impl Rain {
         self.rain_time
     }
 
+    /// A test hook (not a behaviour): `Main.ladyBugRainBoost` for the
+    /// ladybug-death witnesses (`NPC.cs:82560-82564`; the field is private).
+    #[cfg(test)]
+    pub(crate) fn lady_bug_rain_boost_for_test(&self) -> i32 {
+        self.lady_bug_rain_boost
+    }
+
+    /// A test hook (not a behaviour): arms `Main.ladyBugRainBoost` for the
+    /// cap-clamp witness (`NPC.cs:82561-82564`).
+    #[cfg(test)]
+    pub(crate) fn set_lady_bug_rain_boost_for_test(&mut self, value: i32) {
+        self.lady_bug_rain_boost = value;
+    }
+
     /// Live drops (`Rain.active` slots) - the debug readout.
     pub fn drop_count(&self) -> usize {
         self.drops.iter().filter(|d| d.active).count()

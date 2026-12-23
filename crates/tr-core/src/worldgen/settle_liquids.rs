@@ -207,6 +207,14 @@ pub(crate) fn do_extra_liquid_add_liquid(
         return;
     }
     let dual = world.micro_seeds.contains(MicroSeedFlags::DUAL_DUNGEONS);
+    // `dualDungeons.Enabled && DungeonUtils.IsConsideredAnyDungeonWall(wall,
+    // allDungeons: true)` (`WorldGen.cs:1602`): the full per-style
+    // wall/edge/glass sets are built once (`DungeonTileSets::build`).
+    let dual_sets = if dual {
+        super::not_the_bees::dual_dungeon_tile_sets(gv)
+    } else {
+        None
+    };
     let underworld_layer = world.height - 200; // Main.UnderworldLayer (`Main.cs:3000`)
     let world_surface = world.world_surface;
     let (width, height) = (world.width, world.height);
@@ -214,7 +222,9 @@ pub(crate) fn do_extra_liquid_add_liquid(
         for j in 40..height - 40 {
             let idx = world.index(i, j);
             let wall = world.tiles[idx].wall;
-            if world.tiles[idx].active() || (dual && is_considered_any_dungeon_wall(wall, gv)) {
+            if world.tiles[idx].active()
+                || (dual && is_considered_any_dungeon_wall(wall, dual_sets.as_ref()))
+            {
                 continue;
             }
             if wall == 0 && (j as f64) < world_surface {
@@ -241,21 +251,27 @@ pub(crate) fn do_extra_liquid_add_liquid(
 }
 
 /// `DungeonUtils.IsConsideredAnyDungeonWall(wall, allDungeons: true)`
-/// (`GameContent/Generation/Dungeon/DungeonUtils.cs:1870-1892`): the base
-/// `Main.wallDungeon` set plus the dual-dungeon styles' wall extensions.
-/// The port's `DualDungeonSetup.styles` carries the `SnakeStyle` subset
-/// (the brick wall — the same ledger `not_the_bees::skip_on_dual_dungeons`
-/// reads), so the edge/glass wall extensions are not represented.
-fn is_considered_any_dungeon_wall(wall: u16, gv: &GenVars) -> bool {
+/// (`GameContent/Generation/Dungeon/DungeonUtils.cs:1912-1934`): the base
+/// `Main.wallDungeon` set plus every dungeon's `isDungeonWall` ∪
+/// `isDungeonWallEdge` ∪ `isDungeonWallGlass` rows. On a dual-dungeon world
+/// `dual_sets` is the full `DungeonTileSets::build(&styles, true)`
+/// (`dungeon_room_content.rs:657-696`, carried by
+/// `not_the_bees::dual_dungeon_tile_sets`), covering each style's brick,
+/// extra, window-edge and window-glass/closed-glass walls.
+fn is_considered_any_dungeon_wall(
+    wall: u16,
+    dual_sets: Option<&super::dungeon_room_content::DungeonTileSets>,
+) -> bool {
     if wall > 0 && super::dungeon_features::is_dungeon_wall(wall) {
         return true;
     }
-    gv.dual_dungeons.as_ref().is_some_and(|setup| {
-        setup
-            .styles
-            .iter()
-            .flatten()
-            .any(|s| s.brick_wall == wall)
+    dual_sets.is_some_and(|sets| {
+        super::dungeon_room_content::is_considered_any_dungeon_wall(
+            std::slice::from_ref(sets),
+            0,
+            wall,
+            true,
+        )
     })
 }
 
@@ -800,6 +816,59 @@ mod tests {
         let e = extra.tiles[extra.index(40, 40)];
         assert_eq!(e.liquid, 255, "extraLiquid filled the cavity");
         assert_eq!(e.liquid_kind(), LiquidKind::Honey, "wall-86 cavity is honey");
+    }
+
+    /// c31476 — `IsConsideredAnyDungeonWall(wall, allDungeons: true)`
+    /// (`DungeonUtils.cs:1912-1934`) covers every dual style's
+    /// `isDungeonWall`/`isDungeonWallEdge`/`isDungeonWallGlass` rows, not
+    /// just the brick wall: a glass-wall cavity under `DUAL_DUNGEONS` +
+    /// `EXTRA_LIQUID` is skipped with no RNG draw.
+    #[test]
+    fn c31476_extra_liquid_skips_dual_dungeon_glass_walls() {
+        use crate::worldgen::dungeon::DungeonColor;
+        use crate::worldgen::dungeon_genvars::{dual_dungeon_styles, DualDungeonSetup};
+        let (q0, q1) = dual_dungeon_styles(false, DungeonColor::Blue);
+        let mut g = gv();
+        g.dual_dungeons = Some(DualDungeonSetup {
+            dungeons: Vec::new(),
+            styles: vec![q0, q1],
+            setups: Vec::new(),
+        });
+        let sets = super::super::not_the_bees::dual_dungeon_tile_sets(&g)
+            .expect("dual tile sets");
+        let glass = *sets
+            .is_dungeon_wall_glass
+            .iter()
+            .find(|w| !super::super::dungeon_features::DUNGEON_WALLS.contains(w))
+            .expect("a dual glass wall outside the base set");
+        let style_wall = *sets
+            .is_dungeon_wall
+            .iter()
+            .find(|w| !super::super::dungeon_features::DUNGEON_WALLS.contains(w))
+            .expect("a dual style/extra wall outside the base set");
+        assert!(is_considered_any_dungeon_wall(glass, Some(&sets)));
+        assert!(is_considered_any_dungeon_wall(style_wall, Some(&sets)));
+        assert!(!is_considered_any_dungeon_wall(86, Some(&sets)));
+        let mut w = World::new("extra-dual".into(), 82, 240);
+        for x in 0..82 {
+            for y in 0..240 {
+                let i = w.index(x, y);
+                w.tiles[i] = Tile { kind: 1, ..Default::default() };
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        w.tiles[w.index(40, 40)] = Tile { wall: glass, ..Default::default() };
+        w.micro_seeds.insert(MicroSeedFlags::DUAL_DUNGEONS);
+        let seed = (0u64..64)
+            .find(|&s| Rng::from_seed(s).range(0, 3) != 0)
+            .expect("a seed with Next(3) != 0");
+        w.seed = seed;
+        w.world_surface = 0.0;
+        let before = Rng::from_seed(seed);
+        let mut rng = Rng::from_seed(seed);
+        do_extra_liquid_add_liquid(&mut w, &g, &mut rng, false);
+        assert_eq!(w.tiles[w.index(40, 40)].liquid, 0, "dual glass wall skipped");
+        assert_eq!(rng, before, "skipped cell draws nothing");
     }
 
     /// c31488 — `GenVars.dungeonGenVars` under `dualDungeons`

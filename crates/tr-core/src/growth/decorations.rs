@@ -1,10 +1,10 @@
 //! The decorations family of the world-growth ticks (S1-K-3 split out of
 //! `growth.rs`; behaviour frozen - verbatim move). The cattail passes
-//! (`WorldGen.CheckCatTail` `:58744-58930`, `GrowCatTail` `:58974-59082`),
-//! `GrowCheckSeaweed` (`:58917-58973`), the dungeon `GrowWeb` (`:74088-74122`),
-//! the dye plants (`PlantDye` `:71286-71436`, `PlaceDye` `:53988-54065`) and
-//! Abigail's flower (`TryGrowingAbigailsFlower` `:73049-73073` + its ground
-//! and distance rules `:73026-73046`/`:73076-73095`). The public seams stay
+//! (`WorldGen.CheckCatTail` `:59337-59510`, `GrowCatTail` `:59569-59680`),
+//! `GrowCheckSeaweed` (`:59512-59567`), the dungeon `GrowWeb` (`:74909-74946`),
+//! the dye plants (`plantDye` `:72054-72223`, `PlaceDye` `:54530-54606`) and
+//! Abigail's flower (`TryGrowingAbigailsFlower` `:73869-73894` + its ground
+//! and distance rules `:73846-73867`/`:73896-73914`). The public seams stay
 //! re-exported from `growth`.
 //!
 //! Two C# stream splits are deliberately collapsed onto the caller's single
@@ -16,7 +16,7 @@ use crate::tile::FLAG_ACTIVE;
 use crate::UnifiedRandom;
 use crate::world::World;
 
-/// `WorldGen.catTailDistance` (`WorldGen.cs:4401`, seeded to 8 at `:86957`):
+/// `WorldGen.catTailDistance` (`WorldGen.cs:4305`, seeded to 8):
 /// the deepest a cattail stalk may stand above the water surface.
 pub(super) const CAT_TAIL_DISTANCE: i32 = 8;
 
@@ -76,16 +76,17 @@ fn tile_frame_single(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom)
 
 /// `WorldGen.SquareTileFrame(i, j, resetFrame)` (`WorldGen.cs:81694-81705`)
 /// on the caller's `genRand` stream (`rng`): the nine `TileFrame` cells in
-/// x-outer order (`:81696-81704`), `resetFrame` passed only to the centre
-/// (`:81700`, default `true`), the ring defaulting to `false` (`:82837`).
-/// The `TileFrameImportant` / `Check*` dispatch (`:82862-82868`, `:86473+`)
-/// runs through the edit seam [`crate::edit::square_tile_frame_gen`] — the
-/// 519 `CheckCatTail` (`:86480-86481`), 549 `CheckUnderwaterPlant`
-/// (`:86483-86485`), 227 `CheckDye` (`:86753-86755`) arms included — and the
-/// non-important cells then take the cosmetic path: the five-tile edge guard
-/// (`:82839`), the inactive clear (`:82847-82852`), the centre
-/// `genRand.Next(0, 3)` reset roll (`:83215-83223`) and the stored-variant
-/// read for the ring. `reframe_tiles_area` is cosmetic-only and skipped
+/// x-outer order (`:81696-81704`) run as ONE interleaved walk, `resetFrame`
+/// passed only to the centre (`:81700`, default `true`), the ring defaulting
+/// to `false` (`:82837`). Each cell runs its `TileFrame` in place: the
+/// `TileFrameImportant` / `Check*` dispatch (`:82862-82868`, `:86473+`)
+/// through the single-cell edit seam [`crate::edit::tile_frame_at_reset`] —
+/// the 519 `CheckCatTail` (`:86480-86481`), 549 `CheckUnderwaterPlant`
+/// (`:86483-86485`), 227 `CheckDye` (`:86753-86755`) arms included — or, for
+/// a plain active cell, the cosmetic path: the centre `genRand.Next(0, 3)`
+/// reset roll (`:83215-83223`) and the stored-variant read for the ring. The
+/// centre roll therefore draws at call #5, between the checks of cells 1-4
+/// and 6-9 (c28178-c28183). `reframe_tiles_area` is cosmetic-only and skipped
 /// frame-important tiles, so the `Check*` dispatch runs here (c3046/c3048/
 /// c3049). The reset roll is drawn from the CALLER's `genRand` stream, like
 /// the C# `WorldGen.genRand` (W4-g83 contract §2).
@@ -108,24 +109,27 @@ pub(super) fn square_tile_frame_runtime(
         (1, 0),
         (1, 1),
     ];
-    // The `TileFrameImportant` `Check*` dispatch on the same 3×3 (`:86473+`).
-    // The worldgen seam discards the loot records (the growth convention) and
-    // threads the caller's `genRand`.
-    crate::edit::square_tile_frame_gen(world, cx, cy, rng);
+    let mut destroy_object = false;
+    let mut kill = crate::edit::TileKill::default();
     for (dx, dy) in SQUARE_FRAME_ORDER {
         let (x, y) = (cx + dx, cy + dy);
+        // `WorldGen.TileFrame(x, y, cell_reset)` (`:82837-82897`): the
+        // frame-important `Check*` dispatch (or non-solid arm) of THIS cell,
+        // through the single-cell edit seam on the caller's `genRand`.
+        crate::edit::tile_frame_at_reset(
+            world,
+            x,
+            y,
+            reset && dx == 0 && dy == 0,
+            &mut destroy_object,
+            &mut kill,
+            rng,
+        );
         if x <= 5 || y <= 5 || x >= world.width - 5 || y >= world.height - 5 {
             continue;
         }
         let Some(t) = cell(world, x, y) else { continue };
         if !t.active() {
-            if let Some(t) = world.tile_mut(x, y) {
-                t.flags &= !crate::tile::FLAG_HALF_BRICK;
-                t.set_paint(0);
-                t.flags &= !crate::tile::FLAG_FULLBRIGHT;
-                t.set_slope(0);
-            }
-            world.set_invisible_block(x, y, false);
             continue;
         }
         // `Main.tileFrameImportant[type]` (`:82862`) is the boot-static
@@ -157,14 +161,14 @@ pub(super) fn square_tile_frame_runtime(
     }
 }
 
-/// `WorldGen.CheckCatTail` (`WorldGen.cs:58744-58930`): the cattail (519)
+/// `WorldGen.CheckCatTail` (`WorldGen.cs:59337-59510`): the cattail (519)
 /// validity sweep. It walks the stalk's column — down to the ground, back up
 /// through the water — and marks the run invalid when the water column is too
 /// shallow (`liquid < 127`, rolled at `Next(4)`), the stalk stands more than
 /// [`CAT_TAIL_DISTANCE`] above the water, the ground type has no frame row, or
 /// the tip frames disagree; an invalid run is killed whole (a 4-tile look-back
 /// above the stalk start through the ground), a valid one gets its soil frame
-/// row in `frameY`. Each `KillTile(x, i)` (`:58886`, default `noItem = false`)
+/// row in `frameY`. Each `KillTile(x, i)` (`:59483`, default `noItem = false`)
 /// pushes its [`crate::edit::TileKill`] onto `kills` — the caller's loot queue
 /// (the `SetSlowlyDiesInWater` seam, `growth.rs`'s `C1-2` rows).
 pub fn check_cat_tail(
@@ -180,7 +184,7 @@ pub fn check_cat_tail(
     let max_y = world.height as i32 - 50;
     let mut flag = false;
     let mut num2 = j;
-    // `:58751-58768`: the ground scan — down to the first cell that is active,
+    // `:59345-59362`: the ground scan — down to the first cell that is active,
     // `tileSolid` and not `tileSolidTop`.
     while num2 < max_y
         && !cell(world, x, num2).is_some_and(|t| {
@@ -205,7 +209,7 @@ pub fn check_cat_tail(
     if cell(world, x, num).is_none() {
         return;
     }
-    // `:58769-58783`: the water column walk — anything but the cattail itself
+    // `:59367-59379`: the water column walk — anything but the cattail itself
     // or non-water liquid invalidates the run.
     while num > 50 && cell(world, x, num).is_some_and(|t| t.liquid > 0) {
         let Some(t) = cell(world, x, num) else { return };
@@ -225,7 +229,7 @@ pub fn check_cat_tail(
     if num2 - num3 > CAT_TAIL_DISTANCE {
         flag = true;
     }
-    // `:58795-58824`: the soil's frame row. The pair (2, 477) shares row 0;
+    // `:59390-59422`: the soil's frame row. The pair (2, 477) shares row 0;
     // the sand 53 row 18; the corrupt/crimson/hallow grounds row 54; the
     // evil/crimson grass row 72; the mushroom grass row 90.
     let ground = cell(world, x, num2).map(|t| t.kind).unwrap_or(0);
@@ -243,7 +247,7 @@ pub fn check_cat_tail(
     if num4 < 0 {
         flag = true;
     }
-    // `:58826-58840`: the stalk's lowest cell — the topmost 519 within
+    // `:59423-59443`: the stalk's lowest cell — the topmost 519 within
     // `num3..=num2 - 1` when the cell directly above the ground is free.
     num = num2 - 1;
     if cell(world, x, num).is_some_and(|t| !t.active()) {
@@ -261,13 +265,19 @@ pub fn check_cat_tail(
         num -= 1;
     }
     num += 1;
-    // `:58841-58847`: the shallow-water and the deep-tip rolls — the C#'s
+    // `:59444-59451`: the shallow-water and the deep-tip rolls — the C#'s
     // `&&` short-circuits, so the `Next(4)` draw only happens when the liquid
-    // test passes.
-    if cell(world, x, num2 - 1).is_some_and(|t| t.liquid < 127) && rng.next_max(4) == 0 {
+    // test passes; the `isGeneratingOrLoadingWorld ||` gate (`:59444`/`:59448`)
+    // short-circuits the roll and forces `flag` while generating/loading
+    // (c28185-c28190).
+    let generating = crate::edit::generating_or_loading_frame();
+    if cell(world, x, num2 - 1).is_some_and(|t| t.liquid < 127)
+        && (generating || rng.next_max(4) == 0)
+    {
         flag = true;
     }
-    if cell(world, x, num).is_some_and(|t| t.frame_x >= 180 && t.liquid > 127) && rng.next_max(4) == 0
+    if cell(world, x, num).is_some_and(|t| t.frame_x >= 180 && t.liquid > 127)
+        && (generating || rng.next_max(4) == 0)
     {
         flag = true;
     }

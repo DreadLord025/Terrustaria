@@ -1883,14 +1883,13 @@ fn header_created_secs(binary: i64) -> Option<u64> {
 /// recipe (`UIWorkshopImportWorldListItem.cs:200`, a11-wpub-01-5).
 pub(crate) fn created_text(entry: &save_list::WorldEntry, non_english: bool) -> String {
     // `WorldFile.cs:305`'s `DateTime.FromBinary` keeps the stored Kind
-    // (`WorldFileData.CreationTime`): only a Local-kind stamp (bit 63, stored
-    // as UTC-adjusted ticks) is offset back to the host's local calendar
-    // (`UIWorldListItem.cs:525` formats it directly); a Utc (bit 62) or
-    // Unspecified stamp prints its stored ticks as-is. The filesystem
-    // fallback (`File.GetCreationTime`) is always Local-kind.
-    const KIND_LOCAL: i64 = 0x8000_0000_0000_0000u64 as i64;
+    // (`WorldFileData.CreationTime`): its Local arm (bit 63, stored as UTC
+    // ticks) adds the host's local offset back inside `clock::from_binary_ticks`,
+    // so the header stamp is already the local wall-clock ticks
+    // `UIWorldListItem.cs:525` formats; a Utc (bit 62) or Unspecified stamp
+    // prints its stored ticks as-is. Only the filesystem fallback
+    // (`File.GetCreationTime`, a UTC instant) still needs the local shift.
     let secs = match header_created_secs(entry.creation_time) {
-        Some(secs) if entry.creation_time & KIND_LOCAL != 0 => Some(local_unix_secs(secs)),
         Some(secs) => Some(secs),
         None => creation_time(entry.path.as_deref()).map(local_unix_secs),
     };

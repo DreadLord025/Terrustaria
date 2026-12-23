@@ -1,22 +1,24 @@
-//! W4-d36 E4 item 4 — `AI_005_EaterOfSouls`' TAIL arms (`NPC.cs:50726-50812`):
-//! the Moth (205) wet buoyancy (`:50726-50738`) and the Hornet family's
-//! (42/176/231-235) wet buoyancy + stinger volley (`:50739-50812`, proj 55,
+//! W4-d36 E4 item 4 — `AI_005_EaterOfSouls`' TAIL arms (`NPC.cs:51328-51416`):
+//! the Moth (205) wet buoyancy (`:51328-51340`) and the Hornet family's
+//! (42/176/231-235) wet buoyancy + stinger volley (`:51341-51416`, proj 55,
 //! dmg `(int)(30f*scale)` for 176 / `(int)(10f*scale)` otherwise).
 //!
 //! Status: WIRED (the `ai_005_hover_family` rng thread landed with the E4
 //! batch-2 walker completion — the live caller is `npc.rs::update_hover`
 //! (reached through `ai_005_hover_family`'s `Style5Arm::Hover` arm; the call
-//! sits at `npc.rs:25697`), which holds the live `UpdateNPCs` stream and calls
+//! sits at `npc.rs:30971`, and `hornet_stinger_ladder` calls it too at
+//! `npc.rs:46225`), which holds the live `UpdateNPCs` stream and calls
 //! `style5_tail` inside `update_hover`, after `hover_dust_wet` and before the
 //! flee tail (`hover_flee`), draining `out.shot` → `wants_hostile_shot` and
-//! `out.sounds` → `wants_sound` (`NpcSoundCue::Item17`) → the sim drain).
+//! `out.sounds`/`out.sound_pitches` → `wants_sound`
+//! (`NpcSoundCue::Item17Pitched`) → the sim drain).
 //! The projectile-side data IS live: `projectile::STINGER` (55) carries its
 //! `proj_data` row (`Projectile.cs:1405-1413`) and rides `AI_STYLE_1_RIDERS`
 //! (the `flag3 = false` skip list, `Projectile.cs:56908-57000`, case 55 at
 //! `:56917` — resting counter, straight flight). The sim's timed-shot list
 //! (`world_sim/npcs.rs`) carries
 //! the `|| kind == crate::projectile::STINGER` row for the C#'s
-//! `timeLeft = 300` post-spawn override (`NPC.cs:50797`).
+//! `timeLeft = 300` post-spawn override (`NPC.cs:51401`).
 //!
 //! ## Wiring (LANDED — `npc.rs::update_hover`, the E4 batch-2 pass)
 //!
@@ -25,7 +27,7 @@
 //! (the Moth + the MossHornet/231-235 variants; the base Hornet keeps the
 //! landed `hornet_stinger_ladder`), after `hover_dust_wet` and before
 //! `hover_flee` (the C# runs these arms at the END of `AI_005`, after the
-//! collision/dust block `:50656-50713`); the frozen A/B twin
+//! collision/dust block `:51251-51315`); the frozen A/B twin
 //! (`s1_d_2_the_style_axis_keeps_the_hover_behaviour`) calls the tail too,
 //! so the axis-vs-kind-dispatch equivalence holds. The landed shape:
 //!
@@ -50,8 +52,8 @@
 //! if let Some(s) = out.shot {
 //!     self.wants_hostile_shot.push((crate::projectile::STINGER, s.x, s.y, s.vx, s.vy, s.damage));
 //! }
-//! for (_style, x, y) in out.sounds {
-//!     self.wants_sound.push(NpcSoundRequest { cue: NpcSoundCue::Item17, x, y });
+//! for ((_style, x, y), pitch) in out.sounds.into_iter().zip(out.sound_pitches) {
+//!     self.wants_sound.push(NpcSoundRequest { cue: NpcSoundCue::Item17Pitched(pitch), x, y });
 //! }
 //! ```
 //!
@@ -71,25 +73,30 @@
 //!   `:386-478`) over the session candidate's full box, matching the
 //!   base-Hornet path (`npc.rs`'s `hornet_stinger_ladder`); it is not the
 //!   DDA `can_hit_line` and not a centre-point probe.
-//! * The `Item17` cue rides `wants_sound` → the sim's POST-TICK drain
-//!   (the W-10 unicorn-tails placement), NOT the C#'s mid-AI call position
-//!   (`:50756`, before the same tick's charge rolls): the cue's pitch draw
-//!   lands after this NPC's later draws and the tick's other queue drains.
-//!   The gameplay RNG order is untouched (the cue's own façade draw rides
-//!   the audio stream position only) — the deliberate placement deviation,
-//!   research/110 §3.
+//! * The `Item17` cue's case-2 pitch roll (`Main.rand.Next(-6, 7)`,
+//!   `LegacySoundPlayer.cs:632`) is consumed IN-STEP at the C# latch
+//!   position (`:51358`, before the same tick's charge rolls) and returned
+//!   on `Style5TailOut::sound_pitches`; the audio play itself still rides
+//!   `wants_sound` → the sim's POST-TICK drain (the W-10 unicorn-tails
+//!   placement). The gameplay RNG order therefore matches the C#; only the
+//!   intra-tick audio emit position is deferred — the deliberate placement
+//!   deviation, research/110 §3.
 //!
 //! ## RNG order (by construction, `Main.rand` on the UpdateNPCs stream)
 //!
 //! Per tick, for a 42/176/231-235 kind (the Moth's wet arm draws NOTHING):
-//! 1. `:50761` — `Next(5, 20)` (the ai[1] charge roll), ALWAYS (netMode 0).
-//! 2. `:50764` — type 176 ONLY: a second `Next(5, 20)`.
-//! 3. `:50768` — getGoodWorld ONLY: a third `Next(5, 20)`.
-//! 4. `:50784-50785` — the fire tick ONLY (ai[1] >= 130, flag2, CanHit):
+//! 1. `:51358` — the `ai[1] == 101` latch ONLY: the Item17 case-2 pitch roll
+//!    `Next(-6, 7)` (before the charge rolls, like the C#).
+//! 2. `:51363` — `Next(5, 20)` (the ai[1] charge roll), ALWAYS (netMode 0).
+//! 3. `:51366` — type 176 ONLY: a second `Next(5, 20)`.
+//! 4. `:51370` — getGoodWorld ONLY: a third `Next(5, 20)`.
+//! 5. `:51386-51387` — the fire tick ONLY (ai[1] >= 130, flag2, CanHit):
 //!    `Next(-20, 21)` twice (the aim jitter, X then Y). The sign-mismatch
-//!    else (`:50803`) consumes NO further draw.
-//! The `Item17` play (`:50756`) is the style-2 façade — its pitch draw rides
-//! the audio drain's stream position (the E21g convention), not this arm.
+//!    else (`:51405-51408`) consumes NO further draw.
+//! The `Item17` play (`:51358`) is the style-17 façade (`SoundID.Item17 =
+//! LegacySoundStyle(2, 17)`, `SoundID.cs:448`); the drain replays its
+//! pre-rolled pitch via `play_npc_item_cue_prepitched` (the style75
+//! `sound_pitches` shape).
 //! `TargetClosest` (the wet arms) is RNG-free (`npc_target.rs`).
 
 #![allow(dead_code)] // the env/out fields the wiring reads; the module is live

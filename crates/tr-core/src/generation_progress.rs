@@ -1,6 +1,6 @@
 //! The worldgen progress feed — the port of `Terraria.WorldBuilding.
 //! GenerationProgress` (`GenerationProgress.cs:1-92`), the object
-//! `WorldGenerator` hands every pass (`WorldGenerator.cs:498-507`) and
+//! `WorldGenerator` hands every pass (`WorldGenerator.cs:498-509`) and
 //! `UIWorldLoad` reads (`UIWorldLoad.cs:69-91`).
 //!
 //! The weighted-progress math is verbatim: `TotalProgress` is
@@ -32,11 +32,11 @@ pub fn decimal_separator(culture: GameCulture) -> char {
     }
 }
 
-/// .NET's custom numeric format `"0.0%"` as `GenerationProgress.Message`
+/// `.NET`'s custom numeric format `"0.0%"` as `GenerationProgress.Message`
 /// and `UIWorldLoad.GetStatusText` (`UIWorldLoad.cs:133-135`) print it:
-/// the value ×100, one decimal place, a `%` suffix. The custom-format
-/// rounding is half-away-from-zero (`Math.Round`'s default is banker's,
-/// but the `"0.0"` format specifier rounds midpoints away from zero).
+/// the value ×100, one decimal place, a `%` suffix, rounded half-away-from-zero
+/// on the double's shortest round-trip decimal digits (not on the binary
+/// product `value * 100.0 * 10.0`, which drifts at midpoints like `0.0055`).
 /// The decimal separator is en-US `.` (the default culture); callers with
 /// an active language pass it through [`format_percent_for_culture`].
 pub fn format_percent(value: f64) -> String {
@@ -47,13 +47,56 @@ pub fn format_percent(value: f64) -> String {
 /// (`GenerationProgress.cs:19`'s `string.Format`): e.g. `0.425` renders
 /// `"42.5%"` on en-US but `"42,5%"` on de-DE.
 pub fn format_percent_for_culture(value: f64, culture: GameCulture) -> String {
-    let scaled = (value * 100.0 * 10.0).round() / 10.0;
-    let text = format!("{scaled:.1}");
+    let text = format_percent_digits(value);
     if decimal_separator(culture) == ',' {
         format!("{}%", text.replace('.', ","))
     } else {
         format!("{text}%")
     }
+}
+
+/// `"0.0%"` on the double's shortest round-trip decimal digits: shift the
+/// point two places right (×100), round the tenths digit half away from zero
+/// on the hundredths digit, re-insert the `.`. Matches .NET's custom percent
+/// format, which works from the decimal digit string, not the binary product.
+fn format_percent_digits(value: f64) -> String {
+    let s = format!("{value}");
+    let (sign, body) = match s.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", s.as_str()),
+    };
+    let (int_part, frac_part) = body.split_once('.').unwrap_or((body, ""));
+    let mut digits: Vec<u8> = int_part.bytes().chain(frac_part.bytes()).collect();
+    // `point` digits sit before the shifted decimal point.
+    let mut point = int_part.len() + 2;
+    if digits.len() < point + 2 {
+        digits.resize(point + 2, b'0');
+    }
+    if digits[point + 1] >= b'5' {
+        let mut i = point;
+        loop {
+            if digits[i] < b'9' {
+                digits[i] += 1;
+                break;
+            }
+            digits[i] = b'0';
+            if i == 0 {
+                digits.insert(0, b'1');
+                point += 1;
+                break;
+            }
+            i -= 1;
+        }
+    }
+    let lead = digits[..point]
+        .iter()
+        .position(|&d| d != b'0')
+        .unwrap_or(point.saturating_sub(1));
+    let mut text = String::from(sign);
+    text.push_str(std::str::from_utf8(&digits[lead..point]).unwrap_or("0"));
+    text.push('.');
+    text.push(char::from(digits[point]));
+    text
 }
 
 /// `GenerationProgress` (`GenerationProgress.cs:3-92`).
@@ -68,7 +111,7 @@ pub struct GenerationProgress {
     /// completed pass.
     total_weighted_progress: f64,
     /// `TotalWeight` (`:11`) — the sum of every enabled pass's weight
-    /// (`WorldGenerator.cs:424`).
+    /// (`WorldGenerator.cs:426`).
     pub total_weight: f64,
     /// `CurrentPassWeight` (`:13`, default 1.0).
     pub current_pass_weight: f64,
@@ -197,7 +240,7 @@ mod tests {
     }
 
     /// `Start`/`End`'s reset-and-bank pair (`:81-91`) — the
-    /// `WorldGenerator.RunPass` bookends (`WorldGenerator.cs:498/:507`).
+    /// `WorldGenerator.RunPass` bookends (`WorldGenerator.cs:500/:509`).
     #[test]
     fn s1_e_17_start_and_end_bank_the_pass_weight() {
         let mut p = GenerationProgress::new();
@@ -258,6 +301,12 @@ mod tests {
         assert_eq!(format_percent(0.1236), "12.4%");
         // 0.0005 → 0.05% → the midpoint rounds away from zero → 0.1%.
         assert_eq!(format_percent(0.0005), "0.1%");
+        // Midpoints on the shortest decimal digits (0.0055 → 0.55% → 0.6%);
+        // the binary product 0.0055 * 100.0 * 10.0 is 5.499999999999999 and
+        // would round low.
+        assert_eq!(format_percent(0.0055), "0.6%");
+        assert_eq!(format_percent(0.0295), "3.0%");
+        assert_eq!(format_percent(0.0515), "5.2%");
     }
 
     /// `GenerationProgress.cs:19`'s `string.Format` reads the thread culture

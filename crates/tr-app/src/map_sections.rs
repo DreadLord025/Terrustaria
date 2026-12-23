@@ -5,9 +5,10 @@
 //! window — landed in `map.rs::WorldMap::update`).
 //!
 //! The grid is `Main.maxTilesX / 200` x `Main.maxTilesY / 150`
-//! (`WorldGen.cs:7150`, integer division — NOT rounded up; the port's
-//! `net::sections_x/y` round up for the wire's coverage and are a different
-//! quantity). The four `BitsByte` flags (`WorldSections.cs:33-39`) ride one
+//! (`WorldGen.cs:7098`, integer division — truncating, NOT rounded up; the
+//! port's `net::sections_x/y` truncate the same way, and the round-up form
+//! survives only in the dead `net::covered_sections_x/y`). The four
+//! `BitsByte` flags (`WorldSections.cs:33-39`) ride one
 //! byte per section. `prevMap` is the spiral walk's resume state
 //! (`IterationState`, `:8-31`); its `Reset` centre `(-3200, -2400)` (`:24`)
 //! is deliberately off-grid so the first `GetNextMapDraw` starts at the
@@ -18,23 +19,23 @@
 //! alongside because `SetAllFramedSectionsAsNeedingRefresh` and
 //! `UpdateType`'s `TileLoaded` gate (`WorldMap.cs:81`) read them; the port
 //! keeps the whole world resident, so every section is armed loaded +
-//! framed at construction (`WorldGen.cs:6744`/`:6821`'s
-//! `SetAllSectionsLoaded` + `WorldGen.cs:80363`'s per-section
+//! framed at construction (`WorldGen.cs:6690`/`:6767`'s
+//! `SetAllSectionsLoaded` + `WorldGen.cs:81872`'s per-section
 //! `SetSectionFramed`, collapsed into the constructor — documented in
 //! `docs/ANALYSIS.md`, "The map section grid").
 
 use crate::net::{SECTION_H, SECTION_W};
 
-/// `Netplay.GetSectionX` (`Netplay.cs:770-777`): `x / 200` — C# integer
-/// division TRUNCATES toward zero. `crate::net::section_x` uses
-/// `div_euclid` for the wire's non-negative section coords; the map walk
-/// reads the raw truncating form because a player position can sit
+/// `Netplay.GetSectionX` (`Netplay.cs:1085-1088`): `x / 200` — C# integer
+/// division TRUNCATES toward zero, the same form `crate::net::section_x`
+/// now uses (the round-up grid is only the dead `net::covered_sections_x/y`).
+/// The map walk keeps its own copy because a player position can sit
 /// fractionally outside the world (negative tile → section 0, not -1).
 fn section_x(tile_x: i32) -> i32 {
     tile_x / SECTION_W
 }
 
-/// `Netplay.GetSectionY` (`Netplay.cs:775-778`).
+/// `Netplay.GetSectionY` (`Netplay.cs:1090-1093`).
 fn section_y(tile_y: i32) -> i32 {
     tile_y / SECTION_H
 }
@@ -105,12 +106,12 @@ pub struct MapSections {
 
 impl MapSections {
     /// `new WorldSections(numSectionsX, numSectionsY)`
-    /// (`WorldSections.cs:61-69`) at `WorldGen.cs:7150`'s dimensions
+    /// (`WorldSections.cs:61-69`) at `WorldGen.cs:7098`'s dimensions
     /// (`maxTilesX / 200`, `maxTilesY / 150`, integer division). The
     /// constructor arms every section loaded + framed: the port's world is
     /// fully resident, the state the C# reaches via `SetAllSectionsLoaded`
-    /// (`WorldGen.cs:6744`/`:6821`) + the framing walk's `SetSectionFramed`
-    /// (`WorldGen.cs:80363`).
+    /// (`WorldGen.cs:6690`/`:6767`) + the framing walk's `SetSectionFramed`
+    /// (`WorldGen.cs:81872`).
     pub fn new(world_w: i32, world_h: i32) -> Self {
         let width = world_w / SECTION_W;
         let height = world_h / SECTION_H;
@@ -145,7 +146,7 @@ impl MapSections {
     }
 
     /// `WorldSections.TileLoaded` (`WorldSections.cs:105-108`): the tile's
-    /// section, via `Netplay.GetSectionX/Y` (`Netplay.cs:770-777` — the
+    /// section, via `Netplay.GetSectionX/Y` (`Netplay.cs:1085-1093` — the
     /// truncating `/ 200` / `/ 150`).
     pub fn tile_loaded(&self, tile_x: i32, tile_y: i32) -> bool {
         self.section_loaded(section_x(tile_x), section_y(tile_y))
@@ -354,10 +355,10 @@ impl MapSections {
 mod tests {
     use super::*;
 
-    /// `WorldGen.cs:7150`: `maxTilesX / 200` x `maxTilesY / 150`, integer
+    /// `WorldGen.cs:7098`: `maxTilesX / 200` x `maxTilesY / 150`, integer
     /// division truncating — a 4200x1200 world is 21x8, and the 199x149
-    /// remainder is NOT a section (the wire's round-up `net::sections_x/y`
-    /// is a different quantity).
+    /// remainder is NOT a section (`net::sections_x/y` truncate the same way;
+    /// the round-up `net::covered_sections_x/y` is dead code).
     #[test]
     fn w4_e18_grid_dims_truncate_and_every_section_arms_loaded_framed() {
         let s = MapSections::new(4200, 1200);
@@ -476,9 +477,9 @@ mod tests {
     }
 
     /// `TileLoaded` (`:105-108`) rides `Netplay.GetSectionX/Y`
-    /// (`Netplay.cs:770-777`) — C# integer division TRUNCATES toward zero,
-    /// so a fractionally-negative tile position reads section 0, not -1
-    /// (the wire's `div_euclid` form would answer -1 → not loaded).
+    /// (`Netplay.cs:1085-1093`) — C# integer division TRUNCATES toward zero,
+    /// so a fractionally-negative tile position reads section 0, not -1 (a
+    /// `div_euclid` form would answer -1 → not loaded).
     #[test]
     fn w4_e18_tile_loaded_truncates_negative_positions_to_section_zero() {
         let s = MapSections::new(600, 300);

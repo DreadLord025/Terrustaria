@@ -8,17 +8,16 @@
 //! drakin arm (`NPC.cs:68589-68633`) is the bomber-shape ladder with
 //! the row-14 long hold.
 //!
-//! WIRING STATUS (AUDIT 3 F198 c1176 — keep-one): this module is a
-//! PARITY / TEST REFERENCE, NOT the live runtime path. The active
-//! 566/567/570/571 dispatch in `npc.rs` (`NpcKind::DD2SkeletonT1/T3`,
-//! `DD2DrakinT2/T3`) calls `find_frame_extra12` with the identical twin
-//! kinds (`npc_findframe_extra12.rs:453-479` and `:561-604` — the same
-//! `NPC.cs:68436-68460`/`:68589-68633` line-for-line machines). The
-//! `npc.rs` bridge `find_frame_wave_extra13` has ZERO call sites and is
-//! a dead bridge to remove (or rewire) from an `npc.rs`-owning task —
-//! this file does not edit `npc.rs`. The parity witness
-//! `f27s13_parity_with_the_live_extra12_twin` pins the two machines
-//! tick-for-tick equal.
+//! WIRING STATUS (AUDIT 3 F198 c1176 — keep-one; AUDIT 4 c12041): this
+//! module is a PARITY / TEST REFERENCE, NOT the live runtime path. The
+//! active 566/567/570/571 dispatch in `npc.rs` (`NpcKind::DD2SkeletonT1/T3`,
+//! `DD2DrakinT2/T3`) calls `find_frame_extra12` (`NPC.cs:68436-68460` /
+//! `:68589-68633`). The dead `npc.rs` bridge `find_frame_wave_extra13`
+//! (zero call sites) was REMOVED, and `find_frame_extra13` below now
+//! DELEGATES to the live `npc_findframe_extra12` twin — one machine,
+//! no duplicated logic. The parity witness
+//! `f27s13_parity_with_the_live_extra12_twin` still pins the two kinds'
+//! seam and tick-for-tick state equal.
 //!
 //! The machines:
 //! * **566/567 the skeletons** (`NPC.cs:68436-68460`, the shared
@@ -48,9 +47,11 @@
 //!
 //! No arm reads velocity in the ladder branches, no rotation write
 //! anywhere — only `frame.Y`, `frameCounter` and `spriteDirection`.
-//! The accumulators are integers exact in f32 (the |vx| adds ride the
-//! existing npc.rs f32 convention); the divisions are the C#'s
-//! `(int)` truncations toward zero.
+//! The accumulator is the C# `double frameCounter` (`NPC.cs:6499`):
+//! `Math.Abs(velocity.X)` is a float widened to double before the sum,
+//! so the port keeps it in f64 (AUDIT 4 c12042-c12044); a fractional
+//! `|vx|` is NOT exact in f32. The divisions are the C#'s `(int)`
+//! truncations toward zero.
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels —
 //! the C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
@@ -129,10 +130,11 @@ pub fn find_frame_kind_extra13(vanilla_type: i16) -> Option<FindFrameExtra13Kind
 pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
     pub row: u32,
-    /// `NPC.frameCounter` (the C# field is a `double`, `NPC.cs:6485`;
-    /// the port's f32 is the existing `npc.rs` convention — the
-    /// integer accumulators here are exact in both).
-    pub counter: f32,
+    /// `NPC.frameCounter` (the C# field is a `double`, `NPC.cs:6499`;
+    /// kept in f64 so `frameCounter += Math.Abs(velocity.X)` widens the
+    /// f32 velocity before the sum exactly as C# — `NPC.cs:68454`,
+    /// `:68627`).
+    pub counter: f64,
     /// `NPC.spriteDirection` (±1; the copies here are UNCONDITIONAL).
     pub sprite_dir: i32,
     /// `NPC.rotation` — these arms never write it.
@@ -164,95 +166,41 @@ impl Default for FrameInput {
 }
 
 /// `NPC.FindFrame` (`NPC.cs:67548`) for the extra-wave-13 kinds - one
-/// tick.
+/// tick. AUDIT 4 c12041: the machine body is NOT duplicated here — it
+/// delegates to the live `npc_findframe_extra12` twin (single
+/// implementation; `NPC.cs:68436-68460` / `:68589-68633`).
 pub fn find_frame_extra13(kind: FindFrameExtra13Kind, s: &mut FrameState, i: &FrameInput) {
-    match kind {
-        // `case 566`/`case 567` (`NPC.cs:68436-68437` → `:68438-68460`):
-        // the goblin-shape WALK ONLY — no attack ladder, no ai reads.
-        FindFrameExtra13Kind::DD2SkeletonT1 | FindFrameExtra13Kind::DD2SkeletonT3 => {
-            // `:68438-68441` — the grounded UNCONDITIONAL sprite copy.
-            if i.vy == 0.0 {
-                s.sprite_dir = i.direction;
-            }
-            // `:68442-68447` — the air-OR-backpedal row-8 pin.
-            if i.vy != 0.0
-                || (i.direction == -1 && i.vx > 0.0)
-                || (i.direction == 1 && i.vx < 0.0)
-            {
-                s.counter = 0.0;
-                s.row = 8;
-                return;
-            }
-            // `:68448-68453` — the idle row-0 snap.
-            if i.vx == 0.0 {
-                s.counter = 0.0;
-                s.row = 0;
-                return;
-            }
-            // `:68454-68459` — the |vx| accumulator, the >= 64 (or
-            // negative) reset, the (int)(counter/8) row 0-7.
-            s.counter += i.vx.abs();
-            if s.counter >= 64.0 || s.counter < 0.0 {
-                s.counter = 0.0;
-            }
-            s.row = (s.counter / 8.0) as i32 as u32;
-        }
-        // `case 570`/`case 571` (`NPC.cs:68589-68590` → `:68591-68633`):
-        // the bomber-shape ladder with the row-14 num188 = 35 hold.
-        FindFrameExtra13Kind::DD2DrakinT2 | FindFrameExtra13Kind::DD2DrakinT3 => {
-            // `:68591-68610` — the attack ladder.
-            if i.ai1 > 0.0 && i.ai0 > 0.0 {
-                // `:68593` — the UNCONDITIONAL sprite copy.
-                s.sprite_dir = i.direction;
-                // `:68594-68598` — the row outside 10..15 OR the
-                // ai[1] == 59 reset.
-                if s.row < 10 || s.row > 15 || i.ai1 == 59.0 {
-                    s.row = 10;
-                    s.counter = 0.0;
-                }
-                // `:68599-68603` — num188 = 5 EXCEPT row 14 = 35.
-                let mut num188 = 5.0;
-                if s.row == 14 {
-                    num188 = 35.0;
-                }
-                // `:68604-68608` — the ++counter >= num188 step gated
-                // on row < 15 (at row 15 the counter keeps growing).
-                s.counter += 1.0;
-                if s.counter >= num188 && s.row < 15 {
-                    s.counter = 0.0;
-                    s.row += 1;
-                }
-                return;
-            }
-            // `:68611-68614` — the grounded sprite copy.
-            if i.vy == 0.0 {
-                s.sprite_dir = i.direction;
-            }
-            // `:68615-68620` — the air-OR-backpedal row-1 pin.
-            if i.vy != 0.0
-                || (i.direction == -1 && i.vx > 0.0)
-                || (i.direction == 1 && i.vx < 0.0)
-            {
-                s.counter = 0.0;
-                s.row = 1;
-                return;
-            }
-            // `:68621-68626` — the idle row-9 snap.
-            if i.vx == 0.0 {
-                s.counter = 0.0;
-                s.row = 9;
-                return;
-            }
-            // `:68627-68632` — the |vx| accumulator, the >= 64 (or
-            // negative) reset, the (int)(counter/8 + 2) row 2-9 (the
-            // +2 INSIDE the cast, the C# literal).
-            s.counter += i.vx.abs();
-            if s.counter >= 64.0 || s.counter < 0.0 {
-                s.counter = 0.0;
-            }
-            s.row = (s.counter / 8.0 + 2.0) as i32 as u32;
-        }
-    }
+    use crate::npc_findframe_extra12::{
+        find_frame_extra12, FindFrameExtra12Kind, FrameInput as E12Input,
+        FrameState as E12State,
+    };
+    let k = match kind {
+        FindFrameExtra13Kind::DD2SkeletonT1 => FindFrameExtra12Kind::DD2SkeletonT1,
+        FindFrameExtra13Kind::DD2SkeletonT3 => FindFrameExtra12Kind::DD2SkeletonT3,
+        FindFrameExtra13Kind::DD2DrakinT2 => FindFrameExtra12Kind::DD2DrakinT2,
+        FindFrameExtra13Kind::DD2DrakinT3 => FindFrameExtra12Kind::DD2DrakinT3,
+    };
+    let mut e = E12State {
+        row: s.row,
+        counter: s.counter,
+        sprite_dir: s.sprite_dir,
+        rotation: s.rotation,
+    };
+    let ei = E12Input {
+        vx: i.vx,
+        vy: i.vy,
+        direction: i.direction,
+        ai0: i.ai0,
+        ai1: i.ai1,
+        ai2: i.ai2,
+    };
+    find_frame_extra12(k, &mut e, &ei);
+    *s = FrameState {
+        row: e.row,
+        counter: e.counter,
+        sprite_dir: e.sprite_dir,
+        rotation: e.rotation,
+    };
 }
 
 #[cfg(test)]
@@ -321,7 +269,7 @@ mod tests {
             for tick in 1..=35 {
                 find_frame_extra13(k, &mut s, &i);
                 if tick < 35 {
-                    assert_eq!((s.row, s.counter), (14, tick as f32), "tick {tick}");
+                    assert_eq!((s.row, s.counter), (14, tick as f64), "tick {tick}");
                 } else {
                     assert_eq!((s.row, s.counter), (15, 0.0));
                 }
@@ -417,6 +365,29 @@ mod tests {
         }
     }
 
+    /// AUDIT 4 c12042-c12044: the C# `double frameCounter` (`NPC.cs:6499`)
+    /// accumulates `Math.Abs(velocity.X)` widened from float — a fractional
+    /// |vx| must NOT be summed in f32 (80 x 0.1f: f64 sum 8.000000119 →
+    /// row 1; the old f32 sum 7.999995 → row 0).
+    #[test]
+    fn f27s13_fractional_vx_accumulates_in_f64() {
+        for k in [FindFrameExtra13Kind::DD2SkeletonT1, FindFrameExtra13Kind::DD2SkeletonT3] {
+            let mut s = FrameState::default();
+            for _ in 0..80 {
+                find_frame_extra13(k, &mut s, &FrameInput { vx: 0.1, ..Default::default() });
+            }
+            assert_eq!(s.row, 1, "skeleton vx 0.1 tick 80");
+            assert!((s.counter - 8.000000119_209_29).abs() < 1e-9, "counter {}", s.counter);
+        }
+        for k in [FindFrameExtra13Kind::DD2DrakinT2, FindFrameExtra13Kind::DD2DrakinT3] {
+            let mut s = FrameState::default();
+            for _ in 0..80 {
+                find_frame_extra13(k, &mut s, &FrameInput { vx: 0.1, ..Default::default() });
+            }
+            assert_eq!(s.row, 3, "drakin vx 0.1 tick 80");
+        }
+    }
+
     /// Parity witness (AUDIT 3 F198 c1176): the live 566/567/570/571
     /// path is the `npc_findframe_extra12` twin machine (`npc.rs`'s
     /// `NpcKind::DD2Skeleton*`/`DD2Drakin*` arms call
@@ -466,7 +437,7 @@ mod tests {
                                     find_frame_extra13(k13, &mut s13, &i13);
                                     find_frame_extra12(k12, &mut s12, &i12);
                                     assert_eq!(
-                                        (s13.row, s13.counter as f64, s13.sprite_dir, s13.rotation),
+                                        (s13.row, s13.counter, s13.sprite_dir, s13.rotation),
                                         (s12.row, s12.counter, s12.sprite_dir, s12.rotation),
                                         "{k13:?} row {row} tick {tick} (vx {vx}, vy {vy}, dir {direction}, ai0 {ai0}, ai1 {ai1})"
                                     );

@@ -3,10 +3,10 @@
 
 The C# builds its name caches by reflecting over the id classes and reading
 the localization key `<Category>.<ConstName>` (`Lang.FillNameCacheArray`,
-`Lang.cs:450-464`), so the key spelling IS the id class's constant name.
+`Lang.cs:481-501`), so the key spelling IS the id class's constant name.
 The port needs the same spelling for the id tables it does not carry yet
 (`NPCID` and `BuffID`), plus the map legend table `Lang.BuildMapAtlas`
-builds (`Lang.cs:554-...`).
+builds (`Lang.cs:585-...`).
 
 Usage:
     python tools/gen_lang_tables.py            # write crates/tr-app/src/lang_tables.rs
@@ -68,7 +68,7 @@ def map_legend():
 
 
 def net_id_map():
-    """`NPCID.NetIdMap` (`NPCID.cs:12095-12104`) — the negative net id -> the
+    """`NPCID.NetIdMap` (`NPCID.cs:10451-10460`) — the negative net id -> the
     positive NPC id table `NPCID.FromNetId` reads."""
     src = open(NPCID_CS, encoding="utf-8").read()
     m = re.search(r"NetIdMap = new int\[\d+\]\s*\{([^}]*)\}", src, re.S)
@@ -83,7 +83,7 @@ def emit(pairs, rows, net_map):
     out.append("//!")
     out.append("//! The C# builds its name caches by reflecting over the id classes and")
     out.append("//! reading the key `<Category>.<ConstName>` (`Lang.FillNameCacheArray`,")
-    out.append("//! `Lang.cs:450-464`), so the constant spelling IS the localization key.")
+    out.append("//! `Lang.cs:481-501`), so the constant spelling IS the localization key.")
     out.append("//! Do not hand-edit: run `python tools/gen_lang_tables.py`.")
     out.append("")
     out.append("/// `NPCID`'s constants verbatim — `(id, const name)`; the negative ids")
@@ -99,7 +99,7 @@ def emit(pairs, rows, net_map):
         out.append('    (%d, "%s"),' % (id_, name))
     out.append("];")
     out.append("")
-    out.append("/// The map legend rows — `Lang.BuildMapAtlas` (`Lang.cs:554-...`).")
+    out.append("/// The map legend rows — `Lang.BuildMapAtlas` (`Lang.cs:585-...`).")
     out.append("///")
     out.append("/// `(tile, option, kind, value)`: `kind` is `\"key\"` for a")
     out.append("/// `MapObject.*` localization key and `\"item\"` for the C#'s")
@@ -109,7 +109,7 @@ def emit(pairs, rows, net_map):
         out.append('    (%d, %d, "%s", "%s"),' % (tile, option, kind, value))
     out.append("];")
     out.append("")
-    out.append("/// `NPCID.NetIdMap` (`NPCID.cs:12095-12104`) — the negative net id")
+    out.append("/// `NPCID.NetIdMap` (`NPCID.cs:10451-10460`) — the negative net id")
     out.append("/// to the positive NPC id map `NPCID.FromNetId` reads.")
     out.append("pub const NPC_NET_ID_MAP: &[i32] = &[")
     for i in range(0, len(net_map), 10):

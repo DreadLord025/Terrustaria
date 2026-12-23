@@ -312,8 +312,8 @@ impl Default for RegenInputs {
 /// `Player.UpdateLifeRegen` (`Player.cs:19043-19492`), minus the dust/combat
 /// text visuals and the per-debuff branches (inputs, above). A DoT drain
 /// death returns the lane's [`DotDeath`] attribution for the caller's
-/// `KillMe`; hp clamps at 0 as the fallback and the drain stops (the C# loop
-/// would keep chunking a dead player — one death per tick here).
+/// `KillMe`; the three drain `while` loops run to the C# remainder with hp
+/// unclamped (it may go negative) and surface one per-tick reason.
 pub fn update_life_regen(
     state: &mut RegenState,
     in_: &RegenInputs,
@@ -1435,6 +1435,56 @@ mod tests {
         assert!(refilled, "the last point fires the sound/dust trigger");
     }
 
+    /// Audit-4 c19578 — the five `Next(20, 26)` dust-scale draws ride the
+    /// UpdatePlayers stream INLINE inside `UpdateManaRegen`
+    /// (`Player.cs:19664-19667`), at the refill point (before the rest of
+    /// `Player.Update`), and are stored for the drain. A full-bar idling tick
+    /// (flag4 false) consumes no stream step.
+    #[test]
+    fn c19578_the_full_bar_refill_rolls_five_scales_inline_and_queues_them() {
+        let mut st = RegenState {
+            mana_regen_count: 119,
+            mana_regen_delay: 0.0,
+            ..Default::default()
+        };
+        let mut mana = 19;
+        let mut in_ = inputs(400, 20);
+        in_.standing_still = true;
+        let mut rng = tr_core::UnifiedRandom::new(1234);
+        let mut twin = tr_core::UnifiedRandom::new(1234);
+        let refilled = update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default(), &mut rng);
+        assert!(refilled);
+        assert_eq!(mana, 20);
+        // Exactly the five `(float)Next(20, 26) * 0.1f` scale draws, in order.
+        let expected = [
+            twin.next_range(20, 26) as f32 * 0.1,
+            twin.next_range(20, 26) as f32 * 0.1,
+            twin.next_range(20, 26) as f32 * 0.1,
+            twin.next_range(20, 26) as f32 * 0.1,
+            twin.next_range(20, 26) as f32 * 0.1,
+        ];
+        assert_eq!(st.mana_full_scales, Some(expected));
+        assert_eq!(rng, twin, "exactly five Next(20, 26) draws, no more");
+        // Full bar idling: a chunk crosses 120 but flag4 stays false — no draws.
+        let mut st2 = RegenState {
+            mana_regen_count: 240,
+            mana_regen_delay: 0.0,
+            ..Default::default()
+        };
+        let mut mana2 = 20;
+        let mut rng2 = tr_core::UnifiedRandom::new(99);
+        let mut twin2 = tr_core::UnifiedRandom::new(99);
+        assert!(!update_mana_regen(
+            &mut st2,
+            &in_,
+            &mut mana2,
+            ManaRegenFlags::default(),
+            &mut rng2
+        ));
+        assert_eq!(st2.mana_full_scales, None);
+        assert_eq!(rng2, twin2, "no draws on a full bar");
+    }
+
     #[test]
     fn s1_p_i19_the_full_bar_trigger_only_fires_on_a_granted_point() {
         // `Player.cs:19658-19673`: at max mana with no point granted
@@ -1477,7 +1527,7 @@ mod tests {
         in_on.mana_regen_buff = true;
         let mut mana = 100;
         update_mana_regen(&mut off, &in_off, &mut mana, ManaRegenFlags::default(), &mut tr_core::UnifiedRandom::default());
-        update_mana_regen(&mut on, &in_on, &mut mana, ManaRegenFlags::default());
+        update_mana_regen(&mut on, &in_on, &mut mana, ManaRegenFlags::default(), &mut tr_core::UnifiedRandom::default());
         assert_eq!(off.mana_regen_delay, 3.0);
         assert_eq!(on.mana_regen_delay, 2.0, "the buff's extra decrement");
         // Both are inside the (0,4) window → the ×0.05 floor arm: base 67,
@@ -1490,7 +1540,7 @@ mod tests {
         let mut on = RegenState::default();
         let mut mana = 100;
         update_mana_regen(&mut off, &in_off, &mut mana, ManaRegenFlags::default(), &mut tr_core::UnifiedRandom::default());
-        update_mana_regen(&mut on, &in_on, &mut mana, ManaRegenFlags::default());
+        update_mana_regen(&mut on, &in_on, &mut mana, ManaRegenFlags::default(), &mut tr_core::UnifiedRandom::default());
         assert_eq!(off.mana_regen, 50, "the 0.5-base fraction ramp");
         assert_eq!(on.mana_regen, 134, "the doubling + the 1.0 scaler");
         // The scaler pin holds at an EMPTY bar too (num6 = 0): off would
@@ -1499,7 +1549,7 @@ mod tests {
         let mut on = RegenState::default();
         let mut mana = 0;
         update_mana_regen(&mut off, &in_off, &mut mana, ManaRegenFlags::default(), &mut tr_core::UnifiedRandom::default());
-        update_mana_regen(&mut on, &in_on, &mut mana, ManaRegenFlags::default());
+        update_mana_regen(&mut on, &in_on, &mut mana, ManaRegenFlags::default(), &mut tr_core::UnifiedRandom::default());
         assert_eq!(off.mana_regen, 33, "0.5 at the empty bar");
         assert_eq!(on.mana_regen, 134, "num9 = 1 ignores the fraction");
         // The buff does NOT stack per slot: `manaRegenBuff` is a bool assign

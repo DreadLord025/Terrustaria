@@ -8,77 +8,49 @@
 //! The a6/g87 use-arm machine (`Player.ItemCheck_UsePetLicenses` →
 //! `LicenseOrExchangePet` → `NPC.UnlockOrExchangePet`, `Player.cs:45352-45365`
 //! /`:45438-45445`, `NPC.cs:81873-81897`) owns the bought flags, the gate and
-//! the chat; its else-arm posts `Misc.PetExchangeFail` unconditionally today
-//! because no kind carried 637/638/656 (research/138 §12.2's activation
-//! contract, step 1). This module IS step 1's consumer: the kinds now exist
-//! (W4-g10 batches 1/2), so the Success arm is live and witnessable. The
-//! merged `use_pet_license` swaps its hardcoded Fail for
-//! [`reroll_variation_for_kind`]'s result (contract step 4 — a ONE-LINE
-//! conditional, research/138 §12.2).
+//! the chat; the kinds carrying 637/638/656 now exist (W4-g10 batches 1/2),
+//! so the Success arm is live. The wired production dispatch is
+//! `powerups::use_pet_license` → `town_arrival_pets::exchange_resident_pet`
+//! (netglue.rs/powerups.rs), which runs the roll → re-name → heal and fires
+//! this module's [`spawn_pet_exchange_burst`] — C#'s ONE path
+//! `NPC.RerollVariationForNPCType` → `NPC.RerollVariation` (`NPC.cs:81899-81941`).
+//! The earlier kind-keyed drop-in `reroll_variation_for_kind` (a dead duplicate
+//! that split `Main.rand` into two slots) has been removed.
 //!
 //! Keep-one (f43) — EXECUTED at the batch-L merge: the shared 100-draw loop,
 //! the variant rosters and the name-category switch dedup onto f43's pure
 //! fns (`town_arrival_pets.rs::reroll_variation`/`variant_count_for`/
 //! `name_category_for` — the shape owner per research/360 §3 + research/368);
-//! this module keeps only the live-`Npc` scan, the heal/name writes and the
-//! gore burst f43 leaves to the caller. The wired production dispatch is
-//! f43's `exchange_resident_pet` (which fires this module's burst on
-//! success); this fn stays the witnessed kind-keyed drop-in (research/360
-//! §3: "either shape satisfies the contract's CHAT CONTRACT").
+//! the wired production dispatch is f43's `exchange_resident_pet` (which runs
+//! the live-`Npc` scan, the heal/name writes and then fires this module's
+//! burst on success). This module keeps only the gore burst f43 leaves to the
+//! caller.
 //!
-//! RNG correction (f43 research/368, supersedes the "DIFFERENT stream"
-//! reading below): `WorldGen.genRand` is an ALIAS for `Main.rand`
-//! (`WorldGen.cs:4445`), so at the exchange site BOTH slots ride the active
-//! `UpdatePlayers` swap — ONE stream. The two injected `&mut` slots stay
-//! separate for the unit witnesses; the production caller (f43's adapter)
-//! passes its single stage stream to both draw sites.
+//! RNG (f43 research/368): `WorldGen.genRand` is an ALIAS for `Main.rand`
+//! (`WorldGen.cs:4349`), so at the exchange site the variation roll, the name
+//! draw and the burst all ride the ONE active stage stream (the
+//! `UpdatePlayers` swap) in the order roll → name → burst.
 //!
 //! RNG census (the whole chain, research/138 §12.2 + f43's module note):
 //! * the variation roll is `Main.rand.Next(6)` (`Profiles.cs:216`) — the
 //!   ONLY `Main.rand` slot before the burst; the Legacy profiles (the eight
 //!   town slimes) roll the CONSTANT 0 with NO draw (`Profiles.cs:83-86`);
 //! * the name draw rides `WorldGen.genRand` (`Profiles.cs:221` →
-//!   `LanguageManager.RandomFromCategory` `LanguageManager.cs:419`) — the
-//!   SAME active `Main.rand` (the alias above), carried in its own slot only
-//!   for the unit witnesses;
-//! * the `PetExchange` burst (`NPC.cs:81930-81937`, SP arm) draws 8 per gore
+//!   `LanguageManager.RandomFromCategory` `LanguageManager.cs:425-432`) — the
+//!   SAME active `Main.rand` (the alias above), drawn right after the roll;
+//! * the `PetExchange` burst (`NPC.cs:81930-81938`, SP arm) draws 8 per gore
 //!   × 13 gores = 104 on `Main.rand`: the position's
-//!   `NextVector2Circular(20, 20)` (`Utils.cs:1266-1269` = `NextFloat` angle
+//!   `NextVector2Circular(20, 20)` (`Utils.cs:1288-1295` = `NextFloat` angle
 //!   + `NextFloat` radius), the type `Next(61, 64)`, the scale
 //!   `1 + NextFloat() * 0.3`, `NewGore`'s two velocity jitters
-//!   (`Gore.cs:1327-1328`, the 61-63 smoke row is sticky-false `:1341-1344`
+//!   (`Gore.cs:1401-1402`, the 61-63 smoke row is sticky-false `:1415-1418`
 //!   and ChildSafety-safe, so no extra draws), then the velocity overwrite's
 //!   `(2π·Next()).ToRotationVector2() · NextFloat()` (2 draws).
-#![allow(dead_code)] // the a6/g87 use-arm merge wires the dispatch (contract step 4)
 
 use glam::Vec2;
 use tr_core::UnifiedRandom;
 use tr_core::gore::GorePool;
 use tr_core::World;
-
-use crate::npc::{Npc, NpcKind};
-
-/// The outcome of the exchange dispatch — the merged `use_pet_license`
-/// else-arm maps Success/Fail to the `Misc.PetExchangeSuccess`/`Fail` chat
-/// (`NPC.cs:81889-81896`); `NoResident` is `RerollVariationForNPCType`'s
-/// no-match false (`:81909`), which the C# ALSO chats Fail for (the a6 gate
-/// `AnyNPCs` already refused that path, so the merged arm never sees it).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ExchangeOutcome {
-    Success,
-    Fail,
-    NoResident,
-}
-
-impl ExchangeOutcome {
-    /// `NPC.UnlockOrExchangePet`'s chat key (`NPC.cs:81891`/`:81895`).
-    pub(crate) fn chat_key(self) -> &'static str {
-        match self {
-            ExchangeOutcome::Success => "Misc.PetExchangeSuccess",
-            ExchangeOutcome::Fail | ExchangeOutcome::NoResident => "Misc.PetExchangeFail",
-        }
-    }
-}
 
 // f43 keep-one EXECUTED (batch-L): the variant rosters
 // (`TownNPCProfiles.cs:139-147`), the `VariantNPCProfile` roll bound
@@ -101,11 +73,11 @@ pub(crate) fn spawn_pet_exchange_burst(
     rng: &mut UnifiedRandom,
 ) {
     for _ in 0..13 {
-        // `NextVector2Circular(20, 20)` (`Utils.cs:1266-1269`):
+        // `NextVector2Circular(20, 20)` (`Utils.cs:1288-1295`):
         // `NextVector2Unit()` (one NextFloat angle) * (20, 20) * NextFloat.
         let angle = rng.next_float() * std::f32::consts::PI * 2.0;
         // `Utils.ToRotationVector2(this float)` widens to double for
-        // `Math.Cos/Sin` then casts back (`Utils.cs:1665-1668`).
+        // `Math.Cos/Sin` then casts back (`Utils.cs:1733-1736`).
         let unit = Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32);
         let radius = rng.next_float();
         let offset = unit * Vec2::new(20.0, 20.0) * radius;
@@ -115,18 +87,16 @@ pub(crate) fn spawn_pet_exchange_burst(
         // `Gore.NewGoreDirect(position, Vector2.Zero, type, scale)`.
         let slot = gore.new_gore_direct(rng, world, position, Vec2::ZERO, gore_type, scale);
         // `(2π·Next()).ToRotationVector2() * NextFloat() + MovementVector*0.5`
-        // — the raw `Next()` (NOT NextFloat) through `Utils.cs:1665-1668`
-        // (double `Math.Cos/Sin` of the widened f32, cast back). The C#
-        // draws these EVEN on a refused spawn (it writes `Main.gore[600]`),
-        // so the stream census keeps them outside the sentinel guard.
+        // — the raw `Next()` (NOT NextFloat) through `Utils.cs:1733-1736`
+        // (double `Math.Cos/Sin` of the widened f32, cast back). A refused
+        // spawn returns the sentinel index, and the C# still writes
+        // `Main.gore[600]` (`Gore.cs:1391-1394`), so the write is not gated.
         let rot = std::f32::consts::PI * 2.0 * rng.next() as f32;
         let speed = rng.next_float();
-        if slot != tr_core::gore::GORE_SENTINEL {
-            let g = gore.slot_mut(slot);
-            g.alpha = 100;
-            g.velocity = Vec2::new((rot as f64).cos() as f32, (rot as f64).sin() as f32) * speed
-                + movement * 0.5;
-        }
+        let g = gore.slot_mut(slot);
+        g.alpha = 100;
+        g.velocity = Vec2::new((rot as f64).cos() as f32, (rot as f64).sin() as f32) * speed
+            + movement * 0.5;
     }
 }
 

@@ -6,11 +6,14 @@
 //! `WorldGen.IsTreeType`. `TileFrame` runs this for `TileID.Sets.Torches` tiles, so the
 //! frame depends on the neighbours, not on the stored save frame.
 //!
-//! The three small tables below are literal extractions of `Main.tileNoAttach[...] = true`,
-//! `TileID.Sets.IsBeam` and `TileID.Sets.IsATreeTrunk`. `tools/GenTileData` cannot emit
-//! them yet: the current decompilation writes `Main.`-prefixed assignments and lives under
-//! `decompiled/Terraria/ID/`, which the generator's regexes do not match (see
-//! `docs/ANALYSIS.md`, "Observations / risks").
+//! The three small tables below are literal extractions of `Main.tileNoAttach[...] = true`
+//! (`Main.cs:10272-10277` loop + the literal writes), `TileID.Sets.IsBeam`
+//! (`TileID.cs:239`) and `TileID.Sets.IsATreeTrunk` (`TileID.cs:161`).
+//! `tools/GenTileData` already emits the `Factory.CreateBoolSet` sets as
+//! `td::SET_IS_BEAM` / `td::SET_IS_A_TREE_TRUNK` (`tiledata/sets.rs`), so those two
+//! tables duplicate generated data; only `Main.tileNoAttach` is still hand-extracted
+//! (the generator reads it solely as the `case 51` merge exclude set,
+//! `tools/GenTileData/Program.cs:403-416`, and emits no table for it).
 
 use crate::tiledata as td;
 use crate::world::World;
@@ -42,8 +45,8 @@ fn no_attach(kind: u16) -> bool {
 }
 
 /// `Main.tileNoAttach` membership for the placement support gates
-/// (`WorldGen.SolidTileNoAttach`, `WorldGen.cs:70519`;
-/// `PlaceThing_Tiles_BlockPlacementForAssortedThings`, `Player.cs:41186`).
+/// (`WorldGen.SolidTileNoAttach`, `WorldGen.cs:71272-71289`;
+/// `PlaceThing_Tiles_BlockPlacementForAssortedThings`, `Player.cs:41513-41537`).
 pub fn no_attach_pub(kind: u16) -> bool {
     no_attach(kind)
 }
@@ -52,20 +55,20 @@ fn is_beam(kind: u16) -> bool {
     BEAMS.contains(&kind)
 }
 
-/// `WorldGen.IsTreeType`. `pub(crate)`: the torch placement support gate
-/// (`WorldGen.cs:59835`) reads the same tree-trunk triple test.
+/// `WorldGen.IsTreeType` (`WorldGen.cs:87887-87894`). `pub(crate)`: the torch
+/// placement support gate (`WorldGen.cs:60432`) reads the same tree-trunk triple test.
 pub(crate) fn is_tree_type(kind: i32) -> bool {
     kind >= 0 && TREE_TRUNKS.contains(&(kind as u16))
 }
 
 /// [`is_tree_type`] for the app-side placement pre-check
-/// (`Player.cs:41190`/`:41194`).
+/// (`Player.cs:41589`/`:41593`).
 pub fn is_tree_type_pub(kind: i32) -> bool {
     is_tree_type(kind)
 }
 
-/// `WorldGen.PlatformProperTopFrame`. `pub(crate)`: reused by `tileobject.rs`
-/// (`TileObject.cs:397`).
+/// `WorldGen.PlatformProperTopFrame` (`WorldGen.cs:70914-70926`). `pub(crate)`:
+/// reused by `tileobject.rs` (`TileObject.cs:397`).
 pub(crate) fn platform_proper_top_frame(frame_x: i16) -> bool {
     let n = frame_x as i32 / PLATFORM_FRAME_WIDTH;
     if (n < 0 || n > 7) && (n < 12 || n > 16) {
@@ -74,20 +77,23 @@ pub(crate) fn platform_proper_top_frame(frame_x: i16) -> bool {
     true
 }
 
-/// `WorldGen.TopEdgeCanBeAttachedTo` (`WorldGen.cs:70380-70398`).
+/// `WorldGen.TopEdgeCanBeAttachedTo` (`WorldGen.cs:71141-71159`).
 /// The torch placement support gate (`WorldGen.PlaceTile`
-/// case 4, `WorldGen.cs:59835`) reads the same below-platform test
+/// torch arm, `WorldGen.cs:60432`) reads the same below-platform test
 /// (`edit/place.rs::place_torch`). The C# carries `!tile.inActive()`
-/// (`:70389`) — S1-P-i42 restored it (the actuated platform has no top
+/// (`:71150`) — S1-P-i42 restored it (the actuated platform has no top
 /// edge; `CheckTorch`'s below-platform arm now refuses it too).
-/// `pub`: the reverse-vine root crawl reads it (`TileDrawing.cs:770`,
+/// `pub`: the reverse-vine root crawl reads it (`TileDrawing.cs:776`,
 /// W4-g28 pass 1 / g30 pass 3 — identical visibility change, keep-one
 /// landed by the union-exec).
 /// W4-g28 pass 1 / g30 pass 3 — identical visibility change, keep-one at
 /// the family merge).
 pub fn top_edge_can_be_attached_to(world: &World, x: i32, y: i32) -> bool {
+    // C# `Main.tile[i, j]` throws out of world and the empty `catch` falls through
+    // to `return false;` (`:71155-71158`). `World::tile` is `None` only out of
+    // bounds (the dense grid has no in-world null tiles), so `None` is `false`.
     let Some(t) = world.tile(x, y) else {
-        return true;
+        return false;
     };
     t.active()
         && (td::TILE_SOLID.has(t.kind) || td::TILE_SOLID_TOP.has(t.kind))
@@ -97,14 +103,18 @@ pub fn top_edge_can_be_attached_to(world: &World, x: i32, y: i32) -> bool {
         && !t.inactive()
 }
 
-/// `WorldGen.BottomEdgeCanBeAttachedTo` (`WorldGen.cs:70440-70458`): active,
+/// `WorldGen.BottomEdgeCanBeAttachedTo` (`WorldGen.cs:71201-71219`): active,
 /// solid, NOT solidTop, no bottom slope, not actuated off, not `tileNoAttach`.
-/// Unlike the top edge there is NO half-brick check. An out-of-world cell
-/// reads as attachable (the `tile == null` arm, `:70445-70448`).
-/// `pub`: the vine-strip root crawl reads it (`TileDrawing.cs:750`, S1-G-1).
+/// Unlike the top edge there is NO half-brick check. An in-world null cell
+/// reads as attachable (the `tile == null` arm, `:71206-71209`); an
+/// out-of-world cell is `false` (the `Main.tile` throw caught at `:71215-71217`).
+/// `pub`: the vine-strip root crawl reads it (`TileDrawing.cs:756`, S1-G-1).
 pub fn bottom_edge_can_be_attached_to(world: &World, x: i32, y: i32) -> bool {
+    // C# `Main.tile[i, j]` throws out of world and the empty `catch` falls through
+    // to `return false;` (`:71215-71218`). `World::tile` is `None` only out of
+    // bounds (the dense grid has no in-world null tiles), so `None` is `false`.
     let Some(t) = world.tile(x, y) else {
-        return true;
+        return false;
     };
     t.active()
         && is_solid(t.kind)
@@ -115,8 +125,8 @@ pub fn bottom_edge_can_be_attached_to(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// A torch removed by [`check_torch`] because nothing supports it — the C#
-/// `WorldGen.KillTile(x, y)` at `WorldGen.cs:86178` runs the full kill
-/// (`KillTile_DropItems` `case 4`, `:65056-65114`). The callers fold this into
+/// `WorldGen.KillTile(x, y)` at `WorldGen.cs:87772` runs the full kill
+/// (`KillTile_DropItems` `case 4`, `:65687-65745`). The callers fold this into
 /// the break's cascade record so the torch item still spawns (ED-06). The
 /// frames are the pre-kill cell's: `frame_y / 22` is the style the drop
 /// table reads.
@@ -129,9 +139,10 @@ pub struct TorchKill {
     pub frame_y: i16,
 }
 
-/// `WorldGen.CheckTorch`: sets `frameX` from the attachment and kills the torch when
-/// nothing holds it. Returns `Some(kill)` when the torch was removed (the
-/// caller can spawn its item), `None` while the torch survives.
+/// `WorldGen.CheckTorch` (`WorldGen.cs:87689-87774`): sets `frameX` from the
+/// attachment and kills the torch when nothing holds it. Returns `Some(kill)` when
+/// the torch was removed (the caller can spawn its item), `None` while the torch
+/// survives.
 pub fn check_torch(world: &mut World, x: i32, y: i32) -> Option<TorchKill> {
     let Some(tile) = world.tile(x, y).copied() else {
         return None;
@@ -227,9 +238,9 @@ pub fn check_torch(world: &mut World, x: i32, y: i32) -> Option<TorchKill> {
     let idx = world.index(x, y);
     let t = &mut world.tiles[idx];
     t.frame_x = frame_x;
-    // S1-P-i42: the C# `CheckTorch` (`WorldGen.cs:86160-86175`) writes ONLY
+    // S1-P-i42: the C# `CheckTorch` (`WorldGen.cs:87754-87768`) writes ONLY
     // `frameX` — `frameY` is the STYLE column (`22 * style`, the PlaceTile
-    // torch arm `:59839`) and survives every re-frame. The pre-fix port
+    // torch arm `:60436`) and survives every re-frame. The pre-fix port
     // zeroed it here, erasing every coloured/biome torch's style on the
     // first re-frame.
     None
@@ -351,9 +362,9 @@ mod tests {
 
     #[test]
     fn check_torch_preserves_the_style_frame_y() {
-        // S1-P-i42 — `WorldGen.CheckTorch` (`WorldGen.cs:86095-86180`) writes
-        // ONLY frameX (`:86160-86175`); the `22 * style` frameY column
-        // (`PlaceTile` case 4, `:59839`) survives every re-frame. The pre-fix
+        // S1-P-i42 — `WorldGen.CheckTorch` (`WorldGen.cs:87689-87774`) writes
+        // ONLY frameX (`:87754-87768`); the `22 * style` frameY column
+        // (`PlaceTile` torch arm, `:60436`) survives every re-frame. The pre-fix
         // port zeroed frameY here, erasing every coloured/biome torch's style.
         let mut w = world();
         put(&mut w, 10, 11, 1);
@@ -365,7 +376,7 @@ mod tests {
         assert_eq!(frame_x(&w, 10, 10), 0, "the attachment frame still lands");
         // A side attachment changes frameX but keeps frameY too. The below
         // support is removed first — CheckTorch judges below BEFORE the sides
-        // (`:86160`), so a stone below would keep frameX 0.
+        // (`:87754`), so a stone below would keep frameX 0.
         let below = w.index(10, 11);
         w.tiles[below] = crate::tile::Tile::default();
         put(&mut w, 9, 10, 1);
@@ -377,7 +388,7 @@ mod tests {
     #[test]
     fn unsupported_torch_reports_the_kill_and_its_style() {
         // ED-06: the removed torch's `WorldGen.KillTile(x, y)` drop reads the
-        // pre-kill `frameY / 22` style (`:65056-65114`); the reporter must
+        // pre-kill `frameY / 22` style (`:65687-65745`); the reporter must
         // carry it so the app can spawn the right item.
         let mut w = world();
         torch(&mut w, 10, 10);
@@ -388,5 +399,16 @@ mod tests {
         assert_eq!(kill.kind, 4);
         assert_eq!(kill.frame_y, 22 * 8);
         assert!(!w.tile(10, 10).unwrap().active());
+    }
+
+    #[test]
+    fn edge_attachment_out_of_world_reads_false() {
+        // C# `Main.tile[i, j]` throws out of world; the empty `catch` falls
+        // through to `return false;` (`WorldGen.cs:71155-71158` / `:71215-71218`).
+        let w = world();
+        for (x, y) in [(-1, 5), (5, -1), (32, 5), (5, 32)] {
+            assert!(!top_edge_can_be_attached_to(&w, x, y), "top ({x}, {y})");
+            assert!(!bottom_edge_can_be_attached_to(&w, x, y), "bottom ({x}, {y})");
+        }
     }
 }

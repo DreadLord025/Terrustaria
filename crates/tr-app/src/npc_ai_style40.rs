@@ -1,13 +1,11 @@
 //! The aiStyle-40 arm — the wall-crawler family (`NPC.AI()`'s
 //! `else if (this.aiStyle == 40)` inline block, `NPC.cs:29888-30121`).
 //!
-//! W4-d26 (census 31-40, code-only mode): this module is the faithful
-//! 1:1 port of the arm as a pure function over `Npc` + a small context
-//! seam. It is NOT wired into the style axis yet — the five kinds are
-//! unported in `NpcKind` (the style39 tortoise/shelly precedent: module
-//! + witnesses first, the kind rows + dispatch claim in the wiring
-//! round). Every other file is byte-identical except the one `mod` line
-//! in `main.rs` and the anchors row.
+//! W4-d26 (census 31-40): this module is the faithful 1:1 port of the
+//! arm as a pure function over `Npc` + a small context seam. It is
+//! WIRED: the five kinds exist in `NpcKind` and the style axis
+//! dispatches here via `npc.rs::axis_style40` (`style40_step`, plus
+//! the spit/transform drains).
 //!
 //! The five kinds on this style (`SetDefaults`, `NPC.cs` — all 36×36,
 //! `noGravity = true`, `noTileCollide` stays FALSE: the collideX/Y

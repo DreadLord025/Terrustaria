@@ -1118,9 +1118,12 @@ pub fn draw_data(
 const BEACH_DISTANCE: i32 = 380;
 
 /// `TileDrawing.GetPalmTreeBiome` (TileDrawing.cs:1746-1753): walks down the
-/// palm trunk (kind 323) to the first non-palm tile, then classifies it. The
-/// C# loop has no bounds check; a tile outside the world behaves like an empty
-/// (inactive) one, which stops the walk (`Framing.GetTileSafely` semantics).
+/// palm trunk (kind 323) to the first non-palm tile, then classifies it.
+/// INTENTIONAL DEVIATION (docs/ANALYSIS.md): the C# loop indexes
+/// `Main.tile[tileX, i]` directly with no bounds check (out-of-world reads
+/// throw IndexOutOfRangeException there); the port's `world.tile` returns
+/// `None` and the walk stops, so out-of-world probes stay panic-free (the
+/// tests label those assertions safety-only, not C# parity).
 pub fn palm_tree_biome(world: &World, x: i32, y: i32) -> i32 {
     let mut i = y;
     while let Some(t) = world.tile(x, i) {
@@ -2479,10 +2482,13 @@ mod tests {
         assert_eq!(tree_variant(&w, 20, 15), 1, "above surface");
         put(&mut w, 20, 17, 60);
         assert_eq!(tree_variant(&w, 20, 17), 5, "below surface");
-        // Inactive ground → -1; out of world → -1 (null tile).
+        // Inactive ground → -1 (C# `Main.tile[x, y] == null || !active()` at
+        // TileDrawing.cs:1800-1803). Out of world → -1 is a Rust defensive
+        // no-panic guard only: C# `Main.tile[x, y]` is a raw array index and
+        // throws IndexOutOfRangeException there (see docs/ANALYSIS.md).
         w.tile_mut(20, 17).unwrap().flags &= !FLAG_ACTIVE;
         assert_eq!(tree_variant(&w, 20, 17), -1);
-        assert_eq!(tree_variant(&w, 1000, 10), -1);
+        assert_eq!(tree_variant(&w, 1000, 10), -1, "safety only: OOB x");
     }
 
     #[test]
@@ -3003,13 +3009,17 @@ mod tests {
         assert_eq!(cactus_type(&w, 30, 61, 0, 0), (false, false, false));
         put(&mut w, 30, 63, 80);
         assert_eq!(cactus_type(&w, 30, 63, 0, 0), (false, false, false));
-        // x = 0 / x = W-1 probes that stay inside the rim check still work
-        // through `world.tile`'s None (palm walk off the world bottom).
+        // Deliberate Rust deviation (docs/ANALYSIS.md): the C# `GetPalmTreeBiome`
+        // indexes `Main.tile[tileX, i]` with no bounds check and throws
+        // IndexOutOfRangeException past the bottom / outside the array, it never
+        // returns -1. Rust's `world.tile` None check is a defensive no-panic
+        // guard only (safety test, NOT a C# parity contract):
         let mut w2 = World::new("t".into(), 64, 64);
         for y in 60..64 {
             put(&mut w2, 20, y, 323);
         }
-        assert_eq!(palm_tree_biome(&w2, 20, 60), -1, "walk past the bottom");
+        assert_eq!(palm_tree_biome(&w2, 20, 60), -1, "safety only: walk past the bottom");
+        // In-world x = 0 / x = W-1 probes: C# parity (trunk at the world edge).
         let mut w3 = World::new("t".into(), 64, 64);
         for y in 60..63 {
             put(&mut w3, 0, y, 323);
@@ -3065,49 +3075,60 @@ mod tests {
         let mut palm = dd(323, 40, 20, 32767, 32767, 0);
         palm.apply_world_corrections(&w, 323, 40, 20, 32767, 32767, 0, &Default::default());
         assert_eq!(palm.frame_y_override, Some(66));
-        // A probe column outside the world is neutral (variant -1 → row -22).
+        // Defensive no-panic guard (docs/ANALYSIS.md), NOT C# parity: an
+        // out-of-world probe column yields -1 → row -22. C# `GetPalmTreeBiome`
+        // indexes `Main.tile[9999, ...]` directly and throws
+        // IndexOutOfRangeException instead.
         let mut palm2 = dd(323, 9999, 20, 0, 0, 0);
         palm2.apply_world_corrections(&w, 323, 9999, 20, 0, 0, 0, &Default::default());
-        assert_eq!(palm2.frame_y_override, Some(-22));
+        assert_eq!(palm2.frame_y_override, Some(-22), "safety only: OOB x");
     }
 
     // ---- Phase 4: static parts of the §3B cases and doc fixes ----
 
     #[test]
     fn test_DW_4_1_s3b_static_parts() {
+        // Static sub-stage only: these assertions cover the fields `draw_data`
+        // itself owns. The C# GetTileDrawData result ALSO applies the
+        // world/engine rewrites below; the composed result is tested against
+        // the slice A/B pipeline (drawdata_cases_a::apply_cases_a /
+        // drawdata_cases_b::case_draw_data), not here.
         // 529 SeaOats: 32 px tall, raised 14 px, flip on even columns
-        // (TileDrawing.cs:4842-4848); the addFrY biome/beach rewrite is a
-        // documented deviation.
+        // (TileDrawing.cs:4900-4934; metrics at 4927-4932). The addFrY
+        // rewrite `+= 34 * num39 - tileFrameY` (4926) lives in
+        // drawdata_cases_a::sea_oats_add_fr_y.
         let even = dd(529, 4, 7, 0, 0, 0);
         assert_eq!(
             (even.width, even.height, even.top, even.flip),
             (16, 32, -14, true)
         );
         assert_eq!(dd(529, 5, 7, 0, 0, 0).flip, false);
-        // The addFrY rewrite (`+= 34 * <pick> - tileFrameY`) is not ported:
-        // the global default row passes through, overrides stay unset.
+        // Static part: the global default row passes through, overrides stay
+        // unset; the beach/biome addFrY is slice A's sea_oats_add_fr_y delta.
         assert_eq!(dd(529, 4, 7, 90, 144, 0).add_fr_y, 0);
         assert_eq!(dd(529, 4, 7, 0, 0, 2).add_fr_y, 76);
         let oats = dd(529, 4, 7, 90, 144, 0);
         assert_eq!((oats.frame_x_override, oats.frame_y_override), (None, None));
-        // 530 OasisPlants: top 2 (TileDrawing.cs:4721); the
-        // `addFrY += 36 * <biome pick>` rewrite is a deviation, the default
-        // row passes through.
+        // 530 OasisPlants: top 2 (TileDrawing.cs:4762-4781); the
+        // `addFrY += 36 * num53` rewrite (4778) lives in
+        // drawdata_cases_a::oasis_plants_add_fr_y, the default row passes
+        // through the static stage here.
         let oasis = dd(530, 3, 7, 18, 36, 0);
         assert_eq!(oasis, TileDrawData { top: 2, ..DEFAULT });
         assert_eq!(dd(530, 0, 0, 0, 0, 2).add_fr_y, 76);
         assert_eq!(dd(530, 4, 7, 0, 0, 0).flip, false);
-        // 485 AntlionLarva / 489 PinWheel: top 2; the tileFrameCounter / wind
-        // animations are deviations (TileDrawing.cs:4785-4796 / 4797-4811).
+        // 485 AntlionLarva / 489 PinWheel: top 2 only in the static stage; the
+        // tileFrameCounter / wind rewrites (TileDrawing.cs:4785-4796 /
+        // 4797-4811) live in drawdata_cases_b::case_draw_data's 485 and 489
+        // arms.
         for kind in [485u16, 489] {
             let d = dd(kind, 3, 7, 18, 36, 0);
             assert_eq!(d, TileDrawData { top: 2, ..DEFAULT }, "kind {kind}");
             assert_eq!(dd(kind, 0, 0, 0, 0, 2).add_fr_y, 76, "kind {kind}");
         }
-        // 490 WeatherVane: top 2; C# unconditionally overwrites
-        // `addFrY = num20 * 36` with `num20 = 0` outside wind
-        // (TileDrawing.cs:4818/4889), so the static arm carries 0 regardless
-        // of `tile_frame` (the live bob is slice B's).
+        // 490 WeatherVane: top 2 and the static `addFrY = 0`; C# unconditionally
+        // overwrites `addFrY = num20 * 36` (TileDrawing.cs:4818/4889), and the
+        // live bob/in-wind rows are drawdata_cases_b's 490 arm (4812-4891).
         let vane = dd(490, 3, 7, 18, 36, 2);
         assert_eq!(vane, TileDrawData { top: 2, add_fr_y: 0, ..DEFAULT });
     }
