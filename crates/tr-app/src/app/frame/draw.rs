@@ -162,6 +162,33 @@ fn apply_menu_background_styles(
     }
 }
 
+/// `Main.UpdateMenu`'s drunk-world head (`Main.cs:20116-20134`): on a drunk
+/// world `numClouds` re-rolls every menu update (50 for the don't-starve
+/// variant, else `rand.Next(100, 200)`), then `statusText` draws on the same
+/// `Main.rand` stream — consumed here so the falling-star roll below keeps
+/// the C# stream order (`statusText` itself is not ported).
+fn menu_drunk_cloud_roll(
+    num_clouds: &mut i32,
+    drunk: bool,
+    dont_starve: bool,
+    rng: &mut tr_core::UnifiedRandom,
+) {
+    if !drunk {
+        return;
+    }
+    if dont_starve {
+        *num_clouds = 50;
+    } else {
+        *num_clouds = rng.next_range(100, 200);
+    }
+    let _ = rng.next_max(999_999_999);
+    for _ in 0..3 {
+        if rng.next_max(2) == 0 {
+            let _ = rng.next_max(999_999_999);
+        }
+    }
+}
+
 /// `Main.UpdateMenu`'s menu arm (`Main.cs:20153-20273`): the pre-advance
 /// `menuBGChangedDay/Night` rerolls, then the fast clock tick. The rerolls read
 /// the time BEFORE the tick (the C# order: the background block at `:20153`
@@ -336,15 +363,40 @@ impl App {
                     self.time_phase(1.0 / 60.0);
                     // `Main.cs:20110-20115` — the head arm sits OUTSIDE the
                     // `netMode == 0` fork.
+                    if drunk {
+                        let dont_starve = self
+                            .world
+                            .seeds
+                            .contains(tr_core::seeds::SeedFlags::DONT_STARVE);
+                        menu_drunk_cloud_roll(
+                            &mut self.cloud_field.num_clouds,
+                            drunk,
+                            dont_starve,
+                            self.rngs.global(),
+                        );
+                    }
                     if drunk && remix {
                         self.camera.x -= 20.0;
                     }
                 });
             });
-            // `Main.DrawMenu` (`Main.cs:49595`): `Star.UpdateStars()` runs
-            // once per drawn menu frame.
+            // `Main.DrawMenu` (`Main.cs:49595-49596`): `Star.UpdateStars()` and
+            // `Cloud.UpdateClouds()` run once per drawn menu frame.
             let (day, time) = (self.world.day_time, self.world.time);
             self.stars.update_stars(day, time, 1);
+            let menu_vx = self.player.as_ref().map(|p| p.vx).unwrap_or(0.0);
+            let mut env = crate::cloud::CloudEnv::gather(
+                &self.world,
+                screen,
+                self.wind.speed_current,
+                menu_vx,
+                true,
+                self.world.day_rate(),
+                self.rain.raw_alpha(),
+                self.bg_alpha_front[4],
+            );
+            env.net_mode = role as i32;
+            self.cloud_field.update_clouds(&env, &self.lookups);
             menu_camera_anchor(&mut self.camera, self.world.world_surface, screen);
             return;
         }
@@ -354,11 +406,24 @@ impl App {
             camera,
             forest_hills,
             stars,
+            cloud_field,
             ..
         } = self;
         MENU_STEP.with(|step| {
             let mut step = step.borrow_mut();
             step.tick(dt, |_| {
+                // `Main.cs:20116-20134`: the drunk-world `numClouds` re-roll
+                // sits at the UpdateMenu head, before the netMode fork.
+                if drunk {
+                    let dont_starve =
+                        world.seeds.contains(tr_core::seeds::SeedFlags::DONT_STARVE);
+                    menu_drunk_cloud_roll(
+                        &mut cloud_field.num_clouds,
+                        drunk,
+                        dont_starve,
+                        rngs.global(),
+                    );
+                }
                 if role == 0 {
                     // `Main.cs:20145-20152`: the falling-star roll at the top
                     // of the `netMode == 0` arm, ahead of the `gameMenu`
@@ -426,10 +491,25 @@ impl App {
         // drawn menu frame.
         let (day, time) = (world.day_time, world.time);
         stars.update_stars(day, time, 1);
-        // `Main.DrawMenu` (`Main.cs:49577-49586`, called once per drawn frame
+        // `Main.DrawMenu` (`Main.cs:49595-49596`, called once per drawn frame
         // from `DoDraw`) — the `MenuXMovement = 4f` scroll is a per-PRESENT
         // step, NOT a per-60 Hz-tick one (a13-draw-01-2 / audit #186 B4).
         menu_camera_anchor(camera, world.world_surface, screen);
+        // `Cloud.UpdateClouds();` (`Main.cs:49596`): once per drawn menu
+        // frame, its head still skipping the host (`netMode == 2`).
+        let menu_vx = self.player.as_ref().map(|p| p.vx).unwrap_or(0.0);
+        let mut env = crate::cloud::CloudEnv::gather(
+            &self.world,
+            screen,
+            self.wind.speed_current,
+            menu_vx,
+            true,
+            self.world.day_rate(),
+            self.rain.raw_alpha(),
+            self.bg_alpha_front[4],
+        );
+        env.net_mode = role as i32;
+        self.cloud_field.update_clouds(&env, &self.lookups);
     }
 }
 
@@ -540,7 +620,7 @@ pub(crate) fn is_moon_lord_kind(kind: crate::npc::NpcKind) -> bool {
     )
 }
 
-pub(crate) fn moon_lord_strength_key(has_moon_lord: bool, strength: f32) -> u64 {
+pub(crate) fn moon_lord_strength_key(has_moon_lord: bool, strength: f32) -> u32 {
     if has_moon_lord {
         strength.to_bits()
     } else {
@@ -549,7 +629,7 @@ pub(crate) fn moon_lord_strength_key(has_moon_lord: bool, strength: f32) -> u64 
 }
 
 /// S1-H-15: the style brightness bits the cached world range's tint reads.
-pub(crate) fn brightness_key(brightness: f32) -> u64 {
+pub(crate) fn brightness_key(brightness: f32) -> u32 {
     brightness.to_bits()
 }
 
@@ -1439,7 +1519,7 @@ impl App {
                     gore,
                     liquid_alpha,
                     // W4-g11 union-exec (research/116 gap 4): the
-                    // `Main.waterStyle` static write (`DrawWaters` :57475).
+                    // `Main.waterStyle` static write (`DrawWaters` :59084).
                     water_style,
                     wind,
                     tree_wind_counter,
@@ -1800,7 +1880,7 @@ impl App {
                         light.engine_state = (light_phase + 1) % 4;
                     }
                     // W4-g78 — `Main.ShouldShowInvisibleBlocksAndWalls`
-                    // (`Main.cs:58023-58030`) via the landed scene scan
+                    // (`Main.cs:59650-59657`) via the landed scene scan
                     // (`SceneMetrics.EchoMonolith`, tile 657 `frameY >= 54`)
                     // and the player's `CanSeeInvisibleBlocks` (the 4409
                     // Spectre Goggles / vanity-5345 grants). ONE per-frame
@@ -1823,12 +1903,12 @@ impl App {
                     // for the edit-time reframes (`Framing.cs:344`,
                     // `WorldGen.cs:86351`); tr-core has no app state.
                     tr_core::framing::set_show_invisible_blocks_and_walls(show_invisible);
-                    // `Main.ForcedMinimumZoom` (`Main.cs:61989-61994`) splits
+                    // `Main.ForcedMinimumZoom` (`Main.cs:63694-63704`) splits
                     // the two view matrices (S1-B-5). Hoisted above the light
                     // params because the light pass reads the PREVIOUS
                     // frame's stored `Main.waterStyle` — `LightTiles` runs at
                     // `Main.cs:63850`, BEFORE `DrawWaters` (`:64005`) writes
-                    // the current frame's style (`Main.cs:57475`).
+                    // the current frame's style (`Main.cs:59084`).
                     // Each `SpriteViewMatrix.Rebuild` snaps its own zoom to
                     // 1/128 with banker's rounding (`SpriteViewMatrix.cs:149`,
                     // `c0127`): `bg_zoom` and `world_zoom` snap independently
@@ -1978,7 +2058,7 @@ impl App {
                         // (`self.cages`), not a second cloned-stream copy.
                         cage_mode: self.cages.jellyfish_mode,
                         rng_seed: self.light_rng_seed,
-                        // `Main.ShouldShowInvisibleBlocksAndWalls` (`Main.cs:58023`):
+                        // `Main.ShouldShowInvisibleBlocksAndWalls` (`Main.cs:59650`):
                         // W4-g78 wired — the EchoMonolith scan + the 4409/5345
                         // grants above; `TR_SHOW_INVISIBLE=1` still pins it on.
                         draw_invisible_walls: show_invisible,
@@ -2967,7 +3047,7 @@ impl App {
                         // that used to sit after `present_into` is retired.
                     }
 
-                    // `TileDrawing.Update` (`TileDrawing.cs:367-378`): the wind WALK
+                    // `TileDrawing.Update` (`TileDrawing.cs:371-391`): the wind WALK
                     // itself lives on the shared world tick now
                     // (`world_sim::weather::update_world_tick`, ×`Main.dayRate`,
                     // `Main.cs:17228-17231`); the sway counters advance in the
@@ -3098,7 +3178,7 @@ impl App {
                         }
                     }
 
-                    // `LiquidRenderer.Update` (`LiquidRenderer.cs:831-847`,
+                    // `LiquidRenderer.Update` (`LiquidRenderer.cs:826-843`,
                     // called once per client update at `Main.cs:17043`): the
                     // liquid texture clock is WIND-driven — `wind*25 ± 6`
                     // frames/s for the body/edge rows, a wind-independent
@@ -3125,7 +3205,7 @@ impl App {
                     // -15..15 injective, the waterfall frame rides byte 1.
                     // a13-mod-06-3: no "world has liquid" gate — the C# has no
                     // such static and animates the liquid frames whenever
-                    // gameplay is active (`LiquidRenderer.cs:831-847`); the boot
+                    // gameplay is active (`LiquidRenderer.cs:826-843`); the boot
                     // `O(maxTiles)`
                     // scan that fed the old gate also went stale for
                     // later-placed liquid.
@@ -3480,7 +3560,7 @@ impl App {
                         },
                         herb_weather: {
                             // W4-g80: the 83 herb-maturity sheet swap
-                            // (`TileDrawing.cs:1450-1455` → `WorldGen.
+                            // (`TileDrawing.cs:1471` → `WorldGen.
                             // IsAlchemyPlantHarvestable`, `WorldGen.cs:
                             // 66779-66811`) reads weather the light key does
                             // not carry: waterleaf's `raining || cloudAlpha > 0`
@@ -4040,7 +4120,7 @@ impl App {
                             None,
                             liquid_alpha,
                             // The `CalculateWaterStyle` inputs
-                            // (`Main.cs:57390-57393`/`:57398-57453`): the
+                            // (`Main.cs:58997-59063`): the
                             // scene scan and the live `Main.bgStyle`.
                             &self.scene_metrics,
                             self.bg_style,
@@ -4078,7 +4158,7 @@ impl App {
                             // W4-g80: `Main.cloudAlpha` for the 83 herb-maturity
                             // sheet swap's waterleaf gate
                             // (`WorldGen.IsAlchemyPlantHarvestable`,
-                            // `WorldGen.cs:66148-66175`) — the same live value
+                            // `WorldGen.cs:66779-66811`) — the same live value
                             // the smart-cursor harvest arm reads
                             // (`world_sim/smart_cursor.rs`).
                             rain.visual_alpha(),
@@ -7162,15 +7242,15 @@ impl App {
                                 .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
                         );
                         // S1-W4-g81 residuals — `Main.ItemIconCacheVerification`
-                        // (`Main.cs:45062`, the head of `DrawInterface_40`): the
+                        // (`Main.cs:46201`, the head of `DrawInterface_40`; the
+                        // call at `:46226`): the
                         // linger's per-draw decay runs BEFORE the icon pass reads
-                        // `_itemIconCacheTime` for flag2 (`:46226` before
-                        // `:46227` in the 1.4.6 revision), so a >4 px move or a
+                        // `_itemIconCacheTime` for flag2 (`:46227`), so a >4 px move or a
                         // selected-item change zeroes here and the stale icon is
                         // not drawn for one extra frame (a13-draw-06-2). Inlined
                         // over disjoint fields — a whole-`self` method call
                         // cannot run inside the destructure's live borrows (the
-                        // `:46522-46540` body verbatim); the method stays for the
+                        // `:47761-47779` body verbatim); the method stays for the
                         // cache witnesses.
                         if self.item_icon_cache_time > 0 {
                             // `Main.cs:47765` reads `MouseScreen` under
@@ -9258,7 +9338,10 @@ impl App {
             &env.adj,
             &env.zones,
             None,
-            None,
+            // `Recipe.cs:235-241`: a non-air `Main.guideItem` replaces the
+            // whole list (`collect_guide_recipes`); `Some(0)` is air and
+            // falls through to the normal scan.
+            Some(self.guide_item.kind),
             &env.gates,
         );
         (available, owned, Some(env))

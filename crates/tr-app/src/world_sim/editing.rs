@@ -9480,7 +9480,13 @@ fn melee_swing_tick(
             }
             continue;
         }
-        if n.kind.is_friendly()
+        // `ProcessHitAgainstNPC` reads the LIVE `nPC.friendly` (the catchable
+        // 90-tick window `NPC.cs:91773-91796` and the 377/446 latch `:62157-62166`
+        // rewrite it per tick); the static table only seeds kinds whose live
+        // flag the runtime never touches.
+        let live_friendly = n.friendly
+            || (n.kind.is_friendly() && !crate::projectile::npc_friendly_is_live(n.kind));
+        if live_friendly
             && !(n.kind == NpcKind::Guide && kill_guide)
             && !(n.kind == NpcKind::Clothier && kill_clothier)
             && !(n.kind.is_town_npc_like() && hits_town_npc)
@@ -19554,7 +19560,12 @@ fn thrust_stab_tick(
         if n.hp <= 0 || n.dont_take_damage || n.hurt_cd > 0.0 {
             continue;
         }
-        if n.kind.is_friendly()
+        // Live `nPC.friendly` (`ProcessHitAgainstNPC`, `Player.cs:44272-44276`):
+        // the catchable 90-tick window (`NPC.cs:91773-91796`) and the 377/446
+        // latch (`:62157-62166`) rewrite the field per tick.
+        let live_friendly = n.friendly
+            || (n.kind.is_friendly() && !crate::projectile::npc_friendly_is_live(n.kind));
+        if live_friendly
             && !(n.kind == NpcKind::Guide && kill_guide)
             && !(n.kind == NpcKind::Clothier && kill_clothier)
             && !(n.kind.is_town_npc_like() && hits_town_npc)
@@ -33492,18 +33503,21 @@ pub(crate) fn use_goblin_battle_standard(app: &mut App) -> bool {
         Some(crate::app::RngKey::UpdatePlayers),
     );
     app.inventory[app.selected].count = app.inventory[app.selected].count.saturating_sub(1);
+    // `ApplyItemTime(sItem)` (`Player.cs:44354`) re-arms the action cadence;
+    // the generic consumable tail (`:43728-43735`) overwrites it with the
+    // remaining `itemAnimation` when the last stack is consumed.
     if app.inventory[app.selected].count == 0 {
         app.inventory[app.selected].kind = 0;
+        app.item_time = app.swing;
+    } else {
+        app.item_time = crate::item::use_time_secs(361);
     }
-    // `ApplyItemTime(sItem)` (`Player.cs:43925`): the ACTION cadence re-arms,
-    // the swing keeps running (`ItemTimeIsZero && itemAnimation > 0` gate).
-    app.item_time = crate::item::use_time_secs(361);
     app.mine_target = None;
     app.mine_timer = 0.0;
     true
 }
 
-/// `ItemCheck_UseBossSpawners`' Frost Legion arm (`Player.cs:43941-43956`):
+/// `ItemCheck_UseBossSpawners`' Frost Legion arm (`Player.cs:44369-44385`):
 /// the Snow Globe (602) — the `CanStartInvasion(2, ignoreDelay: true)` gate
 /// (`invasionType == 0` + a 200+ max-hp player; the delay folds out), the
 /// roar (`SoundID.Roar` 15), then `invasionDelay = 0; StartInvasion(2)` —
@@ -33545,11 +33559,15 @@ pub(crate) fn use_celestial_sigil(app: &mut App) -> bool {
     // `COLOR_COMMAND` and never cleared the cultists (LOC-2).
     crate::world_sim::lunar::start_impending_doom(app, crate::world_sim::lunar::SIGIL_COUNTDOWN);
     app.inventory[app.selected].count = app.inventory[app.selected].count.saturating_sub(1);
+    // `ApplyItemTime(sItem)` (`Player.cs:44460`) re-arms the action cadence;
+    // the generic consumable tail (`:43728-43735`) overwrites it with the
+    // remaining `itemAnimation` on the last stack.
     if app.inventory[app.selected].count == 0 {
         app.inventory[app.selected].kind = 0;
+        app.item_time = app.swing;
+    } else {
+        app.item_time = crate::item::use_time_secs(3601);
     }
-    // `ApplyItemTime(sItem)` (`Player.cs:44031`): the action cadence re-arms.
-    app.item_time = crate::item::use_time_secs(3601);
     app.mine_target = None;
     app.mine_timer = 0.0;
     true
@@ -33580,11 +33598,15 @@ pub fn use_snow_globe(app: &mut App) -> bool {
         Some(crate::app::RngKey::UpdatePlayers),
     );
     app.inventory[app.selected].count = app.inventory[app.selected].count.saturating_sub(1);
+    // `ApplyItemTime(sItem)` (`Player.cs:44371`) re-arms the action cadence;
+    // the generic consumable tail (`:43728-43735`) overwrites it with the
+    // remaining `itemAnimation` on the last stack.
     if app.inventory[app.selected].count == 0 {
         app.inventory[app.selected].kind = 0;
+        app.item_time = app.swing;
+    } else {
+        app.item_time = crate::item::use_time_secs(602);
     }
-    // `ApplyItemTime(sItem)` (`Player.cs:43942`): the action cadence re-arms.
-    app.item_time = crate::item::use_time_secs(602);
     app.mine_target = None;
     app.mine_timer = 0.0;
     true
@@ -33606,10 +33628,15 @@ fn apply_moon_item(app: &mut App, kind: u16) {
         .unwrap_or((0.0, 0.0));
     app.audio.play_roar(0, plx, ply);
     app.inventory[app.selected].count = app.inventory[app.selected].count.saturating_sub(1);
+    // `ApplyItemTime(sItem)` re-arms the action cadence; the generic
+    // consumable tail (`Player.cs:43728-43735`) overwrites it with the
+    // remaining `itemAnimation` on the last stack.
     if app.inventory[app.selected].count == 0 {
         app.inventory[app.selected].kind = 0;
+        app.item_time = app.swing;
+    } else {
+        app.item_time = crate::item::use_time_secs(kind);
     }
-    app.item_time = crate::item::use_time_secs(kind);
     app.mine_target = None;
     app.mine_timer = 0.0;
 }
@@ -33723,17 +33750,23 @@ pub(crate) fn use_torch_gods_favor(app: &mut App) -> bool {
     // previously toggled-off player gets the biome torches immediately.
     p.set_using_biome_torches(true);
     let _ = app.achievements.complete_condition("GAIN_TORCH_GODS_FAVOR", "Use");
-    // `:45236-45238`: the single-player bestiary kill credit for the
-    // TorchGod (664) — the event's completion counts as the kill.
-    app.bestiary.kills.register_kill("TorchGod");
-    // The stack pay + `ApplyItemTime` re-arm (`:45229-45230`): item 5043's
-    // own useTime — the C# Torch God's Favor arm never touches the eclipse,
-    // the 2767 cadence or a misc[20]/[106] row.
+    // `:45706-45711`: the single-player (`netMode == 0`) bestiary kill credit
+    // for the TorchGod (664) — the event's completion counts as the kill. A
+    // client skips the local register (it sends the 51 request instead), as
+    // `torch_god_favor_use.rs:128-137`.
+    if !matches!(app.net, crate::app::NetRole::Client(_)) {
+        app.bestiary.kills.register_kill("TorchGod");
+    }
+    // `ApplyItemTime` (`:45702`) re-arms item 5043's own useTime; the generic
+    // consumable tail (`:43728-43735`) overwrites it with the remaining
+    // `itemAnimation` when the last stack is consumed.
     app.inventory[app.selected].count = app.inventory[app.selected].count.saturating_sub(1);
     if app.inventory[app.selected].count == 0 {
         app.inventory[app.selected].kind = 0;
+        app.item_time = app.swing;
+    } else {
+        app.item_time = crate::item::use_time_secs(5043);
     }
-    app.item_time = crate::item::use_time_secs(5043);
     app.mine_target = None;
     app.mine_timer = 0.0;
     true
@@ -33833,7 +33866,7 @@ pub(crate) fn use_suspicious_looking_eye(app: &mut App) -> bool {
         .npcs
         .iter()
         .any(|n| n.kind == NpcKind::EyeOfCthulhu && n.hp > 0);
-    // `!Main.IsItDay()` (`Player.cs:43772`): `IsItDay` is
+    // `Player.cs:44201` (`!Main.IsItDay()`): `IsItDay` is
     // `Main.remixWorld ? false : dayTime` (`Main.cs:62825-62832`), so a remix
     // world permits the EoC summon at any hour.
     if (!app.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) && app.world.day_time)
@@ -33858,16 +33891,20 @@ pub(crate) fn use_suspicious_looking_eye(app: &mut App) -> bool {
         .unwrap_or((0.0, 0.0));
     app.audio.play_roar(0, plx, ply);
     app.inventory[app.selected].count = app.inventory[app.selected].count.saturating_sub(1);
+    // `ApplyItemTime(sItem)` (`Player.cs:44203`): the action cadence re-arms
+    // inside the running swing (`ItemTimeIsZero && itemAnimation > 0`); the
+    // generic consumable tail (`:43728-43735`) overwrites it with the
+    // remaining `itemAnimation` on the last stack.
     if app.inventory[app.selected].count == 0 {
         app.inventory[app.selected].kind = 0;
+        app.item_time = app.swing;
+    } else {
+        app.item_time = crate::item::use_time_secs(43);
     }
-    // `ApplyItemTime(sItem)` (`Player.cs:43774`): the action cadence re-arms
-    // inside the running swing (`ItemTimeIsZero && itemAnimation > 0`).
-    app.item_time = crate::item::use_time_secs(43);
     app.mine_target = None;
     app.mine_timer = 0.0;
     app.npcs.push(eye);
-    // `Player.cs:43784` — the manual summon clears the pending natural EoC.
+    // `Player.cs:44213` — the manual summon clears the pending natural EoC.
     app.world.spawn_eye = false;
     true
 
@@ -34922,11 +34959,15 @@ pub fn use_pirate_map(app: &mut App) -> bool {
         Some(crate::app::RngKey::UpdatePlayers),
     );
     app.inventory[app.selected].count = app.inventory[app.selected].count.saturating_sub(1);
+    // `ApplyItemTime(sItem)` (`Player.cs:44388`) re-arms the action cadence;
+    // the generic consumable tail (`:43728-43735`) overwrites it with the
+    // remaining `itemAnimation` on the last stack.
     if app.inventory[app.selected].count == 0 {
         app.inventory[app.selected].kind = 0;
+        app.item_time = app.swing;
+    } else {
+        app.item_time = crate::item::use_time_secs(1315);
     }
-    // `ApplyItemTime(sItem)` (`Player.cs:43959`): the action cadence re-arms.
-    app.item_time = crate::item::use_time_secs(1315);
     app.mine_target = None;
     app.mine_timer = 0.0;
     true

@@ -1,24 +1,24 @@
 //! AI_026 slice A (S1-D-4b-10) — the 14 early-return flyer pets of the
-//! aiStyle-26 mega-family (`Projectile.cs:58102-65024`, 6 922 lines over
+//! aiStyle-26 mega-family (`Projectile.cs:59077-66045`, 6 969 lines over
 //! 68 types).
 //!
 //! # The slice boundary
 //!
-//! `AI_026`'s head (`:58102-59119`) runs the owner-inactive kill
-//! (`:58104-58108`), the per-type pet keep-alive blocks (death clears the
+//! `AI_026`'s head (`:59077-60095`) runs the owner-inactive kill
+//! (`:59079-59083`), the per-type pet keep-alive blocks (death clears the
 //! player flag, a live flag pins `timeLeft = 2`), the `flag11`
-//! (`ai[0] == -1 || -2`) pin (`:58944-58947`) and the head direction flags
-//! `flag2`/`flag3` (`:59008-59026`). Then five flight arms return early:
+//! (`ai[0] == -1 || -2`, `:59175`) pin (`:59919-59922`) and the head
+//! direction flags `flag2`/`flag3` (`:59984-60002`). Then five flight arms return early:
 //!
-//! * the 175 BabyEater (`:59120-59243`),
-//! * the 197 BabySkeletronHead (`:59244-59407`),
+//! * the 175 BabyEater (`:60096-60222`),
+//! * the 197 BabySkeletronHead (`:60223-60389`),
 //! * the ten-type flyer group 198/380/774/815/817/886/892/894/901/1046
-//!   (`:59408-59781`),
-//! * the 211 Wisp (`:59782-59948`),
-//! * the 199 TikiSpirit (`:59949-60091`).
+//!   (`:60390-60765`),
+//! * the 211 Wisp (`:60766-60932`),
+//! * the 199 TikiSpirit (`:60933-61079`).
 //!
 //! Every one of the 14 returns before the idle/walk/jump/attack machine
-//! (`:60092+`), so slice A needs none of it — and the head's `flag2`/
+//! (`:61080+`), so slice A needs none of it — and the head's `flag2`/
 //! `flag3`/`flag9` (petting) / `flag12`/`flag13` direction forcing are
 //! consumed only by that machine: they have **no observable effect** on
 //! these types and are not ported (the `flag11` pin IS observable — it
@@ -32,28 +32,30 @@
 //! Per tick, in the C#'s evaluation order:
 //!
 //! * flyer group except 892/894: `Next(-10, 21)` for the Y jitter, THEN
-//!   the X jitter (`:59446-59447`), before the `60 * -direction` / `-60`
+//!   the X jitter (`:60428-60429`), before the `60 * -direction` / `-60`
 //!   offsets;
-//! * 197: `localAI[0] += Next(10)` (`:59357`) every tick, after the
+//! * 197: `localAI[0] += Next(10)` (`:60339`) every tick, after the
 //!   steering, before the spin/ease branch;
-//! * teleports (175 `:59182`, 197 `:59314`, flyer group `:59655`, 199
-//!   `:59996`): 12 dusts × (`NextFloat` for SpeedX, then `NextFloat` for
+//! * teleports (175 `:60154`, 197 `:60289`, flyer group `:60620`, 199
+//!   `:60977`): 12 dusts × (`NextFloat` for SpeedX, then `NextFloat` for
 //!   SpeedY — the named arguments evaluate left-to-right) followed by the
-//!   `Dust.NewDust(position, width, height, type, speedX, speedY)` call,
-//!   whose six unconditional internals (`Dust.cs:177-180,182,197`:
-//!   `Next(w-4)`, `Next(h-4)`, `Next(-20,21)` twice, `Next(3)`,
-//!   `Next(-20,21)`) are replayed by [`dust_new_dust_draws`]. Each dust
-//!   therefore consumes 8 draws (2 floats + 6 ints) — 96 per teleport.
-//!   The dust BODIES are unported (no `Main.dust` layer threaded into
-//!   `ai026_a_tick`), and the `Dust.NewDust` off-screen cull / pool-pressure
-//!   gates (`Dust.cs:102-108`, `:114-152`) are not modelled — the
-//!   `Projectile::dust_new_dust_draws` precedent (visible-dust stream).
-//! * The wisp's flight dust (`:59864`, two `Dust.NewDust(..., 14, 14, 156)`
-//!   with default speeds) likewise draws its six unconditional internals per
-//!   dust — 12 draws per flight tick — through [`dust_new_dust_draws`] (the
-//!   same cull/pool-gate deviation as the teleport dusts).
+//!   `Dust.NewDust(position, width, height, type, speedX, speedY)` call
+//!   (`:60159-60161` etc.), ported through the shared pooled
+//!   `crate::projectile_dust::ProjDust::new_dust` (`tr_core::particles::
+//!   DustPool::new_dust`, `Dust.cs:76-263`): the off-screen cull
+//!   (`Dust.cs:102-108`) returns 6000 before any internal draw, the
+//!   pool-pressure bands (`:121-155`) may roll/refuse, and a placed body
+//!   pays the six internals (`Dust.cs:177-180,182,197`). A >2000-px
+//!   teleport spawns at the pet's old position, so in the normal
+//!   off-screen case each dust spends only the 2 `NextFloat` draws
+//!   (24 per teleport); a visible dust spends 8 (2 floats + 6 ints).
+//! * The wisp's flight dust (`:60848`, two `Dust.NewDust(new Vector2(
+//!   position.X + 3, position.Y + 4), 14, 14, 156)` with default speeds)
+//!   likewise rides the pooled `new_dust` gate (cull/pressure/internals) —
+//!   the returned slot gets `velocity *= 0.2`, `noGravity`, `scale = 1.25`
+//!   (`:60849-60851`).
 //! * No head rand fires for these types (the pygmy `Next(2, 10)`
-//!   `:58919` is slice B).
+//!   `:59894` is slice B).
 //!
 //! # Documented stand-ins
 //!
@@ -123,7 +125,7 @@ struct OwnerView {
     control_up: bool,
     control_down: bool,
     /// `mount.Active && mount.CanFly(player)` — the wisp's flight-exit
-    /// alternative (`:59821`).
+    /// alternative (`:60805`).
     mount_flying: bool,
 }
 
@@ -139,7 +141,7 @@ impl OwnerView {
             gfx_off_y: p.gfx_off_y,
             control_left: p.control_left,
             control_right: p.control_right,
-            control_up: p.control_up, // `p.controlUp` (`Projectile.cs:59804`); the port's live `Player.control_up` is fed by `Action::Up` (`player.rs:12720`), distinct from `control_jump`
+            control_up: p.control_up, // `p.controlUp` (`Projectile.cs:60788`); the port's live `Player.control_up` is fed by `Action::Up` (`player.rs:12720`), distinct from `control_jump`
             control_down: p.control_down,
             mount_flying: p.mount.is_active() && p.mount.can_fly(),
         }
@@ -147,7 +149,7 @@ impl OwnerView {
 }
 
 /// The dispatch seam: `AI()`'s `else if (this.aiStyle == 26) this.AI_026();`
-/// (`Projectile.cs:26416-26419`), gated to the slice-A kinds. Returns
+/// (`Projectile.cs:26703-26706`), gated to the slice-A kinds. Returns
 /// `false` for every other kind — the caller keeps its `_ => {}`
 /// fall-through, so non-slice routing is byte-identical.
 ///
@@ -168,7 +170,7 @@ pub(crate) fn ai026_a_tick(
     if !AI_026_A_KINDS.contains(&p.kind) {
         return false;
     }
-    // `:58104-58108` — `if (!Main.player[this.owner].active) { this.active
+    // `:59079-59083` — `if (!Main.player[this.owner].active) { this.active
     // = false; return; }`. The port's `None` player is the unresolved /
     // inactive owner (the `ai_hook` dead-owner precedent).
     let Some(player) = player else {
@@ -176,20 +178,20 @@ pub(crate) fn ai026_a_tick(
         return true;
     };
     keep_alive(p, player);
-    // `:58200-58202` + `:58944-58947` — `flag11 = ai[0] == -1 || -2` pins
+    // `:59175` + `:59919-59922` — `flag11 = ai[0] == -1 || -2` pins
     // `timeLeft = 2` (the despawn request the buff pass writes).
     if p.ai[0] == -1.0 || p.ai[0] == -2.0 {
         p.time_left = 2;
     }
-    // The head's `flag2`/`flag3` direction band (`:59008-59026`, num = 85
-    // for every slice-A type — none of the `num` overrides `:58120-58199`
-    // matches) and the `flag12`/`flag13` forcing (`:59016-59026`) feed
+    // The head's `flag2`/`flag3` direction band (`:59984-60002`, num = 85
+    // for every slice-A type — none of the `num` overrides `:59095-59174`
+    // matches) and the `flag12`/`flag13` forcing (`:59992-60002`) feed
     // only the idle machine the 14 types never reach — not ported.
     // `:16775` — `Vector2 wetVelocity = velocity;` is captured BEFORE
     // `AI()` (`:16785`), so a wet slot integrates the PRE-AI velocity;
     // `UpdatePosition` reads it at `:20460-20462`. The arms below set
     // `tileCollide = false`, which closes `HandleMovement`'s `:17490`
-    // block — the `:17612-17667` drag never rewrites the capture.
+    // block — the `:17626-17669` drag never rewrites the capture.
     let wet_capture = p.vel;
     let owner = OwnerView::capture(player);
     match p.kind {
@@ -202,7 +204,7 @@ pub(crate) fn ai026_a_tick(
     // `UpdatePosition` (`:19878` → `:20454-20467`): the `wet ? wetVelocity :
     // velocity` integrate rides every tick — the arms' early returns leave
     // `AI_026`, not `Update`, so the integration still runs (the tiki's
-    // `frameCounter <= 6` return `:60047` included). The wet branch
+    // `frameCounter <= 6` return `:61033` included). The wet branch
     // integrates the `:16775` pre-AI capture (S1-P-i57: the pets keep
     // `tileCollide = false`), the dry branch the post-AI velocity —
     // `wet_velocity` still owns the `tileCollide` wet drag / skip cases.
@@ -217,39 +219,39 @@ pub(crate) fn ai026_a_tick(
 
 /// The per-type pet keep-alive block — death clears the player flag, a
 /// live flag pins `timeLeft = 2`. The C# clears the flag *first*, then a
-/// second `if` re-reads it (`Projectile.cs:58284-58294`), so a flag
+/// second `if` re-reads it (`Projectile.cs:59259-59269`), so a flag
 /// standing on the death tick is already false and does **not** pin.
 fn keep_alive(p: &mut Projectile, player: &mut Player) {
     let dead = player.dead;
     if dead {
         match p.kind {
-            // `:58284-58294`
+            // `:59259-59269`
             BABY_EATER => player.eater = false,
-            // `:58295-58305`
+            // `:59270-59280`
             BABY_SKELETRON_HEAD => player.skeletron = false,
-            // `:58306-58316`
+            // `:59281-59291`
             BABY_HORNET => player.hornet = false,
-            // `:58317-58327`
+            // `:59292-59302`
             TIKI_SPIRIT => player.tiki = false,
-            // `:58405-58415`
+            // `:59380-59390`
             WISP => player.wisp = false,
-            // `:58493-58503`
+            // `:59468-59478`
             ZEPHYR_FISH => player.zephyrfish = false,
-            // `:58526-58536`
+            // `:59501-59511`
             SHARK_PUP => player.pet_flag_baby_shark = false,
-            // `:58537-58547`
+            // `:59512-59522`
             LIL_HARPY => player.pet_flag_lil_harpy = false,
-            // `:58559-58569`
+            // `:59534-59544`
             GLITTERY_BUTTERFLY => player.pet_flag_glittery_butterfly = false,
-            // `:58680-58690`
+            // `:59655-59665`
             QUEEN_BEE_PET => player.pet_flag_queen_bee_pet = false,
-            // `:58724-58734`
+            // `:59699-59709`
             DUKE_FISHRON_PET => player.pet_flag_duke_fishron_pet = false,
-            // `:58735-58745`
+            // `:59710-59720`
             MOON_LORD_PET => player.pet_flag_moon_lord_pet = false,
-            // `:58779-58789`
+            // `:59754-59764`
             DD2_BETSY_PET => player.pet_flag_dd2_betsy_pet = false,
-            // `:58900-58910`
+            // `:59875-59885`
             PUFFERFISH => player.pet_flag_pufferfish = false,
             _ => {}
         }
@@ -280,7 +282,7 @@ fn keep_alive(p: &mut Projectile, player: &mut Player) {
 }
 
 /// The grounded-reset shared by the 175/197/flyer-group/199 arms
-/// (`:59135-59142`, `:59267-59274`, `:59488-59495`, `:59966-59973`):
+/// (`:60112-60119`, `:60247-60254`, `:60470-60477`, `:60952-60959`):
 /// close (`dist < range`), the owner stands (`velocity.Y == 0`), the
 /// flyer's bottom is at or above the owner's bottom and its box is clear
 /// of solids → `ai[0] = 0` and the upward velocity floors at -6.
@@ -845,21 +847,28 @@ fn flyer_group_arm(
     }
 }
 
-/// The 211 Wisp arm (`Projectile.cs:59782-59948`): the control-offset
+/// The 211 Wisp arm (`Projectile.cs:60766-60932`): the control-offset
 /// target (±120 horizontal, +120 down / -120-60 up), the >1000-px
 /// position jump (no dust, no rand), the `localAI[0]` flight latch
 /// (enter at dist > 200, exit at dist < 10 with the owner slow and
 /// grounded-or-flying), flight speed 12 / idle speed 5, the idle snap
 /// and the 0.99 cross-zero damp.
-fn wisp_arm(p: &mut Projectile, owner: &OwnerView, rng: &mut dyn DropRng) {
-    let mut accel = 0.2f32; // num56
-    let mut speed = 5.0f32; // num57
-    p.tile_collide = false; // :59786
+fn wisp_arm(
+    p: &mut Projectile,
+    world: &World,
+    owner: &OwnerView,
+    rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
+) {
+    let mut accel = 0.2f32; // num58
+    let mut speed = 5.0f32; // num59
+    p.tile_collide = false; // :60770
     let center = p.pos + Vec2::new(p.w * 0.5, p.h * 0.5); // vector8
-    // `:59788-59789` — the target rides the owner's gfxOffY.
-    let mut dx = owner.center.x - center.x; // num58
-    let mut dy = owner.center.y + owner.gfx_off_y - center.y; // num59
-    // `:59790-59809` — the control offsets.
+    // `:60772-60773` — the target rides the owner's gfxOffY.
+    let mut dx = owner.center.x - center.x; // num60
+    let mut dy = owner.center.y + owner.gfx_off_y - center.y; // num61
+    // `:60774-60793` — the control offsets.
     if owner.control_left {
         dx -= 120.0;
     } else if owner.control_right {
@@ -873,14 +882,14 @@ fn wisp_arm(p: &mut Projectile, owner: &OwnerView, rng: &mut dyn DropRng) {
         }
         dy -= 60.0;
     }
-    let mut dist = (dx * dx + dy * dy).sqrt(); // num60
-    // `:59811-59815` — the long-range jump (no dust in the C#).
+    let mut dist = (dx * dx + dy * dy).sqrt(); // num62
+    // `:60795-60799` — the long-range jump (no dust in the C#).
     if dist > 1000.0 {
         p.pos.x += dx;
         p.pos.y += dy;
     }
     if p.local_ai[0] == 1.0 {
-        // `:59816-59871` — the flight state.
+        // `:60800-60855` — the flight state.
         if dist < 10.0
             && owner.vel.x.abs() + owner.vel.y.abs() < speed
             && (owner.vel.y == 0.0 || owner.mount_flying)
@@ -914,16 +923,38 @@ fn wisp_arm(p: &mut Projectile, owner: &OwnerView, rng: &mut dyn DropRng) {
         if p.frame > 9 {
             p.frame = 5;
         }
-        // `:59862-59869` — the two flight dusts
+        // `:60846-60853` — the two flight dusts
         // `Dust.NewDust(new Vector2(position.X + 3, position.Y + 4), 14, 14,
-        // 156)` (default speeds): each spends its six `NewDust` internals
-        // (`Dust.cs:177-180,182,197`) on the visible-dust stream (module doc).
+        // 156)` (default speeds): each rides the shared pooled `NewDust`
+        // port (`Dust.cs:76-263`) — the off-screen cull (`:102-108`), the
+        // pool-pressure bands (`:121-155`) and the six internals
+        // (`:177-180,182,197`) on the live pool; the returned slot gets
+        // `velocity *= 0.2`, `noGravity = true`, `scale = 1.25`
+        // (`:60849-60851`; the `shader` write is the pool's dropped field),
+        // sentinel slot 6000 mirroring `Main.dust[6000]`.
+        let mut d = crate::projectile_dust::ProjDust { pool: dust, ctx: dust_ctx, rng };
         for _ in 0..2 {
-            dust_new_dust_draws(rng, 14, 14);
+            let idx = d.new_dust(
+                world,
+                Vec2::new(p.pos.x + 3.0, p.pos.y + 4.0),
+                14,
+                14,
+                156,
+                0.0,
+                0.0,
+                0,
+                tr_core::particles::Color::default(),
+                1.0,
+            );
+            if let Some(slot) = d.pool.slots_mut().get_mut(idx) {
+                slot.velocity *= 0.2;
+                slot.no_gravity = true;
+                slot.scale = 1.25;
+            }
         }
         return;
     }
-    // `:59872-59947` — the idle state.
+    // `:60856-60931` — the idle state.
     if dist > 200.0 {
         p.local_ai[0] = 1.0;
     }
@@ -934,7 +965,7 @@ fn wisp_arm(p: &mut Projectile, owner: &OwnerView, rng: &mut dyn DropRng) {
     }
     p.sprite_direction = p.direction;
     if dist < 10.0 {
-        // `:59885-59897` — the snap. The `:59892` `position += velocity` is
+        // `:60869-60881` — the snap. The `:60876` `position += velocity` is
         // AI-internal (the wisp arm runs inside `AI()`, BEFORE the wet
         // machine) — it keeps the full velocity; only `UpdatePosition`'s
         // integrate reads `wetVelocity` (S1-P-i57: not a swap site).
@@ -948,13 +979,13 @@ fn wisp_arm(p: &mut Projectile, owner: &OwnerView, rng: &mut dyn DropRng) {
         }
         p.direction = -(owner.dir as i32);
     }
-    // `:59898-59900` — the normalization runs UNCONDITIONALLY, even at
+    // `:60882-60884` — the normalization runs UNCONDITIONALLY, even at
     // dist == 0 (the C# divides by zero → IEEE NaN/inf; the port keeps
     // the same f32 semantics, golden rule).
     let scale = speed / dist;
     dx *= scale;
     dy *= scale;
-    // `:59901-59932` — the steering with the 0.99 cross-zero damp.
+    // `:60885-60916` — the steering with the 0.99 cross-zero damp.
     if p.vel.x < dx {
         p.vel.x += accel;
         if p.vel.x < 0.0 {
@@ -992,31 +1023,38 @@ fn wisp_arm(p: &mut Projectile, owner: &OwnerView, rng: &mut dyn DropRng) {
     }
 }
 
-/// The 199 TikiSpirit arm (`Projectile.cs:59949-60091`): the (-2, -60)
+/// The 199 TikiSpirit arm (`Projectile.cs:60933-61079`): the (-2, -60)
 /// target offset, speed 4 → 10 / accel 0.1 → 0.2 beyond 350, the <4-px
 /// snap, the UNCONDITIONAL double-step (no accel gate), the facing pin
 /// (`direction = -owner.direction`, `spriteDirection = 1`), the
 /// dist ≥ 50 frame convergence (2 left / 6 right) vs the 0-7 direction
 /// cycle.
-fn tiki_arm(p: &mut Projectile, world: &World, owner: &OwnerView, rng: &mut dyn DropRng) {
-    let mut accel = 0.1f32; // num62
-    p.tile_collide = false; // :59952
+fn tiki_arm(
+    p: &mut Projectile,
+    world: &World,
+    owner: &OwnerView,
+    rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
+) {
+    let mut accel = 0.1f32; // num64
+    p.tile_collide = false; // :60936
     let center = p.pos + Vec2::new(p.w * 0.5, p.h * 0.5); // vector9
-    let mut dx = owner.center.x - center.x; // num64
-    let mut dy = owner.center.y - center.y - 60.0; // num65
-    dx -= 2.0; // :59957
-    let mut dist = (dx * dx + dy * dy).sqrt(); // num66
-    let mut speed = 4.0f32; // num67
-    let original_dist = dist; // num68
-    let teleport = dist > 2000.0; // flag20
-    grounded_reset(p, world, owner, dist, 200.0); // num63
+    let mut dx = owner.center.x - center.x; // num66
+    let mut dy = owner.center.y - center.y - 60.0; // num67
+    dx -= 2.0; // :60942
+    let mut dist = (dx * dx + dy * dy).sqrt(); // num68
+    let mut speed = 4.0f32; // num69
+    let original_dist = dist; // num70
+    let teleport = dist > 2000.0; // flag21
+    grounded_reset(p, world, owner, dist, 200.0); // num65
     if dist < 4.0 {
-        // `:59974-59979` — the snap.
+        // `:60960-60965` — the snap.
         p.vel.x = dx;
         p.vel.y = dy;
         accel = 0.0;
     } else {
-        // `:59980-59990`.
+        // `:60966-60976`.
         if dist > 350.0 {
             accel = 0.2;
             speed = 10.0;
@@ -1026,9 +1064,9 @@ fn tiki_arm(p: &mut Projectile, world: &World, owner: &OwnerView, rng: &mut dyn 
         dy *= scale;
     }
     if teleport {
-        teleport_to_owner(p, owner, rng); // dust type 2 (:59993)
+        teleport_to_owner(p, world, owner, rng, dust, dust_ctx, 2); // dust type 2 (:60979)
     }
-    // `:60007-60038` — the double-step is unconditional (no `num62 >
+    // `:60995-61026` — the double-step is unconditional (no `num64 >
     // 0.05` gate — the tiki doubles even at the 0.1 accel).
     if p.vel.x < dx {
         p.vel.x += accel;
@@ -1054,11 +1092,11 @@ fn tiki_arm(p: &mut Projectile, world: &World, owner: &OwnerView, rng: &mut dyn 
             p.vel.y -= accel;
         }
     }
-    // `:60039-60041` — the facing pin + the rotation.
+    // `:61027-61029` — the facing pin + the rotation.
     p.direction = -(owner.dir as i32);
     p.sprite_direction = 1;
     p.rot = p.vel.y * 0.05 * -(p.direction as f32);
-    // `:60042-60089` — the two frame machines.
+    // `:61030-61077` — the two frame machines.
     if original_dist >= 50.0 {
         p.frame_counter += 1;
         if p.frame_counter <= 6 {
@@ -1122,9 +1160,11 @@ mod tests {
         }
     }
 
-    /// One `Dust.NewDust`'s six unconditional internals (`Dust.cs:177-180,
+    /// One placed `Dust.NewDust`'s six internals (`Dust.cs:177-180,
     /// 182,197`): `Next(w-4)`, `Next(h-4)`, `Next(-20,21)` twice,
-    /// `Next(3)`, `Next(-20,21)` (width/height clamp to 5 first).
+    /// `Next(3)`, `Next(-20,21)` (width/height clamp to 5 first) — reached
+    /// only after the screen-rect cull (`:102-108`) and pressure bands
+    /// (`:121-155`) pass.
     fn new_dust_expected(width: i32, height: i32) -> Vec<String> {
         let w = width.max(5);
         let h = height.max(5);
@@ -1138,16 +1178,16 @@ mod tests {
         ]
     }
 
-    /// The 12-dust teleport stream (`:59179-59186` etc.): per dust two
-    /// `NextFloat` (SpeedX then SpeedY) followed by the six `NewDust`
-    /// internals — 8 draws × 12 = 96.
-    fn teleport_expected(width: i32, height: i32) -> Vec<String> {
-        let one = new_dust_expected(width, height);
-        let mut out = Vec::with_capacity(12 * 8);
+    /// The 12-dust teleport stream for an OFF-SCREEN pet — the normal
+    /// >2000-px case (`:60159-60161` etc.): `Dust.NewDust`'s screen-rect cull
+    /// (`Dust.cs:102-108`) returns 6000 BEFORE any internal draw, so per dust
+    /// only the two `NextFloat` speed arguments are consumed — 2 × 12 = 24.
+    /// A visible dust adds the six internals (`new_dust_expected`) -> 96.
+    fn teleport_expected(_width: i32, _height: i32) -> Vec<String> {
+        let mut out = Vec::with_capacity(12 * 2);
         for _ in 0..12 {
             out.push("float".to_string());
             out.push("float".to_string());
-            out.extend(one.iter().cloned());
         }
         out
     }

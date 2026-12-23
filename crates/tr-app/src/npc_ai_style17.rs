@@ -7,27 +7,27 @@
 //!
 //! TWO vanilla members:
 //! * Vulture 61 (`NPCID.cs` `Vulture = 61`, `SetDefaults`
-//!   `NPC.cs:9554-9566`: 36×36, dmg 15, def 4, 40 HP, kb 0.8,
+//!   `NPC.cs:9594-9606`: 36×36, dmg 15, def 4, 40 HP, kb 0.8,
 //!   NPCHit28/NPCDeath31, value 60);
-//! * Raven 301 (`Raven = 301`, `NPC.cs:12889-12901`: 36×26, dmg 12,
+//! * Raven 301 (`Raven = 301`, `NPC.cs:12929-12941`: 36×26, dmg 12,
 //!   def 2, 35 HP, kb 0.85, NPCHit1/NPCDeath1, value 50).
 //! Neither writes `noGravity` in `SetDefaults` — the ARM owns the flag
-//! (`:24024` true every tick, `:24027` false on the perched `ai[0] == 0`
+//! (`:24168` true every tick, `:24171` false on the perched `ai[0] == 0`
 //! tick). Both kinds exist (`NpcKind::Vulture` 61 / `NpcKind::Raven`
 //! 301, `npc/data.rs`) and W5 npc-wire claims this machine on the style
-//! axis (`npc.rs:9083` `17 => self.axis_style17(world, player)`, the
-//! adapter at `npc.rs:15006`), so this module is LIVE for both members.
+//! axis (`npc.rs:10128` `17 => self.axis_style17(world, player)`, the
+//! adapter at `npc.rs:18314`), so this module is LIVE for both members.
 //!
 //! ## The machine
 //!
-//! * `ai[0] == 0` — the perch (`:24025-24047`): `noGravity` drops for the
+//! * `ai[0] == 0` — the perch (`:24169-24191`): `noGravity` drops for the
 //!   tick, `TargetClosest()` runs, and the bird arms `ai[0] = 1` when it
 //!   is already moving (`vx != 0 || vy < 0 || (double)vy > 0.3` — the
 //!   0.3 compare is a DOUBLE promote) or when the player's box enters
 //!   the ±100-expanded own box (XNA `Rectangle.Intersects`, strict `<`)
 //!   or the bird is hurt (`life < lifeMax`); the box/hurt startle also
 //!   kicks `vy -= 6`.
-//! * `ai[0] != 0` and the target alive (`:24048-24137`) — the flight:
+//! * `ai[0] != 0` and the target alive (`:24192-24281`) — the flight:
 //!   the collideX/collideY half-bounces off `oldVelocity` with the ±2/±1
 //!   minimum-speed clamps, `TargetClosest()`, the ±3 X approach with the
 //!   sign-reversal double-add (0.1 + 0.1 over the far band, 0.1 + 0.05
@@ -35,7 +35,7 @@
 //!   TOP `position.Y` minus the bird's INTEGER half-height, dropped a
 //!   further 100 px when the integer-half centre X distance exceeds 50;
 //!   the 0.05 accel with the 0.01 sign-reversal extra and the ±3 caps.
-//! * the wet tail (`:24138-24150`) — ALWAYS runs (both states): a
+//! * the wet tail (`:24282-24294`) — ALWAYS runs (both states): a
 //!   positive vy damps ×0.95, then −0.5 buoyancy with the −4 floor, and
 //!   one more `TargetClosest()`.
 //!

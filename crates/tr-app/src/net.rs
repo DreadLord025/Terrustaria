@@ -4334,13 +4334,13 @@ pub struct MoonlordCountdown {
     pub countdown: i32,
 }
 
-/// `msg 112 SpecialFX`'s body (`NetMessage.cs:1424-1431`): `(byte)` effect
+/// `msg 112 SpecialFX`'s body (`NetMessage.cs:1454-1461`): `(byte)` effect
 /// kind, `(int)` x, `(int)` y, `(byte)` number4, `(short)` number5,
 /// `(byte)` number6. Kind 1 = tree-grow FX (number4 = treeHeight,
 /// number5 = passStyle, number6 = the shake flag — `WorldGen.cs:29375`,
 /// the shake variant `:63412`); kind 2 = fairy critter effects (number5 =
 /// `type - 583`, `NPC.cs:48584`). The reader tests number6 `== 1`
-/// (`MessageBuffer.cs:3822`) and relays kind 1 verbatim (`:3832`).
+/// (`MessageBuffer.cs:3924`) and relays kind 1 verbatim (`:3932-3935`).
 /// Server→client only — every send site is a `netMode == 2` arm; the
 /// reader's relay branch covers a host receiving one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -7482,7 +7482,7 @@ impl S2c {
                 }
                 w
             }
-            // `NetMessage.cs:1646-1649`: (byte)npc, (short)damage.
+            // `NetMessage.cs:1682-1685`: (byte)npc, (short)damage.
             Self::NpcDebuffDamage(d) => w.u8(d.npc).i16(d.damage),
             // `SendData` has no case 162 — the bare id is the whole frame.
             // `NetMessage.cs:1046-1053`: (short)npc, then the netMode == 2
@@ -7669,11 +7669,11 @@ impl S2c {
                 let w = t.text.clone().write_to(w);
                 w.i16(t.width_limit)
             }
-            // `NetMessage.cs:1403-1411`: (short)damage + float knockback +
+            // `NetMessage.cs:1433-1441`: (short)damage + float knockback +
             // (short)x/y/angle/ammo + (byte)owner.
-            // `NetMessage.cs:1383-1386`: the two NPC statics as raw ints,
+            // `NetMessage.cs:1413-1416`: the two NPC statics as raw ints,
             // MaxMoonLordCountdown first.
-            // `NetMessage.cs:1424-1431`: (byte)effect + (int)x + (int)y +
+            // `NetMessage.cs:1454-1461`: (byte)effect + (int)x + (int)y +
             // (byte)number4 + (short)number5 + (byte)number6.
             Self::SpecialFx(f) => w
                 .u8(f.effect)
@@ -7712,11 +7712,11 @@ impl S2c {
             // reuses the writer case).
             Self::UpdatePlayerLuckFactors(l) => l.write_to(w),
             // `NetMessage.cs:1572-1582`: the 2×3 grid, row-major (ushort)s.
-            // `NetMessage.cs:1595-1602`: (byte)source + (byte)variation +
+            // `NetMessage.cs:1631-1638`: (byte)source + (byte)variation +
             // the velocity floats + (int)x + (int)y (the relay reuses the
             // writer case).
             // `NetMessage.cs:1518-1520`: the raw (int) marker UniqueID.
-            // `NetMessage.cs:1595-1602`: (byte)source + (byte)variation +
+            // `NetMessage.cs:1631-1638`: (byte)source + (byte)variation +
             // the velocity floats + (int)x + (int)y.
             Self::LucyPopup(l) => w
                 .u8(l.source)
@@ -7743,14 +7743,14 @@ impl S2c {
             // answer's string + (int) variation.
             // `NetMessage.cs:1321-1326`: (short)npc, (int)value, float x, y
             // — the host relay carries the accumulated extraValue.
-            // `NetMessage.cs:1639-1642`: (byte)number, (short)number2 (the
+            // `NetMessage.cs:1675-1678`: (byte)number, (short)number2 (the
             // relay reuses the writer case).
             // `NetMessage.cs:1646-1649`: (byte)npc, (short)damage.
             // No writer arm — bodyless (`MessageBuffer.cs:937` TrySendData(129)).
             Self::FinishedConnecting => w,
-            // `NetMessage.cs:1587-1590`: (byte)player + bool.
+            // `NetMessage.cs:1620-1626`: (byte)player + bool.
             Self::CountsAsHost(c) => w.u8(c.player_id).bool(c.counts_as_host),
-            // `NetMessage.cs:1611-1623`: (byte)kind + the kind's tail.
+            // `NetMessage.cs:1647-1659`: (byte)kind + the kind's tail.
             Self::ShimmerAction(a) => match *a {
                 ShimmerAction::Effect { x, y } => w.u8(0).f32(x).f32(y),
                 ShimmerAction::CoinLuck { x, y, amount } => {
@@ -7758,9 +7758,9 @@ impl S2c {
                 }
                 ShimmerAction::Unknown(k) => w.u8(k),
             },
-            // `NetMessage.cs:1643-1645`: (byte)player only.
+            // `NetMessage.cs:1679-1681`: (byte)player only.
             Self::ItemUseSound { player_id } => w.u8(*player_id),
-            // `NetMessage.cs:1666-1672`: (short)slot + Vector2 position.
+            // `NetMessage.cs:1702-1708`: (short)slot + Vector2 position.
             Self::ItemPosition(p) => w.i16(p.slot).f32(p.x).f32(p.y),
             // `NetMessage.cs:1458-1474` — the shared doll writer (the relay
             // re-derives the tail from the live doll, `MessageBuffer.cs:3938`).
@@ -8461,9 +8461,9 @@ impl S2c {
                 ammo: r.i16()?,
                 owner: r.u8()?,
             }),
-            // `MessageBuffer.cs:3817-3822` — byte effect, int x/y, byte b4,
+            // `MessageBuffer.cs:3917-3924` — byte effect, int x/y, byte b4,
             // short s5, byte b6.
-            // `MessageBuffer.cs:3394-3441`: int id + byte kind; 255 removes
+            // `MessageBuffer.cs:3486-3516`: int id + byte kind; 255 removes
             // and reads nothing else. The metadata gate tests the READ byte
             // (`num247 < 0`) — a byte is never negative, so the tail is dead
             // here even when the writer sent it (`emote < 0`); the port keeps
@@ -21761,7 +21761,7 @@ pub enum ShimmerAction {
     Unknown(u8),
 }
 
-/// `msg 160 ItemPosition`'s body (`NetMessage.cs:1666-1672`): the item
+/// `msg 160 ItemPosition`'s body (`NetMessage.cs:1702-1708`): the item
 /// slot `(short)` then `WriteVector2(worldItem.position)`. The reader
 /// (`MessageBuffer.cs:4466-4468`) snaps `Main.item[slot].position` when
 /// `netMode != 2` — the section-sweep position correction, no velocity.

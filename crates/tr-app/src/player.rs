@@ -15876,6 +15876,11 @@ impl Player {
         // `manaSick = false` (the buff-94 arm below re-arms per tick);
         // `manaHeat = 1f` (no use-path writer exists — the star-pickup lane
         // is unported, `potions.rs`'s tail note).
+        // c13210 — `Player.cs:24808-24840` reads the PREVIOUS tick's
+        // `manaHeat` (ResetEffects clears it to 1f at `:18694` right below;
+        // UpdateBuffs `:25747` re-adds the buff-396 bonus afterwards), so the
+        // ambient dust is queued before the clear.
+        self.mana_heat_ambient();
         self.mana_sick = false;
         self.mana_heat = 1.0;
         // W4-f12 — the orb-scan / ice-barrier `ResetEffects` clears: the
@@ -17010,7 +17015,8 @@ impl Player {
         // grant). All queue dust for the drain (`UpdatePlayers` stream).
         // c13209: UpdateSocialShadow/UpdateTeleportVisuals run BEFORE the eye.
         self.update_hair_dye_dust();
-        self.mana_heat_ambient();
+        // mana_heat_ambient runs before the ResetEffects `mana_heat = 1.0`
+        // clear above (c13210, `Player.cs:24808` before `:25672`).
         self.update_social_shadow();
         self.update_teleport_visuals();
         if self.yoraiz0r_eye > 0 {
@@ -26058,8 +26064,11 @@ impl Player {
         {
             return false;
         }
-        // `:22842` — the hooks go before the probe.
+        // `:22842` — the hooks go before the probe: `RemoveAllGrapplingHooks`
+        // clears `grappling[0]`/`grapCount` synchronously (`:33885-33886`), so
+        // the same-tick `grappling_active` readers see the player detached.
         self.release_grappling_hooks = true;
+        self.grappling_active = false;
         let mut position = Vec2::new(
             center.x - WIDTH as f32 * 0.5,
             center.y - self.height as f32 * 0.5,
@@ -26086,11 +26095,10 @@ impl Player {
         if collides_rect(world, position.x, position.y, WIDTH as f32, height - 20.0) {
             return false;
         }
-        // `:22851-22854` — the position, the rotation and the mount.
+        // `:22851-22854` — the position, the rotation and the mount. C# writes
+        // only `position` here (`oldPosition`/`PlayerLastPosition` untouched).
         self.x = position.x;
         self.y = position.y;
-        self.prev_x = position.x;
-        self.prev_y = position.y;
         self.cart_mounted = true;
         self.set_mount(self.cart_mount, self.wet);
         // `:22855` — the wheel-sparks burst (25 sparks). The C# passes
@@ -26115,7 +26123,7 @@ impl Player {
         &mut self,
         world: &World,
         hooks: &[(u16, Vec2, f32)],
-        input: PlayerInput,
+        _input: PlayerInput,
         item_in_use: bool,
     ) {
         // `:22782-22785` — `grappling[0] < 0` returns. The caller hands the
@@ -26129,9 +26137,6 @@ impl Player {
         self.stop_petting_animal();
         self.sit_up();
         self.stop_sleeping();
-        // `Player.cs:36832` (PlayerFrame's grappling arm): the jump visuals
-        // cancel while hooked.
-        self.cancel_all_jump_visual_effects(true);
         // `:22787-22790` — a mount not in the `MountID.Sets.CanUseHooks` set
         // ({54, 57-60}) dismounts while the hooks are out.
         if self.mount.is_active() && !crate::mount::can_use_hooks(self.mount.kind()) {
@@ -26153,7 +26158,8 @@ impl Player {
         // `base.wet` is WetCollision (any liquid), so the port uses the union.
         let flag = Vec2::new(self.vx, self.vy).length() < 2.0;
         let any_wet = self.wet || self.lava_wet || self.honey_wet || self.shimmer_wet;
-        let flag2 = any_wet && self.vy > -0.02 && self.vy < 0.02;
+        let vy64 = self.vy as f64;
+        let flag2 = any_wet && vy64 > -0.02 && vy64 < 0.02;
         // `:22796-22799` — the wing frame zeroes when nearly still / floating /
         // grounded (visual; the port keeps the field current).
         if (flag2 | flag) || self.vy == 0.0 {
@@ -26194,7 +26200,12 @@ impl Player {
         let pull = crate::grapple::grapple_pull(
             hooks,
             Vec2::new(self.x + self.width * 0.5, self.y + self.height * 0.5),
-            crate::grapple::steering_stick(input.left, input.right, input.up, input.down),
+            crate::grapple::steering_stick(
+                self.control_left,
+                self.control_right,
+                self.control_up,
+                self.control_down,
+            ),
         );
         // c1352 — `GetGrapplingForces` (`:22989-22994`): when `num3 == 0` (no
         // attached non-NaN hook) the helper sets `preferedPlayerVelocity*` to
@@ -26244,18 +26255,18 @@ impl Player {
             }
         }
 
-        // `:22875-22906`: the jump-off.
-        if input.jump {
+        // `:22875-22906`: the jump-off reads the post-Confused `control*` fields.
+        if self.control_jump {
             if self.release_jump {
                 // `:22879` — `flag4 = flag2 | flag` (the PRE-pull reads above).
                 let mut flag4 = flag2 | flag;
                 // `:22880-22883` — holding DOWN cancels the stationary jump.
-                if input.down {
+                if self.control_down {
                     flag4 = false;
                 }
                 // `:22884-22887` — a grounded down-pull cancels it unless UP is
                 // held (`!controlUp`, NOT `!controlJump`).
-                if flag3 && !input.up {
+                if flag3 && !self.control_up {
                     flag4 = false;
                 }
                 if flag4 {
@@ -41535,6 +41546,7 @@ mod tests {
         assert_eq!(p.mount.kind(), 13, "the wooden minecart (:22843)");
         // The hooks go before the probe (:22842).
         assert!(p.release_grappling_hooks);
+        assert!(!p.grappling_active, "RemoveAllGrapplingHooks clears same-tick");
         // The player snapped onto the rail (the magnet rides the rail
         // surface, so the body sits above it).
         assert!(p.y < 30.0 * 16.0, "the snapped y: {}", p.y);

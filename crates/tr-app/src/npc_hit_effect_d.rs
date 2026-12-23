@@ -4012,7 +4012,7 @@ fn witch_doctor_death(
 /// The 229 Pirate death (`NPC.cs:89266-89300`, sites 550-554): the
 /// SHIMMER branch returns early with the 50x dust-180 burst (velocity
 /// args = base.velocity, post Г—2 + noGravity + scale pinned 1.4,
-/// `:88129-88138`) and NO gores; the normal branch runs the 50x dust-5
+/// `:89278-89286`) and NO gores; the normal branch runs the 50x dust-5
 /// burst at (2.5В·hd, в€’2.5), then the altTexture-gated head 328
 /// (`NPC.cs:89292-89295` вЂ” skipped when `party_hat` sets altTexture 1) +
 /// 329x2 at +20 Y + 330x2 at +34 Y, scale 1f.
@@ -4032,7 +4032,7 @@ fn pirate_death(
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     if shimmer {
-        // `:88131-88137` вЂ” the dust-180 sparkle burst + return (no gores).
+        // `:89280-89285` вЂ” the dust-180 sparkle burst + return (no gores).
         if !crate::npc_death_dust::dust_lane_owns(npc_type) {
             for _ in 0..50 {
                 let idx = dust.new_dust(
@@ -4047,7 +4047,7 @@ fn pirate_death(
         }
         return;
     }
-    // `:88140-88143` вЂ” the 50x dust-5 burst at the wider velocity.
+    // `:89288-89291` вЂ” the 50x dust-5 burst at the wider velocity.
     if !crate::npc_death_dust::dust_lane_owns(npc_type) {
         for _ in 0..50 {
             dust.new_dust(
@@ -4057,15 +4057,15 @@ fn pirate_death(
         }
     }
     let vel = Vec2::new(npc.vx, npc.vy);
-    // `:88144-88147` — the head, gated on `altTexture == 0`
+    // `:89292-89295` — the head, gated on `altTexture == 0`
     // (`NPC.cs:89292-89295`): a town party sets altTexture 1.
     if !party_hat {
-        gore.new_gore(rng, world, pos, vel, 328, 1.0); // :88146
+        gore.new_gore(rng, world, pos, vel, 328, 1.0); // :89294
     }
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 329, 1.0); // :88148
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 329, 1.0); // :88149
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 330, 1.0); // :88150
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 330, 1.0); // :88151
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 329, 1.0); // :89296
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 329, 1.0); // :89297
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 330, 1.0); // :89298
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 330, 1.0); // :89299
 }
 
 /// The 142 Santa Claus death (`NPC.cs:89301-89323`, sites 555-559): the
@@ -4084,7 +4084,7 @@ fn santa_death(
     hit_direction: f32,
     party_hat: bool,
 ) {
-    // `:88163-88166` вЂ” the 50x dust-5 burst at the wider velocity.
+    // `:89311-89314` вЂ” the 50x dust-5 burst at the wider velocity.
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     if !crate::npc_death_dust::dust_lane_owns(npc_type) {
@@ -4098,17 +4098,17 @@ fn santa_death(
     let shimmer =
         npc.variation_index == 1 && crate::npc_ai_town::shimmer_town_transform(npc_type);
     let vel = Vec2::new(npc.vx, npc.vy);
-    // `:88167-88170` — the head, gated on `altTexture == 0`
+    // `:89315-89318` — the head, gated on `altTexture == 0`
     // (`NPC.cs:89315-89318`): a town party sets altTexture 1.
     if !party_hat {
-        gore.new_gore(rng, world, pos, vel, if shimmer { 1338 } else { 157 }, 1.0); // :88169
+        gore.new_gore(rng, world, pos, vel, if shimmer { 1338 } else { 157 }, 1.0); // :89317
     }
     let mid = if shimmer { 1340 } else { 158 };
     let legs = if shimmer { 1341 } else { 159 };
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, mid, 1.0); // :88171
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, mid, 1.0); // :88172
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, 1.0); // :88173
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, 1.0); // :88174
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, mid, 1.0); // :89319
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, mid, 1.0); // :89320
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, 1.0); // :89321
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, 1.0); // :89322
 }
 
 /// The 178 Steampunker death (`NPC.cs:89324-89345`, sites 560-563): the
@@ -4128,7 +4128,7 @@ fn steampunker_death(
     hit_direction: f32,
     party_hat: bool,
 ) {
-    // `:88186-88189` вЂ” the 50x dust-5 burst at the wider velocity.
+    // `:89334-89337` вЂ” the 50x dust-5 burst at the wider velocity.
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     if !crate::npc_death_dust::dust_lane_owns(npc_type) {
@@ -4142,16 +4142,16 @@ fn steampunker_death(
     let shimmer =
         npc.variation_index == 1 && crate::npc_ai_town::shimmer_town_transform(npc_type);
     let vel = Vec2::new(npc.vx, npc.vy);
-    // `:88190-88193` — the head, gated on `altTexture == 0`
+    // `:89338-89341` — the head, gated on `altTexture == 0`
     // (`NPC.cs:89338-89341`): a town party sets altTexture 1.
     if !party_hat {
-        gore.new_gore(rng, world, pos, vel, if shimmer { 1348 } else { 231 }, 1.0); // :88192
+        gore.new_gore(rng, world, pos, vel, if shimmer { 1348 } else { 231 }, 1.0); // :89340
     }
     let mid = if shimmer { 1349 } else { 232 };
     let legs = if shimmer { 1350 } else { 233 };
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, mid, 1.0); // :88194
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, mid, 1.0); // :88195
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, 1.0); // :88196
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, mid, 1.0); // :89342
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, mid, 1.0); // :89343
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, 1.0); // :89344
 }
 
 /// The 353/354 Stylist death (`NPC.cs:89346-89369`, sites 564-569): the
@@ -4172,7 +4172,7 @@ fn stylist_death(
     hit_direction: f32,
     party_hat: bool,
 ) {
-    // `:88208-88211` вЂ” the 50x dust-5 burst at the wider velocity.
+    // `:89356-89359` вЂ” the 50x dust-5 burst at the wider velocity.
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     if !crate::npc_death_dust::dust_lane_owns(npc_type) {
@@ -4186,17 +4186,17 @@ fn stylist_death(
     let shimmer =
         npc.variation_index == 1 && crate::npc_ai_town::shimmer_town_transform(npc_type);
     let vel = Vec2::new(npc.vx, npc.vy);
-    // `:88212-88215` — the head, gated on `altTexture == 0`
+    // `:89360-89363` — the head, gated on `altTexture == 0`
     // (`NPC.cs:89360-89363`): a town party sets altTexture 1. The second
     // slot 543/1352 is ungated (C# `:89364`).
     if !party_hat {
-        gore.new_gore(rng, world, pos, vel, if shimmer { 1351 } else { 544 }, 1.0); // :88214
+        gore.new_gore(rng, world, pos, vel, if shimmer { 1351 } else { 544 }, 1.0); // :89362
     }
-    gore.new_gore(rng, world, pos, vel, if shimmer { 1352 } else { 543 }, 1.0); // :88216
+    gore.new_gore(rng, world, pos, vel, if shimmer { 1352 } else { 543 }, 1.0); // :89364
     let mid = if shimmer { 1353 } else { 546 };
     let legs = if shimmer { 1354 } else { 545 };
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, mid, 1.0); // :88217
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, mid, 1.0); // :88218
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, mid, 1.0); // :89365
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, mid, 1.0); // :89366
     gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, 1.0); // :88219
     gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, 1.0); // :88220
 }

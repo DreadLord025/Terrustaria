@@ -451,15 +451,15 @@ impl LaneSpawn {
     }
 }
 
-/// `DD2Event.Difficulty_1_SpawnMonsterFromGate` (`DD2Event.cs:1011-1105`)
+/// `DD2Event.Difficulty_1_SpawnMonsterFromGate` (`DD2Event.cs:1013-1106`)
 /// — the wave's spawn pick: the per-wave `switch (waveNumber)` with its
 /// concurrent-live caps and the `Main.rand.Next(N)` rolls.
 ///
 /// `count(type)` stands for `NPC.CountNPCS(type)`, `kill`/`required` for
 /// `GetInvasionStatus`'s pair, `rng01` for `Main.rand.NextDouble` (the
-/// port's rolls read `< 1/N` where the C# reads `Next(N) == 0`). Only the
-/// single-player caps carry over: the C#'s `ActivePlayersCount` loop
-/// (`:1025-1030`) scales them by 1.3 per extra player.
+/// port's rolls read `< 1/N` where the C# reads `Next(N) == 0`). The
+/// `ActivePlayersCount` loop (`:1032-1037`) scales the caps by 1.3 per
+/// extra active player (`active_players` = 1 + remote peers).
 pub fn lane_spawn_roll_d1(
     wave: i32,
     count: &dyn Fn(u16) -> i32,
@@ -467,16 +467,23 @@ pub fn lane_spawn_roll_d1(
     required: i32,
     left_gate: bool,
     rng01: impl Fn() -> f32,
+    active_players: i32,
 ) -> LaneSpawn {
-    let goblin_cap = 50;
-    let jav_cap = if wave > 4 {
+    let mut goblin_cap = 50;
+    let mut jav_cap = if wave > 4 {
         12
     } else if wave > 3 {
         8
     } else {
         6
     };
-    let wyv_cap = if wave > 4 { 8 } else { 6 };
+    let mut wyv_cap = if wave > 4 { 8 } else { 6 };
+    // `DD2Event.cs:1032-1037`: `(int)((double)num * 1.3)` per extra player.
+    for _ in 1..active_players {
+        goblin_cap = (goblin_cap as f64 * 1.3) as i32;
+        jav_cap = (jav_cap as f64 * 1.3) as i32;
+        wyv_cap = (wyv_cap as f64 * 1.3) as i32;
+    }
     let alive_goblins = count(552) + count(555);
     match wave {
         1 => {

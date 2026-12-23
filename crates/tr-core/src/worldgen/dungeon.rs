@@ -119,7 +119,7 @@ impl DungeonColor {
     }
 
     /// `genVars.windowPlatformItemTypes` (:71/81/91) — the one-item array
-    /// `GetCurrentDungeonStyle` copies (`DungeonGenerationStyles.cs:106`).
+    /// `GetCurrentDungeonStyle` copies (`DungeonGenerationStyles.cs:691`).
     pub fn window_platform_items(self) -> &'static [i32] {
         match self {
             DungeonColor::Blue => &[1386],
@@ -281,7 +281,7 @@ fn pregen_entrance_settings(
 /// The `SetupDungeonGenVarVariables` product (`DungeonCrawler.cs:54-213`): the
 /// colour triple roll (+ the drunk wall re-roll) and the entrance-type loop
 /// with its pregen `RandomSeed`. dungeon_2413: the C# runs this setup at the
-/// head of the Dunes pass on `WorldGen.genRand` (`WorldGen.cs:11519`, before
+/// head of the Dunes pass on `WorldGen.genRand` (`WorldGen.cs:11553`/`:11557`, before
 /// the `Count` roll), NOT on the Dungeon pass stream — the four draws used to
 /// live in [`generate_dungeon`], so the Dunes pass now rolls this once and
 /// publishes it for the crawler to read.
@@ -363,7 +363,8 @@ impl HallSeed {
     /// Wrap the pass's own stream directly — `DungeonCrawler.cs:361`
     /// `UnifiedRandom genRand = WorldGen.genRand`. The dungeon is a vanilla
     /// `GenPass`, so `WorldGen.genRand` is the pass's fresh
-    /// `UnifiedRandom(worldSeed)` (`WorldGenerator.cs:497`) continued through
+    /// `UnifiedRandom(worldSeed)` (`WorldGenerator.cs:499`, `WorldGen.cs:4349`)
+    /// continued through
     /// every setup / layout / entrance / feature draw. Do **not** bootstrap it
     /// from a single `Next()` word (`pipeline.rs`'s old
     /// `HallSeed::new(pass_rng().next_u32())`): that burned one u32 and then

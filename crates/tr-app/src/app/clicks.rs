@@ -1461,7 +1461,10 @@ impl App {
         // button (`:42735-42752`) both set `mouseInterface` on hover — but the
         // whole button block sits inside `if (reforgeItem.type > 0)`
         // (`Main.cs:42677`), so an EMPTY slot leaves the Apply button inert.
+        // `Main.cs:42767` / `:42735`: both hit boxes carry
+        // `&& !PlayerInput.IgnoreMouseInterface`.
         if self.in_reforge_menu
+            && !self.ignoring_mouse_interface()
             && (ui::inventory::reforge_slot_hit(self.hud_pointer(), cell)
                 || (self.reforge_slot.kind != 0
                     && ui::inventory::reforge_button_hit(self.hud_pointer())))
@@ -2612,10 +2615,15 @@ impl App {
         let Some(player) = self.player.as_ref() else {
             return true;
         };
-        let range_acc = player.equipped[3..10]
-            .iter()
-            .any(|&k| matches!(k, 2215 | 3061 | 5126));
-        let toolbox = player.equipped[3..10].contains(&1923);
+        // `Player.cs:13029-13035`: the accessory loop only runs
+        // `ApplyEquipFunctional` on `IsItemSlotUnlockedAndUsable` slots
+        // (slot 8 needs the Demon Heart + expert, slot 9 master; c1792).
+        let range_acc = (3..10).any(|i| {
+            player.is_item_slot_unlocked_and_usable(i)
+                && matches!(player.equipped[i], 2215 | 3061 | 5126)
+        });
+        let toolbox = (3..10)
+            .any(|i| player.is_item_slot_unlocked_and_usable(i) && player.equipped[i] == 1923);
         let reach = craft::tile_reach(
             range_acc,
             toolbox,
@@ -3134,10 +3142,14 @@ impl App {
         // 5126 shares `equippedAnyTileRangeAcc` with 2215/3061
         // (`Player.cs:15387-15392`) — the cursor stack is not consulted. This
         // mirrors the draw path (`app/frame/draw.rs:6304-6313`).
-        let range_acc = player.equipped[3..10]
-            .iter()
-            .any(|&k| matches!(k, 2215 | 3061 | 5126));
-        let toolbox = player.equipped[3..10].contains(&1923);
+        // `Player.cs:13029-13035`: only `IsItemSlotUnlockedAndUsable` slots
+        // get `ApplyEquipFunctional` (c1792).
+        let range_acc = (3..10).any(|i| {
+            player.is_item_slot_unlocked_and_usable(i)
+                && matches!(player.equipped[i], 2215 | 3061 | 5126)
+        });
+        let toolbox = (3..10)
+            .any(|i| player.is_item_slot_unlocked_and_usable(i) && player.equipped[i] == 1923);
         let reach = craft::tile_reach(
             range_acc,
             toolbox,
@@ -3190,7 +3202,9 @@ impl App {
             &adj,
             &zones,
             None,
-            None,
+            // `Recipe.cs:235-241`: a non-air `Main.guideItem` replaces the
+            // whole list; `Some(0)` is air and takes the normal scan (c1797).
+            Some(self.guide_item.kind),
             &gates,
         );
         // `NewCraftingUI.UpdateContents` (`NewCraftingUI.cs:589-617`): the
@@ -5885,9 +5899,12 @@ impl App {
                     }
                     // `SoundEngine.PlaySound(12)` (`Main.cs:41438`).
                     self.audio.play_menu("Menu_Tick");
-                    // `SendData(4)` in MP — the player-info packet is not ported
-                    // for this field (`net.rs`'s `hide_visible_accessory` is a
-                    // decode-only `u16`), so the flip stays local (ANALYSIS).
+                    // `NetMessage.SendData(4, -1, -1, null, myPlayer)` under
+                    // `netMode == 1` (`Main.cs:42532-42535`): `4 PlayerInfo`
+                    // already carries `hide_visible_accessory`
+                    // (`own_player_info`); single-player and host are no-ops,
+                    // like the misc-tick sends (`:41250-41253`).
+                    self.send_player_info();
                     return;
                 }
             }
@@ -5933,14 +5950,23 @@ impl App {
                         if let Some(p) = self.player.as_mut() {
                             p.team = i;
                         }
-                        // `:42765-42770`: `SendData(157)` in MP, else the
-                        // team-based-spawns respawn in SP (`teamBasedSpawnsSeed`
-                        // is not ported — no team spawn seeds yet). W4-c28:
-                        // the send DECISION rides the team set; the `157` id
-                        // parks until d97's `TEAM_CHANGE_FROM_UI` codec merges
-                        // (a `45` stand-in would skip the `b == 157` team-spawn
-                        // tail — not faithful). The host apply is g49's lane.
+                        // `Main.cs:43897-43904`: `SendData(157)` when
+                        // `netMode != 0`, else with the team-based-spawns seed
+                        // the single-player `Spawn(TeamSwap)`. `send_team_change`
+                        // owns the send decision (`157`); the SP respawn is the
+                        // same local Player.Spawn seam the `158 ExtraSpawnLoaded`
+                        // arm runs (`spawn_recall`, `Player.cs:37882-38058`:
+                        // team-anchor position pick, velocity/fall reset,
+                        // `SetTalkNPC(-1)`, immuneTime = 60).
                         self.send_team_change(i as u8);
+                        if matches!(self.net, NetRole::Off)
+                            && self
+                                .world
+                                .micro_seeds
+                                .contains(tr_core::seeds::MicroSeedFlags::TEAM_BASED_SPAWNS)
+                        {
+                            crate::recall_teleport::spawn_recall(self);
+                        }
                     }
                     None => {}
                 }

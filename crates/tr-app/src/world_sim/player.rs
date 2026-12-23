@@ -2080,6 +2080,9 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 // run in the `Main.myPlayer` block BEFORE the `dead` early
                 // return, so a dead local player still drops a stale minion
                 // rest/attack target.
+                // `Player.cs:16875-16878`: `UpdateBiomes`' dead arm re-arms
+                // the funkytown cooldown on every dead tick.
+                p.funkytown_achievement_check_cooldown = 100;
                 p.update_minion_target(&app.npcs);
                 // `Player.KillMe`: `_localMinionRespawner.CollectMinionsFor(this)`
                 // (`Player.cs:39192-39195`, `MinionRespawner.cs:14-26`) — the

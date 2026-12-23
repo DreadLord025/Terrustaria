@@ -621,32 +621,43 @@ fn talk_pose_extra1(s: &mut FrameState, i: &FrameInput, num60: u32) {
             n.saturating_sub(5)
         } else if counter < 216.0 {
             0
+        } else if counter == 216.0 && i.env.net_mode != 1 {
+            // `:70130` — the emote arm (`num94 = 70`): num92 stays 0.
+            0
         } else if counter < 286.0 {
             if counter % 12.0 < 6.0 { n.saturating_sub(2) } else { 0 }
         } else if counter < 320.0 {
             0
-        } else if counter < 420.0 {
-            if counter % 16.0 < 8.0 { n.saturating_sub(2) } else { 0 }
+        } else if counter != 320.0 || i.env.net_mode == 1 {
+            // `:70142` — a client's 320 falls in here (`320 % 16 = 0`).
+            if counter < 420.0 && counter % 16.0 < 8.0 { n.saturating_sub(2) } else { 0 }
         } else {
+            // `:70146` — the emote arm (`num94 = 100`): num92 stays 0.
             0
         }
     } else {
         // `:70150-70176` — num93 (the listener's table).
         if counter < 70.0 {
             0
-        } else if counter < 160.0 {
-            if counter % 16.0 < 8.0 { n.saturating_sub(2) } else { 0 }
-        } else if counter < 166.0 {
-            n.saturating_sub(5)
-        } else if counter < 186.0 {
-            n.saturating_sub(4)
-        } else if counter < 200.0 {
-            n.saturating_sub(5)
-        } else if counter < 320.0 {
-            0
-        } else if counter < 326.0 {
-            n.saturating_sub(1)
+        } else if counter != 70.0 || i.env.net_mode == 1 {
+            // `:70154` — a client's 70 falls in here (`70 % 16 = 6`).
+            if counter < 160.0 {
+                if counter % 16.0 < 8.0 { n.saturating_sub(2) } else { 0 }
+            } else if counter < 166.0 {
+                n.saturating_sub(5)
+            } else if counter < 186.0 {
+                n.saturating_sub(4)
+            } else if counter < 200.0 {
+                n.saturating_sub(5)
+            } else if counter < 320.0 {
+                0
+            } else if counter < 326.0 {
+                n.saturating_sub(1)
+            } else {
+                0
+            }
         } else {
+            // `:70175` — the emote arm (`num95 = 90`): num93 stays 0.
             0
         }
     };
@@ -845,7 +856,7 @@ mod tests {
         i.ai[0] = 3.0;
         let mut s = FrameState::default();
         let mut rows = Vec::new();
-        for _ in 0..61 {
+        for _ in 0..321 {
             find_frame_extra1(FindFrameExtra1Kind::SantaClaus, &mut s, &i);
             rows.push(s.row);
         }
@@ -853,6 +864,8 @@ mod tests {
         assert_eq!(rows[15], 17, "counter 16..45 → num60-4");
         assert_eq!(rows[45], 16, "counter 46..59 → num60-5");
         assert_eq!(rows[60], 0, "counter 60..215 → row 0");
+        assert_eq!(rows[215], 0, "SP counter 216 is the emote arm (`:70130`) → row 0");
+        assert_eq!(rows[319], 0, "SP counter 320 is the emote arm (`:70146`) → row 0");
 
         // Listener (ai[0] == 4): the <70 idle then the 16-tick flicker.
         let mut i = input(0.0, 0.0);
@@ -864,9 +877,14 @@ mod tests {
             rows.push(s.row);
         }
         assert_eq!(rows[68], 0, "the <70 band");
-        assert_eq!(rows[69], 19, "70..159, 70 % 16 = 6 → num60-2");
+        assert_eq!(rows[69], 0, "SP counter 70 is the emote arm (`:70154`) → row 0");
         assert_eq!(rows[75], 0, "76 % 16 = 12 → row 0");
         assert_eq!(rows[79], 19, "80 % 16 = 0 → num60-2");
+        // A client (netMode == 1) falls into the flicker at 70.
+        let mut ic = i;
+        ic.env.net_mode = 1;
+        let client_rows = rows_over(FindFrameExtra1Kind::SantaClaus, ic, 71);
+        assert_eq!(client_rows[69], 19, "client counter 70 % 16 = 6 → num60-2");
 
         // The `:70098-70104` out-of-band reset.
         let mut s = FrameState { row: 5, counter: 2.0, ..Default::default() };

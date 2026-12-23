@@ -1,13 +1,14 @@
-//! `Main.oldDrawWater`'s ambient-lava scan (`Main.cs:57615-57634` + the
-//! `:57932-57936` store) — the RETRO liquid path's `Main.ambientLava*`
+//! `Main.oldDrawWater`'s ambient-lava scan (`Main.cs:59226-59246` + the
+//! `:59558-59564` store) — the RETRO liquid path's `Main.ambientLava*`
 //! writer. `Main.DrawLiquid` routes `!Lighting.NotRetro` (Retro/Trippy,
-//! `Lighting.cs:63-73`) to `oldDrawWater` (`Main.cs:57519-57522`); its lava
+//! `Lighting.cs:63-73`) to `oldDrawWater` (`Main.cs:59126-59132`); its lava
 //! arm sums the near-screen radial strength of every lit, uncovered lava
 //! cell and tracks the per-axis nearest cell. The port's liquid passes are
 //! the `LiquidRenderer` path in every mode, so the DRAW halves of
-//! `oldDrawWater` stay unported — this scan is the one piece with an
-//! observable consumer (`Main.Ambience`'s lavafall arm reads the triple,
-//! `Main.cs:13488-13497`) and rides the retro modes only (W4-g73 closeout).
+//! `oldDrawWater` (`Main.cs:59163-59565`) stay unported — this scan is the
+//! one piece with an observable consumer (`Main.Ambience`'s lavafall arm
+//! reads the triple, `Main.cs:13761-13770`) and rides the retro modes only
+//! (W4-g73 closeout).
 
 use crate::tile::LiquidKind;
 use crate::tiledata as td;
@@ -22,63 +23,68 @@ fn brightness(light: &LightMap, x: i32, y: i32) -> f32 {
     GLOBAL_BRIGHTNESS * (c[0] + c[1] + c[2]) / 3.0
 }
 
-/// The ambient-lava half of `Main.oldDrawWater` (`Main.cs:57553-57634` +
-/// `:57932-57936`). Returns the `Main.ambientLavaStrength/X/Y` triple in the
+/// The ambient-lava half of `Main.oldDrawWater` (`Main.cs:59220-59248` +
+/// `:59558-59564`). Returns the `Main.ambientLavaStrength/X/Y` triple in the
 /// port's `(strength, x, y)` shape; the empty scan returns the C# init
-/// `(0, -1, -1)` (`:57555-57559`).
+/// `(0, -1, -1)` (`:59165-59169`).
 ///
 /// `drew_lava` is `Main.drewLava` at entry — `DrawWaters` resets it false
-/// (`Main.cs:57472`) before the pass sequence, and the last (non-waterOnly)
-/// pass stores the triple only while it is still false (`:57932`), then
-/// sets it true (`:57938`). The caller keeps that flag across the passes.
+/// (`Main.cs:59081`) before the pass sequence, and the last (non-waterOnly)
+/// pass stores the triple only while it is still false (`:59558`), then
+/// sets it true (`:59564`). The caller keeps that flag across the passes.
 ///
 /// `draw_to_screen` is `Main.drawToScreen` (`Main.cs:63436-63443`), which is
 /// `Lighting.UpdateEveryFrame` (`Lighting.cs:77-87`): true only while
 /// `!RenderTargetsRequired`, i.e. `GameViewMatrix...M11 == 1`
 /// (`Main.cs:2784-2793`). It selects the C# `vector` (`Main.cs:59170-59174`):
-/// `(0, 0)` on the direct-to-screen path, else `(offScreenRange, offScreenRange)`.
+/// `(0, 0)` on the direct-to-screen path, else `(offScreenRange, offScreenRange)`,
+/// where `off_screen_range` is the live `Main.offScreenRange` that `InitTargets`
+/// sets to 192 and clamps to `(_renderTargetMaxSize - num) / 2` when
+/// `num + offScreenRange * 2 > _renderTargetMaxSize` (`Main.cs:59800-59806`).
 pub fn ambient_lava_scan(
     world: &World,
     light: &LightMap,
     screen: ScreenInfo,
     bg: bool,
     draw_to_screen: bool,
+    off_screen_range: f32,
     drew_lava: bool,
 ) -> AmbientScan {
-    // `:57555-57559`: num = strength 0, num2/num3 = 99999 sentinels,
-    // num4/num5 = -1 (the load-reset shape, `Main.cs:2213-2217`).
+    // `:59165-59169`: num = strength 0, num2/num3 = 99999 sentinels,
+    // num4/num5 = -1 (the field init shape, `Main.cs:2395-2399`).
     let mut num = 0.0f32;
     let mut num2 = 99999.0f32;
     let mut num3 = 99999.0f32;
     let mut num4 = -1i32;
     let mut num5 = -1i32;
     // `:59170-59174`: `Vector2 vector = new Vector2(offScreenRange, offScreenRange);`
-    // `if (drawToScreen) { vector = Vector2.Zero; }` — 192 (the `InitTargets`
-    // `offScreenRange`, `Main.cs:59802`) into the padded targets, zero on the
+    // `if (drawToScreen) { vector = Vector2.Zero; }` — the live
+    // `Main.offScreenRange` (`InitTargets`, `Main.cs:59802-59806`, 192 unless
+    // clamped by `_renderTargetMaxSize`) into the padded targets, zero on the
     // direct-to-screen path. This scan is reached only from Retro/Trippy
     // (`Main.cs:59128-59131`, `Lighting.cs:63-73`) where
     // `drawToScreen = Lighting.UpdateEveryFrame = !RenderTargetsRequired`
     // (`Lighting.cs:77-87`, `Main.cs:63436-63443`): true while GameViewMatrix
     // M11 == 1 and false above it (`Main.cs:2784-2793`). The caller passes
-    // `world_zoom <= 1.0` (a03-W1-1).
-    let pad = if draw_to_screen { 0.0 } else { 192.0 };
-    // `:57573-57576`: the four (int) truncating casts, margins verbatim.
+    // `world_zoom <= 1.0` (a03-W1-1) and the live `off_screen_range`.
+    let pad = if draw_to_screen { 0.0 } else { off_screen_range };
+    // `:59183-59186`: the four (int) truncating casts, margins verbatim.
     let mut num7 = ((screen.position[0] - pad) / 16.0 - 1.0) as i32;
     let mut num8 = ((screen.position[0] + screen.width + pad) / 16.0) as i32 + 2;
     let mut num9 = ((screen.position[1] - pad) / 16.0 - 1.0) as i32;
     let mut num10 = ((screen.position[1] + screen.height + pad) / 16.0) as i32 + 5;
-    // `:57577-57592`: the 5-tile world-edge clamps.
+    // `:59187-59202`: the 5-tile world-edge clamps.
     num7 = num7.max(5);
     num8 = num8.min(world.width - 5);
     num9 = num9.max(5);
     num10 = num10.min(world.height - 5);
-    // `:57593-57595`: row-major, +4 rows below / ±2 columns outside.
+    // `:59203-59205`: row-major, +4 rows below / ±2 columns outside.
     for i in num9..num10 + 4 {
         for j in num7 - 2..num8 + 2 {
             let Some(tile) = world.tile(j, i) else {
                 continue;
             };
-            // `:57601`: dry, covered-by-solid, or unlit cells skip (the bg
+            // `:59211`: dry, covered-by-solid, or unlit cells skip (the bg
             // pass ORs the brightness gate away). The covered test is the
             // RAW `nactive && tileSolid && !tileSolidTop` — no half-brick
             // or slope terms, unlike `WorldGen.SolidTile`.
@@ -89,17 +95,17 @@ pub fn ambient_lava_scan(
             if tile.liquid == 0 || covered || !(brightness(light, j, i) > 0.0 || bg) {
                 continue;
             }
-            // `:57609-57635`: only the lava arm feeds the triple (the
+            // `:59220-59248`: only the lava arm feeds the triple (the
             // honey/shimmer/water arms set draw types the port's
             // LiquidRenderer path owns).
             if tile.liquid_kind() != LiquidKind::Lava {
                 continue;
             }
-            // `:57611-57614`: a prior pass already drew lava — skip.
+            // `:59222-59225`: a prior pass already drew lava — skip.
             if drew_lava {
                 continue;
             }
-            // `:57615-57616`: per-axis distance to the INT-halved screen
+            // `:59226-59227`: per-axis distance to the INT-halved screen
             // centre (the `(int)(screenWidth / 2)` truncation).
             let num13 = ((j * 16 + 8) as f32
                 - (screen.position[0] + (screen.width as i32 / 2) as f32))
@@ -107,7 +113,7 @@ pub fn ambient_lava_scan(
             let num14 = ((i * 16 + 8) as f32
                 - (screen.position[1] + (screen.height as i32 / 2) as f32))
                 .abs();
-            // `:57617-57624`: inside the 2x-screen box, the radial falloff
+            // `:59228-59236`: inside the 2x-screen box, the radial falloff
             // `1 - dist / (screenWidth * 0.75)` sums when positive.
             if num13 < screen.width * 2.0 && num14 < screen.height * 2.0 {
                 let num15 =
@@ -116,12 +122,12 @@ pub fn ambient_lava_scan(
                     num += num15;
                 }
             }
-            // `:57625-57629`: the nearest X tracks its own axis.
+            // `:59237-59241`: the nearest X tracks its own axis.
             if num13 < num2 {
                 num2 = num13;
                 num4 = j * 16 + 8;
             }
-            // `:57630-57634`: the Y quirk VERBATIM — the test reads num14
+            // `:59242-59246`: the Y quirk VERBATIM — the test reads num14
             // but the store copies num13 (the X distance), so num3 is an
             // X-distance running minimum while num5 tracks the row.
             if num14 < num3 {
@@ -130,7 +136,7 @@ pub fn ambient_lava_scan(
             }
         }
     }
-    // `:57932-57936`: the store is gated on !drewLava; a gated pass leaves
+    // `:59558-59563`: the store is gated on !drewLava; a gated pass leaves
     // the previous triple (the port returns the load-reset shape and the
     // caller keeps its live value).
     if drew_lava {

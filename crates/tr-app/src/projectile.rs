@@ -475,7 +475,7 @@ fn refuses_friendly_gated(
 /// and the 377/446 latch (`NPC.cs:62165`). `NPC.friendly` is only trusted for
 /// these; every other kind keeps its static seed (npc.rs `Npc::new` omits the
 /// bound/rescue rows, `NPC.cs:13531`/`:13544`).
-fn npc_friendly_is_live(kind: NpcKind) -> bool {
+pub(crate) fn npc_friendly_is_live(kind: NpcKind) -> bool {
     crate::bug_net::npc_catchable(kind.cs_id() as i32)
         || matches!(kind, NpcKind::Grasshopper | NpcKind::GoldGrasshopper)
 }
@@ -13237,8 +13237,8 @@ impl Projectile {
             self.alpha = 0;
             self.local_ai[0] = 1.0;
         }
-        // `:23950-23953` — the spin (the velocity-sign direction stand-in).
-        self.direction = if self.vel.x < 0.0 { -1 } else { 1 };
+        // `:23950-23953` — the spin off the stored `direction` (default 1; the
+        // post-move `AutomaticallyChangesDirection` write `:17026-17035` owns it).
         self.rot += (self.vel.x.abs() + self.vel.y.abs()) * 0.01 * self.direction as f32;
         // `:24162-24179` — the 12/955 arm. The gore gate (`:24165-24173`):
         // the screen-intersect probe AND `Next(6) == 0`, then the
@@ -13285,9 +13285,9 @@ impl Projectile {
         dust: &mut tr_core::particles::DustPool,
         dust_ctx: &tr_core::particles::SpawnCtx,
     ) {
-        // `base.direction` is the velocity-sign stand-in (`:17016-17026`,
-        // `AutomaticallyChangesDirection` true for aiStyle 21).
-        self.direction = if self.vel.x < 0.0 { -1 } else { 1 };
+        // `base.direction` is the stored Entity field (default 1; rewritten by
+        // the post-move `AutomaticallyChangesDirection` write `:17026-17035`,
+        // NOT from this tick's velocity); aiStyle 21 reads it as-is.
         // `:25587` вЂ” `rotation = Clamp(velocity.X, -6, 6) * 0.1`.
         self.rot = self.vel.x.clamp(-6.0, 6.0) * 0.1;
         // `:25588` вЂ” `spriteDirection = -base.direction`.
@@ -14003,14 +14003,14 @@ impl Projectile {
     }
 
     /// `AI_010`'s SnowBallHostile 109 slice (S1-D-3q, the Frost Legion
-    /// Balla's aimed throw вЂ” `Projectile.cs:57826-58100`). The type-109
-    /// path through the arm: the generic dust roll excludes 109 (`:57938`
+    /// Balla's aimed throw вЂ” `Projectile.cs:58801-59075`). The type-109
+    /// path through the arm: the generic dust roll excludes 109 (`:58913`
     /// `this.type != 109 && Main.rand.Next(20) == 0`), both gravity arms
-    /// exclude it too (`:58006` `ai[0] == 1f && type != 109`, `:58022`
+    /// exclude it too (`:58981` `ai[0] == 1f && type != 109`, `:58997`
     /// `ai[0] == 2f && type != 109`) вЂ” so the ball flies dead straight at
     /// its spawn speed. What remains: the `tileCollide = true` +
-    /// `localAI[1] = 0f` latch (`:57951-57952`), the `rotation += 0.1f`
-    /// spin and the vy cap 10 (`:58092-58099`'s else arm), then the
+    /// `localAI[1] = 0f` latch (`:58926-58927`), the `rotation += 0.1f`
+    /// spin and the vy cap 10 (`:59067-59074`'s else arm), then the
     /// movement вЂ” `HandleMovement`'s style-10 `Collision.TileCollision`
     /// (`:17609`) whose blocked move falls to the chain's default
     /// `position += velocity; Kill()` (`:19851-19852`), the port's
@@ -14020,7 +14020,7 @@ impl Projectile {
     /// `Owner: Main.myPlayer` (`NPC.cs:29086`), and the port's hostile seam
     /// now folds the owner to the same local player 0 (`spawn_hostile_ai`,
     /// `Projectile.cs:10929-10940`) -- so the `ai[0] == 0f` disarm/channel
-    /// block (`:57953-57996`, unreachable anyway: the throw sets `ai[0] = 2`,
+    /// block (`:58928-58971`, unreachable anyway: the throw sets `ai[0] = 2`,
     /// `NPC.cs:29087`) and `Kill_ExplodeTiles`' snow-block placement
     /// (`:77267`'s owner gate + `:77393-77397`/`:77503-77510`'s 109 arms)
     /// stay unported and are still a LIVE gap for the hostile shot rather
@@ -14037,7 +14037,7 @@ impl Projectile {
         local_owner: u8,
         player: Option<&mut crate::player::Player>,
     ) -> Vec<tr_core::edit::TileKill> {
-        // `:57951-57952`: the latch runs every tick, ahead of the gates.
+        // `:58926-58927`: the latch runs every tick, ahead of the gates.
         self.tile_collide = true;
         self.local_ai[1] = 0.0;
         let mut kills: Vec<tr_core::edit::TileKill> = Vec::new();
@@ -14140,7 +14140,7 @@ impl Projectile {
                 }
             }
         }
-        // `:58092-58099`: the spin + the fall cap.
+        // `:59067-59074`: the spin + the fall cap.
         self.rot += 0.1;
         if self.vel.y > 10.0 {
             self.vel.y = 10.0;
@@ -15446,6 +15446,40 @@ impl Projectile {
                     self.frame = 0;
                 }
             }
+        }
+        // `Projectile.cs:26905-26914` — the 177 Icewater Spit per-tick 3×
+        // dust 137 (alpha `Next(0,101)`, scale `Next(-20,40)` before the
+        // NewDust internals; noGravity, velocity ×0.3).
+        if self.kind == ICEWATER_SPIT {
+            crate::projectile_trail_dust::icewater_spit_trail(
+                &crate::projectile_trail_dust::TrailSlot::of(self),
+                rng,
+                dust,
+                dust_ctx,
+                world,
+            );
+        }
+        // `Projectile.cs:26925-26934` — the 119/128/359 frost bolts' per-tick
+        // 3× dust 92 (alpha 50, scale 1.2; noGravity, velocity ×0.3).
+        if matches!(self.kind, 119 | FROST_BLAST_HOSTILE | FROST_BOLT) {
+            crate::projectile_trail_dust::frost_bolt_trail(
+                &crate::projectile_trail_dust::TrailSlot::of(self),
+                rng,
+                dust,
+                dust_ctx,
+                world,
+            );
+        }
+        // `Projectile.cs:26935-26944` — the 309 Frost Blast per-tick 3×
+        // dust 185 (alpha 50, scale 1.2; noGravity, velocity ×0.3).
+        if self.kind == FROST_BLAST_FRIENDLY {
+            crate::projectile_trail_dust::frost_blast_trail(
+                &crate::projectile_trail_dust::TrailSlot::of(self),
+                rng,
+                dust,
+                dust_ctx,
+                world,
+            );
         }
         // `Projectile.cs:26945-26956` — the 129 RuneBlast dust trail: six
         // dust 106, each with its NewDust internals (6 draws) then the
@@ -18526,7 +18560,8 @@ impl Projectile {
     /// + `:20468` `UpdatePosition`): a free move steps the box forward; a
     /// blocked move falls to the blocked-move chain's default —
     /// `base.position += base.velocity; Kill()` — so the projectile dies on
-    /// contact. The collision test is the real `Collision.TileCollision`
+    /// contact (the 94 Crystal Storm takes its own `:18716-18726` bounce arm
+    /// instead, p00498 c14809). The collision test is the real `Collision.TileCollision`
     /// (`Collision.cs:2299-2460`, `crate::collision::tile_collision`): its
     /// clean-face predicates (`:2388` `vector3.Y + Height <= vector4.Y`, the
     /// X/up twins) mean an ALREADY-penetrated box does NOT collide (velocity
@@ -18634,20 +18669,34 @@ impl Projectile {
             // `:17964` вЂ” the blocked-move cut roll: the first operand,
             // consumed on every blocked move before the per-type effects.
             let _ = rng.next_range(0, 3);
-            // `:19871-19872`: `position += velocity; Kill();` вЂ” the first write.
-            self.pos += self.vel;
-            // p00472: a 385 bolt killed in the blocked default arm runs its
-            // `Kill()` hook at THIS position (`:19871-19872`, before the
-            // trailing `UpdatePosition` add below): snapshot its centre.
-            if self.kind == SHARKNADO_BOLT && self.active && self.wants_bolt_death_cloud.is_none() {
-                self.wants_bolt_death_cloud = Some(Vec2::new(
-                    self.pos.x + self.w * 0.5,
-                    self.pos.y + self.h * 0.5,
-                ));
+            if self.kind == CRYSTAL_STORM {
+                // p00498 c14809 — `HandleMovement`'s type-94 arm
+                // (`Projectile.cs:18716-18726`): the Crystal Storm shard
+                // reflects every blocked axis off `lastVelocity` and never
+                // dies on contact (`UpdatePosition` adds the reflected step
+                // in the tail below).
+                if self.vel.x != last.x {
+                    self.vel.x = -last.x;
+                }
+                if self.vel.y != last.y {
+                    self.vel.y = -last.y;
+                }
+            } else {
+                // `:19871-19872`: `position += velocity; Kill();` вЂ” the first write.
+                self.pos += self.vel;
+                // p00472: a 385 bolt killed in the blocked default arm runs its
+                // `Kill()` hook at THIS position (`:19871-19872`, before the
+                // trailing `UpdatePosition` add below): snapshot its centre.
+                if self.kind == SHARKNADO_BOLT && self.active && self.wants_bolt_death_cloud.is_none() {
+                    self.wants_bolt_death_cloud = Some(Vec2::new(
+                        self.pos.x + self.w * 0.5,
+                        self.pos.y + self.h * 0.5,
+                    ));
+                }
+                self.kill_time_left = self.time_left;
+                self.active = false;
+                self.time_left = 0;
             }
-            self.kill_time_left = self.time_left;
-            self.active = false;
-            self.time_left = 0;
         }
         // `:19878` trailing `UpdatePosition(wetVelocity)` (`:20454-20467`) runs
         // unconditionally: the blocked default arm above already added the
@@ -75497,7 +75546,9 @@ mod ritual_projectile_tests {
             plain_frame: (0, 0),
         };
         let atlas = (512u32, 512u32);
-        let light = LightMap::default(); // w/h 0 в†’ the bright [1;3] read
+        let mut lw = tr_core::World::new("proj".into(), 128, 128);
+        lw.world_surface = 120.0;
+        let light = LightMap::compute(&lw, 0, 0, 127, 127, &tr_core::lighting::LightParams::default()); // lit open-sky map (an empty map now reads zero, rain::light_at) // w/h 0 в†’ the bright [1;3] read
         let mut p = rspawn(SUSPICIOUS_TENTACLE, 200.0, 200.0);
         // The 650 row carries `RESET_STATE` (alpha 0) вЂ” `rspawn`'s fixture
         // pins 255, so restore the row's alpha for the GetAlpha tint.
@@ -77644,7 +77695,9 @@ mod magic_ai_tests {
         // 18/24/28/50 have no arm in `HandleMovement`'s chain, so a blocked
         // move takes the chain default: `position += velocity; Kill()`
         // (`:19851-19855`). The port's `kill_step` is that default.
-        for kind in [DEMON_SCYTHE, CRYSTAL_STORM, FROST_BOLT] {
+        // p00498 c14809: the 94 Crystal Storm is NOT on that list — the
+        // `type == 94` arm at `:18716-18726` reflects instead (witness below).
+        for kind in [DEMON_SCYTHE, FROST_BOLT] {
             let mut pool = ProjectilePool::new();
             // F523 c1609 — `GetCollisionParams` (`Projectile.cs:19992-19996`):
             // the aiStyle-18 DemonScythe probes the centred `(width - 36,

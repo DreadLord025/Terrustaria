@@ -920,6 +920,51 @@ pub(crate) fn frost_blast_trail(
     }
 }
 
+/// Site 26905 — the Icewater Spit 177's per-tick 3× dust 137
+/// (`Projectile.cs:26905-26914`): per dust the alpha `Next(0, 101)` and the
+/// scale `Next(-20, 40)` draw BEFORE the NewDust internals, then the spawn
+/// (scale `1f + Next*0.01f`), noGravity and velocity ×0.3.
+pub(crate) fn icewater_spit_trail(
+    p: &TrailSlot,
+    rng: &mut dyn DropRng,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+) {
+    for _ in 0..3 {
+        let alpha = rng.next_range(0, 101); // `:26909` Main.rand.Next(0, 101)
+        let scale = 1.0 + rng.next_range(-20, 40) as f32 * 0.01; // `:26909`
+        let idx = dust.new_dust(
+            &mut DustDraw(rng), ctx, world, p.pos, p.w as i32, p.h as i32,
+            137, p.vel.x, p.vel.y, alpha, Color::default(), scale,
+        );
+        let d = dust.slot_mut(idx);
+        d.no_gravity = true; // `:26910`
+        d.velocity *= 0.3; // `:26912`
+    }
+}
+
+/// Site 26925 — the 119/128/359 frost bolt's per-tick 3× dust 92
+/// (`Projectile.cs:26925-26934`): alpha 50, scale 1.2, no draws before the
+/// NewDust internals, then noGravity and velocity ×0.3.
+pub(crate) fn frost_bolt_trail(
+    p: &TrailSlot,
+    rng: &mut dyn DropRng,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+) {
+    for _ in 0..3 {
+        let idx = dust.new_dust(
+            &mut DustDraw(rng), ctx, world, p.pos, p.w as i32, p.h as i32,
+            92, p.vel.x, p.vel.y, 50, Color::default(), 1.2,
+        );
+        let d = dust.slot_mut(idx);
+        d.no_gravity = true; // `:26930`
+        d.velocity *= 0.3; // `:26932`
+    }
+}
+
 // ---------------------------------------------------------------------------
 // aiStyle 50 — the Inferno Fork family (`Projectile.cs:28323-28401`).
 // ---------------------------------------------------------------------------

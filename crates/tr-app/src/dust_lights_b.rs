@@ -1498,8 +1498,8 @@ mod tests {
     /// every SECOND-chain C# `Lighting.AddLight` line (`Dust.cs`, the 52-line
     /// register below from a fresh `Select-String` at the SEAL round) emits
     /// from [`dust_chain_light`] — the 226 second light at `:2352` from
-    /// [`dust_chain_extra_light`] (its `customData is Color` colour rides the
-    /// `dust.color` proxy, see the module docs). WRITTEN NOT RUN.
+    /// [`dust_chain_extra_light`] (its `customData is Color` marker rides
+    /// `Dust::custom_color`, see the module docs). WRITTEN NOT RUN.
     #[test]
     fn w4_g13_seal_the_52_line_census_covers_every_addlight_site() {
         // (C# line, representative type) pairs in file order — the module-doc
@@ -1578,18 +1578,24 @@ mod tests {
             emitting, 52,
             "52 sites = 52 emitting (the :2352 second light rides dust_chain_extra_light)"
         );
-        // With the default spawn colour the 226 emits ONLY the :2331 tint;
-        // the `:2352` second light needs the customData-colour proxy.
+        // Without the `custom_color` marker the 226 emits ONLY the `:2331`
+        // tint; the `:2352` second light needs `customData is Color`.
         let d = dust(226, 0.5, Vec2::new(32.0, 32.0));
         let got = light(&d).unwrap();
         let n = 0.5f32; // the AddLight-time snapshot (passed as `scale`)
         assert_eq!(got.2, [n * 0.2, n * 0.7, n], "the :2331 tint ONLY");
         assert!(extra_light(&d).is_none(), "no customData Colour -> no :2352");
+        // A plain coloured 226 with no `customData` (StormLightningParticle
+        // `:107-119`) also emits no second light.
+        let mut d = dust(226, 0.5, Vec2::new(32.0, 32.0));
+        d.color = Color::new(200, 100, 50, 255);
+        assert!(extra_light(&d).is_none(), "dust.color alone is not customData");
         // A coloured 226 (SpawnLightningExplosionDust: `color = customColor`,
         // `customData = dust.color`): the `:2352` light is `num114 * color/255`,
         // gated by `!noLightEmittance` only — `noLight` mutes the primary only.
         let mut d = dust(226, 0.5, Vec2::new(32.0, 32.0));
         d.color = Color::new(200, 100, 50, 255);
+        d.custom_color = Some(Color::new(200, 100, 50, 255));
         d.no_light = true;
         assert!(light(&d).is_none(), "noLight mutes the :2331 primary");
         let extra = extra_light(&d).unwrap();
@@ -1613,6 +1619,7 @@ mod tests {
         let mut pool = DustPool::new();
         let mut d = dust(226, 0.5, Vec2::new(32.0, 32.0));
         d.color = Color::new(255, 255, 255, 255);
+        d.custom_color = Some(Color::new(255, 255, 255, 255));
         *pool.slot_mut(0) = d;
         let mut lights = EntityLights::default();
         with_env(|env| feed_dust_chain_lights(&pool, &params(), env, &mut lights));
@@ -1623,9 +1630,12 @@ mod tests {
         assert_eq!(vis[0].rgb, [n * 0.2, n * 0.7, n], "the :2331 primary first");
         assert_eq!(vis[1].rgb, [n, n, n], "then the :2352 colour light");
         assert_eq!((vis[1].x, vis[1].y), (2, 2));
-        // A default-colour 226 emits the primary only (no customData proxy).
+        // A 226 without the marker emits the primary only — even with a
+        // non-default `dust.color` (StormLightningParticle's plain bolts).
         let mut pool = DustPool::new();
-        *pool.slot_mut(0) = dust(226, 0.5, Vec2::new(32.0, 32.0));
+        let mut d = dust(226, 0.5, Vec2::new(32.0, 32.0));
+        d.color = Color::new(255, 255, 0, 255);
+        *pool.slot_mut(0) = d;
         let mut lights = EntityLights::default();
         with_env(|env| feed_dust_chain_lights(&pool, &params(), env, &mut lights));
         lights.end_frame();

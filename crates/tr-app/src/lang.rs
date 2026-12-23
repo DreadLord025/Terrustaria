@@ -373,7 +373,7 @@ pub fn refresh_global_substitutions(app: &crate::app::App) {
 
     // Player / interaction (`Lang.cs:136-144`).
     // `Homeless`: `Main.LocalPlayer.talkNPC >= 0 && Main.npc[talkNPC].homeless`;
-    // the port models `NPC.homeless` as `home == None` (`npc.rs:4260-4264`).
+    // the port models `NPC.homeless` as `home == None` (`npc.rs:4287-4296, 42794-42796`).
     let homeless = app
         .talk_npc
         .and_then(|i| app.npcs.get(i))
@@ -612,7 +612,7 @@ mod s1_l12b_tests {
     }
 
     /// `Lang.cs:136` — `Homeless` = `talkNPC >= 0 && npc[talkNPC].homeless`;
-    /// the port models `homeless` as `home == None` (`npc.rs:4260-4264`).
+    /// the port models `homeless` as `home == None` (`npc.rs:4287-4296, 42794-42796`).
     #[test]
     fn homeless_producer_follows_the_talk_npc() {
         let _guard = test_lock().lock().unwrap_or_else(|e| e.into_inner());

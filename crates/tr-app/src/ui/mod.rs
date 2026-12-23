@@ -2749,8 +2749,12 @@ pub fn draw_hud(
     // The reforge button's hover name (`Main.cs:41651`: `Main.hoverItemName
     // = Lang.inter[19].Value`, W4-g57) — printed through the same
     // pending-mouse-text layer, below the slot tooltip like the PVP rows.
-    let reforge_hover_text: Option<String> = reforge
-        .and_then(|(slot_item, _, _, _)| reforge::button_hover_name(slot_item, mouse_pos));
+    let reforge_hover_text: Option<String> = if ignore_mouse_interface {
+        // `Main.cs:42735`: `num64` carries `!PlayerInput.IgnoreMouseInterface`.
+        None
+    } else {
+        reforge.and_then(|(slot_item, _, _, _)| reforge::button_hover_name(slot_item, mouse_pos))
+    };
     // `MouseTextInner`'s carried-head gate (`Main.cs:20192`:
     // `mouseNPCType > -1` returns) + `DrawInterface_38`'s
     // `Main.mouseText = false` (`:45222`): no hover text while a housing
@@ -3381,7 +3385,10 @@ pub fn draw_hud(
     // `Main.cs:41581`/`:41639`): the context-5 slot and the hammer button set
     // `mouseInterface` in the C# (`ItemSlot.Handle` / the button's hover test),
     // so a pointer over them suppresses the sign tooltip.
-    let over_reforge = reforge.is_some()
+    // `Main.cs:42767`/`:42735`: both hit tests carry
+    // `&& !PlayerInput.IgnoreMouseInterface`.
+    let over_reforge = !ignore_mouse_interface
+        && reforge.is_some()
         && (inventory::reforge_slot_hit(mouse_pos, panel_w)
             || inventory::reforge_button_hit(mouse_pos));
     // c2542 — `player.mouseInterface = true` is set by the per-cell

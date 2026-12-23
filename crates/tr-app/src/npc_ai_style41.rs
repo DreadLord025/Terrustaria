@@ -738,9 +738,9 @@ mod tests {
         n
     }
 
-    /// `NPC.cs:29905-29911` — the spawn latch: ai[2] 0 → ai[0] = -100,
+    /// `NPC.cs:30128-30134` — the spawn latch: ai[2] 0 → ai[0] = -100,
     /// ai[2] = 1, the shared TargetClosest picks slot 0, the sprite
-    /// rides the facing. The decrement floors at 1 (`:29901-29904`), so
+    /// rides the facing. The decrement floors at 1 (`:30124-30127`), so
     /// the latch never re-fires (the windup keeps climbing ai[0]).
     #[test]
     fn s1_d_3_s41_the_init_latch_fires_once() {
@@ -762,7 +762,7 @@ mod tests {
         assert!(n.ai[0] > ai0, "the latch never re-fires");
     }
 
-    /// `NPC.cs:30016-30026` — the stuck detector flips the direction and
+    /// `NPC.cs:30240-30252` — the stuck detector flips the direction and
     /// arms the 300 cooldown; the anchor clears; the f64 ±0.1 deadband
     /// zeroes the damped walk.
     #[test]
@@ -791,7 +791,7 @@ mod tests {
         assert_eq!(m.vx, 0.8);
     }
 
-    /// `NPC.cs:30035-30045` — the windup bonus: 400/dist FIRST, then
+    /// `NPC.cs:30261-30271` — the windup bonus: 400/dist FIRST, then
     /// ×10 (Herpling) / ×5 (Derpling), the 30 cap, the int truncation.
     /// At dist 800: 0.5×10 = 5 / 0.5×5 = 2 (the +5/+2 base on top).
     #[test]
@@ -834,7 +834,7 @@ mod tests {
         assert_eq!(near.ai[0], -1000.0 + 5.0 + 30.0, "the 30 cap");
     }
 
-    /// `NPC.cs:30085-30107` — the Herpling's 4-hop cycle: three -5/5
+    /// `NPC.cs:30305-30334` — the Herpling's 4-hop cycle: three -5/5
     /// small hops (ai[0] = -120, ai[1]++) then the -9/3 big hop
     /// (ai[0] = -200, ai[1] = 0, ai[3] anchored).
     #[test]
@@ -863,11 +863,11 @@ mod tests {
                 assert_eq!(n.ai[1], 0.0);
                 assert_eq!(n.ai[3], x0, "the big hop anchors the X");
             }
-            assert!(n.net_update, "the hop arms the net flag (:30048)");
+            assert!(n.net_update, "the hop arms the net flag (:30274)");
         }
     }
 
-    /// `NPC.cs:30053-30077` — the Derpling's 3-hop cycle: two -7.5/4
+    /// `NPC.cs:30279-30304` — the Derpling's 3-hop cycle: two -7.5/4
     /// hops then the -11.5/2 big hop; the windup base is 2.
     #[test]
     fn s1_d_3_s41_the_derpling_hop_cycle() {
@@ -894,7 +894,8 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:30059`/`:30089` — the band bonus is STRICT on both ends:
+    /// `NPC.cs:30285`/`:30297`/`:30315`/`:30327` — the band bonus is STRICT
+    /// on both ends:
     /// dist 200 and 350 get nothing, 250 gets the extra direction step.
     #[test]
     fn s1_d_3_s41_the_band_bonus_is_strict() {
@@ -917,7 +918,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:29974-29983` — the bomb arms on wet OR centre distance
+    /// `NPC.cs:30200-30209` — the bomb arms on wet OR centre distance
     /// < 64: ai[1] = 5, ai[2] = 10, netUpdate, and the early return
     /// skips the hop machine (the caller still integrates — the grounded
     /// bomb stays put).
@@ -953,7 +954,7 @@ mod tests {
         assert_eq!(m.ai[1], 0.0, "outside the window the bomb keeps hopping");
     }
 
-    /// `NPC.cs:29926-29971` — the explosion: the integer-half centring
+    /// `NPC.cs:30149-30198` — the explosion: the integer-half centring
     /// (net shift -70, -67 for the 20x26 box), the 160x160 swell, the
     /// dontTakeDamage latch, and the 9-tick fuse (ai[2] 10 → 1: the
     /// head decrement runs first, the == 1 death fires on tick 9). The
@@ -1129,7 +1130,7 @@ mod tests {
         assert!(!n.shimmer_wet, "shimmer_wet cleared when dry");
     }
 
-    /// `NPC.cs:30116-30158` — the airborne steer: the 3 cap (Herpling)
+    /// `NPC.cs:30342-30384` — the airborne steer: the 3 cap (Herpling)
     /// vs the 4 cap (Derpling), the 0.2 accel / 0.93 damp split on the
     /// f64 inner gate, and the target >= 255 early return (no steer, but
     /// the caller still integrates).
@@ -1186,7 +1187,7 @@ mod tests {
         assert_eq!(t.vy, -5.0 + gt, "the integration still runs");
     }
 
-    /// `NPC.cs:30122-30134` — the Derpling's above-player hover damp:
+    /// `NPC.cs:30348-30372` — the Derpling's above-player hover damp:
     /// the box fully above the player's top with X overlap damps vx
     /// ×0.92 and a rising vy ×0.9 +0.1, and SKIPS the steer.
     #[test]
@@ -1208,7 +1209,7 @@ mod tests {
         assert_eq!(n.vy, -5.0 * 0.9 + 0.1 + gh);
     }
 
-    /// `NPC.cs:30110-30113` — the windup frame hint: ai[0] in [-30, 0)
+    /// `NPC.cs:30336-30339` — the windup frame hint: ai[0] in [-30, 0)
     /// writes aiAction = 1; the arm never clears it (the C# quirk).
     #[test]
     fn s1_d_3_s41_the_windup_frame_hint_latches() {
@@ -1266,7 +1267,7 @@ mod tests {
         }
     }
 
-    /// W4-e2 (site 29919) — the fuse trail: the `ai[1] != 5 && Next(3)`
+    /// W4-e2 (site 30142) — the fuse trail: the `ai[1] != 5 && Next(3)`
     /// gate draws ONLY on the non-explosion arm (the C# && short-circuit);
     /// a passed gate rolls the type-6 body at Center + vector72 − (5, 5)
     /// and the post-writes pin scale 1.5 / noGravity / the rotated

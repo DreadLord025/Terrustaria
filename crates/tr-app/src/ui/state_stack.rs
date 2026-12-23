@@ -1,5 +1,5 @@
 //! The `UserInterface` state stack — `_currentState` + `_history`,
-//! `SetState`/`GoBack`/`AddToHistory` (`Terraria/UI/UserInterface.cs:276-322`).
+//! `SetState`/`GoBack`/`AddToHistory` (`Terraria/UI/UserInterface.cs:280-326`).
 //!
 //! Screen-model ruling: the immediate screens keep their own per-screen state;
 //! this ports the *stack machine* as pure code over screen ids (`u32`, the same
@@ -14,19 +14,19 @@
 //! completeness (research 18 deviation 9); no screen relies on the 2-deep pop.
 
 /// `UserInterface.SetState`'s observable side effects, in the C#'s order
-/// (`:276-303`) — the caller runs them against its screens/pointer machine.
+/// (`:280-307`) — the caller runs them against its screens/pointer machine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StateChange {
-    /// `:288-291` — `_lastElementHover.MouseOut(evt)` when a hover was live.
+    /// `:292-295` — `_lastElementHover.MouseOut(evt)` when a hover was live.
     MouseOutLastHover,
-    /// `:292` — the old state's `Deactivate()`.
+    /// `:296` — the old state's `Deactivate()`.
     Deactivate(u32),
-    /// `:295` — `ResetState()` (the pointer machine's
+    /// `:299` — `ResetState()` (the pointer machine's
     /// `reset_on_state_change`, the 200 ms lockout).
     ResetPointer,
-    /// `:299` — the new state's `Activate()`.
+    /// `:303` — the new state's `Activate()`.
     Activate(u32),
-    /// `:300` — the new state's `Recalculate()` (and `:298` `_isStateDirty`).
+    /// `:304` — the new state's `Recalculate()` (and `:302` `_isStateDirty`).
     Recalculate(u32),
 }
 
@@ -44,40 +44,40 @@ impl StateStack {
         self.current
     }
 
-    /// `IsVisible = _currentState != null` (`:302`).
+    /// `IsVisible = _currentState != null` (`:306`).
     pub fn is_visible(&self) -> bool {
         self.current.is_some()
     }
 
-    /// `IsElementUnderMouse`'s state half (`:349-356`): visible and the hover is
+    /// `IsElementUnderMouse`'s state half (`:353-360`): visible and the hover is
     /// not the root `UIState` itself. `hover_is_state` carries the C#'s
-    /// `_lastElementHover is UIState` test; `None` hover is false (`:351`).
+    /// `_lastElementHover is UIState` test; `None` hover is false (`:355`).
     pub fn is_element_under_mouse(&self, hover: Option<u32>, hover_is_state: bool) -> bool {
         self.is_visible() && hover.is_some() && !hover_is_state
     }
 
-    /// `UserInterface.SetState` (`:276-303`). Returns the side effects in order;
-    /// a no-op (`state == _currentState`, `:278-281`) returns an empty list and
+    /// `UserInterface.SetState` (`:280-307`). Returns the side effects in order;
+    /// a no-op (`state == _currentState`, `:282-285`) returns an empty list and
     /// touches nothing — including the history.
     pub fn set_state(&mut self, state: Option<u32>) -> Vec<StateChange> {
         if state == self.current {
             return Vec::new();
         }
         let mut effects = Vec::new();
-        // `:282-285` — a non-null incoming state is appended to the history
+        // `:286-289` — a non-null incoming state is appended to the history
         // BEFORE the old state deactivates.
         if let Some(s) = state {
             self.add_to_history(s);
         }
-        // `:286-293` — the old state's MouseOut-then-Deactivate.
+        // `:290-297` — the old state's MouseOut-then-Deactivate.
         if let Some(old) = self.current {
             effects.push(StateChange::MouseOutLastHover);
             effects.push(StateChange::Deactivate(old));
         }
         self.current = state;
-        // `:295` — ResetState runs for null transitions too.
+        // `:299` — ResetState runs for null transitions too.
         effects.push(StateChange::ResetPointer);
-        // `:296-301` — Activate + Recalculate only for a non-null state.
+        // `:300-305` — Activate + Recalculate only for a non-null state.
         if let Some(s) = state {
             effects.push(StateChange::Activate(s));
             effects.push(StateChange::Recalculate(s));
@@ -85,9 +85,9 @@ impl StateStack {
         effects
     }
 
-    /// `UserInterface.GoBack` (`:305-313`): with ≥2 history entries, take the
+    /// `UserInterface.GoBack` (`:309-317`): with ≥2 history entries, take the
     /// second-from-last, drop the last **two**, then `SetState` it — which
-    /// re-appends it (`:284`), so the net effect is "pop one". Returns the
+    /// re-appends it (`:288`), so the net effect is "pop one". Returns the
     /// `SetState` effects, or an empty list when the history is too shallow
     /// (the C# does nothing then).
     pub fn go_back(&mut self) -> Vec<StateChange> {
@@ -101,7 +101,7 @@ impl StateStack {
         }
     }
 
-    /// `UserInterface.AddToHistory` (`:315-322`): append, and when the count
+    /// `UserInterface.AddToHistory` (`:319-326`): append, and when the count
     /// exceeds 32 drop the **first four** (`RemoveRange(0, 4)`) — the history
     /// sawtooths 33 → 29, it is not a sliding 32-window.
     fn add_to_history(&mut self, state: u32) {
@@ -127,7 +127,7 @@ mod tests {
 
     #[test]
     fn set_state_orders_history_hover_deactivate_reset_activate_recalculate() {
-        // `UserInterface.cs:276-303` order, observed through the effect list.
+        // `UserInterface.cs:280-307` order, observed through the effect list.
         let mut stack = StateStack::default();
         assert!(stack.set_state(Some(CHAR_SELECT)).iter().all(|e| matches!(
             e,
@@ -151,7 +151,7 @@ mod tests {
 
     #[test]
     fn set_state_to_the_same_state_is_a_no_op_including_history() {
-        // `:278-281` — early return before AddToHistory.
+        // `:282-285` — early return before AddToHistory.
         let mut stack = StateStack::default();
         stack.set_state(Some(CHAR_SELECT));
         assert!(stack.set_state(Some(CHAR_SELECT)).is_empty());
@@ -160,7 +160,7 @@ mod tests {
 
     #[test]
     fn set_state_null_deactivates_and_resets_but_does_not_activate() {
-        // `:282` skips the history append; `:295` still resets; `:302` hides.
+        // `:286` skips the history append; `:299` still resets; `:306` hides.
         let mut stack = StateStack::default();
         stack.set_state(Some(CHAR_SELECT));
         let effects = stack.set_state(None);
@@ -178,7 +178,7 @@ mod tests {
 
     #[test]
     fn go_back_pops_two_and_reappends_one() {
-        // `:305-313` + `:284`: A, B, C -> GoBack lands on B with history A, B.
+        // `:309-317` + `:288`: A, B, C -> GoBack lands on B with history A, B.
         let mut stack = StateStack::default();
         stack.set_state(Some(CHAR_SELECT));
         stack.set_state(Some(CHAR_CREATE));
@@ -188,7 +188,7 @@ mod tests {
         assert_eq!(stack.history(), &[CHAR_SELECT, CHAR_CREATE]);
         assert!(effects.contains(&StateChange::Deactivate(WORLD_SELECT)));
         assert!(effects.contains(&StateChange::Activate(CHAR_CREATE)));
-        // Shallower than 2: nothing happens (`:307`'s false arm).
+        // Shallower than 2: nothing happens (`:311`'s false arm).
         let mut shallow = StateStack::default();
         shallow.set_state(Some(CHAR_SELECT));
         assert!(shallow.go_back().is_empty());
@@ -200,7 +200,7 @@ mod tests {
     fn go_back_to_the_current_state_still_pops_but_fires_nothing() {
         // A, B, A: GoBack targets history[len-2] = B (NOT A). `RemoveRange`
         // drops the last two, leaving [A], then SetState(B) re-appends it
-        // (`UserInterface.cs:305-313`, `:282-284`) - B activates, so the
+        // (`UserInterface.cs:309-317`, `:286-288`) - B activates, so the
         // effects are not empty and the history ends [A, B].
         let mut stack = StateStack::default();
         stack.set_state(Some(CHAR_SELECT));
@@ -215,7 +215,7 @@ mod tests {
 
     #[test]
     fn the_history_sawtooths_33_to_29_not_a_sliding_window() {
-        // `:318-321`: `if (Count > 32) RemoveRange(0, 4)` — at the 33rd append
+        // `:322-325`: `if (Count > 32) RemoveRange(0, 4)` — at the 33rd append
         // the FIRST FOUR go, leaving 29, not the oldest one leaving 32.
         let mut stack = StateStack::default();
         for i in 0..32u32 {
@@ -231,7 +231,7 @@ mod tests {
 
     #[test]
     fn is_element_under_mouse_needs_visible_non_root_hover() {
-        // `:349-356`: hidden -> false; null hover -> false; a UIState hover
+        // `:353-360`: hidden -> false; null hover -> false; a UIState hover
         // (the root) -> false; a real element hover -> true.
         let mut stack = StateStack::default();
         assert!(!stack.is_element_under_mouse(Some(7), false));

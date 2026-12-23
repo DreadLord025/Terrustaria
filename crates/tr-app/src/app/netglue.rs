@@ -11629,7 +11629,12 @@ impl App {
                 if peer == self.local_id {
                     return;
                 }
-                let (px, py) = self.net_peer_spawn_pos(s.team);
+                let (px, py, fallback_clear) = self.peer_spawn_fallback(s.team);
+                let clear_at = if s.x >= 0 && s.y >= 0 {
+                    None
+                } else {
+                    fallback_clear
+                };
                 let entry = self
                     .remote_players
                     .entry(peer)
@@ -11676,6 +11681,12 @@ impl App {
                     entry.immune_alpha = 255;
                 }
                 entry.talk_npc = None; // `:37648` тАФ `SetTalkNPC(-1)`
+                // `Player.cs:38160-38163`/`:38358-38361` (`Spawn_SetPositionAtWorldSpawn`
+                // / `Spawn_SetPositionAtTeamSpawn`): `flag && !Spawn_IsAreaValidSpawn`
+                // -> `Spawn_ForceClearArea`.
+                if let Some((fx, fy)) = clear_at {
+                    crate::recall_teleport::spawn_force_clear_area(self, fx, fy);
+                }
             }
             // `case 35` on a client тАФ a peer's heal text
             // (`MessageBuffer.cs:2168-2171`, `Player.HealEffect`) тАФ W4-g48.
@@ -13691,13 +13702,19 @@ impl App {
         spawn: bool,
         generation: u32,
     ) -> net::NpcInfo {
+        let kind = crate::npc::wire_net_id(npc.kind);
+        // `NetMessage.cs:697`: the wire vector is `position + Size * SyncAnchor[type]`
+        // over the NPC's LIVE Size (`npc.size()`, the AI_015 box incl. the
+        // teleport `num` / good-world `num2`); the client undoes it at apply
+        // time (`MessageBuffer.cs:1687-1699`).
+        let (ax, ay) = net::NpcInfo::sync_anchor_px(kind, npc.size());
         net::NpcInfo {
             slot: slot as u8,
             generation: generation as u8,
             spawn,
-            kind: crate::npc::wire_net_id(npc.kind),
-            x: npc.x,
-            y: npc.y,
+            kind,
+            x: npc.x + ax,
+            y: npc.y + ay,
             vx: npc.vx,
             vy: npc.vy,
             target: npc.target as u16,
@@ -16122,33 +16139,49 @@ impl App {
     /// zero-position gate (`MessageBuffer.cs:1055-1057`) skips the netOffset
     /// accrual.
     fn net_peer_spawn_pos(&self, team: u8) -> (f32, f32) {
+        let (x, y, _clear) = self.peer_spawn_fallback(team);
+        (x, y)
+    }
+
+    /// `net_peer_spawn_pos` plus the `Spawn_ForceClearArea` cell when C#
+    /// would clear it (`Player.cs:38160-38163`/`:38358-38361`:
+    /// `moved && !Spawn_IsAreaValidSpawn`).
+    fn peer_spawn_fallback(&self, team: u8) -> (f32, f32, Option<(i32, i32)>) {
         if self
             .world
             .micro_seeds
             .contains(tr_core::seeds::MicroSeedFlags::TEAM_BASED_SPAWNS)
         {
             if let Some(&(ax, ay)) = self.world.extra_spawn_points.get(team as usize) {
-                let (fx, fy, _moved) = crate::recall_teleport::spawn_get_position_at_spawn(
+                let (fx, fy, moved) = crate::recall_teleport::spawn_get_position_at_spawn(
                     &self.world,
                     ax as i32,
                     ay as i32,
                 );
-                return crate::recall_teleport::spawn_set_position(
+                let clear = (moved
+                    && !crate::recall_teleport::spawn_is_area_valid_spawn(&self.world, fx, fy))
+                .then_some((fx, fy));
+                let pos = crate::recall_teleport::spawn_set_position(
                     fx,
                     fy,
                     player::WIDTH,
                     player::HEIGHT,
                 );
+                return (pos.0, pos.1, clear);
             }
         }
-        let (fx, fy, _moved) = crate::recall_teleport::spawn_get_position_at_spawn(
+        let (fx, fy, moved) = crate::recall_teleport::spawn_get_position_at_spawn(
             &self.world,
             self.world.spawn_x,
             self.world.spawn_y,
         );
+        let clear = (moved
+            && !crate::recall_teleport::spawn_is_area_valid_spawn(&self.world, fx, fy))
+        .then_some((fx, fy));
         // `Player.Spawn_SetPosition` (`Player.cs:38339-38343`): X is
         // `floorX * 16 + 8 - width/2`, Y is `floorY * 16 - height`.
-        crate::recall_teleport::spawn_set_position(fx, fy, player::WIDTH, player::HEIGHT)
+        let pos = crate::recall_teleport::spawn_set_position(fx, fy, player::WIDTH, player::HEIGHT);
+        (pos.0, pos.1, clear)
     }
 
     /// Builds the `21 ItemDrop` body for one live drop
@@ -20967,6 +21000,11 @@ mod handshake_tests {
         let block = App::tile_block_in(&app.world, &app.world_chests, 0, 0);
         assert_eq!(block.tile_entities.len(), 1, "the tombstone is skipped");
         assert_eq!(block.tile_entities[0].x, 2);
+        // Negative: an entity over a non-matching (air) cell is not collected
+        // (`NetMessage.cs:2128-2191` only collects inside the anchor gate).
+        app.world.tile_entities.add_net(ent(2, 6, 6));
+        let block = App::tile_block_in(&app.world, &app.world_chests, 0, 0);
+        assert_eq!(block.tile_entities.len(), 1, "an air cell streams no entity");
     }
 
     /// The `82` envelope rides a module body through the real socket.

@@ -10082,28 +10082,18 @@ pub struct KillSounds {
 /// `:62575` call has no live port path; when `ReplaceTile` lands it
 /// reuses THIS table, no new cue work).
 ///
-/// Deviation (research D3): this legacy wrapper pins the 147/224 arm to
-/// `Item_48` and draws nothing — audio-only variation with no state effect.
-/// [`kill_tile_sound_with_rng`] is the C#-faithful entry point (c3001): it
-/// rolls `genRand.Next(2)` for 147/224 on the caller's active `Main.rand`
-/// stream. The app seams still call this pinned form (cross-file remainder).
-pub fn kill_tile_sound(kind: u16, frame_x: i16, fail: bool) -> KillSounds {
-    kill_tile_sound_inner(kind, frame_x, fail, None)
-}
-
-/// `WorldGen.KillTile_PlaySounds(i, j, fail, tileCache)`
-/// (`WorldGen.cs:67064-67212`) — the C#-faithful entry point: the same cue
-/// table as [`kill_tile_sound`], plus the 147/224 snow/ice arm's
-/// `genRand.Next(2)` roll (`WorldGen.cs:67075-67085`: 0 → `SoundID.Item48`,
-/// else `SoundID.Item49`). The roll consumes exactly one draw on the caller's
-/// ACTIVE `Main.rand` stream (`genRand` is `Main.rand`, `WorldGen.cs:4349`)
-/// and only for 147/224 — every other kind never touches `rng`. `fail` does
-/// not gate the roll (the C# arm has no `fail` test).
+/// The legacy pinned wrapper (147/224 always `Item_48`, no draw) is retired;
+/// every seam calls [`kill_tile_sound_with_rng`] with its active `Main.rand`
+/// stream.
 ///
-/// c3001 cross-file remainder: the app's seams (`world_sim/editing.rs`,
-/// `world_sim/npcs.rs`, `net_apply.rs`, …) still call the pinned
-/// [`kill_tile_sound`], and `edit.rs` needs to re-export this name before
-/// those callers can switch to it.
+/// `WorldGen.KillTile_PlaySounds(i, j, fail, tileCache)`
+/// (`WorldGen.cs:67064-67212`) — the C#-faithful entry point: the cue table
+/// plus the 147/224 snow/ice arm's `genRand.Next(2)` roll
+/// (`WorldGen.cs:67075-67085`: 0 → `SoundID.Item48`, else `SoundID.Item49`).
+/// The roll consumes exactly one draw on the caller's ACTIVE `Main.rand`
+/// stream (`genRand` is `Main.rand`, `WorldGen.cs:4349`) and only for
+/// 147/224 — every other kind never touches `rng`. `fail` does not gate the
+/// roll (the C# arm has no `fail` test).
 pub fn kill_tile_sound_with_rng(
     kind: u16,
     frame_x: i16,
@@ -10126,8 +10116,7 @@ fn kill_tile_sound_inner(
         Some((2, 27))
     } else if kind == 147 || kind == 224 {
         // `WorldGen.cs:67075-67085` — `if (genRand.Next(2) == 0)
-        // SoundID.Item48 else SoundID.Item49`. The legacy wrapper passes
-        // `None` and pins Item48 (deviation D3, audio-only).
+        // SoundID.Item48 else SoundID.Item49`, one draw on Main.rand.
         Some(match rng {
             Some(r) => {
                 if r.next_max(2) == 0 {
@@ -10407,9 +10396,11 @@ fn check_pile_2x1(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckP
     let ox = x - i32::from(t.frame_x) / 18 % 2; // :46981-46988
     let left = world.tile(ox, y);
     let right = world.tile(ox + 1, y);
-    // :47000-47006 — the pair intact.
-    let mut broken = !right
-        .is_some_and(|c| c.frame_x == left.map(|l| l.frame_x).unwrap_or(i16::MIN) + 18)
+    // :47466 — the pair intact (C# widens both shorts to int before `+ 18`).
+    let mut broken = !right.is_some_and(|c| {
+        i32::from(c.frame_x)
+            == left.map(|l| i32::from(l.frame_x)).unwrap_or(i32::from(i16::MIN)) + 18
+    })
         || !left.is_some_and(|c| c.active() && c.kind == kind)
         || !right.is_some_and(|c| c.active() && c.kind == kind);
     // :47026-47031 — the default support arm.
@@ -12919,13 +12910,24 @@ mod tests {
     fn s1_e_21c_kill_tile_sound_table() {
         // `WorldGen.KillTile_PlaySounds` (`WorldGen.cs:67064-67212`) — the
         // head arms, the switch arms, the default and the shatter tail.
-        let s = |kind: u16, fx: i16, fail: bool| kill_tile_sound(kind, fx, fail);
-        // :66434-66437 — the Item27 family (a real break keeps the tail off).
+        let s = |kind: u16, fx: i16, fail: bool| {
+            let mut rng = UnifiedRandom::new(0);
+            kill_tile_sound_with_rng(kind, fx, fail, &mut rng)
+        };
+        // :67071-67074 — the Item27 family (a real break keeps the tail off).
         assert_eq!(s(127, 0, false).primary, Some((2, 27)));
         assert_eq!(s(623, 0, false).primary, Some((2, 27)));
-        // :66438-66448 — 147/224 resolve to Item48 (D3: the roll is pinned).
-        assert_eq!(s(147, 0, false).primary, Some((2, 48)));
-        assert_eq!(s(224, 0, false).primary, Some((2, 48)));
+        // :67075-67085 — 147/224 roll one `genRand.Next(2)` (c3001 covers it).
+        for kind in [147u16, 224] {
+            let mut rng = UnifiedRandom::new(0);
+            let mut probe = rng.clone();
+            let want = if probe.next_max(2) == 0 { (2, 48) } else { (2, 49) };
+            assert_eq!(
+                kill_tile_sound_with_rng(kind, 0, false, &mut rng).primary,
+                Some(want),
+                "kind {kind}"
+            );
+        }
         // :66449-66452 / :66453-66456
         assert_eq!(s(161, 0, false).primary, Some((2, 50)));
         assert_eq!(s(736, 0, false).primary, Some((2, 50)));
@@ -13014,17 +13016,16 @@ mod tests {
             assert_eq!(sounds.primary, Some(want), "kind {kind} fail");
             assert_eq!(rolled.next(), probe.next(), "kind {kind} fail draw count");
         }
-        // Every other kind matches the pinned table and never touches `rng`.
+        // Every other kind matches the cue table and never touches `rng`.
         for kind in [127u16, 623, 161, 518, 530, 13, 1, 138, 231] {
             let mut rolled = UnifiedRandom::new(7);
             let mut untouched = UnifiedRandom::new(7);
             let sounds = kill_tile_sound_with_rng(kind, 0, false, &mut rolled);
-            assert_eq!(sounds, kill_tile_sound(kind, 0, false), "kind {kind}");
+            let mut twin = UnifiedRandom::new(7);
+            let expected = kill_tile_sound_with_rng(kind, 0, false, &mut twin);
+            assert_eq!(sounds, expected, "kind {kind}");
             assert_eq!(rolled.next(), untouched.next(), "kind {kind}: no draw");
         }
-        // The legacy wrapper stays pinned on Item48 (deviation D3).
-        assert_eq!(kill_tile_sound(147, 0, false).primary, Some((2, 48)));
-        assert_eq!(kill_tile_sound(224, 0, false).primary, Some((2, 48)));
     }
 
     #[test]

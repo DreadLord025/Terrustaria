@@ -531,6 +531,25 @@ pub(crate) fn town_npc_damage_multiplier(world: &World) -> f32 {
     town_npc_damage_multiplier_with_override(world, None)
 }
 
+/// `Main.Difficulty` (`Main.cs:2901-2927`): the Journey difficulty-slider
+/// override when set, else the GameMode row, plus the For-the-Worthy
+/// `getGoodWorld` +1 (`Main.cs:2920-2923`).
+pub(crate) fn difficulty_with_override(world: &World, difficulty_override: Option<f32>) -> f32 {
+    let base = difficulty_override.unwrap_or(match world.game_mode {
+        1 => 2.0, // GameDifficultyLevel.Expert
+        2 => 3.0, // GameDifficultyLevel.Master
+        _ => 1.0, // GameDifficultyLevel.Classic (Journey without the slider)
+    });
+    base + if world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+    {
+        1.0
+    } else {
+        0.0
+    }
+}
+
 /// The Journey-slider-aware `Main.Difficulty` sample: `difficulty_override`
 /// is `App::game_mode_difficulty_override` (`Main._gameModeDifficultyOverride`,
 /// `Some` only in a Journey world with the difficulty slider power unlocked).
@@ -540,17 +559,7 @@ pub fn town_npc_damage_multiplier_with_override(
     world: &World,
     difficulty_override: Option<f32>,
 ) -> f32 {
-    let mut difficulty = difficulty_override.unwrap_or(match world.game_mode {
-        1 => 2.0, // GameDifficultyLevel.Expert
-        2 => 3.0, // GameDifficultyLevel.Master
-        _ => 1.0, // GameDifficultyLevel.Classic (Journey without the slider)
-    });
-    if world
-        .seeds
-        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
-    {
-        difficulty += 1.0; // `Main.getGoodWorld` (`Main.cs:2920-2923`)
-    }
+    let difficulty = difficulty_with_override(world, difficulty_override);
     // `TownNPCDamageMultiplier.Sample(difficulty)` — the C# `LinearCurve`
     // (input, output) keys in ascending order (`GameDifficultyData.cs:35-55`).
     const KEYS: [(f32, f32); 4] = [
@@ -887,6 +896,9 @@ impl TownEnvFlags {
             // live feeder overrides it (`world_sim/npcs.rs`), and the b3
             // inline env reads the sim-stamped `Npc::town_storming`.
             storming: false,
+            // `Main.netMode`: the App-owned net role (`bug_net::app_net_mode`,
+            // Client 1 / Host 2); the live feeder overrides it, offline/tests
+            // read 0.
             net_mode: 0,
             expert_mode,
             // `Main.masterMode` (`Main.cs:2897`): `Main.Difficulty >=
@@ -936,8 +948,9 @@ impl TownEnvFlags {
     }
 
     /// `Main._gameModeDifficultyOverride` (`Main.cs:2908-2911`): rebuild
-    /// `town_damage_multiplier` with the Journey difficulty-slider value.
-    /// The live feeder (`world_sim/npcs.rs`) must call this after
+    /// `town_damage_multiplier` and derive `expert_mode`/`master_mode`
+    /// (`Main.cs:2897-2899`) from the same `Main.Difficulty`.
+    /// The live feeder (`world_sim/npcs.rs`) calls this after
     /// `from_world` with `app.game_mode_difficulty_override`; the in-file
     /// `TownEnvFlags` builder has no `App` handle.
     pub fn with_difficulty_override(
@@ -945,8 +958,11 @@ impl TownEnvFlags {
         world: &World,
         difficulty_override: Option<f32>,
     ) -> Self {
+        let difficulty = difficulty_with_override(world, difficulty_override);
         self.town_damage_multiplier =
             town_npc_damage_multiplier_with_override(world, difficulty_override);
+        self.expert_mode = difficulty >= crate::npc_scaling::EXPERT;
+        self.master_mode = difficulty >= crate::npc_scaling::MASTER;
         self
     }
 

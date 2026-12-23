@@ -504,31 +504,6 @@ impl AchievementManager {
         }
         done
     }
-    /// `AchievementsHelper.CheckResearchAchievement` (`AchievementsHelper.cs:
-    /// 387-399`, W4-c24c): the version gate (`forced || _lastResearchVersion
-    /// != LastEditId`) re-counts the tracker; at half the catalog fully
-    /// researched (`fullyResearchedItems >= allItems / 2`, integer divide)
-    /// progression event 45 fires — `TRASH_COMPACTOR`
-    /// (`AchievementInitializer.cs:435-437`). The per-tick caller is
-    /// `Player.Update`'s local-player armor tail (`Player.cs:25703`); the
-    /// forced caller is the world-enter (`Player.cs:325`).
-    pub fn check_research(
-        &mut self,
-        tracker: &crate::research::ResearchTracker,
-        forced: bool,
-    ) -> Option<&'static str> {
-        let edit = tracker.last_edit_id();
-        if !forced && self.last_research_version == edit {
-            return None; // `:390` — nothing changed since the last count
-        }
-        self.last_research_version = edit; // `:392`
-        let (full, all) = tracker.count_fully_researched(); // `:393`
-        if full >= all / 2 {
-            self.notify_progression(45) // `:396`
-        } else {
-            None
-        }
-    }
     /// `Main.Achievements.GetCondition(row, cond).Complete()`
     /// (`AchievementsHelper.cs:290-306`'s HandleSpecialEvent shape): completes
     /// ONE named condition of ONE named row — NOT every listener of the flag
@@ -590,18 +565,6 @@ impl AchievementManager {
         if life_max == 500 && mana_max == 200 {
             let _ = self.complete_named("TOPPED_OFF", "Use");
         }
-    }
-
-    /// The `CustomFlagCondition` hook shape (`AchievementsHelper.cs:347`'s
-    /// `GetCondition("I_AM_LOOT", "Peek").Complete()`).
-    ///
-    /// W4-c36: this broadcast form completes EVERY row listening on the flag
-    /// — the C# hooks never broadcast; they name ONE row's condition through
-    /// [`Self::complete_condition`]. Kept for the event-shape callers; the
-    /// `HandleSpecialEvent`/`HandleOnEquip`/`OnPlayerEnteredWorld` sites use
-    /// the row-targeted form.
-    pub fn notify_custom(&mut self, flag: &'static str) -> Option<&'static str> {
-        self.notify(CondKind::Custom(flag))
     }
 
     /// `Main.Achievements.GetCondition(row, name).Complete()`
@@ -1004,7 +967,10 @@ fn parse_rows(s: &str) -> Option<Vec<(String, Vec<(String, i32, f32, bool)>)>> {
 fn quarantine_corrupt(path: &Path) {
     let mut backup = path.as_os_str().to_os_string();
     backup.push(".corrupt");
-    if let Err(e) = std::fs::rename(path, PathBuf::from(backup)) {
+    let backup = PathBuf::from(backup);
+    // Windows `rename` refuses an existing destination: replace the old backup.
+    let _ = std::fs::remove_file(&backup);
+    if let Err(e) = std::fs::rename(path, &backup) {
         log::warn!("achievements: could not move corrupt file aside: {e}");
     }
 }
@@ -1116,13 +1082,13 @@ mod tests {
         // the condition's own value.
         m.notify(CondKind::CustomInt("Pick", 10000));
         let b = m.list.iter().find(|a| a.name == "BULLDOZER").unwrap();
-        assert_eq!(b.tracker_values(), Some((1, 10000)));
+        assert_eq!(b.tracker_values(), Some((1.0, 10000.0)));
         // SLAYER_OF_WORLDS rides the conditions-completed tracker: the
         // initializer's three `Create` groups plus the 12-id `CreateMany`
         // (`AchievementInitializer.cs:287-291`) — one kill closes the first.
         m.notify(CondKind::NpcKilled(13));
         let s = m.list.iter().find(|a| a.name == "SLAYER_OF_WORLDS").unwrap();
-        assert_eq!(s.tracker_values(), Some((1, 15)));
+        assert_eq!(s.tracker_values(), Some((1.0, 15.0)));
     }
 
     #[test]
@@ -1223,9 +1189,18 @@ mod tests {
         // `AchievementInitializer.cs:414-415`) — the both-books hook
         // (`Player.cs:25695-25698`) dispatches here.
         assert_eq!(m.notify_progression(40), Some("TRAINING_DAY"));
-        // I_AM_LOOT rides the `Peek` CustomFlag (`:347`).
-        assert_eq!(m.notify_custom("Peek"), Some("I_AM_LOOT"));
-        assert_eq!(m.notify_custom("Nope"), None);
+        // I_AM_LOOT rides the `Peek` CustomFlag (`:347`) — the hook names the
+        // row (`GetCondition("I_AM_LOOT", "Peek").Complete()`); an unknown
+        // flag matches no row.
+        assert_eq!(m.complete_condition("I_AM_LOOT", "Peek"), Some("I_AM_LOOT"));
+        assert_eq!(m.complete_condition("I_AM_LOOT", "Nope"), None);
+        // The named-pair form leaves the other `Flag("Use")` rows open: the
+        // C# completes ONE row's condition, never the shared key's listeners.
+        assert_eq!(
+            m.complete_condition("NOT_THE_BEES", "Use"),
+            Some("NOT_THE_BEES")
+        );
+        assert!(!m.list.iter().any(|a| a.name == "STAR_POWER" && a.completed));
     }
 
     /// W4-c24c — `CheckResearchAchievement` (`AchievementsHelper.cs:387-399`):
@@ -1338,13 +1313,21 @@ mod tests {
     fn the_custom_float_accumulates_sub_unit_steps() {
         let mut m = AchievementManager::registry();
         m.notify_custom_float("Move", 0.5);
+        let row = m
+            .list
+            .iter()
+            .find(|a| a.name == "MARATHON_MEDALIST")
+            .unwrap();
+        // GetTrackerValues returns the full float value: the sub-unit 0.5
+        // survives instead of truncating to 0 (UIAchievementListItem.cs:219-222).
+        assert_eq!(row.tracker_values(), Some((0.5, 1_106_688.0)));
         m.notify_custom_float("Move", 0.5);
         let row = m
             .list
             .iter()
             .find(|a| a.name == "MARATHON_MEDALIST")
             .unwrap();
-        assert_eq!(row.tracker_values(), Some((1, 1_106_688)));
+        assert_eq!(row.tracker_values(), Some((1.0, 1_106_688.0)));
         // The rest of the marathon: the setter clamps at the ceiling.
         assert_eq!(
             m.notify_custom_float("Move", 1_106_687.0),
@@ -1541,9 +1524,9 @@ mod tests {
                 .unwrap()
                 .tracker_values()
         };
-        assert_eq!(tracker("BUCKETS_OF_BOLTS"), Some((0, 3)));
-        assert_eq!(tracker("GELATIN_WORLD_TOUR"), Some((0, 24)));
-        assert_eq!(tracker("SLAYER_OF_WORLDS"), Some((0, 15)));
+        assert_eq!(tracker("BUCKETS_OF_BOLTS"), Some((0.0, 3.0)));
+        assert_eq!(tracker("GELATIN_WORLD_TOUR"), Some((0.0, 24.0)));
+        assert_eq!(tracker("SLAYER_OF_WORLDS"), Some((0.0, 15.0)));
         assert_eq!(tracker("STAR_DESTROYER"), None);
         // The registry's condition total after the expansion (the audit's
         // "139 of 180" figure).

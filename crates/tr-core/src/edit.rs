@@ -54,7 +54,7 @@ pub use kill::{
     actuation_square_frame_legacy, can_kill_tile, check_alch,
     check_lily_pad, check_tile_breakability, item_drop_chests, kill_tile, kill_tile_effect_only,
     kill_tile_legacy,
-    kill_tile_sound, kill_tile_sound_with_rng, kill_tile_with_cascade_hook,
+    kill_tile_sound_with_rng, kill_tile_with_cascade_hook,
     kill_tile_with_chests, kill_tile_with_chests_net, pot_break_sound,
     take_mannequin_drop, tile_470_475_survives,
     solid_tile,

@@ -126,8 +126,9 @@ pub const KNOWN_TRIGGERS: [&str; 60] = [
 ];
 
 /// One mode's `KeyConfiguration.KeyStatus` (`KeyConfiguration.cs:8`) — a
-/// trigger → bound-key-names map. `BTreeMap` keeps the iteration deterministic
-/// (the C# `Dictionary` order only matters to `Save`, which is not ported).
+/// trigger → bound-key-names map. `BTreeMap` keeps the iteration deterministic;
+/// `write_preferences` restores the C# `Dictionary` insertion order
+/// (`KNOWN_TRIGGERS`) when the profile is saved.
 pub type KeyStatus = BTreeMap<String, Vec<String>>;
 
 /// `PlayerInputProfile` (`PlayerInputProfile.cs:9-65`) — the field defaults
@@ -323,8 +324,25 @@ impl PlayerInputProfile {
     fn write_preferences(&self, mode: InputMode) -> serde_json::Map<String, serde_json::Value> {
         let mut out = serde_json::Map::new();
         if let Some(slot) = mode.slot() {
-            for (trigger, keys) in &self.input_modes[slot] {
+            let status = &self.input_modes[slot];
+            // `KeyConfiguration.cs:76-83` — `KeyStatus` is a `Dictionary` seeded
+            // by `SetupKeys` (`:22-29`) in `PlayerInput.KnownTriggers` order, so
+            // the saved keys follow that order, not the BTreeMap's sorting.
+            for trigger in KNOWN_TRIGGERS {
+                let Some(keys) = status.get(trigger) else { continue };
                 if keys.is_empty() {
+                    continue;
+                }
+                let list = keys
+                    .iter()
+                    .map(|k| serde_json::Value::String(k.clone()))
+                    .collect();
+                out.insert(trigger.to_string(), serde_json::Value::Array(list));
+            }
+            // Triggers outside `KNOWN_TRIGGERS` cannot come from `SetupKeys`,
+            // but the map is pub — keep them after the known ones, sorted.
+            for (trigger, keys) in status {
+                if KNOWN_TRIGGERS.contains(&trigger.as_str()) || keys.is_empty() {
                     continue;
                 }
                 let list = keys
@@ -1162,12 +1180,23 @@ impl ProfileRegistry {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
+        // `Preferences.cs:129-132` — `File.SetAttributes(_path, FileAttributes.Normal)`
+        // before writing, so a read-only file is still overwritten.
+        if let Ok(metadata) = std::fs::metadata(path) {
+            let mut permissions = metadata.permissions();
+            permissions.set_readonly(false);
+            std::fs::set_permissions(path, permissions)?;
+        }
         let mut text = String::new();
         self.save_json()
             .write_indented(&mut text, 0)
             .map_err(std::io::Error::other)?;
         pretty_print_profiles(&mut text);
-        std::fs::write(path, text)
+        std::fs::write(path, text)?;
+        // `Preferences.cs:141` — `File.SetAttributes(_path, FileAttributes.Normal)`.
+        let mut permissions = std::fs::metadata(path)?.permissions();
+        permissions.set_readonly(false);
+        std::fs::set_permissions(path, permissions)
     }
 
     /// `Main.cs:4881` → `PlayerInput.Load` (`:780-818`). A missing file or
@@ -1179,7 +1208,11 @@ impl ProfileRegistry {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(error),
         };
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+        // `Preferences.cs:78` — `File.ReadAllText` uses a BOM-detecting
+        // `StreamReader`, which strips a leading UTF-8 BOM; `serde_json` rejects
+        // the U+FEFF as a syntax error, so strip it here.
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
             return Ok(());
         };
         self.load_value(&value);
@@ -1494,6 +1527,42 @@ mod tests {
         );
         assert!(!text.ends_with('\n'), "no trailing newline, like File.WriteAllText");
         assert!(text.ends_with("}\r\n}"), "the outer object closes raw");
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// c5749/c5750/c5751 — `Preferences.Save` resets a read-only file to
+    /// Normal before and after writing (`Preferences.cs:129-141`), the key
+    /// maps serialize in `KnownTriggers` order (`KeyConfiguration.cs:76-91`),
+    /// and `File.ReadAllText` strips a UTF-8 BOM (`Preferences.cs:78`).
+    #[test]
+    fn save_and_load_match_preferences_attributes_order_and_bom() {
+        let dir = crate::test_world_helpers::test_scratch("input-profiles-audit");
+        let path = dir.join(INPUT_PROFILES_FILE_NAME);
+        let r = ProfileRegistry::new();
+        r.save_to(&path).expect("the profiles write");
+        let text = std::fs::read_to_string(&path).expect("the profiles read");
+        let kb = text
+            .split("\"Mouse And Keyboard\": \r\n    {\r\n      ")
+            .nth(1)
+            .unwrap_or("");
+        assert!(kb.starts_with("\"MouseLeft\""), "KnownTriggers order: MouseLeft first");
+        assert!(
+            kb.find("\"Jump\"").unwrap() < kb.find("\"Hotbar1\"").unwrap(),
+            "Jump precedes Hotbar1, not alphabetical order"
+        );
+        // A UTF-8 BOM loads like `File.ReadAllText` (`StreamReader` strips it).
+        let bom_path = dir.join("bom-profiles.json");
+        std::fs::write(&bom_path, format!("\u{feff}{text}")).expect("the bom write");
+        let mut loaded = ProfileRegistry::new();
+        loaded.profiles.clear();
+        loaded.load_from(&bom_path).expect("the bom load");
+        assert_eq!(loaded.profiles.len(), r.profiles.len(), "BOM file is not dropped");
+        // A read-only file still saves and comes back non-read-only.
+        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&path, permissions).expect("mark read-only");
+        r.save_to(&path).expect("read-only file is reset to Normal before writing");
+        assert!(!std::fs::metadata(&path).unwrap().permissions().readonly());
         crate::test_world_helpers::remove_scratch(&dir);
     }
 }

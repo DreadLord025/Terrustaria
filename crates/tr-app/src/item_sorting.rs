@@ -1694,7 +1694,7 @@ fn sort_ammo(inv: &mut InvView<'_>, fav: &dyn Fn(usize) -> bool) -> Vec<(usize, 
 /// `ItemSorting.SortInventory` (`ItemSorting.cs:1560-1571`) — the player Sort
 /// button (`Main.cs:41886`). The `HasLockedInventory` gate is the caller's;
 /// `HasItem(905)` (the Coin Gun) suppresses the coin consolidation. The grid
-/// sort ignores the hotbar 0..9 and the coin/ammo rows 50..57 (`:1625`), so
+/// sort ignores the hotbar 0..9 and the coin/ammo rows 50..57 (`:1569`), so
 /// only the storage rows 10..49 reorder. Returns the coin-overflow spawns that
 /// did not fit even the void vault (the caller's `GetOrDropItem` world drop)
 /// and the glow pairs — the ammo-row `0.31` arm calls (`:1639`) first, then

@@ -1391,7 +1391,7 @@ fn spawn_on_player_with_announcement(
     // 126/50/82/316/398/551/662 rows stay silent, every other type gets
     // `Announcement.HasAwoken`.
     if announce {
-        // `NPC.NewNPC`'s type-50 arm (`NPC.cs:80787-80790`) announces the
+        // `NPC.NewNPC`'s type-50 arm (`NPC.cs:81766-81769`) announces the
         // King before `SpawnBoss`; the shared switch then treats 50 as
         // silent, so `SpawnOnPlayer(50)` still produces one line.
         if npc_type == 50 {
@@ -8194,7 +8194,7 @@ pub(crate) fn update_dd2_event(app: &mut App, _dt: f32) {
     // (`:41334`) IS spawned below (W4-d14, aiStyle 132) - only the scene
     // filters/sound/gore drama stay skipped (no scene-filter layer,
     // ANALYSIS).
-    // The win scene's shield (`NPC.cs:40760-40761`: `life = lifeMax` every
+    // The win scene's shield (`NPC.cs:41207-41208`: `life = lifeMax` every
     // tick) keeps the crystal's hp positive, so the `hp <= 0` gate below
     // never sees a winning crystal. C# checkDead's only guard is
     // `ai[1] != 1` (folded into `crystal_death_starts_loss_scene`); the
@@ -8811,7 +8811,7 @@ pub(crate) fn spawn_shimmer_new_npc(app: &mut App, npc_type: u16, x: i32, y: i32
     let mut npc = Npc::new(kind, x as f32 - w * 0.5, y as f32 - h, 1, 0.0);
     npc.set_slime_variant(slime);
     npc.shimmer_transparency = 1.0;
-    // `NewNPC`'s `timeLeft = (int)(activeTime * 1.25)` (`NPC.cs:80772`,
+    // `NewNPC`'s `timeLeft = (int)(activeTime * 1.25)` (`NPC.cs:81751`,
     // `activeTime = 750` `NPC.cs:95186`).
     npc.despawn_timer = (750.0 * 1.25) as i32;
     app.npcs.push(npc);
@@ -9643,7 +9643,7 @@ fn resolve_ritual_requests(app: &mut App) {
             let mut m = Npc::new(kind, s.x - w * 0.5, s.y - h, facing, 0.0);
             m.hp = m.max_hp;
             // `NewNPC`'s `timeLeft = (int)(activeTime * 1.25)` = 937
-            // (`NPC.cs:80772`, `activeTime = 750`).
+            // (`NPC.cs:81751`, `activeTime = 750`).
             m.despawn_timer = 937;
             m.uid = next_uid;
             next_uid += 1;
@@ -16383,7 +16383,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             if sphere_net_update {
                 ball.net_update = true;
             }
-            // The Golem family's `NewNPC` defaults (`NPC.cs:80750-80780` —
+            // The Golem family's `NewNPC` defaults (`NPC.cs:81729-81774` —
             // no direction argument: the ctor seeds `direction = 0` and
             // `spriteDirection = -1`, `NPC.cs:8390-8394`/`:6515`) plus the
             // `SetDefaults` `alpha = 255` fade (`NPC.cs:12176/12190/12201`):
@@ -17928,7 +17928,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // write-through aligned) with the carrier's post-`TargetClosest` target
     // copied (`:33418`/`:33424`). `timeLeft = (int)(activeTime * 1.25)` = 937
     // (`:81751`, `activeTime = 750` `:95186`). The two `NewNPC` calls draw no
-    // `Main.rand` outside the `getGoodWorld` variant roll (`:80752`,
+    // `Main.rand` outside the `getGoodWorld` variant roll (`:81731`,
     // constants-off), so the stream is untouched. ORDER DEVIATION (the
     // ForceBubble drain's family): the C# spawns mid-`UpdateNPCs` at the
     // carrier's slot turn; the port drains after the tick, so the placement
@@ -18511,7 +18511,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // (`num == 120/180/240`) loops every live projectile, and for each type-456
     // leech whose owner carries buff 145 spawns one NPC 401 at the TARGET
     // player's centre with `ai[0] = whoAmI + 1` and `ai[1] = projectile.key`
-    // (`:42782-42785`; NewNPC anchors Bottom, `:80770`). The port flags the
+    // (`:42782-42785`; NewNPC anchors Bottom, `:81749`). The port flags the
     // request in the head's AI (`wants_moon_leech`) and drains it here — one
     // clot per live leech, not one per timer (a05-S05-111-4). Single-player:
     // every 456 belongs to the lone player, so the buff gate is the local
@@ -18549,7 +18549,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         let mut next_uid = app.next_npc_uid;
         for j in leech_slots {
             // `NewNPC((int)center2.X, (int)center2.Y, 401)` — the truncation
-            // happens BEFORE the bottom anchor (`:80770`).
+            // happens BEFORE the bottom anchor (`:81749`).
             let mut clot = Npc::new(
                 NpcKind::MoonLordLeechBlob,
                 (pcx as i32) as f32 - bw * 0.5,
@@ -19435,7 +19435,7 @@ pub(crate) fn spawn_npcs(app: &mut App) -> bool {
     if let Some(n) = spawned {
         // I1-3/I5-7 - the spawner's `SpawnAnNPC` -> `NewNPC` terminal stamps
         // `timeLeft = (int)(activeTime * 1.25)` (`NPC.cs:5244-5255`,
-        // `:80772`, 937) at its return (`spawner::spawn_npc_at`), so the
+        // `:81751`, 937) at its return (`spawner::spawn_npc_at`), so the
         // natural spawn arrives with `despawn_timer = 937` and
         // `CheckActive`'s inactivity window runs. The stamp lives at the
         // spawner now (the C# `NewNPC` boundary) instead of this caller.
@@ -19829,6 +19829,56 @@ fn destroyer_loot_anchor(
     best_pos
 }
 
+/// `Player.FindClosest(position, width, height)` (`Player.cs:4937-4962`): the
+/// closest `active && !dead` player by Manhattan distance to the NPC's
+/// integer-half centre, first active slot as the fallback. Returns that
+/// player's luck (`Player.luck`; a remote peer's host-derived luck). The
+/// port's session slot is `app.local_id`; peers ride `remote_players`.
+fn closest_player_luck(app: &App, npc: &Npc) -> f32 {
+    let local = app.local_id as i32;
+    let (w, h) = npc.size();
+    let tx = npc.x + (w as i32 / 2) as f32;
+    let ty = npc.y + (h as i32 / 2) as f32;
+    let mut slots: Vec<i32> = Vec::with_capacity(1 + app.remote_players.len());
+    slots.push(local);
+    slots.extend(app.remote_players.keys().map(|&id| id as i32));
+    slots.sort_unstable();
+    let mut any_active = false;
+    let mut best = -1.0f32;
+    let mut luck = 0.0f32;
+    for slot in slots {
+        let (cx, cy, dead, l) = if slot == local {
+            let Some(p) = app.player.as_ref() else {
+                continue;
+            };
+            let (cx, cy) = p.center();
+            (cx, cy, p.dead, p.luck())
+        } else {
+            let Some(peer) = app.remote_players.get(&(slot as u32)) else {
+                continue;
+            };
+            (
+                peer.x + crate::player::WIDTH * 0.5,
+                peer.y + crate::player::HEIGHT * 0.5,
+                peer.hp <= 0,
+                peer.derived_luck,
+            )
+        };
+        if !any_active {
+            any_active = true;
+            luck = l;
+        }
+        if !dead {
+            let d = (cx - tx).abs() + (cy - ty).abs();
+            if best == -1.0 || d < best {
+                best = d;
+                luck = l;
+            }
+        }
+    }
+    luck
+}
+
 pub(crate) fn spawn_loot(app: &mut App, npc: &Npc) -> Option<bool> {
     // `ItemDropResolver.cs:16` — `_database.GetRulesForNPCID(info.npc.netID)`
     // with `NPC.netID = type` (`NPC.cs:17861`): the NPC's OWN vanilla type,
@@ -19852,7 +19902,8 @@ pub(crate) fn spawn_loot(app: &mut App, npc: &Npc) -> Option<bool> {
     //     a no-surface world (`worldSurface <= 50`) before Skeletron refuses
     //     the nine dungeon kinds (31/294/295/296/32/34/71/693/694). The
     //     getGoodWorld half reads the LIVE For-the-Worthy seed; the
-    //     onlyShimmerOceanWorlds half has no runtime port.
+    //     onlyShimmerOceanWorlds half reads the ported seed predicate
+    //     (`audio::shimmer_ocean_generation`, `NPC.cs:79786`).
     // (b) the red-hat Dark Caster refusal — `type == 32 && localAI[3] == 1`
     //     (the Skeletron-pose caster drops nothing; the red-hat mode itself
     //     is unported so the slot stays 0 in live play, but the gate reads
@@ -19865,7 +19916,10 @@ pub(crate) fn spawn_loot(app: &mut App, npc: &Npc) -> Option<bool> {
         .seeds
         .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
     let dungeon_kind = matches!(net_id, 31 | 294 | 295 | 296 | 32 | 34 | 71 | 693 | 694);
-    if ((no_surface || get_good) && !app.world.downed_skeletron && dungeon_kind)
+    if ((no_surface || get_good)
+        && !crate::audio::shimmer_ocean_generation(app.world.seeds)
+        && !app.world.downed_skeletron
+        && dungeon_kind)
         || (net_id == 32 && npc.local_ai[3] == 1.0)
     {
         return None;
@@ -19874,7 +19928,8 @@ pub(crate) fn spawn_loot(app: &mut App, npc: &Npc) -> Option<bool> {
     // the early-mode refusal set + the rarity float draw (the type table
     // `NPCID.cs:10445-10446`). Runs BEFORE any rule — a refusal draws
     // nothing except the rarity arm's one NextFloat. `AnyInteractions`
-    // (`:78722-78742`) = the local player's interaction bit (netMode 0).
+    // (`:79676-79696`): single-player reads the local slot, other modes scan
+    // all 255 slots (the shared helper).
     {
         let rng = app.rngs.stream(RngKey::UpdateNpcs);
         if tr_core::loot::statue_loot_refused(
@@ -19882,7 +19937,7 @@ pub(crate) fn spawn_loot(app: &mut App, npc: &Npc) -> Option<bool> {
             npc.spawned_from_statue,
             npc.kind.cs_id() as i32,
             app.world.hard_mode,
-            npc.player_interaction[app.local_id as usize],
+            crate::banners::any_interactions(&npc.player_interaction, app.local_id as usize),
         ) {
             return None;
         }
@@ -19890,10 +19945,20 @@ pub(crate) fn spawn_loot(app: &mut App, npc: &Npc) -> Option<bool> {
     // The void-bag probe takes `&App`; hoisted above the long-lived drop
     // stream (`rng` would otherwise hold `app.rngs` across it).
     let void_bag_open = crate::chest::use_void_bag(app);
+    // The drop rules read the closest player's luck
+    // (`info.player.RollLuck`, `CommonDrop.cs:36`;
+    // `closestPlayer = Main.player[Player.FindClosest(...)]`, `NPC.cs:79790`).
+    let drop_luck = closest_player_luck(app, npc);
     // `Item.NewItem(source, (int)position.X, (int)position.Y, width, height,
     // ...)` delegates to the centre overload (`Item.cs:41843`), so the drop's
-    // CENTRE is the NPC rect centre — `ItemDrop`'s pos is its top-left.
-    let (ncx, ncy) = npc.center();
+    // CENTRE is the INT-truncated NPC rect centre
+    // (`CommonCode.cs:13-14`: `(int)npc.position.X + npc.width / 2`) —
+    // `ItemDrop`'s pos is its top-left.
+    let (np_w, np_h) = npc.size();
+    let (ncx, ncy) = (
+        ((npc.x as i32) + np_w as i32 / 2) as f32,
+        ((npc.y as i32) + np_h as i32 / 2) as f32,
+    );
     let x = ncx - crate::item::SIZE * 0.5;
     let y = ncy - crate::item::SIZE * 0.5;
     // `NPCLoot()` fires from the death path inside `NPC.UpdateNPC`
@@ -19942,7 +20007,7 @@ pub(crate) fn spawn_loot(app: &mut App, npc: &Npc) -> Option<bool> {
     let loot_value = if twin_first_death { 0.0 } else { npc.value() };
     let mut info = tr_core::loot::DropAttemptInfo {
         rng: &mut *rng,
-        luck: app.player.as_ref().map(|p| p.luck()).unwrap_or(0.0),
+        luck: drop_luck,
         is_expert: expert_mode,
         is_master: master_mode,
         // `Main.CurrentFrameFlags.ActivePlayersCount` (`Main.cs:18108-18138`):
@@ -20309,8 +20374,11 @@ pub(crate) fn spawn_coins(app: &mut App, npc: &Npc, value_zeroed: bool) {
     // to the centre overload (`Item.cs:41843`), and `NewItem` sets
     // `worldItem.Center = center` (`:41928`): the item CENTRE is the NPC rect
     // centre, so the `ItemDrop` top-left is `centre - SIZE/2` (the
-    // spawn_loot / emit_heal_drop convention).
-    let (ncx, ncy) = npc.center();
+    // spawn_loot / emit_heal_drop convention). The centre is the C#
+    // `(int)position.X + width / 2` (int-truncated), `CommonCode.cs:13-14`.
+    let (cw, ch) = npc.size();
+    let ncx = ((npc.x as i32) + cw as i32 / 2) as f32;
+    let ncy = ((npc.y as i32) + ch as i32 / 2) as f32;
     let x = ncx - crate::item::SIZE * 0.5;
     let y = ncy - crate::item::SIZE * 0.5;
     // `DoDeathEvents_BeforeLoot` (`NPC.cs:78916-78923`): the first Twin's
@@ -20418,7 +20486,13 @@ fn summon_dungeon_spirit(app: &mut App, npc: &Npc) {
     // — `NewNPC` anchors `Bottom = (X, Y)` (`NPC.cs:81749`), so the
     // spirit's top-left is `(cx - w/2, cy - h)`.
     let (sw, sh) = NpcKind::DungeonSpirit.size();
-    let mut spirit = Npc::new(NpcKind::DungeonSpirit, cx - sw * 0.5, cy - sh, 1, 0.0);
+    let mut spirit = Npc::new(
+        NpcKind::DungeonSpirit,
+        (cx as i32) as f32 - sw * 0.5,
+        (cy as i32) as f32 - sh,
+        1,
+        0.0,
+    );
     spirit.hp = spirit.max_hp;
     // `NPC.NewNPC`'s stock `timeLeft` (`NPC.cs:81751`, audit 4 c25810).
     spirit.stamp_new_npc_window();
@@ -20450,7 +20524,9 @@ fn emit_heal_drop(
     // `NewItem(source, new Vector2(X + Width/2, Y + Height/2), ...)`
     // (`Item.cs:41843`): the item CENTRE is the NPC rect centre, so the
     // top-left is `center - SIZE/2` (the spawn_coins convention).
-    let (ncx, ncy) = npc.center();
+    let (hw, hh) = npc.size();
+    let ncx = ((npc.x as i32) + hw as i32 / 2) as f32;
+    let ncy = ((npc.y as i32) + hh as i32 / 2) as f32;
     let x = ncx - crate::item::SIZE * 0.5;
     let y = ncy - crate::item::SIZE * 0.5;
     items.push(ItemDrop::new(kind, req.stack, prefix, x, y, vx, vy, 0.0));
@@ -20464,7 +20540,9 @@ fn emit_heal_drop(
 fn drop_altar_item(app: &mut App, npc: &Npc) {
     app.world.skyblock_no_altars = false;
     let kind: u16 = if app.world.crimson { 5533 } else { 5532 };
-    let (ncx, ncy) = npc.center();
+    let (aw, ah) = npc.size();
+    let ncx = ((npc.x as i32) + aw as i32 / 2) as f32;
+    let ncy = ((npc.y as i32) + ah as i32 / 2) as f32;
     let x = ncx - crate::item::SIZE * 0.5;
     let y = ncy - crate::item::SIZE * 0.5;
     let (tenth, halloween, xmas) = (
@@ -22863,7 +22941,7 @@ mod tests {
     }
 
     /// W4-f38 — the move-in notification (`WorldGen.cs:5575`): the arrival
-    /// names himself (`NPC.cs:80769` → `GiveTownUniqueDataToNPCsThatNeedIt`)
+    /// names himself (`NPC.cs:81748` → `GiveTownUniqueDataToNPCsThatNeedIt`)
     /// and broadcasts `Announcement.HasArrived` with `GetFullNetName` in
     /// `ChatColors.NPCTravel` BEFORE the NO_HOBO event (`:5576`). The
     /// relocation arm (`:5453-5462`) fires NO_HOBO with NO announcement.
@@ -25301,7 +25379,7 @@ mod invasion_tests {
     /// at the retired fixed `(px − 600, py − 400)` offset, and facing the
     /// player (`NPC.cs:308-342`'s one path through `FindSpawnTile` →
     /// `SpawnAnNPC`'s `else if (this.invaders)` ladder `:1424-1541`, the
-    /// `NewNPC` `Bottom` placement `:80772`). The pick's rolls leave the
+    /// `NewNPC` `Bottom` placement `:81749`). The pick's rolls leave the
     /// item stream alone (`UpdateItems` unchanged across the whole loop —
     /// the invasion path draws only from the spawner stream, DW-1.2).
     #[test]
@@ -26906,7 +26984,7 @@ mod probe_tests {
     /// the two 328s: LEFT first (`ai[0] = -1`), RIGHT second (`ai[0] = 1`,
     /// `ai[3] = 150`), Bottom-placed at the carrier's TRUNCATED centre
     /// (`NewNPC`, `:81749`), uid-linked, target copied, `timeLeft` 937
-    /// (`:80772`; 328 is on `DoesntDespawnToInactivity` so the window never
+    /// (`:81751`; 328 is on `DoesntDespawnToInactivity` so the window never
     /// decrements). The next tick's carrier pre-pass resolves the link
     /// (`ai[1]` slot write-through +
     /// `PumpkingCarrier` stamp) and both blades live. WRITTEN, NOT RUN.
@@ -26934,7 +27012,7 @@ mod probe_tests {
             assert_eq!(b.y, ccy as i32 as f32 - 80.0);
             assert_eq!(b.carrier_uid, pk_uid, "the ai[1] = whoAmI link");
             assert_eq!(b.target, app.npcs[0].target, "the target copy");
-            assert_eq!(b.despawn_timer, 937, "(int)(750 * 1.25) (:80772)");
+            assert_eq!(b.despawn_timer, 937, "(int)(750 * 1.25) (:81751)");
             assert!(b.net_update);
             assert_eq!(b.hp, b.max_hp);
         }
@@ -29597,11 +29675,11 @@ mod dd2_goblin_tests {
     }
     #[test]
     fn the_eternia_crystal_shields_then_opens() {
-        // `AI()`'s aiStyle-105 spawn-in arm (`NPC.cs:40734-40757`): 548's
+        // `AI()`'s aiStyle-105 spawn-in arm (`NPC.cs:41175-41204`): 548's
         // SetDefaults (`:15998-16032`) and this arm apply NO shield. `ai[0]`
         // starts at 0 (`SetDefaults` writes nothing), so the FIRST AI tick
         // rearms it to 180, flags `netUpdate` and — once per crystal
-        // (`localAI[0]` 0 -> 1, `:40744-40747`) — requests the two 549 lane
+        // (`localAI[0]` 0 -> 1, `:41187-41194`) — requests the two 549 lane
         // portals. The test name is historical; the assertions pin the real
         // contract.
         let (_app, mut player) = app_with_player();
@@ -29619,9 +29697,9 @@ mod dd2_goblin_tests {
         player.y = 118.0 * TILE_PX;
         n.update_rng(&world, &mut player, 1.0 / 60.0, &mut rng);
         assert!(!n.dont_take_damage, "the crystal has no spawn-in shield");
-        assert_eq!(n.ai[0], 180.0, "the rearmed countdown (:40746)");
-        assert!(n.net_update, "the rearm flags netUpdate (:40746)");
-        assert_eq!(n.local_ai[0], 1.0, "the one-shot latch (:40747)");
+        assert_eq!(n.ai[0], 180.0, "the rearmed countdown (:41189)");
+        assert!(n.net_update, "the rearm flags netUpdate (:41190)");
+        assert_eq!(n.local_ai[0], 1.0, "the one-shot latch (:41194)");
         assert!(n.wants_lane_portals.is_some(), "the first-tick portal spawn");
         // The latch is one-shot: after a full countdown the ai[0] zero
         // crossing rearms again but `localAI[0]` refuses a second request.
@@ -29629,7 +29707,7 @@ mod dd2_goblin_tests {
         for _ in 0..180 {
             n.update_rng(&world, &mut player, 1.0 / 60.0, &mut rng);
         }
-        assert_eq!(n.ai[0], 180.0, "the countdown rearms (:40746)");
+        assert_eq!(n.ai[0], 180.0, "the countdown rearms (:41189)");
         assert!(
             n.wants_lane_portals.is_none(),
             "the localAI[0] latch refuses the re-spawn"
@@ -30019,7 +30097,7 @@ mod dd2_portal_wire_tests {
 
     #[test]
     fn the_crystal_use_spawns_two_lane_portals_at_tick_180() {
-        // `NPC.cs:40734-40757`: `ai[0]` starts at 0 (`SetDefaults` writes
+        // `NPC.cs:41175-41204`: `ai[0]` starts at 0 (`SetDefaults` writes
         // nothing), so the FIRST AI tick rearms it to 180 and — once
         // (`localAI[0]` 0 -> 1) — spawns the two 549s. The old test pinned
         // the invented "spawn after a 180-tick shield"; the C# has no such
@@ -30031,7 +30109,7 @@ mod dd2_portal_wire_tests {
         // The flat 300-wide world walks to the ±120 caps (`SendWalker`'s
         // last spot is one step PAST the 120th advance), so the ends are
         // 152-120+1+2 = 35 and 152+120-1-2 = 269 (`:97-98`'s ±1 + the
-        // caller's ±2, `NPC.cs:40748-40749`).
+        // caller's ±2, `NPC.cs:41195-41196`).
         let mut app = base_app();
         summon(&mut app);
         assert!(
@@ -30045,7 +30123,7 @@ mod dd2_portal_wire_tests {
             .filter(|n| n.kind == NpcKind::DD2LanePortal)
             .collect();
         assert_eq!(portals.len(), 2, "the two lane portals exist");
-        // `Bottom = end.ToWorldCoordinates(8, 16)` (`:40750-40753`), the
+        // `Bottom = end.ToWorldCoordinates(8, 16)` (`:41197-41200`), the
         // 78x130 box (`NPC.cs:16037-16038`): x = end*16 + 8 - 39.
         let left = portals.iter().find(|n| n.ai[2] == 0.0).unwrap();
         let right = portals.iter().find(|n| n.ai[2] == 1.0).unwrap();
@@ -30054,7 +30132,7 @@ mod dd2_portal_wire_tests {
         assert_eq!(left.y, 119.0 * 16.0 + 16.0 - 130.0, "Bottom anchored");
         assert_eq!(right.y, left.y);
         assert!(left.dont_take_damage && right.dont_take_damage);
-        // The one-shot: `localAI[0] = 1` (`:40747`) — 400 more ticks
+        // The one-shot: `localAI[0] = 1` (`:41194`) — 400 more ticks
         // never re-spawn (the C#'s ai[0] rearm keeps counting, the
         // localAI gate refuses).
         for _ in 0..400 {
@@ -30392,7 +30470,7 @@ mod crystal_death_tests {
 
     #[test]
     fn the_crystal_win_death_stops_the_army() {
-        // `AI`'s aiStyle-105 WIN-scene arm (`NPC.cs:40796-40803`,
+        // `AI`'s aiStyle-105 WIN-scene arm (`NPC.cs:41243-41250`,
         // `ai[1] == 2`): `ai[0] >= 600` → `DD2Event.StopInvasion(win: true)`
         // + `life = 0` — via update_dd2_event's resolve the event clears
         // and the crystal goes. S1-E-12c: the scene entry is the win
@@ -33693,7 +33771,7 @@ mod worm_tests {
 
     #[test]
     fn the_heads_move_before_the_followers_snap() {
-        // `NewNPC`'s `Start = whoAmI` (`:51347`/`:80763`) gives children
+        // `NewNPC`'s `Start = whoAmI` (`:51347`/`:81742`) gives children
         // higher slots — the head moves first and the follower snaps to
         // the leader's SAME-TICK centre (`:51867-51922`). The pre-fix
         // pass ran followers first: a one-tick lag.
@@ -34217,7 +34295,7 @@ mod worm_tests {
 
     #[test]
     fn the_orbs_resummon_the_eow_after_the_first_kill() {
-        // W-A2-3 (T3c) witness: `WorldGen.cs:54296` — the third-orb gate
+        // W-A2-3 (T3c) witness: `WorldGen.cs:54850` — the third-orb gate
         // is `!AnyNPCs(13)` (a LIVING-head scan), NOT `downedBoss2`. Once
         // the EoW is killed the counter's next third break summons it
         // again; while a head lives the gate holds (the count is NOT
@@ -34638,7 +34716,7 @@ mod worm_tests {
 
     #[test]
     fn w4_g85_the_crimson_half_summons_the_brain_not_the_eow() {
-        // W4-g85 final witness: `WorldGen.cs:54296-54318` — the summon's
+        // W4-g85 final witness: `WorldGen.cs:54850-54873` — the summon's
         // `flag` is the smash's OWN `frameX >= 36` bit (the core records
         // it in `orb_smash_crimson`), NOT the world evil. The crimson
         // half spawns the Brain 266; the corruption half the EoW 13.
@@ -34663,7 +34741,7 @@ mod worm_tests {
             "no EoW on the crimson half"
         );
         assert_eq!(app.world.shadow_orb_count, 0, "the summon resets the count");
-        // `:54296`'s per-half gate: a living EoW does NOT block the Brain
+        // `:54850`'s per-half gate: a living EoW does NOT block the Brain
         // (`(!AnyNPCs(13) || flag)` is vacuously true when flag is set).
         // Clear the first summon first — a living BRAIN would (correctly)
         // block a second crimson summon, so the EoW-only state isolates
@@ -34715,10 +34793,10 @@ mod worm_tests {
 
     #[test]
     fn w4_g85_the_ftw_starve_pair_summons_on_every_smash_and_the_chat_arm() {
-        // W4-g85 final witness: `:54294`'s secret-seed override
+        // W4-g85 final witness: `:54848`'s secret-seed override
         // (`dontStarveWorld && getGoodWorld && !remixWorld`) summons on
         // EVERY 31 smash; classic worlds broadcast the chill/screams chat
-        // on the non-third smashes (`:54322-54330`, misc[10]/[11]).
+        // on the non-third smashes (`:54876-54884`, misc[10]/[11]).
         let mut app = flow_app(None, vec![], vec![]);
         app.world = fixture();
         app.player = Some(Player::spawn(&app.world));
@@ -39939,7 +40017,7 @@ mod fishron_wiring_tests {
 
     /// The volley drain: the boss's `wants_fishron_bubbles` requests
     /// become live DetonatingBubbles at the NewNPC bottom-centre point
-    /// (`NPC.cs:49246`, `NPC.cs:80771`), stock target 255; the trail
+    /// (`NPC.cs:49246`, `NPC.cs:81749`), stock target 255; the trail
     /// request carries its presets through. The requests are seeded on
     /// a boss whose machine is mid-materialize (local_ai[0] = 1, ai0 =
     /// -1) so the tick adds no fresh requests — the drain is the subject.
@@ -42019,7 +42097,7 @@ mod empress_wiring_tests {
     }
 
     /// W4-f47 keep-one 144 — the 676 dust drain end-to-end
-    /// (`NPC.cs:61133-61148`): a queued `ShimmerSlimeDust` request spawns
+    /// (`NPC.cs:61830-61852`): a queued `ShimmerSlimeDust` request spawns
     /// ONE dust 306 through the shared pool on the UpdateNPCs stream, with
     /// the C# post-writes verbatim — noGravity, noLightEmittance, alpha
     /// 127, the hue colour with A=0, the rolled scale, fadeIn 0.9 — and
@@ -42065,7 +42143,7 @@ mod empress_wiring_tests {
         assert_eq!(d.scale, 0.65);
         assert_eq!(d.fade_in, 0.9);
         assert_eq!(d.velocity, Vec2::new(0.3, -0.7));
-        // The position: the rolled point + the netOffset (`:61148`).
+        // The position: the rolled point + the netOffset (`:61850`).
         assert_eq!(d.position, Vec2::new(486.0, 1599.0));
         // The hue: (60/300 + 0.5*0.1) mod 1, sat 1, lum 0.65, A 0 — the
         // same f32 arithmetic the drain runs (the f64 widening is inside

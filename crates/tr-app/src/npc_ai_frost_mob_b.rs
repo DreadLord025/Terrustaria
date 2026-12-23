@@ -108,10 +108,10 @@
 //! ([`elf_archer_ai_step`]) keys on the vanilla type id 350 only. The
 //! wiring worker runs `npc_target::target_closest` at the C#'s
 //! `TargetClosest()` sites — the `AI_003` head (`:58014`/`:58047`, EVERY
-//! tick) and the stopped-arm re-lock (`:59206`) — and passes the
+//! tick) and the stopped-arm re-lock (`:59897`) — and passes the
 //! picked slot as [`FrostArcherTarget`] (which widens the sibling's
 //! `FrostTarget` box with `dead`/`stealth`/`item_animation` — the entry
-//! gates read them; `Player.stealth` defaults to 1f, `Player.cs:1562`).
+//! gates read them; `Player.stealth` defaults to 1f, `Player.cs:1546`).
 //! `justHit`/`confused` ride [`ArcherTick`] — the wiring feeds the
 //! one-tick `Npc::just_hit` strike flag and the confusion debuff.
 
@@ -245,7 +245,7 @@ pub struct FrostArcherTarget {
     /// `Player.dead` — the entry gate (`NPC.cs:60326`).
     pub dead: bool,
     /// `Player.stealth` — the `:60333` refusal reads `== 0f`; the C#
-    /// field default is 1f (`Player.cs:1562`). NOT folded to a constant.
+    /// field default is 1f (`Player.cs:1546`). NOT folded to a constant.
     pub stealth: f32,
     /// `Player.itemAnimation` — the `:60333` refusal reads `== 0`.
     pub item_animation: i32,

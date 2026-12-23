@@ -3554,10 +3554,13 @@ impl App {
         val.max(1.0).max(y_arm)
     }
 
-    /// `Main.GameViewMatrix.RenderZoom` (`Main.cs:61999`): the
-    /// `ForcedMinimumZoom` floor times the clamped game zoom.
+    /// `Main.GameViewMatrix.RenderZoom` (`Main.cs:63704`,
+    /// `SpriteViewMatrix.cs:98`/`:149-154`): the `ForcedMinimumZoom` floor
+    /// times the clamped game zoom, snapped to 1/128 with banker's rounding
+    /// (`Utils.Round(_zoom / (1 / 128)) * (1 / 128)`; c2222-c2225).
     pub(crate) fn render_zoom(&self, screen: Vec2) -> f32 {
-        Self::forced_minimum_zoom((screen.x, screen.y)) * self.zoom
+        let raw = Self::forced_minimum_zoom((screen.x, screen.y)) * self.zoom;
+        (raw / (1.0 / 128.0)).round_ties_even() * (1.0 / 128.0)
     }
 
     /// c23806: the `RenderZoom` the last draw wrote (`Main.cs:63704`) — the
@@ -4699,7 +4702,7 @@ impl App {
         // fills: the text carries the missing amount. The click runs
         // outside every swap — the jitter draws ride the global stand-in.
         let missing = player.stat_life_max2 - player.hp;
-        // `:40113-40128` — the dialog band reads the PRE-heal life against
+        // `:41182-41197` — the dialog band reads the PRE-heal life against
         // the EFFECTIVE `statLifeMax2`: the `(double)` compares are exact
         // f64 promotions of the i32 pair.
         let life = player.hp as f64;
@@ -4967,8 +4970,8 @@ impl App {
     ///   (S1-H-4, event-driven); `dropItemCheck` runs with a freshly computed
     ///   edge ([`Self::over_ui_hud_slot`]) because the players phase's latch
     ///   is step-gated on paused frames. This block precedes `ChestChangeEvents`
-    ///   exactly like the C# (`:17643-17648` before `:17685`). The tile-target/
-    ///   sign arms are the other cross-file halves below.
+    ///   exactly like the C# (`:17643-17648` before `:17685`). The sign arm
+    ///   is the remaining deviation (below).
     /// - `head/body/legs` from `GetEffectiveArmor` (`:17649-17666`): draw-driven
     ///   here — `Player::update_frames`/`render_key` recompute the display rows
     ///   from the equip slots at draw time.
@@ -4976,15 +4979,12 @@ impl App {
     ///   editor and the chest-rename editor is a keyboard session (event
     ///   path) — no per-frame clear to port (deviation).
     /// - `Player.tileTargetX/Y` + `LookForTileInteractions`/`ChestChangeEvents`/
-    ///   `UpdateNearbyCraftingTiles` (`:17682-17686`): `ChestChangeEvents` NOW
-    ///   runs here (a13-mod-05-1) — its chest open/close edge would otherwise
-    ///   never fire on a paused frame (glow clear + big-mimic check). The tile
-    ///   target + `LookForTileInteractions` stay fused into `update_editing`
-    ///   (step-gated, so frozen while paused; `editing::tile_target` is private
-    ///   and `Player` has no `tileTargetX/Y` fields — cross-file) and the
-    ///   crafting adjacency into the HUD draw's `craft::scan_adjacent` (draw
-    ///   time — live). The frozen-target half is a recorded deviation
-    ///   (Phase-3 ANALYSIS).
+    ///   `UpdateNearbyCraftingTiles` (`:17682-17686`): all run here on every
+    ///   paused frame — the raw cursor cell `(mouse + screenPosition)/16f`
+    ///   (stored in `edit_target`), `editing::look_for_tile_interactions`,
+    ///   then `ChestChangeEvents` (a13-mod-05-1: its chest open/close edge
+    ///   fires the glow clear + big-mimic check); the crafting adjacency runs
+    ///   at draw time via the HUD's `craft::scan_adjacent` (live).
     pub(crate) fn do_update_while_paused(&mut self) {
         // `:17643-17648`: `playerInventory` → `RefreshInfoAccs`/
         // `DoScrollingInInventory`/`dropItemCheck`, BEFORE `ChestChangeEvents`
@@ -6514,8 +6514,8 @@ impl App {
                             world.bed_spawn = Some((*x, *y));
                         }
                     }
-                    // The `.plr` LOOK (`Player.cs:55158` hair, `:55213`
-                    // skinVariant, `:55279-55285` the seven RGB colours).
+                    // The `.plr` LOOK (`Player.cs:55882` hair, `:55937`
+                    // skinVariant, `:56003-56009` the seven RGB colours).
                     // `hydrate_from_file` keeps the stat block
                     // only, so the appearance lands here — the live Player is
                     // the played character, not the fresh spawn's default.
@@ -6625,16 +6625,21 @@ impl App {
                     }
                     // W4-g88 — the v7 SUPERSET block (the persist.rs
                     // module header's contract, the g89 reconciliation):
-                    // the life pair (`Player.LoadPlayer`'s `statLifeMax`
-                    // read + 500 clamp, `Player.cs:55220-55224`), the mana
-                    // pair (`:55226-55229`, clamp 200) and g89's aegis
-                    // flag (`:55256`). The permanent caps survive the
+                    // the life pair (`Player.Deserialize`'s `statLifeMax`
+                    // read + 500 clamp, `Player.cs:55943-55948`), the mana
+                    // pair (`:55950-55954`, clamp 200) and g89's aegis
+                    // flag (write `:55505`, read `:55980`). The permanent
+                    // caps survive the
                     // session. Applied BEFORE the hp clamp below so a
                     // saved 405-life character keeps its 405 hp. Older
                     // sidecars (None/false) keep the fresh defaults.
                     if let Some((base, effective)) = saved.life_max {
-                        p.life_max_base = base;
-                        p.max_hp = effective;
+                        // c2290 — the effective half is raw file data (never
+                        // validated by persist.rs); floor both at 1 so the hp
+                        // clamp below (`Ord::clamp(1, p.max_hp)`) can never
+                        // panic with min > max on a corrupt sidecar.
+                        p.life_max_base = base.max(1);
+                        p.max_hp = effective.max(1);
                     }
                     if let Some((base, effective)) = saved.mana_max {
                         p.mana_max_base = base;
@@ -6652,21 +6657,21 @@ impl App {
                     }
                     p.used_aegis_fruit = saved.used_aegis_fruit;
                     // W4-g89b fold: the Gummy Worm rides the unlock line's
-                    // SECOND token (`Player.cs:55259`; the +3 fishing row
+                    // SECOND token (`Player.cs:55508` write / `:55983` read; the +3 fishing row
                     // `:12857-12860` — player.rs's S1-P-i35 consumer reads
                     // the flag). Older sidecars load false.
                     p.used_gummy_worm = saved.used_gummy_worm;
                     // W4-g89c fold: the Ambrosia rides the unlock line's
-                    // THIRD token (v9, `Player.cs:55260`; the speed row
+                    // THIRD token (v9, `Player.cs:55509` write / `:55984` read; the speed row
                     // `:12861-12866` stays g89c's). Older sidecars load
                     // false.
                     p.used_ambrosia = saved.used_ambrosia;
                     // W4-g88 v10 fold (the crystal tokens 4/5/6, g90b
                     // `e76ee133` / a6 `f23385e5`): the Aegis Crystal
-                    // (`Player.cs:55255`, the +0.2 life-regen ramp
-                    // `:19113-19116`), the Arcane Crystal (`:55257`, the
+                    // (`Player.cs:55504` write / `:55979` read; the +0.2 life-regen row
+                    // `:19113-19116`), the Arcane Crystal (`:55506`; the
                     // mana rows `:19430-19433`/`:19453-19456`) and the
-                    // Galaxy Pearl (`:55258`, the +0.03 luck
+                    // Galaxy Pearl (`:55507`; the +0.03 luck
                     // `:29142-29145` — `update_luck` mirrors the flag
                     // into `LuckState`). The consumers stay g90b/a6's;
                     // this branch restores the carriers. Older sidecars
@@ -6677,14 +6682,14 @@ impl App {
                     // W4-g90 fold: the permanent artisan-loaf unlock rides
                     // the superset's FOURTH post-dye line
                     // (`Player.ateArtisanBread`, `Player.cs:2048`; vanilla
-                    // persists it in the `.plr`, `:54779`/`:55245`). Older
+                    // persists it in the `.plr`, `:55502` write / `:55969` read). Older
                     // sidecars load false. The +4 crafting reach consumer
                     // (`craft.rs::tile_reach`, `:35671`) reads the flag.
                     p.ate_artisan_bread = saved.ate_artisan_bread;
                     // W4-g88 v11 fold (the f33 torch pair, `8a000407`):
                     // the Torch God's Favor permanent unlock rides the
-                    // superset's LAST post-dye line (`Player.cs:54777` /
-                    // `:55241`, gate 229) so the biome torches resume
+                    // superset's LAST post-dye line (`Player.cs:55500` write /
+                    // `:55965` read, gate 229) so the biome torches resume
                     // with the character. The builder toggle half
                     // restores through the UsingBiomeTorches setter
                     // (`builderAccStatus[11]`, `:3960-3963`). The use
@@ -6699,7 +6704,7 @@ impl App {
                     p.loadouts = saved.loadouts;
                     p.current_loadout_index = saved.current_loadout_index;
                     loaded_share_flags = saved.equip_share_flags;
-                    p.hp = saved.hp.clamp(1, p.max_hp);
+                    p.hp = saved.hp.clamp(0, p.max_hp.max(1));
                     // W4-g87 — the Demon Heart / Super Cart permanent unlocks
                     // ride the sidecar's v7 `dh` line (the `.plr` halves are
                     // f44's lane). The slot-8 gate (`player.rs:4880`) and the
@@ -7630,7 +7635,7 @@ impl App {
             .map(|(&id, r)| (id as i32, (r.width, r.height)))
             .collect();
         // a4 L1-4 — `Player.Spawn(PlayerSpawnContext.SpawningIntoWorld)`
-        // (`Player.cs:37534-37710`): the C# deserializes at character select
+        // (`Player.cs:37882-38058`): the C# deserializes at character select
         // and Spawns on world entry. `Player::spawn` above is the constructor
         // + position half; this tail runs AFTER the `.plr` hydration and the
         // `.trplayer` overlay so the loaded `dead`/`respawnTimer` decide the
@@ -7814,8 +7819,7 @@ impl App {
                 // `SetPlayerDataToOutOfClassFields` (`Player.cs:55719-55724`):
                 // `_temporaryItemSlots[1]` restores to `Main.CreativeMenu`
                 // slot 0, the port's sacrifice slot. Slot 2 (`Main.guideItem`)
-                // has no App twin (the crafting UI passes `guide_item: None`),
-                // so it stays in the file untouched.
+                // restores to `App.guide_item` in the struct literal below.
                 let mut j = ui::journey::JourneyMenu::default();
                 if let Some((k, c, p)) = loaded_character.as_ref().and_then(|f| f.temp_slots[1]) {
                     j.sacrifice = plr_inventory_slot(k, c, p);
@@ -8289,6 +8293,12 @@ impl App {
             mouse_item: loaded_character
                 .as_ref()
                 .and_then(|f| f.temp_slots[0])
+                .map_or(EMPTY_SLOT, |(k, c, p)| plr_inventory_slot(k, c, p)),
+            // `Main.guideItem` (`Player.cs:55725-55730`): `_temporaryItemSlots[2]`
+            // restores the crafting guide slot (audit-4 c1797).
+            guide_item: loaded_character
+                .as_ref()
+                .and_then(|f| f.temp_slots[2])
                 .map_or(EMPTY_SLOT, |(k, c, p)| plr_inventory_slot(k, c, p)),
             delay_use_item: false,
             // `releaseQuickMana`/`releaseQuickHeal` start false (not ready,
@@ -11256,7 +11266,7 @@ mod s1_e_18_tests {
             .iter()
             .find(|a| a.name == "FREQUENT_FLYER")
             .and_then(|a| a.tracker_values())
-            .map_or(0, |(v, _)| v)
+            .map_or(0, |(v, _)| v as i32)
     }
 
     /// W4-g58 nurse-latch fix: `GetNurseHealCost` (`Main.cs:41169`) reads the
@@ -12923,6 +12933,37 @@ mod f212_audit3_tests {
         );
         assert_eq!(app.reforge_cooldown, 30, "hovered prev latch keeps the cooldown");
         assert!(app.mouse_reforge, "empty slot leaves the latch untouched");
+    }
+
+    /// c2254/c2255: the C# force-close (`Main.cs:42667-42671`) never clears
+    /// `Main.mouseReforge` — the static latch survives the reforge menu close.
+    #[test]
+    fn c2254_force_close_keeps_the_mouse_reforge_latch() {
+        let mut app = reforge_ready_app();
+        app.mouse_reforge = true;
+        app.shop_npc = Some(0);
+        app.update_reforge_menu();
+        assert!(!app.in_reforge_menu, "npcShop != 0 force-closes the menu");
+        assert!(
+            app.mouse_reforge,
+            "force-close leaves the latch untouched (Main.cs:42667-42671)"
+        );
+    }
+
+    /// c2264: `Main.cs:17682-17684` — a paused frame recomputes the tile
+    /// target from the raw cursor cell and runs `LookForTileInteractions`.
+    #[test]
+    fn c2264_paused_update_recomputes_the_tile_target() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.mouse_pos = Vec2::new(160.0, 160.0);
+        let (sw, sh) = app.screen_size();
+        let wp = app.mouse_world(Vec2::new(sw, sh));
+        app.do_update_while_paused();
+        assert_eq!(
+            app.edit_target,
+            Some(((wp.x / 16.0) as i32, (wp.y / 16.0) as i32)),
+            "the paused frame writes the raw cursor cell (Main.cs:17682-17683)"
+        );
     }
 
     /// c0211: `Main.cs:17643-17648` (`playerInventory` -> `dropItemCheck`)

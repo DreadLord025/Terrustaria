@@ -150,7 +150,7 @@ pub(crate) fn draw_tile_glow(
     ];
     let mut quads = 0;
     if kind == 412 {
-        // `:1345-1357` — the two-row cross-fade.
+        // `:1363-1375` — the two-row cross-fade.
         let pos = glow_anchor(kind, tx, ty, dd, sprite_anchor);
         for (row, scale) in lunar_crossfade(tile_frame_412) {
             let Some(row_uv) = lookups.glow_uv(
@@ -189,7 +189,7 @@ pub(crate) fn draw_tile_glow(
     r.set_tile_layer(tr_render::batch::LAYER_TILES, 1);
     r.push_sprite_paint(pos, size, uv, tint, 0.0, paint);
     quads += 1;
-    // `:1367-1400` — the sloped-platform glow side-fill, one cell below.
+    // `:1385-1419` — the sloped-platform glow side-fill, one cell below.
     let self_slope = world.tile(tx, ty).map(|t| t.slope()).unwrap_or(0);
     if platform && self_slope != 0 {
         if let Some(fill) = platform_side_fill(
@@ -200,7 +200,7 @@ pub(crate) fn draw_tile_glow(
             &neighbor(world, tx + 1, ty + 1),
             show_invisible_blocks,
         ) {
-            // `:1375-1383`/`:1389-1397`: the fill's X pick on the GLOW
+            // `:1393-1401`/`:1407-1415`: the fill's X pick on the GLOW
             // rect, keeping its Y/size.
             let fill_uv = if glow.mask == 0 {
                 let Some(a) = atlas else { return quads };
@@ -292,7 +292,7 @@ mod tests {
     /// The side-fill decision is SHARED with DrawBasicTile's arm
     /// (`special_tiles::platform_side_fill`): a slope-1 platform over a
     /// full stone block right-below picks X 198; an unsloped platform
-    /// neighbour picks 324 (`:1376-1383`). The glow keeps its own Y/size.
+    /// neighbour picks 324 (`:1393-1415`). The glow keeps its own Y/size.
     #[test]
     fn td2_platform_glow_side_fill_gate_and_x_picks() {
         let mut w = World::new("t".into(), 40, 40);

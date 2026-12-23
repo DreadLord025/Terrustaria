@@ -97,7 +97,7 @@ pub(crate) fn on_player_entered_world(app: &mut App) {
     // `:98-133`: inventory 0..57 (grid + coins + ammo), armor, dye,
     // miscEquips, miscDyes, bank..bank4. The C# loop stops at `i < 58`
     // (`AchievementsHelper.cs:98`), so the trash slot (inventory[58],
-    // `Player.cs:1576`) is deliberately NOT swept.
+    // `Player.cs:1560`) is deliberately NOT swept.
     let mut kinds: Vec<u16> = Vec::new();
     kinds.extend(app.inventory.iter().map(|s| s.kind));
     kinds.extend(app.equip.coins.iter().map(|s| s.kind));

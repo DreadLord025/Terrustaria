@@ -1183,6 +1183,7 @@ pub fn draw(
                         mouse_is_dye,
                         dim_fade,
                         highlight,
+                        None,
                     );
                     if hit.hovered.is_none() && misc_hit(mouse, x, y, cell) {
                         hit.hovered = Some(HoverRef::MiscEquip(m));
@@ -1215,6 +1216,7 @@ pub fn draw(
                         mouse_is_dye,
                         dim_fade,
                         highlight,
+                        None,
                     );
                     if hit.hovered.is_none() && misc_hit(mouse, x, y, cell) {
                         hit.hovered = Some(HoverRef::MiscDye(m));
@@ -1405,6 +1407,7 @@ pub fn draw(
                     r, lookups, &equip.armor[idx], armor_x, y, context, idx as i32, false,
                     INVENTORY_SCALE, equip_tint(context, back, current_loadout, loadout_flash),
                     pulse, None, idx as i32, mouse_air, mouse_is_dye, dim_fade, highlight,
+                    loadout_highlight_rgb(current_loadout, context),
                 );
             } else {
                 slot::draw_slot_dimmed(
@@ -1427,6 +1430,7 @@ pub fn draw(
                     mouse_is_dye,
                     dim_fade,
                     highlight,
+                    loadout_highlight_rgb(current_loadout, context),
                 );
             }
             // `ItemSlot.cs:2474-2488`: an air slot shared from another loadout
@@ -1435,7 +1439,7 @@ pub fn draw(
             // Extra_310-312 badge (`:2733-2739`).
             if equip.armor[idx].count == 0 {
                 if let Some((shared, from)) = &shared_armor[idx] {
-                    slot::draw_shared_item(r, lookups, shared, *from, armor_x, y, INVENTORY_SCALE, dim_fade, pulse);
+                    slot::draw_shared_item(r, lookups, shared, *from, armor_x, y, INVENTORY_SCALE, dim_fade, pulse, context);
                 }
             } else if equip_share_flags & (1 << idx) != 0 {
                 slot::draw_share_badge(
@@ -1511,6 +1515,7 @@ pub fn draw(
                     r, lookups, &equip.armor[idx], vanity_x, y, context, idx as i32, false,
                     INVENTORY_SCALE, equip_tint(context, back, current_loadout, loadout_flash),
                     pulse, None, idx as i32, mouse_air, mouse_is_dye, dim_fade, highlight,
+                    loadout_highlight_rgb(current_loadout, context),
                 );
             } else {
                 slot::draw_slot_dimmed(
@@ -1533,11 +1538,12 @@ pub fn draw(
                     mouse_is_dye,
                     dim_fade,
                     highlight,
+                    loadout_highlight_rgb(current_loadout, context),
                 );
             }
             if equip.armor[idx].count == 0 {
                 if let Some((shared, from)) = &shared_armor[idx] {
-                    slot::draw_shared_item(r, lookups, shared, *from, vanity_x, y, INVENTORY_SCALE, dim_fade, pulse);
+                    slot::draw_shared_item(r, lookups, shared, *from, vanity_x, y, INVENTORY_SCALE, dim_fade, pulse, context);
                 }
             } else if equip_share_flags & (1 << idx) != 0 {
                 slot::draw_share_badge(
@@ -1588,6 +1594,7 @@ pub fn draw(
                     r, lookups, &equip.dye[idx], dye_x, y, 12, idx as i32, false,
                     INVENTORY_SCALE, equip_tint(12, back, current_loadout, loadout_flash),
                     pulse, None, idx as i32, mouse_air, mouse_is_dye, dim_fade, highlight,
+                    loadout_highlight_rgb(current_loadout, 12),
                 );
             } else {
                 slot::draw_slot_dimmed(
@@ -1608,11 +1615,12 @@ pub fn draw(
                     mouse_is_dye,
                     dim_fade,
                     highlight,
+                    loadout_highlight_rgb(current_loadout, 12),
                 );
             }
             if equip.dye[idx].count == 0 {
                 if let Some((shared, from)) = &shared_dye[idx] {
-                    slot::draw_shared_item(r, lookups, shared, *from, dye_x, y, INVENTORY_SCALE, dim_fade, pulse);
+                    slot::draw_shared_item(r, lookups, shared, *from, dye_x, y, INVENTORY_SCALE, dim_fade, pulse, 12);
                 }
             } else if equip_share_flags & (1 << (crate::inv::ARMOR + idx)) != 0 {
                 slot::draw_share_badge(

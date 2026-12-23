@@ -720,7 +720,7 @@ fn draw_item_icon_pulse_ctx(
         ];
         r.push_ui_sprite([center.0 - w * 0.5, center.1 - h * 0.5], [w, h], uv, c2);
     }
-    // `ItemSlot.cs:2891-2929`: the glowMask overlay is drawn INSIDE
+    // `ItemSlot.cs:2898-2933`: the glowMask overlay is drawn INSIDE
     // `DrawItemIcon`, so every caller (slot, cursor, crafting product, loadout
     // ghost) gets it. It rides the icon frame and the same `finalDrawScale`
     // (`s`) plus `itemFade`, `ItemSlot.cs:2926,2929`.
@@ -1025,7 +1025,7 @@ pub(crate) fn draw_item_icon_32_pulse(
     );
 }
 
-/// `ItemSlot.cs:2891`'s gate (W4-g35): the glow overlay draws for every
+/// `ItemSlot.cs:2898`'s gate (W4-g35): the glow overlay draws for every
 /// `item.glowMask != -1` EXCEPT the Spirit Flame 3779, the Light's Bane 46
 /// and the Dead Cells Flint 5462 (their slashes draw their own glows).
 pub(crate) fn item_glow_active(kind: u16) -> bool {
@@ -1096,7 +1096,7 @@ fn wrapped_lerp(v1: f32, v2: f32, percent: f32) -> f32 {
     v1 + (v2 - v1) * num
 }
 
-/// `ItemSlot.GetTrustyPalGlowColor` (`ItemSlot.cs:2954-2959`): the pal
+/// `ItemSlot.GetTrustyPalGlowColor` (`ItemSlot.cs:2965-2970`): the pal
 /// accessories' (6148-6151/6174) hue ramp — `hslToRgb((0.04 + 0.07·num) % 1,
 /// 1, 0.5, 127) * 0.5 * num2`, `num = WrappedLerp(0, 1, (t/3) % 1)`,
 /// `num2 = Remap(num, 0.2, 1, 0, 1)` clamped. The two float scales ride the
@@ -1120,7 +1120,7 @@ pub(crate) fn trusty_pal_glow_color(global_time: f32) -> [u8; 4] {
 
 /// `ItemSlot.cs:2894-2923`'s per-type glow tint (W4-g35). `shoot` is the
 /// item's `Item.shoot` (the 5670/5671 phase pair reads it); the 5462 arm is
-/// dead code in the C# (the `:2891` gate excludes 5462) — kept verbatim.
+/// dead code in the C# (the `:2898` gate excludes 5462) — kept verbatim.
 /// The 5669 arm's `color.A = (byte)item.alpha` reads the `SetDefaults` alpha
 /// row (`itemdata.rs`; 0 for 5669, `Item.cs:49006`).
 pub(crate) fn item_glow_tint(
@@ -1213,7 +1213,7 @@ fn draw_equip_glyph(
 /// the display index). Contexts outside 0/1/2/3/4 get the neutral state and
 /// may pass `None` (the machine is untouched). `mouse_air` is
 /// `Main.mouseItem.IsAir` for the mouse-item dim (`GetDimSlotForMouseItem`,
-/// `ItemSlot.cs:1361`); the port dims only the dye contexts (12/33) whose
+/// `ItemSlot.cs:1336`); the port dims only the dye contexts (12/33) whose
 /// gate needs no equip-validation system (the rest stay 1 — a recorded
 /// deviation, the dim needs `CanEquipInArmorSlot`/mount/pet tables).
 #[allow(clippy::too_many_arguments)]
@@ -1237,7 +1237,7 @@ pub(crate) fn draw_slot(
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None, None,
-        false, None, None, usize::MAX, false,
+        false, None, None, usize::MAX, false, None,
     );
 }
 
@@ -1267,7 +1267,7 @@ pub(crate) fn draw_slot_new_shiny(
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None,
-        Some(mouse_text_color), false, None, None, usize::MAX, false,
+        Some(mouse_text_color), false, None, None, usize::MAX, false, None,
     );
 }
 
@@ -1298,7 +1298,7 @@ pub(crate) fn draw_slot_shared_ghost(
 ) {
     draw_slot_shared_ghost_highlighted(
         r, lookups, item, x, y, context, index, selected, scale, tint, pulse, coin_slot,
-        vanilla_slot, mouse_air, mouse_is_dye, dim_fade, false,
+        vanilla_slot, mouse_air, mouse_is_dye, dim_fade, false, None,
     );
 }
 
@@ -1331,11 +1331,14 @@ pub(crate) fn draw_slot_shared_ghost_highlighted(
     mouse_is_dye: bool,
     dim_fade: f32,
     highlight_mouse: bool,
+    // K1-5 / c23256: raw `LoadoutSlotColors` RGB for the Back13 highlight
+    // (`ui::inventory::loadout_highlight_rgb`); `None` for non-equip callers.
+    back13_rgb: Option<[u8; 3]>,
 ) {
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, true, -1, Some(dim_fade),
-        None, highlight_mouse, None, None, usize::MAX, false,
+        None, highlight_mouse, None, None, usize::MAX, false, back13_rgb,
     );
 }
 
@@ -1359,21 +1362,24 @@ pub(crate) fn draw_slot_dimmed(
     mouse_air: bool,
     mouse_is_dye: bool,
     dim_fade: f32,
-    // K1-5: `ShouldHighlightSlotForMouseItem` (`ItemSlot.cs:1302-1359`) — the
+    // K1-5: `ShouldHighlightSlotForMouseItem` (`ItemSlot.cs:1274-1334`) — the
     // caller precomputes the equip-validation gate (it owns the player/armour).
     highlight_mouse: bool,
+    // K1-5 / c23256: raw `LoadoutSlotColors` RGB for the Back13 highlight
+    // (`ui::inventory::loadout_highlight_rgb`); `None` for non-equip callers.
+    back13_rgb: Option<[u8; 3]>,
 ) {
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1,
         Some(dim_fade),
         None,
-        highlight_mouse, None, None, usize::MAX, false,
+        highlight_mouse, None, None, usize::MAX, false, back13_rgb,
     );
 }
 
 /// [`draw_slot`] for the closed hotbar (context 13) with the `num22`
-/// remaining-ammo/placeable count (`ItemSlot.cs:2612-2696`, K1-12).
+/// remaining-ammo/placeable count (`ItemSlot.cs:2604-2684`, K1-12).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_closed_hotbar_slot(
     r: &mut SpriteRenderer,
@@ -1436,11 +1442,11 @@ pub(crate) fn draw_closed_hotbar_slot_notify(
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, hotbar_count, None,
-        None, false, None, Some(potion), hotbar_slot, owns_notify_projectile,
+        None, false, None, Some(potion), hotbar_slot, owns_notify_projectile, None,
     );
 }
 
-/// `ItemSlot.cs:2612-2696`: the closed-hotbar `num22` — the remaining
+/// `ItemSlot.cs:2604-2684`: the closed-hotbar `num22` — the remaining
 /// `useAmmo` total, the bait total, the tile-wand total, or the wire count
 /// (`509|851|850|3612|3625|3611` are the wrenches, `530` is Wire). `-1` when
 /// no arm applies (the C# leaves it at its initial value). The arms run in
@@ -1640,7 +1646,7 @@ pub(crate) fn draw_slot_favorited(
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, true,
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None, None,
-        false, slot_pulse, None, usize::MAX, false,
+        false, slot_pulse, None, usize::MAX, false, None,
     );
 }
 
@@ -1676,7 +1682,7 @@ pub(crate) fn draw_slot_glow(
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, favorite,
         pulse, glow, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None, None,
-        false, slot_pulse, None, usize::MAX, false,
+        false, slot_pulse, None, usize::MAX, false, None,
     );
 }
 
@@ -1709,7 +1715,7 @@ pub(crate) fn draw_slot_grid_glow(
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
         pulse, glow, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None, None,
-        false, slot_pulse, None, usize::MAX, false,
+        false, slot_pulse, None, usize::MAX, false, None,
     );
 }
 
@@ -2058,7 +2064,7 @@ fn draw_slot_flagged(
     // sets `num15 = -1` when the ghost is substituted).
     shared_ghost: bool,
     // K1-12: the context-13 "remaining ammo / placeable count" (`num22`,
-    // `ItemSlot.cs:2612-2696`); -1 = the plain stack arm.
+    // `ItemSlot.cs:2604-2684`); -1 = the plain stack arm.
     hotbar_count: i64,
     // K1-4: a caller-computed `itemFade` (the equip rows know the mouse item +
     // player); `None` falls back to `dim_slot_item_fade`.
@@ -2106,6 +2112,11 @@ fn draw_slot_flagged(
     };
     // `ItemSlot.cs:2232-2242`: the closed hotbar (context 13) picks its own
     // background and hardcodes the tint, ignoring `Main.inventoryBack`.
+    // `ItemSlot.cs:2145-2151`: the DpadRadial hotbar-highlight arm
+    // (`!HighlightThingsForMouse && num != 0`, `num = player.DpadRadial.GetDrawMode(slot)`
+    // under `PlayerInput.UsingGamepadUI`) is UNPORTED — the port has no
+    // `UsingGamepadUI` / `DpadRadial` draw-mode state, so `num` is always 0
+    // (recorded gap, c23258).
     let favorited_arm = favorited_background_active(context, favorite, item);
     let (back, tint) = if context == 13 {
         closed_hotbar_background(lookups, index as usize, hotbar_slot, selected)
@@ -2150,7 +2161,11 @@ fn draw_slot_flagged(
                 None
             };
             let shiny = shiny_slot.is_some_and(|slot| {
-                pulse.highlight_new_items
+                // `ItemSlot.cs:2130-2144`: the favorited arm is first in the
+                // if/else chain, so a favorited slot never reaches the
+                // new-and-shiny arm (c23261).
+                !favorited_arm
+                    && pulse.highlight_new_items
                     && pulse.new_and_shiny[slot]
                     && item.count > 0
                     && !matches!(item.kind, 71 | 72 | 73 | 74)
@@ -2385,7 +2400,7 @@ fn draw_slot_flagged(
                 );
             }
         }
-        // `ItemSlot.cs:2693-2695`: the context-13 remaining-ammo/placeable
+        // `ItemSlot.cs:2685-2688`: the context-13 remaining-ammo/placeable
         // count at `position + (8,30)*scale`, scale `inventoryScale*0.8`,
         // spread `inventoryScale` (K1-12).
         if hotbar_count != -1 {
@@ -2401,7 +2416,7 @@ fn draw_slot_flagged(
                 &hotbar_count.to_string(),
             );
         }
-        // `ItemSlot.cs:2697-2706`: the stack count, context != 37, drawn when
+        // `ItemSlot.cs:2689-2700`: the stack count, context != 37, drawn when
         // `stack > 1 || stackTextDrawFadeOverload > 0`; scale
         // `inventoryScale * stackTextScale`, tint `color * (overload > 0 ?
         // overload : 1)`. `num22 != -1` suppresses the plain stack count.
@@ -2414,7 +2429,13 @@ fn draw_slot_flagged(
                 .as_ref()
                 .map(|f| f.line_spacing)
                 .unwrap_or(0.0);
-            let text_scale = scale * draw_state.stack_text_scale;
+            // `ItemSlot.cs:2692-2699`: context 43 multiplies `num23` by 1.2
+            // and the draw passes that same `num23` as both the glyph scale
+            // and the shadow spread; `stack_number_pos` repeats the factor for
+            // the scaled origin's y term.
+            let text_scale = scale
+                * draw_state.stack_text_scale
+                * if context == 43 { 1.2 } else { 1.0 };
             let (tx, ty) = stack_number_pos(x, y, scale, line_spacing, draw_state.stack_text_scale, context);
             let overload = if draw_state.stack_text_draw_fade_overload > 0.0 {
                 draw_state.stack_text_draw_fade_overload
@@ -2428,14 +2449,14 @@ fn draw_slot_flagged(
             let text = item.count.to_string();
             hud_item_text_shadowed(r, lookups, tx, ty, text_scale, text_color, text_scale, &text);
         }
-        // K1-13 — `ItemSlot.cs:2729-2732`: the `expertOnly` marker in the
+        // K1-13 — `ItemSlot.cs:2728-2733`: the `expertOnly` marker in the
         // accessory slots 10/18 while the world is not Expert. The potion /
-        // mana / context-34 rings live in the single `:2717-2727` block below
+        // mana / context-34 rings live in the single `:2710-2727` block below
         // (they were drawn twice here, and this copy's mana factor was the
         // inverse of `Utils.Remap`).
         if let Some(cd) = lookups.ui_cd {
             let def = &crate::itemdata::ITEMS[item.kind as usize];
-            // `:2729-2731`: the mark's DRAWN size rides `finalDrawScale` (the
+            // `:2730-2732`: the mark's DRAWN size rides `finalDrawScale` (the
             // `DrawItemIcon` return), but its centred top-left offsets by the
             // Cd cell at `inventoryScale` (`position + value.Size()*inventoryScale
             // / 2 - Cd.Size()*inventoryScale / 2`), not `finalDrawScale`.
@@ -2443,14 +2464,14 @@ fn draw_slot_flagged(
             let (co_w, co_h) = (cd.width as f32 * scale, cd.height as f32 * scale);
             let cd_tl = [center.0 - co_w * 0.5, center.1 - co_h * 0.5];
             if matches!(context, 10 | 18) && def.expert_only && !pulse.expert_mode {
-                // `:2731`: `Color.White * itemFade`.
+                // `:2732`: `Color.White * itemFade`.
                 if let Some(uv) = lookups.hud_uv(Some(&cd)) {
                     r.push_ui_sprite(cd_tl, [cw, ch], uv, [item_fade; 4]);
                 }
             }
         }
     } else if shows_empty_trash_icon(context, has_item) {
-        // `ItemSlot.cs:2748-2751`: an empty trash slot draws the `Trash` glyph
+        // `ItemSlot.cs:2753-2758`: an empty trash slot draws the `Trash` glyph
         // centred on the cell at `new Color(100, 100, 100, 100)` (K1-14).
         if let Some(t) = lookups.ui_trash {
             if let Some(uv) = lookups.hud_uv(Some(&t)) {
@@ -2465,7 +2486,7 @@ fn draw_slot_flagged(
         }
     }
 
-    // `ItemSlot.cs:2708-2716`: the closed-hotbar digits are drawn inside the
+    // `ItemSlot.cs:2701-2709`: the closed-hotbar digits are drawn inside the
     // item block (`flag4`), so an empty slot shows no number.
     if context == 13 && has_item {
         let (dx, dy) = closed_hotbar_digit_offset(x, y, scale);
@@ -2473,7 +2494,7 @@ fn draw_slot_flagged(
         hud_item_text_shadowed(r, lookups, dx, dy, scale, light_color, scale, &text);
     }
 
-    // `ItemSlot.cs:2717-2727` (G4-9): the cooldown rings over the icon.
+    // `ItemSlot.cs:2710-2727` (G4-9): the cooldown rings over the icon.
     if has_item {
         if context == 13 {
             if let Some(p) = potion {
@@ -2515,7 +2536,7 @@ fn draw_slot_flagged(
                 }
             }
         } else if context == 34 {
-            // `:2725-2727`: `item.GetAlpha(color) * 0.5f` — no `itemFade` and
+            // `:2722-2727`: `item.GetAlpha(color) * 0.5f` — no `itemFade` and
             // no White override; `color` is the caller's `lightColor`.
             let d = &crate::itemdata::ITEMS[item.kind as usize];
             let ga = crate::render::te_furniture::item_get_alpha(
@@ -2535,7 +2556,7 @@ fn draw_slot_flagged(
         }
     }
 
-    // `ItemSlot.cs:2753-2771`: the open-inventory hotbar digits (context 0,
+    // `ItemSlot.cs:2759-2777`: the open-inventory hotbar digits (context 0,
     // slot < 10 only) — always drawn, empty slot or not.
     if context == 0 && (0..10).contains(&index) {
         // `Color baseColor = Main.inventoryBack;` unless selected (`Color.White`,
@@ -2556,13 +2577,14 @@ fn draw_slot_flagged(
     }
 }
 
-/// `ItemSlot.Draw`'s share-badge corner draw (`ItemSlot.cs:2733-2746`):
-/// `spriteBatch.Draw(value12, position, value12.Frame(), Color.White *
-/// (0.7f * num17), 0f, Vector2.Zero, 1f * inventoryScale, ...)` — the sheet's
-/// whole frame at the slot's top-left `position`, native size times
-/// `inventoryScale`, white at `0.7 * num17` (`num17` is the pre-0.6 itemFade,
-/// 1 outside the fade animations — so 0.7 for both the live-item badge
-/// `num18 != -1` and the shared-ghost badge `num16 != -1`).
+/// `ItemSlot.Draw`'s share-badge corner draw (`ItemSlot.cs:2734-2742` /
+/// `:2743-2751`): `spriteBatch.Draw(value12, position, value12.Frame(),
+/// Color.White * (0.7f * num17), 0f, Vector2.Zero, 1f * inventoryScale, ...)`
+/// — the sheet's whole frame at the slot's top-left `position`, native size
+/// times `inventoryScale`, white scaled on all four RGBA channels at
+/// `0.7 * num17` (`num17` is the pre-0.6 itemFade, 1 outside the fade
+/// animations — so 0.7 for both the live-item badge `num18 != -1` and the
+/// shared-ghost badge `num16 != -1`).
 pub(crate) fn share_badge_draw(
     sheet: &SheetRect,
     x: f32,
@@ -2572,7 +2594,9 @@ pub(crate) fn share_badge_draw(
     (
         [x, y],
         [sheet.width as f32 * scale, sheet.height as f32 * scale],
-        [1.0, 1.0, 1.0, 0.7],
+        // XNA `Color.White * 0.7f` scales every channel with byte truncation
+        // (255 * 0.7 = 178.5 -> 178), not just alpha (`ItemSlot.cs:2741`/`:2750`).
+        crate::ui::color::tint(crate::ui::color::mul([255; 4], 0.7)),
     )
 }
 
@@ -2592,19 +2616,22 @@ pub(crate) fn draw_share_badge(
     let Some(sheet) = lookups.loadout_share_badges.get(badge).and_then(|s| s.as_ref()) else {
         return;
     };
-    let (pos, size, mut tint) = share_badge_draw(sheet, x, y, scale);
-    tint[3] *= fade;
+    let (pos, size, _) = share_badge_draw(sheet, x, y, scale);
+    // `ItemSlot.cs:2741`/`:2750`: `Color.White * (0.7f * num17)` scales RGB
+    // and alpha alike (XNA byte truncation), so fade every channel.
+    let tint = crate::ui::color::tint(crate::ui::color::mul([255; 4], 0.7 * fade));
     let (uv, _, _) = super::chrome::sheet_frame(sheet, lookups.atlas_size);
     r.push_ui_sprite(pos, size, uv, tint);
 }
 
-/// `ItemSlot.Draw`'s shared-loadout overlay (`ItemSlot.cs:2474-2488` +
-/// `:2740-2746`): an AIR equip slot whose item is shared from another loadout
+/// `ItemSlot.Draw`'s shared-loadout overlay (`ItemSlot.cs:2461-2468` +
+/// `:2743-2751`): an AIR equip slot whose item is shared from another loadout
 /// draws that item's icon at 0.6 fade (no empty glyph — `num15 = -1`), plus
 /// the sharing loadout's corner badge (`num16 = sharedFromLoadout` →
 /// `Clamp(313 + num16, 313, 315)`, drawn at `0.7 * num17` where `num17` is the
 /// pre-0.6 fade). `shared` is the effective item, `from_loadout` the sharing
 /// set's index.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_shared_item(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -2614,21 +2641,23 @@ pub(crate) fn draw_shared_item(
     y: f32,
     scale: f32,
     // a10-s07-6: the caller's `GetDimSlotForMouseItem` fade (`num17`); the icon
-    // draws at `0.6 * fade` (`:2463`/`:2515`) and the badge at `0.7 * fade`.
+    // draws at `0.6 * fade` (`:2467`/`:2506`) and the badge at `0.7 * fade`.
     fade: f32,
     pulse: super::UiPulse,
+    context: i32,
 ) {
     if shared.count == 0 {
         return;
     }
     let cell = lookups.ui_back.map(|b| b.width as f32).unwrap_or(52.0);
     let center = (x + cell * 0.5 * scale, y + cell * 0.5 * scale);
-    // `itemFade *= 0.6f` (`:2483`) then `DrawItemIcon(..., itemFade)` (`:2515`)
+    // `itemFade *= 0.6f` (`:2467`) then `DrawItemIcon(..., itemFade)` (`:2506`)
     // — the shared icon carries its glowMask too (drawn inside
-    // `draw_item_icon_pulse`, `:2891-2929`).
-    draw_item_icon_pulse(r, lookups, shared, center, scale, [1.0; 4], 32.0, 0.6 * fade, pulse);
-    // `ItemSlot.cs:2697-2706`: because the C# substitutes the shared item at
-    // `:2479` and then re-enters the normal `flag4` tail, a ghost with
+    // `draw_item_icon_pulse`, `:2898-2940`).
+    let icon_scale =
+        draw_item_icon_pulse(r, lookups, shared, center, scale, [1.0; 4], 32.0, 0.6 * fade, pulse);
+    // `ItemSlot.cs:2689-2700`: because the C# substitutes the shared item at
+    // `:2463` and then re-enters the normal `flag4` tail, a ghost with
     // `stack > 1` also draws its stack count. The ghost contexts are 8-12, so
     // the `context == 37` suppression and the context-43 shift never apply,
     // and the neutral draw state's `stackTextScale` is 1 / overload 0.
@@ -2651,8 +2680,19 @@ pub(crate) fn draw_shared_item(
             &shared.count.to_string(),
         );
     }
-    // `:2740-2746` — the ghost's badge rides `num17` (the fade captured
-    // BEFORE the 0.6 multiply, `:2481`), so it stays at 0.7 alpha.
+    // `ItemSlot.cs:2728-2733`: the normal `flag4` tail also draws the
+    // `expertOnly` Cd marker in contexts 10/18 on a non-Expert world, using
+    // the substituted shared item and the post-0.6 `itemFade`.
+    if matches!(context, 10 | 18)
+        && shared.kind > 0
+        && crate::itemdata::ITEMS[shared.kind as usize].expert_only
+        && !pulse.expert_mode
+    {
+        draw_cd_ring(r, lookups, center, icon_scale, scale, [0.6 * fade; 4]);
+    }
+    // `:2743-2751` — the ghost's badge rides `num17` (the fade captured
+    // BEFORE the 0.6 multiply, `:2465`), so it stays at `0.7 * fade` on all
+    // four channels.
     draw_share_badge(
         r,
         lookups,
@@ -2818,7 +2858,7 @@ mod tests {
         assert_eq!(scaled, crate::ui::color::tint([127, 26, 60, 204]));
     }
 
-    /// K1-12 — `ItemSlot.cs:2612-2696`: the closed-hotbar `num22`.
+    /// K1-12 — `ItemSlot.cs:2604-2684`: the closed-hotbar `num22`.
     #[test]
     fn k1_12_hotbar_num22_counts_ammo_and_wire() {
         let mut inv = [crate::item::EMPTY_SLOT; crate::item::INV];
@@ -2912,7 +2952,7 @@ mod tests {
         assert_eq!(hotbar_ammo_count(5481, &inv, &none, &none), 77);
     }
 
-    /// `ItemSlot.GetDimSlotForMouseItem` (`ItemSlot.cs:1361`): the dye contexts
+    /// `ItemSlot.GetDimSlotForMouseItem` (`ItemSlot.cs:1336`): the dye contexts
     /// dim to 0.5 with a non-dye mouse item; an air cursor never dims.
     #[test]
     fn the_dye_slots_dim_for_a_non_dye_mouse_item() {
@@ -3158,11 +3198,11 @@ mod tests {
         assert_eq!(icon_size_limit_scale(40.0, 40.0, 9999.0), 1.0);
     }
 
-    // W4-g35 — the item-slot glow overlay (`ItemSlot.cs:2891-2929`).
+    // W4-g35 — the item-slot glow overlay (`ItemSlot.cs:2898-2933`).
 
     #[test]
     fn w4_g35_the_glow_gate_excludes_the_three_slash_items() {
-        // `:2891`: `item.glowMask != -1 && type != 3779 && type != 46 &&
+        // `:2898`: `item.glowMask != -1 && type != 3779 && type != 46 &&
         // type != 5462`. All three carry a non-stock glowMask in the table
         // (3779/218, 46/328, 5462/355) — the gate, not the data, excludes them.
         assert!(!item_glow_active(3779));
@@ -3227,7 +3267,7 @@ mod tests {
 
     #[test]
     fn w4_g35_the_trusty_pal_glow_ramp_matches_the_source() {
-        // `ItemSlot.cs:2954-2959`: t = 0 → num = WrappedLerp(0,1,0) = 0,
+        // `ItemSlot.cs:2965-2970`: t = 0 → num = WrappedLerp(0,1,0) = 0,
         // num2 = Remap(0, 0.2, 1, 0, 1) clamps to 0 → the whole colour is 0.
         assert_eq!(trusty_pal_glow_color(0.0), [0, 0, 0, 0]);
         // t = 1.5 → (1.5/3) % 1 = 0.5 → WrappedLerp folds to 1 → num = 1,

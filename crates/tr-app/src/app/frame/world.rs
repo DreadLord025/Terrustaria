@@ -266,7 +266,7 @@ impl App {
     /// arm (`:206`) re-rolls `GetChat()` — the chat context is built from the
     /// LIVE state, the same inputs the `talk_to_npc` open arm feeds
     /// (`world_sim/npcs.rs`).
-    fn update_dryad_chat_override(&mut self) {
+    pub(super) fn update_dryad_chat_override(&mut self) {
         if self.talk_npc.is_none() {
             self.chat_text_override = None;
             return;
@@ -286,7 +286,7 @@ impl App {
                         // slot else the armor head's, -1 for air.
                         let vanity = crate::registry::get(self.equip.armor[10].kind)
                             .map_or(-1, |d| d.head_slot);
-                        let (life, life_max, deaths, defense, head) = self
+                        let (life, life_max, base_life_max, deaths, defense, head) = self
                             .player
                             .as_ref()
                             .map(|p| {
@@ -295,20 +295,27 @@ impl App {
                                 } else {
                                     crate::registry::get(p.equipped[0]).map_or(-1, |d| d.head_slot)
                                 };
-                                (p.hp, p.max_hp, p.deaths_pve as i32, p.stat_defense, head)
+                                (
+                                    p.hp,
+                                    p.stat_life_max2,
+                                    p.max_hp,
+                                    p.deaths_pve as i32,
+                                    p.stat_defense,
+                                    head,
+                                )
                             })
-                            .unwrap_or((0, 0, 0, 0, -1));
+                            .unwrap_or((0, 0, 0, 0, 0, -1));
                         // `Player.NormalizedLuck` (`Player.cs:4107-4122`).
                         let luck = self
                             .player
                             .as_ref()
                             .map_or(0.0, |p| crate::npc_chat::normalized_luck(p.luck()));
-                        // `Player.Male` (`Player.cs:3405-3409`) — the session
-                        // draft's cloth style (male is variant 0).
-                        let male = self
-                            .session_draft
-                            .as_ref()
-                            .map_or(true, |d| crate::ui::char_creation::is_male(d.skin_variant));
+                        // `Player.Male` (`Player.cs:3405-3409`) — the loaded
+                        // player's `skin_variant` (`Player::male`); the creation
+                        // draft is NOT the source (`session_draft` is `None` for
+                        // a loaded character, so its default mis-gendered every
+                        // female save).
+                        let male = self.player.as_ref().map_or(true, |p| p.male());
                         // `Player.HasItem(5275)` (`Player.cs:55894-55904`): the
                         // inventory slots 0..58 (the grid + coin/ammo rows);
                         // the trash slot is NOT part of `HasItem`.
@@ -328,7 +335,7 @@ impl App {
                             slime_rain: self.world.slime_rain,
                             hard_mode: self.world.hard_mode,
                             moon_phase: self.world.moon_phase,
-                            remix_world: false, // `Main.remixWorld` — no remix flag in the port
+                            remix_world: self.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX), // `Main.remixWorld`
                             raining: self.rain.is_raining(), // `Main.raining` — the live latch
                             storming: self.wind.storming, // `Main.IsItStorming`
                             windy_day: self.wind.happy_windy_day, // `Main.IsItAHappyWindyDay`
@@ -345,8 +352,8 @@ impl App {
                             dd2_ongoing: self.world.dd2_event_ongoing,
                             lanterns_up: crate::world_events::lanterns_up(&self.world_events),
                             player_life: life,
-                            player_life_max: life_max,
-                            player_base_life_max: life_max, // `Player.statLifeMax` — one max in the port
+                            player_life_max: life_max, // `Player.statLifeMax2` — the effective cap
+                            player_base_life_max: base_life_max, // `Player.statLifeMax` — the base cap
                             player_defense: defense,        // `Player.statDefense`
                             player_male: male,              // `Player.Male`
                             player_head: head,              // `Player.head`
@@ -781,19 +788,45 @@ impl App {
             let ctx = self.spawn_ctx();
             let rng = self.rngs.stream(crate::app::RngKey::UpdateGores);
             let wind_for_visuals = self.wind.speed_current;
-            // J8-2: the player-rect probe (`Gore.cs:794-806`, `:850-864`)
-            // reads the live player box/velocity at the UpdateGores position;
-            // snapshot it before the mutable borrows.
-            let player_rect = self.player.as_ref().filter(|p| !p.dead).map(|p| {
-                crate::gore_seam::GorePlayerRect {
-                    x: p.x,
-                    y: p.y,
-                    width: p.width,
-                    height: p.height,
-                    vx: p.vx,
-                    vy: p.vy,
+            // J8-2: the player-rect probe (`Gore.cs:805-817`, `:865-875`)
+            // scans all 255 `Main.player[]` slots for `active && !dead`; the
+            // local player plus the `remote_players` peers (membership =
+            // `active`, sync `dead`/`hitbox()`) are snapshotted in slot order
+            // at the UpdateGores position, before the mutable borrows.
+            let mut slots: Vec<(u32, crate::gore_seam::GorePlayerRect)> =
+                Vec::with_capacity(1 + self.remote_players.len());
+            if let Some(p) = self.player.as_ref().filter(|p| !p.dead) {
+                slots.push((
+                    self.local_id,
+                    crate::gore_seam::GorePlayerRect {
+                        x: p.x,
+                        y: p.y,
+                        width: p.width,
+                        height: p.height,
+                        vx: p.vx,
+                        vy: p.vy,
+                    },
+                ));
+            }
+            for (&id, peer) in self.remote_players.iter() {
+                if id == self.local_id || peer.dead {
+                    continue;
                 }
-            });
+                let (x, y, w, h) = peer.hitbox();
+                slots.push((
+                    id,
+                    crate::gore_seam::GorePlayerRect {
+                        x: x as f32,
+                        y: y as f32,
+                        width: w as f32,
+                        height: h as f32,
+                        vx: peer.vx,
+                        vy: peer.vy,
+                    },
+                ));
+            }
+            slots.sort_by_key(|(id, _)| *id);
+            let players: Vec<_> = slots.into_iter().map(|(_, r)| r).collect();
             // W4-d79 PITCH SEAL — the case-39 Drip seam: the pool draws
             // the `Next(2)` style argument and the façade's pitch draw on
             // the SAME `UpdateGores` stream, at the C# statement position
@@ -807,7 +840,7 @@ impl App {
             self.gore.update(
                 rng,
                 &self.world,
-                &crate::gore_seam::AppGoreCollision { player: player_rect },
+                &crate::gore_seam::AppGoreCollision { players },
                 wind_for_visuals,
                 &mut sound,
                 Some((dust, &ctx)),

@@ -2683,12 +2683,13 @@ mod tests {
         assert_eq!(s.output_name, "Capture 2026-11-18 06_05_09");
         // The live ctor stamps the host LOCAL clock (`GetLocalTime` /
         // `localtime_r`, `CaptureSettings.cs:26` `DateTime.Now`).
-        let (y, mo, d, h, mi, se) = local_clock();
-        assert_eq!(
-            CaptureSettings::now().output_name,
-            CaptureSettings::with_timestamp(y, mo, d, h, mi, se).output_name
-        );
+        let before = local_clock();
         let now = CaptureSettings::now().output_name;
+        let after = local_clock();
+        let stamp = |(y, mo, d, h, mi, se): (i32, u32, u32, u32, u32, u32)| {
+            CaptureSettings::with_timestamp(y, mo, d, h, mi, se).output_name
+        };
+        assert!(now == stamp(before) || now == stamp(after), "{now}");
         assert!(now.starts_with("Capture "), "{now}");
         assert_eq!(now.len(), "Capture 2026-11-18 06_05_09".len());
     }

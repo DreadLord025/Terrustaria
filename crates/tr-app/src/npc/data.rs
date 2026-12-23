@@ -455,7 +455,7 @@ impl NpcKind {
             NpcKind::DD2Bartender => 109,
             NpcKind::DD2EterniaCrystal => 110,
             // The Old One's Army's tier-2/3 families (M4-EVENT-19):
-            // the port ids 148-160.
+            // the port ids 169-181.
             NpcKind::DD2WyvernT1 => 169,
             NpcKind::DD2WyvernT2 => 170,
             NpcKind::DD2WyvernT3 => 171,
@@ -799,33 +799,22 @@ impl NpcKind {
             // collision's union numbering (research/108 addendum).
             // `NPC.cs:10326-10341` / `:15394-15408` / `:17418-17433`.
             // E8 merge: VileSpit's 455 is d35's 724 (the dup drop);
-            // VileSpitEoW collapses to d43's VileSpitEaterOfWorlds@666
-            // (the same vanilla 666); SolarFlare 408 keeps (d41's 516
+            // VileSpitEaterOfWorlds owns 666 (the same vanilla 666) and the
+            // VileSpitEoW alias stays on 411; SolarFlare 408 keeps (d41's 516
             // dup dropped at its merge).
             NpcKind::SolarFlare => 408,
-            // The aiStyle-14 flyer family (W4-d23): the five ROWED kinds
-            // adopt their roster protocol ids (Harpy 48 РІвЂ вЂ™ d34's 275,
-            // GiantBat 93 РІвЂ вЂ™ d35's 441, Slimer 121 РІвЂ вЂ™ d35's 458,
-            // IlluminantBat 137 РІвЂ вЂ™ d35's 460, FlyingSnake 226 РІвЂ вЂ™ d37's 360
-            // РІР‚вЂќ the vanilla slots are the LeechHead/FlyingDutchman/
-            // StardustCellBig/SolarDrakomireRider/WyvernBody2's, `to_u16`'s
-            // bijection guard). The nine UNROWED kinds take the 400+ free
-            // band (Demon 62 РІвЂ вЂ™ 400, IceBat 150 РІвЂ вЂ™ 401, Lavabat 151 РІвЂ вЂ™ 402,
-            // GiantFlyingFox 152 РІвЂ вЂ™ 403, RedDevil 156 РІвЂ вЂ™ 404, VampireBat
-            // 158 РІвЂ вЂ™ 405, Vampire 159 РІвЂ вЂ™ 406, SporeBat 634 РІвЂ вЂ™ 407,
-            // QueenSlimeMinionPurple 660 РІвЂ вЂ™ 409) even where the vanilla
-            // slot is free (634/660) РІР‚вЂќ the d37-354-399 collision's union
-            // numbering (research/108 addendum). `NPC.cs:9360-9372` /
-            // `:9567-9581` / `:10047-10060` / `:10466-10478` /
-            // `:10735-10747` / `:10885-10929` / `:10974-10988` /
-            // `:11911-11924` / `:15466-15493` / `:17161-17174` /
-            // `:17338-17350`.
-            // E8 merge (d37 tables): the Harpy/Demon/GiantBat/Slimer/
-            // IlluminantBat/FlyingSnake dups drop (d34@275/279 + d35@710/
-            // 727/729 + d37@360 own them); the IceBat/Lavabat/GiantFlyingFox/
-            // RedDevil/VampireBat/Vampire dups drop (g8@757-762 own them);
-            // SporeBat rides 634, QueenSlimeMinionPurple rides 660 (the
-            // d43 stand-ins drop at its merge).
+            // The aiStyle-14 flyer family (W4-d23): the live to_u16 arms are
+            // Harpy 275 (d34), GiantBat 710 (d35), Slimer 727 (d35),
+            // IlluminantBat 729 (d35), FlyingSnake 360 (d37), Demon 279
+            // (d34; its vanilla 62 is DesertDjinn's protocol slot),
+            // IceBat 401, Lavabat 402, GiantFlyingFox 403, RedDevil 404,
+            // VampireBat 405, Vampire 400 (the free-band d23 ids - the
+            // g8 757-762 re-key was never applied), SporeBat 634 and
+            // QueenSlimeMinionPurple 660 (their vanilla ids).
+            // `NPC.cs:9360-9372` / `:9567-9581` / `:10047-10060` /
+            // `:10466-10478` / `:10735-10747` / `:10885-10929` /
+            // `:10974-10988` / `:11911-11924` / `:15466-15493` /
+            // `:17161-17174` / `:17338-17350`.
             NpcKind::SporeBat => 634,
             NpcKind::QueenSlimeMinionPurple => 660,
             // The Wyvern family (`S1-D-3` wyvern, `NPCID.cs:10851-10861`):
@@ -3062,15 +3051,20 @@ impl NpcKind {
         )
     }
 
-    /// `NPC.friendly` (`NPC.cs:8519`'s default `false` plus the `SetDefaults`
-    /// arms `:8983-9060`, `:10257`, `:10493-10507`, `:13502-13516`,
-    /// `:13796-13809`, `:16652-16665`): every town NPC and the six
-    /// bound/rescue forms the port ships, plus the 13 non-town
-    /// `friendly = true` rows the audit confirmed (357/377/446/448,
-    /// 484-487, 548, 606, 685, 695, 696). `ProcessHitAgainstNPC` refuses
-    /// every friendly NPC (`Player.cs:44272-44276`), and
-    /// `Damage_PVE_Inner` gates projectiles on the same flag
-    /// (`Projectile.cs:12601`).
+    /// The STATIC `NPC.friendly` SetDefaults-row subset — `NPC.cs:8519`'s
+    /// default `false` plus the `SetDefaults` arms `:8983-9060`, `:10257`,
+    /// `:10493-10507`, `:13502-13516`, `:13796-13809`, `:16652-16665`:
+    /// every town NPC and the bound/rescue forms, plus the 13 non-town
+    /// `friendly = true` rows (357/377/446/448, 484-487, 548, 606, 685,
+    /// 695, 696). It is NOT the full runtime `NPC.friendly`: the catchable
+    /// 90-tick friendly window (`NPC.cs:17895-17899`, `:91773-91796`) and
+    /// the 377/446 latch (`:62157-62166`) are written per tick onto the
+    /// live `Npc::friendly` field. Damage gates read that live field (see
+    /// `projectile::refuses_friendly_gated` / the melee scans in
+    /// `world_sim::editing`); this table is only the spawn seed
+    /// (`Npc::new`, npc.rs). `ProcessHitAgainstNPC` refuses every live
+    /// friendly NPC (`Player.cs:44272-44276`), and `Damage_PVE_Inner`
+    /// gates projectiles on the same live flag (`Projectile.cs:12549`).
     pub fn is_friendly(self) -> bool {
         self.is_town_npc_like()
             || matches!(
@@ -3316,7 +3310,7 @@ impl NpcKind {
     }
 
     /// The Frost Moon family-scoped defaults above (`S1-F-13c` slice A), or
-    /// `None` outside the 7 kinds.
+    /// `None` outside the 15 kinds (338-352).
     pub fn frost_moon_defaults(self) -> Option<FrostDefaults> {
         Some(match self {
             // `NPC.cs:13281-13313` — the 338-340 group: the shared row
@@ -3486,7 +3480,7 @@ impl NpcKind {
     /// `NPC.HitSound` (`NPC.cs:6475`, the per-kind `SetDefaults` assignment)
     /// — the cue the strike plays (`NPC.StrikeNPC`, `:81544-81553`).
     ///
-    /// `None` is the C#'s `null` (`NPC.cs:8537`): the kinds with no row in
+    /// `None` is the C#'s `null` (`NPC.cs:8577`): the kinds with no row in
     /// `SetDefaults` play no hit sound. The cue names are the legacy asset
     /// names — the sound id 3 family is `NPC_Hit_N` (`SoundID.NPCHitN`).
     pub fn hit_sound(self) -> Option<&'static str> {
@@ -3555,8 +3549,6 @@ impl NpcKind {
             | NpcKind::Dolphin => "NPC_Hit_1",
             // W4-e21 — the bunny pair: `SoundID.NPCHit1` (`NPC.cs:9344`).
             NpcKind::Bunny | NpcKind::PartyBunny => "NPC_Hit_1",
-            // W4-e21 — PartyBunny (540) hit sound NPC_Hit_1; Bunny (46) is the d34 arm above.
-            NpcKind::PartyBunny => "NPC_Hit_1",
             NpcKind::DevourerHead => "NPC_Hit_1",
             NpcKind::GiantWormHead => "NPC_Hit_1",
             NpcKind::Merchant => "NPC_Hit_1",
@@ -4555,8 +4547,6 @@ impl NpcKind {
             | NpcKind::Dolphin => "NPC_Killed_1",
             // W4-e21 — the bunny pair: `SoundID.NPCDeath1` (`NPC.cs:9345`).
             NpcKind::Bunny | NpcKind::PartyBunny => "NPC_Killed_1",
-            // W4-e21 — PartyBunny (540) death sound NPC_Killed_1; Bunny (46) is the d34 arm above.
-            NpcKind::PartyBunny => "NPC_Killed_1",
             NpcKind::DevourerHead => "NPC_Killed_1",
             NpcKind::GiantWormHead => "NPC_Killed_1",
             NpcKind::Merchant => "NPC_Killed_1",
@@ -4833,10 +4823,8 @@ impl NpcKind {
             NpcKind::CursedSkull => "NPC_Killed_2",  // :9159
             NpcKind::OldMan => "NPC_Killed_1",       // :9208
             NpcKind::ManEater => "NPC_Killed_1",     // :9305
-            NpcKind::Bunny => "NPC_Killed_1",        // :9345
             NpcKind::BoneSerpentHead | NpcKind::BoneSerpentBody | NpcKind::BoneSerpentTail => "NPC_Killed_5", // :9236/:9253/:9271
             NpcKind::CorruptBunny => "NPC_Killed_1",  // :9357
-            NpcKind::Harpy => "NPC_Killed_1",         // :9370
             NpcKind::Snatcher => "NPC_Killed_1",         // :9486
             NpcKind::CorruptGoldfish => "NPC_Killed_1",  // :9499
             NpcKind::Vulture => "NPC_Killed_31",         // :9564
@@ -5538,6 +5526,7 @@ impl NpcKind {
     /// The kinds with `knockBackResist > 0` are the ones a strike can push;
     /// the kb-0 rows ride for the other `no_gravity` readers (the water/
     /// shimmer gates). The grounded walkers keep the `SetDefaults` false.
+    #[deny(unreachable_patterns)]
     pub fn no_gravity(self) -> bool {
         // The Pumpkin/Frost families carry their own SetDefaults rows.
         if let Some(d) = self.pumpkin_moon_defaults() {
@@ -5709,17 +5698,11 @@ impl NpcKind {
             NpcKind::GiantCursedSkull => true,
             // W4-d38 b5 — the noGravity SetDefaults rows.
             NpcKind::Ghost => true,
-            // W4-d38 b6 — the noGravity SetDefaults rows.
-            NpcKind::PumpkingBlade => true,
-            // W4-d40: the SetDefaults noGravity rows (`NPC.cs`).
-            NpcKind::CultistTablet
-            | NpcKind::CultistBossClone => true,
-            // W4-d40: the SetDefaults noGravity rows (`NPC.cs`).
+            // W4-d40: the SetDefaults noGravity rows (`NPC.cs:14326`).
             NpcKind::GoldButterfly => true,
             // W4-d40: the SetDefaults noGravity rows (`NPC.cs`).
-            | NpcKind::CultistDragonBody2 => true,
-            // W4-d40: the SetDefaults noGravity rows (`NPC.cs`).
-            NpcKind::CultistDragonBody3
+            NpcKind::CultistDragonBody2
+            | NpcKind::CultistDragonBody3
             | NpcKind::CultistDragonTail => true,
             // W4-d40: the SetDefaults noGravity rows (`NPC.cs`).
             NpcKind::DeadlySphere => true,
@@ -5728,10 +5711,11 @@ impl NpcKind {
             // W4-d42 - the noGravity rows.
             NpcKind::DD2LightningBug
             => true,
+            // W4-d40: the SetDefaults noGravity rows (`NPC.cs`).
+            NpcKind::CultistTablet
+            | NpcKind::CultistBossClone => true,
             // W4-d42 - the noGravity rows.
-            NpcKind::BloodNautilus
-            | NpcKind::BloodSquid
-            => true,
+            NpcKind::BloodNautilus => true,
             // W4-d42 - the noGravity rows.
             NpcKind::BloodEelHead
             | NpcKind::BloodEelBody
@@ -5741,18 +5725,13 @@ impl NpcKind {
             NpcKind::Pixie => true,
             // W4-d35 (B): the 82 noGravity flyers (kb>0).
             NpcKind::Wraith => true,
-            // W4-d35 (C): the 93/94 noGravity flyers (kb>0).
-            NpcKind::GiantBat
-            | NpcKind::Corruptor => true,
-            // W4-d35 (E): the 101/102/103 noGravity flyers (kb>0).
-            NpcKind::Clinger
-            | NpcKind::AnglerFish
+            // W4-d35 (C): the 94 noGravity flyers (kb>0).
+            NpcKind::Corruptor => true,
+            // W4-d35 (E): the 102/103 noGravity flyers (kb>0).
+            NpcKind::AnglerFish
             | NpcKind::GreenJellyfish => true,
-            // W4-d35 (F): the 121 noGravity flyers (kb>0).
-            NpcKind::Slimer => true,
-            // W4-d35 (G): the 122/137 noGravity flyers (kb>0).
-            NpcKind::Gastropod
-            | NpcKind::IlluminantBat => true,
+            // W4-d35 (G): the 137 noGravity flyers (kb>0).
+            NpcKind::Gastropod => true,
             NpcKind::AngryNimbus => true,
             // W4-d34: the Cursed Skull's `noGravity = true` (`NPC.cs:9160`,
             // kb 0.2 `:9163`). The ManEater (43) writes noGravity but kb 0
@@ -5763,13 +5742,13 @@ impl NpcKind {
             // the Y-pop selector never reaches it (the leech precedent).
             NpcKind::Harpy => true,
             // W4-d34 (phase 3): the CorruptGoldfish's `noGravity = true`
-            // (`NPC.cs:9491`, kb 1 — no row); the Vulture's aiStyle-17 head
-            // write (`:24024`, kb 0.8 `:9562`); the Demon's aiStyle-14 head
-            // write (`:22851`, kb 0.8 `:9577`); the BlueJellyfish's
+            // (`NPC.cs:9491`, kb 1 — no row), the Vulture's aiStyle-17 head
+            // write (`:24024`, kb 0.8 `:9562` — the live perch clear rides
+            // `live_no_gravity` via `axis_style17`) and the BlueJellyfish's
             // `noGravity = true` (`:9584`, kb 1 — no row). The Snatcher (56)
             // writes noGravity but kb 0 (`:9485`) — the Y-pop selector never
             // reaches it (the ManEater precedent).
-            NpcKind::CorruptGoldfish | NpcKind::Vulture | NpcKind::Demon | NpcKind::BlueJellyfish => true,
+            NpcKind::CorruptGoldfish | NpcKind::Vulture | NpcKind::BlueJellyfish => true,
             // W4-d34 (phase 4, merge-side): the Dungeon Guardian (68)
             // writes noGravity but kb 0 (`:9664`) — the Y-pop selector never
             // reaches it (the ManEater precedent); the Crab is a grounded
@@ -5792,7 +5771,6 @@ impl NpcKind {
             NpcKind::Squid
             | NpcKind::BloodJelly
             | NpcKind::FungoFish
-            | NpcKind::FlyingSnake
             | NpcKind::FlyingFish
             | NpcKind::HornetFatty
             | NpcKind::HornetHoney
@@ -5835,9 +5813,12 @@ impl NpcKind {
             // (`NPC.cs:13528`/`:13570`/`:17276`/`:17590`); all four keep
             // the class-default kb 1, so the Y-pop selector reaches them.
             NpcKind::Firefly | NpcKind::LightningBug | NpcKind::Lavafly | NpcKind::Shimmerfly => true,
+            // W4-d39: the Butterfly's `noGravity` row (`NPC.cs:13542`).
+            NpcKind::Butterfly => true,
             // W4-c8 — the TruffleWormDigger's `noGravity = true` row
-            // (`NPC.cs:13787`); the eight style-66 crawlers keep the head
-            // default false (`:8535`) — they walk on gravity.
+            // (`NPC.cs:13827`, noTileCollide `:13828`, kb 0 `:13829`); the
+            // eight style-66 crawlers keep the head default false (`:8535`)
+            // — they walk on gravity.
             NpcKind::TruffleWormDigger => true,
             // The snail family + its shimmer target (W4-c9): the
             // `SetDefaults` noGravity rows (`NPC.cs:13584` / `:13598` /
@@ -5846,71 +5827,37 @@ impl NpcKind {
             // per-tick gravity gate rides `SnailEvents::no_gravity`.
             // E8 merge: Shimmerfly's row is c7's above.
             NpcKind::Snail | NpcKind::GlowingSnail | NpcKind::MagmaSnail => true,
-            // W4-c10 roster tail — the GoldButterfly's `noGravity = true`
-            // row (`NPC.cs:14326`); the GoldBird's flag is the aiStyle-24
-            // head's per-tick write (`:25325`, the AngryNimbus precedent —
-            // the perch arm clears it, the knockback read sees the flyer
-            // default). Every other critter keeps the false default.
-            // E8 merge: GoldButterfly's row is d40's above; the GoldBird's
-            // noGravity is the aiStyle-24 head's per-tick write (`:25325`,
-            // the AngryNimbus precedent - the superset addition).
+            // W4-c10 roster tail — the GoldBird's flag is the aiStyle-24
+            // head's per-tick write (`NPC.cs:25325`, the AngryNimbus precedent
+            // — the perch arm clears it live, `npc_ai_style24`/`live_no_gravity`).
+            // This static true is the flyer default; the grounded perch tick
+            // is carried by the per-instance live flag.
             NpcKind::GoldBird => true,
-            NpcKind::GoldButterfly | NpcKind::GoldBird => true,
             // F098 c1031 — the aiStyle-24 birds' AI head writes
             // `noGravity = true` every tick (`NPC.cs:25495`): Bird 74 /
             // BirdBlue 297 / BirdRed 298 (`:9787-9791`), Owl 611
             // (`:16888-16892`); kb 0.8 so the strike selector reaches them.
             NpcKind::Bird | NpcKind::BirdBlue | NpcKind::BirdRed | NpcKind::Owl => true,
-            // W4-c4 (the style-44 swimmers) — the aiStyle-44 AI head sets
-            // `noGravity = true` every tick (`NPC.cs:30863`); kb 0.8/0.3/
-            // 0.5/0 (`:11894`/`:14849`/`:14876`/`:16632`).
-            NpcKind::FlyingFish
-            | NpcKind::GiantFlyingAntlion
-            | NpcKind::FlyingAntlion
-            | NpcKind::EyeballFlyingFish => true,
             // The man-eater family (W4-d23): all six `SetDefaults` rows
             // write `noGravity = true` (`NPC.cs:9295`/`:9477`/`:10188`/
             // `:11210`/`:12334`/`:12350`).
             NpcKind::ManEater
             | NpcKind::Snatcher
-            | NpcKind::Clinger
             | NpcKind::AngryTrapper
             | NpcKind::FungiBulb
             | NpcKind::GiantFungiBulb => true,
-            // The aiStyle-9 spit/flare family (W4-d23): 112/666/516 all
-            // write `noGravity = true` (`NPC.cs:10336`/`:17428`/`:15404`).
-            NpcKind::VileSpit | NpcKind::VileSpitEoW | NpcKind::SolarFlare => true,
+            // The aiStyle-9 spit/flare family (W4-d23): 112/666 write
+            // `noGravity = true` (`NPC.cs:10336`/`:17428`).
+            NpcKind::VileSpit | NpcKind::VileSpitEoW => true,
             // W4-d125: the Prismatic Lacewing (661, `NPC.cs:17361`) —
             // noGravity, no kb row → the class default 1f (`:8533`), so
             // the Y-pop selector reaches it. The Empress (636) is
             // noGravity too (`:17190`) but kb 0 (`:17198`) — the
             // knockback gate refuses resist 0, so no row is needed.
             NpcKind::PrismaticLacewing => true,
-            // The dragonflies (W4-d33): the `SetDefaults` noGravity row
-            // (`NPC.cs:16732`). kb 1 (the head default — the row writes
-            // none), so a strike can push them; the aiStyle-114 arm owns
-            // the flight.
-            NpcKind::BlackDragonfly
-            | NpcKind::BlueDragonfly
-            | NpcKind::GreenDragonfly
-            | NpcKind::OrangeDragonfly
-            | NpcKind::RedDragonfly
-            | NpcKind::YellowDragonfly
-            | NpcKind::GoldDragonfly => true,
-            // The fairy critters + the windy balloon (W4-d33 wiring): the
-            // `SetDefaults` noGravity rows (`NPC.cs:16605` / `:16718`).
-            // d42 batch-2/3's rows, constants-copy (keep-one d37c-E3).
-            NpcKind::FairyCritterPink
-            | NpcKind::FairyCritterGreen
-            | NpcKind::FairyCritterBlue
-            | NpcKind::WindyBalloon => true,
-            // W4-f42 — the desert flyers' AI heads set noGravity every tick:
-            // the Vulture (61, aiStyle 17 `NPC.cs:24024`), the FlyingAntlion
-            // (581, aiStyle 44 `:30863`). The Antlion (69) toggles it per
-            // tick (the emergence), so its SetDefaults default stays false.
             // F098 c1031 — the Raven (301) shares the aiStyle-17 head write
             // (`noGravity = true`, `NPC.cs:24168`; SetDefaults `:12929-12933`).
-            NpcKind::Vulture | NpcKind::Raven | NpcKind::FlyingAntlion => true,
+            NpcKind::Raven => true,
             // W4-d9 wiring (d40 rows): the dragon family's `noGravity =
             // true` SetDefaults rows (`NPC.cs:14427`/`:14445`/`:14465`);
             // kb 0 keeps them out of the Y-pop selector, the rows ride
@@ -5918,15 +5865,10 @@ impl NpcKind {
             // SetDefaults writes no flag, but its aiStyle-86 AI head sets
             // `noGravity = true` every tick (`NPC.cs:37231`, the
             // AngryNimbus precedent).
-            | NpcKind::CultistDragonBody2
-            | NpcKind::CultistDragonBody3
-            | NpcKind::CultistDragonTail
             | NpcKind::CultistDragonHead
             | NpcKind::CultistDragonBody1
             | NpcKind::CultistDragonBody4
             | NpcKind::AncientCultistSquidhead => true,
-            // W4-d39: the Butterfly's `noGravity` row (`NPC.cs:13542`).
-            NpcKind::Butterfly => true,
             // The luck critters (W4-e26): the `SetDefaults` noGravity
             // rows (`NPC.cs:16774`). kb 1 (the head default — the rows
             // write none), so a strike can push them; the aiStyle-115
@@ -5934,30 +5876,12 @@ impl NpcKind {
             // (the aiStyle-7 walker falls) — it stays false here. The
             // Duck dropped to c10 (E8 keep-one).
             NpcKind::LadyBug | NpcKind::GoldLadyBug => true,
-            // W4-f18 first-20 port — the critters' `noGravity = true` rows
-            // with kb 1 (the class default, no kb row): 355 (`NPC.cs:13528`),
-            // 356 (`:13542`), 358 (`:13570`), 359 (`:13584`). The Worm 357
-            // writes no flag (grounded); the Snail's AI-head noGravity writes
-            // are live state (the static table keeps the SetDefaults row).
-            NpcKind::Firefly | NpcKind::Butterfly | NpcKind::LightningBug | NpcKind::Snail => true,
-            // W4-f18 batch 2 — the GlowingSnail 360's `noGravity = true`
-            // (`NPC.cs:13594`, kb 1). The Frog/Ducks write no flag
-            // (grounded); the Duck2 363's noGravity is the AI-head's live
-            // write (`npc_ai_style68`, the static table keeps SetDefaults).
-            NpcKind::GlowingSnail => true,
             // W4-f18 batch 3 — the DuckWhite2/scorpions/TruffleWorm write
             // no noGravity flag. The TruffleWormDigger 375 is TRUE
             // (`NPC.cs:13827` noGravity = true, `:13828` noTileCollide =
             // true, `:13829` knockBackResist = 0f; its row is above at the
             // W4-c8 arm). Its burrow movement is noTileCollide raw
             // integration regardless.
-            // The Shimmerfly (W4-c9's rowing, adopted by W4-g62): the
-            // `SetDefaults` noGravity row (`NPC.cs:17590`). kb 1 (the
-            // head default — the row writes none), so a strike can push
-            // it; the snail trio's rows stay c9's (the merge dedupes).
-            NpcKind::Shimmerfly => true,
-            // W4-d43: the SetDefaults noGravity flyers (kb > 0) + the AI-head writers.
-            NpcKind::WaterBoltMimic => true,
             // W4-d43: the SetDefaults noGravity flyers (kb > 0) + the AI-head writers.
             NpcKind::OwlMimic
             | NpcKind::Orca => true,
@@ -5966,8 +5890,7 @@ impl NpcKind {
             | NpcKind::Pufferfish => true,
             // W4-d43: the SetDefaults noGravity flyers (kb > 0) + the AI-head writers.
             NpcKind::YellowCockatiel
-            | NpcKind::GrayCockatiel
-            | NpcKind::Shimmerfly => true,
+            | NpcKind::GrayCockatiel => true,
             // W4-d43: the SetDefaults noGravity flyers (kb > 0) + the AI-head writers.
             NpcKind::Stinkbug
             | NpcKind::ScarletMacaw
@@ -5976,19 +5899,9 @@ impl NpcKind {
             // W4-d43: the SetDefaults noGravity flyers (kb > 0) + the AI-head writers.
             NpcKind::PirateGhost => true,
             // W4-d43: the SetDefaults noGravity flyers (kb > 0) + the AI-head writers.
-            NpcKind::QueenSlimeMinionPurple
-            | NpcKind::EmpressButterfly => true,
+            NpcKind::EmpressButterfly => true,
             // W4-d43: the SetDefaults noGravity flyers (kb > 0) + the AI-head writers.
-            NpcKind::HellButterfly
-            | NpcKind::Lavafly
-            | NpcKind::MagmaSnail => true,
-            // W4-d43: the SetDefaults noGravity flyers (kb > 0) + the AI-head writers.
-            NpcKind::SporeBat => true,
-            // W4-f42 — the desert flyers' AI heads set noGravity every tick:
-            // the Vulture (61, aiStyle 17 `NPC.cs:24024`), the FlyingAntlion
-            // (581, aiStyle 44 `:30863`). The Antlion (69) toggles it per
-            // tick (the emergence), so its SetDefaults default stays false.
-            NpcKind::Vulture => true,
+            NpcKind::HellButterfly => true,
             // W7-lane05 — the SetDefaults `noGravity = true` rows with
             // `knockBackResist > 0` the census missed: the Pink Jellyfish
             // (64, `NPC.cs:9598`, kb 1f head default `:8533`), the Wall
@@ -6120,13 +6033,15 @@ impl NpcKind {
                 // Everscream/Santa-NK1 per-tick precedent above).
                 | NpcKind::Sharkron
                 | NpcKind::Sharkron2
-                // aiStyle 23 (`NPC.cs:25403-25406`) and aiStyle 86
-                // (`NPC.cs:37633-37634`) write `noTileCollide = true` every
-                // tick: CursedHammer 83 / EnchantedSword 84 / CrimsonAxe 179
-                // and ShadowFlameApparition 472 / AncientCultistSquidhead 521.
+                // aiStyle 23 (`NPC.cs:25403-25406`), aiStyle 46
+                // (`NPC.cs:31400`) and aiStyle 86 (`NPC.cs:37633-37634`)
+                // write `noTileCollide = true` every tick: CursedHammer 83 /
+                // EnchantedSword 84 / CrimsonAxe 179, GolemHead 246 and
+                // ShadowFlameApparition 472 / AncientCultistSquidhead 521.
                 | NpcKind::CursedHammer
                 | NpcKind::EnchantedSword
                 | NpcKind::CrimsonAxe
+                | NpcKind::GolemHead
                 | NpcKind::ShadowFlameApparition
                 | NpcKind::AncientCultistSquidhead
                 // The Vile Spit 112 spitter (`NPC.cs:10337`).
@@ -6377,7 +6292,7 @@ impl NpcKind {
             | NpcKind::SpikedJungleSlime
             | NpcKind::UmbrellaSlime => 1,
             // E8 merge: the c10 GoldGrasshopper aiStyle-1 dup dropped (d40's).
-            // aiStyle 2 - NPC.cs:8590, :10650
+            // aiStyle 2 - NPC.cs:8630, :10437, :10690
             NpcKind::DemonEye
             | NpcKind::WanderingEye
             | NpcKind::CataractEye
@@ -6399,7 +6314,7 @@ impl NpcKind {
             NpcKind::Scarecrow10 | NpcKind::Splinterling | NpcKind::ZombieElf | NpcKind::ZombieElfBeard |
             NpcKind::ZombieElfGirl | NpcKind::GingerbreadMan | NpcKind::Yeti => 3,
             // aiStyle 3 — the Vampire (159), the VampireBat's Transform
-            // target (`NPC.cs:15485`, W4-d23): the fighter walker.
+            // target (`NPC.cs:15525`, W4-d23): the fighter walker.
             // The Frost Moon walkers (S1-F-13c slice B) - aiStyle 3:
             // NPC.cs:13420 (348), :13434 (349), :13448 (350), :13461 (351).
             NpcKind::Nutcracker | NpcKind::NutcrackerSpinning | NpcKind::ElfArcher | NpcKind::Krampus => 3,
@@ -6614,7 +6529,7 @@ impl NpcKind {
             NpcKind::MourningWood | NpcKind::Everscream => 57,
             // aiStyle 58 - NPC.cs:13146
             NpcKind::Pumpking => 58,
-            // aiStyle 59 - NPC.cs:13162 (W4-c6 style-59 wiring: the
+            // aiStyle 59 - NPC.cs:13202 (W4-c6 style-59 wiring: the
             // Pumpking's blade, the style's only member — the census).
             // aiStyle 60 - NPC.cs:13373 (`S1-F-13c` slice B)
             NpcKind::IceQueen => 60,
@@ -6973,7 +6888,7 @@ impl NpcKind {
             NpcKind::GiantFlyingAntlion
             | NpcKind::FlyingAntlion
             | NpcKind::EyeballFlyingFish => 44,
-            // The dragonflies (W4-d33) — aiStyle 114 (`NPC.cs:16725`, the
+            // The dragonflies (W4-d33) — aiStyle 114 (`NPC.cs:16760`, the
             // shared 595-601 row): `AI_114_Dragonflies`
             // (`NPC.cs:47716-47886`).
             NpcKind::BlackDragonfly
@@ -6984,7 +6899,7 @@ impl NpcKind {
             | NpcKind::YellowDragonfly
             | NpcKind::GoldDragonfly => 114,
             // The fairy critters (W4-d33 wiring) — aiStyle 112
-            // (`NPC.cs:16587`, the shared 583-585 row): `AI_112_FairyCritter`
+            // (`NPC.cs:16623`, the shared 583-585 row): `AI_112_FairyCritter`
             // (`NPC.cs:48088-48650`). The windy balloon — aiStyle 113
             // (`NPC.cs:16711`): `AI_113_WindyBalloon` (`:47888-48065`).
             // d42 batch-2/3's rows, constants-copy (keep-one d37c-E3).
@@ -7059,13 +6974,13 @@ impl NpcKind {
             // W4-g8 lane 1 batch 4 — the `SetDefaults` aiStyle rows: 221 18
             // (`NPC.cs:11845`), 48/156 14 (`:9364`/`:10979`).
             // W4-g8 machine round 3 — the Vampire 159's aiStyle 3
-            // (`NPC.cs:15485`, the AI_003 fighter).
+            // (`NPC.cs:15525`, the AI_003 fighter).
             NpcKind::Vampire => 3,
-            // The dragonflies (W4-d33) — aiStyle 114 (`NPC.cs:16725`, the
+            // The dragonflies (W4-d33) — aiStyle 114 (`NPC.cs:16760`, the
             // shared 595-601 row): `AI_114_Dragonflies`
             // (`NPC.cs:47716-47886`).
             // The fairy critters (W4-d33 wiring) — aiStyle 112
-            // (`NPC.cs:16587`, the shared 583-585 row): `AI_112_FairyCritter`
+            // (`NPC.cs:16623`, the shared 583-585 row): `AI_112_FairyCritter`
             // (`NPC.cs:48088-48650`). The windy balloon — aiStyle 113
             // (`NPC.cs:16711`): `AI_113_WindyBalloon` (`:47888-48065`).
             // d42 batch-2/3's rows, constants-copy (keep-one d37c-E3).
@@ -7074,7 +6989,7 @@ impl NpcKind {
             // the 521 squidhead 86 (`NPC.cs:15772`).
             NpcKind::AncientCultistSquidhead => 86,
             // W4-d39: the Butterfly's `SetDefaults` row — 356 aiStyle 65
-            // (`NPC.cs:13535`); the scorpion pair 7 (`:13665`), the
+            // (`NPC.cs:13571`); the scorpion pair 7 (`:13665`), the
             // grasshopper 1 (`:13815`).
             NpcKind::Butterfly => 65,
             NpcKind::ScorpionBlack | NpcKind::Scorpion => 7,
@@ -7151,7 +7066,7 @@ impl NpcKind {
             // (`NPC.cs:17570`), the shared slime family.
             NpcKind::ShimmerSlime => 1,
             // W4-f18 first-20 port — the critters' aiStyle rows: 355/358
-            // 64 (`NPC.cs:13521`/`:13563`), 356 65 (`:13535`), 357 66
+            // 64 (`NPC.cs:13521`/`:13563`), 356 65 (`:13571`), 357 66
             // (`:13549`), 359 67 (`:13577`).
             // W4-f18 batch 2 — 360 67 (`NPC.cs:13589`), 361/362/364 7
             // (`:13603`/`:13615`/`:13639`), 363 68 (`:13627`).
@@ -7257,7 +7172,7 @@ impl NpcKind {
             // aiStyle 1 — doc-sweep lane 36, the ShimmerSlime
             // (`NPC.cs:17570`), the shared slime family.
             // W4-f18 first-20 port — the critters' aiStyle rows: 355/358
-            // 64 (`NPC.cs:13521`/`:13563`), 356 65 (`:13535`), 357 66
+            // 64 (`NPC.cs:13521`/`:13563`), 356 65 (`:13571`), 357 66
             // (`:13549`), 359 67 (`:13577`).
             // (f18's Worm 66 arm deduped into the W4-c10 crawler group above.)
             // W4-f18 batch 2 — 360 67 (`NPC.cs:13589`), 361/362/364 7
@@ -7288,15 +7203,16 @@ impl NpcKind {
 }
     }
 
-    /// `AI_003_Fighters`'s per-type walk-speed caps (`NPC.cs:57403-59800`):
+    /// `AI_003_Fighters`'s per-type walk-speed caps (`NPC.cs:56496-61035`):
     /// the velocity ceiling each kind walks at.
     ///
     /// The C#'s groups:
-    /// - the `num107` default (`:58322-58374`): 1f;
+    /// - the `num107`/`num108` default (`:59001-59082`): 1f;
+    /// - the `num84` group (`:58284-58418`): 1.5f with the per-type rows;
     /// - the `num83` group (`:57606-57691`): 1.5f with the per-type rows;
     /// - the cap-2 group (`:57554-57578`);
     /// - the cap-3 group (`:57520-57552`);
-    /// - the shooters' group (`:59717-59750`): 1f with the per-type rows;
+    /// - the shooters' group (`:60409-60447`): 1f with the per-type rows;
     /// - the Martian engineer's own arm (`:58032-58069`): 1.5f.
     ///
     /// The kinds whose arm is bespoke (the pillar mobs, the vortex family,
@@ -7568,19 +7484,42 @@ impl NpcKind {
             | NpcKind::ArmedZombieSwamp
             | NpcKind::ArmedZombieTwiggy
             | NpcKind::ArmedZombieCenx => 1.0,
+            // c9527/c9530 — the remaining aiStyle-3 walkers: the `num84`
+            // group (`NPC.cs:58284-58418`, base 1.5f with the per-type
+            // caps) and the `num108` block (`:59001-59082`). Medusa 480
+            // (`1.5 + (1 - life/lifeMax)*2`) and BloodZombie 489
+            // (`(2.5 - dist)*0.8`, normal mode, full life) pin their
+            // full-HP base here; the live ladder scales them.
+            NpcKind::GoblinScout
+            | NpcKind::PossessedArmor
+            | NpcKind::FlyingSnake
+            | NpcKind::GraniteGolem
+            | NpcKind::SporeSkeleton
+            | NpcKind::Medusa => 1.5,
+            NpcKind::Fritz => 4.0,
+            NpcKind::Nailhead => 0.75,
+            NpcKind::Psycho => 3.75,
+            NpcKind::ThePossessed => 3.25,
+            NpcKind::VortexRifleman => 6.0,
+            NpcKind::VortexSoldier => 4.0,
+            NpcKind::RockGolem => 0.9,
+            NpcKind::MaggotZombie => 0.8,
+            NpcKind::MossZombie => 0.85,
+            NpcKind::BloodZombie => 2.0,
             _ => return None,
         })
     }
 
     /// W4-g12 doc-sweep — the wave-A slimes' `NPC.scale` `SetDefaults`
     /// rows (the `entities.rs` "unported outside the base slime variants"
-    /// deviation): 16 1.25f (`NPC.cs:8977`), 59 1.1f (`:9526`), 71 1.25f
-    /// (`:9710`), 81 1.1f (`:9850`), 138 1.05f (`:10761`), 183 1.1f
-    /// (`:11344`), 184 1.1f (`:11354`). IceSlime 147 (`:10847-10860`)
-    /// and UmbrellaSlime 225 (`:11898-11910`) write NO scale row — the
-    /// `SetDefaults` head's 1f default. The scale is DRAW-ONLY in C#
-    /// (`Main.DrawNPC`'s `scale` argument, `Main.cs:23124`); the hitbox
-    /// stays the `SetDefaults` box.
+    /// deviation): 16 1.25f (`NPC.cs:9017`), 59 1.1f (`:9566`), 71 1.25f
+    /// (`:9750`), 81 1.1f (`:9890`), 138 1.05f (`:10801`), 183 1.1f
+    /// (`:11384`), 184 1.1f (`:11394`). IceSlime 147 (`:10887`) and
+    /// UmbrellaSlime 225 (`:11938`) write NO scale row — the `SetDefaults`
+    /// head's 1f default. The scale is baked into the hitbox by
+    /// `SetDefaults`: the `else` arm of the `sizeScaleOverride` gate
+    /// multiplies `width`/`height` by `this.scale` (`NPC.cs:17854-17855`),
+    /// so the hitbox is the scaled box (as `size()` below documents).
     pub fn wave_a_slime_scale(self) -> Option<f32> {
         Some(match self {
             NpcKind::MotherSlime | NpcKind::DungeonSlime => 1.25,
@@ -7600,7 +7539,7 @@ impl NpcKind {
             // `:17134-17146` (632 MaggotZombie) and `:17175-17187` (635
             // SporeSkeleton) write NO `this.scale` row: the SetDefaults head
             // default is 1.0 (the old 0.85/0.8/1.5 values were a draw bug).
-            // I4-4 — 631 Rock Golem `scale = 1.1f` (`NPC.cs:17124`);
+            // I4-4 — 631 Rock Golem `scale = 1.1f` (`NPC.cs:17168`);
             // 36x48 -> 39x52 (the old 0.9 came from a different row).
             NpcKind::RockGolem => 1.1,
             _ => return None,
@@ -7622,7 +7561,7 @@ impl NpcKind {
         })
     }
 
-    /// `NPC.GetNPCInvasionGroup(type)` (`NPC.cs:78297-78360`) > 0: every
+    /// `NPC.GetNPCInvasionGroup(type)` (`NPC.cs:79277-79366`) > 0: every
     /// invasion NPC the port carries, in the vanilla group table —
     /// goblins (26/27/28/29/111/471/472), snowmen (143-145), pirates
     /// (212-216/252/491/492/662) and martians (381-395/520). The kind's
@@ -7669,26 +7608,26 @@ impl NpcKind {
         )
     }
 
-    /// The vanilla hitboxes: blue slime 24x18 (`NPC.cs:8568-8569`), demon eye
+    /// The vanilla hitboxes: blue slime 24x18 (`NPC.cs:8614-8615`), demon eye
     /// and Wandering Eye 30x32 (`NPC.cs` cases 2/133), zombie 18x40.
     #[deny(unreachable_patterns)]
     pub fn size(self) -> (f32, f32) {
         match self {
             NpcKind::Slime => (24.0, 18.0),
             // S1-D-3ff wave A — the `SetDefaults` boxes: 16/71 36x24
-            // (`NPC.cs:8966-8967`/`:9700-9701`), 59/138/147/184 24x18
-            // (`:9518-9519`/`:10750-10751`/`:10849-10850` region/
-            // `:11348-11349` region), 81/183 40x30 (`:9840-9841`/
-            // `:11334-11335` region), 225 38x26 (`:11900-11901` region).
+            // (`NPC.cs:9006-9007`/`:9740-9741`), 59/138/147/184 24x18
+            // (`:9558-9559`/`:10790-10791`/`:10889-10890`/`:11388-11389`),
+            // 81/183 40x30 (`:9880-9881`/`:11374-11375`), 225 38x26
+            // (`:11940-11941`).
             // The C# `scale` rows (1.25/1.1/1.05) ride
             // `wave_a_slime_scale` → `Npc::scale` (W4-g12 doc-sweep) —
             // and `NPC.SetDefaults` bakes them into `base.width/height`
-            // (`NPC.cs:17808-17812`: the `else` arm of the
+            // (`NPC.cs:17852-17856`: the `else` arm of the
             // `sizeScaleOverride` gate multiplies by `this.scale`), so the
             // hitbox is the scaled box, exactly as listed here.
             // W7-lane05: audited claim that these should be the raw
             // 36x24/24x18/40x30 writes is WRONG — the scale multiply at
-            // `NPC.cs:17810-17811` is unconditional. Values kept.
+            // `NPC.cs:17854-17855` is unconditional. Values kept.
             NpcKind::MotherSlime | NpcKind::DungeonSlime => (45.0, 30.0),
             NpcKind::LavaSlime | NpcKind::SpikedIceSlime => (26.0, 19.0),
             NpcKind::IlluminantSlime => (25.0, 18.0),
@@ -8428,11 +8367,11 @@ impl NpcKind {
             NpcKind::RuneWizard | NpcKind::LibrarianSkeleton => (18.0, 40.0),
             // W4-g8 lane 1 batch 1 — the `SetDefaults` boxes: 61 36x36
             // (`NPC.cs:9556-9557`), 63/64 26x26 (`:9585-9586`/`:9599-9600`),
-            // 69 24x24 (`:9668-9669`), 70 34x34 (`:9683-9684`), 75 20x20
+            // 69 24x24 (`:9668-9669`), 70 34x34 (`:9723-9724`), 75 20x20
             // (`:9775-9776`), 82 24x44 (`:9856-9857`), 83/84 40x40
             // (`:9881-9882`/`:9894-9895`), 85 24x24 (`:9907-9908`).
             NpcKind::Antlion => (24.0, 24.0),
-            NpcKind::SpikeBall => (51.0, 51.0),
+            NpcKind::SpikeBall => (34.0, 34.0),
             // W4-g8 lane 1 batch 2 — the `SetDefaults` boxes: 103 26x26
             // (`NPC.cs:10219-10220`), 122 20x20 (`:10482-10483`), 164 50x20
             // (`:11061-11062`), 165 36x36 (`:11076-11077`), 169 18x40
@@ -9749,6 +9688,7 @@ impl NpcKind {
     /// Ported subset: worms/segments and the WoF family (e.g. type 113
     /// `NPC.cs:10355`, Devourer 7-9 `:8777/:8806/:8835`, Leech 117-118
     /// `:10419/:10435`, Destroyer 134 `:10673`).
+    #[deny(unreachable_patterns)]
     pub fn behind_tiles(self) -> bool {
         matches!(
             self,
@@ -9799,8 +9739,6 @@ impl NpcKind {
                 // W4-d23 — the family's only behind-tiles member).
                 // W4-g8 lane 1 batch 1 — the Antlion's `behindTiles = true`
                 // row (`NPC.cs:9678`); it fires from behind the sand.
-                // W4-f42 — the Antlion's `behindTiles = true` row
-                // (`NPC.cs:9678`).
                 | NpcKind::Antlion
                 // W4-d41: the lane portal's `behindTiles = true` row
                 // (`NPC.cs:16048`).
@@ -9815,15 +9753,6 @@ impl NpcKind {
                 | NpcKind::TombCrawlerHead
                 | NpcKind::TombCrawlerBody
                 | NpcKind::TombCrawlerTail
-                // W4-f18 batch 3 — the TruffleWormDigger 375's
-                // `behindTiles = true` row (`NPC.cs:13785`).
-                | NpcKind::Clinger
-                // W4-f18 batch 3 — the TruffleWormDigger 375's
-                // `behindTiles = true` row (`NPC.cs:13785`).
-                | NpcKind::TruffleWormDigger
-                // W4-f42 — the Antlion's `behindTiles = true` row
-                // (`NPC.cs:9678`).
-                | NpcKind::Antlion
                 // a04-s050-2 — the four sand sharks (542-545) all write
                 // `behindTiles = true` (`NPC.cs:15965`/`:15980`/`:15995`/
                 // `:16010`): they swim BEHIND the tiles, not in front.
@@ -14127,6 +14056,7 @@ mod p00332_audit_tests {
             NpcKind::CursedHammer,
             NpcKind::EnchantedSword,
             NpcKind::CrimsonAxe,
+            NpcKind::GolemHead,
             NpcKind::ShadowFlameApparition,
             NpcKind::AncientCultistSquidhead,
             NpcKind::MourningWood,

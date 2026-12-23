@@ -1120,6 +1120,7 @@ pub(crate) struct CraftEnv {
 }
 
 /// `Recipe.PlayerMeetsEnvironmentConditions`' missing-object LIST form
+fn missing_environment(
     recipe: &Recipe,
     adj: &Adjacent,
     zones: &Zones,

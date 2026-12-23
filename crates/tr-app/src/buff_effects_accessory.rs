@@ -366,9 +366,34 @@ pub fn update_accessory_buff_arms(
                         slot_id(p.equipped[functional], f)
                     }
                 };
-                let head = shown(10, 0, |d| d.head_slot);
-                let body = shown(11, 1, |d| d.body_slot);
-                let legs = shown(12, 2, |d| d.leg_slot);
+                let mut head = shown(10, 0, |d| d.head_slot);
+                let mut body = shown(11, 1, |d| d.body_slot);
+                let mut legs = shown(12, 2, |d| d.leg_slot);
+                // c4347 — `PlayerFrame` (`Player.cs:36233-36270`) overwrites
+                // the displayed trio AFTER the `:36103-36105` pick and the
+                // `SetMatch` pass: werewolf (38/21/20) then merman (39/22/21,
+                // the later block wins). `UpdateBuffs` (`:11357`) reads the
+                // rewritten fields, so the Red's set check fails in either
+                // form.
+                if (p.were_wolf || p.force_werewolf) && !p.hide_wolf {
+                    head = 38;
+                    body = 21;
+                    legs = 20;
+                }
+                if p.merman && !p.hide_merman {
+                    head = 39;
+                    body = 22;
+                    legs = 21;
+                }
+                // `Player.cs:36310-36316` — an `OverrideHelmet` face item drops
+                // the head (`head = -1`) after those look overrides.
+                if head > 0
+                    && p.face > 0
+                    && (head != 287 || p.face != 23)
+                    && crate::id_tables::FACE_OVERRIDE_HELMET.contains(&(p.face as i32))
+                {
+                    head = -1;
+                }
                 if head == 45 && body == 26 && legs == 25 {
                     proj = 72;
                 }
@@ -380,7 +405,7 @@ pub fn update_accessory_buff_arms(
                     let (cx, cy) = p.center();
                     // W4-d2 — the fairies carry aiStyle-11 rows now: the
                     // data-carrying spawn applies SetDefaults and centres
-                    // the box (`Projectile.cs:10876-10877`).
+                    // the box (`Projectile.cs:10943-10944`).
                     let d = crate::projectile::proj_data(proj).expect("the fairy row");
                     pool.spawn_with_data_ai_owned(
                         proj,
@@ -476,7 +501,7 @@ pub fn update_accessory_buff_arms(
                     feral_bite_debuff_arm(p, id);
                 }
             }
-            // `Player.cs:11355-11368` — Penguin pet (41 → proj 112).
+            // `Player.cs:11430-11443` — Penguin pet (41 → proj 112).
             41 => spawn_pet_if_needed(p, pool, j, 112),
             // `Player.cs:11444-11452` — Magic Lantern (152 → proj 492).
             // W4-d9 wiring: the arm sets the DEDICATED `magicLantern` bool
@@ -486,7 +511,7 @@ pub fn update_accessory_buff_arms(
             // so the pool's `proj_data` dispatch runs the lantern AI — the
             // rowless `pool.spawn` the shared handler uses would leave the
             // slot inert). `NewProjectile` centres the box on the player's
-            // centre (`:11450`, `Projectile.cs:10876-10877`); the port's
+            // centre (`:11450`, `Projectile.cs:10943-10944`); the port's
             // spawn seam takes the top-left, so the half-box subtracts.
             152 => {
                 p.buffs.buff_time[j] = 18000;
@@ -507,11 +532,11 @@ pub fn update_accessory_buff_arms(
                     );
                 }
             }
-            // `Player.cs:11378-11391` — Puppy (91 → proj 334).
+            // `Player.cs:11453-11466` — Puppy (91 → proj 334).
             91 => spawn_pet_if_needed(p, pool, j, 334),
-            // `Player.cs:11392-11405` — Baby Grinch (92 → proj 353).
+            // `Player.cs:11467-11480` — Baby Grinch (92 → proj 353).
             92 => spawn_pet_if_needed(p, pool, j, 353),
-            // `Player.cs:11197-11201` — the Slime Crown pet duo (341): the
+            // `Player.cs:11272-11276` — the Slime Crown pet duo (341): the
             // King Slime pet (881) then the Queen Slime pet (934), each via
             // the shared handler (both flags set, both times pinned).
             341 => {
@@ -523,7 +548,7 @@ pub fn update_accessory_buff_arms(
                     let _ = b;
                     spawn_pet_if_needed(p, pool, j, proj);
                 } else if let Some(&(_, enchant)) = IMBUE_ARMS.iter().find(|&&(b, _)| b == buff) {
-                    // `Player.cs:12013-12044`: `meleeEnchant = N` — the last
+                    // `Player.cs:12088-12119`: `meleeEnchant = N` — the last
                     // matching slot wins, like the C# chain's slot order.
                     p.melee_enchant = enchant;
                 }

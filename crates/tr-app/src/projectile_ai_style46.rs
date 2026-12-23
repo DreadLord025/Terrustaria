@@ -1,17 +1,15 @@
 //! W4-d5 (aiStyle-46) — the Rainbow Rod's RainbowFront (250) /
 //! RainbowBack (251), `Projectile.AI`'s `else if (this.aiStyle == 46)`
-//! block (`Projectile.cs:28107-28199`), ported 1:1 as a PURE machine
-//! (code-only mode: no compiler/tests were run on this branch; the witness
-//! tests below are written, not executed).
+//! block (`Projectile.cs:28446-28539`), ported 1:1 as a PURE machine.
 //!
 //! ## Census (research/156 row 46 — was 26d, registry §3)
 //!
 //! TWO vanilla members:
 //! * RainbowFront 250 (`ProjectileID.cs:1054`, `SetDefaults`
-//!   `Projectile.cs:3322-3334`: 12×12, `penetrate = -1`, magic,
+//!   `Projectile.cs:3356-3368`: 12×12, `penetrate = -1`, magic,
 //!   `alpha = 255`, `ignoreWater = true`, `scale = 1.25f`, the id-static
 //!   immunity pair (true, 10); the stock `tileCollide = true`);
-//! * RainbowBack 251 (`ProjectileID.cs:1056`, `:3335-3350`: 14×14,
+//! * RainbowBack 251 (`ProjectileID.cs:1056`, `:3369-3384`: 14×14,
 //!   friendly, `penetrate = -1`, magic, `alpha = 255`, `light = 0.3f`,
 //!   `tileCollide = false`, `ignoreWater = true`, `scale = 1.25f`, the
 //!   same id-static pair).
@@ -20,11 +18,11 @@
 //!
 //! ## The machine (verbatim)
 //!
-//! * `:28109-28114` — the shimmer kill: the centre tile has
+//! * `:28448-28453` — the shimmer kill: the centre tile has
 //!   `liquid > 0 && shimmer()` → `Kill()`. NO return — the type arms below
 //!   still run on the dead slot (the C# quirk, kept).
-//! * `:28115` — `num336 = 2400` (the back's lifetime).
-//! * `:28116-28165` — the FRONT (250): `Center.ToTileCoordinates()` with
+//! * `:28454` — `num336 = 2400` (the back's lifetime).
+//! * `:28455-28503` — the FRONT (250): `Center.ToTileCoordinates()` with
 //!   `InWorld(…, 2)` — out → Kill + return; owner-only `localAI[0]++`,
 //!   past 4 resets to **3** and spawns the back 251 at Centre with
 //!   `velocity * 0.001f`; owner-only `timeLeft` cap 2400. Then (every
@@ -32,10 +30,10 @@
 //!   past 30 `velocity.Y += 0.5` and X ×0.95 falling / ×1.05 rising; the
 //!   velocity renormalizes to `15.95f * scale`; `rotation = atan2 − 1.57`;
 //!   return (the generic tail below is the BACK's).
-//! * `:28166-28180` — the BACK's first-tick latch (`localAI[0] == 0`):
+//! * `:28505-28519` — the BACK's first-tick latch (`localAI[0] == 0`):
 //!   spriteDirection −1 flying right / +1 left, `rotation = atan2 − 1.57`,
 //!   latch 1, `timeLeft = 2400`.
-//! * `:28181-28198` — the back's drift: velocity ×0.98 both axes; the
+//! * `:28520-28538` — the back's drift: velocity ×0.98 both axes; the
 //!   4-way alpha ladder — rotation == 0 → 255; timeLeft < 10 →
 //!   `255 − (int)(255 * timeLeft / 10)`; timeLeft > 2390 →
 //!   `255 − (int)(255 * (2400 − timeLeft) / 10)`; else 0.
@@ -46,10 +44,8 @@
 //!
 //! ## RNG by construction
 //!
-//! The arm draws NO `Main.rand` (`:28107-28199` contains no Next/NextFloat).
-//! The fn takes no RNG parameter; the witness pins the stream (written,
-//! not run).
-#![allow(dead_code)] // 250/251 rows + aiStyle-46 arm landed (H2-8)
+//! The arm draws NO `Main.rand` (`:28446-28539` contains no Next/NextFloat).
+//! The fn takes no RNG parameter; the witness pins the stream.
 
 use crate::projectile::Projectile;
 use glam::Vec2;
@@ -60,12 +56,14 @@ pub const RAINBOW_FRONT: u16 = 250;
 /// `ProjectileID.RainbowBack` (`ProjectileID.cs:1056`).
 pub const RAINBOW_BACK: u16 = 251;
 
-/// The `SetDefaults` rows (`Projectile.cs:3322-3334` / `:3335-3350`):
+/// The `SetDefaults` rows (`Projectile.cs:3356-3368` / `:3369-3384`):
 /// (width, height, scale, alpha, idStaticNPCHitCooldown).
+#[cfg(test)]
 pub const FRONT_DEFAULTS: (f32, f32, f32, i32, i32) = (12.0, 12.0, 1.25, 255, 10);
+#[cfg(test)]
 pub const BACK_DEFAULTS: (f32, f32, f32, i32, i32) = (14.0, 14.0, 1.25, 255, 10);
 
-/// One queued 251 spawn (`Projectile.NewProjectile` `:28130`): the C#
+/// One queued 251 spawn (`Projectile.NewProjectile` `:28469`): the C#
 /// spawn arguments `(Center.X, Center.Y, velocity.X * 0.001f,
 /// velocity.Y * 0.001f, damage: this.damage, knockBack: this.knockBack)`
 /// (the wiring spawn subtracts the row's half-box and supplies `owner:

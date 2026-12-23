@@ -42,13 +42,13 @@
 //! `position.Y` (the init drop — the arm's ONE position write),
 //! `netUpdate`. Does NOT integrate: the ball is noGravity +
 //! noTileCollide (`SetDefaults`), so the caller's `UpdateCollision`
-//! raw-integrates (`NPC.cs:90494-90498`, the `integrate_no_tile_collide`
+//! raw-integrates (`NPC.cs:91729-91742`, the `integrate_no_tile_collide`
 //! seam). `Main.netMode != 1` folds true (single-player).
 //!
 //! ## RNG census
 //!
 //! The arm's ONLY `Main.rand` draw is the init speed roll `Next(15)`
-//! (`:24697`) — exactly ONE, on the `ai[0] == 0` tick, AFTER the
+//! (`:24708`) — exactly ONE, on the `ai[0] == 0` tick, AFTER the
 //! direction flips / the drop / the anchor latch / the zero pins and
 //! BEFORE the launch write. Every later tick draws NOTHING.
 //! `TargetClosest` (`NPC.cs:78605-78619`) draws nothing. The witnesses
@@ -301,13 +301,13 @@ mod tests {
         let mut p = cand(1100.0, 1100.0);
         p.dead = true;
         let mut rng = UnifiedRandom::new(3);
-        ai_style20(&mut n, &w, &[p], 0, &mut rng);
+        ai_style20(&mut n, &w, &[p], 0, &mut rng, 0);
         assert_eq!(n.facing, 1);
         assert_eq!(n.direction_y, 1);
         assert!(n.vy > 0.0, "the pinned +1 launches down");
     }
 
-    /// `:24569-24585` — the climb counts to (int)num289, then the turn:
+    /// `:24723-24735` — the climb counts to (int)num289, then the turn:
     /// vy 0, the Y flip, vx = speed * direction, ai[0] = −1.
     #[test]
     fn the_climb_turns_at_the_truncated_half_period() {
@@ -321,12 +321,12 @@ mod tests {
         let witness = rng.clone();
         let period = (6.0f32 / 0.2 / 2.0) as i32;
         for i in 1..period {
-            ai_style20(&mut n, &w, &[cand(1100.0, 1100.0)], 0, &mut rng);
+            ai_style20(&mut n, &w, &[cand(1100.0, 1100.0)], 0, &mut rng, 0);
             assert_eq!(n.ai[0], (i + 1) as f32, "the climb beat {i}");
             assert_eq!(n.vy, -6.0, "the constant climb speed");
         }
         // The turn tick.
-        ai_style20(&mut n, &w, &[cand(1100.0, 1100.0)], 0, &mut rng);
+        ai_style20(&mut n, &w, &[cand(1100.0, 1100.0)], 0, &mut rng, 0);
         assert_eq!(n.ai[0], -1.0);
         assert_eq!(n.vy, 0.0);
         assert_eq!(n.direction_y, 1, "the Y flip");
@@ -334,7 +334,7 @@ mod tests {
         assert_eq!(rng, witness, "the climb + turn draw nothing");
     }
 
-    /// `:24586-24613` — the bounce: the axis-end reflections flip + pin,
+    /// `:24737-24764` — the bounce: the axis-end reflections flip + pin,
     /// then the accel tail adds on the NEW axes.
     #[test]
     fn the_bounce_reflects_pins_and_accelerates() {
@@ -348,14 +348,14 @@ mod tests {
         n.vy = 6.0; // at the +Y end → flip + pin
         let mut rng = UnifiedRandom::new(3);
         let witness = rng.clone();
-        ai_style20(&mut n, &w, &[cand(1100.0, 1100.0)], 0, &mut rng);
+        ai_style20(&mut n, &w, &[cand(1100.0, 1100.0)], 0, &mut rng, 0);
         assert_eq!(n.direction_y, -1, "the Y end flips");
         // vy: pinned 6, then the accel on the NEW −1 axis: 6 − 0.2.
         assert!((n.vy - 5.8).abs() < 1e-5, "the pin + the new-axis accel");
         // vx: 5.9 < 6 (no flip), + 0.2 = 6.1.
         assert!((n.vx - 6.1).abs() < 1e-5);
         // The next tick: vx 6.1 >= 6 → the X flip + pin, then −0.2.
-        ai_style20(&mut n, &w, &[cand(1100.0, 1100.0)], 0, &mut rng);
+        ai_style20(&mut n, &w, &[cand(1100.0, 1100.0)], 0, &mut rng, 0);
         assert_eq!(n.facing, -1);
         assert!((n.vx - 5.8).abs() < 1e-5, "the X pin + the new-axis accel");
         assert_eq!(rng, witness, "the bounce draws nothing");
@@ -369,10 +369,10 @@ mod tests {
         let mut n = ball(1000.0, 1000.0);
         let mut rng = UnifiedRandom::new(17);
         // The init consumes the one roll.
-        ai_style20(&mut n, &w, &[cand(1100.0, 1100.0)], 0, &mut rng);
+        ai_style20(&mut n, &w, &[cand(1100.0, 1100.0)], 0, &mut rng, 0);
         let witness = rng.clone();
         for _ in 0..500 {
-            ai_style20(&mut n, &w, &[cand(1100.0, 1100.0)], 0, &mut rng);
+            ai_style20(&mut n, &w, &[cand(1100.0, 1100.0)], 0, &mut rng, 0);
         }
         assert_eq!(rng, witness, "500 post-init ticks draw nothing");
         assert_eq!(n.ai[0], -1.0, "the ball is in the bounce phase");

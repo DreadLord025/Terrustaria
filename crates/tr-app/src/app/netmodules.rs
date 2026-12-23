@@ -1128,16 +1128,13 @@ impl App {
                 if self.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) {
                     return;
                 }
-                // `NetAmbienceModule.Deserialize` (`:34`): the spawn runs as
-                // `Spawn(Main.player[playerId], type, seed)` — the anchor is
-                // the packet's player, not whoever receives it.
-                let anchor = self.ambience_anchor(sp.player);
-                // The ctx borrows `self.world` immutably while `spawn` needs
-                // `&mut self.ambience` — the struct update syntax is not an
-                // option across fields, so borrow the pieces.
-                let mut amb = std::mem::take(&mut self.ambience);
-                amb.spawn(&self.ambience_ctx_at(anchor, sp.player), ty, sp.seed);
-                self.ambience = amb;
+                // `NetAmbienceModule.Deserialize` (`:34-37`): the spawn is
+                // queued (`Main.QueueMainThreadAction`) and runs after
+                // `DoUpdate` with the end-of-tick player/wind/time state
+                // (`ConsumeAllMainThreadActions`, `Main.cs:17063-17065`,
+                // c0111); the packet's `playerId` selects the anchor
+                // (`Main.player[playerId]`, `ambience_spawn_drain`).
+                self.ambience.queue_spawn(ty, sp.seed, sp.player);
             }
             module_id::PARTICLES => {
                 // `NetParticlesModule.Deserialize` (`NetParticlesModule.cs:17-31`)
@@ -1595,42 +1592,6 @@ impl App {
             day_rate: crate::world_sim::weather::weather_day_rate(self),
             // The scheduling player's `whoAmI` (`NetAmbienceModule.cs:13`).
             player_id: self.local_id as u8,
-        }
-    }
-
-    /// `NetAmbienceModule.Deserialize`'s anchor (`:34`): the centre of the
-    /// player the packet names (`VirtualCamera.Center = Player.Center`,
-    /// `Graphics/VirtualCamera.cs:13`). A peer snapshot supplies theirs; the
-    /// local player (or an id with no snapshot) keeps the local centre, which
-    /// is the frame's own reading.
-    pub(crate) fn ambience_anchor(&self, player_id: u8) -> (Vec2, f32) {
-        let id = player_id as u32;
-        if id != self.local_id {
-            if let Some(p) = self.remote_players.get(&id) {
-                return (
-                    Vec2::new(p.x + player::WIDTH * 0.5, p.y + player::HEIGHT * 0.5),
-                    p.y,
-                );
-            }
-        }
-        self.player.as_ref().map_or((self.camera, self.camera.y), |p| {
-            (
-                Vec2::new(p.x + player::WIDTH * 0.5, p.y + player::HEIGHT * 0.5),
-                p.y,
-            )
-        })
-    }
-
-    /// [`App::ambience_ctx`] with the relayed spawn's anchor swapped in —
-    /// `player_center`/`player_y` are the only player-position fields the
-    /// scheduler reads; `player_id` is the packet's anchoring `whoAmI`
-    /// (`NetAmbienceModule.cs:13`).
-    pub(crate) fn ambience_ctx_at(&self, anchor: (Vec2, f32), player_id: u8) -> AmbienceCtx<'_> {
-        AmbienceCtx {
-            player_center: anchor.0,
-            player_y: anchor.1,
-            player_id,
-            ..self.ambience_ctx()
         }
     }
 

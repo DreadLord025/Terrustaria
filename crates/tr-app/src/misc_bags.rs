@@ -1,21 +1,21 @@
 //! W4-f35 — the misc openable-bag OPEN trees: `Player.OpenHerbBag`
-//! (`Player.cs:9367-9441`, the Herb Bag 3093), `Player.OpenCanofWorms`
-//! (`:9443-9455`, 4345), `Player.OpenOyster` (`:9457-9476`, 4410),
-//! `Player.OpenChilletEgg` (`:9491-9500`, the Palworld Chillet Egg
+//! (`Player.cs:9436-9510`, the Herb Bag 3093), `Player.OpenCanofWorms`
+//! (`:9512-9524`, 4345), `Player.OpenOyster` (`:9526-9545`, 4410),
+//! `Player.OpenChilletEgg` (`:9560-9569`, the Palworld Chillet Egg
 //! 6142), `Player.OpenLockBox` (`:9399-9434`, the Golden Lock Box
-//! 3085) + `Player.OpenShadowLockbox` (`:9310-9328`, the Obsidian
+//! 3085) + `Player.OpenShadowLockbox` (`:9379-9397`, the Obsidian
 //! Lockbox 4879) — the remaining `ItemID.Sets.OpenableBag` kinds
-//! (`ItemID.cs:1384`) after the boss bags (`boss_bags.rs`), the
+//! (`ItemID.cs:1215`) after the boss bags (`boss_bags.rs`), the
 //! fishing crates (`fishing_crates.rs`) and the presents
 //! (`presents.rs`). The dispatch order is
-//! `ItemSlot.TryOpenContainer_GrantItems` (`UI/ItemSlot.cs:1806-1865`).
+//! `ItemSlot.TryOpenContainer_GrantItems` (`UI/ItemSlot.cs:1784-1843`).
 //!
 //! The two lock boxes carry PRE-GATES in the dispatch (not in the
 //! openers): the Lock Box consumes a Golden Key 327
 //! (`ConsumeItem(327, reverseOrder: false, includeVoidBag: true)`,
-//! `:1838`) and REFUSES the open when none is found; the Shadow
+//! `:1816`) and REFUSES the open when none is found; the Shadow
 //! Lockbox needs a Shadow Key 329 in the inventory or the open void
-//! bag (`HasItemInInventoryOrOpenVoidBag(329)`, `:1846`) — NOT
+//! bag (`HasItemInInventoryOrOpenVoidBag(329)`, `:1824`) — NOT
 //! consumed. The wiring owns both gates; this module ports the grant
 //! trees only.
 //!
@@ -29,23 +29,23 @@
 //! ## The recorded quirks (kept verbatim)
 //!
 //! - Both lock-box openers are `while (flag) { flag = false; ... }`
-//!   (`:9312-9316`, `:9401-9405`) — degenerate ONE-pass loops; the
+//!   (`:9383-9385`, `:9401-9405`) — degenerate ONE-pass loops; the
 //!   port keeps the single pass (no behaviour difference).
-//! - The Herb Bag's count is `Next(2,5)` + a 1/3 `++` (`:9370-9374`);
+//! - The Herb Bag's count is `Next(2,5)` + a 1/3 `++` (`:9439-9443`);
 //!   each herb's stack is `Next(2,5)` + a 1/3-gated `Next(1,5)` add
-//!   (`:9434-9438`) — the add draw only inside the gate.
+//!   (`:9503-9507`) — the add draw only inside the gate.
 //! - The Shadow Lockbox's weapon list swaps 112 → 683 on the remix
-//!   seed (`:9318-9321`); the C# draws the classic list FIRST
+//!   seed (`:9387-9390`); the C# draws the classic list FIRST
 //!   (unconditionally) and only then redraws the remix list, so a remix
-//!   open consumes TWO `Next(5)` draws (`UnifiedRandom.cs:1213-1216`).
+//!   open consumes TWO `Next(5)` draws (`Utils.cs:1240-1243`).
 //! - The Lock Box's `Next(7)` switch: 0 is the ONLY reachable case
 //!   (the C# `_`/default arm cannot fire for `Next(7)`), so 164 (the
 //!   Handgun) lands 1/7 (`:9407-9416`); case 4 swaps
 //!   157 → 2623 on remix; the getGoodWorld gate (`:9425`) draws its
 //!   `Next(5)` ONLY when the seed flag is up.
 //! - The Oyster's pearl chain is nested INSIDE the 1/4 gate
-//!   (`:9460-9474`): 1/10 pink 4414, else 1/3 black 4413, else white
-//!   4412; the Shucked Oyster 4411 ALWAYS grants (`:9475`).
+//!   (`:9529-9543`): 1/10 pink 4414, else 1/3 black 4413, else white
+//!   4412; the Shucked Oyster 4411 ALWAYS grants (`:9544`).
 //!
 //! Census: `docs/research/184-expert-drop-trees-census.md`.
 
@@ -72,14 +72,14 @@ pub enum CarryLoc {
 }
 
 /// `Player.ConsumeItem(type, reverseOrder: false, includeVoidBag)`
-/// (`Player.cs:9269-9308`) over a LOCATED slot list: the first
+/// (`Player.cs:9338-9377`) over a LOCATED slot list: the first
 /// `stack > 0 && type` slot in the C# scan order loses one (at 0 it
 /// turns to air — the caller applies that via the returned loc);
 /// `None` when nothing matched. The `includeVoidBag` half scans the
 /// vault ONLY when `use_void_bag` (the caller resolves
-/// `Player.useVoidBag`, `:23171-23181`). The wiring passes the slots
+/// `Player.useVoidBag`, `:23341-23351`). The wiring passes the slots
 /// in the C# order; the reverseOrder arm has no caller here (the
-/// LockBox gate passes false, `ItemSlot.cs:1838`).
+/// LockBox gate passes false, `ItemSlot.cs:1816`).
 pub fn consume_item_loc(
     kind: u16,
     inventory: &[crate::item::ItemSlot],
@@ -91,7 +91,7 @@ pub fn consume_item_loc(
         }
     }
     if let Some(vault) = void_bag {
-        // `Player.FindItem(type, collection)` (`Player.cs:56008-56017`)
+        // `Player.FindItem(type, collection)` (`Player.cs:56735-56745`)
         // gates each vault slot on the INVENTORY slot at the same index
         // being non-empty (`inventory[i].stack > 0`), not on the vault
         // stack alone.
@@ -107,46 +107,46 @@ pub fn consume_item_loc(
     None
 }
 
-/// `Player.OpenHerbBag(int bagType)` (`Player.cs:9367-9441`): 2-4
+/// `Player.OpenHerbBag(int bagType)` (`Player.cs:9436-9510`): 2-4
 /// herbs (+1 on a 1/3), each a 14-way pick with a 2-4 stack (+1-4 on
 /// a 1/3).
 pub fn open_herb_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(rng: &mut R, out: &mut S) {
-    let mut num = range(rng, 2, 5); // `:9370`
+    let mut num = range(rng, 2, 5); // `:9439`
     if rng.next_max(3) == 0 {
-        num += 1; // `:9371-9374`
+        num += 1; // `:9440-9443`
     }
     for _ in 0..num {
-        // `:9377-9433` — the 14 herb kinds (the sequential ifs).
+        // `:9446-9502` — the 14 herb kinds (the sequential ifs).
         let num2 = [
             313, 314, 315, 317, 316, 318, 2358, 307, 308, 309, 311, 310, 312, 2357,
         ][rng.next_max(14) as usize];
-        let mut num3 = range(rng, 2, 5); // `:9434`
+        let mut num3 = range(rng, 2, 5); // `:9503`
         if rng.next_max(3) == 0 {
-            num3 += range(rng, 1, 5); // `:9435-9438`
+            num3 += range(rng, 1, 5); // `:9504-9507`
         }
         quick_spawn(rng, out, num2, num3);
     }
 }
 
-/// `Player.OpenCanofWorms(int sourceItemType)` (`Player.cs:9443-9455`):
+/// `Player.OpenCanofWorms(int sourceItemType)` (`Player.cs:9512-9524`):
 /// 5-8 worms, a 3/10 enchanted-nightcrawler tail, a 1/20 gold-worm pet.
 pub fn open_can_of_worms<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(rng: &mut R, out: &mut S) {
     let worms = range(rng, 5, 9);
-    quick_spawn(rng, out, 2002, worms); // `:9446`
+    quick_spawn(rng, out, 2002, worms); // `:9515`
     if rng.next_max(10) < 3 {
         let crawlers = range(rng, 1, 3);
-        quick_spawn(rng, out, 3191, crawlers); // `:9447-9450`
+        quick_spawn(rng, out, 3191, crawlers); // `:9516-9519`
     }
     if rng.next_max(20) == 0 {
-        quick_spawn(rng, out, 2895, 1); // `:9451-9454`
+        quick_spawn(rng, out, 2895, 1); // `:9520-9523`
     }
 }
 
-/// `Player.OpenOyster(int sourceItemType)` (`Player.cs:9457-9476`):
+/// `Player.OpenOyster(int sourceItemType)` (`Player.cs:9526-9545`):
 /// the 1/4-gated pearl chain + the ALWAYS-granted Shucked Oyster.
 pub fn open_oyster<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(rng: &mut R, out: &mut S) {
     if rng.next_max(4) == 0 {
-        // `:9460-9474` — the nested pearl chain.
+        // `:9529-9543` — the nested pearl chain.
         if rng.next_max(10) == 0 {
             quick_spawn(rng, out, 4414, 1); // Pink Pearl
         } else if rng.next_max(3) == 0 {
@@ -155,15 +155,15 @@ pub fn open_oyster<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(rng: &mut
             quick_spawn(rng, out, 4412, 1); // White Pearl
         }
     }
-    quick_spawn(rng, out, 4411, 1); // `:9475` — no gate
+    quick_spawn(rng, out, 4411, 1); // `:9544` — no gate
 }
 
-/// `Player.OpenChilletEgg(int itemType)` (`Player.cs:9491-9500`): the
+/// `Player.OpenChilletEgg(int itemType)` (`Player.cs:9560-9569`): the
 /// 1/2 Chillet / Chillet Ignis pick.
 pub fn open_chillet_egg<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(rng: &mut R, out: &mut S) {
-    let mut item = 5665; // `:9494`
+    let mut item = 5665; // `:9563`
     if rng.next_max(2) == 0 {
-        item = 5666; // `:9495-9498`
+        item = 5666; // `:9564-9567`
     }
     quick_spawn(rng, out, item, 1);
 }
@@ -173,7 +173,7 @@ pub fn open_chillet_egg<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(rng:
 /// fire), the 1/3 Shadow Key, the 1/8 Ram Rune, the
 /// getGoodWorld-gated 1/5 and the 1/4 tails.
 /// The Golden Key CONSUME gate lives in the dispatch
-/// (`ItemSlot.cs:1838`), not here.
+/// (`ItemSlot.cs:1816`), not here.
 pub fn open_lock_box<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     remix: bool,
     get_good_world: bool,
@@ -214,17 +214,17 @@ pub fn open_lock_box<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     }
 }
 
-/// `Player.OpenShadowLockbox(int boxType)` (`Player.cs:9310-9328`):
+/// `Player.OpenShadowLockbox(int boxType)` (`Player.cs:9379-9397`):
 /// the 5-way underworld-weapon pick (the remix list swaps 112 → 683),
 /// the 1/5 tail. The Shadow Key PRESENCE gate lives in the dispatch
-/// (`ItemSlot.cs:1846`), not here.
+/// (`ItemSlot.cs:1824`), not here.
 pub fn open_shadow_lockbox<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     remix: bool,
     rng: &mut R,
     out: &mut S,
 ) {
-    // `:9314-9316` — the degenerate one-pass while.
-    // `:9317-9321` — NextFromList = one Next(5); the classic pick is
+    // `:9383-9385` — the degenerate one-pass while.
+    // `:9386-9390` — NextFromList = one Next(5); the classic pick is
     // ALWAYS drawn, and a remix world then redraws from the remix list.
     let mut item = [274, 220, 112, 218, 3019][rng.next_max(5) as usize];
     if remix {
@@ -232,7 +232,7 @@ pub fn open_shadow_lockbox<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     }
     quick_spawn(rng, out, item, 1);
     if rng.next_max(5) == 0 {
-        quick_spawn(rng, out, 5010, 1); // Treasure Magnet (`:9323-9326`)
+        quick_spawn(rng, out, 5010, 1); // Treasure Magnet (`:9392-9395`)
     }
 }
 
@@ -475,8 +475,8 @@ mod tests {
             let mut o1 = Vec::new();
             open_shadow_lockbox(false, &mut c, &mut o1);
             assert_eq!(o1[0].item, classic, "classic pick {pick}");
-            // A remix open draws the classic list FIRST (`Player.cs:9317`)
-            // and then redraws from the remix list (`:9320`): script the
+            // A remix open draws the classic list FIRST (`Player.cs:9386`)
+            // and then redraws from the remix list (`:9389`): script the
             // throwaway classic index 0, then the remix pick, then the tail.
             let mut m = ScriptRng::new(&[0, pick, 1]);
             let mut o2 = Vec::new();
@@ -485,7 +485,7 @@ mod tests {
         }
     }
 
-    /// The Herb Bag's C# replay (`Player.cs:9367-9441`).
+    /// The Herb Bag's C# replay (`Player.cs:9436-9510`).
     fn herb_replay(seed: i32) -> (Vec<BagGrant>, UnifiedRandom) {
         let mut r = UnifiedRandom::new(seed);
         let mut w = Vec::new();
@@ -554,11 +554,11 @@ mod tests {
         (w, r)
     }
 
-    /// The Shadow Lockbox's C# replay (`Player.cs:9310-9328`).
+    /// The Shadow Lockbox's C# replay (`Player.cs:9379-9397`).
     fn shadow_replay(seed: i32, remix: bool) -> (Vec<BagGrant>, UnifiedRandom) {
         let mut r = UnifiedRandom::new(seed);
         let mut w = Vec::new();
-        // `:9317` always draws the classic list; `:9318-9321` a remix world
+        // `:9386` always draws the classic list; `:9387-9390` a remix world
         // then REDRAWS from the remix list (two `Next(5)` draws).
         let mut item = [274, 220, 112, 218, 3019][r.next_max(5) as usize];
         if remix {

@@ -580,20 +580,20 @@ pub fn ai_style_8_step(
     // unported fade).
     let cand = session_candidate_for(player, npc.kind);
     target_closest(npc, world, &[cand], true, 8, 0);
-    // `:20831-20835` — the stand decay with the ±0.1 snap.
+    // `:20901-20905` — the stand decay with the ±0.1 snap.
     npc.vx *= 0.93;
     if npc.vx > -0.1 && npc.vx < 0.1 {
         npc.vx = 0.0;
     }
-    // `:20836-20843` — the cycle init; the 693's localAI[1] = 150 book-
+    // `:20906-20913` — the cycle init; the 693's localAI[1] = 150 book-
     // teleport cooldown seeds here (W4-g5).
     if npc.ai[0] == 0.0 {
         npc.ai[0] = 500.0;
         if npc.kind == NpcKind::LibrarianSkeleton {
-            npc.local_ai[1] = 150.0; // `:20841`
+            npc.local_ai[1] = 150.0; // `:20911`
         }
     }
-    // `:20844-20854` — the type-172 alpha ramp (W4-g5): alpha++ toward
+    // `:20914-20924` — the type-172 alpha ramp (W4-g5): alpha++ toward
     // 255 (the fade-out), a strike resets it to 0 (the justHit reappear).
     if npc.kind == NpcKind::RuneWizard {
         if npc.alpha < 255 {
@@ -603,31 +603,25 @@ pub fn ai_style_8_step(
             npc.alpha = 0;
         }
     }
-    // `:20855-20992` — the pending teleport: place the body on the tile,
+    // `:20925-21078` — the pending teleport: place the body on the tile,
     // zero the velocity, clear ai[2]/ai[3]. W4-g5 draw-parity: the two
     // 50-dust bursts' ARM-LEVEL draws are consumed (29/45's `Next(1, 3)`
-    // scale arguments, `:20867`/`:20936` — 100 draws on the arrival tick;
-    // the `NewDust` internals stay the dust task's skip); S1-E-21g
-    // wires BOTH Item8 plays (`:20862` the departure at the OLD position
-    // BEFORE the move, `:20931` the arrival AFTER it) — the queue keeps
-    // the C#'s order around the placement.
-    // zero the velocity, clear ai[2]/ai[3]. W4-d52 wires the two 50-dust
-    // bursts (sites 20867/20876/20888-20918 departure, 20936/20945/
-    // 20957-20987 arrival) through the live pool: 29/45 draw Next(1,3)
-    // as the scale ARGUMENT 50× per burst (the draw happens even when
-    // NewDust culls); 32's type-172 and the else group's type-6 use
-    // constant scales. The unported kinds' arms (172/693/281-286) stay
-    // cited skips. S1-E-21g wires BOTH Item8 plays (`:20862` the
-    // departure at the OLD position BEFORE the move, `:20931` the
-    // arrival AFTER it) — the queue keeps the C#'s order around the
-    // placement.
+    // scale arguments, `:20937`/`:21014` — 100 draws on the arrival tick;
+    // the `NewDust` internals stay the dust task's skip); S1-E-21g wires
+    // BOTH Item8 plays (`:20932` the departure at the OLD position BEFORE
+    // the move, `:21009` the arrival AFTER it) — the queue keeps the C#'s
+    // order around the placement. W4-d52 wires the two 50-dust bursts
+    // (sites 20937/20947/20954-20999 departure, 21014/21024/21031-21076
+    // arrival) through the live pool: 29/45 draw Next(1,3) as the scale
+    // ARGUMENT 50× per burst (the draw happens even when NewDust culls);
+    // the other kinds use constant scales.
     if npc.ai[2] != 0.0 && npc.ai[3] != 0.0 {
         let (w, h) = npc.size();
-        // `:20858-20861` — the 172 vanishes on the teleport tick (W4-g5).
+        // `:20928-20931` — the 172 vanishes on the teleport tick (W4-g5).
         if npc.kind == NpcKind::RuneWizard {
             npc.alpha = 255;
         }
-        // `:20862` — the departure puff at the pre-teleport position.
+        // `:20932` — the departure puff at the pre-teleport position.
         npc.wants_sound.push(crate::npc::NpcSoundRequest {
             cue: crate::npc::NpcSoundCue::Item8,
             x: npc.x,
@@ -692,9 +686,10 @@ pub fn ai_style_8_step(
             npc.ai[0] = 700.0;
         }
     } else if npc.kind == NpcKind::RuneWizard {
-        // `:21097-21160` — the 283/284, 172, 533, 281/282 trigger arms. The
-        // Djinn's and the Rune Wizard's are ported; the dungeon casters
-        // (281-286) are the d38 branch's claim.
+        // `:21097-21160` — the 283/284, 172, 533, 281/282, else trigger arms, in
+        // the C#'s if-else order. The Rune Wizard (172) six triggers are ported
+        // here (W4-g5); the dungeon casters (281-286) and 533 ride their own
+        // arms below.
         // `:21109-21116` — the six 75-spaced triggers wind the 30-tick
         // windup (W4-g5).
         if flag5
@@ -792,7 +787,7 @@ pub fn ai_style_8_step(
                 &TelefragPlayer::from_player(player),
             );
         }
-        // `:21097` — the shared attempt; `AnyNPCs(35)` rides the sim's
+        // `:21183` — the shared attempt; `AnyNPCs(35)` rides the sim's
         // live-head presence mirror (B-1: was the red-hat hands-count
         // stand-in). W4-g5 L1: the radius is the C# DEFAULT 20 for EVERY
         // type — the old `num88` misuse shrank the Fire Imp's search to 5.
@@ -1067,10 +1062,11 @@ pub fn ai_style_8_step(
                         // — two NextFloat draws (the angle, then the radius).
                         let angle = rng.next_float() * std::f32::consts::TAU;
                         let radius = rng.next_float();
-                        (
-                            cx + angle.cos() * 30.0 * radius,
-                            cy + angle.sin() * 15.0 * radius,
-                        )
+                        // C# `Utils.NextVector2Unit` widens the float angle for
+                        // `Math.Cos`/`Math.Sin` (double) and casts back to f32.
+                        let cos = (angle as f64).cos() as f32;
+                        let sin = (angle as f64).sin() as f32;
+                        (cx + cos * 30.0 * radius, cy + sin * 15.0 * radius)
                     };
                     // `:21262` — the 1092 at damage 13, ai0 = 0, ai1 = 45,
                     // ai2 = this.target. The port's single player folds
@@ -1102,31 +1098,16 @@ pub fn ai_style_8_step(
     // NOTHING (light only, `:21358-21361`); 172/693/281-286's arms are
     // unported-kind skips.
     caster_ambient_dust(npc, rng, dust, dust_ctx, world);
-    // The generic movement tail — `NPC.UpdateNPC`'s gravity + collision
-    // (`NPC.cs:90465-90493`) runs after `AI()` returns; the port applies it
-    // at the end of this step (the ordering deviation is recorded in
-    // ANALYSIS: the windup countdown sees the pre-gravity position, exactly
-    // like the C#'s AI-then-collision split).
-    let (w, h) = npc.size();
-    let nx = npc.x + npc.vx;
-    if !crate::player::collides_rect(world, nx, npc.y, w, h) {
-        npc.x = nx;
-    } else {
-        npc.vx = 0.0;
-    }
-    npc.vy = (npc.vy + crate::npc::GRAVITY).min(crate::npc::MAX_FALL);
-    let ny = npc.y + npc.vy;
-    if !crate::player::collides_rect(world, npc.x, ny, w, h) {
-        npc.y = ny;
-        npc.on_ground = false;
-    } else if npc.vy > 0.0 {
-        let ty = ((ny + h) / TILE_PX).floor() as i32;
-        npc.y = ty as f32 * TILE_PX - h;
-        npc.vy = 0.0;
-        npc.on_ground = true;
-    } else {
-        npc.vy = 0.0;
-    }
+    // The generic movement tail — `NPC.UpdateNPC`'s gravity + `UpdateCollision`
+    // (`NPC.cs:91704-91732`, `:93805-93985`) runs after `AI()` returns; the
+    // port applies it at the end of this step through the shared full tail
+    // (depth/wet `UpdateNPC_UpdateGravity` `:92134-92212`, the ±0.005 X
+    // dead-band `:91712-91715`, `WalkDownSlopes`, the wet probe, the aiStyle-8
+    // `DecideFallThroughPlatforms = false` platform/slope `TileCollision` and
+    // `SlopeCollision`; the ordering deviation is recorded in ANALYSIS: the
+    // windup countdown sees the pre-gravity position, exactly like the C#'s
+    // AI-then-collision split).
+    npc.integrate_town_collision(world, true, None);
     shot
 }
 

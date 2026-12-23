@@ -7577,7 +7577,7 @@ impl Npc {
                 NpcKind::KingSlime => 1.25,
                 // 60 Hellbat 1.1 (`NPC.cs:9551`).
                 NpcKind::Hellbat => 1.1,
-                // 70 Spike Ball 1.5 (`NPC.cs:9713`).
+                // 70 Spike Ball 1.5 (`NPC.cs:9735`).
                 NpcKind::SpikeBall => 1.5,
                 // Goblin army by VANILLA type (`NPCID.cs:10729-10735`):
                 // Peon 26 0.9, Thief 27 0.95, Warrior 28 1.1, Archer 111
@@ -10132,7 +10132,7 @@ impl Npc {
             // expert zap-shield + the wet/dry machine; light out to the
             // queue.
             18 => self.axis_style18(world, player),
-            // `if (this.aiStyle == 20)` (`NPC.cs:24537-24614`) — the
+            // `if (this.aiStyle == 20)` (`NPC.cs:24688-24765`) — the
             // SpikeBall (70). The module's `ai_style20` + the raw
             // noGravity/noTileCollide integration.
             20 => self.axis_style20(world, player, rng),
@@ -18349,12 +18349,13 @@ impl Npc {
     }
 
     /// W5 npc-wire — the aiStyle-20 adapter: the SpikeBall (70) rides
-    /// `npc_ai_style20::ai_style20` (`NPC.cs:24537-24614`). The only draw is
+    /// `npc_ai_style20::ai_style20` (`NPC.cs:24688-24765`). The only draw is
     /// the init `Next(15)` on the caller's stream; the body is noGravity +
     /// noTileCollide (the away-launch bounce).
     fn axis_style20(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
         let players = [crate::npc_target::session_candidate(player)];
-        crate::npc_ai_style20::ai_style20(self, world, &players, 0, rng);
+        let net_mode = self.buffs.net_mode as i32;
+        crate::npc_ai_style20::ai_style20(self, world, &players, 0, rng, net_mode);
         self.axis_band_integrate(world, true, true);
     }
 

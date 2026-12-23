@@ -569,7 +569,7 @@ fn replicated_break_fail_checked(app: &mut App, x: i32, y: i32, spawn_dust: bool
                 cue,
                 px,
                 py,
-                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                app.rngs.global(),
             );
         }
         app.world_key = None;
@@ -1987,24 +1987,25 @@ pub(crate) fn client_chest_updates(app: &mut App, u: net::ChestUpdates) {
     }
 }
 
-/// The `35 PlayerHeal` reader (`MessageBuffer.cs:2160-2177`): the host forces
-/// the id to the sender (`:2163-2166`), raises `HealEffect` for a peer
-/// (`:2168-2171` — the local player without ServerSideCharacter is skipped;
-/// the port's host has no ServerSideCharacter, so a peer's heal always
-/// spawns the text) and relays (`:2174`).
-pub(crate) fn host_player_heal(app: &mut App, server: &net::Server, id: u32, amount: i16) {
-    heal_effect_at_peer(app, id, amount);
+/// The `35 PlayerHeal` reader (`MessageBuffer.cs:2235-2252`): the host forces
+/// the id to the sender (`:2238-2241`), raises `HealEffect` for a peer
+/// (`:2243-2246`), and relays (`:2247-2250`). c2499/c2500: `HealEffect` calls
+/// `CombatText.NewText`, which returns `100` immediately at `Main.netMode == 2`
+/// (`CombatText.cs:61-64`) before the slot scan and the two `Main.rand.Next`
+/// draws (`:88-89`), so the host spawns no heal text and draws no RNG — only
+/// the relay runs.
+pub(crate) fn host_player_heal(_app: &mut App, server: &net::Server, id: u32, amount: i16) {
     server.broadcast_except(
         &S2c::PlayerHeal(net::PlayerHeal {
             player_id: id as u8,
             amount,
         }),
         id,
-    ); // `:2174`
+    ); // `:2247-2250`
 }
 
 /// The `35` client half: a peer's heal text (`Player.HealEffect`,
-/// `Player.cs:4522-4529` — `CombatText.NewText` at the peer's position with
+/// `Player.cs:4511-4518` — `CombatText.NewText` at the peer's position with
 /// the HealLife colour, the raw amount).
 pub(crate) fn client_player_heal(app: &mut App, player_id: u8, amount: i16) {
     heal_effect_at_peer(app, player_id as u32, amount);
@@ -2018,7 +2019,11 @@ fn heal_effect_at_peer(app: &mut App, peer: u32, amount: i16) {
     let Some(p) = app.remote_players.get(&peer) else {
         return;
     };
-    let (px, py) = (p.x, p.y);
+    // c2501/c2502/c2503 — `Player.HealEffect` (`Player.cs:4513`) builds the
+    // rectangle from the TRUNCATED `(int)position.X/Y`; `CombatText.NewText`
+    // flips the text by the LOCAL player's `gravDir` (`CombatText.cs:93-97`).
+    let (px, py) = ((p.x as i32) as f32, (p.y as i32) as f32);
+    let grav_dir = app.player.as_ref().map_or(1.0, |lp| lp.grav_dir);
     let text = (amount as i32).to_string();
     let size = match app.lookups.combat_text_font.as_ref() {
         Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
@@ -2038,7 +2043,7 @@ fn heal_effect_at_peer(app: &mut App, peer: u32, amount: i16) {
         false,
         false,
         size,
-        1.0,
+        grav_dir,
         app.rngs.global(),
     );
 }
@@ -2446,7 +2451,7 @@ fn replace_tile_apply(
         holds,
         rainbow_sand,
         tenth_plain,
-        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+        app.rngs.global(),
     );
     // `ReplaceTile_EliminateNaturalExtras`' `KillTile(x, y±1)` are FULL kills:
     // on the host (`netMode != 1`) they run `KillTile_DropBait` +
@@ -2501,10 +2506,10 @@ fn replace_tile_apply(
     }
     // `ReplaceTile_EliminateNaturalExtras`'s `KillTile` cue tables
     // (`KillTile_PlaySounds`, `fail: false`) — the same per-case dispatcher
-    // `block_swap.rs::play_kill_sounds` runs, at each killed cell on the
-    // `UpdatePlayers` stream (the kills precede the write in C#;
-    // `WorldGen.cs:62649-62662`). The pre-kill `frame_x` feeds the cue's
-    // style table.
+    // `block_swap.rs::play_kill_sounds` runs, at each killed cell on the bare
+    // global stream (the 17 reader runs outside every SwapRandom,
+    // `WorldGen.cs:62649-62662`; c2498). The pre-kill `frame_x` feeds the
+    // cue's style table.
     for (kx, ky, kill) in &plan.kills {
         let frame_x = if *kx == ax && *ky == ay - 1 {
             extra_up.map_or(0, |h| h.frame_x)
@@ -2523,7 +2528,7 @@ fn replace_tile_apply(
                 cue,
                 px,
                 py,
-                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                app.rngs.global(),
             );
         }
     }

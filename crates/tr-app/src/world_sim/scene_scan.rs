@@ -927,6 +927,9 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
         // W4-d70 DOC-SWEEP: the live sun-scorch counter (the vampire seed's
         // burn ramp) feeds the HeatDistortion branches.
         sun_scorch_counter: player.as_ref().map_or(0, |p| p.sun_scorch_counter),
+        // `FocusHelper.GameplayActive` (`FocusHelper.cs:11-17`): gates the
+        // WaterDistortion progress and the storm shaders' texture scroll.
+        update_visual_effects: app.window_focused && !app.game_paused,
     };
     // The graphics gates follow the live menu toggles (`TR_*` pins override).
     filter_driver.sync_settings(settings);

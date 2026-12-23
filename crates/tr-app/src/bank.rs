@@ -428,14 +428,16 @@ pub(crate) fn loot_all_with_favorites(
         // IsVoidVaultEnabled && CanVoidVaultAccept` — the caller passes the
         // vault only when enabled; `CanVoidVaultAccept` gates the kinds
         // (`:39425-39433`). The fills chime per accepted slot inside the
-        // helper (`:39444`/`:39534`, S1-P-i43). A zero-count phantom is NOT
-        // routed here: the vault's fills key on `add > 0`, so it would place
-        // the empty stack AND leave the original in place.
-        if item.count > 0 {
+        // helper (`:39834`/`:39924`, S1-P-i43). The gate is the KIND, not the
+        // count (`Player.cs:39784` calls `GetItem_VoidVault` for any stack):
+        // a zero-count phantom is merged into a matching partial vault slot
+        // or parked in an empty slot and consumed, and stays in the container
+        // only when the vault refuses it.
+        if item.kind > 0 {
             if let Some(vault) = vault.as_deref_mut() {
                 if can_void_vault_accept(item.kind) {
                     let mut carry = crate::item::carry_slots_mut(inventory, coins, None);
-                    let taken = void_vault_take(
+                    let (accepted, taken) = void_vault_take_checked(
                         vault,
                         item.kind,
                         item.prefix,
@@ -447,9 +449,10 @@ pub(crate) fn loot_all_with_favorites(
                         rng,
                         Some(&mut *favorites),
                     );
-                    item.count -= taken;
-                    if item.count == 0 {
+                    if accepted {
                         item = EMPTY_SLOT; // the whole stack went into the vault
+                    } else {
+                        item.count -= taken;
                     }
                 }
             }
@@ -478,6 +481,7 @@ pub(crate) fn move_coins(
     container: &mut [ItemSlot],
     inventory: &mut [ItemSlot; crate::item::INV],
     coins: &mut [ItemSlot; 4],
+    ammo: &mut [ItemSlot; 4],
     is_favorite: &dyn Fn(usize) -> bool,
     audio: &mut crate::audio::Audio,
     rng: &mut tr_core::UnifiedRandom,
@@ -546,17 +550,25 @@ pub(crate) fn move_coins(
     }
     // The coin rows are pInv 50-53 (`ChestUI.cs:1052-1054` reads each coin
     // item's own flag) — the grid-index space (0-49) must not alias them.
-    // The C# scan also covers the AMMO rows 54-57 (the single 0..58 walk,
-    // `j != 58`); the port omits them — a coin stack can never legitimately
-    // occupy an ammo row (`fits_ammo_slot` refuses the notAmmo coin family,
-    // `Item.cs:1369-1376`), so the omission is behaviour-equal (S1-P-i43
-    // census note).
     for i in 0..4 {
         if coins[i].count > 0 && !is_favorite(50 + i) {
             if let Some(d) = COIN_TYPES.iter().position(|t| *t == coins[i].kind) {
                 tallies[d] += coins[i].count as u64;
                 coins[i] = EMPTY_SLOT;
                 pulled.push(50 + i); // `:1077` — the pInv coin-row index
+                pulled_player_coins = true; // `:1075`
+            }
+        }
+    }
+    // The AMMO rows are pInv 54-57: the C# single scan (`:1048-1050` skips
+    // only the trash slot 58) covers them too, so a coin parked in an ammo
+    // row by a loaded save is pulled and returned to that exact index.
+    for i in 0..4 {
+        if ammo[i].count > 0 && !is_favorite(54 + i) {
+            if let Some(d) = COIN_TYPES.iter().position(|t| *t == ammo[i].kind) {
+                tallies[d] += ammo[i].count as u64;
+                ammo[i] = EMPTY_SLOT;
+                pulled.push(54 + i); // `:1077` — the pInv ammo-row index
                 pulled_player_coins = true; // `:1075`
             }
         }
@@ -1056,7 +1068,7 @@ mod tests {
 
     #[test]
     fn loot_all_drains_into_the_player_and_routes_the_coins() {
-        // `ChestUI.LootAll` (:393-473): the container drains; the coins ride
+        // `ChestUI.LootAll` (:389-469): the container drains; the coins ride
         // `GetItem`'s coin rows, the stacks ride the pickup; the overflow
         // stays in the container.
         let mut container = [
@@ -1173,7 +1185,7 @@ mod tests {
 
     #[test]
     fn loot_all_routes_the_overflow_into_the_void_vault_when_allowed() {
-        // `Player.cs:39395-39398` — `LootAllFromChest`'s `CanGoIntoVoidVault`
+        // `Player.cs:39784` — `GetItem`'s `CanGoIntoVoidVault`
         // (`GetItemSettings.cs:55-56`) makes the vault `GetItem`'s per-item
         // last resort: the inventory passes fail, the overflow fills the
         // vault (occupied stackable slots then empty ones), the coins still
@@ -1190,8 +1202,8 @@ mod tests {
         let (mut audio, mut rng) = cue_rig();
         loot_all(&mut container, &mut inventory, &mut coins, &mut ammo, Some(&mut vault), &mut audio, &mut rng);
         // S1-P-i50 retry: the empty coin rows fill DESCENDING (row 53 first,
-        // `GetItem`'s `num = 54` reverse scan, `Player.cs:39387-39394`).
-        assert_eq!(coins[3].count, 50, "the empty coin fill is DESCENDING (pInv 53, `:39387`)");
+        // `GetItem`'s `num = 54` reverse scan, `Player.cs:39776-39783`).
+        assert_eq!(coins[3].count, 50, "the empty coin fill is DESCENDING (pInv 53, `:39776`)");
         assert_eq!(coins[0].count, 0, "row 0 stays empty");
         assert_eq!(container[0].count, 0, "the vault took the whole wood stack");
         assert_eq!(container[2].count, 0, "the vault took the whole stone stack");
@@ -1210,7 +1222,7 @@ mod tests {
         loot_all(&mut container, &mut inventory, &mut coins, &mut ammo, None, &mut audio, &mut rng);
         assert_eq!(container[0].count, 5, "the overflow stays put");
         // A kind the vault refuses (`CanVoidVaultAccept`, `Player.cs:
-        // 39425-39433` — the DD2 Energy Crystal kind 3822) stays too.
+        // 39814-39826` — the DD2 Energy Crystal kind 3822) stays too.
         let mut container = [slot(3822, 5)];
         let mut inventory: [ItemSlot; crate::item::INV] = std::array::from_fn(|_| ItemSlot { kind: 0, name: "", count: 0, prefix: 0 });
         for s in inventory.iter_mut() {
@@ -1229,7 +1241,7 @@ mod tests {
     /// rides `GetItem`, and the reverse empty walk
     /// (`GetItem_FillEmptyInventorySlot`'s `type != 0` destination gate,
     /// `Player.cs:39943`) parks the zero stack in the player's LAST free slot.
-    /// The container slot then drains (`return new Item()`, `:39578`).
+    /// The container slot then drains (`return new Item()`, `:39780`).
     #[test]
     fn loot_all_walks_a_zero_count_phantom_slot() {
         let mut container = [slot(3822, 0)];
@@ -1244,7 +1256,7 @@ mod tests {
     }
 
     /// S1-P-i50 (retry) — `Player.GetItem`'s isACoin empty-fill order
-    /// (`Player.cs:39387-39394`, the `num = 54` reverse scan): with every
+    /// (`Player.cs:39776-39783`, the `num = 54` reverse scan): with every
     /// coin row EMPTY the stack lands in row 53 (the LAST row), not row 50;
     /// and when all four coin rows are FULL the coins overflow into the grid
     /// (the empty grid 49-0 descending), never back into the container while
@@ -1273,7 +1285,7 @@ mod tests {
         assert_eq!(inventory[49].kind, 71, "the grid overflow takes slot 49");
         assert_eq!(inventory[49].count, 50);
         assert_eq!(container[0].count, 0, "nothing stays while a grid slot is free");
-        // The occupied grid merge precedes the empty fills (`:39353-39364`):
+        // The occupied grid merge precedes the empty fills (`:39742-39753`):
         // a partial grid copper soaks the drop before any empty row is used.
         let mut container = [slot(71, 50)];
         let mut inventory: [ItemSlot; crate::item::INV] =
@@ -1283,7 +1295,7 @@ mod tests {
         let (mut audio, mut rng) = cue_rig();
         loot_all(&mut container, &mut inventory, &mut coins, &mut ammo, None, &mut audio, &mut rng);
         // 60 + 50 = 110 → the occupied merge caps at 100, DoCoins converts
-        // the row to 1 silver (the merge arm `:39519` + `:39503`), the 10
+        // the row to 1 silver (the merge arm `:39901-39910`, DoCoins `:39909`), the 10
         // remainder rides the empty coin row 53.
         assert_eq!(inventory[12].kind, 72, "the 100-copper row converted");
         assert_eq!(inventory[12].count, 1);
@@ -1293,7 +1305,7 @@ mod tests {
 
     #[test]
     fn deposit_all_merges_then_parks_the_rest() {
-        // `ChestUI.DepositAll` (:540-659): the rows scan 49..=10 (the hotbar
+        // `ChestUI.DepositAll` (:536-655): the rows scan 49..=10 (the hotbar
         // stays), the merge phase then the first free slot; the favorited
         // rows stay.
         let mut container = [slot(9, 500), slot(3, 100), slot(0, 0), slot(0, 0)];
@@ -1317,7 +1329,7 @@ mod tests {
 
     #[test]
     fn quick_stack_matches_types_and_excludes_coins_on_the_container_side() {
-        // `ChestUI.QuickStack` (:661-825) after the M3-CHEST-INT hoist: the
+        // `ChestUI.QuickStack` (:657-821) after the M3-CHEST-INT hoist: the
         // container's non-coin stacks are the targets; the coins never match
         // (the exclusion is container-side, :703-714); NO MoveCoins runs
         // here — the pre-pass is the dispatch layer's (the C# bank arm
@@ -1340,13 +1352,13 @@ mod tests {
 
     #[test]
     fn quick_stack_consolidates_every_same_type_leftover_into_the_free_slots() {
-        // `ChestUI.cs:772-812` — the empty-slot phase: for each empty
+        // `ChestUI.cs:768-808` — the empty-slot phase: for each empty
         // container slot the first queued source moves WHOLE into it
-        // (:783-788) and every subsequent CanStack source stacks into it
-        // until maxStack (:789-808) — all the same-type leftovers
+        // (:779-783) and every subsequent CanStack source stacks into it
+        // until maxStack (:785-802) — all the same-type leftovers
         // consolidate into the chest. A different-prefix source skips the
         // filled slot and takes the next one whole (`flag` resets per slot,
-        // :775; CanStack's prefix gate, :778).
+        // :771; CanStack's prefix gate, :774).
         let mut container = [slot(9, 9000), slot(0, 0)];
         let mut inventory: [ItemSlot; crate::item::INV] = std::array::from_fn(|_| ItemSlot { kind: 0, name: "", count: 0, prefix: 0 });
         inventory[20] = slot(9, 9999); // full: pours 999, keeps 9000
@@ -1364,7 +1376,7 @@ mod tests {
         assert_eq!(inventory[20].count, 0);
         assert_eq!(inventory[21].count, 0, "no same-type leftover stays behind");
         // The prefix gate: a different-prefix source skips the filled slot
-        // (:778) and takes the next empty slot whole (:783-788).
+        // (:774) and takes the next empty slot whole (:779-783).
         let mut container = [slot(9, 10), slot(0, 0), slot(0, 0)];
         let mut inventory: [ItemSlot; crate::item::INV] = std::array::from_fn(|_| ItemSlot { kind: 0, name: "", count: 0, prefix: 0 });
         inventory[20] = slot(9, 9999); // pours 9989, keeps 10
@@ -1404,7 +1416,7 @@ mod tests {
     fn move_coins_pulls_the_player_coins_and_checks_the_pinv_favorite_space() {
         // `ChestUI.cs:1052-1081` — with a coin in the container the pull
         // runs; the favorited check reads each coin item's own flag over the
-        // pInv indices — the coin rows are pInv 50-53 (:1054), so a GRID
+        // pInv indices — the coin rows are pInv 50-53 (:1050), so a GRID
         // favorite (hotbar slot 0) must not alias onto coin row 0.
         let mut container = [slot(71, 10)];
         let mut inventory: [ItemSlot; crate::item::INV] = std::array::from_fn(|_| ItemSlot { kind: 0, name: "", count: 0, prefix: 0 });
@@ -1414,7 +1426,7 @@ mod tests {
         let fav = |i: usize| i == 0; // favorite_slots = [0] — a grid index
         let (mut audio, mut rng) = cue_rig();
         move_coins(&mut container, &mut inventory, &mut coins, &fav, &mut audio, &mut rng);
-        // The favorited grid stack stays (:1054's own-flag check); the
+        // The favorited grid stack stays (:1050's own-flag check); the
         // unfavored grid stack and the coin row pull (10 + 30 + 5 = 45 — no
         // carry at 45).
         assert_eq!(inventory[0].count, 20, "the favorited grid stack stays");
@@ -1426,8 +1438,8 @@ mod tests {
 
     #[test]
     fn restock_fills_from_unprefixed_supply_only() {
-        // `ChestUI.Restock` (:871-995): the container -> the player; the
-        // supply must be UNPREFIXED demanded types (:919-924 — the
+        // `ChestUI.Restock` (:867-991): the container -> the player; the
+        // supply must be UNPREFIXED demanded types (:917-920 — the
         // `hashSet.Contains` gate governs the whole loop, the ammo bonus
         // included); the capped fill.
         let mut ammo: [ItemSlot; 4] = std::array::from_fn(|_| ItemSlot { kind: 0, name: "", count: 0, prefix: 0 });
@@ -1444,7 +1456,7 @@ mod tests {
         assert!(moved);
         assert_eq!(inventory[20].count, 110, "the 9999 cap takes all 60");
         assert!(container[0].count == 0 && container[1].count == 0 && container[2].count == 0);
-        // The prefixed supply is refused everywhere (:919-924's gate — the
+        // The prefixed supply is refused everywhere (:917-920's gate — the
         // ammo bonus rides the same gated scan, so a prefixed stack never
         // moves via restock).
         let mut container = [ItemSlot { kind: 40, name: "", count: 5, prefix: 2 }];
@@ -1466,7 +1478,7 @@ mod tests {
 
     #[test]
     fn restock_excludes_coin_types_from_the_demand() {
-        // `ChestUI.cs:902` — coin types (71-74) register neither demand nor
+        // `ChestUI.cs:898` — coin types (71-74) register neither demand nor
         // free slots: chest coins never "restock" into a grid coin partial
         // (vanilla moves nothing here).
         let mut ammo: [ItemSlot; 4] = std::array::from_fn(|_| ItemSlot { kind: 0, name: "", count: 0, prefix: 0 });
@@ -1561,7 +1573,7 @@ mod tests {
 
     #[test]
     fn bank_index_space_maps_chest_to_store() {
-        // `Player.cs:33492-33502`: -2..-5 → bank/bank2/bank3/bank4.
+        // `Player.cs:33812-33823`: -2..-5 → bank/bank2/bank3/bank4.
         assert_eq!(bank_for_chest(-1), None);
         assert_eq!(bank_for_chest(0), None);
         assert_eq!(bank_for_chest(-2), Some(0));
@@ -1572,10 +1584,10 @@ mod tests {
 
     #[test]
     fn void_vault_accept_fills_stacks_then_empty_slots() {
-        // `Player.cs:39402-39423`: the occupied stackable slots first, then
+        // `Player.cs:39791-39812`: the occupied stackable slots first, then
         // ONE empty slot takes the WHOLE remainder (`inv[i] = returnItem`,
-        // `:39539` — no cap, no multi-slot split; S1-P-i43 fix), each
-        // accepted slot chiming before the fill (`:39444`/`:39534`).
+        // `:39926` — no cap, no multi-slot split; S1-P-i43 fix), each
+        // accepted slot chiming before the fill (`:39834`/`:39924`).
         let mut vault = empty_vault();
         vault[0] = ItemSlot {
             kind: 9,
@@ -1619,7 +1631,7 @@ mod tests {
         assert_eq!(taken, 0);
         assert_eq!(rng, before, "a refusal draws nothing");
         // A whole fit into an occupied slot RETURNS — the empty pass never
-        // runs (`:39448-39457`), exactly one cue.
+        // runs (`:39883-39898`), exactly one cue.
         let mut vault = empty_vault();
         vault[5] = ItemSlot { kind: 9, name: "Wood", count: 10, prefix: 0 };
         let before = rng.clone();
@@ -1634,7 +1646,7 @@ mod tests {
 
     #[test]
     fn void_vault_rejects_the_excluded_kinds() {
-        // `CanVoidVaultAccept` (`Player.cs:39425-39433`): 3822 refuses.
+        // `CanVoidVaultAccept` (`Player.cs:39814-39826`): 3822 refuses.
         assert!(!can_void_vault_accept(3822));
         assert!(can_void_vault_accept(9));
     }
@@ -1642,7 +1654,7 @@ mod tests {
     // --- S1-P-i43: the transfer census fixes --------------------------------
 
     /// S1-P-i43 — the LootAll coin arm rides the FULL `GetItem` pass order
-    /// (`Player.cs:39353-39394`): occupied coin rows → occupied GRID → empty
+    /// (`Player.cs:39719-39789`): occupied coin rows → occupied GRID → empty
     /// coin rows DESCENDING → empty grid reverse. The old coin-only shortcut
     /// skipped the grid merge and filled the empty coin rows ascending.
     #[test]
@@ -1651,8 +1663,8 @@ mod tests {
         // the occupied walk merges the grid partial FIRST (pInv 0-49 after
         // the coin rows), exactly like GetItem's `num2 = -4` loop.
         // Gate V4 re-pin: the fixture's 60+50 = 110 crosses the DoCoins
-        // threshold — the grid row hits 100 (`:39519`), converts IN PLACE
-        // to 1 silver (`DoCoins` `:39252`, no other silver row exists),
+        // threshold — the grid row hits 100 (`:39909`), converts IN PLACE
+        // to 1 silver (`DoCoins` `:39635-39651`, no other silver row exists),
         // and the 10 remainder rides the descending empty coin row 53.
         // (The i43 witness predates i50's DoCoins and pinned the raw 100.)
         let mut container = [slot(71, 50)];
@@ -1686,7 +1698,7 @@ mod tests {
         let before = rng.clone();
         loot_all(&mut container, &mut inventory, &mut coins, &mut ammo, None, &mut audio, &mut rng);
         // Two stacks moved (wood + stone), each into an empty grid slot —
-        // two case-7 pitch draws (`Player.cs:39559`).
+        // two case-7 pitch draws (`Player.cs:39949`).
         let mut witness = before;
         let _ = witness.next_range(-10, 11);
         let _ = witness.next_range(-10, 11);
@@ -1694,7 +1706,7 @@ mod tests {
     }
 
     /// S1-P-i43 — the QuickStack merge phase checks the coin-row favorite
-    /// gate (`ChestUI.cs:728`, `array[j].favorited` over pInv 50-53): a
+    /// gate (`ChestUI.cs:724`, `array[j].favorited` over pInv 50-53): a
     /// favorited coin-row source never merges. (Coin types are excluded from
     /// the TARGET set, so this witness uses a non-coin source on a coin row —
     /// the gate is the source-side favorite check, not the type filter.)
@@ -1711,7 +1723,7 @@ mod tests {
         quick_stack(&mut container, &mut inventory, &mut coins, &fav, &mut audio, &mut rng);
         // The favorited coin-row wood never merged into the chest target...
         assert_eq!(container[0].count, 100, "the favorited source skipped the merge");
-        // ...but the empty-slot phase also gates on the favorite (:778), so
+        // ...but the empty-slot phase also gates on the favorite (:774), so
         // it stays on the coin row entirely.
         assert_eq!(coins[0].count, 50, "the favorited coin-row stack stays");
     }
@@ -1744,7 +1756,7 @@ mod tests {
     }
 
     /// S1-P-i43 — the QuickStack empty phase's `list4` prune
-    /// (`ChestUI.cs:761-770`) + the ONE pInv-ordered dictionary queue: a
+    /// (`ChestUI.cs:757-767`) + the ONE pInv-ordered dictionary queue: a
     /// source drained by the MERGE phase leaves the dictionary before the
     /// empty phase, and a coin-row source that never merged rides the SAME
     /// queue as the grid sources — it stacks into the empty slot after the
@@ -1772,7 +1784,7 @@ mod tests {
         assert_eq!(inventory[21].count, 0);
         assert_eq!(coins[0].count, 0, "the coin-row source rode the same queue");
         // Three cues: the merge (:750), the first placement + the stacked
-        // placement (:782) — the drained source plays nothing.
+        // placement (:778) — the drained source plays nothing.
         let mut witness = tr_core::UnifiedRandom::new(0);
         for _ in 0..3 {
             let _ = witness.next_range(-10, 11);
@@ -1781,32 +1793,32 @@ mod tests {
     }
 
     /// S1-P-i43 — the Restock ammo-row `PickItemMovementAction` gate
-    /// (`ChestUI.cs:934`, `ItemSlot.cs:1503-1508`): a non-`FitsAmmoSlot`
+    /// (`ChestUI.cs:930`, `ItemSlot.cs:1474-1479`): a non-`FitsAmmoSlot`
     /// supply never pours into a context-2 ammo-row partial, and the
     /// ammo-into-empty bonus skips (without consuming) an ammo row for a
     /// non-fitting kind — it lands on the grid's empty slot instead.
     #[test]
     fn s1_p_i43_restock_ammo_rows_gate_on_fits_ammo_slot() {
-        // Ebonsand 370 (ammo = AmmoID.Sand but notAmmo — `Item.cs:5721`):
+        // Ebonsand Block 370 (ammo = AmmoID.Sand but notAmmo — `Item.cs:4979-4988`):
         // demanded by the ammo-row partial, supplied by the chest.
         // `fits_ammo_slot` refuses it, so the partial fill skips the ammo
         // row... and the bonus skips the ammo empty rows too, landing on
         // the grid.
         let mut ammo: [ItemSlot; 4] = std::array::from_fn(|_| EMPTY_SLOT);
-        ammo[0] = slot(370, 50); // pInv 54: the gel partial (the demand)
+        ammo[0] = slot(370, 50); // pInv 54: the Ebonsand Block partial (the demand)
         let mut container = [slot(370, 20)];
         let mut inventory: [ItemSlot; crate::item::INV] =
             std::array::from_fn(|_| EMPTY_SLOT);
         let (mut audio, mut rng) = cue_rig();
         let moved = restock(&mut container, &mut inventory, &mut ammo, &|_: usize| false, &mut audio, &mut rng);
         assert!(moved);
-        assert_eq!(ammo[0].count, 50, "the notAmmo gel never poured into the ammo partial");
-        // The bonus: gel's `ammo != 0` passes :966, but the ammo empty rows
+        assert_eq!(ammo[0].count, 50, "the notAmmo Ebonsand Block never poured into the ammo partial");
+        // The bonus: Ebonsand Block's `ammo != 0` passes :966, but the ammo empty rows
         // (55-57) refuse it — the first GRID empty slot (pInv 49, the
         // descending scan's last) takes the swap.
-        assert_eq!(inventory[49].kind, 370, "the gel landed on the grid, not an ammo row");
+        assert_eq!(inventory[49].kind, 370, "Ebonsand Block landed on the grid, not an ammo row");
         assert_eq!(inventory[49].count, 20);
-        assert!(ammo[1..].iter().all(|s| s.count == 0), "no ammo row took the gel");
+        assert!(ammo[1..].iter().all(|s| s.count == 0), "no ammo row took the Ebonsand Block");
         assert_eq!(container[0].count, 0);
         // A TRUE ammo kind (arrows 40) still rides the ammo rows.
         let mut ammo: [ItemSlot; 4] = std::array::from_fn(|_| EMPTY_SLOT);
@@ -1905,6 +1917,57 @@ mod tests {
         let _ = witness.next_range(-10, 11);
         let _ = witness.next_range(-10, 11);
         assert_eq!(rng, witness, "one cue per accepted slot");
+    }
+
+    /// AUDIT 4 (c4072..c4080) — `loot_all` routes a zero-count phantom
+    /// (`kind > 0, count == 0`) into the void vault like C#
+    /// `GetItem_VoidVault` (`Player.cs:39784`, no stack gate): a matching
+    /// partial occupied slot chimes and absorbs it (`:39830-39846`), an empty
+    /// vault slot parks the phantom (`:39918-39938`), and a full vault
+    /// refuses it so the phantom stays in the container (`return item`).
+    #[test]
+    fn loot_all_routes_a_zero_count_phantom_into_the_void_vault() {
+        // Matching partial occupied slot: chime, +0, container drained.
+        let mut container = [slot(9, 0)];
+        let mut inventory: [ItemSlot; crate::item::INV] =
+            std::array::from_fn(|_| slot(3, 9999));
+        let mut coins = [EMPTY_SLOT; 4];
+        let mut ammo = empty_vault_ammo();
+        let mut vault = empty_vault();
+        vault[0] = slot(9, 5);
+        let (mut audio, mut rng) = cue_rig();
+        let before = rng.clone();
+        loot_all(&mut container, &mut inventory, &mut coins, &mut ammo, Some(&mut vault), &mut audio, &mut rng);
+        assert_eq!(vault[0].count, 5, "phantom added 0 to the matching occupied slot");
+        assert_eq!(vault[1], EMPTY_SLOT, "empty pass never ran");
+        assert_eq!(container[0], EMPTY_SLOT, "phantom consumed from the container");
+        let mut witness = before;
+        let _ = witness.next_range(-10, 11);
+        assert_eq!(rng, witness, "one case-7 cue for the occupied merge");
+        // Empty vault slot: chime, phantom parked with count 0.
+        let mut container = [slot(9, 0)];
+        let mut vault = empty_vault();
+        let (mut audio, mut rng) = cue_rig();
+        let before = rng.clone();
+        loot_all(&mut container, &mut inventory, &mut coins, &mut ammo, Some(&mut vault), &mut audio, &mut rng);
+        assert_eq!(vault[0].kind, 9, "phantom parked in the first empty vault slot");
+        assert_eq!(vault[0].count, 0, "phantom stays zero-count");
+        assert_eq!(container[0], EMPTY_SLOT, "phantom consumed from the container");
+        let mut witness = before;
+        let _ = witness.next_range(-10, 11);
+        assert_eq!(rng, witness, "one case-7 cue for the empty placement");
+        // Full vault (no matching partial slot, no empty slot): refused, the
+        // phantom stays in the container.
+        let mut container = [slot(9, 0)];
+        let mut vault = empty_vault();
+        for s in vault.iter_mut() {
+            *s = slot(3, 9999);
+        }
+        let (mut audio, mut rng) = cue_rig();
+        let before = rng.clone();
+        loot_all(&mut container, &mut inventory, &mut coins, &mut ammo, Some(&mut vault), &mut audio, &mut rng);
+        assert_eq!(container[0], slot(9, 0), "a refused phantom stays in the container");
+        assert_eq!(rng, before, "no cue for a refused phantom");
     }
 
     /// c4062/c4063/c4064 — the empty void-bag fill's `DoCoins(i)`

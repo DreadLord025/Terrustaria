@@ -888,7 +888,7 @@ pub(crate) fn item_space(
 
 /// The coin-aware [`item_space`]: `Player.ItemSpace` sets `num = 54` for an
 /// `IsACoin` and scans the coin rows `inventory[50..54]` too
-/// (`Player.cs:39163-39168`). The port keeps the four coin rows in
+/// (`Player.cs:39552-39556`). The port keeps the four coin rows in
 /// `EquipSlots::coins`, so the grab-pass pull gate must feed them here; the
 /// plain [`item_space`] entry stops at the 50-slot grid (the deposit walk in
 /// `chest.rs` probes the coin rows itself).
@@ -927,7 +927,7 @@ fn item_space_scan(
     if is_a_pickup(kind) {
         return ItemSpaceStatus { can_take: true, to_void_vault: false };
     }
-    // `int num = 50; if (newItem.IsACoin) num = 54;` (`:39163-39168`). With
+    // `int num = 50; if (newItem.IsACoin) num = 54;` (`Player.cs:39552-39556`). With
     // the coin slice the grid scan continues into the four coin rows.
     let grid_len = if registry::is_coin(kind) { INV + crate::inv::COINS } else { INV };
     for i in 0..grid_len {
@@ -1119,10 +1119,10 @@ pub(crate) const ITEM_GRAB_SPEED: f32 = 0.45;
 pub(crate) const ITEM_GRAB_SPEED_MAX: f32 = 4.0;
 /// `WorldItem.DefaultGrabDelay = 100` (`WorldItem.cs:110`) — the tick count
 /// a `GrabDelayForLocalPlayer`/`ForAllPlayers` spawn locks the drop for
-/// (`ApplySpawnOwnership`, `:306-313`), decremented per `UpdateItem`
-/// (`:441-444`). The old port's 0.35 s age gate had no C# counterpart:
+/// (`ApplySpawnOwnership`, `:296-330`), decremented per `UpdateItem`
+/// (`:450-453`). The old port's 0.35 s age gate had no C# counterpart:
 /// tile-break drops spawn `ReserveForLocalPlayer`, which in netMode 0 sets
-/// NO delay (`WorldItem.cs:295-305`).
+/// NO delay (`:300-303`).
 pub(crate) const DEFAULT_GRAB_DELAY: i32 = 100;
 /// `Player.PickupItem`'s heart family (`Player.cs:35392`): the Heart 58, the
 /// Candy Apple 1734 (Halloween) and the Candy Cane 1867 (Christmas) — the
@@ -1550,12 +1550,12 @@ pub struct ItemDrop {
     pub pos: Vec2,
     pub vel: Vec2,
     /// `WorldItem.timeSinceItemSpawned`'s seconds stand-in (the C# counts
-    /// ticks, `WorldItem.cs:437-440`); no longer gates pickup — the vanilla
+    /// ticks, `WorldItem.cs:446-449`); no longer gates pickup — the vanilla
     /// gate is [`Self::grab_delay_time`].
     pub age: f32,
     /// The spawn scatter's third draw (`Item.NewItem`'s velocity triplet,
-    /// the port's pinned RNG order). Vanilla draws no positional bob
-    /// (`Main.DrawItem` `Main.cs:38602-38788`); the field survives only to
+    /// Vanilla draws no positional bob
+    /// (`Main.DrawItem` `Main.cs:39642-39838`); the field survives only to
     /// keep the spawn stream's draw count.
     pub phase: f32,
     /// `WorldItem.grabDelayTime` (`WorldItem.cs:26`): ticks the drop refuses

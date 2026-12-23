@@ -14,11 +14,14 @@
 //! * `slope_collision` → [`crate::collision::slope_collision`]
 //!   (`Collision.SlopeCollision`, `Collision.cs:1796`). The C# returns a
 //!   `Vector4` (X/Y the new position, Z/W the new velocity); the Rust port
-//!   returns the same pair as struct fields. The port's `gravity` parameter is
-//!   not carried (the C# `Gore.cs` passes `0f` at `:1110` and `1f` at `:1244`,
-//!   where it only scales the slope push-down — see the note below).
+//!   returns the same pair as struct fields. `Collision.SlopeCollision`
+//!   (`Collision.cs:1796`) declares `gravity` but never reads it in its body,
+//!   so only `fall` is carried: the C# `Gore.cs` passes `0f` with `fall: true`
+//!   at `:1110` and `1f` with the default `fall: false` at `:1244` — see the
+//!   note below.
 //! * `player_rect_probe` / `solid_collision` → the J8-2 gore death probes
-//!   (`Gore.cs:801-818`, `:862-875`): the local player's box snapshot and
+//!   (`Gore.cs:805-817`, `:865-875`, the full `Main.player[]` scan): the
+//!   active/non-dead player box snapshot (local player + `remote_players`) and
 //!   [`crate::player::Player::solid_collision`] (`Collision.cs:2713-2746`).
 //!
 //! W4-d79 PITCH SEAL — the case-39 Drip SOUND seam
@@ -51,18 +54,12 @@ impl GoreSound for AppGoreSound<'_> {
 
 /// The App-side implementation handed to [`tr_core::gore::GorePool::update`].
 pub(crate) struct AppGoreCollision {
-    /// The local `Main.player[0]` box/velocity snapshot, read at the C#'
-    /// statement position inside the gore walk (J8-2). `None` = no player
-    /// (menu / no session): the player-rect probes then never hit.
-    ///
-    /// LOCAL-ONLY FOLD — the C# `Gore.Update` scans all 255 `Main.player`
-    /// entries and breaks on the first `active && !dead` box that intersects
-    /// the gore (`Gore.cs:805-817`, `:865-875`). The port holds only the local
-    /// player's box, so in multiplayer a remote player standing on the gore
-    /// neither kills it nor feeds its `velocity.Length()` into the dust-burst
-    /// scale (`num19`). That is the same single-player fold used elsewhere in
-    /// the port; this note records it so the probe's contract stays truthful.
-    pub player: Option<GorePlayerRect>,
+    /// Every active, non-dead `Main.player[]` slot (the local player plus the
+    /// `remote_players` peers), in slot order, as the box/velocity snapshot
+    /// the C# `Gore.Update` probes read (`Gore.cs:805-817`, `:865-875`).
+    /// Empty = no player (menu / no session): the player-rect probes then
+    /// never hit.
+    pub players: Vec<GorePlayerRect>,
 }
 
 /// `Main.player[i]`'s fields the gore probes read (`Gore.cs:807-813`,
@@ -133,27 +130,27 @@ impl GoreCollision for AppGoreCollision {
     }
 
     fn player_rect_probe(&self, position: Vec2, width: i32, height: i32) -> Option<f32> {
-        // `Gore.cs:801-818`/`:862-875`: the gore rectangle is
+        // `Gore.cs:805-817`/`:865-875`: the gore rectangle is
         // `Rectangle((int)position.X, (int)position.Y, (int)(Width*scale),
         // (int)(Height*scale))`; each player rectangle is
         // `(int)position.X, (int)position.Y, width, height`. XNA
         // `Rectangle.Intersects` is the strict `<` on both axes.
-        // The C# loops `i < 255` and breaks on the first hit; this probe tests
-        // the local player only (see the `AppGoreCollision::player` note).
-        let p = self.player?;
+        // The C# loops `i < 255` and breaks on the first hit; `players` is
+        // the active/non-dead snapshot in slot order, so the first hit wins.
         let gx = position.x as i32;
         let gy = position.y as i32;
-        let px = p.x as i32;
-        let py = p.y as i32;
-        let pw = p.width as i32;
-        let ph = p.height as i32;
-        if gx < px + pw && px < gx + width && gy < py + ph && py < gy + height {
-            // `num19 = Main.player[i].velocity.Length()` — XNA widens the
-            // f32 squared sum to double for the sqrt, then truncates.
-            Some((((p.vx * p.vx + p.vy * p.vy) as f64).sqrt()) as f32)
-        } else {
-            None
+        for p in &self.players {
+            let px = p.x as i32;
+            let py = p.y as i32;
+            let pw = p.width as i32;
+            let ph = p.height as i32;
+            if gx < px + pw && px < gx + width && gy < py + ph && py < gy + height {
+                // `num19 = Main.player[i].velocity.Length()` — XNA widens the
+                // f32 squared sum to double for the sqrt, then truncates.
+                return Some((((p.vx * p.vx + p.vy * p.vy) as f64).sqrt()) as f32);
+            }
         }
+        None
     }
 
     fn solid_collision(&self, world: &World, position: Vec2, width: i32, height: i32) -> bool {
@@ -173,7 +170,7 @@ mod tests {
     #[test]
     fn the_seam_forwards_an_empty_world_untouched() {
         let world = World::new("test".into(), 64, 64);
-        let seam = AppGoreCollision { player: None };
+        let seam = AppGoreCollision { players: Vec::new() };
         let pos = Vec2::new(100.0, 100.0);
         let vel = Vec2::new(1.5, -2.5);
         assert_eq!(seam.tile_collision(&world, pos, vel, 16.0, 14.0), vel);
@@ -189,14 +186,14 @@ mod tests {
     #[test]
     fn j8_2_the_player_probe_matches_xna_rectangle_intersects() {
         let seam = AppGoreCollision {
-            player: Some(GorePlayerRect {
+            players: vec![GorePlayerRect {
                 x: 100.0,
                 y: 100.0,
                 width: 20.0,
                 height: 42.0,
                 vx: 3.0,
                 vy: 4.0,
-            }),
+            }],
         };
         assert_eq!(
             seam.player_rect_probe(Vec2::new(110.0, 120.0), 16, 16),
@@ -214,9 +211,45 @@ mod tests {
             "bottom edge touches"
         );
         assert_eq!(
-            AppGoreCollision { player: None }.player_rect_probe(Vec2::new(110.0, 120.0), 16, 16),
+            AppGoreCollision { players: Vec::new() }
+                .player_rect_probe(Vec2::new(110.0, 120.0), 16, 16),
             None,
             "no player — no hit"
+        );
+    }
+
+    /// J8-2 — the probe scans every active/non-dead player in slot order and
+    /// breaks on the first intersecting box (`Gore.cs:805-817`): a remote peer
+    /// standing on the gore kills it and feeds its `velocity.Length()`.
+    #[test]
+    fn j8_2_the_player_probe_scans_all_players_and_takes_the_first_hit() {
+        let far = GorePlayerRect {
+            x: 500.0,
+            y: 500.0,
+            width: 20.0,
+            height: 42.0,
+            vx: 100.0,
+            vy: 0.0,
+        };
+        let peer = GorePlayerRect {
+            x: 100.0,
+            y: 100.0,
+            width: 20.0,
+            height: 42.0,
+            vx: 6.0,
+            vy: 8.0,
+        };
+        let seam = AppGoreCollision { players: vec![far, peer] };
+        assert_eq!(
+            seam.player_rect_probe(Vec2::new(110.0, 120.0), 16, 16),
+            Some(10.0),
+            "first intersecting player (the remote peer) supplies num19"
+        );
+        let seam = AppGoreCollision { players: vec![peer, far] };
+        assert_eq!(
+            seam.player_rect_probe(Vec2::new(510.0, 520.0), 16, 16),
+            Some(100.0),
+            "non-intersecting first box falls through to the next"
         );
     }
 
@@ -231,7 +264,7 @@ mod tests {
             ..Default::default()
         };
         world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
-        let seam = AppGoreCollision { player: None };
+        let seam = AppGoreCollision { players: Vec::new() };
         assert!(seam.solid_collision(&world, Vec2::new(48.0, 48.0), 16, 16));
         assert!(!seam.solid_collision(&world, Vec2::new(200.0, 200.0), 16, 16));
     }

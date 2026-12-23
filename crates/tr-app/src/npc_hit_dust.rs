@@ -4568,11 +4568,30 @@ mod tests {
         }
     }
 
+    /// `snap` with the kind's real C# `SetDefaults` box (`NPC.cs:17783-
+    /// 17784` 694 44x44, `:15451-15452` 519 26x26, `:15048-15049` 402
+    /// 32x32) so the spawn box/centre `width, height, Center` reads
+    /// like the production capture (`Npc::size`/`Npc::center`).
+    fn snap_real(npc_type: i32, life: i32, life_max: i32, dmg: f64) -> HitDustSnapshot {
+        let mut s = snap(npc_type, life, life_max, dmg);
+        let (w, h) = match npc_type {
+            694 => (44, 44),
+            519 => (26, 26),
+            402 => (32, 32),
+            _ => (s.w, s.h),
+        };
+        s.w = w;
+        s.h = h;
+        s.cx = s.x + w as f32 / 2.0;
+        s.cy = s.y + h as f32 / 2.0;
+        s
+    }
+
     /// W4-g62 batch 32 + 35 — the Deerclops LIVE clamped gore burst
-    /// (`NPC.cs:88645-88649`): max(1,min(5,(int)(dmg/lifeMax·3))) × gore
+    /// (`NPC.cs:89789-89800`): max(1,min(5,(int)(dmg/lifeMax·3))) × gore
     /// 1008, NO dust; per gore TWO NextFloat argument draws (X then Y),
     /// the int truncation BEFORE the ×0.5, position = Centre + offset,
-    /// this.scale carried (the f5 death-twin shape, the :88648 body —
+    /// this.scale carried (the f5 death-twin shape, the :89796 body —
     /// the research/111 hand-off). Draw-for-draw + gore-slot twin.
     /// Also: the Skeletron hands ×100 dust 26; 381's martian divisor.
     #[test]
@@ -4581,22 +4600,23 @@ mod tests {
         let ctx = ctx();
         let mut gore = GorePool::new();
         // A tiny hit still spawns ONE gore (the max(1,..) clamp).
-        let tiny = snap(694, 100, 100, 1.0);
+        let tiny = snap_real(694, 100, 100, 1.0);
+        assert_eq!((tiny.w, tiny.h), (44, 44), "694 is 44x44 (NPC.cs:17783-17784)");
         let mut rng = UnifiedRandom::new(269);
         let mut dust = DustPool::new();
         replay_hit_dust(&tiny, &mut rng, &mut dust, &mut gore, &ctx, &world);
         let mut twin = UnifiedRandom::new(269);
         let mut twin_gore = GorePool::new();
-        // The twin anchor: (-24 + (int)(24·NextFloat))·0.5 etc., the
-        // snapshot's Centre (112, 109), scale 1.0.
-        let ox = (-24 + (24.0f32 * twin.next_float()) as i32) as f32 * 0.5;
-        let oy = (-18 + (18.0f32 * twin.next_float()) as i32) as f32 * 0.5;
-        twin_gore.new_gore(&mut twin, &world, Vec2::new(112.0 + ox, 109.0 + oy), Vec2::ZERO, 1008, 1.0);
+        // The twin anchor: (-44 + (int)(44·NextFloat))·0.5 etc., the
+        // kind's real 44x44 box, Centre (122, 122), scale 1.0.
+        let ox = (-tiny.w + (tiny.w as f32 * twin.next_float()) as i32) as f32 * 0.5;
+        let oy = (-tiny.h + (tiny.h as f32 * twin.next_float()) as i32) as f32 * 0.5;
+        twin_gore.new_gore(&mut twin, &world, Vec2::new(tiny.cx + ox, tiny.cy + oy), Vec2::ZERO, 1008, 1.0);
         assert_eq!(rng, twin);
         assert_eq!(gore.slots(), twin_gore.slots());
         assert!(dust.slots().iter().all(|d| !d.active), "no live dust");
         // An overkill clamps at 5 gores = 10 argument floats + 5 spawns.
-        let big = snap(694, 100, 100, 9999.0);
+        let big = snap_real(694, 100, 100, 9999.0);
         let mut r2 = UnifiedRandom::new(269);
         let mut p2 = DustPool::new();
         let mut g2 = GorePool::new();
@@ -4604,9 +4624,9 @@ mod tests {
         let mut t2 = UnifiedRandom::new(269);
         let mut q2 = GorePool::new();
         for _ in 0..5 {
-            let ox = (-24 + (24.0f32 * t2.next_float()) as i32) as f32 * 0.5;
-            let oy = (-18 + (18.0f32 * t2.next_float()) as i32) as f32 * 0.5;
-            q2.new_gore(&mut t2, &world, Vec2::new(112.0 + ox, 109.0 + oy), Vec2::ZERO, 1008, 1.0);
+            let ox = (-big.w + (big.w as f32 * t2.next_float()) as i32) as f32 * 0.5;
+            let oy = (-big.h + (big.h as f32 * t2.next_float()) as i32) as f32 * 0.5;
+            q2.new_gore(&mut t2, &world, Vec2::new(big.cx + ox, big.cy + oy), Vec2::ZERO, 1008, 1.0);
         }
         assert_eq!(r2, t2);
         assert_eq!(g2.slots(), q2.slots());

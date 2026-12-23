@@ -609,6 +609,15 @@ impl Ambience {
         self.forced_spawns.push((ty, target_player));
     }
 
+    /// `NetAmbienceModule.Deserialize` (`NetAmbienceModule.cs:34-37`): the
+    /// receiving peer queues `AmbientSky.Spawn(Main.player[playerId], type,
+    /// seed)` into `Main._mainThreadActions`; the frame drains it at the end
+    /// of the world tick (`ConsumeAllMainThreadActions`, `Main.cs:17063-17065`,
+    /// c0111), so the constructor reads the end-of-tick player/wind/time state.
+    pub(crate) fn queue_spawn(&mut self, ty: SkyEntityType, seed: i32, player: u8) {
+        self.pending_spawns.push((ty, seed, Some(player as u32)));
+    }
+
     /// The `TR_AMBIENCE` test harness: queue a forced spawn whose entity
     /// attributes derive from the pinned seed.
     pub(crate) fn forced_spawn_for_tests(

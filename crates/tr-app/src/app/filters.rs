@@ -146,6 +146,13 @@ pub(crate) struct SceneVisualInputs<'a> {
     /// `Player.sunScorchCounter` (`Player.cs:2356`) — the HeatDistortion
     /// branches' third term (`SceneState.cs:98,146`). W4-d70 DOC-SWEEP.
     pub(crate) sun_scorch_counter: i32,
+    /// `FocusHelper.GameplayActive` (`FocusHelper.cs:11-17`): the window is
+    /// selected and the game is not paused. `FocusHelper.UpdateVisualEffects`
+    /// gates the Sandstorm/Blizzard texture scroll (`SandstormShaderData.cs:15-18`,
+    /// `BlizzardShaderData.cs:27-30`) and `FocusHelper.PauseLiquidRenderer =
+    /// !GameplayActive` gates `WaterShaderData.Update`'s progress
+    /// (`WaterShaderData.cs:119-128`).
+    pub(crate) update_visual_effects: bool,
 }
 
 /// `SceneMetrics.NPCEventZoneRadius` (`SceneMetrics.cs:942`): the radius the
@@ -758,21 +765,31 @@ impl FilterDriver {
         // (the keyboard text lerp) see the same frame value.
         self.tile_color = inputs.tile_color;
         // `WaterShaderData.Update` (`WaterShaderData.cs:112-129`) rides the
-        // same list walk; its clock uses the previous frame's UseIntensity.
-        if water_updating {
+        // same list walk; its clock uses the previous frame's UseIntensity and
+        // only advances while `!FocusHelper.PauseLiquidRenderer`
+        // (`WaterShaderData.cs:119`, i.e. `FocusHelper.GameplayActive`).
+        if water_updating && inputs.update_visual_effects {
             self.water_fx.update(inputs.dt);
         }
         // The storm shaders' `Update` runs every frame their filter sits in
         // the active list — `FilterManager.Update` → `Filter.Update` →
         // `_shader.Update` (`FilterManager.cs:105`, `Filter.cs:20-24`) —
-        // including the frame the fade reaches 0 (the pre-step list snapshot).
+        // including the frame the fade reaches 0 (the pre-step list snapshot);
+        // `FocusHelper.UpdateVisualEffects` gates only the texture scroll
+        // (`SandstormShaderData.cs:15-18`, `BlizzardShaderData.cs:27-30`).
         if sandstorm_updating {
-            self.sandstorm_fx
-                .update_sandstorm(inputs.wind_speed_current, inputs.dt);
+            self.sandstorm_fx.update_sandstorm_at(
+                inputs.wind_speed_current,
+                inputs.dt,
+                inputs.update_visual_effects,
+            );
         }
         if blizzard_updating {
-            self.blizzard_fx
-                .update_blizzard(inputs.wind_speed_current, inputs.dt);
+            self.blizzard_fx.update_blizzard_at(
+                inputs.wind_speed_current,
+                inputs.dt,
+                inputs.update_visual_effects,
+            );
         }
         // S1-G-6: the MoonLordShake gate — `NPC.MoonLordCountdown > 0`
         // (`Main.cs:66810-66823`). `Main.Update` runs `UpdateWorld_Time` (the
@@ -1569,6 +1586,7 @@ mod tests {
             global_time: 12.5,
             moon_lord_npcs: &[],
             sun_scorch_counter: 0,
+            update_visual_effects: true,
         }
     }
 

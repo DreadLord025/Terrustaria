@@ -48,7 +48,7 @@ pub(crate) struct EventSkies {
     // --- PartySky ---
     party_active: bool,
     party_leaving: bool,
-    /// `GameEffect.Opacity` — `SceneState.cs:106` ramps it toward 1 while a
+    /// `GameEffect.Opacity` — `SceneState.cs:130-131` ramps it toward 1 while a
     /// town NPC (or party monolith) is present, else toward 0, 0.01/tick.
     pub party_opacity: f32,
     balloons: Vec<Balloon>,
@@ -209,8 +209,8 @@ impl EventSkies {
         self.party_workaround = true;
     }
 
-    /// `SceneState.cs:106`'s `MoveTowards` on the party sky's `Opacity`:
-    /// toward 1 while a town NPC (or party monolith) is present, else 0.
+    /// `SceneState.cs:130-131`'s `MoveTowards` (`:519-538`) on the party sky's
+    /// `Opacity`: toward 1 while a town NPC (or party monolith) is present, else 0.
     pub(crate) fn ramp_party_opacity(&mut self, town_present: bool) {
         let target = if town_present { 1.0 } else { 0.0 };
         if self.party_opacity < target {
@@ -223,6 +223,21 @@ impl EventSkies {
     /// The balloon draw gate (`PartySky.cs:182`).
     pub(crate) fn party_draw_visible(&self, screen_y: f32, world_surface_px: f32) -> bool {
         screen_y <= world_surface_px && self.party_opacity > 0.0
+    }
+
+    /// `PartySky.Draw`'s menu clear (`PartySky.cs:173-181`): on a front
+    /// screen the sky drops `_active`/`_leaving` and every balloon's
+    /// `Active` before the `:182` `Main.gameMenu` return. Called from the
+    /// front branch of `app/frame/draw.rs` beside `lantern_sky.menu_clear()`;
+    /// with every balloon inactive the band's `b.active` walk draws nothing.
+    pub(crate) fn menu_clear(&mut self) {
+        if self.party_active {
+            self.party_active = false;
+            self.party_leaving = false;
+            for b in &mut self.balloons {
+                b.active = false;
+            }
+        }
     }
 }
 
@@ -237,20 +252,22 @@ pub(crate) struct SkyCtx {
     pub world_surface: f64,
 }
 
-/// The lantern body tint (`LanternSky.cs:224` + `DrawLantern` `:250`):
+/// The lantern body tint (`LanternSky.cs:224` + `DrawLantern` `:253`):
 /// the `(250,120,60,120)` base × the depth tier, each channel truncated
-/// to a BYTE (`(int)(color.R * num3)`), then × `_opacity` ONCE. W4-c39
+/// to a BYTE (`(int)(color.R * num3)`), then × `_opacity` in a second XNA
+/// `Color * float` byte truncation (`opacity * _opacity`, `:253`). W4-c39
 /// exec (research/114 §1b): the earlier form applied the tier to rgb
 /// twice plus an extra 120/255 factor — a colour bug; f40's
 /// byte-truncation form is canonical.
 #[allow(dead_code)] // the c39 witness pins this form (test-only after the fold)
 fn lantern_body_tint(tier: f32, opacity: f32) -> [f32; 4] {
-    [
-        (250.0 * tier) as u8 as f32 / 255.0 * opacity,
-        (120.0 * tier) as u8 as f32 / 255.0 * opacity,
-        (60.0 * tier) as u8 as f32 / 255.0 * opacity,
-        (120.0 * tier) as u8 as f32 / 255.0 * opacity,
-    ]
+    let b = [
+        (250.0 * tier) as u8,
+        (120.0 * tier) as u8,
+        (60.0 * tier) as u8,
+        (120.0 * tier) as u8,
+    ];
+    b.map(|c| ((c as f32 * opacity) as u8) as f32 / 255.0)
 }
 
 /// The lantern glow tint (`DrawLantern`, `LanternSky.cs:243`):
@@ -260,8 +277,14 @@ fn lantern_body_tint(tier: f32, opacity: f32) -> [f32; 4] {
 /// tile-flame note, `sprite.wgsl` — AlphaBlend's rgb factor One adds it).
 #[allow(dead_code)] // the c39 witness pins this form (test-only after the fold)
 fn lantern_glow_tint(opacity: f32, tier: f32, y: f32) -> [f32; 4] {
-    let a = opacity * tier * (y * 0.2 + 0.8) * 0.4;
-    [a, a, a, 0.0]
+    // `:247`: `new Color(255, 255, 255, 0) * _opacity * alpha * num * 0.4f`
+    // — every `Color * float` truncates each channel to a byte (XNA).
+    let num = y * 0.2 + 0.8;
+    let mut c = [255u8, 255, 255, 0];
+    for s in [opacity, tier, num, 0.4] {
+        c = c.map(|v| (v as f32 * s) as u8);
+    }
+    [c[0] as f32 / 255.0, c[1] as f32 / 255.0, c[2] as f32 / 255.0, 0.0]
 }
 
 /// `PartySky.Draw`'s depth-band index walk (`PartySky.cs:185-198`): the
@@ -334,7 +357,7 @@ fn party_tint(sky: [f32; 3], depth: f32, opacity: f32) -> [f32; 4] {
 /// the near trees instead of one flush batch over everything. The view
 /// maths move to the unscaled `screenPosition` convention + the integer
 /// halves + the zoom-scaled screen push + the `>=` cull edges
-/// (`Rectangle.Contains`, `:234`), matching the bg/ambience pass.
+/// (`Rectangle.Contains`, `:240`), matching the bg/ambience pass.
 pub(crate) fn draw_balloons_band(
     r: &mut tr_render::SpriteRenderer,
     skies: &EventSkies,
@@ -358,7 +381,7 @@ pub(crate) fn draw_balloons_band(
         return;
     };
     let (aw, ah) = (lookups.atlas_size.0 as f32, lookups.atlas_size.1 as f32);
-    // `:202`: `vector = screenPosition + (screenWidth>>1, screenHeight>>1)`
+    // `:205`: `vector = screenPosition + (screenWidth>>1, screenHeight>>1)`
     // — the integer halves, the unscaled view top-left.
     let screen_position = camera - screen * 0.5;
     let vector = screen_position
@@ -383,7 +406,7 @@ pub(crate) fn draw_balloons_band(
             pos.x += 4000.0;
         }
         pos.x -= 500.0;
-        // `:234`: `Rectangle.Contains((int)X, (int)Y)` — the int-truncated
+        // `:240`: `Rectangle.Contains((int)X, (int)Y)` — the int-truncated
         // point against (-1000, -1000, screen+1000, screen+1000). XNA
         // `Contains` tests `x < X + Width`, so the right / bottom edges close
         // at `screenWidth` / `screenHeight` (the `-1000 + (screen + 1000)`
@@ -449,15 +472,19 @@ mod tests {
         assert_eq!(full, [250.0 / 255.0, 120.0 / 255.0, 60.0 / 255.0, 120.0 / 255.0]);
         let half = lantern_body_tint(0.5, 1.0);
         assert_eq!(half, [125.0 / 255.0, 60.0 / 255.0, 30.0 / 255.0, 60.0 / 255.0]);
-        // The opacity scales all four channels once (the `:250` multiply).
-        let faded = lantern_body_tint(1.0, 0.5);
-        for i in 0..4 {
-            assert!((faded[i] - full[i] * 0.5).abs() < 1e-6, "channel {i}");
-        }
-        // The glow is the premultiplied-source form: rgb = the amount,
-        // alpha 0 (the tile-flame convention), NOT white-with-alpha.
+        // `:253` `opacity * _opacity` is a second XNA byte truncation:
+        // tier 0.5 → 125/60/30/60, then × 0.5 → 62/30/15/30 (125*0.5=62.5
+        // truncates to 62, not 125/255*0.5).
+        let faded = lantern_body_tint(0.5, 0.5);
+        assert_eq!(
+            faded,
+            [62.0 / 255.0, 30.0 / 255.0, 15.0 / 255.0, 30.0 / 255.0]
+        );
+        // The glow is the premultiplied-source form: rgb = the XNA
+        // byte-ladder amount (`:247`), alpha 0 (the tile-flame convention),
+        // NOT white-with-alpha: 255 → 255 → (int)(255*0.8)=204 → 81.
         let glow = lantern_glow_tint(1.0, 1.0, 0.0);
-        assert!((glow[0] - 0.32).abs() < 1e-6, "0.8 * 0.4 at y=0");
+        assert!((glow[0] - 81.0 / 255.0).abs() < 1e-6, "255 -> 204 -> 81 (0.8 * 0.4 byte ladder)");
         assert_eq!(glow[3], 0.0, "alpha 0 — the rgb carries the add");
         assert_eq!(glow[0], glow[1]);
         assert_eq!(glow[1], glow[2]);
@@ -566,7 +593,7 @@ mod tests {
         assert_eq!(b.frame_cell(), (1, 2), "41 / 14 = row 2");
     }
 
-    /// W4-c39 — the party opacity ramp (`SceneState.cs:106`): toward 1 with a
+    /// W4-c39 — the party opacity ramp (`SceneState.cs:130-131`): toward 1 with a
     /// town NPC present, toward 0 without, 0.01/tick.
     #[test]
     fn w4_c39_the_party_opacity_ramps_with_the_town() {

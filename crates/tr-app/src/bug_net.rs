@@ -1138,7 +1138,11 @@ pub(crate) fn update_critter_release(app: &mut App, world_pos: Vec2) -> bool {
         // scales with `tileSpeed` (c0525).
         let secs = critter_swing_secs(app, held);
         app.swing_max = secs;
-        app.swing = secs;
+        // `Player.cs:43224`: the same `ItemCheck` pass decrements `itemAnimation`
+        // right after `ApplyItemAnimation` arms it, so every later gate and the
+        // auto-reuse early-out see `max - 1` (`start_use_timers` convention,
+        // `editing.rs:723`; cf. `update_bug_net`'s `anim = round(swing*60) - 1`).
+        app.swing = (secs - ONE_TICK_SECS).max(0.0);
         crate::world_sim::editing::start_swing_extras(app, held.kind);
         app.attack_cd = secs;
     }
@@ -1199,9 +1203,9 @@ pub(crate) fn update_critter_release(app: &mut App, world_pos: Vec2) -> bool {
     if app.inventory[app.selected].count == 0 {
         app.inventory[app.selected].kind = 0;
         // `Player.cs:43321-43323`: `itemTime = itemAnimation`, which the C#
-        // has already decremented this tick (`:42814`), so one tick less
-        // than the freshly started `swing`.
-        app.item_time = (app.swing - ONE_TICK_SECS).max(0.0);
+        // has already decremented this tick (`:43224`) — `app.swing` already
+        // holds that post-decrement value (c4533).
+        app.item_time = app.swing;
     }
     true
 }

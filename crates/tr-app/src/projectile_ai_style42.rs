@@ -1,39 +1,38 @@
 //! W4-d5 (aiStyle-42) — the CrystalLeaf (226), `Projectile.AI`'s
 //! `else if (this.aiStyle == 42)` block (`Projectile.cs:28126-28190`),
-//! ported 1:1 as a PURE machine (code-only mode: no compiler/tests were
-//! run on this branch; the witness tests below are written, not executed).
+//! ported 1:1 as a PURE machine.
 //!
 //! ## Census (research/156 row 42 — was 26d, registry §3)
 //!
 //! ONE vanilla member: CrystalLeaf 226 (`ProjectileID.cs:1006`,
-//! `SetDefaults` `Projectile.cs:3111-3123`: `netImportant`, 22×42,
+//! `SetDefaults` `Projectile.cs:3145-3157`: `netImportant`, 22×42,
 //! friendly, `tileCollide = false`, `penetrate = -1`, `timeLeft *= 5`,
-//! `light = 0.4f`, `ignoreWater = true`). The port has no `proj_data` row
-//! and no `player.crystalLeaf`/`crystalLeafCooldown` fields (buff 60's
-//! `PetFlag::CrystalLeaf` lands in `buff_effects_misc.rs`), so this module
-//! lands UNWIRED (the `npc_ai_style25` precedent): the owner state rides a
-//! snapshot struct (the `SpearOwner` pattern) the wiring dispatch fills.
+//! `light = 0.4f`, `ignoreWater = true`). WIRED in H2-7: `proj_data` row 226
+//! (`projectile/data.rs`) + the aiStyle-42 dispatch arm (`projectile.rs`),
+//! with `player.crystal_leaf_cooldown` (`Player.cs:1368`); buff 60's
+//! `PetFlag::CrystalLeaf` lands in `buff_effects_misc.rs`. The owner state
+//! rides a snapshot struct (the `SpearOwner` pattern) the wiring dispatch fills.
 //!
 //! ## The machine (verbatim)
 //!
-//! * `:27795-27799` — `!player.crystalLeaf` → `Kill()` + return.
-//! * `:27800-27813` — the orbit placement: X = owner Centre.X − width/2
+//! * `:28128-28132` — `!player.crystalLeaf` → `Kill()` + return.
+//! * `:28133-28146` — the orbit placement: X = owner Centre.X − width/2
 //!   (INTEGER half-box), Y = Centre.Y − height/2 + gfxOffY − 60; then
 //!   `+= netOffset`; `gravDir == -1` adds 120 to Y and pins rotation 3.14,
 //!   else rotation 0; BOTH axes truncate to int.
-//! * `:27814` — `scale = ((int)mouseTextColor / 200f - 0.35f) * 0.2f + 0.95f`.
-//! * `:27815-27818` — non-local owner or `crystalLeafCooldown != 0` → return.
-//! * `:27819-27836` — the scan: chaseable NPCs within Manhattan 700 of the
+//! * `:28147-28149` — `scale = ((int)mouseTextColor / 200f - 0.35f) * 0.2f + 0.95f`.
+//! * `:28150-28153` — non-local owner or `crystalLeafCooldown != 0` → return.
+//! * `:28154-28171` — the scan: chaseable NPCs within Manhattan 700 of the
 //!   leaf's INTEGER-half-box centre with a clear `Collision.CanHit` line
 //!   (full boxes); the closest wins (strict `<`, first on ties).
-//! * `:27837-27858` — the shot: the 12f aim toward `(position − Centre)`
-//!   (`:27840-27847`, the up-left half-box vector) is DEAD — `:27848-27855`
+//! * `:28172-28189` — the shot: the 12f aim toward `(position − Centre)`
+//!   (`:28175-28182`, the up-left half-box vector) is DEAD — `:28183-28186`
 //!   unconditionally replaces both components with
 //!   `(npc.Center + npc.velocity − Centre) / 180` (C# `:28183-28186` in
 //!   1.4.6.2: no GetChaseResults, no interception gate). Spawn 227 at
 //!   `(Centre.X − 4, Centre.Y)` with
 //!   `Player.crystalLeafDamage` = 100 / `crystalLeafKB` = 10
-//!   (`Player.cs:57098-57099`); cooldown = 40.
+//!   (`Player.cs:824/826`); cooldown = 40.
 //!
 //! Movement: aiStyle 42 is not in `UpdatePosition`'s skip list, but the
 //! placement re-pins the position every tick — the wiring caller's generic
@@ -44,8 +43,7 @@
 //! The arm draws NO `Main.rand` (`:28126-28190` contains no Next/NextFloat;
 //! neither does `CanBeChasedBy`/`CanHit`). The fn takes no
 //! RNG parameter; `w4_d5_s42_the_arm_draws_no_rng` pins a `UnifiedRandom`
-//! state across the idle, scan and fire ticks (written, not run).
-#![allow(dead_code)] // UNWIRED (W4-d5): the 226 row + the player fields + the dispatch arm are the wiring step
+//! state across the idle, scan and fire ticks).
 
 use crate::npc::Npc;
 use crate::projectile::{Projectile, can_hit, chaseable};
@@ -56,18 +54,19 @@ use tr_core::World;
 pub const CRYSTAL_LEAF: u16 = 226;
 /// `ProjectileID.CrystalLeafShot` (`ProjectileID.cs:1008`) — the spawn kind.
 pub const CRYSTAL_LEAF_SHOT: u16 = 227;
-/// `Player.crystalLeafDamage` (`Player.cs:838`, set 100 at `:57098`).
+/// `Player.crystalLeafDamage` (`Player.cs:824`, initialised to 100).
 pub const CRYSTAL_LEAF_DAMAGE: i32 = 100;
-/// `Player.crystalLeafKB` (`Player.cs:840`, set 10 at `:57099`) — the C#
+/// `Player.crystalLeafKB` (`Player.cs:826`, initialised to 10) — the C#
 /// field is `int`; `NewProjectile` widens it to the float knockback.
 pub const CRYSTAL_LEAF_KB: f32 = 10.0;
 
-/// The `SetDefaults` row (`Projectile.cs:3111-3123`):
+/// The `SetDefaults` row (`Projectile.cs:3145-3157`):
 /// (width, height, timeLeft = 3600 * 5, penetrate, light).
+#[cfg(test)]
 pub const LEAF_DEFAULTS: (f32, f32, i32, i32, f32) = (22.0, 42.0, 18000, -1, 0.4);
 
 /// The owner state the arm reads off `Main.player[owner]` each tick
-/// (`:27795-27815`), snapshotted by the wiring dispatch (the `SpearOwner`
+/// (`:28128-28150`), snapshotted by the wiring dispatch (the `SpearOwner`
 /// pattern — the slot loop cannot borrow the player).
 #[derive(Clone, Copy, Debug)]
 pub struct CrystalLeafOwner {
@@ -87,9 +86,9 @@ pub struct CrystalLeafOwner {
     pub mouse_text_color: u8,
 }
 
-/// One queued 227 shot (`Projectile.NewProjectile` `:27856`): the C# spawn
+/// One queued 227 shot (`Projectile.NewProjectile` `:28187`): the C# spawn
 /// arguments — the wiring spawn subtracts the row's half-box
-/// (`Projectile.cs:10876-10877`, the `SpearSubShot` convention).
+/// (`Projectile.cs:10943-10944`, the `SpearSubShot` convention).
 #[derive(Clone, Copy, Debug)]
 pub struct LeafShot {
     pub x: f32,
@@ -98,7 +97,7 @@ pub struct LeafShot {
     pub vy: f32,
 }
 
-/// `Kill()` (`Projectile.cs:70644-70648`) — the sibling-module deactivation
+/// `Kill()` (`Projectile.cs:71767-71785`) — the sibling-module deactivation
 /// (the `projectile_ai_spear::kill` precedent; `Projectile::kill` is private).
 fn kill(p: &mut Projectile) {
     p.kill_time_left = p.time_left;
@@ -115,33 +114,33 @@ pub fn crystal_leaf_step(
     owner: &mut CrystalLeafOwner,
     local_owner: u8,
 ) -> Option<LeafShot> {
-    // `:27795-27799` — the buff-off kill.
+    // `:28128-28132` — the buff-off kill.
     if !owner.crystal_leaf {
         kill(p);
         return None;
     }
-    // `:27800-27802` — the orbit placement (INTEGER half-box, `width / 2`).
+    // `:28133-28135` — the orbit placement (INTEGER half-box, `width / 2`).
     p.pos.x = owner.center.x - (p.w as i32 / 2) as f32;
     p.pos.y = owner.center.y - (p.h as i32 / 2) as f32 + owner.gfx_off_y - 60.0;
     p.pos += owner.net_offset;
-    // `:27803-27811` — the gravity flip.
+    // `:28136-28144` — the gravity flip.
     if owner.grav_dir == -1.0 {
         p.pos.y += 120.0;
         p.rot = 3.14;
     } else {
         p.rot = 0.0;
     }
-    // `:27812-27813` — the int truncation.
+    // `:28145-28146` — the int truncation.
     p.pos.x = p.pos.x as i32 as f32;
     p.pos.y = p.pos.y as i32 as f32;
-    // `:27814` — the mouse-pulse scale.
+    // `:28147-28149` — the mouse-pulse scale.
     p.scale = (owner.mouse_text_color as i32 as f32 / 200.0 - 0.35) * 0.2 + 0.95;
-    // `:27815-27818` — the owner + cooldown gate.
+    // `:28150-28153` — the owner + cooldown gate.
     if p.owner != local_owner || owner.cooldown != 0 {
         return None;
     }
-    // `:27819-27836` — the closest-chaseable scan. The C# centres use
-    // INTEGER half-boxes (`(float)(width / 2)`, `:27827-27829`).
+    // `:28154-28171` — the closest-chaseable scan. The C# centres use
+    // INTEGER half-boxes (`(float)(width / 2)`, `:28162-28164`).
     let mut num307 = 700.0f32;
     let mut target: Option<usize> = None;
     let lc = Vec2::new(p.pos.x + (p.w as i32 / 2) as f32, p.pos.y + (p.h as i32 / 2) as f32);
@@ -158,16 +157,16 @@ pub fn crystal_leaf_step(
         }
     }
     let Some(t) = target else { return None };
-    // `:27839-27855` — the shot velocity: `(nPC2.Center + nPC2.velocity −
+    // `:28174-28186` — the shot velocity: `(nPC2.Center + nPC2.velocity −
     // Centre) / 180`, an UNCONDITIONAL plain division (C# `:28183-28186`): the
-    // 12f aim at `:27840-27847` is dead (both components overwritten).
+    // 12f aim at `:28175-28182` is dead (both components overwritten).
     let num317 = 180;
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
     let n = &npcs[t];
     let (nw, nh) = n.size();
     let npc_center = Vec2::new(n.x + nw * 0.5, n.y + nh * 0.5);
     let v = (npc_center + Vec2::new(n.vx, n.vy) - center) / num317 as f32;
-    // `:27856-27857` — the spawn + the 40-tick cooldown.
+    // `:28187-28188` — the spawn + the 40-tick cooldown.
     owner.cooldown = 40;
     Some(LeafShot { x: center.x - 4.0, y: center.y, vx: v.x, vy: v.y })
 }
@@ -221,7 +220,7 @@ mod tests {
         n
     }
 
-    /// `:27795-27799` — the buff-off kill: dead slot, no placement.
+    /// `:28128-28132` — the buff-off kill: dead slot, no placement.
     #[test]
     fn w4_d5_s42_the_buff_off_kills_the_leaf() {
         let w = air();
@@ -235,7 +234,7 @@ mod tests {
         assert_eq!(p.pos, Vec2::new(500.0, 500.0), "Kill returns before the placement");
     }
 
-    /// `:27800-27814` — the placement: Centre − (11, 21) − 60, truncated;
+    /// `:28133-28149` — the placement: Centre − (11, 21) − 60, truncated;
     /// scale at mouseTextColor 255 = (255/200 − 0.35) × 0.2 + 0.95 = 1.135.
     #[test]
     fn w4_d5_s42_the_orbit_placement_truncates() {
@@ -251,7 +250,7 @@ mod tests {
         assert!((p.scale - 1.135).abs() < 1e-5);
     }
 
-    /// `:27803-27807` — gravDir −1 adds 120 and pins rotation 3.14.
+    /// `:28136-28139` — gravDir −1 adds 120 and pins rotation 3.14.
     #[test]
     fn w4_d5_s42_the_gravity_flip_mirrors_the_orbit() {
         let w = air();
@@ -264,7 +263,7 @@ mod tests {
         assert_eq!(p.rot, 3.14);
     }
 
-    /// `:27815-27818` — a running cooldown blocks the scan; a non-local
+    /// `:28150-28153` — a running cooldown blocks the scan; a non-local
     /// owner blocks it too (the placement still runs).
     #[test]
     fn w4_d5_s42_the_cooldown_and_owner_gates_block_the_shot() {
@@ -280,7 +279,7 @@ mod tests {
         assert!(crystal_leaf_step(&mut p, &w, &npcs, &mut o, 0).is_none());
     }
 
-    /// `:27837-27857` — a stationary NPC 100 px away fires: the velocity is
+    /// `:28172-28188` — a stationary NPC 100 px away fires: the velocity is
     /// the plain `(npc.Center + velocity − Centre) / 180` = 100/180 ≈ 0.556/tick
     /// (C# `:28183-28186`, no chase solve), and the spawn is at
     /// (Centre.X − 4, Centre.Y); the cooldown re-arms to 40.

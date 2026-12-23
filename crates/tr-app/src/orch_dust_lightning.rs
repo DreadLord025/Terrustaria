@@ -504,6 +504,7 @@ pub(crate) fn lightning_explosion_dust(
         let d = dust.slot_mut(idx);
         d.hack_frame(rng, 278);
         d.color = custom_color;
+        d.custom_color = Some(custom_color); // `:1175` `customData = dust.color`
         d.velocity *= 1.0 + rng.next_float() * 2.5;
         d.velocity += Vec2::new(0.0, -2.0);
         d.fade_in = 0.0;
@@ -516,6 +517,7 @@ pub(crate) fn lightning_explosion_dust(
         let d = dust.slot_mut(idx);
         d.hack_frame(rng, 278);
         d.color = custom_color;
+        d.custom_color = Some(custom_color); // `:1188` `customData = dust.color`
         d.velocity *= 1.0 + rng.next_float() * 2.5;
         d.velocity += Vec2::new(0.0, -2.0);
         d.fade_in = 1.7 + rng.next() as f32;
@@ -531,6 +533,7 @@ pub(crate) fn lightning_explosion_dust(
         let d = dust.slot_mut(idx);
         d.hack_frame(rng, 278);
         d.color = custom_color;
+        d.custom_color = Some(custom_color); // `:1203` `customData = dust.color`
         d.velocity = rotated_by_random(Vec2::new(0.0, -1.0), 0.7853981852531433, rng);
         d.velocity *= 3.0 + rng.next_float() * 6.5;
         d.fade_in = 0.0;
@@ -693,6 +696,15 @@ mod tests {
                 }
             }
             assert_eq!(rng.peek(), probe.peek(), "explosion stream @{i}");
+            // `:1175/1188/1203` — `customData = dust.color` on the 226 arms;
+            // the 306/43 arms never write customData.
+            for d in dust.slots().iter().filter(|d| d.active) {
+                if d.dust_type == 226 {
+                    assert_eq!(d.custom_color, Some(white), "226 customData marker");
+                } else {
+                    assert_eq!(d.custom_color, None, "no Color customData");
+                }
+            }
             drain(&mut dust);
             drain(&mut mirror);
         }
@@ -824,6 +836,9 @@ mod tests {
         assert!(live.iter().all(|d| d.frame_x == 780));
         assert!(live.iter().all(|d| d.frame_y >= 60 && d.frame_y <= 80));
         assert!(live.iter().all(|d| d.no_gravity && d.fade_in == 0.0));
+        // `StormLightningParticle.cs:107-123` never writes a Color customData
+        // on the non-anchor 226 bolt (`:122` sets a Player, type 278 only).
+        assert!(live.iter().all(|d| d.custom_color.is_none()));
     }
 
     /// c1218 — `:1035` chooses `LightningStrikeWeapon` for a player-invoked

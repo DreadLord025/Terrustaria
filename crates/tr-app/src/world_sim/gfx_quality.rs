@@ -47,6 +47,12 @@ pub(crate) struct GfxQuality {
     pub render_phases: i32,
     /// `Main.mapTimeMax` (`:17270-17277`).
     pub map_time_max: i32,
+    /// `Main.updateRate` (`Main.cs:1062`) — the latched `uCount` of the last
+    /// one-second window (`:17263`), the `ups` figure of `DrawFPS`.
+    pub update_rate: u32,
+    /// `Main.uCount` (`Main.cs:1060`) — the updates counted in the current
+    /// window (`:17307`), reset at the roll (`:17269`).
+    u_count: u32,
 }
 
 impl Default for GfxQuality {
@@ -75,6 +81,8 @@ impl Default for GfxQuality {
             gore_time: 600,
             render_phases: 4,
             map_time_max: 30,
+            update_rate: 0,
+            u_count: 0,
         }
     }
 }

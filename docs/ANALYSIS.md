@@ -22639,9 +22639,13 @@ powers/research вЂ” each needs its own scope.
   install's `achievements.dat`. The path is bound at bootstrap / world swap
   (`App::bind_achievements_save_path`, `app/saveglue.rs`) so headless test apps
   never write a real file; `save()` fires on achievement completion and from
-  `save_world`. `load_pairs` resets `Condition.frac` to 0 because the text
-  format stores only the whole `value` (a `CustomFloat` sub-unit fraction is
-  in-memory only until saved). `notify` persists on completion and returns only
+  `save_world`. The v2 text format persists `Condition.frac` too (saved as
+  `name value frac completed`, restored verbatim) so a `CustomFloat` sub-unit
+  fraction survives save/load; v1 lines still load with `frac = 0`. `load`
+  reads the bytes first: a missing path or a read/IO error leaves the file
+  alone (`FileUtilities.ReadAllBytes` sits outside the C# `try`), and only a
+  content failure (non-UTF-8 / malformed body) moves the file aside to
+  `<path>.corrupt` (C# `FileUtilities.Delete` recycles, it does not erase). `notify` persists on completion and returns only
   the last completed achievement name (the caller-facing shape), but since
   S1-E-26 wave A **every** completing row fires: `notify_with` queues each one
   into `AchievementManager.completed_events` (Save + event per row,
@@ -30704,7 +30708,7 @@ What remains: E-2's if-chain arms and light arms (`Dust.cs:467-2334`) and the `c
 
 **Split passes, one owner each.** The four existing draw arms keep their slots: `sand::draw` owns 268, `rain::draw_splashes` owns `33 | 98..=105 | 123 | 288`, `minecart::draw` owns `213/260/211/107`, `snow::draw` owns 76. `dust_draw::handled_elsewhere` is that union, and the new pass skips drawing them, so no dust is drawn twice. The C# else-kill (`:40087-40090`) lands before the cart-spark draw: `minecart::draw_with_brightness` applies the same `dust_in_cull_rect` test to 213/260/211/107 and deactivates a miss ahead of its draw (`c5297`/`c5299`), and `dust_draw` keeps the same kill for its own direct callers. The other owned types keep their owners' own cull/else-kill. The remaining deviations are the global z-order between the split passes (the C# is one slot-ordered loop) and that per-type cart light sample: `minecart::draw` uses `rain::light_at` without the C# `(pos + 4)` shift (a `minecart.rs` follow-up outside this task's files).
 
-Deviations recorded at the site: the `customData` test in the 226/272 arm (`:40007`) cannot fire because `Dust` has no `customData` field; the loop bound is `DUST_SENTINEL` (the other four passes' convention) rather than the caller's `maxDustToDraw`; the light bytes use the `rain::light_at` sample (no `Lighting.GlobalBrightness` term) exactly like the other four dust passes (J9-12's systemic fix is separate); `GetAlpha` is the globals-aware entry, so type 157 reads `Main.mouseTextColor` and type 327 consumes its three draw-pass `Main.rand.NextFloat()` calls at night (the day branch delegates to the pure formula without touching the stream); the full-dark kill cannot be unit-tested with the port's `LightMap` (an empty map reads white and `rain::light_at` clamps), so the branch is exercised by the cull/brightness tests instead.
+Deviations recorded at the site: the `customData` test in the 226/272 arm (`:40007`) cannot fire because `Dust` has no `customData` field; the loop bound is `DUST_SENTINEL` (the other four passes' convention) rather than the caller's `maxDustToDraw`; the light bytes use the `rain::light_at` sample (no `Lighting.GlobalBrightness` term) exactly like the other four dust passes (J9-12's systemic fix is separate); `GetAlpha` is the globals-aware entry, so type 157 reads `Main.mouseTextColor` and type 327 consumes its three draw-pass `Main.rand.NextFloat()` calls at night (the day branch delegates to the pure formula without touching the stream); the full-dark kill is covered (`a_bright_dust_survives_the_black_kill`: a populated lit `LightMap` with an open-sky surface reads white and survives, while an empty map reads zero like `LightingEngine.cs:68-77` and deactivates the slot through `:40082-40085`).
 
 ## Dust colour table (S1-E-2, 2026-11-16)
 
