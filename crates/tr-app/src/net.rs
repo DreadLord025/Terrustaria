@@ -1080,6 +1080,20 @@ impl NetText {
     pub fn resolve(&self) -> String {
         self.0.resolve()
     }
+    /// Maps a decoded `2 Disconnect` NetworkText onto [`DisconnectReason`]:
+    /// a `LocalizationKey` keeps its key (so `IsFromKey` still answers,
+    /// c6949), its substitutions resolved to literal strings; everything else
+    /// becomes the resolved literal.
+    pub fn into_disconnect_reason(self) -> DisconnectReason {
+        match self.0 {
+            crate::chat::WireText::Key { key, subs } => DisconnectReason::Key {
+                key,
+                subs: subs.iter().map(|s| s.resolve()).collect(),
+            },
+            other => DisconnectReason::Literal(other.resolve()),
+        }
+    }
+
     /// `NetworkText.Serialize` (`NetworkText.cs:65-82`): the mode byte, the
     /// text, and — for modes 1/2 — the substitution count byte plus each
     /// substitution recursively.
@@ -9659,14 +9673,38 @@ impl DisconnectReason {
         }
     }
 
-    /// The reason text shown locally. Decoded keyed text is already resolved
-    /// through `Language.GetTextValue`, so only a locally built key still
-    /// carries its key here.
-    pub fn text(&self) -> &str {
+    /// The reason text shown locally (`NetworkText.ToString`,
+    /// `NetworkText.cs:132-177`): a keyed reason resolves through
+    /// `Language.GetTextValue` with its substitutions.
+    pub fn text(&self) -> String {
+        self.text_with(false)
+    }
+
+    /// [`Self::text`] with the local `Main.HidePassword` setting
+    /// (`Settings::hide_password`): a `Crossplay.UPNPMessage` reason masks its
+    /// literal substitutions with one `*` per UTF-16 code unit
+    /// (`NetworkText.cs:146-165`, c6950).
+    pub fn text_with(&self, hide_password: bool) -> String {
         match self {
-            Self::Literal(s) => s,
-            Self::Key { key, .. } => key,
+            Self::Literal(s) => s.clone(),
+            Self::Key { key, subs } => {
+                if hide_password && key == "Crossplay.UPNPMessage" {
+                    let masked: Vec<String> = subs
+                        .iter()
+                        .map(|s| "*".repeat(s.encode_utf16().count()))
+                        .collect();
+                    crate::lang::text_args(key, &masked)
+                } else {
+                    crate::lang::text_args(key, subs)
+                }
+            }
         }
+    }
+
+    /// `NetworkText.IsFromKey` (`NetworkText.cs:123-130`): the auto-password
+    /// gate checks `IsFromKey("LegacyMultiplayer.1")` on a kick reason.
+    pub fn is_from_key(&self, key: &str) -> bool {
+        matches!(self, Self::Key { key: k, .. } if k == key)
     }
 }
 

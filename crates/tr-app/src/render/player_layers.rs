@@ -199,6 +199,8 @@ impl Default for AccessorySlots {
             balloon: -1,
             balloon_front: -1,
             has_floating_tube: false,
+            has_unicorn_horn: false,
+            has_angel_halo: false,
             hand_on: -1,
             hand_off: -1,
             face: -1,
@@ -216,6 +218,8 @@ impl Default for AccessorySlots {
             c_balloon: 0,
             c_balloon_front: 0,
             c_floating_tube: 0,
+            c_unicorn_horn: 0,
+            c_angel_halo: 0,
             c_hand_on: 0,
             c_hand_off: 0,
             c_face: 0,
@@ -774,6 +778,12 @@ pub(crate) enum PlayerPart {
     /// `DrawPlayer_21_Head`'s helmet branch (`PlayerDrawLayers.cs:2264-2276`):
     /// the `ArmorHead[head]` sprite over the face.
     Helmet,
+    /// `DrawPlayer_22_FaceAcc`'s Unicorn Horn (`PlayerDrawLayers.cs:2860-2870`):
+    /// `Extra[143]` with `cUnicornHorn`.
+    UnicornHorn,
+    /// `DrawPlayer_22_FaceAcc`'s Angel Halo (`PlayerDrawLayers.cs:2871-2884`):
+    /// `AccFace[7]` with `cAngelHalo`.
+    AngelHalo,
     /// `DrawPlayer_09_Wings` (`PlayerDrawLayers.cs:635-1068`): the worn
     /// wing strip's animated band (plus its glow-mask overlay).
     Wings,
@@ -5016,7 +5026,7 @@ fn use_item_placement(s: &PlayerCompositeState, dir: f32, w: f32, h: f32) -> ([f
                 (s.swing_max_ticks.round() as i32).max(1),
                 dir,
                 // `base.position` — the module adds `width * 0.5` itself
-                // (`Player.cs:50742`).
+                // (`Player.cs:51423-51452`).
                 pos_x,
                 pos_y,
                 w,
@@ -5030,7 +5040,7 @@ fn use_item_placement(s: &PlayerCompositeState, dir: f32, w: f32, h: f32) -> ([f
 
 /// `DrawPlayer_27_HeldItem` (`PlayerDrawLayers.cs:3043-3195`): the held item
 /// pivots on `itemLocation` — the useStyle/holdStyle anchors from
-/// `Player.ItemCheck` (`Player.cs:50935-51288` at rest, `:50686-51375` while
+/// `Player.ItemCheck` (`Player.cs:50935-51288` at rest, `:51382-52107` while
 /// swinging) — with rotation `itemRotation`, plus `gfxOffY`
 /// (`PlayerDrawSet.cs:368`). The C# draw origin
 /// `(width*0.5 - width*0.5*direction, height)` (`:3161`) places the pivot on
@@ -6627,6 +6637,62 @@ fn mount_strip(s: &PlayerCompositeState, a: &PlayerAssets, draw_type: u8) -> Opt
 /// and the body order share; the extra passes go through [`mount_strip`].
 fn mount_layer(s: &PlayerCompositeState, a: &PlayerAssets, front: bool) -> Option<LayerSprite> {
     mount_strip(s, a, if front { 2 } else { 0 })
+}
+
+/// `Mount.Draw`'s second (`texture2D2`) glow pass (`Mount.cs:5574-5596`,
+/// `:5826-5869`, `:5998-6002`): the same frame/uv/flip/position as the base
+/// strip, tinted `drawColor.ToVector4() * 0.25 + 0.75` — with the 56/45/11/
+/// 12/24 per-type overrides — times `drawColor.A / 255`. `None` when the row
+/// names no glow sheet, the atlas lacks it, or the base strip itself does
+/// not draw (the C# `return`/`flag2` gates).
+fn mount_glow_strip(
+    s: &PlayerCompositeState,
+    a: &PlayerAssets,
+    draw_type: u8,
+) -> Option<LayerSprite> {
+    let base = mount_strip(s, a, draw_type)?;
+    let m = s.mount?;
+    let idx = crate::mount::mount_index(m.id)?;
+    let row = crate::mount::mount_data(m.id)?;
+    let (slot, sheet): (&Option<BgTex>, &str) = match draw_type {
+        0 => (&a.mount_back_glow[idx], row.back_glow_sheet),
+        1 => (&a.mount_back_extra_glow[idx], row.back_extra_glow_sheet),
+        2 => (&a.mount_front_glow[idx], row.front_glow_sheet),
+        _ => (&a.mount_front_extra_glow[idx], row.front_extra_glow_sheet),
+    };
+    if sheet.is_empty() {
+        return None;
+    }
+    slot.as_ref()?;
+    let dc = base.color;
+    // `:5826`: `new Color(drawColor.ToVector4() * 0.25f + new Vector4(0.75f))`.
+    let mut c = [
+        dc[0] * 0.25 + 0.75,
+        dc[1] * 0.25 + 0.75,
+        dc[2] * 0.25 + 0.75,
+        dc[3] * 0.25 + 0.75,
+    ];
+    // `:5827-5869`: the glow tint overrides. Type 12's `drawType 0` swaps in
+    // `Colors.CurrentLiquidColor` (not threaded into the draw state; the
+    // `drawColor * 0.25 + 0.75` blend stays).
+    match (m.id, draw_type) {
+        (56, 2) => c = [1.0, 1.0, 1.0, 0.0],
+        (45, 2) => c = [150.0 / 255.0, 110.0 / 255.0, 110.0 / 255.0, 100.0 / 255.0],
+        (11, 2) => c = [1.0, 1.0, 1.0, 127.0 / 255.0],
+        (24, 2) => {
+            // `Color.SkyBlue * 0.5f` = (135,206,235,255) * 0.5 (byte-truncated
+            // `Color * float`), then `A = 20`.
+            c = [67.0 / 255.0, 103.0 / 255.0, 117.0 / 255.0, 20.0 / 255.0];
+        }
+        _ => {}
+    }
+    // `:6000`: `color * ((float)(int)drawColor.A / 255f)`.
+    let alpha = dc[3];
+    Some(LayerSprite {
+        part: PlayerPart::Mount,
+        color: [c[0] * alpha, c[1] * alpha, c[2] * alpha, c[3] * alpha],
+        ..base
+    })
 }
 
 /// The per-layer dye assignment (`DrawData.shader`'s sources): the helmet
@@ -8313,9 +8379,15 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
     // (`:2918-2932`) draws 2, the mount-54 head, then 3 unless type 54 —
     // type 54's drawType 3 rides `DrawPlayer_28_ArmOverItem` (`:3615-3620`).
     let mount_back = mount_strip(s, a, 0);
+    // `Mount.cs:5998-6002`: the glow pass (`texture2D2`) is the DrawData
+    // added immediately after its base strip.
+    let mount_back_glow = mount_glow_strip(s, a, 0);
     let mount_back_extra = mount_strip(s, a, 1);
+    let mount_back_extra_glow = mount_glow_strip(s, a, 1);
     let mount_front = mount_strip(s, a, 2);
+    let mount_front_glow = mount_glow_strip(s, a, 2);
     let mount_front_extra = mount_strip(s, a, 3);
+    let mount_front_extra_glow = mount_glow_strip(s, a, 3);
     let head_handled = mount_handles_head(s);
     // `PlayerDrawSet.cs:1806-1812` + `PlayerDrawLayers.cs:2919-2929`: mount
     // 54 owns the head, so the head/helmet block moves AFTER the mount front.
@@ -8344,8 +8416,14 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
     if let Some(back) = mount_back {
         out.push(back);
     }
+    if let Some(glow) = mount_back_glow {
+        out.push(glow);
+    }
     if let Some(back_extra) = mount_back_extra {
         out.push(back_extra);
+    }
+    if let Some(glow) = mount_back_extra_glow {
+        out.push(glow);
     }
     // `LegacyPlayerRenderer.cs:169-176`: 03_Carpet/03_PortableStool then the
     // debuff-back family (04 electrified, 05 forbidden, 05_2 Safeman, 06
@@ -8457,10 +8535,16 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
     if let Some(front) = mount_front {
         out.push(front);
     }
+    if let Some(glow) = mount_front_glow {
+        out.push(glow);
+    }
     let mount_is_54 = s.mount.map_or(false, |m| m.id == 54);
     if !mount_is_54 {
         if let Some(extra) = mount_front_extra {
             out.push(extra);
+        }
+        if let Some(glow) = mount_front_extra_glow {
+            out.push(glow);
         }
     }
     if head_handled {
@@ -8513,6 +8597,9 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
     if mount_is_54 {
         if let Some(extra) = mount_front_extra {
             out.push(extra);
+        }
+        if let Some(glow) = mount_front_extra_glow {
+            out.push(glow);
         }
     }
     // `LegacyPlayerRenderer.cs:240` 29_OnhandAcc (inside the torso pair) —
@@ -9311,6 +9398,7 @@ mod tests {
             wing_glow: Vec::new(),
             player_glow: Vec::new(),
             extra_73: None,
+            extra_143: None,
             extra_278: None,
             extra_38: None,
             flame_8: None,
@@ -9328,6 +9416,12 @@ mod tests {
             mount_front: [Some(sheet()); crate::mount::MOUNT_COUNT],
             mount_back_extra: [Some(sheet()); crate::mount::MOUNT_COUNT],
             mount_front_extra: [Some(sheet()); crate::mount::MOUNT_COUNT],
+            // No glow sheet by default: the fixture pose draws only the base
+            // strips (glow rows are asserted through `mount_glow_strip`).
+            mount_back_glow: [None; crate::mount::MOUNT_COUNT],
+            mount_back_extra_glow: [None; crate::mount::MOUNT_COUNT],
+            mount_front_glow: [None; crate::mount::MOUNT_COUNT],
+            mount_front_extra_glow: [None; crate::mount::MOUNT_COUNT],
             beetle_orb: None,
             acc_shield: std::array::from_fn(|slot| {
                 if slot == 0 { None } else { Some(sheet()) }
@@ -9405,6 +9499,8 @@ mod tests {
             balloon: -1,
             balloon_front: -1,
             has_floating_tube: false,
+            has_unicorn_horn: false,
+            has_angel_halo: false,
             hand_on: -1,
             hand_off: -1,
             c_back: 0,
@@ -9416,6 +9512,8 @@ mod tests {
             c_balloon: 0,
             c_balloon_front: 0,
             c_floating_tube: 0,
+            c_unicorn_horn: 0,
+            c_angel_halo: 0,
             c_hand_on: 0,
             c_hand_off: 0,
             c_face: 0,
@@ -9561,6 +9659,25 @@ mod tests {
         // A non-armor item in a social slot has slot id -1 → fallback too.
         p.equipped[11] = 2; // Dirt Block: bodySlot -1
         assert_eq!(visible_armor_kinds(&p, [89, 80, 0]), [89, 80, 732]);
+    }
+
+    /// c13276 — `Player.cs:36233-36270`: the werewolf (38/21/20) and merman
+    /// (39/22/21) looks override the effective armor trio.
+    #[test]
+    fn c13276_werewolf_and_merman_looks_override_the_armor_trio() {
+        let w = tr_core::World::new("t".into(), 64, 800);
+        let mut p = crate::player::Player::spawn(&w);
+        assert_eq!(transformed_armor_slots(&p, [1, 1, 1]), [1, 1, 1]);
+        p.were_wolf = true;
+        assert_eq!(transformed_armor_slots(&p, [1, 1, 1]), [38, 21, 20]);
+        p.hide_wolf = true;
+        assert_eq!(transformed_armor_slots(&p, [1, 1, 1]), [1, 1, 1]);
+        p.hide_wolf = false;
+        p.were_wolf = false;
+        p.merman = true;
+        assert_eq!(transformed_armor_slots(&p, [1, 1, 1]), [39, 22, 21]);
+        p.hide_merman = true;
+        assert_eq!(transformed_armor_slots(&p, [1, 1, 1]), [1, 1, 1]);
     }
 
     /// A16-p01-2 — `Player.cs:9658`/`:9674-9696` + `:37101-37116`: the
@@ -11364,6 +11481,7 @@ mod player_draw_tests {
             wing_glow: Vec::new(),
             player_glow: Vec::new(),
             extra_73: None,
+            extra_143: None,
             extra_278: None,
             extra_38: None,
             flame_8: None,
@@ -11381,6 +11499,10 @@ mod player_draw_tests {
             mount_front: std::array::from_fn(|_| None),
             mount_back_extra: std::array::from_fn(|_| None),
             mount_front_extra: std::array::from_fn(|_| None),
+            mount_back_glow: std::array::from_fn(|_| None),
+            mount_back_extra_glow: std::array::from_fn(|_| None),
+            mount_front_glow: std::array::from_fn(|_| None),
+            mount_front_extra_glow: std::array::from_fn(|_| None),
             beetle_orb: None,
             acc_shield: [None; 13],
             acc_back: [None; 42],
@@ -11456,6 +11578,8 @@ mod player_draw_tests {
             balloon: -1,
             balloon_front: -1,
             has_floating_tube: false,
+            has_unicorn_horn: false,
+            has_angel_halo: false,
             hand_on: -1,
             hand_off: -1,
             c_back: 0,
@@ -11467,6 +11591,8 @@ mod player_draw_tests {
             c_balloon: 0,
             c_balloon_front: 0,
             c_floating_tube: 0,
+            c_unicorn_horn: 0,
+            c_angel_halo: 0,
             c_hand_on: 0,
             c_hand_off: 0,
             c_face: 0,
@@ -12233,6 +12359,88 @@ mod player_draw_tests {
         );
     }
 
+    /// audit4 p00778 — `DrawPlayer_21_Head` (`PlayerDrawLayers.cs:2102-2117`,
+    /// `:2143`, `:2259-2262`, `:2579-2639`) and its sprite rotation
+    /// (`:2595`/`:2617-2623`): `flag4` hides the hair/helmet on mount 54 and
+    /// the `PlayerIsHidden` mounts, the Velociraptor never pushes the skin
+    /// head/eye layers, invis skips helmets 38/39, and the head layers rotate
+    /// by `headRotation`.
+    #[test]
+    fn a4_p00778_head_flag4_mount_gate_invis_and_rotation() {
+        let mut a = assets_all();
+        a.armor_head = vec![None; 40];
+        a.armor_head[5] = dummy(40.0, 1120.0);
+        a.armor_head[38] = dummy(40.0, 1120.0);
+        let mut s = state(0, 1.0);
+        s.head_armor = -1;
+        s.hair_style = 0;
+        let mount54 = MountDraw {
+            id: 54,
+            frame: 0,
+            player_offset: 0,
+            frame_extra: 0,
+            is_idle: false,
+            ability_charge_ratio: 0.0,
+        };
+        s.mount = Some(mount54);
+        // Velociraptor: the mount branch replaces the skin head/eyes arm.
+        let out = body_layers(&s, &a);
+        for part in [PlayerPart::Head, PlayerPart::EyeWhites, PlayerPart::Eyes] {
+            assert!(
+                !out.iter().any(|l| l.part == part),
+                "{part:?} must not draw on mount 54"
+            );
+        }
+        // No head slot (`-1`): flag4 stays true, the hair layer draws.
+        assert!(out.iter().any(|l| l.part == PlayerPart::Hair));
+        // Head slots 0 / 28 are outside `CanDrawOnVelociraptorMount`: flag4
+        // clears and neither the hair nor the helmet draws.
+        for head in [0i16, 28] {
+            s.head_armor = head;
+            let out = body_layers(&s, &a);
+            assert!(
+                !out.iter().any(|l| l.part == PlayerPart::Hair),
+                "flag4 drops the hair for head {head} on mount 54"
+            );
+            assert!(
+                !out.iter().any(|l| l.part == PlayerPart::Helmet),
+                "flag4 drops the helmet for head {head} on mount 54"
+            );
+        }
+        // `PlayerIsHidden` mounts (Wolf 52): flag4 drops the front hair.
+        s.mount = Some(MountDraw { id: 52, ..mount54 });
+        let out = body_layers(&s, &a);
+        assert!(!out.iter().any(|l| l.part == PlayerPart::Hair));
+        s.mount = None;
+        // `!(invis & flag3)`: heads 38/39 skip the helmet only while invis.
+        s.head_armor = 38;
+        s.invis = true;
+        assert!(
+            !body_layers(&s, &a)
+                .iter()
+                .any(|l| l.part == PlayerPart::Helmet)
+        );
+        s.invis = false;
+        assert!(
+            body_layers(&s, &a)
+                .iter()
+                .any(|l| l.part == PlayerPart::Helmet)
+        );
+        // headRotation reaches the head/eyes/hair DrawData rotations.
+        s.head_armor = -1;
+        s.head_rotation = 0.25;
+        let out = body_layers(&s, &a);
+        for part in [
+            PlayerPart::Head,
+            PlayerPart::EyeWhites,
+            PlayerPart::Eyes,
+            PlayerPart::Hair,
+        ] {
+            let l = out.iter().find(|l| l.part == part).expect("layer");
+            assert_eq!(l.rotation, 0.25, "{part:?} rotation");
+        }
+    }
+
     /// F6-24 — only hair and the held item take the `GlobalBrightness` ×1.2;
     /// the body/armour tint uses the raw engine light.
     #[test]
@@ -12682,6 +12890,8 @@ mod w5_player_visual_tests {
             balloon: -1,
             balloon_front: -1,
             has_floating_tube: false,
+            has_unicorn_horn: false,
+            has_angel_halo: false,
             hand_on: -1,
             hand_off: -1,
             c_back: 0,
@@ -12693,6 +12903,8 @@ mod w5_player_visual_tests {
             c_balloon: 0,
             c_balloon_front: 0,
             c_floating_tube: 0,
+            c_unicorn_horn: 0,
+            c_angel_halo: 0,
             c_hand_on: 0,
             c_hand_off: 0,
             c_face: 0,
@@ -13912,7 +14124,7 @@ mod w5_player_visual_tests {
         assert_eq!(g.size, [40.0, 56.0]);
         assert_eq!(g.uv, flip_uv_v(strip_uv(&t, 2, 3), true));
         assert!(
-            (g.pos[0] - 90.0).abs() < 1e-4 && (g.pos[1] - 192.0).abs() < 1e-4,
+            (g.pos[0] - 90.0).abs() < 1e-4 && (g.pos[1] - 198.0).abs() < 1e-4,
             "{:?}",
             g.pos
         );

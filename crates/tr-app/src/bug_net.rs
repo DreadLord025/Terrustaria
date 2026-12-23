@@ -1184,6 +1184,7 @@ pub(crate) fn update_critter_release(app: &mut App, world_pos: Vec2) -> bool {
     let use_secs = crate::prefix::prefixed_stats(held.kind, held.prefix)
         .map_or(0.0, |s| s.use_time as f32 / 60.0);
     app.item_time = use_secs;
+    app.item_time_max = app.item_time;
     let who = app.local_id as u8;
     let net_mode = app_net_mode(app);
     if net_mode == 1 {
@@ -2359,3 +2360,4 @@ mod tests {
         );
     }
 }
+

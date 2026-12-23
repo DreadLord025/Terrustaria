@@ -1402,6 +1402,9 @@ pub(crate) fn final_cleanup(world: &mut World, gv: &mut GenVars, streams: &mut S
     // `:22337` — `Main.tileSolid[484] = false`: the sweep reads the rolling
     // cactus as non-solid through [`fc_solid`] / [`fc_solid_not_top`] (the
     // boulder arm's `Sets.Boulders` membership is untouched, module doc).
+    // The live slot mirror follows the same poke (the `World::tile_solid_484`
+    // model; the classic world keeps 484 non-solid to the end of worldgen).
+    world.tile_solid_484 = false;
     // `:22144` — the wall-hole fill over the surface band.
     fill_wall_holes_in_area(world, 0, 0, world.width, ws as i32);
     // `:22146-22149` — the surface-desert gate

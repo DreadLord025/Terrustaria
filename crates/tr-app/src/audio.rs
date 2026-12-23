@@ -1772,6 +1772,10 @@ pub struct Audio {
     /// device, so the bug/UI flows assert the click sounds through this
     /// instead of a real playback).
     played: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// The played cue names (`played`'s companion test seam): the public play
+    /// entries record the cue they played so tests can pin the exact
+    /// `SoundEngine.PlaySound(id)` cue, not only a counter delta.
+    played_cues: std::sync::Mutex<Vec<String>>,
     /// `Main.musicPitch` (`Main.cs:778`): the case-2 music styles' pitch
     /// (`LegacySoundPlayer.cs:638`). The App mirrors its own field here per
     /// frame (the `58` client store writes it); the default 0f is the
@@ -2064,6 +2068,7 @@ impl Audio {
             handle,
             cues,
             played: Default::default(),
+            played_cues: Default::default(),
             music_pitch: 0.0,
             music_volume: 1.0,
             liquid_loops: [None, None],
@@ -2137,8 +2142,20 @@ impl Audio {
         self.played.load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// The played cue names recorded so far (the `played` test seam's exact-cue
+    /// witness; the legacy sound id of `"Grab"` is 7 — `LegacySoundPlayer.cs`
+    /// case 7).
+    pub fn played_cues(&self) -> Vec<String> {
+        self.played_cues.lock().unwrap().clone()
+    }
+
+    fn record_cue(&self, cue: &str) {
+        self.played_cues.lock().unwrap().push(cue.to_string());
+    }
+
     pub fn play_at(&self, cue: &str, x: f32, y: f32, volume_scale: f32) {
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.record_cue(cue);
         let Some((channels, rate, samples)) = self.cues.get(cue) else {
             return;
         };
@@ -5633,6 +5650,7 @@ impl Audio {
             return None;
         }
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.record_cue(name);
         let sink = self.emit(name, x, y, 1.0, 0.0);
         self.replace_single(name, sink);
         Some(name)
@@ -5677,6 +5695,7 @@ impl Audio {
         let pitch =
             sound::legacy_family_pitch(sound::Family::Grab, &mut |lo, hi| rng.next_range(lo, hi));
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.record_cue("Grab");
         let sink = self.emit("Grab", x, y, 1.0, pitch.clamp(-1.0, 1.0));
         self.replace_single("Grab", sink);
         Some("Grab")

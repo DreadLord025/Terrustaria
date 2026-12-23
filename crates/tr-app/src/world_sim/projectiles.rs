@@ -1210,6 +1210,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         let secs = frames as f32 / 60.0;
         app.swing = secs;
         app.item_time = secs;
+        app.item_time_max = app.item_time;
     }
     // W4-d13 — the Wire Kite's per-tick writes (`Projectile.cs:35714`/
     // `:35831`): `Main.blockMouse = true` on the right-click press kill and
@@ -1222,6 +1223,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         let secs = 2.0 / 60.0;
         app.swing = secs;
         app.item_time = secs;
+        app.item_time_max = app.item_time;
     }
     // W4-d14 — the monk staff swings' `player.reuseDelay` write
     // (`Projectile.cs:69457` = 10 / `:69531` = 2): the arm queued the tick
@@ -2069,6 +2071,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     if app.projectiles.drain_piranha_dummy() {
         app.swing = 5.0 / 60.0;
         app.item_time = 5.0 / 60.0;
+        app.item_time_max = app.item_time;
     }
     // W4-d10 — the Coin Portal's gold-coin fountain (`Projectile.cs:32932-
     // 32933`): `Item.NewItem` of the Gold Coin 73 (stack 1, prefix 0) at
@@ -2513,6 +2516,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
                         // `reuseDelay = 0` (`Projectile.cs:52515-52518`)
                         // — the port's seconds timers.
                         app.item_time = 0.0;
+                        app.item_time_max = app.item_time;
                         app.swing = 0.0;
                         app.swing_max = 0.0;
                         app.attack_cd = 0.0;
@@ -2531,6 +2535,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
                         // the animation, item_time the action cadence.
                         app.swing = frames as f32 / 60.0;
                         app.item_time = frames as f32 / 60.0;
+                        app.item_time_max = app.item_time;
                     }
                 }
             }
@@ -2656,6 +2661,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             // hold's write-back precedent).
             app.swing = frames as f32 / 60.0;
             app.item_time = frames as f32 / 60.0;
+            app.item_time_max = app.item_time;
         }
         if tick.block_mouse {
             app.block_mouse = true;
@@ -5431,3 +5437,4 @@ mod a06_new_npc_ftw_drain_tests {
         );
     }
 }
+

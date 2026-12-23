@@ -87,6 +87,9 @@ pub(crate) struct PlayerAssets {
     /// `TextureAssets.Extra[73]` (`Images/Extra_73`): the Moon Lord leg
     /// armor's animated 18x26 sprite (`PlayerDrawLayers.cs:1504-1538`).
     pub(crate) extra_73: Option<BgTex>,
+    /// `TextureAssets.Extra[143]` (`Images/Extra_143`): the Unicorn Horn overlay
+    /// drawn by `DrawPlayer_22_FaceAcc` (`PlayerDrawLayers.cs:2860-2870`).
+    pub(crate) extra_143: Option<BgTex>,
     /// `TextureAssets.Extra[278]` (`Images/Extra_278`): the second legs-60
     /// sprite (`PlayerDrawLayers.cs:1549-1555`, `:1473-1477`).
     pub(crate) extra_278: Option<BgTex>,
@@ -235,6 +238,7 @@ impl Default for PlayerAssets {
             wing_glow: Vec::new(),
             player_glow: Vec::new(),
             extra_73: None,
+            extra_143: None,
             extra_278: None,
             extra_38: None,
             flame_8: None,
@@ -365,6 +369,7 @@ pub(crate) fn make_player_assets(atlas: &Atlas) -> PlayerAssets {
             .map(|&id| (id, sky_tex(atlas, &format!("Glow_{id}"), None)))
             .collect(),
         extra_73: sky_tex(atlas, "Extra_73", None),
+        extra_143: sky_tex(atlas, "Extra_143", None),
         extra_278: sky_tex(atlas, "Extra_278", None),
         extra_38: sky_tex(atlas, "Extra_38", None),
         flame_8: sky_tex(atlas, "Flame_8", None),
@@ -853,8 +858,8 @@ pub(crate) struct NpcAssets {
     pub(crate) crystal: Option<BgTex>,
     /// `GlowMask[239]` — the Etheria Crystal's glow mask (`Main.cs:24553-24563`).
     pub(crate) glow_crystal: Option<BgTex>,
-    /// `Extra[89]` — the Etheria Crystal's rune (`Main.cs:24564-24575`).
-    pub(crate) extra_89: Option<BgTex>,
+    /// (`Extra[89]` — shared with the Wither Beasts' materialise circle —
+    /// is declared near `glow_224`.)
     /// `NPC_439` — the Lunatic Cultist (`NPCID.CultistBoss`): a 46x1024
     /// strip of sixteen 46x64 rows (`Main.npcFrameCount[439]` = 16).
     pub(crate) cultist: Option<BgTex>,
@@ -1572,7 +1577,6 @@ pub(crate) fn make_npc_assets(atlas: &Atlas) -> NpcAssets {
         tavern: npc_tex(atlas, "NPC_550"),
         crystal: npc_tex(atlas, "NPC_548"),
         glow_crystal: npc_tex(atlas, "Glow_239"),
-        extra_89: npc_tex(atlas, "Extra_89"),
         cultist: npc_tex(atlas, "NPC_439"),
         extra_30: npc_tex(atlas, "Extra_30"),
         tower_stardust: npc_tex(atlas, "NPC_493"),
@@ -5180,6 +5184,8 @@ fn player_draw_layers_with_shadow(
         balloon: acc.balloon,
         balloon_front: acc.balloon_front,
         has_floating_tube: acc.has_floating_tube,
+        has_unicorn_horn: acc.has_unicorn_horn,
+        has_angel_halo: acc.has_angel_halo,
         hand_on: acc.hand_on,
         hand_off: acc.hand_off,
         c_back: acc.c_back,
@@ -5191,6 +5197,8 @@ fn player_draw_layers_with_shadow(
         c_balloon: acc.c_balloon,
         c_balloon_front: acc.c_balloon_front,
         c_floating_tube: acc.c_floating_tube,
+        c_unicorn_horn: acc.c_unicorn_horn,
+        c_angel_halo: acc.c_angel_halo,
         c_hand_on: acc.c_hand_on,
         c_hand_off: acc.c_hand_off,
         c_face: acc.c_face,
@@ -8645,9 +8653,9 @@ pub(crate) fn draw_npcs(
                     t,
                     t.map_or(174.0, |t| t.h / 10.0),
                     [232.0, 174.0],
-                    // B08: the Ogre's own block (`Main.cs:23791-23826`) anchors
+                    // B08: the Ogre's own block (`Main.cs:24267-24311`) anchors
                     // at `Bottom` with `origin = (94 | frameWidth - 94, 170)`
-                    // (`origin.Y` = frame half-height 87 + 4 less 4 = 170):
+                    // (`origin.Y` = frame height 174 - 4 = 170):
                     // top-left = (Bottom.X - origin.X, Bottom.Y - 170).
                     {
                         let ox = if n.sprite_dir == 1 { 94.0 } else { 232.0 - 94.0 };
@@ -8664,9 +8672,10 @@ pub(crate) fn draw_npcs(
                 // `Main.npcFrameCount[550] = 25` (`Main.cs:2104`); the port's
                 // row table agrees (`NpcKind::DD2Bartender => 25`).
                 let fh = assets.tavern.as_ref().map_or(40.0, |t| t.h / 25.0);
-                // `Main.cs:25511` — Type 550 has no dedicated `DrawNPCDirect`
-                // arm, so it takes the generic anchor's frame-centred top (the
-                // `+4`/`(h - frame_h)/2` shift rides `generic_anchor_shift_y`).
+                // `Main.cs:23431-23434` / `:26088-26089` — Type 550 has no
+                // dedicated `DrawNPCDirect` arm, so it takes the generic
+                // anchor's frame-centred top (the `+4`/`(h - frame_h)/2` shift
+                // rides `generic_anchor_shift_y`).
                 (
                     assets.tavern.as_ref(),
                     fh,
@@ -8955,7 +8964,7 @@ pub(crate) fn draw_npcs(
                     [n.x + w * 0.5 - 25.0, n.y + h * 0.5 - fh * 0.5],
                 )
             }
-            // The Deerclops: `DrawNPCDirect_Deerclops` (`Main.cs:26334-26412`)
+            // The Deerclops: `DrawNPCDirect_Deerclops` (`Main.cs:26930-27015`)
             // — the 5x5 grid's cell (218x240 drawn 220x242) anchored at the
             // NPC's Bottom with the origin (106 or 114, 238): the cell's
             // centre lands 4 px against the facing direction and its bottom
@@ -8965,7 +8974,7 @@ pub(crate) fn draw_npcs(
                 let cw = t.map_or(220.0, |t| t.w / 5.0 + 2.0);
                 let ch = t.map_or(242.0, |t| t.h / 5.0 + 2.0);
                 // R-29: both the 106-px origin and the flip read
-                // `spriteDirection` in C# (`Main.cs:26342-26349`).
+                // `spriteDirection` in C# (`Main.cs:26937-26945`).
                 let lean = deerclops_lean(n.sprite_dir);
                 (
                     t,
@@ -11164,9 +11173,9 @@ pub(crate) fn draw_npcs(
             // way whenever `spriteDirection != 1`.
             flip_uv(npc_frame_uv(tex, frame_h, n.frame()), flip_dir <= 0)
         } else if matches!(n.kind, NpcKind::DD2OgreT2 | NpcKind::DD2OgreT3) {
-            // B08: the Ogre's own block (`Main.cs:23788-23826`) samples the
+            // B08: the Ogre's own block (`Main.cs:24267-24311`) samples the
             // raw cell on the 5x10 grid; its draw XORs the generic flip
-            // (`:23826`), so `spriteDirection == 1` draws unflipped.
+            // (`:24311`), so `spriteDirection == 1` draws unflipped.
             flip_uv(ogre_frame_uv(tex, n.frame()), flip_dir != 1)
         } else if matches!(
             n.kind,
@@ -15582,14 +15591,46 @@ mod f462_tests {
     }
 
     /// c2123 (a16-084) — the Retinazer's `EyeLaser` sheet (`Images/Eye_Laser`,
-    /// AssetInitializer.cs:874) is packed in `assets.rs`'s
-    /// `STATIC_SHEET_NAMES`, so the lookup resolves from the packed atlas;
-    /// `NpcAssets::default()` still starts `None`.
+    /// AssetInitializer.cs:874) and the other AUDIT 3 follow-up sheets are
+    /// packed in `assets.rs`'s `STATIC_SHEET_NAMES`, and `make_npc_assets`
+    /// looks every one of them up under its exact packed name, so each field
+    /// resolves to `Some` from the atlas (the old test only pinned
+    /// `NpcAssets::default().eye_laser.is_none()`, which passed no matter
+    /// what name the loader asked for — the `"EyeLaser"` typo).
     #[test]
-    fn f462_eye_laser_field_defaults_to_none_until_packed() {
-        assert!(crate::assets::STATIC_SHEET_NAMES.contains(&"Eye_Laser"));
-        let a = NpcAssets::default();
-        assert!(a.eye_laser.is_none());
+    fn f462_followup_npc_sheets_resolve_from_the_packed_atlas() {
+        let names = [
+            "Wraith_Eyes",
+            "Eye_Laser",
+            "Arm_Bone",
+            "Arm_Bone_3",
+            "NPC_119",
+            "NPC_248",
+            "Extra_289",
+        ];
+        let images: Vec<tr_render::AtlasImage> = names
+            .iter()
+            .map(|name| tr_render::AtlasImage {
+                name: (*name).to_string(),
+                width: 4,
+                height: 4,
+                rgba: vec![0; 4 * 4 * 4],
+                layout: tr_render::SheetLayout::Raw,
+            })
+            .collect();
+        let atlas = Atlas::build(images, 256);
+        let a = make_npc_assets(&atlas);
+        for (name, present) in [
+            ("Wraith_Eyes", a.wraith_eye.is_some()),
+            ("Eye_Laser", a.eye_laser.is_some()),
+            ("Arm_Bone", a.skeletron_arm.is_some()),
+            ("Arm_Bone_3", a.skeletron_arm3.is_some()),
+            ("NPC_119", a.leech_tail.is_some()),
+            ("NPC_248", a.golem_fist_right.is_some()),
+            ("Extra_289", a.extra_289.is_some()),
+        ] {
+            assert!(present, "{name} must resolve from the packed atlas");
+        }
     }
 }
 
@@ -15679,8 +15720,6 @@ mod f491_tests {
         let (off9, c9) = wraith_eye_trail(9, 4.0, -2.0);
         assert_eq!(off9, [-18.0, 9.0]);
         assert_eq!(c9, [20.0 / 255.0; 4]);
-        // `npc_tex_if_packed` leaves the field None until assets.rs packs it.
-        assert!(NpcAssets::default().wraith_eye.is_none());
     }
 }
 
@@ -15787,8 +15826,8 @@ mod f533_tests {
     }
 
     /// F533 c2111 (a16-100): `Main.cs:23262-23295` — the 693 Extra[289]
-    /// ring's spawn/despawn ramp, hit-stun fade, rotation and the
-    /// `npc_tex_if_packed` None default until assets.rs packs Extra_289.
+    /// ring's spawn/despawn ramp, hit-stun fade and rotation; Extra_289 is
+    /// packed in `assets.rs`'s `STATIC_SHEET_NAMES`.
     #[test]
     fn c2111_librarian_skeleton_ring_ramp() {
         let mut n = Npc::new(NpcKind::LibrarianSkeleton, 100.0, 100.0, 1, 0.0);

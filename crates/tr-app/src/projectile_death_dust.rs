@@ -538,7 +538,7 @@ pub(crate) struct DeathSnapshot {
     /// `base.ai[2]` — the 590 shadow-flame death's gore/dust variant gate
     /// (`ai[2] == 1f` → dust 31 + gore 61, `:72618`).
     pub ai2: f32,
-    /// `base.wet` — the 1037/1049 death's `!wet` dust gate (`:73901`). The
+    /// `base.wet` — the 1037/1049 death's `!wet` dust gate (`:75336`). The
     /// pool's centre-cell liquid probe stand-in (the S1-P-i35 field doc).
     pub wet: bool,
     /// `owner == Main.myPlayer` — the 772 DropGeodeGems loot gate
@@ -562,6 +562,18 @@ pub(crate) struct DeathSnapshot {
     /// the death arms walk `0..trail_len` and derive `GetLerpValue` and the
     /// 0.3/0.65/0.75/0.85 thresholds from it — not from the storage cap.
     pub trail_len: usize,
+    /// `Main.player[owner].name` matched against the
+    /// `GetFairyQueenWeaponsColorFull` dev-name switch (`Projectile.cs:21704-
+    /// 21958`) — the 931/932 fairy-queen death colour reads it (`None` = the
+    /// generic hsl path). Stamped at the death hook from the pool's player
+    /// name (`ProjectilePool::set_player_name`).
+    pub player_dev_name: Option<&'static str>,
+    /// `Main.player[owner].active` — the dev-name switch only fires for an
+    /// active player (`:21702`).
+    pub player_active: bool,
+    /// `Main.player[owner].Center` — the jopojelly arm's offset anchor
+    /// (`:21838-21849`).
+    pub player_center: Vec2,
 }
 
 impl DeathSnapshot {
@@ -593,6 +605,9 @@ impl DeathSnapshot {
             damage: p.damage,
             old_pos_ring: p.old_pos,
             trail_len: p.trail_len,
+            player_dev_name: None,
+            player_active: false,
+            player_center: Vec2::ZERO,
         }
     }
 }
@@ -4038,19 +4053,21 @@ fn death_bursts(
             let m = crate::ui::color::mul(c, opacity);
             let color = Color::new(m[0], m[1], m[2], m[3]);
             let mut target = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
-            let _ = rng.next_float(); // the head draw (`:71154`)
-            for i in 0..10 {
+            let _ = rng.next_float(); // the head draw (`:72294`)
+            let trail_len = s.trail_len.min(TRAIL_RING_CAP);
+            let trail_len_f = trail_len as f32;
+            for i in 0..trail_len {
                 let ring = s.old_pos_ring[i];
                 if ring == Vec2::ZERO {
                     break;
                 }
                 let mut count = rng.next_range(1, 3);
-                let lerp = crate::projectile::get_lerp_value(10.0, 0.0, i as f32);
+                let lerp = crate::projectile::get_lerp_value(trail_len_f, 0.0, i as f32);
                 let ramp = lerp_f32(0.3, 1.0, lerp);
-                if i as f32 >= 10.0 * 0.3 {
+                if i as f32 >= trail_len_f * 0.3 {
                     count -= 1;
                 }
-                if i as f32 >= 10.0 * 0.75 {
+                if i as f32 >= trail_len_f * 0.75 {
                     count -= 2;
                 }
                 let _ = safe_normalize(target - ring); // the discarded DirectionTo
@@ -4129,7 +4146,7 @@ fn death_bursts(
                     } else {
                         let idx = dust.new_dust_direct(rng, ctx, world, ring, s.w, s.h, 15, -s.vel.x * 0.2, -s.vel.y * 0.2, 100, Color::default(), 1.0);
                         let d = dust.slot_mut(idx);
-                        let _ = rng.next_max(2); // the discarded draw (`:71382`)
+                        let _ = rng.next_max(2); // the discarded draw (`:72587`)
                         d.no_gravity = true;
                         d.velocity *= 2.0;
                         d.velocity += dir * 9.0;
@@ -4221,6 +4238,7 @@ fn death_bursts(
                         d.velocity += dir * 6.0;
                         d.scale *= ramp;
                         d.no_light = true;
+                        d.no_light_emittance = true; // `:72694` noLightEmittance = (noLight = true)
                     }
                 }
             }
@@ -4232,11 +4250,13 @@ fn death_bursts(
                 d.scale = 1.6;
                 d.fade_in = 1.3 + rng.next_float();
                 d.no_light = true;
+                d.no_light_emittance = true; // `:72705`
                 d.velocity += s.vel * 0.1;
                 let idx = dust.new_dust_direct(rng, ctx, world, s.pos, s.w, s.h, 6, -s.vel.x * 0.2, -s.vel.y * 0.2, 100, Color::default(), 1.0);
                 let d = dust.slot_mut(idx);
                 d.velocity *= 2.0;
                 d.no_light = true;
+                d.no_light_emittance = true; // `:72711`
                 d.velocity += s.vel * 0.1;
             }
         }
@@ -4336,10 +4356,10 @@ fn death_bursts(
                 }
             }
         }
-        // `:72126-72145` — the 636: loop over oldPos[0,3] (i<6 step 3), 5
+        // `:73408-73430` — the 636: loop over oldPos[0,3] (i<6 step 3), 5
         // dust each of SelectRandom(6,259,158) speed (2.5×direction,−2.5)
         // alpha 200 vel×2.4 scale+=NextFloat. The owner-gated 953 spawn
-        // (`:72141-72144`, a NextFloat scale) stays the spawn lane's.
+        // (`:73426-73429`, a NextFloat scale) stays the spawn lane's.
         636 => {
             for i in (0..6).step_by(3) {
                 let ring = s.old_pos_ring[i];
@@ -4447,7 +4467,7 @@ fn death_bursts(
                 }
             }
         }
-        // `:71109-71147` — the 932 fairy-queen weapon: colour
+        // `:72289-72332` — the 932 fairy-queen weapon: colour
         // GetFairyQueenWeaponsColor = hsl((ai1+0.5)%1,1,0.5)×Opacity (the
         // default non-dev-name path); one head NextFloat; a 10-step trail
         // at pos − vel×step (NOT the oldPos ring), count Next(1,3) with the
@@ -4464,7 +4484,7 @@ fn death_bursts(
             let m = crate::ui::color::mul(c, opacity);
             let color = Color::new(m[0], m[1], m[2], m[3]);
             let mut target = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
-            let _ = rng.next_float(); // the head draw (`:71114`)
+            let _ = rng.next_float(); // the head draw (`:72294`)
             for step in 0..10 {
                 let walk = s.pos - s.vel * step as f32;
                 let mut count = rng.next_range(1, 3);
@@ -4494,7 +4514,7 @@ fn death_bursts(
                 }
             }
         }
-        // `:71902-71951` — the 681 DD2 goblin bomb: resize 22×22 centred
+        // `:73161-73218` — the 681 DD2 goblin bomb: resize 22×22 centred
         // BEFORE the dust; 10 iterations of dust-31 alpha 100 scale 1.5
         // vel×1.4 (gravity) + dust-6 alpha 100 scale 1.5 vel×1.4 noGravity
         // fadeIn 2; then 10 PAIRS dust-6 alpha 100 (scale 2.5 noGravity
@@ -4523,7 +4543,7 @@ fn death_bursts(
             // MERGER DROP (346 §2c hunk 29): the 681 corner gores are g16's
             // goblin_bomb_gores - live body carries the 4× type+kicks.
         }
-        // `:75374-75424` — the 1120: the gem-bolt shape at dust-170 (the
+        // `:76939-76997` — the 1120: the gem-bolt shape at dust-170 (the
         // num669=87 then =170 overwrite); dir = vel.SafeNormalize(Zero)
         // zeroed when |vel|<1; 15× dust-170 speed dir alpha 50 scale 1.2
         // noGravity scale×1.15 vel×1.8 += dir×1.5 vel×=NextFloat; 30× more
@@ -4768,7 +4788,7 @@ fn select_random_burst(
 /// `bump_type` — the `+1` type write; else
 /// `scale = big_base + Next(-10,11)*big_step`. Then `noGravity`,
 /// `velocity *= vel_mul`, `velocity -= oldVel/10` — the 658/522 crystal-spark
-/// shape (`:72378-72391`). The gate + the branch's range draws ride `rng`
+/// shape (`:73678-73697` / `:74655-74676`). The gate + the branch's range draws ride `rng`
 /// after the spawn.
 ///
 /// `bump_type` mirrors the C# per-arm type write: 522 (`type = 255`,
@@ -4866,8 +4886,8 @@ fn scatter_x_dust(
     idx
 }
 
-/// `Kill()`'s trailing gore loop, draws-only census (`:72120-72123` /
-/// `:72319-72325`): per gore the position Next(100) X/Y
+/// `Kill()`'s trailing gore loop, draws-only census (`:73147-73158` /
+/// `:73401-73405` / `:75273-75278`): per gore the position Next(100) X/Y
 /// pair, the Next(61,64) TYPE argument (before the call), the NewGore kicks
 /// Next(10,31) Y then Next(-20,21) X (`Gore.cs:1327-1328`); `scatter` adds
 /// the RotatedByRandom(π)+NextDouble position scatter and `lift` the
@@ -4892,8 +4912,8 @@ fn gore_census(rng: &mut UnifiedRandom, count: i32, scatter: bool, lift: bool) {
     }
 }
 
-/// `PortalHelper.GetPortalColor(player, portal)` (`PortalHelper.cs:378-
-/// 392`), single-player (`Main.netMode == 0`): portal != 0 →
+/// `PortalHelper.GetPortalColor(player, portal)` (`PortalHelper.cs:380-
+/// 394`), single-player (`Main.netMode == 0`): portal != 0 →
 /// hslToRgb(0.52, 1, 0.6), else hslToRgb(0.12, 1, 0.5); A = 66 (the 601
 /// caller overrides A to 255). No draws.
 fn portal_color(portal: i32) -> Color {
@@ -4905,7 +4925,8 @@ fn portal_color(portal: i32) -> Color {
     Color::new(c[0], c[1], c[2], c[3])
 }
 
-/// The 454/459/709 double-angle ring position (`:73024` / `:73356`):
+/// The 454/459/709 double-angle ring position (`:74382` / `:74387` /
+/// `:74745` / `:74750`):
 /// Center + (radius,0).RotatedBy(τ×NextDouble)×NextDouble — the FULL
 /// double angle into cos/sin (`Utils.cs:1675`), cast back, f32 multiply;
 /// the radius draw rides AFTER the angle. `radius` is the C# `base.width
@@ -4952,7 +4973,7 @@ fn chlorophyte_ring(
     }
 }
 
-/// `Kill()`'s 1037/1049 death (`:73862-73920`): the box first inflates to
+/// `Kill()`'s 1037/1049 death (`:75296-75360`): the box first inflates to
 /// (int)(192×scale) centred, then Resize(64/112) recentres AGAIN — the
 /// final box is 64 (1037) / 112 (1049) at the old centre. 6× dust-31
 /// alpha 100 scale 1.5 (gravity ON); 3 gores with the NextVector2Circular
@@ -4968,7 +4989,7 @@ fn cursed_flame_death(
     world: &World,
 ) {
     let size = if s.kind == 1049 { 112 } else { 64 };
-    // `:73869-73882`: `position += width / 2` (INTEGER), then the inline
+    // `:75303-75316`: `position += width / 2` (INTEGER), then the inline
     // 192×scale resize (also integer halves), then `Resize(size)` re-centres on
     // `Entity.Center` (float), leaving the `192*scale / 2` halfway remainder.
     let w192 = (192.0 * s.scale) as i32;
@@ -5009,7 +5030,7 @@ fn cursed_flame_death(
     }
 }
 
-/// `Kill()`'s 178/289 confetti (`:74565-74614`): `count` dust of type
+/// `Kill()`'s 178/289 confetti (`:76076-76133`): `count` dust of type
 /// Next(139,143) (the type argument draws BEFORE the spawn) speed =
 /// baseVel alpha 0 scale 1.2; per dust X/Y += Next(−50,51)×0.01, X/Y ×=
 /// 1+Next(−50,51)×0.01, X/Y += Next(−50,51)×0.05, scale ×= 1+Next(−30,31)
@@ -5051,7 +5072,7 @@ fn confetti_burst(
     }
 }
 
-/// `Kill()`'s 475/505/506/171 trail-walk (`:74615-74733`): gated ai[1] <
+/// `Kill()`'s 475/505/506/171 trail-walk (`:76134-76244`): gated ai[1] <
 /// 10; the walk starts at the centre with dir = −baseVel, the gravity
 /// ramp 0.4×min(1, ai[0]/30) accumulates per step; each step rescales dir
 /// to 5.6 (the |x|+|y|<1 damp), and when step > ai[1] spawns FOUR dust of
@@ -5219,6 +5240,9 @@ mod tests {
             damage: 0,
             old_pos_ring: [Vec2::ZERO; TRAIL_RING_CAP],
             trail_len: crate::projectile::trail_cache_length(kind),
+            player_dev_name: None,
+            player_active: false,
+            player_center: Vec2::ZERO,
         }
     }
 
@@ -7816,10 +7840,18 @@ mod tests {
         drain(&[trail_snap(16)], &mut dust, &mut UnifiedRandom::new(7), &ctx(), &w);
         let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
         assert!(active.iter().filter(|d| d.dust_type == 15).count() >= 40);
+        assert!(
+            active.iter().filter(|d| d.dust_type == 15).all(|d| d.no_light && d.no_light_emittance),
+            ":72596/:72606/:72614 — arm 16 sets both noLight and noLightEmittance"
+        );
         let mut dust = DustPool::new();
         drain(&[trail_snap(34)], &mut dust, &mut UnifiedRandom::new(7), &ctx(), &w);
         let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
         assert!(active.iter().filter(|d| d.dust_type == 6).count() >= 40);
+        assert!(
+            active.iter().filter(|d| d.dust_type == 6).all(|d| d.no_light && d.no_light_emittance),
+            ":72694/:72705/:72711 — arm 34 sets both noLight and noLightEmittance"
+        );
     }
 
     /// The 932 fairy-queen weapon: the 10-step pos−vel×step trail (NOT the
@@ -7965,15 +7997,16 @@ mod tests {
         assert!(u.x > 0.0 && u.y > 0.0, "same direction");
     }
 
-    /// The full-ring trail arms (a08-024/025/026/027): 16/34 walk 30
-    /// entries, 1047 25 and 79 60 (`TrailCacheLength`), so a ring whose
+    /// The full-ring trail arms (a08-024/025/026/027): 931/1039 walk 20
+    /// entries (`TrailCacheLength`), 16/34 walk 30,
+    /// 1047 25 and 79 60 (`TrailCacheLength`), so a ring whose
     /// entries past index 10 are zero breaks at 10 while the full ring
     /// keeps walking — the extra entries each draw colour + count on the
     /// stream, so the RNG states differ and the dust count is not smaller.
     #[test]
     fn w4_g65_the_long_trail_rings() {
         let w = world();
-        for kind in [16u16, 34, 1047, 79] {
+        for kind in [931u16, 1039, 16, 34, 1047, 79] {
             let full = trail_snap(kind);
             let mut prefix = trail_snap(kind);
             for i in 10..prefix.trail_len {

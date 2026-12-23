@@ -139,6 +139,7 @@ fn try_use_life_crystal(app: &mut App, held: ItemSlot) -> bool {
     }
     // `:45310`: ApplyItemTime(sItem).
     app.item_time = use_time_secs(held);
+    app.item_time_max = app.item_time;
     // `:45311-45313`: both maxima +20, life +20 RAW (the use site does
     // not clamp — the next tick's `statLife > statLifeMax2` clamp owns
     // it). No 400-clamp on the add: a 390 cap would land 410, verbatim.
@@ -204,6 +205,7 @@ fn try_use_mana_crystal(app: &mut App, held: ItemSlot) -> bool {
     }
     // `:45278`: ApplyItemTime(sItem).
     app.item_time = use_time_secs(held);
+    app.item_time_max = app.item_time;
     // `:45279-45281`: both maxima +20, mana +20 RAW (no use-site clamp —
     // the next tick's `statMana > statManaMax2` clamp owns it, `:26000`).
     let (life_max, mana_max) = {
@@ -299,6 +301,7 @@ fn crystal_item_check(
             .map_or(0.0, |s| s.reuse_delay as f32 * TICK_SECS);
         // StartActualUse leaves itemTime 0 → the grant fires THIS tick.
         app.item_time = 0.0;
+        app.item_time_max = app.item_time;
         grant(app, held);
         app.mine_target = None;
         app.mine_timer = 0.0;
@@ -730,3 +733,4 @@ mod tests {
         );
     }
 }
+

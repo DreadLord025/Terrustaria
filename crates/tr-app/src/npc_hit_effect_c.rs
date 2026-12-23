@@ -6768,4 +6768,133 @@ mod tests {
             assert_eq!(dust_n, want_dust, "{kind:?}");
         }
     }
+
+    /// c12412/c12413 — `NPC.cs:84491-84559`: the 405/406 Stardust Cell death
+    /// arm. The 60-iteration type-229 ring draws the DEAD `NextDouble` +
+    /// `Next(24, 41)`, the `width / 4` box census (6 draws) and `Next(45, 91)`
+    /// only for i >= 30; 405 returns the split seam at `(int)Center.X,
+    /// (int)Bottom.Y`, 406 returns none, and neither spawns a gore.
+    #[test]
+    fn c12412_the_stardust_cell_death_ring_draws_sixty_and_splits_the_405() {
+        let w = air();
+        for (kind, empty_split, ty, anchor) in [
+            (NpcKind::StardustCellBig, false, 405, (122.0, 144.0)),
+            (NpcKind::StardustCellSmall, true, 406, (0.0, 0.0)),
+        ] {
+            let mut n = Npc::new(kind, 100.0, 100.0, 1, 0.0);
+            n.hp = 0;
+            n.scale = 1.0;
+            let mut gore = GorePool::new();
+            let mut dust = DustPool::new();
+            let mut rng = UnifiedRandom::new(419);
+            let out = hit_effect_c(
+                &mut n, ty, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w,
+            );
+            if empty_split {
+                assert_eq!(out.stardust_cell_split, None, "406 does not split");
+            } else {
+                assert_eq!(out.stardust_cell_split, Some(anchor), "405 split anchor");
+            }
+            assert_eq!(
+                gore.slots().iter().filter(|g| g.active).count(),
+                0,
+                "no gore in the 405/406 arm"
+            );
+            let live: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+            assert_eq!(live.len(), 60, "the 60-dust ring");
+            assert!(live
+                .iter()
+                .all(|d| d.dust_type == 229 && d.no_gravity && d.scale == 0.7));
+            // The twin: per iteration the dead NextDouble + Next(24, 41),
+            // the (w/4)*2 box census (6 draws), Next(45, 91) for i >= 30.
+            let step = (if ty == 405 { 44i32 } else { 22i32 }) / 4;
+            let mut twin = UnifiedRandom::new(419);
+            for i in 0..60u32 {
+                let _ = twin.next_double();
+                let _ = twin.next_range(24, 41);
+                let _px = twin.next_max(step * 2 - 4);
+                let _py = twin.next_max(step * 2 - 4);
+                let _vx = twin.next_range(-20, 21);
+                let _vy = twin.next_range(-20, 21);
+                let _row = twin.next_max(3);
+                let _scale = twin.next_range(-20, 21);
+                if i >= 30 {
+                    let _speed = twin.next_range(45, 91);
+                }
+            }
+            assert_eq!(rng.peek(), twin.peek(), "405/406 {ty} mirrors the C# draws");
+        }
+    }
+
+    /// c12414 — `NPC.cs:85340-85367`: the 371 Detonating Bubble death arm.
+    /// The 60-iteration type-212 ring draws the DEAD `NextDouble` +
+    /// `Next(24, 41)`, the 50x50 Centre-25 census (6 draws), `Next(45, 91)`
+    /// for i >= 30 and the `NextDouble` hue after it; every dust keeps
+    /// noGravity and scale 0.7.
+    #[test]
+    fn c12414_the_detonating_bubble_death_ring_draws_sixty() {
+        let w = air();
+        let mut n = Npc::new(NpcKind::DetonatingBubble, 100.0, 100.0, 1, 0.0);
+        n.hp = 0;
+        n.scale = 1.0;
+        let mut gore = GorePool::new();
+        let mut dust = DustPool::new();
+        let mut rng = UnifiedRandom::new(421);
+        hit_effect_c(&mut n, 371, 0.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
+        assert_eq!(gore.slots().iter().filter(|g| g.active).count(), 0);
+        let live: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(live.len(), 60, "the 60-dust type-212 burst");
+        assert!(
+            live.iter()
+                .all(|d| d.dust_type == 212 && d.no_gravity && d.scale == 0.7),
+            "type-212, noGravity, scale 0.7"
+        );
+        assert!(live.iter().all(|d| d.color != Color::default()), "the hsl+Lerp colour wrote");
+        // The twin: per iteration dead NextDouble + Next(24, 41), the 6-draw
+        // 50x50 census, Next(45, 91) for i >= 30, then the hue NextDouble.
+        let mut twin = UnifiedRandom::new(421);
+        for i in 0..60u32 {
+            let _ = twin.next_double();
+            let _ = twin.next_range(24, 41);
+            let _px = twin.next_max(46);
+            let _py = twin.next_max(46);
+            let _vx = twin.next_range(-20, 21);
+            let _vy = twin.next_range(-20, 21);
+            let _row = twin.next_max(3);
+            let _scale = twin.next_range(-20, 21);
+            if i >= 30 {
+                let _speed = twin.next_range(45, 91);
+            }
+            let _hue = twin.next_double();
+        }
+        assert_eq!(rng.peek(), twin.peek(), "the 371 death mirrors the C# draws");
+    }
+
+    /// c12416 — the witness with the REAL 551 kind (`DD2Betsy`,
+    /// `cs_id() == 551`): the gore lane's dust loop is gated off because the
+    /// death-dust lane owns 551 (`npc_death_dust::dust_lane_owns(551)`), so
+    /// `betsy_flipped_death` emits the 10 gores with ZERO dust. The
+    /// `NpcKind::Zombie` placeholder rows above stay for the gore geometry.
+    #[test]
+    fn c12416_the_betsy_flipped_death_is_gore_only_for_the_real_551_kind() {
+        let w = air();
+        let mut n = Npc::new(NpcKind::DD2Betsy, 100.0, 100.0, 1, 0.0);
+        n.hp = 0;
+        n.scale = 1.0;
+        n.sprite_dir = -1;
+        let mut gore = GorePool::new();
+        let mut dust = DustPool::new();
+        let mut rng = UnifiedRandom::new(431);
+        betsy_flipped_death(&n, &mut dust, &ctx(), &mut gore, &mut rng, &w, 1.0);
+        assert_eq!(
+            dust.slots().iter().filter(|d| d.active).count(),
+            0,
+            "the dust lane owns 551's 20-dust burst"
+        );
+        let types: Vec<i32> = gore.slots()[..10].iter().map(|g| g.gore_type).collect();
+        assert_eq!(
+            types,
+            vec![1079, 1080, 1080, 1081, 1082, 1083, 1084, 1085, 1085, 1086]
+        );
+    }
 }

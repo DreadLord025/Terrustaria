@@ -880,7 +880,7 @@ pub(crate) fn frost_mob_step(
         // every type except the snowMoon-gated 343/350, neither of which
         // is here), then the per-type velocity arm, then the movement
         // tail. The shared stuck/jump core stays S1-D-3p's scope — the
-        // port's collision jump (-6.2) is its documented stand-in.
+        // port's collision jump (-6.0) is its documented stand-in.
         FrostMobKind::Nutcracker | FrostMobKind::NutcrackerSpinning => {
             // `:57031-57034` — the 55% transform (netMode != 1 always).
             if let Some(new_type) = nutcracker_transform(kind, npc.hp, npc.max_hp) {

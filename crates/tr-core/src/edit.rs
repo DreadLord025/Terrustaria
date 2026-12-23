@@ -53,6 +53,7 @@ pub use kill::{
     kill_tile_legacy,
     kill_tile_sound, kill_tile_sound_with_rng, kill_tile_with_chests, pot_break_sound,
     solid_tile,
+    drop_precedes_cells,
     square_tile_frame_default, square_tile_frame_default_legacy, square_tile_frame_record,
     BulbSummonEvent, CellKillEvent, HerbEvent, KillSounds, ObjectDrop, PileLootEvent, PotEvent,
     SoundCue, TileKill, TreeDropEvent,

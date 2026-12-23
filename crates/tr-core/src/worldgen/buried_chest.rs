@@ -2,7 +2,7 @@
 //! core the chest passes ride: the down-scan for the solid floor, the
 //! shimmer/planter-bulb aborts, the 5×5 boulder/altar exclusion, the
 //! `flag15` style default, the family style dispatch, `PlaceChest`
-//! (`:58401-58434`) with the `NearOtherChests` exclusion (`Chest.cs:543`),
+//! (`:58401-58434`) with the `NearOtherChests` exclusion (`Chest.cs:539-553`),
 //! and the `trySlope` flatten/restore.
 //!
 //! W4-g44 salvage graft (research/87 §KEEP-3): this is d103's
@@ -128,7 +128,7 @@ fn is_locked_dungeon_biome_chest(chest_type: u16, style: i32) -> bool {
     }
 }
 
-/// `Chest.NearOtherChests` (`Chest.cs:543-557`): the 50×16 BasicChest
+/// `Chest.NearOtherChests` (`Chest.cs:539-553`): the 50×16 BasicChest
 /// scan around `(x, y)`.
 fn near_other_chests(world: &World, x: i32, y: i32) -> bool {
     for i in x - 25..x + 25 {
@@ -207,7 +207,7 @@ pub(crate) fn add_buried_chest(
     hell_items: &[u16],
     rng: &mut Rng,
 ) -> Option<BuriedChestPlace> {
-    let mut main_item = main_item;
+    let preset_main = main_item;
     let mut chest_tile_type = if chest_tile_type == 0 { 21 } else { chest_tile_type };
     // `:36300-36304` — the anniversary rarity denominator (`num = 15`; the
     // loot overrides use it for the getGoodWorld draws).
@@ -216,6 +216,9 @@ pub(crate) fn add_buried_chest(
         num *= 3;
     }
     for k in j..world.height - 10 {
+        // `mainItemInChest` is the parameter; each scan row re-reads it
+        // (`int num10 = 0; … if (mainItemInChest >= 0) num10 = mainItemInChest;`).
+        let mut main_item = preset_main;
         let mut num2: i32 = -1;
         let mut num3: i32 = -1;
         // `:36322-36329` — the shimmer / planter's-bulb aborts.
@@ -330,8 +333,8 @@ pub(crate) fn add_buried_chest(
             flag = true;
         }
         let mut flag14 = false;
-        // `:36023-36048` — the desert arm (flag3): the style/kind swap
-        // fires on the world-state probe; the main pick rides the hook.
+        // `:36439-36464` — the desert arm (flag3): the style/kind swap
+        // fires on the world-state probe; the main pick draws here.
         if (chest_tile_type == 467 && chest_style == 10)
             || ((chest_tile_type == 21 && chest_style == 42) & flag16)
             || (num10 == 0
@@ -344,19 +347,38 @@ pub(crate) fn add_buried_chest(
                 num9 = 42;
                 chest_tile_type = 21;
             }
-            // flag20 (`:36041`) — the hive-depth test; the dualDungeons
-            // alternation is unported (the module note). The main pick
-            // (SelectRandom + the getGoodWorld override) rides the hook.
-            let _flag20 = num7 > (hive_high * 3 + hive_low * 4) / 7;
+            // `:36449-36458` — flag20: the dualDungeons desert-loot
+            // alternation (`GenVars.CurrentDungeonGenVars.desertChestLootState`),
+            // else the hive-depth test.
+            let flag20 = if flags.dual_dungeons {
+                let state = world.desert_chest_loot_state;
+                world.desert_chest_loot_state = !state;
+                state
+            } else {
+                num7 > (hive_high * 3 + hive_low * 4) / 7
+            };
+            // `:36459` — `Utils.SelectRandom` (`choices[random.Next(len)]`):
+            // the shallow four, or the deep three when flag20 holds.
+            let table: &[u16] = if flag20 {
+                &DESERT_CHEST_DEEP
+            } else {
+                &DESERT_CHEST_SHALLOW
+            };
+            num10 = table[rng.range(0, table.len() as i32) as usize] as i32;
+            // `:36460-36463` — the getGoodWorld override.
+            if flags.get_good && rng.range(0, num) == 0 {
+                num10 = GET_GOOD_ITEM as i32;
+            }
+            main_item = num10 as u16;
         }
-        // `:36049-36063` — the notTheBees beach band (flag21): the honey
+        // `:36465-36479` — the notTheBees beach band (flag21): the honey
         // band under the ocean-side ice conversion, drawn before the ice arm
         // so a hit feeds the `| flag21` disjunct below.
         let mut flag21 = false;
         if flags.not_the_bees && !flags.remix && !flags.dont_starve {
             let num12 = world.lava_line + rng.range(0, 5);
             let num13 = world_surface as i32 + rng.range(-2, 3) + 35;
-            // `:36054` — the C# computes and discards `(num12 + num13) / 2`.
+            // `:36470` — the C# computes and discards `(num12 + num13) / 2`.
             if num7 > num13
                 && num7 <= num12
                 && (i < BEACH_DISTANCE + 180 - rng.range(-2, 3)
@@ -364,11 +386,11 @@ pub(crate) fn add_buried_chest(
             {
                 flag21 = true;
             }
-            // `:36059-36062` — `SkipOnDualDungeons(i, num7)` clears the flag;
-            // the dual-dungeons probe is unported (the module note) and draws
-            // no RNG.
+            // `:36475-36478` — `SkipOnDualDungeons(i, num7)` clears the flag;
+            // the probe needs the dungeon pass's `DualDungeonSetup` + tile
+            // sets (not carried here) and draws no RNG.
         }
-        // `:36064-36088` — the ice arm (flag2).
+        // `:36480-36504` — the ice arm (flag2).
         let floor_kind = world.tile(i, k).map_or(0, |t| t.kind);
         if (chest_tile_type == 21 && chest_style == 11)
             || (chest_tile_type == 467 && chest_style == 24)
@@ -383,12 +405,26 @@ pub(crate) fn add_buried_chest(
             if flag17 && chest_tile_type == 21 && chest_style == 34 {
                 num9 = 34;
             }
-            // The main pick + the remix swap + the 1/20 override ride the hook.
+            // `:36491` — `Utils.SelectRandom` over the seven-item table.
+            num10 = ICE_CHEST[rng.range(0, ICE_CHEST.len() as i32) as usize] as i32;
+            // `:36492-36495` — the remix SnowballCannon 1319 → IceBow 725 swap.
+            if flags.remix && num10 == 1319 {
+                num10 = 725;
+            }
+            // `:36496-36499` — the 1/20 Extractinator 997 override.
+            if rng.range(0, 20) == 0 {
+                num10 = 997;
+            }
+            // `:36500-36503` — the getGoodWorld override.
+            if flags.get_good && rng.range(0, num) == 0 {
+                num10 = GET_GOOD_ITEM as i32;
+            }
+            main_item = num10 as u16;
         }
-        // `:36089-36114` — the jungle arm (flag4).
+        // `:36505-36530` — the jungle arm (flag4).
         if (chest_tile_type == 21
             && (chest_style == 10
-                || ((chest_style == 8 || chest_style == 29) && false /* dualDungeons */)
+                || ((chest_style == 8 || chest_style == 29) && flags.dual_dungeons)
                 || ((chest_style == 29) & flag18)))
             || ((chest_tile_type == 467 && chest_style == 11) & flag18)
             || num10 == 211
@@ -409,7 +445,7 @@ pub(crate) fn add_buried_chest(
                 }
             }
         }
-        // `:36115-36125` — the hell arm (flag8/flag14): the main item is
+        // `:36531-36541` — the hell arm (flag8/flag14): the main item is
         // the shuffled table's current entry (`:36534`, the counter advances
         // on success below); the getGoodWorld override rides the hook.
         if chest_tile_type == 21 && (chest_style == 4 || (num7 > world.height - 205 && num10 == 0))
@@ -436,11 +472,11 @@ pub(crate) fn add_buried_chest(
                 flag = true;
             }
         }
-        // `:36163-36171` — the dungeon / locked-biome flags (flag9/flag10)
+        // `:36579-36587` — the dungeon / locked-biome flags (flag9/flag10)
         // gate loot only (the hook's ctx.dungeon probe).
         let _flag9 = (chest_tile_type == 21 && num9 != 0 && is_dungeon(world, i, k, world_surface))
             || is_locked_dungeon_biome_chest(chest_tile_type, num9);
-        // `:36176-36196` — the sky/water arm (flag12): the remix evil swap.
+        // `:36592-36611` — the sky/water arm (flag12): the remix evil swap.
         // THE island-house arm — style 13 or the cycle's 159/65/158/2219
         // mains read true here; the plain remix world retypes the chest
         // to the evil flavour (crimson 43 wood / corrupt 3 mahogany).
@@ -460,19 +496,19 @@ pub(crate) fn add_buried_chest(
                 }
             }
         }
-        // `:36197-36200` — the 939 water override (num10 == 0 only).
+        // `:36613-36616` — the 939 water override (num10 == 0 only).
         if (num10 == 939 || (chest_tile_type == 21 && num9 == 15) || (chest_tile_type == 467 && num9 == 2))
             && num10 == 0
         {
             num10 = 939;
         }
-        // `:36201-36205` — the noTraps gold→mahogany swap (a placement draw).
+        // `:36617-36621` — the noTraps gold→mahogany swap (a placement draw).
         if flags.no_traps && num9 == 1 && chest_tile_type == 21 && (!flags.remix || rng.range(0, 3) == 0)
         {
             num9 = 4;
             chest_tile_type = 467;
         }
-        let _ = num; // the getGoodWorld denominator — the hook's overrides
+        let _ = num; // the getGoodWorld denominator (also used above for desert/ice)
         // `:36622` — PlaceChest(i-1, num7-1): the boulder-under veto, the
         // NearOtherChests exclusion, the 2×2 place. `(ax, ay)` is the
         // TOP-left row; the C# `y` is the bottom row (`ay + 1`),
@@ -490,7 +526,7 @@ pub(crate) fn add_buried_chest(
             }
         }
         if placed {
-            // `:36210-36217` — the hell counter advance.
+            // `:36626-36633` — the hell counter advance.
             if flag14 {
                 *gv_hell += 1;
                 if *gv_hell >= hell_items.len() {
@@ -507,7 +543,7 @@ pub(crate) fn add_buried_chest(
                 main_item,
             });
         }
-        // `:37554-37564` — the trySlope restore on failure.
+        // `:37970-37980` — the trySlope restore on failure.
         if try_slope {
             if num2 > -1 {
                 if let Some(t) = world.tile_mut(i - 1, k) {
@@ -727,7 +763,7 @@ mod tests {
 
     #[test]
     fn buried_chest_larva_column_aborts() {
-        // `:35910-35913` — the plantera bulb 231 anywhere in the scan
+        // `:36326-36329` — the plantera bulb 231 anywhere in the scan
         // column refuses the chest (the d104 veto, now inside the core).
         let mut world = pocket_world();
         let i = world.index(50, 61);
@@ -772,7 +808,7 @@ mod tests {
 
     #[test]
     fn buried_chest_altar_exclusion_aborts() {
-        // `:35954` — the demon altar 26 / Lihzahrd altar 237 twins of the
+        // `:36370` — the demon altar 26 / Lihzahrd altar 237 twins of the
         // boulder veto (the d104 slice's second arm, inside the core).
         // The fluff-100 gate needs the deep pocket (the boulder test's).
         for altar in [26u16, 237] {
@@ -832,7 +868,7 @@ mod tests {
 
     #[test]
     fn the_remix_sky_arm_retypes_the_chest_to_the_evil_flavour() {
-        // `:36176-36194` — style 13 + the 159 main on a plain remix world:
+        // `:36592-36611` — style 13 + the 159 main on a plain remix world:
         // crimson keeps the wood chest at style 43, corruption takes the
         // mahogany 467 at style 3. The drunk half-split picks by anchor x.
         for (crimson, kind, style) in [(true, 21u16, 43i32), (false, 467, 3)] {
@@ -863,9 +899,9 @@ mod tests {
     }
 
     /// W4-g44 biome-closeout (desert boundary witness, WRITTEN NOT RUN):
-    /// the desert dispatch arm (`:36023-36048`) — a plain main-0 chest over
+    /// the desert dispatch arm (`:36439-36464`) — a plain main-0 chest over
     /// a floor inside the underground-desert band retypes to the locked
-    /// desert chest 467 style 10. `IsUndergroundDesert` (`:35755-35781`)
+    /// desert chest 467 style 10. `IsUndergroundDesert` (`:36171-36197`)
     /// is the wall-187/216 probe g40's hive paints (`DesertHive.Place`
     /// WALL_SANDSTONE 187 / WALL_HARDENED_SAND 216), NOT a GenVars read —
     /// the g40 entrance/hive residual moves the wall geometry, never this
@@ -916,7 +952,7 @@ mod tests {
         let p3 = p3.unwrap();
         assert_eq!((p3.kind, p3.style), (21, 1));
         // The band gates refuse the arm: the floor above worldSurface
-        // (`:35757`, the first gate) keeps the wood default even with the
+        // (`:36173`, the first gate) keeps the wood default even with the
         // wall present.
         let mut world4 = desert_pocket();
         let w4 = world4.index(402, 66);

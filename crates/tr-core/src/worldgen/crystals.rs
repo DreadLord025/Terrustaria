@@ -3,18 +3,21 @@
 //! crystals (12) on cave floors below the surface band, plus the mana
 //! crystals (639) of the errorWorld/noSurface arm.
 //!
-//! Deviations: the `errorWorld` shuffle (`DoErrorWorldShuffleBlocks`,
-//! `:16867`) and the `NotTheBees()` transform (`:16875`) are unported seed
-//! transforms (the port's other pass heads skip them the same way); the
-//! `Main.starGame` multiplier (`:16883`) is an unported mode; the
+//! Deviations: the `Main.starGame` multiplier (`:16883`, repeated at `:16927`)
+//! is an unported runtime mode (the port-wide `starGame` deferral: `starsHit`
+//! is 0 during worldgen so `starGameMath(0.2)` returns 1.0); the
 //! `tileSolid[225] = false` boot-table toggle (`:16958`) is not modelled —
 //! the port's boot table stands (the `mini_biomes.rs::solid_tile2` deferral
 //! precedent). The For the Worthy `Main.tileSolid[56] = false` toggle
 //! (`:16869-16872`, restored at MicroBiomes `:21072-21075`) IS modelled where
 //! this pass reads it: `add_crystal` treats obsidian (56) as non-solid in the
-//! floor/support scans under `SeedFlags::FOR_THE_WORTHY`. The rest of the
-//! pass window (downstream passes up to MicroBiomes) is per-pass state in
-//! their own modules.
+//! floor/support scans under `SeedFlags::FOR_THE_WORTHY`, and the pass-head
+//! `NotTheBees()` call uses `not_the_bees::not_the_bees_obsidian_non_solid`
+//! (`pipeline.rs::step_life_crystals`). The `errorWorld` shuffle
+//! (`DoErrorWorldShuffleBlocks`, `:16865-16867`) is invoked at the pass head
+//! in `pipeline.rs::step_life_crystals`; the rest of the pass window
+//! (downstream passes up to MicroBiomes) is per-pass state in their own
+//! modules.
 //! The skyblock sparsity arm IS carried: `AddLifeCrystal`/`AddManaCrystal`
 //! reject a site within 50 tiles of an existing crystal (`:32245`/`:32314`)
 //! and the retry budget is 10 (`:16887-16891`).
@@ -190,10 +193,11 @@ fn crystal_loop(
 
 /// The `Life Crystals` pass (`WorldGen.cs:16861-16960`). The skyblock gate
 /// and the unported seed transforms live in the step adapter / module note.
-/// Sub-vanilla size guard (the mining-explosives convention): the x band
-/// needs > 80 wide, the classic y band needs height − 300 above its floor,
-/// and a remix world's redraw band needs height − 400 above the surface —
-/// the C# `Next` throws otherwise; the port skips before any draw.
+/// Sub-vanilla size guard (the mining-explosives convention): the C# `Next`
+/// only faults when min > max, so ONLY inverted bands are skipped before any
+/// draw (`width < 80`, `height − 300 < band_lo`, remix
+/// `height − 400 < surface`); an equal band is a legal `Next(min, min)` that
+/// draws one sample and returns min.
 pub(crate) fn pass_life_crystals(
     world: &mut World,
     world_surface: f64,
@@ -205,9 +209,9 @@ pub(crate) fn pass_life_crystals(
     rng: &mut Rng,
 ) {
     let band_lo = ((world_surface * 2.0 + rock_layer) as i32) / 3;
-    if world.width <= OFF_LIMIT_BORDER_TILES * 2
-        || world.height - 300 <= band_lo
-        || (remix && world.height - 400 <= world_surface as i32)
+    if world.width < OFF_LIMIT_BORDER_TILES * 2
+        || world.height - 300 < band_lo
+        || (remix && world.height - 400 < world_surface as i32)
     {
         return;
     }
@@ -308,6 +312,17 @@ mod tests {
         let mut rng = Rng(0x5EED);
         pass_life_crystals(&mut world, 20.0, 50.0, false, false, false, false, &mut rng);
         assert_eq!(rng.0, Rng(0x5EED).0, "the size guard draws nothing");
+    }
+
+    /// c30173/c30175/c30176: `width == 80` gives C# `Next(40, 40)` — a legal
+    /// empty band that consumes one Sample and returns 40, so the loop runs
+    /// and draws; only `width < 80` (min > max, C# throws) skips.
+    #[test]
+    fn life_crystals_width_80_still_draws() {
+        let mut world = World::new("edge80".into(), 80, 1000);
+        let mut rng = Rng(0x5EED);
+        pass_life_crystals(&mut world, 20.0, 100.0, false, false, false, false, &mut rng);
+        assert_ne!(rng.0, Rng(0x5EED).0, "width 80 is a legal C# band and consumes draws");
     }
 
     #[test]

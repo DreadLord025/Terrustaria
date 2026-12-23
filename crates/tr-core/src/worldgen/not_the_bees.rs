@@ -38,10 +38,10 @@
 //!   passes its own `Rng` and the tree draws land on the same
 //!   `pass_rng("FinishNotTheBees")` sequence as the C# `genRand`
 //!   (`WorldGen.cs:4445`, `Main.rand`). No bridge and no extra draw.
-//! - **The dungeon side is fixed Right** (M5-BIOME, `pipeline.rs:294`): the
-//!   `dungeonSide <= Left` arms read false, `>= Right` read true.
-//!   `OverGrownDungeon`'s two anchor draws both run (the C# draws the Left
-//!   anchor then overwrites it on Right).
+//! - **The dungeon side is `gv.dungeon_side_left`** (M5-BIOME): the
+//!   `dungeonSide <= Left` arms read the drawn side, `>= Right` its opposite;
+//!   `OverGrownDungeon`'s Right anchor draw/overwrite runs only on a Right
+//!   dungeon (`WorldGen.cs:24241-24245`).
 //! - **Sub-vanilla band guards**: the remover search bands and the
 //!   `OverGrownDungeon` anchors collapse on tiny worlds (the C# throws); the
 //!   port skips an inverted band before any draw (the `mini_biomes.rs`
@@ -198,11 +198,17 @@ fn solid_tile2(world: &World, x: i32, y: i32, bubble_solid: bool) -> bool {
 
 /// `WorldGen.SolidOrSlopedTile` (`:69985-70010`, includePlatforms=false) —
 /// active, tileSolid, !tileSolidTop, !inActive (no slope/half-brick veto).
-/// Used by `NotTheBees` (boot state, 379 solid).
-fn solid_or_sloped(world: &World, x: i32, y: i32) -> bool {
-    world
-        .tile(x, y)
-        .is_some_and(|t| t.active() && td::TILE_SOLID.has(t.kind) && !td::TILE_SOLID_TOP.has(t.kind) && !t.inactive())
+/// Used by `NotTheBees` (boot state, 379 solid). `obsidian_non_solid` models
+/// the For-the-Worthy `Main.tileSolid[56] = false` window (`WorldGen.cs:16869-16872`)
+/// that is active for the LifeCrystals pass-head call only.
+fn solid_or_sloped(world: &World, x: i32, y: i32, obsidian_non_solid: bool) -> bool {
+    world.tile(x, y).is_some_and(|t| {
+        t.active()
+            && td::TILE_SOLID.has(t.kind)
+            && !(obsidian_non_solid && t.kind == 56)
+            && !td::TILE_SOLID_TOP.has(t.kind)
+            && !t.inactive()
+    })
 }
 
 /// The `allDungeons: true` membership sets the dual-dungeon skip reads
@@ -641,6 +647,29 @@ fn centre_strip_arm(world: &mut World, rng: &mut Rng, i: i32, j: i32, flags: See
 /// `WorldGen.NotTheBees` (`WorldGen.cs:25107-25360`): the hive-cluster world
 /// conversion. Draws exclusively on `pass_rng("NotTheBees")`.
 pub(crate) fn not_the_bees(world: &mut World, gv: &GenVars, rng: &mut Rng, opts: &GenOptions) {
+    not_the_bees_with(world, gv, rng, opts, false);
+}
+
+/// `NotTheBees` under the For-the-Worthy `Main.tileSolid[56] = false` window
+/// (`WorldGen.cs:16869-16876`): obsidian reads non-solid for the pass-head
+/// call from the LifeCrystals pass only (C# restores 56 at `:21429` before
+/// the later `Finish()` call, which uses plain [`not_the_bees`]).
+pub(crate) fn not_the_bees_obsidian_non_solid(
+    world: &mut World,
+    gv: &GenVars,
+    rng: &mut Rng,
+    opts: &GenOptions,
+) {
+    not_the_bees_with(world, gv, rng, opts, true);
+}
+
+fn not_the_bees_with(
+    world: &mut World,
+    gv: &GenVars,
+    rng: &mut Rng,
+    opts: &GenOptions,
+    obsidian_non_solid: bool,
+) {
     let flags = opts.flags;
     if flags.contains(SeedFlags::SKYBLOCK) || !flags.contains(SeedFlags::NOT_THE_BEES) {
         return;
@@ -664,7 +693,7 @@ pub(crate) fn not_the_bees(world: &mut World, gv: &GenVars, rng: &mut Rng, opts:
         for j in 5..height - 180 {
             not_the_bees_cell(
                 world, gv, rng, i, j, num, num2, lava_line, flags, remix, tenth, dst, drunk, dual,
-                dual_sets.as_ref(),
+                dual_sets.as_ref(), obsidian_non_solid,
             );
         }
     }
@@ -688,6 +717,7 @@ fn not_the_bees_cell(
     drunk: bool,
     dual: bool,
     dual_sets: Option<&DungeonTileSets>,
+    obsidian_non_solid: bool,
 ) {
     let width = world.width;
     let height = world.height;
@@ -751,7 +781,7 @@ fn not_the_bees_cell(
         || remix
         || !matches!(kind, 1 | 147 | 161 | 30 | 321 | 158 | 190 | 162);
     if !skip_dual
-        && (solid_or_sloped(world, i, j) || (active_at(world, i, j) && td::SET_CRACKED_BRICKS.has(kind)))
+        && (solid_or_sloped(world, i, j, obsidian_non_solid) || (active_at(world, i, j) && td::SET_CRACKED_BRICKS.has(kind)))
         && dst_ok
         && !td::SET_ORE.has(kind)
         && !matches!(kind, 368 | 367 | 123 | 40 | 379)
@@ -1278,17 +1308,18 @@ fn place_tile_jungle_plant(world: &mut World, rng: &mut Rng, i: i32, j: i32) {
         flag2 = false;
     }
     // `PlaceTile`'s free-cell `Clear(Tile | TilePaint | Slope)`
-    // (`:60070-60073`): the inactive target's kind/frames/paint/slope reset;
-    // the wall, liquid and wiring survive.
-    if let Some(t) = world.tile_mut(i, j) {
-        if !t.active() {
+    // (`:60070-60073`): the inactive target's kind/frames/paint/Glow/Echo/
+    // slope/halfBrick reset; the wall, liquid and wiring survive.
+    if world.tile(i, j).is_some_and(|t| !t.active()) {
+        if let Some(t) = world.tile_mut(i, j) {
             t.kind = 0;
             t.frame_x = 0;
             t.frame_y = 0;
             t.set_paint(0);
             t.set_slope(0);
-            t.flags &= !FLAG_HALF_BRICK;
+            t.flags &= !(FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT);
         }
+        world.set_invisible_block(i, j, false);
     }
     // `:60186-60224`: the else-if chain (the left roll of every `&` runs).
     if rng.range(0, 16) == 0 && j as f64 > world.world_surface && !flag {
@@ -1332,15 +1363,19 @@ fn place_tile_jungle_plant(world: &mut World, rng: &mut Rng, i: i32, j: i32) {
 /// `WorldGen.OverGrownDungeon` (`WorldGen.cs:23971-24035`): per-column, a
 /// random dungeon-wall anchor grows jungle grass over the NON-enclosed dungeon
 /// bricks (an open cell above), with a tree/jungle-plant above and a 1-in-3
-/// vine cascade below. The port's dungeon side is fixed Right, so the Left
-/// anchor draw is overwritten (both draws run, the C# order). Runs after the
-/// `tileSolid[379]` restore (`dual` is `SecretSeed.dualDungeons.Enabled`).
-fn over_grown_dungeon(world: &mut World, rng: &mut Rng, dual: bool) {
+/// vine cascade below. The Left anchor draw always runs; the Right anchor
+/// draw/overwrite runs only when the dungeon is on the Right
+/// (`WorldGen.cs:24241-24245`). Runs after the `tileSolid[379]` restore
+/// (`dual` is `SecretSeed.dualDungeons.Enabled`).
+fn over_grown_dungeon(world: &mut World, rng: &mut Rng, dual: bool, dungeon_side_left: bool) {
     let (width, height) = (world.width, world.height);
     for _ in 0..width {
-        // `:23976-23980` — the Left anchor draw, then the Right overwrite.
+        // `:24241-24245` — the Left anchor draw, then the Right overwrite
+        // only on a Right dungeon.
         let mut num = rng.range(50, width / 2);
-        num = rng.range(width / 2, width - 50);
+        if !dungeon_side_left {
+            num = rng.range(width / 2, width - 50);
+        }
         let num2 = rng.range(50, height - 50);
         if !WALL_DUNGEON.contains(&wall_at(world, num, num2)) {
             continue;
@@ -1498,7 +1533,7 @@ pub(crate) fn finish_not_the_bees(world: &mut World, gv: &GenVars, rng: &mut Rng
     // `:25792` — tileSolid[379] = true (the boot table already carries it).
     // `:25793-25796` - OverGrownDungeon (!remix).
     if !remix {
-        over_grown_dungeon(world, rng, dual);
+        over_grown_dungeon(world, rng, dual, gv.dungeon_side_left);
     }
 }
 
@@ -2099,5 +2134,74 @@ mod tests {
         w.tiles[j].set_liquid_kind(LiquidKind::Shimmer);
         clear_lava(&mut w, 6, 10);
         assert_eq!(w.tiles[j].liquid_kind(), LiquidKind::Honey, "shimmer -> honey");
+    }
+
+    /// Clusters c31051/c31052/c31053/c31054: `PlaceTile`'s pre-dispatch
+    /// `Clear(Tile | TilePaint | Slope)` (`WorldGen.cs:60070-60073`) also
+    /// clears the Glow/Echo coatings (`Tile.ClearBlockPaintAndCoating`,
+    /// `Tile.cs:904-909`) on an inactive target.
+    #[test]
+    fn place_tile_jungle_plant_free_cell_clears_glow_and_echo_coatings() {
+        let mut w = air(40, 80, 20.0, 20.0);
+        put(&mut w, 10, 31, TILE_JUNGLE_GRASS);
+        {
+            let t = w.tile_mut(10, 30).unwrap();
+            t.kind = TILE_DIRT;
+            t.frame_x = 18;
+            t.frame_y = 18;
+            t.set_paint(7);
+            t.set_slope(2);
+            t.flags |= crate::tile::FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT;
+        }
+        w.set_invisible_block(10, 30, true);
+        place_tile_jungle_plant(&mut w, &mut Rng(9), 10, 30);
+        let t = w.tile(10, 30).unwrap();
+        assert_eq!(t.paint(), 0, "paint cleared");
+        assert_eq!(t.slope(), 0, "slope cleared");
+        assert!(!t.half_brick(), "half-brick cleared");
+        assert!(!t.fullbright_block(), "Glow coating cleared");
+        assert!(!w.invisible_block(10, 30), "Echo coating cleared");
+    }
+
+    /// Clusters c31056/c31057: `OverGrownDungeon` draws the Left anchor
+    /// `Next(50, width/2)` every column, and the Right anchor
+    /// `Next(width/2, width-50)` only when the dungeon is on the Right
+    /// (`WorldGen.cs:24241-24245`).
+    #[test]
+    fn over_grown_dungeon_guards_the_right_anchor_draw_by_side() {
+        let (w0, h0) = (200i32, 200i32);
+        // Empty walls: only the anchor and row draws run.
+        for left in [true, false] {
+            let mut w = air(w0, h0, 20.0, 30.0);
+            let mut rng = Rng(5);
+            over_grown_dungeon(&mut w, &mut rng, false, left);
+            let mut replay = Rng(5);
+            for _ in 0..w0 {
+                let _ = replay.range(50, w0 / 2);
+                if !left {
+                    let _ = replay.range(w0 / 2, w0 - 50);
+                }
+                let _ = replay.range(50, h0 - 50);
+            }
+            assert_eq!(rng.0, replay.0, "left={left}: anchor draw ledger");
+        }
+
+        // A Left dungeon anchors in the Left half: every column hits the wall
+        // and draws `num3 = Next(5, 16)`.
+        let mut w = air(w0, h0, 20.0, 30.0);
+        for x in 0..w0 / 2 {
+            for y in 0..h0 {
+                wall(&mut w, x, y, WALL_DUNGEON[0]);
+            }
+        }
+        let mut rng = Rng(5);
+        over_grown_dungeon(&mut w, &mut rng, false, true);
+        let mut replay = Rng(5);
+        for _ in 0..w0 {
+            let _ = replay.range(50, w0 / 2);
+            let _ = replay.range(50, h0 - 50);
+            let _ = replay.range(5, 16);
+        }
+        assert_eq!(rng.0, replay.0, "a Left dungeon scans the Left anchor");
     }
 }

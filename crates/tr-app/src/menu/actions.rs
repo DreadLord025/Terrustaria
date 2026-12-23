@@ -3,7 +3,7 @@
 //! extracted from `menu.rs`).
 
 use super::pages::{
-    cycle_previous, default_keybinds, default_map_binds, port_is_valid,
+    cycle_previous, default_keybinds, default_map_binds, parse_port, port_is_valid,
     MINIMAP_FRAME_KEYS, RESOURCE_SET_KEYS,
 };
 use super::{Menu, Page, MAX_ITEMS};
@@ -49,6 +49,18 @@ pub enum Action {
     /// world select (`:66234-66238`) and `UIWorldListItem.PlayGame`'s
     /// password park (`UIWorldListItem.cs:368-375`).
     HostAndPlay,
+    /// menuMode 131 Back / `flag5` (`Main.cs:52333-52338`): `PlaySound(11)`
+    /// + `menuMode = 1` (OpenCharacterSelectUI — the character select).
+    CharSelect,
+    /// menuMode 30 Back / `flag5` (`Main.cs:50061-50065` -> `ExitServerPasswordMenu`
+    /// `Main.cs:53419-53430`): SILENT; `Netplay.ServerPassword = ""`;
+    /// `menuMode = 889` when `SocialAPI.Network != null`, else `menuMode = 6`
+    /// (GoToWorldSelect). The port has no Steam network -> the mode-6 branch:
+    /// the App opens `FrontScreen::WorldSelect`.
+    ExitServerPassword,
+    /// menuMode 889 Back (`Main.cs:50149-50152`): `PlaySound(11)` +
+    /// `menuMode = 6` (GoToWorldSelect) — the App opens `FrontScreen::WorldSelect`.
+    OpenWorldSelect,
     /// menuMode 111 row 0 (`Main.cs:51547-51563`): the resolution row's
     /// click. The row shows `PendingResolutionWidth/Height` and advances the
     /// pending pair through the adapter's `displayWidth[]`/`displayHeight[]`
@@ -187,13 +199,14 @@ impl Menu {
             Page::Parallax | Page::Resolution | Page::Effects => Some(Page::Video),
             Page::CursorColor | Page::BorderColor => Some(Page::Cursor),
             Page::LanguageInitial => None, // the first-launch picker has no Back
-            Page::JoinIp | Page::HostPassword | Page::ServerSettings => Some(Page::Multiplayer),
-            Page::JoinPort => Some(Page::JoinIp),
-            // The password screen's visible Back row returns to the port
-            // screen (`pages.rs` — the documented plan deviation from
-            // vanilla's `CanceledGivingServerPassword`, `Main.cs:53337-53343`),
-            // so Escape must walk to the same page the row names.
-            Page::JoinPassword => Some(Page::JoinIp),
+            Page::JoinIp => Some(Page::Multiplayer),
+            // 131/30/31/889 Back targets are explicit actions in `Menu::key`
+            // (not plain page walks in 1.4.6.2): `Action::CharSelect` (mode 1),
+            // `Action::ExitServerPassword` (`:53419-53430`),
+            // `Action::CancelConnect` (`CanceledGivingServerPassword`,
+            // `:53337-53343`), `Action::OpenWorldSelect` (mode 6).
+            Page::JoinPort | Page::HostPassword | Page::JoinPassword
+            | Page::ServerSettings => None,
             // The confirms have no Back row and no parent: their nav happens
             // through the Yes/No actions, Escape included — vanilla's
             // gamepad Back (`flag5`) ORs into the No branch
@@ -276,23 +289,10 @@ impl Menu {
                 // the same id in `submit_join_ip`.
                 let ip_submit = self.page == Page::JoinIp && *page == Page::JoinPort;
                 let back = Self::parent(self.page) == Some(*page);
-                let accept = self.page == Page::JoinPort && *page == Page::JoinPassword;
-                // W4-g23 union fix — the JoinPassword Back row targets
-                // `Page::JoinIp` (`pages.rs`, the documented plan deviation;
-                // g22's tuple named `JoinPort`, which no row produces). The
-                // cue is `CanceledGivingServerPassword`'s 11 (`:51952`,
-                // `:48592-48596`) either way.
-                let password_back = matches!(
-                    (self.page, *page),
-                    (Page::JoinIp, Page::Multiplayer)
-                        | (Page::JoinPort, Page::JoinIp)
-                        | (Page::JoinPassword, Page::JoinIp)
-                );
-                // The host-password Back (`ExitServerPasswordMenu`,
-                // `:53419-53430`) plays NOTHING; the port's Back row targets
-                // the multiplayer page (deviation) and stays silent.
-                let host_password_back =
-                    self.page == Page::HostPassword && *page == Page::Multiplayer;
+                // The IP Back row (`OpenMPLobbyUI()`, `Main.cs:52182-52187`)
+                // plays 11: it is `parent == Multiplayer` (the lobby stand-in),
+                // so `back` covers it.
+                let password_back = matches!((self.page, *page), (Page::JoinIp, Page::Multiplayer));
                 // W4-g23 union — the two Video-page forward opens that play
                 // the CLOSE cue in vanilla: Parallax (`:50002`) and Effects
                 // (`:50075`), the `:49741` Volume quirk's twins the g22
@@ -302,8 +302,6 @@ impl Menu {
                         && matches!(*page, Page::Parallax | Page::Effects));
                 self.pending_cue = if ip_submit {
                     Some("Menu_Tick") // sound 12, `:52059`
-                } else if accept || host_password_back {
-                    None
                 } else if back || password_back || close_quirk {
                     Some("Menu_Close") // sound 11
                 } else {
@@ -342,6 +340,22 @@ impl Menu {
                 }
                 Action::Join { addr, password } => {
                     Action::Join { addr: addr.clone(), password: password.clone() }
+                }
+                // `Main.cs:52333-52338` (menuMode 131 Back): 11 + menuMode = 1.
+                Action::CharSelect => {
+                    self.pending_cue = Some("Menu_Close"); // `:52336` sound 11
+                    Action::CharSelect
+                }
+                // `ExitServerPasswordMenu` (`Main.cs:53419-53430`): SILENT,
+                // clears `Netplay.ServerPassword`; Steam 889 else menuMode 6.
+                Action::ExitServerPassword => {
+                    self.server_password.clear(); // `:53429`
+                    Action::ExitServerPassword
+                }
+                // `Main.cs:50149-50152` (menuMode 889 Back): 11 + menuMode 6.
+                Action::OpenWorldSelect => {
+                    self.pending_cue = Some("Menu_Close"); // `:50151` sound 11
+                    Action::OpenWorldSelect
                 }
                 Action::None => Action::None,
                 // The confirm pages' rows: the App resolves the page against
@@ -417,7 +431,15 @@ impl Menu {
                 }
                 // No row carries it — the connecting-overlay guard above
                 // `activate` produces it (W4-g22 DOC-SWEEP).
-                Action::CancelConnect => Action::CancelConnect,
+                // `CanceledGivingServerPassword` (`Main.cs:53337-53343`): the
+                // menuMode 31 Back row — 11 (`:53339`) + menuMode 0 + disconnect
+                // + clear the password. The App's `cancel_connect` does the
+                // state change.
+                Action::CancelConnect => {
+                    self.pending_cue = Some("Menu_Close");
+                    self.join_password.clear();
+                    Action::CancelConnect
+                }
                 // W4-g22 DOC-SWEEP — menuMode 200's Load Backup
                 // (`Main.cs:48837-48853`): the cue is per-branch (10 when
                 // the `.bak` exists, 11 when it does not) and the App
@@ -819,6 +841,35 @@ impl Menu {
                 if matches!(self.page, Page::LoadFailedBackup | Page::LoadFailedNoBackup) {
                     return self.activate(2);
                 }
+                // The 1.4.6.2 Back/Escape targets that are NOT plain page
+                // walks (`flag5` ORs into each screen's Back row):
+                match self.page {
+                    // `Main.cs:52333-52338`: 11 + menuMode = 1 (char select).
+                    Page::JoinPort => {
+                        self.pending_cue = Some("Menu_Close");
+                        return Action::CharSelect;
+                    }
+                    // `Main.cs:49938-49942` -> `CanceledGivingServerPassword`
+                    // (`:53337-53343`): 11 + menuMode 0 + disconnect + clear.
+                    Page::JoinPassword => {
+                        self.pending_cue = Some("Menu_Close");
+                        self.join_password.clear();
+                        return Action::CancelConnect;
+                    }
+                    // `Main.cs:50061-50065` -> `ExitServerPasswordMenu`
+                    // (`:53419-53430`): SILENT; clears the password; Steam 889,
+                    // else menuMode 6 (world select — the port has no Steam).
+                    Page::HostPassword => {
+                        self.server_password.clear();
+                        return Action::ExitServerPassword;
+                    }
+                    // `Main.cs:50149-50152`: 11 + menuMode 6 (world select).
+                    Page::ServerSettings => {
+                        self.pending_cue = Some("Menu_Close");
+                        return Action::OpenWorldSelect;
+                    }
+                    _ => {}
+                }
                 if let Some(parent) = Self::parent(self.page) {
                     // W4-g22 — Escape stands in for the gamepad Back
                     // (`flag5`, `Main.cs:48439`): every Back arm it ORs into
@@ -869,10 +920,18 @@ impl Menu {
                         return Action::None;
                     }
                     Page::JoinPort => {
-                        if port_is_valid(&self.get_port) {
-                            self.nav_to(Page::JoinPassword);
-                        }
-                        return Action::None;
+                        // `Main.cs:52339-52342` (`!array2[2] && inputTextEnter`)
+                        // -> `OnSubmitServerPort` (`:53446-53455`): connect at
+                        // once (menuMode 14), no PlaySound; the parsed port is
+                        // the one the address carries.
+                        self.pending_cue = None;
+                        return match parse_port(&self.get_port) {
+                            Some(port) => Action::Join {
+                                addr: format!("{}:{}", self.get_ip.trim(), port),
+                                password: String::new(), // autoPass = false
+                            },
+                            None => Action::None,
+                        };
                     }
                     Page::HostPassword => return self.host_and_play(),
                     Page::JoinPassword => return self.send_join_password(),
@@ -903,13 +962,25 @@ impl Menu {
         Action::Host { port: 7777, password: self.server_password.clone() }
     }
 
-    /// `Main.OnSubmitServerPasswordFromRequest` (`Main.cs:51944-51948`): the
-    /// join continues with the typed password against the address collected on
-    /// 13/131 (`OnSubmitServerPort`, `:52047-52054`).
+    /// `Main.OnSubmitServerPasswordFromRequest` (`Main.cs:53331-53335`): the
+    /// join continues with the typed password on the open connection (the
+    /// App sends `38 Password`), against the address collected on 13/131
+    /// (`OnSubmitServerPort`, `Main.cs:53446-53455`).
     fn send_join_password(&mut self) -> Action {
         Action::Join {
-            addr: format!("{}:{}", self.get_ip, self.get_port),
+            addr: self.join_addr(),
             password: self.join_password.clone(),
+        }
+    }
+
+    /// The join address `getIP + ":" + ListenPort` (`OnSubmitServerPort`,
+    /// `Main.cs:53448-53455`): built from the PARSED u16 port — never the raw
+    /// `get_port` text (`" 5 "` parses to 5 for the gate, so the address must
+    /// say `host:5`, not `host: 5 `) — and a trimmed IP.
+    pub(super) fn join_addr(&self) -> String {
+        match parse_port(&self.get_port) {
+            Some(port) => format!("{}:{}", self.get_ip.trim(), port),
+            None => format!("{}:{}", self.get_ip.trim(), self.get_port.trim()),
         }
     }
 }

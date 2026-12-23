@@ -228,6 +228,7 @@ fn run_rod_arm(app: &mut App, held: crate::item::ItemSlot) {
     // `:45956` ApplyItemTime — runs BEFORE the aim gates (a refusal still
     // pays the cadence).
     app.item_time = use_time_secs(held);
+    app.item_time_max = app.item_time;
     let Some(p) = app.player.as_ref() else {
         return;
     };
@@ -327,6 +328,7 @@ pub(crate) fn rod_item_check(app: &mut App, press_edge: bool) -> bool {
         // StartActualUse leaves itemTime at 0 → the arm's ItemTimeIsZero
         // leg fires THIS tick (the recall precedent).
         app.item_time = 0.0;
+        app.item_time_max = app.item_time;
         run_rod_arm(app, held);
         app.mine_target = None;
         app.mine_timer = 0.0;
@@ -673,3 +675,4 @@ mod tests {
         assert!(p.buffs.find_buff_index(88).is_some());
     }
 }
+

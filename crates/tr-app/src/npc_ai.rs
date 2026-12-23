@@ -307,9 +307,8 @@ fn fighter_hop(npc: &mut Npc, world: &World, w: f32, h: f32) -> Option<f32> {
 /// ([`fighter_hop`]). Runs at the C# position — the end of `AI()`, BEFORE
 /// the `UpdateNPC` gravity and `UpdateCollision` — not only after a blocked
 /// horizontal move (the gap-leap arm fires while walking freely). The
-/// `flag` half of the gate is the scarecrow 305-309 ladder's hop flag
-/// (`fx.hop_flag`), which the shared integrate does not receive — the gate
-/// here is `vy == 0` only.
+/// `flag` half of the gate is the ladder's hop flag (`fx.hop_flag`, passed by
+/// the callers; `false` where no ladder ran).
 fn fighter_ground_probe(npc: &mut Npc, world: &World, w: f32, h: f32, hop_flag: bool) {
     let mut flag5 = false;
     if npc.vy == 0.0 || hop_flag {
@@ -2724,7 +2723,8 @@ mod tests {
             n.ai[2] = ai2;
             n
         };
-        // ai[2] = 3 (the live 411 busy state, npc.rs:30249/30372): skipped.
+        // ai[2] = 3 (the live 411 busy state, `stardust_shooter_cycle`'s
+        // `ai[2] = octant(...)` at npc.rs:33659/33703): skipped.
         let mut busy = make(3.0);
         walker_step_fighter(&mut busy, &w, &player, params, 0.4, 8.0);
         assert_eq!(busy.despawn_timer, -1, "wander skipped by the `:58053` guard");

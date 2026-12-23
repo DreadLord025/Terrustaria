@@ -4046,7 +4046,7 @@ fn apply_npc_tracked_cue(
             n.local_ai[1] = play(audio, "DD2_KoboldScreamChargeLoop").to_float();
         }
         NpcSoundCue::KoboldLoopsEnsureFollow => {
-            // `NPC.cs:63288-63307` — null → re-play, else follow (both).
+            // `NPC.cs:64086-64110` — null → re-play, else follow (both).
             for (i, name) in [(0, "DD2_KoboldIgniteLoop"), (1, "DD2_KoboldScreamChargeLoop")] {
                 if audio.get_active_sound(handle(n, i)).is_none() {
                     n.local_ai[i] = play(audio, name).to_float();
@@ -4125,7 +4125,7 @@ fn apply_npc_tracked_cue(
             let _ = play(audio, "DD2_KoboldIgnite");
         }
         NpcSoundCue::KoboldFlyerIgniteLoopEnsureFollow => {
-            // `NPC.cs:65636-65644` — null → play into `localAI[2]`, else
+            // `NPC.cs:66484-66493` — null → play into `localAI[2]`, else
             // `Position = Center`.
             if audio.get_active_sound(handle(n, 2)).is_none() {
                 n.local_ai[2] = play(audio, "DD2_KoboldIgniteLoop").to_float();
@@ -4134,11 +4134,11 @@ fn apply_npc_tracked_cue(
             }
         }
         NpcSoundCue::DarkMageSummonSkeleton => {
-            // `NPC.cs:65842` — the summon window's one-shot.
+            // `NPC.cs:66699` - the summon window's one-shot.
             let _ = play(audio, "DD2_DarkMageSummonSkeleton");
         }
         NpcSoundCue::DarkMageCastHeal => {
-            // `NPC.cs:65860` — the heal window's one-shot.
+            // `NPC.cs:66717` - the heal window's one-shot.
             let _ = play(audio, "DD2_DarkMageCastHeal");
         }
         _ => {}
@@ -4828,7 +4828,7 @@ fn update_worms_ctx(
             let fdust = dust.as_deref_mut().unwrap_or(&mut scratch);
             dragon_eel_fade_tick(npcs, i, world, rng, fdust, dust_ctx);
         }
-        // W-A2-3's Destroyer-laser kind gate (NPC.cs:49856 `type == 135`)
+        // W-A2-3's Destroyer-laser kind gate (NPC.cs:50444 `type == 135`)
         // had its target DELETED by R55 on main: the family's laser runs
         // in `npc_ai_style37::destroyer_family_step`'s own `npc_type ==
         // 135` arm (`update_destroyers`), and `is_worm()` excludes the
@@ -4840,12 +4840,12 @@ fn update_worms_ctx(
             .iter()
             .find(|n| n.worm_id == wid && n.seg_index == seg - 1 && n.hp > 0)
         else {
-            // `NPC.cs:51498-51502`: the orphaned MIDDLE link becomes its
+            // `NPC.cs:52118-52121`: the orphaned MIDDLE link becomes its
             // own worm's head (`Transform(13, ai[0])`) — the Eater of
             // Worlds' rule only. The classic families' links die with
-            // their leader (`NPC.cs:51425-51433`: `life = 0` +
+            // their leader (`NPC.cs:52032-52039`: `life = 0` +
             // `checkDead`), and so does the Destroyer's (`AI_037`'s
-            // `NPC.cs:49820-49828`).
+            // `NPC.cs:50401-50417`).
             if npcs[i].kind == NpcKind::EaterOfWorldsBody {
                 // `NPC.cs:52088-52097` — BOTH neighbours gone (the leader is
                 // gone here; check the follower too): the body dies instead
@@ -4878,7 +4878,7 @@ fn update_worms_ctx(
                 npcs[i].y -= npcs[i].size().1;
                 npcs[i].max_hp = NpcKind::EaterOfWorldsHead.max_hp();
                 // W4-g59 DOC-SWEEP — `Transform(13)`'s `SetDefaults` resets
-                // the fade start (`NPC.cs:8921`'s `alpha = 255`): the new
+                // the fade start (`NPC.cs:8961`'s `alpha = 255`): the new
                 // head re-fades from invisible (`:52862-52882`).
                 npcs[i].alpha = 255;
                 npcs[i].hp = if old_max > 0 {
@@ -4886,7 +4886,7 @@ fn update_worms_ctx(
                 } else {
                     1
                 };
-                // W4-f4: `SetDefaults`' alpha row (`NPC.cs:8921`) — the
+                // W4-f4: `SetDefaults`' alpha row (`NPC.cs:9001`) - the
                 // split head re-fades from 255 (the `:52862` head arm).
                 npcs[i].alpha = 255;
                 // `NPC.cs:52118-52126` -> `52132`/`52534`: the Transform keeps
@@ -4948,9 +4948,9 @@ fn update_worms_ctx(
         let num62 = (len - num63) / len;
         npcs[i].vx = 0.0;
         npcs[i].vy = 0.0;
-        // W4-f4: the pre-snap stamp — the C#'s oldPosition at `:52264`
+        // W4-f4: the pre-snap stamp - the C#'s oldPosition at `:91735`
         // holds the tick's start position (the follower's velocity is
-        // zeroed at `:51908`, so `:90496`'s integration moves nothing);
+        // zeroed at `:52519`, so `:91737`'s integration moves nothing);
         // the EoW fade tail's displacement gate reads the snap delta.
         npcs[i].old_x = npcs[i].x;
         npcs[i].old_y = npcs[i].y;
@@ -4972,9 +4972,9 @@ fn update_worms_ctx(
             }
         }
     }
-    // The followerless link: `NPC.cs:51513-51519`'s `Transform(15, 0f,
+    // The followerless link: `NPC.cs:52122-52125`'s `Transform(15, 0f,
     // ai[1])` — the Eater of Worlds' body becomes the tail. The classic
-    // families' links die with the chain instead (`NPC.cs:51396-51433`:
+    // families' links die with the chain instead (`NPC.cs:52043-52082`:
     // the follower gone → `life = 0` + `checkDead`); the mech worm's
     // same-kind chain has no mid/tail kinds to swap to.
     for i in 0..npcs.len() {
@@ -5001,7 +5001,7 @@ fn update_worms_ctx(
                 npcs[i].y -= npcs[i].size().1;
                 npcs[i].max_hp = NpcKind::EaterOfWorldsTail.max_hp();
                 // W4-g59 DOC-SWEEP — `Transform(15)`'s `SetDefaults` resets
-                // the fade start (`NPC.cs:8961`'s `alpha = 255`).
+                // the fade start (`NPC.cs:9001`'s `alpha = 255`).
                 npcs[i].alpha = 255;
                 npcs[i].hp = if old_max > 0 {
                     (old_life * npcs[i].max_hp / old_max).max(1)
@@ -5016,7 +5016,7 @@ fn update_worms_ctx(
             }
         }
     }
-    // The Eater of Worlds' head: `NPC.cs:51502-51509` — the head dies when
+    // The Eater of Worlds' head: `NPC.cs:52098-52106` - the head dies when
     // its follower is gone (the EoW's own life pools let a body fall on
     // its own). The classic families' heads cannot lose a follower on
     // their own — their links share the head's pool (`realLife`).
@@ -5049,16 +5049,16 @@ fn update_worms_ctx(
 }
 
 /// The Plantera minion pool pass (S1-D-3-wire-plantera-minions) — the
-/// aiStyle-52 hook (`NPC.cs:32076-32240`, `npc_ai_style52.rs`) and the
-/// aiStyle-53 tentacle (`:32241-32369`, `npc_ai_style53.rs`). Both arms
+/// aiStyle-52 hook (`NPC.cs:32354-32521`, `npc_ai_style52.rs`) and the
+/// aiStyle-53 tentacle (`:32522-32653`, `npc_ai_style53.rs`). Both arms
 /// read the WHOLE pool: the hook's orphan gate + sibling re-arm scan
-/// (`:32080`/`:32129`) and the tentacle's `NPC.plantBoss` + `ai[3]-1`
-/// anchor slot (`:32254`/`:32260-32264`), so they run here after the
+/// (`:32358`/`:32405`) and the tentacle's `NPC.plantBoss` + `ai[3]-1`
+/// anchor slot (`:32541`/`:32541-32545`), so they run here after the
 /// per-NPC step (the worm pass's precedent — the C# interleaves them in
 /// slot order; the port's pass reads the same spawn order).
 ///
 /// `NPC.plantBoss` is the C# static the boss's own arm sets every tick
-/// (`NPC.cs:31735`) and `checkDead` clears (`:8391-8394`); the port
+/// (`NPC.cs:32007`) and `checkDead` clears (`:8431`); the port
 /// resolves it per tick as the first live Plantera's pool index (-1 =
 /// none — the orphan strike). Both machines run on the `UpdateNPCs`
 /// stream (`Main.cs:18047-18049`), in pool order — the hook's draws
@@ -5068,7 +5068,7 @@ fn update_worms_ctx(
 /// ftw reflect `Next(10)` is constants-off (no runtime getGoodWorld).
 ///
 /// The integration is `UpdateNPC`'s noGravity/noTileCollide tail
-/// (`NPC.cs:90490-90498`): raw `position += velocity`. The orphan
+/// (`NPC.cs:91735-91737`): raw `position += velocity`. The orphan
 /// strikes land as `hp = 0` (the port's `active = false` convention —
 /// the machines write it themselves; the death retain + the death-sound
 /// pass own the rest, the 262/263/264 HitEffect dust is the documented
@@ -5094,11 +5094,11 @@ pub(crate) fn update_plantera_minions(app: &mut App) {
         .map(|p| vec![crate::npc_target::session_candidate(p)])
         .unwrap_or_default();
     let players = players_vec.as_slice();
-    // `Main.player[boss.target].ZoneJungle` (`NPC.cs:32090`): the port's
+    // `Main.player[boss.target].ZoneJungle` (`NPC.cs:32368`): the port's
     // scene metrics carry the render-side zone flag (the HookCtx seam).
     let zone_jungle = app.scene_metrics.zone_jungle;
     // `Main.expertMode` / `Main.getGoodWorld` for the style-52/53 arms
-    // (`NPC.cs:32477-32512`, `:32568-32582`): the live caller hard-coded both
+    // (`NPC.cs:32477-32512`, `:32568-32577`): the live caller hard-coded both
     // false before. `App::expert_mode` is the same derivation the NPC pass
     // stamps at npcs.rs:1656.
     let expert_mode = app.expert_mode();
@@ -5124,7 +5124,7 @@ pub(crate) fn update_plantera_minions(app: &mut App) {
                     npcs, i, &ctx, world, players, rng, 0, type_of,
                 );
                 if ev.orphan_strike {
-                    // `StrikeNPCNoInteraction(9999, 0, 0)` (`:32082`):
+                    // `StrikeNPCNoInteraction(9999, 0, 0)` (`:32360`):
                     // the instant-kill branch (`NPC.cs:81237`'s
                     // `Damage >= 9999 && owner == 255`) — hp = 0, the
                     // death retain owns the removal.
@@ -5135,7 +5135,7 @@ pub(crate) fn update_plantera_minions(app: &mut App) {
                 npcs[i].integrate_no_tile_collide(world);
             }
             NpcKind::PlanterasTentacle => {
-                // The anchor slot (`:32260-32264`): the boss, or the
+                // The anchor slot (`:32541-32545`): the boss, or the
                 // expert hook link `ai[3]-1` (the classic batch never
                 // writes ai[3], so the boss always anchors today).
                 let anchor_slot = if npcs[i].ai[3] > 0.0 {
@@ -6640,9 +6640,9 @@ pub(crate) fn spawn_queen_bee_on_player(app: &mut App) -> bool {
     let Some((x, y)) = found else {
         return false;
     };
-    // `NPC.SpawnBoss` (`:80660-80712`): the spawn + the ×20 timeLeft +
+    // `NPC.SpawnBoss` (`:81640-81693`): the spawn + the ×20 timeLeft +
     // the HasAwoken broadcast (`Announcement.HasAwoken` in
-    // `ChatColors.BossOrEvent`, `:80702-80704`).
+    // `ChatColors.BossOrEvent`, `:81682`).
     // `NPC.SpawnBoss` -> `NewNPC`'s `Bottom = (X, Y)` (`NPC.cs:81749`).
     let (qw, qh) = NpcKind::QueenBee.size();
     let mut boss = Npc::new(
@@ -6653,6 +6653,11 @@ pub(crate) fn spawn_queen_bee_on_player(app: &mut App) -> bool {
         0.0,
     );
     boss.hp = boss.max_hp;
+    // `SpawnBoss` passes the target player into `NewNPC(..., Target = plr)`
+    // (`NPC.cs:81655` → `:81760-81761`): `target = plr`, `targetSetFrame =
+    // Main.EverLastingTicker`.
+    boss.target = app.local_id as i32;
+    boss.target_set_frame = app.frame_count;
     // `SpawnBoss`'s `timeLeft *= 20` (`NPC.cs:81665`): the stock 937
     // (`Npc::NEW_NPC_TIME_LEFT`) becomes 18740, so the bee expires to
     // inactivity like the vanilla `SpawnBoss` path.
@@ -6667,8 +6672,10 @@ pub(crate) fn spawn_queen_bee_on_player(app: &mut App) -> bool {
 pub(crate) fn spawn_wof_at(app: &mut App, pos: Vec2) -> bool {
     let world = &app.world;
     let underworld = world.height as i32 - 200; // `Main.UnderworldLayer`
-                                                // The gates: the depth (`pos.Y / 16 < maxTilesY - 205`) and the wall.
+                                                // The gates: the depth (`pos.Y / 16 < maxTilesY - 205`), the client
+    // role (`Main.netMode == 1`, `NPC.cs:81292`) and the wall.
     if (pos.y / TILE_PX) < (world.height as f32 - 205.0)
+        || app.is_client()
         || app
             .npcs
             .iter()
@@ -6677,7 +6684,7 @@ pub(crate) fn spawn_wof_at(app: &mut App, pos: Vec2) -> bool {
         return false;
     }
     // The player-clearance scan: step 16 px away from the world centre's
-    // side while a player sits within 1200 px (`:80322-80346`).
+    // side while a player sits within 1200 px (`:81303-81321`).
     let mut num2 = pos.x as i32;
     let num = if (pos.x / TILE_PX) > world.width as f32 / 2.0 {
         -1
@@ -6695,7 +6702,7 @@ pub(crate) fn spawn_wof_at(app: &mut App, pos: Vec2) -> bool {
                 target_player = 0;
             }
         }
-        // `:80342-80345` — the 20-tile world-edge stop (the walk never
+        // `:81317-81320` — the 20-tile world-edge stop (the walk never
         // leaves the map; the C# clamps the loop, not the column).
         if num2 / 16 < 20 || num2 / 16 > world.width as i32 - 20 {
             flag = true;
@@ -7126,71 +7133,33 @@ pub(crate) fn update_invasion_state(app: &mut App) {
     }
 }
 
-/// `NPC.GetNPCInvasionGroup` (`NPC.cs:79277-79366`) for the goblin group
-/// (1): the kinds 26/27/28/29/111/471/472.
+/// `NPC.GetNPCInvasionGroup` (`NPC.cs:79277-79366`) — goblin 1, frost 2,
+/// pirate 3, martian 4, frost moon -1 (338..352), pumpkin moon -2
+/// (305..315/325..327/329/330), Old One's Army -3
+/// (`NPCID.Sets.BelongsToInvasionOldOnesArmy`), else 0. The kind view of
+/// `npc_scaling::get_npc_invasion_group` (`kind.cs_id()` is the C#
+/// `NPC.type`, the same table `frame/world.rs` reads).
 fn npc_invasion_group(kind: NpcKind) -> i32 {
-    match kind {
-        NpcKind::GoblinThief
-        | NpcKind::GoblinWarrior
-        | NpcKind::GoblinArcher
-        | NpcKind::GoblinPeon
-        | NpcKind::GoblinSorcerer
-        | NpcKind::GoblinSummoner
-        | NpcKind::ShadowFlameApparition => 1,
-        // `NPC.cs:78311-78314`: the Frost Legion's trio.
-        NpcKind::SnowmanGangsta | NpcKind::SnowBalla | NpcKind::MysterySnowman => 2,
-        // `NPC.cs:78316-78325`: the pirates (the Captain 216 is the
-        // 5-point kill, `:78238-78241`).
-        NpcKind::PirateDeckhand
-        | NpcKind::PirateCaptainsMate
-        | NpcKind::PirateArcher
-        | NpcKind::PirateCorsair
-        | NpcKind::PirateCaptain
-        | NpcKind::FlyingDutchman
-        | NpcKind::FlyingDutchmanCannon
-        | NpcKind::Parrot
-        | NpcKind::PirateGhost => 3,
-        // `NPC.cs:78327-78340`: the martians (group 4). The full C# case
-        // list is every id 381..395 contiguously plus 520; the port's wired
-        // roster covers the Scrambler 381, the Ray Gunner 382, the Drone
-        // 388, the Rider 390, the Saucer 395 and the rest below. The Tesla
-        // Turret 387 (`:78332`) is a 0-point kill.
-        NpcKind::MartianOfficer
-        | NpcKind::GrayGrunt
-        | NpcKind::MartianEngineer
-        | NpcKind::GigaZapper
-        | NpcKind::MartianWalker
-        | NpcKind::MartianTurret
-        | NpcKind::BrainScrambler
-        | NpcKind::RayGunner
-        | NpcKind::MartianDrone
-        | NpcKind::ScutlixRider
-        // The C# list also carries the Scutlix carrier 391, the saucer
-        // cannon 394, the ForceBubble 384, the MartianSaucer 392 and the
-        // saucer turret 393 (`NPC.cs:79310-79319`).
-        | NpcKind::Scutlix
-        | NpcKind::MartianSaucerCannon
-        | NpcKind::ForceBubble
-        | NpcKind::MartianSaucer
-        | NpcKind::MartianSaucerTurret
-        | NpcKind::MartianSaucerCore => 4,
-        _ => 0,
-    }
+    crate::npc_scaling::get_npc_invasion_group(kind.cs_id() as i32)
 }
 
-/// `Main.CheckInvasionProgressDisplay` (`Main.cs:47599-47649`): while the
-/// bar mode is the invasion one (2), any active NPC whose invasion group
-/// matches the active `invasionType` within 5000 px of the player marks
-/// the near-invasion flag and refreshes the report (the icon-0 case — the
-/// wave events' moon/DD2 arms are their own slices).
+/// `Main.CheckInvasionProgressDisplay` (`Main.cs:48925-48983`): in the
+/// invasion bar mode (2), any active NPC whose invasion group passes the
+/// per-group gate within 5000 px of the player marks the near-invasion flag
+/// and refreshes the report (the icon-0 case: the snow/pumpkin moon wave
+/// reports, the DD2 `ReportEventProgress`, else the positive invasion's
+/// `sizeStart - size` report with the `progressMax` 1 fallback).
 pub(crate) fn check_invasion_progress_display(app: &mut App) {
-    // The port draws the bar in the invasion mode always (the settings
-    // screen's bar-mode toggle = the follow-up).
-    let Some(player) = app.player.as_ref() else {
+    // `Main.cs:48927-48931`: any bar mode but the invasion one clears the
+    // near flag and returns.
+    if app.settings.event_progress != 2 {
+        app.invasion_progress_near = false;
+        return;
+    }
+    let Some(player_y) = app.player.as_ref().map(|p| p.y) else {
         return;
     };
-    // `Main.cs:47608-47616`: the SCREEN rect vs the NPC's 10000×10000 box,
-    // and `!(player.position.Y > worldSurface*16)` for the positive groups.
+    // `Main.cs:48934-48947`: the SCREEN rect vs the NPC's 10000×10000 box.
     // The C# rect is `(Main.screenPosition, Main.screenWidth,
     // Main.screenHeight)` — the UNSCALED size (`Camera.cs:13`), so the
     // world-space box is a full screen wide starting at the scaled view's
@@ -7203,37 +7172,138 @@ pub(crate) fn check_invasion_progress_display(app: &mut App) {
     let top = (app.camera.y - screen_h * 0.5 / zoom).trunc();
     let sw = screen_w;
     let sh = screen_h;
-    let above_surface = (player.y as f64) <= app.world.world_surface * 16.0;
+    let above_surface = (player_y as f64) <= app.world.world_surface * 16.0;
+    let day_time = app.world.day_time;
+    let snow_moon = app.world.snow_moon;
+    let pumpkin_moon = app.world.pumpkin_moon;
+    let dd2_ongoing = app.world.dd2_event_ongoing;
     let invasion_type = app.world.invasion_type;
-    let near = app.npcs.iter().any(|n| {
-        if n.hp <= 0 || !above_surface {
-            return false;
+    let mut matched_group = 0;
+    let mut near = false;
+    for n in app.npcs.iter() {
+        if n.hp <= 0 {
+            continue;
         }
         let group = npc_invasion_group(n.kind);
-        // Positive invasion groups only: the moon/DD2 negative icons are
-        // their own slices (`:47617`).
-        if group <= 0 || group != invasion_type {
-            return false;
+        // `Main.cs:48944`: the per-group gates (-1 frost moon, -2 pumpkin
+        // moon, -3 Old One's Army, positive = the live invasion's type).
+        let allowed = group != 0
+            && (group != -1 || (above_surface && !day_time && snow_moon))
+            && (group != -2 || (above_surface && !day_time && pumpkin_moon))
+            && (group != -3 || dd2_ongoing)
+            && (group <= 0 || (above_surface && invasion_type == group));
+        if !allowed {
+            continue;
         }
-        let (cx, cy) = n.center();
-        let nx = cx as i32 - 5000;
-        let ny = cy as i32 - 5000;
-        left < (nx + 10000) as f32
+        // `Main.cs:48946`: integer `width / 2` and `height / 2` before the
+        // float add and the truncating `(int)` cast.
+        let (w, h) = n.size();
+        let nx = (n.x + (w as i32 / 2) as f32) as i32 - 5000;
+        let ny = (n.y + (h as i32 / 2) as f32) as i32 - 5000;
+        if left < (nx + 10000) as f32
             && (left + sw) > nx as f32
             && top < (ny + 10000) as f32
             && (top + sh) > ny as f32
-    });
+        {
+            matched_group = group;
+            near = true;
+            break;
+        }
+    }
     app.invasion_progress_near = near;
     if !near || app.invasion_progress_icon != 0 {
         return;
     }
-    // The refresh: the points, the max, the icon (the group + 3).
-    if app.world.invasion_type != 0 && app.world.invasion_size_start != 0 {
-        app.invasion_progress = app.world.invasion_size_start - app.world.invasion_size;
-        app.invasion_progress_max = app.world.invasion_size_start;
-        app.invasion_progress_icon = app.world.invasion_type + 3;
-        app.invasion_progress_wave = 0;
+    // `Main.cs:48959-48976`: the wave events' arms.
+    let wave_number = app.world.wave_number;
+    if snow_moon {
+        let max = tr_core::World::MOON_WAVE_REQUIREMENTS
+            .get(wave_number as usize)
+            .copied()
+            .unwrap_or(0);
+        crate::world_sim::clock::report_invasion_progress(
+            app,
+            app.world.wave_kills as i32,
+            max,
+            1,
+            wave_number,
+        );
+        return;
     }
+    if pumpkin_moon {
+        let max = tr_core::World::MOON_WAVE_REQUIREMENTS
+            .get(wave_number as usize)
+            .copied()
+            .unwrap_or(0);
+        crate::world_sim::clock::report_invasion_progress(
+            app,
+            app.world.wave_kills as i32,
+            max,
+            2,
+            wave_number,
+        );
+        return;
+    }
+    if dd2_ongoing {
+        dd2_report_event_progress(app);
+        return;
+    }
+    // `Main.cs:48977-48982`: the positive invasion (the `progressMax` 1
+    // fallback when no invasion is sized, and the `(num2 < 0) ? -num2 :
+    // num2 + 3` icon).
+    let progress_max = if app.world.invasion_type != 0 && app.world.invasion_size_start != 0 {
+        app.world.invasion_size_start
+    } else {
+        1
+    };
+    let icon = if matched_group < 0 {
+        -matched_group
+    } else {
+        matched_group + 3
+    };
+    crate::world_sim::clock::report_invasion_progress(
+        app,
+        app.world.invasion_size_start - app.world.invasion_size,
+        progress_max,
+        icon,
+        0,
+    );
+}
+
+/// `DD2Event.ReportEventProgress` (`DD2Event.cs:183-187`):
+/// `GetInvasionStatus(currentWave, requiredKillCount, currentKillCount)`
+/// (`:518-535`, `currentlyInCheckProgress == false`) then
+/// `Main.ReportInvasionProgress(currentKillCount, requiredKillCount, 3,
+/// currentWave)`. The sentinel waves rewrite the `ref` locals (`:1000-1002`
+/// tier 1's 6 -> 5, `:1188-1190`/`:1498-1500` tier 2/3's 8 -> 7) with the
+/// kill count 1; the `currentlyInCheckProgress == false` arm does not run
+/// `StartVictoryScene`.
+fn dd2_report_event_progress(app: &mut App) {
+    let tier = dd2_tier(app);
+    let mut wave = app.world.dd2_wave;
+    let mut kills = app.world.dd2_wave_kills as i32;
+    let required = match tier {
+        2 => tr_core::dd2::required_wave_kills_t2(
+            wave,
+            &mut kills,
+            app.world.dd2_latches.ogre_t2,
+        ),
+        3 => tr_core::dd2::required_wave_kills_t3(wave, &mut kills, dd2_betsy_hp_ratio(app)),
+        _ => tr_core::dd2::required_wave_kills(
+            wave,
+            &mut kills,
+            app.world.dd2_latches.dark_mage_t1,
+        ),
+    };
+    let sentinel = match tier {
+        2 | 3 => 8,
+        _ => 6,
+    };
+    if wave == sentinel {
+        wave = sentinel - 1;
+        kills = 1;
+    }
+    crate::world_sim::clock::report_invasion_progress(app, kills, required, 3, wave);
 }
 
 /// `NPC.FindFirstNPC(551)` (`NPC.cs:80287-80303`) — the Old One's Army's
@@ -12990,6 +13060,35 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                         .map(|m| m.center().0)
                                 };
                             }
+                            // c7519 — `NPC.cs:40515-40530`: the aiStyle-101
+                            // Ancient Doom reads the live `Main.npc[(int)ai[0]]`
+                            // anchor (active / type / life / lifeMax) at its
+                            // own slot turn (the `mech_queen_anchor` live-read
+                            // shape). Re-stamp it from the live pool before
+                            // the solo step.
+                            if npcs[i].kind.ai_style() == 101 && npcs[i].hp > 0 {
+                                let slot = npcs[i].ai[0] as i32;
+                                let anchor = if slot >= 0 {
+                                    npcs.iter()
+                                        .find(|m| m.slot as i32 == slot)
+                                        .map(|m| crate::npc_ai_style101::DoomAnchor {
+                                            active: m.hp > 0,
+                                            npc_type: m.kind.cs_id() as i32,
+                                            life: m.hp,
+                                            life_max: m.max_hp,
+                                        })
+                                } else {
+                                    None
+                                };
+                                npcs[i].doom_anchor = Some(anchor.unwrap_or(
+                                    crate::npc_ai_style101::DoomAnchor {
+                                        active: false,
+                                        npc_type: 0,
+                                        life: 0,
+                                        life_max: 0,
+                                    },
+                                ));
+                            }
                             npcs[i].update_rng_dust_gore(
                                 world,
                                 &mut *session_player,
@@ -13516,7 +13615,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             let ty = npc.kind.cs_id() as i32;
             let (w, h) = npc.size();
             {
-                let rng = app.rngs.stream(RngKey::UpdateNpcs);
+                let rng = &mut *npcs_rng;
                 let mut fx = crate::npc_death_dust::DeathFx {
                     ty: ty as u16,
                     pos: Vec2::new(npc.x, npc.y),
@@ -13541,7 +13640,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 &mut app.gore,
                 &mut app.dust,
                 &dust_spawn_ctx,
-                app.rngs.stream(RngKey::UpdateNpcs),
+                &mut *npcs_rng,
                 &app.world,
             );
         }
@@ -39081,7 +39180,39 @@ mod w4_d31_style83_wiring_tests {
             assert_eq!(m.carrier_uid, 10, "the four link back to the tablet");
             assert_eq!(m.despawn_timer, 937, "NewNPC's activeTime*1.25");
         }
+        // c11373 — the spawned archers carry `ai[3] = -(owner slot + 1)`
+        // (`NPC.cs:37182`); the pre-pass re-derives it from `carrier_uid`.
+        assert_eq!(app.npcs[1].ai[3], -1.0, "the archer's owner link copy");
+        assert_eq!(app.npcs[4].ai[3], -1.0, "the second archer's owner link copy");
         assert_eq!(app.world_events.cultist_delay, 0, "no TabletDestroyed");
+    }
+    /// c11373 — the ritual archer's owner link (`ai[3] = -(tablet slot + 1)`,
+    /// `NPC.cs:37182`): `ritual_link_prepass` re-derives it from the stable
+    /// `carrier_uid` each tick (the 438 devotee shape); a released archer
+    /// (`carrier_uid` dropped by the release, `ai[3] = 0`, `:37199`) stays 0.
+    #[test]
+    fn the_prepass_links_the_ritual_archer() {
+        let mut app = app_arena();
+        let mut tablet = Npc::new(NpcKind::CultistTablet, 1600.0, 480.0, 1, 0.0);
+        tablet.uid = 10;
+        tablet.hp = 400;
+        let mut archer = Npc::new(NpcKind::CultistArcherBlue, 1440.0, 592.0, 1, 0.0);
+        archer.uid = 11;
+        archer.hp = 400;
+        archer.carrier_uid = 10;
+        archer.ai[3] = 0.0;
+        let mut freed = Npc::new(NpcKind::CultistArcherBlue, 1760.0, 592.0, 1, 0.0);
+        freed.uid = 12;
+        freed.hp = 400;
+        freed.carrier_uid = 0; // released: the link was dropped (:37199)
+        freed.ai[3] = 0.0;
+        app.npcs.push(tablet);
+        app.npcs.push(archer);
+        app.npcs.push(freed);
+        ritual_link_prepass(&mut app);
+        assert_eq!(app.npcs[0].kind.ai_style(), 83, "the 437 tablet claims the pre-pass");
+        assert_eq!(app.npcs[1].ai[3], -1.0, "the bound archer: -(tablet slot 0 + 1)");
+        assert_eq!(app.npcs[2].ai[3], 0.0, "the released archer stays unbound");
     }
     /// The 526 owner re-pin's channel-track tail (the d10 activation
     /// contract): `spawn_hostile_ai_owned` with owner 0 (the local id)

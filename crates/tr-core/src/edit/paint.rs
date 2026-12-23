@@ -1,7 +1,7 @@
 //! The paint/coating tile writes — `WorldGen.paintTile` / `paintWall` /
-//! `paintCoatTile` / `paintCoatWall` (`WorldGen.cs:44110-44252`), the world
-//! halves only. The dust effects (`paintEffect` :44064-44085 /
-//! `paintCoatEffect` :44087-44108) and the net 63/64 broadcasts are app-side
+//! `paintCoatTile` / `paintCoatWall` (`WorldGen.cs:44548-44690`), the world
+//! halves only. The dust effects (`paintEffect` :44502-44524 /
+//! `paintCoatEffect` :44525-44546) and the net 63/64 broadcasts are app-side
 //! (`world_sim/editing/auto_paint.rs`); the core returns the OLD colour so
 //! the caller can spawn the effect (`paintEffect` reads no tile state, so
 //! the write-then-effect order is observation-identical to the C#'s

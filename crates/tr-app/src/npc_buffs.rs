@@ -37,31 +37,31 @@ pub const NPC_MAX_BUFFS: usize = 20;
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct NpcBuffFlags {
     /// buff 20 `Poisoned` (`NPC.cs:93243-93246`).
-    poisoned: bool,
+    pub poisoned: bool,
     /// buff 30 `Bleeding` (`NPC.cs:93251-93254`).
-    bleeding: bool,
+    pub bleeding: bool,
     /// buff 375 `Hemorrhage` (`NPC.cs:93255-93258`).
-    hemorrhage: bool,
+    pub hemorrhage: bool,
     /// buff 70 `Venom` (`NPC.cs:93259-93262`).
-    venom: bool,
+    pub venom: bool,
     /// buff 395 `PotentAcid` (`NPC.cs:93267-93270`).
-    potent_acid: bool,
+    pub potent_acid: bool,
     /// buff 397 `ChlorophyteSpore` (`NPC.cs:93263-93266`).
-    chlorophyte_spore: bool,
+    pub chlorophyte_spore: bool,
     /// buff 24 `OnFire` (`NPC.cs:93271-93278`).
-    on_fire: bool,
+    pub on_fire: bool,
     /// buff 323 `OnFire3` (`NPC.cs:93387-93390`).
-    on_fire3: bool,
+    pub on_fire3: bool,
     /// buff 44 `Frostburn` (`NPC.cs:93299-93306`).
-    on_frost_burn: bool,
+    pub on_frost_burn: bool,
     /// buff 324 `Frostburn2` (`NPC.cs:93391-93394`).
-    on_frost_burn2: bool,
+    pub on_frost_burn2: bool,
     /// buff 39 `CursedInferno` (`NPC.cs:93295-93298`).
-    on_fire2: bool,
+    pub on_fire2: bool,
     /// buff 153 `ShadowFlame` (`NPC.cs:93331-93334`).
-    shadow_flame: bool,
+    pub shadow_flame: bool,
     /// buff 204 `Oiled` (`NPC.cs:93367-93370`).
-    oiled: bool,
+    pub oiled: bool,
     /// buff 169 `Javelined` (`NPC.cs:93339-93342`) — the
     /// `AddStackedProjecitle(598, 3, 1)` DoT row (`NPC.cs:92913-92916`).
     javelined: bool,
@@ -83,11 +83,11 @@ pub struct NpcBuffFlags {
     dryad_bane: bool,
     /// buff 362 `markedByEelWhip` (`NPC.cs:93375-93378`) — the `Add(100, 50)`
     /// DoT row (`:92921-92924`).
-    marked_by_eel_whip: bool,
+    pub marked_by_eel_whip: bool,
     /// buff 398 `AcceleratePoisons` (`NPC.cs:93235-93238`).
     accelerate_poisons: bool,
     /// buff 137 `drippingSlime` (`NPC.cs:93311-93314`).
-    dripping_slime: bool,
+    pub dripping_slime: bool,
     /// buff 25 `Tipsy` (`NPC.cs:93247-93250`).
     pub tipsy: bool,
     /// buff 31 `Confused` (`NPC.cs:93291-93294`) — latched on `Npc::confused`.

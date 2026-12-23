@@ -1,7 +1,7 @@
 //! S1-D-3 FindFrame coverage wave A — the LOW-id kinds of
 //! `NPC.FindFrame` (`NPC.cs:67548-78323`) that the port's `npc.rs`
-//! `find_frame` match does not carry yet: the nine slime variants, the
-//! five demon-eye variants and the ten zombie/rare walkers.
+//! `find_frame` match does not carry yet: the ten slime variants, the
+//! five demon-eye variants and the fifteen zombie/rare walkers.
 //!
 //! Wave split (2026-11-18): wave B (`task/S1-D-3-findframe-b`,
 //! `npc_findframe_b.rs`) owns the 25 MID/HIGH-id kinds (31/34/75/77/78/
@@ -13,12 +13,12 @@
 //! (1), DemonEye (2), Zombie (3), KingSlime (4), ServantOfCthulhu (5),
 //! EaterOfSouls (6) / MeteorHead (23), the bats (49/51/83 + VoodooDemon
 //! 67), the worms (7-15, single-frame `{}` arms) and WanderingEye (133).
-//! This module owns the 24 kinds listed in [`FindFrameKind::vanilla_type`].
+//! This module owns the 30 kinds listed in [`FindFrameKind::vanilla_type`].
 //!
 //! Shape: the machines are pure functions over a small
 //! [`FrameState`]/[`FrameInput`] pair (the `npc_findframe_b.rs` /
 //! `tr-core/src/drawdata_anim.rs` S1-F-9b precedent). The wiring landed
-//! with S1-D-3ff: the 24 kinds joined `NpcKind` and `npc.rs::find_frame`
+//! with S1-D-3ff: the 30 kinds joined `NpcKind` and `npc.rs::find_frame`
 //! routes them through [`find_frame_kind`] + [`find_frame_a`] (the
 //! `Npc::find_frame_wave_a` bridge copies `row`/`counter`/`sprite_dir`/
 //! `rotation` to/from the NPC). No RNG is touched (none of these arms
@@ -46,14 +46,14 @@
 // the allow (the `npc_findframe_b.rs` precedent).
 #![allow(dead_code)]
 
-/// The 24 wave-A kinds, keyed by their VANILLA `NPC.type`
+/// The 30 wave-A kinds, keyed by their VANILLA `NPC.type`
 /// (`ID/NPCID.cs`'s `public const short` rows; the `NpcKind` variants
 /// landed with the S1-D-3ff wiring — [`find_frame_kind`] maps them).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FindFrameKind {
     // The slime group — `FindFrame`'s case 1/16/59/71/81/138/147/183/
     // 184/204/225/302/304/333-336/535/537/658/659/667/676 arm
-    // (`NPC.cs:71716-71761`); this wave takes its nine LOW-id members
+    // (`NPC.cs:71716-71761`); this wave takes its ten LOW-id members
     // (the base Slime 1 is already in `npc.rs`).
     /// `NPCID.MotherSlime` = 16 (`NPCID.cs:11103`).
     MotherSlime,
@@ -92,7 +92,7 @@ pub enum FindFrameKind {
     PurpleEye,
     // The walker group — `FindFrame`'s case 3/52/53/132/161/186-189/
     // 200/223/251/254/255/319-321/331/332/342/536/590/691 arm
-    // (`NPC.cs:77276-77343`); this wave takes its ten LOW-id members
+    // (`NPC.cs:77276-77343`); this wave takes its fifteen LOW-id members
     // (the base Zombie 3 is already in `npc.rs::walker_frame`).
     /// `NPCID.DoctorBones` = 52 (`NPCID.cs:11175`).
     DoctorBones,
@@ -227,7 +227,7 @@ impl FindFrameKind {
 }
 
 /// The `NpcKind` → [`FindFrameKind`] mapping (the S1-D-3ff wiring): the
-/// 24 wave-A kinds map 1:1, every other kind is `None` (its arm stays in
+/// 30 wave-A kinds map 1:1, every other kind is `None` (its arm stays in
 /// `npc.rs::find_frame`).
 pub fn find_frame_kind(kind: crate::npc::NpcKind) -> Option<FindFrameKind> {
     use crate::npc::NpcKind as K;
@@ -274,8 +274,9 @@ pub fn find_frame_kind(kind: crate::npc::NpcKind) -> Option<FindFrameKind> {
 pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
     pub row: u32,
-    /// `NPC.frameCounter`.
-    pub counter: f32,
+    /// `NPC.frameCounter` — C# `double` (`NPC.cs:6499`); the walker arm
+    /// accumulates fractional `|velocity.X|` in f64 like the original.
+    pub counter: f64,
     /// `NPC.spriteDirection` (±1).
     pub sprite_dir: i32,
     /// `NPC.rotation` — only the eye group writes it (the atan2 aim).
@@ -374,12 +375,12 @@ pub fn find_frame_a(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
         | FindFrameKind::PurpleEye => {
             if i.vx > 0.0 {
                 s.sprite_dir = 1;
-                s.rotation = i.vy.atan2(i.vx);
+                s.rotation = (i.vy as f64).atan2(i.vx as f64) as f32;
             }
             if i.vx < 0.0 {
                 s.sprite_dir = -1;
                 // The original adds the literal `3.14f`, not PI.
-                s.rotation = i.vy.atan2(i.vx) + 3.14;
+                s.rotation = (i.vy as f64).atan2(i.vx as f64) as f32 + 3.14;
             }
             s.counter += 1.0;
             if s.counter >= 8.0 {
@@ -437,7 +438,7 @@ fn zombie_walk_frame(s: &mut FrameState, i: &FrameInput) {
         s.counter = 0.0;
         s.row = 0;
     } else {
-        s.counter += i.vx.abs();
+        s.counter += i.vx.abs() as f64;
         if s.counter < 8.0 {
             s.row = 0;
         } else if s.counter < 16.0 {
@@ -471,7 +472,7 @@ mod tests {
         out
     }
 
-    /// The 24 `Main.npcFrameCount` rows, counted entry-by-entry out of
+    /// The 30 `Main.npcFrameCount` rows, counted entry-by-entry out of
     /// the `Main.cs:2047` initializer (the line/slot arithmetic in
     /// `frame_count`'s doc), cross-checked against the port's existing
     /// anchors (slime 1 = 2, demon eye 2 = 2, zombie 3 = 3).

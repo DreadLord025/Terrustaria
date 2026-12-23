@@ -6068,7 +6068,7 @@ mod liquid_addwater_guards {
 
     #[test]
     fn water_kills_a_submerged_torch() {
-        // `Liquid.cs:1195-1201`: the else-arm `CheckWaterDeath(tile)` —
+        // `Liquid.cs:1204-1215`: the else-arm `CheckWaterDeath(tile)` —
         // torch 4 resolves to its own def (`water_death: true`,
         // `uses_global_liquid_checks: false`, registry D_4), so the
         // submerged torch dies INLINE and keeps its liquid. LOOT UPGRADE
@@ -6451,15 +6451,15 @@ mod liquid_gen_driver {
         sys.world_gen_tiles_ignore_water(true);
         sys.quick_water(&mut w, &mut rng(), 9, -1);
         sys.gen_settle_loop_part2(&mut w, &mut rng());
-        assert!(!sys.quick_settle(), ":21305 tail clears quickSettle");
-        assert_eq!(sys.num_liquid_total(), 0, ":21304 ClearPendingLiquid");
+        assert!(!sys.quick_settle(), ":21482 tail clears quickSettle");
+        assert_eq!(sys.num_liquid_total(), 0, ":21481 ClearPendingLiquid");
     }
 }
 
 /// W4-g45 doc-sweep (`c8908a55`, SEAL carry) — the `LiquidCheck` down arm's
-/// LIVE post-burn reads (`Liquid.cs:1287-1315`): the C# `tile4` is a
-/// reference, so the merge gate (`:1286`) and the merge-type reads
-/// (`:1303`) see the cell AFTER the `tileCut` burn (`:1280`). The seven cut
+/// LIVE post-burn reads (`Liquid.cs:1287-1318`): the C# `tile4` is a
+/// reference, so the merge gate (`:1295`) and the merge-type reads
+/// (`:1311-1315`) see the cell AFTER the `tileCut` burn (`:1287-1289`). The seven cut
 /// kinds OUTSIDE `tileObsidianKill` (444 BeeHive, 518 LilyPad, 519 Cattail,
 /// 549 Seaweed, 637 AshPlants, 638 AshVines, 711 — the generated bitset
 /// membership, hand-computed) pass the gate on `!tile4.active()` once the
@@ -6514,7 +6514,7 @@ mod liquid_downarm_live {
 
     #[test]
     fn the_burned_non_obsidian_kill_plant_lets_the_sub_24_drain_run() {
-        // `Liquid.cs:1286-1298`: lava 20 over Seaweed 549 (tileCut, NOT
+        // `Liquid.cs:1287-1302`: lava 20 over Seaweed 549 (tileCut, NOT
         // tileObsidianKill) holding water 30. The burn clears the plant;
         // the LIVE gate passes on `!tile4.active()` and the sub-24 arm
         // drains the lava cell + re-types it water. The pre-kill copy
@@ -6533,10 +6533,10 @@ mod liquid_downarm_live {
 
     #[test]
     fn the_burned_lily_pad_lets_the_full_merge_land_below() {
-        // `Liquid.cs:1299-1306`: lava 30 over LilyPad 518 (tileCut, NOT
+        // `Liquid.cs:1295-1318`: lava 30 over LilyPad 518 (tileCut, NOT
         // tileObsidianKill) holding water 30. The LIVE post-burn reads see
         // an inactive cell with its water intact (`remove_tile` keeps the
-        // liquid + type bits, `WorldGen.cs:63885`), so the >=24 arm lands
+        // liquid + type bits, `WorldGen.cs:64514-64518`), so the >=24 arm lands
         // obsidian 56 at (x, y+1) — `GetLiquidMergeTypes(1, water)` reads
         // the surviving water type. The pre-kill copy refused the merge.
         let mut w = floor_world(9, 120, 8);
@@ -6567,7 +6567,7 @@ mod liquid_downarm_live {
     #[test]
     fn the_water_arm_never_burns_the_non_obsidian_kill_plant() {
         // `:1287`'s `thisLiquidType != 0` gate: water over Seaweed 549
-        // holding LAVA 30 (a different type, so the `:1269` same-type early
+        // holding LAVA 30 (a different type, so the `:1278` same-type early
         // return does not fire) burns nothing — the plant stays ACTIVE,
         // and the live gate refuses: active 549 is not obsidianKill and
         // the container flag is false. The water cell keeps its liquid.
@@ -6624,7 +6624,7 @@ mod cworld_p1_liquid_tests {
         );
     }
 
-    /// C1-2 (`Liquid.cs:1361-1364`): the merge-tile fallback kills the object
+    /// C1-2 (`Liquid.cs:1372-1376`): the merge-tile fallback kills the object
     /// in the cell (`KillTile(x, y)`) and drops its items. The port must queue
     /// the kill record instead of discarding it.
     #[test]

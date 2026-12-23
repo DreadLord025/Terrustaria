@@ -917,10 +917,12 @@ impl DisplayState {
         Self {
             fullscreen: settings.fullscreen,
             borderless: settings.window_borderless,
-            // The C# seeds the locals from the live backbuffer, so a zero in
-            // the file still ends up at a usable size; keep the same floor.
-            width: settings.display_width.max(1) as u32,
-            height: settings.display_height.max(1) as u32,
+            // `Main.LoadSettings` seeds the locals from the live backbuffer
+            // (`Main.cs:4572-4576`), then `SetDisplayMode` masks even and floors
+            // at `minScreenW/H` = 800x600 (`:68219-68222`): a zero/negative
+            // saved value ends up at 800x600, not 1x1 (c22501).
+            width: (settings.display_width.max(0) as u32 & !1).max(MODE_MIN_W),
+            height: (settings.display_height.max(0) as u32 & !1).max(MODE_MIN_H),
         }
     }
 
@@ -998,8 +1000,8 @@ pub fn sync_display(app: &mut crate::app::App) {
     let maximized = window.is_maximized();
     let decorated = window.is_decorated();
     let persisted = (
-        app.settings.display_width.max(1) as u32,
-        app.settings.display_height.max(1) as u32,
+        (app.settings.display_width.max(0) as u32 & !1).max(MODE_MIN_W),
+        (app.settings.display_height.max(0) as u32 & !1).max(MODE_MIN_H),
     );
     let persisted_borderless = app.settings.window_borderless;
     // `Main.SaveSettings` persists `graphics.IsFullScreen` (`Main.cs:4111`),
@@ -1011,14 +1013,16 @@ pub fn sync_display(app: &mut crate::app::App) {
     // comes from the persisted `settings.fullscreen` (updated by
     // [`toggle_fullscreen`]/[`apply_display`]).
     let exclusive = live_exclusive_fullscreen(winit_fullscreen.is_some(), app.settings.fullscreen);
-    // c2489: the borderless form reads the monitor bounds, not the stale
-    // pending pair — the same source `SetDisplayModeAsBorderless`
-    // (`Main.cs:53717-53727`) passes into `SetDisplayMode` (`:68248-68249`).
-    let borderless_bounds = if reads_borderless_pending(
-        winit_fullscreen.is_some(),
-        exclusive,
-        decorated,
-    ) {
+    // c2489/c22502: the borderless form reads the monitor bounds only while
+    // `Main.screenBorderlessPendingResizes` is armed (> 0), the same source
+    // `SetDisplayModeAsBorderless` (`Main.cs:53717-53727`) passes into
+    // `SetDisplayMode` (`:68248-68249`). Once the counter is spent the chosen
+    // pending pair is kept — reading the bounds every frame clobbered the
+    // resolution picked in borderless mode.
+    let borderless_armed = app.ingame_options.borderless_pending_resizes > 0;
+    let borderless_bounds = if borderless_armed
+        && reads_borderless_pending(winit_fullscreen.is_some(), exclusive, decorated)
+    {
         // `Screen.FromPoint(form.Location).Bounds`: the current monitor (the
         // primary monitor as the boot fallback), or the client rect when no
         // monitor handle exists.
@@ -1055,6 +1059,7 @@ pub fn sync_display(app: &mut crate::app::App) {
     if winit_fullscreen.is_none() {
         d.borderless = live_borderless(false, decorated, d.borderless);
     }
+    let mut consumed_borderless = false;
     if let Some((monitor, max_screen)) = borderless_bounds {
         // c2489 — the C# borderless arm replaces `width`/`height` with the
         // monitor bounds (`SetDisplayModeAsBorderless`, `Main.cs:53722-53724`),
@@ -1062,11 +1067,13 @@ pub fn sync_display(app: &mut crate::app::App) {
         // floors at 800x600 (`:68219-68222`), then stores
         // `PendingResolutionWidth/Height = screenWidth/Height` (`:68248-68249`)
         // and `SaveSettings` persists `PreferredBackBufferWidth/Height`
-        // (`:4387-4401`).
+        // (`:4387-4401`). c22502 — consumes one of the armed pending resizes
+        // (`screenBorderlessPendingResizes--`, `:53721`).
         if monitor.0 > 0 && monitor.1 > 0 {
             let (w, h) = borderless_pending_size(monitor, max_screen);
             d.width = w;
             d.height = h;
+            consumed_borderless = true;
         }
     } else if winit_fullscreen.is_none()
         && decorated
@@ -1080,6 +1087,10 @@ pub fn sync_display(app: &mut crate::app::App) {
     }
     let snapshot = *d;
     snapshot.write_to(&mut app.settings);
+    if consumed_borderless {
+        app.ingame_options.borderless_pending_resizes =
+            app.ingame_options.borderless_pending_resizes.saturating_sub(1);
+    }
     // c2490 — `Main.SaveSettings` persists `screenMaximized` (`Main.cs:4384`),
     // which `SetDisplayMode` only ever sets from the form state and clears for
     // a borderless windowed form (`:68124-68135`): never overwrite it from
@@ -1274,9 +1285,9 @@ pub(crate) fn display_modes(
 }
 
 /// `Main.SetResolution(width, height)` (`Main.cs:68112-68115`):
-/// `SetDisplayMode(width, height, graphics.IsFullScreen)` — the pending size is
-/// recorded (and persisted — `Main.SaveSettings` writes
-/// `PreferredBackBufferWidth/Height`, `:4115-4129`), the window follows it when
+/// `SetDisplayMode(width, height, graphics.IsFullScreen)` - the pending size is
+/// recorded (and persisted - `Main.SaveSettings` writes
+/// `PreferredBackBufferWidth/Height`, `:4387-4401`), the window follows it when
 /// it is not fullscreen, and the renderer's logical screen is re-derived from
 /// it in both states (the fullscreen `ApplyChanges`, `:68239-68241`).
 pub fn set_resolution(app: &mut crate::app::App, width: u32, height: u32) {
@@ -1295,6 +1306,14 @@ fn display_form_flags(on_windows: bool, is_maximized: bool, is_decorated: bool) 
     } else {
         (false, false)
     }
+}
+
+/// `PlayerInput.SteamDeckIsUsed` (`PlayerInput.cs:423`, `UseSteamDeckIfPossible`
+/// from `SteamUtils.IsSteamRunningOnSteamDeck()`,
+/// `PlatformSocialModule.cs:14`): the Steam client on SteamOS exports
+/// `SteamDeck=1`; absent everywhere else.
+fn steam_deck_used() -> bool {
+    std::env::var_os("SteamDeck").is_some_and(|v| v == "1")
 }
 
 /// `Main.SetDisplayMode(width, height, fullscreen)`'s clamp and window
@@ -1395,10 +1414,9 @@ fn set_display_mode(app: &mut crate::app::App, width: u32, height: u32, borderle
     let new_width = (w & !1).max(MODE_MIN_W as i32) as u32;
     let new_height = (h & !1).max(MODE_MIN_H as i32) as u32;
     // `:68248-68249`: `PendingResolutionWidth = screenWidth; PendingResolutionHeight =
-    // screenHeight;` — except the borderless apply, where the port keeps the
-    // chosen pending pair as the restore size (`DisplayState`'s documented
-    // model) while the window takes the monitor bounds (`ApplyBorderlessResolution`,
-    // `Main.cs:53729-53740`).
+    // screenHeight;` runs unconditionally, including the borderless apply
+    // (where `SetDisplayModeAsBorderless` already replaced the pair with the
+    // clamped monitor bounds, `:53722-53724`).
     let borderless_apply = borderless_bounds.is_some();
     {
         let d = &mut app.ingame_options.display;
@@ -1442,43 +1460,61 @@ fn set_display_mode(app: &mut crate::app::App, width: u32, height: u32, borderle
     app.sync_surface_size();
 }
 
-/// `Main.ToggleFullScreen()` (`Main.cs:66253-66261`): flip `IsFullScreen`; the
-/// fullscreen arm takes the monitor (`Fullscreen::Borderless(None)` is winit's
-/// desktop-fullscreen), the windowed arm restores the pending resolution. Both
-/// arms persist through [`DisplayState::write_to`] (`"Fullscreen"`,
-/// `Main.cs:4111`).
+/// `Main.ToggleFullScreen()` (`Main.cs:68102-68105`) -> `SetFullScreen` ->
+/// `SetDisplayMode(PendingResolutionWidth, PendingResolutionHeight, fullscreen)`
+/// (`:68107-68110`, `:68117-68281`): flip `IsFullScreen`; the pending pair
+/// goes through the fullscreen arm's proportional clamp (`:68160-68171`), the
+/// even mask and the 800x600 floor (`:68219-68222`) and is written back into
+/// `PendingResolutionWidth/Height` (`:68248-68249`). The fullscreen target is
+/// `Fullscreen::Borderless(None)` (winit's desktop-fullscreen), the windowed
+/// arm restores the clamped pending resolution. Both arms persist through
+/// [`DisplayState::write_to`] (`"Fullscreen"`, `Main.cs:4383`).
 pub fn toggle_fullscreen(app: &mut crate::app::App) {
-    let Some(window) = app.window.as_ref() else {
-        // Headless: the visible state still flips so a test/screenshot can
-        // exercise the label + the row machinery.
-        let want = !app.settings.fullscreen;
-        app.ingame_options.display.fullscreen = want;
-        let snapshot = app.ingame_options.display;
-        snapshot.write_to(&mut app.settings);
-        return;
-    };
+    let window = app.window.clone();
     // `Main.ToggleFullScreen` flips `graphics.IsFullScreen`
-    // (`Main.cs:66253-66261`), not the winit surface state: a borderless boot
+    // (`Main.cs:68102-68105`), not the winit surface state: a borderless boot
     // is a winit fullscreen window with `IsFullScreen == false`, and Alt+Enter
     // there must enter EXCLUSIVE fullscreen (the internal-resolution stretch).
-    let exclusive_now = window.fullscreen().is_some() && app.settings.fullscreen;
+    let exclusive_now = match window.as_ref() {
+        Some(w) => w.fullscreen().is_some() && app.settings.fullscreen,
+        None => app.ingame_options.display.fullscreen,
+    };
     let want_fullscreen = !exclusive_now;
-    if want_fullscreen {
-        window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
-    } else {
-        window.set_fullscreen(None);
-        // Back to the pending windowed form (`SetDisplayMode`'s
-        // `FormBorderStyle.Sizable` / `None` arms, `Main.cs:66404-66412`).
-        window.set_decorations(!app.ingame_options.display.borderless);
-        let (w, h) = (
-            app.ingame_options.display.width,
-            app.ingame_options.display.height,
-        );
-        let _ = window.request_inner_size(winit::dpi::PhysicalSize::new(w, h));
-    }
-    app.ingame_options.display.fullscreen = want_fullscreen;
-    let snapshot = app.ingame_options.display;
+    let max_screen = match window.as_ref() {
+        Some(w) => max_screen_size(app, w),
+        None => (REACH_MAX_SCREEN_W, REACH_MAX_SCREEN_H),
+    };
+    // `:68160-68171`: proportional over-cap clamp of the pending pair.
+    let d = app.ingame_options.display;
+    let (w, h) = clamp_proportional(
+        d.width.min(i32::MAX as u32) as i32,
+        d.height.min(i32::MAX as u32) as i32,
+        max_screen,
+    );
+    // `:68219-68222`: even mask, then the min-screen floor.
+    let new_width = (w & !1).max(MODE_MIN_W as i32) as u32;
+    let new_height = (h & !1).max(MODE_MIN_H as i32) as u32;
+    // `:68248-68249`: `PendingResolutionWidth/Height = screenWidth/Height`.
+    let d = &mut app.ingame_options.display;
+    d.fullscreen = want_fullscreen;
+    d.width = new_width;
+    d.height = new_height;
+    let snapshot = *d;
     snapshot.write_to(&mut app.settings);
+    if let Some(window) = window.as_ref() {
+        if want_fullscreen {
+            window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+        } else {
+            window.set_fullscreen(None);
+            // Back to the pending windowed form (`SetDisplayMode`'s
+            // `FormBorderStyle.Sizable` / `None` arms, `Main.cs:68251-68264`).
+            window.set_decorations(!app.ingame_options.display.borderless);
+            let _ = window.request_inner_size(winit::dpi::PhysicalSize::new(new_width, new_height));
+        }
+    }
+    // `Main.SetDisplayMode` sets `PreferredBackBufferWidth/Height` and calls
+    // `ApplyChanges` (`Main.cs:68239-68241`).
+    app.sync_surface_size();
 }
 
 /// `Main.ToggleFullScreen` (`Main.cs:68102-68105`) -> `SetFullScreen`
@@ -1537,7 +1573,7 @@ pub(crate) fn toggle_fullscreen_pending(app: &mut crate::app::App, width: u32, h
     app.sync_surface_size();
 }
 
-/// The resolution row's click (`IngameOptions.cs:890-907`): find the current
+/// The resolution row's click (`IngameOptions.cs:911-934`): find the current
 /// pending mode in `Main.displayWidth/Height`, advance one and
 /// `Main.SetResolution`.
 pub fn cycle_resolution(app: &mut crate::app::App) {
@@ -1567,8 +1603,8 @@ pub fn cycle_resolution(app: &mut crate::app::App) {
 }
 
 /// `Main.PendingBorderlessState = !PendingBorderlessState`
-/// (`Main.cs:50202`) — the later Settings menu's borderless row; the apply
-/// persists it as `"WindowBorderless"` (`:4113`).
+/// (`Main.cs:50202`) - the later Settings menu's borderless row; the apply
+/// persists it as `"WindowBorderless"` (`:4385`).
 pub fn toggle_borderless(app: &mut crate::app::App) {
     app.ingame_options.display.borderless = !app.ingame_options.display.borderless;
     let snapshot = app.ingame_options.display;
@@ -1581,9 +1617,10 @@ pub fn toggle_borderless(app: &mut crate::app::App) {
 /// `SetResolution(PendingResolutionWidth, PendingResolutionHeight)`
 /// (`:68112-68115` → `SetDisplayMode(..., graphics.IsFullScreen)`):
 /// * borderless windowed: `SetDisplayModeAsBorderless` (`:53717-53727`) takes
-///   the monitor bounds and `ApplyBorderlessResolution` (`:53729-53740`) puts
-///   the window at the monitor origin with `FormBorderStyle.None`; the pending
-///   pair stays the restore size (`DisplayState`'s model);
+///   the monitor bounds, picks the default UI scale from their height
+///   (`:53725`) and `ApplyBorderlessResolution` (`:53729-53740`) puts the
+///   window at the monitor origin with `FormBorderStyle.None`; the clamped
+///   monitor bounds are stored in `PendingResolutionWidth/Height` (`:68248-68249`);
 /// * plain windowed: `FormBorderStyle.Sizable` (`:68260`) and the per-axis
 ///   clamp (`:68194-68222`), a still-borderless form resetting to
 ///   `displayWidth[0]/[1]`;
@@ -2306,8 +2343,8 @@ pub fn cycle_label(settings: &Settings, c: Cycle) -> String {
         // `IngameOptions.cs:656-668`'s `PreferenceSettings` switch →
         // `UI.SmartDoorsDisabled` for `_`, `UI.SmartDoorsGamepad` for
         // `EnabledForGamepadOnly` and `UI.SmartDoorsEnabled` for
-        // `EnabledForEverything`. PARKED (c2501): label only — no runtime
-        // consumer reads `settings.smart_doors` yet.
+        // `EnabledForEverything`. DISABLED (c22495): label only — the row is
+        // inert (`row_inert`), no runtime consumer reads `settings.smart_doors` yet.
         Cycle::SmartDoors => crate::lang::text(match settings.smart_doors {
             2 => "UI.SmartDoorsEnabled",
             1 => "UI.SmartDoorsGamepad",
@@ -2409,9 +2446,9 @@ pub fn advance_cycle(settings: &mut Settings, c: Cycle) {
         Cycle::SmartCursorPriority => settings.smart_axe_first = !settings.smart_axe_first,
         // `DoorOpeningHelper.CyclePreferences` (`DoorOpeningHelper.cs:262-276`):
         // Disabled -> EnabledForEverything -> EnabledForGamepadOnly -> Disabled.
-        // PARKED (c2501): the runtime `DoorOpeningHelper.Update` consumer
+        // DISABLED (c22495): the runtime `DoorOpeningHelper.Update` consumer
         // (`DoorOpeningHelper.cs:239-260`) is unported, so the stored value
-        // has no gameplay effect yet.
+        // has no gameplay effect yet and the UI row is inert (`row_inert`).
         Cycle::SmartDoors => {
             settings.smart_doors = match settings.smart_doors {
                 0 => 2,
@@ -2716,9 +2753,10 @@ pub fn tick_hover(
             )
         {
             consumed = true;
-            // Header rows consume the hover without becoming hoverable
-            // (`:403-405`, `:510`, `:605` discard the return).
-            if !matches!(row.act, RowAct::Header) {
+            // `Header` rows consume the hover without becoming hoverable
+            // (`:403-405`, `:510`, `:605` discard the return); c22495 adds the
+            // inert (not-yet-consumed) rows to the same consumed-but-dead set.
+            if !matches!(row.act, RowAct::Header) && !row_inert(row) {
                 hover = i as i32;
                 // A bar row's label hover arms `notBar` while no grab is held
                 // (`:409-412`): the label must not drag the bar.
@@ -3146,6 +3184,25 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                 }
             }
             RowAct::Cycle(c) => {
+                // c22495: the Smart Doors row has no runtime consumer yet and
+                // must not pretend to toggle; a press is swallowed silently.
+                if row_inert(row) {
+                    if contains(
+                        mouse,
+                        right_row_rect(
+                            screen,
+                            &app.lookups,
+                            &app.settings,
+                            display,
+                            category,
+                            i,
+                            scale,
+                        ),
+                    ) {
+                        return true;
+                    }
+                    continue;
+                }
                 if contains(
                     mouse,
                     right_row_rect(
@@ -4730,8 +4787,9 @@ mod tests {
     /// autofire preferences carry the vanilla keys (`IngameOptions.cs:656-696`)
     /// instead of a raw `UI.DoorOpeningPreference`, which the language files
     /// do not have and which therefore drew as the key itself. Smart Doors is
-    /// still a parked preference (c2501): label, cycle and persistence match
-    /// C#, but the port has no `DoorOpeningHelper.Update` consumer yet.
+    /// DISABLED (c22495): the port has no `DoorOpeningHelper.Update` consumer
+    /// yet, so the row is inert (`row_inert`) — its press neither cycles
+    /// `settings.smart_doors` nor plays the tick.
     #[test]
     fn the_general_preferences_are_localised_and_clickable() {
         // The active culture is global state the sibling tests flip mid-run;
@@ -4745,28 +4803,38 @@ mod tests {
         let rows = page(0);
         // `DoorOpeningHelper.cs:216`: the preference's default is
         // `EnabledForEverything` (`Main.cs:4802` keeps it when the key is
-        // absent); `IngameOptions.cs:656-668` cycles Everything -> Gamepad ->
-        // Disabled. PARKED (c2501): the cycle writes `settings.smart_doors`
-        // only — no runtime code reads it until `DoorOpeningHelper` is ported.
+        // absent); `IngameOptions.cs:656-668`. c22495: no runtime consumer
+        // reads `settings.smart_doors` yet, so the row is drawn with its label
+        // but is inert — clicking it must not toggle the stored preference.
         assert_eq!(
             row_label(&rows[14], &s, DisplayState::default(), &Lookups::default()),
             crate::lang::text("UI.SmartDoorsEnabled")
         );
         assert_eq!(s.smart_doors, 2, "a fresh config is EnabledForEverything");
-        advance_cycle(&mut s, Cycle::SmartDoors);
-        assert_eq!(s.smart_doors, 1, "EnabledForGamepadOnly");
-        assert_eq!(
-            row_label(&rows[14], &s, DisplayState::default(), &Lookups::default()),
-            crate::lang::text("UI.SmartDoorsGamepad")
-        );
-        advance_cycle(&mut s, Cycle::SmartDoors);
-        assert_eq!(s.smart_doors, 0, "Disabled");
-        assert_eq!(
-            row_label(&rows[14], &s, DisplayState::default(), &Lookups::default()),
-            crate::lang::text("UI.SmartDoorsDisabled")
-        );
-        advance_cycle(&mut s, Cycle::SmartDoors);
-        assert_eq!(s.smart_doors, 2, "back to EnabledForEverything");
+        assert!(row_inert(&rows[14]), "Smart Doors row is inert until ported");
+        {
+            let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+            app.ingame_options.open = true;
+            app.ingame_options.category = 0;
+            app.ingame_options.right_scale = [1.0; 20];
+            let screen = Vec2::new(1600.0, 900.0);
+            let r = right_row_rect(
+                screen,
+                &app.lookups,
+                &app.settings,
+                app.ingame_options.display,
+                0,
+                14,
+                1.0,
+            );
+            let mouse = Vec2::new(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+            let before = app.settings.smart_doors;
+            assert!(click(&mut app, screen, mouse), "the inert row consumes the press");
+            assert_eq!(
+                app.settings.smart_doors, before,
+                "c22495: clicking Smart Doors changes nothing"
+            );
+        }
         // `IngameOptions.cs:670-687`: Hold <-> Click.
         assert_eq!(
             row_label(&rows[15], &s, DisplayState::default(), &Lookups::default()),
@@ -5715,5 +5783,40 @@ mod tests {
         // The default first-run block: borderless/maximized, fullscreen=false.
         let d = DisplayState::from_settings(&Settings::default());
         assert!(!d.fullscreen && d.borderless);
+    }
+
+    /// c22513 - `Main.ToggleFullScreen` -> `SetDisplayMode(pending, fullscreen)`
+    /// (`Main.cs:68102-68115`): the pending pair is clamped proportionally
+    /// (`:68160-68171`), masked even / floored at 800x600 (`:68219-68222`) and
+    /// written back (`:68248-68249`), not restored raw.
+    #[test]
+    fn c22513_toggle_fullscreen_clamps_and_persists_the_pending_pair() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.ingame_options.display.width = 2560;
+        app.ingame_options.display.height = 1440;
+        toggle_fullscreen(&mut app);
+        assert!(app.ingame_options.display.fullscreen);
+        assert_eq!(
+            (
+                app.ingame_options.display.width,
+                app.ingame_options.display.height
+            ),
+            (1920, 1080),
+            "proportional Reach cap (`Main.cs:68160-68171`)"
+        );
+        assert_eq!(
+            (app.settings.display_width, app.settings.display_height),
+            (1920, 1080),
+            "PendingResolutionWidth/Height written back (`:68248-68249`)"
+        );
+        toggle_fullscreen(&mut app);
+        assert!(!app.ingame_options.display.fullscreen);
+        assert_eq!(
+            (
+                app.ingame_options.display.width,
+                app.ingame_options.display.height
+            ),
+            (1920, 1080)
+        );
     }
 }

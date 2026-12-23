@@ -113,7 +113,7 @@ impl DustRng for LeafDustRng<'_> {
 
 /// `:28198-28207` — the 227's first-tick 8× dust-157 burst: the W4-e3
 /// STAGED emitter `style43_crystal_leaf_burst_227`
-/// (`projectile_dust.rs:1707`, research/231 row 1) ACTIVATED — body
+/// (`projectile_dust.rs`, research/231 row 1) ACTIVATED — body
 /// verbatim (merger keep-one with e3's copy; this lane's machine is its
 /// only caller). Per dust: internals, `noGravity`, vel×3, scale 1.5, then
 /// the POST-spawn `vel += base.vel * NextFloat()`. Sentinel behaviour is

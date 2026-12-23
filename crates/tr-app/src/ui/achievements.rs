@@ -599,6 +599,7 @@ pub fn draw_screen(
     manager: &AchievementManager,
     scroll: f32,
     categories: &[bool; 4],
+    order: &[usize],
     mouse: Vec2,
     game_menu: bool,
     mouse_text_color: u8,
@@ -630,10 +631,10 @@ pub fn draw_screen(
     // category strip (`:102`) — then the title (`:62`), then the Back panel
     // (`:72`).
     // The visible rows are computed once per frame — the list and the
-    // scrollbar share the same `visible_rows` result (was twice: `draw_list`
-    // and the content probe below). The C# retains the sorted list;
-    // `visible_rows` is the stateless form (c2379, see `sorted_row_snapshot`).
-    let rows = visible_rows(manager, categories);
+    // scrollbar share the same filtered snapshot: `UIList._items`' retained
+    // order (`UIList.UpdateOrder`, only re-sorted on `OnActivate`/`FilterList`,
+    // c0642 — see `sorted_row_snapshot`).
+    let rows = visible_rows_from_order(order, manager, categories);
     draw_list(r, lookups, &panel, manager, &rows, scroll, mouse);
     // The `UIScrollbar` panel child (`UIAchievementsMenu.cs:81-87`): appended
     // unconditionally and `AutoHide` defaults false (`UIScrollbar.cs:29`), so

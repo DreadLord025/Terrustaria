@@ -812,25 +812,25 @@ pub(crate) fn ai_mechanic_wrench(
     world: &World,
     host: Option<&Npc>,
 ) {
-    // `:34028-34031` — the speed latch.
+    // `:34595-34598` — the speed latch.
     if p.local_ai[1] == 0.0 {
         p.local_ai[1] = p.vel.length();
     }
-    // `:34032-34063` — the two legs.
+    // `:34599-34630` — the two legs.
     if p.ai[0] == 0.0 {
         p.local_ai[0] += 1.0;
         if p.local_ai[0] > 30.0 {
             p.ai[0] = 1.0;
             p.local_ai[0] = 0.0;
-            // `:34039`'s return: the spin does NOT run this tick.
+            // `:34606`'s return: the spin does NOT run this tick.
             wrench_movement(p, world);
             return;
         }
     } else if p.ai[0] == 1.0 {
-        // `:34045-34049` — the host validity (type 124, the Mechanic).
+        // `:34612-34616` — the host validity (type 124, the Mechanic).
         let ok = host.is_some_and(|h| h.kind.net_id() == 124 && h.hp > 0);
         if !ok {
-            // `:34047`'s `Kill(); return;` — the C# still runs
+            // `:34614`'s `Kill(); return;` — the C# still runs
             // `HandleMovement` after `AI()` (`:17015`), so integrate the
             // movement this tick too.
             kill(p);
@@ -838,7 +838,7 @@ pub(crate) fn ai_mechanic_wrench(
             return;
         }
         let h = host.unwrap();
-        // `:34050` — the lazyNPCOwnedProjectileSearchArray write: the
+        // `:34617` — the lazyNPCOwnedProjectileSearchArray write: the
         // dispatch applies it after this call (the `wants_owned_latch`
         // seam — the C# writes `[ai[1]] = whoAmI` HERE, between the host
         // gate and the catch kill; the port's post-call gate
@@ -850,7 +850,7 @@ pub(crate) fn ai_mechanic_wrench(
         let center = slot_center(p);
         let mut value9 = zero3 - center;
         if value9.length() < num820 {
-            // `:34057`'s `Kill(); return;` — `HandleMovement` still runs
+            // `:34624`'s `Kill(); return;` — `HandleMovement` still runs
             // after `AI()` (`:17015`), so integrate the movement too.
             kill(p);
             wrench_movement(p, world);
@@ -860,33 +860,37 @@ pub(crate) fn ai_mechanic_wrench(
         value9 *= num820;
         p.vel = Vec2::lerp(p.vel, value9, 0.04);
     }
-    // `:34064` — the shared spin.
+    // `:34631` — the shared spin.
     p.rot += std::f32::consts::PI / 10.0;
     wrench_movement(p, world);
 }
 
-/// `HandleMovement`'s aiStyle-109 arm (`Projectile.cs:19512-19571`) for
+/// `HandleMovement`'s aiStyle-109 arm (`Projectile.cs:19531-19592`) for
 /// the 582: the tile probe reverses BOTH axes from `lastVelocity` and
-/// arms the return (`ai[0] = 1`, `:19563-19568`), plays the Dig thud
-/// (`PlaySound(0, …)`, `:19571`) and sets netUpdate; the post-bounce
+/// arms the return (`ai[0] = 1`, `:19583-19588`), plays the Dig thud
+/// (`PlaySound(0, …)`, `:19591`) and sets netUpdate; the post-bounce
 /// velocity integrates (`UpdatePosition`, `:20445`). The port's
 /// `collides_rect` stand-in for `Collision.TileCollision` (the
-/// `ai_boomerang` recorded deviation).
+/// `ai_boomerang` recorded deviation) probes the C# `GetCollisionParams`
+/// 582 box (`:20017-20021`): a centred 8x8 rect at `pos + (6, 6)`
+/// (`Center - (8, 8) * 0.5`, `:17602-17603`), NOT the 20x20 row box.
+/// No world-bound term: `HandleMovement`'s `:17916` bounds flag is
+/// `aiStyle == 3` only — the out-of-world guard (`:16718`) despawns the
+/// 582 instead of bouncing it.
 fn wrench_movement(p: &mut Projectile, world: &World) {
     if p.tile_collide {
         let last = p.vel;
-        let nx = p.pos.x + p.vel.x;
-        let ny = p.pos.y + p.vel.y;
-        let mut hit_x = crate::player::collides_rect(world, nx, p.pos.y, p.w, p.h);
-        let mut hit_y = crate::player::collides_rect(world, p.pos.x, ny, p.w, p.h);
-        hit_x |= p.pos.x <= 0.0 || p.pos.x + p.w >= world.width as f32 * 16.0;
-        hit_y |= p.pos.y <= 0.0 || p.pos.y + p.h >= world.height as f32 * 16.0;
+        let (cw, ch, ox, oy) = p.collision_params();
+        let cx0 = p.pos.x + ox;
+        let cy0 = p.pos.y + oy;
+        let hit_x = crate::player::collides_rect(world, cx0 + last.x, cy0, cw, ch);
+        let hit_y = crate::player::collides_rect(world, cx0, cy0 + last.y, cw, ch);
         if hit_x || hit_y {
-            // `:19563-19568` — reverse both axes, arm the return.
+            // `:19583-19588` — reverse both axes, arm the return.
             p.vel = -last;
             p.ai[0] = 1.0;
             p.net_update = true;
-            // `:19571` — the Dig thud (the int-id 0 cue).
+            // `:19591` — the Dig thud (the int-id 0 cue).
             if p.wants_sound.is_none() {
                 p.wants_sound = Some((0, 0, p.pos.x, p.pos.y, 0.0, 1.0));
             }
@@ -914,18 +918,20 @@ fn wrench_movement(p: &mut Projectile, world: &World) {
 /// `wants_heal_text` intent carries the int-truncated hitbox rect (a07-061)
 /// + the pre-rolled jitter; the world-sim drain spawns the text DRAW-FREE.
 ///
-/// Movement: 110 is not on `UpdatePosition`'s skip list (`:20456` in
-/// 1.4.6.2), so the dispatch's `kill_step` integrates the seek velocity.
+/// Movement: 584 keeps `tileCollide = true` and is not on `UpdatePosition`'s
+/// skip list (`:20456` in 1.4.6.2); the dispatch's `syringe_move` mirrors
+/// `HandleMovement`'s type-584 arm (`:18140-18163` — a -0.75x bounce that
+/// spends `penetrate` instead of `Kill()`).
 pub(crate) fn ai_nurse_syringe(
     p: &mut Projectile,
     host: Option<&mut Npc>,
     rng: &mut dyn DropRng,
 ) {
-    // `:34068-34071` — the speed latch.
+    // `:34635-34638` — the speed latch.
     if p.local_ai[1] == 0.0 {
         p.local_ai[1] = p.vel.length();
     }
-    // `:34073` — the host gate reads the raw `NPC.townNPC` field:
+    // `:34640` — the host gate reads the raw `NPC.townNPC` field:
     // `is_town_npc_flag` is `is_town_npc_like` MINUS the Skeleton
     // Merchant (453), which the C# kills the syringe on.
     let Some(h) = host.filter(|h| h.hp > 0 && h.kind.is_town_npc_flag()) else {
@@ -936,7 +942,7 @@ pub(crate) fn ai_nurse_syringe(
     let num821 = p.local_ai[1];
     let center = slot_center(p);
     let mut value10 = zero4 - center;
-    // `:34078-34091` — the catch: the latch radius OR the hitbox overlap.
+    // `:34645-34658` — the catch: the latch radius OR the hitbox overlap.
     // The C# compares `Entity.Hitbox` (`Rectangle((int)position.X, …)`,
     // `Entity.cs:171-176`), so both boxes are truncated to int pixels.
     let (hw, hh) = h.size();
@@ -968,7 +974,7 @@ pub(crate) fn ai_nurse_syringe(
             p.wants_heal_text = Some(((h.x as i32) as f32, (h.y as i32) as f32, hw, hh, num822, jx, jy));
         }
     } else {
-        // `:34094-34102` — the seek: normalize to the latched speed, the
+        // `:34662-34670` — the seek: normalize to the latched speed, the
         // Y floor + the ++, the 0.04 lerp, the spin.
         value10 = crate::bow_launch::safe_normalize(value10, Vec2::ZERO);
         value10 *= num821;
@@ -1331,7 +1337,7 @@ mod tests {
     }
 
     /// The 565 row (`Projectile.cs:6201-6211` in 1.4.6.2) + the 4-frame
-    /// sheet (`Main.cs:8478`). F455: the row stores the POST-SCALE box —
+    /// sheet (`Main.cs:8764`). F455: the row stores the POST-SCALE box —
     /// `width = (int)((float)width * scale); height = (int)((float)height * scale);`
     /// (`:10727-10728`), so 28x28 pre-scale × 0.8 = 22x22.
     #[test]
@@ -1348,7 +1354,7 @@ mod tests {
         assert_eq!(crate::projectile::proj_frames(565), 4);
     }
 
-    /// `:33491-33497` — the fade-in leg: scale *= 1.01, alpha -= 7; at
+    /// `:34053-34058` — the fade-in leg: scale *= 1.01, alpha -= 7; at
     /// alpha < 0 the clamp arms ai[0] = 1. From 255: 37 ticks reach -4
     /// -> 0 (255 - 36*7 = 3 still positive; tick 37 crosses).
     #[test]
@@ -1363,12 +1369,12 @@ mod tests {
         assert!((p.scale - s36).abs() < 1e-4, "the 1.01 growth");
         ai_brain_of_confusion(&mut p);
         assert_eq!(p.alpha, 0, "the clamp");
-        assert_eq!(p.ai[0], 1.0, ":33496");
+        assert_eq!(p.ai[0], 1.0, ":34058");
         // The drift ran every tick: vy = -0.03 * 37.
-        assert!((p.vel.y + 0.03 * 37.0).abs() < 1e-4, ":33509");
+        assert!((p.vel.y + 0.03 * 37.0).abs() < 1e-4, ":34071");
     }
 
-    /// `:33482-33487` — the shrink leg: scale *= 0.995, alpha += 3; the
+    /// `:34042-34049` — the shrink leg: scale *= 0.995, alpha += 3; the
     /// kill at alpha >= 250 (84 ticks from 0: 83*3 = 249, tick 84 = 252).
     /// The frame + drift tail runs on the kill tick too.
     #[test]
@@ -1388,7 +1394,7 @@ mod tests {
         assert!((p.vel.y + 0.03 * 84.0).abs() < 1e-4);
     }
 
-    /// `:33499-33508` — the frame cycle: frameCounter > 6 advances the
+    /// `:34061-34070` — the frame cycle: frameCounter > 6 advances the
     /// frame, wrapping 3 -> 0 (the 7-tick cadence, NOT >= 6).
     #[test]
     fn w4_d11_104_the_frame_cycle_wraps_at_three() {
@@ -1406,23 +1412,23 @@ mod tests {
         assert_eq!(p.frame, 0, "three more cycles wrap 3 -> 0");
     }
 
-    /// The 567/568 rows (`Projectile.cs:6185-6205`) + the shared 567
-    /// immunity identity (`UseGroupStaticImmunity(567)`, `:6204`).
+    /// The 567/568 rows (`Projectile.cs:6225-6244`) + the shared 567
+    /// immunity identity (`UseGroupStaticImmunity(567)`, `:6244`).
     #[test]
     fn w4_d11_105_the_trap_rows_carry_their_styles() {
         let d = proj_data(567).unwrap();
         assert_eq!((d.ai_style, d.w, d.h, d.penetrate), (105, 14.0, 14.0, 1));
         assert_eq!((d.alpha, d.time_left), (255, 3600));
-        assert!(!d.tile_collide, ":6202");
-        assert!(d.uses_id_static_immunity, ":6204");
-        assert_eq!(d.id_static_hit_cooldown, 10, ":10679");
+        assert!(!d.tile_collide, ":6242");
+        assert!(d.uses_id_static_immunity, ":6244");
+        assert_eq!(d.id_static_hit_cooldown, 10, ":10735");
         assert_eq!(d.immunity_identity, 567, "the shared group");
         let d = proj_data(568).unwrap();
         assert_eq!((d.ai_style, d.w, d.h), (105, 16.0, 16.0));
         assert_eq!(d.immunity_identity, 567, "both traps share 567");
     }
 
-    /// `:40048-40061` — the breathing scale: +0.003 while localAI[0] >= 0,
+    /// `:40723-40736` — the breathing scale: +0.003 while localAI[0] >= 0,
     /// the flip at 90 (localAI[0] = -90), then -0.003; the spin rides the
     /// CURRENT scale.
     #[test]
@@ -1441,7 +1447,7 @@ mod tests {
         assert!((p.scale - (1.0 + 0.003 * 89.0 - 0.003)).abs() < 1e-4, "the shrink leg");
     }
 
-    /// `:40062-40099` — the IndexForVisuals % 6 drift table + the
+    /// `:40737-40774` — the IndexForVisuals % 6 drift table + the
     /// localAI[1] cycle: index 3 zeroes num3 (no X drift), index 4 zeroes
     /// num2 (no Y drift); the cycle wraps 61 -> -180.
     #[test]
@@ -1464,10 +1470,10 @@ mod tests {
             let spore_pos = p.pos;
             ai_spore_sac(&mut p, &npcs, Some((spore_pos.x, spore_pos.y)), true, 5, 0);
         }
-        assert_eq!(p.local_ai[1], -180.0, ":40088");
+        assert_eq!(p.local_ai[1], -180.0, ":40763");
     }
 
-    /// `:40149-40153` — the unequipped sac's +100 age penalty; the
+    /// `:40824-40828` — the unequipped sac's +100 age penalty; the
     /// equipped sac ages by 1 + the distance ladder only.
     #[test]
     fn w4_d11_105_the_unequipped_sac_ages_100_per_tick() {
@@ -1480,10 +1486,10 @@ mod tests {
         ai_spore_sac(&mut p, &npcs, Some((c.x, c.y)), true, 5, 0);
         assert_eq!(p.ai[0], 1.0, "equipped: no penalty");
         // The fade-in: alpha 255 -> 245 on the first tick.
-        assert_eq!(p.alpha, 245, ":40156");
+        assert_eq!(p.alpha, 245, ":40831");
     }
 
-    /// `:40100-40117` — past 5400 the trap zeroes damage, latches ai[1],
+    /// `:40776-40792` — past 5400 the trap zeroes damage, latches ai[1],
     /// fades +5/tick and dies at 255 (the owner gate).
     #[test]
     fn w4_d11_105_the_old_trap_fades_and_dies() {
@@ -1495,8 +1501,8 @@ mod tests {
         let spore_pos = p.pos;
         ai_spore_sac(&mut p, &npcs, Some((spore_pos.x, spore_pos.y)), true, 5, 0);
         assert_eq!(p.ai[0], 5401.0);
-        assert_eq!(p.damage, 0, ":40103");
-        assert_eq!(p.ai[1], 1.0, ":40104");
+        assert_eq!(p.damage, 0, ":40778");
+        assert_eq!(p.ai[1], 1.0, ":40779");
         assert_eq!(p.alpha, 255, "the +5 clamp");
         assert!(p.active, "the fade leg does not kill");
         let spore_pos = p.pos;
@@ -1504,7 +1510,7 @@ mod tests {
         assert!(!p.active, "alpha 255 + owner -> Kill");
     }
 
-    /// `:40163-40191` — the nearest-chaseable homing: the Manhattan 340
+    /// `:40838-40866` — the nearest-chaseable homing: the Manhattan 340
     /// scan picks the closest, the velocity blends (v*40 + dir*4)/41;
     /// with no target the 0.98 drag runs above 0.2 speed.
     #[test]
@@ -1532,24 +1538,24 @@ mod tests {
         let spore_pos = p.pos;
         ai_spore_sac(&mut p, &[], Some((spore_pos.x, spore_pos.y)), true, 5, 0);
         // The drift adds 0.002 then the 0.98 drag: (1.002)*0.98.
-        assert!((p.vel.x - 1.002 * 0.98).abs() < 1e-5, ":40190");
+        assert!((p.vel.x - 1.002 * 0.98).abs() < 1e-5, ":40865");
     }
 
-    /// The 569-571 rows (`Projectile.cs:6206-6218`) + the shared 569
-    /// immunity identity (`UseGroupStaticImmunity(569)`, `:6217`).
+    /// The 569-571 rows (`Projectile.cs:6246-6258`) + the shared 569
+    /// immunity identity (`UseGroupStaticImmunity(569)`, `:6257`).
     #[test]
     fn w4_d11_106_the_gas_rows_carry_their_styles() {
         for kind in [569u16, 570, 571] {
             let d = proj_data(kind).unwrap();
             assert_eq!((d.ai_style, d.w, d.h, d.penetrate), (106, 32.0, 32.0, -1));
             assert_eq!((d.alpha, d.time_left), (255, 3600));
-            assert!(!d.tile_collide, ":6215");
-            assert!(d.uses_id_static_immunity, ":6217");
+            assert!(!d.tile_collide, ":6255");
+            assert!(d.uses_id_static_immunity, ":6257");
             assert_eq!(d.immunity_identity, 569, "the shared group");
         }
     }
 
-    /// `:33518-33527` — the spin: rot += vel.X*0.02 then ±|vel.Y|*0.02
+    /// `:34080-34089` — the spin: rot += vel.X*0.02 then ±|vel.Y|*0.02
     /// by the X sign; the 0.98 drag runs after.
     #[test]
     fn w4_d11_106_the_spin_reads_the_velocity_sign() {
@@ -1566,7 +1572,7 @@ mod tests {
         assert!((p.rot + 0.1).abs() < 1e-6);
     }
 
-    /// `:33544-33551` — before 60 ticks the alpha fades -30/tick to the
+    /// `:34106-34113` — before 60 ticks the alpha fades -30/tick to the
     /// 80 floor (255 -> 225 -> 195 -> 165 -> 135 -> 105 -> 80 clamp).
     #[test]
     fn w4_d11_106_the_alpha_fades_to_eighty() {
@@ -1581,7 +1587,7 @@ mod tests {
         assert_eq!(p.alpha, 80, "the floor holds");
     }
 
-    /// `:33529-33542` — at 60 ticks the fade flips: +5/tick to 255, then
+    /// `:34091-34105` — at 60 ticks the fade flips: +5/tick to 255, then
     /// the owner-gated kill (a foreign owner's cloud lingers at 255).
     #[test]
     fn w4_d11_106_the_old_cloud_fades_up_and_dies() {
@@ -1604,25 +1610,25 @@ mod tests {
         p.ai[0] = 60.0;
         p.alpha = 255;
         ai_spore_gas(&mut p, 0);
-        assert!(p.active, ":33539's owner gate");
+        assert!(p.active, ":34101's owner gate");
     }
 
-    /// The 575/596 rows (`Projectile.cs:6219-6229`, `:6450-6460`) + the
-    /// 4-frame sheets (`Main.cs:8550`/`:8491`).
+    /// The 575/596 rows (`Projectile.cs:6259-6269`, `:6491-6501`) + the
+    /// 4-frame sheets (`Main.cs:8836`/`:8777`).
     #[test]
     fn w4_d11_107_the_sphere_rows_carry_their_styles() {
         let d = proj_data(575).unwrap();
         assert_eq!((d.ai_style, d.w, d.h, d.penetrate, d.time_left), (107, 24.0, 24.0, -1, 420));
-        assert_eq!(d.alpha, 255, ":6228");
-        assert!(!d.tile_collide, ":6226");
+        assert_eq!(d.alpha, 255, ":6268");
+        assert!(!d.tile_collide, ":6266");
         let d = proj_data(596).unwrap();
         assert_eq!((d.ai_style, d.w, d.h, d.penetrate, d.time_left), (107, 8.0, 8.0, 1, 180));
-        assert_eq!(d.alpha, 255, ":6456");
+        assert_eq!(d.alpha, 255, ":6497");
         assert_eq!(crate::projectile::proj_frames(575), 4);
         assert_eq!(crate::projectile::proj_frames(596), 4);
     }
 
-    /// `:33653-33664` — the homing blend: past the 40-px radius the
+    /// `:34215-34227` — the homing blend: past the 40-px radius the
     /// velocity lerps (v*9 + dir*5)/10 toward the player; inside the
     /// radius it holds.
     #[test]
@@ -1632,7 +1638,7 @@ mod tests {
         let mut dust = tr_core::particles::DustPool::new();
         let c = dust_ctx(&w);
         let mut p = proj(575);
-        // The C# homing reads `base.Center` (`:33653`): place the top-left
+        // The C# homing reads `base.Center` (`:34218`): place the top-left
         // so the 24x24 box's centre IS (1000, 1000).
         p.pos = Vec2::new(1000.0 - p.w * 0.5, 1000.0 - p.h * 0.5);
         p.ai[0] = 0.0; // the local player's index
@@ -1668,7 +1674,7 @@ mod tests {
         assert_eq!(p.vel, Vec2::new(3.0, 0.0), "inside 40 px: no steer");
     }
 
-    /// `:33666-33676` — the orphan cap: a dead/absent target caps
+    /// `:34228-34239` — the orphan cap: a dead/absent target caps
     /// timeLeft at 30 and latches ai[0] = -1 + netUpdate (once).
     #[test]
     fn w4_d11_107_the_orphan_caps_and_latches() {
@@ -1680,19 +1686,19 @@ mod tests {
         p.time_left = 420;
         p.ai[0] = 0.0;
         ai_nebula_sphere(&mut p, &w, None, false, false, &mut rng, &mut dust, &c);
-        assert_eq!(p.time_left, 30, ":33670");
-        assert_eq!(p.ai[0], -1.0, ":33674");
-        assert!(p.net_update, ":33675");
+        assert_eq!(p.time_left, 30, ":34232");
+        assert_eq!(p.ai[0], -1.0, ":34236");
+        assert!(p.net_update, ":34237");
         p.net_update = false;
         ai_nebula_sphere(&mut p, &w, None, false, false, &mut rng, &mut dust, &c);
         assert!(!p.net_update, "the latch holds (ai[0] already -1)");
         assert_eq!(p.time_left, 30, "the cap does not re-raise");
     }
 
-    /// `:33617-33630` — the 596's three Next(3) dust gates: the C#
+    /// `:34179-34192` — the 596's three Next(3) dust gates: the C#
     /// RETURNS on the first non-zero roll (the homing tail skips that
     /// tick). CensusRng returns min (0) so all three pass, each taking its
-    /// type-27 ring body's six `Dust.NewDust` internals (`:33623`).
+    /// type-27 ring body's six `Dust.NewDust` internals (`:34185`).
     #[test]
     fn w4_d11_107_the_curse_dust_gates_census() {
         let w = world();
@@ -1718,7 +1724,7 @@ mod tests {
             [(0, 3), (0, 1), (0, 1)],
             "gate then the position internals"
         );
-        assert_eq!(p.ai[1], 1.0, ":33615");
+        assert_eq!(p.ai[1], 1.0, ":34177");
         // A non-zero first gate returns early: no homing, no later gates.
         struct FirstNonZero;
         impl DropRng for FirstNonZero {
@@ -1746,10 +1752,10 @@ mod tests {
         assert_eq!(p.vel, Vec2::ZERO, "the early return skips the homing");
     }
 
-    /// `:33631-33651` — the final flash at timeLeft < 4: the box grows
+    /// `:34193-34213` — the final flash at timeLeft < 4: the box grows
     /// to 60x60 around the centre, the damage re-arms (30 / expert 22),
     /// ten SelectRandom(27,6) = Next(2) picks stay on the stream, each
-    /// followed by its six `Dust.NewDust` internals (`:33645-33649`).
+    /// followed by its six `Dust.NewDust` internals (`:34204-34212`).
     /// The min-stream picks type 27 every time → 91; a live stream's
     /// type-6 picks add their per-type `Next(-10,6)` (91..101).
     #[test]
@@ -1763,10 +1769,10 @@ mod tests {
         p.time_left = 3;
         p.ai[0] = -1.0; // orphan: no homing interference
         ai_nebula_sphere(&mut p, &w, None, false, false, &mut rng, &mut dust, &c);
-        assert_eq!((p.w, p.h), (60.0, 60.0), ":33639");
+        assert_eq!((p.w, p.h), (60.0, 60.0), ":34201");
         // The centre is preserved: (1004, 1004) -> pos (974, 974).
         assert_eq!(p.pos, Vec2::new(974.0, 974.0));
-        assert_eq!(p.damage, 30, ":33641 (non-expert)");
+        assert_eq!(p.damage, 30, ":34203 (non-expert)");
         // Three gates + 3×6 ring internals + 10×(1 pick + 6 internals).
         assert_eq!(rng.ranges.len(), 91);
         for k in 0..10 {
@@ -1781,10 +1787,10 @@ mod tests {
         p.time_left = 3;
         p.ai[0] = -1.0;
         ai_nebula_sphere(&mut p, &w, None, false, true, &mut rng, &mut dust, &c);
-        assert_eq!(p.damage, 22, ":33636 (expert)");
+        assert_eq!(p.damage, 22, ":34198 (expert)");
     }
 
-    /// The 582 row (`Projectile.cs:6316-6324`).
+    /// The 582 row (`Projectile.cs:6356-6364`).
     #[test]
     fn w4_d11_109_the_wrench_row_carries_its_style() {
         let d = proj_data(582).unwrap();
@@ -1793,7 +1799,7 @@ mod tests {
         assert!(d.tile_collide, "the stock true");
     }
 
-    /// `:34028-34040` — the speed latch + the 30-tick outbound wait: the
+    /// `:34595-34608` — the speed latch + the 30-tick outbound wait: the
     /// wrench flies straight, spinning pi/10/tick; at localAI[0] > 30 the
     /// return arms (ai[0] = 1) and the spin skips that tick.
     #[test]
@@ -1814,10 +1820,10 @@ mod tests {
         ai_mechanic_wrench(&mut p, &w, None);
         assert_eq!(p.ai[0], 1.0, "localAI[0] > 30 arms the return");
         assert_eq!(p.local_ai[0], 0.0, "the counter reset");
-        assert_eq!(p.rot, rot_before, ":34039's return skips the spin");
+        assert_eq!(p.rot, rot_before, ":34606's return skips the spin");
     }
 
-    /// `:34045-34062` — the return leg: no live Mechanic (124) -> Kill;
+    /// `:34609-34630` — the return leg: no live Mechanic (124) -> Kill;
     /// a live host drops tileCollide, lerps the velocity toward it at the
     /// latched speed (0.04), and kills inside the latch radius.
     #[test]
@@ -1833,7 +1839,7 @@ mod tests {
         p.ai[0] = 1.0;
         p.local_ai[1] = 6.0;
         p.vel = Vec2::new(6.0, 0.0);
-        // `:34058` homes from `base.Center`: give the host the same centre
+        // `:34621` homes from `base.Center`: give the host the same centre
         // Y so the direction is exactly +X (the box halves otherwise tilt
         // the lerp).
         let mut h = host_npc(crate::npc::NpcKind::Mechanic, 1200.0, 0.0);
@@ -1841,11 +1847,11 @@ mod tests {
         h.y = p.pos.y + p.h * 0.5 - nh * 0.5;
         ai_mechanic_wrench(&mut p, &w, Some(&h));
         assert!(p.active);
-        assert!(!p.tile_collide, ":34052");
+        assert!(!p.tile_collide, ":34619");
         // The lerp: vel = lerp((6,0), (6,0), 0.04) = (6,0) (already aimed).
         assert!((p.vel.x - 6.0).abs() < 1e-4);
         // Inside the latch radius -> Kill. The host CENTRE must sit within
-        // the latched 6 px of the projectile centre (`:34053`), so derive
+        // the latched 6 px of the projectile centre (`:34622`), so derive
         // the top-left from the box halves.
         let mut p = proj(582);
         p.pos = Vec2::new(1000.0, 1000.0);
@@ -1859,7 +1865,7 @@ mod tests {
         assert!(!p.active, "inside the latch radius -> Kill");
     }
 
-    /// `HandleMovement` `:19563-19571` — the tile bounce reverses both
+    /// `HandleMovement` `:19583-19591` — the tile bounce reverses both
     /// axes, arms the return, sets netUpdate + the Dig thud.
     #[test]
     fn w4_d11_109_the_wrench_bounces_off_tiles() {
@@ -1876,11 +1882,11 @@ mod tests {
         ai_mechanic_wrench(&mut p, &w, None);
         assert_eq!(p.vel, Vec2::new(-6.0, 0.0), "the X reversal");
         assert_eq!(p.ai[0], 1.0, "the return arms");
-        assert!(p.net_update, ":19570");
+        assert!(p.net_update, ":19590");
         assert!(p.wants_sound.is_some(), "the Dig thud");
     }
 
-    /// W4-d11 DOC-SWEEP — `:34050`'s latch + `NPC.cs:53166-53179`'s
+    /// W4-d11 DOC-SWEEP — `:34617`'s latch + `NPC.cs:53779-53792`'s
     /// re-derivation: the dispatch writes `[ai[1]] = whoAmI` when the
     /// return leg ran and the slot survived; `mechanic_wrench_latched`
     /// reads 1 only while the cached slot is an ACTIVE 582 aimed back at
@@ -1893,19 +1899,19 @@ mod tests {
         p.ai[0] = 1.0;
         p.ai[1] = 7.0;
         pool.slots_mut()[3] = p;
-        // The dispatch's write (the `:34050` seam): [7] = 3.
+        // The dispatch's write (the `:34617` seam): [7] = 3.
         pool.write_owned_latch(7, 3);
         assert!(pool.mechanic_wrench_latched(7), "the live returning wrench");
         assert!(!pool.mechanic_wrench_latched(8), "another NPC reads 0");
         // The catch kill: the slot dies -> the gate opens next tick.
         pool.slots_mut()[3].active = false;
         assert!(!pool.mechanic_wrench_latched(7), "a dead wrench reads 0");
-        // A live slot of the WRONG kind reads 0 (`:53173`'s type == 582).
+        // A live slot of the WRONG kind reads 0 (`:53786`'s type == 582).
         let mut q = proj(584);
         q.ai[1] = 7.0;
         pool.slots_mut()[3] = q;
         assert!(!pool.mechanic_wrench_latched(7), "the type gate");
-        // A live 582 aimed at ANOTHER NPC reads 0 (`:53173`'s ai[1] gate).
+        // A live 582 aimed at ANOTHER NPC reads 0 (`:53786`'s ai[1] gate).
         let mut r = proj(582);
         r.ai[1] = 9.0;
         pool.slots_mut()[3] = r;
@@ -1915,34 +1921,36 @@ mod tests {
         assert!(!pool.mechanic_wrench_latched(200));
     }
 
-    /// The 584 row (`Projectile.cs:6340-6348`): 10x10 at scale 0.8, so the
+    /// The 584 row (`Projectile.cs:6380-6388`): 10x10 at scale 0.8, so the
     /// `SetDefaults` tail `width = (int)(width * scale)` (`:10727-10728`)
     /// stores the post-scale 8x8 box.
     #[test]
     fn w4_d11_110_the_syringe_row_carries_its_style() {
         let d = proj_data(584).unwrap();
         assert_eq!((d.ai_style, d.w, d.h, d.penetrate), (110, 8.0, 8.0, 3));
-        assert_eq!(d.scale, 0.8, ":6346");
+        assert_eq!(d.scale, 0.8, ":6386");
     }
 
-    /// `:34073-34108` — a non-town / absent host kills the syringe; the
+    /// `:34633-34677` — a non-town / absent host kills the syringe; the
     /// speed latch holds the launch speed.
     #[test]
     fn w4_d11_110_the_syringe_dies_without_a_town_host() {
+        let mut rng = census();
         let mut p = proj(584);
         p.vel = Vec2::new(5.0, 0.0);
-        ai_nurse_syringe(&mut p, None);
+        ai_nurse_syringe(&mut p, None, &mut rng);
         assert!(!p.active, "no host -> Kill");
         assert_eq!(p.local_ai[1], 5.0, "the speed latch ran first");
         let mut zombie = host_npc(crate::npc::NpcKind::Zombie, 1200.0, 1000.0);
         let mut p = proj(584);
-        ai_nurse_syringe(&mut p, Some(&mut zombie));
+        ai_nurse_syringe(&mut p, Some(&mut zombie), &mut rng);
         assert!(!p.active, "a non-town host -> Kill");
     }
 
-    /// `:34078-34090` — the catch heals min(lifeMax - life, 20), positive
+    /// `:34645-34658` — the catch heals min(lifeMax - life, 20), positive
     /// only; a full-health host heals nothing. W4-d11 DOC-SWEEP: the
-    /// heal queues the HealEffect intent (the host hitbox + the amount).
+    /// heal queues the HealEffect intent (the host hitbox + the amount;
+    /// `NPC.cs:78386-78401`).
     #[test]
     fn w4_d11_110_the_catch_heals_up_to_twenty() {
         let mut nurse = host_npc(crate::npc::NpcKind::Nurse, 1002.0, 1000.0);
@@ -1951,25 +1959,41 @@ mod tests {
         let mut p = proj(584);
         p.pos = Vec2::new(1000.0, 1000.0);
         p.local_ai[1] = 6.0;
-        ai_nurse_syringe(&mut p, Some(&mut nurse));
+        let mut rng = census();
+        ai_nurse_syringe(&mut p, Some(&mut nurse), &mut rng);
         assert!(!p.active, "the catch kills the syringe");
         assert_eq!(nurse.hp, 220, "min(50, 20) = 20");
-        // The HealEffect intent: the host's hitbox + the healed amount.
-        let (hx, hy, hw, hh, amount) = p.wants_heal_text.expect("the heal text");
+        // The HealEffect intent: the host's hitbox + the healed amount +
+        // the two placement jitters (`CombatText.cs:88-89`, drawn inline).
+        let (hx, hy, hw, hh, amount, jx, jy) = p.wants_heal_text.expect("the heal text");
         assert_eq!(amount, 20);
         assert_eq!((hx, hy), (nurse.x, nurse.y), "the NPC rect, not the centre");
         let (nw, nh) = nurse.size();
         assert_eq!((hw, hh), (nw, nh));
-        // A full-health host: no heal, no text.
+        // The two placement jitters were drawn at the catch on this slot's
+        // stream (CensusRng returns min).
+        assert_eq!(
+            rng.ranges,
+            vec![
+                (-((nw * 0.5) as i32), (nw * 0.5) as i32 + 1),
+                (-((nh * 0.5) as i32), (nh * 0.5) as i32 + 1)
+            ],
+            "the two HealLife placement draws, inline at the catch"
+        );
+        assert_eq!(jx, -((nw * 0.5) as i32));
+        assert_eq!(jy, -((nh * 0.5) as i32));
+        // A full-health host: no heal, no text, no draws.
         let mut nurse = host_npc(crate::npc::NpcKind::Nurse, 1002.0, 1000.0);
         nurse.max_hp = 250;
         nurse.hp = 250;
         let mut p = proj(584);
         p.pos = Vec2::new(1000.0, 1000.0);
         p.local_ai[1] = 6.0;
-        ai_nurse_syringe(&mut p, Some(&mut nurse));
+        let mut rng = census();
+        ai_nurse_syringe(&mut p, Some(&mut nurse), &mut rng);
         assert_eq!(nurse.hp, 250, "no missing life -> no heal");
         assert!(p.wants_heal_text.is_none(), "no heal -> no text");
+        assert!(rng.ranges.is_empty(), "no heal -> no placement draws");
         // A small wound heals exactly the wound.
         let mut nurse = host_npc(crate::npc::NpcKind::Nurse, 1002.0, 1000.0);
         nurse.max_hp = 250;
@@ -1977,7 +2001,8 @@ mod tests {
         let mut p = proj(584);
         p.pos = Vec2::new(1000.0, 1000.0);
         p.local_ai[1] = 6.0;
-        ai_nurse_syringe(&mut p, Some(&mut nurse));
+        let mut rng = census();
+        ai_nurse_syringe(&mut p, Some(&mut nurse), &mut rng);
         assert_eq!(nurse.hp, 250, "min(7, 20) = 7");
         assert_eq!(p.wants_heal_text.map(|r| r.4), Some(7));
         // c1897 a07-061 — `NPC.HealEffect(int)` truncates the float position
@@ -1989,9 +2014,10 @@ mod tests {
         let mut p = proj(584);
         p.pos = Vec2::new(1000.0, 1000.0);
         p.local_ai[1] = 50.0; // wide latch: catch by distance
-        ai_nurse_syringe(&mut p, Some(&mut nurse));
+        let mut rng = census();
+        ai_nurse_syringe(&mut p, Some(&mut nurse), &mut rng);
         assert_eq!(nurse.hp, 220);
-        let (hx, hy, _, _, amount) = p.wants_heal_text.expect("the heal text");
+        let (hx, hy, _, _, amount, _, _) = p.wants_heal_text.expect("the heal text");
         assert_eq!(amount, 20);
         assert_eq!(
             (hx, hy),
@@ -2000,7 +2026,7 @@ mod tests {
         );
     }
 
-    /// `:34094-34102` — the seek: the Y floor (value.Y = max(value.Y,
+    /// `:34661-34670` — the seek: the Y floor (value.Y = max(value.Y,
     /// vel.Y)) then ++, the 0.04 lerp, the vel.X*0.05 spin.
     #[test]
     fn w4_d11_110_the_seek_floors_y_and_spins() {
@@ -2008,13 +2034,14 @@ mod tests {
         p.pos = Vec2::new(1000.0, 1000.0);
         p.local_ai[1] = 6.0;
         p.vel = Vec2::new(6.0, 2.0); // a downward vel.Y floor
-        // `:34094` homes from `base.Center`: give the Nurse the same centre
+        // `:34644` homes from `base.Center`: give the Nurse the same centre
         // Y so the direction is exactly +X (the box halves otherwise tilt
         // the lerp).
         let mut nurse = host_npc(crate::npc::NpcKind::Nurse, 1200.0, 0.0);
         let (_, nh) = nurse.size();
         nurse.y = p.pos.y + p.h * 0.5 - nh * 0.5;
-        ai_nurse_syringe(&mut p, Some(&mut nurse));
+        let mut rng = census();
+        ai_nurse_syringe(&mut p, Some(&mut nurse), &mut rng);
         assert!(p.active, "outside the latch radius");
         // dir = (1, 0) * 6 = (6, 0); Y floor: max(0, 2) = 2, then ++ = 3.
         // vel = lerp((6,2), (6,3), 0.04) = (6, 2.04).

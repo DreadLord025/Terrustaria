@@ -2347,7 +2347,7 @@ mod tests {
         // instance (the old body could not fail with the switch removed).
         let mut w = rain_world();
         let mut calm = Rain::with_forced(9, None, true);
-        let state = calm.rng;
+        let state = calm.rng.clone();
         calm.update_time(1, &mut w, true, false, 0.0, false, false, false, 0.0, 100);
         assert_eq!(calm.rng, state, "the calm switch skips every event roll");
         assert_eq!(calm.max_raining(), 0.0);
@@ -2355,7 +2355,7 @@ mod tests {
         // The same call without the switch DOES draw the first start roll, so
         // the stream assertion above is not vacuous.
         let mut live = Rain::with_forced(9, None, false);
-        let live_state = live.rng;
+        let live_state = live.rng.clone();
         live.update_time(1, &mut w, true, false, 0.0, false, false, false, 0.0, 100);
         assert_ne!(live.rng, live_state, "without the switch the first arm rolls");
         assert_eq!(calm.drop_count(), 0);
@@ -2394,8 +2394,10 @@ mod tests {
         let mut i = inputs();
         i.gfx_quality = 0.0; // the gate FAILS after its one draw — no splash
         pin_drop(&mut rain, 3, Vec2::new(500.0, 591.0), Vec2::new(0.0, 14.0));
-        let mut r = StreamReplay(rain.rng);
+        let mut r = StreamReplay(rain.rng.clone());
         let _gate = r.next(0, 100);
+        let _gate = rain.update_drops(&w, &i, None);
+        let _gate = rain.update_drops;
         rain.update_drops(&w, &i, None);
         assert!(!rain.drops[3].active, "the below-screen kill fired");
         assert_eq!(rain.rng, r.0, "exactly ONE draw: the gate");
@@ -2409,7 +2411,7 @@ mod tests {
         pin_drop(&mut zero, 0, Vec2::new(500.0, 591.0), Vec2::new(0.0, 14.0));
         let mut pool = tr_core::particles::DustPool::new();
         let ctx = splash_ctx();
-        let state = zero.rng;
+        let state = zero.rng.clone();
         zero.update_drops(&w, &zi, Some((&mut pool, &ctx)));
         assert_ne!(zero.rng, state, "the gate rolls even at quality 0");
         assert_eq!(splash_count(&pool), 0, "quality 0: no splash");
@@ -2482,7 +2484,7 @@ mod tests {
         pin_drop(&mut rain, 5, Vec2::new(500.0, 591.0), Vec2::new(0.0, 14.0));
         let mut pool = tr_core::particles::DustPool::new();
         let ctx = splash_ctx();
-        let state = rain.rng;
+        let state = rain.rng.clone();
         rain.update_drops(&w, &i, Some((&mut pool, &ctx)));
         assert!(!rain.drops[5].active, "the remix bottom kill fired");
         assert_eq!(rain.rng, state, "the remix arm consumes NO roll");
@@ -2616,16 +2618,14 @@ mod tests {
         let num = 1600.0 / 1920.0 * 25.0 * (0.25 + 1.0);
         while attempt < num {
             attempt += 1.0;
-            let mut x = (view_min_x - 600
-                + (r.next_u64() % ((view_min_x + 1600 + 600) - (view_min_x - 600)) as u64)
-                    as i32) as f32;
-            let y = view_min_y - (20 + r.next_u64() % 80) as f32;
+            let mut x = r.next_signed(view_min_x - 600, view_min_x + 1600 + 600) as f32;
+            let y = view_min_y - r.next(20, 100) as f32;
             x -= 0.0; // wind 0: the `:56-57` leads are zero
             x = x.clamp(0.0, ((w.width - 1) * 16) as f32);
             // Every (x, y) lands in open sky above the row-30 ground.
-            let scale = 1.0 + (-20 + (r.next_u64() % 41) as i32) as f32 * 0.01;
+            let scale = 1.0 + r.next_signed(-20, 21) as f32 * 0.01;
             let vel = Vec2::new(0.0, 14.0) * scale;
-            let kind = (r.next_u64() % 3) as u8;
+            let kind = r.next(0, 3) as u8;
             want.push((Vec2::new(x, y), vel, scale, kind));
         }
         assert_eq!(want.len(), 27, "the float attempt loop admits 27");
@@ -3091,23 +3091,23 @@ mod tests {
     }
 
     /// The exact `Rain` stream replay for pinned-seed tests: `with_forced`'s
-    /// seed mix plus the splitmix of [`Rain::next_u64`], drawn with the C#
-    /// `Random.Next(min, max)` semantics `Rain::range` mirrors.
-    struct StreamReplay(u64);
+    /// seed (`UnifiedRandom::new(seed as i32)` — the C# generator) drawn with
+    /// the C# `Random.Next(min, max)` semantics `Rain::range` mirrors.
+    struct StreamReplay(tr_core::UnifiedRandom);
 
     impl StreamReplay {
         fn new(seed: u64) -> Self {
-            Self((seed ^ 0x2545_F491_4F6C_DD1D).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
+            Self(tr_core::UnifiedRandom::new(seed as i32))
         }
+        /// One `Next()` draw (`InternalSample`).
         fn next_u64(&mut self) -> u64 {
-            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = self.0;
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            z ^ (z >> 31)
+            self.0.next() as u64
         }
         fn next(&mut self, lo: u64, hi: u64) -> u64 {
-            lo + self.next_u64() % (hi - lo).max(1)
+            self.0.next_range(lo as i32, hi as i32) as u64
+        }
+        fn next_signed(&mut self, lo: i32, hi: i32) -> i32 {
+            self.0.next_range(lo, hi)
         }
     }
 
@@ -3149,7 +3149,7 @@ mod tests {
 
     /// The post-gate rainTime ladder + ChangeRain band (`Main.cs:66498+`),
     /// shared by the luck-0 and luck-1 replays.
-    fn replay_start_rain_tail(r: &mut StreamReplay) -> (i32, f32, u64) {
+    fn replay_start_rain_tail(r: &mut StreamReplay) -> (i32, f32, tr_core::UnifiedRandom) {
         let num3 = 86400 / 24;
         let mut num4 = r.next((num3 * 8) as u64, 86400) as i64; // `:66498`
         if r.next(0, 3) == 0 {
@@ -3189,10 +3189,10 @@ mod tests {
         } else {
             r.next(5, 41) as f32 * 0.01
         };
-        ((num4 as f32 * num5) as i32, val, r.0)
+        ((num4 as f32 * num5) as i32, val, r.0.clone())
     }
 
-    fn replay_start_rain(seed: u64) -> (i32, f32, u64) {
+    fn replay_start_rain(seed: u64) -> (i32, f32, tr_core::UnifiedRandom) {
         let mut r = StreamReplay::new(seed);
         replay_start_rain_head(&mut r, 0.0);
         replay_start_rain_tail(&mut r)
@@ -3428,7 +3428,7 @@ mod tests {
         };
         assert!((0.9f32 as f64) < 0.9, "0.9f widens to 0.899999976");
         let mut rain = Rain::with_forced(7, None, false);
-        let state = rain.rng;
+        let state = rain.rng.clone();
         assert_eq!(rain.thunder_step(weather, &|_| false), None);
         assert_eq!(rain.flash, 0.0);
         assert_eq!(
@@ -3515,7 +3515,7 @@ mod tests {
         rain.raining = true;
         rain.target = 0.8;
         rain.rain_time = 1;
-        let state = rain.rng;
+        let state = rain.rng.clone();
         rain.update_time(1, &mut w, true, false, 0.0, false, false, false, 0.0, 100);
         assert!(!rain.is_raining());
         assert_eq!(rain.max_raining(), 0.0);
@@ -3542,7 +3542,7 @@ mod tests {
         rain.raining = true;
         rain.target = 0.8;
         rain.rain_time = 50_000;
-        let state = rain.rng;
+        let state = rain.rng.clone();
         rain.update_time(1, &mut w, true, false, 0.0, false, true, false, 0.0, 100);
         assert!(!rain.is_raining(), "LanternsUp → StopRain (`:66706`)");
         assert_eq!(rain.max_raining(), 0.0);
@@ -3562,7 +3562,7 @@ mod tests {
         let mut rain = Rain::with_forced(7, None, false);
         rain.cloud_bg = 0.8;
         rain.lady_bug_rain_boost = 100;
-        let state = rain.rng;
+        let state = rain.rng.clone();
         rain.update_time(1, &mut w, true, false, 0.0, false, true, false, 0.0, 100);
         // `Main.cs:66661-66668` clamps the cloudBGActive TRIGGER, not the
         // `cloudBGAlpha` opacity: the deck keeps its value and fades through
@@ -3757,7 +3757,7 @@ mod tests {
         let mut rain = Rain::with_forced(7, Some(0.8), false);
         rain.rain_time = 0;
         rain.lady_bug_rain_boost = 100;
-        let state = rain.rng;
+        let state = rain.rng.clone();
         rain.update_time(60, &mut w, true, false, 0.0, false, false, false, 0.0, 100);
         assert_eq!(rain.rain_time, 0, "no drain under the pin");
         assert_eq!(rain.lady_bug_rain_boost, 100, "no drain under the pin");
@@ -3958,7 +3958,7 @@ mod tests {
         let mut pool = tr_core::particles::DustPool::new();
         let ctx = splash_ctx();
         // Replay the expected stream on a twin of Rain's seeded state.
-        let mut twin = rain.rng;
+        let mut twin = rain.rng.clone();
         // `Rain.cs:123`: the gate is `Main.rand.Next(100) < gfxQuality * 100f`.
         // This draw is the stream advance the twin below must match; at quality
         // 1 the comparison is unconditionally true, so asserting the sample is
@@ -4017,7 +4017,7 @@ mod tests {
         pin_drop(&mut rain, 0, Vec2::new(500.0, 470.0), Vec2::new(0.0, 14.0));
         let mut pool = tr_core::particles::DustPool::new();
         let ctx = splash_ctx();
-        let mut twin = rain.rng;
+        let mut twin = rain.rng.clone();
         let _gate = crate::app::next_rand(&mut twin) % 100;
         rain.update_drops(&w, &i, Some((&mut pool, &ctx)));
         assert_eq!(rain.rng, twin, "exactly ONE draw: the gate");
@@ -4030,7 +4030,7 @@ mod tests {
             game_paused: true,
             ..splash_ctx()
         };
-        let mut twin = rain.rng;
+        let mut twin = rain.rng.clone();
         let _gate = crate::app::next_rand(&mut twin) % 100;
         rain.update_drops(&w, &inputs(), Some((&mut pool, &paused)));
         assert_eq!(rain.rng, twin, "the guard precedes every default draw");
@@ -4067,7 +4067,7 @@ mod tests {
         let mut rain = Rain::with_forced(7, Some(1.0), false);
         pin_drop(&mut rain, 0, Vec2::new(500.0, 1205.0), Vec2::new(0.0, 14.0));
         let mut pool = tr_core::particles::DustPool::new();
-        let mut twin = rain.rng;
+        let mut twin = rain.rng.clone();
         let _gate = crate::app::next_rand(&mut twin) % 100;
         rain.update_drops(&w, &i, Some((&mut pool, &ctx)));
         assert_eq!(rain.rng, twin, "the cull precedes the default draws");
@@ -4364,7 +4364,7 @@ mod tests {
         pin_drop(&mut rain, 0, Vec2::new(500.0, 1268.0), Vec2::new(0.0, 14.0));
         let mut pool = tr_core::particles::DustPool::new();
         let ctx = splash_ctx();
-        let state = rain.rng;
+        let state = rain.rng.clone();
         rain.update_drops(&w, &si, Some((&mut pool, &ctx)));
         assert!(rain.drops[0].active, "no collision kill in menu mode");
         assert_eq!(rain.drops[0].pos, Vec2::new(500.0, 1282.0), ":102 moved it");

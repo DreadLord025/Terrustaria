@@ -442,12 +442,12 @@ fn smart_cursor_box_pos(
 /// convention — the G6-cached world range and its key stay untouched).
 /// Returns the quad count.
 ///
-/// This entry point keeps the caller's (unchanged) argument list: it runs
-/// [`draw_tile_outlines_with_chests`] with an empty chest store, so a basic
-/// chest still gets the `CacheSpecialDraws_Part2` 18-grid normalisation and
-/// bottom-row 18-px clamp (`TileDrawing.cs:4321-4363`), but the open-lid
-/// row shift (+38/+76) needs `App.world_chests` threaded from
-/// `app/frame/draw.rs`.
+/// This entry point keeps its caller's argument list and forwards the live
+/// `Main.chest[]` store (`App.world_chests`) + `Main.player[myPlayer].blind`
+/// (`Lighting.cs:109-116`) to [`draw_tile_outlines_with_chests`], so a basic
+/// chest gets the `CacheSpecialDraws_Part2` 18-grid normalisation, the
+/// bottom-row 18-px clamp and the open-lid row shift (+38/+76)
+/// (`TileDrawing.cs:4321-4363`, `:4342-4353`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_tile_outlines(
     r: &mut tr_render::sprite::SpriteRenderer,

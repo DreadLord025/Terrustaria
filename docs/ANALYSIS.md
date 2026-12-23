@@ -3680,10 +3680,10 @@ takes, places or swaps a whole stack; right click moves exactly one item onto th
 cursor per paced transfer (the `stackSplit > 1` gate, `superFastStack + 1` accelerator
 and `RefreshStackSplitCooldown`; a held right-click repeats вЂ” S1-C-10), stacks merge up
 to the kind's `maxStack`, and the carried stack follows the cursor (`Main.mouseItem`).
-The port also keeps its historical press-edge right-click carry (place one into an
-empty cell / merge one into a same-kind cell) when the cursor cannot take from the
-slot вЂ” a deliberate divergence from the C# `RightClick` (`ItemSlot.cs:1636-1715`),
-which only ever picks up.
+The old port historical press-edge right-click carry (place one into an
+empty cell / merge one into a same-kind cell) was an invention and has been
+removed from every slot arm; right click now only ever picks up, matching the
+C# `RightClick` (`ItemSlot.cs:1636-1715`).
 On the closed hotbar a left click selects the slot. While the inventory is open, mining
 and placing are suppressed like the original's `mouseInterface`. The model now holds all
 50 `Player.inventory` slots (sidecar save version 2); pickup follows `Player.PickupItem`

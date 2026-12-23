@@ -276,6 +276,12 @@ pub fn load_world_sheets(
     // only its own eight styles. `-1` is a layer the C# never draws, so no
     // sheet is packed for it.
     let mut bg_ids = world_bg_sheet_ids(world);
+    // The per-biome underground backdrop pages (`Main.cs:55274-55470`): the
+    // cave style is picked per frame from `caveBackStyle`/the zone metrics, so
+    // the whole 22-case table's possible sheets ride along (they are tiny
+    // tiled strips). Kept out of `world_bg_sheet_ids` so the budget guard's
+    // surface-only twin stays unchanged.
+    bg_ids.extend(underground_bg_sheet_ids());
     // W4-g70: the four forest sets' own sheets (`SetForestBGSet` ids — tree
     // lines AND hills). The animated hill families (94/114-116, 180-183) and
     // the far-row swaps (168-170) are packed whole so the update-side
@@ -416,6 +422,32 @@ pub(crate) fn world_bg_sheet_ids(world: &World) -> Vec<i32> {
     .chain([world.ocean_bg()])
     .filter(|&id| id >= 0)
     .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+/// The per-biome underground `Background_<id>` pages the 22-case style table
+/// (`Main.DrawBackground_UpdateBackgroundStyles`, `Main.cs:55274-55470`; see
+/// `render::bg_styles::background_style_sheets`) can select: the ice sets
+/// (32/33/34/40, 117..120, 160..167), the glowshroom/cavern sets (62..89),
+/// the hell transition rows and the 146..156 jungle rows (128..=167), the
+/// deep-cavern evil/snow rock variants (188..=206) and the beach pairs
+/// (290..=297). The classic ids 1/2/3/4/6 and 125..127 / 185..187 already
+/// ride `STATIC_SHEET_NAMES`; `assets::load_world_sheets` packs this table in
+/// the world half. Not part of [`world_bg_sheet_ids`]: the budget guard's
+/// `BgStyleBytes::sheet_ids` twin must stay surface-only.
+pub(crate) fn underground_bg_sheet_ids() -> Vec<i32> {
+    let mut ids: Vec<i32> = vec![
+        32, 33, 34, 40, // style 1 iceBackStyle 0 (40/33/34/32) + styles 15..17
+        62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83,
+        84, 85, 86, 87, 88, 89, // styles 2..9 + 12..17 slot 0..2
+        117, 118, 119, 120, 121, 122, 123, 124, // iceBackStyle 1/3 + style 10
+        160, 161, 162, 163, 164, 165, 166, 167, // iceBackStyle 1/2/3 slots 0/2
+    ];
+    ids.extend(128..=167); // hell transition rows (128+hell etc.) + jungle 146..156
+    ids.extend(188..=206); // styles 12..17 rock variants (worldID % n)
+    ids.extend(290..=297); // styles 18..21 (beach pairs)
     ids.sort_unstable();
     ids.dedup();
     ids
@@ -3092,6 +3124,9 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Extra_153",
         "Extra_261",
         "Extra_289",
+        // `TextureAssets.Extra[30]`: the Lunatic Cultist's oldPos trail / ring
+        // (`Main.cs:25072-25141`).
+        "Extra_30",
         // `TextureAssets.Logo2` (`Images/Logo2`, AssetInitializer.cs:788).
         "Logo2",
         // `TextureAssets.Extra[89]` (`Images/Extra_89`) — the DD2 Wither
@@ -3262,7 +3297,8 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
     // (`:719-722`) and `Flames[8]` (`Images/Flame_8`) the style-23 wing
     // overlay (`:1010-1017`).
     for name in [
-        "Extra_73", "Extra_278", "Extra_105", "Extra_277", "Extra_275", "Extra_38", "Flame_8",
+        "Extra_73", "Extra_143", "Extra_278", "Extra_105", "Extra_277", "Extra_275", "Extra_38",
+        "Flame_8",
     ] {
         if let Ok(img) = load_png(dir, name, SheetLayout::Raw) {
             images.push(img);

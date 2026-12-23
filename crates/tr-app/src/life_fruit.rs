@@ -96,6 +96,7 @@ fn try_use_life_fruit(app: &mut App, held: ItemSlot) -> bool {
     }
     // `:45294`: ApplyItemTime(sItem).
     app.item_time = use_time_secs(held);
+    app.item_time_max = app.item_time;
     // `:45295-45297`: both maxima +5, life +5 RAW (the use site does not
     // clamp — the next tick's `statLife > statLifeMax2` clamp owns it).
     let (life_max, mana_max) = {
@@ -651,3 +652,4 @@ mod tests {
         assert_eq!(app.inventory[app.selected].count, 3);
     }
 }
+

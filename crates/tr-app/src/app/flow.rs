@@ -1,5 +1,5 @@
 //! The front-end flow state machine — the `Main.menuMode == 888` half of
-//! the single-mode invariant (`Main.cs:51059-51069`): the screen enum, the
+//! the single-mode invariant (`Main.cs:52438-52448`): the screen enum, the
 //! keyboard session payloads, the flow-state table and the `TR_UI` presets.
 //! (A5: extracted from `main.rs`; the behaviour trait that routes the
 //! screens lives in this module too.)
@@ -15,8 +15,8 @@ use tr_render::SpriteRenderer;
 use winit::event::KeyEvent;
 use winit::keyboard::{KeyCode, PhysicalKey};
 
-/// The modern front-end screens (`Main.menuMode == 888`, `Main.cs:51059-
-/// 51069`). `App.front` owns one of these while `App.menu` is `None` — the
+/// The modern front-end screens (`Main.menuMode == 888`, `Main.cs:52438-
+/// 52448`). `App.front` owns one of these while `App.menu` is `None` — the
 /// same single variable `Main.menuMode` is; exactly one side is live, never
 /// both (Review Focus 1). The Task 6-8 screens join as their own variants.
 /// The Keyboard payload keeps the live textbox state, so the enum is
@@ -24,15 +24,15 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum FrontScreen {
     /// `_characterSelectMenu` — the one `UICharacterSelect` singleton
-    /// (`Main.cs:66797`); the port's list lives on `App.players`.
+    /// (`Main.cs:1134`); the port's list lives on `App.players`.
     CharSelect,
-    /// `_worldSelectMenu` (`Main.cs:66798`); the list lives on `App.worlds`.
+    /// `_worldSelectMenu` (`Main.cs:1136`); the list lives on `App.worlds`.
     WorldSelect,
     /// Task 7's `UICharacterCreation` — the draft plus the screen state the
     /// C# keeps on the `UIState` itself (`_selectedPicker`, `_lastSelected-
     /// Hairstyle`'s gate, the slider lock). The payload is the exact value the
     /// mode-40 round-trip parks in `App.front_backup`
-    /// (`UICharacterCreation.BackupConfirmationState`, `:1215`).
+    /// (`UICharacterCreation.BackupConfirmationState`, `:152`, parked at `:1242`).
     CharCreation(ui::char_creation::CreationState),
     /// Task 8's `UIWorldCreation` — the draft carries every option the screen
     /// edits (`_optionwWorldName`/`_optionSeed` and the size/difficulty/evil
@@ -45,24 +45,24 @@ pub(crate) enum FrontScreen {
     /// target is another `FrontScreen`.
     Keyboard(Box<KeyboardSession>),
     /// S1-E-17's `UIWorldLoad` (`UIWorldLoad.cs:16`) — the world-generation
-    /// progress screen (`WorldGen.CreateNewWorld`, `WorldGen.cs:6613-6616`).
+    /// progress screen (`WorldGen.CreateNewWorld`, `WorldGen.cs:6553-6560`).
     /// The payload is the screen's own state (`UIWorldLoad.cs:18-22`'s
     /// `_progressBar`/`_progressMessage`/`_progress`); the live generation
     /// job rides `App.world_gen_job` (the `WorldGenerator.CurrentController`
     /// statics). The completion tail hops to the world select
-    /// (`worldGenCallback`'s `menuMode = 6`, `WorldGen.cs:6599-6602` →
-    /// `Main.cs:49468-49472`).
+    /// (`worldGenCallback`'s `menuMode = 6`, `WorldGen.cs:6537-6551` →
+    /// `Main.cs:50834-50837`).
     WorldLoad(Box<ui::world_load::WorldLoadState>),
     /// W4-d85's `UIReportsPage` (`UIReportsPage.cs:16`) — the Workshop
-    /// issue-log screen `Main.OpenReportsMenu` opens (`Main.cs:52352-
-    /// 52363`). The payload carries the reporters' log (empty in the
+    /// issue-log screen `Main.OpenReportsMenu` opens (`Main.cs:53796-
+    /// 53807`). The payload carries the reporters' log (empty in the
     /// port — no issue-report pipeline), the live scroll (the ctor's
     /// `GoToBottom`, `:124`) and the Back target (`_previousUIState` +
     /// `_menuIdToGoBackTo`, `:36-41`).
     Reports(Box<ReportsState>),
-    /// W4-d85's `UIWorldCreationAdvanced` (`UIWorldCreationAdvanced.cs:16`)
+    /// W4-d85's `UIWorldCreationAdvanced` (`UIWorldCreationAdvanced.cs:17`)
     /// — the Advanced seed tab `ClickAdvancedSeedMenu` opens
-    /// (`UIWorldCreation.cs:505-511`). The payload is the shared draft
+    /// (`UIWorldCreation.cs:509-515`). The payload is the shared draft
     /// (the C#'s `_creationState` reference — the toggles write through).
     WorldCreationAdvanced(ui::world_creation::NewWorldDraft),
     /// W4-d85's `UIWorldCreationAdvancedSecretSeedsList`
@@ -72,14 +72,14 @@ pub(crate) enum FrontScreen {
     SecretSeedsList(Box<SecretSeedsState>),
     /// W4-d84 row 6's `UIResourcePackInfoMenu` (`UIResourcePackInfoMenu.cs:15`)
     /// — the pack-info screen the selection menu's info button opens
-    /// (`UIResourcePackSelectionMenu.Click_Info`, `:263-270`). The payload is
+    /// (`UIResourcePackSelectionMenu.Click_Info`, `:266-273`). The payload is
     /// the screen's own state (`_pack`/`_resourceMenu`/the scrollbar); Back
     /// restores the exact parent selection screen (`GoBackClick`, `:170-173`
     /// — `SetState(_resourceMenu)`, no re-list).
     ResourcePackInfo(Box<ui::resource_pack_info::PackInfoState>),
     /// W4-d84 row 5's `UIResourcePackSelectionMenu`
     /// (`UIResourcePackSelectionMenu.cs:17`) — the two-list pack screen
-    /// (`Main.OpenResourcePacksMenu`, `Main.cs:52371-52375`). The payload is
+    /// (`Main.OpenResourcePacksMenu`, `Main.cs:53820-53824`). The payload is
     /// the screen's own state (`_packsList` + the two list scrolls + the
     /// `_uiStateToGoBackTo` target); `enter_front` re-lists from the config
     /// (`AssetInitializer.CreateResourcePackList`), the ctor's
@@ -88,7 +88,7 @@ pub(crate) enum FrontScreen {
     /// W4-d84 row 2's `UIWorkshopSelectResourcePackToPublish`
     /// (`UIWorkshopSelectResourcePackToPublish.cs:17`) — the publishable
     /// pack list the hub's Publish-Packs button opens
-    /// (`Click_OpenResourcePackPublishMenu`, `UIWorkshopHub.cs:156-160`).
+    /// (`Click_OpenResourcePackPublishMenu`, `UIWorkshopHub.cs:160-164`).
     /// The payload is the screen's own state (`_entries` + the list
     /// scroll + the `_menuToGoBackTo` target); `enter_front` re-lists
     /// (`OnActivate` → `PopulateEntries`, `:128-151`).
@@ -96,7 +96,7 @@ pub(crate) enum FrontScreen {
     /// W4-d84 row 3's `UIWorkshopSelectWorldToPublish`
     /// (`UIWorkshopSelectWorldToPublish.cs:16`) — the valid-world publish
     /// list the hub's Publish-Worlds button opens
-    /// (`Click_OpenWorldPublishMenu`, `UIWorkshopHub.cs:170-174`). The
+    /// (`Click_OpenWorldPublishMenu`, `UIWorkshopHub.cs:174-178`). The
     /// payload is the screen's own state (`_entryList` + the list scroll +
     /// the `_menuToGoBackTo` target); `enter_front` re-lists (`OnActivate`
     /// → `PopulateEntries`, `:125-149`: `Main.LoadWorlds`, drop `!IsValid`,
@@ -104,18 +104,18 @@ pub(crate) enum FrontScreen {
     WorkshopPublishWorlds(Box<ui::workshop_publish::PublishWorldsState>),
     /// W4-d84 row 4's `UIWorkshopWorldImport` (`UIWorkshopWorldImport.cs:18`)
     /// — the subscribed-world import list the hub's Import-Worlds button
-    /// opens (`Click_OpenWorldImportMenu`, `UIWorkshopHub.cs:142-146`). The
+    /// opens (`Click_OpenWorldImportMenu`, `UIWorkshopHub.cs:146-150`). The
     /// payload is the screen's own state (`_worldList` + the list scroll +
     /// the `_uiStateToGoBackTo` target); `enter_front` re-lists
     /// (`OnActivate`, `:131-140` — `UpdateWorkshopWorldList` is always empty
     /// without Steam, `:142-153`).
     WorkshopImportWorlds(Box<ui::workshop_publish::ImportWorldsState>),
-    /// W4-d84 row 1's `UIWorkshopHub` (`UIWorkshopHub.cs:13`) — the 2x2
-    /// button grid over the workshop screens. The menuMode 11 row opens it
-    /// only with Steam (`Main.cs:48937-48947`); the no-Steam port reaches
-    /// it through `TR_UI=wshub`. The payload is `_previousUIState`
-    /// (`:15`) — null from the menu row, so Back closes to `menuMode = 0`
-    /// (`HandleBackButtonUsage`, `:329-339`).
+    /// W4-d84 row 1's `UIWorkshopHub` (`UIWorkshopHub.cs:14`) — the 2x2
+    /// button grid over the workshop screens. The menuMode 0 main-menu row
+    /// opens it only with Steam (`Main.cs:50283-50294`); the no-Steam port
+    /// reaches it through `TR_UI=wshub`. The payload is `_previousUIState`
+    /// (`:16`) — null from the menu row, so Back closes to `menuMode = 0`
+    /// (`HandleBackButtonUsage`, `:334-344`).
     WorkshopHub(Box<ui::workshop_hub::HubState>),
     /// W4-d86's `AWorkshopPublishInfoState<T>` (the two 46-line subclasses) —
     /// the publish-info form `Publish` / a publish-row click opens. The
@@ -156,7 +156,7 @@ pub(crate) struct ReportsState {
     /// `_menuIdToGoBackTo` — the legacy page Back returns to when the
     /// reports opened over a menu page (`Main.menuMode` at the open).
     pub(crate) back_page: Option<menu::Page>,
-    /// The Back panel's `FadedMouseOut` latch (`UIReportsPage.cs:220-223`):
+    /// The Back panel's `FadedMouseOut` latch (`UIReportsPage.cs:224-228`):
     /// false keeps the ctor 0.7 until the pointer first enters, then the
     /// panel settles at the C#-persistent 0.8.
     pub(crate) back_faded: bool,
@@ -167,8 +167,8 @@ pub(crate) struct ReportsState {
 /// [`ui::keyboard::Request`] ctor args, the live [`ui::keyboard::KeyboardState`]
 /// both the on-screen keys and the physical keyboard edit, and the screen the
 /// Cancel/Submit tails return to (the `_cancelAction` target,
-/// `UIVirtualKeyboard.cs:86`; the tails reopen the select screens,
-/// `UICharacterListItem.cs:205-216`, `UIWorldListItem.cs:420-433`). `None`
+/// `UIVirtualKeyboard.cs:88-90`; the tails reopen the select screens,
+/// `UICharacterListItem.cs:209-220`, `UIWorldListItem.cs:419-429`). `None`
 /// backs the in-game chest rename — the tail returns to gameplay
 /// (`IngameFancyUI.Close`'s `inFancyUI = false`, `:162-188`).
 #[derive(Clone, Debug, PartialEq)]
@@ -178,49 +178,49 @@ pub(crate) struct KeyboardSession {
     pub(crate) back: Option<FrontScreen>,
     /// Which submit tail runs — the card renames (research/19 M1) or the
     /// character creator's naming flows (`Click_Naming` -> `OnFinishedNaming`,
-    /// `UICharacterCreation.cs:1659-1689`; `Click_NamingAndCreating` ->
-    /// `OnFinishedNamingAndCreating` -> `FinishCreatingCharacter`, `:1668-1702`).
+    /// `UICharacterCreation.cs:1681-1687`; `Click_NamingAndCreating` ->
+    /// `OnFinishedNamingAndCreating` -> `FinishCreatingCharacter`, `:1689-1703`).
     pub(crate) tail: KeyboardTail,
     /// The card index the rename tails write back to — `RenameButtonClick`'s
-    /// `this._data` (`UICharacterListItem.cs:196-206`, `UIWorldListItem.cs:
-    /// 415-425`): the keyboard belongs to ONE card, so the submit does not
+    /// `this._data` (`UICharacterListItem.cs:197-207`, `UIWorldListItem.cs:
+    /// 407-417`): the keyboard belongs to ONE card, so the submit does not
     /// search the list by name (`App.players`/`App.worlds` index). `None` on
     /// every non-rename session.
     pub(crate) rename_index: Option<usize>,
 }
 
-/// The keyboard's on-submit behaviour (`UIVirtualKeyboard.cs:86`'s event pair).
+/// The keyboard's on-submit behaviour (`UIVirtualKeyboard.cs:88-90`'s event pair).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum KeyboardTail {
     /// The character-card rename (`UICharacterListItem.OnFinishedSettingName`,
-    /// `:208-214`): the trimmed name lands through `PlayerFileData.Rename`
-    /// (`IO/PlayerFileData.cs:207-214` — the `.plr` read-modify-write,
+    /// `:209-215`): the trimmed name lands through `PlayerFileData.Rename`
+    /// (`IO/PlayerFileData.cs:210-217` — the `.plr` read-modify-write,
     /// research/19 M1), then `OpenCharacterSelectUI` re-lists.
     Rename,
     /// The world-card rename (`UIWorldListItem.OnFinishedSettingName`,
-    /// `:427-432`): the trimmed name lands through `WorldFileData.Rename` ->
-    /// `WorldGen.RenameWorld` (`IO/WorldFileData.cs:444-453`,
-    /// `WorldGen.cs:6721-6753` — the world file's header rewrite), then the
+    /// `:419-424`): the trimmed name lands through `WorldFileData.Rename` ->
+    /// `WorldGen.RenameWorld` (`IO/WorldFileData.cs:447-456`,
+    /// `WorldGen.cs:6667-6671` — the world file's header rewrite), then the
     /// rename callback's `menuMode = 6` reopens the world select.
     WorldRename,
     /// `Click_Naming` (`:1681-1687`): the name lands in the draft through
     /// `OnFinishedNaming` (`:1705-1710`), the creation screen returns; a cancel
     /// keeps the old name (`OnCanceledNaming`, `:1712-1715`).
     Name,
-    /// `Click_NamingAndCreating` with an empty name (`:1668-1677`): the name
+    /// `Click_NamingAndCreating` with an empty name (`:1689-1698`): the name
     /// lands, then `FinishCreatingCharacter` runs (`:1701`).
     NameAndCreate,
-    /// `Click_SetName`'s submit (`UIWorldCreation.cs:689-695` ->
-    /// `OnFinishedSettingName`, `:726-731`): the trimmed name lands in the
+    /// `Click_SetName`'s submit (`UIWorldCreation.cs:693-699` ->
+    /// `OnFinishedSettingName`, `:730-735`): the trimmed name lands in the
     /// world draft, the creation screen returns.
     WorldName,
-    /// `OpenSeedInputMenu`'s submit (`:702-708` -> `OnFinishedSettingSeed`,
-    /// `:817-898`): the trimmed seed lands in the draft, the classic-option
+    /// `OpenSeedInputMenu`'s submit (`:706-712` -> `OnFinishedSettingSeed`,
+    /// `:821-902`): the trimmed seed lands in the draft, the classic-option
     /// select + micro-seed enable arms run (W4-d85; the ring particles stay
     /// unported), the creation screen (or Advanced tab) returns.
     WorldSeed,
     /// `Click_NamingAndCreating` with an empty name (`UIWorldCreation.cs:
-    /// 710-719`): the name lands, then `FinishCreatingWorld` runs.
+    /// 714-723`): the name lands, then `FinishCreatingWorld` runs.
     WorldNameAndCreate,
     /// The chest rename (`IngameFancyUI.cs:147-156`): submit runs
     /// `ChestUI.RenameChestSubmit` + `Close(quiet: true)`, cancel runs
@@ -228,13 +228,13 @@ pub(crate) enum KeyboardTail {
     /// back in gameplay.
     ChestRename,
     /// The sign editor (`IngameFancyUI.cs:136-145`): submit runs
-    /// `Main.SubmitSignText` + `Close(quiet: true)` (`Main.cs:40694-40704`
+    /// `Main.SubmitSignText` + `Close(quiet: true)` (`Main.cs:41774-41784`
     /// — sound 12, `Sign.TextSign`, the netMode-1 `47` send), cancel runs
-    /// `Main.InputTextSignCancel` + `Close(quiet: true)` (`:19817-19826` —
+    /// `Main.InputTextSignCancel` + `Close(quiet: true)` (`:20097-20106` —
     /// the cancel cache parks the live text, `npcChatText` re-reads the
     /// stored record). Both tails land back in gameplay. W4-f22.
     SignEdit,
-    /// The debug commands list's search bar (`UIWrappedSearchBar.cs:171-197`):
+    /// The debug commands list's search bar (`UIWrappedSearchBar.cs:172-198`):
     /// submit runs `SubmitVirtualText` (`SetContents(text.Trim())` +
     /// `GoBackFromVirtualKeyboard` — `SetState(this)` restores the list),
     /// cancel restores the list unchanged. Both tails land back on the
@@ -260,9 +260,9 @@ pub(crate) enum KeyboardTail {
 pub(crate) enum FlowClick {
     /// `GoBackClick`: `menuMode = 0` (`UICharacterSelect.cs:116-120`).
     CharBack,
-    /// `UILinksInitializer.FancyExit` case 1 (`:2219-2224`): the screens whose
+    /// `UILinksInitializer.FancyExit` case 1 (`:2312-2319`): the screens whose
     /// draw installs `UILinkPointNavigator.Shortcuts.BackButtonCommand = 1`
-    /// (reports `UIReportsPage.cs:234`, pack-info `UIResourcePackInfoMenu.cs:196`)
+    /// (reports `UIReportsPage.cs:238`, pack-info `UIResourcePackInfoMenu.cs:196`)
     /// close the front-end to the main menu with sound 11 — NOT the silent
     /// Back *click* those screens own.
     FrontBackToMain,
@@ -270,74 +270,87 @@ pub(crate) enum FlowClick {
     /// `menuMode = 888` + `SetState(new UICharacterCreation(...))` — a fresh
     /// draft on the creation screen.
     CharNew,
-    /// `PlayGame` (`:256-261`) -> `SelectPlayer`'s single-player tail
-    /// `menuMode = 6` (`Main.cs:66245-66249`) -> 888 world select
-    /// (`:49468-49472`). The card index rides along for the double-click arm
-    /// (`UICharacterListItem.cs:68-69`); the port loads nothing per-entry
-    /// (spec §9.4), so the index is routing information only.
+    /// `PlayGame` (`UICharacterListItem.cs:257-262`) -> `SelectPlayer`'s
+    /// single-player tail `menuMode = 6` (`Main.cs:68094-68099`) -> 888 world
+    /// select (`GoToWorldSelect`, `Main.cs:49515-49524`; the mode-6 arm is
+    /// `Main.cs:50834-50837`). The card index rides along for the double-click
+    /// arm (`UICharacterListItem.cs:69-70`); `apply_front_flow` uses it to read
+    /// the card's `.plr` (`read_player_file`), hydrate research/favorites/
+    /// powers/player name/session difficulty, park `play_player`, and — with
+    /// `pending_mp_join` set (mode 12) — run the pending
+    /// `OpenMPLobbyUI_SetJoinPage` callback (`Main.cs:68058-68063`) to open
+    /// `Page::Multiplayer` instead of the world select.
     CharPlay(usize),
-    /// `DeleteButtonClick` (`UICharacterListItem.cs:242-254`): `menuMode = 5`.
+    /// `DeleteButtonClick` (`UICharacterListItem.cs:243-255`): `menuMode = 5`.
     CharDelete(usize),
     /// `GoBackClick`: `menuMode = (!menuMultiplayer) ? 1 : 12`
-    /// (`UIWorldSelect.cs:118-122`). The table's single-player row is
-    /// CharSelect; `apply_front_flow` overrides it to the multiplayer page
-    /// when `menu_server` (Host & Play) is live.
+    /// (`UIWorldSelect.cs:118-122`). Modes 1 and 12 both land on
+    /// `FrontScreen::CharSelect`: in 1.4.6.2 the mode-12 arm
+    /// (`Main.cs:52047-52054`) is a one-frame switch into the multiplayer
+    /// character select (`LoadPlayers`, `menuMultiplayer = true`,
+    /// `_pendingCharacterSelect = OpenMPLobbyUI_SetJoinPage`, `menuMode = 1`),
+    /// never a drawn page, so `apply_front_flow` has no override to a
+    /// multiplayer page.
     WorldBack,
-    /// `PlayGame` (`UIWorldListItem.cs:360-374`): the launch. `WorldGen.
+    /// `PlayGame` (`UIWorldListItem.cs:361-377`): the launch. `WorldGen.
     /// playWorld` + `UIWorldLoad` are the out-of-scope loading flow (spec
     /// §9.4), so the port closes everything and plays the loaded world. The
-    /// card index rides along for the double-click arm
-    /// (`UIWorldListItem.cs:69`/`:99`) and is routing information only.
+    /// card index selects the launched world's path in `apply_front_flow`:
+    /// single-player parks `play_world`, while `menu_server` (Host & Play)
+    /// parks `host_world` + `host_pending` and opens `Page::HostPassword`
+    /// (the `OpenMPHost` stand-in, `UIWorldListItem.cs:369-373`). The index
+    /// also rides the double-click arm (`UIWorldListItem.cs:69`/`:99`).
     WorldPlay(usize),
-    /// `DeleteButtonClick` (`UIWorldListItem.cs:346-358`): `menuMode = 9`.
+    /// `DeleteButtonClick` (`UIWorldListItem.cs:347-359`): `menuMode = 9`.
     WorldDelete(usize),
     /// `NewWorldClick` (`UIWorldSelect.cs:110-116`): the stand-in world name
     /// reads `Main.WorldList.Count + 1` (`:113`) and the Journey default
-    /// reads the active player's difficulty (`UIWorldCreation.cs:319-322`),
+    /// reads the active player's difficulty (`UIWorldCreation.cs:320-323`),
     /// so the variant carries both. `menuMode = 888` +
     /// `SetState(new UIWorldCreation())`.
     WorldNew(usize, u8),
     /// `Click_GoBack` -> `GoBack` -> `Main.OpenWorldSelectUI()`
-    /// (`UIWorldCreation.cs:665-674`) — straight back to world select.
+    /// (`UIWorldCreation.cs:669-678`) — straight back to world select.
     WorldCreateBack,
-    /// `Click_NamingAndCreating` with a filled name ->
-    /// `FinishCreatingWorld` (`UIWorldCreation.cs:710-724`, `:845-863`): the
+    /// `Click_NamingAndCreating` (`:714-728`) with a filled name ->
+    /// `FinishCreatingWorld` (`UIWorldCreation.cs:981-1005`): the
     /// App generates + saves the `.trwld` first, then the table's re-list of
     /// world select takes over (the vanilla tail is the out-of-scope
     /// `UIWorldLoad` flow, spec §9.4).
     WorldCreate,
-    /// `UIReportsPage.GoBackClick` (`UIReportsPage.cs:206-211`):
+    /// `UIReportsPage.GoBackClick` (`UIReportsPage.cs:210-215`):
     /// `MenuUI.SetState(_previousUIState)` + sound 11 + `menuMode =
     /// _menuIdToGoBackTo` — the parked front screen or legacy page returns.
     ReportsBack,
-    /// `ClickAdvancedSeedMenu` (`UIWorldCreation.cs:505-511`): the seed
+    /// `ClickAdvancedSeedMenu` (`UIWorldCreation.cs:509-515`): the seed
     /// icon opens the Advanced tab over the live draft.
     WorldAdvancedOpen,
     /// `UIWorldCreationAdvanced.GoBack` (`UIWorldCreationAdvanced.cs:
-    /// 475-481`): sound 11, the base creation screen returns.
+    /// 479-485`): sound 11, the base creation screen returns.
     WorldAdvancedBack,
-    /// `SecretSeedButton_OnLeftClick` (`:206-211`): sound 12, the
+    /// `SecretSeedButton_OnLeftClick` (`:207-212`): sound 12, the
     /// secret-seeds list opens.
     SecretSeedsOpen,
-    /// `UIWorldCreationAdvancedSecretSeedsList.GoBack` (`:386-391`):
+    /// `UIWorldCreationAdvancedSecretSeedsList.GoBack` (`:389-394`):
     /// sound 11, the Advanced tab returns.
     SecretSeedsBack,
-    /// The confirm pages' Yes row (`selectedMenu == 1`, `Main.cs:49431`,
-    /// `:49681`, `:49454`).
+    /// The confirm pages' Yes row (`selectedMenu == 1`: mode 5
+    /// `Main.cs:50766-50778`, mode 40 `:50806-50825`, mode 9
+    /// `:51039-51051`).
     ConfirmYes,
     /// The No row (`selectedMenu == 2`) — Escape's `flag5` target on the
-    /// confirms (`:49435-49438`, `:49687-49690`, `:49464-49467`).
+    /// confirms (`Main.cs:50779-50784`, `:50826-50832`, `:51052-51056`).
     ConfirmNo,
     /// `UIResourcePackInfoMenu.GoBackClick` (`UIResourcePackInfoMenu.cs:170-173`):
     /// `SetState(_resourceMenu)` — the exact parked selection screen returns
     /// (the payload's `back`), no `OnActivate` re-list.
     PackInfoBack,
     /// `UIResourcePackSelectionMenu.HandleBackButtonUsage`
-    /// (`UIResourcePackSelectionMenu.cs:476-488`): `ApplyListChanges` +
+    /// (`UIResourcePackSelectionMenu.cs:480-492`): `ApplyListChanges` +
     /// `Main.SaveSettings`, then the `_uiStateToGoBackTo` target (the hub)
     /// or `menuMode = 0` when null.
     PackSelectionBack,
-    /// `Click_Info` (`UIResourcePackSelectionMenu.cs:263-270`): the info
+    /// `Click_Info` (`UIResourcePackSelectionMenu.cs:266-273`): the info
     /// screen opens over the live selection screen (parked as its back
     /// target). The store index rides along.
     PackInfo(usize),
@@ -346,33 +359,33 @@ pub(crate) enum FlowClick {
     /// sound 11 + `SetState(_menuToGoBackTo)` — the parked hub returns
     /// verbatim (no `OnActivate` re-list on the hub).
     WorkshopListBack,
-    /// `UIWorkshopHub.HandleBackButtonUsage` (`UIWorkshopHub.cs:329-339`):
+    /// `UIWorkshopHub.HandleBackButtonUsage` (`UIWorkshopHub.cs:334-344`):
     /// the `_previousUIState` target, or `menuMode = 0` when null (the
-    /// menu row's ctor passes null, `Main.cs:48944`). Sound 11.
+    /// menu row's ctor passes null, `Main.cs:50290`). Sound 11.
     WorkshopHubBack,
-    /// `Click_OpenWorldImportMenu` (`UIWorkshopHub.cs:142-146`): sound 10 +
+    /// `Click_OpenWorldImportMenu` (`UIWorkshopHub.cs:146-150`): sound 10 +
     /// `SetState(new UIWorkshopWorldImport(this))` — the hub parks as the
     /// import screen's back target.
     HubOpenImport,
-    /// `Click_OpenWorldPublishMenu` (`:170-174`): sound 10 + the world
+    /// `Click_OpenWorldPublishMenu` (`:174-178`): sound 10 + the world
     /// publish screen over the parked hub.
     HubOpenPublishWorlds,
-    /// `Click_OpenResourcePackPublishMenu` (`:156-160`): sound 10 + the
+    /// `Click_OpenResourcePackPublishMenu` (`:160-164`): sound 10 + the
     /// pack publish screen over the parked hub.
     HubOpenPublishPacks,
-    /// `Click_OpenResourcePacksMenu` (`:128-132`): sound 10 +
-    /// `Main.OpenResourcePacksMenu(this)` (`Main.cs:52371-52375`) — the
+    /// `Click_OpenResourcePacksMenu` (`:132-136`): sound 10 +
+    /// `Main.OpenResourcePacksMenu(this)` (`Main.cs:53820-53824`) — the
     /// pack-selection screen with the hub parked as its back target.
     HubOpenUsePacks,
     /// `PublishButtonClick_ImportResourcePackToLocalFiles`
     /// (`UIWorkshopPublishResourcePackListItem.cs:125-131`) /
     /// `PublishButtonClick_ImportWorldToLocalFiles`
-    /// (`UIWorkshopPublishWorldListItem.cs:73-79`):
+    /// (`UIWorkshopPublishWorldListItem.cs:74-79`):
     /// `SetState(new WorkshopPublishInfoStateFor*<T>(this, data))` — the
     /// publish-info form opens over the live select screen. K9-6.
     WorkshopPublishInfo(ui::workshop_publish_info::PublishedObjectKind, usize),
     /// `HandleBackButtonUsage` of the form (`AWorkshopPublishInfoState.cs:
-    /// 592-601`): the parked select screen returns (menuMode 888), or the
+    /// 597-606`): the parked select screen returns (menuMode 888), or the
     /// menu closes when it is null. Silent. K9-6.
     WorkshopPublishInfoBack,
     /// `Click_Publish` → `GoToPublishConfirmation` (both subclasses
@@ -384,9 +397,9 @@ pub(crate) enum FlowClick {
 /// The harness's deterministic world-name composition seed (BUG-12):
 /// `assign_random_world_name_with`'s caller owns the stream, so a `TR_SHOT`
 /// run pins the seed to the world-list count — the same seed the
-/// `ui::world_creation::NewWorldDraft::new` shot path uses. Read raw because
-/// the process-wide `shot_set()` OnceLock caches the first test's answer, and
-/// a flow test's late pin would otherwise be ignored.
+/// `ui::world_creation::NewWorldDraft::new` shot path uses. Read raw
+/// (`env::var_raw`): `shot_set()` is a live read too (`env.rs:1281`, no
+/// OnceLock), so a flow test's late `TR_SHOT` pin is seen either way.
 fn pinned_world_name_rng(world_count: usize) -> Option<tr_core::UnifiedRandom> {
     crate::env::var_raw("TR_SHOT")
         .map(|_| tr_core::UnifiedRandom::new(world_count as i32 + 1))
@@ -397,8 +410,9 @@ fn pinned_world_name_rng(world_count: usize) -> Option<tr_core::UnifiedRandom> {
 /// `(front, front_backup, menu)`. The parked backup rides along so the
 /// mode-40 round-trip is assertable in one place (`App.front_backup` is
 /// `UICharacterCreation.BackupConfirmationState`, parked at
-/// `UICharacterCreation.cs:1215`). Exactly one of `front`/`menu` is `Some` in
-/// every result — the callers hold the same invariant on the way in
+/// `UICharacterCreation.cs:1242`). At most one of `front`/`menu` is `Some` in
+/// every result (the `WorldPlay` launch closes both — loading is out of
+/// scope) — the callers hold the same invariant on the way in
 /// (Review Focus 1).
 pub(crate) fn next_flow_state(
     front: Option<FrontScreen>,
@@ -409,7 +423,7 @@ pub(crate) fn next_flow_state(
     use menu::Page as P;
     match click {
         FlowClick::CharBack => (None, backup, Some(P::Main)),
-        // `UILinksInitializer.FancyExit` case 1 (`:2219-2224`): the front-end
+        // `UILinksInitializer.FancyExit` case 1 (`:2312-2319`): the front-end
         // closes to `Main.menuMode = 0` (the main menu), discarding the parked
         // selection instance under the reports/pack-info page.
         FlowClick::FrontBackToMain => (None, backup, Some(P::Main)),
@@ -423,7 +437,7 @@ pub(crate) fn next_flow_state(
             None,
         ),
         FlowClick::CharPlay(_) => (Some(FrontScreen::WorldSelect), None, None),
-        // `menuMode = 5` clears the 888 state (`Main.cs:51066-51069`'s else
+        // `menuMode = 5` clears the 888 state (`Main.cs:52445-52447`'s else
         // branch — `MenuUI.SetState(null)`).
         FlowClick::CharDelete(_) => (None, backup, Some(P::ConfirmDeletePlayer)),
         FlowClick::WorldBack => (Some(FrontScreen::CharSelect), None, None),

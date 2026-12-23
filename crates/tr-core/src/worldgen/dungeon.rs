@@ -3168,8 +3168,23 @@ pub fn generate_dungeon_with_setup(
         // `:493` — `data.dungeonBounds.Inflate(25)` before Lights/Traps/
         // Ground/Paintings/Banners; those passes sample the inflated box.
         let fp_light = inflate_bounds(fp, world.width, world.height);
-        // `:495` — Lights.
-        super::dungeon_features::place_lights(world, &fp_light, entrance, &styles, 1.0, r);
+        // `:495` — Lights. `DungeonGlobalLights` reads
+        // `data.CanGenerateFeatureAt(this, x, y)` (the generated pit/drop-trap
+        // bounds veto it) and `genVars.dungeonGenerationStyles` through
+        // `GetStyleForWall` (the Chandelier/Lantern item lists), so the scoped
+        // entry carries `style_list` + `trap_bounds` (c30413-c30420).
+        super::dungeon_features::place_lights_scoped(
+            world,
+            &fp_light,
+            entrance,
+            &styles,
+            1.0,
+            &super::dungeon_features::LightGate {
+                styles: style_list,
+                feature_bounds: &trap_bounds,
+            },
+            r,
+        );
         // `:497` — Traps.
         super::dungeon_features::place_traps(world, &fp_light, world.world_surface, 1.0, r);
         // `:499` — Ground furniture: the classic `GroundFurniture` pass

@@ -2285,6 +2285,60 @@ pub fn fairy_queen_weapons_color_full(
     c
 }
 
+/// The dev-name keys of the `GetFairyQueenWeaponsColorFull` switch
+/// (`Projectile.cs:21704-21958`): a non-key name takes the generic hsl path,
+/// so a death snapshot can carry the matched `'static` literal (`Copy`)
+/// instead of the owned player name.
+pub fn fairy_queen_dev_name(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "Cenx" => "Cenx",
+        "Crowno" => "Crowno",
+        "Yoraiz0r" => "Yoraiz0r",
+        "Jaxrud" => "Jaxrud",
+        "Lazure" => "Lazure",
+        "Leinfors" => "Leinfors",
+        "Grox The Great" => "Grox The Great",
+        "Acamaeda" => "Acamaeda",
+        "Alchemystics" => "Alchemystics",
+        "Antithesis" => "Antithesis",
+        "Artyrian" => "Artyrian",
+        "Aurora3500" => "Aurora3500",
+        "Bame" => "Bame",
+        "CheesyPaninie" => "CheesyPaninie",
+        "Criddle" => "Criddle",
+        "Darthkitten" => "Darthkitten",
+        "darthmorf" => "darthmorf",
+        "Discipile" => "Discipile",
+        "Doylee" => "Doylee",
+        "Ghostar" => "Ghostar",
+        "GreyL1me" => "GreyL1me",
+        "Jenosis" => "Jenosis",
+        "jopojelly" => "jopojelly",
+        "Jopojelly" => "Jopojelly",
+        "Kazzymodus" => "Kazzymodus",
+        "Khaios" => "Khaios",
+        "Loki" => "Loki",
+        "Luna" => "Luna",
+        "ManaUser" => "ManaUser",
+        "Mid" => "Mid",
+        "Nimbus" => "Nimbus",
+        "Nike Leon" => "Nike Leon",
+        "ppowersteef" => "ppowersteef",
+        "RBrandon" => "RBrandon",
+        "Redigit" => "Redigit",
+        "Serenity" => "Serenity",
+        "Shadouette" => "Shadouette",
+        "Sigma" => "Sigma",
+        "teiull" => "teiull",
+        "Unit One" => "Unit One",
+        "Vulpes Inculta" => "Vulpes Inculta",
+        "Waze3174" => "Waze3174",
+        "Xman101" => "Xman101",
+        "Zoomo" => "Zoomo",
+        _ => return None,
+    })
+}
+
 /// Site 5149 — the Pixie mount's dust tail (`Mount.cs:5206-5232`, case 61):
 /// `flag = Next(15) == 0` EVERY tick; the spawn gate is
 /// `(int)timeForVisualEffects % 2 == 0 && (flag || (Next(6) + 1) <
@@ -3713,7 +3767,7 @@ mod tests_union_b {
         assert_eq!(mrng.next(), probe.next(), "only the Next(3) ran");
     }
 
-    /// W4-f6 — site 4824: the Next(45) gate, the circular offset (2 draws),
+    /// W4-f6 — Mount.cs:4883 (site 4824): the Next(45) gate, the circular offset (2 draws),
     /// the Perfect yellow 43 dust with the DirectionTo velocity when the
     /// offset is non-zero. The mirror lands identical records.
     #[test]
@@ -3756,7 +3810,7 @@ mod tests_union_b {
         assert_eq!(rng.next(), mirror.next());
     }
 
-    /// W4-f6 — site 4849: the NextFloat gate (draws every tick), the phase
+    /// W4-f6 — Mount.cs:4896-4920 (site 4849): the NextFloat gate (draws every tick), the phase
     /// NextFloat, then 8 Next(15) gates; a fired gate spawns the rotated
     /// spoke dust. The mirror replays the whole loop.
     #[test]
@@ -3766,7 +3820,7 @@ mod tests_union_b {
         let pos4 = Vec2::new(500.0, 500.0);
         let pos5 = Vec2::new(552.0, 494.0);
         // vel_len 0 -> num12 = 0.1. The impl's FIRST NextFloat is the pos4
-        // jitter (`:4835`, inert at facing 0); the gate is the SECOND.
+        // jitter (`:4898`, inert at facing 0); the gate is the SECOND.
         let mut seed = 0;
         loop {
             let mut probe = UnifiedRandom::new(seed);
@@ -3781,8 +3835,8 @@ mod tests_union_b {
         assert!(broom_trinket_trail(pos4, 0, |v| v, pos5, 0.0, 0.0, &mut rng, &mut pool, &c, &w));
         let mut mpool = DustPool::new();
         let mut mirror = UnifiedRandom::new(seed);
-        let _ = mirror.next_float(); // the pos4 jitter (`:4835`)
-        let _ = mirror.next_float(); // the gate (`:4839`)
+        let _ = mirror.next_float(); // the pos4 jitter (`:4898`)
+        let _ = mirror.next_float(); // the gate (`:4902`)
         let num13 = mirror.next_float();
         let mut num14 = 0.0f32;
         let mut fired = 0;
@@ -4245,7 +4299,7 @@ mod tests_union_b {
             pixie_count > 0 && pixie_count < 100,
             "the Next(5) gate drops most iterations (got {pixie_count})"
         );
-        // The type-61 colour pick is RNG-free (`:6445-6530`): every dust
+        // The type-61 colour pick is RNG-free (`:6507-6509`): every dust
         // carries the fairy hue 0.27 output.
         let fairy = fairy_queen_weapons_color_full("Player", true, center, center, 0.27, 1.0, 0.15, 1.0, 0.7);
         for i in active(&pixie) {
@@ -4458,7 +4512,8 @@ mod tests_union_b {
                 &mut gore, &mut rng, &mut dust, &c, &w,
             );
             // The mirror: the full pool makes NewGore return 600 before its
-            // two velocity kicks (`Gore.cs:1308-1320`), so each of the 10
+            // two velocity kicks (`Gore.cs:1360-1394`, the full-pool sentinel
+            // return 1391-1394; kicks 1401-1402), so each of the 10
             // cart gore iterations spends only Next(61,64) + the angle
             // NextDouble the C# still evaluates (`Mount.cs:6545-6546`).
             let mut probe = UnifiedRandom::new(seed + 1);

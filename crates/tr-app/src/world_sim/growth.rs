@@ -299,33 +299,38 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
             .npcs
             .iter()
             .any(|n| n.hp > 0 && n.kind == crate::npc::NpcKind::Plantera);
-        // C1-2's growth-side queue: the SlowlyDies-in-water and oasis-530
-        // kills are `WorldGen.KillTile` default drops — collect their records
-        // and resolve them right after the `&mut World` borrow releases, on
-        // the same `UpdateWorldGen` stream the C# kill draws under.
-        // F221 c2789 residual: the C# resolves each kill INLINE at the
-        // `KillTile` call inside the tile loops (`WorldGen.cs:72862`,
-        // `:74062`, `:74376`); the per-kill draw interleaving needs a seam
-        // in `tr_core::growth::update_world_ts_split_players` (cross-file).
-        let mut growth_kills: Vec<tr_core::edit::TileKill> = Vec::new();
+        // Audit c25114-c25118: the growth walkers' `KillTile` drops and
+        // `TrySpawningTownNPC` → `SpawnTownNPC` requests are resolved INLINE
+        // at the C# call points inside the tile loops (`WorldGen.cs:72862`,
+        // `:73303`, `:74062`, `:74376`, `:74628`) by [`GrowthInlineSink`].
+        // The world and the `UpdateWorldGen` stream are detached for the
+        // pass so the sink can borrow `&mut App` and swap them back in for
+        // each resolve.
+        let allowed_to_spread = app.creative_powers.allowed_to_spread_infections();
+        let max_raining = app.rain.max_raining();
+        let wind_speed = app.wind.speed_current;
+        let npc_spawn_period = app.town_spawn.npc_spawn_period;
+        let mut world = std::mem::replace(&mut app.world, World::new(String::new(), 1, 1));
+        let mut stream = std::mem::replace(
+            app.rngs.stream(RngKey::UpdateWorldGen),
+            UnifiedRandom::new(0),
+        );
+        let mut spawn_delay = app.town_spawn.npc_spawn_delay;
+        let mut spawn_requests = std::mem::take(&mut app.town_spawn_requests);
         {
-            let world = &mut app.world;
-            // `WorldGen.UpdateWorld`'s infection flag (`WorldGen.cs:71502-71507`):
-            // the journey `StopBiomeSpreadPower` freezes the evil/hallow spread.
-            let allowed_to_spread = app.creative_powers.allowed_to_spread_infections();
+            let mut sink = GrowthInlineSink { app: &mut *app };
             // W4-d119 escalation 1 — the `TrySpawningTownNPC` walker seam
-            // (`WorldGen.cs:73303`/`:74628`): the growth walkers' inactive-tile
-            // arms push `(x, y)` spawn-requests onto the shared queue (the gate
-            // + its ONE conditional Next(4) ride this `UpdateWorldGen` stream,
-            // inline with the picks exactly like the C#); the drain below runs
-            // the full `SpawnTownNPC` per request after the mutable pass.
+            // (`WorldGen.cs:73303`/`:74628`): the gate + its ONE conditional
+            // Next(4) ride this `UpdateWorldGen` stream inline with the picks;
+            // an accepted `(x, y)` goes straight to `sink.town_spawn`.
             let mut walker = tr_core::growth::TownSpawnWalker {
                 invasion_type,
                 eclipse,
-                npc_spawn_delay: &mut app.town_spawn.npc_spawn_delay,
-                npc_spawn_period: app.town_spawn.npc_spawn_period,
-                requests: &mut app.town_spawn_requests,
+                npc_spawn_delay: &mut spawn_delay,
+                npc_spawn_period,
+                requests: &mut spawn_requests,
             };
+            let sink_ref: &mut dyn tr_core::growth::GrowthSink = &mut sink;
             // The shell-pile arm's weather inputs: the live rain intensity and
             // the wind speed (`Main.maxRaining`/`Main.windSpeedCurrent`).
             // A03-A1-4: the split entry — `raining` gates the Don't-Starve fill
@@ -333,106 +338,57 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
             // (`:72330`). `plantera_alive` is the `NPC.AnyNPCs(262)` predicate
             // the 655 Plantera-thorns kill gate reads (`:72860`, A03-GR3-4).
             tr_core::growth::update_world_ts_split(
-                world,
+                &mut world,
                 world_day_rate,
                 raining,
                 is_it_raining,
                 freeze,
                 allowed_to_spread,
                 day_time,
-                app.rain.max_raining(),
-                app.wind.speed_current,
+                max_raining,
+                wind_speed,
                 plantera_alive,
-                rng,
+                &mut stream,
                 Some(&mut walker),
-                Some(&mut growth_kills),
+                Some(sink_ref),
             );
         }
-        // The growth tick's `KillTile` loot (`WorldGen.UpdateWorld`'s inline
-        // drops): the C# resolves each kill INSIDE the overground/underground
-        // loops (`WorldGen.cs:72188`/`:72293`), i.e. BEFORE the last call of
-        // `UpdateWorld` — so these drop rolls must precede
-        // `SpawnFallingObjects`' gate rolls (`:72395`/`:72629`) on the same
-        // `Main.rand` stream (the old after-the-starfall order was reversed).
-        crate::world_sim::editing::resolve_growth_edit_kills(app, growth_kills);
-        // W4-d119 escalation 1 — drain the walkers' `TrySpawningTownNPC` queue:
-        // each request runs the full `SpawnTownNPC` (`WorldGen.cs:75710`'s
-        // inline call). F221 c2789: the C# runs it INSIDE the tile loop
-        // (`TrySpawningTownNPC` → `SpawnTownNPC`), so the queue drain stays
-        // after the whole pass (cross-file residual in
-        // `tr_core::growth::update_world_ts_split_players`); placing it
-        // BEFORE `SpawnFallingObjects` at least restores the C# `UpdateWorld`
-        // order (the tile loops' town-spawn naming draws precede the starfall
-        // rolls, `WorldGen.cs:72395`/`:72625`). The F278 c2374 seam already
-        // resolved the naming on the `UpdateWorldGen` stream. The NO_HOBO
-        // events fire after the mutable borrows release (the same seam).
-        let requests = std::mem::take(&mut app.town_spawn_requests);
-        if !requests.is_empty() {
-            // `NPC.unlockedTruffleSpawn` (`WorldGen.cs:4974`) — the saved
-            // world flag gates the Truffle's underground-room bypass (I8-7).
-            let unlocked_truffle_spawn = app.world.unlocked_truffle_spawn;
-            let player = app
-                .player
-                .as_ref()
-                .map(|p| (p.x, p.y, crate::player::WIDTH, crate::player::HEIGHT));
-            // `NPC.NewNPC`'s naming seam (`NPC.cs:80769`): the walker drain is
-            // the App-side caller, so a natural arrival names himself and
-            // announces the FULL name (I8-4 moved the arrival here).
-            let mut naming = crate::town_spawn::TownSpawnNaming {
-                rngs: &mut app.rngs,
-                shimmered: &app.shimmered_npcs,
-            };
-            let drained = crate::town_spawn::drain_town_spawn_requests(
-                &requests,
-                &mut app.world,
-                &mut app.npcs,
-                &mut app.town_rooms,
-                &mut app.town_arrival,
-                &mut app.town_spawn,
-                player,
-                unlocked_truffle_spawn,
-                &mut app.chat,
-                Some(&mut naming),
-            );
-            // `:5576`: one NO_HOBO (8) per Successful/RelocatedHomeless
-            // arrival.
-            for _ in 0..drained.nohobo {
-                let _ = app.notify_progression_net(8);
-            }
-            // `:5580`: the Truffle's arrival fires IT_CAN_TALK (event 18)
-            // beside its NO_HOBO. `:5609`: every Successful arrival re-runs
-            // the roster achievement (`CheckAchievement_RealEstateAndTownSlimes`);
-            // the relocation-only arm does not.
-            for kind in &drained.arrivals {
-                if *kind == crate::npc::NpcKind::Truffle {
-                    let _ = app.notify_progression_net(18);
-                }
-            }
-            if !drained.arrivals.is_empty() {
-                crate::app::achievement_hooks::check_real_estate_and_town_slimes(app);
-            }
-        }
-        // W4-d15 — `WorldGen.SpawnFallingObjects` (`WorldGen.cs:71624` →
-        // `:71676-71857`), the LAST call of `UpdateWorld`: the natural
-        // starfall's 720 spawner loop (`:72625-72657`). The boulder-rain /
-        // meteor-shower / coin-rain arms ahead of it are cross-lane state:
-        // `_isRainingBoulders` stays unported (the gate folds false), the
-        // f45 lane (`1f3a47fa`) owns `meteorShowerCount`/`coinRain`'s
-        // .wld round-trip + the StartMeteorShower/StartRain setters (the
-        // 1078 shower spawner + the coin drains are its documented
-        // unported consumers — the cross-note below); the starfall
-        // loop is the aiStyle-148 spawner's ONLY spawn site (no item shoots
-        // 720 — the census: Starfury 65 shoots 9, `Item.cs:2158`).
+        app.town_spawn.npc_spawn_delay = spawn_delay;
+        app.town_spawn_requests = spawn_requests;
+        app.world = world;
+        *app.rngs.stream(RngKey::UpdateWorldGen) = stream;
+        // W4-d15 — `WorldGen.SpawnFallingObjects` (`WorldGen.cs:72395`), the
+        // LAST call of `UpdateWorld`: the storm boulder rain (`:72454-72501`),
+        // the Don't-Starve spinning star (`:72502-72525`), the meteor shower
+        // (`:72526-72570`), the coin rain (`:72571-72620`) and the natural
+        // starfall's 720 spawner loop (`:72625-72657`). `:72467` fires
+        // progression event 34 when the boulder rain ends.
+        let raining_now = app.rain.is_raining();
+        let storming = app.wind.storming;
+        let wind_speed_now = app.wind.speed_current;
+        let expert_mode = app.expert_mode();
+        let master_mode = app.master_mode();
+        let time_hourly = app.anim_time % 3600.0;
         let world = &mut app.world;
         let rng = app.rngs.stream(RngKey::UpdateWorldGen);
-        spawn_natural_starfall(
+        let notify_boulder_achievement = spawn_falling_objects(
             world,
             &mut app.projectiles,
+            &mut app.items,
             app.player.as_ref(),
             app.local_id as u8,
             day_rate,
+            raining_now,
+            storming,
+            wind_speed_now,
+            expert_mode,
+            master_mode,
+            time_hourly,
             rng,
         );
+        if notify_boulder_achievement {
+            let _ = app.notify_progression_net(34);
+        }
     });
     app.growth_step = growth_step;
     app.growth_step.cap_backlog();
@@ -442,6 +398,217 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
     for _ in 0..relocated {
         let _ = app.notify_progression_net(8);
     }
+}
+
+/// `WorldGen.SpawnFallingObjects` (`WorldGen.cs:72447-72659`) — the last call
+/// of `WorldGen.UpdateWorld` (`:72395`): the storm boulder rain
+/// (`:72454-72501`), the Don't-Starve spinning hazard (`:72502-72525`), the
+/// meteor shower (`:72526-72570`), the coin rain (`:72571-72620`) and then
+/// the natural-starfall loop ([`spawn_natural_starfall`], `:72625-72658`).
+/// Every arm rides the `UpdateWorldGen` stream in the C# order (audit
+/// c25120-c25122). Returns whether `AchievementsHelper.NotifyProgressionEvent(34)`
+/// fires (`:72467` — the boulder rain ended).
+#[allow(clippy::too_many_arguments)]
+fn spawn_falling_objects(
+    world: &mut World,
+    projectiles: &mut crate::projectile::ProjectilePool,
+    items: &mut Vec<crate::item::ItemDrop>,
+    player: Option<&crate::player::Player>,
+    local_id: u8,
+    day_rate: i32,
+    raining: bool,
+    storming: bool,
+    wind_speed: f32,
+    expert_mode: bool,
+    master_mode: bool,
+    time_hourly: f32,
+    rng: &mut UnifiedRandom,
+) -> bool {
+    use tr_core::seeds::SeedFlags;
+    // `:71678-71681` — the surface gate (the whole SpawnFallingObjects).
+    if world.world_surface <= 50.0 {
+        return false;
+    }
+    let drunk = world.seeds.contains(SeedFlags::DRUNK);
+    let good = world.seeds.contains(SeedFlags::FOR_THE_WORTHY);
+    let remix = world.seeds.contains(SeedFlags::REMIX);
+    let dont_starve = world.seeds.contains(SeedFlags::DONT_STARVE);
+    let mut notify_boulder_achievement = false;
+    // `:72454-72501` — the storm boulder rain: `drunkWorld && getGoodWorld &&
+    // !remixWorld && IsItStorming`, then the hourly 45/35 window. `num` is
+    // the wide gate that latches `_isRainingBoulders`; `flag` also requires
+    // the hourly window to allow spawning.
+    let num = drunk && good && !remix && storming;
+    let mut flag = num;
+    if flag && (time_hourly as i32) % 80 < 45 {
+        flag = false;
+    }
+    if !num && world.is_raining_boulders {
+        notify_boulder_achievement = true;
+    }
+    world.is_raining_boulders = num;
+    if flag {
+        let max_value = if dont_starve { 5 } else { 3 };
+        if rng.next_max(max_value) == 0 {
+            let x = (rng.next_max(world.width - 50) + 100) * 16;
+            let y = rng.next_max((world.height as f64 * 0.05) as i32) * 16;
+            let pos = Vec2::new(x as f32, y as f32);
+            if !crate::projectile::solid_collision(world, pos, 32.0, 32.0) {
+                let speed_x = (wind_speed * 16.0).clamp(-16.0, 16.0);
+                let speed_y = 8.0;
+                let kind = if rng.next_max(50) == 0 {
+                    crate::projectile::BOUNCY_BOULDER
+                } else {
+                    crate::projectile::BOULDER
+                };
+                // `Projectile.NewProjectile` centres the 31×31 box
+                // (`Projectile.cs:10943-10944`).
+                let _ = projectiles.spawn_with_data_ai_owned(
+                    kind,
+                    local_id,
+                    pos.x - 15.5,
+                    pos.y - 15.5,
+                    speed_x,
+                    speed_y,
+                    70,
+                    10.0,
+                    0.0,
+                    -1.0,
+                );
+            }
+        }
+    }
+    // `:72502-72525` — the Don't-Starve/FTW spinning hazard (1049).
+    if dont_starve && good && !remix && storming {
+        let max_value = if drunk { 2 } else { 3 };
+        if rng.next_max(max_value) != 0 {
+            let x = (rng.next_max(world.width - 50) + 100) * 16;
+            let y = rng.next_max((world.height as f32 * 0.05) as i32) * 16;
+            let pos = Vec2::new(x as f32, y as f32);
+            if !crate::projectile::solid_collision(world, pos, 32.0, 32.0) {
+                let spin = Vec2::new((wind_speed * 16.0).clamp(-16.0, 16.0), 8.0);
+                // `RotatedByRandom(0.13089969754219055)` (`Utils.cs:1777-1780`):
+                // `NextDouble() * max - NextDouble() * max`, then `RotatedBy`.
+                let max_rad = 0.13089969754219055f64;
+                let angle = rng.next_double() * max_rad - rng.next_double() * max_rad;
+                let (sin, cos) = angle.sin_cos();
+                let (sin, cos) = (sin as f32, cos as f32);
+                let vx = spin.x * cos - spin.y * sin;
+                let vy = spin.x * sin + spin.y * cos;
+                // 1049 is 19×19 (`Projectile.cs` box).
+                let _ = projectiles.spawn_with_data_ai_owned(
+                    crate::projectile::METEOR_STORM_METEOR,
+                    local_id,
+                    pos.x - 9.5,
+                    pos.y - 9.5,
+                    vx,
+                    vy,
+                    70,
+                    10.0,
+                    0.0,
+                    -1.0,
+                );
+            }
+        }
+    }
+    // `:72526-72570` — the meteor shower (projectile 1078).
+    if world.meteor_shower_count > 0 {
+        if world.fast_forward_to_dawn || world.fast_forward_to_dusk {
+            world.meteor_shower_count = 0;
+        }
+        if rng.next_max(4) == 0 {
+            let mut x = (rng.next_max(world.width - 50) + 100) * 16;
+            let y = rng.next_max((world.height as f64 * 0.05) as i32) * 16;
+            // `Player.FindClosest(pos, 12, 12)` — the port's one player: a
+            // present player is the closest; the inactive default slot
+            // (`None`) fails the `active` gate without drawing `Next(2)`.
+            if let Some(p) = player {
+                if !p.dead && rng.next_max(2) == 0 {
+                    x = (p.center().0 as i32) + rng.next_range(-2400, 2400);
+                    x = x.clamp(800, (world.width - 50) * 16);
+                }
+            }
+            let pos = Vec2::new(x as f32, y as f32);
+            if !crate::projectile::solid_collision(world, pos, 16.0, 16.0) {
+                world.meteor_shower_count -= 1;
+                let num15 = rng.next_range(-100, 101) as f32;
+                let num16 = (rng.next_max(200) + 100) as f32;
+                let num17 = 12.0 / (num15 * num15 + num16 * num16).sqrt();
+                let damage = if master_mode {
+                    35
+                } else if expert_mode {
+                    40
+                } else {
+                    50
+                };
+                // 1078 is 14×14, kb 5, owner `Main.myPlayer`.
+                let _ = projectiles.spawn_with_data_ai_owned(
+                    crate::projectile::METEOR_ORE,
+                    local_id,
+                    pos.x - 7.0,
+                    pos.y - 7.0,
+                    num15 * num17,
+                    num16 * num17,
+                    damage,
+                    5.0,
+                    0.0,
+                    0.0,
+                );
+            }
+        }
+    }
+    // `:72571-72620` — the coin rain (items 71/72/73).
+    if world.coin_rain > 0 {
+        if !raining || storming {
+            world.coin_rain = 0;
+        } else if rng.next_max(30) == 0 {
+            let mut x = rng.next_range(50, world.width - 50) * 16;
+            let y = rng.next_max((world.height as f64 * 0.05) as i32) * 16;
+            if let Some(p) = player {
+                if !p.dead && rng.next_max(2) == 0 {
+                    x = (p.center().0 as i32) + rng.next_range(-2400, 2400);
+                    x = x.clamp(800, (world.width - 50) * 16);
+                }
+            }
+            let pos = Vec2::new(x as f32, y as f32);
+            if !crate::projectile::solid_collision(world, pos, 32.0, 32.0) {
+                let mut kind: u16 = 71;
+                let mut count = rng.next_range(50, 100);
+                let mut deduct = count;
+                if rng.next_max(3) == 0 {
+                    kind = 72;
+                    count = rng.next_range(25, 100);
+                    deduct = count * 100;
+                }
+                if rng.next_max(9) == 0 {
+                    kind = 73;
+                    count = 1;
+                    deduct = 100 * 100;
+                }
+                // `Item.NewItem(..., x, y, 16, 16, type, count)`: the rect
+                // overload centres at `(x + 8, y + 8)` (`Item.cs:49649-49652`).
+                // `num23 > 390` folds to the pre-push pool index (the 400-slot
+                // pool returns the push slot while it is not full).
+                let slot = items.len() as i32;
+                crate::world_sim::items::spawn_item_drop_centre(
+                    items,
+                    rng,
+                    kind,
+                    count as u32,
+                    Vec2::new(x as f32 + 8.0, y as f32 + 8.0),
+                );
+                world.coin_rain -= deduct;
+                if slot > 390 {
+                    world.coin_rain = 0;
+                }
+                if world.coin_rain < 0 {
+                    world.coin_rain = 0;
+                }
+            }
+        }
+    }
+    let _ = spawn_natural_starfall(&*world, projectiles, player, local_id, day_rate, rng);
+    notify_boulder_achievement
 }
 
 /// `WorldGen.SpawnFallingObjects`'s natural-starfall loop
@@ -471,15 +638,13 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
 ///   `World.starfall_boost`, re-rolled every dusk by
 ///   `roll_starfall_night_setup` (`Star.NightSetup`, `Main.cs:65223`,
 ///   the clock's StartNight arm ahead of the blood-moon roll). The
-///   meteor-shower interplay: the C# shower arm (`:71744-71779`) does
+///   meteor-shower interplay: the C# shower arm (`:72526-72570`) does
 ///   NOT touch `starfallBoost` — the shower spawns 1078 MeteorOre and
-///   decrements `meteorShowerCount` (the f45 lane's field, `1f3a47fa`);
-///   the boost's writers are ONLY `NightSetup` + the static ctor
-///   (`Star.cs:322`). The two systems share `SpawnFallingObjects`, not
-///   state — the shower-arm spawner stays the f45 lane's documented
-///   unported consumer (the 1078 row is unported; wiring it here would
-///   need `Main.masterMode`/`expertMode` damage tiers + the
-///   `FindClosest` dead-gate + the clamp — its own slice).
+///   decrements `meteorShowerCount`; the boost's writers are ONLY
+///   `NightSetup` + the static ctor (`Star.cs:322`). The shower arm now
+///   lives in [`spawn_falling_objects`] ahead of this loop (audit
+///   c25120-c25122; `Main.masterMode`/`expertMode` damage tiers 35/40/50,
+///   the `FindClosest` dead-gate and the clamp included).
 /// - `Player.FindClosest` (`Player.cs:4942-4967`) folds to the port's one
 ///   player: a live player is index 0, no player reads the inactive
 ///   slot's default box (position (0,0), luck 0, `afkCounter` 0 — the

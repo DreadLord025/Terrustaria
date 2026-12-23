@@ -761,6 +761,9 @@ mod tests {
                 }
                 hit = true;
             }
+            // c28225: the ash-57 conversion's `SquareTileFrame` centre reset
+            // draws `Next(0, 3)` from the caller's genRand after the plant arm.
+            let _spread_frame = witness.next_range(0, 3);
             assert_eq!(rng, witness, "seed {seed}: the draw chain matches");
             assert_eq!(w.tile(101, 200).unwrap().kind, 633, "the ash spreads over the ash soil");
         }

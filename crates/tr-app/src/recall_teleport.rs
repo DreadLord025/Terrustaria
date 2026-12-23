@@ -898,6 +898,7 @@ fn run_recall_arm(app: &mut App, held: crate::item::ItemSlot) {
         if item_time_ticks == 0 {
             // `:43392-43395` ApplyItemTime.
             app.item_time = use_secs;
+            app.item_time_max = app.item_time;
         } else if item_time_ticks == use_ticks / 2 {
             // `:43396-43408` the recall.
             mirror_teleport(app);
@@ -906,6 +907,7 @@ fn run_recall_arm(app: &mut App, held: crate::item::ItemSlot) {
         if item_time_ticks == 0 {
             // `:43519-43527` / `:43553-43561`: ApplyItemTime + Item3 + 10 dust.
             app.item_time = use_secs;
+            app.item_time_max = app.item_time;
             let Some(p) = app.player.as_ref() else {
                 return;
             };
@@ -980,6 +982,7 @@ pub(crate) fn recall_item_check(app: &mut App, press_edge: bool) -> bool {
         app.swing = 0.0;
         app.swing_max = 0.0;
         app.item_time = 0.0;
+        app.item_time_max = app.item_time;
         return false;
     }
     if ticks_of(app.swing) > 0 {
@@ -1009,6 +1012,7 @@ pub(crate) fn recall_item_check(app: &mut App, press_edge: bool) -> bool {
         // :43244-43246 decrement only runs when > 0) → the arm's ItemTimeIsZero leg
         // fires THIS tick (ApplyItemTime, + the recall Item3/10 dust).
         app.item_time = 0.0;
+        app.item_time_max = app.item_time;
         run_recall_arm(app, held);
         app.mine_target = None;
         app.mine_timer = 0.0;
@@ -1646,3 +1650,4 @@ mod tests {
         );
     }
 }
+

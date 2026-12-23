@@ -88,7 +88,7 @@ impl<'a> crate::boss_bags::GrantSink<tr_core::UnifiedRandom> for BagFillSink<'a>
 /// (`Item.cs:379-389`) — and the unported `CraftingRequests.HasPendingRequests`
 /// is false. A held `Main.mouseItem` therefore sets no pending action; the
 /// gate only trips while a banner-claim fake cursor is armed.
-fn local_player_has_pending_inventory_actions(app: &App) -> bool {
+pub(crate) fn local_player_has_pending_inventory_actions(app: &App) -> bool {
     app.fake_cursor.item_type() != 0
 }
 
@@ -7792,9 +7792,9 @@ impl App {
         self.send_chest_item_diff(idx as i32, &before);
     }
 
-    /// `Main.cs:41845-41850` — the quick-stack-all button's left press:
+    /// `Main.cs:42939-42947` — the quick-stack-all button's left press:
     /// `Player.QuickStackAllChests` (`Player.cs:23353-23360`) then
-    /// `SoundEngine.PlaySound(12)` (`:41849`). The `HasLockedInventory` gate
+    /// `SoundEngine.PlaySound(12)` (`:42946`). The `HasLockedInventory` gate
     /// (`Player.cs:23258-23265`) is `IsStackingItems() || pending actions`;
     /// the port's `inventoryChestStack`/`disableVoidBag` have no state (the
     /// net slot-lock is unported), and `LocalPlayerHasPendingInventoryActions`
@@ -7876,7 +7876,7 @@ impl App {
                 smart_stack: smart,
             },
         );
-        // `SoundEngine.PlaySound(12)` (`Main.cs:41849`) — AFTER the transfer.
+        // `SoundEngine.PlaySound(12)` (`Main.cs:42946`) — AFTER the transfer.
         self.audio.play_menu("Menu_Tick");
     }
 
@@ -8017,19 +8017,19 @@ impl App {
         crate::quick_stack::quick_stack_to_nearby_banks(&mut self.inventory, &fav, banks);
     }
 
-    /// `Main.cs:41851-41857` — the quick-stack button's right press:
+    /// `Main.cs:42948-42954` — the quick-stack button's right press:
     /// `Player.Settings.CycleQuickStackMode` + `SoundEngine.PlaySound(10)`
-    /// (`:41855`) + `Main.SaveSettings` (`:41856`). W4-g21 batch 3, host 63.
+    /// (`:42952`) + `Main.SaveSettings` (`:42953`). W4-g21 batch 3, host 63.
     fn quick_stack_mode_click(&mut self) {
         self.settings.stack_to_chests_mode =
             crate::quick_stack::cycle_quick_stack_mode(self.settings.stack_to_chests_mode);
-        self.audio.play_menu("Menu_Open"); // `PlaySound(10)` (`:41855`)
-        let _ = self.settings.save(); // `Main.SaveSettings` (`:41856`)
+        self.audio.play_menu("Menu_Open"); // `PlaySound(10)` (`:42952`)
+        let _ = self.settings.save(); // `Main.SaveSettings` (`:42953`)
     }
 
-    /// `Main.cs:41883-41888` — the sort-inventory button's left press:
+    /// `Main.cs:42981-42986` — the sort-inventory button's left press:
     /// `ItemSorting.SortInventory` (`ItemSorting.cs:1560-1571`) then
-    /// `SoundEngine.PlaySound(12)` (`:41887`). The `HasLockedInventory` gate is
+    /// `SoundEngine.PlaySound(12)` (`:42985`). The `HasLockedInventory` gate is
     /// the quick-stack one (`Player.cs:23258-23265`: `IsStackingItems()` ||
     /// pending actions, false in single-player — a held `Main.mouseItem` is
     /// not `FakeCursorItem`, a13/a13-064); the Coin Gun 905 suppresses the
@@ -8114,7 +8114,7 @@ impl App {
             }
             *self.rngs.global() = rng;
         }
-        self.audio.play_menu("Menu_Tick"); // `PlaySound(12)` (`:41887`)
+        self.audio.play_menu("Menu_Tick"); // `PlaySound(12)` (`:42985`)
     }
 
     /// One ctx-3 cell's click pair (`ItemSlot.Handle`'s `LeftClick` +
@@ -8440,14 +8440,15 @@ impl App {
         self.enter_front(FrontScreen::CharSelect);
     }
 
-    /// menuMode 12 row 2's Host & Play entry (`Main.cs:50719-50725`):
+    /// `menuMode 12`'s Host & Play entry (`Main.cs:52047-52054`):
     /// `Main.LoadPlayers()` + `menuMultiplayer = true` + `menuServer = true`
     /// + `menuMode = 1`. `enter_front(CharSelect)` re-lists `Players/`
     /// (`Main.LoadPlayers`, `:4001-4032`) and parks the legacy menu. From
     /// there `CharPlay` opens the world select (`SelectPlayer`'s
-    /// `menuServer` arm, `:66234-66238`) and `WorldPlay` parks the selected
-    /// file on `host_world` and opens `menuMode = 30` (`app/flow.rs`); the
-    /// password submit (`Main.HostAndPlay`) is the load/enter.
+    /// `menuServer` arm, `Main.cs:68049-68082`, host branch `:68078-68082`)
+    /// and `WorldPlay` parks the selected file on `host_world` and opens
+    /// `menuMode = 30` (`app/flow.rs`); the password submit
+    /// (`Main.HostAndPlay`, `Main.cs:53359-53417`) is the load/enter.
     pub(crate) fn begin_host_and_play(&mut self) {
         // Assigned (not only set): a stale pending flag from a failed load
         // must not turn a later Play into a host.
@@ -8459,9 +8460,9 @@ impl App {
         self.enter_front(FrontScreen::CharSelect);
     }
 
-    /// menuMode 0's tree (`Main.cs:48903-48907`): the title screen clears
+    /// menuMode 0's tree (`Main.cs:50242-50254`): the title screen clears
     /// `menuMultiplayer`/`menuServer` before the Single Player row opens the
-    /// character select (`:48912-48919`). The port's `menu_server` is the
+    /// character select (`:50260-50266`). The port's `menu_server` is the
     /// only live read of that pair, so it must not leak into this Play.
     pub(crate) fn begin_singleplayer(&mut self) {
         self.menu_server = false;
@@ -8478,7 +8479,7 @@ impl App {
     /// `graphics.IsFullScreen`, `Main.cs:1901-1905`). Seed the menu's snapshot
     /// from the live window on entering `Page::Resolution`
     /// (`sync_display`) and leave it alone between the rows, so a pending
-    /// edit survives until Apply; leaving the page (Back, `:50229-50239`)
+    /// edit survives until Apply; leaving the page (Back, `:51598-51608`)
     /// discards the pending edit back to the live window.
     fn sync_menu_display(&mut self) {
         let Some((page, synced)) = self.menu.as_ref().map(|m| (m.page, m.display_synced)) else {
@@ -8611,16 +8612,17 @@ impl App {
                 self.inventory_open = true;
             }
             // W4-g22 DOC-SWEEP — the connecting overlay's Cancel
-            // (`Main.cs:48615-48635`): the 11 already rode the cue queue
-            // (`:48621`/`:48822`); the state change is `cancel_connect`.
+            // (`Main.cs:49948-49985`, cancel at `:49961-49980`): the 11
+            // (`:49967`) already rode the cue queue; the state change is
+            // `cancel_connect`.
             Action::CancelConnect => self.cancel_connect(),
             // W4-g22 DOC-SWEEP — menuMode 200's Load Backup
-            // (`Main.cs:48837-48853`): the `.bak` probe decides the cue —
-            // restore + 10 + `WorldGen.playWorld` (`:48841-48845`) or
-            // 11 + menuMode 0 (`:48849-48851`).
+            // (`Main.cs:50172-50198`): the `.bak` probe decides the cue —
+            // restore + 10 + `WorldGen.playWorld` (`:50184-50190`) or
+            // 11 + menuMode 0 (`:50194-50196`).
             Action::LoadBackup => self.load_backup(),
             // W4-g22 DOC-SWEEP — 200's Cancel / 201's Back
-            // (`Main.cs:48854-48860`, `:48873-48879`): the 11 already rode
+            // (`Main.cs:50199-50205`, `:50218-50224`): the 11 already rode
             // the cue queue; menuMode 0 / netMode 0.
             Action::CancelLoadFailed => {
                 if let Some(m) = self.menu.as_mut() {
@@ -8629,9 +8631,9 @@ impl App {
                     m.load_failed_path = None;
                 }
             }
-            // `Main.cs:48903-48919`: the title tree clears the multiplayer
-            // flags, then Single Player opens the character select
-            // (`menuMode = 1`, `OpenCharacterSelectUI` at 888).
+            // `Main.cs:50242-50266` (menuMode 0): the title screen clears the
+            // multiplayer flags (`:50244-50254`), then Single Player opens the
+            // character select (`:50260-50266`, `menuMode = 1`).
             Action::Singleplayer => self.begin_singleplayer(),
             // menuMode 0 row 1 (`Main.cs:50268-50273`) → menuMode 12
             // (`:52047-52054`): set menuMultiplayer and park the pending
@@ -8639,7 +8641,7 @@ impl App {
             // select. The lobby Back (`UIMultiplayerLobby.cs:1543-1551`) runs
             // the same transition.
             Action::Multiplayer => self.begin_multiplayer(),
-            // menuMode 12 row 2 (`Main.cs:50719-50725`): set `menuServer` and
+            // `menuMode 12` (`Main.cs:52047-52054`): set `menuServer` and
             // open the character select for the Host & Play chain.
             Action::HostAndPlay => self.begin_host_and_play(),
             // menuMode 111 (`Main.cs:51538-51596`): the front-end Resolution
@@ -8695,9 +8697,10 @@ impl App {
                     m.hint = None;
                 }
             }
-            // The confirm pages (`Main.cs:49420-49439`, `:49674-49692`,
-            // `:49440-49467`): the resolution runs the erase on Yes, then
-            // reopens the screen the confirm came from.
+            // The confirm pages (`Main.cs:50766-50785` mode 5,
+            // `:51039-51057` mode 9, `:50806-50833` mode 40): the resolution
+            // runs the erase on Yes, then reopens the screen the confirm came
+            // from.
             Action::ConfirmYes | Action::ConfirmNo => {
                 let yes = matches!(action, menu::Action::ConfirmYes);
                 let (page, index) = self
@@ -8713,22 +8716,22 @@ impl App {
                 // calls below need `self` whole.
                 let (front, backup, _) =
                     next_flow_state(self.front.clone(), self.front_backup.clone(), page, click);
-                // Mode 40's Yes drops the parked state (`Main.cs:49455`:
+                // Mode 40's Yes drops the parked state (`Main.cs:50822`:
                 // `BackupConfirmationState = null`); the flow function returns
                 // `None` for it, and No's restore value for the reopen.
                 self.front_backup = backup;
                 if yes && page == Some(menu::Page::ConfirmDeletePlayer) {
-                    // `Main.ErasePlayer` (`:49432-49434` -> `:4772-4791`).
+                    // `Main.ErasePlayer` (`Main.cs:5032-5054`; mode-5 Yes `:50775`).
                     self.erase_player_entry(index);
                 }
                 if yes && page == Some(menu::Page::ConfirmDeleteWorld) {
-                    // `Main.EraseWorld` (`:49682-49684` -> `:4796-4813`).
+                    // `Main.EraseWorld` (`Main.cs:5056-5075`; mode-9 Yes `:51048`).
                     self.erase_world_entry(index);
                 }
                 match (page, front) {
                     // Mode 40's No restores the exact parked screen without
                     // the `OnActivate` re-list (`menuMode = 888` +
-                    // `SetState(BackupConfirmationState)`, `:49460-49467`).
+                    // `SetState(BackupConfirmationState)`, `:50826-50832`).
                     (Some(menu::Page::ConfirmDiscard), Some(f)) if !yes => {
                         self.menu = None;
                         self.front = Some(f);
@@ -8747,7 +8750,7 @@ impl App {
                 }
             }
             Action::Host { port, password } => self.start_hosting(port, password),
-            // `Lang.menu[131]`'s row (`Main.cs:48928-48935`): `menuMode = 888`
+            // `Lang.menu[131]`'s row (`Main.cs:50275-50281`): `menuMode = 888`
             // + `Main.MenuUI.SetState(Main.AchievementsMenu)`. The port keeps
             // the legacy menu live behind the overlay (the vanilla state
             // draws over the menu's world backdrop) and opens
@@ -8764,8 +8767,8 @@ impl App {
                 // The menu row's `SoundEngine.PlaySound(10)` already fired in
                 // `Menu::click`.
             }
-            // menuMode 11 row 4 (`Main.cs:48949-48957`): `menuMode = 888` +
-            // `OpenResourcePacksMenu(null)` — the pack-selection screen with
+            // menuMode 0 row 3 (`Main.cs:50297-50302`): `OpenResourcePacksMenu(null)`
+            // — the pack-selection screen with
             // a null back target (Back returns to menuMode 0). The menu
             // row's `SoundEngine.PlaySound(10)` already fired in `Menu::click`.
             Action::ResourcePacks => {
@@ -8780,6 +8783,14 @@ impl App {
                     self.net_state = net::client_state::NOT_CONNECTED;
                     self.net_last_recv = std::time::Instant::now();
                     self.net_dropped = false;
+                    // `OnSubmitServerPasswordFromRequest` (`Main.cs:53331-53335`):
+                    // `NetMessage.SendData(38); menuMode = 14;` — the connecting
+                    // overlay (status + Cancel only) is live immediately, before
+                    // the first `9 Status` (which also sets it in netglue.rs).
+                    if let Some(m) = self.menu.as_mut() {
+                        m.connecting = true;
+                        m.error = None;
+                    }
                 }
                 Err(e) => {
                     if let Some(m) = self.menu.as_mut() {
@@ -8792,11 +8803,14 @@ impl App {
     }
 
     /// W4-g22 DOC-SWEEP — the connecting overlay's Cancel state change
-    /// (`Main.cs:48615-48635`): `Netplay.InvalidateAllOngoingIPSetAttempts`
-    /// + `Disconnect = true` + the socket close, then `menuMode = 0` /
-    /// `netMode = 0`. The port drops the client role (the socket close),
-    /// clears the join target and returns the menu to its main page. The
-    /// 11 rides the menu's cue queue (`:48621`/`:48822`), not this fn.
+    /// (`Main.cs:49948-49985`, cancel at `:49961-49980`):
+    /// `Netplay.InvalidateAllOngoingIPSetAttempts` + `Disconnect = true` + the
+    /// socket close, `PlaySound(11)` (`:49967`), then `OpenMPLobbyUI()`
+    /// (`:49968` -> `menuMode = 888` + `_multiplayerLobby`, `:53761-53765`)
+    /// and `tServer.Kill()`. The port drops the net role (the socket close and
+    /// any in-process host server), clears the join target and returns the
+    /// menu to the multiplayer lobby stand-in (`Page::Multiplayer`). The 11
+    /// rides the menu's cue queue, not this fn.
     pub(crate) fn cancel_connect(&mut self) {
         self.net = NetRole::Off;
         self.join_target = None;
@@ -8804,7 +8818,7 @@ impl App {
         self.net_dropped = false;
         if let Some(m) = self.menu.as_mut() {
             m.connecting = false;
-            m.page = menu::Page::Main;
+            m.page = menu::Page::Multiplayer;
             m.selected = 0;
             m.hint = None;
             m.bar_grab = None;
@@ -8812,12 +8826,12 @@ impl App {
     }
 
     /// W4-g22 DOC-SWEEP — menuMode 200's Load Backup row
-    /// (`Main.cs:48837-48853`): when the `.bak` exists, move the corrupt
+    /// (`Main.cs:50172-50198`): when the `.bak` exists, move the corrupt
     /// `.wld` to `.bad` and the `.bak` onto the world path, play 10 and
     /// re-enter the load (`WorldGen.playWorld()` + `menuMode = 10` —
     /// the port parks `play_world` for the frame-boundary swap); without
     /// a backup, play 11 and return to menuMode 0. The probe re-runs here
-    /// exactly as the C# re-reads `FileUtilities.Exists` (`:48839`).
+    /// exactly as the C# re-reads `FileUtilities.Exists` (`:50184`).
     pub(crate) fn load_backup(&mut self) {
         let Some(path) = self.menu.as_ref().and_then(|m| m.load_failed_path.clone()) else {
             return;
@@ -8828,16 +8842,16 @@ impl App {
         if bak.exists() {
             let mut bad = path.as_os_str().to_os_string();
             bad.push(".bad");
-            // `FileUtilities.Move` (`:48841-48842`): the corrupt file
+            // `FileUtilities.Move` (`:50186-50187`): the corrupt file
             // parks as `.bad`, the backup takes its place. A failed move
             // keeps the page live (the C# would throw; the port logs).
             match std::fs::rename(&path, std::path::PathBuf::from(&bad))
                 .and_then(|()| std::fs::rename(&bak, &path))
             {
                 Ok(()) => {
-                    self.audio.play_menu("Menu_Open"); // `:48843`
+                    self.audio.play_menu("Menu_Open"); // `:50188`
                     // `WorldGen.playWorld()` + `menuMode = 10`
-                    // (`:48844-48845`): the load re-runs at the frame
+                    // (`:50189-50190`): the load re-runs at the frame
                     // boundary; both front-end sides close.
                     self.play_world = Some(path);
                     self.front = None;
@@ -8846,9 +8860,9 @@ impl App {
                 Err(e) => log::warn!("backup restore failed: {e}"),
             }
         } else {
-            self.audio.play_menu("Menu_Close"); // `:48849`
+            self.audio.play_menu("Menu_Close"); // `:50194`
             if let Some(m) = self.menu.as_mut() {
-                m.page = menu::Page::Main; // `:48850-48851`
+                m.page = menu::Page::Main; // `:50195-50196`
                 m.selected = 0;
                 m.load_failed_path = None;
             }
@@ -8856,20 +8870,23 @@ impl App {
     }
 
     /// Leaves the menu and applies the settings it edited (`Main.SaveSettings`).
-    /// The Host action's body (`Main.cs:52011`'s host row →
-    /// `Netplay.StartServer`): the server starts on the LIVE world and the
-    /// menu closes. W4-g24 — `serverLoadWorldCallBack`'s tail
-    /// (`WorldGen.cs:6921`): `SoundEngine.PlaySound(10)` after the world
-    /// load succeeds. The port hosts on the live world (no load ladder —
-    /// the retry/backup arms `:6876-6920` are the load-failure UI, out of
-    /// scope), so the successful Host start is the seam. Case 10 draws
-    /// NOTHING (`LegacySoundPlayer.cs:750-758`); the failure arm keeps the
-    /// menu with its error and plays nothing.
+    /// The Host action's body (`Main.cs:50066-50069` -> `Main.HostAndPlay`
+    /// `Main.cs:53359-53417`): in 1.4.6.2 the host row spawns
+    /// `TerrariaServer.exe` and joins 127.0.0.1:7777 as a TCP client; the
+    /// port's in-process `Netplay.StartServer` equivalent starts the server on
+    /// the LIVE world and closes the menu. W4-g24 —
+    /// `serverLoadWorldCallBack`'s tail (`WorldGen.cs:6867`):
+    /// `SoundEngine.PlaySound(10)` after the world load succeeds. The port
+    /// hosts on the live world (no load ladder — the retry/backup arms
+    /// `:6876-6920` are the load-failure UI, out of scope), so the successful
+    /// Host start is the seam. Case 10 draws NOTHING
+    /// (`LegacySoundPlayer.cs:750-758`); the failure arm keeps the menu with
+    /// its error and plays nothing.
     pub(crate) fn start_hosting(&mut self, port: u16, password: String) {
-        // `Main.HostAndPlay` (`Main.cs:51972-52018`): the selected world is
+        // `Main.HostAndPlay` (`Main.cs:53359-53417`): the selected world is
         // loaded HERE, after the password submit — `UIWorldListItem.PlayGame`
         // only opened `menuMode = 30` (`UIWorldListItem.cs:368-375`). Vanilla
-        // runs `WorldGen.serverLoadWorld` then `Netplay.StartServer`; the
+        // runs `WorldGen.serverLoadWorld` then joins its external server; the
         // port's synchronous swap stands in for the load ladder, so the
         // server starts on the live world.
         if self.host_pending {
@@ -8901,7 +8918,7 @@ impl App {
             Ok(server) => {
                 log::info!("hosting on {}", server.addr());
                 self.net = NetRole::Host(server);
-                self.audio.play_menu("Menu_Open"); // `WorldGen.cs:6921`
+                self.audio.play_menu("Menu_Open"); // `WorldGen.cs:6867`
                 self.close_menu();
             }
             Err(e) => {
@@ -12041,12 +12058,48 @@ mod tests {
         app.place_down = true;
         app.handle_inventory_clicks();
         assert_eq!(app.mouse_item, slot(9, 1), "one item onto the cursor");
-        assert_eq!(
-            app.player.as_ref().unwrap().banks[0][0],
-            slot(9, 6),
+        assert!(
+            app.player.as_ref().unwrap().banks[0][0] == slot(9, 6),
             "the bank cell keeps the rest"
         );
         assert!(app.stack_split > 1, "the transfer armed the split cooldown");
+    }
+
+    /// p00033 (c0729-c0738) — C# `RightClick` returns at `stackSplit > 1 ||
+    /// inv[slot].IsAir` (`ItemSlot.cs:1678-1681`) before `PickupItemIntoMouse`
+    /// (`:1725`) and has no place-one arm into an empty bank cell.
+    #[test]
+    fn bank_right_click_never_places_and_skips_force_slot_state_while_split_cools() {
+        // Non-stackable cursor over an empty bank cell: no place-one.
+        let mut app = bank_app();
+        app.player.as_mut().unwrap().banks[0][0] = EMPTY_SLOT;
+        app.mouse_item = slot(9, 5);
+        app.mouse_pos = Vec2::new(83.0, 278.0);
+        app.ui_right_press = true;
+        app.place_down = true;
+        app.handle_inventory_clicks();
+        assert_eq!(
+            app.player.as_ref().unwrap().banks[0][0],
+            EMPTY_SLOT,
+            "right click never deposits into an empty bank cell"
+        );
+        assert_eq!(app.mouse_item, slot(9, 5), "the cursor is unchanged");
+        // Held cooldown on a coin cell: the refused pickup never ForceSlotStates ctx 4.
+        let mut app = bank_app();
+        app.player.as_mut().unwrap().banks[0][0] = slot(71, 5);
+        app.mouse_item = EMPTY_SLOT;
+        app.mouse_pos = Vec2::new(83.0, 278.0);
+        app.coin_slot.force_slot_state(0, 4, 72, 99);
+        app.stack_split = 30;
+        app.ui_right_press = true;
+        app.place_down = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.player.as_ref().unwrap().banks[0][0], slot(71, 5));
+        assert_eq!(
+            app.coin_slot.entry_rank(0, 4),
+            (72, 99),
+            "the refused pickup never ForceSlotState'd the bank cell"
+        );
     }
 
     /// F033/a13-142 — `LeftClick` refuses the press edge while

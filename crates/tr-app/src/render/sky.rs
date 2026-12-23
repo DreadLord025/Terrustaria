@@ -840,6 +840,12 @@ pub(crate) struct SkyAssets {
     /// `Background_6`: the rock→magma transition band
     /// (`_drawBackground_backTexture[4]`, style 0).
     pub(crate) magma_transition: Option<BgTex>,
+    /// The per-biome underground `Background_<id>` pages: every id the 22-case
+    /// style table (`Main.cs:55274-55470`, `bg_styles::background_style_sheets`)
+    /// can pick, packed in the world half (`assets::underground_bg_sheet_ids`).
+    /// Looked up by real id in the underground `back_texture` (`LoadBackground`,
+    /// `Main.cs:55471-55477`).
+    pub(crate) underground_pages: std::collections::HashMap<usize, BgTex>,
     /// `Background_125..127` (`128px wide`, three 96 px frames): the animated magma
     /// field, picked by `Main.hellBackStyle` (`Main.cs:54000-54007`).
     pub(crate) magma: [Option<BgTex>; 3],
@@ -1006,6 +1012,11 @@ pub(crate) fn make_sky_assets(atlas: &Atlas, world: &World) -> SkyAssets {
         rock: sky_tex(atlas, "Background_3", None),
         rock_band: sky_tex(atlas, "Background_4", None),
         magma_transition: sky_tex(atlas, "Background_6", None),
+        // Every packed `Background_<id>` page (the per-biome underground sheets
+        // live at ids up to 297; classic ids are also in the dedicated fields).
+        underground_pages: (0..=297usize)
+            .filter_map(|id| sky_tex(atlas, &format!("Background_{id}"), None).map(|t| (id, t)))
+            .collect(),
         magma: [125, 126, 127].map(|i| sky_tex(atlas, &format!("Background_{i}"), None)),
         hell_bottom: [185, 186, 187].map(|i| sky_tex(atlas, &format!("Background_{i}"), None)),
         black_tile: sky_tex(atlas, "Black_Tile", None),

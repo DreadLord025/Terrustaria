@@ -2022,13 +2022,50 @@ fn set_spawn_spider_flag(ctx: &SpawnContext, x: i32, y_tile: i32, rng: &mut Unif
 /// pool draw. Returns the `spawnUndergroundDesert` latch (`:1191`/`:1199`);
 /// its consumer arm (`NPC.cs:1689-1772`) is not ported yet (the zone
 /// chain's underground-desert arm stays unmodelled).
+/// The chosen-tile flags `SetSpawnFlagsForChosenTile` (`NPC.cs:1203-1255`)
+/// leaves for `SpawnAnNPC`'s zone chain (plus the `spawnUndergroundDesert`
+/// latch).
+#[allow(dead_code)]
+struct ChosenTileFlags {
+    spawn_underground_desert: bool,
+    surface: bool,
+    deeper_than_rock_layer: bool,
+    is_ocean: bool,
+    is_beach: bool,
+    day_time: bool,
+    raining: bool,
+}
+
 fn set_spawn_flags_chosen_tile_tail(
     ctx: &SpawnContext,
     x: i32,
     y_tile: i32,
+    ground_y: i32,
     rng: &mut UnifiedRandom,
-) -> bool {
+) -> ChosenTileFlags {
     let world = ctx.world;
+    // `NPC.cs:329-337` — `tileType` is the `FindGroundTile` ground tile's
+    // type (not the spawn row's own tile).
+    let tile_kind = world.tile(x, ground_y).map(|t| t.kind).unwrap_or(0);
+    let is_sand = matches!(tile_kind, 53 | 112 | 116 | 234);
+    // `NPC.cs:1203-1206` — the base chosen-tile flags.
+    let mut surface = (y_tile as f64) <= world.world_surface;
+    let mut deeper = (y_tile as f64) >= world.rock_layer;
+    let mut is_ocean = ((x < 250 || x > world.width - 250)
+        && is_sand
+        && (y_tile as f64) < world.rock_layer)
+        || (tile_kind == 53
+            && tr_core::scene::ocean_depths(
+                world.world_surface,
+                world.rock_layer,
+                x,
+                world.width,
+                y_tile,
+            ));
+    let mut is_beach = (y_tile as f64) <= world.world_surface
+        && (x < 380 || x > world.width - 380);
+    let mut day_time = ctx.day_time;
+    let mut raining = ctx.world.raining;
     // `WallID.Sets.AllowsUndergroundDesertEnemiesToSpawn` (`WallID.cs:42`).
     let desert_wall =
         |wall: u16| matches!(wall, 187 | 220 | 222 | 221 | 216 | 217 | 219 | 218 | 223);
@@ -2061,44 +2098,89 @@ fn set_spawn_flags_chosen_tile_tail(
             spawn_underground_desert = true;
         }
     }
-    // `:1207-1255` — the remix flag block. The Spawner-field writes
-    // (`deeperThanRockLayer`/`raining`/`dayTime`/`isOcean`/`isBeach`/
-    // `surfaceSpawn`) stay unmodelled (the port's arms re-derive their
-    // depth gates inline), but the draws sit on the spawn stream and are
-    // consumed at the exact C# gates.
+    // `:1207-1255` — the remix flag block: the depth, weather/time, evil
+    // ocean/beach and the numbered RNG overrides in exact C# order
+    // (`Next(2)`, `Next(2)`, `Next(3)`, `Next(2)`).
     if world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) {
         let max_x = world.width;
         let max_y = world.height;
+        if (y_tile as f64) > world.world_surface && (y_tile as f64) < world.rock_layer {
+            deeper = true;
+        } else {
+            deeper = false;
+        }
+        let flag2 = (y_tile as f64) < world.world_surface + 5.0;
+        let flag3 = y_tile > max_y - 200;
+        if flag2 | flag3 {
+            raining = false;
+        }
+        if flag2 {
+            day_time = false;
+        }
+        if ctx.flags.zone_evil || ctx.flags.zone_crimson {
+            is_ocean = false;
+            is_beach = false;
+        }
         // `:1232-1242` — the x-edge arm, two independent `Next(2)` rolls:
         // `:1234` sets `isOcean`, `:1238` sets `isBeach`.
         if (x as f64) < (max_x as f64) * 0.43 || (x as f64) > (max_x as f64) * 0.57 {
             if (y_tile as f64) > world.rock_layer - 200.0 && y_tile < max_y - 200 {
-                let _ = rng.next_max(2) == 0; // `:1234`
-                let _ = rng.next_max(2) == 0; // `:1238`
+                if rng.next_max(2) == 0 {
+                    is_ocean = true; // `:1234`
+                }
+                if rng.next_max(2) == 0 {
+                    is_beach = true; // `:1238`
+                }
             }
         }
         // `:1243-1254` — `:1245`'s `Next(3)` and, on a non-zero, `:1248`'s
         // `Next(2)` (`dayTime = Next(2) == 0`); the `else if` arm draws
         // nothing.
-        if (y_tile as f64) > world.rock_layer - 20.0
-            && y_tile <= max_y - 190
-            && rng.next_max(3) != 0
-        {
-            let _ = rng.next_max(2) == 0; // `:1248`
+        if (y_tile as f64) > world.rock_layer - 20.0 {
+            if y_tile <= max_y - 190 && rng.next_max(3) != 0 {
+                surface = true;
+                day_time = rng.next_max(2) == 0; // `:1248`
+            } else if (ctx.flags.blood_moon || (ctx.flags.eclipse && ctx.day_time))
+                && (x as f64) > (max_x as f64) * 0.38 + 50.0
+                && (x as f64) < (max_x as f64) * 0.62
+            {
+                surface = true;
+            }
         }
     }
     // `:1256-1281` — the dual-dungeon `Next(7)` switch
-    // (`dualDungeonsSpawnRules = Main.dualDungeonsSeed`, `:401`). The port
-    // has no dual-dungeon spawn overrides, so the switch body is not
-    // applied, but the `Next(7)` sits on the spawn stream and must be
-    // consumed here.
+    // (`dualDungeonsSpawnRules = Main.dualDungeonsSeed`, `:401`). The
+    // `SetSpawnFlagsForChosenTile_ForDualDungeon` zone rescan (`:428-441`)
+    // stays constants-off (the port has no dual-dungeon zone scan), but the
+    // switch's flag outcomes + draw sit on the spawn stream here.
     if world.seeds.contains(tr_core::seeds::SeedFlags::DUAL_DUNGEONS)
         && (y_tile as f64) > world.world_surface
         && y_tile < UNDERWORLD_LAYER(world.height)
     {
-        let _ = rng.next_max(7);
+        match rng.next_max(7) {
+            0 | 1 => {
+                surface = true;
+                deeper = false;
+            }
+            2 => {
+                surface = false;
+                deeper = false;
+            }
+            _ => {
+                surface = false;
+                deeper = true;
+            }
+        }
     }
-    spawn_underground_desert
+    ChosenTileFlags {
+        spawn_underground_desert,
+        surface,
+        deeper_than_rock_layer: deeper,
+        is_ocean,
+        is_beach,
+        day_time,
+        raining,
+    }
 }
 
 /// `Spawner.CheckToSpawnSpider` (`NPC.cs:5797-5808`): the NTB+FTW
@@ -2871,11 +2953,16 @@ fn spawn_npc_at_raw(
     let (near_marble, near_granite) = set_spawn_marble_granite_flags(ctx, x, y / 16, rng);
     let spawn_spider = set_spawn_spider_flag(ctx, x, y / 16, rng);
     // `SetSpawnFlagsForChosenTile`'s tail (`NPC.cs:1178-1281`): the
-    // underground-desert scan, the remix draws and the dual-dungeon
-    // `Next(7)` — on the stream before `GetZombieSettings`' `Next(7)`.
-    // The `spawnUndergroundDesert` latch's consumer arm (`:1689-1772`) is
-    // not ported yet (the zone chain's underground-desert arm is unmodelled).
-    let _spawn_underground_desert = set_spawn_flags_chosen_tile_tail(ctx, x, y / 16, rng);
+    // underground-desert scan, the base chosen-tile flags + remix overrides
+    // and the dual-dungeon `Next(7)` — on the stream before
+    // `GetZombieSettings`' `Next(7)`. `ground_y` is the `FindGroundTile`
+    // row (`NPC.cs:329`), whose tile type drives the sand/ocean flags.
+    let ground_y = find_ground_tile(ctx.world, x, y / 16);
+    let chosen = set_spawn_flags_chosen_tile_tail(ctx, x, y / 16, ground_y, rng);
+    let spawn_underground_desert = chosen.spawn_underground_desert;
+    let deeper_than_rock_layer = chosen.deeper_than_rock_layer;
+    let day_time = chosen.day_time;
+    let raining = chosen.raining;
     // `GetZombieSettings` (`NPC.cs:5583-5612`) is `SpawnAnNPC`'s FIRST
     // statement (`NPC.cs:1284`) — the style roll happens for every spawn,
     // day or night, surface or underground. `:5609-5612`: a Skyblock
@@ -3069,16 +3156,15 @@ fn spawn_npc_at_raw(
         return Some(n);
     }
 
-    // `world_surface` is in tiles; `y` arrives in pixels (`Main.worldSurface`
-    // comparisons run on the tile coordinate — NPC.cs:4846's `spawnTileY <
-    // Main.worldSurface`).
-    let surface = (y as f64) <= ctx.world.world_surface * 16.0;
+    // `world_surface` is in tiles; `surfaceSpawn`/`deeperThanRockLayer` are
+    // the chosen-tile flags from `SetSpawnFlagsForChosenTile` (`NPC.cs:1203-1255`,
+    // including the remix overrides) computed above.
+    let surface = chosen.surface;
     // `SpawnAnNPC`'s `tileType` (`NPC.cs:329-337`): `FindGroundTile(spawnTileX,
     // spawnTileY, out groundTileY); int type = Main.tile[spawnTileX,
     // groundTileY].type;` — the GROUND tile's kind, not the spawn row's own
     // tile (they differ on solid-top tiles, 421/422 inheritance and sky
     // candidates).
-    let ground_y = find_ground_tile(ctx.world, x, y / 16);
     let tile_kind = ctx.world.tile(x, ground_y).map(|t| t.kind).unwrap_or(0);
     // ---- the water ladder (`NPC.cs:1795-2082`'s arms in the vanilla
     // order) ----
@@ -7943,21 +8029,65 @@ mod tests {
     // outranked by the `worldIsInfected` Nurse (20, `:19821-19835`).
     #[test]
     fn the_vampirism_pick_places_the_zoologist_at_the_spawn() {
-        use tr_core::seeds::MicroSeedFlags;
+        use tr_core::seeds::{MicroSeedFlags, SeedFlags};
         assert_eq!(
-            town_npc_at_spawn(MicroSeedFlags::default()),
+            town_npc_at_spawn(SeedFlags::default(), MicroSeedFlags::default()),
             22,
             "the Guide"
         );
         assert_eq!(
-            town_npc_at_spawn(MicroSeedFlags::from_sum(MicroSeedFlags::VAMPIRISM)),
+            town_npc_at_spawn(
+                SeedFlags::default(),
+                MicroSeedFlags::from_sum(MicroSeedFlags::VAMPIRISM)
+            ),
             633,
             "the Zoologist"
         );
         // `worldIsInfected` outranks `vampirism` in the C#'s else-if ladder.
         let both =
             MicroSeedFlags::from_sum(MicroSeedFlags::VAMPIRISM | MicroSeedFlags::WORLD_IS_INFECTED);
-        assert_eq!(town_npc_at_spawn(both), 20, "the Nurse");
+        assert_eq!(
+            town_npc_at_spawn(SeedFlags::default(), both),
+            20,
+            "the Dryad"
+        );
+        // The seed arms (`WorldGen.cs:20006-20050`): remix → Tax Collector,
+        // bees && !starve → Angler, getGood → Demolitionist, drunk → Party Girl.
+        assert_eq!(
+            town_npc_at_spawn(
+                SeedFlags::from(SeedFlags::REMIX),
+                MicroSeedFlags::default()
+            ),
+            441
+        );
+        assert_eq!(
+            town_npc_at_spawn(
+                SeedFlags::from(SeedFlags::NOT_THE_BEES),
+                MicroSeedFlags::default()
+            ),
+            17
+        );
+        assert_eq!(
+            town_npc_at_spawn(
+                SeedFlags::from(SeedFlags::FOR_THE_WORTHY),
+                MicroSeedFlags::default()
+            ),
+            38
+        );
+        assert_eq!(
+            town_npc_at_spawn(
+                SeedFlags::from(SeedFlags::DRUNK),
+                MicroSeedFlags::default()
+            ),
+            208
+        );
+        assert_eq!(
+            town_npc_at_spawn(
+                SeedFlags::from(SeedFlags::DRUNK | SeedFlags::DONT_STARVE),
+                MicroSeedFlags::default()
+            ),
+            124
+        );
     }
 
     fn night_ctx_at<'a>(w: &'a World) -> SpawnContext<'_> {

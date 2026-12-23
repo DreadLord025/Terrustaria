@@ -17,7 +17,7 @@
 //! Determinism: the machine's only `Main.rand` draws are the body's laser
 //! cadence — `Next(4)` (`NPC.cs:50446`) and `Next(1400, 26000)` (`:50447`)
 //! **every tick** (the threshold comparison draws even when it fails), then
-//! four `Next(-20, 21)` draws (`:50454`, `:50455`, `:50459`, `:50460`) only
+//! four `Next(-20, 21)` draws (`:50454`, `:50455`, `:50460`, `:50461`) only
 //! inside the `Collision.CanHit` gate, in that order. All take the caller's
 //! [`UnifiedRandom`] (the exact `Main.rand` stream) in source order. The
 //! witness tests replay the stream draw-for-draw against a clone.
@@ -269,7 +269,7 @@ pub fn attack_damage_for_projectiles(difficulty: f32, normal: f32, expert: f32) 
 }
 
 /// `Utils.RotatedBy(this Vector2, double radians, Vector2 center)`
-/// (`Utils.cs:1675-1684`) — the float cos/sin of the double angle, the
+/// (`Utils.cs:1744-1753`) — the float cos/sin of the double angle, the
 /// centre-relative spin. Used by the Mech Queen ride (`NPC.cs:50826-50838`).
 pub fn rotated_by(px: f32, py: f32, radians: f64, cx: f32, cy: f32) -> (f32, f32) {
     let num = radians.cos() as f32;
@@ -532,8 +532,12 @@ pub fn destroyer_step(
     if ctx.net_mode != 1 {
         // `:50421-50443` — the head's first tick spawns the chain.
         if npcs[me].ai[0] == 0.0 && npc_type == 134 {
-            npcs[me].ai[3] = ctx.who_am_i as f32;
-            ev.real_life = Some(ctx.who_am_i);
+            // `:50423-50424` — `ai[3] = realLife = whoAmI`; the C#'s whoAmI
+            // is always >= 1 for 134-136 (`CannotSpawnInSlot0`), so 0 stays
+            // the "no realLife" sentinel: never stamp it.
+            let who = ctx.who_am_i.max(1);
+            npcs[me].ai[3] = who as f32;
+            ev.real_life = Some(who);
             let count = destroyer_segments_count(ctx.get_good_world);
             // The link plan (`:50428-50442`): j in 0..=count, type 135
             // (136 at j == count), each at the parent's bottom-centre with
@@ -579,7 +583,7 @@ pub fn destroyer_step(
                     let num10 = 8.0 / (num8 * num8 + num9 * num9).sqrt();
                     num8 *= num10;
                     num9 *= num10;
-                    // `:50459-50460` — the two spread jitters (×0.05).
+                    // `:50460-50461` — the two spread jitters (×0.05).
                     num8 += rng.next_range(-20, 21) as f32 * 0.05;
                     num9 += rng.next_range(-20, 21) as f32 * 0.05;
                     // `:50462-50467` — damage 22/18, type 100, muzzle
@@ -1437,14 +1441,17 @@ pub fn probe_step_with_env(
 /// keeps the machine's `ai[1] > 0` gate verbatim. The stable carrier
 /// identity stays `worm_id`/`seg_index` (`Npc::carrier_index`).
 ///
-/// RNG: only `destroyer_step`'s body cadence draws (2 per body per tick,
+/// RNG: `destroyer_step`'s body cadence draws (2 per body per tick,
 /// +4 on a firing tick), in pool order on the caller's `UpdateNPCs`
-/// stream. The chain spawn and the pool mirror draw NOTHING.
+/// stream, plus the For-the-Worthy `NewNPC` `Next(3)` per spawned link
+/// (`NPC.cs:81731-81741`, 101 calls on the head's spawn tick, after the
+/// head's fade dust and before the body cadence, `:50380-50444`). In a
+/// normal world the chain spawn and the pool mirror draw NOTHING.
 ///
 /// Returns `(pool_index, events)` per family slot, in tick order.
 ///
 /// This classic (difficulty 1.0) form is the in-file witness seam; the
-/// production caller uses [`destroyer_family_step_with_difficulty`]. The
+/// production caller uses [`destroyer_family_step_with_net_mode`]. The
 /// getGoodWorld reads come from the world slice (`world.seeds`), so a
 /// For-the-Worthy world gets the 100-link chain here too.
 #[allow(dead_code)] // the production driver threads Main.Difficulty (a04-s095-2)
@@ -1466,7 +1473,9 @@ pub fn destroyer_family_step(
 /// [`destroyer_family_step`] with `Main.Difficulty` (`Main.cs:2702-2727`)
 /// threaded for the body laser's `GetAttackDamage_ForProjectiles(22f, 18f)`
 /// (`NPC.cs:50462`, `:7086-7089`): 22 on Classic, 18 on Expert/Master. The
-/// classic caller keeps [`destroyer_family_step`]'s 1.0.
+/// classic caller keeps [`destroyer_family_step`]'s 1.0 and the
+/// single-player `net_mode` 0; the net-mode-aware form is
+/// [`destroyer_family_step_with_net_mode`].
 pub fn destroyer_family_step_with_difficulty(
     npcs: &mut Vec<Npc>,
     world: &World,
@@ -1478,30 +1487,59 @@ pub fn destroyer_family_step_with_difficulty(
     dust_ctx: &SpawnCtx,
     difficulty: f32,
 ) -> Vec<(usize, DestroyerEvents)> {
+    destroyer_family_step_with_net_mode(
+        npcs, world, players, rng, next_worm_id, ticker, dust, dust_ctx, 0, difficulty,
+    )
+}
+
+/// [`destroyer_family_step_with_difficulty`] with `Main.netMode`
+/// (`NPC.cs:50419`: the chain spawn and the type-135 cadence/laser run only
+/// when `netMode != 1`) threaded. The production caller passes
+/// `crate::bug_net::app_net_mode(app) as i32`; a client skips the spawn and
+/// the body RNG/laser exactly as the C#.
+pub fn destroyer_family_step_with_net_mode(
+    npcs: &mut Vec<Npc>,
+    world: &World,
+    players: &[TargetCandidate],
+    rng: &mut UnifiedRandom,
+    next_worm_id: &mut u32,
+    ticker: u64,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+    net_mode: i32,
+    difficulty: f32,
+) -> Vec<(usize, DestroyerEvents)> {
     // `Main.getGoodWorld` (`NPC.cs:50574`, `:51551-51558`): the port reads
     // the For-the-Worthy seed off the world (the `npc.rs` style-55/121
     // convention, `world_sim/npcs.rs`'s own difficulty derivation).
     let get_good_world =
         world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
-    // 1. The chain spawn (the head's first tick, `ai[0] == 0`).
-    let head_idx = npcs
-        .iter()
-        .position(|n| n.kind == NpcKind::TheDestroyer && n.hp > 0 && n.ai[0] == 0.0);
+    // 1. The chain spawn (the head's first tick, `ai[0] == 0`), host-only
+    // (`NPC.cs:50419`: `if (Main.netMode != 1)`).
+    let head_idx = if net_mode != 1 {
+        npcs.iter()
+            .position(|n| n.kind == NpcKind::TheDestroyer && n.hp > 0 && n.ai[0] == 0.0)
+    } else {
+        None
+    };
     if let Some(head) = head_idx {
         if npcs[head].worm_id == 0 {
             npcs[head].worm_id = *next_worm_id;
             *next_worm_id += 1;
         }
         let count = destroyer_segments_count(get_good_world);
-        // `:50423-50424` — `ai[3] = realLife = whoAmI` (the carrier stamp;
-        // the port's pool index stands in for the slot).
-        npcs[head].ai[3] = head as f32;
+        // `:50423-50424` — `ai[3] = realLife = whoAmI`. The C# forbids
+        // 134-136 in slot 0 (`CannotSpawnInSlot0`), so whoAmI is always >= 1
+        // and 0 is the "no realLife" sentinel: stamp the positive pool
+        // index + 1, never the compacting index (`npcs[0]` would give 0).
+        let who = (head + 1) as f32;
+        npcs[head].ai[3] = who;
         let (hw, hh) = npcs[head].size();
         // `:50435` — the bottom-centre anchor (the integer casts;
         // `base.width / 2` is INTEGER division).
         let spawn_x = (npcs[head].x + (hw as i32 / 2) as f32) as i32 as f32;
         let spawn_y = (npcs[head].y + hh) as i32 as f32;
-        let first_child = npcs.len() as f32;
+        let first_child_idx = npcs.len();
         let wid = npcs[head].worm_id;
         for j in 0..=count {
             // `:50430-50434` — 136 at j == count, else 135.
@@ -1517,7 +1555,13 @@ pub fn destroyer_family_step_with_difficulty(
             link.hp = link.max_hp;
             link.worm_id = wid;
             link.seg_index = (j + 1) as u32;
-            link.ai[3] = head as f32;
+            link.ai[3] = who;
+            // `:50439` — `Main.npc[num6].ai[0] = num5`: every parent points
+            // at the next pushed slot; the tail (j == count) is never a
+            // parent and keeps ai[0] = 0.
+            if j < count {
+                link.ai[0] = (first_child_idx + j + 1) as f32;
+            }
             npcs.push(link);
         }
         // `:50435-50439` — `num5 = NewNPC(..., whoAmI)` returns the first
@@ -1526,7 +1570,7 @@ pub fn destroyer_family_step_with_difficulty(
         // `npcs.len()`), and `Main.npc[num6].ai[0] = num5` writes that
         // real child slot onto the head (not `head + 1`, which would be a
         // bystander whenever the head is not the pool's last entry).
-        npcs[head].ai[0] = first_child;
+        npcs[head].ai[0] = first_child_idx as f32;
     }
     // 2. The realLife pool (`NPC.cs:82358-82363`): a parked strike pays the
     // carrier and then mirrors the carrier's life/lifeMax onto ONLY the
@@ -1630,6 +1674,8 @@ pub fn destroyer_family_step_with_difficulty(
         // and `Main.getGoodWorld` — both resolved above by the driver.
         ctx.difficulty = difficulty;
         ctx.get_good_world = get_good_world;
+        // `Main.netMode` (`NPC.cs:50419`) — the body cadence/laser gate.
+        ctx.net_mode = net_mode;
         // `NPC.justHit` (`NPC.cs:81274`, cleared at `:91624`) — the
         // one-tick strike flag, NOT the `hurt_cd` cooldown.
         ctx.just_hit = scratch[me].just_hit;
@@ -1654,6 +1700,19 @@ pub fn destroyer_family_step_with_difficulty(
         let mut updated = scratch[me].clone();
         updated.ai[1] = npcs[i].ai[1];
         npcs[i] = updated;
+        // `NPC.cs:81731-81741` — in For-the-Worthy every `NewNPC` call
+        // draws `Main.rand.Next(3)` before allocating the slot. The head's
+        // chain spawn is `count + 1` calls (`:50428-50442`) on the caller's
+        // UpdateNPCs stream, at the C# position: after the head's fade dust
+        // (`:50380-50400`) and before the links' cadence (`:50444`). The
+        // head's remaining AI draws nothing else, so paying it right after
+        // the head's tick is source-order exact.
+        if head_idx == Some(i) && get_good_world {
+            let links = destroyer_segments_count(get_good_world) as usize + 1;
+            for _ in 0..links {
+                let _ = rng.next_max(3);
+            }
+        }
         out.push((i, ev));
     }
     out
@@ -1837,7 +1896,7 @@ mod tests {
 
     /// `NPC.cs:50447-50466` — a firing tick consumes the two cadence draws
     /// plus FOUR `Next(-20, 21)` draws (aim X, aim Y, spread X, spread Y —
-    /// `:50454`, `:50455`, `:50459`, `:50460`), and the shot is type 100 /
+    /// `:50454`, `:50455`, `:50460`, `:50461`), and the shot is type 100 /
     /// damage 22 / timeLeft 300 at speed ~8 offset ×5 from the muzzle.
     #[test]
     fn s1_d_3_s37_the_firing_tick_draws_four_jitters_and_spawns_type_100() {
@@ -1869,20 +1928,36 @@ mod tests {
     }
 
     /// `NPC.cs:50401-50417` — a body whose parent slot is dead dies
-    /// (`life = 0` + the HitEffect/checkDead intent).
+    /// (`life = 0` + the HitEffect/checkDead intent), and a body with
+    /// `ai[1] <= 0` dies through the first branch (`:50404`).
     #[test]
     fn s1_d_3_s37_an_orphaned_link_dies() {
         let w = air();
         let players = [cand(1000.0, 1000.0)];
         let mut rng = UnifiedRandom::new(1);
-        let mut pool = [head(500.0, 500.0), head(500.0, 548.0)];
-        pool[0].hp = 0;
-        pool[1].ai[1] = 0.0;
-        let mut ctx = DestroyerCtx::head(1);
+        // The dead-parent branch (`:50408-50410`): `ai[1] = 1.0` (> 0, so
+        // the `ai[1] <= 0f` arm is FALSE) and the parent at slot 1 is dead.
+        let mut parent = head(500.0, 500.0);
+        parent.hp = 0;
+        let mut body = head(500.0, 548.0);
+        body.hp = body.max_hp;
+        body.ai[1] = 1.0;
+        let mut pool = [head(0.0, 0.0), parent, body];
+        let mut ctx = DestroyerCtx::head(2);
         ctx.npc_type = 135;
-        let ev = destroyer_step(&mut pool, 1, &mut ctx, &w, &players, &mut rng, 0, &mut DustPool::new(), &crate::npc::permissive_dust_ctx(&w));
-        assert!(ev.wants_death);
-        assert_eq!(pool[1].hp, 0);
+        let ev = destroyer_step(&mut pool, 2, &mut ctx, &w, &players, &mut rng, 0, &mut DustPool::new(), &crate::npc::permissive_dust_ctx(&w));
+        assert!(ev.wants_death, "the dead parent at slot 1 kills the link (:50408)");
+        assert_eq!(pool[2].hp, 0);
+        // The no-parent branch (`:50404`): `ai[1] <= 0` short-circuits the
+        // parent read even with a live parent at slot 0.
+        let mut pool2 = [head(500.0, 500.0), head(500.0, 548.0)];
+        pool2[1].hp = pool2[1].max_hp;
+        pool2[1].ai[1] = 0.0;
+        let mut ctx2 = DestroyerCtx::head(1);
+        ctx2.npc_type = 135;
+        let ev2 = destroyer_step(&mut pool2, 1, &mut ctx2, &w, &players, &mut rng, 0, &mut DustPool::new(), &crate::npc::permissive_dust_ctx(&w));
+        assert!(ev2.wants_death, "ai[1] <= 0 dies through :50404");
+        assert_eq!(pool2[1].hp, 0);
     }
 
     /// `NPC.cs:50589-50629` — the follower snaps to exactly `(int)(44 *
@@ -1980,7 +2055,7 @@ mod tests {
         assert_eq!(pool3[0].local_ai[1], 0.0);
     }
 
-    /// `NPC.cs:50826-50838` + `Utils.cs:1675-1684` — RotatedBy spins the point
+    /// `NPC.cs:50826-50838` + `Utils.cs:1744-1753` — RotatedBy spins the point
     /// about the centre: +90° maps (0, 100) below the origin to (-100, 0).
     #[test]
     fn s1_d_3_s37_rotated_by_spins_about_the_centre() {

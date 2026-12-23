@@ -318,7 +318,7 @@ pub(crate) fn ai_fairy_queen_shot(p: &mut Projectile, rng: &mut dyn DropRng) {
     }
 }
 
-/// `AI_147_Celeb2Rocket` (`Projectile.cs:52881-53092`) тАФ the Celebration
+/// `AI_147_Celeb2Rocket` (`Projectile.cs:53793-54009`) тАФ the Celebration
 /// Mk2 rockets 715-718. The seven `ai[0]` states: 0 the launch fall (the
 /// 20-tick arm + the every-20-tick firework burst), 1 the pop (the тИТ10
 /// kick, the 0.25 fall, the 2.5 scale cap, the 10-tick dust ring), 2 the
@@ -557,14 +557,15 @@ pub(crate) fn celeb2_kill_resize(p: &mut Projectile) {
     p.pos.y -= (side as i32 / 2) as f32;
 }
 
-/// The 932's `Kill()` dust census (`Projectile.cs:71109-71147`): one
-/// DISCARDED `NextFloat` (`:71114`), then the 10-step trail тАФ each step
-/// rolls `Next(1, 3)` (`:71119`), decrements it past the oldPos ring's
-/// 0.3/0.75 marks (`:71121-71128`, `oldPos.Length = 10`), and spawns that
-/// many dusts with THREE explicit floats each (the velocity scale
-/// `:71134`, the scale `:71136`, the fadeIn `:71137`). The `CloneDust`
+/// The 932's `Kill()` dust census (`Projectile.cs:72289-72332`): one
+/// DISCARDED `NextFloat` (`:72294`), then the 10-step trail тАФ each step
+/// rolls `Next(1, 3)` (`:72299`), decrements it past the oldPos ring's
+/// 0.3/0.75 marks (`:72301-72308`, `oldPos.Length = 10`), and spawns that
+/// many dusts: each `Dust.NewDust` (`:72313`, 10├Ч10 box) spends its six
+/// internal draws, then THREE explicit floats each (the velocity scale
+/// `:72315`, the scale `:72317`, the fadeIn `:72318`). The `CloneDust`
 /// internals go with the dust pool; a negative count spawns nothing (the
-/// C#'s `num47 < num45` loop). The colour helper draws nothing (module
+/// C#'s `num48 < num46` loop). The colour helper draws nothing (module
 /// doc); the `SoundID.Item10` is the sound skip.
 ///
 /// RETIRED from the live draw stream (a07-078 / c1951): C# rolls the
@@ -577,7 +578,7 @@ pub(crate) fn celeb2_kill_resize(p: &mut Projectile) {
 pub(crate) fn fairy_queen_death_draws(_rng: &mut dyn DropRng) {}
 
 /// Historical draw-only witness for the retired hook-side 932 census
-/// (`Projectile.cs:71109-71147`, 1.4.6.2 `:72289-72332`, cited above).
+/// (`Projectile.cs:72289-72332`, cited above).
 /// NOT on the live path (a07-078 / c1951) - never call from game flow.
 #[allow(dead_code)] // retired from the live path (a07-078 / c1951)
 pub(crate) fn fairy_queen_death_census(rng: &mut dyn DropRng) {
@@ -591,6 +592,10 @@ pub(crate) fn fairy_queen_death_census(rng: &mut dyn DropRng) {
             count -= 2;
         }
         for _ in 0..count.max(0) {
+            // `:72313` `Dust.NewDust(vector7, width, height, 267, ...)`: the
+            // 932 box is 10×10 (`:8900-8901`), six internal draws; type 267
+            // has no `Dust.cs:221` tweak.
+            new_dust_draws(rng, 10, 10);
             let _ = rng.next_float();
             let _ = rng.next_float();
             let _ = rng.next_float();
@@ -5093,7 +5098,13 @@ mod tests {
         // 4 layers × ((3 + 2) floats + 5 × 6 NewDust internals) + 4 Next(3) gates.
         assert_eq!(rng.floats, 4 * 5);
         assert_eq!(rng.ranges.len(), 4 * (5 * 6 + 1));
-        assert_eq!(rng.ranges.iter().filter(|r| **r == (0, 3)).count(), 4);
+        // Each of the 5 dust NewDust calls carries its own Next(3) frame roll
+        // (Dust.cs:182) beside the layer's 1 gore gate: 6 per layer.
+        assert_eq!(
+            rng.ranges.iter().filter(|r| **r == (0, 3)).count(),
+            4 * 6,
+            "5 NewDust frame rolls + 1 gate per layer"
+        );
     }
 
     /// The Kill resize (`:73632-73645`): the centre snap, the 128/240 box
@@ -6022,8 +6033,8 @@ mod tests {
 
     // ---- W4-d20 aiStyle 196 (Petal) тАФ WRITTEN NOT RUN ----
 
-    /// The two rows carry the census slice (`Projectile.cs:9793-9806` /
-    /// `:10413-10426`): 18x18, aiStyle 196, timeLeft 120, penetrate 1, the
+    /// The two rows carry the census slice (`Projectile.cs:9847-9860` /
+    /// `:10469-10482`): 18x18, aiStyle 196, timeLeft 120, penetrate 1, the
     /// LOCAL pair (-1), ignoreWater; the 1038 tileCollide false, the 1116
     /// stock true + magic.
     #[test]
@@ -6034,17 +6045,17 @@ mod tests {
         assert_eq!(a.time_left, 120);
         assert_eq!(a.penetrate, 1);
         assert!(a.uses_local_immunity && a.local_hit_cooldown == -1);
-        assert!(!a.tile_collide, "the 1038 sets false (`:9803`)");
+        assert!(!a.tile_collide, "the 1038 sets false (`:9857`)");
         assert!(a.ignore_water);
         assert!(!a.magic, "the 1038 sets no magic");
         let b = proj_data(1116).unwrap();
         assert_eq!(b.ai_style, 196);
         assert!(b.tile_collide, "the 1116 keeps stock true");
-        assert!(b.magic, "`:10424`");
+        assert!(b.magic, "`:10480`");
         assert!(b.ignore_water);
     }
 
-    /// The first-tick census (`:40476-40491`): Next(8) frame, NextFloat
+    /// The first-tick census (`:41152-41167`): Next(8) frame, NextFloat
     /// rotation, NextFloat scale тАФ in order. The 1038 queues the Item17 cue;
     /// the 1116 does not and scales ├Ч0.75.
     #[test]
@@ -6064,13 +6075,13 @@ mod tests {
         q.vel = Vec2::new(-2.0, 0.0);
         let mut rng2 = census();
         ai_petal(&mut q, &w, &[], &mut rng2);
-        assert_eq!(q.wants_sound, None, "the 1116 plays no cue (`:40479`)");
+        assert_eq!(q.wants_sound, None, "the 1116 plays no cue (`:41155-41157`)");
         assert_eq!(q.sprite_direction, -1, "vel.x < 0");
         // scale = (0.6 + 0.3 * 0) * 0.75 = 0.45 (census NextFloat = 0).
-        assert!((q.scale - 0.45).abs() < 1e-6, "the ├Ч0.75 (`:40489`)");
+        assert!((q.scale - 0.45).abs() < 1e-6, "the ├Ч0.75 (`:41163-41166`)");
     }
 
-    /// The drift window (`:40502-40510`): while ai[0] < 20 the velocity
+    /// The drift window (`:41178-41186`): while ai[0] < 20 the velocity
     /// damps ├Ч0.95 and the arm returns before the homing scan.
     #[test]
     fn w4_d20_the_petal_drift_damps_and_returns() {
@@ -6085,7 +6096,7 @@ mod tests {
         assert_eq!(p.ai[0], 6.0, "the counter advanced");
     }
 
-    /// The no-target sine sway (`:40555-40558`): past the drift, with no
+    /// The no-target sine sway (`:41231-41235`): past the drift, with no
     /// chaseable NPC, vel.X lerps toward Sin(ai[0]) * 2.5 and vel.Y toward
     /// 0.3, both at 0.1.
     #[test]
@@ -6101,7 +6112,7 @@ mod tests {
         assert!((p.vel.y - 0.3 * 0.1).abs() < 1e-6, "the Y sway");
     }
 
-    /// The homing blend (`:40538-40549`): a chaseable NPC in range pulls the
+    /// The homing blend (`:41214-41225`): a chaseable NPC in range pulls the
     /// velocity via (v * 15 + dir * 24) / 16 for the 1038.
     #[test]
     fn w4_d20_the_petal_homes_the_nearest_chaseable() {
@@ -6113,7 +6124,7 @@ mod tests {
         p.vel = Vec2::ZERO;
         let mut n = npc_at(0.0, 0.0);
         // The acquire reads the NPC CENTRE (`npc_center` ≈ `Entity.Center`)
-        // and the blend's `dir` is the unit vector to it (`:40544`), so put
+        // and the blend's `dir` is the unit vector to it (`:41223`), so put
         // the NPC centre 100 px right of the SHOT's centre (pos + half the
         // 18×18 box, not pos itself) to make `dir` exactly (1, 0).
         let pc = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);

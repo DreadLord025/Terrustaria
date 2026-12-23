@@ -948,8 +948,11 @@ pub fn draw_hud(
     // (`ItemSlot.cs:2210-2216`, a11-mod-02-1).
     hotbar: usize,
     hotbar_scales: &[f32; HOTBAR],
-    // `Main.npc[]` — the housing page's source (`Main.cs:42008-42023`).
+    // `Main.npc[]` - the housing page's source (`Main.cs:42008-42023`).
     npcs: &[crate::npc::Npc],
+    // The world housing banners' hover boxes (`DrawNPCHousesInWorld`,
+    // `Main.cs:41903-41913`): the banner MouseText tooltip source (c0645).
+    house_banners: &[crate::house_banners::Banner],
     player: Option<&Player>,
     boss: Option<(i32, i32)>,
     // `BigProgressBarSystem.ShowText` — the `ShowBossBarHealthText` key

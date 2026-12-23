@@ -1227,7 +1227,7 @@ fn lantern_items_for_style(style: u8) -> Option<&'static [i32]> {
     match style {
         0 => Some(&[]),
         1 => Some(&[2037, 5890]),
-        2 => Some(&[5810]),
+        2 => Some(&[2040, 5810]),
         3 => Some(&[4309]),
         4 => Some(&[2033, 3970, 5768]),
         5 => Some(&[2146, 2034, 5789]),
@@ -1440,7 +1440,7 @@ pub(crate) fn place_lights_scoped(
                                         flag2 = true;
                                         attempts = 0;
                                         placed += 1;
-                                        lights_generate_switch(world, x, y2, r);
+                                        lights_generate_switch(world, x, y2, &wall_sets, r);
                                     }
                                 }
                             }
@@ -1456,8 +1456,8 @@ pub(crate) fn place_lights_scoped(
                     style_for_wall(gate.styles, wall).map(|idx| style_at(gate.styles, idx));
                 // `:115` — `if (styleForWall2 == null || styleForWall2.LanternItemTypes != null)`:
                 // a null item list skips the arm and does NOT break the scan.
-                let lantern_items = match resolved2 {
-                    None => Some(&[][..]),
+                let lantern_items: Option<&'static [i32]> = match resolved2 {
+                    None => Some(&[]),
                     Some(s) => lantern_items_for_style(s.style),
                 };
                 let Some(resolved_items) = lantern_items else {
@@ -1498,7 +1498,7 @@ pub(crate) fn place_lights_scoped(
                 if kind_at(world, x, y2) == kind {
                     attempts = 0;
                     placed += 1;
-                    lights_generate_switch(world, x, y2, r);
+                    lights_generate_switch(world, x, y2, &wall_sets, r);
                 }
                 break;
             }
@@ -2727,7 +2727,8 @@ mod tests {
             }
         }
         let mut r = HallSeed::new(0x33);
-        lights_generate_switch(&mut w, 30, 62, &mut r);
+        let switch_sets = [DungeonTileSets::build(&[CLASSIC_LIGHT_STYLE], true)];
+        lights_generate_switch(&mut w, 30, 62, &switch_sets, &mut r);
         let switch = (0..w.height)
             .flat_map(|y| (0..w.width).map(move |x| (x, y)))
             .find(|&(x, y)| {

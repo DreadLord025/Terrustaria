@@ -3679,9 +3679,9 @@ pub(crate) fn pass_spike_pits(
 /// The same host block, taking the structure map's protected rect list
 /// (`GenVars.structures` = `gv.protected_structures`): `SpikePitBiome.Place`
 /// reads it at `structures.CanPlace(bounds, 2)` (`SpikePitBiome.cs:46`) and
-/// appends its own `AddProtectedStructure(bounds, 2)` (`:54`). (`pipeline.rs::
-/// step_spike_pits` still calls the four-argument [`pass_spike_pits`]
-/// wrapper — re-wiring is a cross-file one-liner.)
+/// appends its own `AddProtectedStructure(bounds, 2)` (`:54`). `pipeline.rs::
+/// step_spike_pits` calls this entry point directly (`pipeline.rs:5886`); the
+/// four-argument [`pass_spike_pits`] wrapper stays as a test/local helper.
 pub(crate) fn pass_spike_pits_protected(
     world: &mut World,
     _spans: &super::biomes::BiomeSpans,
@@ -3794,10 +3794,19 @@ fn place_spike_pit(
     if !gate {
         return false;
     }
-    // `:24-42`: the three 4-step circle+blotch shapes.
-    let mut shape1: BTreeSet<(i32, i32)> = BTreeSet::new();
-    let mut shape2: BTreeSet<(i32, i32)> = BTreeSet::new();
-    let mut shape3: BTreeSet<(i32, i32)> = BTreeSet::new();
+    // `:24-42`: the three 4-step circle+blotch shapes. `ShapeData` is a
+    // `HashSet<Point16>` filled by inserts with removals only, so C#
+    // `ModShapes.All` walks each set in insertion order; keep that order
+    // (Vec + membership set) — the rim passes mutate tiles mid-walk.
+    let mut shape1: Vec<(i32, i32)> = Vec::new();
+    let mut shape1_seen: std::collections::HashSet<(i32, i32)> =
+        std::collections::HashSet::new();
+    let mut shape2: Vec<(i32, i32)> = Vec::new();
+    let mut shape2_seen: std::collections::HashSet<(i32, i32)> =
+        std::collections::HashSet::new();
+    let mut shape3: Vec<(i32, i32)> = Vec::new();
+    let mut shape3_seen: std::collections::HashSet<(i32, i32)> =
+        std::collections::HashSet::new();
     for i in 0..4 {
         let r = rng.range(8, 10) + i;
         for_circle(
@@ -3805,7 +3814,10 @@ fn place_spike_pit(
                 blotches(rng, x, y, 3, 3, 3, 3, 0.3, |bx, by| {
                     // `GenAction.cs:19` stores shape data RELATIVE to the
                     // biome origin; the consumers below add `(ox, oy)` once.
-                    shape1.insert((bx - ox, by - oy));
+                    let p = (bx - ox, by - oy);
+                    if shape1_seen.insert(p) {
+                        shape1.push(p);
+                    }
                 });
             },
             ox,
@@ -3819,7 +3831,10 @@ fn place_spike_pit(
         for_circle(
             |x, y| {
                 blotches(rng, x, y, 3, 3, 3, 3, 0.3, |bx, by| {
-                    shape2.insert((bx - ox, by - oy));
+                    let p = (bx - ox, by - oy);
+                    if shape2_seen.insert(p) {
+                        shape2.push(p);
+                    }
                 });
             },
             ox,
@@ -3833,7 +3848,10 @@ fn place_spike_pit(
         for_circle(
             |x, y| {
                 blotches(rng, x, y, 3, 3, 3, 3, 0.3, |bx, by| {
-                    shape3.insert((bx - ox, by - oy));
+                    let p = (bx - ox, by - oy);
+                    if shape3_seen.insert(p) {
+                        shape3.push(p);
+                    }
                 });
             },
             ox,
@@ -3843,14 +3861,16 @@ fn place_spike_pit(
         );
     }
     let shape4_orig = shape2.clone();
-    // `shapeData2.Subtract(shapeData3)` then `shapeData4.Subtract(shapeData2)`.
-    for p in &shape3 {
-        shape2.remove(p);
-    }
-    let mut shape4: BTreeSet<(i32, i32)> = shape4_orig;
-    for p in &shape2 {
-        shape4.remove(p);
-    }
+    // `SpikePitBiome.cs:42-44`: `shapeData4 = new ShapeData(shapeData2)`;
+    // `shapeData2.Subtract(shapeData3)`; `shapeData4.Subtract(shapeData2)` —
+    // removals keep the surviving insertion order.
+    shape2.retain(|p| !shape3_seen.contains(p));
+    let shape2_final: std::collections::HashSet<(i32, i32)> =
+        shape2.iter().copied().collect();
+    let shape4: Vec<(i32, i32)> = shape4_orig
+        .into_iter()
+        .filter(|p| !shape2_final.contains(p))
+        .collect();
     // `ShapeData.GetBounds(origin, shape1, shape3)`.
     let mut minx = i32::MAX;
     let mut miny = i32::MAX;
@@ -3862,17 +3882,45 @@ fn place_spike_pit(
         maxx = maxx.max(x);
         maxy = maxy.max(y);
     }
-    // `:45-49`: `ShapeData.GetBounds(origin, shapeData, shapeData3)` then
-    // `structures.CanPlace(bounds, 2)` — the padding-2 inflation against the
-    // protected rects and the `GeneralPlacementTiles` scan.
-    if !can_place_rect(
-        world,
-        protected,
-        ox + minx - 2,
-        oy + miny - 2,
-        maxx - minx + 4,
-        maxy - miny + 4,
-    ) {
+    // `SpikePitBiome.cs:45-49`: `bounds = ShapeData.GetBounds(origin, shapeData,
+    // shapeData3)` (un-inflated) then `structures.CanPlace(bounds, 2)`
+    // (`StructureMap.cs:28` bounds-checks the original area; only the
+    // protected-rect intersection `:32-39` and the active-tile scan `:40-53`
+    // run over the padding-2-inflated rectangle).
+    let bounds_x = ox + minx;
+    let bounds_y = oy + miny;
+    let bounds_w = maxx - minx;
+    let bounds_h = maxy - miny;
+    if bounds_x < 0
+        || bounds_y < 0
+        || bounds_x + bounds_w > world.width - 1
+        || bounds_y + bounds_h > world.height - 1
+    {
+        return false;
+    }
+    let (bx, by, bw, bh) = (
+        bounds_x - 2,
+        bounds_y - 2,
+        bounds_w + 4,
+        bounds_h + 4,
+    );
+    for &(rx, ry, rw, rh) in protected.iter() {
+        if bx < rx + rw && bx + bw > rx && by < ry + rh && by + bh > ry {
+            return false;
+        }
+    }
+    let mut blocked = false;
+    'scan: for px in bx..bx + bw {
+        for py in by..by + bh {
+            if let Some(t) = world.tile(px, py) {
+                if t.active() && !crate::tiledata::SET_GENERAL_PLACEMENT_TILES.has(t.kind) {
+                    blocked = true;
+                    break 'scan;
+                }
+            }
+        }
+    }
+    if blocked {
         return false;
     }
     // `:46-47`: set the pit stone, clear the inner shape.
@@ -3882,8 +3930,9 @@ fn place_spike_pit(
     for &(x, y) in &shape3 {
         clear_tile_keep(world, ox + x, oy + y);
     }
-    // `:48-53`: the spike rim, twice (the checkerboard pass second).
-    let spike_cells: Vec<(i32, i32)> = shape4.iter().copied().collect();
+    // `:48-53`: the spike rim, twice (the checkerboard pass second), in the
+    // C# `ShapeData` insertion order of `shapeData4`.
+    let spike_cells: Vec<(i32, i32)> = shape4;
     for &(x, y) in &spike_cells {
         let (px, py) = (ox + x, oy + y);
         if touching_air(world, px, py, true) && touching_kind(world, px, py, true, &[num]) {
@@ -3916,38 +3965,50 @@ fn place_spike_pit(
 /// the `Slime(20,NextDouble*0.5+0.8)` chamber with `Blotches(2,0.4)` and the
 /// `Mound(14,14)` floor, the inner outline, the liquid fill, the vines and the
 /// entrance/shaft plus the real/fake sword gate. The pass-level origin loop is
-/// `WorldGen.cs:20976-21025`; the body below is the A4-16 port.
+/// `WorldGen.cs:21146-21196`; the body below is the A4-16 port.
 pub(crate) fn pass_sword_shrines(
     world: &mut World,
     surface: &[i32],
     rock_layer: f64,
     desert: (i32, i32),
+    gen_world_surface: f64,
     rng: &mut super::Rng,
 ) -> u32 {
     let mut protected: Vec<(i32, i32, i32, i32)> = Vec::new();
-    pass_sword_shrines_protected(world, surface, rock_layer, desert, &mut protected, rng)
+    pass_sword_shrines_protected(
+        world,
+        surface,
+        rock_layer,
+        desert,
+        gen_world_surface,
+        &mut protected,
+        rng,
+    )
 }
 
 /// The same host block, taking the structure map's protected rect list
 /// (`GenVars.structures` = `gv.protected_structures`): `EnchantedSwordBiome.
 /// Place` reads it at both `structures.CanPlace` calls
 /// (`EnchantedSwordBiome.cs:76`, `:81`) and appends its own
-/// `AddProtectedStructure(rect, 10)` (`:110`). (`pipeline.rs::step_sword_shrines`
-/// still calls the five-argument [`pass_sword_shrines`] wrapper — re-wiring
-/// is a cross-file one-liner.)
+/// `AddProtectedStructure(rect, 10)` (`:110`). `pipeline.rs::step_sword_shrines`
+/// calls this entry point directly (`pipeline.rs:6238`); the [`pass_sword_shrines`]
+/// wrapper stays as a test/local helper. `gen_world_surface` is
+/// `GenVars.worldSurface` (`gv.world_surface_running`), distinct from
+/// `Main.worldSurface` (`world.world_surface` = max column + 25).
 pub(crate) fn pass_sword_shrines_protected(
     world: &mut World,
     surface: &[i32],
     rock_layer: f64,
     desert: (i32, i32),
+    gen_world_surface: f64,
     protected: &mut Vec<(i32, i32, i32, i32)>,
     rng: &mut super::Rng,
 ) -> u32 {
-    // The vanilla origin model (`WorldGen.cs:21001-21013`) picks its own
+    // The vanilla origin model (`WorldGen.cs:21170-21184`) picks its own
     // candidates, so the pre-computed surface column and the desert band are
     // no longer inputs here (the 50×50 `{0,1}` scan below stays the gate).
     let _ = (surface, rock_layer, desert);
-    // `:20980-20986`: `SwordShrineAttempts` + `SwordShrinePlacementChance`
+    // `:21150-21156`: `SwordShrineAttempts` + `SwordShrinePlacementChance`
     // from the pass's config view; tenth-anniversary worlds double the
     // attempts and halve the chance.
     let pass_config = super::config::WorldGenConfig::parse().pass("Micro Biomes");
@@ -3964,7 +4025,7 @@ pub(crate) fn pass_sword_shrines_protected(
         attempts *= 2;
         chance /= 2.0;
     }
-    // `:20987-20991`: the error-world multiplier `6 / errorWorldAdjustment(1.0)`
+    // `:21157-21161`: the error-world multiplier `6 / errorWorldAdjustment(1.0)`
     // (late-bound integer division), applied only when it exceeds 1.
     if world
         .micro_seeds
@@ -3981,18 +4042,19 @@ pub(crate) fn pass_sword_shrines_protected(
         .micro_seeds
         .contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS);
     for i in 0..attempts {
-        // `:20996`: `(i == 0 && tenthAnniversaryWorldGen) ||
+        // `:21167`: `(i == 0 && tenthAnniversaryWorldGen) ||
         // !(NextDouble() < num11)` — the first tenth-anniversary attempt makes
         // no draw.
         if !(i == 0 && tenth) && rng.next_f64() < chance {
             continue;
         }
-        // `:20998-21022`: `while (num12++ <= Main.maxTilesX)` — up to
+        // `:21170-21194`: `while (num15++ <= Main.maxTilesX)` — up to
         // `width + 1` candidates, broken out of by a successful `Place`.
         for _ in 0..=world.width {
-            // `:21001-21013`: Y first, then the `Next(2)` side and the X band.
-            let mut y = world.world_surface as i32 + rng.range(50, 100);
-            // `:21002-21005`: the error-world Y re-roll - the `Next(3)` gate
+            // `:21172-21184`: Y first from `GenVars.worldSurface`
+            // (`gen_world_surface`), then the `Next(2)` side and the X band.
+            let mut y = gen_world_surface as i32 + rng.range(50, 100);
+            // `:21173-21176`: the error-world Y re-roll - the `Next(3)` gate
             // (or `noSurface`) replaces Y with a `Next(Next(50,100) + surface,
             // UnderworldLayer - 100)` band, `UnderworldLayer = height - 200`.
             if world
@@ -4004,10 +4066,7 @@ pub(crate) fn pass_sword_shrines_protected(
                         .contains(crate::seeds::MicroSeedFlags::NO_SURFACE))
             {
                 let dy = rng.range(50, 100);
-                y = rng.range(
-                    world.world_surface as i32 + dy,
-                    world.height - 300,
-                );
+                y = rng.range(gen_world_surface as i32 + dy, world.height - 300);
             }
             let x = if rng.next_max(2) == 0 {
                 rng.range(50, (world.width as f64 * 0.3) as i32)

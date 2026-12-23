@@ -123,12 +123,14 @@ fn set_kind(world: &mut World, x: i32, y: i32, kind: u16) {
     }
 }
 
-/// `WorldGen.SolidTile3` (`WorldGen.cs:70474-70485`): `nactive &&
+/// `WorldGen.SolidTile3` (`WorldGen.cs:71235-71246`): `nactive &&
 /// tileSolid[type] && !tileSolidTop[type]` — a full solid block, not a
-/// platform/top tile. (The old `solid_top` helper read the wrong bit.)
+/// platform/top tile and not an actuated-off tile. (The old `solid_top`
+/// helper read the wrong bit.)
 pub(crate) fn solid_tile3(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| {
         t.active()
+            && !t.inactive()
             && crate::tiledata::TILE_SOLID.has(t.kind)
             && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
     })
@@ -1382,5 +1384,16 @@ mod tests {
             assert_eq!(w.tile(x, y).unwrap().kind, 2, "margin tile untouched at ({x},{y})");
             assert_eq!(w.tile(x, y).unwrap().wall, 63, "margin wall untouched at ({x},{y})");
         }
+    }
+
+    /// Cluster c31060: `SolidTile3` tests `nactive()` (`WorldGen.cs:71241`),
+    /// so an active but actuated-off (`inactive()`) solid block is NOT solid.
+    #[test]
+    fn c31060_solid_tile3_rejects_an_actuated_off_solid() {
+        let mut w = World::new("t".into(), 16, 24);
+        put(&mut w, 5, 5, 1, 0, true);
+        assert!(solid_tile3(&w, 5, 5), "plain active stone is SolidTile3");
+        w.tile_mut(5, 5).unwrap().flags |= crate::tile::FLAG_INACTIVE;
+        assert!(!solid_tile3(&w, 5, 5), "nactive() vetoes the actuated-off tile");
     }
 }

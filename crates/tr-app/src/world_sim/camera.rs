@@ -433,7 +433,7 @@ fn player_focused_center(app: &App, state: &CameraState) -> Vec2 {
     let Some(p) = app.player.as_ref() else {
         return app.camera;
     };
-    let bottom = Vec2::new(p.x + crate::player::WIDTH as f32 * 0.5, p.y + crate::player::HEIGHT as f32);
+    let bottom = Vec2::new(p.x + p.width * 0.5, p.y + p.height);
     bottom + Vec2::new(0.0, p.gfx_off_y - 21.0)
         + Vec2::new(state.camera_x, state.camera_y)
         + state.current_pan

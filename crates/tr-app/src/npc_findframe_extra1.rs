@@ -31,9 +31,11 @@
 //! `npc_findframe_mid1.rs` (W4-d46) precedent. The `cs_id`-keyed
 //! [`find_frame_kind_for_cs_id`] is the vanilla-id seam only: it has no
 //! production caller (the live bridge keys on `NpcKind`, not `cs_id`).
-//! No arm draws `Main.rand` (the floater group's dust is types 60/634's, the eye
-//! group's is type 23's, the humanoid pose zones' draws are the
-//! documented skip below), so the wiring cannot move a stream.
+//! The pure machines draw nothing; the one `Main.rand` consumer is the
+//! Santa arm's `ai[0] == 11` `Next(20) == 0` hold roll (`NPC.cs:69840`),
+//! resolved on the live bridge's tick RNG and passed in `FrameInput::env`
+//! (the floater group's dust is types 60/634's, the eye group's is type
+//! 23's).
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels —
 //! the C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
@@ -43,50 +45,21 @@
 //! counted entry-by-entry in [`FindFrameExtra1Kind::frame_count`] and
 //! cross-checked against the port's `NPC_FRAME_COUNT` in the tests.
 //!
-//! Deliberate skips (recorded in docs/ANALYSIS.md "W4-e13 FindFrame
-//! extra-1"): the humanoid group's town `ai[0]` pose zones
-//! (`NPC.cs:69541-70403`) are only partially ported: the `ai[0] == 5`
-//! rest row (`:69858-69866`) and the 3/4 talk table (`:70095-70194`) are
-//! carried; the remaining zones are skipped because this model is an
-//! RNG-free pure machine and the C# zones draw `Main.rand` / spawn
-//! dust, gore and emote bubbles (`docs/ANALYSIS.md` carries the same
-//! skip; the full list follows). Missing rows and their C# draws:
-//! - `ai[0] == 23` (`:69541-69558`): rows num60-5 / num60-4; `ai[1] < 6`
-//!   pins num60-5.
-//! - `ai[0]` 20-22 (`:69559-69796`): for 142 (not a town slime and not
-//!   637/638/656) every per-type arm breaks, so the row simply holds.
-//! - `ai[0] == 2` (`:69797-69815`): small talk 0 -> num60-1 at
-//!   `frameCounter >= 40`, back to 0 at `>= 5`.
-//! - `ai[0] == 11` (`:69816-69857`): Tax Collector grumble rows;
-//!   RNG/dust: `Main.rand.Next(4)` (`:69823`), `3 + num66` type-216 dusts
-//!   (`:69826`), `Main.rand.Next(30)` (`:69831`), gore
-//!   `Main.rand.Next(580, 583)` (`:69833`), `Main.rand.Next(20)` reset
-//!   (`:69840`), `EmoteBubble.NewBubble(89, ...)` (`:69850`).
-//! - `ai[0] == 6` (`:69867-69899`): party-talk rows (num60-5 / num60-4
-//!   bands over 300 ticks); on the num60-5 -> num60-4 edge eight
-//!   `Main.rand.Next(139, 143)` dusts (`:69884`, dust `:69885`) and
-//!   `Main.rand.NextFloat()` scales (`:69891`).
-//! - `ai[0] == 7 || 19` (`:69900-69940`): player-facing blink rows
-//!   (0 / num60-2); `EmoteBubble` 112 at 16 and 60 at 160.
-//! - `ai[0] == 9` (`:69941-69962`): `ai[1]`-gated rows 0 / num60-5 /
-//!   num60-4.
-//! - `ai[0] == 18` (`:69963-69996`): rows num60-1 / num60-2.
-//! - `ai[0] == 10 || 13` (`:69997-70017`): rows num60..num60+3.
-//! - `ai[0] == 15` (`:70018-70043`): attack swing rows num60..num60+3
-//!   from `ai[1] / AttackTime[type]` (`AttackTime[142] = 34`).
-//! - `ai[0] == 25` (`:70044-70047`): row 1.
-//! - `ai[0] == 12` (`:70048-70060`): shooting row
-//!   `num60 + GetShootingFrame(ai[2])` (`:67314-67333`).
-//! - `ai[0] == 14 || 24` (`:70061-70089`): 12-tick alternating rows
-//!   num60 / num60+1; `EmoteBubble` 87 at 60 and 3 at 150, row 0 at
-//!   `>= 240` (24).
-//! - `ai[0] == 1001` (`:70090-70094`): row num60-1, counter 0.
-//! - `CanTalk` `ai[0] == 16 || 17` (`:70195-70403`): gossip rows
-//!   (num60-5 / num60-4 / 0 over 420 ticks); RNG: the partner
-//!   gossip-selection loop `Main.rand.Next(2)` (up to 100 draws,
-//!   `:70319-70340`), `Utils.SelectRandom<int>(Main.rand, 38, 37, 36)`
-//!   (`:70351`), and `EmoteBubble.NewBubble` at 40/100/160
-//!   (`:70395-70396`).
+//! Humanoid town pose chain: the full `ai[0]` ladder of
+//! `NPC.cs:69541-70403` is carried for Santa (142) — the 3/4 talk table
+//! by [`talk_pose_extra1`] and every other zone (5, 23, 20-22, 2, 11, 6,
+//! 7/19, 9, 18, 10/13, 15, 25, 12, 14/24, 1001, the `CanTalk` 16/17
+//! nod) by `npc_findframe_mid1::humanoid_town_pose_full` (the extra-2/
+//! extra-8/extra-11 precedent). The `Main.netMode` client arms and the
+//! `ai[0] == 11` `Main.rand.Next(20) == 0` reset roll (`:69840`) ride
+//! `FrameInput::env` from the live bridge's tick RNG. The dust/gore/
+//! emote draws (`:69823-69838`, `:69850`, `:69879-69893`, `:69917`/
+//! `:69933`, `:70078`/`:70082`, `:70182`/`:70186`, `:70296-70397`) and
+//! the `ai[0] == 6` eight-dust burst are the same documented frame-only
+//! skip as the extra-3/extra-8/extra-11 humanoid arms (they need the
+//! Dust/Gore pools and NPC-anchored emote bubbles the frame path lacks).
+//! The fighter kinds keep `ai[0]` at 0/1 (`can_talk = false`), so the
+//! town zones are inert for them.
 //! Also skipped: the case-group
 //! siblings outside this wave's 15 (the eye group's 23/169/317/318/660,
 //! the floater group's 253/316/634/662/664, the penguin group's
@@ -233,8 +206,10 @@ pub fn find_frame_kind_for_cs_id(cs_id: u16) -> Option<FindFrameExtra1Kind> {
 pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
     pub row: u32,
-    /// `NPC.frameCounter`.
-    pub counter: f32,
+    /// `NPC.frameCounter` — a C# `double` (`NPC.cs:6499`), so the
+    /// accumulator is exact f64: the float increments (`|vx| * 2 + 1`,
+    /// the penguin `|vx|`, `1`) are promoted before adding, as in C#.
+    pub counter: f64,
     /// `NPC.spriteDirection` (±1).
     pub sprite_dir: i32,
     /// `NPC.rotation` — only the Slimer + the floater group write it.
@@ -244,9 +219,10 @@ pub struct FrameState {
     pub local_ai0: f32,
 }
 
-/// The per-tick inputs the arms read: `velocity`, `direction` and the
-/// `ai` slots (the humanoid arm reads `ai[0]` for the 5 rest and 3/4
-/// talk poses; the other town pose zones are a documented skip).
+/// The per-tick inputs the arms read: `velocity`, `direction`, the `ai`
+/// slots (the humanoid arm reads `ai[0..3]` for the town pose chain) and
+/// the resolved humanoid pose environment (`Main.netMode` + the
+/// `ai[0] == 11` `Next(20) == 0` roll).
 #[derive(Clone, Copy, Debug)]
 pub struct FrameInput {
     pub vx: f32,
@@ -255,11 +231,20 @@ pub struct FrameInput {
     /// arms that gate on `direction == 1` / `== -1`).
     pub direction: i32,
     pub ai: [f32; 4],
+    /// `Main.netMode` (`1` = client) + the `ai[0] == 11` `Next(20) == 0`
+    /// roll (`NPC.cs:69840`); `Default` is the single-player no-roll tick.
+    pub env: crate::npc_findframe_extra3::FrameEnv,
 }
 
 impl Default for FrameInput {
     fn default() -> Self {
-        Self { vx: 0.0, vy: 0.0, direction: 1, ai: [0.0; 4] }
+        Self {
+            vx: 0.0,
+            vy: 0.0,
+            direction: 1,
+            ai: [0.0; 4],
+            env: crate::npc_findframe_extra3::FrameEnv::default(),
+        }
     }
 }
 
@@ -353,15 +338,17 @@ pub fn find_frame_extra1(kind: FindFrameExtra1Kind, s: &mut FrameState, i: &Fram
         // walked). Not `IsTownSlime` (`NPCID.cs:4448`), so `num111` = 6
         // / `num112` = row 2; the idle snaps to row 0 (142 is not the
         // 140/489 idle-row-1 pair, `:70425`); the air holds the group's
-        // row 1 (142 is NOT in the `:70562` pin list). The `ai[0] == 5`
-        // rest row (`:69858-69866`) and the 3/4 talk table
-        // (`:70095-70194`, `AttackFrameCount[142]` = 4) are ported; the
-        // other town pose zones (`:69541-70403`: 23, 20-22, 2, 11, 6,
-        // 7/19, 9, 18, 10/13, 15, 25, 12, 14/24, 1001 and 16/17) are the
-        // documented skip in the module header (rows and RNG/dust/emote
-        // draws).
+        // row 1 (142 is NOT in the `:70562` pin list). The FULL town
+        // `ai[0]` pose chain (`:69541-70403`) is carried: the 3/4 talk
+        // table (`:70095-70194`, `AttackFrameCount[142]` = 4) by
+        // `talk_pose_extra1` and the other zones (5 rest, 23, 20-22, 2,
+        // 11, 6, 7/19, 9, 18, 10/13, 15, 25, 12, 14/24, 1001, the
+        // `CanTalk` 16/17 gossip) by `humanoid_town_pose_full` with
+        // `AttackTime[142]` = 34 (`NPCID.cs:4851`) and `CanTalk` true
+        // (`townNPC`, aiStyle 7, grounded, not a town pet); the RNG roll
+        // + netMode ride `i.env`.
         FindFrameExtra1Kind::SantaClaus => {
-            humanoid_frame_extra1(s, i, kind.frame_count(), 9, 4, false);
+            humanoid_frame_extra1(s, i, kind.frame_count(), 9, 4, 34, true, false);
         }
         // The penguin group (`case 148/149/168/470`,
         // `NPC.cs:77344-77409`): the `localAI[0]` 2/3/4 colour bank
@@ -397,7 +384,7 @@ pub fn find_frame_extra1(kind: FindFrameExtra1Kind, s: &mut FrameState, i: &Fram
                     s.counter = 0.0;
                     return;
                 }
-                s.counter += i.vx.abs() * 1.0;
+                s.counter += (i.vx.abs() * 1.0) as f64;
                 if s.counter < 6.0 {
                     s.row = bank;
                 } else if s.counter < 12.0 {
@@ -427,7 +414,7 @@ pub fn find_frame_extra1(kind: FindFrameExtra1Kind, s: &mut FrameState, i: &Fram
         | FindFrameExtra1Kind::SnowFlinx
         | FindFrameExtra1Kind::Nymph
         | FindFrameExtra1Kind::Lihzahrd => {
-            humanoid_frame_extra1(s, i, kind.frame_count(), 0, 0, false);
+            humanoid_frame_extra1(s, i, kind.frame_count(), 0, 0, -1, false, false);
         }
         // `case 182` in the floater group (`NPC.cs:75772-75835`): the
         // same machine as the IlluminantBat above — the velocity-sign
@@ -497,7 +484,7 @@ pub fn find_frame_extra1(kind: FindFrameExtra1Kind, s: &mut FrameState, i: &Fram
                 if i.vy != 0.0 {
                     return;
                 }
-                s.counter += i.vx.abs();
+                s.counter += i.vx.abs() as f64;
                 if s.counter > 12.0 {
                     s.counter = 0.0;
                     s.row += 1;
@@ -513,30 +500,33 @@ pub fn find_frame_extra1(kind: FindFrameExtra1Kind, s: &mut FrameState, i: &Fram
         // the airborne pin list (`:70562`), so the air snaps to row 0
         // (the 201/202 pair, the wave-B AngryBones precedent).
         FindFrameExtra1Kind::HeadacheSkeleton | FindFrameExtra1Kind::MisassembledSkeleton => {
-            humanoid_frame_extra1(s, i, kind.frame_count(), 0, 0, true);
+            humanoid_frame_extra1(s, i, kind.frame_count(), 0, 0, -1, false, true);
         }
     }
 }
 
 /// The humanoid-group walk (`NPC.cs:69513-70571`) for the extra-1
 /// members: the grounded flip (`:69528-69535` — only `direction` ±1
-/// writes), the `ai[0] == 5` rest row (`:69858-69866`) and the 3/4 talk
-/// table (`:70095-70194`, the town member only), the idle snap to row 0
+/// writes), the town `ai[0]` pose chain (`:69541-70403` — the 3/4 talk
+/// table via [`talk_pose_extra1`] and every other zone via
+/// `npc_findframe_mid1::humanoid_town_pose_full`, the extra-8
+/// precedent; `can_talk = false` on the fighter kinds, whose aiStyle-3
+/// `ai[0]` stays 0/1 so the chain returns `None`), the idle snap to row 0
 /// (`:70430-70434` — none of these is the 140/489 idle-row-1 quirk),
-/// the `|vx| * 2 + 1` accumulator (`:70467-70468`) stepping every > 6
+/// the `|vx| * 2 + 1` accumulator (`:70467-70468`, the f32 product
+/// widened into the f64 `frameCounter` like C#) stepping every > 6
 /// (`num111` = 6) over rows 2..count-1-extra (`num112` = row 2, the
 /// wrap at `npcFrameCount - num59`, `:70496-70499`), and the airborne
-/// row 1 → pin-0 tail (`:70557-70565`). The other town `ai[0]` pose
-/// zones (`:69541-70403`: 23, 20-22, 2, 11, 6, 7/19, 9, 18, 10/13,
-/// 15, 25, 12, 14/24, 1001 and the 16/17 gossip table) are a documented
-/// skip — see the header for the missing rows and their `Main.rand` /
-/// dust / gore / emote draws.
+/// row 1 → pin-0 tail (`:70557-70565`).
+#[allow(clippy::too_many_arguments)]
 fn humanoid_frame_extra1(
     s: &mut FrameState,
     i: &FrameInput,
     count: u32,
     extra: u32,
     attack: u32,
+    attack_time: i32,
+    can_talk: bool,
     air_row0: bool,
 ) {
     if i.vy == 0.0 {
@@ -546,21 +536,31 @@ fn humanoid_frame_extra1(
         if i.direction == -1 {
             s.sprite_dir = -1;
         }
-        // `NPC.cs:69858-69866` — the `ai[0] == 5` rest pose pins
-        // `num60 - 3` and zeroes the counter. Only the town member of
-        // this group ever carries `ai[0] == 5` (AI_007 writes it).
-        if i.ai[0] == 5.0 {
-            s.counter = 0.0;
-            s.row = count
-                .saturating_sub(attack)
-                .saturating_sub(3);
-            return;
-        }
         // `NPC.cs:70095-70194` — the 3/4 talk table (the `CanTalk`
         // gate holds for the town member; aiStyle-3 fighters keep
         // `ai[0]` at 0/1). The emote-bubble draws are the skip.
-        if i.ai[0] == 3.0 || i.ai[0] == 4.0 {
+        if can_talk && (i.ai[0] == 3.0 || i.ai[0] == 4.0) {
             talk_pose_extra1(s, i, count.saturating_sub(attack));
+            return;
+        }
+        // `NPC.cs:69541-69857`, `:69858-70094` and `:70195-70403` — the
+        // remaining town `ai[0]` zones (5 rest, 23, 20-22, 2, 11, 6,
+        // 7/19, 9, 18, 10/13, 15 attack, 25, 12 shoot, 14/24, 1001 and
+        // the 16/17 nod) through the shared full chain.
+        if let Some((row, counter)) = crate::npc_findframe_mid1::humanoid_town_pose_full(
+            i.ai[0],
+            i.ai[1],
+            i.ai[2],
+            s.row,
+            s.counter as f32,
+            count,
+            attack,
+            attack_time,
+            can_talk,
+            &i.env,
+        ) {
+            s.row = row;
+            s.counter = counter as f64;
             return;
         }
         if i.vx == 0.0 {
@@ -569,7 +569,7 @@ fn humanoid_frame_extra1(
             s.counter = 0.0;
         } else {
             // `NPC.cs:70467-70468`: the accumulator.
-            s.counter += i.vx.abs() * 2.0;
+            s.counter += (i.vx.abs() * 2.0) as f64;
             s.counter += 1.0;
             // `:70487-70490`: the walk band's floor (row 2).
             if s.row < 2 {

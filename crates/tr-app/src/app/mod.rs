@@ -2125,16 +2125,16 @@ pub(crate) struct WorldFrameKey {
     /// key's convention).
     pub(crate) moon_lord_strength: u32,
     pub(crate) world_revision: u64,
+    /// `Main.gfxQuality` (`TileDrawing.cs:479-486` rebuilds the sliced-block
+    /// light thresholds from it every Draw): the quality selects the 9-slice draw
+    /// arm (different pixels), so the adaptive quality must ride the key.
+    pub(crate) gfx_quality: u32,
     /// W4-d127 — the WoF draw inputs inside the cached world range: the
     /// mouth clock (`Main.wofDrawFrameIndex`, `Main.cs:761`), the band
     /// statics (`wofDrawAreaTop/Bottom`, `:757`/`:759`) and the tongue
     /// gate (`Player.tongued`). Non-zero only while a wall lives, so
     /// wall-free worlds keep the pre-wiring cache behaviour bit-for-bit
     /// (the waterfall/tile_anim key convention).
-    /// `Main.gfxQuality` (`TileDrawing.cs:479-486` rebuilds the sliced-block
-    /// light thresholds from it every Draw): the quality selects the 9-slice draw
-    /// arm (different pixels), so the adaptive quality must ride the key.
-    pub(crate) gfx_quality: u32,
     pub(crate) wof_key: u64,
 }
 
@@ -7943,7 +7943,7 @@ impl App {
             text_blinker: ui::chest::TextBlinker::default(),
             // The craft RNG (`Main.rand` in the C#, `Recipe.cs:221`) seeds
             // from the world; vanilla seeds `Main.rand` from the clock
-            // (`Main.cs:6461-6463`) — the same deterministic stand-in as the
+            // (`Main.cs:6744-6747`) — the same deterministic stand-in as the
             // wiring RNG (S1-L-6c).
             craft_rng: tr_core::unified_random::UnifiedRandom::new(world_seed as i32 | 1),
             coin_slot: crate::ui::coin_slot::CoinSlotState::new(),
@@ -8217,7 +8217,7 @@ impl App {
             light_mode: crate::env::light_mode().unwrap_or(LightMode::Color),
             legacy_light: None,
             // `public static byte mouseTextColor;` (`Main.cs:1784`) has no
-            // initialiser, so it starts at 0 and fades in (`:18216-18224`).
+            // initialiser, so it starts at 0 and fades in (`:18496-18504`).
             mouse_text_color: 0,
             mouse_text_color_dir: 1,
             // `Main.eclipseLight`/`SmoothedMushroomLightInfluence` start 0
@@ -8586,7 +8586,7 @@ fn secret_seed_unlock_text(text: &str) -> String {
 }
 
 /// `WorldGen.Reset`'s seed-flag word for the menu-music ladder
-/// (`WorldGen.cs:11141-11149`, `Main.cs:12463-12497`): the running job's
+/// (`WorldGen.cs:11141-11149`, `Main.cs:12723-12756`): the running job's
 /// resolved `SeedFlags` (REMIX/ZENITH included), OR'd with the loading
 /// screen's display booleans for the no-job fallback.
 fn menu_seed_flags(
@@ -8998,7 +8998,7 @@ pub(crate) fn load_world(world_path: &Path) -> Result<(World, WorldSections)> {
 
     let t_frame = Instant::now();
     // The variant reset-roll stream rides the world seed (S1-A-3): vanilla
-    // reseeds `Main.rand` from the clock on load (`Main.cs:6461-6463`), the
+    // reseeds `Main.rand` from the clock on load (`Main.cs:6744-6747`), the
     // port pins it deterministically.
     world.seed_frame_rng();
     let framed = framing::frame_world(&mut world);

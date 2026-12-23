@@ -138,6 +138,7 @@ fn run_powerup_arm_with(
         // `ApplyItemTime(sItem)` (`:45782`/`:45750`) — the ACTION cadence
         // re-arms; the swing keeps running. Read off the pre-consume slot.
         app.item_time = use_time_secs(held);
+        app.item_time_max = app.item_time;
         consume_one(app);
     }
     fired
@@ -1582,3 +1583,4 @@ mod tests {
         assert_eq!(app.inventory[app.selected].count, 1, "no consume");
     }
 }
+

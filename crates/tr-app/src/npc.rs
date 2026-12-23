@@ -3914,7 +3914,7 @@ pub enum NpcSoundCue {
     /// behind the 115/116/117 playing guards, ×0.5, NO pitch draw.
     QueenSlimeMoan,
     /// W4-f2 closeout (e9b tail union) — the Pal pain/joy cries
-    /// (`NPC.cs:42983`/`:42987`/`:42997`/`:43001`) and the Statue Mimic's
+    /// (`NPC.cs:43471`/`:43475`/`:43485`/`:43489`) and the Statue Mimic's
     /// scare/jump/laugh (`:43562`/`:43569`/`:43580`/`:43608`): the
     /// `Sounds/Custom/` trackables, case 42 — the façade NextFloat on
     /// the audio-only stream, NO gameplay draw, the pinned first
@@ -4654,12 +4654,27 @@ pub struct Npc {
     /// phase on every return to the zero state and spawned a second pair
     /// of hands every 60 ticks.
     pub moon_spawn_latch: bool,
+    /// Audit 4 c10605 — the cheer-expiry termination (`NPC.cs:43498-43500`:
+    /// `life = 0; active = false; return;`) never calls `HitEffect` in the
+    /// C# (only the floor failure `:43425` does), so the death pass must
+    /// skip the `HitEffect` dust/gore lanes (`town_pet_smoke_death`) for
+    /// this clone; `moon_despawn_kill` still carries the loot/checkDead
+    /// bypass.
+    pub suppress_death_hit_effect: bool,
     /// S1-D-3: the core's `active = false` kills that BYPASS `checkDead` —
     /// the lost-part gate (`NPC.cs:41267-41272`) and the despawn ride's end
     /// (`:41504`). The death pass must not raise `downed_moon_lord` for
     /// them (the vanilla's flag rides the drama's `checkDead` only).
     pub moon_despawn_kill: bool,
-    /// S1-D-3: `NPC.PrepareForDeathAnimation` (`NPC.cs:78032-78038`) — the
+    /// Audit 4 c10585/c10586 — the cheer-expiry termination
+    /// (`NPC.AI_127_Pal` `:43498-43500`: `life = 0; active = false;`) never
+    /// calls `HitEffect` in the C#, unlike the floor-failure termination
+    /// (`:43424-43427`). `style127_step` reports `hit_effect = false` for
+    /// the cheer expiry; the callers set this flag so `world_sim/npcs.rs`'s
+    /// death pre-pass skips `HitEffect` (the 695/696 town-pet smoke burst
+    /// and its 12 gore/RNG draws) for that death only.
+    pub skip_death_hit_effect: bool,
+    /// S1-D-3: `NPC.PrepareForDeathAnimation` (`NPC.cs:78032-78038`) - the
     /// `checkDead` moon arms restore `life = lifeMax` + `dontTakeDamage`
     /// and hand the NPC its death phase (the parts `-2` + a True Eye, the
     /// core `2`). The flag keeps the death pass from re-crediting the
@@ -4730,6 +4745,14 @@ pub struct Npc {
     /// own centre (the stand-in for the zero-hook case; the C# has no
     /// zero-hook tick — `NewNPC` activates synchronously).
     pub plantera_hook_anchor: Option<(f32, f32)>,
+    /// The live aiStyle-101 anchor view (`NPC.cs:40515-40530`,
+    /// `Main.npc[(int)ai[0]]`): the Ancient Doom orb reads the Lunatic
+    /// Cultist (439) slot's active/type/life/lifeMax for the `flag111`
+    /// kill gate and the half/quarter-life growth step. Stamped at the
+    /// orb's own slot turn by the sim (`world_sim/npcs.rs`); `None`
+    /// (solo/tests) keeps the documented stand-in (a live 439 anchor at
+    /// full life when `ai[0] >= 0`).
+    pub doom_anchor: Option<crate::npc_ai_style101::DoomAnchor>,
     /// Duke Fishron's bubble volley requests (S1-D-3 W-9 wiring,
     /// `AI_069`'s phase-1 volley `NPC.NewNPC(..., (int)p.X, (int)p.Y + 45,
     /// 371)` — `NPC.cs:49246`). The payload is the NewNPC bottom-centre
@@ -5510,6 +5533,13 @@ pub struct Npc {
     /// request (`NPC.cs:56871-56874`): the pose arms it, the sim's slot turn
     /// writes the owner tablet's `local_ai[0] = 1` when still 0 and clears it.
     pub wants_ritual_owner_release: bool,
+    /// Audit 4 c10596 — the Pal captor GoblinArcher's owner view
+    /// (`NPC.cs:57669-57676`: `Main.npc[(int)(0f - ai[3] - 1f)].Center.X`):
+    /// the pal's Centre X, stamped by the sim at the archer's own slot turn
+    /// from the STABLE uid encoded in `ai[3] = -(uid + 1)` (the
+    /// `ritual_owner_center_x` precedent). `None` = no living owner / not
+    /// stamped (the hold skips the face-the-owner arm).
+    pub captor_owner_center_x: Option<f32>,
     /// The style83 inline `HitEffect()` latch: the 437 dissolve's 9999 gore
     /// argument draws / the 438 orphan's 30-dust + 3-gore burst were
     /// consumed inline at the NPC's own AI turn (the C# runs `HitEffect()`
@@ -7740,6 +7770,7 @@ impl Npc {
             moon_parts_dead: false,
             moon_spawn_latch: false,
             moon_despawn_kill: false,
+            suppress_death_hit_effect: false,
             moon_dying: false,
             moon_core_phase: 0.0,
             wants_moon_sweep: 0,
@@ -7754,6 +7785,7 @@ impl Npc {
             wants_plantera_tentacles: 0,
             wants_plantera_spore: None,
             plantera_hook_anchor: None,
+            doom_anchor: None,
             wants_fishron_bubbles: Vec::new(),
             wants_fishron_trail: Vec::new(),
             wants_fishron_bolts: Vec::new(),
@@ -7999,6 +8031,7 @@ impl Npc {
             ritual_uids: [0; 4],
             ritual_owner_center_x: None,
             wants_ritual_owner_release: false,
+            captor_owner_center_x: None,
             hit_effect_inline_done: false,
             wants_transform_ai1: 0.0,
             // W4-f2 — `Entity.wetCount`/`lavaWet`/`honeyWet`/`shimmerWet`
@@ -14675,9 +14708,9 @@ impl Npc {
 
     /// `UpdateNPC_BloodMoonTransformations` + `AttemptToConvertNPCToEvil`
     /// (`NPC.cs:91911-91963`). On a blood moon the live critters convert in
-    /// place to their corrupt/crimson twin; the transform keeps the value
-    /// (the port's `value` is derived from the kind, and these critters are
-    /// all zero-value). I1-13.
+    /// place to their corrupt/crimson twin; `transform_to_kind` carries the
+    /// C# `value == 0f` snapshot/restore (`NPC.cs:82068`/`82082-82085`,
+    /// `:93177-93186`). I1-13.
     pub(crate) fn blood_moon_transform(&mut self, world: &World, player: &Player) {
         if !world.blood_moon {
             return;
@@ -14859,6 +14892,11 @@ impl Npc {
     /// the port's kind table. The value/knockback/visual halves are the
     /// wiring's full-Transform job (ANALYSIS).
     pub fn transform_to_kind(&mut self, world: &World, player: &Player, new_kind: NpcKind) {
+        // `NPC.cs:82068` — `bool flag = value == 0f;` is snapshotted BEFORE
+        // `SetDefaults(newType)` (`:82076`) and `value = 0f` restored after
+        // (`:82082-82085`); the blood-moon wrapper snapshots/restores the
+        // same pair around `AttemptToConvertNPCToEvil` (`:93177-93186`).
+        let keep_zero_value = self.value() == 0.0;
         // `:81090-81091` — the PRE-defaults life pair.
         let num = self.hp;
         let num2 = self.max_hp;
@@ -14897,8 +14935,7 @@ impl Npc {
         // zeroes the rotation. The aiStyle-75 pairs (390→382, 416→518)
         // are all non-catchable / non-behindTiles kinds with rotation 0
         // at the carrier-gone tick, so the refresh is a no-op for them.
-        self.friendly = new_kind.is_town_resident()
-            || new_kind == NpcKind::SleepingAngler
+        self.friendly = new_kind.is_friendly()
             || crate::bug_net::npc_catchable(new_kind.cs_id() as i32);
         self.catchable_immunity = if crate::bug_net::npc_catchable(new_kind.cs_id() as i32) {
             90
@@ -16858,12 +16895,14 @@ impl Npc {
             dust,
             dust_ctx,
             rng,
-            anchor: crate::npc_ai_style101::DoomAnchor {
-                active: self.ai[0] >= 0.0,
-                npc_type: 439,
-                life: 1,
-                life_max: 1,
-            },
+            anchor: self.doom_anchor.unwrap_or(
+                crate::npc_ai_style101::DoomAnchor {
+                    active: self.ai[0] >= 0.0,
+                    npc_type: 439,
+                    life: 1,
+                    life_max: 1,
+                },
+            ),
             net_mode: 0,
             damage,
         };
@@ -17744,7 +17783,7 @@ impl Npc {
         self.axis_band_integrate(world, out.no_tile_collide, self.kind.no_gravity());
     }
 
-    /// The `AI()` aiStyle-127 arm (`NPC.cs:42929-43024`), the Palworld Pals.
+    /// The `AI()` aiStyle-127 arm (`NPC.cs:43412-43512`), the Palworld Pals.
     fn axis_style127(
         &mut self,
         world: &World,
@@ -17772,6 +17811,12 @@ impl Npc {
         }
         if out.died {
             self.hp = 0;
+            // Audit 4 c10600-c10605: `out.hit_effect` is true only on the
+            // floor failure (`NPC.cs:43425`); the cheer expiry (`:43498-43500`)
+            // never calls HitEffect() — silence the death pass's burst.
+            if !out.hit_effect {
+                self.suppress_death_hit_effect = true;
+            }
         }
         if let Some((x, y, rgb)) = out.light {
             // `NPC.cs:43505` `Lighting.AddLight(Center, 0.5f, 0.3f, 0.1f)`: the
@@ -39090,6 +39135,64 @@ impl Npc {
         let (pcx, pcy) = player.center();
         let cx = self.x + w * 0.5;
         let cy = self.y + h * 0.5;
+        // Audit 4 c10596 — `NPC.cs:57648-57692` (the `AI_003_Fighters`
+        // type-111 head): a captor GoblinArcher (`ai[3] < 0`, the Pal
+        // 695/696 payload `-(owner uid + 1)`, `NPC.cs:43435`) holds at its
+        // owner and RETURNS before any walk/shoot logic.
+        if self.ai[3] < 0.0 {
+            // `:57652` — `TargetClosest(faceTarget: false)` (RNG-free).
+            let cand = crate::npc_target::session_candidate_for(player, self.kind);
+            crate::npc_target::target_closest(self, world, &[cand], false, 3, 0);
+            let dx = pcx - cx;
+            let dy = pcy - cy;
+            let dist = ((dx * dx + dy * dy) as f64).sqrt() as f32;
+            // `:57654-57659` — release on `justHit` or the player within
+            // 200 px (`Distance(Main.player[target].Center) < 200f`).
+            if self.just_hit || dist < 200.0 {
+                self.ai[3] = 0.0;
+                self.ai[0] = 0.0;
+                self.net_update = true;
+            }
+        }
+        if self.ai[3] < 0.0 {
+            // `:57660-57687` — the hold: `directionY = -1`, the X damp with
+            // the 0.1 zero-snap, face the owner (`Math.Sign(owner.Center.X -
+            // Center.X)`, `direction` only), the `ai[0]` 1000..1300 cycle,
+            // then RETURN.
+            self.direction_y = -1;
+            self.vx *= 0.93;
+            if (self.vx as f64) > -0.1 && (self.vx as f64) < 0.1 {
+                self.vx = 0.0;
+            }
+            if let Some(owner_cx) = self.captor_owner_center_x {
+                let delta = owner_cx - cx;
+                let dir = if delta > 0.0 {
+                    1
+                } else if delta < 0.0 {
+                    -1
+                } else {
+                    0
+                };
+                if dir != self.facing {
+                    self.vx = 0.0;
+                    self.facing = dir;
+                    self.net_update = true;
+                }
+            }
+            if self.ai[0] < 1000.0 {
+                self.ai[0] = 1000.0;
+            }
+            self.ai[0] += 1.0;
+            if self.ai[0] >= 1300.0 {
+                self.ai[0] = 1000.0;
+                self.net_update = true;
+            }
+            return;
+        }
+        // `:57688-57691` — the released archer clears the idle counter.
+        if self.ai[0] >= 1000.0 {
+            self.ai[0] = 0.0;
+        }
         // `NPC.cs:59776-59779`: the timer decrements EVERY tick, before the
         // `justHit` stagger and independent of the `ai[2]` fire state.
         if self.ai[1] > 0.0 {
@@ -39228,14 +39331,13 @@ impl Npc {
     /// The Goblin AI (`AI_003`'s walker family): the goblins chase the
     /// player and jump the obstacles (the same machine as the zombie).
     fn update_goblin(&mut self, world: &World, player: &mut Player) {
-        let (pcx, pcy) = player.center();
-        // S1-D-3: the ladder variant (the goblin rows: 26 num83 1.5,
-        // 27 cap-2, 28 num107 1 — `NPC.cs:57606`/`:57554`/`:58322`).
-        crate::npc_ai::walker_step_ladder(
+        // S1-D-3: the goblin rows (26 num83 1.5, 27 cap-2, 28 num107 1 —
+        // `NPC.cs:57606`/`:57554`/`:58322`) ride the shared AI_003 fighter
+        // core (head flip, TargetClosest, directionY, ladder + integration).
+        crate::npc_ai::walker_step_fighter(
             self,
             world,
-            pcx,
-            pcy,
+            player,
             crate::npc_ai::WalkerParams {
                 speed: 1.0,
                 jump: -6.0,
@@ -39244,7 +39346,6 @@ impl Npc {
             },
             GRAVITY,
             MAX_FALL,
-            player.dead,
         );
     }
 
@@ -43424,7 +43525,7 @@ mod tests {
                 center_x: npc.x - 8000.0,
                 center_y: npc.y + npc.size().1 * 0.5,
                 top_y: npc.y,
-                dead: false,
+                valid: true,
             };
             for _ in 0..600 {
                 crate::npc_ai::hover_step(&mut npc, &w, target, crate::npc_ai::HoverParams::HORNET);
@@ -45775,9 +45876,13 @@ mod tests {
         let e = crate::bestiary::entry_for_npc(NpcKind::Dryad, SlimeVariant::Blue);
         assert_eq!(e.net_id, 20);
         assert_eq!(e.credit_id, "Dryad");
-        // The arrival: the downedBoss1 gate (constants-off in the port).
-        assert!(!crate::spawner::spawn_allowed_dryad(false));
-        assert!(crate::spawner::spawn_allowed_dryad(true));
+        // The arrival: `(infectedSeed || downedBoss1 || downedBoss2 ||
+        // downedBoss3)` (`Main.cs:67657-67660`; constants-off in the port).
+        assert!(!crate::spawner::spawn_allowed_dryad(false, false, false, false));
+        assert!(crate::spawner::spawn_allowed_dryad(true, false, false, false));
+        assert!(crate::spawner::spawn_allowed_dryad(false, true, false, false));
+        assert!(crate::spawner::spawn_allowed_dryad(false, false, true, false));
+        assert!(crate::spawner::spawn_allowed_dryad(false, false, false, true));
     }
 
     #[test]
@@ -48841,8 +48946,8 @@ mod tests {
         let mut gaps = Vec::new();
         for kind in roster {
             match kind.ai_style() {
-                // I2-2: every aiStyle-5 kind has an arm (Corruptor is the
-                // explicit data-only no-op, not Unhandled).
+                // I2-2: every aiStyle-5 kind has an arm (the Corruptor runs
+                // the Hover arm with HoverParams::CORRUPTOR, not Unhandled).
                 5 if style5_arm(kind) == Style5Arm::Unhandled => gaps.push((kind, 5u8)),
                 // I2-1: style 9 is unguarded — the family body owns the
                 // Vile Spits (112/666) inline.

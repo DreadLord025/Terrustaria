@@ -1222,69 +1222,48 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     splash_water_style,
                 );
             }
-            // W4-g15 — `DespawnIfMeetingConditions` (`WorldItem.cs:423`,
-            // `:639-679`): the fallen-star daytime burn / the 4143 expiry /
-            // the 3822 DD2 despawn, AFTER MoveInWorld and BEFORE the visual
+            // W4-g15 — `DespawnIfMeetingConditions` (`WorldItem.cs:432`,
+            // `:650-690`): the fallen-star daytime burn / the 4143 expiry /
+            // the 3822 DD2 despawn, AFTER CheckInWorld and BEFORE the visual
             // effects. A fired burn airs the drop out (`TurnToAirAndSync`).
             // The whole method early-returns for a drop reserved for another
-            // peer (`:641-644`), so the reservation gate shares the
+            // peer (`:652-655`), so the reservation gate shares the
             // lava/combine policy (`reserved_elsewhere`).
             if !was_grabbed {
-                // `WorldItem.cs:418-421` — `if (base.lavaWet) this.CheckLavaDeath()`
+                // `WorldItem.cs:427-430` — `if (base.lavaWet) this.CheckLavaDeath()`
                 // runs AFTER MoveInWorld (the full-box `lava_wet` latch set by
                 // the probe) and BEFORE CheckInWorld / DespawnIfMeetingConditions.
-                // The check itself gates on the reservation and air (`:683-685`).
+                // The check itself gates on the reservation and air (`:694-697`).
                 if drop.lava_wet && !reserved_elsewhere {
                     if drop.kind == 267 {
-                        // `:681-697` — `VoodooDollLavaDeath` (the resolve rides
+                        // `:698-702` — `VoodooDollLavaDeath` (the resolve rides
                         // the post-tick pass — the closure holds the items borrow).
                         voodoo = Some((drop.center(), drop.count));
                         items.swap_remove(i);
                         continue;
                     }
-                    // `:688-698`: the `rare 0/-1` drops burn unless the item
-                    // rides `ItemID.Sets.IsLavaImmuneRegardlessOfRarity`.
+                    // `:703-707`: `inner.rare` (the PREFIX-shifted rarity,
+                    // `Item.Prefix`, `Item.cs:587-613`) 0/-1 drops burn unless
+                    // the item rides `ItemID.Sets.IsLavaImmuneRegardlessOfRarity`.
                     let lava_immune = LAVA_IMMUNE.contains(&drop.kind);
-                    let rare = registry::get(drop.kind).map(|d| d.rare).unwrap_or(0);
+                    let rare = crate::prefix::prefixed_stats(drop.kind, drop.prefix)
+                        .map_or(0, |s| s.rare);
                     if (rare == 0 || rare == -1) && !lava_immune {
                         // `TurnToAirAndSync` — the drop vanishes.
                         items.swap_remove(i);
                         continue;
                     }
                 }
-                let burned = if reserved_elsewhere {
-                    // `WorldItem.cs:641-644` — reserved for another player:
-                    // the burns are skipped (the drop stays for its owner).
-                    false
-                } else {
-                    let mut s = crate::item_dust::DustSink {
-                        rng: app.rngs.stream(crate::app::RngKey::UpdateItems),
-                        dust: &mut app.dust,
-                        world,
-                        ctx: &dust_ctx,
-                        audio: &mut *audio,
-                    };
-                    // The C#'s three independent `if`s (`:645`/`:657`/`:665`);
-                    // the kinds are mutually exclusive, so at most one fires.
-                    let a = crate::item_dust::fallen_star_burn(&mut s, &drop, day_time, remix_world, was_grabbed);
-                    let b = crate::item_dust::mana_cloak_star_expiry(&mut s, &drop);
-                    let c = crate::item_dust::dd2_energy_despawn(&mut s, &drop, dd2_ongoing);
-                    a || b || c
-                };
-                if burned {
-                    items.swap_remove(i);
-                    continue;
-                }
-            // W4-g15 lane 5 — `CheckInWorld` (`WorldItem.cs:422`, `:573-588`):
-            // a drop whose position leaves the world (20-tile fluff) is
-            // recovered to the spawn if it is a `RecoverableImportantItem`
-            // (the boss bags, `ItemID.cs:1386` — the same 21-row set as
-            // `BossBag`), else aired out. The C# runs it AFTER CheckLavaDeath
-            // and BEFORE DespawnIfMeetingConditions; the port keeps it after
-            // the despawn burns (the kinds are disjoint — a boss bag never
-            // burns — so the order is observationally identical). The recover
-            // target is the world spawn in SP (`Main.LocalPlayer.SpawnX < 0`
-            // when no bed is set; the port's `bed_spawn` is the override).
+                // W4-g15 lane 5 — `CheckInWorld` (`WorldItem.cs:431`, `:582-598`):
+                // a drop whose position leaves the world (20-tile fluff) is
+                // recovered to the spawn if it is a `RecoverableImportantItem`
+                // (the boss bags, `ItemID.cs:1386` — the same 21-row set as
+                // `BossBag`), else aired out (`TurnToAir` sets type = 0, so the
+                // later `DespawnIfMeetingConditions` tests are false). C# order:
+                // CheckLavaDeath -> CheckInWorld -> DespawnIfMeetingConditions.
+                // The recover target is the world spawn in SP
+                // (`Main.LocalPlayer.SpawnX < 0` when no bed is set; the port's
+                // `bed_spawn` is the override).
                 let ptx = (drop.pos.x as i32) >> 4;
                 let pty = (drop.pos.y as i32) >> 4;
                 let fluff = 20;
@@ -1294,7 +1273,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     && pty < world.height - fluff;
                 if !in_world {
                     if crate::entity_lights::BOSS_BAG.contains(&drop.kind) {
-                        // `:579` — the recover: `Center = spawn.ToWorldCoordinates()`
+                        // `:586-590` — the recover: `Center = spawn.ToWorldCoordinates()`
                         // (the +8/+8 cell centre), `velocity = Zero`. The SP
                         // target is the world spawn; a validated bed overrides.
                         let (sx, sy) = match world.bed_spawn {
@@ -1311,10 +1290,33 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                         drop.pos = Vec2::new(cx - crate::item::SIZE * 0.5, cy - crate::item::SIZE * 0.5);
                         drop.vel = Vec2::ZERO;
                     } else {
-                        // `:584` — `TurnToAir`.
+                        // `:594` — `TurnToAir`.
                         items.swap_remove(i);
                         continue;
                     }
+                }
+                let burned = if reserved_elsewhere {
+                    // `WorldItem.cs:652-655` — reserved for another player:
+                    // the burns are skipped (the drop stays for its owner).
+                    false
+                } else {
+                    let mut s = crate::item_dust::DustSink {
+                        rng: app.rngs.stream(crate::app::RngKey::UpdateItems),
+                        dust: &mut app.dust,
+                        world,
+                        ctx: &dust_ctx,
+                        audio: &mut *audio,
+                    };
+                    // The C#'s three independent `if`s (`:656`/`:668`/`:676`);
+                    // the kinds are mutually exclusive, so at most one fires.
+                    let a = crate::item_dust::fallen_star_burn(&mut s, &drop, day_time, remix_world, was_grabbed);
+                    let b = crate::item_dust::mana_cloak_star_expiry(&mut s, &drop);
+                    let c = crate::item_dust::dd2_energy_despawn(&mut s, &drop, dd2_ongoing);
+                    a || b || c
+                };
+                if burned {
+                    items.swap_remove(i);
+                    continue;
                 }
             }
             // S1-E-5 — `WorldItem.UpdateItem_VisualEffects`'s rand/essScale

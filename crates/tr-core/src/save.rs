@@ -5547,4 +5547,19 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn c28724_oversized_seed_text_is_rejected_on_save() {
+        // `read_flags_v23` only consumes an appended seed text of <= 1 MiB
+        // filling the space before the footer; the writer must reject the same
+        // domain instead of emitting a seed that would be silently dropped.
+        let mut w = World::new("Test".into(), 32, 32);
+        w.set_seed_text("x".repeat((1 << 20) + 1));
+        let mut buf = Vec::new();
+        let err = write_world(&mut buf, &w, &WorldSide::default()).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("seed text length"),
+            "unexpected error: {err:#}"
+        );
+    }
 }

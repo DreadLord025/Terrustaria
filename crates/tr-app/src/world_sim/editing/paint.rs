@@ -10,8 +10,8 @@
 //! The tools consume a PAINT/COATING item from the inventory (the
 //! `FindPaintOrCoating` pick, `Player.cs:41927-41944`), never the tool itself.
 //! The world writes are the core's `edit::paint_tile` / `paint_wall` /
-//! `paint_coat_tile` / `paint_coat_wall` (`WorldGen.cs:44110-44252`); the dust
-//! (`paintEffect` / `paintCoatEffect`, `:44064-44108`) and the 63/64
+//! `paint_coat_tile` / `paint_coat_wall` (`WorldGen.cs:44548-44690`); the dust
+//! (`paintEffect` / `paintCoatEffect`, `:44502-44546`) and the 63/64
 //! broadcasts ride the app-side wrappers here (the broadcast through the
 //! port's `request_edit` kinds 4..7, the `apply_edit` stand-in for
 //! `MessageBuffer.cs:2909-2948`). The cursor item-icon

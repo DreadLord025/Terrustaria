@@ -600,7 +600,7 @@ pub fn actuation_square_frame(
     // support-less torch with a full `KillTile`; its `KillTile_DropItems` item
     // must not be lost. The `TorchKill`s ride back as `ObjectDrop`s (the app
     // resolves `registry::object_drop(4, frame_y / 22)` -> the style torch).
-    for tk in after_edit_with(world, x, y, false) {
+    for tk in after_edit_3x3(world, x, y) {
         kill.object_drops.push(ObjectDrop {
             tile_kind: tk.kind,
             x: tk.x,
@@ -710,7 +710,7 @@ pub fn actuation_square_frame_3x3(
     // [`actuation_square_frame`]: the `TorchKill`s ride back as `ObjectDrop`s
     // (the app resolves `registry::object_drop(4, frame_y / 22)` -> the style
     // torch).
-    for tk in super::after_edit_3x3(world, x, y) {
+    for tk in after_edit_3x3(world, x, y) {
         kill.object_drops.push(ObjectDrop {
             tile_kind: tk.kind,
             x: tk.x,
@@ -751,7 +751,7 @@ pub fn square_tile_frame_record(
     // support-less torch with a full `KillTile`; its `KillTile_DropItems`
     // item must not be lost, so the removed cells ride `cell_kills` (the
     // `kill_tile_cascading` fold, a18-e4-1).
-    for tk in after_edit(world, x, y) {
+    for tk in after_edit_3x3_with(world, x, y, true) {
         kill.cell_kills.push(CellKillEvent {
             x: tk.x,
             y: tk.y,
@@ -787,6 +787,14 @@ fn kill_tile_cascading(
         return None;
     }
     let kind = head.kind;
+    // `:64165-64173` — `CheckTileBreakability` gates EVERY `KillTile` (the
+    // nested 57/481 cascade calls included): `2` is the silent refusal,
+    // `1` turns the hit into the fail tick (`fail = true`, handled after the
+    // 470/475 survival gate below, `:64338-64365`).
+    let breakability = check_tile_breakability(world, x, y);
+    if breakability == 2 {
+        return None;
+    }
     // `:64190-64233` - the armour mannequin/womannequin stored piece. The
     // C# arm runs before the TE arms and does NOT return (the tile still
     // breaks); the item id is resolved app-side from the armour slot.
@@ -827,6 +835,60 @@ fn kill_tile_cascading(
             survived_before_dust: matches!(kind, 470 | 475),
             ..Default::default()
         });
+    }
+    // `:64338-64365` — the `fail` branch (`CheckTileBreakability == 1`, or a
+    // caller's `fail: true`): the hit cell is NOT removed. The grass/moss
+    // kinds convert in place (2/23/109/199/477/492 → 0, 633 → 57,
+    // 60/661/662/70 → 59, moss → 1, moss brick → 38), then
+    // `SquareTileFrame(i, j)` runs and the hit returns. The C# `ShakeTree`
+    // arm (`:64340-64343`, `IsShakeable` types) is unreachable through this
+    // gate: the only `num == 1` kinds are the locked door 10 and the boulders
+    // (`:63038-63048`), none of them shakeable.
+    if breakability == 1 {
+        let converted = if matches!(kind, 2 | 23 | 109 | 199 | 477 | 492) {
+            0
+        } else if kind == 633 {
+            57
+        } else if matches!(kind, 60 | 661 | 662 | 70) {
+            59
+        } else if td::TILE_MOSS.has(kind) {
+            1
+        } else if td::SET_TILE_MOSS_BRICK.has(kind) {
+            38
+        } else {
+            kind
+        };
+        if converted != kind {
+            if let Some(t) = world.tile_mut(x, y) {
+                t.kind = converted;
+            }
+            touch(world, x, y);
+        }
+        let mut kill = TileKill {
+            kind,
+            survived: true,
+            // 470/475 return before the dust (`ShouldTileSurvive | fail`).
+            survived_before_dust: matches!(kind, 470 | 475),
+            ..Default::default()
+        };
+        if let Some(m) = mannequin {
+            kill.mannequin_drops.push(m);
+        }
+        if let Some(drop) = weapons_rack {
+            kill.object_drops.push(drop);
+        }
+        // `:64364` — `SquareTileFrame(i, j)` (3×3, `resetFrame: true`).
+        square_tile_frame(world, x, y, destroy_object, &mut kill, rng, chest_holds_items, true);
+        for tk in after_edit_3x3_with(world, x, y, true) {
+            kill.cell_kills.push(CellKillEvent {
+                x: tk.x,
+                y: tk.y,
+                kind: tk.kind,
+                frame_x: tk.frame_x,
+                frame_y: tk.frame_y,
+            });
+        }
+        return Some(kill);
     }
     // The tree drop record is read BEFORE the cell is cleared: the C# drops
     // the wood while the tile is still active (`KillTile_DropItems` at
@@ -903,20 +965,14 @@ fn kill_tile_cascading(
             }
         }
     }
-    // `:64514-64519` — the C# clears the hit cell AFTER the 57 chain (the
-    // 481-483 chain below still runs post-clear in the port: a recorded
-    // deviation). A nested thorn kill may already have cleared this cell; the
-    // records above still stand, so a missing tile is not an error.
-    if let Some(k) = remove_tile(world, x, y) {
-        kill.kind = k;
-        if let Some(drop) = anchor_teardown(world, x, y, k, &head) {
-            kill.object_drops.push(drop);
-        }
-    }
-    // `:63789-63851` - the cracked dungeon bricks 481-483 chain: 8 neighbours,
+    // `:64418-64480` — the cracked dungeon bricks 481-483 chain runs BEFORE
+    // the hit cell's clear (`:64514`), exactly like the C#: a triggered
+    // neighbour deactivates the SOURCE cell first (`:64460`
+    // `tile.active(false)`) while keeping its kind/frames until the clear.
     // `num15 = 6` (halved to 3 for the above arm), the draw only for an
-    // active neighbour, then the 481-483 range gate. The hit cell's own debris
-    // projectile is `type - 481 + 736`.
+    // active neighbour, then the 481-483 range gate. The hit cell's own
+    // debris projectile is `type - 481 + 736`.
+    let mut source_deactivated = false;
     if (481..=483).contains(&kind) {
         for (idx, (dx, dy)) in [
             (-1, 0),
@@ -940,6 +996,14 @@ fn kill_tile_cascading(
             }
             let max_value = if idx == 2 { 3 } else { 6 };
             if rng.next_range(0, max_value) == 0 && (481..=483).contains(&neighbour.kind) {
+                // `:64460` — only the SOURCE is deactivated before the nested
+                // `KillTile`; its kind/frames stay until the clear below
+                // (`:64514-64518`/`:64546`).
+                if let Some(t) = world.tile_mut(x, y) {
+                    t.flags &= !FLAG_ACTIVE;
+                }
+                touch(world, x, y);
+                source_deactivated = true;
                 if let Some(inner) =
                     kill_tile_cascading(world, nx, ny, true, destroy_object, rng, chest_holds_items)
                 {
@@ -948,6 +1012,33 @@ fn kill_tile_cascading(
             }
         }
         kill.brick_debris.push((x, y, kind - 481 + 736));
+    }
+    // `:64580` — `KillTile_DropItems` skips the source drop when
+    // `getGoodWorld` and the source tile is inactive: the `:64460`
+    // deactivation suppresses THIS cell's drop under For the Worthy only.
+    if source_deactivated && good_world {
+        kill.suppress_cell_drop = true;
+    }
+    // `:64514-64519` — the C# clears the hit cell AFTER both chains. A nested
+    // 57/481 kill may already have cleared this cell; the records above still
+    // stand, so a missing tile is not an error. When the 481 chain
+    // deactivated the source (`:64460`) the clear still runs: `remove_tile`
+    // refuses an inactive cell, so call the clear directly while the source
+    // still carries its kind/frames.
+    let cleared = if source_deactivated
+        && world
+            .tile(x, y)
+            .is_some_and(|t| !t.active() && t.kind == kind)
+    {
+        clear_tile_cell(world, x, y)
+    } else {
+        remove_tile(world, x, y)
+    };
+    if let Some(k) = cleared {
+        kill.kind = k;
+        if let Some(drop) = anchor_teardown(world, x, y, k, &head) {
+            kill.object_drops.push(drop);
+        }
     }
     // `:63856-63859` - a cobweb (51) in front of a dungeon wall (62) drops
     // its item in only one of four breaks (`genRand.Next(4) != 0` sets the
@@ -1002,7 +1093,7 @@ fn kill_tile_cascading(
     // torches fall (`reframe_area` = the non-object arm of `TileFrame`).
     // ED-06: the removed torches are recorded so the app spawns their
     // `KillTile_DropItems` item instead of silently losing it.
-    for tk in after_edit(world, x, y) {
+    for tk in after_edit_3x3_with(world, x, y, true) {
         kill.cell_kills.push(CellKillEvent {
             x: tk.x,
             y: tk.y,
@@ -1182,6 +1273,7 @@ fn weapons_rack_334_break(world: &mut World, head: &Tile, x: i32, y: i32) -> Opt
         x,
         y,
         item: Some(item),
+        prefix: Some(prefix),
     })
 }
 
@@ -2075,10 +2167,24 @@ fn square_tile_frame_ordered(
             // live. The draw runs inline on the active stream (same position
             // as C#); the spawn request rides `kill.ghost_summons`.
             if cell_kind == 85 && plan.drop.is_some_and(|d| d.tile_kind == 85) {
-                let num13 = match world.game_mode {
+                // c27581 — `Main.Difficulty` (`Main.cs:2702-2726`): GameMode
+                // 1 = Expert, 2 = Master (`GameDifficultyLevel` 2/3), then
+                // `if (getGoodWorld) num++` (`:2721-2724`, `FOR_THE_WORTHY`).
+                // `_gameModeDifficultyOverride` (Journey) stays unmodelled.
+                let mut difficulty_level = match world.game_mode {
+                    1 => 1,
                     2 => 2,
-                    1 => 4,
-                    _ => 8,
+                    _ => 0,
+                };
+                if world.seeds.contains(crate::seeds::SeedFlags::FOR_THE_WORTHY) {
+                    difficulty_level += 1;
+                }
+                let num13 = if difficulty_level >= 2 {
+                    2
+                } else if difficulty_level >= 1 {
+                    4
+                } else {
+                    8
                 };
                 if num13 > 0 && rng.next_range(0, num13) == 0 {
                     kill.ghost_summons.push((cx, cy));
@@ -2134,7 +2240,7 @@ fn square_tile_frame_ordered(
         if let Some(((rx0, ry0), (rx1, ry1))) = plan.ring {
             // The guard restores the depth on drop (panic included — B9).
             if let Some(_depth) = enter_depth(&RING_DEPTH, 8) {
-                if matches!(cell_kind, 16 | 18 | 29 | 103 | 134 | 462 | 649) {
+                if matches!(cell_kind, 16 | 18 | 29 | 103 | 134 | 185 | 462 | 649) {
                     // `Check2x1` closes with `SquareTileFrame(num, y);
                     // SquareTileFrame(num + 1, y)` (`WorldGen.cs:47827-47828`)
                     // — two 3x3 square frames on the object's two cells, not a
@@ -2189,14 +2295,17 @@ fn square_tile_frame_ordered(
 /// `WorldGen.cs:88009-88010` (`destroyObject = true; DropDoorItem(i, j,
 /// num4);`) ahead of the six-cell `KillTile` loop (`:88011-88021`); the
 /// jungle 236/702 branch spawns its Life Fruit 1291 at `:48493-48500` before
-/// `destroyObject = true` and the 2x2 loop (`:48502-48517`). `CheckDoorClosed`
-/// drops AFTER its loop (`:88091-88104`), like `Check2x1`/`Check3x2`.
-///
-/// c2999 cross-file remainder: the app's `break_drop_events_with`
-/// (`world_sim/editing.rs`) drains `cell_kills` before `object_drops`, so the
-/// record order fixed here is not yet reflected by the app spawn order.
-fn drop_precedes_cells(cell_kind: u16) -> bool {
-    matches!(cell_kind, 11 | 236 | 702)
+/// `destroyObject = true` and the 2x2 loop (`:48502-48517`); `Check3x1` (235)
+/// drops 1263 at `:49652-49656` before its 3-cell loop (`:49657-49667`);
+/// `CheckMan` (128) drops 498 at `:47029-47030` and `CheckWoman` (269) drops
+/// 1989 at `:47092-47093` ahead of their 2x3 loops; `CheckWeaponsRack` (334)
+/// drops 2699 at `:46908-46909` ahead of its 3x3 loop (`:46911-46922`).
+/// `CheckDoorClosed` drops AFTER its loop (`:88091-88104`), like
+/// `Check2x1`/`Check3x2`. The app's `break_drop_events_with`
+/// (`world_sim/editing.rs`) drains the records flagged here before
+/// `cell_kills` (c27584).
+pub fn drop_precedes_cells(cell_kind: u16) -> bool {
+    matches!(cell_kind, 11 | 128 | 235 | 236 | 269 | 334 | 702)
 }
 
 /// Whether the cell's `Check*` routine carries the `WorldGen.destroyObject`
@@ -9760,7 +9869,10 @@ fn check_pile_2x1(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckP
         herb_event: None,
         pile_event,
         pigronata_event: None,
-        ring: None,
+        // c27583 — `CheckPile`'s `frameY == 18` arm routes to `Check2x1`
+        // (`WorldGen.cs:47353-47357`), whose tail re-frames both cells
+        // (`:47826-47828`): the same 2x1 ring as `check_2x1_generic`.
+        ring: Some(region_ring(&region)),
         bulb_summon: None,
         sound: None,
         cues: Vec::new(),
@@ -10069,7 +10181,7 @@ fn move_lily_pad(world: &mut World, x: i32, y: i32, dx: i32, dy: i32, rng: &mut 
     actuation_square_frame(world, dx, dy, rng);
 }
 
-/// Clears the active tile at `(x, y)` and keeps the wall and the liquid. The caller is
+/// Clears the tile at `(x, y)` and keeps the wall and the liquid. The caller is
 /// responsible for re-framing; `kill_tile` is the version that does it.
 pub(crate) fn remove_tile(world: &mut World, x: i32, y: i32) -> Option<u16> {
     let t = *world.tile(x, y)?;
@@ -10080,6 +10192,15 @@ pub(crate) fn remove_tile(world: &mut World, x: i32, y: i32) -> Option<u16> {
     if !t.active() {
         return None;
     }
+    clear_tile_cell(world, x, y)
+}
+
+/// The `WorldGen.KillTile` clear half (`:64514-64519`) without the active
+/// gate: the 481-483 chain's `:64460` deactivation keeps the source's
+/// kind/frames until the end of `KillTile`, and the final clear still runs.
+/// `remove_tile` is the active-gated entry (`:63529-63532`).
+fn clear_tile_cell(world: &mut World, x: i32, y: i32) -> Option<u16> {
+    let t = *world.tile(x, y)?;
     let kind = t.kind;
     let i = world.index(x, y);
     // `WorldGen.cs:64514-64519` — the clear calls `active(false)`,

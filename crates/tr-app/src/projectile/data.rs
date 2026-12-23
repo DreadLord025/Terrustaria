@@ -1050,8 +1050,8 @@ pub const FLAIL_KINDS: [u16; 10] = [
 pub const DRIPPLER_EXTRA_BALL: u16 = 928;
 pub const FLOWER_POW_PETAL: u16 = 248;
 pub const FLAIRON_BUBBLE: u16 = 405;
-/// The spear family (aiStyle 19 — `AI_019_Spears` `Projectile.cs:45857-46073`,
-/// S1-P-i06). Every row rides `DefaultToSpear()` (`:10720-10730`: aiStyle 19,
+/// The spear family (aiStyle 19 — `AI_019_Spears` `Projectile.cs:46679-46896`,
+/// S1-P-i06). Every row rides `DefaultToSpear()` (`:10776-10786`: aiStyle 19,
 /// friendly, `penetrate = -1`, `tileCollide = false`, drawLayer 7,
 /// `usesOwnerLight`, `ownerHitCheck`, melee); the per-kind `SetDefaults` rows
 /// set the boxes and scales. The ids are the verbatim `ProjectileID`
@@ -5063,7 +5063,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // (`:10727-10728`) stores (int)(4*0.8) = 3x3. The stock penetrate 1
             // (`:774`), tileCollide true (`:775`), timeLeft 3600 (`:787`).
             PINE_NEEDLE_HOSTILE => (3.0, 3.0, 1, 1, TIME_LEFT_DEFAULT, 0, true, false, false, (false, -2, false, -1, 0, 0.8)),
-            // `Projectile.cs:4361-4369` — the ornament (346): 18x18,
+            // `Projectile.cs:4395-4403` — the ornament (346): 18x18,
             // aiStyle 14, hostile, `penetrate = -1`, `timeLeft = 300`.
             ORNAMENT_HOSTILE => (18.0, 18.0, 14, -1, 300, 0, true, false, false, RESET_STATE),
             // `Projectile.cs:4378-4389` — the FrostWave (348): 48x48,
@@ -5178,13 +5178,14 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 (false, -2, false, -1, 255, 1.0),
             ),
-            // `MonkStaffT1` (`Projectile.cs:7366-7384`): 16x16, aiStyle 140,
+            // `MonkStaffT1` (`Projectile.cs:7410-7428`): 21x21 post-scale
+            // (16x16 x 1.35, `:10727-10728`), aiStyle 140,
             // friendly+melee, scale 1.35, penetrate -1, alpha 255,
             // tileCollide false, ignoreWater, the local-immunity 12 pair.
             // W4-d14.
             MONK_STAFF_T1 => (
-                16.0,
-                16.0,
+                21.0,
+                21.0,
                 140,
                 -1,
                 TIME_LEFT_DEFAULT,
@@ -5225,7 +5226,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 (false, -2, false, -1, 255, 1.0),
             ),
-            // Betsy's breath 687 (`Projectile.cs:7315-7324`): 30x30, aiStyle
+            // Betsy's breath 687 (`Projectile.cs:7359-7368`): 30x30, aiStyle
             // 136 (`AI_136_BetsyBreath` `:68789-68852`), alpha 255, penetrate
             // -1, hostile. The stock `tileCollide = true` (`:775`),
             // extraUpdates 0 and timeLeft 3600 (`:787`) stand — the arm
@@ -5243,7 +5244,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 (false, -2, false, -1, 255, 1.0),
             ),
-            // Betsy's fireball 686 (`Projectile.cs:7305-7314`): 30x30,
+            // Betsy's fireball 686 (`Projectile.cs:7349-7358`): 30x30,
             // aiStyle 1 (the slice-B `AI_001` ladder), alpha 255, penetrate
             // -1, hostile. The stock tileCollide/timeLeft/extraUpdates stand.
             // W4-d14 / f19 F5: the box was 22x22 and the alpha reset 0.
@@ -5274,12 +5275,12 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 (true, 10, false, -1, 255, 1.0),
             ),
-            // W4-d80 — the Sky Dragon's Fury shot (709, `Projectile.cs:7508-
-            // 7520`): 12x12, aiStyle 1, friendly, melee, alpha 255,
-            // ignoreWater, extraUpdates 1, scale 0.6.
+            // W4-d80 — the Sky Dragon's Fury shot (709, `Projectile.cs:7552-
+            // 7564`): 7x7 post-scale (12x12 x 0.6, `:10727-10728`), aiStyle 1,
+            // friendly, melee, alpha 255, ignoreWater, extraUpdates 1, scale 0.6.
             SKY_DRAGONS_FURY_SHOT => (
-                12.0,
-                12.0,
+                7.0,
+                7.0,
                 1,
                 1,
                 TIME_LEFT_DEFAULT,
@@ -7618,7 +7619,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // stock penetrate 1 / 3600 life.
 
             // The spear family (S1-P-i06, aiStyle 19 — `DefaultToSpear`
-            // `Projectile.cs:10720-10730`: friendly, `penetrate = -1`,
+            // `Projectile.cs:10776-10786`: friendly, `penetrate = -1`,
             // `tileCollide = false`, melee, `ownerHitCheck`, `usesOwnerLight`,
             // drawLayer 7). The stock `timeLeft = 3600` (`:787`),
             // `extraUpdates = 0`, NO local/idStatic immunity slice. The

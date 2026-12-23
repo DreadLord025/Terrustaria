@@ -1141,10 +1141,9 @@ impl Menu {
             // password and opens the host password screen
             // (`:50141-50148`).
             Item::new(crate::lang::menu(144), Act::Nav(Page::HostPassword)).at(70.0),
-            // Row 5 (`:50083`, `array4[5] = 70`): "Back" — vanilla returns
-            // to menuMode 6 (`:50149-50152`), the port returns to the
-            // multiplayer menu (plan deviation).
-            Item::new(crate::lang::menu(5), Act::Nav(Page::Multiplayer)).at(70.0),
+            // Row 5 (`:50083`, `array4[5] = 70`): "Back" — 11 + menuMode 6
+            // (`:50149-50152`, GoToWorldSelect / world select).
+            Item::new(crate::lang::menu(5), Act::Out(Action::OpenWorldSelect)).at(70.0),
         ]
     }
 

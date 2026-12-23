@@ -6212,7 +6212,7 @@ fn step_sword_shrines(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    // `WorldGen.cs:20976`: `!SecretSeed.Variations.noSurfaceNoSwordShrines`
+    // `WorldGen.cs:21146`: `!SecretSeed.Variations.noSurfaceNoSwordShrines`
     // (`noSurface && !errorWorld`, `:205-215`).
     if opts
         .micro_flags
@@ -6235,11 +6235,16 @@ fn step_sword_shrines(
         let rock_layer = gv.layers().rock_layer;
         (map.heights.clone(), rock_layer, (map.desert_start, map.desert_end))
     };
+    // `WorldGen.cs:21172,21175`: the candidate Y band reads
+    // `GenVars.worldSurface` (the final running column value
+    // `gv.world_surface_running`), not `Main.worldSurface`.
+    let gen_world_surface = gv.world_surface_running;
     mini_biomes::pass_sword_shrines_protected(
         world,
         &heights,
         rock_layer,
         desert,
+        gen_world_surface,
         &mut gv.protected_structures,
         &mut rng,
     );
@@ -7789,9 +7794,10 @@ fn step_wall_variety(
 /// on a fresh `pass_rng()` stream. The
 /// `Skyblock.denySomeGeneration` gate (`:16757`) rides the skyblock flag;
 /// the `errorWorld`/`noSurface` mana-crystal arm (`:16812`) rides the micro
-/// flags. The `DoErrorWorldShuffleBlocks` transform (`:16759`) is unported
-/// (the module note); the `NotTheBees()` call (`:16873-16876`) runs on the
-/// same pass stream before the crystal loop.
+/// flags. The pass head runs `DoErrorWorldShuffleBlocks` (`:16865-16867`, on
+/// the errorWorld micro flag), the For-the-Worthy `tileSolid[56] = false`
+/// window (`:16869-16872`, via the obsidian-non-solid NotTheBees variant) and
+/// `NotTheBees()` (`:16873-16876`) on the same pass stream before the loop.
 fn step_life_crystals(
     world: &mut World,
     gv: &mut GenVars,
@@ -7805,10 +7811,24 @@ fn step_life_crystals(
     }
     let layers = *gv.layers();
     let mut rng = streams.pass_rng();
-    // `WorldGen.cs:16873-16876`: `if (notTheBees) { NotTheBees(); }` at the
-    // head of the LifeCrystals pass, before the crystal loop; the transform
-    // self-gates on the seed flag and draws on this pass stream.
-    not_the_bees::not_the_bees(world, gv, &mut rng, opts);
+    // `WorldGen.cs:16865-16867`: `if (SecretSeed.errorWorld.Enabled) {
+    // SecretSeed.DoErrorWorldShuffleBlocks(); }` at the head of the pass,
+    // before the FTW toggle and NotTheBees.
+    if opts
+        .micro_flags
+        .contains(crate::seeds::MicroSeedFlags::ERROR_WORLD)
+    {
+        super::seed_tails::do_error_world_shuffle_blocks(world, &mut rng, opts.flags, opts.micro_flags);
+    }
+    // `WorldGen.cs:16869-16876`: `if (getGoodWorldGen) { Main.tileSolid[56] = false; }`
+    // then `if (notTheBees) { NotTheBees(); }` at the head of the
+    // LifeCrystals pass, before the crystal loop; the transform self-gates on
+    // the seed flag and draws on this pass stream.
+    if opts.flags.contains(crate::seeds::SeedFlags::FOR_THE_WORTHY) {
+        not_the_bees::not_the_bees_obsidian_non_solid(world, gv, &mut rng, opts);
+    } else {
+        not_the_bees::not_the_bees(world, gv, &mut rng, opts);
+    }
     let skyblock = opts.flags.contains(crate::seeds::SeedFlags::SKYBLOCK);
     let mana_arm = opts
         .micro_flags

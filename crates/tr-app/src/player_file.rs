@@ -3258,6 +3258,7 @@ pub fn rename_player_file(path: &Path, new_name: &str) -> Result<(), PlayerFileE
     std::fs::write(path, write_player_bytes(&file))?;
     Ok(())
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -141,6 +141,19 @@ pub(crate) fn draw_white(r: &mut SpriteRenderer, screen: Vec2, state: &SceneStat
     }
 }
 
+/// `Main.BlackFadeIn` (`Main.cs:562`, `:64124-64137`): the teleport black
+/// fade `Main.BlackFadeCameraTeleport` (`:64263`) arms at 255. Each drawn
+/// frame paints `Color(0, 0, 0, min(BlackFadeIn, 255))` over the whole screen
+/// and then runs `BlackFadeIn -= 25` (`:64135`).
+pub(crate) fn draw_black_fade(r: &mut SpriteRenderer, screen: Vec2, black_fade_in: &mut i32) {
+    if *black_fade_in > 0 {
+        let num = (*black_fade_in).min(255);
+        *black_fade_in -= 25;
+        // `new Color(0, 0, 0, num)` — premultiplied black at alpha `num / 255`.
+        r.push_fx_rect([0.0, 0.0], [screen.x, screen.y], [0.0, 0.0, 0.0, num as f32 / 255.0]);
+    }
+}
+
 /// `ScreenObstruction.Draw`'s integer rect (`ScreenObstruction.cs:53-57`)
 /// recovered from the caller's framebuffer-space `player_rect`:
 /// `getRect()` truncates the player's world position (`Player.cs:42518-42521`),

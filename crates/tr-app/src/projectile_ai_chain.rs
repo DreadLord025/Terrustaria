@@ -717,6 +717,25 @@ mod tests {
         World::new("t".into(), 512, 256)
     }
 
+    /// Scratch-stream wrapper: a throwaway UnifiedRandom + dust pool + frame
+    /// ctx for the witnesses that do not inspect the draw stream.
+    fn step(
+        p: &mut Projectile,
+        world: &mut World,
+        pl: Option<&Player>,
+        use_item: bool,
+        held: Option<u16>,
+        remix: bool,
+    ) -> ChainTick {
+        let mut rng = tr_core::UnifiedRandom::new(1);
+        let mut dust = DustPool::new();
+        let ctx = SpawnCtx {
+            screen_size: Vec2::new(world.width as f32 * 16.0, world.height as f32 * 16.0),
+            ..Default::default()
+        };
+        chain_step(p, world, pl, use_item, held, remix, &mut rng, 0, &mut dust, &ctx)
+    }
+
     #[test]
     fn the_chain_rows_match_set_defaults() {
         // `Projectile.cs:1072-1083` — the harpoon: 4x4, pen 3, alpha
@@ -759,18 +778,18 @@ mod tests {
         let mut p = chain(HARPOON);
         let mut pl = owner();
         pl.dead = true;
-        let t = chain_step(&mut p, &air_world(), Some(&pl), true, None, false);
+        let t = step(&mut p, &mut air_world(), Some(&pl), true, None, false);
         assert!(!p.active && p.time_left == 0);
         assert_eq!(t, ChainTick::default());
         // The 2000-px leash.
         let mut p = chain(HARPOON);
         let pl = owner();
         p.pos = Vec2::new(320.0 + 2100.0, 320.0);
-        chain_step(&mut p, &air_world(), Some(&pl), true, None, false);
+        step(&mut p, &mut air_world(), Some(&pl), true, None, false);
         assert!(!p.active);
         // The orphan guard.
         let mut p = chain(HARPOON);
-        chain_step(&mut p, &air_world(), None, true, None, false);
+        step(&mut p, &mut air_world(), None, true, None, false);
         assert!(!p.active);
     }
 
@@ -781,17 +800,17 @@ mod tests {
         let mut p = chain(BOXING_GLOVE);
         let pl = owner(); // centre (330, 341); the proj centre (330, 330)
         p.alpha = 255;
-        let t = chain_step(&mut p, &air_world(), Some(&pl), true, None, false);
+        let t = step(&mut p, &mut air_world(), Some(&pl), true, None, false);
         assert_eq!(t.dummy_item_time, Some(5));
         assert_eq!(t.facing, None, "alpha 255 keeps the facing");
         p.alpha = 0;
         p.pos = Vec2::new(400.0, 320.0); // centre right of the owner
-        let t = chain_step(&mut p, &air_world(), Some(&pl), true, None, false);
+        let t = step(&mut p, &mut air_world(), Some(&pl), true, None, false);
         assert_eq!(t.facing, Some(1));
         // The 481 skips the hold.
         let mut q = chain(CHAIN_GUILLOTINE);
         q.alpha = 0;
-        let t = chain_step(&mut q, &air_world(), Some(&pl), true, None, false);
+        let t = step(&mut q, &mut air_world(), Some(&pl), true, None, false);
         assert_eq!(t.dummy_item_time, None);
     }
 
@@ -800,12 +819,12 @@ mod tests {
         // `:24895-24905` — 1 outbound, 2 returning.
         let mut p = chain(CHAIN_GUILLOTINE);
         let pl = owner();
-        chain_step(&mut p, &air_world(), Some(&pl), true, None, false);
+        step(&mut p, &mut air_world(), Some(&pl), true, None, false);
         assert_eq!(p.extra_updates, 1);
         p.ai[0] = 1.0;
         // Park 200 px out so the return's <50 catch does not fire.
         p.pos = Vec2::new(330.0 + 200.0 - p.w * 0.5, 341.0 - p.h * 0.5);
-        chain_step(&mut p, &air_world(), Some(&pl), true, None, false);
+        step(&mut p, &mut air_world(), Some(&pl), true, None, false);
         assert_eq!(p.extra_updates, 2);
     }
 
@@ -822,7 +841,7 @@ mod tests {
         // spawn (centre (335, 335), 8 px from the owner) it stays outbound.
         p.vel = Vec2::ZERO;
         for tick in 1..=12 {
-            chain_step(&mut p, &air_world(), Some(&pl), true, None, false);
+            step(&mut p, &mut air_world(), Some(&pl), true, None, false);
             let expect = tick.min(8) as f32;
             assert_eq!(p.ai[1], expect, "tick {tick}");
             if tick > 5 {
@@ -843,12 +862,12 @@ mod tests {
         p.alpha = 0;
         // Hold the button so the release flip stays down; the distance
         // is 11 (< 1000) so no flip.
-        chain_step(&mut p, &air_world(), Some(&pl), true, None, false);
+        step(&mut p, &mut air_world(), Some(&pl), true, None, false);
         assert_eq!(p.ai[1], 17.0);
         assert!((p.vel.y - 0.6).abs() < 1e-6);
         assert!((p.vel.x - 9.95).abs() < 1e-4, "10 × 0.995");
         // The next tick keeps the cap.
-        chain_step(&mut p, &air_world(), Some(&pl), true, None, false);
+        step(&mut p, &mut air_world(), Some(&pl), true, None, false);
         assert_eq!(p.ai[1], 17.0);
         assert!((p.vel.y - 1.2).abs() < 1e-6);
     }
@@ -862,7 +881,7 @@ mod tests {
         p.alpha = 0;
         // Park 100 px out so the return's <50 catch does not fire.
         p.pos = Vec2::new(330.0 + 100.0 - p.w * 0.5, 341.0 - p.h * 0.5);
-        chain_step(&mut p, &air_world(), Some(&pl), false, None, false);
+        step(&mut p, &mut air_world(), Some(&pl), false, None, false);
         assert_eq!(p.ai[0], 1.0);
         assert!(!p.tile_collide, "the return flies through tiles (:25017)");
         assert!(p.active, "100 px out — the catch has not fired");
@@ -875,19 +894,19 @@ mod tests {
         let pl = owner(); // centre (330, 341)
         let mut p = chain(BOXING_GLOVE);
         p.pos = Vec2::new(330.0 + 210.0 - p.w * 0.5, 341.0 - p.h * 0.5);
-        chain_step(&mut p, &air_world(), Some(&pl), true, None, false);
+        step(&mut p, &mut air_world(), Some(&pl), true, None, false);
         assert_eq!(p.ai[0], 1.0, "the glove flips at 210 > 200");
         let mut q = chain(CHAIN_KNIFE);
         q.pos = Vec2::new(330.0 + 160.0 - q.w * 0.5, 341.0 - q.h * 0.5);
-        chain_step(&mut q, &air_world(), Some(&pl), true, None, false);
+        step(&mut q, &mut air_world(), Some(&pl), true, None, false);
         assert_eq!(q.ai[0], 1.0, "the knife flips at 160 > 150");
         let mut r = chain(CHAIN_KNIFE);
         r.pos = Vec2::new(330.0 + 160.0 - r.w * 0.5, 341.0 - r.h * 0.5);
-        chain_step(&mut r, &air_world(), Some(&pl), true, None, true);
+        step(&mut r, &mut air_world(), Some(&pl), true, None, true);
         assert_eq!(r.ai[0], 0.0, "remix widens the knife to 300");
         let mut s = chain(CHAIN_GUILLOTINE);
         s.pos = Vec2::new(330.0 + 530.0 - s.w * 0.5, 341.0 - s.h * 0.5);
-        chain_step(&mut s, &air_world(), Some(&pl), true, None, false);
+        step(&mut s, &mut air_world(), Some(&pl), true, None, false);
         assert_eq!(s.ai[0], 1.0, "the guillotine flips at 530 > 525");
     }
 
@@ -899,7 +918,7 @@ mod tests {
         p.ai[0] = 1.0;
         p.alpha = 0;
         p.pos = Vec2::new(330.0 + 100.0 - p.w * 0.5, 341.0 - p.h * 0.5);
-        chain_step(&mut p, &air_world(), Some(&pl), true, None, false);
+        step(&mut p, &mut air_world(), Some(&pl), true, None, false);
         assert!((p.vel.x + 20.0).abs() < 1e-4, "the seek points home at 20");
         assert!(p.vel.y.abs() < 1e-4);
         assert_eq!(p.sprite_direction, 1, "the return sprite inverts (:25042)");
@@ -907,14 +926,14 @@ mod tests {
         let mut q = chain(CHAIN_KNIFE);
         q.ai[0] = 1.0;
         q.pos = Vec2::new(330.0 + 30.0 - q.w * 0.5, 341.0 - q.h * 0.5);
-        chain_step(&mut q, &air_world(), Some(&pl), true, None, false);
+        step(&mut q, &mut air_world(), Some(&pl), true, None, false);
         assert!(!q.active && q.time_left == 0);
         // The fist seeks at 30.
         let mut f = chain(GOLEM_FIST);
         f.ai[0] = 1.0;
         f.local_ai[0] = -1.0; // skip the one-shot burst
         f.pos = Vec2::new(330.0 + 200.0 - f.w * 0.5, 341.0 - f.h * 0.5);
-        chain_step(&mut f, &air_world(), Some(&pl), true, None, false);
+        step(&mut f, &mut air_world(), Some(&pl), true, None, false);
         assert!((f.vel.x + 30.0).abs() < 1e-4);
     }
 
@@ -926,7 +945,7 @@ mod tests {
         let mut p = chain(GOLEM_FIST);
         p.ai[0] = 1.0;
         p.pos = Vec2::new(330.0 + 200.0 - p.w * 0.5, 341.0 - p.h * 0.5);
-        chain_step(&mut p, &air_world(), Some(&pl), true, None, false);
+        step(&mut p, &mut air_world(), Some(&pl), true, None, false);
         assert_eq!(p.local_ai[0], 200.0);
         // The cue rides the PRE-integration position (`:25014` plays
         // before UpdatePosition): spawn (515, 326), the seek moves −30.
@@ -936,7 +955,7 @@ mod tests {
         let mut q = chain(GOLEM_FIST);
         q.ai[0] = 1.0;
         q.pos = Vec2::new(330.0 + 100.0 - q.w * 0.5, 341.0 - q.h * 0.5);
-        chain_step(&mut q, &air_world(), Some(&pl), true, None, false);
+        step(&mut q, &mut air_world(), Some(&pl), true, None, false);
         assert_eq!(q.local_ai[0], -1.0);
         assert_eq!(q.wants_sound, None);
     }
@@ -957,7 +976,7 @@ mod tests {
         p.alpha = 0;
         p.pos = Vec2::new(330.0, 320.0); // the box steps into the wall
         p.vel = Vec2::new(10.0, 0.0);
-        chain_step(&mut p, &w, Some(&pl), true, None, false);
+        step(&mut p, &mut w, Some(&pl), true, None, false);
         assert_eq!(p.ai[0], 1.0);
         assert_eq!(p.vel.x, 0.0, "the blocked axis zeroes (TileCollision)");
         assert_eq!(p.wants_sound, Some((0, 0, p.pos.x, p.pos.y, 0.0, 1.0)));
@@ -967,7 +986,7 @@ mod tests {
         h.alpha = 0;
         h.pos = Vec2::new(346.0, 320.0);
         h.vel = Vec2::new(10.0, 3.0);
-        chain_step(&mut h, &w, Some(&pl), true, None, false);
+        step(&mut h, &mut w, Some(&pl), true, None, false);
         assert_eq!(h.vel, Vec2::ZERO);
         assert_eq!(h.ai[0], 1.0);
     }
@@ -978,19 +997,19 @@ mod tests {
         let pl = owner();
         let mut p = chain(CHAIN_KNIFE);
         p.alpha = 255;
-        let t = chain_step(&mut p, &air_world(), Some(&pl), true, Some(CHAIN_KNIFE), false);
+        let t = step(&mut p, &mut air_world(), Some(&pl), true, Some(CHAIN_KNIFE), false);
         assert_eq!(t.item_rotation, None, "the spawn alpha gates the aim");
         p.alpha = 0;
-        let t = chain_step(&mut p, &air_world(), Some(&pl), true, Some(999), false);
+        let t = step(&mut p, &mut air_world(), Some(&pl), true, Some(999), false);
         assert_eq!(t.item_rotation, None, "the held shoot must match");
-        let t = chain_step(&mut p, &air_world(), Some(&pl), true, Some(CHAIN_KNIFE), false);
+        let t = step(&mut p, &mut air_world(), Some(&pl), true, Some(CHAIN_KNIFE), false);
         assert!(t.item_rotation.is_some(), "the matching held item aims");
         // The harpoon's 50-px dead zone: the proj centre (322, 322) is
         // |dx|+|dy| = 8+19 = 27 px (Manhattan) from the owner centre
         // (330, 341) — inside the 50-px zone, so no aim while outbound.
         let mut h = chain(HARPOON);
         h.alpha = 0;
-        let t = chain_step(&mut h, &air_world(), Some(&pl), true, Some(HARPOON), false);
+        let t = step(&mut h, &mut air_world(), Some(&pl), true, Some(HARPOON), false);
         assert_eq!(t.item_rotation, None, "|x|+|y| = 27 ≤ 50");
     }
 
@@ -1001,20 +1020,20 @@ mod tests {
         let mut p = chain(CHAIN_KNIFE);
         p.alpha = 0;
         p.vel = Vec2::new(-10.0, 0.0);
-        chain_step(&mut p, &air_world(), Some(&pl), true, None, false);
+        step(&mut p, &mut air_world(), Some(&pl), true, None, false);
         assert_eq!(p.direction, -1, "outbound follows the X sign");
         p.ai[0] = 1.0;
         p.local_ai[0] = -1.0;
         p.pos = Vec2::new(330.0 + 200.0 - p.w * 0.5, 341.0 - p.h * 0.5);
         p.direction = -1;
-        chain_step(&mut p, &air_world(), Some(&pl), true, None, false);
+        step(&mut p, &mut air_world(), Some(&pl), true, None, false);
         // The return seek points LEFT (vel.x < 0) but the direction
         // stays frozen at its pre-return value.
         assert!(p.vel.x < 0.0);
         assert_eq!(p.direction, -1);
         p.direction = 1;
         p.pos = Vec2::new(330.0 + 200.0 - p.w * 0.5, 341.0 - p.h * 0.5);
-        chain_step(&mut p, &air_world(), Some(&pl), true, None, false);
+        step(&mut p, &mut air_world(), Some(&pl), true, None, false);
         assert_eq!(p.direction, 1, "the return never flips the direction");
     }
 

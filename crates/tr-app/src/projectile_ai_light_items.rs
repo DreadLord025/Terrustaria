@@ -1735,7 +1735,7 @@ mod tests {
         p.vel = Vec2::ZERO;
         let mut helper = crate::spelunker_helper::SpelunkerProjectileHelper::default();
         let mut out = Vec::new();
-        let mut rng = SpotRng { draws: vec![0], pos: 0, ranges: vec![] };
+        let mut rng = SpotRng { draws: vec![0; 7], pos: 0, ranges: vec![] };
         for _ in 0..9 {
             let spot = SpelunkerSpot {
                 helper: &mut helper,
@@ -1757,7 +1757,19 @@ mod tests {
         };
         glowstick_head_inner(&mut p, &w, Some(spot), &mut rng);
         assert_eq!(p.local_ai[0], 0.0, "the counter wrapped");
-        assert_eq!(rng.ranges, vec![(0, 4)], "ONE Next(4) for the new ore");
+        assert_eq!(
+            rng.ranges,
+            vec![
+                (0, 4),
+                (0, 12),
+                (0, 12),
+                (-20, 21),
+                (-20, 21),
+                (0, 3),
+                (-20, 21)
+            ],
+            "the Next(4) gate + the six inline NewDust draws"
+        );
         assert_eq!(out.len(), 1, "the 0-roll spawned the 204 request");
         assert_eq!(out[0].dust_type, 204);
         assert_eq!(out[0].fade_in, 0.75);
@@ -1812,7 +1824,7 @@ mod tests {
         p.local_ai[1] = 30.0;
         let mut helper = crate::spelunker_helper::SpelunkerProjectileHelper::default();
         let mut out = Vec::new();
-        let mut rng = SpotRng { draws: vec![0], pos: 0, ranges: vec![] };
+        let mut rng = SpotRng { draws: vec![0; 7], pos: 0, ranges: vec![] };
         let spot = SpelunkerSpot {
             helper: &mut helper,
             player_center: Some(Vec2::new(40.0 * 16.0, 40.0 * 16.0)),
@@ -1822,7 +1834,7 @@ mod tests {
         };
         flare_step_with_spot(&mut p, &mut w, &mut rng, Some(spot));
         assert_eq!(p.local_ai[0], 1.0, "the flare stays stuck on the stone");
-        assert_eq!(rng.pos, 1, "the first stuck tick scans");
+        assert_eq!(rng.pos, 7, "the first stuck tick scans (gate + six dust draws)");
         assert_eq!(out.len(), 1);
         assert_eq!(p.damage, 0, "the stuck arm zeroes the damage");
         // The second stuck tick: the SAME centre is deduped — no rolls.
@@ -1834,7 +1846,7 @@ mod tests {
             out: &mut out,
         };
         flare_step_with_spot(&mut p, &mut w, &mut rng, Some(spot));
-        assert_eq!(rng.pos, 1, "the repeat position rolls nothing");
+        assert_eq!(rng.pos, 7, "the repeat position rolls nothing");
         assert_eq!(out.len(), 1);
     }
 

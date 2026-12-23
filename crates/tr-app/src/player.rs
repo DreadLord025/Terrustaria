@@ -2407,6 +2407,13 @@ pub struct Player {
     /// producer yet, so the flag stays −1 in play (SP-inert); the two open
     /// guards and the lock/clear seam are ported for when it lands. W4-g56.
     pub disable_void_bag: i32,
+    /// `Player.inventoryChestStack` (`Player.cs:1562`, `new bool[59]`): the
+    /// per-slot in-flight lock `LockNetSlot`'s inventory arm sets
+    /// (`Player.cs:23300`) before the quick-stack `5`/`85` pair. `IsStackingItems`
+    /// (`:23272-23290`) keeps the inventory locked while a flagged slot still
+    /// holds a non-air item (a stale flag on an empty slot clears itself), and
+    /// the server slot-5 self echo clears it (`MessageBuffer.cs:470-473`).
+    pub inventory_chest_stack: [bool; 59],
     /// `bank4.item[i].favorited` (`Player.cs:55495`'s per-slot bools) —
     /// the void vault is the one bank whose slots CAN favorite
     /// (`ItemSlot.canFavoriteAt[32]`, `ItemSlot.cs:386-394`); the
@@ -4463,6 +4470,11 @@ pub struct Player {
     /// the Last Prism holder's keep-alive (`registry::item(channel_item)`,
     /// `Projectile.cs:66540-66546`); 0 = no item.
     pub channel_item: u16,
+    /// The held channel item's prefix (`ItemSlot.prefix`) — the C# reads the
+    /// PREFIXED `inventory[selectedItem]` (damage / mana / shootSpeed carry the
+    /// prefix, `Item.cs:571-578`), so the aiStyle-75 arms resolve
+    /// `prefix::prefixed_stats(channel_item, channel_prefix)`. 0 = none.
+    pub channel_prefix: u16,
     /// The held item's `shoot` (projectile id) while `channel` — the C# block
     /// holds the aim only while `HeldItem.shoot == this.type`
     /// (`AI_009_MagicMissiles`'s owner block, `Projectile.cs:43241`), so the
@@ -6206,6 +6218,7 @@ impl Player {
             void_vault_enabled: false,
             void_lens_chest: crate::void_lens::LensTracker::default(),
             disable_void_bag: -1,
+            inventory_chest_stack: [false; 59],
             vault_favorites: [false; crate::bank::BANK_SLOTS],
             ate_artisan_bread: false,
             unlocked_biome_torches: false,
@@ -6581,6 +6594,7 @@ impl Player {
             // (`Player.cs:53616-53632`).
             channel: false,
             channel_item: 0,
+            channel_prefix: 0,
             channel_shoot: 0,
             channel_target: Vec2::ZERO,
             channel_proj_expected: 0,
@@ -8702,6 +8716,7 @@ impl Player {
         // `Player.cs:17118`: the dead tick drops the channel.
         self.channel = false;
         self.channel_item = 0;
+        self.channel_prefix = 0;
         self.channel_target = Vec2::ZERO;
         self.channel_proj_expected = 0;
         self.channel_index_expected = 0;
@@ -9143,15 +9158,32 @@ impl Player {
     /// (`QuickStacking.SendQuickStackToNearbyChests:293`). A bank4 slot
     /// (`slot >= Bank4_0`) arms `disableVoidBag = slot - Bank4_0` (the vault
     /// open refuses while the transfer owns it); an inventory slot
-    /// (`slot < Bank4_0`) arms `inventoryChestStack[slot]` — the port has no
-    /// `inventoryChestStack` array (the quick-stack producer is unported), so
-    /// that half is a documented no-op. `PlayerItemSlotID.Bank4_0` is the
-    /// bank4 base in the C# slot-id space; the port passes the bank4-relative
+    /// (`slot < Bank4_0`) arms `inventoryChestStack[slot]` — the port passes the
+    /// inventory slot id directly to [`Self::lock_inventory_net_slot`] (the
+    /// quick-stack producer is unported, so no production caller yet).
+    /// `PlayerItemSlotID.Bank4_0` is the
+    /// bank4 base in the C# slot-id space; this helper takes the bank4-relative
     /// index directly (the caller maps it). MP-only — no SP producer. W4-g56.
     pub fn lock_net_slot(&mut self, bank4_slot: i32) {
-        // `:23294-23297` — the bank4 arm. The inventory arm (`:23300`) has no
-        // port state; the caller only ever locks bank4 slots for the vault.
+        // `:23294-23297` — the bank4 arm. The inventory arm (`:23300`) is
+        // [`Self::lock_inventory_net_slot`].
         self.disable_void_bag = bank4_slot;
+    }
+
+    /// `Player.LockNetSlot`'s inventory arm (`Player.cs:23298-23301`):
+    /// `inventoryChestStack[slot] = true` (the `slot < Bank4_0` half).
+    pub fn lock_inventory_net_slot(&mut self, slot: usize) {
+        if let Some(flag) = self.inventory_chest_stack.get_mut(slot) {
+            *flag = true;
+        }
+    }
+
+    /// The slot-5 self echo's `inventoryChestStack[num25] = false`
+    /// (`MessageBuffer.cs:470-473`, `num25 <= 58` on the client).
+    pub fn clear_inventory_chest_stack(&mut self, slot: usize) {
+        if let Some(flag) = self.inventory_chest_stack.get_mut(slot) {
+            *flag = false;
+        }
     }
 
     /// The slot-5 echo clear (`MessageBuffer.cs:457-463`): the server's
@@ -14690,11 +14722,12 @@ impl Player {
             // fall damage — `Minecart.OnTrack` reads the magnet tile. c1316:
             // the C# gate is `mount.AnyTrackRider` (carts + roller skates).
             if self.any_track_rider()
-                && minecart::on_track(
+                && minecart::on_track_with(
                     world,
                     Vec2::new(self.x, self.y),
                     WIDTH as i32,
                     self.body_height() as i32,
+                    crate::minecart::MinecartSettings::for_mount(self.mount.kind()),
                 )
             {
                 fell = 0;
@@ -18003,13 +18036,14 @@ impl Player {
             if flags.on_track() {
                 self.on_track = true; // `:28324`
                 // `:28325-28326` — the rail-slope visual correction.
-                let (gfx, rot) = minecart::track_rotation(
+                let (gfx, rot) = minecart::track_rotation_with(
                     world,
                     pos + vel,
                     WIDTH as i32,
                     body_h,
                     self.control_down,
                     self.control_up,
+                    cart_settings,
                 );
                 self.gfx_off_y = gfx;
                 self.full_rotation = rot;
@@ -18063,7 +18097,7 @@ impl Player {
                         body_h,
                     );
                 }
-                minecart::wheel_sparks(
+                minecart::wheel_sparks_with(
                     &mut self.pending_sparks,
                     &mut self.spark_rng,
                     pre_pos,
@@ -18072,6 +18106,7 @@ impl Player {
                     10,
                     pre_rotation,
                     minecart::spark_variant_of(self.mount.kind()),
+                    cart_settings,
                 );
             }
             if flags.bouncy_bumper() {
@@ -18160,10 +18195,11 @@ impl Player {
         // post-integration magnet tile (net message 59 is out of scope; the
         // caller applies `Wiring::hit_switch`).
         if hit_switch_flag {
-            let m = minecart::magnet_position(
+            let m = minecart::magnet_position_with(
                 Vec2::new(self.x, self.y),
                 WIDTH as i32,
                 self.body_height() as i32,
+                cart_settings,
             );
             self.pending_switch_trip = Some(((m.x / 16.0) as i32, (m.y / 16.0) as i32));
         }
@@ -20193,6 +20229,16 @@ impl Player {
         if self.dash == 0 {
             self.dash_time = 0;
             self.dash_delay = 0;
+            // c13308/c13309 — `Player.cs:21204-21208` has NO return: control
+            // falls through to the non-dashable-mount `eocDash` clear at
+            // `:21393-21396` (with `dash == 0` and `dashDelay == 0` every
+            // later section is inert).
+            if self.mount.is_active()
+                && !crate::mount::can_dash(self.mount.kind())
+                && self.eoc_dash > 0
+            {
+                self.eoc_dash = 0;
+            }
             return;
         }
         // `Player.cs:21209-21277` — the active Shield of Cthulhu window:
@@ -20259,8 +20305,56 @@ impl Player {
                                 npc,
                             ))
                     {
-                        // `:21255-21263` — the damage arm is F2; the state
-                        // writes are the window's own:
+                        // `:21234-21263` — the Shield of Cthulhu hit
+                        // (c13310/c13312): `ApplyDamageToNPC(nPC, 30 *
+                        // meleeDamage, 9 * kbGlove * kbBuff, dir, crit, null,
+                        // 3097)` then the state writes and
+                        // `GiveImmuneTimeForCollisionAttack(4)`.
+                        let base = (30.0 * self.melee_damage) as i32;
+                        let mut knockback = 9.0f32;
+                        if self.kb_glove {
+                            knockback *= 2.0;
+                        }
+                        if self.kb_buff {
+                            knockback *= 1.5;
+                        }
+                        let mut crit = (rng.next_max(100) as i32) < self.melee_crit;
+                        if self.try_consuming_timer_crit() {
+                            crit = true;
+                        }
+                        let mut dir = self.facing;
+                        if self.vx < 0.0 {
+                            dir = -1;
+                        }
+                        if self.vx > 0.0 {
+                            dir = 1;
+                        }
+                        let banner_net = crate::banners::npc_banner_net_id(npc);
+                        let dealt = match self.banner_buff_for_npc(banner_net) {
+                            Some((d, _)) => (base as f32 * d) as i32,
+                            None => base,
+                        };
+                        let n_def = npc.defense();
+                        let pen = tr_core::damage::check_armor_penetration(
+                            self.get_armor_penetration(false),
+                            0.0,
+                            n_def,
+                            npc.buffs.has_buff(69),
+                            npc.buffs.has_buff(36),
+                            npc.buffs.has_buff(203),
+                        );
+                        let amount = tr_core::damage::strike_npc_damage(dealt + pen, n_def, crit);
+                        self.pending_dash_strikes.push(DashNpcStrike {
+                            npc: i,
+                            amount,
+                            knockback,
+                            crit,
+                            direction: dir,
+                            // `:21255-21263` writes no `nPC.immune[whoAmI]`.
+                            immune: 0,
+                            collision_immune: 4, // `:21262`
+                            solar_blast: None,
+                        });
                         self.eoc_dash = 10;
                         self.dash_delay = 30;
                         self.eoc_hit = i as i32;
@@ -26855,8 +26949,12 @@ impl Player {
             }
         }
         // `:23199-23202`: the dust only for the honey block, one tick in five,
-        // and only while moving vertically.
-        if tile_type != 229 || rng.next_range(0, 5) != 0 || !(self.vy > 0.15 || self.vy < 0.0) {
+        // and only while moving vertically. The C# widens `(double)velocity.Y`
+        // and compares against the double 0.15, so compare in f64.
+        if tile_type != 229
+            || rng.next_range(0, 5) != 0
+            || !((f64::from(self.vy) > 0.15) || self.vy < 0.0)
+        {
             return;
         }
         // `:23203-23251`: the puff sits on the side the body's centre is away
@@ -26913,15 +27011,17 @@ impl Player {
     fn update_wet_contact(&mut self, world: &World, water_style: i32) -> bool {
         let (any_liquid, box_honey, box_shimmer) =
             wet_collision_flags(world, self.x, self.y, self.width, self.body_height());
-        let box_lava = {
+        let box_lava = if self.shimmering {
+            // `Player.cs:27862-27867`: the lava probe is skipped while
+            // shimmering (`flag25` stays false).
+            false
+        } else {
             // `Player.cs:27857-27861`: the lava probe shortens by 6 for the
-            // water-walk boots, plus 6 more for the waterWalk2-only row
-            // (`:27918-27921`, the same box the C# reuses).
+            // water-walk boots only; the C#'s waterWalk2-only `-6`
+            // (`:27918-27921`) runs AFTER `Collision.LavaCollision` and `num82`
+            // is never read again, so it does not affect the probe.
             let mut probe_h = self.body_height();
             if self.water_walk {
-                probe_h -= 6.0;
-            }
-            if self.water_walk2 && !self.water_walk {
                 probe_h -= 6.0;
             }
             lava_collision(world, self.x, self.y, self.width, probe_h)
@@ -26940,14 +27040,16 @@ impl Player {
         // the water flag is the box hit minus the honey/shimmer/lava pieces.
         let now_wet = any_liquid && !box_lava && !box_honey && !box_shimmer;
         let now_lava = box_lava;
-        let now_honey = box_honey;
+        // `Player.cs:27938-27942`: `if (flag28 && !shimmering)` — the honey
+        // grant and `honeyWet = true` are suppressed while shimmering.
+        let now_honey = box_honey && !self.shimmering;
         let now_shimmer = box_shimmer;
         let now_any_wet = now_wet || now_lava || now_honey || now_shimmer;
         // W4-f34 — `Player.cs:27938-27942`: honey contact refreshes the
         // Honey buff every tick (`AddBuff(48, 1800)` — 30 s, the refresh-
-        // not-stack path `:5402-5426`); the `!this.shimmering` guard is
-        // vacuous in the port (no absorbed state, S1-E-16 — the same
-        // deviation the splash block records at `:27971`). The C# runs the
+        // not-stack path `:5402-5426`); the `!this.shimmering` guard is live
+        // (buff 353 sets `self.shimmering`), folded into `now_honey` above.
+        // The C# runs the
         // grant between the shimmer arm and the extinguish/splash tail; the
         // port folds it ahead of the splash block — observation-identical:
         // `AddBuff` draws no RNG and the splash reads only the wet flags.

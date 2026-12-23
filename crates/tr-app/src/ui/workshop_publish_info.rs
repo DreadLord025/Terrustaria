@@ -547,7 +547,7 @@ pub fn supported_tags(kind: PublishedObjectKind) -> Vec<WorkshopTagOption> {
         .collect()
 }
 
-/// `OnInitialize`'s element rects (`AWorkshopPublishInfoState.cs:75-98`).
+/// `OnInitialize`'s element rects (`AWorkshopPublishInfoState.cs:75-101`).
 /// `list_items` are the five `UIList` children in UNSCROLLED list coordinates
 /// (`FillUIList`, `:115-128`: the 0x0 spacer, the 60+4 disclaimer, the 80 px
 /// preview, the 44+44+4 publicity plate and the 44*rows+44+4 tag plate).
@@ -1206,7 +1206,7 @@ fn draw_form_button(
 /// The VAlign-1 wrapped `UIText`'s inner top (`UIText.cs:179-190` +
 /// `UIElement.cs:321-326`): `InternalSetText` adds `WrappedTextBottomPadding`
 /// (ctor default 20, `UIText.cs:87`) * scale to the laid-out block and sets
-/// `MinHeight = _textSize.Y + PaddingTop + PaddingBottom` (`:189`); a
+/// `MinHeight = _textSize.Y + PaddingTop + PaddingBottom` (`:190`); a
 /// `Height (0, 1)` box clamps up to that minimum (`UIElement.cs:321-322`)
 /// and the VAlign-1 alignment (`:326`) puts its bottom at the parent's
 /// bottom, so a taller-than-parent block grows UP. Returns the box top plus

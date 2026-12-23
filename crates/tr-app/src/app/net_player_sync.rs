@@ -312,13 +312,14 @@ pub(crate) fn zone_bytes(
 /// [`add_buff_pre_apply`]'s first gate. The 55 body is W4-c27's
 /// `PlayerBuffPvp`; the drain parks the intent until that wire merges.
 pub(crate) fn add_buff_remote_pvp(
+    immune: bool,
     net_mode: u8,
     is_local: bool,
     buff_type: i32,
     time: i32,
     target_id: u8,
 ) -> Option<Option<PlayerSend>> {
-    add_buff_pre_apply(false, net_mode, is_local, buff_type, time, target_id)
+    add_buff_pre_apply(immune, net_mode, is_local, buff_type, time, target_id)
 }
 
 /// `Player.AddBuff`'s full pre-apply gate (`Player.cs:5258-5271`):
@@ -974,19 +975,22 @@ mod tests {
     fn the_remote_pvp_buff_sends_55_only_for_a_pvp_buff_on_a_non_local_target() {
         // A pvp buff (Poisoned 20) aimed at a non-local player on a client:
         // the 55 intent, no local apply.
-        let send = add_buff_remote_pvp(1, false, 20, 300, 3);
+        let send = add_buff_remote_pvp(false, 1, false, 20, 300, 3);
         assert_eq!(
             send,
             Some(Some(PlayerSend::BuffPvp { player_id: 3, buff_type: 20, time: 300 }))
         );
         // A NON-pvp buff (Ironskin 5) on a non-local target: the remote
         // branch still returns (drop), but no 55 — `Some(None)`.
-        assert_eq!(add_buff_remote_pvp(1, false, 5, 300, 3), Some(None));
+        assert_eq!(add_buff_remote_pvp(false, 1, false, 5, 300, 3), Some(None));
         // The LOCAL player: falls through to the normal apply (`None`).
-        assert_eq!(add_buff_remote_pvp(1, true, 20, 300, 0), None);
+        assert_eq!(add_buff_remote_pvp(false, 1, true, 20, 300, 0), None);
         // SP / host: never the remote branch.
-        assert_eq!(add_buff_remote_pvp(0, false, 20, 300, 3), None);
-        assert_eq!(add_buff_remote_pvp(2, false, 20, 300, 3), None);
+        assert_eq!(add_buff_remote_pvp(false, 0, false, 20, 300, 3), None);
+        assert_eq!(add_buff_remote_pvp(false, 2, false, 20, 300, 3), None);
+        // `Player.cs:5260-5263` — `if (buffImmune[type]) return;` runs BEFORE
+        // the remote-peer branch: an immune target gets no 55 and no apply.
+        assert_eq!(add_buff_remote_pvp(true, 1, false, 20, 300, 3), Some(None));
         // `Player.cs:5260-5263` — `if (buffImmune[type]) return;` runs BEFORE
         // the remote-peer branch: an immune target gets no 55 and no apply on
         // every mode/target (including the local/SP path).

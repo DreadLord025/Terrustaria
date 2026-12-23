@@ -378,10 +378,14 @@ pub(crate) fn plant_living_trees_ctx(
                 }
                 y = rng.range(200, world.height - 400);
             } else {
-                // `WorldGen.cs:15569` / `:15576-15585`: `num2` starts at 0, then
-                // `FindLowestCloud() + 1` under `extraFloatingIslands` or
-                // `extraLivingTrees`; the walk down latches the ground row.
-                y = if extra_living || extra_floating {
+                // `WorldGen.cs:15569` / `:15576-15585` / `:15602-15605`: `num2`
+                // starts at 0, then `FindLowestCloud() + 1` under
+                // `extraFloatingIslands` or `extraLivingTrees`; `skyblockWorldGen`
+                // then forces it to `50` (overriding those). The walk down
+                // latches the ground row.
+                y = if world.seeds.contains(crate::seeds::SeedFlags::SKYBLOCK) {
+                    50
+                } else if extra_living || extra_floating {
                     find_lowest_cloud(world, no_surface) + 1
                 } else {
                     0
@@ -455,7 +459,7 @@ pub(crate) fn plant_living_trees_ctx(
         let Some((x, y)) = anchor else {
             continue;
         };
-        // `WorldGen.cs:15611-15701`: the patch trees step outward from the
+        // `WorldGen.cs:15698-15793`: the patch trees step outward from the
         // anchor, `Next(4)` attempts per side plus the seed ladder's arm
         // ([`patch_tree_count`]), `Next(13, 31)` tiles apart.
         for side in [-1i32, 1] {
@@ -466,11 +470,9 @@ pub(crate) fn plant_living_trees_ctx(
                 if px > half - exclusion && px < half + exclusion {
                     continue;
                 }
-                // `WorldGen.cs:15645-15663`: start from the parent anchor's
+                // `WorldGen.cs:15731-15749`: start from the parent anchor's
                 // row; if the cell is solid walk UP to the open cell, else walk
                 // DOWN to the first solid and step back one.
-                // `WorldGen.cs:15732-15740`: `int num10 = j; if (SecretSeed.noSurface.Enabled)
-                // num10 += genRand.Next(-10, 11); else if (active) walk up; else walk down`.
                 let mut patch_y = y;
                 if no_surface {
                     patch_y += rng.range(-10, 11);
@@ -486,16 +488,24 @@ pub(crate) fn plant_living_trees_ctx(
                     }
                     patch_y -= 1;
                 }
-                grow_living_tree_ctx(
-                    world,
-                    rng,
-                    px,
-                    patch_y,
-                    true,
-                    stock.as_deref_mut(),
-                    shimmer_position,
-                    dual_dungeons,
-                );
+                // `WorldGen.cs:15750-15788`: the patch tree re-runs the anchor's
+                // 50×50 site scan around the PARENT anchor (`num6, j` = `(x, y)`)
+                // unless `errorWorld` — active 41/43/44/481/482/483 always
+                // reject, cloud family (189/196/460/717/718/719) only when
+                // `extraLivingTrees` is off; `GrowLivingTree(..., patch: true)`
+                // runs only when the scan passes (`flag2`).
+                if error_world || living_tree_site_ok(world, x, y, extra_living) {
+                    grow_living_tree_ctx(
+                        world,
+                        rng,
+                        px,
+                        patch_y,
+                        true,
+                        stock.as_deref_mut(),
+                        shimmer_position,
+                        dual_dungeons,
+                    );
+                }
             }
         }
     }

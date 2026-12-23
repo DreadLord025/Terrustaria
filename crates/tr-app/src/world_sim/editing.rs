@@ -1500,13 +1500,14 @@ fn drill_channel_start(app: &mut App, held: ItemSlot, world_pos: Vec2) -> bool {
     );
     // M3 sync: no throw-time crit roll - the drill's damage rides the
     // per-hit crit block in damage_pve (Projectile.cs:12883-12917,
-    // S1-P-i11); the generic ItemCheck_Shoot tail (Player.cs:49437) carries
+    // S1-P-i11); the generic ItemCheck_Shoot tail (Player.cs:50047) carries
     // no roll. The spawn spends no UpdatePlayers draw.
     let _ = slot;
     // `StartChanneling` (`Player.cs:52958-52968`) latches the channel.
     if let Some(p) = app.player.as_mut() {
         p.channel = true;
         p.channel_item = held.kind;
+        p.channel_prefix = held.prefix;
         p.channel_target = world_pos;
     }
     // `ItemCheck_StartActualUse` (`Player.cs:52381-52405`): `toolTime = 1`
@@ -2767,6 +2768,7 @@ pub(crate) fn use_shimmer_permanent_item(
         .filter(|t| *t > 0)
         .map(|t| t as f32 * ONE_TICK_SECS)
         .unwrap_or(app.swing_max);
+    app.item_time_max = app.item_time;
     app.inventory[app.selected].count = app.inventory[app.selected].count.saturating_sub(1);
     if app.inventory[app.selected].count == 0 {
         // `Player.cs:43732-43735` — the last stack re-arms `itemTime` to
@@ -2866,6 +2868,7 @@ pub(crate) fn use_combat_book(app: &mut App, held: ItemSlot) -> bool {
         .filter(|t| *t > 0)
         .map(|t| t as f32 * ONE_TICK_SECS)
         .unwrap_or(app.swing_max);
+    app.item_time_max = app.item_time;
     // `Main.NewText(Language.GetTextValue("Misc.CombatBook...Used"),
     // ChatColors.World)` (`:45802`/`:45815`) — the vol-two key is a
     // `{$Misc.CombatBookUsed}` copy command (the same line).
@@ -3261,6 +3264,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         if let Some(p) = app.player.as_mut() {
             p.channel = false;
             p.channel_item = 0;
+            p.channel_prefix = 0;
             p.channel_target = Vec2::ZERO;
             // `Player.cs:43003-43007` clears ONLY `channel` (plus the
             // animation): `_channelShotCache` is written only by
@@ -3429,6 +3433,10 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // `itemTime > 0` guard, on the decrement that lands at zero).
     let item_time_was_running = app.item_time > 0.0;
     app.item_time = (app.item_time - dt).max(0.0);
+    // `Player.cs:43234-43238`: a consumed 0-stack drink slot keeps its type
+    // through the swing (`Item.IsAir` is `stack <= 0`); the `TurnToAir` runs
+    // at the animation head once `itemAnimation == 0` (post-decay swing 0).
+    crate::potions::potion_item_check_tick(app);
     // W4-e10 — `Player.ItemCheck`'s itemTime-expiry tail
     // (`Player.cs:43244-43255`): on the tick the action timer lands at
     // zero, the Starfury 65 / Ice Blade 724 / Enchanted Sword 989 fire
@@ -3728,6 +3736,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
                 // start with its own cancel key.
                 p.channel = false;
                 p.channel_item = 0;
+                p.channel_prefix = 0;
                 p.channel_target = Vec2::ZERO;
                 // `Player.cs:43210-43217` clears ONLY `channel`; the cancel
                 // key `_channelShotCache` is written only at StartChanneling
@@ -5026,6 +5035,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
                     &app.world,
                 );
                 p.channel_item = held.kind;
+                p.channel_prefix = held.prefix;
                 // `HeldItem.shoot` (`Projectile.cs:43241`): the aiStyle-9
                 // spells compare the held item's PROJECTILE id against their
                 // own kind — not the item id (S1-P-i20).
@@ -5052,6 +5062,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
                 // (and the channel-hold swing arm below) either.
                 p.channel = true;
                 p.channel_item = held.kind;
+                p.channel_prefix = held.prefix;
                 p.channel_proj_expected = 0;
                 p.channel_index_expected = 0;
             } else if p.channel && !kites::is_kite(held.kind) {
@@ -5064,6 +5075,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
                 // arm + the hoisted head clear own its whole lifecycle.
                 p.channel = false;
                 p.channel_item = 0;
+                p.channel_prefix = 0;
                 p.channel_shoot = 0;
                 p.channel_target = Vec2::ZERO;
             }
@@ -5071,7 +5083,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     }
     // S1-P-i35 — the fishing rod's use chain (`Player.ItemCheck_TryStartUse`
     // → `ItemCheck_PullFishingBobbers` `Player.cs:53029-53060`, then
-    // `ItemCheck_Shoot`'s bobber spawn `:47181-47184`/`:49437`). A live
+    // `ItemCheck_Shoot`'s bobber spawn `:47181-47184`/`:50047`). A live
     // bobber makes the use a REEL (the pull), never a cast; the cast fires
     // only when no bobber is out. The pulley gate (`:52055-52058`) blocks
     // the whole use while roped.
@@ -5239,6 +5251,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             } else {
                 app.swing_max
             };
+            app.item_time_max = app.item_time;
             // `MinionNPCTargetAim` (`Player.cs:57668+`): the nearest
             // chaseable NPC to the mouse world point; the same target clears.
             let (sw, sh) = app.screen_size();
@@ -5557,6 +5570,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
                 let (cx, cy) = p.center();
                 p.channel = true;
                 p.channel_item = held.kind;
+                p.channel_prefix = held.prefix;
                 p.channel_target = limit_point_to_player_reachable_area(
                     Vec2::new(cx, cy),
                     world_pos,
@@ -5602,7 +5616,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
                     return;
                 }
                 // S1-W4-g81 residuals — the Wire Kite's spawn
-                // (`Player.cs:49437`'s generic tail for 3611): the ghost
+                // (`Player.cs:50047`'s generic tail for 3611): the ghost
                 // spawns at the player centre with ZERO velocity (the
                 // aiStyle-125 arm rides it to the cursor on its first
                 // tick), damage 0 / knockback 0 (`Item.cs`'s 3611 row:
@@ -6239,7 +6253,7 @@ fn fishing_use(app: &mut App, held: ItemSlot, world_pos: Vec2, press_edge: bool)
     };
     // M3 sync: no throw-time crit roll - the per-hit model is canonical
     // (Projectile.cs:12883-12917, S1-P-i11; the generic ItemCheck_Shoot tail
-    // Player.cs:49437 carries no roll). The bobber's damage is -1 so the PVE
+    // Player.cs:50047 carries no roll). The bobber's damage is -1 so the PVE
     // walk refuses anyway; the cast spends no UpdatePlayers draw.
     let _ = class_crit;
     // c24036-c24041 — `Projectile.NewProjectile` centres the 14x14 bobber
@@ -6357,7 +6371,7 @@ fn fire_non_ammo_shot(
     // (`Item.cs:38555-38562`/`:38644-38651`, `DefaultToThrownWeapon`
     // `:48455-48466` + the `ranged = false`/`noUseGraphic` overrides): the
     // LANTERN 4702 carries NO per-item `ItemCheck_Shoot` arm — it rides the
-    // generic tail (`Player.cs:49437`) at the EXACT
+    // generic tail (`Player.cs:50047`) at the EXACT
     // `RotatedRelativePoint(MountedCenter)` (`:47196`, no `+dir*10` lead),
     // and the zero-aim fallback (`:47291-47296`) fires it at the facing
     // like the boomerangs. The DOVES 4682 DO have an arm (`:48383-48392`,
@@ -6415,22 +6429,15 @@ fn fire_non_ammo_shot(
     } else {
         fx_spd
     };
-    // `if (sItem.type == 2611 || sItem.type == 5526)
-    // pointPosition += vector2` (`:47239-47245`): the 1-px
-    // spawn shift along the aim (the Flairon's arm). The boomerang spawn is
-    // the C#'s exact `pointPosition` — `RotatedRelativePoint(MountedCenter)`
-    // (`:47196`) = the player center with no rotation/mount/sleep offsets;
-    // the `+ dir * 10` the generic port arm carries is its own recorded
-    // deviation (M4-PROJ-3), NOT the C# — the boomerang variant drops it.
-    // The release pair's exact-centre points ride their own arms (the
-    // d17-kept volley arm + the generic tail's `release_spawn` override,
-    // W4-f40 RETIRE) — the shared `spawn` keeps d17's generic shape.
+    // The `:47723-47776` per-item `pointPosition` offsets (javelin Y, 517
+    // jitter, 2611/5526 1-px, 3827/986/281/3007) were folded into
+    // `point_position` at the head; the shared `spawn` is that C#
+    // `pointPosition` itself (no `+dir*10` lead — the M4-PROJ-3 deviation
+    // was removed). Every arm below spawns from it.
     let mut spawn = point_position;
     // `Player.ItemCheck_Shoot`'s grappling-hook arm spawns at
-    // `RotatedRelativePoint(MountedCenter)` — the exact centre, with NO +10
-    // aim shift (`Player.cs:47196`/`:47229+`). The port's generic `+ dir*10`
-    // is the recorded boomerang-family deviation; the hook claw must not
-    // inherit it (the reported wrong-place spawn).
+    // `RotatedRelativePoint(MountedCenter)` — the exact centre
+    // (`Player.cs:47693`).
     if crate::projectile::proj_data(proj).is_some_and(|d| d.ai_style == 7) {
         spawn = point_position;
     }
@@ -6476,7 +6483,7 @@ fn fire_non_ammo_shot(
     // per-item arms (the Zenith launch rolls its profile + ai0 here). The
     // crit does NOT roll at throw time (the resync spawn-crit conversion,
     // M1 canonical): the C# rolls it PER HIT inside `Damage_PVE_Inner`
-    // (`Projectile.cs:12883-12917`); the generic tail (`Player.cs:49437`)
+    // (`Projectile.cs:12883-12917`); the generic tail (`Player.cs:50047`)
     // carries NO roll. `ApplyStatsFromSource`'s prefix arpen + the Revolver
     // charge bonus ride every spawn (`:11128-11132`).
     // The press-tick first shot runs BEFORE the swing is armed (`app.swing`
@@ -6624,7 +6631,7 @@ fn fire_non_ammo_shot(
     if def.use_style == 13 {
         app.swing_aim = shot.y.atan2(shot.x);
     }
-    // S1-P-i08 — the useStyle-1 boomerang throw (`Player.cs:49437`'s generic
+    // S1-P-i08 — the useStyle-1 boomerang throw (`Player.cs:50047`'s generic
     // `NewProjectile` tail): the exact-center spawn, the aim (or the facing
     // fallback) normalized to `shootSpeed / meleeSpeed`, `weaponDamage`,
     // `GetWeaponKnockback`'s melee arms (already folded into fx_kb above),
@@ -6878,7 +6885,7 @@ fn fire_non_ammo_shot(
         // (`Projectile.cs:10876-10877`); the spawn seam takes the
         // top-left, so each kind's half-box subtracts. The point is
         // `this.MountedCenter` itself — NOT the generic tail's
-        // `pointPosition + dir*10` (the M4-PROJ-3 deviation).
+        // `pointPosition` spawn.
         let spawn_sword = |pool: &mut crate::projectile::ProjectilePool,
                            kind: u16,
                            vel: Vec2,
@@ -7080,8 +7087,8 @@ fn fire_non_ammo_shot(
     // `SpawnMinionOnCursor`'s item switch (`:49582-49598`).
     // Gate-merge (i25 round 2): the Clay Pot (6161) has NO
     // `SpawnMinionOnCursor` arm in the C# — it rides the generic tail
-    // (`:49437`) with the SCALED damage + the `originalDamage` override
-    // (`:49442-49444`), so it is excluded here even though its shoot
+    // (`:50047`) with the SCALED damage + the `originalDamage` override
+    // (`:50052-50055`), so it is excluded here even though its shoot
     // (1118) is a minion row.
     } else if def.summon
         && held.kind != 6161
@@ -8687,7 +8694,7 @@ fn fire_non_ammo_shot(
     } else {
         // The generic `Item.shoot` firing, with the two
         // per-item tweaks: the Crystal Storm's +/-0.04 spread
-        // (`Player.cs:47821-47827`) and the Ice Rod's tile
+        // (`Player.cs:48348-48355`) and the Ice Rod's tile
         // target in `ai0/ai1` (`:49993-49997`: `projToShoot == 80`).
         let (mut vx, mut vy) = (shot.x, shot.y);
         if held.kind == 518 {
@@ -8708,14 +8715,14 @@ fn fire_non_ammo_shot(
             // `Player.cs:50003-50006`: `ai12 = Main.rand.Next(3)`.
             (0.0, loot_rng.next_range(0, 3) as f32)
         } else if proj == crate::projectile::PURPLE_LASER {
-            // S1-P-i22 — `Player.cs:49379-49382` - the Laser Rifle's
+            // S1-P-i22 — `Player.cs:49989-49992` - the Laser Rifle's
             // PurpleLaser rides `ai0 = Main.rand.Next(3, 6)`
             // (the extraUpdates remap the rider reads).
             (loot_rng.next_range(3, 6) as f32, 0.0)
         } else if held.kind == 2880 {
-            // W4-d9 wiring — `Player.cs:49405-49408`: the InfluxWaver's
+            // W4-d9 wiring — `Player.cs:50015-50018`: the InfluxWaver's
             // `ai7 = -1f` → the spawn's `ai[0]` (the generic tail's
-            // `NewProjectile(..., ai7, ai8, ai9)`, `:49437`). The aiStyle-81
+            // `NewProjectile(..., ai7, ai8, ai9)`, `:50047`). The aiStyle-81
             // arm's launch-fade leg reads `ai[0] == -1` (`Projectile.cs:
             // 31005`); without the seed the wave would skip the fade and
             // start mid-pulse. No RNG draw.
@@ -8734,17 +8741,17 @@ fn fire_non_ammo_shot(
             // Main.rand.Next(10, 21) * 0.1f` (1.0..2.0).
             (0.0, loot_rng.next_range(10, 21) as f32 * 0.1)
         } else if held.kind == 5495 {
-            // `Player.cs:49124-49127` — the Shimmer Gun's per-item use arm
+            // `Player.cs:49727-49731` — the Shimmer Gun's per-item use arm
             // passes `ai0: 0f, ai1: 1f` (the accumulator steps 1 per armed
             // sub-tick); `NewProjectile`'s default arm assigns them
             // verbatim (`:10920-10924` — 1042 has no spawn-roll case).
             (0.0, 1.0)
         } else if held.kind == 949 {
-            // `Player.cs:49397-49400`: `if (sItem.type == 949) ai8 = 1f` —
+            // `Player.cs:50007-50010`: `if (sItem.type == 949) ai8 = 1f` —
             // the Snowball's spawn stamp (ai8 → the port's `ai1`).
             (0.0, 1.0)
         } else if held.kind == 3772 || held.kind == 3352 {
-            // `Player.cs:49401-49404`: Antlion Claw (3772) / Stylist scissors
+            // `Player.cs:50011-50014`: Antlion Claw (3772) / Stylist scissors
             // (3352) `ai7 = Main.rand.Next(-5, 1)` (the only draw here).
             (loot_rng.next_range(-5, 1) as f32, 0.0)
         } else {
@@ -8772,7 +8779,7 @@ fn fire_non_ammo_shot(
             ai0 = loot_rng.next_range(-100, 101) as f32 * 0.0005;
             ai1 = loot_rng.next_range(-100, 101) as f32 * 0.0005;
         }
-        // `Player.cs:49409-49411` — the Aqua Scepter's spawn
+        // `Player.cs:50019-50022` — the Aqua Scepter's spawn
         // `ai[2]` seeds the lava-bounce LCG (`Next(0, 20000)`);
         // the draw rides the generic tail's ai-payload block,
         // after the leaf jitter and before the spawn.
@@ -8784,14 +8791,14 @@ fn fire_non_ammo_shot(
         let Some(p) = app.player.as_ref() else {
             return false;
         };
-        // `Player.cs:49413-49425` — the dual-flail sibling launch (S1-P-i07,
+        // `Player.cs:50023-50035` — the dual-flail sibling launch (S1-P-i07,
         // transplanted from main at the resync): throwing the Blue Moon 26 /
         // Sunfury 35 while the OTHER flail sits in the inventory spawns it
         // too, at the MIRRORED velocity (`0f - num4, 0f - num5`), with that
         // item's own GetWeaponDamage / GetWeaponKnockback and `ai2 = 1f`
         // (the drawLayer flag). The scan walks inventory slots 0..50 for the
         // first non-air item whose shoot is the other flail, and runs BEFORE
-        // the primary spawn (`:49437`).
+        // the primary spawn (`:50047`).
         let mut primary_ai2 = 0.0f32;
         if proj == crate::projectile::BLUE_MOON || proj == crate::projectile::SUNFURY {
             for sib in app.inventory.iter().take(50) {
@@ -8897,7 +8904,7 @@ fn fire_non_ammo_shot(
             if primary_ai2 != 0.0 {
                 app.projectiles.set_ai2(slot, primary_ai2);
             }
-            // S1-P-i25 round 2 — `Player.cs:49442-49444`: the
+            // S1-P-i25 round 2 — `Player.cs:50052-50055`: the
             // Clay Pot (6161) rides THIS generic tail (no
             // `SpawnMinionOnCursor` arm — player-centre spawn,
             // aim velocity, SCALED `Damage`), then overrides
@@ -8953,7 +8960,7 @@ fn fire_non_ammo_shot(
     //   ammoCost75         → Next(4)==0   (`:43708`)
     // The three water bottles carry no `ranged` flag, so they skip the roll
     // chain and always consume.
-    // W4-c36 — `ItemCheck_Shoot`'s achievement tail (`Player.cs:49454-49461`):
+    // W4-c36 — `ItemCheck_Shoot`'s achievement tail (`Player.cs:50064-50071`):
     // the spawned projectile's aiStyle 99 (the yoyos) fires THROWING_LINES
     // ("Use"), aiStyle 160 (the kites) on a happy windy day fires
     // FLY_A_KITE_ON_A_WINDY_DAY ("Use"). The kite family has no ported
@@ -10269,7 +10276,7 @@ fn item_use_arms(
             // raw-knockback pins hold).
             let knock_back = p.weapon_knockback(weapon_def, knock_back);
             // No crit roll at throw time (S1-P-i11, M1 re-sync onto the V5
-            // gun lane): the C# `ItemCheck_Shoot` generic tail (`:49437`)
+            // gun lane): the C# `ItemCheck_Shoot` generic tail (`:50047`)
             // carries NO crit roll — `Damage_PVE_Inner` rolls the projectile
             // crit PER HIT (`Projectile.cs:12883-12917`,
             // `damage_pve`'s `projectile_hit_crit`). The Revolver 2269's
@@ -10804,6 +10811,7 @@ fn item_use_arms(
                     }
                     val as f32 * ONE_TICK_SECS
                 };
+                app.item_time_max = app.item_time;
             }
         }
     }
@@ -13628,6 +13636,35 @@ pub(crate) fn break_drop_events_centred(
     )
 }
 
+/// Emits one `TileKill::object_drops` record as a spawn event at the C#
+/// `Item.NewItem` rect centre (`Item.cs:49651`), plus the `CheckOrb` case 31
+/// Musket Ball pair (`WorldGen.cs:54248-54249` / `:54275-54276`).
+fn push_object_drop_event(
+    drop: &edit::ObjectDrop,
+    events: &mut Vec<(u16, u32, f32, f32)>,
+    main_rng: &mut UnifiedRandom,
+) {
+    let id = drop
+        .item
+        .map(|item| item as u16)
+        .or_else(|| registry::object_drop(drop.tile_kind, drop.style));
+    if let Some(id) = id {
+        let (px, py) = drop.spawn_center_px();
+        events.push((id, 1, px, py));
+        // W4-g85 — `CheckOrb` case 31's case-0 pair (`WorldGen.cs:
+        // :54248-54249` / `:54275-54276`): the gun (Musket 96 / The
+        // Undertaker 800) spawns WITH a Musket Ball 97 stack of
+        // `genRand.Next(100, 101)` — the single-value range always
+        // returns 100 but CONSUMES one draw (genRand IS Main.rand,
+        // `:4445`); the stack spawns at the same rect, after the gun.
+        if matches!(id, 96 | 800) && drop.tile_kind == 31 {
+            let stack = main_rng.next_range(100, 101) as u32;
+            let (px, py) = drop.spawn_center_px();
+            events.push((97, stack, px, py));
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn break_drop_events_with(
     kill: &edit::TileKill,
@@ -13673,6 +13710,19 @@ fn break_drop_events_with(
     // carries the torches `CheckTorch` removed while re-framing (ED-06), so
     // their `case 4` item still spawns. These drops are NOT `noItem`-gated —
     // the C# nested `KillTile` calls use the default `noItem: false`.
+    //
+    // c27584 — the cascade's `Check*` records whose `Item.NewItem` precedes
+    // its `destroyObject` kill loop in C# (`CheckDoorOpen` 11, jungle 236/702,
+    // `Check3x1` 235, `CheckMan` 128, `CheckWoman` 269, `CheckWeaponsRack`
+    // 334; [`edit::drop_precedes_cells`]) spawn ahead of the nested cells; the
+    // rest (the `Check2x1`/`Check3x2`/`CheckDoorClosed` family and the
+    // unguarded checks) spawn after. The record order built in `kill.rs`
+    // matches; the two separate `TileKill` vectors only carry the predicate.
+    for drop in &kill.object_drops {
+        if edit::drop_precedes_cells(drop.tile_kind) {
+            push_object_drop_event(drop, &mut events, main_rng);
+        }
+    }
     for cell in &kill.cell_kills {
         let h = HitCell {
             x: cell.x,
@@ -13692,31 +13742,8 @@ fn break_drop_events_with(
     // furniture box centres +16/+16, the 16x16 door box +8/+8; the g78
     // centre-gap FIX-ONCE, resolved once here for every check).
     for drop in &kill.object_drops {
-        let id = drop
-            .item
-            .map(|item| item as u16)
-            .or_else(|| registry::object_drop(drop.tile_kind, drop.style));
-        if let Some(id) = id {
-            // ONE event per object record: the C# `Item.NewItem` rect
-            // (`Item.cs:49651`) resolves through the rect centre (the g78
-            // FIX-ONCE). The union merge had a duplicated raw-position push
-            // here (the second `events.push`), which spawned every object
-            // drop twice.
-            let (px, py) = drop.spawn_center_px();
-            events.push((id, 1, px, py));
-            // W4-g85 — `CheckOrb` case 31's case-0 pair (`WorldGen.cs:
-            // :54248-54249` / `:54275-54276`): the gun (Musket 96 / The
-            // Undertaker 800) spawns WITH a Musket Ball 97 stack of
-            // `genRand.Next(100, 101)` — the single-value range always
-            // returns 100 but CONSUMES one draw (genRand IS Main.rand,
-            // `:4445`); the stack spawns at the same rect, after the gun.
-            if matches!(id, 96 | 800) && drop.tile_kind == 31 {
-                let stack = main_rng.next_range(100, 101) as u32;
-                // The ball rides the SAME `Item.NewItem` rect (`:54249`),
-                // so it resolves through the same centre as the gun.
-                let (px, py) = drop.spawn_center_px();
-                events.push((97, stack, px, py));
-            }
+        if !edit::drop_precedes_cells(drop.tile_kind) {
+            push_object_drop_event(drop, &mut events, main_rng);
         }
     }
     // The killed tree cells' wood and acorns (`WorldGen.KillTile_GetTreeDrops`,
@@ -21650,12 +21677,12 @@ mod tests {
 
     #[test]
     fn s1_p_i07_the_dual_flail_launches_the_inventory_sibling() {
-        // `Player.cs:49413-49425`: throwing the Blue Moon (item 163, shoot
+        // `Player.cs:50023-50035`: throwing the Blue Moon (item 163, shoot
         // 26) while the Sunfury (item 220, shoot 35) sits in the inventory
         // spawns the Sunfury too, at the MIRRORED velocity, with `ai[2] = 1`
         // (the `ai9` drawLayer flag) and its own GetWeaponDamage /
         // GetWeaponKnockback. The sibling spawn runs BEFORE the primary
-        // (`:49437`). The old port never launched the sibling.
+        // (`:50047`). The old port never launched the sibling.
         let mut app = shooter_app();
         // Hold the Blue Moon; park the Sunfury in a grid slot.
         app.inventory[app.selected] = crate::item::ItemSlot {
@@ -21813,7 +21840,7 @@ mod tests {
 
     #[test]
     fn the_glowstick_throws_as_a_consumable_ai14_shot() {
-        // `Player.ItemCheck_Shoot`'s generic arm (`Player.cs:49437`): the
+        // `Player.ItemCheck_Shoot`'s generic arm (`Player.cs:50047`): the
         // glowstick (282, useStyle 1, shoot 50, shootSpeed 6, consumable,
         // NO useAmmo) throws its own projectile at the aim normalized to 6,
         // and the stack drains one. The row is aiStyle 14 (`Projectile.cs:
@@ -29696,7 +29723,7 @@ mod tests {
     /// useStyle 1, shoot 155, shootSpeed 6, consumable, noUseGraphic,
     /// noMelee, useTime/useAnimation 20 — no channel, no useAmmo, no
     /// per-item `ItemCheck_Shoot` arm (the C# has no `type == 859` block),
-    /// so the throw rides the GENERIC non-ammo tail (`Player.cs:49437`):
+    /// so the throw rides the GENERIC non-ammo tail (`Player.cs:50047`):
     /// the aim normalized to 6, the centre+10 spawn, damage −1 through
     /// `GetWeaponDamage`'s `damage <= 0` early return (`:53424-53427`),
     /// then the consumable decrement (`:43691-43737` — no ranged flag, so
@@ -30096,7 +30123,7 @@ mod tests {
 
     /// The Vilethorn (item 64) fires its base segment 7 through the generic
     /// spawn — `shootSpeed 32`, the magic class damage, no special arm
-    /// (`Player.cs:49437`'s generic tail; the aiStyle-4 chain is the
+    /// (`Player.cs:50047`'s generic tail; the aiStyle-4 chain is the
     /// projectile's own, pinned in `projectile_ai_tests`).
     #[test]
     fn s1_p_i20_the_vilethorn_fires_its_base_segment() {
@@ -30143,7 +30170,7 @@ mod tests {
     }
 
     /// The Aqua Scepter (item 157) fires proj 22 with the lava-bounce LCG seed
-    /// in `ai[2]` (`Player.cs:49409-49411`'s `Next(0, 20000)`), `shootSpeed
+    /// in `ai[2]` (`Player.cs:50019-50022`'s `Next(0, 20000)`), `shootSpeed
     /// 12.5`, the magic damage 27. The seed draw rides the generic tail after
     /// the crit.
     #[test]
@@ -30257,7 +30284,7 @@ mod tests {
 
     /// W4-d6 residual — the Shimmer Gun (item 5495, `Item.cs:43313-43325`:
     /// useTime/useAnimation 20, damage 0, shoot 1042, shootSpeed 10) has a
-    /// per-item use arm passing `ai0: 0f, ai1: 1f` (`Player.cs:49124-49127`);
+    /// per-item use arm passing `ai0: 0f, ai1: 1f` (`Player.cs:49727-49731`);
     /// 1042 has NO NewProjectile spawn-roll case, so the payload lands
     /// verbatim and the shot spends NO draw. WRITTEN NOT RUN (code-only).
     #[test]
@@ -30671,7 +30698,7 @@ mod tests {
     }
 
     /// Each volley shot re-rolls the Aqua Scepter's lava-bounce LCG seed
-    /// (`Next(0,20000)`, `Player.cs:49409-49411`) — the generic tail's per-shot
+    /// (`Next(0,20000)`, `Player.cs:50019-50022`) — the generic tail's per-shot
     /// draw. The resync spawn-crit conversion dropped the throw-time crit, so
     /// two shots spend exactly two draws, and the `ai[2]` seeds differ
     /// (the stream advanced between them).
@@ -30773,7 +30800,7 @@ mod tests {
     // the draws on a clone of the seeded stream.
 
     /// The Laser Rifle's PurpleLaser carries `ai0 = Next(3, 6)`
-    /// (`Player.cs:49379-49382`) — the stream spends that one draw (the
+    /// (`Player.cs:49989-49992`) — the stream spends that one draw (the
     /// resync spawn-crit conversion dropped the throw-time crit).
     #[test]
     fn s1_p_i22_the_laser_rifle_laser_carries_the_ai0_roll() {
@@ -33908,7 +33935,7 @@ mod use_loop_tests {
     /// GENERIC shoot tail: `Item.cs:33958-33976` gives `shoot = 697`,
     /// `shootSpeed = 24`, `damage = 50`, `knockBack = 7`, `channel = true`
     /// and NO mana cost (`ItemCheck_Shoot` has no per-item arm for 3835 —
-    /// it falls through to the generic spawn, `Player.cs:49437`). The
+    /// it falls through to the generic spawn, `Player.cs:50047`). The
     /// `StartChanneling` latch (`Player.cs:52958-52968`) arms the hold with
     /// the 697 cancel-key seed. The T2/T3 per-item arms ARE special-cased
     /// in the C# and remain d15-adjacent gaps (recorded, not ported here):
@@ -34535,9 +34562,9 @@ mod use_loop_tests {
     }
 
     /// S1-P-i25 round 2 — the Clay Pot (6161) has NO `SpawnMinionOnCursor` arm:
-    /// it rides the generic tail (`Player.cs:49437`) — player-centre spawn, aim
+    /// it rides the generic tail (`Player.cs:50047`) — player-centre spawn, aim
     /// velocity at `shootSpeed`, SCALED damage — then overrides
-    /// `originalDamage = damage` (UNSCALED, `:49442-49444`).
+    /// `originalDamage = damage` (UNSCALED, `:50052-50055`).
     #[test]
     fn i25_the_clay_pot_rides_the_generic_tail_with_the_unscaled_override() {
         let mut app = app_with_staff(6161); // Clay Pot — shoot 1118, damage 5, speed 10
@@ -34850,7 +34877,7 @@ mod use_loop_tests {
     }
 
     /// W4-d9 wiring — the MagicLantern 3043 USE path (`Player.cs:53242-
-    /// 53245`'s `ItemCheck_ApplyPetBuffs` grant + the generic `:49437`
+    /// 53245`'s `ItemCheck_ApplyPetBuffs` grant + the generic `:50047`
     /// shoot tail): the use grants buff 152 at 3600 ticks and spawns the
     /// 492 light pet with zero velocity (shootSpeed 0), damage 0. The
     /// generic tail's origin in C# is `pointPosition = RotatedRelativePoint
@@ -34956,8 +34983,8 @@ mod use_loop_tests {
         );
     }
 
-    /// W4-d9 wiring — the InfluxWaver 2880 USE path (`Player.cs:49405-
-    /// 49408`'s `ai7 = -1f` → the generic `:49437` tail's `ai[0]`): the
+    /// W4-d9 wiring — the InfluxWaver 2880 USE path (`Player.cs:50015-
+    /// 50018`'s `ai7 = -1f` → the generic `:50047` tail's `ai[0]`): the
     /// melee wave spawns with the launch-fade seed the aiStyle-81 arm
     /// reads (`Projectile.cs:31005`), the aim normalized to shootSpeed 11
     /// (÷ meleeSpeed), the class-scaled melee damage. Progression: the
@@ -36318,7 +36345,7 @@ mod item_mechanics {
     /// W4-d17 SEAL (f40 keep-one graft, 85a9253c) — the doves' SIX
     /// `UpdatePlayers` draws (`Player.cs:48385-48389`: per dove the X
     /// `Next(-20,21)` evaluates before the Y one — the C# argument order)
-    /// vs the lantern's ZERO (the generic `:49437` tail draws nothing).
+    /// vs the lantern's ZERO (the generic `:50047` tail draws nothing).
     /// WRITTEN NOT RUN (code-only mode).
     #[test]
     fn w4_d17_the_doves_spend_six_draws_the_lantern_zero() {
@@ -36371,7 +36398,7 @@ mod item_mechanics {
                 assert!(
                     (s.pos.x + s.w * 0.5 - pcx).abs() < 1e-3
                         && (s.pos.y + s.h * 0.5 - pcy).abs() < 1e-3,
-                    "{kind}: exact-centre spawn (:48388/:49437 + :10876)"
+                    "{kind}: exact-centre spawn (:48388/:50047 + :10876)"
                 );
             }
         }
@@ -36598,7 +36625,7 @@ mod s1_p_i08_throw_tests {
 
     #[test]
     fn s1_p_i08_the_throw_spawns_at_the_exact_center() {
-        // `Player.cs:47196` + `:49437`: `pointPosition = RotatedRelativePoint
+        // `Player.cs:47196` + `:50047`: `pointPosition = RotatedRelativePoint
         // (MountedCenter)` — the player center with no rotation/mount
         // offsets; `NewProjectile` centers the box on it (`:10876-10877`).
         // The old generic arm spawned at center + dir * 10.
@@ -36782,7 +36809,7 @@ mod s1_p_i08_throw_tests {
         // spends NO `UpdatePlayers` draw. The C# rolls the projectile crit
         // PER HIT in `Damage_PVE_Inner` (`Projectile.cs:12883-12917`) on the
         // `UpdateProjectiles` stream — `ItemCheck_Shoot`'s generic tail
-        // (`Player.cs:49437`) carries no crit roll (the only throw-time
+        // (`Player.cs:50047`) carries no crit roll (the only throw-time
         // crit in the shoot path is the Zenith's melee arm, `:48859`).
         // S1-P-i11 moved the port's spawn-time roll to the hit; the i08
         // witness's "one crit draw" pinned the pre-i11 deviation. Two
@@ -37705,7 +37732,7 @@ mod s1_p_i08_throw_tests {
 /// `:48455-48466` — useStyle 1, useTime/useAnimation 25, shoot 851/855,
 /// shootSpeed 4, consumable, `ranged = false`, `noUseGraphic`). The LANTERN
 /// 4702 carries no per-item `ItemCheck_Shoot` arm — the generic tail
-/// (`Player.cs:49437`) at the exact `RotatedRelativePoint(MountedCenter)`
+/// (`Player.cs:50047`) at the exact `RotatedRelativePoint(MountedCenter)`
 /// with the zero-aim facing fallback (`:47291-47296`); the DOVES 4682 carry
 /// the three-shot volley arm (`:48383-48392`, FINAL census correction —
 /// three spawns, each `aim + Next(-20, 21) * 0.1` per axis). RETIRE
@@ -37826,7 +37853,7 @@ mod w4_f40_release_tests {
     /// each velocity `aim + Next(-20, 21) * 0.1` per axis (SIX
     /// `UpdatePlayers` draws per use), then `return` — it never reaches the
     /// generic tail. The Release LANTERN (4702) has NO arm (the generic
-    /// `:49437` tail, ONE projectile, zero draws — the earlier "no per-item
+    /// `:50047` tail, ONE projectile, zero draws — the earlier "no per-item
     /// arm for them" census was half-wrong: 4682's arm was missed). The
     /// 4702 half below stands; the 4682 volley arm is ported here.
     #[test]

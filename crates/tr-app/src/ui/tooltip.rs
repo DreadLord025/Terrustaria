@@ -1046,6 +1046,53 @@ pub fn draw_mouse_text_block(
     }
 }
 
+/// `Main.MouseTextInner`'s plain arm for a batch that the C# renders under
+/// `UIScaleMatrix` while the port's renderer pins `ui_scale` to 1.0
+/// (`Main.cs:63866` `DrawPendingMouseText`, the fullscreen-map tail): the
+/// layout runs on the logical `SetZoom_UI` pointer/screen
+/// ([`mouse_text_layout`], `:20482-20535`) and every coordinate, the font
+/// scale and the four ±2 shadow offsets are multiplied by `ui_scale`
+/// (`Main.UIScale`) the way the matrix would. The `+14` offset, the
+/// `ThickMouse` `+6/+6`, the held-item `+34`, the 40 px clamp, the
+/// `mouseTextColor` tint and the shadow shape are [`draw_mouse_text_block`]'s
+/// white plain arm (`:20482-20610`).
+pub fn draw_mouse_text_scaled(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    mouse: Vec2,
+    text: &str,
+    screen: Vec2,
+    pulse: UiPulse,
+    ui_scale: f32,
+) {
+    let w = hud_text_width(r, lookups, text, 1.0);
+    let h = line_height(lookups);
+    let (tx, ty) = mouse_text_layout(
+        mouse,
+        w,
+        h,
+        screen,
+        pulse.thick_mouse,
+        pulse.holding_item,
+    );
+    let (tx, ty) = (tx * ui_scale, ty * ui_scale);
+    let tint = pulse.text;
+    let ch = (255.0 * tint) as u8 as f32 / 255.0;
+    let line = [ch, ch, ch, tint];
+    for (dx, dy) in [(-2.0f32, 0.0f32), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0)] {
+        hud_text(
+            r,
+            lookups,
+            tx + dx * ui_scale,
+            ty + dy * ui_scale,
+            ui_scale,
+            [0.0, 0.0, 0.0, tint],
+            text,
+        );
+    }
+    hud_text(r, lookups, tx, ty, ui_scale, line, text);
+}
+
 /// Index of the slot drawn under `mouse` on the closed hotbar, whose slots are
 /// 52x52 scaled by `hotbarScale` and strided by 4 px (`GUIHotbarDrawInner`,
 /// `Main.cs:43613-43639`). Empty slots are not hoverable (`Main.cs:20213`).

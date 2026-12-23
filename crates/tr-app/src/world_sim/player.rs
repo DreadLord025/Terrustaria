@@ -1194,6 +1194,18 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         && crate::input_map::is_bound_hold(&binds, crate::input_map::Action::Mount, app.keys.iter(), mouse);
     let mount_edge = mount_key && !app.mount_prev;
     app.mount_prev = mount_key;
+    // c13347 — `Player.cs:24906`: `UpdateFailedDismount()` runs at the tick
+    // head BEFORE the `controlMount` block's `QuickMount()` (`:25064-25068`).
+    // The in-tick call inside `update_with_grapple_pooled` runs after this
+    // external QuickMount seam, so clear a stale no-space strike count here
+    // before the ladder reads it.
+    if let Some(p) = app.player.as_mut() {
+        p.update_failed_dismount();
+    }
+    // `Player.Shellphone_Spawn`'s invalid-area force-clear request
+    // (`Player.cs:56896-56899`): collected in the tick, run after the player
+    // borrow releases `app` (the kills + drop rolls need `&mut App`).
+    let mut force_clear: Option<(i32, i32)> = None;
     // The dead/ghost early returns (`Player.cs:24922-24933`) precede the
     // `controlMount` block; the selection machine below runs before the port's
     // main player borrow, so gate the mount on the live-player condition here.
@@ -1246,6 +1258,39 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     );
                 }
             }
+            // c13349 — `Player.cs:33873-33880` `LaunchMinecartHook`, queued by
+            // `QuickMinecart`/`QuickMinecartSnap` inside `quick_mount`:
+            // `RemoveAllGrapplingHooks()`, spawn projectile 403 at the tile
+            // centre `(x*16+8, y*16+8)` (`NewProjectile` centres the box),
+            // `releaseHook = false`.
+            if let Some((hx, hy)) = p.take_minecart_hook() {
+                let owner = app.local_id as u8;
+                app.projectiles.remove_all_grappling_hooks(owner);
+                let (tx, ty) = (hx as f32 * 16.0 + 8.0, hy as f32 * 16.0 + 8.0);
+                if let Some(d) = crate::projectile::proj_data(crate::projectile::TRACK_HOOK) {
+                    app.projectiles.spawn_with_data_ai_owned(
+                        crate::projectile::TRACK_HOOK,
+                        owner,
+                        tx - d.w * 0.5,
+                        ty - d.h * 0.5,
+                        0.0,
+                        0.0,
+                        0,
+                        0.0,
+                        0.0,
+                        0.0,
+                    );
+                }
+                p.release_hook = false;
+            }
+            // c13348 — `Player.cs:6046-6051`: the third no-space strike runs
+            // `PlayerNoSpaceTeleport()` synchronously inside `QuickMount`
+            // (before the tick's movement, `:25068`): scan from the pre-move
+            // Bottom, zero velocity and teleport before the tick body.
+            if p.take_no_space_teleport() {
+                p.player_no_space_teleport(&app.world);
+                force_clear = p.take_force_clear();
+            }
         }
     }
     // ---- S1-P-i54: the selection machine (`Player.selectedItemState`) ----
@@ -1257,7 +1302,11 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
     // `!UsingOrReusingItem && ItemTimeIsZero`; `UsingOrReusingItem`
     // (`:4055-4065`) = `itemAnimation > 0 || reuseDelay > 0 || channel ||
     // pendingItemReuse` (the last has no port field).
-    {
+    // a4 p00992 c26601 — the C# `ghost` (`:24922-24926`) / `dead` (`:24927-24933`)
+    // early returns precede `selectedItemState.Update()` (`:25397`), the
+    // `controlTorch` CopyInto and the afk counter (`:25678`), so the selection
+    // machine runs only for the live local player.
+    if live_player {
         // `CanChangeSelectedItemImmediately` reads the channel state as
         // it stands at `selectedItemState.Update` time — the C# runs
         // Update (`Player.cs:25397`) BEFORE ItemCheckWrapped (`:28498`), so the
@@ -1311,6 +1360,13 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         // `TriggersSet.CopyInto` ahead of `Player.Update`.
         if let Some(p) = app.player.as_mut() {
             p.control_torch = control_torch;
+            // a4 p00992 c26602 — `Player.cs:25688-25691`: a carried mouse item
+            // zeroes `afkCounterForKiting` at the tick tail; zeroing it before
+            // the next tick's `PickItemSelectionOverride` gate is
+            // observation-identical for the 3600-tick gate.
+            if app.mouse_item.count > 0 {
+                p.afk_counter_for_kiting = 0;
+            }
         }
         // W4-d16 residual 8 — `UpdateEquips`' `RefreshAutoKitingFromItemTypeAndSlot`
         // scan (`Player.cs:12981`/`:12988`): the C# `ResetEffects` clears
@@ -1323,6 +1379,12 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         // for a stable inventory (the pin only changes when the kite moves
         // slots, and the C# would catch up the next tick).
         super::editing::kites::refresh_selected_kite(app);
+        // a4 p00992 c26599/c26600 — `Player.cs:508-524`: `selectedItemState.Update`
+        // applies buffered/overridden + the air-hold fallback BEFORE
+        // `PickItemSelectionOverride` -> `SmartSelectLookup`, whose
+        // `PickToolForStrategy` baseline is that post-update `selectedItem`
+        // (`:17575`). Feed the candidate slot (not the pre-update `app.selected`).
+        let candidate = app.selection.candidate_selected(app.selected, &app.inventory);
         let override_slot = if can_change {
             let smart = app.player.as_ref().and_then(|p| {
                 let (sw, sh) = app.screen_size();
@@ -1338,7 +1400,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     player_h: p.height,
                     wet: p.wet,
                 };
-                crate::hotbar::smart_select_lookup(&ctx, control_torch, app.selected)
+                crate::hotbar::smart_select_lookup(&ctx, control_torch, candidate)
             });
             // `:17518-17521` — SmartSelectLookup wins; the afk arm is the
             // else (`:17522`).
@@ -1390,10 +1452,6 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         }
     }
 
-    // `Player.Shellphone_Spawn`'s invalid-area force-clear request
-    // (`Player.cs:56896-56899`): collected in the tick, run after the player
-    // borrow releases `app` (the kills + drop rolls need `&mut App`).
-    let mut force_clear: Option<(i32, i32)> = None;
     // W4-g11 — the `Player.Teleport` effect pair, collected the same way (the
     // replay needs `&mut App`; the drain runs it after the step).
     let mut teleport_effect_req: Option<crate::main_dust::PlayerTeleportReq> = None;
@@ -2460,8 +2518,10 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                             &mut app.gore,
                         );
                     }
-                    if let Some(n) = app.npcs.get_mut(s.npc) {
-                        n.immune[owner as usize] = s.immune;
+                    if s.immune > 0 {
+                        if let Some(n) = app.npcs.get_mut(s.npc) {
+                            n.immune[owner as usize] = s.immune;
+                        }
                     }
                     p.give_immune_time_for_collision_attack(s.collision_immune);
                 }

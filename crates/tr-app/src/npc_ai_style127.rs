@@ -358,7 +358,12 @@ pub fn style127_step(npc: &mut Npc, npc_type: i32, env: &mut Style127Env<'_>) ->
                             npc_type: 111,
                             x: sx * 16 + 8,
                             y: sy * 16 - 48,
-                            ai3: -((npc.slot as i32) + 1) as f32,
+                            // Audit 4 c10596 — the owner is the pal's STABLE
+                            // uid (`Main.npc[whoAmI]`, `NPC.cs:43435`), not the
+                            // compacting pool slot (`npc.slot` is reassigned
+                            // every tick); the pooled sim resolves it back from
+                            // this payload (`update_archer`'s captor hold).
+                            ai3: -((npc.uid as i32) + 1) as f32,
                         });
                     }
                     npc.net_update = true;
@@ -375,7 +380,11 @@ pub fn style127_step(npc: &mut Npc, npc_type: i32, env: &mut Style127Env<'_>) ->
             // the spawn to the caller's pass (above), so `ai[1]/ai[2]`
             // are still 0/0 here and the raw check would collapse the
             // state 0 -> 1 on the very first tick.
-            let (c1, c2) = if just_spawned {
+            let (c1, c2) = if just_spawned || env.captors.is_empty() {
+                // Audit 4 c10597: the solo `npc.rs::axis_style127` wiring has
+                // no pool and passes `captors: &[]` — an unresolved view must
+                // not read as "both captors dead" (C# holds `timeLeft =
+                // activeTime` while either slot is active, `:43450-43452`).
                 (true, true)
             } else {
                 (
@@ -390,7 +399,9 @@ pub fn style127_step(npc: &mut Npc, npc_type: i32, env: &mut Style127Env<'_>) ->
                 npc.despawn_timer = ACTIVE_TIME; // timeLeft = activeTime
             }
         }
-        if npc.ai[0] == 1.0 {
+        // Audit 4 c10598 — the head guard (`!env.players.is_empty()`): an
+        // empty player slice must not index `players[0]` in `target_of`.
+        if npc.ai[0] == 1.0 && !env.players.is_empty() {
             let p = target_of(npc, env.players);
             let pc = Vec2::new(p.x + p.width as f32 / 2.0, p.y + p.height as f32 / 2.0);
             if distance(center, pc) < 100.0 {
@@ -418,6 +429,11 @@ pub fn style127_step(npc: &mut Npc, npc_type: i32, env: &mut Style127Env<'_>) ->
                 // GiveRewerd — the item drop.
                 out.reward = Some((PAL_REWARDS[idx], center.x, center.y));
             }
+            // `NPC.cs:43498-43500` — `life = 0; active = false; return;`:
+            // NO `HitEffect()` on this arm (only the floor failure `:43425`
+            // calls it), so `out.hit_effect` stays false (audit 4
+            // c10600-c10605): the callers stamp `suppress_death_hit_effect`
+            // and the death pass skips the 695/696 smoke-death burst.
             npc.moon_despawn_kill = true; // `active = false` (`:43498-43500`)
             npc.hp = 0;
             out.died = true;
@@ -708,6 +724,10 @@ mod tests {
         };
         let out = style127_step(&mut n, 695, &mut env);
         assert!(out.died);
+        assert!(
+            !out.hit_effect,
+            "the cheer expiry never calls HitEffect (NPC.cs:43498-43500)"
+        );
         assert_eq!(n.hp, 0);
         assert!(
             n.moon_despawn_kill,
@@ -840,6 +860,57 @@ mod tests {
         assert!(out.died);
         assert_eq!(n.hp, 0);
         assert!(n.moon_despawn_kill, "the `active = false` bypass");
+    }
+
+    /// Audit 4 c10587..c10593 — `target_of` must never index an empty or
+    /// shorter slice: an unset/out-of-range target reads `NO_TARGET`.
+    #[test]
+    fn audit4_s127_target_of_reads_no_target_not_players_0() {
+        let mut n = pal(100.0, 100.0);
+        n.target = 255;
+        let empty: [TargetCandidate; 0] = [];
+        let p = target_of(&n, &empty);
+        assert!(!p.active);
+        assert_eq!((p.x, p.y), (NO_TARGET.x, NO_TARGET.y));
+        let players = [cand(999.0, 999.0)];
+        let p = target_of(&n, &players);
+        assert_eq!(p.x, NO_TARGET.x, "out-of-range target is the inactive slot");
+        n.target = 0;
+        assert_eq!(target_of(&n, &players).x, 999.0);
+    }
+
+    /// Audit 4 c10587..c10593 — `style127_step` with an empty players slice
+    /// and `ai[0] == 1` must not panic (C# reads the fixed 256-slot array).
+    #[test]
+    fn audit4_s127_step_empty_players_does_not_panic() {
+        let w = air();
+        let mut rng = UnifiedRandom::new(127);
+        let mut n = pal(100.0, 100.0);
+        n.ai[0] = 1.0;
+        let mut env = Style127Env {
+            world: &w,
+            rng: &mut rng,
+            players: &[],
+            net_mode: 0,
+            captors: &[],
+            ticker: 7,
+        };
+        let _ = style127_step(&mut n, 695, &mut env);
+        assert_eq!(n.ai[0], 1.0, "no player in range: the latch stays open");
+    }
+
+    /// Audit 4 c10584 — the Palworld 695/696 `friendly = true` rows reach
+    /// `Npc.friendly`, so `CanBeChasedBy` refuses them (NPC.cs:17798/17812).
+    #[test]
+    fn audit4_s127_pals_are_friendly() {
+        for kind in [
+            NpcKind::PalworldCattivaDistressed,
+            NpcKind::PalworldFoxsparksDistressed,
+        ] {
+            let n = Npc::new(kind, 100.0, 100.0, 1, 0.0);
+            assert!(n.friendly, "{kind:?} friendly");
+            assert!(!n.can_be_chased_by(), "{kind:?} not chaseable");
+        }
     }
 
     /// The stream parity: 60 ticks match a cloned twin bit-for-bit.

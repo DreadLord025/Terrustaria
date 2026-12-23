@@ -8390,7 +8390,12 @@ impl App {
             }
             // Disconnects: the C# sets statusText and reopens the menu
             // (`MessageBuffer.cs:215-222`).
-            S2c::Disconnect(reason) => self.net_disconnect(reason.text()),
+            S2c::Disconnect(reason) => {
+                // `NetworkText.ToString()` with the local `Main.HidePassword`
+                // masking (`NetworkText.cs:146-165`; c6949/c6950).
+                let reason_text = reason.text_with(self.settings.hide_password);
+                self.net_disconnect(&reason_text);
+            }
             // The join broadcast reaches the joiner too; the C# filters it by
             // slot on the read side, so we never list ourselves.
             S2c::Joined { id, name } => {
@@ -9116,7 +9121,7 @@ impl App {
                 // `MessageBuffer.cs:3890-3897` reads the `widthLimit` short and
                 // hands it to `Main.NewTextMultiline` (a14-g15-5).
                 self.chat.new_text_with_limit(
-                    t.text.0.clone(),
+                    t.text.resolve_with(self.settings.hide_password),
                     [t.color.0, t.color.1, t.color.2],
                     t.width_limit as i32,
                 );
@@ -9270,14 +9275,12 @@ impl App {
                     self.net_items_dirty = true;
                 }
             }
-            // `case 5` тАФ one inventory slot (`MessageBuffer.cs:399-462`):
+            // `case 5` тАФ one inventory slot (`MessageBuffer.cs:424-486`):
             // the slot lands in that peer's inventory copy; the SELF leg
-            // (`num25 == Main.myPlayer`, `:414-430`) writes the local
-            // player's slot тАФ the 85 quick-stack restore re-sends ride it
-            // (`RestoreToPlayer`, `QuickStacking.cs:353-356`; the host
-            // locked the slots via `LockNetSlot` before the 85, so the
-            // `HasLockedInventory` refusal does not fire тАФ the lock machine
-            // is the client send path's, W4-g21's button lane). The bit-1
+            // updates the local player only while the C# 438-441 gate holds
+            // (`HasLockedInventory` / pending actions, `:438-441`) тАФ the 85
+            // quick-stack restore re-sends ride it once the client send path
+            // armed `LockNetSlot` (`QuickStacking.cs:292-297`). The bit-1
             // blocked flag pulses the slot red (`IndicateBlockedSlot`) тАФ
             // the pulse visual is unported, the flag rides the codec.
             S2c::Inventory {
@@ -9286,16 +9289,97 @@ impl App {
                 item,
             } => {
                 if player_id as u32 == self.local_id {
+                    // `MessageBuffer.cs:438-441`: `if (num24 == Main.myPlayer
+                    // && !Main.ServerSideCharacter &&
+                    // !Main.player[num24].HasLockedInventory()) break;` — the
+                    // port's `ServerSideCharacter` is always false, so the
+                    // self echo lands only while the inventory is locked.
+                    // `Player.HasLockedInventory` (`Player.cs:23258-23265`) is
+                    // `IsStackingItems()` (`:23272-23290`: a set
+                    // `inventoryChestStack[i]` whose slot still holds a
+                    // non-air item, a stale flag clearing itself, or
+                    // `disableVoidBag >= 0`) or
+                    // `Main.LocalPlayerHasPendingInventoryActions()`
+                    // (`Main.cs:43731-43738`).
+                    let pending =
+                        super::clicks::local_player_has_pending_inventory_actions(self);
+                    let locked = {
+                        let App {
+                            player,
+                            inventory,
+                            equip,
+                            mouse_item,
+                            ..
+                        } = self;
+                        let mut stacking = false;
+                        if let Some(p) = player.as_mut() {
+                            for i in 0..p.inventory_chest_stack.len() {
+                                if !p.inventory_chest_stack[i] {
+                                    continue;
+                                }
+                                let item = match i {
+                                    0..=49 => inventory.get(i).copied(),
+                                    50..=53 => equip.coins.get(i - 50).copied(),
+                                    54..=57 => equip.ammo.get(i - 54).copied(),
+                                    58 => Some(*mouse_item),
+                                    _ => None,
+                                };
+                                // `inventory[i].type != 0 && inventory[i].stack != 0`
+                                if item.is_some_and(|s| s.kind != 0 && s.count != 0) {
+                                    stacking = true;
+                                    break;
+                                }
+                                p.inventory_chest_stack[i] = false;
+                            }
+                            if !stacking && p.disable_void_bag >= 0 {
+                                stacking = true;
+                            }
+                        }
+                        stacking
+                    };
+                    if !(locked || pending) {
+                        return;
+                    }
+                    // `MessageBuffer.cs:448-451`: `item.SetDefaults(type4);
+                    // item.stack = stack2; item.Prefix(prefixWeWant);` —
+                    // `Item.Prefix` (`Item.cs:498-568`) through the port's
+                    // `roll_prefix` (0/non-prefixable kinds stay 0, an explicit
+                    // valid prefix is kept, a rejected one rerolls on the bare
+                    // `Main.rand`).
                     let value = if item.kind <= 0 || item.stack <= 0 {
                         crate::item::EMPTY_SLOT
                     } else {
+                        let kind = item.kind as u16;
+                        let prefix =
+                            crate::prefix::roll_prefix(kind, item.prefix as i32, self.rngs.global());
                         crate::item::ItemSlot {
-                            kind: item.kind as u16,
-                            name: crate::registry::name(item.kind as u16),
+                            kind,
+                            name: crate::registry::name(kind),
                             count: item.stack.max(0) as u32,
-                            prefix: item.prefix as u16,
+                            prefix,
                         }
                     };
+                    // `MessageBuffer.cs:457-463`: a Bank4_0..Loadout1_Armor_0
+                    // echo (`700..900`: Bank4 allocates 200 ids) clears the
+                    // local `disableVoidBag` lock when it matches the locked
+                    // relative slot (`Main.netMode == 1` — this is the S2c
+                    // client receive arm).
+                    if (player_item_slot::BANK_4_0..player_item_slot::BANK_4_0 + 200)
+                        .contains(&slot)
+                    {
+                        if let Some(p) = self.player.as_mut() {
+                            p.clear_void_bag_lock_on_echo(
+                                (slot - player_item_slot::BANK_4_0) as i32,
+                            );
+                        }
+                    }
+                    // `MessageBuffer.cs:470-473`: the self echo releases the
+                    // slot's `inventoryChestStack` in-flight lock (`num25 <= 58`).
+                    if (0..=58).contains(&slot) {
+                        if let Some(p) = self.player.as_mut() {
+                            p.clear_inventory_chest_stack(slot as usize);
+                        }
+                    }
                     // `PlayerItemSlotID.SlotReference`'s full split
                     // (`MessageBuffer.cs:445-478`): grid, coin/ammo, mouse,
                     // armour, dye, misc, misc-dye, banks 1-3, trash and bank4
@@ -9360,7 +9444,65 @@ impl App {
                                 p.banks[3][(s - player_item_slot::bank_1_0(3)) as usize] = value;
                             }
                         }
+                        // `PlayerItemSlotID.TryGetArraySlot`
+                        // (`PlayerItemSlotID.cs:44-73`): Loadout1_Armor_0 900
+                        // (20) / Dye_0 920 (10), Loadout2 930/950, Loadout3
+                        // 960/980 ..= 989 (`:186-191`); the arm order mirrors
+                        // the C# high-to-low if-chain. `item.favorited` is the
+                        // stored set's share flag (`EquipmentLoadout.favorited`).
+                        s if (900..=989).contains(&s) => {
+                            if let Some(p) = self.player.as_mut() {
+                                let (li, local) = if s >= 980 {
+                                    (2usize, crate::inv::ARMOR + (s - 980) as usize)
+                                } else if s >= 960 {
+                                    (2usize, (s - 960) as usize)
+                                } else if s >= 950 {
+                                    (1usize, crate::inv::ARMOR + (s - 950) as usize)
+                                } else if s >= 930 {
+                                    (1usize, (s - 930) as usize)
+                                } else if s >= 920 {
+                                    (0usize, crate::inv::ARMOR + (s - 920) as usize)
+                                } else {
+                                    (0usize, (s - 900) as usize)
+                                };
+                                let lo = &mut p.loadouts[li];
+                                if local < crate::inv::ARMOR {
+                                    lo.armor[local] = value;
+                                } else {
+                                    lo.dye[local - crate::inv::ARMOR] = value;
+                                }
+                                lo.set_shared(local, item.favorited);
+                            }
+                        }
                         _ => {}
+                    }
+                    // `MessageBuffer.cs:451` — `item.favorited = favorited`
+                    // rides the stored slot. Grid/coins/ammo favourites live in
+                    // `App.favorite_slots` (vanilla index space 0..50 grid,
+                    // 50..54 coins, 54..58 ammo, `inv.rs:24-39`); the live
+                    // armour/dye share word is `App.equip_share_flags` (bit i =
+                    // armor[i], bit 20+j = dye[j], `app/mod.rs:448`); the
+                    // loadout blocks write their own word in the arm above.
+                    if slot <= 57 {
+                        let idx = slot as usize;
+                        if item.favorited {
+                            if !self.favorite_slots.contains(&idx) {
+                                self.favorite_slots.push(idx);
+                            }
+                        } else {
+                            self.favorite_slots.retain(|&i| i != idx);
+                        }
+                    } else if (player_item_slot::ARMOR_0..=88).contains(&slot) {
+                        let bit = if slot < player_item_slot::DYE_0 {
+                            (slot - player_item_slot::ARMOR_0) as u32
+                        } else {
+                            crate::inv::ARMOR as u32 + (slot - player_item_slot::DYE_0) as u32
+                        };
+                        if item.favorited {
+                            self.equip_share_flags |= 1 << bit;
+                        } else {
+                            self.equip_share_flags &= !(1 << bit);
+                        }
                     }
                     // `:414-430` + `:452` — the blocked flag calls
                     // `ItemSlot.IndicateBlockedSlot(slot)` (K1-23). The port
@@ -10260,7 +10402,10 @@ impl App {
             // text is `NetworkText.Deserialize(...).ToString()` тАФ the port's
             // literal-mode `NetText` already carries the resolved string.
             S2c::CombatTextString(t) => {
-                let text = t.text.0.clone();
+                // `NetworkText.Deserialize(...).ToString()` (`MessageBuffer.cs:
+                // 3235-3242`), with the local `HidePassword` masking
+                // (`NetworkText.cs:146-165`; c6950).
+                let text = t.text.resolve_with(self.settings.hide_password);
                 let size = match self.lookups.combat_text_font.as_ref() {
                     Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
                     None => [text.chars().count() as f32 * 8.0, 10.0],
@@ -13553,8 +13698,14 @@ impl App {
         let npc_despawns = std::mem::take(&mut self.net_npc_despawns);
         match &self.net {
             NetRole::Host(server) => {
-                // The host's own snapshot, as `13 PlayerState`.
-                server.broadcast(&S2c::PlayerState(Box::new(self.player_state_of(&me))));
+                // The host's own snapshot, as `13 PlayerState`
+                // (`NetMessage.cs:456-495`: the live control bits ride it).
+                let mut host_ps = self.player_state_of(&me);
+                crate::app::net_player_sync::apply_control_bits(
+                    &mut host_ps,
+                    &self.control_state_of(),
+                );
+                server.broadcast(&S2c::PlayerState(Box::new(host_ps)));
                 for (ty, seed) in ambience_spawns {
                     let body = crate::app::netmodules::AmbienceSpawn {
                         player: 0,
@@ -14444,7 +14595,7 @@ impl App {
 
     /// W4-c28: the `NetItem` at one `PlayerItemSlotID` wire slot тАФ the same
     /// layout `client_send_identity` pushes (the `5` diff's body source).
-    fn net_item_at_wire_slot(&self, slot: i16) -> Option<net::NetItem> {
+    pub(crate) fn net_item_at_wire_slot(&self, slot: i16) -> Option<net::NetItem> {
         use player_item_slot as ps;
         let p = self.player.as_ref();
         if (0..50).contains(&slot) {
@@ -14989,8 +15140,19 @@ impl App {
             NetRole::Off => 0,
         };
         let is_local = target as u32 == self.local_id;
+        // `Player.cs:5260-5263` — `if (buffImmune[type]) return;` precedes the
+        // remote-peer 55 branch. The local target reads its live `buffImmune`;
+        // an unsimulated remote peer's `buffImmune` is derived by its own
+        // `UpdateBuffs` and never synced, so it stays false.
+        let immune = is_local
+            && buff_type > 0
+            && (buff_type as usize) < crate::buffs::BUFF_ID_COUNT
+            && self
+                .player
+                .as_ref()
+                .is_some_and(|p| p.buffs.buff_immune[buff_type as usize]);
         if let Some(send) = crate::app::net_player_sync::add_buff_remote_pvp(
-            net_mode, is_local, buff_type, time, target,
+            immune, net_mode, is_local, buff_type, time, target,
         ) {
             if let Some(send) = send {
                 self.net_player_outbox.push(send);
@@ -24296,7 +24458,7 @@ mod message_family_tests {
                 x: -8.5,
                 y: 100.9,
                 color: net::Rgb(255, 160, 80),
-                text: net::NetText("Belsin was slain...".into()),
+                text: net::NetText::literal("Belsin was slain..."),
             }));
         }
         pump(&mut host_app, &mut client_app, 10);
@@ -25064,7 +25226,7 @@ mod message_family_tests {
         if let NetRole::Host(server) = &host_app.net {
             server.broadcast(&S2c::SmartText(net::SmartText {
                 color: net::Rgb(255, 200, 150),
-                text: net::NetText("A wave is approaching...".into()),
+                text: net::NetText::literal("A wave is approaching..."),
                 width_limit: 400,
             }));
         }
@@ -25747,6 +25909,17 @@ mod message_family_tests {
             count: 50,
             prefix: 0,
         };
+        // `SendQuickStackToNearbyChests` (`QuickStacking.cs:289-299`): the
+        // client arms `player.LockNetSlot(slotId)` (`Player.cs:23300`
+        // `inventoryChestStack[slot] = true`) before the `85`, so the host's
+        // `5` restore echo passes the `HasLockedInventory` gate
+        // (`MessageBuffer.cs:438-441`).
+        client_app.player = Some(player::Player::spawn(&client_app.world));
+        client_app
+            .player
+            .as_mut()
+            .unwrap()
+            .lock_inventory_net_slot(10);
         if let NetRole::Client(client) = &client_app.net {
             client.send(&C2s::QuickStackRequest(net::QuickStackRequest {
                 slots: vec![10],
@@ -25762,12 +25935,94 @@ mod message_family_tests {
         assert_eq!(cslots[0].count, 9950, "the 32 sync landed the chest slot");
         // The 5 restore drained the sender's grid slot on both sides.
         assert_eq!(client_app.inventory[10].count, 0, "the restore drained the source");
+        assert!(
+            !client_app.player.as_ref().unwrap().inventory_chest_stack[10],
+            "the self 5 echo cleared inventoryChestStack[10] (MessageBuffer.cs:470-473)"
+        );
         let inv = if let NetRole::Host(server) = &host_app.net {
             server.slot_inventory(me)
         } else {
             unreachable!()
         };
         assert_eq!(inv.get(&10).map(|i| i.stack), Some(0), "the host copy restored");
+    }
+
+    /// c2990-c2999 — `case 5` (`MessageBuffer.cs:438-478`): the local-player
+    /// arm is gated on `HasLockedInventory` (`Player.cs:23258-23290`), writes
+    /// the loadout blocks 900..989 (`PlayerItemSlotID.cs:44-73`), lands the
+    /// wire `favorited` bit and clears the matching bank4 `disableVoidBag`
+    /// lock on the echo (`MessageBuffer.cs:457-463`).
+    #[test]
+    fn c2990_c2999_self_case5_lock_gate_loadouts_favorite_and_bank4_echo() {
+        let (_host_app, mut client_app) = in_world_pair();
+        client_app.player = Some(player::Player::spawn(&client_app.world));
+        let me = client_app.local_id as u8;
+        let item = |kind: i16, stack: i16, favorited: bool| net::NetItem {
+            kind,
+            stack,
+            prefix: 0,
+            favorited,
+            blocked: false,
+        };
+        let deliver = |app: &mut App, slot: i16, item: net::NetItem| {
+            let role = std::mem::replace(&mut app.net, NetRole::Off);
+            if let NetRole::Client(client) = &role {
+                app.client_event(
+                    client,
+                    net::ClientEvent::Frame(S2c::Inventory {
+                        player_id: me,
+                        slot,
+                        item,
+                    }),
+                );
+            }
+            app.net = role;
+        };
+        // Unlocked: `!HasLockedInventory()` breaks before the write (`:438-441`).
+        deliver(&mut client_app, 0, item(9, 7, false));
+        assert_eq!(
+            client_app.inventory[0].kind, 0,
+            "an unlocked self echo is ignored (MessageBuffer.cs:438)"
+        );
+        // Armed `inventoryChestStack[0]` (`LockNetSlot`, `:23300`): the echo
+        // applies, lands the favorite bit, and releases the lock (`:470-473`).
+        client_app.inventory[0] = crate::item::ItemSlot {
+            kind: 3,
+            name: crate::registry::name(3),
+            count: 1,
+            prefix: 0,
+        };
+        client_app.player.as_mut().unwrap().lock_inventory_net_slot(0);
+        deliver(&mut client_app, 0, item(9, 7, true));
+        assert_eq!(client_app.inventory[0].kind, 9);
+        assert_eq!(client_app.inventory[0].count, 7);
+        assert!(client_app.is_favorite(0), "the favorited bit lands in favorite_slots");
+        assert!(
+            !client_app.player.as_ref().unwrap().inventory_chest_stack[0],
+            "the self echo releases inventoryChestStack[0]"
+        );
+        // Loadout blocks 900..989 -> `loadouts[0..2].armor/dye`.
+        client_app.inventory[0] = crate::item::ItemSlot {
+            kind: 3,
+            name: crate::registry::name(3),
+            count: 1,
+            prefix: 0,
+        };
+        client_app.player.as_mut().unwrap().lock_inventory_net_slot(0);
+        deliver(&mut client_app, 900, item(954, 1, true));
+        deliver(&mut client_app, 981, item(3, 2, false));
+        {
+            let p = client_app.player.as_ref().unwrap();
+            assert_eq!(p.loadouts[0].armor[0].kind, 954, "Loadout1_Armor_0 (900)");
+            assert!(p.loadouts[0].is_shared(0), "the loadout share bit rides favorited");
+            assert_eq!(p.loadouts[2].dye[1].kind, 3, "Loadout3_Dye_0 + 1 (981)");
+        }
+        // Bank4 echo 703 clears the `disableVoidBag` lock (`:457-463`).
+        client_app.player.as_mut().unwrap().lock_net_slot(3);
+        deliver(&mut client_app, 703, item(48, 1, false));
+        let p = client_app.player.as_ref().unwrap();
+        assert_eq!(p.banks[3][3].kind, 48, "the bank4 slot wrote");
+        assert_eq!(p.disable_void_bag, -1, "the matching bank4 echo cleared disableVoidBag");
     }
 
     /// `case 94` (`MessageBuffer.cs:3463-3483`): the shared-state arms store

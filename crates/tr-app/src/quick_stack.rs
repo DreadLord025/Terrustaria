@@ -178,7 +178,7 @@ impl<'a> Dest<'a> {
 /// rows carry the vanilla `PlayerItemSlotID.Bank4_0 + j` slot ids (700 + j,
 /// `:386`), so the favorite predicate sees the same id space as C#
 /// `item.favorited` (`:397`).
-fn pack_quick_stackable_items(
+pub(crate) fn pack_quick_stackable_items(
     grid: &[ItemSlot; crate::item::INV],
     vault: Option<&[ItemSlot]>,
     fav: &dyn Fn(usize) -> bool,
@@ -358,13 +358,19 @@ pub(crate) fn transfer(source: &mut [SourceSlot], dests: &mut [Dest<'_>], smart_
 /// `QuickStacking.RestoreToPlayer` (`:345-365`): write every source snapshot
 /// back to its slot (the blocked ones too — the C# restores them and pulses
 /// the slot red, `ItemSlot.IndicateBlockedSlot`). Grid rows restore in place;
-/// void-vault rows carry the vanilla `Bank4_0 + j` id (`700 + j`).
+/// void-vault rows carry the vanilla `Bank4_0 + j` id (`700 + j`). Returns the
+/// `transferBlocked` source slot ids so the caller can arm the blocked slot
+/// pulses.
 fn restore_to_player(
     source: &[SourceSlot],
     grid: &mut [ItemSlot; crate::item::INV],
     mut vault: Option<&mut [ItemSlot]>,
-) {
+) -> Vec<usize> {
+    let mut blocked_slots = Vec::new();
     for s in source {
+        if s.blocked {
+            blocked_slots.push(s.slot_id);
+        }
         if s.slot_id < 50 {
             grid[s.slot_id] = s.item;
         } else if s.slot_id >= BANK4_0 {
@@ -380,6 +386,7 @@ fn restore_to_player(
             debug_assert!(false, "unexpected source slot id {}", s.slot_id);
         }
     }
+    blocked_slots
 }
 
 /// The quick-stack destination set: the world chests in range (the banks are
@@ -400,21 +407,48 @@ pub(crate) struct QuickStackInput<'a> {
     pub smart_stack: bool,
 }
 
-/// `QuickStacking.QuickStackToNearbyChests` (`:252-268`, the single-player
-/// `Transfer` + `RestoreToPlayer` arm): pack the storage rows (+ void vault),
-/// transfer into the in-range chests, restore the leftovers. Returns the
-/// blocked chest indices (the `IndicateBlockedChest` particle is a no-op).
+/// The full result of the `QuickStackToNearbyChests` single-player/host arm:
+/// the blocked chest indices (`_blockedChests`), the changed chest slots the
+/// `SyncSlot` `32` broadcasts cover, the packed source rows (the host `5`
+/// restore fan-out) and the blocked source slot ids (`IndicateBlockedSlot`).
+pub(crate) struct QuickStackChestsResult {
+    pub(crate) blocked_chests: Vec<i32>,
+    pub(crate) changed_chests: Vec<(i32, usize, ItemSlot)>,
+    pub(crate) source: Vec<SourceSlot>,
+    pub(crate) blocked_slots: Vec<usize>,
+}
+
+/// `QuickStacking.QuickStackToNearbyChests` (`:252-268`, the `netMode != 1`
+/// `Transfer` + `IndicateBlockedChests` + `RestoreToPlayer` arm): pack the
+/// storage rows (+ void vault), transfer into the in-range chests, restore the
+/// leftovers, and return the feedback lists the caller replays.
 #[allow(dead_code)] // the single-player entry is g21's button lane; g50 uses the net path
-pub(crate) fn quick_stack_to_nearby_chests(input: QuickStackInput<'_>) -> Vec<i32> {
+pub(crate) fn quick_stack_to_nearby_chests_full(input: QuickStackInput<'_>) -> QuickStackChestsResult {
     let QuickStackInput { grid, vault, fav, chests, smart_stack } = input;
     let mut source = pack_quick_stackable_items(grid, vault.as_deref(), fav);
     let mut dests: Vec<Dest<'_>> = chests
         .into_iter()
         .map(|(slots, locked, pos, idx)| Dest::new(slots, locked, pos, idx))
         .collect();
-    let blocked = transfer(&mut source, &mut dests, smart_stack);
-    restore_to_player(&source, grid, vault);
-    blocked
+    let blocked_chests = transfer(&mut source, &mut dests, smart_stack);
+    let mut changed_chests: Vec<(i32, usize, ItemSlot)> = Vec::new();
+    for dest in &dests {
+        let idx = dest.chest_index();
+        for (slot, item) in dest.changed_slots() {
+            changed_chests.push((idx, slot, item));
+        }
+    }
+    let blocked_slots = restore_to_player(&source, grid, vault);
+    QuickStackChestsResult { blocked_chests, changed_chests, source, blocked_slots }
+}
+
+/// `QuickStacking.QuickStackToNearbyChests` (`:252-268`, the single-player
+/// `Transfer` + `RestoreToPlayer` arm): pack the storage rows (+ void vault),
+/// transfer into the in-range chests, restore the leftovers. Returns the
+/// blocked chest indices (the `IndicateBlockedChest` particle is a no-op).
+#[allow(dead_code)] // the single-player entry is g21's button lane; g50 uses the net path
+pub(crate) fn quick_stack_to_nearby_chests(input: QuickStackInput<'_>) -> Vec<i32> {
+    quick_stack_to_nearby_chests_full(input).blocked_chests
 }
 
 /// `QuickStacking.QuickStackToNearbyBanks` (`:238-250`): MoveCoins into each
@@ -433,7 +467,7 @@ pub(crate) fn quick_stack_to_nearby_banks(
         .map(|slots| Dest::new(slots, false, (0.0, 0.0), -1))
         .collect();
     let _ = transfer(&mut source, &mut dests, false);
-    restore_to_player(&source, grid, None);
+    let _ = restore_to_player(&source, grid, None);
 }
 
 /// `Player.Settings.CycleQuickStackMode` (`Player.cs:370-373`): the
@@ -529,6 +563,27 @@ mod tests {
         assert_eq!(blocked, vec![3], "the locked chest is reported");
         assert_eq!(grid[10].count, 50, "the source stayed (restored)");
         assert_eq!(chest[0].count, 10, "nothing merged into the locked chest");
+    }
+
+    /// The full outcome keeps the blocked slot id for the `IndicateBlockedSlot`
+    /// pulse and the packed source rows for the host `5` fan-out.
+    #[test]
+    fn w4_g21_full_outcome_reports_blocked_slot_and_source() {
+        let mut grid = [EMPTY_SLOT; crate::item::INV];
+        grid[10] = slot(9, 50);
+        let mut chest = [slot(9, 10), EMPTY_SLOT];
+        let out = quick_stack_to_nearby_chests_full(QuickStackInput {
+            grid: &mut grid,
+            vault: None,
+            fav: &|_| false,
+            chests: vec![(&mut chest[..], true, (0.0, 0.0), 3)],
+            smart_stack: false,
+        });
+        assert_eq!(out.blocked_chests, vec![3]);
+        assert_eq!(out.blocked_slots, vec![10], "the blocked grid slot is pulsed");
+        assert_eq!(out.source.len(), 1);
+        assert!(out.source[0].blocked);
+        assert!(out.changed_chests.is_empty(), "a locked chest is never written");
     }
 
     /// Favorited and coin stacks never pack (`AddQuickStackableItems`, `:397`).

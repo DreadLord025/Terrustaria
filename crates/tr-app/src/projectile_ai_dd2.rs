@@ -828,14 +828,19 @@ pub(crate) fn ai_dd2_pet(
             if p.vel.length() < 4.0 {
                 p.local_ai[1] *= 0.9;
                 if p.vel.length() > 0.1 && rng.next_range(0, 30) == 0 {
-                    // `:70136-70138` — the slow sparkle: the dust body
-                    // is the skip (no explicit draws inside).
+                    // `:71220` — the slow sparkle `Dust.NewDustDirect(
+                    // position - velocity, width, height, 292, ...)`: the
+                    // six `NewDust` internals (`Dust.cs:177-182`/`:197`;
+                    // type 292 has no tweak); the dust body is the pool skip.
+                    new_dust_draws(rng, p.w as i32, p.h as i32); // `:71220`
                 }
             } else {
-                // `:70143-70144` — the dead Hitbox.Intersects read: the
-                // skip (result discarded in the C# too).
+                // `:71228` — the dead Hitbox.Intersects read: the skip
+                // (result discarded in the C# too).
                 if rng.next_range(0, 15) == 0 {
-                    // `:70147` — the fast sparkle: the dust skip.
+                    // `:71231` — the fast sparkle `Dust.NewDustDirect(
+                    // position - velocity, width, height, 292, ...)` internals.
+                    new_dust_draws(rng, p.w as i32, p.h as i32); // `:71231`
                 }
             }
             // `:70150-70155` — the opacity triangle: `num11 =
@@ -1812,7 +1817,7 @@ mod tests {
     }
 
     /// The five pet rows are verbatim `SetDefaults`
-    /// (`Projectile.cs:7433-7446`/`:7866-7878`/`:9953-9966`).
+    /// (`Projectile.cs:7477-7490`/`:7910-7922`/`:10006-10019`).
     #[test]
     fn the_pet_rows_are_verbatim() {
         for kind in [DD2_PET_DRAGON, DD2_PET_GHOST, DD2_PET_GATO, UPBEAT_STAR, AXE_FAIRY_PET] {
@@ -1823,10 +1828,10 @@ mod tests {
             assert!(d.net_important && d.ignore_water && !d.tile_collide);
             assert_eq!(d.scale, 1.0);
         }
-        assert_eq!(crate::projectile::proj_frames(DD2_PET_DRAGON), 3, "Main.cs:8627");
-        assert_eq!(crate::projectile::proj_frames(DD2_PET_GHOST), 4, "Main.cs:8628");
-        assert_eq!(crate::projectile::proj_frames(DD2_PET_GATO), 8, "Main.cs:8626");
-        assert_eq!(crate::projectile::proj_frames(AXE_FAIRY_PET), 16, "Main.cs:8719");
+        assert_eq!(crate::projectile::proj_frames(DD2_PET_DRAGON), 3, "Main.cs:8913");
+        assert_eq!(crate::projectile::proj_frames(DD2_PET_GHOST), 4, "Main.cs:8914");
+        assert_eq!(crate::projectile::proj_frames(DD2_PET_GATO), 8, "Main.cs:8912");
+        assert_eq!(crate::projectile::proj_frames(AXE_FAIRY_PET), 16, "Main.cs:9005");
         assert_eq!(crate::projectile::proj_frames(UPBEAT_STAR), 1, "no override");
     }
 
@@ -1942,7 +1947,11 @@ mod tests {
         assert_eq!(p.local_ai[0], 1.0, ":70116 — once, not twice");
         let phase = 1.0 * 0.01 + 1.0 / 120.0;
         assert!((p.local_ai[1] - phase * 0.9).abs() < 1e-5, ":70121-70133");
-        assert_eq!(rng.ranges, vec![(0, 30)], ":70134 — the slow gate");
+        assert_eq!(
+            rng.ranges,
+            vec![(0, 30), (0, 16), (0, 16), (-20, 21), (-20, 21), (0, 3), (-20, 21)],
+            ":71218 — the slow gate + the :71220 `Dust.NewDustDirect(.., 292)` internals"
+        );
         // At rest (<= 0.1 speed) the gate draw is skipped.
         let mut p2 = proj(UPBEAT_STAR);
         p2.pos = p.pos;
@@ -2007,7 +2016,7 @@ mod tests {
     /// d54/g14 body's, cross-noted at the drain), so the integrate's
     /// wiring spawns a dust for EVERY shakeable cell — none falls into
     /// the ladder's num<0 refusal. The set is the generated
-    /// `SET_IS_SHAKEABLE` (`TileID.cs:488`): 5/72/323/583-589/596/616/634.
+    /// `SET_IS_SHAKEABLE` (`TileID.cs:163`): 5/72/323/583-589/596/616/634.
     /// WRITTEN NOT RUN (code-only round).
     #[test]
     fn the_shakeable_set_matches_the_dust_ladder_ownership() {
@@ -2015,7 +2024,7 @@ mod tests {
         for kind in shakeable {
             assert!(
                 tr_core::tiledata::SET_IS_SHAKEABLE.has(kind),
-                "kind {kind} is IsShakeable (TileID.cs:488)"
+                "kind {kind} is IsShakeable (TileID.cs:163)"
             );
         }
         // The dust-ladder arms the cross-note pins (the d54 body's
@@ -2029,21 +2038,21 @@ mod tests {
         // num)` — the 5/72/596/616 kinds ride it; 323 rides the
         // offset arm. The witness pins the SET; the ladder values
         // live in the d54 body's own witnesses (their lane).
-        assert_eq!(shakeable.len(), 13, "the TileID.cs:488 set size");
+        assert_eq!(shakeable.len(), 13, "the TileID.cs:163 set size");
     }
 
-    /// The 704 row is verbatim `SetDefaults` (`Projectile.cs:7447-7460`).
+    /// The 704 row is verbatim `SetDefaults` (`Projectile.cs:7491-7504`).
     #[test]
     fn the_704_row_is_verbatim() {
         let d = proj_data(DD2_APPRENTICE_STORM).expect("the 704 row");
-        assert_eq!((d.w, d.h, d.ai_style), (60.0, 210.0, 145), ":7449-7451");
-        assert!(d.magic, ":7453");
-        assert!(!d.tile_collide, ":7454");
-        assert_eq!(d.penetrate, -1, ":7455");
-        assert!(d.uses_local_immunity, ":7456");
-        assert_eq!(d.time_left, 600, ":7457");
-        assert_eq!(d.local_hit_cooldown, -1, ":7458");
-        assert!(d.ignore_water, ":7459");
+        assert_eq!((d.w, d.h, d.ai_style), (60.0, 210.0, 145), ":7493-7495");
+        assert!(d.magic, ":7497");
+        assert!(!d.tile_collide, ":7498");
+        assert_eq!(d.penetrate, -1, ":7499");
+        assert!(d.uses_local_immunity, ":7500");
+        assert_eq!(d.time_left, 600, ":7501");
+        assert_eq!(d.local_hit_cooldown, -1, ":7502");
+        assert!(d.ignore_water, ":7503");
     }
 
     /// The airborne fall: +2 under 4, +4 past it, clamp 16; the counter
@@ -2236,21 +2245,21 @@ mod tests {
     }
 
     /// The 720/12 rows are verbatim `SetDefaults`
-    /// (`Projectile.cs:7617-7625`/`:939-953`).
+    /// (`Projectile.cs:7661-7669`/`:939-953`).
     #[test]
     fn the_starfall_rows_are_verbatim() {
         use crate::projectile::{FALLING_STAR_SPAWNER, NATURAL_FALLING_STAR};
         let d = proj_data(FALLING_STAR_SPAWNER).expect("the 720 row");
-        assert_eq!((d.w, d.h, d.ai_style), (16.0, 16.0, 148), ":7619-7621");
-        assert!(!d.tile_collide, ":7622");
-        assert_eq!(d.penetrate, -1, ":7623");
-        assert_eq!(d.alpha, 255, ":7624");
+        assert_eq!((d.w, d.h, d.ai_style), (16.0, 16.0, 148), ":7663-7665");
+        assert!(!d.tile_collide, ":7666");
+        assert_eq!(d.penetrate, -1, ":7667");
+        assert_eq!(d.alpha, 255, ":7668");
         let d = proj_data(NATURAL_FALLING_STAR).expect("the 12 row");
-        assert_eq!((d.w, d.h, d.ai_style), (18.0, 18.0, 5), ":926-928");
-        assert_eq!(d.penetrate, -1, ":934");
-        assert_eq!(d.alpha, 50, ":935");
-        assert_eq!(d.light, 1.0, ":936");
-        assert!(d.trap, ":937");
+        assert_eq!((d.w, d.h, d.ai_style), (18.0, 18.0, 5), ":941-943");
+        assert_eq!(d.penetrate, -1, ":949");
+        assert_eq!(d.alpha, 50, ":950");
+        assert_eq!(d.light, 1.0, ":951");
+        assert!(d.trap, ":952");
         assert!(d.tile_collide, "the stock :775 stands");
     }
 
@@ -2264,13 +2273,13 @@ mod tests {
         let mut w = world();
         w.day_time = true;
         let mut o = owner(0, 0);
-        // `Main.LocalPlayer.position.Y < Main.worldSurface * 16` (`:53105`):
+        // `Main.LocalPlayer.position.Y < Main.worldSurface * 16` (`:54021`):
         // the fixture must sit strictly ABOVE the surface line (800 px).
         o.player_pos = Vec2::new(1600.0, 100.0);
         let mut p = proj(FALLING_STAR_SPAWNER);
         let mut rng = census();
         let tick = ai_star_spawner(&mut p, &o, &w, 0, &mut rng);
-        assert!(!p.active, ":53098");
+        assert!(!p.active, ":54014");
         assert!(tick.shots.is_empty());
         assert!(tick.starfall.is_none());
         assert!(rng.ranges.is_empty(), "the kill precedes the latch");
@@ -2280,29 +2289,29 @@ mod tests {
         let mut p = proj(FALLING_STAR_SPAWNER);
         let tick = ai_star_spawner(&mut p, &o, &w, 0, &mut rng);
         assert!(p.active);
-        assert_eq!(p.local_ai[0], 1.0, ":53104");
-        assert_eq!(p.ai[0], w.day_rate() as f32, ":53101");
-        assert_eq!(tick.starfall, Some(p.pos.x), ":53107 - Star.StarFall");
+        assert_eq!(p.local_ai[0], 1.0, ":54020");
+        assert_eq!(p.ai[0], w.day_rate() as f32, ":54017");
+        assert_eq!(tick.starfall, Some(p.pos.x), ":54023 - Star.StarFall");
         assert!(rng.ranges.is_empty(), "the Fall rolls live in the drain");
         assert!(tick.shots.is_empty(), "under 180");
         // The second tick: the latch holds, no new request.
         let tick = ai_star_spawner(&mut p, &o, &w, 0, &mut rng);
-        assert!(tick.starfall.is_none(), ":53102 - the one-shot");
+        assert!(tick.starfall.is_none(), ":54018 - the one-shot");
         // Below the surface: no request at all.
         let mut deep_o = o;
         deep_o.player_pos = Vec2::new(1600.0, w.world_surface as f32 * 16.0 + 100.0);
         let mut p2 = proj(FALLING_STAR_SPAWNER);
         let mut rng2 = census();
         let tick2 = ai_star_spawner(&mut p2, &deep_o, &w, 0, &mut rng2);
-        assert!(tick2.starfall.is_none(), ":53105");
-        assert!(rng2.ranges.is_empty(), ":53105");
+        assert!(tick2.starfall.is_none(), ":54021");
+        assert!(rng2.ranges.is_empty(), ":54021");
         assert_eq!(p2.local_ai[0], 1.0, "the latch still fires");
     }
 
     /// At 180 the spawner steers toward the target centre (the −1
     /// sentinel reads the inactive slot's (10, 21) centre), spawns the
     /// 12 at position with damage 1000 / kb 10 (no ai override — the
-    /// `NewProjectile` overload's 6th arg is knockBack, `:53126`), and kills.
+    /// `NewProjectile` overload's 6th arg is knockBack, `:54042`), and kills.
     #[test]
     fn the_spawner_steer_spawn_and_kill() {
         use crate::projectile::{FALLING_STAR_SPAWNER, NATURAL_FALLING_STAR};
@@ -2311,24 +2320,24 @@ mod tests {
         let o = owner(0, 0);
         let mut p = proj(FALLING_STAR_SPAWNER);
         p.ai[0] = 179.0;
-        p.ai[1] = 0.0; // the target player index (`ai[1] > -1`, `:53115`)
+        p.ai[1] = 0.0; // the target player index (`ai[1] > -1`, `:54030`)
         p.pos = Vec2::new(1600.0, 400.0);
         p.vel = Vec2::new(4.0, 6.0);
         let mut rng = census();
         // Tick 1: the latch + the age to 180 (dayRate 1) — the spawn
         // fires on the SAME tick (ai[0] >= 180 after the climb).
         let tick = ai_star_spawner(&mut p, &o, &w, 0, &mut rng);
-        assert!(!p.active, ":53127");
-        assert_eq!(tick.shots.len(), 1, ":53126");
+        assert!(!p.active, ":54043");
+        assert_eq!(tick.shots.len(), 1, ":54042");
         let s = tick.shots[0];
         assert_eq!(s.kind, NATURAL_FALLING_STAR);
         assert_eq!(s.damage, 1000);
         assert_eq!(s.knock_back, 10.0);
         assert_eq!(s.ai1, None, "the ai1 override is 0 (the 6th arg is knockBack)");
         // The steer: centre X 1608 > the inactive target 10 → negative.
-        assert!((s.vx - -(4.0 * 0.35)).abs() < 1e-4, ":53116-53123");
+        assert!((s.vx - -(4.0 * 0.35)).abs() < 1e-4, ":54033-54040");
         assert_eq!(s.vy, 6.0);
-        // `:53126` passes `base.position` (the top-left); `NewProjectile`
+        // `:54042` passes `base.position` (the top-left); `NewProjectile`
         // recentres (`:10943-10944`), which the dispatch mirrors by
         // subtracting the child's half-box. The raw request therefore stays
         // at the spawner's top-left.

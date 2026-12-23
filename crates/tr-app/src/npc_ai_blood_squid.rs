@@ -110,11 +110,12 @@ pub fn blood_squid_step(npc: &mut Npc, _world: &World, target: HoverTarget, day_
         npc.vx += num4 * 0.007;
         npc.vy += num5 * 0.007;
     }
-    // `:51078-51086` — the dead-target flee, else the below-target rise.
-    if target.dead {
-        num4 = npc.facing as f32 * num / 2.0;
-        num5 = -num / 2.0;
-    } else if cy > target.center_y - 200.0 {
+    // `:51078-51086` — the C# `flag` (`:50893-50898`, `flag = player.dead`)
+    // is unreachable-false: a dead/ghost player reports `GetTargetData`
+    // default `Type None`, so the `if (flag)` flee never runs. Only the
+    // below-target rise remains (`Center.Y > targetData.Center.Y - 200f`,
+    // the default centre 0 when invalid).
+    if cy > target.center_y - 200.0 {
         npc.vy -= 0.3;
     }
     // `:51147-51178` — the approach (flag5 false: no double-add).
@@ -204,7 +205,7 @@ mod tests {
     }
 
     fn target(x: f32, y: f32) -> HoverTarget {
-        HoverTarget { center_x: x, center_y: y, top_y: y - 20.0, dead: false }
+        HoverTarget { center_x: x, center_y: y, top_y: y - 20.0, valid: true }
     }
 
     /// `NPC.cs:16934-16949` — the SetDefaults row through the port's

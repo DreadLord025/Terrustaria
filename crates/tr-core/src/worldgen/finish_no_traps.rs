@@ -215,6 +215,9 @@ pub(crate) fn finish_no_traps(world: &mut World, rng: &mut Rng, opts: &GenOption
     let (width, height) = (world.width, world.height);
     let tenth = flags.contains(SeedFlags::TENTH_ANNIVERSARY);
     let remix = flags.contains(SeedFlags::REMIX);
+    // `:25988`/`:26262` — the C# `SetBoulderSolidity(solid: false)` head;
+    // the live `Main.tileSolid[484]` slot follows the window.
+    world.tile_solid_484 = false;
     // `:25989-25993` — the heart roll's band: 5, or 2 under FTW-&&!anniversary.
     let max_value = if flags.contains(SeedFlags::FOR_THE_WORTHY) && !tenth { 2 } else { 5 };
 
@@ -263,7 +266,9 @@ pub(crate) fn finish_no_traps(world: &mut World, rng: &mut Rng, opts: &GenOption
     }
 
     // `:26186` — SetBoulderSolidity(true): the boot table already carries
-    // the solid kinds; the window veto above simply stops applying.
+    // the solid kinds; the window veto above simply stops applying. The live
+    // `Main.tileSolid[484]` slot is restored with the window.
+    world.tile_solid_484 = true;
 
     // `:26187-26203` — the 20-border unwired plate-chest sweep.
     for x in 20..width - 20 {

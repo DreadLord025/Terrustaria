@@ -457,10 +457,15 @@ mod tests {
         let expected = (ui::achievements::row_rect(&list, idx)[1] - list[1])
             .clamp(0.0, ui::achievements::max_scroll(rows.len(), &list));
         assert_eq!(app.achievements_scroll, expected);
-        // An unknown name falls back to the top (the C#'s Goto leaves the
-        // ViewPosition untouched when no row matches).
+        // The C# `Goto` leaves `ViewPosition` untouched when no row matches
+        // (`UIList.cs:70-80`), and `SetState` returns early when the menu is
+        // already current (`UserInterface.cs:280-285`), so a second goto while
+        // open keeps the scroll and the filters.
+        let before = app.achievements_scroll;
+        app.achievements_categories = [true, false, true, true];
         app.open_achievements_and_goto("NO_S_ROW");
-        assert_eq!(app.achievements_scroll, 0.0);
+        assert_eq!(app.achievements_scroll, before);
+        assert_eq!(app.achievements_categories, [true, false, true, true]);
     }
 
     /// `WorldGen.SaveAndQuit`'s `InGameNotificationsTracker.Clear()`

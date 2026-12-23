@@ -99,6 +99,11 @@ pub struct World {
     /// ShimmerCleanUp Shimmerator window (`WorldGen.cs:35162`/`:35205`) whose
     /// `KillTile` cascade must see the boulders passable. Runtime-only.
     pub ignore_solids: bool,
+    /// `Main.tileSolid[484]` (the RollingCactus): the live solidity slot the
+    /// worldgen settle/cleanup passes poke false (`WorldGen.cs:16303`/
+    /// `:21484`/`:22337`) and `SetBoulderSolidity(true)` (`:11035-11046`)
+    /// restores; boots solid (`Main.cs:7750`). Runtime-only (not persisted).
+    pub tile_solid_484: bool,
     /// `WorldGen.treeShakes`' per-day dedupe (`WorldGen.cs:63143`): the
     /// shaken tree bases (bottom x, bottom y), capped at 500. Runtime-only.
     pub tree_shakes: Vec<(i32, i32)>,
@@ -1220,6 +1225,9 @@ impl World {
             allowed_to_spread_infections: true,
             grow_grass_underground: false,
             ignore_solids: false,
+            // `Main.cs:7750` — the boot table holds the RollingCactus 484
+            // solid; the worldgen settle tails clear it (`tile_solid_484`).
+            tile_solid_484: true,
             tree_shakes: Vec::new(),
             // `Main.AnnouncementBoxDisabled`'s stock is false (the launch
             // switch off) and `Main.AnnouncementBoxRange`'s stock is -1

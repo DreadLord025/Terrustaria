@@ -2,56 +2,56 @@
 //! (`crates/tr-core/src/golf.rs` + `golf_state.rs` REUSED, never duplicated).
 //!
 //! C# sources read WHOLE (the golden rule):
-//! - aiStyle 149: `Projectile.AI_149_GolfBall` (`Projectile.cs:20331-20374`)
-//!   + `CheckSectionsInCaseOwnerIsWatching` (`:20376-20389`) + the
-//!   `SetDefaults` arm for 721/739-752 (`:7626-7635`) + `UpdatePosition`'s
-//!   golf-ball skip (`:20435-20438`) + `NewProjectile`'s >10-ball cull
-//!   (`:10932-10955`).
+//! - aiStyle 149: `Projectile.AI_149_GolfBall` (`Projectile.cs:20352-20395`)
+//!   + `CheckSectionsInCaseOwnerIsWatching` (`:20397-20410`) + the
+//!   `SetDefaults` arm for 721/739-752 (`:7670-7679`) + `UpdatePosition`'s
+//!   golf-ball skip (`:20456-20459`) + `NewProjectile`'s >10-ball cull
+//!   (`:10996-11017`).
 //! - aiStyle 150: `Projectile.AI_150_GolfClubHelper`
-//!   (`Projectile.cs:52417-52548`) + the 722 `SetDefaults` arm
-//!   (`:7636-7645`).
-//! - the strike: `GolfHelper.HitGolfBall` (`GolfHelper.cs:434-457`) — the
+//!   (`Projectile.cs:53317-53449`) + the 722 `SetDefaults` arm
+//!   (`:7680-7689`).
+//! - the strike: `GolfHelper.HitGolfBall` (`GolfHelper.cs:451-474`) — the
 //!   velocity half is `tr_core::golf::hit_golf_ball_velocity` (reused), the
 //!   projectile writes + `RecordSwing` land here;
-//!   `GolfHelper.CalculateShotStrength(Projectile, Entity)` (`:305-324`) is
+//!   `GolfHelper.CalculateShotStrength(Projectile, Entity)` (`:318-341`) is
 //!   `tr_core::golf::calculate_shot_strength_from_helper` (reused), the club
-//!   table `GetClubPropertiesFromGolfHelper` (`:326-329`) resolves the
+//!   table `GetClubPropertiesFromGolfHelper` (`:343-346`) resolves the
 //!   owner's held item through `tr_core::golf::get_club_properties`.
 //! - the tee placement: `Player.TryPlacingAGolfBallNearANearbyTee`
-//!   (`Player.cs:49677-49737`) + `GetPreferredGolfBallToUse`
-//!   (`:49739-49770`) + the ball-item shoot arm
-//!   (`ItemCheck_Shoot`, `:47516-47537`) + the tee right-click
-//!   (`TileInteractionsUse`'s 494 arm, `:32342-32354`).
+//!   (`Player.cs:50296-50356`) + `GetPreferredGolfBallToUse`
+//!   (`:50358-50389`) + the ball-item shoot arm
+//!   (`ItemCheck_Shoot`, `:48023-48044`) + the tee right-click
+//!   (`TileInteractionsUse`'s 494 arm, `:32643-32655`).
 //! - the cup: `GolfHelper.ContactListener.PutBallInCup`
-//!   (`GolfHelper.cs:84-113`) + `PutBallInCup_TextAndEffects` (`:115-123`)
-//!   + `EmitGolfballExplosion` (`:154-214`) — the contact DECISIONS are
+//!   (`GolfHelper.cs:86-115`) + `PutBallInCup_TextAndEffects` (`:117-135`)
+//!   + `EmitGolfballExplosion` (`:166-226`) — the contact DECISIONS are
 //!   `tr_core::golf::GolfContactListener` (reused); this module performs the
 //!   effects the listener reports.
 //!
-//! RNG contract (the `UpdateProjectiles` stream, `Main.cs:17775-17777`):
-//! - 149: ZERO `Main.rand` draws in the AI itself. The bounce dust's one
-//!   `NextVector2CircularEdge(0.5, 0.4)` (`GolfHelper.cs:80`, ONE
-//!   `NextFloat` — `Utils.cs:1271-1274` → `NextVector2Unit` `:1261-1264`)
-//!   fires per collision whose bounce gate held
-//!   (`-2 < vy < -0.3 && |v| > 1`, `:75`); the core listener reports a
-//!   `GolfContact::BounceDust` in collision order, so the port consumes one
-//!   draw per contact on the same stream at the same decision point, and a
-//!   `BreaksToy`/`InCup` kill earlier in the same step suppresses the later
-//!   dust draws exactly as the C#'s `projectile.active` re-read does (the
-//!   dust BODY is the layer skip).
+//! RNG contract (the `UpdateProjectiles` stream, `Main.cs:18055-18058`):
+//! - 149: the bounce dust (`GolfHelper.cs:77-83`) runs
+//!   `Dust.NewDustPerfect` (SIX `NewDust` draws: `Dust.cs:177-197`) and then
+//!   `NextVector2CircularEdge(0.5, 0.4)` (`:82`, ONE `NextFloat` —
+//!   `Utils.cs:1298-1301` → `NextVector2Unit` `:1288-1291`) per collision
+//!   whose bounce gate held (`-2 < vy < -0.3 && |v| > 1`, `:77`); the core
+//!   listener reports a `GolfContact::BounceDust` in collision order, so the
+//!   port consumes those seven draws per contact on the same stream at the
+//!   same decision point, and a `BreaksToy`/`InCup` kill earlier in the same
+//!   step suppresses the later dust draws exactly as the C#'s
+//!   `projectile.active` re-read does (the dust BODY is the layer skip).
 //! - 150: ONE `Main.rand.NextFloatDirection()` per struck ball
-//!   (`Projectile.cs:52457`), BEFORE the dust ring (the ring itself rolls
+//!   (`Projectile.cs:53357`), BEFORE the dust ring (the ring itself rolls
 //!   nothing — every `Dust.NewDustPerfect` there passes a fixed velocity),
 //!   then `CalculateShotStrength`/`HitGolfBall` (RNG-free). The
 //!   `NextFloatDirection` draw is `next_float() * 2 - 1` on the SAME
-//!   `DropRng` stream (`Utils.cs:1203-1206`; the ai067_b convention maps
+//!   `DropRng` stream (`Utils.cs:1230-1233`; the ai067_b convention maps
 //!   NextDouble onto `next_float` — one Sample() per draw either way).
 //! - the cup: `EmitGolfballExplosion`'s draws ride the strike's stream in
-//!   the C#'s order (`GolfHelper.cs:154-214`): 12 `NextFloat` colour draws
+//!   the C#'s order (`GolfHelper.cs:166-226`): 12 `NextFloat` colour draws
 //!   (the 0.085 ring), one `NextFloat` hue seed, one `Next(5, 10)` spoke
 //!   count, per spoke one `Next(5, 22)` dust count + one `NextFloat`
 //!   radius wobble + per dust one `NextVector2Circular(0.05, 0.05)` (TWO
-//!   `NextFloat`s, `Utils.cs:1266-1269`), 5 `NextFloat` colour draws (the
+//!   `NextFloat`s, `Utils.cs:1293-1296`), 5 `NextFloat` colour draws (the
 //!   0.2 ring), one `NextFloatDirection`, then 7 × two `NextFloat` colour
 //!   draws (the 0.15 ring). The f32 step loops keep the C#'s accumulation
 //!   (`num += 0.085f` — the iteration count is the source's own, drift
@@ -62,40 +62,38 @@
 //! re-reading the cited C# blocks and hand arithmetic.
 //!
 //! Deliberate folds (ANALYSIS "The golf projectile AIs (S1-P-i55)"):
-//! - `gravDir == -1` arms (`:52425-52430`, `Player.cs:52229-52232`): the
+//! - `gravDir == -1` arms (`:53325-53330`, `Player.cs:50304-50307`): the
 //!   port is upright-only (`gravDir = 1`), so the flipped-gravity kill/use
 //!   refusal is unreachable — recorded, not ported as dead code.
-//! - `player.SetDummyItemTime` / `SetItemTime` (`Player.cs:4432-4441`,
-//!   `:4406-4414`) drive `itemAnimation`/`itemTime`/`itemTimeMax` — the
+//! - `player.SetDummyItemTime` / `SetItemTime` (`Player.cs:4420-4429`,
+//!   `:4394-4402`) drive `itemAnimation`/`itemTime`/`itemTimeMax` — the
 //!   port's swing cadence is the app's `swing`/`item_time` seconds pair, so
 //!   the helper's writes ride back as [`GolfClubTick::dummy_item_time`] /
 //!   [`GolfClubTick::cancel_use`] and the dispatch applies them.
-//! - `player.heldProj` (`Player.cs:1516`) — the port's player carries the
-//!   field now; the writes are the C#'s (`:52490`/`:52535`).
-//! - `CheckSectionsInCaseOwnerIsWatching` (`:20372`) — MP section loading,
+//! - `player.heldProj` (`Player.cs:1500`) — the port's player carries the
+//!   field now; the writes are the C#'s (`:53391`/`:53436`).
+//! - `CheckSectionsInCaseOwnerIsWatching` (`:20393`) — MP section loading,
 //!   no ported layer (the pool doc's netdeviation).
-//! - `Collision.SwitchTiles(..., 4)` (`:20367`) — the ball's pressure-pad
+//! - `Collision.SwitchTiles(..., 4)` (`:20388`) — the ball's pressure-pad
 //!   trip runs pool-side (the arm cannot borrow the wiring); the gate
-//!   `ForcePlateDetection[135]` is null in the set (`ProjectileID.cs:434-
-//!   520` lists no 135) so `!flag.HasValue` holds — the pad call fires for
+//!   `ForcePlateDetection[135]` is null in the set (`ProjectileID.cs:297`
+//!   lists no 135) so `!flag.HasValue` holds — the pad call fires for
 //!   every moving owned ball with `localAI[1] != 0`.
 //! - `NetMessage.SendData(27/59/128)` — the `27` rides the pool's
 //!   `net_update` flag; the cup's `59` rides `App::send_hit_switch`; the
 //!   `128` golf-score message is client-only bookkeeping, unported.
 //! - the dust/gore bodies, the chat colour's byte-255 alpha, the
-//!   `Main.blockMouse`/`mouseInterface` UI flags (`:52513-52514`) — no
+//!   `Main.blockMouse`/`mouseInterface` UI flags (`:53414-53415`) — no
 //!   ported layers; the cancel's item-timer writes DO land.
-//! - the tee placement ordering (F416 c1935): C#
+//! - the tee placement order (C# `Projectile.cs:53342-53345`): the C#
 //!   `AI_150_GolfClubHelper` calls
-//!   `player.TryPlacingAGolfBallNearANearbyTee(...)` synchronously at
-//!   `Projectile.cs:53342-53345`, BEFORE the release scan (`:53346-53379`),
-//!   so a ball placed on the tee can be struck that same tick. The arm
-//!   here cannot borrow the pool/world/inventory, so it only queues
-//!   [`GolfClubTick::wants_tee_place`] and the world-sim pass drains
-//!   `GolfEffect::TeePlace` after `update` — the fresh tee ball joins the
-//!   pool one pass later and is not seen by this tick's strike scan.
-//!   Resolving it in order needs a pool/world/inventory seam at the
-//!   `projectile.rs` call site.
+//!   `player.TryPlacingAGolfBallNearANearbyTee(...)` synchronously BEFORE
+//!   the release scan (`:53346-53379`), so a ball placed on the tee can be
+//!   struck that same tick. The aiStyle-150 dispatch performs it
+//!   synchronously before the scan ([`golf_tee_should_place`] +
+//!   [`try_place_golf_ball_near_tee`], fed by the context's `tee_reach` /
+//!   `tee_preferred`), then clones the scan view — the fresh tee ball is in
+//!   `slots` for this tick's scan.
 
 use glam::Vec2;
 use tr_core::ball::{BallBody, BallState};
@@ -108,7 +106,7 @@ use tr_core::World;
 
 use crate::projectile::{Projectile, ProjectilePool, GOLF_BALL};
 
-/// `TileID.GolfTee` (`TileID.cs:1617`) — the tee the -1 sentinel watches.
+/// `TileID.GolfTee` (`TileID.cs:1425`) — the tee the -1 sentinel watches.
 pub(crate) const TILE_GOLF_TEE: u16 = 494;
 
 /// The per-tick golf context the world-sim pass builds from the App (the
@@ -133,6 +131,13 @@ pub(crate) struct GolfContext {
     pub mouse_right: bool,
     pub mouse_right_release: bool,
     pub player: GolfClubPlayer,
+    /// `TileReachCheckSettings.Simple.GetTileRegion` clamped to
+    /// `[10, maxTiles-10]` (`Player.cs:50298-50302`) — the reach box
+    /// `TryPlacingAGolfBallNearANearbyTee` tests the nearest tee against.
+    pub tee_reach: (i32, i32, i32, i32),
+    /// `GetPreferredGolfBallToUse` (`Player.cs:50358-50389`) resolved from
+    /// the inventory at context build time — the ball a tee spawn uses.
+    pub tee_preferred: u16,
     /// `Main.player[owner].name` — the cup chat line's first argument.
     pub player_name: String,
     /// `Main.player[owner].golferScore` — the accumulator the cup's
@@ -148,24 +153,26 @@ pub(crate) struct GolfContext {
 #[derive(Clone, Debug)]
 pub(crate) enum GolfEffect {
     /// `TryPlacingAGolfBallNearANearbyTee(player.Center)`
-    /// (`Projectile.cs:52442-52445`) — the pass resolves it (it needs the
-    /// player + the inventory + the pool).
+    /// (`Projectile.cs:53342-53345`) — the FALLBACK pass for a tick whose
+    /// synchronous placement (in the aiStyle-150 dispatch, before the
+    /// release scan) found no tee; the pass resolves it with the App's
+    /// player + inventory + pool.
     TeePlace { place_position: Vec2 },
-    /// The cup's `Wiring.HitSwitch` + `SendData(59)` (`GolfHelper.cs:105-
-    /// 106`) and the chat line (`:103` → `:121`).
+    /// The cup's `Wiring.HitSwitch` + `SendData(59)` (`GolfHelper.cs:107-
+    /// 108`) and the chat line (`:105` → `:121`).
     CupScored {
         hit_location: (i32, i32),
         chat: Option<String>,
-        /// The explosion's `SoundID.Item129` cue (`GolfHelper.cs:156`).
+        /// The explosion's `SoundID.Item129` cue (`GolfHelper.cs:168`).
         cue: Option<(u16, i32, f32, f32, f32, f32)>,
     },
-    /// `Collision.SwitchTiles(..., 4)` (`Projectile.cs:20367`) — the
+    /// `Collision.SwitchTiles(..., 4)` (`Projectile.cs:20388`) — the
     /// moving owned ball's pressure-pad probe: `(pos, old_pos, w, h)`.
     PadProbe { pos: Vec2, old_pos: Vec2, w: f32, h: f32 },
-    /// The aiStyle-150 player-side writes: `ChangeDir` (`:52489`/
-    /// `:52534`), `heldProj` (`:52490`/`:52535`), `SetDummyItemTime`
-    /// (`:52496`/`:52547`) and the right-click cancel's timer zeroes
-    /// (`:52515-52518`). `held_proj` is `None` on the paths that never
+    /// The aiStyle-150 player-side writes: `ChangeDir` (`:53390`/
+    /// `:53435`), `heldProj` (`:53391`/`:53436`), `SetDummyItemTime`
+    /// (`:53397`/`:53448`) and the right-click cancel's timer zeroes
+    /// (`:53416-53419`). `held_proj` is `None` on the paths that never
     /// reach a `heldProj` write (the orphan kill, the follow-through's
     /// death tick, the cancel).
     PlayerWrites {
@@ -194,12 +201,12 @@ pub(crate) struct GolfBallTick {
     /// runs from `OnCollision`) — `RecordBallInfo`/`LandBall` read it.
     pub in_cup_ball: Option<GolfBall>,
     /// `Collision.SwitchTiles(this, position, width, height, oldPosition,
-    /// 4)` (`Projectile.cs:20364-20368`) — the moving owned ball's pad
+    /// 4)` (`Projectile.cs:20385-20389`) — the moving owned ball's pad
     /// probe: `(pos, old_pos, w, h)`.
     pub wants_pad_probe: Option<(Vec2, Vec2, f32, f32)>,
 }
 
-/// `AI_149_GolfBall` (`Projectile.cs:20331-20374`) for one slot.
+/// `AI_149_GolfBall` (`Projectile.cs:20352-20395`) for one slot.
 ///
 /// `materials` is the `GolfMaterials` seam (the embedded `Materials.json`
 /// gap — `DefaultMaterials` until the retail table lands, ANALYSIS
@@ -212,12 +219,12 @@ pub(crate) fn ai_golf_ball(
     rng: &mut dyn DropRng,
 ) -> GolfBallTick {
     let mut tick = GolfBallTick::default();
-    // `:20333-20336` — the keep-alive floor. `npcProj` is stock false for
+    // `:20354-20357` — the keep-alive floor. `npcProj` is stock false for
     // every player-spawned ball (`:797`); the port has no npcProj field.
     if p.time_left < 10 {
         p.time_left = 10;
     }
-    // `:20337-20346` — the tee sentinel: while `ai[1] == -1` the ball sits
+    // `:20358-20367` — the tee sentinel: while `ai[1] == -1` the ball sits
     // on its tee; the moment the tile under its Bottom is no longer an
     // active 494 the sentinel clears (netUpdate) and the ball falls. The
     // arm RETURNS either way — no physics while teed.
@@ -943,7 +950,8 @@ pub(crate) fn put_ball_in_cup_text(
 ///
 /// `total_game_time_seconds` is `Main.gameTimeCache.TotalGameTime.TotalSeconds`
 /// (`GolfContext::game_time_seconds`), stamped into `RecordBallInfo`
-/// (`GolfState.cs:141`).
+/// (`GolfState.cs:141`). `pre_step` is the ball's pre-Step snapshot
+/// (`BallCollision.cs:26-27`, `:74`, `:85-87`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn put_ball_in_cup(
     ball: &mut Projectile,
@@ -953,6 +961,7 @@ pub(crate) fn put_ball_in_cup(
     golfer_score: &mut i32,
     player_name: &str,
     local_owner: u8,
+    pre_step: Option<GolfBall>,
     total_game_time_seconds: f64,
     rng: &mut dyn DropRng,
 ) -> (Option<String>, Option<(u16, i32, f32, f32, f32, f32)>, Option<(i32, i32)>) {
@@ -964,19 +973,27 @@ pub(crate) fn put_ball_in_cup(
         if num > 1 {
             golf_state.set_score_time();
         }
-        // `:98-99` — RecordBallInfo + LandBall. The port's GolfState takes
-        // the live-ball snapshot for RecordBallInfo's GetLastHitBall
-        // re-validation; the ball is still live here (the Kill is `:114`).
+        // `:98-99` — RecordBallInfo + LandBall. The C# runs them from
+        // `OnCollision` mid-sub-step (`BallCollision.cs:74`), while
+        // `projectile.position`/`Center` and `localAI[1]` still hold the
+        // PRE-Step values (written back only at `:85-87`): `pre_step` is
+        // that snapshot; a direct caller without one falls back to the live
+        // slot. The port's GolfState takes the snapshot for RecordBallInfo's
+        // GetLastHitBall re-validation; the ball is still live here (the
+        // Kill is `:114`).
         let (cx, cy) = ball.center();
-        let snap = GolfBall {
-            who_am_i,
-            kind: ball.kind as i32,
-            owner: ball.owner as i32,
-            active: ball.active,
-            position: ball.pos,
-            center: Vec2::new(cx, cy),
-            ai1: ball.ai[1],
-            local_ai1: ball.local_ai[1],
+        let snap = match pre_step {
+            Some(b) => GolfBall { who_am_i, ..b },
+            None => GolfBall {
+                who_am_i,
+                kind: ball.kind as i32,
+                owner: ball.owner as i32,
+                active: ball.active,
+                position: ball.pos,
+                center: Vec2::new(cx, cy),
+                ai1: ball.ai[1],
+                local_ai1: ball.local_ai[1],
+            },
         };
         // `GolfState.cs:136-143` — `RecordBallInfo` stamps
         // `_lastRecordedBallTime = Main.gameTimeCache.TotalGameTime.TotalSeconds`
@@ -1492,11 +1509,12 @@ mod tests {
 
     /// F416 c1936 — `GolfState.RecordBallInfo` (`GolfState.cs:136-143`)
     /// stamps `_lastRecordedBallTime = Main.gameTimeCache.TotalGameTime
-    /// .TotalSeconds`. The port threads the explicit 0.0 fold; the named
+    /// .TotalSeconds`. The port threads the game clock
+    /// (`GolfContext::game_time_seconds` = `app.anim_time`); the named
     /// consumer `TryGetCameraTrackingPosition` (`GolfState.cs:60`) sees the
-    /// recorded centre only inside the +2.0 s window around that fold.
+    /// recorded centre only inside the +2.0 s window after that stamp.
     #[test]
-    fn the_cup_record_uses_the_documented_zero_time_fold() {
+    fn the_cup_record_stamps_the_game_clock_time() {
         let mut state = GolfState::new();
         let mut q = ball(GOLF_BALL, 500.0, 500.0);
         q.ai[1] = 2.0;
@@ -1509,27 +1527,29 @@ mod tests {
         state.set_score_time();
         let mut score = 0;
         let mut rng = UnifiedRandom::new(0);
+        // A non-zero game-clock stamp (100.0 s): the recorded time must be
+        // this value, not a 0.0 fold.
         let (text, _cue, wire) = put_ball_in_cup(
-            &mut q, 4, (31, 31), &mut state, &mut score, "Tester", 0, &mut rng,
+            &mut q, 4, (31, 31), &mut state, &mut score, "Tester", 0, None, 100.0, &mut rng,
         );
         assert!(text.is_some(), "the plural line prints");
         assert_eq!(wire, Some((31, 31)));
         assert!(!q.active);
         // The recorded centre is the C# `_lastRecordedBallLocation`
-        // (`GolfBall.Center` = (503.5, 503.5)), time 0.0.
+        // (`GolfBall.Center` = (503.5, 503.5)), time 100.0.
         assert_eq!(
-            state.try_get_camera_tracking_position(None, 0, 1.0),
+            state.try_get_camera_tracking_position(None, 0, 101.0),
             Some(Vec2::new(503.5, 503.5)),
-            "0.0 + 2.0 >= 1.0"
+            "100.0 + 2.0 >= 101.0"
         );
         assert_eq!(
-            state.try_get_camera_tracking_position(None, 0, 2.5),
+            state.try_get_camera_tracking_position(None, 0, 102.5),
             None,
-            "past the +2.0 s window of the 0.0 fold"
+            "past the +2.0 s window of the 100.0 stamp"
         );
     }
 
-    /// `GolfHelper.cs:154-214` — the explosion's draw count, pinned by a
+    /// `GolfHelper.cs:166-226` — the explosion's draw count, pinned by a
     /// mirrored stream: 12 + 1 + 1 + per-spoke(1 + 1 + 2·count) + 5 + 1 +
     /// 14 draws. The f32 ring steps are the C#'s own accumulation.
     #[test]
@@ -1716,7 +1736,7 @@ mod tests {
         assert_eq!(helper.ai[1], 48.0, "145 > 144: wrapped to 48");
     }
 
-    /// `GolfHelper.cs:84-113` — the cup scores only past the 90-tick delay
+    /// `GolfHelper.cs:86-115` — the cup scores only past the 90-tick delay
     /// and for the local owner (`:88`); the ball always dies (`:114`); the
     /// multi-stroke hole pins the timer (`:94-97`); a zero-hit ball prints
     /// nothing (`:119`) but still trips the wiring; a foreign-owned ball is
@@ -1730,7 +1750,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(0);
         // Before the delay: no score, no text, but the kill lands.
         let (text, cue, wire) = put_ball_in_cup(
-            &mut p, 0, (31, 31), &mut state, &mut score, "Tester", 0, &mut rng,
+            &mut p, 0, (31, 31), &mut state, &mut score, "Tester", 0, None, 0.0, &mut rng,
         );
         assert!(text.is_none() && cue.is_none() && wire.is_none());
         assert!(!p.active, "the unconditional kill");
@@ -1750,7 +1770,7 @@ mod tests {
         // so the record is [500, 660, 820] — total 320 px, 2 hit pairs.
         q.pos = Vec2::new(820.0, 500.0);
         let (text, cue, wire) = put_ball_in_cup(
-            &mut q, 1, (31, 31), &mut state, &mut score, "Tester", 0, &mut rng,
+            &mut q, 1, (31, 31), &mut state, &mut score, "Tester", 0, None, 0.0, &mut rng,
         );
         assert!(text.is_some(), "the plural line prints");
         assert!(cue.is_some(), "the explosion cue");
@@ -1771,7 +1791,7 @@ mod tests {
         let mut zero = ball(GOLF_BALL, 700.0, 500.0);
         zero.ai[1] = 0.0;
         let (text, cue, wire) = put_ball_in_cup(
-            &mut zero, 2, (31, 31), &mut state, &mut score, "Tester", 0, &mut rng,
+            &mut zero, 2, (31, 31), &mut state, &mut score, "Tester", 0, None, 0.0, &mut rng,
         );
         assert_eq!((text, cue), (None, None), "0 hits prints nothing (GolfHelper.cs:119)");
         assert_eq!(wire, Some((31, 31)), "the wiring trip still fires");
@@ -1784,7 +1804,7 @@ mod tests {
         let mut other = ball(GOLF_BALL, 700.0, 500.0);
         other.owner = 1;
         let (text, cue, wire) = put_ball_in_cup(
-            &mut other, 3, (31, 31), &mut state, &mut score, "Tester", 0, &mut rng,
+            &mut other, 3, (31, 31), &mut state, &mut score, "Tester", 0, 0.0, &mut rng,
         );
         assert_eq!((text, cue, wire), (None, None, None), "the local-owner gate refuses");
         assert!(!other.active, "the unconditional kill");
@@ -1794,25 +1814,28 @@ mod tests {
     /// F444 c1937 — `Player.cs:50303` + `PlayerInput.SetZoom_MouseInWorld`
     /// (`GameInput/PlayerInput.cs:2563-2573`): the mouse world is
     /// `screenPosition + (int)(screen/2 + (origMouse - screen/2) / RenderZoom)`
-    /// with `RenderZoom = ForcedMinimumZoom * zoom` (`Main.cs:61999`). The
-    /// old inline formula used the bare `app.zoom` and skipped the `(int)`.
+    /// with `RenderZoom = ForcedMinimumZoom * zoom` (`Main.cs:61999`) and
+    /// `screenPosition = camera - screen/2` (`Main.cs:64278-64281`). The
+    /// old inline formula used the bare `app.zoom`, skipped the `(int)` and
+    /// added the view-centre `app.camera` as if it were `screenPosition`.
     #[test]
     fn the_tee_mouse_world_uses_render_zoom_and_truncates() {
         // 2560x1440: ForcedMinimumZoom = max(2560/1920, 1440/1200) = 4/3.
         let rz = crate::app::App::forced_minimum_zoom((2560.0, 1440.0)) * 1.0;
         assert!((rz - 4.0 / 3.0).abs() < 1e-6, "the floor factor");
         let screen = Vec2::new(2560.0, 1440.0);
+        // The view CENTRE, as `App::camera` (screenPosition = camera - half).
         let camera = Vec2::new(100.0, 200.0);
         // 100 px right/below the screen centre → 100 / (4/3) = 75 zoom-space.
         let world = tee_mouse_world(camera, Vec2::new(1380.0, 820.0), screen, rz);
-        assert!((world.x - (100.0 + 1280.0 + 75.0)).abs() < 1e-3, "render_zoom scale");
-        assert!((world.y - (200.0 + 720.0 + 75.0)).abs() < 1e-3, "render_zoom scale");
+        assert!((world.x - (100.0 + 75.0)).abs() < 1e-3, "render_zoom scale");
+        assert!((world.y - (200.0 + 75.0)).abs() < 1e-3, "render_zoom scale");
         // The old bare-zoom formula would have returned camera + (100, 100).
         let old = Vec2::new(camera.x + (1380.0 - 1280.0) / 1.0, camera.y + (820.0 - 720.0) / 1.0);
         assert_ne!(world, old);
         // 1 px off-centre / (4/3) = 0.75 → the (int) truncation drops it
         // before the screen position is added (`PlayerInput.cs:2572-2573`).
         let world = tee_mouse_world(camera, Vec2::new(1281.0, 721.0), screen, rz);
-        assert_eq!(world, Vec2::new(100.0 + 1280.0, 200.0 + 720.0), "the (int) truncation");
+        assert_eq!(world, camera, "the (int) truncation leaves the centre");
     }
 }

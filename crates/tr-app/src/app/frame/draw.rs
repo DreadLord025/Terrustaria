@@ -766,6 +766,16 @@ fn minimap_icon_frame(
     )
 }
 
+/// `IngameFancyUI.Draw`'s layer-12 return value for the in-world virtual
+/// keyboard (`IngameFancyUI.cs:190-203`): `Main.screenWidth >= 1705 ||
+/// !PlayerInput.UsingGamepad`. `true` lets the interface layer walk continue
+/// past layer 12 (the HUD layers 13..41 still draw; the keyboard is layer 12).
+/// `screen_w` is the physical backbuffer width (`Main.screenWidth` at layer 12,
+/// unscaled); the port has no gamepad input (`using_gamepad` false). c1726.
+fn fancy_keyboard_continues_layers(screen_w: f32, using_gamepad: bool) -> bool {
+    screen_w >= 1705.0 || !using_gamepad
+}
+
 impl App {
     /// The buff bar's cancel gate — `Main.mouseRight && Main.mouseRightRelease`
     /// (`Main.cs:43333`) with the vanilla's end-of-draw latch recompute
@@ -1240,6 +1250,9 @@ impl App {
                     swing,
                     projectiles,
                     world_key,
+                    // `Main.renderNow` (`Main.cs:598`) and `Main.BlackFadeIn` (`:562`).
+                    render_now,
+                    black_fade_in,
                     menu,
                     front,
                     front_hint,
@@ -3283,6 +3296,12 @@ impl App {
                     // While the latch is set the world range must rebuild so
                     // `draw_behind` gets its one post-spawn pass (it clears the
                     // latch inside the tile pass).
+                    // `:64260`/`:37819` — `Main.renderNow` (`Main.cs:63546-63558`):
+                    // one forced fresh world rebuild + relight, then clear.
+                    if *render_now {
+                        *render_now = false;
+                        *world_key = None;
+                    }
                     let reuse_world = !is_front
                         && !crate::env::no_cache()
                         && !crate::render::gore::back_gore_latch()
@@ -4779,6 +4798,9 @@ impl App {
                     // the over-wire cached projectiles (`:62315`).
                     crate::render::screen_fx::draw_darkness_front(renderer, screen, scene_state);
                     crate::render::screen_fx::draw_white(renderer, screen, scene_state);
+                    // `Main.cs:64124-64137` — the `BlackFadeIn` overlay
+                    // (armed by `BlackFadeCameraTeleport`, `:64263`).
+                    crate::render::screen_fx::draw_black_fade(renderer, screen, black_fade_in);
                     // `:55` — `PerspectivePlayer.getRect()` + `ScreenObstruction.cs:55-57`:
                     // C# truncates `position.Y`, `screenPosition.Y` and `gfxOffY`
                     // SEPARATELY (`(int)` casts) before `Inflate`/`Offset`, whereas
@@ -5606,6 +5628,7 @@ impl App {
                                         self.revenge_markers[i].coins_value,
                                         ui_mouse,
                                         map_scale,
+                                        1.0,
                                     );
                                 }
                             }
@@ -5752,6 +5775,7 @@ impl App {
                                     self.revenge_markers[i].coins_value,
                                     ui_mouse,
                                     num37,
+                                    1.0,
                                 );
                             }
                             // `Main.cs:57089-57096`: `num`/`num2` are recomputed
@@ -5941,6 +5965,17 @@ impl App {
                                     | crate::app::flow::KeyboardTail::SignEdit
                             )
                     );
+                    // c1726 — the in-world keyboard is layer 12's
+                    // `UIVirtualKeyboard && KeyboardContext > 0`: when
+                    // `IngameFancyUI.Draw` returns `true` the layer walk keeps
+                    // going and the HUD layers 13..41 draw beneath/after it.
+                    // The port has no gamepad input, so `!UsingGamepad` holds
+                    // and the keyboard always keeps the HUD; `screen.x` is the
+                    // physical backbuffer width (`Main.screenWidth` at layer
+                    // 12). `IngameFancyUI.Draw`'s GUIBarsDraw/DrawCursor tail
+                    // runs either way and rides the HUD branch when kept.
+                    let keyboard_keeps_layers =
+                        in_world_keyboard && fancy_keyboard_continues_layers(screen.x, false);
                     if let Some(front) = front.as_mut() {
                         // `Main.menuMode == 888` (`Main.cs:51059-51064`): the
                         // front-end draws over the world backdrop the frame
@@ -6042,7 +6077,7 @@ impl App {
                         // 20-frame caret blink (`:160-179`) as
                         // `ui::chest::draw_name`; only the name line draws
                         // here (the chest window stays with the HUD).
-                        if chest_editing {
+                        if chest_editing && !keyboard_keeps_layers {
                             let text = ui::chest::draw_name_text(
                                 true,
                                 &chest_edit_text,
@@ -6083,11 +6118,29 @@ impl App {
                             // `:160-179`: the caret after the text; the
                             // blinker advances once per editing draw (`:170-174`)
                             // and the caret draws while `textBlinkerState == 1`
-                            // (`:175-178`), in the text's own colour.
+                            // (`:175-178`), in the text's own colour. `:177`
+                            // routes the caret through
+                            // `ChatManager.DrawColorCodedStringWithShadow(...,
+                            // 1.5f)` — the same four ±1.5 black shadow passes
+                            // the name line gets (`:159`), then the glyph
+                            // (c1723).
                             self.text_blinker.advance();
                             if self.text_blinker.on {
                                 let x = 504.0
                                     + hud_text_width(renderer, lookups, &text, 1.0);
+                                for (dx, dy) in
+                                    [(-1.0f32, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)]
+                                {
+                                    hud_text(
+                                        renderer,
+                                        lookups,
+                                        x + dx * 1.5,
+                                        ui::chest::INV_BOTTOM + dy * 1.5,
+                                        1.0,
+                                        shadow,
+                                        "|",
+                                    );
+                                }
                                 hud_text(
                                     renderer,
                                     lookups,
@@ -6113,32 +6166,23 @@ impl App {
                                 hint,
                             );
                         }
-                    } else if menu.is_none() && !crate::env::no_hud() && !fullscreen_map
-                        // `Main.cs:64039-64155`: the whole `DrawInterface` call
-                        // (with the chat bubbles, combat text, item popups, FPS
-                        // and stepper HUD) sits inside `if (!hideUI)`, so F11
-                        // skips every interface layer — cursor, mouse text and
-                        // the layer-1_1 emote/NPC bubbles — not only the layers
-                        // after the layer-8 stop
-                        // (`DrawInterface_8_CheckF11UIHideToggle`, `:47408-47416`).
-                        // The `hide_ui` argument below is therefore always
-                        // false at this sole call site (c0151).
+                    }
+                    // S1-W4-g81 residuals — `Main.DrawInterface_9_WireSelection`
+                    // (`Main.cs:46196-46204` → `WiresUI.HandleWiresUI`,
+                    // `WiresUI.cs:698-702`): the tool-mode radial's Update+Draw,
+                    // layer 9 of the interface walk — BEFORE the layer-12
+                    // fancy-UI stop (`Main.cs:47386-47389`), so it keeps running
+                    // while the bestiary or an achievements/debug overlay is
+                    // open (c1727); only the layer-8 `!hideUI` stop and the
+                    // `!mapFullscreen` gate hold here. The petal clicks XOR
+                    // `wire_tool_mode`; the hover write folds into the
+                    // mine-suppression stand-in through `wires_radial.hovering`.
+                    if menu.is_none()
+                        && (front.is_none() || in_world_keyboard)
+                        && !crate::env::no_hud()
+                        && !fullscreen_map
                         && !self.hide_ui
-                        // `Main.inFancyUI` (`IngameFancyUI.cs:64-72`) stops the
-                        // layer walk at 12, before the HUD's 25/27/30 — the
-                        // bestiary state covers the interface (a13-draw-05-3).
-                        // The achievements/debug overlays keep their documented
-                        // K10-7 tail-cursor repaint (they draw AFTER the HUD).
-                        && !self.bestiary_open
                     {
-                        // S1-W4-g81 residuals — `Main.DrawInterface_9_WireSelection`
-                        // (`Main.cs:46196-46204` → `WiresUI.HandleWiresUI`,
-                        // `WiresUI.cs:698-702`): the tool-mode radial's Update+Draw,
-                        // the interface layer between the town-house banners (7)
-                        // and the capture check (10) — under the inventory/hotbar/
-                        // cursor layers the `draw_hud` below carries. The petal
-                        // clicks XOR `wire_tool_mode`; the hover write folds into
-                        // the mine-suppression stand-in through `wires_radial.hovering`.
                         {
                             let held = inventory.get(*selected).copied().unwrap_or(crate::item::EMPTY_SLOT);
                             let tool_mode_ui =
@@ -6185,9 +6229,15 @@ impl App {
                                 icon_enabled,
                                 chat_open: self.chat.open,
                                 mouse_interface: over_ui_slot,
+                                // `WiresUI.cs:131`: `Main.ingameOptionsWindow ||
+                                // Main.InGameUI.IsVisible` — every InGameUI
+                                // state counts: the bestiary, the
+                                // achievements/debug overlays (`fancy_ui_open`)
+                                // and the in-world keyboard (c1729/c1730).
                                 options_or_fancy: self.ingame_options.open
                                     || self.bestiary_open
-                                    || self.achievements_open,
+                                    || fancy_ui_open
+                                    || in_world_keyboard,
                                 right_press: buff_right_click,
                                 // `Main.mouseRight && Main.mouseRightRelease`
                                 // (`WiresUI.cs:165`, the latch recomputed at the
@@ -6644,6 +6694,7 @@ impl App {
                             self.selection.hotbar,
                             &self.hotbar_scales,
                             &npcs[..],
+                            &self.house_banners,
                             player.as_ref(),
                             boss,
                             // `BigProgressBarSystem.ShowText` (`ShowBossBarHealthText`,
@@ -7137,6 +7188,7 @@ impl App {
                             &self.achievements,
                             self.achievements_scroll,
                             &self.achievements_categories,
+                            &self.achievements_order,
                             ui_mouse,
                             menu.is_some() || front.is_some(),
                             self.mouse_text_color,

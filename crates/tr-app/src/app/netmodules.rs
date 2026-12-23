@@ -238,7 +238,7 @@ impl ServerMessage {
         let author = r.u8()?;
         // `NetTextModule.cs:36`: `NetworkText.Deserialize(reader)` — the
         // resolved text (`NetworkText.cs:132-177`), then the RGB (`:37`).
-        let text = net::NetText::read_from(r)?.0;
+        let text = net::NetText::read_from(r)?.resolve();
         let color = r.rgb()?;
         Some(Self {
             author,
