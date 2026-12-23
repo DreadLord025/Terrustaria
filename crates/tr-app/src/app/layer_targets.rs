@@ -653,6 +653,12 @@ fn draw_tile_pass(
     zoom: f32,
     screen: Vec2,
 ) -> TileDrawStats {
+    // The shared `Main.essScale` drift (`app/frame/draw.rs`: `Main.cs:
+    // 63969-63982`) owns the live field; the split layer callbacks read a
+    // local copy (the fused `All` walk is the one that steps it inside
+    // `draw_tiles`).
+    let mut ess_scale = frame.ess_scale;
+    let mut ess_dir = 0;
     draw_tiles(
         renderer,
         frame.world,
@@ -662,7 +668,11 @@ fn draw_tile_pass(
         zoom,
         screen,
         frame.params,
-        frame.ess_scale,
+        // The gated layer path recomputes its light map on every callback
+        // (the fused 4-state engine cycle lives in the default path).
+        true,
+        &mut ess_scale,
+        &mut ess_dir,
         frame.light,
         frame.scratch,
         frame.style,

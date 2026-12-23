@@ -741,4 +741,33 @@ mod tests {
         assert!(wf.contains("screen_info,"));
         assert!(wf.contains("cw.scratch.waterfall_lights = lights;"));
     }
+
+    /// c0299/c0300/c0301/c0304/c0305/c0307/c0308: the capture tail fills the
+    /// NPC cache passes (`DrawCacheNPCProjectiles` `Main.cs:58610`,
+    /// `DrawCacheNPCsOverPlayers` `:58618`), the dodge afterimages
+    /// (`LegacyPlayerRenderer.cs:433-475`) and the `CacheProjDraws`
+    /// (`Main.cs:39181-39216`) layer buckets with the `DrawProjectiles`
+    /// `:22618` filter.
+    #[test]
+    fn capture_tail_fills_the_npc_caches_and_projectile_draw_layers() {
+        let ce = include_str!("capture_entities.rs");
+        let tail = &ce[ce.find("pub(crate) fn draw_capture_entity_tail").unwrap()
+            ..ce.find("pub(crate) fn draw_capture_proj_layer").unwrap()];
+        let front = tail.find("NpcDrawPass::CaptureFront").unwrap();
+        let npc_proj = tail.find("NpcDrawPass::NPCProjectiles").unwrap();
+        let proj = tail.find("for p in ents.projectiles.slots()").unwrap();
+        let over = tail.find("NpcDrawPass::OverPlayers").unwrap();
+        let items = tail.find("for it in ents.items").unwrap();
+        assert!(
+            front < npc_proj && npc_proj < proj && proj < over && over < items,
+            "NPC caches at their C# slots (:58610 after DrawNPCs, :58618 before DrawItems)"
+        );
+        assert_eq!(
+            tail.matches("draw_dodge_afterimages(").count(),
+            2,
+            "both player draw sites emit the dodge/shadow afterimages"
+        );
+        assert!(tail.contains("p.active && p.kind > 0 && !p.hide && p.draw_layer == layer"));
+        assert!(tail.contains("for layer in [1u8, 2, 6, 3, 0, 4]"));
+    }
 }

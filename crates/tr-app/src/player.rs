@@ -1422,6 +1422,29 @@ struct MovementAbilitiesCache {
     jump_again: [bool; 6],
 }
 
+/// `Player.DoDeadCellsGroundPoundEffect` (`Player.cs:29015-29051`) request:
+/// the down-dash landing tick queues the particle + 30-dmg NPC AoE; the
+/// world-sim pass drains it (`take_ground_pound`).
+#[derive(Clone, Copy, Debug)]
+pub struct GroundPoundRequest {
+    /// `ParticleOrchestraSettings.PositionInWorld`.
+    pub position: Vec2,
+    /// `ParticleOrchestraSettings.MovementVector` = `(num, gravDir)`.
+    pub movement: Vec2,
+    /// `ParticleOrchestraSettings.UniqueInfoPiece` = `flag ? 1 : 0`.
+    pub info: i32,
+    /// `Player.Center` at the effect tick.
+    pub center: Vec2,
+    /// `num`: 128 px, or 176 px for the crit (`32 * downDashTime > 300`).
+    pub radius: f32,
+    /// 10 or 20.
+    pub knockback: f32,
+    /// `32 * downDashTime > 300`.
+    pub crit: bool,
+    /// `dontHurtCritters` at the effect tick (`CanNPCBeHit...` shield).
+    pub critter_shield: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Player {
     /// `Player.hair` (`Player.cs:2552`, default 0): the hairstyle index the
@@ -3687,6 +3710,18 @@ pub struct Player {
     pub width: f32,
     /// `Player.lastStoned` (`Player.cs`): the petrify-transition detector.
     last_stoned: bool,
+    /// `Main._gameModeDifficultyOverride` mirror (the Journey difficulty
+    /// slider, `App::game_mode_difficulty_override`), synced each tick by the
+    /// world-sim so `Main.Difficulty` (`App::world_difficulty`) is rebuilt
+    /// inside the player tick (`Player.cs:25402`).
+    game_mode_difficulty_override: Option<f32>,
+    /// `Player.downDashTime` (`Player.cs:2646`, `:24787-24794`): ticks spent
+    /// in `isPerformingJump_DownDash`; the ground-pound crit gate reads it
+    /// (`32 * downDashTime > 300`, `:29025`).
+    down_dash_time: i32,
+    /// `DoDeadCellsGroundPoundEffect` (`Player.cs:25500-25504` /
+    /// `:29015-29051`) one-shot request for the world-sim drain.
+    pending_ground_pound: Option<GroundPoundRequest>,
     /// `Player.dashType` (`Player.cs:1030`): the equipped dash capability.
     /// The accessory granters (Tabi 977 `:15052`, EoCShield 3097 `:15056`,
     /// Master Ninja Gear 984 `:15065`) arm it in `apply_equip_functional`;
@@ -6318,6 +6353,9 @@ impl Player {
             height: HEIGHT,
             width: WIDTH,
             last_stoned: false,
+            game_mode_difficulty_override: None,
+            down_dash_time: 0,
+            pending_ground_pound: None,
             dash_type: 0,
             dash: 0,
             dash_time: 0,
@@ -7624,6 +7662,13 @@ impl Player {
         self.pending_solar_blast.take()
     }
 
+    /// Takes the queued Dead Cells ground-pound request (`Player.cs:29015-
+    /// 29051`, `DoDeadCellsGroundPoundEffect`): the world-sim pass spawns the
+    /// `DeadCellsDownDashExplosion` particle and applies the NPC AoE.
+    pub(crate) fn take_ground_pound(&mut self) -> Option<GroundPoundRequest> {
+        self.pending_ground_pound.take()
+    }
+
     /// W4-f50 — takes the player hurt combat-text request (`Player.cs:38382`):
     /// `(amount, crit)`. The caller owns `Main.combatText`.
     pub(crate) fn take_hurt_text(&mut self) -> Option<(i32, bool)> {
@@ -8193,6 +8238,7 @@ impl Player {
         self.pending_heal_effect = None;
         self.pending_retaliate = None;
         self.pending_solar_blast = None;
+        self.pending_ground_pound = None;
         self.pending_hurt_text = None;
         self.last_visualized_item = None;
         self.drawing_football = false;
@@ -13933,6 +13979,28 @@ impl Player {
         );
     }
 
+    /// `Main.Difficulty` (`Main.cs:2901-2923`): the Journey override
+    /// (`_gameModeDifficultyOverride`) first, else the game-mode base
+    /// (1/2/3 → 2/3/1), plus the For-the-Worthy `getGoodWorld` bump — the same
+    /// formula `App::world_difficulty` uses.
+    fn main_difficulty(&self, world: &World) -> f32 {
+        let base = self
+            .game_mode_difficulty_override
+            .unwrap_or(match world.game_mode {
+                1 => 2.0,
+                2 => 3.0,
+                _ => 1.0,
+            });
+        base + if world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+        {
+            1.0
+        } else {
+            0.0
+        }
+    }
+
     /// `GameDifficultyData.EnemyDamageMultiplier.Sample`
     /// (`GameDifficultyData.cs:65`): the curve keys Journey 0.5→0.5,
     /// Master 3→3, Legendary 4→5.3333335 sampled at the world difficulty.
@@ -18125,6 +18193,9 @@ impl Player {
             self.wet,
             false, // no display-doll/mannequin player path in the port
         );
+        // `Mount.Draw` case 35 (`Mount.cs:5935-5963`) — the Pirate Minecart
+        // overlay's `Extra[142]` animation step (per tick in the port).
+        self.mount.update_extra_frame(self.vx);
     }
 
     /// `Mount.TryLanding` (`Mount.cs:4610-4619`): while the frame state is

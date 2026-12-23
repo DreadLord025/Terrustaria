@@ -25,8 +25,16 @@ fn main() {
     let list_path = root.join("anchors.txt");
     println!("cargo:rerun-if-changed={}", list_path.display());
     println!("cargo:rerun-if-env-changed=TR_SKIP_ANCHORS");
-    if std::env::var_os("TR_SKIP_ANCHORS").is_some() {
-        return;
+    // AUDIT 4 c27208: only the documented `TR_SKIP_ANCHORS=1` skips the check —
+    // any other value (`0`, empty, `false`) must not silently disarm the tripwire.
+    match std::env::var("TR_SKIP_ANCHORS") {
+        Ok(v) if v == "1" => return,
+        Ok(v) if !v.is_empty() => {
+            println!(
+                "cargo:warning=TR_SKIP_ANCHORS={v:?} is not \"1\"; the anchor check still runs"
+            );
+        }
+        _ => {}
     }
     let Ok(list) = std::fs::read_to_string(&list_path) else {
         panic!(
@@ -37,11 +45,13 @@ fn main() {
     };
     // Watch every file the list mentions, so editing one re-runs the check.
     let mut missing = Vec::new();
+    let mut rows = 0usize;
     for line in list.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
+        rows += 1;
         let mut parts = line.splitn(3, '|');
         let (Some(path), Some(marker), Some(feature)) =
             (parts.next(), parts.next(), parts.next())
@@ -80,6 +90,10 @@ fn main() {
             )),
         }
     }
+    // AUDIT 4 c27211: same non-empty-list floor as
+    // `crates/tr-app/tests/main_anchors.rs` (`rows >= 10`): an empty or
+    // truncated anchors.txt must fail the build too, not only the test.
+    assert!(rows >= 10, "the anchor list carries the landed features ({rows})");
     if !missing.is_empty() {
         panic!(
             "a merge dropped landed work (the lossy-merge failure mode).\n\

@@ -915,6 +915,9 @@ pub(crate) fn draw_tiles(
     // `Main.offScreenRange` (`TileDrawing.cs:6676`): 192 for the live frame,
     // 0 when the caller zeroes it (`DrawCapture`, `Main.cs:58291-58292`).
     off_screen_range: i32,
+    // `Animation._temporaryAnimations` (`App.temporary_animations`): the live
+    // registry the 349/441/468/593/594 cases probe via `GetTemporaryFrame`.
+    temporary_animations: &crate::drawdata_cases_b::TemporaryAnimations,
 ) -> TileDrawStats {
     let t_total = Instant::now();
     // `Main.wofDrawFrameIndex` is read from the PRE-increment value and the
@@ -1858,17 +1861,20 @@ pub(crate) fn draw_tiles(
                     // FIRST switch runs before the second (glow) switch;
                     // slice A's 518/529/530/441/468 ids are deduped out of
                     // slice B (A owns them), so the two passes are disjoint.
-                    if let Some(cased) = crate::drawdata_cases_b::case_draw_data(
-                        tile.kind,
-                        tx,
-                        ty,
-                        tile.frame_x,
-                        tile.frame_y,
-                        anim_row,
-                        anim_counter,
-                        dd,
-                        &case_env,
-                    ) {
+                    if let Some(cased) =
+                        crate::drawdata_cases_b::case_draw_data_with_temporary_animations(
+                            tile.kind,
+                            tx,
+                            ty,
+                            tile.frame_x,
+                            tile.frame_y,
+                            anim_row,
+                            anim_counter,
+                            dd,
+                            &case_env,
+                            Some(temporary_animations),
+                        )
+                    {
                         dd = cased;
                     }
                     // S1-F-9d slice A: the delegated static-case pass —
@@ -6718,7 +6724,9 @@ mod tests {
             .unwrap()
             ..body.find("// Resolve the drawn tile frame once").unwrap()];
         let table = dd_block.find("tr_core::drawdata::draw_data(").expect("the static table");
-        let cases_b = dd_block.find("crate::drawdata_cases_b::case_draw_data(").expect("slice B");
+        let cases_b = dd_block
+            .find("crate::drawdata_cases_b::case_draw_data_with_temporary_animations(")
+            .expect("slice B");
         let cage = dd_block
             .find("tr_core::drawdata_furniture::furniture_post_pass(")
             .expect("the cage rewrite");

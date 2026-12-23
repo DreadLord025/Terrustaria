@@ -484,6 +484,10 @@ impl App {
                     // default is derived, never stored (M6-SAVE-1 phase 3's
                     // fold put the name on the entity).
                     name: chest.name.clone(),
+                    // v28: `SaveChests` writes the live `chest.maxItems`
+                    // (`WorldFile.cs:1680-1681`); the port used to freeze it
+                    // to 40.
+                    max_items: chest.max_items as u32,
                     // The store's implicit-air compression survives verbatim:
                     // the trailing airs are already dropped and the interior
                     // ones are explicit `stack == 0` entries (`Item.IsAir`'s
@@ -558,10 +562,8 @@ impl App {
             // `SaveNPCs`'s block B (`WorldFile.cs:1740-1763`): the live town
             // NPCs — the kind, the given name, the pixel position, the
             // homelessness and the home tile. The shimmered-town block A
-            // (`WorldFile.cs:1731-1739`) IS modelled by the `.wld` codec
-            // (`App.shimmered_npcs` → `data.npcs.shimmered`), but
-            // `save::WorldSide` carries no field for the `.trwld` path
-            // (a13-save-02-3 — BLOCKED-CROSSFILE: `tr-core/src/save.rs`); the
+            // (`WorldFile.cs:1731-1739`) rides `side.shimmered` below for the
+            // `.trwld` (v28) and `data.npcs.shimmered` for the `.wld`; the
             // `SavesAndLoads` passives (block C) ride C# arrays the port does
             // not model.
             let npcs: Vec<save::NpcRecord> = self
@@ -712,6 +714,23 @@ impl App {
                 }
                 Err(e) => log::warn!("save failed: {e:#}"),
             }
+            // c3644 - the void-vault favourites sidecar is format-independent
+            // (the load restores it for `.wld` too); the `.wld` branch used to
+            // skip it, so toggled stars were lost on reload. Same host gate as
+            // the `.trwld` block above (`Main.cs:20040-20044`).
+            if let Some(p) = self.player.as_ref().filter(|_| !host) {
+                let vault_result = match self.play_player.as_deref() {
+                    Some(plr) => persist::save_vault_favorites_for_player(
+                        &self.world_path,
+                        plr,
+                        &p.vault_favorites,
+                    ),
+                    None => persist::save_vault_favorites(&self.world_path, &p.vault_favorites),
+                };
+                if let Err(e) = vault_result {
+                    log::warn!("vault favorites save failed: {e}");
+                }
+            }
         }
     }
 
@@ -805,7 +824,12 @@ impl App {
                         .play_time_started
                         .map_or(0, |t| (t.elapsed().as_nanos() / 100) as i64),
                 hair_dye: f.hair_dye,
-                team: f.team,
+                // c3646/c3648 - `Player.Serialize` writes the LIVE
+                // `(byte)newPlayer.team` (`Player.cs:55480`), not the stale
+                // re-read `.plr`; `p.team` is 0..=5 (`PlayerTeamID`), the cast
+                // mirrors the C# byte truncation, and `hydrate_from_file`
+                // reads the byte back (`player.rs`).
+                team: self.player.as_ref().map_or(f.team, |p| p.team as u8),
                 extra_accessory: f.extra_accessory,
                 unlocked_biome_torches: f.unlocked_biome_torches,
                 using_biome_torches: f.using_biome_torches,
@@ -829,12 +853,27 @@ impl App {
                 mana: f.mana,
                 mana_max: f.mana_max,
                 hair_color: f.hair_color,
-                skin_color: f.skin_color,
-                eye_color: f.eye_color,
-                shirt_color: f.shirt_color,
-                undershirt_color: f.undershirt_color,
-                pants_color: f.pants_color,
-                shoe_color: f.shoe_color,
+                // c3647 - `Player.Serialize` writes the live body colours
+                // (`Player.cs:55517-55534` skinColor/eyeColor/shirtColor/
+                // underShirtColor/pantsColor/shoeColor), not the stale read
+                // `.plr`; the live `Player.eye_color`/`under_shirt_color`
+                // carry an alpha byte (`[r, g, b, a]`), so only RGB lands in
+                // the file's `[u8; 3]` rows. (`downed_dd2_any_difficulty` has
+                // no live Player field in the port; it keeps the file copy.)
+                skin_color: self.player.as_ref().map_or(f.skin_color, |p| p.skin_color),
+                eye_color: self.player.as_ref().map_or(f.eye_color, |p| {
+                    [p.eye_color[0], p.eye_color[1], p.eye_color[2]]
+                }),
+                shirt_color: self.player.as_ref().map_or(f.shirt_color, |p| p.shirt_color),
+                undershirt_color: self.player.as_ref().map_or(f.undershirt_color, |p| {
+                    [
+                        p.under_shirt_color[0],
+                        p.under_shirt_color[1],
+                        p.under_shirt_color[2],
+                    ]
+                }),
+                pants_color: self.player.as_ref().map_or(f.pants_color, |p| p.pants_color),
+                shoe_color: self.player.as_ref().map_or(f.shoe_color, |p| p.shoe_color),
                 inventory: f.inventory,
                 inv_favorites: f.inv_favorites,
                 // The writer stamps a fresh UtcNow; the read value is not
@@ -2453,12 +2492,14 @@ mod chest_save_tests {
                         y: ay,
                         name: String::new(),
                         slots: Vec::new(),
+                        max_items: 40,
                     },
                     save::ChestRecord {
                         x: bx,
                         y: by,
                         name: String::new(),
                         slots: Vec::new(),
+                        max_items: 40,
                     },
                 ],
                 ..Default::default()
@@ -2624,6 +2665,7 @@ mod chest_save_tests {
                     kind: 166,
                     prefix: 0,
                 }],
+                max_items: 40,
             },
             ChestRecord {
                 x: bx,
@@ -2634,6 +2676,7 @@ mod chest_save_tests {
                     kind: 9,
                     prefix: 0,
                 }],
+                max_items: 40,
             },
         ];
         let mut app = app_for(

@@ -2834,15 +2834,22 @@ fn place_cave_house(
         );
         for _ in 0..10 {
             let cx = rng.range(2, room.2 - 2) + room.0;
-            // `HouseBuilder.cs:683`: `AddBuriedChest(cx, floor)` — the core
-            // scans down from `j = floor` for its solid floor `num7`
-            // (`WorldGen.cs:36305-36379`) and calls `PlaceChest(i - 1, num7 -
-            // 1)` (`:36622`), so the helper's row is `num7 - 1`.
-            let Some(found) = add_buried_chest_floor(world, cx, floor) else {
-                continue;
-            };
-            if place_and_stock_chest(world, cx - 1, found - 1, chest_kind, style, &mut stock, rng)
-            {
+            // `HouseBuilder.cs:683`: `WorldGen.AddBuriedChest(cx, floor, 0,
+            // notNearOtherChests: false, chestStyle, trySlope: false,
+            // chestTileType)` — the full core: its scan + per-row vetoes
+            // (`WorldGen.cs:36305-36379`), style/kind dispatch, `errorWorld`
+            // draws and `PlaceChest(i - 1, num7 - 1)` (`:36622`).
+            if fallback_buried_chest(
+                world,
+                gv,
+                flags,
+                cx,
+                floor,
+                chest_kind,
+                style,
+                stock.as_deref_mut(),
+                rng,
+            ) {
                 placed = true;
                 break;
             }
@@ -2851,11 +2858,17 @@ fn place_cave_house(
             break;
         }
         for cx in (room.0 + 2)..=(room.0 + room.2 - 2) {
-            let Some(found) = add_buried_chest_floor(world, cx, floor) else {
-                continue;
-            };
-            if place_and_stock_chest(world, cx - 1, found - 1, chest_kind, style, &mut stock, rng)
-            {
+            if fallback_buried_chest(
+                world,
+                gv,
+                flags,
+                cx,
+                floor,
+                chest_kind,
+                style,
+                stock.as_deref_mut(),
+                rng,
+            ) {
                 placed = true;
                 break;
             }
@@ -2882,16 +2895,15 @@ fn place_cave_house(
             );
             for _ in 0..10 {
                 let cx = rng.range(2, room.2 - 2) + room.0;
-                let Some(found) = add_buried_chest_floor(world, cx, ceil) else {
-                    continue;
-                };
-                if place_and_stock_chest(
+                if fallback_buried_chest(
                     world,
-                    cx - 1,
-                    found - 1,
+                    gv,
+                    flags,
+                    cx,
+                    ceil,
                     chest_kind,
                     style,
-                    &mut stock,
+                    stock.as_deref_mut(),
                     rng,
                 ) {
                     placed = true;
@@ -2902,16 +2914,15 @@ fn place_cave_house(
                 break;
             }
             for cx in (room.0 + 2)..=(room.0 + room.2 - 2) {
-                let Some(found) = add_buried_chest_floor(world, cx, ceil) else {
-                    continue;
-                };
-                if place_and_stock_chest(
+                if fallback_buried_chest(
                     world,
-                    cx - 1,
-                    found - 1,
+                    gv,
+                    flags,
+                    cx,
+                    ceil,
                     chest_kind,
                     style,
-                    &mut stock,
+                    stock.as_deref_mut(),
                     rng,
                 ) {
                     placed = true;
@@ -2979,7 +2990,7 @@ fn finish_cave_house(
     }
 }
 
-/// `WorldGen.oceanDepths` (`WorldGen.cs:10963-10973`) — the `beachDistance`
+/// `WorldGen.oceanDepths` (`WorldGen.cs:10989-11000`) — the `beachDistance`
 /// 380 slice (the `buried_chest.rs` copy).
 fn ocean_depths(world: &World, x: i32, y: i32, ocean_level: f64) -> bool {
     if y as f64 > ocean_level {
@@ -2988,7 +2999,7 @@ fn ocean_depths(world: &World, x: i32, y: i32, ocean_level: f64) -> bool {
     x < 380 || x > world.width - 380
 }
 
-/// The `:17008`+`:17011` / `:17065`+`:17068` y draw: the CLASSIC band is drawn
+/// The `:17117`+`:17120` / `:17174`+`:17177` y draw: the CLASSIC band is drawn
 /// first (unconditionally), then a remix world redraws over its own band.
 /// The `hi <= lo` guard replaces the C# `Next(min, max)` min>max throw on a
 /// degenerate/fixture world; unlike `PassRng::range`, it spends no draw on
@@ -3081,10 +3092,10 @@ fn place_buried_chest_at(
 /// 230)` (`[worldSurface, maxTilesY − 400)` under remix); the underworld
 /// band is `[UnderworldLayer, maxTilesY − 50)`.
 ///
-/// Not ported: the `dualDungeons` + `InAnyPotentialDungeonBounds` vetoes (no
-/// dual-dungeon bounds model at this stage — the `ocean.rs:620` precedent)
-/// and `skyblock`'s `denySomeGeneration`/`num = 100` arm (the step adapter's
-/// gate).
+/// The `dualDungeons` + `InAnyPotentialDungeonBounds` vetoes are applied in the
+/// three loops below (`:17128-17132`, `:17154-17158`, `:17196-17200`).
+/// Not ported: `skyblock`'s `denySomeGeneration`/`num = 100` arm (the step
+/// adapter's gate).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn pass_cave_houses(
     world: &mut World,
@@ -3114,7 +3125,7 @@ pub(crate) fn pass_cave_houses(
     let chances = HouseChestChances::load();
     let ocean_level = (world_surface + rock_layer) / 2.0 + 40.0;
     // The two classic bands and the remix override share the shapes of
-    // `:17008`/`:17011` (cave chest) and `:17065`/`:17068` (house).
+    // `:17117`/`:17120` (cave chest) and `:17174`/`:17177` (house).
     let cave_chest_lo = ((surface_high + 20.0 + rock_layer) / 2.0) as i32;
     let cave_chest_hi = height - 230;
     let house_lo = (surface_high + 20.0) as i32;
@@ -3123,6 +3134,9 @@ pub(crate) fn pass_cave_houses(
     let remix_hi = height - 400;
     let uw_lo = height - 200;
     let uw_hi = height - 50;
+    let dual_dungeons = world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS);
     let mut placed = 0u32;
     // `CaveHouseBiome._builderContext` (`CaveHouseBiome.cs:11`): one context
     // per pass — `SharpenerCount`/`ExtractinatorCount` live across every
@@ -3141,11 +3155,11 @@ pub(crate) fn pass_cave_houses(
         ..HouseContext::default()
     };
 
-    // `:17000-17029`: the cave chests (`num2 = CaveChestCount`).
+    // `:17109-17138`: the cave chests (`num2 = CaveChestCount`).
     let mut budget = placement_budget;
     let mut i = 0;
     while i < cave_chest_count && budget > 0 {
-        // `:17007-17012`: x first, then the classic y and (remix) the redraw.
+        // `:17116-17121`: x first, then the classic y and (remix) the redraw.
         let x = rng.range(20, world.width - 20);
         let y = draw_cave_y(
             rng,
@@ -3160,6 +3174,12 @@ pub(crate) fn pass_cave_houses(
             || wall == 87
             || ocean_depths(world, x, y, ocean_level)
         {
+            budget -= 1;
+            continue;
+        }
+        // `:17128-17132`: `else if (SecretSeed.dualDungeons.Enabled &&
+        // DungeonUtils.InAnyPotentialDungeonBounds(num6, num7)) { num5--; i--; }`.
+        if dual_dungeons && intersects_any_potential_dungeon_bounds(world, &[(x, y, 1, 1)]) {
             budget -= 1;
             continue;
         }
@@ -3193,6 +3213,11 @@ pub(crate) fn pass_cave_houses(
         };
         let wall = world.tile(x, y).map_or(0, |t| t.wall);
         if crate::scene::is_dungeon_wall(wall) {
+            budget -= 1;
+            continue;
+        }
+        // `:17154-17158`: the `dualDungeons` point veto.
+        if dual_dungeons && intersects_any_potential_dungeon_bounds(world, &[(x, y, 1, 1)]) {
             budget -= 1;
             continue;
         }
@@ -3234,6 +3259,11 @@ pub(crate) fn pass_cave_houses(
             y = if min < hi { y.clamp(min, hi) } else { min };
         }
         if ocean_depths(world, x, y, ocean_level) {
+            budget -= 1;
+            continue;
+        }
+        // `:17196-17200`: the `dualDungeons` point veto.
+        if dual_dungeons && intersects_any_potential_dungeon_bounds(world, &[(x, y, 1, 1)]) {
             budget -= 1;
             continue;
         }
@@ -3347,6 +3377,16 @@ pub(crate) fn pass_campsites_protected(
         };
         let x = rng.range(380, world.width - 380);
         let y = rng.range(top, world.height - 200);
+        // `WorldGen.cs:21222-21225`: `if (SecretSeed.dualDungeons.Enabled &&
+        // DungeonUtils.InAnyPotentialDungeonBounds(origin4.X, origin4.Y)) {
+        // flag2 = false; }` — the budget was already decremented above.
+        if world
+            .micro_seeds
+            .contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS)
+            && intersects_any_potential_dungeon_bounds(world, &[(x, y, 1, 1)])
+        {
+            continue;
+        }
         if place_campsite(world, x, y, protected, rng) {
             placed += 1;
         }

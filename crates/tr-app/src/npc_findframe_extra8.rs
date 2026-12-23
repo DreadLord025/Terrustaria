@@ -1,9 +1,9 @@
 //! W4-f27 — FindFrame extra wave 8 (slice 8): the humanoid-group trio
 //! **453 (the Skeleton Merchant) / 460 (the Butcher) / 462 (Fritz)** of
 //! `NPC.FindFrame` (`NPC.cs:67548-78847`) — the only ids of this wave
-//! that `npc.rs::find_frame_wave_extra8` (the bridge at `npc.rs:8255`,
-//! called for 453/460/462 at `npc.rs:22904`/`:22927`/`:22984`)
-//! dispatches; it calls [`find_frame_extra8`] once per tick.
+//! that `npc.rs::find_frame_wave_extra8` (the bridge; called for
+//! 453/460/462 from `npc.rs::find_frame_inner`) dispatches; it calls
+//! [`find_frame_extra8`] once per tick.
 //!
 //! a05-S05-053-1 — one owner per case. This module used to carry the
 //! whole 15-id wave (443-452/453/454/460/461/462); the other twelve ids
@@ -11,8 +11,9 @@
 //! 449-452, the Cultist Dragon Head 454 and the Creature From The Deep
 //! 461 — are owned INLINE by `npc.rs::find_frame` (the W4-c8/W4-c9
 //! arms), and no dispatcher routes them here: the
-//! `_ => find_frame_unwired_waves` fallthrough (`npc.rs:24324`, fn at
-//! `:24332`) covers 657-662 only. Their duplicate machines were DELETED;
+//! `_ => find_frame_unwired_waves` fallthrough in
+//! `npc.rs::find_frame_inner` covers 657-662 only. Their duplicate
+//! machines were DELETED;
 //! the matching arms in [`find_frame_extra8`] are a documented no-op.
 //! The `FindFrameExtra8Kind` variants and [`find_frame_kind_extra8`]
 //! stay as the slice's type table (the mapper keyed on them; the tests
@@ -724,6 +725,7 @@ mod tests {
                                 direction,
                                 wet,
                                 ai: [0.0, ai1, ai2, 0.0],
+                                env: Default::default(),
                                 slope,
                             };
                             let mut s = FrameState::default();

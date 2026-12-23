@@ -73,6 +73,164 @@ pub(crate) fn npc_master_mode(world: &World) -> bool {
     npc_difficulty(world) >= crate::npc_scaling::MASTER
 }
 
+/// `GameDifficultyData.TownNPCDamageMultiplier.Sample(Main.Difficulty)`
+/// (`GameDifficultyData.cs:73`; `NPC.GetAttackDamage_ForTownNPC`,
+/// `NPC.cs:7096-7099`): Journey 0.5→2, Classic 1→1, Expert 2→1.5,
+/// Master 3→1.75, Legendary 4→2, the For-the-Worthy +1 folded into
+/// [`npc_difficulty`].
+pub(crate) fn town_npc_damage_multiplier(world: &World) -> f32 {
+    let d = npc_difficulty(world);
+    const KEYS: [(f32, f32); 4] = [(0.5, 2.0), (1.0, 1.0), (2.0, 1.5), (4.0, 2.0)];
+    let mut key = KEYS[0];
+    let mut key2 = key;
+    for k in KEYS {
+        key2 = k;
+        if d <= key2.0 {
+            break;
+        }
+        key = key2;
+    }
+    let span = key2.0 - key.0;
+    if span == 0.0 {
+        return key.1;
+    }
+    (d - key.0) * (key2.1 - key.1) / span + key.1
+}
+
+/// The world-progression snapshot `NPC.GetDryadsBaneDamagePerSecond`
+/// (`NPC.cs:93038-93103`) reads for the live NPC buff tick: the thirteen
+/// downed-boss flags, `Main.hardMode`, `Main.infectedSeed` (the
+/// `worldIsInfected` micro-seed, `WorldGen.cs:544`) and the difficulty's
+/// `TownNPCDamageMultiplier`.
+pub(crate) fn dryad_bane_input(world: &World) -> crate::npc_buffs::DryadBaneInput {
+    crate::npc_buffs::DryadBaneInput {
+        downed_boss1: world.downed_eoc,
+        downed_boss2: world.downed_eow,
+        downed_boss3: world.downed_skeletron,
+        downed_queen_bee: world.downed_queen_bee,
+        hard_mode: world.hard_mode,
+        downed_queen_slime: world.downed_queen_slime,
+        downed_mech1: world.downed_mech_boss1,
+        downed_mech2: world.downed_mech_boss2,
+        downed_mech3: world.downed_mech_boss3,
+        downed_plant: world.downed_plant_boss,
+        downed_golem: world.downed_golem,
+        downed_cultist: world.downed_ancient_cultist,
+        downed_empress: world.downed_empress_of_light,
+        downed_fishron: world.downed_fishron,
+        infected_seed: world
+            .micro_seeds
+            .contains(tr_core::seeds::MicroSeedFlags::WORLD_IS_INFECTED),
+        town_damage_multiplier: town_npc_damage_multiplier(world),
+    }
+}
+
+impl Npc {
+    /// `NPC.realLife != -1` — the `UpdateNPC_BuffApplyDOTs` soul-drain gate
+    /// (`NPC.cs:92942`) and the `GetHurtByDebuff` target gate (`:93132-93136`).
+    /// The chain heads assign `realLife = whoAmI` when assembled
+    /// (`NPC.cs:51765-51766` for the Wyvern head, `:51914-51915` for the
+    /// style-6 worms) and every link gets the head's index (`:51790`), so the
+    /// head and each link answer true; Eater of Worlds parts are forced
+    /// `realLife = -1` (`:51736-51739`), the Wall of Flesh is not linked, and
+    /// the Wall of Flesh Eye's `realLife` is the wall (`:26235`). Distinct
+    /// from [`Npc::has_carrier`] (the `StrikeNPC` routing predicate, false for
+    /// the head).
+    pub fn has_real_life(&self) -> bool {
+        if self.kind == NpcKind::WallOfFleshEye {
+            return true;
+        }
+        self.kind.shares_carrier_life() && self.worm_id != 0
+    }
+
+    /// The [`crate::npc_buffs::NpcBuffContext`] snapshot (`NPC.cs:93273`,
+    /// `:93301`, `:92873`, `:92946-92960`, `:92942`, `:92991`,
+    /// `AddFlamable` `:108-111`) for the live buff tick.
+    pub fn buff_context(&self, world: &World) -> crate::npc_buffs::NpcBuffContext {
+        crate::npc_buffs::NpcBuffContext {
+            npc_type: self.kind.cs_id() as i32,
+            ai1: self.ai[1],
+            lava_wet: self.lava_wet,
+            has_carrier: self.has_real_life(),
+            get_good_world: world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
+            immortal: self.immortal,
+        }
+    }
+
+    /// `npcs[i]` plus, for a carrier-linked segment, its carrier NPC
+    /// (`NPC.realLife`, [`Npc::carrier_index`]) as a disjoint mutable borrow,
+    /// so the buff tick can drain the carrier's life pool (`NPC.cs:93132-93140`).
+    fn npc_and_carrier(npcs: &mut [Npc], i: usize) -> (&mut Npc, Option<&mut Npc>) {
+        let carrier = if npcs[i].has_carrier() {
+            Npc::carrier_index(npcs, i).filter(|&j| j != i)
+        } else {
+            None
+        };
+        match carrier {
+            Some(j) if j < i => {
+                let (left, right) = npcs.split_at_mut(i);
+                (&mut right[0], Some(&mut left[j]))
+            }
+            Some(j) if j > i => {
+                let (left, right) = npcs.split_at_mut(j);
+                (&mut left[i], Some(&mut right[0]))
+            }
+            _ => (&mut npcs[i], None),
+        }
+    }
+
+    /// Runs [`Npc::update_preamble_with_carrier`] for `npcs[i]` with the world
+    /// snapshot and the carrier's life pool (`NPC.realLife`) when linked.
+    pub fn update_preamble_in_pool(npcs: &mut [Npc], i: usize, dt: f32, world: &World) {
+        let (n, head) = Npc::npc_and_carrier(npcs, i);
+        let carrier = match head {
+            Some(h) => {
+                let immortal = h.immortal;
+                Some(crate::npc_buffs::NpcDotLife {
+                    hp: &mut h.hp,
+                    immortal,
+                })
+            }
+            None => None,
+        };
+        n.update_preamble_with_carrier(dt, world, carrier);
+    }
+
+    /// [`Npc::update_rng_dust_gore`] for `npcs[i]` with the carrier's life pool
+    /// threaded into the preamble (`NPC.realLife`, `NPC.cs:93132-93140`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_rng_dust_gore_in_pool(
+        npcs: &mut [Npc],
+        i: usize,
+        world: &World,
+        player: &mut Player,
+        dt: f32,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+        gore: &mut tr_core::gore::GorePool,
+        ticker: u64,
+        audio: Option<&mut crate::audio::Audio>,
+    ) {
+        let (n, head) = Npc::npc_and_carrier(npcs, i);
+        let carrier = match head {
+            Some(h) => {
+                let immortal = h.immortal;
+                Some(crate::npc_buffs::NpcDotLife {
+                    hp: &mut h.hp,
+                    immortal,
+                })
+            }
+            None => None,
+        };
+        n.update_rng_dust_gore_with_carrier(
+            world, player, dt, rng, dust, dust_ctx, gore, ticker, audio, carrier,
+        );
+    }
+}
+
 /// The aiStyle-7 critters the focused `npc_ai_town_critter` machine claims
 /// (the axis guard's set, `NPC.AI()` `:20882-20886`). Every OTHER
 /// aiStyle-7 kind — including the other `NPCID.Sets.TownCritter` kinds
@@ -3883,6 +4041,13 @@ pub enum NpcSoundCue {
     /// case-29 playing guard + one `Next(-10, 11)` pitch draw on the
     /// caller's stream (`play_fighter_moan`, the S1-E-21e contract).
     FighterMoan(i32),
+    /// The Lunatic Cultist's case-29 moans (`NPC.cs:65228`/`:65399`/`:65428`,
+    /// `PlaySound(29, (int)position.X, (int)position.Y, style)`): the
+    /// reachability gate and the `Next(-10, 11)` pitch draw already ran
+    /// inline at the AI site (`npc_ai_cultist.rs`), so this cue plays the
+    /// style's `SoundInstanceZombie` voice with that drawn pitch (no second
+    /// draw; `Audio::play_cultist_moan`).
+    CultistMoan { style: i32, pitch: i32 },
     /// W4-f2 closeout (e9b tail union, research/94 §10) —
     /// `PlaySound(SoundID.ItemN, pos)` — the NPC AI sites' item cues:
     /// the Antlion's spit (`NPC.cs:24449`, Item5 — the Antlion rides its own `Item5` arm;
@@ -4525,6 +4690,10 @@ pub struct Npc {
     /// Spirit Flame's per-tick drain (`UpdateNPC_SoulDrainDebuff`,
     /// `NPC.cs:92214-92242`) — set each preamble from the buff flags.
     pub soul_drain: bool,
+    /// `NPC.confused` (`NPC.cs:93430` reset, buff 31 sets it, `:93291-93294`):
+    /// the per-tick Confused latch the AI arms read (also on the 1 → 0 tick)
+    /// — set each preamble from the buff flags.
+    pub confused: bool,
     /// `NPC.dontTakeDamageFromHostiles` (`NPC.cs:6291`, the `SetDefaults`
     /// reset false `:8541`): the hostile-damage refusal — the C#
     /// consumers are `GetHurtByOtherNPCs`'s early return (`:93697`, the
@@ -5293,7 +5462,8 @@ pub struct Npc {
     /// needs the World's day/remix state the `&self` accessor cannot
     /// reach, so the adapter stamps the verdict each tick (the contact
     /// pass runs at the update's tail, after the AI — the C#'s own
-    /// read order). `None` = no stamp yet: dodgeable (the default arm).
+    /// read order). `None` = no stamp yet: not dodgeable (the daytime
+    /// `!Main.dayTime` arm, `NPC.cs:46511`; seeded by the sim pre-pass).
     pub empress_dodgeable: Option<bool>,
     /// A04/s012-4 — the aiStyle-84 deferral latch:
     /// `npc_ai_cultist::CultistOut::deferred_state` names the one state arm
@@ -5303,6 +5473,31 @@ pub struct Npc {
     /// landed state), the `empress_dodgeable` latch shape.
     #[allow(dead_code)] // read by the a04_s012_4 witness; the sim/debug pass may read it
     pub cultist_deferred_state: Option<f32>,
+    /// Audit-4 c9847 — the live 490 (`CULTIST_RITUAL`) ritual marker's centre
+    /// (`NPC.cs:65357-65361`/`:65958-65984`'s `TryGetActive(490).Center`),
+    /// resolved each tick by the sim pre-pass (the `plantera_hook_anchor`
+    /// convention). `None` = no live marker.
+    pub cultist_ritual_center: Option<(f32, f32)>,
+    /// Audit-4 c9847 — `fx.ritual_cancel` (the ritual-window purge,
+    /// `NPC.cs:65357-65361`: `proj.ai[1] = -1; proj.netUpdate = true;`): the
+    /// adapter parks the pending cancel here; the sim's pass-tail drain
+    /// writes the live 490 and clears it.
+    pub cultist_ritual_cancel: bool,
+    /// Audit-4 c9853-55 — the `NPC.CountNPCS(523)` stamp (`NPC.cs:65571`'s
+    /// `< 10` cap), stamped by the sim pre-pass before the slot loop.
+    pub cultist_ancient_doom_count: i32,
+    /// Audit-4 c9844/c9851 — the case-29 `PlaySound` prologue reachability
+    /// at this NPC's position (`LegacySoundPlayer.cs:369-436`), stamped by
+    /// the sim pre-pass (`Audio::critter_moan_prologue_reachable`).
+    pub cultist_moan_prologue: bool,
+    /// Audit-4 c9844/c9852 — the busy `SoundInstanceZombie` slots among the
+    /// cultist styles (bit 0..3 = 88..91, bit 4 = 105), stamped by the sim
+    /// pre-pass from `Audio::zombie_playing`.
+    pub cultist_moan_busy: u8,
+    /// Audit-4 c9846 — a despawn-arm `HitEffect()` is pending (`NPC.cs:65342`/
+    /// `:65375`/`:65387`): the sim pass-tail drain runs the 439/440 death
+    /// dust/gore draws before the silent timer-0 retain drops the slot.
+    pub cultist_pending_hit_effect: bool,
     /// `Main.player[target].ZoneGraveyard` pre-stamped by the sim before the
     /// update (the `wind_speed_current` pre-pass convention, W4-g4 lane 15
     /// folded by the W4-d22 reconcile) — the fighter bash gate
@@ -5456,6 +5651,12 @@ pub struct Npc {
     /// per-tick `ritual_link_prepass` translates them back to the
     /// slot-aligned ai fields the machine reads. 0 = unresolved.
     pub ritual_uids: [u32; 4],
+    /// The style83 inline `HitEffect()` latch: the 437 dissolve's 9999 gore
+    /// argument draws / the 438 orphan's 30-dust + 3-gore burst were
+    /// consumed inline at the NPC's own AI turn (the C# runs `HitEffect()`
+    /// inside `AI()`), so the tick-tail death pass
+    /// (`death_hit_effect_dispatch` / `hit_effect_c`) must skip the replay.
+    pub hit_effect_inline_done: bool,
     /// The `Transform`'s `ai1` argument (`NPC.cs:81111-81114` writes it
     /// AFTER the ai-zero loop). The aiStyle-75 transforms pass 0; the
     /// aiStyle-68 waterfowl dry landing passes the drawn `200 + Next(200)`
@@ -7615,6 +7816,7 @@ impl Npc {
             // `NPC.soulDrain` is reset every tick by `BuffFlagsReset`
             // (`NPC.cs:92154`) and re-armed by buff 151.
             soul_drain: false,
+            confused: false,
             // W4-c8 sweep — `NPC.dontTakeDamageFromHostiles`
             // (`NPC.cs:6277`, reset false `:8501`): the TruffleWorm 374
             // (`:13775`) and the digger 375 (`:13794`) are the ported
@@ -7910,6 +8112,12 @@ impl Npc {
             empress_rage_mode_out: None,
             empress_dodgeable: None,
             cultist_deferred_state: None,
+            cultist_ritual_center: None,
+            cultist_ritual_cancel: false,
+            cultist_ancient_doom_count: 0,
+            cultist_moan_prologue: false,
+            cultist_moan_busy: 0,
+            cultist_pending_hit_effect: false,
             target_zone_graveyard: false,
             gallop_wind_speed_target: 0.0,
             style24_neighbors: Vec::new(),
@@ -7934,6 +8142,7 @@ impl Npc {
             wants_blade_pair: false,
             wants_ritual: None,
             ritual_uids: [0; 4],
+            hit_effect_inline_done: false,
             wants_transform_ai1: 0.0,
             // W4-f2 — `Entity.wetCount`/`lavaWet`/`honeyWet`/`shimmerWet`
             // spawn at 0/false (`Entity.cs`'s field defaults).
@@ -8273,7 +8482,7 @@ impl Npc {
         mut rng: Option<&mut UnifiedRandom>,
     ) {
         // Re-seed the exact double mirror when the f32 `frame_counter` was
-        // written elsewhere (the case-520 convention, `npc.rs:19413`).
+        // written elsewhere (the case-520 convention).
         if self.frame_counter_f64 as f32 != self.frame_counter {
             self.frame_counter_f64 = self.frame_counter as f64;
         }
@@ -8553,7 +8762,29 @@ impl Npc {
         // (`world_sim/npcs.rs`) desynced the stream and hit the retired
         // `update_kind_ai` markers. ONE dispatch survives below
         // ([`Npc::update_style_axis`]); both entries are thin seams over it.
-        self.update_style_axis(world, player, dt, rng, dust, dust_ctx, Some(gore), ticker, audio);
+        self.update_rng_dust_gore_with_carrier(world, player, dt, rng, dust, dust_ctx, gore, ticker, audio, None);
+    }
+
+    /// [`Npc::update_rng_dust_gore`] with the `NPC.realLife` carrier life pool
+    /// (`NPC.cs:93132-93149`) for a linked segment (`world_sim/npcs.rs`'s
+    /// [`Npc::update_rng_dust_gore_in_pool`]).
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_rng_dust_gore_with_carrier(
+        &mut self,
+        world: &World,
+        player: &mut Player,
+        dt: f32,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+        gore: &mut tr_core::gore::GorePool,
+        ticker: u64,
+        audio: Option<&mut crate::audio::Audio>,
+        carrier: Option<crate::npc_buffs::NpcDotLife<'_>>,
+    ) {
+        self.update_style_axis(
+            world, player, dt, rng, dust, dust_ctx, Some(gore), ticker, audio, carrier,
+        );
     }
 
     /// `NPC.UpdateNPC_CastLights` (`NPC.cs:93610`): the RNG-bearing flicker
@@ -8618,8 +8849,11 @@ impl Npc {
         self.cast_flicker_lights(rng);
         // The shared `NPC.Update` preamble (the aiStyle-75 pooled wrapper
         // runs the same block — the family machine is a POOL step, so the
-        // sim calls it directly over `App::npcs`).
-        self.update_preamble(dt);
+        // sim calls it directly over `App::npcs`). Thread the live
+        // NpcBuffContext/DryadBaneInput snapshots (audit 4 p00389 c11736-39).
+        let buff_ctx = self.buff_context(world);
+        let bane = Self::dryad_bane_input(world);
+        self.update_preamble_with(dt, buff_ctx, bane, None);
         // A04/s112-1 - `Main.expertMode` is a world fact, but a score of
         // legacy seams still read the `player.buffs.expert_mode` mirror.
         // Stamp the mirror here so every read this tick (AI arms,
@@ -9651,13 +9885,19 @@ impl Npc {
             // `npc_ai_style71::ai_style71` arm (80fcb43b).
             71 => self.ai_071_sharkron(world, player),
             // `else if (this.aiStyle == 84) { this.AI_084_LunaticCultist(); }`
-            // (`NPC.cs:36926-36929`; the machine `:64414-65388`). W4-c1
-            // wiring: the CultistBoss 439 is the style's only ported kind
-            // (the 440 clone has no port kind yet — the solo path, the
-            // style-75 solo precedent). The faithful pure core
-            // (`npc_ai_cultist::cultist_ai_step`) claims the arm; state 8
-            // only stays deferred (the step reports + holds it).
-            84 => self.ai_084_cultist(world, player, rng),
+            // (`NPC.cs:37325-37329`; the machine `:64414-65388`). W4-c1
+            // wiring: the CultistBoss 439 runs the faithful pure core
+            // (`npc_ai_cultist::cultist_ai_step`); state 8 only stays
+            // deferred (the step reports + holds it). Kind-gated to 439: the
+            // CultistBossClone 440 is a roster kind with aiStyle 84
+            // (`npc/data.rs`) but its C# `!flag2` clone branch
+            // (`NPC.cs:65281-65314`: owner mirror through `ai[3]`, orphan
+            // despawn, justHit pop) needs the live NPC pool and is unwired, so
+            // 440 must not run the 439 boss machine (it falls to the no-op
+            // kind arm until the clone wiring lands).
+            84 if self.kind == NpcKind::AncientCultist => {
+                self.ai_084_cultist(world, player, rng)
+            }
             // S1-D-3 W-6 (census slice W-6): the Frost Moon MOBS' named
             // machines. aiStyle 25's only ported kind is the PresentMimic
             // (341, `NPC.cs:13318`); aiStyle 62's only kind is the
@@ -10542,30 +10782,58 @@ impl Npc {
     }
 
     /// W4-f18 batch 3 — the TruffleWormDigger 375's `AI_006_Worms` lone-head
-    /// machine (`NPC.cs:51030-52220`, the type-375 path). A lone burrower
+    /// machine (`NPC.cs:51569-52883`, the type-375 path). A lone burrower
     /// with no chain (the StardustWormHead precedent — `is_worm()` true,
-    /// `is_worm_head()` false), driven here per-NPC rather than in the sim's
-    /// worm pass (which steps only the chained heads). The 375's dig aim is
-    /// INVERTED (`NPC.cs:51861-51865`): it burrows AWAY from the player.
+    /// `is_worm_head()` false), driven here per-NPC — the sim's worm pass
+    /// excludes the 375 so this is the ONLY AI_006 step per tick
+    /// (`NPC.cs:20877-20881`: one `AI_006_Worms()` call per slot). The 375's
+    /// dig aim is INVERTED (`NPC.cs:52472-52476`): it burrows AWAY from the
+    /// player.
     ///
-    /// The ported subset: the 1000-px dig override (`:51598-51615`, the 375
-    /// is in the list) + the tile-overlap dig scan (`:51525-51597`) set
-    /// flag3; the dig steer (`:52112-52198`) accelerates toward the inverted
-    /// tile-snapped aim; the air stumble (`:51925-51973`) runs when not
-    /// digging. The 375 has no corruption escape (`:52004` is 7/13-only),
-    /// no wyvern/454/621 flag8 arm, no chain trail. The crumble dust
-    /// (`:51590`) and the dig roar (`:51976-51995`) ride the dust/sound
-    /// seams (documented remainders — the draw/sound cannot be skipped in
-    /// the C#, the port's worm pass carries the same deviation).
-    fn update_truffle_worm_digger(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
+    /// The ported subset: the dead/absent-target gate (`NPC.cs:51744-51755`)
+    /// + the 1000-px dig override (`NPC.cs:52205-52226`, the 375 is in the
+    /// list) + the tile-overlap dig scan (`NPC.cs:52132-52204`) set flag3;
+    /// the dig steer (`NPC.cs:52723-52810`) accelerates toward the inverted
+    /// tile-snapped aim; the air stumble (`NPC.cs:52536-52584`) runs when
+    /// not digging. The 375 has no corruption escape (`NPC.cs:52615` is
+    /// 7/13-only; `NPC.cs:52619-52661` only adds the `player.dead` flag6
+    /// arm: straight-down aim + rock-layer despawn), no wyvern/454/621
+    /// flag8 arm, no chain trail. The crumble dust (`NPC.cs:52197-52200`,
+    /// the effect-only `WorldGen.KillTile`) runs on the dust seam; the dig
+    /// roar (`NPC.cs:52587-52607`) rides the sound seam.
+    fn update_truffle_worm_digger(
+        &mut self,
+        world: &World,
+        player: &Player,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
         let (w, h) = self.size();
         let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
         let (pcx, pcy) = player.center();
-        let (num45, num46) = self.kind.worm_tunables(); // 6 / 0.15 (:51730)
+        let (num45, num46) = self.kind.worm_tunables(); // 6 / 0.15 (:52341-52345)
 
-        // `:51525-51597` — the dig-mode tile scan (the worm pass's shape):
-        // a solid/liquid tile whose 16-px box overlaps the NPC rect sets
-        // flag3. The 375 is NOT an always-fly preset, so the scan runs.
+        // `NPC.cs:51744-51755` — the target gate (the 375's `flag` is
+        // false): an absent/invalid or dead target re-picks, and a dead
+        // target calls `EncourageDespawn(300)`.
+        if self.target < 0 || self.target as usize >= 1 || player.dead {
+            crate::npc_target::target_closest(
+                self,
+                world,
+                &[crate::npc_target::session_candidate(player)],
+                true,
+                self.kind.ai_style() as i32,
+                0,
+            );
+        }
+        if player.dead {
+            self.encourage_despawn(300);
+        }
+
+        // `NPC.cs:52132-52204` — the dig-mode tile scan (the worm pass's
+        // shape): a solid/liquid tile whose 16-px box overlaps the NPC rect
+        // sets flag3. The 375 is NOT an always-fly preset, so the scan runs.
         let mut flag3 = false;
         let x0 = ((self.x / TILE_PX) as i32 - 1).max(0);
         let x1 = (((self.x + w) / TILE_PX) as i32 + 2).min(world.width);
@@ -10574,7 +10842,10 @@ impl Npc {
         for tx in x0..x1 {
             for ty in y0..y1 {
                 let Some(t) = world.tile(tx, ty) else { continue };
+                // `NPC.cs:52187` — `Tile.nactive()` (`active() && !inactive()`):
+                // an actuated solid tile is skipped.
                 let solid = t.active()
+                    && !t.inactive()
                     && (tr_core::tiledata::TILE_SOLID.has(t.kind)
                         || (tr_core::tiledata::TILE_SOLID_TOP.has(t.kind) && t.frame_y == 0));
                 if !solid && t.liquid <= 64 {
@@ -10584,15 +10855,45 @@ impl Npc {
                 let tly = (ty * 16) as f32;
                 if self.x + w > tlx && self.x < tlx + 16.0 && self.y + h > tly && self.y < tly + 16.0 {
                     flag3 = true;
-                    // `:51590` — the crumble draw runs for EVERY overlapping
-                    // tile (the Next(100) is consumed before the guards);
-                    // the KillTile effect-only dust rides the dust seam.
-                    let _crumble = rng.next_max(100) == 0;
+                    // `NPC.cs:52197-52200` — the crumble draw runs for EVERY
+                    // overlapping tile (the Next(100) is consumed before the
+                    // type-117 / nactive / solid guards in the C# `&&`
+                    // chain); on 0 the effect-only `WorldGen.KillTile` spawns
+                    // the fail dust (`KillTile_GetTileDustAmount(fail: true)`
+                    // × `KillTile_MakeTileDust`, `WorldGen.cs:64328-64336`;
+                    // `effectOnly` skips the sound, `:64178`).
+                    let crumble = rng.next_max(100) == 0;
+                    if crumble
+                        && t.active()
+                        && !t.inactive()
+                        && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                        && !matches!(t.kind, 470 | 475)
+                        && tr_core::edit::check_tile_breakability(world, tx, ty) != 2
+                    {
+                        // `WorldGen.genRand => Main.rand` (`WorldGen.cs:4349`);
+                        // the port keeps the ladder's genRand arms on the
+                        // `World::frame_rng` mirror (the `editing.rs`
+                        // precedent), the Main.rand draws ride `rng`.
+                        let mut gen_rng = world.frame_rng.clone();
+                        crate::world_dust_tile::tile_break_burst(
+                            rng,
+                            &mut gen_rng,
+                            [255, 0, 0],
+                            dust,
+                            dust_ctx,
+                            world,
+                            tx,
+                            ty,
+                            t,
+                            true,
+                        );
+                    }
                 }
             }
         }
-        // `:51598-51615` — the 1000-px dig override: no player inside the
-        // ±1000-px box around the rect → burrow anyway.
+        // `NPC.cs:52205-52226` — the 1000-px dig override: no player inside
+        // the ±1000-px box around the rect → burrow anyway (375 is listed
+        // at `:52205`).
         if !flag3 {
             let (nx, ny) = (self.x as i32, self.y as i32);
             let (nw, nh) = (w as i32, h as i32);
@@ -10614,10 +10915,10 @@ impl Npc {
                 self.kind.ai_style() as i32,
                 0,
             );
-            // `:51925-51973` — the air stumble (the 375 is not type 39, so
-            // the +0.11 gravity arm). The aim num48/num49 is the player's
-            // centre offset, tile-snapped (`:51855-51860`), then INVERTED
-            // for the 375 (`:51861-51865`).
+            // `NPC.cs:52536-52584` — the air stumble (the 375 is not type 39,
+            // so the +0.11 gravity arm). The aim num48/num49 is the player's
+            // centre offset, tile-snapped (`NPC.cs:52466-52471`), then
+            // INVERTED for the 375 (`NPC.cs:52472-52476`).
             let mut num48 = (((pcx / TILE_PX) as i32) - ((cx / TILE_PX) as i32)) as f32 * 16.0;
             let mut num49 = (((pcy / TILE_PX) as i32) - ((cy / TILE_PX) as i32)) as f32 * 16.0;
             num48 *= -1.0;
@@ -10646,16 +10947,16 @@ impl Npc {
                 }
             }
         } else {
-            // `:51974-52198` — the dig. The aim is the player's centre
+            // `NPC.cs:52585-52810` — the dig. The aim is the player's centre
             // offset, tile-snapped, INVERTED for the 375, then scaled to
-            // the max speed (`:51997-52002`).
+            // the max speed (`NPC.cs:52608-52613`).
             let mut num48 = (((pcx / TILE_PX) as i32) - ((cx / TILE_PX) as i32)) as f32 * 16.0;
             let mut num49 = (((pcy / TILE_PX) as i32) - ((cy / TILE_PX) as i32)) as f32 * 16.0;
             num48 *= -1.0;
             num49 *= -1.0;
             let num62 = (num48 * num48 + num49 * num49).sqrt();
-            // `:51976-51995` — the dig roar on the soundDelay cadence (the
-            // 375 is not in the 621/87/117/454/412 exclusion list). The
+            // `NPC.cs:52587-52607` — the dig roar on the soundDelay cadence
+            // (the 375 is not in the 621/87/117/454/412 exclusion list). The
             // distance/40 clamp (10..20) re-arms the delay; the case-15
             // roar at the default Style 1 rides the sound seam.
             if self.sound_delay == 0 {
@@ -10669,7 +10970,22 @@ impl Npc {
             let num67 = num45 / num62.max(0.001);
             num48 *= num67;
             num49 *= num67;
-            // `:52112-52198` — the dig steer (flag8 false for the 375).
+            // `NPC.cs:52614-52661` — the dead-target override. For the 375
+            // `flag6` is the `player.dead` term of the 513/510 arms
+            // (`NPC.cs:52619-52626`); with the session player (the one
+            // player) dead no living corrupt-zone player exists, so `flag7`
+            // holds: below `(rockLayer + maxTilesY) / 2` the burrower
+            // deactivates (`active = false; life = 0` -> the port's
+            // `encourage_despawn(0)`), and the aim is forced straight down
+            // (`num49 = 0; num50 = num46`, `NPC.cs:52659-52660`).
+            if player.dead {
+                if (self.y / TILE_PX) as f64 > (world.rock_layer + world.height as f64) / 2.0 {
+                    self.encourage_despawn(0);
+                }
+                num48 = 0.0;
+                num49 = num45;
+            }
+            // `NPC.cs:52723-52810` — the dig steer (flag8 false for the 375).
             let num65 = num48.abs();
             let num66 = num49.abs();
             let aligned = (self.vx > 0.0 && num48 > 0.0)
@@ -10687,8 +11003,8 @@ impl Npc {
                 } else if self.vy > num49 {
                     self.vy -= num46;
                 }
-                // `:52132-52142` — the perpendicular kick when the aim's
-                // Y is small and the X velocity opposes the aim.
+                // `NPC.cs:52743-52753` — the perpendicular kick when the
+                // aim's Y is small and the X velocity opposes the aim.
                 if num49.abs() < num45 * 0.2
                     && ((self.vx > 0.0 && num48 < 0.0) || (self.vx < 0.0 && num48 > 0.0))
                 {
@@ -10698,7 +11014,7 @@ impl Npc {
                         self.vy -= num46 * 2.0;
                     }
                 }
-                // `:52143-52153` — the X kick when the aim's X is small.
+                // `NPC.cs:52754-52764` — the X kick when the aim's X is small.
                 if num48.abs() < num45 * 0.2
                     && ((self.vy > 0.0 && num49 < 0.0) || (self.vy < 0.0 && num49 > 0.0))
                 {
@@ -10709,7 +11025,7 @@ impl Npc {
                     }
                 }
             } else if num65 > num66 {
-                // `:52155-52176` — the X-dominant steer.
+                // `NPC.cs:52766-52787` — the X-dominant steer.
                 if self.vx < num48 {
                     self.vx += num46 * 1.1;
                 } else if self.vx > num48 {
@@ -10723,7 +11039,7 @@ impl Npc {
                     }
                 }
             } else {
-                // `:52177-52198` — the Y-dominant steer.
+                // `NPC.cs:52788-52809` — the Y-dominant steer.
                 if self.vy < num49 {
                     self.vy += num46 * 1.1;
                 } else if self.vy > num49 {
@@ -10738,7 +11054,7 @@ impl Npc {
                 }
             }
         }
-        // `:52201` — the head rotation: Atan2(vy, vx) + PI/2.
+        // `NPC.cs:52812` — the head rotation: Atan2(vy, vx) + PI/2.
         self.rotation = self.vy.atan2(self.vx) + std::f32::consts::FRAC_PI_2;
         // `noTileCollide` — the direct integration (`NPC.cs:90495-90498`).
         self.x += self.vx;
@@ -10802,7 +11118,7 @@ impl Npc {
         let half = cooldown / 2.0;
         // `:59197-59201` — confusion drops the aim/stop cycle.
         // `this.confused` is the BuffID.Confused (31) latch.
-        if self.buffs.find_buff_index(31).is_some() {
+        if (self.confused || self.buffs.find_buff_index(31).is_some()) {
             self.ai[1] = 0.0;
             self.ai[2] = 0.0;
         }
@@ -13361,8 +13677,10 @@ impl Npc {
             // `:78752-78753` — case 636: `!ShouldEmpressBeEnraged()`. The
             // adapter recomputes the gate post-integration each tick and
             // parks it on `empress_dodgeable` (the `&World` immutability
-            // seam); before the first step the C# default is true.
-            NpcKind::EmpressOfLight => self.empress_dodgeable.unwrap_or(true),
+            // seam); the sim pre-pass seeds the state-derived value before
+            // the first AI step. The bare fallback is `false`: the daytime
+            // `!Main.dayTime` arm (`NPC.cs:46511`), not a blanket `true`.
+            NpcKind::EmpressOfLight => self.empress_dodgeable.unwrap_or(false),
             _ => true,
         }
     }
@@ -13419,7 +13737,7 @@ impl Npc {
         crit: bool,
         expert: bool,
     ) -> bool {
-        self.hurt_inner(amount, from_x, knock_back, crit, expert, None)
+        self.hurt_inner(amount, from_x, knock_back, crit, expert, None, None)
     }
 
     /// `NPC.StrikeNPC` with the caller's own `hitDirection` (`NPC.cs:81235`).
@@ -13432,6 +13750,11 @@ impl Npc {
     /// knockback it then fed into the impulse gate (`:81371`,
     /// `knockBack > 0f`) skipped the push altogether — the reflect never
     /// moved the NPC. `knock_back` here is the C#'s positive magnitude.
+    /// `owner` is the `StrikeNPC(..., whoAmI)` owner (`Player.cs:20592`):
+    /// the EoC shield dash and the thorns/cactus/parry reflects pass the
+    /// local session slot (`Some(0)`, the port's single session player),
+    /// so `StrikeNPC_Inner`'s interaction block (`NPC.cs:82250-82257`)
+    /// records `playerInteraction`/`lastInteraction` on the struck NPC.
     pub fn hurt_with_hit_direction(
         &mut self,
         amount: i32,
@@ -13439,13 +13762,25 @@ impl Npc {
         crit: bool,
         expert: bool,
         hit_direction: i32,
+        owner: Option<u8>,
     ) -> bool {
         let from_x = self.center().0;
-        self.hurt_inner(amount, from_x, knock_back, crit, expert, Some(hit_direction))
+        self.hurt_inner(
+            amount,
+            from_x,
+            knock_back,
+            crit,
+            expert,
+            Some(hit_direction),
+            owner,
+        )
     }
 
     /// The shared [`Npc::hurt`] body: `dir_override` is the C#'s explicit
     /// `hitDirection`, `None` = the hit source's side of the struck centre.
+    /// `owner` = the local player slot for the `ApplyDamageToNPC`-shaped
+    /// callers (thorns/cactus/parry/EoC shield dash), `None` for ownerless
+    /// `StrikeNPC` calls.
     fn hurt_inner(
         &mut self,
         amount: i32,
@@ -13454,6 +13789,7 @@ impl Npc {
         crit: bool,
         expert: bool,
         dir_override: Option<i32>,
+        owner: Option<u8>,
     ) -> bool {
         if self.hurt_cd > 0.0 || self.hp <= 0 {
             return false;
@@ -13462,6 +13798,20 @@ impl Npc {
         // nothing (the Brain of Cthulhu's Creeper shield).
         if self.dont_take_damage {
             return false;
+        }
+        // `StrikeNPC_Inner`'s interaction block (`NPC.cs:82250-82257` +
+        // `ApplyInteraction_Inner` `NPC.cs:81021-81039`): `owner ==
+        // Main.myPlayer` records `playerInteraction[owner] = true` and,
+        // when `owner < 255`, `lastInteraction = owner`. The list-less
+        // hurt path has no carrier slot to fan out to; the carrier's
+        // damage pool is paid by the sim pool pass, the struck slot keeps
+        // the credit bytes (the bestiary/banner/achievement gates read
+        // `player_interaction`).
+        if let Some(owner) = owner {
+            self.player_interaction[owner as usize] = true;
+            if (owner as usize) < 255 {
+                self.last_interaction = owner as i32;
+            }
         }
         // A05/s005-11 — `NPC.strike`'s `takenDamageMultiplier` clamp
         // (`NPC.cs:82227-82229`, `if (takenDamageMultiplier > 1f) num *= ...`)
@@ -14021,6 +14371,71 @@ impl Npc {
     /// (`world_sim/npcs.rs`'s tick closure) runs the identical block
     /// ahead of `style75_step` — the family machine is a POOL step.
     pub fn update_preamble(&mut self, dt: f32) {
+        self.update_preamble_with(
+            dt,
+            crate::npc_buffs::NpcBuffContext::default(),
+            crate::npc_buffs::DryadBaneInput::default(),
+            None,
+        );
+    }
+
+    /// The live [`NpcBuffContext`](crate::npc_buffs::NpcBuffContext) the buff
+    /// block reads (`NPC.cs:93273`, `:93301`, `:92946-92960`, `:92942-92945`,
+    /// `:92873-92876`, `:92991`, `:108-111`): the NPC's own
+    /// type/ai[1]/lavaWet/carrier/immortal plus the world's `getGoodWorld`
+    /// seed (`SeedFlags::FOR_THE_WORTHY`).
+    pub fn buff_context(&self, world: &World) -> crate::npc_buffs::NpcBuffContext {
+        crate::npc_buffs::NpcBuffContext {
+            npc_type: self.kind.cs_id() as i32,
+            ai1: self.ai[1],
+            lava_wet: self.lava_wet,
+            has_carrier: self.has_carrier(),
+            get_good_world: world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
+            immortal: self.immortal,
+        }
+    }
+
+    /// The `DryadBaneInput` world snapshot `NPC.GetDryadsBaneDamagePerSecond`
+    /// (`NPC.cs:93038-93103`) reads: the downed-boss flags, `Main.hardMode`,
+    /// `Main.infectedSeed` (`MicroSeedFlags::WORLD_IS_INFECTED`) and the
+    /// `TownNPCDamageMultiplier` (`:7096-7099`).
+    pub fn dryad_bane_input(world: &World) -> crate::npc_buffs::DryadBaneInput {
+        crate::npc_buffs::DryadBaneInput {
+            downed_boss1: world.downed_eoc,
+            downed_boss2: world.downed_eow,
+            downed_boss3: world.downed_skeletron,
+            downed_queen_bee: world.downed_queen_bee,
+            hard_mode: world.hard_mode,
+            downed_queen_slime: world.downed_queen_slime,
+            downed_mech1: world.downed_mech_boss1,
+            downed_mech2: world.downed_mech_boss2,
+            downed_mech3: world.downed_mech_boss3,
+            downed_plant: world.downed_plant_boss,
+            downed_golem: world.downed_golem,
+            downed_cultist: world.downed_ancient_cultist,
+            downed_empress: world.downed_empress_of_light,
+            downed_fishron: world.downed_fishron,
+            infected_seed: world
+                .micro_seeds
+                .contains(tr_core::seeds::MicroSeedFlags::WORLD_IS_INFECTED),
+            town_damage_multiplier: crate::npc_ai_town::town_npc_damage_multiplier(world),
+        }
+    }
+
+    /// [`Self::update_preamble`] with the buff tick's live context: the
+    /// [`NpcBuffContext`](crate::npc_buffs::NpcBuffContext) and
+    /// [`DryadBaneInput`](crate::npc_buffs::DryadBaneInput) snapshots plus the
+    /// linked carrier's life pool (`NPC.GetHurtByDebuff`,
+    /// `NPC.cs:93132-93149`; `Npc::carrier_index`).
+    pub fn update_preamble_with(
+        &mut self,
+        dt: f32,
+        ctx: crate::npc_buffs::NpcBuffContext,
+        bane: crate::npc_buffs::DryadBaneInput,
+        carrier: Option<crate::npc_buffs::NpcDotLife<'_>>,
+    ) {
         // Audit 4 c7477 — the pre-AI gravity latch is per-tick
         // (`UpdateNPC_UpdateGravity`, `NPC.cs:91614`): invalidate the
         // previous tick's value; `pre_ai_gravity` re-arms it before `AI()`.
@@ -14062,15 +14477,22 @@ impl Npc {
         let stacks = |ty: i32| -> i32 {
             crate::npc_buffs::StackedDotCensus::count_for(&dot_stacks, ty)
         };
-        let flags = self.buffs.update_buffs_tick_gated_with_stacks(
-            &mut self.hp,
-            self.max_hp,
-            dont_take_damage,
-            stacks,
-        );
+        let flags = self
+            .buffs
+            .update_buffs_tick_gated_with_stacks_bane_context_and_carrier(
+                &mut self.hp,
+                self.max_hp,
+                dont_take_damage,
+                stacks,
+                bane,
+                ctx,
+                carrier,
+            );
         // `UpdateNPC_BuffFlagsReset` resets `soulDrain` (`NPC.cs:92154`); the
         // 151 arm re-arms it (`:91965+`).
         self.soul_drain = flags.soul_drain;
+        // `NPC.cs:93291-93294` — the per-tick Confused latch (`:93430` reset).
+        self.confused = flags.confused;
         // `NPC.cs:92141` — buff 353 sets `shimmering` on the host (the
         // transparency ramp / GetShimmered read it).
         self.shimmering = flags.shimmering;
@@ -15854,7 +16276,7 @@ impl Npc {
     /// (`fallThrough = fall2 = true`). Only an arm that can set the rule
     /// passes it — today the aiStyle-87 mimic (`NPC.cs:94291-94294`, the
     /// [`crate::npc_ai_style87::Style87Outcome::fall_through`] field).
-    fn axis_band_integrate_fall(
+    pub(crate) fn axis_band_integrate_fall(
         &mut self,
         world: &World,
         no_tile_collide: bool,
@@ -17612,7 +18034,7 @@ impl Npc {
             // the confused reset is the carried remainder; the
             // non-confused timer arms stay with those machines.
             NpcKind::MartianEngineer | NpcKind::GigaZapper => {
-                if self.buffs.find_buff_index(31).is_some() {
+                if (self.confused || self.buffs.find_buff_index(31).is_some()) {
                     self.ai[2] = -60.0;
                 }
                 self.update_skeleton(world, player, dt)
@@ -17759,7 +18181,7 @@ impl Npc {
                 unreachable!("aiStyle 94 rides the style axis (W4-c2 pillar wiring)")
             }
             // W4-c1: AncientCultist (CultistBoss 439) rides the style axis
-            // (`ai_084_cultist`, aiStyle 84 — `NPC.cs:36926-36929`,
+            // (`ai_084_cultist`, aiStyle 84 — `NPC.cs:37325-37329`,
             // `AI_084_LunaticCultist` :64414); this arm is unreachable
             // through `update_rng` (the axis claims style 84 first).
             NpcKind::AncientCultist => {
@@ -18103,10 +18525,13 @@ impl Npc {
                 unreachable!("aiStyle 66 rides the style axis (W4-f18)")
             }
             // The TruffleWormDigger 375: the AI_006 lone-head burrower
-            // (the inverted aim, `NPC.cs:51861-51865`) — its own machine,
-            // not the sim's chained-worm pass (the StardustWormHead
-            // precedent: is_worm() true, is_worm_head() false).
-            NpcKind::TruffleWormDigger => self.update_truffle_worm_digger(world, player, rng),
+            // (the inverted aim, `NPC.cs:52472-52476`) — its own machine,
+            // and the ONLY AI_006 path for 375: the sim's worm pass
+            // excludes it (the StardustWormHead precedent: is_worm() true,
+            // is_worm_head() false).
+            NpcKind::TruffleWormDigger => {
+                self.update_truffle_worm_digger(world, player, rng, dust, dust_ctx)
+            }
             // W4-f18 batch 4 — the Grasshopper rides the 1 axis arm; the
             // ChatteringTeethBomb rides the 41 arm (both unreachable
             // through `update_rng`).
@@ -20021,16 +20446,19 @@ impl Npc {
             NpcKind::DD2GoblinT1 => {
                 self.find_frame_extra11(
                     crate::npc_findframe_extra11::FindFrameExtra11Kind::DD2GoblinT1,
+                    rng.as_deref_mut(),
                 )
             }
             NpcKind::DD2GoblinT2 => {
                 self.find_frame_extra11(
                     crate::npc_findframe_extra11::FindFrameExtra11Kind::DD2GoblinT2,
+                    rng.as_deref_mut(),
                 )
             }
             NpcKind::DD2GoblinT3 => {
                 self.find_frame_extra11(
                     crate::npc_findframe_extra11::FindFrameExtra11Kind::DD2GoblinT3,
+                    rng.as_deref_mut(),
                 )
             }
             // The bombers/javelineers/skeletons: the faithful attack + walk
@@ -20039,31 +20467,37 @@ impl Npc {
             NpcKind::DD2GoblinBomberT1 => {
                 self.find_frame_extra11(
                     crate::npc_findframe_extra11::FindFrameExtra11Kind::DD2GoblinBomberT1,
+                    rng.as_deref_mut(),
                 )
             }
             NpcKind::DD2GoblinBomberT2 => {
                 self.find_frame_extra11(
                     crate::npc_findframe_extra11::FindFrameExtra11Kind::DD2GoblinBomberT2,
+                    rng.as_deref_mut(),
                 )
             }
             NpcKind::DD2GoblinBomberT3 => {
                 self.find_frame_extra11(
                     crate::npc_findframe_extra11::FindFrameExtra11Kind::DD2GoblinBomberT3,
+                    rng.as_deref_mut(),
                 )
             }
             NpcKind::DD2JavelinT1 => {
                 self.find_frame_extra11(
                     crate::npc_findframe_extra11::FindFrameExtra11Kind::DD2JavelinT1,
+                    rng.as_deref_mut(),
                 )
             }
             NpcKind::DD2JavelinT2 => {
                 self.find_frame_extra11(
                     crate::npc_findframe_extra11::FindFrameExtra11Kind::DD2JavelinT2,
+                    rng.as_deref_mut(),
                 )
             }
             NpcKind::DD2JavelinT3 => {
                 self.find_frame_extra11(
                     crate::npc_findframe_extra11::FindFrameExtra11Kind::DD2JavelinT3,
+                    rng.as_deref_mut(),
                 )
             }
             NpcKind::DD2SkeletonT1 => {
@@ -20092,6 +20526,7 @@ impl Npc {
             NpcKind::DD2Bartender => {
                 self.find_frame_extra11(
                     crate::npc_findframe_extra11::FindFrameExtra11Kind::DD2Bartender,
+                    rng.as_deref_mut(),
                 )
             }
             // The Old One's Army's tier-2/3 families (M4-EVENT-19): the
@@ -20103,16 +20538,19 @@ impl Npc {
             NpcKind::DD2WyvernT1 => {
                 self.find_frame_extra11(
                     crate::npc_findframe_extra11::FindFrameExtra11Kind::DD2WyvernT1,
+                    rng.as_deref_mut(),
                 )
             }
             NpcKind::DD2WyvernT2 => {
                 self.find_frame_extra11(
                     crate::npc_findframe_extra11::FindFrameExtra11Kind::DD2WyvernT2,
+                    rng.as_deref_mut(),
                 )
             }
             NpcKind::DD2WyvernT3 => {
                 self.find_frame_extra11(
                     crate::npc_findframe_extra11::FindFrameExtra11Kind::DD2WyvernT3,
+                    rng.as_deref_mut(),
                 )
             }
             NpcKind::DD2KoboldFlyerT2 | NpcKind::DD2KoboldFlyerT3 => {
@@ -27295,7 +27733,7 @@ impl Npc {
             num551 = 3.5;
             num552 = 0.8;
         }
-        let confused = self.buffs.find_buff_index(31).is_some();
+        let confused = (self.confused || self.buffs.find_buff_index(31).is_some());
         let (pcx, pcy) = player.center();
         let (w, h) = self.size();
         let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
@@ -29067,7 +29505,7 @@ impl Npc {
             }
         }
         // `NPC.cs:59888-59892` — the Confused debuff (31) clears the shot state.
-        if self.buffs.find_buff_index(31).is_some() {
+        if (self.confused || self.buffs.find_buff_index(31).is_some()) {
             self.ai[1] = 0.0;
             self.ai[2] = 0.0;
         }
@@ -29075,7 +29513,7 @@ impl Npc {
         // (`TargetClosest`: no distance gate; the Confused buff 31 flips
         // the walk).
         self.facing = if dx >= 0.0 { 1 } else { -1 };
-        if self.buffs.find_buff_index(31).is_some() {
+        if (self.confused || self.buffs.find_buff_index(31).is_some()) {
             self.facing *= -1;
         }
         self.sprite_dir = self.facing;
@@ -29406,7 +29844,7 @@ impl Npc {
             // `NPC.confused` — the 268 Ichor shot gate (`:24930`); the port
             // folds the Confused (31) buff (the Gangsta/Goblin Summoner
             // convention).
-            confused: self.buffs.find_buff_index(31).is_some(),
+            confused: (self.confused || self.buffs.find_buff_index(31).is_some()),
             // `Main.EverLastingTicker` is not plumbed into `Npc::update`
             // (the zombie convention).
             ticker: 0,
@@ -29834,7 +30272,7 @@ impl Npc {
         };
         // The facing/direction writes the shared walker used to supply.
         self.facing = if dx >= 0.0 { 1 } else { -1 };
-        if self.buffs.find_buff_index(31).is_some() {
+        if (self.confused || self.buffs.find_buff_index(31).is_some()) {
             self.facing *= -1;
         }
         self.sprite_dir = self.facing;
@@ -29925,7 +30363,7 @@ impl Npc {
         };
         // The facing/direction writes the shared walker used to supply.
         self.facing = if dx >= 0.0 { 1 } else { -1 };
-        if self.buffs.find_buff_index(31).is_some() {
+        if (self.confused || self.buffs.find_buff_index(31).is_some()) {
             self.facing *= -1;
         }
         self.sprite_dir = self.facing;
@@ -29941,7 +30379,7 @@ impl Npc {
             self.vx = (self.vx + accel * self.facing as f32).clamp(-speed, speed);
         }
         // `:64854-64983` — the flag12 firing state.
-        if self.buffs.find_buff_index(31).is_some() {
+        if (self.confused || self.buffs.find_buff_index(31).is_some()) {
             self.ai[0] = 0.0;
         } else {
             if self.ai[1] > 0.0 {
@@ -31430,7 +31868,7 @@ impl Npc {
         // `NPC.cs:63210-63213` — `num9` uses the player's CENTRE X and TOP Y
         // (`player.position.Y - Center.Y`).
         let dist = ((pcx - cx).powi(2) + (player.y - cy).powi(2)).sqrt();
-        let confused = self.buffs.find_buff_index(31).is_some();
+        let confused = (self.confused || self.buffs.find_buff_index(31).is_some());
         if self.ai[2] == 1.0 {
             // `:62499-62539`'s charge: the 0.7 horizontal damping, the
             // 30-tick wind-up, the 575 at the muzzle, the 60-tick release.
@@ -33019,7 +33457,7 @@ impl Npc {
             self.net_update = true;
         }
         // `:59888-59892` — Confused (31) clears the cycle.
-        if self.buffs.find_buff_index(31).is_some() {
+        if (self.confused || self.buffs.find_buff_index(31).is_some()) {
             self.ai[1] = 0.0;
             self.ai[2] = 0.0;
         }
@@ -34195,7 +34633,7 @@ impl Npc {
             self.net_update = true;
         }
         // `:59888-59892` — the Confused debuff (31) clears the shot state.
-        if self.buffs.find_buff_index(31).is_some() {
+        if (self.confused || self.buffs.find_buff_index(31).is_some()) {
             self.ai[1] = 0.0;
             self.ai[2] = 0.0;
         }
@@ -34409,7 +34847,7 @@ impl Npc {
             self.net_update = true;
         }
         // `:59888-59892` — the Confused debuff (31) clears the shot state.
-        if self.buffs.find_buff_index(31).is_some() {
+        if (self.confused || self.buffs.find_buff_index(31).is_some()) {
             self.ai[1] = 0.0;
             self.ai[2] = 0.0;
         }
@@ -35051,7 +35489,7 @@ impl Npc {
         };
         // `:64854-64870` — the `flag12` head: the Confused clear, the timer
         // decrement and the `justHit` stagger (`num19 = 30`, `ai[0] = 0`).
-        if self.buffs.find_buff_index(31).is_some() {
+        if (self.confused || self.buffs.find_buff_index(31).is_some()) {
             self.ai[0] = 0.0;
         } else {
             if self.ai[1] > 0.0 {
@@ -35632,7 +36070,7 @@ impl Npc {
         // `:64854-64870` — the flag12 head: the confused clear, the timer
         // decrement, then the justHit stagger (`ai[1] = num19 = 30`,
         // `ai[0] = 0`).
-        if self.buffs.find_buff_index(31).is_some() {
+        if (self.confused || self.buffs.find_buff_index(31).is_some()) {
             self.ai[0] = 0.0;
         } else {
             if self.ai[1] > 0.0 {
@@ -38112,6 +38550,61 @@ impl Npc {
         let (pcx, pcy) = player.center();
         let cx = self.x + w * 0.5;
         let cy = self.y + h * 0.5;
+        // `NPC.cs:32656-32670` — AI_054's swarm init: inside the Brain's own
+        // UpdateNPC slot turn (`Main.netMode != 1 && localAI[0] == 0`) the C#
+        // sets `localAI[0] = 1`, then per `GetBrainOfCthuluCreepersCount()`
+        // Creeper draws `Next(-width,width)` / `Next(-height,height)`, calls
+        // `NewNPC(..., 267)` (whose For-the-Worthy `Next(3)` sits here,
+        // `:81731`) and draws the `Next(-30,31) * 0.1` velocity pair — all on
+        // the shared `UpdateNPCs` stream, BEFORE the rest of the AI. The
+        // port rolls the same draws at this slot turn and queues each
+        // `NewNPC` on `wants_npc_spawn` for the sim's post-loop drain
+        // (`world_sim/npcs.rs::update_brain_state`, NO further draws there).
+        if self.brain_local[0] == 0.0 {
+            self.brain_local[0] = 1.0;
+            self.swarm_done = true;
+            let ftw = world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+            // `GetBrainOfCthuluCreepersCount` (`NPC.cs:51542-51549`): 40 on a
+            // For-the-Worthy world, 20 otherwise.
+            let count = if ftw { 40 } else { 20 };
+            let bw_i = w as i32;
+            let bh_i = h as i32;
+            for _ in 0..count {
+                let jx = rng.next_range(-bw_i, bw_i);
+                let jy = rng.next_range(-bh_i, bh_i);
+                // `NPC.NewNPC` (`NPC.cs:81731`): the For-the-Worthy `Next(3)`
+                // roll sits between the jitter pair and the velocity pair.
+                if ftw {
+                    let _ = rng.next_max(3);
+                }
+                // `:32664-32667` — the integer jitters added to the float
+                // Center and truncated by `(int)x2`/`(int)y3` into `NewNPC`'s
+                // `Bottom = (X, Y)` anchor, then the two integer
+                // `Next(-30, 31) * 0.1` velocity draws.
+                let sx = (cx + jx as f32) as i32 as f32;
+                let sy = (cy + jy as f32) as i32 as f32;
+                let svx = rng.next_range(-30, 31) as f32 * 0.1;
+                let svy = rng.next_range(-30, 31) as f32 * 0.1;
+                self.wants_npc_spawn.push(NpcSpawnRequest {
+                    kind: NpcKind::Creeper,
+                    x: sx,
+                    y: sy,
+                    vx: svx,
+                    vy: svy,
+                    ai0: 0.0,
+                    ai1: 0.0,
+                    ai2: 0.0,
+                    ai3: 0.0,
+                    producer_uid: self.uid,
+                    backref_slot: None,
+                });
+            }
+            // The `ai[0] == 0` count block (`:32840-32858`) counts these
+            // fresh active Creepers in the same tick.
+            self.brain_local[2] += count as f32;
+        }
         // `:32387-32399` — the distance despawn: beyond 6000 px of
         // MANHATTAN centre distance (`Math.Abs(dx) + Math.Abs(dy)`) the
         // Brain deactivates (`active = false`, `life = 0` — the port's
@@ -38184,6 +38677,9 @@ impl Npc {
             }
             // `:32420-32430` — the retreat's velocity: the 8-px drift toward
             // the player through the 50/51 blend.
+            // `:32705` — the retreat clears the SetDefaults shield
+            // (`dontTakeDamage = false`).
+            self.dont_take_damage = false;
             let dx = pcx - cx;
             let dy = pcy - cy;
             let d = (dx * dx + dy * dy).sqrt().max(0.001);
@@ -38411,7 +38907,7 @@ impl Npc {
             self.net_update = true;
         }
         // `NPC.cs:59888-59892`: the Confused debuff (31) clears the shot state.
-        if self.buffs.find_buff_index(31).is_some() {
+        if (self.confused || self.buffs.find_buff_index(31).is_some()) {
             self.ai[1] = 0.0;
             self.ai[2] = 0.0;
         }
@@ -39891,11 +40387,15 @@ impl Npc {
     /// W4-c1 wiring — the aiStyle-84 adapter: the Lunatic Cultist's
     /// faithful arm (`npc_ai_cultist::cultist_ai_step_with_extra`,
     /// `AI_084_LunaticCultist`, `NPC.cs:64414-65388`; the dispatch
-    /// `NPC.cs:36926-36929`). The CultistBoss 439 is the style's only
-    /// ported kind — the 440 clone has no port kind yet, so this is the
-    /// SOLO path over an empty clone view (the style-75 solo precedent);
-    /// the `CultistEffects` clone arms (spawns/purge/interrupt) are
-    /// documented no-ops until kind 440 lands. RNG: the step consumes
+    /// `NPC.cs:37325-37329`). The 84 axis arm is kind-gated to the
+    /// CultistBoss 439 (the C#'s `flag2 = type == 439`, `NPC.cs:65274`): the
+    /// 440 clone has a roster row (aiStyle 84) but its `!flag2` branch
+    /// (`NPC.cs:65281-65314`: owner mirror through `ai[3]`, orphan despawn,
+    /// justHit pop) needs the live NPC pool and stays unwired, so 440 never
+    /// enters the 439 boss machine. This is the SOLO path over an empty
+    /// clone view (the style-75 solo precedent); the `CultistEffects` clone
+    /// arms (spawns/purge/interrupt) are documented no-ops until the clone
+    /// wiring lands. RNG: the step consumes
     /// the module's cited draws on the caller's UpdateNPCs stream
     /// (the idle-sound gate + the fireball 3-draw shapes); state 8's 523
     /// tile scan runs on the `CultistWorldProbe` below (`&World`), exactly
@@ -39914,7 +40414,7 @@ impl Npc {
     /// shots queue on `wants_hostile_shot_ai` (the sim's drain spawns
     /// them); the 490 ritual spawn queues a `CULTIST_RITUAL` hostile shot
     /// with the boss's stable `uid` in `ai1`; the 440 clone spawns stay
-    /// documented skips (kind 440 has no port kind).
+    /// documented skips (the 440 clone branch is unwired).
     fn ai_084_cultist(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
         use crate::npc_ai_cultist::{
             cultist_ai_step_with_extra, CultistEffects, CultistEnv, CultistExtra, CultistState,
@@ -39953,7 +40453,10 @@ impl Npc {
             ancient_doom_count: 0,
         };
         let mut s = CultistState {
-            npc_type: 439,
+            // `this.type` (`NPC.cs:65274` `flag2 = type == 439`) — the 84
+            // arm is kind-gated to the 439 boss; the real kind id keeps the
+            // module's `!flag2` clone branch unreachable for this adapter.
+            npc_type: self.kind.cs_id() as i32,
             who_am_i: self.slot as i32,
             ai0: self.ai[0],
             ai1: self.ai[1],
@@ -40088,7 +40591,7 @@ impl Npc {
             });
         }
         // `fx.clone_spawns` / `fx.killed_clones` / `fx.boss_interrupt`
-        // are empty on the solo path (kind 440 unported).
+        // are empty on the solo path (the 440 clone branch is unwired).
         // `fx.ritual_cancel`: no live 490 handle to cancel yet.
         // A04/s012-4 — `out.deferred_state`: `None` on every landed state
         // now that the world probe opens the state-8 523 scan; the latch
@@ -40569,10 +41072,42 @@ impl Npc {
     /// ai[0] == 2 dive); `direction` is `facing` (the C#'s
     /// `Entity.direction`). The wyvern arms write sprite/rotation
     /// every tick — all four fields copy back.
-    fn find_frame_extra11(&mut self, kind: crate::npc_findframe_extra11::FindFrameExtra11Kind) {
+    ///
+    /// Audit 4 c12007/c12008: the bridge carries the real `Main.netMode`
+    /// (`NpcBuffs::net_mode`, stamped by `world_sim::npcs::update_npcs`)
+    /// into `find_frame_extra11_with_env` and resolves the DD2Bartender
+    /// `ai[0] == 11` hold's `Main.rand.Next(20) == 0` roll
+    /// (`NPC.cs:69840`) on the caller's `UpdateNPCs` stream, drawn only
+    /// on the hold ticks with the row on `num60 - 1` (= 20) and
+    /// `frameCounter + 1 >= 100` (the C# short-circuit gate). The
+    /// counter rides `frame_counter_f64` (the C# `double`,
+    /// `NPC.cs:6499`; the case-520 / extra-8 convention).
+    fn find_frame_extra11(
+        &mut self,
+        kind: crate::npc_findframe_extra11::FindFrameExtra11Kind,
+        mut rng: Option<&mut UnifiedRandom>,
+    ) {
+        if self.frame_counter_f64 as f32 != self.frame_counter {
+            self.frame_counter_f64 = self.frame_counter as f64;
+        }
+        let mut rand_next20_zero = false;
+        if kind == crate::npc_findframe_extra11::FindFrameExtra11Kind::DD2Bartender
+            && self.vy == 0.0
+            && self.ai[0] == 11.0
+            && self.frame == 20
+            && self.frame_counter_f64 + 1.0 >= 100.0
+        {
+            if let Some(r) = rng.as_deref_mut() {
+                rand_next20_zero = r.next_max(20) == 0;
+            }
+        }
+        let env = crate::npc_findframe_extra11::FrameEnv {
+            net_mode: self.buffs.net_mode as i32,
+            rand_next20_zero,
+        };
         let mut s = crate::npc_findframe_extra11::FrameState {
             row: self.frame,
-            counter: self.frame_counter,
+            counter: self.frame_counter_f64,
             sprite_dir: self.sprite_dir,
             rotation: self.rotation,
         };
@@ -40584,9 +41119,10 @@ impl Npc {
             ai1: self.ai[1],
             ai2: self.ai[2],
         };
-        crate::npc_findframe_extra11::find_frame_extra11(kind, &mut s, &i);
+        crate::npc_findframe_extra11::find_frame_extra11_with_env(kind, &mut s, &i, &env);
         self.frame = s.row;
-        self.frame_counter = s.counter;
+        self.frame_counter = s.counter as f32;
+        self.frame_counter_f64 = s.counter;
         self.sprite_dir = s.sprite_dir;
         self.rotation = s.rotation;
     }
@@ -50601,10 +51137,13 @@ mod tests {
         // Sleeping Angler's `Hide = true` (`:3721-3725`) keeps it out.
         let e = crate::bestiary::entry_for_npc(NpcKind::Angler, SlimeVariant::Blue);
         assert_eq!(e.net_id, 369);
-        assert_eq!(
-            crate::bestiary::entry_for_npc(NpcKind::SleepingAngler, SlimeVariant::Blue).net_id,
-            crate::bestiary::entry_for_npc(NpcKind::Angler, SlimeVariant::Blue).net_id,
-            "the hidden kind carries the visible row"
+        // `ModifyNPCIds` never remaps 376: its bestiary credit id stays its
+        // own name (no entry provider reads it) — the death resolver returns
+        // None (inert death, no Angler credit).
+        assert!(
+            crate::bestiary::try_entry_for_npc(NpcKind::SleepingAngler, SlimeVariant::Blue)
+                .is_none(),
+            "the hidden kind has no bestiary credit of its own"
         );
     }
 
@@ -61263,9 +61802,10 @@ mod s1_f_13d_tests {
         assert_eq!(turret.credit_id, "MartianTurret");
         assert_eq!(turret.net_id, 387);
         assert_eq!(turret.name, "Tesla Turret");
-        let bubble = crate::bestiary::entry_for_npc(NpcKind::ForceBubble, SlimeVariant::Blue);
-        assert_eq!(bubble.credit_id, "MartianOfficer", "the hidden kind folds");
-        assert_eq!(bubble.net_id, 383);
+        // `ModifyNPCIds` never remaps 384: its credit id is its own name (no
+        // provider reads it), so the death resolver returns None (inert).
+        assert!(crate::bestiary::try_entry_for_npc(NpcKind::ForceBubble, SlimeVariant::Blue).is_none());
+        assert_eq!(crate::bestiary::credit_id_for_net(384), "ForceBubble");
         assert_eq!(NpcKind::MartianTurret.net_id(), 387);
         assert_eq!(tr_core::bestiary::npc_to_banner(384), 141);
         assert_eq!(tr_core::bestiary::npc_to_banner(383), 141);

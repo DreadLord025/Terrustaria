@@ -228,6 +228,10 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
     // spawn loop after the step — their caps read the projectile pool.
     let mut trap_requests = Vec::new();
     let mut device_shots = Vec::new();
+    // `Animation.NewTemporaryAnimation` requests (349/593/594, `Wiring.cs:1706-
+    // 1708`/`:1738-1742`/`:2444`/`:2583`): drained after the step onto the
+    // app's shared registry (`App::new_temporary_animation`).
+    let mut temporary_animation_requests = Vec::new();
     // The D8-residual device arms (W4-e20): the switch-track flips (314), the
     // hopper pulls (21/467) and the extractinator rolls (219/642).
     let mut switch_track_flips = Vec::new();
@@ -533,6 +537,8 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
         trap_requests.extend(app.wiring.take_trap_requests());
         // The device shots (cannons, fireworks, explosives/mine/geyser/toilet).
         device_shots.extend(app.wiring.take_device_shots());
+        // The temporary-animation registrations (349/593/594).
+        temporary_animation_requests.extend(app.wiring.take_temporary_animations());
         // The D8-residual device arms (W4-e20): the switch-track flips (314),
         // the hopper pulls (21/467) and the extractinator rolls (219/642). The
         // engine ran the case-314 CheckMech(5); the hopper/extractinator
@@ -699,6 +705,15 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
             door_echoes.push((n as u8, x, y, d));
         }
     });
+    // `Animation.NewTemporaryAnimation` (`Animation.cs:102-118`): the local
+    // queue plus the host-only msg-77 relay; 593/594 carry the site's extra
+    // `NetMessage.SendTemporaryAnimation` (`Wiring.cs:1708`/`:1742`, `relay`).
+    for req in temporary_animation_requests {
+        app.new_temporary_animation(req.animation_type, req.tile_type, req.x, req.y);
+        if req.relay {
+            app.send_temporary_animation(req.animation_type, req.tile_type, req.x, req.y);
+        }
+    }
     // W4-g11 — the pad teleports' effect replays in insertion order:
     // c2929 keeps the C# `Wiring.Teleport` sequence (`Wiring.cs:3218-3257`),
     // per pad the player first, then the NPC pool in index order, all on the

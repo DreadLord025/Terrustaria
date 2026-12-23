@@ -719,6 +719,12 @@ mod tests {
         };
         let out = style86_step(&mut npcs, 0, &[472], &mut env);
         assert!(out.sound_item8, "the cast sound fires once");
+        let mut pitch_probe = UnifiedRandom::new(86);
+        assert_eq!(
+            out.sound_item8_pitch,
+            Some(pitch_probe.next_range(-6, 7)),
+            "the Item8 pitch roll rides the outcome"
+        );
         assert_eq!(npcs[0].local_ai[0], 1.0);
         // The oracle: the Item8 pitch draw, 20 × (X, Y, radius, speed,
         // pick), then 20 gates.

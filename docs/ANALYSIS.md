@@ -4183,7 +4183,14 @@ the `.trwld` (`persist::map_path`), written whenever the world/player is saved �
 F9, window close and the 10-minute autosave (`Main.cs:19757`:
 `saveTime.ElapsedMilliseconds > 600000`) вЂ” and loaded at startup through
 `WorldMap::load`, which arms one bulk texture upload. `Main.mapEnabled`
-(`config.json`) gates both, and the `M` toggle (`Player.cs:29105`). Deviations
+(`config.json`) gates both, and the `M` toggle (`Player.cs:29105`). K5-7
+deviation: `save_map` writes the vanilla per-player `<player folder>/<MapFileName>.map`
+(`MapHelper.cs:3054-3064`) plus the port's world-stem carrier
+`<plr-folder>/<world-stem>.map` (`persist::map_path_for_player`, the
+`has_been_played` save-list probe), and with no parked `.plr` falls back to the
+world-adjacent `<world>.map`; the C# has no world-stem/world-adjacent write
+(`Player.InternalSaveMap` returns on an empty `playerPathName`, `Player.cs:55762-55765`).
+Deviations
 from `MapHelper`: no edge clearing
 (`ClearEdges`), no cloud/team-icon map extras (`DrawMap_GetMapObjectName` rows,
 pins), no `worldID` validation on load (seed + size are checked), the heat/snow
@@ -5303,9 +5310,15 @@ HSL colour-slider block live in `ui/sliders.rs`. Deviations and behaviour notes:
   ThreeDSв†’TargetClosest (`LockOnHelper.cs:103-116`) skips `FocusTarget`, which is
   unreachable by cycling (a fresh `LoadSettings` also rewrites 0 to 2,
   `Main.cs:4496-4505`).
-* **Multiplayer transitions are cut down to the menu.** Without a character/world
-  select (P6): Multiplayer "Join"/"Host & Play" open the input screens directly
-  instead of the character select (`Main.cs:50713-50730`); menuMode 131 Accept
+* **Multiplayer transitions are cut down to the menu.** The main-menu Multiplayer
+  row runs the 1.4.6.2 `menuMode = 12` redirect (`Main.cs:50268-50273`,
+  `:52047-52054`) into the character select with the pending
+  `OpenMPLobbyUI_SetJoinPage` callback (`:53754-53759`); picking a character
+  opens the lobby Join page's stand-in (`Page::Multiplayer`, the removed
+  pre-1.4.6.2 four-row table, reached only from that callback — DEVIATION
+  c0753) instead of `UIMultiplayerLobby`; the lobby Back/Escape re-runs the
+  same transition (`UIMultiplayerLobby.cs:1543-1551`). "Host & Play" starts the
+  host chain from that stand-in; menuMode 131 Accept
   opens the password screen (31) instead of connecting (`OnSubmitServerPort`,
   `:52047-52054`); the password screens' Back rows return to Join Port /
   Multiplayer instead of cancelling the connect / the world select
@@ -95426,21 +95439,19 @@ passes 0). Three C# arms are deliberately NOT modelled:
   C# returns slot 400 (a fresh spawn broadcast) and leaves slot 0 intact; the
   port keeps its deliberate slot-0 in-place reuse (`pick_drop_slot_to_spawn`
   and `push_world_drop`).
-- **Sub-3 packet length closes the connection** (a18-268; c6951/c6952).
-  C# `NetMessage.CheckBytes` (`NetMessage.cs:2619-2705`) throws on
-  `num3 < 3` (`:2666`), catches it (`:2688-2693`), logs through
-  `Invariant.Assert(false, ...)` and zeroes the receive buffer
-  (`num2 = 0; num = 0;` -> `totalData = 0`, `:2694-2701`) without calling
-  `Disconnect`/`BootPlayer`, so the socket survives and later bytes start a
-  fresh header. The port's `net.rs::read_frame` (`crates/tr-app/src/net.rs`)
-  returns an `InvalidData` I/O error on `len < 3`, which both reader loops
-  (`net.rs` server reader and client reader) treat as end-of-connection. This
-  is a deliberate divergence: with `read_exact` over a stream there is no
-  received-chunk buffer to discard (the C# drops the whole `totalData`
-  chunk; the port only consumed the 2-byte header, so a resync would read
-  the leftover bytes as a fresh header anyway), and a malformed length on a
-  TCP stream means the framing boundary is lost. The close is kept; the
-  vanilla `Invariant.Assert` log is not on dedServ-equivalent client runs.
+- **Sub-3 packet length** (a18-268; c6951/c6952, c7072). C# `NetMessage.CheckBytes`
+  (`NetMessage.cs:2619-2705`) throws on `num3 < 3` (`:2666`), catches it
+  (`:2688-2693`), logs through `Invariant.Assert(false, ...)` and zeroes the
+  receive buffer (`num2 = 0; num = 0;` -> `totalData = 0`, `:2694-2701`)
+  without `Disconnect`/`BootPlayer`, so the socket survives and later bytes
+  start a fresh header. The port's `net.rs::read_frame`
+  (`crates/tr-app/src/net.rs`) still returns an `InvalidData` I/O error for
+  the bad header (the 2 length bytes are consumed), and both reader loops
+  (server reader and client reader) now log it and `continue` without
+  closing the socket, so the connection survives like the C#. Because the
+  port reads from a stream (no `totalData` chunk buffer), the bytes after
+  the bad 2-byte prefix are not discarded; the next header is read from
+  where the stream currently sits.
 - **Peer paladin shield uses synced `max_hp` (`statLifeMax`) not
   `statLifeMax2`** (a18-218; c6956). `PlayerNet::paladin_shield` gates the
   peer's `hasPaladinShield` on `hp > max_hp * 0.25`; the C#
@@ -95452,3 +95463,28 @@ passes 0). Three C# arms are deliberately NOT modelled:
   value. `GetEffectiveArmor`'s favourited-loadout fallback
   (`Player.cs:5687-5707`) is mirrored from the relayed loadout armour slots
   (900/930/960 + slot); `IsItemSlotUnlockedAndUsable` remains unmodelled.
+## Audit 4 netglue deviations (c2819, c2820, c2822, c2823, c2824, c2825, c2827)
+
+- **case 94 `/quickload-clientprobe` and `/quickload-clientresp` arms (c2820).**
+  C# `MessageBuffer.cs:3578-3607` relays the probe between host and clients
+  (`NetMessage.SendData(94, ...)`) and on a `127.0.0.1` client serializes
+  `QuickLoad.Serialize(new QuickLoad.JoinWorld().WithCurrentState())`; the
+  default arm `Deserialize`/`TryRead`/`ExtraClients.Add`/`QuickLoad.Set` + the
+  `"/quickload added "` chat line. The whole `Terraria.Testing.QuickLoad`
+  serializer/state machine is unported, so both arms stay parked in
+  `apply_dev_commands_gated` / `apply_dev_commands` (debug-harness only,
+  gated by `enableDebugCommands`). The `/setserverping` arm's
+  `DebugNetworkStream.Latency = (uint)(num228 / 2)` write IS stored on
+  `DebugOptionsShared::latency` (the `DebugNetworkStream` itself is the
+  unported debug stream).
+- **Peer `65`/`96` `UpdateTeleportVisuals` per-tick dust trail (c2822).**
+  C# runs `Player.UpdateTeleportVisuals` (`Player.cs:16749-16771`) for every
+  active player each tick: style 4 spawns type-263 dust with probability
+  `Next(100) <= 100 * teleportTime`. The port does not simulate remote peers
+  in the fixed step (no per-peer RNG stream in `UpdatePlayers`), so the peer's
+  per-tick style-4 trail is not spawned; the `96` Entry/Exit dust multiplier
+  (`Clamp(1 - teleportTime * 0.99, 0.01, 1)`, `Player.cs:37789`) IS applied:
+  `PlayerNet::teleport_time` / `teleport_style_id` latch to `1.0` / `4` after
+  the `96` apply (`Player.cs:37837-37838`) and decay lazily per
+  `App::game_update_count` world step via `PlayerNet::teleport_time_at`
+  (`UpdateTeleportVisuals` style-4 -0.02 then tail -0.005).

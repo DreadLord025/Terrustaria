@@ -726,6 +726,39 @@ pub(crate) fn fullscreen_hover_name(
     if text.is_empty() { None } else { Some(text) }
 }
 
+/// The C# process-lifetime map-axis statics (`Main.cs:911-920`):
+/// `mapMinimapScale`/`mapMinimapAlpha`/`mapOverlayScale`/`mapOverlayAlpha`
+/// are initialised once at type load and only mutated by the keys
+/// (`Player.cs:25091-25125`) and the minimap frame buttons
+/// (`MinimapFrame.cs:107-124`); `WorldGen.ClearWorld` never resets them, so
+/// the user's zoom/alpha survives a world load/swap. The port keeps the four
+/// values on `WorldMap`, which is rebuilt per world — [`WorldMap::new`] seeds
+/// them from this store and `Drop` writes them back, preserving the
+/// process-lifetime semantics (c6390). Thread-local so parallel unit tests
+/// stay isolated; the game loop runs on one thread.
+const MAP_AXIS_DEFAULTS: [f32; 4] = [1.05, 1.0, 2.5, 0.35];
+
+std::thread_local! {
+    static MAP_AXIS_STATICS: [std::cell::Cell<f32>; 4] = [
+        std::cell::Cell::new(MAP_AXIS_DEFAULTS[0]),
+        std::cell::Cell::new(MAP_AXIS_DEFAULTS[1]),
+        std::cell::Cell::new(MAP_AXIS_DEFAULTS[2]),
+        std::cell::Cell::new(MAP_AXIS_DEFAULTS[3]),
+    ];
+}
+
+fn map_axis_statics() -> [f32; 4] {
+    MAP_AXIS_STATICS.with(|s| [s[0].get(), s[1].get(), s[2].get(), s[3].get()])
+}
+
+fn store_map_axis_statics(values: [f32; 4]) {
+    let _ = MAP_AXIS_STATICS.try_with(|s| {
+        for (cell, v) in s.iter().zip(values) {
+            cell.set(v);
+        }
+    });
+}
+
 pub struct WorldMap {
     /// Row-major `y * width + x`, matching `World::index`.
     pub tiles: Vec<MapTile>,
@@ -879,6 +912,10 @@ pub struct WorldMap {
 
 impl WorldMap {
     pub fn new(world: &World) -> Self {
+        // `Main.cs:911-920`: the four axis statics are process-lifetime (the
+        // keys and the frame buttons mutate them, `ClearWorld` never resets
+        // them), so a new world's map inherits the previous tuning (c6390).
+        let [minimap_scale, minimap_alpha, overlay_scale, overlay_alpha] = map_axis_statics();
         Self {
             tiles: vec![MapTile::default(); (world.width as usize) * (world.height as usize)],
             tiles_w: world.width as usize,
@@ -886,10 +923,10 @@ impl WorldMap {
             open: false,
             scale: MAP_FULLSCREEN_SCALE_DEFAULT,
             pos: [0.0, 0.0],
-            minimap_scale: 1.05,
-            minimap_alpha: 1.0, // `Main.cs:66753`
-            overlay_scale: 2.5, // `Main.cs:66754`
-            overlay_alpha: 0.35, // `Main.cs:66755`
+            minimap_scale, // `Main.cs:912` default 1.05
+            minimap_alpha, // `Main.cs:914` default 1.0
+            overlay_scale, // `Main.cs:916` default 2.5
+            overlay_alpha, // `Main.cs:918` default 0.35
             // `WorldGen.cs:6983` (`ClearWorld`) resets `Main.mapTime = 0` on
             // every world load — this constructor is the port's world-load
             // seam. `Main.mapTimeMax` keeps the static ctor's 30
@@ -1378,6 +1415,15 @@ impl WorldMap {
         }
     }
 
+    /// `Main.mapTime = Math.Max(mapTime, floor)` (`Main.cs:64264-64267`,
+    /// `BlackFadeCameraTeleport`): the teleport fade arms at least `floor`
+    /// frames of legacy minimap refresh.
+    pub fn raise_map_time(&mut self, floor: i32) {
+        if self.map_time < floor {
+            self.map_time = floor;
+        }
+    }
+
     /// `WorldGen.SectionTileFrame`'s head (`WorldGen.cs:80345`):
     /// `Main.mapTime = Main.mapTimeMax + 10` — the re-frame burst delays the
     /// next legacy minimap export by the quality budget plus 10 frames (the
@@ -1726,6 +1772,20 @@ impl WorldMap {
             [q.dest[0] - 10.0 * self.scale, q.dest[1] - 10.0 * self.scale],
             self.scale,
         )
+    }
+}
+
+/// c6390: write the four map-axis values back into the process-lifetime store
+/// (`Main.cs:911-920`) when the map is dropped/replaced on a world load/swap,
+/// so the next `WorldMap::new` keeps the user's zoom/alpha.
+impl Drop for WorldMap {
+    fn drop(&mut self) {
+        store_map_axis_statics([
+            self.minimap_scale,
+            self.minimap_alpha,
+            self.overlay_scale,
+            self.overlay_alpha,
+        ]);
     }
 }
 
@@ -3064,6 +3124,41 @@ mod tests {
         assert!(m.tiles.iter().all(|t| t.light == 0));
     }
 
+    /// c6391: with no player `MapHelper.sceneArea` is `Rectangle.Empty`, the
+    /// intersect is empty, and `LightingEngine.cs:269` still assigns
+    /// `Main.updateMap = area` (Rectangle.Empty) — the port must arm the slot
+    /// instead of returning without a write.
+    #[test]
+    fn c6391_no_player_still_arms_the_empty_update_map() {
+        let world = ground_world();
+        let light = LightMap::compute(&world, 0, 0, 63, 127, &LightParams::default());
+        let mut m = WorldMap::new(&world);
+        m.map_delay = 0;
+        m.update(&world, None, &light, true, 1.0);
+        assert_eq!(m.update_map, Some([0, 0, 0, 0]));
+        assert!(m.tiles.iter().all(|t| t.light == 0));
+    }
+
+    /// c6393: `SceneMetrics.TileCenter` is `Center.ToTileCoordinates()` of the
+    /// LIVE hitbox (`Entity.cs:50-55`) — a height-boosted mount (42 -> 76 px)
+    /// moves the scene box down by a tile.
+    #[test]
+    fn c6393_export_centre_uses_the_live_hitbox() {
+        let mut world = World::new("t".into(), 260, 200);
+        world.world_surface = 160.0;
+        let mut p = Player::spawn(&world);
+        p.x = 100.0 * TILE_PX;
+        p.y = 100.0 * TILE_PX;
+        p.height = 76.0; // `grow_hitbox(HEIGHT + 34)` mount boost
+        let light = LightMap::compute(&world, 100, 0, 219, 67, &LightParams::default());
+        let mut m = WorldMap::new(&world);
+        m.map_delay = 0;
+        m.update(&world, Some(&p), &light, true, 1.0);
+        // cy = ((1600 + 38) as i32) >> 4 = 102; cy - 124/2 = 40 (the fixed
+        // 42-px centre gave 101 -> 39).
+        assert_eq!(m.update_map, Some([100, 40, 120, 28]));
+    }
+
     /// W4-e18 witness (written, not run — code-only): the `Main.mapEnabled`
     /// gate (`LightingEngine.cs:248`) refuses the export even on the export
     /// frame. The modern engine does NOT touch the legacy `mapTime` counter
@@ -3630,6 +3725,27 @@ mod tests {
         assert_eq!(map_key_alpha(0.35, false), 0.35 - 0.015);
         assert_eq!(map_alpha_clamp(0.005), 0.01);
         assert_eq!(map_alpha_clamp(1.5), 1.0);
+    }
+
+    /// c6390: the four map axes are C# process-lifetime statics
+    /// (`Main.cs:911-920`): the keys / frame buttons mutate them, `ClearWorld`
+    /// never resets them, so a world reload (a fresh `WorldMap`) keeps the
+    /// user's zoom/alpha.
+    #[test]
+    fn c6390_map_axes_survive_a_world_reload() {
+        let w = test_world();
+        {
+            let mut m = WorldMap::new(&w);
+            m.minimap_scale = 1.7;
+            m.minimap_alpha = 0.6;
+            m.overlay_scale = 4.25;
+            m.overlay_alpha = 0.8;
+        }
+        let fresh = WorldMap::new(&w);
+        assert_eq!(fresh.minimap_scale, 1.7, "mapMinimapScale kept");
+        assert_eq!(fresh.minimap_alpha, 0.6, "mapMinimapAlpha kept");
+        assert_eq!(fresh.overlay_scale, 4.25, "mapOverlayScale kept");
+        assert_eq!(fresh.overlay_alpha, 0.8, "mapOverlayAlpha kept");
     }
 
     /// W4-e18 D18 draw arm (written, not run - code-only): the overlay quad

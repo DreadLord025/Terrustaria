@@ -2538,6 +2538,37 @@ mod tests {
         );
         assert_eq!(rng, twin, "the halving consumes no extra draw");
     }
+
+    /// c1863 — `SkyManager.Instance.Update` (`Main.cs:17414`) walks
+    /// `AmbientSky.Update` for every netMode, so a client's relayed entities
+    /// still advance; only `AmbienceServer.Update` (`:17489`) needs the
+    /// scheduler RNG. `update_entities` ticks the entity walk and touches the
+    /// scheduler countdown not at all.
+    #[test]
+    fn c1863_update_entities_ticks_the_sky_without_the_scheduler() {
+        let world = test_world();
+        let mut amb = Ambience::new();
+        amb.spawn(&ctx(&world, true, SURFACE_Y), BirdsV, 5);
+        amb.updates_until_next_attempt = 1234;
+        let c = ctx(&world, true, SURFACE_Y);
+        let before_opacity = amb.entities[0].opacity;
+        let before_frame = amb.frame_counter;
+        amb.update_entities(10.0 / 60.0, &c);
+        assert!(
+            amb.frame_counter >= before_frame + 9,
+            "frames advance per 60 Hz tick ({before_frame} -> {})",
+            amb.frame_counter
+        );
+        assert!(
+            amb.entities[0].opacity > before_opacity,
+            "the entity advanced ({} !> {before_opacity})",
+            amb.entities[0].opacity
+        );
+        assert_eq!(
+            amb.updates_until_next_attempt, 1234,
+            "the scheduler countdown is untouched by the entity-only path"
+        );
+    }
 }
 
 // --- Draw side (the CommonDraw port; consumed by render::sky) ---

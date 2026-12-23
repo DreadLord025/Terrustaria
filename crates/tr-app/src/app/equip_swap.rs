@@ -101,15 +101,11 @@ fn can_equip_accessory_in_slot(
 /// read false here: this helper is only reached from in-game clicks where
 /// `Main.gameMenu` is false, so the negative arms already return false; a
 /// menu-context caller would have to thread the `game_menu` flag through.
-/// This is the SAME gate `Player::is_item_slot_unlocked_and_usable`
-/// (`player.rs`) applies to the grant loop — the equip machinery must not
-/// place items the sim would refuse (S1-P-i48).
+/// This delegates to `Player::is_item_slot_unlocked_and_usable`
+/// (`player.rs`), the SAME gate the grant loop applies — the equip machinery
+/// must not place items the sim would refuse (S1-P-i48).
 fn is_item_slot_unlocked_and_usable(slot: usize, p: &Player) -> bool {
-    match slot {
-        8 | 18 => p.extra_accessory && p.buffs.expert_mode,
-        9 | 19 => p.buffs.master_mode, // `Main.masterMode` (`Player.cs:12675`)
-        _ => true,
-    }
+    p.is_item_slot_unlocked_and_usable(slot)
 }
 
 /// `Item.CanBeEquipped` (`Item.cs:1154-1169`).

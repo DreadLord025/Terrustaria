@@ -1,19 +1,19 @@
 //! The workshop publish-info FORM — data/state + presentational half of
 //! `AWorkshopPublishInfoState<T>` (`GameContent/UI/States/
-//! AWorkshopPublishInfoState.cs:21-822`) + its two 46-line subclasses
+//! AWorkshopPublishInfoState.cs:21-829`) + its two 46-line subclasses
 //! (`WorkshopPublishInfoStateForWorld.cs`, `WorkshopPublishInfoStateForResourcePack.cs`),
 //! W4-d86's owner decision (research/18c, f22 conflicts 4/5).
 //!
 //! Ported: the `Social/Base` data types (`WorkshopItemPublicSettingId.cs`,
 //! `WorkshopTagOption.cs`, `WorkshopItemPublishSettings.cs`,
 //! `FoundWorkshopEntryInfo.cs`), the publicity radio + tag-grid selection
-//! machines (`:356-432`, `:473-489`), the publish-settings assembly
-//! (`GetPublishSettings` `:668-678`), the `FoundWorkshopEntryInfo` re-import
-//! (`SetTagsFromFoundEntry` `:179-199`), the `PrettifyPath` 30-char
-//! truncation (`:693-713`), the >512 px preview rejection (`:732-742`), the
-//! description strip (`:491-523`, `:553-581`), the back/publish routing
-//! (`:587-608` + both subclasses' `GoToPublishConfirmation` `:27-35`) and
-//! the scrollbar attach/detach (`UpdateScrollbar` `:284-300`).
+//! machines (`:359-437`, `:478-494`), the publish-settings assembly
+//! (`GetPublishSettings` `:673-683`), the `FoundWorkshopEntryInfo` re-import
+//! (`SetTagsFromFoundEntry` `:181-202`), the `PrettifyPath` 30-char
+//! truncation (`:699-720`), the >512 px preview rejection (`:739-749`), the
+//! description strip (`:496-528`, `:558-586`), the back/publish routing
+//! (`:592-611` + both subclasses' `GoToPublishConfirmation` `:27-35`) and
+//! the scrollbar attach/detach (`UpdateScrollbar` `:287-304`).
 //!
 //! Presentational half (K9-6): `form_layout`/`draw_form`/`click_at`/`wheel`
 //! reproduce `OnInitialize`/`AddUIList`/`FillUIList`, the `GroupOptionButton`
@@ -23,15 +23,15 @@
 //! it over the parked select screen.
 //!
 //! Excluded with `Social/**` (ANALYSIS:23673, the standing Workshop
-//! exclusion): the Steam I/O — `FileBrowser.OpenFilePanel` (`:680-691`),
-//! `Texture2D.FromStream` (`:724-725`), `Platform.OpenURL` (`:267-276`),
+//! exclusion): the Steam I/O — `FileBrowser.OpenFilePanel` (`:685-697`),
+//! `Texture2D.FromStream` (`:731-732`), `Platform.OpenURL` (`:270-279`),
 //! `SocialAPI.Workshop.Publish*`/`TryGetInfoFor*`/`SupportedTags`. The
 //! seams take the dialog's RESULT / the decoded image's SIZE / the found
 //! entry / the supported tags as INPUTS, so a future native picker or
 //! Workshop module plugs in without touching the state machine. Because the
 //! hub and select lists are ported, the form is reachable without Steam
 //! (the vanilla `SocialAPI.Workshop == null` check drops only the publish
-//! call, not the screen). `SetupGamepadPoints` (`:765-821`) is the Stage-1
+//! call, not the screen). `SetupGamepadPoints` (`:772-828`) is the Stage-1
 //! gamepad exclusion.
 
 #![allow(dead_code)] // a few data-half accessors/preview seams are test-only by design
@@ -97,7 +97,7 @@ pub struct FoundWorkshopEntryInfo {
     pub workshop_entry_id: u64,
     pub publicity: WorkshopItemPublicSettingId,
     /// `tags` (`:9`) — null in C# when the entry carries no tags; the
-    /// re-import only touches the selection when it is Some (`:185`).
+    /// re-import only touches the selection when it is Some (`:187`).
     pub tags: Option<Vec<String>>,
     pub preview_image_path: Option<String>,
     pub published_version: i32,
@@ -132,7 +132,7 @@ impl PublishedObjectKind {
 }
 
 /// The publicity radio's three options in `CreatePublicSettingsRow`'s
-/// array order (`:359-383`): Public, FriendsOnly, Private — NOT the enum
+/// array order (`:362-386`): Public, FriendsOnly, Private — NOT the enum
 /// order. Each carries its label key, description key and icon path.
 pub const PUBLICITY_OPTIONS: [(WorkshopItemPublicSettingId, &str, &str, &str); 3] = [
     (
@@ -156,16 +156,16 @@ pub const PUBLICITY_OPTIONS: [(WorkshopItemPublicSettingId, &str, &str, &str); 3
 ];
 
 /// The tag grid's column count (`CreateTagOptionsPanel`'s `num = 3`,
-/// `:407`) and per-row height (`FillUIList` passes 44, `:125`).
+/// `:407`) and per-row height (`FillUIList` passes 44, `:127`).
 pub const TAGS_PER_ROW: usize = 3;
 pub const TAG_ROW_HEIGHT: f32 = 44.0;
 
-/// The selected-tag highlight (`ClickTagOption` `:477`,
-/// `SetTagsFromFoundEntry` `:190`): `new Color(152, 175, 235)`; the
+/// The selected-tag highlight (`ClickTagOption` `:482`,
+/// `SetTagsFromFoundEntry` `:193`): `new Color(152, 175, 235)`; the
 /// unselected colour is `Colors.InventoryDefaultColor`.
 pub const TAG_SELECTED_COLOR: [u8; 4] = [152, 175, 235, 255];
 
-/// One tag button's grid placement (`:417-422`): row `i / 3`, column
+/// One tag button's grid placement (`:422-427`): row `i / 3`, column
 /// `i - row * 3`; width `-4 * (3 - 1)` px + `(1/3) * 0.98` percent,
 /// `HAlign = col / 2`, `Left = (1 - 0.98) * (1 - HAlign * 2)` percent,
 /// `Top = row * 44` px. Returns `(left, top, width, h_align)`.
@@ -181,8 +181,8 @@ pub fn tag_button_layout(i: usize) -> (Style, Style, Style, f32) {
     )
 }
 
-/// The publicity buttons' placement (`:389-392`) — the same formula with
-/// `Top = accumulatedHeight` (0 from `FillUIList`, `:124`).
+/// The publicity buttons' placement (`:392-395`) — the same formula with
+/// `Top = accumulatedHeight` (0 from `FillUIList`, `:126`).
 pub fn publicity_button_layout(i: usize) -> (Style, Style, f32) {
     let count = PUBLICITY_OPTIONS.len();
     let h_align = i as f32 / (count - 1) as f32;
@@ -193,8 +193,8 @@ pub fn publicity_button_layout(i: usize) -> (Style, Style, f32) {
     )
 }
 
-/// The tag panel's height (`:408`): `44 * ceil(count / 3)` — the inner
-/// panel; the stylized category plate adds `44 + 4` (`:436`, `:443`).
+/// The tag panel's height (`:412`): `44 * ceil(count / 3)` — the inner
+/// panel; the stylized category plate adds `44 + 4` (`:441`, `:448`).
 pub fn tag_panel_height(tag_count: usize) -> f32 {
     TAG_ROW_HEIGHT * (tag_count as f32 / TAGS_PER_ROW as f32).ceil()
 }
@@ -209,7 +209,7 @@ pub struct WorkshopPublishInfoState {
     /// `_dataObject`'s presence + `GetPublishedObjectDisplayName`
     /// (both subclasses `:18-25`: null → "null", else the object's Name).
     pub data_object_name: Option<String>,
-    /// `_previousUIState != null` (`:594`) — the back/publish routing gate.
+    /// `_previousUIState != null` (`:599`) — the back/publish routing gate.
     pub has_previous_state: bool,
     /// `SocialAPI.Workshop != null` — the publish gate (both subclasses
     /// `:29`). False on the port's no-Steam build.
@@ -1017,14 +1017,17 @@ fn lerp_to_white(c: [u8; 4], amount: f32) -> [u8; 4] {
 }
 
 /// The `GroupOptionButton` title's x (`GroupOptionButton.cs:136-144` +
-/// `UIText.cs:84/154`): the `UIText` is `Width (-16,1)` with
+/// `UIText.cs:84/154/189`): the `UIText` is `Width (-16,1)` with
 /// `HAlign = titleAlignmentX`, so its 16 px reduction shifts the box by
-/// `16*HAlign`; `TextOriginX = 0.5` centres the glyphs on that box.
+/// `16*HAlign`; the non-wrapped text's `MinWidth = _textSize.X`
+/// (`UIText.cs:189`) clamps the box UP to the label width
+/// (`UIElement.cs:317-325`), so a label wider than the reduced box widens
+/// it; `TextOriginX = 0.5` centres the glyphs on that box (c23483).
 pub fn group_option_title_x(rect: [f32; 4], h_align: f32, text_w: f32) -> f32 {
     let reduction = 16.0;
-    let title_x = rect[0] + reduction * h_align;
-    let title_w = (rect[2] - reduction).max(0.0);
-    title_x + (title_w - text_w) * 0.5
+    let box_w = (rect[2] - reduction).max(text_w);
+    let title_x = rect[0] + (rect[2] - box_w) * h_align;
+    title_x + (box_w - text_w) * 0.5
 }
 
 /// `GroupOptionButton`'s icon colour (`GroupOptionButton.cs:242-248`):
@@ -1291,6 +1294,20 @@ fn list_item_hover(mouse: Vec2, list: [f32; 4], item: [f32; 4]) -> bool {
     crate::ui::in_rect(mouse, list) && crate::ui::in_rect(mouse, item)
 }
 
+/// The sheet the preview frame (list item 2) draws: `_defaultPreviewImageTexture`
+/// only while `state.preview_is_default` holds. `UpdateImagePreview`
+/// (`AWorkshopPublishInfoState.cs:739-763`) swaps the `UIImage` to the decoded
+/// user texture whenever one loaded and falls back to the default only
+/// otherwise, so a loaded preview (`preview_is_default == false`) must NOT
+/// draw the default image. The decoded custom texture itself has no
+/// dynamic-texture seam in the port yet (audit 4 c23485/c23486/c23487).
+pub fn preview_frame_sheet(
+    preview_is_default: bool,
+    default_sheet: Option<tr_render::SheetRect>,
+) -> Option<tr_render::SheetRect> {
+    if preview_is_default { default_sheet } else { None }
+}
+
 /// `AWorkshopPublishInfoState.DrawSelf`'s element tree: the panel, the list
 /// (with its scroll + clip), the scrollbar, the description strip, the
 /// Back/Publish panels and the four list items. K9-6.
@@ -1408,10 +1425,17 @@ pub fn draw_form(
             // `CreatePreviewImageSelectionPanel` (`:128-177`).
             2 => {
                 let (frame, plate) = preview_parts(rect);
-                // The default preview / transient image `ScaleToFit` inside
-                // `Width/Height -4` (`:148-156`).
+                // The default image / transient texture `ScaleToFit` inside
+                // `Width/Height -4` (`:150-158`). `UpdateImagePreview` swaps
+                // the `UIImage` to the decoded user texture when one loaded
+                // and falls back to `_defaultPreviewImageTexture` only
+                // otherwise (`:755-763`), so the default shows only while
+                // `state.preview_is_default` holds (audit 4 c23485).
                 let inner = [frame[0] + 2.0, frame[1] + 2.0, frame[2] - 4.0, frame[3] - 4.0];
-                if let Some(sheet) = lookups.workshop_default_preview {
+                if let Some(sheet) = preview_frame_sheet(
+                    state.preview_is_default,
+                    lookups.workshop_default_preview,
+                ) {
                     // `UIImage.ScaleToFit` (`UIImage.cs:82-86`) is a
                     // `SpriteBatch.Draw(tex, Rectangle, src, colour)` STRETCH:
                     // no aspect ratio is preserved, so the source fills the

@@ -469,11 +469,14 @@ pub(crate) fn step(
 /// the cracked block's `Next(3)` is the caller's (the first `&&`
 /// operand, drawn on every blocked move).
 pub(crate) fn cut_tiles_in_flight_box(p: &Projectile, world: &mut World, local_owner: u8, cracked: bool) {
-    // The shared gate (module doc): `owner == Main.myPlayer` + the
-    // `friendly || hostile` fold (the coin piles are the only served kinds
-    // with both flags false) + `damage > 0`. `CanCutTiles` passes every
-    // served kind (the module doc's fold).
-    if p.owner != local_owner || COIN_PILE_KINDS.contains(&p.kind) || p.damage <= 0 {
+    // The shared gate: the C# predicate `owner == Main.myPlayer &&
+    // CanCutTiles() && (friendly || hostile) && damage > 0` (`:17926`/
+    // `:17964`). `CanCutTiles` passes every served kind (the module doc's
+    // fold); `(friendly || hostile)` reads the flags directly (c18767: the
+    // coin piles hold both false, the falling arm stamps `friendly` in
+    // `step`, the 491 defaults friendly, and the FTW tombstone carries both
+    // true from DropTombstone `:1295-1299`).
+    if p.owner != local_owner || !(p.friendly || p.hostile) || p.damage <= 0 {
         return;
     }
     let x0 = ((p.pos.x + p.vel.x - 1.0) as i32 / 16).max(0);

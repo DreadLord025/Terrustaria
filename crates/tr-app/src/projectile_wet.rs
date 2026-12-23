@@ -363,29 +363,53 @@ fn handle_movement_flag6(p: &Projectile, style: u8) -> bool {
 }
 
 /// The shared core of [`wet_velocity`] / [`wet_velocity_mut`]: returns
-/// `(disp, new_vel)` where `disp` is the `wetVelocity` displacement and
-/// `new_vel` is `Some` only on the wet tile-collide arm — the C# writes
+/// `(disp, new_vel)` where `disp` is the `UpdatePosition` displacement and
+/// `new_vel` is `Some` on the wet tile-collide arm — the C# writes
 /// `velocity = Collision.TileCollision(...)` on the slot
 /// (`:17631`/`:17645`/`:17659`) and the slope pass assigns `velocity.X =
 /// vector5.Z; velocity.Y = vector5.W` (`:17709-17710`; aiStyle 137 Y-only
 /// `:17686`). `None` = the slot's `vel` is untouched (dry / free-move /
-/// skip-list / latch gates).
+/// latch gates).
 fn wet_step(p: &Projectile, world: &World) -> (glam::Vec2, Option<glam::Vec2>) {
+    // `:16775` — `Vector2 wetVelocity = velocity;` captured BEFORE `AI()`
+    // (`:16785`). Every `HandleMovement` gate that never rewrites
+    // `wetVelocity` (the `:17490` free-move gate, the `:17604` latch gate,
+    // the `:17606` aiStyle-10 arm) integrates THIS pre-AI capture at
+    // `:20460-20463`; the pool sub-step loop stamps it on `p.wet_capture`
+    // (a direct helper call that did not run the loop falls back to `p.vel`).
+    let capture = p.wet_capture.unwrap_or(p.vel);
+    // `:20456-20459` — `UpdatePosition`'s skip list returns before the
+    // `position += wetVelocity` integrate; it does NOT skip
+    // `HandleMovement`'s wet arm (`:17626-17713`), which still runs the
+    // `TileCollision` + drag + slope pass and writes `velocity` back.
+    let skips = update_position_skips(p);
     let Some(f) = wet_factor(p) else {
         return (p.vel, None);
     };
-    if !p.tile_collide || update_position_skips(p) {
-        return (p.vel, None);
+    if !p.tile_collide {
+        // `:17490` — `if (tileCollide)`: the whole tile pass is closed, so
+        // `HandleMovement` never rewrites `wetVelocity` (the `:17626` drag
+        // never runs); `UpdatePosition` integrates the `:16775` capture
+        // while wet (`:20460-20463`) — the `:20456` skip list returns first.
+        if skips {
+            return (glam::Vec2::ZERO, None);
+        }
+        return (capture, None);
     }
     // `:17604-17606` — the latch gate + the aiStyle-10 arm precede the
-    // `else if (base.wet)` factor block; neither writes `wetVelocity`.
+    // `else if (base.wet)` factor block; neither writes `wetVelocity`
+    // (the `:16775` capture integrates unless `UpdatePosition` skips).
     let style = crate::projectile::proj_data(p.kind).map_or(255, |d| d.ai_style);
     if style == 10
         || (matches!(p.kind, 440 | 449 | 606) && p.ai[1] == 1.0)
         || (p.kind == 466 && p.local_ai[1] == 1.0)
         || (matches!(p.kind, 580 | 640) && p.local_ai[1] > 0.0)
     {
-        return (p.vel, None);
+        return if skips {
+            (glam::Vec2::ZERO, None)
+        } else {
+            (capture, None)
+        };
     }
     let before = p.vel;
     // `:17602-17603` — `GetCollisionParams` then `vector = Center - new
@@ -421,7 +445,6 @@ fn wet_step(p: &Projectile, world: &World) -> (glam::Vec2, Option<glam::Vec2>) {
         )
     };
     let post = glam::Vec2::new(tc.vel[0], tc.vel[1]);
-    let mut disp = wet_drag(post, before, f);
     // `:17631`/`:17645`/`:17659` — the C# `velocity = Collision.TileCollision(...)`
     // slot write-back. Starts at the post-collision velocity; the slope pass
     // below overwrites it when it runs (`:17686` / `:17709-17710`).
@@ -433,6 +456,7 @@ fn wet_step(p: &Projectile, world: &World) -> (glam::Vec2, Option<glam::Vec2>) {
     // `velocity.X = vector5.Z; velocity.Y = vector5.W`. The port folds the
     // position delta into the pure displacement and carries the velocity into
     // `new_vel` for the [`wet_velocity_mut`] write-back.
+    let mut slope_disp = glam::Vec2::ZERO;
     if !correct_slope_collision(p.kind) {
         let sc = crate::collision::slope_collision(
             world,
@@ -445,40 +469,56 @@ fn wet_step(p: &Projectile, world: &World) -> (glam::Vec2, Option<glam::Vec2>) {
         if style == 137 {
             // `:17674-17687` — the aiStyle-137 variant takes ONLY the Y axis
             // (`position.Y = vector.Y + vector6.Y`, `velocity.Y = vector5.W`).
-            disp.y += sc.pos[1] - probe_box[1];
+            slope_disp.y += sc.pos[1] - probe_box[1];
             new_vel.y = sc.vel[1];
         } else {
             // `:17706-17710` — both axes.
-            disp.x += sc.pos[0] - probe_box[0];
-            disp.y += sc.pos[1] - probe_box[1];
+            slope_disp.x += sc.pos[0] - probe_box[0];
+            slope_disp.y += sc.pos[1] - probe_box[1];
             new_vel.x = sc.vel[0];
             new_vel.y = sc.vel[1];
         }
     }
+    if skips {
+        // `:20456-20459` — the skip list returns from `UpdatePosition`
+        // BEFORE `position += wetVelocity` (and its correctSlopeCollision
+        // post-pass): only `HandleMovement`'s slope pass moved `position`.
+        return (slope_disp, Some(new_vel));
+    }
+    let mut disp = wet_drag(post, before, f);
+    disp += slope_disp;
     (disp, Some(new_vel))
 }
 
 /// THE `wet_velocity` helper (S1-P-i57, R-244-1): the integrate-swap vector
 /// for the generic movement funnels — the C# `wetVelocity` local that
-/// `UpdatePosition` (`:20439-20446`) integrates while wet. PURE (no slot
+/// `UpdatePosition` (`:20460-20467`) integrates while wet. PURE (no slot
 /// writes, no draws): it returns only the displacement (the legacy
 /// `&Projectile` wrapper over [`wet_step`]). See [`wet_velocity_mut`] for
 /// the C#-faithful form that also writes the velocity back into the slot.
-/// * dry (`wet_factor` `None`) OR skip-listed (`:20456`, see
-///   [`update_position_skips`]) → `p.vel` untouched — byte-identical to the
-///   pre-port integrate, no probe. The golf/aiStyle-4/latch kinds keep their
-///   engines and full-velocity movement while wet (the gate exempts them).
-/// * `tileCollide = false` → `p.vel` — the `:17476` gate closes the whole
-///   tile pass, so the `:17612` drag never runs; the free move integrates the
-///   un-scaled `:16765` capture (the port's post-AI `p.vel` stands in for the
-///   capture — the recorded one-tick lead, the Lead's RETIRE refine).
-/// * `tileCollide = true` wet → the `:17612-17655` wet arm's VALUE (the d3
+/// * dry (`wet_factor` `None`) → `p.vel` untouched — byte-identical to the
+///   pre-port integrate, no probe (`:20464-20466` `position += velocity`).
+/// * skip-listed (`:20456`, see [`update_position_skips`]) while wet →
+///   `HandleMovement`'s wet arm STILL runs (full-velocity `TileCollision`,
+///   the `:17626-17669` drag, the `:17670-17712` slope pass + the velocity
+///   write-back via [`wet_velocity_mut`]); `UpdatePosition` returns before
+///   the `position += wetVelocity` integrate, so the returned displacement
+///   is only the slope pass's position delta (`:20458`).
+/// * `tileCollide = false` → the `:16775` pre-AI capture (`p.wet_capture`,
+///   stamped by the pool sub-step loop): the `:17490` gate closes the whole
+///   tile pass, so the `:17626` drag never runs; the free move integrates
+///   the un-scaled capture (never the post-AI `p.vel`).
+/// * latch-gated (`:17604` 440/449/606 `ai[1] == 1` / 466 `localAI[1] == 1`
+///   / 580/640 `localAI[1] > 0`) or aiStyle 10 (`:17606`): `HandleMovement`
+///   overwrites no `wetVelocity` — the `:16775` capture integrates (the
+///   aiStyle-10 arm's own `TileCollision` chain is the recorded dry-arm fold).
+/// * `tileCollide = true` wet → the `:17626-17669` wet arm's VALUE (the d3
 ///   `boulder_movement` reference): FULL-velocity `TileCollision` then
 ///   [`wet_drag`] scale + blocked-axis restore, then the `:17670-17712`
 ///   slope post-pass ([`correct_slope_collision`] gate; the slope's
 ///   position delta folds into the returned displacement).
 ///
-/// Folds (recorded, ANALYSIS): the `:17476-17586` `flag6` fall-through
+/// Folds (recorded, ANALYSIS): the `:17490-17600` `flag6` fall-through
 /// and `ignoreDoors` flags are PORTED ([`handle_movement_flag6`] +
 /// `proj_pet`, `:17492-17600`); the `:17494-17517` player-dependent
 /// projPet/500/653/1018 arms read the slot's `should_fall_through`, which
@@ -1312,14 +1352,48 @@ mod tests {
         free.vel = Vec2::new(8.0, 4.0);
         assert_eq!(wet_velocity_mut(&mut free, &w), Vec2::new(8.0, 4.0));
         assert_eq!(free.vel, Vec2::new(8.0, 4.0), "free move: vel untouched");
-        // Skip-listed kind (721 golf ball): exempt from the wet pass.
+        // Skip-listed kind (721 golf ball): the `:20456` skip only returns
+        // from `UpdatePosition` BEFORE `position += wetVelocity`; the
+        // `HandleMovement` wet arm (`:17626-17713`) still runs TileCollision
+        // and writes the post-collision velocity back (`:17631`/`:17659`).
+        // Open water: no slope tile, so no position delta at all, and the
+        // post-collision velocity (8, 4) is written to the slot.
         let mut skip = shot(721);
         skip.tile_collide = true;
         skip.wet = true;
         skip.vel = Vec2::new(8.0, 4.0);
         assert!(update_position_skips(&skip));
-        assert_eq!(wet_velocity_mut(&mut skip, &w), Vec2::new(8.0, 4.0));
-        assert_eq!(skip.vel, Vec2::new(8.0, 4.0), "skip-listed: vel untouched");
+        assert_eq!(
+            wet_velocity_mut(&mut skip, &w),
+            Vec2::ZERO,
+            "skip-listed: UpdatePosition integrates no wetVelocity"
+        );
+        assert_eq!(skip.vel, Vec2::new(8.0, 4.0), "post-collision vel written back");
+        // Flush against a solid wall the same skipped kind's wet pass still
+        // clips the slot velocity to the TileCollision result (x 6 -> 0, y 2).
+        let mut ww = World::new("wall".into(), 200, 200);
+        for x in 30..32 {
+            for y in 99..104 {
+                let i = ww.index(x, y);
+                ww.tiles[i] = Tile { kind: 1, ..Default::default() };
+                ww.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+        }
+        let mut skipw = shot(721);
+        skipw.tile_collide = true;
+        skipw.wet = true;
+        skipw.pos = Vec2::new(470.0, 101.0 * 16.0);
+        skipw.vel = Vec2::new(6.0, 2.0);
+        assert_eq!(
+            wet_velocity_mut(&mut skipw, &ww),
+            Vec2::ZERO,
+            "skip-listed: still no wetVelocity integrate"
+        );
+        assert_eq!(
+            skipw.vel,
+            Vec2::new(0.0, 2.0),
+            "skip-listed: :17659 TileCollision velocity write-back"
+        );
         // Wet open water: TileCollision leaves (8, 4) unchanged; the drag is
         // the wetVelocity displacement only.
         let mut wet = shot(3);

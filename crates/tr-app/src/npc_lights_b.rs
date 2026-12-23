@@ -1,76 +1,76 @@
 //! The NPC `Lighting.AddLight` sources, SECOND half (W4-e7, S1-E-5 wave 4).
 //!
 //! `NPC.cs` carries exactly 80 `Lighting.AddLight` call sites. The first 40
-//! (`:21307`–`:48641`) ride `task/W4-c20-addlight-npcs-tiles`; this module
-//! ports the SECOND 40 (`:49929`–`:92412`), verbatim, draw-side, feeding the
+//! (`:21399`–`:49225`) ride `task/W4-c20-addlight-npcs-tiles`; this module
+//! ports the SECOND 40 (`:50518`–`:93691`), verbatim, draw-side, feeding the
 //! SAME [`crate::entity_lights::EntityLights`] pair as the aiStyle-8 tail
 //! (`npc_lights.rs`) and every other family (one list pair per engine,
-//! `LightingEngine.cs:36-38`, max-merged one frame late `:208-235`).
+//! `LightingEngine.cs:35-37`, max-merged one frame late `:211-238`).
 //!
 //! ## The 40 sites, in C# source order
 //!
 //! | # | site | arm | port |
 //! |---|------|-----|------|
-//! | 41 | `:49929` | Destroyer family airborne light | [`destroyer_light`] |
-//! | 42 | `:50630` | Probe 139 tile-light probe | [`probe_light`] |
+//! | 41 | `:50518` | Destroyer family airborne light | [`destroyer_light`] |
+//! | 42 | `:51232` | Probe 139 tile-light probe | [`probe_light`] |
 //! | 43 | `:53039` | The Hungry II 116 | computed in `npc_ai_eye`, fed by `Npc::ai_002_eye_family` into `wants_ai_light` |
-//! | 44 | `:53232` | town shimmer state 25 | [`town_shimmer_light`] |
-//! | 45 | `:54984` | town magic-attack aura | [`town_magic_light`] |
-//! | 46 | `:55131` | town shimmer-arrival pose | [`town_arrival_light`] |
-//! | 47 | `:55554` | TownSlimeRainbow 681 | [`town_slime_light`] |
-//! | 48 | `:55559` | TownSlimeYellow 683/687 | [`town_slime_light`] |
-//! | 49 | `:56420` | Medusa 480 charge-up | [`medusa_light`] |
-//! | 50 | `:56427` | Medusa 480 charge hold | [`medusa_light`] |
-//! | 51 | `:56925` | TorchZombie 590 (left) | [`torch_zombie_light`] |
-//! | 52 | `:56939` | TorchZombie 590 (right) | [`torch_zombie_light`] |
-//! | 53 | `:56955` | ArmedTorchZombie 591 (left) | [`armed_torch_zombie_light`] |
-//! | 54 | `:56963` | ArmedTorchZombie 591 (right) | [`armed_torch_zombie_light`] |
-//! | 55 | `:58404` | hell Armored Bones 277-280 | [`fighter_tail_light`] |
-//! | 56 | `:58408` | MartianWalker 520 | [`fighter_tail_light`] |
-//! | 57 | `:58412` | DesertGhoulCorruption 525 | [`fighter_tail_light`] |
-//! | 58 | `:58416` | DesertGhoulCrimson 526 | [`fighter_tail_light`] |
-//! | 59 | `:58420` | DesertGhoulHallow 527 | [`fighter_tail_light`] |
-//! | 60 | `:60346` | slime 1 lantern content 75 | [`slime_lights`] |
-//! | 61 | `:60760` | ore-slime content tint | cited skip (content init deferred) |
-//! | 62 | `:60896` | slime herb content 314 | cited skip (content init deferred) |
-//! | 63 | `:61057` | RainbowSlime 244 disco | [`slime_lights`] |
-//! | 64 | `:61112` | GoldenSlime 667 | [`slime_lights`] |
-//! | 65 | `:61130` | ShimmerSlime 676 torch 23 | `npc_lights::shimmer_slime_light` (draw feed; not [`slime_lights`]) |
-//! | 66 | `:61454` | LavaSlime 59 | [`slime_lights`] |
-//! | 67 | `:62420` | HeadlessHorseman gallop | landed W-10 (`npc_ai_unicorn_b::horseman_light`) — no double-feed |
-//! | 68 | `:90841` | trail mode 4 (120/137/138) | [`trail_light`] |
-//! | 69 | `:91247` | OnFire! 24 | [`buff_vfx_lights`] |
-//! | 70 | `:91264` | Hellfire 323 | [`buff_vfx_lights`] |
-//! | 71 | `:91280` | Daybreak 189 | [`buff_vfx_lights`] |
-//! | 72 | `:91295` | Betsy's Curse 203 | [`buff_vfx_lights`] |
-//! | 73 | `:91480` | Frostburn 44 | [`buff_vfx_lights`] |
-//! | 74 | `:91496` | Frostfire 324 | [`buff_vfx_lights`] |
-//! | 75 | `:91512` | Cursed Inferno 39 | [`buff_vfx_lights`] |
-//! | 76 | `:92382` | Truffle 160 cast light | [`cast_flicker_light`] (sim-side draw) |
-//! | 77 | `:92395` | mushroom towns 254-261/634/635 | [`cast_flicker_light`] (254-260 supported; caller gate in `npc.rs` pending; 261 rides `fungi_spore_light`) |
-//! | 78 | `:92404` | Cyborg 209 cast light | [`cast_flicker_light`] |
-//! | 79 | `:92407` | Cyborg 209 rocket pose | [`cast_lights`] |
-//! | 80 | `:92412` | UndeadMiner 44 helmet lamp | [`cast_lights`] |
+//! | 44 | `:53845` | town shimmer state 25 | sim-side (`npc_ai_town::town_shimmer_step` -> `entity_lights`); not draw-fed here |
+//! | 45 | `:55617` | town magic-attack aura | sim-side (`npc_ai_town::town_attack_magic` -> `Npc::wants_ai_light`); not draw-fed here |
+//! | 46 | `:55765` | town shimmer-arrival pose | sim-side (`npc_ai_town`'s `ai[0] == 24` arm -> `Npc::wants_ai_light`); not draw-fed here |
+//! | 47 | `:56191` | TownSlimeRainbow 681 | [`town_slime_light`] |
+//! | 48 | `:56196` | TownSlimeYellow 683/687 | [`town_slime_light`] |
+//! | 49 | `:57066` | Medusa 480 charge-up | [`medusa_light`] |
+//! | 50 | `:57073` | Medusa 480 charge hold | [`medusa_light`] |
+//! | 51 | `:57601` | TorchZombie 590 (left) | [`torch_zombie_light`] |
+//! | 52 | `:57615` | TorchZombie 590 (right) | [`torch_zombie_light`] |
+//! | 53 | `:57631` | ArmedTorchZombie 591 (left) | [`armed_torch_zombie_light`] |
+//! | 54 | `:57639` | ArmedTorchZombie 591 (right) | [`armed_torch_zombie_light`] |
+//! | 55 | `:59085` | hell Armored Bones 277-280 | [`fighter_tail_light`] |
+//! | 56 | `:59089` | MartianWalker 520 | [`fighter_tail_light`] |
+//! | 57 | `:59094` | DesertGhoulCorruption 525 | [`fighter_tail_light`] |
+//! | 58 | `:59099` | DesertGhoulCrimson 526 | [`fighter_tail_light`] |
+//! | 59 | `:59104` | DesertGhoulHallow 527 | [`fighter_tail_light`] |
+//! | 60 | `:61041` | slime 1 lantern content 75 | sim-side (`npc_ai_slime::ai_001_slimes` -> `wants_ai_light`); not draw-fed here |
+//! | 61 | `:61455` | ore-slime content tint | sim-side (`npc_ai_slime::ai_001_slimes` -> `wants_ai_light`, `NPC.color`) |
+//! | 62 | `:61592` | slime herb content 314 | sim-side (`npc_ai_slime::ai_001_slimes` -> `wants_ai_light`) |
+//! | 63 | `:61759` | RainbowSlime 244 disco | [`slime_lights`] |
+//! | 64 | `:61814` | GoldenSlime 667 | [`slime_lights`] |
+//! | 65 | `:61832` | ShimmerSlime 676 torch 23 | `npc_lights::shimmer_slime_light` (draw feed; not [`slime_lights`]) |
+//! | 66 | `:62171` | LavaSlime 59 | sim-side (`npc_ai_slime::ai_001_slimes` -> `wants_ai_light`); not draw-fed here |
+//! | 67 | `:63168` | HeadlessHorseman gallop | landed W-10 (`npc_ai_unicorn_b::horseman_light`) — no double-feed |
+//! | 68 | `:92097` | trail mode 4 (120/137/138) | [`trail_light`] |
+//! | 69 | `:92507` | OnFire! 24 | [`buff_vfx_lights`] |
+//! | 70 | `:92524` | Hellfire 323 | [`buff_vfx_lights`] |
+//! | 71 | `:92540` | Daybreak 189 | [`buff_vfx_lights`] |
+//! | 72 | `:92555` | Betsy's Curse 203 | [`buff_vfx_lights`] |
+//! | 73 | `:92740` | Frostburn 44 | [`buff_vfx_lights`] |
+//! | 74 | `:92756` | Frostfire 324 | [`buff_vfx_lights`] |
+//! | 75 | `:92772` | Cursed Inferno 39 | [`buff_vfx_lights`] |
+//! | 76 | `:93653` | Truffle 160 cast light | [`cast_flicker_light`] via `Npc::cast_flicker_lights` (sim-side) |
+//! | 77 | `:93670` | mushroom towns 254-261/634/635 | [`cast_flicker_light`] (254-260 routed via key 635 in `Npc::cast_flicker_lights`, `npc.rs:8448-8467`; 261 rides `fungi_spore_light`) |
+//! | 78 | `:93683` | Cyborg 209 cast light | [`cast_flicker_light`] via `Npc::cast_flicker_lights` (sim-side) |
+//! | 79 | `:93686` | Cyborg 209 rocket pose | [`cast_lights`] |
+//! | 80 | `:93691` | UndeadMiner 44 helmet lamp | [`cast_lights`] |
 //!
 //! ## RNG census — why the feed is draw-side
 //!
 //! Every ported arm's `AddLight` line is itself RNG-free. The rand-bearing
 //! halves are skipped WHOLESALE (the `npc_lights.rs` precedent): the
-//! shimmer-state dust (`:53231`/`:53233`/`:53237`), Medusa's charge dust
-//! (`:56409-56417`, `:56442-56455`), the torch zombies' `Next(30)` dust
-//! (`:56926`/`:56940`/`:56956`/`:56964`) and the slime dust gates
-//! (`:60347`, `:60892`, `:61113`, `:61131`, `:61455`), and every
-//! `UpdateNPC_BuffApplyVFX` dust arm (`:91150-91511`). Skipping an arm
+//! shimmer-state dust (`:53844`/`:53846`/`:53848`), Medusa's charge dust
+//! (`:57051-57065`, `:57087-57103`), the torch zombies' `Next(30)` dust
+//! (`:57602`/`:57616`/`:57632`/`:57640`) and the slime dust gates
+//! (`:61042`, `:61588`, `:61815`, `:61833`, `:62172`), and every
+//! `UpdateNPC_BuffApplyVFX` dust arm (`:92410-92772`). Skipping an arm
 //! wholesale leaves the `Main.rand` stream untouched, so the fixed-step
 //! order stays exact. The three `UpdateNPC_CastLights` flicker arms
 //! (160/254-261+634/635/209) draw `Main.rand.Next(28, 42)` UNCONDITIONALLY
 //! every tick; [`cast_flicker_light`] consumes it at the C#'s
 //! `UpdateNPC_CastLights` position (called from `Npc::update_style_axis`'s
-//! head for the ported 160/209/634/635 kinds, and it now accepts the
-//! 254-260 mushroom kinds too — the `npc.rs` caller gate must include
-//! them; the 261 FungiSpore keeps its
+//! head for the ported 160/209/634/635 kinds, and the 254-260 mushroom
+//! kinds route through it too via key 635 in `Npc::cast_flicker_lights`,
+//! `npc.rs:8448-8467`; the 261 FungiSpore keeps its
 //! `npc_ai_style50::fungi_spore_light` call in `ai_050_spore_family`). The
-//! gold-critter sparkle (`:92345-92368`) has no `AddLight`.
+//! gold-critter sparkle (`:93612-93635`) has no `AddLight`.
 //!
 //! ## netOffset conventions (verbatim per site)
 //!

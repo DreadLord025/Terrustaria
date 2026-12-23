@@ -771,7 +771,15 @@ pub(crate) fn npc_light_a(n: &Npc, world: &World, player_dead: bool) -> Option<(
     let pos = Vec2::new(n.x, n.y);
     match n.kind {
         // Site 4 — `:21665`, the aiStyle-9 else arm (offset position).
-        NpcKind::BurningSphere => Some(burning_sphere_light(pos + n.net_offset, w, h)),
+        // C# evaluates this AddLight inside `AI()` BEFORE UpdateNPC's
+        // `position += velocity` (`:91735-91737`), so the light reads the
+        // pre-integration position snapshot (`old_x`/`old_y`, stamped by
+        // `sphere_family_step_ctx` ahead of the move) plus netOffset.
+        NpcKind::BurningSphere => Some(burning_sphere_light(
+            Vec2::new(n.old_x, n.old_y) + n.net_offset,
+            w,
+            h,
+        )),
         // Site 15 — `:26582`, the aiStyle-29 tail. A live Hungry always
         // lights: the wall-gone deactivation (`:26394`) is the port's
         // `hp = 0` (the feed's dead skip).

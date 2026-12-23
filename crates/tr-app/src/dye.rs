@@ -1,6 +1,6 @@
 //! The armor-dye registry: the hand port of `DyeInitializer.LoadArmorDyes`
-//! (`Initializers/DyeInitializer.cs:44-140`) plus `LoadBasicColorDyes`
-//! (`:25-40`). C# assigns every item its dye generically at the end of
+//! (`Initializers/DyeInitializer.cs:44-141`) plus `LoadBasicColorDyes`
+//! (`:27-42`). C# assigns every item its dye generically at the end of
 //! `SetDefaults` — `this.dye = (byte)GameShaders.Armor.GetShaderIdFromItemId(
 //! this.type)` (`Item.cs:40903`) - so the whole item→shader mapping lives in
 //! this one binding table, exactly like the vanilla `_shaderLookupDictionary`
@@ -61,7 +61,7 @@ pub(crate) struct DyeEntry {
 // matching `push`es in `BindShader` order.
 
 /// `LoadBasicColorDye(baseDyeItem, r, g, b, saturation)`'s four `BindShader`
-/// calls (`DyeInitializer.cs:9-23`): base, +12 black, +31 bright
+/// calls (`DyeInitializer.cs:13-20`): base, +12 black, +31 bright
 /// (`r*0.5+0.5`), +44 silver.
 macro_rules! bind_basic {
     ($v:ident, $base:expr, $id:expr, $r:expr, $g:expr, $b:expr, $sat:expr) => {
@@ -106,7 +106,7 @@ macro_rules! bind_basic {
 
 /// The explicit-item overload `LoadBasicColorDye(baseDyeItem, blackDyeItem,
 /// brightDyeItem, silverDyeItem, r, g, b, saturation)` — same four passes,
-/// ids given verbatim (the brown family, `DyeInitializer.cs:37`).
+/// ids given verbatim (the brown family, `DyeInitializer.cs:41`).
 macro_rules! bind_basic4 {
     ($v:ident, $base:expr, $black:expr, $bright:expr, $silver:expr, $id:expr, $r:expr, $g:expr, $b:expr, $sat:expr) => {
         $v.push(DyeEntry {
@@ -191,7 +191,7 @@ macro_rules! bind_raw {
 }
 
 /// The full `LoadBasicColorDyes` + `LoadArmorDyes` binding table
-/// (`DyeInitializer.cs:25-140`), in `BindShader` order (the C# 1-based
+/// (`DyeInitializer.cs:27-141`), in `BindShader` order (the C# 1-based
 /// shader ids). 13 basic families × 4 + 68 explicit = 120 entries.
 fn build_registry() -> Vec<DyeEntry> {
     let mut v = Vec::with_capacity(120);
@@ -207,7 +207,7 @@ fn build_registry() -> Vec<DyeEntry> {
     bind_basic!(v, 1016, 37, 0.5, 0.0, 1.0, 1.2);
     bind_basic!(v, 1017, 41, 1.0, 0.0, 1.0, 1.2);
     bind_basic!(v, 1018, 45, 1.0, 0.1, 0.5, 1.3);
-    // The brown family binds its four ids explicitly (`DyeInitializer.cs:37`,
+    // The brown family binds its four ids explicitly (`DyeInitializer.cs:41`,
     // `LoadBasicColorDye(2874, 2875, 2876, 2877, ...)`, default saturation 1).
     bind_basic4!(v, 2874, 2875, 2876, 2877, 49, 0.4, 0.2, 0.0, 1.0);
     // The BrightnessColored entries bind outside the basic families; each
@@ -1074,14 +1074,14 @@ mod tests {
         items.dedup();
         assert_eq!(items.len(), reg.len(), "duplicate item binding");
         // The basic family arithmetic: Red Dye 1007, "and Black" +12, Bright
-        // +31, "and Silver" +44 (`LoadBasicColorDye`, `DyeInitializer.cs:9-23`).
+        // +31, "and Silver" +44 (`LoadBasicColorDye`, `DyeInitializer.cs:13-20`).
         let red = |item: u16| reg.iter().find(|e| e.item == item).unwrap();
         assert_eq!(red(1007).csharp_pass, "ArmorColored");
         assert_eq!(red(1019).csharp_pass, "ArmorColoredAndBlack");
         assert_eq!(red(1038).csharp_pass, "ArmorColored");
         assert_eq!(red(1038).color, [1.0, 0.5, 0.5], "bright = r*0.5+0.5");
         assert_eq!(red(1051).csharp_pass, "ArmorColoredAndSilverTrim");
-        // The brown family binds its ids explicitly (`:37`).
+        // The brown family binds its ids explicitly (`:41`).
         assert_eq!(red(2876).csharp_pass, "ArmorColored");
         assert_eq!(red(2876).color, [0.7, 0.6, 0.5]);
         // Pinned explicit entries (`:48-52`, `:140`).

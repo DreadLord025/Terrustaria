@@ -3620,8 +3620,9 @@ mod tests {
     use crate::app::flow::front_flow_tests::flow_app;
     use crate::map::WorldMap;
 
-    /// W4-g53 doc-sweep — `Player.cs:31788-31791`: the wheel's hotbar arm
-    /// is gated on `!Main.inFancyUI && !Main.ingameOptionsWindow` — the
+    /// W4-g53 doc-sweep — `Player.cs:32061-32091`: the wheel's hotbar arm
+    /// (`HandleHotbarControls`, gate at `:32083`) is gated on
+    /// `!Main.inFancyUI && !Main.ingameOptionsWindow` — the
     /// bestiary/emotes overlays and the options window eat the notch; the
     /// plain closed-inventory world still cycles.
     #[test]
@@ -3648,9 +3649,9 @@ mod tests {
     #[test]
     fn hotbar_rows_follow_the_manage_controls_profile() {
         let mut app = flow_app(None, vec![], vec![]);
-        // Default profile: `Digit2` picks slot 1 (the `D2` seed).
+        // Default profile: `Digit2` buffers slot 1 (the `D2` seed).
         app.world_key(KeyCode::Digit2);
-        assert_eq!(app.selected, 1, "the default Hotbar2 row is D2");
+        assert_eq!(app.selection.buffered, 1, "the default Hotbar2 row is D2");
         // Rebind `Hotbar2` to `G` through the live profile row.
         app.ingame_options.controls.listening = Some((
             "Hotbar2",
@@ -3665,12 +3666,17 @@ mod tests {
             .keys(crate::input_profiles::InputMode::Keyboard, "Hotbar2")
             .to_vec();
         assert_eq!(row, ["G".to_string()], "the live row took G");
+        // `Digit1` (Hotbar1, still `D1`) re-selects the live slot 0: the
+        // buffer cancels and `hotbar` falls back to 0.
         app.world_key(KeyCode::Digit1);
-        assert_eq!(app.selected, 0, "Digit1 still picks slot 0");
+        assert_eq!(app.selection.hotbar, 0, "Digit1 still picks slot 0");
+        assert_eq!(app.selection.buffered, -1);
+        // `D2` is no longer bound to any Hotbar row: nothing buffers.
         app.world_key(KeyCode::Digit2);
-        assert_eq!(app.selected, 0, "D2 is free after the rebind");
+        assert_eq!(app.selection.buffered, -1, "D2 is free after the rebind");
+        // `G` (the rebound Hotbar2) buffers slot 1.
         app.world_key(KeyCode::KeyG);
-        assert_eq!(app.selected, 1, "G picks slot 1 now");
+        assert_eq!(app.selection.buffered, 1, "G picks slot 1 now");
     }
 
     /// W4-g53 doc-sweep — `Main.DoUpdate_F11_ToggleUI` (`Main.cs:18682-18704`):

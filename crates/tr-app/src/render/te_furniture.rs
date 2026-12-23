@@ -991,8 +991,8 @@ const IS_A_PHASEBLADE: [u16; 19] = [
 ];
 
 /// The doll player's geometry the preview reads (`Player.MountedCenter`
-/// `Player.cs:3337-3341`, `HandPosition` `:4189-4216`, `GetArmPosition`
-/// `:50595-50615`). The wiring step derives these from the live doll
+/// `Player.cs:3337-3341`, `HandPosition` `:4176-4203`, `GetArmPosition`
+/// `:51298-51318`). The wiring step derives these from the live doll
 /// `Player` after `PlayerFrame`; the pure machine takes them as inputs.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct DollProjEnv {
@@ -1206,7 +1206,7 @@ pub(crate) fn calculate_frame_from_misc_counter(
     (min_frame as f32 + (max_frame - min_frame) as f32 * lerp) as i32
 }
 
-/// `Main.OffsetsPlayerOnhand` (`Main.cs:66615-66637`): the 20-row on-hand
+/// `Main.OffsetsPlayerOnhand` (`Main.cs:510-532`): the 20-row on-hand
 /// offset table the `HandPosition`/`GetArmPosition`/aiStyle-100 arms read.
 const OFFSETS_PLAYER_ONHAND: [[f32; 2]; 20] = [
     [6.0, 19.0], [5.0, 10.0], [12.0, 10.0], [13.0, 17.0], [12.0, 19.0],
@@ -1239,7 +1239,7 @@ pub(crate) fn doll_hand_position(env: &DollProjEnv) -> [f32; 2] {
     rotated_relative_point(env, pos)
 }
 
-/// `Player.RotatedRelativePoint` (`Player.cs:4225-4251`) with the doll's
+/// `Player.RotatedRelativePoint` (`Player.cs:4212-4239`) with the doll's
 /// `fullRotation = 0`, `gfxOffY = 0`, `sleeping = false`: the mount pivot
 /// is `Bottom + (0, -(PlayerOffset/2 + 4))`, the point rotates about it by
 /// `fullRotation` (0 → identity), and the sitting offset is added when
@@ -2506,6 +2506,244 @@ fn crop_doll_sheet(
     })
 }
 
+/// `Projectile.usesOwnerLight` rows among the kinds `AI_DisplayDoll`
+/// previews (`Projectile.cs:5136/5208/5350/6143/6540/6669/7421/7456/7624`):
+/// `Main.DrawProjDirect` samples the light at `mountedCenter` instead of the
+/// projectile centre (`Main.cs:30353-30356`).
+fn doll_preview_uses_owner_light(kind: u16) -> bool {
+    matches!(kind, 439 | 445 | 460 | 535 | 600 | 615 | 697 | 699 | 714)
+}
+
+/// `Main.DrawProjDirect`'s preview colour (`Main.cs:30352-30360`) through
+/// `Projectile.GetAlpha` (`Projectile.cs:81513-81529`): light sampled at the
+/// projectile centre tile (or `mountedCenter` for `usesOwnerLight`; type 14
+/// forces white), RGB scaled by `(255 - alpha) / 255`, A = `clamp(255 - alpha)`.
+fn doll_preview_color(
+    kind: u16,
+    d: &DollProjDraw,
+    env: &DollProjEnv,
+    cx: &TeDrawCtx<'_>,
+) -> [u8; 4] {
+    let (tx, ty) = if doll_preview_uses_owner_light(kind) {
+        (
+            (env.mounted_center[0] / 16.0) as i32,
+            (env.mounted_center[1] / 16.0) as i32,
+        )
+    } else {
+        ((d.center[0] / 16.0) as i32, (d.center[1] / 16.0) as i32)
+    };
+    let l = if kind == 14 {
+        [255u8; 4]
+    } else {
+        tile_light_bytes(cx.style, cx.light, cx.anim_time, tx, ty)
+    };
+    let alpha = (255 - d.alpha).clamp(0, 255);
+    let fade = alpha as f32 / 255.0;
+    [
+        (l[0] as f32 * fade) as u8,
+        (l[1] as f32 * fade) as u8,
+        (l[2] as f32 * fade) as u8,
+        alpha as u8,
+    ]
+}
+
+/// One world-space preview sprite (the `DrawProjDirect` quad) in the
+/// [`LayerSprite`] form so a `drawLayer` 7/8 preview can slot into the player
+/// layer list at `DrawPlayer_27_HeldItem` / `DrawPlayer_31_ProjectileOverArm`
+/// (`PlayerDrawLayers.cs:3154/3891/4318-4325`). `pos` is the pre-rotation
+/// top-left; the renderer rotates about it.
+#[allow(clippy::too_many_arguments)]
+fn doll_proj_layer(
+    center: [f32; 2],
+    rotation: f32,
+    scale: f32,
+    uv: [f32; 4],
+    fw: f32,
+    fh: f32,
+    color: [f32; 4],
+    flip: bool,
+) -> LayerSprite {
+    let (c, s) = (rotation.cos(), rotation.sin());
+    let ox = fw * 0.5 * scale;
+    let oy = fh * 0.5 * scale;
+    LayerSprite {
+        part: PlayerPart::HeldProj,
+        pos: [center[0] - (ox * c - oy * s), center[1] - (ox * s + oy * c)],
+        size: [fw * scale, fh * scale],
+        uv: flip_uv(uv, flip),
+        color,
+        rotation,
+        dye: 0,
+    }
+}
+
+/// `Main.hslToRgb` for the 714 preview hue overlay (`Main.cs:32963`).
+fn hsl_to_rgb(h: f32, s: f32, l: f32) -> [u8; 3] {
+    let h = h.rem_euclid(1.0);
+    let q = if l < 0.5 { l * (1.0 + s) } else { l + s - l * s };
+    let p = 2.0 * l - q;
+    let ch = |t: f32| -> u8 {
+        let t = t.rem_euclid(1.0);
+        let v = if t < 1.0 / 6.0 {
+            p + (q - p) * 6.0 * t
+        } else if t < 0.5 {
+            q
+        } else if t < 2.0 / 3.0 {
+            p + (q - p) * (2.0 / 3.0 - t) * 6.0
+        } else {
+            p
+        };
+        (v * 255.0) as u8
+    };
+    [ch(h + 1.0 / 3.0), ch(h), ch(h - 1.0 / 3.0)]
+}
+
+/// `Main.DrawProj_FlailChains`'s per-type chain sheet (`Main.cs:36272-36303`).
+fn flail_chain_sheet(kind: u16) -> &'static str {
+    match kind {
+        25 => "Chain2",
+        35 => "Chain6",
+        63 => "Chain7",
+        154 => "Chain13",
+        247 => "Chain19",
+        947 => "Chain41",
+        948 => "Chain43",
+        _ => "Chain3",
+    }
+}
+
+/// The preview projectile's `DrawProjDirect` passes for the drawLayer 7/8
+/// override path (`DrawHeldProj`, `PlayerDrawLayers.cs:4345-4357` calls
+/// `DrawProjDirect`, twice for 595/735/927): the flail chains (aiStyle 15,
+/// `Main.cs:30348-30350`), the special glow/hue/ring family
+/// (`Main.cs:32891-33011`: 439 GlowMask[35], 714 Item[3930] + hue, 615
+/// GlowMask[192], 630 GlowMask[200], 633 four rings), and the base sprite.
+/// `num280` is 1 for the doll (no shroomite stealth / vortex).
+fn doll_proj_passes(
+    kind: u16,
+    ai_style: u8,
+    d: &DollProjDraw,
+    env: &DollProjEnv,
+    cx: &TeDrawCtx<'_>,
+) -> Vec<LayerSprite> {
+    let color = doll_preview_color(kind, d, env, cx);
+    let flip = d.sprite_direction == -1;
+    let Some((uv, fw, fh)) = cx.lookups.proj_frame(kind, d.frame.max(0) as u32) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    // aiStyle 15: `DrawProj_FlailChains` (`Main.cs:30348-30350, 36266-36355`).
+    if ai_style == 15 {
+        if let Some((cuv, cw, ch)) = cx.lookups.glow_frame_uv(flail_chain_sheet(kind)) {
+            let arm = env.arm_position;
+            let (dx, dy) = (arm[0] - d.center[0], arm[1] - d.center[1]);
+            let dist = (dx * dx + dy * dy).sqrt();
+            let vector = if dist > 0.0 { [dx / dist, dy / dist] } else { [0.0, 0.0] };
+            if ch > 0.0 && vector != [0.0, 0.0] {
+                let rotation = vector[1].atan2(vector[0]) + std::f32::consts::FRAC_PI_2;
+                // `MoveTowards(center, 4f) - center` leaves `dist - 4` of run.
+                let mut num4 = (dist - 4.0).max(0.0) + ch / 2.0;
+                let mut center = d.center;
+                let mut guard = 0;
+                while num4 > 0.0 && guard < 128 {
+                    let l = tile_light_bytes(
+                        cx.style,
+                        cx.light,
+                        cx.anim_time,
+                        (center[0] / 16.0) as i32,
+                        (center[1] / 16.0) as i32,
+                    );
+                    out.push(doll_proj_layer(
+                        center, rotation, 1.0, cuv, cw, ch, tint(l), false,
+                    ));
+                    center = add(center, mul(vector, ch));
+                    num4 -= ch;
+                    guard += 1;
+                }
+            }
+        }
+    }
+    // The base sprite: 714 swaps the texture to Item[3930] (`Main.cs:32949-32954`).
+    let (suv, sw, sh) = if kind == 714 {
+        match cx.lookups.item_icon(3930) {
+            Some((iuv, iw, ih)) => (iuv, iw, fh.min(ih)),
+            None => (uv, fw, fh),
+        }
+    } else {
+        (uv, fw, fh)
+    };
+    out.push(doll_proj_layer(
+        d.center, d.rotation, d.scale, suv, sw, sh, tint(color), flip,
+    ));
+    match kind {
+        // `Main.cs:32956-32959`: GlowMask[35] transparent glow overlay.
+        439 => {
+            if let Some((guv, gw, gh)) = cx.lookups.glow_uv("Glow_35", 0, 0, fw as u32, fh as u32) {
+                out.push(doll_proj_layer(
+                    d.center, d.rotation, d.scale, guv, gw, gh,
+                    tint([255, 255, 255, 0]), flip,
+                ));
+            }
+        }
+        // `Main.cs:32960-32966`: the Spider Staff's hue overlay (A = 120).
+        714 => {
+            let h = hsl_to_rgb(d.ai[0] / 90.0 % 1.0, 1.0, 0.5);
+            out.push(doll_proj_layer(
+                d.center, d.rotation, d.scale, uv, fw, fh,
+                tint([h[0], h[1], h[2], 120]), flip,
+            ));
+        }
+        // `Main.cs:32967-32970`: GlowMask[192] (alpha 127).
+        615 => {
+            if let Some((guv, gw, gh)) = cx.lookups.glow_uv("Glow_192", 0, 0, fw as u32, fh as u32) {
+                out.push(doll_proj_layer(
+                    d.center, d.rotation, d.scale, guv, gw, gh,
+                    tint([255, 255, 255, 127]), flip,
+                ));
+            }
+        }
+        // `Main.cs:32971-32980`: GlowMask[200] (alpha 127); the Extra[65]
+        // ring needs `localAI[0] > 0` (0 on the unticked dummy).
+        630 => {
+            if let Some((guv, gw, gh)) = cx.lookups.glow_uv("Glow_200", 0, 0, fw as u32, fh as u32) {
+                out.push(doll_proj_layer(
+                    d.center, d.rotation, d.scale, guv, gw, gh,
+                    tint([255, 255, 255, 127]), flip,
+                ));
+            }
+        }
+        // `Main.cs:32999-33010`: the Last Prism's four orbiting copies
+        // (`ai[0] = 0` on the dummy -> radius `cos(0) * 2 + 2 = 4`).
+        633 => {
+            let r = 4.0f32;
+            let c = [
+                color[0] as f32 / 255.0 * 0.03,
+                color[1] as f32 / 255.0 * 0.03,
+                color[2] as f32 / 255.0 * 0.03,
+                0.0,
+            ];
+            for k in 0..4 {
+                let ang = k as f32 * std::f32::consts::FRAC_PI_2;
+                let center = [
+                    d.center[0] - ang.sin() * r,
+                    d.center[1] + ang.cos() * r,
+                ];
+                out.push(doll_proj_layer(
+                    center, d.rotation, d.scale, uv, fw, fh, c, flip,
+                ));
+            }
+        }
+        _ => {}
+    }
+    // `PlayerDrawLayers.cs:4353-4357`: `DrawHeldProj` calls `DrawProjDirect`
+    // a second time for 595/735/927.
+    if matches!(kind, 595 | 735 | 927) {
+        let first: Vec<LayerSprite> = out.clone();
+        out.extend(first);
+    }
+    out
+}
+
 /// The display-doll / hat-rack player draws (`DrawEntities_DisplayDolls` /
 /// `DrawEntities_HatRacks`, `TileDrawing.cs:8185-8209`): each entity builds a
 /// synthetic [`Player`] from its TE payload + the pose decision, and the
@@ -2624,20 +2862,14 @@ fn doll_layers_at(
                     Some((male, female)) => if doll.male { male } else { female },
                     None => cx.player_assets,
                 };
-                out.extend(player_draw_layers(
-                    assets,
-                    cx.lookups,
-                    base,
-                    held,
-                    armor,
-                    cx.light,
-                    cx.style,
-                    cx.anim_time,
-                ));
                 // `TEDisplayDoll.cs:462-493`: a held item with `shoot > 0` also
                 // draws that weapon's projectile, posed by `AI_DisplayDoll`.
+                // The preview is resolved BEFORE the layer assembly: its
+                // `OverrideHeldProjectile` slot (`:487`) routes a drawLayer 7/8
+                // preview into the player layers, while a drawLayer <= 3
+                // preview draws directly BEFORE `DrawPlayer` (`:489-492`).
                 let shoot = misc_def.and_then(|d| d.projectile).unwrap_or(0);
-                if shoot > 0 {
+                let preview: Option<(DollProjDraw, DollProjEnv, u8)> = if shoot > 0 {
                     let defaults = doll_proj_defaults(shoot).or_else(|| {
                         crate::projectile::proj_data(shoot).map(|d| DollProjDefaults {
                             w: d.w,
@@ -2645,7 +2877,9 @@ fn doll_layers_at(
                             ai_style: d.ai_style,
                             scale: d.scale,
                             alpha: d.alpha,
-                            draw_layer: 0,
+                            // `Projectile.DefaultToFlail` / `DefaultToYoyo`
+                            // (`Projectile.cs:10809-10824`): `drawLayer = 7`.
+                            draw_layer: if matches!(d.ai_style, 15 | 99) { 7 } else { 0 },
                         })
                     });
                     // `:468-483`: the draw key falls back to the item's own
@@ -2701,72 +2935,97 @@ fn doll_layers_at(
                         },
                     );
                     let wspeed = misc_def.map_or(0.0, |d| d.shoot_speed);
-                    if let Some(defaults) = defaults {
-                        if let Some(up) =
-                            supported_use_poses(key).iter().find(|u| u.pose == doll.pose)
+                    defaults.and_then(|defaults| {
+                        let up = supported_use_poses(key)
+                            .iter()
+                            .find(|u| u.pose == doll.pose)?;
+                        let d =
+                            ai_display_doll(shoot, &defaults, &env, up, wspeed, weapon_scale)?;
+                        Some((d, env, defaults.ai_style))
+                    })
+                } else {
+                    None
+                };
+                let mut layers = player_draw_layers(
+                    assets,
+                    cx.lookups,
+                    base,
+                    held,
+                    armor,
+                    cx.light,
+                    cx.style,
+                    cx.anim_time,
+                );
+                if let Some((d, env, ai_style)) = preview {
+                    if d.draw_layer <= 3 {
+                        if let Some((uv, fw, fh)) =
+                            cx.lookups.proj_frame(shoot, d.frame.max(0) as u32)
                         {
-                            if let Some(d) =
-                                ai_display_doll(shoot, &defaults, &env, up, wspeed, weapon_scale)
-                            {
-                                if d.draw_layer <= 3 {
-                                    if let Some((uv, fw, fh)) =
-                                        cx.lookups.proj_frame(shoot, d.frame.max(0) as u32)
-                                    {
-                                        // `Main.DrawProjDirect`: the sprite
-                                        // tints by the tile light and
-                                        // `Opacity = (255 - alpha) / 255`.
-                                        let l = tile_light_bytes(
-                                            cx.style, cx.light, cx.anim_time, ax, ay,
-                                        );
-                                        let fade =
-                                            (255 - d.alpha).clamp(0, 255) as f32 / 255.0;
-                                        let color = [
-                                            (l[0] as f32 * fade) as u8,
-                                            (l[1] as f32 * fade) as u8,
-                                            (l[2] as f32 * fade) as u8,
-                                            255,
-                                        ];
-                                        push_centered(
-                                            &mut quads,
-                                            &to_screen,
-                                            d.center,
-                                            [fw / 2.0, fh / 2.0],
-                                            d.scale,
-                                            cx.zoom,
-                                            uv,
-                                            [fw, fh],
-                                            color,
-                                            d.sprite_direction == -1,
-                                        );
-                                        // The fx instance rotates about its
-                                        // TOP-LEFT, so a rotated preview
-                                        // re-anchors the top-left by
-                                        // `-R(rot) * origin` (the
-                                        // `push_fx_sprite_origin_rot`
-                                        // convention).
-                                        if let Some(q) = quads.last_mut() {
-                                            if d.rotation != 0.0 {
-                                                let anchor = to_screen(Vec2::new(
-                                                    d.center[0],
-                                                    d.center[1],
-                                                ));
-                                                let (c, s) =
-                                                    (d.rotation.cos(), d.rotation.sin());
-                                                let ox = fw / 2.0 * d.scale * cx.zoom;
-                                                let oy = fh / 2.0 * d.scale * cx.zoom;
-                                                q.pos = [
-                                                    anchor[0] - (ox * c - oy * s),
-                                                    anchor[1] - (ox * s + oy * c),
-                                                ];
-                                                q.rotation = d.rotation;
-                                            }
-                                        }
-                                    }
+                            // `Main.DrawProjDirect` (`Main.cs:30352-30360`):
+                            // light at the projectile centre (or mounted
+                            // centre for `usesOwnerLight`), `GetAlpha`'s
+                            // `(255 - alpha) / 255` rgb fade and alpha byte.
+                            let color = doll_preview_color(shoot, &d, &env, cx);
+                            push_centered(
+                                &mut quads,
+                                &to_screen,
+                                d.center,
+                                [fw / 2.0, fh / 2.0],
+                                d.scale,
+                                cx.zoom,
+                                uv,
+                                [fw, fh],
+                                color,
+                                d.sprite_direction == -1,
+                            );
+                            // The fx instance rotates about its
+                            // TOP-LEFT, so a rotated preview
+                            // re-anchors the top-left by
+                            // `-R(rot) * origin` (the
+                            // `push_fx_sprite_origin_rot`
+                            // convention).
+                            if let Some(q) = quads.last_mut() {
+                                if d.rotation != 0.0 {
+                                    let anchor = to_screen(Vec2::new(
+                                        d.center[0],
+                                        d.center[1],
+                                    ));
+                                    let (c, s) =
+                                        (d.rotation.cos(), d.rotation.sin());
+                                    let ox = fw / 2.0 * d.scale * cx.zoom;
+                                    let oy = fh / 2.0 * d.scale * cx.zoom;
+                                    q.pos = [
+                                        anchor[0] - (ox * c - oy * s),
+                                        anchor[1] - (ox * s + oy * c),
+                                    ];
+                                    q.rotation = d.rotation;
                                 }
                             }
                         }
+                    } else if matches!(d.draw_layer, 7 | 8) {
+                        // `TEDisplayDoll.cs:485-493`: `OverrideHeldProjectile`
+                        // -> `PlayerDrawSet.SelectedDrawnProjectile`
+                        // (`PlayerDrawSet.cs:274-277`) -> the layer-7
+                        // (`DrawPlayer_27_HeldItem`, `PlayerDrawLayers.cs:3154`)
+                        // or layer-8 (`DrawPlayer_31_ProjectileOverArm`, `:3891`)
+                        // insertion point, rendered by `DrawHeldProj`
+                        // (`PlayerDrawLayers.cs:4318-4325`).
+                        let proj_layers = doll_proj_passes(shoot, ai_style, &d, &env, cx);
+                        let idx = if d.draw_layer == 7 {
+                            layers
+                                .iter()
+                                .position(|l| l.part == PlayerPart::HeldItem)
+                                .unwrap_or(layers.len())
+                        } else {
+                            layers
+                                .iter()
+                                .rposition(|l| l.part == PlayerPart::HeldItem)
+                                .map_or(layers.len(), |i| i + 1)
+                        };
+                        layers.splice(idx..idx, proj_layers);
                     }
                 }
+                out.extend(layers);
             }
             // `TEHatRack.cs:165-201`.
             (TeKind::HatRack, TeData::HatRack(items, dyes)) => {
@@ -4044,5 +4303,80 @@ mod tests {
         assert_eq!(q.len(), 1);
         assert!((q[0].uv[1] - 20.0 / 1024.0).abs() < 1e-6, "src_y 20");
         assert!((q[0].uv[3] - 38.0 / 1024.0).abs() < 1e-6, "20 + 20 - 2");
+    }
+
+    #[test]
+    fn doll_preview_light_uses_the_projectile_centre_and_get_alpha() {
+        // Main.cs:30352-30360 + Projectile.cs:81513-81529: light at the
+        // projectile centre (or mounted centre for usesOwnerLight), rgb scaled
+        // by (255 - alpha) / 255 and A = clamp(255 - alpha).
+        let (w, _) = te_world(470, TeKind::DisplayDoll, 0);
+        let l = Lookups::default();
+        let a = test_assets();
+        let light = LightMap::default();
+        let st = style();
+        let cx = draw_ctx(&w, &l, &a, &light, &st);
+        let env = DollProjEnv {
+            direction: 1,
+            mounted_center: [40.0, 40.0],
+            center: [176.0, 336.0],
+            bottom: [176.0, 376.0],
+            arm_position: [40.0, 40.0],
+            hand_position: None,
+            body_frame_row: 0,
+            grav_dir: 1.0,
+            misc_counter: 0,
+            mount_player_offset: 0,
+            sitting: false,
+            seat_y_offset: 0,
+        };
+        let d = DollProjDraw {
+            center: [178.0, 337.0],
+            rotation: 0.0,
+            scale: 1.0,
+            alpha: 64,
+            sprite_direction: 1,
+            draw_layer: 0,
+            frame: 0,
+            ai: [0.0; 4],
+        };
+        let fade = 191.0 / 255.0;
+        let c = doll_preview_color(5, &d, &env, &cx);
+        assert_eq!(c[3], 191, "A = 255 - alpha");
+        // centre tile (11, 21), not the anchor tile (10, 20).
+        let lc = tile_light_bytes(cx.style, cx.light, cx.anim_time, 11, 21);
+        assert_eq!(c[0], (lc[0] as f32 * fade) as u8);
+        // usesOwnerLight samples the mounted_center tile (2, 2).
+        let c535 = doll_preview_color(535, &d, &env, &cx);
+        let lc535 = tile_light_bytes(cx.style, cx.light, cx.anim_time, 2, 2);
+        assert_eq!(c535[0], (lc535[0] as f32 * fade) as u8);
+        // Type 14 forces Color.White.
+        let c14 = doll_preview_color(14, &d, &env, &cx);
+        assert_eq!(c14, [(255.0 * fade) as u8, (255.0 * fade) as u8, (255.0 * fade) as u8, 191]);
+        assert_eq!(hsl_to_rgb(0.0, 1.0, 0.5), [255, 0, 0]);
+    }
+
+    #[test]
+    fn doll_proj_layer_rotates_about_the_centre() {
+        let uv = [0.0, 0.0, 1.0, 1.0];
+        let q = doll_proj_layer([100.0, 100.0], 0.0, 1.0, uv, 16.0, 16.0, [1.0; 4], false);
+        assert_eq!(q.part, PlayerPart::HeldProj);
+        assert_eq!(q.pos, [92.0, 92.0]);
+        assert_eq!(q.size, [16.0, 16.0]);
+        let r = doll_proj_layer(
+            [100.0, 100.0],
+            std::f32::consts::FRAC_PI_2,
+            1.0,
+            uv,
+            16.0,
+            16.0,
+            [1.0; 4],
+            false,
+        );
+        assert!(
+            (r.pos[0] - 108.0).abs() < 1e-4 && (r.pos[1] - 92.0).abs() < 1e-4,
+            "{:?}",
+            r.pos
+        );
     }
 }

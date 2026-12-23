@@ -772,6 +772,45 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
     // (`edit::is_locked_door`) and returns `true`. Deleted with its
     // `unlock_golden_door` twin; the live `unlock_temple_door` + core
     // `edit::unlock_door` are the single implementation.
+    // `Player.cs:32522-32531`: using a 441/468 signal / gem-lock button plays
+    // the type-2 temporary animation at the 2x2 anchor, relays msg 77, then
+    // trips `Wiring.HitSwitch(myX, myY)` and sends `59 HitSwitch`.
+    if let Some(t) = app.world.tile(tx, ty).filter(|t| t.active()) {
+        if t.kind == 441 || t.kind == 468 {
+            let (kind, frame_x, frame_y) = (t.kind, t.frame_x, t.frame_y);
+            let mut num15 = frame_x as i32 / 18;
+            while num15 > 1 {
+                num15 -= 2;
+            }
+            let ax = tx - num15;
+            let ay = ty - frame_y as i32 / 18;
+            app.new_temporary_animation(2, kind, ax, ay);
+            app.send_temporary_animation(2, kind, ax, ay);
+            crate::world_sim::wiring::stamp_wiring_entity_boxes(app);
+            app.wiring.hit_switch(&mut app.world, tx, ty);
+            for (px, py) in app.wiring.take_switch_clicks() {
+                app.audio.play_switch_click(
+                    px as f32,
+                    py as f32,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                );
+            }
+            for (open, px, py) in app.wiring.take_door_cues() {
+                app.audio.play_door_sound(
+                    open,
+                    px as f32,
+                    py as f32,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                );
+            }
+            for (n, x, y, d) in app.wiring.take_door_echoes() {
+                app.send_door_toggle(n as u8, x, y, d);
+            }
+            app.send_hit_switch(tx, ty);
+            app.world_key = None;
+            return true;
+        }
+    }
     let direction = app.player.as_ref().map(|p| p.facing).unwrap_or(1);
     // W4-g24 — the trapdoor/tall-gate arms (`TileInteractionsUse`'s
     // 386/387 branch `Player.cs:32290-32303` and the 388/389 branch

@@ -317,6 +317,17 @@ pub struct ChestSiteEvent {
     /// The world's rolled ore tiers (`WorldGen.Reset` `:11266-11297`) —
     /// the bar rows read the tier-aware `GenVars.*Bar` ids through it.
     pub ore_tiers: crate::ores::SavedOreTiers,
+    /// `getGoodWorldGen` / `Main.getGoodWorld` — the world's For the Worthy
+    /// flag (`SeedFlags::FOR_THE_WORTHY`, stamped into `world.seeds`): the
+    /// `AddBuriedChest` getGoodWorld `if (getGoodWorldGen && genRand.Next(num)
+    /// == 0) num10 = 52;` overrides (`WorldGen.cs:36460`/`:36500`/`:36526`/
+    /// `:36537`/`:36545`/`:36561`/`:36570`) and the flag9 tail 5515 (`:37830`).
+    pub get_good: bool,
+    /// `tenthAnniversaryWorldGen` — the tenth-anniversary world
+    /// (`SeedFlags::TENTH_ANNIVERSARY`): trips the getGood override
+    /// denominator (`num = 15`, `if (tenthAnniversaryWorldGen) num *= 3`,
+    /// `WorldGen.cs:36300-36304`).
+    pub anniversary: bool,
 }
 
 /// The pass's stream, as the stocking sees it — the C#'s `genRand` draws
@@ -372,6 +383,16 @@ impl WorldGenRand for crate::UnifiedRandom {
 /// `Option<&mut ChestStockHook>` (a reborrow of `Streams`'s slot).
 pub type ChestStockHook<'a> =
     dyn FnMut(&ChestSiteEvent, &mut dyn WorldGenRand) -> Vec<crate::save::ChestItem> + 'a;
+
+/// The tenth-anniversary chest good-prefix sweep hook
+/// (`WorldGen.ImproveAllChestContents`, `WorldGen.cs:24547-24550`,
+/// `:24987-25051`): the item/prefix metadata lives in tr-app, so the app hands
+/// this callback to the generation entry;
+/// `finish_seeds::finish_tenth_anniversary_world` calls it on the FinalCleanup
+/// `genRand` stream at the C# position when `!getGoodWorldGen`
+/// (`!FOR_THE_WORTHY`).
+pub type ChestPrefixSweepHook<'a> =
+    dyn FnMut(&mut [crate::save::ChestRecord], &mut dyn WorldGenRand) + 'a;
 
 /// The one call every chest placement site makes after a successful
 /// `place_chest`: resolve the anchor's context and band (the C#'s
@@ -475,6 +496,8 @@ pub fn stock_placed_chest_plain(
         lava_line: world.lava_line,
         silver_is_tungsten: world.ore_tiers.silver == 168,
         ore_tiers: world.ore_tiers,
+        get_good: world.seeds.contains(crate::seeds::SeedFlags::FOR_THE_WORTHY),
+        anniversary: world.seeds.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY),
     };
     let rows = hook(&ev, rng);
     world.chests.push(crate::save::ChestRecord {

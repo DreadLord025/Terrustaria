@@ -535,20 +535,89 @@ fn impact_explosion_sleepy_octopod(
     caused_shockwaves
 }
 
-/// `CreateImpactExplosion2_SleepyOctopod` (`Projectile.cs:69733-69772`) —
-/// the 25-point ring census: each particle rolls TWO `NextFloat`s (the
-/// X kick `:69752` + the fadeIn `:69753`); the `!causedShockwaves` second
-/// ring adds 25 more with ONE each (the fadeIn `:69768` — the X kick
-/// `:69767` is fixed). The rotations/colour are draw-only — skipped.
+/// `Dust.NewDust`'s six default-block draws (`Dust.cs:177-182`, `:197`):
+/// the two box `Next(max(w,5)-4)` / `Next(max(h,5)-4)`, the velocity
+/// `Next(-20, 21)` pair, the frame `Next(3)` and the scale
+/// `Next(-20, 21)` (`projectile_ai_misc.rs:2913-2922` shape). The dust
+/// BODY is the pool's; this is the stream step of `Dust.NewDustDirect`.
+fn new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
+    let w = width.max(5);
+    let h = height.max(5);
+    let _ = rng.next_max(w - 4); // `Dust.cs:177` position.X
+    let _ = rng.next_max(h - 4); // `Dust.cs:178` position.Y
+    let _ = rng.next_range(-20, 21); // `Dust.cs:179` velocity.X
+    let _ = rng.next_range(-20, 21); // `Dust.cs:180` velocity.Y
+    let _ = rng.next_max(3); // `Dust.cs:182` frame.Y
+    let _ = rng.next_range(-20, 21); // `Dust.cs:197` scale
+}
+
+/// [`new_dust_draws`] plus the per-type tweak (`Dust.cs:221-223`): the
+/// listed types redraw `velocity.Y = Next(-10, 6) * 0.1f` (one extra draw)
+/// — 228 (the 699/700 trail dusts) and 135 (the 702 ghost sparkle) are
+/// both in the set.
+fn new_dust_draws_typed(rng: &mut dyn DropRng, width: i32, height: i32, dust_type: i32) {
+    new_dust_draws(rng, width, height);
+    if matches!(
+        dust_type,
+        228 | 279 | 269 | 135 | 6 | 242 | 75 | 169 | 29 | 59..=65 | 158 | 293..=298 | 302 | 307
+            | 310
+    ) {
+        let _ = rng.next_range(-10, 6); // `Dust.cs:223`
+    }
+}
+
+/// One `Utils.PlotTileLine(.., DelegateMethods.CastLightOpen)` walk for
+/// the ghost 702's light block (`Projectile.cs:71172-71175`): every OPEN
+/// tile on the width-band line writes one `Lighting.AddLight` through the
+/// shared delegate (`tile_lights::cast_light_open`), accumulated on
+/// `Projectile::wants_ai_lights` (the `projectile_ai_pets124.rs:106-125`
+/// shape). `rgb` is the C# `DelegateMethods.v3_1` set before the walks.
+fn cast_line_light(
+    world: &World,
+    start: Vec2,
+    end: Vec2,
+    width: f32,
+    rgb: [f32; 3],
+    out: &mut Vec<(i32, i32, [f32; 3])>,
+) {
+    // A zero-length walk (`start == end`, an idle pet) divides by zero in
+    // the C# (`(int)NaN` → `int.MinValue`, rejected by the bounds gate) —
+    // no light, no writes (the `projectile_ai_pets124.rs` fold).
+    if start == end {
+        return;
+    }
+    let env = crate::tile_lights::CastLightEnv {
+        rgb,
+        origin: Vec2::ZERO,
+        range: 0.0,
+    };
+    crate::storm_lightning::plot_tile_line(
+        (start.x as f64, start.y as f64),
+        (end.x as f64, end.y as f64),
+        width as f64,
+        &mut |x, y| crate::tile_lights::cast_light_open(world, x, y, &env, out),
+    );
+}
+
+/// `CreateImpactExplosion2_SleepyOctopod` (`Projectile.cs:70805-70844`) —
+/// the 25-point ring: each particle first runs `Dust.NewDustDirect(
+/// position, width, height, 55)` (`:70814` — the six `NewDust`
+/// internals, `Dust.cs:177-182`/`:197`; type 55 has no tweak), then rolls
+/// TWO `NextFloat`s (the X kick `:70824` + the fadeIn `:70825`); the
+/// `!causedShockwaves` second ring (`:70828-70843`) adds 25 more
+/// `NewDustDirect(position, width, height, 55)` (`:70833`) with ONE each
+/// (the fadeIn `:70840` — the X kick `:70839` is fixed). The
+/// rotations/colour/dust bodies are the pool's skip.
 fn impact_explosion2_sleepy_octopod(p: &Projectile, rng: &mut dyn DropRng, _origin: Vec2, shocked: bool) {
-    let _ = p;
     for _ in 0..25 {
-        let _ = rng.next_float(); // `:69752`
-        let _ = rng.next_float(); // `:69753`
+        new_dust_draws(rng, p.w as i32, p.h as i32); // `:70814` — `Dust.NewDustDirect(position, width, height, 55)`
+        let _ = rng.next_float(); // `:70824`
+        let _ = rng.next_float(); // `:70825`
     }
     if !shocked {
         for _ in 0..25 {
-            let _ = rng.next_float(); // `:69768`
+            new_dust_draws(rng, p.w as i32, p.h as i32); // `:70833`
+            let _ = rng.next_float(); // `:70840`
         }
     }
 }

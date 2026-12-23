@@ -2193,20 +2193,27 @@ mod fix_f207_tests {
     /// c0166 — `Main.cs:17489`: `if ((dedServ || (netMode != 1 && !gameMenu &&
     /// !gamePaused)) && AmbienceServer != null) AmbienceServer.Update();` —
     /// the server-side scheduler is skipped on a client (`netMode == 1`).
-    /// Source pin: the `!self.is_client()` arm wraps `ambience.update` inside
-    /// `ambience_phase`; the slime sky below it stays outside the arm.
+    /// c1863 — `SkyManager.update` (`Main.cs:17414`) has no netMode gate, so
+    /// the entity walk (`ambience.update_entities`) is the client's branch.
+    /// Source pin: `if is_client { ambience.update_entities(..) } else {
+    /// ambience.update(..) }` inside `ambience_phase`; the slime sky below it
+    /// stays outside the arm.
     #[test]
     fn fix_f207_ambience_server_update_skips_clients() {
         let src = include_str!("world.rs");
         let phase_needle = ["fn ambience_phase", "(&mut self, dt: f32)"].concat();
-        let gate_needle = ["if !self.is_client()", " {"].concat();
+        let gate_needle = ["if is_client", " {"].concat();
+        let entities_needle = ["ambience.update_entities", "(dt, &ctx);"].concat();
         let update_needle = ["ambience.update", "(dt, &ctx, ambience_rng);"].concat();
         let phase = src.find(phase_needle.as_str()).expect("ambience_phase");
-        let gate = src.find(gate_needle.as_str()).expect("client gate");
+        let gate = src.find(gate_needle.as_str()).expect("client branch");
+        let entities = src
+            .find(entities_needle.as_str())
+            .expect("ambience.update_entities call");
         let update = src.find(update_needle.as_str()).expect("ambience.update call");
         assert!(
-            phase < gate && gate < update,
-            "`Main.cs:17489`: ambience.update is gated on !is_client()"
+            phase < gate && gate < entities && entities < update,
+            "`Main.cs:17489`: only AmbienceServer.Update (ambience.update) is gated on !is_client(); the `:17414` entity walk ticks on clients too"
         );
     }
 

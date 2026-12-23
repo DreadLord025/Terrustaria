@@ -953,7 +953,7 @@ impl App {
             // `Main.PylonSystem.Pylons` (`TeleportPylonsMapLayer.cs:32`): the map
             // layers read the live network. The scan walks the TE book, so it stays
             // off the per-frame path unless the map or the minimap or the style-2
-            // overlay (`Main.cs:55625`'s same `MapIcons.Draw`) is drawing.
+            // overlay (`Main.cs:57143`'s same `MapIcons.Draw`) is drawing.
             let map_layer_pylons = if (self.map.as_ref().is_some_and(|m| m.open)
                 || (self.settings.map_enabled && (self.map_style == 1 || self.map_style == 2)))
                 && !crate::env::no_hud()
@@ -3462,6 +3462,13 @@ impl App {
                     // through the layer family at the present site (the
                     // executor + composites need the surface view); the
                     // fused default keeps the single cached world range.
+                    // `Main.essScale` snapshot for the te-furniture pass
+                    // below: the C# special-draw furniture runs inside
+                    // `DrawTiles`, before the `Main.cs:63969-63982` drift, so
+                    // it reads the value the previous draw left (the drift
+                    // inside `draw_tiles` steps the shared field for the later
+                    // items/entity passes).
+                    let ess_scale_before_drift = self.ess_scale;
                     if !reuse_world && !layer_targets_on {
                         // W4-g85: the NewDust internals' `Main.rand`
                         // stand-in — the `frame_rng` clone snapshot (the
@@ -3486,7 +3493,9 @@ impl App {
                             world_zoom,
                             screen,
                             &params,
-                            self.ess_scale,
+                            light_present,
+                            &mut self.ess_scale,
+                            &mut self.ess_dir,
                             light,
                             scratch,
                             &style,
@@ -3679,6 +3688,16 @@ impl App {
                         world.frame_rng = orb_rand;
                         *world_key = Some(key);
                     }
+                    // `Main.essScale`'s drift (`Main.cs:63969-63982`) on a
+                    // G6-cached frame: the fused `draw_tiles` above did not
+                    // run, so step the shared field here once per draw (still
+                    // behind `!Main.gamePaused`).
+                    if reuse_world && !layer_targets_on && !game_paused_for_specials {
+                        crate::item_lights::update_ess_scale(
+                            &mut self.ess_scale,
+                            &mut self.ess_dir,
+                        );
+                    }
 
                     // W4-c46 — the hardcore ghost (`LegacyPlayerRenderer.
                     // DrawPlayerFull`'s ghost arm, `:274-281`): the dead
@@ -3725,7 +3744,7 @@ impl App {
                             camera: draw_cam,
                             zoom: world_zoom,
                             screen,
-                            ess_scale: self.ess_scale,
+                            ess_scale: ess_scale_before_drift,
                             disco: self.disco,
                         },
                     );
@@ -5518,14 +5537,24 @@ impl App {
                                     num37,
                                 );
                             }
-                            // `Main.cs:57163`: `DrawNPCMapIcons3` — the
-                            // overlay head pass (fullscreen geometry, no
+                            // `Main.cs:57089-57096`: `num`/`num2` are recomputed
+                            // EVERY frame from the LIVE view centre (`overlay_offset`
+                            // + the `10*num5` inset draw_overlay folded out, in
+                            // the physical-then-/UIScale space) — never the
+                            // fullscreen `m.pos`, which is stale while the map
+                            // is closed (c1714).
+                            let ov_origin = [
+                                overlay_offset[0] + 10.0 * num5,
+                                overlay_offset[1] + 10.0 * num5,
+                            ];
+                            // `Main.cs:57163`: `DrawNPCMapIcons3(num, num2, ...)`
+                            // — the overlay head pass (fullscreen geometry, no
                             // hover text), now WIRED (research/140 §11.1).
                             crate::map_npc_icons::draw_npc_map_icons_overlay(
                                 renderer,
                                 lookups,
                                 npcs,
-                                map::map_origin(m.pos, num5, ui_screen),
+                                ov_origin,
                                 &crate::map_npc_icons::NpcIconView {
                                     map_position: [0.0, 0.0],
                                     sub_offset: [0.0, 0.0],
@@ -5551,8 +5580,20 @@ impl App {
                             };
                             let ov_local_team = player.as_ref().map_or(0, |p| p.team);
                             let ov_local_hostile = player.as_ref().is_some_and(|p| p.hostile);
-                            let ov_origin = map::map_origin(m.pos, num5, ui_screen);
-                            for rp in remote_players.values() {
+                            // `Main.cs:56825-56828`: the style-2 arm runs under
+                            // `Matrix.Identity`, so its `-6`/`-2`/`2 - num5/5*2`
+                            // literals are PHYSICAL pixels. In this logical
+                            // (UIScale-scaled) batch they divide by `ui_scale`
+                            // like `num5` already does (c1719).
+                            let inv = 1.0 / ui_scale.max(1e-6);
+                            // `Main.cs:57171-57189`: C# walks the 255 slots in
+                            // fixed index order — draw the peers sorted by id,
+                            // not in HashMap iteration order, so overlapping
+                            // pins/hover order are deterministic (c1715/c1717).
+                            let mut ov_ids: Vec<u32> = remote_players.keys().copied().collect();
+                            ov_ids.sort_unstable();
+                            for id in ov_ids {
+                                let rp = &remote_players[&id];
                                 // `Main.cs:57173-57188`: the peer's own
                                 // `CanBeSeen` state, `!dead` gate and
                                 // `GetPlayerHeadBordersColor` inputs (`c0144`).
@@ -5567,12 +5608,15 @@ impl App {
                                 // `:57179-57187`: `(position + (width/2, 0))
                                 // /16*num5 + origin - (6, 2 + (2 - num5/5*2))
                                 // - 10*num5` — the head Y has NO gfxOffY /
-                                // height-half (unlike fullscreen `:55938`).
+                                // height-half (unlike fullscreen `:57467-57468`).
+                                // The literal `6`/`2`/`2` scale by `inv`
+                                // (c1719).
                                 let ov_pin = [
                                     (pp.x + pp.width * 0.5) / 16.0 * num5 + ov_origin[0]
-                                        - 6.0 - 10.0 * num5,
+                                        - 6.0 * inv - 10.0 * num5,
                                     pp.y / 16.0 * num5 + ov_origin[1]
-                                        - 2.0 - (2.0 - num5 / 5.0 * 2.0) - 10.0 * num5,
+                                        - 2.0 * inv - (2.0 * inv - num5 / 5.0 * 2.0)
+                                        - 10.0 * num5,
                                 ];
                                 let border = crate::map_player_icons::player_head_borders_color(
                                     rp.dead, rp.team, rp.hostile, false, ov_local_team, ov_net_mode,
@@ -5595,12 +5639,17 @@ impl App {
                             if let Some(p) = player.as_ref() {
                                 if p.show_last_death {
                                     if let Some(d) = p.last_death_position {
+                                        // `Main.cs:57193-57199`: the death
+                                        // marker's `-(2 - num5/5*2)` carries the
+                                        // same physical `2` literal; the extra
+                                        // `2*inv - 2` in the inset folds it into
+                                        // the scaled batch's `inv` space (c1719).
                                         let dp = crate::map_player_icons::death_marker_pos(
                                             [d.0, d.1],
                                             [0.0, 0.0],
                                             ov_origin,
                                             num5,
-                                            [10.0 * num5, 10.0 * num5],
+                                            [10.0 * num5, 10.0 * num5 + (2.0 * inv - 2.0)],
                                         );
                                         crate::map_player_icons::draw_death_marker(
                                             renderer, lookups, dp, num37, alpha, ui_mouse,
@@ -5625,18 +5674,37 @@ impl App {
                             } else {
                                 ov_misc_hover.or(layer_hover)
                             };
+                            // The overlay batch is complete; the hover label
+                            // is HUD-space text, so disarm the overlay target
+                            // before pushing it (`Main.cs:20482-20610` draws it
+                            // in the UI-scaled pass).
+                            renderer.set_overlay_target(false);
+                            // `Main.cs:57578-57580` -> `MouseText(text, 0, 0)`
+                            // -> `MouseTextInner` (`Main.cs:20482-20610`):
+                            // mouse + 14 (+6 ThickMouse, +34 held item, 40-px
+                            // clamp), `mouseTextColor` tint, scale 1 with the
+                            // four-way shadow (`ChatManager.cs:333-344`) — the
+                            // shared plain-arm helper (c1720-c1722).
                             if let Some(t) = ov_text {
-                                crate::ui::text::hud_text(
+                                crate::ui::tooltip::draw_mouse_text(
                                     renderer,
                                     lookups,
-                                    ui_mouse.x + 12.0,
-                                    ui_mouse.y + 12.0,
-                                    0.85,
-                                    [1.0; 4],
+                                    ui_mouse,
                                     &t,
+                                    ui_screen,
+                                    ui::UiPulse {
+                                        text: self.mouse_text_color as f32 / 255.0,
+                                        // `Main.ThickMouse` +
+                                        // `!Main.mouseItem.IsAir`
+                                        // (`Main.cs:20489-20497`).
+                                        thick_mouse: ui::cursor::is_thick_mouse(
+                                            settings.mouse_border_color,
+                                        ),
+                                        holding_item: !self.mouse_item.is_air(),
+                                        ..ui::UiPulse::default()
+                                    },
                                 );
                             }
-                            renderer.set_overlay_target(false);
                         }
                     }
                     // The in-world virtual keyboard (`Main.InGameUI`'s
@@ -6335,6 +6403,10 @@ impl App {
                             .chat_text_override
                             .clone()
                             .unwrap_or_else(|| self.npc_chat_text.clone());
+                        // `Main.SmartCursorIsUsed` (`Main.cs:2889`, `:46478-46480`):
+                        // the smart-select cursor and its `Cursors[12]` ring.
+                        let smart_cursor =
+                            crate::world_sim::smart_cursor::enabled(self);
                         ui::draw_hud(
                             renderer,
                             *camera,
@@ -6371,6 +6443,7 @@ impl App {
                             ui_mouse,
                             &self.cursor,
                             settings.mouse_border_color,
+                            smart_cursor,
                             &craft_available,
                             &craft_shown,
                             &craft_owned_pre,
@@ -6965,7 +7038,7 @@ impl App {
                                 .iter()
                                 .chain(self.equip.misc_equips.iter())
                                 .any(|s| s.kind == 5075 && s.count > 0);
-                            ui::cursor::draw_thick_cursor(
+                            ui::cursor::draw_thick_cursor_smart(
                                 renderer,
                                 lookups,
                                 &self.cursor,
@@ -6973,6 +7046,7 @@ impl App {
                                 rainbow_cursor,
                                 anim_time % 3600.0,
                                 settings.mouse_border_color,
+                                crate::world_sim::smart_cursor::enabled(self),
                             );
                         }
                     }
@@ -7488,6 +7562,17 @@ impl App {
                     // (`Main.cs:57277-57327`, `:62021-62027`, `:62196-63447`).
                     // The fused default below is untouched.
                     if layer_targets_on {
+                        // `Main.essScale`'s drift (`Main.cs:63969-63982`): the
+                        // layer path splits `draw_tiles` into several filtered
+                        // callbacks (no single fused items seam), so step the
+                        // shared field once here (behind `!Main.gamePaused`),
+                        // matching the old pre-drift value for the layers.
+                        if !game_paused_for_specials {
+                            crate::item_lights::update_ess_scale(
+                                &mut self.ess_scale,
+                                &mut self.ess_dir,
+                            );
+                        }
                         let now_secs = now.elapsed().as_secs_f32();
                         if let Some(family) = targets_parked.as_mut() {
                             let compositor = compositor_parked
@@ -8628,7 +8713,7 @@ mod fix15_order_tests {
             .rfind("Main.DrawPendingMouseText")
             .expect("the pending mouse text");
         let tail_cursor = ui_src
-            .rfind("cursor::draw_thick_cursor(")
+            .rfind("cursor::draw_thick_cursor_smart(")
             .expect("the pending tail cursor");
         let tooltip = ui_src
             .rfind("tooltip::draw_mouse_text(")
@@ -8746,11 +8831,12 @@ mod fix15_order_tests {
         let ach = ["ui::achievements::", "draw_screen("].concat();
         let dbg = ["ui::debug_commands::", "draw_screen("].concat();
         let pops = ["ui::notifications::", "draw("].concat();
-        // The tail is vanilla's `DrawCursor(DrawThickCursor())` pair
-        // (`IngameFancyUI.cs:227`), which the port emits as the combined
-        // `draw_thick_cursor` (the old plain `cursor::draw` call grew the
-        // thick-border bonus in the same sweep).
-        let cursor_needle = ["ui::cursor::", "draw_thick_cursor("].concat();
+        // The tail is vanilla's `DrawCursor(DrawThickCursor(smart: true),
+        // smart: true)` pair (`IngameFancyUI.cs:227`, `Main.cs:46478-46480`),
+        // which the port emits as the combined `draw_thick_cursor_smart` (the
+        // old plain `cursor::draw` call grew the thick-border bonus in the
+        // same sweep).
+        let cursor_needle = ["ui::cursor::", "draw_thick_cursor_smart("].concat();
         let achievements = draw_src.find(ach.as_str()).expect("the achievements overlay");
         let debug = draw_src.find(dbg.as_str()).expect("the debug overlay");
         let popups = draw_src.find(pops.as_str()).expect("the popups");

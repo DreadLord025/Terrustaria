@@ -4401,7 +4401,7 @@ pub struct ItemAnim {
 
 
 
-/// `msg 96 TeleportPlayerThroughPortal`'s body (`NetMessage.cs:1337-1346`):
+/// `msg 96 TeleportPlayerThroughPortal`'s body (`NetMessage.cs:1367-1376`):
 /// `(byte)` player, `(short)` number4 (the portal color index
 /// `owner * 2 + ai[1]`, `PortalHelper.cs:181`), the destination floats, then
 /// `WriteVector2(player.velocity)` — the player's *current* velocity read
@@ -8182,7 +8182,7 @@ impl S2c {
             // `MessageBuffer.cs:3654-3656` — byte picker, ushort buffType,
             // the picker-centre Vector2.
             // `MessageBuffer.cs:3711-3712` — the two raw ints, Max first.
-            // `MessageBuffer.cs:3719-3724` — byte slot, short type, short
+            // `MessageBuffer.cs:3815-3820` — byte slot, short type, short
             // stack, byte prefix, int value, the buyOnce BitsByte.
             // `MessageBuffer.cs:3811-3831` — the reader shape (11 body bytes:
             // short stack `:3817`); the C# writer's 13-byte float stack
@@ -9029,7 +9029,8 @@ pub struct SectionRange {
     pub y: i16,
     pub w: u8,
     pub h: u8,
-    /// `TileChangeType` — the port has no switch family yet, so it rides 0.
+    /// `TileChangeType` byte (MessageBuffer.cs:1398-1402: an undefined value
+    /// reads as `None`); applied by `apply_section_range`, senders still ride 0.
     pub change_type: u8,
     /// Exactly `w * h` records, **x-major**: the C# writes and reads the
     /// block with x in the OUTER loop and y inner (`NetMessage.cs:584-587`,
@@ -10532,7 +10533,7 @@ impl Server {
                     // A width change can keep the same area (e.g. 4x5 -> 5x4);
                     // resetting the stamps with the latch avoids reading a
                     // neighbour's timestamp under the new stride
-                    // (`RemoteClient.cs:31-33,226-229`).
+                    // (`RemoteClient.cs:35-37,202-229`).
                     c.section_check_time = vec![0; want];
                 } else if c.section_check_time.len() != want {
                     c.section_check_time = vec![0; want];
@@ -12111,6 +12112,7 @@ mod tests {
                 max_hp: 100,
                 team: 2,
                 dead: false,
+                stat_life_max2: 100,
             })),
             // All three conditional tails gated on (`NetMessage.cs:496-508`):
             // mount u16, potion use+home Vector2s, camera Vector2.
@@ -12136,6 +12138,7 @@ mod tests {
                 max_hp: 100,
                 team: 0,
                 dead: false,
+                stat_life_max2: 100,
             })),
             // Kind 4 = EyeOfCthulhu (`NPC.cs:8710`, max 2800 HP). The fixture
             // must use the kind's real `SetDefaults` lifeMax: decode re-derives
@@ -16732,6 +16735,7 @@ mod tests {
             max_hp: 100,
             team: 0,
             dead: false,
+            stat_life_max2: 420,
         };
         let mut body = vec![3, 0x40, 0x84, 0x40, 0x20, 2];
         for v in [64.0f32, 96.0, 1.5, -2.5] {
@@ -16750,9 +16754,11 @@ mod tests {
         body.extend_from_slice(&9u32.to_le_bytes());
         body.extend_from_slice(&80i32.to_le_bytes());
         body.extend_from_slice(&100i32.to_le_bytes());
-        // Then the port's two-client extension: team (int) + dead (bool).
+        // Then the port's two-client extension: team (int) + dead (bool) +
+        // stat_life_max2 (int, c2744-c2746).
         body.extend_from_slice(&0i32.to_le_bytes());
         body.push(0);
+        body.extend_from_slice(&420i32.to_le_bytes());
         let c = C2s::PlayerState(ps).encode();
         assert_eq!(c[2], 13);
         assert_eq!(&c[3..], &body);
@@ -17489,8 +17495,8 @@ mod tests {
         }
     }
 
-    /// `95 MurderSomeoneElsesPortal` (`NetMessage.cs:1333-1336`): ushort
-    /// owner + byte form. Client→host only (`MessageBuffer.cs:3519-3537`).
+    /// `95 MurderSomeoneElsesPortal` (`NetMessage.cs:1363-1366`): ushort
+    /// owner + byte form. Client→host only (`MessageBuffer.cs:3612-3630`).
     #[test]
     fn w4_g50_murder_portal_round_trips() {
         let c = C2s::MurderPortal { owner: 3, form: 1 }.encode();
@@ -17505,10 +17511,10 @@ mod tests {
         }
     }
 
-    /// `96 TeleportPlayerThroughPortal` (`NetMessage.cs:1337-1346`): byte
+    /// `96 TeleportPlayerThroughPortal` (`NetMessage.cs:1367-1376`): byte
     /// player, short color, dest Vector2, live-velocity Vector2 — the
     /// velocity is the entity's CURRENT velocity, not the destination
-    /// echoed back. Both directions.
+    /// echoed back. Both directions (`MessageBuffer.cs:3631-3651`).
     #[test]
     fn w4_g50_player_portal_teleport_round_trips() {
         let p = PlayerPortalTeleport {
@@ -17542,9 +17548,9 @@ mod tests {
         }
     }
 
-    /// `99 MinionRestTargetUpdate` (`NetMessage.cs:1353-1356`): byte player
+    /// `99 MinionRestTargetUpdate` (`NetMessage.cs:1383-1386`): byte player
     /// + WriteVector2. Both directions — the host forces the id and relays
-    /// (`MessageBuffer.cs:3570-3583`).
+    /// (`MessageBuffer.cs:3664-3677`).
     #[test]
     fn w4_g50_minion_rest_target_round_trips() {
         let m = MinionRestTarget {
@@ -17571,9 +17577,9 @@ mod tests {
         }
     }
 
-    /// `115 MinionAttackTargetUpdate` (`NetMessage.cs:1357-1360`): byte
+    /// `115 MinionAttackTargetUpdate` (`NetMessage.cs:1387-1390`): byte
     /// player + (short) target (-1 = none). Both directions
-    /// (`MessageBuffer.cs:3584-3597`).
+    /// (`MessageBuffer.cs:3678-3691`).
     #[test]
     fn w4_g50_minion_attack_target_round_trips() {
         let m = MinionAttackTarget {
@@ -17598,9 +17604,9 @@ mod tests {
         }
     }
 
-    /// `100 TeleportNPCThroughPortal` (`NetMessage.cs:1361-1369`): ushort
+    /// `100 TeleportNPCThroughPortal` (`NetMessage.cs:1391-1400`): ushort
     /// npc, short color, dest Vector2, live-velocity Vector2. Host→client
-    /// only (`MessageBuffer.cs:3598-3610`).
+    /// only (`MessageBuffer.cs:3692-3705`).
     #[test]
     fn w4_g50_npc_portal_teleport_round_trips() {
         let p = NpcPortalTeleport {
@@ -17627,10 +17633,10 @@ mod tests {
         }
     }
 
-    /// `101 UpdateTowerShieldStrengths` (`NetMessage.cs:1371-1376`): the
+    /// `101 UpdateTowerShieldStrengths` (`NetMessage.cs:1401-1406`): the
     /// four ushorts in written order Solar/Vortex/Nebula/Stardust. The
     /// codec carries the RAW values — the 0..100 clamp is the apply arm's
-    /// job (`MessageBuffer.cs:3618-3649`).
+    /// job (`MessageBuffer.cs:3706-3746`).
     #[test]
     fn w4_g50_tower_shields_round_trips() {
         let t = TowerShields {
@@ -17652,9 +17658,9 @@ mod tests {
         }
     }
 
-    /// `102 NebulaLevelupRequest` (`NetMessage.cs:1377-1382`): byte picker,
+    /// `102 NebulaLevelupRequest` (`NetMessage.cs:1407-1412`): byte picker,
     /// ushort buffType, the picker-centre floats. Both directions — the
-    /// host forces the id and relays (`MessageBuffer.cs:3654-3660`).
+    /// host forces the id and relays (`MessageBuffer.cs:3747-3803`).
     #[test]
     fn w4_g50_nebula_levelup_request_round_trips() {
         let n = NebulaLevelupRequest {
@@ -17683,9 +17689,9 @@ mod tests {
         }
     }
 
-    /// `103 MoonlordHorror` (`NetMessage.cs:1383-1386`): the two raw ints,
+    /// `103 MoonlordHorror` (`NetMessage.cs:1413-1416`): the two raw ints,
     /// MaxMoonLordCountdown first. Host→client only
-    /// (`MessageBuffer.cs:3708-3714`).
+    /// (`MessageBuffer.cs:3804-3810`).
     #[test]
     fn w4_g50_moonlord_countdown_round_trips() {
         let m = MoonlordCountdown {
@@ -17800,8 +17806,8 @@ mod tests {
         assert_eq!(r.remaining(), 0, "the writer shape consumes all 13 bytes");
     }
 
-    /// `105 GemLockToggle` (`NetMessage.cs:1395-1399`): short x, short y,
-    /// bool on. Client→host only (`MessageBuffer.cs:3736-3741`).
+    /// `105 GemLockToggle` (`NetMessage.cs:1425-1429`): short x, short y,
+    /// bool on. Client→host only (`MessageBuffer.cs:3832-3840`).
     #[test]
     fn w4_g50_gem_lock_toggle_round_trips() {
         let g = GemLockToggle {
@@ -17822,9 +17828,9 @@ mod tests {
         }
     }
 
-    /// `106 PoofOfSmoke` (`NetMessage.cs:1400-1402`): one uint — the
+    /// `106 PoofOfSmoke` (`NetMessage.cs:1430-1432`): one uint — the
     /// HalfVector2 PackedValue (x low 16, y high 16). Host→client only
-    /// (`MessageBuffer.cs:3742-3751`).
+    /// (`MessageBuffer.cs:3841-3850`).
     #[test]
     fn w4_g50_poof_of_smoke_round_trips() {
         let packed = pack_half_vector2(123.5, -67.25);
@@ -17846,9 +17852,9 @@ mod tests {
         assert_eq!(half_unpack(0xC000), -2.0);
     }
 
-    /// `107 SmartTextMessage` (`NetMessage.cs:769-774`): the three RGB
+    /// `107 SmartTextMessage` (`NetMessage.cs:775-781`): the three RGB
     /// bytes, the NetworkText, the short width limit. Host→client only
-    /// (`MessageBuffer.cs:3752-3757`).
+    /// (`MessageBuffer.cs:3851-3859`).
     #[test]
     fn w4_g50_smart_text_round_trips() {
         let t = SmartText {
@@ -17870,9 +17876,9 @@ mod tests {
         }
     }
 
-    /// `108 WiredCannonShot` (`NetMessage.cs:1403-1411`): short damage,
+    /// `108 WiredCannonShot` (`NetMessage.cs:1433-1441`): short damage,
     /// float knockback, short x/y/angle/ammo, byte owner. Host→client only,
-    /// addressed to the owner (`MessageBuffer.cs:3758-3773`).
+    /// addressed to the owner (`MessageBuffer.cs:3860-3875`).
     #[test]
     fn w4_g50_wired_cannon_shot_round_trips() {
         let c = WiredCannonShot {
@@ -17901,9 +17907,9 @@ mod tests {
         }
     }
 
-    /// `109 MassWireOperation` (`NetMessage.cs:1412-1418`): four shorts
+    /// `109 MassWireOperation` (`NetMessage.cs:1442-1448`): four shorts
     /// (start x/y, end x/y) + the byte tool mode. Client→host only
-    /// (`MessageBuffer.cs:3774-3788`).
+    /// (`MessageBuffer.cs:3876-3890`).
     #[test]
     fn w4_g50_mass_wire_operation_round_trips() {
         let m = MassWireOperation {
@@ -17927,9 +17933,9 @@ mod tests {
         }
     }
 
-    /// `110 MassWireOperationPay` (`NetMessage.cs:1419-1423`): short item
+    /// `110 MassWireOperationPay` (`NetMessage.cs:1449-1453`): short item
     /// type, short count, byte player. Host→client only, addressed to the
-    /// billed player (`MessageBuffer.cs:3789-3808`).
+    /// billed player (`MessageBuffer.cs:3891-3910`).
     #[test]
     fn w4_g50_mass_wire_operation_pay_round_trips() {
         let p = MassWireOperationPay {
@@ -17951,7 +17957,7 @@ mod tests {
     }
 
     /// `111 ToggleParty` (`BirthdayParty.cs:154`): no body — a bare 3-byte
-    /// frame. Client→host only (`MessageBuffer.cs:3809-3814`).
+    /// frame. Client→host only (`MessageBuffer.cs:3911-3916`).
     #[test]
     fn w4_g50_toggle_party_is_a_bare_frame() {
         let c = C2s::ToggleParty.encode();
@@ -17963,9 +17969,9 @@ mod tests {
         }
     }
 
-    /// `112 SpecialFX` (`NetMessage.cs:1424-1431`): byte effect, int x/y,
+    /// `112 SpecialFX` (`NetMessage.cs:1454-1461`): byte effect, int x/y,
     /// byte b4, short s5, byte b6. Host→client only
-    /// (`MessageBuffer.cs:3815-3840`).
+    /// (`MessageBuffer.cs:3917-3942`).
     #[test]
     fn w4_g50_special_fx_round_trips() {
         let f = SpecialFx {
@@ -17991,8 +17997,8 @@ mod tests {
         }
     }
 
-    /// `113 CrystalInvasionStart` (`NetMessage.cs:1432-1435`): short x,
-    /// short y. Client→host only (`MessageBuffer.cs:3841-3854`).
+    /// `113 CrystalInvasionStart` (`NetMessage.cs:1462-1465`): short x,
+    /// short y. Client→host only (`MessageBuffer.cs:3943-3956`).
     #[test]
     fn w4_g50_crystal_invasion_start_round_trips() {
         let c = CrystalInvasionStart { x: 120, y: 340 };
@@ -18009,7 +18015,7 @@ mod tests {
     }
 
     /// `114 CrystalInvasionWipeAllTheThingsss` (`DD2Event.cs:636`): no body
-    /// — a bare 3-byte frame. Host→client only (`MessageBuffer.cs:3855-3860`).
+    /// — a bare 3-byte frame. Host→client only (`MessageBuffer.cs:3957-3962`).
     #[test]
     fn w4_g50_crystal_invasion_wipe_is_a_bare_frame() {
         let f = S2c::CrystalInvasionWipe.encode();
@@ -18021,8 +18027,8 @@ mod tests {
         }
     }
 
-    /// `116 CrystalInvasionSendWaitTime` (`NetMessage.cs:1436-1438`): one
-    /// raw int. Host→client only (`MessageBuffer.cs:3861-3866`).
+    /// `116 CrystalInvasionSendWaitTime` (`NetMessage.cs:1466-1468`): one
+    /// raw int. Host→client only (`MessageBuffer.cs:3963-3968`).
     #[test]
     fn w4_g50_crystal_invasion_wait_round_trips() {
         let t = CrystalInvasionWait { time_left: 1800 };
@@ -18035,9 +18041,9 @@ mod tests {
         }
     }
 
-    /// `117 PlayerHurtV2` (`NetMessage.cs:1439-1446`): byte player, the
+    /// `117 PlayerHurtV2` (`NetMessage.cs:1469-1476`): byte player, the
     /// death reason, short damage, byte (dir+1), the crit/pvp/dodgeable
-    /// BitsByte, sbyte cooldown. Both directions (`MessageBuffer.cs:3867-3886`).
+    /// BitsByte, sbyte cooldown. Both directions (`MessageBuffer.cs:3969-3989`).
     #[test]
     fn w4_g50_player_hurt_v2_round_trips() {
         let h = PlayerHurtV2 {
@@ -18077,9 +18083,9 @@ mod tests {
         }
     }
 
-    /// `118 PlayerDeathV2` (`NetMessage.cs:1447-1453`): byte player, the
+    /// `118 PlayerDeathV2` (`NetMessage.cs:1477-1483`): byte player, the
     /// death reason, short damage, byte (dir+1), the pvp BitsByte — no crit
-    /// bit, no cooldown sbyte. Both directions (`MessageBuffer.cs:3887-3904`).
+    /// bit, no cooldown sbyte. Both directions (`MessageBuffer.cs:3990-4007`).
     #[test]
     fn w4_g50_player_death_v2_round_trips() {
         let d = PlayerDeathV2 {
@@ -18143,8 +18149,8 @@ mod tests {
         }
     }
 
-    /// `120 Emoji` (`NetMessage.cs:1454-1457`): byte player, byte emote id.
-    /// Client→host only (`MessageBuffer.cs:3905-3919`); the EmoteID.Count
+    /// `120 Emoji` (`NetMessage.cs:1484-1487`): byte player, byte emote id.
+    /// Client→host only (`MessageBuffer.cs:4008-4022`); the EmoteID.Count
     /// gate is the host arm's, not the codec's.
     #[test]
     fn w4_g50_emoji_round_trips() {

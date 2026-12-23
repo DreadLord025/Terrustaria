@@ -510,25 +510,26 @@ pub(crate) fn gun_stream_dust(
     }
     // `:18609` chain → the aiStyle-60 fallback `else` (`:19869-19873`):
     // `position += velocity; Kill();`. `Kill_Inner` reads the sub-step-start
-    // `oldVelocity` (`last`), not the collision-resolved `velocity`.
+    // `oldVelocity` (`old_velocity`, captured before the AI/gravity at
+    // `Projectile.cs:16776`), not the collision-resolved `velocity`.
     if flag {
         position += velocity;
         // `Kill_Inner` rewrites `velocity = oldVelocity * 0.2f` only when
         // the slot was still active; on an AI-time Kill the `!active` head
         // makes `Kill()` a no-op and the collision-resolved velocity stands.
         p.vel = velocity;
-        gun_kill(p, last);
+        gun_kill(p, old_velocity, dust, rng, dust_ctx, &*world);
     } else {
         p.vel = velocity;
     }
     // `UpdatePosition` (`:20445`) — `position += velocity` with the
     // post-Kill velocity (0.2×oldVelocity after a fresh Kill).
     p.pos = position + p.vel;
-    // The pool's post-step gun-splash hook (`projectile.rs`, frozen):
-    // `base = if p.scale <= 0 { p.vel } else { old_velocity }; p.vel =
-    // base * 0.2`. On the scale death it expects the ×5-kicked latch, so
-    // restore it here; the hook turns it back into the C# `Kill_Inner`
-    // velocity `(5·v)·0.2`.
+    // The pool's post-step gun-splash hook (`projectile.rs`) skips slots
+    // whose burst was emitted inline (`p.gun_splash_emitted`); a scripted
+    // (test) stream still uses the hook: `base = if p.scale <= 0 { p.vel }
+    // else { old_velocity }; p.vel = base * 0.2`. On the scale death it
+    // expects the ×5-kicked latch, so restore it here.
     if let Some(kicked) = scale_kick {
         p.vel = kicked;
     }
@@ -620,7 +621,7 @@ mod tests {
 
     #[test]
     fn w4_d6_the_gun_rows_are_verbatim() {
-        // `:4487-4496` / `:4868-4877` / `:9848-9857`.
+        // `:4521-4530` / `:4903-4912` / `:9902-9911`.
         let d = proj_data(WATER_GUN).unwrap();
         assert_eq!((d.w, d.h), (18.0, 18.0));
         assert_eq!(d.ai_style, 60);

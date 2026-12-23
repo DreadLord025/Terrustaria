@@ -42,31 +42,24 @@
 //!
 //! **What stays dropped, exactly** (see ANALYSIS "Entity lights (S1-E-5)"):
 //!
-//! * **The dust halves are skipped, and the vanilla stream is the loser.**
-//!   `flag = this.stealth >= 1f` (`:50432`) is the dust gate, and
-//!   `Player.stealth` initialises to `1f` (`:1546`; the port's `player.rs`
-//!   field defaults to `1.0`), so `flag` is TRUE in the default case. The
-//!   torch / candle 105/713 / Water Candle 148 / Peace Candle 3117 arms
-//!   each draw `Main.rand.Next(maxValue)` per tick (`:50521`/`:50546`/
-//!   `:50579`/`:50599`/`:50627`/`:50647`/`:50676`/`:50695`; 30/20/10 by
-//!   arm, or 7 while `itemAnimation > 0`, `:50514-50518`/`:50572-50576`/
-//!   `:50620-50624`/`:50669-50673`), then on a 0 the `Next(3)` noGravity
-//!   roll plus `Dust.NewDust`'s own internals (`Dust.cs:110-159` pool roll,
+//! * **The dust halves** (RNG + dust): `flag = this.stealth >= 1f`
+//!   (`:50432`) gates them, and `Player.stealth` initialises to `1f`
+//!   (`:1546`; the port's `player.rs` field defaults to `1.0`). The torch /
+//!   candle 105/713 / Water Candle 148 / Peace Candle 3117 arms each draw
+//!   `Main.rand.Next(maxValue)` per tick (`:50521`/`:50546`/`:50579`/
+//!   `:50599`/`:50627`/`:50647`/`:50676`/`:50695`; 30/20/10 by arm, or 7
+//!   while `itemAnimation > 0`), then on a 0 the `Next(3)` noGravity roll
+//!   plus `Dust.NewDust`'s own internals (`Dust.cs:110-159` pool roll,
 //!   `:177-182`/`:197` field rolls). The Shadow Candle 5322 arm
 //!   (`:50713-50726`) draws nothing. 3542's four-iteration `NewDust` loop
 //!   (`Next(2)`, `Utils.RandomVector2`, `NextFloat`, `:50847-50867`) and
 //!   4952's `Next(40)` + `NextVector2Circular` + `NewDustPerfect`
-//!   (`:50877-50888`) sit behind the same `flag`. The port emits only the
-//!   `AddLight` half of each arm and consumes NONE of those draws, so a
-//!   held torch/candle/Shellphone/Fairy Queen item SHIFTS the
-//!   `UpdatePlayers` stream against vanilla — the stream is not exact
-//!   here. (The glowstick `if` arms, `:50727-50846`, and 4776's
-//!   `FloodFillTile`, `:50826`, draw nothing, so those kinds are
-//!   parity-safe.) Replaying the gate draws in the player tick — the
-//!   `player_dust.rs::gore_type_draws` pattern — is the behavioural fix;
-//!   its call site is the `ItemCheck` tail (`:43257-43260`) in
-//!   `world_sim/editing.rs`, so it is NOT wired from this module yet. The
-//!   `AddLight` lines themselves are RNG-free and land.
+//!   (`:50877-50888`) sit behind the same `flag`. The RNG half is replayed
+//!   on the `UpdatePlayers` stream by [`held_item_dust_draws`] at the
+//!   `ItemCheck` tail (`:43257-43260`, `world_sim/editing.rs`); the
+//!   `AddLight` half is [`held_item_lights`] (RNG-free). (The glowstick
+//!   `if` arms, `:50727-50846`, and 4776's `FloodFillTile`, `:50826`, draw
+//!   nothing, so those kinds are parity-safe.)
 //! * **4776's `Utils.FloodFillTile` spread** (`:50826`) is not ported —
 //!   only the `AddLight(pos2, rgb)` line (`:50827`) lands. FloodFill
 //!   writes the light map directly, not the entity list.
@@ -108,7 +101,7 @@ use tr_core::scene::Zones;
 use tr_core::TILE_PX;
 
 use crate::entity_lights::{tile_x, tile_y, XAnchor};
-use crate::player::{Player, WIDTH};
+use crate::player::Player;
 
 /// The `AddLight` gate of `Player.ItemCheck` (`Player.cs:43257`):
 /// `!JustDroppedAnItem && IsAllowedToHoldItems`. `JustDroppedAnItem` is
@@ -120,7 +113,7 @@ use crate::player::{Player, WIDTH};
 /// `noItems`) — webbed/stoned do NOT touch it and Cursed only sets
 /// `noItems` (`:11808`). The port mirrors that with the mount-kind check
 /// in [`held_items_allowed`]; the flag itself is not a Player field.
-fn held_items_allowed(p: &Player) -> bool {
+pub(crate) fn held_items_allowed(p: &Player) -> bool {
     !(p.mount.is_active() && matches!(p.mount.kind(), 55 | 56 | 61))
 }
 
@@ -315,18 +308,21 @@ fn torch_id_for_hold_style(style: u16) -> i32 {
 /// `position.Y + 40 − 2 + mountOffset`, plus the headgear-row offset
 /// (`Main.OffsetsPlayerHeadgear[bodyFrame.Y / 56]`, X = 0 always).
 /// `frame_w` is the held item's atlas frame width (the draw's
-/// `item_size[0]`); `mountOffset` folds to 0 (no mount offsets ported).
+/// `item_size[0]`); the C# live `width`/`Center.X` and the
+/// `HeightOffsetHitboxCenter` `mountOffset` (`:43009` → `:3240-3254`,
+/// `mount.PlayerOffsetHitbox`) are live here.
 fn rest_item_location(p: &Player, kind: u16, frame_w: f32) -> Vec2 {
     let dir = p.facing as f32;
+    let mount_offset = p.height_offset_hitbox_center();
     if kind == 4952 {
         // `:51268-51270` — holdStyle 6.
         let headgear = crate::player::offsets_player_headgear_y(p.body_frame as usize);
         return Vec2::new(
-            p.x + WIDTH * 0.5 + 8.0 * dir,
-            p.y + 40.0 - 2.0 + headgear,
+            p.x + p.width * 0.5 + 8.0 * dir,
+            p.y + 40.0 - 2.0 + mount_offset + headgear,
         );
     }
-    let mut x = p.x + WIDTH * 0.5 + (frame_w * 0.5 + 2.0) * dir;
+    let mut x = p.x + p.width * 0.5 + (frame_w * 0.5 + 2.0) * dir;
     match kind {
         282 | 286 | 3112 | 4776 | 5643 => {
             x -= dir * 2.0; // `:51101`
@@ -337,8 +333,8 @@ fn rest_item_location(p: &Player, kind: u16, frame_w: f32) -> Vec2 {
         _ => {}
     }
     // `:51110` — the unconditional `Y = position.Y + 24 + mountOffset`
-    // (mountOffset folds to 0) discards the block's `Y += 4`/`+= 2`.
-    Vec2::new(x, p.y + 24.0)
+    // discards the block's `Y += 4`/`+= 2`.
+    Vec2::new(x, p.y + 24.0 + mount_offset)
 }
 
 /// The held item's **live** `itemLocation` for the light arms (B470-2). C#
@@ -365,13 +361,14 @@ fn held_item_location(p: &Player, kind: u16, frame_w: f32) -> Vec2 {
 /// under the cascade's first 32 px height threshold (the torches, candles
 /// and glowsticks are small icons), so it always takes its `10` row; the
 /// light feed carries only the frame WIDTH, so pin that `<= 32` bound
-/// (`swing_height_num`, `melee_swing.rs`). `mountOffset` folds to 0 like
-/// the rest anchor (the module convention).
+/// (`swing_height_num`, `melee_swing.rs`). `anim`/`max` round the f32
+/// seconds timers (`round(secs * 60)`, the `player_lights_b::anim_ticks`
+/// convention) and `mountOffset` is the live `HeightOffsetHitboxCenter`.
 fn swing_item_location(p: &Player, kind: u16, frame_w: f32) -> Vec2 {
     // `:51483`/`:51539` — the first height threshold is `> 32`.
     const LIT_FRAME_H_BOUND: f32 = 32.0;
-    let anim = (p.frame_inputs.swing_anim * 60.0) as i32;
-    let max = (p.frame_inputs.swing_anim_max * 60.0).max(1.0) as i32;
+    let anim = (p.frame_inputs.swing_anim * 60.0).round() as i32;
+    let max = (p.frame_inputs.swing_anim_max * 60.0).round().max(1.0) as i32;
     let (loc, _) = crate::melee_swing::swing_item_placement(
         kind as i32,
         anim,
@@ -379,27 +376,352 @@ fn swing_item_location(p: &Player, kind: u16, frame_w: f32) -> Vec2 {
         p.facing,
         1.0,
         [p.x, p.y],
-        WIDTH,
+        p.width,
         p.height,
         frame_w,
         LIT_FRAME_H_BOUND,
-        0.0,
+        p.height_offset_hitbox_center(),
     );
     Vec2::new(loc[0], loc[1])
 }
 
 /// 4952's `ItemCheck_ApplyUseStyle` `useStyle = 14` arm
 /// (`Player.cs:52070-52083`): `Center.X + 6·dir`,
-/// `position.Y + 40 − 8 + mountOffset` (folded to 0), plus the
-/// headgear-row offset. The at-rest holdStyle-6 anchor is
-/// [`rest_item_location`] (`:51268-51270`).
+/// `position.Y + 40 − 8 + mountOffset`, plus the headgear-row offset. The
+/// at-rest holdStyle-6 anchor is [`rest_item_location`]
+/// (`:51268-51270`).
 fn fairy_queen_use_location(p: &Player) -> Vec2 {
     let dir = p.facing as f32;
     let headgear = crate::player::offsets_player_headgear_y(p.body_frame as usize);
     Vec2::new(
-        p.x + WIDTH * 0.5 + 6.0 * dir,
-        p.y + 40.0 - 8.0 + headgear,
+        p.x + p.width * 0.5 + 6.0 * dir,
+        p.y + 40.0 - 8.0 + p.height_offset_hitbox_center() + headgear,
     )
+}
+
+/// `Player.ApplyItemPositionOffsetFromMount` (`Player.cs:52109-52266`): the
+/// mount-54 (Scutlix) item nudge added to `pos` before every held-item light
+/// (`:50435`). Only mount 54 writes a non-zero `zero`; the flags read the
+/// held item's live `itemAnimation > 0` (`swing_active`) and its use/hold
+/// style table. `Directions` is `(facing, 1)` (gravDir = 1 in the port);
+/// `row` is the body row (`bodyFrame.Y / bodyFrame.Height`).
+fn item_position_offset_from_mount(p: &Player, kind: u16) -> Vec2 {
+    if !p.mount.is_active() || p.mount.kind() != 54 {
+        return Vec2::ZERO;
+    }
+    let anim = p.frame_inputs.swing_active;
+    let hold = crate::item::hold_style(kind) as i32;
+    if !anim && hold <= 0 {
+        return Vec2::ZERO;
+    }
+    let dir = p.facing as f32;
+    let use_style = crate::item::use_style(kind) as i32;
+    let fishing = crate::registry::get(kind).is_some_and(|d| d.fishing_pole != 0);
+    let is_kite = matches!(
+        kind,
+        4367 | 4368 | 4369 | 4370 | 4371 | 4379 | 4610 | 4611 | 4612 | 4613 | 4648 | 4649
+            | 4650 | 4651 | 4669 | 4670 | 4671 | 4674 | 4675 | 4676 | 4677 | 4681 | 4683 | 4684
+    );
+    let is_yoyo = matches!(
+        kind,
+        3262 | 3278 | 3279 | 3280 | 3281 | 3282 | 3283 | 3284 | 3285 | 3286 | 3287 | 3288
+            | 3289 | 3290 | 3291 | 3292 | 3315 | 3316 | 3317 | 3389 | 5294
+    );
+    let row = p.body_frame as i32;
+    let mut zero = Vec2::ZERO;
+    let mut add = |v: Vec2| zero += Vec2::new(v.x * dir, v.y);
+    if use_style == 2 {
+        add(if anim {
+            Vec2::new(7.0, -4.0)
+        } else {
+            Vec2::new(3.0, 2.0)
+        });
+    } else if fishing {
+        add(Vec2::new(-2.0, 0.0));
+    } else if use_style == 9 {
+        add(if anim {
+            Vec2::new(14.0, -10.0)
+        } else {
+            Vec2::new(3.0, 2.0)
+        });
+    } else if use_style == 11 {
+        add(if anim {
+            Vec2::new(4.0, 0.0)
+        } else {
+            Vec2::new(1.0, 0.0)
+        });
+    } else if use_style == 8 {
+        add(Vec2::new(6.0, 0.0));
+    } else if use_style == 14 {
+        add(if anim {
+            Vec2::new(-6.0, 6.0)
+        } else {
+            Vec2::new(-10.0, 10.0)
+        });
+    } else if is_kite {
+        add(Vec2::new(4.0, -4.0));
+    } else if hold == 5 {
+        add(Vec2::new(6.0, 0.0));
+    } else if hold == 1 && !anim {
+        add(Vec2::new(1.0, 4.0));
+    } else if hold == 2 {
+        if anim && kind == 186 {
+            add(Vec2::new(-4.0, 0.0));
+        } else {
+            add(Vec2::new(6.0, 0.0));
+        }
+    } else if is_yoyo {
+        match row {
+            2 => add(Vec2::new(10.0, -10.0)),
+            3 => add(Vec2::new(8.0, 0.0)),
+            4 => add(Vec2::new(2.0, 2.0)),
+            _ => {}
+        }
+    } else if kind == 3542 {
+        match row {
+            2 => add(Vec2::new(-10.0, 0.0)),
+            3 | 4 => add(Vec2::new(10.0, 0.0)),
+            _ => {}
+        }
+    } else if use_style == 5 {
+        add(Vec2::new(4.0, 0.0));
+    } else {
+        match row {
+            1 => add(Vec2::new(1.0, -1.0)),
+            2 => add(Vec2::new(4.0, 2.0)),
+            3 => add(Vec2::new(2.0, 0.0)),
+            _ => {}
+        }
+    }
+    zero
+}
+
+/// `Utils.NextVector2Circular(halfWidth, halfHeight)` (`Utils.cs:1266-1269`,
+/// the `NextVector2Unit() * (hw, hh) * NextFloat()` form used by the 4952
+/// dust arm): one angle draw, then one radial draw.
+fn next_vec_circular(rng: &mut tr_core::UnifiedRandom, hw: f32, hh: f32) -> Vec2 {
+    let angle = rng.next_float() * std::f32::consts::TAU;
+    Vec2::from_angle(angle) * Vec2::new(hw, hh) * rng.next_float()
+}
+
+/// Replay the `Main.rand` half of `Player.ItemCheck_EmitHeldItemLight`
+/// (`Player.cs:50429-50889`) on the `UpdatePlayers` stream — the ItemCheck
+/// tail (`Player.cs:43257-43260`, called from `world_sim/editing.rs`). The
+/// AddLight half is [`held_item_lights`] (RNG-free). Every dust arm is gated
+/// on `flag = stealth >= 1f` (`:50432`): the torch / 105+713 / 148 / 3117
+/// arms draw `Next(maxValue)` (30/20/10, or 7 while `itemAnimation > 0`),
+/// on a 0 the full `Dust.NewDust` internals then `Next(3)`; 3542 runs four
+/// `NewDust(242)` + `Next(2)` → `RandomVector2(-4,4)` + `NextFloat` +
+/// `Next(2)`; 4952 draws `Next(40)` then `NextVector2Circular(4,4)` +
+/// `NewDustPerfect(43)`. 5322 and the glowsticks draw nothing.
+pub(crate) fn held_item_dust_draws(app: &mut crate::app::App) {
+    use crate::app::RngKey::UpdatePlayers;
+    use tr_core::particles::{Color, DUST_SENTINEL};
+
+    let held = app.inventory[app.selected];
+    let kind = if held.count > 0 { held.kind } else { 0 };
+    if kind == 0 {
+        return;
+    }
+    let Some(p) = app.player.as_ref() else {
+        return;
+    };
+    if p.just_dropped_an_item || p.pulley || !held_items_allowed(p) {
+        return;
+    }
+    let flag = p.stealth >= 1.0;
+    let wet = p.wet;
+    let dir = p.facing as f32;
+    let swinging = p.frame_inputs.swing_active;
+    let petting = p.petting.is_petting;
+    let happy_fun = p.torch_god.happy_fun_torch_time;
+    // Cosmetic only: the dust position feeds the `NewDust` screen cull; the
+    // frame width itself does not change any RNG draw.
+    let frame_w = crate::registry::get(kind).map_or(20, |d| d.width) as f32;
+    let loc = held_item_location(p, kind, frame_w);
+    let pos = item_position_offset_from_mount(p, kind);
+    let (cx, cy) = p.center();
+    let center = Vec2::new(cx, cy);
+    let queen_anchor = p.rotated_relative_point(loc + Vec2::new(8.0 * dir, -10.0) + pos, 0);
+    let torch = crate::entity_lights::TORCHES.contains(&kind);
+    let water_torch = crate::entity_lights::WATER_TORCHES.contains(&kind);
+    let torch_dust = if ((torch && !wet) || water_torch) && !happy_fun {
+        let style =
+            biome_torch_hold_style(kind, p.using_biome_torches(), p.zones, p.y, &app.world);
+        Some(crate::tile_draw_particles::torch_dust(
+            torch_id_for_hold_style(style),
+        ))
+    } else {
+        None
+    };
+
+    // `:50514-50568` — the torch family dust half.
+    if let Some(dust_ty) = torch_dust {
+        let max_value = if swinging { 7 } else { 30 };
+        if flag && app.rngs.stream(UpdatePlayers).next_max(max_value) == 0 {
+            let dust_pos = if dir < 0.0 {
+                Vec2::new(loc.x - 16.0, loc.y - 14.0) + pos
+            } else {
+                Vec2::new(loc.x + 6.0, loc.y - 14.0) + pos
+            };
+            let idx = crate::player_dust::nd(
+                app,
+                dust_pos,
+                4,
+                4,
+                dust_ty,
+                0.0,
+                0.0,
+                100,
+                Color::default(),
+                1.0,
+            );
+            let roll = app.rngs.stream(UpdatePlayers).next_max(3);
+            if idx != DUST_SENTINEL {
+                let d = app.dust.slot_mut(idx);
+                d.no_gravity = roll != 0;
+                d.velocity *= 0.3;
+                d.velocity.y -= 1.5;
+            }
+        }
+    }
+
+    // `:50570-50712` — the candle else-if chain's dust halves.
+    if (kind == 105 || kind == 713) && !wet {
+        let max_value = if swinging { 7 } else { 20 };
+        if flag && app.rngs.stream(UpdatePlayers).next_max(max_value) == 0 {
+            let dust_pos = Vec2::new(
+                if dir < 0.0 { loc.x - 12.0 } else { loc.x + 4.0 },
+                loc.y - 20.0,
+            ) + pos;
+            let idx = crate::player_dust::nd(
+                app,
+                dust_pos,
+                4,
+                4,
+                6,
+                0.0,
+                0.0,
+                100,
+                Color::default(),
+                1.0,
+            );
+            let roll = app.rngs.stream(UpdatePlayers).next_max(3);
+            if idx != DUST_SENTINEL {
+                let d = app.dust.slot_mut(idx);
+                d.no_gravity = roll != 0;
+                d.velocity *= 0.3;
+                d.velocity.y -= 1.5;
+            }
+        }
+    } else if kind == 148 {
+        let max_value = if swinging { 7 } else { 10 };
+        if flag && app.rngs.stream(UpdatePlayers).next_max(max_value) == 0 {
+            let dust_pos = Vec2::new(
+                if dir < 0.0 { loc.x - 12.0 } else { loc.x + 4.0 },
+                loc.y - 20.0,
+            ) + pos;
+            let idx = crate::player_dust::nd(
+                app,
+                dust_pos,
+                4,
+                4,
+                172,
+                0.0,
+                0.0,
+                100,
+                Color::default(),
+                1.0,
+            );
+            let roll = app.rngs.stream(UpdatePlayers).next_max(3);
+            if idx != DUST_SENTINEL {
+                let d = app.dust.slot_mut(idx);
+                d.no_gravity = roll != 0;
+                d.velocity *= 0.3;
+                d.velocity.y -= 1.5;
+            }
+        }
+    } else if kind == 3117 && !wet {
+        let max_value = if swinging { 7 } else { 10 };
+        if flag && app.rngs.stream(UpdatePlayers).next_max(max_value) == 0 {
+            let x = loc.x - dir * 4.0; // `:50668` itemLocation.X -= direction * 4
+            let dust_pos = Vec2::new(
+                if dir < 0.0 { x - 10.0 } else { x + 6.0 },
+                loc.y - 20.0,
+            );
+            let idx = crate::player_dust::nd(
+                app,
+                dust_pos,
+                4,
+                4,
+                242,
+                0.0,
+                0.0,
+                100,
+                Color::default(),
+                1.0,
+            );
+            let roll = app.rngs.stream(UpdatePlayers).next_max(3);
+            if idx != DUST_SENTINEL {
+                let d = app.dust.slot_mut(idx);
+                d.no_gravity = roll != 0;
+                d.velocity *= 0.3;
+                d.velocity.y -= 1.5;
+            }
+        }
+    }
+
+    // `:50847-50868` — the Shellphone 3542 beacon's four-dust loop. The C#
+    // gate is `(type == 3542 && handPosition.HasValue) & flag`; the port's
+    // `HandPosition` folds to present.
+    if kind == 3542 && flag {
+        for _ in 0..4 {
+            let _ = crate::player_dust::nd(
+                app,
+                center,
+                0,
+                0,
+                242,
+                dir * 2.0,
+                0.0,
+                150,
+                Color::default(),
+                1.3,
+            );
+            if app.rngs.stream(UpdatePlayers).next_max(2) == 0 {
+                let rng = app.rngs.stream(UpdatePlayers);
+                let _ = rng.next_float(); // Utils.RandomVector2 X
+                let _ = rng.next_float(); // Utils.RandomVector2 Y
+                let _ = rng.next_float(); // scale += Main.rand.NextFloat()
+                let _ = rng.next_max(2); // nested customData roll
+            }
+        }
+    }
+
+    // `:50869-50888` — the Fairy Queen's magic item 4952 dust half.
+    if kind == 4952 && !petting && flag && app.rngs.stream(UpdatePlayers).next_max(40) == 0 {
+        let vector5 = next_vec_circular(app.rngs.stream(UpdatePlayers), 4.0, 4.0);
+        let ctx = app.spawn_ctx();
+        let idx = app.dust.new_dust_perfect(
+            app.rngs.stream(UpdatePlayers),
+            &ctx,
+            &app.world,
+            queen_anchor + vector5,
+            43,
+            Some(Vec2::ZERO),
+            254,
+            Color::new(255, 255, 0, 255),
+            0.3,
+        );
+        if idx != DUST_SENTINEL {
+            let d = app.dust.slot_mut(idx);
+            d.fade_in = 0.3;
+            d.no_light_emittance = true;
+            if vector5 != Vec2::ZERO {
+                d.velocity = (d.position - queen_anchor).normalize_or_zero() * 0.2;
+            }
+        }
+    }
 }
 
 /// The `AddLight(Vector2, …)` overload's tile form (`Lighting.cs:139-142`):
@@ -441,20 +763,20 @@ pub(crate) fn player_buff_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
             // `:10287-10290` — Inferno: the flag arm's light half (the
             // RGB matches `buff_effects.rs::DebuffEffects.inferno_light`).
             116 => {
-                let x = tile_x(pos, WIDTH, XAnchor::Center);
+                let x = tile_x(pos, p.width, XAnchor::Center);
                 let y = tile_y(pos, p.height, XAnchor::Center);
                 out.push((x, y, [0.65, 0.4, 0.1]));
             }
             // `:10388-10391` — Electrified.
             144 => {
-                let x = tile_x(pos, WIDTH, XAnchor::CenterTruncated);
+                let x = tile_x(pos, p.width, XAnchor::CenterTruncated);
                 let y = tile_y(pos, p.height, XAnchor::CenterTruncated);
                 out.push((x, y, [0.3, 0.8, 1.1]));
             }
             // `:10537-10541` — Ice Barrier, only at half life or below.
             62 => {
                 if p.hp as f64 <= p.stat_life_max2 as f64 * 0.5 {
-                    let x = tile_x(pos, WIDTH, XAnchor::Center);
+                    let x = tile_x(pos, p.width, XAnchor::Center);
                     let y = tile_y(pos, p.height, XAnchor::Center);
                     out.push((x, y, [0.1, 0.2, 0.45]));
                 }
@@ -480,7 +802,7 @@ pub(crate) fn player_buff_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
 pub(crate) fn player_accessory_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
     let mut out = Vec::new();
     let pos = Vec2::new(p.x, p.y);
-    let x = tile_x(pos, WIDTH, XAnchor::CenterTruncated);
+    let x = tile_x(pos, p.width, XAnchor::CenterTruncated);
     let y = tile_y(pos, p.height, XAnchor::CenterTruncated);
     for (i, &kind) in p.equipped[3..10].iter().enumerate() {
         // `:13031` — `IsItemSlotUnlockedAndUsable(m)`; the port does NOT
@@ -525,8 +847,9 @@ pub(crate) fn player_accessory_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
 /// held item's light contributions this tick, in the C#'s arm order.
 ///
 /// `kind` is the selected item (0/empty = no light), `frame_w` its atlas
-/// frame width (`heldItemFrame.Width`, the live anchor's X base). The dust
-/// halves are skipped wholesale (module docs) — no arm here draws RNG.
+/// frame width (`heldItemFrame.Width`, the live anchor's X base). This is
+/// the AddLight half only (RNG-free); the dust/RNG half is
+/// [`held_item_dust_draws`].
 /// `RotatedRelativePoint` (`Player.cs:4212-4239`) rides the player's own
 /// ported method, so the sleeping/grav/mount folds match the draw.
 pub(crate) fn held_item_lights(
@@ -545,9 +868,9 @@ pub(crate) fn held_item_lights(
     }
     let dir = p.facing as f32;
     let loc = held_item_location(p, kind, frame_w);
-    // `pos` — `ApplyItemPositionOffsetFromMount` (`:50435`): zero while
-    // unmounted; the port's mount offset table is unported (folds to 0).
-    let pos = Vec2::ZERO;
+    // `pos` — `ApplyItemPositionOffsetFromMount` (`:50435`): the mount-54
+    // table (zero on every other mount).
+    let pos = item_position_offset_from_mount(p, kind);
     let mut emit = |v: Vec2, rgb: [f32; 3]| {
         let (x, y) = light_tile(p.rotated_relative_point(v, 0));
         out.push((x, y, rgb));
@@ -671,7 +994,8 @@ pub(crate) fn held_item_lights(
         );
     }
     // `:50847-50868` — 3542 (the Shellphone's beacon) is dust-only
-    // (four `Dust.NewDust` draws, no `AddLight`) — skipped wholesale.
+    // (four `Dust.NewDust` draws, no `AddLight`) — its RNG half lives in
+    // [`held_item_dust_draws`].
     if kind == 4952 && !p.petting.is_petting {
         // `:50869-50876` — the Fairy Queen's magic item: the light rides
         // `itemLocation + (8·dir, -10·gravDir)` (gravDir = 1 in the port)
@@ -679,7 +1003,7 @@ pub(crate) fn held_item_lights(
         // holdStyle-6 rest arm or the useStyle-14 use arm),
         // colour (1, .7, .8) × 1.3. W4-g10 FINAL: the `petting.isPetting`
         // gate is LIVE (`:50869` refuses while petting); the `Next(40)`
-        // dust half is skipped.
+        // dust half is in [`held_item_dust_draws`].
         let v = loc + Vec2::new(8.0 * dir, -10.0) + pos;
         emit(v, [1.0 * 1.3, 0.7 * 1.3, 0.8 * 1.3]);
     }
@@ -703,8 +1027,13 @@ pub(crate) fn player_lights(
     let mut out = player_buff_lights(p);
     out.extend(player_accessory_lights(p));
     out.extend(held_item_lights(p, held_kind, held_frame_w, zones, world, params));
-    out.extend(mount_light(p));
+    out.extend(mount_light(p, world));
     out.extend(mount_aim_lights(p));
+    if let Some((x, y, rgb)) = p.hover_light {
+        // `Mount.Hover`'s type 7 tile light (`Mount.cs:3516-3531`), written by
+        // the live `player.rs` hover branch (`flight_section_with_world`).
+        out.push((x, y, rgb));
+    }
     out
 }
 
@@ -719,7 +1048,7 @@ pub(crate) fn player_lights(
 /// `player_name` half is the local character's name (`App.player_name`),
 /// which this feed does not carry, so the non-dev default path is used; the
 /// dev-name easter-egg tints would need the name plumbed in.
-fn mount_light(p: &Player) -> Option<(i32, i32, [f32; 3])> {
+fn mount_light(p: &Player, world: &tr_core::world::World) -> Option<(i32, i32, [f32; 3])> {
     if !p.mount.is_active() {
         return None;
     }
@@ -737,6 +1066,18 @@ fn mount_light(p: &Player) -> Option<(i32, i32, [f32; 3])> {
             ty,
             [row.light_color.0, row.light_color.1, row.light_color.2],
         ));
+    }
+    if kind == 14 {
+        // `Mount.cs:4125-4128` — the Basilisk's deep-underground red light:
+        // `if ((double)mountedPlayer.position.Y > Main.worldSurface * 16.0 +
+        // 160.0) Lighting.AddLight(mountedPlayer.Center, 0.5f, 0.1f, 0.1f);`
+        // The Vector2 overload truncates `(int)(Center.X / 16f)` per axis.
+        if (p.y as f64) > world.world_surface * 16.0 + 160.0 {
+            let bx = (cx / 16.0) as i32;
+            let by = (cy / 16.0) as i32;
+            return Some((bx, by, [0.5, 0.1, 0.1]));
+        }
+        return None;
     }
     if kind == 61 {
         // `:3669-3673` — the Pixie's fairy light: the weapon colour × 0.55.
@@ -977,26 +1318,37 @@ mod tests {
         // `lightColor`; the Pixie (61) adds the fairy light even though its
         // row's `emitsLight` is false. Mounts with neither stay dark.
         let mut p = player();
+        let w = World::new("t".into(), 64, 800);
         p.x = 160.0;
         p.y = 176.0;
-        assert!(mount_light(&p).is_none(), "no mount → no light");
+        assert!(mount_light(&p, &w).is_none(), "no mount → no light");
         p.mount.set_mount(61, false);
-        let light = mount_light(&p).expect("the Pixie lights");
+        let light = mount_light(&p, &w).expect("the Pixie lights");
         assert_eq!((light.0, light.1), (10, 12), "the Center tile");
         assert!(light.2.iter().all(|c| *c > 0.0 && *c <= 0.55));
         // A row without `emitsLight` and not the Pixie stays dark.
         p.mount.set_mount(52, false);
-        assert!(mount_light(&p).is_none());
+        assert!(mount_light(&p, &w).is_none());
         // The Drill (8) keeps its row colour.
         p.mount.set_mount(8, false);
-        assert_eq!(mount_light(&p), Some((10, 12, [0.3, 0.3, 0.4])));
+        assert_eq!(mount_light(&p, &w), Some((10, 12, [0.3, 0.3, 0.4])));
         // `Mount.cs:3664`/`:3671` -> `Center.ToTileCoordinates()`
         // (`Utils.cs:1891-1894`): `(int)v >> 4`. A negative non-multiple of
         // 16 floors on the high bits: Center (-15, -4) -> tile (-1, -1);
         // truncating `(v / 16) as i32` would have given (0, 0).
         p.x = -25.0; // Center.X = -25 + 10 = -15
         p.y = -25.0; // Center.Y = -25 + 21 = -4
-        assert_eq!(mount_light(&p), Some((-1, -1, [0.3, 0.3, 0.4])));
+        assert_eq!(mount_light(&p, &w), Some((-1, -1, [0.3, 0.3, 0.4])));
+        // `Mount.cs:4125-4128` — the Basilisk (14) deep-underground red light
+        // is gated on `position.Y > worldSurface * 16 + 160`.
+        let mut w = World::new("t".into(), 64, 800);
+        w.world_surface = 100.0;
+        p.mount.set_mount(14, false);
+        p.x = 160.0;
+        p.y = 1760.0; // 1760 == 100 * 16 + 160 -> not below
+        assert!(mount_light(&p, &w).is_none());
+        p.y = 1761.0;
+        assert_eq!(mount_light(&p, &w), Some((10, 111, [0.5, 0.1, 0.1])));
     }
 
     #[test]

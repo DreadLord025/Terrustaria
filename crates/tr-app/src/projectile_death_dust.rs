@@ -896,7 +896,7 @@ fn death_bursts(
                 walk -= dir * 8.0;
             }
         }
-        // `:73980-73995` — the 598: the 507 walk shape but the direction is
+        // `:75425-75442` — the 598: the 507 walk shape but the direction is
         // (rotation−π/2).ToRotationVector2(), velocity += dir×2.
         598 => {
             let dir = rotation_vector(s.rot - std::f32::consts::FRAC_PI_2);
@@ -912,7 +912,7 @@ fn death_bursts(
                 walk -= dir * 8.0;
             }
         }
-        // `:73996-74011` — the 971: 6 dust-4 walking from pos+dir×8 back by ×4,
+        // `:75443-75460` — the 971: 6 dust-4 walking from pos+dir×8 back by ×4,
         // color (10,10,10,150), position = (dustPos+Center)/2, velocity += dir
         // then ×0.5, noGravity. dir = (rotation−π/2).ToRotationVector2().
         971 => {
@@ -930,9 +930,9 @@ fn death_bursts(
                 walk -= dir * 4.0;
             }
         }
-        // `:74012-74019` — the 1/81/98/980/1073: 10 dust-7 (no post write).
+        // `:75461-75468` — the 1/81/98/980/1073: 10 dust-7 (no post write).
         1 | 81 | 98 | 980 | 1073 => plain_burst(s, dust, rng, ctx, world, 10, 7, 0.0, 0.0, 0, Color::default(), 1.0, None, false),
-        // `:74020-74028` — the 336/345: 6 dust-196, noGravity + scale = proj.scale.
+        // `:75469-75477` — the 336/345: 6 dust-196, noGravity + scale = proj.scale.
         336 | 345 => {
             for _ in 0..6 {
                 let idx = dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 196, 0.0, 0.0, 0, Color::default(), 1.0);
@@ -941,7 +941,7 @@ fn death_bursts(
                 d.scale = s.scale;
             }
         }
-        // `:74148-74158` — the 344: 8 dust-197 alpha 50, noGravity + vel×0.75
+        // `:75618-75629` — the 344: 8 dust-197 alpha 50, noGravity + vel×0.75
         // (both axes) −= vel×0.025. No explicit draw.
         344 => {
             for _ in 0..8 {
@@ -952,7 +952,7 @@ fn death_bursts(
                 d.velocity -= s.vel * 0.025;
             }
         }
-        // `:74171-74181` — the 349: 3 dust-76, noGravity + noLight + scale 0.7.
+        // `:75643-75653` — the 349: 3 dust-76, noGravity + noLight + scale 0.7.
         349 => {
             for _ in 0..3 {
                 let idx = dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 76, 0.0, 0.0, 0, Color::default(), 1.0);
@@ -962,19 +962,19 @@ fn death_bursts(
                 d.scale = 0.7;
             }
         }
-        // `:74303-74310` — the 184/195: 5 dust-7 (no post write).
+        // `:75785-75792` — the 184/195: 5 dust-7 (no post write).
         184 | 195 => plain_burst(s, dust, rng, ctx, world, 5, 7, 0.0, 0.0, 0, Color::default(), 1.0, None, false),
-        // `:74326-74333` — the 275/276: 5 dust-7 (no post write).
+        // `:75808-75815` — the 275/276: 5 dust-7 (no post write).
         275 | 276 => plain_burst(s, dust, rng, ctx, world, 5, 7, 0.0, 0.0, 0, Color::default(), 1.0, None, false),
-        // `:74384-74393` — the 265: 15 dust-163 alpha 100 scale 1.2, noGravity +
+        // `:75872-75883` — the 265: 15 dust-163 alpha 100 scale 1.2, noGravity +
         // vel×1.2 −= oldVel×0.3. No explicit draw.
         265 => old_vel_kick_burst(s, dust, rng, ctx, world, 15, 163, 100, 1.2, 1.2, 0.3),
-        // `:74394-74403` — the 355: the 265 shape, dust-205.
+        // `:75884-75895` — the 355: the 265 shape, dust-205.
         355 => old_vel_kick_burst(s, dust, rng, ctx, world, 15, 205, 100, 1.2, 1.2, 0.3),
-        // `:74404-74413` — the 304: 3 dust-182 alpha 100 scale 0.8, the same
+        // `:75896-75907` — the 304: 3 dust-182 alpha 100 scale 0.8, the same
         // noGravity/vel×1.2 −= oldVel×0.3 writes.
         304 => old_vel_kick_burst(s, dust, rng, ctx, world, 3, 182, 100, 0.8, 1.2, 0.3),
-        // `:74414-74423` — the 263: 15 dust-92, speed = vel, alpha =
+        // `:75908-75918` — the 263: 15 dust-92, speed = vel, alpha =
         // Next(0,101), scale = 1+Next(40)*0.01, noGravity + vel×2. The alpha +
         // scale draws ride BEFORE the spawn (the C# argument order).
         263 => {
@@ -987,7 +987,7 @@ fn death_bursts(
                 d.velocity *= 2.0;
             }
         }
-        // `:74424-74441` — the 261: 15 dust-148 (Direct, vel×2 then Y−=0.4) THEN
+        // `:75919-75939` — the 261: 15 dust-148 (Direct, vel×2 then Y−=0.4) THEN
         // 3 dust-228 (Direct, vel×2 + noLight + scale×0.8 + Y−=0.3). No draw.
         261 => {
             for _ in 0..15 {
@@ -1019,7 +1019,7 @@ fn death_bursts(
                 d.scale = 1.5;
             }
         }
-        // `:74543-74555` — the 120 FrostArrow: 10 dust-67 at pos−vel, speed =
+        // `:76053-76066` — the 120 FrostArrow: 10 dust-67 at pos−vel, speed =
         // vel, alpha 100; the first 5 noGravity; all vel×0.2. No explicit draw.
         120 => {
             let pos = s.pos - s.vel;
@@ -1330,7 +1330,7 @@ fn death_bursts(
                 d.velocity *= 0.5;
             }
         }
-        // `:73745-73751` — the 408: 15 dust-5 at Center−One×10 box 50×50 speed
+        // `:75166-75173` — the 408: 15 dust-5 at Center−One×10 box 50×50 speed
         // (0,−2), vel /= 2. No explicit draw. (The 584/585/586 gores are the
         // gore lane's, not here.)
         408 => {
@@ -1359,7 +1359,7 @@ fn death_bursts(
                 d.velocity = v50;
             }
         }
-        // `:76471-76503` — the 167 Red Rocket: 400× dust-130 6×6 alpha 100,
+        // `:78145-78181` — the 167 Red Rocket: 400× dust-130 6×6 alpha 100,
         // the ring kick at speed 4/8/12/16 by the <100/<200/<300 bands,
         // damp 0.5, scale 1.3 + noGravity. No explicit draw.
         167 => {
@@ -1372,7 +1372,7 @@ fn death_bursts(
                 d.no_gravity = true;
             }
         }
-        // `:76505-76544` — the 168 Green Rocket: 400× dust-131, speed
+        // `:78182-78225` — the 168 Green Rocket: 400× dust-131, speed
         // 2×(i/100) then 10 (>100) then 13 (>250); the >200 band kicks
         // (×1.25, ×0.75); only i>100 gets scale 1.3 + noGravity. No draw.
         168 => {
@@ -1394,7 +1394,7 @@ fn death_bursts(
                 }
             }
         }
-        // `:76546-76605` — the 169 Blue Rocket star: one NextDouble heading +
+        // `:78226-78293` — the 169 Blue Rocket star: one NextDouble heading +
         // Next(5,9) spokes + Next(12,17) speed + Next(3,7) inner speed, then
         // TWO spoke passes (2 sides × 20 lerp steps each, the second pass at
         // half speed), each step a dust-133 scale 1.3 vel×0.1 noGravity +
@@ -1435,7 +1435,7 @@ fn death_bursts(
                 d.no_gravity = true;
             }
         }
-        // `:76607-76673` — the 170 Yellow Rocket: 400× dust, type/speed by
+        // `:78294-78363` — the 170 Yellow Rocket: 400× dust, type/speed by
         // the >100/>200/>300 bands (133/16, 134/11, 133/8, 134/5), the kick
         // axis-squash alternates ×0.7 per band, damp 0.5; per dust a Next(3)
         // gate ≠0 → scale 1.3 + noGravity. (The i16 400-gate census is
@@ -1460,7 +1460,7 @@ fn death_bursts(
                 }
             }
         }
-        // `:76675-76717` — the 415 Red Firework: NextDouble heading +
+        // `:78364-78413` — the 415 Red Firework: NextDouble heading +
         // Next(5,9) spokes + Next(10,15)×0.66 outer + Next(4,7)/2 inner; the
         // heading rotates EVERY 30th particle (i%30==0, INCLUDING i=0), each
         // a dust-130 vel×0.1 + heading×Lerp(inner,outer,(i%30)/30) scale 1.3
@@ -1493,7 +1493,7 @@ fn death_bursts(
                 d.no_gravity = true;
             }
         }
-        // `:76719-76748` — the 416 Green Firework spiral: NextDouble heading
+        // `:78414-78448` — the 416 Green Firework spiral: NextDouble heading
         // + Next(3,6)×2 spokes + Next(2) sign; every 20th particle rotates
         // the BASE by sign×(τ/spokes) and flips the scale flag, the rest
         // rotate the WORKING vector by (τ/(20×spokes))×sign×3; each a
@@ -1563,7 +1563,7 @@ fn death_bursts(
                 d.no_gravity = true;
             }
         }
-        // `:76804-76855` — the 418 Yellow Firework: NextDouble heading +
+        // `:78505-78570` — the 418 Yellow Firework: NextDouble heading +
         // Next(5,12) spokes + Next(9,14)×0.66 outer + Next(2,4)×0.66 inner;
         // 2 sides × 15 SmoothStep steps per spoke (dust-134 scale 1.3,
         // vel×0.1 noGravity + SmoothStep(spoke,side,t)×SmoothStep(outer,
@@ -1601,7 +1601,7 @@ fn death_bursts(
                 d.no_gravity = true;
             }
         }
-        // `:74817-74826` — the 1024 Sparkle ring: 12× dust-306 (Direct),
+        // `:76345-76355` — the 1024 Sparkle ring: 12× dust-306 (Direct),
         // scale 0.8+NextFloat×1.7 BEFORE the spawn, colour Transparent;
         // velocity = SafeNormalize(vel,Zero).RotatedBy(τ×i/12)×8×(0.1+
         // NextFloat×1.2) AFTER, colour Lerp(White,(140,234,180),i/10),
@@ -1619,24 +1619,24 @@ fn death_bursts(
                 d.no_gravity = true;
             }
         }
-        // `:71490-71520` — the 873 Prismatic Bolt ring: 20× dust-267
+        // `:72716-72748` — the 873 Prismatic Bolt ring: 20× dust-267
         // NewDustPerfect at Center, fadeIn 1/noGravity/alpha 100, colour
         // Lerp(AI_171_GetColor, White, NextFloat×0.4); the spoke heading
         // starts at vel.ToRotation() and climbs τ/20 per dust; i%4==0 →
         // vel = heading×3.2 scale 2.3, i%2==0 → ×1.8/1.9, else ×1/1.6;
         // vel += baseVel×NextFloat×0.5. Two explicit floats per dust.
-        // AI_171_GetColor (`:45560-45567`): the enrage gate reads
-        // ShouldEmpressBeEnraged — non-remix = Main.dayTime; the remix arm
-        // scans for a live 636, and the port has NO live Empress (the
-        // npc_ai_empress wiring remainder), so the scan finds none and the
-        // sticky latch stays false → NOT enraged (recorded). Enraged:
-        // Lerp(White, OurFavoriteColor, GetLerpValue(0,60,(int)time)) ×
-        // Opacity; else hslToRgb((ai[1]+0.5)%1, 1, 0.5) × Opacity.
+        // AI_171_GetColor (`Projectile.cs:46375-46383`): the enrage gate reads
+        // ShouldEmpressBeEnraged (`NPC.cs:46486-46512`) — non-remix =
+        // Main.dayTime; the remix arm is the sticky empressRageMode latch
+        // (set while a live 636 sits above worldSurface*16), which the port's
+        // ai_120 adapter maintains on `world.empress_rage_mode` from the same
+        // gate. Enraged: Lerp(White, OurFavoriteColor, GetLerpValue(0,60,
+        // (int)time)) × Opacity; else hslToRgb((ai[1]+0.5)%1, 1, 0.5) × Opacity.
         873 => {
             let tau = std::f32::consts::PI * 2.0;
             let opacity = 1.0 - s.alpha as f32 / 255.0;
             let remix = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
-            let enraged = !remix && world.day_time;
+            let enraged = if remix { world.empress_rage_mode } else { world.day_time };
             let base_color = if enraged {
                 let t = crate::projectile::get_lerp_value(0.0, 60.0, world.time as i32 as f32);
                 let c = lerp_color(Color::WHITE, Color::new(255, 231, 69, 255), t);
@@ -1671,7 +1671,7 @@ fn death_bursts(
                 d.velocity += s.vel * rng.next_float() * 0.5;
             }
         }
-        // `:72503-72541` — the 659 Spirit Flame ring (gated ai[0] >= 0):
+        // `:73815-73856` — the 659 Spirit Flame ring (gated ai[0] >= 0):
         // resize to 80×80 centred (the dust reads the resized box), 30×
         // dust-27 scale 2+NextFloat×0.5 noGravity; the first 15 are the
         // RING (fadeIn 1.5+NextFloat×0.5, position=Center, vel =
@@ -1715,7 +1715,7 @@ fn death_bursts(
                 }
             }
         }
-        // `:71524-71549` — the 1012 First Fractal: 40×, each a UnitY.
+        // `:72751-72780` — the 1012 First Fractal: 40×, each a UnitY.
         // RotatedBy(i×τ)×(2+NextFloat×0.5) + vel×NextFloat spoke; a Next(3)
         // gate: 0 → dust-284 (Direct) colour Next(3){(226,116,56),(243,175,
         // 93),(254,210,146)}, position pos+NextVector2Circular(18,18)×scale,
@@ -1748,7 +1748,7 @@ fn death_bursts(
                 }
             }
         }
-        // `:71551-71558` — the 920 Queen Slime gel: 6× dust-4, position
+        // `:72781-72789` — the 920 Queen Slime gel: 6× dust-4, position
         // pos + Size×NextVector2Square(0,1) box 4×4, vel = UnitY.RotatedBy
         // (i×τ + NextFloat×τ×0.5)×(2+NextFloat×0.5), alpha 80 colour
         // (78,136,255,150) scale 1.5, noGravity.
@@ -1756,7 +1756,7 @@ fn death_bursts(
             let tau = std::f32::consts::PI * 2.0;
             let size = Vec2::new(s.w as f32, s.h as f32);
             for i in 0..6 {
-                // `:71555-71556` — angle, speed, THEN the square jitter.
+                // `:72785-72786` — angle, speed, THEN the square jitter.
                 let angle = i as f32 * tau + rng.next_float() * tau * 0.5;
                 let speed = 2.0 + rng.next_float() * 0.5;
                 let jitter = next_vector2_square(rng, 0.0, 1.0);
@@ -1766,13 +1766,13 @@ fn death_bursts(
                 dust.slot_mut(idx).no_gravity = true;
             }
         }
-        // `:71560-71567` — the 921: 12× dust-243 box 6×6, the 920 shape at
+        // `:72790-72798` — the 921: 12× dust-243 box 6×6, the 920 shape at
         // speed 3+NextFloat×0.5, alpha 80 default colour scale 1.5.
         921 => {
             let tau = std::f32::consts::PI * 2.0;
             let size = Vec2::new(s.w as f32, s.h as f32);
             for i in 0..12 {
-                // `:71564-71565` — angle, speed, THEN the square jitter.
+                // `:72794-72795` — angle, speed, THEN the square jitter.
                 let angle = i as f32 * tau + rng.next_float() * tau * 0.5;
                 let speed = 3.0 + rng.next_float() * 0.5;
                 let jitter = next_vector2_square(rng, 0.0, 1.0);
@@ -1782,7 +1782,7 @@ fn death_bursts(
                 dust.slot_mut(idx).no_gravity = true;
             }
         }
-        // `:71569-71576` — the 926: 22× dust-31 at pos−(8,8) box (w+16)×
+        // `:72799-72807` — the 926: 22× dust-31 at pos−(8,8) box (w+16)×
         // (h+16), the 921 spoke shape, alpha 40 QueenSlime_GetDustColor
         // (TWO NextFloat) scale 1.5, noGravity.
         926 => {
@@ -1797,7 +1797,7 @@ fn death_bursts(
                 dust.slot_mut(idx).no_gravity = true;
             }
         }
-        // `:71578-71585` — the 937: 12× dust-31, the 926 shape.
+        // `:72808-72816` — the 937: 12× dust-31, the 926 shape.
         937 => {
             let tau = std::f32::consts::PI * 2.0;
             let pos = s.pos - Vec2::splat(8.0);
@@ -1810,7 +1810,7 @@ fn death_bursts(
                 dust.slot_mut(idx).no_gravity = true;
             }
         }
-        // `:71587-71596` — the 818 Stellar Tune: TWO f32-step rings
+        // `:72817-72827` — the 818 Stellar Tune: TWO f32-step rings
         // (num += 0.34, 3 iterations each), dust-278 NewDustPerfect at
         // pos + Size×NextVector2Square(0,1), vel = UnitY.RotatedBy(num×τ +
         // NextFloat×τ×0.5)×(2+NextFloat×0.5) [ring 1] / (1+NextFloat×0.5)
@@ -1845,7 +1845,7 @@ fn death_bursts(
                 num += 0.34;
             }
         }
-        // `:71598-71611` — the 856 Sparkle Guitar: 6× dust-58 alpha 150
+        // `:72828-72860` — the 856 Sparkle Guitar: 6× dust-58 alpha 150
         // scale 0.8; then TWO f32-step rings (num += 0.34) of dust-278
         // NewDustPerfect at Center, vel = UnitY.RotatedBy(num×τ + NextFloat×
         // τ×0.5)×(4+NextFloat×2) [ring 1] / (2+NextFloat×1) [ring 2], alpha
@@ -1879,7 +1879,7 @@ fn death_bursts(
                 num += 0.34;
             }
         }
-        // `:75125-75139` — the 728 Star Veil: 7× dust-58 speed vel×0.1
+        // `:76672-76695` — the 728 Star Veil: 7× dust-58 speed vel×0.1
         // alpha 150 scale 0.8; then a f32-step ring (num += 0.125, 8 iters)
         // of dust-278 NewDustPerfect at Center, vel = UnitY.RotatedBy(num×τ
         // + NextFloat×0.5)×(4+NextFloat×4), alpha 150 CornflowerBlue,
@@ -1950,7 +1950,7 @@ fn death_bursts(
                 }
             }
         }
-        // `:71652-71679` — the 710 DD2 ballista explosion: resize 40×40
+        // `:72882-72911` — the 710 DD2 ballista explosion: resize 40×40
         // centred (position=Center OLD box, then Center=position NEW box —
         // the centre stays), ai[1]=-1 + Damage stay unported state. 2×
         // dust-31 alpha 100 scale 1.5 scatter UnitY.RotatedByRandom(π)×
@@ -1984,7 +1984,7 @@ fn death_bursts(
                 d.velocity *= 2.0;
             }
         }
-        // `:71780-71799` — the 662/685 DD2 flame trail: dir =
+        // `:73029-73050` — the 662/685 DD2 flame trail: dir =
         // oldVelocity.SafeNormalize(Zero), walk from pos+dir×16; 16 steps,
         // each a Next(2) coin — 0 skips the dust (the walk STILL steps back
         // 8); else dust-11 Direct, position = (own pos + Center)/2, vel +=
@@ -2007,7 +2007,7 @@ fn death_bursts(
                 walk -= dir * 8.0;
             }
         }
-        // `:71800-71820` — the 680: the 662 trail + one dust-11 Direct at
+        // `:73051-73073` — the 680: the 662 trail + one dust-11 Direct at
         // pos, alpha 0 Red scale 1.6 noGravity.
         680 => {
             let dir = safe_normalize(s.old_vel);
@@ -2034,7 +2034,7 @@ fn death_bursts(
         // resize + Damage stay unported state, the trailing gore loop is
         // g16's (`dd2_explosion_gores`, all four kinds — no census here).
         664 | 666 | 668 | 706 => dd2_explosion_dust(s, dust, rng, ctx, world),
-        // `:71952-71966` — the 669 DD2 flameburst: 12× dust-4 Direct at
+        // `:73219-73257` — the 669 DD2 flameburst: 12× dust-4 Direct at
         // Center−(15,15) box 30×30 alpha 100 (255,255,255,110) scale 1.1
         // vel×1.5; then 80 PAIRS: dust-4 alpha 50 (245,200,30,155) scale
         // 1.2 noGravity vel×=Next(10,71)×0.1, then scale 0.8 (gravity ON)
@@ -2078,7 +2078,7 @@ fn death_bursts(
                 }
             }
         }
-        // `:72146-72154` — the 614: 10× dust-229 at pos box w×h defaults,
+        // `:73431-73440` — the 614: 10× dust-229 at pos box w×h defaults,
         // noGravity vel×3.
         614 => {
             for _ in 0..10 {
@@ -2088,7 +2088,7 @@ fn death_bursts(
                 d.velocity *= 3.0;
             }
         }
-        // `:71995-72050` — the 634/635 lunar flare: resize 50×50 centred,
+        // `:73267-73329` — the 634/635 lunar flare: resize 50×50 centred,
         // kick = (rot−π/2).ToRotationVector2()×|vel|×MaxUpdates (635: ×0.5).
         // 40 PAIRS: a SelectRandom type (634: 242/73/72/71/255, 635:
         // 242/59/88 — the head ALSO rolls one, consumed before the resize)
@@ -2138,7 +2138,7 @@ fn death_bursts(
                 d.velocity += kick * (0.6 + 0.6 * rng.next_float());
             }
         }
-        // `:72094-72125` — the 645: flag8 = SolidTile(pos/16); 4× dust-31
+        // `:73373-73407` — the 645: flag8 = SolidTile(pos/16); 4× dust-31
         // alpha 100 scale 1.5; 4 PAIRS dust-229 (alpha 0 scale 2.5 noGravity
         // vel×3, then alpha 100 scale 1.5 vel×2 noGravity), flag8 → noLight
         // on both; then ONE gore (draws-only census, no scatter/lift).
@@ -2166,7 +2166,7 @@ fn death_bursts(
             // MERGER DROP (346 s2c hunk 19): the 645 gore is g16's kill645_gore
             // (gore_death_arms) - live body carries the draws.
         }
-        // `:72226-72277` — the 661 nebula blaze explosion: resize 160×160
+        // `:73517-73576` — the 661 nebula blaze explosion: resize 160×160
         // centred; the spawn box is Center−(20,20) 40×40 (NOT the resized
         // box), the scatter radius num185/2 = 20. 4× dust-240 alpha 100
         // scale 1.5 Y-scatter (gravity ON); 20 PAIRS dust-62 (alpha 200
@@ -2220,7 +2220,7 @@ fn death_bursts(
                 d.velocity += dir * 3.0;
             }
         }
-        // `:72278-72326` — the 617 nebula arcanum explosion: resize 176×176
+        // `:73577-73677` — the 617 nebula arcanum explosion: resize 176×176
         // centred; 4× dust-240 alpha 100 scale 1.5 Y-scatter÷2 (gravity ON);
         // 30 PAIRS dust-62 alpha 200 scale 3.7 noGravity vel×3 + dust-90
         // alpha 100 scale 1.5 vel×2 noGravity fadeIn 1 Crimson×0.5; 10×
@@ -2286,7 +2286,7 @@ fn death_bursts(
                 let _ = rng.next_range(-10, 11); // velocity Y kick
             }
         }
-        // `:72394-72417` — the 620/618 nebula spark: 10× dust-(int)ai[0]
+        // `:73699-73724` — the 620/618 nebula spark: 10× dust-(int)ai[0]
         // speed vel×0.1 scale 0.5, the crystal-spark Next(3) gate (0 →
         // fadeIn 0.75+Next(-10,11)×0.01, scale 0.25+×0.005, type++; else
         // scale 1+×0.01), noGravity vel×1.25 −= oldVel/10. The 618's
@@ -2296,13 +2296,13 @@ fn death_bursts(
             let dust_type = if s.kind == 618 { 86 } else { s.ai0 as i32 };
             crystal_spark_burst(s, dust, rng, ctx, world, 10, dust_type, 0.75, 0.25, 0.005, 1.0, 0.01, 1.25, true);
         }
-        // `:72418-72437` — the 619: 20× the 620 shape at fadeIn 1.1 / scale
+        // `:73725-73762` — the 619: 20× the 620 shape at fadeIn 1.1 / scale
         // 0.35+×0.01 / big 1.2 / vel×2.5. The owner-gated 620 spawn burst
         // (`:72438-72452`) stays unported state (the spawn lane's draws).
         619 => {
             crystal_spark_burst(s, dust, rng, ctx, world, 20, s.ai0 as i32, 1.1, 0.35, 0.01, 1.2, 0.01, 2.5, true);
         }
-        // `:72454-72469` — the 601 portal: colour GetPortalColor(owner,
+        // `:73763-73779` — the 601 portal: colour GetPortalColor(owner,
         // (int)ai[0]) with A=255 (single-player: portal!=0 → hsl(0.52,1,0.6)
         // else hsl(0.12,1,0.5)); 6× dust-263 NewDust at Center 0×0 defaults,
         // per dust the kick UnitY.RotatedByRandom(τ)×(3×NextFloat) BEFORE
@@ -2325,7 +2325,7 @@ fn death_bursts(
                 d.no_gravity = true;
             }
         }
-        // `:72470-72502` — the 596: resize 60×60 centred (the expert damage
+        // `:73780-73814` — the 596: resize 60×60 centred (the expert damage
         // 22 vs 30 + Damage stay unported state); 4× dust-31 alpha 100
         // scale 1.5 Y-scatter÷2 (gravity ON); 20× dust-27 alpha 0 scale 2.5
         // Y-scatter÷2 noGravity vel×2; 10× dust-31 alpha 0 scale 1.5
@@ -2350,7 +2350,7 @@ fn death_bursts(
                 d.velocity *= 2.0;
             }
         }
-        // `:72565-72598` — the 539: resize 80×80 centred; 4× dust-31 alpha
+        // `:73881-73917` — the 539: resize 80×80 centred; 4× dust-31 alpha
         // 100 scale 1.5 Y-scatter÷2 (gravity ON); 20× dust-176 alpha 200
         // scale 3.7 Y-scatter÷2 noGravity vel×3; 20× dust-180 alpha 0 scale
         // 2.7 X-scatter÷2 noGravity vel×3; 10× dust-31 alpha 0 scale 1.5
@@ -2381,7 +2381,7 @@ fn death_bursts(
                 d.velocity *= 3.0;
             }
         }
-        // `:72599-72613` — the 585: 20 PAIRS dust-26 at pos alpha 100
+        // `:73918-73935` — the 585: 20 PAIRS dust-26 at pos alpha 100
         // defaults noGravity vel×1.2 scale 1.3 −= oldVel×0.3, then dust-27
         // at pos+(4,4) box (w−8)×(h−8) alpha 100 scale 2 noGravity vel×3.
         585 => {
@@ -2398,7 +2398,7 @@ fn death_bursts(
                 d.velocity *= 3.0;
             }
         }
-        // `:72614-72640` — the 590 shadowflame: 10× dust-165 (ai[2]==1 →
+        // `:73936-73966` — the 590 shadowflame: 10× dust-165 (ai[2]==1 →
         // 31) alpha 50 scale 1.5 vel×2 noGravity; then ONE NextFloat scale
         // 0.6+×0.4 shared by THREE gores 375/376/377 (ai[2]==1 → 61/62/63)
         // at pos Zero vel — draws-only census: the kicks Next(10,31) Y then
@@ -2418,7 +2418,7 @@ fn death_bursts(
                 let _ = rng.next_range(-20, 21);
             }
         }
-        // `:72641-72667` — the 587: colour hslToRgb(ai[1],1,0.5) A=200 (the
+        // `:73967-73996` — the 587: colour hslToRgb(ai[1],1,0.5) A=200 (the
         // NPC slime-tint scan is unported state, no draws); 10 PAIRS dust-76
         // at pos alpha 0 colour defaults noGravity vel×1.2 scale 0.9 −=
         // oldVel×0.3, then dust-76 at pos+(4,4) box (w−8)×(h−8) alpha 0
@@ -2439,7 +2439,7 @@ fn death_bursts(
                 d.velocity *= 2.0;
             }
         }
-        // `:72737-72771` — the 676: 120× SelectRandom(4,256) dust alpha 100
+        // `:74072-74117` — the 676: 120× SelectRandom(4,256) dust alpha 100
         // defaults, scale 0.8+NextFloat×0.6 fadeIn 0.5 vel×4.5 noLight;
         // vel.Y>0 → vel×=−0.5; type 4 → colour (80,170,40,120). Then 50
         // gore-Direct rows (10×1024 + 10×1025 + 10×1026 at Lerp(−5,5,
@@ -2475,9 +2475,9 @@ fn death_bursts(
                 let _ = rng.next_range(-20, 21);
             }
         }
-        // `:72849-72873` — the 405 chlorophyte ring: 20× at r=10.
+        // `:74201-74225` — the 405 chlorophyte ring: 20× at r=10.
         405 => chlorophyte_ring(s, dust, rng, ctx, world, 20, 10.0),
-        // `:72874-72918` — the 501: the box inflates +20 each side (pos−20,
+        // `:74226-74273` — the 501: the box inflates +20 each side (pos−20,
         // w/h+40) BEFORE the dust; 20× dust-188 alpha 100 scale 1.5 vel×0.5
         // (gravity ON); then 5 gores at pos+(Next(w),Next(h)) type
         // Next(435,438) — draws-only census (the X/Y position rolls, the
@@ -2499,13 +2499,13 @@ fn death_bursts(
                 let _ = rng.next_range(-20, 21);
             }
         }
-        // `:72919-72943` — the 410: the 405 ring at count 10, r =
+        // `:74274-74298` — the 410: the 405 ring at count 10, r =
         // (int)(10×ai[1]).
         410 => {
             let r = (10.0 * s.ai1) as i32 as f32;
             chlorophyte_ring(s, dust, rng, ctx, world, 10, r);
         }
-        // `:72987-73013` — the 452: Resize(144,144) centred; 4× dust-31
+        // `:74342-74371` — the 452: Resize(144,144) centred; 4× dust-31
         // alpha 100 scale 1.5 (NO scatter, gravity ON); 40 PAIRS dust-229
         // (alpha 0 scale 2.5 noGravity vel×3, then alpha 100 scale 1.5
         // vel×2 noGravity); ONE gore census; the Resize(30,30) + Damage
@@ -2529,7 +2529,7 @@ fn death_bursts(
             // MERGER DROP (346 s2c hunk 21): the 452 gore is g16's kill_row_gores
             // - live body carries the draws; d78's EVP half stays (s2a).
         }
-        // `:73014-73045` — the 454: resize 208×208 centred; 7× dust-31
+        // `:74372-74406` — the 454: resize 208×208 centred; 7× dust-31
         // alpha 100 scale 1.5 (gravity ON) + 60 PAIRS dust-229 (alpha 0
         // scale 2.5 / alpha 100 scale 1.5, both vel×1 noGravity), each
         // position = Center + (w/2,0).RotatedBy(τ×NextDouble)×NextDouble
@@ -2556,7 +2556,7 @@ fn death_bursts(
             // MERGER DROP (346 s2c hunk 21): the 454 gores are g16's kill_row_gores
             // - live body carries the draws; d78's EVP half stays (s2a).
         }
-        // `:73046-73092` — the 467: resize 176×176 centred; 4× dust-31
+        // `:74407-74458` — the 467: resize 176×176 centred; 4× dust-31
         // alpha 100 scale 1.5 Y-scatter÷2 (gravity ON); 30 PAIRS dust-6
         // (alpha 200 scale 3.7 noGravity vel×3, then alpha 100 scale 1.5
         // vel×2 noGravity fadeIn 2.5); 10× dust-6 alpha 0 scale 2.7
@@ -2594,7 +2594,7 @@ fn death_bursts(
             }
             gore_census(rng, 2, true, false);
         }
-        // `:73093-73139` — the 468: the 467 shape at 20 pairs of dust-27
+        // `:74459-74510` — the 468: the 467 shape at 20 pairs of dust-27
         // (fadeIn 2.5 mid) + 10 dust-27 X + 10 dust-31 X.
         468 => {
             let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
@@ -2628,7 +2628,7 @@ fn death_bursts(
             }
             gore_census(rng, 2, true, false);
         }
-        // `:73140-73148` — the 485: 15× dust-6 defaults noGravity, vel −=
+        // `:74511-74520` — the 485: 15× dust-6 defaults noGravity, vel −=
         // oldVel×Next(20,60)×0.01 (one range draw per dust AFTER the spawn).
         485 => {
             for _ in 0..15 {
@@ -2638,7 +2638,7 @@ fn death_bursts(
                 d.velocity -= s.old_vel * (rng.next_range(20, 60) as f32 * 0.01);
             }
         }
-        // `:73149-73158` — the 484: 5× dust-78 defaults noGravity, vel −=
+        // `:74521-74531` — the 484: 5× dust-78 defaults noGravity, vel −=
         // oldVel/5, scale 0.85.
         484 => {
             for _ in 0..5 {
@@ -2649,7 +2649,7 @@ fn death_bursts(
                 d.scale = 0.85;
             }
         }
-        // `:73159-73256` — the 483: the owner-gated 484 homing-spawn burst
+        // `:74532-74639` — the 483: the owner-gated 484 homing-spawn burst
         // (`:73162-73221`, the NPC scan + shuffle draws) stays unported
         // state — the spawn lane owns those draws. The dust: 20× dust-78
         // defaults noGravity vel×4; 7× dust-31 alpha 100 scale 1.5 vel×0.9

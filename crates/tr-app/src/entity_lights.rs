@@ -101,6 +101,13 @@ impl EntityLights {
         &self.previous
     }
 
+    /// `LightingEngine.Clear`'s per-frame list clear (`LightingEngine.cs:63-65`,
+    /// the `Lighting.Clear` arm `BlackFadeCameraTeleport` runs, `Main.cs:64269`).
+    pub(crate) fn clear(&mut self) {
+        self.current.clear();
+        self.previous.clear();
+    }
+
     /// `Utils.Swap` + `Clear` + the `_perFrameLightSwapUpdateCount` stamp
     /// (`LightingEngine.cs:229-236`).
     pub(crate) fn end_frame(&mut self) {

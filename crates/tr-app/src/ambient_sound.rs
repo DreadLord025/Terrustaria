@@ -542,42 +542,57 @@ pub fn critter_legacy_voice(
         // Case 29 (`:1008-1047`): the Style argument IS the slot; the
         // per-style volume arms, the playing guard returns null BEFORE the
         // pitch draw (`:1038-1041`), one `Next(-10, 11)` pitch (`:1045`).
-        // The moan arms only name styles 6/7/8 (×1.0); the full switch is
-        // ported for the later waves' callers.
         29 => {
-            let mut mult = 1.0f32;
-            let s = style as i32;
-            if (24..=87).contains(&s) {
-                mult *= 0.5;
-            }
-            if (88..=91).contains(&s) {
-                mult *= 0.7;
-            }
-            if (93..=99).contains(&s) {
-                mult *= 0.4;
-            }
-            if s == 92 {
-                mult *= 0.5;
-            }
-            if s == 103 {
-                mult *= 0.4;
-            }
-            if s == 104 {
-                mult *= 0.55;
-            }
-            if s == 100 || s == 101 {
-                mult *= 0.25;
-            }
-            if s == 102 {
-                mult *= 0.4;
-            }
             let slot = style as usize;
             if is_playing(slot) {
                 return None;
             }
-            Some(voice(slot, mult, roll(-10, 11)))
+            Some(critter_case29_voice(style, roll(-10, 11)))
         }
         _ => None,
+    }
+}
+
+/// Case 29's per-style `num2` volume multiplier (`LegacySoundPlayer.cs:1008-1040`).
+pub fn critter_case29_volume_mult(style: i32) -> f32 {
+    let mut mult = 1.0f32;
+    let s = style;
+    if (24..=87).contains(&s) {
+        mult *= 0.5;
+    }
+    if (88..=91).contains(&s) {
+        mult *= 0.7;
+    }
+    if (93..=99).contains(&s) {
+        mult *= 0.4;
+    }
+    if s == 92 {
+        mult *= 0.5;
+    }
+    if s == 103 {
+        mult *= 0.4;
+    }
+    if s == 104 {
+        mult *= 0.55;
+    }
+    if s == 100 || s == 101 {
+        mult *= 0.25;
+    }
+    if s == 102 {
+        mult *= 0.4;
+    }
+    mult
+}
+
+/// Case 29's voice for a caller that already drew the `Next(-10, 11)` pitch
+/// (`LegacySoundPlayer.cs:1041-1048`): no RNG here.
+pub fn critter_case29_voice(style: u32, pitch: i32) -> CritterVoice {
+    let slot = style as usize;
+    CritterVoice {
+        slot,
+        asset: zombie_asset(slot),
+        volume_mult: critter_case29_volume_mult(style as i32),
+        pitch: pitch as f32 * 0.01,
     }
 }
 

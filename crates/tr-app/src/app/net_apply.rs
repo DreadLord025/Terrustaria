@@ -3364,4 +3364,154 @@ mod tests {
             "KillWall fail: cue then the three dust draws on the global stream, no drop draws"
         );
     }
+
+    /// c2481 — the client `17` kind-15 handler runs the
+    /// `Minecart.FrameTrack(pound: true)` fail tail when the switch cycles
+    /// (`(pound & flag4) && !mute` → `WorldGen.KillTile(i, j, fail: true)`):
+    /// the 314 Item52 cue, the 3 fail dusts, the wake and the 3x3 track refit
+    /// on the bare global stream.
+    #[test]
+    fn c2481_kind15_frame_track_fail_tail_plays_the_cue_and_dust() {
+        let mut app = flow_app(None, vec![], vec![]);
+        for x in [4, 3] {
+            let idx = app.world.index(x, 3);
+            app.world.tiles[idx] = tr_core::Tile {
+                kind: 314,
+                frame_x: 1,
+                frame_y: -1,
+                ..Default::default()
+            };
+            app.world.tiles[idx].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let rng_before = app.rngs.global().peek();
+        let played_before = app.audio.played_count();
+        let dust_before = app.dust.slots().iter().filter(|d| d.active).count();
+        client_tile_edit(
+            &mut app,
+            net::TileEdit {
+                kind: 15,
+                x: 4,
+                y: 3,
+                value: 0,
+                style: 0,
+            },
+        );
+        assert!(
+            app.world
+                .tile(4, 3)
+                .is_some_and(|t| t.active() && t.kind == 314),
+            "KillTile(fail: true) never removes the track"
+        );
+        assert_eq!(
+            app.world.tile(4, 3).map(|t| t.frame_x),
+            Some(3),
+            "the pound cycled the dead-end bumper"
+        );
+        assert!(
+            app.audio.played_count() > played_before,
+            "the 314 Item52 cue played"
+        );
+        assert_eq!(
+            app.dust.slots().iter().filter(|d| d.active).count(),
+            dust_before + 3,
+            "KillTile_GetTileDustAmount(fail: true) = 3 for 314"
+        );
+        assert_ne!(app.rngs.global().peek(), rng_before, "global stream advanced");
+    }
+
+    /// c2488 — `19` action 0 (`WorldGen.OpenDoor`) kills the cut / 165 / drip
+    /// tiles in the opening column with a full `KillTile(num7, l)`
+    /// (`WorldGen.cs:38125-38132`) BEFORE the door `PlaySound(8)` (`:38143`):
+    /// the client replays their cue + dust on the bare global stream.
+    #[test]
+    fn c2488_open_door_replays_the_cut_kill_cue_and_dust() {
+        let mut app = flow_app(None, vec![], vec![]);
+        // Closed door 1x3 at column 4 rows 3..5 (frameY 0/18/36, frameX 0).
+        for (row, fy) in [(3i32, 0i16), (4, 18), (5, 36)] {
+            let idx = app.world.index(4, row);
+            app.world.tiles[idx] = tr_core::Tile {
+                kind: 10,
+                frame_x: 0,
+                frame_y: fy,
+                ..Default::default()
+            };
+            app.world.tiles[idx].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        // A cut plant (3) in the opening column (5, 3).
+        let cut = app.world.index(5, 3);
+        app.world.tiles[cut] = tr_core::Tile {
+            kind: 3,
+            ..Default::default()
+        };
+        app.world.tiles[cut].flags |= tr_core::tile::FLAG_ACTIVE;
+        let rng_before = app.rngs.global().peek();
+        let played_before = app.audio.played_count();
+        let dust_before = app.dust.slots().iter().filter(|d| d.active).count();
+        client_door_toggle(
+            &mut app,
+            net::DoorToggle {
+                action: 0,
+                x: 4,
+                y: 3,
+                direction: 1,
+            },
+        );
+        assert_eq!(
+            app.world.tile(4, 3).map(|t| t.kind),
+            Some(11),
+            "the door opened"
+        );
+        assert_eq!(
+            app.world.tile(5, 3).map(|t| t.kind),
+            Some(11),
+            "the cut tile at the opening column died and the leaf was written"
+        );
+        assert!(
+            app.audio.played_count() >= played_before + 2,
+            "the cut kill cue and the door Sound 8 both played"
+        );
+        assert_eq!(
+            app.dust.slots().iter().filter(|d| d.active).count(),
+            dust_before + 10,
+            "the kind-3 KillTile dust loop ran (fail: false -> 10)"
+        );
+        assert_ne!(app.rngs.global().peek(), rng_before, "global stream advanced");
+    }
+
+    /// c2494/c2497 — `client_chest_updates` plays Sound 0 from the message
+    /// handler (`MessageBuffer.cs:2207`/`:2216`), which runs outside every
+    /// `SwapRandom`: the Dig draws ride the bare global stream, never
+    /// `UpdatePlayers`.
+    #[test]
+    fn c2494_client_chest_place_cue_draws_on_the_global_stream() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let global_before = app.rngs.global().peek();
+        let update_before = app.rngs.stream(crate::app::RngKey::UpdatePlayers).peek();
+        let played_before = app.audio.played_count();
+        client_chest_updates(
+            &mut app,
+            net::ChestUpdates {
+                action: 0,
+                x: 4,
+                y: 3,
+                style: 0,
+                chest: 0,
+            },
+        );
+        assert_eq!(
+            app.audio.played_count(),
+            played_before + 1,
+            "Sound 0 plays once on the chest placement"
+        );
+        assert_ne!(
+            app.rngs.global().peek(),
+            global_before,
+            "the Dig Next(3)+Next(-10,11) draws ride the global stream"
+        );
+        assert_eq!(
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers).peek(),
+            update_before,
+            "the UpdatePlayers stream is untouched"
+        );
+    }
 }

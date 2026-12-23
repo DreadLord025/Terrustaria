@@ -1414,6 +1414,16 @@ pub struct Projectile {
     /// the bee-swarm death hook already reads). Every other arm keeps
     /// the stock ZERO until its consumer lands.
     pub old_velocity: Vec2,
+    /// `Projectile.Update`'s `Vector2 wetVelocity = velocity;`
+    /// (`Projectile.cs:16775`, captured BEFORE `AI()` at `:16785`): the
+    /// pre-AI velocity the wet `UpdatePosition` integrates
+    /// (`:20460-20463`) and that `HandleMovement`'s gates never overwrite
+    /// (the `:17490` free-move gate, the `:17604` latch gate, the `:17606`
+    /// aiStyle-10 arm). The pool sub-step loop stamps it beside
+    /// `old_velocity`; `None` = not stamped (a direct helper/unit-test call
+    /// that bypassed the loop) → [`crate::projectile_wet`] falls back to the
+    /// post-AI `p.vel`.
+    pub wet_capture: Option<Vec2>,
     /// `Projectile.reflected` (`Projectile.cs:361`, reset `:780`): set by
     /// `NPC.ReflectProjectile` (`NPC.cs:67297`). The 676 damage arm and
     /// `Damage_EVP`'s `!reflected` term (`:14842`) read it.
@@ -1701,6 +1711,13 @@ pub struct Projectile {
     /// `pending_proj_tracked` on the same tick (the `wants_sound` intent
     /// pattern). `None` for every slot that queued nothing this sub-step.
     pub(crate) wants_tracked: Option<ProjTrackedCue>,
+    /// `PortalHelper.TryPlacingPortal` (`PortalHelper.cs:216-246`): the 601
+    /// portal bolt parks `(position, lastVelocity)` here on its blocked last
+    /// step (`Projectile.cs:18113-18116`); the pool runs the tile search and
+    /// `AddPortal` for the local owner on the same sub-step (the
+    /// `wants_sound` intent pattern — the arm cannot borrow the pool).
+    /// `None` for every other slot.
+    pub(crate) wants_portal_place: Option<([f32; 2], [f32; 2])>,
     /// W4-d80 — the bomb-fuse loop's live flag (the `ProjectileAudioTracker`
     /// condition fold, research/64): `Some(Arc<AtomicBool>)` while the fuse
     /// loop plays, `None` otherwise. The tracked play's `LoopedPlayCondition`
@@ -1889,6 +1906,7 @@ impl Default for Projectile {
     fn default() -> Self {
         Self {
             old_velocity: Vec2::ZERO,
+            wet_capture: None,
             reflected: false,
             active: false,
             kind: 0,
@@ -1984,6 +2002,7 @@ impl Default for Projectile {
             sound_delay: 0,
             player_immune: [0; 255],
             wants_sound: None,
+            wants_portal_place: None,
             wants_sound_extra: None,
             wants_ai_light: None,
             wants_ai_lights: Vec::new(),
@@ -1999,6 +2018,7 @@ impl Default for Projectile {
             wants_boulder_switches: Vec::new(),
             wants_scutlix_beams: Vec::new(),
             wet: false,
+            wet_latch: false,
             lava_wet: false,
             honey_wet: false,
             shimmer_wet: false,
@@ -6847,6 +6867,8 @@ impl Projectile {
     /// pass stream in C# order; the dust bodies stay the no-dust-layer skip.
     /// `localAI[0]` still advances on the 297 so the burst gate stays
     /// observable.
+    /// Dust-free test wrapper (the pre-wiring signature).
+    #[cfg(test)]
     fn ai_spectre_shot(
         &mut self,
         world: &World,
@@ -6854,6 +6876,28 @@ impl Projectile {
         owner: Option<(f32, f32)>,
         player: Option<&crate::player::Player>,
         rng: &mut dyn DropRng,
+    ) {
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(world.width as f32 * TILE_PX, world.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        };
+        self.ai_spectre_shot_wired(world, npcs, owner, player, rng, &mut dust, &ctx);
+    }
+
+    fn ai_spectre_shot_wired(
+        &mut self,
+        world: &World,
+        npcs: &[Npc],
+        owner: Option<(f32, f32)>,
+        player: Option<&crate::player::Player>,
+        rng: &mut dyn DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
     ) {
         let _ = owner;
         if self.kind != LOST_SOUL {
@@ -6867,7 +6911,21 @@ impl Projectile {
             // run EVERY tick ahead of the player hunt; each spends the six
             // `Dust.cs:177-197` internals on `Main.rand`.
             for _ in 0..9 {
-                Self::dust_new_dust_draws(rng, self.w as i32, self.h as i32);
+                let idx = Self::dust_new_dust_wired(
+                    rng,
+                    dust,
+                    dust_ctx,
+                    world,
+                    self.pos,
+                    self.w as i32,
+                    self.h as i32,
+                    175,
+                    100,
+                    1.3,
+                );
+                let d = dust.slot_mut(idx);
+                d.no_gravity = true;
+                d.velocity = Vec2::ZERO;
             }
             // `:28448-28475` вЂ” the player hunt: `num362` resets to 200f and the
             // scan walks `Main.player` for `active && !dead`, keeping the
@@ -6881,9 +6939,17 @@ impl Projectile {
                 return;
             };
             let center = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
-            let (pcx, pcy) = p.center();
+            // `:28824-28826` — the Manhattan test uses the C# INTEGER
+            // `width / 2` / `height / 2` halves of both boxes (not `.Center`);
+            // the steering `vector33` below keeps the float half.
+            let proj_half = Vec2::new(
+                self.pos.x + (self.w as i32 / 2) as f32,
+                self.pos.y + (self.h as i32 / 2) as f32,
+            );
+            let pcx = p.x + ((p.width as i32) / 2) as f32;
+            let pcy = p.y + ((p.height as i32) / 2) as f32;
             let target = Vec2::new(pcx, pcy);
-            let manhattan = (center.x - pcx).abs() + (center.y - pcy).abs();
+            let manhattan = (proj_half.x - pcx).abs() + (proj_half.y - pcy).abs();
             // `:28484-28499` вЂ” the 293 blend: turn speed 3 through
             // `(v * 100 + d) / 101`.
             if manhattan < 200.0 {
@@ -6901,7 +6967,21 @@ impl Projectile {
         self.local_ai[0] += 1.0;
         if self.local_ai[0] > 4.0 {
             for _ in 0..5 {
-                Self::dust_new_dust_draws(rng, self.w as i32, self.h as i32);
+                let idx = Self::dust_new_dust_wired(
+                    rng,
+                    dust,
+                    dust_ctx,
+                    world,
+                    self.pos,
+                    self.w as i32,
+                    self.h as i32,
+                    175,
+                    100,
+                    2.0,
+                );
+                let d = dust.slot_mut(idx);
+                d.no_gravity = true;
+                d.velocity = Vec2::ZERO;
             }
         }
         // `:28413-28474` вЂ” the acquire scan. `num362` opens at 400 and carries
@@ -7112,6 +7192,8 @@ impl Projectile {
         world: &World,
         player: Option<&crate::player::Player>,
         rng: &mut dyn DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
     ) {
         if self.ai[1] > 0.0 {
             // `:29538-29575` вЂ” the aimed chase at player[ai[1] - 1].
@@ -7121,13 +7203,15 @@ impl Projectile {
                 if self.local_ai[0] > 10.0 {
                     // `:29955-29970` -- the six-dust ring (type 172): each
                     // dust draws NextDouble + Next(3, 8) plus the six
-                    // NewDust internals (width/height 0 clamp to 5); the
-                    // bodies stay the no-dust-layer skip.
-                    for _ in 0..6 {
-                        let _ = rng.next_double();
-                        let _ = rng.next_range(3, 8);
-                        Self::dust_new_dust_draws(rng, 0, 0);
-                    }
+                    // NewDust internals (width/height 0 clamp to 5) and spawns
+                    // the type-172 body at the rotated box-edge point.
+                    crate::projectile_trail_dust::sharknado_bolt_ring(
+                        &crate::projectile_trail_dust::TrailSlot::of(self),
+                        rng,
+                        dust,
+                        dust_ctx,
+                        world,
+                    );
                     self.alpha -= 5;
                     if self.alpha < 100 {
                         self.alpha = 100;
@@ -7192,7 +7276,13 @@ impl Projectile {
         }
         // `:29598-29602` вЂ” the wet kill: position.Y -= 16, Kill().
         // p00471: `:30014` `if (wet)` reads the lagged field, not a fresh probe.
-        if self.wet {
+        // p00472: that field is the previous tick's pre-move box probe. The
+        // port's `wet_block` runs after this arm's fused movement (post-move),
+        // so latch the pre-move probe here for the next tick's AI call.
+        let wet = self.wet_latch;
+        self.wet_latch =
+            crate::npc::is_wet(world, self.pos.x, self.pos.y, self.w, self.h);
+        if wet {
             self.pos.y -= 16.0;
             if self.active {
                 self.wants_bolt_death_cloud = Some(Vec2::new(
@@ -7405,11 +7495,35 @@ impl Projectile {
     /// verbatim вЂ” no `+ 1`, unlike the typhoon/arcanum locks). The row's
     /// `tileCollide = false` makes `HandleMovement`'s half a plain
     /// integration.
+    /// Dust-free test wrapper (the pre-wiring signature).
+    #[cfg(test)]
     fn ai_spectre_wrath(
         &mut self,
         npcs: &[Npc],
         rng: &mut dyn tr_core::loot::DropRng,
         local_owner: u8,
+    ) {
+        let w = World::new("wrath".into(), 64, 64);
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * TILE_PX, w.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        };
+        self.ai_spectre_wrath_wired(&w, npcs, rng, local_owner, &mut dust, &ctx);
+    }
+
+    fn ai_spectre_wrath_wired(
+        &mut self,
+        world: &World,
+        npcs: &[Npc],
+        rng: &mut dyn tr_core::loot::DropRng,
+        local_owner: u8,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
     ) {
         // `:28940-28941` вЂ” the hostile window counter (the row's
         // `extraUpdates = 3` runs the arm four times per update).
@@ -7486,8 +7600,24 @@ impl Projectile {
         // steering block and ahead of `UpdatePosition`. Each spends its six
         // `Dust.cs:177-197` internals on the stream; the dust bodies stay
         // the no-dust-layer skip.
-        for _ in 0..5 {
-            Self::dust_new_dust_draws(rng, self.w as i32, self.h as i32);
+        for i in 0..5 {
+            let idx = Self::dust_new_dust_wired(
+                rng,
+                dust,
+                dust_ctx,
+                world,
+                self.pos,
+                self.w as i32,
+                self.h as i32,
+                175,
+                100,
+                1.3,
+            );
+            let d = dust.slot_mut(idx);
+            d.no_gravity = true;
+            d.velocity = Vec2::ZERO;
+            d.position.x -= self.vel.x * 0.2 * i as f32;
+            d.position.y -= -self.vel.y * 0.2 * i as f32;
         }
         self.pos += self.vel;
     }
@@ -7504,6 +7634,40 @@ impl Projectile {
         let _ = rng.next_range(-20, 21); // `:173` velocity.Y
         let _ = rng.next_range(0, 3); // `:175` frame.Y
         let _ = rng.next_range(-20, 21); // `:190` scale
+    }
+
+    /// `Dust.NewDust(Position, width, height, type, speedX, speedY, alpha,
+    /// default, scale)` (`Dust.cs:76-256`) on the live pool and pass stream:
+    /// guards, screen cull, pressure-band gate, the six body draws and the
+    /// per-type tweaks all ride [`tr_core::particles::DustPool::new_dust`].
+    /// Returns the slot index (or the 6000 sentinel).
+    #[allow(clippy::too_many_arguments)]
+    fn dust_new_dust_wired(
+        rng: &mut dyn DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+        world: &World,
+        pos: Vec2,
+        width: i32,
+        height: i32,
+        dust_type: i32,
+        alpha: i32,
+        scale: f32,
+    ) -> usize {
+        dust.new_dust(
+            &mut crate::proj_trail_dust::DustDraw(rng),
+            dust_ctx,
+            world,
+            pos,
+            width,
+            height,
+            dust_type,
+            0.0,
+            0.0,
+            alpha,
+            tr_core::particles::Color::default(),
+            scale,
+        )
     }
 
     /// `AI()`'s aiStyle-118 block (`Projectile.cs:34638-34807`) вЂ” the Nebula
@@ -16556,9 +16720,10 @@ impl Projectile {
     /// unchanged → no kill), and a clean hit resolves the blocked axis to the
     /// distance to the tile face. The resolved velocity replaces `velocity`
     /// before the step, exactly as the C# assigns `velocity =
-    /// Collision.TileCollision(...)`. The `position += velocity` step is
-    /// folded once (the `ai_phasmal_eye` convention: the `:19871` write and
-    /// the `UpdatePosition` `:20466` integrate are the same move).
+    /// Collision.TileCollision(...)`. A blocked move lands BOTH C# writes: the
+    /// default arm's `position += velocity; Kill()` (`:19871-19872`) and the
+    /// trailing `UpdatePosition` add (`:19878`/`:20466`); a free move
+    /// integrates once. (p00472)
     fn kill_step(&mut self, world: &World) {
         self.kill_step_fall(world, true);
     }
@@ -16652,11 +16817,31 @@ impl Projectile {
         // `position += velocity; Kill();` (the `Kill()` hooks run on the
         // pass's death sweep below).
         if blocked {
+            // `:19871-19872`: `position += velocity; Kill();` — the first write.
+            self.pos += self.vel;
             self.kill_time_left = self.time_left;
             self.active = false;
             self.time_left = 0;
         }
-        self.pos += self.vel;
+        // `:19878` trailing `UpdatePosition(wetVelocity)` (`:20454-20467`) runs
+        // unconditionally: the blocked default arm above already added the
+        // clipped velocity, so a blocked move lands TWO adds (dry: `velocity`
+        // again, `:20466`); a wet move adds the wet-dragged velocity with the
+        // changed axes restored (`:17631-17655`).
+        let tail = if blocked && self.wet {
+            let f = crate::projectile_wet::wet_factor(self).unwrap_or(1.0);
+            let mut w = self.vel * f;
+            if self.vel.x != last.x {
+                w.x = self.vel.x;
+            }
+            if self.vel.y != last.y {
+                w.y = self.vel.y;
+            }
+            w
+        } else {
+            self.vel
+        };
+        self.pos += tail;
     }
 
     /// `HandleMovement`'s type-969 arm (`Projectile.cs:18519-18529`) with
@@ -25856,6 +26041,225 @@ fn portal_tile_type_supported(kind: u16) -> bool {
     kind != 496
 }
 
+/// `WorldGen.SolidOrSlopedTile(tile, includePlatforms: false)`
+/// (`WorldGen.cs:70745-70770`): active, non-actuated, solid, and NOT a
+/// solid-top platform (the slope is not tested despite the name).
+fn portal_solid_or_sloped_tile(t: &tr_core::tile::Tile) -> bool {
+    t.active()
+        && !t.inactive()
+        && tr_core::tiledata::TILE_SOLID.has(t.kind)
+        && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
+}
+
+/// The `(x, y)` form of [`portal_solid_or_sloped_tile`]; a missing tile is
+/// non-solid (the `tile != null` check, `WorldGen.cs:70747`).
+fn portal_solid_or_sloped(world: &World, x: i32, y: i32) -> bool {
+    world.tile(x, y).is_some_and(portal_solid_or_sloped_tile)
+}
+
+/// `PortalHelper.CanPlacePortalOn` (`PortalHelper.cs:286-293`).
+fn portal_can_place_on(t: &tr_core::tile::Tile) -> bool {
+    portal_tile_type_supported(t.kind) && portal_solid_or_sloped_tile(t)
+}
+
+/// `PortalHelper.BlockPortals` (`PortalHelper.cs:304-311`).
+fn portal_block_portals(world: &World, x: i32, y: i32) -> bool {
+    world.tile(x, y).is_some_and(|t| {
+        t.active()
+            && !tr_core::tileobject::tile_cut(t.kind)
+            && !tr_core::tileobject::breakable_when_placing(t.kind)
+            && tr_core::tiledata::TILE_SOLID.has(t.kind)
+    })
+}
+
+/// `Tile.HasSameSlope` (`Tile.cs`: `(sTileHeader & 0x7400)` equality): the
+/// slope and half-brick bits match.
+fn portal_has_same_slope(a: &tr_core::tile::Tile, b: &tr_core::tile::Tile) -> bool {
+    a.slope() == b.slope() && a.half_brick() == b.half_brick()
+}
+
+/// `PortalHelper.IsValidLine` (`PortalHelper.cs:270-284`): the three cells
+/// along the gate face (`position`, `position - offset`, `position + offset`)
+/// are portal-capable solid tiles with the same slope, and the three cells in
+/// front (`+yOffset, -xOffset`) do not block portals.
+fn portal_is_valid_line(world: &World, px: i32, py: i32, xo: i32, yo: i32) -> bool {
+    if portal_block_portals(world, px + yo, py - xo)
+        || portal_block_portals(world, px + yo - xo, py - xo - yo)
+        || portal_block_portals(world, px + yo + xo, py - xo + yo)
+    {
+        return false;
+    }
+    let (Some(t), Some(t2), Some(t3)) = (
+        world.tile(px, py),
+        world.tile(px - xo, py - yo),
+        world.tile(px + xo, py + yo),
+    ) else {
+        return false;
+    };
+    portal_can_place_on(t)
+        && portal_can_place_on(t2)
+        && portal_can_place_on(t3)
+        && portal_has_same_slope(t2, t)
+        && portal_has_same_slope(t3, t)
+}
+
+/// `PortalHelper.FindValidLine` (`PortalHelper.cs:248-268`): the anchor cell
+/// first, then shifted back along the offset, then forward.
+fn portal_find_valid_line(
+    world: &World,
+    (px, py): (i32, i32),
+    xo: i32,
+    yo: i32,
+) -> Option<(i32, i32)> {
+    if portal_is_valid_line(world, px, py, xo, yo) {
+        return Some((px, py));
+    }
+    if portal_is_valid_line(world, px - xo, py - yo, xo, yo) {
+        return Some((px - xo, py - yo));
+    }
+    if portal_is_valid_line(world, px + xo, py + yo, xo, yo) {
+        return Some((px + xo, py + yo));
+    }
+    None
+}
+
+/// `PortalHelper.FindCollision` (`PortalHelper.cs:313-324`): `Utils.PlotLine`
+/// (`Utils.cs:2351-2405`, `jump: false`) from the bolt's tile to the stop
+/// tile, recording the last visited cell and stopping on the first
+/// `SolidOrSlopedTile`.
+fn portal_find_collision(world: &World, start: Vec2, stop: Vec2) -> (i32, i32) {
+    let (sx, sy) = ((start.x as i32) >> 4, (start.y as i32) >> 4);
+    let (ex, ey) = ((stop.x as i32) >> 4, (stop.y as i32) >> 4);
+    let mut last = (0i32, 0i32);
+    let mut plot = |x: i32, y: i32| -> bool {
+        last = (x, y);
+        !portal_solid_or_sloped(world, x, y)
+    };
+    if sx == ex && sy == ey {
+        let _ = plot(sx, sy);
+        return last;
+    }
+    let swapped = (ey - sy).abs() > (ex - sx).abs();
+    let (mut x0, mut y0, mut x1, mut y1) = (sx, sy, ex, ey);
+    if swapped {
+        std::mem::swap(&mut x0, &mut y0);
+        std::mem::swap(&mut x1, &mut y1);
+    }
+    let dx = (x1 - x0).abs();
+    let dy = (y1 - y0).abs();
+    let mut err = dx / 2;
+    let mut y = y0;
+    let step_x = if x0 < x1 { 1 } else { -1 };
+    let step_y = if y0 < y1 { 1 } else { -1 };
+    let mut x = x0;
+    while x != x1 {
+        if !(if swapped { plot(y, x) } else { plot(x, y) }) {
+            break;
+        }
+        err -= dy;
+        if err < 0 {
+            y += step_y;
+            if !(if swapped { plot(y, x) } else { plot(x, y) }) {
+                break;
+            }
+            err += dx;
+        }
+        x += step_x;
+    }
+    last
+}
+
+/// `PortalHelper.TryPlacingPortal` (`PortalHelper.cs:216-246`): the 601
+/// portal bolt's impact placement (`theCrashVelocity` is unused in the C#).
+/// `bolt_pos` is the bolt's PRE-move `position`, `last_velocity` its
+/// pre-collision velocity; `ai0` is `ai[0]` (the portal form/colour index)
+/// and `direction` the bolt's facing. Returns the `AddPortal` arguments
+/// `(position, angle, form, direction)`, or `None` when no gate fits.
+pub(crate) fn portal_try_place(
+    world: &World,
+    bolt_pos: Vec2,
+    ai0: f32,
+    direction: i32,
+    last_velocity: Vec2,
+) -> Option<(Vec2, f32, i32, i32)> {
+    const EDGES: [(f32, f32); 4] = [(0.0, 1.0), (0.0, -1.0), (1.0, 0.0), (-1.0, 0.0)];
+    // `SLOPE_EDGES` normalized at static init (`PortalHelper.cs:38-56`).
+    const S: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    const SLOPE_EDGES: [(f32, f32); 4] = [(S, -S), (-S, -S), (S, S), (-S, S)];
+    const SLOPE_OFFSETS: [(i32, i32); 4] = [(1, -1), (-1, -1), (1, 1), (-1, 1)];
+    let vector = last_velocity / last_velocity.length();
+    let stop = bolt_pos + last_velocity + vector * 32.0;
+    let (tx, ty) = portal_find_collision(world, bolt_pos, stop);
+    let tile = world.tile(tx, ty)?;
+    if !portal_solid_or_sloped_tile(tile) {
+        return None;
+    }
+    let slope = tile.slope();
+    let half = tile.half_brick();
+    let form = ai0 as i32;
+    let n = if half { 2 } else { 4 };
+    for &(ex, ey) in &EDGES[..n] {
+        if ex * vector.x + ey * vector.y > 0.0 {
+            if let Some((bx, by)) =
+                portal_find_valid_line(world, (tx, ty), ey as i32, (-ex) as i32)
+            {
+                let center = Vec2::new(bx as f32 * 16.0 + 8.0, by as f32 * 16.0 + 8.0);
+                let off = if half { 0.0 } else { 8.0 };
+                let position = Vec2::new(center.x - ex * off, center.y - ey * off);
+                let angle = ey.atan2(ex) + std::f32::consts::FRAC_PI_2;
+                return Some((position, angle, form, direction));
+            }
+        }
+    }
+    if slope != 0 {
+        let idx = (slope as usize).wrapping_sub(1);
+        if idx < 4 {
+            let (vx, vy) = SLOPE_EDGES[idx];
+            let (ox, oy) = SLOPE_OFFSETS[idx];
+            if vx * -vector.x + vy * -vector.y > 0.0 {
+                if let Some((bx, by)) = portal_find_valid_line(world, (tx, ty), -oy, ox) {
+                    let center = Vec2::new(bx as f32 * 16.0 + 8.0, by as f32 * 16.0 + 8.0);
+                    let angle = vy.atan2(vx) - std::f32::consts::FRAC_PI_2;
+                    return Some((center, angle, form, direction));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// `Collision.CheckLinevLine(a1, a2, b1, b2).Length != 0` (`Collision.cs:69-167`):
+/// the two segments touch or overlap. Portals are 44 px segments, so the
+/// point-degenerate arms (`:71-94`) are folded to `false`.
+fn portal_lines_intersect(a1: Vec2, a2: Vec2, b1: Vec2, b2: Vec2) -> bool {
+    // `Collision.Epsilon = (float)Math.E` (`Collision.cs:61`).
+    const EPSILON: f32 = std::f32::consts::E;
+    if (a2 - a1).length_squared() == 0.0 || (b2 - b1).length_squared() == 0.0 {
+        return false;
+    }
+    let num = (b2.x - b1.x) * (a1.y - b1.y) - (b2.y - b1.y) * (a1.x - b1.x);
+    let num2 = (a2.x - a1.x) * (a1.y - b1.y) - (a2.y - a1.y) * (a1.x - b1.x);
+    let num3 = (b2.y - b1.y) * (a2.x - a1.x) - (b2.x - b1.x) * (a2.y - a1.y);
+    if !(-EPSILON < num3) || !(num3 < EPSILON) {
+        let u = num / num3;
+        let v = num2 / num3;
+        return (0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v);
+    }
+    if (-EPSILON < num && num < EPSILON) || (-EPSILON < num2 && num2 < EPSILON) {
+        // Collinear: `OneDimensionalIntersection` (`:142-167`) returns a point
+        // iff the projection intervals overlap on [0, 1].
+        let dx = a2.x - a1.x;
+        let dy = a2.y - a1.y;
+        let (r1, r2) = if dx.abs() > dy.abs() {
+            ((b1.x - a1.x) / dx, (b2.x - a1.x) / dx)
+        } else {
+            ((b1.y - a1.y) / dy, (b2.y - a1.y) / dy)
+        };
+        return r1.min(r2).max(0.0) <= r1.max(r2).min(1.0);
+    }
+    false
+}
+
 /// `PortalHelper.SupportedSlope` (`PortalHelper.cs:555-563`): the cell is
 /// `nactive()`, not `tileCut`, not `BreakableWhenPlacing`, `tileSolid`,
 /// carries EXACTLY the asked slope, and its type supports portals.
@@ -28830,6 +29234,72 @@ impl ProjectilePool {
     /// subset).
     pub fn slots_mut(&mut self) -> &mut [Projectile] {
         &mut self.slots
+    }
+
+    /// `PortalHelper.AddPortal` (`PortalHelper.cs:326-338`) + its two removals
+    /// (`RemoveMyOldPortal` `:340-351`, `RemoveIntersectingPortals`
+    /// `:353-373`): the pool side of the 601 portal bolt's blocked last step
+    /// (`Projectile.cs:18113-18116`). `position` is the gate centre the
+    /// portal's `Center` takes (NewProjectile centres the child).
+    fn place_portal(
+        &mut self,
+        local_owner: u8,
+        position: Vec2,
+        angle: f32,
+        form: i32,
+        direction: i32,
+    ) {
+        // `:340-351` — RemoveMyOldPortal(form): the local owner's old gate of
+        // the same form dies (`owner == Main.myPlayer && ai[1] == form`).
+        if let Some(j) = self.slots.iter().position(|q| {
+            q.active
+                && q.kind == PORTAL_GUN_GATE
+                && q.owner == local_owner
+                && q.ai[1] == form as f32
+        }) {
+            self.slots[j].kill();
+        }
+        // `:353-373` — RemoveIntersectingPortals(position, angle): every
+        // active 602 whose ±22 px gate line touches the new gate's line dies.
+        let rx = angle.cos();
+        let ry = angle.sin();
+        let start = Vec2::new(position.x - rx * 22.0, position.y - ry * 22.0);
+        let end = Vec2::new(position.x + rx * 22.0, position.y + ry * 22.0);
+        let mut overlapping = Vec::new();
+        for (j, q) in self.slots.iter().enumerate() {
+            if !q.active || q.kind != PORTAL_GUN_GATE {
+                continue;
+            }
+            let (cx, cy) = q.center();
+            let ax = q.ai[0].cos();
+            let ay = q.ai[0].sin();
+            let s2 = Vec2::new(cx - ax * 22.0, cy - ay * 22.0);
+            let e2 = Vec2::new(cx + ax * 22.0, cy + ay * 22.0);
+            if portal_lines_intersect(start, end, s2, e2) {
+                overlapping.push(j);
+            }
+        }
+        for j in overlapping {
+            self.slots[j].kill();
+        }
+        // `:334-336` — NewProjectile(InheritSource, position.X, position.Y,
+        // 0, 0, 602, 0, 0, Main.myPlayer, angle, form); NewProjectile centres
+        // the child (`:10943-10944`), then `direction = source.direction`.
+        let (gw, gh) = proj_data(PORTAL_GUN_GATE).map_or((10.0, 10.0), |d| (d.w, d.h));
+        if let Some(slot) = self.spawn_with_data_ai_owned(
+            PORTAL_GUN_GATE,
+            local_owner,
+            position.x - gw * 0.5,
+            position.y - gh * 0.5,
+            0.0,
+            0.0,
+            0,
+            0.0,
+            angle,
+            form as f32,
+        ) {
+            self.slots[slot].direction = direction;
+        }
     }
 
     pub fn kill(&mut self, slot: usize) {
@@ -37797,6 +38267,7 @@ fn colliding_special_arm(
             let expert = player.as_deref().is_some_and(|pl| pl.buffs.expert_mode);
             let landed = Npc::strike_projectile(
                 npcs, idx, strike_dmg, from_x, kb, hit_crit, Some(owner_idx as u8), expert,
+                &mut *rng,
             );
             // `NPC.cs:81368-81386` — the immortal life gate now lives in
             // `Npc::strike_projectile`; the text/knockback/justHit writes
@@ -39071,7 +39542,7 @@ fn colliding_special_arm(
             );
             self.special_bullet_status_npc(slot, &mut npcs[idx], rng);
             let landed =
-                Npc::strike_projectile(npcs, idx, strike_dmg, cx, kb, crit, Some(owner as u8), false);
+                Npc::strike_projectile(npcs, idx, strike_dmg, cx, kb, crit, Some(owner as u8), false, &mut *rng);
             // `NPC.StrikeNPC_Inner`'s `HitEffect` tail (`NPC.cs:81488`): the
             // Destroyer body's probe gate is deferred to the sim-side drain
             // (the text jitter precedes its `Next(25)` roll).
@@ -45709,6 +46180,12 @@ fn colliding_special_arm(
                 // `Projectile.cs:16766` — `base.oldVelocity = base.velocity`:
                 // stamp the field the aiStyle-27 dust emitters read (`TrailSlot::of`).
                 self.slots[i].old_velocity = old_velocity;
+                // `Projectile.cs:16775` — `Vector2 wetVelocity = velocity;`
+                // captured BEFORE `AI()` (`:16785`): the pre-AI vector
+                // `UpdatePosition` integrates while wet (`:20460-20463`) and
+                // the free-move / latch / aiStyle-10 `HandleMovement` gates
+                // never overwrite (`projectile_wet::wet_step` reads it).
+                self.slots[i].wet_capture = Some(old_velocity);
                 // `Projectile.cs:17023` — `oldPosition = position` latches the
                 // pre-movement box every sub-step. The port fuses each arm's
                 // `HandleMovement` into the AI arm, so the latch is taken here,
@@ -45956,7 +46433,34 @@ fn colliding_special_arm(
                             // kind keeps the generic `ai_arrow` flight
                             // byte-identical.
                             kind if crate::projectile_ai001_b::covers(kind) => {
-                                crate::projectile_ai001_b::step(&mut self.slots[i], world, owner, rng)
+                                crate::projectile_ai001_b::step(&mut self.slots[i], world, owner, rng);
+                                // `Projectile.cs:18113-18116` — the 601 portal
+                                // bolt's `PortalHelper.TryPlacingPortal(this,
+                                // lastVelocity, velocity)` for the local owner
+                                // (`owner == Main.myPlayer`): the arm parked
+                                // `(position, lastVelocity)`; run the tile
+                                // search + `AddPortal` on the same sub-step.
+                                if let Some((bolt_pos, last_vel)) =
+                                    self.slots[i].wants_portal_place.take()
+                                {
+                                    if self.slots[i].owner == local_owner {
+                                        let ai0 = self.slots[i].ai[0];
+                                        let dir = self.slots[i].direction;
+                                        if let Some((position, angle, form, out_dir)) =
+                                            portal_try_place(
+                                                world,
+                                                Vec2::new(bolt_pos[0], bolt_pos[1]),
+                                                ai0,
+                                                dir,
+                                                Vec2::new(last_vel[0], last_vel[1]),
+                                            )
+                                        {
+                                            self.place_portal(
+                                                local_owner, position, angle, form, out_dir,
+                                            );
+                                        }
+                                    }
+                                }
                             }
                             // S1-D-5 slice C — the mid-range rowed kinds'
                             // per-type `AI_001` arms (`Projectile.cs:54002-
@@ -47162,16 +47666,18 @@ fn colliding_special_arm(
                             self.slots[i].kill_step(world);
                         }
                         // W4-d16 — aiStyle 152, the four slashes
-                        // (`AI_152_SuperStarSlash` `:22230-22351`): the
+                        // (`AI_152_SuperStarSlash` `:22366-22488`): the
                         // 729 cannon slash, the Zenith's 977/976, the
                         // Moon Lord whip's 1045. The arm pins
-                        // tileCollide false (`:22350`) — the kill_step
+                        // tileCollide false (`:22487`) — the kill_step
                         // is the free integrate.
                         152 => {
                             crate::projectile_ai_misc::ai_super_star_slash(
                                 &mut self.slots[i],
                                 world,
                                 rng,
+                                dust,
+                                dust_ctx,
                             );
                             // HandleMovement runs before the !active return (:17025/:17037).
                             self.slots[i].kill_step(world);
@@ -47623,7 +48129,7 @@ fn colliding_special_arm(
                         // plus its riders and the hostile twin. The arm reads
                         // only the tiles, so it rides the plain
                         // `(world)` shape.
-                        27 => self.slots[i].ai_unholy_trident(world, rng),
+                        27 => self.slots[i].ai_unholy_trident(world, rng, dust, dust_ctx),
                         // The aiStyle-51 Spectre Staff (`:28402-28503`): the
                         // 297's NPC scan and blend plus the 293 hostile twin's
                         // player hunt, on the family signature (`owner` centre,
@@ -51508,7 +52014,13 @@ fn colliding_special_arm(
                         // bolt (385) — the aimed chase (ai[1] = target+1)
                         // or the free cosine bob, the wet kill.
                         65 => {
-                            self.slots[i].ai_sharknado_bolt(world, player.as_deref(), rng);
+                            self.slots[i].ai_sharknado_bolt(
+                                world,
+                                player.as_deref(),
+                                rng,
+                                dust,
+                                dust_ctx,
+                            );
                         }
                         // S1-D-4 empress proj — the Empress of Light's
                         // five projectile kinds (872/873/874/919/923,
@@ -51535,6 +52047,31 @@ fn colliding_special_arm(
                                 i,
                                 &empress_players,
                                 &empress_npcs,
+                                rng,
+                            );
+                        }
+                        // W4-d18 tail — the aiStyle-171 FRIENDLY weapon variants:
+                        // the Nightglow bolt 931 and the Constellation star 1039
+                        // (`AI_171_HallowBossRainbowStreak`'s friendly arm,
+                        // `Projectile.cs:46263-46373`). C# order: AI_171, then
+                        // `HandleMovement` (`:17920-18001` cuts, `:18609-18619`
+                        // reflection, `:19879-19884` tail SwitchTiles).
+                        _ if crate::projectile_ai_empress::handles_fairy_weapon(
+                            self.slots[i].kind,
+                        ) =>
+                        {
+                            crate::projectile_ai_empress::fairy_weapon_tick(
+                                &mut self.slots[i],
+                                i,
+                                world,
+                                npcs,
+                                &self.local_immunity[i * 256..(i + 1) * 256],
+                                rng,
+                            );
+                            crate::projectile_ai_empress::fairy_weapon_bounce(
+                                &mut self.slots[i],
+                                world,
+                                local_owner,
                                 rng,
                             );
                         }
@@ -51653,7 +52190,11 @@ fn colliding_special_arm(
                             );
                             // HandleMovement runs before the !active return (:17025/:17037).
                             if self.slots[i].kind == PETALSTORM_SHOT {
-                                crate::projectile_ai_misc::petal_storm_move(&mut self.slots[i], world);
+                                crate::projectile_ai_misc::petal_storm_move(
+                                    &mut self.slots[i],
+                                    world,
+                                    rng,
+                                );
                             } else {
                                 self.slots[i].kill_step(world);
                             }
@@ -52695,11 +53236,6 @@ fn colliding_special_arm(
                     if let Some((center, ai0)) = self.slots[i].wants_meowmere_ring.take() {
                         crate::projectile_dust::meowmere_bounce_ring(
                             world, center, ai0, rng, dust, dust_ctx,
-                        );
-                    }
-                    if let Some((pos, w, h)) = self.slots[i].wants_sword_beam_burst.take() {
-                        self.pending_dust_bursts.push(
-                            crate::projectile_dust::DustBurst::SwordBeam { pos, w, h },
                         );
                     }
                     if let Some((hit_point, normal, vel)) =
@@ -57362,9 +57898,6 @@ mod tests {
             .filter(|&k| {
                 crate::projectile_frost_shots::handles(k)
                     || crate::projectile_ai_empress::handles(k)
-                    // W4-d18 tail: the friendly 931/1039 ride their own
-                    // `handles_fairy_weapon` catch-arm (style 171).
-                    || crate::projectile_ai_empress::handles_fairy_weapon(k)
             })
             .filter_map(|k| proj_data(k).map(|d| d.ai_style))
             .collect();
@@ -57372,6 +57905,22 @@ mod tests {
             .filter(|s| !counts.contains_key(s) && !frost_gated.contains(s))
             .collect();
         assert!(missing.is_empty(), "unarmed rowed styles: {:?}", missing);
+        // W4-d18 tail: the friendly 931/1039 style-171 weapon kinds must have
+        // their own REAL dispatch catch-arm before the fall-through (not just
+        // a whitelist entry: the hostile 873 covers style 171 in the set above).
+        let mut friendly_arm = false;
+        for line in body.lines().skip(1) {
+            if line == "                        _ => {}" {
+                break;
+            }
+            if line.contains("handles_fairy_weapon(") && line.trim_start().starts_with("_ if") {
+                friendly_arm = true;
+            }
+        }
+        assert!(
+            friendly_arm,
+            "the friendly 931/1039 style-171 dispatch arm is missing"
+        );
     }
 
     /// W4-d12 FINAL item 2 вЂ” the 111-120 band's FINAL census table: every
@@ -69864,6 +70413,7 @@ mod phasmal_projectile_tests {
             sound_delay: 0,
             player_immune: [0; 255],
             wants_sound: None,
+            wants_portal_place: None,
             melee: false,
             ranged: false,
             magic: false,
@@ -70700,6 +71250,7 @@ mod ritual_projectile_tests {
             sound_delay: 0,
             player_immune: [0; 255],
             wants_sound: None,
+            wants_portal_place: None,
             melee: false,
             ranged: false,
             magic: false,
@@ -109388,9 +109939,11 @@ mod f344_tests {
             "Projectile.cs:19869-19873: clipped to 18, got {}",
             q.vel.x
         );
+        // `:19871-19872` adds the clipped 18 -> 98, then the trailing
+        // `:19878`/`:20466` `UpdatePosition` adds it again -> 116.
         assert!(
-            (q.pos.x - 98.0).abs() < 1e-4 && (q.pos.y - 100.0).abs() < 1e-4,
-            "Projectile.cs:20466: position += clipped velocity, pos {:?}",
+            (q.pos.x - 116.0).abs() < 1e-4 && (q.pos.y - 100.0).abs() < 1e-4,
+            "Projectile.cs:19871-19872 + :20466: both adds land, pos {:?}",
             q.pos
         );
     }
@@ -112737,6 +113290,16 @@ mod f528_tests {
         );
         assert_eq!(
             (shot.w, shot.h),
+            (4.0, 4.0),
+            "the 576 NebulaLaser 4x4 row (Projectile.cs:6300-6301)"
+        );
+        assert!(
+            !shot.friendly && shot.hostile,
+            "the 576 rides the hostile seam (Projectile.cs:6258-6269)"
+        );
+    }
+}
+        (shot.w, shot.h),
             (4.0, 4.0),
             "the 576 NebulaLaser 4x4 row (Projectile.cs:6300-6301)"
         );

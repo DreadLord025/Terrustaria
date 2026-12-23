@@ -5134,8 +5134,8 @@ mod tests {
 
     /// DW-3.3 — the grant seam (`ResetEffects`' clear + `UpdateBuffs`/
     /// `UpdateEquips`' re-derive, `Player.cs:18376-18936`, `:25747`, `:25814`):
-    /// a Molten Quiver in a misc-equip slot grants `magicQuiver` +
-    /// `hasMoltenQuiver` for that tick, and the next tick's clear wipes both
+    /// a Molten Quiver in an accessory slot (`armor[3..10]`) grants `magicQuiver`
+    /// + `hasMoltenQuiver` for that tick, and the next tick's clear wipes both
     /// once the accessory is gone. The buff flags and the armor-set flags ride
     /// the same seam, in the C#'s order.
     #[test]
@@ -5143,7 +5143,7 @@ mod tests {
         let mut app = ammo_app();
         // `Player.cs:14557` — the Molten Quiver (4002) is both a magic and a
         // molten quiver (`:14574-14577`); 4006 Stalker's is only the speed/roll half.
-        app.equip.misc_equips[0] = slot(4002);
+        app.equip.armor[3] = slot(4002);
         tick_ammo(&mut app);
         {
             let p = app.player.as_ref().unwrap();
@@ -5158,7 +5158,7 @@ mod tests {
         }
         // Unequip: the per-tick clear leaves nothing behind (the trap the
         // `ResetEffects` pattern exists for — a latch, not a one-way grant).
-        app.equip.misc_equips[0] = EMPTY_SLOT;
+        app.equip.armor[3] = EMPTY_SLOT;
         tick_ammo(&mut app);
         {
             let p = app.player.as_ref().unwrap();
@@ -5168,15 +5168,15 @@ mod tests {
             );
         }
         // 4006 grants the roll/speed half only, 6181 both — like the vanilla.
-        app.equip.misc_equips[1] = slot(4006);
+        app.equip.armor[4] = slot(4006);
         tick_ammo(&mut app);
         {
             let p = app.player.as_ref().unwrap();
             assert!(p.magic_quiver, "4006 Stalker's Quiver");
             assert!(!p.has_molten_quiver, "4006 is not a molten quiver");
         }
-        app.equip.misc_equips[1] = EMPTY_SLOT;
-        app.equip.misc_equips[0] = slot(6181);
+        app.equip.armor[4] = EMPTY_SLOT;
+        app.equip.armor[3] = slot(6181);
         tick_ammo(&mut app);
         {
             let p = app.player.as_ref().unwrap();
@@ -5254,13 +5254,38 @@ mod tests {
         app.equip.armor[4] = EMPTY_SLOT;
         tick_ammo(&mut app);
         assert!(!app.player.as_ref().unwrap().auto_paint, "autoPaint cleared");
+        // The Encumbering Stone (4346) and Old-Style Parkour Book (6190) arms
+        // (`Player.cs:12904-12907`, `:12920-12923`) ride the inventory scan.
+        app.inventory[app.selected] = slot(4346);
+        tick_ammo(&mut app);
+        assert!(
+            app.player.as_ref().unwrap().prevent_all_item_pickups,
+            "4346 grants preventAllItemPickups"
+        );
+        app.inventory[app.selected] = EMPTY_SLOT;
+        tick_ammo(&mut app);
+        assert!(
+            !app.player.as_ref().unwrap().prevent_all_item_pickups,
+            "4346 clear per tick"
+        );
+        app.inventory[app.selected] = slot(6190);
+        tick_ammo(&mut app);
+        assert!(
+            app.player.as_ref().unwrap().old_style_parkour,
+            "6190 grants oldStyleParkour"
+        );
+        app.inventory[app.selected] = EMPTY_SLOT;
+        tick_ammo(&mut app);
+        assert!(
+            !app.player.as_ref().unwrap().old_style_parkour,
+            "6190 clear per tick"
+        );
     }
 
     /// c2851 — `UpdateEquips` reads `GetEffectiveArmor(k)` (`Player.cs:13004-
     /// 13013`, `:13029-13035`): a shared loadout piece fills an air live slot
-    /// for the ammo/mechanical/summon grant seams, and the locked slot 9
-    /// refuses its accessory row (`IsItemSlotUnlockedAndUsable`,
-    /// `Player.cs:12656-12681`; master mode is unported so slot 9 is false).
+    /// for the ammo/mechanical/summon grant seams, and slot 9 follows
+    /// `Main.masterMode` (`IsItemSlotUnlockedAndUsable`, `Player.cs:12673-12679`).
     #[test]
     fn c2851_shared_loadout_armor_and_locked_slot_gates_reach_the_grant_seams() {
         let mut app = ammo_app();
@@ -5291,7 +5316,8 @@ mod tests {
                 "shared 1864 accessory raises the minion cap"
             );
         }
-        // Locked slot 9 (master mode, unported -> false) refuses the cycler row.
+        // Slot 9 is locked outside Master mode; `Main.masterMode`
+        // (`Player.cs:12673-12679`) opens the 7th accessory row.
         let mut app = ammo_app();
         app.equip.armor[9] = slot(6168);
         tick_ammo(&mut app);
@@ -5303,6 +5329,19 @@ mod tests {
                 "slot 9 is locked"
             );
             assert!(!p.acc_ammo_cycler_damage, "no cycler flag from a locked slot");
+        }
+        let mut app = ammo_app();
+        app.game_mode_difficulty_override = Some(3.0); // Master mode
+        app.equip.armor[9] = slot(6168);
+        tick_ammo(&mut app);
+        {
+            let p = app.player.as_ref().unwrap();
+            assert_eq!(
+                p.ammo_cycling.mode,
+                crate::ammo::AmmoCyclingMode::AmmoSlots,
+                "master mode unlocks slot 9"
+            );
+            assert!(p.acc_ammo_cycler_damage, "slot 9 cycler grants its flag");
         }
         // Slot 8 needs the Demon Heart (extra_accessory, expert mode).
         let mut app = ammo_app();
@@ -5482,7 +5521,7 @@ mod tests {
         }
         // The buff grant and the equipment grant are independent: a buff AND a
         // quiver both land on the same tick.
-        app.equip.misc_equips[0] = slot(4002);
+        app.equip.armor[3] = slot(4002);
         {
             let p = app.player.as_mut().unwrap();
             p.buffs.add_buff(93, 60);
@@ -5512,11 +5551,11 @@ mod tests {
         // slots 3..9, so a body piece in an accessory slot grants nothing.
         app.equip.armor[0] = slot(1002);
         app.equip.armor[1] = slot(1549);
-        // The four cycler accessories in the port's misc-equip host
-        // (`Player.cs:14621-14636`): the LAST matching slot wins, like the C#'s
-        // switch inside the slot loop.
-        app.equip.misc_equips[0] = slot(6168);
-        app.equip.misc_equips[1] = slot(6169);
+        // The four cycler accessories in the armor accessory slots 3..10
+        // (`Player.cs:13029-13035`, `:14621-14636`): the LAST matching slot
+        // wins, like the C#'s switch inside the slot loop.
+        app.equip.armor[3] = slot(6168);
+        app.equip.armor[4] = slot(6169);
         tick_ammo(&mut app);
         {
             let p = app.player.as_ref().unwrap();
@@ -5552,13 +5591,13 @@ mod tests {
             assert_eq!(p.ammo_cycling.mode, crate::ammo::AmmoCyclingMode::None);
         }
         // The Random and the "no cycling" accessories (`:14629`, `:14633`).
-        app.equip.misc_equips[2] = slot(6193);
+        app.equip.armor[5] = slot(6193);
         tick_ammo(&mut app);
         assert_eq!(
             app.player.as_ref().unwrap().ammo_cycling.mode,
             crate::ammo::AmmoCyclingMode::Random
         );
-        app.equip.misc_equips[3] = slot(6194);
+        app.equip.armor[6] = slot(6194);
         tick_ammo(&mut app);
         assert_eq!(
             app.player.as_ref().unwrap().ammo_cycling.mode,
@@ -5566,7 +5605,7 @@ mod tests {
             "6194 resets the mode even after 6193 granted it"
         );
         // The Sharp Barb (6160) is the last fuse flag (`Player.cs:14593`).
-        app.equip.misc_equips[0] = slot(6160);
+        app.equip.armor[7] = slot(6160);
         tick_ammo(&mut app);
         assert!(
             app.player.as_ref().unwrap().acc_sharp_barb,
@@ -5675,11 +5714,11 @@ mod tests {
     #[test]
     fn test_DW_3_4_the_idle_player_ticks_the_cycling_cooldown_down_to_the_offset_reset() {
         let mut app = ammo_app();
-        // The Ammo Cycler (6168) worn in a misc-equip slot, so the mode
-        // re-derives every tick like the vanilla's `ResetEffects` clear +
-        // `ApplyEquipFunctional` re-grant (`Player.cs:18624`, `:14621`) — the
-        // mode is equipment state, never a pick-time write.
-        app.equip.misc_equips[0] = slot(6168);
+        // The Ammo Cycler (6168) worn in an accessory slot (`armor[3..10]`), so
+        // the mode re-derives every tick like the vanilla's `ResetEffects`
+        // clear + `ApplyEquipFunctional` re-grant (`Player.cs:18624`, `:14621`)
+        // — the mode is equipment state, never a pick-time write.
+        app.equip.armor[3] = slot(6168);
         // A pick's aftermath: the offset mid-cycle and a fresh cooldown.
         {
             let p = app.player.as_mut().unwrap();
@@ -5723,7 +5762,7 @@ mod tests {
         }
         // Unequipping the accessory clears the mode (the `ResetEffects` half) —
         // the offset and the cooldown are NOT equipment state and stay put.
-        app.equip.misc_equips[0] = EMPTY_SLOT;
+        app.equip.armor[3] = EMPTY_SLOT;
         tick_ammo(&mut app);
         {
             let p = app.player.as_ref().unwrap();

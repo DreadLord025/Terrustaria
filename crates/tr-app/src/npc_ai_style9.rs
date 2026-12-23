@@ -782,6 +782,40 @@ mod tests {
         sphere_family_step(npc, w, player, Style9Flags::default(), rng, &mut dust, &ctx);
     }
 
+    /// c11465 — the live `sphere_family_step_ctx` threads the simulation's
+    /// `Main.EverLastingTicker` equivalent into `target_closest`, so the
+    /// launch stamps `npc.target_set_frame` (`NPC.cs:78736`).
+    #[test]
+    fn c11465_sphere_launch_stamps_the_ever_lasting_ticker() {
+        let w = arena();
+        let player = player_at(&w, 100.0 * 16.0, 110.0 * 16.0);
+        let mut ball = Npc::new(NpcKind::ChaosBall, 80.0 * 16.0, 100.0 * 16.0, 1, 0.0);
+        assert_eq!(ball.target, 255);
+        let mut rng = UnifiedRandom::new(3);
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: glam::Vec2::ZERO,
+            screen_size: glam::Vec2::new(w.width as f32 * TILE_PX, w.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        };
+        sphere_family_step_ctx(
+            &mut ball,
+            &w,
+            &player,
+            Style9Flags::default(),
+            &mut rng,
+            &mut dust,
+            &ctx,
+            4242,
+            None,
+        );
+        assert_eq!(ball.target, 0, "TargetClosest committed the slot");
+        assert_eq!(ball.target_set_frame, 4242, "the ticker stamp (:78736)");
+    }
+
     /// `NPC.cs:21505-21532` — the full speed table, classic and ftw.
     #[test]
     fn s1_d_3_s9_the_launch_speed_table_matches_the_csharp() {
@@ -1288,6 +1322,9 @@ mod tests {
     /// sits inside the 2-iteration dust loop. It is fed by the draw-side
     /// `npc_lights_a::npc_light_a` (site 4) and emitted TWICE per tick via
     /// `npc_light_a_emits`; the step itself draws no extra RNG for it.
+    /// The C# AddLight runs inside `AI()` BEFORE the `position += velocity`
+    /// integration (`NPC.cs:21665` vs `:91735-91737`), so the light tile is
+    /// computed from the PRE-integration snapshot (`old_x`/`old_y`).
     #[test]
     fn c1135_burning_sphere_center_light_is_fed_twice() {
         let w = arena();
@@ -1295,12 +1332,18 @@ mod tests {
         let mut sphere = Npc::new(NpcKind::BurningSphere, 80.0 * 16.0, 100.0 * 16.0, 1, 0.0);
         let mut rng = UnifiedRandom::new(25);
         let before = rng.peek();
+        let (pre_x, pre_y) = (sphere.x, sphere.y);
         step_solo(&mut sphere, &w, &player, &mut rng);
         assert_ne!(rng.peek(), before, "the dust loop drew");
+        assert_ne!(
+            (sphere.x, sphere.y),
+            (pre_x, pre_y),
+            "the post-AI integration moved the sphere"
+        );
         let (sw, sh) = sphere.size();
         let expect: (i32, i32, [f32; 3]) = (
-            ((sphere.x + (sw as i32 / 2) as f32) / 16.0) as i32,
-            ((sphere.y + (sh as i32 / 2) as f32) / 16.0) as i32,
+            ((pre_x + (sw as i32 / 2) as f32) / 16.0) as i32,
+            ((pre_y + (sh as i32 / 2) as f32) / 16.0) as i32,
             [1.0, 0.3, 0.1],
         );
         assert_eq!(

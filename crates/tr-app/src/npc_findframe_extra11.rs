@@ -1155,7 +1155,7 @@ mod tests {
         find_frame_extra11(k, &mut s, &i6);
         assert_eq!((s.row, s.counter), (0, 0.0), ">= 300 resets after the row");
         // 7/19: the blink ladder.
-        let blink = |ai0: f32, start: f32| {
+        let blink = |ai0: f32, start: f64| {
             let mut s = FrameState { counter: start, ..Default::default() };
             let i = FrameInput { ai0, ..Default::default() };
             find_frame_extra11(k, &mut s, &i);
@@ -1220,7 +1220,7 @@ mod tests {
         assert_eq!((s.row, s.counter), (0, 240.0), ">= 240 snaps row 0");
         // 3/4 talk and 16/17 nod: the C# boundaries at the single-player
         // default and the netMode == 1 client fall-through.
-        let at = |ai0: f32, target: f32, net_mode: i32| {
+        let at = |ai0: f32, target: f64, net_mode: i32| {
             let mut s = FrameState { counter: target - 1.0, ..Default::default() };
             let i = FrameInput { ai0, ..Default::default() };
             let env = FrameEnv { net_mode, rand_next20_zero: false };
@@ -1516,6 +1516,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Audit c12001-c12005 — `FrameState.counter` is the C# `double`
+    /// (`NPC.cs:6499`): the f32 `|vx|` addend widens before adding, so
+    /// the `(int)(counter / 8.0)` / `< 8/16/24/32` bands and the
+    /// bartender's `> 6.0` stride match the C# double sum (an f32
+    /// accumulator stalls one tick short at these speeds).
+    #[test]
+    fn f27s11_walk_counter_is_double_like_the_csharp() {
+        // 40 x 0.4f: C# 16.000000238 -> goblin/javelineer row 2, armed
+        // zombie row 2 (f32 15.999993 would give row 1).
+        assert_eq!(rows_over(FindFrameExtra11Kind::DD2GoblinT1, input(0.4, 0.0), 40)[39], 2);
+        assert_eq!(rows_over(FindFrameExtra11Kind::DD2JavelinT1, input(0.4, 0.0), 40)[39], 2);
+        assert_eq!(rows_over(FindFrameExtra11Kind::ArmedZombieTwiggy, input(0.4, 0.0), 40)[39], 2);
+        // 40 x 0.2f: C# 8.000000119 -> row 1 (f32 7.9999967 -> row 0).
+        assert_eq!(rows_over(FindFrameExtra11Kind::DD2GoblinBomberT1, input(0.2, 0.0), 40)[39], 3);
+        assert_eq!(rows_over(FindFrameExtra11Kind::DD2JavelinT1, input(0.2, 0.0), 40)[39], 1);
+        // Bartender `|vx| * 2f + 1`: 5 x 0.1f -> 6.0000000149 > 6.0 steps
+        // to row 3 on tick 5 (f32 sits on 6.0 and steps on tick 6).
+        assert_eq!(rows_over(FindFrameExtra11Kind::DD2Bartender, input(0.1, 0.0), 5)[4], 3);
     }
 
     /// The seam maps exactly the slice's vanilla types (the full

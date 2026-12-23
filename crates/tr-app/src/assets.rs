@@ -4225,6 +4225,11 @@ pub struct AmbienceTex {
 // 12-critter tail dropped - d40/c8's slots above own them) = 328.
 // + W4-d23's 12 portrait slots (175/112/666/516/150/151/152/156/158/159/634/660; the
 // 43/56/101/259/260/48/62/93/121/137/226 sheets already ride the rows above) = 340.
+// The later appends below (the Old One's Army / Tesla Turret / W4-d34 phases /
+// W4-d38 / W4-d40 / W4-d35 / d33 / e26 / town pets / W4-d23 / W4-f18 / W4-f42 /
+// the fix15 H34 Cultist 439 row and the 172-slot bestiary-portrait-gap tail)
+// bring the table to its declared 613 slots (441 + 172; the
+// `BESTIARY_NPC_SHEET_IDS.len()` pin in the tests, 613 unique ids).
 pub const BESTIARY_NPC_SHEET_IDS: [u16; 613] = [
         1, 2, 133, 3, 50, 22, 21, 44, 49, 51,
         60, 66, 6, 42, 23, 29, 45, 32, 24, 30,
@@ -4291,16 +4296,18 @@ pub const BESTIARY_NPC_SHEET_IDS: [u16; 613] = [
         // The Hide-fold kinds (430-436/449-452/455-459/478/488) are NOT
         // here: their entries fold onto the head (or have no entry), whose
         // own rows above carry the portrait; their DRAW sheets ride
-        // D40_SHEETS (the texture_net_id vanilla rows). The 16 deferred
+        // D40_SHEETS (the texture_net_id vanilla rows). Of the 16 deferred
         // own-entry kinds (440/453/460/461/466/467/468/473-477/479/480/
-        // 481/483) are NOT here either: their sheets are deferred, the
-        // portrait rests the SetDefaults box (entry_sheet returns None).
-        // (merge-side: the 465 slot dropped with d40's CrimsonGoldfish dup
-        // port — c4's kept impl lands its own slot at the small-lanes splice.)
+        // 481/483), 453/460/461/466/467/468/473/474/475/477/479/480/481/483
+        // are in fact present — appended by the bestiary-portrait-gap tail at
+        // the bottom (465 too, the CrimsonGoldfish dup d40 dropped); only 440
+        // and 476 stay deferred: their sheets are unpacked, the portrait
+        // rests the SetDefaults box (entry_sheet returns None).
         437, 438, 442, 443, 444, 445, 446, 447, 448, 454,
         462, 463, 464, 469, 470, 472, 482, 484, 485,
         486, 487,
-        // W4-d35 sheets phase — the 16 visible packed kinds' portrait
+        // W4-d35 sheets phase — the 16 visible packed kinds' portrait slots,
+        // appended last so the earlier slots keep their indexes.
         // The Hide kinds 96/97/99/100/112 are NOT here: their entries fold
         // onto the head (95/98/94), whose own rows above carry the
         // portrait; their DRAW sheets ride D35_SHEETS (the texture_net_id
@@ -4319,7 +4326,7 @@ pub const BESTIARY_NPC_SHEET_IDS: [u16; 613] = [
         // (the 677 + 5 gold dups dropped - c7/d40's slots above).
         359, 360, 655,
         // W4-c10 — the waterfowl family's eight sheets, appended last in
-        // `bestiary_npc_sheets`'s exact order (the vec grew 181 → 189).
+        // `bestiary_npc_sheets`'s exact order.
         362, 363, 364, 365, 602, 603, 608, 609,
         // E8 merge: the c10 12-critter slot tail dropped (d40/c8's slots above).
         // W4-d33 — the dragonfly family's TWO visible bestiary cards: the
@@ -4339,15 +4346,8 @@ pub const BESTIARY_NPC_SHEET_IDS: [u16; 613] = [
         // Appended last for the same reason. d42 batch-2/3's rows,
         // constants-copy (keep-one d37c-E3).
         583, 584, 585,
-        // W4-c3 (the style-10 family) — appended last so the earlier slots
-        // W4-c8 — the crawling-critter family, appended last for the same
-        // reason. The digger 375 is Hide=true (no grid card of its own —
-        // it folds onto the TruffleWorm), so only the eight visible
-        // crawlers take sheet slots.
-        // The snail family (W4-c9; the 677 slot deduped to c7's
-        // firefly row — keep-one) — appended last for the same reason.
-        // The gold critters (W4-c9) — appended last for the same reason.
-        // W4-g5 — the two casters' bestiary sheets, appended last so the
+        // W4-g5 — the two casters' bestiary sheets (172/693), appended last
+        // so the earlier slots keep their indexes.
         172, 693,
         // W4-e26 — the luck critters (E8 keep-one: the Duck 362 dropped
         // to c10), appended last for the same reason.
@@ -4369,7 +4369,7 @@ pub const BESTIARY_NPC_SHEET_IDS: [u16; 613] = [
         // reason.
         619,
         // W4-c10 roster tail — the twelve critters' sheets, appended
-        // last for the same reason (the vec grows 189 → 201).
+        // last for the same reason.
         // The man-eater family (W4-d23) — appended last so the earlier
         // slots keep their indexes.
         175,
@@ -8215,7 +8215,7 @@ mod tests {
             uv: [0.0; 4],
             w: 8.0,
             h: 12.0,
-            pad: [0.0; 2],
+            pad: [0.0; 4],
             kerning: [0.0; 3],
             layer: 1,
         };

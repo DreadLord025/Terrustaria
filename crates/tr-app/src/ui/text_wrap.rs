@@ -384,12 +384,10 @@ pub(crate) fn wordwrap_string(
 
 /// `DynamicSpriteFont.MeasureString(text)` (`DynamicSpriteFont.cs:272-318`):
 /// the full multi-line box — max line width, `LineSpacing` per row, the
-/// per-line glyph `Padding.Height` floor (`:311`). The port's [`FontGlyph`]
-/// keeps only the pad ORIGIN (`assets.rs:3550-3563`), so the height floor
-/// falls back to the glyph's drawn height `h` — a recorded approximation
-/// (docs/ANALYSIS.md "Overhead chat + text wrap (W4-d121)"); F379/c2600
-/// needs the full `Padding` rect from `assets.rs::build_ui_font`, which is
-/// outside this job's files. Empty text measures (0, 0) (`:274-277`).
+/// per-line glyph `Padding.Height` floor (`:311`). [`FontGlyph::pad`] carries
+/// the full `Padding` rectangle (`assets.rs::build_ui_font`), so `pad[3]` is
+/// the `Padding.Height` the C# floors `zero.Y` with. Empty text measures
+/// (0, 0) (`:274-277`).
 pub(crate) fn measure_string(font: Option<&UiFont>, text: &str) -> (f32, f32) {
     if text.is_empty() {
         return (0.0, 0.0);
@@ -452,11 +450,10 @@ fn measure_retail(f: &UiFont, text: &str) -> (f32, f32) {
         }
         x += bearing + g.kerning[1];
         z = g.kerning[2];
-        // `:311` — `zero.Y = max(zero.Y, Padding.Height)`; the port's
-        // `FontGlyph` keeps only the pad ORIGIN (`assets.rs:3557-3558`), so
-        // the drawn height `h` stands in (ANALYSIS "Overhead chat + text
-        // wrap") — c2600 is BLOCKED on the `assets.rs` field.
-        y = y.max(g.h);
+        // `:311` — `zero.Y = max(zero.Y, Padding.Height)`. `FontGlyph.pad`
+        // carries the whole `Padding` rectangle (`assets.rs::build_ui_font`),
+        // so `pad[3]` is the `Padding.Height` the C# floors the line with.
+        y = y.max(g.pad[3]);
         first = false;
     }
     x += z.max(0.0);
@@ -485,7 +482,7 @@ mod tests {
                     uv: [0.0; 4],
                     w: 8.0,
                     h: 12.0,
-                    pad: [0.0, 0.0],
+                    pad: [0.0; 4],
                     kerning: [0.0, 8.0, 0.0],
                     layer: 1,
                 },
@@ -563,7 +560,7 @@ mod tests {
                     uv: [0.0; 4],
                     w: 8.0,
                     h: 12.0,
-                    pad: [0.0, 0.0],
+                    pad: [0.0; 4],
                     kerning: [0.0, 8.0, 0.0],
                     layer: 1,
                 },
@@ -616,5 +613,43 @@ mod tests {
             create_wrapped_text(Some(&f), "😀 😀", 16.0, GameCulture::English),
             "😀\n😀"
         );
+    }
+
+    /// `DynamicSpriteFont.cs:311` — `zero.Y = Math.Max(zero.Y, Padding.Height)`:
+    /// the line-height floor is the glyph's `Padding.Height` (`FontGlyph.pad[3]`),
+    /// not its drawn height `h` (c3818).
+    #[test]
+    fn measure_floors_the_line_height_with_padding_height() {
+        let f = flat_font();
+        // Flat font: h 12, pad [0; 4], line spacing 16 -> 16 per row.
+        assert_eq!(measure_string(Some(&f), "a"), (8.0, 16.0));
+        // A glyph with Padding.Height 20 (h stays 12) raises the row to 20.
+        let mut padded = f.clone();
+        padded.glyphs.insert(
+            'W',
+            FontGlyph {
+                uv: [0.0; 4],
+                w: 8.0,
+                h: 12.0,
+                pad: [0.0, 0.0, 8.0, 20.0],
+                kerning: [0.0, 8.0, 0.0],
+                layer: 1,
+            },
+        );
+        assert_eq!(measure_string(Some(&padded), "W"), (8.0, 20.0));
+        // Drawn height alone (h 30, Padding.Height 0) does NOT raise the floor.
+        let mut drawn = f.clone();
+        drawn.glyphs.insert(
+            'T',
+            FontGlyph {
+                uv: [0.0; 4],
+                w: 8.0,
+                h: 30.0,
+                pad: [0.0; 4],
+                kerning: [0.0, 8.0, 0.0],
+                layer: 1,
+            },
+        );
+        assert_eq!(measure_string(Some(&drawn), "T"), (8.0, 16.0));
     }
 }

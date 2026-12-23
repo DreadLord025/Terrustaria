@@ -476,6 +476,12 @@ pub struct CultistExtra<'a> {
     /// (`LegacySoundPlayer.cs:369-398`, `:1041-1048`). `true` = the pitch
     /// draw is paid (the fold-open default).
     pub sound_plays: bool,
+    /// The busy `SoundInstanceZombie` slots among the cultist styles as a
+    /// 6-bit mask: bit 0..3 = styles 88..91 (`Next(88, 92)`), bit 4 = 105
+    /// (`:65428`). The case-29 playing guard (`LegacySoundPlayer.cs:1041-1044`)
+    /// returns before the pitch draw while its slot plays; the sim pre-pass
+    /// stamps the live ``Audio::zombie_playing`` slots here (0 = all free).
+    pub zombie_busy: u8,
     /// The state-8 523 tile view; `None` = the scan is skipped.
     pub tile_probe: Option<&'a dyn CultistTileProbe>,
 }
@@ -484,15 +490,31 @@ impl Default for CultistExtra<'_> {
     fn default() -> Self {
         Self {
             sound_plays: true,
+            zombie_busy: 0,
             tile_probe: None,
         }
     }
+}
+
+/// One case-29 cultist moan (`:65228`/`:65399`/`:65428`): the gate and the
+/// `Next(-10, 11)` pitch draw already ran inline at the C# site
+/// (`LegacySoundPlayer.cs:1041-1048`), so the caller plays it with this
+/// pre-drawn pitch (no second draw).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CultistMoan {
+    pub style: i32,
+    pub pitch: i32,
+    pub x: f32,
+    pub y: f32,
 }
 
 /// The step's side-effect seam — everything the pure fn cannot do
 /// itself. The wiring drains it after the step.
 #[derive(Clone, Debug, Default)]
 pub struct CultistEffects {
+    /// The reachable case-29 moan plays, in C# site order; the caller emits
+    /// each with its already-drawn pitch (`CultistMoan`).
+    pub moans: Vec<CultistMoan>,
     /// In C# emission order (clones first, then the boss's shot).
     pub projectiles: Vec<CultistProjectile>,
     /// `NPC.NewNPC(..., 440, whoAmI)` (`:65936`): produced by the ritual
@@ -746,20 +768,40 @@ pub fn cultist_ai_step_with_extra(
     extra: CultistExtra<'_>,
 ) -> CultistOut {
     let mut out = CultistOut::default();
+    // Case-29 moan seam (`LegacySoundPlayer.cs:1041-1048`): the prologue
+    // reachability (`extra.sound_plays`) and the per-style Playing guard
+    // (`extra.zombie_busy`, plus a style played earlier this tick) gate the
+    // `Next(-10, 11)` pitch; a reachable play draws it once and queues the
+    // play with the drawn pitch.
+    let mut busy = extra.zombie_busy;
+    let mut case29_moan =
+        |style: i32, x: f32, y: f32, fx: &mut CultistEffects, rng: &mut UnifiedRandom| {
+            let bit = match style {
+                88 => 1u8,
+                89 => 2,
+                90 => 4,
+                91 => 8,
+                105 => 16,
+                _ => 0,
+            };
+            if bit != 0 && extra.sound_plays && (busy & bit) == 0 {
+                let pitch = rng.next_range(-10, 11);
+                busy |= bit;
+                fx.moans.push(CultistMoan { style, pitch, x, y });
+            }
+        };
 
     // `:65226-65229` — the idle-sound gate. The Next(1000) is drawn
     // ONLY when ai[0] != -1 (&& short-circuit); the style pick
     // `Next(88, 92)` is evaluated in the AI before `PlaySound`, so it is
     // ALWAYS paid on a zero roll; the case-29 pitch is paid only when
-    // the sound actually reaches its arm (`extra.sound_plays`).
+    // the sound actually reaches its arm (`case29_moan`).
     if s.ai0 != -1.0 {
         if rng.next_max(1000) == 0 {
             // `:65228` — the style pick, then the `PlaySound(29, ..)`
             // case-29 pitch (`LegacySoundPlayer.cs:1041-1048`).
-            let _style = rng.next_range(88, 92);
-            if extra.sound_plays {
-                let _ = rng.next_range(-10, 11);
-            }
+            let style = rng.next_range(88, 92);
+            case29_moan(style, s.x, s.y, fx, rng);
         }
     }
 
@@ -928,9 +970,7 @@ pub fn cultist_ai_step_with_extra(
     // attenuation / playing-instance gates fold open).
     if s.local_ai0 == 0.0 {
         // `:65399` — the case-29 pitch, gated on the sound reachability.
-        if extra.sound_plays {
-            let _ = rng.next_range(-10, 11);
-        }
+        case29_moan(89, s.x, s.y, fx, rng);
         s.local_ai0 = 1.0;
         s.alpha = 255;
         s.rotation = 0.0;
@@ -958,8 +998,8 @@ pub fn cultist_ai_step_with_extra(
             // case-29 pitch draw when the gate is open.
             s.vx *= 0.95;
             s.vy *= 0.95;
-            if s.local_ai2 != 13.0 && extra.sound_plays {
-                let _ = rng.next_range(-10, 11);
+            if s.local_ai2 != 13.0 {
+                case29_moan(105, s.x, s.y, fx, rng);
             }
             s.local_ai2 = 13.0;
         } else if s.ai1 > 300.0 {
@@ -2210,6 +2250,7 @@ mod tests {
         let probe = ClearTiles;
         let extra = CultistExtra {
             sound_plays: true,
+            zombie_busy: 0,
             tile_probe: Some(&probe),
         };
         let mut fx = CultistEffects::default();
@@ -2240,6 +2281,7 @@ mod tests {
         let probe = ClearTiles;
         let extra = CultistExtra {
             sound_plays: true,
+            zombie_busy: 0,
             tile_probe: Some(&probe),
         };
         let mut fx = CultistEffects::default();
@@ -2265,6 +2307,7 @@ mod tests {
         let mut mirror = UnifiedRandom::new(7);
         let extra = CultistExtra {
             sound_plays: false,
+            zombie_busy: 0,
             tile_probe: None,
         };
         for _ in 0..5000 {

@@ -3706,12 +3706,14 @@ mod tests {
                         prefix: 81,
                     },
                 ],
+                max_items: 40,
             },
             ChestRecord {
                 x: 40,
                 y: 9,
                 name: String::new(),
                 slots: Vec::new(),
+                max_items: 40,
             },
         ];
         let mut buf = Vec::new();
@@ -3745,6 +3747,7 @@ mod tests {
         head.extend_from_slice(&(name.len() as u32).to_le_bytes());
         assert_eq!(&buf[at - head.len()..at], &head[..]);
         let mut tail = Vec::new();
+        tail.extend_from_slice(&40u32.to_le_bytes()); // max_items (v28)
         tail.extend_from_slice(&3u32.to_le_bytes()); // slots count
         tail.extend_from_slice(&35i32.to_le_bytes()); // stack
         tail.extend_from_slice(&19u16.to_le_bytes()); // item kind
@@ -3753,10 +3756,11 @@ mod tests {
         tail.extend_from_slice(&1i32.to_le_bytes());
         tail.extend_from_slice(&1541u16.to_le_bytes());
         tail.push(81);
-        // Second chest: anchor (40, 9), empty name, no slots.
+        // Second chest: anchor (40, 9), empty name, max_items 40, no slots.
         tail.extend_from_slice(&40i32.to_le_bytes());
         tail.extend_from_slice(&9i32.to_le_bytes());
         tail.extend_from_slice(&0u32.to_le_bytes());
+        tail.extend_from_slice(&40u32.to_le_bytes());
         tail.extend_from_slice(&0u32.to_le_bytes());
         let after = at + name.len();
         assert_eq!(&buf[after..after + tail.len()], &tail[..]);
@@ -3788,6 +3792,7 @@ mod tests {
                     prefix: 0,
                 },
             ],
+            max_items: 40,
         }];
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &chest_side(&chests)).unwrap();
@@ -3822,6 +3827,7 @@ mod tests {
                 kind: 9,
                 prefix: 0,
             }],
+            max_items: 40,
         }];
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &chest_side(&chests)).unwrap();
@@ -3846,6 +3852,7 @@ mod tests {
                 kind: 9,
                 prefix: 0,
             }],
+            max_items: 40,
         }];
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &chest_side(&chests)).unwrap();
@@ -3871,12 +3878,14 @@ mod tests {
                     kind: 166,
                     prefix: 3,
                 }],
+                max_items: 40,
             },
             ChestRecord {
                 x: 7,
                 y: 8,
                 name: "Water Chest".into(),
                 slots: Vec::new(),
+                max_items: 40,
             },
         ];
         let mut a = Vec::new();
@@ -3942,6 +3951,7 @@ mod tests {
                     kind: 19,
                     prefix: 0,
                 }],
+                max_items: 40,
             }],
             banners: vec![BannerKill {
                 banner: 3331,

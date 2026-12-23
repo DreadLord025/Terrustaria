@@ -399,6 +399,24 @@ impl App {
         self.audio.play_single_voice(cue, -1.0, -1.0);
     }
 
+    /// `CaptureCamera.Capture`'s `catch (OutOfMemoryException)` tail
+    /// (`CaptureCamera.cs:126-133`): the camera already cleared its queue and
+    /// output (`CaptureCamera::fail_capture_out_of_memory`); the C#
+    /// `FinishCapture()` also calls `CaptureInterface.EndCamera()` (`:394`)
+    /// and disposes the scaled framebuffer (`:395-399`), and the localized
+    /// `Error.CaptureOutOfMemory` line goes out at (255, 0, 0) (`:132`).
+    fn finish_capture_out_of_memory(&mut self) {
+        if self.capture.camera.take_out_of_memory() {
+            self.capture.interface.end_camera();
+            self.capture_frame_buffer = None;
+            self.capture_scaled_buffer = None;
+            self.chat.new_text(
+                crate::lang::text("Error.CaptureOutOfMemory"),
+                [255, 0, 0],
+            );
+        }
+    }
+
     /// `CaptureManager.Instance.DrawTick()` (`CaptureManager.cs:99-103`) at
     /// the `DoDraw` head (`Main.cs:63414`): the countdown advances and a
     /// started capture drains one chunk. The chunk renders through the family
@@ -417,6 +435,7 @@ impl App {
             if finished {
                 let _ = self.capture.camera.take_output_image();
             }
+            self.finish_capture_out_of_memory();
             return;
         }
         // The capture's orb-family `Main.rand` stream + the `NewDust` cull
@@ -432,6 +451,7 @@ impl App {
         // (`:58326`), not the live backbuffer centre. Read BEFORE the disjoint
         // field borrows below (`screen_size` takes `&self`).
         let live_screen_position_y = self.camera.y - self.screen_size().1 * 0.5;
+        let live_screen_position_x = self.camera.x - self.screen_size().0 * 0.5;
         // `Main.DrawWires`' live state (`Main.cs:59851-59870`): HideWires +
         // the lens channel selectors, resolved from the live player before the
         // disjoint field borrows below.
@@ -544,11 +564,25 @@ impl App {
             // `Main.screenPosition.Y` at `Main.cs:58299` (computed above,
             // before the disjoint field borrows).
             live_screen_position_y,
+            live_screen_position_x,
+            stars: &self.stars.stars,
             allow_sky_movement: self.window_focused && !self.game_paused,
             bg_style: self.bg_style,
             ug_back: &mut self.ug_back,
             cave_parallax: capture_cave_parallax,
             hell_black_box_bottom: &mut self.hell_black_box_bottom,
+            // `Main.mapEnabled` (`Main.cs:896`, restored at `:58338`):
+            // the capture's unrevealed-tile black overlay (`:58648-58662`).
+            map_enabled: self.settings.map_enabled,
+            // `Map._tiles` (`Map.IsRevealed` = `_tiles[x, y].Light > 0`).
+            map_tiles: self.map.as_ref().map(|m| m.tiles.as_slice()),
+            // Live `Main.ForegroundSunlightEffects`: the latent
+            // `HorizonHelper.SunVisibilityEnabled` cache the capture's lens
+            // flare reads (never refreshed inside `DrawCapture`).
+            foreground_sunlight: self.settings.foreground_sunlight,
+            // Live `Main.mapFullscreen` (`ShouldDrawSurfaceBackground`).
+            map_fullscreen: self.settings.map_enabled
+                && self.map.as_ref().is_some_and(|m| m.open),
         };
         // The `captureEntities` arms' inputs (`Main.cs:56876-57017`): the
         // live entity state at the chunk render. The held item mirrors the
@@ -611,6 +645,7 @@ impl App {
             .active_settings_name()
             .unwrap_or_default();
         let (_start, finished) = self.capture.draw_tick(&mut gpu_renderer);
+        drop(gpu_renderer);
         // Write the orb-family stream back (the fused path's
         // `world.frame_rng = orb_rand`).
         self.world.frame_rng = capture_orb_rand;
@@ -626,6 +661,7 @@ impl App {
                 }
             }
         }
+        self.finish_capture_out_of_memory();
     }
 }
 
@@ -634,6 +670,60 @@ mod tests {
     use super::*;
     use crate::app::flow::front_flow_tests::flow_app;
     use crate::app::flow::FrontScreen;
+
+    /// c4554/c4555 — `ModeChangeSettings.DrawWaterChoices`
+    /// (`CaptureInterface.cs:734-783`): the 2x7 water-style grid (cells 20x20
+    /// at `start = rect.TopLeft() + (rect.Width / 2 - 84, 90)`,
+    /// `x = start.X + 24*j + 12*i`, `y = start.Y + 24*i`, skip `i == 1 && j == 6`,
+    /// index `j + i*7`) sets `Settings.BiomeChoiceIndex` on left click
+    /// (`:752-756`).
+    #[test]
+    fn c4554_clicking_a_water_choice_cell_sets_the_biome_choice() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.front = None;
+        app.menu = None;
+        let screen = Vec2::new(1280.0, 720.0);
+        app.capture.interface.active = true;
+        app.capture.interface.selected_mode = 2;
+        // Panel rect (115, 80, 224, 170): start = (115 + 112 - 84, 80 + 90)
+        // = (143, 170). Cell i = 0, j = 2 (index 2 = Corruption):
+        // (143 + 48, 170, 20, 20).
+        app.mouse_pos = Vec2::new(191.0 + 10.0, 170.0 + 10.0);
+        app.mine_down = true;
+        app.capture_left_release = true;
+        app.update_capture(screen);
+        assert_eq!(app.capture.interface.settings.biome_choice_index, 2);
+        assert_eq!(
+            crate::capture::CaptureBiome::get_capture_biome(2, 0, 0, 0.0, [0; 3]),
+            crate::capture::CaptureBiome::CORRUPTION
+        );
+        // Row i = 1, j = 6 is skipped (index 13): (143 + 144 + 12, 170 + 24)
+        // = (299, 194).
+        app.capture.interface.settings.biome_choice_index = -1;
+        app.mouse_pos = Vec2::new(299.0 + 10.0, 194.0 + 10.0);
+        app.update_capture(screen);
+        assert_eq!(
+            app.capture.interface.settings.biome_choice_index, -1,
+            "the i == 1 && j == 6 cell is skipped"
+        );
+        // A plain hover (no press edge) does not change the choice.
+        app.mine_down = false;
+        app.capture_left_release = false;
+        app.mouse_pos = Vec2::new(191.0 + 10.0, 170.0 + 10.0);
+        app.update_capture(screen);
+        assert_eq!(app.capture.interface.settings.biome_choice_index, -1);
+    }
+
+    /// c4561/c4562 — the `_outputData` allocations are fallible
+    /// (`CaptureCamera.cs:126-133`, `catch (OutOfMemoryException)`): an
+    /// impossible size returns `None` instead of aborting, and the OOM latch
+    /// starts clear.
+    #[test]
+    fn c4561_capture_output_allocation_is_fallible_and_latched() {
+        assert!(crate::capture::alloc_zeroed(usize::MAX).is_none());
+        let mut camera = crate::capture::CaptureCamera::default();
+        assert!(!camera.take_out_of_memory());
+    }
 
     /// The capture toggle key (`ToggleCameraMode`, default F4) activates the
     /// interface through the per-frame update; a second held frame does not
@@ -1058,6 +1148,8 @@ mod tests {
         app.menu = None;
         app.capture.interface.active = true;
         app.capture.interface.selected_mode = 1;
+        app.world.width = 4200;
+        app.world.height = 1200;
         app.camera = Vec2::new(16000.0, 4000.0);
         app.zoom = 1.5;
         app.mouse_pos = Vec2::new(800.0, 400.0);

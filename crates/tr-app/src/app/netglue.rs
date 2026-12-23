@@ -982,6 +982,10 @@ impl App {
                 // byte to the sender's slot before storing/relaying.
                 let mut forced = pi;
                 forced.player_id = id as u8;
+                // `MessageBuffer.cs:320-380`: the server keeps the full
+                // identity on `Main.player[id]` for `SyncOnePlayer`'s replay
+                // to later joiners (`NetMessage.cs:3020`).
+                self.remote_players.entry(id).or_default().info = Some(forced.clone());
                 server.broadcast_except(&S2c::PlayerInfo(forced), id);
             }
             // `case 5` тАФ one inventory slot (`MessageBuffer.cs:399-462`).
@@ -1453,6 +1457,7 @@ impl App {
                     self.npcs[slot].defense(),
                     st.crit,
                 );
+                let rng = self.rngs.stream(crate::app::RngKey::UpdatePlayers);
                 crate::npc::Npc::strike_projectile_with_hit_direction(
                     &mut self.npcs,
                     slot,
@@ -1466,6 +1471,7 @@ impl App {
                     // (`net.rs`), so rebuild the C# int from the i8 field instead
                     // of the sign-extended value (wire 129..=255 stays 128..=254).
                     i32::from((st.hit_direction as u8).wrapping_add(1)) - 1,
+                    rng,
                 );
                 // `StrikeNPC_Inner`'s head (`NPC.cs:82221`): every strike arms
                 // `NetUpdateLowPriority` (`netUpdatePendingFullSpamCooldown`,
@@ -3662,7 +3668,7 @@ impl App {
             C2s::MiscEventValue(v) => {
                 let slot = v.value;
                 if slot < 0 || slot as usize >= self.npcs.len() {
-                    return; // `IndexInRange` (`:19142`/`:19166`)
+                    return; // `IndexInRange` (`:19190`/`:19214`)
                 }
                 let slot = slot as usize;
                 match v.kind {
@@ -4215,7 +4221,8 @@ impl App {
             let boss_near = !pvp && pl.boss_hinders(&self.npcs);
             // The drops run first, then `GetDeathText`'s family/variant
             // (`Player.cs:38919`), matching the C# RNG order.
-            let death_text = crate::death::on_player_death_reason(self, dx, dy, &d.reason);
+            let death_text =
+                crate::death::on_player_death_reason_pvp(self, dx, dy, &d.reason, pvp);
             crate::chat::broadcast_death(&mut self.chat, &death_text);
             if let Some(pl) = self.player.as_mut() {
                 pl.hp = 0;
@@ -6901,11 +6908,17 @@ impl App {
         };
         let idx = world.index(x, y);
         let extras = world.extras_at(idx);
+        // The wire codec (`net.rs` TileBlock/SectionRange encoders) and C#
+        // `Main.tileFrameImportant` (`NetMessage.cs:2192-2202`) key the frame
+        // pair on the compiled table; the per-world mirror is only a partial
+        // boot-statics subset in a session-generated world, so OR the
+        // compiled table (c2887/c2888).
         let frame_important = world
             .frame_important
             .get(t.kind as usize)
             .copied()
-            .unwrap_or(false);
+            .unwrap_or(false)
+            || tr_core::tileobject::frame_important(t.kind);
         net::TileRecord {
             active: t.active(),
             kind: t.kind,
@@ -7045,6 +7058,23 @@ impl App {
             return;
         }
         let (w, h) = (range.w as i32, range.h as i32);
+        // `MessageBuffer.cs:1398-1406`: `Enum.IsDefined(TileChangeType, b5)`
+        // -> `OnTileChangeReceived(x, y, Math.Max(w, h), type)` ->
+        // `Main.OnTileChangeEvent` -> `WorldGen.PlayLiquidChangeSound`
+        // (`WorldGen.cs:4535-4558`), before the tile writes; the cue rides the
+        // net batch count (c2890).
+        let change_type = match range.change_type {
+            1 => tr_core::liquid::TileChangeType::LavaWater,
+            2 => tr_core::liquid::TileChangeType::HoneyWater,
+            3 => tr_core::liquid::TileChangeType::HoneyLava,
+            4 => tr_core::liquid::TileChangeType::ShimmerWater,
+            5 => tr_core::liquid::TileChangeType::ShimmerLava,
+            6 => tr_core::liquid::TileChangeType::ShimmerHoney,
+            _ => tr_core::liquid::TileChangeType::None,
+        };
+        if change_type != tr_core::liquid::TileChangeType::None {
+            self.audio.play_liquid_change_count(change_type, x, y, w.max(h));
+        }
         let mut i = 0usize;
         // x-major (`MessageBuffer.cs:1411-1413`: x outer, y inner), AUDIT a14-n16-1.
         for tx in 0..w {
@@ -7570,6 +7600,7 @@ impl App {
             pet_small: p.petting.is_pet_small,
             team: p.team,
             dead: p.dead,
+            stat_life_max2: p.stat_life_max2,
             hostile: p.hostile,
             mana: p.mana,
             max_mana: p.mana_max,
@@ -8081,6 +8112,16 @@ impl App {
                         &mut self.world_chests,
                         &block,
                     );
+                    // `DecompressTileBlock_Inner` tail (`NetMessage.cs:2589`):
+                    // `MapUpdateQueue.Add(new Rectangle(xStart, yStart, width,
+                    // height))` queues the streamed section for the map
+                    // refresh (c2889).
+                    self.queue_map_area(
+                        block.x,
+                        block.y,
+                        i32::from(block.w),
+                        i32::from(block.h),
+                    );
                     self.world.revision = self.world.revision.wrapping_add(1);
                     self.world_key = None;
                 } else {
@@ -8204,6 +8245,10 @@ impl App {
                         } else {
                             0
                         };
+                        // `MessageBuffer.cs:320-347`: the peer's identity
+                        // (appearance + flags) is kept on `Main.player[peer]`,
+                        // not just the name/difficulty.
+                        p.info = Some(pi.clone());
                     }
                 }
             }
@@ -8449,53 +8494,183 @@ impl App {
                 self.projectiles
                     .kill_remote_at(slot, owner, generation, x, y);
             }
-            // `case 28` тАФ a peer's strike: the local flash (the C# applies the
-            // full `StrikeNPC_Inner` on every client тАФ the port keeps the
-            // hp/hurt_cd/flash part, the knockback rides the `23` snapshots).
+            // `case 28` — a peer's strike (`MessageBuffer.cs:1841-1892`): the
+            // client replays `StrikeNPC(..., fromNet: true, owner: 255)`
+            // (`:1872`) — combat text, the townNPC facing/ai reaction, the
+            // `realLife` carry and the hit sound — or the kill form
+            // (`:1874-1878`: `life = 0; HitEffect(); active = false`). The
+            // knockback rides the `23` snapshots.
             S2c::NpcStrike(st) => {
                 let slot = st.npc as u32;
-                if let Some(npc) = self.net_npcs.get_mut(&slot) {
-                    npc.facing = if st.hit_direction > 0 { 1 } else { -1 };
-                    if st.damage >= 0 {
-                        // `MessageBuffer.cs:1870-1873` -> `NPC.StrikeNPC
-                        // (Damage, knockBack, hitDirection, crit, fromNet:
-                        // true)` -> `StrikeNPC_Inner` (`NPC.cs:82222-82232`):
-                        // `max(1, CalculateDamageNPCsTake(Damage, defense) *
-                        // (crit ? 1 : 2))`, then the RedHat 0.7 arm and the
-                        // `takenDamageMultiplier` (`:82227-82230`), with the
-                        // `immortal` hp gate (`:81368-81386`).
-                        let mut dmg = tr_core::damage::strike_npc_damage(
-                            i32::from(st.damage),
-                            npc.defense(),
-                            st.crit,
-                        );
-                        if npc.red_hat_skeletron_adjustments_enabled() {
-                            dmg = ((dmg as f32) * 0.7) as i32;
-                        }
-                        if npc.taken_damage_multiplier > 1.0 {
-                            dmg = ((dmg as f32) * npc.taken_damage_multiplier) as i32;
-                        }
-                        dmg = dmg.max(1);
-                        if !npc.immortal {
-                            npc.hp = (npc.hp - dmg).max(0);
-                        }
-                    } else {
-                        npc.hp = 0;
+                // `MessageBuffer.cs:1851`: `int num218 = reader.ReadByte() - 1`
+                // (`-1..=254`). The wire byte is `hit_direction.wrapping_add(1)`
+                // (`net.rs`), so rebuild the C# int from the i8 field.
+                let hit_dir = i32::from((st.hit_direction as u8).wrapping_add(1)) - 1;
+                if st.damage < 0 {
+                    // `MessageBuffer.cs:1874-1878`: `nPC6.life = 0;
+                    // nPC6.HitEffect(); nPC6.active = false`. `HitEffect` plays
+                    // the kind's `HitSound` (`NPC.cs:82543-82545`); the slot is
+                    // deactivated immediately (removed from the store, like the
+                    // `23` life-0 despawn), with no hit flash.
+                    let cue = self
+                        .net_npcs
+                        .get(&slot)
+                        .and_then(|npc| npc.kind.hit_sound().map(|cue| (cue, npc.x, npc.y)));
+                    if let Some((cue, x, y)) = cue {
+                        let rng = self.rngs.global();
+                        self.audio.play_npc_hit_sound(cue, x, y, rng);
                     }
-                    npc.hurt_cd = 0.18;
+                    self.net_npcs.remove(&slot);
+                    self.net_npc_gen.remove(&slot);
                     self.net_npcs_dirty = true;
-                    // The C# runs the full `StrikeNPC_Inner` on the client
-                    // (`MessageBuffer.cs:1797`), which plays `this.HitSound`
-                    // at `base.position` (`NPC.cs:81551-81553`) тАФ S1-E-21
-                    // wave C. `CheckBytes` runs from `Main.Update`
-                    // (`Main.cs:16895`) outside every `SwapRandom`, so the
-                    // pitch draw rides the bare-`Main.rand` stand-in.
-                    if st.damage >= 0 {
-                        if let Some(cue) = npc.kind.hit_sound() {
-                            let (x, y) = (npc.x, npc.y);
-                            let rng = self.rngs.global();
-                            self.audio.play_npc_hit_sound(cue, x, y, rng);
+                    return;
+                }
+                // `NPC.StrikeNPC`'s head (`NPC.cs:82182-82185`): a dead /
+                // inactive NPC takes nothing.
+                let Some(npc) = self.net_npcs.get(&slot) else {
+                    return;
+                };
+                if npc.hp <= 0 {
+                    return;
+                }
+                // `MessageBuffer.cs:1870-1873` -> `NPC.StrikeNPC(Damage,
+                // knockBack, hitDirection, crit, fromNet: true, owner: 255)`
+                // -> `StrikeNPC_Inner` (`NPC.cs:82222-82232`):
+                // `max(1, CalculateDamageNPCsTake(Damage, defense) * (crit ?
+                // 1 : 2))`, then the RedHat 0.7 arm and the
+                // `takenDamageMultiplier` (`:82223-82232`), with the
+                // `immortal` hp gate (`:82352-82370`).
+                let mut dmg = tr_core::damage::strike_npc_damage(
+                    i32::from(st.damage),
+                    npc.defense(),
+                    st.crit,
+                );
+                if npc.red_hat_skeletron_adjustments_enabled() {
+                    dmg = (((dmg as f32) * 0.7) as i32).max(1);
+                }
+                if npc.taken_damage_multiplier > 1.0 {
+                    dmg = ((dmg as f32) * npc.taken_damage_multiplier) as i32;
+                }
+                dmg = dmg.max(1);
+                let life_max = npc.max_hp;
+                let friendly = npc.friendly;
+                let immortal = npc.immortal;
+                let (nx, ny) = (npc.x, npc.y);
+                let (nw, nh) = npc.size();
+                // `NPC.cs:82233-82249`: the fromNet combat text
+                // (`OthersDamagedHostile(Crit)` on hostiles, `DamagedFriendly
+                // (Crit)` on friendly) unless `Damage >= 9999 && owner == 255`
+                // (`flag`, owner is always 255 on a client) or a 1-life NPC.
+                // The `CombatText.NewText` draws run before the townNPC
+                // reaction (`:82267-82288`) — both ride the global stream
+                // (`CheckBytes` runs outside every `SwapRandom`).
+                if st.damage < 9999 && life_max > 1 {
+                    let text = dmg.to_string();
+                    let font = if st.crit {
+                        self.lookups.combat_crit_font.as_ref()
+                    } else {
+                        self.lookups.combat_text_font.as_ref()
+                    };
+                    let size = match font {
+                        Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
+                        None => [text.chars().count() as f32 * 8.0, 10.0],
+                    };
+                    let color = crate::combat_text::damage_text_color(st.crit, friendly, true);
+                    crate::combat_text::spawn(
+                        &mut self.combat_texts,
+                        crate::combat_text::Rect {
+                            x: nx,
+                            y: ny,
+                            width: nw,
+                            height: nh,
+                        },
+                        color,
+                        text,
+                        st.crit,
+                        false,
+                        size,
+                        1.0,
+                        self.rngs.global(),
+                    );
+                }
+                // `NPC.cs:82267-82288`: the townNPC hit reaction is the ONLY
+                // place `direction = hitDirection` (raw, 0 included) is
+                // written; ordinary NPCs keep their facing (the `23` owns it).
+                {
+                    let town = self.net_npcs.get(&slot).map(|npc| {
+                        (
+                            npc.kind.is_town_npc_flag(),
+                            npc.kind.ai_style(),
+                            npc.ai[0],
+                            npc.ai[2] as i32,
+                        )
+                    });
+                    if let Some((true, style, ai0, partner_slot)) = town {
+                        let rng = self.rngs.global();
+                        if style == 7
+                            && matches!(ai0, 3.0 | 4.0 | 16.0 | 17.0)
+                            && partner_slot >= 0
+                        {
+                            if let Some(partner) = self.net_npcs.get_mut(&(partner_slot as u32)) {
+                                if partner.hp > 0 && !partner.despawn_expired() {
+                                    partner.ai[0] = 1.0;
+                                    partner.ai[1] = 300.0 + rng.next_max(300) as f32;
+                                    partner.ai[2] = 0.0;
+                                    partner.local_ai[3] = 0.0;
+                                    partner.facing = hit_dir;
+                                    partner.net_update = true;
+                                }
+                            }
                         }
+                        if let Some(npc) = self.net_npcs.get_mut(&slot) {
+                            npc.ai[0] = 1.0;
+                            npc.ai[1] = 300.0 + rng.next_max(300) as f32;
+                            npc.ai[2] = 0.0;
+                            npc.local_ai[3] = 0.0;
+                            npc.facing = hit_dir;
+                            npc.net_update = true;
+                        }
+                    }
+                }
+                // `NPC.cs:82358-82369`: the `realLife` carrier takes the life
+                // loss and the struck slot mirrors its `life`/`lifeMax`; the
+                // `immortal` gate skips the whole block. No clamp to 0: the
+                // C# does a plain `life -= num`.
+                if !immortal {
+                    let carrier = self.npc_debuff_target(slot);
+                    let carrier_life = if carrier != slot {
+                        self.net_npcs.get_mut(&carrier).map(|c| {
+                            c.hp -= dmg;
+                            (c.hp, c.max_hp)
+                        })
+                    } else {
+                        None
+                    };
+                    if let Some((life, life_max)) = carrier_life {
+                        if let Some(npc) = self.net_npcs.get_mut(&slot) {
+                            npc.hp = life;
+                            npc.max_hp = life_max;
+                        }
+                    } else if let Some(npc) = self.net_npcs.get_mut(&slot) {
+                        npc.hp -= dmg;
+                    }
+                }
+                if let Some(npc) = self.net_npcs.get_mut(&slot) {
+                    npc.hurt_cd = 0.18;
+                    npc.just_hit = true;
+                }
+                self.net_npcs_dirty = true;
+                // The C# runs the full `StrikeNPC_Inner` on the client
+                // (`MessageBuffer.cs:1872`), which plays `this.HitSound` at
+                // `base.position` (`NPC.cs:82543-82545`) — S1-E-21 wave C.
+                // `CheckBytes` runs from `Main.Update` (`Main.cs:16895`)
+                // outside every `SwapRandom`, so the pitch draw rides the
+                // bare-`Main.rand` stand-in.
+                if let Some(npc) = self.net_npcs.get(&slot) {
+                    if let Some(cue) = npc.kind.hit_sound() {
+                        let (x, y) = (npc.x, npc.y);
+                        let rng = self.rngs.global();
+                        self.audio.play_npc_hit_sound(cue, x, y, rng);
                     }
                 }
             }
@@ -13165,6 +13340,7 @@ impl App {
             // peer copy (slot 0) has the team and the death flag.
             team: p.team,
             dead: p.dead,
+            stat_life_max2: p.stat_life_max2,
             ..Default::default()
         };
         // The ambience spawn relay (`AmbienceServer.SpawnForPlayer`): the
@@ -13422,6 +13598,7 @@ impl App {
             body_frame: p.body_frame,
             team: p.team as i32,
             dead: p.dead,
+            stat_life_max2: p.stat_life_max2,
             ..Default::default()
         };
         let mut ps = self.player_state_of(&pn);
@@ -14380,6 +14557,7 @@ impl App {
             max_hp: p.max_hp,
             team: p.team,
             dead: p.dead,
+            stat_life_max2: p.stat_life_max2,
         }
     }
 
@@ -14446,6 +14624,53 @@ impl App {
             NetRole::Host(server) => server.broadcast(&S2c::HitSwitch(msg)),
             NetRole::Client(client) => client.send(&C2s::HitSwitch(msg)),
             NetRole::Off => {}
+        }
+    }
+
+    /// `NetMessage.SendTemporaryAnimation` (`NetMessage.cs:2590-2596`): only
+    /// sends on the host (`Main.netMode == 2`); the msg-77 body
+    /// `(short animationType, ushort tileType, short x, short y)`.
+    pub(crate) fn send_temporary_animation(
+        &self,
+        animation_type: i32,
+        tile_type: u16,
+        x: i32,
+        y: i32,
+    ) {
+        let NetRole::Host(server) = &self.net else {
+            return;
+        };
+        server.broadcast(&S2c::TemporaryAnimation(net::TemporaryAnimation {
+            animation_type: animation_type as i16,
+            tile_type,
+            x: x as i16,
+            y: y as i16,
+        }));
+    }
+
+    /// `Animation.NewTemporaryAnimation` (`Animation.cs:102-118`): the bounds
+    /// check wraps both the local queue and the host relay, then the entry
+    /// queues locally and, on the host (`netMode == 2`), msg 77 is
+    /// broadcast (`SendTemporaryAnimation(-1, ...)`, `:113-116`).
+    pub(crate) fn new_temporary_animation(
+        &mut self,
+        animation_type: i32,
+        tile_type: u16,
+        x: i32,
+        y: i32,
+    ) {
+        if x < 0 || x >= self.world.width || y < 0 || y >= self.world.height {
+            return;
+        }
+        self.temporary_animations.new_temporary_animation(
+            animation_type,
+            tile_type,
+            x,
+            y,
+            &self.world,
+        );
+        if matches!(self.net, NetRole::Host(_)) {
+            self.send_temporary_animation(animation_type, tile_type, x, y);
         }
     }
 
@@ -18843,6 +19068,15 @@ mod handshake_tests {
             kind: TeKind::TrainingDummy,
             data: TeData::Dummy(0),
         };
+        // The trailer scans the section tiles (`NetMessage.cs:2128-2135`):
+        // plant the active 378 dummy anchors (`frameX%36==0 && frameY==0`).
+        for (x, y) in [(2i32, 2i32), (4, 4)] {
+            let i = app.world.index(x, y);
+            app.world.tiles[i].kind = 378;
+            app.world.tiles[i].frame_x = 0;
+            app.world.tiles[i].frame_y = 0;
+            app.world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
         app.world.tile_entities.add_net(ent(0, 2, 2));
         app.world.tile_entities.add_net(ent(1, 4, 4));
         assert!(app.world.tile_entities.remove_at(4, 4).is_some());
@@ -23291,25 +23525,34 @@ mod message_family_tests {
 
     /// W4-g49 `77 TemporaryAnimation` (`MessageBuffer.cs:3269-3277`, 1.4.6.2):
     /// the C# reader forwards the four fields to
-    /// `Animation.NewTemporaryAnimation(type, tileType, x, y)`. The registry
-    /// is ported (`drawdata_cases_b::TemporaryAnimations`), but App has no
-    /// field/hook yet (cross-file: app/mod.rs + render/tiles.rs), so
-    /// `S2c::TemporaryAnimation` stays a parked no-op. The old witness pinned
-    /// that no-op as the expected target; it is ignored until the hook lands.
+    /// `Animation.NewTemporaryAnimation(type, tileType, x, y)`, so the client
+    /// registry queues the entry and `update_all` exposes its frame.
     #[test]
-    #[ignore = "case 77 TemporaryAnimation: Animation.NewTemporaryAnimation (MessageBuffer.cs:3269-3277) awaits the App/render TemporaryAnimations hook (registry ported in drawdata_cases_b.rs; app/mod.rs field + render/tiles.rs call missing)"]
-    fn w4_g49_temporary_animation_is_a_noop() {
+    fn w4_g49_temporary_animation_registers_on_the_client() {
         let (mut host_app, mut client_app) = in_world_pair();
+        // The 8x8 pair world: stage a 593 tile at the in-bounds anchor so the
+        // `Animation.Update` tile-type check keeps the entry.
+        if let Some(t) = client_app.world.tile_mut(2, 2) {
+            t.kind = 593;
+            t.flags |= tr_core::tile::FLAG_ACTIVE;
+        }
         if let NetRole::Host(server) = &host_app.net {
             server.send(client_app.local_id, &S2c::TemporaryAnimation(net::TemporaryAnimation {
                 animation_type: 3,
                 tile_type: 593,
-                x: 100,
-                y: 50,
+                x: 2,
+                y: 2,
             }));
         }
         pump(&mut host_app, &mut client_app, 20);
         assert!(matches!(client_app.net, NetRole::Client(_)), "the animation did not kick the client");
+        client_app.temporary_animations.update_all(&client_app.world);
+        // Type 3 (`Animation.cs:77-86`): frameData [0,1,2,3,4], frame 0 -> 0.
+        assert_eq!(
+            client_app.temporary_animations.get_temporary_frame(2, 2),
+            Some(0),
+            "msg 77 queued the temporary animation (`MessageBuffer.cs:3275`)"
+        );
     }
 
     /// W4-g49 `78 ReportInvasionProgress` (`MessageBuffer.cs:3186-3191`): the
@@ -25350,11 +25593,10 @@ mod message_family_tests {
     /// with the `enabled = true` the C# `:3562` gate passes. `/setserverping`
     /// stores `Shared_ServerPing = num228` where `num228 = (int)ReadSingle()`
     /// (`:3560`/`:3575`), and `/showdebug` / `/randomizeprojslots` compare the
-    /// truncated int to 1 (`:3568-3573`). The `DebugNetworkStream.Latency =
-    /// (uint)(num228 / 2)` arm (`:3576`) and the `/quickload-*` harness arms
-    /// (`:3578-3607`) stay documented-deviations (the `DebugNetworkStream`
-    /// test-harness stream and `QuickLoad` serializer/relay are unported;
-    /// `debug_options.rs:17-18`).
+    /// truncated int to 1 (`:3568-3573`). `/setserverping` also stores
+    /// `DebugNetworkStream.Latency = (uint)(num228 / 2)` (`:3576`). The
+    /// `/quickload-*` harness arms (`:3578-3607`) stay parked (the `QuickLoad`
+    /// serializer/relay is unported; docs/ANALYSIS.md).
     #[test]
     fn w4_g50_the_94_dev_commands_enabled_switch_stores_the_shared_state() {
         let mut app = flow_app(None, Vec::<PlayerEntry>::new(), Vec::<WorldEntry>::new());
@@ -25380,6 +25622,7 @@ mod message_family_tests {
             false,
         );
         assert_eq!(app.debug_shared.server_ping, 121, "the disabled gate refused the store (`:3562-3565`)");
+        assert_eq!(app.debug_shared.latency, 60, "the disabled gate refused the latency store");
         // `/showdebug`: `num228 == 1` on the truncated int.
         app.apply_dev_commands_gated(
             &net::DevCommands {

@@ -3717,6 +3717,13 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         && !pending_inventory_actions
         && !selection_change_pending
         && !app.player.as_ref().is_some_and(|p| p.no_items);
+    // `Player.cs:43257-43260` — `ItemCheck_EmitHeldItemLight`'s dust/RNG half
+    // (the AddLight half is the render feed `player_lights::held_item_lights`)
+    // runs inside `!JustDroppedAnItem && IsAllowedToHoldItems` on the
+    // `UpdatePlayers` stream, ahead of the OwnerOnly code.
+    if !app.player.as_ref().is_some_and(|p| p.just_dropped_an_item) {
+        crate::player_lights::held_item_dust_draws(app);
+    }
     if !app.player.as_ref().is_some_and(|p| p.just_dropped_an_item)
         && crate::recall_teleport::recall_item_check(app, recall_press_edge)
     {
@@ -4038,7 +4045,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // `ItemCheck_Shoot(..., withAudioVisualFeedback: false)`. It sits inside
     // ItemCheck BEFORE the map/minimap/HUD/cursor/reach early returns and
     // BEFORE the `:43224` `itemAnimation--`, reading the PRE-decrement
-    // animation. The port's head decay ran at `:3330-3331`, so the pre-decrement
+    // animation. The port's head decay ran at `:3365-3366`, so the pre-decrement
     // ticks are `ticks_of(app.swing + dt)` while `swing_was_running`.
     {
         let held = app.inventory[app.selected];
@@ -5619,6 +5626,19 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
                 // USE START only — the C# `ApplyItemAnimation` rides
                 // `ItemCheck_StartActualUse` (`:51680`), not `ItemCheck_Shoot`,
                 // so a mid-swing volley shot must NOT restart the swing.
+                // c23973 — the press tick has no live swing at the head block
+                // above, but the C# runs `ItemCheck_StartActualUse` (`:43194`),
+                // the `itemAnimation--` (`:43224`) and `AnimatePlayerAndGetItemFrame`
+                // (`:43256` → `ItemCheck_ApplyUseStyle` `:51856-51887`) BEFORE
+                // `ItemCheck_Shoot` (`:43982`) — the 5065 sparkle sees `max - 1`
+                // and its dust/RNG draws precede the shot's.
+                if held.kind == 5065
+                    && registry::get(held.kind).is_some_and(|d| d.use_style == 5)
+                {
+                    let press_swing =
+                        (apply_item_animation_secs(app, held) - ONE_TICK_SECS).max(0.0);
+                    princess_weapon_sparkle(app, ticks_of(press_swing) as i32);
+                }
                 if fire_non_ammo_shot(app, held, held_fx, world_pos, proj, def, screen) {
                     // `Player.ApplyItemAnimation` (`Player.cs:4463-4497`):
                     // the i12 branch chain — melee/summoner speed scales,
@@ -8420,10 +8440,18 @@ fn fire_non_ammo_shot(
             vy += loot_rng.next_range(-40, 41) as f32 * 0.04;
         }
         let (mut ai0, mut ai1) = if proj == crate::projectile::ICE_BLOCK {
-            (
-                (world_pos.x / 16.0) as i32 as f32,
-                (world_pos.y / 16.0) as i32 as f32,
-            )
+            // `Player.cs:49993-49997` — `ai11 = tileTargetX; ai12 =
+            // tileTargetY` (clamped `[5, max-5]`, `:25570-25591`); the raw
+            // cursor cell was unclamped at the world border.
+            let (tx, ty) = tile_target(&app.world, world_pos);
+            (tx as f32, ty as f32)
+        } else if proj == 442 {
+            // `Player.cs:49998-50002`: `ai11 = tileTargetX; ai12 = tileTargetY`.
+            let (tx, ty) = tile_target(&app.world, world_pos);
+            (tx as f32, ty as f32)
+        } else if proj == 826 {
+            // `Player.cs:50003-50006`: `ai12 = Main.rand.Next(3)`.
+            (0.0, loot_rng.next_range(0, 3) as f32)
         } else if proj == crate::projectile::PURPLE_LASER {
             // S1-P-i22 — `Player.cs:49379-49382` - the Laser Rifle's
             // PurpleLaser rides `ai0 = Main.rand.Next(3, 6)`
@@ -17428,8 +17456,9 @@ fn resolve_melee_strike(
                 // ×15 reads the player's expert flag (the port's world-mode
                 // stand-in, `BuffSlots.expert_mode`).
                 let expert = app.player.as_ref().is_some_and(|p| p.buffs.expert_mode);
+                let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
                 let landed = crate::npc::Npc::strike_melee(
-                    &mut app.npcs, idx, dmg, pcx, kb, crit, Some(me), expert,
+                    &mut app.npcs, idx, dmg, pcx, kb, crit, Some(me), expert, rng,
                 );
                 // `ApplyNPCOnHitEffects`' 3106 arm (`Player.cs:44469-44476`):
                 // a landed Psycho Knife hit refills `stealth = 1f` in every

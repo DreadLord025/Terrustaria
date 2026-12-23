@@ -202,6 +202,22 @@ impl LightMap {
         }
     }
 
+    /// `LightMap.Clear` (`LightMap.cs:70-77`): zero the stored colours; the
+    /// cache/valid rect are dropped so the next `compute_into` recomputes
+    /// instead of serving the zeroed buffer from the D2 cache. The
+    /// `Lighting.Clear` arm `BlackFadeCameraTeleport` runs (`Main.cs:64269`).
+    pub fn clear(&mut self) {
+        for c in self.colors.iter_mut() {
+            *c = [0.0; 3];
+        }
+        self.cache_key = None;
+        self.valid_x0 = 1;
+        self.valid_y0 = 1;
+        self.valid_x1 = 0;
+        self.valid_y1 = 0;
+        self.generation = self.generation.wrapping_add(1);
+    }
+
     pub fn generation(&self) -> u64 {
         self.generation
     }

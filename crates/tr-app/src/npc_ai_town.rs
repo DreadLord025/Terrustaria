@@ -527,7 +527,7 @@ pub struct TownKindStats {
 /// `DifficultySliderPower.StrengthMultiplierToGiveNPCs`) takes precedence
 /// over the GameMode row, and `Main.getGoodWorld` (the For-the-Worthy
 /// seed, `SeedFlags::FOR_THE_WORTHY`) adds 1 to the level (`:2920-2923`).
-fn town_npc_damage_multiplier(world: &World) -> f32 {
+pub(crate) fn town_npc_damage_multiplier(world: &World) -> f32 {
     town_npc_damage_multiplier_with_override(world, None)
 }
 

@@ -1117,11 +1117,10 @@ pub(crate) struct App {
     /// `Main.mouseLeftRelease` as the capture interface reads it
     /// (`CaptureInterface.cs:984`). The C# sets it to `!Main.mouseLeft` at the
     /// draw tail (`Main.cs:51905-51912`, `:62172-62179`), so it holds LAST
-    /// frame's button-up; the frame head snapshots `!mine_prev_down` here
-    /// before `update_world_frame` overwrites it
-    /// (`world_sim/editing.rs:2706`). `mine_released` is not a substitute (it
-    /// models `Player.releaseUseItem` and is forced true on held auto-reuse
-    /// frames).
+    /// frame's raw-button-up; the frame head snapshots `!mouse_prev_down`
+    /// here and then shifts `mouse_down` into it. `mine_prev_down` folds
+    /// `controlUseItem` and `mine_released` models `Player.releaseUseItem`
+    /// (forced true on held auto-reuse frames), so neither is the raw button.
     pub(crate) capture_left_release: bool,
     /// `Main.mouseRightRelease` (`Main.cs:67166`'s analog — the right
     /// button's release edge, consumed per frame).
@@ -1392,7 +1391,16 @@ pub(crate) struct App {
     /// `DebugCameraPan` accumulator. S1-B-4 moved the camera update to the
     /// draw path; the update tail runs the pan/lerp walks (`:17814-17815`).
     pub(crate) camera_state: world_sim::camera::CameraState,
+    /// `Main.instance.CameraModifiers` (`Main.cs:64356`): the punch /
+    /// fixed-move screen-shake stack (`Graphics/CameraModifiers/CameraModifierStack.cs`),
+    /// applied by `update_camera_at_draw` before the `(int)` truncation.
+    pub(crate) camera_modifiers: world_sim::camera::CameraModifierStack,
     pub(crate) zoom: f32,
+    /// c23806: the previous draw's `Main.GameZoomTarget` (the
+    /// `GameViewMatrix.Zoom` product `Main.cs:63704` wrote in the last
+    /// `DoDraw`). The update half's pan (`PlayerInput.cs:2570`) and the
+    /// draw-time clamp read that value, not this tick's just-changed `zoom`.
+    pub(crate) last_draw_zoom: f32,
     /// `TR_ZOOM` pins the zoom for screenshots, ignoring the settings value.
     pub(crate) zoom_pinned: bool,
     pub(crate) debug: bool,
@@ -1531,6 +1539,11 @@ pub(crate) struct App {
     /// head through [`App::update_view_zoom_keys`]).
     pub(crate) step_input_was: bool,
     pub(crate) mouse_down: bool,
+    /// Last drawn frame's raw `Main.mouseLeft` (the physical left button):
+    /// the C# draw tail leaves `Main.mouseLeftRelease = !Main.mouseLeft`
+    /// (`Main.cs:51905-51912`), the frame-head snapshot the capture interface
+    /// reads. `mine_down` folds `controlUseItem` and is not this raw button.
+    pub(crate) mouse_prev_down: bool,
     /// `Main.mouseX`/`Main.mouseY` at the previous `UpdateMainMouse`
     /// (`PlayerInput.cs:911-917`: `lastMouseX = mouseX; mouseX =
     /// PlayerInput.MouseX`) — the per-frame snapshot the W4-d10
@@ -3402,6 +3415,13 @@ impl App {
     /// `ForcedMinimumZoom` floor times the clamped game zoom.
     pub(crate) fn render_zoom(&self, screen: Vec2) -> f32 {
         Self::forced_minimum_zoom((screen.x, screen.y)) * self.zoom
+    }
+
+    /// c23806: the `RenderZoom` the last draw wrote (`Main.cs:63704`) — the
+    /// value the update half reads (`PlayerInput.cs:2570`) and the draw-time
+    /// clamp sees (`DoDraw_UpdateCameraPosition` runs before `:63704`).
+    pub(crate) fn render_zoom_last_draw(&self, screen: Vec2) -> f32 {
+        Self::forced_minimum_zoom((screen.x, screen.y)) * self.last_draw_zoom
     }
 
     /// `Main.MouseWorld` (`Main.cs:2946-2957`) over `PlayerInput.SetZoom_MouseInWorld`
@@ -6508,19 +6528,20 @@ impl App {
                 // below builds from.
                 loaded_kills = saved.kills;
             }
-            // W4-g56 — the void-vault favorites restore from the character
-            // sidecar (the `.plr` bank4-favourited rows are f44's lane; the
-            // contract is in ANALYSIS). A fresh world (no sidecar) keeps the
-            // all-false default. a15-persist01-2 — keyed on the active `.plr`
-            // like the player state, never the shared world file.
-            let vault_favs = match play_player.as_deref() {
-                Some(plr) => persist::load_vault_favorites_for_player(&world_path, plr),
-                None => persist::load_vault_favorites(&world_path),
-            };
-            if let Some(favs) = vault_favs {
-                if let Some(p) = player.as_mut() {
-                    p.vault_favorites = favs;
-                }
+        }
+        // W4-g56 - the void-vault favorites restore from the character
+        // sidecar (the `.plr` bank4-favourited rows are f44's lane; the
+        // contract is in ANALYSIS). A fresh world (no sidecar) keeps the
+        // all-false default. a15-persist01-2 - keyed on the active `.plr`
+        // like the player state, never the shared world file. c3644: the
+        // sidecar is format-independent, so the `.wld` path restores it too.
+        let vault_favs = match play_player.as_deref() {
+            Some(plr) => persist::load_vault_favorites_for_player(&world_path, plr),
+            None => persist::load_vault_favorites(&world_path),
+        };
+        if let Some(favs) = vault_favs {
+            if let Some(p) = player.as_mut() {
+                p.vault_favorites = favs;
             }
         }
         if let Some(n) = crate::env::coins() {
@@ -8031,12 +8052,14 @@ impl App {
             dev_place,
             camera: Vec2::ZERO,
             camera_state: Default::default(),
+            camera_modifiers: Default::default(),
             gfx_quality: Default::default(),
             world_events: Default::default(),
             debug_shared: Default::default(),
             event_skies: crate::event_skies::EventSkies::new(world_seed),
             event_skies_accumulator: 0.0,
             zoom: 1.0,
+            last_draw_zoom: 1.0,
             zoom_pinned: crate::env::zoom_pinned(),
             debug: crate::env::debug(),
             debug_overlay: false,
@@ -8080,6 +8103,7 @@ impl App {
             step_input_down: false,
             step_input_was: false,
             mouse_down: false,
+            mouse_prev_down: false,
             mouse_tick_prev: Vec2::ZERO,
             mouse_tick_delta: Vec2::ZERO,
             last_frame: Instant::now(),

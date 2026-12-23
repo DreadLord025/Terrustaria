@@ -708,9 +708,14 @@ impl App {
                 } else {
                     self.journey.slider_sounded_usage = false;
                 }
-                // `:71-74`: the hovered bar becomes `CurrentLockedSlider` at the
-                // END of the frame (the press frame itself writes/sounds nothing).
-                if was_locked || (self.mine_down && armed) {
+                // `:71-74`: `CurrentLockedSlider = CurrentAimedSlider` at the END
+                // of the frame whenever this slider is aimed (`flag`), even with
+                // the button up: `:42-45` clears it on the next non-press frame,
+                // and a press arriving over an already-hovered bar finds
+                // `CurrentLockedSlider == this` at `:57` (writes/sounds on the
+                // press frame). A fresh press first arms the lock here and
+                // writes/sounds from the next held frame.
+                if flag {
                     self.journey.slider_lock = true;
                 }
             } else {

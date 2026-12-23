@@ -12,10 +12,10 @@
 //! gamma-space product per pass); the no-filter passthrough keeps the white
 //! tint (`FilterManager.cs:198`). The live value is
 //! `tr_core::sky_color::set_back_color(...).bg`, atmo-dimmed by
-//! `tr_core::sky_color::atmo_dim_sky` (the same bytes `UpdateAtmosphere-
-//! TransparencyToSkyColor` stores back into `Main.ColorOfTheSkies`,
-//! `Main.cs:64918-64926`); the multiply is per-pixel in gamma space, so it
-//! belongs in the WGSL pass, not on any draw call here.
+//! `tr_core::sky_color::atmo_dim_sky` (the same bytes
+//! `UpdateAtmosphereTransparencyToSkyColor` stores back into
+//! `Main.ColorOfTheSkies`, `Main.cs:64918-64926`); the multiply is per-pixel
+//! in gamma space, so it belongs in the WGSL pass, not on any draw call here.
 use super::BgTex;
 use super::bg::{
     FrontLayer, bg_offsets, bg_scale_adjust, draw_background, draw_bg_layer, draw_bg_layer_shifted,

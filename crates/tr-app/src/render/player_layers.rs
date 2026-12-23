@@ -681,6 +681,16 @@ pub(crate) enum PlayerPart {
     /// `DrawPlayer_12_1_BalloonFronts` (`PlayerDrawLayers.cs:1107-1138`): the
     /// front-layer balloon (slot 18) with its own `cBalloonFront` dye.
     BalloonFront,
+    /// `DrawPlayer_12_Skin_Composite`'s Floating Tube overlay
+    /// (`TextureAssets.Extra[105]`, `PlayerDrawLayers.cs:1273-1279`,
+    /// `:2037-2043`).
+    FloatingTube,
+    /// Body 71's `Extra[277]` composite companion (`PlayerDrawLayers.cs:
+    /// 1355-1362`, `:1369-1376`, `:2012-2019`, `:3747-3762`), shader 0.
+    Body71Extra,
+    /// Body 71 + legs 60's `Extra[275]` front-shoulder companion
+    /// (`PlayerDrawLayers.cs:3754-3761`), shader `cLegs`.
+    Body71LegsExtra,
     /// `DrawPlayer_32_FrontAcc_FrontPart`/`_BackPart`
     /// (`PlayerDrawLayers.cs:3786-3872`): `AccFront[front]` split around
     /// the shield/arm stack (`:230`/`:244`).
@@ -1061,6 +1071,10 @@ pub(crate) struct PlayerCompositeState {
     pub(crate) shoe_acc: i16,
     pub(crate) balloon: i16,
     pub(crate) balloon_front: i16,
+    /// `Player.hasFloatingTube` (`Player.cs:2714`, `:37320-37326`): the
+    /// Floating Tube overlay (`Extra[105]`) draws when set (`PlayerDrawSet.cs:
+    /// 1797`).
+    pub(crate) has_floating_tube: bool,
     pub(crate) hand_on: i16,
     pub(crate) hand_off: i16,
     /// `Player.cBack/cBackpack/cTail/cFront/cWaist/cShoe/cBalloon/cHandOn/
@@ -1075,6 +1089,9 @@ pub(crate) struct PlayerCompositeState {
     /// `Player.cBalloonFront` (`Player.cs:9779-9789`): the slot-18 front
     /// balloon's dye shader.
     pub(crate) c_balloon_front: u32,
+    /// `Player.cFloatingTube` (`Player.cs:2940`, `:9800-9803`): the Floating
+    /// Tube overlay's dye shader.
+    pub(crate) c_floating_tube: u32,
     pub(crate) c_hand_on: u32,
     pub(crate) c_hand_off: u32,
     pub(crate) c_face: u32,
@@ -1661,9 +1678,9 @@ pub(crate) const WING_GLOW_IDS: [u16; 7] = [92, 181, 183, 213, 251, 272, 366];
 /// pass reads: 5/10/36/38/93/98/129/178/194/196/197/198/218/227/234/238/244/
 /// 328/355/372/373 (incl. the 3870 staff's 238, `:3437-3441`). The atlas
 /// packer and `make_player_assets` both walk this list.
-pub(crate) const PLAYER_GLOW_IDS: [u16; 35] = [
+pub(crate) const PLAYER_GLOW_IDS: [u16; 37] = [
     5, 10, 17, 36, 38, 93, 98, 129, 178, 187, 194, 195, 196, 197, 198, 199, 212, 218, 220, 227, 234,
-    238, 244, 249, 250, 274, 303, 306, 307, 328, 331, 355, 363, 372, 373,
+    238, 244, 249, 250, 274, 303, 306, 307, 328, 331, 355, 363, 364, 372, 373, 376,
 ];
 
 /// Look up a `GlowMask[id]` sheet from [`PlayerAssets::player_glow`].
@@ -1751,8 +1768,8 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
         // `grappling` on `PlayerCompositeState` (cross-file; F492 partial).
         22 => (7, [base[0] - 9.0 * dir, base[1] + 26.0 * grav], false, body_color(s)),
         // `:681-699` — Ghost Wings: 4 rows at (0,19), 2-px crop,
-        // `Color.Lerp(colorArmorBody, White, 1)` = white (+ the `Extra[38]`
-        // overlay, a documented approximation).
+        // `Color.Lerp(colorArmorBody, White, 1)` = white; the `Extra[38]`
+        // overlay is emitted below.
         28 => (4, [base[0], base[1] + 19.0 * grav], true, [1.0, 1.0, 1.0, 1.0]),
         // `:700-724` — Starboard Rainbow: 6 rows at (0,22), white.
         45 => (6, [base[0], base[1] + 22.0 * grav], false, [1.0, 1.0, 1.0, 1.0]),
@@ -2199,7 +2216,10 @@ fn part_pos(
 ) -> [f32; 2] {
     // `LegacyPlayerRenderer` receives the player at
     // `position + (0, gfxOffY)` (`LegacyPlayerRenderer.cs:457,468`).
-    let base_pos = [s.origin[0], s.origin[1] + s.gfx_off_y + shift];
+    // `PlayerDrawSet.cs:1718-1735`: under `gravDir != 1` the body/leg/head
+    // position each drops +6 px.
+    let grav_y = if s.grav_dir < 0.0 && !s.dead { 6.0 } else { 0.0 };
+    let base_pos = [s.origin[0], s.origin[1] + s.gfx_off_y + shift + grav_y];
     let origin_c = [20.0 + pivot_offset[0], 28.0 + pivot_offset[1]];
     let pivot_pos = [base_pos[0] + origin_c[0], base_pos[1] + origin_c[1]];
     let (sin, cos) = rotation.sin_cos();
@@ -2780,6 +2800,109 @@ fn chicken_bones_robe_glow(s: &PlayerCompositeState) -> [f32; 4] {
     c
 }
 
+/// `PlayerDrawSet.cs:641-745`: the `bodyGlowColor`/`armGlowColor` a composite
+/// body sets for its `DrawCompositeArmorPiece` overlays (body 175/237 are
+/// body-only; 208/227/238/260/239/190/176/194/179 both). The `Main.mouseTextColor`
+/// pulse (237) is at its 255 white value. Returns the 0..1 tint.
+fn composite_glow_color(
+    s: &PlayerCompositeState,
+    body_index: i16,
+    torso: bool,
+) -> Option<[f32; 4]> {
+    let c = match body_index {
+        175 if torso => [250.0 / 255.0, 250.0 / 255.0, 250.0 / 255.0, 0.0],
+        208 => {
+            let u = s.under_shirt_color;
+            [u[0], u[1], u[2], 180.0 / 255.0]
+        }
+        227 => [230.0 / 255.0, 230.0 / 255.0, 230.0 / 255.0, 60.0 / 255.0],
+        237 if torso => [1.0, 1.0, 1.0, 1.0],
+        238 | 260 => [1.0, 1.0, 1.0, 1.0],
+        239 => [200.0 / 255.0, 200.0 / 255.0, 200.0 / 255.0, 150.0 / 255.0],
+        190 | 176 => [250.0 / 255.0, 250.0 / 255.0, 250.0 / 255.0, 0.0],
+        194 => [1.0, 1.0, 1.0, 127.0 / 255.0],
+        179 => [1.0, 1.0, 1.0, 0.0],
+        _ => return None,
+    };
+    Some(c)
+}
+
+/// `DrawCompositeArmorPiece` (`PlayerDrawLayers.cs:40-162`): the base
+/// composite armor piece plus its `armGlowColor`/`bodyGlowColor` clone at
+/// `sourceRect.Y += 224` (four rows down; body 227 draws two copies — the
+/// layer pass is RNG-free so both share the position) and the body 251/259
+/// `GlowMask[364]/[376]` overlays.
+#[allow(clippy::too_many_arguments)]
+fn push_composite_armor_piece(
+    out: &mut Vec<LayerSprite>,
+    s: &PlayerCompositeState,
+    a: &PlayerAssets,
+    part: PlayerPart,
+    tex: Option<BgTex>,
+    cell: (u32, u32),
+    pos: [f32; 2],
+    rotation: f32,
+    torso: bool,
+    body_index: i16,
+    flip: bool,
+) {
+    let Some(tex) = tex else { return };
+    push_part(
+        out,
+        part,
+        Some(tex),
+        |t| flip_uv(player_cell_uv(t, cell.0, cell.1), flip),
+        pos,
+        rotation,
+        tint(s.light, ARMOR_WHITE),
+    );
+    if let Some(color) = composite_glow_color(s, body_index, torso) {
+        let copies = if body_index == 227 { 2 } else { 1 };
+        for _ in 0..copies {
+            push_part(
+                out,
+                part,
+                Some(tex),
+                |t| flip_uv(player_cell_uv(t, cell.0, cell.1 + 4), flip),
+                pos,
+                rotation,
+                color,
+            );
+        }
+    }
+    match body_index {
+        251 => {
+            if let Some(glow) = player_glow_tex(a, 364) {
+                let c = chicken_bones_robe_glow(s);
+                push_part(
+                    out,
+                    part,
+                    Some(glow),
+                    |t| flip_uv(player_cell_uv(t, cell.0, cell.1), flip),
+                    pos,
+                    rotation,
+                    c,
+                );
+            }
+        }
+        259 => {
+            if let Some(glow) = player_glow_tex(a, 376) {
+                let n = s.stealth * s.stealth * (1.0 - s.shadow.clamp(0.0, 1.0));
+                push_part(
+                    out,
+                    part,
+                    Some(glow),
+                    |t| flip_uv(player_cell_uv(t, cell.0, cell.1), flip),
+                    pos,
+                    rotation,
+                    [n, n, n, n],
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
 /// `DrawPlayer_12_Skin_Composite` → `13_Leggings` → `14_Shoes` →
 /// `17_TorsoComposite` → `21_Head` (`LegacyPlayerRenderer.cs:195-215`): the
 /// body parts in original order. The composite torso/arm sprites take the
@@ -2788,6 +2911,10 @@ fn chicken_bones_robe_glow(s: &PlayerCompositeState) -> [f32; 4] {
 pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
     let mut out = Vec::with_capacity(12);
     let flip = s.facing < 0.0;
+    // `PlayerDrawSet.cs:1699-1736`: `gravDir != 1` raises `FlipVertically`
+    // and the headgear composite shift negates (`PlayerDrawLayers.cs:
+    // 1305-1307`, `:1992-1994`).
+    let grav_flip = s.grav_dir < 0.0;
     // `PlayerDrawSet.cs:343-347`: while seated the torso sandwich layers
     // (torso, back arm, head — `LegacyPlayerRenderer.cs:183-225`) ride
     // `torsoOffset = seatYOffset`; the legs re-slice carries its own drop.
@@ -2796,12 +2923,27 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     } else {
         0.0
     };
-    let shift = headgear_composite_shift(s.body_frame) + seat_drop;
+    let shift =
+        headgear_composite_shift(s.body_frame) * if grav_flip { -1.0 } else { 1.0 } + seat_drop;
     // `PlayerDrawSet.cs:2037-2042`: `!drawPlayer.Male` shifts the torso and
     // both shoulder cells two rows down (the arm cells do not move).
     let female_shift = if s.female { 2 } else { 0 };
     let torso_cell = torso_cell(s.body_frame);
     let torso_cell = (torso_cell.0, torso_cell.1 + female_shift);
+    // `DrawPlayer_12_Skin_Composite` (`PlayerDrawLayers.cs:1273-1279`): the
+    // Floating Tube overlay (`Extra[105]`, cell `(0,0,40,56)`) draws right
+    // before the torso skin when `drawFloatingTube`.
+    if s.has_floating_tube && !s.invis && !crate::id_tables::hides_top_skin(s.body_armor) {
+        push_part(
+            &mut out,
+            PlayerPart::FloatingTube,
+            a.extra_105,
+            |t| flip_uv(player_frame_uv(t, 0), flip),
+            part_pos(s, shift, [0.0, 0.0], 0.0),
+            0.0,
+            tint(s.light_legs, ARMOR_WHITE),
+        );
+    }
     // 12_Skin_Composite: torso skin, leg skin, back-arm stack.
     push_part(
         &mut out,
@@ -2930,35 +3072,71 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     // `if (!invis || IsArmorDrawnWhenInvisible(body))` (`:1346`).
     if s.body_armor > 0 && armor_drawn_when_invisible(s.body_armor, s.invis) {
         if !hide_composite_shoulders_with(s.body_frame, s.body_armor, s.coat, s.front_acc) {
-            push_part(
+            push_composite_armor_piece(
                 &mut out,
+                s,
+                a,
                 PlayerPart::BackShoulderArmor,
                 a.armor_body.get(s.body_armor as usize).copied().flatten(),
-                |t| {
-                    flip_uv(
-                        player_cell_uv(t, BACK_SHOULDER_CELL.0, BACK_SHOULDER_CELL.1 + female_shift),
-                        flip,
-                    )
-                },
+                (BACK_SHOULDER_CELL.0, BACK_SHOULDER_CELL.1 + female_shift),
                 part_pos(s, shift, [0.0, 0.0], 0.0),
                 0.0,
-                tint(s.light, ARMOR_WHITE),
+                false,
+                s.body_armor,
+                flip,
             );
+            // `PlayerDrawLayers.cs:1355-1362`: body 71's `Extra[277]`.
+            if s.body_armor == 71 {
+                push_part(
+                    &mut out,
+                    PlayerPart::Body71Extra,
+                    a.extra_277,
+                    |t| {
+                        flip_uv(
+                            player_cell_uv(
+                                t,
+                                BACK_SHOULDER_CELL.0,
+                                BACK_SHOULDER_CELL.1 + female_shift,
+                            ),
+                            flip,
+                        )
+                    },
+                    part_pos(s, shift, [0.0, 0.0], 0.0),
+                    0.0,
+                    tint(s.light, ARMOR_WHITE),
+                );
+            }
         }
         // `PlayerDrawLayers.cs:1364`: `DrawPlayer_12_1_BalloonFronts` sits
         // between the back shoulder and the back arm composite pieces.
         if let Some(balloon_front) = balloon_front_layer(s, a) {
             out.push(balloon_front);
         }
-        push_part(
+        push_composite_armor_piece(
             &mut out,
+            s,
+            a,
             PlayerPart::BackArmArmor,
             a.armor_body.get(s.body_armor as usize).copied().flatten(),
-            |t| flip_uv(player_cell_uv(t, back_cell.0, back_cell.1), flip),
+            back_cell,
             back_pos,
             back_rotation,
-            tint(s.light, ARMOR_WHITE),
+            false,
+            s.body_armor,
+            flip,
         );
+        // `PlayerDrawLayers.cs:1369-1376`: body 71's `Extra[277]`.
+        if s.body_armor == 71 {
+            push_part(
+                &mut out,
+                PlayerPart::Body71Extra,
+                a.extra_277,
+                |t| flip_uv(player_cell_uv(t, back_cell.0, back_cell.1), flip),
+                back_pos,
+                back_rotation,
+                tint(s.light, ARMOR_WHITE),
+            );
+        }
     }
     // `PlayerDrawLayers.cs:1406-1420`: the carried coat's back composite
     // pieces (`flag4 && (!invis || IsArmorDrawnWhenInvisible(coat))`): the
@@ -2971,33 +3149,32 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     {
         let coat_tex = a.armor_body.get(s.coat as usize).copied().flatten();
         if !hide_composite_shoulders_with(s.body_frame, s.body_armor, s.coat, s.front_acc) {
-            push_part(
+            push_composite_armor_piece(
                 &mut out,
+                s,
+                a,
                 PlayerPart::BackShoulderCoat,
                 coat_tex,
-                |t| {
-                    flip_uv(
-                        player_cell_uv(
-                            t,
-                            BACK_SHOULDER_CELL.0,
-                            BACK_SHOULDER_CELL.1 + female_shift,
-                        ),
-                        flip,
-                    )
-                },
+                (BACK_SHOULDER_CELL.0, BACK_SHOULDER_CELL.1 + female_shift),
                 part_pos(s, shift, [0.0, 0.0], 0.0),
                 0.0,
-                tint(s.light, ARMOR_WHITE),
+                false,
+                s.coat,
+                flip,
             );
         }
-        push_part(
+        push_composite_armor_piece(
             &mut out,
+            s,
+            a,
             PlayerPart::BackArmCoat,
             coat_tex,
-            |t| flip_uv(player_cell_uv(t, back_cell.0, back_cell.1), flip),
+            back_cell,
             back_pos,
             back_rotation,
-            tint(s.light, ARMOR_WHITE),
+            false,
+            s.coat,
+            flip,
         );
     }
     // `PlayerDrawLayers.cs:1420-1428` — the composite off-hand accessory
@@ -3297,6 +3474,19 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             0.0,
             tint(s.light, ARMOR_WHITE),
         );
+        // `PlayerDrawLayers.cs:2012-2019`: body 71 draws a second composite
+        // torso piece from `TextureAssets.Extra[277]` with `shader = 0`.
+        if s.body_armor == 71 {
+            push_part(
+                &mut out,
+                PlayerPart::Body71Extra,
+                a.extra_277,
+                |t| flip_uv(player_cell_uv(t, torso_cell.0, torso_cell.1), flip),
+                torso_pos,
+                0.0,
+                tint(s.light, ARMOR_WHITE),
+            );
+        }
     } else if !s.invis {
         let shoulder_cell = (BACK_SHOULDER_CELL.0, BACK_SHOULDER_CELL.1 + female_shift);
         for (part, tex, cell, color) in [
@@ -3351,6 +3541,20 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             torso_pos,
             0.0,
             tint(s.light, ARMOR_WHITE),
+        );
+    }
+    // `PlayerDrawLayers.cs:2037-2043`: after the coat torso piece,
+    // `drawFloatingTube` draws `TextureAssets.Extra[105]` cell (0, 56, 40, 56)
+    // with `floatingTubeColor` (= colorArmorLegs) and `cFloatingTube`.
+    if s.has_floating_tube {
+        push_part(
+            &mut out,
+            PlayerPart::FloatingTube,
+            a.extra_105,
+            |t| flip_uv(sheet_px_uv(t, 0.0, 56.0, 40.0, 56.0), flip),
+            torso_pos,
+            0.0,
+            color_armor_legs(s),
         );
     }
     // `DrawPlayer_18_OffhandAcc` (`PlayerDrawLayers.cs:1991-1999`): the
@@ -3940,6 +4144,49 @@ fn arm_stack(
             rotation,
             dye: 0,
         });
+        // `PlayerDrawLayers.cs:3747-3762` / `:3770-3777`: body 71 draws the
+        // `Extra[277]` companion on the front shoulder and front arm (shader
+        // 0); with legs 60 the front shoulder also draws `Extra[275]` with
+        // `shader = cLegs`.
+        if part == PlayerPart::FrontShoulderArmor && s.body_armor == 71 {
+            if let Some(extra) = a.extra_277 {
+                out.push(LayerSprite {
+                    part: PlayerPart::Body71Extra,
+                    pos: part_pos(s, shift, pivot_offset, rotation),
+                    size: [40.0, 56.0],
+                    uv: flip_uv(player_cell_uv(&extra, cell.0, cell.1), flip),
+                    color: tint(s.light, ARMOR_WHITE),
+                    rotation,
+                    dye: 0,
+                });
+            }
+            if s.leg_armor == 60 {
+                if let Some(extra) = a.extra_275 {
+                    out.push(LayerSprite {
+                        part: PlayerPart::Body71LegsExtra,
+                        pos: part_pos(s, shift, pivot_offset, rotation),
+                        size: [40.0, 56.0],
+                        uv: flip_uv(player_cell_uv(&extra, cell.0, cell.1), flip),
+                        color: tint(s.light, ARMOR_WHITE),
+                        rotation,
+                        dye: 0,
+                    });
+                }
+            }
+        }
+        if part == PlayerPart::FrontArmArmor && s.body_armor == 71 {
+            if let Some(extra) = a.extra_277 {
+                out.push(LayerSprite {
+                    part: PlayerPart::Body71Extra,
+                    pos: part_pos(s, shift, pivot_offset, rotation),
+                    size: [40.0, 56.0],
+                    uv: flip_uv(player_cell_uv(&extra, cell.0, cell.1), flip),
+                    color: tint(s.light, ARMOR_WHITE),
+                    rotation,
+                    dye: 0,
+                });
+            }
+        }
     }
     // `PlayerDrawLayers.cs:3845-3854` — the `AccHandsOnComposite` piece closes
     // the FRONT arm stack at `compFrontArmFrame` when
@@ -6175,6 +6422,9 @@ fn apply_dye(layers: &mut [LayerSprite], s: &PlayerCompositeState) {
             PlayerPart::FrontAcc | PlayerPart::FrontAccFront => s.c_front,
             PlayerPart::Balloon => s.c_balloon,
             PlayerPart::BalloonFront => s.c_balloon_front,
+            PlayerPart::FloatingTube => s.c_floating_tube,
+            PlayerPart::Body71Extra => 0,
+            PlayerPart::Body71LegsExtra => s.c_legs,
             PlayerPart::AccShoes => s.c_shoe,
             // `:320` back head (`cHead`), `:368` Safeman sun (`cHead`),
             // `:4076` Eyebrella (`cHead`); `:3038` the solar shield
@@ -11335,6 +11585,97 @@ mod player_draw_tests {
         );
         assert!((w44[0].color[0] - 0.4).abs() < 1e-6, "colorArmorBody tint");
         assert_eq!(w44[0].color[3], 1.0);
+    }
+
+    /// Audit 4 (p00775) — the wing arms fixed against `PlayerDrawLayers.cs`:
+    /// Ghost Wings (28) row from `miscCounter/5%4` plus the `Extra[38]`
+    /// `Lerp(colorArmorBody, White, 0.5)` overlay; style 11 alpha clamped to
+    /// `Main.gFade`; 27/30 glow × stealth; 43 glow × stealth² at shadow 0
+    /// only; 31's 4 orbit + 1 centre copies; 45's 4 orbit copies at shadow 0;
+    /// 29's 1.06 alpha-0 duplicate; 23's Flames[8] overlay; 51/47 stealth
+    /// factors.
+    #[test]
+    fn p00775_wing_overlays_frames_and_stealth_factors() {
+        let mut a = assets_all();
+        a.wings = vec![None; 52];
+        for id in [11, 23, 27, 28, 29, 31, 43, 45, 47, 51] {
+            a.wings[id] = dummy(360.0, 224.0);
+        }
+        a.extra_38 = dummy(360.0, 224.0);
+        a.flame_8 = dummy(360.0, 224.0);
+        a.wing_glow = vec![
+            (92, dummy(360.0, 224.0)),
+            (272, dummy(360.0, 224.0)),
+            (366, dummy(360.0, 224.0)),
+        ];
+        let mut s = state(0, 1.0);
+        s.light = [0.4, 0.4, 0.4];
+        s.shadow = 0.0;
+        // 28: frame from miscCounter / 5 % 4, not wingFrame; + Extra[38].
+        s.wings = 28;
+        s.wing_frame = 0;
+        s.misc_counter = 12; // 12 / 5 = 2
+        let w28 = wing_layers(&s, &a);
+        assert_eq!(w28.len(), 2, "band + Extra[38]");
+        assert!((w28[0].uv[1] - 2.0 / 4.0).abs() < 1e-6, "{:?}", w28[0].uv);
+        let lerp = (0.4 + 1.0) * 0.5;
+        assert!((w28[1].color[0] - lerp).abs() < 1e-6, "{:?}", w28[1].color);
+        assert_eq!(w28[1].size, w28[0].size);
+        // 11: alpha clamp to Main.gFade (steady-state 100..151) at shadow 0.
+        s.wings = 11;
+        let w11 = wing_layers(&s, &a);
+        let g_fade = crate::item::main_g_fade(s.global_time) as f32 / 255.0;
+        assert!((w11[0].color[3] - g_fade).abs() < 1e-6, "{:?}", w11[0].color);
+        assert!(w11[0].color[3] < 0.6, "wing 11 is always translucent");
+        // 31: base + 4 orbit copies + 1 centre copy (`:1083-1098`).
+        s.wings = 31;
+        s.stealth = 1.0;
+        assert_eq!(wing_layers(&s, &a).len(), 6);
+        // 45: base + 4 orbit copies at shadow 0; none at shadow > 0.
+        s.wings = 45;
+        s.wing_animated = true;
+        assert_eq!(wing_layers(&s, &a).len(), 5);
+        s.shadow = 0.5;
+        assert_eq!(wing_layers(&s, &a).len(), 1, "shadow != 0 drops the orbits");
+        s.shadow = 0.0;
+        // 23: base + Flames[8] overlay tinted 200/255 * stealth².
+        s.wings = 23;
+        s.stealth = 0.5;
+        let w23 = wing_layers(&s, &a);
+        assert_eq!(w23.len(), 2);
+        assert!((w23[1].color[0] - 200.0 / 255.0 * 0.25).abs() < 1e-6);
+        // 27 glow scales by stealth; 43 glow scales by stealth² and is
+        // gated on shadow == 0.
+        s.wings = 27;
+        let w27 = wing_layers(&s, &a);
+        assert_eq!(w27.len(), 2);
+        assert!((w27[1].color[3] - 127.0 / 255.0 * 0.5).abs() < 1e-6);
+        s.wings = 43;
+        s.stealth = 1.0;
+        assert_eq!(wing_layers(&s, &a).len(), 3, "band + 2 glow copies");
+        s.shadow = 0.5;
+        assert_eq!(wing_layers(&s, &a).len(), 1, "43 glow needs shadow == 0");
+        s.shadow = 0.0;
+        // 29: base + alpha-0 1.06 duplicate.
+        s.wings = 29;
+        let w29 = wing_layers(&s, &a);
+        assert_eq!(w29.len(), 2);
+        assert_eq!(w29[1].color, [1.0, 1.0, 1.0, 0.0]);
+        assert!((w29[1].size[0] - 360.0 * 1.06).abs() < 1e-3);
+        // 47 glow: white * stealth² with A = 180 only at stealth 1/shadow 0.
+        s.wings = 47;
+        let w47 = wing_layers(&s, &a);
+        assert_eq!(w47.last().unwrap().color, [1.0, 1.0, 1.0, 180.0 / 255.0]);
+        s.stealth = 0.5;
+        let w47s = wing_layers(&s, &a);
+        assert_eq!(w47s.last().unwrap().color, [0.25, 0.25, 0.25, 0.0]);
+        // 51: tint follows the Luna miscCounter remap * stealth².
+        s.wings = 51;
+        s.stealth = 1.0;
+        s.misc_counter = 50; // WrappedLerp peak -> 1.0
+        let w51 = wing_layers(&s, &a);
+        assert!((w51[0].color[0] - 1.0).abs() < 1e-6, "{:?}", w51[0].color);
+        assert!((w51[0].color[3] - 100.0 / 255.0).abs() < 1e-6);
     }
 
     /// c2150 (a16-224) — `PlayerDrawLayers.cs:923`: `new Vector2(Width() / 2,

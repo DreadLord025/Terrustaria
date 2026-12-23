@@ -67,10 +67,10 @@ fn favorite_key_held(app: &App) -> bool {
     app.keys.contains(&KeyCode::AltLeft)
 }
 
-/// The `QuickSpawnItem` → `GetOrDropItem` sink shared by the container opens
-/// that hand grants out INLINE (`open_boss_bag_click` and the fishing-crate
-/// arm of `open_container_click`): each grant fills + chimes between the bag's
-/// own `Main.rand` rolls (`Player.cs:7174-7178`), never as a post-hoc batch.
+/// The `QuickSpawnItem` → `GetOrDropItem` sink shared by every container open
+/// (`open_boss_bag_click` and all arms of `open_container_click`): each grant
+/// fills + chimes between the bag's own `Main.rand` rolls
+/// (`Player.cs:7174-7178`), never as a post-hoc batch.
 struct BagFillSink<'a> {
     app: &'a mut App,
 }
@@ -248,9 +248,9 @@ fn prepare_loadout(app: &App) -> crate::loadout::ScenarioTestLoadout {
         return loadout;
     };
     loadout.life = p.hp;
-    loadout.life_max = p.life_max_base; // `statLifeMax` (`:83`), not `max_hp`
+    loadout.life_max = p.max_hp;
     loadout.mana = p.mana;
-    loadout.mana_max = p.mana_max_base; // `statManaMax` (`:85`), not `mana_max`
+    loadout.mana_max = p.mana_max;
     for i in 0..10 {
         if let Some(s) = app.inventory.get(i) {
             loadout.items_inventory.push(loadout_item_record(i, s));
@@ -683,7 +683,7 @@ pub(crate) fn context_accepts(context: i32, kind: u16) -> bool {
         count: u32::from(kind != 0),
         prefix: 0,
     };
-    pick_item_movement_action(context, &check, 0, &EMPTY_SLOT, None) != -1
+    pick_item_movement_action(context, &check, 0, &EMPTY_SLOT, None, false) != -1
 }
 
 /// `Main.DrawInventory`'s misc-equip context -> `Player.miscEquips` index
@@ -1587,11 +1587,6 @@ impl App {
         if k >= crate::inv::COINS {
             return;
         }
-        // `ItemSlot.LeftClick`/`RightClick` head (`ItemSlot.cs:888-891`,
-        // `:1616-1619`): pending inventory actions refuse the slot click.
-        if local_player_has_pending_inventory_actions(self) {
-            return;
-        }
         // `OverrideLeftClick`'s cursor-2 arm (`ItemSlot.cs:737-743`): the
         // chat share eats the press before the favorite/movement arms.
         if left && self.cursor_override == CURSOR_CHAT {
@@ -1804,11 +1799,6 @@ impl App {
     /// `RightClick` ladder's vanity swap (`:1678-1684`) or the shared paced
     /// pickup split.
     fn equip_slot_click(&mut self, context: i32, idx: usize, left: bool, right_edge: bool) {
-        // `ItemSlot.LeftClick`/`RightClick` head (`ItemSlot.cs:888-891`,
-        // `:1616-1619`): pending inventory actions refuse the slot click.
-        if local_player_has_pending_inventory_actions(self) {
-            return;
-        }
         // `OverrideLeftClick`'s cursor-2 arm (`ItemSlot.cs:737-743`) — the
         // chat share — consumes the press before the loadout-share arm.
         if left && self.cursor_override == CURSOR_CHAT {
@@ -1884,7 +1874,7 @@ impl App {
                 .player
                 .as_ref()
                 .map(|p| (p, &self.equip.armor));
-            match pick_item_movement_action(context, &held, idx, &target, equip_ctx) {
+            match pick_item_movement_action(context, &held, idx, &target, equip_ctx, false) {
                 1 => {
                     if equip_left_click(&mut held, &mut target) {
                         // `MouseItemSwap` on the equip contexts clears the
@@ -5130,25 +5120,6 @@ impl App {
         *self.rngs.global() = rng;
     }
 
-    /// `DrawInterface_38_MouseCarriedObject`'s click tail (`Main.cs:46347-
-    /// 46414`), run AFTER the `DrawInventory` arms: layer 27 (Inventory,
-    /// `Main.cs:46003-46007`) precedes layer 38 (Mouse Item / NPC Head,
-    /// `:46063-46067`). A non-air carried item drops the housing head silently
-    /// (`:46349-46352`); otherwise the head's right-drop / left world click
-    /// runs (`:46383-46412`).
-    fn finish_carried_housing_head_click(&mut self, left: bool, right_edge: bool) {
-        if self.mouse_npc_type <= -1 {
-            return;
-        }
-        if self.mouse_item.count > 0 {
-            // `SetMouseNPC(-1, -1)` (`Main.cs:46352`).
-            self.mouse_npc_index = -1;
-            self.mouse_npc_type = -1;
-            return;
-        }
-        self.handle_carried_housing_head(left, right_edge);
-    }
-
     pub(crate) fn handle_inventory_clicks(&mut self) {
         let left = self.ui_left_press;
         let right_edge = self.ui_right_press;
@@ -5160,22 +5131,6 @@ impl App {
         let right = right_edge || self.place_down;
         self.ui_left_press = false;
         self.ui_right_press = false;
-        // `ItemSlot.LeftClick`/`RightClick` refuse every slot interaction while
-        // `Main.LocalPlayerHasPendingInventoryActions()` (`ItemSlot.cs:888-891`,
-        // `:1616-1619`; `Main.cs:43731-43738` — an armed banner-claim
-        // `FakeCursorItem`).
-        if local_player_has_pending_inventory_actions(self) {
-            return;
-        }
-        // `PlayerInput.IgnoreMouseInterface` (`PlayerInput.cs:406-421`): every
-        // `DrawInventory` slot/widget hit test is gated on it (`Main.cs:42104`,
-        // `:42116`, `:42173`, ...) — while the local player is using/reusing/
-        // channelling an item and the game is not paused the interface ignores
-        // the pointer (and `ItemSlot.Handle` is never reached, so the
-        // `newAndShiny` clear below is skipped too).
-        if self.ignore_mouse_interface() {
-            return;
-        }
         // `ItemSlot.LeftClick`/`RightClick` clear `newAndShiny` on every
         // handled slot (`ItemSlot.cs:893`/`:1621`), which only runs while the
         // inventory is open (`ItemSlot.Handle` at `Main.cs:42123` for the
@@ -5189,12 +5144,7 @@ impl App {
                 }
             }
         }
-        // `ItemSlot.Handle(shop.item, 15, slot)` runs every frame for the
-        // hovered shop cell (`Main.cs:42911`): a held LMB survives the
-        // press-edge refusal (`ItemSlot.cs:900`) and reaches the ctx-15
-        // `HandleShopSlot` repeat-buy (`:928-931`, `:2020`), so the shop
-        // probe below must stay reachable while `mine_down` is held.
-        if !left && !right && !(self.mine_down && self.shop_slot_at_mouse().is_some()) {
+        if !left && !right {
             return;
         }
         // `DrawNPCHousesInUI`'s cell click (`Main.cs:42058-42070`): the
@@ -5236,11 +5186,22 @@ impl App {
                 return;
             }
         }
-        // `DrawInterface_38_MouseCarriedObject` (`Main.cs:46347-46414`) runs
-        // AFTER `DrawInventory` (layer 27 `Main.cs:46003-46007` precedes layer
-        // 38 `:46063-46067`): the inventory arms below consume the press
-        // first, and the carried housing head is resolved by
-        // `finish_carried_housing_head_click` at the unconsumed tails.
+        // `DrawInterface_38_MouseCarriedObject` (`Main.cs:45182-45247`): the
+        // carried housing head. A carried item drops it (`:45185-45187`);
+        // otherwise the head rides the cursor and the world click runs the
+        // housing query / relocation. Checked before every inventory arm —
+        // the C# runs it after `DrawInventory`, so a carried head consumes
+        // the click instead of the slots (`Player.mouseInterface`, `:45221`).
+        if self.mouse_npc_type > -1 {
+            if self.mouse_item.count > 0 {
+                // `SetMouseNPC(-1, -1)` (`:45187`).
+                self.mouse_npc_index = -1;
+                self.mouse_npc_type = -1;
+            } else {
+                self.handle_carried_housing_head(left, right_edge);
+                return;
+            }
+        }
         // `Main.DrawPVPIcons`'s click handling (`Main.cs:42678-42694`, `:42724-42767`):
         // the PVP toggle and the six team cells. Both sit inside the open
         // inventory (`DrawInventory`'s tail, `:41003`) and consume the press
@@ -5345,14 +5306,7 @@ impl App {
             // page 0; pressing another selects it. The effect is scoped to
             // `Main.EquipPageSelected` — `Main.EquipPage` is re-derived every
             // frame in `frame()` (`:42864-42867`).
-            // `Main.cs:42231-42240`: the collapsed `num20` (`screenHeight < 950
-            // && num19 >= 10`), the same origin the hover claim
-            // (`mouse_interface_now`) and `DrawPageIcons` use.
-            let num20 = ui::inventory::equip_page_base_y(
-                screen.y,
-                m_h,
-                ui::inventory::ExtraAccessoryShow::of(self.player.as_ref()),
-            );
+            let num20 = 174.0 + m_h;
             // `Main.cs:42793`: tab 2 accepts a held dye (`Main.mouseItem.dye >
             // 0`) — the click gate must see the same bit as the draw (B1).
             let mouse_item_is_dye = crate::itemdata::ITEMS[self.mouse_item.kind as usize].dye > 0;
@@ -5461,10 +5415,7 @@ impl App {
                 .unwrap_or(52.0);
             let (mx, my) = (self.hud_pointer().x, self.hud_pointer().y);
             let mouse = Vec2::new(mx, my);
-            if left
-                && !local_player_has_pending_inventory_actions(self)
-                && ui::inventory::reforge_slot_hit(mouse, cell)
-            {
+            if left && ui::inventory::reforge_slot_hit(mouse, cell) {
                 if self.cursor_override == CURSOR_UNEQUIP {
                     // `OverrideLeftClick`'s cursor-7 arm (`ItemSlot.cs:749-771`)
                     // over the ctx-5 reforge slot (`Main.cs:42771`, F499 c0075):
@@ -5635,27 +5586,7 @@ impl App {
                                     p.magic_damage,
                                     p.minion_damage,
                                 ];
-                                // The void vault (bi == 3, chest -5) can hold
-                                // favorited stacks (`canFavoriteAt[32]`);
-                                // C# `ItemSorting.Sort` excludes
-                                // `!item.favorited` slots from items_to_sort
-                                // and the write-back slots
-                                // (`ItemSorting.cs:1449`), leaving the stars
-                                // on their slots. The other banks' slots are
-                                // never favorited.
-                                if bi == 3 {
-                                    let vault_fav = p.vault_favorites;
-                                    sort_glow = crate::item_sorting::sort_fav(
-                                        &mut p.banks[bi],
-                                        &[],
-                                        true,
-                                        mult,
-                                        &|i| vault_fav[i],
-                                    );
-                                } else {
-                                    sort_glow =
-                                        crate::item_sorting::sort_chest(&mut p.banks[bi], mult);
-                                }
+                                sort_glow = crate::item_sorting::sort_chest(&mut p.banks[bi], mult);
                             }
                             _ => {
                                 let _ = crate::bank::restock(
@@ -5683,13 +5614,8 @@ impl App {
         // The bank panel's slots (M3-STORE-1, `ChestUI.Draw`'s context-4
         // grid): the same held/target merge as the grid rows below —
         // `ItemSlot.Handle`'s swap/stack/split semantics. `ChestUI.cs:81`
-        // hides the grid while `NewCraftingUI.Visible` (a10-s03-1). The
-        // `ItemSlot.LeftClick`/`RightClick` head gate (`ItemSlot.cs:888-891`,
-        // `:1616-1619`) refuses the clicks while pending actions are armed.
-        if self.inventory_open
-            && !self.crafting_open
-            && !local_player_has_pending_inventory_actions(self)
-        {
+        // hides the grid while `NewCraftingUI.Visible` (a10-s03-1).
+        if self.inventory_open && !self.crafting_open {
             let chest_open = self
                 .player
                 .as_ref()
@@ -5699,13 +5625,6 @@ impl App {
                 ui::inventory::bank_slot_at(self.hud_pointer())
             }) {
                 let bi = crate::bank::bank_for_chest(chest_open).unwrap();
-                // `ItemSlot.LeftClick`/`RightClick` return on
-                // `Main.LocalPlayerHasPendingInventoryActions()` (an armed
-                // banner-claim `FakeCursorItem`, `ItemSlot.cs:888-891`/
-                // `:1616-1619`): every bank/vault arm stands down while pending.
-                if local_player_has_pending_inventory_actions(self) {
-                    return;
-                }
                 // `OverrideLeftClick`'s cursor-2 arm (`ItemSlot.cs:737-743`).
                 // The `canShareAt` gate already ran in `evaluate_cursor_override`
                 // (`chest.rs:2230` lists context 4 too), so a ctx-4 bank cell
@@ -5866,15 +5785,8 @@ impl App {
                                 if let Some(p) = self.player.as_mut() {
                                     p.banks[bi][bank_idx] = target;
                                 }
-                                match crate::app::equip_swap::after_item_swap_cue(new_kind) {
-                                    "Unlock" => {
-                                        self.audio.play_single_voice("Unlock", -1.0, -1.0);
-                                    }
-                                    _ => {
-                                        self.audio
-                                            .play_grab_sound(-1.0, -1.0, self.rngs.global());
-                                    }
-                                }
+                                self.audio
+                                    .play(crate::app::equip_swap::after_item_swap_cue(new_kind));
                                 self.stack_split = 30; // `:2007`
                                 self.ui_right_press = false; // `:2008`
                             }
@@ -6246,10 +6158,6 @@ impl App {
             }
         }
         let Some(slot) = self.slot_at_mouse() else {
-            // No inventory slot under the pointer: the press is unconsumed by
-            // layer 27, so `DrawInterface_38`'s carried-head tail runs
-            // (`Main.cs:46383-46412`).
-            self.finish_carried_housing_head_click(left, right_edge);
             return;
         };
         if !self.inventory_open {
@@ -6485,11 +6393,6 @@ impl App {
     /// whole handler down (`:2015-2018`) and the left press appends the row's
     /// tag (`OverrideLeftClick`'s cursor-2 arm, `:709-715`).
     fn shop_slot_click(&mut self, slot: usize, left: bool, left_held: bool, right: bool) {
-        // `ItemSlot.LeftClick`/`RightClick` head (`ItemSlot.cs:888-891`,
-        // `:1616-1619`): pending inventory actions refuse the slot click.
-        if local_player_has_pending_inventory_actions(self) {
-            return;
-        }
         // The shop chest carries 40 slots (`Chest.DefaultMaxItems`,
         // `Chest.cs:64`); the port's dense Vec ends at the last stocked
         // row, so a cell past the end reads as an AIR row (the sell arm
@@ -6519,7 +6422,7 @@ impl App {
             return;
         }
         let held = self.mouse_item;
-        let action = pick_item_movement_action(15, &held, slot, &shop_row_slot(&entry), None);
+        let action = pick_item_movement_action(15, &held, slot, &shop_row_slot(&entry), None, false);
         // `LeftClick` refuses the press edge while `itemAnimation != 0 ||
         // itemTime != 0` (`ItemSlot.cs:894-898`), before case 3/4
         // (`:1191-1193`/`:1194-1213`); `RightClick` returns whenever
@@ -6690,9 +6593,7 @@ impl App {
         // `OverrideHover` → `GetAlternateClickAction` (`ItemSlot.cs:599-627`,
         // `:629-728`): the favorite and shift arms evaluate for the hovered
         // slot with or without a click.
-        if !self.ignore_mouse_interface() {
-            self.evaluate_cursor_override();
-        }
+        self.evaluate_cursor_override();
         let left = self.ui_left_press;
         let right_held = self.place_down; // `Main.mouseRight` (`ItemSlot.cs:1654`)
         let right_edge = self.ui_right_press;
@@ -6702,14 +6603,8 @@ impl App {
         // The cursor-9 shift-click — `OverrideLeftClick` (`ItemSlot.cs:785-822`)
         // → `ChestUI.TryPlacingInChest(justCheck: false)` (`:818`). Every arm
         // ends with `CoinSlot.ForceSlotState(slot, context, inv[slot])`
-        // (`:820`, F499 c0073). `ItemSlot.LeftClick`'s head gate
-        // (`ItemSlot.cs:888-891`) refuses it while pending inventory actions
-        // are armed (the chest buttons and world-open below are not ItemSlot
-        // clicks and stay ungated).
-        if !local_player_has_pending_inventory_actions(self)
-            && left
-            && self.cursor_override == CURSOR_TO_CHEST
-        {
+        // (`:820`, F499 c0073).
+        if left && self.cursor_override == CURSOR_TO_CHEST {
             // The Journey research arm (`ItemSlot.cs:787-792`): swap into
             // the sacrifice slot, sound 7, sacrifice what fits.
             if self.journey_research_shift_active() {
@@ -6868,11 +6763,10 @@ impl App {
             // The world tile is `PlayerInput.SetZoom_World`'s RAW pointer (the
             // interface pass above ran in the scaled space).
             let (sw, sh) = self.screen_size();
-            // `PlayerInput.SetZoom_MouseInWorld` (`PlayerInput.cs:2563-2577`):
-            // the shared `App::mouse_world` divides by `RenderZoom` =
-            // `ForcedMinimumZoom * zoom` and applies the C# `(int)`
-            // truncations (B04).
-            let world_pos = self.mouse_world(Vec2::new(sw, sh));
+            let world_pos = Vec2::new(
+                self.camera.x + (self.mouse_pos.x - sw * 0.5) / self.zoom,
+                self.camera.y + (self.mouse_pos.y - sh * 0.5) / self.zoom,
+            );
             if chest::try_open_chest_at_cursor(self, world_pos) {
                 self.ui_right_press = false;
                 return true;
@@ -7631,26 +7525,9 @@ impl App {
         // transfer into the in-range banks; the port's banks are always
         // unlocked and the tile-bank range scan is the caller's.
         self.quick_stack_banks();
-        // The world-chest transfer (`QuickStackToNearbyChests`, `:252-268`).
+        // The world-chest transfer (`QuickStackToNearbyChests`, `:251-266`).
         let favs = self.favorite_slots.clone();
-        // The void-vault rows carry the vanilla `PlayerItemSlotID.Bank4_0 + j`
-        // ids (700 + j): their stars live in `Player.vault_favorites`
-        // (`QuickStacking.cs:397` checks `item.favorited` per Bank4 slot).
-        let vault_favs = self
-            .player
-            .as_ref()
-            .map(|p| p.vault_favorites)
-            .unwrap_or([false; crate::bank::BANK_SLOTS]);
-        let fav = move |i: usize| {
-            if i >= crate::quick_stack::BANK4_0 {
-                vault_favs
-                    .get(i - crate::quick_stack::BANK4_0)
-                    .copied()
-                    .unwrap_or(false)
-            } else {
-                favs.contains(&i)
-            }
-        };
+        let fav = move |i: usize| favs.contains(&i);
         let use_void = crate::chest::use_void_bag(self);
         // The in-range chests (`NearbyChests.GetChestsInRangeOf`,
         // `NearbyChests.cs:10-31`): the port's `craft::chests_in_range` scans
@@ -7954,22 +7831,7 @@ impl App {
     /// cursor-8 shift transfer or the action-0 movement, the held right
     /// button runs the stack-split.
     fn chest_slot_click(&mut self, abs: usize, left: bool, right_held: bool) {
-        // `ItemSlot.LeftClick`/`RightClick` head (`ItemSlot.cs:888-891`,
-        // `:1616-1619`): pending inventory actions (an armed banner-claim
-        // `FakeCursorItem`) refuse the slot click.
-        if local_player_has_pending_inventory_actions(self) {
-            return;
-        }
         let chest_idx = self.open_container() as usize;
-        // `OverrideLeftClick`'s cursor-2 arm (`ItemSlot.cs:709-715`): the
-        // Alt+chat share appends the cell's tag and consumes the press
-        // before the cursor-8/6/10 arms and the movement (`LeftClick`
-        // returns on `OverrideLeftClick`'s `true`, `:895-898`).
-        if left && self.cursor_override == CURSOR_CHAT {
-            let item = chest::chest_slot(&self.world_chests, chest_idx, abs).unwrap_or(EMPTY_SLOT);
-            self.share_item_to_chat(&item);
-            return;
-        }
         if left && self.cursor_override == CURSOR_FROM_CHEST {
             // `OverrideLeftClick`'s cursor-8 arm (`ItemSlot.cs:772-784`):
             // `inv[slot] = player.GetItem(inv[slot], QuickTransferFromSlot)`
@@ -8254,24 +8116,6 @@ impl App {
         let _ = self.right_click_split(s, 3, abs as i32);
     }
 
-    /// `menuMode = 12` (`Main.cs:50268-50273`, `:52047-52054`), also the
-    /// `UIMultiplayerLobby` Back (`UIMultiplayerLobby.cs:1543-1551`):
-    /// `LoadPlayers(); menuMultiplayer = true;
-    /// ClearPendingPlayerSelectCallbacks();
-    /// _pendingCharacterSelect = OpenMPLobbyUI_SetJoinPage; menuMode = 1`.
-    /// `enter_front(CharSelect)` re-lists `Players/` (`Main.LoadPlayers`,
-    /// `:4001-4032`) and parks the legacy menu; `pending_mp_join` parks the
-    /// pending join-page callback so `CharPlay` opens the multiplayer lobby
-    /// stand-in (`Page::Multiplayer`) instead of the world select
-    /// (`SelectPlayer`, `:68058-68063`).
-    pub(crate) fn begin_multiplayer(&mut self) {
-        self.menu_server = false;
-        self.host_pending = false;
-        self.host_world = None;
-        self.pending_mp_join = true;
-        self.enter_front(FrontScreen::CharSelect);
-    }
-
     /// menuMode 12 row 2's Host & Play entry (`Main.cs:50719-50725`):
     /// `Main.LoadPlayers()` + `menuMultiplayer = true` + `menuServer = true`
     /// + `menuMode = 1`. `enter_front(CharSelect)` re-lists `Players/`
@@ -8286,8 +8130,6 @@ impl App {
         self.menu_server = true;
         self.host_pending = false;
         self.host_world = None;
-        // The Host & Play row is not a pending join-page callback.
-        self.pending_mp_join = false;
         self.enter_front(FrontScreen::CharSelect);
     }
 
@@ -8299,8 +8141,6 @@ impl App {
         self.menu_server = false;
         self.host_pending = false;
         self.host_world = None;
-        // `ClearPendingPlayerSelectCallbacks()` (`Main.cs:50264`).
-        self.pending_mp_join = false;
         self.enter_front(FrontScreen::CharSelect);
     }
 
@@ -8500,12 +8340,6 @@ impl App {
             // flags, then Single Player opens the character select
             // (`menuMode = 1`, `OpenCharacterSelectUI` at 888).
             Action::Singleplayer => self.begin_singleplayer(),
-            // menuMode 0 row 1 (`Main.cs:50268-50273`) → menuMode 12
-            // (`:52047-52054`): set menuMultiplayer and park the pending
-            // `OpenMPLobbyUI_SetJoinPage` callback, then open the character
-            // select. The lobby Back (`UIMultiplayerLobby.cs:1543-1551`) runs
-            // the same transition.
-            Action::Multiplayer => self.begin_multiplayer(),
             // menuMode 12 row 2 (`Main.cs:50719-50725`): set `menuServer` and
             // open the character select for the Host & Play chain.
             Action::HostAndPlay => self.begin_host_and_play(),
@@ -9725,59 +9559,59 @@ mod tests {
         // `:1490-1492`, `:1505-1507`, `:1521-1523`, `:1629-1632`: the
         // unconditional accept contexts (action 0).
         for ctx in [0, 3, 6, 30] {
-            assert_eq!(pick_item_movement_action(ctx, &plain, 0, &air, None), 0);
+            assert_eq!(pick_item_movement_action(ctx, &plain, 0, &air, None, false), 0);
         }
         // `:1493-1498`, `:1499-1504`: the coin/ammo rows.
-        assert_eq!(pick_item_movement_action(1, &slot(71, 1), 0, &air, None), 0);
-        assert_eq!(pick_item_movement_action(1, &air, 0, &air, None), 0);
-        assert_eq!(pick_item_movement_action(1, &plain, 0, &air, None), -1);
-        assert_eq!(pick_item_movement_action(2, &slot(40, 1), 0, &air, None), 0);
-        assert_eq!(pick_item_movement_action(2, &plain, 0, &air, None), -1);
+        assert_eq!(pick_item_movement_action(1, &slot(71, 1), 0, &air, None, false), 0);
+        assert_eq!(pick_item_movement_action(1, &air, 0, &air, None, false), 0);
+        assert_eq!(pick_item_movement_action(1, &plain, 0, &air, None, false), -1);
+        assert_eq!(pick_item_movement_action(2, &slot(40, 1), 0, &air, None, false), 0);
+        assert_eq!(pick_item_movement_action(2, &plain, 0, &air, None, false), -1);
         // `:1524-1529`.
-        assert_eq!(pick_item_movement_action(7, &mat, 0, &air, None), 0);
-        assert_eq!(pick_item_movement_action(7, &plain, 0, &air, None), -1);
+        assert_eq!(pick_item_movement_action(7, &mat, 0, &air, None, false), 0);
+        assert_eq!(pick_item_movement_action(7, &plain, 0, &air, None, false), -1);
         // `:1530-1538`: the armour/vanity/accessory rows by `slot % 10`.
-        assert_eq!(pick_item_movement_action(8, &head, 0, &air, eq), 1);
-        assert_eq!(pick_item_movement_action(8, &body, 0, &air, eq), -1);
-        assert_eq!(pick_item_movement_action(9, &body, 1, &air, eq), 1);
-        assert_eq!(pick_item_movement_action(10, &acc, 3, &air, eq), 1);
-        assert_eq!(pick_item_movement_action(10, &head, 3, &air, eq), -1);
-        assert_eq!(pick_item_movement_action(11, &leg, 2, &air, eq), 1);
+        assert_eq!(pick_item_movement_action(8, &head, 0, &air, eq, false), 1);
+        assert_eq!(pick_item_movement_action(8, &body, 0, &air, eq, false), -1);
+        assert_eq!(pick_item_movement_action(9, &body, 1, &air, eq, false), 1);
+        assert_eq!(pick_item_movement_action(10, &acc, 3, &air, eq, false), 1);
+        assert_eq!(pick_item_movement_action(10, &head, 3, &air, eq, false), -1);
+        assert_eq!(pick_item_movement_action(11, &leg, 2, &air, eq, false), 1);
         // S1-P-i48 — the duplicate half: the vanity set's helmet blocks the
         // real row (`CanEquipInArmorSlot` `:1455`), and a second same-kind
         // accessory in another slot is refused (`:1471-1475`).
         let mut armor2 = armor;
         armor2[10] = head;
         let eq2 = Some((&p, &armor2));
-        assert_eq!(pick_item_movement_action(8, &head, 0, &air, eq2), -1);
+        assert_eq!(pick_item_movement_action(8, &head, 0, &air, eq2, false), -1);
         let mut armor3 = armor;
         armor3[3] = acc;
         let eq3 = Some((&p, &armor3));
-        assert_eq!(pick_item_movement_action(10, &acc, 4, &air, eq3), -1);
-        assert_eq!(pick_item_movement_action(10, &acc, 3, &air, eq3), 1);
+        assert_eq!(pick_item_movement_action(10, &acc, 4, &air, eq3, false), -1);
+        assert_eq!(pick_item_movement_action(10, &acc, 3, &air, eq3, false), 1);
         // Air always passes, even with no player state (`:1534`).
-        assert_eq!(pick_item_movement_action(10, &air, 3, &air, None), 1);
+        assert_eq!(pick_item_movement_action(10, &air, 3, &air, None, false), 1);
         // `:1560-1565`: the dye rows take anything (action 2).
-        assert_eq!(pick_item_movement_action(12, &plain, 0, &air, None), 2);
-        assert_eq!(pick_item_movement_action(33, &plain, 0, &air, None), 2);
+        assert_eq!(pick_item_movement_action(12, &plain, 0, &air, None, false), 2);
+        assert_eq!(pick_item_movement_action(33, &plain, 0, &air, None, false), 2);
         // `:1539-1544`: display-doll armour, strictly `> 0`.
-        assert_eq!(pick_item_movement_action(23, &head, 0, &air, None), 1);
-        assert_eq!(pick_item_movement_action(23, &body, 0, &air, None), -1);
-        assert_eq!(pick_item_movement_action(23, &acc, 0, &air, None), -1);
+        assert_eq!(pick_item_movement_action(23, &head, 0, &air, None, false), 1);
+        assert_eq!(pick_item_movement_action(23, &body, 0, &air, None, false), -1);
+        assert_eq!(pick_item_movement_action(23, &acc, 0, &air, None, false), -1);
         // `:1551-1559`: display-doll accessory.
-        assert_eq!(pick_item_movement_action(24, &acc, 0, &air, None), 1);
-        assert_eq!(pick_item_movement_action(24, &head, 0, &air, None), -1);
+        assert_eq!(pick_item_movement_action(24, &acc, 0, &air, None, false), 1);
+        assert_eq!(pick_item_movement_action(24, &head, 0, &air, None, false), -1);
         // `:1545-1550`: the hat rack takes a head item.
-        assert_eq!(pick_item_movement_action(26, &head, 0, &air, None), 1);
-        assert_eq!(pick_item_movement_action(26, &body, 0, &air, None), -1);
+        assert_eq!(pick_item_movement_action(26, &head, 0, &air, None, false), 1);
+        assert_eq!(pick_item_movement_action(26, &body, 0, &air, None, false), -1);
         // `:1622-1627`: the creative arm (air over a filled slot, action 5).
-        assert_eq!(pick_item_movement_action(29, &air, 0, &plain, None), 5);
-        assert_eq!(pick_item_movement_action(29, &air, 0, &air, None), -1);
-        assert_eq!(pick_item_movement_action(29, &plain, 0, &mat, None), -1);
+        assert_eq!(pick_item_movement_action(29, &air, 0, &plain, None, false), 5);
+        assert_eq!(pick_item_movement_action(29, &air, 0, &air, None, false), -1);
+        assert_eq!(pick_item_movement_action(29, &plain, 0, &mat, None, false), -1);
         // `:1566-1579`: the shop sell (3) / buy (4) ladder.
-        assert_eq!(pick_item_movement_action(15, &air, 0, &plain, None), 3);
-        assert_eq!(pick_item_movement_action(15, &plain, 0, &air, None), 4);
-        assert_eq!(pick_item_movement_action(15, &plain, 0, &mat, None), -1);
+        assert_eq!(pick_item_movement_action(15, &air, 0, &plain, None, false), 3);
+        assert_eq!(pick_item_movement_action(15, &plain, 0, &air, None, false), 4);
+        assert_eq!(pick_item_movement_action(15, &plain, 0, &mat, None, false), -1);
     }
 
     /// c0482-c0486: the ctx 5/16/19/20/38 arms gate the held item with the
@@ -9793,23 +9627,57 @@ mod tests {
         let hook = slot(84, 1);
         let watch = slot(15, 1);
         // `:1493-1498` — `CanHavePrefixes() || air`.
-        assert_eq!(pick_item_movement_action(5, &sword, 0, &air, None), 1);
-        assert_eq!(pick_item_movement_action(5, &dirt, 0, &air, None), -1);
-        assert_eq!(pick_item_movement_action(5, &air, 0, &air, None), 1);
+        assert_eq!(pick_item_movement_action(5, &sword, 0, &air, None, false), 1);
+        assert_eq!(pick_item_movement_action(5, &dirt, 0, &air, None, false), -1);
+        assert_eq!(pick_item_movement_action(5, &air, 0, &air, None, false), 1);
         // `:1558-1563` — `Main.projHook[shoot]`.
-        assert_eq!(pick_item_movement_action(16, &hook, 0, &air, None), 1);
-        assert_eq!(pick_item_movement_action(16, &sword, 0, &air, None), -1);
-        assert_eq!(pick_item_movement_action(16, &air, 0, &air, None), 1);
+        assert_eq!(pick_item_movement_action(16, &hook, 0, &air, None, false), 1);
+        assert_eq!(pick_item_movement_action(16, &sword, 0, &air, None, false), -1);
+        assert_eq!(pick_item_movement_action(16, &air, 0, &air, None, false), 1);
         // `:1582-1599` — `vanityPet`/`lightPet` over `buffType`; a buff-less
         // item is refused in both rows.
-        assert_eq!(pick_item_movement_action(19, &dirt, 0, &air, None), -1);
-        assert_eq!(pick_item_movement_action(19, &air, 0, &air, None), 1);
-        assert_eq!(pick_item_movement_action(20, &dirt, 0, &air, None), -1);
-        assert_eq!(pick_item_movement_action(20, &air, 0, &air, None), 1);
+        assert_eq!(pick_item_movement_action(19, &dirt, 0, &air, None, false), -1);
+        assert_eq!(pick_item_movement_action(19, &air, 0, &air, None, false), 1);
+        assert_eq!(pick_item_movement_action(20, &dirt, 0, &air, None, false), -1);
+        assert_eq!(pick_item_movement_action(20, &air, 0, &air, None, false), 1);
         // `:1576-1580` — `TEDisplayDoll.AcceptedInWeaponSlot`.
-        assert_eq!(pick_item_movement_action(38, &sword, 0, &air, None), 1);
-        assert_eq!(pick_item_movement_action(38, &watch, 0, &air, None), -1);
-        assert_eq!(pick_item_movement_action(38, &air, 0, &air, None), 1);
+        assert_eq!(pick_item_movement_action(38, &sword, 0, &air, None, false), 1);
+        assert_eq!(pick_item_movement_action(38, &watch, 0, &air, None, false), -1);
+        assert_eq!(pick_item_movement_action(38, &air, 0, &air, None, false), 1);
+    }
+
+    /// c0474-c0481: the ctx 4/32 arm applies `ChestUI.IsBlockedFromTransferIntoChest`
+    /// (`ChestUI.cs:1283-1294`): only a favorited money trough (3213) with the
+    /// bank open (`chest == -2`) or a favorited Void Bag (4131/5325) with the
+    /// bank4 open (`chest == -5`) refuses the move.
+    #[test]
+    fn pick_item_movement_action_blocks_blocked_container_transfers() {
+        let air = EMPTY_SLOT;
+        let trough = slot(3213, 1);
+        let void_bag = slot(4131, 1);
+        let void_vault = slot(5325, 1);
+        let plain = slot(4, 1);
+        let mut p = crate::player::Player::spawn(&tr_core::world::World::new("t".into(), 64, 800));
+        let armor = [EMPTY_SLOT; crate::inv::ARMOR];
+        for ctx in [4, 32] {
+            // The bank (`Player.chest == -2`) blocks only a favorited 3213.
+            p.chest = -2;
+            let eq = Some((&p, &armor));
+            assert_eq!(pick_item_movement_action(ctx, &trough, 0, &air, eq, true), -1);
+            assert_eq!(pick_item_movement_action(ctx, &trough, 0, &air, eq, false), 0);
+            assert_eq!(pick_item_movement_action(ctx, &void_bag, 0, &air, eq, true), 0);
+            assert_eq!(pick_item_movement_action(ctx, &void_vault, 0, &air, eq, true), 0);
+            assert_eq!(pick_item_movement_action(ctx, &plain, 0, &air, eq, true), 0);
+            // The bank4 (`Player.chest == -5`) blocks only a favorited 4131/5325.
+            p.chest = -5;
+            let eq4 = Some((&p, &armor));
+            assert_eq!(pick_item_movement_action(ctx, &void_bag, 0, &air, eq4, true), -1);
+            assert_eq!(pick_item_movement_action(ctx, &void_vault, 0, &air, eq4, true), -1);
+            assert_eq!(pick_item_movement_action(ctx, &void_bag, 0, &air, eq4, false), 0);
+            assert_eq!(pick_item_movement_action(ctx, &trough, 0, &air, eq4, true), 0);
+            // No player/container: the gate has no container to match.
+            assert_eq!(pick_item_movement_action(ctx, &trough, 0, &air, None, true), 0);
+        }
     }
 
     /// A headless app with the inventory open and an open chest (index 0,
@@ -11215,8 +11083,6 @@ mod tests {
         assert!(!app.debug_loadouts_open);
         let p = app.player.as_ref().unwrap();
         assert_eq!((p.hp, p.max_hp, p.mana, p.mana_max), (250, 400, 60, 100));
-        // c6190-c6193: the permanent `statLifeMax`/`statManaMax` bases too.
-        assert_eq!((p.life_max_base, p.mana_max_base), (400, 100));
         assert_eq!(app.inventory[1].kind, crate::loadout::item_id_for_name("CopperShortsword").unwrap());
         assert_eq!(app.chat.messages[0].text, "Loadout BossTest set!");
         assert_eq!(app.chat.messages[0].color, crate::chat::COLOR_COMMAND);
@@ -11356,11 +11222,9 @@ mod tests {
         {
             let p = app.player.as_mut().unwrap();
             p.hp = 250;
-            p.life_max_base = 400;
-            p.max_hp = 420; // an effective buff add `Prepare` must not read
+            p.max_hp = 400;
             p.mana = 60;
-            p.mana_max_base = 100;
-            p.mana_max = 120; // `statManaMax2`, not `statManaMax`
+            p.mana_max = 100;
             p.buffs.buff_type[0] = 1;
             p.buffs.buff_time[0] = 600;
         }
@@ -11912,32 +11776,19 @@ mod tests {
         app.place_down = true;
         app.handle_inventory_clicks();
         assert_eq!(app.mouse_item, slot(9, 1), "the right pickup still splits one");
-        // `PlayerInput.IgnoreMouseInterface` (swinging, not paused) skips the
-        // chest cell's `ItemSlot.Handle` (`ChestUI.cs:378`): OverrideHover
-        // never runs, `cursorOverride` stays -1 and no favourite toggle fires.
+        // `OverrideLeftClick`'s cursor-3 arm runs before the busy gate.
         let mut app = vault_app();
         app.player.as_mut().unwrap().banks[3][0] = slot(9, 6);
         app.keys.insert(KeyCode::AltLeft);
         app.swing = 0.5;
         app.mouse_pos = Vec2::new(83.0, 278.0);
         app.handle_chest_clicks();
-        assert_eq!(app.cursor_override, -1, "no override while swinging");
-        app.ui_left_press = true;
-        app.handle_inventory_clicks();
-        assert!(
-            !app.player.as_ref().unwrap().vault_favorites[0],
-            "no favorite toggle while swinging"
-        );
-        // With the game paused `IgnoreMouseInterface` is false, so the
-        // override-before-busy-gate order (`ItemSlot.cs:895`) is reachable.
-        app.game_paused = true;
-        app.ui_left_press = true;
-        app.handle_chest_clicks();
         assert_eq!(app.cursor_override, CURSOR_FAVORITE);
+        app.ui_left_press = true;
         app.handle_inventory_clicks();
         assert!(
             app.player.as_ref().unwrap().vault_favorites[0],
-            "the favorite toggle fires while swinging with the game paused"
+            "the favorite toggle fires while swinging"
         );
     }
 
@@ -12101,50 +11952,6 @@ mod tests {
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.banks[3][0].kind, 24, "the sword sorts before the dirt");
         assert_eq!(p.banks[3][1].kind, 2);
-    }
-
-    /// c0707/c0709 — the void vault's `Sort` (id 4) keeps favorited slots
-    /// fixed (`ItemSorting.cs:1449`'s `!item.favorited` exclusion): the
-    /// starred stack is neither merged nor moved, and its
-    /// `Player.vault_favorites` bit stays on the same slot.
-    #[test]
-    fn w4_g56_the_vault_sort_keeps_favorited_slots_fixed() {
-        let mut app = vault_app();
-        {
-            let p = app.player.as_mut().unwrap();
-            p.banks[3][0] = slot(2, 10); // dirt, starred
-            p.banks[3][1] = slot(2, 5); // plain dirt (must not merge into slot 0)
-            p.banks[3][2] = slot(24, 1); // the melee sword
-            p.vault_favorites[0] = true;
-        }
-        ready_buttons(&mut app);
-        app.mouse_pos = Vec2::new(510.0, 410.0); // the Sort button (506, 402)
-        app.ui_left_press = true;
-        app.handle_inventory_clicks();
-        let p = app.player.as_ref().unwrap();
-        assert_eq!(p.banks[3][0], slot(2, 10), "the favorited dirt stayed put");
-        assert_eq!(p.banks[3][1].kind, 24, "the sword sorts into slot 1");
-        assert_eq!(p.banks[3][2], slot(2, 5), "the plain dirt moved to slot 2");
-        assert!(p.vault_favorites[0], "the star stays with its slot");
-        assert!(!p.vault_favorites[1] && !p.vault_favorites[2]);
-    }
-
-    /// c0710-c0713 — a bank/vault cell click is a no-op while a banner-claim
-    /// `FakeCursorItem` is armed (`ItemSlot.LeftClick`/`RightClick` return on
-    /// `Main.LocalPlayerHasPendingInventoryActions()`, `ItemSlot.cs:888-891`/
-    /// `:1616-1619`).
-    #[test]
-    fn the_bank_slot_click_stands_down_while_pending_inventory_actions() {
-        let mut app = bank_app();
-        app.player.as_mut().unwrap().banks[0][0] = slot(9, 5);
-        app.mouse_item = EMPTY_SLOT;
-        app.mouse_pos = Vec2::new(83.0, 278.0);
-        app.fake_cursor.add(99, 1, 0);
-        app.ui_left_press = true;
-        app.handle_inventory_clicks();
-        assert_eq!(app.mouse_item, EMPTY_SLOT, "the pending gate blocks the bank cell");
-        assert_eq!(app.player.as_ref().unwrap().banks[0][0], slot(9, 5));
-        assert!(app.player.as_ref().unwrap().vault_favorites.iter().all(|&f| !f));
     }
 
     /// W4-g56 — `RightClick`'s ctx-32 `HasItemSwap` cycle
@@ -15275,6 +15082,22 @@ mod s1_p_i44_shop_click_tests {
     }
 
     #[test]
+    fn the_held_left_click_repeats_the_buy() {
+        // `ItemSlot.Handle` runs every frame for the hovered shop cell
+        // (`Main.cs:42911`); `LeftClick`'s `num != 3 && !flag` refusal
+        // (`ItemSlot.cs:900`) lets a held LMB into `HandleShopSlot`
+        // (`:2020`), paced by `stackSplit` (`:2043`).
+        let mut app = shop_app();
+        app.mouse_pos = SHOP_SLOT_0;
+        app.mine_down = true; // LMB held, no fresh press edge
+        assert!(!app.ui_left_press);
+        app.handle_inventory_clicks();
+        assert_eq!((app.mouse_item.kind, app.mouse_item.count), (88, 1));
+        assert_eq!(app.coins, 1_000_000 - 40000);
+        assert_eq!(app.stack_split, 30);
+    }
+
+    #[test]
     fn the_full_cursor_refuses_the_buy() {
         // `:2055-2058`: a cursor at its maxStack skips the unit — the
         // purse and the memo stay untouched.
@@ -15569,23 +15392,8 @@ mod s1_p_i44_shop_click_tests {
         app.keys.insert(KeyCode::AltLeft);
         app.handle_chest_clicks();
         assert_eq!(app.cursor_override, CURSOR_CHAT, "ctx 15 lights chat share");
-        // While swinging (unpaused) `PlayerInput.IgnoreMouseInterface` skips
-        // `ItemSlot.Handle` (`Main.cs:42908-42912`): no OverrideHover, no
-        // cursor override, no chat share and no buy.
-        app.swing = 0.5;
-        app.handle_chest_clicks();
-        assert_eq!(app.cursor_override, -1, "no override while swinging");
+        app.swing = 0.5; // OverrideLeftClick runs before the busy gate (:895)
         app.ui_left_press = true;
-        app.handle_inventory_clicks();
-        assert_eq!(app.coins, 1_000_000, "no purchase while swinging");
-        assert_eq!(app.mouse_item.count, 0, "nothing bought onto the cursor");
-        assert!(app.chat.text.is_empty(), "no tag share while swinging");
-        // Paused: `IgnoreMouseInterface` is false, so OverrideLeftClick's
-        // cursor-2 arm runs before the busy gate (`ItemSlot.cs:895`).
-        app.game_paused = true;
-        app.ui_left_press = true;
-        app.handle_chest_clicks();
-        assert_eq!(app.cursor_override, CURSOR_CHAT, "paused: ctx 15 lights chat share");
         app.handle_inventory_clicks();
         assert_eq!(app.coins, 1_000_000, "no purchase on the share click");
         assert_eq!(app.mouse_item.count, 0, "nothing bought onto the cursor");
@@ -15594,7 +15402,6 @@ mod s1_p_i44_shop_click_tests {
             "the row's tag was appended: {:?}",
             app.chat.text
         );
-        app.game_paused = false;
         // The right-click buy is refused by `HandleShopSlot`'s cursor-2 guard
         // (`:2015-2018`), with no swing active.
         app.swing = 0.0;

@@ -1864,7 +1864,7 @@ pub(crate) fn store_from_records(
             // entity (`WorldFile.cs:1641-1642` writes both per chest); the
             // implicit-air store still reads back through the 40-slot window.
             name: rec.name.clone(),
-            max_items: rec.slots.len().max(crate::chest::DEFAULT_MAX_ITEMS as usize),
+            max_items: rec.max_items.max(1) as usize,
             ..Default::default()
         });
     }
@@ -2467,6 +2467,7 @@ mod tests {
             y: 198,
             name: name.into(),
             slots: vec![ChestItem { stack: 1, kind: 9, prefix: 0 }],
+            max_items: 40,
         };
         // The 341 fire-block anchor survives (no load-time tile cull), and a
         // duplicate `(x, y)` is dropped with the first record kept.

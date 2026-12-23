@@ -735,6 +735,11 @@ pub struct SpawnContext<'a> {
     /// count the moon-event pacing and the boss cap scale by. Single-player is
     /// 1; a net host adds its `remote_players`.
     pub active_players: i32,
+    /// `Main.player[0..255]`'s ACTIVE slots for `CheckNotSpawningOnScreen`
+    /// (`NPC.cs:5456-5467`): each active player's centre and
+    /// `insideUnbreakableWalls`. Empty = the minimal-`ctx` fallback to
+    /// `player_center` alone.
+    pub screen_players: &'a [ScreenPlayer],
     /// `Main.dayTime`.
     pub day_time: bool,
     /// `player.statLifeMax` — `playerHasStartingHealth`'s gate
@@ -1594,7 +1599,8 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
     rate
 }
 
-/// `Spawner.HasTileSpawnSpace` + `CanSpawnInTile` (NPC.cs:5398-5434): the
+/// `Spawner.HasTileSpawnSpace` + `CanSpawnInTiles` + `CanSpawnInTile`
+/// (NPC.cs:5413-5449): the
 /// 2×3-tile rect above the ground tile must be free of solid tiles and lava.
 pub(crate) fn has_tile_spawn_space(world: &World, x: i32, y: i32) -> bool {
     let left = x - SPAWN_SPACE_X / 2;
@@ -1628,17 +1634,40 @@ pub(crate) fn has_tile_spawn_space(world: &World, x: i32, y: i32) -> bool {
     true
 }
 
-/// `Spawner.CheckNotSpawningOnScreen` (NPC.cs:5436-5450): the tile must lie
-/// outside every player's spawn-screen rect.
+/// `Spawner.CheckNotSpawningOnScreen` (NPC.cs:5451-5469): the tile must lie
+/// outside every active player's spawn-screen rect. `NPC.cs:5456-5467`
+/// walks `Main.player[0..255]`, skips `!active` slots (the context carries
+/// only the active players) and, on a dual-dungeon seed, skips players
+/// inside unbreakable walls (`:5459`). An empty `screen_players` slice is
+/// the minimal-`ctx` fallback to the single local centre.
 fn check_not_spawning_on_screen(ctx: &SpawnContext, safe: &SpawnArea, x: i32, y: i32) -> bool {
     let _ = safe;
-    not_on_player_screen(ctx.player_center, x, y)
+    if ctx.screen_players.is_empty() {
+        return not_on_player_screen(ctx.player_center, x, y);
+    }
+    let dual_dungeons = ctx
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::DUAL_DUNGEONS);
+    ctx.screen_players.iter().all(|p| {
+        (dual_dungeons && p.inside_unbreakable_walls)
+            || not_on_player_screen(p.center, x, y)
+    })
 }
 
-/// The single-player-centre half of [`check_not_spawning_on_screen`] — the
-/// C# walks all 255 players; the port's local player is the only one with a
-/// screen (the remote peers' cameras are not spawn screens). Free of the
-/// context for the faeling edge's caller (W4-g48).
+/// One active player for [`check_not_spawning_on_screen`]:
+/// `Main.player[i].Center` (pixels) and `insideUnbreakableWalls`
+/// (`NPC.cs:5458-5461`).
+#[derive(Clone, Copy, Debug)]
+pub struct ScreenPlayer {
+    pub center: (f32, f32),
+    pub inside_unbreakable_walls: bool,
+}
+
+/// One player's screen-rect half of [`check_not_spawning_on_screen`] (the
+/// C# loop body, `NPC.cs:5461-5465`): `true` when the 16×16 tile lies
+/// outside the inflated screen rect. Free of the context for the faeling
+/// edge's caller (W4-g48).
 pub fn not_on_player_screen(player_center: (f32, f32), x: i32, y: i32) -> bool {
     let num = S_WIDTH / 2;
     let num2 = S_HEIGHT / 2;
@@ -1647,9 +1676,9 @@ pub fn not_on_player_screen(player_center: (f32, f32), x: i32, y: i32) -> bool {
     let (cx, cy) = player_center;
     // I7-6 - `safeRangeX`/`safeRangeY` are PIXEL paddings even though they
     // are derived from `sWidth/sHeight / 16` (`NPC.cs:935-936` yields
-    // 62/39): `:5444` spends them raw. Multiplying by 16 here inflated the
+    // 62/39): `:5461` spends them raw. Multiplying by 16 here inflated the
     // "on screen" rect from 2044x1278 px to 3904x2448 px.
-    // `:5444` truncates the rect ORIGIN to `int` (`(int)(player.Center.X …)`)
+    // `:5461` truncates the rect ORIGIN to `int` (`(int)(player.Center.X …)`)
     // before `Rectangle.Intersects`; the pre-fix f32 origin kept the
     // fractional player centre (up to a 1-px edge shift).
     let rect_x = (cx - num as f32 - safe_range_x as f32) as i32;
@@ -1663,7 +1692,7 @@ pub fn not_on_player_screen(player_center: (f32, f32), x: i32, y: i32) -> bool {
         && tile_py < rect_y + S_HEIGHT + safe_range_y * 2)
 }
 
-/// `Spawner.Spawning_SandstoneCheck` (`NPC.cs:5452-5491`): the sandstorm
+/// `Spawner.Spawning_SandstoneCheck` (`NPC.cs:5471-5510`): the sandstorm
 /// desert ladder's floor gate — count the connected sand mass below and
 /// beside the spawn tile: 8 rows down, each row the centre cell + up to 4
 /// right + up to 4 left, every side breaking on the first non-sand cell.
@@ -1671,7 +1700,7 @@ pub fn not_on_player_screen(player_center: (f32, f32), x: i32, y: i32) -> bool {
 /// `WorldGen.InWorld(x, y, 10)` refuses the border.
 /// W4-c40.
 pub(crate) fn spawning_sandstone_check(world: &World, x: i32, y: i32) -> bool {
-    // `WorldGen.InWorld(x, y, 10)` (`WorldGen.cs:9688-9695`).
+    // `WorldGen.InWorld(x, y, 10)` (`WorldGen.cs:9640-9647`).
     if x < 10 || x >= world.width - 10 || y < 10 || y >= world.height - 10 {
         return false;
     }
@@ -1682,19 +1711,19 @@ pub(crate) fn spawning_sandstone_check(world: &World, x: i32, y: i32) -> bool {
     };
     let mut num = 0;
     for i in 0..8 {
-        // `:5461-5466`: the centre cell — a break ends the WHOLE scan.
+        // `:5480-5485`: the centre cell — a break ends the WHOLE scan.
         if !is_sand(x, y + i) {
             break;
         }
         num += 1;
-        // `:5467-5475`: up to 4 right.
+        // `:5486-5494`: up to 4 right.
         for j in 1..=4 {
             if !is_sand(x + j, y + i) {
                 break;
             }
             num += 1;
         }
-        // `:5476-5484`: up to 4 left.
+        // `:5495-5503`: up to 4 left.
         for k in 1..=4 {
             if !is_sand(x - k, y + i) {
                 break;
@@ -1702,7 +1731,7 @@ pub(crate) fn spawning_sandstone_check(world: &World, x: i32, y: i32) -> bool {
             num += 1;
         }
     }
-    // `:5486-5490`: the remix arm passes at 10 connected cells, the classic
+    // `:5505-5509`: the remix arm passes at 10 connected cells, the classic
     // one needs 40.
     if world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) {
         return num >= 10;
@@ -1710,23 +1739,30 @@ pub(crate) fn spawning_sandstone_check(world: &World, x: i32, y: i32) -> bool {
     num >= 40
 }
 
-/// `Spawner.FindGroundTile` (NPC.cs:5866-5885): walk down at most 30 tiles to
+/// `Spawner.FindGroundTile` (NPC.cs:5886-5905): walk down at most 30 tiles to
 /// the first `SolidTile3` ground tile (`nactive && tileSolid &&
-/// !tileSolidTop`, `WorldGen.cs:70474-70482`), with the
+/// !tileSolidTop`, `WorldGen.cs:71235-71246`), with the
 /// `InheritTypeOfTileBelowForNPCSpawning` step for tiles 421/422
 /// (`TileID.cs:590`) — the pre-fix version used plain solid (solid-top
 /// tiles qualified) and skipped the inherit step.
 fn find_ground_tile(world: &World, x: i32, y: i32) -> i32 {
     let solid = |x: i32, y: i32| {
-        world.tile(x, y).is_some_and(|t| {
-            t.active()
-                && !t.inactive()
-                && tr_core::tiledata::TILE_SOLID.has(t.kind)
-                && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
-        })
+        // `WorldGen.SolidTile3(i, j)` (`WorldGen.cs:71226-71233`) starts
+        // with `InWorld(i, j, 1)` (`WorldGen.cs:9640-9647`), which rejects
+        // the 1-tile border ring (x/y = 0 or max-1) before the tile read.
+        x >= 1
+            && x < world.width - 1
+            && y >= 1
+            && y < world.height - 1
+            && world.tile(x, y).is_some_and(|t| {
+                t.active()
+                    && !t.inactive()
+                    && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                    && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
+            })
     };
     let mut ground_y = y;
-    // `:5869-5871`: a 421/422 tile inherits the first valid ground below.
+    // `:5889-5892`: a 421/422 tile inherits the first valid ground below.
     if world
         .tile(x, y)
         .is_some_and(|t| matches!(t.kind, 421 | 422))
@@ -2658,7 +2694,8 @@ fn spawn_npc_at_raw(
     // `playerHasStartingHealth` (`NPC.cs:415`): `statLifeMax <= 100` drops
     // torchZombieChance 12 → `5 - players/2` (single player: 5).
     let torch_zombie_chance = if ctx.player_life_max <= 100 {
-        (5 - 0 / 2).max(2)
+        // `NPC.cs:5613-5620`: `5 - numberOfActivePlayers / 2`, floor 2.
+        (5 - ctx.active_players / 2).max(2)
     } else {
         12
     };
@@ -2733,11 +2770,26 @@ fn spawn_npc_at_raw(
         // (the pre-fix "dead in the source" comment was false: a miss in
         // the first arm consumes a second draw in the second).
         if ctx.flags.hard_mode && !ctx.wyvern_exists && !no_worms {
+            // `SpawnNPC(spawnTileX * 16 + 8, spawnTileY * 16, 87)` → the
+            // Wyvern head at `NewNPC`'s Bottom anchor, direction 0 (the
+            // ctor default); its chain assembles on the first sim pass.
+            let sky_wyvern = || {
+                let (ww, wh) = NpcKind::WyvernHead.size();
+                let mut n = Npc::new(
+                    NpcKind::WyvernHead,
+                    x as f32 * TILE_PX + 8.0 - ww * 0.5,
+                    y as f32 - wh,
+                    0,
+                    0.0,
+                );
+                n.hp = n.max_hp;
+                n
+            };
             if rng.next_max(10) == 0 {
-                return None;
+                return Some(sky_wyvern());
             }
             if rng.next_max(10) == 0 && ctx.flags.zone_water_candle {
-                return None;
+                return Some(sky_wyvern());
             }
         }
         // The town-slime-purple arm (`:1417`): `!unlockedSlimePurpleSpawn &&
@@ -2751,7 +2803,18 @@ fn spawn_npc_at_raw(
                 .moon_npc_counts
                 .contains(&NpcKind::BoundTownSlimePurple.cs_id())
         {
-            return None;
+            // `SpawnNPC(spawnTileX * 16 + 8, spawnTileY * 16, 686)` → the
+            // purple town slime at `NewNPC`'s Bottom anchor, direction 0.
+            let (tw, th) = NpcKind::BoundTownSlimePurple.size();
+            let mut n = Npc::new(
+                NpcKind::BoundTownSlimePurple,
+                x as f32 * TILE_PX + 8.0 - tw * 0.5,
+                y as f32 - th,
+                0,
+                0.0,
+            );
+            n.hp = n.max_hp;
+            return Some(n);
         }
         // The Harpy default (`:1419-1422`): `SpawnNPC(spawnTileX * 16 + 8,
         // spawnTileY * 16, 48)` — the skyMob arm's TERMINAL else. The
@@ -2762,7 +2825,7 @@ fn spawn_npc_at_raw(
             NpcKind::Harpy,
             x as f32 * TILE_PX + 8.0 - hw * 0.5,
             y as f32 - hh,
-            1,
+            0,
             0.0,
         );
         n.hp = n.max_hp;
@@ -9492,26 +9555,28 @@ mod tests {
                 reference.next_max(30) == 0
             };
             let wyvern_hit = reference.next_max(10) == 0;
-            let mut should_spawn = false;
+            let mut town_hit = false;
             if !wyvern_hit {
                 // The duplicated Wyvern arm re-rolls and only returns when
                 // the draw hits AND `ZoneWaterCandle` holds (c1153 B1,
                 // `NPC.cs:1411-1413`); with the candle off the ladder still
                 // reaches the town-slime draw.
                 let _wyvern_hit2 = reference.next_max(10) == 0;
-                let town = reference.next_max(25) == 0;
-                should_spawn = !town;
+                town_hit = reference.next_max(25) == 0;
             }
             assert_eq!(rng, reference, "seed {seed}: the open-gate stream tail");
-            // The Harpy is the terminal default (c1160 F2); the town-slime
-            // arm is the only other outcome (its hit returns `None`).
-            match n {
-                Some(x) => {
-                    assert!(should_spawn, "seed {seed}: no gate returned early");
-                    assert_eq!(x.kind, NpcKind::Harpy, "seed {seed}: the terminal default");
-                }
-                None => assert!(!should_spawn, "seed {seed}: the gate returned None"),
-            }
+            // Mapped 1:1 to the C# arms (`NPC.cs:1409-1423`): a Wyvern hit
+            // spawns 87, a town-slime hit spawns 686 (the candle is off in
+            // this rig so the duplicated Wyvern arm never returns), and
+            // every miss lands on the Harpy terminal default.
+            let expected = if wyvern_hit {
+                NpcKind::WyvernHead
+            } else if town_hit {
+                NpcKind::BoundTownSlimePurple
+            } else {
+                NpcKind::Harpy
+            };
+            assert_eq!(n.map(|x| x.kind), Some(expected), "seed {seed}");
         }
         // A live wyvern (or the noWorms block) SKIPS the Next(10): the
         // tail is Next(25) directly after the probe rolls.
@@ -9567,13 +9632,19 @@ mod tests {
                 false,
             );
             // The Harpy default is the terminal sky arm (`NPC.cs:1419-1422`,
-            // c1160 F2): a latched candidate is either the town-slime refusal
-            // (`None`) or the Harpy — never a ground-ladder kind.
+            // c1160 F2); the only other outcome is the town-slime (686) — a
+            // latched candidate is never None and never a ground-ladder kind.
             assert!(
-                matches!(n.as_ref().map(|x| x.kind), None | Some(NpcKind::Harpy)),
+                matches!(
+                    n.as_ref().map(|x| x.kind),
+                    Some(NpcKind::Harpy) | Some(NpcKind::BoundTownSlimePurple)
+                ),
                 "seed {seed}: the sky default stays terminal, got {:?}",
                 n.map(|x| x.kind)
             );
+            if let Some(x) = n.as_ref() {
+                assert_eq!(x.facing, 0, "seed {seed}: SpawnNPC->NewNPC leaves direction 0");
+            }
         }
         // The same world WITHOUT the skyMob latch runs the ground ladder
         // (the control — the fallthrough the old port took). Give the rig
@@ -9642,11 +9713,14 @@ mod tests {
         for seed in 0..600u64 {
             let mut rng = UnifiedRandom::new(seed as i32);
             let n = try_spawn_an_npc(&c, &mut rng);
-            // c1160 F2: the Harpy is the sky arm's terminal default. A
-            // latched sky candidate never reaches the ground ladders, so the
-            // only allowed outcomes are the Harpy (or the town-slime None).
+            // c1160 F2: the Harpy is the sky arm's terminal default and the
+            // town-slime (686) the only other sky outcome. A latched sky
+            // candidate never reaches the ground ladders.
             assert!(
-                matches!(n.as_ref().map(|x| x.kind), None | Some(NpcKind::Harpy)),
+                matches!(
+                    n.as_ref().map(|x| x.kind),
+                    Some(NpcKind::Harpy) | Some(NpcKind::BoundTownSlimePurple)
+                ),
                 "seed {seed}: no sky fallthrough, got {:?}",
                 n.map(|x| x.kind)
             );

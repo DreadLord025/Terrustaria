@@ -145,14 +145,26 @@ impl GfxQuality {
         }
     }
 
+    /// `Main.maxQ = true` (`Main.cs:64268`, `BlackFadeCameraTeleport`): arm
+    /// the next per-second snap back to `gfxQuality = 1`.
+    pub fn arm_max_q(&mut self) {
+        self.max_q = true;
+    }
+
+    /// `Main.maxQ` read (`camera`'s black-fade witness).
+    pub fn max_q_armed(&self) -> bool {
+        self.max_q
+    }
+
     /// The per-update gates (`Main.cs:17329-17388` — the `Update` block after
     /// `DoUpdate_AnimateBackgrounds`; `WorldGen.isGeneratingOrLoadingWorld`'s
     /// liquid gate is the generation-side exclusion the port's sim never
     /// runs under). It also carries the `maxQ` re-arms: the C# arms the field
     /// from the draw path (`:47412`/`:63455`/`:64158`) and from
-    /// `BlackFadeCameraTeleport` (`:64268`), which is M6 cinematics and has no
-    /// port writer yet (`camera.rs`'s black-fade stub), so the arm set here is
-    /// the initial `true` (`:1034`) plus the hidden-UI/focus-loss pair.
+    /// `BlackFadeCameraTeleport` (`:64268`, the port's
+    /// `camera::black_fade_camera_teleport` → [`Self::arm_max_q`]), so the arm
+    /// set here is the initial `true` (`:1034`) plus the hidden-UI/focus-loss
+    /// pair.
     pub fn apply(&mut self, app: &mut App) {
         // `:17329-17340` — the qaStyle overrides.
         match app.settings.quality {

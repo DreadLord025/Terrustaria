@@ -1,36 +1,36 @@
 //! AI_026 slice B (S1-D-4b-11) — the spinning boss-head pets of the
-//! aiStyle-26 mega-family (`Projectile.cs:58102-65024`).
+//! aiStyle-26 mega-family (`Projectile.cs:59077-66045`).
 //!
 //! # The slice boundary (verified against the C# type dispatch)
 //!
 //! The task's premise named "boomerangs/discs/paladin hammer" as the
 //! higher-id AI_026 types — the decompiled dispatch says otherwise:
 //! the boomerangs/discs are aiStyle **3** (`AI_003_Boomerang`,
-//! `Projectile.cs:38866`, dispatched at `:23690-23693`; the port's
+//! `Projectile.cs:39520`, dispatched at `:23881-23884`; the port's
 //! `ai_boomerang` already covers the family) and the Paladin's Hammer is
-//! aiStyle **15** (`DefaultToFlail`, `:10753-10762`; the port's
+//! aiStyle **15** (`DefaultToFlail`, `:10809-10818`; the port's
 //! `ai_flail`). The ROADMAP's S1-D-4b-8 row was corrected the same way
 //! by slice A on 2026-11-18. Every type id appearing in `AI_026`'s body
-//! (`:58102-65024`) is a pet, a minion or a Pal summon.
+//! (`:59077-66045`) is a pet, a minion or a Pal summon.
 //!
 //! Slice A (`task/S1-D-4b-10-melee-a`) claims the 14 early-return flyer
 //! pets **175/197/198/199/211/380/774/815/817/886/892/894/901/1046**
-//! (the five flight arms `:59120-60091`). This slice takes the two
+//! (the five flight arms `:60096-61079`). This slice takes the two
 //! HIGHER-id types with a self-contained early-return arm of their own:
 //!
 //! * **885** `ProjectileID.SkeletronPet` and
 //! * **889** `ProjectileID.SkeletronPrimePet`
 //!
-//! — the shared boss-head spin arm `:60092-60253`, which returns before
-//! the idle/walk/jump/attack machine (`:60254+`). Their `SetDefaults`
-//! blocks are the 884-886 (`:8486-8495`) and 889-892 (`:8521-8530`)
+//! — the shared boss-head spin arm `:61080-61245`, which returns before
+//! the idle/walk/jump/attack machine (`:61246+`). Their `SetDefaults`
+//! blocks are the 884-886 (`:8537-8546`) and 889-892 (`:8572-8581`)
 //! ranges: 20x20, aiStyle 26, friendly, `penetrate = -1`,
 //! `timeLeft *= 5` (3600 → 18000), `netImportant = true`. The keep-alive
 //! flags are LIVE in the port: buffs 288/292 grant `pet_flags[885]` /
-//! `pet_flags[889]` (`buff_effects_accessory.rs:62/66`,
-//! `Player.cs:11105`/`:11121`).
+//! `pet_flags[889]` (`buff_effects_accessory.rs` `PET_BUFF_ARMS`,
+//! `Player.cs:11182`/`:11198`).
 //!
-//! The rest of `AI_026` (the ground pets' idle machine `:60254-65024`,
+//! The rest of `AI_026` (the ground pets' idle machine `:61246-66045`,
 //! the pygmies/spiders, the Pal summons 1094/1113, the 266 slime
 //! minion's hop machine) stays unclaimed — the gate returns `false` for
 //! every other kind and the pool's `_ => {}` fall-through keeps them

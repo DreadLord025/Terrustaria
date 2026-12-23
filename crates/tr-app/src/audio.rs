@@ -2379,6 +2379,37 @@ impl Audio {
         true
     }
 
+    /// Draw-free prologue half of [`Self::critter_moan_reachable`]: the
+    /// `LegacySoundPlayer` gates shared by every case (audio support,
+    /// `soundVolume`, worldgen/loading, `netMode == 2`, the 2500-px
+    /// attenuation; `LegacySoundPlayer.cs:369-436`). A caller that must
+    /// evaluate the style-dependent part later (the random style pick)
+    /// asks this first; draws nothing.
+    pub fn critter_moan_prologue_reachable(&self, legacy_id: u32, x: f32, y: f32) -> bool {
+        if !matches!(legacy_id, 14 | 26 | 29) {
+            return false;
+        }
+        let x = x.trunc();
+        let y = y.trunc();
+        sound::play_sound(legacy_id, x, y, self.listener, 1.0).is_some()
+    }
+
+    /// The case-29 moan with a PRE-DRAWN pitch: the cultist AI drew
+    /// `Main.rand.Next(-10, 11)` inline at the C# `PlaySound` site
+    /// (`LegacySoundPlayer.cs:1041-1048`) after checking reachability, so
+    /// this plays the style's `SoundInstanceZombie` voice at that pitch
+    /// without drawing again.
+    pub fn play_cultist_moan(&mut self, style: i32, x: f32, y: f32, pitch: i32) {
+        if !(0..131).contains(&style) {
+            return;
+        }
+        if self.zombie_playing(style as usize) {
+            return;
+        }
+        let voice = crate::ambient_sound::critter_case29_voice(style as u32, pitch);
+        self.play_critter(voice, x, y);
+    }
+
     /// `WorldGen.PlayLiquidChangeSound` (`WorldGen.cs:4535-4545`, S1-E-25):
     /// the merge event's cue, played at `x * 16 + 8, y * 16 + 8` (the C#'s
     /// `count = 1` offset). The `Liquids*` rows ride the trackable style
@@ -6455,6 +6486,19 @@ pub struct MusicEnv {
     /// the Torch God 101/87 and every boss/event arm. AUDIT-19
     /// `a19-audio-music-ladder-10`.
     pub credits_roll: bool,
+    /// `Main.ShouldPlayRainbowBoulderMusic` (`Main.cs:3229`:
+    /// `_rainbowBoulderMusicFramesCounter > 0`) — the 102/103 arm
+    /// (`:12895-12898`) between the boss flags and the eclipse arms.
+    pub rainbow_boulder_music: bool,
+    /// `Main._finishedRainbowBoulderStart` (`Main.cs:2717`, set by the 102
+    /// play callback `:63313-63323`): true selects 103 over 102.
+    pub rainbow_boulder_finished: bool,
+    /// The NPC scan's invasion-group outcome (`Main.cs:12601-12618`): the
+    /// normal-ladder track 35 (pirate, group 3) / 37 (martian, group 4) /
+    /// 39 (goblin, group 1) / 41 (Old One's Army, group -3) / 13 (frost
+    /// legion, group 2), `None` = no invasion NPC in the scan hit. The TOW
+    /// ladder's re-slot (`:12039-12056`) maps every group to 82.
+    pub invasion_music: Option<u32>,
 }
 
 /// The generic boss fallback: `num3 == 0 && npc[j].boss` selects slot 1, which
@@ -6635,6 +6679,15 @@ pub struct MusicSystem {
     music_silencer_counter: i32,
     /// `Main.lastMusicPlayed`.
     last_music_played: u32,
+    /// `Main._rainbowBoulderMusicFramesCounter` (`Main.cs:2715`): set to 6
+    /// while the 1047 RainbowBoulder is drawn (`:33516`), decremented once
+    /// per draw frame (`:63530-63534`).
+    rainbow_boulder_music_frames: i32,
+    /// `Main._finishedRainbowBoulderStart` (`Main.cs:2717`).
+    finished_rainbow_boulder_start: bool,
+    /// `LegacyAudioSystem.TrackLoopCounts` (`LegacyAudioSystem.cs:29`):
+    /// incremented on each `Play`, reset on the stop arm (`:341`).
+    track_loop_counts: Vec<u32>,
     /// `Main.swapMusic` (`Main.cs:1210`): toggled by the Party Girl's
     /// [`Self::toggle_swap_music`] (`Main.cs:41113-41120`), reset at the
     /// front end (`Main.cs:11354-11357`). Flips the ladder gate
@@ -6692,6 +6745,9 @@ impl MusicSystem {
             ug_music: 0,
             music_silencer_counter: 0,
             last_music_played: 0,
+            rainbow_boulder_music_frames: 0,
+            finished_rainbow_boulder_start: false,
+            track_loop_counts: vec![0; MAX_MUSIC],
             swap_music: false,
             moon_lord_countdown: 0,
             max_moon_lord_countdown: 0,
@@ -6715,6 +6771,44 @@ impl MusicSystem {
     /// The current `Main.swapMusic` relay (UI/test observability).
     pub fn swap_music(&self) -> bool {
         self.swap_music
+    }
+
+    /// `Main.ShouldPlayRainbowBoulderMusic` (`Main.cs:3229`).
+    pub fn should_play_rainbow_boulder_music(&self) -> bool {
+        self.rainbow_boulder_music_frames > 0
+    }
+
+    /// `Main._finishedRainbowBoulderStart` (`Main.cs:2717`).
+    pub fn rainbow_boulder_started(&self) -> bool {
+        self.finished_rainbow_boulder_start
+    }
+
+    /// One draw frame's `_rainbowBoulderMusicFramesCounter` tick: the
+    /// decrement at `Main.cs:63530-63534` (head of `DoDraw`), then the
+    /// `= 6` of the 1047 draw arm (`:33516`, later in the same draw).
+    pub fn count_rainbow_boulder_draw(&mut self, drawn: bool) {
+        if self.rainbow_boulder_music_frames > 0 {
+            self.rainbow_boulder_music_frames -= 1;
+        }
+        if drawn {
+            self.rainbow_boulder_music_frames = 6;
+        }
+    }
+
+    /// `Main.RainbowBoulderMusicPlayCallback` (`Main.cs:63313-63323`): the
+    /// 102 play callback (`SetPlayCallback(102, ...)`, `:11087`). On the
+    /// second start (`sequentialTimesPlayed >= 1`) the intro hands over to
+    /// the loop 103 (`_finishedRainbowBoulderStart = true`).
+    fn rainbow_boulder_music_play_callback(&mut self) {
+        const TRACK_INDEX: usize = 102;
+        let sequential_times_played = self.track_loop_counts[TRACK_INDEX];
+        self.music_fade[TRACK_INDEX] = 1.0;
+        self.finished_rainbow_boulder_start = sequential_times_played >= 1;
+        if self.finished_rainbow_boulder_start {
+            self.music_fade[TRACK_INDEX] = 0.0;
+            self.cur_music = 103;
+            self.music_fade[self.cur_music as usize] = 1.0;
+        }
     }
 
     /// Wire the `NPC.MoonLordCountdown` / `NPC.MaxMoonLordCountdown` statics
@@ -6763,9 +6857,13 @@ impl MusicSystem {
         }
     }
 
-    /// `LegacyAudioSystem.IsTrackPlaying` — a loaded sink is playing (music loops).
+    /// `LegacyAudioSystem.IsTrackPlaying` — the sink is still playing (music
+    /// loops; the one-shot `Music_102` intro stops it once its buffer drains).
     fn is_track_playing(&self, i: usize) -> bool {
-        self.tracks.get(i).is_some_and(Option::is_some)
+        self.tracks
+            .get(i)
+            .and_then(Option::as_ref)
+            .is_some_and(|sink| !sink.empty())
     }
 
     /// `Main.UpdateAudio`, minus the focus-pause special (research/32 D12).
@@ -7088,6 +7186,13 @@ impl MusicSystem {
             self.new_music = tow_boss_music(boss);
             return;
         }
+        // `Main.cs:12039-12056`, `:12158-12217`: every invasion group
+        // (1/2/3/4/-3) re-slots into the flag10/flag9/flag12/flag13 arms,
+        // all of which select OtherworldInvasion (82).
+        if env.invasion_music.is_some() {
+            self.new_music = 82;
+            return;
+        }
         // `:12218-12221` — the eclipse surface arm.
         if env.eclipse && env.center_y < env.surface_band_px {
             self.new_music = 79;
@@ -7267,6 +7372,28 @@ impl MusicSystem {
             // `a19-audio-music-ladder-11`); the old "none of those NPCs exist"
             // note was stale.
             self.new_music = boss;
+            return;
+        }
+        // `:12819-12822` / `:12867-12870`: the martian (group 4 → slot 9 →
+        // flag10 → 37) and frost-legion (group 2 → slot 3 → flag4 → 13)
+        // invasion arms sit ABOVE the Rainbow Boulder arm (`:12895`); the
+        // pirate/goblin/Old One's Army arms (`:12899-12909`) sit BELOW it.
+        if let Some(track) = env.invasion_music {
+            if matches!(track, 37 | 13) {
+                self.new_music = track;
+                return;
+            }
+        }
+        // `Main.cs:12895-12898`: `else if (ShouldPlayRainbowBoulderMusic)
+        // { newMusic = (_finishedRainbowBoulderStart ? 103 : 102); }`.
+        if env.rainbow_boulder_music {
+            self.new_music = if env.rainbow_boulder_finished { 103 } else { 102 };
+            return;
+        }
+        // `:12899-12909` — `flag9` pirate 35, `flag12` goblin 39,
+        // `flag13` Old One's Army 41.
+        if let Some(track) = env.invasion_music {
+            self.new_music = track;
             return;
         }
         // `:12911`/`:12915`: the TWO eclipse arms — the surface one
@@ -7586,6 +7713,12 @@ impl MusicSystem {
         }
         if !self.is_track_playing(i) && active {
             self.start_track(i, total_volume);
+            // `LegacyAudioSystem.cs:308-312`: the play callback fires right
+            // after `Play()`, with the pre-increment `TrackLoopCounts[i]`.
+            if i == 102 {
+                self.rainbow_boulder_music_play_callback();
+            }
+            self.track_loop_counts[i] += 1;
         } else if let Some(Some(sink)) = self.tracks.get(i) {
             sink.set_volume(total_volume);
         }
@@ -7610,6 +7743,8 @@ impl MusicSystem {
         if self.music_fade[i] <= 0.0 {
             self.music_fade[i] = 0.0;
             self.stop_track(i);
+            // `LegacyAudioSystem.cs:341`: `TrackLoopCounts[i] = 0`.
+            self.track_loop_counts[i] = 0;
         } else if let Some(Some(sink)) = self.tracks.get(i) {
             sink.set_volume(total_volume);
         }
@@ -7730,7 +7865,14 @@ impl MusicSystem {
         // totalVolume); Play();` - open at the target volume so playback
         // never starts at the pre-fade gain (AUDIT-3 c0462).
         sink.set_volume(volume);
-        sink.append(buffer.repeat_infinite());
+        // `Music_102` is the one-shot Rainbow Boulder intro: its cue does not
+        // loop (`UpdateCommonTrack` replays it and the play callback
+        // `:63313-63323` hands over to 103). Every other track loops forever.
+        if i == 102 {
+            sink.append(buffer);
+        } else {
+            sink.append(buffer.repeat_infinite());
+        }
         self.tracks[i] = Some(sink);
         log::info!("music: track {i} started (entry {entry_index})");
     }
@@ -7997,6 +8139,9 @@ fn env(day: bool) -> MusicEnv {
         eclipse: false,
         in_torch_god_minigame: false,
         credits_roll: false,
+        rainbow_boulder_music: false,
+        rainbow_boulder_finished: false,
+        invasion_music: None,
         slime_rain: false,
         shimmer: false,
         town_npcs: 0,

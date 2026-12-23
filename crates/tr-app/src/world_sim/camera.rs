@@ -50,17 +50,19 @@ pub(crate) struct CameraState {
     pub current_pan: Vec2,
     pub camera_x: f32,
     pub camera_y: f32,
-    /// `Main._panControlKeyAvailable` (`Main.cs:62752`): the
-    /// `Utils.JustBecameTrue(Main.mouseRight, ...)` edge latch. The C# keeps
-    /// it static; the single-player port keeps it on the camera state.
+    /// `Main._panControlKeyAvailable` (`Main.cs:64464`, declared at `:2729`):
+    /// the `Utils.JustBecameTrue(Main.mouseRight, ...)` latch (`Utils.cs:1245-1261`).
+    /// It holds "released" (starts false; set true by a button-up sample), so
+    /// the first press after launch does not read as an edge. The C# keeps it
+    /// static; the single-player port keeps it on the camera state.
     pub pan_control_key_available: bool,
-    /// `Player.hasClickPanOn` (`Player.cs:2854`): the Click-mode pan toggle.
+    /// `Player.hasClickPanOn` (`Player.cs:2838`): the Click-mode pan toggle.
     /// Single-player, so the camera state is the port seam.
     pub has_click_pan_on: bool,
 }
 
 impl CameraState {
-    /// `Main.SetCameraLerp` (`Main.cs:3140-3144`).
+    /// `Main.SetCameraLerp` (`Main.cs:3351-3356`).
     pub fn set_camera_lerp(&mut self, lerp: f32, time: i32) {
         self.camera_lerp = lerp;
         self.camera_lerp_timer = 0;
@@ -68,7 +70,7 @@ impl CameraState {
     }
 }
 
-/// `Main.BlackFadeDist` (`Main.cs:3031`): `Camera.UnscaledSize.Length()/2 +
+/// `Main.BlackFadeDist` (`Main.cs:3243`): `Camera.UnscaledSize.Length()/2 +
 /// 100`.
 pub(crate) fn black_fade_dist(app: &App) -> f32 {
     let (sw, sh) = screen_size(app);
@@ -88,7 +90,7 @@ fn quantized_zoom(zoom: f32) -> f32 {
 /// `round(V/2 − V/(2q))` (banker's) and `ScaledSize = V − translation*2`.
 fn view_frame(screen: Vec2, zoom: f32) -> (Vec2, Vec2) {
     // `zoom` is `ForcedMinimumZoom * Clamp(GameZoomTarget, 1, 2)` >= 1
-    // (`Main.cs:61999`), so the quantized divisor cannot reach zero.
+    // (`Main.cs:63704`), so the quantized divisor cannot reach zero.
     let q = quantized_zoom(zoom);
     let half = screen * 0.5;
     let translation = Vec2::new(
@@ -128,7 +130,7 @@ fn pan_control_values(player: &crate::player::Player) -> (f32, bool) {
     (pan_factor, needs_mouse_right)
 }
 
-/// `Player.CanTogglePanControlModeWithInteract` (`Player.cs:6250-6271`): the
+/// `Player.CanTogglePanControlModeWithInteract` (`Player.cs:6236-6257`): the
 /// no-gamepad half. `PlayerInput.GrappleAndInteractAreShared` /
 /// `GrappleInstructionOccupied` have no ported consumer yet, so the final
 /// guard is open (the default `PanControl_Keyboard` is `Hold`, which the C#
@@ -138,12 +140,12 @@ fn can_toggle_pan_control_mode(player: &crate::player::Player) -> bool {
     pan_factor > 0.0
 }
 
-/// `Main.GetPlayerControlledCameraPan` (`Main.cs:62748-62823`), the desktop
+/// `Main.GetPlayerControlledCameraPan` (`Main.cs:64460-64537`), the desktop
 /// arms. The port has no gamepad input (`PlayerInput.UsingGamepad == false`),
 /// so the gamepad block (thumbstick/smart-cursor, `maxPanSpeed = 48`) folds
-/// away; the Click-mode toggle cue (12) is the only cosmetic omission.
+/// away.
 fn get_player_controlled_camera_pan(
-    app: &App,
+    app: &mut App,
     state: &mut CameraState,
     target_pan: &mut Vec2,
     max_pan_speed: &mut f32,
@@ -153,9 +155,12 @@ fn get_player_controlled_camera_pan(
     };
     // `Player.scope` (`Player.cs:6263`; armed by the scope-accessory pass,
     // `:14989-14999`, cleared at `:18716`) rides the ported `Player.scope`.
-    // `Utils.JustBecameTrue(Main.mouseRight, ref _panControlKeyAvailable)`.
-    let just_became_true = app.place_down && !state.pan_control_key_available;
-    state.pan_control_key_available = app.place_down;
+    // `Utils.JustBecameTrue(Main.mouseRight, ref _panControlKeyAvailable)`
+    // (`Utils.cs:1245-1261`, `Main.cs:64464`): the holder is the "released"
+    // latch — `state && holder` fires only after a button-up sample, and the
+    // holder becomes `!state` on every sample (default false).
+    let just_became_true = app.place_down && state.pan_control_key_available;
+    state.pan_control_key_available = !app.place_down;
     if player.dead {
         return false;
     }
@@ -190,7 +195,10 @@ fn get_player_controlled_camera_pan(
     }
     let (sw, sh) = screen_size(app);
     let screen = Vec2::new(sw, sh);
-    let raw_zoom = app.render_zoom(screen);
+    // c23806: `RenderZoom` is the LAST draw's `GameViewMatrix.Zoom`
+    // (`Main.cs:63704`), not this tick's `GameZoomTarget` after
+    // `UpdateViewZoomKeys` (`:18376`).
+    let raw_zoom = app.render_zoom_last_draw(screen);
     let render_zoom = quantized_zoom(raw_zoom);
     // `PlayerInput.SetZoom_MouseInWorld` (`PlayerInput.cs:2563-2576`), called
     // from `Main.DoUpdate_HandleInput` (`Main.cs:18653-18662`) before
@@ -217,18 +225,19 @@ fn get_player_controlled_camera_pan(
     if mode == crate::input_profiles::ButtonControlMode::Click {
         mouse_right = false;
     }
-    // `:62796-62800`: the Click-mode toggle (`CanTogglePanControlModeWithInteract`
-    // && the just-pressed edge). The cue-12 play is left to the audio lane.
+    // `:64510-64514`: the Click-mode toggle (`CanTogglePanControlModeWithInteract`
+    // && the just-pressed edge), with `SoundEngine.PlaySound(12)` (`:64512`).
     if mode == crate::input_profiles::ButtonControlMode::Click
         && can_toggle_pan_control_mode(player)
         && just_became_true
     {
+        app.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`Main.cs:64512`)
         state.has_click_pan_on = !state.has_click_pan_on;
     }
     if state.has_click_pan_on {
         needs_mouse_right = false;
     }
-    // `:62817`: `localPlayer.selectedItem == 58` — the inventory *slot index*,
+    // `:64531`: `localPlayer.selectedItem == 58` — the inventory *slot index*,
     // not the held item's type (`Player.selectedItem`, `Player.cs:3851`).
     if (needs_mouse_right && !mouse_right) || app.selected == 58 {
         return false;
@@ -244,12 +253,49 @@ fn get_player_controlled_camera_pan(
     true
 }
 
-/// `Main.UpdateCameraPan` (`Main.cs:62673-62717`, the update tail
-/// `:17814`): the NaN guards, then the pan walks toward its target — the
-/// tracking sources (spectate/drone/golf) have no ported consumers; E6-9
-/// ports `GetPlayerControlledCameraPan` (hold RMB / Click-mode pan) and
-/// leaves `maxPanSpeed` 36 desktop / 48 gamepad. The `BlackFadeDist` snap
-/// arm (`:62706-62711`) uses the same distance the teleport transition reads.
+/// `Main.GetObjectTrackingCameraPan` (`Main.cs:64434-64458`): the spectating
+/// and drone-camera arms are unported (`Player.spectating` is parked, the
+/// `DroneCameraTracker` is skipped), leaving the dead gate and the golf-ball
+/// arm (`LocalGolfState.TryGetCameraTrackingPosition`, `GolfState.cs:52-67`).
+/// Returns `(trackedPosition, panRate, doubleRateDist)`.
+fn get_object_tracking_camera_pan(app: &App) -> Option<(Vec2, f32, f32)> {
+    // `:64445-64448`: `if (LocalPlayer.dead) return false;`.
+    let player = app.player.as_ref()?;
+    if player.dead {
+        return None;
+    }
+    // `:64453-64456`: the live-ball snapshot `GolfState.GetLastHitBall`
+    // re-validates (`update_golf_state`'s convention).
+    let live_ball = app.golf_state.last_hit_golf_ball().and_then(|stored| {
+        app.projectiles.slots().get(stored.who_am_i).map(|q| {
+            let (cx, cy) = q.center();
+            tr_core::golf_state::GolfBall {
+                who_am_i: stored.who_am_i,
+                kind: q.kind as i32,
+                owner: q.owner as i32,
+                active: q.active,
+                position: q.pos,
+                center: Vec2::new(cx, cy),
+                ai1: q.ai[1],
+                local_ai1: q.local_ai[1],
+            }
+        })
+    });
+    // `Main.gameTimeCache.TotalGameTime.TotalSeconds` folds to `anim_time`.
+    let tracked = app.golf_state.try_get_camera_tracking_position(
+        live_ball.as_ref(),
+        app.local_id as i32,
+        app.anim_time as f64,
+    )?;
+    Some((tracked, 0.13, f32::MAX))
+}
+
+/// `Main.UpdateCameraPan` (`Main.cs:64391-64432`, the update tail `:18094`):
+/// the NaN guards, then the pan walks toward its target — the object-tracking
+/// arm (`GetObjectTrackingCameraPan`: the golf-ball source) first, else
+/// `GetPlayerControlledCameraPan` (hold RMB / Click-mode pan), with
+/// `maxPanSpeed` 36 desktop / 48 gamepad. The `BlackFadeDist` snap arm
+/// (`:64419-64423`) uses the same distance the teleport transition reads.
 pub(crate) fn update_camera_pan(app: &mut App, state: &mut CameraState) {
     if state.current_pan.x.is_nan() {
         state.current_pan.x = 0.0;
@@ -259,8 +305,23 @@ pub(crate) fn update_camera_pan(app: &mut App, state: &mut CameraState) {
     }
     let mut target_pan = Vec2::ZERO;
     let mut max_pan_speed = 36.0;
-    let _ = get_player_controlled_camera_pan(app, state, &mut target_pan, &mut max_pan_speed);
-    // `:62706-62714`: the fade-distance snap, else `MoveTowards`.
+    // `:64405-64418`: `GetObjectTrackingCameraPan` first, else
+    // `GetPlayerControlledCameraPan`. `LocalPlayer.netCameraTarget` (+ packet
+    // 13) and `disableDontStarveDarknessDamage` have no ported state.
+    if let Some((tracked_position, mut pan_rate, double_rate_dist)) =
+        get_object_tracking_camera_pan(app)
+    {
+        if let Some(player) = app.player.as_ref() {
+            let (px, py) = player.center();
+            target_pan = tracked_position - Vec2::new(px, py);
+            let num = state.current_pan.distance(target_pan);
+            pan_rate *= 1.0 + (num / double_rate_dist).clamp(0.0, 1.0);
+            max_pan_speed = num * pan_rate;
+            state.current_pan -= Vec2::new(player.vx, player.vy);
+        }
+    } else if get_player_controlled_camera_pan(app, state, &mut target_pan, &mut max_pan_speed) {
+    }
+    // `:64419-64427`: the fade-distance snap, else `MoveTowards`.
     let black_fade_dist = black_fade_dist(app);
     if state.current_pan.distance(target_pan) >= black_fade_dist {
         state.current_pan = target_pan;

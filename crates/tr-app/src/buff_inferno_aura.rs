@@ -336,6 +336,7 @@ pub fn inferno_aura_scan(
             Some(me),
             expert,
             0,
+            &mut *rng,
         );
         if landed {
             // The aura must not lock the target's melee window

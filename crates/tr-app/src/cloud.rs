@@ -550,6 +550,13 @@ impl CloudField {
         }
     }
 
+    /// `Cloud.lastCameraCenter = null` (`Main.cs:64275`,
+    /// `BlackFadeCameraTeleport`): the next draw's parallax delta starts from
+    /// the teleport destination instead of the old camera.
+    pub(crate) fn reset_camera_center(&mut self) {
+        self.last_camera_center = None;
+    }
+
     /// `Cloud.UpdateCloudParallax` (`Cloud.cs:303-324`): each active cloud
     /// shifts against the camera's X delta by its own `GetParallax` fraction.
     /// Runs per draw, right after the camera update (`Main.cs:61832-61833`).

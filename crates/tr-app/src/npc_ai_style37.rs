@@ -1117,11 +1117,10 @@ pub fn probe_step_with_net_mode(
 /// lead-homing shot at `targetData.Center - Center - targetData.Velocity
 /// * 20` normalised to speed 8, `:51419-51424` the 5-cap far chase,
 /// `:51436-51445` the 120-px leash) read `env.mech_queen_up` and
-/// `env.target_velocity`; `:51196-51199`'s `ai[3] != 0` +2 reads the
-/// probe's own `ai[3]`. The false default keeps the classic 120-tick
-/// snapped-aim shot. Not modelled here: the `ai[3] != 0` Mech Queen
-/// probe mount (`:51087-51145`, the Destroyer-head orbit + queen-velocity
-/// carry) still needs the head/queen pose from the pool (cross-file).
+/// `env.target_velocity`; `:51087-51140`'s `ai[3] != 0` mount/clear arm
+/// reads `env.mount_head` / `env.mech_queen_velocity`, and
+/// `:51196-51199`'s `ai[3] != 0` +2 reads the probe's own (post-branch)
+/// `ai[3]`. The false default keeps the classic 120-tick snapped-aim shot.
 pub fn probe_step_with_env(
     n: &mut Npc,
     world: &World,
@@ -2455,6 +2454,16 @@ mod tests {
         let env = ProbeEnv {
             mech_queen_up: true,
             difficulty: 1.0,
+            // `NPC.cs:51089-51118` — a live type-134 head at (489, 515)
+            // with rotation 0: the `26 * ai[3]` orbit (ai[3] = 1) lands the
+            // mounted probe's centre on (515, 515) (its old spot) and the
+            // queen's velocity (0, 0) holds it there.
+            mount_head: Some(ProbeHead {
+                rescanned: false,
+                index: 1,
+                pose: Some((489.0, 515.0, 0.0)),
+            }),
+            mech_queen_velocity: (0.0, 0.0),
             ..ProbeEnv::default()
         };
         // `ai[3] = 1` adds +2: 356 + 1 + 2 = 359 < 360 does not fire.
@@ -2513,6 +2522,102 @@ mod tests {
             "classic cap {}",
             c.vx
         );
+    }
+
+    /// `NPC.cs:51012-51015` — type 139 in `Main.zenithWorld` aims at speed 3
+    /// instead of the default 6 (`SeedFlags::ZENITH`).
+    #[test]
+    fn s1_d_3_s37_the_probe_zenith_speed_is_3() {
+        let w = air();
+        let mut wz = air();
+        wz.seeds |= tr_core::seeds::SeedFlags::ZENITH;
+        let players = [cand(1000.0, 500.0)];
+        let fire = |world: &World| -> f32 {
+            let mut n = Npc::new(NpcKind::Probe, 500.0, 500.0, 1, 0.0);
+            n.hp = n.max_hp;
+            n.local_ai[0] = 119.0;
+            let shot = probe_step(&mut n, world, &players, false, 0)
+                .expect("the 120th tick fires");
+            (shot.vx * shot.vx + shot.vy * shot.vy).sqrt()
+        };
+        let plain = fire(&w);
+        let zenith = fire(&wz);
+        assert!((plain - 6.0).abs() < 0.01, "the default num=6 aim ({plain})");
+        assert!((zenith - 3.0).abs() < 0.01, "the zenith num=3 aim ({zenith})");
+    }
+
+    /// `NPC.cs:51087-51140` — type 139 with `ai[3] != 0` takes the
+    /// mount/clear arm INSTEAD of the approach: with the Mech Queen up and
+    /// a live type-134 Destroyer head the probe rides the head at
+    /// `(26 * ai[3], 0)` rotated by the head's rotation, copies the Queen's
+    /// velocity and is invulnerable (approach skipped, `ai[3]` kept); with
+    /// no Queen / no live head it clears `ai[3]` (flagging `netUpdate` when
+    /// `ai[3] > 0`), clears the shield and skips the approach.
+    #[test]
+    fn s1_d_3_s37_the_probe_ai3_mounts_or_clears() {
+        let w = air();
+        let players = [cand(1000.0, 500.0)];
+        // Queen down: ai[3] clears, no +2, no approach (+0.05) this tick.
+        let mut down = Npc::new(NpcKind::Probe, 500.0, 500.0, 1, 0.0);
+        down.hp = down.max_hp;
+        down.ai[3] = 1.0;
+        down.net_update = false;
+        let shot = probe_step_with_env(&mut down, &w, &players, &ProbeEnv::default());
+        assert!(shot.is_none());
+        assert_eq!(down.ai[3], 0.0, "queen down clears ai[3]");
+        assert!(down.net_update, "ai[3] > 0 flags netUpdate");
+        assert!(!down.dont_take_damage);
+        // Wobble only (-0.023), no approach step (+0.05 would give +0.027).
+        assert!((down.vx - (-0.023)).abs() < 1e-4, "approach skipped {}", down.vx);
+        assert_eq!(down.local_ai[0], 1.0, "cleared ai[3] gets no +2");
+        // Negative ai[3] clears without netUpdate.
+        let mut neg = Npc::new(NpcKind::Probe, 500.0, 500.0, 1, 0.0);
+        neg.hp = neg.max_hp;
+        neg.ai[3] = -1.0;
+        neg.net_update = false;
+        probe_step_with_env(&mut neg, &w, &players, &ProbeEnv::default());
+        assert_eq!(neg.ai[3], 0.0);
+        assert!(!neg.net_update, "ai[3] < 0 does not flag netUpdate");
+        // Queen up + live head: mounted at head.Center + rotated (26*ai[3], 0).
+        let env = ProbeEnv {
+            mech_queen_up: true,
+            mech_queen_velocity: (2.0, -1.0),
+            mount_head: Some(ProbeHead {
+                rescanned: false,
+                index: 3,
+                pose: Some((489.0, 515.0, 0.0)),
+            }),
+            ..ProbeEnv::default()
+        };
+        let mut up = Npc::new(NpcKind::Probe, 100.0, 100.0, 1, 0.0);
+        up.hp = up.max_hp;
+        up.ai[2] = 3.0;
+        up.ai[3] = 1.0;
+        probe_step_with_env(&mut up, &w, &players, &env);
+        assert_eq!(up.ai[3], 1.0, "mounted probe keeps ai[3]");
+        assert!(up.dont_take_damage, "mounted probe is invulnerable");
+        // Centre (515, 515) + the Queen's velocity, integrated this tick.
+        assert!((up.x - 502.0).abs() < 1e-3, "the orbit x ({})", up.x);
+        assert!((up.y - 499.0).abs() < 1e-3, "the orbit y ({})", up.y);
+        assert!((up.vx - 2.0).abs() < 1e-3, "queen vx ({})", up.vx);
+        assert!((up.vy + 1.0).abs() < 1e-3, "queen vy ({})", up.vy);
+        assert_eq!(up.local_ai[0], 3.0, "+1 +2 while still mounted");
+        // Out-of-range ai[2]: the rescan writes ai[2] and flags netUpdate;
+        // no live head at the result takes the clear arm.
+        let env_scan = ProbeEnv {
+            mount_head: Some(ProbeHead { rescanned: true, index: 7, pose: None }),
+            ..env
+        };
+        let mut scan = Npc::new(NpcKind::Probe, 100.0, 100.0, 1, 0.0);
+        scan.hp = scan.max_hp;
+        scan.ai[2] = -1.0;
+        scan.ai[3] = 1.0;
+        scan.net_update = false;
+        probe_step_with_env(&mut scan, &w, &players, &env_scan);
+        assert_eq!(scan.ai[2], 7.0, "ai[2] = FindFirstNPC(134) result");
+        assert!(scan.net_update);
+        assert_eq!(scan.ai[3], 0.0, "no live head -> clear arm");
+        assert!(!scan.dont_take_damage);
     }
 
     /// `NPC.cs:90490-90493` — under the Mech Queen the body-hit probe gate

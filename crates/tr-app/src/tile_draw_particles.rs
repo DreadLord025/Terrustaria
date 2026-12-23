@@ -183,9 +183,9 @@ impl EmitRand for tr_core::tile_light::FastRandom {
 /// (`WeatherCtx` has no `Debug` derive, so this struct carries none.)
 #[derive(Clone, Copy)]
 pub struct EmitCtx {
-    /// `Main.WindForVisuals` (= `windSpeedCurrent`, `Main.cs:2823`).
+    /// `Main.WindForVisuals` (= `windSpeedCurrent`, `Main.cs:3033`).
     pub wind: f32,
-    /// `Main.timeForVisualEffects` (`Main.cs:1181`) — the 139 arm's
+    /// `Main.timeForVisualEffects` (`Main.cs:1280`) — the 139 arm's
     /// `(int) % 7` cadence.
     pub time_for_visual_effects: f64,
     /// `TileDrawing._leafFrequency` (`:76`, the `UpdateLeafFrequency`
@@ -193,15 +193,15 @@ pub struct EmitCtx {
     pub leaf_frequency: i32,
     /// `Main.player[Main.myPlayer].luck` (the 718 `RollLuck` gates).
     pub luck: f32,
-    /// `Main.shimmerAlpha` (the lit-solid sparkle arm, `:7530`).
+    /// `Main.shimmerAlpha` (the lit-solid sparkle arm, `:7674`).
     pub shimmer_alpha: f32,
     /// `Main.tileFrame[typeCache]` — the 452 balloon colour row
-    /// (`:6842`); 0 until the animator lands (module docs).
+    /// (`:6974-6975`); supplied live by `TileAnimator` (module docs).
     pub tile_frame_anim: i32,
-    /// `Main.DiscoR/G/B` (the rainbow-torch dust colour, `:7124`).
+    /// `Main.DiscoR/G/B` (the rainbow-torch dust colour, `:7258`).
     pub disco: [u8; 3],
     /// `_shouldShowInvisibleBlocks` (the echo-coating sight,
-    /// `IsVisible` `:1429`).
+    /// `IsVisible` `:1449`).
     pub should_show_invisible_blocks: bool,
     /// The weather clock `IsAlchemyPlantHarvestable` reads
     /// (`growth/herbs.rs::WeatherCtx`).
@@ -209,7 +209,7 @@ pub struct EmitCtx {
 }
 
 /// One `ParticleOrchestrator.RequestParticleSpawn(clientOnly: true, ...)`
-/// (`ParticleOrchestraSettings.cs:16-29`). `kind` is the
+/// (`ParticleOrchestraSettings.cs:6-14`). `kind` is the
 /// `ParticleOrchestraType` byte the net module carries
 /// (`app/netmodules.rs::Particles`): PooFly 31, RainbowBoulder2 48,
 /// RainbowBoulder3 49, NatureFly 53 (`ParticleOrchestraType.cs:36/53/54/58`).
@@ -249,8 +249,8 @@ pub struct EmitOut {
 // owns the eventual move — the wind.rs SWAYS_IN_WIND_BASIC precedent).
 // ---------------------------------------------------------------------------
 
-/// `Main.tileShine` (`Main.cs:7134-7135/:7188/:7506-7549/:9652/:9657/
-/// :10001/:10008/:10015/:10072/:10177/:10291`): the ore/gem shine
+/// `Main.tileShine` (`Main.cs:7420-7422/:7474/:7792-7835/:9938/:9943/
+/// :10287/:10294/:10301/:10358/:10463/:10577`): the ore/gem shine
 /// denominators; 0 = no shine arm.
 pub fn tile_shine(kind: u16) -> i32 {
     match kind {
@@ -292,7 +292,7 @@ pub fn tile_shine(kind: u16) -> i32 {
     }
 }
 
-/// `TorchID.Dust` (`TorchID.cs:179-184`): the per-torch-style smoke dust.
+/// `TorchID.Dust` (`TorchID.cs:75-80`): the per-torch-style smoke dust.
 pub fn torch_dust(torch_id: i32) -> i32 {
     const DUST: [i32; 24] = [
         6, 59, 60, 61, 62, 63, 64, 65, 75, 135, 158, 169, 156, 234, 66, 242, 293, 294, 295,
@@ -301,7 +301,7 @@ pub fn torch_dust(torch_id: i32) -> i32 {
     DUST[torch_id as usize]
 }
 
-/// `TileID.Sets.SpawnsNatureFlies` (`TileID.cs:538`).
+/// `TileID.Sets.SpawnsNatureFlies` (`TileID.cs:251`).
 pub fn spawns_nature_flies(kind: u16) -> bool {
     matches!(
         kind,
@@ -309,7 +309,7 @@ pub fn spawns_nature_flies(kind: u16) -> bool {
     )
 }
 
-/// `TileID.Sets.MakesRubbleDust` (`TileID.cs:480`).
+/// `TileID.Sets.MakesRubbleDust` (`TileID.cs:147`).
 pub fn makes_rubble_dust(kind: u16) -> bool {
     matches!(
         kind,
@@ -388,7 +388,7 @@ pub fn makes_rubble_dust(kind: u16) -> bool {
 // gore.rs::solid_tile — each lane keeps its own copy of the small probe).
 // ---------------------------------------------------------------------------
 
-/// `WorldGen.SolidTile3(int, int)` (`WorldGen.cs:70465-70483`): the
+/// `WorldGen.SolidTile3(int, int)` (`WorldGen.cs:71226-71245`): the
 /// LOOSE solid test — `nactive && tileSolid && !tileSolidTop`, no
 /// slope/half-brick term; `InWorld(i, j, 1)` refuses the 1-tile border.
 fn solid_tile3(world: &World, x: i32, y: i32) -> bool {
@@ -401,7 +401,7 @@ fn solid_tile3(world: &World, x: i32, y: i32) -> bool {
     t.active() && !t.inactive() && td::TILE_SOLID.has(t.kind) && !td::TILE_SOLID_TOP.has(t.kind)
 }
 
-/// `WorldGen.SolidTile(Tile)` (`WorldGen.cs:69957-69974`): the STRICT
+/// `WorldGen.SolidTile(Tile)` (`WorldGen.cs:70717-70734`): the STRICT
 /// test — null counts solid; active, not framed off, solid, not a
 /// solid-top, not a half brick, not sloped. No per-type exemption: the
 /// runtime `Main.tileSolid` snapshot (`TILE_SOLID`) ends worldgen with
@@ -416,7 +416,7 @@ fn solid_tile(tile: Option<&Tile>) -> bool {
         && t.slope() == 0
 }
 
-/// `WorldGen.ActiveAndWalkableTile` (`WorldGen.cs:70300-70318`): the C# null
+/// `WorldGen.ActiveAndWalkableTile` (`WorldGen.cs:71061-71080`): the C# null
 /// arm reads a null `Main.tile` cell as walkable, but that can only happen out
 /// of bounds, where the C# `catch` returns false — so the port's out-of-bounds
 /// `None` arm returns false to match the observable result.
@@ -427,7 +427,7 @@ fn active_and_walkable(world: &World, x: i32, y: i32) -> bool {
     }
 }
 
-/// `WorldGen.AnyLiquidAt(int, int)` (`WorldGen.cs:70254-70274`):
+/// `WorldGen.AnyLiquidAt(int, int)` (`WorldGen.cs:71015-71035`):
 /// `InWorld(x, y, 5)` then `liquid > 0` (any type).
 fn any_liquid_at(world: &World, x: i32, y: i32) -> bool {
     if x < 5 || x >= world.width - 5 || y < 5 || y >= world.height - 5 {
@@ -437,7 +437,7 @@ fn any_liquid_at(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// `WorldGen.GetTopLeftAndStyles(ref x, ref y, w, h, fx, fy)`
-/// (`WorldGen.cs:51777-51790`): snap `(x, y)` to the multi-tile's top
+/// (`WorldGen.cs:52309-52322`): snap `(x, y)` to the multi-tile's top
 /// left; the returned Point (the style) is unused by the 617 arm.
 fn snap_top_left(world: &World, x: &mut i32, y: &mut i32, w: i32, h: i32, fx: i32, fy: i32) {
     let t = world.tile(*x, *y).copied().unwrap_or_default();
@@ -449,23 +449,23 @@ fn snap_top_left(world: &World, x: &mut i32, y: &mut i32, w: i32, h: i32, fx: i3
     }
 }
 
-/// `Utils.NextVector2Circular` (`Utils.cs:1266-1269`): one angle draw
+/// `Utils.NextVector2Circular` (`Utils.cs:1293-1296`): one angle draw
 /// then one radial draw, on the given stream (the `editing.rs`
 /// precedent). Generic over [`EmitRand`] so the 711 arm can draw it on
-/// `TileDrawing._rand` (`:6876-6877`), not `Main.rand`.
+/// `TileDrawing._rand` (`:7009-7010`), not `Main.rand`.
 fn next_vector2_circular(rng: &mut impl EmitRand, hw: f32, hh: f32) -> Vec2 {
     let angle = rng.next_float() * std::f32::consts::TAU;
     Vec2::from_angle(angle) * Vec2::new(hw, hh) * rng.next_float()
 }
 
-/// `Utils.NextVector2CircularEdge` (`Utils.cs:1271-1274`): one angle
+/// `Utils.NextVector2CircularEdge` (`Utils.cs:1298-1301`): one angle
 /// draw, no radial.
 fn next_vector2_circular_edge(rng: &mut UnifiedRandom, hw: f32, hh: f32) -> Vec2 {
     let angle = rng.next_float() * std::f32::consts::TAU;
     Vec2::from_angle(angle) * Vec2::new(hw, hh)
 }
 
-/// `TileDrawing.IsVisible` (`TileDrawing.cs:1411-1432`). `invisible_block`
+/// `TileDrawing.IsVisible` (`TileDrawing.cs:1431-1452`). `invisible_block`
 /// is `Tile.invisibleBlock()` — the Echo-coating bit
 /// (`World::invisible_block`); `should_show_invisible_blocks` is
 /// `_shouldShowInvisibleBlocks`.
@@ -491,14 +491,14 @@ pub fn is_visible(
 }
 
 // ---------------------------------------------------------------------------
-// The body — DrawTiles_EmitParticles (TileDrawing.cs:6688-7547).
+// The body — DrawTiles_EmitParticles (TileDrawing.cs:6814-7694).
 // ---------------------------------------------------------------------------
 
 /// One drawn tile's particle battery, in C# order. `i`/`j` are the tile
 /// coordinates (the C# signature is `(j, i, ...)` — this port takes
 /// `(world, i, j, ...)`); `fx`/`fy` are the `GetTileDrawData`-RESOLVED
-/// `tileFrameX/Y` (`:967`), while the 139/497 arms read the RAW
-/// `tile.frame_x/frame_y` (`:6964/:7018`). `light` is the tile light as
+/// `tileFrameX/Y` (`:976`), while the 139/497 arms read the RAW
+/// `tile.frame_x/frame_y` (`:7098/:7152`). `light` is the tile light as
 /// sRGB bytes (`Lighting.GetColor`, possibly bumped by the sight arms).
 /// `rand` = `TileDrawing._rand`, `main_rand` = `Main.rand` (module docs).
 #[allow(clippy::too_many_arguments)]
@@ -524,22 +524,22 @@ pub fn draw_tiles_emit_particles(
         tile,
         world.invisible_block(i, j),
         ctx.should_show_invisible_blocks,
-    ); // :6690
-    let max_value = ctx.leaf_frequency / 4; // :6691
+    ); // :6816
+    let max_value = ctx.leaf_frequency / 4; // :6817-6818
     let px = (i * 16) as f32;
     let py = (j * 16) as f32;
 
-    // :6692-6751 — the 718 StarCloud night sparkles (three luck gates).
+    // :6819-6878 — the 718 StarCloud night sparkles (three luck gates).
     if ty == 718 && !world.day_time && rand.next_max(3) == 0 && !solid_tile3(world, i, j - 1) {
         star_cloud_sparkles(i, j, ctx, rand, main_rand, dust, dust_ctx, world, gore);
     }
-    // :6752-6774 — the 244 pumpkin (18,18) candle: five gore tiers.
+    // :6879-6901 — the 244 pumpkin (18,18) candle: five gore tiers.
     if ty == 244 && fx == 18 && fy == 18 && rand.next_max(2) == 0 {
         pumpkin_candle_gore(px, py, rand, main_rand, gore, world);
     }
-    // :6775-6779 — the 565 FogMachine plume (Main.rand arguments).
+    // :6902-6911 — the 565 FogMachine plume (Main.rand arguments).
     if ty == 565 && fx == 0 && fy == 18 && rand.next_max(3) == 0 {
-        // ToWorldCoordinates() = (i*16+8, j*16+8) (Utils.cs:1762-1765).
+        // ToWorldCoordinates() = (i*16+8, j*16+8) (Utils.cs:1844-1847).
         let vector = Vec2::new(px + 8.0, py + 8.0);
         let scale = 8.0 + main_rand.next_float() * 1.6;
         let velocity = (next_vector2_circular(main_rand, 0.7, 0.25) * 0.4
@@ -554,12 +554,12 @@ pub fn draw_tiles_emit_particles(
             scale,
         );
     }
-    // :6780-6795 — the 215 campfire: Next(3) drawn BEFORE the frameY==0
+    // :6912-6927 — the 215 campfire: Next(3) drawn BEFORE the frameY==0
     // re-test (the C# && order).
     if ty == 215 && fy < 36 && rand.next_max(3) == 0 && fy == 0 {
         campfire_smoke(px, py - 4.0, fx, rand, main_rand, dust, dust_ctx, world);
     }
-    // :6796-6847 — the 592/406/452 else-if chain.
+    // :6928-6980 — the 592/406/452 else-if chain.
     if ty == 592 && fy == 18 && rand.next_max(3) == 0 {
         campfire_smoke(px, py + 4.0, fx, rand, main_rand, dust, dust_ctx, world);
     } else if ty == 406 && fy == 54 && fx == 0 && rand.next_max(3) == 0 {
@@ -567,14 +567,14 @@ pub fn draw_tiles_emit_particles(
     } else if ty == 452 && fy == 0 && fx == 0 && rand.next_max(3) == 0 {
         balloon_machine(px, py, ctx, rand, main_rand, gore, world);
     }
-    // :6848-6855 — the living-tree leaf blocks (192 wood / 384 leaf).
+    // :6981-6988 — the living-tree leaf blocks (192 wood / 384 leaf).
     if ty == 192 && rand.next_max(max_value) == 0 {
         emit_living_tree_leaf(world, i, j, 910, ctx.wind, rand, main_rand, gore);
     }
     if ty == 384 && rand.next_max(max_value) == 0 {
         emit_living_tree_leaf(world, i, j, 914, ctx.wind, rand, main_rand, gore);
     }
-    // :6856-6862 — the 666/712 poo tiles: PooFly (orchestrator 31).
+    // :6989-6995 — the 666/712 poo tiles: PooFly (orchestrator 31).
     if (ty == 666 || ty == 712)
         && tile.liquid == 0
         && j - 1 > 0
@@ -588,7 +588,7 @@ pub fn draw_tiles_emit_particles(
             movement: Vec2::ZERO,
         });
     }
-    // :6863-6880 — the 711 RainbowBoulder (0,0): the two boulder arms.
+    // :6996-7013 — the 711 RainbowBoulder (0,0): the two boulder arms.
     if ty == 711 && fx == 0 && fy == 0 {
         if rand.next_max(45) == 0 {
             out.particles.push(ParticleRequest {
@@ -606,7 +606,7 @@ pub fn draw_tiles_emit_particles(
             });
         }
     }
-    // :6881-6900 — the nature-fly set: wind-scaled gate + gust window.
+    // :7014-7034 — the nature-fly set: wind-scaled gate + gust window.
     if spawns_nature_flies(ty) && tile.liquid == 0 {
         let lerp = get_lerp_value(0.08, 0.18, ctx.wind.abs(), true);
         if rand.next_float() < lerp + 0.3 {
@@ -624,7 +624,7 @@ pub fn draw_tiles_emit_particles(
             }
         }
     }
-    // :6901-6951 — the rubble-dust gate (the spawn body is the d54 seam).
+    // :7035-7085 — the rubble-dust gate (the spawn body is the d54 seam).
     if rand.next_max(1200) == 0 {
         let mut flag3 = j + 1 < 0;
         let mut flag4 = false;
@@ -654,18 +654,17 @@ pub fn draw_tiles_emit_particles(
             // `TileDrawing.cs:7071-7084` — the `count` spawn bodies run
             // INLINE, before the `if (!flag) return` (`:7086`) and before
             // the 238/139 arms: each `WorldGen.KillTile_MakeTileDust(i, j,
-            // tileCache)` call draws its `Main.rand` (`main_rand`) and
-            // `WorldGen.genRand` (`world.frame_rng` mirror) rolls in place,
-            // then the three post-spawn writes land.
-            let mut gen_rng = world.frame_rng.clone();
+            // tileCache)` call draws its `Main.rand` and `WorldGen.genRand`
+            // (`genRand => Main.rand`, `WorldGen.cs:4349`) rolls on the ONE
+            // `main_rand` stream in source order, then the three post-spawn
+            // writes land.
             for _ in 0..num8 {
-                let idx = tr_core::worldgen_dust_tile::kill_tile_make_tile_dust(
+                let idx = tr_core::worldgen_dust_tile::kill_tile_make_tile_dust_shared(
                     i,
                     j,
                     tile,
                     (ctx.disco[0], ctx.disco[1], ctx.disco[2]),
                     main_rand,
-                    &mut gen_rng,
                     dust,
                     dust_ctx,
                     world,
@@ -679,11 +678,11 @@ pub fn draw_tiles_emit_particles(
             }
         }
     }
-    // :6952-6955 — the IsVisible early return.
+    // :7086-7089 — the IsVisible early return.
     if !flag {
         return;
     }
-    // :6956-6961 — the 238 glowing-mushroom spore.
+    // :7090-7095 — the 238 glowing-mushroom spore.
     if ty == 238 && rand.next_max(10) == 0 {
         let n = dust.new_dust(
             main_rand, dust_ctx, world, Vec2::new(px, py), 16, 16, 168, 0.0, 0.0, 0,
@@ -693,9 +692,9 @@ pub fn draw_tiles_emit_particles(
         d.no_gravity = true;
         d.alpha = 200;
     }
-    // :6962-7045 — the 139/463/497/165/42 else-if chain.
+    // :7096-7238 — the 139/463/497/165/42 else-if chain.
     if ty == 139 {
-        // The RAW tileCache frames (:6964), not the resolved fx/fy.
+        // The RAW tileCache frames (:7098), not the resolved fx/fy.
         if tile.frame_x == 36
             && tile.frame_y as i32 % 36 == 0
             && ctx.time_for_visual_effects as i32 % 7 == 0
@@ -738,9 +737,9 @@ pub fn draw_tiles_emit_particles(
     } else if ty == 42 && fx == 0 {
         lantern_dust_gore(px, py, fy, rand, main_rand, dust, dust_ctx, gore, world);
     }
-    // :7105-7127 — the 4 torch smoke (Next(40) BEFORE the frameX gate).
+    // :7239-7261 — the 4 torch smoke (Next(40) BEFORE the frameX gate).
     if ty == 4 && rand.next_max(40) == 0 && fx < 66 {
-        let torch_id = (tile.frame_y as i32 / 22).clamp(0, 23); // MathHelper.Clamp :7107
+        let torch_id = (tile.frame_y as i32 / 22).clamp(0, 23); // MathHelper.Clamp :7241
         let dust_type = torch_dust(torch_id);
         let pos = match fx {
             22 => Vec2::new(px + 6.0, py),
@@ -762,7 +761,7 @@ pub fn draw_tiles_emit_particles(
             d.no_gravity = true;
         }
     }
-    // :7128-7170 — the 93 lava-bubble chandelier.
+    // :7262-7304 — the 93 lava-bubble chandelier.
     if ty == 93 && rand.next_max(40) == 0 && fx == 0 {
         if fy / 18 % 3 == 0 {
             let dust_type = match fy / 54 {
@@ -777,7 +776,7 @@ pub fn draw_tiles_emit_particles(
             }
         }
     }
-    // :7171-7215 — the 100 lava-bubble candelabra (the 2-of-3 X picks).
+    // :7305-7358 — the 100 lava-bubble candelabra (the 2-of-3 X picks).
     if ty == 100 && rand.next_max(40) == 0 && fx < 36 {
         if fy / 18 % 2 == 0 {
             let dust_type = match fy / 36 {
@@ -803,23 +802,23 @@ pub fn draw_tiles_emit_particles(
             }
         }
     }
-    // :7216-7225 — the 98 candle.
+    // :7359-7368 — the 98 candle.
     if ty == 98 && rand.next_max(40) == 0 && fy == 0 && fx == 0 {
         rising_smoke_gate(px + 12.0, py + 2.0, 4, 4, 6, rand, main_rand, dust, dust_ctx, world);
     }
-    // :7226-7240 — the 49 lava bubble (the small/large scale split).
+    // :7369-7383 — the 49 lava bubble (the small/large scale split).
     if ty == 49 && fx == 0 && rand.next_max(2) == 0 {
         lava_bubble(px, py, 172, rand, main_rand, dust, dust_ctx, world);
     }
-    // :7241-7255 — the 372 shimmer bubble.
+    // :7384-7398 — the 372 shimmer bubble.
     if ty == 372 && fx == 0 && rand.next_max(2) == 0 {
         lava_bubble(px, py, 242, rand, main_rand, dust, dust_ctx, world);
     }
-    // :7256-7259 — the 646 DISCARDED Next(2) (a draw with no consumer).
+    // :7399-7402 — the 646 DISCARDED Next(2) (a draw with no consumer).
     if ty == 646 && fx == 0 {
         let _ = rand.next_max(2);
     }
-    // :7260-7310 — the 34 lava-bubble chandelier (the style offset).
+    // :7403-7453 — the 34 lava-bubble chandelier (the style offset).
     if ty == 34 && rand.next_max(40) == 0 && fx % 108 < 54 {
         let mut style = fy / 54;
         if fx >= 108 {
@@ -839,14 +838,14 @@ pub fn draw_tiles_emit_particles(
             }
         }
     }
-    // :7311-7318 — the 83 herb bloom sparkles.
+    // :7454-7461 — the 83 herb bloom sparkles.
     if ty == 83 {
         let style = fx / 18;
         if is_alchemy_plant_harvestable(world, style, j, &ctx.weather) {
             emit_alchemy_herb_particles(px, py, style, rand, main_rand, dust, dust_ctx, world);
         }
     }
-    // :7319-7546 — the long else-if tail: ambient dust, ore shine, shimmer.
+    // :7462-7693 — the long else-if tail: ambient dust, ore shine, shimmer.
     ambient_dust_tail(world, i, j, tile, fx, fy, light, ctx, rand, main_rand, dust, dust_ctx);
 }
 

@@ -175,6 +175,13 @@ pub(crate) struct CaptureWorld<'a> {
     /// `screenHeight = area.Height << 4` (`:58304`/`:58326`), i.e. the live top
     /// plus the CHUNK's half height.
     pub live_screen_position_y: f32,
+    /// The LIVE camera left edge (`Main.screenPosition.X`, the `vector` saved at
+    /// `Main.cs:58299`): the `CameraSpaceEffects` capture head builds
+    /// `vector3 = vector + Round(half * (1 - 1/RenderZoom))` (`:58367`).
+    pub live_screen_position_x: f32,
+    /// The live `StarField` pool (`Main.Star[]`): `DrawCapture`'s
+    /// `DrawStarsInBackground` (`Main.cs:58439-58442`, `:58514-58533`).
+    pub stars: &'a [crate::star_field::Star],
     /// `FocusHelper.AllowSkyMovement` — advances the storm `cloudBGX` during
     /// the capture too, like the live statics.
     pub allow_sky_movement: bool,
@@ -483,16 +490,57 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 sky_back.tint,
             );
             // `Main.cs:58384-58421`: the captureBackground head re-frames
-            // `screenPosition` BEFORE the sun/moon gate (`:58443`): the chunk's
-            // raw `area.Y*16` is replaced by the full-area num12 fit (non-CSE)
-            // or the live background-view `vector3` (CSE), then the min-screen
-            // inflate + world-border clamp (`:58415-58421`). The gate and
-            // `SceneArea.bgTopY` (`:58426-58431`) read that effective Y.
-            let (capture_bg_head_y, capture_scene_width) = {
+            // `screenPosition`/`screenWidth`/`screenHeight` BEFORE the sun/moon
+            // gate (`:58443`) and `DrawSurfaceBG` (`:58447`): the chunk's raw
+            // `area.Y*16` is replaced by the full-area num12 fit +
+            // `verticalParallaxOverride` + capture `scAdj` (non-CSE) or the
+            // live background-view `vector3`/`RenderZoom` (CSE), then the
+            // min-screen inflate + world-border clamp (`:58415-58421`).
+            // `capture_bg_frame` carries the logical screenPosition.Y /
+            // worldRect size and the framebuffer map `origin + scale * local`.
+            let (capture_bg_head_y, capture_scene_width, capture_bg_frame) = {
                 let world = self.cw.world;
-                let (view_y, view_w, view_h) = if settings.camera_space_effects {
-                    // `:58364-58367`: num6/num7 = live screen / RenderZoom;
-                    // vector3 = live screenPosition + Round(half * (1 - 1/RenderZoom)).
+                // `Utils.Remap` (`Utils.cs:350-353`): clamped Lerp over double.
+                let remap = |from_value: f64,
+                             from_min: f64,
+                             from_max: f64,
+                             to_min: f64,
+                             to_max: f64|
+                 -> f64 {
+                    let t = ((from_value - from_min) / (from_max - from_min)).clamp(0.0, 1.0);
+                    to_min + (to_max - to_min) * t
+                };
+                // `Main.ComputeScAdj` (`Main.cs:65674-65695`).
+                let compute_sc_adj = |screen_y: f32, screen_h: f32| -> f32 {
+                    let num = ((world.world_surface * 16.0) as f32) / (screen_y + screen_h);
+                    let mut num2 = world.height as f32 * 0.15f32 * 16.0 - screen_y;
+                    if num2 < 0.0 {
+                        num2 = 0.0;
+                    }
+                    num2 *= 0.00025;
+                    let num3 = num2 * num2;
+                    let num = num * (0.45 - num3);
+                    if world.height <= 1200 {
+                        num * -500.0
+                    } else if world.height <= 1800 {
+                        num * -300.0
+                    } else {
+                        num * -150.0
+                    }
+                };
+                let clamp_i = |v: i32, min: i32, max: i32| -> i32 {
+                    if v > max {
+                        max
+                    } else if v < min {
+                        min
+                    } else {
+                        v
+                    }
+                };
+                let play_right = world.width * 16 - 640;
+                let play_bottom = world.height * 16 - 640;
+                if settings.camera_space_effects {
+                    // `:58364-58391`: live background space.
                     let live = Vec2::new(
                         self.gpu.config.width as f32,
                         self.gpu.config.height as f32,
@@ -500,11 +548,58 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                     let bg_zoom = capture_background_zoom(live);
                     let num6 = (live.x * (1.0 / bg_zoom)) as i32;
                     let num7 = (live.y * (1.0 / bg_zoom)) as i32;
-                    let vy = self.cw.live_screen_position_y
-                        + ((live.y * 0.5) * (1.0 - 1.0 / bg_zoom)).round_ties_even();
-                    (vy, num6, num7)
+                    // `:58367`: vector3 = vector + Round(half * (1 - 1/RenderZoom)).
+                    let live_pos = Vec2::new(
+                        self.cw.live_screen_position_x,
+                        self.cw.live_screen_position_y,
+                    );
+                    let vector3 = Vec2::new(
+                        live_pos.x
+                            + ((live.x * 0.5) * (1.0 - 1.0 / bg_zoom)).round_ties_even(),
+                        live_pos.y
+                            + ((live.y * 0.5) * (1.0 - 1.0 / bg_zoom)).round_ties_even(),
+                    );
+                    // `:58389-58391`: vector5 = RenderZoom / GameViewZoom (the
+                    // capture installs a fresh zoom-1 GameViewMatrix, `:58294`);
+                    // vector6 = screenPosition + screen/2*(1 - vector5) - vector4.
+                    let vector5 = Vec2::new(bg_zoom, bg_zoom);
+                    let vector6 = vector3
+                        + Vec2::new(num6 as f32, num7 as f32) * 0.5
+                            * Vec2::new(1.0 - vector5.x, 1.0 - vector5.y)
+                        - screen_position;
+                    let mut wx = vector3.x as i32;
+                    let mut wy = vector3.y as i32;
+                    let mut ww = num6;
+                    let mut wh = num7;
+                    let ix = (800 - ww).max(0) / 2;
+                    let iy = (600 - wh).max(0) / 2;
+                    wx -= ix;
+                    wy -= iy;
+                    ww += ix * 2;
+                    wh += iy * 2;
+                    wx = clamp_i(wx, 640, play_right - ww);
+                    wy = clamp_i(wy, 640, play_bottom - wh);
+                    let tl = Vec2::new(wx as f32, wy as f32);
+                    // `:58418`: fb = bg_zoom * (local + TL - vector3) + vector6.
+                    let origin = Vec2::new(
+                        bg_zoom * (tl.x - vector3.x),
+                        bg_zoom * (tl.y - vector3.y),
+                    ) + vector6;
+                    (
+                        tl.y,
+                        ww as f32,
+                        crate::render::sky::CaptureBgOverride {
+                            view_top: tl.y,
+                            screen_logical: Vec2::new(ww as f32, wh as f32),
+                            scale: bg_zoom,
+                            origin,
+                            vertical_parallax_override: None,
+                            sc_adj: None,
+                        },
+                    )
                 } else {
-                    // `:58395`: Intersect((0, 0, maxTilesX, (int)worldSurface), settings.Area).
+                    // `:58395-58399`: Intersect((0, 0, maxTilesX, (int)worldSurface), Area),
+                    // num12 fit 1..3, ceil screen size.
                     let ax = settings.area.x;
                     let ay = settings.area.y;
                     let x1 = ax.max(0);
@@ -516,32 +611,68 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                     } else {
                         (0, 0)
                     };
-                    // `:58396-58399`: num12 fit 1..3, ceil screen size.
                     let num12 = ((rh * 16) as f32 / 2048.0).clamp(1.0, 3.0);
                     let sw = ((rw * 16) as f32 / num12).ceil() as i32;
                     let sh = ((rh * 16) as f32 / num12).ceil() as i32;
-                    // `:58400-58401` + `:58413`: area top-left, then the
-                    // vertical re-centre (integer division).
-                    ((ay * 16 + (rh * 16 - sh) / 2) as f32, sw, sh)
-                };
-                // `:58415-58421`: worldRect inflate to minScreenW/H (800x600),
-                // then `Utils.Clamp(r, GetWorldPlayArea())` (640 px border).
-                let iy = (600 - view_h).max(0) / 2;
-                let ry = view_y as i32 - iy;
-                let rh = view_h + iy * 2;
-                let max_y = world.height * 16 - 640 - rh;
-                // X inflate (`:58416`): `Math.Max(0, minScreenW - screenWidth) / 2`
-                // on each side; `Utils.Clamp` keeps the width, which is
-                // `SceneArea.totalWidth` (`:58429`).
-                let width = view_w + ((800 - view_w).max(0) / 2) * 2;
-                let y = if ry > max_y {
-                    max_y
-                } else if ry < 640 {
-                    640
-                } else {
-                    ry
-                };
-                (y as f32, width as f32)
+                    // `:58400-58403`: screenPosition = Area top-left;
+                    // verticalParallaxOverride = Remap(Y, worldSurface*16, num13*16, -1, -0.5).
+                    let pre = Vec2::new((ax * 16) as f32, (ay * 16) as f32);
+                    let num13 = world.height as f32 * 0.15;
+                    let vpo = remap(
+                        pre.y as f64,
+                        world.world_surface * 16.0,
+                        num13 as f64 * 16.0,
+                        -1.0,
+                        -0.5,
+                    ) as f32;
+                    // `:58404-58411`: capture scAdj.
+                    let val5 = (sh as f32 - (1200.0 * (2.0 + vpo) + -120.0)).max(0.0);
+                    let num15 = (num13 * 16.0 * 0.75 - pre.y).min((rh * 16) as f32);
+                    let val6 = (remap(pre.y as f64, num13 as f64 * 16.0, 0.0, 0.0, 1.0) as f32)
+                        .powi(2)
+                        * num15
+                        / num12;
+                    let to_max = val5.max(val6);
+                    let to_min = compute_sc_adj(pre.y, chunk_screen.y);
+                    let sc_adj = remap(
+                        (settings.area.height * 16) as f64,
+                        1200.0,
+                        2048.0,
+                        to_min as f64,
+                        to_max as f64,
+                    ) as f32;
+                    // `:58413`: screenPosition.Y += (rect.Height*16 - screenHeight) / 2.
+                    let pre_shift = Vec2::new(pre.x, pre.y + ((rh * 16 - sh) / 2) as f32);
+                    // `:58415-58421`: worldRect inflate to 800x600 + world-border clamp.
+                    let mut wx = pre_shift.x as i32;
+                    let mut wy = pre_shift.y as i32;
+                    let mut ww = sw;
+                    let mut wh = sh;
+                    let ix = (800 - ww).max(0) / 2;
+                    let iy = (600 - wh).max(0) / 2;
+                    wx -= ix;
+                    wy -= iy;
+                    ww += ix * 2;
+                    wh += iy * 2;
+                    wx = clamp_i(wx, 640, play_right - ww);
+                    wy = clamp_i(wy, 640, play_bottom - wh);
+                    let tl = Vec2::new(wx as f32, wy as f32);
+                    // `:58412` + `:58418`: fb = num12 * (local + TL - pre_shift)
+                    // + (pre - vector4); vector4 = the chunk top-left.
+                    let origin = (tl - pre_shift) * num12 + (pre - screen_position);
+                    (
+                        tl.y,
+                        ww as f32,
+                        crate::render::sky::CaptureBgOverride {
+                            view_top: tl.y,
+                            screen_logical: Vec2::new(ww as f32, wh as f32),
+                            scale: num12,
+                            origin,
+                            vertical_parallax_override: Some(vpo),
+                            sc_adj: Some(sc_adj),
+                        },
+                    )
+                }
             };
             // `Main.cs:58443-58446`: `if ((double)(screenPosition.Y / 16f) <
             // worldSurface + 2.0) DrawSunAndMoon(...)`.
@@ -574,10 +705,12 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
             // already landed earlier in this same batch.
             let atmo = sky_back.atmo;
             let tint = sky_back.tint;
+            let amb_view_cam = capture_bg_frame.origin
+                + capture_bg_frame.screen_logical * (capture_bg_frame.scale * 0.5);
             let amb_ctx = crate::ambience::SkyDrawCtx {
-                camera,
-                zoom: 1.0,
-                screen,
+                camera: amb_view_cam,
+                zoom: 1.0 / capture_bg_frame.scale,
+                screen: capture_bg_frame.screen_logical,
                 color_of_the_skies: tint,
                 atmo,
                 bg_alpha_front: &bg_front,
@@ -651,6 +784,10 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 self.cw.allow_sky_movement,
                 // The capture renders a world, never the menu backdrop.
                 false,
+                // `Main.cs:58384-58447`: the captureBackground head re-frame
+                // (`verticalParallaxOverride` `:58403`, capture `scAdj`
+                // `:58411`, num12/RenderZoom transform, worldRect clamp).
+                Some(capture_bg_frame),
             );
             // `Main.cs:58448-58473` (`DrawUnderworldBackground`): the hell
             // parallax stack right after `DrawSurfaceBG`, still inside the
@@ -716,7 +853,11 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
             true,
             tr_render::RENDER_TARGET_MAX_REACH,
         );
-        tr_render::render_to_targets(
+        // `Main.cs:58574`/`:58599`: the capture's `DrawTiles(solidLayer: false)`
+        // runs BEFORE `DrawTiles(solidLayer: true)` on the one
+        // `TileDrawing._rand` stream, so the capture family renders/consumes
+        // Tile2 (non-solid) before Tile (solid) (c0393).
+        tr_render::render_to_targets_tile2_first(
             &mut capture_family,
             &gpu.device,
             &gpu.queue,
@@ -728,7 +869,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
             |layer, view, cam| {
                 render_capture_layer(
                     gpu, renderer, cw, layer, view, cam, &liquid_alpha, ws,
-                    capture_background, settings,
+                    capture_background, settings, chunk_screen, screen_position,
                 );
             },
         );
@@ -814,7 +955,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         // `CaptureWorld` does not carry — cross-file follow-up.
         renderer.begin_world_batch();
         let _ = draw_capture_tiles(
-            renderer, &mut self.cw, TileFilter::ScreenExtras, camera, screen, &liquid_alpha,
+            renderer, &mut self.cw, TileFilter::ScreenExtras, camera, screen, &liquid_alpha, ws,
         );
         renderer.render_world_only(gpu, &fb, camera.to_array(), 1.0, anim_time, None);
         if capture_entities && self.entities.is_some() {
@@ -905,6 +1046,46 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 );
             }
         }
+        // `Main.cs:58648-58662` — the `mapEnabled` unrevealed-tile black
+        // overlay: after `DrawWires` (`:58643`) + the over-wires projectiles
+        // (`:58647`) and before the lens flare (`:58663`), every cell of the
+        // capture area whose `Map.IsRevealed` (`_tiles[x, y].Light > 0`,
+        // `WorldMap.cs:44-47`) is false is filled with an opaque 16×16
+        // `BlackTile` quad (`world * 16 - screenPosition`, chunk-relative).
+        if self.cw.map_enabled {
+            if let Some(map_tiles) = self.cw.map_tiles {
+                let width = self.cw.world.width as usize;
+                let white = renderer.white_uv();
+                renderer.begin_world_batch();
+                for n in area.x..area.x + area.width {
+                    for m in area.y..area.y + area.height {
+                        if n < 0 || m < 0 || n >= self.cw.world.width || m >= self.cw.world.height {
+                            continue;
+                        }
+                        let idx = m as usize * width + n as usize;
+                        if map_tiles
+                            .get(idx)
+                            .is_some_and(|t| !tr_core::map::is_revealed(*t))
+                        {
+                            renderer.push_sprite(
+                                [(n * 16) as f32, (m * 16) as f32],
+                                [16.0, 16.0],
+                                white,
+                                [0.0, 0.0, 0.0, 1.0],
+                            );
+                        }
+                    }
+                }
+                renderer.render_world_only(
+                    gpu,
+                    &fb,
+                    camera.to_array(),
+                    1.0,
+                    self.cw.anim_time,
+                    None,
+                );
+            }
+        }
         // `Main.cs:58663-58672` — the `captureBackground &&
         // settings.CameraSpaceEffects` lens-flare tail: after `DrawWires`
         // (`:58643`) and before `camera.EndDrawCapture` (`:58679`) the C#
@@ -941,10 +1122,11 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 .world
                 .seeds
                 .contains(tr_core::seeds::SeedFlags::DRUNK);
-            // `Main.ShouldDrawSurfaceBackground` (`Main.cs:61306-61320`,
-            // the live frame's `map_fullscreen` arm has no capture-world
-            // input: the capture never reads `Main.mapFullscreen`).
-            let should_draw_surface_bg = !remix && !(remix && drunk);
+            // `Main.ShouldDrawSurfaceBackground` (`Main.cs:61306-61320`):
+            // the live `mapFullscreen` term (`:61313-61316`), restored by
+            // `DrawCapture` at `:58482` before the flare (`frame/draw.rs:4338-4340`).
+            let should_draw_surface_bg =
+                !remix && !(remix && drunk) && !self.cw.map_fullscreen;
             let not_retro = !matches!(
                 self.cw.style.mode,
                 tr_core::lighting::LightMode::Retro | tr_core::lighting::LightMode::Trippy
@@ -966,11 +1148,14 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 self.cw.rain_cloud_alpha,
                 self.cw.mushroom_influence,
                 should_draw_surface_bg,
-                // `Main.cs:58290` forces `ForegroundSunlightEffects =
-                // settings.CameraSpaceEffects` for the capture; the sun
-                // occlusion target is unported (always up to date), the
-                // live call's `settings.foreground_sunlight` stand-in.
-                settings.camera_space_effects && not_retro,
+                // `HorizonHelper.SunVisibilityEnabled` (`HorizonHelper.cs:42`)
+                // latches `_targetUpToDate` from the live `DoDraw`'s
+                // `UpdateSunVisibility` over the live user setting
+                // `Main.ForegroundSunlightEffects`; `DrawCapture`'s temporary
+                // override (`Main.cs:58290`) never refreshes it, so the flare
+                // gates on the live `foreground_sunlight` like the live call
+                // (`frame/draw.rs:4359`), not `settings.CameraSpaceEffects`.
+                self.cw.foreground_sunlight && not_retro,
             );
             self.renderer.render_fx_only(
                 gpu,
@@ -1055,6 +1240,8 @@ fn render_capture_layer(
     ws: usize,
     capture_background: bool,
     settings: &CaptureSettings,
+    chunk_screen: Vec2,
+    screen_position: Vec2,
 ) {
     let biome = settings.biome;
     renderer.set_screen_override(Some(cam.screen_size));
@@ -1063,6 +1250,13 @@ fn render_capture_layer(
         cam.screen_position[1] + cam.screen_size[1] * 0.5,
     );
     let layer_screen = Vec2::new(cam.screen_size[0], cam.screen_size[1]);
+    // `Main.cs:58291-58292`/`:58303-58305`: the capture zeroes `offScreenRange`
+    // and sets `screenWidth/Height = area.Width/Height << 4` (the CHUNK's
+    // pixel size) with `screenPosition = area.TopLeft() * 16`; the tile pass
+    // (`DrawTiles`, solid & non-solid) draws against that chunk screen, not
+    // the 2048² layer-target layout.
+    let tile_screen = chunk_screen;
+    let tile_cam = screen_position + chunk_screen * 0.5;
     match layer {
         SceneLayer::Tile | SceneLayer::Tile2 => {
             let filter = if layer == SceneLayer::Tile {
@@ -1071,13 +1265,13 @@ fn render_capture_layer(
                 TileFilter::NonSolid
             };
             renderer.begin_world_batch();
-            let _ = draw_capture_tiles(renderer, cw, filter, layer_cam, layer_screen, liquid_alpha);
+            let _ = draw_capture_tiles(renderer, cw, filter, tile_cam, tile_screen, liquid_alpha, ws);
             renderer.render_world_only(gpu, view, layer_cam.to_array(), cam.zoom, cw.anim_time, None);
         }
         SceneLayer::Wall => {
             renderer.begin_world_batch();
-            let _ = draw_capture_tiles(renderer, cw, TileFilter::Wall, layer_cam, layer_screen, liquid_alpha);
-            let (x0, y0, x1, y1) = capture_view_rect(cw.world, layer_cam, layer_screen);
+            let _ = draw_capture_tiles(renderer, cw, TileFilter::Wall, tile_cam, tile_screen, liquid_alpha, ws);
+            let (x0, y0, x1, y1) = capture_view_rect(cw.world, tile_cam, tile_screen);
             let mut stats = TileDrawStats::default();
             // `Main.ShouldShowInvisibleBlocksAndWalls` (`Main.cs:58023-58030`):
             // `params.draw_invisible_walls` is the live frame's combined sight
@@ -1209,6 +1403,11 @@ fn draw_capture_tiles(
     screen: Vec2,
     liquid_alpha: &[f32; 15],
 ) -> TileDrawStats {
+    // `Main.essScale` is only read by the world-drop draw; the capture passes
+    // no items (`&[]`), so a local copy is enough and the shared field stays
+    // with the frame path.
+    let mut cap_ess_scale = cw.ess_scale;
+    let mut cap_ess_dir = 0;
     draw_tiles(
         renderer,
         cw.world,
@@ -1218,7 +1417,11 @@ fn draw_capture_tiles(
         1.0,
         screen,
         cw.params,
-        cw.ess_scale,
+        // Capture always recomputes the light map (the `DrawCapture` passes
+        // run their own `LightTiles` outside the 4-state draw cycle).
+        true,
+        &mut cap_ess_scale,
+        &mut cap_ess_dir,
         cw.light,
         cw.scratch,
         cw.style,

@@ -66,7 +66,8 @@
 //! * the boss-summon block (`:37204-37244`): while `ai[0] != -1`, when
 //!   all four ritual NPCs are gone (the active+type scan), the tablet
 //!   arms `ai[0] = -1`, rolls ONE `Next(2)` for the ±11-tile side
-//!   (`ToDirectionInt`: 0 → -1, `Utils.cs:2123-2130`), scans the
+//!   (`Next(2) == 0` → true → `ToDirectionInt` = +1, the +11-tile side;
+//!   `Next(2) == 1` → -1, `Utils.cs:2123-2130`), scans the
 //!   -5..11 row window for the first `SolidTile` with a clear 3×3 body
 //!   (the `:37234-37237` last-row fallback), spawns the 439 boss at
 //!   `(col * 16 + 10, row * 16 - 2)` facing the tablet
@@ -93,8 +94,9 @@
 //! ±0.1 snap (the double-compare, `:37290-37294`); the owner slot
 //! `(int)(0 - ai[3] - 1)` — a -1 result (the link was never set) kills
 //! the devotee (`:37296-37302`); the face-the-owner flip
-//! (`Math.Sign(owner.Center.X - Center.X)`, zero keeps the old
-//! direction, `:37303-37309`); a `justHit` while the owner's
+//! (`Math.Sign(owner.Center.X - Center.X)`; a zero delta is written as
+//! facing/sprite_dir 0 whenever it differs from the current facing,
+//! `:37303-37309`); a `justHit` while the owner's
 //! `localAI[0] == 0` sets it to 1 (the release request,
 //! `:37310-37313`); the `ai[0]` 300-tick pose cycle (`:37314-37318`).
 //!
@@ -123,28 +125,32 @@
 //! The 438 devotee block draws NOTHING. `TargetClosest` is the
 //! deterministic Manhattan scan (`npc_target.rs`, S1-D-3p) — no draws.
 //! `NewNPC`/`CheckFloor`/`SolidTile`/`SolidTiles`/`TabletDestroyed`/
-//! `Lighting.AddLight` draw nothing. `HitEffect()`'s dust/gore is the
+//! `Lighting.AddLight` draw nothing — except `NewNPC`'s getGoodWorld
+//! roll (`Main.rand.Next(3)` under `Main.getGoodWorld`,
+//! `NPC.cs:81731-81741`), burned in-step at each spawn request when the
+//! world carries `FOR_THE_WORTHY` (item 4 below). `HitEffect()`'s
+//! dust/gore is the
 //! cosmetic skip (the style73 precedent): the 437/9999 lane's 24
 //! ARGUMENT draws are burned in `style83_step` at the C# position (item
 //! 2 above) and the six 728-733 gores themselves are not emitted; the
-//! tick-tail death pass' identical lane is gated off by dropping the
-//! counter back to 300 (`death_hit_effect_dispatch` keys its 9999 dmg
-//! off `ai[3] > 300`, `world_sim/npcs.rs:2931`). The 438 orphan's own
+//! tick-tail death pass' identical lane is suppressed by the dedicated
+//! `hit_effect_inline_done` latch the burn sets
+//! (`death_hit_effect_dispatch`). The 438 orphan's own
 //! `HitEffect()` burst (30 × dust-5 + gores 900/901/901) rides the death
 //! pass unchanged.
 //!
-//! **Documented deviation (c1130, LOW/CERTAIN)**: on the death tick the C#
-//! increments `ai[3]` BEFORE the `> 300f` test (`NPC.cs:37248-37249`), so
-//! the tablet dies with `ai[3] == 301` and the field is never reset (the
-//! NPC deactivates, `:37253`). The port writes `ai[3] = 300.0` instead —
-//! the load-bearing gate for `death_hit_effect_dispatch`'s `9999` replay
-//! above (leaving 301 would burn the 24 gore-argument draws a SECOND time
-//! at the tick tail and double the gores). The value is the port's only
-//! observable divergence on the death tick; nothing reads the dead
-//! tablet's `ai[3]` afterwards except the `9999` replay gate above.
-//! The `docs/ANALYSIS.md` note ("The cultist ritual (W4-d31 aiStyle-83)" /
-//! the W4-d31 wiring section) is still owed by a docs pass — that file is
-//! outside this job's assigned scope; the deviation is recorded here.
+//! 4. the `NewNPC` getGoodWorld rolls (`NPC.cs:81731-81741`): ONE
+//!    `Next(3)` per spawn request (four in the latch, one for the boss)
+//!    when the world seed carries `FOR_THE_WORTHY`.
+//!
+//! The tablet dies with `ai[3] == 301` as in C#: `:37248` increments
+//! BEFORE the `:37249` `> 300f` test and the field is never reset (the
+//! NPC deactivates, `:37253`). The tick-tail 9999 replay is gated off by
+//! the `hit_effect_inline_done` latch, not by rewriting the counter.
+//!
+//! The W4-d31 `docs/ANALYSIS.md` note ("The cultist ritual (W4-d31
+//! aiStyle-83)") is still owed by a docs pass — that file is outside
+//! this job's assigned scope.
 //!
 //! ## Wiring seams (WIRED — the W4-d31 wiring wave, the d10 contract)
 //!
@@ -171,8 +177,10 @@
 //!   `active` ≈ `hp > 0`; a 0 link is an inactive slot (the wiring
 //!   guards below skip it — behaviour-identical to the C#'s
 //!   inactive-slot reads/writes).
-//! * `Main.netMode` is the single-player 0: every `netMode != 1` arm
-//!   is active.
+//! * `Main.netMode` (`:37159`/`:37192`/`:37204`/`:37254`/`:37278`/`:37310`):
+//!   the caller passes the app's net role (`bug_net::app_net_mode`); every
+//!   `netMode != 1` arm is gated on `net_mode != 1` (a multiplayer client
+//!   runs no latch/release/summon/volley/trickle/justHit request).
 //! * The four ritual spawns + the boss spawn ride
 //!   [`Style83Out::spawns`] IN ORDER — the C# writes the returned slot
 //!   into the link fields synchronously; the port's caller allocates
@@ -1141,7 +1149,7 @@ mod tests {
         // A non-trickle tick draws nothing.
         pool[0].ai[3] = 131.0; // ++ → 132
         let before = rng.peek();
-        let out2 = style83_step(&mut pool, 0, &w, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, &mut rng);
+        let out2 = style83_step(&mut pool, 0, &w, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, 0, &mut rng, &mut dust, &dust_ctx, &mut gore);
         assert!(out2.shots.is_empty());
         assert_eq!(rng.peek(), before);
     }
@@ -1281,13 +1289,19 @@ mod tests {
 
     /// W4-d31 wiring wave — the 0-link WIRING GUARDS (the d10 activation
     /// contract). The port's vec culls the dead, so an unresolved ritual
-    /// link reads 0 (the C#'s inactive slot). The release block and the
-    /// summon scan must SKIP a 0 link (no underflow panic, no write to a
-    /// stranger slot) — behaviour-identical to the C#'s inactive-slot
-    /// semantics. WRITTEN NOT RUN (code-only).
+    /// link reads 0. This skip is a PORT-ONLY guard for deferred/culled
+    /// links, not C# inactive-slot parity: C# writes the links
+    /// synchronously as `num1240 + 1` (`:37181`/`:37186`, always >= 1) and
+    /// indexes `Main.npc[(int)link - 1]` with no active/bounds gate
+    /// (`:37197`/`:37199`/`:37209`) — a 0 link would throw
+    /// IndexOutOfRangeException (`Main.npc[-1]`), and the release block
+    /// calls `TargetClosest()` with no active gate (`:37200`). The release
+    /// block and the summon scan must SKIP a 0 link (no underflow panic, no
+    /// write to a stranger slot).
     #[test]
     fn the_zero_link_guards_skip_the_inactive_slots() {
         let w = arena();
+        let (mut dust, dust_ctx, mut gore) = fx();
         // A tablet whose ritual links are ALL unresolved (0) — the ritual
         // four were culled / never spawned. The release request is armed.
         let mut pool = [tablet(100.0 * 16.0 + 8.0 - 27.0, 30.0 * 16.0 - 27.0)];
@@ -1295,7 +1309,7 @@ mod tests {
         pool[0].local_ai[0] = 1.0; // the release request armed
         // ai[0..1] / local_ai[1..2] stay 0 (unresolved).
         let mut rng = UnifiedRandom::new(83);
-        let out = style83_step(&mut pool, 0, &w, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, &mut rng);
+        let out = style83_step(&mut pool, 0, &w, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, 0, &mut rng, &mut dust, &dust_ctx, &mut gore);
         // The release latch advanced but NO retarget ran (all links 0).
         assert_eq!(pool[0].local_ai[0], 2.0, "the release latch (:37194)");
         assert!(out.retargets.is_empty(), "the 0 links skip TargetClosest");
@@ -1319,6 +1333,7 @@ mod tests {
     #[test]
     fn the_partial_links_release_only_the_living_slots() {
         let w = arena();
+        let (mut dust, dust_ctx, mut gore) = fx();
         // Pool: tablet 0, one living archer 1 (tagged 379). The second
         // archer link + both devotee links are 0 (unresolved).
         let mut pool = [
@@ -1335,7 +1350,7 @@ mod tests {
         pool[0].local_ai[2] = 0.0; // devotee 1 unresolved
         pool[1].ai[3] = -1.0;
         let mut rng = UnifiedRandom::new(83);
-        let out = style83_step(&mut pool, 0, &w, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, &mut rng);
+        let out = style83_step(&mut pool, 0, &w, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, 0, &mut rng, &mut dust, &dust_ctx, &mut gore);
         assert_eq!(pool[0].local_ai[0], 2.0);
         // Only the living archer (slot 1) retargets; its link drops.
         assert_eq!(out.retargets, vec![1], "only the living archer");
@@ -1344,5 +1359,61 @@ mod tests {
         assert!(out.spawns.is_empty(), "the living archer blocks the summon");
         assert_ne!(pool[0].ai[0], -1.0, "no summon while an archer lives");
         assert_eq!(rng.peek(), UnifiedRandom::new(83).peek(), "the release draws nothing");
+    }
+
+    /// c11392/c11397/c11399 — the devotee owner guard (no panic on a
+    /// missing/out-of-range/self owner) and the netMode != 1 client gates
+    /// (`NPC.cs:37254`/`37310`).
+    #[test]
+    fn the_owner_guard_and_client_gates_hold() {
+        let w = arena();
+        let (mut dust, dust_ctx, mut gore) = fx();
+        // Client (netMode == 1): no release request write to the owner.
+        let mut pool = [tablet(1600.0, 480.0), devotee(1504.0, 592.0)];
+        pool[1].ai[3] = -1.0; // owner = tablet slot 0
+        let mut rng = UnifiedRandom::new(83);
+        let before = rng.peek();
+        let out = style83_step(&mut pool, 1, &w, &[cand(1600.0, 480.0)], 438, &tagged_type, true, 0, 1, &mut rng, &mut dust, &dust_ctx, &mut gore);
+        assert!(!out.died);
+        assert_eq!(pool[0].local_ai[0], 0.0, "client sends no release request (:37310)");
+        assert_eq!(rng.peek(), before, "the client devotee draws nothing");
+        // Owner guard: self-link on the one-slot solo pool → orphan death.
+        let mut solo = [devotee(1500.0, 480.0)];
+        solo[0].ai[3] = -1.0; // owner slot 0 == me
+        let out2 = style83_step(&mut solo, 0, &w, &[cand(1600.0, 480.0)], 438, &tagged_type, true, 0, 0, &mut rng, &mut dust, &dust_ctx, &mut gore);
+        assert!(out2.died, "the self-link is orphan-killed");
+        assert_eq!(solo[0].hp, 0);
+        assert_eq!(solo[0].local_ai[0], 0.0, "no self-release write");
+        assert!(solo[0].hit_effect_inline_done);
+        // Out-of-range owner (slot 2 on a len-1 pool) → orphan, no panic.
+        let mut oob = [devotee(1500.0, 480.0)];
+        oob[0].ai[3] = -3.0;
+        let out3 = style83_step(&mut oob, 0, &w, &[cand(1600.0, 480.0)], 438, &tagged_type, false, 0, 0, &mut rng, &mut dust, &dust_ctx, &mut gore);
+        assert!(out3.died, "the out-of-range owner is orphan-killed");
+        // Non-negative ai[3] (owner < -1) → no link, orphan, no panic.
+        let mut neg = [devotee(1500.0, 480.0)];
+        neg[0].ai[3] = 1.0;
+        let out4 = style83_step(&mut neg, 0, &w, &[cand(1600.0, 480.0)], 438, &tagged_type, false, 0, 0, &mut rng, &mut dust, &dust_ctx, &mut gore);
+        assert!(out4.died, "a non-negative ai[3] is no link");
+        // Client tablet death: the volley (`:37254`) is skipped; only the
+        // inline HitEffect(0, 9999.0) 24 gore-argument draws burn.
+        let mut t = [tablet(1600.0, 480.0), devotee(1600.0, 200.0)];
+        t[0].local_ai[3] = 1.0;
+        t[0].ai[0] = -1.0;
+        t[0].ai[2] = 2.0;
+        t[0].ai[3] = 300.0;
+        let mut rng2 = UnifiedRandom::new(83);
+        let out5 = style83_step(&mut t, 0, &w, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, 1, &mut rng2, &mut dust, &dust_ctx, &mut gore);
+        assert!(out5.died);
+        assert_eq!(t[0].ai[3], 301.0);
+        assert!(out5.shots.is_empty(), "client fires no death volley (:37254)");
+        let mut mirror = UnifiedRandom::new(83);
+        for _ in 0..6 {
+            let _ = mirror.next_double();
+            let _ = mirror.next_double();
+            let _ = mirror.next_range(10, 31);
+            let _ = mirror.next_range(-20, 21);
+        }
+        assert_eq!(rng2.peek(), mirror.peek(), "client: only the inline HitEffect draws");
     }
 }

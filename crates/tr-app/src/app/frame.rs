@@ -207,8 +207,10 @@ impl App {
         // (`PlayerInput.cs:2570`) reads that `RenderZoom` during this update's
         // input pass. `update_view_zoom_keys` below mutates `self.zoom` for
         // the draw that has not happened yet, so snapshot the previous draw's
-        // zoom first.
+        // zoom first. c23806: the same snapshot feeds the camera pan/clamp
+        // (`render_zoom_last_draw`), mirroring `Main.GameViewMatrix.Zoom`.
         let draw_zoom = self.zoom;
+        self.last_draw_zoom = draw_zoom;
         // Main.cs:16801-16815,18376 — view zoom keys (S1-B-5). The capture
         // gate returns before the update in C# (`Main.cs:16886-16890`), and
         // the focus-pause return (`:17127-17138`) sits before
@@ -424,6 +426,13 @@ impl App {
             self.mouse_reforge = false;
             self.return_reforge_slot();
         }
+        // `ItemSlot.ResetInventoryStateCounters` (`ItemSlot.cs:3270-3273`),
+        // called from `Main.DrawInterface_26_InterfaceLogic3` (`Main.cs:46908`):
+        // the static `dyeSwapCounter` is zeroed on every frame the inventory is
+        // closed, so `DyeSwap` restarts its round-robin at 0 on reopen.
+        if !self.inventory_open {
+            self.dye_swap_counter = 0;
+        }
         // `IngameOptions.Draw`'s per-frame hover/animation state and its
         // `SoundEngine.PlaySound(12)`/`(10)` cues (`IngameOptions.cs:157-199`,
         // `:421-436`) — plus the sticky bar drag (`:424`). Runs on every frame
@@ -540,11 +549,11 @@ impl App {
         // S1-E-17 — `Main.mouseLeftRelease` for `CaptureManager.Instance.Update`
         // (`Main.cs:46187` world / `:62166` map). The C# sets it to
         // `!Main.mouseLeft` at the draw tail (`:51905-51912`, `:62172-62179`),
-        // so it is LAST frame's button-up. Snapshot it here, before
-        // `update_world_frame` overwrites `mine_prev_down`
-        // (`world_sim/editing.rs:2706`); `mine_released` is forced true on
-        // held auto-reuse frames (`:2753-2754`).
-        self.capture_left_release = !self.mine_prev_down;
+        // so it is LAST frame's raw-button-up (`Main.mouseLeft` =
+        // `Triggers.Current.MouseLeft`, `PlayerInput.cs:906` — the raw
+        // `mouse_down`, not the controlUseItem-folded `mine_down`).
+        self.capture_left_release = !self.mouse_prev_down;
+        self.mouse_prev_down = self.mouse_down;
         let screen = self
             .gpu
             .as_ref()
@@ -603,6 +612,24 @@ impl App {
         // `Main.UpdateAudio` (`Main.cs:17044`) sits after the capture gate
         // (`:16886-16890`), so a capturing frame freezes the listener + pool.
         if !self.capture.is_capturing() {
+            // c3645 - `Main.cs:17166-17169`: `ActivePlayerFileData.
+            // UpdatePlayTimer()` sits right after the capture gate.
+            // `FocusHelper.AllowCountingPlayerTime` (`FocusHelper.cs:59-71`)
+            // counts only while the window is focused and not in the menu
+            // (`Main.gameMenu` = `menu.is_some() || front.is_some()` here; the
+            // `gamePaused && !IsSelectedApplication` term only matters while
+            // unfocused, where `IsActive` is already false). The paused half
+            // folds into `play_time_base_ticks` (the `PausePlayTimer` ->
+            // `StopPlayTimer` `_playTime += _timer.Elapsed` shape,
+            // `PlayerFileData.cs:167-202`), so `save_player_plr` still writes
+            // `base + running elapsed`.
+            if self.window_focused && self.menu.is_none() && self.front.is_none() {
+                if self.play_time_started.is_none() && self.player.is_some() {
+                    self.play_time_started = Some(std::time::Instant::now());
+                }
+            } else if let Some(t) = self.play_time_started.take() {
+                self.play_time_base_ticks += (t.elapsed().as_nanos() / 100) as i64;
+            }
             self.audio.set_listener(sound::Listener {
                 camera_center: (self.camera.x, self.camera.y),
                 sound_volume: self.settings.sound_volume,

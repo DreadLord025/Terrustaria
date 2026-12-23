@@ -149,6 +149,14 @@ pub struct WorldBestiary {
     /// `NPCWasChatWithTracker._chattedWithPlayer`
     /// (`NPCWasChatWithTracker.cs:14`) — the credit ids the player has talked to.
     pub chats: std::collections::BTreeSet<String>,
+    /// `NPC.cavernMonsterType` (`NPC.cs:6599`, the active world's 2x3 cavern
+    /// roster grid `World::cavern_monster_type`): the
+    /// `SalamanderShellyDadUICollectionInfoProvider` clamp reads it
+    /// (`SalamanderShellyDadUICollectionInfoProvider.cs:51-66`). Mirrored from
+    /// the world at load and on the `136 SyncCavernMonsterType` receive so the
+    /// tracker-only unlock callers (UI/filter/completion) read the world grid
+    /// like the C# static. Zeros = the C# static's pre-roll array.
+    pub cavern_monster_type: [[i32; 3]; 2],
 }
 
 impl WorldBestiary {

@@ -1,4 +1,4 @@
-//! Vanilla mouse cursor (`Main.DrawCursor`, `Main.cs:47982`). In the non-gamepad
+//! Vanilla mouse cursor (`Main.DrawCursor`, `Main.cs:49320-49390`). In the non-gamepad
 //! branch the cursor is `Images/UI/Cursor_0` (`Cursor_1` when smart-selecting),
 //! drawn as a shadow plus the sprite itself in `Main.cursorColor`.
 
@@ -15,13 +15,14 @@ const ONE_TICK: f32 = 1.0 / 60.0;
 /// `Main.cursorAlpha` / `Main.cursorColorDirection` (`Main.cs:2255-2257`,
 /// stepped by `Main.CursorColor` `Main.cs:53927-53947`).
 pub struct CursorState {
-    /// `Main.mouseColor` (`Main.cs:67199`): the stored cursor colour, edited by
-    /// the cursor-colour screen (menuMode 25, `Main.cs:50324`). `CursorColor`
+    /// `Main.mouseColor` (`Main.cs:2251`): the stored cursor colour, edited by
+    /// the cursor-colour screen (menuMode 25, `Main.cs:51688-51716`). `CursorColor`
     /// reads only R/G/B (`Main.cs:53941-53943`), so the stored alpha byte is
     /// unused here.
     pub mouse_color: [u8; 4],
-    /// Oscillates in `0.6..=1.0` (starts at `0.6`; `Main.cs:67199-67201` sets
-    /// the direction to `+1`).
+    /// Oscillates in `0.6..=1.0` (starts at the static `0`; the first
+    /// `CursorColor` tick clamps it to `0.6`, `Main.cs:53929-53938`;
+    /// `Main.cs:2255-2257` seeds the direction to `+1`).
     pub alpha: f32,
     /// `+1` while fading in, `-1` while fading out.
     pub direction: f32,
@@ -34,7 +35,7 @@ pub struct CursorState {
 
 impl Default for CursorState {
     fn default() -> Self {
-        // `Main.mouseColor`'s static default (`Main.cs:67199`) — the persisted
+        // `Main.mouseColor`'s static default (`Main.cs:2251`) — the persisted
         // value arrives through [`CursorState::with_mouse_color`], because
         // `config.json` is read once at startup (`Settings::load` in `main`),
         // never per consumer.
@@ -44,11 +45,14 @@ impl Default for CursorState {
 
 impl CursorState {
     /// The idle pulse seeded from a stored `MouseColor` ("MouseColor" config
-    /// key, `Main.cs:4164-4176`; the value's default is `Main.cs:67199`).
+    /// key, `Main.cs:4436-4441` / `:4704-4717`; the value's default is `Main.cs:2251`).
     pub fn with_mouse_color(mouse_color: [u8; 4]) -> Self {
         Self {
             mouse_color,
-            alpha: 0.6,
+            // `Main.cursorAlpha` is a zero-initialised static (`Main.cs:2257`):
+            // the first `CursorColor()` tick (0.015 -> clamped to 0.6,
+            // `Main.cs:53929-53938`) produces the 0.6 floor, so the seed is 0.
+            alpha: 0.0,
             direction: 1.0,
             accum: 0.0,
         }
@@ -65,15 +69,11 @@ impl CursorState {
         self.advance(dt);
     }
 
-    /// The no-arg entry the draw call site still calls: one accepted 1/60
-    /// step per call (`Main.Update` runs `DoUpdate_AnimateCursorColors` once
-    /// per fixed update), never a wall-clock catch-up (AUDIT-3 c2467).
-    ///
-    /// NOTE c2467 (cross-file): `app/frame/draw.rs` must switch this call to
-    /// [`Self::tick`] with the frame's `anim_dt` (`if self.window_focused { dt }
-    /// else { 0.0 }`) so a focus-paused frame advances the pulse by zero like
-    /// the C# early return does.
-    pub fn update(&mut self) {
+    /// Legacy one-1/60-tick entry kept for tests only: the live draw call site
+    /// (`app/frame/draw.rs`) now calls [`Self::tick`] with the frame's gated
+    /// `cursor_dt` (AUDIT-3 c2467).
+    #[cfg(test)]
+    pub(crate) fn update(&mut self) {
         self.advance(ONE_TICK);
     }
 
@@ -88,8 +88,8 @@ impl CursorState {
         }
     }
 
-    /// One `Main.CursorColor` tick (`Main.cs:52479-52488`): `+0.015`, clamp
-    /// to `[0.6, 1.0]`, flip the direction at each rail.
+    /// One `Main.CursorColor` tick (`Main.cs:53927-53947`, step `:53929-53939`):
+    /// `+0.015`, clamp to `[0.6, 1.0]`, flip the direction at each rail.
     fn step(&mut self) {
         self.alpha += self.direction * 0.015;
         if self.alpha >= 1.0 {
@@ -102,15 +102,15 @@ impl CursorState {
         }
     }
 
-    /// `Main.cursorScale` (`Main.cs:52491`): `cursorAlpha * 0.3 + 0.7 + 0.1`.
+    /// `Main.cursorScale` (`Main.cs:53946`): `cursorAlpha * 0.3 + 0.7 + 0.1`.
     pub fn scale(&self) -> f32 {
         self.alpha * 0.3 + 0.7 + 0.1
     }
 
-    /// `Main.cursorColor` (`Main.cs:52490`), built from `mouseColor * alpha` with
+    /// `Main.cursorColor` (`Main.cs:53940-53945`), built from `mouseColor * alpha` with
     /// the pulse-written alpha `cursorAlpha * 0.3 + 0.7`.
     pub fn color(&self) -> [f32; 4] {
-        // `Main.cs:52490` builds a XNA `Color`, so every channel and the pulse
+        // `Main.cs:53940-53945` builds a XNA `Color`, so every channel and the pulse
         // alpha are truncated to a byte each tick before the renderer sees them.
         let quantise = |v: f32| -> f32 { (v as u8) as f32 / 255.0 };
         [
@@ -122,7 +122,7 @@ impl CursorState {
     }
 }
 
-/// `Main.hslToRgb` (`Main.cs:47890-47917` / `hue2rgb` `:47919-47936`). K10-29.
+/// `Main.hslToRgb` (`Main.cs:49226-49253` / `hue2rgb` `:49255-49278`). K10-29.
 pub fn hsl_to_rgb(hue: f32, saturation: f32, luminosity: f32) -> [f32; 4] {
     let hue2rgb = |mut c: f64, t1: f64, t2: f64| -> f64 {
         if c < 0.0 {
@@ -143,7 +143,7 @@ pub fn hsl_to_rgb(hue: f32, saturation: f32, luminosity: f32) -> [f32; 4] {
         t1
     };
     let (r, g, b) = if saturation == 0.0 {
-        // `Math.Round` (`Main.cs:47897-47899`) is midpoint-to-even.
+        // `Math.Round` (`Main.cs:49233-49235`) is midpoint-to-even.
         let v = (luminosity as f64 * 255.0).round_ties_even() as u8;
         (v, v, v)
     } else {
@@ -160,7 +160,7 @@ pub fn hsl_to_rgb(hue: f32, saturation: f32, luminosity: f32) -> [f32; 4] {
         let g = hue2rgb(h, t1, t2);
         let b = hue2rgb(h - 1.0 / 3.0, t1, t2);
         (
-            // `r = (byte)Math.Round(c * 255.0);` (`Main.cs:47912-47914`).
+            // `r = (byte)Math.Round(c * 255.0);` (`Main.cs:49248-49250`).
             (r * 255.0).round_ties_even() as u8,
             (g * 255.0).round_ties_even() as u8,
             (b * 255.0).round_ties_even() as u8,
@@ -174,7 +174,7 @@ pub fn hsl_to_rgb(hue: f32, saturation: f32, luminosity: f32) -> [f32; 4] {
     ]
 }
 
-/// The normal cursor's two passes (`Main.cs:48047-48048`): the shadow at
+/// The normal cursor's two passes (`Main.cs:49385-49386`): the shadow at
 /// `mouse + bonus + (1, 1)` scaled `cursorScale * 1.1`, then the sprite at
 /// `mouse + bonus` scaled `cursorScale`. Pure so the geometry is pinned by the
 /// inline tests without a GPU renderer.
@@ -334,14 +334,14 @@ pub fn draw_override(
     true
 }
 
-/// `Main.DrawThickCursor`'s non-gamepad half (`Main.cs:48064-48134`): while
-/// `Main.ThickMouse` (`MouseBorderColor != Color.Transparent`, `Main.cs:2599`)
+/// `Main.DrawThickCursor`'s non-gamepad half (`Main.cs:49402-49473`): while
+/// `Main.ThickMouse` (`MouseBorderColor != Color.Transparent`, `Main.cs:2798`)
 /// four `Cursors[11 + smart]` ring sprites sit at the cursor plus the offsets
-/// `(0,1), (1,0), (0,-1), (-1,0)` each `+ Vector2.One * 2` (`:48094-48107`),
-/// origin `(2, 2)` (`:48108`), scale `cursorScale * 1.1` (`:48110`), tinted
+/// `(0,1), (1,0), (0,-1), (-1,0)` each `+ Vector2.One * 2` (`:49427-49446`),
+/// origin `(2, 2)` (`:49447`), scale `cursorScale * 1.1` (`:49449`), tinted
 /// `MouseBorderColor`. Returns the bonus `(2, 2)` the caller adds to the
-/// cursor sprite (`:48131`); a transparent border colour returns zero and
-/// draws nothing (`:48133`). The gamepad branches (`ShowGamepadCursor`,
+/// cursor sprite (`:49470`); a transparent border colour returns zero and
+/// draws nothing (`:49472`). The gamepad branches (`ShowGamepadCursor`,
 /// `UILinkPointNavigator`) have no port counterpart — keyboard/mouse only.
 pub fn draw_thick(
     r: &mut SpriteRenderer,
@@ -410,9 +410,9 @@ pub fn draw_thick_smart(
     bonus
 }
 
-/// `Main.DrawThickCursor`'s return value (`Main.cs:48066,48131,48133`): the
+/// `Main.DrawThickCursor`'s return value (`Main.cs:49404,49470,49472`): the
 /// `Main.ThickMouse` gate (`MouseBorderColor != Color.Transparent`,
-/// `Main.cs:2599` — XNA `Color !=` compares the packed RGBA, so any non-zero
+/// `Main.cs:2798` — XNA `Color !=` compares the packed RGBA, so any non-zero
 /// byte keeps it on) picks the `(2, 2)` bonus or zero.
 pub fn thick_cursor_bonus(border_color: [u8; 4]) -> Vec2 {
     if border_color == [0, 0, 0, 0] {
@@ -423,7 +423,7 @@ pub fn thick_cursor_bonus(border_color: [u8; 4]) -> Vec2 {
 }
 
 /// `Main.ThickMouse` itself (`MouseBorderColor != Color.Transparent`,
-/// `Main.cs:2599`): the boolean `MouseTextInner`'s plain arm reads for its
+/// `Main.cs:2798`): the boolean `MouseTextInner`'s plain arm reads for its
 /// `+6/+6` offset (`:20203-20207`, K8-4).
 pub fn is_thick_mouse(border_color: [u8; 4]) -> bool {
     border_color != [0, 0, 0, 0]
@@ -533,8 +533,8 @@ pub fn draw_thick_cursor_smart(
 }
 
 /// `TextureAssets.Cursors[15]` — the gamepad cursor sheet
-/// (`Main.DrawCursor`, `Main.cs:48039-48041`; `DrawThickCursor`,
-/// `Main.cs:48111-48129`).
+/// (`Main.DrawCursor`, `Main.cs:49378-49379`; `DrawThickCursor`,
+/// `Main.cs:49450-49468`).
 pub(crate) fn gamepad_cursor_rect(lookups: &assets::Lookups) -> Option<tr_render::SheetRect> {
     lookups.cursor_gamepad
 }
@@ -644,23 +644,25 @@ pub(crate) fn gamepad_cursor_geometry(
 mod tests {
     use super::*;
 
-    // Expected values derived from `Main.cs:52477-52491` / `:67199` — never
+    // Expected values derived from `Main.cs:53927-53947` / `:2251-2257` — never
     // from this code. The states are built explicitly so no test touches the
     // `Default` config.json read.
 
     #[test]
     fn the_stored_mouse_color_seeds_the_idle_pulse() {
-        // `Main.cs:67199`: `Main.mouseColor = new Color(255, 50, 95)` and
-        // `cursorColorDirection = 1` with `cursorAlpha` at its 0.6 floor — the
-        // constructor seeds the tint, `Default` carries the vanilla default and
-        // neither reads `config.json` (the app passes the startup-read value).
+        // `Main.cs:2251-2257`: `Main.mouseColor = new Color(255, 50, 95)`,
+        // `cursorColorDirection = 1` and `cursorAlpha` at the C# static `0` —
+        // the first `CursorColor` tick clamps `0.015` to the `0.6` floor
+        // (`Main.cs:53929-53938`). The constructor seeds the tint, `Default`
+        // carries the vanilla default and neither reads `config.json` (the app
+        // passes the startup-read value).
         let seeded = CursorState::with_mouse_color([10, 20, 30, 255]);
         assert_eq!(seeded.mouse_color, [10, 20, 30, 255]);
-        assert_eq!(seeded.alpha, 0.6);
+        assert_eq!(seeded.alpha, 0.0);
         assert_eq!(seeded.direction, 1.0);
         let default = CursorState::default();
         assert_eq!(default.mouse_color, [255, 50, 95, 255]);
-        assert_eq!(default.alpha, 0.6);
+        assert_eq!(default.alpha, 0.0);
         assert_eq!(default.direction, 1.0);
     }
 
@@ -686,17 +688,17 @@ mod tests {
         let mut c = CursorState::with_mouse_color([255, 50, 95, 255]);
         // Half a tick twice: only the second call completes one tick.
         c.advance(ONE_TICK * 0.5);
-        assert_eq!(c.alpha, 0.6, "a sub-tick frame must not pulse");
+        assert_eq!(c.alpha, 0.0, "a sub-tick frame must not pulse");
         c.advance(ONE_TICK * 0.5);
         assert!(
-            (c.alpha - 0.615).abs() < 1e-5,
-            "two half steps = one 0.015 tick (got {})",
+            (c.alpha - 0.6).abs() < 1e-5,
+            "first tick: 0.015 clamps to the 0.6 floor (got {})",
             c.alpha
         );
         // A three-tick interval applies three steps in one call.
         c.advance(ONE_TICK * 3.0);
         assert!(
-            (c.alpha - 0.66).abs() < 1e-5,
+            (c.alpha - 0.645).abs() < 1e-5,
             "three ticks = +0.045 (got {})",
             c.alpha
         );
@@ -735,7 +737,7 @@ mod tests {
 
     #[test]
     fn cursor_color_uses_default_mouse_color_at_full_alpha() {
-        // `Main.mouseColor = new Color(255, 50, 95)` (`Main.cs:67199`).
+        // `Main.mouseColor = new Color(255, 50, 95)` (`Main.cs:2251`).
         let c = CursorState {
             mouse_color: [255, 50, 95, 255],
             alpha: 1.0,
@@ -747,7 +749,7 @@ mod tests {
 
     #[test]
     fn cursor_color_tints_from_the_stored_mouse_color() {
-        // `Main.cs:52490`: every channel is `(int)mouseColor.* * cursorAlpha`
+        // `Main.cs:53940-53945`: every channel is `(int)mouseColor.* * cursorAlpha`
         // (rendered as the unit-float ratio here); the stored alpha byte is
         // never read, and the pulse alpha drives the output alpha.
         let c = CursorState {
@@ -756,7 +758,7 @@ mod tests {
             direction: 1.0,
             accum: 0.0,
         };
-        // `Main.cs:52490` builds an XNA `Color` with `(byte)` casts on every
+        // `Main.cs:53940-53945` builds an XNA `Color` with `(byte)` casts on every
         // channel: 10*0.8=8, 20*0.8=16, 30*0.8=24 and
         // 255*(0.8*0.3+0.7)=239.7 -> 239 (c0401/w4-11 quantisation).
         assert_eq!(
@@ -765,7 +767,7 @@ mod tests {
         );
     }
 
-    /// W4-e19 — the cursor-override id table (`Main.cs:45285-45309`,
+    /// W4-e19 — the cursor-override id table (`Main.cs:46444-46467`,
     /// `ItemSlot.cs:213-218`): 3/6/7/8/9/10 resolve their sheets, and id 2 is
     /// the chat-share grab (`ItemSlot.cs:583-586`) resolving `cursor[2]`; the
     /// non-override ids (-1 none, 0/1/4/5/11) answer None.
@@ -803,16 +805,16 @@ mod tests {
     }
 
     /// W4-e18 residual census (written, not run - code-only): the thick
-    /// cursor's gate and bonus (`Main.cs:2599`, `:48066-48133`). A fully
+    /// cursor's gate and bonus (`Main.cs:2798`, `:49404-49472`). A fully
     /// transparent `MouseBorderColor` draws nothing and returns zero; any
     /// other colour returns the `(2, 2)` bonus — the C# returns it regardless
     /// of the ring asset's load state. The vanilla default border is
-    /// `Color(64, 64, 64, 64)` (`Main.cs:66514`), so the border is ON.
+    /// `Color(64, 64, 64, 64)` (`Main.cs:278`), so the border is ON.
     #[test]
     fn w4_e18_thick_cursor_gate_and_bonus() {
         // Transparent: no bonus, no sprites.
         assert_eq!(thick_cursor_bonus([0, 0, 0, 0]), Vec2::ZERO);
-        // The vanilla default border (`Main.cs:66514`).
+        // The vanilla default border (`Main.cs:278`).
         assert_eq!(thick_cursor_bonus([64, 64, 64, 64]), Vec2::new(2.0, 2.0));
         // A single non-zero byte keeps ThickMouse true (XNA packed compare).
         assert_eq!(thick_cursor_bonus([0, 0, 0, 1]), Vec2::new(2.0, 2.0));
@@ -886,7 +888,7 @@ mod tests {
         );
     }
 
-    /// `Main.hslToRgb` (`Main.cs:47890-47936`): the primaries at
+    /// `Main.hslToRgb` (`Main.cs:49226-49278`): the primaries at
     /// `s = 1, l = 0.5`, and the `s = 0` grey midpoint (`Math.Round`).
     #[test]
     fn hsl_to_rgb_pins_the_primaries_and_the_grey_midpoint() {
@@ -913,7 +915,7 @@ mod tests {
         );
     }
 
-    /// The normal cursor's shadow/sprite geometry (`Main.cs:48047-48048`): the
+    /// The normal cursor's shadow/sprite geometry (`Main.cs:49385-49386`): the
     /// shadow at `mouse + bonus + (1, 1)` scaled `cursorScale * 1.1`, the
     /// sprite at `mouse + bonus` scaled `cursorScale`.
     #[test]

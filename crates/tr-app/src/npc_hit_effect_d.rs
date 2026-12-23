@@ -5255,8 +5255,8 @@ fn possessed_armor_death(
     }
 }
 
-/// The 39/40/41 Bone Serpent segment death (`NPC.cs:89099-89114`, site
-/// 762): the 20x dust-26 burst at (2.5В·hd, в€’2.5), then ONE gore
+/// The 39/40/41 Bone Serpent segment death (`NPC.cs:90302-90317`, site
+/// 762): the 20x dust-26 burst at (2.5*hd, -2.5), then ONE gore
 /// `type - 39 + 67` (67/68/69), scale 1f.
 fn bone_serpent_segment_death(
     npc: &Npc,
@@ -5268,7 +5268,7 @@ fn bone_serpent_segment_death(
     world: &World,
     hit_direction: f32,
 ) {
-    // `:89109-89112` вЂ” the 20x dust-26 burst at the wider velocity.
+    // `:90312-90315` - the 20x dust-26 burst at the wider velocity.
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     if !crate::npc_death_dust::dust_lane_owns(npc_type) {
@@ -5280,7 +5280,18 @@ fn bone_serpent_segment_death(
         }
     }
     let vel = Vec2::new(npc.vx, npc.vy);
-    gore.new_gore(rng, world, pos, vel, npc_type - 39 + 67, 1.0); // :89113
+    // `:90316` branches on the REAL `type` (39/40/41 -> 67/68/69); `cs_id`
+    // folds the body and tail onto the head (`NpcKind`'s Hide fold), so the
+    // segment rank is read off the kind, not the folded `npc_type` (the
+    // Digger / EoW precedent above).
+    let seg = match npc.kind {
+        crate::npc::NpcKind::BoneSerpentHead => 39,
+        crate::npc::NpcKind::BoneSerpentBody => 40,
+        crate::npc::NpcKind::BoneSerpentTail => 41,
+        // Only 39/40/41 reach this arm (the dispatcher's else-if).
+        _ => npc_type,
+    };
+    gore.new_gore(rng, world, pos, vel, seg - 39 + 67, 1.0); // :90316
 }
 
 /// `NPC.RedHatSkeletronAdjustmentsEnabled` (`NPC.cs:67535`): true
@@ -6068,14 +6079,16 @@ pub fn hit_effect_d(
 }
 
 /// [`hit_effect_d`] with the town-party `altTexture` state: a party sets
-/// `altTexture = 1` for every town NPC (`NPC.cs:91484-91488`, bar 441/453/
-/// 633), which closes the `altTexture == 0` head-gore gates (Guide 17,
-/// 108 Wizard, 18 Nurse, 142 Santa, 178 Steampunker, 227 Painter, 229
-/// Pirate, 353/354 Stylist, 368 Travelling Merchant, 38 Demolitionist,
-/// 207 Dye Trader, 588/589 Golfer, 453 Skeleton Merchant; the Bound Wizard
-/// 106 is exempt, `NPC.cs:89039-89042`). The dispatcher's `uses_party_hat`
-/// is the port's stand-in; the Zoologist's `altTexture == 2` is derived
-/// from the world (`NPC.cs:91489-91492`).
+/// `altTexture = 1` for every town NPC (`NPC.cs:91484-91488`), which closes
+/// the `altTexture == 0` head-gore gates (Guide 17, 108 Wizard, 18 Nurse,
+/// 142 Santa, 178 Steampunker, 227 Painter, 229 Pirate, 353/354 Stylist,
+/// 368 Travelling Merchant, 38 Demolitionist, 207 Dye Trader, 588/589
+/// Golfer; the Bound Wizard 106 is exempt, `NPC.cs:89039-89042`). 441, 453
+/// and 633 are barred from `altTexture = 1` (`NPC.cs:91480-91482`), so their
+/// `altTexture == 0` head-gore gate is always open (453 Skeleton Merchant,
+/// `NPC.cs:89826`; 633 never takes the party state). The dispatcher's
+/// `uses_party_hat` is the port's stand-in; the Zoologist's
+/// `altTexture == 2` is derived from the world (`NPC.cs:91489-91492`).
 #[allow(clippy::too_many_arguments)]
 pub fn hit_effect_d_with_party_hat(
     npc: &Npc,
@@ -6090,9 +6103,11 @@ pub fn hit_effect_d_with_party_hat(
     party_hat: bool,
 ) -> HitEffectOutcomeD {
     let mut outcome = HitEffectOutcomeD::default();
-    // `:85562-85669` вЂ” the 59/60/151 lava arm: NO gore sites (the claim's
-    // documented drop; the dust census is the dust lanes', the lava
-    // writes are the wiring wave's World seam).
+    // `:86694-86801` - the 59/60/151 lava arm: NO gore sites. Its 40x
+    // dust-6 death burst lives in `npc_death_dust::death_dust`'s
+    // 59|60|151 arm (the lane owns all three types via `dust_lane_owns`),
+    // and the lava tile writes in `npc_death_dust::lava_death_writes`
+    // (the death retain's mutable-World seam).
     if npc.hp > 0 {
         return outcome;
     }
@@ -7705,6 +7720,15 @@ mod tests {
                 .collect();
             assert_eq!(types, want, "turtle {kind}");
             let mut twin = UnifiedRandom::new(101);
+            if kind == 627 {
+                // `NPC.cs:85748-85763` — the standalone IsGoldCritter death
+                // block runs BEFORE the critter arm's 10x dust-5: 20x
+                // Next(232,234) type pick + the 6-draw NewDust each.
+                for _ in 0..20 {
+                    let _t = twin.next_range(232, 234);
+                    twin_dust(&mut twin, 30, 24);
+                }
+            }
             for _ in 0..10 {
                 twin_dust(&mut twin, 30, 24);
             }
@@ -7713,6 +7737,49 @@ mod tests {
                 let _kx = twin.next_range(-20, 21);
             }
             assert_eq!(rng.peek(), twin.peek(), "turtle {kind} mirrors the C# draws");
+            if kind == 627 {
+                let gold = dust
+                    .slots()
+                    .iter()
+                    .filter(|d| d.active && matches!(d.dust_type, 232 | 233))
+                    .count();
+                let five = dust
+                    .slots()
+                    .iter()
+                    .filter(|d| d.active && d.dust_type == 5)
+                    .count();
+                assert_eq!(gold, 20, "627 gold-critter death puffs");
+                assert_eq!(five, 10, "627 critter-arm dust-5 burst");
+            }
+        }
+    }
+
+    /// `NPC.cs:85748-85763` — the standalone IsGoldCritter death block:
+    /// every gold critter (`NPCID.cs:4458` set) draws 20x Next(232,234) +
+    /// NewDust at (2*hd, -2) before the else-if chain; a gold critter
+    /// outside the chain emits no gore.
+    #[test]
+    fn w4_f5d_the_gold_critter_death_block_draws_twenty_sparkles() {
+        let w = air();
+        let n = mob(100.0, 100.0, 24.0, 22.0);
+        for kind in [442, 443, 444, 445, 446, 447, 448, 539, 592, 593, 601, 605, 613] {
+            let mut gore = GorePool::new();
+            let mut dust = DustPool::new();
+            let mut rng = UnifiedRandom::new(107);
+            let _ = hit_effect_d(&n, kind, -1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
+            assert!(!gore.slot(0).active, "gold critter {kind}: no gore");
+            let gold = dust
+                .slots()
+                .iter()
+                .filter(|d| d.active && matches!(d.dust_type, 232 | 233))
+                .count();
+            assert_eq!(gold, 20, "gold critter {kind} puffs");
+            let mut twin = UnifiedRandom::new(107);
+            for _ in 0..20 {
+                let _t = twin.next_range(232, 234);
+                twin_dust(&mut twin, 24, 22);
+            }
+            assert_eq!(rng.peek(), twin.peek(), "gold critter {kind} mirrors the C# draws");
         }
     }
 
@@ -7902,7 +7969,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:86287-86288` вЂ” the seagull pair 1150/1151 after the 10x
+    /// `NPC.cs:87422-87423` вЂ” the seagull pair 1150/1151 after the 10x
     /// dust-5 burst (both kinds share the row).
     #[test]
     fn w4_f5d_the_seagull_deaths_spawn_the_pair() {
@@ -7928,7 +7995,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:86307-86309` вЂ” the grebe triple 1154/1155/1156 after the
+    /// `NPC.cs:87442-87444` вЂ” the grebe triple 1154/1155/1156 after the
     /// 10x dust-5 burst (both kinds share the row).
     #[test]
     fn w4_f5d_the_grebe_deaths_spawn_the_triple() {
@@ -7954,7 +8021,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:86326-86330` вЂ” the Nutcracker five: 528/529/530/531/532
+    /// `NPC.cs:87461-87465` вЂ” the Nutcracker five: 528/529/530/531/532
     /// after the 10x dust-5 burst (both kinds share the row).
     #[test]
     fn w4_f5d_the_nutcracker_deaths_spawn_the_five() {
@@ -7981,7 +8048,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:86346-86350` вЂ” the Krampus five 538-542; `:86366-86369` вЂ”
+    /// `NPC.cs:87481-87485` вЂ” the Krampus five 538-542; `:87501-87504` вЂ”
     /// the Elf Archer four 533-536; both after the 10x dust-5 burst.
     #[test]
     fn w4_f5d_the_krampus_and_elf_archer_spawn_the_frostmoon_gores() {
@@ -8015,7 +8082,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:86387-86406` вЂ” the corrupt/crimson critter sub-branches:
+    /// `NPC.cs:87520-87542` вЂ” the corrupt/crimson critter sub-branches:
     /// 57в†’84, 58в†’85, 464в†’668/669, 465в†’670/671, the 47 fallthroughв†’78/79;
     /// the draw census pinned per kind.
     #[test]
@@ -8053,7 +8120,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:86425-86446` вЂ” the crimson mob sub-branches: 173в†’223/224,
+    /// `NPC.cs:87544-87582` вЂ” the crimson mob sub-branches: 173в†’223/224,
     /// 174в†’225/226, 181в†’237, 182в†’238/239, 268в†’403/404/405; the 50x dust
     /// burst carries this.alpha (the fade-in mobs).
     #[test]
@@ -8139,8 +8206,8 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:86490-86501` вЂ” the demon-eye tail: 317 Owl в†’ 447/448,
-    /// 318 Spaceship в†’ 449/450, the 2 fallthrough в†’ 1/2; same +14 X /
+    /// `NPC.cs:87584-87637` — the demon-eye tail: 317 Owl → 447/448,
+    /// 318 Spaceship → 449/450, the 2 fallthrough → 1/2; same +14 X /
     /// this.scale contract.
     #[test]
     fn w4_f5d_the_demon_eye_tail_spawns_the_variant_pairs() {
@@ -8169,7 +8236,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:86518-86519`/`:86541-86542`/`:86621-86623` вЂ” the Arapaima
+    /// `NPC.cs:87653-87654`/`:87676-87677`/`:87756-87758` — the Arapaima
     /// pair 186/187 (+14 X), the Wandering Eye pair 155/155 (+14 Y), the
     /// Vulture triple 86/87/88 (+14 X); all scale 1f after the 50x dust-5
     /// burst.
@@ -8213,8 +8280,8 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:86568-86591` вЂ” the antlion branches: 69в†’97/98,
-    /// 580в†’1094-1097, 508в†’811-814; the dust-250 census (50 death), Child
+    /// `NPC.cs:87680-87741` — the antlion branches: 69→97/98,
+    /// 580→1094-1097, 508→811-814; the dust-250 census (50 death), Child
     /// Safety OFF (the pool default) so the blood gate draws nothing.
     #[test]
     fn w4_f5d_the_antlion_branches_spawn_the_kind_gores() {
@@ -8257,8 +8324,8 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:86580-86599` вЂ” the antlion flying tails: 581 Flying в†’
-    /// 1098/1099/1100/1101/1101, 509 Giant Flying в†’ 815/816/817/818/818
+    /// `NPC.cs:87713-87720`/`:87728-87735` — the antlion flying tails: 581 Flying →
+    /// 1098/1099/1100/1101/1101, 509 Giant Flying → 815/816/817/818/818
     /// (50 dust each).
     #[test]
     fn w4_f5d_the_antlion_flying_tails_spawn_the_five_gores() {
@@ -8291,7 +8358,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:86603-86604` вЂ” the 582 Larvae Antlion pair 1102/1103 with
+    /// `NPC.cs:87736-87740` — the 582 Larvae Antlion pair 1102/1103 with
     /// the 10-dust count (num514 = 10, not 50).
     #[test]
     fn w4_f5d_the_larvae_antlion_drops_the_dust_count_to_ten() {
@@ -8315,7 +8382,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the larvae antlion mirrors the C# draws");
     }
 
-    /// `NPC.cs:86639-86640`/`:86656-86657` вЂ” the Raven pair 438/439
+    /// `NPC.cs:87774-87775`/`:87791-87792` — the Raven pair 438/439
     /// (+14 X) and the Parrot pair 373/374, both after the 50x dust-5
     /// burst, scale 1f.
     #[test]
@@ -8344,8 +8411,8 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:86675-86687` вЂ” the blood zombie ladders: 489 в†’
-    /// 722/723/723/724/724, 586 в†’ 1106/1107/1107/1108/1108 at the
+    /// `NPC.cs:87808-87823` — the blood zombie ladders: 489 →
+    /// 722/723/723/724/724, 586 → 1106/1107/1107/1108/1108 at the
     /// +0/+20/+20/+34/+34 Y ladder, this.scale carried, the 50x dust
     /// census at the wider 2.5 velocity.
     #[test]
@@ -8383,7 +8450,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:86704-86708` вЂ” the Tax Collector ladder 894/895x2/896x2,
+    /// `NPC.cs:87839-87843` — the Tax Collector ladder 894/895x2/896x2,
     /// same +20/+34 Y / this.scale contract as the blood zombies.
     #[test]
     fn w4_f5d_the_tax_collector_ladder_carries_the_scale() {
@@ -8409,7 +8476,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the tax collector mirrors the C# draws");
     }
 
-    /// `NPC.cs:86724-86728` вЂ” the Drippler: 725/726/727 then TWO
+    /// `NPC.cs:87859-87863` — the Drippler: 725/726/727 then TWO
     /// `725 + Next(3)` picks; the twin replay pins the argument draws
     /// BETWEEN the third and fourth / fourth and fifth gores' kicks
     /// (Next(3) before each NewGore, then the gore's Y/X kicks).
@@ -8446,7 +8513,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the drippler mirrors the C# draws");
     }
 
-    /// `NPC.cs:86746-86756` вЂ” the Shark quad 89/90/91/92 and the Orca
+    /// `NPC.cs:87881-87884`/`:87888-87891` — the Shark quad 89/90/91/92 and the Orca
     /// quad 1403-1406: head at position + three at +14 X, ALL at
     /// velocity*0.8 (the kicks land on the dampened base), scale 1f,
     /// after the 75x dust-5 burst.
@@ -8486,8 +8553,8 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:86760-86770` вЂ” the sand shark quads: 542 в†’ 944-947,
-    /// 543 Corrupt в†’ 948-951; same +14 X / velocity*0.8 contract.
+    /// `NPC.cs:87895-87898`/`:87902-87905` — the sand shark quads: 542 → 944-947,
+    /// 543 Corrupt → 948-951; same +14 X / velocity*0.8 contract.
     #[test]
     fn w4_f5d_the_sand_shark_quads_spawn_the_ladder() {
         let w = air();
@@ -8512,8 +8579,8 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:86774-86784` вЂ” the sand shark tails: 544 Crimson в†’
-    /// 952-955, 545 Hallow в†’ 956-959.
+    /// `NPC.cs:87909-87912`/`:87916-87919` — the sand shark tails: 544 Crimson →
+    /// 952-955, 545 Hallow → 956-959.
     #[test]
     fn w4_f5d_the_sand_shark_tails_spawn_the_ladder() {
         let w = air();
@@ -8538,7 +8605,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:86801-86805` вЂ” the Nymph ladder 254/255x2/256x2 at the
+    /// `NPC.cs:87936-87940` — the Nymph ladder 254/255x2/256x2 at the
     /// +20/+34 Y ladder, this.scale carried, full velocity (no 0.8
     /// dampening), after the 75x dust-5 burst.
     #[test]
@@ -8572,7 +8639,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:86821-86826` вЂ” the Lihzahrd six: 258 at position, then
+    /// `NPC.cs:87956-87961` — the Lihzahrd six: 258 at position, then
     /// 259/259/260/260/261 ALL at +20 Y (no +34 row), this.scale carried,
     /// after the 75x dust-5 burst.
     #[test]
@@ -8607,7 +8674,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:86842-86846` вЂ” the Icy Merman ladder 273/274x2/275x2 after
+    /// `NPC.cs:87963-87982` — the Icy Merman ladder 273/274x2/275x2 after
     /// the 75x dust-137 ice-mist burst (NOT dust-5).
     #[test]
     fn w4_f5d_the_icy_merman_puffs_ice_mist() {
@@ -8632,7 +8699,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the icy merman mirrors the C# draws");
     }
 
-    /// `NPC.cs:86862-86866` вЂ” the Gingerbread Man ladder 500/501x2/502x2
+    /// `NPC.cs:87983-88002` — the Gingerbread Man ladder 500/501x2/502x2
     /// after the 50x dust-0 crumb burst at the wider 2.5 velocity.
     #[test]
     fn w4_f5d_the_gingerbread_man_crumbles_dust_zero() {
@@ -8659,8 +8726,8 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the gingerbread man mirrors the C# draws");
     }
 
-    /// `NPC.cs:86884-86896` вЂ” the Zombie Elf head+tail: 338в†’494, 339в†’495,
-    /// 340в†’496, then the SHARED 497/498 at +20 Y + 499 at +34 Y.
+    /// `NPC.cs:88003-88032` — the Zombie Elf head+tail: 338→494, 339→495,
+    /// 340→496, then the SHARED 497/498 at +20 Y + 499 at +34 Y.
     #[test]
     fn w4_f5d_the_zombie_elf_heads_share_the_tail() {
         let w = air();
@@ -8688,7 +8755,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:86912-86915` вЂ” the Yeti four: 503 at pos, 504/505 at
+    /// `NPC.cs:88033-88051` — the Yeti four: 503 at pos, 504/505 at
     /// +20 Y, 506 at +34 Y, this.scale carried.
     #[test]
     fn w4_f5d_the_yeti_spawns_the_four() {
@@ -8715,7 +8782,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the yeti mirrors the C# draws");
     }
 
-    /// `NPC.cs:86931-86935` вЂ” the Moss Zombie ladder 1391/1392x2/1393x2,
+    /// `NPC.cs:88052-88071` — the Moss Zombie ladder 1391/1392x2/1393x2,
     /// this.scale carried, 50x dust-5 at the wider velocity.
     #[test]
     fn w4_f5d_the_moss_zombie_ladder_carries_the_scale() {
@@ -8743,7 +8810,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the moss zombie mirrors the C# draws");
     }
 
-    /// `NPC.cs:86982-86986` вЂ” the Werewolf ladder 117/118x2/119x2 in the
+    /// `NPC.cs:88108-88123` — the Werewolf ladder 117/118x2/119x2 in the
     /// giant zombie arm; the 187 slimed extra 25x tinted dust-4 burst
     /// (height 24, alpha 125) rides the census BEFORE any gores.
     #[test]
@@ -8766,7 +8833,7 @@ mod tests {
         }
         assert_eq!(rng.peek(), twin.peek(), "the werewolf mirrors the C# draws");
         // The 187 slimed zombie: the extra 25x tinted burst runs between
-        // the 50x burst and the (unported) gores вЂ” the census pins it.
+        // the 50x burst and the (unported) gores — the census pins it.
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(283);
@@ -8781,7 +8848,7 @@ mod tests {
             twin_dust(&mut twin, 30, 24); // height pinned to 24
         }
         // The 187 head is skipped but the 4/4/5/5 tail still spawns
-        // (`NPC.cs:87110-87131`), each with the two NewGore kicks.
+        // (`NPC.cs:88243-88266`), each with the two NewGore kicks.
         for _ in 0..4 {
             let _ky = twin.next_range(10, 31);
             let _kx = twin.next_range(-20, 21);
@@ -8789,7 +8856,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the slimed zombie mirrors the C# draws");
     }
 
-    /// `NPC.cs:86991-87006` вЂ” the Maggot Zombie ladder 1214/1215x2/1216x2
+    /// `NPC.cs:88124-88143` — the Maggot Zombie ladder 1214/1215x2/1216x2
     /// + the spawn seam returned (the count/per-spawn draws are the
     /// wiring wave's, NOT drawn here).
     #[test]
@@ -8814,7 +8881,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the maggot zombie mirrors the C# draws");
     }
 
-    /// `NPC.cs:87011-87015` вЂ” the Xmas Zombie ladder 488/489x2/490x2.
+    /// `NPC.cs:88144-88152` — the Xmas Zombie ladder 488/489x2/490x2.
     #[test]
     fn w4_f5d_the_xmas_zombie_ladder_spawns_the_five() {
         let w = air();
@@ -8837,7 +8904,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the xmas zombie mirrors the C# draws");
     }
 
-    /// `NPC.cs:87020-87024` вЂ” the Sweater Zombie ladder 491/492x2/493x2.
+    /// `NPC.cs:88153-88161` — the Sweater Zombie ladder 491/492x2/493x2.
     #[test]
     fn w4_f5d_the_sweater_zombie_ladder_spawns_the_five() {
         let w = air();
@@ -8860,7 +8927,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the sweater zombie mirrors the C# draws");
     }
 
-    /// `NPC.cs:87029-87034` вЂ” the Clown SIX: 121/122x2/123x2 + the extra
+    /// `NPC.cs:88162-88171` — the Clown SIX: 121/122x2/123x2 + the extra
     /// 120 at +46 Y (the balloon hand row).
     #[test]
     fn w4_f5d_the_clown_six_includes_the_balloon_hand() {
@@ -8885,7 +8952,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the clown mirrors the C# draws");
     }
 
-    /// `NPC.cs:87039-87052` вЂ” the Eskimo ladder 191/192x2/193x2 and the
+    /// `NPC.cs:88172-88189` — the Eskimo ladder 191/192x2/193x2 and the
     /// Frankenstein ladder 194/195x2/196x2.
     #[test]
     fn w4_f5d_the_eskimo_and_frankenstein_ladders_spawn_the_five() {
@@ -8914,7 +8981,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:87057-87070` вЂ” the Swamp ladder 243/244x2/245x2 and the
+    /// `NPC.cs:88190-88207` — the Swamp ladder 243/244x2/245x2 and the
     /// Female Zombie ladder 262/263x2/264x2.
     #[test]
     fn w4_f5d_the_swamp_and_female_zombie_ladders_spawn_the_five() {
@@ -8943,7 +9010,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:87075-87087` вЂ” the Doctor ladder 451/453x2/452x2 (mid 453
+    /// `NPC.cs:88208-88224` — the Doctor ladder 451/453x2/452x2 (mid 453
     /// NOT 452) and the Superman FOUR 454/455/456x2 (single +20 row).
     #[test]
     fn w4_f5d_the_doctor_and_superman_zombie_ladders() {
@@ -8980,7 +9047,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:87092-87105` вЂ” the Pixie ladder 457/458x2/459x2 and the
+    /// `NPC.cs:88225-88242` — the Pixie ladder 457/458x2/459x2 and the
     /// Raincoat ladder 309/310x2/311x2.
     #[test]
     fn w4_f5d_the_pixie_and_raincoat_zombie_ladders() {
@@ -9009,7 +9076,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:87110-87131` — the head switch + shared tail: 132→154,
+    /// `NPC.cs:88243-88274` — the head switch + shared tail: 132→154,
     /// 186→241, 189→246, 251→372, generic 3→3, the slimed 187 NO head;
     /// all followed by 4/4 at +20 Y + 5/5 at +34 Y, scale 1f. `NPC.cs:
     /// 88243-88266` passes NO scale to the head (154/241/246/372/3) or the
@@ -9060,7 +9127,7 @@ mod tests {
                 let _kx = twin.next_range(-20, 21);
             }
             // 186's ungated 242 (in `want`) is followed by the Next(2)
-            // gate (`:87132-87138`); a hit adds a 7th 242 (seed 353 misses).
+            // gate (`:88271-88274`); a hit adds a 7th 242 (seed 353 misses).
             if kind == 186 {
                 let _gate = twin.next_max(2);
             }
@@ -9068,44 +9135,49 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:87134-87138` вЂ” the Bald Zombie extras: the ungated 242
+    /// `NPC.cs:88267-88274` — the Bald Zombie extras: the ungated 242
     /// then the 1-in-2 second 242; the Next(2) gate draws ONLY for the
-    /// 186/432 kinds (the twin pins both the taken and refused paths via
-    /// the stream position).
+    /// 186/432 kinds. The twin pins both paths via the stream position:
+    /// seed 359 refuses the gate (Next(2) == 1), seed 1 takes it (Next(2) == 0).
     #[test]
     fn w4_f5d_the_bald_zombie_extras_draw_the_one_in_two_gate() {
         let w = air();
         let n = mob(100.0, 100.0, 30.0, 44.0);
-        let mut gore = GorePool::new();
-        let mut dust = DustPool::new();
-        let mut rng = UnifiedRandom::new(359);
-        let _ = hit_effect_d(&n, 186, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
-        let types: Vec<i32> = gore
-            .slots()
-            .iter()
-            .take_while(|g| g.active)
-            .map(|g| g.gore_type)
-            .collect();
-        // Head 241 + tail 4/4/5/5 + the ungated 242 (+ maybe the gated).
-        assert_eq!(&types[..6], &[241, 4, 4, 5, 5, 242]);
-        assert!(types.len() == 6 || types.len() == 7, "the gated extra: {types:?}");
-        let mut twin = UnifiedRandom::new(359);
-        for _ in 0..50 {
-            twin_dust(&mut twin, 30, 44);
+        for (seed, taken) in [(359, false), (1, true)] {
+            let mut gore = GorePool::new();
+            let mut dust = DustPool::new();
+            let mut rng = UnifiedRandom::new(seed);
+            let _ = hit_effect_d(&n, 186, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
+            let types: Vec<i32> = gore
+                .slots()
+                .iter()
+                .take_while(|g| g.active)
+                .map(|g| g.gore_type)
+                .collect();
+            // Head 241 + tail 4/4/5/5 + the ungated 242 (+ maybe the gated).
+            assert_eq!(&types[..6], &[241, 4, 4, 5, 5, 242]);
+            assert!(types.len() == 6 || types.len() == 7, "the gated extra: {types:?}");
+            let mut twin = UnifiedRandom::new(seed);
+            for _ in 0..50 {
+                twin_dust(&mut twin, 30, 44);
+            }
+            for _ in 0..6 {
+                let _ky = twin.next_range(10, 31);
+                let _kx = twin.next_range(-20, 21);
+            }
+            let gate = twin.next_max(2);
+            if gate == 0 {
+                let _ky = twin.next_range(10, 31);
+                let _kx = twin.next_range(-20, 21);
+                assert_eq!(types.len(), 7, "the gate taken spawns the extra");
+                assert_eq!(types[6], 242, "the 7th gore is the gated 242");
+                assert!(taken, "seed {seed}: the gate is taken");
+            } else {
+                assert_eq!(types.len(), 6, "the gate refused spawns nothing");
+                assert!(!taken, "seed {seed}: the gate is refused");
+            }
+            assert_eq!(rng.peek(), twin.peek(), "the bald zombie mirrors the C# draws");
         }
-        for _ in 0..6 {
-            let _ky = twin.next_range(10, 31);
-            let _kx = twin.next_range(-20, 21);
-        }
-        let gate = twin.next_max(2);
-        if gate == 0 {
-            let _ky = twin.next_range(10, 31);
-            let _kx = twin.next_range(-20, 21);
-            assert_eq!(types.len(), 7, "the gate taken spawns the extra");
-        } else {
-            assert_eq!(types.len(), 6, "the gate refused spawns nothing");
-        }
-        assert_eq!(rng.peek(), twin.peek(), "the bald zombie mirrors the C# draws");
     }
 
     /// 1.4.6.2 `NPC.cs:88294-88302` — the cursed weapon's three gore-61
@@ -11410,6 +11482,26 @@ mod tests {
             let _ky = twin.next_range(10, 31);
             let _kx = twin.next_range(-20, 21);
             assert_eq!(rng.peek(), twin.peek(), "serpent {kind} mirrors the C# draws");
+        }
+        // The live dispatcher passes `kind.cs_id()`, which folds Body/Tail
+        // onto the head's 39; the gore still reads the real segment off the
+        // kind (67 Head / 68 Body / 69 Tail, `NPC.cs:90316`).
+        for (kind, want) in [
+            (NpcKind::BoneSerpentHead, 67),
+            (NpcKind::BoneSerpentBody, 68),
+            (NpcKind::BoneSerpentTail, 69),
+        ] {
+            let mut gore = GorePool::new();
+            let mut dust = DustPool::new();
+            let mut rng = UnifiedRandom::new(773);
+            let ty = kind.cs_id() as i32;
+            assert_eq!(ty, 39, "the folded dispatcher key");
+            prepay(&mut rng, ty, 20, 40, 40, false);
+            let mut npc = mob(100.0, 100.0, 40.0, 40.0);
+            npc.kind = kind;
+            let _ = hit_effect_d(&npc, ty, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
+            assert_eq!(gore.slot(0).gore_type, want, "folded segment {ty}");
+            assert!(!gore.slot(1).active, "exactly one gore");
         }
         for (kind, red_hat, want) in [
             (35, false, vec![54, 55]),

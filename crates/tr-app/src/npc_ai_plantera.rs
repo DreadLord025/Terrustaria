@@ -351,7 +351,11 @@ pub fn enraged(world: &World, player: &Player) -> bool {
 /// (up to three) live aiStyle-52 hooks (`:32015-32034`, the sim's
 /// `npc_ai_plantera_anchor::hook_centroid` pre-pass). Expert/Master and
 /// For-the-Worthy ride `npc_expert_mode(world)` / `FOR_THE_WORTHY`
-/// (`Main.expertMode` / `Main.getGoodWorld`).
+/// (`Main.expertMode` / `Main.getGoodWorld`). `net_mode` is `Main.netMode`
+/// (`NpcBuffs::net_mode`): the client gates `:32008` (hook latch),
+/// `:32152` (phase-1 return), `:32258` (tentacle batch) and `:32310`
+/// (phase-2 return) are taken at their C# sites. `TargetClosest()`
+/// (`:31993`) runs at the head of the step on the session player slot 0.
 pub fn step(
     npc: &mut Npc,
     world: &World,
@@ -359,7 +363,14 @@ pub fn step(
     rng: &mut UnifiedRandom,
     hook_anchor: (f32, f32),
     gore: &mut GorePool,
+    net_mode: u8,
 ) {
+    // `:31993` — `TargetClosest()` opens the aiStyle-51 arm (before the
+    // dead-target and enrage gates read the target player). The port has
+    // one session player (slot 0, the aiStyle-13/59 convention; the
+    // ticker stand-in is 0), and `player` IS that slot.
+    let cand = crate::npc_target::session_candidate_for(player, npc.kind);
+    crate::npc_target::target_closest(npc, world, &[cand], true, 51, 0);
     let expert = crate::npc::npc_expert_mode(world); // Main.expertMode (`:32052`)
     let get_good = world
         .seeds
@@ -374,8 +385,10 @@ pub fn step(
     let center = npc.center();
     let player_center = player.center();
 
-    // `:31999-32006` — the 4800 px anti-despawn refresh (non-dead target).
-    if !target_dead {
+    // `:31999-32006` — the 4800 px anti-despawn refresh (non-dead target,
+    // `Main.netMode != 1`; the `target` bounds are folded true — the slot
+    // resolved above is 0).
+    if !target_dead && net_mode != 1 {
         let ddx = player_center.0 - center.0;
         let ddy = player_center.1 - center.1;
         let dist = ((ddx * ddx + ddy * ddy) as f64).sqrt() as f32;
@@ -389,8 +402,9 @@ pub fn step(
 
     let t = tuning(npc.hp, npc.max_hp, jungle_gate, target_dead, expert, get_good);
 
-    // `:32008-32014` — the first tick spawns the three hooks (263).
-    if npc.local_ai[0] == 0.0 {
+    // `:32008-32014` — the first tick spawns the three hooks (263); a
+    // client (`netMode == 1`) waits for the server's spawns.
+    if npc.local_ai[0] == 0.0 && net_mode != 1 {
         npc.local_ai[0] = 1.0;
         npc.wants_plantera_hooks = 3;
     }
@@ -431,6 +445,11 @@ pub fn step(
         let (defense, damage) = phase1_stats(enrage, npc.difficulty);
         npc.defense_override = Some(defense);
         npc.damage_override = Some(damage);
+        // `:32152-32155` — `if (Main.netMode == 1) return;`: a client only
+        // mirrors the stats; the cadence and the volley are server-side.
+        if net_mode == 1 {
+            return;
+        }
         let (c, fire, arm_can_hit) = phase1_cadence(
             npc.local_ai[1],
             npc.hp,
@@ -533,8 +552,9 @@ pub fn step(
     // The expert per-hook extra batches (`:32272-32285`, `ai[3] =
     // hook slot + 1`) and the expert respawn roll (`:32287-32301`) need
     // the live NPC pool (`&[Npc]`), which `step` does not receive —
-    // documented seam (tracked by audit c11164).
-    if npc.local_ai[0] == 1.0 {
+    // documented seam (tracked by audit c11164). `Main.netMode != 1`
+    // (`:32258`) gates the whole block.
+    if npc.local_ai[0] == 1.0 && net_mode != 1 {
         npc.local_ai[0] = 2.0;
         let mut count = 8u8;
         if get_good {
@@ -547,6 +567,11 @@ pub fn step(
     // the step (pre-integration `(x0, y0)`, c1069); this phase-2 site keeps
     // the latch ordering note only.
 
+    // `:32310-32313` — `if (Main.netMode == 1) return;`: a client stops
+    // before the spore cadence (the gore trio above is not net-gated).
+    if net_mode == 1 {
+        return;
+    }
     // `:32314-32331` — the spore cadence.
     let (c, fire) = phase2_cadence(npc.local_ai[1], npc.hp, npc.max_hp);
     npc.local_ai[1] = c;
@@ -764,7 +789,7 @@ mod tests {
         let mut twin = UnifiedRandom::new(0);
         let expect_poison = twin.next_max(2) == 0;
         let expect_thorn = !expect_poison && twin.next_max(6) == 0;
-        step(&mut pl, &w, &player, &mut rng, center, &mut GorePool::new());
+        step(&mut pl, &w, &player, &mut rng, center, &mut GorePool::new(), 0);
         let shots = &pl.wants_hostile_shot;
         assert_eq!(shots.len(), 1);
         let (kind, _, _, dx, dy, damage) = shots[0];
@@ -798,7 +823,7 @@ mod tests {
         let player = jungle_player(&w);
         let mut rng = UnifiedRandom::new(0);
         let center = pl.center();
-        step(&mut pl, &w, &player, &mut rng, center, &mut GorePool::new());
+        step(&mut pl, &w, &player, &mut rng, center, &mut GorePool::new(), 0);
         assert_eq!(pl.wants_plantera_tentacles, 14, "8 + 6 getGood tentacles");
         assert_eq!(pl.despawn_timer, 750, "within 4800 px -> timeLeft = activeTime");
         // Far away (beyond 4800 px): no refresh.
@@ -811,7 +836,7 @@ mod tests {
         pl2.despawn_timer = 100;
         let mut rng2 = UnifiedRandom::new(0);
         let center2 = pl2.center();
-        step(&mut pl2, &w, &far, &mut rng2, center2, &mut GorePool::new());
+        step(&mut pl2, &w, &far, &mut rng2, center2, &mut GorePool::new(), 0);
         assert_eq!(pl2.despawn_timer, 100, "out of the 4800 px leash");
     }
 
@@ -834,7 +859,7 @@ mod tests {
         let player = jungle_player(&w);
         let mut rng = UnifiedRandom::new(0);
         let center = pl.center();
-        step(&mut pl, &w, &player, &mut rng, center, &mut GorePool::new());
+        step(&mut pl, &w, &player, &mut rng, center, &mut GorePool::new(), 0);
         assert_eq!(pl.local_ai[0], 1.0, "the hook init latch");
         assert_eq!(pl.wants_plantera_hooks, 3);
         assert_eq!(pl.defense_override, Some(36), "phase 1, no enrage");
@@ -853,13 +878,13 @@ mod tests {
         let player = jungle_player(&w);
         let mut rng = UnifiedRandom::new(0);
         let center = pl.center();
-        step(&mut pl, &w, &player, &mut rng, center, &mut GorePool::new());
+        step(&mut pl, &w, &player, &mut rng, center, &mut GorePool::new(), 0);
         assert_eq!(pl.wants_plantera_tentacles, 8);
         assert_eq!(pl.local_ai[0], 2.0);
         assert_eq!(pl.local_ai[2], 1.0, "the gore latch fired");
         pl.wants_plantera_tentacles = 0;
         let center = pl.center();
-        step(&mut pl, &w, &player, &mut rng, center, &mut GorePool::new());
+        step(&mut pl, &w, &player, &mut rng, center, &mut GorePool::new(), 0);
         assert_eq!(pl.wants_plantera_tentacles, 0, "no second batch");
         assert_eq!(pl.defense_override, Some(10));
         assert_eq!(pl.damage_override, Some(70));
@@ -884,7 +909,7 @@ mod tests {
             player.y = py * 16.0;
             let mut rng = UnifiedRandom::new(0);
             let center = pl.center();
-            step(&mut pl, &w, &player, &mut rng, center, &mut GorePool::new());
+            step(&mut pl, &w, &player, &mut rng, center, &mut GorePool::new(), 0);
             let (vx, vy) = pl.wants_plantera_spore.expect("the spore fired");
             // The mirrored C# arithmetic on a twin stream.
             let mut twin = UnifiedRandom::new(0);
@@ -948,7 +973,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(0);
         let center = pl.center();
         let (x0, y0) = (pl.x, pl.y);
-        step(&mut pl, &w, &player, &mut rng, center, &mut GorePool::new());
+        step(&mut pl, &w, &player, &mut rng, center, &mut GorePool::new(), 0);
         assert!(pl.x + 43.0 >= 1680.0, "the motion crossed into column 105");
         assert!((pl.y - y0).abs() < 0.1, "the vertical motion is one accel step");
         assert!(
@@ -968,7 +993,7 @@ mod tests {
         pl2.vx = 15.0;
         let mut rng2 = UnifiedRandom::new(0);
         let center2 = pl2.center();
-        step(&mut pl2, &w, &player, &mut rng2, center2, &mut GorePool::new());
+        step(&mut pl2, &w, &player, &mut rng2, center2, &mut GorePool::new(), 0);
         assert_eq!(pl2.wants_hostile_shot.len(), 1, "the clear line fires");
     }
 
@@ -985,7 +1010,7 @@ mod tests {
         let player = jungle_player(&w);
         let mut rng = UnifiedRandom::new(0);
         let center = pl.center();
-        step(&mut pl, &w, &player, &mut rng, center, &mut GorePool::new());
+        step(&mut pl, &w, &player, &mut rng, center, &mut GorePool::new(), 0);
         // Mirror: 3 x (Next(w), Next(h), Next(10,31), Next(-20,21)) then
         // the spore's X/Y jitter — the spore vector pins the stream state.
         let mut twin = UnifiedRandom::new(0);
@@ -1031,7 +1056,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(0);
         let mut gore = GorePool::new();
         let center = pl.center();
-        step(&mut pl, &w, &player, &mut rng, center, &mut gore);
+        step(&mut pl, &w, &player, &mut rng, center, &mut gore, 0);
         assert!(pl.x != x0, "the integration moved the boss");
         let mut twin = UnifiedRandom::new(0);
         for k in 0..3 {
@@ -1048,5 +1073,58 @@ mod tests {
                 "updated velocity + the NewGore kicks"
             );
         }
+    }
+
+    /// `NPC.cs:31993` — `TargetClosest()` opens the aiStyle-51 arm: a fresh
+    /// Plantera (`Npc::new` leaves `target == 255`) picks the live session
+    /// player (slot 0) on its first tick and faces the target box.
+    #[test]
+    fn c10195_plantera_step_calls_target_closest() {
+        let w = world();
+        let mut pl = Npc::new(NpcKind::Plantera, 100.0 * 16.0, 150.0 * 16.0, 1, 0.0);
+        assert_eq!(pl.target, 255, "Npc::new leaves the ClearTarget sentinel");
+        let player = jungle_player(&w);
+        let mut rng = UnifiedRandom::new(0);
+        let center = pl.center();
+        step(&mut pl, &w, &player, &mut rng, center, &mut GorePool::new(), 0);
+        assert_eq!(pl.target, 0, "TargetClosest picks the session player slot 0");
+        assert_eq!(pl.facing, 1, "the player is to the right: facing +1");
+        assert!(pl.target_rect.2 > 0 && pl.target_rect.3 > 0, "targetRect set");
+    }
+
+    /// `NPC.cs:32008`, `:32152`, `:32258`, `:32310` — a client
+    /// (`netMode == 1`) does not latch the hook spawn, does not advance the
+    /// phase-1 cadence or fire the volley, does not queue the tentacle batch
+    /// and does not advance the phase-2 spore cadence; only the stats mirror.
+    #[test]
+    fn c10198_plantera_client_skips_the_server_only_steps() {
+        let w = world();
+        let player = jungle_player(&w);
+        // Phase 1: fresh boss (localAI[0] == 0) on a client.
+        let mut pl = Npc::new(NpcKind::Plantera, 100.0 * 16.0, 150.0 * 16.0, 1, 0.0);
+        let mut rng = UnifiedRandom::new(0);
+        let center = pl.center();
+        step(&mut pl, &w, &player, &mut rng, center, &mut GorePool::new(), 1);
+        assert_eq!(pl.local_ai[0], 0.0, "no client-side hook latch (:32008)");
+        assert_eq!(pl.wants_plantera_hooks, 0);
+        assert_eq!(pl.local_ai[1], 0.0, "no client-side cadence (:32152)");
+        assert!(pl.wants_hostile_shot.is_empty(), "no client-side volley");
+        assert_eq!(pl.defense_override, Some(36), "the stats still mirror");
+        assert_eq!(pl.damage_override, Some(50));
+        // Phase 2: localAI[0] == 1 -> no tentacle batch, no spore cadence.
+        let mut p2 = Npc::new(NpcKind::Plantera, 100.0 * 16.0, 150.0 * 16.0, 1, 0.0);
+        p2.local_ai[0] = 1.0;
+        p2.local_ai[2] = 1.0; // gore latch already fired
+        p2.hp = p2.max_hp / 2;
+        p2.local_ai[1] = 349.0; // would fire the spore on a non-client
+        let mut rng2 = UnifiedRandom::new(0);
+        let center2 = p2.center();
+        step(&mut p2, &w, &player, &mut rng2, center2, &mut GorePool::new(), 1);
+        assert_eq!(p2.local_ai[0], 1.0, "no client-side tentacle batch (:32258)");
+        assert_eq!(p2.wants_plantera_tentacles, 0);
+        assert_eq!(p2.local_ai[1], 349.0, "no client-side spore cadence (:32310)");
+        assert!(p2.wants_plantera_spore.is_none());
+        assert_eq!(p2.defense_override, Some(10));
+        assert_eq!(p2.damage_override, Some(70));
     }
 }

@@ -1321,22 +1321,22 @@ pub(crate) struct CaptureUpdateEffects {
 }
 
 /// `UpdateButtons`' nine pressed-button effects
-/// (`CaptureInterface.cs:1075-1134`).
+/// (`CaptureInterface.cs:1090-1149`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ToolbarAction {
-    /// Button 0 — `QuickScreenshot` (`:1077`).
+    /// Button 0 — `QuickScreenshot` (`:1090-1093`).
     QuickScreenshot,
-    /// Button 1 — the area capture (`:1079-1095`).
+    /// Button 1 — the area capture (`:1094-1110`).
     CaptureArea,
-    /// Buttons 2/3/6 — the mode pick + `ToggleCamera` (`:1096-1123`).
+    /// Buttons 2/3/6 — the mode pick + `ToggleCamera` (`:1111-1138`).
     SelectMode(i32),
-    /// Button 4 — `ResetFocus` (`:1108-1112`).
+    /// Button 4 — `ResetFocus` (`:1123-1127`).
     ResetFocus,
-    /// Button 5 — the fullscreen-map toggle (`:1113-1117`).
+    /// Button 5 — the fullscreen-map toggle (`:1128-1132`).
     ToggleMapFullscreen,
-    /// Button 7 — `Utils.OpenFolder(SavePath/Captures)` (`:1124-1128`).
+    /// Button 7 — `Utils.OpenFolder(SavePath/Captures)` (`:1139-1143`).
     OpenFolder,
-    /// Button 8 — close (`:1129-1134`).
+    /// Button 8 — close (`:1144-1149`).
     Close,
 }
 
@@ -1416,6 +1416,13 @@ pub(crate) struct CaptureCamera {
     /// (`app/capture_driver.rs`) — the buffer is parked here until
     /// [`CaptureCamera::take_output_image`] collects it.
     finished_output: Option<(Vec<u8>, i32, i32)>,
+    /// `catch (OutOfMemoryException)` latch (`CaptureCamera.cs:126-133`):
+    /// the fallible `_outputData` allocation failed and the camera already
+    /// ran the `_renderQueue.Clear()` / `_outputData = null` / `FinishCapture`
+    /// cleanup; the App drains this on the same tick to run
+    /// `CaptureInterface.EndCamera()` (`:394`) and the
+    /// `Error.CaptureOutOfMemory` NewText (`:132`).
+    out_of_memory: bool,
 }
 
 impl Default for CaptureCamera {
@@ -1430,8 +1437,20 @@ impl Default for CaptureCamera {
             total_tiles: 0.0,
             is_disposed: false,
             finished_output: None,
+            out_of_memory: false,
         }
     }
+}
+
+/// Fallible zeroed byte buffer — the `new byte[...]` allocations of `_Capture`
+/// (`CaptureCamera.cs:152`, `:159`) whose failure the C# catches as
+/// `OutOfMemoryException` (`:126-133`). `None` when the allocator refuses
+/// (including a capacity overflow), instead of aborting the process.
+pub(crate) fn alloc_zeroed(len: usize) -> Option<Vec<u8>> {
+    let mut buf: Vec<u8> = Vec::new();
+    buf.try_reserve_exact(len).ok()?;
+    buf.resize(len, 0);
+    Some(buf)
 }
 
 /// `Capture`'s error arms (`CaptureCamera.cs:110-134`).
@@ -1470,6 +1489,7 @@ impl CaptureCamera {
         }
         // A previous finish's uncollected output (headless path) dies here.
         self.finished_output = None;
+        self.out_of_memory = false;
         self.active_settings = Some(settings.clone());
         let area = settings.area;
         let mut num = 1.0f32;
@@ -1486,7 +1506,13 @@ impl CaptureCamera {
             let w = ((num * (area.width * 16) as f32) as i32).clamp(1, MAX_IMAGE_SIZE);
             let h = ((num * (area.height * 16) as f32) as i32).clamp(1, MAX_IMAGE_SIZE);
             self.output_image_size = (w, h);
-            self.output_data = Some(vec![0u8; 4 * w as usize * h as usize]);
+            // `_outputData = new byte[4 * W * H]` (`:152`) — fallible so the
+            // `catch (OutOfMemoryException)` cleanup (`:126-133`) runs.
+            let Some(data) = alloc_zeroed(4 * w as usize * h as usize) else {
+                self.fail_capture_out_of_memory();
+                return Ok(());
+            };
+            self.output_data = Some(data);
             let num2 = (num * FRAMEBUFFER_PIXEL_SIZE as f32).floor() as i32;
             self.scaled_framebuffer_size = num2;
         } else {
@@ -1498,7 +1524,11 @@ impl CaptureCamera {
             // `w > 0 && h > 0` guard then passed and wrote it).
             self.output_image_size = (0, 0);
             self.scaled_framebuffer_size = 0;
-            self.output_data = Some(vec![0u8; 16_777_216]);
+            let Some(data) = alloc_zeroed(16_777_216) else {
+                self.fail_capture_out_of_memory();
+                return Ok(());
+            };
+            self.output_data = Some(data);
         }
         self.tiles_processed = 0.0;
         self.total_tiles = (area.width * area.height) as f32;
@@ -1522,6 +1552,32 @@ impl CaptureCamera {
             i += INNER_CHUNK_SIZE;
         }
         Ok(())
+    }
+
+    /// `catch (OutOfMemoryException)` (`CaptureCamera.cs:126-133`):
+    /// `_renderQueue.Clear()`, `_outputData = null`, then `FinishCapture()`
+    /// (`:391-400`: `_outputData = null`, `GlobalTimerPaused = false`,
+    /// `EndCamera()`, `_activeSettings = null`). The `EndCamera`/NewText half
+    /// belongs to the App (which owns the interface) — the latch is drained
+    /// by [`CaptureCamera::take_out_of_memory`] on the same tick. C# `Capture`
+    /// returns void and swallows the exception, so this returns no error.
+    fn fail_capture_out_of_memory(&mut self) {
+        self.render_queue.clear();
+        self.output_data = None;
+        self.output_image_size = (0, 0);
+        self.scaled_framebuffer_size = 0;
+        self.tiles_processed = 0.0;
+        self.total_tiles = 0.0;
+        self.active_settings = None;
+        self.finished_output = None;
+        self.out_of_memory = true;
+    }
+
+    /// Drains the `OutOfMemoryException` latch (`:126-133`): `true` when the
+    /// last `capture` ran the OOM cleanup, so the App runs `EndCamera`
+    /// (`:394`) and `Main.NewText(Error.CaptureOutOfMemory)` (`:132`).
+    pub(crate) fn take_out_of_memory(&mut self) -> bool {
+        std::mem::take(&mut self.out_of_memory)
     }
 
     /// `DrawTick` (`CaptureCamera.cs:178-217`): dequeue one chunk, render

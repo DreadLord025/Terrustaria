@@ -1,15 +1,15 @@
 //! S1-P-i06 — the spear family (`useStyle 5` thrust, aiStyle 19).
 //!
-//! The held-spear projectile rides `AI_019_Spears` (`Projectile.cs:45857-46073`)
-//! with its two helpers: the extension/retract offset curve
-//! `AI_019_Spears_GetSpearOffsetRelativeToPlayer` (`:46075-46184`) and the
-//! reach-ahead damage box `AI_019_Spears_GetExtensionHitbox` (`:46186-46220`).
+//! The held-spear projectile rides `AI_019_Spears` (`Projectile.cs:46679-46896`,
+//! 1.4.6.2) with its two helpers: the extension/retract offset curve
+//! `AI_019_Spears_GetSpearOffsetRelativeToPlayer` (`:46898-47009`) and the
+//! reach-ahead damage box `AI_019_Spears_GetExtensionHitbox` (`:47011-47050`).
 //! The dispatch arm is `AI()`'s `else if (this.aiStyle == 19)`
-//! (`Projectile.cs:25477-25480`). The legacy `AI_019_Spears_Old`
-//! (`:46222+`) has NO caller in the 1.4.5.8 decompile — it is dead and is NOT
+//! (`Projectile.cs:25738-25741`). The legacy `AI_019_Spears_Old`
+//! (`:47052+`) has NO caller in the 1.4.6.2 decompile — it is dead and is NOT
 //! ported (the live arm is the offset-curve form, not the ai[0] accumulator).
 //!
-//! The 21 spear kinds all ride `DefaultToSpear` (`Projectile.cs:10720-10730`:
+//! The 21 spear kinds all ride `DefaultToSpear` (`Projectile.cs:10776-10786`:
 //! aiStyle 19, friendly, `penetrate = -1`, `tileCollide = false`, drawLayer 7,
 //! `usesOwnerLight`, `ownerHitCheck`, melee). Their `SetDefaults` rows land in
 //! `projectile/data.rs` (cited per field). The kinds:
@@ -20,49 +20,52 @@
 //!   368 Swordfish, 730 ThunderSpear, 877/878/879 the Jousting Lances,
 //!   1103 SlimeSpear.
 //!
-//! The Player side (`Player.ItemCheck_Shoot`, `Player.cs:47056-49468`) spawns
-//! the spear through the GENERIC shot tail (`:49437`, `ai0/ai1/ai2 = 0`): the
-//! aim normalized to `shootSpeed` (`:47277-47307`), the melee
-//! `speed /= meleeSpeed` (`:47061-47064`, the lances 877-879 excepted via
-//! `ProjectileID.Sets.NoMeleeSpeedVelocityScaling`, `ProjectileID.cs:547`),
-//! the spawn at `RotatedRelativePoint(MountedCenter)` (`:47196`). There is NO
+//! The Player side (`Player.ItemCheck_Shoot`, `Player.cs:47550-49441`) spawns
+//! the spear through the GENERIC shot tail (`:49440`, `ai0/ai1/ai2 = 0`): the
+//! aim normalized to `shootSpeed` (`:48062`), the melee
+//! `speed /= meleeSpeed` (`:47555-47557`, the lances 877-879 excepted via
+//! `ProjectileID.Sets.NoMeleeSpeedVelocityScaling`), the spawn at
+//! `RotatedRelativePoint(mountedCenter)` (`:47693`). There is NO
 //! spear-specific `ai[0]/ai[1]` thrust payload — the extension is driven by
 //! the OWNER's `itemAnimation` countdown, not by the projectile's `ai`. The
-//! `useStyle == 5` block (`:47349-47375`) only sets `itemRotation` (the port's
+//! `useStyle == 5` block (`:47847-47873`) only sets `itemRotation` (the port's
 //! `item_rotation_for_aim`, already wired). The spawn seam is the generic
 //! shoot path in `world_sim/editing.rs` (no spear carve-out needed).
 //!
 //! Movement: aiStyle 19 is NOT in `UpdatePosition`'s skip list
-//! (`Projectile.cs:20435`), so the generic `HandleMovement` → `position +=
-//! velocity` (`:20445`) runs AFTER the AI (`:17015`) — the port's dispatch
+//! (`Projectile.cs:20454-20458`), so the generic `HandleMovement` → `position +=
+//! velocity` (`:20460-20467`) runs AFTER the AI (`:17025`) — the port's dispatch
 //! runs `kill_step` after the arm (the `tileCollide = false` free-move branch,
-//! `:20445`). The AI itself re-centres the box on the owner and adds
-//! `velocity * offset` (`:45864`/`:45880`); the post-AI step adds one more
+//! `:20466`). The AI itself re-centres the box on the owner and adds
+//! `velocity * offset` (`:46686`/`:46703`); the post-AI step adds one more
 //! `velocity`. Both are kept, in order.
 //!
 //! RNG contract (the `UpdateProjectiles` stream, `Main.cs:17775-17777`):
-//! behaviour-feeding draws stay in the C#'s order; the dust/light BODIES are
-//! skipped (no draw layer), but every explicit gate roll AND the `Dust.NewDust`
-//! internals of the trailing dust blocks ARE consumed in C# order (c1967,
-//! `spear_trailing_dust`, `Projectile.cs:46772-46885`). Each taken dust spends
-//! the six default-block draws (`Dust.cs:177-182`, `:197`) plus the type-135
-//! `Next(-10, 6)` tweak (`:221-226`); the off-screen cull / pressure bands
-//! need `SpawnCtx`, not on this seam (the `new_dust_draws` pool assumption).
+//! behaviour-feeding draws stay in the C#'s order; every explicit gate roll
+//! AND every `Dust.NewDust` internals of the trailing dust blocks
+//! (`c1967`, `spear_trailing_dust`, `Projectile.cs:46772-46885`) ride the
+//! stream in C# order through the pass's live `DustPool`
+//! (`DustPool::new_dust` ports the `Dust.NewDust` guards, the off-screen cull
+//! `Dust.cs:102-108` and the pressure bands `:121-155` before the six
+//! default-block draws). Each taken dust spends the six default-block draws
+//! (`Dust.cs:177-182`, `:197`) plus the type-135 `Next(-10, 6)` tweak
+//! (`:221-226`).
 //! Per kind:
-//! - 47 Trident: `wet && Next(2) == 0` gates a dust (`:45884`). The dust BODY
-//!   is skipped, but the `Next(2)` GATE is KEPT (one draw per tick while the
-//!   owner is wet) — it rides the live `UpdateProjectiles` stream.
-//! - 130 MushroomSpear: the spore spawn (`:45891-45895`) is RNG-free (a
+//! - 47 Trident: `wet && Next(2) == 0` gates a dust (`:46706-46711`). The
+//!   `Next(2)` gate is taken when the owner is wet and, when it passes, the
+//!   `Dust.NewDust(player.position, player.width, player.height, 15, …)` runs
+//!   on the pool (six internals; type 15 has no tweak).
+//! - 130 MushroomSpear: the spore spawn (`:46713-46719`) is RNG-free (a
 //!   `localAI[0]` cadence). KEPT (it spawns a projectile).
-//! - 730 ThunderSpear: the 732 shot (`:45898-45903`) is RNG-free. KEPT. The
+//! - 730 ThunderSpear: the 732 shot (`:46720-46727`) is RNG-free. KEPT. The
 //!   trailing dust rolls `Next(5)` twice, each pass spending dust-226's
 //!   internals (`:46823-46835`).
-//! - 342 NorthPole: the 343 snowflake (`:45906-45913`) is RNG-free (a
+//! - 342 NorthPole: the 343 snowflake (`:46728-46737`) is RNG-free (a
 //!   `Collision.CanHit` gate). KEPT. The trailing dust: `timeLeft % 2 == 0`
 //!   spends dust-135's internals + its `Next(-10, 6)` tweak (`:46858-46868`);
-//!   the `AddLight` rides the `proj_lights_a` feed (`:46037`).
-//! - 222 ChlorophytePartisan: the 228 spore (`:45916-45920`) is RNG-free. KEPT.
-//! - 367 ObsidianSwordfish: the bone burst (`:45923-45936`) rolls `Next(1,4)`
+//!   the `AddLight` rides the `proj_lights_a` feed (`:46860`).
+//! - 222 ChlorophytePartisan: the 228 spore (`:46738-46744`) is RNG-free. KEPT.
+//! - 367 ObsidianSwordfish: the bone burst (`:46745-46760`) rolls `Next(1,4)`
 //!   for the count, then per bone `NextFloat`×3 (the velocity jitter) +
 //!   `Next(3)` (the 1107-1109 kind) + `Next(30,150)` (the timeLeft). KEPT, in
 //!   that exact order.
@@ -74,22 +77,22 @@
 //! - 878/879 Jousting Lances: `player.velocity.Length() > 6 && Dot(…, …) >
 //!   0.8` tightens `num10` 8 → 5 → 2; `Next(num10 + 3)` → dust 14|43 and
 //!   `Next(num10)` → two dust 27|57 (`:46772-46809`). 877 is NOT in this arm.
-//! The 877-879 lances' `alpha -= 40` fade-in (`:45871-45878`) and the
-//! channel-hold (`:45939-45942`) are RNG-free state, kept.
+//! The 877-879 lances' `alpha -= 40` fade-in (`:46694-46702`) and the
+//! channel-hold (`:46762-46765`) are RNG-free state, kept.
 //!
 //! The sub-shots (131/228/732/343/1107-1109) ride their OWN aiStyles
 //! (30/44/44/57/14). Their rows + the small 30/44/57 arms and the 344
 //! `AI_001` hook land here so the spear's spawns are not inert; the 1107-1109
 //! bones ride the already-ported generic aiStyle-14 flight (`ai_spear`).
 //!
-//! Deliberate skips (ANALYSIS "The spear family (S1-P-i06)"): dust BODIES
-//! (their gate rolls and `Dust.NewDust` internals are consumed — c1967),
-//! `Lighting.AddLight` (`proj_lights_a` owns the 342 feed), sound, `netUpdate`,
+//! Deliberate skips (ANALYSIS "The spear family (S1-P-i06)"): the sub-shot
+//! arms' draw-only dust mirrors, `Lighting.AddLight` (`proj_lights_a` owns the
+//! 342 feed), sound, `netUpdate`,
 //! `player.heldProj` /
 //! `MatchItemTimeToItemAnimation` (no port consumer — the flail precedent),
 //! `ownerHitCheck`'s `CanHitWithMeleeWeapon` gate is ported (it gates the hit),
 //! `drawLayer`/`usesOwnerLight` (no draw consumer). The 344 snowflake's
-//! sibling-separation scan (`:57090-57113`) reads the whole pool — it rides a
+//! sibling-separation scan (`:58048-58078`) reads the whole pool — it rides a
 //! precomputed push passed into the hook (the `minion_separation` pattern).
 //!
 //! CODE-ONLY MODE (S1-P-i06): the witness tests at the bottom are WRITTEN NOT
@@ -99,6 +102,7 @@
 use glam::Vec2;
 use tr_core::World;
 use tr_core::loot::DropRng;
+use tr_core::particles::{Color, DustPool, SpawnCtx};
 
 use crate::projectile::{
     MUSHROOM_SPEAR, NORTH_POLE, OBSIDIAN_SWORDFISH, Projectile, THUNDER_SPEAR, TRIDENT,
@@ -109,7 +113,7 @@ use crate::projectile::{
 /// `AI_019_Spears`): the pool resolves it after the arm (the slot cannot spawn
 /// mid-iteration — the `wants_mark_spawn` / `MinionShot` intent pattern).
 /// `x`/`y` are the C# spawn CENTRE (`NewProjectile` subtracts w/2, h/2,
-/// `Projectile.cs:10876-10877`); `time_left` is the post-spawn override
+/// `Projectile.cs:10943-10944`); `time_left` is the post-spawn override
 /// (`None` = keep the row's `SetDefaults` life).
 pub(crate) struct SpearSubShot {
     pub kind: u16,
@@ -121,11 +125,11 @@ pub(crate) struct SpearSubShot {
     pub knock_back: f32,
     pub time_left: Option<i32>,
     /// The C# `NewProjectile`'s `ai1` argument (the 344 snowflake's frame
-    /// payload, `Projectile.cs:28902`); 0 for every other sub-shot.
+    /// payload, `Projectile.cs:29268`); 0 for every other sub-shot.
     pub ai1: f32,
 }
 
-/// `Kill()` (`Projectile.cs:70644-70648`) — the sibling-module deactivation
+/// `Kill()` (`Projectile.cs:71767-71785`) — the sibling-module deactivation
 /// (the `projectile_ai_frostmoon` precedent; `Projectile::kill` is private).
 fn kill(p: &mut Projectile) {
     p.kill_time_left = p.time_left;
@@ -134,36 +138,35 @@ fn kill(p: &mut Projectile) {
 }
 
 /// The owner state `AI_019_Spears` reads off `Main.player[owner]` each tick
-/// (`Projectile.cs:45859-45868`), snapshotted by the dispatch (the slot loop
+/// (`Projectile.cs:46681-46690`), snapshotted by the dispatch (the slot loop
 /// cannot borrow the player — the `FlailInputs` pattern). The C# reads the
 /// live `Player` fields; the port snapshots them once per fixed step.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SpearOwner {
-    /// `player.RotatedRelativePoint(player.MountedCenter)` (`:45860`) — the
+    /// `player.RotatedRelativePoint(player.MountedCenter)` (`:46682`) — the
     /// spear's anchor. `mounted_center()` is LIVE (W4-d8 retire (1): the
     /// HeightOffset family, `center()` unmounted) and
     /// `rotated_relative_point` applies `fullRotation`.
     pub anchor: Vec2,
-    /// `player.direction` (`:45861`).
+    /// `player.direction` (`:46683`).
     pub direction: i32,
-    /// `player.itemAnimation` (`:45867`) — the C# INTEGER countdown. The port
+    /// `player.itemAnimation` (`:46689`) — the C# INTEGER countdown. The port
     /// derives it from `app.swing` (see the dispatch's snapshot).
     pub item_animation: i32,
-    /// `player.itemAnimationMax` (`:45866`).
+    /// `player.itemAnimationMax` (`:46688`).
     pub item_animation_max: i32,
-    /// `player.channel` (`:45939`) — the lances' hold.
+    /// `player.channel` (`:46762`) — the lances' hold.
     pub channel: bool,
-    /// `player.meleeSpeed` (`:46215`) — the extension box's reach scale. The
+    /// `player.meleeSpeed` (`:47043`) — the extension box's reach scale. The
     /// port's `Player::melee_speed()` (1 + bonus) is used as the C# meleeSpeed
     /// in the `1/x` form, the flail convention (×1 at the default bonus).
     pub melee_speed: f32,
-    /// `player.wet` (`:45884`) — the Trident's bubble gate.
+    /// `player.wet` (`:46707`) — the Trident's bubble gate.
     pub wet: bool,
-    /// `player.velocity` (`:45953-45954`) — the lances' speed-dust gate.
+    /// `player.velocity` (`:46776-46777`) — the lances' speed-dust gate.
     pub player_vel: Vec2,
-    /// `player.position`/`width`/`height` (`:45886`, the Trident dust origin;
-    /// also the `ownerHitCheck` box). The dust is skipped, but the box rides
-    /// for the hit gate.
+    /// `player.position`/`width`/`height` (`:46709`, the Trident dust origin;
+    /// also the `ownerHitCheck` box). The dust rides this box.
     pub player_pos: Vec2,
     pub player_w: f32,
     pub player_h: f32,
@@ -174,16 +177,16 @@ pub(crate) struct SpearOwner {
 }
 
 /// `AI_019_Spears_GetSpearOffsetRelativeToPlayer`
-/// (`Projectile.cs:46075-46184`): the extension/retract distance along the
+/// (`Projectile.cs:46898-47009`): the extension/retract distance along the
 /// aim. `num = itemAnimationMax`, `num2 = itemAnimation`,
 /// `num3 = itemAnimationMax / 3` (integer), `num4 = Min(num2, num3)`,
 /// `num5 = num2 - num4`. The per-kind `(num6 base, num7 extend, num8 retract)`
 /// triple feeds `num6 + num7 * ((num - num3) - num5) - num8 * (num3 - num4)`
-/// (`:46183`). The helper also re-centres the box and sets
-/// `direction`/`spriteDirection` (`:46086-46097`) — the caller does that once
-/// (the AI already centred at `:45864`); this fn returns the scalar only.
+/// (`:47006-47008`). The helper also re-centres the box and sets
+/// `direction`/`spriteDirection` (`:46909-46920`) — the caller does that once
+/// (the AI already centred at `:46686`); this fn returns the scalar only.
 /// `pub(crate)` since W4-d57: the display-doll preview's aiStyle-19 arm
-/// (`Projectile.cs:22913`) calls the same helper with itemAnimationMax 100.
+/// (`Projectile.cs:23056`) calls the same helper with itemAnimationMax 100.
 pub(crate) fn spear_offset(kind: u16, item_animation: i32, item_animation_max: i32) -> f32 {
     let num = item_animation_max;
     let num2 = item_animation;

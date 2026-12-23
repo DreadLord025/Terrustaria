@@ -7076,12 +7076,14 @@ pub(crate) mod front_flow_tests {
             dev_place: Vec::new(),
             camera: Vec2::ZERO,
             camera_state: Default::default(),
+            camera_modifiers: Default::default(),
             gfx_quality: Default::default(),
             world_events: Default::default(),
             debug_shared: Default::default(),
             event_skies: Default::default(),
             event_skies_accumulator: 0.0,
             zoom: 1.0,
+            last_draw_zoom: 1.0,
             zoom_pinned: false,
             debug: false,
             debug_overlay: false,
@@ -7116,6 +7118,7 @@ pub(crate) mod front_flow_tests {
             step_input_down: false,
             step_input_was: false,
             mouse_down: false,
+            mouse_prev_down: false,
             mouse_tick_prev: Vec2::ZERO,
             mouse_tick_delta: Vec2::ZERO,
             last_frame: Instant::now(),
@@ -8822,6 +8825,40 @@ pub(crate) mod front_flow_tests {
             );
         });
         crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// 1.4.6.2 Multiplayer redirect: `Action::Multiplayer` → `begin_multiplayer`
+    /// (`Main.cs:52047-52054`) re-lists and opens the character select with
+    /// the pending `OpenMPLobbyUI_SetJoinPage` callback; `CharPlay` runs the
+    /// callback (`SelectPlayer`, `:68058-68063`) — sound 10 — and opens the
+    /// lobby Join page's stand-in (`Page::Multiplayer`) instead of the world
+    /// select. Back clears the pending callback (`menuMode = 0`, `:50245`).
+    #[test]
+    fn multiplayer_redirect_opens_the_char_select_then_the_lobby_stand_in() {
+        let mut app = flow_app(None, Vec::new(), Vec::new());
+        app.begin_multiplayer();
+        assert!(
+            app.pending_mp_join,
+            "`_pendingCharacterSelect = OpenMPLobbyUI_SetJoinPage`"
+        );
+        assert!(!app.menu_server, "Host & Play intent is not set by the join redirect");
+        assert!(matches!(app.front, Some(FrontScreen::CharSelect)));
+        assert!(app.menu.is_none(), "the title menu is parked");
+        app.apply_front_flow(FrontScreen::CharSelect, FlowClick::CharPlay(0));
+        assert!(!app.pending_mp_join, "`SelectPlayer` clears the pending callback");
+        assert!(app.front.is_none(), "the character select closes onto the lobby");
+        assert_eq!(
+            app.menu.as_ref().map(|m| m.page),
+            Some(menu::Page::Multiplayer),
+            "OpenMPLobbyUI_SetJoinPage opens the lobby Join page (stand-in, DEVIATION c0753)"
+        );
+        // Back out of the multiplayer character select clears the pending
+        // callback (`menuMode = 0` clears it, `Main.cs:50245`).
+        let mut app = flow_app(None, Vec::new(), Vec::new());
+        app.begin_multiplayer();
+        app.apply_front_flow(FrontScreen::CharSelect, FlowClick::CharBack);
+        assert!(!app.pending_mp_join);
+        assert_eq!(app.menu.as_ref().map(|m| m.page), Some(menu::Page::Main));
     }
 
     #[test]

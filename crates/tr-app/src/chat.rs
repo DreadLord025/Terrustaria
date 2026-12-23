@@ -1628,6 +1628,8 @@ impl ChatMonitor {
                         text.to_string(),
                         color,
                     );
+                    // The sender's own overhead arms (`ChatHelper.cs:86-87`).
+                    self.pending_overhead = Some((text.to_string(), color));
                 }
             }
             "Roll" => {

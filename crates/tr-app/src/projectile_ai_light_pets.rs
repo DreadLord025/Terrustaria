@@ -409,46 +409,66 @@ mod tests {
     }
 
     #[test]
-    fn the_fairy_dust_gate_mirrors_the_unified_stream() {
-        // `:24395` — ONE Next(6) per fairy tick, in tick order; on a hit
-        // the six `Dust.NewDust` default-block draws follow (`:24624`).
-        // The mirror consumes the identical stream (the rabid-roll pattern).
-        let mut p = pet(GREEN_FAIRY);
+    fn the_fairy_dust_gate_drives_the_live_pool_on_the_pass_stream() {
+        // `:24613` — ONE `Next(6)` gate per fairy tick; on a hit the live
+        // `light_pet_step_dust` runs `Dust.NewDust` (`:24624`): the six
+        // default-block internals (`Dust.cs:177-182`, `:197`) run ONLY after
+        // the guards/cull (`Dust.cs:78-108`) accept the spawn, and on an
+        // empty on-screen pool every hit is accepted. Seed 1234 is hand-pinned:
+        // 60 ticks hit on the 0-based ticks 17, 36, 47, 49, 55, 56 (6 hits)
+        // and spend 60 gates + 6 × 6 internals = 96 draws.
+        let w = World::new("t".into(), 512, 256);
+        let ctx = crate::projectile_dust3::test_dust_ctx(&w);
         let pl = owner();
+        let mut p = pet(GREEN_FAIRY);
+        p.pos = Vec2::new(320.0, 320.0);
+        let mut pool = tr_core::particles::DustPool::new();
         let mut rng = UnifiedRandom::new(1234);
-        let mut mirror = UnifiedRandom::new(1234);
+        let active = |pool: &tr_core::particles::DustPool| {
+            (0..6000).filter(|&i| pool.slot(i).active).count()
+        };
         let mut hits = 0;
-        for _ in 0..60 {
-            let gate = rng.next_range(0, 6);
-            let expect = mirror.next_range(0, 6);
-            assert_eq!(gate, expect);
-            if gate == 0 {
+        let mut first_spawn_pos = Vec2::ZERO;
+        for _tick in 0..60 {
+            let before = active(&pool);
+            let pre_pos = p.pos;
+            light_pet_step_dust(&mut p, Some(&pl), &mut rng, &w, &mut pool, &ctx);
+            let after = active(&pool);
+            assert!(
+                after == before || after == before + 1,
+                "at most one puff per tick"
+            );
+            if after > before {
+                if hits == 0 {
+                    first_spawn_pos = pre_pos;
+                }
                 hits += 1;
             }
         }
-        assert_eq!(rng.peek(), mirror.peek(), "RNG streams stay aligned");
-        // The arm itself consumes exactly one (0,6) per tick.
-        let mut rec = Recorder { draws: Vec::new(), next: 1 };
-        light_pet_step(&mut p, Some(&pl), &mut rec);
-        assert_eq!(rec.draws, vec![(0, 6)], "a miss ends the tick's draws");
-        // A HIT runs `Dust.NewDust` (`:24624`): its six default-block draws
-        // are unconditional (`Dust.cs:177-182`, `:197`), never skipped.
-        let mut hit = Recorder { draws: Vec::new(), next: 0 };
-        light_pet_step(&mut p, Some(&pl), &mut hit);
-        assert_eq!(
-            hit.draws,
-            vec![
-                (0, 6),    // `:24613` the 1-in-6 gate
-                (0, 14),   // `Dust.cs:177` position.X (18 − 4)
-                (0, 14),   // `:178` position.Y (18 − 4)
-                (-20, 21), // `:179` velocity.X
-                (-20, 21), // `:180` velocity.Y
-                (0, 3),    // `:182` frame.Y
-                (-20, 21), // `:197` scale
-            ],
-            "a hit tick adds the six NewDust default-block draws"
+        assert_eq!(hits, 6, "seed 1234 hits on ticks 17, 36, 47, 49, 55, 56");
+        assert_eq!(active(&pool), 6, "one dust puff per accepted hit");
+        // Draw count: the arm consumed exactly 96 samples (one gate per tick
+        // + six internals per accepted spawn). A clone advanced 96 samples
+        // must land on the identical stream state.
+        let mut mirror = UnifiedRandom::new(1234);
+        for _ in 0..96 {
+            let _ = mirror.next_range(0, 6);
+        }
+        assert_eq!(rng, mirror, "60 gates + 6 × 6 internals = 96 draws");
+        // First accepted hit (tick 17): box draws 1/1, velocity 11/4, frame 1,
+        // scale draw −15 (all hand-pinned from seed 1234).
+        let d = pool.slot(0);
+        assert!(d.active, "the first accepted puff occupies slot 0");
+        assert_eq!(d.dust_type, 74, "GREEN_FAIRY → num80 74 (`:24615-24623`)");
+        assert!(
+            (d.position - (first_spawn_pos + Vec2::new(5.0, 5.0))).length() < 1e-3,
+            "`:24624` base.position + Next(14)=1 + 4 on both axes, got {:?}",
+            d.position
         );
-        let _ = hits;
+        assert_eq!(d.frame_y, 10, "`:182` 10 * Next(3) with Next(3)=1");
+        assert!((d.velocity.x - 0.33).abs() < 1e-6, "11 · 0.1 · 0.3, got {}", d.velocity.x);
+        assert!((d.velocity.y - 0.12).abs() < 1e-6, "4 · 0.1 · 0.3, got {}", d.velocity.y);
+        assert!((d.scale - 0.68).abs() < 1e-6, "(1 + −15·0.01) · 0.8, got {}", d.scale);
     }
 
     /// A scripted stream returning exact values in call order (the
@@ -557,10 +577,6 @@ mod tests {
         light_pet_step_dust(&mut p, Some(&pl), &mut rec2, &w, &mut pool2, &paused);
         assert_eq!(rec2.draws, vec![(0, 6)], "paused: gate only");
         assert!(!pool2.slot(0).active, "no dust spawned while paused");
-        // The legacy no-ctx path keeps the six empty-pool draws (unchanged).
-        let mut rec3 = Recorder { draws: Vec::new(), next: 0 };
-        light_pet_step(&mut p, Some(&pl), &mut rec3);
-        assert_eq!(rec3.draws.len(), 7, "legacy mirror: gate + six draws");
     }
 
     #[test]

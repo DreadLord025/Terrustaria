@@ -322,10 +322,10 @@ pub fn select_equip_page(kind: u16, count: u32, selected: i32) -> i32 {
 }
 
 // ---------------------------------------------------------------------------
-// Defence counter — `Main.DrawDefenseCounter` (`Main.cs:42108-42182`)
+// Defence counter — `Main.DrawDefenseCounter` (`Main.cs:43233-43308`)
 // ---------------------------------------------------------------------------
 
-/// `Main.cs:42110`: the shield's top-left anchor is the inventory origin shifted by
+/// `Main.cs:43235`: the shield's top-left anchor is the inventory origin shifted by
 /// `- 10 - 47 - 47 - 14`, and vertically by half the `Inventory_Back` sheet height.
 fn defense_shield_pos(x: f32, y: f32, back_height: f32) -> Vec2 {
     Vec2::new(x - 10.0 - 47.0 - 47.0 - 14.0, y + back_height * 0.5)
@@ -338,26 +338,33 @@ fn defense_shield_pos(x: f32, y: f32, back_height: f32) -> Vec2 {
 /// alpha included (`ui::color::lerp`) — so the pulse swings the alpha between
 /// 255 (`sin <= 0`) and 204 (`sin = 1`) as well as the RGB, instead of a
 /// pinned 1.0. Returns the normalised renderer tint.
+#[cfg(test)]
 fn legendary_defense_tint(t: f32) -> [f32; 4] {
-    let lime = [50, 205, 50, 255]; // `Color.LimeGreen`
-    let dim = [40, 164, 40, 204]; // `lime * 0.8f` (every channel truncated)
-    super::color::tint(super::color::lerp(lime, dim, t.clamp(0.0, 1.0)))
+    super::color::tint(legendary_defense_bytes(t))
 }
 
-/// `Main.DrawDefenseCounter` (`Main.cs:42108`): the `Extra_58` shield
+/// The byte-space colour of the legendary pulse (`Main.cs:43266`) before the
+/// `color *= fade` multiply (`Color * float` truncates each byte channel).
+fn legendary_defense_bytes(t: f32) -> [u8; 4] {
+    let lime = [50, 205, 50, 255]; // `Color.LimeGreen`
+    let dim = [40, 164, 40, 204]; // `lime * 0.8f` (every channel truncated)
+    super::color::lerp(lime, dim, t.clamp(0.0, 1.0))
+}
+
+/// `Main.DrawDefenseCounter` (`Main.cs:43233`): the `Extra_58` shield
 /// `Frame(3, 2, num)` centred on its origin at `scale`, the difficulty tint
-/// (`Frame(3, 2, num, 1)` overlay, `:42126-42155`), and the defence number
+/// (`Frame(3, 2, num, 1)` overlay, `:43251-43279`), and the defence number
 /// centred over it.
 ///
 /// `difficulty` is `Main.Difficulty` (`Main.cs:2901-2923`:
 /// `GameDifficultyLevel` Classic 1, Expert 2, Master 3, Legendary 4 under
 /// For-the-Worthy). Returns the shield's hover text —
 /// `"<n> Defense\n<damage reduction>"` plus the difficulty line
-/// (`:42160-42180`) — when the integer pointer sits in
+/// (`:43285-43306`) — when the integer pointer sits in
 /// `Utils.CenteredRectangle(vector, rectangle.Size())`, else `None`. The
 /// caller prints it through the pending-mouse-text layer and suppresses the
 /// slot tooltip under it, which is the C#'s
-/// `Main.player[myPlayer].mouseInterface = true` (`:42162`). K10-31.
+/// `Main.player[myPlayer].mouseInterface = true` (`:43287`). K10-31.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_defense_counter(
     r: &mut SpriteRenderer,
@@ -370,17 +377,20 @@ pub fn draw_defense_counter(
     global_time: f32,
     scale: f32,
     mouse: Vec2,
+    ignore_mouse_interface: bool,
 ) -> Option<String> {
-    // `TextureAssets.InventoryBack.Height()` (`Main.cs:42110`); the sheet is 56 px.
+    // `TextureAssets.InventoryBack.Height()` (`Main.cs:43235`); the retail sheet
+    // is 52 px (`inventory::SLOT_FALLBACK_PX`, `chest::CELL_PX`).
     let back_h = lookups
         .ui_back
         .as_ref()
         .map(|s| s.height as f32)
-        .unwrap_or(56.0);
+        .unwrap_or(52.0);
     let pos = defense_shield_pos(x, y, back_h);
-    // `Main.cs:42116-42125`: `num3` is the difficulty's statDefense factor
-    // (`masterMode` 1.0 / `expertMode` 0.75 / else 0.5; `:2698-2700` map to
-    // `Difficulty >= 3` / `>= 2`), and `num4 = Ceiling(statDefense * num3)`.
+    // `Main.cs:43241-43250`: `num3` is the difficulty's statDefense factor
+    // (`masterMode` 1.0 / `expertMode` 0.75 / else 0.5; `:2901-2923`'s
+    // `Difficulty` maps them to `Difficulty >= 3` / `>= 2`), and
+    // `num4 = Ceiling(statDefense * num3)`.
     let num3 = if difficulty >= 3.0 {
         1.0
     } else if difficulty >= 2.0 {
@@ -389,70 +399,68 @@ pub fn draw_defense_counter(
         0.5
     };
     let num4 = (defense as f32 * num3).ceil() as i32;
-    // `:42112-42147`: num 1 at Expert, 2 at Master+, plus the pulse tint.
+    // `:43252-43272`: num 1 at Expert, 2 at Master+, plus the pulse tint. The
+    // colour stays in XNA byte space: the `Color(...)` ctor casts each channel
+    // to a byte (`:43255`, `:43261`'s `(byte)` green) and `Color * float`
+    // truncates every channel (`:43272`).
     let mut num = 0;
-    let mut color = [0.0f32; 4];
+    let mut color = [0u8; 4]; // `Color.Transparent`
     if difficulty >= 2.0 {
         num = 1;
-        color = [
-            disco[0] as f32 / 255.0,
-            disco[1] as f32 / 255.0,
-            disco[2] as f32 / 255.0,
-            1.0,
-        ];
+        color = [disco[0], disco[1], disco[2], 255]; // `new Color((byte)DiscoR, ..., DiscoB)`
     }
     if difficulty >= 3.0 {
         num = 2;
         let pulse =
             ((global_time % 6.0) / 6.0 * std::f32::consts::TAU).sin() * 0.5 + 0.5;
-        color = [1.0, pulse * 120.0 / 255.0, 0.0, 1.0]; // `:42136`
+        color = [255, (pulse * 120.0) as u8, 0, 255]; // `:43261`
     }
     if difficulty >= 4.0 {
         num = 2;
         let t = ((global_time % 6.0) / 6.0 * std::f32::consts::TAU).sin();
-        color = legendary_defense_tint(t);
+        color = legendary_defense_bytes(t);
     }
     if num == 0 || defense == 0 {
-        color = [0.0; 4]; // `:42143-42146`
+        color = [0; 4]; // `:43268-43271`
     }
     // `color *= Utils.Remap(Clamp(sin(GlobalTimeWrappedHourly % 3 / 3 * 2π), 0, 1), 0, 1, 0.4, 1)`
-    // (`:42147`).
+    // (`:43272`) — XNA `Color * float`, every channel truncated to a byte.
     let phase = ((global_time % 3.0) / 3.0 * std::f32::consts::TAU).sin().clamp(0.0, 1.0);
     let fade = 0.4 + (1.0 - 0.4) * phase;
-    for c in &mut color {
-        *c *= fade;
-    }
+    let color = super::color::mul(color, fade);
+    let color_tint = super::color::tint(color);
     if let Some(rect) = lookups.ui_defense_shield.as_ref() {
         let f = frame(rect, lookups.atlas_size, 3, 2, num, 0);
-        // Origin `rectangle.Size() / 2f`, scale `Main.inventoryScale` (`Main.cs:42150-42151`).
+        // Origin `rectangle.Size() / 2f`, scale `Main.inventoryScale` (`Main.cs:43275-43276`).
         r.push_ui_sprite(
             [pos.x - f.w * 0.5 * scale, pos.y - f.h * 0.5 * scale],
             [f.w * scale, f.h * scale],
             f.uv,
             WHITE,
         );
-        // `:42152-42155`: the tinted second pass while the colour is not
-        // `Color.Transparent`. After `color *= fade` every non-transparent
-        // colour keeps a positive alpha (the legendary pulse's lerped alpha is
-        // at least 204/255 and `fade` is 0.4..=1) and `Color.Transparent` is
-        // all zero, so the alpha test is the C# inequality — a black-but-opaque
-        // tint still draws (the old RGB sum test skipped it).
-        if color[3] > 0.0 {
+        // `:43277-43280`: the tinted second pass while the colour is not
+        // `Color.Transparent`. After the byte `color *= fade` every
+        // non-transparent colour keeps a positive alpha (the legendary pulse's
+        // lerped alpha is at least 204/255 and `fade` is 0.4..=1) and
+        // `Color.Transparent` is all zero, so the alpha test is the C#
+        // inequality — a black-but-opaque tint still draws (the old RGB sum
+        // test skipped it).
+        if color[3] > 0 {
             let f = frame(rect, lookups.atlas_size, 3, 2, num, 1);
             r.push_ui_sprite(
                 [pos.x - f.w * 0.5 * scale, pos.y - f.h * 0.5 * scale],
                 [f.w * scale, f.h * scale],
                 f.uv,
-                color,
+                color_tint,
             );
         }
     }
     // `ChatManager.DrawColorCodedStringWithShadow` (`ChatManager.cs:333`): the text
     // is centred via `position - MeasureString * 0.5 * scale + (0, 2) * scale`
-    // (`Main.cs:42157-42159`), with a 4-direction black shadow at spread 2.
+    // (`Main.cs:43282-43284`), with a 4-direction black shadow at spread 2.
     let text = defense.to_string();
-    // `MeasureString(text)` is the UNSCALED width (`:42157`); the position
-    // multiplies the measured half-width by `Main.inventoryScale` (`:42159`),
+    // `MeasureString(text)` is the UNSCALED width (`:43282`); the position
+    // multiplies the measured half-width by `Main.inventoryScale` (`:43284`),
     // so measure at scale 1 and scale the centre once.
     let tw = hud_text_width(r, lookups, &text, 1.0);
     let tx = pos.x - tw * 0.5 * scale;
@@ -469,10 +477,11 @@ pub fn draw_defense_counter(
         );
     }
     hud_text(r, lookups, tx, ty, scale, WHITE, &text);
-    // `Main.cs:42160-42180`: the hover text. `Utils.CenteredRectangle(vector,
-    // rectangle.Size())` is the UNSCALED `Frame(3, 2)` cell around the shield
-    // origin; `Rectangle.Contains(new Point(Main.mouseX, Main.mouseY))` is
-    // half-open on the far edges and reads the integer pointer.
+    // `Main.cs:43285-43306`: the hover text, gated `!PlayerInput.IgnoreMouseInterface`
+    // (`:43285`). `Utils.CenteredRectangle(vector, rectangle.Size())` is the
+    // UNSCALED `Frame(3, 2)` cell around the shield origin;
+    // `Rectangle.Contains(new Point(Main.mouseX, Main.mouseY))` is half-open on
+    // the far edges and reads the integer pointer.
     let Some(rect) = lookups.ui_defense_shield.as_ref() else {
         return None; // missing sheet: nothing to hover (the C# asset always exists)
     };
@@ -482,12 +491,16 @@ pub fn draw_defense_counter(
     let ry = (pos.y - fh as f32 * 0.5) as i32;
     let mx = mouse.x as i32;
     let my = mouse.y as i32;
-    let inside = mx >= rx && mx < rx + fw && my >= ry && my < ry + fh;
+    let inside = !ignore_mouse_interface
+        && mx >= rx
+        && mx < rx + fw
+        && my >= ry
+        && my < ry + fh;
     if !inside {
         return None;
     }
     // `text + " " + Lang.inter[10] + "\n" + UI.DefenseDamageReduction(num4)`
-    // (`:42163`), then the difficulty line (`:42164-42175`).
+    // (`:43289`), then the difficulty line (`:43290-43301`).
     let mut hover = format!("{text} {}\n", crate::lang::inter(10));
     hover.push_str(&crate::lang::text_args(
         "UI.DefenseDamageReduction",

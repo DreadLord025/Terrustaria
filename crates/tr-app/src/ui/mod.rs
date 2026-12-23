@@ -928,8 +928,11 @@ pub fn draw_hud(
     cursor_state: &cursor::CursorState,
     // `Main.MouseBorderColor` (`Main.cs:66514`) — the thick-cursor ring
     // tint and the `Main.ThickMouse` gate (`Main.cs:2599`), threaded into
-    // the layer-36/38 cursor passes (`cursor::draw_thick_cursor`).
+    // the layer-36/38 cursor passes (`cursor::draw_thick_cursor_smart`).
     mouse_border_color: [u8; 4],
+    // `Main.SmartCursorIsUsed` (`Main.cs:2889`, `:46478-46480`): the
+    // smart-select cursor (`Cursor_1`) and its `Cursors[12]` thick ring.
+    smart_cursor: bool,
     // The RAW `Main.availableRecipe` list (`Recipe.UpdateRecipeList`) and
     // its `_filteredRecipes` narrowing (`NewCraftingUI.UpdateContents`
     // `:596-611`); with no filter tab the two are equal.
@@ -1463,7 +1466,9 @@ pub fn draw_hud(
         // before layer 36's cursor. `IngameFancyUI.Draw` draws the cursor itself
         // after the state (`IngameFancyUI.cs:220-223`, `Main.DrawCursor`), so the
         // early return must not skip the cursor pass. K10-7: unless the caller
-        // owns the later fancy-UI cursor pass.
+        // owns the later fancy-UI cursor pass. The C# fancy-UI draw is the
+        // non-smart `DrawCursor(DrawThickCursor())` (`IngameFancyUI.cs:227`,
+        // `Main.cs:63843`), so the smart arm stays off here.
         if !suppress_cursor {
             cursor::draw_thick_cursor(
                 r,
@@ -2276,7 +2281,7 @@ pub fn draw_hud(
     // cursor block at the HUD tail (after 38/40) is moved here.
     if !suppress_cursor {
         if !cursor::draw_override(r, lookups, cursor_state, mouse_pos, cursor_override) {
-            cursor::draw_thick_cursor(
+            cursor::draw_thick_cursor_smart(
                 r,
                 lookups,
                 cursor_state,
@@ -2284,6 +2289,7 @@ pub fn draw_hud(
                 rainbow_cursor,
                 pulse.global_time,
                 mouse_border_color,
+                smart_cursor,
             );
         }
     }
@@ -3067,7 +3073,7 @@ pub fn draw_hud(
     // one is skipped rather than left under a translucent overlay.
     if !suppress_cursor {
         if !cursor::draw_override(r, lookups, cursor_state, mouse_pos, cursor_override) {
-            cursor::draw_thick_cursor(
+            cursor::draw_thick_cursor_smart(
                 r,
                 lookups,
                 cursor_state,
@@ -3075,6 +3081,7 @@ pub fn draw_hud(
                 rainbow_cursor,
                 pulse.global_time,
                 mouse_border_color,
+                smart_cursor,
             );
         }
     }
