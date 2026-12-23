@@ -30,8 +30,7 @@
 /// (`Main.cs:10310-10354`). The value is the C# `short` verbatim: a
 /// `TextureAssets.GlowMask` index (`Images/Glow_{id}`,
 /// `Initializers/AssetInitializer.cs:657-660`), or the −2 sentinel (tile 129,
-/// `:10334` —
-/// `IndexInRange` fails, the glow block keeps the painted tile texture).
+/// `:10334` — `IndexInRange` fails, the glow block keeps the painted tile texture).
 pub const TILE_GLOW_RECORDS: &[(u16, i16)] = &[
     (350, 94),   // :10310 — MartianConduitPlating
     (390, 130),  // :10311 — LavaLamp

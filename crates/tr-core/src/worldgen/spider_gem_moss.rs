@@ -116,7 +116,7 @@
 //!   loops — the M5-STRUCT-5 draft inverted the clamp edge, nudged ±2.0,
 //!   truncated the budget and painted the inclusive rim.
 //! - the moss pass's arm A runs the C#'s `num2`/`num3` reject ledger
-//!   (`:17640-17686`) and the exclusion scan carries `Main.tileDungeon`;
+//!   (`:17640-17694`) and the exclusion scan carries `Main.tileDungeon`;
 //!   arm F walks the map live column-major over `Main.tileMoss` (627
 //!   included) instead of a row-major snapshot.
 //! - `neonMossBiome`'s remix clamp (`Main.remixWorld`, `:9805-9815`) stays
@@ -225,31 +225,36 @@ fn has_real_wall(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// The live `Main.tileSolid[kind]` reading for the Spider/Gem/Moss passes: the
-/// boot `TILE_SOLID` table plus the pass-local overrides C# pokes before Spider
-/// Caves (`WorldGen.cs:17234-17237` sets 226/162/225/190 false and `:17473`
-/// sets 379 false; 162 restored `:17535` at the Spider Caves tail, 226 `:17828`,
-/// 379 `:17970`, 190 `:19608`, 225 `:18555`). `bubble_solid`: `false` inside
-/// the Spider Caves..Moss window (all five kinds read non-solid there), `true`
-/// outside it (stalac / webs / long-moss / runtime: the boot table stands).
-/// (Approximation: the shared flag keeps 162 in the set through Gem/Moss, where
-/// C# has it restored; the not-the-bees `tileSolid[225] = true` arm
-/// `:17495-17498` is not modelled.)
-fn tile_kind_solid(kind: u16, bubble_solid: bool) -> bool {
-    TILE_SOLID.has(kind) && (bubble_solid || !matches!(kind, 162 | 190 | 225 | 226 | 379))
+/// boot `TILE_SOLID` table plus the live slots the passes poke — `WorldGen.cs`
+/// clears 162/225 at the UndergroundHouses tail (`:17235-17236`), Spider Caves
+/// flips 225 true under `notTheBees` (`:17495-17498`) and at its tail restores
+/// 225 false and 162 true (`:17531-17535`), Piles restores 225 (`:19616`),
+/// LihzahrdTemplePart2/CaveWalls clear 162 (`:17827`/`:17835`) and Larva
+/// restores it (`:21065`). `tile_solid_225`/`tile_solid_162` are the C#
+/// `Main.tileSolid` live slots; 190/226/379 still ride the coarse `bubble_solid`
+/// window (`false` inside Spider Caves..Moss, `true` for stalac/webs/long-moss/
+/// runtime).
+fn tile_kind_solid(world: &World, kind: u16, bubble_solid: bool) -> bool {
+    let table = match kind {
+        162 => world.tile_solid_162,
+        TILE_HIVE => world.tile_solid_225,
+        _ => TILE_SOLID.has(kind),
+    };
+    table && (bubble_solid || !matches!(kind, 190 | 226 | 379))
 }
 
 /// `WorldGen.SolidTile` (`WorldGen.cs:70872-70893`) — a null tile reads solid;
 /// an out-of-range tile reads false (the C#'s `catch`). `bubble_solid` models
 /// the pass-local `Main.tileSolid` window: false from Spider Caves (`:17473`)
 /// until `:17970`, so the bubble tile (and the 162/190/225/226 temple/spider
-/// window kinds) is not solid for the pocket search and the cave-decor spreads,
+/// window kinds 190/226 and the bubble 379 are not solid for the pocket search and the cave-decor spreads,
 /// but is solid again for Stalac/Webs/LongMoss.
 fn solid_tile(world: &World, x: i32, y: i32, bubble_solid: bool) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
     };
     t.active()
-        && tile_kind_solid(t.kind, bubble_solid)
+        && tile_kind_solid(world, t.kind, bubble_solid)
         && !TILE_SOLID_TOP.has(t.kind)
         && !t.half_brick()
         && t.slope() == 0
@@ -267,7 +272,7 @@ fn solid_tile2(world: &World, x: i32, y: i32, bubble_solid: bool) -> bool {
         return false;
     };
     t.active()
-        && tile_kind_solid(t.kind, bubble_solid)
+        && tile_kind_solid(world, t.kind, bubble_solid)
         && ((crate::tiledata::SET_PLATFORMS.has(t.kind) && (t.half_brick() || t.top_slope()))
             || t.slope() == 0)
         && !t.half_brick()
@@ -438,19 +443,27 @@ fn rand_gem(rng: &mut Rng, gem: &[bool; 6]) -> usize {
 /// The W4-c29 witness instruments this draw: the C# ignores the
 /// `hashSet.Add` return (`:3544`), so a re-visited cell redraws here — the
 /// counter is the only way to observe that (the second visit of a stone cell
-/// changes no tile most of the time). Test-only, no production cost.
+/// changes no tile most of the time). Test-only, no production cost: the
+/// counter is thread-local so sibling tests (`gem_cave`/`pass_gem_caves`)
+/// running in parallel cannot inflate another test's measurement window.
 #[cfg(test)]
-static RAND_GEM_TILE_DRAWS: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
+std::thread_local! {
+    static RAND_GEM_TILE_DRAWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 #[cfg(test)]
-fn rand_gem_tile_draws() -> &'static std::sync::atomic::AtomicUsize {
-    &RAND_GEM_TILE_DRAWS
+fn rand_gem_tile_draws() -> usize {
+    RAND_GEM_TILE_DRAWS.with(|c| c.get())
+}
+
+#[cfg(test)]
+fn rand_gem_tile_draws_reset() {
+    RAND_GEM_TILE_DRAWS.with(|c| c.set(0));
 }
 
 fn rand_gem_tile(rng: &mut Rng, gem: &[bool; 6]) -> u16 {
     #[cfg(test)]
-    rand_gem_tile_draws().fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    RAND_GEM_TILE_DRAWS.with(|c| c.set(c.get() + 1));
     if rng.range(0, 20) != 0 {
         return TILE_STONE;
     }
@@ -898,8 +911,8 @@ pub(crate) fn place_unchecked_stalactite(
         && !world.tile(x, y + 1).is_some_and(|t| t.active());
     if hanging {
         let support = world.tile(x, y - 1).map(|t| t.kind).unwrap_or(0);
-        // `Main.tileMoss` (`Main.cs:7007-7047`) — the generated set carries
-        // the rainbow moss 627 (`:7031`) beside the five + neon + lava moss.
+        // `Main.tileMoss` (`Main.cs:7293-7333`) — the generated set carries
+        // the rainbow moss 627 (`Main.cs:7317`) beside the five + neon + lava moss.
         let is_moss = TILE_MOSS.has(support);
         if spiders {
             // `:38769-38785` — the spider stalactite, always two tiles tall.
@@ -953,8 +966,8 @@ pub(crate) fn place_unchecked_stalactite(
             write_stalactite(world, x, y, 162 + variation * 18, 90, (x, y + 1));
             return;
         }
-        // `Main.tileMoss` (`Main.cs:7007-7047`) — the generated set carries
-        // the rainbow moss 627 (`:7031`) beside the five + neon + lava moss.
+        // `Main.tileMoss` (`Main.cs:7293-7333`) — the generated set carries
+        // the rainbow moss 627 (`Main.cs:7317`) beside the five + neon + lava moss.
         let is_moss = TILE_MOSS.has(support);
         // The independent C# `if` arms (`:38514/:38553/:38582/:38611`) —
         // a support kind matches at most one, so the else-chain is
@@ -1814,9 +1827,9 @@ fn spread_moss(world: &mut World, x: i32, y: i32, moss_wall: u16, moss_tile: u16
     }
 }
 
-/// The neon-moss blob scale — `WorldGen.cs:9801-9805`'s
+/// The neon-moss blob scale — `WorldGen.cs:9774-9780`'s
 /// `num3 = maxTilesX / 4200.0` with the for-the-worthy `*= 1.5`. Both the
-/// ellipse radius (`num`, `:9806`) and the step count (`num2`, `:9807`) ride
+/// ellipse radius (`num`, `:9779`) and the step count (`num2`, `:9780`) ride
 /// it, so the for-the-worthy blob is wider and longer. Factored out of the
 /// walker so the multiplier is testable.
 fn neon_moss_scale(world: &World) -> f64 {
@@ -1865,7 +1878,7 @@ fn neon_moss_biome(
     let mut radius = rng.range(60, 80) as f64;
     let mut steps = rng.range(30, 40) as f64;
     // `double num3 = maxTilesX / 4200.0; if (WorldGen.getGoodWorldGen) num3 *=
-    // 1.5;` (`:9801-9805`) — the for-the-worthy neon moss blob is 1.5x wider
+    // 1.5;` (`:9774-9780`) — the for-the-worthy neon moss blob is 1.5x wider
     // and takes 1.5x as many steps (`num`/`num2` are both scaled by `num3`).
     let scale = neon_moss_scale(world);
     radius *= scale;
@@ -2483,7 +2496,7 @@ pub(crate) fn pass_moss(
     // Arm F — the closing spread sweep (`:17781-17820`). W4-c29: the C# walks
     // the map LIVE, column-major (`num20` = x outer, `num21` = y inner), and
     // reads `Main.tileMoss` — the generated `TILE_MOSS` set carries the
-    // rainbow moss 627 (`Main.cs:7031`) beside the five + neon + lava moss.
+    // rainbow moss 627 (`Main.cs:7317`) beside the five + neon + lava moss.
     // The draft snapshotted a ROW-major list without 627: a different visit
     // order (the sweep's conversions feed later cells) and a missed family.
     for x in 0..world.width {
@@ -3507,15 +3520,15 @@ mod tests {
         // The live port path: duplicates processed twice.
         let mut wa = fixture();
         let mut rng_a = Rng(0x6E6);
-        rand_gem_tile_draws().store(0, std::sync::atomic::Ordering::Relaxed);
+        rand_gem_tile_draws_reset();
         spread_gem(&mut wa, &mut rng_a, 306, 125, &gem);
-        let draws_live = rand_gem_tile_draws().load(std::sync::atomic::Ordering::Relaxed);
+        let draws_live = rand_gem_tile_draws();
         // The dedup reference: the first visit only.
         let mut wb = fixture();
         let mut rng_b = Rng(0x6E6);
-        rand_gem_tile_draws().store(0, std::sync::atomic::Ordering::Relaxed);
+        rand_gem_tile_draws_reset();
         spread_gem_dedup_reference(&mut wb, &mut rng_b, 306, 125, &gem);
-        let draws_dedup = rand_gem_tile_draws().load(std::sync::atomic::Ordering::Relaxed);
+        let draws_dedup = rand_gem_tile_draws();
         // The duplicate corner visits MUST burn extra `randGemTile` draws and
         // move the stream past the dedup run; deduplicating the port would
         // collapse the two runs and zero this difference.
@@ -3768,7 +3781,12 @@ mod tests {
             assert!(fy >= band && fy <= band + 36 && fy % 18 == 0,
                 "the direction band frame {fy} (band {band})");
         }
-        // The short world's band is inverted -> the guard no-ops without a draw.
+        // PORT-ONLY DEVIATION (the pass's sub-vanilla guard): on this synthetic
+        // 600-tall world the band is inverted (rockLayer 330 vs
+        // maxTilesY - 300 = 300). The C# `genRand.Next(330, 300)`
+        // (WorldGen.cs:20899) throws ArgumentOutOfRangeException on the first
+        // iteration; the port's guard instead no-ops the whole pass without a
+        // draw. This asserts the deviation, not C# parity.
         let mut short = flat_world(2000, 600, 60);
         assert_eq!(short.rock_layer as i32, 330);
         let (short_surface, short_rock) = (short.world_surface, short.rock_layer);

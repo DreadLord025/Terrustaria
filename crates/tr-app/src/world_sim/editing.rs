@@ -4643,10 +4643,9 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         if held.count > 0 && (is_wiring || is_mining) {
             // `Player.cs:47245` (wiring) passes `tileBoost + blockRange`;
             // `Player.cs:46069-46098` → `IsTargetTileInItemRange` passes
-            // `tileBoost` ONLY. The C# mining latch also clears under
-            // `if (noBuilding) flag = false` (`:46073-46075`) — the port has
-            // no `noBuilding` state yet (DD2Event.Ongoing is unported); add
-            // that gate when the state lands.
+            // `tileBoost` ONLY, and the mining latch clears under
+            // `if (noBuilding) flag = false` (`:46073-46075`, the DD2 arena
+            // block) — the wiring latch carries no noBuilding term.
             let tile_boost = crate::registry::get(tool_kind).map_or(0, |d| d.tile_boost);
             let block_range = app.player.as_ref().map_or(0, |p| p.block_range);
             let (rx, ry) = mining_tile_range(app);
@@ -4654,6 +4653,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
                 (is_wiring
                     && tile_in_reach_rect(p, tx, ty, rx, ry, tile_boost + block_range))
                     || (is_mining
+                        && !p.no_building
                         && tile_in_reach_rect(p, tx, ty, rx, ry, tile_boost))
             });
             if in_reach {
@@ -11348,13 +11348,18 @@ fn item_use_arms(
         if !held_wall {
             extracted_secs = crate::world_sim::extract::use_extractinator(app, tx, ty, world_pos);
         }
+        // `Player.cs:39983` — `if (!noBuilding)` wraps `PlaceThing_Tiles` and
+        // `PlaceThing_Walls` (the DD2 arena block); the extractinator, wiring
+        // and lock-chest arms are not under it. A skipped route is a refused
+        // place (`used = false`), the same as a blocked cell.
+        let no_building = app.player.as_ref().is_some_and(|p| p.no_building);
         let used = if extracted_secs.is_some() {
             true
         } else if held_wall {
             // `PlaceThing_Walls` (`Player.cs:39990-40024`): the replacement
             // arm, the plain place and the fill-empty-space tail — the route
             // owns the success re-read and the stack consumption.
-            place_wall_route(app, tx, ty)
+            !no_building && place_wall_route(app, tx, ty)
         } else if wiring::is_wiring_tool(held.kind) {
             // c25066 — `Player.ItemCheck_UseWiringTools` (`Player.cs:47243-
             // 47412`) runs AFTER the generic use start (`:43143-43194`):
@@ -11372,9 +11377,10 @@ fn item_use_arms(
                 }
                 false
             }
-        } else if !held_weapon
-            || kites::is_kite(held.kind)
-            || registry::place_tile(held.kind).is_some()
+        } else if !no_building
+            && (!held_weapon
+                || kites::is_kite(held.kind)
+                || registry::place_tile(held.kind).is_some())
         {
             // `Player.PlaceThing` (`Player.cs:39976+`): the tile-placement
             // route. W4-d16: the kite items take the RMB anchor placement
@@ -11384,7 +11390,7 @@ fn item_use_arms(
                 // `PlaceThing_Tiles`' replacement head (`Player.cs:39728-
                 // 39731`): the block-swap answers BEFORE the normal place
                 // when `TileReplacementEnabled` (`builderAccStatus[10] ==
-                // 0`, `:3373` — the port's toggle defaults ON like
+                // 0`, `:3360` — the port's toggle defaults ON like
                 // vanilla's, no UI yet).
                 let swap_enabled = app
                     .player
@@ -13962,7 +13968,13 @@ pub(crate) fn replicated_break(
     // stream/pool (no dust spawned, no `Main.rand` draw), the client spawns
     // through the bare global stream.
     {
-        if let Some(t) = &old_tile {
+        // `WorldGen.cs:64284-64319`: a STOCKED item frame 395 / dead-cells jar
+        // 698 / weapons rack 471 / food platter 520 drops its item and RETURNS
+        // before the dust loop; skip the burst for those (c2482).
+        if let Some(t) = old_tile
+            .as_ref()
+            .filter(|t| !crate::app::net_apply::slope_pound_te_returns(&app.world, t, tx, ty))
+        {
             let ctx = app.spawn_ctx();
             let mut gen_rng = app.world.frame_rng.clone();
             if spawn_drops {
@@ -14589,13 +14601,17 @@ pub(crate) fn drain_pot_spawns(app: &mut App, ctx: &DropCtx) {
 /// Plays the `Check*`-tail cues of one core `TileKill` record on `key`'s
 /// stream (`TileKill::check_sounds` / `check_cues`, the same loops as
 /// `break_tile_inner`).
-fn drain_kill_check_cues(app: &mut App, kill: &edit::TileKill, key: crate::app::RngKey) {
+fn drain_kill_check_cues(
+    app: &mut App,
+    kill: &edit::TileKill,
+    key: Option<crate::app::RngKey>,
+) {
     for &(id, style, sx, sy) in &kill.check_sounds {
         app.audio.play_kill_cue(
             (id, style),
             sx as f32 * TILE_PX,
             sy as f32 * TILE_PX,
-            app.rngs.stream(key),
+            edit_kill_rng(&mut app.rngs, key),
         );
     }
     for &(id, style, cx, cy) in &kill.check_cues {
@@ -14603,7 +14619,7 @@ fn drain_kill_check_cues(app: &mut App, kill: &edit::TileKill, key: crate::app::
             (id, style),
             cx as f32 * TILE_PX,
             cy as f32 * TILE_PX,
-            app.rngs.stream(key),
+            edit_kill_rng(&mut app.rngs, key),
         );
     }
     // `CheckPot`'s break sound (`WorldGen.cs:57412-57423`) and its `Main.rand`
@@ -14614,7 +14630,7 @@ fn drain_kill_check_cues(app: &mut App, kill: &edit::TileKill, key: crate::app::
             (edit::pot_break_sound(event.style), 1),
             event.x as f32 * TILE_PX,
             event.y as f32 * TILE_PX,
-            app.rngs.stream(key),
+            edit_kill_rng(&mut app.rngs, key),
         );
     }
 }
@@ -14693,14 +14709,14 @@ fn drain_super_spawns(app: &mut App, kill: &edit::TileKill, key: Option<crate::a
 /// (c2711). The hit-cell
 /// `KillTile_PlaySounds` / dust loop (c24269) rides `resolve_edit_kills_on_stream`
 /// from `TileKill::hit_cells` (the pre-kill tile the core snapshotted).
-fn drain_kill_side_effects(app: &mut App, kill: &edit::TileKill, key: crate::app::RngKey) {
+fn drain_kill_side_effects(app: &mut App, kill: &edit::TileKill, key: Option<crate::app::RngKey>) {
     // c27582 — the tombstone 85 ghost requests (`WorldGen.cs:44173-44180`).
     for &(gx, gy) in &kill.ghost_summons {
-        tombstone_ghost_summon(app, gx, gy, Some(key));
+        tombstone_ghost_summon(app, gx, gy, key);
     }
     // `CheckSuper`'s 444 projectile-655 / 485 NPC-582 spawns
     // (`WorldGen.cs:48831-48850`).
-    drain_super_spawns(app, kill, Some(key));
+    drain_super_spawns(app, kill, key);
     // `WorldGen.cs:50370-50373` — a broken 488 calls
     // `mysticLogsEvent.FallenLogDestroyed()` (overworld log rescan, c27673).
     if kill.pile_events.iter().any(|p| p.kind == 488) {
@@ -14725,7 +14741,7 @@ fn drain_kill_side_effects(app: &mut App, kill: &edit::TileKill, key: crate::app
     }
     // c27563-c27566 — `TELogicSensor.Kill` (`TELogicSensor.cs:338-379`, via
     // `WorldGen.cs:64498-64501`) runs BEFORE the `419` poke (`:64538`).
-    drain_sensor_pulses(app, &kill, Some(key));
+    drain_sensor_pulses(app, &kill, key);
     for &(gx, gy) in &kill.poke_gates {
         app.wiring.poke_logic_gate(&mut app.world, gx, gy);
         app.world_key = None;
@@ -14734,7 +14750,7 @@ fn drain_kill_side_effects(app: &mut App, kill: &edit::TileKill, key: crate::app
     // 82856`) in `SquareTileFrame` visit order, on the resolver's stream.
     for &(lx, ly) in &kill.liquid_wakes {
         app.liquids
-            .add_water(&mut app.world, app.rngs.stream(key), lx, ly);
+            .add_water(&mut app.world, edit_kill_rng(&mut app.rngs, key), lx, ly);
     }
     if kill.survived {
         return;
@@ -14759,14 +14775,14 @@ fn drain_kill_side_effects(app: &mut App, kill: &edit::TileKill, key: crate::app
             drop.x,
             drop.y,
             &mut app.gore,
-            app.rngs.stream(key),
+            edit_kill_rng(&mut app.rngs, key),
             &app.world,
             &roster,
             false,
         )
         .is_some()
         {
-            crate::world_sim::npcs::spawn_queen_bee_on_player(app, Some(key));
+            crate::world_sim::npcs::spawn_queen_bee_on_player(app, key);
         }
     }
     // `CheckJunglePlant`'s 238 arm (`WorldGen.cs:48473-48492`, `:48412`): a
@@ -14774,7 +14790,20 @@ fn drain_kill_side_effects(app: &mut App, kill: &edit::TileKill, key: crate::app
     // growth/placement `KillTile` runs the same TileFrame → CheckJunglePlant
     // chain as the player break, c24270).
     for summon in &kill.bulb_summons {
-        bulb_summon_plantera(app, summon.x, summon.y, Some(key));
+        bulb_summon_plantera(app, summon.x, summon.y, key);
+    }
+}
+
+/// The `Main.rand` stream for the edit-kill resolvers: `Some(key)` = the
+/// `SwapRandom` key of the stage that owns the inline `KillTile`, `None` = the
+/// bare global stream (the net reader runs outside every swap, c2496).
+fn edit_kill_rng(
+    rngs: &mut crate::app::NamedRngs,
+    key: Option<crate::app::RngKey>,
+) -> &mut tr_core::UnifiedRandom {
+    match key {
+        Some(key) => rngs.stream(key),
+        None => rngs.global(),
     }
 }
 
@@ -35208,7 +35237,7 @@ pub(crate) fn use_artisan_loaf(app: &mut App) -> bool {
 /// Peddler's Satchel 5343 — `ApplyItemTime` + the once-ever WORLD flag
 /// (`NPC.peddlersSatchelWasUsed`, `NPC.cs:6343`) + the
 /// `Misc.PeddlersSatchelUsed` world text. The consumer is
-/// `Chest.SetupTravelShop`'s +1 stock slot (`Chest.cs:1303-1306`,
+/// `Chest.SetupTravelShop`'s +1 stock slot (`Chest.cs:1299-1302`,
 /// `shop::setup_travel_shop`). The netMode!=0 `SendData(61, ..., -18)`
 /// sync has no port message. Same consumable-tail fold as the books.
 pub(crate) fn use_peddlers_satchel(app: &mut App) -> bool {
@@ -38797,7 +38826,7 @@ mod use_loop_tests {
 }
 
 /// S1-P-i26 — the sentry-summon USE path's integration witnesses: the two
-/// `ItemCheck_Shoot` sentry arms (`Player.cs:48751-48774` / `:49057-49094`)
+/// `ItemCheck_Shoot` sentry arms (`Player.cs:48751-48774` / `:49659-49696`)
 /// fire through `update_editing` at the cursor/tile spot with the C# payload,
 /// and the `UpdatePlayers` stream's draw count stays 1:1 (the sentry arms
 /// make no crit draw). WRITTEN NOT RUN (code-only mode).
@@ -38846,7 +38875,7 @@ mod sentry_use_tests {
         app.mine_prev_down = false;
         // The press edge: the sentry staves are NOT autoReuse, so the fire
         // gate reads `app.mine_released`
-        // (`Player.cs:42733` `controlUseItem && releaseUseItem`). The previous
+        // (`Player.cs:43143` `controlUseItem && releaseUseItem`). The previous
         // frame the button was released (`mine_released = true`,
         // `mine_prev_down = false`); this frame it is pressed. Without the
         // released latch the fire block never runs for a non-autoReuse staff.
@@ -38873,7 +38902,7 @@ mod sentry_use_tests {
     /// The Frost Hydra staff (1572 → 308) drops the sentry at the landing spot
     /// (`PickSentryLandingSpot`: one row above the floor, `spawnY = 4760`),
     /// velocity `(0, 15)`, `ai0 = 60`, and the UNSCALED item damage rides
-    /// `originalDamage` (`:48209`).
+    /// `originalDamage` (`:48771`).
     #[test]
     fn the_frost_hydra_staff_drops_the_sentry_at_the_landing_spot() {
         let mut app = sentry_app(1572);
@@ -38974,8 +39003,10 @@ mod sentry_use_tests {
     /// `damage * multiplier + 5E-06f` ONCE; the sentry arms pass that int
     /// `Damage` to `NewProjectile` (`:48770` / `:49691`), so no second
     /// `+5e-6` cast may be added to `raw`. The multipliers below land `raw`
-    /// one f32 ulp below 64 / 16: the old `(raw + 5e-6) as i32` rounded up
-    /// to 64 / 16, the C# truncation gives 63 / 15.
+    /// 2 / 6 f32 ulp below 64 / 16 (not one): the first truncates to 63, and
+    /// the 24-damage case (24 * 0.6666666269302368 = 15.999999046) truncates
+    /// to 16 only because the `+5E-06f` epsilon rides the cast (15 without
+    /// it) - so a dropped epsilon fails here.
     #[test]
     fn c2691_sentry_damage_truncates_once() {
         // The placeable-sentry arm (1572, damage 100): 100 * 0.639999926...
@@ -38990,10 +39021,10 @@ mod sentry_use_tests {
             .find(|p| p.active && p.kind == 308)
             .expect("the Frost Hydra spawned");
         assert_eq!(s.damage, 63, "raw as i32 (no second +5e-6)");
-        // The DD2 arm (3832, damage 24): 24 * 0.666666448... + 5e-6 =
-        // 15.999999046... -> 15.
+        // The DD2 arm (3832, damage 24): 24 * 0.6666666269302368 =
+        // 15.999999046... ; + 5e-6 = 16.000004 -> 16 (15 without the epsilon).
         let mut app = sentry_app(3832);
-        app.player.as_mut().unwrap().minion_damage = 0.6666664481163025;
+        app.player.as_mut().unwrap().minion_damage = 0.6666666269302368;
         app.world.dd2_downed_t1 = true;
         app.inventory[1] = ItemSlot {
             kind: 3822,
@@ -39008,7 +39039,7 @@ mod sentry_use_tests {
             .iter()
             .find(|p| p.active && p.kind == 691)
             .expect("the trap spawned");
-        assert_eq!(s.damage, 15, "raw as i32 (no second +5e-6)");
+        assert_eq!(s.damage, 16, "the +5e-6 epsilon rounds 15.999999 to 16");
     }
 
     /// The RNG witness: the sentry use draws NO crit on the `UpdatePlayers`
@@ -39072,7 +39103,7 @@ mod sentry_use_tests {
         );
         assert_eq!(app.inventory[1].count, 10, "no crystals paid");
         // A downed tier opens the gate. The staff is not autoReuse — the C#
-        // needs the release edge for a second use (`Player.cs:42733`), so the
+        // needs the release edge for a second use (`Player.cs:43143`), so the
         // witness releases and re-presses between the two fires.
         app.world.dd2_downed_t1 = true;
         app.mine_down = false;
@@ -39226,10 +39257,10 @@ mod moon_item_tests {
                 app.world.total_invasion_points
             ),
             (1, 0.0, 0.0),
-            "Main.cs:10979-10996's single-player resets"
+            "Main.cs:11282-11298's single-player resets"
         );
         assert_eq!(app.inventory[app.selected].count, 0, "the use paid one");
-        // `ApplyItemTime` (`Player.cs:43976` → `SetItemTime(useTime)`,
+        // `ApplyItemTime` (`Player.cs:44405` → `SetItemTime(useTime)`,
         // `:4404-4407`) re-arms the ACTION cadence — `itemTime`, not the
         // animation: the C# gate is `ItemTimeIsZero && itemAnimation > 0`,
         // the swing itself is untouched. The medallion's useTime is 45
@@ -39308,7 +39339,7 @@ mod moon_item_tests {
         assert!(!use_naughty_present(&mut app));
     }
 
-    /// W4-g43 doc-sweep — the Solar Tablet 2767 (`Player.cs:43988-44008`):
+    /// W4-g43 doc-sweep — the Solar Tablet 2767 (`Player.cs:44417-44437`):
     /// by day, hardmode, no eclipse up: the use pays one, arms `Main.eclipse`
     /// and re-arms the action cadence (`ApplyItemTime`, useTime 45 —
     /// `Item.cs`'s 2767 row). No boss spawns — the eclipse flag alone.
@@ -39318,7 +39349,7 @@ mod moon_item_tests {
         app.world.day_time = true;
         app.world.hard_mode = true;
         assert!(use_solar_tablet(&mut app));
-        assert!(app.world.eclipse, "Main.eclipse = true (:43994)");
+        assert!(app.world.eclipse, "Main.eclipse = true (:44423)");
         assert_eq!(app.inventory[app.selected].count, 0, "the use paid one");
         assert!(
             (app.item_time - 45.0 / 60.0).abs() < 1e-6,
@@ -39331,8 +39362,8 @@ mod moon_item_tests {
         );
     }
 
-    /// W4-g43 — the tablet's refusals are free (`:43988`'s day/eclipse gates
-    /// + `:52269-52272`'s hardmode USE-START gate): night, a running eclipse
+    /// W4-g43 - the tablet's refusals are free (`:44417`'s day/eclipse gates
+    /// + `:52930-52933`'s hardmode USE-START gate): night, a running eclipse
     /// or pre-hardmode each leave the stack intact and the flag untouched.
     #[test]
     fn the_solar_tablet_refuses_at_night_over_an_eclipse_or_pre_hardmode() {
@@ -39349,7 +39380,7 @@ mod moon_item_tests {
         app.world.eclipse = true;
         assert!(!use_solar_tablet(&mut app));
         assert_eq!(app.inventory[app.selected].count, 1);
-        // Pre-hardmode refuses (`:52269`'s `!Main.hardMode`).
+        // Pre-hardmode refuses (`:52930`'s `!Main.hardMode`).
         let mut app = night_app(2767);
         app.world.day_time = true;
         assert!(!use_solar_tablet(&mut app));
@@ -39413,7 +39444,7 @@ mod item_mechanics {
 
     /// [`flat_app`] on a FULL-HEIGHT world: the biome place-style arms read
     /// `position.Y > (Main.maxTilesY - 200) * 16` for the underworld
-    /// (`Player.cs:40252`/`:40368`), which the 40-tall `flat_world` inverts
+    /// (`Player.cs:40649`/`:40765`), which the 40-tall `flat_world` inverts
     /// (every y clears a negative line). The floor stays at row 20, so the
     /// snow/jungle arms are the ones under test.
     fn tall_flat_app() -> App {
@@ -39469,8 +39500,8 @@ mod item_mechanics {
     }
 
     /// t1 — `WorldGen.KillTile_GetItemDrops`'s dirt arm
-    /// (`WorldGen.cs:64057-64062`: `case 0/case 2/… → dropItem = 2`) and the
-    /// `KillTile_DropItems` spawn (`WorldGen.cs:63947-63958`): breaking a dirt
+    /// (`WorldGen.cs:64656-64663`: `case 0/case 2/… → dropItem = 2`) and the
+    /// `KillTile_DropItems` spawn (`WorldGen.cs:64577-64588`): breaking a dirt
     /// tile leaves one Dirt Block drop at the tile (`x*16, y*16, 16, 16`).
     #[test]
     fn breaking_dirt_drops_dirt_item() {
@@ -39486,19 +39517,19 @@ mod item_mechanics {
     }
 
     /// t2 — `Player.GetItem_FillIntoOccupiedSlot`
-    /// (`Player.cs:39493-39518`): a partial fill stops at `maxStack`; the
-    /// leftover rides the empty-slot passes (`:39365-39394`) and only a
+    /// (`Player.cs:39875-39914`): a partial fill stops at `maxStack`; the
+    /// leftover rides the empty-slot passes (`:39754-39762`) and only a
     /// grid with NO room keeps it in the world (`PickupItem`,
-    /// `Player.cs:35103`: `itemToPickUp.ReplaceWith(item)`).
+    /// `Player.cs:35440`: `itemToPickUp.ReplaceWith(item)`).
     #[test]
     fn pickup_merges_to_maxstack() {
-        // `Item.CommonMaxStack = 9999` (`Item.cs:49966`) is what `SetDefaults`
-        // stamps on every row (`Item.cs:49017`), so stone and dirt both cap
+        // `Item.CommonMaxStack = 9999` (`Item.cs:82`) is what `SetDefaults`
+        // stamps on every row (`Item.cs:41207`), so stone and dirt both cap
         // there.
         const MAX: u32 = 9999;
         assert_eq!(registry::max_stack(3), MAX, "Item.CommonMaxStack");
         // Case 1: the merge fills slot 0 to the cap, the remainder 7 lands
-        // in the next empty HOTBAR slot (the usable-kind arm `:39365`).
+        // in the next empty HOTBAR slot (the usable-kind arm `:39754`).
         let mut app = pickup_app();
         app.inventory[0] = slot(3, MAX - 3);
         let pc = app.player.as_ref().unwrap().center();
@@ -39532,11 +39563,7 @@ mod item_mechanics {
         );
     }
 
-    /// t3 — `Player.PlaceThing` (`Player.cs:39580`) through the item route:
-    /// the torch item (8) resolves `createTile = 4` (`Item.cs:33745-33754`'s
-    /// `placeStyle`/`createTile` pair) and `place_item_and_consume` spends one
-    /// from the held stack.
-    /// B5-19 — `PlaceIt_SpinChairs`/`SpinTraps` (`Player.cs:40850-40879`):
+    /// B5-19 - `PlaceIt_SpinChairs`/`SpinTraps` (`Player.cs:41249-41278`):
     /// a chair (15) and a dart trap (137) facing right get `frameX += 18`
     /// (a right-facing chair ends at 18+18 = 36); facing left is untouched.
     /// WRITTEN NOT RUN (code-only).
@@ -39578,9 +39605,9 @@ mod item_mechanics {
         assert_eq!(app.world.tile(15, 19).unwrap().frame_x, 36, "trap spun");
     }
 
-    /// t3 — `Player.PlaceThing` (`Player.cs:39580`) through the item route:
-    /// the torch item (8) resolves `createTile = 4` (`Item.cs:33745-33754`'s
-    /// `placeStyle`/`createTile` pair) and `place_item_and_consume` spends one
+    /// t3 - `Player.PlaceThing` (`Player.cs:39970`) through the item route:
+    /// the torch item (8) resolves `createTile = 4` (`Item.cs:1469-1481`'s
+    /// `useStyle`/`createTile` pair) and `place_item_and_consume` spends one
     /// from the held stack.
     #[test]
     fn placing_torch_consumes_item_and_spawns_tile() {        // Pins: `ItemID.Torch` = 8, `TileID.Torch` = 4.
@@ -39588,7 +39615,7 @@ mod item_mechanics {
         let mut app = flat_app();
         app.inventory[app.selected] = slot(8, 5);
         // Away from the player's own box — `can_place` refuses the cells the
-        // player's 20x42 body covers (`Player.cs:41427`'s
+        // player's 20x42 body covers (`Player.cs:41826`'s
         // `BlockPlacementIfOverPlayers` stand-in).
         assert!(use_tile_item(&mut app, 15, 19), "the placement succeeds");
         let t = *app.world.tile(15, 19).unwrap();
@@ -39990,7 +40017,7 @@ mod item_mechanics {
     // holding LMB drained the whole stack and re-armed buff 21 forever. The
     // fix gates the consumable arms on the `Player.cs:42733` press edge
     // (`controlUseItem && releaseUseItem && itemAnimation == 0`) and routes
-    // the drink through `potions::use_potion_item` (the `:52217` sickness
+    // the drink through `potions::use_potion_item` (the `:52878` sickness
     // gate reads `potionDelay`, not the buff slot).
 
     pub(super) const DRINK_SCREEN: Vec2 = Vec2::new(1280.0, 720.0);
@@ -40720,7 +40747,7 @@ mod s1_p_i08_throw_tests {
         // c2751 control — prove the re-press actually REACHED use_potion_item:
         // clear the sickness clock (`potionDelay = 0`) and repeat the exact
         // same release + re-press; the drink now lands (count 3, healed above
-        // 50), so the refusal above is the `:52217`/`:52878` gate and not a
+        // 50), so the refusal above is the `:52878` gate and not a
         // missed press edge.
         app.mine_down = false;
         update_editing(&mut app, 1.0 / 60.0, DRINK_SCREEN);
@@ -40785,7 +40812,8 @@ mod s1_p_i08_throw_tests {
     /// The rapier trio spawns its stab AT the rotated mount anchor (no
     /// `+dir*10`), with `ai1 = shootSpeed / speed` = the inverted
     /// melee-speed multiplier (1 at the stock speed). The Iron Shortsword
-    /// 6 (shoot 940) keeps the generic tail: no jitter, ai1 = 0.
+    /// 6 (shoot 940) keeps the generic tail: no jitter, ai1 = 0, and it
+    /// spawns box-centred on the player centre (no +10 px lead).
     #[test]
     fn w4_d17_the_rapier_launch_spawns_at_the_anchor_with_the_speed_ratio() {
         for (item, name, stab) in [
@@ -40988,7 +41016,9 @@ mod s1_p_i08_throw_tests {
     /// <= 0` → ×1.5 damage (the float multiply truncates), ×1.25
     /// knockback, velocity `(dir, 0)`, and the counter adds
     /// `itemAnimation · 3` — the LIVE 31 at `ItemCheck_Shoot` (max 32,
-    /// decremented once in the same tick).
+    /// decremented once in the same tick). The non-empowered launch
+    /// (`flag11 == false`, counter > 0) keeps the raw damage and
+    /// knockback, launches with velocity `(dir, 1)` and adds nothing.
     /// BATCH-D: the 1126 slash row landed with d19 - the spawn is LIVE
     /// (the counter write + the launch decision unchanged). The per-tick drain
     /// (`:43240-43243`) decrements while positive.
@@ -41019,15 +41049,49 @@ mod s1_p_i08_throw_tests {
             app.player.as_ref().unwrap().chlorophyte_blade_counter, 93,
             "itemAnimation(31) * 3 (:49509)"
         );
-        // The next tick drains one (:43240-43243).
+        let first_slot = app
+            .projectiles
+            .slots()
+            .iter()
+            .position(|p| p.active && p.kind == 1126)
+            .expect("the empowered 1126 slash spawns");
+        let (first_damage, first_kb) = {
+            let p = &app.projectiles.slots()[first_slot];
+            (p.damage, p.knock_back)
+        };
+        // The next tick drains one (:43240-43243); counter 92 > 0 so the shot
+        // takes the non-empowered arm (`flag11 = false`, `:49500-49510`):
+        // plain damage/knockback, velocity `(dir, 1)` and no counter add.
         fire_once(&mut app);
         assert_eq!(app.player.as_ref().unwrap().chlorophyte_blade_counter, 92);
+        let second = app
+            .projectiles
+            .slots()
+            .iter()
+            .enumerate()
+            .find(|(i, p)| *i != first_slot && p.active && p.kind == 1126)
+            .map(|(_, p)| p)
+            .expect("the non-empowered 1126 slash spawns");
+        assert_eq!(
+            second.vel,
+            Vec2::new(1.0, 1.0),
+            "flag11=false: velocity (dir, 1), not (dir, 0)"
+        );
+        assert_eq!(
+            ((second.damage as f32) * 1.5) as i32,
+            first_damage,
+            "the empowered shot is the ×1.5 truncation of the plain damage"
+        );
+        assert!(
+            (second.knock_back * 1.25 - first_kb).abs() < 1e-4,
+            "the empowered shot is the ×1.25 knockback of the plain kb"
+        );
         // BATCH-D: the 1126 row merged (d19) - the empowered slash now
         // spawns through the row-gated seam (the s5 contract: the 190
         // arm's drain_claymore_spores children feed on it).
         assert!(
-            app.projectiles.slots().iter().any(|p| p.active && p.kind == 1126),
-            "the 1126 row merged - the empowered slash spawns"
+            app.projectiles.slots().iter().filter(|p| p.active && p.kind == 1126).count() >= 2,
+            "the 1126 row merged - the empowered and plain slashes both spawn"
         );
     }
 
@@ -41982,7 +42046,7 @@ mod wall_placement_tests {
         );
     }
 
-    /// `PlaceThing_Walls_FillEmptySpace` (`Player.cs:39636-39715`): the fill
+    /// `PlaceThing_Walls_FillEmptySpace` (`Player.cs:40026-40105`): the fill
     /// only closes a neighbour hole whose four sides ALL carry the same wall.
     /// A plus-shape around the target leaves every plus cell with an open
     /// outer side, so only the main placement lands (one item).
@@ -42101,7 +42165,7 @@ mod wall_placement_tests {
     /// W4-g21 batch 5 host 72 — `TileReplacementEnabled`
     /// (`Player.cs:3360`, `builderAccStatus[10] == 0`) gates
     /// `PlaceThing_TryReplacingWalls` (`:40210-40223`): with the toggle OFF
-    /// (the `DrawBlockReplacementIcon` click, `Main.cs:42545`) the occupied
+    /// (the `DrawBlockReplacementIcon` click, `Main.cs:43675-43678`) the occupied
     /// cell refuses the placement — no conversion, no item consumed; the
     /// default ON converts exactly like the i33 witness above. WRITTEN NOT
     /// RUN (code-only).
@@ -42112,7 +42176,7 @@ mod wall_placement_tests {
         set_wall(&mut w, 10, 10, 2); // unsafe dirt wall
         let mut app = wall_app(w, 10, 10);
         hold_wall(&mut app, 93, 5); // Wood Wall → 4
-        // Toggle OFF: `builderAccStatus[10] = 1` (`Main.cs:42545`).
+        // Toggle OFF: `builderAccStatus[10] = 1` (`Main.cs:43678`).
         app.player.as_mut().unwrap().builder_acc_status[10] = 1;
         app.mine_down = true;
         app.mine_prev_down = false;

@@ -130,7 +130,7 @@ pub(crate) struct VineSegment {
 pub(crate) fn vine_strip_segments(
     world: &World,
     wind: &Wind,
-    vine_counter: f32,
+    vine_counter: f64,
     x: i32,
     start_y: i32,
     // W4-g78: `_shouldShowInvisibleBlocks` (`TileDrawing.cs:384`) — the
@@ -244,7 +244,7 @@ pub(crate) fn draw_vines(
     style: &LightStyle,
     anim_time: f32,
     wind: &Wind,
-    vine_counter: f32,
+    vine_counter: f64,
     roots: &[(i32, i32)],
     // W4-g78: `_shouldShowInvisibleBlocks` (`TileDrawing.cs:384`).
     show_invisible_blocks: bool,
@@ -509,7 +509,7 @@ pub(crate) struct RisingVineSegment {
 pub(crate) fn rising_vine_strip_segments(
     world: &World,
     wind: &Wind,
-    vine_counter: f32,
+    vine_counter: f64,
     x: i32,
     start_y: i32,
     show_invisible: bool,
@@ -636,7 +636,7 @@ pub(crate) fn draw_reverse_vines(
     style: &LightStyle,
     anim_time: f32,
     wind: &Wind,
-    vine_counter: f32,
+    vine_counter: f64,
     roots: &[(i32, i32)],
     show_invisible: bool,
 ) -> u32 {

@@ -661,7 +661,7 @@ mod projectile_ai_chain;
 // W4-d2 — the aiStyle-17 tombstones (43/201-205/527-531): the grounded
 // friction/spin/gravity, the FTW dead-roll disarm, the local-owner
 // tile-85 placement (CanPlace/Place + the Sign epitaph + Kill) and the
-// ×−0.75/×−0.7 bounce (`Projectile.cs:25316-25366` + `:19310-19320`).
+// ×−0.75/×−0.7 bounce (`Projectile.cs:25575-25625` + `:19329-19339`).
 // The death spawn (DropTombstone's launch draws) is wired in death.rs.
 // Code-only mode.
 mod projectile_ai_tombstone;

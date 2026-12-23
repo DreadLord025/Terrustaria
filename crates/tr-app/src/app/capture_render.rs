@@ -52,7 +52,12 @@ pub(crate) struct CaptureWorld<'a> {
     /// `Main.essScale` (the world-drop `ItemSlot.GetItemLight` pulse arms,
     /// G1-5).
     pub ess_scale: f32,
-    pub style: &'a LightStyle,
+    /// `Lighting.Mode`'s `LightStyle` snapshot. `&mut` so the `Background`
+    /// layer can write the post-`DrawBackground` `Lighting.GlobalBrightness`
+    /// ramp (`Main.cs:54305`/`:54312`) that the later wall/tile/entity/water
+    /// passes read (`DrawCapture`: `:58537` then `:58540+`); the live frame's
+    /// counterpart is `frame/draw.rs`'s `style.brightness` override.
+    pub style: &'a mut LightStyle,
     pub entity_lights: &'a crate::entity_lights::EntityLights,
     pub anim_time: f32,
     /// `Main.timeForVisualEffects` (`Main.cs:1280`, `:17437-17440`): the
@@ -66,10 +71,10 @@ pub(crate) struct CaptureWorld<'a> {
     pub game_zoom: f32,
     pub waterfall: &'a mut tr_core::waterfall::WaterfallManager,
     pub wind: &'a tr_core::wind::Wind,
-    pub grass_wind_counter: f32,
-    pub tree_wind_counter: f32,
-    pub sunflower_wind_counter: f32,
-    pub vine_wind_counter: f32,
+    pub grass_wind_counter: f64,
+    pub tree_wind_counter: f64,
+    pub sunflower_wind_counter: f64,
+    pub vine_wind_counter: f64,
     pub wiring: &'a tr_core::wiring::Wiring,
     pub party_is_up: bool,
     pub tile_anim: &'a tr_core::drawdata_anim::TileAnimator,
@@ -1583,6 +1588,10 @@ fn render_capture_layer(
                     // `offScreenRange` (the 2048 chunk family's pad is 0).
                     0.0,
                 );
+                // `Main.cs:54305`/`:54312` (through `DrawBackground`, `:58537`):
+                // the pass leaves `Lighting.GlobalBrightness = 1.2 - 0.2*value`
+                // for the wall/tile/entity/water passes after it (`:58540+`).
+                cw.style.brightness = crate::render::bg::post_bg_global_brightness();
                 renderer.render_back(gpu, view, layer_cam.to_array(), 1.0, cw.anim_time, None);
                 renderer.restore_back(parked);
             }

@@ -178,9 +178,10 @@ pub(crate) fn step(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i3
 /// W4-g63 — the full step with the caller's `UpdateProjectiles` stream +
 /// the live dust pool: the 41/282 per-tick dusts (`:56432-56438` /
 /// `:55952-55960`) and the 120's gravity-arm trail (`:58215-58217`) are
-/// RE-ARMED at their C# statement positions; F2-S1 W5 adds the
-/// `AI_001_Features` PhoenixQuivered dust gate (`:54945-54951`) at the
-/// head. F486 c2340 adds the 225 1/2 gate (`Projectile.cs:55974-55980`),
+/// RE-ARMED at their C# statement positions; the `AI_001_Features`
+/// PhoenixQuivered dust gate (`:54944-54951`) runs once per aiStyle-1
+/// sub-step in the pool dispatch (`projectile_harpy_charm::
+/// phoenix_quivered_head`), NOT here (c19289). F486 c2340 adds the 225 1/2 gate (`Projectile.cs:55974-55980`),
 /// the 91 1/2 + 1/2 pair (`:56536-56540`) and the 495 dust-27
 /// (`:58444-58454`). Every other kind's stream stays untouched (no emitter
 /// fires).

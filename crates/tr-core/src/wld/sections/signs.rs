@@ -6,15 +6,17 @@
 //! (`WorldFile.cs:1721-1723`), over `Main.sign[0..31999]` filtered
 //! `text != null`.
 //!
-//! The store is `World.signs`: a `Vec<WldSign>` holding exactly the non-null
-//! signs in slot order. `LoadSigns` defines every one of the 32 000 slots it
-//! walks (a record writes its slot or nulls it, `:2867-2884`, and the tail is
-//! nulled at `:2902-2905`), so the array's whole observable state is that
-//! subsequence — a `Vec<Option<_>>` would mirror the C# array shape while
-//! carrying 32 000 nulls, and a map would lose the slot order the writer
-//! walks. The two halves below are the section's load fix-ups and save filter;
-//! they read and write `World` directly, which is why this section needs no
-//! app-level glue.
+//! The store is `World.signs`: a sparse slot array `Vec<Option<WldSign>>`
+//! mirroring `Main.sign[0..31999]` (`Sign.cs:5`) — index = the C# array slot,
+//! `None` = the C# null slot. Trailing nulls are trimmed (a slot past the
+//! vector's end is null), holes below the last occupied slot are preserved.
+//! The slot id is stable: `Sign.KillSign` (`Sign.cs:13-22`) and
+//! `Sign.TextSign`'s dead-tile arm (`:63-68`) null the slot IN PLACE and
+//! `Sign.ReadSign` (`:36-58`) claims the FIRST null slot in `0..32000`; the
+//! slot index is the wire/save identity (`MessageBuffer.cs:2439-2481`). The
+//! two halves below are the section's load fix-ups and save filter; they read
+//! and write `World` directly, which is why this section needs no app-level
+//! glue.
 //!
 //! **Save-side contract:** `write` reads [`SectionData`] (the frozen
 //! `SAVE_DEFS` closure), so the caller materializes the bag with

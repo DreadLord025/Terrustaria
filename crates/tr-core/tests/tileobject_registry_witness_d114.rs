@@ -1,18 +1,17 @@
 //! W4-d114 witness pins for the generated `TileObjectData` registry — the
 //! "port missing defs" task found the registry ALREADY COMPLETE (S1-F-7 wave A,
-//! `tools/GenTileObjectData/gen.py`, 389 tiles / 604 defs, `--check` green), so
-//! this batch pins verbatim C# def values instead of hand-porting duplicates.
+//! `tools/GenTileObjectData/gen.py`, 389 tiles / 604 defs, `--check` green).
+//! This window witnesses the addTile census, kind resolution and TABLE order
+//! only — it does not pin per-field def values (d111's witness pins def fields
+//! for its batch).
 //!
-//! RANGE (fourth window, TileID order — the d111 lane split, 80 registered
-//! kinds per batch): `REGISTERED_KINDS[240..320]` = TileID **480..=611**
-//! inclusive (80 kinds). In registry emission order these are defs
+//! RANGE (fourth window, TileID order): `REGISTERED_KINDS[240..320]` = TileID
+//! **480..=611** inclusive (80 kinds). In registry emission order these are defs
 //! **400..507** (107 defs incl. alternates/sub-tiles; the brief's "~120").
-//! d111 pins [0..80) = 3..=185, d112 [80..160) = 186..=319, d113 [160..240)
-//! = 320..=476, e11/e12 take [320..389) = 612..=753. Nothing here is missing
-//! data — every def below already exists in `tileobject/registry.rs`; the
-//! witnesses pin it field-for-field against the cited `TileObjectData.cs`
-//! `Initialize` block (the copy-on-write chain resolved by hand, cross-checked
-//! against the generated table).
+//! d111 covers `REGISTERED_KINDS[..120]` = 3..=270, d112 starts at 271
+//! (`REGISTERED_KINDS[120]`), d112/d113 cover indices [120..240) = 271..=476,
+//! and e11/e12 take [320..389) = 612..=753. Nothing here is missing data —
+//! every def in this window already exists in `tileobject/registry.rs`.
 //!
 //! The 80-kind window list is transcribed from the `addTile` census of
 //! `TileObjectData.cs:2110-5014` (the same census d111's

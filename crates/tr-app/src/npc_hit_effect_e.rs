@@ -62,6 +62,7 @@
 use crate::npc::Npc;
 use glam::Vec2;
 use tr_core::gore::GorePool;
+use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
 
 /// `Entity.Center` (`Entity.cs:50-55`): position + size/2 (float halves).
@@ -265,6 +266,88 @@ pub fn kobold_explosion_gores(
         g.velocity *= 0.3;
         g.velocity.x += rng.next_range(-10, 11) as f32 * 0.05;
         g.velocity.y += rng.next_range(-10, 11) as f32 * 0.05;
+    }
+}
+
+/// E8/E10 dust — the kobold explosion 4+20x2+6+12 `Dust.NewDust` loops
+/// (`NPC.cs:64005-64035` walker / `:66595-66625` glider — the same body)
+/// that draw BEFORE [`kobold_explosion_gores`]. The box is the post-impact
+/// 192x192 implosion (`position = Center - (96, 96)`, `velocity = 0`, so
+/// `velocity.ToRotation()` is 0). Each `NewDust` rolls its internals first,
+/// then the position overwrite draws `UnitY.RotatedByRandom(pi)` (two
+/// NextDoubles) times the radius `NextDouble`; the X-axis loops draw only
+/// the two spin NextDoubles.
+pub fn kobold_explosion_dust(
+    npc: &Npc,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+    rng: &mut UnifiedRandom,
+    world: &World,
+) {
+    let (w, h) = npc.size();
+    let (wi, hi) = (w as i32, h as i32);
+    let c = center(npc);
+    let pos = Vec2::new(npc.x, npc.y);
+    let dcol = Color::default();
+    // `:64005-64009` / `:66595-66599` — 4 x type 31 (alpha 100, scale 1.5).
+    for _ in 0..4 {
+        let idx = dust.new_dust(
+            rng, dust_ctx, world, pos, wi, hi, 31, 0.0, 0.0, 100, dcol, 1.5,
+        );
+        let spin = rotated_by_random(Vec2::Y, 3.1415927410125732, rng);
+        let p = spin * (rng.next_double() as f32) * w / 2.0;
+        dust.slot_mut(idx).position = c + p;
+    }
+    // `:64010-64021` / `:66600-66611` — 20 x [type 6 (alpha 200, scale 3.7)
+    // at width/2 + type 6 (alpha 100, scale 1.5) at width/4].
+    for _ in 0..20 {
+        let idx = dust.new_dust(
+            rng, dust_ctx, world, pos, wi, hi, 6, 0.0, 0.0, 200, dcol, 3.7,
+        );
+        let spin = rotated_by_random(Vec2::Y, 3.1415927410125732, rng);
+        let p = spin * (rng.next_double() as f32) * w / 2.0;
+        {
+            let d = dust.slot_mut(idx);
+            d.position = c + p;
+            d.no_gravity = true;
+            d.velocity *= 3.0;
+        }
+        let idx = dust.new_dust(
+            rng, dust_ctx, world, pos, wi, hi, 6, 0.0, 0.0, 100, dcol, 1.5,
+        );
+        let spin = rotated_by_random(Vec2::Y, 3.1415927410125732, rng);
+        let p = spin * (rng.next_double() as f32) * w / 4.0;
+        let d = dust.slot_mut(idx);
+        d.position = c + p;
+        d.velocity *= 2.0;
+        d.no_gravity = true;
+        d.fade_in = 2.5;
+    }
+    // `:64022-64028` / `:66612-66618` — 6 x type 6 (alpha 0, scale 2.7):
+    // `Center + UnitX.RotatedByRandom(pi).RotatedBy(velocity.ToRotation())
+    // * width / 2f` (velocity zero -> RotatedBy(0) is the identity).
+    for _ in 0..6 {
+        let idx = dust.new_dust(
+            rng, dust_ctx, world, pos, wi, hi, 6, 0.0, 0.0, 0, dcol, 2.7,
+        );
+        let spin = rotated_by_random(Vec2::X, 3.1415927410125732, rng);
+        let p = spin * w / 2.0;
+        let d = dust.slot_mut(idx);
+        d.position = c + p;
+        d.no_gravity = true;
+        d.velocity *= 3.0;
+    }
+    // `:64029-64035` / `:66619-66625` — 12 x type 31 (alpha 0, scale 1.5).
+    for _ in 0..12 {
+        let idx = dust.new_dust(
+            rng, dust_ctx, world, pos, wi, hi, 31, 0.0, 0.0, 0, dcol, 1.5,
+        );
+        let spin = rotated_by_random(Vec2::X, 3.1415927410125732, rng);
+        let p = spin * w / 2.0;
+        let d = dust.slot_mut(idx);
+        d.position = c + p;
+        d.no_gravity = true;
+        d.velocity *= 3.0;
     }
 }
 

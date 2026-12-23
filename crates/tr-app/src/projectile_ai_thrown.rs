@@ -844,7 +844,7 @@ fn target_sticker_step_core(
             card_frame_machine(p);
         }
         if p.kind == STARDUST_CELL_MINION_SHOT {
-            // `:40592-40607` — the chase branch: `ai[1]` is the target index.
+            // `:41268-41285` — the chase branch: `ai[1]` is the target index.
             let num2 = p.ai[1] as i32;
             if num2 < 0 || num2 as usize >= npcs.len() || !chaseable(&npcs[num2 as usize]) {
                 p.kill_time_left = p.time_left;
@@ -864,11 +864,11 @@ fn target_sticker_step_core(
             // `velocity = (velocity * (5 - 1) + vector) / 5`.
             p.vel = (p.vel * 4.0 + vector) / 5.0;
         } else {
-            // `:40610-40664` — the flying arc.
+            // `:41286-41340` — the flying arc.
             p.ai[1] += 1.0;
             let num4 = if card { 60.0 } else { 45.0 };
             if p.ai[1] >= num4 {
-                // `:40619-40628` — the 636's softer fall (0.995 / 0.15).
+                // `:41294-41305` — the 636's softer fall (0.995 / 0.15).
                 let (num5, num6) = if p.kind == DAYBREAK { (0.995, 0.15) } else { (0.98, 0.35) };
                 p.vel.x *= num5;
                 p.vel.y += num6;
@@ -915,13 +915,13 @@ fn target_sticker_step_core(
                     }
                 }
             }
-            // `:40648-40652` — the rotation (the card cancels the +π/2).
+            // `:41324-41328` — the rotation (the card cancels the +π/2).
             p.rot = p.vel.y.atan2(p.vel.x) + std::f32::consts::FRAC_PI_2;
             if card {
                 p.rot -= std::f32::consts::FRAC_PI_2;
             }
             if card {
-                // `:40653-40663` — the sine flutter (double maths, the
+                // `:41329-41339` — the sine flutter (double maths, the
                 // `0.10000000149011612` float literal is π·0.1's f32 cast).
                 let num7 = std::f32::consts::PI / 30.0;
                 let num8 = 40.0 * p.ai[2];
@@ -935,13 +935,13 @@ fn target_sticker_step_core(
         }
     }
     if p.ai[0] == 1.0 {
-        // `:40666-40848` — the stick state.
+        // `:41342-41526` — the stick state.
         p.frame = 0;
-        // `:40669` — `center` captured BEFORE the pin (the dust anchors).
+        // `:41346` — `center` captured BEFORE the pin (the dust anchors).
         let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
         p.ignore_water = true;
         p.tile_collide = false;
-        // `:40673-40689` — the stick lifetime: 15 s stock; the 636/1024 read
+        // `:41349-41365` — the stick lifetime: 15 s stock; the 636/1024 read
         // 5·MaxUpdates, the 971/975 read 9·MaxUpdates.
         let max_updates = p.extra_updates as f32 + 1.0;
         let num11 = match p.kind {
@@ -978,14 +978,14 @@ fn target_sticker_step_core(
                 }
             }
         }
-        // `:40701-40709` — the age + the 30-tick HitEffect pulse flag (the
+        // `:41376-41386` — the age + the 30-tick HitEffect pulse flag (the
         // pulse body is a visual skip; the card never pulses).
         p.local_ai[0] += 1.0;
         let _flag2 = p.local_ai[0] % 30.0 == 0.0 && !card;
         let num12 = p.ai[1] as i32;
         let mut kill = false;
         if card && num12 == -1 {
-            // `:40714-40752` — the tile-stuck scan: a solid (non-platform)
+            // `:41387-41449` — the tile-stuck scan: a solid (non-platform)
             // tile within the ±7-padded box zeroes the velocity; no tile
             // found means the card returns to the owner.
             let x0 = ((p.pos.x / 16.0) as i32 - 1).clamp(0, world.width);
@@ -996,7 +996,7 @@ fn target_sticker_step_core(
             for k in x0..x1 {
                 for l in y0..y1 {
                     let Some(t) = world.tile(k, l) else { continue };
-                    // `:40728` — `nactive()`: active and not in the framed-off
+                    // `:41404` — `nactive()`: active and not in the framed-off
                     // (`inActive`) state (the actuator's inert state).
                     if t.active()
                         && !t.inactive()
@@ -1028,7 +1028,7 @@ fn target_sticker_step_core(
         } else {
             let n = &npcs[num12 as usize];
             if n.hp > 0 && !n.dont_take_damage {
-                // `:40763-40764` — the pin: `Center = npc.Center - vel * 2`.
+                // `:41439-41440` — the pin: `Center = npc.Center - vel * 2`.
                 let (ncx, ncy) = n.center();
                 let cx = ncx - p.vel.x * 2.0;
                 let cy = ncy - p.vel.y * 2.0;
@@ -1040,7 +1040,7 @@ fn target_sticker_step_core(
         }
         if kill {
             if card {
-                // `:40776-40786`, `:41450-41462` — the return transition:
+                // `:41450-41462` — the return transition:
                 // velocity zero, ai[0]=2, `ResetLocalNPCHitImmunity();
                 // Damage();` — the Damage() reads `Damage_GetHitbox` at the
                 // STUCK position, BEFORE the `ai[0] == 2f` block
@@ -1181,7 +1181,7 @@ fn target_sticker_step_core(
         let _ = center; // the 971/975 dust anchors read it above
     }
     if p.ai[0] == 2.0 {
-        // `:40849-40889` — the card's return-to-owner state (1024 only).
+        // `:41527-41567` — the card's return-to-owner state (1024 only).
         if card {
             card_frame_machine(p);
         }
@@ -1207,7 +1207,7 @@ fn target_sticker_step_core(
         let dir = (pl.center - Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5))
             .normalize_or_zero();
         p.vel = dir * 16.0;
-        // `:40869-40874` — the rotation (+π/2 then the card's −π/2).
+        // `:41549-41554` — the rotation (+π/2 then the card's −π/2).
         p.rot = p.vel.y.atan2(p.vel.x);
         if card && p.local_ai[1] == 0.0 {
             // `:41555-41566` — the return-latch six-dust fan: per dust the
@@ -1249,8 +1249,8 @@ fn target_sticker_step_core(
             }
         }
     }
-    // `:40890-40897` — the 614/636 light casts: SKIPPED (no light layer).
-    // `AI_113_UpdateDrawLayer` (`:40901-40919`): draw-only, the F3 skip.
+    // `:41568-41575` — the 614/636 light casts: SKIPPED (no light layer).
+    // `AI_113_UpdateDrawLayer` (`:41579-41599`): draw-only, the F3 skip.
     // Movement: the kill-on-tile stand-in; the card sticks to tiles instead
     // (`HandleMovement`'s 1024 arm `:18303-18318`).
     if card && p.tile_collide && p.ai[0] < 2.0 {
@@ -2546,8 +2546,8 @@ mod tests {
         assert_eq!(rng2.doubles, 0);
     }
 
-    /// The card's tile-stuck → return transition (`:40776-40786`,
-    /// `:41450-41462`): no solid tile in the ±7 scan → ai[0]=2, velocity
+    /// The card's tile-stuck → return transition (`:41450-41462`): no solid
+    /// tile in the ±7 scan → ai[0]=2, velocity
     /// zero, and the inline Damage() request — the C# `ResetLocalNPCHitImmunity();
     /// Damage();` reads the hitbox at the STUCK position BEFORE the
     /// `ai[0] == 2f` return block (`:41527-41567`), which then runs in the
@@ -2594,7 +2594,7 @@ mod tests {
         assert_eq!(p.pos, Vec2::new(500.0, 468.0), "the return step integrates (:20466)");
         assert_eq!(rng.floats, 48, "no new dust draws after the latch");
         assert_eq!(rng.ints, 108, "no new dust draws after the latch");
-        // A dead owner kills the returning card (`:40858-40862`).
+        // A dead owner kills the returning card (`:41543-41548`).
         let dead_owner = StickerOwner {
             center: Vec2::new(508.0, 400.0),
             dead: true,
@@ -2650,7 +2650,7 @@ mod tests {
         assert!((p2.rot - std::f32::consts::FRAC_PI_2).abs() < 1e-5, "the latch rotation");
     }
 
-    /// The F1 census' pin-gated debuffs (`:11339-11350`, `:11375-11378`):
+    /// The F1 census' pin-gated debuffs (`:11276-11287`, `:11312-11315`):
     /// Daybreak 189/300, TentacleSpike 337/540, BloodButcherer 344/540,
     /// StardustMinionBleed 183/900 — all gated on `ai[1] == i`, no rolls.
     #[test]
@@ -2726,7 +2726,7 @@ mod tests {
     }
 
     /// W4-d12 F1 — the spawn-time rotation latch (`FinalizeProjectile`
-    /// `:22049-22056`): a fresh sticker reads velocity-heading + π/2 (the
+    /// `:22149-22156`): a fresh sticker reads velocity-heading + π/2 (the
     /// card cancels it); the 614 chase keeps it for its whole flight.
     #[test]
     fn w4_d12_f1_spawn_rotation_latch() {
@@ -2771,7 +2771,7 @@ mod tests {
             if kind != crate::projectile::STARDUST_CELL_MINION_SHOT {
                 assert!(p.active, "kind {kind} survives tick 1");
                 let steps = 1.0 + p.extra_updates as f32;
-                assert_eq!(p.ai[1], steps, "kind {kind}: the arm ran (:40612)");
+                assert_eq!(p.ai[1], steps, "kind {kind}: the arm ran (:41288)");
             } else {
                 assert!(!p.active, "the 614 chase kills on the empty NPC list");
             }

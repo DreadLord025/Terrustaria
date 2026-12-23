@@ -2295,6 +2295,7 @@ pub(crate) fn draw_sandwich_band(r: &mut SpriteRenderer, p: &mut AmbiencePass<'_
             p.ctx.color_of_the_skies,
             min_depth,
             band_max,
+            p.party_game_menu,
         );
     }
 }
@@ -5736,5 +5737,24 @@ mod w4_g70_forest_layer_tests {
         assert_eq!(live_gfx_quality(), 0.5);
         set_live_gfx_quality(1.0);
         assert_eq!(live_gfx_quality(), 1.0);
+    }
+
+    /// c19643/c19648 — `Main.cs:54283-54284`/`:54305`: `value = clamp((screenY -
+    /// screenHeight/2 + 200 - rockLayer*16)/300, 0, 1)`, post-pass brightness
+    /// `1.2 - 0.2*value`: above the rock layer it is the full 1.2, one 300 px
+    /// down half-way (1.1), two windows down the floor 1.0.
+    #[test]
+    fn post_bg_brightness_follows_the_rock_layer_ramp() {
+        let rock = 500.0f64; // rockLayer * 16 = 8000 px
+        let h = 1080.0f32; // half = 540
+        assert_eq!(post_background_brightness(8340.0, h, rock), 1.2);
+        assert!((post_background_brightness(8490.0, h, rock) - 1.1).abs() < 1e-6);
+        assert_eq!(post_background_brightness(8640.0, h, rock), 1.0);
+        assert_eq!(post_background_brightness(20000.0, h, rock), 1.0);
+        // The static seat (`Lighting.GlobalBrightness`) round-trips.
+        set_post_bg_global_brightness(1.1);
+        assert_eq!(post_bg_global_brightness(), 1.1);
+        set_post_bg_global_brightness(1.2);
+        assert_eq!(post_bg_global_brightness(), 1.2);
     }
 }

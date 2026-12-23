@@ -1142,10 +1142,10 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // (`TextureAssets.AccNeck[n]` = `Images/Acc_Neck_{n}`,
         // `AssetInitializer.cs:526-529`; `ArmorIDs.Neck.Count` = 15,
         // `ArmorIDs.cs:2325`). Index 0 has no file (the empty slot —
-        // `DrawPlayer_20_NeckAcc` gates `neck > 0`, `PlayerDrawLayers.cs:
-        // 2028`); 1..14 are the fourteen neck accessories (the Cross
-        // Necklace 554 rides slot 2, `Item.cs:7992`). The layer draws the
-        // body frame at the torso anchor (`PlayerDrawLayers.cs:2030`).
+        // `DrawPlayer_20_NeckAcc` gates `neck > 0`, `DataStructures/PlayerDrawLayers.cs:
+        // 2083-2085`); 1..14 are the fourteen neck accessories (the Cross
+        // Necklace 554 rides slot 2, `Item.cs:6891`). The layer draws the
+        // body frame at the torso anchor (`DataStructures/PlayerDrawLayers.cs:2087`).
         "Acc_Neck_1",
         "Acc_Neck_2",
         "Acc_Neck_3",

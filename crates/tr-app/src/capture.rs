@@ -554,6 +554,9 @@ pub(crate) struct CaptureInput {
     pub mouse_world_x: f32,
     pub mouse_world_y: f32,
     pub toggle_camera_mode: bool,
+    /// `Main.CaptureModeDisabled` (`CaptureInterface.cs:998`) — gates only the
+    /// `ToggleCamera` edge, never the rest of `Update`.
+    pub capture_mode_disabled: bool,
     pub map_fullscreen: bool,
     /// `Main.mouseItem.type == 0` (`:984`) — the held-item gate.
     pub mouse_item_empty: bool,
@@ -1188,11 +1191,10 @@ impl CaptureInterface {
         if toggle
             && !self.key_toggle_active_held
             && (input.mouse_item_empty || self.active)
+            && !input.capture_mode_disabled
             && !input.player_dead
             && !input.player_ghost
         {
-            // `Main.CaptureModeDisabled` is the manager's gate — the App
-            // only calls update when capture mode is enabled.
             if let Some(cue) = self.toggle_camera(!self.active) {
                 effects.cues.push(cue);
             }
@@ -1426,6 +1428,273 @@ impl CaptureInterface {
         result.x -= value2.x;
         result.y -= value2.y;
         Some(result)
+    }
+
+    /// `CaptureInterface.Draw` (`CaptureInterface.cs:1025-1052`): the active
+    /// capture overlay — the marked area + its bounds (`ModeEdgeSelection.
+    /// DrawMarkedArea`, `:133-175` / `ModeDragBounds.DrawMarkedArea`,
+    /// `:574-634`), the mode-2 settings panel (`ModeChangeSettings.Draw`,
+    /// `:844-885`, with the 2x7 water-style grid), the nine toolbar cells
+    /// (`DrawButtons`, `:1189-1331`), the title (`Lang.inter[81]`, centered
+    /// at `(screenWidth * 0.5, 100)`) and the camera-lock fade/progress
+    /// (`DrawCameraLock`, `:1587-1616`). `mouse` is `Main.mouseX/Y` in
+    /// `SetZoom_UI` space, `info.screen_width/height` the logical screen.
+    /// `scale` pre-multiplies every coordinate: 1.0 in the UIScaled world
+    /// pass, the applied ui scale on the fullscreen-map path (whose renderer
+    /// ui scale is pinned to 1.0). The cursor passes (`DrawCursors`, `:177-330`
+    /// and `DrawCursorSingle`, `:1048`) ride the caller's cursor pass.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn draw(
+        &self,
+        r: &mut tr_render::SpriteRenderer,
+        lookups: &crate::assets::Lookups,
+        info: &CaptureWorldInfo,
+        mouse: Vec2,
+        map_fullscreen: bool,
+        progress: f32,
+        scale: f32,
+    ) {
+        if !self.active {
+            return;
+        }
+        let s = if scale > 0.0 { scale } else { 1.0 };
+        // `Utils.DrawBorderStringBig`'s 3x3 ring (`Utils.cs:2520-2535`).
+        const BIG_RING: [[f32; 2]; 9] = [
+            [-1.0, -1.0],
+            [0.0, -1.0],
+            [1.0, -1.0],
+            [-1.0, 0.0],
+            [0.0, 0.0],
+            [1.0, 0.0],
+            [-1.0, 1.0],
+            [0.0, 1.0],
+            [1.0, 1.0],
+        ];
+        let gold = [1.0, 215.0 / 255.0, 0.0, 1.0];
+        let white = [1.0; 4];
+        // `Settings.MarkedAreaColor` (`:151`): XNA packed ABGR -> RGBA floats.
+        let packed = self.settings.marked_area_color;
+        let marked = [
+            (packed & 0xff) as f32 / 255.0,
+            ((packed >> 8) & 0xff) as f32 / 255.0,
+            ((packed >> 16) & 0xff) as f32 / 255.0,
+            ((packed >> 24) & 0xff) as f32 / 255.0,
+        ];
+        // Marker pass (`:133-175` / `:574-634`): every mode draws the pinned
+        // area (mode 2 draws the DragBounds one) and its four 2-px bounds —
+        // silver, the aimed edge white, the dragged edge gold (`DrawBound`,
+        // `:636-654`).
+        if let Some(rect) = self.marked_area_screen_rect(info, false, map_fullscreen) {
+            r.push_ui_rect(
+                [rect.x as f32 * s, rect.y as f32 * s],
+                [rect.width as f32 * s, rect.height as f32 * s],
+                marked,
+            );
+            let aim = if self.selected_mode == 1 { self.drag_bounds.current_aim } else { -1 };
+            let dragging = self.selected_mode == 1 && self.drag_bounds.dragging;
+            let bounds = [
+                CaptureRect::new(rect.x, rect.y - 2, rect.width, 2),
+                CaptureRect::new(rect.x, rect.y + rect.height, rect.width, 2),
+                CaptureRect::new(rect.x - 2, rect.y, 2, rect.height),
+                CaptureRect::new(rect.x + rect.width, rect.y, 2, rect.height),
+            ];
+            for (i, b) in bounds.iter().enumerate() {
+                let tint = if aim == i as i32 {
+                    if dragging { gold } else { white }
+                } else {
+                    [0.75, 0.75, 0.75, 1.0] // Color.Silver
+                };
+                r.push_ui_rect(
+                    [b.x as f32 * s, b.y as f32 * s],
+                    [b.width as f32 * s, b.height as f32 * s],
+                    tint,
+                );
+            }
+        }
+        // `ModeChangeSettings.Draw` (`:844-885`): `Utils.DrawInvBG` at
+        // `(63, 65, 151, 255) * 0.485` (truncated bytes 30/31/73/123), the
+        // seven button rows and the 2x7 water-style grid (`:734-783`).
+        if self.selected_mode == 2 {
+            let rect = self.settings_panel_rect();
+            let panel = [30.0 / 255.0, 31.0 / 255.0, 73.0 / 255.0, 123.0 / 255.0];
+            crate::ui::tooltip::draw_inv_bg(
+                r,
+                lookups,
+                [
+                    rect.x as f32 * s,
+                    rect.y as f32 * s,
+                    rect.width as f32 * s,
+                    rect.height as f32 * s,
+                ],
+                panel,
+            );
+            for i in 0..7usize {
+                let (key, value) = match i {
+                    0 => (
+                        crate::lang::inter(74),
+                        crate::lang::inter(73 - self.settings.pack_image as usize),
+                    ),
+                    1 => (
+                        crate::lang::inter(75),
+                        crate::lang::inter(73 - self.settings.include_entities as usize),
+                    ),
+                    2 => (
+                        crate::lang::inter(76),
+                        crate::lang::inter(73 - (!self.settings.transparent_background) as usize),
+                    ),
+                    6 => (crate::lang::menu(86), String::new()),
+                    _ => (String::new(), String::new()),
+                };
+                if key.is_empty() {
+                    continue;
+                }
+                let color = if self.change_settings.hovered_button == i as i32 {
+                    gold
+                } else {
+                    white
+                };
+                let y = rect.y as f32 + 20.0 + 20.0 * i as f32;
+                let kx = rect.x as f32 + 20.0;
+                crate::ui::text::draw_border_string_faded(
+                    r,
+                    lookups,
+                    crate::ui::text::BorderFont::Item,
+                    kx * s,
+                    y * s,
+                    s,
+                    &crate::ui::text::BORDER_STRING_SHADOW,
+                    color,
+                    &key,
+                );
+                if !value.is_empty() {
+                    let w = crate::ui::text::ui_font_width(lookups, &value, 1.0).unwrap_or(0.0);
+                    let vx = rect.x as f32 + rect.width as f32 - 20.0 - w;
+                    crate::ui::text::draw_border_string_faded(
+                        r,
+                        lookups,
+                        crate::ui::text::BorderFont::Item,
+                        vx * s,
+                        y * s,
+                        s,
+                        &crate::ui::text::BORDER_STRING_SHADOW,
+                        color,
+                        &value,
+                    );
+                }
+            }
+            // `DrawWaterChoices` (`:734-783`): cells 20x20 at
+            // `start = rect.TopLeft() + (rect.Width / 2 - 84, 90)`,
+            // `x = start.X + 24*j + 12*i`, `y = start.Y + 24*i`, skip
+            // `i == 1 && j == 6`, index `j + i*7`. The Extra[130] biome
+            // sprite is not in `Lookups` yet; the backing square + gold hover
+            // / selection tint is drawn.
+            let start = (rect.x + rect.width / 2 - 84, rect.y + 90);
+            for i in 0..2 {
+                for j in 0..7 {
+                    if i == 1 && j == 6 {
+                        continue;
+                    }
+                    let index = j + i * 7;
+                    let cell =
+                        CaptureRect::new(start.0 + 24 * j + 12 * i, start.1 + 24 * i, 20, 20);
+                    let hovered = cell.contains(mouse.x as i32, mouse.y as i32);
+                    let selected = self.settings.biome_choice_index == index;
+                    let tint = if hovered {
+                        gold
+                    } else {
+                        [1.0, 1.0, 1.0, if selected { 1.0 } else { 0.5 }]
+                    };
+                    r.push_ui_rect(
+                        [cell.x as f32 * s, cell.y as f32 * s],
+                        [cell.width as f32 * s, cell.height as f32 * s],
+                        tint,
+                    );
+                }
+            }
+        }
+        // `DrawButtons` (`:1189-1269`): nine cells at `(24 + 46*i, 24)`,
+        // InventoryBack at scale 0.8 (`Main.inventoryBack * 0.8`); the
+        // selected mode's cell is InventoryBack14 (`ui_back_sel`), the two
+        // mode cells InventoryBack2 (`ui_back2`). The `Camera`/`MapIcon` glyphs
+        // and the `Cd` disable ring are not packed in `Lookups` yet.
+        let inv_back_tint = [1.0, 1.0, 1.0, 0.8];
+        for i in 0..9usize {
+            let sheet = if (self.selected_mode == 0 && i == 2)
+                || (self.selected_mode == 1 && i == 3)
+                || (self.selected_mode == 2 && i == 6)
+            {
+                lookups.ui_back_sel.as_ref()
+            } else if i == 2 || i == 3 {
+                lookups.ui_back2.as_ref()
+            } else {
+                lookups.ui_back.as_ref()
+            };
+            if let Some(sheet) = sheet {
+                let w = sheet.width as f32 * 0.8;
+                let h = sheet.height as f32 * 0.8;
+                crate::ui::push_whole(
+                    r,
+                    lookups,
+                    sheet,
+                    [(24.0 + 46.0 * i as f32) * s, 24.0 * s, w * s, h * s],
+                    inv_back_tint,
+                );
+            }
+        }
+        // `Utils.DrawBorderStringBig(sb, Lang.inter[81].Value, new
+        // Vector2((float)Main.screenWidth * 0.5f, 100f), Color.White, 1f,
+        // 0.5f, 0.5f)` (`:1047`): the title centered on the logical screen.
+        let title = crate::lang::inter(81);
+        let title_w = crate::ui::text::large_text_width(r, lookups, &title);
+        let title_x = info.screen_width as f32 * 0.5 - title_w * 0.5;
+        crate::ui::text::draw_border_string(
+            r,
+            lookups,
+            crate::ui::text::BorderFont::Death,
+            title_x * s,
+            100.0 * s,
+            s,
+            &BIG_RING,
+            white,
+            &title,
+        );
+        // `DrawCameraLock` (`:1587-1616`): the black fade at
+        // `CameraFrame / 5`, then the progress readout at frame 5.
+        let (fade, overlay_text) = self.camera_lock_overlay(progress);
+        if fade > 0.0 {
+            r.push_ui_rect(
+                [0.0, 0.0],
+                [info.screen_width as f32 * s, info.screen_height as f32 * s],
+                [0.0, 0.0, 0.0, fade],
+            );
+        }
+        if let Some((pct, alpha)) = overlay_text {
+            let cx = info.screen_width as f32 * 0.5;
+            let cy = info.screen_height as f32 * 0.5;
+            let pct_w = crate::ui::text::death_font_width(lookups, &pct).unwrap_or(0.0);
+            crate::ui::text::draw_border_string_faded(
+                r,
+                lookups,
+                crate::ui::text::BorderFont::Death,
+                (cx - pct_w) * s,
+                cy * s,
+                s,
+                &crate::ui::text::BORDER_STRING_SHADOW,
+                [1.0, 1.0, 1.0, alpha],
+                &pct,
+            );
+            crate::ui::text::draw_border_string_faded(
+                r,
+                lookups,
+                crate::ui::text::BorderFont::Death,
+                cx * s,
+                cy * s,
+                s,
+                &crate::ui::text::BORDER_STRING_SHADOW,
+                [1.0, 1.0, 1.0, alpha],
+                " / 100%",
+            );
+        }
     }
 }
 

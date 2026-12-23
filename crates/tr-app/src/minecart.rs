@@ -4139,6 +4139,20 @@ mod tests {
         assert_eq!(queue.len(), 10, "the landing burst's count");
         let at = magnet_position(SPARK_POS, 20, 52);
         assert_eq!(at, Vec2::new(110.0, 252.0), "the bottom-center point");
+        // The emitter's request rolls are the C# `Main.rand` calls in order
+        // (`Next(2)` side, two `Next(-2,3)` speeds; `Minecart.cs:1644` →
+        // `DelegateMethods.cs:226`), not a modulo of raw draws: pin the first
+        // request exactly against the shared stream (`UnifiedRandom.cs:121-142`).
+        let mut probe = tr_core::UnifiedRandom::new(7);
+        let side = if probe.next_max(2) == 0 { 13.0f32 } else { -13.0f32 };
+        let sx = probe.next_range(-2, 3) as f32;
+        let sy = probe.next_range(-2, 3) as f32;
+        assert_eq!(queue[0].pos, at + Vec2::new(side, 0.0), "side offset off the C# stream");
+        assert_eq!(
+            (queue[0].speed_x, queue[0].speed_y),
+            (sx, sy),
+            "speed args off the C# stream"
+        );
         // Rotation 0: the side offset is (±13, 0) — x ∈ {at+17, at−9} after
         // the pool's +4 box jitter (`Next(1)` = 0), y untouched before the
         // delegate's −4 lift.

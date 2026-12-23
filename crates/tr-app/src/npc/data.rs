@@ -3138,6 +3138,11 @@ impl NpcKind {
                 | NpcKind::DD2KoboldWalkerT2
                 | NpcKind::DD2KoboldFlyerT2
                 | NpcKind::DD2OgreT2
+                // Audit 4 c8960: the Bone Serpent segments keep their own
+                // vanilla `netID = type` (40/41, `NPC.cs:17861`); only the
+                // bestiary credit folds them onto the head 39.
+                | NpcKind::BoneSerpentBody
+                | NpcKind::BoneSerpentTail
         ) {
             return self.cs_id() as i32;
         }

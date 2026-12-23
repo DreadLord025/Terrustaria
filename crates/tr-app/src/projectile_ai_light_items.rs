@@ -310,6 +310,29 @@ pub(crate) fn glowstick_step_with_spot(
     rng: &mut dyn tr_core::loot::DropRng,
     spot: Option<SpelunkerSpot<'_>>,
 ) {
+    glowstick_step_inner(p, world, rng, spot, 0);
+}
+
+/// The owner-aware attach form: `local_owner` is `Main.myPlayer` (the
+/// pool's `app.local_id`), read by the `SwitchTiles` owner gate
+/// (`:17803`/`:19879`).
+pub(crate) fn glowstick_step_with_spot_owner(
+    p: &mut Projectile,
+    world: &World,
+    rng: &mut dyn tr_core::loot::DropRng,
+    spot: Option<SpelunkerSpot<'_>>,
+    local_owner: u8,
+) {
+    glowstick_step_inner(p, world, rng, spot, local_owner);
+}
+
+fn glowstick_step_inner(
+    p: &mut Projectile,
+    world: &World,
+    rng: &mut dyn tr_core::loot::DropRng,
+    spot: Option<SpelunkerSpot<'_>>,
+    local_owner: u8,
+) {
     // `:16775` — the pre-AI `wetVelocity` capture (`Vector2 wetVelocity =
     // velocity;` before `AI()`).
     let pre_ai_vel = p.vel;
@@ -327,7 +350,7 @@ pub(crate) fn glowstick_step_with_spot(
     } else {
         glowstick_flight(p);
     }
-    light_movement_pre(p, world, rng, pre_ai_vel);
+    light_movement_pre(p, world, rng, pre_ai_vel, local_owner);
 }
 
 /// `HandleMovement` for the glowsticks (`Projectile.cs:17469-19985`): the
@@ -339,7 +362,7 @@ pub(crate) fn glowstick_step_with_spot(
 /// velocity` (`:20460-20467`) and runs the `:19879` tail switch scan.
 #[allow(dead_code)] // direct-call witnesses; production passes the pre-AI capture via `light_movement_pre`
 fn light_movement(p: &mut Projectile, world: &World, rng: &mut dyn tr_core::loot::DropRng) {
-    light_movement_pre(p, world, rng, p.vel);
+    light_movement_pre(p, world, rng, p.vel, 0);
 }
 
 /// [`light_movement`] with the `:16775` pre-AI `wetVelocity` capture passed
@@ -350,6 +373,7 @@ fn light_movement_pre(
     world: &World,
     rng: &mut dyn tr_core::loot::DropRng,
     pre_ai_vel: Vec2,
+    local_owner: u8,
 ) {
     // `:17023` — `oldPosition` latched right before `HandleMovement` (the
     // light-item AIs never move `pos`, so the entry position is that latch).
@@ -493,9 +517,8 @@ fn light_movement_pre(
                     // `:17803-17806` — the per-step `SwitchTiles` (objType
                     // 4): local owner, moved box, `!flag4` (always true).
                     // Parked for the world-sim drain (the kite/boulder
-                    // precedent). `owner == Main.myPlayer` folds to 0
-                    // (single-player port, the tombstone/kite convention).
-                    if p.owner == 0 && vector != vector9 {
+                    // precedent). `owner == Main.myPlayer` = `local_owner`.
+                    if p.owner == local_owner && vector != vector9 {
                         p.wants_boulder_switches.push((
                             vector.x,
                             vector.y,
@@ -622,7 +645,7 @@ fn light_movement_pre(
     // scan's top-left is `position + Size/2 - (colW,colH) * anchor`.
     // Parked for the world-sim drain (the kite/boulder precedent).
     if !hoik_ran
-        && p.owner == 0
+        && p.owner == local_owner
         && (p.tile_collide || p.kind == STICKY_GLOWSTICK)
         && p.pos != old_pos
     {
@@ -812,19 +835,19 @@ pub(crate) fn flare_step(p: &mut Projectile, world: &mut World, rng: &mut dyn tr
 /// (`Projectile.cs:27385-27423`) emitted through `Dust.NewDust` on the pass's
 /// pool/ctx (`ProjDustRng3`, the light-pets `light_pet_step_dust` pattern).
 /// `global_time` is `Main.GlobalTimeWrappedHourly` (the 1010 rainbow hsl
-/// colour, `:27417`). The caller owns the dispatch wiring (`projectile.rs`'s
-/// aiStyle-33 arm, cross-file — `self.visual_scene.3` carries the wrapped
-/// hourly clock).
-#[allow(dead_code)] // STAGED: call-site swap in projectile.rs's aiStyle-33 arm (cross-file)
+/// colour, `:27417`); `spot` carries the optional W4-g78 SpelunkerSpot (the
+/// 1008 stuck arm). Wired from `projectile.rs`'s aiStyle-33 arm
+/// (`self.visual_scene.3` is the wrapped hourly clock).
 pub(crate) fn flare_step_dust(
     p: &mut Projectile,
     world: &mut World,
     rng: &mut dyn tr_core::loot::DropRng,
+    spot: Option<SpelunkerSpot<'_>>,
     dust: &mut tr_core::particles::DustPool,
     dust_ctx: &tr_core::particles::SpawnCtx,
     global_time: f32,
 ) {
-    flare_step_inner(p, world, rng, None, Some((dust, dust_ctx, global_time)));
+    flare_step_inner(p, world, rng, spot, Some((dust, dust_ctx, global_time)));
 }
 
 /// The W4-g78 attach form (research/77 §1.2): the 1008 Spelunker Flare's
@@ -1029,6 +1052,9 @@ fn flare_movement(
     world: &mut World,
     rng: &mut dyn tr_core::loot::DropRng,
 ) {
+    // `:17023` — `oldPosition` latched right before `HandleMovement` (the
+    // flare AI never moves `pos`, so the entry position is that latch).
+    let old_pos = p.pos;
     if !p.tile_collide {
         let free_disp = crate::projectile_wet::free_move_velocity(p);
         p.pos += free_disp;
@@ -1044,6 +1070,8 @@ fn flare_movement(
     let col_h = p.h;
     let mut vector = p.pos;
     let mut blocked = false;
+    // `:17486` — `flag2` (the hoik step loop ran; gates the tail switch).
+    let mut hoik_ran = false;
     let last_velocity = p.vel;
     // `:16775` — the pre-AI `wetVelocity` capture; the wet arm overwrites it.
     let mut wet_vel = p.vel;
@@ -1128,6 +1156,9 @@ fn flare_movement(
                 }
                 let num6 = num3.min(num2);
                 num3 -= num6;
+                // `:17748` — the per-step box snapshot (the switch scan's
+                // old position).
+                let vector9 = vector;
                 let step_vel = vector8 * num6;
                 let tc = crate::collision::tile_collision(
                     world,
@@ -1160,6 +1191,22 @@ fn flare_movement(
                 vector = Vec2::new(sc.pos[0], sc.pos[1]);
                 p.pos = vector + delta;
                 p.vel = Vec2::new(sc.vel[0], sc.vel[1]);
+                // `:17802` — `flag2`: the hoik loop ran.
+                hoik_ran = true;
+                // `:17803-17806` — the per-step `SwitchTiles` (objType 4):
+                // local owner (`owner == Main.myPlayer` folds to 0), moved
+                // box. Parked for the world-sim drain.
+                if p.owner == 0 && vector != vector9 {
+                    p.wants_boulder_switches.push((
+                        vector.x,
+                        vector.y,
+                        vector9.x,
+                        vector9.y,
+                        col_w as i32,
+                        col_h as i32,
+                        4,
+                    ));
+                }
                 zero += p.vel;
             }
             p.vel = zero;
@@ -1248,15 +1295,30 @@ fn flare_movement(
             p.pos += if p.wet { last_velocity / 2.0 } else { last_velocity };
             p.vel = Vec2::ZERO;
             p.local_ai[0] = 1.0;
-            // `:20460-20467` — `UpdatePosition`: the wet stuck tick still
-            // adds `wetVelocity`; the dry one adds the zeroed velocity.
-            p.pos += if p.wet { wet_vel } else { p.vel };
-            return;
         }
     }
     // `:20460-20467` — `UpdatePosition`: `wet ? wetVelocity : velocity`,
-    // integrated EXACTLY ONCE here.
+    // integrated EXACTLY ONCE here (the stick's zeroed dry `velocity` adds
+    // nothing; the wet stuck tick adds `wetVelocity`).
     p.pos += if p.wet { wet_vel } else { p.vel };
+    // `:19879-19884` — the tail `SwitchTiles` (objType 4): `!flag2`
+    // (`hoik_ran`), `!flag4` (true for every flare kind), the local owner
+    // (`owner == Main.myPlayer` folds to 0) and `(tileCollide | flag5)`
+    // (flag5 holds no flare kind). The scan's top-left is
+    // `position + Size/2 - (colW,colH) * anchor`. Parked for the world-sim
+    // drain (the `wants_boulder_switches` / kite/boulder precedent).
+    if !hoik_ran && p.owner == 0 && p.tile_collide && p.pos != old_pos {
+        let v25 = Vec2::new(p.w * 0.5 - col_w * 0.5, p.h * 0.5 - col_h * 0.5);
+        p.wants_boulder_switches.push((
+            p.pos.x + v25.x,
+            p.pos.y + v25.y,
+            old_pos.x + v25.x,
+            old_pos.y + v25.y,
+            col_w as i32,
+            col_h as i32,
+            4,
+        ));
+    }
 }
 
 #[cfg(test)]

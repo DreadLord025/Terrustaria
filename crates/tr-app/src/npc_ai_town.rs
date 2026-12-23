@@ -2581,7 +2581,13 @@ pub fn town_shimmer_step(
         talk_npc: -1,
         stinky: player.buffs.buff_type.contains(&120),
         sitting: player.sitting,
-        can_be_talked_to: !player.dead && player.stealth == 1.0,
+        // `Player.CanBeTalkedTo` (`Player.cs:3875-3884`): `!ShouldNotDraw`
+        // (`Player.cs:3989-4002`: `invis && itemAnimation == 0`) is
+        // `invis && !item_animation_active` for the live player
+        // (Audit-4 p00304 c8765).
+        can_be_talked_to: !player.dead
+            && !(player.invis && !player.item_animation_active)
+            && player.stealth == 1.0,
     }];
     let env = TownEnv {
         world,

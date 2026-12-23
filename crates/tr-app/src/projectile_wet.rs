@@ -296,20 +296,29 @@ fn get_collision_params(p: &Projectile) -> (f32, f32, f32, f32) {
 /// `HandleMovement`'s `flag6` (`Projectile.cs:17492-17600`), passed as
 /// both `Collision.TileCollision` fall-through flags at `:17631`/`:17645`/
 /// `:17659`. The player-dependent arms (`:17494-17517`: the owned pets'
-/// `playerBottom - 12` rule and the 500/653/1018 `+4` rule) read the
-/// slot's `should_fall_through`, the value the pet AIs latch from
-/// `Main.player[owner]` (`pet_fall_through`, `projectile_ai067_b.rs:102`;
-/// the port's carrier, `projectile.rs:20431`) — this helper has no
-/// player argument. Every other arm is the verbatim C# order.
+/// `Main.player[owner]` bottom `- 12` rule and the 500/653/1018 `+4` rule)
+/// read `p.owner_bottom`, the local owner's live `Bottom.Y` stamped by the
+/// pool sub-step loop beside `wet_capture`; `None` (unstamped helper call /
+/// non-local owner) falls back to the `should_fall_through` carrier the pet
+/// AIs latch (`pet_fall_through`, `projectile_ai067_b.rs:102`). Every other
+/// arm is the verbatim C# order.
 pub(crate) fn handle_movement_flag6(p: &Projectile, style: u8) -> bool {
     let mut flag6 = true;
     if crate::projectile::proj_pet(p.kind) {
-        // `:17494-17501` — `flag6 = false; if (playerBottom - 12 > bottom)`.
-        flag6 = p.should_fall_through;
+        // `:17494-17501` — `flag6 = false; if (Main.player[owner].position.Y
+        // + height - 12f > position.Y + height) flag6 = true`.
+        flag6 = match p.owner_bottom {
+            Some(pb) => pb - 12.0 > p.pos.y + p.h,
+            None => p.should_fall_through,
+        };
     }
     if matches!(p.kind, 500 | 653 | 1018) {
-        // `:17502-17517` — `flag6 = false; if (player.Bottom.Y > Bottom.Y + 4f)`.
-        flag6 = p.should_fall_through;
+        // `:17502-17517` — `flag6 = false; if (Main.player[owner].Bottom.Y >
+        // Bottom.Y + 4f) flag6 = true`.
+        flag6 = match p.owner_bottom {
+            Some(pb) => pb > p.pos.y + p.h + 4.0,
+            None => p.should_fall_through,
+        };
     }
     if p.kind == 378 {
         flag6 = false;
@@ -550,9 +559,10 @@ pub(crate) fn free_move_velocity(p: &Projectile) -> glam::Vec2 {
 /// Folds (recorded, ANALYSIS): the `:17490-17600` `flag6` fall-through
 /// and `ignoreDoors` flags are PORTED ([`handle_movement_flag6`] +
 /// `proj_pet`, `:17492-17600`); the `:17494-17517` player-dependent
-/// projPet/500/653/1018 arms read the slot's `should_fall_through`, which
-/// the pet AIs latch from `Main.player[owner]` (`pet_fall_through`,
-/// `projectile_ai067_b.rs:98`). The `:17604` 440/449/606-ai[1]==1 /
+/// projPet/500/653/1018 arms read the slot's `owner_bottom` (`Main.player
+/// [owner]` Bottom.Y stamped by the pool sub-step loop; `None` falls back
+/// to the `should_fall_through` carrier the pet AIs latch via
+/// `pet_fall_through`, `projectile_ai067_b.rs:98`). The `:17604` 440/449/606-ai[1]==1 /
 /// 466/580/640-localAI[1] latch gate stays with the dry arms' existing
 /// fold; `GetCollisionParams` is PORTED VERBATIM in
 /// [`get_collision_params`] (`:19887-20042`) — the probe collides
@@ -1347,8 +1357,9 @@ mod tests {
 
     /// `:17492-17600` — the `flag6` ladder's non-player arms: default true,
     /// the per-type/style overrides in C# order, the aiStyle-10 falling set,
-    /// the 1020 WrapAngle split, the pet `should_fall_through` carrier and
-    /// the `decidesManualFallThrough` override.
+    /// the 1020 WrapAngle split, the owner-bottom pet rule (the stamped
+    /// `owner_bottom`, `None` fallback to `should_fall_through`), the
+    /// 500/653/1018 `+4` rule and the `decidesManualFallThrough` override.
     #[test]
     fn s1_p_i57_handle_movement_flag6_matches_the_csharp_ladder() {
         let mut p = shot(3);
@@ -1387,13 +1398,29 @@ mod tests {
         assert!(handle_movement_flag6(&p, style_of(1020)), "rotation 3.0 → true");
         p.rot = -3.0;
         assert!(handle_movement_flag6(&p, style_of(1020)), "rotation -3.0 → true");
-        // `:17494-17501` — the pet arm reads `should_fall_through`.
+        // `:17494-17501` — the pet arm reads `Main.player[owner]`'s live
+        // Bottom (`owner_bottom`): flag6 = owner_bottom - 12 > Bottom.
         p.kind = 111;
         p.rot = 0.0;
+        let bottom = p.pos.y + p.h;
+        p.owner_bottom = Some(bottom + 12.0);
+        assert!(!handle_movement_flag6(&p, style_of(111)), "pet 111 at the -12 boundary → false");
+        p.owner_bottom = Some(bottom + 12.5);
+        assert!(handle_movement_flag6(&p, style_of(111)), "pet 111 owner 12.5 below → true");
+        // Unstamped (`owner_bottom` None): the `should_fall_through` carrier
+        // fallback (the pet AIs' latch).
+        p.owner_bottom = None;
         p.should_fall_through = false;
-        assert!(!handle_movement_flag6(&p, style_of(111)), "pet 111 false → false");
+        assert!(!handle_movement_flag6(&p, style_of(111)), "pet 111 carrier false → false");
         p.should_fall_through = true;
-        assert!(handle_movement_flag6(&p, style_of(111)), "pet 111 true → true");
+        assert!(handle_movement_flag6(&p, style_of(111)), "pet 111 carrier true → true");
+        // `:17502-17517` — the 500/653/1018 `+4` rule on the same bottom.
+        p.kind = 1018;
+        p.owner_bottom = Some(bottom + 4.0);
+        assert!(!handle_movement_flag6(&p, style_of(1018)), "1018 at the +4 boundary → false");
+        p.owner_bottom = Some(bottom + 4.5);
+        assert!(handle_movement_flag6(&p, style_of(1018)), "1018 owner 4.5 below → true");
+        p.owner_bottom = None;
         // `:17597-17600` — decidesManualFallThrough (393 One-Eyed Pirate).
         p.kind = 393;
         p.should_fall_through = false;
@@ -1402,12 +1429,14 @@ mod tests {
         assert!(handle_movement_flag6(&p, style_of(393)), "393 manual true → true");
     }
 
-    /// `:17494-17501` + `:17631` — a pet's `flag6` is its latched
-    /// `should_fall_through`. Over a wooden platform (tile 19, solid-top) a
-    /// falling wet pet 111 (18×18, aiStyle 26, `:2023-2032`) with
-    /// `should_fall_through = false` collides (probe y stops at the platform
-    /// face: 1616 - 1610 = 6, the changed axis keeps its post value), while
-    /// `should_fall_through = true` passes through (post y 16 → wet y 8).
+    /// `:17494-17501` + `:17631` — a pet's `flag6` is the owner rule:
+    /// `Main.player[owner]` Bottom - 12 > pet Bottom (the stamped
+    /// `owner_bottom`). Over a wooden platform (tile 19, solid-top) a
+    /// falling wet pet 111 (18×18, aiStyle 26, `:2023-2032`) whose owner
+    /// bottom is at/below the boundary collides (probe y stops at the
+    /// platform face: 1616 - 1610 = 6, the changed axis keeps its post
+    /// value), while an owner bottom 12.5 px below passes through (post
+    /// y 16 → wet y 8).
     #[test]
     fn s1_p_i57_the_pet_flag6_rides_should_fall_through() {
         let mut w = World::new("plat".into(), 200, 200);
@@ -1422,17 +1451,24 @@ mod tests {
         p.wet = true;
         p.pos = Vec2::new(470.0, 1592.0); // probe bottom 1610, platform face 1616
         p.vel = Vec2::new(0.0, 16.0);
-        p.should_fall_through = false;
+        let bottom = p.pos.y + p.h; // 1610
+        // Owner bottom 1622 = bottom + 12: `1622 - 12 > 1610` is false →
+        // flag6 false (the stale carrier true is ignored).
+        p.should_fall_through = true;
+        p.owner_bottom = Some(bottom + 12.0);
         assert_eq!(
             wet_velocity(&p, &w),
             Vec2::new(0.0, 6.0),
-            "flag6 false: the platform stops the pet"
+            "owner at the -12 boundary: flag6 false, the platform stops the pet"
         );
-        p.should_fall_through = true;
+        // Owner bottom 1622.5: `1622.5 - 12 > 1610` is true → flag6 true
+        // (the stale carrier false is ignored).
+        p.should_fall_through = false;
+        p.owner_bottom = Some(bottom + 12.5);
         assert_eq!(
             wet_velocity(&p, &w),
             Vec2::new(0.0, 8.0),
-            "flag6 true: the platform is passed, y ×0.5"
+            "owner below the boundary: flag6 true, the platform is passed, y ×0.5"
         );
     }
 
@@ -1463,7 +1499,7 @@ mod tests {
         pet.wet = true;
         pet.pos = Vec2::new(464.0, 101.0 * 16.0);
         pet.vel = Vec2::new(6.0, 2.0);
-        pet.should_fall_through = false;
+        pet.owner_bottom = Some(pet.pos.y + pet.h + 12.0); // -12 boundary → flag6 false
         assert_eq!(
             wet_velocity(&pet, &w),
             Vec2::new(3.0, 1.0),

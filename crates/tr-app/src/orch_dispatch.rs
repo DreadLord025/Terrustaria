@@ -260,6 +260,7 @@ pub(crate) fn spawn_orchestra_d54(
                 weapon,
                 flashy_effects_world,
                 shimmer_alpha,
+                gore,
             );
         }
         RAINBOW_BOULDER1 => orch_dust_boulder::rainbow_boulder1(rng, dust, ctx, world, settings.position),
@@ -616,6 +617,7 @@ mod tests {
             false,
             true,
             0.0,
+            None,
         );
         assert_eq!(rng.peek(), probe.peek(), "storm body parity");
         assert_eq!(gen_rng.peek(), gprobe.peek(), "gen stream parity");
@@ -641,6 +643,7 @@ mod tests {
             false,
             true,
             0.0,
+            None,
         );
         let snap = |pool: &DustPool| -> Vec<(f32, f32, i32)> {
             pool.slots()

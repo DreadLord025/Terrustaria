@@ -1172,8 +1172,8 @@ mod tests {
     #[test]
     fn category_resolution_order() {
         // 56 Wooden Boomerang sits in both Swords and Boomerangs? No — it is
-        // only a boomerang; the Swords set's early check takes 1909 (Blood
-        // Butcherer is a sword). 3389 Terrarian: Legendary2 beats accessory.
+        // only a boomerang; the Swords set's early check takes 1909 (CandyCaneSword
+        // is a sword). 3389 Terrarian: Legendary2 beats accessory.
         assert_eq!(rollable_prefixes(1909), Some(PREFIXES_FOR_SWORDS));
         // 55/119 are boomerangs only (the vanilla Swords set omits them —
         // the Swords overlap I suspected does not exist).

@@ -97,34 +97,40 @@ pub struct Ai16Ctx<'a> {
     /// The `Main.player` slots as `TargetClosest` sees them (the port has
     /// one session player; `npc_target.rs`'s seam).
     pub players: &'a [TargetCandidate],
-    /// `Main.player[target].wet` (`:23704`) — the candidate struct carries
+    /// `Main.player[target].wet` (`:23848`) — the candidate struct carries
     /// `dead` but not `wet`; the caller folds the session player's flag.
     pub player_wet: bool,
-    /// `NPC.justHit` (`:23502`/`:23518`) — the Pufferfish's puff latch.
+    /// `NPC.justHit` (`:23646`/`:23662`) — the Pufferfish's puff latch.
     /// The ONE-TICK strike flag (`Npc::just_hit`, armed by `hurt` at
     /// `NPC.cs:81274`, cleared at the update tail `:90516`) — NOT the
     /// `hurt_cd` cooldown (the retired stand-in re-puffed through the
-    /// whole cooldown tail at the `:23518-23521` deflate boundary, the
+    /// whole cooldown tail at the `:23662-23665` deflate boundary, the
     /// W95 defect class; the W4-c4 follow-up wires the flag).
     pub just_hit: bool,
     /// `Main.EverLastingTicker` for the `targetSetFrame` stamp
-    /// (`NPC.cs:77780`) — 0 until the ticker is plumbed (the S1-D-3p
-    /// precedent).
+    /// (`NPC.cs:78736`) — the sim's `ever_lasting_ticker`
+    /// (`App::game_update_count`, threaded through `update_swimmer`).
     pub ticker: u64,
 }
 
 /// The side effects the pure arm cannot apply itself.
 #[derive(Default, Debug, PartialEq)]
 pub struct Ai16Effects {
-    /// The AnglerFish's `Lighting.AddLight` (`:23762-23765`):
+    /// The AnglerFish's `Lighting.AddLight` (`:23906-23909`):
     /// `(tileX, tileY, [r, g, b])`, the C#'s int-truncated tile coordinates.
     pub light: Option<(i32, i32, [f32; 3])>,
+    /// The Dolphin's surface-splash `SoundEngine.PlaySound(45, (int)x,
+    /// (int)y)` (`:23822-23825`): `(legacySoundId, x, y)` in the C#'s
+    /// int-truncated world pixels. The caller plays it on its own stream
+    /// (case 45's `Next(-10, 11)` pitch roll then lands right after the
+    /// gating `Next(2)` draw, the C# order).
+    pub sound: Option<(i32, i32, i32)>,
 }
 
 /// The port's aiStyle-16 kinds → their vanilla `NPC.type`
-/// (`npc/data.rs`'s cs_id rows; `NPCID.cs:10787`/`:10793`/`:10807` +
-/// W4-c4's nine: `:10791`/`:10991`/`:11159`/`:11603`/`:11861`/`:11891`/
-/// `:11907`/`:12053`/`:12061`). The AnglerFish (102) kind landed with the
+/// (`npc/data.rs`'s cs_id rows; `NPCID.cs:11181`/`:11187`/`:11201` +
+/// W4-c4's nine: `:11185`/`:11385`/`:11553`/`:11997`/`:12255`/`:12285`/
+/// `:12301`/`:12447`/`:12455`). The AnglerFish (102) kind landed with the
 /// W4-d35 data wave.
 fn vanilla_type(kind: NpcKind) -> i32 {
     match kind {
@@ -132,27 +138,27 @@ fn vanilla_type(kind: NpcKind) -> i32 {
         NpcKind::Piranha => 58,
         NpcKind::Shark => 65,
         // W4-d35: the AnglerFish (102) landed with its data row; its lure
-        // light (`:23762-23765`) and the 65/102/692 chase group
-        // (`:23803-23823`) are already in `ai_016_arm`.
+        // light (`:23906-23909`) and the 65/102/692 chase group
+        // (`:23947-23967`) are already in `ai_016_arm`.
         NpcKind::AnglerFish => 102,
         // W4-d34: the CorruptGoldfish (57) rides the same family arm — the
         // C#'s type-57 branches are the shared wet/dry machine (no 57-only
-        // arm; the critter exclusion `:23700` keeps it OUT, so it chases).
+        // arm; the critter exclusion `:23844` keeps it OUT, so it chases).
         NpcKind::CorruptGoldfish => 57,
         // W4-d37 - the Blood Feeder (241) rides the generic aiStyle-16
-        // wet/dry machine (`NPC.cs:23824-23961`, the 0.1/0.1 chase + bob).
+        // wet/dry machine (`NPC.cs:23968-24105`, the 0.1/0.1 chase + bob).
         NpcKind::BloodFeeder => 241,
         // W4-c4 merge (the superset-module fold): the five kept kinds
         // route through the SAME family machine (the 157 asymmetric
-        // chase caps `:23774-23802`, the 615 idle-timer/leap machine
-        // `:23572-23697`, the critter exclusion `:23701`).
+        // chase caps `:23918-23946`, the 615 idle-timer/leap machine
+        // `:23716-23841`, the critter exclusion `:23845`).
         NpcKind::Arapaima => 157,
         NpcKind::CrimsonGoldfish => 465,
         NpcKind::GoldGoldfish => 592,
         NpcKind::Pupfish => 607,
         NpcKind::Dolphin => 615,
         // W4-d43: the Pufferfish (688) and the Orca (692) — the
-        // ai_016_arm already carries their branches (`:23498`/`:23698`).
+        // ai_016_arm already carries their branches (`:23642`/`:24134`).
         NpcKind::Pufferfish => 688,
         NpcKind::Orca => 692,
         _ => unreachable!("only aiStyle-16 kinds reach the family arm"),
@@ -160,7 +166,7 @@ fn vanilla_type(kind: NpcKind) -> i32 {
 }
 
 /// The family entry — `NPC.AI`'s `if (this.aiStyle == 16)`
-/// (`NPC.cs:23492-24021`). `npc.wet` must already carry this tick's
+/// (`NPC.cs:23636-24165`). `npc.wet` must already carry this tick's
 /// `Entity.wet` (the caller's `is_wet` pass, the `update_swimmer` shape).
 pub fn ai_016_step(
     npc: &mut Npc,
@@ -174,7 +180,7 @@ pub fn ai_016_step(
 /// The target slot's candidate. The C# indexes `Main.player[this.target]`
 /// (255 slots always exist); the port's slice holds the session player, so
 /// an unset/stale slot falls back to slot 0 — the same fallback
-/// `SetTargetTrackingValues` applies (`NPC.cs:77731-77734`). An EMPTY slice
+/// `SetTargetTrackingValues` applies (`NPC.cs:78685-78688`). An EMPTY slice
 /// yields `None` (the C# would index the inactive slot 0) so the callers
 /// skip the target-dependent block instead of panicking.
 fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> Option<&'a TargetCandidate> {
@@ -228,22 +234,22 @@ pub fn ai_016_arm(
     let (w, h) = npc.size();
     let (wi, hi) = (w as i32, h as i32);
 
-    // `:23494-23497` — `if (base.direction == 0) this.TargetClosest();`.
+    // `:23638-23641` — `if (base.direction == 0) this.TargetClosest();`.
     if npc.facing == 0 {
         target_closest(npc, world, ctx.players, true, 16, ctx.ticker);
     }
 
-    // ---- The Pufferfish (688), `:23498-23571` ------------------------------
+    // ---- The Pufferfish (688), `:23642-23715` ------------------------------
     if ty == 688 {
-        // `:23500-23525` — the `Main.netMode != 1` gate folds to true (the
+        // `:23644-23669` — the `Main.netMode != 1` gate folds to true (the
         // port is single-player).
         if ctx.just_hit && npc.ai[2] == 0.0 {
-            // `:23502-23507` — the puff latch.
+            // `:23646-23651` — the puff latch.
             npc.ai[2] = 1.0;
             npc.local_ai[0] = 180.0;
             npc.net_update = true;
         } else {
-            // `:23508-23524` — the countdown; at 0 the puff deflates (or
+            // `:23652-23668` — the countdown; at 0 the puff deflates (or
             // re-puffs on a fresh hit).
             npc.local_ai[0] -= 1.0;
             if npc.local_ai[0] <= 0.0 {
@@ -258,7 +264,7 @@ pub fn ai_016_arm(
             }
         }
         if npc.ai[2] == 1.0 {
-            // `:23526-23569` — the puffed float: the 0.98 damp on BOTH axes,
+            // `:23670-23713` — the puffed float: the 0.98 damp on BOTH axes,
             // then the water-line hover or the ±0.3 buoyancy, then RETURN
             // (the rotation tail never runs on a puffed tick).
             npc.vx *= 0.98;
@@ -268,7 +274,7 @@ pub fn ai_016_arm(
             let top_tx = (npc.x + w / 2.0) as i32 >> 4;
             let top_ty = npc.y as i32 >> 4;
             if let Some(water_line) = crate::collision::get_water_line(world, top_tx, top_ty) {
-                // `:23531-23551` — `num252 = base.Top.Y - 5f`.
+                // `:23675-23695` — `num252 = base.Top.Y - 5f`.
                 let num252 = npc.y - 5.0;
                 if npc.y + h / 2.0 > water_line {
                     npc.vy -= 0.4;
@@ -285,13 +291,13 @@ pub fn ai_016_arm(
                     }
                 }
             } else if npc.wet {
-                // `:23553-23560` — submerged: rise, cap -10.
+                // `:23697-23704` — submerged: rise, cap -10.
                 npc.vy -= 0.3;
                 if npc.vy < -10.0 {
                     npc.vy = -10.0;
                 }
             } else {
-                // `:23561-23568` — dry: sink, cap 10.
+                // `:23705-23712` — dry: sink, cap 10.
                 npc.vy += 0.3;
                 if npc.vy > 10.0 {
                     npc.vy = 10.0;
@@ -301,17 +307,17 @@ pub fn ai_016_arm(
         }
     }
 
-    // ---- The Dolphin (615), `:23572-23697` ---------------------------------
+    // ---- The Dolphin (615), `:23716-23841` ---------------------------------
     if ty == 615 {
         if npc.ai[2] == 0.0 {
-            // `:23574-23591` — the idle timer. The `Next(300, 1200)`
+            // `:23718-23735` — the idle timer. The `Next(300, 1200)`
             // threshold is drawn EVERY idle tick, BEFORE the `++ai[3]`
-            // compare (`:23576-23577`) — the stream order is load-bearing.
+            // compare (`:23720-23721`) — the stream order is load-bearing.
             let num253 = rng.next_range(300, 1200);
             npc.ai[3] += 1.0;
             if npc.ai[3] >= num253 as f32 {
                 npc.ai[2] = rng.next_range(1, 3) as f32;
-                // `:23580-23583` — the leap needs 128 px of clear air above
+                // `:23724-23727` — the leap needs 128 px of clear air above
                 // (`Collision.CanHitLine` on the own box vs the box 128 up).
                 if npc.ai[2] == 1.0
                     && !crate::projectile::can_hit_line(
@@ -328,7 +334,7 @@ pub fn ai_016_arm(
             }
         }
         if npc.ai[2] == 1.0 {
-            // `:23592-23634` — the leap.
+            // `:23736-23778` — the leap.
             if npc.collide_y || npc.collide_x {
                 npc.ai[2] = 0.0;
                 npc.ai[3] = 0.0;
@@ -338,7 +344,7 @@ pub fn ai_016_arm(
                 if npc.vy < -6.0 {
                     npc.vy = -6.0;
                 }
-                // `:23607-23615` — the velocity tilt, clamped ±2π/5.
+                // `:23751-23759` — the velocity tilt, clamped ±2π/5.
                 npc.rotation = npc.vy * npc.facing as f32 * 0.3;
                 let lim = std::f32::consts::PI * -2.0 / 5.0;
                 if npc.rotation < lim {
@@ -348,13 +354,13 @@ pub fn ai_016_arm(
                     npc.rotation = -lim;
                 }
                 if npc.ai[3] == 1.0 {
-                    // `:23616-23621` — the airborne flag ends the leap.
+                    // `:23760-23765` — the airborne flag ends the leap.
                     npc.ai[2] = 0.0;
                     npc.ai[3] = 0.0;
                     npc.net_update = true;
                 }
             } else {
-                // `:23623-23632` — airborne: the unclamped spin, the fall.
+                // `:23767-23776` — airborne: the unclamped spin, the fall.
                 npc.rotation += npc.facing as f32 * 0.2;
                 npc.ai[3] = 1.0;
                 npc.vy += 0.3;
@@ -365,7 +371,7 @@ pub fn ai_016_arm(
             return fx;
         }
         if npc.ai[2] == 2.0 {
-            // `:23635-23696` — the surface float.
+            // `:23779-23840` — the surface float.
             if npc.collide_y || npc.collide_x {
                 npc.ai[2] = 0.0;
                 npc.ai[3] = 0.0;
@@ -386,7 +392,7 @@ pub fn ai_016_arm(
                 let top_tx = (npc.x + w / 2.0) as i32 >> 4;
                 let top_ty = npc.y as i32 >> 4;
                 if let Some(water_line) = crate::collision::get_water_line(world, top_tx, top_ty) {
-                    // `:23659-23681` — ride the line: `y = waterLineHeight
+                    // `:23803-23825` — ride the line: `y = waterLineHeight
                     // + 0f - position.Y`, the [-2, 0.5] clamp, the fixed
                     // -π/5·direction tilt, the 0.95 X damp.
                     let y = water_line - npc.y;
@@ -398,21 +404,24 @@ pub fn ai_016_arm(
                     }
                     npc.ai[3] += 1.0;
                     if npc.ai[3] >= 300.0 {
-                        // `:23671-23677` — the 300-tick dive.
+                        // `:23815-23821` — the 300-tick dive.
                         npc.ai[2] = 0.0;
                         npc.ai[3] = 0.0;
                         npc.net_update = true;
                         npc.vy = 4.0;
                     }
-                    // `:23678-23681` — the splash sound gate. The DRAW is
-                    // kept (stream order); `SoundEngine.PlaySound(45, ...)`
-                    // is the documented skip (the sound seam is unwired).
+                    // `:23822-23825` — the splash sound gate. The `Next(2)`
+                    // draw stays here (stream order); the
+                    // `SoundEngine.PlaySound(45, (int)position.X,
+                    // (int)position.Y)` leaves as the `sound` request and is
+                    // played by the caller (its `Next(-10, 11)` pitch roll
+                    // lands after this draw, the C# order).
                     if npc.ai[3] == 60.0 && rng.next_max(2) == 0 {
-                        // SoundEngine.PlaySound(45, (int)x, (int)y) — skip.
+                        fx.sound = Some((45, npc.x as i32, npc.y as i32));
                     }
                 }
             } else {
-                // `:23684-23694` — beached mid-float: reset and fall.
+                // `:23828-23838` — beached mid-float: reset and fall.
                 npc.ai[2] = 0.0;
                 npc.ai[3] = 0.0;
                 npc.net_update = true;
@@ -425,9 +434,9 @@ pub fn ai_016_arm(
         }
     }
 
-    // ---- The shared wet/dry machine, `:23698-23989` -------------------------
+    // ---- The shared wet/dry machine, `:23842-24133` -------------------------
     if npc.wet {
-        // `:23700-23708` — `flag25`: the critter exclusion (55/592/607/615/
+        // `:23844-23852` — `flag25`: the critter exclusion (55/592/607/615/
         // 688 never chase), then `TargetClosest(faceTarget: false)` and the
         // player-wet + alive + `Collision.CanHit` box gate.
         let mut flag25 = false;
@@ -444,7 +453,7 @@ pub fn ai_016_arm(
                 }
             }
         }
-        // `:23709-23736` — the slope flips at the feet. `num254 =
+        // `:23853-23880` — the slope flips at the feet. `num254 =
         // (int)Center.X / 16` and `num255 = (int)(position.Y + height) / 16`
         // are INTEGER divisions of the truncated pixel coordinates.
         let num254 = (npc.x + w / 2.0) as i32 / 16;
@@ -462,7 +471,7 @@ pub fn ai_016_arm(
                 npc.vx = npc.vx.abs();
             }
         }
-        // `:23737-23761` — the idle wall/floor bounces (the chase never
+        // `:23881-23905` — the idle wall/floor bounces (the chase never
         // bounces here; the collision pass owns the chase's contact).
         if !flag25 {
             if npc.collide_x {
@@ -483,7 +492,7 @@ pub fn ai_016_arm(
                 }
             }
         }
-        // `:23762-23765` — the AnglerFish's lure light. The coordinates are
+        // `:23906-23909` — the AnglerFish's lure light. The coordinates are
         // the C#'s: `(int)(x + (float)(width / 2) + (float)(direction *
         // (width + 8))) / 16` (INTEGER width/2) and `(int)(y + 2f) / 16`.
         if ty == 102 {
@@ -492,14 +501,14 @@ pub fn ai_016_arm(
             fx.light = Some((lx, ly, [0.07, 0.04, 0.025]));
         }
         if flag25 {
-            // `:23766-23845` — the chase.
+            // `:23910-23989` — the chase.
             if npc.ai[0] != 0.0 {
                 npc.ai[0] = 0.0;
                 npc.net_update = true;
             }
             target_closest(npc, world, ctx.players, true, 16, ctx.ticker);
             if ty == 157 {
-                // `:23774-23802` — the Arapaima: the counter-direction 0.95
+                // `:23918-23946` — the Arapaima: the counter-direction 0.95
                 // damp, the 0.25/0.2 accel and the ASYMMETRIC caps (past 8
                 // snaps to 7, past 5 snaps to 4).
                 if npc.vx > 0.0 && npc.facing < 0 {
@@ -523,7 +532,7 @@ pub fn ai_016_arm(
                     npc.vy = -4.0;
                 }
             } else if ty == 65 || ty == 102 || ty == 692 {
-                // `:23803-23823` — the Shark/AnglerFish/Orca group:
+                // `:23947-23967` — the Shark/AnglerFish/Orca group:
                 // 0.15/0.15 accel, the ±5/±3 caps.
                 npc.vx += npc.facing as f32 * 0.15;
                 npc.vy += npc.direction_y as f32 * 0.15;
@@ -540,7 +549,7 @@ pub fn ai_016_arm(
                     npc.vy = -3.0;
                 }
             } else {
-                // `:23824-23844` — the rest: 0.1/0.1 accel, ±3/±2 caps.
+                // `:23968-23988` — the rest: 0.1/0.1 accel, ±3/±2 caps.
                 npc.vx += npc.facing as f32 * 0.1;
                 npc.vy += npc.direction_y as f32 * 0.1;
                 if npc.vx > 3.0 {
@@ -557,14 +566,14 @@ pub fn ai_016_arm(
                 }
             }
         } else {
-            // `:23846-23961` — the idle bob.
+            // `:23990-24105` — the idle bob.
             if npc.ai[0] == 0.0 {
                 npc.ai[0] = 1.0;
                 npc.net_update = true;
             }
             if ty == 157 {
-                // `:23853-23902` — the Arapaima's own bob: the directionY
-                // re-read from the player's POSITION.Y (`:23855-23862`),
+                // `:23997-24046` — the Arapaima's own bob: the directionY
+                // re-read from the player's POSITION.Y (`:23999-24006`),
                 // the 0.2 X accel with the ±2 damp, the 0.02 Y drift with
                 // the directionY-dependent thresholds.
                 if let Some(p) = target_of(npc, ctx.players) {
@@ -604,7 +613,7 @@ pub fn ai_016_arm(
                     }
                 }
             } else {
-                // `:23903-23931` — the generic bob: the 0.1 X accel, the
+                // `:24047-24075` — the generic bob: the 0.1 X accel, the
                 // `num258` cap (1, the Dolphin 3), the ±0.3 Y bob through
                 // `ai[0]` at 0.01/tick.
                 npc.vx += npc.facing as f32 * 0.1;
@@ -624,7 +633,7 @@ pub fn ai_016_arm(
                     }
                 }
             }
-            // `:23932-23956` — the beach-avoid. `num259`/`num260` use the
+            // `:24076-24100` — the beach-avoid. `num259`/`num260` use the
             // INTEGER half-extents (`(float)(base.width / 2)`); the C#'s
             // null-tile guards (`new Tile()`) read as the default inactive,
             // dry tile here (`World::tile`'s `None`).
@@ -640,16 +649,16 @@ pub fn ai_016_arm(
                     npc.ai[0] = -1.0;
                 }
             }
-            // `:23957-23960` — the Y damp past ±0.4 (the Arapaima exempt).
+            // `:24101-24104` — the Y damp past ±0.4 (the Arapaima exempt).
             if ty != 157 && (npc.vy > 0.4 || npc.vy < -0.4) {
                 npc.vy *= 0.95;
             }
         }
     } else {
-        // `:23963-23989` — the beached flop.
+        // `:24107-24133` — the beached flop.
         if npc.vy == 0.0 {
             if ty == 65 || ty == 692 {
-                // `:23967-23974` — the Shark/Orca stand decay.
+                // `:24111-24118` — the Shark/Orca stand decay.
                 npc.vx *= 0.94;
                 if npc.vx > -0.2 && npc.vx < 0.2 {
                     npc.vx = 0.0;
@@ -670,7 +679,7 @@ pub fn ai_016_arm(
                 npc.net_update_ignore_spam = true;
             }
         }
-        // `:23983-23988` — the gravity and the sink phase.
+        // `:24127-24132` — the gravity and the sink phase.
         npc.vy += 0.3;
         if npc.vy > 10.0 {
             npc.vy = 10.0;
@@ -678,9 +687,9 @@ pub fn ai_016_arm(
         npc.ai[0] = 1.0;
     }
 
-    // ---- The rotation tail, `:23990-24019` ---------------------------------
+    // ---- The rotation tail, `:24134-24163` ---------------------------------
     if ty == 692 && npc.ai[0] == 0.0 {
-        // `:23990-24007` — the Orca aims its body at the target:
+        // `:24134-24151` — the Orca aims its body at the target:
         // `(Center - player.Center).SafeNormalize(Zero).ToRotation()`
         // (`Utils.cs:1837-1844`, `:1655-1658`), the spriteDirection -1 π
         // fold, `MathHelper.WrapAngle`, the ±0.3 clamp.
@@ -706,7 +715,7 @@ pub fn ai_016_arm(
             }
         }
     } else {
-        // `:24008-24019` — the generic tilt: `vy * direction * 0.1`, ±0.2.
+        // `:24152-24163` — the generic tilt: `vy * direction * 0.1`, ±0.2.
         npc.rotation = npc.vy * npc.facing as f32 * 0.1;
         if npc.rotation < -0.2 {
             npc.rotation = -0.2;
@@ -723,15 +732,15 @@ pub fn ai_016_arm(
 /// frameHeight`), `frame_counter` the C# `frameCounter`, `frame_count`
 /// `Main.npcFrameCount[type]` (`Main.cs:67082`: 57/157/241/465/592/607/688
 /// = 6, 615 = 5, 692 = 16). The five cases:
-/// * 55/57/58/102/241/465/592/607 (`NPC.cs:74181-74226`) — the wet flap
+/// * 55/57/58/102/241/465/592/607 (`NPC.cs:75129-75174`) — the wet flap
 ///   rows 0..3 at the 6-tick bands, the dry flop rows 4/5;
-/// * 157 (`:74134-74180`) — the Arapaima's 8-band 5-tick cycle (the dry
+/// * 157 (`:75082-75128`) — the Arapaima's 8-band 5-tick cycle (the dry
 ///   tick double-counts);
-/// * 615 (`:74227-74243`) — the Dolphin's 7-tick strip over rows
+/// * 615 (`:75175-75191`) — the Dolphin's 7-tick strip over rows
 ///   0..count-2, the dry leap pin row 4;
-/// * 688 (`:74244-74290`) — the Pufferfish's puff rows 4/5 (6-tick), dry
+/// * 688 (`:75192-75238`) — the Pufferfish's puff rows 4/5 (6-tick), dry
 ///   flop rows 4/5 (12-tick), wet flap rows 0..3 (8-tick);
-/// * 692 (`:74693-74762`) — the Orca's two-half strip (the ai[0]==0 half
+/// * 692 (`:75641-75710`) — the Orca's two-half strip (the ai[0]==0 half
 ///   offset), the wet 5/7-tick flap and the dry velocity-keyed row glide.
 ///   The `!IsABestiaryIconDummy` sprite flip folds to always-flip (the
 ///   port has no bestiary dummy — the wave-B documented skip).
@@ -748,7 +757,7 @@ pub fn style16_find_frame(
     sprite_dir: &mut i32,
 ) {
     match npc_type {
-        // `case 55/57/58/102/241/465/592/607` (`:74181-74226`).
+        // `case 55/57/58/102/241/465/592/607` (`:75129-75174`).
         55 | 57 | 58 | 102 | 241 | 465 | 592 | 607 => {
             *sprite_dir = facing;
             *frame_counter += 1.0;
@@ -772,7 +781,7 @@ pub fn style16_find_frame(
                 *frame_counter = 0.0;
             }
         }
-        // `case 157` (`:74134-74180`) — the Arapaima.
+        // `case 157` (`:75082-75128`) — the Arapaima.
         157 => {
             *sprite_dir = facing;
             *frame_counter += 1.0;
@@ -801,7 +810,7 @@ pub fn style16_find_frame(
                 *frame_counter = 0.0;
             }
         }
-        // `case 615` (`:74227-74243`) — the Dolphin.
+        // `case 615` (`:75175-75191`) — the Dolphin.
         615 => {
             *sprite_dir = facing;
             if !wet && ai2 == 1.0 {
@@ -817,7 +826,7 @@ pub fn style16_find_frame(
             }
             *frame = (*frame_counter / 7.0) as u32;
         }
-        // `case 688` (`:74244-74290`) — the Pufferfish.
+        // `case 688` (`:75192-75238`) — the Pufferfish.
         688 => {
             *sprite_dir = facing;
             if ai2 == 1.0 {
@@ -851,7 +860,7 @@ pub fn style16_find_frame(
                 }
             }
         }
-        // `case 692` (`:74693-74762`) — the Orca.
+        // `case 692` (`:75641-75710`) — the Orca.
         692 => {
             *sprite_dir = -facing;
             let num34 = frame_count / 2;
@@ -944,8 +953,8 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:23494-23497` + `:23846-23931` — the head `TargetClosest`
-    /// fires on direction 0; the Goldfish (55, in the `:23701` exclusion)
+    /// `NPC.cs:23638-23641` + `:23990-24075` — the head `TargetClosest`
+    /// fires on direction 0; the Goldfish (55, in the `:23845` exclusion)
     /// idles: `ai[0]` 0 → 1, the 0.1 X accel — and the whole wet path draws
     /// NO `Main.rand` (the stream state is byte-identical afterwards).
     #[test]
@@ -961,12 +970,12 @@ mod tests {
         assert_eq!(rng, untouched, "the wet goldfish path consumes no rand");
         assert_eq!(n.target, 0, "the head TargetClosest picked the slot");
         assert_eq!(n.facing, -1, "the player is to the left");
-        assert_eq!(n.ai[0], 1.0, "the idle bob arms (:23848-23852)");
-        assert!((n.vx - -0.1).abs() < 1e-6, "the 0.1 idle accel (:23905)");
+        assert_eq!(n.ai[0], 1.0, "the idle bob arms (:23992-23996)");
+        assert!((n.vx - -0.1).abs() < 1e-6, "the 0.1 idle accel (:24049)");
         assert_eq!(fx.light, None, "only the AnglerFish lights");
     }
 
-    /// `NPC.cs:23824-23844` — the Piranha's chase: `flag25` (the player
+    /// `NPC.cs:23968-23988` — the Piranha's chase: `flag25` (the player
     /// wet + alive + CanHit), `ai[0] = 0`, the 0.1/0.1 accel to the ±3/±2
     /// caps; the generic tilt `vy * direction * 0.1` clamped ±0.2.
     #[test]
@@ -983,15 +992,15 @@ mod tests {
         let untouched = rng.clone();
         ai_016_step(&mut n, &w, &ctx(&players, true), &mut rng);
         assert_eq!(rng, untouched, "the chase draws no rand");
-        assert_eq!(n.ai[0], 0.0, "the chase zeroes the bob (:23768-23772)");
+        assert_eq!(n.ai[0], 0.0, "the chase zeroes the bob (:23912-23916)");
         assert_eq!(n.facing, 1);
         assert_eq!(n.direction_y, 1);
-        assert_eq!(n.vx, 3.0, "2.95 + 0.1 caps at 3 (:23828-23831)");
-        assert_eq!(n.vy, 2.0, "1.95 + 0.1 caps at 2 (:23836-23839)");
-        assert_eq!(n.rotation, 0.2, "2 * 1 * 0.1 clamps at 0.2 (:24010)");
+        assert_eq!(n.vx, 3.0, "2.95 + 0.1 caps at 3 (:23972-23975)");
+        assert_eq!(n.vy, 2.0, "1.95 + 0.1 caps at 2 (:23980-23983)");
+        assert_eq!(n.rotation, 0.2, "2 * 1 * 0.1 clamps at 0.2 (:24154)");
     }
 
-    /// `NPC.cs:23803-23823` — the Shark group's 0.15 accel and ±5/±3 caps.
+    /// `NPC.cs:23947-23967` — the Shark group's 0.15 accel and ±5/±3 caps.
     #[test]
     fn the_shark_chases_to_the_group_caps() {
         let w = air();
@@ -1002,11 +1011,11 @@ mod tests {
         n.vy = 2.95;
         let mut rng = UnifiedRandom::new(2);
         ai_016_step(&mut n, &w, &ctx(&players, true), &mut rng);
-        assert_eq!(n.vx, 5.0, "4.95 + 0.15 caps at 5 (:23807-23810)");
-        assert_eq!(n.vy, 3.0, "2.95 + 0.15 caps at 3 (:23815-23818)");
+        assert_eq!(n.vx, 5.0, "4.95 + 0.15 caps at 5 (:23951-23954)");
+        assert_eq!(n.vy, 3.0, "2.95 + 0.15 caps at 3 (:23959-23962)");
     }
 
-    /// `NPC.cs:23967-23974` + `:23983-23988` — the beached Shark decays
+    /// `NPC.cs:24111-24118` + `:24127-24132` — the beached Shark decays
     /// `vx *= 0.94` and snaps to 0 inside ±0.2 (NO flop draw — 65 is
     /// excluded), then the 0.3 gravity and `ai[0] = 1`.
     #[test]
@@ -1021,15 +1030,15 @@ mod tests {
         let untouched = rng.clone();
         ai_016_step(&mut n, &w, &ctx(&players, false), &mut rng);
         assert_eq!(rng, untouched, "the Shark never rolls the flop");
-        assert_eq!(n.vx, 0.0, "0.1 * 0.94 = 0.094 snaps to 0 (:23970-23973)");
-        assert_eq!(n.vy, 0.3, "the gravity (:23983)");
-        assert_eq!(n.ai[0], 1.0, "the sink phase (:23988)");
+        assert_eq!(n.vx, 0.0, "0.1 * 0.94 = 0.094 snaps to 0 (:24114-24117)");
+        assert_eq!(n.vy, 0.3, "the gravity (:24127)");
+        assert_eq!(n.ai[0], 1.0, "the sink phase (:24132)");
     }
 
-    /// `NPC.cs:23975-23981` — the dry flop's RNG WITNESS: the triple
+    /// `NPC.cs:24119-24125` — the dry flop's RNG WITNESS: the triple
     /// `Next(-50, -20)`, `Next(-20, 20)`, `Next(2)` in the C# order, the
     /// `* 0.1` scales, the coin facing; the gravity lands AFTER the draw
-    /// (`:23983`). The mirrored stream must end byte-identical.
+    /// (`:24127`). The mirrored stream must end byte-identical.
     #[test]
     fn the_dry_flop_mirrors_the_cited_rand_triple() {
         let w = air();
@@ -1044,9 +1053,9 @@ mod tests {
         let want_dir = if mirror.next_max(2) == 0 { 1 } else { -1 };
         ai_016_step(&mut n, &w, &ctx(&players, false), &mut rng);
         assert_eq!(rng, mirror, "exactly the cited triple, in order");
-        assert_eq!(n.vx, want_vx, "Next(-20, 20) * 0.1 (:23978)");
+        assert_eq!(n.vx, want_vx, "Next(-20, 20) * 0.1 (:24122)");
         assert_eq!(n.vy, want_vy + 0.3, "Next(-50, -20) * 0.1 + gravity");
-        assert_eq!(n.facing, want_dir, "the Next(2) coin (:23979)");
+        assert_eq!(n.facing, want_dir, "the Next(2) coin (:24123)");
         assert!(n.net_update, "NetUpdateIgnoreSpamLimit sets netUpdate (:24124)");
         assert!(
             n.net_update_ignore_spam,
@@ -1054,7 +1063,7 @@ mod tests {
         );
     }
 
-    /// `NPC.cs:23502-23507` + `:23526-23569` — the Pufferfish puff: the
+    /// `NPC.cs:23646-23651` + `:23670-23713` — the Pufferfish puff: the
     /// justHit latch (ai[2] = 1, localAI[0] = 180, netUpdate), the 0.98
     /// damp on BOTH axes, the dry +0.3 sink, and the EARLY RETURN — the
     /// rotation tail never runs on a puffed tick.
@@ -1076,12 +1085,12 @@ mod tests {
         assert_eq!(n.ai[2], 1.0);
         assert_eq!(n.local_ai[0], 180.0);
         assert!(n.net_update);
-        assert!((n.vx - 1.96).abs() < 1e-6, "2 * 0.98 (:23528)");
-        assert!((n.vy - 0.3).abs() < 1e-6, "the dry sink (:23563)");
-        assert_eq!(n.rotation, 0.123, "the early return (:23569)");
+        assert!((n.vx - 1.96).abs() < 1e-6, "2 * 0.98 (:23672)");
+        assert!((n.vy - 0.3).abs() < 1e-6, "the dry sink (:23707)");
+        assert_eq!(n.rotation, 0.123, "the early return (:23713)");
     }
 
-    /// `NPC.cs:23508-23524` — the countdown: localAI[0] 1 → 0 deflates the
+    /// `NPC.cs:23652-23668` — the countdown: localAI[0] 1 → 0 deflates the
     /// puff (ai[2] 1 → 0) and re-arms at 120.
     #[test]
     fn the_pufferfish_deflates_when_the_countdown_ends() {
@@ -1093,12 +1102,12 @@ mod tests {
         n.local_ai[0] = 1.0;
         let mut rng = UnifiedRandom::new(5);
         ai_016_arm(688, &mut n, &w, &ctx(&players, false), &mut rng);
-        assert_eq!(n.ai[2], 0.0, "the deflate (:23514-23517)");
-        assert_eq!(n.local_ai[0], 120.0, "the re-arm (:23513)");
+        assert_eq!(n.ai[2], 0.0, "the deflate (:23658-23661)");
+        assert_eq!(n.local_ai[0], 120.0, "the re-arm (:23657)");
         assert!(n.net_update);
     }
 
-    /// `NPC.cs:23574-23591` — the Dolphin idle timer's RNG WITNESS: the
+    /// `NPC.cs:23718-23735` — the Dolphin idle timer's RNG WITNESS: the
     /// per-tick `Next(300, 1200)` threshold, then (on the fire) the
     /// `Next(1, 3)` state pick; ai[3] resets, netUpdate arms. With
     /// ai[3] = 1199 the incremented 1200 beats every possible threshold,
@@ -1134,7 +1143,7 @@ mod tests {
         assert!(n.net_update);
     }
 
-    /// `NPC.cs:23678-23681` — the Dolphin surface-splash gate is the
+    /// `NPC.cs:23822-23825` — the Dolphin surface-splash gate is the
     /// module's THIRD load-bearing draw: at `ai[3] == 60` inside the
     /// water-line arm exactly one `Next(2)` lands, and never on any other
     /// tick. The world seeds liquid in the Dolphin's own top tile so
@@ -1146,7 +1155,7 @@ mod tests {
         let mut n = fish(NpcKind::Goldfish, 1000.0, 1000.0); // stand-in body
         n.wet = true;
         n.facing = 1;
-        n.ai[2] = 2.0; // the surface float state (:23635)
+        n.ai[2] = 2.0; // the surface float state (:23779)
         n.ai[3] = 59.0; // the tick before the gate
         let (wf, _) = n.size();
         let top_tx = (1000.0 + wf / 2.0) as i32 >> 4;
@@ -1162,7 +1171,7 @@ mod tests {
         let _gate = mirror.next_max(2);
         ai_016_arm(615, &mut n, &w, &ctx(&players, false), &mut rng);
         assert_eq!(n.ai[3], 60.0, "the incremented counter hits the gate");
-        assert_eq!(rng, mirror, "exactly the third draw (:23678)");
+        assert_eq!(rng, mirror, "exactly the third draw (:23822)");
         // One tick later the gate is behind us: no draw.
         let mut mirror2 = rng.clone();
         ai_016_arm(615, &mut n, &w, &ctx(&players, false), &mut rng);
@@ -1170,7 +1179,7 @@ mod tests {
         assert_eq!(rng, mirror2, "the gate fires only at 60");
     }
 
-    /// `NPC.cs:23774-23802` — the Arapaima's chase: the 0.25/0.2 accel and
+    /// `NPC.cs:23918-23946` — the Arapaima's chase: the 0.25/0.2 accel and
     /// the ASYMMETRIC caps — past 8 snaps to 7, past 5 snaps to 4.
     #[test]
     fn the_arapaima_chase_caps_snap_down_asymmetrically() {
@@ -1185,11 +1194,11 @@ mod tests {
         let mut rng = UnifiedRandom::new(6);
         ai_016_arm(157, &mut n, &w, &ctx(&players, true), &mut rng);
         assert_eq!(n.ai[0], 0.0, "the chase zeroes the bob");
-        assert_eq!(n.vx, 7.0, "9 + 0.25 > 8 snaps to 7 (:23786-23789)");
-        assert_eq!(n.vy, 4.0, "6 + 0.2 > 5 snaps to 4 (:23794-23797)");
+        assert_eq!(n.vx, 7.0, "9 + 0.25 > 8 snaps to 7 (:23930-23933)");
+        assert_eq!(n.vy, 4.0, "6 + 0.2 > 5 snaps to 4 (:23938-23941)");
     }
 
-    /// `NPC.cs:23868-23901` + `:23957-23960` — the Arapaima's idle bob:
+    /// `NPC.cs:24012-24045` + `:24101-24104` — the Arapaima's idle bob:
     /// the directionY-dependent threshold (-1 when rising away from a
     /// player above) flips ai[0] at -1.0, and the ±0.4 Y damp EXEMPTS 157.
     #[test]
@@ -1206,12 +1215,12 @@ mod tests {
         assert_eq!(n.direction_y, -1, "the player position is above");
         assert!(
             (n.vy - -1.01).abs() < 1e-5,
-            "the 0.02 drift, NO 0.95 damp for 157 (:23957)"
+            "the 0.02 drift, NO 0.95 damp for 157 (:24101)"
         );
-        assert_eq!(n.ai[0], 1.0, "-1.01 < num256 = -1 flips (:23880-23883)");
+        assert_eq!(n.ai[0], 1.0, "-1.01 < num256 = -1 flips (:24024-24027)");
     }
 
-    /// `NPC.cs:23990-24007` — the Orca's aim rotation: the chase zeroes
+    /// `NPC.cs:24134-24151` — the Orca's aim rotation: the chase zeroes
     /// ai[0], the (Center - player.Center) angle clamps to ±0.3, and the
     /// spriteDirection -1 π fold mirrors it.
     #[test]
@@ -1223,16 +1232,16 @@ mod tests {
         n.sprite_dir = 1;
         let mut rng = UnifiedRandom::new(8);
         ai_016_arm(692, &mut n, &w, &ctx(&players, true), &mut rng);
-        assert_eq!(n.ai[0], 0.0, "the chase arm (:23768-23772)");
+        assert_eq!(n.ai[0], 0.0, "the chase arm (:23912-23916)");
         assert_eq!(n.rotation, 0.3, "the down-left delta clamps at +0.3");
         let mut n2 = fish(NpcKind::Goldfish, 1000.0, 1000.0);
         n2.wet = true;
         n2.sprite_dir = -1;
         ai_016_arm(692, &mut n2, &w, &ctx(&players, true), &mut rng);
-        assert_eq!(n2.rotation, -0.3, "the π fold mirrors (:23994-23997)");
+        assert_eq!(n2.rotation, -0.3, "the π fold mirrors (:24138-24141)");
     }
 
-    /// `NPC.cs:23762-23765` — the AnglerFish's lure light: the C#'s
+    /// `NPC.cs:23906-23909` — the AnglerFish's lure light: the C#'s
     /// integer-half-width anchor + the direction * (width + 8) lead, the
     /// (0.07, 0.04, 0.025) tint, as an effects request (the pure seam).
     #[test]
@@ -1266,7 +1275,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:23709-23736` + `Tile.cs:290-318` — the feet slope flip:
+    /// `NPC.cs:23853-23880` + `Tile.cs:290-318` — the feet slope flip:
     /// topSlope = {1, 2}, leftSlope = {2, 4}; a slope-2 foot tile pushes
     /// the fish left (`vx = -|vx|`), a slope-1 pushes right.
     #[test]
@@ -1288,7 +1297,7 @@ mod tests {
         w.tiles[i].set_slope(2);
         let mut rng = UnifiedRandom::new(10);
         ai_016_step(&mut n, &w, &ctx(&players, false), &mut rng);
-        assert_eq!(n.facing, -1, "leftSlope(2) faces -1 (:23713-23717)");
+        assert_eq!(n.facing, -1, "leftSlope(2) faces -1 (:23857-23861)");
         assert!(n.vx < 0.0, "vx = -|vx| (the idle accel may add on top)");
         w.tiles[i].set_slope(1);
         let mut n2 = fish(NpcKind::Piranha, 1600.0, 1600.0);
@@ -1299,7 +1308,7 @@ mod tests {
         assert!(n2.vx > 0.0, "vx = |vx|");
     }
 
-    /// `NPC.cs:23932-23960` — the beach-avoid: liquid > 128 above the
+    /// `NPC.cs:24076-24104` — the beach-avoid: liquid > 128 above the
     /// centre and a solid tile one below flips ai[0] to -1 (rise); the
     /// generic Y damp scales a > 0.4 vy by 0.95.
     #[test]
@@ -1322,18 +1331,18 @@ mod tests {
         w.tiles[ib].flags |= FLAG_ACTIVE;
         let mut rng = UnifiedRandom::new(11);
         ai_016_step(&mut n, &w, &ctx(&players, false), &mut rng);
-        assert_eq!(n.ai[0], -1.0, "the beach-avoid (:23946-23951)");
+        assert_eq!(n.ai[0], -1.0, "the beach-avoid (:24090-24095)");
         assert!(
             (n.vy - (0.5 + 0.01) * 0.95).abs() < 1e-6,
-            "the bob's 0.01 then the 0.95 damp (:23957-23960)"
+            "the bob's 0.01 then the 0.95 damp (:24101-24104)"
         );
     }
 
     /// The routing pin: the port's swimmers carry aiStyle 16
-    /// (`npc/data.rs`'s row, `NPC.cs:9465`/`:9508`/`:9615`) and map to
-    /// their vanilla types (`NPCID.cs:10787`/`:10793`/`:10807`). W4-c4
-    /// adds the nine style-16 swimmers (`NPC.cs:9494`/`:10995`/`:12111`/
-    /// `:14488`/`:16684`/`:16800`/`:16897`/`:17658`/`:17714`).
+    /// (`npc/data.rs`'s row, `NPC.cs:9500`/`:9542`/`:9650`) and map to
+    /// their vanilla types (`NPCID.cs:11181`/`:11187`/`:11201`). W4-c4
+    /// adds the nine style-16 swimmers (`NPC.cs:9529`/`:11029`/`:12145`/
+    /// `:14523`/`:16719`/`:16837`/`:16935`/`:17697`/`:17753`).
     #[test]
     fn the_swimmer_kinds_carry_style_16_and_their_vanilla_types() {
         assert_eq!(NpcKind::Goldfish.ai_style(), 16);
@@ -1359,7 +1368,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:74134-74180` — the Arapaima's 8-band 5-tick cycle: the wet
+    /// `NPC.cs:75082-75128` — the Arapaima's 8-band 5-tick cycle: the wet
     /// tick counts 1, the dry tick counts 2; the row ladder is
     /// 0/1/2/1/3/4/5/4 then the counter resets at 40. WRITTEN, NOT RUN.
     #[test]
@@ -1387,7 +1396,7 @@ mod tests {
         assert_eq!(c2, 0.0, "the dry double-count laps at 20");
     }
 
-    /// `NPC.cs:74181-74226` — the shared six-row flap case
+    /// `NPC.cs:75129-75174` — the shared six-row flap case
     /// (`55 | 57 | 58 | 102 | 241 | 465 | 592 | 607`): wet walks rows 0..3
     /// on the 6-tick bands and wraps the counter at 24 (the frame keeps the
     /// last row); dry walks rows 4/5 and wraps at 12. The five LIVE wired
@@ -1405,7 +1414,7 @@ mod tests {
                     ty, true, 0.0, -1, 0.0, 0.0, 6, &mut frame, &mut counter, &mut dir,
                 );
                 assert_eq!(frame, t / 6, "{ty} wet tick {t}");
-                assert_eq!(dir, -1, "{ty} sprite faces the direction (:74184)");
+                assert_eq!(dir, -1, "{ty} sprite faces the direction (:75137)");
             }
             style16_find_frame(
                 ty, true, 0.0, -1, 0.0, 0.0, 6, &mut frame, &mut counter, &mut dir,
@@ -1429,7 +1438,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:74227-74243` — the Dolphin's 7-tick strip over rows
+    /// `NPC.cs:75175-75191` — the Dolphin's 7-tick strip over rows
     /// 0..count-2 (count 5 → rows 0..3, the 28-tick lap); the dry leap
     /// (ai[2]==1) pins row 4. WRITTEN, NOT RUN.
     #[test]
@@ -1449,11 +1458,11 @@ mod tests {
         let mut f2 = 0u32;
         let mut c2 = 5.0f32;
         style16_find_frame(615, false, 0.0, 1, 0.0, 1.0, 5, &mut f2, &mut c2, &mut dir);
-        assert_eq!(f2, 4, "the dry leap row (:74231)");
+        assert_eq!(f2, 4, "the dry leap row (:75179)");
         assert_eq!(c2, 5.0, "the leap return leaves the counter");
     }
 
-    /// `NPC.cs:74244-74290` — the Pufferfish: the puff (ai[2]==1) walks
+    /// `NPC.cs:75192-75238` — the Pufferfish: the puff (ai[2]==1) walks
     /// rows 4/5 on the 6-tick counter; the wet flap walks rows 0..3 on the
     /// 8-tick counter. WRITTEN, NOT RUN.
     #[test]
@@ -1465,9 +1474,9 @@ mod tests {
         for _ in 0..6 {
             style16_find_frame(688, false, 0.0, 1, 0.0, 1.0, 6, &mut frame, &mut counter, &mut dir);
         }
-        assert_eq!(frame, 5, "the puff's second row (:74255)");
+        assert_eq!(frame, 5, "the puff's second row (:75203)");
         assert_eq!(counter, 0.0);
-        // A puffed frame outside 4/5 snaps to 4 (:74258-74261).
+        // A puffed frame outside 4/5 snaps to 4 (:75206-75209).
         let mut f2 = 0u32;
         let mut c2 = 0.0f32;
         style16_find_frame(688, false, 0.0, 1, 0.0, 1.0, 6, &mut f2, &mut c2, &mut dir);
@@ -1481,7 +1490,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:74693-74762` — the Orca's two-half strip: the ai[0]==0 half
+    /// `NPC.cs:75641-75710` — the Orca's two-half strip: the ai[0]==0 half
     /// offsets by count/2 (8), the wet flap advances on the 5-tick counter
     /// (ai[0]==0) or 7-tick (else); the sprite flips AGAINST the direction.
     /// WRITTEN, NOT RUN.
@@ -1492,7 +1501,7 @@ mod tests {
         let mut dir = 0i32;
         // ai[0]==0 (flag3): the wet 5-tick flap over the offset half 8..15.
         style16_find_frame(692, true, 0.0, 1, 0.0, 0.0, 16, &mut frame, &mut counter, &mut dir);
-        assert_eq!(dir, -1, "the Orca flips against the direction (:74697)");
+        assert_eq!(dir, -1, "the Orca flips against the direction (:75645)");
         assert_eq!(counter, 1.0, "the first tick counts 1");
         for _ in 0..4 {
             style16_find_frame(692, true, 0.0, 1, 0.0, 0.0, 16, &mut frame, &mut counter, &mut dir);

@@ -62,9 +62,6 @@ impl App {
     /// read as a held flag; the interface's own `KeyToggleActiveHeld` latch
     /// (`CaptureInterface.cs:909`, `:998-1002`) turns it into a press edge.
     pub(crate) fn update_capture(&mut self, screen: Vec2) {
-        if self.capture.capture_mode_disabled {
-            return;
-        }
         let (sw, sh) = (screen.x, screen.y);
         // `Main.MouseWorld` — the screen→world transform the right-click
         // cluster uses (`clicks.rs:6721-6722`) and `SetZoom_World` uses
@@ -143,6 +140,9 @@ impl App {
             mouse_world_x,
             mouse_world_y,
             toggle_camera_mode,
+            // `Main.CaptureModeDisabled` (`CaptureInterface.cs:998`) — the
+            // interface gates only the toggle edge on it.
+            capture_mode_disabled: self.capture.capture_mode_disabled,
             map_fullscreen,
             mouse_item_empty: self.mouse_item.kind == 0,
             player_dead: self.player.as_ref().is_some_and(|p| p.dead),
@@ -516,7 +516,7 @@ impl App {
             scratch: &mut self.scratch,
             params: &params,
             ess_scale: self.ess_scale,
-            style: &style,
+            style: &mut style,
             entity_lights: &self.entity_lights,
             anim_time: self.anim_time,
             time_for_visuals: self.time_for_visuals,

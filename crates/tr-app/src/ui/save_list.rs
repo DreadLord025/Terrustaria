@@ -101,6 +101,10 @@ pub struct Appearance {
     pub hide_misc: u8,
     /// `Player.hairDye` (`player_file.rs:198`), 0 = none.
     pub hair_dye: u8,
+    /// `Player.hideVisibleAccessory[0..10]` (`player_file.rs:353`,
+    /// `Player.cs:1712`): the hidden functional accessory flags (indices
+    /// `3..10` gate the visible slots in `UpdateVisibleAccessories`).
+    pub hide_visible_accessory: [bool; 10],
 }
 
 impl Default for Appearance {
@@ -126,6 +130,7 @@ impl Default for Appearance {
             misc: [(0, 0, 0, 0); 5],
             hide_misc: 0,
             hair_dye: 0,
+            hide_visible_accessory: [false; 10],
         }
     }
 }
@@ -762,6 +767,7 @@ pub fn list_players(
                         misc: file.misc,
                         hide_misc: file.hide_misc,
                         hair_dye: file.hair_dye,
+                        hide_visible_accessory: file.hide_visible_accessory,
                     },
                     inv_favorites: file.inv_favorites,
                     // `Player.playTime` ticks and `LastPlayed`

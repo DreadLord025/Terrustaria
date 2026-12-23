@@ -5668,7 +5668,7 @@ mod tests {
         // the file's own value since S1-J-3b (`LoadWorldFlags:2095`).
         let mut world = World::new("Metadata — ünïcode".into(), 8, 6);
         world.seed = 424242;
-        world.generator_version = 140_015_933_8497;
+        world.generator_version = WORLD_GENERATOR_VERSION; // 1.4.6.2 `CreateMetadata:607`
         world.unique_id = [0x11; 16];
         world.world_id = 4242;
         world.spawn_x = 3;

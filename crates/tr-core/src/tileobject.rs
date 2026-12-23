@@ -1280,13 +1280,13 @@ fn is_tree_trunk(kind: u16) -> bool {
 
 // ---------------------------------------------------------------- CanPlace --
 
-/// `TileObject.CanPlace` (`TileObject.cs:174-853`), without the `onlyCheck`
-/// preview machinery (see the module doc). Returns the resolved placement the
-/// C# version writes into `objectData`, or `None` when the object cannot be
-/// placed. `dir` is the player direction (`Player.direction`: -1 left,
-/// 1 right). `rand` is `Main.rand` (`UnifiedRandom`, the app's
-/// [`World::place_rng`] stream) and `random_cache` is
-/// `TileObjectPreviewData.randomCache` ([`World::tile_object_random_cache`]).
+/// `TileObject.CanPlace` (`TileObject.cs:174-853`) with `onlyCheck = false`:
+/// the placement call. Returns the resolved placement the C# version writes
+/// into `objectData`, or `None` when the object cannot be placed. `dir` is
+/// the player direction (`Player.direction`: -1 left, 1 right). `rand` is
+/// `Main.rand` (`UnifiedRandom`, the app's [`World::place_rng`] stream) and
+/// `random_cache` is `TileObjectPreviewData.randomCache`
+/// ([`World::tile_object_random_cache`]).
 ///
 /// A negative `style` throws `ArgumentOutOfRangeException` in C#
 /// (`TileObjectData.cs:5133-5135`); the port degrades to `None` through
@@ -1302,6 +1302,64 @@ pub fn can_place(
     forced_random: Option<i32>,
     rand: &mut crate::unified_random::UnifiedRandom,
     random_cache: Option<RandomCache>,
+) -> Option<TileObjectInstance> {
+    let mut cache = random_cache;
+    can_place_inner(
+        world,
+        x,
+        y,
+        def,
+        style,
+        dir,
+        forced_random,
+        rand,
+        false,
+        &mut cache,
+    )
+}
+
+/// `TileObject.CanPlace(..., onlyCheck: true, ...)` (`Player.cs:43823`): the
+/// placement-preview call. Writes the previewed random pick back into
+/// `World::tile_object_random_cache` (`TileObject.cs:831-842`) so the later
+/// placement call reuses it at `:797`/`:829`.
+pub fn can_place_preview(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    def: &'static TileObjectDef,
+    style: i32,
+    dir: i32,
+    forced_random: Option<i32>,
+    rand: &mut crate::unified_random::UnifiedRandom,
+) -> Option<TileObjectInstance> {
+    let mut cache = world.tile_object_random_cache;
+    let out = can_place_inner(
+        world,
+        x,
+        y,
+        def,
+        style,
+        dir,
+        forced_random,
+        rand,
+        true,
+        &mut cache,
+    );
+    world.tile_object_random_cache = cache;
+    out
+}
+
+fn can_place_inner(
+    world: &World,
+    x: i32,
+    y: i32,
+    def: &'static TileObjectDef,
+    style: i32,
+    dir: i32,
+    forced_random: Option<i32>,
+    rand: &mut crate::unified_random::UnifiedRandom,
+    only_check: bool,
+    random_cache: &mut Option<RandomCache>,
 ) -> Option<TileObjectInstance> {
     // :176-181 — the style-resolved base def.
     let base = get_tile_data(def, style, 0)?;
@@ -1775,7 +1833,7 @@ pub fn can_place(
     // :761-793 — random styles (wave B: the Main.rand path + the randomCache
     // stickiness). The C# null-creates a zero-initialised cache (:764-767);
     // `None` models that fresh `new TileObjectPreviewData()`.
-    let cache = random_cache.unwrap_or_default();
+    let cache = (*random_cache).unwrap_or_default();
     let mut num37 = -1i32;
     if has_random_styles {
         // :768-785 — flag10: the cache is stale when the type differs or the
@@ -1836,8 +1894,37 @@ pub fn can_place(
             base.specific_random_styles[num48 as usize] - style
         };
     }
-    // :826-837 — the onlyCheck preview writeback (module doc): randomCache is
-    // written only there, so the production cache stays as passed in.
+    // :831-843 — the onlyCheck preview writeback. `objectPreview` carries the
+    // winning alternate's rectangle fields (:322-331) only on a perfect score;
+    // otherwise :835 copies the fresh `Reset()` placementCache (:193), i.e.
+    // zeroed fields. `randomCache.CopyFrom(objectPreview)` runs only for a
+    // random-styled base def (:839-842).
+    if only_check {
+        if base.random_style_range > 0 || !base.specific_random_styles.is_empty() {
+            let origin = winning.map_or(base.origin, |d| d.origin);
+            let entry = if best_anchor == 1.0 && best_free == 1.0 {
+                // :838-842 on the perfect path: Type = def.kind, Coordinates +
+                // ObjectStart = (num8, num9) = (x - Origin, y - Origin) (:331).
+                RandomCache {
+                    kind: def.kind,
+                    coordinates: Point16::new(x - origin.x, y - origin.y),
+                    object_start: Point16::ZERO,
+                    random: num37,
+                }
+            } else {
+                // :833-837 — `objectPreview.CopyFrom(placementCache)` of the
+                // `Reset()` cache (:177-192 + :193): all fields zero, then
+                // Random = num37 (:838).
+                RandomCache {
+                    kind: 0,
+                    coordinates: Point16::ZERO,
+                    object_start: Point16::ZERO,
+                    random: num37,
+                }
+            };
+            *random_cache = Some(entry);
+        }
+    }
 
     // :839-852 — resolve the instance and decide.
     let winning = winning?; // every alternate filtered out — neutral refusal
@@ -4033,6 +4120,60 @@ mod tests {
     }
 
     #[test]
+    fn s1_f_7b_preview_only_check_writeback_sticks_to_placement() {
+        // TileObject.cs:831-842 + Player.cs:43823 — the preview `CanPlace(...,
+        // onlyCheck: true)` writes `objectPreview` into `randomCache`; the
+        // later placement call (`onlyCheck: false`, Player.cs:40167) reuses
+        // `Random` for the same cell (:797). The :792 draw is spent on both.
+        let sunflower = def_for_tile(27).unwrap();
+        let mut w = sunflower_world();
+        let mut rand = crate::unified_random::UnifiedRandom::new(31);
+        let preview = can_place_preview(&mut w, 10, 19, sunflower, 0, 1, None, &mut rand).unwrap();
+        let cache = w
+            .tile_object_random_cache
+            .expect("onlyCheck writes randomCache (:838-842)");
+        assert_eq!(cache.kind, 27);
+        assert_eq!(cache.coordinates, Point16::new(10, 16)); // (x - Origin)
+        assert_eq!(cache.object_start, Point16::ZERO);
+        assert_eq!(cache.random, preview.random);
+        // Placement on the same cell reuses the previewed pick while still
+        // spending the :792 draw (:797).
+        let mut rng = crate::unified_random::UnifiedRandom::new(99);
+        let mut witness = crate::unified_random::UnifiedRandom::new(99);
+        let _ = witness.next_max(3);
+        assert!(crate::edit::place_item_tile_with_rng(
+            &mut w, 10, 19, 27, 0, 1, &mut rng
+        ));
+        assert_eq!(rng, witness, "the :792 draw is spent on a cache hit");
+        assert_eq!(
+            w.tile(10, 19).unwrap().frame_x,
+            (36 * preview.random) as i16
+        );
+        // A moved cell does not reuse the cache (:782-785): fresh draw wins.
+        let mut rng = crate::unified_random::UnifiedRandom::new(5);
+        let fresh = crate::unified_random::UnifiedRandom::new(5).next_max(3);
+        assert!(crate::edit::place_item_tile_with_rng(
+            &mut w, 14, 19, 27, 0, 1, &mut rng
+        ));
+        assert_eq!(
+            w.tile(14, 19).unwrap().frame_x,
+            (36 * fresh) as i16
+        );
+        // An imperfect preview writes the zeroed placementCache copy (:833-837):
+        // type 0, so the later placement at that cell cannot stick (:787-789).
+        let mut w2 = sunflower_world();
+        let mut rand = crate::unified_random::UnifiedRandom::new(31);
+        let refused = can_place_preview(&mut w2, 10, 18, sunflower, 0, 1, None, &mut rand);
+        assert!(refused.is_none(), "no floor anchor at row 18");
+        let c = w2
+            .tile_object_random_cache
+            .expect("onlyCheck still writes the zeroed copy (:835)");
+        assert_eq!(c.kind, 0);
+        assert_eq!(c.coordinates, Point16::ZERO);
+        assert_eq!(c.object_start, Point16::ZERO);
+    }
+
+    #[test]
     fn s1_f_7b_specific_random_styles_rand_path_and_draw_order() {
         // :799-830 — the SpecificRandomStyles rand path (null in every
         // generated def; synthetic here). With BOTH fields set the C# draws
@@ -4116,8 +4257,9 @@ mod tests {
                 "place_rng is not the item stream"
             );
         }
-        // The production randomCache stays None (the onlyCheck writeback is
-        // not ported — TileObject.cs:831-843), so every placement draws fresh.
+        // The placement call (`onlyCheck = false`) never writes randomCache —
+        // only the preview pass (`can_place_preview`, TileObject.cs:831-842)
+        // does — so the cache stays None on a placement-only path.
         assert_eq!(a.tile_object_random_cache, None);
         // A non-random def (bench 18) spends no draw.
         let before = rng_a.clone();

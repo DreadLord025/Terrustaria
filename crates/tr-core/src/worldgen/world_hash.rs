@@ -214,7 +214,7 @@ mod tests {
     /// the neon-moss biomes, the scatters) and the `Webs And Honey` cobweb
     /// pass — every world on every seed changes by design.
     // M5-DUNGEON (2026-11-09): the pipeline's `Dungeon` step moved from the
-    // shape-level approximation (`biomes::pass_dungeon`) to the faithful
+    // retired shape-level approximation to the faithful
     // crawler (`worldgen/dungeon.rs::generate_dungeon`), so the generated
     // worlds carry the crawler's halls/rooms instead of the corridor
     // approximation.
@@ -1510,18 +1510,19 @@ mod tests {
     // W4-g36 A7 (code-only): the Life Crystals pass (see SEED42_512 above)
     // — the 2×2 hearts (and the errorWorld/noSurface mana stars) move this
     // pin BY DESIGN; deferred. Own `pass_rng("Life Crystals")` stream.
-    // W4-g36 gap-fill (code-only): the ShimmerCleanUp arm
+    // W4-g36 gap-fill: the ShimmerCleanUp arm
     // (`WorldGen.cs:35109-35216`, `shimmer.rs::shimmer_clean_up`) — the Final
     // Cleanup pass's `:22670` shimmer tail, deferred back to g36 by g37's
-    // Final Cleanup port (`4ced188f9`). UNWIRED by design (the g39/f25
-    // convention): no executed step calls it yet, so BOTH pins stay UNCHANGED
-    // on this branch. The merger composes it into g37's Final Cleanup at
-    // `:22472`; at that point it moves the pins BY DESIGN (the inner-disc
-    // cleanse, the outer-ellipse wall clear + Convert-0, the pool refill, the
-    // anniversary Shimmerator flood, the tree-under-shimmer kill) — deferred
-    // to the gate. Own draws ride the caller's `pass_rng("Final Cleanup")`
-    // stream (the two NextDouble jitter rolls per outer-sweep cell); a == b
-    // untouched (the W:7 witnesses replay it).
+    // Final Cleanup port (`4ced188f9`). COMPOSED: `pipeline.rs` calls
+    // `shimmer::shimmer_clean_up` from `step_seed_finish` at the vanilla
+    // `:22670` slot (after the tenth-anniversary paint tail, before the
+    // `LiquidCheck` merge sweep) on the shared `pass_rng("Final Cleanup")`
+    // stream, so it moves the pins BY DESIGN (the inner-disc cleanse, the
+    // outer-ellipse wall clear + Convert-0, the pool refill, the anniversary
+    // Shimmerator flood, the tree-under-shimmer kill) — deferred to the gate.
+    // Own draws ride the caller's `pass_rng("Final Cleanup")` stream (the two
+    // NextDouble jitter rolls per outer-sweep cell); a == b untouched (the
+    // W:7 witnesses replay it).
     // W4-g37 B1 (code-only): the Statues pass (see SEED42_512 above) places
     // its 73-style cycle on the default 4200-wide world — the statue bodies,
     // the four trap plates and their red wires move this pin BY DESIGN;
@@ -1764,51 +1765,6 @@ mod tests {
     // drunk spike rows, the remix search/fallback; `a == b` stays the
     // guard). The pre-existing S1-P-i33 staleness note still applies at
     // the gate.
-    // W4-d101 pass 1 (code-only): the Sand Patches blobs (54 on a 4200-wide
-    // world) retype the surface-to-rock band, so this pin moves BY DESIGN
-    // too — deferred to the gate with the SEED42_512 note above.
-    // W4-d101 pass 2 (code-only): Mount Caves raises 4 dirt mountains on a
-    // 4200-wide world (`Mountinater`, the climbing circle) — this pin moves
-    // BY DESIGN too; deferred to the gate.
-    // W4-d101 pass 3 (code-only): the Dirt Wall Backgrounds sweep moves the
-    // surface-band wall fields — deferred to the gate.
-    // W4-d101 pass 4 (code-only): the Clay bands (100 + 252 + 100 blobs on
-    // the default size) + the tidy sweep — deferred to the gate.
-    // W4-d101 pass 5 (code-only): Small Holes' 7560 paired diggers carve
-    // the underground — deferred to the gate.
-    // W4-d101 pass 6 (code-only): Dirt Layer Caves' 151 long worms —
-    // deferred to the gate.
-    // W4-d101 pass 7 (code-only): Rock Layer Caves' 655 deep worms —
-    // deferred to the gate.
-    // W4-d101 pass 8 (code-only): the Generate Ice Biome walk retypes the
-    // snow band's dirt/stone/clay/sand into 147/161 (+ wall 40) — a large
-    // deliberate move; deferred to the gate.
-    // W4-d101 pass 9: the marble/granite row split is RNG-neutral (above).
-    // W4-d102 pass 1 (code-only): the Silt pass (see SEED42_512 above)
-    // retypes stone to silt 123 across the rock layer on every world —
-    // this pin moves BY DESIGN too; deferred to the merge gate.
-    // W4-d102 pass 2 (code-only): the Webs pass (see SEED42_512 above) —
-    // the cobweb 51 tiles move this pin BY DESIGN; deferred to the gate.
-    // W4-d102 pass 3 (code-only): the Slush sweep (see SEED42_512 above)
-    // is a no-op on the empty snow rect — UNCHANGED by this pass alone.
-    // W4-d102 pass 4 (code-only): the Mountain Caves openings (see
-    // SEED42_512 above) are a no-op while numMCaves == 0 — UNCHANGED by
-    // this pass alone.
-    // W4-d102 pass 5 (code-only): the Gems pass (see SEED42_512 above) —
-    // the gem veins + sand slide move this pin BY DESIGN; deferred.
-    // W4-d102 pass 6 (code-only): the Shimmer pass (see SEED42_512 above)
-    // carves the shimmer pool + stone shell on every full-size world (the
-    // 4200-wide default qualifies; only the sub-vanilla widths skip) —
-    // this pin moves BY DESIGN; deferred to the gate.
-    // W4-d102 pass 7 (code-only): the Clean Up Dirt pass (see SEED42_512
-    // above) scrubs the surface dirt-wall band on every world — this pin
-    // moves BY DESIGN; deferred to the gate.
-    // W4-d102 pass 8 (code-only): the Dirt Rock Wall Runner pass (see
-    // SEED42_512 above) retypes the wall-2 blobs to 59 — this pin moves
-    // BY DESIGN; deferred to the gate.
-    // W4-d102 pass 9 (code-only): the Wood Tree Walls sweep (see
-    // SEED42_512 above) walls the living-tree interiors on the full-size
-    // worlds — this pin moves BY DESIGN; deferred to the gate.
     // W4-d109 (code-only): the `.trwld` v18 variants persistence leaves this
     // pin UNCHANGED for the same reason as SEED42_512 above — `generate()`
     // never frames and `variants` is unhashed. The i33 deferred re-pin stands.
@@ -1871,7 +1827,8 @@ mod tests {
     // The full-size world definitely places the new decor and the dungeon,
     // so its tile bytes move BY DESIGN. Measured by running THIS test on the
     // current tree: `a == b` held in the same run, only the pin assert moved.
-    // Old -> new: 3427507758 -> 4055068289.
+    // Old -> new: 3427507758 -> 4055068289. (SUPERSEDED by the 2026-12-20
+    // re-pin note at the end of this block: the current pin is 3426488749.)
     const DEFAULT_WORLD: u32 = 3426488749;
     // Audit-4 p01105 (code-only): the deterministically flattened near-spawn
     // lake shelf is gone from `terrain.rs::surface_height_map_impl` (69

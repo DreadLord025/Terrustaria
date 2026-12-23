@@ -834,7 +834,7 @@ pub fn place_item_tile_with_rng(
     dir: i32,
     rng: &mut UnifiedRandom,
 ) -> bool {
-    place_item_tile_impl(world, x, y, kind, style, dir, &mut Vec::new(), rng, &[])
+    place_item_tile_impl(world, x, y, kind, style, dir, &mut Vec::new(), rng, &[], false)
 }
 
 /// [`place_item_tile`] returning the `KillTile` records the object route's
@@ -882,7 +882,7 @@ pub fn place_item_tile_kills_with_rng_players(
     rng: &mut UnifiedRandom,
     players: &[(f32, f32, f32, f32)],
 ) -> Option<Vec<super::TileKill>> {
-    place_item_tile_kills_impl(world, x, y, kind, style, dir, rng, players)
+    place_item_tile_kills_impl(world, x, y, kind, style, dir, rng, players, false)
 }
 
 fn place_item_tile_kills_impl(
@@ -894,9 +894,10 @@ fn place_item_tile_kills_impl(
     dir: i32,
     rng: &mut UnifiedRandom,
     players: &[(f32, f32, f32, f32)],
+    forced: bool,
 ) -> Option<Vec<super::TileKill>> {
     let mut kills = Vec::new();
-    if place_item_tile_impl(world, x, y, kind, style, dir, &mut kills, rng, players) {
+    if place_item_tile_impl(world, x, y, kind, style, dir, &mut kills, rng, players, forced) {
         Some(kills)
     } else {
         None
@@ -1483,9 +1484,23 @@ fn place_legacy_tile(
 /// (clearing paint/coating/slope on inactive cells), so the direct
 /// `SquareTileFrame` callers (`Player.cs:40518`, `WorldGen.cs:51967`, the
 /// legacy arms) use this exact 3×3 helper instead.
-fn square_tile_frame(world: &mut World, x: i32, y: i32) {
+fn square_tile_frame(world: &mut World, x: i32, y: i32) -> Vec<crate::torch::TorchKill> {
     world.recompute_column_surface(x);
-    framing::reframe_tiles_area(world, x, y, 1, true);
+    framing::reframe_tiles_area(world, x, y, 1, true)
+}
+
+/// [`square_tile_frame`] with the tail `CheckTorch` removals folded into the
+/// caller's kill records as `ObjectDrop`s (`WorldGen.cs:87772` `KillTile(x, y)`
+/// drops the torch item; the `edit/kill.rs:604-612` contract).
+fn square_tile_frame_into(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    kills: &mut Vec<super::TileKill>,
+) {
+    for tk in square_tile_frame(world, x, y) {
+        push_torch_kill(kills, tk);
+    }
 }
 
 /// `WorldGen.ValidAnchorForMultiDirectionalTile` (`WorldGen.cs:60894-60909`)
@@ -2029,7 +2044,7 @@ pub fn place_item_tile_kills_with_rng_players_full(
     players: &[(f32, f32, f32, f32)],
 ) -> (bool, Vec<super::TileKill>) {
     let mut kills = Vec::new();
-    let placed = place_item_tile_impl(world, x, y, kind, style, dir, &mut kills, rng, players);
+    let placed = place_item_tile_impl(world, x, y, kind, style, dir, &mut kills, rng, players, false);
     (placed, kills)
 }
 

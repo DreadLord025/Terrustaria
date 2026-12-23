@@ -542,6 +542,13 @@ pub(crate) struct GenVars {
     /// structure-map stand-in list (the `mini_biomes` `protected` idiom).
     /// W4-g36 A1.
     pub(crate) protected_structures: Vec<(i32, i32, i32, i32)>,
+    /// `GenVars.structures`'s NON-protected `_structures` list (`StructureMap.AddStructure`,
+    /// `StructureMap.cs:72-79`): `AddStructure(area, padding)` appends the inflated rect
+    /// here (`AddProtectedStructure` appends to BOTH lists). No vanilla `CanPlace` reads
+    /// it — only `StructureMap.GetBoundingBox` does, which has no callers in 1.4.6.2 — but
+    /// the registration is kept: `GraniteBiome.Place` (`GraniteBiome.cs:86`) records its
+    /// effected map area inflated by 8 (`biomes.rs::granite_place`, audit 4 c30027).
+    pub(crate) structures: Vec<(i32, i32, i32, i32)>,
     /// The threaded Final Cleanup Rng (matrix-88 §6.4 stream note): the poo
     /// scatter (`step_final_cleanup`) stashes its `pass_rng()`
     /// instance here so the ShimmerCleanUp compose-hunk at `step_seed_finish`'s
@@ -823,6 +830,7 @@ impl Default for GenVars {
             desert_hive_low: 0,
             dungeon_y: 0,
             protected_structures: Vec::new(),
+            structures: Vec::new(),
             final_cleanup_rng: None,
             micro_biomes_rng: None,
             // C# `dungeonSide` zero-inits to 0 = `DungeonSide.None`; `false`
@@ -4794,6 +4802,7 @@ fn step_granite(
         world_surface,
         lava_line,
         &mut streams.pass_rng(),
+        &mut gv.structures,
     );
 }
 

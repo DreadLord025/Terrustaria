@@ -373,10 +373,16 @@ pub struct Wiring {
     /// `Wiring.cs:666-678`) — the pixel boxes' placement is M7-WIRE-2, the
     /// pass flip is kept for parity.
     pixel_box_triggers: HashMap<(i32, i32), u8>,
+    /// Monotonic emission sequence for the deferred device requests (c27094/
+    /// c27102): every trap/device shot/switch-track/hopper/extractinator/
+    /// actuation-drop request is stamped with the next value at push time, so
+    /// the app can drain all families in ONE wire-hit order (the C# runs each
+    /// device and `Main.rand` draw inline inside `HitWireSingle`).
+    emit_seq: u64,
     /// The object drops the actuation cascade produced (the
     /// `SquareTileFrame(resetFrame: false)` inside `DeActive`/`ReActive`
     /// popping unsupported objects). The app layer drains and spawns them.
-    actuation_drops: Vec<crate::edit::ObjectDrop>,
+    actuation_drops: Vec<(u64, crate::edit::ObjectDrop)>,
     /// The cut/drip cells the trapdoor close killed with `noItem: false`
     /// (`WorldGen.cs:52094-52100`, c27867): the hit cell + nested cascade
     /// cells whose per-cell `KillTile_DropItems` the app resolves through
@@ -384,12 +390,12 @@ pub struct Wiring {
     actuation_cell_kills: Vec<crate::edit::CellKillEvent>,
     /// The trap emission requests from the last flood (the case-137 trap
     /// family). The app layer spawns the projectiles.
-    trap_requests: Vec<TrapRequest>,
+    trap_requests: Vec<(u64, TrapRequest)>,
     /// The device shot requests from the last flood (the cannon 209, snowball
     /// 212, fireworks 216/335/338, explosives 141, mine 210, geyser 443 and
     /// toilet 497 arms). The app layer spawns the projectiles and applies the
     /// app-side gates (`BunnyCannonCanFire`, the fountain dedupe).
-    device_shots: Vec<DeviceShot>,
+    device_shots: Vec<(u64, DeviceShot)>,
     /// `Wiring._currentWireColor` (`Wiring.cs:848`): the flood's colour, read
     /// by the tile-429 WireBulb arm (`:1586-1624`).
     current_color: u8,
@@ -458,17 +464,17 @@ pub struct Wiring {
     /// `HitWireSingle`'s case-314 switch-track flips (`Wiring.cs:1744-1748` →
     /// `Minecart.FlipSwitchTrack`, `Minecart.cs:1296-1319`): the hit cell after
     /// `CheckMech(5)` passes. The app owns the track-frame table and the flip.
-    switch_track_flips: Vec<(i32, i32)>,
+    switch_track_flips: Vec<(u64, i32, i32)>,
     /// `HitWireSingle`'s cases 21/467 hopper pulls (`Wiring.cs:2060-2063` →
     /// `Wiring.Hopper`, `:2718-2759`): the hit cell + kind. The app resolves
     /// the 2×2 anchor, the `CheckMech(60)`/locked/in-use gates and the chest
     /// fill (the item pool + chest store live app-side).
-    hopper_requests: Vec<(i32, i32, u16)>,
+    hopper_requests: Vec<(u64, i32, i32, u16)>,
     /// `HitWireSingle`'s cases 219/642 extractinator rolls (`Wiring.cs:2064-
     /// 2067` → `Wiring.Extractinator`, `:2633-2664`): the hit cell + kind. The
     /// app resolves the 3×3 anchor, the `CheckMech(60)`/chest gates and the
     /// `ExtractinatorHelper` roll (the chest store + drop pool live app-side).
-    extractinator_requests: Vec<(i32, i32, u16)>,
+    extractinator_requests: Vec<(u64, i32, i32, u16)>,
     /// `Animation.NewTemporaryAnimation` requests from the last flood
     /// (`HitWireSingle`'s cases 349/593/594, `Wiring.cs:1706-1708`/`:1738-1742`/
     /// `:2444`/`:2583`): the app registers them into the shared
@@ -1522,18 +1528,68 @@ impl Wiring {
         std::mem::take(&mut self.hit_switch_echoes)
     }
 
+    /// Allocates the next deferred-request emission sequence (c27094/c27102).
+    fn next_emit_seq(&mut self) -> u64 {
+        self.emit_seq += 1;
+        self.emit_seq
+    }
+
+    /// Queues a trap emission request stamped with the emission sequence.
+    fn push_trap(&mut self, req: TrapRequest) {
+        let seq = self.next_emit_seq();
+        self.trap_requests.push((seq, req));
+    }
+
+    /// Queues a device shot request stamped with the emission sequence.
+    fn push_device_shot(&mut self, shot: DeviceShot) {
+        let seq = self.next_emit_seq();
+        self.device_shots.push((seq, shot));
+    }
+
+    /// Queues an actuation-cascade object-drop batch stamped with the
+    /// emission sequence.
+    fn push_actuation_drops(&mut self, drops: Vec<crate::edit::ObjectDrop>) {
+        let seq = self.next_emit_seq();
+        self.actuation_drops
+            .extend(drops.into_iter().map(|d| (seq, d)));
+    }
+
     /// Drains the case-314 switch-track flip requests (`Wiring.cs:1744-1748`).
     pub fn take_switch_track_flips(&mut self) -> Vec<(i32, i32)> {
+        std::mem::take(&mut self.switch_track_flips)
+            .into_iter()
+            .map(|(_, i, j)| (i, j))
+            .collect()
+    }
+
+    /// The switch-track flips with their emission sequence (c27094/c27102).
+    pub fn take_switch_track_flips_seq(&mut self) -> Vec<(u64, i32, i32)> {
         std::mem::take(&mut self.switch_track_flips)
     }
 
     /// Drains the cases-21/467 hopper pull requests (`Wiring.cs:2060-2063`).
     pub fn take_hopper_requests(&mut self) -> Vec<(i32, i32, u16)> {
         std::mem::take(&mut self.hopper_requests)
+            .into_iter()
+            .map(|(_, i, j, kind)| (i, j, kind))
+            .collect()
+    }
+
+    /// The hopper pulls with their emission sequence (c27094/c27102).
+    pub fn take_hopper_requests_seq(&mut self) -> Vec<(u64, i32, i32, u16)> {
+        std::mem::take(&mut self.hopper_requests)
     }
 
     /// Drains the cases-219/642 extractinator roll requests (`Wiring.cs:2064-2067`).
     pub fn take_extractinator_requests(&mut self) -> Vec<(i32, i32, u16)> {
+        std::mem::take(&mut self.extractinator_requests)
+            .into_iter()
+            .map(|(_, i, j, kind)| (i, j, kind))
+            .collect()
+    }
+
+    /// The extractinator rolls with their emission sequence (c27094/c27102).
+    pub fn take_extractinator_requests_seq(&mut self) -> Vec<(u64, i32, i32, u16)> {
         std::mem::take(&mut self.extractinator_requests)
     }
 
@@ -1547,17 +1603,41 @@ impl Wiring {
     /// Drains the trap emission requests (the case-137 trap family).
     pub fn take_trap_requests(&mut self) -> Vec<TrapRequest> {
         std::mem::take(&mut self.trap_requests)
+            .into_iter()
+            .map(|(_, req)| req)
+            .collect()
+    }
+
+    /// The trap emissions with their emission sequence (c27094/c27102).
+    pub fn take_trap_requests_seq(&mut self) -> Vec<(u64, TrapRequest)> {
+        std::mem::take(&mut self.trap_requests)
     }
 
     /// Drains the device shot requests (the cannon/fireworks/explosives/mine/
     /// geyser/toilet families).
     pub fn take_device_shots(&mut self) -> Vec<DeviceShot> {
         std::mem::take(&mut self.device_shots)
+            .into_iter()
+            .map(|(_, shot)| shot)
+            .collect()
+    }
+
+    /// The device shots with their emission sequence (c27094/c27102).
+    pub fn take_device_shots_seq(&mut self) -> Vec<(u64, DeviceShot)> {
+        std::mem::take(&mut self.device_shots)
     }
 
     /// The object drops the actuation cascade produced (see
     /// [`Self::actuation_drops`]).
     pub fn take_actuation_drops(&mut self) -> Vec<crate::edit::ObjectDrop> {
+        std::mem::take(&mut self.actuation_drops)
+            .into_iter()
+            .map(|(_, drop)| drop)
+            .collect()
+    }
+
+    /// The actuation drops with their emission sequence (c27094/c27102).
+    pub fn take_actuation_drops_seq(&mut self) -> Vec<(u64, crate::edit::ObjectDrop)> {
         std::mem::take(&mut self.actuation_drops)
     }
 

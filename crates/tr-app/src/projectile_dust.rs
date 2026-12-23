@@ -1815,15 +1815,12 @@ pub(crate) fn style43_crystal_leaf_burst_227(p: &Projectile, world: &World, d: &
     }
 }
 
-/// `:28832-28838` — the 321 FlamingJack's per-tick dust-6 head (aiStyle-55,
-/// STAGED — RETIRE re-probe: the row + machine are NOW on the d6 tip
-/// `7edfcd495` (`FLAMING_JACK` data.rs:1057/:2858 + `ai_flaming_jack`
-/// projectile.rs:4731, the dispatch-55 arm; its `:28832-28838` skip rolls
-/// nothing — a ZERO-explicit-draw machine, so this emitter ADDS the pool
-/// internals at the d6 merge, the style87 shape). The caller gates on the C#'s
-/// `ai[0] >= 0 && ai[0] < maxNPCs` window (`:28795`); the dust itself is
-/// unconditional inside it: the 8-px inset box, vel×0.5 + vel×0.5,
-/// noGravity, noLight, scale 1.4.
+/// `:29196-29204` — the 321 FlamingJack's per-tick dust-6 head (aiStyle-55,
+/// live: `ai_flaming_jack` calls it inside the `ai[0] >= 0` window
+/// (`:29159`); `Dust.NewDust` = 6 internals + the type-6 tweak
+/// `Next(-10, 6)` = 7 draws). The dust itself is unconditional inside the
+/// window: the 8-px inset box, vel×0.5 + vel×0.5, noGravity, noLight,
+/// scale 1.4.
 pub(crate) fn style55_flaming_jack_head_321(p: &Projectile, world: &World, d: &mut ProjDust) {
     let idx = d.new_dust(
         world,

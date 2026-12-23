@@ -560,7 +560,9 @@ pub struct World {
     /// local-character save block / `MarkAsServerSide` is out of scope), but
     /// the wire flag lands here instead of being dropped silently.
     pub server_side_character: bool,
-    /// The Goblin Army invasion (`Main.invasionType = 1`).
+    /// The Goblin Army invasion (`Main.invasionType = 1`). Derived mirror of
+    /// [`Self::invasion_type`] (kept in sync by the .wld/.trwld loaders and
+    /// the invasion start/update paths).
     pub invasion_goblins: bool,
     /// The remaining invasion enemies (`Main.invasionSize`).
     pub invasion_size: i32,
@@ -607,7 +609,7 @@ pub struct World {
     /// `downedChristmasTree` (Everscream 344, event 21),
     /// `downedChristmasIceQueen` (Ice Queen 345, event 20),
     /// `downedChristmasSantank` (Santa-NK1 346, event 22). The C# saves them
-    /// (`WorldFile.cs:1347-1351`); the emote wheel's boss rows
+    /// (`WorldFile.cs:1364-1368`); the emote wheel's boss rows
     /// (`UIEmotesMenu.cs:250-268`) and the help-text hints
     /// (`Main.cs:39752-39757`) read them. NOTE: they do NOT gate the season
     /// flags — `checkXMas`/`checkHalloween` read only the date + force flags.
@@ -618,7 +620,7 @@ pub struct World {
     pub downed_christmas_tree: bool,
     pub downed_christmas_ice_queen: bool,
     pub downed_christmas_santank: bool,
-    /// W4-f39: `Main.xMas` / `Main.halloween` (`Main.cs:609`/`:611`) — the
+    /// W4-f39: `Main.xMas` / `Main.halloween` (`Main.cs:690`/`:692`) — the
     /// resolved season flags, re-derived at every dawn by `checkXMas` /
     /// `checkHalloween` (`Main.cs:67231-67232`) and at world load
     /// (`WorldFile.cs:651-652`). Runtime-only: the C# does not save them
@@ -626,12 +628,11 @@ pub struct World {
     pub xmas: bool,
     pub halloween: bool,
     /// W4-f39: `Main.forceXMasForToday` / `Main.forceHalloweenForToday`
-    /// (`Main.cs:613`/`:615`) — the moon-event temporary season (wave >= 15),
+    /// (`Main.cs:694`/`:696`) — the moon-event temporary season (wave >= 15),
     /// re-derived at dawn by `CheckForMoonEventsStartingTemporarySeasons`
     /// (`Main.cs:67230`, inside its `netMode != 1` guard `:11206`).
-    /// The C# saves them (`WorldFile.cs:1386-1387`) but
-    /// the port's moon event is itself runtime-only, so these ride the same
-    /// transient (ANALYSIS "The season/date gates").
+    /// The C# saves them (`WorldFile.cs:1403-1404` write / `:2360-2361` read)
+    /// and the port persists them in the TRWLD world-flags block (`save.rs`).
     pub force_xmas_for_today: bool,
     pub force_halloween_for_today: bool,
     // --- W4-f45: the downed-flag census (`.wld` `SaveWorldFlags`) -----------
@@ -776,18 +777,18 @@ pub struct World {
     /// (S1-P-i35). The 4382 use writes it (`powerups::use_combat_book`,
     /// W4-a6, `Player.cs:45324-45331`).
     pub combat_book_was_used: bool,
-    /// `NPC.combatBookVolumeTwoWasUsed` (`WorldFile.cs:1407`, v259; the
+    /// `NPC.combatBookVolumeTwoWasUsed` (`WorldFile.cs:1424`, v259; the
     /// town stat ladder's second +250/+8 row, `NPC.cs:53025-53031`) — the
     /// same world-field standing-in. The 5336 use writes it
     /// (`powerups::use_combat_book`, W4-a6, `Player.cs:45337-45344`).
     pub combat_book_volume_two_was_used: bool,
-    /// `NPC.peddlersSatchelWasUsed` (`WorldFile.cs:1408`, v260; the travel
+    /// `NPC.peddlersSatchelWasUsed` (`WorldFile.cs:1425`, v260; the travel
     /// shop's extra stock slot, `Chest.SetupTravelShop`, `Chest.cs:1303-
     /// 1306`) — the same world-field standing-in. The 5343 use writes it
     /// (`powerups::use_peddlers_satchel`, W4-a6, `Player.cs:45368-45383`).
     pub peddlers_satchel_was_used: bool,
-    /// `NPC.boughtCat` / `boughtDog` / `boughtBunny` (`WorldFile.cs:1392-
-    /// 1394`, v217; the town-pet arrival gates, `Main.cs:65900-65911`) —
+    /// `NPC.boughtCat` / `boughtDog` / `boughtBunny` (`WorldFile.cs:1409-
+    /// 1411`, v217; the town-pet arrival gates, `Main.cs:65900-65911`) —
     /// the same world-field standing-in. The pet licenses 4829/4830/4910
     /// write them (`powerups::use_pet_license`, W4-a6,
     /// `Player.cs:45352-45365`). W4-f43b: the arrival consumer is LIVE —
@@ -795,12 +796,12 @@ pub struct World {
     /// `town_arrival`'s tail arms (`Main.cs:65900-65911`).
     pub bought_cat: bool,
     pub bought_dog: bool,
-    /// `NPC.boughtBunny` (`WorldFile.cs:1394` / `:2360`) — the 4910 Bunny
+    /// `NPC.boughtBunny` (`WorldFile.cs:1411` / `:2386`) — the 4910 Bunny
     /// License's town-pet unlock (`Player.cs:45362-45365`; item 4910 -> the
     /// Bunny 656; the doom party clears it, `Main.cs:17941`). W4-g87 + the
     /// f43 lane's consumer; round-trips (W4-f45).
     pub bought_bunny: bool,
-    /// `NPC.unlockedSlimeBlueSpawn` (`WorldFile.cs:1398`, v250; the blue
+    /// `NPC.unlockedSlimeBlueSpawn` (`WorldFile.cs:1415`, v250; the blue
     /// town slime's arrival gate, `Main.cs:65912-65915`) — the same
     /// Main-global standing-in as the rainbow/red pair above. W4-f43b:
     /// the eight-flag widening the town-slime arrival arms read
@@ -838,9 +839,9 @@ pub struct World {
     /// `Main.slimeRainKillCount` — the kill counter (the negative half
     /// after the King spawns = the vanilla's hysteresis).
     pub slime_rain_kills: i32,
-    /// `Main.slimeWarningTime` (`Main.cs:1051`) — the announcement
+    /// `Main.slimeWarningTime` (`Main.cs:1150`) — the announcement
     /// countdown armed by `StartSlimeRain`/`StopSlimeRain`
-    /// (`:64776`/`:64811`) and run down by `UpdateSlimeRainWarning`
+    /// (`:66578`/`:66623`) and run down by `UpdateSlimeRainWarning`
     /// (`:65504-65522`); `slimeWarningDelay` is 420 (`:66802`).
     pub slime_warning_time: i32,
     /// `Main.pumpkinMoon` (`AmbienceServer.cs:50`). Runtime-only, not saved.
@@ -856,22 +857,22 @@ pub struct World {
     /// boss, spawned at `Main.time > 4860` and cleared at day start
     /// (`Main.cs:65145`). Runtime-only, not saved.
     pub spawn_hard_boss: i32,
-    /// `NPC.waveNumber` (`NPC.cs:6051`, no initializer — 0 until an event
+    /// `NPC.waveNumber` (`NPC.cs:6067`, no initializer — 0 until an event
     /// starts, 1 at the start, 20 terminal): the running moon event's
     /// current wave. Runtime-only, not saved.
     pub wave_number: i32,
-    /// `NPC.waveKills` (`NPC.cs:6050`): the current wave's points — the
+    /// `NPC.waveKills` (`NPC.cs:6065`): the current wave's points — the
     /// progress walk adds the per-kind table value × the scalar and zeroes
     /// it when the wave advances. Runtime-only, not saved.
     pub wave_kills: f32,
-    /// `NPC.totalInvasionPoints` (`NPC.cs:6049`): the run's total points.
+    /// `NPC.totalInvasionPoints` (`NPC.cs:6063`): the run's total points.
     /// Write-only in the port — its C# readers are the out-of-scope
     /// broadcast (`Main.cs:10949`) and the MP sync; kept for state parity.
     /// Runtime-only, not saved.
     pub total_invasion_points: f32,
     /// `Main.hardMode` (`AmbienceServer.cs:61`). Runtime-only, not saved.
     pub hard_mode: bool,
-    /// `Main.afterPartyOfDoom` (`WorldFile.cs:1305` write / `:2109` read,
+    /// `Main.afterPartyOfDoom` (`WorldFile.cs:1322` write / `:2135` read,
     /// v257+): the getfixedboi anniversary world's doom party — the C# arms it
     /// at generation (`WorldGen.cs:11128-11137`: tenth anniversary + get-good,
     /// not skyblock) and `UpdateWorld_NPCs` (`Main.cs:17926-17943`) kills every
@@ -923,13 +924,16 @@ pub struct World {
     /// here; the app's break seam drains it (ore seeding, chat, Wraiths,
     /// BEGONE_EVIL). Port-only bookkeeping — no C# field, no save byte.
     pub altar_smash_pending: Vec<(i32, i32)>,
-    /// `Main.invasionType` (`Main.cs:64455`): 1 = the Goblin Army.
     /// `DD2Event.Ongoing` (the Old One's Army) — the crystal summon
     /// raises it, the win/loss clears it.
     pub dd2_event_ongoing: bool,
-    /// `NPC.waveNumber` — the Old One's Army's wave (1-3 tiers).
+    /// `NPC.waveNumber` (`NPC.cs:6067`) — the Old One's Army's wave (1-3
+    /// tiers). Port-only split from [`Self::wave_number`]: the C# shares the
+    /// one static with the moon events; the port keeps separate pairs so a
+    /// DD2Event and a moon event never clobber each other.
     pub dd2_wave: i32,
-    /// `NPC.waveKills` — the current wave's kill count.
+    /// `NPC.waveKills` (`NPC.cs:6065`) — the current wave's kill count (the
+    /// DD2 twin of [`Self::wave_kills`]).
     pub dd2_wave_kills: f32,
     /// `DD2Event.OngoingDifficulty` (`DD2Event.cs:254-267`, `:350-361`): the
     /// tier latched ONCE at `StartInvasion` (`FindProperDifficulty` + the
@@ -1025,6 +1029,9 @@ pub struct World {
     /// Cleared at `StartInvasion` (`:268`), `StopInvasion` (`:303`) and on
     /// the tier-1 wave-4 status lookup (`:992`). Runtime-only.
     pub dd2_dead_goblin_spots: Vec<(f32, f32)>,
+    /// `Main.invasionType` (`Main.cs:2015`): 1 = the Goblin Army, 2 = Frost
+    /// Legion, 3 = Pirates, 4 = Martians (`[`Self::invasion_goblins`]` is the
+    /// derived `== 1` mirror).
     pub invasion_type: i32,
     /// `Main.invasionSizeStart` (`Main.cs:64457`): the initial invasion
     /// points (`invasion_size` rides the Goblin Army block's field).
@@ -1078,17 +1085,17 @@ pub struct World {
     /// spriteDirection = direction`). The `num391`-driven flip the port
     /// used to cite at `:26393` is aiStyle 29's HUNGRY, not the eye.
     pub wof_dir: i32,
-    /// `NPC.savedAngler` (`NPC.cs:6293`): the Sleeping Angler has been
+    /// `NPC.savedAngler` (`NPC.cs:6307`): the Sleeping Angler has been
     /// talked into the Angler — the 376 spawn arms stop looking.
     pub saved_angler: bool,
-    /// `NPC.savedWizard` (`NPC.cs:6289`) / `NPC.savedMech` (`NPC.cs:6291`):
-    /// the bound Wizard/Mechanic rescue flags (`:52948`/`:52951`).
+    /// `NPC.savedWizard` (`NPC.cs:6303`): the bound Wizard's rescue flag
+    /// (`:52948`/`:52951`).
     pub saved_wizard: bool,
-    /// `NPC.savedStylist` (`NPC.cs:6295`).
+    /// `NPC.savedStylist` (`NPC.cs:6309`).
     pub saved_stylist: bool,
-    /// `NPC.savedTaxCollector` (`NPC.cs:6285`).
+    /// `NPC.savedTaxCollector` (`NPC.cs:6299`).
     pub saved_tax_collector: bool,
-    /// `NPC.savedGolfer` (`NPC.cs:6299`): the sleeping Golfer has been
+    /// `NPC.savedGolfer` (`NPC.cs:6313`): the sleeping Golfer has been
     /// talked into the Golfer — the 589 spawn arm stops looking.
     pub saved_golfer: bool,
     /// `NPC.unlockedPrincessSpawn` (`Main.cs:65948`): the debug override
@@ -1097,42 +1104,48 @@ pub struct World {
     /// `NPC.unlockedPartyGirlSpawn` (`Main.cs:65792`): the debug
     /// override that opens the Party Girl's arrival without the roster.
     pub unlocked_party_girl: bool,
-    /// `Player.taxMoney`/`taxTimer` (`Player.cs:828-830`): the Tax
-    /// Collector's purse + its `Player.taxRate` (3600) clock.
+    /// `Player.taxMoney`/`taxTimer` (`Player.cs:814`/`:816`): the Tax
+    /// Collector's purse + its `Player.taxRate` (`Player.cs:818`, 3600) clock.
     pub tax_money: i32,
     pub tax_timer: i32,
-    /// `NPC.taxCollector` (`NPC.cs:6083`): a live Tax Collector exists — the
-    /// `Player.CollectTaxes`'s housed-town count (`Player.cs:24142-24149`):
-    /// the sim sets it each pass.
+    /// The housed town-NPC count `Player.CollectTaxes` scans into `num3`
+    /// (`Player.cs:24318-24325`): the sim computes it each pass. This is NOT
+    /// `NPC.taxCollector` (that bool is [`Self::tax_collector`]).
     pub tax_payers: i32,
-    /// tax pump runs while true (`Main.cs:64995`).
+    /// `NPC.taxCollector` (`NPC.cs:6097`): a live Tax Collector exists — the
+    /// tax gate (`Main.cs:66833-66839` runs `CollectTaxes` while true; reset
+    /// at `Main.cs:18188`).
     pub tax_collector: bool,
+    /// `NPC.savedMech` (`NPC.cs:6305`): the bound Mechanic's rescue flag.
     pub saved_mech: bool,
-    /// `Main.anglerQuest` (`Main.cs:1785`): the INDEX into the 41-entry
-    /// quest-fish pool (`Main.cs:67032`'s `anglerQuestItemNetIDs`). The C#
+    /// `Main.anglerQuest` (`Main.cs:1886`): the INDEX into the 41-entry
+    /// quest-fish pool (`Main.cs:1888`'s `anglerQuestItemNetIDs`). The C#
     /// field is a plain `int` (`WorldFile.cs:2192` `reader.ReadInt32()`), so
     /// the port keeps the full i32 — a `u8` narrowing dropped the top 24 bits
     /// (a15-tw03-3).
     pub angler_quest: i32,
-    /// `Main.anglerQuestFinished` (`Main.cs:1783`): today's quest is
+    /// `Main.anglerQuestFinished` (`Main.cs:1884`): today's quest is
     /// handed in (`NPCChatText_DoAnglerQuest`, `Main.cs:40251`); the
     /// day reset clears it (`AnglerQuestSwap`, `Main.cs:3761`).
     pub angler_quest_finished: bool,
-    /// `Main.anglerWhoFinishedToday` (`Main.cs:1781`): the C#'s player
-    /// name list — the port's single player collapses to a bool.
+    /// `Main.anglerWhoFinishedToday` (`Main.cs:1882`) for the single-player
+    /// path: the local player handed in today's quest. SP bool partner of
+    /// [`Self::angler_who_finished_today`] — the app keeps both in step
+    /// (`derive_angler_finished_from_list`), and the save uses this bool to
+    /// rebuild the name list when the Vec is empty.
     pub angler_quest_turned_in: bool,
-    /// `Main.anglerWhoFinishedToday` (`Main.cs:1781`): the player names that
-    /// finished today's quest — the `75 AnglerQuestFinished` host arm adds
-    /// the sender's name (`MessageBuffer.cs:3154-3163`), the `74` join push
-    /// checks membership (`NetMessage.cs:1147`). W4-g49.
+    /// `Main.anglerWhoFinishedToday` (`Main.cs:1882`): the player names that
+    /// finished today's quest (the full C# list) — the `75 AnglerQuestFinished`
+    /// host arm adds the sender's name (`MessageBuffer.cs:3154-3163`), the
+    /// `74` join push checks membership (`NetMessage.cs:1147`). W4-g49.
     pub angler_who_finished_today: Vec<String>,
     /// `UpdateTime_StartDay`'s `Main.AnglerQuestSwap()` request
     /// (`Main.cs:67214`, def `:3967`): the clock arms it (the clock has no RNG), the
     /// world pass resolves it on `Main.rand`'s app stream (the
     /// `invasion_arm_pending` shape).
     pub angler_swap_pending: bool,
-    /// `Main.travelShop` (`Main.cs:1779`; the 40 slots of
-    /// `Main.TravelShopMaxSlots`, allocated at `Main.cs:67030`): the
+    /// `Main.travelShop` (`Main.cs:1880`; the 40 slots of
+    /// `Main.TravelShopMaxSlots`, declared at `Main.cs:1878-1880`): the
     /// Travelling Merchant's per-visit stock — `Chest.SetupTravelShop`
     /// (`Chest.cs:1275-1358`) regenerates it for every visit, the shop
     /// index 19 (`Chest.cs:2791-2810`) reads it back. A `0` slot is
@@ -1146,10 +1159,10 @@ pub struct World {
     pub travel_shop_sync_pending: bool,
 
     /// `WorldGen.tGood/tEvil/tBlood` (`WorldGen.cs:4180-4184`): the dryad's
-    /// world-status percentages, recomputed by `CountTiles` (`:71156-71169`,
+    /// world-status percentages, recomputed by `CountTiles` (`:71916-71947`,
     /// banker's `Math.Round` + the nonzero-total floor of 1) and pushed to
     /// the clients by the join arm (`MessageBuffer.cs:867`) and the recount
-    /// (`WorldGen.cs:71173`) as `57 Unknown57`; the client stores the three
+    /// (`WorldGen.cs:72286`) as `57 Unknown57`; the client stores the three
     /// bytes (`MessageBuffer.cs:2631-2638`). The port's tile-count pass is
     /// unported — the fields ride the wire store until it lands (W4-f21b).
     pub t_good: u8,

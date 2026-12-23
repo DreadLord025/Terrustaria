@@ -420,7 +420,8 @@ mod tests {
         assert_eq!(
             crate::ambient_sound::fighter_idle_counter(
                 291, 3.0, 10.0, 0.0, 0.0, 1, 600.0, 600.0, false, false
-            ),
+            )
+            .ai3,
             10.0,
             "291-293 freeze while ai[2] > 0"
         );
@@ -428,7 +429,8 @@ mod tests {
         assert_eq!(
             crate::ambient_sound::fighter_idle_counter(
                 290, 3.0, 10.0, 0.0, 0.0, 1, 600.0, 600.0, false, false
-            ),
+            )
+            .ai3,
             11.0,
             "290 ticks every tick"
         );
@@ -436,7 +438,8 @@ mod tests {
         assert_eq!(
             crate::ambient_sound::fighter_idle_counter(
                 293, 0.0, 10.0, 0.0, 0.0, 1, 600.0, 600.0, false, false
-            ),
+            )
+            .ai3,
             11.0,
             "an idle body increments the counter"
         );
@@ -444,7 +447,8 @@ mod tests {
         assert_eq!(
             crate::ambient_sound::fighter_idle_counter(
                 293, 0.0, 10.0, 0.95, 0.0, 1, 600.0, 500.0, false, false
-            ),
+            )
+            .ai3,
             9.0,
             "a moving body decrements the counter"
         );
@@ -458,14 +462,16 @@ mod tests {
         assert_eq!(
             crate::ambient_sound::fighter_idle_counter(
                 293, 0.0, 10.0, 0.0, 0.0, 1, 600.0, 600.0, false, false
-            ),
+            )
+            .ai3,
             11.0,
             "no reset without the int overlap"
         );
         assert_eq!(
             crate::ambient_sound::fighter_idle_counter(
                 293, 0.0, 10.0, 0.0, 0.0, 1, 600.0, 600.0, false, true
-            ),
+            )
+            .ai3,
             0.0,
             "a real overlap resets ai[3]"
         );

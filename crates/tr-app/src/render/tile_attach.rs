@@ -98,9 +98,9 @@ pub(crate) struct ShadowInputs {
     /// the adaptive `App.gfx_quality.quality` threads in at the pixel
     /// merge (§8 — a `draw_tiles` signature change is contested by d58).
     pub gfx_quality: f32,
-    pub grass_counter: f32,
-    pub sunflower_counter: f32,
-    pub vine_counter: f32,
+    pub grass_counter: f64,
+    pub sunflower_counter: f64,
+    pub vine_counter: f64,
     pub anim_time: f32,
     /// The frame's sparkle seed — the shadow `_rand` derives from it
     /// (a SEPARATE stream; `leaf_rng` is never passed here).

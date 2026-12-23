@@ -502,6 +502,17 @@ impl App {
     // step gate, so a shot/mine/place sees the PRE-update NPC/projectile/item
     // state and the projectiles it spawns are advanced this tick.
     self.phase("editing");
+    // `CopiesOwnerAttackCDToLocalImmunityOnSpawn` (`Projectile.cs:11018-11030`):
+    // the owner's `meleeNPCHitCooldown` as it stands at `ItemCheck_Shoot`
+    // (`Player.cs:43982`), BEFORE this tick's `UpdateMeleeHitCooldowns` /
+    // hit inserts (`:44084`/`:44102`) — snapshotted into the pool for the
+    // phaseblade spawns this pass makes (the pool has no player borrow at the
+    // spawn seam).
+    let melee_cd = self
+        .player
+        .as_ref()
+        .map(|p| p.melee_npc_hit_cooldown.clone());
+    self.projectiles.set_melee_cd_snapshot(melee_cd);
     self.update_editing(dt, screen);
     // c14012 — `ItemCheck`'s head `itemAnimation--` (`Player.cs:43218-43224`)
     // lands inside `update_editing`; re-snap `frame_inputs`' swing fields so

@@ -1803,7 +1803,7 @@ impl Sandstorm {
         self.change_severity_intentions(rng);
     }
 
-    /// `Sandstorm.StopSandstorm` (`Sandstorm.cs:124-129`).
+    /// `Sandstorm.StopSandstorm` (`Sandstorm.cs:125-130`).
     pub fn stop_sandstorm(&mut self, rng: &mut crate::UnifiedRandom) {
         self.happening = false;
         self.time_left = 0;
@@ -2139,11 +2139,11 @@ pub struct SceneState {
     /// `SceneState._outsideWeatherEffectIntensityBackingValue` (`:22`).
     pub outside_weather_effect_intensity_backing: f32,
     /// `Main.GraveyardVisualIntensity` (`Main.cs:1327`): vanilla keeps it on
-    /// Main, but `SceneState.UpdateGraveyard` (`:368-371`) is its only writer,
+    /// Main, but `SceneState.UpdateGraveyard` (`:414-418`) is its only writer,
     /// so the port owns it here.
     pub graveyard_visual_intensity: f32,
     /// `Main.shimmerAlpha` (`Main.cs:917`): vanilla keeps both on Main, but
-    /// `SceneState.UpdateShimmer` (`:283-309`) is their only writer, so the
+    /// `SceneState.UpdateShimmer` (`:329-355`) is their only writer, so the
     /// port owns them here. The alpha gates the horizon-cloud suppression and
     /// the draw-side shimmer effects; the darken multiplies the surface light
     /// seeds (`TileLightScanner.cs:3222`).
@@ -4693,7 +4693,7 @@ mod tests {
         assert_eq!(get_lerp_value(16.0, 36.0, 100.0, true), 1.0);
     }
 
-    // --- FilterBoard (Filter.cs / FilterManager.cs / SceneState.cs:311-366) ---
+    // --- FilterBoard (Filter.cs / FilterManager.cs / SceneState.cs:357-412) ---
 
     #[test]
     fn test_DW_3_4_board_activate_fade_in() {
@@ -4754,7 +4754,7 @@ mod tests {
         // (priority, insertion)-sorted list (`FilterManager.cs:71-80,154-180`).
         let mut board = FilterBoard::new();
         // Blood moon first, graveyard the same frame later (ApplyVisuals order:
-        // `:92` then `:100`) — both Medium, the later activation wins.
+        // `:116` then `:124`) - both Medium, the later activation wins.
         board.manage(FilterId::BloodMoon, true, true);
         board.manage(FilterId::Graveyard, true, true);
         board.update(0.0); // `Filter.Update` pushes the snapped 1 (`Filter.cs:20-24`)

@@ -33,8 +33,11 @@ fn cdiv(a: i32, b: i32) -> i32 {
 /// `UpdateSize` (`:165-170`): `_itemsPerLine = rect.Width / 44` (the rect is
 /// `ToRectangle()`, so the width is already truncated), `MinHeight =
 /// 44 * ceil(count / itemsPerLine)`. Returns `(items_per_line, min_height_px)`.
-/// A width under 44 gives 0 columns — the C# then throws in the `Ceiling`
-/// division; the port returns `(0, 0)` and the caller must not lay out.
+/// A width under 44 gives 0 columns: the C# divisions are float (`Count / 0f`
+/// -> Infinity/NaN, `Ceiling` does not throw) and the unchecked float->int cast
+/// yields an architecture-dependent `int.MinValue` (`44 * int.MinValue` wraps
+/// to 0 on x64, -44 on ARM64); the port pins `(0, 0)` and the caller must not
+/// lay out.
 pub fn update_size(rect_w: f32, count: usize) -> (i32, f32) {
     let per_line = cdiv(rect_w as i32, SLOT);
     if per_line <= 0 {
@@ -115,38 +118,45 @@ pub fn draw_plan(
     let count = loaded.len();
     let mut budget = items_per_line;
     let mut drawn = Vec::new();
+    // Per-TYPE resident state (`TextureAssets.Item[type].State != 0`): seeded
+    // from `loaded`, then extended by pass 1's `DrawSlot` -> `LoadItem` with
+    // `ImmediateLoad` (`:49-54`), so pass 2 sees the types pass 1 loaded.
+    let mut resident: Vec<i32> = Vec::new();
     for i in start_index..end_index {
         let idx = i as usize;
         if idx >= count {
             break;
         }
-        if !loaded[idx] {
-            budget -= 1; // `:50`
+        let ty = types.get(idx).copied().unwrap_or(-1 - idx as i32);
+        if !resident.contains(&ty) {
+            resident.push(ty);
+            if !loaded[idx] {
+                budget -= 1; // `:49-51`
+            }
         }
-        drawn.push(idx); // `:52` DrawSlot
+        drawn.push(idx); // `:52` DrawSlot (loads the texture)
         if budget <= 0 {
-            break; // `:53-56`
+            break; // `:55-58`
         }
     }
     let mut to_load = Vec::new();
-    // `:66-70`: the C# reads `TextureAssets.Item[item.type].State == 0`; the
-    // immediate `LoadItem` flips that per-TYPE state, so a repeated type in
-    // this pass is no longer queued or charged.
-    let mut requested: Vec<i32> = Vec::new();
+    // `:66-70`: the C# reads `TextureAssets.Item[item.type].State == 0`; types
+    // made resident by pass 1 or an earlier request in this pass are no longer
+    // queued or charged.
     if count > 0 {
         for j in 0..count {
             if budget <= 0 {
-                break; // `:60-63`
+                break; // `:62-65`
             }
-            let idx = (j + end_index as usize) % count; // `:64`
-            if !loaded[idx] {
-                // A missing `types` row uses a unique negative sentinel, so
-                // each such entry still charges once.
-                let ty = types.get(idx).copied().unwrap_or(-1 - idx as i32);
-                if !requested.contains(&ty) {
-                    requested.push(ty);
-                    to_load.push(idx); // `:67` LoadItem
-                    budget -= 4; // `:68`
+            let idx = (j + end_index as usize) % count; // `:66`
+            let ty = types.get(idx).copied().unwrap_or(-1 - idx as i32);
+            // A missing `types` row uses a unique negative sentinel, so each
+            // such entry still charges once.
+            if !resident.contains(&ty) {
+                resident.push(ty);
+                if !loaded[idx] {
+                    to_load.push(idx); // `:69` LoadItem
+                    budget -= 4; // `:70`
                 }
             }
         }
@@ -267,13 +277,23 @@ mod tests {
         assert_eq!(drawn, (0..12).collect::<Vec<_>>());
         assert!(to_load.is_empty());
         // Slot 1 unloaded: budget 3 → 2 at slot 1, never <= 0, so all draw;
-        // the prefetch starts at end_index=12 → wraps to 0 and queues slot 1
-        // (4 off the remaining 2).
+        // DrawSlot loads slot 1's texture with ImmediateLoad (`:54`), so pass
+        // 2 sees it resident and queues nothing.
         let mut l2 = [true; 12];
         l2[1] = false;
         let (d2, t2) = draw_plan(&l2, &types, 0, 12, 3);
         assert_eq!(d2, (0..12).collect::<Vec<_>>());
-        assert_eq!(t2, vec![1]);
+        assert!(
+            t2.is_empty(),
+            "pass 1 loaded slot 1; pass 2 loads nothing"
+        );
+        // An unloaded entry outside the pass-1 window is still prefetched.
+        let mut l3 = [true; 12];
+        l3[11] = false;
+        let distinct: Vec<i32> = (0..12).collect();
+        let (d3, t3) = draw_plan(&l3, &distinct, 0, 10, 9);
+        assert_eq!(d3, (0..10).collect::<Vec<_>>());
+        assert_eq!(t3, vec![11]);
     }
 
     /// c2507 — `:66-70`: `LoadItem` (`Main.cs:60717-60724`) uses

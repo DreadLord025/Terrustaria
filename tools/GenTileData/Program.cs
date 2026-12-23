@@ -389,6 +389,24 @@ for (int i = 0; i < TileCount; i++) merge[i, i] = true;
 
 var wgLines = worldGenSrc.Split('\n');
 int bodyStart = FindLine(wgLines, "public static void TileFrameCosmetic");
+// End of the `TileFrameCosmetic` body (brace-matched): every scan below must
+// stop here so a `TileMergeAttempt(` outside the function can never leak in.
+int bodyEnd = wgLines.Length - 1;
+{
+    int d = 0;
+    bool started = false;
+    for (int i = bodyStart; i < wgLines.Length; i++)
+    {
+        var line = StripComment(wgLines[i]);
+        if (!started)
+        {
+            if (line.Contains('{')) { started = true; d = 1; }
+            continue;
+        }
+        d += line.Count(c => c == '{') - line.Count(c => c == '}');
+        if (d <= 0) { bodyEnd = i; break; }
+    }
+}
 int switchLine = -1;
 for (int i = bodyStart; i < wgLines.Length; i++)
 {
@@ -454,7 +472,7 @@ ApplyLoopAssignments(preSnapshotSrc,
                      new byte[TileCount], new byte[WallCount]);
 
 var mergeCalls = 0;
-for (int i = bodyStart; i < wgLines.Length; i++)
+for (int i = bodyStart; i <= bodyEnd; i++)
 {
     var line = StripComment(wgLines[i]);
     // Match the exact `TileMergeAttempt(` token so `TileMergeAttemptFrametest`
@@ -476,6 +494,16 @@ for (int i = bodyStart; i < wgLines.Length; i++)
     }
     var callArgs = SplitTopLevel(sb.ToString()).Select(a => a.Trim()).ToList();
     if (callArgs.Count < 2) continue;
+
+    // A literal first argument is the replacement id of a 4-ref side-only
+    // call; when the active `case` differs (`WorldGen.cs:83508` 59<-60 in
+    // case 211, `:83516` 59<-211 in case 60) it is not a merge row for that
+    // literal (framing.rs applies those calls by hand at their C# position).
+    if (int.TryParse(callArgs[0].Trim(), out var litMy) && litMy >= 0)
+    {
+        var activeCases = caseAt[i];
+        if (activeCases is { Count: > 0 } && !activeCases.Contains(litMy)) continue;
+    }
 
     // The first two arguments are (myType, lookfor). The 6/10-argument
     // overloads continue with `ref` neighbour slots (`WorldGen.cs:82504`,
@@ -509,74 +537,16 @@ for (int i = bodyStart; i < wgLines.Length; i++)
         }
 }
 
-// ---------------------------------------------------------------- base markers
-// `TileMergeAttempt(-2, lookfor, …)` rewrites a neighbour id to the `-2`
-// sentinel instead of the framed tile; the marker is not a merge target, so
-// the rows live in their own sparse table. The lookfor sets are resolved in
-// their `CreateBoolSet` argument order (the `IcesSnow` list is not ascending)
-// so the emitted rows match the decompiled call order.
-var orderedSets = new Dictionary<string, List<int>>();
-foreach (Match m in Regex.Matches(tileIdSrc,
-             @"((?:\w+\.)*\w+)\s*=\s*(?:[\w.]+\.)?Factory\.CreateBoolSet\((?<args>[^;]*?)\)\s*;",
-             RegexOptions.Singleline))
+// `Main.SetupTileMerge` (`Main.cs:3830-3835`): the six team-block pairs the
+// `TileMergeAttempt(num, Main.tileMerge[num], …)` call (`WorldGen.cs:84905`)
+// reads. `ResolveLook` cannot resolve `Main.tileMerge[num]`, so emit them.
+for (int k = 0; k < 6; k++)
 {
-    var tokens = SplitTopLevel(m.Groups["args"].Value).Select(x => x.Trim())
-        .Where(x => x.Length > 0).ToList();
-    if (tokens.Count > 0 && (tokens[0] == "true" || tokens[0] == "false")) tokens.RemoveAt(0);
-    var ids = new List<int>();
-    foreach (var t0 in tokens)
-    {
-        var t = t0;
-        if (t == "default(int)") { ids.Add(0); continue; }
-        if (int.TryParse(t, out var v)) { ids.Add(v); continue; }
-        if (t.Contains('.')) t = LastSegment(t);
-        if (intArrays.TryGetValue(t, out var arr)) ids.AddRange(arr);
-    }
-    orderedSets[LastSegment(m.Groups[1].Value)] = ids;
-}
-
-// Every `TileMergeAttempt(-2, …)` call inside TileFrameCosmetic, with the
-// framed tile ids active at that line (the enclosing `switch (num)` case
-// labels, or the `if (num == N)` guard).
-int bodyEnd = wgLines.Length;
-{
-    int d = 0;
-    bool started = false;
-    for (int i = bodyStart; i < wgLines.Length; i++)
-    {
-        var line = StripComment(wgLines[i]);
-        if (!started)
-        {
-            if (line.Contains('{')) { started = true; d = 1; }
-            continue;
-        }
-        d += line.Count(c => c == '{') - line.Count(c => c == '}');
-        if (d <= 0) { bodyEnd = i; break; }
-    }
-}
-
-var baseCalls = new List<(int Line, int Src, string Look)>();
-for (int i = bodyStart; i <= bodyEnd; i++)
-{
-    var line = StripComment(wgLines[i]);
-    var callIdx = line.IndexOf("TileMergeAttempt(", StringComparison.Ordinal);
-    if (callIdx < 0) continue;
-    var open = line.IndexOf('(', callIdx);
-    if (open < 0) continue;
-    var argText = new StringBuilder();
-    int d = 0;
-    for (int k = open; k < line.Length; k++)
-    {
-        if (line[k] == '(') d++;
-        else if (line[k] == ')') { d--; if (d == 0) break; }
-        if (k > open) argText.Append(line[k]);
-    }
-    var callArgs = SplitTopLevel(argText.ToString()).Select(a => a.Trim()).ToList();
-    if (callArgs.Count < 2 || callArgs[0] != "-2") continue;
-    var srcs = BaseSrcAt(wgLines, i);
-    if (srcs is not { Count: > 0 }) continue;
-    foreach (var s in srcs.Distinct())
-        baseCalls.Add((i + 1, s, callArgs[1]));
+    int teamA = k == 0 ? 426 : 429 + k;
+    int teamB = 727 + k;
+    merge[teamA, teamB] = true;
+    merge[teamB, teamA] = true;
+    mergeCalls += 2;
 }
 
 // Special normalisations used by the framer (stone variants frame as stone, etc.).
@@ -978,6 +948,9 @@ if (intSets.TryGetValue("NeedsGrassFramingDirt", out var grassDirt))
 sbMerge.AppendLine();
 sbMerge.AppendLine("/// Directed merge relation: `MERGE[a][b]` means tile `a` treats a neighbouring");
 sbMerge.AppendLine("/// tile `b` as part of its own mass when choosing an autotile frame.");
+sbMerge.AppendLine("/// Over-approximation: the `TileMergeAttempt` `exclude` sets and the");
+sbMerge.AppendLine("/// `Main.tileBrick` default arm can leave excluded pairs in the table, so");
+sbMerge.AppendLine("/// `framing.rs::merge_excluded` filters them before the directed pass.");
 var wordsPerRow = (TileCount + 63) / 64;
 var mergeWords = new ulong[TileCount * wordsPerRow];
 for (int a = 0; a < TileCount; a++)
@@ -1001,151 +974,6 @@ sbMerge.AppendLine("pub fn merges(a: u16, b: u16) -> bool {");
 sbMerge.AppendLine($"    let (a, b) = (a as usize, b as usize);");
 sbMerge.AppendLine($"    if a >= TILE_COUNT || b >= TILE_COUNT {{ return false; }}");
 sbMerge.AppendLine($"    (MERGE[a * {wordsPerRow} + (b >> 6)] >> (b & 63)) & 1 != 0");
-sbMerge.AppendLine("}");
-
-// `-2` base-material markers: the sparse `(framed, neighbours)` rows the
-// framing chain reads as the `-2` sentinel. The layout below only fixes the
-// decompiled call-site comments and grouping; every id is resolved from the
-// `TileMergeAttempt(-2, …)` calls collected above.
-var baseLayout = new (string[] Comments, (int Src, string[] Looks)[] Rows)[]
-{
-    (new[] { "// WorldGen.cs:83484 - case 58/75/76 (`TileID.Sets.Ash`, {57})." },
-        new[]
-        {
-            (58, new[] { "TileID.Sets.Ash" }),
-            (75, new[] { "TileID.Sets.Ash" }),
-            (76, new[] { "TileID.Sets.Ash" }),
-        }),
-    (new[] { "// WorldGen.cs:83487 - case 57." },
-        new[] { (57, new[] { "1" }) }),
-    (new[] { "// WorldGen.cs:83509 - case 211 (`TileID.Sets.Mud`, {59})." },
-        new[] { (211, new[] { "TileID.Sets.Mud" }) }),
-    (new[] { "// WorldGen.cs:83513 - case 225/226 (Mud)." },
-        new[]
-        {
-            (225, new[] { "TileID.Sets.Mud" }),
-            (226, new[] { "TileID.Sets.Mud" }),
-        }),
-    (new[] { "// WorldGen.cs:83522,83526 - case 196/460." },
-        new[]
-        {
-            (196, new[] { "189" }),
-            (460, new[] { "189" }),
-        }),
-    (new[] { "// WorldGen.cs:83530-83539 - case 717/718/719." },
-        new[]
-        {
-            (717, new[] { "189" }),
-            (718, new[] { "189" }),
-            (719, new[] { "189" }),
-        }),
-    (new[] { "// WorldGen.cs:83549 - case 161/163/164/200/224." },
-        new[]
-        {
-            (161, new[] { "147" }),
-            (163, new[] { "147" }),
-            (164, new[] { "147" }),
-            (200, new[] { "147" }),
-            (224, new[] { "147" }),
-        }),
-    (new[]
-        {
-            "// WorldGen.cs:83552 - case 162 (`TileID.Sets.IcesSnow`,",
-            "// {161, 200, 163, 164, 147}).",
-        },
-        new[] { (162, new[] { "TileID.Sets.IcesSnow" }) }),
-    (new[] { "// WorldGen.cs:83585,83592 - case 191/383." },
-        new[]
-        {
-            (191, new[] { "192" }),
-            (383, new[] { "384" }),
-        }),
-    (new[] { "// WorldGen.cs:83596-83633 - the 396-404/407 pair family." },
-        new[]
-        {
-            (396, new[] { "397", "53" }),
-            (397, new[] { "53" }),
-            (398, new[] { "112" }),
-            (399, new[] { "234" }),
-            (400, new[] { "398", "112" }),
-            (401, new[] { "399", "234" }),
-            (402, new[] { "116" }),
-            (403, new[] { "402", "116" }),
-            (404, new[] { "396" }),
-            (407, new[] { "404" }),
-        }),
-    (new[] { "// WorldGen.cs:83668 - case 747." },
-        new[] { (747, new[] { "53" }) }),
-    (new[] { "// WorldGen.cs:83677,83685 - `TileID.Sets.Snow` ({147}) for 170/738." },
-        new[]
-        {
-            (170, new[] { "TileID.Sets.Snow" }),
-            (738, new[] { "TileID.Sets.Snow" }),
-        }),
-};
-
-sbMerge.AppendLine();
-sbMerge.AppendLine("/// `-2` base-material markers from `WorldGen.TileFrameCosmetic`'s");
-sbMerge.AppendLine("/// `TileMergeAttempt(-2, lookfor, …)` calls: while framing tile `a`, a");
-sbMerge.AppendLine("/// neighbour id listed for `a` is rewritten to the `-2` sentinel instead of");
-sbMerge.AppendLine("/// `a`, and the generic transition tables (`WorldGen.cs:84932-85752`) read");
-sbMerge.AppendLine("/// that sentinel. The relation is not keyed by `MERGE` (`-2` is a marker, not");
-sbMerge.AppendLine("/// a replacement id), so it lives in this separate sparse table.");
-sbMerge.AppendLine("///");
-sbMerge.AppendLine("/// Hand-added from the decompiled calls (`WorldGen.cs:83484-83685`); the");
-sbMerge.AppendLine("/// `tileMergeDirt` arm (`TileMergeAttempt(-2, Sets.Dirt)`, `:83467`) and the");
-sbMerge.AppendLine("/// rock-layer-gated `case 59` `-2 -> 1` arm (`:83491-83494`) stay in the");
-sbMerge.AppendLine("/// framing merge chain.");
-sbMerge.AppendLine("#[allow(dead_code)] // no consumer yet: framing.rs still carries hand-coded arms");
-sbMerge.AppendLine("static BASE_MARKERS: &'static [(u16, &'static [u16])] = &[");
-
-var consumedBase = new HashSet<string>();
-foreach (var (comments, rows) in baseLayout)
-{
-    foreach (var c in comments) sbMerge.AppendLine("    " + c);
-    foreach (var (src, looks) in rows)
-    {
-        var ids = new List<int>();
-        foreach (var look in looks)
-        {
-            var key = $"{src}|{look}";
-            if (!consumedBase.Add(key))
-                throw new Exception($"duplicate -2 base marker row: {src} <- {look}");
-            var matches = baseCalls.Where(c => c.Src == src && c.Look == look).ToList();
-            if (matches.Count != 1)
-                throw new Exception($"-2 base marker row not in source once: {src} <- {look}");
-            var lt = look;
-            if (int.TryParse(lt, out var lit)) ids.Add(lit);
-            else
-            {
-                if (lt.StartsWith("TileID.Sets.")) lt = lt["TileID.Sets.".Length..];
-                if (lt.StartsWith("Sets.")) lt = lt["Sets.".Length..];
-                if (!orderedSets.TryGetValue(lt, out var setIds))
-                    throw new Exception($"unknown -2 lookfor set '{look}'");
-                ids.AddRange(setIds);
-            }
-        }
-        sbMerge.AppendLine($"    ({src}, &[{string.Join(", ", ids)}]),");
-    }
-}
-sbMerge.AppendLine("];");
-foreach (var leftover in baseCalls.Where(c => !consumedBase.Contains($"{c.Src}|{c.Look}")))
-{
-    // The rock-layer-gated `case 59` `-2 -> 1` arm stays in the framing chain.
-    if (leftover is { Src: 59, Look: "1", Line: 81983 }) continue;
-    throw new Exception(
-        $"unemitted -2 base marker: {leftover.Src} <- {leftover.Look} (WorldGen.cs:{leftover.Line})");
-}
-
-sbMerge.AppendLine();
-sbMerge.AppendLine("/// True when framing tile `a` rewrites a `b` neighbour to the `-2`");
-sbMerge.AppendLine("/// base-material marker (`TileMergeAttempt(-2, lookfor, …)`).");
-sbMerge.AppendLine("#[inline]");
-sbMerge.AppendLine("#[allow(dead_code)] // see `BASE_MARKERS`: the framing chain is not wired yet");
-sbMerge.AppendLine("pub fn marks_base(a: u16, b: u16) -> bool {");
-sbMerge.AppendLine("    BASE_MARKERS");
-sbMerge.AppendLine("        .iter()");
-sbMerge.AppendLine("        .any(|(src, ids)| *src == a && ids.contains(&b))");
 sbMerge.AppendLine("}");
 
 // S1-F-8: `--check` mode — regenerate into memory and compare with the
@@ -1481,46 +1309,6 @@ static List<int> ResolveLook(string token, Dictionary<string, SortedSet<int>> se
     if (t == "tileLargeFrames")
         return Enumerable.Range(0, TileCount).Where(i => largeFrames[i] != 0).ToList();
     return [];
-}
-
-// The framed tile ids for a `TileMergeAttempt(-2, …)` call line: the nearest
-// `switch (num)` case labels in the same arm, or the enclosing `if (num == N)`.
-static List<int>? BaseSrcAt(string[] lines, int callLine)
-{
-    var labels = new List<int>();
-    for (int i = callLine - 1; i >= 0 && callLine - i < 60; i--)
-    {
-        var t = StripComment(lines[i]).Trim();
-        if (t.Length == 0) continue;
-        var cm = Regex.Match(t, @"^case\s+(?<ids>[\d\s:case]+):");
-        if (cm.Success)
-        {
-            var ids = Regex.Matches(cm.Groups["ids"].Value, @"\d+")
-                .Select(x => int.Parse(x.Value)).ToList();
-            labels.InsertRange(0, ids);
-            continue;
-        }
-        if (labels.Count > 0) break;
-        if (t.Contains('{') || t.Contains('}') || t.StartsWith("break;")
-            || t.StartsWith("switch") || t.StartsWith("default:")
-            || t.StartsWith("if") || t.StartsWith("else") || t.StartsWith("for")
-            || t.StartsWith("while") || t.StartsWith("return"))
-            break;
-    }
-    if (labels.Count > 0) return labels;
-
-    for (int i = callLine - 1; i >= 0 && callLine - i < 60; i--)
-    {
-        var t = StripComment(lines[i]).Trim();
-        if (t.Length == 0) continue;
-        var im = Regex.Match(t, @"^(?:else\s+)?if\s*\(\s*num\s*==\s*(?<n>\d+)\s*\)$");
-        if (im.Success) return [int.Parse(im.Groups["n"].Value)];
-        if (t.StartsWith("case") || t.StartsWith("switch") || t.StartsWith("break;")
-            || t.StartsWith("default:") || t.StartsWith("if") || t.StartsWith("else")
-            || t.StartsWith("for") || t.StartsWith("while") || t.StartsWith("return"))
-            break;
-    }
-    return null;
 }
 
 static string LastSegment(string qualified)

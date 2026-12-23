@@ -1182,7 +1182,7 @@ pub(crate) struct PlayerCompositeState {
     pub(crate) petting_mount: bool,
     /// `Player.head` — the equipped helmet's armor slot (−1 = none); a set
     /// slot suppresses the hair (`Head.Sets.HidesHead`,
-    /// `PlayerDrawLayers.cs:2512`). Slot 0 is real (Familiar Wig). Slot 195
+    /// `DataStructures/PlayerDrawLayers.cs:2578`). Slot 0 is real (Familiar Wig). Slot 195
     /// (the Party Hat) draws the ALT hair under the hat instead (hatHair).
     pub(crate) head_armor: i16,
     /// `Player.invis` (the Invisibility buff): the hatHair arm's `!invis`
@@ -1599,7 +1599,7 @@ pub(crate) fn shoulder_over_front_arm(frame: u32) -> bool {
 }
 
 /// [`shoulder_over_front_arm`] plus the body-190 reset
-/// (`PlayerDrawSet.cs:2028-2031`, `ArmorIDs.cs:715`): the chest armour whose
+/// (`DataStructures/PlayerDrawSet.cs:2034-2037`, `ArmorIDs.cs:679`): the chest armour whose
 /// shoulders stay behind the arm overrides the row rule.
 pub(crate) fn shoulder_over_front_arm_for(frame: u32, body_armor: i16) -> bool {
     if body_armor > 0 && crate::id_tables::shoulders_always_in_the_back(body_armor) {
@@ -3532,8 +3532,8 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     // seated the leg-skin piece goes through `DrawSittingLegs`. The layer is
     // gated on `!hidesBottomSkin && !IsBottomOverridden` (`:1152`, `:1243`);
     // `hidesBottomSkin` and the override sets come from the effective
-    // body/legs slots (`PlayerDrawSet.cs:1790`, `PlayerDrawLayers.cs:
-    // 1177-1209`).
+    // body/legs slots (`DataStructures/PlayerDrawSet.cs:1796`,
+    // `DataStructures/PlayerDrawLayers.cs:1218-1251`).
     let bottom_overridden = crate::id_tables::shoe_overrides_legs(s.shoe_acc)
         || crate::id_tables::legs_override_pants(s.leg_armor, s.shoe_acc);
     let hides_bottom = crate::id_tables::hides_bottom_skin(s.body_armor, s.leg_armor);
@@ -4238,7 +4238,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     }
     // `DrawPlayer_19_WaistAcc` (`PlayerDrawLayers.cs:2011-2024`):
     // `AccWaist[waist]` at the LEG frame anchor (or the body frame for
-    // `UsesTorsoFraming`, `ArmorIDs.cs:2068`), `colorArmorLegs`, cWaist.
+    // `UsesTorsoFraming`, `ArmorIDs.cs:1945`), `colorArmorLegs`, cWaist.
     if s.waist > 0 && (s.waist as i32) < crate::id_tables::ARMOR_WAIST_COUNT {
         let torso_framing = crate::id_tables::waist_uses_torso_framing(s.waist);
         push_part(
@@ -10738,7 +10738,7 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
                 | PlayerPart::Eyebrella
                 | PlayerPart::IceBarrier => true,
                 _ if hide == 1 => false,
-                // `PlayerDrawLayers.cs:2049-2055`: mount 54 keeps only the
+                // `DataStructures/PlayerDrawLayers.cs:2106-2111`: mount 54 keeps only the
                 // `CanDrawOnVelociraptorMount` helmets.
                 PlayerPart::Helmet | PlayerPart::HelmetGlow | PlayerPart::HelmetOverlay => {
                     s.head_armor > 0 && crate::id_tables::can_draw_head_on_velociraptor(s.head_armor)
@@ -10799,6 +10799,420 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
         }
     }
     apply_first_fractal(&mut out, s);
+    out
+}
+
+/// The idle, fully unequipped `PlayerCompositeState` the character-card
+/// preview builds from before applying the saved look (`UICharacter.cs:97-120`
+/// with `ResetEffects`/`ResetVisibleAccessories`): the defaults of the test
+/// `state()` fixture, the same clear fields `Player.ResetEffects` leaves.
+pub(crate) fn preview_base_state() -> PlayerCompositeState {
+    const HAIR: [f32; 3] = [215.0 / 255.0, 90.0 / 255.0, 55.0 / 255.0];
+    const SKIN: [f32; 3] = [255.0 / 255.0, 125.0 / 255.0, 90.0 / 255.0];
+    const SHIRT: [f32; 3] = [175.0 / 255.0, 165.0 / 255.0, 140.0 / 255.0];
+    const UNDER_SHIRT: [f32; 3] = [160.0 / 255.0, 180.0 / 255.0, 215.0 / 255.0];
+    const PANTS: [f32; 3] = [255.0 / 255.0, 230.0 / 255.0, 175.0 / 255.0];
+    const SHOES: [f32; 3] = [160.0 / 255.0, 105.0 / 255.0, 60.0 / 255.0];
+    const EYES: [f32; 3] = [105.0 / 255.0, 90.0 / 255.0, 75.0 / 255.0];
+    PlayerCompositeState {
+        origin: [0.0, 0.0],
+        gfx_off_y: 0.0,
+        hold_style: 0,
+        leg_frame: 0,
+        body_frame: 0,
+        facing: 1.0,
+        grav_dir: 1.0,
+        mouse_text_color: 255,
+        swing: 0.0,
+        use_style: 1,
+        item_rotation: 0.0,
+        swing_anim_ticks: 0.0,
+        swing_max_ticks: 1.0,
+        use_animation: 0,
+        item_type: 0,
+        item_uv: None,
+        item_size: [0.0, 0.0],
+        item_scale: 1.0,
+        light: [1.0, 1.0, 1.0],
+        light_bright: [1.0, 1.0, 1.0],
+        light_head: [1.0, 1.0, 1.0],
+        light_legs: [1.0, 1.0, 1.0],
+        light_head_bright: [1.0, 1.0, 1.0],
+        light_eyebrella: [1.0, 1.0, 1.0],
+        female: false,
+        owned_projectile_902: 0,
+        head_rotation: 0.0,
+        frozen: false,
+        wet: false,
+        held_no_wet: false,
+        just_dropped_an_item: false,
+        can_visually_hold: true,
+        hair_dye: 0,
+        skin_dye: 0,
+        back: -1,
+        backpack: -1,
+        tail: -1,
+        front_acc: -1,
+        waist: -1,
+        shoe_acc: -1,
+        balloon: -1,
+        balloon_front: -1,
+        has_floating_tube: false,
+        has_unicorn_horn: false,
+        has_angel_halo: false,
+        hand_on: -1,
+        hand_off: -1,
+        c_back: 0,
+        c_backpack: 0,
+        c_tail: 0,
+        c_front: 0,
+        c_waist: 0,
+        c_shoe: 0,
+        c_flame_waker: 0,
+        c_balloon: 0,
+        c_balloon_front: 0,
+        c_floating_tube: 0,
+        c_unicorn_horn: 0,
+        c_angel_halo: 0,
+        c_carpet: 0,
+        c_portable_stool: 0,
+        c_hand_on: 0,
+        c_hand_off: 0,
+        c_face: 0,
+        c_face_head: 0,
+        c_face_flower: 0,
+        c_beard: 0,
+        ess_scale: 1.0,
+        disco: [1.0, 0.0, 0.0],
+        stealth: 1.0,
+        shroomite_stealth: false,
+        set_vortex: false,
+        local_misc_counter: 0,
+        using_biome_torches: false,
+        drawn_kind: 0,
+        is_display_doll_or_inanimate: false,
+        selected_drawn_projectile: None,
+        head_armor: -1,
+        invis: false,
+        body_armor: -1,
+        leg_armor: -1,
+        wears_robe: false,
+        drawing_football: false,
+        neck: -1,
+        face: -1,
+        face_head: -1,
+        face_flower: -1,
+        beard: -1,
+        c_neck: 0,
+        c_wings: 0,
+        front_arm: CompositeArmState::DISABLED,
+        back_arm: CompositeArmState::DISABLED,
+        mount: None,
+        petting_mount: false,
+        c_head: 0,
+        c_body: 0,
+        c_legs: 0,
+        c_mount: 0,
+        c_minecart: 0,
+        sitting: false,
+        seat_y_offset: 0,
+        sleeping: false,
+        full_rotation: 0.0,
+        hair_color: HAIR,
+        hair_style: 0,
+        wings: 0,
+        wing_frame: 0,
+        wing_animated: false,
+        dead: false,
+        skin_color: SKIN,
+        shirt_color: SHIRT,
+        under_shirt_color: UNDER_SHIRT,
+        pants_color: PANTS,
+        shoe_color: SHOES,
+        eye_color: EYES,
+        beetle_orbs: 0,
+        beetle_frame: 0,
+        beetle_pos: [[0.0; 2]; 3],
+        beetle_vel: [[0.0; 2]; 3],
+        beetle_set: false,
+        shield: -1,
+        shield_raised: false,
+        shield_parry_time_left: 0,
+        global_time: 0.0,
+        cart_mounted: false,
+        happy_fun_torch_time: false,
+        held_create_tile: -1,
+        shadow: 0.0,
+        misc_counter: 0,
+        rabbit_order_frame: 0,
+        baby_bird: false,
+        hat_stacks_4955: 0,
+        hat_stacks_205: 0,
+        hat_stacks_5004: 0,
+        velocity_y: 0.0,
+        velocity_x: 0.0,
+        grappling: false,
+        carpet_frame: -1,
+        portable_stool: false,
+        set_forbidden: false,
+        forbidden_cooldown_locked: false,
+        electrified: false,
+        webbed: false,
+        shimmering: false,
+        ice_barrier: false,
+        ice_barrier_frame: 0,
+        eyebrella_cloud: false,
+        pulley: false,
+        pulley_dir: 0,
+        pulley_frame: 0,
+        solar_shields: 0,
+        solar_shield_pos: [[0.0; 2]; 3],
+        face_mask: -1,
+        c_face_mask: 0,
+        coat: -1,
+        c_coat: 0,
+        c_shield: 0,
+        skin_variant: 0,
+        owned_large_gems: 0,
+        first_fractal_after_image: false,
+        first_fractal_after_image_opacity: 1.0,
+        eye_frame: 0,
+        body_rotation: 0.0,
+        social_ghost: false,
+        yoraiz0r_darkness: false,
+        position: [10.0, 10.0],
+        player_size: [20.0, 42.0],
+    }
+}
+
+/// The `Player.UpdateVisibleAccessories`/`UpdateDyes`/`PlayerFrame` slot fold
+/// for the card preview (`Player.cs:36151-37330`) from the `.plr` arrays: the
+/// functional `3..10` slots (skipping `hideVisibleAccessory`) then the vanity
+/// `13..20` slots, each folding its dye cache (`UpdateItemDye`) and exposing
+/// its visible slot; then the body-set gates and included capes. Mirrors
+/// [`visible_accessory_slots`] without the live `Player` state the preview
+/// does not have (no held item, no mount, nothing sitting/dead).
+pub(crate) fn preview_accessory_slots(
+    equipped: &[u16; 20],
+    dye_kinds: &[u16; 10],
+    hide_visible: &[bool; 10],
+    female: bool,
+) -> AccessorySlots {
+    let mut out = AccessorySlots::default();
+    let mut apply = |kind: u16, c: u32, out: &mut AccessorySlots| {
+        let Some(item) = crate::registry::get(kind) else {
+            return;
+        };
+        // `UpdateItemDye` (`:9685-9826`) dye caches.
+        if item.hand_on_slot > 0 {
+            out.c_hand_on = c;
+        }
+        if item.hand_off_slot > 0 {
+            out.c_hand_off = c;
+        }
+        if item.back_slot > 0 {
+            if crate::id_tables::back_draw_in_backpack(item.back_slot) {
+                out.c_backpack = c;
+            } else if crate::id_tables::back_draw_in_tail(item.back_slot) {
+                out.c_tail = c;
+            } else {
+                out.c_back = c;
+            }
+        }
+        if item.front_slot > 0 {
+            out.c_front = c;
+        }
+        if item.shoe_slot > 0 && (item.shoe_slot as i32) < crate::id_tables::ARMOR_SHOE_COUNT {
+            if kind == 4874 {
+                out.c_flame_waker = c;
+                out.c_shoe = c;
+            } else if kind == 4822 {
+                out.c_flame_waker = c;
+            } else {
+                out.c_shoe = c;
+            }
+        }
+        if item.waist_slot > 0 {
+            out.c_waist = c;
+        }
+        if item.shield_slot > 0 {
+            out.c_shield = c;
+        }
+        if item.face_slot > 0 {
+            match crate::id_tables::face_slot_layer(item.face_slot as i32) {
+                crate::id_tables::FaceSlotLayer::FaceHead => out.c_face_head = c,
+                crate::id_tables::FaceSlotLayer::FaceMask => out.c_face_mask = c,
+                crate::id_tables::FaceSlotLayer::Face => out.c_face = c,
+                crate::id_tables::FaceSlotLayer::FaceFlower => out.c_face_flower = c,
+            }
+        }
+        if item.beard_slot > 0 && (item.beard_slot as i32) < crate::id_tables::ARMOR_BEARD_COUNT {
+            out.c_beard = c;
+        }
+        if kind == 5587 {
+            out.c_coat = c;
+        }
+        if kind == 4404 {
+            out.c_floating_tube = c;
+        }
+        if kind == 934 {
+            out.c_carpet = c;
+        }
+        if matches!(kind, 4341 | 5126) {
+            out.c_portable_stool = c;
+        }
+        if kind == 4563 {
+            out.c_unicorn_horn = c;
+        }
+        if kind == 1987 {
+            out.c_angel_halo = c;
+        }
+        if item.balloon_slot > 0
+            && (item.balloon_slot as i32) < crate::id_tables::ARMOR_BALLOON_COUNT
+        {
+            if crate::id_tables::balloon_draws_in_front(item.balloon_slot) {
+                out.c_balloon_front = c;
+            } else {
+                out.c_balloon = c;
+            }
+        }
+        // `UpdateVisibleAccessory` (`:37209-37340`) visible slot ids.
+        if item.hand_on_slot > 0 {
+            out.hand_on = item.hand_on_slot;
+        }
+        if item.hand_off_slot > 0 {
+            out.hand_off = item.hand_off_slot;
+        }
+        if item.back_slot > 0 {
+            if crate::id_tables::back_draw_in_backpack(item.back_slot) {
+                out.backpack = item.back_slot;
+            } else if crate::id_tables::back_draw_in_tail(item.back_slot) {
+                out.tail = item.back_slot;
+            } else {
+                out.back = item.back_slot;
+                out.front = -1;
+            }
+        }
+        if item.front_slot > 0 {
+            out.front = item.front_slot;
+        }
+        if item.shoe_slot > 0 {
+            let mut shoe = item.shoe_slot;
+            if female {
+                let f = crate::id_tables::male_to_female_shoe(shoe);
+                if f > 0 {
+                    shoe = f;
+                }
+            }
+            out.shoe = shoe;
+        }
+        if item.waist_slot > 0 {
+            out.waist = item.waist_slot;
+        }
+        if item.face_slot > 0 {
+            match crate::id_tables::face_slot_layer(item.face_slot as i32) {
+                crate::id_tables::FaceSlotLayer::FaceHead => out.face_head = item.face_slot,
+                crate::id_tables::FaceSlotLayer::FaceMask => out.face_mask = item.face_slot,
+                crate::id_tables::FaceSlotLayer::Face => out.face = item.face_slot,
+                crate::id_tables::FaceSlotLayer::FaceFlower => out.face_flower = item.face_slot,
+            }
+        }
+        if item.beard_slot > 0 {
+            out.beard = item.beard_slot;
+        }
+        if kind == 5587 {
+            out.coat = 251;
+        }
+        if kind == 4404 {
+            out.has_floating_tube = true;
+        }
+        if kind == 4563 {
+            out.has_unicorn_horn = true;
+        }
+        if kind == 1987 {
+            out.has_angel_halo = true;
+        }
+        if item.shield_slot > 0 {
+            out.shield = item.shield_slot;
+        }
+        if item.balloon_slot > 0 {
+            if crate::id_tables::balloon_draws_in_front(item.balloon_slot) {
+                out.balloon_front = item.balloon_slot;
+            } else {
+                out.balloon = item.balloon_slot;
+            }
+        }
+    };
+    let dye_of = |i: usize| crate::dye::shader_id_for(dye_kinds[i.min(9)]);
+    for i in 3..10usize {
+        if hide_visible[i] || equipped[i] == 0 {
+            continue;
+        }
+        apply(equipped[i], dye_of(i), &mut out);
+    }
+    for j in 13..20usize {
+        if equipped[j] != 0 {
+            apply(equipped[j], dye_of(j - 10), &mut out);
+        }
+    }
+    // `PlayerFrame`'s effective armor trio (`Player.cs:35765-35767`).
+    let social_body = crate::registry::get(equipped[11]).map_or(-1, |d| d.body_slot);
+    let body_kind = if social_body >= 0 { equipped[11] } else { equipped[1] };
+    let body = crate::registry::get(body_kind).map_or(-1, |d| d.body_slot);
+    if body == 93 {
+        out.shield = 0;
+        out.hand_off = 0;
+    }
+    if body == 83 {
+        out.hand_on = 0;
+        out.hand_off = 0;
+    }
+    if body > 0
+        && out.waist > 0
+        && matches!(body, 82 | 83)
+        && crate::id_tables::waist_uses_torso_framing(out.waist)
+    {
+        out.waist = 0;
+    }
+    let c_body = dye_of(1);
+    if body >= 0 {
+        let back_cape = crate::id_tables::body_included_cape_back(body, female);
+        if back_cape != -1 {
+            if crate::id_tables::back_draw_in_backpack(back_cape) {
+                out.backpack = back_cape;
+                out.c_backpack = c_body;
+            } else if crate::id_tables::back_draw_in_tail(back_cape) {
+                out.tail = back_cape;
+                out.c_tail = c_body;
+            } else if out.back == -1 {
+                out.back = back_cape;
+                out.c_back = c_body;
+            }
+        }
+        let front_cape = crate::id_tables::body_included_cape_front(body);
+        if front_cape != -1 && out.front == -1 {
+            out.front = front_cape;
+            out.c_front = c_body;
+        }
+        if let Some((front_cape, back_cape)) =
+            crate::id_tables::body_include_cape_front_and_back(body)
+        {
+            if out.back == -1 && out.front == -1 {
+                out.front = front_cape;
+                out.c_front = c_body;
+                if crate::id_tables::back_draw_in_backpack(back_cape) {
+                    out.backpack = back_cape;
+                    out.c_backpack = c_body;
+                } else if crate::id_tables::back_draw_in_tail(back_cape) {
+                    out.tail = back_cape;
+                    out.c_tail = c_body;
+                } else {
+                    out.back = back_cape;
+                    out.c_back = c_body;
+                }
+            }
+        }
+    }
     out
 }
 

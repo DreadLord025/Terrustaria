@@ -1308,21 +1308,21 @@ fn draw_card(
     // `data.Player`, so the card reads the entry's own `skinVariant`/`hair`
     // (`Player.cs:3405-3409`) through the per-variant
     // `TextureAssets.Players[variant, part]` chain — the shared `Player_0_*`
-    // set was always the male starter (K4-3). The `draw_character_preview` twin
-    // also draws the equipped head/body/legs armor from `Player.armor[0..3]`
-    // (`PlayerRenderer.DrawPlayer`, `UICharacter.cs:118`, c22177).
+    // set was always the male starter (K4-3). `draw_card_character` draws the
+    // full `PlayerRenderer` layer set from the `.plr` look: armor/vanity, the
+    // visible accessories, their dyes and the body-set capes
+    // (`UICharacter.cs:104-119`, c22177).
     let (female, hair) = preview_variant_inputs(&entry.appearance);
     let assets = crate::ui::char_creation::variant_player_assets(
         r,
         entry.appearance.skin_variant,
         hair,
     );
-    crate::ui::char_creation::draw_character_preview(
+    crate::ui::char_creation::draw_card_character(
         r,
         &assets,
-        entry.appearance.skin_variant,
+        &entry.appearance,
         anchor,
-        1.0,
         // `MouseOver` sets the inner `UICharacter` animated (`:294-300`);
         // `MouseOut` freezes it back to row 0 (`:302-308`), and the animated
         // row is `(GlobalTimeWrappedHourly/0.07)%14+6` (`UICharacter.cs:85-95`).
@@ -1331,15 +1331,8 @@ fn draw_card(
         } else {
             0
         },
-        entry.appearance.armor_kinds(),
-        &entry.appearance.preview_colors(),
-        // `Player.Male` (`Player.cs:3405-3409`) shifts the composite
-        // torso/shoulder cells two rows down (`PlayerDrawSet.cs:2037-2042`).
-        false,
-        female,
-        // `Player.hair` selects `TextureAssets.PlayerHair[hair]`; the variant
-        // assets above already resolved it.
         hair,
+        female,
     );
     // The buttons (`:71-121`), each `VAlign 1` except delete's `HAlign 1` —
     // sheets resolve through [`button_sheet`], never a raw ordinal.

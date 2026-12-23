@@ -1995,8 +1995,8 @@ pub(crate) struct App {
     /// W4-f40: the `LanternSky`'s 60 Hz accumulator (`SkyManager.Update`
     /// runs once per world update, `Main.cs:17139`; the ambience precedent).
     pub(crate) lantern_sky_step: FixedStepper,
-    pub(crate) tree_wind_counter: f32,
-    pub(crate) grass_wind_counter: f32,
+    pub(crate) tree_wind_counter: f64,
+    pub(crate) grass_wind_counter: f64,
     /// `TileDrawing._sunflowerWindCounter` (`TileDrawing.cs:374`): the sunflower's
     /// own sway counter — the flower never rides the grass one (its special pass
     /// reads `_sunflowerWindCounter`, `TileDrawing.cs:8918`). C# advances it per
@@ -2004,7 +2004,7 @@ pub(crate) struct App {
     /// `Main.cs:17812`), so [`Self::sunflower_wind_step`] steps it on the
     /// 60 Hz accumulator alongside the grass/tree/vine counters
     /// (`app/frame/draw.rs`, all four in the same 60 Hz stepper).
-    pub(crate) sunflower_wind_counter: f32,
+    pub(crate) sunflower_wind_counter: f64,
     /// The 1/60 stepper that ticks [`Self::sunflower_wind_counter`] — the port
     /// shape of C#'s per-world-update advance (`TileDrawing.Update`).
     pub(crate) sunflower_wind_step: FixedStepper,
@@ -2012,7 +2012,7 @@ pub(crate) struct App {
     /// strips' own sway counter (`DrawVineStrip` reads it, `:9041`). C#
     /// advances it in the same `TileDrawing.Update` as the sunflower's, so
     /// it rides the same 60 Hz accumulator (S1-G-1).
-    pub(crate) vine_wind_counter: f32,
+    pub(crate) vine_wind_counter: f64,
     /// `Main.gore[601]` (`Main.cs:66990`): the gore pool, ticked by
     /// `UpdateWorld_Gores` (`Main.cs:17971-17996`) after the NPCs and before
     /// the projectiles (`:17767-17775`). Its collision probes are injected once
@@ -13759,6 +13759,24 @@ mod f212_audit3_tests {
             app.mouse_reforge,
             "force-close leaves the latch untouched (Main.cs:42667-42671)"
         );
+    }
+
+    /// c22995: `Main.cs:42735` — `num64` carries `!PlayerInput.IgnoreMouseInterface`
+    /// (`PlayerInput.cs:406-413`: item in use/reuse and not paused), so while
+    /// the player swings the pointer on the hammer button neither re-arms the
+    /// hover latch nor replays sound 12; a paused frame clears the ignore.
+    #[test]
+    fn c22995_reforge_hover_latch_respects_ignore_mouse_interface() {
+        let mut app = reforge_ready_app();
+        app.mouse_pos = Vec2::new(120.0, 310.0);
+        app.swing = 1.0;
+        app.game_paused = false;
+        app.mouse_reforge = false;
+        app.update_reforge_menu();
+        assert!(!app.mouse_reforge, "IgnoreMouseInterface suppresses the hover latch");
+        app.game_paused = true;
+        app.update_reforge_menu();
+        assert!(app.mouse_reforge, "a paused frame clears IgnoreMouseInterface");
     }
 
     /// c2264: `Main.cs:17682-17684` — a paused frame recomputes the tile

@@ -2395,22 +2395,18 @@ mod tests {
         assert_eq!(m.page, Page::Settings);
     }
 
-    /// KNOWN-GAP PIN (AUDIT 4 c6617/c6619/c6620) — NOT vanilla behaviour.
-    /// C# 1.4.6.2 menuMode 1127 row 2 (`Lang.menu[222]`) plays sound 10
-    /// (`Main.cs:52034`) and opens the menuMode 888 `ManageControlsMenu`
-    /// UIState (`:52035-52036`). The port still shows the not-ported notice:
-    /// `UIManageControls` is ported (`ui/manage_controls.rs`) but only mounted
-    /// by the in-game options window, so the main-menu mount is a known gap.
-    /// This pins the deviation (and the vanilla 10 cue) so the later mount
-    /// must flip the assertion instead of leaving the stub untested.
+    /// AUDIT 4 c6732 — C# 1.4.6.2 menuMode 1127 row 2 (`Lang.menu[222]`) plays
+    /// sound 10 (`Main.cs:52034`) and opens the menuMode 888
+    /// `ManageControlsMenu` UIState (`:52035-52036`). The row routes to
+    /// `Action::ManageControls`, which mounts the ported `UIManageControls`
+    /// panel (`ui/manage_controls.rs`) over the Controls page; Back returns to
+    /// 1127 (`UIManageControls.cs:951`).
     #[test]
-    fn unported_screens_show_a_notice_instead_of_navigating() {
-        // Known gap: the 1127 "Keybindings" row stays on Page::Controls with
-        // the notice instead of the C# `ManageControlsMenu` UIState.
+    fn controls_keybindings_row_opens_manage_controls() {
         let mut m = menu(Page::Controls);
-        m.activate(2);
-        assert_eq!(m.page, Page::Controls, "KNOWN GAP: C# opens menuMode 888");
-        assert!(m.hint.is_some(), "KNOWN GAP: C# opens ManageControlsMenu");
+        assert!(matches!(m.activate(2), Action::ManageControls));
+        assert_eq!(m.page, Page::Controls, "menuMode 1127 stays under 888");
+        assert!(m.hint.is_none(), "the real ManageControls panel, not a hint");
         assert_eq!(m.take_cue(), Some("Menu_Open"), "vanilla `:52034` sound 10");
     }
 
@@ -5049,19 +5045,19 @@ mod tests {
         assert_eq!(m.take_cue(), Some("Menu_Close"));
     }
 
-    /// The ManageControls (`Main.cs:52034`, known gap c6618/c6620) and the
-    /// retained legacy Steam-join stand-in row (`Page::Multiplayer` row 1 —
-    /// 1.4.6.2 has no such row; DEVIATION c0753, AUDIT 4 c6700) Hint rows play
-    /// 10 before their unported bodies; the Main page's ResourcePacks row is
-    /// NOT a Hint row — it plays 10 (`:50300`) and opens the real pack screen
-    /// (`OpenResourcePacksMenu(null)`, `:50301`, mode 0 no-Steam row
-    /// `:50297-50302`).
+    /// The wired ManageControls row (`Main.cs:52034-52036`, AUDIT 4 c6732 —
+    /// `Action::ManageControls`, sound 10) and the retained legacy Steam-join
+    /// stand-in row (`Page::Multiplayer` row 1 — 1.4.6.2 has no such row;
+    /// DEVIATION c0753, AUDIT 4 c6700) Hint row play 10; the Main page's
+    /// ResourcePacks row is NOT a Hint row — it plays 10 (`:50300`) and opens
+    /// the real pack screen (`OpenResourcePacksMenu(null)`, `:50301`, mode 0
+    /// no-Steam row `:50297-50302`).
     #[test]
     fn w4_g23_union_the_manage_controls_and_steam_hint_rows_play_ten() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         let mut m = menu(Page::Controls);
-        m.activate(2); // ManageControls (`:52034`, known gap)
-        assert!(m.hint.is_some());
+        assert!(matches!(m.activate(2), Action::ManageControls)); // `:52034`
+        assert!(m.hint.is_none(), "the real ManageControls panel, not a hint");
         assert_eq!(m.take_cue(), Some("Menu_Open"));
         let mut m = menu(Page::Multiplayer);
         m.activate(1); // legacy Steam-join stand-in row (documented deviation)

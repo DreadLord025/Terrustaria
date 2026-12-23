@@ -406,6 +406,9 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
         for p in app.remote_players.values() {
             los_players.push((true, p.x, p.y, crate::player::WIDTH, crate::player::HEIGHT));
         }
+        // `Main.netMode` (`0` SP, `1` client, `2` host): the sapling arms'
+        // `netMode == 1` refusal (`WorldGen.cs:73619-73622`).
+        let net_mode = crate::bug_net::app_net_mode(app);
         let mut world = std::mem::replace(&mut app.world, World::new(String::new(), 1, 1));
         world.difficulty_override = app.game_mode_difficulty_override;
         // `Tile.checkingLiquid` for `WorldGen.PlaceTile`'s flower gate
@@ -462,6 +465,7 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
                 Some(&mut walker),
                 Some(sink_ref),
                 &los_players,
+                net_mode,
             );
         }
         app.town_spawn.npc_spawn_delay = spawn_delay;

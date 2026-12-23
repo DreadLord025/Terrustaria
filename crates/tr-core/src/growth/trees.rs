@@ -1634,8 +1634,8 @@ mod tests {
 
     #[test]
     fn the_palm_sapling_grows_the_leaning_trunk() {
-        // `AttemptToGrowTreeFromSapling`'s style-6-9 arm (`:72838-72848`) →
-        // `TryGrowingTreeByType(323)` → `GrowPalmTree` (`:27116-27202`): the
+        // `AttemptToGrowTreeFromSapling`'s style-6-9 arm (`:73643-73652`) →
+        // `TryGrowingTreeByType(323)` → `GrowPalmTree` (`:27391-27481`): the
         // sand ground, the 10-20 height roll, the base 66-column, the top
         // 22·Next(4,7) column and the lean walk's frameY offsets.
         let mut w = world();
@@ -1700,7 +1700,7 @@ mod tests {
     #[test]
     fn the_palm_sapling_refuses_the_wrong_ground() {
         // A sapling over non-sand ground never grows a palm (the ground
-        // test at `:27147-27149`).
+        // test at `:27424-27427`).
         let mut w = world();
         for dx in -3i32..=3 {
             put(&mut w, 100 + dx, 220, 2, 0); // forest grass, not sand
@@ -1715,8 +1715,8 @@ mod tests {
 
     #[test]
     fn the_sakura_sapling_grows_the_vanity_tree() {
-        // `AttemptToGrowTreeFromSapling`'s 595 arm (`:72850-72861`) →
-        // `GrowTreeWithSettings` with the Sakura profile (`:4002`): the
+        // `AttemptToGrowTreeFromSapling`'s 595 arm (`:73666-73678`) →
+        // `GrowTreeWithSettings` with the Sakura profile (`:3828`): the
         // trunk grows the tree tile 596 with the profile's frame table,
         // gated by the ground test (the Conversion.Grass set minus the
         // 23/199 pair), the wall test, the side soil, the clear box and
@@ -1850,7 +1850,7 @@ mod tests {
     }
 
     /// W4-g42 G5: `TryGrowingTreeByType(5)` dispatches to `GrowTree`
-    /// (`:30348-30350`) — the case the old port lacked (it returned false).
+    /// (`:30650-30652`) — the case the old port lacked (it returned false).
     /// A sapling on forest grass grows a tile-5 trunk through the dispatch.
     #[test]
     fn w4_g42_try_growing_tree_by_type_5_grows_the_vanilla_tree() {
@@ -1880,7 +1880,7 @@ mod tests {
         );
     }
 
-    /// W4-g42 G5: the tile-70 split-box clearance (`:29803-29806`) — a
+    /// W4-g42 G5: the tile-70 split-box clearance (`:30106-30113`) — a
     /// mushroom-grass ground with a blocker in the `j-2..j-1` strip's wide
     /// columns but a clear narrow strip + upper box still grows (the 70
     /// variant), where a forest grass with the same blocker refuses.
@@ -1984,8 +1984,9 @@ mod tests {
     }
 
     /// W4-g42 G5: the `EmptyTileCheck` 71-ignore arm tolerates 71-cells and
-    /// rejects others (`:31487-31493`); the sapling-ignore plant exemption
-    /// tolerates the hardcoded plant list (`:31503-31528`).
+    /// rejects others (`:31756-31844`, the 71 arm `:31800-31808`); the
+    /// sapling-ignore plant exemption (`:31810-31840`)
+    /// tolerates the hardcoded plant list (`:31812-31838`).
     #[test]
     fn w4_g42_empty_tile_check_ignore_arms() {
         let mut w = world();
@@ -2003,7 +2004,7 @@ mod tests {
     }
 
     /// W4-g42 tail T1: the gem profiles' `WallTest` is `GemTreeWallTest`
-    /// (`:30269-30302`, `:3935`), not the default set — a gem sapling with the
+    /// (`:30571-30604`, profile `WallTest` `:3754`), not the default set — a gem sapling with the
     /// dirt wall 2 behind it (in the gem set, NOT in `AllowsPlantsToGrow`)
     /// grows; a wall in neither set refuses. The old port ran the default set
     /// for every profile and refused the gem sapling against wall 2.
@@ -2025,7 +2026,7 @@ mod tests {
         assert!(!grow_with_wall(1), "a wall in neither set refuses");
     }
 
-    /// W4-g42 tail T10: the gem sapling's style switch (`:72890-72915`) keeps
+    /// W4-g42 tail T10: the gem sapling's style switch (`:73692-73728`) keeps
     /// `num2 = 587` (ruby) for any style ≥ 7 — the old port's catch-all sent it
     /// to the amber 589. Style 6 → 589 (amber), style 7 → 587 (ruby).
     #[test]
@@ -2047,7 +2048,7 @@ mod tests {
     }
 
     /// W4-g42 tail T8: the style-10 ash sapling arm returns the grow RESULT
-    /// (`:72833-72835` `return flag`), not a flat true — on ash grass 633 it
+    /// (`:73640-73642`, `return flag` at `:73665`), not a flat true — on ash grass 633 it
     /// grows the ash tree 634 and returns true; on a non-ash ground it returns
     /// false (the old port returned true regardless).
     #[test]
@@ -2078,12 +2079,19 @@ mod tests {
     }
 
     /// W4-g42 tail T2/T3/T6: a gem sapling on stone with ACTIVE stone
-    /// neighbours grows the gem tree (the side-ground flags read `nactive()`,
-    /// the ground gate checks `!inactive()`) and boots the tree kind's
-    /// frame-important bit so the runtime kill cascade recognises it.
+    /// neighbours grows the gem tree (the side-soil neighbour gate reads raw
+    /// `active()`, `:30711`; the ground gate reads `nactive()`, `:30702`) and
+    /// the booted `tileFrameImportant` mirror stays equal to the static table.
     #[test]
     fn w4_g42_tail_gem_tree_grows_and_boots_frame_important() {
         let mut w = world();
+        // A loaded / generated world mirrors the static `Main.tileFrameImportant`
+        // table (`wld/mod.rs:479-480`, `:1082-1083`); snapshot the mirror so the
+        // grow must leave the static truth untouched (C# grows never write it).
+        w.frame_important = (0..crate::tiledata::TILE_COUNT)
+            .map(|kind| crate::tileobject::frame_important(kind as u16))
+            .collect();
+        let important_before = w.frame_important.clone();
         for dx in -2i32..=2 {
             put(&mut w, 100 + dx, 210, 1, 0); // active stone ground + neighbours
         }
@@ -2094,18 +2102,21 @@ mod tests {
             "the gem sapling grows on active stone"
         );
         assert!(w.tile(100, 209).is_some_and(|t| t.kind == 587), "the ruby tree 587");
-        assert!(
-            w.frame_important.get(587).copied().unwrap_or(false),
-            "the grown tree kind's frame-important bit is booted"
-        );
         // The C# truth is the static table (`tileFrameImportant[583-589] =
-        // true`, `Main.cs:8046-8052`), not the grow-time write — pin the
-        // registry mirror that `wld/mod.rs:407-409` copies into the world.
-        // The set is `TileID.Sets.IsATreeTrunk` (583-589/596/616/634).
+        // true`, `Main.cs:8046-8052`; 596/616/634 at `:8057/8060/8061`), which
+        // `wld/mod.rs:479-480` / `:1082-1083` mirror into the world. C# grows
+        // never write `tileFrameImportant`, so pin the mirror unchanged by the
+        // grow and equal to the registry. The set is `TileID.Sets.IsATreeTrunk`
+        // (583-589/596/616/634).
+        assert_eq!(
+            w.frame_important, important_before,
+            "growth leaves the static tileFrameImportant mirror unchanged"
+        );
         for kind in [583u16, 584, 585, 586, 587, 588, 589, 596, 616, 634] {
-            assert!(
+            assert_eq!(
+                w.frame_important.get(kind as usize).copied().unwrap_or(false),
                 crate::tileobject::frame_important(kind),
-                "the registry's tileFrameImportant[{kind}]"
+                "the world mirror equals the registry tileFrameImportant[{kind}]"
             );
         }
         // An actuated (inactive) ground refuses (`nactive()` is false).
@@ -2120,6 +2131,23 @@ mod tests {
         assert!(
             !attempt_grow_tree_from_sapling(&mut w2, 100, 209, true, &mut rng2),
             "the actuated ground refuses (nactive is false)"
+        );
+        // Actuated (inactive) side-soil neighbours still pass the neighbour gate
+        // (`active()`, `:30711`), unlike the nactive() ground gate; the later
+        // side-cap flags read nactive() (`:30991`) and simply drop false.
+        let mut w3 = world();
+        for dx in -2i32..=2 {
+            put(&mut w3, 100 + dx, 210, 1, 0);
+        }
+        for nx in [99, 101] {
+            let ni = w3.index(nx, 210);
+            w3.tiles[ni].flags |= crate::tile::FLAG_INACTIVE;
+        }
+        put(&mut w3, 100, 209, 590, 4 * 54);
+        let mut rng3 = UnifiedRandom::new(7);
+        assert!(
+            attempt_grow_tree_from_sapling(&mut w3, 100, 209, true, &mut rng3),
+            "actuated side-soil neighbours pass the active() neighbour gate"
         );
     }
 

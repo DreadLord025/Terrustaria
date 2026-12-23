@@ -4210,6 +4210,36 @@ impl Audio {
         Some(voice.asset)
     }
 
+    /// Audit 4 p02613 c10648 — the Dolphin (615) surface splash:
+    /// `SoundEngine.PlaySound(45, (int)position.X, (int)position.Y)`
+    /// (`NPC.cs:23822-23825`, the aiStyle-16 `ai[3] == 60 &&
+    /// Main.rand.Next(2) == 0` gate). The int overload, NO
+    /// `GetRandomPitch` NextFloat. The attenuation gate first
+    /// (`LegacySoundPlayer.cs:369-436`; case 45 is on the ambient-scaling
+    /// list, `:1464`), then case 45 (`:1059-1070`): the pinned slot 109
+    /// playing guard refuses BEFORE the pitch draw, volume x0.3, ONE
+    /// `Main.rand.Next(-10, 11) * 0.01` pitch roll on the caller's stream.
+    pub fn play_dolphin_splash(
+        &mut self,
+        x: f32,
+        y: f32,
+        rng: &mut tr_core::unified_random::UnifiedRandom,
+    ) -> Option<&'static str> {
+        let x = x.trunc();
+        let y = y.trunc();
+        if sound::play_sound(45, x, y, self.listener, 1.0).is_none() {
+            return None;
+        }
+        let voice = crate::ambient_sound::critter_legacy_voice(
+            45,
+            0,
+            &mut |lo, hi| rng.next_range(lo, hi),
+            &|slot| self.zombie_playing(slot),
+        )?;
+        self.play_critter(voice, x, y);
+        Some(voice.asset)
+    }
+
     /// W4-f2 closeout (e9b tail union, research/94 §10) — one
     /// `Sounds/Custom/` NPC trackable play by asset name (the Pal pain/joy
     /// cries `NPC.cs:43471-43489` and the Statue Mimic's scare/jump/laugh

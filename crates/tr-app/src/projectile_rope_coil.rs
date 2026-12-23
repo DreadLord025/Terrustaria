@@ -34,13 +34,11 @@
 //!   171/475/505/506).
 //! * the aiStyle-35 arm — `ProjectilePool::update`'s `35 =>` dispatch calls
 //!   `projectile.rs::ai_rope_coil`, NOT [`coil_step`]. [`coil_step`] is the
-//!   g82 witness twin (tests only), kept in lockstep with it; its
-//!   `kill_tile` call uses a throwaway RNG and its returned `TileKill`
-//!   records are handed back to the caller. The live twin threads the pass
-//!   RNG and parks each cut's `TileKill` on `wants_cut_kill_drops`, which
-//!   the pool forwards to `pending_cut_kills` for the world sim's
-//!   `resolve_projectile_cut_kills` (the C# `KillTile` drops,
-//!   `Projectile.cs:27598`).
+//!   g82 witness twin (tests only), kept in lockstep with it. Both thread
+//!   the pass RNG into `kill_tile` and park each cut's `TileKill` on
+//!   `wants_cut_kill_drops`, which the pool forwards to `pending_cut_kills`
+//!   for the world sim's `resolve_projectile_cut_kills` (the C# `KillTile`
+//!   drops, `Projectile.cs:27598`).
 //! * [`coil_chain_segments`] + [`draw_coil_chain`] — `Projectile::draw_with_hand`
 //!   (`projectile.rs`), ahead of the sprite emit, gated on [`is_coil`]
 //!   (the c6 pumpking-chain precedent — the C# chain arms run before the
@@ -81,7 +79,6 @@
 //!   `fall_through`/`fall2` args).
 
 use glam::Vec2;
-use tr_core::edit::TileKill;
 use tr_core::tiledata as td;
 use tr_core::{TILE_PX, World};
 
@@ -203,17 +200,21 @@ fn is_rope_cell(world: &World, x: i32, y: i32) -> bool {
 /// arm owns its integration: `tileCollide = false` means `HandleMovement`
 /// free-moves (`position += velocity`, the `kill_step` no-collide path);
 /// on contact the C# adds the COLLISION-ADJUSTED velocity (`:27572`) and
-/// runs the placement walk, then `Kill()` (`:27620`). Returns the
-/// `KillTile` records the cut-tile clears produced (`:27598`) — the
-/// dispatch DISCARDS them (the `ai_ice_block`/`ai_dungeon_debris`
-/// `let _ = kill_tile` precedent: the cascade runs, the per-cell drops
-/// stay unspawned — recorded in ANALYSIS).
+/// runs the placement walk, then `Kill()` (`:27620`). The `TileKill`
+/// records the cut-tile clears produced (`:27598`) are parked on the slot's
+/// `wants_cut_kill_drops` (the live `projectile.rs::ai_rope_coil` seam; the
+/// C# `WorldGen.KillTile` default `noItem = false` spawns the per-cell
+/// drops) and resolved by the world sim's `resolve_projectile_cut_kills`.
 ///
 /// RNG: the ARM draws ZERO `Main.rand` — the dust loops that share the
-/// geometry live in `Kill()` (`:76134+`/`:76199+`), not the AI (the
-/// `KillTile` call here uses a throwaway default RNG).
-pub(crate) fn coil_step(p: &mut Projectile, world: &mut World, local_owner: u8) -> Vec<TileKill> {
-    let mut kills = Vec::new();
+/// geometry live in `Kill()` (`:76134+`/`:76199+`), not the AI; the
+/// `KillTile` call uses the threaded pass stream (the C# `Main.rand`).
+pub(crate) fn coil_step(
+    p: &mut Projectile,
+    world: &mut World,
+    local_owner: u8,
+    rng: &mut dyn tr_core::loot::DropRng,
+) {
     // The `SetDefaults` reset's `friendly = false` (`:803` — neither coil
     // arm sets it): the port's Projectile Default carries true, so the
     // dispatch pins it here every tick (the `ai_dungeon_debris`
@@ -241,7 +242,7 @@ pub(crate) fn coil_step(p: &mut Projectile, world: &mut World, local_owner: u8) 
     // (the C# returns from AI only; HandleMovement still runs, :17025).
     if p.owner != local_owner {
         p.pos += if p.wet { wet_velocity } else { p.vel };
-        return kills;
+        return;
     }
     // :27536-27552 — the collision probe; a bottom-sloped tile at the
     // destination centre snaps the coil onto the slope's underside.
@@ -270,7 +271,7 @@ pub(crate) fn coil_step(p: &mut Projectile, world: &mut World, local_owner: u8) 
     if !contacted {
         // :27553-27556 — the free move (HandleMovement, tileCollide false).
         p.pos += if p.wet { wet_velocity } else { p.vel };
-        return kills;
+        return;
     }
     // :27557-27572 — the rope kind, the placement column, the adjusted move.
     let rope_kind = coil_rope_kind(p.kind);
@@ -287,7 +288,7 @@ pub(crate) fn coil_step(p: &mut Projectile, world: &mut World, local_owner: u8) 
     // first landing missed it; the 26e-f final union doc, delta 5).
     if world.tile(tx, ty).is_none() {
         p.pos += if p.wet { wet_velocity } else { p.vel };
-        return kills;
+        return;
     }
     // :27578-27580 — skip down through the existing rope column.
     while is_rope_cell(world, tx, ty) {
@@ -307,10 +308,28 @@ pub(crate) fn coil_step(p: &mut Projectile, world: &mut World, local_owner: u8) 
                 alternator = !alternator;
             } else if tr_core::tileobject::tile_cut(t.kind) || t.kind == 165 {
                 // :27595-27600 — cut tiles (and the guide dummy 165) are
-                // cleared; the re-read below places rope in their cell.
+                // cleared; the re-read below places rope in their cell. The
+                // spawned per-cell drops ride the cut's `TileKill` parked on
+                // `wants_cut_kill_drops` (the live arm's c19335 seam), rolled
+                // on the threaded pass RNG (the C# `Main.rand`).
                 alternator = false;
-                if let Some(kill) = tr_core::edit::kill_tile(world, tx, ty, false, &mut tr_core::UnifiedRandom::default()) {
-                    kills.push(kill);
+                match rng.as_unified_random() {
+                    Some(ur) => {
+                        if let Some(kill) = tr_core::edit::kill_tile(world, tx, ty, false, ur) {
+                            p.wants_cut_kill_drops.push(kill);
+                        }
+                    }
+                    None => {
+                        if let Some(kill) = tr_core::edit::kill_tile(
+                            world,
+                            tx,
+                            ty,
+                            false,
+                            &mut tr_core::UnifiedRandom::default(),
+                        ) {
+                            p.wants_cut_kill_drops.push(kill);
+                        }
+                    }
                 }
             }
         }
@@ -352,7 +371,6 @@ pub(crate) fn coil_step(p: &mut Projectile, world: &mut World, local_owner: u8) 
     // slot too — on top of the collision-adjusted step above, faithful
     // (the ai_trap_spear precedent; the 26e-f final union doc, delta 8).
     p.pos += if p.wet { wet_velocity } else { p.vel };
-    kills
 }
 
 /// One link of the trailing chain: world position + rotation + which
@@ -624,25 +642,25 @@ mod tests {
         p.pos = Vec2::new(300.0, 300.0);
         p.vel = Vec2::new(10.0, 0.0);
         for _ in 0..30 {
-            coil_step(&mut p, &mut w, 0);
+            coil_step(&mut p, &mut w, 0, &mut tr_core::UnifiedRandom::default());
         }
         assert_eq!(p.ai[0], 30.0);
         assert_eq!(p.vel.y, 0.0, "no gravity through tick 30");
         assert_eq!(p.vel.x, 10.0, "no decay through tick 30");
-        coil_step(&mut p, &mut w, 0);
+        coil_step(&mut p, &mut w, 0, &mut tr_core::UnifiedRandom::default());
         assert_eq!(p.ai[0], 31.0);
         assert!((p.vel.y - 0.2).abs() < 1e-6, "tick 31 adds 0.2");
         assert!((p.vel.x - 9.85).abs() < 1e-6, "tick 31 decays by 0.985");
         // The vy cap 14 (:27526-27529).
         p.vel.y = 13.95;
-        coil_step(&mut p, &mut w, 0);
+        coil_step(&mut p, &mut w, 0, &mut tr_core::UnifiedRandom::default());
         assert_eq!(p.vel.y, 14.0);
         // The spin: (|vx|+|vy|) * direction * 0.02 per tick (:27531).
         let mut q = proj(171);
         q.pos = Vec2::new(300.0, 300.0);
         q.vel = Vec2::new(3.0, 4.0);
         q.direction = -1;
-        coil_step(&mut q, &mut w, 0);
+        coil_step(&mut q, &mut w, 0, &mut tr_core::UnifiedRandom::default());
         assert!((q.rot - (-0.14)).abs() < 1e-6, "(3+4)*-1*0.02");
     }
 
@@ -658,7 +676,7 @@ mod tests {
         p.ai[0] = 30.0;
         p.wet = true;
         let before = p.pos;
-        coil_step(&mut p, &mut w, 0);
+        coil_step(&mut p, &mut w, 0, &mut tr_core::UnifiedRandom::default());
         assert_eq!(p.ai[0], 31.0);
         assert!((p.vel.x - 9.85).abs() < 1e-6 && (p.vel.y - 0.2).abs() < 1e-6);
         assert_eq!(
@@ -673,7 +691,7 @@ mod tests {
         q.vel = Vec2::new(10.0, 0.0);
         q.ai[0] = 30.0;
         let before = q.pos;
-        coil_step(&mut q, &mut w, 0);
+        coil_step(&mut q, &mut w, 0, &mut tr_core::UnifiedRandom::default());
         assert_eq!(q.pos, before + Vec2::new(9.85, 0.2));
     }
 
@@ -686,7 +704,7 @@ mod tests {
         p.owner = 1;
         p.pos = Vec2::new(320.0 - 7.0, 320.0 - 7.0);
         p.vel = Vec2::new(0.0, 10.0);
-        coil_step(&mut p, &mut w, 0);
+        coil_step(&mut p, &mut w, 0, &mut tr_core::UnifiedRandom::default());
         assert!(p.active, "the non-owner never runs the placement walk");
         assert_eq!(p.ai[1], 0.0);
     }
@@ -705,8 +723,8 @@ mod tests {
         let mut p = proj(171);
         p.pos = Vec2::new(320.0 - 7.0, 460.0);
         p.vel = Vec2::new(0.0, 10.0);
-        let kills = coil_step(&mut p, &mut w, 0);
-        assert!(kills.is_empty());
+        coil_step(&mut p, &mut w, 0, &mut tr_core::UnifiedRandom::default());
+        assert!(p.wants_cut_kill_drops.is_empty());
         assert!(!p.active, "the Kill at :27620");
         assert_eq!(p.ai[1], 1.0, "one link placed above the floor");
         assert!(w.tile(20, 29).unwrap().active());
@@ -731,7 +749,7 @@ mod tests {
         let mut p = proj(475);
         p.pos = Vec2::new(320.0 - 7.0, 520.5);
         p.vel = Vec2::new(0.0, 10.0);
-        coil_step(&mut p, &mut w, 0);
+        coil_step(&mut p, &mut w, 0, &mut tr_core::UnifiedRandom::default());
         assert!(!p.active);
         assert_eq!(p.ai[1], 1.0);
         assert_eq!(w.tile(20, 33).unwrap().kind, 353, "the vine kind");
@@ -757,7 +775,7 @@ mod tests {
         // (307,307) → tile (19,19), the free shaft head.
         p.pos = Vec2::new(300.0, 300.0);
         p.vel = Vec2::new(10.0, 0.0);
-        coil_step(&mut p, &mut w, 0);
+        coil_step(&mut p, &mut w, 0, &mut tr_core::UnifiedRandom::default());
         assert!(!p.active);
         assert_eq!(p.ai[1], 10.0, "the budget caps at 10 (:27573)");
         for y in 19..29 {
@@ -782,7 +800,7 @@ mod tests {
         let mut p = proj(171);
         p.pos = Vec2::new(320.0 - 7.0, 460.0);
         p.vel = Vec2::new(0.0, 10.0);
-        coil_step(&mut p, &mut w, 0);
+        coil_step(&mut p, &mut w, 0, &mut tr_core::UnifiedRandom::default());
         assert!(!p.active);
         assert!(
             (p.pos.y - (460.0 + 6.0 + 10.0)).abs() < 1e-4,
@@ -814,8 +832,8 @@ mod tests {
         let mut q = proj(171);
         q.pos = Vec2::new(313.0, 486.0);
         q.vel = Vec2::new(0.0, 5.0);
-        let kills = coil_step(&mut q, &mut w2, 0);
-        assert!(kills.is_empty());
+        coil_step(&mut q, &mut w2, 0, &mut tr_core::UnifiedRandom::default());
+        assert!(q.wants_cut_kill_drops.is_empty());
         assert!(q.active, "the null abort never kills (`:27574-27577`)");
         assert_eq!(q.ai[1], 0.0);
         assert!(
@@ -1017,7 +1035,7 @@ mod tests {
         let mut p = proj(171);
         p.pos = Vec2::new(320.0 - 7.0, 460.0);
         p.vel = Vec2::new(0.0, 10.0);
-        coil_step(&mut p, &mut w, 0);
+        coil_step(&mut p, &mut w, 0, &mut tr_core::UnifiedRandom::default());
         assert!(!p.active);
         assert_eq!(p.ai[1], 1.0);
         assert_eq!(w.tile(20, 29).unwrap().kind, 213);

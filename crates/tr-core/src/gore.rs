@@ -3105,6 +3105,27 @@ mod tests {
         assert_eq!(g.alpha, 21, "the +20 resume plus the same-tick fade point");
     }
 
+    /// The leaf rest probe at the world's bottom row (`Gore.cs:1207`):
+    /// `WorldGen.SolidTile(int, int)` reads `Main.tile[x, y + 1]` out of
+    /// bounds, throws and its catch returns false — so an out-of-bounds tile
+    /// below counts NON-solid and the rest branch runs, unlike the `Tile`
+    /// overload's null-is-solid rule. The leaf sits at tile row 63 of the
+    /// 64-row world so the probe below is row 64.
+    #[test]
+    fn w4_g68_bottom_row_leaf_runs_the_rest_branch() {
+        let world = leaf_physics_world();
+        let mut pool = GorePool::new();
+        spawn_leaf(&mut pool, &world, Vec2::new(160.0, 1010.0));
+        assert_eq!((160 >> 4, 1010 >> 4), (10, 63), "fixture: bottom tile row");
+        pool.slot_mut(0).velocity = Vec2::new(0.0, -1.0);
+        pool.slot_mut(0).alpha = 0;
+        pool.update(&mut VecRng::new(vec![]), &world, &FreeCollision, 0.0, &mut NoGoreSound, None);
+        let g = pool.slot(0);
+        assert_eq!(g.velocity.y, 0.1, "the out-of-bounds probe below is non-solid");
+        assert_eq!(g.time_left, 0);
+        assert_eq!(g.alpha, 21, "20 from the rest branch + 1 same-tick fade");
+    }
+
     /// The fade tail (`Gore.cs:1223-1230` + `:1128-1131`): one
     /// `DisappearSpeed` point per tick while `timeLeft > 0`, then one alpha
     /// point per tick; `alpha >= 255` deactivates.
@@ -3408,12 +3429,14 @@ mod tests {
             s.active = true;
             s.gore_type = 825;
             s.time_left = 500;
-            s.alpha = 0;
+            s.alpha = 150; // `Gore.cs:1509`: a loaded 825 starts at alpha 150
             s.scale = 1.0;
             s.position = Vec2::new(100.0, 100.0);
+            s.sticky = false; // `Gore.cs:1504-1506`: SpecialAI == 2 clears sticky
         }
-        // x drift roll, y drift roll, then 6 per dust (vel-X 10 → 1.0).
-        let mut draws = vec![0i32, 0];
+        // Alpha roll Next(1,4) (alpha 150 > 100, `:781-784`), x drift roll,
+        // y drift roll, then 6 per dust (vel-X 10 → 1.0).
+        let mut draws = vec![1i32, 0, 0];
         for _ in 0..n {
             draws.extend_from_slice(&[0, 0, 10, 0, 0, 0]);
         }
@@ -3429,8 +3452,11 @@ mod tests {
             &mut NoGoreSound,
             Some((&mut dust, &ctx)),
         );
-        assert_eq!(rng.idx, 2 + 6 * n as usize, "no timeLeft rolls after the hit");
-        assert!(pool.slot(0).alpha >= 255, "alpha 255, then the fade tail");
+        assert_eq!(rng.idx, 3 + 6 * n as usize, "alpha roll + 2 drift + 6 per dust; no timeLeft rolls after the hit");
+        assert_eq!(
+            pool.slot(0).alpha, 257,
+            "255 at Gore.cs:836 + 2 * DisappearSpeedAlpha[825] (free fade, sticky=false, :1093-1096)"
+        );
         assert!(!pool.slot(0).active, "the same tick's alpha>=255 kill");
         // `Gore.cs:804` forwards `(int)(Width*scale)`, `(int)(Height*scale)`.
         assert_eq!(
@@ -3447,7 +3473,8 @@ mod tests {
             assert_eq!(d.alpha, 100);
             assert_eq!(d.scale, 1.0);
         }
-        // No player hit: the three timeLeft rolls run, no burst.
+        // No player hit: the alpha roll, two drift rolls and three timeLeft
+        // rolls run, no burst.
         let mut pool = GorePool::new();
         pool.set_texture_sizes(std::collections::HashMap::from([(825, (10, 10))]));
         {
@@ -3455,10 +3482,11 @@ mod tests {
             s.active = true;
             s.gore_type = 825;
             s.time_left = 500;
-            s.alpha = 0;
+            s.alpha = 150; // `Gore.cs:1509`
             s.scale = 1.0;
+            s.sticky = false; // `Gore.cs:1504-1506`
         }
-        let mut rng = VecRng::new(vec![0, 0, 0, 0, 0]);
+        let mut rng = VecRng::new(vec![1, 0, 0, 0, 0, 0]);
         let mut dust = crate::particles::DustPool::new();
         pool.update(
             &mut rng,
@@ -3468,9 +3496,14 @@ mod tests {
             &mut NoGoreSound,
             Some((&mut dust, &ctx)),
         );
-        assert_eq!(rng.idx, 5, "two drift rolls + three timeLeft rolls");
+        assert_eq!(
+            rng.idx, 6,
+            "alpha roll + two drift rolls + three timeLeft rolls"
+        );
+        assert_eq!(pool.slot(0).alpha, 151, "150 - 1 (alpha roll) + 2 (free fade)");
+        assert!(pool.slot(0).active);
         assert!(j8_2_live_dust(&dust, 31).is_empty());
-        // `timeLeft <= 0` with NO player hit (`num19 == -1`, `Gore.cs:834-841`):
+        // `timeLeft <= 0` with NO player hit (`num19 == -1`, `Gore.cs:834-853`):
         // an empty burst — only the alpha/drift prelude draws.
         let mut pool = GorePool::new();
         pool.set_texture_sizes(std::collections::HashMap::from([(825, (10, 10))]));

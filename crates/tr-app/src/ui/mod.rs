@@ -119,7 +119,7 @@ use crate::player::Player;
 ///
 /// Two source sites differ and keep their own comparisons: the HSL rows'
 /// open-on-every-edge test is [`in_rect_strict`], and the inventory grid's
-/// `Main.cs:41446` comparison is inclusive on the right/bottom too
+/// `Main.cs:42539` comparison is inclusive on the right/bottom too
 /// (`inventory::hit_test`).
 pub(crate) fn in_rect(mouse: Vec2, rect: [f32; 4]) -> bool {
     // `UIElement.ContainsPoint` (`UIElement.cs:360-363`) tests
@@ -138,7 +138,7 @@ pub(crate) fn in_rect(mouse: Vec2, rect: [f32; 4]) -> bool {
 /// builds `_dimensions.ToRectangle()` (the `(int)` casts of
 /// `CalculatedStyle.ToRectangle`, `CalculatedStyle.cs:15-18`) and compares a
 /// `Point((int)MouseScreen.X, (int)MouseScreen.Y)` (`UIElement.cs:360-363`,
-/// `Main.cs:2745`). Both helpers truncate the rect and the point first, so
+/// `Main.cs:2944`). Both helpers truncate the rect and the point first, so
 /// this is behaviourally identical to [`in_rect`] for UI coordinates; the
 /// `framework` hit test keeps this name.
 pub(crate) fn in_rect_i32(mouse: Vec2, rect: [f32; 4]) -> bool {
@@ -256,7 +256,7 @@ impl PlayerColors {
 /// heart/mana pulse, `Main.cs:53946` in `CursorColor`).
 #[derive(Clone, Copy, Debug)]
 pub struct UiPulse {
-    /// `Main.mouseTextColor / 255` (`Main.cs:18216`; oscillates `190/255..=1.0`).
+    /// `Main.mouseTextColor / 255` (`Main.cs:18496-18502`; oscillates `190/255..=1.0`).
     pub text: f32,
     /// `Main.cursorScale` = `cursorAlpha * 0.3 + 0.7 + 0.1` (`Main.cs:53946`;
     /// `cursorAlpha` floors at `0.6`, `:53935-53937`, so the live range is
@@ -283,10 +283,10 @@ pub struct UiPulse {
     /// (`ItemSlot.GetTrustyPalGlowColor`, `ItemSlot.cs:2956`).
     pub global_time: f32,
     /// `Main.ThickMouse` (`MouseBorderColor != Color.Transparent`,
-    /// `Main.cs:2599`, default `(64,64,64,64)` at `:66514`): the plain
-    /// mouse-text `+6/+6` offset (`Main.cs:20203-20207`, K8-4).
+    /// `Main.cs:2798`, default `(64,64,64,64)` at `:278`): the plain
+    /// mouse-text `+6/+6` offset (`Main.cs:20489-20492`, K8-4).
     pub thick_mouse: bool,
-    /// `!Main.mouseItem.IsAir` (`Main.cs:20208-20211`): the plain
+    /// `!Main.mouseItem.IsAir` (`Main.cs:20494-20497`): the plain
     /// mouse-text `+34` X offset while an item rides the cursor.
     pub holding_item: bool,
     /// `Main.essScale` (the `item_lights::update_ess_scale` accumulator): the
@@ -303,7 +303,7 @@ pub struct UiPulse {
     /// `Main.expertMode` (`Player.buffs.expert_mode` in the port) — the
     /// `expertOnly` cooldown marker gate (`ItemSlot.cs:2729-2732`, K1-13).
     pub expert_mode: bool,
-    /// `Main.inventoryBack` (`Main.cs:45708`): the `(invAlpha,)*4/255` tint the
+    /// `Main.inventoryBack` (`Main.cs:46934`): the `(invAlpha,)*4/255` tint the
     /// new-and-shiny `Back15` arm multiplies by `mouseTextColor/255*0.2+0.8`
     /// (`ItemSlot.cs:2163-2164`).
     pub inventory_back: [f32; 4],
@@ -331,10 +331,10 @@ impl Default for UiPulse {
             cursor_scale: 0.98,
             misc_counter: 0,
             item_anim_ticks: 0,
-            // `Main.Initialize`'s stock (`Main.cs:959-961`): R 255, G/B 0.
+            // `Main.Initialize`'s stock (`Main.cs:1042-1046`): R 255, G/B 0.
             disco: [255, 0, 0],
             global_time: 0.0,
-            // `MouseBorderColor`'s default `(64,64,64,64)` at `Main.cs:66514`
+            // `MouseBorderColor`'s default `(64,64,64,64)` at `Main.cs:278`
             // makes `Main.ThickMouse` true (`:2599`).
             thick_mouse: true,
             holding_item: false,
@@ -1010,8 +1010,8 @@ pub struct DeathScreen<'a> {
 /// `BigProgressBarHelper`). `m_h` is `Main.mH`
 /// (`Main.DrawInterface_16_MapOrMinimap`, `Main.cs:45771-45798`) — `256` while
 /// the minimap HUD is live, `0` otherwise; it pushes the equipment block down.
-/// `map_style` is `Main.mapStyle` (`Main.cs:66750`), driving the map-style icon
-/// row's active tint (`Main.cs:41083-41086`); `boss_bar_text` is
+/// `map_style` is `Main.mapStyle` (`Main.cs:898`), driving the map-style icon
+/// row's active tint (`Main.cs:42169`); `boss_bar_text` is
 /// `BigProgressBarSystem.ShowText` (`BigProgressBarSystem.cs:231`/`:236`), the
 /// gate on the boss bar's numbers (`BigProgressBarHelper.cs:53-55`).
 #[allow(clippy::too_many_arguments)]
@@ -1038,7 +1038,7 @@ pub fn draw_hud(
     // (`ItemSlot.cs:2210-2216`, a11-mod-02-1).
     hotbar: usize,
     hotbar_scales: &[f32; HOTBAR],
-    // `Main.npc[]` - the housing page's source (`Main.cs:42008-42023`).
+    // `Main.npc[]` - the housing page's source (`Main.cs:43106-43117`).
     npcs: &[crate::npc::Npc],
     // The world housing banners' hover boxes (`DrawNPCHousesInWorld`,
     // `Main.cs:41903-41913`): the banner MouseText tooltip source (c0645).
@@ -1050,13 +1050,13 @@ pub fn draw_hud(
     // with it off the boss bar draws without its `current / max` numbers
     // (`BigProgressBarHelper.cs:53-55`).
     _boss_bar_text: bool,
-    // `Main.Difficulty` (`Main.cs:2702-2727`): 0.5 Journey / 1 Classic /
+    // `Main.Difficulty` (`Main.cs:2901-2923`): 0.5 Journey / 1 Classic /
     // 2 Expert / 3 Master / 4 Legendary. K10-31.
     difficulty: f32,
     inventory_open: bool,
     crafting_open: bool,
     // `Player.tileEntityAnchor.InUse` (`Player.cs:2912`) — part of the
-    // `Main.DrawInventory` closed-crafting-toggle gate (`Main.cs:41711`).
+    // `Main.DrawInventory` closed-crafting-toggle gate (`Main.cs:42804`).
     tile_entity_anchor_in_use: bool,
     // `EntryFilterer.ActiveFilters` as the strip's eleven slots
     // (`UICreativeItemsInfiniteFilteringOptions.cs:104-110`).
@@ -1075,7 +1075,7 @@ pub fn draw_hud(
     // tint and the `Main.ThickMouse` gate (`Main.cs:2798`), threaded into
     // the layer-36/38 cursor passes (`cursor::draw_thick_cursor_smart`).
     mouse_border_color: [u8; 4],
-    // `Main.SmartCursorIsUsed` (`Main.cs:2889`, `:46478-46480`): the
+    // `Main.SmartCursorIsUsed` (`Main.cs:3099`, `:46478-46480`): the
     // smart-select cursor (`Cursor_1`) and its `Cursors[12]` thick ring.
     smart_cursor: bool,
     // The RAW `Main.availableRecipe` list (`Recipe.UpdateRecipeList`) and
@@ -1111,7 +1111,7 @@ pub fn draw_hud(
     pulse: UiPulse,
     m_h: f32,
     map_style: i32,
-    // `Main.mapEnabled` (`Main.cs:41056`): the map-style icon row draws only
+    // `Main.mapEnabled` (`Main.cs:42142`): the map-style icon row draws only
     // while the map system is enabled (B4).
     map_enabled: bool,
     bestiary_open: bool,
@@ -1123,13 +1123,13 @@ pub fn draw_hud(
     ingame_options: Option<(&Settings, &ingame_options::IngameOptions)>,
     shop: Option<(&[crate::shop::ShopEntry], f32, bool)>,
     // W4-f28 — the shop price row's session inputs
-    // (`Main.MouseText_DrawItemTooltip_AddShopLines`, `Main.cs:20448-20555`):
+    // (`Main.MouseText_DrawItemTooltip_AddShopLines`, `Main.cs:20845-20953`):
     // `ItemSlot.ShiftInUse` (the bulk-buy display stack) and the
     // `Main.shopSellbackHelper` memo (the sell-row refund). `None` while no
     // shop is open — the tooltip appends no price row then.
     shop_tooltip: Option<ShopTooltipState<'_>>,
     chest_panel: chest::PanelState<'_>,
-    // The reforge block's inputs (`Main.cs:41581-41679`, W4-g57): the slot
+    // The reforge block's inputs (`Main.cs:42650-42775`, W4-g57): the slot
     // item, the computed cost, `Main.reforgeScale` and the resolved hover
     // latch (`Main.mouseReforge`).
     reforge: Option<(&crate::item::ItemSlot, u64, f32, bool)>,
@@ -1157,14 +1157,14 @@ pub fn draw_hud(
     // the local player's `hostile` + `team` and the `teamCooldown` timer.
     pvp: &chrome::PvpIconState,
     // `Player.hideVisibleAccessory` — the accessory visible/hidden ticks beside
-    // the accessory column (`Main.cs:41425-41460`).
+    // the accessory column (`Main.cs:42518-42555`).
     hide_visible_accessory: &[bool; 10],
     // `Player.hideMisc` + the super-cart flags — the misc-page ticks
-    // (`Main.cs:41226-41283`, W4-g21 batch 2 hosts 58/59).
+    // (`Main.cs:42314-42373`, W4-g21 batch 2 hosts 58/59).
     hide_misc: &[bool; 8],
     unlocked_super_cart: bool,
     enabled_super_cart: bool,
-    // The quick-stack/sort buttons (`Main.cs:41833-41897`, W4-g21 batch 3).
+    // The quick-stack/sort buttons (`Main.cs:42930-42995`, W4-g21 batch 3).
     stack_to_chests_mode: u8,
     all_chest_stack_hover: &mut bool,
     inventory_sort_hover: &mut bool,
@@ -1181,25 +1181,25 @@ pub fn draw_hud(
     auto_paint: bool,
     hotbar_lock_hover: &mut bool,
     _toggle_acc_hover: &mut i32,
-    // The buff bar (`Main.DrawInterface_Resources_Buffs`, `Main.cs:43203`):
+    // The buff bar (`Main.DrawInterface_Resources_Buffs`, `Main.cs:44341`):
     // the per-slot alpha (`Main.buffAlpha`), the cancel gate
     // (`Main.mouseRight && Main.mouseRightRelease`, `:43333`) and the
     // removal requests — the C# removes in the draw pass, the port drains
     // them in the tick. `vampireSeed` gates the sub-10 duration hides
-    // (`Main.cs:43298`).
+    // (`Main.cs:44442`).
     buff_alpha: &mut [f32; crate::buffs::MAX_BUFFS],
     buff_removals: &mut Vec<usize>,
     buff_right_click: bool,
     vampire_seed: bool,
     // `Player.HasNPCBannerBuff`'s table (`Player.cs:44197`): the banner list
-    // the Monster Banner's buff tooltip prints (`Main.cs:21360-21388`).
+    // the Monster Banner's buff tooltip prints (`Main.cs:21779-21853`).
     npc_banner_buff: &[bool],
-    // `Main.mouseNPCIndex/mouseNPCType` (`Main.cs:751-753`): the housing
+    // `Main.mouseNPCIndex/mouseNPCType` (`Main.cs:834-836`): the housing
     // head riding the cursor (`DrawInterface_38_MouseCarriedObject`,
-    // `Main.cs:45200-45216`).
+    // `Main.cs:46363-46388`).
     mouse_npc: housing::MouseNpc,
     // The town-chatter UI (S1-E-10b): `Player.talkNPC` + `Main.npcChatText`
-    // (`NPCChatPanel.Draw`, `Main.cs:45713-45716` → `GUIChatDraw`). The
+    // (`NPCChatPanel.Draw`, `Main.cs:46939-46942` → `GUIChatDraw`). The
     // bubble's hover pick reads the NPC list + player already passed above.
     talk_npc: Option<usize>,
     npc_chat_text: &str,
@@ -1208,7 +1208,7 @@ pub fn draw_hud(
     // the caller passes a flag and clears `App.npc_chat_text` on it after the
     // HUD pass (the text argument itself is immutable here).
     close_chat_text: &mut bool,
-    // `Main.cursorOverride` (`Main.cs:45269-45310`): the shift/alt hover
+    // `Main.cursorOverride` (`Main.cs:46451-46467`): the shift/alt hover
     // cursor id (-1 = none) — the SELL (10) / TRASH (6) / transfer (8/9) /
     // favourite (3) icons replace the normal cursor. W4-e19.
     cursor_override: i32,
@@ -1234,9 +1234,9 @@ pub fn draw_hud(
     // `NPCChatPanel.cs:253` `vector2 + (0, 54)` target, xAnchor 0): recorded
     // by `npc_chat::draw_panel` for the window layer's `set_ime_cursor_area`.
     sign_ime_anchor: &mut Option<(f32, f32)>,
-    // `Main.signBubble`/`signX`/`signY` (`Main.cs:2079-2083`) — the
+    // `Main.signBubble`/`signX`/`signY` (`Main.cs:2261-2265`) — the
     // placed-sign bubble anchor (`DrawInterface_19_SignTileBubble`,
-    // `Main.cs:45739-45760`). `None` while the latch is clear. W4-f22.
+    // `Main.cs:46965-46988`). `None` while the latch is clear. W4-f22.
     sign_bubble_anchor: Option<(i32, i32)>,
     // `Main.signHover`'s record text (`Main.cs:44074-44119`) - the hover
     // tooltip's preview. `None` while no sign is hovered. W4-f22.
@@ -1254,7 +1254,7 @@ pub fn draw_hud(
     // ShiftForcedOn`): the live pressed-shift latch, shop or not.
     shift_pressed: bool,
     // The Journey powers menu (W4-c24) — `CreativeUI.Draw`
-    // (`Main.cs:41704`): the toggle button draws for every Journey player
+    // (`Main.cs:42798`): the toggle button draws for every Journey player
     // (difficulty 3, unblocked), the window while `Enabled`. The weather
     // tuple carries the live values the wind/rain sliders read
     // (`GetSliderValueInner`, `CreativePowers.cs:1193-1196`/`:1332-1335`).
@@ -1272,7 +1272,7 @@ pub fn draw_hud(
     current_loadout: usize,
     // The loadout-change flash factor (`ItemSlot.GetColorByLoadout:2786-2791`).
     loadout_flash: f32,
-    // `Main.loadoutMouseOver` (`Main.cs:41990`) — the hovered-button latch the
+    // `Main.loadoutMouseOver` (`Main.cs:43088`) — the hovered-button latch the
     // `DoStatefulTickSound` 12 cue reads and writes.
     loadout_mouse_over: &mut i32,
     // The LIVE equip set's share word (`App.equip_share_flags`) — the
@@ -1289,8 +1289,8 @@ pub fn draw_hud(
     // `currentShoppingSettings.HappinessReport` is non-empty.
     happiness_button: bool,
     // The chat portrait (W4-g58 retire, `Main.DrawNPCPortrait`,
-    // `Main.cs:40318-40447`): the hop clock (`npcChatPortraitFrameCounter`,
-    // read-then-increment at `:40335` INSIDE `draw_portrait` after its gates
+    // `Main.cs:41388-41527`): the hop clock (`npcChatPortraitFrameCounter`,
+    // read-then-increment at `:41405` INSIDE `draw_portrait` after its gates
     // — the caller passes `&mut` and must not tick separately), `Main.
     // DialoguePortraitPreference` (`Settings.portrait_preference`) and the
     // Zoologist lycanthrope predicate (`NPC.ShouldBestiaryGirlBeLycantrope`,
@@ -1306,7 +1306,7 @@ pub fn draw_hud(
     // `Main.item[]` — the dropped-item hover walk (`DrawMouseOver`,
     // `Main.cs:44017-44044`).
     items: &[crate::item::ItemDrop],
-    // `Main.hideUI` (`Main.cs:2085`): the F11 toggle stops the interface
+    // `Main.hideUI` (`Main.cs:2267`): the F11 toggle stops the interface
     // layer loop at layer 8 (`DrawInterface_8_CheckF11UIHideToggle`,
     // `:46175-46183`). The emote/NPC-chat bubbles are layer 1_1
     // (`:44730-44734`) — BEFORE the check — so they keep drawing.
@@ -1349,7 +1349,7 @@ pub fn draw_hud(
     // physical result: `(world-cam)*(zoom/S) + logical/2` scales by S to
     // `(world-cam)*zoom + physical/2`.
     ui_scale: f32,
-    // `Main._mouseTextCache.noOverride` (`Main.cs:20164-20180`) — set by
+    // `Main._mouseTextCache.noOverride` (`Main.cs:46197`) — set by
     // `MinimapFrame.cs:162-164` while a minimap button is hovered: every later
     // `MouseText` is suppressed. K10-20.
     mouse_text_no_override: bool,
@@ -1366,7 +1366,7 @@ pub fn draw_hud(
     // `Main.LocalPlayerHasPendingInventoryActions()` (`Main.cs:43731-43738`):
     // the quick-stack/sort hover gate (`:41842`/`:41878`; c0743).
     pending_inventory_actions: bool,
-    // `Main.CaptureModeDisabled` (`Main.cs:293`): the hovered page-tab 3
+    // `Main.CaptureModeDisabled` (`Main.cs:296`): the hovered page-tab 3
     // label is `Lang.inter[115]` while it is set and `Lang.inter[81]`
     // otherwise (`Main.cs:42254`).
     capture_mode_disabled: bool,
@@ -1435,7 +1435,7 @@ pub fn draw_hud(
 
     // `EmoteBubble.DrawAll` + the `UIEmotesMenu` state (M6-EMOTE-1). The
     // bubbles ride the world→UI transform (`GameViewMatrix.ZoomMatrix`,
-    // `Main.cs:46455-46459`), so the pass takes the player + camera/zoom,
+    // `Main.cs:47696-47697`), so the pass takes the player + camera/zoom,
     // not a pre-baked screen position.
     emotes::draw(
         r,
@@ -1454,14 +1454,13 @@ pub fn draw_hud(
     );
 
     // `DrawInterface_1_1_DrawEmoteBubblesInWorld`'s tail
-    // (`Main.cs:46460-46464`): the hovered town NPC's chat bubble rides
+    // (`Main.cs:47698-47702`): the hovered town NPC's chat bubble rides
     // the same world→UI transform as the emotes (`DrawNPCChatBubble`,
     // `Main.cs:44274-44300`).
     npc_chat::draw_bubble(
         r, lookups, npcs, player, camera, zoom, screen, mouse_pos, pulse, mouse_interface,
     );
-    // `DrawInterface_19_SignTileBubble` (`Main.cs:44804-44808`,
-    // `:45739-45760`): the placed-sign bubble rides the same world→UI
+    // `DrawInterface_19_SignTileBubble` (`Main.cs:46965-46988`): the placed-sign bubble rides the same world→UI
     // transform, BEFORE the dialog (layer 19 < 23). W4-f22. Layer 19 sits
     // after the layer-11 options stop, so the window skips it.
     if !options_window_open {
@@ -1476,7 +1475,7 @@ pub fn draw_hud(
             pulse,
         );
     }
-    // `DrawInterface_23_NPCSignsDialog` (`Main.cs:45713-45716`) →
+    // `DrawInterface_23_NPCSignsDialog` (`Main.cs:46939-46942`) →
     // `GUIChatDraw` (`:46709-46716`: `(npcChatText != "" || sign != -1) &&
     // !editChest`) → `NPCChatPanel.Draw` (`NPCChatPanel.cs:52-86`): the
     // dialogue panel while `CanHoldConversation` holds — `talkNPC >= 0`
@@ -1650,7 +1649,7 @@ pub fn draw_hud(
             }
         }
     }
-    // `Main.DrawBestiaryIcon(num, num2)` (`Main.cs:41013`): the button rides
+    // `Main.DrawBestiaryIcon(num, num2)` (`Main.cs:42099`): the button rides
     // the open inventory's top row, before the slots.
     // K1-1: both buttons follow `Main.ChestOrShopUIVisible` (`:42434-42444`,
     // `:42379-42389`) — the same predicate the trash slot shift uses — and the
@@ -1662,7 +1661,7 @@ pub fn draw_hud(
     );
     let edit_chest = chest_panel.editing;
     // `Main.ResetInventoryState`'s `Main.equipPageMouseOver = -1`
-    // (`Main.cs:3231`): the page-tab latch must not survive a closed
+    // (`Main.cs:3443`): the page-tab latch must not survive a closed
     // inventory, otherwise re-opening with the cursor on the same tab
     // suppresses the `PlaySound(12)` enter tick (`ui/chrome.rs:204-210`).
     if !inventory_open {
@@ -1678,7 +1677,7 @@ pub fn draw_hud(
         );
     }
 
-    // `IngameFancyUI.OpenUIState(Main.BestiaryUI)` (`Main.cs:42459`): the
+    // `IngameFancyUI.OpenUIState(Main.BestiaryUI)` (`Main.cs:43592`): the
     // bestiary covers the interface while open (the state's draw replaces
     // the HUD behind it).
     if bestiary_open {
@@ -1827,7 +1826,7 @@ pub fn draw_hud(
     // bank-blocked notice (`Main.cs:20659`); captured before `chest::draw`
     // moves the panel state.
     let open_chest = chest_panel.chest;
-    // `Main.mouseItem.IsAir` (`Main.cs:41430`): every accessory tick draw and hit
+    // `Main.mouseItem.IsAir` (`Main.cs:42525`): every accessory tick draw and hit
     // is gated on the cursor holding nothing.
     let mouse_item_is_air = mouse_item.kind == 0 || mouse_item.count == 0;
     // `Main.mouseItem.dye > 0` — the dye-slot dim gate (`GetDimSlotForMouseItem`,
@@ -1839,7 +1838,7 @@ pub fn draw_hud(
     let mouse_item_is_dye = crate::itemdata::ITEMS
         .get(mouse_item.kind as usize)
         .is_some_and(|d| d.dye > 0);
-    // The housing page's cell hover (`Main.cs:42059-42065`), which the tooltip
+    // The housing page's cell hover (`Main.cs:43148-43168`), which the tooltip
     // layer prints instead of an item name.
     let mut open_housing: Option<(usize, Option<usize>)> = None;
     // The hovered loadout button's `UI.LoadoutN` mouse text
@@ -2005,7 +2004,7 @@ pub fn draw_hud(
                 chest_panel.chest,
                 shop.is_some(),
             ),
-            // `Main.ChestOrShopUIVisible` (`Main.cs:2939-2952`, incl. the
+            // `Main.ChestOrShopUIVisible` (`Main.cs:3151-3164`, incl. the
             // crafting early-return): the trash/button shift (K1-18). The
             // bestiary/emote buttons use the same captured value (K1-1).
             chest_or_shop_ui_visible,
@@ -2015,11 +2014,11 @@ pub fn draw_hud(
             // accessory visible/hidden ticks (`Main.cs:42518-42555`).
             hide_visible_accessory,
             mouse_item_is_air,
-            // `Main.cs:41381-41382`: the LIVE Demon Heart / master show pair
+            // `Main.cs:42470-42471`: the LIVE Demon Heart / master show pair
             // (`Player.cs:4276-4292`, W4-g87) — the slot-8 row joins the
             // columns once the unlock (or a stored item) shows it.
             inventory::ExtraAccessoryShow::of(player),
-            // The misc-page pet/light/super-cart ticks (`Main.cs:41226-41283`).
+            // The misc-page pet/light/super-cart ticks (`Main.cs:42314-42373`).
             hide_misc,
             unlocked_super_cart,
             enabled_super_cart,
@@ -2947,9 +2946,9 @@ pub fn draw_hud(
     } else {
         reforge.and_then(|(slot_item, _, _, _)| reforge::button_hover_name(slot_item, mouse_pos))
     };
-    // `MouseTextInner`'s carried-head gate (`Main.cs:20192`:
+    // `MouseTextInner`'s carried-head gate (`Main.cs:20478`:
     // `mouseNPCType > -1` returns) + `DrawInterface_38`'s
-    // `Main.mouseText = false` (`:45222`): no hover text while a housing
+    // `Main.mouseText = false` (`:46388`): no hover text while a housing
     // head rides the cursor.
     // W4-f28 — the shop grid's hover wins over the inventory panels under
     // it: the C# runs `ItemSlot.Handle(shop.item, 15, slot)` AFTER the grid
@@ -3091,7 +3090,7 @@ pub fn draw_hud(
         shop_hover_slot.as_ref().map(|item| (15, item))
     } else if inventory_open {
         match open_hover {
-            // `Main.cs:41462-41465`: the hovered tick shows `Lang.inter[58 +
+            // `Main.cs:42550-42554`: the hovered tick shows `Lang.inter[58 +
             // num43]` — `[59]` "Visible" while the accessory is drawn, `[60]`
             // "Hidden" once it is not.
             Some(inventory::HoverRef::HideAccessory(i)) => {
@@ -3140,7 +3139,7 @@ pub fn draw_hud(
                 );
                 None
             }
-            // `Main.cs:41860-41863`: the quick-stack button's MouseText is the
+            // `Main.cs:42957-42961`: the quick-stack button's MouseText is the
             // mode's label (`GameUI.QuickStackToNearby` / `SmartStackToNearby`).
             Some(inventory::HoverRef::QuickStackButton) => {
                 let key = if stack_to_chests_mode == 0 {
@@ -3151,7 +3150,7 @@ pub fn draw_hud(
                 tooltip::draw_mouse_text(r, lookups, mouse_pos, &crate::lang::text(key), screen, pulse);
                 None
             }
-            // `Main.cs:41893-41896`: `GameUI.SortInventory`.
+            // `Main.cs:42991-42994`: `GameUI.SortInventory`.
             Some(inventory::HoverRef::SortButton) => {
                 tooltip::draw_mouse_text(r, lookups, mouse_pos, &crate::lang::text("GameUI.SortInventory"), screen, pulse);
                 None
@@ -3260,7 +3259,7 @@ pub fn draw_hud(
                     f.favorited = favorites.contains(&crate::inv::ammo_slot_index(i));
                 }
                 Some(inventory::HoverRef::Armor(i)) => {
-                    // `Main.cs:41396-41496`: armour 0-2 ctx 8, accessories
+                    // `Main.cs:42485-42585`: armour 0-2 ctx 8, accessories
                     // 3-9 ctx 10; vanity 10-12 ctx 9, vanity accessories
                     // 13-19 ctx 11 — the stamps ride the context
                     // (`ItemSlot.cs:3186-3194`).
@@ -3275,7 +3274,7 @@ pub fn draw_hud(
                 }
                 Some(inventory::HoverRef::Dye(_)) => f.context = 12,
                 Some(inventory::HoverRef::MiscEquip(i)) => {
-                    // `Main.cs:41199-41215`: pet 19, light 20, minecart 18,
+                    // `Main.cs:42282-42301`: pet 19, light 20, minecart 18,
                     // mount 17, grapple 16 — the port's MISC_CONTEXT order
                     // (`ui/inventory.rs:379`).
                     f.context = [19, 20, 18, 17, 16][i.min(4)];
@@ -3313,7 +3312,7 @@ pub fn draw_hud(
         f
     };
     // W4-f28 — the shop price row's context (`AddShopLines`,
-    // `Main.cs:20448-20555`): every hover under an open shop appends the
+    // `Main.cs:20845-20953`): every hover under an open shop appends the
     // row; the shop grid's context-15 stamp sets `buy = true`
     // (`ItemSlot.cs:3195-3197`), the stock row's buyOnce/isAShopItem flags
     // ride the entry. The inventory hovers keep `buy = false` (the SELL
@@ -3565,7 +3564,7 @@ pub fn draw_hud(
     // below reads the OTHER claimants only; the bestiary button itself joins
     // the shared claim set (it sets `mouseInterface` / the pending text).
     let hover_text_claimed = other_text_claimed || bestiary_button_hover;
-    // `DrawBestiaryIcon` (`Main.cs:42473-42476`): `MouseTextNoOverride(
+    // `DrawBestiaryIcon` (`Main.cs:43606-43608`): `MouseTextNoOverride(
     // "GameUI.Bestiary")` while the inventory's bestiary button is hovered
     // (K6-22), under `if (!mouseText & flag)` (`Main.cs:43606`). The hover
     // tick lives in the update pass (`world.rs`).
@@ -4189,7 +4188,7 @@ fn bank_hover_favorited(
 
 /// W4-f28 — the shop price row's session inputs (`draw_hud`'s
 /// `shop_tooltip` param): `ItemSlot.ShiftInUse` (`ItemSlot.cs:328-338`)
-/// and the `Main.shopSellbackHelper` memo (`Main.cs:1775`).
+/// and the `Main.shopSellbackHelper` memo (`Main.cs:1876`).
 pub struct ShopTooltipState<'a> {
     pub shift_in_use: bool,
     pub sellback: &'a crate::shop::SellbackHelper,
@@ -4242,13 +4241,13 @@ fn hover_item_for<'a>(
         H::Bank(i) => bank.and_then(|b| b.get(i)),
         // The buttons carry no item: the tooltip stays off.
         H::BankButton(_) => None,
-        // `Main.cs:41462-41465`: the tick replaces the slot's tooltip with
+        // `Main.cs:42550-42554`: the tick replaces the slot's tooltip with
         // `Lang.inter[59]` / `[60]` ("Visible" / "Hidden"), so no item text.
         H::HideAccessory(_) => None,
-        // The misc-page ticks replace the tooltip too (`Main.cs:41294-41298`,
+        // The misc-page ticks replace the tooltip too (`Main.cs:42383`,
         // `Lang.inter[58 + num26]`).
         H::HideMisc(_) | H::SuperCart => None,
-        // The quick-stack/sort buttons carry no item (`Main.cs:41860-41863`,
+        // The quick-stack/sort buttons carry no item (`Main.cs:42957-42961`,
         // `:41893-41896` — the MouseText labels are drawn separately).
         H::QuickStackButton | H::SortButton => None,
         H::Coin(i) => equip.coins.get(i),

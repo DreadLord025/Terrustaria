@@ -1092,6 +1092,8 @@ pub struct ChatMonitor {
     /// `Main.cs:42063`), fed from winit `WindowEvent::Ime::Preedit`/`Commit`
     /// (`app/loop.rs`); the input draw appends it in
     /// `imeCompositionStringColor` after the parsed `chatText` (`:42064-42067`).
+    /// It is the single platform composition string: the sign editor's
+    /// `NPCChatPanel.cs:244-255` draw reads the same field.
     pub ime_composition: String,
     /// The window's `set_ime_allowed` latch (`app/loop.rs`): `true` while
     /// the open input has enabled winit IME delivery.

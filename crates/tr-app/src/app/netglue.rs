@@ -9767,6 +9767,12 @@ impl App {
                 {
                     return;
                 }
+                // `MessageBuffer.cs:1797-1800`: a `flag20` key miss breaks.
+                if ps.update_active_only
+                    && self.projectiles.resolve_active_key(ps.key).is_none()
+                {
+                    return;
+                }
                 // c15397-c15400 — `MessageBuffer.cs:1801-1805`/`:1835-1838`:
                 // `flag21` (`force_new`) calls `NewProjectileSetup(default)`
                 // (`Projectile.cs:10879-10926`), which leaves the keyed occupant
@@ -9776,7 +9782,7 @@ impl App {
                 // client relays THAT key with `number5 = 2` (`:1835-1838`).
                 if ps.force_new {
                     let local = self.local_id as u8;
-                    let rng = self.rngs.global();
+                    let rng: &mut dyn tr_core::loot::DropRng = self.rngs.global();
                     let Some(slot) =
                         self.projectiles.upsert_remote_force_new_local(&ps, local, rng)
                     else {
@@ -14179,7 +14185,7 @@ impl App {
             st.net_update = false;
             st.pending_spam_cooldown = false;
             st.pending_full_spam_cooldown = false;
-            st.sync = [crate::app::net_npc_sync::PlayerNetSyncState::default(); 256];
+            st.sync = [crate::app::net_npc_sync::PlayerNetSyncState::default(); 255];
         }
         // `MessageBuffer.cs:1883-1886`: C# sends the life-0 `23` once and the
         // dead NPC's next `UpdateNPC` returns early (`NPC.cs:91541-91544`),
@@ -16215,6 +16221,16 @@ impl App {
         if outbox.is_empty() {
             return;
         }
+        // `NetMessage.cs:205-209` (`SendData` case 5): the writer holds the
+        // LIVE slot reference and runs `item5.SetDefaults(0)` when the item is
+        // empty (`Name == "" || stack == 0 || type == 0`), so the send clears
+        // the live slot in place. Mirror that side effect on the live store
+        // before the wire pass (AUDIT 4 c6981).
+        for send in &outbox {
+            if let PlayerSend::Inventory { slot } = send {
+                self.canonicalize_empty_wire_slot(*slot);
+            }
+        }
         let NetRole::Client(client) = &self.net else {
             return;
         };
@@ -16502,6 +16518,96 @@ impl App {
             }
         }
         None
+    }
+
+    /// `NetMessage.cs:205-209` (`SendData` case 5): the writer holds a LIVE
+    /// reference to the slot (`SlotReference(...).Item`) and runs
+    /// `item5.SetDefaults(0)` when `Name == "" || stack == 0 || type == 0`,
+    /// so an empty slot is cleared IN PLACE (`type`/`stack`/`prefix` 0,
+    /// `favorited` false) as a send side effect. The wire bytes already match
+    /// in `net::write_synced_inventory`; this reproduces the live-slot
+    /// mutation (AUDIT 4 c6981). `blocked` stays the caller's argument.
+    pub(crate) fn canonicalize_empty_wire_slot(&mut self, slot: i16) {
+        use player_item_slot as ps;
+        let Some(item) = self.net_item_at_wire_slot(slot) else {
+            return;
+        };
+        if item.kind != 0 && item.stack != 0 {
+            return;
+        }
+        let air = item::EMPTY_SLOT;
+        if (0..50).contains(&slot) {
+            let i = slot as usize;
+            self.inventory[i] = air;
+            self.favorite_slots.retain(|&x| x != i);
+            return;
+        }
+        if (50..54).contains(&slot) {
+            let i = (slot - 50) as usize;
+            self.equip.coins[i] = air;
+            self.favorite_slots.retain(|&x| x != 50 + i);
+            return;
+        }
+        if (54..58).contains(&slot) {
+            let i = (slot - 54) as usize;
+            self.equip.ammo[i] = air;
+            self.favorite_slots.retain(|&x| x != 54 + i);
+            return;
+        }
+        if slot == 58 {
+            self.mouse_item = air;
+            self.favorite_slots.retain(|&x| x != 58);
+            return;
+        }
+        if slot == ps::TRASH {
+            self.equip.trash = air;
+            return;
+        }
+        if (ps::ARMOR_0..ps::ARMOR_0 + 20).contains(&slot) {
+            let i = (slot - ps::ARMOR_0) as usize;
+            self.equip.armor[i] = air;
+            self.equip_share_flags &= !(1u32 << i);
+            return;
+        }
+        if (ps::DYE_0..ps::DYE_0 + 10).contains(&slot) {
+            let i = (slot - ps::DYE_0) as usize;
+            self.equip.dye[i] = air;
+            self.equip_share_flags &= !(1u32 << (20 + i));
+            return;
+        }
+        if (ps::MISC_0..ps::MISC_0 + 5).contains(&slot) {
+            self.equip.misc_equips[(slot - ps::MISC_0) as usize] = air;
+            return;
+        }
+        if (ps::MISC_DYE_0..ps::MISC_DYE_0 + 5).contains(&slot) {
+            self.equip.misc_dyes[(slot - ps::MISC_DYE_0) as usize] = air;
+            return;
+        }
+        let Some(p) = self.player.as_mut() else {
+            return;
+        };
+        for b in 0..4 {
+            let base = ps::bank_1_0(b);
+            if (base..base + 40).contains(&slot) {
+                p.banks[b][(slot - base) as usize] = air;
+                return;
+            }
+        }
+        // Loadout Armor/Dye arrays (`Loadout1_Armor_0` 900 ..= 989, c3149).
+        for li in 0..3 {
+            let armor_base = 900 + li as i16 * 30;
+            if (armor_base..armor_base + 20).contains(&slot) {
+                let i = (slot - armor_base) as usize;
+                p.loadouts[li].armor[i] = air;
+                return;
+            }
+            let dye_base = 920 + li as i16 * 30;
+            if (dye_base..dye_base + 10).contains(&slot) {
+                let j = (slot - dye_base) as usize;
+                p.loadouts[li].dye[j] = air;
+                return;
+            }
+        }
     }
 
     /// The 60 Hz smoothing upkeep for a joining client — the C#'s
@@ -30209,6 +30315,37 @@ mod message_family_tests {
             !app.net_player_outbox.iter().any(|s| matches!(s, PlayerSend::Inventory { .. })),
             "the three ids hold distinct clone keys"
         );
+    }
+
+    /// AUDIT 4 c6981 (`NetMessage.cs:205-209`): the `5` writer mutates the
+    /// LIVE slot via `SetDefaults(0)` when the item is empty (`kind == 0 ||
+    /// stack == 0`), so the sender-side live store is cleared (prefix,
+    /// favourited, kind/stack) — not just the temp copy the wire encodes.
+    #[test]
+    fn c6981_send_of_empty_slot_clears_the_live_slot() {
+        let mut app = cadence_client();
+        // Non-canonical empty slot: a 0-stack item with a stale prefix and a
+        // favourite bit.
+        app.inventory[3] = crate::item::ItemSlot {
+            kind: 5,
+            name: crate::registry::name(5),
+            count: 0,
+            prefix: 7,
+        };
+        app.favorite_slots.push(3);
+        app.canonicalize_empty_wire_slot(3);
+        assert_eq!(app.inventory[3], crate::item::EMPTY_SLOT);
+        assert!(!app.favorite_slots.contains(&3));
+        // A non-empty slot is untouched.
+        app.inventory[4] = crate::item::ItemSlot {
+            kind: 5,
+            name: crate::registry::name(5),
+            count: 9,
+            prefix: 7,
+        };
+        app.canonicalize_empty_wire_slot(4);
+        assert_eq!(app.inventory[4].count, 9);
+        assert_eq!(app.inventory[4].prefix, 7);
     }
 
     /// End-to-end: the client's bank3[0] / trash / bank4[0] changes ride the

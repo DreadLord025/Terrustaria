@@ -2974,14 +2974,14 @@ pub struct Player {
     /// [`Player::update_visible_face_accessory`] reads the accessory
     /// inventory through [`crate::id_tables::item_face_slot`].
     /// `GetHairSettings` hides the hair for the `PreventHairDraw` slots
-    /// (`:16905-16908`).
+    /// (`:17007-17010`).
     pub face: i16,
     /// `Player.faceHead` (`Player.cs:1680`): the face slot that draws in the
-    /// face-head layer (`ArmorIDs.cs:2359`), −1 = none. `:16909-16912` hides
+    /// face-head layer (`ArmorIDs.cs:2190`), −1 = none. `:17011-17014` hides
     /// the hair under any head armor while it is set.
     pub face_head: i16,
     /// `Player.faceMask` (`Player.cs:1684`): the face slot that draws in the
-    /// face-mask layer (`ArmorIDs.cs:2357`), −1 = none. The head layer draws it
+    /// face-mask layer (`ArmorIDs.cs:2186`), −1 = none. The head layer draws it
     /// under `DrawFaceMaskUnderHeadLayer` heads, the face-acc layer for the
     /// `PreventFaceMaskDraw` heads (`PlayerDrawLayers.cs:2069-2084`,
     /// `:2731-2750`).
@@ -6880,7 +6880,7 @@ impl Player {
             // init + Player counter dropped at batch-L (RegenState owns it).
             buffs: BuffSlots::default(),
             hurt_cd: 0.0,
-            // `Player.cs:3160` — the field initializer zeroes all six slots.
+            // `Player.cs:3144` — the field initializer zeroes all six slots.
             black_belt: false,
             mystic_sash_dodge: false,
             brain_of_confusion: false,
@@ -8452,6 +8452,28 @@ impl Player {
         }
     }
 
+    /// c5669/c5670 — freezes the hit-moment NPC snapshot on the most recently
+    /// queued retaliate request: the live hostile NPCs' slot index and
+    /// `Center` (`Main.npc[n].Center`, `Player.cs:38783`, read inline inside
+    /// `Hurt`). `hurt_inner` has no NPC list, so the world-sim call sites
+    /// that own it call this right at the hit (contact: right after
+    /// `Npc::contact`; projectile/UpdatePlayers lanes: right after the pass
+    /// body, where the NPCs have not moved). Only fills a request that has no
+    /// snapshot yet.
+    pub(crate) fn snapshot_retaliate_npcs(&mut self, npcs: &[Npc]) {
+        if let Some(req) = self.pending_retaliate.last_mut() {
+            if req.npc_snapshot.is_none() {
+                req.npc_snapshot = Some(
+                    npcs.iter()
+                        .enumerate()
+                        .filter(|(_, n)| n.hp > 0 && !n.friendly)
+                        .map(|(i, n)| (i, n.center()))
+                        .collect(),
+                );
+            }
+        }
+    }
+
     /// W4-f50 — takes the Solar Flare hurt blast request (`Player.cs:38316-
     /// 38318`): `(center, damage)` for the 608 spawn + immediate Kill. The
     /// caller owns the projectile pool + NPC list (`world_sim` drain).
@@ -9060,7 +9082,7 @@ impl Player {
         // never a zero clear.
         self.hurt_cd = self.immune_time as f32 / 60.0;
         // M4-HAZARD-1 writer census: the C# `Spawn` never writes
-        // `hurtCooldowns` (the field's only mentions are `Player.cs:3160`
+        // `hurtCooldowns` (the field's only mentions are `Player.cs:3144`
         // decl, `:18887-18891` decay, `:27679` lava gate, `:31395` thorns
         // flag, `:38017-38019` all-types, `:38208/:38391-38393` Hurt) — the
         // per-source counters ride through death untouched, exactly like
@@ -12008,6 +12030,7 @@ impl Player {
                 center: self.center(),
                 vx: self.vx,
                 vy: self.vy,
+                npc_snapshot: None,
             });
         }
         // F2-4 — `Player.cs:38897`: a landed hit ALWAYS stops the vanity
@@ -15496,7 +15519,7 @@ impl Player {
     /// `UpdateVisibleAccessory` `:37271-37289`): scan the accessory slots
     /// (functional 3..10 gated `!hideVisibleAccessory[i]`, vanity 13..20
     /// unconditional) and split each `Item.faceSlot` into `faceHead`
-    /// (`DrawInFaceHeadLayer`, `ArmorIDs.cs:2359`) vs `face` (the mask and
+    /// (`DrawInFaceHeadLayer`, `ArmorIDs.cs:2190`) vs `face` (the mask and
     /// flower slots fill their own unported fields). `ResetVisibleAccessories`
     /// (`:31424-31430`) clears both every tick; `PlayerFrame` re-derives them
     /// (`:36106-36109`) while alive.
@@ -40195,6 +40218,10 @@ mod tests {
         p.immune = false;
         assert!(p.hurt(10, p.x + 100.0, &mut tr_core::UnifiedRandom::default(), true));
         assert_eq!(p.take_hurt_text(), Some((10, false)), "the text queues num2");
+        // `Player.cs:38604-38606`: a landed hit raises the Damage notification
+        // (one-shot; the app layer flashes the taskbar when unfocused).
+        assert!(p.take_damage_notification(), "the Damage notification queues");
+        assert!(!p.take_damage_notification(), "the notification is a one-shot");
         let dust = p.take_hurt_dust().expect("the dust queues");
         assert_eq!(dust.num2, 10.0);
         // The player's center < from_x (p.x + 100) → hit_dir = -1.
@@ -57423,5 +57450,49 @@ mod audit4_p01707_tests {
             strikes[0].collision_immune, 12,
             "GiveImmuneTimeForCollisionAttack(12)"
         );
+    }
+
+    /// AUDIT-4 c4052 — the Music Box (item 576) recording arm (`Player.cs:
+    /// 15705-16073`): a worn 576 rolls `Next(540)` (here 0 via the zero RNG),
+    /// rewrites the worn slot to `music_box_item(curMusic)`, queues the
+    /// `Item166` cue with the pre-rolled case-2 `Next(-6, 7)` pitch, and
+    /// registers the recorded box in `music_box` (`ApplyMusicBox`).
+    #[test]
+    fn c4052_music_box_item_576_records_the_playing_track() {
+        let w = ground_world();
+        {
+            let mut p = Player::spawn(&w);
+            p.equipped[3] = 576;
+            p.cur_music = 101; // recordable (`Player.cs:16059`, -> 5638)
+            struct Zero;
+            impl tr_core::loot::DropRng for Zero {
+                fn next_range(&mut self, _min: i32, _max: i32) -> i32 {
+                    0
+                }
+                fn next_float(&mut self) -> f32 {
+                    0.0
+                }
+            }
+            p.update_equips(&w, &mut Zero, None, &[]);
+            let (slot, item) = p.take_music_box_armor().expect("the box rewrote the slot");
+            assert_eq!(slot, 3);
+            assert_eq!(item.kind, 5638, "track 101 -> 5638 (`Player.cs:16059-16061`)");
+            assert_eq!(p.armor_items[3].kind, 5638);
+            assert_eq!(p.music_box, 96, "ApplyMusicBox(5638) -> track 96");
+            let (style, _x, _y, pitch) = p.take_music_box_cue().expect("Item166 queued");
+            assert_eq!(style, 166, "SoundID.Item166 (`Player.cs:15713`)");
+            assert_eq!(pitch, 0, "the case-2 Next(-6, 7) pre-roll");
+            assert!(p.take_music_box_armor().is_none(), "one-shot");
+            assert!(p.take_music_box_cue().is_none(), "one-shot");
+            // A non-recordable track (102, the silent placeholder): the 1/540
+            // roll still draws but nothing is rewritten or queued.
+            let mut q = Player::spawn(&w);
+            q.equipped[3] = 576;
+            q.cur_music = 102;
+            q.update_equips(&w, &mut Zero, None, &[]);
+            assert!(q.take_music_box_armor().is_none());
+            assert!(q.take_music_box_cue().is_none());
+            assert_eq!(q.music_box, -1);
+        }
     }
 }

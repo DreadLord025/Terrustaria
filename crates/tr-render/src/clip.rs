@@ -41,17 +41,22 @@ pub const NO_CLIP: Rect = [
     f32::MAX,
 ];
 
-/// The intersection of two `[x, y, w, h]` rects (`GetClippingRectangle`'s
-/// current-scissor intersection, `:269-274`; the screen `Utils.Clamp` chain is
-/// `:265-268`). Touching or disjoint rects give a zero-size
-/// rect, which clips everything — the C# can produce the same rectangle (the
-/// clamp chain never inverts it).
+/// `GetClippingRectangle`'s current-scissor clamp (`UIElement.cs:270-274`):
+/// both edges of `b` (the new element rect) are clamped into `a` (the current
+/// scissor) and the size is derived from the clamped edges. The screen
+/// `Utils.Clamp` chain (`:265-268`) runs before this, in `push_clip`
+/// (`sprite.rs`). Disjoint rects give a zero-size rect whose origin is
+/// clamped into the scissor, as in C#.
 pub fn intersect(a: Rect, b: Rect) -> Rect {
-    let x0 = a[0].max(b[0]);
-    let y0 = a[1].max(b[1]);
-    let x1 = (a[0] + a[2]).min(b[0] + b[2]);
-    let y1 = (a[1] + a[3]).min(b[1] + b[3]);
-    [x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0)]
+    let left = a[0];
+    let top = a[1];
+    let right = a[0] + a[2];
+    let bottom = a[1] + a[3];
+    let x0 = b[0].clamp(left, right);
+    let y0 = b[1].clamp(top, bottom);
+    let x1 = (b[0] + b[2]).clamp(left, right);
+    let y1 = (b[1] + b[3]).clamp(top, bottom);
+    [x0, y0, x1 - x0, y1 - y0]
 }
 
 /// `GraphicsDevice.ScissorRectangle` as a stack: [`push`](Self::push) replaces
@@ -154,7 +159,9 @@ mod tests {
         let mut stack = ClipStack::new();
         stack.push([0.0, 0.0, 100.0, 100.0]);
         stack.push([500.0, 500.0, 100.0, 100.0]);
-        assert_eq!(stack.current(), [500.0, 500.0, 0.0, 0.0]);
+        // `UIElement.cs:270-273`: the child's edges clamp into the scissor
+        // `[0,100]`, giving origin `(100,100)` and zero size.
+        assert_eq!(stack.current(), [100.0, 100.0, 0.0, 0.0]);
         stack.pop();
         assert_eq!(stack.current(), [0.0, 0.0, 100.0, 100.0]);
     }
@@ -163,7 +170,7 @@ mod tests {
     fn the_intersection_never_goes_negative() {
         // The C# clamp chain (`:265-268`) pins width/height at 0; an inverted
         // rect would make the shader's comparisons clip the wrong half.
-        assert_eq!(intersect([0.0, 0.0, 10.0, 10.0], [20.0, 20.0, 5.0, 5.0]), [20.0, 20.0, 0.0, 0.0]);
+        assert_eq!(intersect([0.0, 0.0, 10.0, 10.0], [20.0, 20.0, 5.0, 5.0]), [10.0, 10.0, 0.0, 0.0]);
     }
 
     #[test]

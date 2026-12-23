@@ -15651,13 +15651,15 @@ tiny worlds collapse the evil band and guard every range.
   degenerate segment stays finite (pinned by
   `c30338_walk_entrance_hall_dist_zero_keeps_a_finite_end`, c30338).
 
-- The mud-wall hole re-roll keeps a 200 000-try valve (a01-s24-3,
+- The mud-wall hole re-roll has NO valve in release builds (a01-s24-3,
   `biomes.rs::generate_holes_in_mud_walls`): vanilla's
   `while (Main.tile[num, num2].wall != 64 && ... != 15)` is unbounded
   (`JunglePass.cs:221-225`) and always finds a wall in a vanilla-size
-  world. The port's sub-vanilla test worlds can strip the mud-wall band
-  bare with `MudWallRunner`, so the bound turns a hang into a skipped
-  hole. A vanilla-size world never reaches it.
+  world, so the release path is the literal C# loop plus the unconditional
+  `WorldGen.MudWallRunner`. The 200 000-try cap is compiled only under
+  `#[cfg(test)]`: the sub-vanilla synthetic test worlds can strip the
+  mud-wall band bare with `MudWallRunner`, where the C# loop never returns,
+  so the test build turns the hang into a skipped hole (c30039).
 ## World-effect draw range (FIX-FX-under-ui)
 
 The weather particles (rain drops/snow/splashes/sparkles, leaf gores, the
@@ -18178,7 +18180,8 @@ dungeon passes (M5-BIOME-2's and M5-DUNGEON's rows).
   (`World::dirt_wall_band`, recorded by `pass_dirt_wall_backgrounds`):
   in-band dirt wall 2 vetoes and is never overwritten, below-band baseline
   walls take the 15/64 lining; the `MudWallRunner` holes re-roll valve (200 000
-  failed tries в†’ skip вЂ” the C# re-roll is unbounded and hangs on
+  failed tries в†’ test-only skip under `#[cfg(test)]` вЂ” the release loop is
+  the literal unbounded C# re-roll and unconditional call, which only hangs on
   sub-vanilla worlds); the evil band-retry valve (200 000 retries в†’
   accept-and-skip); the в‰¤1000-wide width gate (vanilla's
   `Next(500, maxTilesX в€’ 500)` throws below it вЂ” the port skips the whole
@@ -20804,6 +20807,7 @@ Deliberate deviations, all in the module header:
 - **`PlaceTile`-shaped writes use the port's single-tile idiom** (`frame_x = style * 18`, `frame_y = 0`) instead of the C#'s 2x2/3x2 `TileObjectData` frames; the port's framer recomputes object frames at the pipeline end.
 - **`neonMossBiome`/`SpreadGrass` ride the port's one-shot `growth::spread_grass`** (`WorldGen.cs:75146-75270`): the C#'s bounded 3x3 recursion (`grassSpread < 1000`) is not modelled, so the sweeps call it per neighbour (arm F) / per qualifying tile (`neonMossBiome`).
 - **Arm D's unbounded loop is capped.** The C#'s `num13` loop (`:17612-17623`) decrements only on a hit and relies on the vanilla cave field always offering another exposed stone cell; the port caps the attempts at `6 * maxTilesX` so a degenerate world cannot spin.
+- **`pass_random_gems`'s sub-vanilla guard is port-only.** When the `Next(rockLayer, maxTilesY - 300)` band is empty (`rockLayer >= maxTilesY - 300`, e.g. the 600-tall test worlds), the C# pass (`ExposedGemsUnderground`, `WorldGen.cs:20891-20931`) throws `ArgumentOutOfRangeException` from `UnifiedRandom.Next` on its first iteration; the port skips both loops before any draw (`spider_gem_moss.rs`, the `y_hi <= rock_layer` guard). Real worlds (min height 1200) never invert the band.
 - **No seed framework**: the port carries no remix / not-the-bees / tenth-anniversary / drunk / for-the-worthy flags, so those arms take the vanilla normal path; the secret-seed `noSpiderCaves` pair (`:269-291`, `:2618`) and `DoNoSpiderCavesILiedMoreSpiderCaves` are out of scope.
 - **No `GenVars.shimmerPosition`/`shimmerSafetyDistance`** in the port (shimmer is not a worldgen liquid yet) вЂ” the moss pass's shimmer-exclusion arms (`:17585`, `:17604`, `:17614`) are skipped.
 - **The hive arm of `Webs And Honey` is inert**: it keys on wall 86 (`WallID.HiveUnsafe`), which the port's beehive pass does not paint (`structures.rs:404` uses its own walls). Left as a documented no-op until the beehive wall lands.

@@ -3,10 +3,10 @@
 //!
 //! Source:
 //! * `Main.UpdateWeather` — `decompiled/Terraria/Main.cs:60371-60676`.
-//! * `Main.ResetWindCounter` — `Main.cs:60332-60339`.
-//! * `Main.PostContentLoadInitialize` — `Main.cs:11167-11183`.
+//! * `Main.ResetWindCounter` — `Main.cs:60332-60340`.
+//! * `Main.PostContentLoadInitialize` — `Main.cs:11167-11184`.
 //! * `TileDrawing.Update` — `GameContent/Drawing/TileDrawing.cs:371-390`.
-//! * `TileDrawing.GetWindCycle` — `TileDrawing.cs:7827-7852`.
+//! * `TileDrawing.GetWindCycle` — `TileDrawing.cs:7827-7853`.
 //!
 //! Deliberate simplifications:
 //! * The original draws randomness from `Main.rand` (`UnifiedRandom`) for the

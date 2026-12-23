@@ -3,7 +3,7 @@
 //! `Lang.inter[46]` label + the coin breakdown, the (120, 310) hammer button
 //! at `Main.reforgeScale` (`TextureAssets.Reforge[hover ? 1 : 0]`) and the
 //! hovered button's `Lang.inter[19]` name. The hover-scale animation itself
-//! runs in `App::update_reforge_menu` (`Main.cs:42650-42665`); this module
+//! runs in `App::update_reforge_menu` (`Main.cs:42650-42666`); this module
 //! only draws. Visual only — no RNG.
 //!
 //! Documented skips (ANALYSIS, W4-g57): the button's
@@ -31,7 +31,7 @@ const BUTTON_CY: f32 = 310.0; // num63 = num55 + 40
 /// `:42467`/`:42619` before the block).
 const SCALE: f32 = 0.85;
 
-/// `Colors.CoinPlatinum/Gold/Silver/Copper` (`Colors.cs:108-111`).
+/// `Colors.CoinPlatinum/Gold/Silver/Copper` (`ID/Colors.cs:31-37`).
 const COIN_COLORS: [[u8; 4]; 4] = [
     [220, 220, 198, 255],
     [224, 201, 92, 255],
@@ -43,7 +43,7 @@ const COIN_COLORS: [[u8; 4]; 4] = [
 /// into platinum/gold/silver/copper counts (`:42691-42714`), each rendered
 /// `[c/hex:count Lang.inter[15+i]] ` (`:42715-42730`). The hex is
 /// `Colors.AlphaDarken(Coin*).Hex3()` — the coin colour ×
-/// `mouseTextColor/255` (`Colors.cs:84-87`), XNA byte truncation, lowercase
+/// `mouseTextColor/255` (`ID/Colors.cs:122-125`), XNA byte truncation, lowercase
 /// (`Utils.cs:2000-2003`'s `.ToLower()`).
 pub(crate) fn coin_breakdown(cost: u64, mouse_text_color: u8) -> String {
     let mut num58 = (cost as i64).max(1); // `:42691-42695`
@@ -170,6 +170,32 @@ fn draw_coded(
     }
 }
 
+/// The label at `:42676`/`:42764`: `Lang.inter[46] + ": "` ("Reforge: ") while
+/// the slot holds an item, the `Lang.inter[20]` empty-slot hint otherwise.
+fn label_text(slot_item: &ItemSlot) -> String {
+    if slot_item.kind > 0 {
+        format!("{}: ", crate::lang::inter(46))
+    } else {
+        crate::lang::inter(20)
+    }
+}
+
+/// The hammer button's draw rectangle (`:42733-42741`): `value4` centred on
+/// `(120, 310)` with origin `Size() / 2f` at `Main.reforgeScale`.
+fn button_rect(sheet_w: f32, sheet_h: f32, scale: f32) -> [f32; 4] {
+    [
+        BUTTON_CX - sheet_w * 0.5 * scale,
+        BUTTON_CY - sheet_h * 0.5 * scale,
+        sheet_w * scale,
+        sheet_h * scale,
+    ]
+}
+
+/// `TextureAssets.Reforge[hover ? 1 : 0]` (`:42736-42740`).
+fn hover_sheet_index(mouse_reforge: bool) -> usize {
+    usize::from(mouse_reforge)
+}
+
 /// The block itself (`Main.cs:42674-42773`). `reforge_scale` is
 /// `Main.reforgeScale`, `mouse_reforge` the resolved hover latch
 /// (`Main.cs:42735`'s `num64` — the port resolves it in
@@ -192,7 +218,7 @@ pub(crate) fn draw(
     pulse: super::UiPulse,
 ) {
     // `:42676` — `text = Lang.inter[46].Value + ": "` ("Reforge: ").
-    let mut label = format!("{}: ", crate::lang::inter(46));
+    let label = label_text(slot_item);
     if slot_item.kind > 0 {
         // `:42732` — the coin breakdown right of the label, white base.
         let breakdown = coin_breakdown(cost, mouse_text_color);
@@ -200,24 +226,16 @@ pub(crate) fn draw(
         draw_coded(r, lookups, lx, SLOT_Y, [1.0; 4], &breakdown);
         // `:42735-42742` — the hammer button: `[1]` while hovered, centred
         // on (120, 310) (origin `Size()/2`) at `Main.reforgeScale`.
-        let sheet = lookups.ui_reforge[usize::from(mouse_reforge)];
+        let sheet = lookups.ui_reforge[hover_sheet_index(mouse_reforge)];
         if let Some(sheet) = sheet {
-            let (w, h) = (sheet.width as f32, sheet.height as f32);
             super::push_whole(
                 r,
                 lookups,
                 &sheet,
-                [
-                    BUTTON_CX - w * 0.5 * reforge_scale,
-                    BUTTON_CY - h * 0.5 * reforge_scale,
-                    w * reforge_scale,
-                    h * reforge_scale,
-                ],
+                button_rect(sheet.width as f32, sheet.height as f32, reforge_scale),
                 [1.0; 4],
             );
         }
-    } else {
-        label = crate::lang::inter(20); // `:42764` — "place an item here"
     }
     // `:42766` — the label at (100, 270) in `Color(mouseTextColor ×4)`.
     let t = mouse_text_color as f32 / 255.0;
@@ -263,7 +281,7 @@ mod tests {
         assert!(s.contains("[c/b5c0c1:1 "));
     }
 
-    /// `Colors.AlphaDarken` (`Colors.cs:84-87`): ×190/255 truncates —
+    /// `Colors.AlphaDarken` (`ID/Colors.cs:122-125`): ×190/255 truncates —
     /// copper (246,138,96) → (183,102,71).
     #[test]
     fn the_breakdown_darkens_by_the_mouse_text_clock() {
@@ -324,5 +342,33 @@ mod tests {
             vec![(10.0, 100.0, two[0].1, 0), (20.0, 100.0, two[1].1, 1)],
             "fills come after every shadow"
         );
+    }
+
+    /// c22996 — `Main.cs:42676`/`:42764`: the label is `Lang.inter[46] + ": "`
+    /// while the slot holds an item and the `Lang.inter[20]` empty-slot hint
+    /// when it is empty (the draw's `reforgeItem.type > 0` branch).
+    #[test]
+    fn the_reforge_label_switches_on_the_slot_item() {
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let held = ItemSlot { kind: 1, name: "x", count: 1, prefix: 0 };
+        let want_held = format!("{}: ", crate::lang::inter(46));
+        assert_eq!(label_text(&held), want_held);
+        assert_eq!(label_text(&crate::item::EMPTY_SLOT), crate::lang::inter(20));
+        assert_ne!(label_text(&crate::item::EMPTY_SLOT), want_held);
+    }
+
+    /// c22996 — `Main.cs:42733-42741`: the hammer quad is centred on (120, 310)
+    /// (`origin = value4.Size() / 2f`) and scaled by `Main.reforgeScale`; the
+    /// hovered button selects `TextureAssets.Reforge[1]`, else `[0]`.
+    #[test]
+    fn the_hammer_button_rect_and_hover_sheet_follow_the_csharp() {
+        assert_eq!(button_rect(30.0, 30.0, 1.0), [105.0, 295.0, 30.0, 30.0]);
+        let quad = button_rect(30.0, 30.0, 0.85);
+        assert!((quad[0] - (120.0 - 15.0 * 0.85)).abs() < 1e-5);
+        assert!((quad[1] - (310.0 - 15.0 * 0.85)).abs() < 1e-5);
+        assert!((quad[2] - 30.0 * 0.85).abs() < 1e-5);
+        assert!((quad[3] - 30.0 * 0.85).abs() < 1e-5);
+        assert_eq!(hover_sheet_index(false), 0);
+        assert_eq!(hover_sheet_index(true), 1);
     }
 }

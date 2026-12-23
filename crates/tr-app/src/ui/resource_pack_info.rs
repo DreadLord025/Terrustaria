@@ -788,4 +788,85 @@ mod tests {
         assert!(!wheel_target(&l, Vec2::new(907.0, y)));
         assert!(!wheel_target(&l, Vec2::new(908.0, y)));
     }
+
+    /// c22996 — the `UIList`'s wrapped `UIText` height (`UIResourcePackInfoMenu
+    /// .cs:110-128`, `WrappedTextBottomPadding = 0`): 0 rows measure 0, 1 row
+    /// one line height, N rows N × line height (the flat test font is 16 px).
+    #[test]
+    fn description_height_counts_the_wrapped_lines() {
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut lookups = assets::Lookups::default();
+        lookups.ui_font = Some(flat_font());
+        let mut p = pack();
+        p.description = String::new();
+        assert_eq!(description_height(&lookups, &p, 1000.0), 0.0, "empty text lays out no rows");
+        p.description = "one".into();
+        assert_eq!(description_height(&lookups, &p, 1000.0), 16.0, "one wrapped row");
+        p.description = "one\ntwo\nthree".into();
+        assert_eq!(description_height(&lookups, &p, 1000.0), 48.0, "N rows = N line heights");
+    }
+
+    /// c22996 — `Recalculate` (`UIResourcePackInfoMenu.cs:150-168`):
+    /// `resolved_layout` wraps at the detached list width first, attaches the
+    /// bar when the content exceeds the view, and re-measures the description
+    /// at the 25-px-narrower attached width (the wrap grows a row).
+    #[test]
+    fn resolved_layout_remeasures_the_description_at_the_attached_width() {
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut lookups = assets::Lookups::default();
+        lookups.ui_font = Some(flat_font());
+        let screen = Vec2::new(1600.0, 900.0);
+        let detached = layout(screen, 0.0);
+        let view_h = detached.container[3];
+        // 28 short rows + one 55-char word (440 px): one row detached
+        // (456 px wrap), two rows attached (431 px wrap) — 29 rows = 464 px
+        // overflows the 462-px view, so the bar attaches.
+        let mut p = pack();
+        let mut desc = "x\n".repeat(28);
+        desc.push_str(&"a".repeat(55));
+        p.description = desc;
+        let h_detached = description_height(&lookups, &p, detached.list[2]);
+        assert_eq!(h_detached, 29.0 * 16.0, "29 rows at the detached width");
+        assert!(h_detached > view_h, "the description overflows the view");
+        let l = resolved_layout(&lookups, screen, &p);
+        assert!(l.attached, "the overflow attaches the scrollbar");
+        assert_eq!(l.list[2], detached.container[2] - 25.0);
+        let h_attached = description_height(&lookups, &p, l.list[2]);
+        assert_eq!(h_attached, 30.0 * 16.0, "the 55-char word wraps at 431 px");
+        assert!(h_attached > h_detached, "the attach width adds a row");
+        // A short description stays detached at the full list width.
+        p.description = "A short description".into();
+        let l = resolved_layout(&lookups, screen, &p);
+        assert!(!l.attached);
+        assert_eq!(l.list[2], detached.container[2]);
+    }
+
+    /// c22996 — the Back panel's `FadedMouseOut` latch
+    /// (`UIResourcePackInfoMenu.cs:182-185`): starts at the ctor 0.7 (false),
+    /// latches on the first hover over the resolved `l.back` rect and persists
+    /// at the 0.8 `TEXT_PANEL_BG_AFTER_HOVER_OUT` colour after leaving.
+    #[test]
+    fn the_back_panel_fade_latch_follows_hover_over_its_rect() {
+        let l = layout(Vec2::new(1600.0, 900.0), 0.0);
+        let centre = Vec2::new(l.back[0] + l.back[2] * 0.5, l.back[1] + l.back[3] * 0.5);
+        let outside = Vec2::new(l.back[0] - 5.0, l.back[1]);
+        assert!(crate::ui::in_rect(centre, l.back));
+        assert!(!crate::ui::in_rect(outside, l.back));
+        let mut state = PackInfoState::default();
+        assert!(!state.back_faded, "the ctor 0.7 until the first hover");
+        assert_eq!(
+            uistate::faded_panel_bg(uistate::TEXT_PANEL_BG, state.back_faded),
+            uistate::TEXT_PANEL_BG
+        );
+        state.back_faded =
+            uistate::faded_after(state.back_faded, crate::ui::in_rect(centre, l.back));
+        assert!(state.back_faded, "FadedMouseOver latches");
+        assert_eq!(
+            uistate::faded_panel_bg(uistate::TEXT_PANEL_BG, state.back_faded),
+            uistate::FADED_MOUSE_OUT_BG
+        );
+        state.back_faded =
+            uistate::faded_after(state.back_faded, crate::ui::in_rect(outside, l.back));
+        assert!(state.back_faded, "the latch persists after FadedMouseOut");
+    }
 }

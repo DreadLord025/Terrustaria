@@ -1459,6 +1459,219 @@ pub(crate) fn draw_character_preview(
     quads
 }
 
+/// Whether the effective body slot is a robe (`Player.wears_robe`,
+/// `Player.cs:15378-15401`): the dress/robe bodies, with the bride-dress 81
+/// arm requiring an empty/(0) leg slot.
+fn preview_wears_robe(body: i16, legs: i16) -> bool {
+    if body == 81 {
+        return legs == -1 || legs == 0;
+    }
+    matches!(
+        body,
+        15 | 36 | 41 | 42 | 58 | 59 | 60 | 61 | 62 | 63 | 77 | 165 | 167 | 180 | 181 | 183 | 191
+            | 93 | 90 | 88 | 213 | 215 | 219 | 221 | 223 | 231 | 232 | 233 | 241 | 256
+    )
+}
+
+/// The character-card preview's `Main.PlayerRenderer.DrawPlayer` half
+/// (`UICharacter.cs:104-119`, `UICharacterListItem.cs:66-67`) for a full
+/// `.plr` look: builds the idle `PlayerCompositeState` from the entry's
+/// `Appearance` (armor/vanity, accessories, dyes and body-set capes) and
+/// draws the `PlayerRenderer` layer set via `assemble_layers`. The card is
+/// scale 1 (`UICharacterListItem.cs:170`), so the art box is
+/// [`preview_body_top_left`] and every layer pushes in UI space (dyed layers
+/// through `push_ui_sprite_dye`). Deliberate approximations: no hair-shader
+/// pass (`hair_dye` stays 0 until the GPU hair shader exists) and no mount
+/// (`Player.mount` is inactive on the loaded character-select `Player`: the
+/// C# only sets it from item use/buffs, never in `LoadPlayer`).
+pub(crate) fn draw_card_character(
+    r: &mut SpriteRenderer,
+    assets: &PlayerAssets,
+    appearance: &super::save_list::Appearance,
+    anchor: [f32; 2],
+    frame_row: u32,
+    hair_style: i32,
+    female: bool,
+) -> u32 {
+    use crate::render::player_layers as pl;
+    let preview = appearance.preview_colors();
+    let rgb3 = |c: [u8; 4]| {
+        [
+            c[0] as f32 / 255.0,
+            c[1] as f32 / 255.0,
+            c[2] as f32 / 255.0,
+        ]
+    };
+    // `Player.armor[0..3]` + social override -> `PlayerFrame` head/body/legs.
+    let armor_kinds = appearance.armor_kinds();
+    let head_item = crate::registry::get(armor_kinds[0]).map_or(-1, |d| d.head_slot);
+    let body_item = crate::registry::get(armor_kinds[1]).map_or(-1, |d| d.body_slot);
+    let leg_item = crate::registry::get(armor_kinds[2]).map_or(-1, |d| d.leg_slot);
+    let (mut head_armor, body_armor, leg_armor) =
+        preview_armor_slots(head_item, body_item, leg_item, female);
+    let equipped: [u16; 20] =
+        std::array::from_fn(|i| u16::try_from(appearance.armor[i]).unwrap_or(0));
+    let dye_kinds: [u16; 10] =
+        std::array::from_fn(|i| u16::try_from(appearance.dye[i]).unwrap_or(0));
+    let acc = pl::preview_accessory_slots(
+        &equipped,
+        &dye_kinds,
+        &appearance.hide_visible_accessory,
+        female,
+    );
+    // `PlayerFrame`'s face suppression + `altFaceHead` (`Player.cs:36310-36320`,
+    // `alt_face_head`) — the same pair `render/entities.rs` applies.
+    let mut face = acc.face;
+    let mut face_head = acc.face_head;
+    if head_armor > 0 && face > 0 && (head_armor != 287 || face != 23) {
+        if crate::id_tables::FACE_OVERRIDE_HELMET.contains(&(face as i32)) {
+            head_armor = -1;
+            face_head = -1;
+        } else if !crate::id_tables::FACE_DRAW_IN_UNDER_HAIR.contains(&(face as i32)) {
+            face = -1;
+        }
+    }
+    let face_head = pl::alt_face_head(head_armor, face_head);
+    // `UpdateVisibleAccessories`' neck arm (`Player.cs:37092-37173`) and the
+    // visible wing slot (`:37117-37128`, functional slots only). `UpdateDyes`
+    //'s wing carve-out (`:9691-9700`) keeps the wing dye even on a hidden
+    // functional wing, while the visible pass needs `!hideVisibleAccessory`.
+    let mut neck = -1i32;
+    let mut c_neck = 0u32;
+    let mut wings = 0i32;
+    let mut c_wings = 0u32;
+    for i in 3..10usize {
+        if equipped[i] == 0 {
+            continue;
+        }
+        if let Some(item) = crate::registry::get(equipped[i]) {
+            if item.wing_slot > 0 {
+                c_wings = crate::dye::shader_id_for(dye_kinds[i]);
+                if !appearance.hide_visible_accessory[i] {
+                    wings = item.wing_slot;
+                }
+            }
+        }
+        if appearance.hide_visible_accessory[i] {
+            continue;
+        }
+        let slot = crate::id_tables::item_neck_slot(equipped[i]);
+        if slot > 0 {
+            neck = slot;
+            c_neck = crate::dye::shader_id_for(dye_kinds[i]);
+        }
+    }
+    for j in 13..20usize {
+        if equipped[j] == 0 {
+            continue;
+        }
+        let slot = crate::id_tables::item_neck_slot(equipped[j]);
+        if slot > 0 {
+            neck = slot;
+            c_neck = crate::dye::shader_id_for(dye_kinds[j - 10]);
+        }
+    }
+
+    let mut s = pl::preview_base_state();
+    let body_pos = preview_body_top_left(anchor, 1.0);
+    s.origin = body_pos;
+    s.position = [body_pos[0] + 10.0, body_pos[1] + 10.0];
+    s.body_frame = frame_row;
+    s.leg_frame = frame_row;
+    s.facing = 1.0;
+    s.grav_dir = 1.0;
+    s.female = female;
+    s.skin_variant = appearance.skin_variant;
+    s.hair_style = hair_style;
+    s.hair_color = rgb3(preview.hair);
+    s.skin_color = rgb3(preview.skin);
+    s.eye_color = rgb3(preview.eye);
+    s.shirt_color = rgb3(preview.shirt);
+    s.under_shirt_color = rgb3(preview.undershirt);
+    s.pants_color = rgb3(preview.pants);
+    s.shoe_color = rgb3(preview.shoe);
+    s.head_armor = head_armor;
+    s.body_armor = body_armor;
+    s.leg_armor = leg_armor;
+    s.wears_robe = preview_wears_robe(body_armor, leg_armor);
+    s.neck = neck;
+    s.c_neck = c_neck;
+    s.wings = wings;
+    s.c_wings = c_wings;
+    s.face = face;
+    s.face_head = face_head;
+    s.face_flower = acc.face_flower;
+    s.face_mask = acc.face_mask;
+    s.beard = acc.beard;
+    s.shield = acc.shield;
+    s.back = acc.back;
+    s.backpack = acc.backpack;
+    s.tail = acc.tail;
+    s.front_acc = acc.front;
+    s.waist = acc.waist;
+    s.shoe_acc = acc.shoe;
+    s.balloon = acc.balloon;
+    s.balloon_front = acc.balloon_front;
+    s.hand_on = acc.hand_on;
+    s.hand_off = acc.hand_off;
+    s.has_floating_tube = acc.has_floating_tube;
+    s.has_unicorn_horn = acc.has_unicorn_horn;
+    s.has_angel_halo = acc.has_angel_halo;
+    s.coat = acc.coat;
+    s.c_back = acc.c_back;
+    s.c_backpack = acc.c_backpack;
+    s.c_tail = acc.c_tail;
+    s.c_front = acc.c_front;
+    s.c_waist = acc.c_waist;
+    s.c_shoe = acc.c_shoe;
+    s.c_flame_waker = acc.c_flame_waker;
+    s.c_balloon = acc.c_balloon;
+    s.c_balloon_front = acc.c_balloon_front;
+    s.c_floating_tube = acc.c_floating_tube;
+    s.c_unicorn_horn = acc.c_unicorn_horn;
+    s.c_angel_halo = acc.c_angel_halo;
+    s.c_hand_on = acc.c_hand_on;
+    s.c_hand_off = acc.c_hand_off;
+    s.c_face = acc.c_face;
+    s.c_face_head = acc.c_face_head;
+    s.c_face_flower = acc.c_face_flower;
+    s.c_beard = acc.c_beard;
+    s.c_face_mask = acc.c_face_mask;
+    s.c_coat = acc.c_coat;
+    s.c_shield = acc.c_shield;
+    s.c_carpet = acc.c_carpet;
+    s.c_portable_stool = acc.c_portable_stool;
+    // `UpdateDyes` (`Player.cs:9593-9604`): armor trio dyes + the misc dyes.
+    s.c_head = crate::dye::shader_id_for(dye_kinds[0]);
+    s.c_body = crate::dye::shader_id_for(dye_kinds[1]);
+    s.c_legs = crate::dye::shader_id_for(dye_kinds[2]);
+    let misc_dye = |slot: usize| {
+        u16::try_from(appearance.misc[slot].2)
+            .ok()
+            .map_or(0, crate::dye::shader_id_for)
+    };
+    s.c_mount = misc_dye(3);
+    s.c_minecart = misc_dye(2);
+    // `hair_dye` stays 0: the port has no HairShader pass yet (`apply_dye`'s
+    // `PlayerPart::Hair` comment); `appearance.hair_dye` is the item's local
+    // HairShader index, not an armor-dye-table id.
+    s.hair_dye = 0;
+
+    let layers = pl::assemble_layers(&s, assets);
+    let mut quads = 0;
+    for l in layers {
+        if l.dye != 0 {
+            r.push_ui_sprite_dye(l.pos, l.size, l.uv, l.color, l.rotation, l.dye);
+        } else if l.rotation != 0.0 {
+            r.push_ui_sprite_rot(l.pos, l.size, l.uv, l.color, l.rotation);
+        } else {
+            r.push_ui_sprite(l.pos, l.size, l.uv, l.color);
+        }
+        quads += 1;
+    }
+    quads
+}
+
 /// `UIHairStyleButton.DrawSelf`'s head (`UIHairStyleButton.cs:65-77`) over
 /// `Main.PlayerRenderer.DrawPlayerHead` (`LegacyPlayerRenderer.cs:42-63`) with
 /// `head = -1` and `hair = HairStyleId` (`:70-73`): the face-skin trio

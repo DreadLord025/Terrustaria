@@ -2170,6 +2170,37 @@ impl SpriteRenderer {
         self.push_ui_instance(inst);
     }
 
+    /// Textured sprite in screen space with a dye pass (`DrawData.shader`):
+    /// the UI twin of [`Self::push_sprite_dye`] for the card preview's
+    /// `PlayerRenderer` layers.
+    pub fn push_ui_sprite_dye(
+        &mut self,
+        pos: [f32; 2],
+        size: [f32; 2],
+        uv: [f32; 4],
+        color: [f32; 4],
+        rot: f32,
+        dye: u32,
+    ) {
+        let (layer, uv0, uv1) = self.atlas_sample(uv);
+        let inst = SpriteInstance {
+            pos,
+            size,
+            uv0,
+            uv1,
+            color,
+            rot,
+            paint: 0.0,
+            dye,
+            layer,
+            clip: self.clip.current(),
+            blend: 0,
+            corners: [color; 4],
+            sort: [0, 0],
+        };
+        self.push_ui_instance(inst);
+    }
+
     /// Textured sprite in screen space (hotbar icons).
     pub fn push_ui_sprite(&mut self, pos: [f32; 2], size: [f32; 2], uv: [f32; 4], color: [f32; 4]) {
         let (layer, uv0, uv1) = self.atlas_sample(uv);

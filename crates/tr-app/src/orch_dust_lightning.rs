@@ -28,6 +28,7 @@
 use crate::lightning_generator::{Lcg32Random, LightningGenerator};
 use crate::orch_dust::{next_vector2_circular, tile_coords, InvokedPlayer};
 use glam::Vec2;
+use tr_core::gore::{GorePool, GORE_SENTINEL};
 use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
 
@@ -96,19 +97,38 @@ pub(crate) fn paladins_shield_hit(
     }
 }
 
-/// `Gore.NewGore`'s two velocity kicks (`Gore.cs:1401-1402`): Y `Next(10, 31)`
-/// then X `Next(-20, 21)`. `NewGore` returns 600 BEFORE the kicks while
-/// `Main.gamePaused` or `WorldGen.isGeneratingOrLoadingWorld`
-/// (`Gore.cs:1366-1373`), so the two draws are gated on the same ctx flags
-/// (the `orch_dust_town::gore_kicks` contract). The pool-full refusal
-/// (`Gore.cs:1391-1394`) still needs the live `Main.gore` scan the dust seam
-/// does not carry.
-fn gore_kicks(rng: &mut UnifiedRandom, ctx: &SpawnCtx) {
+/// `Gore.NewGoreDirect` (`Gore.cs:1355-1358`, `NewGore` `:1360-1402`) for the
+/// `Spawn_StormLightning` gore arm (`ParticleOrchestrator.cs:1104-1107`).
+/// Mirrors `orch_dust_town::gore_direct`: `NewGore` returns 600 BEFORE the
+/// slot scan and the two velocity kicks while `Main.gamePaused` or
+/// `WorldGen.isGeneratingOrLoadingWorld` (`:1366-1373`); otherwise the shared
+/// `Main.gore` pool scans the 600 slots (returning 600 with NO kicks when full,
+/// `:1382-1394`) and rolls `Next(10, 31)` then `Next(-20, 21)`
+/// (`:1401-1402`). `gore` is `None` when the lane carries no pool: the kicks
+/// are still rolled under the same ctx guard so the stream stays aligned.
+/// Returns the slot the caller's `velocity *= flag ? 1 : 0.5` post-write
+/// lands on (`Some(GORE_SENTINEL)` = `Main.gore[600]`), or `None` with no pool.
+#[allow(clippy::too_many_arguments)]
+fn gore_direct(
+    rng: &mut UnifiedRandom,
+    gore: Option<&mut GorePool>,
+    ctx: &SpawnCtx,
+    world: &World,
+    position: Vec2,
+    gore_type: i32,
+    scale: f32,
+) -> Option<usize> {
+    let Some(pool) = gore else {
+        if !(ctx.game_paused || ctx.generating) {
+            rng.next_range(10, 31);
+            rng.next_range(-20, 21);
+        }
+        return None;
+    };
     if ctx.game_paused || ctx.generating {
-        return;
+        return Some(GORE_SENTINEL);
     }
-    rng.next_range(10, 31);
-    rng.next_range(-20, 21);
+    Some(pool.new_gore_direct(rng, world, position, Vec2::ZERO, gore_type, scale))
 }
 
 /// `Spawn_StormLightning`'s dust half (`:1052-1161`, sites 1084/1091).
@@ -135,6 +155,7 @@ pub(crate) fn storm_lightning_dust(
     end_position: Vec2,
     white: Color,
     weapon: bool,
+    mut gore: Option<&mut GorePool>,
 ) {
     let num2 = 3;
     let (px, py) = tile_coords(end_position);
@@ -179,16 +200,20 @@ pub(crate) fn storm_lightning_dust(
         }
     }
     lightning_explosion_dust(rng, dust, ctx, world, end_position, white);
-    // `:1100-1103` — four gore siblings (g17's lane): RandomVector2's two
-    // NextDouble draws and the 61 + Next(3) type, then the two `Gore.NewGore`
-    // velocity kicks (`Gore.cs:1401-1402`) via [`gore_kicks`]. The position
-    // and type are arguments evaluated before `NewGore`, so they draw even
-    // when it refuses.
+    // `:1104-1107` — four gore siblings: argument draws first (the
+    // `Utils.RandomVector2(Main.rand, -15f, 15f)` pair at `Utils.cs:2591-2594`
+    // and the `61 + Next(3)` type), then `Gore.NewGoreDirect` through the
+    // shared pool ([`gore_direct`]) and the `.velocity *= flag ? 1 : 0.5`
+    // post-write (`weapon` = `flag`).
+    let gore_velocity_scale = if weapon { 1.0f32 } else { 0.5f32 };
     for _ in 0..4 {
-        rng.next_double();
-        rng.next_double();
-        let _gore_type = 61 + rng.next_max(3);
-        gore_kicks(rng, ctx);
+        let rx = 30.0f32 * rng.next_double() as f32 + -15.0f32;
+        let ry = 30.0f32 * rng.next_double() as f32 + -15.0f32;
+        let gore_pos = end_position + Vec2::new(rx * 0.5, ry) + Vec2::new(-20.0, 0.0);
+        let gore_type = 61 + rng.next_max(3);
+        if let Some(gi) = gore_direct(rng, gore.as_deref_mut(), ctx, world, gore_pos, gore_type, 1.0) {
+            gore.as_deref_mut().unwrap().slot_mut(gi).velocity *= gore_velocity_scale;
+        }
     }
     // `:1132-1161` — the RandomizedFrame loop (num6 = 24 weapon / 12
     // storm): Next(14,22) + circular(6,6) + circular(6,3) per step.
@@ -399,6 +424,7 @@ pub(crate) fn storm_lightning(
     weapon: bool,
     flashy_effects_world: bool,
     shimmer_alpha: f32,
+    gore: Option<&mut GorePool>,
 ) {
     let end_position = storm_lightning_prepare(
         rng,
@@ -422,6 +448,7 @@ pub(crate) fn storm_lightning(
         end_position,
         white,
         weapon,
+        gore,
     );
 }
 
@@ -679,7 +706,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(54);
         let mut gen_rng = UnifiedRandom::new(7);
         let mut dust = DustPool::new();
-        storm_lightning_dust(&mut rng, &mut gen_rng, [255, 255, 255], &mut dust, &ctx, &w, pos, Color::WHITE, false);
+        storm_lightning_dust(&mut rng, &mut gen_rng, [255, 255, 255], &mut dust, &ctx, &w, pos, Color::WHITE, false, None);
         let six: Vec<_> = dust.slots().iter().filter(|d| d.active && d.dust_type == 6).collect();
         let thirty_one: Vec<_> = dust.slots().iter().filter(|d| d.active && d.dust_type == 31).collect();
         assert_eq!(six.len(), 6, "the tree-5 arm spawns six type-6");
@@ -870,29 +897,63 @@ mod tests {
         assert_eq!(c.peek(), p.peek());
     }
 
-    /// `Spawn_StormLightning` `:1104-1107` + `Gore.cs:1366-1373`/`:1401-1402`
-    /// — `Gore.NewGore` early-returns 600 BEFORE its two velocity kicks while
-    /// paused / generating; only the unpaused world consumes `Next(10, 31)`
-    /// and `Next(-20, 21)`.
+    /// `Spawn_StormLightning` `:1104-1107` + `Gore.cs:1366-1402` — the four
+    /// gore siblings go through `Gore.NewGoreDirect`: argument draws first
+    /// (`RandomVector2`'s two NextDouble + `61 + Next(3)`), then the shared
+    /// pool's `new_gore` guards (paused/generating return 600 BEFORE the
+    /// kicks; a full 600-slot pool returns 600 with no kicks) and the two
+    /// velocity kicks `Next(10, 31)` / `Next(-20, 21)`.
     #[test]
-    fn w4_d54_storm_gore_kicks_follow_the_new_gore_guards() {
-        let w = World::new("t".into(), 10, 100);
-        for (paused, generating, expect) in [
-            (false, false, true),
-            (true, false, false),
-            (false, true, false),
-        ] {
-            let mut ctx = dust_ctx(&w);
-            ctx.game_paused = paused;
-            ctx.generating = generating;
-            let mut a = UnifiedRandom::new(77);
-            let mut b = UnifiedRandom::new(77);
-            gore_kicks(&mut a, &ctx);
-            if expect {
-                b.next_range(10, 31);
-                b.next_range(-20, 21);
-            }
-            assert_eq!(a.peek(), b.peek(), "paused {paused} generating {generating}");
+    fn w4_d54_storm_gore_spawns_through_the_pool_and_gates() {
+        let w = World::new("t".into(), 200, 200);
+        let ctx = dust_ctx(&w);
+        let pos = Vec2::new(1600.0, 1600.0);
+        let gore_pos = pos + Vec2::new((30.0f32 * 0.5 - 15.0) * 0.5 - 20.0, 30.0 * 0.5 - 15.0);
+        // Unpaused: accepted spawn lands in slot 0; the stream is the two
+        // kicks exactly (pool new_gore consumes no other draw for 61..63).
+        let mut pool = GorePool::new();
+        let mut a = UnifiedRandom::new(77);
+        let mut b = UnifiedRandom::new(77);
+        let gi = gore_direct(&mut a, Some(&mut pool), &ctx, &w, gore_pos, 62, 1.0);
+        assert_eq!(gi, Some(0));
+        b.next_range(10, 31);
+        b.next_range(-20, 21);
+        assert_eq!(a.peek(), b.peek(), "unpaused kick stream");
+        let g = pool.slot(0);
+        assert!(g.active, "the gore spawned into the pool");
+        assert_eq!(g.gore_type, 62);
+        assert_eq!(g.position, gore_pos, "position argument verbatim");
+        // Paused / generating: 600 sentinel, no spawn, zero draws.
+        for (paused, generating) in [(true, false), (false, true)] {
+            let mut pool = GorePool::new();
+            let mut ctx2 = dust_ctx(&w);
+            ctx2.game_paused = paused;
+            ctx2.generating = generating;
+            let mut r = UnifiedRandom::new(77);
+            assert_eq!(
+                gore_direct(&mut r, Some(&mut pool), &ctx2, &w, gore_pos, 62, 1.0),
+                Some(GORE_SENTINEL)
+            );
+            assert_eq!(r.peek(), UnifiedRandom::new(77).peek(), "guarded: no draws");
+            assert!(!pool.slot(0).active, "guarded: no spawn");
         }
+        // Full pool (all 600 active): sentinel, no kicks.
+        let mut pool = GorePool::new();
+        for i in 0..600 {
+            pool.slot_mut(i).active = true;
+        }
+        let mut r = UnifiedRandom::new(77);
+        assert_eq!(
+            gore_direct(&mut r, Some(&mut pool), &ctx, &w, gore_pos, 62, 1.0),
+            Some(GORE_SENTINEL)
+        );
+        assert_eq!(r.peek(), UnifiedRandom::new(77).peek(), "pool full: no kicks");
+        // Pool-less lane (`None`): kicks still roll in C# order (guarded).
+        let mut r = UnifiedRandom::new(77);
+        let mut q = UnifiedRandom::new(77);
+        assert_eq!(gore_direct(&mut r, None, &ctx, &w, gore_pos, 62, 1.0), None);
+        q.next_range(10, 31);
+        q.next_range(-20, 21);
+        assert_eq!(r.peek(), q.peek(), "None lane kick stream");
     }
 }

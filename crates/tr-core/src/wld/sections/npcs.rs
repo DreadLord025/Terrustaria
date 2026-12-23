@@ -14,7 +14,8 @@
 //!    i32 netID, Vector2`, terminator-delimited (`>= 140`).
 //!
 //! The file is untrusted input: a truth index outside `0..NPCID.Count`, a
-//! record count past the 201 `Main.npc` slots or any short read is refused rather than trusted; no record
+//! record count past the 201 `Main.npc` slots or any short read is refused
+//! rather than trusted; no record
 //! pre-allocates from a hostile length, and every arm mirrors a C# branch so a
 //! crafted stream cannot desynchronise the cursor. (C# itself bounds these only
 //! by throwing on the out-of-range array write; a negative shimmer count is a

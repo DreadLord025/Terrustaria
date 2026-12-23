@@ -2804,6 +2804,7 @@ pub(crate) fn draw_surface_bg(
                     sky_color,
                     min_depth,
                     band_max,
+                    game_menu,
                 );
             }
             draw_sandstorm_band(r, min_depth, band_max);
@@ -2926,6 +2927,7 @@ pub(crate) fn draw_surface_bg(
                 sky_color,
                 1.0 / 0.15,
                 band_max,
+                game_menu,
             );
         }
         draw_sandstorm_band(r, 1.0 / 0.15, band_max);
@@ -3093,6 +3095,7 @@ pub(crate) fn draw_surface_bg(
                 sky_color,
                 5.0,
                 band_max,
+                game_menu,
             );
         }
         // The C# `DrawToDepth(5f)` walks every active sky (`SkyManager.cs:62-68`),
@@ -4088,6 +4091,7 @@ pub(crate) fn draw_surface_bg(
             sky_color,
             f32::NEG_INFINITY,
             band_max,
+            game_menu,
         );
     }
     // W4-c40: the SandstormSky tint quad rides the SAME flush

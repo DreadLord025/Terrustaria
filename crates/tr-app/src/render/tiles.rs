@@ -521,7 +521,7 @@ fn sunflower_sway(
     ty: i32,
     frame_x: i16,
     frame_y: i16,
-    sunflower_wind_counter: f32,
+    sunflower_wind_counter: f64,
 ) -> SunflowerSway {
     let col = (frame_x.rem_euclid(36) / 18) as i32;
     let row = (frame_y / 18) as i32;
@@ -1349,9 +1349,9 @@ pub(crate) fn draw_tiles(
     // the sunflower's own counter rides its special pass,
     // `TileDrawing.DrawMultiTileGrassInWind`).
     wind: &tr_core::wind::Wind,
-    grass_wind_counter: f32,
-    tree_wind_counter: f32,
-    sunflower_wind_counter: f32,
+    grass_wind_counter: f64,
+    tree_wind_counter: f64,
+    sunflower_wind_counter: f64,
     // `EmitTreeLeaves` spawns now go straight into the gore pool (W4-g68):
     // this is the pool (`Main.gore`) and the `Main.rand` stream the
     // `NewGore*` internals roll on. The gate draws stay on `leaf_rng`
@@ -1368,7 +1368,7 @@ pub(crate) fn draw_tiles(
     allow_misc_dust: bool,
     // `TileDrawing._vineWindCounter` (`TileDrawing.cs:112`): the vine
     // strips' own sway counter (S1-G-1).
-    vine_wind_counter: f32,
+    vine_wind_counter: f64,
     // S1-F-9 slice B: the `GetTileDrawData` engine-driven case arm's extra
     // inputs — `PressurePlateHelper.PressurePlatesPressed` (case 428),
     // `BirthdayParty.PartyIsUp` (case 455) and
@@ -8513,7 +8513,7 @@ mod tests {
         let world = empty_world();
         let before = sunflower_sway(&wind, &world, 10, 20, 0, 0, 0.0);
         // One in-game second of the fixed-step advance at |wind| = 0.5.
-        let mut counter = 0.0_f32;
+        let mut counter = 0.0_f64;
         for _ in 0..60 {
             tr_core::wind::advance_sunflower_counter(&mut counter, 0.5);
         }

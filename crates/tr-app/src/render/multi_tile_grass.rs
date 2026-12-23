@@ -203,7 +203,7 @@ pub(crate) fn bulb_sway(
     frame_x: i16,
     frame_y: i16,
     tile_top: i16,
-    sunflower_wind_counter: f32,
+    sunflower_wind_counter: f64,
 ) -> BulbSway {
     grass_sway_2x2(
         wind, world, tx, ty, frame_x, frame_y, tile_top,
@@ -229,7 +229,7 @@ pub(crate) fn grass_sway_2x2(
     frame_x: i16,
     frame_y: i16,
     tile_top: i16,
-    sunflower_wind_counter: f32,
+    sunflower_wind_counter: f64,
     num: f32,
     freeze: bool,
 ) -> BulbSway {
@@ -289,7 +289,7 @@ pub(crate) fn grass_sway_3x2(
     frame_x: i16,
     frame_y: i16,
     tile_top: i16,
-    sunflower_wind_counter: f32,
+    sunflower_wind_counter: f64,
 ) -> BulbSway {
     let col = (frame_x.rem_euclid(54) / 18) as i32;
     // The object's row is object-relative, not `frameY/18`: 705 registers at
@@ -335,7 +335,7 @@ pub(crate) fn grass_sway_2x3(
     frame_x: i16,
     frame_y: i16,
     tile_top: i16,
-    sunflower_wind_counter: f32,
+    sunflower_wind_counter: f64,
 ) -> BulbSway {
     let col = (frame_x.rem_euclid(36) / 18) as i32;
     let row = (frame_y / 18) as i32;
@@ -381,7 +381,7 @@ pub(crate) fn golf_flag_sway(
     frame_x: i16,
     frame_y: i16,
     tile_top: i16,
-    sunflower_wind_counter: f32,
+    sunflower_wind_counter: f64,
     base_flip: bool,
 ) -> (BulbSway, bool, f32) {
     let col = (frame_x.rem_euclid(18) / 18) as i32; // 1-wide: col always 0
@@ -438,7 +438,7 @@ pub(crate) fn detritus_sway(
     frame_x: i16,
     frame_y: i16,
     tile_top: i16,
-    sunflower_wind_counter: f32,
+    sunflower_wind_counter: f64,
 ) -> BulbSway {
     let wide = frame_y == 0 || frame_y == 18; // the 3×2 shape
     let size_x = if wide { 3 } else { 2 };
@@ -554,7 +554,7 @@ pub(crate) fn cattail_sway(
     tx: i32,
     ty: i32,
     tile_top: i16,
-    sunflower_wind_counter: f32,
+    sunflower_wind_counter: f64,
 ) -> BulbSway {
     // `ClimbCatTail(x, num3)` runs from the REGISTERED special point
     // (`TileDrawing.cs:8983-8986`), and only the base cell (`frameX / 18 <= 4`,

@@ -1092,7 +1092,7 @@ fn archer_step(npc: &mut Npc, world: &World, player: &mut Player, rng: &mut Unif
                 && ny < py + player.height as i32
                 && ny + nh as i32 > py
         };
-        npc.ai[3] = crate::ambient_sound::fighter_idle_counter(
+        let idle = crate::ambient_sound::fighter_idle_counter(
             npc.kind.cs_id() as i32,
             npc.ai[2],
             npc.ai[3],
@@ -1104,6 +1104,11 @@ fn archer_step(npc: &mut Npc, world: &World, player: &mut Player, rng: &mut Unif
             npc.just_hit,
             player_intersects,
         );
+        npc.ai[3] = idle.ai3;
+        // `if (ai[3] == (float)num58) netUpdate = true;` (`NPC.cs:57819-57822`).
+        if idle.net_update {
+            npc.net_update = true;
+        }
     }
     let (w, h) = npc.size();
     let mut s = FrostMobBState {

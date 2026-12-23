@@ -7120,10 +7120,55 @@ impl App {
                             );
                         }
                     }
+                    // `DrawInterface_10_CheckCaptureManager` (`Main.cs:47418-
+                    // 47427`): an Active capture draws its own interface and
+                    // stops the HUD layer walk (`return false`).
                     if menu.is_none()
                         && (front.is_none() || keyboard_keeps_layers)
                         && !crate::env::no_hud()
                         && !fullscreen_map
+                        && !self.hide_ui
+                        && self.capture.interface.active
+                    {
+                        let cap_info = crate::capture::CaptureWorldInfo {
+                            max_tiles_x: world.width,
+                            max_tiles_y: world.height,
+                            screen_width: ui_screen.x as i32,
+                            screen_height: ui_screen.y as i32,
+                            screen_position_x: camera.x - screen.x * 0.5,
+                            screen_position_y: camera.y - screen.y * 0.5,
+                            map_pos: map.as_ref().map_or([0.0, 0.0], |m| m.pos),
+                            map_scale: map.as_ref().map_or(1.0, |m| m.scale),
+                        };
+                        let progress = self.capture.get_progress();
+                        self.capture.interface.draw(
+                            renderer,
+                            lookups,
+                            &cap_info,
+                            ui_mouse,
+                            false,
+                            progress,
+                            1.0,
+                        );
+                        crate::ui::cursor::draw_thick_cursor(
+                            renderer,
+                            lookups,
+                            &self.cursor,
+                            ui_mouse,
+                            ui::has_rainbow_cursor(
+                                player.as_ref(),
+                                &self.equip,
+                                &hide_visible_accessory,
+                            ),
+                            anim_time % 3600.0,
+                            settings.mouse_border_color,
+                        );
+                    }
+                    if menu.is_none()
+                        && (front.is_none() || keyboard_keeps_layers)
+                        && !crate::env::no_hud()
+                        && !fullscreen_map
+                        && !self.capture.interface.active
                         // `Main.cs:64039-64155`: the whole `DrawInterface` call
                         // (with the chat bubbles, combat text, item popups, FPS
                         // and stepper HUD) sits inside `if (!hideUI)`, so F11
@@ -9125,6 +9170,32 @@ impl App {
                                     anim_time % 3600.0,
                                     close_scale,
                                 );
+                                // `Main.cs:63871-63875`: the fullscreen-map
+                                // arm runs `CaptureManager.Instance.Update(Map)`
+                                // then `Draw` when Active, after `DrawMap` and
+                                // the cursor.
+                                if self.capture.interface.active {
+                                    let cap_info = crate::capture::CaptureWorldInfo {
+                                        max_tiles_x: world.width,
+                                        max_tiles_y: world.height,
+                                        screen_width: close_screen.x as i32,
+                                        screen_height: close_screen.y as i32,
+                                        screen_position_x: camera.x - screen.x * 0.5,
+                                        screen_position_y: camera.y - screen.y * 0.5,
+                                        map_pos: map.pos,
+                                        map_scale: map.scale,
+                                    };
+                                    let progress = self.capture.get_progress();
+                                    self.capture.interface.draw(
+                                        renderer,
+                                        lookups,
+                                        &cap_info,
+                                        close_mouse,
+                                        true,
+                                        progress,
+                                        close_scale,
+                                    );
+                                }
                             }
                             // The `else if self.map_style == 1` minimap branch
                             // (`Main.cs:55503-55547`) draws above `ui::draw_hud`

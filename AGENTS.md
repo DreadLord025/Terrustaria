@@ -386,7 +386,10 @@ merge if the change is code-shape relevant); avoid two agents racing on
   **`cargo` may exit 1 on success in this project; judge only by the `test result: ok`
   lines.** (`persist::tests::migrates_version_2_kinds_to_item_ids` is no longer
   skipped: its v2 fixture was repaired to the writer's real layout and it runs in
-  the default gate.)
+  the default gate.) The F3 debug workbench tests live in the `debug`-feature-gated
+  `debug_panel` module (the `debug` feature is OFF by default), so also run
+  `cargo test -p tr-app --features debug` (or `--all-features`); `pwsh tools/test.ps1`
+  runs both passes.
 - Generated data tables must not drift: when the change touches items/recipes (or
   anything the generators read), run `python tools/gen_recipes.py --check`,
   `python tools/test_gen_recipes.py` and `python tools/GenItemData/gen.py --check`.

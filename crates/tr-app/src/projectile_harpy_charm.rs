@@ -734,6 +734,63 @@ mod tests {
         assert!(q.pos.y < 800.0 - 5.0, "the upward move: {:?}", q.pos);
     }
 
+    /// c19289 — `Projectile.cs:54944-54951`: the PhoenixQuivered `Next(3)` +
+    /// dust-6 head belongs to EVERY aiStyle-1 arrow, not only the 15
+    /// `special_arrows` kinds. A plain wooden arrow carrying bit 2 runs the
+    /// gate in the pool dispatch (`phoenix_quivered_head`) before its
+    /// generic flight and spawns the dust-6 sparkle.
+    #[test]
+    fn c19289_generic_ai_style1_arrow_runs_the_phoenix_quivered_head() {
+        /// `Next(3)` returns 0 (the gate's taken arm); floats fixed.
+        struct ZeroRng;
+        impl tr_core::loot::DropRng for ZeroRng {
+            fn next_range(&mut self, min: i32, _max: i32) -> i32 {
+                min
+            }
+            fn next_float(&mut self) -> f32 {
+                0.5
+            }
+        }
+        let mut w = world();
+        let mut pool = ProjectilePool::new();
+        let a = arrow_at(&mut pool, 1600.0, 800.0, 6.0);
+        pool.slots_mut()[a].ai[2] = f32::from_bits(PHOENIX_QUIVERED);
+        let mut npcs = vec![slime_at(1600.0, 400.0)];
+        let mut rng = ZeroRng;
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(
+                w.width as f32 * tr_core::TILE_PX,
+                w.height as f32 * tr_core::TILE_PX,
+            ),
+            max_dust_to_draw: 6000,
+        };
+        pool.update_dust(
+            &mut w,
+            &mut npcs,
+            None,
+            None,
+            None,
+            YoyoInputs::default(),
+            FlailInputs::default(),
+            &mut rng,
+            0,
+            true,
+            &mut dust,
+            &ctx,
+        );
+        let d = dust
+            .slots()
+            .iter()
+            .find(|d| d.active && d.dust_type == 6)
+            .expect("the AI_001 head dust-6 sparkle");
+        assert!(d.no_gravity, "`dust.noGravity = true` (`:54948`)");
+    }
+
     /// Replay `harpy_charm_particle_draws` on a twin stream (4+3 particles
     /// for 6166, 8+6 for the doubled 6180/6181: 5 draws each + the
     /// `Next(20, 40)` sparkle TTL — `ParticleOrchestrator.cs:529-561`).

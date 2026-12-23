@@ -818,6 +818,7 @@ macro_rules! drain_hurt_tail {
                         $p,
                         &mut $app.projectiles,
                         &mut $app.inventory,
+                        &mut $app.equip,
                         &mut $app.mouse_item,
                         $app.local_id as u8,
                     );

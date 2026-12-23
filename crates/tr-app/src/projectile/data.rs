@@ -6176,6 +6176,10 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // the idStatic stamp regardless of penetrate — the flag's effect
             // for these pen-1 rows).
             167..=170 => (14.0, 14.0, 34, 1, 45, 0, true, false, false, (false, -2, true, 1, 0, 1.0)),
+            // `Projectile.cs:4977-4985` — the 415-418 fireworks (Red/Green/
+            // Blue/Yellow): 14x14, aiStyle 34, friendly, ranged, timeLeft 45,
+            // stock penetrate 1 / alpha 0 (the aiStyle-34 Kill tail applies).
+            415..=418 => (14.0, 14.0, 34, 1, 45, 0, true, false, false, RESET_STATE),
             // The Celebration rockets (`:7584-7605` — both arms identical):
             // 14x14, aiStyle 147, `penetrate = 1`, `extraUpdates = 2` and
             // `timeLeft = 360 * MaxUpdates` = 360 × (`extraUpdates + 1`) = 1080

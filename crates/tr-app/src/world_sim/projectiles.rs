@@ -488,6 +488,10 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // and the server-owned hostile shots (owner 255) only on the host /
     // single-player (`spawn_hostile`).
     let (local_owner, hostile_local) = (app.local_id as u8, !app.is_client());
+    // `Main.myPlayer` for the pool's spawn-time `owner == Main.myPlayer` gates
+    // (`Projectile.cs:11034` `TryUpdateChannel`; the local id is not 0 on a
+    // networked client) — the `set_squire_t2`/`set_spear_owner` pattern.
+    app.projectiles.set_local_owner(local_owner);
     // S1-P-i06 — the spear family's owner snapshot (`AI_019_Spears`'s
     // `Main.player[owner]` reads, `Projectile.cs:46681-46690`). The C# reads
     // the live `itemAnimation`/`itemAnimationMax` integers; the port's swing
@@ -1488,6 +1492,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             p,
             &mut app.projectiles,
             &mut app.inventory,
+            &mut app.equip,
             &mut app.mouse_item,
             app.local_id as u8,
         );

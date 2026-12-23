@@ -9367,6 +9367,12 @@ impl App {
                 &fav,
             );
             let slots: Vec<i16> = src.iter().map(|s| s.slot_id as i16).collect();
+            // `NetMessage.cs:205-209`: the `SendData(5)` writer clears an
+            // empty live slot via `SetDefaults(0)` before encoding; mirror
+            // the side effect on the live store first (AUDIT 4 c6981).
+            for &slot in &slots {
+                self.canonicalize_empty_wire_slot(slot);
+            }
             let sent: Vec<(i16, crate::net::NetItem)> = slots
                 .iter()
                 .filter_map(|&slot| self.net_item_at_wire_slot(slot).map(|it| (slot, it)))

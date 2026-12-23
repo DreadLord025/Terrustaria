@@ -127,6 +127,21 @@ pub(crate) fn place_cat_tail_runtime(
 ) -> (i32, i32) {
     underground_tail::place_cat_tail_with_rng(world, x, y, rng)
 }
+
+/// `WorldGen.PlaceJunglePlant` (`WorldGen.cs:48245-48410`) on the caller's
+/// live `genRand` stream — the `PlaceTile` 236/238/702 arms (`WorldGen.cs:60601-60609`).
+pub(crate) fn place_jungle_plant_runtime(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    kind: u16,
+    style_x: i32,
+    style_y: i32,
+    inherit_paint: bool,
+    rng: &mut UnifiedRandom,
+) {
+    jungle::place_jungle_plant(world, x, y, kind, style_x, style_y, inherit_paint, rng);
+}
 use decorations::{grow_web, try_growing_abigails_flower};
 
 // S1-K-3d: the herbs family lives in `growth/herbs.rs`; the public seams
@@ -1595,13 +1610,15 @@ pub fn update_world_overground_tile_ts(
 ) {
     update_world_overground_tile_ts_players(
         world, x, y, day_time, raining, max_raining, wind_speed, allowed_to_spread,
-        life_fruit_alive, rng, ts, kills, &[],
+        life_fruit_alive, rng, ts, kills, &[], 0,
     );
 }
 
-/// [`update_world_overground_tile_ts`] with the `PlayerLOS` roster threaded
-/// for the runtime sapling arms' `PlayerLOS -> TreeGrowFXCheck` tail
-/// (`WorldGen.cs:73661-73664`). `&[]` is the historical no-LOS default.
+/// [`update_world_overground_tile_ts`] with the `PlayerLOS` roster and
+/// `Main.netMode` threaded for the runtime sapling arms' `PlayerLOS ->
+/// TreeGrowFXCheck` tail (`WorldGen.cs:73661-73664`) and `netMode == 1`
+/// refusal (`:73619-73622`). `&[]` / `0` is the historical single-player
+/// default.
 #[allow(clippy::too_many_arguments)]
 pub fn update_world_overground_tile_ts_players(
     world: &mut World,
@@ -1621,6 +1638,7 @@ pub fn update_world_overground_tile_ts_players(
     // `None` keeps the pure world walk (every tr-core test passes `None`).
     mut kills: Option<&mut dyn GrowthSink>,
     players: &[(bool, f32, f32, f32, f32)],
+    net_mode: u8,
 ) {
     // The clamped window (`:72836-72855`, fdedf9776:710-721): the C# clamps
     // the +/-1 box to the 10-tile margin BEFORE any arm.
@@ -2028,12 +2046,12 @@ pub fn update_world_overground_tile_ts_players(
         let mut sapling_grew = false;
         if kind_now == 20 && rng.next_max(20) == 0 {
             sapling_grew |= trees::attempt_grow_tree_from_sapling_fx(
-                world, x, y, false, 0, false, 0, players, &mut sapling_fx, rng,
+                world, x, y, false, 0, false, net_mode, players, &mut sapling_fx, rng,
             );
         }
         if (kind_now == 595 || kind_now == 615) && rng.next_max(5) == 0 {
             sapling_grew |= trees::attempt_grow_tree_from_sapling_fx(
-                world, x, y, false, 0, false, 0, players, &mut sapling_fx, rng,
+                world, x, y, false, 0, false, net_mode, players, &mut sapling_fx, rng,
             );
         }
         // The grow bodies' `if (Main.netMode == 2) SendTileSquare(-1, …)`
@@ -2457,12 +2475,15 @@ pub fn update_world_ts_split(
         ts,
         kills,
         &[],
+        0,
     )
 }
 
-/// [`update_world_ts_split`] with the `PlayerLOS` roster threaded into the
-/// underground dispatcher (`players` = `(active, x, y, width, height)` per
-/// player slot, the `Main.player[i]` snapshot `tree::player_los` reads).
+/// [`update_world_ts_split`] with the `PlayerLOS` roster and `Main.netMode`
+/// threaded into the dispatchers (`players` = `(active, x, y, width, height)`
+/// per player slot, the `Main.player[i]` snapshot `tree::player_los` reads;
+/// `net_mode` is `Main.netMode`, the runtime sapling arms' `netMode == 1`
+/// refusal `WorldGen.cs:73619-73622`).
 /// `WorldGen.UpdateWorld_UndergroundTile`'s 444/396 arms gate on
 /// `!PlayerLOS(i, j)` (`WorldGen.cs:74323`/`:74396`).
 #[allow(clippy::too_many_arguments)]
@@ -2484,6 +2505,7 @@ pub fn update_world_ts_split_players(
     mut ts: Option<&mut TownSpawnWalker<'_>>,
     mut kills: Option<&mut dyn GrowthSink>,
     players: &[(bool, f32, f32, f32, f32)],
+    net_mode: u8,
 ) -> u32 {
     let rate = world_update_rate(day_rate, freeze_time);
     if rate == 0 {
@@ -2620,6 +2642,7 @@ pub fn update_world_ts_split_players(
                 ts.as_deref_mut(),
                 reborrow_sink(&mut kills),
                 players,
+                net_mode,
             );
             picks += 1;
         }
@@ -2636,7 +2659,7 @@ pub fn update_world_ts_split_players(
             let x = rng.next_range(10, world.width - 10);
             let y = rng.next_range(world.world_surface as i32 - 1, world.height - 20);
             world.grow_grass_underground = true;
-            update_world_underground_tile_ts(
+            update_world_underground_tile_ts_net(
                 world,
                 x,
                 y,
@@ -2649,6 +2672,7 @@ pub fn update_world_ts_split_players(
                 ts.as_deref_mut(),
                 reborrow_sink(&mut kills),
                 players,
+                net_mode,
             );
             update_world_overground_tile_ts_players(
                 world,
@@ -2664,6 +2688,7 @@ pub fn update_world_ts_split_players(
                 ts.as_deref_mut(),
                 reborrow_sink(&mut kills),
                 players,
+                net_mode,
             );
             world.grow_grass_underground = false;
             picks += 1;
@@ -2676,7 +2701,7 @@ pub fn update_world_ts_split_players(
             // The underground dispatcher (`UpdateWorld_UndergroundTile`
             // `:74034-75100`) replaces the overground parity call; the dye/
             // net arms inside it park (ANALYSIS).
-            update_world_underground_tile_ts(
+            update_world_underground_tile_ts_net(
                 world,
                 x,
                 y,
@@ -2689,6 +2714,7 @@ pub fn update_world_ts_split_players(
                 ts.as_deref_mut(),
                 reborrow_sink(&mut kills),
                 players,
+                net_mode,
             );
             picks += 1;
         }
@@ -5856,9 +5882,33 @@ pub fn update_world_underground_tile_ts(
     raining: bool,
     life_fruit_alive: bool,
     rng: &mut UnifiedRandom,
+    ts: Option<&mut TownSpawnWalker<'_>>,
+    kills: Option<&mut dyn GrowthSink>,
+    players: &[(bool, f32, f32, f32, f32)],
+) {
+    update_world_underground_tile_ts_net(
+        world, i, j, wall_dist, allowed_to_spread, day_time, raining, life_fruit_alive,
+        rng, ts, kills, players, 0,
+    );
+}
+
+/// [`update_world_underground_tile_ts`] with `Main.netMode` threaded for the
+/// runtime sapling arms' `netMode == 1` refusal (`WorldGen.cs:73619-73622`).
+#[allow(clippy::too_many_arguments)]
+pub fn update_world_underground_tile_ts_net(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    wall_dist: i32,
+    allowed_to_spread: bool,
+    day_time: bool,
+    raining: bool,
+    life_fruit_alive: bool,
+    rng: &mut UnifiedRandom,
     mut ts: Option<&mut TownSpawnWalker<'_>>,
     mut kills: Option<&mut dyn GrowthSink>,
     players: &[(bool, f32, f32, f32, f32)],
+    net_mode: u8,
 ) {
     // The clamped box (`WorldGen.cs:74036-74055`).
     let min_i = (i - 1).max(10);
@@ -5940,6 +5990,7 @@ pub fn update_world_underground_tile_ts(
             max_j,
             rng,
             players,
+            net_mode,
             kills,
         );
         // `:74602-74620` — the no-surface dungeon-origin recovery (B10).
@@ -5981,6 +6032,7 @@ fn underground_nactive_arms(
     max_j: i32,
     rng: &mut UnifiedRandom,
     players: &[(bool, f32, f32, f32, f32)],
+    net_mode: u8,
     mut kills: Option<&mut dyn GrowthSink>,
 ) {
     // `:74072-74074`: the hard-mode infection arm on every ACTIVE pick (the
@@ -6180,7 +6232,7 @@ fn underground_nactive_arms(
     if matches!(kind, 20 | 590 | 595 | 615) && rng.next_max(5) == 0 {
         let mut sapling_fx: Vec<(i32, i32)> = Vec::new();
         let _ = trees::attempt_grow_tree_from_sapling_fx(
-            world, i, j, true, 0, false, 0, players, &mut sapling_fx, rng,
+            world, i, j, true, 0, false, net_mode, players, &mut sapling_fx, rng,
         );
         if let Some(sink) = reborrow_sink(&mut kills) {
             for (fx_x, fx_y) in sapling_fx {

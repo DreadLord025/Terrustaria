@@ -30,9 +30,8 @@ fn in_world(world: &tr_core::World, x: i32, y: i32, fluff: i32) -> bool {
 /// live NPC refuse an occupied cell; both boxes are built from the TRUNCATED
 /// positions (`(int)position`, `:1370`/`:1377`). The remote peers' positions
 /// are the host's `remote_players` snapshots (the C# walks all 255
-/// `Main.player`); `net::PlayerNet` still lacks the `ghost` flag, so the peers
-/// are gated by `!dead` only (c0232 residual: cross-file `net.rs` +
-/// `netglue.rs`).
+/// `Main.player`); the peers are gated by `!dead && !ghost` (flags_b bit 6)
+/// and use their live `PlayerNet::hitbox()` box (base 20x42, mount override).
 fn cell_blocked(app: &App, x: i32, y: i32) -> bool {
     entity_cell_blocked(app.player.as_ref(), &app.remote_players, &app.npcs, x, y)
 }
@@ -70,20 +69,17 @@ fn entity_cell_blocked(
         }
     }
     for peer in peers.values() {
-        // The peer's own box is not carried by `PlayerNet` yet — the constant
-        // 20x42 fallback is the recorded deviation (a14-p01-5). The C#'s
-        // `!Main.player[k].ghost` term (`Collision.cs:1370`) is unrepresentable
-        // until `net::PlayerNet` decodes flags_b bit 6 (`NetMessage.cs:473`,
-        // `MessageBuffer.cs:1041`) — c0232 residual, cross-file.
-        if !peer.dead
-            && overlaps(
-                (peer.x as i32) as f32,
-                (peer.y as i32) as f32,
-                player::WIDTH,
-                player::HEIGHT,
-            )
-        {
-            return true;
+        // `Collision.cs:1370`: `Main.player[k].active && !dead && !ghost` —
+        // every entry in `remote_players` is a live connected slot — with the
+        // per-player box `new Rectangle((int)position.X, (int)position.Y,
+        // width, height)`. `ghost` is flags_b bit 6 (`MessageBuffer.cs:1041`)
+        // and `PlayerNet::hitbox` gives the truncated position + live
+        // width/height (base 20x42, the mount's `PlayerSize` override).
+        if !peer.dead && !peer.control_flags_b.get(6) {
+            let (px, py, w, h) = peer.hitbox();
+            if overlaps(px as f32, py as f32, w as f32, h as f32) {
+                return true;
+            }
         }
     }
     npcs.iter().any(|n| {
@@ -1477,6 +1473,11 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
                     t.set_slope(e.value as u8);
                 }
                 client_slope_pound_tail(app, x, y);
+                // `WorldGen.cs:82293-82305`: a resulting slope of 0 pushes
+                // every live player out of the cell to its top (c2480).
+                if app.world.tile(x, y).is_some_and(|t| t.slope() == 0) {
+                    lift_players_from_flattened_cell(app, x, y);
+                }
             }
         }
         15 => {
@@ -1570,6 +1571,12 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
                         t.flags ^= tr_core::tile::FLAG_HALF_BRICK;
                     }
                     client_slope_pound_tail(app, x, y);
+                    // `WorldGen.cs:82333-82344` (via `PoundTile`): a cleared
+                    // half-brick pushes every live player out of the cell
+                    // (c2480).
+                    if app.world.tile(x, y).is_some_and(|t| !t.half_brick()) {
+                        lift_players_from_flattened_cell(app, x, y);
+                    }
                 }
             }
         }
@@ -2641,7 +2648,7 @@ fn replace_tile_apply(
             .map(|(_, _, kill)| kill)
             .collect();
         if !tail.is_empty() {
-            crate::world_sim::editing::resolve_placement_edit_kills(app, tail);
+            crate::world_sim::editing::resolve_net_edit_kills(app, tail);
         }
     }
     app.world_key = None;

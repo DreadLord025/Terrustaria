@@ -3089,5 +3089,61 @@ mod revenge_tests {
         on_player_death(&mut app, 100.0, 100.0, "Tester was slain...");
         assert_eq!(app.items[0].kind, 1734, "Halloween heart remaps to 1734");
     }
+
+    /// c5145 — the host's remote `118`→`KillMe` drops
+    /// (`MessageBuffer.cs:3993-4005`): `DropItems`/`DropCoins`/`DropTombstone`
+    /// read the peer's `PlayerNet.inventory` slots (`PlayerItemSlotID` ids).
+    #[test]
+    fn c5145_host_remote_death_drops_from_peer_inventory() {
+        use crate::net::NetItem;
+        let item = |kind: i16, stack: i16| NetItem {
+            kind,
+            stack,
+            prefix: 0,
+            favorited: false,
+            blocked: false,
+        };
+        // Softcore (difficulty 0): gems-only; half the coin stack drops.
+        let mut app = flow_app(None, vec![], vec![]);
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        let mut inv = std::collections::HashMap::new();
+        inv.insert(1, item(1524, 1)); // Large Diamond — a gem
+        inv.insert(2, item(2, 5)); // dirt — kept on softcore
+        inv.insert(50, item(71, 10)); // copper coin row
+        let coins_owned = remote_drop_items(&mut app, 100.0, 100.0, 20.0, 42.0, &inv, 0);
+        assert_eq!(coins_owned, 10, "Utils.CoinsCount reads the peer slots");
+        let dropped = remote_drop_coins(&mut app, 100.0, 100.0, 20.0, 42.0, &inv, 0, false);
+        assert_eq!(dropped, 5, "classic keeps half of the 10 copper");
+        let drops: Vec<(u16, u32)> = app.items.iter().map(|d| (d.kind, d.count)).collect();
+        assert_eq!(drops, vec![(1524, 1), (71, 5)], "gem then the halved coin");
+        // PvP books 0 and draws/spawns no coin drop (`:39308-39311`).
+        assert_eq!(
+            remote_drop_coins(&mut app, 100.0, 100.0, 20.0, 42.0, &inv, 0, true),
+            0
+        );
+        assert_eq!(app.items.len(), 2);
+        // Mediumcore (difficulty 1): whole carry incl. armour; starter tools
+        // are TurnToAir (no drop).
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut inv = std::collections::HashMap::new();
+        inv.insert(3, item(3507, 1)); // Copper Shortsword — starter tool
+        inv.insert(4, item(2, 5));
+        inv.insert(59, item(1, 1)); // armour slot (`ARMOR_0`)
+        remote_drop_items(&mut app, 100.0, 100.0, 20.0, 42.0, &inv, 1);
+        let kinds: Vec<u16> = app.items.iter().map(|d| d.kind).collect();
+        assert!(kinds.contains(&2) && kinds.contains(&1), "dirt + armor drop");
+        assert!(!kinds.contains(&3507), "starter tool is not dropped");
+        // The host tombstone spawns for the remote subject: `ai[0]` = the dead
+        // peer's slot (`whoAmI`), epitaph = death text + date.
+        remote_drop_tombstone(&mut app, 100.0, 100.0, 20.0, 42.0, 0, "peer was slain...", 0, 3);
+        let stone = app
+            .projectiles
+            .slots()
+            .iter()
+            .find(|p| p.active && (p.kind == 43 || (201..=205).contains(&p.kind)))
+            .expect("remote gravestone spawned");
+        assert_eq!(stone.ai[0], 3.0);
+        assert!(stone.misc_text.starts_with("peer was slain...\n"));
+    }
 }
 

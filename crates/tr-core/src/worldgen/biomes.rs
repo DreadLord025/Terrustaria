@@ -255,7 +255,7 @@ pub(crate) fn pass_jungle(
     };
     // The main mud body (`:53-54`): `TileRunner(x, y, num, 10000, 59,
     // addTile: false, 0.0, -20.0, noYChange: true)` — with `mudWall` armed,
-    // the runner lines the body with walls 15/64 (`WorldGen.cs:76875-76887`).
+    // the runner lines the body with walls 15/64 (`WorldGen.cs:78003-78015`).
     tile_runner(
         world,
         rng,
@@ -428,7 +428,7 @@ fn place_gems_at(
 /// wall) until six clean tiles stand above the surface, branching side
 /// runners past the 10th step. The drunk early-exit is a secret-seed branch.
 /// The branches run with `GenVars.mudWall` still armed (`:53`…`:59`), so their
-/// `TileRunner` takes the wall arm and its draws (`WorldGen.cs:76875-76888`).
+/// `TileRunner` takes the wall arm and its draws (`WorldGen.cs:77900-78016`).
 fn generate_tunnel_to_surface(
     world: &mut World,
     rng: &mut Rng,
@@ -549,11 +549,11 @@ fn generate_tunnel_to_surface(
 
 /// `JunglePass.GenerateHolesInMudWalls` (`JunglePass.cs:215-228`):
 /// `maxTilesX / 4` holes — re-roll a spot until its wall is 64 or 15
-/// (vanilla's `while (wall != 64 && wall != 15)` is unbounded, `:221-225`),
-/// then `WorldGen.MudWallRunner(num, num2)` (`:226`). The re-roll carries a
-/// 200k-try valve (see the loop note — a deliberate deviation to be recorded
-/// in `docs/ANALYSIS.md`): vanilla's wall region dwarfs the hole clearing, the
-/// port's sub-vanilla test worlds can strip it bare.
+/// (the C# `while (wall != 64 && wall != 15)` is unbounded, `:221-225`),
+/// then `WorldGen.MudWallRunner(num, num2)` (`:226`) unconditionally. The
+/// release build follows that literally; the test build adds a hang guard
+/// for sub-vanilla synthetic worlds (where the C# loop never returns), see
+/// the loop note.
 fn generate_holes_in_mud_walls(world: &mut World, rng: &mut Rng, world_surface: f64) {
     // `Main.UnderworldLayer` = `maxTilesY - 200` (`Main.cs:2790`).
     let underworld_layer = world.height - 200;
@@ -562,25 +562,32 @@ fn generate_holes_in_mud_walls(world: &mut World, rng: &mut Rng, world_surface: 
             rng.range(20, world.width - 20),
             rng.range(world_surface as i32 + 10, underworld_layer),
         );
-        // The re-roll is unbounded in the C# (`JunglePass.cs:221-225`) —
+        // `JunglePass.cs:221-225`: the re-roll is unbounded in the C# —
         // vanilla's mud walls (the body and blobs line a region hundreds of
-        // tiles tall over a 4200-wide world) always leave it a hit. The port's
-        // test worlds are sub-vanilla-sized, where the `MudWallRunner` holes
-        // can strip the band bare; the valve bounds the search and skips the
-        // hole instead of hanging (an intentional deviation — a vanilla-size
-        // world never reaches it).
+        // tiles tall over a 4200-wide world) always leave it a hit, so no
+        // roll cap belongs in the faithful path. Only the sub-vanilla
+        // synthetic test worlds can strip the 15/64 band bare (the C# loop
+        // would spin forever there), so the cap is compiled for tests only
+        // and never changes a vanilla-size world's draw stream.
+        #[cfg(test)]
         let mut rolls = 0i32;
         while !matches!(world.tile(num, num2).map_or(0, |t| t.wall), 64 | 15) {
-            rolls += 1;
-            if rolls > 200_000 {
-                break;
+            #[cfg(test)]
+            {
+                rolls += 1;
+                if rolls > 200_000 {
+                    break;
+                }
             }
             num = rng.range(20, world.width - 20);
             num2 = rng.range(world_surface as i32 + 10, underworld_layer);
         }
+        #[cfg(test)]
         if rolls <= 200_000 {
             mud_wall_runner(world, rng, num, num2, world_surface);
         }
+        #[cfg(not(test))]
+        mud_wall_runner(world, rng, num, num2, world_surface);
     }
 }
 
@@ -627,7 +634,7 @@ fn mud_wall_runner(world: &mut World, rng: &mut Rng, i: i32, j: i32, world_surfa
 /// `JunglePass.GenerateFinishingTouches` (`:230-280`): (a) the `20*ws` big
 /// mud runners wandering from the second blob's centre, (b) the `10*ws`
 /// pocket walks carving empty/liquid caves (types -1/-2) on mud spots,
-/// (c) the `300*ws` dirt pockets with their `Next(4)` gem tails.
+/// (c) the `300*ws` stone pockets with their `Next(4)` gem tails.
 #[allow(clippy::too_many_arguments)]
 fn generate_finishing_touches(
     world: &mut World,
@@ -724,7 +731,7 @@ fn generate_finishing_touches(
             },
         );
         if rng.range(0, 4) == 0 {
-            // `:254`'s named arguments evaluate in source order — the gem
+            // `:274-278`'s named arguments evaluate in source order — the gem
             // `type:` draw comes first, then `i:`, `j:`, `strength:`,
             // `steps:`.
             let g_kind = rng.range(63, 69);
@@ -2032,6 +2039,7 @@ pub(crate) fn pass_granite(
     world_surface: i32,
     lava_line: i32,
     rng: &mut super::Rng,
+    structures: &mut Vec<(i32, i32, i32, i32)>,
 ) {
     let width = world.width as f64 / 4200.0;
     let min = (4.0 * width) as i32;
@@ -2122,7 +2130,7 @@ pub(crate) fn pass_granite(
         }
     }
     for (x, y) in points {
-        granite_place(world, x, y, lava_line);
+        granite_place(world, x, y, lava_line, structures);
     }
 }
 
@@ -2130,7 +2138,13 @@ pub(crate) fn pass_granite(
 /// pressure simulation, the granite placement, the cleanup and the
 /// decorations. The magma map's first index is the world X and the second
 /// the world Y (`BuildMagmaMap`'s `i2 = i + tileOrigin.X`).
-fn granite_place(world: &mut World, origin_x: i32, origin_y: i32, lava_line: i32) -> bool {
+fn granite_place(
+    world: &mut World,
+    origin_x: i32,
+    origin_y: i32,
+    lava_line: i32,
+    structures: &mut Vec<(i32, i32, i32, i32)>,
+) -> bool {
     // `:75-78` — Place re-checks ONLY the origin's active bit (the
     // `BiomeTileCheck` ran once at collection time in `CanPlace`; a chamber
     // painted by an earlier placement does not veto a later one).
@@ -2227,8 +2241,14 @@ fn granite_place(world: &mut World, origin_x: i32, origin_y: i32, lava_line: i32
     granite_place_tiles(world, ox, oy, &source, area, lava_line);
     granite_cleanup(world, ox, oy, &source, area);
     granite_decorations(world, ox, oy, &source, area);
-    // `structures.AddStructure(effectedMapArea.Modified(...), 8)` — no
-    // StructureMap in the port (deviation, ANALYSIS).
+    // `GraniteBiome.cs:86` — `structures.AddStructure(effectedMapArea.Modified(origin.X,
+    // origin.Y, 0, 0), 8)`: the local effected box `(mx0, my0, mx1-mx0+1, my1-my0+1)`
+    // shifted by the centred origin (`ox`, `oy`), then inflated by 8 in place
+    // (`StructureMap.AddStructure`'s `Inflate(padding, padding)`, `StructureMap.cs:72-79`).
+    // Non-protected `_structures` list (`GenVars::structures`); c30027.
+    let (ax, ay) = (ox + mx0 as i32, oy + my0 as i32);
+    let (aw, ah) = ((mx1 - mx0 + 1) as i32, (my1 - my0 + 1) as i32);
+    structures.push((ax - 8, ay - 8, aw + 16, ah + 16));
     true
 }
 
@@ -2473,116 +2493,6 @@ fn granite_decorations(
     }
 }
 
-/// The dungeon pass (`Dungeon` + `DungeonCrawler`): the surface entrance box
-/// and the descending shaft, then 3 corridor levels of the dungeon brick
-/// with the dungeon walls, the corridors carved inward. The brick colour
-/// rides the world's dungeon roll (41 blue / 43 green / 44 pink).
-///
-/// Retired from the pipeline 2026-11-09 (M5-DUNGEON): the faithful crawler
-/// (`worldgen/dungeon.rs::generate_dungeon`) took the step's slot — kept for
-/// its tests and as the reconciliation reference.
-#[allow(dead_code)]
-pub(crate) fn pass_dungeon(
-    world: &mut World,
-    surface: &[i32],
-    spans: &BiomeSpans,
-    rng: &mut super::Rng,
-) {
-    // The brick colour rides the world roll (`Main.cs`'s dungeon roll): the
-    // blue 41 / the green 43 / the pink 44 — the walls follow (7/8/9).
-    let brick_i = rng.range(0, 3) as usize;
-    let brick = [41u16, 43, 44][brick_i];
-    let dungeon_wall = [7u16, 8, 9][brick_i];
-    let x0 = spans.dungeon_x;
-    // The drunk start row (`WorldGen.cs:14804-14807`): `(int)Main.worldSurface
-    // + 70` instead of the searched depth — M5-SEED-1. The vanilla arm comes
-    // after the search and the `Next(-200,200)` offset, so no draw moves.
-    let top = if world.seeds.contains(crate::seeds::SeedFlags::DRUNK) {
-        world.world_surface as i32 + 70
-    } else {
-        surface[x0 as usize]
-    };
-    let bottom = (world.height - 220).min(top + (world.rock_layer as i32) * 2);
-    // The entrance tower: a 5-wide brick shell down from the surface.
-    let mut y = top - 8;
-    while y < top + 30 {
-        for dx in -3..=3 {
-            put(world, x0 + dx, y, brick, dungeon_wall);
-        }
-        y += 1;
-    }
-    // The shaft: carved through the brick column down to the corridors.
-    for yy in (top - 7)..(top + 30) {
-        for dx in -1..=1 {
-            let i = world.index(x0 + dx, yy);
-            world.tiles[i] = Tile::default();
-            world.tiles[i].wall = dungeon_wall;
-        }
-    }
-    // The corridor levels: a stair-stepping crawl to the bottom, each level
-    // a carved tunnel in the brick-filled rock with the dungeon walls.
-    let mut cx = x0;
-    let mut cy = top + 40;
-    let level_gap = ((bottom - cy) / 4).max(30);
-    while cy < bottom {
-        let end_x = if cx < world.width / 2 {
-            cx + rng.range(60, 140)
-        } else {
-            cx - rng.range(60, 140)
-        };
-        let step = if end_x > cx { 1 } else { -1 };
-        let mut x = cx;
-        while x != end_x {
-            for dy in 0..4 {
-                for dx in 0..2 {
-                    let i = world.index(x + dx, cy + dy);
-                    if x + dx > 2 && x + dx < world.width - 2 && cy + dy < world.height - 2 {
-                        world.tiles[i] = Tile::default();
-                        world.tiles[i].wall = dungeon_wall;
-                    }
-                }
-            }
-            // The brick lining above and below the tunnel.
-            for dy in [-1i32, 4] {
-                for dx in 0..2 {
-                    put(world, x + dx, cy + dy, brick, dungeon_wall);
-                }
-            }
-            x += step;
-        }
-        // The vertical drop to the next level.
-        let next_cy = (cy + level_gap).min(bottom);
-        while cy < next_cy {
-            for dx in 0..2 {
-                let i = world.index(cx, cy);
-                if cx > 2 && cx < world.width - 2 && cy < world.height - 2 {
-                    world.tiles[i] = Tile::default();
-                    world.tiles[i].wall = dungeon_wall;
-                }
-                let _ = dx;
-                cy += 1;
-                break;
-            }
-        }
-        cx = end_x;
-    }
-}
-
-/// The tree pass extension: the jungle and the evil grass grow trees like
-/// the forest grass (`UndergroundJungleTrees` for the surface jungle — the
-/// surface jungle uses the regular tree placement on the jungle grass).
-pub(crate) fn tree_soil(kind: u16) -> bool {
-    matches!(
-        kind,
-        TILE_GRASS
-            | 147
-            | TILE_JUNGLE_GRASS
-            | TILE_CORRUPT_GRASS
-            | TILE_CRIMSON_GRASS
-            | TILE_MUSHROOM_GRASS
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2612,7 +2522,7 @@ mod tests {
     }
 
     /// DW-3.1: the full-pass ledger. The implementation runs against the
-    /// test's own transcription of `JunglePass.cs:19-257` — the stage order,
+    /// test's own transcription of `JunglePass.cs:19-280` — the stage order,
     /// arg draws and clamps transcribed from the C#, the walker internals
     /// delegated to `tile_runner`/`mud_wall_runner` (both draw-ledger
     /// pinned). Tile-for-tile and stream-state equality pin the whole draw
@@ -2753,14 +2663,14 @@ mod tests {
                 flags, ..TileRunnerOpts::default()
             },
         );
-        // The tunnel (`:92-191`).
+        // The tunnel (`:92-213`).
         let mut radius = rep.range(5, 11) as f64;
         let (mut px, mut py) = (cx as f64, cy as f64);
         let mut vel_x = rep.range(-10, 11) as f64 * 0.1;
         let mut vel_y = rep.range(10, 20) as f64 * 0.1;
         let mut branch_steps = 0i32;
         // `while (flag)`: the clean check clears the flag but the iteration
-        // still runs to its end (`JunglePass.cs:103-190`).
+        // still runs to its end (`JunglePass.cs:125-212`).
         let mut flag = true;
         while flag {
             if py < ws_surf {
@@ -2840,7 +2750,7 @@ mod tests {
             }
             vel_x = vel_x.clamp(-1.5, 1.5);
         }
-        // The holes (`:193-206`, with the port's 200k valve).
+        // The holes (`:215-228`; mirrors the test-only 200k hang guard).
         for _ in 0..512 / 4 {
             let (mut num, mut num2) = (rep.range(20, 492), rep.range(ws_surf as i32 + 10, 312));
             let mut rolls = 0i32;
@@ -2856,7 +2766,7 @@ mod tests {
                 mud_wall_runner(&mut wb, &mut rep, num, num2, ws_surf);
             }
         }
-        // The finishing touches (`:208-257`).
+        // The finishing touches (`:230-280`).
         let (mut num, mut num2) = (old_x, old_y);
         for _ in 0..(20.0 * ws).floor() as i32 + 1 {
             num += rep.range(scale(-5.0), scale(6.0));
@@ -2941,7 +2851,7 @@ mod tests {
                 },
             );
             if rep.range(0, 4) == 0 {
-                // `:254`'s named-argument order — the gem draw first.
+                // `:274-278`'s named-argument order — the gem draw first.
                 let gk = rep.range(63, 69);
                 let gx = num + rep.range(-1, 2);
                 let gy = num2 + rep.range(-1, 2);
@@ -3043,10 +2953,18 @@ mod tests {
     /// the stone band with both wall halves (the env's lava line splits at
     /// 340 - Next(0,4) - 50 = 286), the tunnel mouth opens the surface
     /// crust, the holes leave wall-0 gaps inside the lining, and the
-    /// finishing dirt pockets and gems land inside the mud.
+    /// finishing stone pockets and gems land inside the mud.
     #[test]
     fn jungle_pass_places_the_vanilla_substance() {
         let (mut world, ws_surf, rock) = flat_world(200, 512, 512);
+        // `flat_world` already fills every row >= rock_layer (280) with
+        // active stone (kind 1), so snapshot that baseline first: only the
+        // tiles the pass newly turns to stone count as finishing pockets.
+        let baseline_stone: Vec<bool> = world
+            .tiles
+            .iter()
+            .map(|t| t.active() && t.kind == 1)
+            .collect();
         pass_jungle(
             &mut world,
             102,
@@ -3070,7 +2988,7 @@ mod tests {
         // The tunnel mouth: on this cave-free world the only carver that
         // reaches the crust rows is the tunnel (the pockets walk ±200*ws of
         // `oldY`, well below them) — inactive crust tiles in [200, 212) are
-        // its mark (`JunglePass.cs:105-151`).
+        // its mark (`JunglePass.cs:125-172`).
         let mouths = (90..310)
             .flat_map(|x| (200..212).map(move |y| (x, y)))
             .filter(|&(x, y)| world.tile(x, y).is_some_and(|t| !t.active()))
@@ -3080,15 +2998,16 @@ mod tests {
         // clears walls only — the mud kind stays).
         let holes = count(&|t: &Tile| t.wall == 0 && t.active() && t.kind == TILE_MUD);
         assert!(holes > 20, "the mud-wall holes ({holes})");
-        // The finishing dirt pockets inside the body's depth range.
-        let dirt_in_body = (0..world.width)
-            .flat_map(|x| (0..world.height).map(move |y| (x, y)))
-            .filter(|&(x, y)| {
-                (200..340).contains(&y)
-                    && world.tile(x, y).is_some_and(|t| t.active() && t.kind == 1)
-            })
+        // The finishing stone pockets (`JunglePass.cs:264-273`, `TileRunner`
+        // type 1) inside the mud body: count the delta against the baseline
+        // (a plain kind-1 count would pass on the fixture's own stone rows).
+        let stone_pockets = world
+            .tiles
+            .iter()
+            .zip(&baseline_stone)
+            .filter(|(t, was_stone)| t.active() && t.kind == 1 && !**was_stone)
             .count();
-        assert!(dirt_in_body > 50, "the dirt pockets ({dirt_in_body})");
+        assert!(stone_pockets > 50, "the stone pockets ({stone_pockets})");
         let gems: usize = (63..=68)
             .map(|k| {
                 world
@@ -3101,7 +3020,7 @@ mod tests {
         assert!(gems > 4, "the gem runners ({gems})");
     }
     /// The mud body's wall split (`JunglePass.cs:53-54` +
-    /// `WorldGen.cs:76875-76887`): the body runner lines the stone band with
+    /// `WorldGen.cs:78003-78015`): the body runner lines the stone band with
     /// 64 above the lava-line pocket and 15 below it. Run on the body stage
     /// alone — the full pass's `MudWallRunner` holes strip the lining on
     /// sub-vanilla-sized worlds (a recorded small-world deviation), so the
@@ -3270,7 +3189,7 @@ mod tests {
         // scan reaches (21, 20).
         put(&mut world, 21, 21, TILE_MUD);
         // The discriminator: grass at (k=21, j-1=19) — the C#'s
-        // `tile[num16, num15 - 1]` read re-muds it. Protect it from the
+        // `tile[num18, num17 - 1]` read re-muds it. Protect it from the
         // rail-shape kill with an active left neighbour (20,19) and an
         // active cell above (21,18) (outside the 3x3, untouched).
         put(&mut world, 20, 19, TILE_MUSHROOM_GRASS);

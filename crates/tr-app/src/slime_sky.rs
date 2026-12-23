@@ -1,7 +1,8 @@
 //! The Slime Rain sky — `SlimeSky : CustomSky`
 //! (`GameContent/Skies/SlimeSky.cs`), the falling-slime background the
 //! `SkyManager` activates/deactivates on `StartSlimeRain`/`StopSlimeRain`
-//! (`Main.cs:64773`/`:64813`, the single-player arms) and updates
+//! (`Main.cs:66609`/`:66649`, the single-player arms; `StartSlimeRain`
+//! `66578-66621`, `StopSlimeRain` `66623-66656`) and updates
 //! `max(1, dayRate)` times per tick (`SkyManager.cs:24-46`). W4-f39
 //! closeout: the g67 census pinned that the sky overlay never touches
 //! `Main.rain` — this module is the event's own visual, disjoint from the
@@ -22,17 +23,19 @@
 //! `StartSlimeRain(announce: false)` when `slimeRainTime > 0`) is covered
 //! by the same edge — the `.trwld` v6 block restores the flag.
 //!
-//! Known load-path timing deviation (a17-slm-01-7): the C# calls
+//! Load-path activation (a17-slm-01-7, landed): the C# calls
 //! `Activate("Slime")` — `GenerateSlimes` — at the tail of the load
-//! sequence (`WorldFile.cs:783-786`), i.e. before the first in-world
-//! `DoUpdate` recomputes `Main.screenPosition`, so its scatter uses the
-//! pre-load (menu-time) camera. The port generates on the first update
-//! after the `World.slime_rain` edge with the live camera
-//! (`app/frame/world.rs:1026-1039` → `SlimeSkyCtx.screen_position_y`), so
-//! the restored scatter's Y band (`num`, `SlimeSky.cs:92-93`) can differ
-//! by the camera delta. The RNG stream shape and every draw are the same;
-//! a faithful fix needs a load-path `activate_from_load(ctx)` in
-//! `app/mod.rs` (the a17-slm-01-7 cross-file follow-up).
+//! sequence (`WorldFile.cs:783-786` → `Main.cs:66609`), i.e. before the
+//! first in-world `DoUpdate` recomputes `Main.screenPosition`, so its
+//! scatter uses the pre-load (menu-time) camera. The port mirrors that
+//! with the load-path `activate_from_load(ctx)` below, called from the
+//! world-install glue in `app/mod.rs` right after
+//! `start_slime_rain_announce` returns `true`. `was_up = true` consumes the
+//! `World.slime_rain` edge, so the first `update` does not re-generate with
+//! the live camera. Residual: the C# menu-time `Main.screenPosition` is not
+//! retained in `App::new`, so the install-time camera stands in for it and
+//! the restored scatter's Y band (`num`, `SlimeSky.cs:92-93`) can differ by
+//! the camera delta. The RNG stream shape and every draw are the same.
 //!
 //! The draw is a depth-sandwich member (`SkyManager.DrawToDepth`): slimes
 //! span depths 1.6..3.35 (+0.5 on the 1/60 rare variant), drawn far-first
@@ -119,9 +122,12 @@ impl SlimeSky {
         }
     }
 
-    /// `SkyManager.Reset` → `SlimeSky.Reset` (`SlimeSky.cs:241-244`): the
+    /// `SkyManager.Reset` → `SlimeSky.Reset` (`SlimeSky.cs:242-245`): the
     /// world-load/menu-return clear. `_isActive = false` only; the next
-    /// activation regenerates.
+    /// activation regenerates. No caller in 1.4.6.2 (dead in C# too:
+    /// `SkyManager.Instance` only ever calls `ResetDepthTracker`/`Activate`/
+    /// `Deactivate`, never `Reset`), so the port keeps the body 1:1 and the
+    /// tests pin it.
     pub(crate) fn reset(&mut self) {
         self.active = false;
         self.leaving = false;
@@ -133,7 +139,7 @@ impl SlimeSky {
         self.active
     }
 
-    /// The load-path `Activate("Slime")` (`SlimeSky.cs:229-234`, reached from
+    /// The load-path `Activate("Slime")` (`SlimeSky.cs:230-235`, reached from
     /// `WorldFile.cs:783-786`'s `StartSlimeRain(announce: false)` while the
     /// `.wld` is still loading): `GenerateSlimes` with the PRE-LOAD context —
     /// the C# reads `Main.screenPosition.Y`/`Main.screenHeight` before the
@@ -159,17 +165,17 @@ impl SlimeSky {
     /// the fixed-step 60 Hz update ×`max(1, dayRate)` per step
     /// (`SkyManager.Update`, `SkyManager.cs:24-46`).
     pub(crate) fn update(&mut self, dt: f32, slime_rain: bool, day_rate: i32, ctx: &SlimeSkyCtx) {
-        // `StartSlimeRain`'s `Activate("Slime")` (`Main.cs:64773`):
+        // `StartSlimeRain`'s `Activate("Slime")` (`Main.cs:66609`):
         // `GenerateSlimes` + `_isActive = true` + `_isLeaving = false`
-        // (`SlimeSky.cs:229-234`). A re-activate while active regenerates
+        // (`SlimeSky.cs:230-235`). A re-activate while active regenerates
         // wholesale (unlike LanternSky's fill-missing arm).
         if slime_rain && !self.was_up {
             self.generate(ctx);
             self.active = true;
             self.leaving = false;
         } else if !slime_rain && self.was_up {
-            // `StopSlimeRain`'s `Deactivate("Slime")` (`Main.cs:64813`):
-            // `_isLeaving = true` (`SlimeSky.cs:236-239`) — the slimes
+            // `StopSlimeRain`'s `Deactivate("Slime")` (`Main.cs:66649`):
+            // `_isLeaving = true` (`SlimeSky.cs:237-240`) — the slimes
             // drain past the surface line instead of resetting.
             self.leaving = true;
         }
@@ -297,7 +303,7 @@ impl SlimeSky {
         (num != -1).then_some((num as usize, num2))
     }
 
-    /// `SlimeSky.Draw` (`SlimeSky.cs:162-227`) over one `DrawDepthRange`
+    /// `SlimeSky.Draw` (`SlimeSky.cs:162-228`) over one `DrawDepthRange`
     /// band. `origin` is the unscaled view top-left (`Main.screenPosition`
     /// post-`BackgroundViewMatrix.Translation`, the bg pass' logical world
     /// space); `zoom` is `BackgroundViewMatrix.Zoom` (`ForcedMinimumZoom`);
@@ -310,8 +316,8 @@ impl SlimeSky {
     /// and draws in the background pass' LOGICAL px under the
     /// `BackgroundViewMatrix` (`PlayerInput.SetZoom_Background`,
     /// `PlayerInput.cs:2542-2545`/`:2579-2587`; `Main.cs:63703`, `:63738`).
-    /// The depth gate rides here; the `gameMenu` half of the gate is still the
-    /// caller's (cross-file: the menu pass must not pass `slime_sky`).
+    /// Both halves of the `:164-167` early return ride here: `origin.y` is
+    /// `Main.screenPosition.Y` and `game_menu` is `Main.gameMenu`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn draw_band(
         &self,
@@ -324,8 +330,9 @@ impl SlimeSky {
         sky_color: [f32; 3],
         min_depth: f32,
         max_depth: f32,
+        game_menu: bool,
     ) {
-        if origin.y > 10000.0 || max_depth <= min_depth {
+        if origin.y > 10000.0 || game_menu || max_depth <= min_depth {
             return;
         }
         let Some((num, num2)) = self.band_indices(min_depth, max_depth) else {
@@ -347,7 +354,7 @@ impl SlimeSky {
             let par = Vec2::new(1.0 / s.depth, 0.9 / s.depth);
             let pos = slime_logical_pos(s, vector, origin);
             // `rectangle.Contains((int)position.X, (int)position.Y)`
-            // (`:188`, `:221`): the (-1000, -1000, logical + 1000) cull.
+            // (`:188`, `:222`): the (-1000, -1000, logical + 1000) cull.
             if !slime_in_screen(pos, logical) {
                 continue;
             }
@@ -362,7 +369,7 @@ impl SlimeSky {
                 tex.uv[2],
                 tex.uv[1] + dv * ((row + 1.0) * frame_h / tex.h),
             ];
-            // `scale: vector2.X * 2f` (`:223`), origin Zero (top-left). The
+            // `scale: vector2.X * 2f` (`:224`), origin Zero (top-left). The
             // logical position/size are lifted to framebuffer px by the
             // `BackgroundViewMatrix` zoom (`Main.cs:63703`) at `push_screen`.
             let scale = par.x * 2.0;

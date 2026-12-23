@@ -216,7 +216,7 @@ pub(crate) fn vine_sway(
     sx: i32,
     sy: i32,
     tile_top: i16,
-    sunflower_wind_counter: f32,
+    sunflower_wind_counter: f64,
 ) -> VineSway {
     let kind = world.tile(tlx, tly).map(|t| t.kind).unwrap_or(0);
     let anchor_fx = world.tile(tlx, tly).map(|t| t.frame_x).unwrap_or(0);

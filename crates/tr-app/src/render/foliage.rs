@@ -357,7 +357,7 @@ pub(crate) fn draw_tree_foliage(
     style: &LightStyle,
     anim_time: f32,
     wind: &tr_core::wind::Wind,
-    tree_counter: f32,
+    tree_counter: f64,
     rng: &mut UnifiedRandom,
     main_rand: &mut UnifiedRandom,
     gore: &mut GorePool,

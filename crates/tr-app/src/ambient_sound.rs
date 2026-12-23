@@ -1052,24 +1052,43 @@ pub fn fighter_walker_kind(kind: crate::npc::NpcKind) -> bool {
 
 /// S1-E-21e - `AI_003_Fighters`' idle counter (`NPC.cs:57711-57826`): the
 /// `num57` cap (60; the type-120 row's 180 — its `-120` teleport arm is
-/// unported), the `flag9`/`flag10` type gates (`:57753-57795`), the
+/// ported here as the returned `teleport` flag), the
+/// `flag9`/`flag10` type gates (`:57753-57795`), the
 /// turnaround `flag7` (`:57799-57802`), the stuck-or-idle `ai[3]++` / the
 /// moving `ai[3]--` (`:57803-57810`), the `num57 * 10` wrap (`:57811-57814`),
-/// the `justHit` reset (`:57815-57818`) and the player-hitbox reset
+/// the `justHit` reset (`:57815-57818`), the `netUpdate` flag at
+/// `ai[3] == num57` (`:57819-57822`) and the player-hitbox reset
 /// (`:57823-57826` — the `Main.player[target].Hitbox.Intersects` read).
 /// `x`/`old_x` are the C#'s `position.X`/`oldPosition.X` at AI time: the
 /// previous tick's pre-integration stamp (the `Entity.Update` position copy,
 /// `NPC.cs:91735`/`:91737`'s `oldPosition = position` + `position += velocity`
 /// shape), which the port's
 /// `old_x` still holds when this runs ahead of `update_rng`. The
-/// `ai[3] == num57` `netUpdate` flag (`:57819-57822`) is not produced
-/// here (the counter returns only the new `ai[3]`; callers do not mirror the
-/// flag yet).
+/// `ai[3] == num57` `netUpdate` flag (`:57819-57822`) rides the returned
+/// `net_update` bool (checked after the `justHit` reset, before the
+/// player-hitbox reset); the callers OR it into `Npc::net_update`.
 /// `just_hit` is the C#'s `justHit`: the one-tick `Npc::just_hit` strike
 /// flag (cleared at the `UpdateNPC` tail, `NPC.cs:91755`), passed by the
 /// callers at `world_sim/npcs.rs:10933` and `npc_ai_dungeon_shooter.rs:123`
 /// — a single-tick reset (`if (justHit) ai[3] = 0f;`, `NPC.cs:57815-57818`),
 /// not a hurt-cooldown stand-in.
+/// @audit4 p00004 c0162/c0163 — the type-120 `ai[3] == -120f` teleport arm
+/// (`NPC.cs:57712-57742`: `velocity *= 0f`, `ai[3] = 0f`, `position +=
+/// netOffset`, `SoundID.Item8`, the 20+20 dust-71 burst around `oldPos[2]`,
+/// `position -= netOffset`) is signalled through `teleport`; the caller
+/// applies the velocity zero, the sound and the dust (the function itself
+/// resets `ai[3]` and runs the counter with the zeroed velocity).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FighterIdleCounter {
+    /// The new `ai[3]` (`NPC.cs:57797-57826`).
+    pub ai3: f32,
+    /// `if (ai[3] == (float)num58) netUpdate = true;` (`NPC.cs:57819-57822`).
+    pub net_update: bool,
+    /// The type-120 `ai[3] == -120f` teleport fired (`NPC.cs:57715-57741`).
+    pub teleport: bool,
+}
+
+/// S1-E-21e - `AI_003_Fighters`' idle counter (`NPC.cs:57711-57826`).
 pub fn fighter_idle_counter(
     npc_type: i32,
     ai2: f32,
@@ -1081,9 +1100,23 @@ pub fn fighter_idle_counter(
     old_x: f32,
     just_hit: bool,
     player_intersects: bool,
-) -> f32 {
+) -> FighterIdleCounter {
     // `int num57 = 60;` + the type-120 row (`NPC.cs:57711-57714`).
     let num57 = if npc_type == 120 { 180.0 } else { 60.0 };
+    let mut ai3 = ai3;
+    // `NPC.cs:57712-57742` — the type-120 `ai[3] == -120f` teleport arm:
+    // `velocity *= 0f; ai[3] = 0f;` then the netOffset round trip, the
+    // `SoundEngine.PlaySound(SoundID.Item8, position)` play and the two
+    // 20-dust-71 bursts (the caller applies those from `teleport`). The
+    // counter below runs with the zeroed velocity (`flag7` false, the
+    // moving-decrement guard false — the C# order).
+    let teleport = npc_type == 120 && ai3 == -120.0;
+    let (vx, vy) = if teleport {
+        ai3 = 0.0;
+        (0.0, 0.0)
+    } else {
+        (vx, vy)
+    };
     // `flag9` (`:57753-57758`): the sigil/sigil-adjacent types 425/471.
     let flag9 = npc_type == 425 || npc_type == 471;
     // `flag10` (`:57759-57795`): the busy-with-action types freeze the
@@ -1119,7 +1152,7 @@ pub fn fighter_idle_counter(
             | 506
             | 520
     ) && ai2 > 0.0);
-    let mut ai3 = ai3;
+    let mut net_update = false;
     if !flag9 && flag10 {
         // `flag7` (`:57799-57802`): grounded and moving against the facing.
         let flag7 = vy == 0.0 && ((vx > 0.0 && facing < 0) || (vx < 0.0 && facing > 0));
@@ -1136,11 +1169,20 @@ pub fn fighter_idle_counter(
         if just_hit {
             ai3 = 0.0;
         }
+        // `if (ai[3] == (float)num58) netUpdate = true;` (`NPC.cs:57819-57822`)
+        // — after the justHit reset, before the player-hitbox reset.
+        if ai3 == num57 {
+            net_update = true;
+        }
         if player_intersects {
             ai3 = 0.0;
         }
     }
-    ai3
+    FighterIdleCounter {
+        ai3,
+        net_update,
+        teleport,
+    }
 }
 
 /// S1-E-21e — `DespawnEncouragement_AIStyle3_Fighters_NotDiscouraged`
@@ -3394,65 +3436,90 @@ mod tests {
         // Stuck (`position.X == oldPosition.X`, `:57803`): the counter ticks
         // up even while moving fast.
         assert_eq!(
-            fighter_idle_counter(3, 0.0, 5.0, 2.0, 0.0, 1, 100.0, 100.0, false, false),
+            fighter_idle_counter(3, 0.0, 5.0, 2.0, 0.0, 1, 100.0, 100.0, false, false).ai3,
             6.0
         );
         // Moving with the facing (`:57807-57809`): |vx| > 0.9 decrements.
         assert_eq!(
-            fighter_idle_counter(3, 0.0, 5.0, 2.0, 0.0, 1, 100.0, 90.0, false, false),
+            fighter_idle_counter(3, 0.0, 5.0, 2.0, 0.0, 1, 100.0, 90.0, false, false).ai3,
             4.0
         );
         // A slow walk neither ticks nor decrements.
         assert_eq!(
-            fighter_idle_counter(3, 0.0, 5.0, 0.5, 0.0, 1, 100.0, 90.0, false, false),
+            fighter_idle_counter(3, 0.0, 5.0, 0.5, 0.0, 1, 100.0, 90.0, false, false).ai3,
             5.0
         );
         // The turnaround `flag7` (`:57799-57802`): grounded, moving against
         // the facing — ticks up despite the motion.
         assert_eq!(
-            fighter_idle_counter(3, 0.0, 5.0, 2.0, 0.0, -1, 100.0, 90.0, false, false),
+            fighter_idle_counter(3, 0.0, 5.0, 2.0, 0.0, -1, 100.0, 90.0, false, false).ai3,
             6.0
         );
         // At/over the cap (`ai[3] >= num57`) the counter keeps ticking up.
         assert_eq!(
-            fighter_idle_counter(3, 0.0, 60.0, 2.0, 0.0, 1, 100.0, 90.0, false, false),
+            fighter_idle_counter(3, 0.0, 60.0, 2.0, 0.0, 1, 100.0, 90.0, false, false).ai3,
             61.0
         );
         // The `num57 * 10` wrap (`:57811-57814`): 601 → 0.
         assert_eq!(
-            fighter_idle_counter(3, 0.0, 600.0, 0.0, 0.0, 1, 100.0, 100.0, false, false),
+            fighter_idle_counter(3, 0.0, 600.0, 0.0, 0.0, 1, 100.0, 100.0, false, false).ai3,
             0.0
         );
         // The `justHit` reset (`:57815-57818`) and the player-hitbox reset
         // (`:57823-57826`) both zero the counter.
         assert_eq!(
-            fighter_idle_counter(3, 0.0, 5.0, 0.0, 0.0, 1, 100.0, 100.0, true, false),
+            fighter_idle_counter(3, 0.0, 5.0, 0.0, 0.0, 1, 100.0, 100.0, true, false).ai3,
             0.0
         );
         assert_eq!(
-            fighter_idle_counter(3, 0.0, 5.0, 0.0, 0.0, 1, 100.0, 100.0, false, true),
+            fighter_idle_counter(3, 0.0, 5.0, 0.0, 0.0, 1, 100.0, 100.0, false, true).ai3,
             0.0
         );
         // `flag9` (the sigil types 425/471, `:57753-57758`): frozen.
         assert_eq!(
-            fighter_idle_counter(425, 0.0, 5.0, 0.0, 0.0, 1, 100.0, 100.0, false, false),
+            fighter_idle_counter(425, 0.0, 5.0, 0.0, 0.0, 1, 100.0, 100.0, false, false).ai3,
             5.0
         );
         // `flag10` (the busy-with-action types, `:57759-57795`): frozen
         // while `ai[2] > 0`, live once it clears.
         assert_eq!(
-            fighter_idle_counter(110, 3.0, 5.0, 0.0, 0.0, 1, 100.0, 100.0, false, false),
+            fighter_idle_counter(110, 3.0, 5.0, 0.0, 0.0, 1, 100.0, 100.0, false, false).ai3,
             5.0
         );
         assert_eq!(
-            fighter_idle_counter(110, 0.0, 5.0, 0.0, 0.0, 1, 100.0, 100.0, false, false),
+            fighter_idle_counter(110, 0.0, 5.0, 0.0, 0.0, 1, 100.0, 100.0, false, false).ai3,
             6.0
         );
         // The type-120 row's 180 cap (`:57713-57715`): the wrap is 1800.
         assert_eq!(
-            fighter_idle_counter(120, 0.0, 600.0, 0.0, 0.0, 1, 100.0, 100.0, false, false),
+            fighter_idle_counter(120, 0.0, 600.0, 0.0, 0.0, 1, 100.0, 100.0, false, false).ai3,
             601.0
         );
+        // audit4 p00004 c0163 — `if (ai[3] == (float)num58) netUpdate = true;`
+        // (`:57819-57822`): the tick that lands the counter on the cap flags
+        // the update (before the player-hitbox reset can zero it); a non-cap
+        // value or a justHit reset does not.
+        let capped = fighter_idle_counter(3, 0.0, 59.0, 0.0, 0.0, 1, 100.0, 100.0, false, false);
+        assert_eq!(capped.ai3, 60.0);
+        assert!(capped.net_update, "ai[3] == 60 flags netUpdate");
+        assert!(
+            !fighter_idle_counter(3, 0.0, 59.0, 0.0, 0.0, 1, 100.0, 100.0, false, true).net_update,
+            "the player-hitbox reset fires after the flag check"
+        );
+        assert!(
+            !fighter_idle_counter(3, 0.0, 59.0, 0.0, 0.0, 1, 100.0, 100.0, true, false).net_update,
+            "justHit zeroes before the flag check"
+        );
+        // audit4 p00004 c0162 — the type-120 `ai[3] == -120f` teleport arm
+        // (`NPC.cs:57712-57742`): ai[3] resets to 0 and the teleport flag is
+        // reported; the counter runs with the zeroed velocity so the
+        // against-facing `flag7` does not tick it.
+        let warp = fighter_idle_counter(120, 0.0, -120.0, 2.0, 0.0, -1, 100.0, 90.0, false, false);
+        assert_eq!(warp.ai3, 0.0, "the teleport resets ai[3]");
+        assert!(warp.teleport, "the teleport arm fired");
+        assert!(!warp.net_update);
+        // Non-120 types do not arm the teleport even at -120.
+        assert!(!fighter_idle_counter(3, 0.0, -120.0, 0.0, 0.0, 1, 100.0, 100.0, false, false).teleport);
     }
 
     /// S1-E-21e — `fighter_ambient_moans`' roll consumption
@@ -3712,7 +3779,7 @@ mod tests {
         // The counter is type-generic: a stationary walker under the cap
         // increments (the `:57803-57806` arm).
         assert_eq!(
-            fighter_idle_counter(31, 0.0, 0.0, 0.0, 0.0, -1, 100.0, 100.0, false, false),
+            fighter_idle_counter(31, 0.0, 0.0, 0.0, 0.0, -1, 100.0, 100.0, false, false).ai3,
             1.0
         );
     }
@@ -3728,13 +3795,13 @@ mod tests {
         }
         for npc_type in [409, 411] {
             assert_eq!(
-                fighter_idle_counter(npc_type, 0.0, 0.0, 0.0, 0.0, 1, 100.0, 100.0, false, false),
+                fighter_idle_counter(npc_type, 0.0, 0.0, 0.0, 0.0, 1, 100.0, 100.0, false, false).ai3,
                 1.0,
                 "type {npc_type}: idle under the cap increments"
             );
             // `:57791-57794`: flag10 freezes the counter while `ai[2] > 0`.
             assert_eq!(
-                fighter_idle_counter(npc_type, 1.0, 5.0, 0.0, 0.0, 1, 100.0, 100.0, false, false),
+                fighter_idle_counter(npc_type, 1.0, 5.0, 0.0, 0.0, 1, 100.0, 100.0, false, false).ai3,
                 5.0,
                 "type {npc_type}: the stop state freezes the counter"
             );

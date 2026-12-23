@@ -52,7 +52,7 @@ use crate::projectile::ProjectilePool;
 /// knockback (`Player.cs:38898-38903`) overwrites the velocity. The port
 /// drains at the pass tail, so the snapshot freezes those reads at queue
 /// time; only the flags and the Honey buff read the live player.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct RetaliateRequest {
     /// The final post-floor `num2` (`Player.cs:38733-38736`).
     pub damage: i32,
@@ -64,6 +64,12 @@ pub struct RetaliateRequest {
     /// `base.velocity` at the hit, pre-knockback.
     pub vx: f32,
     pub vy: f32,
+    /// c5669/c5670: the live hostile NPCs at the hit moment — `(slot index,
+    /// Center)` — frozen by the world-sim call site (`snapshot_retaliate_npcs`,
+    /// the C# reads `Main.npc[n].Center` inline inside `Hurt`, `:38783`).
+    /// `None` when the request was queued without an NPC list (unit tests /
+    /// non-world lanes): the drain then scans the live list.
+    pub npc_snapshot: Option<Vec<(usize, (f32, f32))>>,
 }
 
 /// W4-f50 — the football return request (`Player.cs:38607-38621`): the hit
@@ -130,7 +136,7 @@ pub fn drain_retaliate(
     p: &mut Player,
     pool: &mut ProjectilePool,
     npcs: &mut [Npc],
-    req: RetaliateRequest,
+    mut req: RetaliateRequest,
     owner: u8,
     expert: bool,
     rng: &mut dyn DropRng,
@@ -138,31 +144,12 @@ pub fn drain_retaliate(
     let damage = req.damage;
     // The brain of confusion (`Player.cs:38771-38805`).
     if p.brain_of_confusion {
-        for n in npcs.iter_mut() {
-            // `Main.npc[n].active && !Main.npc[n].friendly && Main.rand.
-            // Next(500) < 300 + (int)num2 * 2` (`:38775-38781`) — the port's
-            // live list stands in for `active` (the `hp > 0` scan convention).
-            // The `&&` draws only for live hostile NPCs.
-            if n.hp <= 0 || n.friendly {
-                continue;
-            }
-            if rng.next_range(0, 500) >= 300 + damage * 2 {
-                continue;
-            }
-            // `num12 = (Main.npc[n].Center - Center).Length()` (`:38783`).
-            // Deviation (documented, c0654): the C# reads the NPC center
-            // inline inside `Hurt`, mid-`UpdateNPCs`; the port drains at the
-            // pass tail, so this reads the post-tick centers. A hit-time
-            // snapshot needs the pending request to carry the centers
-            // (`player.rs`/`npcs.rs`, cross-file).
-            let (ncx, ncy) = n.center();
-            let (pcx, pcy) = req.center;
-            let dist = ((ncx - pcx).powi(2) + (ncy - pcy).powi(2)).sqrt();
-            // `num13 = Next(200 + num2/2, 301 + num2*2)` (`:38784`), then the
-            // three compression steps in order (`:38785-38796`): >500 ×0.75
-            // of the excess, >700 ×0.5, >900 ×0.25 — each reads the value
-            // the previous step produced.
-            let mut radius = rng.next_range(200 + damage / 2, 301 + damage * 2) as f32;
+        let (pcx, pcy) = req.center;
+        // `num13 = Next(200 + num2/2, 301 + num2*2)` (`:38784`), then the
+        // three compression steps in order (`:38785-38796`): >500 ×0.75
+        // of the excess, >700 ×0.5, >900 ×0.25 — each reads the value
+        // the previous step produced.
+        let compress = |mut radius: f32| {
             if radius > 500.0 {
                 radius = 500.0 + (radius - 500.0) * 0.75;
             }
@@ -172,11 +159,54 @@ pub fn drain_retaliate(
             if radius > 900.0 {
                 radius = 900.0 + (radius - 900.0) * 0.25;
             }
-            if dist < radius {
-                // `AddBuff(31, (int)num14)` with `Next(90 + (int)num2 / 3,
-                // 300 + (int)num2 / 2)` (`:38799-38800`) — Confused.
-                let time = rng.next_range(90 + damage / 3, 300 + damage / 2);
-                n.buffs.add_buff(31, time);
+            radius
+        };
+        // c5669/c5670 — the hit-moment NPC snapshot when the world-sim site
+        // froze it (`Main.npc[n].Center` inline inside `Hurt`, `:38783`);
+        // `None` falls back to the live list (tests).
+        match req.npc_snapshot.take() {
+            Some(list) => {
+                for (index, (ncx, ncy)) in list {
+                    if rng.next_range(0, 500) >= 300 + damage * 2 {
+                        continue;
+                    }
+                    let dist = ((ncx - pcx).powi(2) + (ncy - pcy).powi(2)).sqrt();
+                    let radius =
+                        compress(rng.next_range(200 + damage / 2, 301 + damage * 2) as f32);
+                    if dist < radius {
+                        // `AddBuff(31, (int)num14)` with `Next(90 + (int)num2 / 3,
+                        // 300 + (int)num2 / 2)` (`:38799-38800`) — Confused.
+                        let time = rng.next_range(90 + damage / 3, 300 + damage / 2);
+                        if let Some(n) = npcs.get_mut(index) {
+                            n.buffs.add_buff(31, time);
+                        }
+                    }
+                }
+            }
+            None => {
+                for n in npcs.iter_mut() {
+                    // `Main.npc[n].active && !Main.npc[n].friendly && Main.rand.
+                    // Next(500) < 300 + (int)num2 * 2` (`:38775-38781`) — the port's
+                    // live list stands in for `active` (the `hp > 0` scan convention).
+                    // The `&&` draws only for live hostile NPCs.
+                    if n.hp <= 0 || n.friendly {
+                        continue;
+                    }
+                    if rng.next_range(0, 500) >= 300 + damage * 2 {
+                        continue;
+                    }
+                    // `num12 = (Main.npc[n].Center - Center).Length()` (`:38783`).
+                    let (ncx, ncy) = n.center();
+                    let dist = ((ncx - pcx).powi(2) + (ncy - pcy).powi(2)).sqrt();
+                    let radius =
+                        compress(rng.next_range(200 + damage / 2, 301 + damage * 2) as f32);
+                    if dist < radius {
+                        // `AddBuff(31, (int)num14)` with `Next(90 + (int)num2 / 3,
+                        // 300 + (int)num2 / 2)` (`:38799-38800`) — Confused.
+                        let time = rng.next_range(90 + damage / 3, 300 + damage / 2);
+                        n.buffs.add_buff(31, time);
+                    }
+                }
             }
         }
         // The dart 565 (`:38804`): `Center.X + Next(-40, 40)`, `Center.Y -
@@ -440,23 +470,25 @@ pub fn drain_hurt_dust(
 /// W4-f50 — the football hurt drain (`Player.cs:38604-38622`): the accepted
 /// hit queued the hit direction; the caller owns the projectile pool + the
 /// inventory. The drain scans the 59 inventory slots (`i = 0..58`, `:38609`)
-/// for the Football (4743) and spawns the 861 return at the player's center
+/// for the Football (4743) — grid, coins, ammo and the trash slot 58
+/// (`equip.trash`) — and spawns the 861 return at the player's center
 /// with `(-hitDirection * 4, -6)`, damage 0, ai1 = 1, ai2 = stack, then
-/// clears the slot (the C# mouse slot 58 clears `app.mouse_item`; the port's
-/// 50-slot inventory + mouse slot). The 861 top-left is `Center - (5, 5)`:
-/// `NewProjectile` subtracts `width * 0.5f` / `height * 0.5f`
-/// (`Projectile.cs:10943-10944`) after `SetDefaults` 861 sets 10x10
-/// (`Projectile.cs:8317-8324`, c0658). The `NewProjectile` ai2 argument rides
-/// the `set_ai2` setter (the `set_ai1` convention).
+/// clears the slot; a trash-slot match also clears `Main.mouseItem`
+/// (`:38615-38618`). `Main.mouseItem` itself is never scanned. The 861
+/// top-left is `Center - (5, 5)`: `NewProjectile` subtracts
+/// `width * 0.5f` / `height * 0.5f` (`Projectile.cs:10943-10944`) after
+/// `SetDefaults` 861 sets 10x10 (`Projectile.cs:8317-8324`, c0658). The
+/// `NewProjectile` ai2 argument rides the `set_ai2` setter (the `set_ai1`
+/// convention).
 ///
-/// Deviation (documented, c0657): the C# reads `Center` inline inside `Hurt`
-/// (`:38613`); the port drains at the pass tail, so `p.center()` is the live
-/// post-integration center. Snapshotting it with the hit direction is a
-/// cross-file `player.rs` change.
+/// The request carries the hit-moment `Center` (`FootballRequest`), so the
+/// spawn uses the hit position rather than the post-integration player center
+/// (`Player.cs:38613`).
 pub fn drain_football(
     p: &mut Player,
     pool: &mut ProjectilePool,
     inventory: &mut [crate::item::ItemSlot],
+    equip: &mut crate::inv::EquipSlots,
     mouse_item: &mut crate::item::ItemSlot,
     owner: u8,
 ) {
@@ -467,37 +499,7 @@ pub fn drain_football(
     // subtracts the 861 half-box after `SetDefaults` (`Projectile.cs:10943-
     // 10944`, box 10x10 at `:8317-8324`); the raw `spawn` writes `pos` as-is.
     let spawn_pos = glam::Vec2::new(cx - 5.0, cy - 5.0);
-    // The C# scans `inventory[0..59]` (`:38609`); the port's inventory is the
-    // 50-slot array + the mouse slot. Every matching slot spawns + clears.
-    for slot in inventory.iter_mut() {
-        if slot.count > 0 && slot.kind == 4743 {
-            let stack = slot.count;
-            if let Some(idx) = pool.spawn(
-                861,
-                owner,
-                spawn_pos,
-                glam::Vec2::new(-hit_dir as f32 * 4.0, -6.0),
-                0,
-                0.0,
-                false,
-            ) {
-                pool.set_ai1(idx, 1.0);
-                pool.set_ai2(idx, stack as f32);
-                // `Projectile.cs:8317-8324`: the 861 row has no `proj_data`
-                // entry, so apply its `SetDefaults` box here (10x10,
-                // friendly, `netImportant` — the `allocate_slot` recycling
-                // guard at `projectile.rs` reads it; aiStyle 2 is kind-keyed).
-                let p = &mut pool.slots_mut()[idx];
-                p.w = 10.0;
-                p.h = 10.0;
-                p.friendly = true;
-                p.net_important = true;
-            }
-            *slot = crate::item::EMPTY_SLOT;
-        }
-    }
-    if mouse_item.count > 0 && mouse_item.kind == 4743 {
-        let stack = mouse_item.count;
+    let spawn_return = |pool: &mut ProjectilePool, stack: i32| {
         if let Some(idx) = pool.spawn(
             861,
             owner,
@@ -509,13 +511,36 @@ pub fn drain_football(
         ) {
             pool.set_ai1(idx, 1.0);
             pool.set_ai2(idx, stack as f32);
-            // The 861 `SetDefaults` box (see the inventory arm above).
+            // `Projectile.cs:8317-8324`: the 861 row has no `proj_data`
+            // entry, so apply its `SetDefaults` box here (10x10,
+            // friendly, `netImportant` — the `allocate_slot` recycling
+            // guard at `projectile.rs` reads it; aiStyle 2 is kind-keyed).
             let p = &mut pool.slots_mut()[idx];
             p.w = 10.0;
             p.h = 10.0;
             p.friendly = true;
             p.net_important = true;
         }
+    };
+    // `Player.cs:38609-38620`: `for (int i = 0; i < 59; i++)` — the port's
+    // 50-slot grid + coins (50..53) + ammo (54..57) + trash (58). Every
+    // matching slot spawns + clears.
+    for slot in inventory.iter_mut() {
+        if slot.count > 0 && slot.kind == 4743 {
+            spawn_return(&mut *pool, slot.count);
+            *slot = crate::item::EMPTY_SLOT;
+        }
+    }
+    for slot in equip.coins.iter_mut().chain(equip.ammo.iter_mut()) {
+        if slot.count > 0 && slot.kind == 4743 {
+            spawn_return(&mut *pool, slot.count);
+            *slot = crate::item::EMPTY_SLOT;
+        }
+    }
+    if equip.trash.count > 0 && equip.trash.kind == 4743 {
+        spawn_return(&mut *pool, equip.trash.count);
+        equip.trash = crate::item::EMPTY_SLOT;
+        // `:38615-38618`: `if (i == 58) Main.mouseItem = new Item();`
         *mouse_item = crate::item::EMPTY_SLOT;
     }
     }
@@ -595,6 +620,7 @@ mod tests {
             center: p.center(),
             vx: p.vx,
             vy: p.vy,
+            npc_snapshot: None,
         }
     }
 
@@ -1013,9 +1039,17 @@ mod tests {
         let mut pool = ProjectilePool::new();
         let mut inv = [crate::item::EMPTY_SLOT; 50];
         inv[3] = crate::item::ItemSlot { kind: 4743, name: "Football", count: 5, prefix: 0 };
-        let mut mouse = crate::item::ItemSlot { kind: 4743, name: "Football", count: 2, prefix: 0 };
-        drain_football(&mut p, &mut pool, &mut inv, &mut mouse, 0);
-        let slot = pool.slots().iter().find(|s| s.active).expect("the 861 return");
+        let mut equip = crate::inv::EquipSlots::empty();
+        equip.ammo[1] = crate::item::ItemSlot { kind: 4743, name: "Football", count: 4, prefix: 0 };
+        equip.trash = crate::item::ItemSlot { kind: 4743, name: "Football", count: 2, prefix: 0 };
+        // A Football on the cursor is NOT scanned: C# reads `inventory[0..59]`
+        // (slot 58 = trash) and only clears `Main.mouseItem` when the trash
+        // slot gave up a Football (`Player.cs:38609-38618`).
+        let mut mouse = crate::item::ItemSlot { kind: 4743, name: "Football", count: 7, prefix: 0 };
+        drain_football(&mut p, &mut pool, &mut inv, &mut equip, &mut mouse, 0);
+        let slots: Vec<_> = pool.slots().iter().filter(|s| s.active).collect();
+        assert_eq!(slots.len(), 3, "grid + ammo + trash spawn; the cursor alone does not");
+        let slot = slots[0];
         assert_eq!(slot.kind, 861);
         assert_eq!(slot.damage, 0);
         // hitDirection: the player's center >= from_x (p.x + 100) is false,
@@ -1027,17 +1061,16 @@ mod tests {
         // c0658: `NewProjectile` positions the 861 at `Center - (5, 5)`.
         assert_eq!(slot.pos, Vec2::new(cx - 5.0, cy - 5.0));
         assert_eq!(inv[3].kind, 0, "the slot cleared");
-        // The mouse-item arm spawns the same return (stack 2) and clears.
-        let mslot = pool
-            .slots()
-            .iter()
-            .filter(|s| s.active)
-            .nth(1)
-            .expect("the mouse-arm 861 return");
-        assert_eq!(mslot.kind, 861);
-        assert_eq!(mslot.ai[2], 2.0);
-        assert_eq!(mslot.pos, Vec2::new(cx - 5.0, cy - 5.0));
-        assert_eq!(mouse.kind, 0, "the mouse slot cleared");
+        assert_eq!(equip.ammo[1].kind, 0, "the ammo slot cleared");
+        assert_eq!(slots[1].ai[2], 4.0, "ammo stack 4");
+        // The trash (inventory[58]) arm spawns the same return (stack 2),
+        // clears the trash and clears `Main.mouseItem`.
+        let tslot = slots[2];
+        assert_eq!(tslot.kind, 861);
+        assert_eq!(tslot.ai[2], 2.0, "trash stack");
+        assert_eq!(tslot.pos, Vec2::new(cx - 5.0, cy - 5.0));
+        assert_eq!(equip.trash.kind, 0, "the trash slot cleared");
+        assert_eq!(mouse.kind, 0, "the trash match clears mouseItem (:38615-38618)");
         assert!(p.take_football().is_none(), "the request is a one-shot");
     }
 

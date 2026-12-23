@@ -387,4 +387,5 @@ mod tests {
         ai_style17(&mut m, &w, &[dead], 0);
         assert_eq!(m.vy, -4.0, "the -4 floor ({})", m.vy);
     }
+}
 

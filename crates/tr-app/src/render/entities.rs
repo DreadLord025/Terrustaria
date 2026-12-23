@@ -191,8 +191,8 @@ pub(crate) struct PlayerAssets {
     /// (`TextureAssets.AccNeck[n]` = `Images/Acc_Neck_{n}`,
     /// `AssetInitializer.cs:223-226`), indexed by `ArmorIDs.Neck` slot
     /// 1..14 (`ARMOR_NECK_COUNT` = 15; index 0 is the empty slot — the
-    /// layer gates `neck > 0`, `PlayerDrawLayers.cs:2028`). The Cross
-    /// Necklace 554 rides slot 2 (`Item.cs:7992`).
+    /// layer gates `neck > 0`, `DataStructures/PlayerDrawLayers.cs:2085`). The Cross
+    /// Necklace 554 rides slot 2 (`Item.cs:6891`).
     pub(crate) acc_neck: [Option<BgTex>; 15],
     /// The mount sheets, indexed by [`crate::mount::mount_index`]: the back
     /// strips (`MountData.backTexture`) and the front strips

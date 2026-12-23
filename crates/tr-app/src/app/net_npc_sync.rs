@@ -83,8 +83,8 @@ pub(crate) struct NpcNetState {
     pub net_stream: i32,
     /// `NPC.spawnNeedsSyncing` (`NPC.cs:6163`; set at `NPC.cs:81764`).
     pub spawn_needs_syncing: bool,
-    /// `NPC.playerNetSyncState[256]`.
-    pub sync: [PlayerNetSyncState; 256],
+    /// `NPC.playerNetSyncState[255]` (`NPC.cs:6167`).
+    pub sync: [PlayerNetSyncState; 255],
     /// `NPC.oldHomeless` / `oldHomeTileX` / `oldHomeTileY` — the `60`
     /// change-detect tail's previous values (`NPC.cs:91862-91869`). The C#
     /// field initialisers seed them `(false, -1, -1)` (`NPC.cs:6571-6575`).
@@ -100,7 +100,7 @@ impl Default for NpcNetState {
             net_spam: 0,
             net_stream: 0,
             spawn_needs_syncing: false,
-            sync: [PlayerNetSyncState::default(); 256],
+            sync: [PlayerNetSyncState::default(); 255],
             old_home: (false, -1, -1),
         }
     }
@@ -189,7 +189,9 @@ fn send_state(
 ) {
     if let Some(i) = to {
         // NetMessage.cs:1814-1825: targeted — reset the slot's state, send.
-        if players[i as usize].connected {
+        // The sync array is 255 long (`NPC.cs:6167`); client 255 is never
+        // connected, so a targeted 255 never reaches the reset.
+        if (i as usize) < 255 && players[i as usize].connected {
             st.sync[i as usize] = PlayerNetSyncState::default();
             out.push(NpcSend::State { slot, to: Some(i) });
         }
@@ -209,9 +211,11 @@ fn send_state(
         st.net_update = false;
         st.pending_spam_cooldown = false;
         st.pending_full_spam_cooldown = false;
-        st.sync = [PlayerNetSyncState::default(); 256];
+        st.sync = [PlayerNetSyncState::default(); 255];
     }
-    for (i, p) in players.iter().enumerate() {
+    // NetMessage.cs:1732 loops 256 but slot 255 is never connected; the C#
+    // sync array is 255 long (`NPC.cs:6167`), so stop before slot 255.
+    for (i, p) in players.iter().take(255).enumerate() {
         if !p.connected {
             continue; // NetMessage.cs:1734 (ignoreClient is -1 at every site here)
         }
@@ -265,7 +269,8 @@ fn recheck_sections(
     players: &[PlayerView; 256],
     out: &mut Vec<NpcSend>,
 ) {
-    for (i, p) in players.iter().enumerate() {
+    // NPC.cs:91919 loops `array.Length` = 255 (playerNetSyncState[255]).
+    for (i, p) in players.iter().take(255).enumerate() {
         if st.sync[i].skipped_syncs > 0 && p.active && p.section_active {
             send_state(st, view, slot, Some(i as u32), players, out);
         }
@@ -1602,7 +1607,7 @@ mod tests {
         // life <= 0, NetMessage.cs:1826-1827) and clears the carrier's sync
         // state (`NetMessage.cs:1828-1835`), leaving the struck `st` alone.
         assert!(!carrier_st.spawn_needs_syncing);
-        assert_eq!(carrier_st.sync, [PlayerNetSyncState::default(); 256]);
+        assert_eq!(carrier_st.sync, [PlayerNetSyncState::default(); 255]);
         // A live carrier emits no second 23.
         let mut alive_carrier = NpcNetState::default();
         out.clear();

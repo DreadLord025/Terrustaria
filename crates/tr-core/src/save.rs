@@ -1951,6 +1951,10 @@ fn read_flags_v6(r: &mut Reader<'_>, world: &mut World) -> Result<()> {
     ] {
         *field = r.i32()?;
     }
+    // `Main.invasionType` is the only C# source; the port's `invasion_goblins`
+    // mirror must follow it on every load (`.wld` / `.trwld`), not only on the
+    // runtime start/update passes.
+    world.invasion_goblins = world.invasion_type == 1;
     // `WorldFile.cs:2261-2276`: the `.wld` never stores the shield strengths;
     // the load re-arms every **active** tower to `ShieldStrengthTowerMax` and
     // leaves an inactive tower's value untouched (the C# has no `else`

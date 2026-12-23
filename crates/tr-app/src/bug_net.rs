@@ -436,7 +436,7 @@ pub(crate) enum CatchVerdict {
     /// The plain net on lava bait: `Hurt(ByNPC, 1, dir)` then buff 24/300
     /// when the hit lands and the player lives (`Player.cs:45184-45190`).
     /// `hit_dir` is `(npc.Center.X < player.Center.X) ? 1 : -1`; `npc_kind`
-    /// is the `ByNPC` source the shimmer gate (`Player.cs:38764`) reads.
+    /// is the `ByNPC` source the shimmer gate (`Player.cs:39128-39147`) reads.
     LavaHurt { hit_dir: i32, npc_kind: i32 },
     /// `NPC.CatchNPC(i)` (`Player.cs:45195`/`:45200`).
     Catch,

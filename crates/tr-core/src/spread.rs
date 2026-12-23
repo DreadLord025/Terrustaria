@@ -1488,12 +1488,12 @@ pub fn convert_hallow_cell_halves_rng(
         if let Some(new_wall) =
             crate::growth::convert_wall_by_case(wall, 2, y, world.world_surface, None)
         {
-            // `Convert_ActuallyConvertWall` (`:56329-56343`): non-zero, different.
+            // `Convert_ActuallyConvertWall` (`:56883-56897`): non-zero, different.
             if wall != 0 && wall != new_wall {
                 if let Some(t) = world.tile_mut(x, y) {
                     t.wall = new_wall;
                 }
-                crate::framing::reframe_walls_area(world, x, y, 1, true);
+                crate::framing::reframe_walls_area_rng(world, x, y, 1, true, rng);
             }
         }
     }
@@ -1509,7 +1509,7 @@ pub fn convert_hallow_cell_halves_rng(
             if let Some(t) = world.tile_mut(x, y) {
                 t.frame_y = 20 * 22;
             }
-            crate::framing::reframe_tiles_area(world, x, y, 1, true);
+            crate::framing::reframe_tiles_area_rng(world, x, y, 1, true, rng);
         }
     } else {
         // `Main.tileMoss[type] || Conversion.Stone[type]` (`:55220`) — the
@@ -1535,13 +1535,13 @@ pub fn convert_hallow_cell_halves_rng(
             None
         };
         if let Some(new_kind) = new_kind {
-            // `Convert_ActuallyConvertTile` (`:56312-56327`).
+            // `Convert_ActuallyConvertTile` (`:56866-56881`).
             if active && kind != new_kind {
                 try_kill_invalid_tree_above(world, x, y, new_kind, rng);
                 if let Some(t) = world.tile_mut(x, y) {
                     t.kind = new_kind;
                 }
-                crate::framing::reframe_tiles_area(world, x, y, 1, true);
+                crate::framing::reframe_tiles_area_rng(world, x, y, 1, true, rng);
             }
         } else if CONV_THORN.contains(&kind) {
             // `:55248-55255` — the thorn bushes die (the netMode arm is MP).
@@ -1566,7 +1566,7 @@ pub fn convert_hallow_cell_halves_rng(
             if let Some(t) = world.tile_mut(x, y) {
                 t.kind = 0;
             }
-            crate::framing::reframe_tiles_area(world, x, y, 1, true);
+            crate::framing::reframe_tiles_area_rng(world, x, y, 1, true, rng);
         }
     }
 }
@@ -1660,7 +1660,10 @@ fn convert_spray_cell_rng(
             if let Some(t) = world.tile_mut(x, y) {
                 t.wall = new_wall;
             }
-            crate::framing::reframe_walls_area(world, x, y, 1, true);
+            let _ = match rng.as_deref_mut() {
+                Some(r) => crate::framing::reframe_walls_area_rng(world, x, y, 1, true, r),
+                None => crate::framing::reframe_walls_area(world, x, y, 1, true),
+            };
         }
     }
     // The torch arm (`:55933`/`:55979`/`:56047`): the default style set,
@@ -1676,7 +1679,10 @@ fn convert_spray_cell_rng(
             if let Some(t) = world.tile_mut(x, y) {
                 t.frame_y = style * 22;
             }
-            crate::framing::reframe_tiles_area(world, x, y, 1, true);
+            let _ = match rng.as_deref_mut() {
+                Some(r) => crate::framing::reframe_tiles_area_rng(world, x, y, 1, true, r),
+                None => crate::framing::reframe_tiles_area(world, x, y, 1, true),
+            };
         }
         return;
     }
@@ -1778,7 +1784,10 @@ fn convert_spray_cell_rng(
             if let Some(t) = world.tile_mut(x, y) {
                 t.kind = new_kind;
             }
-            crate::framing::reframe_tiles_area(world, x, y, 1, true);
+            let _ = match rng.as_deref_mut() {
+                Some(r) => crate::framing::reframe_tiles_area_rng(world, x, y, 1, true, r),
+                None => crate::framing::reframe_tiles_area(world, x, y, 1, true),
+            };
         }
     } else if CONV_THORN.contains(&kind) && kind != 69 {
         // `:55954-55961`/`:55991-55998`/`:56072-56079` — the thorn kill
@@ -1880,7 +1889,7 @@ fn convert_chlorophyte_cell_rng(
             if let Some(t) = world.tile_mut(x, y) {
                 t.kind = 211;
             }
-            crate::framing::reframe_tiles_area(world, x, y, 1, true);
+            crate::framing::reframe_tiles_area_rng(world, x, y, 1, true, rng);
         }
         return;
     }
@@ -1904,7 +1913,7 @@ fn convert_chlorophyte_cell_rng(
             if let Some(t) = world.tile_mut(x, y) {
                 t.kind = new_kind;
             }
-            crate::framing::reframe_tiles_area(world, x, y, 1, true);
+            crate::framing::reframe_tiles_area_rng(world, x, y, 1, true, rng);
         }
     } else if matches!(kind, 24 | 32 | 201 | 205 | 352 | 636) {
         // `:56261-56272` / `:56304-56315` — the thorn/evil kinds die (the
@@ -2142,7 +2151,7 @@ pub fn convert_biome_cell_rng(
             if let Some(t) = world.tile_mut(x, y) {
                 t.wall = new_wall;
             }
-            crate::framing::reframe_walls_area(world, x, y, 1, true);
+            crate::framing::reframe_walls_area_rng(world, x, y, 1, true, rng);
         }
     }
     // `:56567-56569` etc. — the tiles-off break skips the whole tile half.
@@ -2168,7 +2177,7 @@ pub fn convert_biome_cell_rng(
             if let Some(t) = world.tile_mut(x, y) {
                 t.frame_y = style * 22;
             }
-            crate::framing::reframe_tiles_area(world, x, y, 1, true);
+            crate::framing::reframe_tiles_area_rng(world, x, y, 1, true, rng);
         }
         return;
     }
@@ -2356,7 +2365,7 @@ fn actually_convert_tile_rng(
         if let Some(t) = world.tile_mut(x, y) {
             t.kind = new_kind;
         }
-        crate::framing::reframe_tiles_area(world, x, y, 1, true);
+        crate::framing::reframe_tiles_area_rng(world, x, y, 1, true, rng);
     }
 }
 

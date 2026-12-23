@@ -13,8 +13,8 @@
 use crate::registry::DamageClass;
 
 /// One item's effective defaults — what `Item.SetDefaults(type)` leaves on a
-/// fresh `Item` (`Item.cs:48663-48926`: the `ResetStats` stock (`:48944-49051`),
-/// the case body, then the dispatcher epilogue `:48713-48925`).
+/// fresh `Item` (`Item.cs:40853-41116`: the `ResetStats` stock (`:41134-41241`),
+/// the case body, then the dispatcher epilogue `:40903-41116`).
 #[allow(dead_code)] // the data table is intentionally wider than today's readers
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ItemDef {
@@ -29,70 +29,70 @@ pub struct ItemDef {
     /// field is only the fallback when that lookup misses. The raw identifier
     /// lives in [`NAMES`]/`ID/ItemID.cs`.
     pub name: &'static str,
-    /// `Item.maxStack` (`Item.cs:49017`, `CommonMaxStack = 9999`).
+    /// `Item.maxStack` (`Item.cs:156`, stock `CommonMaxStack`: `:82`/`:41207`).
     pub max_stack: u32,
-    /// `Item.createTile` (`Item.cs:49009`, stock −1); `Some(tile id)` when the item places one.
+    /// `Item.createTile` (`Item.cs:166`, stock −1: `:41199`); `Some(tile id)` when the item places one.
     pub tile: Option<u16>,
-    /// `Item.placeStyle` (`Item.cs:48979`, stock 0).
+    /// `Item.placeStyle` (`Item.cs:170`, stock 0: `:41169`).
     pub place_style: i32,
-    /// `Item.createWall` (`Item.cs:49010`, stock −1).
+    /// `Item.createWall` (`Item.cs:168`, stock −1: `:41200`).
     pub wall: Option<u16>,
-    /// `Item.shoot` (`Item.cs:49021`, stock 0): the vanilla projectile id fired.
+    /// `Item.shoot` (`Item.cs:242`, stock 0: `:41211`): the vanilla projectile id fired.
     pub projectile: Option<u16>,
-    /// `Item.damage` (`Item.cs:49011`, stock −1).
+    /// `Item.damage` (`Item.cs:172`, stock −1: `:41201`).
     pub damage: i32,
-    /// `Item.rare` (`Item.cs:49019`, stock 0).
+    /// `Item.rare` (`Item.cs:240`, stock 0: `:41209`).
     pub rare: i32,
-    /// `Item.useTime` (`Item.cs:49028`, stock 100).
+    /// `Item.useTime` (`Item.cs:152`, stock 100: `:41218`).
     pub use_time: u8,
-    /// `Item.useAnimation` (`Item.cs:49029`, stock 100).
+    /// `Item.useAnimation` (`Item.cs:150`, stock 100: `:41219`).
     pub use_animation: u8,
-    /// `Item.useStyle` (`Item.cs:49026`, stock 0).
+    /// `Item.useStyle` (`Item.cs:144`, stock 0: `:41216`).
     pub use_style: u8,
-    /// `Item.holdStyle` (`Item.cs:49015`, stock 0; 1 = torch-style hold).
+    /// `Item.holdStyle` (`Item.cs:142`, stock 0: `:41205`; 1 = torch-style hold).
     pub hold_style: u8,
-    /// `Item.autoReuse` (`Item.cs:48997`, stock false).
+    /// `Item.autoReuse` (`Item.cs:184`, stock false: `:41187`).
     pub auto_reuse: bool,
-    /// `Item.headSlot` (`Item.cs:49003`, stock −1 = none).
+    /// `Item.headSlot` (`Item.cs:202`, stock −1 = none: `:41193`).
     pub head_slot: i16,
-    /// `Item.bodySlot` (`Item.cs:49001`, stock −1).
+    /// `Item.bodySlot` (`Item.cs:204`, stock −1: `:41191`).
     pub body_slot: i16,
-    /// `Item.legSlot` (`Item.cs:49002`, stock −1).
+    /// `Item.legSlot` (`Item.cs:206`, stock −1: `:41192`).
     pub leg_slot: i16,
-    /// `Item.defense` (`Item.cs:49012`, stock 0).
+    /// `Item.defense` (`Item.cs:200`, stock 0: `:41202`).
     pub defense: u8,
-    /// `Item.lifeRegen` (`Item.cs:41182`, stock 0): the extra life-per-second
+    /// `Item.lifeRegen` (`Item.cs:252`, stock 0: `:41182`): the extra life-per-second
     /// row the worn item carries (the Band of Regeneration's 2, the charm
     /// line's larger values) — `Player.UpdateLifeRegen`'s `lifeRegen` input.
     pub life_regen: i32,
     /// Derived from the `melee`/`ranged`/`magic`/`summon`/`thrown` flags
     /// (first of `Melee, Ranged, Magic, Summon, Thrown`; `None` when classless).
     pub class: DamageClass,
-    /// `Item.crit` (`Item.cs:48969`, stock 0).
+    /// `Item.crit` (`Item.cs:296`, stock 0: `:41159`).
     pub crit: i32,
-    /// `Item.value` in copper (`Item.cs:49030`, stock 0; `sellPrice` is ×5, `Item.cs:49422-49425`).
+    /// `Item.value` in copper (`Item.cs:264`, stock 0: `:41220`; `sellPrice` is ×5, `Item.cs:41613-41616`).
     pub value: i32,
-    /// `Item.knockBack` (`Item.cs:49016`, stock 0).
+    /// `Item.knockBack` (`Item.cs:174`, stock 0: `:41206`).
     pub knock_back: f32,
-    /// `Item.mana` (`Item.cs:48987`, stock 0).
+    /// `Item.mana` (`Item.cs:258`, stock 0: `:41177`).
     pub mana: i32,
-    /// `Item.useAmmo` (`Item.cs:48996`, stock `AmmoID.None` = 0).
+    /// `Item.useAmmo` (`Item.cs:250`, stock `AmmoID.None` = 0: `:41186`).
     pub use_ammo: i32,
-    /// `Item.ammo` (`Item.cs:48995`, stock `AmmoID.None` = 0).
+    /// `Item.ammo` (`Item.cs:246`, stock `AmmoID.None` = 0: `:41185`).
     pub ammo: i32,
-    /// `Item.channel` (`Item.cs:48988`, stock false).
+    /// `Item.channel` (`Item.cs:146`, stock false: `:41178`).
     pub channel: bool,
-    /// `Item.reuseDelay` (`Item.cs:48974`, stock 0).
+    /// `Item.reuseDelay` (`Item.cs:314`, stock 0: `:41164`).
     pub reuse_delay: i32,
-    /// `Item.consumable` (`Item.cs:49007`, stock false).
+    /// `Item.consumable` (`Item.cs:182`, stock false: `:41197`).
     pub consumable: bool,
-    /// `Item.useTurn` (`Item.cs:49031`, stock false).
+    /// `Item.useTurn` (`Item.cs:186`, stock false: `:41221`).
     pub use_turn: bool,
-    /// `Item.buffType` (`Item.cs:48981`, stock 0).
+    /// `Item.buffType` (`Item.cs:276`, stock 0: `:41171`).
     pub buff_type: i32,
-    /// `Item.buffTime` (`Item.cs:48980`, stock 0).
+    /// `Item.buffTime` (`Item.cs:278`, stock 0: `:41170`).
     pub buff_time: i32,
-    /// `Item.shootSpeed` (`Item.cs:48993`, stock 0).
+    /// `Item.shootSpeed` (`Item.cs:244`, stock 0: `:41183`).
     pub shoot_speed: f32,
     /// Port-local legacy 1.4.5.8 item size (`Item.width` in that source); the
     /// 1.4.6.2 `Item` has no `width`/`height` members (zero `width =` writes in
@@ -105,174 +105,174 @@ pub struct ItemDef {
     pub width: i32,
     /// Legacy 1.4.5.8 item height — as `width`.
     pub height: i32,
-    /// `Item.material` (`Item.cs:48684` reads `ItemID.Sets.IsAMaterial`; the
-    /// static set is empty, `ItemID.cs:487` — the value is runtime-filled from
+    /// `Item.material` (`Item.cs:40874` reads `ItemID.Sets.IsAMaterial`; the
+    /// static set is empty, `ItemID.cs:240` — the value is runtime-filled from
     /// the recipe database and derived generator-side, `Recipe.cs:15205-15239`).
     pub material: bool,
-    /// `Item.potion` (`Item.cs:49004`, stock false).
+    /// `Item.potion` (`Item.cs:180`, stock false: `:41194`).
     pub potion: bool,
-    /// `Item.healLife` (`Item.cs:49014`, stock 0).
+    /// `Item.healLife` (`Item.cs:176`, stock 0: `:41204`).
     pub heal_life: i32,
-    /// `Item.healMana` (`Item.cs:49000`, stock 0).
+    /// `Item.healMana` (`Item.cs:178`, stock 0: `:41190`).
     pub heal_mana: i32,
-    /// `Item.scale` (`Item.cs:49020`, stock 1).
+    /// `Item.scale` (`Item.cs:194`, stock 1: `:41210`).
     pub scale: f32,
-    /// `Item.stack` (`Item.cs:49022`, stock 1; 0 for id 0 / air).
+    /// `Item.stack` (`Item.cs:154`, stock 1: `:41212`; 0 for id 0 / air: `:40875-40878`).
     pub stack: u32,
-    /// `Item.bait` (`Item.cs:48960`, stock 0; drives the epilogue rare ladder).
+    /// `Item.bait` (`Item.cs:122`, stock 0: `:41150`; drives the epilogue rare ladder).
     pub bait: u16,
-    /// `Item.tileBoost` (`Item.cs:49027`, stock 0) — the tool range bonus
+    /// `Item.tileBoost` (`Item.cs:164`, stock 0: `:41215`) — the tool range bonus
     /// the tooltip prints through `Lang.tip[54]` (`Main.cs:20865-20875`).
     pub tile_boost: i32,
-    /// `Item.pick` — pickaxe power (`Item.cs:49018`, stock 0).
+    /// `Item.pick` — pickaxe power (`Item.cs:158`, stock 0: `:41208`).
     pub pick: u16,
-    /// `Item.axe` — axe power (`Item.cs:48999`, stock 0).
+    /// `Item.axe` — axe power (`Item.cs:160`, stock 0: `:41189`).
     pub axe: u16,
-    /// `Item.hammer` — hammer power (`Item.cs:49013`, stock 0).
+    /// `Item.hammer` — hammer power (`Item.cs:162`, stock 0: `:41203`).
     pub hammer: u16,
-    /// `Item.accessory` (`Item.cs:48998`, stock false).
+    /// `Item.accessory` (`Item.cs:148`, stock false: `:41188`).
     pub accessory: bool,
-    /// `Item.melee` (`Item.cs:48975`, stock false): the melee damage class.
+    /// `Item.melee` (`Item.cs:304`, stock false: `:41165`): the melee damage class.
     pub melee: bool,
-    /// `Item.ranged` (`Item.cs:48977`, stock false).
+    /// `Item.ranged` (`Item.cs:308`, stock false: `:41167`).
     pub ranged: bool,
-    /// `Item.magic` (`Item.cs:48976`, stock false).
+    /// `Item.magic` (`Item.cs:306`, stock false: `:41166`).
     pub magic: bool,
-    /// `Item.summon` (`Item.cs:48978`, stock false).
+    /// `Item.summon` (`Item.cs:310`, stock false: `:41168`).
     pub summon: bool,
     /// Port-local legacy fifth damage-class slot: always `false` — the
     /// 1.4.6.2 `Item` has no `thrown` member (no `ResetStats` write, and
     /// `rg thrown Item.cs` is empty), so nothing can set it (a09-I01-6).
     pub thrown: bool,
-    /// `Item.vanity` (`Item.cs:48986`, stock false) — the vanity-armour flag.
+    /// `Item.vanity` (`Item.cs:270`, stock false: `:41176`) — the vanity-armour flag.
     pub vanity: bool,
-    /// `Item.mech` (`Item.cs:48972`, stock false) — wiring-mechanism flag.
+    /// `Item.mech` (`Item.cs:108`, stock false: `:41162`) — wiring-mechanism flag.
     pub mech: bool,
-    /// `Item.questItem` (`Item.cs:48958`, stock false) — the Angler quest flag.
+    /// `Item.questItem` (`Item.cs:94`, stock false: `:41148`) — the Angler quest flag.
     pub quest_item: bool,
-    /// `Item.makeNPC` (`Item.cs:48962`, stock 0) — the critter npc id.
+    /// `Item.makeNPC` (`Item.cs:124`, stock 0: `:41152`) — the critter npc id.
     pub make_npc: i32,
-    /// `Item.fishingPole` (`Item.cs:48959`, stock 0) — the fishing power.
+    /// `Item.fishingPole` (`Item.cs:120`, stock 0: `:41149`) — the fishing power.
     pub fishing_pole: i32,
-    /// `Item.hairDye` (`Item.cs:48961`, stock −1): `>= 0` = hair-dye shader id.
+    /// `Item.hairDye` (`Item.cs:132`, stock −1: `:41151`): `>= 0` = hair-dye shader id.
     pub hair_dye: i32,
-    /// `Item.dye` (`Item.cs:48963`, stock 0): `> 0` = dye shader id.
+    /// `Item.dye` (`Item.cs:118`, stock 0: `:41153`): `> 0` = dye shader id.
     pub dye: i32,
-    /// `Item.mountType` (`Item.cs:48982`, stock −1).
+    /// `Item.mountType` (`Item.cs:280`, stock −1: `:41172`).
     pub mount_type: i32,
-    /// `Item.paint` (`Item.cs:48964`, stock 0) — the paint id.
+    /// `Item.paint` (`Item.cs:134`, stock 0: `:41154`) — the paint id.
     pub paint: i32,
-    /// `Item.paintCoating` (`Item.cs:48965`, stock 0).
+    /// `Item.paintCoating` (`Item.cs:136`, stock 0: `:41155`).
     pub paint_coating: i32,
-    /// `Item.glowMask` (`Item.cs:195`, stock −1 — `ResetStats` `:49006`):
+    /// `Item.glowMask` (`Item.cs:192`, stock −1 — `ResetStats` `:41196`):
     /// the `TextureAssets.GlowMask` sheet the world-item draw overlays
     /// (`Main.cs:38636`/`:38772-38775`); −1 = none (W4-g35).
     pub glow_mask: i16,
-    /// `Item.UseSound` (`Item.cs:199`, a `LegacySoundStyle`): the index into
+    /// `Item.UseSound` (`Item.cs:196`, a `LegacySoundStyle`): the index into
     /// [`crate::soundid::SOUND_STYLES`] (`SoundID.cs`'s static ctor order),
-    /// `None` = the C# `null` (stock `ResetStats`, `Item.cs:49027`). The
+    /// `None` = the C# `null` (stock `ResetStats`, `Item.cs:41217`). The
     /// item-use wave plays it through `Player.ItemCheck_StartActualUse`
     /// (`Player.cs:51681-51698`).
     pub use_sound: Option<u16>,
-    /// `Item.useSoundPitch` (`Item.cs:201`, stock 0f — `ResetStats`
-    /// `:48946`): the pitch offset `PlaySound(sItem.UseSound, base.Center,
+    /// `Item.useSoundPitch` (`Item.cs:198`, stock 0f — `ResetStats`
+    /// `:41136`): the pitch offset `PlaySound(sItem.UseSound, base.Center,
     /// sItem.useSoundPitch)` passes (`Player.cs:51696`).
     pub use_sound_pitch: f32,
-    /// `Item.expert` (`Item.cs:131`, stock false — `ResetStats` `:48955`):
+    /// `Item.expert` (`Item.cs:128`, stock false — `ResetStats` `:41145`):
     /// the expert-exclusive flag — the tooltip's `GameUI.Expert` row
     /// (`Main.cs:21022-21026`) and the −12 disco name colour (`:20329-20332`).
     pub expert: bool,
-    /// `Item.hasVanityEffects` (`Item.cs:321`, stock false — `ResetStats`
-    /// `:48951`): the info-accessory / music-box / golf-ball flag the social
+    /// `Item.hasVanityEffects` (`Item.cs:318`, stock false — `ResetStats`
+    /// `:41141`): the info-accessory / music-box / golf-ball flag the social
     /// row's gate excludes (`Main.cs:20664`).
     pub has_vanity_effects: bool,
-    /// `Item.tileWand` (`Item.cs:113`, stock −1 — `ResetStats` `:48966`):
+    /// `Item.tileWand` (`Item.cs:110`, stock −1 — `ResetStats` `:41156`):
     /// the ammo item the wand consumes; `> 0` prints `Lang.tip[52]` +
     /// its name (`Main.cs:20828-20832`).
     pub tile_wand: i32,
-    /// `Item.notAmmo` (`Item.cs:251`, stock false — `ResetStats` `:48967`):
+    /// `Item.notAmmo` (`Item.cs:248`, stock false — `ResetStats` `:41157`):
     /// the acorn/coin "uses ammo but is no ammo" flag — the damage row's
     /// gate (`Main.cs:20669`) and the ammo row's exclusion (`:20927`).
     pub not_ammo: bool,
-    /// `Item.chlorophyteExtractinatorConsumable` (`Item.cs:295`, stock
-    /// false — `ResetStats` `:49008`): the extractinator-only consumable
+    /// `Item.chlorophyteExtractinatorConsumable` (`Item.cs:292`, stock
+    /// false — `ResetStats` `:41198`): the extractinator-only consumable
     /// the plain "Consumable" row excludes (`Main.cs:20932`).
     pub extractinator_consumable: bool,
 
     // --- G3: the provisioned behaviour / equipment columns -----------------
-    /// `Item.noMelee` (`Item.cs:265`, stock false — `ResetStats` `:48990`):
+    /// `Item.noMelee` (`Item.cs:262`, stock false — `ResetStats` `:41180`):
     /// the contact-hit / melee-dust gate (`Player.cs:43648`, `:44918`).
     pub no_melee: bool,
-    /// `Item.noUseGraphic` (`Item.cs:263`, stock false — `ResetStats` `:48991`):
+    /// `Item.noUseGraphic` (`Item.cs:260`, stock false — `ResetStats` `:41181`):
     /// the held-item draw suppression (`PlayerDrawLayers.cs:3089`).
     pub no_use_graphic: bool,
-    /// `Item.noWet` (`Item.cs:277`, stock false — `ResetStats` `:48985`):
+    /// `Item.noWet` (`Item.cs:274`, stock false — `ResetStats` `:41175`):
     /// the torch pose/draw gate while the player is wet (`Player.cs:36455`).
     pub no_wet: bool,
-    /// `Item.shootsEveryUse` (`Item.cs:293`, stock false — `ResetStats`
-    /// `:49048`): fire the projectile on the first animation frame
+    /// `Item.shootsEveryUse` (`Item.cs:290`, stock false — `ResetStats`
+    /// `:41238`): fire the projectile on the first animation frame
     /// (`Player.cs:43560-43563`).
     pub shoots_every_use: bool,
-    /// `Item.flame` (`Item.cs:109`, stock false — `ResetStats` `:48973`):
+    /// `Item.flame` (`Item.cs:106`, stock false — `ResetStats` `:41163`):
     /// the torch light / flame draw flag.
     pub flame: bool,
-    /// `Item.sentry` (`Item.cs:315`, stock false — `ResetStats` `:48950`):
+    /// `Item.sentry` (`Item.cs:312`, stock false — `ResetStats` `:41140`):
     /// the sentry-slot classification.
     pub sentry: bool,
-    /// `Item.DD2Summon` (`Item.cs:297`, stock false — `ResetStats` `:48952`):
+    /// `Item.DD2Summon` (`Item.cs:294`, stock false — `ResetStats` `:41142`):
     /// the DD2 summon (minion-slot) flag.
     pub dd2_summon: bool,
-    /// `Item.cartTrack` (`Item.cs:285`, stock false — `ResetStats` `:48983`):
+    /// `Item.cartTrack` (`Item.cs:282`, stock false — `ResetStats` `:41173`):
     /// the minecart-track placement flag.
     pub cart_track: bool,
-    /// `Item.expertOnly` (`Item.cs:129`, stock false — `ResetStats` `:48957`):
+    /// `Item.expertOnly` (`Item.cs:126`, stock false — `ResetStats` `:41147`):
     /// the expert-exclusive shop gate.
     pub expert_only: bool,
-    /// `Item.isAShopItem` (`Item.cs:133`, stock false — `ResetStats` `:48956`):
+    /// `Item.isAShopItem` (`Item.cs:130`, stock false — `ResetStats` `:41146`):
     /// the shop-stock flag.
     pub is_a_shop_item: bool,
-    /// `Item.buy` (`Item.cs:269`, stock false — `ResetStats` `:49032`):
+    /// `Item.buy` (`Item.cs:266`, stock false — `ResetStats` `:41222`):
     /// the "can be bought" shop flag.
     pub buy: bool,
-    /// `Item.alpha` (`Item.cs:193`, stock 0 — `ResetStats` `:48994`): the
+    /// `Item.alpha` (`Item.cs:190`, stock 0 — `ResetStats` `:41184`): the
     /// held/world draw alpha (0 = opaque).
     pub alpha: i32,
-    /// `Item.voiceSlot` (`Item.cs:235`, stock 0 — `ResetStats` `:49045`): the
+    /// `Item.voiceSlot` (`Item.cs:232`, stock 0 — `ResetStats` `:41235`): the
     /// voice-override accessory slot.
     pub voice_slot: i16,
-    /// `Item.bonusTagDamage` (`Item.cs:303`, stock 0 — `ResetStats` `:48970`):
+    /// `Item.bonusTagDamage` (`Item.cs:300`, stock 0 — `ResetStats` `:41160`):
     /// the critter-tag bonus damage.
     pub bonus_tag_damage: i32,
-    /// `Item.armorPenetration` (`Item.cs:301`, stock 0 — `ResetStats` `:48971`).
+    /// `Item.armorPenetration` (`Item.cs:298`, stock 0 — `ResetStats` `:41161`).
     pub armor_penetration: i32,
-    /// `Item.manaIncrease` (`Item.cs:257`, stock 0 — `ResetStats` `:48989`).
+    /// `Item.manaIncrease` (`Item.cs:254`, stock 0 — `ResetStats` `:41179`).
     pub mana_increase: i32,
-    /// `Item.stringColor` (`Item.cs:237`, int field default 0 — not reset by
+    /// `Item.stringColor` (`Item.cs:234`, int field default 0 — not reset by
     /// `ResetStats`): the fishing-line colour.
     pub string_color: i32,
-    /// `Item.handOnSlot` (`Item.cs:211`, stock −1 — `ResetStats` `:49033`).
+    /// `Item.handOnSlot` (`Item.cs:208`, stock −1 — `ResetStats` `:41223`).
     pub hand_on_slot: i16,
-    /// `Item.handOffSlot` (`Item.cs:213`, stock −1 — `ResetStats` `:49034`).
+    /// `Item.handOffSlot` (`Item.cs:210`, stock −1 — `ResetStats` `:41224`).
     pub hand_off_slot: i16,
-    /// `Item.backSlot` (`Item.cs:215`, stock −1 — `ResetStats` `:49035`).
+    /// `Item.backSlot` (`Item.cs:212`, stock −1 — `ResetStats` `:41225`).
     pub back_slot: i16,
-    /// `Item.frontSlot` (`Item.cs:217`, stock −1 — `ResetStats` `:49036`).
+    /// `Item.frontSlot` (`Item.cs:214`, stock −1 — `ResetStats` `:41226`).
     pub front_slot: i16,
-    /// `Item.shoeSlot` (`Item.cs:219`, stock −1 — `ResetStats` `:49037`).
+    /// `Item.shoeSlot` (`Item.cs:216`, stock −1 — `ResetStats` `:41227`).
     pub shoe_slot: i16,
-    /// `Item.waistSlot` (`Item.cs:221`, stock −1 — `ResetStats` `:49038`).
+    /// `Item.waistSlot` (`Item.cs:218`, stock −1 — `ResetStats` `:41228`).
     pub waist_slot: i16,
-    /// `Item.wingSlot` (`Item.cs:223`, stock −1 — `ResetStats` `:49039`).
+    /// `Item.wingSlot` (`Item.cs:220`, stock −1 — `ResetStats` `:41229`).
     pub wing_slot: i16,
-    /// `Item.shieldSlot` (`Item.cs:225`, stock −1 — `ResetStats` `:49040`).
+    /// `Item.shieldSlot` (`Item.cs:222`, stock −1 — `ResetStats` `:41230`).
     pub shield_slot: i16,
-    /// `Item.neckSlot` (`Item.cs:227`, stock −1 — `ResetStats` `:49041`).
+    /// `Item.neckSlot` (`Item.cs:224`, stock −1 — `ResetStats` `:41231`).
     pub neck_slot: i16,
-    /// `Item.faceSlot` (`Item.cs:229`, stock −1 — `ResetStats` `:49042`).
+    /// `Item.faceSlot` (`Item.cs:226`, stock −1 — `ResetStats` `:41232`).
     pub face_slot: i16,
-    /// `Item.balloonSlot` (`Item.cs:231`, stock −1 — `ResetStats` `:49043`).
+    /// `Item.balloonSlot` (`Item.cs:228`, stock −1 — `ResetStats` `:41233`).
     pub balloon_slot: i16,
-    /// `Item.beardSlot` (`Item.cs:233`, stock −1 — `ResetStats` `:49044`).
+    /// `Item.beardSlot` (`Item.cs:230`, stock −1 — `ResetStats` `:41234`).
     pub beard_slot: i16,
 }
 

@@ -20,6 +20,7 @@ $repo = Split-Path -Parent $PSScriptRoot
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $cargoArgs = @($args)
+$runDebugPass = $false
 if ($cargoArgs.Count -eq 0) {
     $cargoArgs = @(
         'nextest', 'run',
@@ -27,11 +28,18 @@ if ($cargoArgs.Count -eq 0) {
         '--no-fail-fast',
         '--test-threads', '4'
     )
+    # The `debug_panel` tests sit in the `debug`-feature-gated module, so the
+    # featureless workspace run above never compiles them: run them too.
+    $runDebugPass = $true
 }
 
 Push-Location $repo
 try {
     & cargo @cargoArgs
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if ($runDebugPass) {
+        & cargo nextest run -p tr-app --features debug --no-fail-fast --test-threads 4
+    }
     exit $LASTEXITCODE
 }
 finally {

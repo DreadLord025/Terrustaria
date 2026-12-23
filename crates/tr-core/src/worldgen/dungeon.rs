@@ -21,7 +21,7 @@
 //! snow/desert/hallow/crimson) live in `dungeon_styles.rs` (W4-c32, unwired
 //! data tables + lookups).
 //!
-//! The pass replaces the shape-level `pass_dungeon` corridor approximation:
+//! The pass replaces the retired shape-level corridor approximation:
 //! it keeps the entrance tower, the shaft and the reach-to-rock-layer
 //! contract the earlier pass established and adds the crawler walk with
 //! the vanilla bounds.
