@@ -138,10 +138,10 @@ impl DustRng for GateRand<'_> {
 }
 
 /// The spelunker pre-entry arm's FAMILY gate — the orb-family slice of
-/// `Main.IsTileSpelunkable` (`Main.cs:21783-21798`): the `tileSpelunker`
-/// bitset carries 12 (`Main.cs:9424`) and 639 (`:9651`) but NOT 31/696
+/// `Main.IsTileSpelunkable` (`Main.cs:22202-22217`): the `tileSpelunker`
+/// bitset carries 12 (`Main.cs:9710`) and 639 (`:9937`) but NOT 31/696
 /// (the orbs themselves are not treasure-highlighted), and the 185/186
-/// frame exceptions (`:21789-21796`) are outside the family.
+/// frame exceptions (`:22208-22215`) are outside the family.
 ///
 /// SUPERSEDED / TEST-ONLY: the `draw_tiles` pass now uses the canonical
 /// full-set `tr_render::animated_tiles::is_tile_spelunkable` (c1-tile-glow
@@ -152,11 +152,11 @@ pub(crate) fn spelunker_family(kind: u16) -> bool {
     matches!(kind, 12 | 639)
 }
 
-/// The spelunker light lift (`TileDrawing.cs:922-929`): the buff-active
+/// The spelunker light lift (`TileDrawing.cs:928-937`): the buff-active
 /// cell's `tileLight.R` floors at 200 and `.G` at 170 — `.B` is NOT
 /// touched (the C# has no B clause, unlike the dangerSense arm's 50).
 /// Runs BEFORE the emit battery and the actuation ghost (`GetFinalLight`
-/// `:4380` applies `actColor` AFTER the lift), on the RAW cell light.
+/// `:4394-4420` applies `actColor` AFTER the lift), on the RAW cell light.
 /// The port's f32 light is the byte/255 scale; values already above the
 /// floor pass through unchanged (the C# `<` compare).
 // c20886: `draw_tiles` now feeds the brightness-applied bytes to the shared
@@ -170,13 +170,13 @@ pub(crate) fn spelunker_light_lift(light: [f32; 3]) -> [f32; 3] {
     ]
 }
 
-/// The spelunker sparkle (`TileDrawing.cs:930-936`), the family slice:
+/// The spelunker sparkle (`TileDrawing.cs:938-944`), the family slice:
 /// `_isActiveAndNotPaused && _rand.Next(60) == 0` → dust 204 at the cell,
 /// alpha 150, scale 0.3, then `fadeIn = 1`, `velocity *= 0.1`,
-/// `noLight = true`. NO `noGravity` (the dangerSense arm `:917` sets it;
+/// `noLight = true`. NO `noGravity` (the dangerSense arm `:925` sets it;
 /// this one does not). The `Next(60)` rides `TileDrawing._rand` and is
 /// drawn once per spelunkable cell per frame while the buff stands —
-/// OUTSIDE the `:965` emit entry gate (the arm precedes it in
+/// OUTSIDE the `:974` emit entry gate (the arm precedes it in
 /// `DrawSingleTile`), so a paused frame draws nothing but an unpaused
 /// miss still consumes the draw. The caller gates on
 /// `findTreasure && is_tile_spelunkable(kind, frame_x, frame_y)` BEFORE
@@ -197,11 +197,11 @@ pub(crate) fn spelunker_dust(
     i: i32,
     j: i32,
 ) -> bool {
-    // `:930` — the gate draws exactly once per admitted cell.
+    // `:938` — the gate draws exactly once per admitted cell.
     if rand.next_max(60) != 0 {
         return false;
     }
-    // `:932-935` — dust 204, alpha 150, scale 0.3, then the three tweaks.
+    // `:940-943` — dust 204, alpha 150, scale 0.3, then the three tweaks.
     let pos = Vec2::new((i * 16) as f32, (j * 16) as f32);
     let n = dust.new_dust(
         main_rand, ctx, world, pos, 16, 16, 204, 0.0, 0.0, 150, Color::default(), 0.3,
@@ -215,11 +215,11 @@ pub(crate) fn spelunker_dust(
 
 /// The break-stage bit shared by all three sites: `Some(true)` = the
 /// crimson heart half (`frameX >= 36`), `Some(false)` = the shadow orb
-/// half, `None` = not the orb family. `TileDrawing.cs:7337`,
-/// `TileLightScanner.cs:2969`, `WorldGen.cs:68968`; the sheet layout is
-/// `AddShadowOrb`'s `num += 36` (`WorldGen.cs:32111-32115`). The replica
+/// half, `None` = not the orb family. `TileDrawing.cs:7480`,
+/// `TileLightScanner.cs:2989`, `WorldGen.cs:69714`; the sheet layout is
+/// `AddShadowOrb`'s `num += 36` (`WorldGen.cs:32405-32426`). The replica
 /// 696 shares the 31 sheet (`Main.tileFrame[696] = Main.tileFrame[31]`,
-/// `Main.cs:18588`). The altar pair 26/695 uses the SAME shape with a
+/// `Main.cs:18868`). The altar pair 26/695 uses the SAME shape with a
 /// `>= 54` threshold — that is the g86 lane, NOT this one.
 pub(crate) fn orb_break_stage(kind: u16, frame_x: i16) -> Option<bool> {
     match kind {
@@ -278,7 +278,7 @@ pub(crate) fn orb_ambient_dust(
 /// (`TileDrawing.cs:7556-7575` gate + `:7655-7662` colours + `:7671-7672`
 /// spawn). `light` is the cell's `tileLight` BYTES (the C# compares
 /// `<= 20` per channel). Both kinds carry `Main.tileShine = 300`
-/// (`Main.cs:7518` / `:9652`); 665's colour row is dead (see the module
+/// (`Main.cs:7804` / `:9938`); 665's colour row is dead (see the module
 /// doc census pin) and every other kind is out of this slice.
 ///
 /// Draw order: the dark-light early return draws NOTHING (`:7558-7561`);
@@ -327,12 +327,12 @@ pub(crate) fn orb_shine_sparkle(
     true
 }
 
-/// `KillTile_MakeTileDust`'s orb stage arm (`WorldGen.cs:68966-68969`,
+/// `KillTile_MakeTileDust`'s orb stage arm (`WorldGen.cs:69712-69715`,
 /// the 31/696 half — the shared type-25 ebonstone clause is d54's):
 /// heart stage → dust 5 with NO RNG draw; orb stage → one
-/// `genRand.Next(2)` (`Main.rand`, `WorldGen.cs:4445`), non-zero → 1,
-/// zero → 14. No earlier/later arm in the `:66687-69169` table rewrites
-/// 31/696 (census: the only mentions are `:68966`/`:68968`).
+/// `genRand.Next(2)` (`Main.rand`, `WorldGen.cs:4349`), non-zero → 1,
+/// zero → 14. No earlier/later arm in the `:67327-69922` table rewrites
+/// 31/696 (census: the only mentions are `:69712`/`:69714`).
 pub(crate) fn orb_break_dust_type(
     kind: u16,
     frame_x: i16,
@@ -349,11 +349,11 @@ pub(crate) fn orb_break_dust_type(
 }
 
 /// The hammer-break dust burst: `KillTile`'s loop
-/// (`WorldGen.cs:63699-63703`) over `KillTile_GetTileDustAmount`'s
-/// default arm (`:66601-66606` — fail 3, break 10; 31/696 have no special
+/// (`WorldGen.cs:64328-64332`) over `KillTile_GetTileDustAmount`'s
+/// default arm (`:67239-67244` — fail 3, break 10; 31/696 have no special
 /// count row), each iteration the stage type above then the PLAIN
-/// `Dust.NewDust(pos, 16, 16, num)` tail (`:69166` — alpha 0, scale 1,
-/// default colour; none of the `:69085-69165` special arms match the
+/// `Dust.NewDust(pos, 16, 16, num)` tail (`:69922` — alpha 0, scale 1,
+/// default colour; none of the `:69840-69921` special arms match the
 /// family). Every draw rides `Main.rand` in C# order: per dust the
 /// stage `Next(2)` (orb only) THEN the `NewDust` internals. Returns the
 /// dust count spawned (0 for non-family kinds).
@@ -432,7 +432,7 @@ mod tests {
 
     #[test]
     fn stage_bit_is_the_36px_sheet_half() {
-        // WorldGen.cs:32111-32115 (+36 crimson), TileDrawing.cs:7337.
+        // WorldGen.cs:32405-32426 (+36 crimson at :32424), TileDrawing.cs:7480.
         assert_eq!(orb_break_stage(31, 0), Some(false));
         assert_eq!(orb_break_stage(31, 18), Some(false));
         assert_eq!(orb_break_stage(31, 36), Some(true));
@@ -487,8 +487,8 @@ mod tests {
         let m = mirror_pool.slot(0);
         assert_eq!(d.dust_type, 5);
         assert_eq!(d.alpha, 100);
-        assert_eq!(d.velocity.y, 0.0, ":7340 velocity.Y = 0");
-        assert_eq!(d.velocity.x, m.velocity.x * 0.3, ":7341 velocity.X *= 0.3");
+        assert_eq!(d.velocity.y, 0.0, ":7483 velocity.Y = 0");
+        assert_eq!(d.velocity.x, m.velocity.x * 0.3, ":7484 velocity.X *= 0.3");
         assert_eq!(main, mirror_rand, "the clamp adds no draws");
     }
 
@@ -510,7 +510,7 @@ mod tests {
         let d = pool.slot(0);
         assert_eq!(d.dust_type, 14);
         assert_eq!(d.alpha, 100);
-        assert_eq!(d.velocity, mirror_pool.slot(0).velocity, "no tweak (:7345)");
+        assert_eq!(d.velocity, mirror_pool.slot(0).velocity, "no tweak (:7488)");
         assert_eq!(main, mirror_rand);
     }
 
@@ -521,7 +521,7 @@ mod tests {
         let mut gate = ScriptRand::new(&[]);
         let mut main = UnifiedRandom::new(9);
         let mirror = main.clone();
-        // :7415 — all channels <= 20 (the boundary itself is dark).
+        // :7558 — all channels <= 20 (the boundary itself is dark).
         assert!(!orb_shine_sparkle(
             &mut gate, &mut main, &mut pool, &ctx(), &w, 4, 4, 12,
             Color::new(20, 20, 20, 255),
@@ -574,7 +574,7 @@ mod tests {
             assert_eq!(d.dust_type, 43);
             assert_eq!(d.alpha, 254);
             assert_eq!(d.color, want);
-            assert_eq!(d.velocity, Vec2::ZERO, ":7528 velocity *= 0");
+            assert_eq!(d.velocity, Vec2::ZERO, ":7672 velocity *= 0");
             // scale 0.5: the base roll is 1 + Next(-20,21)*0.01, times 0.5
             // (f32 rounding can land a hair past the exact endpoints).
             assert!(d.scale <= 0.61 && d.scale >= 0.39, "scale band ×0.5: {}", d.scale);
@@ -584,7 +584,7 @@ mod tests {
     #[test]
     fn shine_665_is_dead_code_tile_shine_never_written() {
         // Census pin: Main.tileShine[665] has no write (only [12]=300
-        // Main.cs:7518, [639]=300 :9652) — the :7655 colour row for 665
+        // Main.cs:7804, [639]=300 :9938) — the :7655 colour row for 665
         // is unreachable through the :7556 gate.
         let w = world();
         let mut pool = DustPool::new();
@@ -601,13 +601,13 @@ mod tests {
 
     #[test]
     fn break_type_heart_draws_nothing_orb_draws_one_next2() {
-        // WorldGen.cs:68968 — the ternary's heart branch skips the draw.
+        // WorldGen.cs:69714 — the ternary's heart branch skips the draw.
         let mut main = UnifiedRandom::new(11);
         let mirror = main.clone();
         assert_eq!(orb_break_dust_type(31, 36, &mut main), Some(5));
         assert_eq!(orb_break_dust_type(696, 54, &mut main), Some(5));
         assert_eq!(main, mirror, "the heart stage is draw-free");
-        // Orb stage: one Next(2) on Main.rand (genRand alias, :4445).
+        // Orb stage: one Next(2) on Main.rand (genRand alias, :4349).
         let mut gate = ScriptRand::new(&[1, 0]);
         assert_eq!(orb_break_dust_type(31, 0, &mut gate), Some(1));
         assert_eq!(orb_break_dust_type(31, 18, &mut gate), Some(14));
@@ -634,7 +634,7 @@ mod tests {
         assert_eq!(main, mirror, "heart burst = 3 plain NewDust, no stage draws");
         for k in 0..3 {
             assert_eq!(pool.slot(k).dust_type, 5);
-            assert_eq!(pool.slot(k).alpha, 0, ":69166 plain tail alpha 0");
+            assert_eq!(pool.slot(k).alpha, 0, ":69922 plain tail alpha 0");
             assert_eq!(pool.slot(k).position, mirror_pool.slot(k).position);
         }
         // Orb break: 10 dusts, each preceded by one Next(2) — the stream
@@ -657,7 +657,7 @@ mod tests {
 
     #[test]
     fn entry_gate_pause_and_mode_arms() {
-        // TileDrawing.cs:965 — `_isActiveAndNotPaused` gates the whole
+        // TileDrawing.cs:974 — `_isActiveAndNotPaused` gates the whole
         // thing; a paused/menu frame never emits.
         assert!(!emit_entry_gate(false, false, 0x1234, 10, 20));
         assert!(!emit_entry_gate(false, true, 0x1234, 10, 20));
@@ -702,11 +702,11 @@ mod tests {
         assert!(differ > 0, "the TileFrameSeed advance re-rolls the set");
     }
 
-    // ---- the spelunker :930 family slice (W4-g85 wiring round 2) ----
+    // ---- the spelunker :938 family slice (W4-g85 wiring round 2) ----
 
     #[test]
     fn w4_g85_spelunker_family_is_12_639_only_and_lift_floors_r_g_not_b() {
-        // Main.cs:9424 (tileSpelunker[12]) + :9651 (tileSpelunker[639]);
+        // Main.cs:9710 (tileSpelunker[12]) + :9937 (tileSpelunker[639]);
         // 31/696 are NOT in the set (the orbs are not treasure-highlighted).
         assert!(spelunker_family(12));
         assert!(spelunker_family(639));
@@ -714,7 +714,7 @@ mod tests {
         assert!(!spelunker_family(696));
         assert!(!spelunker_family(26));
         assert!(!spelunker_family(695));
-        // :922-929 — R floors at 200, G at 170, B UNTOUCHED (no B clause).
+        // :930-937 — R floors at 200, G at 170, B UNTOUCHED (no B clause).
         let dark = spelunker_light_lift([0.0, 0.0, 0.0]);
         assert_eq!(dark, [200.0 / 255.0, 170.0 / 255.0, 0.0]);
         // Above the floor: pass-through (the C# `<` compare).
@@ -753,10 +753,10 @@ mod tests {
         let m = mirror_pool.slot(0);
         assert_eq!(d.dust_type, 204);
         assert_eq!(d.alpha, 150);
-        assert_eq!(d.fade_in, 1.0, ":933 fadeIn = 1");
-        assert_eq!(d.velocity, m.velocity * 0.1, ":934 velocity *= 0.1");
-        assert!(d.no_light, ":935 noLight = true");
-        assert!(!d.no_gravity, ":930-936 sets NO noGravity (unlike :917)");
+        assert_eq!(d.fade_in, 1.0, ":941 fadeIn = 1");
+        assert_eq!(d.velocity, m.velocity * 0.1, ":942 velocity *= 0.1");
+        assert!(d.no_light, ":943 noLight = true");
+        assert!(!d.no_gravity, ":938-944 sets NO noGravity (unlike :925)");
         assert_eq!(main2, mirror_rand, "the tweaks add no draws");
         // scale 0.3: the base roll 1 + Next(-20,21)*0.01 times 0.3.
         assert!(d.scale <= 0.37 && d.scale >= 0.23, "scale band ×0.3: {}", d.scale);

@@ -3709,6 +3709,30 @@ mod tests {
         );
     }
 
+    /// Audit 4 p00275 c8361 — the Stardust 409/411 pair run the shared
+    /// `AI_003_Fighters` head, so the `ai[3]` idle counter must tick for
+    /// them (`NPC.cs:57776-57777` flag10; neither is in a moan list).
+    #[test]
+    fn p00275_stardust_shooters_tick_the_ai3_counter() {
+        use crate::npc::NpcKind;
+        for kind in [NpcKind::StardustSpiderBig, NpcKind::StardustSoldier] {
+            assert!(fighter_walker_kind(kind), "{kind:?} ticks the ai[3] counter");
+        }
+        for npc_type in [409, 411] {
+            assert_eq!(
+                fighter_idle_counter(npc_type, 0.0, 0.0, 0.0, 0.0, 1, 100.0, 100.0, false, false),
+                1.0,
+                "type {npc_type}: idle under the cap increments"
+            );
+            // `:57791-57794`: flag10 freezes the counter while `ai[2] > 0`.
+            assert_eq!(
+                fighter_idle_counter(npc_type, 1.0, 5.0, 0.0, 0.0, 1, 100.0, 100.0, false, false),
+                5.0,
+                "type {npc_type}: the stop state freezes the counter"
+            );
+        }
+    }
+
     /// S1-E-21e — `fighter_not_discouraged`'s table
     /// (`NPC.cs:60995-61025`): the `:60997` condition, the switch's
     /// case-list / critter-set default and the `:61024` early-exit tail.

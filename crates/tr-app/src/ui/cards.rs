@@ -114,7 +114,8 @@ pub(crate) fn header_style() -> uistate::TextPanelStyle {
 
 /// The 0.7-large, default-12-padded fat Back/New(/Create) panel style
 /// (`UICharacterSelect.cs:65-84`, `UIWorldSelect.cs:68-86`,
-/// `UIWorldCreation.cs:637-662`, `UICharacterCreation.cs:1177-1197`; a
+/// `UIWorldCreation.cs:637-662`, `UICharacterCreation.cs:1202-1230`
+/// (`MakeBackAndCreatebuttons`); a
 /// `UITextPanel` without `SetPadding` keeps `UIPanel.cs:30-33`'s 12).
 pub(crate) fn fat_button_style() -> uistate::TextPanelStyle {
     uistate::TextPanelStyle {
@@ -128,7 +129,7 @@ pub(crate) fn fat_button_style() -> uistate::TextPanelStyle {
 
 /// The character-creation Back/Create panel after its first hover-out:
 /// `FadedMouseOut` restores `new Color(63, 82, 151) * 0.8f`
-/// (`UICharacterCreation.cs:1231-1235`), unlike the character select's
+/// (`UICharacterCreation.cs:1258-1262`, `FadedMouseOut`), unlike the character select's
 /// `*0.7` twin (`UICharacterSelect.cs:129-133`). The label metrics are the
 /// shared [`fat_button_style`]'s.
 pub(crate) fn fat_button_style_after_hover_out() -> uistate::TextPanelStyle {

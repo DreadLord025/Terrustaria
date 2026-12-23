@@ -137,20 +137,20 @@ impl Style39Type {
     /// `damage` into `defDamage` at the end of `SetDefaults`).
     pub fn def_damage(self) -> i32 {
         match self {
-            Self::GiantTortoise => 80,  // :10936
-            Self::IceTortoise => 55,    // :10951
-            Self::GiantShelly => 16,    // :14682
-            Self::SolarSroller => 80,   // :15360
+            Self::GiantTortoise => 80,  // :10976
+            Self::IceTortoise => 55,    // :10991
+            Self::GiantShelly => 16,    // :14723
+            Self::SolarSroller => 80,   // :15401
         }
     }
 
     /// `this.defDefense` — the `SetDefaults` defense row.
     pub fn def_defense(self) -> i32 {
         match self {
-            Self::GiantTortoise => 30,  // :10937
-            Self::IceTortoise => 28,    // :10952
-            Self::GiantShelly => 12,    // :14683
-            Self::SolarSroller => 34,   // :15361
+            Self::GiantTortoise => 30,  // :10977
+            Self::IceTortoise => 28,    // :10992
+            Self::GiantShelly => 12,    // :14724
+            Self::SolarSroller => 34,   // :15402
         }
     }
 
@@ -177,7 +177,7 @@ pub struct Style39Context {
     /// `Main.EverLastingTicker` for the `targetSetFrame` stamp (the same
     /// stand-in as style28/`update_zombie`).
     pub ticker: u64,
-    /// `NPC.gfxOffY` (`NPC.cs:6095`) — IN/OUT: the step-up probe adds the
+    /// `NPC.gfxOffY` (`NPC.cs:6109`) — IN/OUT: the step-up probe adds the
     /// lift (`:29405`); the caller owns the ease-down (`:91630-91654`).
     pub gfx_off_y: f32,
     /// `NPC.stepSpeed` (`NPC.cs:6111`) — OUT: 0.75/1.5 (`:29409/:29413`).
@@ -206,7 +206,7 @@ fn attack_damage_lerp(difficulty: f32, normal: f32, expert: f32) -> i32 {
 }
 
 /// `GameDifficultyData.KnockbackToEnemiesMultiplier.Sample(difficulty)`
-/// (`GameDifficultyData.cs:86`: the keys Classic(1) → 1, Master(3) → 0.8;
+/// (`GameDifficultyData.cs:69`: the keys Classic(1) → 1, Master(3) → 0.8;
 /// `LinearCurve.Sample` `:35-54`: the bracket scan, the zero-span guard
 /// returns `key.output`, else `(value - key.input) * num2 / num +
 /// key.output` — the operation order kept verbatim).
@@ -261,14 +261,15 @@ fn tile_safely(world: &World, x: i32, y: i32) -> Tile {
     world.tile(x, y).copied().unwrap_or_default()
 }
 
-/// The head's inline step-up probe (`NPC.cs:29151-29202`) — NOT
-/// `Collision.StepUp` (that one uses stepSpeed 1/2, `NPC.cs:59938/:59942`;
-/// this probe writes 0.75/1.5). The six-tile column ahead of the next
-/// position, the halfbrick ±8 surface offsets, the ≤16.1 lift.
+/// The head's inline step-up probe (`NPC.cs:29367-29418`) — NOT
+/// `Collision.StepUp` (that one uses stepSpeed 1/2, `Collision.cs:3641`,
+/// write sites `:3755/:3759`; this probe writes 0.75/1.5). The six-tile
+/// column ahead of the next position, the halfbrick ±8 surface offsets,
+/// the ≤16.1 lift.
 fn step_up_probe(npc: &mut Npc, world: &World, ctx: &mut Style39Context) {
     let (w, h) = npc.size();
     let wi = w as i32;
-    // `:29151-29160` — flag44 is the constant true; num560 the vx sign.
+    // `:29367-29376` — flag44 is the constant true; num560 the vx sign.
     let flag44 = true;
     let mut num560 = 0i32;
     if npc.vx < 0.0 {
@@ -277,15 +278,15 @@ fn step_up_probe(npc: &mut Npc, world: &World, ctx: &mut Style39Context) {
     if npc.vx > 0.0 {
         num560 = 1;
     }
-    // `:29161-29164` — the probe position; `width / 2` is INTEGER division.
+    // `:29377-29380` — the probe position; `width / 2` is INTEGER division.
     let probe_x = npc.x + npc.vx;
     let probe_y = npc.y;
     let num561 =
         ((probe_x + (wi / 2) as f32 + ((wi / 2 + 1) * num560) as f32) / 16.0) as i32;
     let num562 = ((probe_y + h - 1.0) / 16.0) as i32;
-    // `:29165` — the probe tile must straddle the hitbox horizontally.
+    // `:29381` — the probe tile must straddle the hitbox horizontally.
     if !((num561 * 16) as f32 >= probe_x + w || ((num561 * 16 + 16) as f32) <= probe_x) {
-        // `:29167-29172` — the six tiles (t1 the top, t6 the foot row,
+        // `:29383-29388` — the six tiles (t1 the top, t6 the foot row,
         // t2 the behind-column tile at t3's row).
         let t1 = tile_safely(world, num561, num562 - 4);
         let t2 = tile_safely(world, num561 - num560, num562 - 3);
@@ -293,7 +294,7 @@ fn step_up_probe(npc: &mut Npc, world: &World, ctx: &mut Style39Context) {
         let t4 = tile_safely(world, num561, num562 - 2);
         let t5 = tile_safely(world, num561, num562 - 1);
         let t6 = tile_safely(world, num561, num562);
-        // `:29173` — the support predicate, verbatim conjunct order.
+        // `:29389` — the support predicate, verbatim conjunct order.
         let support = (nactive(&t6)
             && !top_slope(&t6)
             && !top_slope(&t5)
@@ -314,7 +315,7 @@ fn step_up_probe(npc: &mut Npc, world: &World, ctx: &mut Style39Context) {
         let t3_clear = !nactive(&t3) || !tile_solid(t3.kind) || tile_solid_top(t3.kind);
         let t2_clear = !nactive(&t2) || !tile_solid(t2.kind) || tile_solid_top(t2.kind);
         if support && t5_clear && t4_clear && t3_clear && t2_clear {
-            // `:29175-29183` — the surface height with the halfbrick offsets.
+            // `:29391-29399` — the surface height with the halfbrick offsets.
             let mut num563 = (num562 * 16) as f32;
             if t6.half_brick() {
                 num563 += 8.0;
@@ -322,11 +323,11 @@ fn step_up_probe(npc: &mut Npc, world: &World, ctx: &mut Style39Context) {
             if t5.half_brick() {
                 num563 -= 8.0;
             }
-            // `:29184-29199` — the lift, only when ≤16.1 px.
+            // `:29400-29414` — the lift, only when ≤16.1 px.
             if num563 < probe_y + h {
                 let num564 = probe_y + h - num563;
                 if (num564 as f64) <= 16.1 {
-                    // `:29189` — gfxOffY reads the ORIGINAL position.Y.
+                    // `:29405` — gfxOffY reads the ORIGINAL position.Y.
                     ctx.gfx_off_y += npc.y + h - num563;
                     npc.y = num563 - h;
                     ctx.step_speed = if num564 < 9.0 { 0.75 } else { 1.5 };
@@ -343,7 +344,7 @@ fn step_up_probe(npc: &mut Npc, world: &World, ctx: &mut Style39Context) {
 /// target cannot panic.
 /// The caller owns the position integration, gravity, the gfxOffY
 /// ease-down and (for 417) the `Collision_MoveSolarSroller` bounce pass
-/// (`NPC.cs:92736-92757`) — the module-doc notes cite each.
+/// (`NPC.cs:94019-94040`) — the module-doc notes cite each.
 pub fn style39_step(
     npc: &mut Npc,
     world: &World,
@@ -738,7 +739,7 @@ pub fn style39_step_live(
         // type-6 body at Center − (30, 30), box 60×60, speeds (vx·0.5,
         // vy·0.5), alpha 90, scale 1.5; post-writes noGravity, velocity
         // ×0.2, fadeIn 1. The type-6 pool tweak ADDS the Next(-10, 6) vy
-        // re-roll inside new_dust (Dust.cs:215-219).
+        // re-roll inside new_dust (Dust.cs:221-226).
         if rng.next_max(3) < 2 {
             npc.x += npc.net_offset.x;
             npc.y += npc.net_offset.y;
@@ -1568,7 +1569,7 @@ mod tests {
         assert!(n3.net_update, "(:29743)");
     }
 
-    /// A [`ctx`] at a non-Classic difficulty (`GameDifficultyLevel.cs:17-21`:
+    /// A [`ctx`] at a non-Classic difficulty (`GameDifficultyLevel.cs:5-11`:
     /// 1 Classic, 2 Expert, 3 Master).
     fn ctx_d(kind: Style39Type, difficulty: f32) -> Style39Context {
         let mut c = ctx(kind);
@@ -1588,7 +1589,7 @@ mod tests {
         assert_eq!(attack_damage_lerp(2.0, 80.0, 100.0), 100, "Expert");
         assert_eq!(attack_damage_lerp(3.0, 80.0, 100.0), 100, "Master shares Expert");
         assert_eq!(attack_damage_lerp(0.5, 80.0, 100.0), 80, "below Classic clamps");
-        // `KnockbackToEnemiesMultiplier.Sample` (`GameDifficultyData.cs:86`).
+        // `KnockbackToEnemiesMultiplier.Sample` (`GameDifficultyData.cs:69`).
         assert!((knockback_multiplier(1.0) - 1.0).abs() < 1e-6, "Classic");
         assert!((knockback_multiplier(1.5) - 0.95).abs() < 1e-6, "the bracket scan");
         assert!((knockback_multiplier(2.0) - 0.9).abs() < 1e-6, "Expert");

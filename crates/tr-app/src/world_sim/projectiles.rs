@@ -1397,9 +1397,11 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         // `KillTile_PlaySounds(x, y, fail: true, tileCache)` (`:71303`).
         let sounds = tr_core::edit::kill_tile_sound_with_rng(tile.kind, tile.frame_x, true, rng);
         for cue in [sounds.primary, sounds.extra, sounds.shatter].into_iter().flatten() {
-            if let Some((name, volume)) = crate::world_sim::editing::kill_cue(cue) {
-                app.audio.play_at(name, px, py, volume);
-            }
+            // `KillTile_PlaySounds(x, y, fail: true, tileCache)` (`:70219`): the
+            // per-case `LegacySoundPlayer.PlaySound` path owns the C# variation /
+            // pitch draws (`LegacySoundPlayer.cs:440-452`/`:924-935`) on the
+            // caller's stream — not the rng-less pinned `kill_cue` map.
+            app.audio.play_kill_cue(cue, px, py, rng);
         }
         // `int num10 = 200 + Main.rand.Next(100);` (`:71304`) then the
         // conditional `Next(20)` (`:71305`) — drawn AFTER the dust/sound
@@ -2005,7 +2007,6 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             app,
             amount,
             true,
-            false,
             crate::app::RngKey::UpdateProjectiles,
         );
     }
@@ -5773,29 +5774,44 @@ mod a06_new_npc_ftw_drain_tests {
             .push((405, 60.0, 80.0, 0.0, 0.0));
         update_projectiles(&mut control, 1.0 / 60.0);
         assert!(control.npcs.iter().any(|n| n.kind == NpcKind::StardustCellBig));
-        let mut expect = control.rngs.stream(RngKey::UpdateProjectiles).clone();
-        let roll = expect.next_max(3);
+        let before = control.rngs.stream(RngKey::UpdateProjectiles).clone();
 
         // FTW: `if (Main.getGoodWorld && Main.rand.Next(3) != 0) { if (Type == 46)
-        // Type = 614; ... }` (`NPC.cs:81731-81741`).
+        // Type = 614; ... }` (`NPC.cs:81731-81741`) — resolved at the producer's
+        // NewNPC site, one Next(3) per call.
+        let mut probe = before.clone();
+        let roll = probe.next_max(3);
+        let mut helper_rng = before.clone();
+        let kind = new_npc_ftw_type(true, &mut helper_rng, 46);
+        assert_eq!(helper_rng, probe, "the helper draws exactly one Next(3)");
+        assert_eq!(kind, if roll != 0 { 614 } else { 46 }, "roll {roll}");
+
+        // The drain itself is draw-free even on an FTW world: it spawns the
+        // resolved kind the producer queued.
         let (mut ftw, slot) = marker_app();
         ftw.world
             .seeds
             .insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
         ftw.projectiles.slots_mut()[slot]
             .wants_mark_spawn
-            .push((46, 60.0, 80.0, 0.0, 0.0));
+            .push((wave_pick(&before), 60.0, 80.0, 0.0, 0.0));
         update_projectiles(&mut ftw, 1.0 / 60.0);
         assert_eq!(
             *ftw.rngs.stream(RngKey::UpdateProjectiles),
-            expect,
-            "exactly one Next(3) at the mark drain on UpdateProjectiles"
+            before,
+            "the mark drain draws nothing on UpdateProjectiles"
         );
         let want = if roll != 0 { NpcKind::ExplosiveBunny } else { NpcKind::Bunny };
         assert!(
             ftw.npcs.iter().any(|n| n.kind == want),
             "roll {roll} -> {want:?}"
         );
+    }
+
+    /// The producer-side resolved kind for `46` on an FTW draw stream.
+    fn wave_pick(before: &tr_core::UnifiedRandom) -> u16 {
+        let mut rng = before.clone();
+        new_npc_ftw_type(true, &mut rng, 46)
     }
 
     #[test]
@@ -5808,23 +5824,28 @@ mod a06_new_npc_ftw_drain_tests {
         update_projectiles(&mut control, 1.0 / 60.0);
         assert!(control.npcs.iter().any(|n| n.kind == NpcKind::CultistDragonHead));
         assert!(control.npcs.iter().any(|n| n.kind == NpcKind::Sharkron));
-        let mut expect = control.rngs.stream(RngKey::UpdateProjectiles).clone();
-        let _ = expect.next_max(3); // drain_ritual_npc_spawns
-        let _ = expect.next_max(3); // drain_shark_spawns
 
+        // The drains are draw-free: the producer draws the FTW Next(3) at
+        // the spawn site (`NPC.cs:81731`), one per NewNPC call.
         let (mut ftw, slot) = marker_app();
         ftw.world
             .seeds
             .insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        let before = ftw.rngs.stream(RngKey::UpdateProjectiles).clone();
         ftw.projectiles.slots_mut()[slot].wants_ritual_npc_spawn = Some((454, 60.0, 80.0));
         ftw.projectiles.slots_mut()[slot].wants_shark_spawn =
             Some((372, 60.0, 80.0, 0.0, 0.0, 0.0, 0.0));
         update_projectiles(&mut ftw, 1.0 / 60.0);
         assert_eq!(
             *ftw.rngs.stream(RngKey::UpdateProjectiles),
-            expect,
-            "one Next(3) per ritual and shark NewNPC on UpdateProjectiles"
+            before,
+            "the ritual/shark drains draw nothing on UpdateProjectiles"
         );
+        let mut probe = before.clone();
+        let _ = new_npc_ftw_type(true, &mut probe, 454);
+        let mut probe2 = before.clone();
+        let _ = probe2.next_max(3);
+        assert_eq!(probe, probe2, "one Next(3) per producer NewNPC call");
         // Neither 454 nor 372 is remapped by the 46/62 arms.
         assert!(ftw.npcs.iter().any(|n| n.kind == NpcKind::CultistDragonHead));
         assert!(ftw.npcs.iter().any(|n| n.kind == NpcKind::Sharkron));

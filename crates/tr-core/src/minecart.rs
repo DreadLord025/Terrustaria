@@ -161,17 +161,36 @@ fn track_switch_options() -> &'static [Option<Vec<i32>>] {
     })
 }
 
-/// `Minecart.FrameTrack` (`Minecart.cs:958-1183`): re-derive the track's
-/// front/back frames from its neighbours. `pound` selects the switch-cycle
-/// branch (the hammer/wire path); `mute` suppresses the fail-tile kill and
-/// gates non-314 tiles. Returns the C# bool (false = no valid switch).
-pub fn frame_track(world: &mut World, i: i32, j: i32, pound: bool, mute: bool) -> bool {
+/// One mask's option slice (`_trackSwitchOptions[mask]`,
+/// `Minecart.cs:449-518`): the shared single-table lookup both layers use.
+pub fn track_switch_options_for_mask(mask: u32) -> Option<&'static [i32]> {
+    track_switch_options()
+        .get(mask as usize)
+        .and_then(|o| o.as_deref())
+}
+
+/// [`frame_track`]'s evaluation half (`Minecart.FrameTrack`,
+/// `Minecart.cs:958-1183`): re-derive the track's front/back frames from its
+/// neighbours. `pound` selects the switch-cycle branch (the hammer/wire
+/// path); `mute` suppresses the fail-tile kill and gates non-314 tiles.
+/// Returns `(reframed, fail_kill)`: the C# bool plus the
+/// `(pound & flag4) && !mute` fail-tile condition (`:1178-1181`), WITHOUT
+/// running the tr-core `SquareTileFrame` wake — the app layer calls this
+/// directly and runs its own cue/dust tail (`net_apply.rs`,
+/// `world_sim/editing.rs`).
+pub fn frame_track_eval(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    pound: bool,
+    mute: bool,
+) -> (bool, bool) {
     let Some(tile) = world.tile(i, j).copied() else {
-        return false;
+        return (false, false);
     };
     // `:970-973` — `mute && type != 314` refuses.
     if mute && tile.kind != 314 {
-        return false;
+        return (false, false);
     }
     let lookup = nearby_tiles_set_lookup_index(world, i, j);
     let num = i32::from(tile.frame_x); // FrontTrack
@@ -187,11 +206,11 @@ pub fn frame_track(world: &mut World, i: i32, j: i32, pound: bool, mute: bool) -
         None => {
             // `:981-990` — no options: pound refuses, else reset to (0, −1).
             if pound {
-                return false;
+                return (false, false);
             }
             world.set_tile_frame_x(i, j, 0);
             world.set_tile_frame_y(i, j, -1);
-            return false;
+            return (false, false);
         }
     };
     let mut num4 = -1i32; // the chosen front index
@@ -235,7 +254,7 @@ pub fn frame_track(world: &mut World, i: i32, j: i32, pound: bool, mute: bool) -
         } else {
             if num4 == -1 {
                 match num3 {
-                    2 | 1 => return false,
+                    2 | 1 => return (false, false),
                     _ => {}
                 }
                 num4 = num6;
@@ -266,7 +285,7 @@ pub fn frame_track(world: &mut World, i: i32, j: i32, pound: bool, mute: bool) -
             }
         }
         if num9 < 2 && num10 < 2 {
-            return false;
+            return (false, false);
         }
         let flag2 = num9 == 0;
         let mut flag3 = false;
@@ -382,10 +401,21 @@ pub fn frame_track(world: &mut World, i: i32, j: i32, pound: bool, mute: bool) -
     // `HandleRopeEndFraming`, `WorldGen.cs:86801-86806`) through
     // `edit/kill.rs`'s 314 arm. `legacy_gen_rng` only feeds the seaweed tip
     // re-rolls; the cue/dust are app-layer.
-    if (pound & flag4) && !mute && world.tile(i, j).is_some_and(|t| t.active()) {
+    (true, (pound & flag4) && !mute)
+}
+
+/// `Minecart.FrameTrack` (`Minecart.cs:958-1183`): [`frame_track_eval`] plus
+/// the tr-core fail-tile tail — the `(pound & flag4) && !mute` condition of
+/// `:1178-1181` runs `WorldGen.KillTile(i, j, fail: true)`'s core slice
+/// (`square_tile_frame_gen_legacy_runtime`, gated on the `!tile.active()`
+/// early return `:64157-64160`). Returns the C# bool (false = no valid
+/// switch).
+pub fn frame_track(world: &mut World, i: i32, j: i32, pound: bool, mute: bool) -> bool {
+    let (reframed, fail_kill) = frame_track_eval(world, i, j, pound, mute);
+    if fail_kill && world.tile(i, j).is_some_and(|t| t.active()) {
         crate::edit::square_tile_frame_gen_legacy_runtime(world, i, j);
     }
-    true
+    reframed
 }
 
 /// `Minecart.FlipSwitchTrack` (`Minecart.cs:1313-1336`): the wiring

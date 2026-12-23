@@ -57,7 +57,7 @@ pub use kill::{
     kill_tile_legacy,
     kill_tile_sound_with_rng, kill_tile_with_cascade_hook,
     kill_tile_with_chests, kill_tile_with_chests_net, pot_break_sound,
-    with_net_client_kill,
+    with_net_client_kill, with_stop_drops,
     take_mannequin_drop, tile_470_475_survives,
     solid_tile,
     drop_precedes_cells,
@@ -77,7 +77,7 @@ pub(crate) use kill::{
     solid_tile_allow_left_slope, solid_tile_allow_right_slope, solid_tile_allow_top_slope,
     square_tile_frame_gen, square_tile_frame_gen_legacy, square_tile_frame_gen_legacy_runtime,
     square_tile_frame_gen_worldgen, tile_frame_at, tile_frame_at_gen, tile_frame_at_reset,
-    tile_frame_gen_legacy,
+    tile_frame_gen_legacy, with_generating_or_loading,
 };
 
 /// `WallID.UnbreakableBlockWall` / `WallID.Count - 1` region used by the dungeon
@@ -240,14 +240,28 @@ pub fn paint_coat_tile(
     paint_coat_id: u8,
     rng: &mut UnifiedRandom,
 ) -> bool {
-    let applied = paint::paint_coat_tile(world, x, y, paint_coat_id, rng);
+    paint_coat_tile_drops(world, x, y, paint_coat_id, rng).0
+}
+
+/// [`paint_coat_tile`] carrying the `SquareTileFrame` cascade's object drops
+/// (`CheckTorch` -> `KillTile`, `WorldGen.cs:87772` -> `:64584`): the 0/2
+/// arms can pop a support-less torch, and the caller must spawn its item
+/// (c27771/c27772/c27773).
+pub fn paint_coat_tile_drops(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    paint_coat_id: u8,
+    rng: &mut UnifiedRandom,
+) -> (bool, Vec<ObjectDrop>) {
+    let (applied, drops) = paint::paint_coat_tile_drops(world, x, y, paint_coat_id, rng);
     if applied {
         // The `paint` body flips the Glow/Echo flag words in place (the id-1
         // arm has no re-frame to bump anything), so the cache key is bumped
         // here, like the actuator writers (a18-e1-3).
         touch(world, x, y);
     }
-    applied
+    (applied, drops)
 }
 
 /// `WorldGen.paintCoatWall` (`WorldGen.cs:44620-44666`): the wall's Glow/Echo

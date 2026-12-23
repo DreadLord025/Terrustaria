@@ -13,10 +13,11 @@
 //! `wetCount = 10` for the style (`:94360-94363` — the never-dry
 //! strider; the wiring's liquid pass owns it, documented). The kinds
 //! 612/613 ARE in the port's roster and the style IS claimed by the
-//! aiStyle dispatch (`116 => self.axis_style116(...)`, `npc.rs:9087`;
-//! `axis_style116` at `npc.rs:15426`). The FindFrame 612/613 machine is
-//! dispatched too: `npc.rs:17530-17547` calls [`strider_find_frame`] and
-//! makes the caller-owned `spriteDirection = Sign(vx)` write.
+//! aiStyle dispatch (`116 => self.axis_style116(...)`, `npc.rs:10353`;
+//! `axis_style116` at `npc.rs:19128`). The FindFrame 612/613 machine is
+//! dispatched too: `npc.rs:21586-21609` calls [`strider_find_frame`] and
+//! makes the caller-owned `spriteDirection = Sign(vx)` write
+//! (`npc.rs:21606-21608`).
 //!
 //! ## The machine
 //!
@@ -87,7 +88,8 @@ pub struct WaterStriderDefaults {
     pub honey_movement_speed: f32,
 }
 
-/// `NPC.cs:16902-16922` — `else if (this.type == 612 || 613)`.
+/// `NPC.cs:16902-16922` — `else if (this.type == 612 || 613)`: the
+/// WaterStrider 612 row (`rarity` stays 0, `catchItem = 612 - 612 + 4418`).
 pub const WATER_STRIDER: WaterStriderDefaults = WaterStriderDefaults {
     width: 10,
     height: 10,
@@ -99,6 +101,25 @@ pub const WATER_STRIDER: WaterStriderDefaults = WaterStriderDefaults {
     death_sound: (4, 1),
     npc_slots: 0.25,
     catch_item_base: 4418,
+    gold_rarity: 0,
+    water_movement_speed: 1.0,
+    lava_movement_speed: 1.0,
+    honey_movement_speed: 1.0,
+};
+
+/// `NPC.cs:16902-16922` — the GoldWaterStrider 613 row: `rarity = 3`
+/// (`:16914-16917`) and `catchItem = 613 - 612 + 4418 = 4419` (`:16918`).
+pub const GOLD_WATER_STRIDER: WaterStriderDefaults = WaterStriderDefaults {
+    width: 10,
+    height: 10,
+    ai_style: 116,
+    damage: 0,
+    defense: 0,
+    life_max: 5,
+    hit_sound: (3, 1),
+    death_sound: (4, 1),
+    npc_slots: 0.25,
+    catch_item_base: 4419,
     gold_rarity: 3,
     water_movement_speed: 1.0,
     lava_movement_speed: 1.0,
@@ -180,7 +201,7 @@ pub fn style116_step(npc: &mut Npc, env: &mut Style116Env<'_>) {
 /// pair (the bestiary-dummy arm is the documented skip). `frame_row`
 /// is `frame.Y / num`; the `Next(180)` idle-freeze draw happens ONLY
 /// at row 0 and is consumed here (the rng parameter). The
-/// `spriteDirection = Sign(vx)` write is the caller's (`npc.rs:17544-17546`,
+/// `spriteDirection = Sign(vx)` write is the caller's (`npc.rs:21606-21608`,
 /// C# `:70711-70714`).
 pub fn strider_find_frame(
     frame_row: u32,
@@ -255,7 +276,7 @@ mod tests {
         World::new("t".into(), 400, 300)
     }
 
-    /// `NPC.cs:16902-16922` — the shared row, field by field.
+    /// `NPC.cs:16902-16922` — the shared row, field by field, per type.
     #[test]
     fn w4_d33_s116_the_defaults_row() {
         let d = &WATER_STRIDER;
@@ -266,10 +287,23 @@ mod tests {
         assert_eq!(d.death_sound, (4, 1));
         assert_eq!(d.npc_slots, 0.25);
         assert_eq!(d.catch_item_base, 4418);
-        assert_eq!(d.gold_rarity, 3);
+        assert_eq!(d.gold_rarity, 0);
         assert_eq!(d.water_movement_speed, 1.0);
         assert_eq!(d.lava_movement_speed, 1.0);
         assert_eq!(d.honey_movement_speed, 1.0);
+        // The Gold 613 row: `rarity = 3` (`:16914-16917`), `catchItem = 4419`.
+        let g = &GOLD_WATER_STRIDER;
+        assert_eq!((g.width, g.height), (10, 10));
+        assert_eq!(g.ai_style, 116);
+        assert_eq!((g.damage, g.defense, g.life_max), (0, 0, 5));
+        assert_eq!(g.hit_sound, (3, 1));
+        assert_eq!(g.death_sound, (4, 1));
+        assert_eq!(g.npc_slots, 0.25);
+        assert_eq!(g.catch_item_base, 4419);
+        assert_eq!(g.gold_rarity, 3);
+        assert_eq!(g.water_movement_speed, 1.0);
+        assert_eq!(g.lava_movement_speed, 1.0);
+        assert_eq!(g.honey_movement_speed, 1.0);
         assert_eq!(WATER_STRIDER_FRAME_COUNT, 5);
     }
 

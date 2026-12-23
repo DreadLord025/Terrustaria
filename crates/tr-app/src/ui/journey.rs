@@ -23,7 +23,7 @@ use super::text::{draw_border_string, draw_border_string_shadow, hud_text_width,
 use super::uistate::draw_spliced_panel;
 use crate::assets;
 use crate::craft_filter::FilterBoard;
-use crate::creative::CreativePowers;
+use crate::creative::{CreativePowers, PowerId};
 use crate::item::{ItemSlot, EMPTY_SLOT};
 use crate::research::ResearchTracker;
 
@@ -87,7 +87,7 @@ pub struct JourneyMenu {
     pub cog_rot: [f32; 3],
     /// `_lastItemIdSacrificed/_lastItemAmountWeHad/_lastItemAmountWeNeededTotal`
     /// (`:67-71`, `RememberItemSacrifice` `:468-473`).
-    pub remembered: (u16, u32, u32),
+    pub remembered: (u16, i32, i32),
     /// `_pistonParticleSystem`'s particles (`:57`, `:351-364`).
     pub sparks: Vec<Spark>,
     /// The duplication page's `EntryFilterer` — the same eleven
@@ -540,7 +540,7 @@ pub fn toggle_category(current: u8, option: u8) -> u8 {
 /// non-air-cursor forget (`:409-412`); the caller applies that forget first.
 pub fn progress_text(
     sacrifice: &ItemSlot,
-    remembered: (u16, u32, u32),
+    remembered: (u16, i32, i32),
     tracker: &ResearchTracker,
 ) -> String {
     if sacrifice.kind == 0 {
@@ -555,7 +555,7 @@ pub fn progress_text(
     }
     // `:425-433`: a filled slot forgets the memory and prints its numbers,
     // "X" for the capless kinds.
-    match tracker.sacrifice_numbers(sacrifice.kind) {
+    match tracker.sacrifice_numbers_raw(sacrifice.kind) {
         None => "X".to_string(),
         Some((have, needed)) => format!("({have}/{needed})"),
     }
@@ -710,11 +710,10 @@ pub fn sacrifice_amounts(
     stack: u32,
     tracker: &ResearchTracker,
 ) -> Option<(u32, bool)> {
-    let (have, cap) = tracker.sacrifice_numbers(kind)?;
+    let (have, cap) = tracker.sacrifice_numbers_raw(kind)?;
     // `Utils.Clamp(amountNeededTotal - amountWeHave, 0, amountNeededTotal)`
-    // (`CreativeUI.cs:297`): the lower bound matters for a loaded count above the
-    // cap (`load_pairs` only floors negatives), where a plain `cap - have` underflows.
-    let needed = cap.saturating_sub(have);
+    // (`CreativeUI.cs:297`): the raw `int` (a negative loaded row prints as-is).
+    let needed = (cap as i64 - have as i64).clamp(0, cap as i64) as u32;
     if needed == 0 {
         return None;
     }
@@ -737,7 +736,7 @@ pub fn sacrifice_confirm(m: &mut JourneyMenu, tracker: &mut ResearchTracker) -> 
     let Some((take, done)) = sacrifice_amounts(kind, m.sacrifice.count, tracker) else {
         return false;
     };
-    let (have, cap) = tracker.sacrifice_numbers(kind).unwrap_or((0, 0));
+    let (have, cap) = tracker.sacrifice_numbers_raw(kind).unwrap_or((0, 0));
     // `:308-313`: the net report is single-player inert; the local register
     // runs (`Main.ServerSideCharacter` false).
     tracker.register_sacrifice(kind, take);
@@ -748,7 +747,7 @@ pub fn sacrifice_confirm(m: &mut JourneyMenu, tracker: &mut ResearchTracker) -> 
     // `:447-456`: both success arms animate + remember.
     m.research_complete = done;
     m.anim_left = 60; // `BeginSacrificeAnimation` (`:482-485`)
-    m.remembered = (kind, have + take, cap);
+    m.remembered = (kind, have + take as i32, cap as i32);
     m.sacrifice.count > 0
 }
 
@@ -814,48 +813,48 @@ const GROUP_REMAINING_USE_ITEMS: i32 = 5000;
 const GROUP_MATERIAL: i32 = 10000;
 const GROUP_EVERYTHING_ELSE: i32 = 11000;
 
-/// `CreativeHelper._manualEventItemsOrder` (`ContentSamples.cs:740`).
+/// `CreativeHelper._manualEventItemsOrder` (`ContentSamples.cs:104`).
 const MANUAL_EVENT_ITEMS: [u16; 6] = [361, 1315, 2767, 602, 1844, 1958];
-/// `_manualBossSpawnItemsOrder` (`:741-745`).
+/// `_manualBossSpawnItemsOrder` (`ContentSamples.cs:106-110`).
 const MANUAL_BOSS_SPAWN_ITEMS: [u16; 18] = [
     43, 560, 70, 1331, 1133, 5120, 1307, 267, 3828, 4988, 5334, 544, 557, 556, 1293, 2673, 4961,
     3601,
 ];
-/// `_manualCraftingStations` (`:746-752`).
+/// `_manualCraftingStations` (`ContentSamples.cs:112-118`).
 const MANUAL_CRAFTING_STATIONS: [u16; 34] = [
     33, 35, 716, 221, 524, 1221, 525, 1220, 3549, 398, 1120, 1430, 1551, 345, 1791, 5008, 332,
     352, 487, 995, 363, 2172, 2196, 2194, 2198, 2204, 998, 2197, 996, 4142, 2193, 2192, 2203,
     2195,
 ];
-/// `_manualGolfItemsOrder` (`:753-759`).
+/// `_manualGolfItemsOrder` (`ContentSamples.cs:120-126`).
 const MANUAL_GOLF_ITEMS: [u16; 39] = [
     4095, 4596, 4597, 4595, 4598, 4592, 4593, 4591, 4594, 4092, 4093, 4039, 4094, 4588, 4589,
     4587, 4590, 3989, 4242, 4243, 4244, 4245, 4246, 4247, 4248, 4249, 4250, 4251, 4252, 4253,
     4254, 4255, 4040, 4086, 4085, 4088, 4084, 4083, 4087,
 ];
-/// `ItemID.Sets.SortingPriorityPainting` (`ItemID.cs:1346`) lives in the shared
+/// `ItemID.Sets.SortingPriorityPainting` (`ItemID.cs:1158`) lives in the shared
 /// generated `sortdata` table (`SORTING_PRIORITY_PAINTING`); read it there
 /// rather than keeping a second copy.
 fn painting_priority(t: u16) -> i32 {
     crate::sortdata::SORTING_PRIORITY_PAINTING.get(t)
 }
 
-/// `CreativeHelper.GetItemGroup` (`ContentSamples.cs:118-703`): the item's
+/// `CreativeHelper.GetItemGroup` (`ContentSamples.cs:128-713`): the item's
 /// creative `(Group, OrderInGroup)` pair. The duplication sorter's middle step
 /// (`SortingSteps.cs:116-134`) compares Group then OrderInGroup; identical
 /// pairs fall through to the alphabetical step.
 fn creative_group_order(kind: u16) -> (i32, i32) {
     let d = &crate::itemdata::ITEMS[kind as usize];
     let t = kind;
-    // `_manualBossSpawnItemsOrder` (`:121-126`).
+    // `_manualBossSpawnItemsOrder` (`:131-136`).
     if let Some(pos) = MANUAL_BOSS_SPAWN_ITEMS.iter().position(|&x| x == t) {
         return (GROUP_BOSS_ITEM, pos as i32);
     }
-    // `_manualGolfItemsOrder` (`:127-132`).
+    // `_manualGolfItemsOrder` (`:137-142`).
     if let Some(pos) = MANUAL_GOLF_ITEMS.iter().position(|&x| x == t) {
         return (GROUP_GOLF, pos as i32);
     }
-    // `ItemID.Sets.SortingPriorityWiring` (`:133-138`).
+    // `ItemID.Sets.SortingPriorityWiring` (`:143-148`).
     let wiring = crate::sortdata::SORTING_PRIORITY_WIRING.get(t);
     if wiring != -1 {
         return (GROUP_WIRING, -wiring);
@@ -875,7 +874,7 @@ fn creative_group_order(kind: u16) -> (i32, i32) {
     if matches!(t, 781 | 783 | 780 | 782 | 784) {
         return (GROUP_SOLUTIONS, 0);
     }
-    // `ItemID.Sets.Glowsticks` (`ItemID.cs:1374`).
+    // `ItemID.Sets.Glowsticks` (`ItemID.cs:1202`).
     if matches!(t, 282 | 286 | 3112 | 3002 | 4776 | 5643) {
         return (GROUP_GLOWSTICKS, if t == 282 { -1 } else { 0 });
     }
@@ -903,7 +902,7 @@ fn creative_group_order(kind: u16) -> (i32, i32) {
     if matches!(t, 1774 | 1869 | 4345 | 3093 | 4410 | 6142) {
         return (GROUP_GOODIE_BAGS, 0);
     }
-    // `ItemID.Sets.BossBag` (`ItemID.cs:1383`).
+    // `ItemID.Sets.BossBag` (`ItemID.cs:1213`).
     if matches!(
         t,
         3318 | 3319
@@ -974,7 +973,7 @@ fn creative_group_order(kind: u16) -> (i32, i32) {
             return (GROUP_WOOD, order);
         }
     }
-    // `item.createTile >= 0` (`:245`).
+    // `item.createTile >= 0` (`:255`).
     if let Some(ct) = d.tile {
         if t == 213 {
             return (GROUP_WANDS, 0);
@@ -1076,7 +1075,7 @@ fn creative_group_order(kind: u16) -> (i32, i32) {
             };
             return (GROUP_PLACEABLE_OBJECTS, order);
         }
-        // The solid-block arm (`:422-467`): `TileID.Sets.Conversion.Grass`
+        // The solid-block arm (`:432-476`): `TileID.Sets.Conversion.Grass`
         // (2, 23, 199, 109, 477, 492) plus the special dirt id 194.
         let mut order = if matches!(ct, 2 | 23 | 199 | 109 | 477 | 492) || t == 194 {
             5
@@ -1263,10 +1262,34 @@ pub fn grid_items(
     player: Option<&crate::player::Player>,
     journey_difficulty: u8,
 ) -> Vec<u16> {
+    grid_items_world(
+        tracker,
+        filters,
+        search,
+        player,
+        journey_difficulty,
+        &super::tooltip_lines2::TooltipWorld::STOCK,
+    )
+}
+
+/// [`grid_items`] with the live world/session gates the duplication search's
+/// tooltip scan reads (`ItemFilters.BySearch.FitsFilter` →
+/// `Main.MouseText_DrawItemTooltip_GetLinesInfo`, `ItemFilters.cs:38`): the
+/// caller threads the same [`TooltipWorld`] the hover tooltip uses instead of
+/// `TooltipWorld::STOCK` (c22664).
+pub fn grid_items_world(
+    tracker: &ResearchTracker,
+    filters: &FilterBoard,
+    search: &str,
+    player: Option<&crate::player::Player>,
+    journey_difficulty: u8,
+    world: &super::tooltip_lines2::TooltipWorld,
+) -> Vec<u16> {
     let mut items: Vec<u16> = tracker
         .items_with_progress()
         .filter(|&id| {
-            search_fits(id, search, player, journey_difficulty, tracker) && filters.fits(id)
+            search_fits_world(id, search, player, journey_difficulty, tracker, world)
+                && filters.fits(id)
         })
         .collect();
     items.sort_by(|&a, &b| {
@@ -1321,6 +1344,29 @@ pub fn search_fits(
     journey_difficulty: u8,
     tracker: &ResearchTracker,
 ) -> bool {
+    search_fits_world(
+        kind,
+        search,
+        player,
+        journey_difficulty,
+        tracker,
+        &super::tooltip_lines2::TooltipWorld::STOCK,
+    )
+}
+
+/// [`search_fits`] with the live world/session flags (c22664): the C#
+/// `ItemFilters.BySearch.FitsFilter` (`ItemFilters.cs:38`) calls
+/// `GetLinesInfo`, which reads the live `NPC.downedPlantBoss` /
+/// `tenthAnniversaryWorld` / `getGoodWorld` / `SpecialSeedFeatures.Mechdusa` /
+/// `player.downedDD2EventAnyDifficulty` / `expertMode` statics.
+pub fn search_fits_world(
+    kind: u16,
+    search: &str,
+    player: Option<&crate::player::Player>,
+    journey_difficulty: u8,
+    tracker: &ResearchTracker,
+    world: &super::tooltip_lines2::TooltipWorld,
+) -> bool {
     if search.trim().is_empty() {
         return true; // `SetSearchFilter`'s IsNullOrWhiteSpace arm
     }
@@ -1362,6 +1408,9 @@ pub fn search_fits(
             flags: super::tooltip_lines2::HoverFlags { context: -1, ..Default::default() },
             difficulty: journey_difficulty,
             research: Some(tracker),
+            // c22664: the live world/session gates (`TooltipWorld`) the
+            // world-gated rows read — never the `STOCK` defaults.
+            world: *world,
             // The search-entry probe draws no shop/inventory/world context
             // (a fresh `new Item()`, `ItemFilters.cs:37`).
             ..Default::default()
@@ -1580,9 +1629,18 @@ fn draw_power_button(
     unpicked: [u8; 4],
     opacity_picked: f32,
     opacity_unpicked: f32,
+    available: bool,
 ) {
-    let base = if selected { picked } else { unpicked };
-    let opacity = if selected { opacity_picked } else { opacity_unpicked };
+    // `UpdateUnlockStateByPowerInternal` (`CreativePowersHelper.cs:199-216`):
+    // an unavailable power button is `(60,60,60)` at 0.7/0.7 regardless of the
+    // selected state, with a `Color.DimGray` border.
+    let (base, opacity) = if !available {
+        ([60, 60, 60, 255], 0.7)
+    } else if selected {
+        (picked, opacity_picked)
+    } else {
+        (unpicked, opacity_unpicked)
+    };
     // `Utils.DrawSplicedPanel(..., 10, 10, 10, 10, Lerp(Black, color, 1) * num)`
     // (`:233`) — FadeFromBlack is 1, so the lerp is the colour itself.
     draw_spliced_panel(
@@ -1597,9 +1655,9 @@ fn draw_power_button(
         color::tint(color::mul(base, opacity)),
     );
     if hovered {
-        // `:238-241`: the border at `_borderColor` — White for the
-        // single-player unlocked powers (`UpdateUnlockStateByPowerInternal`,
-        // `CreativePowersHelper.cs:227`).
+        // `:238-241`: the border at `_borderColor` — White for the available
+        // powers, `Color.DimGray` (105,105,105) when unavailable
+        // (`UpdateUnlockStateByPowerInternal`, `CreativePowersHelper.cs:203`).
         draw_spliced_panel(
             r,
             lookups,
@@ -1609,7 +1667,7 @@ fn draw_power_button(
             10.0,
             10.0,
             10.0,
-            [1.0; 4],
+            if available { [1.0; 4] } else { color::tint([105, 105, 105, 255]) },
         );
     }
     // The icon: `Infinite_Powers` Frame(21, 1, k) — the full cell.
@@ -2139,6 +2197,8 @@ pub fn draw(
     cloud_alpha: f32,
     max_raining: f32,
     player: Option<&crate::player::Player>,
+    net_mode: u8,
+    counts_as_host: bool,
 ) -> Hover {
     let (toggle_size, plate_size, piston_size) = sheet_sizes(lookups);
     let l = layout(screen, m.enabled, toggle_size, plate_size, piston_size);
@@ -2175,7 +2235,7 @@ pub fn draw(
         };
         draw_power_button(
             r, lookups, rect, MAIN_ICONS[i], selected, hovered,
-            picked, INVENTORY_DEFAULT, 1.0, 0.7,
+            picked, INVENTORY_DEFAULT, 1.0, 0.7, true,
         );
         if hovered {
             if let Some(key) = main_button_tooltip(i, m, powers) {
@@ -2221,12 +2281,12 @@ pub fn draw(
                 hover.text_drawn = true;
             }
         }
-        CATEGORY_TIME => draw_time_strip(r, lookups, &l, m, powers, mouse, screen, pulse, &mut hover),
+        CATEGORY_TIME => draw_time_strip(r, lookups, &l, m, powers, net_mode, counts_as_host, mouse, screen, pulse, &mut hover),
         CATEGORY_WEATHER => draw_weather_strip(
-            r, lookups, &l, m, powers, wind_current, wind_target, cloud_alpha, max_raining, mouse,
-            screen, pulse, &mut hover,
+            r, lookups, &l, m, powers, wind_current, wind_target, cloud_alpha, max_raining,
+            net_mode, counts_as_host, mouse, screen, pulse, &mut hover,
         ),
-        CATEGORY_PERSONAL => draw_personal_strip(r, lookups, &l, m, powers, mouse, screen, pulse, &mut hover),
+        CATEGORY_PERSONAL => draw_personal_strip(r, lookups, &l, m, powers, net_mode, counts_as_host, mouse, screen, pulse, &mut hover),
         _ => {
             // `RefreshElementsOrder` (`UICreativePowersMenu.cs:432-435`):
             // the difficulty slider (option 5) appends its slider element.
@@ -2808,6 +2868,31 @@ fn draw_difficulty_slider(
     }
 }
 
+/// `CreativePowersHelper.IsAvailableForPlayer` (`CreativePowersHelper.cs:182-197`)
+/// for the local player: `CanBeChangedByHostAlone` is open in single-player
+/// (`Main.netMode == 0`) or to a host-authorised slot
+/// (`Main.countsAsHostForGameplay[Main.myPlayer]`).
+fn power_available(
+    powers: &CreativePowers,
+    id: PowerId,
+    net_mode: u8,
+    counts_as_host: bool,
+) -> bool {
+    powers.is_available_for_player(id, net_mode == 0 || counts_as_host)
+}
+
+/// `CreativePowersHelper.AddPermissionTextIfNeeded` (`CreativePowersHelper.cs:121-128`):
+/// appends the localized no-permission line when the power is unavailable.
+fn add_permission_text(mut text: String, available: bool) -> String {
+    if !available {
+        text.push('\n');
+        text.push_str(&crate::lang::text(
+            "CreativePowers.CantUsePowerBecauseOfNoPermissionFromServer",
+        ));
+    }
+    text
+}
+
 /// The time strip (`CreateTimePowerStrip`): the freeze toggle, the four
 /// momentary buttons, the rate subcategory button, then the open slider.
 #[allow(clippy::too_many_arguments)]
@@ -2817,6 +2902,8 @@ fn draw_time_strip(
     l: &Layout,
     m: &JourneyMenu,
     powers: &CreativePowers,
+    net_mode: u8,
+    counts_as_host: bool,
     mouse: Vec2,
     screen: Vec2,
     pulse: super::UiPulse,
@@ -2832,10 +2919,19 @@ fn draw_time_strip(
             5 => m.time_sub == 1,
             _ => false, // the momentary buttons never latch
         };
+        let power_id = match i {
+            0 => PowerId::FreezeTime,
+            1 => PowerId::SetDay,
+            2 => PowerId::SetNoon,
+            3 => PowerId::SetNight,
+            4 => PowerId::SetMidnight,
+            _ => PowerId::TimeRate,
+        };
+        let available = power_available(powers, power_id, net_mode, counts_as_host);
         let picked = if i == 0 { FAVORITE } else { CATEGORY_PICKED };
         draw_power_button(
             r, lookups, rect, TIME_ICONS[i], selected, hovered,
-            picked, INVENTORY_DEFAULT, 1.0, 0.7,
+            picked, INVENTORY_DEFAULT, 1.0, 0.7, available,
         );
         if hovered {
             let key = match i {
@@ -2846,7 +2942,8 @@ fn draw_time_strip(
                 4 => "CreativePowers.StartMidnightImmediately",
                 _ => if selected { "CreativePowers.ModifyTimeRate_Opened" } else { "CreativePowers.ModifyTimeRate_Closed" },
             };
-            super::tooltip::draw_mouse_text(r, lookups, mouse, &crate::lang::text(key), screen, pulse);
+            let text = add_permission_text(crate::lang::text(key), available);
+            super::tooltip::draw_mouse_text(r, lookups, mouse, &text, screen, pulse);
             hover.text_drawn = true;
         }
     }
@@ -2868,7 +2965,11 @@ fn draw_time_strip(
         // .cs:100-107`'s drag rect is only the `_isReallyMouseOvered` test).
         let bar = slider_bar(time_slider_panel(l));
         if in_rect(mouse, bar) {
-            let text = format!("x{}", time_rate_from_cache(cache) as i32);
+            let available = power_available(powers, PowerId::TimeRate, net_mode, counts_as_host);
+            let text = add_permission_text(
+                format!("x{}", time_rate_from_cache(cache) as i32),
+                available,
+            );
             super::tooltip::draw_mouse_text(r, lookups, mouse, &text, screen, pulse);
             hover.text_drawn = true;
         }
@@ -2890,6 +2991,8 @@ fn draw_weather_strip(
     wind_target: f32,
     cloud_alpha: f32,
     max_raining: f32,
+    net_mode: u8,
+    counts_as_host: bool,
     mouse: Vec2,
     screen: Vec2,
     pulse: super::UiPulse,
@@ -2906,10 +3009,17 @@ fn draw_weather_strip(
             2 => m.weather_sub == 2,
             _ => powers.freeze_rain(),
         };
+        let power_id = match i {
+            0 => PowerId::WindStrength,
+            1 => PowerId::FreezeWind,
+            2 => PowerId::RainStrength,
+            _ => PowerId::FreezeRain,
+        };
+        let available = power_available(powers, power_id, net_mode, counts_as_host);
         let picked = if i == 1 || i == 3 { FAVORITE } else { CATEGORY_PICKED };
         draw_power_button(
             r, lookups, rect, WEATHER_ICONS[i], selected, hovered,
-            picked, INVENTORY_DEFAULT, 1.0, 0.7,
+            picked, INVENTORY_DEFAULT, 1.0, 0.7, available,
         );
         if hovered {
             let key = match i {
@@ -2918,7 +3028,8 @@ fn draw_weather_strip(
                 2 => if selected { "CreativePowers.ModifyRainPower_Opened" } else { "CreativePowers.ModifyRainPower_Closed" },
                 _ => if selected { "CreativePowers.FreezeRainPower_Enabled" } else { "CreativePowers.FreezeRainPower_Disabled" },
             };
-            super::tooltip::draw_mouse_text(r, lookups, mouse, &crate::lang::text(key), screen, pulse);
+            let text = add_permission_text(crate::lang::text(key), available);
+            super::tooltip::draw_mouse_text(r, lookups, mouse, &text, screen, pulse);
             hover.text_drawn = true;
         }
     }
@@ -2926,7 +3037,7 @@ fn draw_weather_strip(
         1 => {
             draw_wind_slider(r, lookups, l, wind_target, mouse);
             // The slider's hover text (`UpdateSliderAndShowMultiplierMouseOver`,
-            // `CreativePowers.cs:1291-1308`): `(int)(windSpeedCurrent * 50f)`
+            // `CreativePowers.cs:1310-1327`): `(int)(windSpeedCurrent * 50f)`
             // mph, East when negative / West when positive, nothing at 0.
             let bar = slider_bar(weather_slider_panel(l));
             // `affectedElement.IsMouseHovering` is the 12 px slider element.
@@ -2941,19 +3052,24 @@ fn draw_weather_strip(
                 } else {
                     String::new()
                 };
+                let available =
+                    power_available(powers, PowerId::WindStrength, net_mode, counts_as_host);
+                let text = add_permission_text(text, available);
                 super::tooltip::draw_mouse_text(r, lookups, mouse, &text, screen, pulse);
                 hover.text_drawn = true;
             }
         }
         2 => {
             draw_rain_slider(r, lookups, l, cloud_alpha, mouse);
-            // `Main.maxRaining.ToString("P0")` (`:1430-1438`) — the percent
+            // `Main.maxRaining.ToString("P0")` (`:1453`) — the percent
             // with no decimals; the C# reads `Main.maxRaining` (the ramp
             // target), NOT the cloudAlpha the fill reads.
             let bar = slider_bar(weather_slider_panel(l));
             // `affectedElement.IsMouseHovering` is the 12 px slider element.
             if in_rect(mouse, bar) {
-                let pct = (max_raining * 100.0).round_ties_even() as i32;
+                // .NET Framework `ToString("P0")` rounds midpoint ties away
+                // from zero (0.125 -> "13%"), not banker's rounding.
+                let pct = (((max_raining as f64) * 100.0) + 0.5).floor() as i32;
                 // `NumberFormatInfo.PercentPositivePattern` of the ACTIVE
                 // culture (Terraria sets `Thread.CurrentCulture`,
                 // `LanguageManager.cs:95`): 0 = "n %", 1 = "n%". On the
@@ -2964,6 +3080,9 @@ fn draw_weather_strip(
                 } else {
                     format!("{pct}%")
                 };
+                let available =
+                    power_available(powers, PowerId::RainStrength, net_mode, counts_as_host);
+                let text = add_permission_text(text, available);
                 super::tooltip::draw_mouse_text(r, lookups, mouse, &text, screen, pulse);
                 hover.text_drawn = true;
             }
@@ -2982,6 +3101,8 @@ fn draw_personal_strip(
     l: &Layout,
     m: &JourneyMenu,
     powers: &CreativePowers,
+    net_mode: u8,
+    counts_as_host: bool,
     mouse: Vec2,
     screen: Vec2,
     pulse: super::UiPulse,
@@ -2997,10 +3118,16 @@ fn draw_personal_strip(
             1 => powers.far_placement_range(),
             _ => m.personal_sub == 1,
         };
+        let power_id = match i {
+            0 => PowerId::Godmode,
+            1 => PowerId::FarPlacementRange,
+            _ => PowerId::SpawnRate,
+        };
+        let available = power_available(powers, power_id, net_mode, counts_as_host);
         let picked = if i == 2 { CATEGORY_PICKED } else { FAVORITE };
         draw_power_button(
             r, lookups, rect, PERSONAL_ICONS[i], selected, hovered,
-            picked, INVENTORY_DEFAULT, 1.0, 0.7,
+            picked, INVENTORY_DEFAULT, 1.0, 0.7, available,
         );
         if hovered {
             let key = match i {
@@ -3008,14 +3135,15 @@ fn draw_personal_strip(
                 1 => if selected { "CreativePowers.InfinitePlacementRange_Enabled" } else { "CreativePowers.InfinitePlacementRange_Disabled" },
                 _ => if selected { "CreativePowers.NPCSpawnRateSlider_Opened" } else { "CreativePowers.NPCSpawnRateSlider_Closed" },
             };
-            super::tooltip::draw_mouse_text(r, lookups, mouse, &crate::lang::text(key), screen, pulse);
+            let text = add_permission_text(crate::lang::text(key), available);
+            super::tooltip::draw_mouse_text(r, lookups, mouse, &text, screen, pulse);
             hover.text_drawn = true;
         }
     }
     if m.personal_sub == 1 {
         draw_spawn_slider(r, lookups, l, m, mouse);
         // The slider's hover text (`UpdateSliderAndShowMultiplierMouseOver`,
-        // `CreativePowers.cs:1698-1710`): "x" + the remapped factor at F2,
+        // `CreativePowers.cs:1721-1733`): "x" + the remapped factor at F2,
         // or the Disabled key at the exact-zero cache.
         let bar = slider_bar(spawn_slider_panel(l));
         // `affectedElement.IsMouseHovering` is the 12 px slider element.
@@ -3028,6 +3156,8 @@ fn draw_personal_strip(
                     format_f2(crate::creative::spawn_rate_multiplier(m.spawn_rate_cache))
                 )
             };
+            let available = power_available(powers, PowerId::SpawnRate, net_mode, counts_as_host);
+            let text = add_permission_text(text, available);
             super::tooltip::draw_mouse_text(r, lookups, mouse, &text, screen, pulse);
             hover.text_drawn = true;
         }

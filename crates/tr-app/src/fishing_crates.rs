@@ -1,23 +1,23 @@
 //! W4-f35 — the fishing-crate OPEN trees: `Player.OpenFishingCrate`
-//! (`Player.cs:8028-9250`), the crate grant switch the inventory
+//! (`Player.cs:8035-9319`), the crate grant switch the inventory
 //! right-click reaches through `ItemSlot.TryOpenContainer_GrantItems`
-//! (`UI/ItemSlot.cs:1812-1815`, the `ItemID.Sets.IsFishingCrate` gate).
+//! (`UI/ItemSlot.cs:1790-1793`, the `ItemID.Sets.IsFishingCrate` gate).
 //!
 //! The FISHING-CATCH side (the bobber's crate roll,
 //! `Projectile.cs:21052`'s `hardMode ? 3979 : 2334` family) is W4-f36's
 //! lane — this module is the OTHER half: what opening a caught crate
 //! grants. The three base crates (Wooden 2334/3979, Iron 2335/3980,
-//! Golden 2336/3981) `return` early (`:8261/:8440/:8592`); every other
-//! crate rides the shared while-loop (`:8595-8914`, the `maxValue = 1`
+//! Golden 2336/3981) `return` early (`:8273/:8460/:8621`); every other
+//! crate rides the shared while-loop (`:8624-8960`, the `maxValue = 1`
 //! biome-weapon gate always passes on the first pass) + the shared
-//! tails (`:8915-9249`).
+//! tails (`:8961-9318`).
 //!
 //! ## The RNG contract
 //!
 //! Same as the boss bags (`boss_bags.rs`): every draw rides `Main.rand`
 //! (the open is a UI click outside every `SwapRandom` block — the
 //! wiring feeds `NamedRngs::global`), and every `QuickSpawnItem`
-//! (`Player.cs:7170-7180`) interleaves its `Prefix(-1)` natural-roll
+//! (`Player.cs:7157-7178`) interleaves its `Prefix(-1)` natural-roll
 //! draws between the crate's chance rolls. The shared
 //! [`crate::boss_bags::quick_spawn`] keeps that order; the output
 //! [`crate::boss_bags::BagGrant`] list is the `GetOrDropItem` fill order.
@@ -29,24 +29,27 @@
 //!   `(Next(2) == 0) & flag` re-pick (`:8134-8146`). The dead-case switch
 //!   is the wooden ORE arm (`Player.cs:8153-8180`): `Next(4)` over eight
 //!   cases — 4..7 (21/705/19/706) are unreachable.
-//! - The Wooden bar pick's hardmode re-pick draws `Next(2)` INSIDE the
-//!   `(Next(2) == 0) & flag` gate — a miss consumes NO pick draw
-//!   (`:8127-8139`), unlike the iron/golden gates.
+//! - All three base crates gate the hardmode bar re-pick: the extra
+//!   `Next(2)`/`Next(4)` pick draw sits INSIDE the `(Next(2) == 0) & flag`
+//!   gate — a miss consumes NO pick draw (`:8134-8146` wooden,
+//!   `:8342-8360` iron, `:8508-8526` golden).
 //! - The Golden crate's second while-body half `continue`s on
-//!   `Next(3) != 0` (`:8510-8512`) — SKIPPING the in-loop potion roll
-//!   (`:8203`'s wooden shape has no such continue).
+//!   `Next(3) != 0` (`:8533-8536`) — it sits just before the ore pick and
+//!   is the last statement of the while body, so it skips the ore pick
+//!   and no later arm (the potion roll is the post-loop tail
+//!   `:8577-8600`; the `:8211-8251` wooden shape has no such continue).
 //! - The shared-loop ore arm re-types to 174/175 for the lava crates
-//!   AFTER the pick draws (`:8823-8826`, `:8882-8885`) — the pick draws
+//!   AFTER the pick draws (`:8868-8871`, `:8928-8931`) — the pick draws
 //!   are still consumed.
 //! - The Hallowed crate 3207/3986 has NO biome-weapon arm in the
 //!   while-loop (the 3203/3204/3205/3206/3208 ids each have one) — it
 //!   rides only the shared coins/ores/bars/potions + the 3986-only
-//!   hardmode souls tail (`:9221-9249`).
+//!   hardmode souls tail (`:9289-9318`).
 //! - The dead `int num14/num16 = Main.rand.Next(5)` draws inside the
-//!   jungle/lava 1/20 arms (`:8668`, `:8734`) are consumed and DISCARDED
+//!   jungle/lava 1/20 arms (`:8701`, `:8772`) are consumed and DISCARDED
 //!   (the grant is the fixed 3017/906).
 //! - The Ocean weapon arm draws `Next(4)` BEFORE the 1/10 Water Bolt
-//!   gate (`:8601-8602`) — the pick draw happens even when 863 lands.
+//!   gate (`:8630-8631`) — the pick draw happens even when 863 lands.
 //! - `WorldGen.Skyblock.lowTiles` (`Player.cs:9216`,
 //!   `WorldGen.cs:3209-3217`) is the gen-time active-tile census. The scan
 //!   is ported — `World::scan_skyblock_low_tiles`
@@ -64,7 +67,7 @@ use crate::prefix::PrefixRandom;
 /// The world scalars the crate trees read.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CrateEnv {
-    /// `Main.remixWorld` (`Player.cs:8688`) — the Frozen crate's Ice
+    /// `Main.remixWorld` (`Player.cs:8722`) — the Frozen crate's Ice
     /// Blade 1319 → Ice Bow 725 swap.
     pub remix: bool,
     /// `WorldGen.Skyblock.lowTiles` (`Player.cs:9216`) — the Sky crate's
@@ -73,7 +76,7 @@ pub struct CrateEnv {
     pub skyblock_low_tiles: bool,
 }
 
-/// `ItemID.Sets.IsFishingCrate` (`ItemID.cs:1309`): the 26 crate ids.
+/// `ItemID.Sets.IsFishingCrate` (`ItemID.cs:1084`): the 26 crate ids.
 pub fn is_fishing_crate(kind: u16) -> bool {
     matches!(
         kind,
@@ -105,8 +108,8 @@ pub fn is_fishing_crate(kind: u16) -> bool {
     )
 }
 
-/// `ItemID.Sets.IsFishingCrateHardmode` (`ItemID.cs:1310`): the 13
-/// hardmode variants — the `flag` of `OpenFishingCrate` (`:8031`).
+/// `ItemID.Sets.IsFishingCrateHardmode` (`ItemID.cs:1086`): the 13
+/// hardmode variants — the `flag` of `OpenFishingCrate` (`:8038`).
 pub fn is_hardmode_crate(kind: u16) -> bool {
     matches!(
         kind,
@@ -114,7 +117,7 @@ pub fn is_hardmode_crate(kind: u16) -> bool {
     )
 }
 
-/// `Player.OpenFishingCrate(int crateItemID)` (`Player.cs:8028-9250`).
+/// `Player.OpenFishingCrate(int crateItemID)` (`Player.cs:8035-9319`).
 /// The three base crates return from their own arms; the rest run the
 /// shared while-loop + tails. Grants reach `out.grant` INLINE in
 /// `QuickSpawnItem` order (`Player.cs:7174-7178`), so a `GrantSink` that
@@ -127,7 +130,7 @@ pub fn open_fishing_crate<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     rng: &mut R,
     out: &mut S,
 ) {
-    let flag = is_hardmode_crate(crate_kind); // `:8031`
+    let flag = is_hardmode_crate(crate_kind); // `:8038`
     match crate_kind {
         2334 | 3979 => wooden_crate(flag, rng, out),
         2335 | 3980 => iron_crate(flag, rng, out),
@@ -139,7 +142,7 @@ pub fn open_fishing_crate<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     }
 }
 
-/// The Wooden crate (`Player.cs:8034-8262`): the retry-until-granted
+/// The Wooden crate (`Player.cs:8035-8273`): the retry-until-granted
 /// while-loop (one accessory/coin/ore/potion chain per pass), then the
 /// 1/3 healing-potion + 1/3 bait tails.
 fn wooden_crate<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
@@ -147,14 +150,14 @@ fn wooden_crate<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     rng: &mut R,
     out: &mut S,
 ) {
-    let mut flag3 = true; // `:8037`
+    let mut flag3 = true; // `:8044`
     while flag3 {
-        // `:8040-8044` — hardmode-only 1/200 Enchanted Sundial.
+        // `:8047-8051` — hardmode-only 1/200 Enchanted Sundial.
         if flag && flag3 && rng.next_max(200) == 0 {
             quick_spawn(rng, out, 3064, 1);
             flag3 = false;
         }
-        // `:8045-8054` — the two 1/40 accessories.
+        // `:8052-8061` — the two 1/40 accessories.
         if flag3 && rng.next_max(40) == 0 {
             quick_spawn(rng, out, 3200, 1); // Sailfish Boots
             flag3 = false;
@@ -163,23 +166,23 @@ fn wooden_crate<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             quick_spawn(rng, out, 3201, 1); // Tsunami in a Bottle
             flag3 = false;
         }
-        // `:8055-8059` — hardmode-only 1/25 Anchor.
+        // `:8062-8066` — hardmode-only 1/25 Anchor.
         if flag && flag3 && rng.next_max(25) == 0 {
             quick_spawn(rng, out, 2424, 1);
             flag3 = false;
         }
-        // `:8060-8086` — the 1/20 six-way accessory pick (no flag3 gate).
+        // `:8067-8093` — the 1/20 six-way accessory pick (no flag3 gate).
         if rng.next_max(20) == 0 {
             let item = [285, 953, 4341, 3068, 3084, 6165][rng.next_max(6) as usize];
             quick_spawn(rng, out, item, 1);
             flag3 = false;
         }
-        // `:8087-8091` — pre-hardmode-only 1/50 Extractinator.
+        // `:8094-8098` — pre-hardmode-only 1/50 Extractinator.
         if !flag && flag3 && rng.next_max(50) == 0 {
             quick_spawn(rng, out, 997, 1);
             flag3 = false;
         }
-        // `:8092-8108` — the 1/7 coin arm: 1/3 gold 1-5, else silver 20-90.
+        // `:8099-8115` — the 1/7 coin arm: 1/3 gold 1-5, else silver 20-90.
         if rng.next_max(7) == 0 {
             let (item, stack) = if rng.next_max(3) == 0 {
                 (73, range(rng, 1, 6))
@@ -189,12 +192,12 @@ fn wooden_crate<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             quick_spawn(rng, out, item, stack);
             flag3 = false;
         }
-        // `:8109-8202` — the 1/7 bars, else the 1/8 ores (the else-if).
+        // `:8116-8210` — the 1/7 bars, else the 1/8 ores (the else-if).
         if rng.next_max(7) == 0 {
             // `:8118-8133` — Next(4) over four cases (12/699/11/700), all
             // live; the switch with dead cases is the ore arm at `:8153`.
             let mut num5 = [12, 699, 11, 700][rng.next_max(4) as usize];
-            // `:8127-8139` — the gate draws ONE Next(2); the pick
+            // `:8134-8146` — the gate draws ONE Next(2); the pick
             // Next(2) only inside a hit.
             if rng.next_max(2) == 0 && flag {
                 num5 = [364, 1104][rng.next_max(2) as usize];
@@ -203,19 +206,19 @@ fn wooden_crate<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             quick_spawn(rng, out, num5, stack);
             flag3 = false;
         } else if rng.next_max(8) == 0 {
-            // `:8145-8172` — Next(4) over the eight-case switch: only
+            // `:8151-8181` — Next(4) over the eight-case switch: only
             // 20/703/22/704 land pre-re-pick.
             let mut num6 = [20, 703, 22, 704, 21, 705, 19, 706][rng.next_max(4) as usize];
             let mut stack2 = range(rng, 2, 6);
             if rng.next_max(2) == 0 && flag {
-                // `:8176-8197` — Next(2) over SIX cases: only 381/1184 land.
+                // `:8182-8205` — Next(2) over SIX cases: only 381/1184 land.
                 num6 = [381, 1184, 382, 1191, 391, 1198][rng.next_max(2) as usize];
                 stack2 = range(rng, 2, 4);
             }
             quick_spawn(rng, out, num6, stack2);
             flag3 = false;
         }
-        // `:8203-8241` — the 1/7 potion arm (no else — runs every pass).
+        // `:8211-8251` — the 1/7 potion arm (no else — runs every pass).
         if rng.next_max(7) == 0 {
             let num7 = [288, 290, 292, 299, 298, 304, 291, 2322, 2323, 2329]
                 [rng.next_max(10) as usize];
@@ -224,13 +227,13 @@ fn wooden_crate<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             flag3 = false;
         }
     }
-    // `:8243-8256` — the 1/3 healing-potion tail: 28/110 pick, 5-15.
+    // `:8252-8266` — the 1/3 healing-potion tail: 28/110 pick, 5-15.
     if rng.next_max(3) == 0 {
         let num8 = [28, 110][rng.next_max(2) as usize];
         let stack = range(rng, 5, 16);
         quick_spawn(rng, out, num8, stack);
     }
-    // `:8257-8260` — the 1/3 bait tail: 2/3 Apprentice 2674, else
+    // `:8267-8272` — the 1/3 bait tail: 2/3 Apprentice 2674, else
     // Journeyman 2675, 1-4.
     if rng.next_max(3) == 0 {
         let bait = if rng.next_max(3) != 0 { 2674 } else { 2675 };
@@ -239,20 +242,20 @@ fn wooden_crate<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     }
 }
 
-/// The Iron crate (`Player.cs:8263-8441`).
+/// The Iron crate (`Player.cs:8275-8461`).
 fn iron_crate<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     flag: bool,
     rng: &mut R,
     out: &mut S,
 ) {
-    let mut flag4 = true; // `:8266`
+    let mut flag4 = true; // `:8278`
     while flag4 {
-        // `:8269-8273` — hardmode-only 1/60 Enchanted Sundial.
+        // `:8281-8285` — hardmode-only 1/60 Enchanted Sundial.
         if flag && flag4 && rng.next_max(60) == 0 {
             quick_spawn(rng, out, 3064, 1);
             flag4 = false;
         }
-        // `:8274-8298` — the four accessory gates (1/25, 1/20, 1/15, 1/20, 1/20).
+        // `:8286-8310` — the five accessory gates (1/25, 1/20, 1/15, 1/20, 1/20).
         if flag4 && rng.next_max(25) == 0 {
             quick_spawn(rng, out, 2501, 1); // Ginger Beard
             flag4 = false;
@@ -273,13 +276,13 @@ fn iron_crate<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             quick_spawn(rng, out, 3201, 1); // Tsunami in a Bottle
             flag4 = false;
         }
-        // `:8299-8303` — the 1/4 gold 5-10.
+        // `:8311-8317` — the 1/4 gold 5-10.
         if rng.next_max(4) == 0 {
             let stack = range(rng, 5, 11);
             quick_spawn(rng, out, 73, stack);
             flag4 = false;
         }
-        // `:8304-8397` — the 1/6 bars, else the 1/4 ores.
+        // `:8318-8412` — the 1/6 bars, else the 1/4 ores.
         if rng.next_max(6) == 0 {
             let mut num9 = [12, 699, 11, 700, 14, 701][rng.next_max(6) as usize];
             if rng.next_max(2) == 0 && flag {
@@ -291,15 +294,15 @@ fn iron_crate<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
         } else if rng.next_max(4) == 0 {
             let mut num10 = [20, 703, 22, 704, 21, 705][rng.next_max(6) as usize];
             let mut num11 = range(rng, 4, 8);
-            // `:8375` — the 2/3 hardmode re-pick gate.
+            // `:8390` — the 2/3 hardmode re-pick gate.
             if rng.next_max(3) != 0 && flag {
                 num10 = [381, 1184, 382, 1191][rng.next_max(4) as usize];
-                num11 -= rng.next_max(2); // `:8393`
+                num11 -= rng.next_max(2); // `:8408`
             }
             quick_spawn(rng, out, num10, num11);
             flag4 = false;
         }
-        // `:8398-8430` — the 1/4 potion arm.
+        // `:8413-8447` — the 1/4 potion arm.
         if rng.next_max(4) == 0 {
             let num12 = [288, 296, 304, 305, 2322, 2323, 2324, 2327][rng.next_max(8) as usize];
             let stack = range(rng, 2, 5);
@@ -307,7 +310,7 @@ fn iron_crate<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             flag4 = false;
         }
     }
-    // `:8432-8435` — the 1/2 Lesser Healing/Mana tail: Next(188, 190), 5-15.
+    // `:8448-8453` — the 1/2 Lesser Healing/Mana tail: Next(188, 190), 5-15.
     // `QuickSpawnItem(source, Next(188,190), Next(5,16))` evaluates its
     // arguments left-to-right: the ITEM draw comes first.
     if rng.next_max(2) == 0 {
@@ -315,7 +318,7 @@ fn iron_crate<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
         let stack = range(rng, 5, 16);
         quick_spawn(rng, out, item, stack);
     }
-    // `:8436-8439` — the 1/2 bait tail: 2/3 Journeyman 2675, else Master 2676, 2-4.
+    // `:8454-8459` — the 1/2 bait tail: 2/3 Journeyman 2675, else Master 2676, 2-4.
     if rng.next_max(2) == 0 {
         let bait = if rng.next_max(3) != 0 { 2675 } else { 2676 };
         let stack = range(rng, 2, 5);
@@ -323,20 +326,20 @@ fn iron_crate<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     }
 }
 
-/// The Golden crate (`Player.cs:8442-8593`).
+/// The Golden crate (`Player.cs:8462-8622`).
 fn golden_crate<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     flag: bool,
     rng: &mut R,
     out: &mut S,
 ) {
-    let mut flag2 = true; // `:8445`
+    let mut flag2 = true; // `:8465`
     while flag2 {
-        // `:8448-8452` — hardmode-only 1/20 Enchanted Sundial.
+        // `:8468-8472` — hardmode-only 1/20 Enchanted Sundial.
         if flag && flag2 && rng.next_max(20) == 0 {
             quick_spawn(rng, out, 3064, 1);
             flag2 = false;
         }
-        // `:8453-8462` — the 1/8 Life Crystal + 1/10 Hardy Saddle.
+        // `:8473-8482` — the 1/8 Life Crystal + 1/10 Hardy Saddle.
         if flag2 && rng.next_max(8) == 0 {
             quick_spawn(rng, out, 29, 1);
             flag2 = false;
@@ -345,14 +348,15 @@ fn golden_crate<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             quick_spawn(rng, out, 2491, 1);
             flag2 = false;
         }
-        // `:8463-8467` — the 1/3 gold 8-20.
+        // `:8483-8489` — the 1/3 gold 8-20.
         if rng.next_max(3) == 0 {
             let stack = range(rng, 8, 21);
             quick_spawn(rng, out, 73, stack);
             flag2 = false;
         }
-        // `:8468-8551` — the 1/5 bars, ELSE the 1/3-gated ores with the
-        // `continue` that skips nothing here (the loop body ends).
+        // `:8490-8575` — the 1/5 bars, ELSE the 1/3-gated ores; the
+        // `continue` skips the ore pick and starts the next pass (it is
+        // the last statement of the while body, so it skips no later arm).
         if rng.next_max(5) == 0 {
             let mut num = [14, 701, 13, 702][rng.next_max(4) as usize];
             if rng.next_max(2) == 0 && flag {
@@ -362,7 +366,7 @@ fn golden_crate<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             quick_spawn(rng, out, num, stack);
             flag2 = false;
         } else {
-            // `:8510-8512` — the 2/3 miss CONTINUES (the next pass).
+            // `:8533-8536` — the 2/3 miss CONTINUES (the next pass).
             if rng.next_max(3) != 0 {
                 continue;
             }
@@ -375,13 +379,13 @@ fn golden_crate<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             flag2 = false;
         }
     }
-    // `:8553-8575` — the 1/3 potion tail: 5-way pick, 2-5.
+    // `:8577-8600` — the 1/3 potion tail: 5-way pick, 2-5.
     if rng.next_max(3) == 0 {
         let num3 = [288, 296, 305, 2322, 2323][rng.next_max(5) as usize];
         let stack = range(rng, 2, 6);
         quick_spawn(rng, out, num3, stack);
     }
-    // `:8576-8579` — the 1/2 Lesser Healing/Mana tail: 5-20.
+    // `:8601-8606` — the 1/2 Lesser Healing/Mana tail: 5-20.
     // `QuickSpawnItem(source, Next(188,190), Next(5,21))` evaluates its
     // arguments left-to-right: the ITEM draw comes first.
     if rng.next_max(2) == 0 {
@@ -389,12 +393,12 @@ fn golden_crate<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
         let stack = range(rng, 5, 21);
         quick_spawn(rng, out, item, stack);
     }
-    // `:8580-8583` — the 2/3 Master Bait tail: 3-7.
+    // `:8607-8612` — the 2/3 Master Bait tail: 3-7.
     if rng.next_max(3) != 0 {
         let stack = range(rng, 3, 8);
         quick_spawn(rng, out, 2676, stack);
     }
-    // `:8584-8591` — the two SEPARATE Enchanted Sword gates:
+    // `:8613-8620` — the two SEPARATE Enchanted Sword gates:
     // pre-hardmode 1/30, hardmode 1/15 (the draw always happens).
     if rng.next_max(30) == 0 && !flag {
         quick_spawn(rng, out, 989, 1);
@@ -404,7 +408,7 @@ fn golden_crate<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     }
 }
 
-/// The shared crate while-loop (`Player.cs:8595-8914`): the biome
+/// The shared crate while-loop (`Player.cs:8624-8960`): the biome
 /// weapon arms (`maxValue = 1` — the first-pass gate ALWAYS passes),
 /// then the shared coins/bars/ores every pass. One pass always grants
 /// (the coin/bar/ore chains each clear `flag5`), but the loop shape is
@@ -416,11 +420,11 @@ fn shared_crate_loop<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     rng: &mut R,
     out: &mut S,
 ) {
-    let max_value = 1; // `:8595`
+    let max_value = 1; // `:8624`
     let lava = crate_kind == 4877 || crate_kind == 4878;
-    let mut flag5 = true; // `:8596`
+    let mut flag5 = true; // `:8625`
     while flag5 {
-        // `:8599-8610` — the Ocean weapon: Next(4) BEFORE the 1/10
+        // `:8628-8640` — the Ocean weapon: Next(4) BEFORE the 1/10
         // Water Bolt gate (the pick draw always lands).
         if (crate_kind == 5002 || crate_kind == 5003) && flag5 && rng.next_max(max_value) == 0 {
             let num13 = rng.next_max(4);
@@ -432,19 +436,19 @@ fn shared_crate_loop<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             quick_spawn(rng, out, item, 1);
             flag5 = false;
         }
-        // `:8611-8622` — the Corrupt weapon pick.
+        // `:8641-8652` — the Corrupt weapon pick.
         if (crate_kind == 3203 || crate_kind == 3982) && flag5 && rng.next_max(max_value) == 0 {
             let item = [162, 111, 96, 115, 64][rng.next_max(5) as usize];
             quick_spawn(rng, out, item, 1);
             flag5 = false;
         }
-        // `:8623-8634` — the Crimson weapon pick.
+        // `:8653-8664` — the Crimson weapon pick.
         if (crate_kind == 3204 || crate_kind == 3983) && flag5 && rng.next_max(max_value) == 0 {
             let item = [800, 802, 1256, 1290, 3062][rng.next_max(5) as usize];
             quick_spawn(rng, out, item, 1);
             flag5 = false;
         }
-        // `:8635-8652` — the Dungeon crate: the Lock Box + the two
+        // `:8665-8685` — the Dungeon crate: the Lock Box + the two
         // optional tails (Books 149 ×5-15, the three dungeon-brick
         // picks 134/137/139 ×25-50).
         if (crate_kind == 3205 || crate_kind == 3984) && flag5 && rng.next_max(max_value) == 0 {
@@ -460,17 +464,17 @@ fn shared_crate_loop<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
                 quick_spawn(rng, out, item, stack);
             }
         }
-        // `:8653-8663` — the Sky weapon pick.
+        // `:8686-8696` — the Sky weapon pick.
         if (crate_kind == 3206 || crate_kind == 3985) && flag5 && rng.next_max(max_value) == 0 {
             let item = [158, 65, 159, 2219][rng.next_max(4) as usize];
             quick_spawn(rng, out, item, 1);
             flag5 = false;
         }
-        // `:8664-8684` — the Jungle weapon: the 1/20 Leaf Blower arm
-        // consumes + DISCARDS a Next(5) (`:8668`, the dead num14).
+        // `:8697-8718` — the Jungle weapon: the 1/20 Leaf Blower arm
+        // consumes + DISCARDS a Next(5) (`:8701`, the dead num14).
         if (crate_kind == 3208 || crate_kind == 3987) && flag5 && rng.next_max(max_value) == 0 {
             if rng.next_max(20) == 0 {
-                let _num14 = rng.next_max(5); // `:8668` — drawn, discarded
+                let _num14 = rng.next_max(5); // `:8701` — drawn, discarded
                 quick_spawn(rng, out, 3017, 1);
                 flag5 = false;
             } else {
@@ -479,17 +483,17 @@ fn shared_crate_loop<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
                 flag5 = false;
             }
         }
-        // `:8685-8694` — the Frozen weapon: SelectRandom over 7, the
+        // `:8719-8728` — the Frozen weapon: SelectRandom over 7, the
         // remix Ice Blade → Ice Bow swap AFTER the pick.
         if (crate_kind == 4405 || crate_kind == 4406) && flag5 && rng.next_max(max_value) == 0 {
             let mut num15 = [670, 724, 950, 1319, 987, 1579, 6153][rng.next_max(7) as usize];
             if env.remix && num15 == 1319 {
-                num15 = 725; // `:8688-8691`
+                num15 = 725; // `:8722-8725`
             }
             quick_spawn(rng, out, num15, 1);
             flag5 = false;
         }
-        // `:8695-8727` — the Oasis arm block (NOT flag5-gated as a
+        // `:8729-8765` — the Oasis arm block (NOT flag5-gated as a
         // whole — the three tails run every pass).
         if crate_kind == 4407 || crate_kind == 4408 {
             if flag5 && rng.next_max(max_value) == 0 {
@@ -513,13 +517,13 @@ fn shared_crate_loop<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
                 flag5 = false;
             }
         }
-        // `:8728-8787` — the Lava arm block: the weapon (the 1/20
+        // `:8766-8830` — the Lava arm block: the weapon (the 1/20
         // Lava Charm arm discards a Next(5)), the ALWAYS-granted
         // Obsidian Lock Box, then the two tails.
         if lava {
             if flag5 && rng.next_max(max_value) == 0 {
                 if rng.next_max(20) == 0 {
-                    let _num16 = rng.next_max(5); // `:8734` — drawn, discarded
+                    let _num16 = rng.next_max(5); // `:8772` — drawn, discarded
                     quick_spawn(rng, out, 906, 1); // Lava Charm
                     flag5 = false;
                 } else {
@@ -527,17 +531,17 @@ fn shared_crate_loop<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
                     quick_spawn(rng, out, item, 1);
                     flag5 = false;
                 }
-                // `:8750-8754` — INSIDE the weapon gate: 1/4 ×2.
+                // `:8789-8795` — INSIDE the weapon gate: 1/4 ×2.
                 if rng.next_max(4) == 0 {
                     quick_spawn(rng, out, 4858, 2);
                     flag5 = false;
                 }
             }
-            quick_spawn(rng, out, 4879, 1); // `:8756` — no gate
+            quick_spawn(rng, out, 4879, 1); // `:8797` — no gate
             flag5 = false;
             if rng.next_max(3) == 0 {
                 let stack = range(rng, 7, 11);
-                quick_spawn(rng, out, 4824, stack); // `:8760`
+                quick_spawn(rng, out, 4824, stack); // `:8799`
                 flag5 = false;
             }
             if rng.next_max(2) == 0 {
@@ -546,18 +550,18 @@ fn shared_crate_loop<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
                 flag5 = false;
             }
         }
-        // `:8788-8792` — the shared 1/4 gold 5-12.
+        // `:8831-8837` — the shared 1/4 gold 5-12.
         if rng.next_max(4) == 0 {
             let stack = range(rng, 5, 13);
             quick_spawn(rng, out, 73, stack);
             flag5 = false;
         }
-        // `:8793-8854` — the shared 1/7 bars (8-way pick; the lava
+        // `:8838-8900` — the shared 1/7 bars (8-way pick; the lava
         // crates re-type to Hellstone Bar 174 AFTER the pick).
         if rng.next_max(7) == 0 {
             let mut num18 = [12, 699, 11, 700, 14, 701, 13, 702][rng.next_max(8) as usize];
             if lava {
-                num18 = 174; // `:8823-8826`
+                num18 = 174; // `:8868-8871`
             }
             if rng.next_max(2) == 0 && flag {
                 num18 = [364, 1104, 365, 1105, 366, 1106][rng.next_max(6) as usize];
@@ -566,28 +570,28 @@ fn shared_crate_loop<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             quick_spawn(rng, out, num18, stack);
             flag5 = false;
         }
-        // `:8855-8858` — the 3/4 miss CONTINUES (skips the ore arm).
+        // `:8901-8904` — the 3/4 miss CONTINUES (skips the ore arm).
         if rng.next_max(4) != 0 {
             continue;
         }
-        // `:8859-8913` — the shared ores: 6-way pick + 6-16 stack; the
+        // `:8905-8959` — the shared ores: 6-way pick + 6-16 stack; the
         // lava re-type to Hellstone 175 lands AFTER the stack draw; the
         // 2/3 hardmode re-pick subtracts Next(2) from the stack.
         let mut num19 = [22, 21, 19, 704, 705, 706][rng.next_max(6) as usize];
         let mut num20 = range(rng, 6, 17);
         if lava {
-            num19 = 175; // `:8882-8885`
+            num19 = 175; // `:8928-8931`
         }
         if rng.next_max(3) != 0 && flag {
             num19 = [381, 382, 391, 1184, 1191, 1198][rng.next_max(6) as usize];
-            num20 -= rng.next_max(2); // `:8910`
+            num20 -= rng.next_max(2); // `:8956`
         }
         quick_spawn(rng, out, num19, num20);
         flag5 = false;
     }
 }
 
-/// The shared crate tails (`Player.cs:8915-9249`): the potion/bait
+/// The shared crate tails (`Player.cs:8961-9318`): the potion/bait
 /// rolls, then the per-biome tails in the C#'s if order, then the
 /// hardmode corrupt/crimson/hallowed souls tail.
 fn shared_crate_tails<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
@@ -597,13 +601,13 @@ fn shared_crate_tails<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     rng: &mut R,
     out: &mut S,
 ) {
-    // `:8915-8941` — the 1/4 potion tail: 6-way pick, 2-4.
+    // `:8961-8988` — the 1/4 potion tail: 6-way pick, 2-4.
     if rng.next_max(4) == 0 {
         let num21 = [288, 296, 304, 305, 2322, 2323][rng.next_max(6) as usize];
         let stack = range(rng, 2, 5);
         quick_spawn(rng, out, num21, stack);
     }
-    // `:8942-8945` — the 1/2 Lesser Healing/Mana tail: 5-17.
+    // `:8989-8994` — the 1/2 Lesser Healing/Mana tail: 5-17.
     // `QuickSpawnItem(source, Next(188,190), Next(5,18))` evaluates its
     // arguments left-to-right: the ITEM draw comes first.
     if rng.next_max(2) == 0 {
@@ -611,13 +615,13 @@ fn shared_crate_tails<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
         let stack = range(rng, 5, 18);
         quick_spawn(rng, out, item, stack);
     }
-    // `:8946-8949` — the 1/2 bait tail: 1/2 Journeyman/Master, 2-6.
+    // `:8995-9000` — the 1/2 bait tail: 1/2 Journeyman/Master, 2-6.
     if rng.next_max(2) == 0 {
         let bait = if rng.next_max(2) != 0 { 2675 } else { 2676 };
         let stack = range(rng, 2, 7);
         quick_spawn(rng, out, bait, stack);
     }
-    // `:8950-8968` — the Ocean tails.
+    // `:9001-9024` — the Ocean tails.
     if crate_kind == 5002 || crate_kind == 5003 {
         if rng.next_max(5) == 0 {
             quick_spawn(rng, out, 5527, 1);
@@ -633,7 +637,7 @@ fn shared_crate_tails<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             quick_spawn(rng, out, 4425, 1);
         }
     }
-    // `:8969-9051` — the Dungeon 1/2 painting tail: the 25-way pick.
+    // `:9025-9107` — the Dungeon 1/2 painting tail: the 25-way pick.
     if (crate_kind == 3205 || crate_kind == 3984) && rng.next_max(2) == 0 {
         let num22 = [
             1438, 1375, 1573, 1420, 1435, 1434, 1421, 5234, 1374, 1425, 1372, 1441, 1373, 1433,
@@ -641,7 +645,7 @@ fn shared_crate_tails<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
         ][rng.next_max(25) as usize];
         quick_spawn(rng, out, num22, 1);
     }
-    // `:9052-9062` — the Jungle tails.
+    // `:9108-9121` — the Jungle tails.
     if crate_kind == 3208 || crate_kind == 3987 {
         if rng.next_max(3) == 0 {
             let stack = range(rng, 20, 51);
@@ -651,18 +655,18 @@ fn shared_crate_tails<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             quick_spawn(rng, out, 753, 1);
         }
     }
-    // `:9063-9066` — the Frozen 1/20 Snowman pet tail.
+    // `:9122-9126` — the Frozen 1/20 Snowman pet tail.
     if (crate_kind == 4405 || crate_kind == 4406) && rng.next_max(20) == 0 {
         quick_spawn(rng, out, 669, 1);
     }
-    // `:9067-9116` — the Oasis 1/2 desert-fossil tail: the 14-way pick.
+    // `:9127-9176` — the Oasis 1/2 desert-fossil tail: the 14-way pick.
     if (crate_kind == 4407 || crate_kind == 4408) && rng.next_max(2) == 0 {
         let num23 = [
             4639, 4627, 4628, 4632, 4630, 4638, 4629, 4633, 4634, 4635, 4636, 4637, 4631, 4626,
         ][rng.next_max(14) as usize];
         quick_spawn(rng, out, num23, 1);
     }
-    // `:9117-9157` — the Sky tails (the lowTiles gate reads the seam).
+    // `:9177-9221` — the Sky tails (the lowTiles gate reads the seam).
     if crate_kind == 3206 || crate_kind == 3985 {
         if rng.next_max(2) == 0 {
             let num24 = [5226, 5254, 5238, 5258, 5255, 5388][rng.next_max(6) as usize];
@@ -676,10 +680,10 @@ fn shared_crate_tails<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             quick_spawn(rng, out, 4978, 1);
         }
         if env.skyblock_low_tiles && rng.next_max(3) == 0 {
-            quick_spawn(rng, out, 2197, 1); // Sky Mill (`:9153-9156`)
+            quick_spawn(rng, out, 2197, 1); // Sky Mill (`:9216-9219`)
         }
     }
-    // `:9158-9220` — the Lava tails: the 1/2 12-way furniture pick +
+    // `:9222-9288` — the Lava tails: the 1/2 12-way furniture pick +
     // the four 1/20 gates.
     if crate_kind == 4877 || crate_kind == 4878 {
         if rng.next_max(2) == 0 {
@@ -701,17 +705,17 @@ fn shared_crate_tails<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             quick_spawn(rng, out, 4551, 1);
         }
     }
-    // `:9221-9224` — the hardmode corrupt/crimson/hallowed gate.
+    // `:9289-9292` — the hardmode corrupt/crimson/hallowed gate.
     if !flag || (crate_kind != 3982 && crate_kind != 3986 && crate_kind != 3983) {
         return;
     }
-    // `:9225-9233` — the 1/2 souls of night/light: 521, hallowed 520.
+    // `:9293-9302` — the 1/2 souls of night/light: 521, hallowed 520.
     if rng.next_max(2) == 0 {
         let item2 = if crate_kind == 3986 { 520 } else { 521 };
         let stack = range(rng, 2, 6);
         quick_spawn(rng, out, item2, stack);
     }
-    // `:9234-9249` — the 1/2 second soul row: 522 / crimson 1332 /
+    // `:9303-9318` — the 1/2 second soul row: 522 / crimson 1332 /
     // hallowed 502 (the stack RE-DRAWN 4-10, the first draw discarded).
     if rng.next_max(2) == 0 {
         let mut item3 = 522;
@@ -720,7 +724,7 @@ fn shared_crate_tails<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
             3983 => item3 = 1332,
             3986 => {
                 item3 = 502;
-                stack3 = range(rng, 4, 11); // `:9245` — overwrites the first draw
+                stack3 = range(rng, 4, 11); // `:9314` — overwrites the first draw
             }
             _ => {}
         }
@@ -778,18 +782,27 @@ mod tests {
         });
     }
 
-    /// A sink that mimics `GetItem`'s deposit chime (`SoundEngine.PlaySound(7)`
-    /// -> `LegacySoundPlayer.cs:725` `Main.rand.Next(-10, 11)`): one
-    /// `next_max(21)` draw per grant, at the grant point. On the
-    /// `UnifiedRandom` seam `next_range(-10, 11)` and `next_max(21)` consume
-    /// the same single sample, so the ScriptRng census below sees the chime.
+    /// A sink that mimics `GetItem`'s deposit chime: a non-coin grant plays
+    /// sound 7 (`SoundEngine.PlaySound(7)` -> `LegacySoundPlayer.cs:725`
+    /// `Main.rand.Next(-10, 11)`) = one `next_max(21)` draw; a coin grant
+    /// (73 Gold Coin) plays sound 38 (`Player.cs:39949`
+    /// `newItem.IsACoin ? 38 : 7` -> `LegacySoundPlayer.cs:1348-1361`) = TWO
+    /// draws, `Next(5)` then `Next(-40, 41)` (`next_max(5)` + `next_max(81)`).
+    /// On the `UnifiedRandom` seam `next_range(-10, 11)` and `next_max(21)`
+    /// consume the same single sample (likewise `-40, 41` and `next_max(81)`),
+    /// so the ScriptRng census below sees the chime.
     struct ChimeScriptSink {
         out: Vec<BagGrant>,
         chimes: Vec<i32>,
     }
     impl crate::boss_bags::GrantSink<ScriptRng> for ChimeScriptSink {
         fn grant(&mut self, grant: BagGrant, rng: &mut ScriptRng) {
-            self.chimes.push(rng.next_max(21));
+            if crate::registry::is_coin(grant.item) {
+                self.chimes.push(rng.next_max(5));
+                self.chimes.push(rng.next_max(81));
+            } else {
+                self.chimes.push(rng.next_max(21));
+            }
             self.out.push(grant);
         }
     }
@@ -797,10 +810,13 @@ mod tests {
     #[test]
     fn c0634_the_grant_sink_interleaves_the_chime_draw_with_the_crate_rolls() {
         // `Player.cs:7174-7178` `QuickSpawnItem` -> `GetOrDropItem` ->
-        // `GetItem` plays sound 7 per accepted grant immediately, so each
-        // chime pitch draw (`LegacySoundPlayer.cs:725`, `Next(-10, 11)`) sits
-        // right after that grant's prefix draw and BEFORE the next crate roll.
-        // The all-zero wooden crate: 7 grants, each followed by its chime.
+        // `GetItem` plays sound 7 per accepted non-coin grant immediately
+        // (`Player.cs:39949` `newItem.IsACoin ? 38 : 7`), so each chime
+        // pitch draw (`LegacySoundPlayer.cs:725`, `Next(-10, 11)`) sits
+        // right after that grant's prefix draw and BEFORE the next crate
+        // roll; the coin grant 73 plays sound 38 (`LegacySoundPlayer.cs:1354,
+        // 1358`: `Next(5)` + `Next(-40, 41)`), two draws.
+        // The all-zero wooden crate: 7 grants, 6 sound-7 chimes + 2 coin draws.
         let mut rng = ScriptRng::new(&[]);
         let mut sink = ChimeScriptSink {
             out: Vec::new(),
@@ -808,13 +824,17 @@ mod tests {
         };
         open_fishing_crate(2334, &CrateEnv::default(), &mut rng, &mut sink);
         assert_eq!(items(&sink.out), vec![3200, 285, 73, 12, 288, 28, 2675]);
-        assert_eq!(sink.chimes.len(), sink.out.len(), "one chime per grant");
+        assert_eq!(
+            sink.chimes.len(),
+            sink.out.len() + 1,
+            "one chime sample per grant, two for the gold coin 73"
+        );
         assert_eq!(
             rng.ranges,
             vec![
                 40, 4, 21, // 3200: gate + prefix roll + chime
                 20, 6, 4, 21, // 285: gate + pick + prefix roll + chime
-                7, 3, 5, 21, // 73: gate + gold pick + stack + chime
+                7, 3, 5, 5, 81, // 73: gate + gold pick + stack + coin chime Next(5)+Next(-40,41)
                 7, 4, 2, 12, 21, // 12: gate + bar pick + hardmode gate + stack + chime
                 7, 10, 3, 21, // 288: gate + potion pick + stack + chime
                 3, 2, 11, 21, // 28: gate + pick + stack + chime
@@ -826,7 +846,7 @@ mod tests {
 
     #[test]
     fn w4_f35_the_crate_sets_are_the_26_and_13_id_tables() {
-        // `ItemID.cs:1309-1310`.
+        // `ItemID.cs:1084-1086`.
         let all = [
             2334u16, 2335, 2336, 3203, 3204, 3205, 3206, 3207, 3208, 4405, 4407, 4877, 5002,
             3979, 3980, 3981, 3982, 3983, 3984, 3985, 3986, 3987, 4406, 4408, 4878, 5003,

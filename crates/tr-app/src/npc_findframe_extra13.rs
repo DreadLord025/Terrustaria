@@ -211,8 +211,8 @@ mod tests {
     /// every band edge, the >= 64 reset tick, the drakin 5/35 strides,
     /// the ai[1] == 59 reset, the row-15 counter-keep-growing quirk.
     /// Expectations re-derived by mechanical replay of the
-    /// line-for-line C# transcription (integer accumulators exact in
-    /// f32).
+    /// line-for-line C# transcription (counter kept in f64, the C#
+    /// double `frameCounter`, `NPC.cs:6499`).
     #[test]
     fn f27s13_skeleton_walk_and_drakin_ladder_replays() {
         for k in [FindFrameExtra13Kind::DD2SkeletonT1, FindFrameExtra13Kind::DD2SkeletonT3] {

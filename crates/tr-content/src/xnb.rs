@@ -1,6 +1,7 @@
 //! XNB v5 container parsing and dispatch.
-//! Port of the container half of `tools/XnbExtract/Program.cs` (`Program.Extract`,
-//! `Program.Read7BitEncodedInt`).
+//! Port of the container half of the external tool `tools/XnbExtract/Program.cs` (`Program.Extract`,
+//! `Program.Read7BitEncodedInt`); that tool is not part of this checkout. The container layout
+//! follows XNB v5 / FNA-MonoGame `ContentReader` (`LzxDecoder` for the compressed payload).
 
 use anyhow::{anyhow, bail, Result};
 
@@ -8,8 +9,11 @@ use crate::lzx;
 
 /// Compressed files carry the decompressed size after the 10-byte header, so their
 /// payload starts at 14; uncompressed files start at 10 (the header itself is 10).
-const HEADER_SIZE: usize = 14; // Program.HeaderSize
+const HEADER_SIZE: usize = 14; // XnbExtract (external) Program.HeaderSize
 const PLAIN_HEADER_SIZE: usize = 10;
+/// Upper bound on the header-declared decompressed size, guarding `lzx::decompress`
+/// against a malformed header asking for a multi-GiB decode/preallocation.
+const MAX_DECOMPRESSED_SIZE: usize = 256 << 20;
 
 /// Little-endian binary reader over the decompressed payload (stands in for
 /// `System.IO.BinaryReader`).
@@ -106,7 +110,7 @@ impl XnbFile {
         } else {
             PLAIN_HEADER_SIZE
         };
-        if decompressed_size < 0 {
+        if decompressed_size < 0 || decompressed_size as usize > MAX_DECOMPRESSED_SIZE {
             bail!("bad decompressed size {decompressed_size}");
         }
         if (compressed_size as usize) < body_start {

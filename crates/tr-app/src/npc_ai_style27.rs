@@ -102,9 +102,9 @@
 //!   static initializer (`wofDrawAreaTop/Bottom` are plain `int` = 0,
 //!   `Main.cs:840`/`:842`) — it comes from `NPC.OnSpawn`'s type-113 branch
 //!   (`:8440-8447`) and this reset. The port seeds
-//!   `World.wof_draw_top/bottom = -1` at construction (`world.rs:1418-1419`)
-//!   and re-arms them in the same reset; the OnSpawn branch itself is not
-//!   ported.
+//!   `World.wof_draw_top/bottom = 0` at construction (the C# static defaults)
+//!   and re-arms them to -1 in the same reset; the OnSpawn branch itself is
+//!   not ported.
 //! * **Missing expert arms** — the five expert speed bonuses + the
 //!   `*1.35f + 0.35f` scale (`:26041-26065`) and the respawn roll
 //!   (`:26155-26213`) were absent from the old arm.

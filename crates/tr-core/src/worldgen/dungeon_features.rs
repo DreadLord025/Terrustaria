@@ -2422,7 +2422,7 @@ fn placed_mayan_traps(
 /// the union of every generated room's outer hitbox and hall bounds, top and
 /// bottom clamped to the outer potential dungeon bounds; returns the
 /// half-open `(left, top, right, bottom)` hitbox (`DungeonBounds.CalculateHitbox`).
-fn outer_progression_bounds(
+pub(crate) fn outer_progression_bounds(
     world: &World,
     halls: &[super::dungeon::DungeonHallRecord],
     rooms: &[super::dungeon::DungeonRoomRecord],

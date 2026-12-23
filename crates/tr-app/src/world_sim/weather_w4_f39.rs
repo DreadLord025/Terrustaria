@@ -11,7 +11,7 @@ use crate::rain::Rain;
 
 const STEP: f32 = 1.0 / 60.0;
 
-/// A flow app with a real surface (`Main.cs:2788`'s `worldSurface > 50.0`)
+/// A flow app with a real surface (`Main.cs:2998`'s `worldSurface > 50.0`)
 /// and a fight-ready player — the morning roll's gates open.
 fn ready_app() -> App {
     let mut app = flow_app(None, vec![], vec![]);
@@ -19,7 +19,7 @@ fn ready_app() -> App {
     app.world.day_time = true;
     app.world.time = 10000.0;
     let mut p = crate::player::Player::spawn(&app.world);
-    p.max_hp = 200; // `statLifeMax > 140` (`Main.cs:65170`)
+    p.max_hp = 200; // `statLifeMax > 140` (`Main.cs:67011`)
     p.stat_defense = 10; // `statDefense > 8`
     app.player = Some(p);
     app
@@ -27,8 +27,8 @@ fn ready_app() -> App {
 
 #[test]
 fn w4_f39_the_surface_gate_edges_are_exclusive_50() {
-    // `Main.cs:64846`: `(isThereAWorldSurface || remixWorld)` —
-    // `isThereAWorldSurface` is `worldSurface > 50.0` (`Main.cs:2788`),
+    // `Main.cs:66682`: `(isThereAWorldSurface || remixWorld)` —
+    // `isThereAWorldSurface` is `worldSurface > 50.0` (`Main.cs:2998`),
     // EXCLUSIVE. 50.0 refuses the whole block (the clock included);
     // 50.5 opens it. The clock decay is the observable: no gate, no decay.
     for (surface, decays) in [(50.0f64, false), (50.5, true), (2.0, false)] {
@@ -52,9 +52,9 @@ fn w4_f39_the_surface_gate_edges_are_exclusive_50() {
 
 #[test]
 fn w4_f39_the_clock_decays_before_the_rain_section_and_stops_on_update_time() {
-    // `Main.cs:64848-64854`: the positive clock decays `dayRate` and the
+    // `Main.cs:66684-66691`: the positive clock decays `dayRate` and the
     // `<= 0` expiry calls `StopSlimeRain` — ONE `Next(3024, 6048)` draw on
-    // the `UpdateTime` stream, ahead of the travel roll (`:65025`). The
+    // the `UpdateTime` stream, ahead of the travel roll (`:66864`). The
     // rain section is not running (`raining` false, the start arms miss on
     // this seed), so the stream is exactly [cooldown, travel].
     let mut app = ready_app();
@@ -69,7 +69,7 @@ fn w4_f39_the_clock_decays_before_the_rain_section_and_stops_on_update_time() {
     // clock on the same stream: the stopped clock cleared `Main.slimeRain`,
     // so the ×5.75 roll draws (the ready player keeps the `>= 120` gate open).
     twin_rain_start_arms(weather_day_rate(&app), cloud_bg, &mut twin);
-    // scene_1509: `Sandstorm.UpdateTime` (`Main.cs:64966`) follows the slime
+    // scene_1509: `Sandstorm.UpdateTime` (`Main.cs:66803`) follows the slime
     // block on the shared stream, ahead of the travel roll. The stopped
     // clock is negative, so the morning roll's `slimeRainTime == 0` gate
     // keeps it closed and it draws nothing.

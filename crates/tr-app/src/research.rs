@@ -109,16 +109,33 @@ pub struct ResearchTracker {
     rows: Vec<(String, i32)>,
     /// `_newlyUnlocked` (`ItemsSacrificedUnlocksTracker.cs:19`): the kinds
     /// whose research just completed, until the duplication grid's hover
-    /// clears them (`UICreativeItemGrid.cs:28`). The teammate-credit half
-    /// (`_unlockedByTeammate`/`AnyNewUnlocksFromTeammates`) is single-player
-    /// inert and stays unported.
+    /// clears them (`UICreativeItemGrid.cs:28`).
     newly: Vec<u16>,
+    /// `_unlockedByTeammate` (`ItemsSacrificedUnlocksTracker.cs:17`): the
+    /// item id → teammate name credit the tooltip's context-29 arm prints
+    /// (`TryGetTeammateUnlockCredit` `:111-114`, `Main.cs:21745-21749`).
+    /// Written by `RegisterItemSacrifice` (`:138-142`) when a teammate's
+    /// sacrifice completes the item; `AnyNewUnlocksFromTeammates` stays
+    /// single-player inert.
+    unlocked_by_teammate: Vec<(u16, String)>,
     /// `LastEditId` (`ItemsSacrificedUnlocksTracker.cs:23`,
     /// `MarkContentsDirty` `:222-225`): bumps on every successful
     /// registration / reset — the `CheckResearchAchievement` version gate
     /// (`AchievementsHelper.cs:389-392`). Not persisted (the C# save carries
     /// only the count pairs).
     last_edit_id: u32,
+    /// The duplication grid's sorted snapshot — C#
+    /// `UICreativeInfiniteItemsDisplay._itemList`
+    /// (`UICreativeInfiniteItemsDisplay.cs:73`), which only `UpdateContents`
+    /// (`:564-577`) rebuilds: on a tracker `LastEditId` change (`:542-547`), a
+    /// filter click (`:559-562`) or a search edit (`:579-583`). The hover
+    /// `ClearNewlyResearchedStatus` (`:106-109`) removes the flag without
+    /// bumping `LastEditId`, so the sorted order holds until the next rebuild.
+    /// `ui::journey::grid_items` fills it lazily, keyed on
+    /// `(LastEditId, active filter, search)`; the cache lives on the tracker
+    /// so a swapped tracker instance starts empty (`_lastTrackerCheckedForEdits`
+    /// `:537-541`).
+    grid_snapshot: std::cell::RefCell<Option<(i32, Option<usize>, String, Vec<u16>)>>,
 }
 
 impl ResearchTracker {
@@ -226,6 +243,35 @@ impl ResearchTracker {
         self.newly.retain(|&id| id != item_id);
     }
 
+    /// `TryGetTeammateUnlockCredit` (`ItemsSacrificedUnlocksTracker.cs:111-114`):
+    /// the raw `item_id` key (no override remap here; `RegisterItemSacrifice`
+    /// `:118-121` stored under the remapped id). The tooltip's context-29
+    /// arm prints `CommonItemTooltip.ItemUnlockedByTeammate` (`Main.cs:21745-21749`).
+    pub fn teammate_unlock_credit(&self, item_id: u16) -> Option<&str> {
+        self.unlocked_by_teammate
+            .iter()
+            .find(|(id, _)| *id == item_id)
+            .map(|(_, name)| name.as_str())
+    }
+
+    /// `_unlockedByTeammate[itemId] = teammateName` (`RegisterItemSacrifice`
+    /// `:118-121`, `:138-142`): the teammate-credit write — the
+    /// `NetCreativeUnlocksPlayerReportModule.cs:31` caller's seam. Remaps
+    /// the id first (`:118-121`).
+    pub fn register_teammate_unlock(&mut self, item_id: u16, teammate_name: &str) {
+        let item_id = remap_research_id(item_id); // `:118-121`
+        if let Some((_, name)) = self
+            .unlocked_by_teammate
+            .iter_mut()
+            .find(|(id, _)| *id == item_id)
+        {
+            *name = teammate_name.to_string();
+        } else {
+            self.unlocked_by_teammate
+                .push((item_id, teammate_name.to_string()));
+        }
+    }
+
     /// `_sacrificesCountByItemIdCache`'s raw read, keyed by the credited net
     /// id — `GetSacrificeCount` (`:39-47`) remaps first, so every caller here
     /// remaps at its own entry point. The C# cache holds the raw `int` from
@@ -264,6 +310,7 @@ impl ResearchTracker {
         self.counts.clear();
         self.rows.clear(); // `_sacrificeCountByItemPersistentId.Clear()` (`:211`)
         self.newly.clear(); // `Reset` (`:208-216`)
+        self.unlocked_by_teammate.clear(); // `_unlockedByTeammate.Clear()` (`:213`)
         self.last_edit_id = self.last_edit_id.wrapping_add(1); // `MarkContentsDirty` (`:215`)
     }
 
@@ -271,6 +318,25 @@ impl ResearchTracker {
     /// the research-achievement gate compares (`AchievementsHelper.cs:389`).
     pub fn last_edit_id(&self) -> i32 {
         self.last_edit_id as i32
+    }
+
+    /// [`crate::ui::journey::grid_items`]'s snapshot seam: returns the cached
+    /// `_itemList` when `key` (`(LastEditId, active filter, search)`) matches,
+    /// else runs `rebuild` and stores its result.
+    pub(crate) fn grid_cache_get_or_build(
+        &self,
+        key: (i32, Option<usize>, String),
+        rebuild: impl FnOnce() -> Vec<u16>,
+    ) -> Vec<u16> {
+        let mut slot = self.grid_snapshot.borrow_mut();
+        if let Some((edit, active, search, items)) = slot.as_ref() {
+            if *edit == key.0 && *active == key.1 && search.as_str() == key.2.as_str() {
+                return items.clone();
+            }
+        }
+        let items = rebuild();
+        *slot = Some((key.0, key.1, key.2, items.clone()));
+        items
     }
 
     /// `CountFullyResearchedItems` (`ItemsSacrificedUnlocksTracker.cs:60-75`):
@@ -333,6 +399,7 @@ impl ResearchTracker {
         self.counts.clear(); // `_sacrificesCountByItemIdCache` starts empty
         self.rows.clear(); // `_sacrificeCountByItemPersistentId` starts empty
         self.newly.clear(); // `_newlyUnlocked` starts empty
+        self.unlocked_by_teammate.clear(); // fresh tracker ctor (`:30-37`)
         self.last_edit_id = 0; // fresh tracker ctor (`ItemsSacrificedUnlocksTracker.cs:36`)
         for (name, count) in pairs {
             // The net-id reverse lookup: the NAMES row whose string matches.
@@ -375,22 +442,33 @@ impl ResearchTracker {
     /// catalog carries the item, `None` for the capless kinds (the UI prints
     /// "X" for them, `UICreativeInfiniteItemsDisplay.cs:426-429`). The c24
     /// Journey-UI port's accessor — the tooltip's research rows read it
-    /// (`Main.cs:21318-21326`, the W4-f28 contract). The alias remap
+    /// (`Main.cs:21736-21744`, the W4-f28 contract). The alias remap
     /// (`:79-82`) runs before both lookups.
     ///
-    /// The public signature stays `u32` for the Journey UI callers
-    /// (`ui/journey.rs`); the C# returns the raw cache `int`, so a negative
-    /// loaded row is floored at the boundary here. The raw int is used by
-    /// `register_sacrifice` and `research_tooltip_rows` directly.
+    /// The public signature stays `u32` for the `have >= cap` compares
+    /// (`is_fully_researched`/`count_fully_researched`); the C# returns the raw
+    /// cache `int`, so the Journey UI and the sacrifice click paths read
+    /// [`Self::sacrifice_numbers_raw`] instead (a negative loaded row prints
+    /// and remembers the raw int, `UICreativeInfiniteItemsDisplay.cs:445/:460`).
     pub fn sacrifice_numbers(&self, item_id: u16) -> Option<(u32, u32)> {
         let item_id = remap_research_id(item_id); // `:79-82`
         let cap = sacrifice_cap(item_id)?;
         Some((self.sacrificed(item_id).max(0) as u32, cap))
     }
+
+    /// `ItemsSacrificedUnlocksTracker.TryGetSacrificeNumbers`
+    /// (`ItemsSacrificedUnlocksTracker.cs:77-90`) with the raw cached `int`
+    /// (`Load` `:188` stores negative rows unclamped, `:88` returns them
+    /// as-is). `(have, needed)` or `None` for the capless kinds.
+    pub fn sacrifice_numbers_raw(&self, item_id: u16) -> Option<(i32, u32)> {
+        let item_id = remap_research_id(item_id); // `:79-82`
+        let cap = sacrifice_cap(item_id)?;
+        Some((self.sacrificed(item_id), cap))
+    }
 }
 
 /// The Journey research tooltip row's context whitelist
-/// (`Main.cs:21318`'s seventeen `tooltipContext` compares): the inventory
+/// (`Main.cs:21736`'s seventeen `tooltipContext` compares): the inventory
 /// grid/hotbar/coins/ammo (0/1/2/3/4/32), the shop (15), the chest (6),
 /// the crafting family (22/35/7/5/41/42/43), the trash (5) and the
 /// duplication grid (29/34).
@@ -401,19 +479,17 @@ pub fn research_row_context(context: i32) -> bool {
     )
 }
 
-/// The Journey research tooltip rows (`Main.cs:21318-21333`): on a
+/// The Journey research tooltip rows (`Main.cs:21736-21751`): on a
 /// difficulty-3 (Journey) character, a whitelisted context and a catalog
 /// item print `CommonItemTooltip.CreativeSacrificeNeeded` with the
 /// remaining count while unresearched, in `Colors.JourneyMode`
 /// (`Color.Lerp(HotPink, White, 0.1f)` = (255, 120, 187) — the byte Lerp
 /// truncates per channel: G = 105 + (byte)(150 × 0.1f) = 120, B = 180 +
 /// (byte)(75 × 0.1f) = 187, `ID/Colors.cs:113`); the fully-researched
-/// duplication-grid hover duplication-grid hover
-/// (context 29) prints `CommonItemTooltip.ItemUnlockedByTeammate` when a
-/// teammate credit exists — the credit tracker
-/// (`_unlockedByTeammate`/`TryGetTeammateUnlockCredit`) is multiplayer
-/// state the c24 port documents as unported, so `teammate_credit` stays
-/// `None` (the W4-f28 contract, docs/ANALYSIS.md).
+/// duplication-grid hover (context 29) prints
+/// `CommonItemTooltip.ItemUnlockedByTeammate` when a teammate credit exists
+/// (`Main.cs:21745-21749`) — the caller passes the tracker's
+/// `_unlockedByTeammate` lookup (`ResearchTracker::teammate_unlock_credit`).
 pub fn research_tooltip_rows(
     context: i32,
     difficulty: u8,
@@ -612,6 +688,8 @@ mod tests {
         let mut t = ResearchTracker::default();
         t.load_pairs(&[("Torch".to_string(), -5)]);
         assert_eq!(t.sacrificed(8), -5);
+        assert_eq!(t.sacrifice_numbers_raw(8), Some((-5, 100)), "raw int (:88)");
+        assert_eq!(t.sacrifice_numbers(8), Some((0, 100)), "u32 compare accessor floors");
         assert_eq!(t.items_with_progress().count(), 0, "negative is not progress (:53)");
         assert_eq!(t.last_edit_id(), 0, "Load never marks dirty");
         assert!(!t.is_fully_researched(8));
@@ -710,7 +788,7 @@ mod tests {
         assert_eq!(t.count_fully_researched().0, 0);
     }
 
-    /// W4-f28 — the Journey research tooltip rows (`Main.cs:21318-21333`):
+    /// W4-f28 — the Journey research tooltip rows (`Main.cs:21736-21751`):
     /// the difficulty-3 gate, the seventeen-context whitelist, the
     /// remaining-count row in Colors.JourneyMode, and the teammate-credit
     /// arm's context-29 restriction. WRITTEN NOT RUN (code-only mode).
@@ -775,6 +853,19 @@ mod tests {
         let mut lines = Vec::new();
         research_tooltip_rows(29, 3, &t, 8, None, &mut lines);
         assert!(lines.is_empty());
+        // Tracker credit: `RegisterItemSacrifice`'s teammate arm stores the
+        // name under the remapped id and the context-29 tooltip arm reads it
+        // through `teammate_unlock_credit` (`Main.cs:21745-21749`).
+        t.register_teammate_unlock(8, "Bob");
+        let mut lines = Vec::new();
+        let credit = t.teammate_unlock_credit(8);
+        assert_eq!(credit, Some("Bob"));
+        research_tooltip_rows(29, 3, &t, 8, credit, &mut lines);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].0, "Research completed by Bob");
+        // Reset clears the credit (`_unlockedByTeammate.Clear()`, `:213`).
+        t.reset();
+        assert_eq!(t.teammate_unlock_credit(8), None);
     }
 
     // ---- W4-f30: the research family (progression 45) ---------------------

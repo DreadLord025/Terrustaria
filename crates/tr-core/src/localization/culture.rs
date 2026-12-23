@@ -135,14 +135,17 @@ impl GameCulture {
 
     /// `NumberFormatInfo.PercentPositivePattern` for this culture's
     /// `CultureInfo` (Terraria applies it as
-    /// `Thread.CurrentThread.CurrentCulture`, `LanguageManager.cs:95`):
-    /// 0 = `"n %"`, 1 = `"n%"`. The shipped .NET 4.0 (NLS) data uses the
-    /// space only for de-DE/fr-FR/es-ES.
+    /// `Thread.CurrentThread.CurrentCulture`, `LanguageManager.cs:97`):
+    /// 0 = `"n %"`, 1 = `"n%"`. The game runs on .NET Core (ICU/CLDR) data,
+    /// which uses the space for de-DE/fr-FR/es-ES/ru-RU.
     /// W6-UI-CRAFT: `Main.maxRaining.ToString("P0")`
-    /// (`CreativePowers.cs:1434`) reads it.
+    /// (`CreativePowers.cs:1453`) reads it.
     pub fn percent_positive_pattern(self) -> u8 {
         match self {
-            GameCulture::German | GameCulture::French | GameCulture::Spanish => 0,
+            GameCulture::German
+            | GameCulture::French
+            | GameCulture::Spanish
+            | GameCulture::Russian => 0,
             _ => 1,
         }
     }
@@ -172,12 +175,18 @@ mod tests {
         ));
     }
 
-    /// W6-UI-CRAFT: `PercentPositivePattern` from the .NET Framework 4.x
-    /// (NLS) `CultureInfo` data — the runtime `Terraria.csproj` targets
-    /// (`net40`). Only de-DE/fr-FR/es-ES put a space before `%`.
+    /// W6-UI-CRAFT: `PercentPositivePattern` from the .NET Core (ICU/CLDR)
+    /// `CultureInfo` data — the runtime 1.4.6.2 runs on (`LanguageManager.cs:308`
+    /// uses the Core-only `string.Contains(char)`). de-DE/fr-FR/es-ES/ru-RU put
+    /// a space before `%`.
     #[test]
-    fn percent_positive_pattern_matches_the_net_framework_data() {
-        for culture in [GameCulture::German, GameCulture::French, GameCulture::Spanish] {
+    fn percent_positive_pattern_matches_the_net_core_icu_data() {
+        for culture in [
+            GameCulture::German,
+            GameCulture::French,
+            GameCulture::Spanish,
+            GameCulture::Russian,
+        ] {
             assert_eq!(
                 culture.percent_positive_pattern(),
                 0,
@@ -187,7 +196,6 @@ mod tests {
         for culture in [
             GameCulture::English,
             GameCulture::Italian,
-            GameCulture::Russian,
             GameCulture::Chinese,
             GameCulture::Portuguese,
             GameCulture::Polish,
@@ -206,5 +214,6 @@ mod tests {
         };
         assert_eq!(render(GameCulture::English, 50), "50%");
         assert_eq!(render(GameCulture::German, 50), "50 %");
+        assert_eq!(render(GameCulture::Russian, 50), "50 %");
     }
 }

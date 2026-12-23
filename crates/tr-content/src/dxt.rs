@@ -1,5 +1,6 @@
 //! DXT1/3/5 block decompression to RGBA8.
-//! Port of `tools/XnbExtract/src/DtxUtil.cs` (FNA/MonoGame `DxtUtil`).
+//! Reimplementation of the FNA/MonoGame `DxtUtil` (BC1/BC2/BC3) algorithms.
+//! Not a line-by-line port: the `tools/XnbExtract` prototype is not in this checkout.
 
 use anyhow::{anyhow, Result};
 

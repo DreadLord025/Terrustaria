@@ -1331,6 +1331,7 @@ mod tests {
         assert!(!p.active);
         assert_eq!(p.time_left, 0);
     }
+
     /// W4-d8 DOC-SWEEP (3) — the 606's blocked-move stick
     /// (`:18294-18301` + the `:17604`/`:20456-20459` skips): a beam flying
     /// into a tile latches ai[1] = 1, takes ONE last step with the

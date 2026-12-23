@@ -1146,6 +1146,7 @@ impl ManageControlsState {
             ButtonControlMode::OffAlways => "UI.PanControlMode_OffAlways",
             ButtonControlMode::Hold => "UI.PanControlMode_Hold",
             ButtonControlMode::Click => "UI.PanControlMode_Click",
+            ButtonControlMode::Unknown(_) => "???",
         }
     }
 

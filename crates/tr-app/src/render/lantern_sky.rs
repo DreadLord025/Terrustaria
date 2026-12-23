@@ -18,7 +18,7 @@
 //! - `Update` (`:113-152`): the `±0.01` opacity walk toward `LanternsUp`,
 //!   the per-lantern sine bob + float + wind drift + rotation, the
 //!   `TimeUntilFloat` decay and the `Position.Y < 300` reset/leave.
-//! - `Draw` (`:154-240`) + `DrawLantern` (`:242-251`): the depth-band cull,
+//! - `Draw` (`:154-241`) + `DrawLantern` (`:243-254`): the depth-band cull,
 //!   the `(250, 120, 60, 120)` tint with the depth ladder, the
 //!   `(1/Depth, 0.9/Depth) * 1.2` parallax about the view centre, the
 //!   4000-px X wrap, the 1000-px cull rect and the 3-copy glow + body.
@@ -162,7 +162,7 @@ impl LanternSky {
         }
     }
 
-    /// `Activate` (`LanternSky.cs:253-266`): a re-activate while active
+    /// `Activate` (`LanternSky.cs:256-269`): a re-activate while active
     /// fills only the missing lanterns; a fresh activate regenerates all.
     pub(crate) fn activate(&mut self, max_tiles_x: i32, max_tiles_y: i32, screen_y: f32, screen_h: f32, world_surface: f64) {
         if self.active {
@@ -178,12 +178,12 @@ impl LanternSky {
         self.listed = true;
     }
 
-    /// `Deactivate` (`LanternSky.cs:268-271`): the leaving latch.
+    /// `Deactivate` (`LanternSky.cs:271-274`): the leaving latch.
     pub(crate) fn deactivate(&mut self) {
         self.leaving = true;
     }
 
-    /// `Reset` (`LanternSky.cs:278-281`) + `SkyManager.Reset`
+    /// `Reset` (`LanternSky.cs:281-284`) + `SkyManager.Reset`
     /// (`SkyManager.cs:15-22`): `_active = false` and the sky leaves
     /// `_activeSkies`.
     pub(crate) fn reset(&mut self) {
@@ -311,7 +311,7 @@ impl LanternSky {
         self.active = true;
     }
 
-    /// `Draw` (`LanternSky.cs:154-240`) + `DrawLantern` (`:242-251`), one
+    /// `Draw` (`LanternSky.cs:154-241`) + `DrawLantern` (`:243-254`), one
     /// `DrawToDepth` band. `global_time` is `Main.GlobalTimeWrappedHourly`.
     pub(crate) fn draw(
         &self,

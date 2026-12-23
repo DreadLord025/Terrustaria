@@ -656,7 +656,7 @@ mod tests {
     // W4-g38 C5 (2026-11-21, code-only): the `Guide` pass
     // (`SpawnStarterNPCs`, `WorldGen.cs:19685-19897`) lands after
     // `spawn point`. This pin is EXPECTED UNCHANGED: the pass writes only
-    // the starter-NPC roster (`world.starter_npcs`, not hashed) + the owned
+    // the starter-NPC roster (`world.gen_npcs`, not hashed) + the owned
     // rescue flags — no tiles, no RNG draws. a == b stays green.
     // W4-g38 C6 (2026-11-21, code-only): the `Sunflowers` pass
     // (`SunflowersPart2`, `WorldGen.cs:19898-19939` + `PlaceSunflower`
@@ -706,7 +706,7 @@ mod tests {
     // 518/519/571 plants retype surface water cells. Stale-by-design; the
     // gate re-pins it (a == b stays).
     // W4-d104 pass 28 (2026-11-20, code-only): the `Floating Island
-    // Houses` pass (`WorldGen.cs:17859-17874` + `IslandHouse`
+    // Houses` pass (`WorldGen.cs:17985-18000` + `IslandHouse`
     // `:79203-79484`) lands — the compact islands pass's inline plank box
     // retires for the faithful sunplate house at the vanilla slot, on the
     // fresh `pass_rng("Floating Island Houses")` stream. Any world whose
@@ -716,7 +716,7 @@ mod tests {
     // still re-measure at the gate. The a == b determinism halves stay
     // untouched.
     // W4-d104 pass 29 (2026-11-21, code-only): the `Quick Cleanup` pass
-    // (`WorldGen.cs:17875-17993`) lands after Floating Island Houses — the
+    // (`WorldGen.cs:18001-18121`) lands after Floating Island Houses — the
     // full-world tidy sweep (the ocean lava→water swap, the beach sand
     // drip on the fresh `pass_rng("Quick Cleanup")` stream, the
     // sandstone-wall retypes/liquid arms, the surface-sand wall
@@ -726,7 +726,7 @@ mod tests {
     // drip's draws and the slope clears move this pin BY DESIGN too —
     // stale, the gate re-pins. The a == b halves stay untouched.
     // W4-d104 pass 30 (2026-11-21, code-only): the `Hellforge` pass
-    // (`WorldGen.cs:18187-18234`) lands — `maxTilesX / 200` forges retry
+    // (`WorldGen.cs:18315-18365`) lands — `maxTilesX / 200` forges retry
     // onto the hell-house wall columns on the fresh `pass_rng("Hellforge")`
     // stream. On a 512-wide world the count is 2 and the compact hell
     // forts' wall-14 columns can host a forge, so this pin moves BY
@@ -758,7 +758,7 @@ mod tests {
     // pin was ALREADY stale-by-design and folds into the same deferred
     // re-pin. The a == b halves stay untouched.
     // W4-d104 pass 32 (2026-11-21, code-only): the `Surface Ore and
-    // Stone` pass (`WorldGen.cs:18447-18511` + `OrePatch` `:10579-10705`
+    // Stone` pass (`WorldGen.cs:18576-18641` + `OrePatch` `:10579-10705`
     // + `StonePatch` `:10242-10324`) lands — the ore/stone patch scatters
     // on the fresh `pass_rng("Surface Ore and Stone")` stream. The
     // 512-wide pin is UNCHANGED by this pass: the sub-vanilla width guard
@@ -800,7 +800,7 @@ mod tests {
     // already landed with M5-SEED-1 (`finish_seeds.rs`) and only fires
     // under the anniversary flag — likewise inert here.
     // W4-d101 pass 1 (2026-11-20, code-only): the `Sand Patches` pass
-    // (`WorldGen.cs:11689-11717`, `passes1.rs::pass_sand_patches`) lands on
+    // (`WorldGen.cs:11723-11753`, `passes1.rs::pass_sand_patches`) lands on
     // its own `pass_rng("Sand Patches")` stream — on a 512-wide world
     // `(512 * 0.013) as i32 = 6` sand-53 blobs scatter through the
     // surface-to-rock band, so this pin moves BY DESIGN. The re-pin is
@@ -892,7 +892,7 @@ mod tests {
     // them (the 512 world's count roll can rescue one tree). If a tree
     // exists this pin moves BY DESIGN; deferred to the gate.
     // W4-d104 pass 28 (2026-11-20, code-only): the `Floating Island
-    // Houses` pass (`WorldGen.cs:17859-17874` + `IslandHouse`
+    // Houses` pass (`WorldGen.cs:17985-18000` + `IslandHouse`
     // `:79203-79484`) lands — the compact islands pass's inline plank box
     // retires for the faithful sunplate house at the vanilla slot, on the
     // fresh `pass_rng("Floating Island Houses")` stream. Any world whose
@@ -902,7 +902,7 @@ mod tests {
     // still re-measure at the gate. The a == b determinism halves stay
     // untouched.
     // W4-d104 pass 29 (2026-11-21, code-only): the `Quick Cleanup` pass
-    // (`WorldGen.cs:17875-17993`) lands after Floating Island Houses — the
+    // (`WorldGen.cs:18001-18121`) lands after Floating Island Houses — the
     // full-world tidy sweep (the ocean lava→water swap, the beach sand
     // drip on the fresh `pass_rng("Quick Cleanup")` stream, the
     // sandstone-wall retypes/liquid arms, the surface-sand wall
@@ -912,7 +912,7 @@ mod tests {
     // drip's draws and the slope clears move this pin BY DESIGN too —
     // stale, the gate re-pins. The a == b halves stay untouched.
     // W4-d104 pass 30 (2026-11-21, code-only): the `Hellforge` pass
-    // (`WorldGen.cs:18187-18234`) lands — `maxTilesX / 200` forges retry
+    // (`WorldGen.cs:18315-18365`) lands — `maxTilesX / 200` forges retry
     // onto the hell-house wall columns on the fresh `pass_rng("Hellforge")`
     // stream. On a 512-wide world the count is 2 and the compact hell
     // forts' wall-14 columns can host a forge, so this pin moves BY
@@ -944,7 +944,7 @@ mod tests {
     // pin was ALREADY stale-by-design and folds into the same deferred
     // re-pin. The a == b halves stay untouched.
     // W4-d104 pass 32 (2026-11-21, code-only): the `Surface Ore and
-    // Stone` pass (`WorldGen.cs:18447-18511` + `OrePatch` `:10579-10705`
+    // Stone` pass (`WorldGen.cs:18576-18641` + `OrePatch` `:10579-10705`
     // + `StonePatch` `:10242-10324`) lands — the ore/stone patch scatters
     // on the fresh `pass_rng("Surface Ore and Stone")` stream. The
     // 512-wide pin is UNCHANGED by this pass: the sub-vanilla width guard
@@ -1068,7 +1068,7 @@ mod tests {
     // dome, `TerrainFill` publishes `Main.worldSurface`/`rockLayer` at the
     // terrain slot (the later passes no longer read `World::new`'s
     // `height/4` placeholder), `mayan_trap` spends the unconditional colour
-    // draw (`WorldGen.cs:8518`), and `cave_walls` treats wall 0 as
+    // draw (`WorldGen.cs:8466` / `:8538`), and `cave_walls` treats wall 0 as
     // unwalled. Each is a fidelity fix that moves tile bytes BY DESIGN;
     // re-measured on the repaired tree (the test's `a == b` half holds).
     // ... plus the sub-vanilla `pass_moss`/`pass_spider_caves`/`pass_gem_caves`
@@ -1083,8 +1083,8 @@ mod tests {
     // generated tile stream by design.
     // A1-1 (vanilla RNG model, rework): the pipeline now runs the C#'s OWN
     // Knuth subtractive `UnifiedRandom` for every pass, re-seeded from the raw
-    // world seed (`WorldGenerator.cs:497`: `Main.rand = new UnifiedRandom(
-    // this._seed)` before each pass; `_seed` is the C# `int`, `:386`). This
+    // world seed (`WorldGenerator.cs:499`: `Main.rand = new UnifiedRandom(
+    // _seed)` before each pass; `_seed` is the C# `int`, `:388`). This
     // replaces both the old `Rng(seed ^ fnv1a64(name))` name mix and the three
     // shared xorshift streams (`rng`/`drng`/`srng`), and replaces the
     // intermediate xorshift stand-in entirely. Every pass starts the identical
@@ -1163,7 +1163,9 @@ mod tests {
     // generator-output tripwire moves with them. Measured by running THIS
     // test on the current tree: the `assert_eq!(a, b)` determinism half
     // passed in the same run and the pin assert failed with the new value
-    // only. Old -> new: 3439261134 -> 1011882219.
+    // only. Old -> new: 3439261134 -> 1011882219. (SUPERSEDED by the
+    // 2026-12-20 re-pin note at the end of this block: the current pin is
+    // 2639310795.)
     const SEED42_512: u32 = 2639310795;
     // Re-pinned by WORLDGEN-CAVES (task/worldgen-caves): the `Surface Caves`
     // pass (`WorldGen.cs:12162-12270`, groups 1-4) now digs its
@@ -2104,6 +2106,15 @@ mod tests {
     // a == b twice (the in-test double generate + a repeat run):
     // SEED42_512 3422696943 -> 1734584670,
     // DEFAULT_WORLD 602988684 -> 575994316.
+    // 2026-12-20 re-pin (commit 143a94ef3, the audit-3 merge test-repair:
+    // 188 failing tests repaired on the merged tree): that batch moved the
+    // worldgen output again, so BOTH pinned constants were re-measured and
+    // set to their current values — SEED42_512 -> 2639310795 and
+    // DEFAULT_WORLD -> 3426488749 (the two `const`s above). This entry
+    // supersedes every logged value before it (latest: SEED42_512
+    // 1734584670 / DEFAULT_WORLD 575994316 at GATE-MAHOGANY; the
+    // 2026-12-14 note directly above the SEED42_512 constant is the
+    // 1011882219 step superseded here).
     #[test]
     fn the_512_seed_42_world_hashes_to_the_pinned_constant() {
         let opts = GenOptions {

@@ -37,8 +37,8 @@ pub fn apply_wall_light(
 ) {
     let blocked = light_blocked(tile, inv.block, p.draw_invisible_walls);
     let mut l = [0.0f32; 3];
-    // The C# `flag` (`TileLightScanner.cs:169`): only walls 357 (`:178`) and
-    // 175 (`:214`, painted arm) ever set it — every other glowing wall keeps
+    // The C# `flag` (`TileLightScanner.cs:172`): only walls 357 (`:181`) and
+    // 175 (`:217`, painted arm) ever set it — every other glowing wall keeps
     // its own colour even when painted (W4-d66).
     let mut flag = false;
     match tile.wall {
@@ -47,12 +47,12 @@ pub fn apply_wall_light(
             flag = true;
         }
         // The 0.089999996f / 0.052500002f literals are distinct f32 values
-        // from 0.09 / 0.0525 (`TileLightScanner.cs:186/192-193`, W4-d66).
+        // from 0.09 / 0.0525 (`TileLightScanner.cs:189/195-196`, W4-d66).
         182 if !blocked => l = [0.24, 0.12, 0.089999996],
         33 if !blocked => l = [0.089999996, 0.052500002, 0.24],
         174 if !blocked => l = [0.2975, 0.0, 0.0],
         175 if !blocked => {
-            // `TileLightScanner.cs:203-217`: unpainted takes the blue base,
+            // `TileLightScanner.cs:206-219`: unpainted takes the blue base,
             // painted defers to the /765 override below.
             if wall_paint == 0 {
                 l = [0.075, 0.15, 0.4];
@@ -195,7 +195,7 @@ pub fn apply_surface_light(
 ) {
     let mut l = [0.0f32; 3];
     let avg = (p.sky[0] + p.sky[1] + p.sky[2]) / 3.0;
-    // `TileLightScanner.cs:3142/3149`: the wall gate also accepts a hidden
+    // `TileLightScanner.cs:3163/3170`: the wall gate also accepts a hidden
     // invisibleWall, and the sun exemption also covers a hidden invisibleBlock.
     let wall_light =
         wall_is_light(tile.wall) || (inv.wall && !p.draw_invisible_walls);
@@ -274,7 +274,7 @@ pub fn apply_surface_light(
 }
 
 /// `TileLightScanner.ApplyHellLight` (`TileLightScanner.cs:3261`): the wall
-/// gate accepts a hidden invisibleWall (`:3246`); unlike the surface pass there
+/// gate accepts a hidden invisibleWall (`:3267`); unlike the surface pass there
 /// is no invisibleBlock transmit exemption here.
 pub fn apply_hell_light(
     world: &World,
@@ -343,7 +343,7 @@ pub fn apply_hell_light(
 }
 
 /// `Main.wallLight[wall] || wall == 73 || wall == 227`
-/// (`TileLightScanner.cs:3142`/`:3149`/`:3246`).
+/// (`TileLightScanner.cs:3163`/`:3170`/`:3267`).
 pub fn wall_is_light(wall: u16) -> bool {
     (wall as usize) < crate::tiledata::WALL_COUNT && crate::tiledata::WALL_LIGHT[wall as usize]
         || wall == 73
@@ -383,8 +383,8 @@ mod tests {
         assert!((c[1] - c[0] * 0.5).abs() < 1e-4, "crystal wall {c:?}");
     }
 
-    /// W4-d66 witness: `TileLightScanner.cs:318` gates the /765 paint override
-    /// on `flag`, set ONLY by wall 357 (`:178`) and painted wall 175 (`:214`).
+    /// W4-d66 witness: `TileLightScanner.cs:323` gates the /765 paint override
+    /// on `flag`, set ONLY by wall 357 (`:181`) and painted wall 175 (`:217`).
     /// The old `l != 0` proxy painted every glowing wall.
     #[test]
     fn wall_paint_only_overrides_the_flag_arms() {
@@ -401,20 +401,20 @@ mod tests {
         // Wall 357 (flag arm): red paint at /765 = (1/3, 0, 0).
         let c = seed(357, 1);
         assert!((c[0] - 1.0 / 3.0).abs() < 1e-6 && c[1] == 0.0, "357 {c:?}");
-        // Wall 175 unpainted: the blue base (`:208-210`).
+        // Wall 175 unpainted: the blue base (`:211-213`).
         assert_eq!(seed(175, 0), [0.075, 0.15, 0.4]);
         // Wall 175 painted: flag → /765 override.
         let c = seed(175, 1);
         assert!((c[0] - 1.0 / 3.0).abs() < 1e-6 && c[1] == 0.0, "175 {c:?}");
         // Wall 154 (gem wall, NO flag, NO blocked gate): paint is ignored,
-        // the magenta base survives (`:243-246`).
+        // the magenta base survives (`:248-251`).
         assert_eq!(seed(154, 1), [0.6, 0.0, 0.6]);
-        // Wall 182 (glow arm without flag): paint is ignored too (`:181-188`).
+        // Wall 182 (glow arm without flag): paint is ignored too (`:184-191`).
         assert_eq!(seed(182, 1), [0.24, 0.12, 0.089999996]);
     }
 
     /// W4-d66 re-census witness: walls 182/33 keep the ULP literals
-    /// `0.089999996f` / `0.052500002f` (`TileLightScanner.cs:186/192-193`) —
+    /// `0.089999996f` / `0.052500002f` (`TileLightScanner.cs:189/195-196`) —
     /// distinct f32 values from the folded 0.09 / 0.0525.
     #[test]
     fn glowing_wall_bases_keep_the_ulp_literals() {
@@ -440,8 +440,8 @@ mod tests {
     }
 
     /// W4-d66 re-census witness: the surface gem-wall themes
-    /// (`TileLightScanner.cs:3169-3220`): walls 88-93 map to switch arms 0-5,
-    /// wall 241 maps to arm 6 (`:3175-3178`), and the gate needs
+    /// (`TileLightScanner.cs:3190-3242`): walls 88-93 map to switch arms 0-5,
+    /// wall 241 maps to arm 6 (`:3196-3199`), and the gate needs
     /// `liquid < byte.MaxValue` plus the no-sun exemption.
     #[test]
     fn surface_gem_wall_themes_match_the_switch() {
@@ -478,7 +478,7 @@ mod tests {
     }
 
     /// W4-d66 re-census witness: the hell gem-wall themes
-    /// (`TileLightScanner.cs:3252-3303`) scale the pulsing glow base
+    /// (`TileLightScanner.cs:3273-3323`) scale the pulsing glow base
     /// `[g, g*0.6, g*0.2]` by the same 0-6 switch; at the static 0.55 base
     /// wall 88 is `[0.495, 0.0495, 0.099]` and wall 241 `[0.495, 0.165, 0]`.
     #[test]

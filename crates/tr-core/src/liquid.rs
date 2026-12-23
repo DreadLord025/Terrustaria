@@ -1232,14 +1232,28 @@ impl LiquidSystem {
                             // `edit_kills` — `square_tile_frame_default`
                             // would discard them. The cascade still runs (and
                             // draws) under generation; only the drop record
-                            // is dropped (`noItem`, `WorldGen.cs:64174`).
-                            let rec = crate::edit::square_tile_frame_record(world, gx, gy, rng);
+                            // is dropped (`noItem`, `WorldGen.cs:64174`);
+                            // the load/gen settle (`self.generating`) runs
+                            // the framing under that flag too (c28185-c28190).
+                            let rec = if self.generating {
+                                crate::edit::with_generating_or_loading(|| {
+                                    crate::edit::square_tile_frame_record(world, gx, gy, rng)
+                                })
+                            } else {
+                                crate::edit::square_tile_frame_record(world, gx, gy, rng)
+                            };
                             self.emit_edit_kill(world, rng, rec, sink);
                         } else if matches!(t.kind, 60 | 70 | 661 | 662) {
                             world.tiles[j].kind = 59;
                             world.mark_chunk(gx, gy);
                             self.dirty = true;
-                            let rec = crate::edit::square_tile_frame_record(world, gx, gy, rng);
+                            let rec = if self.generating {
+                                crate::edit::with_generating_or_loading(|| {
+                                    crate::edit::square_tile_frame_record(world, gx, gy, rng)
+                                })
+                            } else {
+                                crate::edit::square_tile_frame_record(world, gx, gy, rng)
+                            };
                             self.emit_edit_kill(world, rng, rec, sink);
                         }
                     }
@@ -1284,7 +1298,13 @@ impl LiquidSystem {
                 if below.liquid < 255 || above.liquid > 0 {
                     // The reframe arm's cascade records ride the same seam
                     // (g46's `square_tile_frame_record`, research/69).
-                    let rec = crate::edit::square_tile_frame_record(world, x, y, rng);
+                    let rec = if self.generating {
+                        crate::edit::with_generating_or_loading(|| {
+                            crate::edit::square_tile_frame_record(world, x, y, rng)
+                        })
+                    } else {
+                        crate::edit::square_tile_frame_record(world, x, y, rng)
+                    };
                     self.emit_edit_kill(world, rng, rec, sink);
                 } else {
                     let kill =
@@ -3064,7 +3084,8 @@ impl LiquidSystem {
 
     /// `!tile.nactive() || !Main.tileSolid[tile.type] ||
     /// Main.tileSolidTop[tile.type]` — the "open for liquid" test
-    /// `DelWater`'s drain rules use (`Liquid.cs:1501`/`:1506`/`:1521`).
+    /// `DelWater`'s drain rules use
+    /// (`Liquid.cs:1512`/`:1517`/`:1532`/`:1536`).
     #[inline]
     fn tile_open(&self, t: &Tile) -> bool {
         !t.active()
@@ -3076,13 +3097,13 @@ impl LiquidSystem {
 
     /// The `Settle Liquids` pass arms the generation selectors for the whole
     /// settle: `WorldGen.isGeneratingOrLoadingWorld` (the merge-tile branch,
-    /// `Liquid.cs:1340`) and `WorldGen.remixWorldGen` (the desert-strip gate,
-    /// `Liquid.cs:1458`). The per-pass instance stands in for the C# statics.
+    /// `Liquid.cs:1340`) and `WorldGen.remixWorldGen` (LavaCheck's 7x7 desert
+    /// loop gate, `Liquid.cs:1458-1467`). The per-pass instance stands in for the C# statics.
     pub fn set_generating(&mut self, remix: bool) {
         self.generating = true;
         // Generation is `WorldGen.generatingWorld` in the C#; arm the STRICT
         // flag too so the `generatingWorld`-only arms (the underground-desert
-        // lava strip, `Liquid.cs:1458`) run on every worldgen liquid pass.
+        // lava 7x7 loop, `Liquid.cs:1458-1467`) run on every worldgen liquid pass.
         // The world-LOAD settle never calls this seam (it sets `generating`
         // directly, leaving `generating_world` down).
         self.generating_world = true;
@@ -3148,7 +3169,7 @@ mod tests {
 
     #[test]
     fn the_bubble_blocks_the_liquid_pass_and_releases_for_entities() {
-        // S1-L-14 (`Liquid.cs:451` vs `Main.cs:17753`): the bubble 379 is
+        // S1-L-14 (`Liquid.cs:451` vs `Main.cs:18033`): the bubble 379 is
         // solid for the liquid pass itself — the water above it stays put —
         // and `clear_bubble_for_entities` returns the stock non-solid state
         // for the entity half of the tick. W4-g45: the fixture is widened
@@ -3174,7 +3195,7 @@ mod tests {
         let below: i32 = (9..12).map(|x| w.tiles[w.index(x, 12)].liquid as i32).sum();
         assert!(below == 0, "the bubble held the water ({below} passed)");
         assert!(above > 0, "the water stayed above ({above})");
-        // The pass tail keeps the bubble solid — `Main.cs:17753` clears it
+        // The pass tail keeps the bubble solid — `Main.cs:18033` clears it
         // at the next tick's head, before the entity half.
         sys.clear_bubble_for_entities();
         assert!(!sys.bubble_solid, "the stock bubble is not solid");
@@ -3182,7 +3203,7 @@ mod tests {
 
     #[test]
     fn check_solid_reads_the_live_solid_table() {
-        // `LiquidCheck` starts with `WorldGen.SolidTile(x, y)` (`Liquid.cs:1225`),
+        // `LiquidCheck` starts with `WorldGen.SolidTile(x, y)` (`Liquid.cs:1234-1236`),
         // the LIVE overload that reads `Main.tileSolid[type]` — so the bubble
         // 379 follows `bubble_solid`, and the grate 546 follows
         // `Liquid.tilesIgnoreWater`. A static `TILE_SOLID` read ignored both.
@@ -3198,7 +3219,7 @@ mod tests {
         };
         let mut sys = LiquidSystem::new(&w);
         // The stock `Main.tileSolid[379]` is TRUE (`Main.cs:9468`); the runtime
-        // entity half clears it (`Main.cs:17753`) and `Liquid.Update` re-arms it
+        // entity half clears it (`Main.cs:18033`) and `Liquid.Update` re-arms it
         // (`Liquid.cs:445-451`). `LiquidSystem::new` starts from the stock table
         // (c0582 F2/F5).
         assert!(sys.check_solid(&w, 10, 10), "stock 379 is solid");
@@ -3309,7 +3330,7 @@ mod tests {
 
     #[test]
     fn water_and_lava_merge_into_obsidian_at_the_lava_cell() {
-        // `Liquid.cs:1249-1330`: the lava cell's check pools the
+        // `Liquid.cs:1245-1274`: the lava cell's check pools the
         // different-type side/up neighbours (zeroing them) and at
         // `num >= 24` lands tile 56 on the lava cell — both liquids
         // consumed. W4-g45: the basin scene is embedded at (+6,+6) past
@@ -3341,7 +3362,7 @@ mod tests {
 
     #[test]
     fn honey_and_lava_merge_into_crisp_honey_once() {
-        // The honey cell checks first (`:1375-1439`'s lava arm → 230); the
+        // The honey cell checks first (`:1386-1454`'s lava arm → 230); the
         // merge tile is not `tileObsidianKill`, so the lava cell's own check
         // afterwards finds an active non-kill tile and refuses — one merge.
         let mut w = basin(9, 8);
@@ -3371,7 +3392,7 @@ mod tests {
 
     #[test]
     fn the_merge_gate_needs_24_units() {
-        // `Liquid.cs:1325`: `num >= 24` — below it the pooled neighbours
+        // `Liquid.cs:1270`: `num >= 24` — below it the pooled neighbours
         // stay zeroed (the C#'s own consumption) and the checking cell
         // keeps its liquid; the lava flow then sits in the delay gate
         // (`:484-490`).
@@ -3389,9 +3410,9 @@ mod tests {
 
     #[test]
     fn the_down_arm_merges_below_the_lava_cell() {
-        // `Liquid.cs:1300-1371`: no different-type side/up neighbour, the
-        // cell below holds a different liquid >= 24 → the merge lands at
-        // `(x, y+1)`.
+        // `Liquid.cs:1276-1319`: no different-type side/up neighbour, the
+        // cell below holds a different liquid >= 24 (the `< 24` guard at
+        // `:1299` only clears on low; a >= 24 merge lands at `(x, y+1)`).
         let mut w = basin(9, 8);
         put_as(&mut w, 10, 10, 30, 1);
         put_as(&mut w, 10, 11, 30, 0);
@@ -3406,7 +3427,7 @@ mod tests {
 
     #[test]
     fn lava_burns_the_submerged_cut_plant_below() {
-        // `Liquid.cs:1305-1312`: a non-water liquid burns the `tileCut`
+        // `Liquid.cs:1287-1294`: a non-water liquid burns the `tileCut`
         // plant below before the merge gate reads it.
         let mut w = basin(9, 8);
         let i = w.index(10, 11);
@@ -3424,7 +3445,11 @@ mod tests {
         assert_eq!(w.tile(10, 10).unwrap().liquid, 0);
         // The merge would also land while the plant is alive (tile 3 IS in
         // `tileObsidianKill`, `Liquid.cs:1295`), so the burn must be pinned by
-        // its own record: exactly one `KillTile(10, 11)` for the kind-3 cell.
+        // its own record. C# invokes `KillTile(10, 11)` twice — the burn at
+        // `Liquid.cs:1289`, then again from `CreateLiquidMergeTile` at
+        // `Liquid.cs:1374` because the burned cell is now inactive (that
+        // second call returns at `WorldGen.cs:64157-64160`) — so only one
+        // effective `KillTile(10, 11)` record exists for the kind-3 cell.
         let kills = sys.drain_edit_kills();
         assert_eq!(kills.len(), 1, "only the burn kill record");
         assert_eq!(kills[0].kind, 3, "the record is the burned kind-3 plant at (10,11)");
@@ -3433,7 +3458,7 @@ mod tests {
 
     #[test]
     fn get_liquid_merge_types_follows_the_cs_priority() {
-        // `Liquid.cs:1375-1439`: water → lava → honey → shimmer, a later
+        // `Liquid.cs:1386-1454`: water → lava → honey → shimmer, a later
         // match wins; the own-type check never fires.
         assert_eq!(get_liquid_merge_types(1, true, false, false, false), (56, 0));
         assert_eq!(get_liquid_merge_types(2, true, false, false, false), (229, 0));
@@ -3466,8 +3491,9 @@ mod tests {
 
     #[test]
     fn the_container_flag_forces_the_down_merge() {
-        // `Liquid.cs:1283-1298` + `:1309-1318`: a container (chest 21 / shell
-        // pile 467 / bed 88) above lets the merge proceed into an active
+        // `Liquid.cs:1283-1286` + `:1299-1308`: a container (chest 21 /
+        // Containers2 467 / Dressers 88; ShellPile is 495) above lets the
+        // merge proceed into an active
         // non-`tileObsidianKill` cell — stone here. The vanilla case is a chest
         // holding LAVA above water, reached through LavaCheck (thisLiquidType
         // 1); type 0 never reaches the runtime check. W4-g45: the scene rides
@@ -3729,7 +3755,7 @@ mod tests {
 
     #[test]
     fn a_short_active_list_is_walked_in_full_every_update() {
-        // `Liquid.cs:1072-1082`: the end-of-window clamp (`num6 = numLiquid;
+        // `Liquid.cs:1086-1091`: the end-of-window clamp (`num6 = numLiquid;
         // wetCounter = cycles`) fires only when the computed end
         // (`num4 * wetCounter`) is *greater* than `numLiquid`, i.e. only a
         // list strictly shorter than one stride (`numLiquid <
@@ -3749,7 +3775,7 @@ mod tests {
 
     #[test]
     fn a_long_active_list_walks_one_stride_per_update() {
-        // `Liquid.cs:1070-1082`: the window is a fixed `curMaxLiquid / cycles`
+        // `Liquid.cs:1078-1091`: the window is a fixed `curMaxLiquid / cycles`
         // stride (2 500). A 2 600-entry list therefore walks `[0,2500)` on the odd
         // updates and the clamped tail `[2500,2600)` on the even ones, so both
         // strides reach the eight-pass retire threshold on the 16th update. The old
@@ -4114,8 +4140,8 @@ mod liquid_sim {
 }
 
 /// W4-g47 — the quick-settle witnesses: the two `Liquid.Update` arms
-/// (`Liquid.cs:588-591`/`:944-948`) and the pass head's `quickFall`
-/// derivation (`:1056-1068`). Written, NOT run (code-only mode).
+/// (`Liquid.cs:590-593`/`:949-961`) and the pass head's `quickFall`
+/// derivation (`:1065-1077`). Written, NOT run (code-only mode).
 #[cfg(test)]
 mod liquid_quick_settle {
     use super::*;
@@ -4161,12 +4187,12 @@ mod liquid_quick_settle {
 
     #[test]
     fn quick_settle_clamps_the_fall_remainder_to_255() {
-        // `Liquid.cs:588-591`: after the down transfer the source holds
+        // `Liquid.cs:590-593`: after the down transfer the source holds
         // 253 (> 250) — quick-settle writes 255 back (the vanilla
         // settle-mode clone quirk); the normal pass keeps 253.
         // The source's down arm wakes the cell below AND sets the
         // skip flags, but the quickFall loop bypasses the skip check
-        // (`:1083-1090`), so an independently queued below cell would be
+        // (`:1092-1100`), so an independently queued below cell would be
         // walked again and drain itself. Seed only the source: the below
         // cell is a transfer target, not a separate visit.
         let mut w = shaft(5, 40, 30, 2);
@@ -4190,9 +4216,9 @@ mod liquid_quick_settle {
 
     #[test]
     fn quick_settle_promotes_the_254_settle_step() {
-        // `Liquid.cs:942-952`: the row arm averages 255 with a 253
+        // `Liquid.cs:949-961`: the row arm averages 255 with a 253
         // neighbour to 254 — the 255→254 settle step. Quick-settle
-        // promotes the cell straight back to 255 (`:946`); the runtime
+        // promotes the cell straight back to 255 (`:951-956`); the runtime
         // pass keeps the 254 for the retirement sweep's own promotion.
         // W4-g45: the basin scene rides the (+6,+6) embed.
         let basin = |w: &mut World| {
@@ -4226,7 +4252,7 @@ mod liquid_quick_settle {
         sys.set_quick_settle(true);
         sys.add_water(&mut w, &mut rng(), 10, 13);
         sys.update(&mut w, &mut rng());
-        assert_eq!(w.tiles[w.index(10, 13)].liquid, 255, ":946 promotes 254");
+        assert_eq!(w.tiles[w.index(10, 13)].liquid, 255, ":955 promotes 254");
         assert_eq!(w.tiles[w.index(9, 13)].liquid, 254, "the neighbour averaged");
 
         let mut w2 = World::new("liquid_qs".into(), 21, 23);
@@ -4239,7 +4265,7 @@ mod liquid_quick_settle {
 
     #[test]
     fn the_pass_head_derives_quick_fall_from_quick_settle() {
-        // `Liquid.cs:1056-1068` + `:1083-1090`: quickSettle forces
+        // `Liquid.cs:1065-1077` + `:1092-1100`: quickSettle forces
         // quickFall, whose loop sets delay = 10 — the lava column falls
         // on the FIRST visit instead of waiting out the 5-visit gate.
         let mut w = shaft(5, 40, 30, 2);
@@ -4248,19 +4274,19 @@ mod liquid_quick_settle {
         sys.set_quick_settle(true);
         sys.add_water(&mut w, &mut rng(), 8, 6);
         sys.update(&mut w, &mut rng());
-        assert!(sys.quick_fall, ":1063 sets quickFall");
+        assert!(sys.quick_fall, ":1072 sets quickFall");
         assert_eq!(w.tiles[w.index(8, 7)].liquid, 255, "the delay gate is bypassed");
         sys.set_quick_settle(false);
         sys.update(&mut w, &mut rng());
-        assert!(!sys.quick_fall, ":1067 clears quickFall");
+        assert!(!sys.quick_fall, ":1076 clears quickFall");
     }
 }
 
 /// W4-g47 — the settle-side witnesses: `DelWater`'s drain rules and
-/// swap-remove (`Liquid.cs:1470-1599`), the retirement sweep's 254→255
-/// promotion (`:1109-1119`), the `LiquidBuffer.AddBuffer`/`DelBuffer`
+/// swap-remove (`Liquid.cs:1481-1610`), the retirement sweep's 254→255
+/// promotion (`:1115-1128`), the `LiquidBuffer.AddBuffer`/`DelBuffer`
 /// counts (`LiquidBuffer.cs:11-27`), and the stuck band's 10 000-cycle
-/// self-clear (`:1140-1153`). Written, NOT run (code-only mode).
+/// self-clear (`:1140-1158`). Written, NOT run (code-only mode).
 #[cfg(test)]
 mod liquid_settle {
     use super::*;
@@ -4307,7 +4333,7 @@ mod liquid_settle {
 
     #[test]
     fn the_retirement_sweep_promotes_254_before_delwater() {
-        // `Liquid.cs:1113-1116`: a retired cell sitting at 254 becomes
+        // `Liquid.cs:1122-1125`: a retired cell sitting at 254 becomes
         // 255 first. A 254 cell directly over the floor in a sealed cup
         // is static (the fall sees a solid below, the row arms see
         // walls), so eight unchanged walks retire it and the sweep's
@@ -4328,34 +4354,35 @@ mod liquid_settle {
         for _ in 0..8 {
             sys.update(&mut w, &mut rng());
         }
-        assert_eq!(w.tiles[w.index(10, 13)].liquid, 255, ":1115 promotes the 254");
+        assert_eq!(w.tiles[w.index(10, 13)].liquid, 255, ":1124 promotes the 254");
         assert_eq!(sys.active_len(), 0, "the entry retired");
     }
 
     #[test]
     fn delwater_drains_a_thin_film_into_the_open_side() {
-        // `Liquid.cs:1499-1504`: a < 20 cell empties when an open side
-        // holds less. DelWater is called directly (the retirement tail's
-        // entry point) so the row arm never spreads the film first.
+        // `Liquid.cs:1510-1516`: a < 20 cell empties when an open side/below
+        // holds less (the below arm also needs `tile3.liquid < 255`).
+        // DelWater is called directly (the retirement tail's entry point) so
+        // the row arm never spreads the film first.
         let mut w = basin(9, 8);
         put_as(&mut w, 10, 13, 10, 2); // honey — the type-clear is visible
         let mut sys = LiquidSystem::new_flow_fixture(&w);
         sys.add_water(&mut w, &mut rng(), 10, 13);
         sys.active[0].kill = KILL_PASSES;
         sys.del_water(&mut w, &mut rng(), 0, &mut None);
-        assert_eq!(w.tiles[w.index(10, 13)].liquid, 0, ":1503 empties the film");
+        assert_eq!(w.tiles[w.index(10, 13)].liquid, 0, ":1514 empties the film");
         assert_eq!(sys.active_len(), 0, "the entry is gone");
             let __bi = w.index(10, 13);
         assert_eq!(
             w.tiles[__bi].liquid_kind(),
             LiquidKind::Water,
-            "an emptied cell loses its type (:1517)"
+            "an emptied cell loses its type (:1528)"
         );
     }
 
     #[test]
     fn delwater_keeps_a_full_cell_over_an_open_below_alive() {
-        // `Liquid.cs:1506-1509`: a >= 20 cell with an open non-full cell
+        // `Liquid.cs:1517-1521`: a >= 20 cell with an open non-full cell
         // below resets kill and stays active — the fall has work left.
         let mut w = basin(9, 8);
         put_as(&mut w, 10, 11, 200, 0);
@@ -4364,13 +4391,13 @@ mod liquid_settle {
         sys.active[0].kill = KILL_PASSES;
         sys.del_water(&mut w, &mut rng(), 0, &mut None);
         assert_eq!(sys.active_len(), 1, "the keep-alive holds the entry");
-        assert_eq!(sys.active[0].kill, 0, ":1508 resets the kill count");
+        assert_eq!(sys.active[0].kill, 0, ":1519 resets the kill count");
         assert_eq!(w.tiles[w.index(10, 11)].liquid, 200, "nothing drained");
     }
 
     #[test]
     fn delwater_swap_remove_rides_kill_but_not_delay() {
-        // `Liquid.cs:1575-1579`: the last entry's x/y/kill move into the
+        // `Liquid.cs:1588-1590`: the last entry's x/y/kill move into the
         // retired slot — `delay` keeps the SLOT's value (the C# never
         // copies it).
         let mut w = basin(9, 8);
@@ -4446,7 +4473,7 @@ mod liquid_settle {
 
     #[test]
     fn the_promotion_budget_is_the_post_sweep_active_count_clamped_to_the_buffer() {
-        // R-12-5 driver census (`Liquid.cs:1120-1124`): `num8 =
+        // R-12-5 driver census (`Liquid.cs:1129-1133`): `num8 =
         // curMaxLiquid - (curMaxLiquid - numLiquid)` is numLiquid AFTER
         // the retirement sweep (the C#'s own algebra), clamped to
         // numLiquidBuffer — a buffer longer than the active list drains
@@ -4523,7 +4550,7 @@ mod liquid_settle {
 
     #[test]
     fn the_stuck_band_self_clears_after_10000_cycles() {
-        // `Liquid.cs:1140-1153`: an active count pinned inside ±50 of
+        // `Liquid.cs:1140-1158`: an active count pinned inside ±50 of
         // stuckAmount for 10 000 consecutive cycles force-retires the
         // whole list with `stuck` up (the keep-alive branch disabled).
         let mut w = basin(9, 8);
@@ -4540,8 +4567,8 @@ mod liquid_settle {
         sys.active[0].kill = KILL_PASSES;
         sys.end_pass(&mut w, &mut rng(), &mut None);
         assert_eq!(sys.active_len(), 0, "the self-clear emptied the list");
-        assert_eq!(sys.stuck_count, 0, ":1142 resets the counter");
-        assert!(!sys.stuck, ":1141 drops the flag after the clear");
+        assert_eq!(sys.stuck_count, 0, ":1151 resets the counter");
+        assert!(!sys.stuck, ":1150 drops the flag after the clear");
         // The >= 20 cell had an open below — without `stuck` it would
         // have stayed alive; with it the tail ran and the cell kept its
         // liquid (no side/below drain applies at >= 20).
@@ -4550,7 +4577,7 @@ mod liquid_settle {
 
     #[test]
     fn the_stuck_band_repins_when_the_count_leaves_it() {
-        // `Liquid.cs:1145-1148`: outside the band the counter resets and
+        // `Liquid.cs:1154-1158`: outside the band the counter resets and
         // stuckAmount re-pins to the live count.
         let mut w = basin(9, 8);
         put_as(&mut w, 10, 13, 100, 0);
@@ -4612,7 +4639,7 @@ mod liquid_settle {
         let kills = sys.drain_edit_kills();
         assert_eq!(kills.len(), 1, "one CheckAlch kill record");
         // `CheckAlch` drops the herb once through the killed cell's
-        // `KillTile_DropItems` (`WorldGen.cs:65674-65698`), so the drop rides the
+        // `KillTile_DropItems` (`WorldGen.cs:64577-64580`), so the drop rides the
         // `CellKillEvent`, not a separate `HerbEvent` (c0462 B2).
         assert!(
             kills[0]
@@ -4625,15 +4652,15 @@ mod liquid_settle {
 
     #[test]
     fn delwater_sinks_a_dry_lily_pad_onto_the_full_water_below() {
-        // `Liquid.cs:1590-1597`: a retired 518 cell whose below is full
+        // `Liquid.cs:1595-1608`: a retired 518 cell whose below is full
         // (255) and whose above is dry takes the CheckLilyPad arm; the
         // pad's own cell is dry, so it sinks onto the cell below
         // (`WorldGen.cs:59871-59888`, CheckLilyPad :59800-59907) when that cell is not active. The
-        // support soil (grass 2) picks frameY 0 (:59229-59231). The world
+        // support soil (grass 2) picks frameY 0 (:59826-59829). The world
         // must be taller than y + 50 — the support walk's `maxTilesY - 50`
-        // bound (:59219) otherwise stops at the pad itself.
+        // bound (:59816-59818) otherwise stops at the pad itself.
         let mut w = basin(9, 60);
-        // The pad is a TileFrameImportant tile (`WorldGen.cs:84966-84968`);
+        // The pad is a TileFrameImportant tile (`WorldGen.cs:86477-86479`);
         // `move_lily_pad`'s post-move `SquareTileFrame` runs `CheckLilyPad`
         // for it, not the generic connected framing. The fixture must mark
         // the kind or `after_edit`'s reframe_area overwrites frameY.
@@ -4664,7 +4691,7 @@ mod liquid_settle {
 /// W4-g47 — the force-settle witnesses: `QuickWater`/`SettleWaterAt`
 /// (`Liquid.cs:104-289`), the `AttemptToMove*` merge checks (`:291-433`),
 /// `WaterCheck` (`WorldGen.cs:81924-82003`), `ReInit` (`Liquid.cs:83-102`)
-/// and the panic force-settle (`:966-1054`). Written, NOT run (code-only).
+/// and the panic force-settle (`:975-1064`). Written, NOT run (code-only).
 #[cfg(test)]
 mod liquid_force_settle {
     use super::*;
@@ -4868,7 +4895,7 @@ mod liquid_force_settle {
         sys.panic_y = 8; // five rows: 8,7,6,5,4 -> panic_y lands at 3
         sys.update(&mut w, &mut rng());
         // The five-row budget is spent with the cursor at row 3, still in
-        // panic mode — the `:1030-1034` finish arm only runs on the next
+        // panic mode — the `:1039-1046` finish arm only runs on the next
         // call, when the row-3 QuickWater drops panic_y below 3.
         assert!(sys.panic_mode, "five rows drained, row 3 still pending");
         assert_eq!(sys.panic_y, 3);
@@ -4884,7 +4911,7 @@ mod liquid_force_settle {
 
     #[test]
     fn the_overflow_buffer_trips_the_panic_after_3600_updates() {
-        // `Liquid.cs:1009-1020`: a >= 90%-full overflow buffer for 3601
+        // `Liquid.cs:1014-1025`: a >= 90%-full overflow buffer for 3601
         // updates starts the panic.
         let mut w = shaft(9, 60, 50, 4);
         let mut sys = LiquidSystem::new_flow_fixture(&w);
@@ -4895,7 +4922,7 @@ mod liquid_force_settle {
         sys.update(&mut w, &mut rng());
         assert!(sys.panic_mode, "the 3601st update starts the panic");
         // `:975` starts at `maxTilesY - 3`, then the SAME update's
-        // `:1025-1029` loop drains five rows, so the cursor sits at
+        // `:1034-1038` loop drains five rows, so the cursor sits at
         // `maxTilesY - 8`.
         assert_eq!(sys.panic_y, sys.height - 8, ":975 start + five drained rows");
         assert_eq!(sys.active_len(), 0, ":971 drops the active list");
@@ -4904,7 +4931,7 @@ mod liquid_force_settle {
 
     #[test]
     fn the_load_settle_drains_a_suspended_blob_to_the_floor() {
-        // `WorldFile.cs:733-764`: QuickWater drops the suspended blob,
+        // `IO/WorldFile.cs:749-780`: QuickWater drops the suspended blob,
         // WaterCheck re-wakes the floor cell, the quickSettle drain walks
         // it to rest, and the flag comes back down.
         let mut w = shaft(9, 60, 50, 4);
@@ -4913,7 +4940,7 @@ mod liquid_force_settle {
         sys.settle_loaded_world(&mut w, &mut rng());
         assert_eq!(w.tiles[w.index(10, 16)].liquid, 0, "the origin drained");
         assert_eq!(w.tiles[w.index(10, 55)].liquid, 200, "the blob landed");
-        assert!(!sys.quick_settle(), ":760 drops the flag");
+        assert!(!sys.quick_settle(), ":776 drops the flag");
         let total: i32 = w.tiles.iter().map(|t| t.liquid as i32).sum();
         assert_eq!(total, 200, "the load settle conserves the mass");
     }
@@ -4961,7 +4988,7 @@ mod liquid_force_settle {
     fn update_world_tick_arms_the_bubble_every_tick() {
         // `Main.cs:18079` sets `Main.tileSolid[379] = true` on EVERY 60 Hz
         // tick, before the worldgen half — not just on the 30 Hz liquid pass
-        // (`Liquid.cs:451`). `clear_bubble_for_entities` (`:17753`) drops it
+        // (`Liquid.cs:451`). `clear_bubble_for_entities` (`:18033`) drops it
         // at the tick head, so the non-pass tick still needs the re-arm.
         let mut w = World::new("liquid".into(), 8, 8);
         let mut sys = LiquidSystem::new(&w);
@@ -4969,7 +4996,7 @@ mod liquid_force_settle {
         assert!(!sys.update_world_tick(&mut w, &mut rng()), "tick 1 counts only");
         assert!(
             sys.bubble_solid,
-            ":17799 arms 379 even when this tick runs no liquid pass"
+            ":18079 arms 379 even when this tick runs no liquid pass"
         );
     }
 
@@ -4988,8 +5015,8 @@ mod liquid_force_settle {
 }
 
 /// W4-g47 settle-wiring witnesses: the load hook's dry-world no-op (the
-/// round-trip pin guarantee), the load context flags (`WorldFile.cs:733`/
-/// `:764`), the `SettleWaterAt` gen re-type arm (`Liquid.cs:178-192`) and the
+/// round-trip pin guarantee), the load context flags (`IO/WorldFile.cs:749`/
+/// `:780`), the `SettleWaterAt` gen re-type arm (`Liquid.cs:178-192`) and the
 /// DelWater keep-one reconciliation (g47 canonical + g45's live reads / ring
 /// marking / explicit lily arm). Written, NOT run (code-only mode).
 #[cfg(test)]
@@ -5051,12 +5078,12 @@ mod liquid_settle_wiring {
         assert_eq!(w.revision, rev_before, "no revision bump");
         assert_eq!(w.frame_rng, rng_before, "no genRand stand-in draw");
         assert_eq!(sys.active_len(), 0, "nothing woke");
-        assert!(!sys.generating, ":764 drops the load context");
+        assert!(!sys.generating, ":780 drops the load context");
     }
 
     #[test]
     fn the_load_settle_arms_and_drops_the_load_context() {
-        // `WorldFile.cs:733`/`:764`: the drain runs under
+        // `IO/WorldFile.cs:749`/`:780`: the drain runs under
         // `isGeneratingOrLoadingWorld` (the port's `generating`), with the
         // STRICT `generatingWorld` down and `waterLine = maxTilesY`. After
         // the settle the context drops back to the runtime state.
@@ -5066,9 +5093,9 @@ mod liquid_settle_wiring {
         assert!(!sys.generating, "runtime starts un-armed");
         assert_eq!(sys.gen_water_line, w.height, "the maxTilesY load pin");
         sys.settle_loaded_world(&mut w, &mut rng());
-        assert!(!sys.generating, ":764 clears isGeneratingOrLoadingWorld");
+        assert!(!sys.generating, ":780 clears isGeneratingOrLoadingWorld");
         assert!(!sys.generating_world, "load is not generation");
-        assert!(!sys.quick_settle(), ":760 drops quickSettle");
+        assert!(!sys.quick_settle(), ":776 drops quickSettle");
         // The blob settled as WATER — the re-type arm stayed dead on load.
             let __bi = w.index(10, 55);
         assert_eq!(
@@ -5972,7 +5999,7 @@ mod liquid_delwater {
         // the pad's sink returns `Some(TileKill { object_drops: [], .. })`
         // (the move's 3x3 `SquareTileFrame` tail produced no drops here).
         let mut w = floor_world(17, 120, 8);
-        // 518 is a TileFrameImportant tile (`WorldGen.cs:84966-84968`); the
+        // 518 is a TileFrameImportant tile (`Main.cs:7652`); the
         // reframe arm dispatches to CheckLilyPad only when the flag is up.
         w.frame_important[518] = true;
         put_tile(&mut w, 14, 12, 518);

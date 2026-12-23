@@ -239,8 +239,9 @@ pub fn head_icon_pos(center_px: [f32; 2], pos: [f32; 2], scale: f32, screen: Vec
 /// 1.05f`: `1800.0f32 * 1.05f = 1889.99988`, `(int) = 1889`, a ~0.99988 px
 /// overlap with row 0) and the rows overlap by that fraction. This single quad
 /// draws the same `[10, height - 20]` window continuously, so the `y >= 1800`
-/// part sits `< 1 px` lower than vanilla — an accepted LOW visual deviation,
-/// pinned by `c0728_vertical_target_snap_is_a_documented_single_quad_deviation`.
+/// part sits `< 1 px` lower than vanilla - an accepted LOW visual deviation
+/// recorded in `docs/ANALYSIS.md` ("Single-quad vertical 1800-row snap") and
+/// pinned by `c0728_vertical_target_snap_is_an_accepted_single_quad_deviation`.
 pub fn map_full_quad(pos: [f32; 2], scale: f32, screen: Vec2, world: &World) -> MapQuad {
     let origin = map_origin(pos, scale, screen);
     let x0 = 10.0;
@@ -4020,23 +4021,24 @@ mod tests {
     }
 
     /// W4-f46 shared-gap close (written, not run - code-only): the
-    /// `resetMapFull` consume (`Main.cs:55416-55424`) clears the pan target
-    /// FIRST (`:55418` `PanTargetMapFullscreen = false` — the clear f29's
-    /// arm lacked), then recentres on the unclamped view centre and
-    /// disarms the flag (`:55419`). The ctor seeds no pan
-    /// (`Main.cs:66758-66759`).
+    /// `resetMapFull` consume (`Main.cs:56923-56931`) clears the pan target
+    /// FIRST (`:56925` `PanTargetMapFullscreen = false` — the clear f29's
+    /// arm lacked), then recentres on the unclamped view centre
+    /// (`:56927-56930`) and disarms the flag (`:56926`). The ctor seeds no
+    /// pan (`Main.cs:932-933`) and `resetMapFull` false (`Main.cs:926`,
+    /// armed only on open: `Player.cs:29358`, `Main.cs:42190`).
     #[test]
     fn w4_f46_the_reset_clears_the_pan_target_and_recentres() {
         let world = test_world();
         let mut m = WorldMap::new(&world);
-        assert_eq!(m.pan_target, None, "`Main.cs:66758` starts false");
-        assert!(m.reset_pos, "the ctor arms the recentre");
+        assert_eq!(m.pan_target, None, "`Main.cs:932` starts false");
+        assert!(!m.reset_pos, "the ctor keeps `Main.cs:926` false");
         m.pan_target = Some([30.0, 30.0]);
         m.pos = [15.0, 15.0];
         m.recentre([22.5, 17.25]);
-        assert_eq!(m.pan_target, None, "`:55418` cancels the armed pan");
-        assert_eq!(m.pos, [22.5, 17.25], "`:55422-55423` the view centre");
-        assert!(!m.reset_pos, "`:55419` disarms");
+        assert_eq!(m.pan_target, None, "`:56925` cancels the armed pan");
+        assert_eq!(m.pos, [22.5, 17.25], "`:56927-56930` the view centre");
+        assert!(!m.reset_pos, "`:56926` disarms");
         // The open arm re-arms the reset (`set_open`), so the next
         // recentre clears a pan armed while the map was closed.
         m.set_open(true);
@@ -4048,7 +4050,7 @@ mod tests {
 
     #[test]
     fn pan_clamps_to_the_world() {
-        // `Main.cs:55295-55296` + `55398-55413`.
+        // `Main.cs:56795-56796` + `56905-56920`.
         let w = map_world();
         assert_eq!(map_clamp_pos([0.0, 0.0], &w), [10.0, 10.0]);
         assert_eq!(
@@ -4086,14 +4088,15 @@ mod tests {
         );
     }
 
-    /// c0728 — the single quad's documented vertical 1800-row snap deviation:
-    /// `MapRenderer.cs:412` places row `j = 1` at
-    /// `Y + (int)(1800 * scale) - 10 * scale` (`:398`/`:433`), while the port's
-    /// continuous single quad puts it at `origin + (1800 - 10) * scale`. At
-    /// `scale = 1.05f` the f32 product is 1889.99988 -> `(int)` 1889, so the
-    /// discrepancy is `frac(1800 * scale)` ~ 0.99988 px (< 1 px).
+    /// c0728 - the accepted single-quad vertical 1800-row snap deviation
+    /// (recorded in `docs/ANALYSIS.md`): `MapRenderer.cs:412` places row
+    /// `j = 1` at `Y + (int)(1800 * scale) - 10 * scale` (`:398`/`:433`),
+    /// while the port's continuous single quad puts it at
+    /// `origin + (1800 - 10) * scale`. At `scale = 1.05f` the f32 product is
+    /// 1889.99988 -> `(int)` 1889, so the discrepancy is
+    /// `frac(1800 * scale)` ~ 0.99988 px (< 1 px).
     #[test]
-    fn c0728_vertical_target_snap_is_a_documented_single_quad_deviation() {
+    fn c0728_vertical_target_snap_is_an_accepted_single_quad_deviation() {
         let scale = 1.05f32;
         let num3 = 1800.0f32 * scale; // `MapRenderer.cs:398`
         assert_eq!(num3 as i32, 1889, "the C# `(int)(1800 * 1.05f)` truncation");
@@ -4126,7 +4129,7 @@ mod tests {
 
     #[test]
     fn minimap_clamps_to_the_world_edge() {
-        // Main.cs:55295-55296 + 55591-55607: the minimap caps at maxTilesX-10 / maxTilesY-19.
+        // Main.cs:56795-56796 + 57019-57065: the minimap caps at maxTilesX-10 / maxTilesY-19.
         let w = map_world();
         let q = map_minimap_quad([4190.0, 1180.0], 1.05, 1.0, Vec2::new(1600.0, 900.0), &w);
         // The source rect truncates both edges (`MapRenderer.DrawMap:437`):
@@ -4294,7 +4297,7 @@ mod tests {
         assert!(map_bg_index(&w, &m, Vec2::new(33600.0, 6000.0), screen, (2100, 5)).is_none());
     }
 
-    /// `Main.cs:56352-56354`: `screenPosition.Y > (maxTilesY - 232) * 16`.
+    /// `Main.cs:57899-57902`: `screenPosition.Y > (maxTilesY - 232) * 16`.
     #[test]
     fn bg_deepest_is_mapbg3() {
         let w = map_world();
@@ -4306,7 +4309,7 @@ mod tests {
         assert!(!bg.sky_tint);
     }
 
-    /// `Main.cs:56360-56362`: the Lihzahrd brick wall (WallID 87) forces `MapBG14`.
+    /// `Main.cs:57907-57910`: the Lihzahrd brick wall (WallID 87) forces `MapBG14`.
     #[test]
     fn bg_lihzahrd_wall_is_mapbg14() {
         let mut w = map_world();
@@ -4319,7 +4322,7 @@ mod tests {
         assert!(!bg.sky_tint);
     }
 
-    /// `Main.cs:56364-56388`: the underground wall / biome chain. The zone
+    /// `Main.cs:57911-57983`: the underground wall / biome chain. The zone
     /// flags mirror `Player.Zone*` (`Player.cs:16705-16713`), copied from the
     /// `SceneMetrics` scan — not a camera tile probe.
     #[test]
@@ -4341,7 +4344,7 @@ mod tests {
         }
         w.tile_mut(2100, 355).unwrap().wall = 0;
 
-        // `ZoneRockLayerHeight` -> 31 (`Main.cs:56385`).
+        // `ZoneRockLayerHeight` -> 31 (`Main.cs:57969-57980`).
         let mut m = no_zone();
         m.zone_rock_layer_height = true;
         let bg = map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap();
@@ -4361,7 +4364,7 @@ mod tests {
 
         // `ZoneGlowshroom` is the top biome arm -> 20. The map reads the
         // scan's zone flag (`Player.ZoneGlowshroom`), not the raw mushroom
-        // counter (`Main.cs:56385`); the dual-dungeon override can clear it.
+        // counter (`Main.cs:57969-57980`); the dual-dungeon override can clear it.
         let mut m = no_zone();
         m.mushroom_tile_count = 100; // `MushroomTileThreshold` (`SceneMetrics.cs:935`)
         m.zone_glowshroom = true;
@@ -4371,7 +4374,7 @@ mod tests {
         m.zone_glowshroom = false;
         assert_eq!(map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index, 1);
 
-        // Corrupt: plain 22, snow 33, desert 39 (`Main.cs:56385`).
+        // Corrupt: plain 22, snow 33, desert 39 (`Main.cs:57969-57980`).
         let mut m = no_zone();
         m.zone_corrupt = true;
         assert_eq!(map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index, 22);
@@ -4398,7 +4401,7 @@ mod tests {
         m.zone_desert = true;
         assert_eq!(map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index, 41);
 
-        // `ZoneDungeon` outranks the whole chain (`Main.cs:56356`).
+        // `ZoneDungeon` outranks the whole chain (`Main.cs:57903-57906`).
         let mut m = no_zone();
         m.zone_dungeon = true;
         assert_eq!(map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index, 4);
@@ -4406,7 +4409,7 @@ mod tests {
         // The unprojected `Shape` branch is gone: no `false` arms remain.
     }
 
-    /// `Main.cs:56393-56438`: the surface chain, all tinted with
+    /// `Main.cs:57984-58033`: the surface chain, all tinted with
     /// `Main.ColorOfTheSkies` (`sky_tint = true`).
     #[test]
     fn bg_surface_chain() {
@@ -4420,14 +4423,14 @@ mod tests {
         assert_eq!(bg.index, 0);
         assert!(bg.sky_tint);
 
-        // `ZoneDesert` -> 9 (`Main.cs:56425-56427`).
+        // `ZoneDesert` -> 9 (`Main.cs:58020-58023`).
         let mut m = no_zone();
         m.zone_desert = true;
         let bg = map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap();
         assert_eq!(bg.index, 9);
         assert!(bg.sky_tint);
 
-        // `ZoneSnow` -> 11 (`Main.cs:56417-56419`).
+        // `ZoneSnow` -> 11 (`Main.cs:58012-58015`).
         let mut m = no_zone();
         m.zone_snow = true;
         let bg = map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap();
@@ -4902,13 +4905,13 @@ mod tests {
     }
 }
 
-/// `Terraria.Map.MapUpdateQueue` (`MapUpdateQueue.cs:21-108`): the edit-side
+/// `Terraria.Map.MapUpdateQueue` (`MapUpdateQueue.cs:21-102`): the edit-side
 /// map refresh queues — the per-tile queue (`MapUpdateQueue.Add(int, int)`,
 /// the `Main.Map.QueueUpdate` dedupe) and the area queue
 /// (`MapUpdateQueue.Add(Rectangle)`). The `Main.dedServ`/`generatingWorld`/
 /// `!mapEnabled` gates ride the callers (every caller in `app/mod.rs`,
 /// `world_sim/editing.rs`, and the net-11 `TileFrameSection` arm in
-/// `app/netglue.rs` gates on `settings.map_enabled`, c6469). `Update()` (`Main.cs:61862`) drains
+/// `app/netglue.rs` gates on `settings.map_enabled`, c6469). `Update()` (`Main.cs:63566`) drains
 /// both through `WorldMap.UpdateType` and reports the changed tiles (the
 /// C# feeds `MapRenderer.QueueChange`; the port re-uploads via `dirty`).
 #[derive(Default)]
@@ -4924,7 +4927,7 @@ pub struct MapUpdateQueue {
 const MAX_QUEUED_UPDATES: usize = 262_144;
 
 impl MapUpdateQueue {
-    /// `MapUpdateQueue.Add(Rectangle)` (`MapUpdateQueue.cs:23-41`): the
+    /// `MapUpdateQueue.Add(Rectangle)` (`MapUpdateQueue.cs:21-39`): the
     /// world-clamped rect queues every tile it covers. The clamp is
     /// `WorldUtils.ClampToWorld(area)` at `fluff = 0` (`WorldUtils.cs:9-14`):
     /// each edge clamps independently, so an inverted rect keeps a negative
@@ -4944,11 +4947,11 @@ impl MapUpdateQueue {
         }
     }
 
-    /// `MapUpdateQueue.Add(int, int)` (`MapUpdateQueue.cs:43-60`): the
+    /// `MapUpdateQueue.Add(int, int)` (`MapUpdateQueue.cs:41-59`): the
     /// per-tile queue behind `Main.Map.QueueUpdate`'s dedupe.
     pub fn add_tile(&mut self, map: &mut WorldMap, x: i32, y: i32) {
         if !map.queue_update(x, y) {
-            return; // `:44`: the gate skips the enqueue
+            return; // `:43`: the gate skips the enqueue
         }
         // `:49-55`: at the budget the entry drops — but the `UpdateQueued`
         // flag stays armed (the C# sets it inside `QueueUpdate` BEFORE the
@@ -4961,7 +4964,7 @@ impl MapUpdateQueue {
     }
 
     /// `WorldGen.RangeFrame`'s map enqueue (`WorldGen.cs:81909-81922`, the
-    /// `MessageBuffer.cs:1438` net-`20` tail): the area add plus the
+    /// `MessageBuffer.cs:1490` net-`20` tail): the area add plus the
     /// `TileFrame` walk's per-tile adds. The vanilla rect width is
     /// `startX - endX + 4` (`:81911`) — inverted for a normal range, so the
     /// clamped area walk runs empty and the refresh rides the per-tile adds

@@ -189,6 +189,10 @@ pub(crate) fn scan_scene_full(
     // `Main.maxTilesX`/`maxTilesY`: the `MoonlordDeathDrama` `Dead` walls
     // (`MoonlordDeathDrama.cs:29-31`, `:105`).
     metrics.world_tiles = (world.width, world.height);
+    // `Main.invasionType` / `DD2Event.Ongoing`: the two `Main` gates of the
+    // `SceneState.UpdateRGBPeriheralProbe` ladder (`SceneState.cs:432-503`).
+    metrics.invasion_type = world.invasion_type;
+    metrics.dd2_event_ongoing = world.dd2_event_ongoing;
     metrics
 }
 
@@ -647,6 +651,10 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
             // W4-f33): `player.happyFunTorchTime` → InTorchGodMinigame (the
             // music ladder's track-101 gate, `Main.cs:12542`).
             metrics.in_torch_god_minigame = p.torch_god.happy_fun_torch_time;
+            // `SceneMetrics.PerspectivePlayer.shimmerMonolithShader`
+            // (`SceneState.cs:331`): the worn Shimmer Monolith (5347) shader
+            // flag (`Player.ApplyShader` `Player.cs:14357-14359`).
+            metrics.shimmer_monolith_shader = p.shimmer_monolith_shader;
             // `Player.DoUnbreakableWallScan` (`Player.cs:28837-28855`): the
             // local scan runs behind the `Main.dualDungeonsSeed` gate
             // (`:28839`) but is SKIPPED on a client (`Main.netMode == 1`,
@@ -755,6 +763,28 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
                 }
             })
             .collect();
+        // `NPC.IsDeerclopsHostile` (`NPC.cs:44487-44509`) for the Deerclops
+        // row of `SceneState.UpdateRGBPeriheralProbe` (`SceneState.cs:492`):
+        // the tracked boss (`NPC.deerclopsBoss`, the last spawned member) is
+        // hostile unless its leaving states 6..8 left the 960 px inflated
+        // screen rect.
+        let screen_tl = crate::ui::bars::main_screen_position(*camera, screen);
+        metrics.deerclops_hostile = npcs
+            .iter()
+            .rev()
+            .find(|n| n.kind == NpcKind::Deerclops)
+            .is_some_and(|boss| {
+                let state = boss.ai[0] as i32;
+                if !(6..=8).contains(&state) {
+                    return true;
+                }
+                let (w, h) = boss.size();
+                let left = screen_tl[0] - 960.0;
+                let top = screen_tl[1] - 960.0;
+                let right = screen_tl[0] + screen.x + 960.0;
+                let bottom = screen_tl[1] + screen.y + 960.0;
+                boss.x < right && boss.x + w > left && boss.y < bottom && boss.y + h > top
+            });
     }
     // `Main.SceneState.Update` (`Main.cs:18096`); the `skipTransitions` the
     // manage calls read is the pre-update value — vanilla flips it at `:65`,

@@ -3,65 +3,66 @@
 //! 551/564-577 as "the complex/RNG/emote/dust seams"; slice 12
 //! re-checked EVERY cited range mechanically (a `Main.rand`/`.Next(`/
 //! `NextFloat`/`NextDouble`/`NewBubble`/`Dust.NewDust` grep per range):
-//! * **551 Betsy** (`:67258-67451`) — ZERO RNG. Ported + wired (the
+//! * **551 Betsy** (`:68133-68328`) — ZERO RNG. Ported + wired (the
 //!   prior run, `70762233d`/`01888909a`): the ai[0] phase ladders.
-//! * **566/567 skeleton** (`:67559-67583`), **568/569 wither beast**
-//!   (`:67025-67257`), **570/571 drakin** (`:67711-67755`) — ZERO RNG,
-//!   the ROW-index convention (`num` cancels). Ported + wired this
-//!   slice (the 6-kind strip batch; the npc.rs v1 free strips WRONG).
-//! * **564/565 dark mage** (`:67998-68421`), **576/577 ogre**
-//!   (`:67584-67709`) — ZERO RNG, but the RAW-`frame.Y` GRID-cell
-//!   convention (the draw is `Frame(5, 9, y/9, y%9)` `Main.cs:23890` /
-//!   `Frame(5, 10, y/10, y%10)` `:23792`, NOT the strip row). Ported
-//!   PURE this slice; the wiring is gated on the grid-draw seam (the
-//!   contract below — the 435/436 pure-landing precedent).
-//! * **572/573 kobold walker** (`:67493-67558`) — the lit-state row-8
+//! * **566/567 skeleton** (`:68436-68460`), **568/569 wither beast**
+//!   (`:67900-68132`), **570/571 drakin** (`:68589-68633`) — ZERO RNG,
+//!   the ROW-index convention (`num` cancels). Ported + wired (the
+//!   6-kind strip batch).
+//! * **564/565 dark mage** (`:68877-69301`), **576/577 ogre**
+//!   (`:68461-68588`) — ZERO RNG, but the RAW-`frame.Y` GRID-cell
+//!   convention (the draw is `Frame(5, 9, y/9, y%9)` `Main.cs:24378` /
+//!   `Frame(5, 10, y/10, y%10)` `:24271`, NOT the strip row). Ported
+//!   and wired: the npc.rs arms call `find_frame_extra12` and the draw
+//!   samples the 5x9/5x10 grids through `render/entities.rs`'s
+//!   `dark_mage_frame_uv` / `ogre_frame_uv`.
+//! * **572/573 kobold walker** (`:68370-68435`) — the lit-state row-8
 //!   pin carries an `EmoteBubble.NewBubble(3, …, 60)` side effect
-//!   (`:67506`); **574/575 kobold flyer** (`:67887-67978`) — the
+//!   (`:68383`); **574/575 kobold flyer** (`:68765-68858`) — the
 //!   `AngleTowards` rotation + the row-9 ignition dust burst
-//!   (`:67923-67931`) + the `ai[0] >= 3` RNG trail dust
-//!   (`Main.rand.Next(maxValue)` `:67959`). DEFERRED — the emote/RNG
+//!   (`:68801-68811`) + the `ai[0] >= 3` RNG trail dust
+//!   (`Main.rand.Next(maxValue)` `:68838`). DEFERRED — the emote/RNG
 //!   seam contracts are published in the ANALYSIS claim (the 634
 //!   SporeBat resolved-draw precedent), no machine this slice.
 //!
-//! The 551 Betsy machine (`NPC.cs:67258-67451`, `NPCID.DD2Betsy` =
+//! The 551 Betsy machine (`NPC.cs:68133-68328`, `NPCID.DD2Betsy` =
 //! 551, `ID/NPCID.cs:12173`): the ai[0] phase dispatch over the 11-row
 //! dragon sheet —
-//! * **ai[0] == 4** (`:67261-67313`): the long breath ladder — base
+//! * **ai[0] == 4** (`:68136-68189`): the long breath ladder — base
 //!   num256 = 60, num257 = 6*10 = 60, tail base 60+60+3 = 123: rows
 //!   5 (charge) / 6 (>= 5) / 7 (>= 54) / 8 (>= 57) / 9 + (int)c/3 % 2
 //!   (>= 60, the breath flap) / 8 (>= 123) / 7 (>= 128) / 0 (>= 133).
-//! * **ai[0] == 3** (`:67314-67367`): the short breath ladder — base
+//! * **ai[0] == 3** (`:68190-68244`): the short breath ladder — base
 //!   num264 = 40, num265 = 40+80 = 120, num266 = 25, tail base
 //!   120-25+3 = 98: the same shape at >= 5/34/37/40/98/103/108.
-//! * **ai[0] == 5** (`:67368-67371`): the row-3 pin, counter UNTOUCHED.
-//! * **ai[0] == 6** (`:67372-67444`): the 8-tick landing ladder —
+//! * **ai[0] == 5** (`:68245-68248`): the row-3 pin, counter UNTOUCHED.
+//! * **ai[0] == 6** (`:68249-68321`): the 8-tick landing ladder —
 //!   rows 2/3/4/3/4/3/2/1/0 at >= 8/16/24/32/40/48/56/64/72.
-//! * **else** (`:67445-67448`): row 0, counter UNTOUCHED.
+//! * **else** (`:68322-68325`): row 0, counter UNTOUCHED.
 //!
 //! Quirk (all three ladder branches): the entry `if row < 5` (4/3) /
-//! `if row > 4` (6) `frameCounter = 0` write (`:67265-67268` /
-//! `:67319-67322` / `:67374-67377`) is DEAD — the very next lines
-//! overwrite the counter with `(int)ai[1]` (`:67270` / `:67324` /
-//! `:67379`). Ported verbatim; the row read survives only in that
+//! `if row > 4` (6) `frameCounter = 0` write (`:68141-68144` /
+//! `:68196-68199` / `:68251-68254`) is DEAD — the very next lines
+//! overwrite the counter with `(int)ai[1]` (`:68146` / `:68201` /
+//! `:68256`). Ported verbatim; the row read survives only in that
 //! dead gate. The ILSpy num258/num267/num273 `+1` noise collapses to
 //! the static thresholds cited above (each ladder counter starts 0
-//! and the `num258 = 0` resets at `:67279`/`:67292` restart it).
+//! and the `num258 = 0` resets at `:68155`/`:68168` restart it).
 //!
 //! No arm reads velocity/direction, no sprite/rotation write — only
 //! `frame.Y` and `frameCounter`. The counters are `(int)ai[1]`
 //! truncations (toward zero), exact integers in f32; the one division
-//! is INTEGER (`(int)frameCounter / 3 % 2`, `:67290`/`:67344`).
+//! is INTEGER (`(int)frameCounter / 3 % 2`, `:68166`/`:68221`).
 //!
 //! The 6-kind strip batch (the ROW convention, `num` cancels):
-//! * **566/567 the skeletons** (`:67559-67583`): the grounded walk —
+//! * **566/567 the skeletons** (`:68436-68460`): the grounded walk —
 //!   the vy == 0 sprite copy, the air-OR-backpedal row-8 pin, the
 //!   idle row-0 snap, the |vx| accumulator with the >= 64 reset and
 //!   the `(int)(counter/8)` row 0-7 (the 9-row sheet). The slice-11
 //!   "materialize-cycle seam" deferral reason is AI-side (the
 //!   localAI[3] spawn-in), NOT in this range — the FindFrame body is
 //!   the plain walk, zero RNG, ported verbatim.
-//! * **568/569 the wither beasts** (`:67025-67257`): the ai[0] > 0
+//! * **568/569 the wither beasts** (`:67900-68132`): the ai[0] > 0
 //!   aura ladder — the UNCONDITIONAL sprite copy, the row outside
 //!   5..16 zeroes the counter (LIVE — the ++counter follows, no
 //!   overwrite; the row read is otherwise dead, y is always
@@ -69,10 +70,10 @@
 //!   8/9/10 (k 1-3) then 7/8/9/10 x5 (k 4-23) then 11/12/13/14
 //!   (k 24-27) (the ILSpy num60 +1 noise = the static 5*k
 //!   thresholds) with the >= 270 tail pinning row 14 and SUBTRACTING
-//!   10 (`:67227-67231` — the counter cycles 260..270 forever);
+//!   10 (`:68102-68106` — the counter cycles 260..270 forever);
 //!   else the walk: air row 4,
 //!   idle row 6, the |vx| >= 56 reset + `(int)(counter/8)` row 0-6.
-//! * **570/571 the drakins** (`:67711-67755`): the ai[1] > 0 &&
+//! * **570/571 the drakins** (`:68589-68633`): the ai[1] > 0 &&
 //!   ai[0] > 0 attack ladder rows 10-15 (the ai[1] == 59 reset, the
 //!   num188 = 5 step with the ROW-14 num188 = 35 HOLD, the >= step
 //!   gated row < 15 — at row 15 the counter keeps growing); else the
@@ -82,8 +83,8 @@
 //! The 4-kind GRID batch (the RAW-`frame.Y` convention — for these
 //! kinds `FrameState::row` holds the C#'s `frame.Y` VERBATIM, the
 //! grid-cell index, no `num` multiply; `is_grid()` marks them):
-//! * **564/565 the dark mages** (`:67998-68421`): the frame.Width/
-//!   Height = 80 override (`:68002-68003`); the ai[0] > 0 && ai[1]
+//! * **564/565 the dark mages** (`:68877-69301`): the frame.Width/
+//!   Height = 80 override (`:68881-68882`); the ai[0] > 0 && ai[1]
 //!   == 0 summon ladder (7-tick, rows 6/7 then 5/6/7 x2 then
 //!   8..12 then the >= 7*14 = 98 reset-to-5 + counter 0), the
 //!   ai[1] == 1 attack ladder (8-tick, rows 14..20 then 18/19/20
@@ -95,10 +96,10 @@
 //!   follows, no ai[1] overwrite) and the UNCONDITIONAL sprite
 //!   copy; else the hover walk: counter += |velocity|*0.1 + 1, the
 //!   >= 40 reset, `(int)(counter/8)` rows 0-4. The draw samples the
-//!   5x9 grid (`Main.cs:23890` — y3/9 column, y3%9 row; the sheet
+//!   5x9 grid (`Main.cs:24378` — y3/9 column, y3%9 row; the sheet
 //!   runs PAST npcFrameCount[564] = 9, the 41-row-of-80px sheet).
-//! * **576/577 the ogres** (`:67584-67709`): the frame.Width = 80
-//!   override (`:67588`); the ai[0] > 0 && ai[1] == 0 stomp ladder
+//! * **576/577 the ogres** (`:68461-68588`): the frame.Width = 80
+//!   override (`:68465`); the ai[0] > 0 && ai[1] == 0 stomp ladder
 //!   (cells 11-20, the variable strides 4 / 8 at 13/19 / 2 at 14/18,
 //!   the >= step gated cell < 20), the ai[1] == 2 pound ladder
 //!   (cells 37-47, the entry snap to 39 NOT 37, the strides 5 / 6
@@ -108,31 +109,28 @@
 //!   the 5-tick step gated cell < 38); else the walk: air cell 43
 //!   (the vy != 0 pin — NO backpedal branch), idle cell 0, the |vx|
 //!   >= 60 reset + `1 + (int)(counter/6)` cells 1-10. The draw
-//!   samples the 5x10 grid (`Main.cs:23792`). The entry gate reads
-//!   the RAW cell (`num144 = this.frame.Y` `:67587` — the comparisons
+//!   samples the 5x10 grid (`Main.cs:24271`). The entry gate reads
+//!   the RAW cell (`num145 = this.frame.Y` `:68464` — the comparisons
 //!   are cell-index, NOT pixel).
 //!
-//! The GRID-DRAW SEAM CONTRACT (the wiring gate for 564/565/576/577):
-//! the port's draw arms sample STRIPS (`t.h / 20` / `t.h / 10` rows,
-//! `render/entities.rs`'s dark_mage/dd2_ogres anchors) — wiring the
-//! raw-cell machines under the strip draw would sample the wrong
-//! pixels. The wire round must FIRST convert the four draw arms to
-//! grid sampling (the deerclops 5x5 `deerclops_frame_uv` precedent):
-//! dark mage `Frame(5, 9, cell/9, cell%9)` (`Main.cs:23890`, the
+//! Grid-draw wiring (564/565/576/577) — DONE: the npc.rs arms call
+//! `find_frame_extra12` for DD2DarkMage/DD2Ogre and the four grid
+//! machines are rendered through the grid UV helpers in
+//! `render/entities.rs` (`dark_mage_frame_uv` / `ogre_frame_uv`):
+//! dark mage `Frame(5, 9, cell/9, cell%9)` (`Main.cs:24378`, the
 //! origin-X 52/-52 sprite flip + the origin-Y -10 + the localAI[3]
 //! materialize fade), ogre `Frame(5, 10, cell/10, cell%10)`
-//! (`:23792`, the origin-X 94 + the origin-Y -4). Until then the
-//! four machines ride PURE (the seam fn claims the ids; the npc.rs
-//! v1 strip arms stand — the 435/436 pure-landing precedent).
+//! (`:24271`, the origin-X 94 + the origin-Y -4). The raw-cell
+//! machines and the grid sampler therefore agree on the cell index.
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels —
 //! the C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
-//! `NPC.cs:66694`) cancels out for the STRIP kinds.
-//! `Main.npcFrameCount[551]` = 11 (`Main.cs:67139` slot 1),
-//! 566-567 = 9 (`:67140` slots 6/7), 568/569 = 17 (slots 8/9),
-//! 570/571 = 16 (`:67141` slots 0/1), 564/565 = 9 (`:67140` slots
+//! `NPC.cs:67558`) cancels out for the STRIP kinds.
+//! `Main.npcFrameCount[551]` = 11 (`Main.cs:2104` slot 1),
+//! 566-567 = 9 (`:2105` slots 6/7), 568/569 = 17 (`:2105` slots 8/9),
+//! 570/571 = 16 (`:2106` slots 0/1), 564/565 = 9 (`:2105` slots
 //! 4/5 — the GRID kinds' count is the DRAW row count, the machine
-//! cells run to 40/47), 576/577 = 10 (`:67141` slots 6/7) —
+//! cells run to 40/47), 576/577 = 10 (`:2106` slots 6/7) —
 //! cross-checked entry-by-entry against the port's
 //! `render/entities.rs::NPC_FRAME_COUNT` (all 697 slots, zero
 //! mismatches).
@@ -145,38 +143,38 @@
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FindFrameExtra12Kind {
     /// `NPCID.DD2Betsy` = 551 (`ID/NPCID.cs:12173`) — the dragon
-    /// boss's phase ladders (`NPC.cs:67258`).
+    /// boss's phase ladders (`NPC.cs:68133`).
     DD2Betsy,
     /// `NPCID.DD2DarkMageT1` = 564 (`ID/NPCID.cs:12199`) — the GRID
-    /// caster ladders (`NPC.cs:67998`), the raw-cell convention.
+    /// caster ladders (`NPC.cs:68877`), the raw-cell convention.
     DD2DarkMageT1,
     /// `NPCID.DD2DarkMageT3` = 565 (`ID/NPCID.cs:12201`) — the same
-    /// GRID machine (`NPC.cs:67999`).
+    /// GRID machine (`NPC.cs:68878`).
     DD2DarkMageT3,
     /// `NPCID.DD2SkeletonT1` = 566 (`ID/NPCID.cs:12203`) — the
-    /// grounded walk (`NPC.cs:67559`).
+    /// grounded walk (`NPC.cs:68436`).
     DD2SkeletonT1,
     /// `NPCID.DD2SkeletonT3` = 567 (`ID/NPCID.cs:12205`) — the same
-    /// walk (`NPC.cs:67560`).
+    /// walk (`NPC.cs:68437`).
     DD2SkeletonT3,
     /// `NPCID.DD2WitherBeastT2` = 568 (`ID/NPCID.cs:12207`) — the
-    /// aura ladder + walk (`NPC.cs:67025`).
+    /// aura ladder + walk (`NPC.cs:67900`).
     DD2WitherBeastT2,
     /// `NPCID.DD2WitherBeastT3` = 569 (`ID/NPCID.cs:12209`) — the
-    /// same machine (`NPC.cs:67026`).
+    /// same machine (`NPC.cs:67901`).
     DD2WitherBeastT3,
     /// `NPCID.DD2DrakinT2` = 570 (`ID/NPCID.cs:12211`) — the attack
-    /// ladder + walk (`NPC.cs:67711`).
+    /// ladder + walk (`NPC.cs:68589`).
     DD2DrakinT2,
     /// `NPCID.DD2DrakinT3` = 571 (`ID/NPCID.cs:12213`) — the same
-    /// machine (`NPC.cs:67712`).
+    /// machine (`NPC.cs:68590`).
     DD2DrakinT3,
     /// `NPCID.DD2OgreT2` = 576 (`ID/NPCID.cs:12223`) — the GRID
-    /// stomp/pound/swipe ladders (`NPC.cs:67584`), the raw-cell
+    /// stomp/pound/swipe ladders (`NPC.cs:68461`), the raw-cell
     /// convention.
     DD2OgreT2,
     /// `NPCID.DD2OgreT3` = 577 (`ID/NPCID.cs:12225`) — the same GRID
-    /// machine (`NPC.cs:67585`).
+    /// machine (`NPC.cs:68462`).
     DD2OgreT3,
 }
 
@@ -198,28 +196,28 @@ impl FindFrameExtra12Kind {
         }
     }
 
-    /// `Main.npcFrameCount[type]` (`Main.cs:67082`'s initializer,
-    /// entry `type` on line `67084 + type/10`, slot `type % 10`) —
+    /// `Main.npcFrameCount[type]` (`Main.cs:2047`'s initializer,
+    /// entry `type` on line `2049 + type/10`, slot `type % 10`) —
     /// cross-checked against `render/entities.rs::NPC_FRAME_COUNT`.
     /// For the GRID kinds (564/565/576/577) this is the DRAW row
     /// count — the machine's raw cells run past it (the dark mage
     /// to 40 on the 5x9 grid, the ogre to 47 on the 5x10 grid).
     pub fn frame_count(self) -> u32 {
         match self {
-            // Main.cs:67139 (550-559): slot 1 — the 11-row dragon
+            // Main.cs:2104 (550-559): slot 1 — the 11-row dragon
             // sheet (rows 0-4 flight, 5-10 the breath phases).
             Self::DD2Betsy => 11,
-            // Main.cs:67140 (560-569): slots 4/5 — the 9-row draw
+            // Main.cs:2105 (560-569): slots 4/5 — the 9-row draw
             // count (the 5x9 GRID sheet's rows).
             Self::DD2DarkMageT1 | Self::DD2DarkMageT3 => 9,
-            // Main.cs:67140: slots 6/7 — the 9-row skeleton sheet.
+            // Main.cs:2105: slots 6/7 — the 9-row skeleton sheet.
             Self::DD2SkeletonT1 | Self::DD2SkeletonT3 => 9,
-            // Main.cs:67140: slots 8/9 — the 17-row wither sheet.
+            // Main.cs:2105: slots 8/9 — the 17-row wither sheet.
             Self::DD2WitherBeastT2 | Self::DD2WitherBeastT3 => 17,
-            // Main.cs:67141 (570-579): slots 0/1 — the 16-row drakin
+            // Main.cs:2106 (570-579): slots 0/1 — the 16-row drakin
             // sheet.
             Self::DD2DrakinT2 | Self::DD2DrakinT3 => 16,
-            // Main.cs:67141: slots 6/7 — the 10-row draw count (the
+            // Main.cs:2106: slots 6/7 — the 10-row draw count (the
             // 5x10 GRID sheet's rows).
             Self::DD2OgreT2 | Self::DD2OgreT3 => 10,
         }
@@ -227,8 +225,9 @@ impl FindFrameExtra12Kind {
 
     /// Whether the kind's machine rides the RAW-`frame.Y` GRID-cell
     /// convention (`FrameState::row` holds the raw cell index) rather
-    /// than the strip ROW convention. The grid kinds' wiring is gated
-    /// on the grid-draw seam (the module header).
+    /// than the strip ROW convention. The grid kinds are wired to the
+    /// grid-draw UV helpers (`render/entities.rs` `dark_mage_frame_uv`
+    /// / `ogre_frame_uv`).
     pub fn is_grid(self) -> bool {
         matches!(
             self,
@@ -268,7 +267,7 @@ pub struct FrameState {
     /// `frame.Y / num` — the sheet row (STRIP kinds); the RAW
     /// `frame.Y` grid-cell index (GRID kinds, `is_grid()`).
     pub row: u32,
-    /// `NPC.frameCounter` (the C# field is a `double`, `NPC.cs:6485`);
+    /// `NPC.frameCounter` (the C# field is a `double`, `NPC.cs:6499`);
     /// kept in f64 so the dark mage's hover walk (`|velocity|*0.1f + 1`,
     /// the one non-integer feed) accumulates exactly as C# and the
     /// ogre's `Math.Abs(velocity.X)` widens before the sum.
@@ -311,103 +310,103 @@ impl Default for FrameInput {
     }
 }
 
-/// `NPC.FindFrame` (`NPC.cs:66684`) for the extra-wave-12 kinds — one
+/// `NPC.FindFrame` (`NPC.cs:67548`) for the extra-wave-12 kinds — one
 /// tick.
 pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &FrameInput) {
     match kind {
-        // `case 551` (`NPC.cs:67258-67451`): the ai[0] phase dispatch.
+        // `case 551` (`NPC.cs:68133-68328`): the ai[0] phase dispatch.
         FindFrameExtra12Kind::DD2Betsy => {
             if i.ai0 == 4.0 {
-                // `:67261-67313` — the long breath ladder. num256 =
+                // `:68136-68189` — the long breath ladder. num256 =
                 // 60, num257 = 6*10 = 60, tail base 60+60+3 = 123.
-                // `:67265-67268` — the DEAD counter reset (the
-                // `:67270` ai[1] copy overwrites it).
+                // `:68141-68144` — the DEAD counter reset (the
+                // `:68146` ai[1] copy overwrites it).
                 if s.row < 5 {
                     s.counter = 0.0;
                 }
-                // `:67269-67270`.
+                // `:68145-68146`.
                 s.row = 5;
                 s.counter = i.ai1 as i32 as f64;
-                // `:67271-67278` — >= 5*1.
+                // `:68147-68154` — >= 5*1.
                 if s.counter >= 5.0 {
                     s.row = 6;
                 }
-                // `:67280-67283` — >= num256-6 = 54.
+                // `:68155-68159` — >= num256-6 = 54.
                 if s.counter >= 54.0 {
                     s.row = 7;
                 }
-                // `:67284-67287` — >= num256-3 = 57.
+                // `:68160-68163` — >= num256-3 = 57.
                 if s.counter >= 57.0 {
                     s.row = 8;
                 }
-                // `:67288-67291` — >= num256 = 60, the breath flap
+                // `:68164-68167` — >= num256 = 60, the breath flap
                 // (the INTEGER /3 %2).
                 if s.counter >= 60.0 {
                     s.row = 9 + ((s.counter as i32) / 3 % 2) as u32;
                 }
-                // `:67293-67296` — >= 60+60+3 = 123.
+                // `:68169-68172` — >= 60+60+3 = 123.
                 if s.counter >= 123.0 {
                     s.row = 8;
                 }
-                // `:67297-67304` — >= 123+5*1 = 128.
+                // `:68173-68180` — >= 123+5*1 = 128.
                 if s.counter >= 128.0 {
                     s.row = 7;
                 }
-                // `:67305-67312` — >= 123+5*2 = 133.
+                // `:68181-68188` — >= 123+5*2 = 133.
                 if s.counter >= 133.0 {
                     s.row = 0;
                 }
             } else if i.ai0 == 3.0 {
-                // `:67314-67367` — the short breath ladder. num264 =
+                // `:68190-68244` — the short breath ladder. num264 =
                 // 40, num265 = 40+80 = 120, num266 = 25, tail base
-                // 120-25+3 = 98. `:67319-67322` — the DEAD reset.
+                // 120-25+3 = 98. `:68196-68199` — the DEAD reset.
                 if s.row < 5 {
                     s.counter = 0.0;
                 }
-                // `:67323-67324`.
+                // `:68200-68201`.
                 s.row = 5;
                 s.counter = i.ai1 as i32 as f64;
-                // `:67325-67332` — >= 5*1.
+                // `:68202-68209` — >= 5*1.
                 if s.counter >= 5.0 {
                     s.row = 6;
                 }
-                // `:67334-67337` — >= num264-6 = 34.
+                // `:68210-68213` — >= num264-6 = 34.
                 if s.counter >= 34.0 {
                     s.row = 7;
                 }
-                // `:67338-67341` — >= num264-3 = 37.
+                // `:68214-68217` — >= num264-3 = 37.
                 if s.counter >= 37.0 {
                     s.row = 8;
                 }
-                // `:67342-67345` — >= num264 = 40, the breath flap.
+                // `:68218-68221` — >= num264 = 40, the breath flap.
                 if s.counter >= 40.0 {
                     s.row = 9 + ((s.counter as i32) / 3 % 2) as u32;
                 }
-                // `:67347-67350` — >= num265-num266+3 = 98.
+                // `:68223-68226` — >= num265-num266+3 = 98.
                 if s.counter >= 98.0 {
                     s.row = 8;
                 }
-                // `:67351-67358` — >= 98+5*1 = 103.
+                // `:68227-68234` — >= 98+5*1 = 103.
                 if s.counter >= 103.0 {
                     s.row = 7;
                 }
-                // `:67359-67366` — >= 98+5*2 = 108.
+                // `:68235-68242` — >= 98+5*2 = 108.
                 if s.counter >= 108.0 {
                     s.row = 0;
                 }
             } else if i.ai0 == 5.0 {
-                // `:67368-67371` — the row-3 pin, counter UNTOUCHED.
+                // `:68245-68248` — the row-3 pin, counter UNTOUCHED.
                 s.row = 3;
             } else if i.ai0 == 6.0 {
-                // `:67372-67444` — the 8-tick landing ladder.
-                // `:67374-67377` — the DEAD counter reset.
+                // `:68249-68321` — the 8-tick landing ladder.
+                // `:68251-68254` — the DEAD counter reset.
                 if s.row > 4 {
                     s.counter = 0.0;
                 }
-                // `:67378-67379`.
+                // `:68255-68256`.
                 s.row = 1;
                 s.counter = i.ai1 as i32 as f64;
-                // `:67380-67443` — the nine >= 8*k rungs.
+                // `:68257-68320` — the nine >= 8*k rungs.
                 if s.counter >= 8.0 {
                     s.row = 2;
                 }
@@ -436,25 +435,25 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
                     s.row = 0;
                 }
             } else {
-                // `:67445-67448` — row 0, counter UNTOUCHED.
+                // `:68322-68325` — row 0, counter UNTOUCHED.
                 s.row = 0;
             }
-            // `:67449` — frame.Y = num * row (the row IS the state).
+            // `:68326` — frame.Y = num * row (the row IS the state).
         }
-        // `case 566`/`case 567` (`NPC.cs:67559-67560` → `:67561-67583`):
-        // the grounded walk — the vy == 0 sprite copy (`:67561-67564`),
-        // the air-OR-backpedal row-8 pin (`:67565-67570`), the idle
-        // row-0 snap (`:67571-67576`), the |vx| accumulator with the
-        // >= 64 (or negative) reset (`:67577-67581`) and the
-        // `(int)(counter/8)` row 0-7 (`:67582`). The goblin walk shape
+        // `case 566`/`case 567` (`NPC.cs:68436-68437` → `:67561-67583`):
+        // the grounded walk — the vy == 0 sprite copy (`:68438-68441`),
+        // the air-OR-backpedal row-8 pin (`:68442-68447`), the idle
+        // row-0 snap (`:68448-68453`), the |vx| accumulator with the
+        // >= 64 (or negative) reset (`:68454-68458`) and the
+        // `(int)(counter/8)` row 0-7 (`:68459`). The goblin walk shape
         // with idle row 0 (not 9). Zero RNG — the slice-11
         // "materialize-cycle" deferral is AI-side, not this range.
         FindFrameExtra12Kind::DD2SkeletonT1 | FindFrameExtra12Kind::DD2SkeletonT3 => {
-            // `:67561-67564`.
+            // `:68438-68441`.
             if i.vy == 0.0 {
                 s.sprite_dir = i.direction;
             }
-            // `:67565-67570`.
+            // `:68442-68447`.
             if i.vy != 0.0
                 || (i.direction == -1 && i.vx > 0.0)
                 || (i.direction == 1 && i.vx < 0.0)
@@ -463,44 +462,44 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
                 s.row = 8;
                 return;
             }
-            // `:67571-67576`.
+            // `:68448-68453`.
             if i.vx == 0.0 {
                 s.counter = 0.0;
                 s.row = 0;
                 return;
             }
-            // `:67577-67582`.
+            // `:68454-68459`.
             s.counter += i.vx.abs() as f64;
             if s.counter >= 64.0 || s.counter < 0.0 {
                 s.counter = 0.0;
             }
             s.row = (s.counter / 8.0) as i32 as u32;
         }
-        // `case 568`/`case 569` (`NPC.cs:67025-67026` → `:67027-67257`):
-        // the ai[0] > 0 aura ladder (`:67027-67233`) + the walk
-        // (`:67235-67256`). The ladder: the UNCONDITIONAL sprite copy
-        // (`:67030`), the entry row outside 5..16 zeroes the counter
-        // (`:67031-67034` — LIVE, the ++ follows), the row base 7
-        // (`:67035`), the ++counter (`:67036`), the 27 sequential
-        // `if (counter >= 5*k)` rungs (`:67037-67226`, the ILSpy num60
+        // `case 568`/`case 569` (`NPC.cs:67900-67901` → `:67902-68132`):
+        // the ai[0] > 0 aura ladder (`:67902-68108`) + the walk
+        // (`:68110-68131`). The ladder: the UNCONDITIONAL sprite copy
+        // (`:67905`), the entry row outside 5..16 zeroes the counter
+        // (`:67906-67909` — LIVE, the ++ follows), the row base 7
+        // (`:67910`), the ++counter (`:67911`), the 27 sequential
+        // `if (counter >= 5*k)` rungs (`:67912-68101`, the ILSpy num60
         // +1 noise = the static 5*k thresholds; last-match-wins) and
         // the >= 270 tail pinning row 14 + SUBTRACTING 10
-        // (`:67227-67231`). Else the walk: air row 4, idle row 6, the
+        // (`:68102-68106`). Else the walk: air row 4, idle row 6, the
         // |vx| >= 56 reset + `(int)(counter/8)` row 0-6.
         FindFrameExtra12Kind::DD2WitherBeastT2 | FindFrameExtra12Kind::DD2WitherBeastT3 => {
-            // `:67027-67233`.
+            // `:67902-68108`.
             if i.ai0 > 0.0 {
-                // `:67029-67034` — the entry gate reads the CURRENT
+                // `:67904-67909` — the entry gate reads the CURRENT
                 // row (before the base-7 overwrite); LIVE counter reset.
                 if s.row < 5 || s.row > 16 {
                     s.counter = 0.0;
                 }
-                // `:67030` — the UNCONDITIONAL sprite copy.
+                // `:67905` — the UNCONDITIONAL sprite copy.
                 s.sprite_dir = i.direction;
-                // `:67035-67036`.
+                // `:67910-67036`.
                 s.row = 7;
                 s.counter += 1.0;
-                // `:67037-67226` — the 27 rungs, row per k = 1..27:
+                // `:67912-68101` — the 27 rungs, row per k = 1..27:
                 // k 1-3 → 8/9/10, k 4-23 → 7/8/9/10 x5, k 24-27 →
                 // 11/12/13/14. Last-match-wins (monotonic thresholds).
                 const AURA: [u32; 27] = [
@@ -512,20 +511,20 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
                         s.row = AURA[k - 1];
                     }
                 }
-                // `:67227-67231` — the >= 270 tail: row 14, counter -10
+                // `:68102-68106` — the >= 270 tail: row 14, counter -10
                 // (the counter cycles 260..270 forever, never resets 0).
                 if s.counter >= 270.0 {
                     s.row = 14;
                     s.counter -= 10.0;
                 }
-                // `:67232` — frame.Y = num * row.
+                // `:68107` — frame.Y = num * row.
                 return;
             }
-            // `:67235-67238`.
+            // `:68110-68113`.
             if i.vy == 0.0 {
                 s.sprite_dir = i.direction;
             }
-            // `:67239-67244`.
+            // `:68114-68119`.
             if i.vy != 0.0
                 || (i.direction == -1 && i.vx > 0.0)
                 || (i.direction == 1 && i.vx < 0.0)
@@ -534,22 +533,22 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
                 s.row = 4;
                 return;
             }
-            // `:67245-67250`.
+            // `:68120-68125`.
             if i.vx == 0.0 {
                 s.counter = 0.0;
                 s.row = 6;
                 return;
             }
-            // `:67251-67256`.
+            // `:68126-68131`.
             s.counter += i.vx.abs() as f64;
             if s.counter >= 56.0 || s.counter < 0.0 {
                 s.counter = 0.0;
             }
             s.row = (s.counter / 8.0) as i32 as u32;
         }
-        // `case 570`/`case 571` (`NPC.cs:67711-67712` → `:67713-67755`):
-        // the ai[1] > 0 && ai[0] > 0 attack ladder (`:67713-67731`) +
-        // the walk (`:67733-67754`). The ladder: the UNCONDITIONAL
+        // `case 570`/`case 571` (`NPC.cs:67711-67712` → `:68591-68633`):
+        // the ai[1] > 0 && ai[0] > 0 attack ladder (`:68591-68609`) +
+        // the walk (`:68611-68632`). The ladder: the UNCONDITIONAL
         // sprite copy, the row outside 10..15 OR ai[1] == 59 resets to
         // row 10 + counter 0, the num188 = 5 step with the ROW-14
         // num188 = 35 HOLD, the ++counter >= num188 step gated row < 15
@@ -558,16 +557,16 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
         // row-9 snap, the |vx| >= 64 reset + `(int)(counter/8 + 2)` row
         // 2-9 (the bomber's +2 strip).
         FindFrameExtra12Kind::DD2DrakinT2 | FindFrameExtra12Kind::DD2DrakinT3 => {
-            // `:67713-67731`.
+            // `:68591-68609`.
             if i.ai1 > 0.0 && i.ai0 > 0.0 {
                 s.sprite_dir = i.direction;
                 if s.row < 10 || s.row > 15 || i.ai1 == 59.0 {
                     s.row = 10;
                     s.counter = 0.0;
                 }
-                // `:67721-67725` — num188 = 5, the row-14 = 35 hold.
+                // `:68599-68603` — num188 = 5, the row-14 = 35 hold.
                 let step = if s.row == 14 { 35.0 } else { 5.0 };
-                // `:67726-67730` — the ++counter >= step gated row < 15.
+                // `:68604-68608` — the ++counter >= step gated row < 15.
                 s.counter += 1.0;
                 if s.counter >= step && s.row < 15 {
                     s.counter = 0.0;
@@ -575,11 +574,11 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
                 }
                 return;
             }
-            // `:67733-67736`.
+            // `:68611-68614`.
             if i.vy == 0.0 {
                 s.sprite_dir = i.direction;
             }
-            // `:67737-67742`.
+            // `:68615-68620`.
             if i.vy != 0.0
                 || (i.direction == -1 && i.vx > 0.0)
                 || (i.direction == 1 && i.vx < 0.0)
@@ -588,13 +587,13 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
                 s.row = 1;
                 return;
             }
-            // `:67743-67748`.
+            // `:68621-68626`.
             if i.vx == 0.0 {
                 s.counter = 0.0;
                 s.row = 9;
                 return;
             }
-            // `:67749-67754`.
+            // `:68627-68632`.
             s.counter += i.vx.abs() as f64;
             if s.counter >= 64.0 || s.counter < 0.0 {
                 s.counter = 0.0;

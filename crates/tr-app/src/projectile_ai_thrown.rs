@@ -2960,10 +2960,12 @@ mod tests {
         );
     }
 
-    /// c1989 — the `DustPool`-wired entry emits the real bodies with the
-    /// same C# draw census: the card tick-1 fan spawns 6 type-306 dusts
-    /// (37 ints / 12 floats), the 975 pulse spawns the `NewDustPerfect`
-    /// type-5 dust + its `CloneDust` copy (13 ints / 4 doubles).
+    /// c1989 — the LIVE `DustPool`-wired aiStyle-113 entry
+    /// (`target_sticker_step_dusted_to_return`, the one the dispatch calls)
+    /// emits the real bodies with the same C# draw census: the card tick-1
+    /// fan spawns 6 type-306 dusts (37 ints / 12 floats), the 975 pulse
+    /// spawns the `NewDustPerfect` type-5 dust + its `CloneDust` copy (13
+    /// ints / 4 doubles). c18749.
     #[test]
     fn c1989_sticker_dusted_spawns_through_the_pool() {
         let w = empty_world();

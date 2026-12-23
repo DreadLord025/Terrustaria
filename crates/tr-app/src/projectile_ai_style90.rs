@@ -43,8 +43,8 @@
 //! * `Main.screenWidth` rides the pool's `set_screen_width` seam (the
 //!   `set_disco` precedent), fed from `app.screen_size()` per fixed step.
 //!
-//! The `Player.magicLantern` flag (`Player.cs:2082`, grant `:11372`, reset
-//! `:18485`) is the field this arm reads; the grant side (the light-pet
+//! The `Player.magicLantern` flag (`Player.cs:2066`, grant `:11447`, reset
+//! `:18586`) is the field this arm reads; the grant side (the light-pet
 //! buff pass) is unported — the flag stays false until it lands (the
 //! AI_026 slice-A pet-flag precedent).
 //!
@@ -122,7 +122,7 @@ fn center(p: &Projectile) -> Vec2 {
 
 /// The arm's `Main.player[owner]` snapshot (the `SpearOwner` seam shape):
 /// the centre, the direction, the death flag and the `magicLantern`
-/// keep-alive (`Player.cs:2082`). The scan gate's `Main.myPlayer` centre
+/// keep-alive (`Player.cs:2066`). The scan gate's `Main.myPlayer` centre
 /// folds onto this snapshot (single-player, the module doc).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LanternOwner {
@@ -239,7 +239,7 @@ pub(crate) fn ai_magic_lantern(
     // `:32985-33014` — the flying rotation + frame cycle. The C# literals
     // are the truncated 1.57/3.14/6.28 floats, NOT PI/TAU.
     if p.vel.length() > 6.0 {
-        let num760 = p.vel.y.atan2(p.vel.x) + 1.57;
+        let num760 = (p.vel.y as f64).atan2(p.vel.x as f64) as f32 + 1.57;
         if (p.rot - num760).abs() >= 3.14 {
             if num760 < p.rot {
                 p.rot -= 6.28;

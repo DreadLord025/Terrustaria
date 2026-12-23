@@ -54,7 +54,7 @@ use crate::world::World;
 /// any world/network decode (`tr_core::tile_entities::set_te_prefix_validator`
 /// is called by `tr_app::prefix::install_te_prefix_validator`). `None` (a
 /// tr-core-only codec test) keeps only the type-0 clamp.
-type TePrefixValidator = fn(u16, u8) -> u8;
+pub type TePrefixValidator = fn(u16, u8) -> u8;
 
 static TE_PREFIX_VALIDATOR: OnceLock<TePrefixValidator> = OnceLock::new();
 
@@ -135,7 +135,16 @@ impl TeItem {
 /// `ItemID.Count` (`6196`, `ItemID.cs:13936`) is forced to air (`type = 0`,
 /// `Item.cs:40861-40864`), the same clamped 0.
 fn net_defaults_kind(kind: i16) -> u16 {
-    const ITEM_ID_COUNT: u16 = 6196; // `ItemID.Count` (`ItemID.cs:13936`)
+    net_defaults_kind_i32(i32::from(kind))
+}
+
+/// [`net_defaults_kind`] over the raw `int` a legacy conversion carries
+/// (`ConvertOldTileEntities:1147-1148`'s `frameX4 % 5000 - 100` fed to
+/// `TEWeaponsRack.TryPlacing`'s `item.SetDefaults(type)`): the same legacy
+/// switch (`-48..=-1` remapped), anything else `< 0` or `>= ItemID.Count`
+/// folding to air 0 (`Item.cs:1206-1362`, `:40861-40864`).
+pub(crate) fn net_defaults_kind_i32(kind: i32) -> u16 {
+    const ITEM_ID_COUNT: i32 = 6196; // `ItemID.Count` (`ItemID.cs:13936`)
     const NEGATIVE: [u16; 48] = [
         // -1 .. -18
         3521, 3520, 3519, 3518, 3517, 3516, 3515, 3514, 3513, 3512, 3511, 3510, 3509, 3508, 3507,
@@ -145,13 +154,13 @@ fn net_defaults_kind(kind: i16) -> u16 {
         3488, 3487, 3486, 3485, 3484, 3483, 3482, 3481, 3480,
     ];
     if kind < 0 {
-        let idx = (-(kind as i32)) as usize;
+        let idx = -i64::from(kind);
         if (1..=48).contains(&idx) {
-            NEGATIVE[idx - 1]
+            NEGATIVE[(idx - 1) as usize]
         } else {
             0
         }
-    } else if (kind as u16) >= ITEM_ID_COUNT {
+    } else if kind >= ITEM_ID_COUNT {
         0
     } else {
         kind as u16

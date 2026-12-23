@@ -191,7 +191,7 @@ pub struct Lookup {
     /// `paintCoatingLookup` (`SmartCursorHelper.cs:39`): the selected
     /// coating — 1 Glow (the fullbright flags, GlowPaint 4668) and 2 Echo
     /// (the invisible flags, EchoCoating 5344), decoded by
-    /// `WorldGen.paintCoatTile` (`WorldGen.cs:44134-44170`).
+    /// `WorldGen.paintCoatTile` (`WorldGen.cs:44572-44618`).
     pub paint_coating_lookup: u32,
     /// `Player.SmartCursorSettings.SmartBlocksEnabled` (`Player.cs:327`):
     /// the setting the block-lines step reads. It is a per-player settings

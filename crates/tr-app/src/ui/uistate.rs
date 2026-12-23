@@ -1,11 +1,11 @@
 //! The shared vanilla-UI kit behind the P6 front-end (`Main.menuMode == 888`):
 //! the `UIElement` layout pass, the vanilla UI colour constants,
-//! `Utils.DrawSplicedPanel` (with its `Utils.cs:2593` top-right quirk),
+//! `Utils.DrawSplicedPanel` (with its `Utils.cs:2755` top-right quirk),
 //! `UITextPanel`, `UIImageButton` and `UIColoredImageButton`.
 //!
 //! Screen-model ruling (plan §"Screen-model ruling"): this is an **immediate**
 //! port — no retained `UIElement` tree, no `UserInterface`. What the P6 screens
-//! share is the `UIElement.cs:306-322` layout pass, ported once as pure code
+//! share is the `UI/UIElement.cs:312-328` layout pass, ported once as pure code
 //! (`resolve`), plus these draw helpers, the same shape as `ui/crafting.rs` /
 //! `ui/panel.rs`. Every draw takes its sheets as `Option`s, so
 //! `Lookups::default()` (every sheet `None`) draws nothing and panics nowhere
@@ -45,15 +45,13 @@ impl Style {
     }
 }
 
-/// XNA `MathHelper.Clamp`: `Math.Max(min, Math.Min(max, value))`. Unlike Rust's
-/// `f32::clamp` this never panics — with `min > max` the min wins, as in XNA.
-/// `.NET Math.Min`/`Math.Max` propagate a NaN operand, while Rust's
-/// `f32::min`/`f32::max` return the non-NaN side, so a NaN input is tested
-/// explicitly; every finite input goes through the same two comparisons.
+/// XNA/FNA `MathHelper.Clamp` is two comparisons — `if (value > max) value = max;
+/// if (value < min) value = min;` — NOT `Math.Min`/`Math.Max` (which propagate a
+/// NaN operand). Unlike Rust's `f32::clamp` this never panics: with `min > max`
+/// the min wins, as in XNA; a NaN `value` fails both comparisons and stays NaN,
+/// while a NaN `min` or `max` fails only its own comparison, so a finite value
+/// comes back unchanged.
 fn xna_clamp(value: f32, min: f32, max: f32) -> f32 {
-    if value.is_nan() || min.is_nan() || max.is_nan() {
-        return f32::NAN;
-    }
     let mut v = value;
     if v > max {
         v = max;

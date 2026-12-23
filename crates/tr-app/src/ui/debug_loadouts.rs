@@ -100,8 +100,8 @@ pub fn visible_loadouts(entries: &[LoadoutEntry], search: &str) -> Vec<usize> {
 // screen keeps its own module surface.
 
 pub use super::debug_commands::{
-    back_rect, container_rect, list_rect, panel_rect, scrollbar_rect, search_rect, search_text_pos,
-    title_rect,
+    back_rect, container_rect, list_rect, panel_rect, scrollbar_rect, search_button_rect,
+    search_cancel_rect, search_rect, search_text_pos, title_rect,
 };
 
 /// The row rect at `index` — the 70 px lattice.
@@ -360,6 +360,7 @@ pub fn draw_screen(
     mouse: Vec2,
     pulse: super::UiPulse,
     dragging: bool,
+    search_focused: bool,
 ) {
     let container = container_rect(screen);
     let panel = panel_rect(&container);
@@ -373,7 +374,7 @@ pub fn draw_screen(
         color::tint(uistate::TEXT_PANEL_BORDER),
     );
 
-    draw_search_bar(r, lookups, &panel, search, mouse);
+    draw_search_bar(r, lookups, &panel, search, mouse, search_focused);
     draw_title(r, lookups, &container);
     draw_back(r, lookups, &container, mouse);
 
@@ -431,6 +432,7 @@ fn draw_search_bar(
     panel: &[f32; 4],
     search: &str,
     mouse: Vec2,
+    search_focused: bool,
 ) {
     let rect = search_rect(panel);
     // The box panel: `Width (-buttonW-3, 1)`, `HAlign 1` (`:110-116`); the
@@ -442,7 +444,20 @@ fn draw_search_bar(
         rect[3],
     ];
     panel::draw_panel(r, lookups, lookups.ui_panel_bg, box_rect, color::tint(SEARCH_BG));
-    panel::draw_panel(r, lookups, lookups.ui_panel_border, box_rect, color::tint(SEARCH_BG));
+    // `OnStartTakingInput`/`OnEndTakingInput` (`UIWrappedSearchBar.cs:200-212`):
+    // while the search text is being edited the box border is
+    // `Main.OurFavoriteColor`, else the idle `(35, 40, 83)`.
+    panel::draw_panel(
+        r,
+        lookups,
+        lookups.ui_panel_border,
+        box_rect,
+        color::tint(if search_focused {
+            uistate::OUR_FAVORITE_COLOR
+        } else {
+            SEARCH_BG
+        }),
+    );
     let (text, tint) = if search.is_empty() {
         (lang::text("UI.PlayerNameSlot"), color::tint([128, 128, 128, 255]))
     } else {

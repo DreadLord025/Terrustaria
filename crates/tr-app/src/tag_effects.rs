@@ -484,8 +484,9 @@ impl TagEffectStack {
 /// The `Projectile.cs:12881-12883` lines, applied to one hit: the tag's base
 /// add (with `bonusTagDamage`) through the type's `SummonTagDamageMultiplier`
 /// truncated to int, the extra flat, then the total multiplier cast to int.
-/// `crit` comes back `Some` when the tag forced a crit
-/// (`WhipTagEffect.cs:62-70`).
+/// Damage only: the `changes.crit` override (`Projectile.cs:12884-12887`,
+/// the `WhipTagEffect.cs:62-70` roll) is applied by the caller inside the same
+/// `AddProjectileTagDamage` gate.
 pub fn apply_tag_damage(
     base: i32,
     changes: &tr_core::whip::TagDamageChanges,

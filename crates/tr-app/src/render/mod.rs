@@ -31,7 +31,7 @@ pub(crate) mod liquids;
 pub(crate) mod multi_tile_grass;
 pub(crate) mod multi_tile_vines;
 // W4-g85: the shadow orb / crimson heart draw slice — the ambient
-// TileDrawing.cs:7335-7347 arm + the shine colours are WIRED at the
+// TileDrawing.cs:7478-7490 arm + the shine colours are WIRED at the
 // DrawSingleTile emit slot (`render/tiles.rs:2043-2044`,
 // `orb_draw::emit_entry_gate`); the hammer-break stage bursts are WIRED too:
 // the fail half runs through `orb_draw::orb_break_burst(..., true)` inside

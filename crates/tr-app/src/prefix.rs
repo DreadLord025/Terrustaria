@@ -1141,11 +1141,11 @@ mod tests {
         // A dirt block (2) and a torch (8): no table, no draws.
         assert_eq!(rollable_prefixes(2), None);
         assert_eq!(rollable_prefixes(8), None);
-        // Accessories: 950 (Hermes Boots) prefixes; 267 (Guide Voodoo Doll —
+        // Accessories: 950 (Ice Skates) prefixes; 267 (Guide Voodoo Doll —
         // an accessory) is on the denial list.
         assert_eq!(rollable_prefixes(950), Some(PREFIXES_FOR_ACCESSORIES));
         assert_eq!(rollable_prefixes(267), None);
-        // The `!vanity` gate (`IsAPrefixableAccessory`, `Item.cs:1150-1157`):
+        // The `!vanity` gate (`IsAPrefixableAccessory`, `Item.cs:1145-1152`):
         // the Jungle Rose (208), the Diamond Ring (2276), the Winter Cape
         // (2287) and the Solar Monolith (3539) are vanity accessories — the
         // denial list does NOT carry them, the flag refuses the table (and
@@ -1161,10 +1161,10 @@ mod tests {
 
     #[test]
     fn vanity_accessories_have_no_prefix_table() {
-        // `IsAPrefixableAccessory` (`Item.cs:1150-1157`): `accessory &&
+        // `IsAPrefixableAccessory` (`Item.cs:1145-1152`): `accessory &&
         // !vanity && CanGetPrefixes[type]`. The Jungle Rose (208) and the
         // voice-change items (5499 family, `DefaultToVoiceOverrideAccessory`
-        // sets `vanity = true`, `Item.cs:47794-47795`) are vanity accessories
+        // sets `vanity = true`, `Item.cs:40021-40022`) are vanity accessories
         // OUTSIDE the denial list — the old port let them roll; the C# never
         // does. The gate reads the generated `vanity` flag verbatim.
         let rose = crate::registry::item(208).unwrap();
@@ -1177,7 +1177,7 @@ mod tests {
         // A NON-vanity accessory still rolls (950 Ice Skates).
         assert_eq!(rollable_prefixes(950), Some(PREFIXES_FOR_ACCESSORIES));
         // And the gate consumes no draws for the vanity kinds — the
-        // `CanHavePrefixes` early return (`Item.cs:515-518`).
+        // `CanHavePrefixes` early return (`Item.cs:509-512`).
         let mut rng = test_rng(9);
         let before = rng.peek();
         for kind in [208, 215, 5499, 5534] {
@@ -1189,9 +1189,9 @@ mod tests {
 
     #[test]
     fn w4_e15_category_pins_walk_every_arm_of_the_resolution_ladder() {
-        // `GetRollablePrefixes` (`Item.cs:1101-1137`): one witness per arm,
+        // `GetRollablePrefixes` (`Item.cs:1096-1132`): one witness per arm,
         // including the 1.4.5 tails (the 6148-6173 band) and the membership
-        // edges the machine census diffed (PrefixLegacy.cs:98-104). The
+        // edges the machine census diffed (GameContent/Prefixes/PrefixLegacy.cs:65-82). The
         // membership sets are pairwise DISJOINT in the C# — the arm order
         // only matters for the accessory fallthrough (the last arm).
         // Swords (218 kinds): the first (1), the mid-inserted 4258, the
@@ -1221,7 +1221,7 @@ mod tests {
             assert_eq!(rollable_prefixes(kind), Some(PREFIXES_FOR_SUMMONS), "summon {kind}");
         }
         // Boomerangs/chakrams (41): the unsorted C# inserts (561/1324/5298/
-        // 5519 sit mid-list in PrefixLegacy.cs:98) all resolve.
+        // 5519 sit mid-list in GameContent/Prefixes/PrefixLegacy.cs:69) all resolve.
         for kind in [55u16, 561, 1324, 3030, 5298, 5519] {
             assert_eq!(rollable_prefixes(kind), Some(PREFIXES_FOR_BOOMERANGS), "boomerang {kind}");
         }
@@ -1243,9 +1243,9 @@ mod tests {
 
     #[test]
     fn w4_e15_the_reduced_chance_set_pins_the_csharp_members() {
-        // `PrefixID.Sets.ReducedNaturalChance` (`PrefixID.cs:14`): exactly
+        // `PrefixID.Sets.ReducedNaturalChance` (`PrefixID.cs:9`): exactly
         // 18 ids — 7-11, 22-24, 29-31, 39-41, 47-49, 56. The gate
-        // (`Item.cs:556`) fires ONLY for prefixWeWant == -1.
+        // (`Item.cs:550`) fires ONLY for prefixWeWant == -1.
         let expected = [7u16, 8, 9, 10, 11, 22, 23, 24, 29, 30, 31, 39, 40, 41, 47, 48, 49, 56];
         assert_eq!(REDUCED_NATURAL_CHANCE, &expected[..]);
         // The neighbours are NOT reduced: 6/12, 21/25, 28/32, 38/42, 46/50,
@@ -1261,9 +1261,9 @@ mod tests {
         assert_eq!(rng.peek(), before, "the exact mode draws nothing");
         // The reforge (-2) never runs the reduced gate either: the FIRST
         // attempt takes only Next(40) (rolled starts at -2, so the `Next(4)`
-        // natural gate short-circuits — `Item.cs:544`); each rejection retry
+        // natural gate short-circuits — `Item.cs:538`); each rejection retry
         // re-enters with rolled == -1 and takes Next(4) (result overwritten
-        // by the `prefixWeWant < -1` arm, `:548-551`) + Next(40). The replay
+        // by the `prefixWeWant < -1` arm, `:542-545`) + Next(40). The replay
         // pins one draw per attempt and the picked ids value-for-value; every
         // draw consumes one internal sample, so the end-state equality alone
         // cannot tell a Next(3) from a Next(4) (both take a single step).
@@ -1320,7 +1320,7 @@ mod tests {
     fn accessory_reforge_rolls_the_accessory_pool_and_flags_the_top_tier() {
         // The accessory reforge (`Prefix(-2)` on a non-vanity accessory):
         // every landing sits in the 62-80 pool, never 0, and the top tier is
-        // the ×1.2 value group (65/72/76/80/68, `Item.cs:1059-1062`) — the
+        // the ×1.2 value group (65/72/76/80/68, `Item.cs:1054-1057`) — the
         // accessory ids carry no stat multipliers, so none is ever rejected
         // and the roll takes exactly ONE `Next(19)` per attempt.
         let mut rng = test_rng(0xACCE55);
@@ -1396,7 +1396,7 @@ mod tests {
 
     #[test]
     fn stat_switch_spot_checks() {
-        // Heavy (38): kb ×1.15; Godly (59): kb+dmg ×1.15, crit +5.
+        // Forceful (38): kb ×1.15; Godly (59): kb+dmg ×1.15, crit +5.
         let iron = itemdata::ITEMS[1]; // Iron Pickaxe: damage 5, kb 2.0, anim 20
         let s = prefixed_stats(1, 38).unwrap();
         assert_eq!(s.knock_back, iron.knock_back * 1.15);
@@ -1405,11 +1405,11 @@ mod tests {
         assert_eq!(s.knock_back, iron.knock_back * 1.15);
         assert_eq!(s.damage, round_bankers(5.0 * 1.15) as i32);
         assert_eq!(s.crit, 5);
-        // Nimble (47): swing ×1.15 → useAnimation 20 → 23, useTime 13 → 15.
+        // Slow (47): swing ×1.15 → useAnimation 20 → 23, useTime 13 → 15.
         let s = prefixed_stats(1, 47).unwrap();
         assert_eq!(s.use_animation, round_bankers(20.0 * 1.15) as i32);
         assert_eq!(s.use_time, round_bankers(13.0 * 1.15) as i32);
-        // Keen (44): animation ×0.9 → 18, crit +3.
+        // Agile (44): animation ×0.9 → 18, crit +3.
         let s = prefixed_stats(1, 44).unwrap();
         assert_eq!(s.use_animation, 18);
         assert_eq!(s.crit, 3);
@@ -1417,7 +1417,7 @@ mod tests {
 
     #[test]
     fn invisible_changes_are_rejected_and_rolled_again() {
-        // The Iron Pickaxe (damage 5, kb 2.0): Shoddy (39, dmg 0.7) rounds
+        // The Iron Pickaxe (damage 5, kb 2.0): Broken (39, dmg 0.7) rounds
         // 5×0.7 = 3.5 → banker's 4 ≠ 5 → visible, so it applies.
         let s = prefixed_stats(1, 39).unwrap();
         assert_eq!(s.damage, round_bankers(5.0 * 0.7) as i32);
@@ -1426,7 +1426,7 @@ mod tests {
 
     #[test]
     fn rejection_retry_never_lands_the_invisible_prefix() {
-        // The Iron Pickaxe's mana is 0 — a mana-cost prefix (29 Mystic,
+        // The Iron Pickaxe's mana is 0 — a mana-cost prefix (29 Inept,
         // mcst 1.1) rounds 0×1.1 = 0 == 0 → invisible → rejected. The exact
         // mode applies regardless of category but still honours the
         // rejection: the retry picks from the swords table, never landing 29.
@@ -1446,12 +1446,12 @@ mod tests {
         assert_eq!(s.value, (2000.0_f32 * vm * vm) as i32);
         assert!(vm >= 1.2, "Godly must clear the +2 rarity bar");
         assert_eq!(s.rare, 2);
-        // Shoddy (39): dmg 0.7 × kb 0.8 = 0.56 ≤ 0.8 → rare −2, and the
+        // Broken (39): dmg 0.7 × kb 0.8 = 0.56 ≤ 0.8 → rare −2, and the
         // clamp (`rare < -1 → -1`, `Item.cs:598-600`) lifts the pickaxe's
         // 0-rare to −1.
         let m = Multipliers::stat_switch(39);
         let vm = Multipliers::value_multiplier(39, &m);
-        assert!((vm - 0.7 * 0.8).abs() < 1e-6, "Shoddy value {vm} = 0.7×0.8");
+        assert!((vm - 0.7 * 0.8).abs() < 1e-6, "Broken value {vm} = 0.7×0.8");
         let s = prefixed_stats(1, 39).unwrap();
         assert_eq!(s.rare, -1);
         // The clamp: a legendary bump on a rare-10 item lands on 11.
@@ -1474,9 +1474,9 @@ mod tests {
 
     #[test]
     fn rare_ladder_compares_the_promoted_double_not_the_f32_literal() {
-        // `Item.cs:587-602` compares `(double)num2` against DOUBLE literals.
+        // `Item.cs:582-597` compares `(double)num2` against DOUBLE literals.
         // The ×1.05 tier's f32 product is 1.04999995 — BELOW the double 1.05
-        // — so the Quick (45) and the Hard/Jagged/Brisk/Wild accessories
+        // — so the Nimble (45) and the Hard/Jagged/Brisk/Wild accessories
         // (62/69/73/77) shift the rare by 0, not +1. An f32-vs-1.05f compare
         // (1.05f rounds to the same 1.04999995) would say `>=` and bump.
         for p in [45u16, 62, 69, 73, 77] {
@@ -1513,7 +1513,7 @@ mod tests {
         }
         // The clamp floor: a shifted rare inside the band clamps to −1.
         assert_eq!(shift_rare(0, 39, &Multipliers::stat_switch(39)), -1);
-        // The quest-fish exemption (`Item.cs:603`'s `if (this.rare > -11)`
+        // The quest-fish exemption (`Item.cs:598`'s `if (this.rare > -11)`
         // gate) reads the POST-SHIFT value: a −11 base shifted to −13 by
         // the ≤0.8 arm stays BELOW the gate (−13 > −11 is false), so the
         // clamp never runs and −13 survives (gate V4 re-pin: the i49
@@ -1534,7 +1534,7 @@ mod tests {
         // knockBack 5, mana 10).
         let water_bolt = crate::registry::item(165).unwrap();
         assert_eq!((water_bolt.damage, water_bolt.mana), (19, 10));
-        // Heavy (38, kb ×1.15) survives on the live knockback 5 row
+        // Forceful (38, kb ×1.15) survives on the live knockback 5 row
         // (5 × 1.15 = 5.75 ≠ 5); the air row's kb 0 would reject it
         // (`Item.cs:1070-1073`).
         let mut rng = test_rng(5);
@@ -1552,9 +1552,9 @@ mod tests {
         let mut p = crate::player::Player::spawn(&w);
         let base = (p.stat_defense, p.mana_max, p.melee_crit, p.move_speed);
         grant_prefix_benefits(65, &mut p); // Warding: defense +4
-        grant_prefix_benefits(68, &mut p); // Arcane-crit tier: crit +4
-        grant_prefix_benefits(76, &mut p); // Swift tier: moveSpeed +4%
-        grant_prefix_benefits(80, &mut p); // Light tier: meleeSpeed +4%
+        grant_prefix_benefits(68, &mut p); // Lucky: crit +4
+        grant_prefix_benefits(76, &mut p); // Quick2: moveSpeed +4%
+        grant_prefix_benefits(80, &mut p); // Violent: meleeSpeed +4%
         grant_prefix_benefits(66, &mut p); // Arcane: mana +20
         grant_prefix_benefits(72, &mut p); // Menacing tier: dmg +4%
         assert_eq!(p.stat_defense, base.0 + 4);
@@ -1640,7 +1640,7 @@ mod tests {
         assert_eq!(best, Multipliers::value_multiplier(83, &m83));
         // A reforge never lands none; the top-tier flag fires exactly when
         // the rolled multiplier equals the best (the verbatim `num2 == num`,
-        // `Item.cs:575`) — checked per roll, no fragile "the seed must land
+        // `Item.cs:570`) — checked per roll, no fragile "the seed must land
         // it" assumption.
         let mut rng = test_rng(0x5EED);
         for _ in 0..400 {
@@ -1700,9 +1700,9 @@ mod tests {
 
     #[test]
     fn vanity_accessories_are_not_prefixable() {
-        // `IsAPrefixableAccessory` (`Item.cs:1150-1157`): `accessory &&
+        // `IsAPrefixableAccessory` (`Item.cs:1145-1152`): `accessory &&
         // !vanity && CanGetPrefixes[type]`. The Jungle Rose (208) is an
-        // accessory with `vanity = true` (`Item.cs:3987-3994`), so it has no
+        // accessory with `vanity = true` (`Item.cs:3576-3580`), so it has no
         // rollable table even though it is absent from the denial list.
         assert!(itemdata::ITEMS[208].accessory);
         assert!(itemdata::ITEMS[208].vanity);
@@ -1725,7 +1725,7 @@ mod tests {
         assert_eq!(validate_te_prefix(29, 81), 0);
         assert_eq!(validate_te_prefix(75, 42), 0);
         // Prefixable sword (3507 Copper Shortsword): valid Legendary 81 stays;
-        // Keen 3 rounds 5 * 1.05 back to 5 and is rejected to 0.
+        // Dangerous 3 rounds 5 * 1.05 back to 5 and is rejected to 0.
         assert_eq!(validate_te_prefix(3507, 81), 81);
         assert_eq!(validate_te_prefix(3507, 3), 0);
         // Prefix 7 only changes size, never rejected by `:1058-1074`.
@@ -1766,46 +1766,46 @@ mod tests {
 
     #[test]
     fn the_reforge_tail_consumes_the_cited_draws() {
-        // The top-tier tail (`Main.cs:41909-41927`): BestReforge sound (no
+        // The top-tier tail (`Main.cs:43005-43025`): BestReforge sound (no
         // gameplay draw — trackable), then 2×(settings circular 2 +
         // RainbowRodHit body 272) + 3×(settings circular 2 + BestReforge body
         // 16) = 2×274 + 3×18 = 602 gameplay draws. The non-top tail
-        // (`Main.cs:41931`): Item37's case-2 pitch roll = 1 draw. Each helper
+        // (`Main.cs:43029`): Item37's case-2 pitch roll = 1 draw. Each helper
         // is replayed against a hand-built draw sequence on a twin stream in
         // the C#'s call order; every draw advances one internal sample, so the
         // state equality pins the COUNT, not the order.
-        // RainbowRodHit body: 2 + 6×7 + 12×19 = 272 (ParticleOrchestrator.cs
-        // :3446-3491).
+        // RainbowRodHit body: 2 + 6×7 + 12×19 = 272
+        // (GameContent/Drawing/ParticleOrchestrator.cs:3462-3511).
         let mut a = test_rng(0x7A11);
         let mut b = test_rng(0x7A11);
         reforge_rainbow_rod_hit_draws(&mut a);
-        b.next_float(); // :3446
-        b.next_float(); // :3448
+        b.next_float(); // :3464
+        b.next_float(); // :3466
         for _ in 0..6 {
-            b.next_float_direction(); // :3451
-            b.next_float(); // :3452
-            b.next_float(); // :3453
-            b.next_float(); // :3457 circular unit
-            b.next_float(); // :3457 circular radius
-            b.next_float(); // :3461 hue
-            b.next_float(); // :3461 lightness
+            b.next_float_direction(); // :3469
+            b.next_float(); // :3470
+            b.next_float(); // :3471
+            b.next_float(); // :3475 circular unit
+            b.next_float(); // :3475 circular radius
+            b.next_float(); // :3479 hue
+            b.next_float(); // :3479 lightness
         }
         for _ in 0..12 {
-            b.next_float(); // :3478 hue
-            b.next_float(); // :3478 lightness
-            // :3478 — NewDust's 6: position x/y, velocity x/y, frame, scale.
+            b.next_float(); // :3496 hue
+            b.next_float(); // :3496 lightness
+            // :3497 — NewDust's 6: position x/y, velocity x/y, frame, scale.
             b.next_max(1);
             b.next_max(1);
             b.next_range(-20, 21);
             b.next_range(-20, 21);
             b.next_max(3);
             b.next_range(-20, 21);
-            b.next_float(); // :3479 circular unit
-            b.next_float(); // :3479 circular radius
-            b.next_float_direction(); // :3480
-            b.next_float(); // :3482 scale
-            b.next_float(); // :3483 fadeIn
-            // :3486 — CloneDust re-runs NewDust: 6 more (19 per iteration).
+            b.next_float(); // :3498 circular unit
+            b.next_float(); // :3498 circular radius
+            b.next_float_direction(); // :3499
+            b.next_float(); // :3501 scale
+            b.next_float(); // :3502 fadeIn
+            // :3505 — CloneDust re-runs NewDust: 6 more (19 per iteration).
             b.next_max(1);
             b.next_max(1);
             b.next_range(-20, 21);
@@ -1839,7 +1839,7 @@ mod tests {
         b.next_range(-20, 21);
         b.next_max(3);
         b.next_range(-20, 21);
-        assert_eq!(a, b, "NewDust = 6 draws (Dust.cs:170-175,:190)");
+        assert_eq!(a, b, "NewDust = 6 draws (Dust.cs:177-182,:197)");
     }
 
     #[test]

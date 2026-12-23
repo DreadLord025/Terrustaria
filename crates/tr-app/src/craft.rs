@@ -644,7 +644,7 @@ pub(crate) struct Adjacent {
 /// (`Player.cs:36008`).
 pub(crate) fn tile_reach(
     equipped_range_acc: bool,
-    holding_toolbox: bool,
+    equipped_toolbox: bool,
     far_placement_range: bool,
     ate_artisan_bread: bool,
 ) -> (i32, i32) {
@@ -660,7 +660,7 @@ pub(crate) fn tile_reach(
         x += 3;
         y += 2;
     }
-    if holding_toolbox {
+    if equipped_toolbox {
         x += 1;
         y += 1;
     }
@@ -2868,18 +2868,14 @@ mod tests {
                 prefix: 0
             })
         );
-        // The consumed amounts are the stacks minus the rolled-off units —
-        // recompute the expectation from the same stream state.
-        let mut expect_rng = UnifiedRandom::new(7);
-        let discount =
-            |stack: u32, rng: &mut UnifiedRandom| ingredient_discount(true, true, stack, rng);
-        let d1 = discount(1, &mut expect_rng);
-        let d2 = discount(2, &mut expect_rng);
-        let d3 = discount(2, &mut expect_rng);
-        assert!(d1 + d2 + d3 > 0, "the seed rolls at least one free unit");
-        assert_eq!(count_kind(&inv, 5), 9 - (1 - d1));
-        assert_eq!(count_kind(&inv, 23), 18 - (2 - d2));
-        assert_eq!(count_kind(&inv, 31), 18 - (2 - d3));
+        // The consumed amounts are the stacks minus the rolled-off units. The
+        // seed-7 `Next(3)` stream is 1, 2, 1, 0, 1 (one roll per unit of each
+        // entry's stack 1, 2, 2 — `Recipe.cs:219-224`), so the expected free
+        // units are 0, 0, 1 and the remaining counts are fixed literals (not
+        // recomputed through `ingredient_discount`).
+        assert_eq!(count_kind(&inv, 5), 8, "mushroom: 1 roll (1), 0 free");
+        assert_eq!(count_kind(&inv, 23), 16, "gel: 2 rolls (2, 1), 0 free");
+        assert_eq!(count_kind(&inv, 31), 17, "bottle: 2 rolls (0, 1), 1 free");
         // The bottle without the alchemy table: every unit drains.
         let bottle_only = Adjacent {
             tiles: vec![13],
@@ -2914,6 +2910,36 @@ mod tests {
         assert_eq!(count_kind(&inv, 5), 0);
         assert_eq!(count_kind(&inv, 23), 0);
         assert_eq!(count_kind(&inv, 31), 0);
+        // A non-alchemy recipe at the same alchemy table: no unit rolls, so
+        // the torch (8) drains both ingredients and the seed-7 stream is still
+        // at its first draw (1) — the discount gate is the recipe's `alchemy`
+        // flag, not the table alone (`Recipe.cs:217`).
+        let mut inv = inv_with(&[(23, 1), (9, 1)]);
+        let mut rng = UnifiedRandom::new(7);
+        let mut prefix_rng = UnifiedRandom::new(8);
+        assert_eq!(
+            try_craft(
+                &mut inv,
+                &mut empty_equip(),
+                &mut chests,
+                &mut no_banks(),
+                &[],
+                recipe_by_create(8),
+                &adj,
+                &zones,
+                &Gates::default(),
+                &mut rng,
+                &mut prefix_rng
+            ),
+            Some(CreatedItem {
+                kind: 8,
+                count: 3,
+                prefix: 0
+            })
+        );
+        assert_eq!(count_kind(&inv, 23), 0, "gel drains fully");
+        assert_eq!(count_kind(&inv, 9), 0, "wood drains fully");
+        assert_eq!(rng.next_max(3), 1, "no discount rolls without the alchemy flag");
     }
 
     #[test]
@@ -2982,13 +3008,14 @@ mod tests {
 
     #[test]
     fn the_station_reach_region_matches_the_csharp_xna_rect() {
-        // `Player.AdjTiles` (`Player.cs:35671-35674`) scans
-        // `WorldUtils.ClampToWorld(TileReachCheckSettings.Simple.GetTileRegion(this))`.
-        // `GetTileRegion` returns `new Rectangle(LX, LY, HX - LX, HY - LY)`
-        // (`TileReachCheckSettings.cs:56-60`) and the **XNA** `Rectangle.Right`
+        // `Player.AdjTiles` (`Player.cs:35998-36037`) scans
+        // `WorldUtils.ClampToWorld(TileReachCheckSettings.Simple.GetTileRegion(this, ateArtisanBread ? 4 : 0))`
+        // (`Player.cs:36008-36009`).
+        // `GetTileRegion(Player, int TB)` returns `new Rectangle(LX, LY, HX - LX, HY - LY)`
+        // (`DataStructures/TileReachCheckSettings.cs:64-68`) and the **XNA** `Rectangle.Right`
         // is `X + Width` (exclusive — the same convention as
         // `tr_core::whip::Rect::right`), so `Right == HX` and the C#'s
-        // `for (i = Left; i <= Right; i++)` (`:35672`) covers `LX..=HX`.
+        // `for (i = Left; i <= Right; i++)` (`Player.cs:36010-36012`) covers `LX..=HX`.
         // The port's inclusive `lx..=hx` is therefore 1:1; S1-L-11b's
         // "one tile wider" claim assumed the System.Drawing
         // `Right = X + Width - 1` convention (docs/research/21 D2).
@@ -3053,8 +3080,12 @@ mod tests {
     fn test_dw_2_5_full_inventory_still_crafts() {
         let mut rng = UnifiedRandom::new(1);
         // Fill every slot with stone, keep 10 wood in the first slot: the
-        // work bench still crafts (the result-drop duty is the caller's, like
-        // vanilla `Item.giveItem` dropping on the ground).
+        // work bench still crafts — `CraftingRequests.CraftItem`
+        // (`GameContent/CraftingRequests.cs:102`) always performs the first
+        // craft. Vanilla hands the result to `Main.mouseItem` in
+        // `Main.CraftItem_GrantItem` (`Main.cs:43740-43744`), moving it off
+        // the cursor only on the quick-craft branch (`:43745-43755`); the
+        // port grants the result to the caller directly (documented deviation).
         let mut inv = inv_with(&[(9, 10)]);
         for slot in inv.iter_mut().skip(1) {
             *slot = ItemSlot {
@@ -3383,9 +3414,9 @@ mod tests {
 
     #[test]
     fn s1_l_11d_the_created_item_takes_the_csharp_on_created_swap() {
-        // `CraftingRequests.CreateResult` (`CraftingRequests.cs:122-131`)
+        // `CraftingRequests.CreateResult` (`GameContent/CraftingRequests.cs:122-131`)
         // clones the recipe's item and runs `Item.OnCreated(ItemCreationContext)`
-        // (`Item.cs:48936-48942`): a created ShellphoneDummy (5437) becomes the
+        // (`Item.cs:41126-41132`): a created ShellphoneDummy (5437) becomes the
         // Shellphone (5358).
         let recipe = Recipe {
             create: (5437, 1),
@@ -3400,8 +3431,8 @@ mod tests {
 
     #[test]
     fn s1_l_11d_a_created_prefixable_item_takes_a_random_prefix() {
-        // `if (item.stack <= 1) { item.Prefix(-1); }` (`CraftingRequests.cs:126-129`)
-        // — the natural spawn roll (`Item.cs:504-610`).
+        // `if (item.stack <= 1) { item.Prefix(-1); }` (`GameContent/CraftingRequests.cs:126-129`)
+        // — the natural spawn roll (`Item.cs:492-613`).
         let recipe = Recipe {
             create: (1, 1),
             ..BASE
@@ -3427,24 +3458,24 @@ mod tests {
 
     #[test]
     fn s1_l_11d_the_tile_reach_follows_the_csharp_formula() {
-        // `Player.tileRangeX`/`tileRangeY` (the statics `Player.cs:2496-2498`,
-        // the defaults `:57113-57114`) + `TileReachCheckSettings.Simple`
-        // (`TileReachCheckSettings.cs:20-54`, `:81-85`): the 20-tile clamp
-        // and the artisan loaf's +4 (`Player.cs:35671`).
+        // `Player.tileRangeX`/`tileRangeY` (the defaults `Player.cs:2476-2482`)
+        // + `TileReachCheckSettings.Simple`
+        // (`DataStructures/TileReachCheckSettings.cs:16-20`, `:28-51`): the
+        // 20-tile clamp and the artisan loaf's +4 (`Player.cs:36008`).
         assert_eq!(
             tile_reach(false, false, false, false),
             (5, 3),
             "the defaults"
         );
         // The Extendo Grip (2215) / the Architect's Gizmo Pack (3061):
-        // +3/+2 (`Player.cs:13040-13044`).
+        // +3/+2 (`Player.cs:13126-13130`).
         assert_eq!(tile_reach(true, false, false, false), (8, 5));
-        // The Toolbox (1923) in hand: +1/+1 (`Player.cs:14955-14958`).
+        // The equipped Toolbox accessory (1923): +1/+1 (`Player.cs:15054-15058`).
         assert_eq!(tile_reach(false, true, false, false), (6, 4));
         // The Journey mode's Far Placement Range power: x2 and +8/+8
-        // (`Player.cs:18818-18826`).
+        // (`Player.cs:18918-18927`).
         assert_eq!(tile_reach(false, false, true, false), (18, 14));
-        // The artisan loaf: +4/+4 (`Player.cs:35671`).
+        // The artisan loaf: +4/+4 (`Player.cs:36008`).
         assert_eq!(tile_reach(false, false, false, true), (9, 7));
         // The clamp (`TileReachLimit = 20`) comes before the loaf's +4.
         assert_eq!(tile_reach(true, true, true, false), (20, 17));
@@ -3453,8 +3484,8 @@ mod tests {
 
     #[test]
     fn s1_l_11d_the_artisan_bread_reaches_a_far_station() {
-        // `Player.AdjTiles` (`Player.cs:35671-35674`): the artisan loaf's
-        // +4 tiles widen the reach region.
+        // `Player.AdjTiles` (`Player.cs:35998-36037`, the loaf `TB` at
+        // `:36008`): the artisan loaf's +4 tiles widen the reach region.
         let w = world_with_station(18, 28, 20);
         let mut p = Player::spawn(&w);
         p.x = 20.0 * 16.0;
@@ -3474,7 +3505,8 @@ mod tests {
 
     #[test]
     fn s1_l_11d_the_gated_recipes_need_their_world_flags() {
-        // `Recipe.CanCraft` (`Recipe.cs:349-356`): the Torch God's recipe
+        // `Recipe.PlayerMeetsEnvironmentConditions` (`Recipe.cs:322-358`, the
+        // gates `:349-356`): the Torch God's recipe
         // needs `player.unlockedBiomeTorches` and the Mechdusa recipe the
         // "for the worthy" seed (`SpecialSeedFeatures.Mechdusa`).
         let torch_potion = RECIPES
@@ -3568,9 +3600,10 @@ mod tests {
 
     #[test]
     fn s1_l_11d_a_prefixable_recipe_crafts_once_per_click() {
-        // `Main.CursorHasSpaceToCraftRecipe` (`Main.cs:42309-42345`): the
-        // C#'s cursor holds the crafted item and the gate refuses a prefixable
-        // one outright (`!item.CanHavePrefixes()`), so the shift-craft of a
+        // `Main.CursorHasSpaceToCraftRecipe` (`Main.cs:43441-43445`) via
+        // `TryAllowingToCraftRecipe` (`:43447-43480`): the C#'s cursor holds
+        // the crafted item and the gate refuses a prefixable one outright
+        // (`!item.CanHavePrefixes()`), so the shift-craft of a
         // weapon yields a single item — while a stackable one (the torches)
         // keeps crafting.
         let adj = Adjacent {
@@ -3582,7 +3615,7 @@ mod tests {
         };
         let zones = Zones::default();
         let gates = Gates::default();
-        // The pickaxe (1): 10 copper bars (22) + 3 wood at the anvil.
+        // The iron pickaxe (1): 10 iron bars (22) + 3 wood at the anvil.
         let mut inv = inv_with(&[(22, 40), (9, 9)]);
         let mut craft_rng = UnifiedRandom::new(3);
         let mut prefix_rng = UnifiedRandom::new(4);

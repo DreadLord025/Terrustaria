@@ -1872,6 +1872,7 @@ fn capture_sky_back(
                 tr_core::lighting::LightMode::Retro | tr_core::lighting::LightMode::Trippy
             ),
             in_game_menu_or_server: false,
+            game_menu: false,
         },
         main_blood_moon: cw.world.blood_moon,
     };

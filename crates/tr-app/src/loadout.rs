@@ -838,19 +838,33 @@ fn silently_shoot_summon(
     let Some(proj) = def.projectile else {
         return; // `canShoot` false arm (`:47147`) — nothing to shoot
     };
-    if !def.summon {
-        return; // sentries/pets are not `Minions` records
-    }
     let Some(row) = crate::projectile::proj_data(proj) else {
         return;
     };
-    if !row.minion {
-        return; // sentries/whips are not `Minions` records
-    }
     let fx = crate::prefix::prefixed_stats(item.kind, item.prefix);
     let unscaled = fx.map_or(def.damage, |s| s.damage); // `damage` (`:47060`)
     let kb = fx.map_or(def.knock_back, |s| s.knock_back);
     let fx_kb = player.weapon_knockback(def, kb); // `:47151`
+    // `:47692-47693` — `pointPosition = RotatedRelativePoint(MountedCenter)`.
+    let point = {
+        let (mcx, mcy) = player.mounted_center();
+        player.rotated_relative_point(glam::Vec2::new(mcx, mcy), 0)
+    };
+    // `:47694-47722` — the shared aim-facing `ChangeDir` prologue (`flag`
+    // false only for the Wire Kite 3611): `value = UnitX.RotatedBy(
+    // fullRotation)`, `vector = MouseWorld - pointPosition` normalized
+    // (zero stays zero), `Dot(value, vector) > 0` -> ChangeDir(1) else -1.
+    if item.kind != 3611 {
+        let unit_x = glam::Vec2::new(player.full_rotation.cos(), player.full_rotation.sin());
+        let aim_vec = cursor_world - point;
+        let aim_unit = if aim_vec != glam::Vec2::ZERO {
+            aim_vec.normalize()
+        } else {
+            aim_vec
+        };
+        let dir_sign = if unit_x.dot(aim_unit) > 0.0 { 1 } else { -1 };
+        player.change_dir(world, dir_sign);
+    }
     let (pcx, pcy) = player.center();
     let cursor = crate::world_sim::editing::limit_point_to_player_reachable_area(
         glam::Vec2::new(pcx, pcy),
@@ -903,9 +917,9 @@ fn silently_shoot_summon(
         }
         if let (Some(_), Some(tail_slot)) = (head, tail) {
             // The grow-existing-chain arm (`Player.cs:49119-49136`): TWO new
-            // bodies (626 + 627) at the PLAYER-CENTRE point (`pointPosition` —
-            // `RotatedRelativePoint(MountedCenter)`, `:47196`; no mount /
-            // rotation in the port, the use path's precedent) with the AIM
+            // bodies (626 + 627) at `pointPosition`
+            // (`RotatedRelativePoint(MountedCenter)`, `:47196`; `gravDir` stays
+            // 1 in the SP port) with the AIM
             // velocity (`num4/num5` — the aim normalized to `shootSpeed`,
             // `:47277-47307`; the zero aim falls back to the facing), NOT
             // the cursor/zero of the fresh arm. The first body's ai0 is the
@@ -916,15 +930,10 @@ fn silently_shoot_summon(
             // `originalDamage` on all three (`:49133-49135`). No `ai[1]`
             // write: `NewProjectile` passes only the ai0 key (`:49126-49127`).
             // Spawn damage is `Damage` = 0 (the silent shot's weaponDamage).
-            let aim = cursor_world - glam::Vec2::new(pcx, pcy);
+            let aim = cursor_world - point;
             let speed = fx.map_or(def.shoot_speed, |s| s.shoot_speed);
-            // `:47213-47224` — the aim-dot `ChangeDir` (flag true for 3531,
-            // `:47197-47201`): Dot(UnitX, aim) > 0 → 1 else −1; the zero aim
-            // takes the −1 arm too. The port models the facing write only
-            // (the use path's boomerang precedent — the pulley/itemRotation
-            // halves of `ChangeDir` stay unported); the grow arm's zero-aim
-            // fallback below is the one reader.
-            player.facing = if aim.x > 0.0 { 1 } else { -1 };
+            // The aim-dot `ChangeDir` prologue above already flipped the
+            // facing; the zero-aim fallback below reads it.
             let (vx, vy) = if aim == glam::Vec2::ZERO {
                 // `:47291-47296` — num4 = direction, num5 = 0, then ×speed.
                 (player.facing as f32 * speed, 0.0)
@@ -969,8 +978,8 @@ fn silently_shoot_summon(
             let Some(body1) = projectiles.spawn_with_data_ai_owned(
                 proj + 1,
                 my_player,
-                pcx - body_row.w * 0.5,
-                pcy - body_row.h * 0.5,
+                point.x - body_row.w * 0.5,
+                point.y - body_row.h * 0.5,
                 vx,
                 vy,
                 0,
@@ -987,8 +996,8 @@ fn silently_shoot_summon(
             let Some(body2) = projectiles.spawn_with_data_ai_owned(
                 proj + 2,
                 my_player,
-                pcx - body2_row.w * 0.5,
-                pcy - body2_row.h * 0.5,
+                point.x - body2_row.w * 0.5,
+                point.y - body2_row.h * 0.5,
                 vx,
                 vy,
                 0,
@@ -1241,13 +1250,13 @@ impl EquipmentLoadout {
 }
 
 /// One item's net-state snapshot — `Player.clientCloneItem`
-/// (`Player.cs:54514-54520`): `type`, `stack`, `prefix`, `favorited` (the four
+/// (`Player.cs:55237-55243`): `type`, `stack`, `prefix`, `favorited` (the four
 /// fields `Item.IsNetStateDifferent` compares). The port's `ItemSlot` carries
 /// kind/count/prefix; the share flag rides the loadout's 30-bit word, so the
 /// clone takes it as a parameter (the c28 `item_net_state` convention).
 pub type ClonedItem = (u16, u32, u16, bool);
 
-/// `Player.clientCloneItemArray` (`Player.cs:54506-54512`): clone every slot's
+/// `Player.clientCloneItemArray` (`Player.cs:55229-55235`): clone every slot's
 /// net state, reading the per-slot `favorited` bit out of `share_word`.
 fn clone_item_array(items: &[ItemSlot], share_word: u32, bit_base: usize) -> Vec<ClonedItem> {
     items
@@ -1264,27 +1273,27 @@ fn clone_item_array(items: &[ItemSlot], share_word: u32, bit_base: usize) -> Vec
         .collect()
 }
 
-/// The `clientCloneLoadouts` snapshot (`Player.cs:54522-54531`) — the item-array
-/// half of `Player.clientClone` (`:54461-54504`, the c28 `ClientClone` carries
+/// The `clientCloneLoadouts` snapshot (`Player.cs:55245-55254`) — the item-array
+/// half of `Player.clientClone` (`:55184-55227`, the c28 `ClientClone` carries
 /// the scalar half). It clones the LIVE armor + dye arrays and each of the
-/// three stored loadouts' Armor + Dye (`clientCloneItemArray`, `:54524-54530`).
+/// three stored loadouts' Armor + Dye (`clientCloneItemArray`, `:55247-55253`).
 /// `Hide`/`CurrentLoadoutIndex` are NOT cloned by the C# (the stored sets'
 /// `favorited` rides each item). The `TrySwitchingLoadout` tail calls it on
-/// `Main.clientPlayer` (`:5670`) so the next `TrySyncingMyPlayer` array diff
+/// `Main.clientPlayer` (`:5667`) so the next `TrySyncingMyPlayer` array diff
 /// (`Main.cs:17557-17575`) sees the swapped sets as already-synced.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LoadoutClone {
-    /// `clientCloneItemArray(this.armor, clonePlayer.armor)` (`:54524`).
+    /// `clientCloneItemArray(this.armor, clonePlayer.armor)` (`:55247`).
     pub armor: Vec<ClonedItem>,
-    /// `clientCloneItemArray(this.dye, clonePlayer.dye)` (`:54525`).
+    /// `clientCloneItemArray(this.dye, clonePlayer.dye)` (`:55248`).
     pub dye: Vec<ClonedItem>,
-    /// `Loadouts[i].Armor` then `Loadouts[i].Dye` per set (`:54526-54530`),
+    /// `Loadouts[i].Armor` then `Loadouts[i].Dye` per set (`:55249-55253`),
     /// indexed `[loadout]` -> `(armor, dye)`.
     pub loadouts: [(Vec<ClonedItem>, Vec<ClonedItem>); 3],
 }
 
 impl LoadoutClone {
-    /// `Player.clientCloneLoadouts` (`Player.cs:54522-54531`): clone the live
+    /// `Player.clientCloneLoadouts` (`Player.cs:55245-55254`): clone the live
     /// armor/dye (the live share word supplies their `favorited` bits) and the
     /// three stored sets (each set's own share word). `live_favorited` is
     /// `App.equip_share_flags`; bit `i` = armor[i], bit `20 + j` = dye[j].
@@ -1365,9 +1374,9 @@ mod tests {
         assert_eq!((live_armor, live_dye, live_hide, live_fav), before);
     }
 
-    /// W4-g55 — `clientCloneLoadouts` (`Player.cs:54522-54531`) clones the
+    /// W4-g55 — `clientCloneLoadouts` (`Player.cs:55245-55254`) clones the
     /// live armor/dye + the three stored sets' Armor/Dye, per-item
-    /// type/stack/prefix/favorited (`clientCloneItem`, `:54514-54520`). The
+    /// type/stack/prefix/favorited (`clientCloneItem`, `:55237-55243`). The
     /// live share word supplies the live arrays' favorited bits; each stored
     /// set's own word supplies its own.
     #[test]

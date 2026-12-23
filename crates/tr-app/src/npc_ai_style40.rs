@@ -10,44 +10,44 @@
 //! The five kinds on this style (`SetDefaults`, `NPC.cs` — all 36×36,
 //! `noGravity = true`, `noTileCollide` stays FALSE: the collideX/Y
 //! bounce below reads the tile pass):
-//! * `NPCID.WallCreeperWall` 165 (`:11073-11087`): dmg 30, def 10,
+//! * `NPCID.WallCreeperWall` 165 (`:11113-11127`): dmg 30, def 10,
 //!   lifeMax 80, kb 0.25, value 100, npcSlots 0.5 → walk 164.
-//! * `NPCID.JungleCreeperWall` 237 (`:12063-12077`): dmg 100, def 28,
+//! * `NPCID.JungleCreeperWall` 237 (`:12103-12117`): dmg 100, def 28,
 //!   lifeMax 400, kb 0.25, value 1000, npcSlots 0.75 → walk 236; the
 //!   3/0.12 chase pair.
-//! * `NPCID.BlackRecluseWall` 238 (`:11044-11058`): dmg 100, def 40,
+//! * `NPCID.BlackRecluseWall` 238 (`:11084-11098`): dmg 100, def 40,
 //!   lifeMax 350, kb 0.25, value 500, npcSlots 0.5 → walk 163.
-//! * `NPCID.BloodCrawlerWall` 240 (`:12091-12104`): dmg 30, def 8,
+//! * `NPCID.BloodCrawlerWall` 240 (`:12131-12144`): dmg 30, def 8,
 //!   lifeMax 60, kb 0.5, value 130 → walk 239.
-//! * `NPCID.DesertScorpionWall` 531 (`:14946-14959`): dmg 66, def 24,
+//! * `NPCID.DesertScorpionWall` 531 (`:14986-14999`): dmg 66, def 24,
 //!   lifeMax 320, kb 0.5, value 600 → walk 530; the 4/0.16 chase pair
-//!   and the +π/2 rotation offset (`:29812-29815`).
+//!   and the +π/2 rotation offset (`:30034-30037`).
 //!
 //! The machine:
-//! * `:29668-29671` — re-target when `target < 0 || == 255 || dead`,
-//! * `:29672-29683` — the chase pair: 2/0.08 default, 237 → 3/0.12,
+//! * `:29890-29893` — re-target when `target < 0 || == 255 || dead`,
+//! * `:29894-29905` — the chase pair: 2/0.08 default, 237 → 3/0.12,
 //!   531 → 4/0.16,
-//! * `:29684-29692` — BOTH centres snapped to the 8-px grid
+//! * `:29906-29914` — BOTH centres snapped to the 8-px grid
 //!   (`(int)(v / 8f) * 8` — truncation, not floor),
-//! * `:29693-29697` — confused flips the aim ×−2,
-//! * `:29698-29710` — normalize to the chase speed; a zero delta keeps
+//! * `:29915-29919` — confused flips the aim ×−2,
+//! * `:29920-29932` — normalize to the chase speed; a zero delta keeps
 //!   the raw velocity as the aim,
-//! * `:29711-29715` — a dead player overrides the aim:
+//! * `:29933-29937` — a dead player overrides the aim:
 //!   `(direction * speed/2, -speed/2)`,
-//! * `:29716` — `spriteDirection = -1` every tick,
-//! * `:29717-29775` — `!CanHit` wander: `ai[0]++`, the ±0.023 vy/vx
+//! * `:29938` — `spriteDirection = -1` every tick,
+//! * `:29939-29997` — `!CanHit` wander: `ai[0]++`, the ±0.023 vy/vx
 //!   nudges by the `ai[0]` sign bands (>0 / ±100), the 200 → −200 wrap,
 //!   the aim ×0.007 blend, `rotation = atan2(vy, vx)`, the four ×0.9
 //!   >|1.5| damps and the four ±3 caps,
-//! * `:29776-29811` — the CanHit chase: the per-axis accel with the
+//! * `:29998-30033` — the CanHit chase: the per-axis accel with the
 //!   DOUBLE step when the velocity crosses zero toward the aim,
 //!   `rotation = atan2(aimY, aimX)`,
-//! * `:29812-29815` — 531 adds π/2 to the rotation,
-//! * `:29816-29842` — the collideX/Y bounces: `oldVelocity * -0.5`
+//! * `:30034-30037` — 531 adds π/2 to the rotation,
+//! * `:30038-30064` — the collideX/Y bounces: `oldVelocity * -0.5`
 //!   with the direction-gated ±2 X floors and the ±1.5 → ±2 Y floors,
-//! * `:29843-29846` — a velocity sign flip vs `oldVelocity` stamps
+//! * `:30065-30068` — a velocity sign flip vs `oldVelocity` stamps
 //!   `netUpdate` unless `justHit`,
-//! * `:29847-29868` — the expert WebSpit (472): the gate is
+//! * `:30069-30090` — the expert WebSpit (472): the gate is
 //!   `!confused && netMode != 1 && expertMode && target >= 0 &&
 //!   !dead && (type == 163 || 238 || 236 || 237) && CanHit(centre, 1,
 //!   1, playerCentre, 1, 1)` — the type list mixes the WALK ids
@@ -56,15 +56,15 @@
 //!   `Next(20, 60)` subtraction floored at 0, then the
 //!   `localAI[0] > Next(180, 900)` threshold → reset + the
 //!   centre-anchored normalized ×8 spit at damage 18
-//!   (`GetAttackDamage_ForProjectiles(18f, 18f)`, `:7052-7055` — the
+//!   (`GetAttackDamage_ForProjectiles(18f, 18f)`, `:7086-7089` — the
 //!   Remap of equal endpoints is the constant 18, a cited fold),
-//! * `:29869-29892` — the walk transform: the switch maps
+//! * `:30093-30115` — the walk transform: the switch maps
 //!   165→164 / 237→236 / 238→163 / 240→239 / 531→530; on
 //!   `localAI[1] == 0 && !NPCCanStickToWalls(walkId) &&
 //!   TryMoveToTransformableSpaceInto(walkId)` the position moves to
 //!   the adjusted top-left and `Transform(walkId, 0, 0, 0, 0,
 //!   withReposition: false)` runs, then `localAI[1] = 12`,
-//! * `:29894-29897` — the wall types decrement `localAI[1]` floored
+//! * `:30117-30120` — the wall types decrement `localAI[1]` floored
 //!   at 0 — AFTER a transform `this.type` is the WALK id, so the
 //!   transform tick skips the decrement (the port's `transformed`
 //!   flag mirrors the type swap).
@@ -72,38 +72,38 @@
 //! RNG census (the block DOES draw `Main.rand`, so the fn takes the
 //! caller's stream): exactly TWO draw sites, both inside the expert
 //! spit gate, in this order per qualifying tick:
-//! 1. `:29854` `Next(20, 60)` — ONLY when `justHit` (the subtraction),
-//! 2. `:29860` `Next(180, 900)` — EVERY gated tick (the threshold).
+//! 1. `:30076` `Next(20, 60)` — ONLY when `justHit` (the subtraction),
+//! 2. `:30082` `Next(180, 900)` — EVERY gated tick (the threshold).
 //! Classic difficulty draws NOTHING. `TargetClosest`
-//! (`NPC.cs:77652-77781`), `Collision.CanHit` (`:381-479`),
+//! (`NPC.cs:78605-78737`), `Collision.CanHit` (`:383-480`),
 //! `NPCCanStickToWalls` (`:56427-56473`), the size probes
-//! (`Collision.cs:2455-2545`) and `Transform` (`:81084-81145` — the
+//! (`Collision.cs:2495-2545`) and `Transform` (`:82064-82125` — the
 //! walk `SetDefaults` rows are constants; `TransformVisuals`
-//! `:80963+` has no branch for these five pairs) are all RNG-free.
+//! `:81943-82013` has no branch for these five pairs) are all RNG-free.
 //! The witnesses replay the cited draws by hand (WRITTEN NOT RUN —
 //! code-only mode).
 //!
 //! Caller-owned (outside `AI()`): the tile-collision integration that
-//! sets `collideX`/`collideY`/`oldVelocity` (`NPC.cs:90459-90498` —
+//! sets `collideX`/`collideY`/`oldVelocity` (`NPC.cs:93820-93823` —
 //! noGravity true, noTileCollide false, fall-through-platforms TRUE
 //! for aiStyle 40, `Collision_DecideFallThroughPlatforms`
-//! `:92932-92935`), the spit's `NewProjectile` (the out request carries
+//! `:94215-94218`), the spit's `NewProjectile` (the out request carries
 //! the C# CENTRE coords; the drain's top-left convention applies) and
 //! the full `Transform` — the out request carries the adjusted
 //! top-left; the caller must run the `withReposition: false` variant
 //! (NO bottom-edge Y shift — `transform_to_kind`'s default repositions,
 //! so the wiring needs the false form), then re-stamp
 //! `local_ai[1] = 12` (the C# order: SetDefaults zeroes localAI, THEN
-//! `:29891` writes 12).
+//! `:30114` writes 12).
 //!
 //! Stand-ins (the style39 convention): `this.type` rides
-//! [`Style40Type`] (the kinds are unported); `justHit` rides
+//! [`Style40Type`] (mapped from the `NpcKind` wall rows by the
+//! `axis_style40` adapter); `justHit` rides
 //! `ctx.just_hit` (the wiring maps `Npc::just_hit`, the one-tick flag
 //! cleared in `NPC.Update`); `Main.expertMode`/`Main.netMode` ride the ctx (the
 //! style30/32 wiring precedent); `EverLastingTicker` is the ticker-0
 //! stand-in. `confused` reads the buff engine's Confused (31) directly
-//! (`NPC.cs:92029-92032` — the `update_frost_legion` precedent).
-#![allow(dead_code)] // wiring deferred (code-only mode) — the kind rows + dispatch claim are the follow-up round
+//! (`NPC.cs:93291-93294` — the `update_frost_legion` precedent).
 
 use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
@@ -113,15 +113,15 @@ use tr_core::{UnifiedRandom, World};
 /// forms (164/236/163/239/530) are aiStyle 3 and never run this arm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style40Type {
-    /// `NPCID.WallCreeperWall` 165 (`NPC.cs:11073-11087`).
+    /// `NPCID.WallCreeperWall` 165 (`NPC.cs:11113-11127`).
     WallCreeperWall,
-    /// `NPCID.JungleCreeperWall` 237 (`NPC.cs:12063-12077`).
+    /// `NPCID.JungleCreeperWall` 237 (`NPC.cs:12103-12117`).
     JungleCreeperWall,
-    /// `NPCID.BlackRecluseWall` 238 (`NPC.cs:11044-11058`).
+    /// `NPCID.BlackRecluseWall` 238 (`NPC.cs:11084-11098`).
     BlackRecluseWall,
-    /// `NPCID.BloodCrawlerWall` 240 (`NPC.cs:12091-12104`).
+    /// `NPCID.BloodCrawlerWall` 240 (`NPC.cs:12131-12144`).
     BloodCrawlerWall,
-    /// `NPCID.DesertScorpionWall` 531 (`NPC.cs:14946-14959`).
+    /// `NPCID.DesertScorpionWall` 531 (`NPC.cs:14986-14999`).
     DesertScorpionWall,
 }
 
@@ -138,7 +138,7 @@ impl Style40Type {
         }
     }
 
-    /// The `:29869-29887` switch — the walk form each wall drops into.
+    /// The `:30093-30110` switch — the walk form each wall drops into.
     pub fn walk_id(self) -> i32 {
         match self {
             Self::WallCreeperWall => 164,
@@ -150,22 +150,22 @@ impl Style40Type {
     }
 
     /// The walk form's `SetDefaults` lifeMax — the caller's
-    /// `Transform` life rescale (`:81106`) needs it (the port's kind
+    /// `Transform` life rescale (`:82086`) needs it (the port's kind
     /// table has no walk rows yet).
     pub fn walk_life_max(self) -> i32 {
         match self {
-            Self::WallCreeperWall => 80,   // :11065
-            Self::JungleCreeperWall => 400, // :12056
-            Self::BlackRecluseWall => 350, // :11036
-            Self::BloodCrawlerWall => 60,  // :12085
-            Self::DesertScorpionWall => 320, // :14940
+            Self::WallCreeperWall => 80,   // :11106
+            Self::JungleCreeperWall => 400, // :12096
+            Self::BlackRecluseWall => 350, // :11077
+            Self::BloodCrawlerWall => 60,  // :12125
+            Self::DesertScorpionWall => 320, // :14980
         }
     }
 }
 
 /// The walk forms' shared `SetDefaults` hitbox — all five are 50×20
-/// (`NPC.cs:11061-11062`/`:12051-12052`/`:11032-11033`/
-/// `:12080-12081`/`:14935-14936`); the size probes read it.
+/// (`NPC.cs:11101-11102`/`:12091-12092`/`:11072-11073`/
+/// `:12120-12121`/`:14975-14976`); the size probes read it.
 const WALK_SIZE: (f32, f32) = (50.0, 20.0);
 
 /// The env seam — the style32/39 convention.
@@ -173,12 +173,12 @@ const WALK_SIZE: (f32, f32) = (50.0, 20.0);
 pub struct Style40Context {
     /// `this.type` — the wall form.
     pub kind: Style40Type,
-    /// `Main.expertMode` (`:29849`) — the wiring reads the player's
+    /// `Main.expertMode` (`:30071`) — the wiring reads the player's
     /// difficulty flag (the style30 precedent).
     pub expert: bool,
-    /// `Main.netMode` (`:29847`/`:29849`) — 0 single-player.
+    /// `Main.netMode` (`:30069`/`:30071`) — 0 single-player.
     pub net_mode: i32,
-    /// `this.justHit` (`:29843`/`:29852`) — the wiring maps
+    /// `this.justHit` (`:30065`/`:30074`) — the wiring maps
     /// `Npc::just_hit` (the one-tick flag cleared in `NPC.Update`).
     pub just_hit: bool,
     /// `Main.EverLastingTicker` for `TargetClosest`'s stamp — the
@@ -186,9 +186,9 @@ pub struct Style40Context {
     pub ticker: u64,
 }
 
-/// The expert WebSpit request (`:29863-29866`) — the C# CENTRE coords
+/// The expert WebSpit request (`:30085-30088`) — the C# CENTRE coords
 /// and the normalized ×8 velocity; damage is the constant-18 Remap
-/// fold (`GetAttackDamage_ForProjectiles(18f, 18f)`, `:7052-7055`).
+/// fold (`GetAttackDamage_ForProjectiles(18f, 18f)`, `:7086-7089`).
 #[derive(Clone, Copy, Debug)]
 pub struct SpitRequest {
     pub x: f32,
@@ -198,12 +198,12 @@ pub struct SpitRequest {
     pub damage: i32,
 }
 
-/// The walk-transform request (`:29888-29892`) — the adjusted
+/// The walk-transform request (`:30111-30114`) — the adjusted
 /// top-left the C# position moves to BEFORE `Transform(walkId, 0, 0,
 /// 0, 0, withReposition: false)`. The caller runs the full Transform
 /// (life rescale via [`Style40Type::walk_life_max`], TargetClosest,
 /// the ai/localAI zero loops) and THEN re-stamps `local_ai[1] = 12`
-/// (the `:29891` post-SetDefaults order).
+/// (the `:30114` post-SetDefaults order).
 #[derive(Clone, Copy, Debug)]
 pub struct TransformRequest {
     pub walk_net_id: i32,
@@ -218,7 +218,7 @@ pub struct Style40Out {
     pub transform: Option<TransformRequest>,
 }
 
-/// `NPC.NPCCanStickToWalls(Vector2 centerPos)` (`NPC.cs:55812-55833`):
+/// `NPC.NPCCanStickToWalls(Vector2 centerPos)` (`NPC.cs:56452-56473`):
 /// the 3×3 tile scan around the centre's tile — a tile counts when
 /// `(!active() || !tileSolid[type] || Platforms[type]) && wall > 0`;
 /// MORE than 4 counting tiles sticks.
@@ -248,15 +248,15 @@ fn can_stick_to_walls_at(world: &World, cx: f32, cy: f32) -> bool {
 /// `NPC.TryGetAdjustedHitboxFromTransformation(targetType)`
 /// (`NPC.cs:82040`) for the walk forms: the bottom-centre resize
 /// probe (`Collision.TryChangingSizeFromBottomCenter`,
-/// `Collision.cs:2486-2545` — the port's faithful seam). All five walk
+/// `Collision.cs:2495-2545` — the port's faithful seam). All five walk
 /// ids exist in `ContentSamples.NpcsByNetId`, so only the collision
 /// half can refuse.
 fn adjusted_walk_hitbox(npc: &Npc, world: &World) -> Option<(f32, f32)> {
     let (w, h) = npc.size();
     // `Entity.Hitbox` (`Entity.cs:171-176`) is an integer `Rectangle`: the
     // position is truncated before `TryChangingSizeFromBottomCenter`
-    // (`Collision.cs:2486`) and `TryMoveToTransformableSpaceInto` writes that
-    // integer `TopLeft()` back (`NPC.cs:81080`). Truncate the f32 probe and the
+    // (`Collision.cs:2495`) and `TryMoveToTransformableSpaceInto` writes that
+    // integer `TopLeft()` back (`NPC.cs:82060`). Truncate the f32 probe and the
     // result so this seam yields the same pixel-snapped top-left as the C#.
     let top_left = [(npc.x as i32) as f32, (npc.y as i32) as f32];
     crate::collision::try_changing_size_from_bottom_center(
@@ -302,7 +302,7 @@ pub fn style40_step(
 ) -> Style40Out {
     let mut out = Style40Out::default();
     let ty = ctx.kind.net_id();
-    // `:29668-29671` — the re-target gate. The C# indexes
+    // `:29890-29893` — the re-target gate. The C# indexes
     // `Main.player[this.target]` over the fixed 256 slots; a sentinel or a
     // slot absent from the port's shorter slice stands in as the inactive
     // 255 dummy (`NO_TARGET`) instead of panicking (the `npc_target` and
@@ -313,7 +313,7 @@ pub fn style40_step(
     if npc.target < 0 || npc.target == 255 || target_dead {
         target_closest(npc, world, players, true, 40, ctx.ticker);
     }
-    // `:29672-29683` — the chase pair.
+    // `:29894-29905` — the chase pair.
     let mut num596 = 2.0f32;
     let mut num597 = 0.08f32;
     if ty == 237 {
@@ -324,7 +324,7 @@ pub fn style40_step(
         num596 = 4.0;
         num597 = 0.16;
     }
-    // `:29685-29686` — the C# `Main.player[this.target]` read: an
+    // `:29907-29908` — the C# `Main.player[this.target]` read: an
     // out-of-range target reads the inactive dummy (`npc_target::NO_TARGET`,
     // position (0,0), dead=false) instead of indexing the shorter slice.
     let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
@@ -337,18 +337,18 @@ pub fn style40_step(
     let fcy = p.y + p.height as f32 * 0.5;
     let cx = npc.x + w * 0.5;
     let cy = npc.y + h * 0.5;
-    // `:29684-29692` — the 8-px grid snap of BOTH centres (the C#
+    // `:29906-29914` — the 8-px grid snap of BOTH centres (the C#
     // `(int)` truncation, then the integer ×8).
     let snap = |v: f32| ((v / 8.0) as i32 * 8) as f32;
     let mut num598 = snap(pcx) - snap(cx);
     let mut num599 = snap(pcy) - snap(cy);
-    // `:29693-29697` — the confused flip (the buff engine's 31).
+    // `:29915-29919` — the confused flip (the buff engine's 31).
     let confused = npc.buffs.find_buff_index(31).is_some();
     if confused {
         num598 *= -2.0;
         num599 *= -2.0;
     }
-    // `:29698-29710` — normalize to the chase speed; the zero delta
+    // `:29920-29932` — normalize to the chase speed; the zero delta
     // keeps the raw velocity.
     let num600 = (num598 * num598 + num599 * num599).sqrt();
     if num600 == 0.0 {
@@ -359,19 +359,19 @@ pub fn style40_step(
         num598 *= k;
         num599 *= k;
     }
-    // `:29711-29715` — the dead-player drift.
+    // `:29933-29937` — the dead-player drift.
     if p.dead {
         num598 = npc.facing as f32 * num596 / 2.0;
         num599 = (0.0 - num596) / 2.0;
     }
-    // `:29716` — the constant sprite flip.
+    // `:29938` — the constant sprite flip.
     npc.sprite_dir = -1;
-    // `:29717` — the line-of-sight gate (the port's faithful CanHit).
+    // `:29939` — the line-of-sight gate (the port's faithful CanHit).
     let los = crate::projectile::can_hit(
         world, npc.x, npc.y, w, h, p.x, p.y, p.width as f32, p.height as f32,
     );
     if !los {
-        // `:29719-29739` — the wander nudges + the 200 → −200 wrap.
+        // `:29941-29961` — the wander nudges + the 200 → −200 wrap.
         npc.ai[0] += 1.0;
         if npc.ai[0] > 0.0 {
             npc.vy += 0.023;
@@ -386,11 +386,11 @@ pub fn style40_step(
         if npc.ai[0] > 200.0 {
             npc.ai[0] = -200.0;
         }
-        // `:29740-29742` — the aim blend + the velocity rotation.
+        // `:29962-29964` — the aim blend + the velocity rotation.
         npc.vx += num598 * 0.007;
         npc.vy += num599 * 0.007;
         npc.rotation = npc.vy.atan2(npc.vx);
-        // `:29743-29774` — the four >|1.5| ×0.9 damps (the C#'s double
+        // `:29965-29996` — the four >|1.5| ×0.9 damps (the C#'s double
         // compares) then the four ±3 caps, in source order.
         if (npc.vx as f64) > 1.5 {
             npc.vx *= 0.9;
@@ -417,7 +417,7 @@ pub fn style40_step(
             npc.vy = -3.0;
         }
     } else {
-        // `:29778-29809` — the per-axis accel with the double step on
+        // `:30000-30031` — the per-axis accel with the double step on
         // the zero crossing toward the aim.
         if npc.vx < num598 {
             npc.vx += num597;
@@ -441,14 +441,14 @@ pub fn style40_step(
                 npc.vy -= num597;
             }
         }
-        // `:29810` — the AIM rotation (not the velocity's).
+        // `:30032` — the AIM rotation (not the velocity's).
         npc.rotation = num599.atan2(num598);
     }
-    // `:29812-29815` — the scorpion's quarter-turn offset.
+    // `:30034-30037` — the scorpion's quarter-turn offset.
     if ty == 531 {
         npc.rotation += std::f32::consts::PI / 2.0;
     }
-    // `:29816-29842` — the collideX/Y bounces off the PREVIOUS tick's
+    // `:30038-30064` — the collideX/Y bounces off the PREVIOUS tick's
     // velocity (the integration stamps collide_x/y + old_vx/vy).
     let num602 = 0.5f32;
     if npc.collide_x {
@@ -471,7 +471,7 @@ pub fn style40_step(
             npc.vy = -2.0;
         }
     }
-    // `:29843-29846` — the sign-flip netUpdate (the four-way OR).
+    // `:30065-30068` — the sign-flip netUpdate (the four-way OR).
     if ((npc.vx > 0.0 && npc.old_vx < 0.0)
         || (npc.vx < 0.0 && npc.old_vx > 0.0)
         || (npc.vy > 0.0 && npc.old_vy < 0.0)
@@ -480,11 +480,11 @@ pub fn style40_step(
     {
         npc.net_update = true;
     }
-    // `:29847-29893` — the single-player block: the spit + the walk
+    // `:30069-30115` — the single-player block: the spit + the walk
     // transform.
     let mut transformed = false;
     if ctx.net_mode != 1 {
-        // `:29849` — the spit gate (the type list keeps the WALK ids
+        // `:30071-30091` — the spit gate (the type list keeps the WALK ids
         // 163/236 verbatim; only 237/238 reach it here).
         let spit_los = crate::projectile::can_hit(world, cx, cy, 1.0, 1.0, fcx, fcy, 1.0, 1.0);
         if !confused
@@ -496,39 +496,34 @@ pub fn style40_step(
             && spit_los
         {
             npc.local_ai[0] += 1.0;
-            // `:29852-29859` — draw 1: the justHit subtraction.
+            // `:30074-30081` — draw 1: the justHit subtraction.
             if ctx.just_hit {
                 npc.local_ai[0] -= rng.next_range(20, 60) as f32;
                 if npc.local_ai[0] < 0.0 {
                     npc.local_ai[0] = 0.0;
                 }
             }
-            // `:29860-29867` — draw 2: the threshold, EVERY gated tick.
+            // `:30082-30090` — draw 2: the threshold, EVERY gated tick.
             if npc.local_ai[0] > rng.next_range(180, 900) as f32 {
                 npc.local_ai[0] = 0.0;
                 let mut dx = fcx - cx;
                 let mut dy = fcy - cy;
-                // `Vector2.Normalize()` then ×8 — the zero-length
-                // guard is the port's house fold (the frost legion's
-                // `inv` precedent; the C# would NaN).
+                // `:30085-30087` — `Vector2.Normalize()` then ×8: XNA
+                // divides by the length with no zero guard, so a zero
+                // delta yields (NaN, NaN) exactly as the C# does.
                 let len = (dx * dx + dy * dy).sqrt();
-                if len > 0.0 {
-                    let k = 8.0 / len;
-                    dx *= k;
-                    dy *= k;
-                } else {
-                    dx = 0.0;
-                    dy = 0.0;
-                }
+                let k = 8.0 / len;
+                dx *= k;
+                dy *= k;
                 out.spit = Some(SpitRequest { x: cx, y: cy, vx: dx, vy: dy, damage: 18 });
             }
         }
-        // `:29869-29887` — the switch (every Style40Type maps).
+        // `:30093-30110` — the switch (every Style40Type maps).
         let num604 = ctx.kind.walk_id();
-        // `:29888-29892` — the transform attempt.
+        // `:30111-30115` — the transform attempt.
         if npc.local_ai[1] == 0.0 && !can_stick_to_walls(npc, world) {
             if let Some((ax, ay)) = adjusted_walk_hitbox(npc, world) {
-                // `TryMoveToTransformableSpaceInto` (`:81073-81082`)
+                // `TryMoveToTransformableSpaceInto` (`:82053-82062`)
                 // moves the position; `Transform(..., withReposition:
                 // false)` keeps it. The full defaults swap is the
                 // caller's (the out request); the module writes the
@@ -541,7 +536,7 @@ pub fn style40_step(
             }
         }
     }
-    // `:29894-29897` — the latch decrement, wall types only: after a
+    // `:30117-30120` — the latch decrement, wall types only: after a
     // transform `this.type` is the WALK id and the C# skips it.
     if !transformed {
         npc.local_ai[1] = (npc.local_ai[1] - 1.0).max(0.0);
@@ -591,7 +586,7 @@ mod tests {
         n
     }
 
-    /// `:29672-29683` + `:29776-29811` — the per-type chase pairs: the
+    /// `:29894-29905` + `:29998-30033` — the per-type chase pairs: the
     /// CanHit accel steps 0.08 / 0.12 / 0.16 toward the snapped aim.
     #[test]
     fn the_chase_pairs_accel_per_type() {
@@ -607,12 +602,12 @@ mod tests {
             let mut n = crawler();
             style40_step(&mut n, &w, &p, &ctx(kind), &mut rng);
             assert_eq!(n.vx, accel, "{kind:?} first-tick accel");
-            assert_eq!(n.sprite_dir, -1, "the constant sprite flip (:29716)");
+            assert_eq!(n.sprite_dir, -1, "the constant sprite flip (:29938)");
         }
         assert_eq!(rng, UnifiedRandom::new(1), "classic draws nothing");
     }
 
-    /// `:29684-29692` — both centres snap to the 8-px grid BEFORE the
+    /// `:29906-29914` — both centres snap to the 8-px grid BEFORE the
     /// delta: a 7-px offset snaps away to zero (the aim keeps the raw
     /// velocity), an 8-px offset survives.
     #[test]
@@ -635,7 +630,7 @@ mod tests {
         assert_eq!(n.rotation, (-0.5f32).atan2(1.25), "the aim rotation");
     }
 
-    /// `:29693-29697` — confused flips the aim ×−2: the crawler
+    /// `:29915-29919` — confused flips the aim ×−2: the crawler
     /// accelerates AWAY from the player at the doubled magnitude.
     #[test]
     fn the_confused_aim_reverses_and_doubles() {
@@ -653,7 +648,7 @@ mod tests {
         assert!((n.rotation.abs() - std::f32::consts::PI).abs() < 0.2, "{}", n.rotation);
     }
 
-    /// `:29711-29715` — a dead player overrides the aim with
+    /// `:29933-29937` — a dead player overrides the aim with
     /// `(direction * speed/2, -speed/2)`.
     #[test]
     fn the_dead_player_drifts_at_half_speed() {
@@ -670,7 +665,7 @@ mod tests {
         assert_eq!(n.rotation, (-1.5f32).atan2(-1.5));
     }
 
-    /// `:29717-29775` — the !CanHit wander: a solid column between the
+    /// `:29939-29997` — the !CanHit wander: a solid column between the
     /// pair breaks the line; the ai[0] bands nudge ±0.023, the aim
     /// blends ×0.007, the rotation reads the VELOCITY.
     #[test]
@@ -698,7 +693,7 @@ mod tests {
         assert_eq!(n.rotation, n.vy.atan2(n.vx), "the velocity rotation");
     }
 
-    /// `:29728-29739` + `:29743-29774` — the 200 → −200 wrap and the
+    /// `:29950-29961` + `:29965-29996` — the 200 → −200 wrap and the
     /// damp/cap ladder.
     #[test]
     fn the_wander_wraps_at_200_and_caps_at_three() {
@@ -717,14 +712,14 @@ mod tests {
         n.vy = -10.0;
         let mut rng = UnifiedRandom::new(1);
         style40_step(&mut n, &w, &p, &ctx(Style40Type::WallCreeperWall), &mut rng);
-        assert_eq!(n.ai[0], -200.0, "the wrap (:29736-29739)");
+        assert_eq!(n.ai[0], -200.0, "the wrap (:29958-29961)");
         // vx: 10 + 0.023 (ai[0] 201 > 100) + aim blend, ×0.9 (>1.5),
         // then the 3 cap. vy: -10 + 0.023 + blend, ×0.9, the −3 cap.
         assert_eq!(n.vx, 3.0);
         assert_eq!(n.vy, -3.0);
     }
 
-    /// `:29812-29815` — only 531 adds π/2 to the rotation.
+    /// `:30034-30037` — only 531 adds π/2 to the rotation.
     #[test]
     fn the_scorpion_adds_a_quarter_turn() {
         let w = air();
@@ -739,7 +734,7 @@ mod tests {
         assert!(n2.rotation.abs() < 0.2, "no offset for the others");
     }
 
-    /// `:29816-29842` — the collideX/Y bounces: −0.5 × oldVelocity
+    /// `:30038-30064` — the collideX/Y bounces: −0.5 × oldVelocity
     /// with the direction-gated floors.
     #[test]
     fn the_bounces_reflect_old_velocity_with_floors() {
@@ -756,7 +751,7 @@ mod tests {
         // The chase accel ran first (vx 0 → 0.08), then the bounce
         // overwrote it with the reflection.
         assert_eq!(n.vx, 0.5);
-        assert_eq!(n.vy, 2.0, "the 1.5 → 2 floor (:29834-29837)");
+        assert_eq!(n.vy, 2.0, "the 1.5 → 2 floor (:30056-30059)");
         assert!(n.net_update);
         // facing -1 with a small positive reflection floors at +2.
         let mut n2 = crawler();
@@ -764,10 +759,10 @@ mod tests {
         n2.old_vx = -1.0;
         n2.facing = -1;
         style40_step(&mut n2, &w, &p, &ctx(Style40Type::WallCreeperWall), &mut rng);
-        assert_eq!(n2.vx, 2.0, "the direction-gated X floor (:29821-29824)");
+        assert_eq!(n2.vx, 2.0, "the direction-gated X floor (:30043-30046)");
     }
 
-    /// `:29843-29846` — the sign-flip netUpdate, gated on !justHit.
+    /// `:30065-30068` — the sign-flip netUpdate, gated on !justHit.
     #[test]
     fn the_sign_flip_stamps_net_update_unless_just_hit() {
         let w = air();
@@ -801,7 +796,7 @@ mod tests {
         let mut witness = UnifiedRandom::new(9);
         let _threshold = witness.next_range(180, 900);
         style40_step(&mut n, &w, &p, &c, &mut rng);
-        assert_eq!(rng, witness, "exactly the threshold draw (:29860)");
+        assert_eq!(rng, witness, "exactly the threshold draw (:30082)");
         assert_eq!(n.local_ai[0], 1.0, "the counter advanced");
         // Expert + justHit: the subtraction FIRST, then the threshold.
         let mut n2 = crawler();
@@ -825,7 +820,7 @@ mod tests {
         assert_eq!(rng3, UnifiedRandom::new(9), "165 is outside the gate");
     }
 
-    /// `:29852-29859` — the justHit subtraction floors at 0.
+    /// `:30074-30081` — the justHit subtraction floors at 0.
     #[test]
     fn the_just_hit_subtraction_floors_at_zero() {
         let w = air();
@@ -841,7 +836,7 @@ mod tests {
         assert_eq!(n.local_ai[0], 0.0);
     }
 
-    /// `:29860-29867` — a counter above ANY threshold fires: the
+    /// `:30082-30089` — a counter above ANY threshold fires: the
     /// request carries the centre, the normalized ×8 velocity and the
     /// constant-18 damage; the counter resets.
     #[test]
@@ -855,7 +850,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(5);
         let out = style40_step(&mut n, &w, &p, &c, &mut rng);
         let spit = out.spit.expect("the threshold is always crossed");
-        assert_eq!(n.local_ai[0], 0.0, "the reset (:29862)");
+        assert_eq!(n.local_ai[0], 0.0, "the reset (:30084)");
         assert_eq!((spit.x, spit.y), (2018.0, 1018.0), "the C# centre");
         assert_eq!(spit.damage, 18, "the equal-endpoint Remap fold");
         let sp = (spit.vx * spit.vx + spit.vy * spit.vy).sqrt();
@@ -863,7 +858,7 @@ mod tests {
         assert!(spit.vx > 0.0, "toward the player");
     }
 
-    /// `:29888-29892` — open space transforms: the adjusted top-left
+    /// `:30111-30115` — open space transforms: the adjusted top-left
     /// (the 36×36 → 50×20 bottom-centre resize: y +16, x −7), the
     /// walk id, the 12 latch; the transform tick skips the decrement.
     #[test]
@@ -883,7 +878,7 @@ mod tests {
         assert_eq!(rng, UnifiedRandom::new(1), "the transform is RNG-free");
     }
 
-    /// `:55812-55833` — five wall-backed open tiles around the
+    /// `:56452-56473` — five wall-backed open tiles around the
     /// ADJUSTED centre stick the crawler to the wall: no transform,
     /// and the latch decrements toward 0.
     #[test]
@@ -900,8 +895,8 @@ mod tests {
         n.local_ai[1] = 3.0;
         let mut rng = UnifiedRandom::new(1);
         let out = style40_step(&mut n, &w, &p, &ctx(Style40Type::WallCreeperWall), &mut rng);
-        assert!(out.transform.is_none(), ">4 wall tiles stick (:55825)");
-        assert_eq!(n.local_ai[1], 2.0, "the decrement (:29896)");
+        assert!(out.transform.is_none(), ">4 wall tiles stick (:56465)");
+        assert_eq!(n.local_ai[1], 2.0, "the decrement (:30119)");
         // Four tiles do NOT stick.
         let idx = w.index(126, 64);
         w.tiles[idx].wall = 0;
@@ -913,7 +908,7 @@ mod tests {
     /// `:56438-56449` — when the resized box fits but its centre is NOT
     /// wall-backed, the false adjusted scan must FALL THROUGH to the
     /// ORIGINAL centre scan (the C# restores the box and re-probes,
-    /// `NPC.cs:56440-56449`). Wall tiles in the original-only row 62
+    /// `NPC.cs:56445-56449`). Wall tiles in the original-only row 62
     /// stick the crawler even though the adjusted centre sees ≤4.
     #[test]
     fn the_original_centre_fallback_sticks_when_the_adjusted_box_does_not() {
@@ -935,7 +930,7 @@ mod tests {
         assert_eq!(n.local_ai[1], 0.0, "the latch decrements, no transform");
     }
 
-    /// `:29894-29897` — the latch floors at 0 on non-transform ticks.
+    /// `:30117-30120` — the latch floors at 0 on non-transform ticks.
     #[test]
     fn the_latch_decrement_floors_at_zero() {
         let mut w = air();
@@ -951,7 +946,7 @@ mod tests {
         assert_eq!(n.local_ai[1], 0.0, "max(0, -1)");
     }
 
-    /// `:29668-29671` — the unacquired 255 target re-targets (the
+    /// `:29890-29893` — the unacquired 255 target re-targets (the
     /// gate short-circuits before the slice index).
     #[test]
     fn the_unacquired_target_retargets() {

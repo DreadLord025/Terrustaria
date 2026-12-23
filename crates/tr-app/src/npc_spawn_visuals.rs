@@ -1354,6 +1354,25 @@ mod tests {
         vec![Draw::Range(10, 31), Draw::Range(-20, 21)]
     }
 
+    /// The pitch draw an audible cue rolls on the caller's stream:
+    /// `SoundEngine.PlaySound(LegacySoundStyle, ...)` resolves Item6/Item8
+    /// to `(type = 2, Style = 6/8)` → `LegacySoundPlayer.PlaySound` case 2
+    /// default arm `Main.rand.Next(-6, 7)` (`LegacySoundPlayer.cs:632`);
+    /// the raw `PlaySound(19, ..., 0)` takes case 19's `else` arm
+    /// `Main.rand.Next(-10, 11)` (`LegacySoundPlayer.cs:888`). The
+    /// witnesses play every cue audibly (no volume/menu/distance refusal).
+    fn roll_sound_pitch<R: DustRng>(sound_id: i32, rng: &mut R) {
+        match sound_id {
+            2 => {
+                let _ = DustRng::next_range(rng, -6, 7);
+            }
+            19 => {
+                let _ = DustRng::next_range(rng, -10, 11);
+            }
+            _ => {}
+        }
+    }
+
     /// `Utils.cs:1107-1119` — the poof's exact slot sequence: the
     /// count, then per gore [vel NextFloat, type Next(11,14), the
     /// allocator pair], then ten × [the 14×14 dust block, two
@@ -1676,10 +1695,14 @@ mod tests {
             dust_ctx: &c,
             gore: &mut gore,
             rng: &mut rng,
-            play_sound: &mut |a, b, x, y, _| sounds.push((a, b, x, y)),
+            play_sound: &mut |a, b, x, y, rng| {
+                roll_sound_pitch(a, rng);
+                sounds.push((a, b, x, y));
+            },
         };
         transform_visuals(&mut env, &mut npc, 159, 158);
-        let mut expected = Vec::new();
+        // Item8's case-2 pitch draw lands BEFORE the three gores (`NPC.cs:81948`).
+        let mut expected = vec![Draw::Range(-6, 7)];
         for _ in 0..3 {
             expected.extend(gore_block());
         }
@@ -1707,11 +1730,15 @@ mod tests {
             dust_ctx: &c,
             gore: &mut gore,
             rng: &mut rng,
-            play_sound: &mut |a, b, x, y, _| sounds.push((a, b, x, y)),
+            play_sound: &mut |a, b, x, y, rng| {
+                roll_sound_pitch(a, rng);
+                sounds.push((a, b, x, y));
+            },
         };
         // 20×40 → 800/5 = 160 dust; mult 1.
         teleport_effect(&mut env, (100, 100, 20, 40), 0, 0, 1.0, Vec2::ZERO, 0);
-        let mut expected = Vec::new();
+        // Item6's case-2 pitch draw precedes the dust loop (`Main.cs:13508`).
+        let mut expected = vec![Draw::Range(-6, 7)];
         for _ in 0..160 {
             expected.extend(dust_block(20, 40));
             expected.push(Draw::Range(20, 70));
@@ -1719,6 +1746,7 @@ mod tests {
         assert_eq!(rng.log, expected);
         assert_eq!(sounds, vec![(2, 6, 110.0, 120.0)]);
         let mut replay = UnifiedRandom::new(29);
+        let _ = replay.next_range(-6, 7); // the Item6 pitch draw
         for j in 0..160 {
             // consume the block draws (shapes pinned by the log above)
             let _ = replay.next_max(16);
@@ -1759,12 +1787,13 @@ mod tests {
             dust_ctx: &c,
             gore: &mut gore,
             rng: &mut rng,
-            play_sound: &mut |_, _, _, _, _| {},
+            play_sound: &mut |a, _, _, _, rng| roll_sound_pitch(a, rng),
         };
         // mult 0.1 → 5 dust (keeps the witness log readable).
         teleport_effect(&mut env, (100, 100, 20, 40), 3, 0, 0.1, Vec2::ZERO, 0);
         let mut replay = UnifiedRandom::new(31);
-        let mut expected = Vec::new();
+        let _ = replay.next_range(-6, 7); // the Item6 pitch draw
+        let mut expected = vec![Draw::Range(-6, 7)];
         let mut gates_opened = 0;
         for i in 0..5 {
             expected.extend(dust_block(20, 40));
@@ -1812,7 +1841,7 @@ mod tests {
         let _ = gates_opened;
     }
 
-    /// `Main.cs:13589-13605` + `PortalHelper.cs:378-392` — style 4:
+    /// `Main.cs:13589-13605` + `PortalHelper.cs:375-394` — style 4:
     /// the portal colour by index parity, alpha 66 → 255 overwrite,
     /// the fixed scale/fadeIn, no allocator-side draws beyond the
     /// block.
@@ -1829,11 +1858,12 @@ mod tests {
             dust_ctx: &c,
             gore: &mut gore,
             rng: &mut rng,
-            play_sound: &mut |_, _, _, _, _| {},
+            play_sound: &mut |a, _, _, _, rng| roll_sound_pitch(a, rng),
         };
         // 10×10 → 20 dust; extraInfo 3 → portal 1 (the 0.52 hue).
         teleport_effect(&mut env, (100, 100, 10, 10), 4, 3, 1.0, Vec2::ZERO, 0);
-        let mut expected = Vec::new();
+        // Item8's case-2 pitch draw precedes the dust loop (`Main.cs:13591`).
+        let mut expected = vec![Draw::Range(-6, 7)];
         for _ in 0..20 {
             expected.extend(dust_block(10, 10));
         }
@@ -1854,7 +1884,7 @@ mod tests {
         assert_eq!((p0.r, p0.g, p0.b, p0.a), (w0[0], w0[1], w0[2], 66));
     }
 
-    /// `Main.cs:13642-13652` + `TeleportPylonsSystem.cs:327-393` —
+    /// `Main.cs:13642-13652` + `TeleportPylonsSystem.cs:338-404` —
     /// style 9 inflates FIRST (the dust box AND the sound centre read
     /// the inflated rect), 100×mult type-43 dust with the per-type
     /// colour and the ×0.1 / Y−0.2 velocity tail.
@@ -1872,7 +1902,10 @@ mod tests {
             dust_ctx: &c,
             gore: &mut gore,
             rng: &mut rng,
-            play_sound: &mut |a, b, x, y, _| sounds.push((a, b, x, y)),
+            play_sound: &mut |a, b, x, y, rng| {
+                roll_sound_pitch(a, rng);
+                sounds.push((a, b, x, y));
+            },
         };
         // mult 0.05 → 5 dust; style 6 (Snow) — the 1.2 blue clamps.
         teleport_effect(&mut env, (100, 100, 20, 40), 9, 6, 0.05, Vec2::ZERO, 0);
@@ -1880,6 +1913,7 @@ mod tests {
         for _ in 0..5 {
             expected.extend(dust_block(50, 70)); // the inflated box
         }
+        expected.push(Draw::Range(-6, 7)); // the Item6 cue AFTER the dust loop
         assert_eq!(rng.log, expected);
         // inflated centre: (100−15 + 50/2, 100−15 + 70/2) = (110, 120).
         assert_eq!(sounds, vec![(2, 6, 110.0, 120.0)]);
@@ -1909,7 +1943,7 @@ mod tests {
             dust_ctx: &c,
             gore: &mut gore,
             rng: &mut rng,
-            play_sound: &mut |_, _, _, _, _| {},
+            play_sound: &mut |a, _, _, _, rng| roll_sound_pitch(a, rng),
         };
         // mult 0.05 → 3 dust (all n < 2.4 → the lerp gate opens).
         teleport_effect(&mut env, (100, 100, 20, 40), 10, 0, 0.05, Vec2::new(500.0, 300.0), 0);
@@ -1923,6 +1957,7 @@ mod tests {
             expected.push(Draw::Float); // the lerp jitter
             expected.extend(dust_block(0, 0)); // CloneDust's spawn
         }
+        expected.push(Draw::Range(-6, 7)); // the Item8 cue AFTER the loop
         assert_eq!(rng.log, expected);
         // slot pairs: (primary, clone) — the clone is white, ×0.65.
         for pair in 0..3 {
@@ -1959,12 +1994,17 @@ mod tests {
             dust_ctx: &c,
             gore: &mut gore,
             rng: &mut rng,
-            play_sound: &mut |_, _, _, _, _| {},
+            play_sound: &mut |a, _, _, _, rng| roll_sound_pitch(a, rng),
         };
         npc_teleport(&mut env, &mut npc, Vec2::new(300.0, 200.0), 4, 5, &mut tp, 0);
-        // 20×0.3 = 6 per side → 12 dust, no extra draws.
-        let mut expected = Vec::new();
-        for _ in 0..12 {
+        // 20×0.3 = 6 per side → 12 dust; each style-4 burst opens with
+        // its own Item8 pitch draw (`NPC.cs:82024`/`:82031`).
+        let mut expected = vec![Draw::Range(-6, 7)];
+        for _ in 0..6 {
+            expected.extend(dust_block(10, 10));
+        }
+        expected.push(Draw::Range(-6, 7));
+        for _ in 0..6 {
             expected.extend(dust_block(10, 10));
         }
         assert_eq!(rng.log, expected);

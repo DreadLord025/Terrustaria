@@ -217,6 +217,20 @@ fn tile_light_floats(bytes: [u8; 4]) -> [f32; 3] {
     ]
 }
 
+/// `cell_light`'s brightness-applied `tileLight` bytes as the raw-space float
+/// `style.shade` multiplies by `brightness` once (the C# draws those bytes
+/// verbatim, so divide `brightness` back out in float space: no integer
+/// `/br` round-trip, c20971-c20975).
+#[inline]
+fn tile_light_floats_bright(bytes: [u8; 4], brightness: f32) -> [f32; 3] {
+    let br = if brightness > 0.0 { brightness } else { 1.0 };
+    [
+        bytes[0] as f32 / (255.0 * br),
+        bytes[1] as f32 / (255.0 * br),
+        bytes[2] as f32 / (255.0 * br),
+    ]
+}
+
 /// `TileDrawing.ShouldSwayInWind` (`TileDrawing.cs:7855-7870`), the gate
 /// `Draw` uses at `:722` to register a `WindyGrass` special point:
 /// `if (!Main.SettingsEnabled_TilesSwayInWind) return false;` FIRST
@@ -546,8 +560,10 @@ pub(crate) enum TileFilter {
     NonSolid,
     /// S1-G-13 consumers: the wallTarget callback's black half —
     /// `RenderBlacks` (`Main.cs:58069-58075`, `DrawBlack(intoRenderTargets:
-    /// true)`): the dark-cell merge only, no tile sprites (the wall sprites
-    /// ride [`draw_wall_layer`] beside it).
+    /// true)`): c21004 — C# returns immediately while `DrawOwnBlacks` is true
+    /// (`Main.cs:59569-59572`), so this pass draws NO cells (no tile black in
+    /// the wall target); the wall sprites + wall black ride
+    /// [`draw_wall_layer`] beside it.
     Wall,
     /// S1-G-13 consumers: the gated frame path's DIRECT-SCREEN extras —
     /// the cluster `Main.DoDraw_WallsTilesNPCs` draws between the tile2
@@ -2827,30 +2843,18 @@ pub(crate) fn draw_tiles(
                             remix_world,
                         },
                     );
-                // c20886: `vision.light` is the brightness-applied
-                // `Lighting.GetColor` byte colour for a drawn cell, while
-                // `cell_light` takes the raw pre-GlobalBrightness bytes
-                // (`style.shade` multiplies by `style.brightness` once, and its
-                // 61/703/83/84/262-268 arms divide their absolute byte writes
-                // by that). Divide the brightness back out here; a
-                // `skip_single` cell skipped the vision chain and keeps the
-                // plain raw-space bytes.
+                // FIX c20971-c20975: `cell_light` takes the C#
+                // `Lighting.GetColor` brightness-applied byte Colour (the
+                // vision-floored `vision.light`, or the plain GetColor bytes
+                // for a `skip_single` cell) and evaluates every
+                // `DrawTiles_GetLightOverride`/`GetFinalLight` arm in that
+                // byte space, exactly like `TileDrawing.cs:978`/`:1028`.
                 let br = if style.brightness > 0.0 { style.brightness } else { 1.0 };
-                let back_to_raw = |v: u8| (v as f32 / br).round().min(255.0) as u8;
                 let cell_in = if skip_single {
-                    [
-                        (raw_l[0] * 255.0).min(255.0) as u8,
-                        (raw_l[1] * 255.0).min(255.0) as u8,
-                        (raw_l[2] * 255.0).min(255.0) as u8,
-                        255,
-                    ]
+                    let c = tr_render::quality_light::tile_light_bytes(raw_l, style.brightness);
+                    [c[0], c[1], c[2], 255]
                 } else {
-                    [
-                        back_to_raw(vision.light[0]),
-                        back_to_raw(vision.light[1]),
-                        back_to_raw(vision.light[2]),
-                        255,
-                    ]
+                    vision.light
                 };
                 let (override_bytes, raw_light_bytes, l) = cell_light(
                     tile.kind,
@@ -3695,13 +3699,7 @@ pub(crate) fn draw_tiles(
                             slot.no_gravity = d.no_gravity;
                             slot.no_light_emittance = d.no_light_emittance;
                         }
-                        let back_s = |v: u8| (v as f32 / br).round().min(255.0) as u8;
-                        let cell_in_s = [
-                            back_s(vision_s.light[0]),
-                            back_s(vision_s.light[1]),
-                            back_s(vision_s.light[2]),
-                            255,
-                        ];
+                        let cell_in_s = vision_s.light;
                         let (_, raw_s, _) = cell_light(
                             tile.kind,
                             eff_frame_x,
@@ -3851,7 +3849,7 @@ pub(crate) fn draw_tiles(
                     let back_l = if tile.kind == 314 {
                         l
                     } else {
-                        tile_light_floats(raw_light_bytes)
+                        tile_light_floats_bright(raw_light_bytes, style.brightness)
                     };
                     stats.quads += crate::render::ropes::draw_back_rope(
                         r, world, lookups, atlas, back_l, style, anim_time, tx, ty, dd.flip,
@@ -3938,7 +3936,7 @@ pub(crate) fn draw_tiles(
                     // pass, so tint with the pre-final override bytes rather
                     // than the ghosted `l` (c2243).
                     let tint = style.shade(
-                        tile_light_floats(special_chain.unwrap_or(raw_light_bytes)),
+                        tile_light_floats_bright(special_chain.unwrap_or(raw_light_bytes), style.brightness),
                         tx,
                         ty,
                         anim_time,
@@ -4101,7 +4099,7 @@ pub(crate) fn draw_tiles(
                     // that per-cell chain (roll -> vision -> override -> emit)
                     // and hands the override bytes here; the draw itself is
                     // still inline (documented z-order approximation).
-                    let bulb_l = tile_light_floats(special_chain.unwrap_or(raw_light_bytes));
+                    let bulb_l = tile_light_floats_bright(special_chain.unwrap_or(raw_light_bytes), style.brightness);
                     let tint = style.shade(bulb_l, tx, ty, anim_time);
                     // `DrawNature(vector + (0, vector3.Y), …, tileLight,
                     // windCycle * num * num3, origin, …)` (`:9215`) — the
@@ -4179,7 +4177,7 @@ pub(crate) fn draw_tiles(
                     if !anchor_ok {
                         continue;
                     }
-                    let vine_l = tile_light_floats(special_chain.unwrap_or(raw_light_bytes));
+                    let vine_l = tile_light_floats_bright(special_chain.unwrap_or(raw_light_bytes), style.brightness);
                     let tint = style.shade(vine_l, tx, ty, anim_time);
                     // J7-8: the shared flame seed (`:9457`, latch at
                     // `:9793-9798`) is the first VISIBLE cell with a non-zero
@@ -4244,7 +4242,7 @@ pub(crate) fn draw_tiles(
                     // the same override-only `tileLight` passed to `DrawNature`
                     // (`:8556`), with no `GetFinalLight` ghost (c2243).
                     let tint = style.shade(
-                        tile_light_floats(special_chain.unwrap_or(raw_light_bytes)),
+                        tile_light_floats_bright(special_chain.unwrap_or(raw_light_bytes), style.brightness),
                         tx,
                         ty,
                         anim_time,
@@ -6172,12 +6170,15 @@ fn tile_light_tier_bytes(
 /// single ghost inside its own `GetFinalLight` (`:4434`). a16-t07-1: feeding
 /// the sliced arm `final` would apply the 0.4 twice.
 ///
-/// `light` is the caller's RAW (pre-`GlobalBrightness`) byte map; `style.shade`
-/// multiplies by `brightness` once later. The non-multiplicative arms (the
-/// 61/703 + 83 byte writes, the 84 pulse blend, the 481-483 cracked-brick
-/// breathe and the 262..=268 `Main.shine` +100 add) are therefore evaluated
-/// in brightness-applied byte space and divided back to raw space here
-/// (a16-t07-4 / a16-068 / c21016).
+/// `light` is the caller's brightness-applied `Lighting.GetColor` byte Colour
+/// (after the vision floors): the C# `drawData.tileLight` at `:978`. Every
+/// byte arm of `DrawTiles_GetLightOverride` — the 61/703 + 83 writes, the 84
+/// pulse blend, the 481-483 cracked-brick breathe — and `GetFinalLight`'s
+/// `Main.shine` +100 run in that same byte space, so the returned bytes are
+/// the exact C# `tileLight`/`finalColor` bytes (c20971-c20975). `brightness`
+/// only converts the returned `tint` floats back to raw space for
+/// `style.shade`'s single ×`brightness` multiply (in float, no `/br`
+/// round-trip: c20972).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn cell_light(
     kind: u16,
@@ -6190,16 +6191,22 @@ pub(crate) fn cell_light(
     herb_harvestable: bool,
     inactive: bool,
     shimmer_alpha: f32,
-    // `Lighting.GlobalBrightness` (`Lighting.cs:111`, 1.2 / 1.0 blind) —
-    // `drawData.tileLight` is `Lighting.GetColor`, i.e. brightness-applied
-    // bytes; the caller re-applies it once in `style.shade`, so the
-    // ABSOLUTE / non-multiplicative byte arms below must be divided back
-    // (a16-t07-4, a16-068).
+    // `Lighting.GlobalBrightness` (`Lighting.cs:111`, 1.2 / 1.0 blind):
+    // `style.shade` multiplies the returned `tint` by it once, so `tint` is
+    // the C# byte divided by `255 * brightness` in float space (a16-t07-4 /
+    // a16-068 / c21016, exact since c20971-c20975).
     brightness: f32,
     // `Main.shimmerShine` (`Main.cs:2475`, `DrawScratch::shimmer_shine`): the
     // vector `Main.shine(Color)` blends with at the Color-path `GetFinalLight`.
     shimmer_shine: [f32; 3],
 ) -> ([u8; 4], [u8; 4], [f32; 3]) {
+    let br = if brightness > 0.0 { brightness } else { 1.0 };
+    // C# `DrawTiles_GetLightOverride` (`TileDrawing.cs:6747-6812`, called at
+    // `:978`) runs on the brightness-applied `Lighting.GetColor` byte Colour
+    // (`:978`; the vision floors are already applied by the caller).
+    // c20971-c20975: evaluating every arm (83/84 pulse, 61/703 repaint,
+    // 481-483 breathe) on that byte Colour reproduces the C# byte exactly —
+    // no raw-space `/br` round-trip.
     let lit = tr_render::animated_tiles::light_override(
         kind,
         frame_x,
@@ -6210,66 +6217,11 @@ pub(crate) fn cell_light(
         global_time,
         herb_harvestable,
     );
-    // a16-t07-4: the arms that WRITE FINAL BYTES (61/703's `frameX == 144`
-    // `245 - mouse*1.5` repaint and 83's harvestable-fireblossom G/B pulse)
-    // are byte-absolute in `Lighting.GetColor` space — the C# then draws them
-    // verbatim. The port feeds `cell_light` the RAW map bytes and
-    // `style.shade` multiplies by `br` once, which is space-invariant for the
-    // multiplicative arms but double-applies brightness to these writes.
-    // Divide just those writes back to raw space; the single shade multiply
-    // restores the C# byte.
-    let br = if brightness > 0.0 { brightness } else { 1.0 };
-    let mut lit = lit;
-    if !fullbright_block && matches!(kind, 61 | 703) && frame_x == 144 {
-        for c in &mut lit[0..4] {
-            *c = (*c as f32 / br).round().min(255.0) as u8;
-        }
-    } else if !fullbright_block && kind == 83 && herb_harvestable && frame_x as i32 / 18 == 5 {
-        lit[1] = (lit[1] as f32 / br).round().min(255.0) as u8;
-        lit[2] = (lit[2] as f32 / br).round().min(255.0) as u8;
-    } else if !fullbright_block && kind == 84 && frame_x as i32 / 18 == 6 {
-        // a16-068: C# `TileDrawing.cs:6775-6789` blends the pulse into the
-        // BRIGHTNESS-APPLIED G/B bytes (`(mouseTextColor + tileLight.G * 2)
-        // / 3`), while `light_override` ran the blend on the raw byte; redo
-        // it in byte space (raw byte × `br`) and store the raw-space byte
-        // (÷ `br`, restored by the single `style.shade` ×`br`). Undo the
-        // raw-space blend when the C# blend would not beat the brightness
-        // byte.
-        let m = mouse_text_color as i32;
-        for ch in 1..=2 {
-            let cs = ((light[ch] as f32 * br) as i32).min(255);
-            let blended = (m + cs * 2) / 3;
-            lit[ch] = if blended > cs {
-                (blended as f32 / br).round().min(255.0) as u8
-            } else {
-                light[ch]
-            };
-        }
-    } else if !fullbright_block && matches!(kind, 481 | 482 | 483) {
-        // c21016: the C# breathe (`TileDrawing.cs:6800-6809`) runs AFTER
-        // `DrawTiles_GetLightOverride` consumes `Lighting.GetColor`
-        // (`:978`), i.e. on the BRIGHTNESS-APPLIED bytes (`min(raw × br,
-        // 255)`); `light_override` saw the raw byte. Redo it in byte space
-        // like the 84 arm: `Color * float` CLAMPS at 255 (FNA ctor, c21015),
-        // and the raw-space byte stored here is the one whose single
-        // `style.shade` ×br lands back on the same C# byte.
-        let num = tr_render::animated_tiles::cracked_brick_breathe(global_time);
-        for ch in 0..3 {
-            let cs = ((light[ch] as f32 * br) as i32).min(255);
-            let out = ((cs as f32 * num) as i32).min(255);
-            let mut r = (out as f32 / br).round().clamp(0.0, 255.0) as i32;
-            // `round` misses the saturated byte (255 / 1.2 = 212.5 → 212,
-            // 212 × 1.2 = 254): step to the neighbour that reaches `out`.
-            if r < 255 && (r as f32 * br) as i32 < out {
-                r += 1;
-            }
-            lit[ch] = r as u8;
-        }
-    }
     let tile_solid = (kind as usize) < td::TILE_COUNT && td::TILE_SOLID.has(kind);
-    // `GetFinalLight` (`TileDrawing.cs:4394-4427`, `actColor` `:4418-4421`):
-    // the tint multiply,
-    // fullbright white, actuation ghost and `Main.shine`/tileShine2. The
+    // `GetFinalLight` (`TileDrawing.cs:4394-4427`, `actColor` `:4420`): the
+    // tint multiply, fullbright white, actuation ghost (`actColor` 0.4) and
+    // `Main.shine`/tileShine2 (+100 for 262..=268, `Main.cs:22043-22045`) all
+    // in the same brightness-applied byte space (`:1028`, c20974). The
     // minecart path's non-white tint is the only caller-side variant and is
     // not used by the tile arms.
     let mut bytes = tr_render::animated_tiles::final_light(
@@ -6285,28 +6237,6 @@ pub(crate) fn cell_light(
         shimmer_alpha,
         shimmer_shine,
     );
-    // a16-068: `Main.shine`'s additive +100 arm (`Main.cs:22036-22046`, the
-    // glow-mushroom rows 262..=268) adds 100 to the BRIGHTNESS-APPLIED bytes
-    // in C#; `final_light` added it in raw space, so recompute in byte space
-    // (raw byte × `br` + 100, clamped) and divide back to the raw-space bytes
-    // the callers shade with `br` (the ghost arm beats shine, the `else if`).
-    if !fullbright_block
-        && !inactive
-        && (262..=268).contains(&kind)
-        && tr_render::animated_tiles::should_tile_shine(
-            kind,
-            frame_x,
-            frame_y,
-            shimmer_alpha,
-            tile_solid,
-        )
-    {
-        for ch in 0..3 {
-            let cs = ((lit[ch] as f32 * br) as i32).min(255);
-            let out = (cs + 100).min(255);
-            bytes[ch] = (out as f32 / br).round().min(255.0) as u8;
-        }
-    }
     // `TileDrawing.cs:1086-1088`: `case 51: case 697: finalColor =
     // tileLight * 0.5f;` REPLACES the `GetFinalLight` result with the
     // PRE-final-light `tileLight` bytes (no ghost / fullbright-White /
@@ -6315,10 +6245,13 @@ pub(crate) fn cell_light(
     if matches!(kind, 51 | 697) {
         bytes = lit;
     }
+    // Raw-space floats whose single `style.shade` ×`br` restores the C#
+    // brightness-applied byte exactly (float division, no integer `/br`
+    // round-trip: c20972).
     let l = [
-        bytes[0] as f32 / 255.0,
-        bytes[1] as f32 / 255.0,
-        bytes[2] as f32 / 255.0,
+        bytes[0] as f32 / (255.0 * br),
+        bytes[1] as f32 / (255.0 * br),
+        bytes[2] as f32 / (255.0 * br),
     ];
     (bytes, lit, l)
 }
@@ -6753,6 +6686,22 @@ fn sliced_light(slice: [f32; 3], own: [f32; 3], ghost: bool) -> [f32; 3] {
     }
 }
 
+/// `DrawSingleTile_SlicedBlock`'s per-slice source colour
+/// (`TileDrawing.cs:3555-3558` high arm, `:3638-3641` medium arm): a
+/// Glow-coated block (`fullbrightBlock`) replaces every `GetColor9Slice`/
+/// `GetColor4Slice` sample with `_glowPaintColorSlices` (`Vector3.One`);
+/// otherwise the raw sample is scaled by `GlobalBrightness`
+/// (`Lighting.cs:286-294` / `:560-589`). c21006: the substitution lives here
+/// so the callers' path is test-pinned.
+#[inline]
+fn sliced_block_slice(fullbright: bool, raw: [f32; 3], br: f32) -> [f32; 3] {
+    if fullbright {
+        [1.0; 3]
+    } else {
+        [raw[0] * br, raw[1] * br, raw[2] * br]
+    }
+}
+
 /// `Main.shine(ref Vector3, int)` (`Main.cs:22081-22175`): the Vector3
 /// overload `GetFinalLight(Tile, ushort, ref Vector3, ref Vector3)`
 /// (`TileDrawing.cs:4429-4440`) applies when `ShouldTileShine(type,
@@ -6950,16 +6899,10 @@ fn push_sliced(
         // centre and must not be used here.
         let mut slices = light.slice9_raw(tx, ty);
         // `TileDrawing.cs:3555-3558`: a Glow-coated block replaces every slice
-        // with `_glowPaintColorSlices` (`:160-...`, all `Vector3.One`).
-        if fullbright {
-            slices = [[1.0; 3]; 9];
-        } else {
-            // `Lighting.cs:286-294`: `_activeEngine.GetColor(...) * GlobalBrightness`.
-            for s in &mut slices {
-                s[0] *= br;
-                s[1] *= br;
-                s[2] *= br;
-            }
+        // with `_glowPaintColorSlices` (`:160-...`, all `Vector3.One`); else
+        // `Lighting.cs:286-294`: `_activeEngine.GetColor(...) * GlobalBrightness`.
+        for s in &mut slices {
+            *s = sliced_block_slice(fullbright, *s, br);
         }
         // `Main.shine(ref Vector3)` sets the static `Main.shimmerShine` when
         // `shimmerAlpha > 0` (`Main.cs:22153-22158`, c20976).
@@ -6997,16 +6940,10 @@ fn push_sliced(
         // (`TileDrawing.cs:3661-3664`).
         let mut slices = light.quad4_raw(tx, ty);
         const QUAD_POS: [(f32, f32); 4] = [(0.0, 0.0), (8.0, 0.0), (0.0, 8.0), (8.0, 8.0)];
-        // `TileDrawing.cs:3638-3641`: the same Glow slice replacement.
-        if fullbright {
-            slices = [[1.0; 3]; 4];
-        } else {
-            // `Lighting.cs:560-589`: every quadrant sample × GlobalBrightness.
-            for s in &mut slices {
-                s[0] *= br;
-                s[1] *= br;
-                s[2] *= br;
-            }
+        // `TileDrawing.cs:3638-3641`: the same Glow slice replacement;
+        // `Lighting.cs:560-589`: every quadrant sample × GlobalBrightness.
+        for s in &mut slices {
+            *s = sliced_block_slice(fullbright, *s, br);
         }
         if !ghost && shine && shimmer_alpha > 0.0 {
             *shimmer_shine = [1.2, 1.0, 1.6];
@@ -7439,7 +7376,7 @@ mod tests {
         let call = &body[hook..close];
         assert!(
             chosen.contains("if tile.kind == 314 {")
-                && chosen.contains("tile_light_floats(raw_light_bytes)"),
+                && chosen.contains("tile_light_floats_bright(raw_light_bytes, style.brightness)"),
             "the 314 connector uses GetFinalLight, the platforms the override tileLight"
         );
         assert!(
@@ -7496,7 +7433,7 @@ mod tests {
             "the pass rides _sunflowerWindCounter (:9109)"
         );
         assert!(
-            arm.contains("let bulb_l = tile_light_floats(special_chain.unwrap_or(raw_light_bytes));")
+            arm.contains("let bulb_l = tile_light_floats_bright(special_chain.unwrap_or(raw_light_bytes), style.brightness);")
                 && !arm.contains("let bulb_l = if tile.fullbright_block()"),
             "the special pass reuses the cell's pre-final override light (J1, c2243)"
         );
@@ -7604,7 +7541,7 @@ mod tests {
             "the pass rides _sunflowerWindCounter (:9436)"
         );
         assert!(
-            arm.contains("let vine_l = tile_light_floats(special_chain.unwrap_or(raw_light_bytes));")
+            arm.contains("let vine_l = tile_light_floats_bright(special_chain.unwrap_or(raw_light_bytes), style.brightness);")
                 && !arm.contains("let vine_l = if tile.fullbright_block()"),
             "the special pass reuses the cell's pre-final override light (J1, :9686-9688)"
         );
@@ -7907,8 +7844,8 @@ mod tests {
             "the fused tile-black gate is the shared predicate (J1-5)"
         );
         assert!(
-            fused.contains("                        tile.wall,\n")
-                && fused.contains("                        world.fullbright_wall(tx, ty),\n"),
+            fused.contains("                    tile.wall,\n")
+                && fused.contains("                    world.fullbright_wall(tx, ty),\n"),
             "the fused tile-black gate feeds tile.wall + fullbright_wall (J1-5, c21004)"
         );
         // The standalone wall layer.
@@ -8367,14 +8304,31 @@ mod tests {
         // (`fullbrightBlock`) block replaces every slice with
         // `_glowPaintColorSlices` (`:160-...`, all `Vector3.One`), so each
         // slice averages 1.0 with the own light — the centre slice is at
-        // least 0.5 whatever the darkness.
+        // least 0.5 whatever the darkness. c21006: drive the REAL
+        // substitution helper `push_sliced` calls on a dark raw slice.
         for own in [[0.0, 0.0, 0.0], [0.2, 0.3, 0.4]] {
-            let centre = sliced_light([1.0; 3], own, false);
-            assert!(centre.iter().zip(own).all(|(c, o)| c >= &(o * 0.5)));
+            let slice = sliced_block_slice(true, [0.0; 3], 1.2);
+            assert_eq!(
+                slice,
+                [1.0; 3],
+                "fullbright replaces the raw slice with _glowPaintColorSlices"
+            );
+            let centre = sliced_light(slice, own, false);
+            for k in 0..3 {
+                let want = (1.0 + own[k]) * 0.5;
+                assert!(
+                    (centre[k] - want).abs() < 1e-6,
+                    "(1 + own) * 0.5: got {centre:?}, want {want}"
+                );
+            }
         }
         assert_eq!(sliced_light([1.0; 3], [1.0; 3], false), [1.0; 3]);
-        // Without the glow replacement a black cell stays black.
-        assert_eq!(sliced_light([0.0; 3], [0.0; 3], false), [0.0; 3]);
+        // Without the glow replacement the raw sample only takes the
+        // brightness scale — a black cell stays black.
+        assert_eq!(sliced_block_slice(false, [0.0; 3], 1.2), [0.0; 3]);
+        let scaled = sliced_block_slice(false, [0.5, 0.5, 0.5], 1.2);
+        assert!((scaled[0] - 0.6).abs() < 1e-6, "raw × GlobalBrightness: {scaled:?}");
+        assert_eq!(sliced_light(scaled, [0.0; 3], false), [0.3; 3]);
     }
 
     /// J5-11 + c21007: the wall quad's four vertex colours (`GetCornerColors`
@@ -10011,13 +9965,13 @@ mod audit3_fix_tests {
         let rope = body.find("ropes::wants_back_rope").expect("back rope hook");
         let rope = &body[rope..rope + body[rope..].find("draw_back_rope(").unwrap()];
         assert!(rope.contains("if tile.kind == 314 {"));
-        assert!(rope.contains("tile_light_floats(raw_light_bytes)"));
+        assert!(rope.contains("tile_light_floats_bright(raw_light_bytes, style.brightness)"));
         // Sunflower (`:9166-9168`, `:9215`): no GetFinalLight.
         let sunflower = body.find("} else if tile.kind == 27 {").expect("sunflower arm");
         let sunflower = &body[sunflower..];
         let sunflower = &sunflower[..sunflower.find("} else if matches!(").unwrap()];
         assert!(
-            sunflower.contains("tile_light_floats(special_chain.unwrap_or(raw_light_bytes))"),
+            sunflower.contains("tile_light_floats_bright(special_chain.unwrap_or(raw_light_bytes), style.brightness)"),
             "sunflower uses the pre-final override bytes (TileDrawing.cs:9166-9168)"
         );
         assert!(!sunflower.contains("style.shade(l,"));
@@ -10025,7 +9979,7 @@ mod audit3_fix_tests {
         let windy = body.find("} else if windy_grass {").expect("windy arm");
         let windy = &body[windy..windy + body[windy..].find("} else if tile.slope() != 0").unwrap()];
         assert!(
-            windy.contains("tile_light_floats(special_chain.unwrap_or(raw_light_bytes))"),
+            windy.contains("tile_light_floats_bright(special_chain.unwrap_or(raw_light_bytes), style.brightness)"),
             "DrawGrass uses the pre-final override bytes (TileDrawing.cs:8528-8530)"
         );
         assert!(!windy.contains("style.shade(l,"));
@@ -10236,14 +10190,14 @@ mod f576_audit3_tests {
             ..grass + body[grass..].find("} else if crate::render::multi_tile_vines").unwrap()];
         assert!(
             grass.contains(
-                "let bulb_l = tile_light_floats(special_chain.unwrap_or(raw_light_bytes));"
+                "let bulb_l = tile_light_floats_bright(special_chain.unwrap_or(raw_light_bytes), style.brightness);"
             ),
             "bulb arm uses the pre-final override bytes (TileDrawing.cs:9166-9168)"
         );
         assert!(!grass.contains("override_bytes["), "no ghosted final bytes");
         assert!(
             body.contains(
-                "let vine_l = tile_light_floats(special_chain.unwrap_or(raw_light_bytes));"
+                "let vine_l = tile_light_floats_bright(special_chain.unwrap_or(raw_light_bytes), style.brightness);"
             ),
             "vine arm uses the pre-final override bytes (TileDrawing.cs:9686-9688)"
         );

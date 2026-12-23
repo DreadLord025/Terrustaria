@@ -2339,7 +2339,13 @@ pub fn draw_hud(
             unlocked_biome_torches,
         ) >= 10;
         let hotbar_lock_tick = chrome::draw_hotbar_lock(
-            r, lookups, push_side_tools_up, hb_locked, mouse_pos, hotbar_lock_hover,
+            r,
+            lookups,
+            push_side_tools_up,
+            hb_locked,
+            mouse_pos,
+            hotbar_lock_hover,
+            ignore_mouse_interface,
         );
         // F590/c2458 — `DrawHotbarLockIcon`'s hover label: `stateful_tick`
         // above leaves the live hover flag in `*hotbar_lock_hover`, which is
@@ -2355,17 +2361,35 @@ pub fn draw_hud(
         // `builder_toggles::draw_builder_acc_toggles_with_latch` (F539 c2424,
         // `app/frame/draw.rs`); draw_hud only paints the two side icons.
         let _ = chrome::draw_block_replace_icon(
-            r, lookups, push_side_tools_up, tile_replacement_enabled, mouse_pos,
+            r,
+            lookups,
+            push_side_tools_up,
+            tile_replacement_enabled,
+            mouse_pos,
+            ignore_mouse_interface,
         );
         if unlocked_biome_torches {
             let _ = chrome::draw_torch_biome_icon(
-                r, lookups, push_side_tools_up, using_biome_torches, mouse_pos,
+                r,
+                lookups,
+                push_side_tools_up,
+                using_biome_torches,
+                mouse_pos,
+                ignore_mouse_interface,
             );
         }
         // `Main.DrawInventory`'s map-style icon row (`Main.cs:42141-42212`),
         // after `DrawHotbarLockIcon` (`:42132`) and before the crafting panel
         // (`:42800`). The row is gated on `Main.mapEnabled` (`:42142`).
-        if chrome::draw_map_style_icons(r, lookups, screen, map_style, mouse_pos, map_enabled) {
+        if chrome::draw_map_style_icons(
+            r,
+            lookups,
+            screen,
+            map_style,
+            mouse_pos,
+            map_enabled,
+            ignore_mouse_interface,
+        ) {
             // `Main.DoStatefulTickSound(ref Main.mapStyleMouseOver, state)`
             // (`Main.cs:42212`): the 12 cue on the icon enter edge.
             chest_panel.audio.play("Menu_Tick");

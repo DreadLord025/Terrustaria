@@ -754,5 +754,99 @@ mod tests {
             "TurnToAir at the itemAnimation == 0 head (`:43234-43238`)"
         );
     }
+
+    // ---- p02510 (c5119/c5117/c5118): the LIVE `update_editing` seam ----
+    // The unit tests above call the machine directly; these drive the real
+    // tick so a shadowing/duplicate owner of 29/109 (or a local timer fold
+    // that drifts from `editing.rs`) turns them red.
+
+    /// c5119 — the live seam reaches the life-crystal machine: grant, consume
+    /// and the 30-tick cadence fire through `update_editing`, one per press.
+    #[test]
+    fn p02510_live_seam_life_crystal_grants_and_consumes_one() {
+        let mut app = live_rig(LIFE_CRYSTAL, 3, 100);
+        live_tick(&mut app); // idle: the release latch arms
+        app.mine_down = true;
+        live_tick(&mut app); // the press
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(p.life_max_base, 120, "the live seam grants +20 (:45311)");
+        assert_eq!(p.max_hp, 120, "statLifeMax2 += 20 (:45312)");
+        assert_eq!(p.stat_life_max2, 120);
+        assert_eq!(app.inventory[app.selected].count, 2, "one consumed");
+        assert_eq!(ticks_of(app.item_time), 30, "ApplyItemTime(useTime 30)");
+        assert_eq!(ticks_of(app.swing), 29, "max - 1 after :43224");
+        // Holding the button: the press edge is spent, no second grant.
+        for _ in 0..90 {
+            live_tick(&mut app);
+        }
+        assert_eq!(app.player.as_ref().unwrap().life_max_base, 120);
+        assert_eq!(app.inventory[app.selected].count, 2);
+    }
+
+    /// c5119 — the mana crystal last stack through the live seam: the 0-stack
+    /// slot keeps its type through the swing and TurnsToAir at the head once
+    /// the animation expires (`Player.cs:43732-43735`, `:43234-43238`).
+    #[test]
+    fn p02510_live_seam_mana_crystal_last_stack_turns_to_air() {
+        let mut app = live_rig(MANA_CRYSTAL, 1, 100);
+        {
+            let p = app.player.as_mut().unwrap();
+            p.mana_max_base = 20;
+            p.mana_max = 20;
+            p.mana = 0;
+        }
+        live_tick(&mut app);
+        app.mine_down = true;
+        live_tick(&mut app);
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(p.mana_max_base, 40, "the live seam grants +20 (:45279)");
+        assert_eq!(p.mana_max, 40, "statManaMax2 += 20 (:45280)");
+        assert_eq!(app.inventory[app.selected].count, 0, "last stack consumed");
+        assert_eq!(app.inventory[app.selected].kind, MANA_CRYSTAL, "type kept");
+        assert_eq!(ticks_of(app.swing), 29, "max - 1 after :43224");
+        app.mine_down = false;
+        for _ in 0..30 {
+            live_tick(&mut app);
+        }
+        assert_eq!(
+            app.inventory[app.selected].kind, 0,
+            "TurnToAir at the itemAnimation == 0 head (`:43234-43238`)"
+        );
+    }
+
+    /// c5117/c5118 — a residual itemTime is NOT cleared by the start
+    /// (`StartActualUse`/`ApplyItemAnimation` never write it, `:43244-43246`
+    /// only decrements): the swing starts, the grant waits for
+    /// `ItemTimeIsZero` (`:45780`). A fresh itemTime 0 still grants on the
+    /// press tick.
+    #[test]
+    fn p02510_residual_item_time_defers_the_grant_until_it_drains() {
+        let mut app = live_rig(LIFE_CRYSTAL, 3, 100);
+        live_tick(&mut app); // idle: the release latch arms
+        app.item_time = 2.0 * ONE_TICK_SECS; // residual from a prior item
+        app.mine_down = true;
+        live_tick(&mut app); // head: 2 -> 1; start: swing 29, no grant
+        assert_eq!(
+            app.player.as_ref().unwrap().life_max_base, 100,
+            "grant deferred while itemTime > 0"
+        );
+        assert_eq!(app.inventory[app.selected].count, 3, "nothing consumed yet");
+        assert_eq!(ticks_of(app.item_time), 1, "residual left after the head -1");
+        assert_eq!(ticks_of(app.swing), 29, "the swing still started");
+        app.mine_down = false;
+        live_tick(&mut app); // head: 1 -> 0; the per-tick arm grants
+        assert_eq!(
+            app.player.as_ref().unwrap().life_max_base, 120,
+            "granted at ItemTimeIsZero inside the swing"
+        );
+        assert_eq!(app.inventory[app.selected].count, 2);
+        // Fresh itemTime 0: the grant fires on the press tick itself.
+        let mut app = live_rig(LIFE_CRYSTAL, 3, 100);
+        live_tick(&mut app);
+        app.mine_down = true;
+        live_tick(&mut app);
+        assert_eq!(app.player.as_ref().unwrap().life_max_base, 120);
+        assert_eq!(app.inventory[app.selected].count, 2);
+    }
 }
 

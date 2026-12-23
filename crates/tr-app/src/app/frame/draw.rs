@@ -1482,6 +1482,12 @@ impl App {
             if self.menu.is_some() || self.front.is_some() {
                 self.lantern_sky.menu_clear();
                 self.event_skies.menu_clear();
+                // `AmbientSky.Draw` (`AmbientSky.cs:1405-1409`): on the
+                // single-player front end the sky clears `_entities` and
+                // deactivates (`gameMenu && netMode == 0`), so stale ambience
+                // entities never draw over the main-menu backdrop (c0143).
+                self.ambience
+                    .menu_clear(matches!(self.net, crate::app::NetRole::Off));
             }
 
             {
@@ -1666,6 +1672,18 @@ impl App {
                         self.bg_delay = 1000;
                     }
                     // `info.isInGameMenuOrIsServer` (`Main.cs:63677`).
+                    let menu_or_server = menu.is_some()
+                        || (front.is_some() && !keyboard_overlay)
+                        || matches!(self.net, crate::app::NetRole::Host(_));
+                    if menu_or_server {
+                        self.bg_delay = 1000;
+                    }
+                    // `info.isInGameMenuOrIsServer` (`Main.cs:63677`); the remix
+                    // flatten gate (`:65618`) reads the bare `Main.gameMenu`.
+                    let blood_moon_monolith_shader = self
+                        .player
+                        .as_ref()
+                        .is_some_and(|p| p.blood_moon_monolith_shader);
                     let mut back_inputs = tr_core::sky_color::inputs_from(
                         world,
                         &self.scene_metrics,
@@ -1679,6 +1697,8 @@ impl App {
                         is_day,
                         not_retro,
                         menu_or_server,
+                        game_menu,
+                        blood_moon_monolith_shader,
                     );
                     tr_core::sky_color::apply_menu_server_corruption(
                         &mut back_inputs,
@@ -3823,7 +3843,10 @@ impl App {
                         // SceneState ramp — 1 skips the underground backdrop
                         // + the natural stars, >0 dims them.
                         scene_state.shimmer_alpha,
-                        &self.ambience.entities,
+                        // `SkyManager.DrawDepthRange` (`SkyManager.cs:62-68`)
+                        // walks only the active skies; an inactive Ambience
+                        // sky contributes no entities (c0143).
+                        self.ambience.draw_entities(),
                         lookups,
                         // W4-f39: the SlimeSky draws only while active
                         // (the SkyManager's active list).
@@ -7182,6 +7205,7 @@ impl App {
                                     // by draw time.
                                     left_press: self.mine_down && self.capture_left_release,
                                     inventory_open: self.inventory_open,
+                                    ignore_mouse_interface: self.ignore_mouse_interface(),
                                     pulse: ui::UiPulse {
                                         text: self.mouse_text_color as f32 / 255.0,
                                         cursor_scale: self.cursor.scale(),
@@ -8157,6 +8181,15 @@ impl App {
                                 ..ui::UiPulse::default()
                             },
                             self.debug_loadouts_scroll_drag.is_some(),
+                            // `UISearchBar.IsWritingText` (`UISearchBar.cs:169-188`):
+                            // the in-world keyboard keeps the search box focused
+                            // between `OnStartTakingInput` and `OnEndTakingInput`
+                            // (`UIWrappedSearchBar.cs:200-212`).
+                            matches!(
+                                front.as_ref(),
+                                Some(crate::app::flow::FrontScreen::Keyboard(s))
+                                    if s.tail == crate::app::flow::KeyboardTail::DebugLoadoutSearch
+                            ),
                         );
                     }
                     // `Main.IssueReporterIndicator.Draw` (`Main.cs:51886`,

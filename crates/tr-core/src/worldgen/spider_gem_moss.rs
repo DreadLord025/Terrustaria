@@ -81,14 +81,14 @@
 //!   own flags (`World::seeds`, the `generate` publication of
 //!   `GenOptions::flags` — a classic world reads no flag and stays
 //!   byte-identical): the spider-cave attempt count (`WorldGen.cs:17378`),
-//!   the neon-moss x band (`:17503-17508`) and the neon-moss blob radius and
+//!   the neon-moss x band (`:17624-17630`) and the neon-moss blob radius and
 //!   length (`:9802-9805`). The tenth-anniversary arms are ported too: the
 //!   gem-cave ×1.5 (`:17435-17438`), the moss `num *= 2` (`:17483-17486`) and
 //!   its `Next(2)`/`randMoss(justNeon)` anchor draw (`:17496-17502`). Still
 //!   unported: the remix, not-the-bees and dont-starve arms (alternative C#
 //!   draw schedules, not mere multipliers) and the secret-seed `noSpiderCaves`
 //!   pair (`:269-291`, `:2618`). The classic 0.38-0.62 neon-moss centre re-roll
-//!   (`:17510-17516`) is now ported; the drunk arm skips it (the port's
+//!   (`:17631-17637`) is now ported; the drunk arm skips it (the port's
 //!   drunk path is a single draw, exactly the C#).
 //! - the moss pass's shimmer exclusion is ported: `gv.shimmer_position`
 //!   (published by `step_shimmer` before `step_moss`) and
@@ -220,22 +220,36 @@ fn has_real_wall(world: &World, x: i32, y: i32) -> bool {
     t.wall != 0 && !BASELINE_WALLS.contains(&t.wall)
 }
 
+/// The live `Main.tileSolid[kind]` reading for the Spider/Gem/Moss passes: the
+/// boot `TILE_SOLID` table plus the pass-local overrides C# pokes before Spider
+/// Caves (`WorldGen.cs:17234-17237` sets 226/162/225/190 false and `:17473`
+/// sets 379 false; 162 restored `:17535` at the Spider Caves tail, 226 `:17828`,
+/// 379 `:17970`, 190 `:19608`, 225 `:18555`). `bubble_solid`: `false` inside
+/// the Spider Caves..Moss window (all five kinds read non-solid there), `true`
+/// outside it (stalac / webs / long-moss / runtime: the boot table stands).
+/// (Approximation: the shared flag keeps 162 in the set through Gem/Moss, where
+/// C# has it restored; the not-the-bees `tileSolid[225] = true` arm
+/// `:17495-17498` is not modelled.)
+fn tile_kind_solid(kind: u16, bubble_solid: bool) -> bool {
+    TILE_SOLID.has(kind) && (bubble_solid || !matches!(kind, 162 | 190 | 225 | 226 | 379))
+}
+
 /// `WorldGen.SolidTile` (`WorldGen.cs:70872-70893`) — a null tile reads solid;
 /// an out-of-range tile reads false (the C#'s `catch`). `bubble_solid` models
-/// the `Main.tileSolid[379]` window: false from Spider Caves (`:17473`) until
-/// `:17970`, so the bubble tile is not solid for the pocket search and the
-/// cave-decor spreads, but is solid again for Stalac/Webs/LongMoss.
+/// the pass-local `Main.tileSolid` window: false from Spider Caves (`:17473`)
+/// until `:17970`, so the bubble tile (and the 162/190/225/226 temple/spider
+/// window kinds) is not solid for the pocket search and the cave-decor spreads,
+/// but is solid again for Stalac/Webs/LongMoss.
 fn solid_tile(world: &World, x: i32, y: i32, bubble_solid: bool) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
     };
     t.active()
-        && TILE_SOLID.has(t.kind)
+        && tile_kind_solid(t.kind, bubble_solid)
         && !TILE_SOLID_TOP.has(t.kind)
         && !t.half_brick()
         && t.slope() == 0
         && (t.flags & crate::tile::FLAG_INACTIVE) == 0
-        && (bubble_solid || t.kind != 379)
 }
 
 /// `WorldGen.SolidTile2` (`WorldGen.cs:71253-71270`) — the pile-seat solidity:
@@ -249,12 +263,11 @@ fn solid_tile2(world: &World, x: i32, y: i32, bubble_solid: bool) -> bool {
         return false;
     };
     t.active()
-        && TILE_SOLID.has(t.kind)
+        && tile_kind_solid(t.kind, bubble_solid)
         && ((crate::tiledata::SET_PLATFORMS.has(t.kind) && (t.half_brick() || t.top_slope()))
             || t.slope() == 0)
         && !t.half_brick()
         && (t.flags & crate::tile::FLAG_INACTIVE) == 0
-        && (bubble_solid || t.kind != 379)
 }
 
 // --- the pocket measure ------------------------------------------------------
@@ -601,8 +614,10 @@ pub(crate) fn place_tight(
 // `destroyObject = true` flag (`:39463`/`:39501`/`:39551`) — the guarded
 // `Check*` re-entries early-return, so the port's `edit::remove_tile` (the
 // generation strip, no cascade) is the faithful stand-in. The C# `KillTile`
-// keeps `tile.type` (`:63885-63890` clears active/frames/paint only), so the
-// pair's type comparisons read the ORIGINAL kind, captured before the kills.
+// zeroes `tile.type` (`:64546`), so the pair's type comparisons read the LIVE
+// anchor kind of `Main.tile[x, j]`: when `j` itself was killed first (the top
+// cell of a pair, `num == j`) the anchor's type is 0 and the second comparison
+// fails, leaving the other cell alive — exactly like the C#.
 
 /// `WorldGen.InvalidTileForPilesOrSpeleothems` (`WorldGen.cs:39414-39430`):
 /// an active boulder (`TileID.Sets.Boulders`, `TileID.cs:504`) under the
@@ -729,11 +744,18 @@ fn update_stalagtite_style(world: &mut World, rng: &mut impl super::chest_stock:
     true
 }
 
+/// `Main.tile[x, j].type` read live at each `CheckStalactite` kill test
+/// (`WorldGen.cs:39464`, `:39502`, `:39552`, `:39600`): `KillTile` resets the
+/// killed cell's type to 0 (`:64546`), so an anchor cell killed first reads 0.
+fn live_anchor_kind(world: &World, x: i32, j: i32) -> u16 {
+    world.tile(x, j).map_or(0, |t| t.kind)
+}
+
 /// `WorldGen.CheckStalactite` (`WorldGen.cs:39431-39610`): the four frameY
 /// arms' support validation. A failed check kills the object's cells whose
 /// kind still matches the original (`destroyObject` kills — no cascade).
 ///
-/// The worldgen caller (`PlaceTight`'s tail, `:38320-38323`) passes the pass's
+/// The worldgen caller (`PlaceTight`'s tail, `:38754-38758`) passes the pass's
 /// `Main.tileSolid[379]` window through [`check_stalactite_with`]; this wrapper
 /// is the runtime `edit::kill` entry point, where 379 is solid (boot table).
 pub(crate) fn check_stalactite(world: &mut World, rng: &mut impl super::chest_stock::WorldGenRand, x: i32, j: i32) {
@@ -750,9 +772,9 @@ fn check_stalactite_with(
     let Some(tile) = world.tile(x, j) else {
         return;
     };
-    // The C# `KillTile` keeps `tile.type`, so the live `Main.tile[x, j].type`
-    // comparisons read the original kind even after the first kill.
-    let orig_kind = tile.kind;
+    // `KillTile` sets `tile.type = 0` (`WorldGen.cs:64546`), so each
+    // `Main.tile[x, num].type == Main.tile[x, j].type` test reads the LIVE
+    // anchor kind, not a cached original — see [`live_anchor_kind`].
     let mut num = j;
     if tile.frame_y == 72 {
         // The small hanging sac (`:39003-39036`).
@@ -760,7 +782,7 @@ fn check_stalactite_with(
         if !flag && !update_stalagtite_style(world, rng, x, num) {
             flag = true;
         }
-        if flag && world.tile(x, num).is_some_and(|t| t.kind == orig_kind) {
+        if flag && world.tile(x, num).is_some_and(|t| t.kind == live_anchor_kind(world, x, j)) {
             let _ = crate::edit::remove_tile(world, x, num);
         }
         return;
@@ -774,7 +796,7 @@ fn check_stalactite_with(
         if !flag && !update_stalagtite_style(world, rng, x, num) {
             flag = true;
         }
-        if flag && world.tile(x, num).is_some_and(|t| t.kind == orig_kind) {
+        if flag && world.tile(x, num).is_some_and(|t| t.kind == live_anchor_kind(world, x, j)) {
             let _ = crate::edit::remove_tile(world, x, num);
         }
         return;
@@ -803,10 +825,13 @@ fn check_stalactite_with(
             flag = true;
         }
         if flag {
-            if world.tile(x, num).is_some_and(|t| t.kind == orig_kind) {
+            if world.tile(x, num).is_some_and(|t| t.kind == live_anchor_kind(world, x, j)) {
                 let _ = crate::edit::remove_tile(world, x, num);
             }
-            if world.tile(x, num + 1).is_some_and(|t| t.kind == orig_kind) {
+            if world
+                .tile(x, num + 1)
+                .is_some_and(|t| t.kind == live_anchor_kind(world, x, j))
+            {
                 let _ = crate::edit::remove_tile(world, x, num + 1);
             }
         }
@@ -832,10 +857,13 @@ fn check_stalactite_with(
         flag = true;
     }
     if flag {
-        if world.tile(x, num).is_some_and(|t| t.kind == orig_kind) {
+        if world.tile(x, num).is_some_and(|t| t.kind == live_anchor_kind(world, x, j)) {
             let _ = crate::edit::remove_tile(world, x, num);
         }
-        if world.tile(x, num + 1).is_some_and(|t| t.kind == orig_kind) {
+        if world
+            .tile(x, num + 1)
+            .is_some_and(|t| t.kind == live_anchor_kind(world, x, j))
+        {
             let _ = crate::edit::remove_tile(world, x, num + 1);
         }
     }
@@ -1996,6 +2024,15 @@ pub(crate) fn pass_spider_caves(
     let max_tile_count = 3500;
     let (retries, attempts, min_count, max_count) = spider_chain(world);
     let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
+    // `WorldGen.cs:17495-17498` — `if (notTheBees) Main.tileSolid[225] = true;`
+    // (Hive 225 is otherwise non-solid from the UndergroundHouses tail,
+    // `:17236`, and stays so through Spider/Gem/Moss).
+    let not_the_bees = world
+        .seeds
+        .contains(crate::seeds::SeedFlags::NOT_THE_BEES);
+    if not_the_bees {
+        world.tile_solid_225 = true;
+    }
     for _ in 0..attempts {
         let mut tries = 0i32;
         let mut x = rng.range(200, world.width - 200);
@@ -2036,6 +2073,13 @@ pub(crate) fn pass_spider_caves(
             placed += 1;
         }
     }
+    // `WorldGen.cs:17531-17535` — restore Hive 225 non-solid (only under
+    // `notTheBees`; otherwise it was already false) and set BreakableIce 162
+    // solid for Gem Caves / Moss.
+    if not_the_bees {
+        world.tile_solid_225 = false;
+    }
+    world.tile_solid_162 = true;
     // `:17536-17538` — the `ILied` tail dispatch (W4-g41): a
     // `manySpiderCaves` world converts the evil/hive/jungle walls to spider
     // walls instead of losing the caves. The sweep itself is
@@ -3286,7 +3330,7 @@ mod tests {
         );
     }
 
-    /// M5-SEED-1: `WorldGen.cs:17503-17508` — the for-the-worthy neon-moss
+    /// M5-SEED-1: `WorldGen.cs:17624-17630` — the for-the-worthy neon-moss
     /// anchor is re-rolled out of the 0.42-0.48 band, while the classic (and
     /// drunk) arm draws `num4` exactly once.
     #[test]
@@ -3306,7 +3350,7 @@ mod tests {
             // sweep would never sample the centre band.
             let mixed = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x4A11;
             // The classic (!drunk) arm re-rolls until out of 0.38-0.62
-            // (`:17510-17516`). A reference replay pins the exact schedule.
+            // (`:17631-17637`). A reference replay pins the exact schedule.
             let mut classic_ref = Rng(mixed);
             let mut drawn = classic_ref.range(100, width - 100);
             if (drawn as f64) > clo && (drawn as f64) < chi {

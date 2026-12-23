@@ -550,6 +550,15 @@ impl Rain {
         self.intensity = max_raining;
     }
 
+    /// Fresh-world install: `SecretSeed.DoRainsForAYear`'s `moreLightning`
+    /// arm pins `Main.cloudAlpha = 0.9f` after `ChangeRain(instant: true, 1f)`
+    /// set it to `maxRaining` (1.0) (`WorldGen.cs:1872-1873`). The plain arm
+    /// leaves `cloudAlpha == maxRaining`, so this only overrides when the
+    /// generated world carries a distinct value.
+    pub(crate) fn restore_cloud_alpha(&mut self, alpha: f32) {
+        self.intensity = alpha;
+    }
+
     /// A test hook (not a behaviour): sets `Main.raining` for the scene-scan
     /// tests without running the event machine (`Main.cs:66545`'s setter).
     #[cfg(test)]

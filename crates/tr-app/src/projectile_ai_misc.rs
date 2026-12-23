@@ -1487,12 +1487,12 @@ pub(crate) fn kill_tile_dust_amount_fail(kind: u16, frame_x: i16) -> i32 {
 /// 633 AshGrass -> `Next(6)` (`:67703`); 385 CrystalBlock -> `Next(68, 71)`
 /// (`:69753`); and the `Next(2)` type picks for 2/477 (`:69099`),
 /// 204/478 (`:69202`), 109/492 (`:69622`), 58/76/684 (`:69694`),
-/// 23/661 (`:69710`), 25 (`:69714`), 37 (`:69698`), 370 (`:67861`) and
-/// 641 (`:67833`). `WorldGen.genRand` is `Main.rand` (`WorldGen.cs:4445`),
+/// 23/661 (`:69710`), 25 (`:69714`), 37 (`:69698`), 370 (`:67861`),
+/// 641 (`:67833`) and the wood 30 `Next(3)` (`:68063`, p00519). `WorldGen.genRand` is `Main.rand` (`WorldGen.cs:4445`),
 /// so these land on the `UpdateProjectiles` stream. Every other type either
 /// fails the gate (583-589/634/637/638 are non-solid trees, 77 Hellforge is
 /// frame-important, 171 is not solid) or draws nothing here (160/155/156);
-/// the type-19 platform `Next(3)` at `:68063` is solid-top (gated out above).
+/// the type-19 platform (`:68029`) is solid-top (gated out above).
 pub(crate) fn kill_tile_make_tile_dust_draws(kind: u16, rng: &mut dyn DropRng) {
     match kind {
         633 => {
@@ -1500,6 +1500,9 @@ pub(crate) fn kill_tile_make_tile_dust_draws(kind: u16, rng: &mut dyn DropRng) {
         }
         385 => {
             let _ = rng.next_range(68, 71); // `:69753`
+        }
+        30 => {
+            let _ = rng.next_range(0, 3); // `:68063` (Main.rand.Next(3))
         }
         2 | 23 | 25 | 37 | 58 | 76 | 109 | 204 | 370 | 477 | 478 | 492 | 641 | 661 | 684 => {
             // 2/477 `:69099`, 204/478 `:69202`, 109/492 `:69622`,
@@ -1522,6 +1525,7 @@ pub(crate) fn kill_tile_make_tile_dust_replay(kind: u16, frame_x: i16, rng: &mut
             if rng.next_range(0, 6) != 0 { 237 } else { 36 } // `:67703`
         }
         385 => rng.next_range(68, 71), // `:69753`
+        30 => 68 + rng.next_range(0, 3), // `:68063` (Main.rand.Next(3))
         231 => {
             if rng.next_range(0, 3) == 0 { 26 } else { 153 } // `:69451`
         }

@@ -407,16 +407,73 @@ const VERSION_NUMBER: &str = "v1.4.6.2";
 /// `Main.DrawMenu`'s `num114` (`Main.cs:53258-53268`): `0` off the title
 /// screen, `32` on menuMode 0 after `DrawSocialMediaButtons` (`num114 += 32f`),
 /// and `0` in a drunk world (`!WorldGen.drunkWorldGen && menuMode == 0` gates
-/// the bump). The social-media strip itself (`Main.cs:53465-53474`, the 8
-/// `TitleLinkButton` icons) is not drawn — recorded as an accepted deviation
-/// in `docs/ANALYSIS.md` (AUDIT 4 c6563) — but the vanilla line position is
-/// kept (`Main.cs:53511` subtracts `upBump`). `WorldGen.drunkWorldGen`, which
+/// the strip and the bump). The strip itself is drawn by
+/// [`draw_social_media_buttons`]; the vanilla line position is kept
+/// (`Main.cs:53511` subtracts `upBump`). `WorldGen.drunkWorldGen`, which
 /// suppresses both, is the `Menu::drunk_world` gate in `draw`.
 fn version_up_bump(page: Page, drunk_world: bool) -> f32 {
     if page == Page::Main && !drunk_world {
         32.0
     } else {
         0.0
+    }
+}
+
+/// `LinkButtonsInitializer.Load` (`LinkButtonsInitializer.cs:13-21`): the title
+/// screen's eight social-media buttons — `(tooltip key, URL)` in sheet-column
+/// order of `Images/UI/TitleLinkButtons` (8x2 frames).
+const TITLE_LINKS: [(&str, &str); 8] = [
+    ("TitleLinks.Discord", "https://discord.gg/terraria"),
+    ("TitleLinks.Instagram", "https://www.instagram.com/terraria_logic/"),
+    ("TitleLinks.Reddit", "https://www.reddit.com/r/Terraria/"),
+    ("TitleLinks.Twitter", "https://twitter.com/Terraria_Logic"),
+    ("TitleLinks.Bluesky", "https://bsky.app/profile/terraria.org"),
+    ("TitleLinks.Forums", "https://forums.terraria.org/index.php"),
+    ("TitleLinks.Merch", "https://terraria.org/store"),
+    ("TitleLinks.Wiki", "https://terraria.wiki.gg/"),
+];
+
+/// `Main.DrawSocialMediaButtons` (`Main.cs:53465-53474`) with
+/// `TitleLinkButton.Draw` (`TitleLinkButton.cs:26-51`): the eight link icons
+/// centred on `(18 + 30*i, screenHeight - 26 - upBump)` (called with
+/// `upBump = 0`, `Main.cs:53261`). `LinkButtonsInitializer.cs:26-40` cuts each
+/// frame as `Frame(8, 2, i, row)` with `Width--`/`Height--`: row 0 is the idle
+/// frame, row 1 the hovered frame. The hover box is the idle frame's rect
+/// `anchor - size/2 .. anchor + size/2` with inclusive edges (`Utils.Between`,
+/// `Utils.cs:1798-1805`). The tooltip and click-to-open URL of
+/// `TitleLinkButton` are not wired in the legacy menu.
+fn draw_social_media_buttons(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    screen_y: f32,
+    mouse: Vec2,
+) {
+    let Some(sheet) = lookups.ui_title_link_buttons.as_ref() else {
+        return;
+    };
+    let fw = sheet.width / 8;
+    let fh = sheet.height / 2;
+    if fw <= 1 || fh <= 1 {
+        return;
+    }
+    let (w, h) = ((fw - 1) as f32, (fh - 1) as f32);
+    for (i, _) in TITLE_LINKS.iter().enumerate() {
+        let anchor = [18.0 + 30.0 * i as f32, screen_y - 26.0];
+        let (left, top) = (anchor[0] - w * 0.5, anchor[1] - h * 0.5);
+        let hovered = mouse.x >= left
+            && mouse.x <= left + w
+            && mouse.y >= top
+            && mouse.y <= top + h;
+        let row = if hovered { 1u32 } else { 0u32 };
+        let uv = assets::uv_rect(
+            sheet,
+            lookups.atlas_size,
+            (i as u32 * fw) as i32,
+            (row * fh) as i32,
+            fw - 1,
+            fh - 1,
+        );
+        r.push_ui_sprite([left, top], [w, h], uv, [1.0, 1.0, 1.0, 1.0]);
     }
 }
 
@@ -1260,11 +1317,14 @@ impl Menu {
         }
 
         // The input screens advance the blinker once per drawn frame
-        // (`this.textBlinkerCount++` … `>= 20` — `Main.cs:50869-50881` for 13,
-        // `:50924-50936` for 131, `:48678-48690` for 30, `:48554-48566` for
+        // (`this.textBlinkerCount++` … `>= 20` — `Main.cs:52192-52204` for 13,
+        // `:52303-52315` for 131, `:50023-50035` for 30, `:49900-49912` for
         // 31) and 13 wipes a leading space off the IP text
-        // (`:50818-50823`). The C# builds the row label FIRST and advances
-        // afterwards, so the tick runs below, after `items()`.
+        // (`:52139-52144`, inside `input_frame`). Modes 131/30/31 tick BEFORE
+        // the input row label is built (`:52316-52325`, `:50036-50053`,
+        // `:49913-49930`); only mode 13 builds the label first
+        // (`:52124-52135`) and ticks afterwards, so `JoinIp` ticks after
+        // `items()` below.
 
         // menuMode 3000 (`Main.cs:51058-51070`): `DrawMenu` only draws the
         // Back row here; the credits themselves are the `CreditsRoll`
@@ -1328,32 +1388,29 @@ impl Menu {
         // drawn frame, gated on `dayTime && !WorldGen.remixWorldGen`.
         self.step_logo_crossfade();
 
+        // Modes 131/30/31 tick the blinker BEFORE the row label is built
+        // (`Main.cs:52303-52325`, `:50023-50053`, `:49900-49930`); mode 13
+        // builds the label first (`:52124-52135`) and advances afterwards
+        // (`:52192-52204`), so only `JoinIp` ticks after `items()`.
+        if matches!(self.page, Page::JoinPort | Page::HostPassword | Page::JoinPassword) {
+            self.input_frame();
+        }
         let items = self.items();
-        // After the label is built, one drawn frame advances the blinker and
-        // wipes a leading-space IP (`Main.cs:50818-50823`, `:50869-50881`).
-        if matches!(self.page, Page::JoinIp | Page::JoinPort | Page::HostPassword | Page::JoinPassword)
-        {
+        if self.page == Page::JoinIp {
             self.input_frame();
         }
         let layout = self.page.layout();
         let Some(font) = lookups.death_font.as_ref() else {
             return;
         };
-        let focus = self
+        // `Main.cs:52453`: `int num50 = focusMenu;` — this frame's rows are drawn
+        // with the PREVIOUS frame's focus for the gold tint (`:53099`) and the
+        // stored `menuItemScale` (`:53079`); `menuItemScale` is stepped only
+        // after the row loop's hit test (`:53228-53245`).
+        let focus_prev = self
             .hover
             .or(if self.focus_keyboard { Some(self.selected) } else { None })
             .filter(|i| items.get(*i).is_some_and(|item| !item.header));
-
-        // `menuItemScale`: +0.02 per frame toward 1.0 for the focused row, -0.02 back.
-        for (i, scale) in self.item_scale.iter_mut().enumerate() {
-            let target = if Some(i) == focus { 1.0 } else { 0.8 };
-            let step = 0.02 * (dt * 60.0).clamp(0.0, 3.0);
-            if *scale < target {
-                *scale = (*scale + step).min(target);
-            } else if *scale > target {
-                *scale = (*scale - step).max(target);
-            }
-        }
 
         // menuMode 26 (`Main.cs:52864-52963`) / 28 (`Main.cs:52964-53035`): the
         // value bars draw before the rows, like `DrawMenu`'s `flag2`/`flag3`
@@ -1411,7 +1468,7 @@ impl Menu {
             // reproduces the C# byte/int quantisation of `Main.cs:53075-53106`.
             let heading = item.header && !Self::is_array2_row(self.page, i);
             let (tint, shadow) =
-                menu_row_tint(self.backdrop_r, self.item_scale[i], heading, Some(i) == focus);
+                menu_row_tint(self.backdrop_r, self.item_scale[i], heading, Some(i) == focus_prev);
             // Four black passes at ±2 px, then the coloured pass.
             for (dx, dy) in [(-2.0, 0.0), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0)] {
                 push_font_text(
@@ -1433,6 +1490,36 @@ impl Menu {
         // focused immediately after a page change too (AUDIT 4 c6536).
         self.refresh_hover_from_mouse();
 
+        // `Main.cs:53228-53245`: the `menuItemScale` easing runs AFTER the row
+        // loop on the fresh hit-tested `focusMenu`. Focused rows gain a fixed
+        // 0.02f per drawn frame up to 1.0; unfocused rows lose 0.02f while
+        // `(double)menuItemScale > 0.8` — `(double)0.8f` is 0.8000000119, so
+        // the first unfocused frame lands at ~0.78f (no 0.80 floor clamp).
+        let focus = self
+            .hover
+            .or(if self.focus_keyboard { Some(self.selected) } else { None })
+            .filter(|i| items.get(*i).is_some_and(|item| !item.header));
+        for (i, scale) in self.item_scale.iter_mut().enumerate() {
+            if Some(i) == focus {
+                if *scale < 1.0 {
+                    *scale += 0.02;
+                }
+                if *scale > 1.0 {
+                    *scale = 1.0;
+                }
+            } else if f64::from(*scale) > 0.8 {
+                *scale -= 0.02;
+            }
+        }
+
+        // `Main.cs:53258-53262`: `if (!WorldGen.drunkWorldGen && menuMode == 0)
+        // { DrawSocialMediaButtons(color, num114); num114 += 32f; }` — the
+        // strip sits at `screenHeight - 26` (`upBump = 0`), the 32 px bump
+        // goes to the version line below (`version_up_bump`).
+        if self.page == Page::Main && !self.drunk_world {
+            draw_social_media_buttons(r, lookups, screen.y, self.mouse);
+        }
+
         // `Main.DrawVersionNumber` (`Main.cs:53476-53513`): five passes at
         // `color.A * 0.3f` (255 → truncated 76, `:53492`) — the four ±2 px
         // black shadow passes (`:53495-53510`) and the colour pass that starts
@@ -1447,8 +1534,8 @@ impl Menu {
         if let Some(ui) = lookups.ui_font.as_ref().filter(|_| !self.drunk_world) {
             let text = VERSION_NUMBER;
             let h = ui.line_spacing;
-            // The social-media strip itself is unported, but the vanilla line
-            // position keeps `upBump = 32` on `Page::Main`.
+            // `num114` is 32 on `Page::Main` after the social strip above
+            // (`version_up_bump`), so the line sits above it.
             let (x, y) = (
                 10.0,
                 screen.y - h - 2.0 - version_up_bump(self.page, self.drunk_world),
@@ -1610,11 +1697,11 @@ impl Menu {
         }
     }
 
-    /// One drawn frame of the input screens (`Main.cs:50869-50881` for 13,
-    /// `:50924-50936` for 131, `:48678-48690` for 30, `:48554-48566` for 31):
+    /// One drawn frame of the input screens (`Main.cs:52192-52204` for 13,
+    /// `:52303-52315` for 131, `:50023-50035` for 30, `:49900-49912` for 31):
     /// the blinker counts up and toggles `textBlinkerState` every 20th frame,
     /// and the mode-13 branch wipes an IP that starts with a space
-    /// (`:50818-50823` — `Substring(0, 1) == " "` resets `getIP`).
+    /// (`:52139-52144` — `Substring(0, 1) == " "` resets `getIP`).
     fn input_frame(&mut self) {
         self.blink_timer += 1;
         if self.blink_timer >= 20 {

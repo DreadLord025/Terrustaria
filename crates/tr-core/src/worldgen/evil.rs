@@ -3288,12 +3288,12 @@ mod tests {
                 );
                 assert_eq!(got, want, "seed {seed}: crimson band");
                 assert_eq!(rng.0, want_state, "seed {seed}: final stream state");
-                assert!(
-                    got.1 >= 400,
-                    "seed {seed}: the crimson dungeon-side clamp ({})",
-                    got.1
-                );
                 if dungeon_side_left {
+                    assert!(
+                        got.1 >= 400,
+                        "seed {seed}: the crimson dungeon-side-left clamp ({})",
+                        got.1
+                    );
                     let (unclamped, _, _) = shrinking_band_transcription(
                         seed,
                         1800,
@@ -3307,6 +3307,12 @@ mod tests {
                     if unclamped.1 < 400 {
                         clamped += 1;
                     }
+                } else {
+                    assert!(
+                        got.1 <= 1800 - 400,
+                        "seed {seed}: the crimson dungeon-side-right clamp ({})",
+                        got.1
+                    );
                 }
             }
         }
@@ -4220,6 +4226,48 @@ mod tests {
         }
         // The final stream state pins the draw count.
         assert_eq!(impl_rng.0, rep.0, "the final stream state");
+        // The noSurface secret seed (`WorldGen.cs:76153`): the sideways
+        // rock-layer cutoff is suppressed (`!SecretSeed.noSurface.Enabled`),
+        // so a side walker past the rock layer keeps carving. A low rock
+        // layer makes the cutoff fire on the plain world and be skipped on
+        // the noSurface one.
+        let (mut wa2, surface2, _r2) = flat_world(60, 200, 300);
+        wa2.micro_seeds = MicroSeedFlags::from_sum(MicroSeedFlags::NO_SURFACE);
+        let mut wb2 = wa2.clone();
+        let mut impl_rng2 = Rng(seed);
+        chasm_runner(
+            &mut wa2,
+            &mut impl_rng2,
+            100,
+            58,
+            60,
+            true,
+            surface2,
+            80.0,
+            TILE_EBONSTONE,
+            WALL_EBONSTONE,
+        );
+        let mut rep2 = Rng(seed);
+        ledger_chasm_runner(&mut wb2, &mut rep2, 100, 58, 60, true, surface2, 80.0);
+        for (idx, (a, b)) in wa2.tiles.iter().zip(&wb2.tiles).enumerate() {
+            assert_eq!(
+                (a.kind, a.wall, a.flags),
+                (b.kind, b.wall, b.flags),
+                "noSurface tile mismatch at ({},{})",
+                idx as i32 % 200,
+                idx as i32 / 200
+            );
+        }
+        assert_eq!(impl_rng2.0, rep2.0, "the noSurface final stream state");
+        // The gate is live: without the micro seed the same low rock layer
+        // cuts the sideways walker at the rock layer (fewer draws).
+        let (mut wc, _sc, _rc) = flat_world(60, 200, 300);
+        let mut rc = Rng(seed);
+        ledger_chasm_runner(&mut wc, &mut rc, 100, 58, 60, true, surface2, 80.0);
+        assert_ne!(
+            impl_rng2.0, rc.0,
+            "the noSurface sideways gate changed the draw stream"
+        );
     }
 
     /// DW-4.3: the corruption-pass composition ledger — the biome loop's

@@ -2783,9 +2783,9 @@ pub(crate) fn frame_track_hammer(world: &mut World, i: i32, j: i32) -> bool {
 /// (`WorldGen.cs:86803`, `TileFrameImportant` case 314, reached from
 /// `PlaceTile`'s `SquareTileFrame` tail `:60858` and the fail-kill wake
 /// `:64364`): refit the front to the neighbourhood, preferring a through
-/// connection. The C# bool is unused at the call site; `HandleRopeEndFraming`
-/// (`:86804`) is the rope-framing seam (unported — the rope draw module reads
-/// the frames live).
+/// connection. The C# bool is unused at the call site; the matching
+/// `HandleRopeEndFraming` (`:86804`) tail runs in [`refit_tracks_around`]
+/// through `tr_core::worldgen::pipeline::track_handle_rope_end_framing`.
 pub(crate) fn frame_track_place(world: &mut World, i: i32, j: i32) {
     let _ = frame_track(world, i, j, false, false);
 }
@@ -2799,9 +2799,14 @@ pub(crate) fn frame_track_place(world: &mut World, i: i32, j: i32) {
 /// carries the 314 arm (the `SQUARE_FRAME_ORDER` row-major walk, self last
 /// of its row — the refit is order-independent per cell: each reads the
 /// neighbours' KINDS only, `GetNearbyTilesSetLookupIndex` `:1185-1213`).
-/// `HandleRopeEndFraming` (`:86804`) is the rope-framing half — unported
-/// (the rope draw module reads the frames live).
-pub(crate) fn refit_tracks_around(world: &mut World, x: i32, y: i32) {
+/// Each active track also runs the case-314 `HandleRopeEndFraming(i, j)`
+/// tail (`:86804`) so the rope ends above/below the track are re-framed.
+pub(crate) fn refit_tracks_around(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    rng: &mut tr_core::UnifiedRandom,
+) {
     for (dx, dy) in [
         (-1, -1), (-1, 0), (-1, 1),
         (0, -1), (0, 0), (0, 1),
@@ -2814,6 +2819,7 @@ pub(crate) fn refit_tracks_around(world: &mut World, x: i32, y: i32) {
         }
         if world.tile(cx, cy).is_some_and(|t| t.active() && t.kind == 314) {
             frame_track_place(world, cx, cy);
+            tr_core::worldgen::pipeline::track_handle_rope_end_framing(world, cx, cy, rng);
         }
     }
 }
@@ -2821,15 +2827,11 @@ pub(crate) fn refit_tracks_around(world: &mut World, x: i32, y: i32) {
 /// `Minecart.GetTrackItem` (`Minecart.cs:1525-1534`): the item a track piece
 /// drops when broken — `_trackType[frameX]` 0 → 2340 (Minecart Track),
 /// 1 → 2492 (Pressure Track), 2 → 2739 (Booster Track), else 0. The C#
-/// indexes `frameX` UNGUARDED (a −1 front throws); the port's out-of-range
-/// read returns 0 (the drop-nothing arm — a −1 front only exists between
-/// `PlaceTrack` and its refit, never at break time).
+/// indexes `frameX` UNGUARDED, so a −1 front (or >= 36) throws
+/// `IndexOutOfRangeException` before the switch; the port indexes the 36-row
+/// table the same way (panics out of range, matching C#).
 pub(crate) fn track_item(frame_x: i16) -> u16 {
-    let f = i32::from(frame_x);
-    if f < 0 || f as usize >= TRACK_FRAMES.len() {
-        return 0;
-    }
-    match TRACK_FRAMES[f as usize].track_type {
+    match TRACK_FRAMES[i32::from(frame_x) as usize].track_type {
         0 => 2340,
         1 => 2492,
         2 => 2739,
@@ -3178,7 +3180,8 @@ mod tests {
     /// (`Minecart.cs:1525-1534`): the break drop follows the FRONT frame's
     /// type — the straight/bumper family (0/1/3/15/25) → 2340, the pressure
     /// frames (20-23) → 2492, the boosters (30-35) → 2739; an unframed −1
-    /// front drops nothing (the port's guarded read; the C# would throw).
+    /// front indexes `_trackType[-1]` in C# and throws
+    /// `IndexOutOfRangeException` (the port panics the same way).
     #[test]
     fn dw_e20_get_track_item_maps_the_front_type_to_the_three_items() {
         for f in [0i16, 1, 3, 15, 25] {
@@ -3190,6 +3193,15 @@ mod tests {
         for f in 30i16..=35 {
             assert_eq!(track_item(f), 2739, "frame {f}");
         }
+    }
+
+    /// c6786/c6788/c6789 — `GetTrackItem` indexes `_trackType[frameX]`
+    /// UNGUARDED (`Minecart.cs:1527`): a −1 (or >= 36) front throws
+    /// `IndexOutOfRangeException` in C# before the switch; the port panics on
+    /// the out-of-range table index too.
+    #[test]
+    #[should_panic(expected = "index out of bounds")]
+    fn c6786_get_track_item_with_an_unframed_front_panics_like_csharp() {
         assert_eq!(track_item(-1), 0);
     }
 
@@ -3210,7 +3222,8 @@ mod tests {
         place_track(&mut w, 12, 10, 1, -1); // outer support, outside the walk
         // The placed piece: PlaceTrack's style-0 write (front −1, back −1).
         place_track(&mut w, 10, 10, -1, -1);
-        refit_tracks_around(&mut w, 10, 10);
+        let mut rng = tr_core::UnifiedRandom::new(0);
+        refit_tracks_around(&mut w, 10, 10, &mut rng);
         assert_eq!(w.tile(10, 10).unwrap().frame_x, 1, "the −1 front took the straight");
         assert_eq!(w.tile(9, 10).unwrap().frame_x, 1, "the left neighbour re-fit through");
         assert_eq!(w.tile(11, 10).unwrap().frame_x, 1, "the right straight keeps");
@@ -3219,7 +3232,8 @@ mod tests {
         // A lone placed piece (no neighbours) refits to the isolated frame 0.
         let mut w = track_world();
         place_track(&mut w, 20, 20, -1, -1);
-        refit_tracks_around(&mut w, 20, 20);
+        let mut rng = tr_core::UnifiedRandom::new(0);
+        refit_tracks_around(&mut w, 20, 20, &mut rng);
         assert_eq!(w.tile(20, 20).unwrap().frame_x, 0);
         assert_eq!(w.tile(20, 20).unwrap().frame_y, -1);
     }

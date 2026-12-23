@@ -378,15 +378,16 @@ pub fn ai_022_arm(
         let (vx30, vy30) = (npc.x + w * 0.5, npc.y + h * 0.5);
         let mut num304 = p6.x + (p6.width / 2) as f32 - vx30;
         let mut num305 = p6.y + (p6.height / 2) as f32 - vy30;
-        let num306 = num303 / (num304 * num304 + num305 * num305).sqrt();
+        let num306 = num303 / (((num304 * num304 + num305 * num305) as f64).sqrt() as f32);
         num304 *= num306;
         num305 *= num306;
         npc.facing = if num304 > 0.0 { 1 } else { -1 };
         npc.sprite_dir = npc.facing;
+        // `:25057`/`:25061` — `(float)Math.Atan2(double,double)`: widen then narrow.
         npc.rotation = if npc.facing < 0 {
-            (-num305).atan2(-num304)
+            (-(num305 as f64)).atan2(-(num304 as f64)) as f32
         } else {
-            num305.atan2(num304)
+            (num305 as f64).atan2(num304 as f64) as f32
         };
         if npc.ai[3] == 16.0 {
             fx.shots.push(HostileShotAi {
@@ -692,35 +693,13 @@ mod tests {
             assert_eq!((r.width as f32, r.height as f32), (w, h), "{} box", r.ty);
             assert_eq!(r.damage, k.contact_damage(), "{} damage", r.ty);
             assert_eq!(r.life_max, k.max_hp(), "{} lifeMax", r.ty);
-            // `Npc::base_defense`/`knock_back_resist`/`value` still lack
-            // some of these `SetDefaults` rows (`npc.rs`'s `_ => 0`,
-            // `_ => 0.4`, `_ => 0.0` tails). Those cells are pinned to the
-            // C# row instead of read back (BLOCKED-CROSSFILE, the
-            // `npc_ai_style13.rs` AngryTrapper precedent):
-            //   * 169 IceElemental: defense 20 (`NPC.cs:11160`),
-            //     knockBackResist 0.6 (`:11163`), value 1500 (`:11165`);
-            //   * 182 FloatyGross: knockBackResist 0.7 (`:11370`),
-            //     value 500 (`:11369`).
-            match r.ty {
-                169 => assert_eq!(
-                    (r.defense, r.knock_back_resist, r.value),
-                    (20, 0.6, 1500.0),
-                    "169 row (`NPC.cs:11160`/`:11163`/`:11165`)"
-                ),
-                182 => {
-                    assert_eq!(r.defense, n.defense(), "182 defense");
-                    assert_eq!(
-                        (r.knock_back_resist, r.value),
-                        (0.7, 500.0),
-                        "182 row (`NPC.cs:11370`/`:11369`)"
-                    );
-                }
-                _ => {
-                    assert_eq!(r.defense, n.defense(), "{} defense", r.ty);
-                    assert_eq!(r.knock_back_resist, n.knock_back_resist(), "{} kb", r.ty);
-                    assert_eq!(r.value, n.value(), "{} value", r.ty);
-                }
-            }
+            // Every cell is read back from the live production tables (`npc.rs`
+            // now carries the 169/182 rows too: 169 defense 20 `NPC.cs:11160`,
+            // knockBackResist 0.6 `:11163`, value 1500 `:11165`; 182 defense 18
+            // `:11356`, value 500 `:11369`, knockBackResist 0.7 `:11370`).
+            assert_eq!(r.defense, n.defense(), "{} defense", r.ty);
+            assert_eq!(r.knock_back_resist, n.knock_back_resist(), "{} kb", r.ty);
+            assert_eq!(r.value, n.value(), "{} value", r.ty);
             let hit = format!("NPC_Hit_{}", r.hit_sound.1);
             assert_eq!(k.hit_sound(), Some(hit.as_str()), "{} HitSound", r.ty);
             let death = format!("NPC_Killed_{}", r.death_sound.1);

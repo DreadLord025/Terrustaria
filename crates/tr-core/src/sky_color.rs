@@ -77,10 +77,13 @@ pub struct BackColorInputs {
     /// Trippy.
     pub not_retro: bool,
     /// `info.isInGameMenuOrIsServer` = `gameMenu || netMode == 2`
-    /// (`Main.cs:63677`): gates the flat-35 night sky (`:65278-65283`) and is
-    /// the snapshot's stand-in for the `!gameMenu` half of the remix flatten
-    /// (`:65618`).
+    /// (`Main.cs:63677`): gates the flat-35 night sky (`:65278-65283`) and the
+    /// menu/server `EvilTileCount` overwrite (`:63642-63646`).
     pub in_game_menu_or_server: bool,
+    /// Bare `Main.gameMenu` (without the `netMode == 2` term): the remix
+    /// flatten (`Main.cs:65618`, `remixWorld && !gameMenu`) tests this, not
+    /// `isInGameMenuOrIsServer`.
+    pub game_menu: bool,
 }
 
 /// The live snapshot: [`BackColorInputs`] plus `Main.bloodMoon`'s raw value.
@@ -402,8 +405,10 @@ pub fn set_back_color<S: BackColorSource>(source: &S) -> BackColors {
     // C#: `if ((remixWorld && !gameMenu) || WorldGen.remixWorldGen)` — the
     // generation-time `remixWorldGen` term is already over by the frame loop
     // (`Main.remixWorld` only, see [`BackColorInputs::remix`]), so the gate is
-    // the `!gameMenu` half against the snapshot's `isInGameMenuOrIsServer`.
-    if i.remix && !i.in_game_menu_or_server {
+    // the `!gameMenu` half against the bare `Main.gameMenu` (`:63677`'s
+    // `isInGameMenuOrIsServer` also folds in `netMode == 2`, which must NOT
+    // suppress this flatten).
+    if i.remix && !i.game_menu {
         bg = [1, 1, 1];
     }
     if i.lightning > 0.0 {
@@ -516,8 +521,11 @@ pub fn apply_menu_server_corruption(inputs: &mut WorldBackColorInputs, bg_alpha_
 
 /// The `InfoToSetBackColor` snapshot from the live world/scene state
 /// (`Main.cs:63675-63685`). `time` is the caller's (quantised) clock.
-/// `blood_moon` is the composite `info.BloodMoonActive`; `main_blood_moon`
-/// keeps `Main.bloodMoon` for the Don't Starve floor (`DontStarveSeed.cs:45`).
+/// `blood_moon` is the composite `info.BloodMoonActive`
+/// (`Main.bloodMoon || SceneMetrics.BloodMoonMonolith ||
+/// LocalPlayer.bloodMoonMonolithShader`, `Main.cs:63683`; the player term is
+/// the `blood_moon_monolith_shader` argument); `main_blood_moon` keeps
+/// `Main.bloodMoon` for the Don't Starve floor (`DontStarveSeed.cs:45`).
 ///
 /// The menu/server `EvilTileCount` overwrite (`Main.cs:63642-63646`) reads
 /// `Main.bgAlphaFrontLayer[1]`, which is app-side: a caller holding it runs
@@ -536,6 +544,8 @@ pub fn inputs_from(
     day: bool,
     not_retro: bool,
     in_game_menu_or_server: bool,
+    game_menu: bool,
+    blood_moon_monolith_shader: bool,
 ) -> WorldBackColorInputs {
     WorldBackColorInputs {
         main_blood_moon: world.blood_moon,
@@ -545,9 +555,10 @@ pub fn inputs_from(
             moon_phase: world.moon_phase,
             // `Player.cs:14335-14356` (`ApplyShader` case 4054) /
             // `Player.cs:18568` (reset): `LocalPlayer.bloodMoonMonolithShader`
-            // (`Main.cs:63683`) has no port field yet, so only the two
-            // world-side terms are ORed here.
-            blood_moon: world.blood_moon || metrics.blood_moon_monolith,
+            // (`Main.cs:63683`), carried from the local player by the caller.
+            blood_moon: world.blood_moon
+                || metrics.blood_moon_monolith
+                || blood_moon_monolith_shader,
             eclipse: world.eclipse,
             eclipse_light,
             cloud_alpha,
@@ -562,6 +573,7 @@ pub fn inputs_from(
             dont_starve: world.seeds.contains(crate::seeds::SeedFlags::DONT_STARVE),
             not_retro,
             in_game_menu_or_server,
+            game_menu,
         },
     }
 }
@@ -594,6 +606,7 @@ mod tests {
             dont_starve: false,
             not_retro: true,
             in_game_menu_or_server: false,
+            game_menu: false,
         }
     }
 
@@ -869,12 +882,14 @@ mod tests {
     #[test]
     fn remix_flatten_is_skipped_in_the_game_menu() {
         // `Main.cs:65618-65623`: `(remixWorld && !gameMenu) || remixWorldGen`.
-        // On the title/front screen `gameMenu` is true
-        // (`isInGameMenuOrIsServer`, `:63677`), so the normal ramp stands;
-        // in-world the remix world flattens to (1,1,1).
+        // The gate is the bare `Main.gameMenu` (`:63677` isInGameMenuOrIsServer
+        // is `gameMenu || netMode == 2` and only keys the flat-35 night
+        // `:65278-65283`). On the title/front screen `gameMenu` is true, so
+        // the normal ramp stands; in-world the remix world flattens to (1,1,1).
         let mut i = base();
         i.remix = true;
         assert_eq!(set_back_color(&i).bg, [1, 1, 1]);
+        i.game_menu = true;
         i.in_game_menu_or_server = true;
         assert_eq!(set_back_color(&i).bg, [255, 255, 255]);
         // Front-screen night keeps the flat 35 (`:65278-65283`), not remix 1.
@@ -883,7 +898,13 @@ mod tests {
         assert_eq!(set_back_color(&i).bg, [35, 35, 35]);
         // In-world remix night still flattens (the override runs after the
         // moon-phase floor, `:65510-65623`).
+        i.game_menu = false;
         i.in_game_menu_or_server = false;
+        assert_eq!(set_back_color(&i).bg, [1, 1, 1]);
+        // A hosted remix world in-game (`netMode == 2`, `Main.gameMenu` false):
+        // `isInGameMenuOrIsServer` is true but the remix flatten still fires
+        // (`:65618` tests `!gameMenu` only).
+        i.in_game_menu_or_server = true;
         assert_eq!(set_back_color(&i).bg, [1, 1, 1]);
     }
 

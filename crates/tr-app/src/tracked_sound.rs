@@ -1,6 +1,6 @@
 //! The tracked-sound layer — `Terraria.Audio`'s `SoundPlayer` /
 //! `ActiveSound` / `SoundStyle` / `SoundPlayOverrides` (`SoundPlayer.cs:1-158`,
-//! `ActiveSound.cs:1-166`, `SoundStyle.cs:1-51`, `SoundPlayOverrides.cs`,
+//! `ActiveSound.cs:1-166`, `SoundStyle.cs:1-46`, `SoundPlayOverrides.cs`,
 //! S1-E-23). The pool is `ReLogic`'s `SlotVector<ActiveSound>(4096)`
 //! (`SoundPlayer.cs:9`, ported in `tr_core::slot`); every tracked sound lives
 //! in a versioned slot the callers hold as a `SlotId` (`SceneState.cs:32-34`'s
@@ -21,7 +21,7 @@
 //! `Sound.Pitch = Pitch` (`:136-138`) rides `rodio::Sink::set_speed`
 //! (`2^pitch`, the same playback-rate meaning as XNA's pitch): the
 //! creation buffer is already resampled by the style's rolled pitch
-//! (`audio.rs:5489-5494`), so the sink carries only the delta against
+//! (`audio.rs:6651-6655`), so the sink carries only the delta against
 //! that baked pitch. The headless seam (no sink) applies neither, and
 //! `SoundInstanceGarbageCollector` maps to nothing (rodio drops its
 //! finished sources).
@@ -42,19 +42,20 @@ pub enum SoundType {
     Music,
 }
 
-/// The `SoundStyle` stand-in for the tracked plays (`SoundStyle.cs:6-51`'s
+/// The `SoundStyle` stand-in for the tracked plays (`SoundStyle.cs:6-46`'s
 /// volume/pitch-variance/type + `LegacySoundStyle.cs`'s trackable identity:
 /// the cue family and its variations). The C# compares the `SoundStyle`
 /// reference itself (`SoundPlayer.cs:135`'s `value.Style == style`, `:151`);
 /// the port compares the whole copied style value — an equal cue plus every
 /// baked field (`variations`, `volume`, `pitch_variance`, type, cap) matches,
 /// so the sibling `= <base>.WithVolume(0.4f)` clones that share a cue but
-/// differ in volume stay distinct.
+/// differ in volume stay distinct. Deliberate deviation, recorded in
+/// docs/ANALYSIS.md (S1-E-23).
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrackedStyle {
     /// The trackable base asset name (`Sounds/Custom/<cue>.xnb`, the
     /// `LegacySoundPlayer.cs:257` path); the variation assets are
-    /// `<cue>_<n>` for `variations > 1` (`SoundID.cs:1201-1219`).
+    /// `<cue>_<n>` for `variations > 1` (`SoundID.cs:1210-1229`).
     pub cue: &'static str,
     /// `LegacySoundStyle.Variations` (`LegacySoundStyle.cs:14`).
     pub variations: u32,
@@ -147,10 +148,10 @@ pub struct ActiveSound {
     /// and the pan (`:145-150`).
     pub is_global: bool,
     /// `ActiveSound.Position` (`:13`) — live: the sizzle site re-points it
-    /// every update (`Player.cs:28599`).
+    /// every update (`Player.cs:28821-28833`).
     pub position: (f32, f32),
     /// `ActiveSound.Volume` (`:15`): the caller's override the per-frame
-    /// update multiplies in (`SceneState.cs:229-235`'s split).
+    /// update multiplies in (`SceneState.cs:258-280`'s split).
     pub volume: f32,
     /// `ActiveSound.Pitch` (`:17`): the instance pitch — seeded with the
     /// creation roll (`:83-84`'s `Pitch += Style.GetRandomPitch()`), then
@@ -176,7 +177,7 @@ pub struct ActiveSound {
     /// `DetermineIntendedVolume` rewrites `Sound.Pan` every `Update`,
     /// `:136-138`); this field keeps the creation value for the engine seam.
     pan: f32,
-    /// The pitch baked into the creation buffer's resample (`audio.rs:5489`
+    /// The pitch baked into the creation buffer's resample (`audio.rs:6651`
     /// re-steps the PCM by `2^pitch.clamp(-1, 1)` once). [`ActiveSound::update`]
     /// scales the sink's playback rate by the remaining ratio, so the
     /// effective pitch is always the absolute `self.pitch` — the C#
@@ -199,13 +200,13 @@ pub struct ActiveSound {
 
 /// XNA `SoundEffectInstance.Pitch` (octaves) as a playback-rate factor:
 /// `2^pitch`, clamped to XNA's `-1..1` range — the same clamp the creation
-/// resample applies (`audio.rs:5489`).
+/// resample applies (`audio.rs:6651`).
 fn pitch_rate(pitch: f32) -> f32 {
     2.0f32.powf(pitch.clamp(-1.0, 1.0))
 }
 
 /// The live `Sound.Pitch = Pitch` (`ActiveSound.cs:138`) sink rate. The
-/// creation buffer already carries `base_pitch` (`audio.rs:5489-5494`
+/// creation buffer already carries `base_pitch` (`audio.rs:6651-6655`
 /// resampled the PCM by `pitch_rate(base_pitch)`), so the sink scales by the
 /// ratio that makes the effective pitch the absolute `pitch`.
 fn pitch_sink_speed(pitch: f32, base_pitch: f32) -> f32 {
@@ -217,7 +218,7 @@ impl ActiveSound {
     /// (`:45-78`), plus the baked pan and the pre-built sink. The C#
     /// `Play`/`PlayLooped` end with a trailing `Update()` after the
     /// garbage-collector track (`:87-88`); that runs at this crate's engine
-    /// seam, after the sink is attached (`audio.rs:5168-5171`), not here.
+    /// seam, after the sink is attached (`audio.rs:6712-6719`), not here.
     pub(crate) fn new(
         style: TrackedStyle,
         position: (f32, f32),
@@ -302,6 +303,12 @@ impl ActiveSound {
     /// resample (`base_pitch`). `music_volume` is `Main.musicVolume` (the
     /// `SoundType.Music` arm's live slider, `:160-162`).
     pub fn update(&mut self, listener: &Listener, music_volume: f32) {
+        // `:129` — the whole body is guarded by `if (Sound != null)`: a
+        // headless/unsinked sound never evaluates the loop condition and
+        // never writes volume/pitch/pan.
+        if self.sound.is_none() {
+            return;
+        }
         if let Some(condition) = &self.condition {
             if !condition() {
                 self.stop();
@@ -532,7 +539,7 @@ impl SoundPlayer {
 mod tests {
     use super::*;
 
-    /// The blizzard outside loop's style (`SoundID.cs:1599`'s
+    /// The blizzard outside loop's style (`SoundID.cs:846`'s
     /// `CreateTrackable("blizzard_strong_loop", SoundType.Ambient)
     /// .WithVolume(0.5f)`).
     fn strong_style() -> TrackedStyle {
@@ -610,7 +617,7 @@ mod tests {
 
     #[test]
     fn the_blizzard_split_rides_the_volume_override() {
-        // `SceneState.cs:229-235`: the split lands on the ActiveSound.Volume
+        // `SceneState.cs:258-280`: the split lands on the ActiveSound.Volume
         // override and DetermineIntendedVolume multiplies the style's 0.5
         // and the ambient slider in (`ActiveSound.cs:151-158`).
         let mut player = SoundPlayer::default();
@@ -717,7 +724,7 @@ mod tests {
     }
 
     /// `ActiveSound.cs:83-84` + `:138` — the creation roll is already
-    /// resampled into the buffer by `audio.rs:5489-5494`; the creation
+    /// resampled into the buffer by `audio.rs:6651-6655`; the creation
     /// `Update()` therefore sets rate 1 (no double pitch), and a later
     /// absolute `Pitch = 0` write compensates the baked roll.
     #[test]

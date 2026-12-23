@@ -1516,21 +1516,32 @@ mod tests {
     }
 
     /// `NPC.cs:23478-23487` + `:82064-82123` — the request the bat queues is
-    /// resolved by the sim's post-tick drain: `transform_to_kind(159)` zeroes
-    /// `ai` and the drain then writes the `ai1` argument (`world_sim/npcs.rs`),
-    /// leaving the C# post-tick `ai = [0, 1, 0, 0]`.
+    /// resolved by the sim's real post-tick drain (`world_sim/npcs.rs`, the
+    /// `wants_transform` arm): the live `update_npcs` tick runs `bat_ai`
+    /// (queues `Some(159)` + `ai1 = 1.0`), the drain calls
+    /// `transform_to_kind(159)` (zeroes `ai`) and writes the `ai1` argument,
+    /// leaving `ai = [0, 1, 0, 0]` (C# `:23486` `Transform(159)` + `:23489`
+    /// `ai[1]++`; the `type == 158` second `++` at `:23492` is already false).
     #[test]
     fn w4_g8_s14_the_vampire_bat_drain_leaves_ai1_at_one() {
         let w = air();
-        let player = crate::player::Player::spawn(&w);
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = w;
+        let mut player = crate::player::Player::spawn(&app.world);
+        player.x = 1100.0;
+        player.y = 1000.0;
+        app.player = Some(player);
         let mut n = Npc::new(NpcKind::VampireBat, 1000.0, 1000.0, 1, 0.0);
         n.ai = [3.0, 7.0, 5.0, 2.0];
-        n.wants_transform_ai1 = 1.0; // the bat_ai write (`:23486`)
-        n.wants_transform = Some(159);
-        n.transform_to_kind(&w, &player, NpcKind::Vampire);
-        n.ai[1] = n.wants_transform_ai1; // the drain's post-Transform write
-        n.wants_transform_ai1 = 0.0;
-        assert_eq!(n.kind, NpcKind::Vampire);
+        app.npcs.push(n);
+        crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
+        let n = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::Vampire)
+            .expect("the bat's Transform(159) request drains into the Vampire");
+        assert!(n.wants_transform.is_none(), "the request drained");
+        assert_eq!(n.wants_transform_ai1, 0.0, "the ai1 argument consumed");
         assert_eq!(n.ai, [0.0, 1.0, 0.0, 0.0], "ai zeroed + the ai1 argument");
     }
 

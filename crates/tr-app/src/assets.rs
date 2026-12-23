@@ -2197,6 +2197,10 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "ColorBlip",
         "ColorSlider",
         "UI/Slider_Highlight",
+        // `Images/UI/TitleLinkButtons` (`Main.TitleLinks`,
+        // `LinkButtonsInitializer.cs:26`): the 8x2 title-screen social buttons
+        // (`Main.DrawSocialMediaButtons`, `Main.cs:53465-53474`).
+        "UI/TitleLinkButtons",
         // P6 front-end (`UICharacterListItem.cs:52-60`, `UIWorldListItem.cs:210-221`,
         // `UICharacter.cs:45`, `AWorldListItem.cs:199`, `UICharacterCreation.cs`,
         // `UIWorldCreation.cs`, `UIVirtualKeyboard.cs:171-172`). Includes
@@ -5216,6 +5220,10 @@ pub struct Lookups {
     /// `Images/UI/Slider_Highlight`: the hover overlay — `TextureAssets.ColorHighlight`
     /// (`AssetInitializer.cs:654`; NOT `Images/ColorHighlight`), 178x16.
     pub ui_slider_highlight: Option<tr_render::SheetRect>,
+    /// `Images/UI/TitleLinkButtons` (`Main.TitleLinks`,
+    /// `LinkButtonsInitializer.cs:13-40`): the 8x2 title-screen social-button
+    /// sheet of `Main.DrawSocialMediaButtons` (`Main.cs:53465-53474`).
+    pub ui_title_link_buttons: Option<tr_render::SheetRect>,
     // --- P6 front-end sheets (the character/world select + creation screens) ---
     /// P6 card buttons (`UICharacterListItem.cs:52-60`): Play,
     /// FavoriteActive, FavoriteInactive, Rename, Delete, 22x22 each. The
@@ -5843,6 +5851,7 @@ impl Lookups {
             ui_color_slider: atlas.sheet("ColorSlider").copied(),
             invasion_icons: INVASION_ICON_EXTRAS.map(|n| atlas.sheet(n).copied()),
             ui_slider_highlight: atlas.sheet("UI/Slider_Highlight").copied(),
+            ui_title_link_buttons: atlas.sheet("UI/TitleLinkButtons").copied(),
             // P6 card buttons (`UICharacterListItem.cs:52-60` — cloud sheets
             // loaded for completeness but unused: SocialAPI.Cloud is null, plan §J.2).
             // Index 5 = `UI/ButtonSeed` (`UIWorldListItem.cs:126-136`); see the

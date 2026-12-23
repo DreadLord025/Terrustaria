@@ -1162,7 +1162,6 @@ fn drain_forbidden_storm(app: &mut App) {
             app,
             crate::potions::FORBIDDEN_STORM_MANA,
             true,
-            false,
             crate::app::RngKey::UpdatePlayers,
         );
         if flag {
@@ -8005,9 +8004,11 @@ mod tests {
         update_player(&mut app, 1.0 / 60.0);
         let after = app.rngs.stream(RngKey::UpdatePlayers).clone();
         // C# `Player.cs:32022`: anchor = Center + (direction * 6, -14) for
-        // direction +1.
-        let ax = pcx + 6.0;
-        let ay = pcy - 14.0;
+        // direction +1; the ShieldRaise wiring runs after the tick's movement,
+        // so the post-tick centre is the pre-burst centre.
+        let (acx, acy) = app.player.as_ref().unwrap().center();
+        let ax = acx + 6.0;
+        let ay = acy - 14.0;
         // 1. The burst: exactly ten active type-45 dusts.
         let actual: Vec<usize> = (0..tr_core::particles::DUST_SENTINEL)
             .filter(|&i| {

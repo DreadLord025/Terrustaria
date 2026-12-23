@@ -1,9 +1,13 @@
 //! W4-g31 — TileDrawing pass 4: the DEFERRED BUCKET DRAINS. C#'s `Draw`
 //! classifies each cell and registers a special point instead of drawing it
 //! inline (the g30 switch, `TileDrawing.cs:534-723`); `PostDrawTiles(false)`
-//! (`:414-442`) then drains the eleven `TileCounterType` buckets in a fixed
+//! (`:419-447`) then drains the eleven `TileCounterType` buckets in a fixed
 //! order, each pass walking its own `_specialPositions[N]` list. This module
 //! ports the MISSING drain bodies + the per-bucket drivers.
+//!
+//! All bare `:N` line citations in this file refer to
+//! `decompiled/Terraria/GameContent/Drawing/TileDrawing.cs` (1.4.6.2)
+//! unless another file is named.
 //!
 //! The pass family: g28 (pass 1) owns the quality-light tier rebuild
 //! (`tr-render::quality_light`); g29 (pass 2) owns the `Draw` orchestration
@@ -33,21 +37,21 @@
 //!   `pylons.rs` passes at the tiles.rs wiring (they need the renderer).
 //!
 //! What is ported here (research/09 rows 10-12, the MISSING drains):
-//! * [`drain_multi_tile_vines`] — `DrawMultiTileVines` (`:8829-8888`) + the
+//! * [`drain_multi_tile_vines`] — `DrawMultiTileVines` (`:9016-9075`) + the
 //!   per-type size table, delegating to [`multi_tile_vines_in_wind`].
 //! * [`multi_tile_vines_in_wind`] — `DrawMultiTileVinesInWind`
-//!   (`:9238-9603`): the platform lift, the 34/126 + 42 style tables, the
+//!   (`:9434-9807`): the platform lift, the 34/126 + 42 style tables, the
 //!   per-cell wind transform, the 660 fairy-jar / 698 dead-cells-jar arms and
 //!   the shared-seed flame tail.
-//! * [`drain_multi_tile_grass`] — `DrawMultiTileGrass` (`:8738-8805`) + the
-//!   size table + [`climb_cat_tail`] (`:8807-8827`).
+//! * [`drain_multi_tile_grass`] — `DrawMultiTileGrass` (`:8925-8992`) + the
+//!   size table + [`climb_cat_tail`] (`:8994-9014`).
 //! * [`multi_tile_grass_in_wind`] — `DrawMultiTileGrassInWind`
-//!   (`:8916-9032`): the sunflower glow latch + the 493 golf-flag flip.
-//! * [`drain_grass`] — `DrawGrass` (`:8326-8381`).
+//!   (`:9107-9223`): the sunflower glow latch + the 493 golf-flag flip.
+//! * [`drain_grass`] — `DrawGrass` (`:8507-8563`).
 //! * [`drain_any_directional_grass`] — `DrawAnyDirectionalGrass`
-//!   (`:8383-8479`): the four-direction origin/position switch.
+//!   (`:8565-8662`): the four-direction origin/position switch.
 //! * [`drain_reverse_vines`] + [`rising_vine_strip`] — `DrawReverseVines`
-//!   (`:8903-8914`) / `DrawRisingVineStrip` (`:9134-9193`).
+//!   (`:9092-9105`) / `DrawRisingVineStrip` (`:9328-9389`).
 //! * The bucket-drain drivers for the already-ported sprite bodies (Trees /
 //!   Vines / Pylons / Trophies / VoidLenses): [`post_draw_drain_order`] walks
 //!   the registry points in C# order and hands each to a seam (the existing
@@ -65,11 +69,11 @@
 //!   [`post_draw_drain_order`] over the g30 registry instead of the inline
 //!   grass/vine/sunflower draws (`tiles.rs:671-751`, `838-851`).
 //! * The per-cell light seam binds to d56's `animated_tiles`
-//!   (`DrawAnimatedTile_AdjustForVisionChangers` `:8481-8552` +
-//!   `DrawTiles_GetLightOverride` `:6624-6686` + `DrawTiles_EmitParticles`).
+//!   (`DrawAnimatedTile_AdjustForVisionChangers` `:8664-8737` +
+//!   `DrawTiles_GetLightOverride` `:6747-6813` + `DrawTiles_EmitParticles`).
 //!
 //! Deviations (docs/ANALYSIS.md "The deferred bucket drains (W4-g31 pass 4)"):
-//! * The C# null-tile arm (`:8842`/`:8751` `tile != null`) has no port
+//! * The C# null-tile arm (`:9030`/`:8939` `tile != null`) has no port
 //!   counterpart (the tile array is dense) — an out-of-bounds point skips.
 //! * `GetTileDrawData`'s `Main.tileFrame[type]` animator row is fed 0 until
 //!   the S1-G-1f animator wiring binds it (the `vines.rs` convention).
@@ -78,7 +82,7 @@
 //! * Particle/dust emission is the d60 lane: the drains CONSUME the `_rand`
 //!   rolls in C# order (the stream-order rule) and record the per-cell
 //!   `Next(4)==0` flag, but spawn no dust; the light seam owns the emission.
-//! * `IsVisible` (`:1411-1432`) is re-ported here (the `pylons.rs` copy is
+//! * `IsVisible` (`:1431-1452`) is re-ported here (the `pylons.rs` copy is
 //!   private); the family merge keep-ones one.
 
 #![allow(dead_code)] // UNWIRED — see the module doc; wiring is the pass-family merge step.
@@ -130,10 +134,10 @@ impl DrainBuckets {
 // ---------------------------------------------------------------------------
 
 /// The per-cell light chain every drain runs after `GetTileDrawData`:
-/// `Lighting.GetColor` (`:8347`/`:8404`/`:8975`/`:9486`) →
-/// `DrawAnimatedTile_AdjustForVisionChangers` (`:8481-8552`) →
-/// `DrawTiles_GetLightOverride` (`:6624-6686`) → the gated
-/// `DrawTiles_EmitParticles` (`:8350-8353`). d56 ports the byte maths into
+/// `Lighting.GetColor` (`:8528`/`:8586`/`:9166`/`:9685`) →
+/// `DrawAnimatedTile_AdjustForVisionChangers` (`:8664-8737`) →
+/// `DrawTiles_GetLightOverride` (`:6747-6813`) → the gated
+/// `DrawTiles_EmitParticles` (`:8531-8534`). d56 ports the byte maths into
 /// `tr-render::animated_tiles` (`vision_changer_light` → `light_override`);
 /// the drains seam it because d56 is not on main yet (the d-lane merge
 /// binds it; gated dust emission is d60). `can_do_dust` is the per-cell
@@ -152,8 +156,8 @@ pub(crate) trait DrainCellLight {
         can_do_dust: bool,
     ) -> [f32; 3];
 
-    /// `Main.mouseTextColor` (`Main.cs:1683`, oscillating 190..=255,
-    /// `:18216-18223`): the pulse that colours the 656/701 wind-grass glow
+    /// `Main.mouseTextColor` (`Main.cs:1784`, oscillating 190..=255,
+    /// `:18496-18503`): the pulse that colours the 656/701 wind-grass glow
     /// (`TileDrawing.cs:6068`). It rides this seam because the drains carry no
     /// global state; the witness default is the brightest pulse (255), and
     /// the pixel binder passes `App.mouse_text_color`.
@@ -200,14 +204,14 @@ impl DrainCellLight for PlainLight {
 }
 
 // ---------------------------------------------------------------------------
-// IsVisible — TileDrawing.cs:1411-1432. KEEP-ONE EXECUTED (research/136 §4
+// IsVisible — TileDrawing.cs:1431-1452. KEEP-ONE EXECUTED (research/136 §4
 // correction): the standalone survivor is d60's shape PROMOTED to
 // `tr_render::tile_visibility::is_visible` (primitive params — tr-render has
 // no tr-core dep); this wrapper is the g31 rebind (world read + delegate).
 // d56's gate / d60's battery rebind onto the same fn at the family merge.
 // ---------------------------------------------------------------------------
 
-/// `TileDrawing.IsVisible` (`TileDrawing.cs:1411-1432`): an Echo-coated block
+/// `TileDrawing.IsVisible` (`TileDrawing.cs:1431-1452`): an Echo-coated block
 /// hides unless sight is granted; platforms on row 48 and the two invisible
 /// wiring tiles (541/631) always ride the flag. Thin wrapper over the
 /// promoted keep-one (`tr_render::tile_visibility`).
@@ -2427,9 +2431,9 @@ mod tests {
 
     // -- DrawRisingVineStrip -------------------------------------------------
 
-    /// Witness: `DrawRisingVineStrip` (`TileDrawing.cs:9134-9193`) — the UP
+    /// Witness: `DrawRisingVineStrip` (`TileDrawing.cs:9328-9389`) — the UP
     /// walk from the root, the anchor start `(x*16+8, startY*16+18)`, the
-    /// `(rot - PI/2)` advance, and the `num7 > 10` floor.
+    /// `(rot - PI/2)` advance, and the `num6 > 10` floor.
     #[test]
     fn w4_g31_rising_vine_strip_walks_up() {
         let mut w = world(20, 60);
@@ -2451,7 +2455,7 @@ mod tests {
         assert!((segs[1].anchor[0] - segs[0].anchor[0]).abs() < 1e-3);
     }
 
-    /// Witness: the strip breaks on a non-ReverseVineThreads cell (`:9150`).
+    /// Witness: the strip breaks on a non-ReverseVineThreads cell (`:9345`).
     #[test]
     fn w4_g31_rising_vine_strip_breaks_on_non_thread() {
         let mut w = world(20, 60);
@@ -2465,7 +2469,8 @@ mod tests {
 
     // -- DrawMultiTileGrassInWind -------------------------------------------
 
-    /// Witness: the sunflower glow latch (`TileDrawing.cs:8929-8933`) — a 27
+    /// Witness: the sunflower glow latch (`TileDrawing.cs:9120-9124` type-27
+    /// switch, `:9216-9219` glow draw) — a 27
     /// anchor sets the +74 glow on every drawn cell; the 521-527 shards
     /// freeze (rot 0) and carry no glow.
     #[test]
@@ -2550,7 +2555,7 @@ mod tests {
         assert!((g_hi.color[0] - 1.0).abs() < 1e-5);
     }
 
-    /// Witness: the 493 golf-flag flip (`TileDrawing.cs:8983-8997`) — the
+    /// Witness: the 493 golf-flag flip (`TileDrawing.cs:9174-9188`) — the
     /// wind sign flips the sprite and moves the pivot ±6 px (`vector2.X`),
     /// gated on `frameY == 0`.
     #[test]
@@ -2580,8 +2585,8 @@ mod tests {
         let top_pos = out_pos.iter().find(|s| s.y == 20).unwrap();
         let top_neg = out_neg.iter().find(|s| s.y == 20).unwrap();
         assert_ne!(top_pos.flip, top_neg.flip);
-        // The ±6 px shift lands on `vector2.X` (`:8983-8997`), i.e. on the
-        // ORIGIN (`:8999`): the two wind signs take opposite branches, 12 px
+        // The ±6 px shift lands on `vector2.X` (`:9174-9188`), i.e. on the
+        // ORIGIN (`:9190`): the two wind signs take opposite branches, 12 px
         // apart. `abs() - 12` alone would pass at 0, so require |Δ| == 12.
         let shift = (top_pos.origin[0] - top_neg.origin[0]).abs();
         assert!(
@@ -2590,7 +2595,7 @@ mod tests {
         );
         // The `frameY == 0` gate: the (5, 21) cell (frameY 18) is NOT shifted
         // by either wind sign, so its origin stays `vector.X - i*16` = 8
-        // (`:8919-8999`).
+        // (`:9107-9190`).
         let lower_pos = out_pos.iter().find(|s| s.y == 21).unwrap();
         let lower_neg = out_neg.iter().find(|s| s.y == 21).unwrap();
         assert_eq!(lower_pos.origin[0], lower_neg.origin[0]);
@@ -2603,7 +2608,7 @@ mod tests {
 
     // -- DrawMultiTileVinesInWind -------------------------------------------
 
-    /// Witness: the platform lift (`TileDrawing.cs:9250-9254`) — a 1-wide
+    /// Witness: the platform lift (`TileDrawing.cs:9449-9453`) — a 1-wide
     /// hanging object under a non-hammered platform lifts its anchor 8 px.
     #[test]
     fn w4_g31_multi_tile_vine_platform_lift() {

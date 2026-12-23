@@ -648,12 +648,12 @@ pub(crate) fn fighter_obstacle_scan_g(
                     npc.vx *= 1.5;
                     npc.net_update = true;
                 } else if flag8 {
-                    // `:60140-60144` — no obstacle: the bash counters
+                    // `:60835-60839` — no obstacle: the bash counters
                     // reset.
                     npc.ai[1] = 0.0;
                     npc.ai[2] = 0.0;
                 }
-                // `:60145-60148` — the parked re-hop: flag6 && ai[3] == 1.
+                // `:60840-60843` — the parked re-hop: flag6 && ai[3] == 1.
                 if npc.vy == 0.0 && flag6 && npc.ai[3] == 1.0 {
                     npc.vy = -5.0;
                 }
@@ -716,7 +716,7 @@ pub(crate) fn fighter_obstacle_scan_g(
                     }
                 }
             }
-            // `:60205-60257` — the charge hop: grounded, inside the
+            // `:60900-60952` — the charge hop: grounded, inside the
             // 100×50 window, moving with the facing at >= 1: vx ×2 (cap
             // ±3) + vy -4. The 586 inner arm is expert-only (skipped).
             if charge_hop_type(t) && npc.vy == 0.0 {
@@ -767,12 +767,12 @@ pub(crate) fn fighter_obstacle_scan_g(
             }
         }
     } else if flag8 {
-        // `:60280-60284` — no floor under the body: the bash counters
+        // `:60975-60979` — no floor under the body: the bash counters
         // reset.
         npc.ai[1] = 0.0;
         npc.ai[2] = 0.0;
     }
-    // `:60285-60297` — the type-120 teleport: no port kind.
+    // `:60980-60992` — the type-120 teleport: no port kind.
     false
 }
 
@@ -816,7 +816,7 @@ pub(crate) fn is_fighter_zombie(kind: NpcKind) -> bool {
 mod tests {
     //! S1-D-3z (zombie fighter audit) — tests-as-code, WRITTEN NOT RUN
     //! (code-only mode — no compiler invoked). Every assertion pins a
-    //! constant to its C# literal (`NPC.cs:59831-60284`).
+    //! constant to its C# literal (`NPC.cs:60525-60992`).
     use super::*;
     use crate::npc::Npc;
     use tr_core::tile::{Tile, FLAG_ACTIVE};
@@ -852,10 +852,10 @@ mod tests {
         n
     }
 
-    /// The probe jump ladder (`NPC.cs:60098-60133`): a 3-tile wall fires
+    /// The probe jump ladder (`NPC.cs:60792-60827`): a 3-tile wall fires
     /// -8, a 2-tile wall -7, a 1-tile wall -6. The probe column is
-    /// `centre + 15 * direction` (`:59951`), the probe row `bottom - 15`
-    /// (`:59952`). The zombie at column 20 (x = 319, centre 328) probes
+    /// `centre + 15 * direction` (`:60645`), the probe row `bottom - 15`
+    /// (`:60646`). The zombie at column 20 (x = 319, centre 328) probes
     /// column (328 + 15)/16 = 21, row (440 + 40 - 15)/16 = 29; the wall
     /// cells are rows 28/27/26 (num199 - 1/-2/-3).
     #[test]
@@ -872,7 +872,7 @@ mod tests {
         }
     }
 
-    /// The step-up assist (`NPC.cs:59872-59948`): a ONE-tile ledge with
+    /// The step-up assist (`NPC.cs:60566-60642`): a ONE-tile ledge with
     /// clear head room lifts the body onto it (the `position.Y` write),
     /// records `gfxOffY` and sets `stepSpeed` 2 (a 16px lift, >= 9) — it
     /// does NOT jump. The ledge is the step-up probe column's row-29
@@ -899,7 +899,7 @@ mod tests {
         assert!(n.y < before_y, "the body rose");
     }
 
-    /// The door bash (`NPC.cs:59990-60086`): a closed door (tile 10) in
+    /// The door bash (`NPC.cs:60684-60782`): a closed door (tile 10) in
     /// the probe column ticks `ai[2]` each scan; at 60 the bash fires —
     /// `vx = 0.5 * -direction`, `ai[1] += 5`, `ai[2]` resets, and the
     /// `wants_door_bash` request carries the cell + direction. On a
@@ -931,7 +931,7 @@ mod tests {
         assert!(n.wants_door_bash.expect("the second request").3, "the open armed");
     }
 
-    /// The blood-moon gate (`NPC.cs:60007`): on a NORMAL night the zombie
+    /// The blood-moon gate (`NPC.cs:60701`): on a NORMAL night the zombie
     /// (type 3, in flag24) takes flag27 → `ai[1] = 0` before the +5, so it
     /// never accumulates. The Blood Zombie (489, NOT in flag24) never
     /// takes flag27 — it accumulates on a normal night too (the W4-g4
@@ -953,7 +953,7 @@ mod tests {
     }
 
     /// W4-g4 lane 15 residual (the W4-d22 reconcile fold) — the Blood
-    /// Zombie's NORMAL-night door open (`NPC.cs:59996`/`:60007`): 489 is
+    /// Zombie's NORMAL-night door open (`NPC.cs:60690`/`:60701`): 489 is
     /// NOT in flag24, so flag27 is false for it on every night — two
     /// bashes arm the open even without a blood moon. The flag24 zombie
     /// twin resets (the test above). This is the census's "fighters also
@@ -985,7 +985,7 @@ mod tests {
     }
 
     /// W4-d22 g4d (the g4 FINAL fold, `55840d9a`) — the type-bonus bash
-    /// arms (`NPC.cs:60027-60030`): the GoblinThief (27, NOT in flag24)
+    /// arms (`NPC.cs:60721-60724`): the GoblinThief (27, NOT in flag24)
     /// adds +1 per bash. The Thief accumulates on a normal night
     /// (non-flag24) and reaches the open in TWO bashes (6 + 6 = 12 →
     /// cap 10), one fewer than the plain +5 fighter. WRITTEN NOT RUN.
@@ -1012,7 +1012,7 @@ mod tests {
     }
 
     /// W4-d22 g4d (the g4 FINAL fold, `55840d9a`) — the +6 arm's census
-    /// correction (`NPC.cs:60031-60034`): the arm names the AngryBones
+    /// correction (`NPC.cs:60725-60728`): the arm names the AngryBones
     /// family 31/294-296 ONLY — NOT the Skeleton 21. The Skeleton (in
     /// flag24) takes the normal-night reset then the plain +5; the
     /// AngryBones kinds are unported (the d38 lane rows 294-296), so the
@@ -1035,7 +1035,7 @@ mod tests {
         assert!(!n.wants_door_bash.expect("the request").3);
     }
 
-    /// The else-flag8 reset (`NPC.cs:60280-60284`): with no floor under
+    /// The else-flag8 reset (`NPC.cs:60975-60979`): with no floor under
     /// the body (flag5 false) the bash counters reset. The body floats
     /// ABOVE the ground (y = 400, bottom 440 = row 30's top): the floor
     /// probe row (bottom + 7)/16 = 27 is air, so flag5 stays false.
@@ -1067,7 +1067,7 @@ mod tests {
     }
 
     // ---- W4-g4 lane 15 (the W4-d22 reconcile fold) — the graveyard bash
-    // gate (`NPC.cs:59997`). WRITTEN NOT RUN (code-only mode). The zone
+    // gate (`NPC.cs:60691`). WRITTEN NOT RUN (code-only mode). The zone
     // rides the sim's pre-stamp (`Npc::target_zone_graveyard`); the
     // witnesses set it directly (the solo convention). The door fixture
     // mirrors `the_door_bash_counts_and_requests_the_open`: a closed door
@@ -1110,13 +1110,13 @@ mod tests {
         n.target_zone_graveyard = true;
         let mut rng = UnifiedRandom::new(7);
         let mut mirror = rng.clone();
-        let _want = mirror.next_max(60); // the ONE cited draw (:59997)
+        let _want = mirror.next_max(60); // the ONE cited draw (:60691)
         fighter_obstacle_scan(&mut n, &w, &mut rng);
         assert!(n.wants_door_bash.is_some(), "the bash fires");
         assert_eq!(rng, mirror, "exactly one Next(60), nothing else");
     }
 
-    /// flag25's effect (`:60007`): on a NORMAL night the zombie (type 3,
+    /// flag25's effect (`:60701`): on a NORMAL night the zombie (type 3,
     /// in flag24) takes flag27 → ai[1] resets before the +5. A graveyard
     /// Next(60) == 0 sets flag25, cancelling flag27 — the pre-existing
     /// ai[1] = 8 survives and the +5 reaches 13 → capped at 10, the open

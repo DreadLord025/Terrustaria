@@ -530,8 +530,8 @@ impl App {
             // `SoundEngine.PlaySound(12)`/`(10)` cues (`IngameOptions.cs:157-199`,
             // `:421-436`) — plus the sticky bar drag (`:424`). The drag reads
             // `Main.mouseLeft` — the physical left button (`mine_down`), not
-            // the front-end pointer machine's `left_held`, which only tracks the
-            // 888 screens' presses.
+            // the removed front-end pointer machine `left_held` helper, which
+            // only tracked the cached `WasDown` of the 888 screens' presses.
             if let Some(cue) = crate::ui::ingame_options::update(self, self.mine_down) {
                 // W4-d79 — the options-screen hover/animation cues (cases 10/12)
                 // ride the single-voice pool (draw-free).

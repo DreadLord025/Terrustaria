@@ -50,6 +50,13 @@ impl Tile {
         self.meta = (self.meta & !0x7) | (slope & 0x7);
     }
 
+    /// `Tile.ClearSlope` (`Tile.cs:130-134`): `slope(0)` and `halfBrick(false)`.
+    #[inline]
+    pub fn clear_slope(&mut self) {
+        self.set_slope(0);
+        self.flags &= !FLAG_HALF_BRICK;
+    }
+
     #[inline]
     pub fn paint(&self) -> u8 {
         self.meta >> 3

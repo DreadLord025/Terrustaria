@@ -132,6 +132,13 @@ pub struct LoadedWorld {
     /// version the load-side fix-ups gate on (the chests' `< 115` dresser
     /// pass, `LoadChests:2801-2804`).
     pub version: i32,
+    /// `WorldFile.ConvertOldTileEntities`'s old weapons-rack arms
+    /// (`WorldFile.cs:1137-1164`) whose item still needs the app-side
+    /// `Item.SetDefaults`/`Item.Prefix` pass: `(x, y, raw item type, raw
+    /// prefix)` from the legacy frameX rows. The parser stores a non-RNG
+    /// placeholder on the entity; the app load runs the exact registry +
+    /// `Main.rand` prefix roll over this list.
+    pub old_rack_items: Vec<(i16, i16, i32, i32)>,
 }
 
 /// [`load`] plus [`load_sections`] over the one read — the app's load entry
@@ -487,12 +494,14 @@ fn parse_table(table: &mut SectionTable<'_>, created: Option<i64>) -> Result<Loa
     // `WorldFile.cs:747-748` (inside `LoadWorld`, not `LastMinuteFixes`): the
     // old-tile-entity conversion, then the transient-tile cleanup
     // (D1-18/D1-17), in the C# order.
-    convert_old_tile_entities(&mut world);
+    let mut old_rack_items = Vec::new();
+    convert_old_tile_entities(&mut world, &mut old_rack_items);
     clear_temp_tiles(&mut world);
     Ok(LoadedWorld {
         world,
         sections,
         version,
+        old_rack_items,
     })
 }
 
@@ -1074,7 +1083,8 @@ fn load_old_world(data: &[u8], version: i32, created: Option<i64>) -> Result<Loa
         .map(|kind| crate::tileobject::frame_important(kind as u16))
         .collect();
     check_saved_ore_tiers(&mut world);
-    convert_old_tile_entities(&mut world);
+    let mut old_rack_items = Vec::new();
+    convert_old_tile_entities(&mut world, &mut old_rack_items);
     clear_temp_tiles(&mut world);
 
     let mut sections = SectionData::default();
@@ -1085,6 +1095,7 @@ fn load_old_world(data: &[u8], version: i32, created: Option<i64>) -> Result<Loa
         world,
         sections,
         version,
+        old_rack_items,
     })
 }
 
@@ -1219,7 +1230,7 @@ fn fix_old_chands(world: &mut World) {
     }
 }
 
-/// `WorldFile.ConvertIlluminantPaintToNewField` (`WorldFile.cs:2807-2825`):
+/// `WorldFile.ConvertIlluminantPaintToNewField` (`WorldFile.cs:2841-2860`):
 /// the pre-258 Illuminant paint (id 31) becomes the Glow coating —
 /// `if (tile.active() && tile.color() == 31) { tile.color(0);
 /// tile.fullbrightBlock(true); }` and the wall arm WITHOUT the active gate
@@ -1243,7 +1254,7 @@ fn convert_illuminant_paint_to_new_field(world: &mut World) {
     }
 }
 
-/// `WorldFile.CheckSavedOreTiers` (`WorldFile.cs:794-849`): when any of the
+/// `WorldFile.CheckSavedOreTiers` (`WorldFile.cs:810-865`): when any of the
 /// four pre-hardmode tiers is -1, count the ore tiles
 /// (`WorldGen.CountTileTypesInWorld(7, 166, 6, 167, 9, 168, 8, 169)`,
 /// `WorldGen.cs:86885-86907` — active tiles only, first matching kind wins)
@@ -1285,7 +1296,7 @@ pub(crate) fn check_saved_ore_tiers(world: &mut World) {
 /// (`WorldFile.cs:1114-1116`) through `set_inventory_from_mannequin`; the
 /// slot→item tables live in [`crate::armor_slots`] (they are generated from
 /// the port's item table, `Main.cs:7018-7035`).
-fn convert_old_tile_entities(world: &mut World) {
+fn convert_old_tile_entities(world: &mut World, old_rack_items: &mut Vec<(i16, i16, i32, i32)>) {
     use crate::tile_entities::{TeData, TeItem, TeKind};
     let mut mannequins = Vec::new();
     let mut racks = Vec::new();
@@ -1394,17 +1405,28 @@ fn convert_old_tile_entities(world: &mut World) {
             .tile_entities
             .place_unchecked(TeKind::WeaponsRack, x as i16, y as i16);
         // `WorldFile.cs:1160-1162`: the only gates are `Place(...) != -1` (the
-        // unconditional `place_unchecked` above) and `flag2` = `has_item`; the
-        // conversion hands the raw `int` type/prefix to the placement. Store
-        // them in the port's wire-width fields (`TeItem.kind: u16`,
-        // `TeItem.prefix: u8` — `Item.prefix` is a `byte`, `Item.cs:305`); an
-        // out-of-range value falls back to 0 rather than wrapping (C#
-        // `SetDefaults` maps an invalid type to 0). No extra item-type gate.
+        // unconditional `place_unchecked` above) and `flag2` = `has_item`.
+        // `TEWeaponsRack.TryPlacing` (`TEWeaponsRack.cs:148-151`) runs
+        // `item.SetDefaults(type)` (`Item.cs:40853-40864` → `netDefaults`
+        // `:1206-1362`, so -1..-48 map to their legacy items) then
+        // `item.Prefix(prefix)` (`Item.cs:498-613`, which validates/re-rolls
+        // and stores `(byte)rolledPrefix`) and `item.stack = 1`. The item
+        // tables and load-time `Main.rand` live in `tr-app`, so the parser
+        // folds the type through `netDefaults` and stores a non-RNG prefix
+        // placeholder; the raw `(type, prefix)` pair rides `old_rack_items`
+        // for the app's exact `Item.Prefix` roll.
         if has_item {
+            old_rack_items.push((x as i16, y as i16, item_type, prefix));
             if let Some(e) = world.tile_entities.get_at_mut(x as i16, y as i16) {
+                let kind = crate::tile_entities::net_defaults_kind_i32(item_type);
+                let prefix = if kind == 0 || prefix <= 0 {
+                    0
+                } else {
+                    prefix as u8
+                };
                 e.data = TeData::Item(Some(TeItem {
-                    kind: u16::try_from(item_type).unwrap_or(0),
-                    prefix: u8::try_from(prefix).unwrap_or(0),
+                    kind,
+                    prefix,
                     stack: 1,
                 }));
             }
@@ -1424,6 +1446,15 @@ fn convert_old_tile_entities(world: &mut World) {
 /// (`WorldGen.cs:64514-64548`). Frame X/Y stay `-1`, the port's "recompute"
 /// sentinel.
 fn kill_tile_reset(world: &mut World, idx: usize) {
+    let width = world.width as usize;
+    let x = (idx % width) as i32;
+    let y = (idx / width) as i32;
+    // `KillTile`'s entry gate (`WorldGen.cs:64165-64173`): `num == 2` returns
+    // before any mutation, so a tile a `CheckTileBreakability` arm protects
+    // (e.g. a locked door directly below, `:62999-63002`) stays untouched.
+    if crate::edit::check_tile_breakability(world, x, y) == 2 {
+        return;
+    }
     let t = world.tiles[idx];
     let mut cleared = Tile {
         wall: t.wall,
@@ -1440,9 +1471,6 @@ fn kill_tile_reset(world: &mut World, idx: usize) {
     // 5-tile border guard (`WorldGen.cs:82839`) BEFORE the inactive cell's
     // `tile.slope(0)` (`:82851`): an interior break clears the slope, a border
     // break keeps it.
-    let width = world.width as usize;
-    let x = (idx % width) as i32;
-    let y = (idx / width) as i32;
     if x <= 5 || y <= 5 || x >= world.width - 5 || y >= world.height - 5 {
         cleared.set_slope(t.slope());
     }
@@ -1456,6 +1484,11 @@ fn kill_tile_reset(world: &mut World, idx: usize) {
     // to the wall that survives (`Tile.cs:904-916`).
     let extras = world.extras_at(idx);
     world.set_extras_at(idx, extras & !0x20);
+    // `KillTile`'s tail calls `SquareTileFrame(i, j)` (`WorldGen.cs:64548`)
+    // -> the 3x3 `TileFrame` walk (`WorldGen.cs:81694-81705`): neighbours
+    // re-frame (and unsupported ones break) after the clear, with the centre's
+    // `resetFrame` default true.
+    let _ = crate::framing::reframe_tiles_area(world, x, y, 1, true);
 }
 
 /// `WorldFile.ClearTempTiles` (`WorldFile.cs:633-645`): the transient
@@ -1622,7 +1655,7 @@ fn skip_sections(r: &Reader, table: &SectionTable<'_>) -> Result<()> {
     Ok(())
 }
 
-/// Writes a `.wld` (`SaveWorld_Version2:1150-1168`): the 70-byte prologue, the
+/// Writes a `.wld` (`SaveWorld_Version2:1167-1185`): the 70-byte prologue, the
 /// eleven sections in C# order, the footer, then the pointer backfill inside
 /// the assembled buffer (`SaveHeaderPointers:1208` — no stream seeking).
 /// Sections whose codec has not landed yet write their empty encoding; a
@@ -1735,7 +1768,7 @@ pub fn load_sections(table: &SectionTable<'_>) -> Result<SectionData> {
 }
 
 /// [`load_sections`] with `LoadFooter`'s self-description check
-/// (`WorldFile.cs:3024-3038`): the footer name/id must equal the header's or
+/// (`WorldFile.cs:3024-3039`): the footer name/id must equal the header's or
 /// the C# returns `BadFooter` (D1-14).
 fn load_sections_checked(
     table: &SectionTable<'_>,
@@ -1796,12 +1829,12 @@ fn load_sections_impl(
         cursor = end;
     }
 
-    // --- footer (`LoadFooter:2990-3004`) ------------------------------------
+    // --- footer (`LoadFooter:3024-3039`) ------------------------------------
     r.seek(cursor).ok_or_else(|| eof(cursor))?;
     if !r.boolean().ok_or_else(|| eof(r.pos()))? {
         bail!("bad footer");
     }
-    // The name and id are C#'s self-description check (`LoadFooter:2990-3004`):
+    // The name and id are C#'s self-description check (`LoadFooter:3024-3039`):
     // a spliced/foreign footer returns `BadFooter` and the load fails (D1-14).
     // The public shape-only entry keeps the old parse-for-shape behaviour.
     let footer_name = r.cs_string_lossy().ok_or_else(|| eof(r.pos()))?;
@@ -2296,7 +2329,7 @@ mod tests {
         b.extend_from_slice(&6i32.to_le_bytes()); // maxTilesY
         b.extend_from_slice(&8i32.to_le_bytes()); // maxTilesX
         // flags: GameMode (i32 from 209) + the nine seed bools, EACH gated on
-        // its own introduction version (`LoadWorldFlags:1983-2024`: 222/227/
+        // its own introduction version (`LoadWorldFlags:2007-2052`: 222/227/
         // 238/239/241/249/266/267/302 — not all nine from 209), creation
         // time, last played.
         if version >= 209 {
@@ -2334,7 +2367,7 @@ mod tests {
     }
 
     /// The flags block after `_tempMoonPhase`, in C# order
-    /// (`LoadWorldFlags:2076-2517`), every value the C# default (zero / false)
+    /// (`LoadWorldFlags:2076-2545`), every value the C# default (zero / false)
     /// and the counted lists at their C# lengths — the exact byte shape
     /// `sections::flags::read` walks. This is the table the reader is
     /// characterized against; the writer must produce the identical shape for
@@ -2390,7 +2423,7 @@ mod tests {
         // `invasionSizeStart` is absent (`FakeLoadInvasionStart` re-derives
         // it), below 108 the cultist delay is absent (defaults to 86400),
         // below 109 the block ends, below 128 the dawn byte is absent
-        // (`LoadWorldFlags:2180-2208`).
+        // (`LoadWorldFlags:2174-2228`).
         if version >= 107 {
             z(&mut b, 4); // invasionSizeStart
         }
@@ -2510,7 +2543,7 @@ mod tests {
         // manifest string (the reader would eat the manifest + 3 section bytes
         // as the u32).
         if (299..313).contains(&version) {
-            z(&mut b, 4); // the legacy u32 (`:2514`)
+            z(&mut b, 4); // the legacy u32 (`:2540-2542`)
         }
         if version >= 299 {
             // WorldGen.Manifest (`WorldFile.cs:1447`, `WorldManifest.cs:50-53`):
@@ -2887,11 +2920,12 @@ mod tests {
         );
     }
 
-    /// The `% 8 == 0` corner of the bitpack: 754 tile ids mean a 95-byte bitmap
-    /// whose last byte is full, and no partial trailing byte exists
-    /// (`SaveFileFormatHeader:1201-1204`).
+    /// The 754-bit bitmap (`TileID.Count`, `TileID.cs:1945`) is 94 full bytes
+    /// plus a 2-bit partial trailing byte (754 = 94 * 8 + 2): `SaveFileFormatHeader`
+    /// writes the full bytes in the loop and the partial 95th byte in the
+    /// trailing `if (b2 != 1) writer.Write(b);` arm (`WorldFile.cs:1201-1221`).
     #[test]
-    fn the_full_byte_bitmap_corner_parses() {
+    fn the_754_bit_partial_tail_bitmap_parses() {
         let data = synthetic_file(VER, &[0, 7, 753], 754, 11);
         // `world.frame_important` mirrors the compiled table; the file's
         // bitmap (what the tile decoder consumes) is the section-table copy.
@@ -2902,8 +2936,25 @@ mod tests {
         assert!(table.importance[753]);
         assert!(!table.importance[8]);
         let _world = parse(&data).expect("synthetic world parses");
-        // 754 ids tile the bitmap exactly: 70-byte prologue + count + 95 bytes.
+        // 754 bits take 94 full bytes + 1 partial: 70-byte prologue + count + 95 bytes.
         let header_at = 70 + 2 + 95;
+        assert_eq!(data[header_at], 11); // first byte of "TileFixture"
+    }
+
+    /// The genuine `% 8 == 0` corner (`SaveFileFormatHeader:1201-1221`): a
+    /// 752-bit table is exactly 94 bytes and the trailing `b2 != 1` arm is not
+    /// taken, so the header starts right after the 94th byte.
+    #[test]
+    fn the_752_bit_full_byte_bitmap_parses() {
+        let data = synthetic_file(VER, &[0, 7, 751], 752, 11);
+        let table = SectionTable::open(&data).expect("opens");
+        assert_eq!(table.importance.len(), 752);
+        assert!(table.importance[0]);
+        assert!(table.importance[7]);
+        assert!(table.importance[751]);
+        assert!(!table.importance[8]);
+        let _world = parse(&data).expect("synthetic world parses");
+        let header_at = 70 + 2 + 94;
         assert_eq!(data[header_at], 11); // first byte of "TileFixture"
     }
 
@@ -8131,7 +8182,8 @@ mod tests {
         let i = world.index(21, 21);
         world.tiles[i].frame_x = 10000;
 
-        convert_old_tile_entities(&mut world);
+        let mut old_rack_items = Vec::new();
+        convert_old_tile_entities(&mut world, &mut old_rack_items);
 
         for k in 0..2 {
             for l in 0..3 {
@@ -8191,7 +8243,8 @@ mod tests {
         let i2 = world.index(10, 12);
         world.tiles[i2].frame_x = 300;
 
-        convert_old_tile_entities(&mut world);
+        let mut old_rack_items = Vec::new();
+        convert_old_tile_entities(&mut world, &mut old_rack_items);
 
         let doll = world.tile_entities.get_at(10, 10).expect("doll entity");
         assert_eq!(doll.kind, TeKind::DisplayDoll);

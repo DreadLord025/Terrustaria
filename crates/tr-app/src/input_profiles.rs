@@ -67,6 +67,10 @@ pub enum ButtonControlMode {
     Click,
     OnAlways,
     OffAlways,
+    /// Out-of-range persisted integer (e.g. `4`, `-1`): C# stores the raw
+    /// `(ButtonControlMode)(long)value` cast and only folds it to `Hold` when
+    /// cycled (`Utils.cs:161-165` default arm) — `PlayerInputProfile.cs:196`/`:200`.
+    Unknown(i32),
 }
 
 /// `Utils.CycleControlControl_OffOnClickHold` (`Utils.cs:159-176`): the
@@ -79,6 +83,8 @@ pub fn cycle_control_off_on_click_hold(mode: ButtonControlMode) -> ButtonControl
         ButtonControlMode::Click => ButtonControlMode::OnAlways,
         ButtonControlMode::OnAlways => ButtonControlMode::OffAlways,
         ButtonControlMode::OffAlways => ButtonControlMode::Hold,
+        // `Utils.cs:163-165` — the `default` arm lands on Hold.
+        ButtonControlMode::Unknown(_) => ButtonControlMode::Hold,
     }
 }
 
@@ -705,18 +711,23 @@ fn button_control_mode_to_i32(mode: ButtonControlMode) -> i32 {
         ButtonControlMode::Click => 1,
         ButtonControlMode::OnAlways => 2,
         ButtonControlMode::OffAlways => 3,
+        // C# `Save` (`PlayerInputProfile.cs:227-228`) writes the raw enum
+        // value back verbatim until the player cycles the control.
+        ButtonControlMode::Unknown(value) => value,
     }
 }
 
 /// The C# reads the enum with `(ButtonControlMode)(long)value`
-/// (`PlayerInputProfile.cs:196`/`:200`); an out-of-range number cannot build a
-/// Rust enum, so it falls back to `Hold` (the default arm).
+/// (`PlayerInputProfile.cs:196`/`:200`): an out-of-range number is kept raw
+/// (as the unchecked `int` cast does) and saved back unchanged; it folds to
+/// `Hold` only in [`cycle_control_off_on_click_hold`] (`Utils.cs:161-165`).
 fn button_control_mode_from_i32(value: i64) -> ButtonControlMode {
     match value {
+        0 => ButtonControlMode::Hold,
         1 => ButtonControlMode::Click,
         2 => ButtonControlMode::OnAlways,
         3 => ButtonControlMode::OffAlways,
-        _ => ButtonControlMode::Hold,
+        other => ButtonControlMode::Unknown(other as i32),
     }
 }
 
@@ -1429,6 +1440,31 @@ mod tests {
         assert_eq!(glyph_style_key(0), "UI.ControllerGlyphXbox");
         assert_eq!(glyph_style_key(1), "UI.ControllerGlyphPlayStation");
         assert_eq!(glyph_style_key(2), "UI.ControllerGlyphSwitch");
+    }
+
+    /// c5747/c5748 — `PlayerInputProfile.Load` keeps an out-of-range persisted
+    /// PanControl raw (`PlayerInputProfile.cs:194-201`), `Save` writes it back
+    /// (`:227-228`), and only the cycle resets it to Hold (`Utils.cs:163-165`).
+    #[test]
+    fn out_of_range_pan_control_is_preserved_until_cycled() {
+        let mut p = PlayerInputProfile::new("Custom");
+        p.initialize(PresetProfiles::None);
+        let saved = serde_json::json!({
+            "Settings": {
+                "Gamepad - PanControl": 4,
+                "Mouse And Keyboard - PanControl": -1,
+            }
+        });
+        assert!(p.load_value(&saved));
+        assert_eq!(p.pan_control_gamepad, ButtonControlMode::Unknown(4));
+        assert_eq!(p.pan_control_keyboard, ButtonControlMode::Unknown(-1));
+        let again = p.save_value();
+        assert_eq!(again["Settings"]["Gamepad - PanControl"], 4);
+        assert_eq!(again["Settings"]["Mouse And Keyboard - PanControl"], -1);
+        assert_eq!(
+            cycle_control_off_on_click_hold(ButtonControlMode::Unknown(4)),
+            ButtonControlMode::Hold
+        );
     }
 
     /// `PlayerInput.Save/Load` (`:769-818`): a registry round-trips through its

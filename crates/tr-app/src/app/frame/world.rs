@@ -2220,6 +2220,10 @@ impl App {
         self.game_mode_difficulty_override = self
             .creative_powers
             .game_mode_difficulty_override(self.world.game_mode == 3);
+        // Mirror `Main._gameModeDifficultyOverride` (`Main.cs:2908-2911`) onto
+        // the World each frame so `Main.Difficulty` consumers (e.g. the moon
+        // event point scalar) see the Journey slider value.
+        self.world.difficulty_override = self.game_mode_difficulty_override;
         // c27578 — the Journey `SpawnRateSliderPerPlayerPower` state the
         // tombstone 85 ghost roll reads (`WorldGen.cs:44156-44171`).
         self.world.journey_spawn_rate = (self.world.game_mode == 3).then(|| {

@@ -65,7 +65,7 @@
 //!    the draw past every later NPC's AI draws — a stream deviation.
 //!    The `proj_data` 1001 row (this slice, `projectile/data.rs`)
 //!    carries the stock 1f base; the aiStyle-194 flight
-//!    (`AI_194_HorsemanPumpkin`, `Projectile.cs:41293`) is a follow-up.
+//!    (`AI_194_HorsemanPumpkin`, `Projectile.cs:41980`) is a follow-up.
 //!
 //! # RNG argument (the gallop dust, `NPC.cs:63169-63187`)
 //!
@@ -77,19 +77,19 @@
 //! 2. Only when `!= 0`: `NextFloat() * 60` then `NextFloat() * 8`
 //!    (the `Vector2` ctor evaluates x then y), the position jitter over
 //!    the `Bottom + (-30, -8)` base, 60×8 box.
-//! 3. `Dust.NewDustPerfect(pos, 6, base.velocity)` (`Dust.cs:54-63`) =
+//! 3. `Dust.NewDustPerfect(pos, 6, base.velocity)` (`Dust.cs:55-64`) =
 //!    `NewDust(pos, 0, 0, 6, 0, 0, 0, default, 1)` + exact position /
 //!    velocity overwrites. On an empty pool (first inactive slot 0, no
 //!    pressure band) the internal draws are, in order
-//!    (`Dust.cs:153-193` + the type-6 tweak `:214-221`):
+//!    (`Dust.cs:177-197` + the type-6 tweak `:221-225`):
 //!    `Next(1)` (x, box clamped 5×5), `Next(1)` (y), `Next(-20, 21)`
 //!    (vx), `Next(-20, 21)` (vy), `Next(3)` (frame row),
 //!    `Next(-20, 21)` (scale), `Next(-10, 6)` (the type-6 vy re-roll).
 //!    Type 6 IS `DangerousDust` (`SafeDust` is `{5, 227, 273, 237, 248,
-//!    249, 250, 251}`, `ChildSafety.cs:32`), so the 7-draw shape holds
+//!    249, 250, 251}`, `ChildSafety.cs:13`), so the 7-draw shape holds
 //!    only because the shipped default is `ChildSafety.Disabled = true`
-//!    (`:33`; the option round-trips as `GoreVisualsAllowed`,
-//!    `Main.cs:4101`/`:4349`). With the gate armed the internals add a
+//!    (`:15`; the option round-trips as `GoreVisualsAllowed`,
+//!    `Main.cs:4373`/`:4606`). With the gate armed the internals add a
 //!    `Next(2)` before the type-6 tweak (a non-zero roll also draws
 //!    `NextFloat` + `Next(3)` to re-type to 16, which in turn skips the
 //!    type-6 `Next(-10, 6)`). The overwrites then discard the rolled
@@ -130,15 +130,14 @@ pub(crate) fn horseman_find_frame(
     wet: bool,
     facing: i32,
     sprite_dir: i32,
-    frame_counter: f32,
+    frame_counter: f64,
     frame_row: u32,
-) -> (i32, f32, u32) {
+) -> (i32, f64, u32) {
     let mut sprite_dir = sprite_dir;
-    // `NPC.frameCounter` is a C# `double` (`NPC.cs:6499`): accumulate the
-    // f32 addend in f64 so the `>= 8.0` edge is the source's exact sum.
-    // The stored field is still f32 at the boundary (`npc.rs:4226`) until
-    // it is widened — only the in-arm maths is exact here.
-    let mut counter = f64::from(frame_counter);
+    // `NPC.frameCounter` is a C# `double` (`NPC.cs:6499`): the running sum
+    // rides the f64 accumulator across ticks (`Npc::frame_counter_f64`),
+    // so the `>= 8.0` edge is the source's exact sum.
+    let mut counter = frame_counter;
     let mut row = frame_row;
     // `:75414-75428` — grounded or wet: the ±1 velocity dead-band, else
     // the facing (`base.direction`).
@@ -165,7 +164,7 @@ pub(crate) fn horseman_find_frame(
             row = 1;
         }
     }
-    (sprite_dir, counter as f32, row)
+    (sprite_dir, counter, row)
 }
 
 /// `FindFrame`'s case 329 (`NPC.cs:75323-75351`) — the Hellhound's
@@ -178,9 +177,9 @@ pub(crate) fn hellhound_find_frame(
     vy: f32,
     facing: i32,
     sprite_dir: i32,
-    frame_counter: f32,
+    frame_counter: f64,
     frame_row: u32,
-) -> (i32, f32, u32) {
+) -> (i32, f64, u32) {
     // `:75324-75329` — falling: row 3, counter 0.
     if vy > 0.0 {
         return (sprite_dir, 0.0, 3);
@@ -194,7 +193,7 @@ pub(crate) fn hellhound_find_frame(
     // walk cycle to rows 2..=9 (both ends wrap to 2). The product is the
     // C# float (`Math.Abs(velocity.X) * 0.4f`, `:75337`), the accumulator
     // a `double` (`NPC.cs:6499`) — widen only after the f32 multiply.
-    let mut counter = f64::from(frame_counter) + f64::from(vx.abs() * 0.4);
+    let mut counter = frame_counter + f64::from(vx.abs() * 0.4);
     let mut row = frame_row;
     if counter > 4.0 {
         counter = 0.0;
@@ -206,7 +205,7 @@ pub(crate) fn hellhound_find_frame(
             row = 2;
         }
     }
-    (facing, counter as f32, row)
+    (facing, counter, row)
 }
 
 /// The Horseman's gallop dust (`NPC.cs:63169-63187`) — the pool-side
@@ -278,7 +277,7 @@ pub(crate) fn horseman_gallop_dust(
 /// S1-E-5 precedent): `pos` is the NPC top-left (netOffset included at
 /// the C# site; the port's single-player netOffset is zero), `w`/`h`
 /// the hitbox. `Center` truncates the quotient per axis
-/// (`Lighting.cs:140-143`). No RNG.
+/// (`Lighting.cs:144-147`). No RNG.
 pub(crate) fn horseman_light(
     kind: NpcKind,
     pos: Vec2,
@@ -387,11 +386,11 @@ mod tests {
     /// lands every 3 ticks (3, 6, 9 >= 8); 11 advances wrap.
     #[test]
     fn s1_f_13b2b_horseman_gallop_cycle_wraps_to_row_one() {
-        let (mut sd, mut c, mut r) = (1, 0.0f32, 0u32);
+        let (mut sd, mut c, mut r) = (1, 0.0f64, 0u32);
         for tick in 1..=33 {
             (sd, c, r) = horseman_find_frame(3.0, 0.0, false, 1, sd, c, r);
             if tick % 3 != 0 {
-                assert_eq!(c, 3.0 * (tick % 3) as f32, "tick {tick} accrues");
+                assert_eq!(c, 3.0 * (tick % 3) as f64, "tick {tick} accrues");
             }
         }
         // 33 ticks = 11 advances: rows 1..10 then 11 -> 1.
@@ -417,7 +416,7 @@ mod tests {
     #[test]
     fn s1_f_13b2b_hellhound_walk_clamps_to_rows_two_through_nine() {
         // From row 0: the first advance lands on 1, clamped up to 2.
-        let (mut sd, mut c, mut r) = (-1, 0.0f32, 0u32);
+        let (mut sd, mut c, mut r) = (-1, 0.0f64, 0u32);
         for _ in 0..3 {
             (sd, c, r) = hellhound_find_frame(5.0, 0.0, 1, sd, c, r);
         }
@@ -430,6 +429,21 @@ mod tests {
         // The strict > 4 edge: exactly 4.0 does NOT advance.
         let (_, c, r) = hellhound_find_frame(5.0, 0.0, 1, 1, 2.0, 5);
         assert_eq!((c, r), (4.0, 5), "4.0 is not > 4.0");
+    }
+
+    /// The running `frameCounter` is a C# `double` (`NPC.cs:6499`), kept in
+    /// f64 across ticks: at `vx = 0.1` (0.1f = 0.10000000149) the 315 sum
+    /// crosses 8.0 on tick 80; an f32 accumulator stalls at 7.9999995 and
+    /// slips to tick 81.
+    #[test]
+    fn s1_f_13b2b_horseman_frame_counter_keeps_double_across_ticks() {
+        let (mut sd, mut c, mut r) = (1, 0.0f64, 0u32);
+        for _ in 0..79 {
+            (sd, c, r) = horseman_find_frame(0.1, 0.0, false, 1, sd, c, r);
+        }
+        assert_eq!(r, 0, "79 ticks of 0.1f stay below 8.0");
+        let (_, c, r) = horseman_find_frame(0.1, 0.0, false, 1, sd, c, r);
+        assert_eq!((r, c), (1, 0.0), "tick 80 reaches 8.0000001 >= 8.0");
     }
 
     /// The gallop-dust stream witness: replay the exact C# draw order

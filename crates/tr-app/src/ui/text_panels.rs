@@ -20,21 +20,12 @@
 
 use super::color;
 
-/// `Color.Lerp(a, b, t)` in **byte space** — `(int)(x + (y - x) * t)` on the
-/// `u8` channels, the same arithmetic as `tr_core::dust_table::lerp_color`;
-/// not the `char_creation::lerp_rgb` `/255 … *255` vector round-trip, whose
-/// different f32 operation order can disagree by 1 at a truncation boundary.
-fn lerp_byte(a: [u8; 4], b: [u8; 4], t: f32) -> [u8; 4] {
-    let ch = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t) as i64 as u8;
-    [ch(a[0], b[0]), ch(a[1], b[1]), ch(a[2], b[2]), ch(a[3], b[3])]
-}
-
 /// The shared base splice tint (`UIResourcePackInfoButton.cs:43`,
 /// `UISelectableTextPanel.cs:44`): `Color.Lerp(Color.Black, _color, 0.8f) *
 /// 0.5f` — `_color` is the `UITextPanel.TextColor` (White by default,
-/// `UITextPanel.cs:18`). Lerp is byte space, cf. `dust_table::lerp_color`.
+/// `UITextPanel.cs:18`). Byte-space `Color.Lerp` is [`color::lerp`].
 pub fn base_panel_tint(text_color: [u8; 4]) -> [u8; 4] {
-    color::mul(lerp_byte([0, 0, 0, 255], text_color, 0.8), 0.5)
+    color::mul(color::lerp([0, 0, 0, 255], text_color, 0.8), 0.5)
 }
 
 /// `UIResourcePackInfoButton<T>` (`UIResourcePackInfoButton.cs:9-51`),
@@ -151,7 +142,7 @@ impl SelectableTextPanel {
             Some((
                 [r[0] + num, r[1] + num, r[2] - num * 2, r[3] - num * 2], // `:47`
                 color::mul(
-                    lerp_byte(self.text_color, [255, 255, 255, 255], 0.7),
+                    color::lerp(self.text_color, [255, 255, 255, 255], 0.7),
                     0.5,
                 ),
             ))

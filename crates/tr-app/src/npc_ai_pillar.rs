@@ -663,7 +663,7 @@ pub fn pillar_ai_step(
         // the 241 tail — NewDust(Left, width, INTEGER height/2, 241),
         // position = Center + UnitY.RotatedByRandom(4π/3) * (INTEGER
         // width/2, INTEGER height/2) * (0.8 + NextFloat*0.2) — NO 0.8
-        // outer factor (unlike the 39007 ring), velocity.X = 0,
+        // outer factor (unlike the 39432 ring), velocity.X = 0,
         // velocity.Y = |velocity.Y| * 0.25. NO noGravity/fadeIn/scale.
         if rng.next_max(3) != 0 && npc.ai[1] < 150.0 {
             let idx = dust.new_dust(

@@ -2804,6 +2804,7 @@ pub(crate) struct EnchantmentBurst {
     pub melee: bool,
     pub ranged: bool,
     pub friendly: bool,
+    pub hostile: bool,
     pub is_whip: bool,
     pub no_enchant: bool,
     pub frost_burn: bool,
@@ -2900,6 +2901,7 @@ pub(crate) fn enchantment_burst(
                 melee: p.melee,
                 ranged: p.ranged,
                 friendly: p.friendly,
+                hostile: p.hostile,
                 is_whip: tr_core::whip::is_whip(p.kind),
                 no_enchant: no_enchantments(p.kind),
                 frost_burn: pl.frost_burn,
@@ -3137,7 +3139,7 @@ fn wet_splash_one(
 /// The Sword Beam's impact burst (`Projectile.cs:19823-19848`): 30 type-64
 /// puffs at the impact position, box = the beam's own, alpha 100,
 /// `Color.White`, scale 1.8; each noGravity + `velocity *= Next(1,7)` (the
-/// kick draw rides AFTER the pool's own rolls). Type 64 is in the `:214-219`
+/// kick draw rides AFTER the pool's own rolls). Type 64 is in the `:221-226`
 /// tweak family (one extra `Next(-10,6)` per dust).
 fn sword_beam_burst(
     rng: &mut UnifiedRandom,
@@ -3200,8 +3202,8 @@ fn reflect(v: Vec2, n: Vec2) -> Vec2 {
 /// `LightDisc_Bounce` (`Projectile.cs:20338-20350`): the reflected velocity
 /// `spinningpoint = Reflect(velocity, normal)`, then 4 iterations — each a
 /// type-306 `NewDustPerfect` at the hit point whose velocity is the
-/// spinningpoint rotated by `π/4 * NextFloatDirection()` then scaled by
-/// `0.6 * NextFloat()` (alpha 200, scale 1.6), the colour a
+/// spinningpoint rotated by `π/4 * NextFloatDirection()`, then `* 0.6f`,
+/// then `* NextFloat()` (alpha 200, scale 1.6), the colour a
 /// `NextFloat`-lerp of (219,253,0)→Cyan; then a `CloneDust` (a fresh
 /// `NewDust` of the source's type/position) overwritten White / scale 1 /
 /// alpha 50. The draw order per iteration: NextFloatDirection (1),
@@ -3221,8 +3223,8 @@ fn light_disc_bounce(
         // `:20343` — the rotate angle (NextFloatDirection) THEN the radius
         // scale (NextFloat), both argument draws ahead of the NewDust.
         let angle = std::f32::consts::FRAC_PI_4 * rng.next_float_direction();
-        let speed = 0.6 * rng.next_float();
-        let v = crate::bow_launch::rotated_by(spinningpoint, angle as f64) * speed;
+        let v = crate::bow_launch::rotated_by(spinningpoint, angle as f64) * 0.6f32
+            * rng.next_float();
         let idx = dust.new_dust_perfect(
             rng, ctx, world, hit_point, 306, Some(v), 200, Color::default(), 1.6,
         );
@@ -3240,7 +3242,7 @@ fn light_disc_bounce(
     }
 }
 
-/// The per-tick arrow trail (`Projectile.cs:17036-17077`): the per-kind
+/// The per-tick arrow trail (`Projectile.cs:17046-17088`): the per-kind
 /// `NewDust` at the POST-movement position, box = the projectile's own.
 /// 2/82 type 6, 172 type 135, 103 type 75 + the `Next(2)` noGravity/scale×2
 /// arm, 278 type 169 + the `Next(2)` noGravity/scale×1.5 arm, 4 the
@@ -3258,15 +3260,15 @@ fn arrow_trail(
     vel: Vec2,
 ) {
     match kind {
-        // `:17036-17039` — the FireArrow pair, type 6.
+        // `:17046-17049` — the FireArrow pair, type 6.
         2 | 82 => {
             nd(rng, dust, ctx, world, pos, w, h, 6, 0.0, 0.0, 100, Color::default(), 1.0);
         }
-        // `:17040-17043` — the Frostburn Arrow, type 135.
+        // `:17050-17053` — the Frostburn Arrow, type 135.
         172 => {
             nd(rng, dust, ctx, world, pos, w, h, 135, 0.0, 0.0, 100, Color::default(), 1.0);
         }
-        // `:17044-17052` — the Cursed Arrow, type 75 + the 1-in-2 lift.
+        // `:17054-17062` — the Cursed Arrow, type 75 + the 1-in-2 lift.
         103 => {
             let idx = nd(rng, dust, ctx, world, pos, w, h, 75, 0.0, 0.0, 100, Color::default(), 1.0);
             if rng.next_max(2) == 0 {
@@ -3275,7 +3277,7 @@ fn arrow_trail(
                 d.scale *= 2.0;
             }
         }
-        // `:17053-17061` — the Ichor Arrow, type 169 + the 1-in-2 lift.
+        // `:17063-17071` — the Ichor Arrow, type 169 + the 1-in-2 lift.
         278 => {
             let idx = nd(rng, dust, ctx, world, pos, w, h, 169, 0.0, 0.0, 100, Color::default(), 1.0);
             if rng.next_max(2) == 0 {
@@ -3284,13 +3286,13 @@ fn arrow_trail(
                 d.scale *= 1.5;
             }
         }
-        // `:17062-17068` — the Unholy Arrow, the 1-in-5 type-14 gate.
+        // `:17072-17078` — the Unholy Arrow, the 1-in-5 type-14 gate.
         4 => {
             if rng.next_max(5) == 0 {
                 nd(rng, dust, ctx, world, pos, w, h, 14, 0.0, 0.0, 150, Color::default(), 1.1);
             }
         }
-        // `:17069-17077` — the Jester's Arrow: the `Next(3)` type pick feeds
+        // `:17079-17088` — the Jester's Arrow: the `Next(3)` type pick feeds
         // the NewDust Type argument (the draw runs BEFORE the pool's own).
         5 => {
             let ty = match rng.next_max(3) {
@@ -3342,12 +3344,13 @@ fn enchantment_visuals(
     e: &EnchantmentBurst,
     gore: Option<&mut tr_core::gore::GorePool>,
 ) {
-    // `:17323-17329` — the Frost set's frostBurn trail (melee/ranged,
-    // friendly, !hostile folded into the owner gate, !noEnchantments): the
-    // `Next(2*(1+extraUpdates))` gate, type 135 at `vel*0.2 + dir*3` x.
+    // `:17334-17340` — the Frost set's frostBurn trail (melee/ranged,
+    // friendly, !hostile, !noEnchantments): the `Next(2*(1+extraUpdates))`
+    // gate, type 135 at `vel*0.2 + dir*3` x.
     if e.frost_burn
         && (e.melee || e.ranged)
         && e.friendly
+        && !e.hostile
         && !e.no_enchant
         && rng.next_max(2 * (1 + e.extra_updates)) == 0
     {
@@ -3361,7 +3364,7 @@ fn enchantment_visuals(
         d.velocity *= 0.7;
         d.velocity.y -= 0.5;
     }
-    // `:17330-17340` — the Magma Stone: melee + `Next(3) != 0`, type 6 at
+    // `:17341-17351` — the Magma Stone: melee + `Next(3) != 0`, type 6 at
     // the -4-inflated box, the `Next(2)` scale-1.5 arm, then ×2 velocity.
     if e.melee && e.magma_stone && !e.no_enchant && rng.next_max(3) != 0 {
         let idx = nd(
@@ -3376,7 +3379,7 @@ fn enchantment_visuals(
         d.velocity.x *= 2.0;
         d.velocity.y *= 2.0;
     }
-    // `:17341-17361` — the bee/hornet mounts (62-65): the AddLight is the
+    // `:17352-17373` — the bee/hornet mounts (62-65): the AddLight is the
     // light-feed column (no RNG); the `Next(5)` gate opens the type-306
     // puff with the `Next(2)` scale-1.2 arm, ×0.2 velocity and the
     // `NextFloat`-cubed white lerp (the 63/65 orange hue).
@@ -3384,6 +3387,7 @@ fn enchantment_visuals(
         && matches!(e.mount_kind, 62 | 63 | 64 | 65)
         && (e.melee || e.ranged)
         && e.friendly
+        && !e.hostile
         && !e.no_enchant
     {
         if rng.next_max(5) == 0 {
@@ -3419,12 +3423,12 @@ fn enchantment_visuals(
             }
         }
     }
-    // `:17362-17365` — the melee-imbue gate: neither melee nor whip, no
+    // `:17374-17377` — the melee-imbue gate: neither melee nor whip, no
     // imbue, or noEnchantments → the chain ends.
     if (!e.melee && !e.is_whip) || e.melee_enchant == 0 || e.no_enchant {
         return;
     }
-    // `:17366-17372` — imbue 1 (Venom): the FIRST `Next(3)` gate, type 171.
+    // `:17378-17384` — imbue 1 (Venom): the FIRST `Next(3)` gate, type 171.
     if e.melee_enchant == 1 && rng.next_max(3) == 0 {
         let idx = nd(rng, dust, ctx, world, e.pos, e.w, e.h, 171, 0.0, 0.0, 100, Color::default(), 1.0);
         let d = dust.slot_mut(idx);
@@ -3432,8 +3436,8 @@ fn enchantment_visuals(
         d.fade_in = 1.5;
         d.velocity *= 0.25;
     }
-    // `:17373-17466` — the SECOND imbue ladder. Imbue 1 draws its OWN
-    // `Next(3)` again (`:17375`) — the C# has two independent blocks, both
+    // `:17385-17480` — the SECOND imbue ladder. Imbue 1 draws its OWN
+    // `Next(3)` again (`:17387`) — the C# has two independent blocks, both
     // gates ride the stream every tick.
     if e.melee_enchant == 1 {
         if rng.next_max(3) == 0 {
@@ -3444,7 +3448,7 @@ fn enchantment_visuals(
             d.velocity *= 0.25;
         }
     } else if e.melee_enchant == 2 {
-        // `:17383-17392` — Fire: `Next(2)`, type 75 at dir-boosted velocity.
+        // `:17395-17404` — Fire: `Next(2)`, type 75 at dir-boosted velocity.
         if rng.next_max(2) == 0 {
             let idx = nd(
                 rng, dust, ctx, world, e.pos, e.w, e.h, 75,
@@ -3457,7 +3461,7 @@ fn enchantment_visuals(
             d.velocity.y -= 0.5;
         }
     } else if e.melee_enchant == 3 {
-        // `:17393-17402` — Cursed Flames: `Next(2)`, type 6, same post-arms.
+        // `:17405-17414` — Cursed Flames: `Next(2)`, type 6, same post-arms.
         if rng.next_max(2) == 0 {
             let idx = nd(
                 rng, dust, ctx, world, e.pos, e.w, e.h, 6,
@@ -3470,7 +3474,7 @@ fn enchantment_visuals(
             d.velocity.y -= 0.5;
         }
     } else if e.melee_enchant == 4 {
-        // `:17403-17413` — Ichor: `Next(2)`, type 57 scale 1.1, halved vel.
+        // `:17415-17425` — Ichor: `Next(2)`, type 57 scale 1.1, halved vel.
         if rng.next_max(2) == 0 {
             let idx = nd(
                 rng, dust, ctx, world, e.pos, e.w, e.h, 57,
@@ -3483,7 +3487,7 @@ fn enchantment_visuals(
             d.velocity.y /= 2.0;
         }
     } else if e.melee_enchant == 5 {
-        // `:17414-17423` — Confetti: `Next(2)`, type 169, +dir/+0.2 velocity.
+        // `:17426-17435` — Confetti: `Next(2)`, type 169, +dir/+0.2 velocity.
         if rng.next_max(2) == 0 {
             let idx = nd(rng, dust, ctx, world, e.pos, e.w, e.h, 169, 0.0, 0.0, 100, Color::default(), 1.0);
             let d = dust.slot_mut(idx);
@@ -3492,7 +3496,7 @@ fn enchantment_visuals(
             d.no_gravity = true;
         }
     } else if e.melee_enchant == 6 {
-        // `:17424-17433` — Nanites: `Next(2)`, type 135, same post-arms.
+        // `:17436-17445` — Nanites: `Next(2)`, type 135, same post-arms.
         if rng.next_max(2) == 0 {
             let idx = nd(rng, dust, ctx, world, e.pos, e.w, e.h, 135, 0.0, 0.0, 100, Color::default(), 1.0);
             let d = dust.slot_mut(idx);
@@ -3501,7 +3505,7 @@ fn enchantment_visuals(
             d.no_gravity = true;
         }
     } else if e.melee_enchant == 7 {
-        // `:17434-17459` — Party: the velocity clamped to length 4, the
+        // `:17446-17473` — Party: the velocity clamped to length 4, the
         // `Next(20)` gate + the `Next(139,143)` type pick + the five jitter
         // draws; then the `Next(40)` gore sibling (W4-d55's visual — its
         // type/kick/post draws stay, the d52 body_landing_burst precedent).
@@ -3529,20 +3533,20 @@ fn enchantment_visuals(
         } else if rng.next_max(40) == 0 {
             // `Gore.NewGore(Type: Next(276,283), Position, Velocity: vector)`
             // — the type-argument draw, then the NewGore-internal velocity
-            // kicks (`Gore.cs:1327-1328`: Y `Next(10,31)` then X
+            // kicks (`Gore.cs:1401-1402`: Y `Next(10,31)` then X
             // `Next(-20,21)`), then the four post-arms. 276-282 are SafeGore
             // → the ChildSafety arm draws nothing.
             let _gore_type = rng.next_range(276, 283);
             let _kick_y = rng.next_range(10, 31) as f32 * 0.1;
             let _kick_x = rng.next_range(-20, 21) as f32 * 0.1;
-            let _ = rng.next_range(-50, 51); // vel.X mul (`:17453`)
-            let _ = rng.next_range(-50, 51); // vel.Y mul (`:17454`)
-            let _ = rng.next_range(-20, 21); // scale mul (`:17455`)
-            let _ = rng.next_range(-50, 51); // vel.X add (`:17456`)
-            let _ = rng.next_range(-50, 51); // vel.Y add (`:17457`)
+            let _ = rng.next_range(-50, 51); // vel.X mul (`:17467`)
+            let _ = rng.next_range(-50, 51); // vel.Y mul (`:17468`)
+            let _ = rng.next_range(-20, 21); // scale mul (`:17469`)
+            let _ = rng.next_range(-50, 51); // vel.X add (`:17470`)
+            let _ = rng.next_range(-50, 51); // vel.Y add (`:17471`)
         }
     } else if e.melee_enchant == 8 && rng.next_max(4) == 0 {
-        // `:17460-17466` — Midas: `Next(4)`, type 46, fadeIn 1.5 + ×0.25 vel.
+        // `:17474-17480` — Midas: `Next(4)`, type 46, fadeIn 1.5 + ×0.25 vel.
         let idx = nd(rng, dust, ctx, world, e.pos, e.w, e.h, 46, 0.0, 0.0, 100, Color::default(), 1.0);
         let d = dust.slot_mut(idx);
         d.no_gravity = true;
@@ -3568,7 +3572,7 @@ fn enchantment_visuals(
 /// `i` of the `for i in 0..2` loop: the `Next(8)` gate, then ONE type-228
 /// `NewDustDirect` at the projectile box (alpha 127), ×0.25 velocity,
 /// scale 1.3, noGravity, then `velocity += velocity.RotatedBy(π/8 *
-/// (1 - 2i)) * 0.2` (the +π/8 / −π/8 pair). Type 228 is in the `:214-219`
+/// (1 - 2i)) * 0.2` (the +π/8 / −π/8 pair). Type 228 is in the `:221-226`
 /// tweak family (one extra `Next(-10,6)` inside the pool).
 /// The `UpdateProjectiles` aiStyle-151 arm owns the caller (the emitter
 /// re-draws the gate, so the AI must not draw it twice — a07-dust-05-1).
@@ -3625,7 +3629,7 @@ pub(crate) fn super_star_dust(
 /// `(pos.X, pos.Y + 8)` × `(width, height − 8)`, alpha 100 — the first scale
 /// 2 with `velocity *= 8` + noGravity, the second scale 1.25 with
 /// `velocity *= 2`, `velocity.X *= 1.5`, `velocity.Y -= 2`. No argument
-/// draws (every argument is a constant); type 6 is in the `Dust.cs:214-219`
+/// draws (every argument is a constant); type 6 is in the `Dust.cs:221-226`
 /// tweak family (one extra `Next(-10,6)` per dust, INSIDE new_dust).
 // TEST-ONLY duplicate: the live body is `projectile_ai_boulder::bounce_ladder`
 // (`:1096-1117`); the witnesses are the only caller here.
@@ -3662,7 +3666,7 @@ pub(crate) fn lava_boulder_impact_dust(
 /// truncating casts), box 2×2, speed `(−velocity.X·0.5, −velocity.Y·0.5)`
 /// (the POST-bounce velocity — the C# reads it after the ladder's reverse).
 /// Draw order per iteration: the rectangle's TWO `NextFloat` (X first,
-/// `Utils.cs:1256-1259`), then the NewDust internals; no post-writes (the
+/// `Utils.cs:1283-1286`), then the NewDust internals; no post-writes (the
 /// C# discards the dust). Type 322 draws no extra tweak roll. Then
 /// `:19266-19273` — the `for (num64 < 2 + Main.rand.Next(2))` PooFly loop:
 /// the `Next(2)` bound is re-rolled on EVERY loop test, and each iteration
@@ -3753,7 +3757,7 @@ mod d53_tests {
     /// The `NewDust` default-block census on the empty-pool path (the d52
     /// `burst_block` shape): the two position rolls, the two velocity rolls,
     /// the frame row, the scale roll, then the per-type tweak's extra draw
-    /// for the types in the `:214-219` family (6/75/135/169 — one
+    /// for the types in the `:221-226` family (6/75/135/169 — one
     /// `Next(-10,6)` each). Types 14/15/46/57/58/171/229/306 draw nothing
     /// extra; ChildSafety is disarmed (the default), so no re-type draws.
     fn burst_block(r: &mut UnifiedRandom, dust_type: i32, box_w: i32, box_h: i32) {
@@ -4012,6 +4016,7 @@ mod d53_tests {
             melee: true,
             ranged: false,
             friendly: true,
+            hostile: false,
             is_whip: false,
             no_enchant: false,
             frost_burn: false,
@@ -4560,20 +4565,43 @@ mod d53_tests {
             }
         }
         assert!(passes > 10, "the 1-in-8 gates fired {passes}/400");
-        // The post-fields on a fresh pass.
-        let mut rng = UnifiedRandom::new(0);
-        let mut dust = DustPool::new();
-        loop {
-            super_star_dust(&mut rng, &mut dust, &c, &w, pos, 24, 24, vel, 0);
-            if dust.slot(0).active {
+        // The post-fields on a fresh pass, for BOTH loop indices: the
+        // velocity blend's RotatedBy angle is +π/8 for i=0 and −π/8 for i=1
+        // (`Projectile.cs:22289`). The type-228 tweak rewrites vy before the
+        // ×0.25 scale and the ±π/8 velocity blend.
+        for i in 0..2i32 {
+            let mut rng = UnifiedRandom::new(0);
+            let mut probe = UnifiedRandom::new(0);
+            let mut dust = DustPool::new();
+            loop {
+                super_star_dust(&mut rng, &mut dust, &c, &w, pos, 24, 24, vel, i);
+                if probe.next_max(8) != 0 {
+                    continue;
+                }
+                // Mirror NewDustDirect(position, 24, 24, 228, 0, 0, 127): the
+                // six default-block draws then the type-228 tweak draw.
+                let _ = probe.next_max(20);
+                let _ = probe.next_max(20);
+                let mut vx = probe.next_range(-20, 21) as f32 * 0.1;
+                let _ = probe.next_range(-20, 21);
+                let _ = probe.next_max(3);
+                let _ = probe.next_range(-20, 21);
+                let vy = probe.next_range(-10, 6) as f32 * 0.1;
+                vx *= 0.3;
+                assert_eq!(rng.peek(), probe.peek(), "super star fresh pass i={i}");
+                let mut exp = Vec2::new(vx, vy);
+                exp *= 0.25;
+                let angle = std::f32::consts::FRAC_PI_8 * (1.0 - (2 * i) as f32);
+                exp += crate::bow_launch::rotated_by(vel, angle as f64) * 0.2;
+                let d = dust.slot(0);
+                assert_eq!(d.velocity, exp, "post-arm velocity blend i={i}");
+                assert_eq!(d.dust_type, 228);
+                assert_eq!(d.alpha, 127);
+                assert_eq!(d.scale, 1.3);
+                assert!(d.no_gravity);
                 break;
             }
         }
-        let d = dust.slot(0);
-        assert_eq!(d.dust_type, 228);
-        assert_eq!(d.alpha, 127);
-        assert_eq!(d.scale, 1.3);
-        assert!(d.no_gravity);
     }
 
     // --- W4-d53 batch 4: the wet entry/exit splash (WRITTEN NOT RUN) --------
@@ -4634,6 +4662,7 @@ mod d53_tests {
             (SplashKind::Lava, 35, -1.5),
         ] {
             let mut rng = UnifiedRandom::new(0);
+            let mut probe = UnifiedRandom::new(0);
             let mut dust = DustPool::new();
             drain_burst(
                 &mut rng, &mut dust, &c, &w, 0,
@@ -4649,13 +4678,36 @@ mod d53_tests {
                 } else {
                     assert_eq!(s.alpha, 100, "{kind:?} alpha");
                 }
-                // The kick rides ON TOP of the pool's jitter: the 308 tweak
-                // (vel ×0.5, vy+1) and the 33 tweak (alpha 170 → the post
-                // 100, vel ×0.5, vy+1) and the 35/152 tweak (vel ×0.1,
-                // vy = −0.5) run INSIDE new_dust; only the sign of the
-                // final vy is pinned here (the census test owns the draws).
-                let _ = kick;
+                // Mirror the ten spawn blocks (box 22×24, type `ty`) on a
+                // probe stream, apply the per-type tweak from `Dust.cs:214-252`
+                // and the post arms (`Projectile.cs:16862-16865` etc.):
+                // `velocity.Y += kick`, `velocity.X *= 2.5`. Shimmer also
+                // draws its colour roll AFTER the spawn.
+                let _ = probe.next_max(22 - 4);
+                let _ = probe.next_max(24 - 4);
+                let mut vx = probe.next_range(-20, 21) as f32 * 0.1;
+                let mut vy = probe.next_range(-20, 21) as f32 * 0.1;
+                let _ = probe.next_max(3);
+                let _ = probe.next_range(-20, 21);
+                match kind {
+                    SplashKind::Shimmer | SplashKind::Water => {
+                        vx *= 0.5;
+                        vy *= 0.5;
+                        vy += 1.0;
+                    }
+                    SplashKind::Honey | SplashKind::Lava => {
+                        vx *= 0.1;
+                        vy = -0.5;
+                    }
+                }
+                vy += kick;
+                vx *= 2.5;
+                if kind == SplashKind::Shimmer {
+                    probe.next_max(6);
+                }
+                assert_eq!(s.velocity, Vec2::new(vx, vy), "{kind:?} velocity post-arms");
             }
+            assert_eq!(rng.peek(), probe.peek(), "{kind:?} stream");
         }
         // The water style feeds dustWater: style 7 → type 103.
         let mut rng = UnifiedRandom::new(0);
@@ -4677,18 +4729,44 @@ mod d53_tests {
         let w = ground_air();
         let c = ctx(&w);
         let pos = Vec2::new(60.0 * 16.0, 100.0 * 16.0);
-        // The C# anchors: entry (pos.x−6, pos.y + h/2 − 8), exit water
-        // (pos.x−6, pos.y + h/2). h = 10 → h/2 = 5 (int division).
-        let entry_y = pos.y + 5.0 - 8.0;
-        let exit_y = pos.y + 5.0;
-        assert_eq!(entry_y, pos.y - 3.0);
-        assert_eq!(exit_y, pos.y + 5.0);
-        // The drain's box math (the same expressions the fn uses).
-        let at_entry = Vec2::new(pos.x - 6.0, pos.y + (10 / 2) as f32 - 8.0);
-        let at_exit = Vec2::new(pos.x - 6.0, pos.y + (10 / 2) as f32);
-        assert_eq!(at_entry.y, entry_y);
-        assert_eq!(at_exit.y, exit_y);
-        assert_eq!(at_exit.y - at_entry.y, 8.0, "the exit drops the −8");
+        // Drive BOTH arms through drain_burst from the same seed: the box is
+        // the same 22×24, so the jitter draws are identical and the entry
+        // anchor (pos.y + h/2 − 8, `Projectile.cs:16901`) vs the exit water
+        // anchor (pos.y + h/2, `:16983`) shows up as an exact 8 px y gap.
+        let mut rng_in = UnifiedRandom::new(0);
+        let mut dust_in = DustPool::new();
+        drain_burst(
+            &mut rng_in, &mut dust_in, &c, &w, 0,
+            DustBurst::WetSplash { pos, w: 10, h: 10, entry: true, kind: SplashKind::Water },
+        );
+        let mut rng_out = UnifiedRandom::new(0);
+        let mut dust_out = DustPool::new();
+        drain_burst(
+            &mut rng_out, &mut dust_out, &c, &w, 0,
+            DustBurst::WetSplash { pos, w: 10, h: 10, entry: false, kind: SplashKind::Water },
+        );
+        let inside: Vec<_> = dust_in.slots().iter().filter(|s| s.active).collect();
+        let outside: Vec<_> = dust_out.slots().iter().filter(|s| s.active).collect();
+        assert_eq!(inside.len(), 10, "entry water splash count");
+        assert_eq!(outside.len(), 10, "exit water splash count");
+        let mut probe = UnifiedRandom::new(0);
+        for (e, x) in inside.iter().zip(outside.iter()) {
+            // The two position jitters of the NewDust default block.
+            let jx = probe.next_max(22 - 4) as f32;
+            let jy = probe.next_max(24 - 4) as f32;
+            // Remaining default-block draws (velocity x2, frame, scale);
+            // type 33 draws no tweak roll.
+            let _ = (probe.next_range(-20, 21), probe.next_range(-20, 21));
+            let _ = probe.next_max(3);
+            let _ = probe.next_range(-20, 21);
+            let ex = pos.x - 6.0 + jx + 4.0;
+            let in_y = pos.y + 5.0 - 8.0 + jy + 4.0;
+            let out_y = pos.y + 5.0 + jy + 4.0;
+            assert_eq!(e.position, Vec2::new(ex, in_y), "entry anchor keeps −8");
+            assert_eq!(x.position, Vec2::new(ex, out_y), "exit water anchor drops −8");
+            assert_eq!(e.position.x, x.position.x);
+            assert_eq!(x.position.y - e.position.y, 8.0, "the exit drops the −8");
+        }
     }
 
     /// The queue half: a shot driven into a pond queues the entry splash
@@ -4757,18 +4835,44 @@ mod d53_tests {
         }
         assert_eq!(rng.peek(), probe.peek(), "the 10×2 type-6 census (no argument draws)");
         assert_eq!(dust.slots().iter().filter(|s| s.active).count(), 20);
+        let mut mprobe = UnifiedRandom::new(53);
         for (i, s) in dust.slots().iter().filter(|s| s.active).enumerate() {
             assert_eq!(s.dust_type, 6);
             assert_eq!(s.alpha, 100);
-            // The scale rides the pool's random base (`Dust.cs:190-191`:
-            // (1 + Next(-20,21)·0.01) × Scale) then the type-6 tweak ×0.7 —
-            // pin the BAND, not an exact value (the census test owns the draws).
+            // Mirror the type-6 NewDust block (box 31×23): the default draws,
+            // then the `:214-219` tweak (vy = Next(-10,6)·0.1, vx ×0.3).
+            let _ = mprobe.next_max(31 - 4);
+            let _ = mprobe.next_max(23 - 4);
+            let mut vx = mprobe.next_range(-20, 21) as f32 * 0.1;
+            let _ = mprobe.next_range(-20, 21);
+            let _ = mprobe.next_max(3);
+            let _ = mprobe.next_range(-20, 21);
+            let vy = mprobe.next_range(-10, 6) as f32 * 0.1;
+            vx *= 0.3;
+            // True bands: (1 ± 0.2) × Scale × 0.7 (Dust.cs:190-191, :221-225):
+            // Scale 2 → 1.12..=1.68, Scale 1.25 → 0.70..=1.05.
             if i % 2 == 0 {
                 assert!(s.no_gravity, "the scale-2 puff floats");
-                assert!((0.56..=1.68).contains(&s.scale), "scale-2 band: {}", s.scale);
+                assert!(
+                    (1.12 - 1e-4..=1.68 + 1e-4).contains(&s.scale),
+                    "scale-2 band: {}",
+                    s.scale
+                );
+                let mut exp = Vec2::new(vx, vy);
+                exp *= 8.0;
+                assert_eq!(s.velocity, exp, "puff A velocity ×8");
             } else {
                 assert!(!s.no_gravity, "the scale-1.25 puff falls");
-                assert!((0.35..=1.05).contains(&s.scale), "scale-1.25 band: {}", s.scale);
+                assert!(
+                    (0.70 - 1e-4..=1.05 + 1e-4).contains(&s.scale),
+                    "scale-1.25 band: {}",
+                    s.scale
+                );
+                let mut exp = Vec2::new(vx, vy);
+                exp *= 2.0;
+                exp.x *= 1.5;
+                exp.y -= 2.0;
+                assert_eq!(s.velocity, exp, "puff B velocity ×2, X×1.5, Y−2");
             }
         }
     }

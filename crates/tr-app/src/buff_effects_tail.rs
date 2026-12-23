@@ -3,22 +3,22 @@
 //! `:10388-10392` and wave C's Trusty Cattiva 389 `:10884`).
 //!
 //! Disjoint-wave design (A owns `:9950-10123`, B `:10124-10392`, C
-//! `:10884-11480`, D `:11481-12143` + the pet head): this module is a PURE
-//! effect table вЂ” `apply_tail_effect_arm` matches one `buffType[j]` id and
-//! folds its MISSING writes into a `TailEffects` accumulator, exactly like
+//! `:10884-11480`, D `:11481-12143` + the pet head): this module once held a
+//! PURE effect table that matched one `buffType[j]` id and folded its MISSING
+//! writes into a `TailEffects` accumulator, exactly like
 //! the C# arm writes into the `Player` fields. NOTE (audit 4): the "wiring
 //! rides the waves' merge step" step was never taken - a repo-wide grep finds
 //! no production caller of `apply_tail_effect_arm`; the live 396/62 owners are
 //! `buff_effects_boosters.rs::apply_booster_effect_arm` (routed from
 //! `buff_frame_wiring.rs`'s `matches!(buff, 192 | 321 | 396 | 62)` arm), so the
 //! dead duplicate 396/62 arms and the unused `TailEffects` accumulator were
-//! removed (audit 4). This module is gated `#[cfg(test)]` at `main.rs:70-71`
+//! removed (audit 4). This module is gated `#[cfg(test)]` in `main.rs`
 //! and keeps only the 40-row `TAIL_CENSUS` ownership witness; the file stays
 //! on disk so the `anchors.txt` rows (`pub const TAIL_CENSUS`) keep resolving.
 //! Nothing here touches `BuffSlots` (`buffs.rs`).
 //!
-//! Already-ported ids in the range are WITNESS-ONLY here (the dispatch
-//! returns `false` so no effect is applied twice):
+//! Already-ported ids in the range are WITNESS-ONLY here (the removed dispatch
+//! returned `false` so no effect is applied twice):
 //! - 94 Mana Sickness (`:10393-10402`) вЂ” `player.rs`'s scan arm в†’
 //!   `potions::apply_mana_sickness_arm` (the `DebugOptions.ManaPotionDelay`
 //!   mirror `:10395-10398` stays constants-off).
@@ -29,12 +29,10 @@
 //! - The 19 summon keep-alives 49вЂ¦386 (`:10561-10883`) вЂ”
 //!   `player.rs::SUMMON_BUFF_ARMS` + `run_baby_bird_arm`; the
 //!   `TAIL_CENSUS` table below pins the census per id.
-//! - 62 Ice Barrier's `endurance += 0.25` half (`:10543`) вЂ” is owned by
-//!   `buff_effects_boosters.rs::ice_barrier_arm` (`:337` `e.endurance += 0.25;`,
-//!   the restored C# `:10543`); `player.rs` folds its inline endurance-only
-//!   half out (`player.rs:14314-14325`), so that scan arm does NOT own it.
-//!   This table adds only the flag, the frame counter pair, the light request
-//!   and the above-half-life `DelBuff(j); j--` halves.
+//! - 62 Ice Barrier (`:10537-10560`) is wholly owned by
+//!   `buff_effects_boosters.rs::ice_barrier_arm`: flag, `endurance += 0.25`
+//!   (`:337`), the 3-tick / 12-frame pair, the light request
+//!   (`player_lights.rs`) and the above-half-life `DelBuff(j); j--`.
 //!
 //! RNG census: the whole block draws NO `Main.rand` вЂ” the Ice Barrier frames
 //! are deterministic. (The beetle-orb
@@ -51,14 +49,14 @@
 /// Where a tail id's LIVE effect path lives (the census the tests read).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TailOwner {
-    /// This module's accumulator carries the id's missing writes.
+    /// 396 Mana Heat: live owner `buff_effects_boosters.rs::apply_booster_effect_arm`.
     Tail,
     /// `player.rs`'s inline buff scan (94 в†’ `potions::apply_mana_sickness_arm`).
     PlayerScan,
     /// `player.rs::SUMMON_BUFF_ARMS` (+ `run_baby_bird_arm` for 216).
     SummonArms,
-    /// Split: the endurance half in `buff_effects_boosters.rs`, the rest here
-    /// (Ice Barrier 62).
+    /// 62 Ice Barrier: live owner `buff_effects_boosters.rs::ice_barrier_arm`
+    /// (flag, endurance, frame pair, light and DelBuff all there).
     SplitIceBarrier,
     /// The 18 lunar-orb ids (95-100 / 170-181) вЂ” `buff_effects_orbs.rs`'s
     /// `apply_orb_arm` is the sole owner (keep-one,
@@ -67,11 +65,10 @@ pub enum TailOwner {
 }
 
 /// The full 40-id census of `Player.cs:10393-10883`, in the C# `else if`
-/// chain's verbatim order. One row per id вЂ” the per-id witness map: the
-/// `Tail`/`SplitIceBarrier` rows are handled by `apply_tail_effect_arm`,
-/// the `OrbModule` rows by `buff_effects_orbs.rs::apply_orb_arm` (keep-one),
-/// and the rest MUST return `false` here (their live path already exists вЂ”
-/// a second grant would double-apply).
+/// chain's verbatim order. One row per id вЂ” the per-id witness map:
+/// 396/62 are owned by `buff_effects_boosters.rs`, the `OrbModule` rows by
+/// `buff_effects_orbs.rs::apply_orb_arm` (keep-one), 94 by `player.rs` /
+/// `potions.rs`, and the summon rows by `player.rs::SUMMON_BUFF_ARMS`.
 pub const TAIL_CENSUS: [(i32, TailOwner); 40] = [
     (94, TailOwner::PlayerScan),   // `:10393` Mana Sickness
     (396, TailOwner::Tail),        // `:10403` Mana Heat
@@ -119,127 +116,35 @@ pub const TAIL_CENSUS: [(i32, TailOwner); 40] = [
 mod tests {
     use super::*;
 
-    fn ctx() -> TailEffectContext {
-        TailEffectContext {
-            hp: 100,
-            max_hp2: 200,
-            beetle_defense: true,
-            beetle_offense: true,
-            set_solar: true,
-            latest_mana_potion_damage_bonus: 0.2,
-            latest_mana_potion_duration: 120.0,
-            ..Default::default()
-        }
-    }
-
-    /// The census witness: all 40 ids, one row per C# arm head вЂ” the
-    /// Tail/Split rows dispatch here, the PlayerScan/SummonArms rows MUST
-    /// decline (their live path exists; a true would double-apply).
+    /// The census witness: all 40 ids, one row per C# arm head вЂ” no duplicate
+    /// ids and the exact ownership split of the live paths (396/62 in
+    /// `buff_effects_boosters.rs`, the 18 orb ids in `buff_effects_orbs.rs`,
+    /// 94 in `player.rs`/`potions.rs`, the 19 keep-alives in
+    /// `player.rs::SUMMON_BUFF_ARMS`).
     #[test]
-    fn s1_e_7h_census_40_ids_dispatch_matches_ownership() {
+    fn s1_e_7h_census_40_ids_ownership() {
         assert_eq!(TAIL_CENSUS.len(), 40);
-        for (id, owner) in TAIL_CENSUS {
-            let mut e = TailEffects::default();
-            let handled = apply_tail_effect_arm(&mut e, id, 100, &ctx());
-            let expected = matches!(owner, TailOwner::Tail | TailOwner::SplitIceBarrier);
-            assert_eq!(handled, expected, "buff {id} ({owner:?})");
-        }
-        // Ids outside the block decline too (B's 144, C's 389).
+        let mut ids: Vec<i32> = TAIL_CENSUS.iter().map(|(id, _)| *id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), 40, "duplicate census id");
+        let count = |owner: TailOwner| TAIL_CENSUS.iter().filter(|(_, o)| *o == owner).count();
+        assert_eq!(count(TailOwner::PlayerScan), 1);
+        assert_eq!(count(TailOwner::Tail), 1);
+        assert_eq!(count(TailOwner::OrbModule), 18);
+        assert_eq!(count(TailOwner::SplitIceBarrier), 1);
+        assert_eq!(count(TailOwner::SummonArms), 19);
+        let owner_of = |id: i32| TAIL_CENSUS.iter().find(|(b, _)| *b == id).unwrap().1;
+        assert_eq!(owner_of(396), TailOwner::Tail); // `:10403` Mana Heat
+        assert_eq!(owner_of(62), TailOwner::SplitIceBarrier); // `:10537` Ice Barrier
+        assert_eq!(owner_of(94), TailOwner::PlayerScan); // `:10393` Mana Sickness
+        // Ids outside the block (B's 144, C's 389) are not in the census.
         for id in [144, 389, 1, 0, 999] {
-            assert!(!apply_tail_effect_arm(&mut TailEffects::default(), id, 100, &ctx()));
+            assert!(TAIL_CENSUS.iter().all(|(b, _)| *b != id));
         }
     }
 
-    /// 396 Mana Heat (`:10403-10416`): bonus Г— time/duration, per-slot add.
-    #[test]
-    fn s1_e_7h_buff_396_mana_heat_decays_linearly() {
-        let mut e = TailEffects::default();
-        assert!(apply_tail_effect_arm(&mut e, 396, 60, &ctx()));
-        assert!((e.mana_heat_add - 0.2 * 60.0 / 120.0).abs() < 1e-6);
-        assert!(!e.latest_mana_potion_duration_fix);
-        // Full time в†’ the whole bonus; two slots add like the chain.
-        let mut e2 = TailEffects::default();
-        apply_tail_effect_arm(&mut e2, 396, 120, &ctx());
-        apply_tail_effect_arm(&mut e2, 396, 120, &ctx());
-        assert!((e2.mana_heat_add - 0.4).abs() < 1e-6);
-    }
-
-    /// 396's zero-duration guard (`:10406-10409`): the field is ASSIGNED 1
-    /// (the fix flag) and the ratio divides by 1.
-    #[test]
-    fn s1_e_7h_buff_396_zero_duration_guard_assigns_one() {
-        let c = TailEffectContext {
-            latest_mana_potion_duration: 0.0,
-            ..ctx()
-        };
-        let mut e = TailEffects::default();
-        apply_tail_effect_arm(&mut e, 396, 60, &c);
-        assert!(e.latest_mana_potion_duration_fix);
-        assert!((e.mana_heat_add - 0.2 * 60.0).abs() < 1e-4);
-        // A zero bonus adds nothing but still runs the guard.
-        let c0 = TailEffectContext {
-            latest_mana_potion_damage_bonus: 0.0,
-            latest_mana_potion_duration: 0.0,
-            ..ctx()
-        };
-        let mut e0 = TailEffects::default();
-        apply_tail_effect_arm(&mut e0, 396, 60, &c0);
-        assert!(e0.latest_mana_potion_duration_fix);
-        assert_eq!(e0.mana_heat_add, 0.0);
-    }
-
-    /// 62 Ice Barrier (`:10537-10560`): the half-life `<=` gate, the flag,
-    /// the light RGB and the 3-tick / 12-frame counter pair. The endurance
-    /// half is NOT here (`buff_effects_boosters.rs::ice_barrier_arm` owns it вЂ”
-    /// no double grant).
-    #[test]
-    fn s1_e_7h_buff_62_ice_barrier_flag_light_and_frames() {
-        // Exactly half life gates ON (the C# `<=`).
-        let mut e = TailEffects::default();
-        assert!(apply_tail_effect_arm(&mut e, 62, 600, &ctx()));
-        assert!(e.ice_barrier);
-        assert_eq!(e.ice_barrier_light, Some([0.1, 0.2, 0.45]));
-        assert_eq!(e.ice_barrier_frame_counter, Some(1));
-        assert_eq!(e.ice_barrier_frame, Some(0));
-        assert!(!e.delete_buff);
-        // One above half gates OFF: DelBuff + rescan, no writes.
-        let c = TailEffectContext { hp: 101, ..ctx() };
-        let mut eo = TailEffects::default();
-        apply_tail_effect_arm(&mut eo, 62, 600, &c);
-        assert!(eo.delete_buff && eo.rescan_slot);
-        assert!(!eo.ice_barrier && eo.ice_barrier_light.is_none());
-        assert!(eo.ice_barrier_frame.is_none());
-        // The counter rolls every 3 ticks: 2в†’0 with frame++, 11в†’0 wrap.
-        let c2 = TailEffectContext { ice_barrier_frame_counter: 2, ice_barrier_frame: 5, ..ctx() };
-        let mut e2 = TailEffects::default();
-        apply_tail_effect_arm(&mut e2, 62, 600, &c2);
-        assert_eq!(e2.ice_barrier_frame_counter, Some(0));
-        assert_eq!(e2.ice_barrier_frame, Some(6));
-        let cw = TailEffectContext { ice_barrier_frame_counter: 2, ice_barrier_frame: 11, ..ctx() };
-        let mut ew = TailEffects::default();
-        apply_tail_effect_arm(&mut ew, 62, 600, &cw);
-        assert_eq!(ew.ice_barrier_frame_counter, Some(0));
-        assert_eq!(ew.ice_barrier_frame, Some(0), "12 wraps to 0");
-        // Counter 1в†’2 keeps the frame (the > 2 gate).
-        let c1 = TailEffectContext { ice_barrier_frame_counter: 1, ice_barrier_frame: 7, ..ctx() };
-        let mut e1 = TailEffects::default();
-        apply_tail_effect_arm(&mut e1, 62, 600, &c1);
-        assert_eq!(e1.ice_barrier_frame_counter, Some(2));
-        assert_eq!(e1.ice_barrier_frame, Some(7));
-    }
-
-    /// 94 witness (`:10393-10402`): the dispatch DECLINES вЂ” the live arm
-    /// is `player.rs` в†’ `potions::apply_mana_sickness_arm`; the accumulator
-    /// stays untouched (a grant here would double the reduction).
-    #[test]
-    fn s1_e_7h_buff_94_is_witness_only() {
-        let mut e = TailEffects::default();
-        assert!(!apply_tail_effect_arm(&mut e, 94, 300, &ctx()));
-        assert_eq!(e, TailEffects::default());
-    }
-
-    /// The 19 summon keep-alive witnesses (`:10561-10883`): every id
-    /// declines here with NO accumulator write вЂ” the live path is
+    /// The 19 summon keep-alive rows (`:10561-10883`) stay on their live path
     /// `player.rs::SUMMON_BUFF_ARMS` (+216's respawn arm).
     #[test]
     fn s1_e_7h_summon_keep_alives_are_witness_only() {
@@ -249,30 +154,14 @@ mod tests {
         ];
         assert_eq!(summon_ids.len(), 19);
         for id in summon_ids {
-            let mut e = TailEffects::default();
-            assert!(!apply_tail_effect_arm(&mut e, id, 100, &ctx()), "buff {id}");
-            assert_eq!(e, TailEffects::default(), "buff {id} wrote nothing");
             assert_eq!(
                 TAIL_CENSUS.iter().find(|(b, _)| *b == id).unwrap().1,
                 TailOwner::SummonArms
             );
         }
-    }
-
-    /// RNG census witness: no arm takes an RNG parameter вЂ” the whole block
-    /// is deterministic (the type signature IS the census; this test pins
-    /// that a full 40-id sweep with fixed inputs is reproducible).
-    #[test]
-    fn s1_e_7h_block_is_rng_free_and_reproducible() {
-        let run = || {
-            let mut out = Vec::new();
-            for (id, _) in TAIL_CENSUS {
-                let mut e = TailEffects::default();
-                apply_tail_effect_arm(&mut e, id, 2, &ctx());
-                out.push(e);
-            }
-            out
-        };
-        assert_eq!(run(), run());
+        assert_eq!(
+            TAIL_CENSUS.iter().filter(|(_, o)| *o == TailOwner::SummonArms).count(),
+            19
+        );
     }
 }

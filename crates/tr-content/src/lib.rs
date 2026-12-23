@@ -112,13 +112,134 @@ mod tests {
         }
     }
 
+    /// AUDIT 4 c27184: non-ignored synthetic golden that drives the compressed
+    /// XNB path (header -> LZX Uncompressed block -> reader table -> Texture2D
+    /// DXT1 and DynamicSpriteFont payloads) in CI, where the retail pins above
+    /// are `#[ignore]`d for want of TR_CONTENT.
+    #[test]
+    fn synthetic_compressed_xnb_round_trips_lzx_dxt_and_font() {
+        fn seven(out: &mut Vec<u8>, mut v: u32) {
+            loop {
+                let b = (v & 0x7F) as u8;
+                v >>= 7;
+                if v == 0 {
+                    out.push(b);
+                    return;
+                }
+                out.push(b | 0x80);
+            }
+        }
+        fn body(reader: &str, payload: &[u8]) -> Vec<u8> {
+            let mut b = Vec::new();
+            seven(&mut b, 1); // reader count
+            seven(&mut b, reader.len() as u32);
+            b.extend_from_slice(reader.as_bytes());
+            b.extend_from_slice(&0i32.to_le_bytes()); // reader version
+            seven(&mut b, 0); // shared resources
+            seven(&mut b, 1); // type id
+            b.extend_from_slice(payload);
+            b
+        }
+        // LZX stream with one Uncompressed block (type 3) under the 0xFF frame
+        // header: bitstream = 1-bit intel flag 0 | 3-bit type 3 | 16-bit
+        // block_length hi | 8-bit lo | 4 pad bits, then raw R0/R1/R2 and bytes.
+        fn compressed_xnb(body: &[u8]) -> Vec<u8> {
+            let frame = body.len() as u16;
+            let block_size = 16 + frame;
+            let mut stream = vec![0xFFu8];
+            stream.extend_from_slice(&frame.to_be_bytes());
+            stream.extend_from_slice(&block_size.to_be_bytes());
+            let bits = (3u32 << 28)
+                | ((frame as u32 >> 8) << 12)
+                | ((frame as u32 & 0xFF) << 4);
+            stream.extend_from_slice(&((bits >> 16) as u16).to_le_bytes());
+            stream.extend_from_slice(&(bits as u16).to_le_bytes());
+            for r in [1u32, 1, 1] {
+                stream.extend_from_slice(&r.to_le_bytes());
+            }
+            stream.extend_from_slice(body);
+            let mut raw = b"XNBw".to_vec();
+            raw.push(5); // version
+            raw.push(0x80); // LZX-compressed
+            raw.extend_from_slice(&((14 + stream.len()) as i32).to_le_bytes());
+            raw.extend_from_slice(&(body.len() as i32).to_le_bytes());
+            raw.extend_from_slice(&stream);
+            raw
+        }
+
+        // 4x4 DXT1 texture: one block, c0 = 0xF800 (red), c1 = 0, indices 0.
+        let mut tex = Vec::new();
+        for v in [4i32, 4, 4, 1, 8] {
+            tex.extend_from_slice(&v.to_le_bytes());
+        }
+        tex.extend_from_slice(&[0x00, 0xF8, 0x00, 0x00, 0, 0, 0, 0]);
+        let raw = compressed_xnb(&body("Microsoft.Xna.Framework.Content.Texture2DReader", &tex));
+        let xnb = crate::xnb::XnbFile::read(&raw).expect("compressed XNB container");
+        assert!(xnb.asset_reader().expect("reader").contains("Texture2DReader"));
+        let mut br = crate::xnb::ByteReader::new(&xnb.payload);
+        let img = crate::texture::read_texture_with(&mut br, crate::texture::TextureLayout::FormatFirst)
+            .expect("DXT1 texture");
+        assert_eq!((img.width, img.height), (4, 4));
+        assert_eq!(img.pixels.len(), 64);
+        assert!(
+            img.pixels.chunks_exact(4).all(|p| p == [255u8, 0, 0, 255].as_slice()),
+            "DXT1 block decodes to opaque red"
+        );
+
+        // Font: 1 page 8x8 DXT3 (four 64-byte blocks) with one glyph 'A'.
+        let mut font = Vec::new();
+        font.extend_from_slice(&2.5f32.to_le_bytes());
+        font.extend_from_slice(&29i32.to_le_bytes());
+        seven(&mut font, 42); // default char '*'
+        font.extend_from_slice(&1i32.to_le_bytes()); // page count
+        seven(&mut font, 2); // RID_TEXTURE
+        for v in [5i32, 8, 8, 1, 64] {
+            font.extend_from_slice(&v.to_le_bytes());
+        }
+        for _ in 0..4 {
+            font.extend_from_slice(&[0xFF; 8]); // 4-bit alpha 15 per pixel
+            font.extend_from_slice(&[0x00, 0xF8, 0x00, 0x00, 0, 0, 0, 0]); // red block
+        }
+        for (rid, rect) in [(3u32, [0i32, 0, 4, 4]), (3, [0, 0, 4, 4])] {
+            seven(&mut font, rid);
+            font.extend_from_slice(&1i32.to_le_bytes());
+            for v in rect {
+                font.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        seven(&mut font, 5); // RID_CHAR_LIST
+        font.extend_from_slice(&1i32.to_le_bytes());
+        font.push(b'A');
+        seven(&mut font, 7); // RID_VECTOR3_LIST
+        font.extend_from_slice(&1i32.to_le_bytes());
+        for v in [1.0f32, 2.0, 3.0] {
+            font.extend_from_slice(&v.to_le_bytes());
+        }
+        let raw = compressed_xnb(&body("ReLogic.Content.Readers.DynamicSpriteFontReader", &font));
+        let xnb = crate::xnb::XnbFile::read(&raw).expect("compressed font XNB");
+        assert!(xnb.asset_reader().expect("reader").contains("DynamicSpriteFontReader"));
+        let parsed = crate::font::read_font(&xnb.payload).expect("font payload");
+        assert_eq!(parsed.spacing, 2.5);
+        assert_eq!(parsed.line_spacing, 29);
+        assert_eq!(parsed.default_char, '*');
+        assert_eq!(parsed.pages.len(), 1);
+        let page = &parsed.pages[0];
+        assert_eq!((page.format, page.width, page.height), (5, 8, 8));
+        assert_eq!(page.mip0.len(), 64);
+        assert_eq!(page.glyphs.len(), 1);
+        assert_eq!(page.glyphs[0].ch, 'A');
+        assert_eq!(page.glyphs[0].src, [0, 0, 4, 4]);
+        assert_eq!(page.glyphs[0].pad, [0, 0, 4, 4]);
+        assert_eq!(page.glyphs[0].kerning, [1.0, 2.0, 3.0]);
+    }
+
     /// Pins the tile-flame and tile-glow sheet sizes decoded from the retail
     /// `.xnb`s (`TILE-DRAW-2`): `TextureAssets.Flames` (`Images/Flame_0..17`,
-    /// `AssetInitializer.cs:382-384`) and the glow sheets
+    /// `AssetInitializer.cs:687-690`) and the glow sheets
     /// `DrawSingleTile_Flames` draws (`Images/Glow_{id}` per
-    /// `AssetInitializer.cs:352-354`, plus the named jar/timer sheets). The
+    /// `AssetInitializer.cs:657-660`, plus the named jar/timer sheets). The
     /// flame pass reads frame coordinates straight off the tile into these
-    /// sheets (`TileDrawing.cs:2722`, `:2832`), so the decoded sizes are the
+    /// sheets (`TileDrawing.cs:2745`, `:2847`), so the decoded sizes are the
     /// pin that keeps the port's frame math and the shipped assets from
     /// drifting apart — e.g. the torch sheet 132x528 holds the 22 px frame
     /// grid six columns wide, and the moondial `Glow_335` 36x432 holds eight

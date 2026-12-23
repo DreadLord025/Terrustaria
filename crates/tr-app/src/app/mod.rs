@@ -665,6 +665,14 @@ pub(crate) struct App {
     pub(crate) debug_loadouts_scroll: f32,
     /// The loadouts list's scrollbar drag latch — the commands twin.
     pub(crate) debug_loadouts_scroll_drag: Option<f32>,
+    /// `UIDebugLoadoutsList`'s hover-sound latches — the commands twin
+    /// (`UIDebugLoadoutsList.cs:121-126` Back `FadedMouseOver` sound 12,
+    /// `UIImageButton.cs:58-62` magnifier, `UIWrappedSearchBar.cs:167-170`
+    /// cancel button, `UIScrollbar.cs:116-121` handle enter edge).
+    pub(crate) debug_loadouts_back_sounded: bool,
+    pub(crate) debug_loadouts_handle_hover: bool,
+    pub(crate) debug_loadouts_search_button_hover: bool,
+    pub(crate) debug_loadouts_cancel_hover: bool,
     /// The Advanced tab's Everything-icon glitch walker
     /// (`WorldSeedOption_Everything.ProvideUIElement`'s closure state) —
     /// fresh per `UIWorldCreationAdvanced` ctor, ticked once per UI update
@@ -7803,6 +7811,15 @@ impl App {
         // save-time snapshot — the rain event comes back, `cloudAlpha` :=
         // `maxRaining`. The triple rode the `.trwld` v14 block (S1-J-7).
         rain.restore_saved(world.raining, world.rain_time, world.max_raining);
+        // `SecretSeed.DoRainsForAYear` (`WorldGen.cs:1865-1881`): the
+        // moreLightning arm pins `Main.cloudAlpha = 0.9f` after
+        // `ChangeRain(instant: true, 1f)` gave `maxRaining` 1.0. A fresh
+        // `rainsForAYear` world carries that on `World.cloud_alpha`; loaded /
+        // ordinary worlds carry 0 and keep the `SetOngoingToTemps` rule
+        // (`cloudAlpha := maxRaining` applied by `restore_saved` above).
+        if world.cloud_alpha > 0.0 {
+            rain.restore_cloud_alpha(world.cloud_alpha);
+        }
         // a17-cld-01-3 — `WorldFile.cs:2169`: the SAVED `cloudBGActive` seeds
         // `Main.cloudBGAlpha` (1 for an active bank, else 0) before the first
         // draw's `cloud_bg_draw_step` ramp; the `:2170` re-roll then evolves it.
@@ -8484,6 +8501,10 @@ impl App {
             debug_loadouts_last_search: String::new(),
             debug_loadouts_scroll: 0.0,
             debug_loadouts_scroll_drag: None,
+            debug_loadouts_back_sounded: false,
+            debug_loadouts_handle_hover: false,
+            debug_loadouts_search_button_hover: false,
+            debug_loadouts_cancel_hover: false,
             world_advanced_glitch: ui::world_creation_advanced::EverythingGlitch::default(),
             world_icon_state: ui::world_select::WorldIconState::default(),
             world_advanced_keep_glitch: false,
@@ -9116,6 +9137,65 @@ impl App {
             &mut app.world,
             app.rngs.stream(crate::app::RngKey::UpdateTime),
         );
+        // `WorldFile.cs:782` — `WorldGen.Skyblock.ScanTiles()` runs right after
+        // `NPC.setFireFlyChance()` (781) and before the slime-rain tail
+        // (783-786): the low-tiles flag the scene snow/desert thresholds read
+        // (W4-g67 `f8c4b659` fold, research/134 R5). Running it here, after
+        // the liquid settle (751-780), lets the active-tile counts see the
+        // settled world (c2366/c2367).
+        app.world.scan_skyblock_low_tiles();
+        // `WorldFile.cs:783-786`: the load tail runs
+        // `if (Main.slimeRainTime > 0.0) Main.StartSlimeRain(announce: false)`,
+        // which sets the live flag and clears the kill count. `StartSlimeRain`
+        // keeps a non-zero clock (the re-arm only fires from a spent one), so
+        // no RNG is drawn here. It runs after the settle (751-780),
+        // `setFireFlyChance` (781) and `ScanTiles` (782) (c2367).
+        if app.world.slime_rain_time > 0.0 {
+            // C# `clearWorld` (`Main.cs:53643-53651`) leaves the live flags
+            // down before `LoadWorld`: `slimeRain = false`,
+            // `slimeWarningTime = 0` and `raining = false` (`SetOngoingToTemps`
+            // restores the saved `_tempRaining` only AFTER `LoadWorld` returns,
+            // `WorldFile.cs:155-160`). The port's `.trwld` persists the runtime
+            // `slime_rain` flag, and its `world.raining` is already restored
+            // above, so clear the flag and feed the stale pre-restore `false`
+            // rain gate exactly as the C# sees them: `StartSlimeRain` then sets
+            // `slime_rain = true`, resets `slime_rain_kills = 0` and lets the
+            // sky activate (c2332-c2335).
+            app.world.slime_rain = false;
+            app.world.slime_warning_time = 0;
+            // `StartSlimeRain(announce: false)` (`WorldFile.cs:783-786`): a
+            // mid-rain save must NOT re-arm the 420-tick warning
+            // (`Main.cs:66610-66614` sits inside `if (announce)`; a20-s11-2).
+            let started = crate::world_sim::weather::start_slime_rain_announce(
+                &mut app.world,
+                false,
+                false,
+                app.rngs.stream(crate::app::RngKey::UpdateTime),
+            );
+            // `StartSlimeRain`'s early returns (`Main.cs:66580-66583`,
+            // `:66597-66600`) skip `SkyManager.Instance.Activate("Slime")`
+            // (`:66609`): activate the slime sky only when the rain actually
+            // started (c0228).
+            if started {
+                // a17-slm-01-7 — `StartSlimeRain`'s `Activate("Slime")` inside
+                // the load tail (`WorldFile.cs:783-786`): `GenerateSlimes` runs
+                // at the load edge instead of the first in-world update, and
+                // `was_up = true` consumes the edge so `ambience_phase` does
+                // not regenerate with the live camera. The context is the
+                // install-time camera — the C# menu-time `Main.screenPosition`
+                // is not retained in `App::new` (recorded residual in the
+                // report).
+                let (_, sh) = app.screen_size();
+                let slime_ctx = crate::slime_sky::SlimeSkyCtx {
+                    screen_position_y: app.camera.y - sh * 0.5,
+                    screen_height: sh,
+                    max_tiles_x: app.world.width,
+                    max_tiles_y: app.world.height,
+                    world_surface: app.world.world_surface,
+                };
+                app.slime_sky.activate_from_load(&slime_ctx);
+            }
+        }
         // W4-f45 — `SetOngoingToTemps:163-176`: the cultist delay, the party
         // quad + celebrant list and the lantern quad restore the schedulers'
         // live state from the world payload (the save snapshots them in
@@ -9555,15 +9635,7 @@ pub(crate) fn load_world(world_path: &Path) -> Result<(World, WorldSections)> {
                     // slope, half-brick, actuator or stale frame) and only the
                     // liquid byte plus the kind flags are set; the wall, wall
                     // frame and paint survive (c2356-c2361).
-                    let (wall, wall_frame, paint) = (t.wall, t.wall_frame, t.paint());
-                    *t = tr_core::tile::Tile {
-                        wall,
-                        wall_frame,
-                        liquid: 255,
-                        flags: kind_flag,
-                        ..Default::default()
-                    };
-                    t.set_paint(paint);
+                    tr_pool_cell(t, kind_flag);
                 }
             }
         }
@@ -9738,6 +9810,22 @@ fn tr_rect(vals: &[i64]) -> Option<(i32, i32, i32, i32)> {
     let tw = i32::try_from(*vals.get(2)?).ok()?;
     let th = i32::try_from(*vals.get(3)?).ok()?;
     Some((tx, ty, tx.checked_add(tw)?, ty.checked_add(th)?))
+}
+
+/// One `TR_POOL` cell: a pure liquid cell (the tile body is reset — no
+/// `FLAG_ACTIVE`, slope, half-brick, actuator or stale frames) carrying the
+/// liquid byte and the kind flag; the wall, wall frame and paint survive
+/// (c2356-c2361).
+fn tr_pool_cell(t: &mut tr_core::tile::Tile, kind_flag: u8) {
+    let (wall, wall_frame, paint) = (t.wall, t.wall_frame, t.paint());
+    *t = tr_core::tile::Tile {
+        wall,
+        wall_frame,
+        liquid: 255,
+        flags: kind_flag,
+        ..Default::default()
+    };
+    t.set_paint(paint);
 }
 
 fn apply_tr_fill(world: &mut World, v: &str) {
@@ -10613,10 +10701,10 @@ pub(crate) fn terrstaria_world() -> Result<PathBuf> {
         let side = save::WorldSide {
             chests: world.chests.clone(),
             // W4-g38 C5 / a01-s64-1: the gen-time starter town NPCs ride the
-            // save's native section (the SpawnStarterNPCs pass). `World.
-            // starter_npcs` is a dead seam — the ledger the pass actually
-            // fills is `world.gen_npcs` (vanilla netIDs; `starter_npcs.rs:168`),
-            // decoded here through `kind_from_net_id` exactly as the load
+            // save's native section (the SpawnStarterNPCs pass). The ledger
+            // the pass fills is `world.gen_npcs` (the single starter roster;
+            // vanilla netIDs; `starter_npcs.rs:168`), decoded here through
+            // `kind_from_net_id` exactly as the load
             // materialisation in [`App::new`] does. A record stores the port's
             // internal kind id (`NpcKind::to_u16`) and the top-left position;
             // the ledger carries `NPC.NewNPC`'s bottom-centre anchor, so shift
@@ -10735,19 +10823,33 @@ pub(crate) mod tr_hooks {
     /// accessors, so these tests drive the same read the load path does
     /// (`ENV_LOCK` above serializes the mutation).
     pub(crate) fn with_pin<T>(name: &str, value: &str, f: impl FnOnce() -> T) -> T {
+        with_env_pins(&[(name, Some(value))], f)
+    }
+
+    /// Runs `f` with each `(name, value)` pin applied (`None` removes the
+    /// variable), then restores every variable's previous value (or removes
+    /// it): `USERPROFILE` is read live by `tr_core::save`'s path builders and
+    /// `TR_SUNDIAL`/`TR_MOONDIAL` may be pre-set, so a test that pins a
+    /// variable must not leave the rest of the binary (or a parallel test)
+    /// without it. `ENV_LOCK` serializes the mutation.
+    pub(crate) fn with_env_pins<T>(pins: &[(&str, Option<&str>)], f: impl FnOnce() -> T) -> T {
         let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        // Restore the previous value instead of always removing it: `USERPROFILE`
-        // is read live by `tr_core::save`'s path builders, so a test that pins it
-        // must not leave the rest of the binary (or a parallel front-end test)
-        // without a home directory.
-        let previous = std::env::var_os(name);
+        let previous: Vec<(&str, Option<std::ffi::OsString>)> =
+            pins.iter().map(|(name, _)| (*name, std::env::var_os(name))).collect();
         // Edition 2024: env mutation is `unsafe` (a parallel reader could
         // observe a half-update); the ENV_LOCK above is that serialization.
-        unsafe { std::env::set_var(name, value) };
+        for &(name, value) in pins {
+            match value {
+                Some(value) => unsafe { std::env::set_var(name, value) },
+                None => unsafe { std::env::remove_var(name) },
+            }
+        }
         let out = f();
-        match previous {
-            Some(v) => unsafe { std::env::set_var(name, v) },
-            None => unsafe { std::env::remove_var(name) },
+        for (name, old) in previous {
+            match old {
+                Some(v) => unsafe { std::env::set_var(name, v) },
+                None => unsafe { std::env::remove_var(name) },
+            }
         }
         out
     }
@@ -11419,14 +11521,55 @@ pub(crate) mod tr_hooks {
         assert_eq!(w.revision, 0, "nothing touched -> no revision bump");
     }
 
+    #[test]
+    fn c2355_tr_rect_and_fill_drop_out_of_range_tokens() {
+        // c2355: checked rectangle — tokens must fit i32 and the far edge must
+        // not overflow; an out-of-range token drops the whole group instead of
+        // wrapping through a narrowing `as` cast.
+        assert_eq!(tr_rect(&[1, 2, 3, 4]), Some((1, 2, 4, 6)));
+        assert_eq!(tr_rect(&[70_000, 0, 1, 1]), Some((70_000, 0, 70_001, 1)));
+        assert_eq!(tr_rect(&[i64::from(i32::MAX), 0, 1, 0]), None);
+        assert_eq!(tr_rect(&[i64::from(i32::MAX) + 1, 0, 1, 1]), None);
+        assert_eq!(tr_rect(&[1, 2, 3]), None);
+        let mut w = World::new("t".into(), 40, 40);
+        apply_tr_fill(&mut w, "0,0,1,1,70000;0,1,1,1,1");
+        assert!(
+            !w.tile(0, 0).unwrap().active(),
+            "out-of-range kind drops the group"
+        );
+        assert!(w.tile(0, 1).unwrap().active(), "valid group still applies");
+        assert_eq!(w.tile(0, 1).unwrap().kind, 1);
+    }
+
+    #[test]
+    fn c2356_tr_pool_cells_become_inactive_pure_liquid() {
+        // c2356-c2361: TR_POOL over an active sloped half-brick cell resets the
+        // tile body while the wall, wall frame and paint survive.
+        let mut t = Tile {
+            kind: 1,
+            wall: 2,
+            wall_frame: 0x12,
+            flags: FLAG_ACTIVE
+                | tr_core::tile::FLAG_HALF_BRICK
+                | tr_core::tile::FLAG_ACTUATOR
+                | tr_core::tile::FLAG_INACTIVE,
+            ..Default::default()
+        };
+        t.set_slope(2);
+        t.set_paint(7);
+        tr_pool_cell(&mut t, tr_core::tile::FLAG_LIQUID_LAVA);
+        assert!(!t.active() && t.slope() == 0 && !t.half_brick());
+        assert_eq!((t.kind, t.liquid, t.wall), (0, 255, 2));
+        assert_eq!(t.flags, tr_core::tile::FLAG_LIQUID_LAVA);
+        assert_eq!((t.wall_frame, t.paint()), (0x12, 7));
+    }
+
     /// DW-1.6: `TR_SUNDIAL=1`/`TR_MOONDIAL=1` arm the dial fast-forwards at
     /// load (the pin block next to `TR_TIME` in `load_world`), flags only —
     /// the pins must not route through `sundialing()`/`moondialing()`, whose
     /// 8-day cooldown would mute the dial glow the screenshot pairs need.
     #[test]
     fn dw_1_6_load_world_pins_arm_dial_fast_forwards() {
-        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-
         // A minimal `.trwld` through the real save path — `load_world` reads
         // a file (the scratch-file pattern of persist.rs's tests).
         let dir = crate::test_world_helpers::test_scratch("dw-1-6-pins");
@@ -11438,13 +11581,13 @@ pub(crate) mod tr_hooks {
         )
         .unwrap();
 
-        // Edition 2024: env mutation is `unsafe` (a parallel reader could
-        // observe a half-update); the ENV_LOCK above is that serialization.
-        unsafe { std::env::set_var("TR_SUNDIAL", "1") };
-        unsafe { std::env::set_var("TR_MOONDIAL", "1") };
-        let (world, sections) = load_world(&path).expect("scratch world loads");
-        unsafe { std::env::remove_var("TR_SUNDIAL") };
-        unsafe { std::env::remove_var("TR_MOONDIAL") };
+        // `with_env_pins` holds `ENV_LOCK` across the mutation (Edition 2024:
+        // env mutation is `unsafe`) and restores any pre-set TR_SUNDIAL/
+        // TR_MOONDIAL afterwards — process-global env outlives this test.
+        let (world, sections) = with_env_pins(
+            &[("TR_SUNDIAL", Some("1")), ("TR_MOONDIAL", Some("1"))],
+            || load_world(&path).expect("scratch world loads"),
+        );
         crate::test_world_helpers::remove_scratch(&dir);
 
         assert!(
@@ -11475,10 +11618,6 @@ pub(crate) mod tr_hooks {
     /// not a `load_world` default.
     #[test]
     fn dw_1_6_absent_pins_leave_dial_flags_clear() {
-        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        unsafe { std::env::remove_var("TR_SUNDIAL") };
-        unsafe { std::env::remove_var("TR_MOONDIAL") };
-
         let dir = crate::test_world_helpers::test_scratch("dw-1-6-clear");
         let path = dir.join("tr-dw-1-6-clear.trwld");
         save::save(
@@ -11487,7 +11626,12 @@ pub(crate) mod tr_hooks {
             &save::WorldSide::default(),
         )
         .unwrap();
-        let (world, sections) = load_world(&path).expect("scratch world loads");
+        // Both pins removed for the load; `with_env_pins` restores any
+        // pre-set values afterwards instead of erasing the process env.
+        let (world, _sections) = with_env_pins(
+            &[("TR_SUNDIAL", None), ("TR_MOONDIAL", None)],
+            || load_world(&path).expect("scratch world loads"),
+        );
         crate::test_world_helpers::remove_scratch(&dir);
 
         assert!(!world.fast_forward_to_dawn && !world.fast_forward_to_dusk);
@@ -11695,8 +11839,8 @@ mod s1_e_18_tests {
         let mut player = crate::player::Player::spawn(&app.world);
         player.hp = player.max_hp / 2;
         app.player = Some(player);
-        // A HOMELESS Nurse: the NoHome sentinel (`ShopHelper.cs:107-110`)
-        // rides the 1.5 clamp ceiling — position-independent.
+        // A HOMELESS Nurse: the NoHome sentinel (`ShopHelper.cs:332-339`)
+        // rides the 1.5 clamp ceiling (`:182`) — position-independent.
         let mut nurse = crate::npc::Npc::new(crate::npc::NpcKind::Nurse, 32.0, 100.0, 1, 0.0);
         nurse.hp = nurse.max_hp;
         nurse.home = None;
@@ -11787,7 +11931,10 @@ mod s1_e_18_tests {
         for (hp, row) in [(99, 227), (100, 228), (199, 228), (200, 229), (299, 229), (300, 230)] {
             let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
             let mut player = crate::player::Player::spawn(&app.world);
-            player.max_hp = 400;
+            // Base cap 100 deliberately differs from the effective cap 400: a
+            // regression that reads `max_hp` instead of `stat_life_max2` fails
+            // every band boundary and the HealEffect amount below.
+            player.max_hp = 100;
             // The band reads the EFFECTIVE cap (`Main.cs:41182-41197`'s
             // `statLifeMax2`), not the base `max_hp`.
             player.stat_life_max2 = 400;
@@ -12091,11 +12238,11 @@ mod dye_pin_tests {
     }
 }
 /// S1-P-i44 — the shop TRANSACTION witnesses: the buy lands on the CURSOR
-/// (`ItemSlot.HandleShopSlot`, `ItemSlot.cs:2053-2095`), the sell pays the
-/// purse and re-stocks the sold units (`Player.SellItem` +
-/// `Chest.AddItemToShop`), the sellback memo refunds the bought units at
+/// (`ItemSlot.HandleShopSlot`, `ItemSlot.cs:2013-2074`), the sell pays the
+/// purse and re-stocks the sold units (`Player.SellItem` 35505-35667 +
+/// `Chest.AddItemToShop` 666), the sellback memo refunds the bought units at
 /// their buy price, and the close clears the memo
-/// (`Main.UpdateOldNPCShop`, `Main.cs:18204-18211`). Written, not run.
+/// (`Main.UpdateOldNPCShop`, `Main.cs:18484-18491`). Written, not run.
 #[cfg(test)]
 mod s1_p_i44_tests {
     use super::*;
@@ -12111,7 +12258,7 @@ mod s1_p_i44_tests {
             crate::shop::resolve_stock_entries(1, &crate::shop::ShopFlags::default(), &[]);
         app.shop_mood = 1.0;
         // W4-g58 final: the transactions read the TALK latch
-        // (`shopping_settings.price_adjustment`, `Player.cs:35382-35388`);
+        // (`shopping_settings.price_adjustment`, `Player.cs:35696-35735`);
         // the fixture's mood 1 is the NotInShop default — pinned here so
         // the price witnesses read the latch, not the stale shop capture.
         app.shopping_settings.price_adjustment = 1.0;
@@ -12130,7 +12277,7 @@ mod s1_p_i44_tests {
 
     #[test]
     fn the_buy_charges_the_purse_and_lands_on_the_cursor() {
-        // `ItemSlot.cs:2059-2088`: the Mining Helmet 88 costs its 40000
+        // `ItemSlot.cs:2037-2066`: the Mining Helmet 88 costs its 40000
         // store value at mood 1; the unit rides `Main.mouseItem`, NOT the
         // inventory grid; the sellback memo records the purchase.
         let mut app = shop_app();
@@ -12144,13 +12291,13 @@ mod s1_p_i44_tests {
         assert!(app.buy_shop_item(0));
         assert_eq!(app.mouse_item.count, 2);
         assert_eq!(app.shop_sellback.get_amount(88, 0), 2);
-        // The plain stock row never depletes (`:2090` gates on buyOnce).
+        // The plain stock row never depletes (`:2068` gates on buyOnce).
         assert_eq!(app.shop_stock[0].stack, 1);
     }
 
     #[test]
     fn the_short_purse_refuses_the_buy() {
-        // `Player.BuyItem`'s gate (`Player.cs:35411-35414`): nothing moves.
+        // `Player.BuyItem`'s gate (`Player.cs:35748-35751`): nothing moves.
         let mut app = shop_app();
         app.coins = 39_999;
         assert!(!app.buy_shop_item(0));
@@ -12161,7 +12308,7 @@ mod s1_p_i44_tests {
 
     #[test]
     fn the_happiness_and_discount_ride_the_buy_charge() {
-        // `Player.cs:35387` — the LATCHED mood multiplies the buy; `:35373`
+        // `Player.cs:35724` — the LATCHED mood multiplies the buy; `:35710`
         // — the Discount Card truncates ×0.8 first.
         let mut app = shop_app();
         app.shopping_settings.price_adjustment = 0.75;
@@ -12175,8 +12322,8 @@ mod s1_p_i44_tests {
 
     #[test]
     fn the_buy_once_row_depletes_and_turns_to_air() {
-        // `ItemSlot.cs:2090-2093`: a buyOnce row loses one unit per buy and
-        // `SetDefaults(0)` at zero; the memo never records it (`:2084`).
+        // `ItemSlot.cs:2068-2071`: a buyOnce row loses one unit per buy and
+        // `SetDefaults(0)` at zero; the memo never records it (`:2062`).
         let mut app = shop_app();
         app.shop_stock.push(crate::shop::ShopEntry {
             item: 9,
@@ -12201,13 +12348,13 @@ mod s1_p_i44_tests {
 
     #[test]
     fn the_sell_pays_the_purse_at_a_fifth() {
-        // `Player.cs:35184-35190`: the Torch 8 (value 50) sells 50/5 = 10
+        // `Player.cs:35505-35527`: the Torch 8 (value 50) sells 50/5 = 10
         // per unit × the stack; a value-0 item refuses.
         let mut app = shop_app();
         let payout = app.sell_item(&held(8, 7));
         assert_eq!(payout, 70);
         assert_eq!(app.coins, 1_000_000 + 70);
-        // The value-0 refusal (`:35170-35174`) pays nothing.
+        // The value-0 refusal (`:35508-35511`) pays nothing.
         let before = app.coins;
         assert_eq!(app.sell_item(&held(9, 5)), 0);
         assert_eq!(app.coins, before);
@@ -12216,9 +12363,9 @@ mod s1_p_i44_tests {
     #[test]
     fn the_sellback_refund_pays_the_buy_price_back() {
         // The round trip: buy 3 helmets (40000 each), sell all 3 — the
-        // memo refunds every unit at its buy price (`Player.cs:35191-35195`),
+        // memo refunds every unit at its buy price (`Player.cs:35528-35532`),
         // so the purse returns to its start and the shop gains NO row
-        // (`Chest.cs:672-676`).
+        // (`Chest.cs:666-672`).
         let mut app = shop_app();
         for _ in 0..3 {
             assert!(app.buy_shop_item(0));
@@ -12250,7 +12397,7 @@ mod s1_p_i44_tests {
 
     #[test]
     fn the_close_clears_the_stock_and_the_memo() {
-        // `Main.UpdateOldNPCShop` (`Main.cs:18204-18211`): the index change
+        // `Main.UpdateOldNPCShop` (`Main.cs:18484-18491`): the index change
         // clears the sellback helper; `close_shop` is the port's index-0.
         let mut app = shop_app();
         assert!(app.buy_shop_item(0));

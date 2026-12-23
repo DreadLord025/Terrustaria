@@ -318,15 +318,20 @@ fn paint_wall_broadcast(app: &mut App, tx: i32, ty: i32, color: u8) -> bool {
 /// = tile coating (the `apply_edit` arm reads the id out of `tile`).
 fn paint_coat_tile_broadcast(app: &mut App, tx: i32, ty: i32, coat_id: u8) -> bool {
     let old_colors = coating_colors(app, tx, ty, true);
-    if !edit::paint_coat_tile(
+    let (applied, drops) = edit::paint_coat_tile_drops(
         &mut app.world,
         tx,
         ty,
         coat_id,
         app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-    ) {
+    );
+    if !applied {
         return false;
     }
+    // The 0/2 arms' `SquareTileFrame` -> `CheckTorch` -> `KillTile` drops
+    // (`WorldGen.cs:87772` -> `:64584`) spawn at the `Item.NewItem` centre;
+    // the C# spawns them inline before the 63 relay (c27771/c27772/c27773).
+    crate::app::net_apply::spawn_object_drops(app, drops);
     app.request_edit(tx, ty, 6, coat_id as u16);
     app.world_key = None;
     paint_coat_effect(app, tx, ty, coat_id, &old_colors);

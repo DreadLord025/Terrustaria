@@ -1,14 +1,14 @@
 //! W4-f35 — the NPC death HEAL feed: `NPC.NPCLoot_DropHeals`
-//! (`NPC.cs:79098-79195`) + its `NPCLoot_DropCommonLifeAndMana`
-//! preamble (`:79531-79557`) + the boss-only
-//! `DoDeathEvents_DropBossPotionsAndHearts` (`:78945-79016`), the two
+//! (`NPC.cs:80055-80152`) + its `NPCLoot_DropCommonLifeAndMana`
+//! preamble (`:80488-80514`) + the boss-only
+//! `DoDeathEvents_DropBossPotionsAndHearts` (`:79902-79973`), the two
 //! death-path arms g60's dust lane does NOT claim (its census covers
 //! the death DUST only — the heal drops are item spawns).
 //!
-//! The C# call order inside `NPCLoot` (`:78830-78899`):
+//! The C# call order inside `NPCLoot` (`:79784-79855`):
 //! `NPCLoot_DropItems` → `DoDeathEvents` (whose `this.boss` tail at
-//! `:79505-79513` runs the boss potions/hearts + the announcement) →
-//! `NPCLoot_DropMoney` → `NPCLoot_DropHeals`. The port's death retain now
+//! `:80462-80470` runs the boss potions/hearts + the announcement) →
+//! `NPCLoot_DropMoney` (`:79853`) → `NPCLoot_DropHeals` (`:79854`). The port's death retain now
 //! runs exactly that: `spawn_loot` → `spawn_boss_potions_tail` →
 //! `spawn_coins` → `spawn_heals`, all on the shared `UpdateNPCs` stream
 //! (b3/I5-2 fixed the old coins-before-boss-tail fold).
@@ -16,29 +16,30 @@
 //! Every drop is an `Item.NewItem` at the NPC's `(int)position.X/Y`
 //! box — the port's `spawn_loot` drop convention (the velocity triplet
 //! + the `Prefix(-1)` roll + the heart/star seasonal remap,
-//! `Item.cs:49668-49714`). The `RollLuck` gates ride
+//! `Item.cs:41860-41943`, `Item.Prefix` `:498-568`). The `RollLuck` gates ride
 //! `tr_core::loot::roll_luck` (luck 0 = the plain `Next(range)`).
 //!
 //! ## The recorded quirks (kept verbatim)
 //!
 //! - The common preamble's `num` flag: netID 16/121/81 all force
 //!   `num` 1 — NO life/mana roll at all (both the `RollLuck(6)` and the
-//!   `RollLuck(2)` gates skip, `:79534-79556`).
+//!   `RollLuck(2)` gates skip, `:80491-80513`).
 //! - The first roll's mana-vs-heart pick: `Next(2) == 0 && mana < max`
 //!   → star; ELSE `Next(2) == 0 && life < max` → heart — the second
 //!   `Next(2)` draws even when the first hit but mana was full
-//!   (`:79539-79546`).
+//!   (`:80494-80504`).
 //! - The EoW segments 13/14/15 + the Creeper 267 gate the heart on
-//!   `statLife < statLifeMax2` AFTER the chance draw (`:79166/:79174`).
+//!   `statLife < statLifeMax2` AFTER the chance draw (`:80131/:80123`).
 //! - The WoF's Hungry 116-119: `!expertMode || Next(5) == 0` — the
-//!   expert draw only happens in expert (`:79183`).
-//! - The boss potion kind chain (`:78948-78996`): the `type > 113 &&
+//!   expert draw only happens in expert (`:80140`).
+//! - The boss potion kind chain (`:79905-79953`): the `type > 113 &&
 //!   type < 222` band maps the mechs to 499 BEFORE the 636/245/262/370
 //!   /395/439 arms (which the band never reaches); 398 → 3544.
-//! - The Badger's Hat 5004 (`:79003-79015`): the EoC 4 / WoF 113
+//! - The Badger's Hat 5004 (`:79960-79972`): the EoC 4 / WoF 113
 //!   deaths latch the two KilledToday statics; when BOTH are up the
-//!   hat drops and `ResetBadgerHatTime` clears both. The statics also
-//!   reset at dusk (`Main.cs:65221`, `UpdateTime_StartNight`).
+//!   hat drops and `ResetBadgerHatTime` (`:79896-79900`) clears both.
+//!   The statics also reset at dusk (`Main.cs:67062`,
+//!   `UpdateTime_StartNight`, and `WorldGen.cs:6892`).
 //!
 //! Census: `docs/research/184-expert-drop-trees-census.md`.
 
@@ -75,12 +76,12 @@ pub struct HealNpc {
     pub damage: i32,
 }
 
-/// The static `this.boss = true` kind set from `SetDefaults` (`NPC.cs:8716/
-/// 9180/9389/10358/10535/10552/10570/10676/11868/12176/12393/12452/13716/
-/// 14061/14097/14116/14136/14227/17202/17323/17401/17460`) plus the EoW
+/// The static `this.boss = true` kind set from `SetDefaults` (`NPC.cs:8756/
+/// 9220/9429/10398/10575/10592/10610/10716/11908/12216/12433/12492/13756/
+/// 14101/14137/14156/14176/14267/17246/17367/17445/17504`) plus the EoW
 /// head 13. This is a kind predicate only: it CANNOT express
 /// `DropEoWLoot`'s dynamic `this.boss = true` on whichever 13/14/15 segment
-/// dies LAST (`:78414-78429`). The live death tail gates on the latched
+/// dies LAST (`:79368-79384`). The live death tail gates on the latched
 /// `Npc.boss` (`world_sim/npcs.rs::spawn_boss_potions_tail`, I7-1), not on
 /// this table, so it is a test/query helper — not the runtime death-feed
 /// gate.
@@ -113,15 +114,15 @@ pub fn is_boss_kind(kind: i32) -> bool {
 }
 
 /// The Badger's Hat latches (`NPC.EoCKilledToday` / `WoFKilledToday`,
-/// `NPC.cs:6611-6613`): the wiring keeps them on the World, the dusk
-/// transition clears both (`Main.cs:65221`).
+/// `NPC.cs:6642/6644`): the wiring keeps them on the World, the dusk
+/// transition clears both (`Main.cs:67062`).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BadgerLatches {
     pub eoc_killed_today: bool,
     pub wof_killed_today: bool,
 }
 
-/// `NPC.NPCLoot_DropCommonLifeAndMana` (`NPC.cs:79531-79557`): the
+/// `NPC.NPCLoot_DropCommonLifeAndMana` (`NPC.cs:80488-80514`): the
 /// 1/6 life-or-star roll + the 1/2 mana roll, with the 16/121/81
 /// netID exclusions.
 pub fn drop_common_life_and_mana(
@@ -130,7 +131,7 @@ pub fn drop_common_life_and_mana(
     rng: &mut dyn DropRng,
     out: &mut Vec<HealDrop>,
 ) {
-    // `:79533-79552` — the num flag.
+    // `:80490-80509` — the num flag.
     let num = if npc.net_id == 16 || npc.net_id == 121 {
         1
     } else if npc.net_id == 81 {
@@ -143,7 +144,7 @@ pub fn drop_common_life_and_mana(
         && npc.life_max > 1
         && npc.damage > 0
     {
-        // `:79539-79546` — the mana-first pick; the heart's Next(2)
+        // `:80494-80504` — the mana-first pick; the heart's Next(2)
         // draws even when the first hit with full mana.
         if rng.next_range(0, 2) == 0 && player.mana_below_max {
             out.push(HealDrop { item: 184, stack: 1 });
@@ -151,7 +152,7 @@ pub fn drop_common_life_and_mana(
             out.push(HealDrop { item: 58, stack: 1 });
         }
     }
-    // `:79553-79556` — the second mana roll (81 skips it too).
+    // `:80510-80513` — the second mana roll (81 skips it too).
     if num == 0
         && roll_luck(rng, player.luck, 2) == 0
         && npc.life_max > 1
@@ -162,7 +163,7 @@ pub fn drop_common_life_and_mana(
     }
 }
 
-/// `NPC.NPCLoot_DropHeals` (`NPC.cs:79098-79195`): the common preamble
+/// `NPC.NPCLoot_DropHeals` (`NPC.cs:80055-80152`): the common preamble
 /// then the per-kind heart switch.
 pub fn drop_heals(
     npc: &HealNpc,
@@ -171,69 +172,69 @@ pub fn drop_heals(
     rng: &mut dyn DropRng,
     out: &mut Vec<HealDrop>,
 ) {
-    drop_common_life_and_mana(npc, player, rng, out); // `:79100`
+    drop_common_life_and_mana(npc, player, rng, out); // `:80057`
     let heart = |out: &mut Vec<HealDrop>| out.push(HealDrop { item: 58, stack: 1 });
     match npc.kind {
-        // `:79103-79119` — the scarecrow decade + the two moon mobs:
+        // `:80060-80076` — the scarecrow decade + the two moon mobs:
         // RollLuck(4).
         305..=314 | 329 | 330 => {
             if roll_luck(rng, player.luck, 4) == 0 {
                 heart(out);
             }
         }
-        // `:79120-79125` — the Poltergeist: RollLuck(6).
+        // `:80077-80082` — the Poltergeist: RollLuck(6).
         326 => {
             if roll_luck(rng, player.luck, 6) == 0 {
                 heart(out);
             }
         }
-        // `:79126-79128` — the Headless Horseman: ALWAYS one heart.
+        // `:80083-80085` — the Headless Horseman: ALWAYS one heart.
         315 => heart(out),
-        // `:79129-79137` — the Mourning Wood: Next(5,11) hearts.
+        // `:80086-80094` — the Mourning Wood: Next(5,11) hearts.
         341 => {
             let num2 = rng.next_range(5, 11);
             for _ in 0..num2 {
                 heart(out);
             }
         }
-        // `:79138-79145` — the frost trio: RollLuck(5).
+        // `:80095-80102` — the frost trio: RollLuck(5).
         338 | 339 | 340 => {
             if roll_luck(rng, player.luck, 5) == 0 {
                 heart(out);
             }
         }
-        // `:79146-79151` — the Gingerbread Man: Next(3) != 0 (2/3).
+        // `:80103-80108` — the Gingerbread Man: Next(3) != 0 (2/3).
         342 => {
             if rng.next_range(0, 3) != 0 {
                 heart(out);
             }
         }
-        // `:79152-79164` — the moon bosses: Next(6)+6 hearts.
+        // `:80109-80121` — the moon bosses: Next(6)+6 hearts.
         325 | 327 | 344 | 345 | 346 => {
             let num = rng.next_range(0, 6) + 6;
             for _ in 0..num {
                 heart(out);
             }
         }
-        // `:79165-79170` — the Creeper: Next(2)==0 AND life below max.
+        // `:80122-80127` — the Creeper: Next(2)==0 AND life below max.
         267 => {
             if rng.next_range(0, 2) == 0 && player.life_below_max {
                 heart(out);
             }
         }
-        // `:79171-79178` — the EoW segments: Next(4)==0 AND life below.
+        // `:80128-80135` — the EoW segments: Next(4)==0 AND life below.
         13 | 14 | 15 => {
             if rng.next_range(0, 4) == 0 && player.life_below_max {
                 heart(out);
             }
         }
-        // `:79179-79187` — the Hungry: classic always, expert 1/5.
+        // `:80136-80144` — the Hungry: classic always, expert 1/5.
         116 | 117 | 118 | 119 => {
             if !expert || rng.next_range(0, 5) == 0 {
                 heart(out);
             }
         }
-        // `:79188-79193` — the Leech: Next(2)==0.
+        // `:80145-80150` — the Leech: Next(2)==0.
         139 => {
             if rng.next_range(0, 2) == 0 {
                 heart(out);
@@ -243,17 +244,17 @@ pub fn drop_heals(
     }
 }
 
-/// `NPC.DoDeathEvents_DropBossPotionsAndHearts` (`NPC.cs:78945-
-/// 79016`): the boss potion stack + the 5-9 hearts + the Badger's Hat
-/// latch chain. Runs ONLY for `this.boss` deaths (`:79505-79507`).
+/// `NPC.DoDeathEvents_DropBossPotionsAndHearts` (`NPC.cs:79902-
+/// 79973`): the boss potion stack + the 5-9 hearts + the Badger's Hat
+/// latch chain. Runs ONLY for `this.boss` deaths (`:80462-80470`).
 pub fn drop_boss_potions_and_hearts(
     kind: i32,
     latches: &mut BadgerLatches,
     rng: &mut dyn DropRng,
     out: &mut Vec<HealDrop>,
 ) {
-    let stack = rng.next_range(5, 16); // `:78947`
-    // `:78948-78996` — the potion kind chain (the else-if order).
+    let stack = rng.next_range(5, 16); // `:79904`
+    // `:79905-79953` — the potion kind chain (the else-if order).
     let mut num = 28;
     if kind == 113 {
         num = 188;
@@ -266,7 +267,7 @@ pub fn drop_boss_potions_and_hearts(
     } else if kind == 657 {
         num = 499;
     } else if kind > 113 && kind < 222 {
-        num = 499; // the mech band (`:78969-78972`)
+        num = 499; // the mech band (`:79926-79929`)
     } else if kind == 636 {
         num = 499;
     } else if kind == 245 || kind == 262 {
@@ -280,19 +281,19 @@ pub fn drop_boss_potions_and_hearts(
     } else if kind == 398 {
         num = 3544;
     }
-    out.push(HealDrop { item: num as u16, stack: stack as u32 }); // `:78997`
-    let num2 = rng.next_range(0, 5) + 5; // `:78998`
+    out.push(HealDrop { item: num as u16, stack: stack as u32 }); // `:79954`
+    let num2 = rng.next_range(0, 5) + 5; // `:79955`
     for _ in 0..num2 {
-        out.push(HealDrop { item: 58, stack: 1 }); // `:78999-79002`
+        out.push(HealDrop { item: 58, stack: 1 }); // `:79956-79959`
     }
-    // `:79003-79015` — the Badger's Hat latches.
+    // `:79960-79972` — the Badger's Hat latches.
     if kind == 4 {
         latches.eoc_killed_today = true;
     } else if kind == 113 {
         latches.wof_killed_today = true;
     }
     if latches.eoc_killed_today && latches.wof_killed_today {
-        // `ResetBadgerHatTime` (`:78939-78943`).
+        // `ResetBadgerHatTime` (`:79896-79900`).
         latches.eoc_killed_today = false;
         latches.wof_killed_today = false;
         out.push(HealDrop { item: 5004, stack: 1 });
@@ -303,7 +304,6 @@ pub fn drop_boss_potions_and_hearts(
 mod tests {
     use super::*;
     use std::collections::VecDeque;
-    use tr_core::UnifiedRandom;
 
     /// A scripted DropRng: forced range draws pop off the script
     /// (asserted inside `[min, max)`); an exhausted script returns the
@@ -399,7 +399,7 @@ mod tests {
         let mut rng = ScriptRng::new(&[]);
         let mut out = Vec::new();
         drop_common_life_and_mana(&npc(81), &player(), &mut rng, &mut out);
-        // `:79536`: netID 81 sets num=1, so BOTH gates are skipped -- no
+        // `:80493`: netID 81 sets num=1, so BOTH gates are skipped -- no
         // drop and no draw.
         assert!(out.is_empty(), "netID 81");
         assert!(rng.ranges.is_empty(), "netID 81 draws nothing");
@@ -479,7 +479,7 @@ mod tests {
         let mut out = Vec::new();
         drop_heals(&npc(267), &p, false, &mut rng, &mut out);
         assert!(out.is_empty());
-        // 4 preamble draws + the Creeper's own heart gate (`:79165-79170`).
+        // 4 preamble draws + the Creeper's own heart gate (`:80122-80127`).
         assert_eq!(rng.ranges, vec![(0, 6), (0, 2), (0, 2), (0, 2), (0, 2)]);
     }
 
@@ -541,126 +541,61 @@ mod tests {
         assert_eq!(*out2.last().unwrap(), HealDrop { item: 5004, stack: 1 });
     }
 
-    /// The C# heal-feed replay on a twin `UnifiedRandom` (luck 0 — the
-    /// plain rolls), in the C# call order: the boss tail
-    /// (`DoDeathEvents`, `:79505-79507`) BEFORE `NPCLoot_DropHeals`
-    /// (`:78898`). The latches start clear (a single kill never drops
-    /// the hat — both statics never up).
-    fn heals_replay(seed: i32, kind: i32, expert: bool, boss: bool) -> (Vec<HealDrop>, UnifiedRandom) {
-        let mut r = UnifiedRandom::new(seed);
-        let mut w = Vec::new();
-        let p = player();
-        let n = npc(kind);
-        // The boss tail (`:78945-79016`).
-        if boss {
-            let stack = r.next_range(5, 16);
-            let potion = match kind {
-                113 | 35 | 668 => 188,
-                222 => 1134,
-                657 => 499,
-                k if k > 113 && k < 222 => 499,
-                636 | 245 | 262 | 370 | 395 | 439 => 499,
-                398 => 3544,
-                _ => 28,
-            };
-            w.push(HealDrop { item: potion, stack: stack as u32 });
-            for _ in 0..(r.next_range(0, 5) + 5) {
-                w.push(HealDrop { item: 58, stack: 1 });
-            }
-        }
-        // The common preamble (`:79531-79557`).
-        let num = if n.net_id == 16 || n.net_id == 121 || n.net_id == 81 { 1 } else { 0 };
-        if num == 0 && r.next_range(0, 6) == 0 && n.life_max > 1 && n.damage > 0 {
-            if r.next_range(0, 2) == 0 && p.mana_below_max {
-                w.push(HealDrop { item: 184, stack: 1 });
-            } else if r.next_range(0, 2) == 0 && p.life_below_max {
-                w.push(HealDrop { item: 58, stack: 1 });
-            }
-        }
-        if num == 0 && r.next_range(0, 2) == 0 && n.life_max > 1 && n.damage > 0 && p.mana_below_max {
-            w.push(HealDrop { item: 184, stack: 1 });
-        }
-        // The switch (`:79101-79194`).
-        let heart = |w: &mut Vec<HealDrop>| w.push(HealDrop { item: 58, stack: 1 });
-        match kind {
-            305..=314 | 329 | 330 => {
-                if r.next_range(0, 4) == 0 {
-                    heart(&mut w);
-                }
-            }
-            326 => {
-                if r.next_range(0, 6) == 0 {
-                    heart(&mut w);
-                }
-            }
-            315 => heart(&mut w),
-            341 => {
-                for _ in 0..r.next_range(5, 11) {
-                    heart(&mut w);
-                }
-            }
-            338 | 339 | 340 => {
-                if r.next_range(0, 5) == 0 {
-                    heart(&mut w);
-                }
-            }
-            342 => {
-                if r.next_range(0, 3) != 0 {
-                    heart(&mut w);
-                }
-            }
-            325 | 327 | 344 | 345 | 346 => {
-                for _ in 0..(r.next_range(0, 6) + 6) {
-                    heart(&mut w);
-                }
-            }
-            267 => {
-                if r.next_range(0, 2) == 0 && p.life_below_max {
-                    heart(&mut w);
-                }
-            }
-            13 | 14 | 15 => {
-                if r.next_range(0, 4) == 0 && p.life_below_max {
-                    heart(&mut w);
-                }
-            }
-            116 | 117 | 118 | 119 => {
-                if !expert || r.next_range(0, 5) == 0 {
-                    heart(&mut w);
-                }
-            }
-            139 => {
-                if r.next_range(0, 2) == 0 {
-                    heart(&mut w);
-                }
-            }
-            _ => {}
-        }
-        (w, r)
-    }
-
+    /// The C# kill transcript at luck 0, with the dice fed explicitly:
+    /// the boss tail (`DoDeathEvents`, `NPC.cs:80462-80470` →
+    /// `DoDeathEvents_DropBossPotionsAndHearts` `:79902-79973`) runs
+    /// BEFORE `NPCLoot_DropHeals` (`:79854` → `:80055-80152`), whose
+    /// preamble is `:80488-80514`. Every draw range and every drop below
+    /// is read straight off the C# — no re-implementation of the helpers
+    /// to compare them against.
     #[test]
     fn w4_f35_the_heal_feed_replays_the_csharp_draw_order() {
-        let kinds = [
-            1i32, 16, 81, 121, 305, 310, 314, 315, 325, 326, 327, 329, 330, 338, 341, 342, 344,
-            267, 13, 14, 15, 116, 119, 139, 4, 50, 113, 125, 222, 245, 398, 657, 668,
-        ];
-        for seed in [1i32, 7, 42, 1234, 99999] {
-            for &kind in &kinds {
-                for expert in [false, true] {
-                    let boss = is_boss_kind(kind);
-                    let mut rng = UnifiedRandom::new(seed);
-                    let mut out = Vec::new();
-                    let mut latches = BadgerLatches::default();
-                    if boss {
-                        drop_boss_potions_and_hearts(kind, &mut latches, &mut rng, &mut out);
-                    }
-                    drop_heals(&npc(kind), &player(), expert, &mut rng, &mut out);
-                    let (want, r2) = heals_replay(seed, kind, expert, boss);
-                    assert_eq!(out, want, "seed {seed} kind {kind} expert {expert}");
-                    assert_eq!(rng, r2, "seed {seed} kind {kind} expert {expert} stream");
-                }
-            }
-        }
+        // EoC (kind 4, boss): Next(5,16)=7 → potion 28 x7; Next(5)=1 → 6
+        // hearts; then the DropHeals preamble at zero → 2 stars; no arm.
+        let mut latches = BadgerLatches::default();
+        let mut rng = ScriptRng::new(&[7, 1, 0, 0, 0]);
+        let mut out = Vec::new();
+        drop_boss_potions_and_hearts(4, &mut latches, &mut rng, &mut out);
+        drop_heals(&npc(4), &player(), false, &mut rng, &mut out);
+        assert_eq!(out[0], HealDrop { item: 28, stack: 7 });
+        assert_eq!(
+            items(&out),
+            vec![28, 58, 58, 58, 58, 58, 58, 184, 184],
+            "EoC: potion + 6 hearts, then the preamble's two stars"
+        );
+        assert_eq!(rng.ranges, vec![(5, 16), (0, 5), (0, 6), (0, 2), (0, 2)]);
+        assert!(latches.eoc_killed_today && !latches.wof_killed_today);
+
+        // WoF (kind 113, boss): Next(5,16)=10 → potion 188 x10; Next(5)=4
+        // → 9 hearts; then the preamble → 2 stars (113 has no arm).
+        let mut latches = BadgerLatches::default();
+        let mut rng = ScriptRng::new(&[10, 4, 0, 0, 0]);
+        let mut out = Vec::new();
+        drop_boss_potions_and_hearts(113, &mut latches, &mut rng, &mut out);
+        drop_heals(&npc(113), &player(), false, &mut rng, &mut out);
+        assert_eq!(out[0], HealDrop { item: 188, stack: 10 });
+        assert_eq!(
+            items(&out),
+            vec![188, 58, 58, 58, 58, 58, 58, 58, 58, 58, 184, 184],
+            "WoF: potion + 9 hearts, then the preamble's two stars"
+        );
+        assert_eq!(rng.ranges, vec![(5, 16), (0, 5), (0, 6), (0, 2), (0, 2)]);
+        assert!(latches.wof_killed_today && !latches.eoc_killed_today);
+
+        // Mourning Wood (kind 341, not a boss): preamble 3 draws → 2 stars,
+        // then Next(5,11)=6 → 6 hearts.
+        let mut rng = ScriptRng::new(&[0, 0, 0, 6]);
+        let mut out = Vec::new();
+        drop_heals(&npc(341), &player(), false, &mut rng, &mut out);
+        assert_eq!(items(&out), vec![184, 184, 58, 58, 58, 58, 58, 58], "kind 341");
+        assert_eq!(rng.ranges, vec![(0, 6), (0, 2), (0, 2), (5, 11)]);
+
+        // Kind 1: the first RollLuck(6) misses (Next(6)=1), the second
+        // RollLuck(2) hits (Next(2)=0) → one star; no switch arm.
+        let mut rng = ScriptRng::new(&[1, 0]);
+        let mut out = Vec::new();
+        drop_heals(&npc(1), &player(), false, &mut rng, &mut out);
+        assert_eq!(items(&out), vec![184], "kind 1 miss-then-hit");
+        assert_eq!(rng.ranges, vec![(0, 6), (0, 2)]);
     }
 }

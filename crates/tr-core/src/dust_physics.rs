@@ -103,21 +103,22 @@ use glam::Vec2;
 
 /// A child `NewDust` the chain requests mid-pass (159/164/173/160/162). The C#
 /// calls `Dust.NewDust(pos, w, h, type)` (default Speed/Alpha/Color, Scale=1)
-/// then writes `noGravity = true` and a new `scale` (`Dust.cs:1161-1162`,
-/// `:1199-1200`, `:1228-1229`, `:1304-1305`). The pool's
+/// then writes `noGravity = true` and `scale = dust.scale * mul`
+/// (`Dust.cs:1161-1162`, `:1199-1200`, `:1228-1229`, `:1304-1305`), where
+/// `dust` aliases `Main.dust[i]` (the parent slot; if `NewDust` reuses that
+/// slot the read is the fresh child's own scale). The pool's
 /// [`crate::particles::DustPool::update_dust_spawning`] allocates each request
 /// inline, at the triggering slot: `new_dust(..., scale = 1.0)` then
-/// `slot.no_gravity = true; slot.scale = spawn.scale` (the sentinel slot is
-/// written too, the C#'s shape).
+/// `slot.no_gravity = true; slot.scale = parent.scale * scale_mul` (or
+/// `fresh.scale * scale_mul` on self-reuse).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DustChildSpawn {
     pub position: Vec2,
     pub width: i32,
     pub height: i32,
     pub dust_type: i32,
-    /// The post-write `scale` (already folded: `dust.scale * 2.5` / `* 1.5` /
-    /// `dust.scale`).
-    pub scale: f32,
+    /// The post-write scale multiplier (`2.5` / `1.5` / `1.0`).
+    pub scale_mul: f32,
 }
 
 /// The per-tick inputs the chain reads as `Main`/`Collision`/`Lighting` statics.
@@ -482,7 +483,7 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
                     width: 4,
                     height: 4,
                     dust_type: ty,
-                    scale: d.scale * 2.5,
+                    scale_mul: 2.5,
                 });
             }
         }
@@ -510,7 +511,7 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
                     width: 4,
                     height: 4,
                     dust_type: ty,
-                    scale: d.scale * 2.5,
+                    scale_mul: 2.5,
                 });
             }
         }
@@ -533,7 +534,7 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
                     width: 4,
                     height: 4,
                     dust_type: ty,
-                    scale: d.scale,
+                    scale_mul: 1.0,
                 });
             }
         }
@@ -577,7 +578,7 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
                     width: 1,
                     height: 1,
                     dust_type: ty,
-                    scale: d.scale * 1.5,
+                    scale_mul: 1.5,
                 });
             }
         }
@@ -2524,7 +2525,7 @@ mod tests {
         assert_eq!((spawns[0].width, spawns[0].height), (4, 4));
         assert_eq!(spawns[0].position, Vec2::new(80.0, 80.0));
         // scale after += 0.005 = 1.005; child scale = 1.005 * 2.5.
-        assert_eq!(spawns[0].scale, 1.005 * 2.5);
+        assert_eq!(spawns[0].scale_mul, 2.5);
         // The NEGATIVE branch: the gate still spends the Next(5) draw but a
         // non-zero result spawns no child (`Dust.cs:1084`).
         let mut d = dust(159, 1.0);
@@ -2589,7 +2590,7 @@ mod tests {
         assert_eq!((spawns[0].width, spawns[0].height), (4, 4));
         assert_eq!(spawns[0].position, Vec2::new(80.0, 80.0));
         // scale after -= 0.005 = 0.995; child scale = 0.995 * 2.5.
-        assert_eq!(spawns[0].scale, 0.995 * 2.5);
+        assert_eq!(spawns[0].scale_mul, 2.5);
         // The noGravity Next(2) split (`:1104-1110`) mirrors 159: -0.95/1.05.
         let mut d = dust(164, 0.8);
         d.no_gravity = true;
@@ -2666,7 +2667,7 @@ mod tests {
         assert_eq!(spawns.len(), 1);
         assert_eq!(spawns[0].position, Vec2::new(76.0, 76.0), "pos - 4");
         assert_eq!((spawns[0].width, spawns[0].height), (1, 1));
-        assert_eq!(spawns[0].scale, 0.9 * 1.5);
+        assert_eq!(spawns[0].scale_mul, 1.5);
         // The NEGATIVE branch: scale > 0.3 but Next(50) != 0 → no child
         // (`Dust.cs:1228`).
         let mut d = dust(160, 1.0);

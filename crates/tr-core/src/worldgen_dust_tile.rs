@@ -960,7 +960,7 @@ fn tile_ladder_walks_ores(
         }
     }
     if matches!(kind, 204 | 478) {
-        // `:68464-68471` — genRand arm.
+        // `WorldGen.cs:69199-69205` — genRand arm.
         num = 117;
         if gen_rng.next_max(2) == 0 {
             num = 1;
@@ -970,7 +970,7 @@ fn tile_ladder_walks_ores(
         num = 117;
     }
     if kind == 243 {
-        // `:68476-68479` — genRand arm.
+        // `WorldGen.cs:69211-69213` — genRand arm.
         num = if gen_rng.next_max(2) != 0 { 13 } else { 7 };
     }
     if kind == 219 {
@@ -980,10 +980,10 @@ fn tile_ladder_walks_ores(
         num = -128;
     }
     if kind == 244 {
-        // `:68488-68491` — genRand arm (== 0 polarity).
+        // `WorldGen.cs:69223-69225` — genRand arm (== 0 polarity).
         num = if gen_rng.next_max(2) == 0 { 1 } else { 13 };
     }
-    // `:68492-68503` — the 597 else-if with the big furniture set.
+    // `WorldGen.cs:69227-69237` — the 597 else-if with the big furniture set.
     if kind == 597 {
         num = -1;
     } else if matches!(
@@ -1037,7 +1037,7 @@ fn tile_ladder_furniture_herbs(
         num = 328;
     }
     if kind == 460 {
-        num = 16; // `:68524` — the SECOND 460 arm (`:68846`) overrides.
+        num = 16; // `WorldGen.cs:69259` — the SECOND 460 arm (`WorldGen.cs:69592`) overrides.
     }
     if kind == 530 {
         // WorldGen.cs:69263-69272 — the tile two below (frame-adjusted). The C#
@@ -1059,7 +1059,7 @@ fn tile_ladder_furniture_herbs(
         };
     }
     if kind == 705 {
-        // `:68538-68543`.
+        // `WorldGen.cs:69273-69288`.
         let idx = fx / 54 + fy / 36 * 10;
         let flag = fx % 486 < 270;
         num = if (0..=8).contains(&idx) {
@@ -1072,7 +1072,7 @@ fn tile_ladder_furniture_herbs(
             125
         };
     }
-    // `:68544-68593` — the else-if chain.
+    // `WorldGen.cs:69290-69339` — the else-if chain.
     if kind == 518 {
         match fy {
             0 => num = 3,
@@ -1114,7 +1114,7 @@ fn tile_ladder_furniture_herbs(
         num = 22;
     }
     if matches!(kind, 28 | 653) {
-        // `:68618-68665` — the sequential frame bands.
+        // `WorldGen.cs:69364-69410` — the sequential frame bands.
         num = 22;
         if (72..=90).contains(&fy) {
             num = 1;
@@ -1178,7 +1178,7 @@ fn tile_ladder_furniture_herbs(
         num = 153;
     }
     if kind == 231 {
-        // `:68702-68709` — genRand arm.
+        // `WorldGen.cs:69448-69454` — genRand arm.
         num = 153;
         if gen_rng.next_max(3) == 0 {
             num = 26;
@@ -1230,7 +1230,7 @@ fn tile_ladder_furniture_herbs(
         num = 32;
     }
     if kind == 238 {
-        // `:68766-68769` — genRand arm.
+        // `WorldGen.cs:69512-69514` — genRand arm.
         num = if gen_rng.next_max(3) != 0 { 166 } else { 167 };
     }
     if kind == 69 {
@@ -1261,7 +1261,7 @@ fn tile_ladder_furniture_herbs(
         num = 80;
     }
     if matches!(kind, 165 | 693 | 694) {
-        // `:68806-68825` — the column table.
+        // `WorldGen.cs:69552-69570` — the column table.
         num = match fx / 54 {
             0 => 80,
             1 => 1,
@@ -1316,7 +1316,7 @@ fn tile_ladder_tail(
         num = 108;
     }
     if kind == 460 {
-        num = 108; // `:68846` — overrides the earlier 16.
+        num = 108; // `WorldGen.cs:69592` — overrides the earlier 16.
     }
     if kind == 197 {
         num = 4;
@@ -1337,7 +1337,7 @@ fn tile_ladder_tail(
         num = 51;
     }
     if matches!(kind, 109 | 492) {
-        // `:68874-68877` — genRand arm.
+        // `WorldGen.cs:69620-69622` — genRand arm.
         num = if gen_rng.next_max(2) != 0 { 47 } else { 0 };
     }
     if matches!(kind, 110 | 113 | 115) {
@@ -1368,7 +1368,7 @@ fn tile_ladder_tail(
         num = 49;
     }
     if crate::tileobject::tile_alch(kind) {
-        // `:68914-68945` — Main.tileAlch, the sequential column ifs.
+        // `WorldGen.cs:69660-69690` — Main.tileAlch, the sequential column ifs.
         let col = fx / 18;
         match col {
             0 => num = 3,
@@ -1382,27 +1382,27 @@ fn tile_ladder_tail(
         }
     }
     if matches!(kind, 58 | 76 | 77 | 684) {
-        // `:68946-68949` — genRand arm.
+        // `WorldGen.cs:69692-69694` — genRand arm.
         num = if gen_rng.next_max(2) != 0 { 25 } else { 6 };
     }
     if kind == 37 {
-        // `:68950-68953` — genRand arm.
+        // `WorldGen.cs:69696-69698` — genRand arm.
         num = if gen_rng.next_max(2) != 0 { 23 } else { 6 };
     }
     if kind == 32 {
-        // `:68954-68957` — genRand arm.
+        // `WorldGen.cs:69700-69702` — genRand arm.
         num = if gen_rng.next_max(2) != 0 { 24 } else { 14 };
     }
     if kind == 352 {
-        // `:68958-68961` — genRand arm.
+        // `WorldGen.cs:69704-69706` — genRand arm.
         num = if gen_rng.next_max(3) != 0 { 125 } else { 5 };
     }
     if matches!(kind, 23 | 24 | 661) {
-        // `:68962-68965` — genRand arm.
+        // `WorldGen.cs:69708-69710` — genRand arm.
         num = if gen_rng.next_max(2) != 0 { 17 } else { 14 };
     }
     if matches!(kind, 25 | 31 | 696) {
-        // `:68966-68969` — the 31/696 mature arm SHORT-CIRCUITS the
+        // `WorldGen.cs:69712-69714` — the 31/696 mature arm SHORT-CIRCUITS the
         // genRand draw (the C# ternary's condition first).
         num = if (kind == 31 || kind == 696) && fx >= 36 {
             5
@@ -1413,7 +1413,7 @@ fn tile_ladder_tail(
         };
     }
     if matches!(kind, 26 | 695) {
-        // `:68970-68973` — the frameX>=54 arm short-circuits likewise.
+        // `WorldGen.cs:69716-69718` — the frameX>=54 arm short-circuits likewise.
         num = if fx >= 54 {
             5
         } else if gen_rng.next_max(2) != 0 {
@@ -1423,7 +1423,7 @@ fn tile_ladder_tail(
         };
     }
     if kind == 20 {
-        // `:68974-68985` — the sapling column table.
+        // `WorldGen.cs:69720-69730` — the sapling column table.
         num = match fx / 54 {
             1 => 122,
             2 => 78,
@@ -1434,11 +1434,11 @@ fn tile_ladder_tail(
         };
     }
     if kind == 27 {
-        // `:68986-68989` — genRand arm.
+        // `WorldGen.cs:69732-69734` — genRand arm.
         num = if gen_rng.next_max(2) != 0 { 19 } else { 3 };
     }
     if kind == 129 {
-        // `:68990-68997` — the >=324 write is OVERWRITTEN by the
+        // `WorldGen.cs:69736-69749` — the >=324 write is OVERWRITTEN by the
         // unconditional ternary on the next line (the C#'s own dead
         // write, kept in order).
         if fx >= 324 {
@@ -1455,7 +1455,7 @@ fn tile_ladder_tail(
         };
     }
     if kind == 385 {
-        // `:68998-69001` — genRand arm.
+        // `WorldGen.cs:69751-69753` — genRand arm.
         num = gen_rng.next_range(68, 71);
     }
     if kind == 4 {
@@ -1519,7 +1519,7 @@ fn tile_ladder_tail(
 }
 
 /// `WorldGen.KillTile_MakeTileDust(i, j, tileCache)`
-/// (`WorldGen.cs:66687-69169`): the tile-break dust. The type ladder
+/// (`WorldGen.cs:67325-69925`): the tile-break dust. The type ladder
 /// runs FIRST (the seven chunks above, in C# order), then the spawn
 /// tail when `num >= 0`. `disco` is the `(DiscoR, DiscoG, DiscoB)`
 /// snapshot. Returns the spawned slot, or [`DUST_SENTINEL`] when the
@@ -1628,13 +1628,13 @@ fn kill_tile_make_tile_dust_inner(
         },
     );
     if num < 0 {
-        return DUST_SENTINEL; // `:69168`.
+        return DUST_SENTINEL; // `WorldGen.cs:69924`.
     }
     let kind = t.kind;
     let fx = t.frame_x as i32;
     let fy = t.frame_y as i32;
     let pos = Vec2::new((i * 16) as f32, (j * 16) as f32);
-    // `:69087-69093` — the moss-disco arm.
+    // `WorldGen.cs:69840-69846` — the moss-disco arm.
     if kind == 627 || kind == 628 || (kind == 184 && fx / 22 == 10) {
         let idx = dust.new_dust(
             rng,
@@ -1655,7 +1655,7 @@ fn kill_tile_make_tile_dust_inner(
         d.no_light_emittance = true;
         return idx;
     }
-    // `:69094-69102` — the 518 liquid lift.
+    // `WorldGen.cs:69847-69856` — the 518 liquid lift.
     if kind == 518 {
         let mut lift = t.liquid as i32 / 16 - 3;
         if crate::edit::solid_tile(world, i, j - 1) && lift > 8 {
@@ -1676,7 +1676,7 @@ fn kill_tile_make_tile_dust_inner(
             1.0,
         );
     }
-    // `:69103-69111` — the 352 num==5 blood burst.
+    // `WorldGen.cs:69857-69865` — the 352 num==5 blood burst.
     if kind == 352 && num == 5 {
         let idx = dust.new_dust(
             rng, ctx, world, pos, 16, 16, 5, 0.0, 0.0, 100, Color::default(), 1.0,
@@ -1688,7 +1688,7 @@ fn kill_tile_make_tile_dust_inner(
         d.fade_in = 1.6;
         return idx;
     }
-    // `:69112-69117` — the 160/692 disco puff.
+    // `WorldGen.cs:69866-69871` — the 160/692 disco puff.
     if matches!(kind, 160 | 692) {
         let idx = dust.new_dust(
             rng,
@@ -1707,7 +1707,7 @@ fn kill_tile_make_tile_dust_inner(
         dust.slot_mut(idx).no_gravity = true;
         return idx;
     }
-    // `:69118-69121` — the 323 palm offset (frameY rides X).
+    // `WorldGen.cs:69872-69876` — the 323 palm offset (frameY rides X).
     if kind == 323 {
         return dust.new_dust(
             rng,
@@ -1724,7 +1724,7 @@ fn kill_tile_make_tile_dust_inner(
             1.0,
         );
     }
-    // `:69122-69129` — the 314 track spark: the two genRand speed
+    // `WorldGen.cs:69877-69884` — the 314 track spark: the two genRand speed
     // arguments BEFORE the internals, the fadeIn draw AFTER (it reads
     // the post-spawn scale), the duplicated noGravity write kept.
     if kind == 314 {
@@ -1754,7 +1754,7 @@ fn kill_tile_make_tile_dust_inner(
         d.no_gravity = true;
         return idx;
     }
-    // `:69130-69135` — the gem-sparkle flag2 arm.
+    // `WorldGen.cs:69885-69890` — the gem-sparkle flag2 arm.
     if flag2 {
         let idx = dust.new_dust(
             rng, ctx, world, pos, 16, 16, num, 0.0, 0.0, 75, Color::default(), 0.75,
@@ -1762,7 +1762,7 @@ fn kill_tile_make_tile_dust_inner(
         dust.slot_mut(idx).no_light = true;
         return idx;
     }
-    // `:69136-69139` — the blue family.
+    // `WorldGen.cs:69891-69894` — the blue family.
     if kind == 193 || (kind == 18 && num == 4) || (kind == 19 && num == 4) {
         return dust.new_dust(
             rng,
@@ -1779,7 +1779,7 @@ fn kill_tile_make_tile_dust_inner(
             0.75,
         );
     }
-    // `:69140-69143` — the 197 cyan.
+    // `WorldGen.cs:69895-69898` — the 197 cyan.
     if kind == 197 {
         return dust.new_dust(
             rng,
@@ -1796,7 +1796,7 @@ fn kill_tile_make_tile_dust_inner(
             0.75,
         );
     }
-    // `:69144-69149` — the 185 ore-band noLight arm.
+    // `WorldGen.cs:69899-69904` — the 185 ore-band noLight arm.
     if kind == 185 && (86..=91).contains(&num) {
         let idx = dust.new_dust(
             rng, ctx, world, pos, 16, 16, num, 0.0, 0.0, 75, Color::default(), 0.75,
@@ -1804,7 +1804,7 @@ fn kill_tile_make_tile_dust_inner(
         dust.slot_mut(idx).no_light = true;
         return idx;
     }
-    // `:69150-69155` — the torch-disco arm. The C# float ctor
+    // `WorldGen.cs:69905-69910` — the torch-disco arm. The C# float ctor
     // `new Color((float)R/255f, …)` goes through XNA/MonoGame's
     // `(byte)(v*255f)` per channel — the disco bytes round-trip
     // (modulo the C#'s own f32 divide/multiply rounding, kept
@@ -1831,7 +1831,7 @@ fn kill_tile_make_tile_dust_inner(
         dust.slot_mut(idx).no_gravity = true;
         return idx;
     }
-    // `:69156-69159` — the 139 family: the Main.rand.Next(4) argument
+    // `WorldGen.cs:69911-69915` — the 139 family: the Main.rand.Next(4) argument
     // draw runs BEFORE the internals.
     if num == 139 {
         let ty = num + rng.next_max(4);
@@ -1839,7 +1839,7 @@ fn kill_tile_make_tile_dust_inner(
             rng, ctx, world, pos, 16, 16, ty, 0.0, 0.0, 0, Color::default(), 1.0,
         );
     }
-    // `:69160-69165` — the 722 damp.
+    // `WorldGen.cs:69916-69921` — the 722 damp.
     if kind == 722 {
         let idx = dust.new_dust(
             rng, ctx, world, pos, 16, 16, num, 0.0, 0.0, 0, Color::default(), 1.0,
@@ -1847,7 +1847,7 @@ fn kill_tile_make_tile_dust_inner(
         dust.slot_mut(idx).velocity *= 0.4;
         return idx;
     }
-    // `:69166` — the plain tail.
+    // `WorldGen.cs:69922` — the plain tail.
     dust.new_dust(
         rng, ctx, world, pos, 16, 16, num, 0.0, 0.0, 0, Color::default(), 1.0,
     )
@@ -1886,7 +1886,7 @@ mod tests {
         }
     }
 
-    /// W4-g14 — site 69166: a plain stone (kind 1) resolves num 1 with
+    /// W4-g14 — site 69922: a plain stone (kind 1) resolves num 1 with
     /// ZERO ladder draws on either stream, and spawns one type-1 dust.
     #[test]
     fn w4_g14_tile_plain_stone_no_ladder_draws() {
@@ -1934,7 +1934,7 @@ mod tests {
         streams_agree(&mut gen_rng, &mut gtail);
     }
 
-    /// W4-g14 — site 69089: the 627 moss-disco arm — the ladder's moss
+    /// W4-g14 — site 69842: the 627 moss-disco arm — the ladder's moss
     /// set resolves 267, the spawn carries the disco bytes, noGravity
     /// and noLightEmittance.
     #[test]
@@ -1955,7 +1955,7 @@ mod tests {
         assert!(d.no_light_emittance);
     }
 
-    /// W4-g14 — site 69124: the 314 track spark draws its two genRand
+    /// W4-g14 — site 69879: the 314 track spark draws its two genRand
     /// speed arguments BEFORE the internals and the fadeIn draw AFTER
     /// (reading the post-spawn scale). The mirror replays the exact
     /// three-draw gen order + the rng internals.
@@ -1991,7 +1991,7 @@ mod tests {
         streams_agree(&mut gen_rng, &mut mgen);
     }
 
-    /// W4-g14 — site 69158: the num==139 arm (kind 454) draws
+    /// W4-g14 — site 69913: the num==139 arm (kind 454) draws
     /// Main.rand.Next(4) BEFORE the internals; the type lands in
     /// 139..=142 and the mirror's stream agrees.
     #[test]
@@ -2017,7 +2017,7 @@ mod tests {
         streams_agree(&mut rng, &mut mrng);
     }
 
-    /// W4-g14 — site 69105: the 352 num==5 arm forces scale 1.5,
+    /// W4-g14 — site 69859: the 352 num==5 arm forces scale 1.5,
     /// noGravity, velocity ×1.65, fadeIn 1.6 — but only when the
     /// ladder's Next(3) landed 5; the gen stream must carry that one
     /// draw either way.
@@ -2046,7 +2046,7 @@ mod tests {
                 assert_eq!(d.scale, 1.5);
                 assert_eq!(d.fade_in, 1.6);
                 assert!(d.no_gravity);
-                // `:68961`: `Main.dust[num21].velocity *= 1.65f`. The control
+                // `WorldGen.cs:69862`: `Main.dust[num21].velocity *= 1.65f`. The control
                 // is the same `new_dust` call on a twin `Main.rand` (seed 53;
                 // the 352 ladder draws nothing from that stream before the
                 // tail), so the 1.65 scale is checked, not just claimed.
@@ -2106,7 +2106,7 @@ mod tests {
         streams_agree(&mut gen_rng, &mut gtail); // the ladder drew nothing on gen
     }
 
-    /// W4-g14 (rewritten per research/66 §1 arm 11) — site 69152: the
+    /// W4-g14 (rewritten per research/66 §1 arm 11) — site 69907: the
     /// torch-disco arm's float ctor round-trips the bytes: XNA's
     /// `(byte)(v*255f)` undoes the `/255f`, so (200,100,255) lands
     /// (200,100,255) modulo the f32 divide/multiply rounding — NOT the
@@ -2130,11 +2130,11 @@ mod tests {
         assert!(d.no_gravity);
     }
 
-    /// W4-g14 — site 69101: the 518 liquid lift — liquid/16 - 3, capped
+    /// W4-g14 — site 69855: the 518 liquid lift — liquid/16 - 3, capped
     /// at 8 only when the tile above is solid. The ladder's 518 arm
     /// picks the type by frameY (0 → 3). RE-DERIVED: the C# call is
     /// `Dust.NewDust(new Vector2(i*16, j*16 - num20), 16, 16, num)`
-    /// (`WorldGen.cs:69100-69105`), so the spawn keeps NewDust's own 16x16
+    /// (`WorldGen.cs:69855`), so the spawn keeps NewDust's own 16x16
     /// jitter — mirrored against a `new_dust` at the lifted origin instead of
     /// pinning the raw position.
     #[test]
@@ -2241,7 +2241,7 @@ mod tests {
     }
 }
 
-/// Ladder switch 1 (`WorldGen.cs:66846-67078`): the big furniture/
+/// Ladder switch 1 (`WorldGen.cs:67484-67716`): the big furniture/
 /// no-dust switch, the 184 column table, the 512-516/541/590 arms, the
 /// seven 583-589 genRand.Next(10) arms, 595/596/615/616, the 633
 /// Next(6), 637/638 and the 634 Next(10)+Next(12) pair.
@@ -2272,7 +2272,7 @@ fn tile_ladder_switch1(t: &Tile, num: i32, gen_rng: &mut UnifiedRandom) -> i32 {
         540 | 688 => num = 301,
         626 | 691 => num = 305,
         184 => {
-            // `:66995-67009` — the column table.
+            // `WorldGen.cs:67633-67647` — the column table.
             let col = fx / 22;
             num = match col {
                 5 => 258,
@@ -2291,7 +2291,7 @@ fn tile_ladder_switch1(t: &Tile, num: i32, gen_rng: &mut UnifiedRandom) -> i32 {
         512 => num = 93,
         541 => num = 226,
         590 => num = 1,
-        // `:67031-67051` — the seven Next(10) arms.
+        // `WorldGen.cs:67669-67689` — the seven Next(10) arms.
         583 => num = if gen_rng.next_max(10) != 0 { 1 } else { 87 },
         584 => num = if gen_rng.next_max(10) != 0 { 1 } else { 86 },
         585 => num = if gen_rng.next_max(10) != 0 { 1 } else { 88 },
@@ -2300,11 +2300,11 @@ fn tile_ladder_switch1(t: &Tile, num: i32, gen_rng: &mut UnifiedRandom) -> i32 {
         588 => num = if gen_rng.next_max(10) != 0 { 1 } else { 91 },
         589 => num = if gen_rng.next_max(10) != 0 { 1 } else { 138 },
         595 | 596 | 615 | 616 => num = 78,
-        // `:67064-67066` — Next(6).
+        // `WorldGen.cs:67702-67704` — Next(6).
         633 => num = if gen_rng.next_max(6) != 0 { 237 } else { 36 },
         637 | 638 => num = 237,
         634 => {
-            // `:67071-67077` — Next(10) then Next(12), both always.
+            // `WorldGen.cs:67709-67715` — Next(10) then Next(12), both always.
             num = if gen_rng.next_max(10) != 0 { 36 } else { 31 };
             if gen_rng.next_max(12) == 0 {
                 num = 6;
@@ -2315,7 +2315,7 @@ fn tile_ladder_switch1(t: &Tile, num: i32, gen_rng: &mut UnifiedRandom) -> i32 {
     num
 }
 
-/// Ladder middle (`WorldGen.cs:67079-67363`): the moss set, the 240
+/// Ladder middle (`WorldGen.cs:67717-68024`): the moss set, the 240
 /// banner column, 241/242, the 529 below-tile read (beach band), the
 /// fixed overrides through 741, and the 742-750 switch.
 fn tile_ladder_middle(
@@ -2330,7 +2330,7 @@ fn tile_ladder_middle(
     let fx = t.frame_x as i32;
     let fy = t.frame_y as i32;
     let mut num = num;
-    // `:67079-67082` — Main.tileMoss.
+    // `WorldGen.cs:67717-67742` — Main.tileMoss.
     if td::TILE_MOSS.has(kind) {
         num = match kind {
             381 => 258,
@@ -2343,7 +2343,7 @@ fn tile_ladder_middle(
         };
     }
     if kind == 240 {
-        // `:67083-67103` — the banner column.
+        // `WorldGen.cs:67744-67764` — the banner column.
         let mut col = fx / 54;
         if fy >= 54 {
             col += 36 * (fy / 54);
@@ -2366,7 +2366,7 @@ fn tile_ladder_middle(
         num = -1;
     }
     if kind == 529 {
-        // `:67112-67121` — the tile below picks the sand family. The C#
+        // `WorldGen.cs:67773-67782` — the tile below picks the sand family. The C#
         // dereferences `Main.tile[i, j + 1]` with no guard (an OOB index
         // throws); the port's `world.tile` `None` falls through to the beach
         // ternary — a deliberate safe deviation, OOB only.
@@ -2421,7 +2421,7 @@ fn tile_ladder_middle(
         num = 225;
     }
     if kind == 641 {
-        // `:67170-67173` — genRand arm.
+        // `WorldGen.cs:67831-67833` — genRand arm.
         num = if gen_rng.next_max(2) != 0 { 161 } else { 243 };
     }
     if kind == 659 {
@@ -2443,11 +2443,11 @@ fn tile_ladder_middle(
         num = 226;
     }
     if kind == 370 {
-        // `:67198-67201` — genRand arm.
+        // `WorldGen.cs:67859-67861` — genRand arm.
         num = if gen_rng.next_max(2) != 0 { 23 } else { 6 };
     }
     if kind == 171 {
-        // `:67202-67205` — genRand arm.
+        // `WorldGen.cs:67863-67865` — genRand arm.
         num = if gen_rng.next_max(2) != 0 { -1 } else { 196 };
     }
     if kind == 326 {
@@ -2546,7 +2546,7 @@ fn tile_ladder_middle(
     if kind == 741 {
         num = 78;
     }
-    // `:67334-67363` — the 742-750 switch.
+    // `WorldGen.cs:67995-68023` — the 742-750 switch.
     match kind {
         750 => num = 26,
         749 => num = 1,

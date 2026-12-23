@@ -1,5 +1,5 @@
 //! S1-D-3 (aiStyle-55) — the Creeper family, `NPC.AI`'s
-//! `else if (this.aiStyle == 55)` block (`NPC.cs:32657-32741`), ported 1:1
+//! `else if (this.aiStyle == 55)` block (`NPC.cs:32944-33030`), ported 1:1
 //! as a PURE velocity machine. **WIRED by S1-D-3 W-2**: the aiStyle axis
 //! claims `55 =>` (`npc.rs`'s `ai_055_creeper_family`) and the defective
 //! `update_creeper` stand-in is retired (code-only mode: no compiler/
@@ -8,18 +8,18 @@
 //!
 //! Family identity (verified from the C#, not the brief's guess): the ONLY
 //! `this.aiStyle = 55;` row in `SetDefaults` is the **Creeper**, type 267
-//! (`NPC.cs:12456-12469`, `NPCID.cs:11211`). The Brain of Cthulhu (266) is
-//! aiStyle **54** (`NPC.cs:12443`) — style 55 is NOT a Brain phase-2 arm;
+//! (`NPC.cs:12496-12509`, `NPCID.cs:11605`). The Brain of Cthulhu (266) is
+//! aiStyle **54** (`NPC.cs:12478-12489`, `aiStyle = 54;` at `:12483`) — style 55 is NOT a Brain phase-2 arm;
 //! it is the orbiting Creeper swarm's own machine, reading the Brain's
-//! centre through the static `NPC.crimsonBoss` slot (`NPC.cs:32372` sets
-//! it from the Brain's `AI_054` head, `:8397`/`:95176` clear it).
+//! centre through the static `NPC.crimsonBoss` slot (`NPC.cs:32655` sets
+//! it from the Brain's `AI_054` head, `:8462` re-arms it on spawn, `:8435` clears it).
 //!
 //! Seam (the `npc_ai_style16.rs` precedent, commit 8754ef9f): the module
 //! only writes the fields the C# arm writes — velocity, `ai[0]`/`ai[1]`,
 //! `netUpdate`, and the `TargetClosest` tracking fields through
 //! `npc_target::target_closest` (reused unmodified). It does NOT integrate
 //! position: the C# arm ends before `UpdateCollision`. The
-//! `active = false` despawn (`:32661`) leaves as an
+//! `active = false` despawn (`:32948`) leaves as an
 //! [`Ai55Effects::deactivate`] request — the port's `Npc` has no `active`
 //! field (the sim's `update_brain_state` pass, `world_sim/npcs.rs:2410-2412`,
 //! currently retains the Creepers away when the Brain dies).
@@ -32,11 +32,11 @@
 //! the divide-then-multiply lunge order, and the `hurt_cd` cooldown
 //! standing in for the one-tick `justHit` flag. The wiring feeds
 //! `Ai55Ctx::just_hit` from the port's new `Npc::just_hit` one-tick flag
-//! (armed by the strike paths, `NPC.cs:81274`; cleared once per update,
-//! `:90516`).
+//! (armed by the strike paths, `NPC.cs:82258`; cleared once per update,
+//! `:91755`).
 //!
 //! RNG by construction: the arm's ONLY `Main.rand` draws are the lunge
-//! roll at `:32686`,
+//! roll at `:32973`,
 //! `Main.netMode != 1 && ((Main.expertMode && Main.rand.Next(100) == 0)
 //!   || Main.rand.Next(200) == 0)`:
 //! * `Main.netMode != 1` folds to true (the port is single-player) — on a
@@ -48,7 +48,7 @@
 //! * Expert: `Next(100)` is drawn every in-ring state-0 tick; `Next(200)`
 //!   is drawn ONLY when the first roll is non-zero (the `||`
 //!   short-circuits on a zero `Next(100)` — one draw, not two).
-//! * The far-orbit branch (`d > 90`, `:32672-32680`) returns BEFORE the
+//! * The far-orbit branch (`d > 90`, `:32959-32967`) returns BEFORE the
 //!   roll — zero draws; the state-1 lunge/leash/recoil tail draws nothing.
 //! All draws ride the caller's `UnifiedRandom` (the `Main.rand` analogue,
 //! `tr_core::unified_random`); the witnesses mirror the cited draws on a

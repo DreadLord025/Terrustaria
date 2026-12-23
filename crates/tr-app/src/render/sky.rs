@@ -131,6 +131,7 @@ pub(crate) fn color_of_the_skies(
                 dont_starve: false,
                 not_retro: true,
                 in_game_menu_or_server: false,
+                game_menu: false,
             })
             .bg;
             (c[0] as f64, c[1] as f64, c[2] as f64)
@@ -4458,6 +4459,7 @@ mod cloud_star_tests {
             dont_starve: false,
             not_retro: true,
             in_game_menu_or_server: false,
+            game_menu: false,
         };
         assert_eq!(tr_core::sky_color::set_back_color(&i).bg, [19, 19, 19]);
         i.moon_phase = 4;
@@ -4753,6 +4755,7 @@ mod cloud_star_tests {
                 dont_starve: false,
                 not_retro: true,
                 in_game_menu_or_server: false,
+                game_menu: false,
             };
             i.time = time;
             tr_core::sky_color::set_back_color(&i).bg

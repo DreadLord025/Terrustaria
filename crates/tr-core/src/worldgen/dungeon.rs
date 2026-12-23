@@ -3788,6 +3788,50 @@ pub fn generate_dungeon_with_data_variables<'p, 'h>(
     }
     emit_dungeon_progress(&mut progress, "WorldGeneration.DungeonPlatforms", 0.85);
     place_platforms(world, &platforms, colour_platform_style(color), r);
+    // `:509` — Bookshelves (the `dungeon_room_content` port).
+    let style0 = super::dungeon_room_content::current_dungeon_style(
+        brick,
+        cracked,
+        wall,
+        color.window_glass_wall(),
+        color.window_closed_glass_wall(),
+        color.window_edge_wall(),
+    );
+    // `DungeonCrawler.cs:111-128` — the dungeon's
+    // `dungeonGenerationStyles`: the single style-0 wrapper on a classic
+    // world; the quad [Cavern, evil, Jungle, current] for even
+    // `CurrentDungeon` and [Snow, Desert, Hallow, Temple] for odd under
+    // `dualDungeons`. The quad is what makes the wall-keyed furniture
+    // substitution (`GetStyleForWall`) live on a dual world.
+    let style_quad: Vec<super::dungeon_room_content::RoomStyle> = if dual {
+        // `DungeonCrawler.cs:111-127` — `GenVars.CurrentDungeon % 2`: even
+        // dungeons walk Cavern, evil, Jungle, the rolled style; odd
+        // dungeons (the second dual dungeon) walk Snow, Desert, Hallow,
+        // Temple.
+        if current_dungeon % 2 == 0 {
+            let evil = if world.crimson {
+                super::dungeon_room_content::CRIMSON
+            } else {
+                super::dungeon_room_content::CORRUPTION
+            };
+            vec![
+                super::dungeon_room_content::CAVERN,
+                evil,
+                super::dungeon_room_content::JUNGLE,
+                style0,
+            ]
+        } else {
+            vec![
+                super::dungeon_room_content::SNOW,
+                super::dungeon_room_content::DESERT,
+                super::dungeon_room_content::HALLOW,
+                super::dungeon_room_content::TEMPLE,
+            ]
+        }
+    } else {
+        vec![style0]
+    };
+    let style_list: &[super::dungeon_room_content::RoomStyle] = &style_quad;
     if let Some(fp) = fp {
         emit_dungeon_progress(
             &mut progress,
@@ -3807,49 +3851,6 @@ pub fn generate_dungeon_with_data_variables<'p, 'h>(
             stock.as_deref_mut(),
         );
         // `:509` — Bookshelves (the `dungeon_room_content` port).
-        let style0 = super::dungeon_room_content::current_dungeon_style(
-            brick,
-            cracked,
-            wall,
-            color.window_glass_wall(),
-            color.window_closed_glass_wall(),
-            color.window_edge_wall(),
-        );
-        // `DungeonCrawler.cs:111-128` — the dungeon's
-        // `dungeonGenerationStyles`: the single style-0 wrapper on a classic
-        // world; the quad [Cavern, evil, Jungle, current] for even
-        // `CurrentDungeon` and [Snow, Desert, Hallow, Temple] for odd under
-        // `dualDungeons`. The quad is what makes the wall-keyed furniture
-        // substitution (`GetStyleForWall`) live on a dual world.
-        let style_quad: Vec<super::dungeon_room_content::RoomStyle> = if dual {
-            // `DungeonCrawler.cs:111-127` — `GenVars.CurrentDungeon % 2`: even
-            // dungeons walk Cavern, evil, Jungle, the rolled style; odd
-            // dungeons (the second dual dungeon) walk Snow, Desert, Hallow,
-            // Temple.
-            if current_dungeon % 2 == 0 {
-                let evil = if world.crimson {
-                    super::dungeon_room_content::CRIMSON
-                } else {
-                    super::dungeon_room_content::CORRUPTION
-                };
-                vec![
-                    super::dungeon_room_content::CAVERN,
-                    evil,
-                    super::dungeon_room_content::JUNGLE,
-                    style0,
-                ]
-            } else {
-                vec![
-                    super::dungeon_room_content::SNOW,
-                    super::dungeon_room_content::DESERT,
-                    super::dungeon_room_content::HALLOW,
-                    super::dungeon_room_content::TEMPLE,
-                ]
-            }
-        } else {
-            vec![style0]
-        };
-        let style_list: &[super::dungeon_room_content::RoomStyle] = &style_quad;
         emit_dungeon_progress(&mut progress, "WorldGeneration.DungeonBookshelves", 0.9);
         {
             let mut bounds = super::dungeon_bounds::DungeonBounds::new(world.width, world.height);
@@ -3955,11 +3956,16 @@ pub fn generate_dungeon_with_data_variables<'p, 'h>(
         emit_dungeon_progress(&mut progress, "WorldGeneration.DungeonPictures", 0.97);
         // `:522` — Paintings. `data.globalFeatureScalar` is 1.0 on a
         // legacy dungeon and `max(1, rooms/20)` under DualDungeon
-        // (`DungeonCrawler.cs:383/:389`).
+        // (`DungeonCrawler.cs:383/:389`). The generated-room veto of
+        // `DungeonData.CanGenerateFeatureAt` (`DungeonData.cs:157-164`) reads
+        // the generated rooms; the generated-feature list stays empty because
+        // `DungeonDropTrap`/`DungeonWindow` are not ported and a generated
+        // `DungeonPitTrap` allows Paintings (`DungeonPitTrap.cs:33-40`), so
+        // `trap_bounds` must not be passed.
         {
             let inner = r.take_inner();
             let mut rng = super::noise::PassRng(inner);
-            super::dungeon_room_content::paintings(
+            super::dungeon_room_content::paintings_scoped(
                 world,
                 &fp_light,
                 style_list,
@@ -3967,6 +3973,10 @@ pub fn generate_dungeon_with_data_variables<'p, 'h>(
                 entrance,
                 entrance_type,
                 global_feature_scalar,
+                &super::dungeon_room_content::PaintingsGate {
+                    rooms: &rooms,
+                    blocking_feature_bounds: &[],
+                },
                 &mut rng,
             );
             let inner = rng.0;
@@ -4033,7 +4043,55 @@ pub fn generate_dungeon_with_data_variables<'p, 'h>(
         |fp| inflate_bounds(fp, world.width, world.height),
     );
     emit_dungeon_progress(&mut progress, "WorldGeneration.DungeonLate", 0.99);
-    late_dual_style0_repair(world, &late_dual_bounds, r);
+    // `DungeonGlobalLateDualDungeonFeatures.cs:22-94` — iterate
+    // `dungeonGenerationStyles` against `data.outerProgressionBounds[i]`.
+    // On a classic world `outerProgressionBounds[0]` aliases `dungeonBounds`
+    // (`LegacyDungeonLayoutProvider.cs:97`), which the `:513-514` Inflate(25)
+    // mutated, so the inflated footprint stands in. On a dual world each
+    // `outerProgressionBounds[i]` is the room/hall union clamped (Top/Bottom)
+    // to `outerPotentialDungeonBounds` (`DualDungeonLayoutProvider.cs:577-603`)
+    // and is NOT inflated.
+    let dual_progression = if dual {
+        let (l, t, r2, b) =
+            super::dungeon_features::outer_progression_bounds(world, &halls, &rooms);
+        Some(super::dungeon_features::DungeonFootprint {
+            left: l,
+            top: t,
+            right: r2,
+            bottom: b,
+            wall,
+            cracked,
+        })
+    } else {
+        None
+    };
+    for late_style in style_list {
+        let bounds = dual_progression.unwrap_or(late_dual_bounds);
+        // `:30-48` — style 7/8 converts active tile 59 exposed to air into
+        // `BrickGrassTileType`.
+        if (late_style.style == 7 || late_style.style == 8)
+            && let Some(grass) = late_style.brick_grass_tile
+        {
+            late_dual_convert_grass(world, &bounds, grass);
+        }
+        // `:49-69` — the style-0 door repair.
+        if late_style.style == 0 {
+            late_dual_style0_repair(world, &bounds, r);
+        }
+    }
+    // `:71-89` — `BiomeDungeonRoom` entrance liquid cleanup + style-8
+    // `GrowGrass`. The port's records carry only the style (not the room
+    // kind); non-legacy styled rooms stand in for the `BiomeDungeonRoom`
+    // list, which is empty while the crawler records legacy style-0 rooms.
+    for room in rooms.iter().filter(|room| room.style != 0) {
+        late_dual_clean_entrances_of_liquids(world, room);
+        if room.style == 8 {
+            late_dual_grow_grass(world, room, style_list);
+        }
+    }
+    // `:90-93` — `GenerateLateDungeonFeaturesInRoom` is the empty base
+    // virtual for every ported room kind (only LivingTree overrides it, and
+    // that room type is not ported).
     emit_dungeon_progress(&mut progress, "WorldGeneration.DungeonComplete", 1.0);
     let _ = setup.entrance_strength_y;
     let _ = setup.entrance_strength_x2;

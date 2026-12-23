@@ -832,9 +832,10 @@ fn buff_light_at(p: &Player, bt: i32, pos: Vec2) -> Option<(i32, i32, [f32; 3])>
 /// The C# reaches `ApplyEquipFunctional` through the **slot-3..10**
 /// accessory loop (`:13029-13035`), gated per slot by
 /// `IsItemSlotUnlockedAndUsable(m)`: slot 8 needs the Demon Heart's
-/// `extraAccessory` plus expert mode, slot 9 needs master mode (the port
-/// has no master difficulty, so slot 9 never lights —
-/// `player.rs:10806-10815`). The port's `equipped` array is the same
+/// `extraAccessory` plus expert mode, slot 9 needs master mode
+/// (`buffs.master_mode`, the `Main.masterMode` mirror —
+/// `player.rs::is_item_slot_unlocked_and_usable`). The port's `equipped`
+/// array is the same
 /// `Player.armor` slot order (`world_sim/player.rs:541-543`), so the walk
 /// reads `equipped[3..10]` — armor slots 0..2 and the vanity rows never
 /// light.
@@ -846,7 +847,7 @@ pub(crate) fn player_accessory_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
     for (i, &kind) in p.equipped[3..10].iter().enumerate() {
         // `:13031` — `IsItemSlotUnlockedAndUsable(m)`; the port does NOT
         // fold this true (slot 8 is Demon-Heart/expert-gated, slot 9 is
-        // master-mode-gated, `player.rs:10806`).
+        // master-mode-gated — `player.rs::is_item_slot_unlocked_and_usable`).
         if !p.is_item_slot_unlocked_and_usable(3 + i) {
             continue;
         }
@@ -1637,9 +1638,13 @@ mod tests {
         p.extra_accessory = true;
         p.buffs.expert_mode = true;
         assert_eq!(player_accessory_lights(&p).len(), 2);
-        // Slot 9 needs master mode — unported, so it stays locked.
+        // Slot 9 needs master mode (`buffs.master_mode` mirrors
+        // `Main.masterMode`; `player.rs::is_item_slot_unlocked_and_usable`):
+        // locked in classic/expert, lit in master.
         p.equipped[9] = 1303;
         assert_eq!(player_accessory_lights(&p).len(), 2);
+        p.buffs.master_mode = true;
+        assert_eq!(player_accessory_lights(&p).len(), 3);
     }
 
     #[test]
@@ -1910,11 +1915,14 @@ mod tests {
         p.y = 176.0;
         p.facing = 1;
         let w = World::new("t".into(), 64, 800);
-        // 282: loc = (x+22-2, y+24+4) = (180, 204); light +6, -14 →
-        // (186, 190) → tile (11, 11), colour (.7, 1, .8).
+        // 282: loc = (x+22-2, y+24) = (180, 200) — the C#'s `Y += 4`
+        // (`:51102`) is discarded by the unconditional `Y = position.Y + 24`
+        // (`:51110`); light +6, -14 → (186, 186) → tile (11, 11),
+        // colour (.7, 1, .8).
         let lights = held_item_lights(&p, 282, 20.0, zones(), &w, &params());
         assert_eq!(lights, vec![(11, 11, [0.7, 1.0, 0.8])]);
-        // 3002: loc = (x+22-4, y+24+2) = (178, 202); light (184, 188) →
+        // 3002: loc = (x+22-4, y+24) = (178, 200) — the C#'s `Y += 2`
+        // (`:51107`) is likewise discarded (`:51110`); light (184, 186) →
         // tile (11, 11), colour (1.05, .95, .55).
         let lights = held_item_lights(&p, 3002, 20.0, zones(), &w, &params());
         assert_eq!(lights, vec![(11, 11, [1.05, 0.95, 0.55])]);

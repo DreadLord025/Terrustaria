@@ -918,7 +918,10 @@ fn crosses_dawn(world: &World, dt: f32) -> bool {
 /// the [`crosses_dusk`]/[`crosses_dawn`] preludes so both read the same
 /// post-add clock (c2659).
 fn post_add_time(world: &World, dt: f32) -> f64 {
-    let rate = f64::from(world.day_rate());
+    // The clock path already folds the creative powers into `dt` at the
+    // caller (`advance_time_with_events` gets `s * rate`), so read the base
+    // 60/5/1 rate here — not the stamped folded `day_rate()`.
+    let rate = f64::from(world.base_day_rate());
     let ticks = (dt as f64 * 60.0).round();
     world.time + ticks * rate
 }

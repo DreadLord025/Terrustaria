@@ -9,7 +9,7 @@
 //! The census of `this.aiStyle = 90;` across the decompiled tree
 //! returns exactly ONE assignment: `NPC.cs:15674`, the
 //! `else if (this.type == 479)` row (`:15670-15683`) — the
-//! MothronSpawn (`ID/NPCID.cs:11631`). No dynamic `aiStyle`
+//! MothronSpawn (`ID/NPCID.cs:12025`). No dynamic `aiStyle`
 //! reassignment to 90 exists (the egg's `Transform(479)` lands on
 //! this row). The kind has no `NpcKind` yet — the module lands
 //! UNWIRED (the style73/style86 precedent).
@@ -89,9 +89,9 @@ pub struct MothronSpawnDefaults {
     pub damage: i32,
     pub defense: i32,
     pub life_max: i32,
-    /// `(SoundType, Style)` — `SoundID.NPCHit1` (`ID/SoundID.cs:1257`).
+    /// `(SoundType, Style)` — `SoundID.NPCHit1` (`ID/SoundID.cs:162`).
     pub hit_sound: (i32, i32),
-    /// `(SoundType, Style)` — `SoundID.NPCDeath1` (`ID/SoundID.cs:1315`).
+    /// `(SoundType, Style)` — `SoundID.NPCDeath1` (`ID/SoundID.cs:278`).
     pub death_sound: (i32, i32),
     pub knock_back_resist: f32,
     pub value: f32,
@@ -176,7 +176,9 @@ fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandida
 }
 
 fn candidate_center(p: &TargetCandidate) -> (f32, f32) {
-    (p.x + (p.width / 2) as f32, p.y + (p.height / 2) as f32)
+    // `Entity.Center` (`Entity.cs:50-55`): `position + (float)width / 2f`
+    // — float division, not a truncating integer half (c11482).
+    (p.x + p.width as f32 / 2.0, p.y + p.height as f32 / 2.0)
 }
 
 fn solid_collision(npc: &Npc, world: &World) -> bool {
@@ -615,5 +617,15 @@ mod tests {
         let out = style90_step(&mut npcs, 0, &[479], &e);
         assert_eq!(out.encourage_despawn, None);
         assert_eq!(npcs[0].ai[0], 0.0, "the near dummy keeps the hover");
+    }
+
+    /// `Entity.cs:50-55` — `Center` is `position + (float)width / 2f`
+    /// (float division): odd extents keep the 0.5 px (c11482).
+    #[test]
+    fn w4_d32_s90_candidate_center_uses_float_half_extents() {
+        let mut p = cand(10.0, 20.0);
+        p.width = 21;
+        p.height = 43;
+        assert_eq!(candidate_center(&p), (20.5, 41.5));
     }
 }

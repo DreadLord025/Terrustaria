@@ -857,7 +857,8 @@ mod tests {
                 w.tiles[i].flags |= FLAG_ACTIVE;
             }
         }
-        w.tiles[w.index(40, 40)] = Tile { wall: glass, ..Default::default() };
+        let cav = w.index(40, 40);
+        w.tiles[cav] = Tile { wall: glass, ..Default::default() };
         w.micro_seeds.insert(MicroSeedFlags::DUAL_DUNGEONS);
         let seed = (0u64..64)
             .find(|&s| Rng::from_seed(s).range(0, 3) != 0)
@@ -867,7 +868,7 @@ mod tests {
         let before = Rng::from_seed(seed);
         let mut rng = Rng::from_seed(seed);
         do_extra_liquid_add_liquid(&mut w, &g, &mut rng, false);
-        assert_eq!(w.tiles[w.index(40, 40)].liquid, 0, "dual glass wall skipped");
+        assert_eq!(w.tiles[cav].liquid, 0, "dual glass wall skipped");
         assert_eq!(rng, before, "skipped cell draws nothing");
     }
 

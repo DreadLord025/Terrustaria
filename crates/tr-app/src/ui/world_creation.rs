@@ -1636,21 +1636,19 @@ pub fn create_world_in(worlds_dir: &Path, draft: &NewWorldDraft) -> anyhow::Resu
     // K5-2/D1-1: `Main.GetWorldPathFromName` sanitises the stem and appends
     // `2..n` so two same-named worlds never overwrite each other.
     let path = tr_core::save::world_path_in_dir(worlds_dir, name);
-    // a01-s64-1: `World.starter_npcs` is the save-side town roster every
-    // new-world save reads (`npcs: world.starter_npcs.clone()` below,
-    // `app/mod.rs:8827`, `app/worldgen_job.rs:303`). The generation pass fills
-    // only the netID ledger (`world.gen_npcs`), so decode it here before the
-    // write — a freshly created world then persists its starter NPC and the
-    // load restores it from the file's roster instead of re-running the
-    // ledger path.
-    world.starter_npcs = starter_npc_records(&world.gen_npcs);
+    // a01-s64-1: the save-side town roster is decoded from the single gen-time
+    // starter ledger (`world.gen_npcs`, vanilla netIDs) right here at the save
+    // boundary — `app/mod.rs` and `app/worldgen_job.rs` do the same decode. A
+    // freshly created world then persists its starter NPC and the load restores
+    // it from the file's roster instead of re-running the ledger path.
+    let starter_npcs = starter_npc_records(&world.gen_npcs);
     // `SaveChests`'s v7 section carries the gen-time loot (S1-A-4) — a load
     // reads it as the store, nothing re-rolls.
     let side = tr_core::save::WorldSide {
         chests: world.chests.clone(),
         // W4-g38 C5: the gen-time starter town NPCs ride the save's native
         // section (the SpawnStarterNPCs pass).
-        npcs: world.starter_npcs.clone(),
+        npcs: starter_npcs,
         // `WorldGen.SavedOreTiers` (`WorldGen.cs:3283-3297`): the generation
         // rolls (`:11266-11297`) ride the save's flags block
         // (`WorldFile.cs:1315-1317` + `:1388-1391`) - the default `WorldSide`
@@ -3505,7 +3503,7 @@ mod tests {
 
     /// a01-s64-1: the synchronous `create_world_in` tail decodes the gen ledger
     /// (`world.gen_npcs`, vanilla netIDs) into the save-side roster
-    /// (`world.starter_npcs` → `WorldSide.npcs`) exactly as the background
+    /// (`starter_npc_records(&world.gen_npcs)` → `WorldSide.npcs`) exactly as the background
     /// creation path and the load materialisation do: the port kind id, the
     /// top-left position (`NPC.NewNPC`'s bottom-centre anchor shifted), the
     /// homelessness, and the `-1` variation sentinel written as 0.

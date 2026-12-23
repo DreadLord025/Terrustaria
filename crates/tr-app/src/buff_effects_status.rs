@@ -232,13 +232,13 @@ fn apply_shimmering_arm(e: &mut StatusEffects, ctx: &StatusEffectContext) {
     }
 }
 
-/// The Werewolf arm (`Player.cs:11893-11910`): night + Moon Charm + not
+/// The Werewolf arm (`Player.cs:11968-11985`): night + Moon Charm + not
 /// merman grants the stat block, else the buff dies AND the slot rescans
-/// (`DelBuff(j); j--`, `:11907-11908`). The `meleeSpeed` add is 0.051f —
+/// (`DelBuff(j); j--`, `:11982-11983`). The `meleeSpeed` add is 0.051f —
 /// NOT the damage 0.05f of the fed tiers.
 fn apply_werewolf_arm(e: &mut StatusEffects, ctx: &StatusEffectContext) {
     if !ctx.day_time && ctx.wolf_acc && !ctx.merman {
-        // `:11895-11904`
+        // `:11970-11978`
         e.life_regen += 1;
         e.were_wolf = true;
         e.melee_crit += 2;
@@ -247,24 +247,24 @@ fn apply_werewolf_arm(e: &mut StatusEffects, ctx: &StatusEffectContext) {
         e.stat_defense += 3;
         e.move_speed += 0.05;
     } else {
-        e.delete_buff = true; // `:11907`
-        e.rescan_slot = true; // `:11908`
+        e.delete_buff = true; // `:11982`
+        e.rescan_slot = true; // `:11983`
     }
 }
 
-/// The hunger tiers (`Player.cs:11979-12008`): Hungry (333) and Starving
+/// The hunger tiers (`Player.cs:12054-12083`): Hungry (333) and Starving
 /// (334) subtract the fed-tier stat block — no `moveSpeed` line in either
 /// arm (the C# omits it), and `pickSpeed` ADDS (mines slower).
 fn apply_hunger_arm(e: &mut StatusEffects, starving: bool) {
     let (def, crit, dmg, kb, pick) = if starving {
-        (4, 4, 0.1, 1.0, 0.15) // `:11994-12008`
+        (4, 4, 0.1, 1.0, 0.15) // `:12069-12083`
     } else {
-        (2, 2, 0.05, 0.5, 0.05) // `:11979-11993`
+        (2, 2, 0.05, 0.5, 0.05) // `:12054-12068`
     };
     if starving {
-        e.starving = true; // `:11996`
+        e.starving = true; // `:12071`
     } else {
-        e.hungry = true; // `:11981`
+        e.hungry = true; // `:12056`
     }
     e.stat_defense -= def;
     e.melee_crit -= crit;
@@ -279,7 +279,7 @@ fn apply_hunger_arm(e: &mut StatusEffects, starving: bool) {
     e.pick_speed += pick;
 }
 
-/// One arm of the block (`Player.cs:11406-12012`). Returns `true` when the
+/// One arm of the block (`Player.cs:11481-12087`). Returns `true` when the
 /// id is handled (the caller's `else if` chain stops), `false` for ids
 /// outside this wave's range — the dispatch hook the merge-step wiring
 /// calls per active slot, in slot order. `buff_time` is unused: no arm in
@@ -297,39 +297,41 @@ pub fn apply_status_effect_arm(
         return true;
     }
     match buff_type {
-        60 => apply_crystal_leaf_arm(e, ctx), // `:11658-11678`
-        80 => e.blackout = true,              // `:11727-11730`
-        320 => e.dripping_sparkle_slime = true, // `:11756-11759`
-        353 => apply_shimmering_arm(e, ctx),  // `:11784-11825`
+        60 => apply_crystal_leaf_arm(e, ctx), // `:11733-11753`
+        80 => e.blackout = true,              // `:11802-11805`
+        320 => e.dripping_sparkle_slime = true, // `:11831-11834`
+        353 => apply_shimmering_arm(e, ctx),  // `:11859-11900`
         163 => {
-            // Obstructed (`:11826-11830`) — the C# sets BOTH fields.
+            // Obstructed (`:11901-11905`) — the C# sets BOTH fields.
             e.headcovered = true;
             e.bleed = true;
         }
-        164 => e.vortex_debuff = true,     // `:11831-11834`
-        194 => e.wind_pushed = true,       // `:11835-11838`
-        195 => e.withered_armor = true,    // `:11839-11842`
-        196 => e.withered_weapon = true,   // `:11847-11850`
-        197 => e.slow_ogre_spit = true,    // `:11851-11854`
-        198 => e.parry_damage_buff = true, // `:11855-11858`
-        145 => e.moon_leech = true,        // `:11859-11862`
-        43 => e.defended_by_paladin = true, // `:11882-11885`
-        28 => apply_werewolf_arm(e, ctx),  // `:11893-11910`
-        333 => apply_hunger_arm(e, false), // `:11979-11993`
-        334 => apply_hunger_arm(e, true),  // `:11994-12008`
-        336 => e.hearty_meal = true,       // `:12009-12012`
+        164 => e.vortex_debuff = true,     // `:11906-11909`
+        194 => e.wind_pushed = true,       // `:11910-11913`
+        195 => e.withered_armor = true,    // `:11914-11917`
+        196 => e.withered_weapon = true,   // `:11922-11925`
+        197 => e.slow_ogre_spit = true,    // `:11926-11929`
+        198 => e.parry_damage_buff = true, // `:11930-11933`
+        145 => e.moon_leech = true,        // `:11934-11937`
+        43 => e.defended_by_paladin = true, // `:11957-11960`
+        28 => apply_werewolf_arm(e, ctx),  // `:11968-11985`
+        333 => apply_hunger_arm(e, false), // `:12054-12068`
+        334 => apply_hunger_arm(e, true),  // `:12069-12083`
+        336 => e.hearty_meal = true,       // `:12084-12087`
         _ => return false,
     }
     true
 }
 
 /// The slot-ordered driver — the block's slice of the C# `for j` loop
-/// (`Player.cs:9865-12069`). Per slot: skip empty/expired (`Player.cs:9942`,
-/// the pre-decrement guard `buffType[j] <= 0 || buffTime[j] <= 0`), run the
-/// arm; on a delete, `DelBuff(j)` compacts the bar and the loop either
-/// rescans the slot (Werewolf's `j--`, `:11908`) or advances (Shimmering's
-/// `continue`). The timer head's decrement is NOT here — `buffs.rs::
-/// update_buffs_tick` owns it (`:9871-9874`), exactly like the live scan.
+/// (`Player.cs:9940-12087`), fed POST-tick slots (`buffs::update_buffs_tick`
+/// owns the `:9946-9949` decrement and marks a slot that was already dead
+/// at loop entry `-1`). The C# `buffTime[j] <= 0` skip (`:9942-9945`) runs
+/// BEFORE that decrement, so a buff that reached 0 THIS tick still runs its
+/// arm: skip only empty slots and `buff_time < 0`, and treat `buff_time ==
+/// 0` as the 1 -> 0 expiry tick. Per slot: run the arm; on a delete,
+/// `DelBuff(j)` compacts the bar and the loop either rescans the slot
+/// (Werewolf's `j--`, `:11982-11983`) or advances (Shimmering's `continue`).
 /// Returns the per-slot accumulators in visit order (the wiring step
 /// folds them onto the live fields; the tests read them directly).
 pub fn run_status_buff_chain(
@@ -340,13 +342,13 @@ pub fn run_status_buff_chain(
     let mut j = 0usize;
     while j < MAX_BUFFS {
         // `Player.cs:9942-9945` — `if (buffType[j] <= 0 || buffTime[j] <= 0)
-        // continue;` (checked BEFORE the `:9946-9949` decrement): a slot
-        // already at timer 0 (e.g. left by the purge's no-rescan sweep) is
-        // skipped, not armed. The live wiring twins (`player.rs` / 
-        // `buff_frame_wiring.rs`) use `< 0`; `buffs::update_buffs_tick` marks
-        // an already-dead slot -1, so `time == 0` there is exactly the 1 -> 0
-        // expiry tick and the mismatch is resolved (c4467-c4476).
-        if slots.buff_type[j] <= 0 || slots.buff_time[j] <= 0 {
+        // continue;` runs BEFORE the `:9946-9949` decrement, so a buff that
+        // reached 0 THIS tick still runs its arm (the purge is at the end of
+        // the tick). This driver is fed POST-tick slots: `buffs::
+        // update_buffs_tick` marked an already-dead slot `-1`, so `time == 0`
+        // here is exactly the 1 -> 0 expiry tick — skip only `< 0`, the same
+        // guard as the live wiring (`buff_frame_wiring.rs` / `player.rs`).
+        if slots.buff_type[j] <= 0 || slots.buff_time[j] < 0 {
             j += 1;
             continue;
         }
@@ -741,27 +743,39 @@ mod tests {
         assert_eq!(spawned, vec![319, 236, 226]);
     }
 
-    /// `Player.cs:9942-9945` — `if (buffType[j] <= 0 || buffTime[j] <= 0)
-    /// continue;` runs BEFORE the `:9946-9949` decrement: a slot already at
-    /// timer 0 (e.g. left behind by the purge's no-rescan sweep) must NOT
-    /// run its arm (no pet pin / flag / spawn), unlike a live slot.
+    /// `Player.cs:9942-9949` — the `buffTime[j] <= 0` skip runs BEFORE the
+    /// decrement, so a 1 -> 0 expiry tick still runs its arm. This driver is
+    /// fed post-tick slots: `buffs::update_buffs_tick` decrements 1 -> 0 and
+    /// marks a slot already dead at loop entry `-1`. So `time == 0` is the
+    /// expiry tick that MUST arm (pet pin / flag / spawn), and only `< 0` is
+    /// skipped.
     #[test]
-    fn s1_e_7e_zero_timer_slot_is_skipped_like_csharp() {
+    fn s1_e_7e_expiry_tick_arms_and_dead_slot_is_skipped_like_csharp() {
         let owned = vec![0i32; 1000];
         let c = ctx(&owned, &NO_SOLID);
         let mut slots = BuffSlots::default();
-        slots.buff_type[0] = 84; // blackCat pet arm would pin 18000 + spawn
-        slots.buff_time[0] = 0;
-        slots.buff_type[1] = 80;
-        slots.buff_time[1] = 300;
+        slots.buff_type[0] = 84; // pre-tick 1 -> post-tick 0: expiry tick
+        slots.buff_time[0] = 1;
+        slots.buff_type[1] = 80; // already dead at loop entry -> marked -1
+        slots.buff_time[1] = 0;
+        slots.buff_type[2] = 80;
+        slots.buff_time[2] = 300;
+        slots.update_buffs_tick();
+        assert_eq!(slots.buff_time[0], 0, "1 -> 0 is the expiry tick");
+        assert_eq!(slots.buff_time[1], -1, "pre-dead slot marked -1");
+        assert_eq!(slots.buff_time[2], 299);
         let out = run_status_buff_chain(&mut slots, &c);
-        assert_eq!(out.len(), 1, "only the live slot runs");
-        assert!(out[0].blackout);
-        assert!(out[0].pet_flags.is_empty());
-        assert!(out[0].pet_spawns.is_empty());
-        assert_eq!(slots.buff_type[0], 84, "the zero slot is skipped, not deleted");
-        assert_eq!(slots.buff_time[0], 0, "the arm did not pin 18000");
-        assert_eq!(slots.buff_type[1], 80);
-        assert_eq!(slots.buff_time[1], 300);
+        assert_eq!(out.len(), 2, "the expiry tick and the live slot run");
+        assert_eq!(out[0].pet_flags, vec!["blackCat"]);
+        assert_eq!(out[0].pet_spawns, vec![319]);
+        assert_eq!(out[0].buff_time_set, Some(18000));
+        assert_eq!(slots.buff_time[0], 18000, "the expiry-tick arm pinned 18000");
+        assert!(out[1].blackout);
+        assert!(out[1].pet_flags.is_empty());
+        assert!(out[1].pet_spawns.is_empty());
+        assert_eq!(slots.buff_type[1], 80, "the dead slot is skipped, not deleted");
+        assert_eq!(slots.buff_time[1], -1, "the dead slot did not arm");
+        assert_eq!(slots.buff_type[2], 80);
+        assert_eq!(slots.buff_time[2], 299);
     }
 }

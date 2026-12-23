@@ -10,14 +10,17 @@
 //!
 //! `Actions.PlaceWall` (`Actions.cs:536-547`) runs `WorldGen.SquareWallFrame`
 //! on the written cell and its four neighbours (`:81707-81718`), each a 3×3
-//! `framing::reframe_walls_area` with the centre reset roll — the
-//! `desert_entrances.rs::place_wall_action` precedent. The reset roll rides
-//! `world.frame_rng`, the port's `genRand` stand-in (the two-stream split,
-//! `temple.rs`'s `:2580` note), not the pass's xorshift `Rng`.
+//! `framing::reframe_walls_area_with_rng` with the centre reset roll — the
+//! `desert_entrances.rs::place_wall_action` precedent. Inside a worldgen pass
+//! `WorldGen.genRand` is `Main.rand` (the pass stream, `WorldGenerator.cs:499`),
+//! so the reset rolls ride the pass `Rng` and advance the same stream as the
+//! point/wall draws.
 //!
 //! Deviations: the preceding `FragileIceOverIceBiomeWater` pass leaves
 //! `Main.tileSolid[226] = false` / `[162] = false` set until `:17090-17091`,
-//! so this pass's solidity window reads those two kinds as non-solid
+//! and SmoothWorld leaves 190/192/481-483 non-solid (`:16707-16709`), 484
+//! (`:16303`) and 659 (`:11511`) too, so this pass's solidity window reads
+//! those kinds as non-solid
 //! (a local predicate, the `cave_walls.rs:8-12` precedent — the port's
 //! generated `TILE_SOLID` has both bits set). `ShapeData`'s `HashSet<Point16>`
 //! iteration order (`ShapeData.cs:65-68` → `ModShapes.OuterOutline`'s
@@ -70,8 +73,15 @@ impl ShapeData {
 /// The pass-local solidity window: `WorldGen.cs:16796-16797` leaves
 /// `Main.tileSolid[226] = false` / `Main.tileSolid[162] = false` in place
 /// from the preceding pass until the `:17090-17091` restore, so the
-/// lihzahrd brick (226) and the breakable ice (162) read non-solid here
-/// (the `cave_walls.rs::solid_cave_walls` precedent for the same trick).
+/// lihzahrd brick (226) and the breakable ice (162) read non-solid here;
+/// SmoothWorld leaves `Main.tileSolid[190]`/`[192] = false` and
+/// `SetCrackedBrickSolidity(false)` (481-483) at `:16707-16709`, SettleLiquids
+/// leaves `Main.tileSolid[484] = false` (`:16303`) and Reset cleared
+/// `Main.tileSolid[659] = false` (`:11511`) — none restored before this pass
+/// ends (`:16860`). 190/192/484/659 ride the live `World::tile_solid_*`
+/// slots, 481-483 the static cracked-brick set (the
+/// `cave_walls.rs::solid_cave_walls` / `dungeon_features::solid_kind`
+/// precedent for the same trick).
 fn solid_or_sloped(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| {
         t.active()
@@ -79,6 +89,8 @@ fn solid_or_sloped(world: &World, x: i32, y: i32) -> bool {
             && t.kind != 226
             && !(t.kind == 190 && !world.tile_solid_190)
             && !(t.kind == 192 && !world.tile_solid_192)
+            && !matches!(t.kind, 481..=483)
+            && !(t.kind == 484 && !world.tile_solid_484)
             && !(t.kind == 659 && !world.tile_solid_659)
             && crate::tiledata::TILE_SOLID.has(t.kind)
             && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
@@ -86,13 +98,13 @@ fn solid_or_sloped(world: &World, x: i32, y: i32) -> bool {
     })
 }
 
-/// `Modifiers.IsNotSolid` (`Modifiers.cs:573-583`): the cell passes when it
+/// `Modifiers.IsNotSolid` (`Modifiers.cs:565-572`): the cell passes when it
 /// is inactive or not solid-or-sloped.
 fn is_not_solid(world: &World, x: i32, y: i32) -> bool {
     !world.tile(x, y).is_some_and(|t| t.active()) || !solid_or_sloped(world, x, y)
 }
 
-/// `Modifiers.IsTouching`'s `DIRECTIONS` (`Modifiers.cs:315-319`) — the
+/// `Modifiers.IsTouching`'s `DIRECTIONS` (`Modifiers.cs:285-289`) — the
 /// 8-neighbour order the scan walks (up, right, left, down, then the four
 /// diagonals).
 const TOUCH_DIRS: [(i32, i32); 8] = [
@@ -107,7 +119,7 @@ const TOUCH_DIRS: [(i32, i32); 8] = [
 ];
 
 /// `Modifiers.IsTouching(useDiagonals: true, tileIds)`
-/// (`Modifiers.cs:278-321`): any ACTIVE neighbour whose type is in the list
+/// (`Modifiers.cs:283-320`): any ACTIVE neighbour whose type is in the list
 /// passes; the first match short-circuits.
 fn is_touching(world: &World, x: i32, y: i32, ids: &[u16]) -> bool {
     for (dx, dy) in TOUCH_DIRS {
@@ -196,7 +208,7 @@ fn flood_fill(
     (queue.is_empty(), found_invalid)
 }
 
-/// `ModShapes.OuterOutline`'s `POINT_OFFSETS` (`ModShapes.cs:65-69`) — a
+/// `ModShapes.OuterOutline`'s `POINT_OFFSETS` (`ModShapes.cs:30-34`) — a
 /// DIFFERENT order from IsTouching's (right, left, down, up, then the
 /// diagonals).
 const OUTLINE_OFFSETS: [(i32, i32); 8] = [
@@ -211,16 +223,17 @@ const OUTLINE_OFFSETS: [(i32, i32); 8] = [
 ];
 
 /// `Actions.SkipWalls(87, 86, 244) → Actions.PlaceWall(num4)`
-/// (`Modifiers.cs:471-491`, `Actions.cs:524-549`): the lihzahrd-unsafe /
+/// (`Modifiers.cs:461-481`, `Actions.cs:524-549`): the lihzahrd-unsafe /
 /// hive-unsafe / living-wood-unsafe walls are skipped; every other cell
 /// takes the wall unconditionally, then `WorldGen.SquareWallFrame` runs for
 /// the cell and its four neighbours (`:538-546`, the default
-/// `neighbors: true`) — five 3×3 `framing::reframe_walls_area` calls with
-/// the centre reset roll, in the C# call order (the
-/// `desert_entrances.rs::place_wall_action` precedent). The roll rides
-/// `world.frame_rng` (the port's `genRand` stand-in). Out-of-bounds writes
-/// fold away (the C# `Main.tile` array carries the border padding).
-fn place_wall_skip(world: &mut World, x: i32, y: i32, wall: u16) {
+/// `neighbors: true`) — five 3×3 `framing::reframe_walls_area_with_rng` calls
+/// with the centre reset roll, in the C# call order (the
+/// `desert_entrances.rs::place_wall_action` precedent). The roll rides the
+/// pass `Rng` (`genRand == Main.rand`, `WorldGenerator.cs:499`).
+/// Out-of-bounds writes fold away (the C# `Main.tile` array carries the
+/// border padding).
+fn place_wall_skip(world: &mut World, rng: &mut Rng, x: i32, y: i32, wall: u16) {
     {
         let Some(t) = world.tile_mut(x, y) else {
             return;
@@ -230,26 +243,32 @@ fn place_wall_skip(world: &mut World, x: i32, y: i32, wall: u16) {
         }
         t.wall = wall;
     }
-    crate::framing::reframe_walls_area(world, x, y, 1, true);
-    crate::framing::reframe_walls_area(world, x + 1, y, 1, true);
-    crate::framing::reframe_walls_area(world, x - 1, y, 1, true);
-    crate::framing::reframe_walls_area(world, x, y - 1, 1, true);
-    crate::framing::reframe_walls_area(world, x, y + 1, 1, true);
+    crate::framing::reframe_walls_area_with_rng(world, x, y, 1, true, &mut rng.0);
+    crate::framing::reframe_walls_area_with_rng(world, x + 1, y, 1, true, &mut rng.0);
+    crate::framing::reframe_walls_area_with_rng(world, x - 1, y, 1, true, &mut rng.0);
+    crate::framing::reframe_walls_area_with_rng(world, x, y - 1, 1, true, &mut rng.0);
+    crate::framing::reframe_walls_area_with_rng(world, x, y + 1, 1, true, &mut rng.0);
 }
 
 /// `WorldUtils.Gen(point, ModShapes.OuterOutline(shapeData, useDiagonals:
-/// true, useInterior: true), …)` (`WorldGen.cs:16848`, `ModShapes.cs:43-61`):
+/// true, useInterior: true), …)` (`WorldGen.cs:16848`, `ModShapes.cs:47-65`):
 /// every recorded cell (the interior arm) plus its 8-neighbour ring cells
 /// that are NOT in the set, in discovery order. The origin is the FLOOR
 /// cell `(x, y)` while the data was recorded relative to `(x, y - 1)` — the
 /// whole outline lands one row lower, verbatim.
-fn outer_outline_place(world: &mut World, origin: (i32, i32), shape: &ShapeData, wall: u16) {
+fn outer_outline_place(
+    world: &mut World,
+    rng: &mut Rng,
+    origin: (i32, i32),
+    shape: &ShapeData,
+    wall: u16,
+) {
     let (ox, oy) = origin;
     for &(dx, dy) in &shape.points {
-        place_wall_skip(world, ox + dx, oy + dy, wall);
+        place_wall_skip(world, rng, ox + dx, oy + dy, wall);
         for (px, py) in OUTLINE_OFFSETS {
             if !shape.contains(dx + px, dy + py) {
-                place_wall_skip(world, ox + dx + px, oy + dy + py, wall);
+                place_wall_skip(world, rng, ox + dx + px, oy + dy + py, wall);
             }
         }
     }
@@ -280,8 +299,9 @@ fn distance(a: (f64, f64), b: (f64, f64)) -> f64 {
 /// (`ShapeFloodFill(1000)`), and places the outline only when the pocket is
 /// >50 cells, fully drained and touches no invalid tile (`:16846`). The
 /// skyblock gate (`denyAllGeneration`, `:16804`/`:3084`) lives in the step
-/// adapter. Sub-vanilla size guard: the point bands must be non-empty
-/// (the mining-explosives convention — the C# `Next` throws otherwise).
+/// adapter. Sub-vanilla size guard: the C# `Next(min, max)` throws only when
+/// `min > max` (`UnifiedRandom.cs:122-125`); a collapsed band (`min == max`,
+/// width == 4) is legal and still consumes a `Sample` (`cave_walls.rs:321-324`).
 pub(crate) fn pass_wall_variety(
     world: &mut World,
     world_surface: f64,
@@ -292,7 +312,7 @@ pub(crate) fn pass_wall_variety(
     rng: &mut Rng,
 ) {
     let top = world_surface as i32;
-    if world.width <= 4 || world.height - 190 < top {
+    if world.width < 4 || world.height - 190 < top {
         return;
     }
     // `:16807-16811` — the placement count and the failure budget.
@@ -356,7 +376,7 @@ pub(crate) fn pass_wall_variety(
             let (complete, found_invalid) = flood_fill(world, (x, y - 1), 1000, jungle, &mut shape);
             // `:16846-16854` — the >50-cell, drained, clean-pocket gate.
             if shape.count() > 50 && complete && !found_invalid {
-                outer_outline_place(world, (x, y), &shape, wall);
+                outer_outline_place(world, rng, (x, y), &shape, wall);
                 num -= 1;
             } else {
                 num3 -= 1;
@@ -453,7 +473,7 @@ mod tests {
         // A lihzahrd-unsafe wall (87) inside the pocket survives.
         let guard = world.index(14, 66);
         world.tiles[guard].wall = 87;
-        outer_outline_place(&mut world, (12, 71), &shape, 197);
+        outer_outline_place(&mut world, &mut Rng(42), (12, 71), &shape, 197);
         assert_eq!(world.tiles[guard].wall, 87, "SkipWalls keeps the 87");
         // The data was recorded relative to (12, 70); the outline origin is
         // (12, 71) — the pocket's top row 61 lands its wall at row 62.
@@ -477,5 +497,50 @@ mod tests {
             .filter(|t| (204..=207).contains(&t.wall))
             .count();
         assert!(painted > 50, "the 204-207 family lands ({painted})");
+    }
+
+    #[test]
+    fn flood_fill_window_reads_cracked_bricks_and_boulders_non_solid() {
+        let mut world = pocket_world();
+        // Active cracked brick (481) and rolling cactus (484) inside the
+        // first pocket: both read non-solid in C# during the pass
+        // (`WorldGen.cs:16709` SetCrackedBrickSolidity(false), `:16303`
+        // tileSolid[484] = false), so the flood drains all 120 cells.
+        world.tile_solid_484 = false;
+        let i = world.index(12, 65);
+        world.tiles[i].kind = 481;
+        world.tiles[i].flags |= FLAG_ACTIVE;
+        let j = world.index(14, 65);
+        world.tiles[j].kind = 484;
+        world.tiles[j].flags |= FLAG_ACTIVE;
+        let mut shape = ShapeData::default();
+        let (complete, invalid) = flood_fill(&world, (12, 70), 1000, false, &mut shape);
+        assert!(complete && !invalid, "the pocket drains through 481/484");
+        assert_eq!(shape.count(), 120, "every pocket cell is visited");
+    }
+
+    #[test]
+    fn wall_variety_width_four_runs_the_pass() {
+        // width == 4 is legal: the C# X band is Next(2, 4 - 2) = Next(2, 2),
+        // which consumes a Sample and returns 2 (`UnifiedRandom.cs:121-131`).
+        let mut world = World::new("w4".into(), 4, 4500);
+        let mut rng = Rng(0x5EED);
+        pass_wall_variety(&mut world, 20.0, 4400.0, 4450, (0.0, 0.0), false, &mut rng);
+        assert_ne!(rng.0, Rng(0x5EED).0, "width == 4 enters the pass and draws");
+        let mut narrow = World::new("w3".into(), 3, 4500);
+        let mut rng3 = Rng(0x5EED);
+        pass_wall_variety(&mut narrow, 20.0, 4400.0, 4450, (0.0, 0.0), false, &mut rng3);
+        assert_eq!(rng3.0, Rng(0x5EED).0, "width < 4 would throw (Next(2, 1))");
+    }
+
+    #[test]
+    fn wall_variety_framing_rolls_ride_the_pass_rng() {
+        let mut world = pocket_world();
+        let frame_before = world.frame_rng.clone();
+        pass_wall_variety(&mut world, 20.0, 200.0, 250, (0.0, 0.0), false, &mut Rng(42));
+        assert_eq!(
+            world.frame_rng, frame_before,
+            "SquareWallFrame reset rolls consume the pass Rng, not frame_rng"
+        );
     }
 }

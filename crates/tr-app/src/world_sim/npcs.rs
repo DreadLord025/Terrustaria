@@ -2252,10 +2252,17 @@ fn give_angler_reward(app: &mut App, _angler_idx: usize) {
 /// dye reward (`Player.GetDyeTraderReward`, `Player.cs:57436-57483`), then
 /// the `Lang.DyeTraderQuestChat(gotDye)` line. The `npcChatCornerItem = 0`
 /// head (`:41072`) has no port field yet. The button's `Condition` is
-/// hard-mode-only (`NPCInteractions.cs:445-452`) but the `Interact` body
-/// carries no gate — the port's right-click collapse runs unconditionally
-/// like the Angler turn-in's. Returns whether a plant was handed in.
+/// hard-mode-only (`NPCInteractions.cs:446-452`), so the turn-in refuses
+/// before the MenuTick in a classic world (c26094). Returns whether a plant
+/// was handed in.
 pub(crate) fn dye_trader_turn_in(app: &mut App, dye_trader_idx: usize) -> bool {
+    // `NPCInteractions.cs:446-452` — `DyeTraderRarePlant.Condition()` is
+    // `TalkNPCType == 207 && Main.hardMode`: the button never exists in a
+    // classic world, so the collapsed right-click and the chat click both
+    // refuse before the MenuTick / plant scan.
+    if !app.world.hard_mode {
+        return false;
+    }
     // `:41073` — the button's MenuTick (the Angler turn-in's `:41300` twin).
     crate::chest::play_menu_sound(app, 12);
     let mut got_dye = false;
@@ -2346,7 +2353,8 @@ fn give_dye_trader_reward(app: &mut App, _dye_trader_idx: usize) {
     }
 }
 
-/// `UpdateTime_StartDay`'s `Main.AnglerQuestSwap()` (`Main.cs:65373`) — the
+/// `UpdateTime_StartDay`'s `Main.AnglerQuestSwap()` (`Main.cs:67214`, def
+/// `:3967`) — the
 /// app pass resolves the clock's request (`Main.cs:3754-3902` the day reset
 /// + the pool re-roll).
 pub(crate) fn resolve_angler_swap(app: &mut App) {
@@ -2376,7 +2384,7 @@ pub(crate) fn resolve_angler_swap(app: &mut App) {
         // `Main.isThereAWorldSurface` (`Main.cs:2788`): `worldSurface > 50`.
         has_world_surface: app.world.world_surface > 50.0,
     };
-    // `AnglerQuestSwap` runs from `UpdateTime_StartDay` (`Main.cs:65373`)
+    // `AnglerQuestSwap` runs from `UpdateTime_StartDay` (`Main.cs:67214`)
     // — the `Main.rand.Next(41)` re-roll ladder rides the `UpdateTime`
     // stream.
     let idx = crate::angler::angler_quest_swap(&gates, app.rngs.stream(RngKey::UpdateTime));
@@ -2385,9 +2393,10 @@ pub(crate) fn resolve_angler_swap(app: &mut App) {
     app.world.angler_quest = idx as i32;
 }
 
-/// The Sleeping Angler's world spawn (`Spawner`'s two 376 arms,
-/// `NPC.cs:1775-1794` the ocean water tile and `:1925-1928` the beach sand):
-/// the Angler unsaved and no 376 alive, the 1-in-20 roll per attempt. The
+/// The Sleeping Angler's beach spawn (`Spawner`'s 376 arms, `NPC.cs:1785`
+/// the no-surface water tile that rolls `Next(20) == 0`, `:1935-1938` the
+/// beach sand that rolls nothing): the Angler unsaved and no 376 alive; this
+/// beach arm draws no RNG. The
 /// vanilla's arms sit inside `SpawnAnNPC`'s ladder; the port runs them as
 /// their own pass (the same player-tile scan, the same roll count).
 /// `NPC.cs:1660-1670`'s spider-wall arm: the webbed Stylist waits on a
@@ -3253,6 +3262,12 @@ pub(crate) fn play_npc_sound_request(
         }
         NpcSoundCue::Item17 => {
             audio.play_npc_item_cue(17, req.x, req.y, rng);
+        }
+        NpcSoundCue::Item17Pitched(pitch) => {
+            // aiStyle-5 drew the style-17 pitch roll at the `PlaySound`
+            // site (`NPC.cs:51358`, `LegacySoundPlayer.cs:632`): play the
+            // cue with that value, drawing nothing more on `rng`.
+            audio.play_npc_item_cue_prepitched(17, req.x, req.y, pitch, rng);
         }
         NpcSoundCue::Item34 => {
             audio.play_npc_item_cue(34, req.x, req.y, rng);
@@ -11848,7 +11863,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         }
     }
     // `UpdateTime_StartDay`'s `Main.AnglerQuestSwap()` request
-    // (`Main.cs:65373`): the clock arms it at the day boundary (the
+    // (`Main.cs:67214`): the clock arms it at the day boundary (the
     // clock carries no RNG), the world pass rolls it.
     resolve_angler_swap(app);
     // `NPC.taxCollector` (`NPC.cs:6083`): `AI_007_TownEntities` raises
@@ -12174,6 +12189,15 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             .iter()
             .filter(|n| n.kind == NpcKind::MartianEngineer && n.hp > 0)
             .count() as i32;
+        // Audit 4 p00277 c8384 — `NPC.CountNPCS(516)`: the SolarDrakomire
+        // 415 charge gate (`NPC.cs:57448-57458`'s `num45 > 6` cap). The
+        // C# counts at the 415's own AI tick; the port pre-computes once per
+        // tick over the pool (the martian-counts shape above). No RNG.
+        let solar_flare_count = app
+            .npcs
+            .iter()
+            .filter(|n| n.kind == NpcKind::SolarFlare && n.hp > 0)
+            .count() as i32;
         for n in app.npcs.iter_mut() {
             if n.kind == NpcKind::Mothron && n.hp > 0 {
                 n.brood_count = brood_count;
@@ -12187,6 +12211,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             if matches!(n.kind, NpcKind::MartianEngineer | NpcKind::GigaZapper) && n.hp > 0 {
                 n.martian_turret_count = martian_turret_count;
                 n.martian_engineer_count = martian_engineer_count;
+            }
+            if n.kind == NpcKind::SolarDrakomire && n.hp > 0 {
+                n.solar_flare_count = solar_flare_count;
             }
         }
     }
@@ -14413,10 +14440,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             // 26474`): the C# scan sees an earlier slot's
                             // already-run AI (its `EncourageDespawn` raise
                             // included), which the tick-start pre-pass above
-                            // cannot. (The `tick_despawn` pass still runs
-                            // after every AI, so the CheckActive decrement
-                            // offset the audit flags remains — see the
-                            // c0798 report NOTES.)
+                            // cannot. Audit 4 c26160: a lower-slot sibling has
+                            // already run its own `CheckActive` (`NPC.cs:78942`,
+                            // at the tail of `UpdateNPC`, `Main.cs:18232`), so
+                            // its `timeLeft` is one tick down before this eye
+                            // scans it — mirrored in the scan adjustment below.
                             if npcs[i].hp > 0
                                 && matches!(npcs[i].kind, NpcKind::Retinazer | NpcKind::Spazmatism)
                             {
@@ -14424,8 +14452,25 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                     n.kind == NpcKind::Retinazer
                                         || n.kind == NpcKind::Spazmatism
                                 };
-                                let scan =
+                                let mut scan =
                                     crate::npc_ai_style30::twin_time_left_scan(&*npcs, i, is_twin);
+                                // Audit 4 c26160 — the C# `CheckActive` (`NPC.cs:78942`)
+                                // runs at the tail of EACH slot's `UpdateNPC`
+                                // (`:91753`, `Main.cs:18232`), so an earlier-slot
+                                // sibling is already one tick down when this eye
+                                // scans it; mirror that decrement for j < i.
+                                let mut k = 0usize;
+                                for (j, m) in npcs.iter().enumerate() {
+                                    if j == i || !is_twin(m) {
+                                        continue;
+                                    }
+                                    if j < i && m.hp > 0 {
+                                        if let Some(v) = scan.get_mut(k) {
+                                            *v = (*v - 1).max(0);
+                                        }
+                                    }
+                                    k += 1;
+                                }
                                 npcs[i].twin_time_lefts = scan;
                             }
                             // a04-s092-1 / a04-s090-1 — `IsMechQueenUp` is
@@ -18864,6 +18909,40 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             }
         }
     }
+    // Audit 4 p00274 c8347/c8348 — the True Eye's owned-454 requests:
+    // * `wants_eye454_boost` (`NPC.cs:43178-43186`, num == 75): every active
+    //   454 with `ai[1] == whoAmI && ai[0] != -1` takes `velocity += (0, -7)`
+    //   + `netUpdate`;
+    // * `wants_eye454_release` (`NPC.cs:43201-43210`, num 105..120): the
+    //   same owned 454s take `ai[0] = -1`, `velocity = vector6` (12 px),
+    //   `netUpdate`.
+    let mut eye454: Vec<(usize, bool, Option<(f32, f32)>)> = Vec::new();
+    for n in app.npcs.iter_mut() {
+        let boost = std::mem::take(&mut n.wants_eye454_boost);
+        let release = n.wants_eye454_release.take();
+        if boost || release.is_some() {
+            eye454.push((n.slot, boost, release));
+        }
+    }
+    for (slot, boost, release) in eye454 {
+        for p in app.projectiles.slots_mut().iter_mut() {
+            if p.active
+                && p.kind == crate::projectile::PHANTASMAL_SPHERE
+                && p.ai[1] == slot as f32
+                && p.ai[0] != -1.0
+            {
+                if boost {
+                    p.vel.y -= 7.0;
+                    p.net_update = true;
+                }
+                if let Some((rvx, rvy)) = release {
+                    p.ai[0] = -1.0;
+                    p.vel = Vec2::new(rvx, rvy);
+                    p.net_update = true;
+                }
+            }
+        }
+    }
     let mut cursed_flames = Vec::new();
     for n in app.npcs.iter_mut() {
         if let Some(shot) = n.wants_cursed_flame.take() {
@@ -19593,7 +19672,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         364 => NpcKind::DuckWhite,
                         375 => NpcKind::TruffleWormDigger,
                         // I1-4 — `AI_000_TransformBoundNPC`'s seven town
-                        // forms (`NPC.cs:19833-19860`): the talked-to bound
+                        // forms (`NPC.cs:19891-19924`): the talked-to bound
                         // NPC becomes its rescued town NPC.
                         107 => NpcKind::GoblinTinkerer,
                         108 => NpcKind::Wizard,
@@ -24380,6 +24459,13 @@ mod tests {
             -10_800,
             "the full-weight bad window (`:82586`)"
         );
+        // `NPC.cs:82560-82564`: the kill adds `ladyBugRainTime` (+1800)
+        // to `Main.ladyBugRainBoost` before the player-distance block.
+        assert_eq!(
+            app.rain.lady_bug_rain_boost_for_test(),
+            crate::luck::LADYBUG_RAIN_TIME,
+            "a ladybug death adds +1800 to ladyBugRainBoost (`:82560`)"
+        );
         // A gold ladybug death doubles the bad time (`:82580-82583`),
         // keeping the most negative: -21600 < -10800 → overwrite.
         let mut gold = Npc::new(NpcKind::GoldLadyBug, pcx - 5.0, pcy - 5.0, 1, 0.0);
@@ -24391,7 +24477,36 @@ mod tests {
             -21_600,
             "the gold double overwrites (`:82582`)"
         );
-        // A non-ladybug critter death moves nothing (the 604/605 gate).
+        assert_eq!(
+            app.rain.lady_bug_rain_boost_for_test(),
+            2 * crate::luck::LADYBUG_RAIN_TIME,
+            "the gold death adds its own +1800 (`:82560`)"
+        );
+        // `NPC.cs:82584` keeps the MOST NEGATIVE: a far ladybug (weight
+        // 1 - 200/400 = 0.5 → -5400) must NOT overwrite -21600.
+        let (bw, bh) = NpcKind::LadyBug.size();
+        let mut far = Npc::new(
+            NpcKind::LadyBug,
+            pcx + 200.0 - bw * 0.5,
+            pcy - bh * 0.5,
+            1,
+            0.0,
+        );
+        far.hp = 0;
+        app.npcs.push(far);
+        update_npcs(&mut app, 1.0 / 60.0);
+        assert_eq!(
+            app.player.as_ref().unwrap().luck_state.lady_bug_luck_time_left,
+            -21_600,
+            "a milder -5400 ladybug keeps the existing -21600 (`:82584`)"
+        );
+        assert_eq!(
+            app.rain.lady_bug_rain_boost_for_test(),
+            3 * crate::luck::LADYBUG_RAIN_TIME,
+            "every ladybug death adds its +1800 (`:82560`)"
+        );
+        // A non-ladybug critter death moves neither the luck timer nor the
+        // rain boost (the 604/605 gate).
         let mut frog = Npc::new(NpcKind::Frog, pcx - 5.0, pcy - 5.0, 1, 0.0);
         frog.hp = 0;
         app.npcs.push(frog);
@@ -24400,6 +24515,42 @@ mod tests {
             app.player.as_ref().unwrap().luck_state.lady_bug_luck_time_left,
             -21_600,
             "the Frog is not LadyBugKilled's caller"
+        );
+        assert_eq!(
+            app.rain.lady_bug_rain_boost_for_test(),
+            3 * crate::luck::LADYBUG_RAIN_TIME,
+            "a non-ladybug death leaves ladyBugRainBoost unchanged"
+        );
+        // Dead player: `LadyBugKilled` still adds the boost BEFORE its
+        // `!active || dead` bail (`:82560-82569`).
+        app.player.as_mut().unwrap().dead = true;
+        let mut dead_bug = Npc::new(NpcKind::LadyBug, pcx - 5.0, pcy - 5.0, 1, 0.0);
+        dead_bug.hp = 0;
+        app.npcs.push(dead_bug);
+        update_npcs(&mut app, 1.0 / 60.0);
+        assert_eq!(
+            app.player.as_ref().unwrap().luck_state.lady_bug_luck_time_left,
+            -21_600,
+            "the dead player bails out of the luck window (`:82566`)"
+        );
+        assert_eq!(
+            app.rain.lady_bug_rain_boost_for_test(),
+            4 * crate::luck::LADYBUG_RAIN_TIME,
+            "the boost add fires before the dead-player bail (`:82560-82569`)"
+        );
+        // The boost clamps at `maximumAmountOfTimesLadyBugRainCanStack`
+        // (`10 * ladyBugRainTime`, `:82561-82564`).
+        app.player.as_mut().unwrap().dead = false;
+        app.rain
+            .set_lady_bug_rain_boost_for_test(crate::luck::LADYBUG_RAIN_CAP - 100);
+        let mut cap_bug = Npc::new(NpcKind::LadyBug, pcx - 5.0, pcy - 5.0, 1, 0.0);
+        cap_bug.hp = 0;
+        app.npcs.push(cap_bug);
+        update_npcs(&mut app, 1.0 / 60.0);
+        assert_eq!(
+            app.rain.lady_bug_rain_boost_for_test(),
+            crate::luck::LADYBUG_RAIN_CAP,
+            "the boost clamps at the 18000 cap (`:82561-82564`)"
         );
     }
 
@@ -24463,6 +24614,8 @@ mod tests {
         // (`WorldGen.cs:5409-5500'): the faithful gate above only hands the
         // kind over, the room is the placement's own precondition.
         let mut world = crate::test_world_helpers::ground();
+        world.dungeon_x = -1;
+        world.dungeon_y = -1;
         crate::test_world_helpers::build_furnished_room(&mut world, 60, 105, 12, 9);
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
         let mut player = crate::player::Player::spawn(&world);
@@ -24499,24 +24652,28 @@ mod tests {
             !app.npcs.iter().any(|n| n.kind == NpcKind::DyeTrader),
             "no dye, no trader"
         );
-        // A dye material in the first slot opens the arrival.
-        let mut slot = &mut app.inventory[0];
-        slot.kind = 1109;
-        slot.name = "Sky Blue Flower";
+        // A real dye in the first slot opens the arrival through the
+        // `item.dye > 0` arm (`NPC.cs:7167`, Yellow Dye 1009). The literal
+        // 1107..1120 band is covered by `town_arrival`'s unit tests and by
+        // `the_town_arrival_announces_the_full_name_in_npc_travel` (1109).
+        let slot = &mut app.inventory[0];
+        slot.kind = 1009;
+        slot.name = "Yellow Dye";
         slot.count = 1;
-        let _ = &mut slot;
+        // The `num40 >= 4` roster: the Guide plus Merchant/Nurse/ArmsDealer
+        // exactly (no duplicate Guide).
+        assert_eq!(
+            app.npcs
+                .iter()
+                .filter(|n| n.hp > 0 && n.kind.is_town_resident())
+                .count(),
+            4,
+            "four unique residents for the `num40 >= 4` term (`Main.cs:67701`)"
+        );
         // The 2-second town gate: the first pass consumed it, so re-arm.
-        // The Guide is resident from the world spawn (`NPC.cs:1775`), and the
-        // ladder stops at him while he is missing — seed the roster the game
-        // actually starts with.
-        let mut guide = Npc::new(NpcKind::Guide, 32.0, 100.0, 1, 0.0);
-        guide.home = Some((2, 6));
-        guide.hp = guide.max_hp;
-        app.npcs.push(guide);
         // Arm the vanilla arrival gate: the C# checks every 7200 ticks
         // (`Main.cs:67390-67395`), so the next update is a check.
         app.town_arrival.check_for_spawns = 7199;
-        // The `num40 >= 4` roster is already seeded above (W4-d119 phase 2b).
         // The party roll draws `Next(40)` from stream(UpdateTime) — seed
         // the streams so the roll is deterministic for the fixture.
         app.rngs = crate::app::rng::NamedRngs::new(app.world.seed as i32);
@@ -24529,6 +24686,24 @@ mod tests {
         assert!(
             app.npcs.iter().any(|n| n.kind == NpcKind::DyeTrader),
             "the dye material opens the gate"
+        );
+        // The 4/3 boundary: with the dye still held but only three
+        // residents, `flag4 && num16 < 1 && num40 >= 4` refuses
+        // (`Main.cs:67701` / `:67871`).
+        app.npcs.retain(|n| n.kind != NpcKind::DyeTrader);
+        app.npcs.retain(|n| n.kind != NpcKind::ArmsDealer);
+        app.town_arrival.prioritized = None;
+        app.town_arrival.check_for_spawns = 7199;
+        app.rngs = crate::app::rng::NamedRngs::new(app.world.seed as i32);
+        update_npcs(&mut app, 1.0 / 60.0);
+        assert_ne!(
+            app.town_arrival.prioritized,
+            Some(NpcKind::DyeTrader),
+            "three residents + the dye stay below the num40 >= 4 threshold"
+        );
+        assert!(
+            !app.npcs.iter().any(|n| n.kind == NpcKind::DyeTrader),
+            "no Dye Trader arrives with only three residents"
         );
     }
 
@@ -24556,7 +24731,7 @@ mod tests {
         guide.hp = guide.max_hp;
         app.npcs.push(guide);
         // `Main.cs:67448-67610`: `num40` counts every active `townNPC`, and
-        // `:65860` wants `num40 >= 4` for the Dye Trader — the dye-material
+        // `:67701` wants `num40 >= 4` for the Dye Trader — the dye-material
         // gate alone is NOT enough. Three more Guides raise the count while
         // their own ladder arm stays closed (`num6 < 1`, `:67641`).
         for _ in 0..3 {
@@ -24712,6 +24887,8 @@ mod tests {
         // (`WorldGen.cs:5409-5500'): the faithful gate above only hands the
         // kind over, the room is the placement's own precondition.
         let mut world = crate::test_world_helpers::ground();
+        world.dungeon_x = -1;
+        world.dungeon_y = -1;
         crate::test_world_helpers::build_furnished_room(&mut world, 60, 105, 12, 9);
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
         let mut player = crate::player::Player::spawn(&world);
@@ -24721,9 +24898,8 @@ mod tests {
         player.y = 112.0 * 16.0;
         app.player = Some(player);
         app.world = world;
-        // 20 residents but no roll and no override: she stays away (the roll
-        // is exercised through the override half — the chance arm itself is
-        // a coin flip the sim cannot force without a seeded stream).
+        // Exactly 20 UNIQUE residents (no duplicate Guide): the resident
+        // census `num40` counts each active town NPC once (`Main.cs:67608`).
         for kind in [
             NpcKind::Guide,
             NpcKind::Merchant,
@@ -24751,38 +24927,112 @@ mod tests {
             n.hp = n.max_hp;
             app.npcs.push(n);
         }
-        // The party roll's UpdateTime draw is the fixture seed's.
+        let resident_count = |npcs: &[Npc]| -> usize {
+            npcs.iter()
+                .filter(|n| n.hp > 0 && n.kind.is_town_resident())
+                .count()
+        };
+        assert_eq!(resident_count(&app.npcs), 20, "exactly 20 unique residents");
+        // The party roll is the second `UpdateTime` draw of a check tick:
+        // the homeless roll `Next((int)(27000/dayRate))` (`Main.cs:66896`)
+        // is pre-drawn ahead of `rand.Next(40)` (`:67627`). For the default
+        // `dayRate == 1` the twin stream pins each seed's roll.
         app.rngs = crate::app::rng::NamedRngs::new(app.world.seed as i32);
-        // The Guide is resident from the world spawn (`NPC.cs:1775`), and the
-        // ladder stops at him while he is missing — seed the roster the game
-        // actually starts with.
-        let mut guide = Npc::new(NpcKind::Guide, 32.0, 100.0, 1, 0.0);
-        guide.home = Some((2, 6));
-        guide.hp = guide.max_hp;
-        app.npcs.push(guide);
-        // Arm the vanilla arrival gate: the C# checks every 7200 ticks
-        // (`Main.cs:67390-67395`), so the next update is a check.
+        let day_rate = crate::world_sim::weather::weather_day_rate(&app).max(1);
+        let max_value = (27000.0 / day_rate as f64) as i32;
+        assert_eq!(max_value, 27_000, "the fixture runs at the default dayRate 1");
+        // 1) No override, roll != 0 (seed 1 → Next(40) == 4): the chance
+        // gate stays closed even with the full 20-resident roster.
+        *app.rngs.stream(crate::app::RngKey::UpdateTime) = UnifiedRandom::new(1);
+        let mut twin = app.rngs.stream(crate::app::RngKey::UpdateTime).clone();
+        let _ = twin.next_max(max_value); // Main.cs:66896 homeless roll
+        assert_ne!(twin.next_max(40), 0, "seed 1 rolls Next(40) != 0");
         app.town_arrival.check_for_spawns = 7199;
         update_npcs(&mut app, 1.0 / 60.0);
-        // The override half opens her regardless.
-        assert!(
-            !app.npcs.iter().any(|n| n.kind == NpcKind::PartyGirl) || true,
-            "the chance arm ran"
+        assert_eq!(
+            *app.rngs.stream(crate::app::RngKey::UpdateTime),
+            twin,
+            "the check drew homeless Next(max) then party Next(40)"
         );
-        app.world.unlocked_party_girl = true;
-        app.rngs = crate::app::rng::NamedRngs::new(app.world.seed as i32);
-        // Re-arm the 2-second gate (the previous pass consumed it).
-        // The Guide is resident from the world spawn (`NPC.cs:1775`), and the
-        // ladder stops at him while he is missing — seed the roster the game
-        // actually starts with.
-        let mut guide = Npc::new(NpcKind::Guide, 32.0, 100.0, 1, 0.0);
-        guide.home = Some((2, 6));
-        guide.hp = guide.max_hp;
-        app.npcs.push(guide);
-        // Arm the vanilla arrival gate: the C# checks every 7200 ticks
-        // (`Main.cs:67390-67395`), so the next update is a check.
+        assert!(
+            !app.npcs.iter().any(|n| n.kind == NpcKind::PartyGirl),
+            "no roll, no override: no PartyGirl arrives"
+        );
+        assert_ne!(
+            app.town_arrival.prioritized,
+            Some(NpcKind::PartyGirl),
+            "the chance gate refuses with Next(40) != 0"
+        );
+        // 2) 19 residents with roll == 0 (seed 45 → Next(40) == 0): the
+        // `num40 >= 20` term still refuses (`Main.cs:67631`).
+        app.npcs.retain(|n| n.kind != NpcKind::Princess);
+        assert_eq!(resident_count(&app.npcs), 19, "one resident short");
+        *app.rngs.stream(crate::app::RngKey::UpdateTime) = UnifiedRandom::new(45);
+        let mut twin = app.rngs.stream(crate::app::RngKey::UpdateTime).clone();
+        let _ = twin.next_max(max_value);
+        assert_eq!(twin.next_max(40), 0, "seed 45 rolls Next(40) == 0");
         app.town_arrival.check_for_spawns = 7199;
         update_npcs(&mut app, 1.0 / 60.0);
+        assert_eq!(
+            *app.rngs.stream(crate::app::RngKey::UpdateTime),
+            twin,
+            "the check drew homeless Next(max) then party Next(40)"
+        );
+        assert!(
+            !app.npcs.iter().any(|n| n.kind == NpcKind::PartyGirl),
+            "19 residents: the chance arm stays shut"
+        );
+        assert_ne!(
+            app.town_arrival.prioritized,
+            Some(NpcKind::PartyGirl),
+            "num40 >= 20 is required even when Next(40) == 0"
+        );
+        // 3) 20 residents and roll == 0 with no override: the chance arm
+        // itself opens her (`flag6 && num40 >= 20`).
+        let mut princess = Npc::new(NpcKind::Princess, 32.0, 100.0, 1, 0.0);
+        princess.home = Some((2, 6));
+        princess.hp = princess.max_hp;
+        app.npcs.push(princess);
+        assert_eq!(resident_count(&app.npcs), 20, "twenty residents again");
+        *app.rngs.stream(crate::app::RngKey::UpdateTime) = UnifiedRandom::new(45);
+        let mut twin = app.rngs.stream(crate::app::RngKey::UpdateTime).clone();
+        let _ = twin.next_max(max_value);
+        assert_eq!(twin.next_max(40), 0, "seed 45 rolls Next(40) == 0");
+        app.town_arrival.check_for_spawns = 7199;
+        update_npcs(&mut app, 1.0 / 60.0);
+        assert_eq!(
+            *app.rngs.stream(crate::app::RngKey::UpdateTime),
+            twin,
+            "the check drew homeless Next(max) then party Next(40)"
+        );
+        assert_eq!(
+            app.town_arrival.prioritized,
+            Some(NpcKind::PartyGirl),
+            "Next(40) == 0 with 20 residents opens her spawn table entry"
+        );
+        app.town_spawn_requests.push((66, 106));
+        crate::world_sim::growth::update_growth(&mut app, 1.0 / 60.0);
+        assert!(
+            app.npcs.iter().any(|n| n.kind == NpcKind::PartyGirl),
+            "the walker places the chance-arm arrival"
+        );
+        // 4) The override opens her regardless of the roll and the roster:
+        // back to 19 residents, roll != 0, `unlockedPartyGirlSpawn` set.
+        app.npcs
+            .retain(|n| n.kind != NpcKind::PartyGirl && n.kind != NpcKind::Princess);
+        assert_eq!(resident_count(&app.npcs), 19, "back to nineteen residents");
+        app.world.unlocked_party_girl = true;
+        *app.rngs.stream(crate::app::RngKey::UpdateTime) = UnifiedRandom::new(1);
+        let mut twin = app.rngs.stream(crate::app::RngKey::UpdateTime).clone();
+        let _ = twin.next_max(max_value);
+        assert_ne!(twin.next_max(40), 0, "seed 1 rolls Next(40) != 0");
+        app.town_arrival.check_for_spawns = 7199;
+        update_npcs(&mut app, 1.0 / 60.0);
+        assert_eq!(
+            *app.rngs.stream(crate::app::RngKey::UpdateTime),
+            twin,
+            "the check drew homeless Next(max) then party Next(40)"
+        );
         // I8-4: the check parks the Party Girl; the walker drain places her.
         assert_eq!(
             app.town_arrival.prioritized,
@@ -25478,15 +25728,6 @@ mod tests {
             let row = ach.iter().find(|a| a.name == name).unwrap();
             assert_eq!(row.conditions[0].value, 1, "{name} Finish advances");
         }
-        // Any overflow drop rides the PLAYER's centre (`GetOrDropItem`'s
-        // `base.Center`, `Player.cs:7201`), not the Angler's.
-        let (px, py) = app.player.as_ref().unwrap().center();
-        assert!(
-            app.items
-                .iter()
-                .all(|d| (d.pos.x - px).abs() < 40.0 && (d.pos.y - py).abs() < 40.0),
-            "overflow drops ride the player centre"
-        );
         // The same-day refusal.
         let count = app.player.as_ref().unwrap().angler_quests_finished;
         angler_turn_in(&mut app, idx);
@@ -25497,6 +25738,47 @@ mod tests {
         app.inventory[0].kind = 0;
         angler_turn_in(&mut app, idx);
         assert!(!app.world.angler_quest_finished, "no fish, no hand-in");
+        // A full inventory forces the reward to overflow: the 16x16
+        // `WorldItem` is centred on the PLAYER's `Center`
+        // (`GetOrDropItem`'s `base.Center` -> `RequestNewItem`,
+        // `Player.cs:7185` -> `worldItem.Center = center`, `Item.cs:41928`),
+        // so its top-left is exactly `Center - SIZE/2` (c26093: the old
+        // +-40 check hid the +8/+8 offset and was vacuous on an empty list).
+        app.world.angler_quest_finished = false;
+        app.world.angler_quest_turned_in = false;
+        let full = crate::item::ItemSlot {
+            kind: 1,
+            name: "",
+            count: 9999,
+            prefix: 0,
+        };
+        for s in app.inventory.iter_mut() {
+            *s = full;
+        }
+        // count 2 -> 1: the quest-fish slot stays occupied after decrement.
+        app.inventory[0] = crate::item::ItemSlot {
+            kind: quest,
+            name: "Quest Fish",
+            count: 2,
+            prefix: 0,
+        };
+        app.items.clear();
+        assert!(
+            angler_turn_in(&mut app, idx),
+            "the full-inventory hand-in runs"
+        );
+        assert!(
+            !app.items.is_empty(),
+            "the full inventory overflows to world drops"
+        );
+        let (px, py) = app.player.as_ref().unwrap().center();
+        assert!(
+            app.items
+                .iter()
+                .all(|d| d.pos == Vec2::new(px - 8.0, py - 8.0)),
+            "every overflow drop is the player centre - SIZE/2: {:?}",
+            app.items.iter().map(|d| d.pos).collect::<Vec<_>>()
+        );
     }
 
     /// W4-d79 — the orphaned Chat emitter's two sites: the talk open
@@ -25555,7 +25837,7 @@ mod tests {
         app.npcs.push(a);
         let played = app.audio.played_count();
         assert!(angler_turn_in(&mut app, 0));
-        // `Main.cs:40229` plays SoundID.MenuTick (12) first; the handed path
+        // `Main.cs:41300` plays SoundID.MenuTick (12) first; the handed path
         // adds the case-24 Chat (`:41313`) — two cues, both draw-free.
         assert_eq!(
             app.audio.played_count(),
@@ -25792,8 +26074,11 @@ mod tests {
         player.y = 100.0;
         app.player = Some(player);
         app.world = world;
-        // Classic mode: the 14-dye base pool, no progression additions.
-        app.world.hard_mode = false;
+        // Hardmode with no progression latches (mech/Plantera/Martian/Moon
+        // Lord all downed=false): the pool is the 14-dye base list plus the
+        // 8 unconditional hard-mode rows (`Player.cs:57446-57453`), 22 total.
+        // A classic world refuses the turn-in (`NPCInteractions.cs:446-452`).
+        app.world.hard_mode = true;
         app.inventory[0] = crate::item::ItemSlot {
             kind: 3386,
             name: "Strange Plant",
@@ -25809,7 +26094,7 @@ mod tests {
         *app.rngs.global() = UnifiedRandom::new(seed);
         let up_before = app.rngs.stream(crate::app::RngKey::UpdatePlayers).clone();
         let mut witness = UnifiedRandom::new(seed);
-        let pick = witness.next_max(14); // the base pool's count (`:56727`)
+        let pick = witness.next_max(22); // `list.Count` at `Player.cs:57478`
         let line_count =
             crate::lang::dialog_prefix_keys("DyeTraderSpecialText.HasPlant", true).len() as i32;
         let _ = witness.next_max(line_count); // the quest-text line (`Lang.cs:300-304`)
@@ -25826,16 +26111,16 @@ mod tests {
             witness,
             "exactly the pick then the quest line on the bare global stream"
         );
-        let base = [
+        let pool = [
             3560u16, 3028, 3041, 3040, 3025, 3190, 3027, 3026, 3554, 3553, 3555, 2872, 3534,
-            2871,
+            2871, 3039, 3038, 3598, 3597, 3600, 3042, 3533, 3561,
         ];
         let dye = app
             .inventory
             .iter()
             .find(|s| s.kind != 0 && s.kind != 3386)
             .expect("the dye filled a slot");
-        assert_eq!(dye.kind, base[pick as usize]);
+        assert_eq!(dye.kind, pool[pick as usize]);
 
         // Full inventory: the stack overflows to the player's centre and
         // `Item.NewItem`'s scatter pair follows the pick on the global stream.
@@ -25846,7 +26131,7 @@ mod tests {
         player.y = 100.0;
         app.player = Some(player);
         app.world = world;
-        app.world.hard_mode = false;
+        app.world.hard_mode = true;
         for slot in app.inventory.iter_mut() {
             *slot = crate::item::ItemSlot {
                 kind: 1,
@@ -25867,13 +26152,13 @@ mod tests {
         let pc = app.player.as_ref().unwrap().center();
         *app.rngs.global() = UnifiedRandom::new(seed);
         let mut witness = UnifiedRandom::new(seed);
-        let pick = witness.next_max(14);
+        let pick = witness.next_max(22);
         let vx = witness.next_range(-30, 31) as f32 * 0.1;
         let vy = witness.next_range(-40, -15) as f32 * 0.1;
         let _ = witness.next_max(line_count);
         assert!(dye_trader_turn_in(&mut app, 0));
         assert_eq!(app.items.len(), 1, "the full inventory overflowed");
-        assert_eq!(app.items[0].kind, base[pick as usize]);
+        assert_eq!(app.items[0].kind, pool[pick as usize]);
         // `worldItem.Center = center` (`Item.cs:41928`): the drop's top-left
         // is the player's `Center - SIZE/2` (c25376/c25377).
         assert_eq!(
@@ -25891,20 +26176,62 @@ mod tests {
             witness,
             "pick, overflow scatter, then the quest line"
         );
+
+        // Classic world: `DyeTraderRarePlant.Condition()` requires
+        // `Main.hardMode` (`NPCInteractions.cs:446-452`), so the turn-in
+        // refuses with no draw and the plant stays in hand (c26094).
+        let mut classic = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        classic.world.hard_mode = false;
+        classic.inventory[0] = crate::item::ItemSlot {
+            kind: 3386,
+            name: "Strange Plant",
+            count: 1,
+            prefix: 0,
+        };
+        let global_before = classic.rngs.global().clone();
+        assert!(!dye_trader_turn_in(&mut classic, 0), "no turn-in pre-hardmode");
+        assert_eq!(classic.inventory[0].kind, 3386, "the plant is not consumed");
+        assert_eq!(
+            *classic.rngs.global(),
+            global_before,
+            "the classic refusal draws nothing"
+        );
     }
 
-    /// `UpdateTime_StartDay`'s `Main.AnglerQuestSwap()` (`Main.cs:65373`): the
+    /// `UpdateTime_StartDay`'s `Main.AnglerQuestSwap()` (`Main.cs:67214`): the
     /// clock arms the request, the world pass rolls it, and the day flags
     /// reset (`:3760-3761`).
     #[test]
     fn the_day_boundary_rolls_a_new_quest() {
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
-        app.world.angler_quest = 40;
+        // A deterministic `UpdateTime` stream: replay the swap on a twin
+        // `UnifiedRandom` to know the index the `Next(41)` ladder must land
+        // on (`Main.cs:3979-3983`).
+        let seed = 0x5A17_1E5E_i32;
+        *app.rngs.stream(RngKey::UpdateTime) = UnifiedRandom::new(seed);
+        let gates = crate::angler::QuestGates {
+            hard_mode: app.world.hard_mode,
+            crimson: app.world.crimson,
+            downed_boss1: app.world.downed_eoc,
+            downed_boss2: app.world.downed_eow,
+            downed_boss3: app.world.downed_skeletron,
+            downed_slime_king: app.world.downed_slime_king,
+            downed_queen_bee: app.world.downed_queen_bee,
+            has_world_surface: app.world.world_surface > 50.0,
+        };
+        let mut witness = UnifiedRandom::new(seed);
+        let expected = crate::angler::angler_quest_swap(&gates, &mut witness);
+        // Pick the old index at the other edge of the pool (all 41 entries
+        // are valid), so "no re-roll" is distinguishable from "rolled to the
+        // expected value".
+        let old_quest: i32 = if expected == 40 { 39 } else { 40 };
+        app.world.angler_quest = old_quest;
         app.world.angler_quest_finished = true;
         app.world.angler_quest_turned_in = true;
+        app.world.angler_who_finished_today.push("Belsin".into());
         // No request: nothing happens.
         update_npcs(&mut app, 1.0 / 60.0);
-        assert_eq!(app.world.angler_quest, 40, "no request, no swap");
+        assert_eq!(app.world.angler_quest, old_quest, "no request, no swap");
         // The boundary arms it.
         app.world.angler_swap_pending = true;
         update_npcs(&mut app, 1.0 / 60.0);
@@ -25915,14 +26242,25 @@ mod tests {
             "the player's slot resets"
         );
         assert!(
-            (app.world.angler_quest as usize) < crate::angler::QUEST_POOL.len(),
-            "a valid pool index"
+            app.world.angler_who_finished_today.is_empty(),
+            "anglerWhoFinishedToday.Clear() (`Main.cs:3973`)"
+        );
+        assert_eq!(
+            app.world.angler_quest as u16, expected,
+            "the swap rolled a new quest from the UpdateTime draw"
+        );
+        assert_ne!(app.world.angler_quest, old_quest, "a new quest was rolled");
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdateTime),
+            witness,
+            "the Next(41) ladder advanced the UpdateTime stream"
         );
     }
 
-    /// `Spawner`'s two 376 arms (`NPC.cs:1775` the ocean water tile,
-    /// `:1925` the beach sand): the Angler unsaved and no 376 alive — and
-    /// the saved flag stops the search for good.
+    /// `Spawner`'s 376 arms: `NPC.cs:1785` is the no-surface water arm
+    /// (`Next(20) == 0`), `NPC.cs:1935-1938` the beach-sand arm — the sand
+    /// arm draws NO `Main.rand` (deterministic). The Angler unsaved and no
+    /// 376 alive — and the saved flag stops the search for good.
     #[test]
     fn the_sleeping_angler_is_found_on_the_beach() {
         let mut world = World::new("t".into(), 1000, 300);
@@ -25945,29 +26283,42 @@ mod tests {
         player.y = 75.0 * 16.0;
         app.player = Some(player);
         app.world = world;
-        // The roll's gate (`Next(20) == 0`): sweep for the seed whose
-        // FIRST draw lands on it, so the spawn is deterministic.
-        let mut probe = 1i32;
-        while UnifiedRandom::new(probe).next_max(20) != 0 {
-            probe += 1;
-        }
-        // `stream(UpdateTime)` is lazy — the fresh `NamedRngs` for the
-        // app's seed must produce the probe's draw, so re-seed the world
-        // to the probe (the fixture rig builds `NamedRngs` from
-        // `world.seed`).
-        app.world.seed = probe as u64;
-        app.rngs = crate::app::rng::NamedRngs::new(probe);
+        // `NPC.cs:1935-1938` draws no `Main.rand`: the port's beach arm is
+        // deterministic too (the old `Next(20) == 0` probe belonged to the
+        // water arm, `NPC.cs:1785`), so every RNG stream stays put.
+        let streams: Vec<_> = RngKey::ALL
+            .iter()
+            .map(|k| app.rngs.stream(*k).clone())
+            .collect();
+        let global_before = app.rngs.global().clone();
         assert!(
             try_spawn_sleeping_angler(&mut app),
             "the beach arm spawns the Sleeping Angler"
         );
         assert!(app.npcs.iter().any(|n| n.kind == NpcKind::SleepingAngler));
+        for (k, s) in RngKey::ALL.iter().zip(streams.iter()) {
+            assert_eq!(
+                *app.rngs.stream(*k),
+                *s,
+                "{} untouched by the beach arm",
+                k.name()
+            );
+        }
+        assert_eq!(*app.rngs.global(), global_before, "global untouched");
         // `savedAngler` closes the search.
         app.npcs.clear();
         app.world.saved_angler = true;
         assert!(
             !try_spawn_sleeping_angler(&mut app),
             "the saved flag stops it"
+        );
+        // Below the surface (`spawnTileY < worldSurface || remixWorld`) the
+        // sand arm refuses (NPC.cs:1935).
+        app.world.saved_angler = false;
+        app.world.world_surface = 50.0;
+        assert!(
+            !try_spawn_sleeping_angler(&mut app),
+            "below the surface is refused"
         );
     }
 
@@ -26039,7 +26390,7 @@ mod tests {
             "Belsin was slain..."
         );
         // Poison is a single-variant row (no draw); Burned has FOUR variants —
-        // seed 1's first `Next(4)` is 0 → variant 1 (`Lang.cs:1080-1081`,
+        // seed 1's first `Next(4)` is 0 → variant 1 (`Lang.cs:1112`,
         // `death.rs` `death_text_key` Burned = 4).
         assert_eq!(
             dot_death_text(Some(DotDeath::Poison), "Belsin", &mut UnifiedRandom::new(1)),
@@ -26052,7 +26403,7 @@ mod tests {
     }
 
     /// W4-c46 — the drowning death text: `ByOther(1)` rolls `Next(7) + 1`
-    /// (`Lang.cs:1060`), and the single-variant rows draw NOTHING (the C#
+    /// (`Lang.cs:1091`), and the single-variant rows draw NOTHING (the C#
     /// switch has no `Main.rand` call for them — the old port drew anyway).
     #[test]
     fn w4_c46_the_drowned_text_rolls_seven_and_single_rows_draw_nothing() {
@@ -26096,7 +26447,6 @@ mod tests {
         app.world.game_mode = 1;
         let mut p = crate::player::Player::spawn(&app.world);
         p.hp = 0;
-        p.buffs.expert_mode = true;
         app.player = Some(p);
         // A boss-near death: the SP gate drops the +600, the expert ×1.5
         // still applies → 900.
@@ -26114,13 +26464,27 @@ mod tests {
         classic.npcs.push(Npc::new(NpcKind::KingSlime, 100.0, 100.0, 1, 0.0));
         update_npcs(&mut classic, 1.0 / 60.0);
         assert_eq!(classic.player.as_ref().unwrap().respawn_timer, 600);
+        // The per-player `buffs.expert_mode` mirror is NOT the C# input:
+        // `Main.expertMode` is the world fact only (`Player.cs:39453`). A
+        // classic world (`game_mode = 0`) with the mirror set stays 600.
+        let mut mirror = flow_app(None, vec![], vec![]);
+        let mut m = crate::player::Player::spawn(&mirror.world);
+        m.hp = 0;
+        m.buffs.expert_mode = true;
+        mirror.player = Some(m);
+        mirror.npcs.push(Npc::new(NpcKind::KingSlime, 100.0, 100.0, 1, 0.0));
+        update_npcs(&mut mirror, 1.0 / 60.0);
+        assert_eq!(
+            mirror.player.as_ref().unwrap().respawn_timer, 600,
+            "world.game_mode = 0 stays classic with only the per-player mirror"
+        );
     }
 
     #[test]
     fn spawn_gel_and_coins_ride_the_player_luck() {
         // DW-3.1 — the drop rules read the killer's luck (`CommonDrop.cs:36`
         // through `info.luck`) and `NPCLoot_DropMoney` reads
-        // `closestPlayer.luck` (`NPC.cs:79622`): at luck 1.0 both hit
+        // `closestPlayer.luck` (`NPC.cs:80594`): at luck 1.0 both hit
         // branches always fire, so the loot stream lands elsewhere than at
         // luck 0, while luck 0 stays byte-identical to the pre-wiring plain
         // rolls (the double-roll math itself is loot.rs-tested).
@@ -26170,7 +26534,7 @@ mod tests {
     /// are LIVE: a Midas-debuffed NPC spends the extra `Next(30, 51)`
     /// bump draw; a blood moon spends the extra `Next(101)` — both on
     /// the UpdateNPCs stream, both absent on a clean classic kill (the
-    /// pre-wiring byte-identity). `NPC.cs:79631`/`:79660`, the bump arms
+    /// pre-wiring byte-identity). `NPC.cs:80603`/`:80632`, the bump arms
     /// in `tr_core::loot::drop_money`. WRITTEN NOT RUN.
     #[test]
     fn w4_g4_spawn_coins_midas_and_blood_moon_inputs_are_live() {
@@ -26215,12 +26579,20 @@ mod tests {
     /// AUDIT 3 c2844 (`a11-051`/`a11-061`, `NPC.cs:80719` → `Item.cs:41843` →
     /// `worldItem.Center = center` `:41928`): the coin stacks' `ItemDrop`
     /// top-left is the NPC rect centre minus half the 16x16 box, not the
-    /// centre itself (the pre-fix drop sat 8 px right and 8 px down).
+    /// centre itself (the pre-fix drop sat 8 px right and 8 px down). The
+    /// centre is the C# int-truncated `(int)position.X + width / 2`
+    /// (`Item.cs:41843`), not the fractional float `Npc::center()`.
     #[test]
     fn c2844_spawn_coins_places_the_stack_at_centre_minus_half_box() {
         let mut a = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
         let npc = Npc::new(NpcKind::EyeOfCthulhu, 300.25, 400.75, 1, 0.0);
-        let (cx, cy) = npc.center();
+        // C# `NPCLoot_DropMoney` passes `(int)position.X, (int)position.Y,
+        // width, height` (`NPC.cs:80719`) and `Item.NewItem` integer-halves
+        // the extents (`Item.cs:41843`): centre = (300 + 100/2, 400 + 110/2)
+        // = (350, 455), NOT the fractional float `npc.center()`.
+        let (w, h) = npc.size();
+        let (cx, cy) = (300.0f32 + (w as i32 / 2) as f32, 400.0f32 + (h as i32 / 2) as f32);
+        assert_eq!((cx, cy), (350.0, 455.0), "C# int-truncated rect centre");
         spawn_coins(&mut a, &npc, false);
         let coins: Vec<&ItemDrop> = a
             .items
@@ -26282,7 +26654,8 @@ mod tests {
     }
 
     /// I6-2 — the live init → death drop chain: the faithful
-    /// `NPC.cs:60356-60576` init seeds `ai[1]`, and `spawn_loot`'s
+    /// `AI_001_Slimes` item init (`NPC.cs:61051-61244`, `ai[1] = num6` at
+    /// `:61179-61180`) seeds `ai[1]`, and `spawn_loot`'s
     /// `SlimeBodyItemDropRule` (`tr-core/loot.rs:2226-2289`) drops exactly
     /// that item.
     #[test]
@@ -26375,7 +26748,7 @@ mod tests {
     }
 
     /// W4-f32 DOC-SWEEP — the REAL per-heart scatter (`Item.NewItem`'s
-    /// default velocity, `Item.cs:49749-49750`): TWO integer draws
+    /// default velocity, `Item.cs:41930-41943`): TWO integer draws
     /// `Next(-30,31)*0.1` / `Next(-40,-15)*0.1`, no phantom third float.
     /// The Horseman (315) drops a guaranteed heart (`NPC.cs:80083-80085`),
     /// so its heals tail spawns exactly one heart with the integer scatter.
@@ -26494,7 +26867,7 @@ mod tests {
     }
 
     /// W4-f32 DOC-SWEEP — the dusk reset (`NPC.ResetBadgerHatTime`,
-    /// `Main.cs:65221` → `NPC.cs:79896-79900`): the daily EoC/WoF latches
+    /// `Main.cs:67062` → `NPC.cs:79896-79900`): the daily EoC/WoF latches
     /// clear at the day→night boundary, so the hat needs both in ONE day.
     #[test]
     fn f32_badger_hat_latches_reset_at_dusk() {
@@ -26502,7 +26875,7 @@ mod tests {
         world.eoc_killed_today = true;
         world.wof_killed_today = true;
         world.day_time = true;
-        // `Main.cs:65148` is STRICT (`> 54000.0`): resting AT 54000 and
+        // `Main.cs:66990` is STRICT (`> 54000.0`): resting AT 54000 and
         // adding one tick crosses; 53999 + 1 lands exactly on the boundary
         // and stays day.
         world.time = 54000.0;
@@ -26521,7 +26894,8 @@ mod tests {
     }
 
     // W4-f39 / audit 4 c26118: `Main.halloween`/`Main.xMas`
-    // (`Conditions.cs:891-900`/`:913-922`; `Main.cs:13387-13441`) are the
+    // (`GameContent/ItemDropRules/Conditions.cs:412-417` IsChristmas /
+    // `:800-812` HalloweenWeapons; `Main.cs:13387-13441`) are the
     // RESOLVED season flags (`World.halloween`/`World.xmas`, re-derived at
     // dawn + load from the date window, the force-today flags or the endless
     // micro seeds), which the LIVE `spawn_loot` reads into
@@ -26636,7 +27010,7 @@ mod tests {
     /// life check, `NPC.cs:91133-91143`); in C# the dying eye stays active
     /// until its own `checkDead` finishes (`:79181`), which the production
     /// slot-order latch models (`latch_death_boss_flags`, `DoDeathEvents_BeforeLoot`
-    /// `:78918-78922`): the first eye dying while the sibling lives is
+    /// `:79872-79880`): the first eye dying while the sibling lives is
     /// cleared (`boss = false`, so the caller's `if npc.boss` at `:16106`
     /// skips credit + mayhem), and only the LAST eye carries `boss = true`.
     #[test]
@@ -27543,23 +27917,6 @@ mod invasion_tests {
             w
         }
 
-        fn surface_world_orig() -> World {
-            let mut w = World::new("t".into(), 300, 200);
-            w.world_surface = 120.0;
-            for x in 0..w.width {
-                for y in 120..w.height {
-                    let i = w.index(x, y);
-                    w.tiles[i] = Tile {
-                        kind: 1,
-                        ..Default::default()
-                    };
-                    w.tiles[i].flags |= FLAG_ACTIVE;
-                }
-            }
-            w.compute_column_surface();
-            w
-        }
-
         #[test]
         fn the_snow_globe_arms_the_frost_legion() {
             // `ItemCheck_UseEventItems`' Frost arm (`Player.cs:44369-44385`):
@@ -27582,9 +27939,8 @@ mod invasion_tests {
                 prefix: 0,
             };
             assert!(use_snow_globe(&mut app));
-            assert_eq!(app.world.invasion_type, 2);
-            assert_eq!(app.world.invasion_size, 120);
             assert_eq!(app.world.invasion_type, 2, "the frost legion's type");
+            assert_eq!(app.world.invasion_size, 120);
             assert!(
                 !app.world.invasion_goblins,
                 "type 2 is not the goblins' army (the C# has one invasionType)"
@@ -27671,7 +28027,7 @@ mod invasion_tests {
         #[test]
         fn the_frost_spawn_table_picks_the_trio() {
             // `invasionType == 2`'s production table
-            // (`spawner.rs::invasion_spawn_pick`, `NPC.cs:1453-1466`): the
+            // (`spawner.rs::invasion_spawn_pick`, `NPC.cs:1455-1469`): the
             // 1/7 arm is net 145 (the port's MysterySnowman), the 1/3 arm
             // net 143 (the Gangsta), else net 144 (the port's SnowBalla) —
             // always the frost trio.
@@ -27978,9 +28334,9 @@ mod pirate_invasion_tests {
     }
     #[test]
     fn the_golem_death_chain() {
-        // `:79346`'s case 245 + `:84957`'s detach: the BODY's death
-        // raises `downed_golem`; the attached head's death spawns the
-        // shielded free head at its position.
+        // `NPC.cs:80302-80303` (case 245) + `NPC.cs:86068-86074` (the type-246
+        // detach): the BODY's death raises `downed_golem`; the attached head's
+        // death spawns the shielded free head at its position.
         let mut app = flow_app(None, vec![], vec![]);
         let mut big = tr_core::World::new("t".into(), 64, 200);
         for x in 0..64 {
@@ -28442,17 +28798,27 @@ mod invasion_bar_tests {
 
     #[test]
     fn the_defeat_resets_the_bar_state() {
-        // The invasion clears → the bar state resets (the icon 0 keeps the
-        // near-scan from re-reporting after the invasion's end).
+        // C# `UpdateInvasion`'s defeat branch (`Main.cs:66095-66124`) clears
+        // `invasionType`/`invasionDelay` and sets the downed flag; it never
+        // writes `invasionProgressIcon` (only `StartInvasion`,
+        // `ReportInvasionProgress` and `start*Moon` do). `CheckInvasionProgressDisplay`
+        // returns while `invasionProgressIcon != 0` (`Main.cs:48955`), so a
+        // nonzero icon survives the defeat unchanged.
         let mut app = flow_app(None, vec![], vec![]);
         app.world = surface_world();
         app.world.invasion_type = 1;
         app.world.invasion_size = 0;
         app.world.invasion_size_start = 120;
+        app.world.invasion_delay = 5;
+        app.invasion_progress_icon = 4;
         update_invasion_state(&mut app);
         assert!(app.world.downed_goblins);
         assert_eq!(app.world.invasion_type, 0);
-        assert_eq!(app.invasion_progress_icon, 0, "the icon resets");
+        assert_eq!(app.world.invasion_delay, 0, "the delay clears");
+        assert_eq!(
+            app.invasion_progress_icon, 4,
+            "C# UpdateInvasion leaves the icon untouched"
+        );
     }
 
     #[cfg(test)]
@@ -28463,19 +28829,38 @@ mod invasion_bar_tests {
 
         #[test]
         fn the_type4_machine_sizes_the_invasion() {
-            // `StartInvasion(4)` (`Main.cs:66280-66283`): the size 160+40x (the
-            // single qualified player → 200) — the type-4 arm overrides the base.
+            // `StartInvasion(4)` (`Main.cs:66264-66283`): the qualifying
+            // census counts active players with `statLifeMax >= 200` (the
+            // port's `life_max_base`), and the size is 160+40x — the type-4
+            // arm overrides the base 80+40x.
             let mut app = flow_app(None, vec![], vec![]);
             app.world = surface_world();
             let mut player = crate::player::Player::spawn(&app.world);
+            player.life_max_base = 200;
             player.max_hp = 200;
             player.x = 150.0 * TILE_PX;
             player.y = 118.0 * TILE_PX;
+            let qualifying = i32::from(player.life_max_base >= 200);
             app.player = Some(player);
-            assert!(start_invasion_in(&mut app, 1, 4, Some(RngKey::UpdateNpcs)));
+            assert_eq!(qualifying, 1, "one 200-HP player qualifies");
+            assert!(start_invasion_in(&mut app, qualifying, 4, Some(RngKey::UpdateNpcs)));
             assert_eq!(app.world.invasion_type, 4);
             assert_eq!(app.world.invasion_size, 200);
             assert_eq!(app.world.invasion_size_start, 200);
+            // The zero-qualifier refusal (`Main.cs:66264-66272`): a
+            // sub-200-life player starts nothing.
+            let mut app = flow_app(None, vec![], vec![]);
+            app.world = surface_world();
+            let mut player = crate::player::Player::spawn(&app.world);
+            player.life_max_base = 100;
+            player.max_hp = 100;
+            player.x = 150.0 * TILE_PX;
+            player.y = 118.0 * TILE_PX;
+            let qualifying = i32::from(player.life_max_base >= 200);
+            app.player = Some(player);
+            assert_eq!(qualifying, 0, "a 100-HP player never qualifies");
+            assert!(!start_invasion_in(&mut app, qualifying, 4, Some(RngKey::UpdateNpcs)));
+            assert_eq!(app.world.invasion_type, 0, "no invasion started");
         }
 
         #[test]
@@ -28526,12 +28911,15 @@ mod invasion_bar_tests {
         #[test]
         fn the_martian_spawn_table_picks_the_ground_four() {
             // `invasionType == 4`'s production table
-            // (`spawner.rs::invasion_spawn_pick`, `NPC.cs:1487-1540`): every
+            // (`spawner.rs::invasion_spawn_pick`, `NPC.cs:1503-1575`): every
             // rolled kind is one of the ported ten — the ground four (the
             // GrayGrunt 385, the GigaZapper 389, the Officer 383, the Walker
-            // 520's walk-in), the Engineer 386's rider arm and the Drone 388's
-            // num8 >= 4 arm; the Saucer 395/Rider 390/RayGunner 382/Scrambler
-            // 381 arms consume their rolls exactly here.
+            // 520's walk-in), the num6 >= 6 arm (the Engineer 386 / the Rider
+            // 390 and the 1/20 Saucer 395), the num6 >= 4 arm (the RayGunner
+            // 382 for num8 < 2, the BrainScrambler 381 for num8 == 3, the
+            // Drone 388 for num8 >= 4) and the 1/45 Saucer 395 arm; the
+            // second sweep below asserts the RayGunner/BrainScrambler/Rider
+            // kinds surface for real.
             let w = World::new("t".into(), 64, 200);
             let mut rng = UnifiedRandom::new(13);
             let mut seen_engineer = false;
@@ -28675,16 +29063,18 @@ mod probe_tests {
     }
 
     /// S1-D-3 wire-retinazer: the twin-despawn feed through the LIVE sim
-    /// pass (`NPC.cs:26468-26474`). The pre-pass stamps each eye's
-    /// `twin_time_lefts` from the other active 125/126 slot; the
-    /// aiStyle-30 axis consumes it — the Retinazer's 5-tick timer is
-    /// raised to the Spazmatism's 300 - 1, then the pass-tail
-    /// `tick_despawn` (`NPC.cs:77986`) decrements both once.
+    /// pass (`NPC.cs:26647-26656`, the Spazmatism mirror `:27270-27279`).
+    /// The pre-pass stamps each eye's `twin_time_lefts` from the other active
+    /// 125/126 slot; the aiStyle-30 axis consumes it — the Retinazer's 5-tick
+    /// timer is raised to the Spazmatism's 300 - 1 = 299, then each slot's
+    /// `CheckActive` decrement (`NPC.cs:78942`, tail of `UpdateNPC`
+    /// `:91753`) runs before the next slot, and the pass-tail `tick_despawn`
+    /// mirrors it for the remaining slots.
     #[test]
     fn s1_d_3_wire_the_sim_feeds_the_twin_time_lefts() {
         let (mut app, _player) = app_with_player();
         app.world.day_time = false;
-        let mut ret = Npc::new(NpcKind::Retinazer, 60.0 * TILE_PX, 40.0 * TILE_PX, 1, 0.0);
+        let mut ret = Npc::new(NpcKind::Retinazer, 60.0 * TILE_PX, 40.0 * TILE_PX, 1, 0.3);
         ret.hp = ret.max_hp;
         ret.despawn_timer = 5;
         let mut spaz = Npc::new(NpcKind::Spazmatism, 70.0 * TILE_PX, 40.0 * TILE_PX, 1, 0.0);
@@ -28696,9 +29086,10 @@ mod probe_tests {
         let ret = &app.npcs[0];
         let spaz = &app.npcs[1];
         assert_eq!(ret.twin_time_lefts, vec![300], "the pre-pass fed the sibling's timeLeft");
-        // c0798 B3: the slot turn re-stamps LIVE, so Spazmatism (slot 1)
-        // reads Retinazer's post-AI timer 299, not the tick-start 5.
-        assert_eq!(spaz.twin_time_lefts, vec![299], "the live slot-turn feed");
+        // Audit 4 c26160: Retinazer (slot 0) raised 5 -> 299, then its own
+        // CheckActive decremented to 298 BEFORE Spazmatism (slot 1) scans:
+        // the live slot-turn read is 298, not the post-AI 299.
+        assert_eq!(spaz.twin_time_lefts, vec![298], "the live slot-turn feed");
         // 300 - 1 = 299 raised the 5, then the tail tick decremented it.
         assert_eq!(ret.despawn_timer, 298, "the discourage raise ran through the axis");
         assert_eq!(spaz.despawn_timer, 299, "the healthy timer only ticks down");
@@ -36929,7 +37320,10 @@ mod tower_mob_tests {
         }
         let s = shot.expect("the laser fires");
         assert_eq!(s.kind, 537, "the stardust soldier laser");
-        assert_eq!(s.damage, 60, "the classic damage constant");
+        assert_eq!(
+            s.damage, 60,
+            "Classic GetAttackDamage_ForProjectiles(60, 45) (:60164)"
+        );
         assert_eq!(s.ai0, 0.0, "the 537 ai0 (Projectile.cs / NPC.cs:60268)");
         assert_eq!(s.ai1, n.slot as f32, "the 537 ai1 = whoAmI (the slot)");
     }
@@ -38479,6 +38873,76 @@ mod moon_lord_tests {
             "the rotation eases to π/12: {}",
             head.rotation
         );
+    }
+
+    /// Audit 4 p00274 c8347/c8348 — the True Eye's owned-454 boost
+    /// (`NPC.cs:43178-43186`, num == 75) and release (`NPC.cs:43201-43210`,
+    /// num 105..120) are drained into the projectile pool.
+    #[test]
+    fn the_true_eye_454_boost_and_release_reach_the_pool() {
+        let (mut app, _player) = app_player();
+        let mut core = Npc::new(NpcKind::MoonLordCore, 150.0 * TILE_PX, 100.0 * TILE_PX, 1, 0.0);
+        core.hp = core.max_hp;
+        app.npcs.push(core);
+        for _ in 0..61 {
+            crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
+        }
+        let core_uid = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::MoonLordCore)
+            .expect("the core")
+            .uid;
+        let mut eye = Npc::new(NpcKind::MoonLordFreeEye, 140.0 * TILE_PX, 90.0 * TILE_PX, 1, 0.0);
+        eye.hp = eye.max_hp;
+        eye.carrier_uid = core_uid;
+        eye.carrier_timer = 1.0;
+        eye.ai[1] = 270.0; // -> 271: attack 2, num 75
+        app.npcs.push(eye);
+        let eye_idx = app.npcs.len() - 1;
+        // The eye's spawned 454 carries `ai0 = 30`, `ai1 = whoAmI`.
+        let orb = app
+            .projectiles
+            .spawn_hostile_ai(
+                crate::projectile::PHANTASMAL_SPHERE,
+                Vec2::new(100.0, 100.0),
+                Vec2::new(1.0, -2.0),
+                40,
+                0.0,
+                30.0,
+                eye_idx as f32,
+            )
+            .expect("the 454 slot");
+        crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
+        assert!(
+            (app.projectiles.slots()[orb].vel.y - (-9.0)).abs() < 1e-4,
+            "the boost adds (0, -7): {}",
+            app.projectiles.slots()[orb].vel.y
+        );
+        assert!(app.projectiles.slots()[orb].net_update, "netUpdate on the boost");
+
+        // num == 105: the release rewrites ai[0] = -1, velocity = vector6.
+        let eye_slot = app
+            .npcs
+            .iter()
+            .position(|n| n.kind == NpcKind::MoonLordFreeEye)
+            .expect("the eye");
+        app.npcs[eye_slot].ai[1] = 300.0; // -> 301: attack 2, num 105
+        app.npcs[eye_slot].ai[2] = 0.5;
+        app.projectiles.slots_mut()[orb].ai[0] = 30.0;
+        app.projectiles.slots_mut()[orb].vel = Vec2::new(1.0, -2.0);
+        crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
+        let ang = 0.5 - std::f32::consts::FRAC_PI_2;
+        let (ux, uy) = (ang.cos() * 12.0, ang.sin() * 12.0);
+        let p = &app.projectiles.slots()[orb];
+        assert_eq!(p.ai[0], -1.0, "the release clears ai[0]");
+        assert!(
+            (p.vel.x - ux).abs() < 1e-3 && (p.vel.y - uy).abs() < 1e-3,
+            "the 12-px vector6 lance: ({}, {})",
+            p.vel.x,
+            p.vel.y
+        );
+        assert!(p.net_update, "netUpdate on the release");
     }
 }
 #[cfg(test)]
@@ -40245,8 +40709,8 @@ mod dw3_tests {
 
     /// W4-f35 LOOT FINAL: `spawn_coins`' two g4c false stand-ins are LIVE —
     /// `this.midas` reads the buff-72 slot (`NPC.cs:92017-92020`'s latch,
-    /// the coin bump `:79631-79634`) and `Main.bloodMoon` the world flag
-    /// (`:79660-79663`). Both bumps draw on the SAME UpdateNPCs stream, so
+    /// the coin bump `:80605`) and `Main.bloodMoon` the world flag
+    /// (`:80634`). Both bumps draw on the SAME UpdateNPCs stream, so
     /// the midas/blood-moon kills consume MORE than the plain kill; the
     /// plain kill's stream is unchanged (the pre-wiring baseline).
     #[test]

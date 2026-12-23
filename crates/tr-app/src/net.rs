@@ -6,15 +6,15 @@
 //! packet (minimum 3, maximum 65535 — `NetMessage.cs:1782-1789`, the
 //! `CheckBytes` length check at `NetMessage.cs:2619-2701`, the `NetPacket`
 //! header at `Terraria/Net/NetPacket.cs:19-42`). The join sequence — the
-//! client states 0→10 (`Netplay.cs:459-544` plus the state changes in the
+//! client states 0→10 (`Netplay.cs:712-797` plus the state changes in the
 //! `MessageBuffer.cs` cases) and the server-side slot states with the `GetData`
-//! accept gate (`MessageBuffer.cs:148-172`) — drives the handshake.
+//! accept gate (`MessageBuffer.cs:140-143`, `:159-172`) — drives the handshake.
 //!
 //! Transport: a listener thread plus one reader and one writer thread per peer
-//! (the C# `AsyncReceive`/`AsyncSend` callbacks, `Netplay.cs:469-543`), so the
+//! (the C# `AsyncReceive`/`AsyncSend` callbacks, `Netplay.cs:712-797`), so the
 //! render loop never blocks on a socket: it only drains typed messages through
 //! an mpsc queue (`Netplay.UpdateServerInMainThread`/`UpdateClientInMainThread`,
-//! `Netplay.cs:96-102`, `:333-339` — the C# does the same on its main thread).
+//! `Netplay.cs:152`, `:441-447` — the C# does the same on its main thread).
 //! Decoding and the state machines are *not* in the reader threads: the gate
 //! needs the game-thread state, so frames arrive as typed messages and
 //! `netglue` runs the transition tables.
@@ -44,20 +44,23 @@ use std::time::{Duration, Instant};
 pub const CONNECT_VERSION: &str = "Terraria329";
 
 /// `Main.timeOut`-equivalent: a silent peer is dropped after this idle span.
-/// The C# terminates at `TimeOutTimer > 7200` ticks (`Main.cs:64610-64618`
-/// server, `:64540-64544` client) ≈ 2 minutes at 60 ticks/s.
+/// The C# terminates at `TimeOutTimer > 7200` ticks (`Main.cs:66429-66437`
+/// server, `:66358-66364` client) ≈ 2 minutes at 60 ticks/s.
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// The accelerated deadline for a `FRESH` (State 0) slot: the C# adds 3 extra
-/// ticks per update while `State == 0` (`Main.cs:64612-64615`), so the same
+/// ticks per update while `State == 0` (`Main.cs:66430-66433`), so the same
 /// `> 7200` threshold is reached in 7200/4 = 1800 ticks ≈ 30 s. A socket that
 /// never sent `1 Connect` is therefore held 4× shorter than an in-world peer.
 const IDLE_TIMEOUT_FRESH: Duration = Duration::from_secs(30);
 
-/// `Netplay.MaxConnections = 256` (`Netplay.cs:189`'s server-full kick).
+/// `Netplay.Clients` array size 256 (`Netplay.cs:75`); the `Netplay.MaxConnections = 256`
+/// const (`Netplay.cs:65`) is unused. Server-full = `ProcessPendingConnections`
+/// (`Netplay.cs:246-263`) → `FindNextOpenClientSlot` (`:852-862`) over
+/// `Main.maxNetPlayers` → `KickClient(..., "CLI.ServerIsFull")` (`:261`).
 pub const MAX_CONNECTIONS: usize = 256;
 
-/// `Player.nameLen` (`Player.cs:57105`) — the name check in `MessageBuffer.cs:375`.
+/// `Player.nameLen` (`Player.cs:1422`) — the name check in `MessageBuffer.cs:400`.
 pub const NAME_LEN: usize = 20;
 
 // ===========================================================================
@@ -71,52 +74,55 @@ pub mod id {
     /// `0 NeverCalled` (`MessageID.cs:7`) — the table's sentinel start id; no
     /// writer or reader arm ever uses it (AUDIT 18/a18-196, 199, 200).
     pub const NEVER_CALLED: u8 = 0;
-    pub const CONNECT: u8 = 1; // MessageBuffer.cs:184-214 — client→server version string
-    pub const DISCONNECT: u8 = 2; // MessageBuffer.cs:215-222 — server→client reason
-    pub const PLAYER_ID: u8 = 3; // MessageBuffer.cs:225-283
-    pub const PLAYER_INFO: u8 = 4; // MessageBuffer.cs:284-396
-    pub const PLAYER_INVENTORY: u8 = 5; // MessageBuffer.cs:398-406
-    pub const WORLD_REQUEST: u8 = 6; // MessageBuffer.cs:462-472 — no body
-    pub const WORLD_INFO: u8 = 7; // MessageBuffer.cs:473-658 — the world header
-    pub const SPAWN_REQUEST: u8 = 8; // MessageBuffer.cs:671-806
-    pub const STATUS: u8 = 9; // MessageBuffer.cs:877-888 — load progress
-    pub const PLAYER_ACTIVE: u8 = 14; // MessageBuffer.cs:1061-1088
-    pub const TILE_BLOCK: u8 = 10; // NetMessage.cs:424-426 / MessageBuffer.cs:889-894
-    pub const NET_MODULE: u8 = 82; // NetPacket.cs:19-42 / MessageBuffer.cs:3243-3245
-    pub const NPC_STRIKE: u8 = 28; // NetMessage.cs:844-850 / MessageBuffer.cs:1766-1817
-    pub const PROJECTILE: u8 = 27; // NetMessage.cs:780-841 / MessageBuffer.cs:1711-1763
-    pub const PROJECTILE_DEAD: u8 = 29; // NetMessage.cs case 29 / MessageBuffer.cs:1825-1850
-    pub const SECTION_RANGE: u8 = 20; // NetMessage.cs:543-644 / MessageBuffer.cs:1335-1443
-    pub const PLAYER_HP: u8 = 16; // MessageBuffer.cs:1095-1112
-    pub const PASSWORD_REQUEST: u8 = 37; // MessageBuffer.cs:2203-2216 — no body
-    pub const PASSWORD: u8 = 38; // MessageBuffer.cs:2218-2231
-    pub const PLAYER_SPAWN: u8 = 12; // MessageBuffer.cs:908-930
+    pub const CONNECT: u8 = 1; // MessageBuffer.cs:182-223 — client→server version string
+    pub const DISCONNECT: u8 = 2; // MessageBuffer.cs:224-253 — server→client reason
+    pub const PLAYER_ID: u8 = 3; // MessageBuffer.cs:254-308
+    pub const PLAYER_INFO: u8 = 4; // MessageBuffer.cs:309-423
+    pub const PLAYER_INVENTORY: u8 = 5; // MessageBuffer.cs:424-486
+    pub const WORLD_REQUEST: u8 = 6; // MessageBuffer.cs:487-497 — no body
+    pub const WORLD_INFO: u8 = 7; // MessageBuffer.cs:498-710 — the world header
+    pub const SPAWN_REQUEST: u8 = 8; // MessageBuffer.cs:711-923
+    pub const STATUS: u8 = 9; // MessageBuffer.cs:924-935 — load progress
+    pub const PLAYER_ACTIVE: u8 = 14; // MessageBuffer.cs:1113-1146
+    pub const TILE_BLOCK: u8 = 10; // NetMessage.cs:430-432 / MessageBuffer.cs:936-941
+    pub const NET_MODULE: u8 = 82; // NetPacket.cs:19-42 / MessageBuffer.cs:3335-3337
+    pub const NPC_STRIKE: u8 = 28; // NetMessage.cs:852-859 / MessageBuffer.cs:1841-1893
+    pub const PROJECTILE: u8 = 27; // NetMessage.cs:782-851 / MessageBuffer.cs:1761-1840
+    pub const PROJECTILE_DEAD: u8 = 29; // NetMessage.cs:860-863 / MessageBuffer.cs:1900-1925
+    pub const SECTION_RANGE: u8 = 20; // NetMessage.cs:549-651 / MessageBuffer.cs:1387-1496
+    pub const PLAYER_HP: u8 = 16; // MessageBuffer.cs:1147-1170
+    pub const PASSWORD_REQUEST: u8 = 37; // MessageBuffer.cs:2278-2290 — no body
+    pub const PASSWORD: u8 = 38; // MessageBuffer.cs:2291-2304
+    pub const PLAYER_SPAWN: u8 = 12; // MessageBuffer.cs:948-1003
     /// `49 InitialSpawn` (`MessageID.cs:111`): the *client* spawns into the
     /// world - the last message of the join bundle
-    /// (`MessageBuffer.cs:874`, handled at `:2447-2453`). The port used to call
+    /// (`MessageBuffer.cs:2522-2528`). The port used to call
     /// this `WORLD_COMPLETE` and read it as "world stream done"; the stream is
     /// in fact complete when the section walk ends, and this id only means
     /// `State 6 -> 10` + `Player.Spawn(SpawningIntoWorld)`.
     pub const INITIAL_SPAWN: u8 = 49;
     /// `154 Ping` (`MessageID.cs:322`): the RTT round trip -
-    /// `Ping.Update` sends it every 250 ms, the server echoes it straight back
+    /// `Ping.Update` (`Net/Ping.cs:23-35`) sends it only when
+    /// `(Main.showFrameRate || DebugOptions.Shared_ServerPing > 0)`, no probe is
+    /// in flight, and 250 ms elapsed (one outstanding ping); the server echoes it
+    /// straight back, the client clears the wait via `Ping.PingRecieved()`
     /// (`MessageBuffer.cs:4525-4534`). Note the port used NetModule 2 for this
     /// before; module 2 is `NetPingModule`, the *map* ping relay.
     pub const PING: u8 = 154;
-    pub const CHEST_OPEN_REQUEST: u8 = 31; // MessageBuffer.cs:1868-1895
-    pub const CHEST_ITEM: u8 = 32; // MessageBuffer.cs:1897-1918 / NetMessage.cs:864-877
+    pub const CHEST_OPEN_REQUEST: u8 = 31; // MessageBuffer.cs:1943-1971
+    pub const CHEST_ITEM: u8 = 32; // MessageBuffer.cs:1972-1994 / NetMessage.cs:872-886
     pub const PLAYER_CHEST: u8 = 33; // MessageBuffer.cs:1995-2058 / NetMessage.cs:887-920
-    pub const SIGN_REQUEST: u8 = 46; // MessageBuffer.cs:2366-2375
-    pub const SIGN_DATA: u8 = 47; // MessageBuffer.cs:2376-2405 / NetMessage.cs:979-986
-    pub const PLAYER_BUFFS: u8 = 50; // MessageBuffer.cs:2454-2480 / NetMessage.cs:996-1008
+    pub const SIGN_REQUEST: u8 = 46; // MessageBuffer.cs:2439-2450
+    pub const SIGN_DATA: u8 = 47; // MessageBuffer.cs:2451-2481 / NetMessage.cs:988-995
+    pub const PLAYER_BUFFS: u8 = 50; // MessageBuffer.cs:2529-2556 / NetMessage.cs:1005-1018
     /// `51 MiscDataSync` (`MessageID.cs:115`): the (player, kind) pair —
     /// kind 5 is the Torch God bestiary-kill request (`Player.cs:45241`'s
-    /// `SendData(51, …, 5f)` → `MessageBuffer.cs:2514-2520` registers the
+    /// `SendData(51, …, 5f)` → `MessageBuffer.cs:2589-2596` registers the
     /// 664 kill on the server). W4-f33.
-    pub const MISC_DATA_SYNC: u8 = 51; // MessageBuffer.cs:2482-2530 / NetMessage.cs:1010-1013
-    pub const ADD_NPC_BUFF: u8 = 53; // MessageBuffer.cs:2565-2575 / NetMessage.cs:1019-1022
-    pub const NPC_BUFFS: u8 = 54; // MessageBuffer.cs:2577-2593 / NetMessage.cs:1024-1039
-    pub const HIT_SWITCH: u8 = 59; // MessageBuffer.cs:2682-2693 / NetMessage.cs:1063-1066
+    pub const MISC_DATA_SYNC: u8 = 51; // MessageBuffer.cs:2557-2612 / NetMessage.cs:1019-1022
+    pub const ADD_NPC_BUFF: u8 = 53; // MessageBuffer.cs:2647-2658 / NetMessage.cs:1028-1032
+    pub const NPC_BUFFS: u8 = 54; // MessageBuffer.cs:2659-2675 / NetMessage.cs:1033-1049
+    pub const HIT_SWITCH: u8 = 59; // MessageBuffer.cs:2764-2776 / NetMessage.cs:1073-1076
     /// `19 ToggleDoorState` (`MessageID.cs:47` — W4-f11 seam 8.2): the
     /// wiring arms' door/gate/trapdoor echo (`Wiring.cs:1450`/`:1458`/
     /// `:1465`/`:1480`/`:1485` → `NetMessage.cs:537-542`,

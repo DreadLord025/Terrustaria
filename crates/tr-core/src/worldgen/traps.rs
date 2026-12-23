@@ -228,9 +228,13 @@ fn place_1x1(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
     if let Some(t) = world.tile_mut(x, y) {
         // `PlaceTile`'s pre-step (`:60070-60073`): an inactive destination
         // gets `Clear(Tile | TilePaint | Slope)` — zero kind / frames /
-        // slope / halfBrick, so a reused cell cannot keep a stale frame.
+        // slope / halfBrick plus the block paint/coating clear
+        // (`ClearBlockPaintAndCoating`, `Tile.cs:904-909`: color(0),
+        // fullbrightBlock(false), invisibleBlock(false)), so a reused
+        // cell cannot keep a stale frame or paint.
+        t.set_paint(0);
+        t.flags &= !(FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT);
         t.set_slope(0);
-        t.flags &= !FLAG_HALF_BRICK;
         t.frame_x = 0;
         t.frame_y = 0;
         t.flags |= FLAG_ACTIVE;
@@ -242,6 +246,7 @@ fn place_1x1(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
             t.frame_y = (style * 18) as i16;
         }
     }
+    world.set_invisible_block(x, y, false);
 }
 
 /// `WorldGen.Place2x2` (`WorldGen.cs:51859-51949`) — the boulder write:
@@ -1038,82 +1043,6 @@ fn place_sand_trap(world: &mut World, i: i32, j: i32, rng: &mut Rng) -> bool {
     true
 }
 
-/// The `Traps` pass (`WorldGen.cs:18786-18916`, W4-d104 pass 34): the
-/// classic trap scatter (`width * 0.05`, the `getGoodWorldGen` ×1.5,
-/// the skyblock /5 + 100-budget) then the sand-trap scatter
-/// (`width * 0.003`, the ×1.5). The noTraps arms (the count multipliers,
-/// the TNT barrels, the boulder-solidity flips) and the drunk
-/// progress-only loop are the seed lane's; the `starGame` multiplier is
-/// unported.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn pass_traps(
-    world: &mut World,
-    world_surface: f64,
-    rock_layer: f64,
-    lava_line: i32,
-    get_good: bool,
-    shimmer: (i32, i32),
-    boulder_pets: &mut i32,
-    rng: &mut Rng,
-) {
-    // The sub-vanilla width guard: the trap column draw
-    // `Next(200, width - 200)` throws on a ≤400-wide world.
-    if world.width <= 400 {
-        return;
-    }
-    let ocean_level = (world_surface + rock_layer) / 2.0 + 40.0;
-    let skyblock = world.seeds.contains(crate::seeds::SeedFlags::SKYBLOCK);
-    // `:18666-18686`: the trap count.
-    let mut num = world.width as f64 * 0.05;
-    if get_good {
-        num *= 1.5;
-    }
-    let mut num2 = 1150;
-    if skyblock {
-        num /= 5.0;
-        num2 = 100;
-    }
-    // `:18688-18719`: the trap scatter.
-    let mut i = 0.0;
-    while i < num {
-        for _ in 0..num2 {
-            let mut num5 = rng.range(200, world.width - 200);
-            let mut num6 = rng.range(world_surface as i32, world.height - 210);
-            while ocean_depths_trap(world, num5, num6, ocean_level) {
-                num5 = rng.range(200, world.width - 200);
-                num6 = rng.range(world_surface as i32, world.height - 210);
-            }
-            if world.tile(num5, num6).map(|t| t.wall).unwrap_or(0) == 0
-                && place_trap(
-                    world, num5, num6, world_surface, rock_layer, lava_line, shimmer,
-                    boulder_pets, rng,
-                )
-            {
-                break;
-            }
-        }
-        i += 1.0;
-    }
-    // `:18747-18765`: the sand-trap scatter.
-    let mut num = world.width as f64 * 0.003;
-    if get_good {
-        num *= 1.5;
-    }
-    let mut l = 0.0;
-    while l < num {
-        for _ in 0..20000 {
-            let num7 = rng.range((world.width as f64 * 0.15) as i32, (world.width as f64 * 0.85) as i32);
-            let num8 = rng.range(world_surface as i32 + 20, world.height - 210);
-            if world.tile(num7, num8).map(|t| t.wall).unwrap_or(0) == 187
-                && place_sand_trap(world, num7, num8, rng)
-            {
-                break;
-            }
-        }
-        l += 1.0;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1132,27 +1061,30 @@ mod tests {
         w
     }
 
-    /// W4-d104 pass 34: the geyser trap (case 3) places its 443 pair on
-    /// a clear floor, and two same-stream runs replay byte-equal.
+    /// W4-d104 pass 34: the geyser trap (case 3) places its active 443
+    /// pair at (x2..x2+1, num) with `frameX = 18*l + 36*Next(2)` and
+    /// `frameY = 0` (`WorldGen.cs:9449-9457`), and two same-stream runs
+    /// replay byte-equal.
     #[test]
     fn w4_d104_34_the_geyser_places_and_replays() {
         let mut a = trap_world();
         let mut b = trap_world();
-        // Clear the 3x3 box above (450, 99) so the head gates pass.
-        for w in [&mut a, &mut b] {
-            for dx in -1..=1 {
-                for dy in -2..=0 {
-                    let i = w.index(450 + dx, 99 + dy);
-                    w.tiles[i].flags &= !FLAG_ACTIVE;
-                }
-            }
-        }
-        let mut pa = 0;
-        let mut pb = 0;
-        pass_traps(&mut a, 90.0, 200.0, 500, false, (0, 0), &mut pa, &mut crate::worldgen::noise::Rng(42));
-        pass_traps(&mut b, 90.0, 200.0, 500, false, (0, 0), &mut pb, &mut crate::worldgen::noise::Rng(42));
-        assert_eq!(a.tiles, b.tiles, "a == b: the pass stream replays");
-        assert_eq!(pa, pb, "the boulder-pet counter replays");
+        let mut ra = Rng(42);
+        let mut rb = Rng(42);
+        assert!(trap_geyser(&mut a, 450, 99, &mut ra), "the geyser placed");
+        assert!(trap_geyser(&mut b, 450, 99, &mut rb), "the geyser replayed");
+        assert_eq!(a.tiles, b.tiles, "a == b: the geyser stream replays");
+        assert_eq!(ra.0, rb.0, "the Next(2) draw replays");
+        let left = a.tile(450, 99).unwrap();
+        let right = a.tile(451, 99).unwrap();
+        assert!(left.active() && left.kind == 443, "left 443 tile");
+        assert!(right.active() && right.kind == 443, "right 443 tile");
+        // `18*l + 36*num3` with l in 0..2 and num3 = Next(2): the left
+        // tile is 0 or 36, the right tile is 18 or 54.
+        let k: i16 = if left.frame_x != 0 { 1 } else { 0 };
+        assert_eq!(left.frame_x, 36 * k, "left frameX = 36*num3");
+        assert_eq!(right.frame_x, 18 + 36 * k, "right frameX = 18 + 36*num3");
+        assert_eq!((left.frame_y, right.frame_y), (0, 0), "frameY = 0");
     }
 
     /// W4-d104 pass 34: the dart case wires a plate to a wall dart.

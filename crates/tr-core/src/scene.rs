@@ -2625,29 +2625,19 @@ impl SceneState {
         move_towards_impl(self.skip_transitions, value, target, amount, amount);
     }
 
-    /// `SceneState.UpdateShimmer` (`SceneState.cs:283-309`): the two ramps.
-    /// W4-d70 DOC-SWEEP: the `ShimmerMonolithState` terms (`:285-289`) are
-    /// ported — state 1 (the placed monolith's on frame) triggers, state 2
-    /// (the off frame) suppresses. The perspective-player
-    /// `shimmerMonolithShader` term (`Player.ApplyShader` 5347) has no port
-    /// field yet (the accessory shader grants are unported), so it folds to
-    /// false; the active trigger is `metrics.ZoneShimmer` with its depth
-    /// window plus the monolith state.
+    /// `SceneState.UpdateShimmer` (`SceneState.cs:329-355`): the two ramps.
+    /// The four-term trigger at `:331` — the placed monolith's on frame
+    /// (state 1), `ZoneShimmer`, the perspective player's `shimmerMonolithShader`
+    /// (the worn Shimmer Monolith 5347, `Player.ApplyShader` `Player.cs:14357-14359`)
+    /// and the depth-window shimmering — with state 2 (the off frame,
+    /// `:332-335`) suppressing them all.
     fn update_shimmer(&mut self, metrics: &SceneMetrics) {
-        // `SceneState.cs:285`: the four-term flag — the zone, the placed
-        // Shimmer Monolith (state 1 = on), the equipped one (the 5347 accessory
-        // shader, `Player.cs:14268-14269` — unported, reads false), or the
-        // perspective player shimmering inside the depth window.
-        let flag = metrics.shimmer_monolith_state == 1
-            || metrics.zone_shimmer
-            || (metrics.player_shimmering && metrics.underground_for_shimmering);
-        // `SceneState.cs:286-289`: state 2 (the monolith's OFF toggle) wins
-        // over every term — the aether visuals stay down even in the zone.
-        let flag = flag && metrics.shimmer_monolith_state != 2;
+        // `SceneState.cs:331`: the four-term flag.
         let mut flag = metrics.shimmer_monolith_state == 1
             || metrics.zone_shimmer
+            || metrics.shimmer_monolith_shader
             || (metrics.player_shimmering && metrics.underground_for_shimmering);
-        // `:286-289`: the off frame suppresses every trigger.
+        // `:332-335`: the off frame suppresses every trigger.
         if metrics.shimmer_monolith_state == 2 {
             flag = false;
         }
@@ -2934,7 +2924,7 @@ impl FilterId {
             | FilterId::SandstormOverlay
             | FilterId::Blizzard
             | FilterId::BlizzardOverlay => EffectPriority::High,
-            // `ScreenEffectInitializer.cs:41-42`.
+            // `ScreenEffectInitializer.cs:40-41`.
             FilterId::HeatDistortion => EffectPriority::Low,
             FilterId::WaterDistortion => EffectPriority::VeryHigh,
             // `:23` — the MoonLordScreenShaderData shake row.
@@ -3487,7 +3477,7 @@ pub fn blizzard_foreground_params(
 /// `WaterShaderData.cs:119-122`: the per-frame progress clock
 /// (`_progress += dt * Intensity * 0.75; _progress %= 86400`). `Intensity` is
 /// the shader's last `UseIntensity` (the initializer's 1 until `ApplyVisuals`
-/// sets it, `ScreenEffectInitializer.cs:42`). `Update` runs only while the
+/// sets it, `ScreenEffectInitializer.cs:41`). `Update` runs only while the
 /// filter sits in the active list (`FilterManager.Update`, `:90-127`).
 #[derive(Clone, Copy, Debug)]
 pub struct WaterShader {
@@ -3498,7 +3488,7 @@ pub struct WaterShader {
 }
 
 impl WaterShader {
-    /// `_progress` starts at 0, `UseIntensity(1f)` (`ScreenEffectInitializer.cs:42`).
+    /// `_progress` starts at 0, `UseIntensity(1f)` (`ScreenEffectInitializer.cs:41`).
     pub const fn new() -> Self {
         Self {
             progress: 0.0,
@@ -3609,7 +3599,7 @@ pub fn heat_distortion_intensity(
     num6
 }
 
-/// `SurfaceBackgroundID.Sets.IsDesertVariant` (`SurfaceBackgroundID.cs:18`):
+/// `SurfaceBackgroundID.Sets.IsDesertVariant` (`SurfaceBackgroundID.cs:11`):
 /// the bg styles `Sandstorm.ShowSandstormVisuals` accepts
 /// (`Sandstorm.cs:131-138`).
 pub fn is_desert_bg_style(bg_style: i32) -> bool {
@@ -4029,7 +4019,7 @@ mod tests {
         // `SceneMetrics.cs:698-703` — the ONE-WAY gate (W4-d130 final
         // cross-note): the sandstorm clears ZoneRain; rain never gates
         // ZoneSandstorm (`Sandstorm.cs:32-77` reads only wind).
-        // `SceneMetrics.cs:698-703` — the ONE-WAY ZoneSandstorm→clears-
+        // `SceneMetrics.cs:705-710` — the ONE-WAY ZoneSandstorm→clears-
         // ZoneRain gate (g67f-weather-bible): the sandstorm arm runs AFTER
         // the rain assignment and only ever CLEARS zone_rain; zone_rain
         // never touches zone_sandstorm.
@@ -4063,7 +4053,7 @@ mod tests {
         // The gate is ONE-WAY (W4-d130 final): a happening desert storm
         // sets ZoneSandstorm even with `raining` FALSE — the sandstorm's
         // own state machine never reads the rain (`Sandstorm.cs:32-77`
-        // gates on wind only), and the zone derivation's `:699` has no
+        // gates on wind only), and the zone derivation's `:706` has no
         // rain term. Only ZoneRain is suppressed, never the reverse.
         let mut m = SceneMetrics::new();
         m.desert_sand_tile_count = thresholds::DESERT_TILE_NORMAL;
@@ -5036,7 +5026,7 @@ mod tests {
 
     #[test]
     fn desert_bg_variant_set_matches_surface_background_id() {
-        // `SurfaceBackgroundID.cs:18`: CreateBoolSet(false, 2, 5, 13, 14).
+        // `SurfaceBackgroundID.cs:11`: CreateBoolSet(false, 2, 5, 13, 14).
         for style in [2, 5, 13, 14] {
             assert!(is_desert_bg_style(style));
         }
@@ -5185,7 +5175,7 @@ mod tests {
 
     #[test]
     fn test_DW_4_1_distortion_ids_stay_out_of_the_winner_pool() {
-        // Priorities `ScreenEffectInitializer.cs:41-42`.
+        // Priorities `ScreenEffectInitializer.cs:40-41`.
         assert_eq!(FilterId::HeatDistortion.priority(), EffectPriority::Low);
         assert_eq!(
             FilterId::WaterDistortion.priority(),
@@ -5437,6 +5427,80 @@ mod tests {
             st.update(&m);
         }
         assert!(st.shimmer_alpha >= 0.99, "the zone alone ramps: {}", st.shimmer_alpha);
+    }
+
+    /// `SceneState.cs:331`: the `PerspectivePlayer.shimmerMonolithShader` OR
+    /// term (the worn Shimmer Monolith 5347) triggers the ramps on its own;
+    /// state 2 still suppresses it.
+    #[test]
+    fn shimmer_monolith_shader_triggers_the_ramps() {
+        let mut m = SceneMetrics::new();
+        m.shimmer_monolith_shader = true;
+        let mut st = SceneState::new();
+        for _ in 0..40 {
+            st.update(&m);
+        }
+        assert!(st.shimmer_alpha >= 0.99, "the worn 5347 shader ramps: {}", st.shimmer_alpha);
+        m.shimmer_monolith_state = 2;
+        for _ in 0..80 {
+            st.update(&m);
+        }
+        assert!(st.shimmer_alpha < 0.05, "the off frame still suppresses: {}", st.shimmer_alpha);
+    }
+
+    /// `MoonlordDeathDrama.cs:252-259`: `if (light > 1f) light = 1f;` leaves a
+    /// NaN unchanged (fails `<` too); `f32::min(1.0)` would turn it into 1.0.
+    #[test]
+    fn request_light_nan_leaves_the_request_unchanged() {
+        let mut st = SceneState::new();
+        st.request_light(f32::NAN, [1.0, 2.0]);
+        assert_eq!(st.moonlord_requested_light, 0.0, "NaN does not raise the request");
+        st.request_light(2.0, [1.0, 2.0]);
+        assert_eq!(st.moonlord_requested_light, 1.0, "> 1 clamps to 1");
+        assert_eq!(st.moonlord_light_sources.len(), 2, "the spot still registers");
+    }
+
+    /// `SceneState.cs:420-517`: the RGB peripheral probe's last-row-wins tier
+    /// ladder (AnyNPCs, the overworld invasion rows and DD2Event.Ongoing).
+    #[test]
+    fn rgb_periheral_probe_follows_the_csharp_ladder() {
+        let mut st = SceneState::new();
+        let m = SceneMetrics::new();
+        st.update(&m);
+        assert_eq!(st.highest_tier_boss_or_event, 0);
+        // Two rows present: the later row (13) wins over 4.
+        let mut m = SceneMetrics::new();
+        m.closest_npc_position[4] = [10.0, 10.0];
+        st.update(&m);
+        assert_eq!(st.highest_tier_boss_or_event, 4);
+        m.closest_npc_position[13] = [10.0, 10.0];
+        st.update(&m);
+        assert_eq!(st.highest_tier_boss_or_event, 13);
+        // A goblin invasion only counts at overworld height.
+        let mut inv = SceneMetrics::new();
+        inv.closest_npc_position[50] = [10.0, 10.0];
+        inv.invasion_type = 1;
+        st.update(&inv);
+        assert_eq!(st.highest_tier_boss_or_event, 50, "underground: invasion ignored");
+        inv.zone_overworld_height = true;
+        st.update(&inv);
+        assert_eq!(st.highest_tier_boss_or_event, -1);
+        // DD2Event.Ongoing (-6) sits after 668 and before the 439 row.
+        let mut dd2 = SceneMetrics::new();
+        dd2.dd2_event_ongoing = true;
+        st.update(&dd2);
+        assert_eq!(st.highest_tier_boss_or_event, -6);
+        dd2.closest_npc_position[439] = [10.0, 10.0];
+        st.update(&dd2);
+        assert_eq!(st.highest_tier_boss_or_event, 439);
+        // Deerclops (668) needs the hostile flag and sits before the DD2 row.
+        let mut d = SceneMetrics::new();
+        d.closest_npc_position[668] = [10.0, 10.0];
+        st.update(&d);
+        assert_eq!(st.highest_tier_boss_or_event, 0, "non-hostile 668 does not count");
+        d.deerclops_hostile = true;
+        st.update(&d);
+        assert_eq!(st.highest_tier_boss_or_event, 668);
     }
 }
 

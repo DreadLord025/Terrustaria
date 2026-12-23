@@ -600,57 +600,6 @@ mod tests {
         t.flags |= FLAG_ACTIVE;
     }
 
-    // Projectile.cs:79311-79354 — the refund ladder (g82's witness,
-    // re-homed at the union). WRITTEN NOT RUN (code-only).
-    #[test]
-    fn w4_d4_union_the_death_refund_ladder() {
-        assert_eq!(coil_death_drop(171, 0.0), Some((985, 1)));
-        assert_eq!(coil_death_drop(171, 3.0), Some((965, 7)));
-        assert_eq!(coil_death_drop(171, 9.0), Some((965, 1)));
-        assert_eq!(coil_death_drop(171, 10.0), None);
-        assert_eq!(coil_death_drop(475, 0.0), Some((3005, 1)));
-        assert_eq!(coil_death_drop(475, 4.0), Some((2996, 6)));
-        assert_eq!(coil_death_drop(505, 0.0), Some((3079, 1)));
-        assert_eq!(coil_death_drop(505, 2.0), Some((3077, 8)));
-        assert_eq!(coil_death_drop(506, 0.0), Some((3080, 1)));
-        assert_eq!(coil_death_drop(506, 5.0), Some((3078, 5)));
-        assert_eq!(coil_death_drop(172, 0.0), None);
-        assert!(is_coil(171) && is_coil(475) && is_coil(505) && is_coil(506));
-        assert!(!is_coil(214) && !is_coil(155));
-    }
-
-    // Main.cs:29222-29272 — the reverse draw order + the ramps.
-    #[test]
-    fn w4_d4_union_the_chain_walks_backward_in_reverse_draw_order() {
-        let mut p = proj(171);
-        p.pos = Vec2::new(100.0, 100.0);
-        p.vel = Vec2::new(0.0, 14.0);
-        p.ai[0] = 30.0;
-        let links = coil_chain_segments(&p);
-        assert_eq!(links.len(), 30, "(int)(30 * 30/17 clamped 1)");
-        // The FIRST drawn link is the FAR end (walk index 29): the coil
-        // centre minus 29 * 5.6 on Y (every step normalizes to 5.6 up).
-        let far = links[0];
-        assert!((far.pos[0] - 107.0).abs() < 1e-3, "centre x = 100+7");
-        assert!((far.pos[1] - (107.0 - 29.0 * 5.6)).abs() < 1e-3);
-        // The LAST drawn link is the coil centre itself (walk index 0).
-        let near = links[29];
-        assert!((near.pos[0] - 107.0).abs() < 1e-3);
-        assert!((near.pos[1] - 107.0).abs() < 1e-3);
-        // Every link rotates atan2(-5.6, 0) - 1.57 = -PI/2 - 1.57.
-        let want = (-5.6f32).atan2(0.0) - 1.57;
-        for l in &links {
-            assert!((l.rot - want).abs() < 1e-5);
-            assert_eq!(l.sheet, 0, "171 draws Chain16 only");
-        }
-        // The count ramp: ai0 = 0 → no links; ai0 = 8 → (int)(30 * 8/17)
-        // = (int)14.117 = 14.
-        p.ai[0] = 0.0;
-        assert_eq!(coil_chain_segments(&p).len(), 0);
-        p.ai[0] = 8.0;
-        assert_eq!(coil_chain_segments(&p).len(), 14);
-    }
-
     // The SetDefaults rows + the rope-kind map (Projectile.cs:2604-2612,
     // :5534-5542, :27557-27569). WRITTEN NOT RUN (code-only).
     #[test]
@@ -665,7 +614,7 @@ mod tests {
         assert_eq!(coil_rope_kind(506), 366);
     }
 
-    // :27191-27201 — the counter, the 30-tick gravity gate, the spin.
+    // :27521-27531 — the counter, the 30-tick gravity gate, the spin.
     #[test]
     fn w4_g82_the_flight_counter_gravity_and_spin() {
         let mut w = world();
@@ -682,11 +631,11 @@ mod tests {
         assert_eq!(p.ai[0], 31.0);
         assert!((p.vel.y - 0.2).abs() < 1e-6, "tick 31 adds 0.2");
         assert!((p.vel.x - 9.85).abs() < 1e-6, "tick 31 decays by 0.985");
-        // The vy cap 14 (:27196-27199).
+        // The vy cap 14 (:27526-27529).
         p.vel.y = 13.95;
         coil_step(&mut p, &mut w, 0);
         assert_eq!(p.vel.y, 14.0);
-        // The spin: (|vx|+|vy|) * direction * 0.02 per tick (:27201).
+        // The spin: (|vx|+|vy|) * direction * 0.02 per tick (:27531).
         let mut q = proj(171);
         q.pos = Vec2::new(300.0, 300.0);
         q.vel = Vec2::new(3.0, 4.0);
@@ -726,7 +675,7 @@ mod tests {
         assert_eq!(q.pos, before + Vec2::new(9.85, 0.2));
     }
 
-    // :27202-27205 — a non-owner coil flies but never places.
+    // :27532-27535 — a non-owner coil flies but never places.
     #[test]
     fn w4_g82_the_owner_gate() {
         let mut w = world();
@@ -740,7 +689,7 @@ mod tests {
         assert_eq!(p.ai[1], 0.0);
     }
 
-    // :27240-27290 — the coil lands on a solid floor and places one rope
+    // :27570-27620 — the coil lands on a solid floor and places one rope
     // link in the free cell just above it, then dies. Contact geometry:
     // pos.y 460 → box bottom 474, +vel 10 → 484 overlaps the floor top 480,
     // so TileCollision clamps vy to 6 (≠10 → contact). Centre (320,467) →
@@ -756,13 +705,13 @@ mod tests {
         p.vel = Vec2::new(0.0, 10.0);
         let kills = coil_step(&mut p, &mut w, 0);
         assert!(kills.is_empty());
-        assert!(!p.active, "the Kill at :27290");
+        assert!(!p.active, "the Kill at :27620");
         assert_eq!(p.ai[1], 1.0, "one link placed above the floor");
         assert!(w.tile(20, 29).unwrap().active());
         assert_eq!(w.tile(20, 29).unwrap().kind, 213);
     }
 
-    // :27261-27264 — platforms flip the alternator and pass through
+    // :27591-27594 — platforms flip the alternator and pass through
     // without consuming budget (fall-through collision). Contact geometry:
     // pos.y 520.5 → box bottom 534.5, +vel 10 → 544.5 strictly overlaps the
     // row-34 floor top 544, so vy clamps to 9.5 (≠10 → contact); the centre
@@ -787,7 +736,7 @@ mod tests {
         assert_eq!(w.tile(20, 32).unwrap().kind, 19, "platforms untouched");
     }
 
-    // :27243/:27252/:27286 — the 10-link budget cap. The coil contacts a
+    // :27573/:27582/:27612 — the 10-link budget cap. The coil contacts a
     // wall on its right (x-only clamp) with a free shaft below its centre
     // column, so the walk places the full 10 links then stops on budget.
     #[test]
@@ -808,7 +757,7 @@ mod tests {
         p.vel = Vec2::new(10.0, 0.0);
         coil_step(&mut p, &mut w, 0);
         assert!(!p.active);
-        assert_eq!(p.ai[1], 10.0, "the budget caps at 10 (:27243)");
+        assert_eq!(p.ai[1], 10.0, "the budget caps at 10 (:27573)");
         for y in 19..29 {
             assert_eq!(w.tile(19, y).unwrap().kind, 213, "link at row {y}");
         }
@@ -816,9 +765,9 @@ mod tests {
     }
 
     // The final-phase faithfulness fixes (26e-f deltas 5+8): the C# `AI()`
-    // returns leave HandleMovement running (`:17015` → `UpdatePosition`
-    // `:20445`, 35 not on the `:20435` skip list; the `!active` return sits
-    // AFTER, `:17027`) — so BOTH the null-tile abort AND the placement kill
+    // returns leave HandleMovement running (`:17025` → `UpdatePosition`
+    // `:20462-20466`, 35 not on the `:20456` skip list; the `!active` return sits
+    // AFTER, `:17037`) — so BOTH the null-tile abort AND the placement kill
     // tick integrate the velocity.
     #[test]
     fn w4_g82_the_null_abort_and_the_kill_tick_still_integrate() {
@@ -835,10 +784,10 @@ mod tests {
         assert!(!p.active);
         assert!(
             (p.pos.y - (460.0 + 6.0 + 10.0)).abs() < 1e-4,
-            "the adjusted +6 THEN the dead-tick +10 (`:20445`)"
+            "the adjusted +6 THEN the dead-tick +10 (`:20462-20466`)"
         );
         // The null-tile abort: the ONLY reachable null-centre contact for
-        // a 14px box is the bottomSlope snap arm (`:27216-27221`) — it
+        // a 14px box is the bottomSlope snap arm (`:27546-27551`) — it
         // SETS pos.y = ty*16+24, pushing the centre a full cell BELOW the
         // sloped tile. Rig: a 32-row world (rows 0..31), a slope-4
         // (bottom-sloped) dirt cell at (20, 31) — the LAST row. The coil
@@ -865,15 +814,15 @@ mod tests {
         q.vel = Vec2::new(0.0, 5.0);
         let kills = coil_step(&mut q, &mut w2, 0);
         assert!(kills.is_empty());
-        assert!(q.active, "the null abort never kills (`:27244-27247`)");
+        assert!(q.active, "the null abort never kills (`:27574-27577`)");
         assert_eq!(q.ai[1], 0.0);
         assert!(
             (q.pos.y - (520.0 + 5.0 + 5.0)).abs() < 1e-4 && (q.pos.x - 328.0).abs() < 1e-4,
-            "snap 520 + adjusted 5 + the abort's raw-vel 5 (HandleMovement, `:17015`)"
+            "snap 520 + adjusted 5 + the abort's raw-vel 5 (HandleMovement, `:17025`)"
         );
     }
 
-    // Main.cs:29224-29268 — the chain geometry: count ramp, sag, reverse
+    // Main.cs:29224-29272 — the chain geometry: count ramp, sag, reverse
     // order, the 5.6 normalize. Hand-derived for vel (0, 14), ai0 = 30:
     // count 30, sag_step 0.4; link k's dy = -14 + 0.4*(k+1) stays negative
     // through k=29 (-2), so every link normalizes to 5.6 UP the -vel axis
@@ -892,7 +841,6 @@ mod tests {
         assert_eq!(links.len(), 30, "(int)(30 * 30/17 clamped 1)");
         // The FIRST drawn link is the FAR end (walk index 29): the coil
         // centre minus 29 * 5.6 on Y (every step normalizes to 5.6 up).
-        // centre minus 30 * 5.6 on Y (every step normalizes to 5.6 up).
         let far = links[0];
         assert!((far.pos[0] - 107.0).abs() < 1e-3, "centre x = 100+7");
         assert!((far.pos[1] - (107.0 - 29.0 * 5.6)).abs() < 1e-3);
@@ -906,8 +854,6 @@ mod tests {
             assert!((l.rot - want).abs() < 1e-5);
             assert_eq!(l.sheet, 0, "171 draws Chain16 only");
         }
-        // The count ramp: ai0 = 0 → no links; ai0 = 8 → (int)(30 * 8/17)
-        // = (int)14.117 = 14.
         // The count ramp: ai0 = 0 → no links; ai0 = 17 → 30; ai0 = 8 →
         // (int)(30 * 8/17) = (int)14.117 = 14.
         p.ai[0] = 0.0;
@@ -916,29 +862,8 @@ mod tests {
         assert_eq!(coil_chain_segments(&p).len(), 14);
     }
 
-    // Main.cs:29313-29328/:29374-29388 — the sheet alternation counts the
+    // Main.cs:29324-29332 / 29385-29392 — the sheet alternation counts the
     // DRAW index (0 at the far end), not the walk index.
-    #[test]
-    fn w4_d4_union_the_sheet_alternation_counts_the_draw_index() {
-        let mut p = proj(475);
-        p.pos = Vec2::new(100.0, 100.0);
-        p.vel = Vec2::new(0.0, 14.0);
-        p.ai[0] = 30.0;
-        let links = coil_chain_segments(&p);
-        assert_eq!(links[0].sheet, 0, "draw index 0 → Chain38");
-        assert_eq!(links[1].sheet, 1, "draw index 1 → Chain39");
-        assert_eq!(links[29].sheet, 1, "draw index 29 odd → Chain39");
-        assert_eq!(coil_chain_sheets(505), &["Chains_4", "Chains_5"]);
-        assert_eq!(coil_chain_sheets(506), &["Chains_6", "Chains_7"]);
-        // 506's num79 = 6 + i%2 (Main.cs:29381-29386) — the same parity.
-        let mut q = proj(506);
-        q.pos = Vec2::new(100.0, 100.0);
-        q.vel = Vec2::new(0.0, 14.0);
-        q.ai[0] = 30.0;
-        let lq = coil_chain_segments(&q);
-        assert_eq!((lq[0].sheet, lq[1].sheet), (0, 1));
-    }
-
     #[test]
     fn w4_g82_the_sheet_alternation_counts_the_draw_index() {
         let mut p = proj(475);
@@ -951,7 +876,7 @@ mod tests {
         assert_eq!(links[29].sheet, 1, "draw index 29 odd → Chain39");
         assert_eq!(coil_chain_sheets(505), &["Chains_4", "Chains_5"]);
         assert_eq!(coil_chain_sheets(506), &["Chains_6", "Chains_7"]);
-        // 506's num79 = 6 + i%2 (Main.cs:29381-29386) — the same parity.
+        // 506's num79 = 6 + i%2 (Main.cs:29385-29390) — the same parity.
         let mut q = proj(506);
         q.pos = Vec2::new(100.0, 100.0);
         q.vel = Vec2::new(0.0, 14.0);
@@ -960,7 +885,7 @@ mod tests {
         assert_eq!((lq[0].sheet, lq[1].sheet), (0, 1));
     }
 
-    // Main.cs:29243-29249 — the manhattan-<1 shrink quirk incl. the kept
+    // Main.cs:29245-29251 — the manhattan-<1 shrink quirk incl. the kept
     // 0/0 NaN pin: when -velocity exactly cancels the first sag step
     // (vel = (0, 0.4) at ai[0] >= 30), dx = dy = 0 → step 5.6*0 = 0,
     // len 0 → k = 0/0 NaN propagates through every later link (the C#
@@ -1009,6 +934,8 @@ mod tests {
         assert_eq!(coil_death_drop(506, 0.0), Some((3080, 1)));
         assert_eq!(coil_death_drop(506, 5.0), Some((3078, 5)));
         assert_eq!(coil_death_drop(172, 0.0), None);
+        assert!(is_coil(171) && is_coil(475) && is_coil(505) && is_coil(506));
+        assert!(!is_coil(214) && !is_coil(155));
     }
 
     // Player.cs:41905-41945 — the usability walk.

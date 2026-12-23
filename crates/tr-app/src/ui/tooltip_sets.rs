@@ -1,5 +1,5 @@
 //! The `ItemID.Sets` / `TileID.Sets` rows the item tooltip reads
-//! (`Main.MouseText_DrawItemTooltip_GetLinesInfo`, `Main.cs:20631-21343`).
+//! (`Main.MouseText_DrawItemTooltip_GetLinesInfo`, `Main.cs:21029-21761`).
 //! Pure membership tables only — the line builder lives in
 //! [`super::tooltip`]. `ItemDef` (the generated table) carries no columns
 //! for these flags, so the census keeps them here next to their consumer
@@ -14,19 +14,19 @@
 //! `ItemDef` columns (`d.has_vanity_effects`, `d.expert`, `d.tile_wand`,
 //! `d.extractinator_consumable`), and their tests pin the C# write list.
 
-/// `BuffID.Sets.IsWellFed` (`BuffID.cs:43`): the ONE definition lives in
+/// `BuffID.Sets.IsWellFed` (`ID/BuffID.cs:14`): the ONE definition lives in
 /// `crate::buffs` (`buffs.rs:132` — the three food buffs whose items print
-/// the expert life-regen row, `Main.cs:21005-21009`). Re-exported so the
+/// the expert life-regen row, `Main.cs:21410-21414`). Re-exported so the
 /// tooltip keeps its call path without a third copy (`a12-s12-3`).
 pub(super) use crate::buffs::is_well_fed;
 
 /// `Item.hasVanityEffects` — the 21 writes: the direct kinds
-/// (`Item.cs:7164,7307,11468,21270,28801,30254,32304,34739,38188,39183,
-/// 39687,40271,40689,40698,40962,42290,42988,43719`), `DefaultToGolfBall`
-/// (`:35459` — 3989, 4242-4255), `DefaultToInfoAccessory` (`:48622` — the
-/// watches/compass/GPS family) and `DefaultToMusicBox` (`:48650` — also
+/// (`Item.cs:6205,6324,9789,17823,24278,25571,27368,29429,32302,33135,
+/// 33577,34081,34433,34440,34662,35754,36362,36985`), `DefaultToGolfBall`
+/// (`:30026` — 3989, 4242-4255), `DefaultToInfoAccessory` (`:40813` — the
+/// watches/compass/GPS family) and `DefaultToMusicBox` (`:40827` — also
 /// `vanity=true`, so the social row's `!vanity` gate already excludes
-/// them). The social row (`Main.cs:20664`) reads it.
+/// them). The social row (`Main.cs:21067`) reads it.
 /// DEPRECATED-BY-UNION (128 §3): retires into f28's generated
 /// `d.has_vanity_effects` column (regen + FNV-pin `0x1dd2_84fc_4b36_2f46`).
 pub(super) fn has_vanity_effects(kind: u16) -> bool {

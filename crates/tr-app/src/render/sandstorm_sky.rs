@@ -147,26 +147,10 @@ impl SandstormSky {
         if a <= 0.0 {
             return;
         }
-        // `:54`: `new Color(new Vector4(0.85f, 0.66f, 0.33f, 1f) * 0.8f *
-        // Main.ColorOfTheSkies.ToVector4()) * _opacity * num`. The
-        // `Color(Vector4)` ctor clamps each channel to 0..1 and truncates it
-        // to a byte (`(byte)(v * 255)`); every `Color operator*` then
-        // truncates again (`(int)(b * s)`), alpha included — so the fold is
-        // two byte casts, not a continuous float product.
-        let v4 = [
-            0.85 * 0.8 * sky_color[0],
-            0.66 * 0.8 * sky_color[1],
-            0.33 * 0.8 * sky_color[2],
-            0.8,
-        ];
-        // `new Color(Vector4)`: clamp to 0..1, then truncate to a byte.
-        let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as i32 as u8;
-        // `Color operator*`: truncate every channel toward zero.
-        let s = |b: u8, f: f32| (b as f32 * f) as i32 as u8;
-        let scale = |c: [u8; 4], f: f32| [s(c[0], f), s(c[1], f), s(c[2], f), s(c[3], f)];
-        let base = [q(v4[0]), q(v4[1]), q(v4[2]), q(v4[3])];
-        // `Color * _opacity * num`: two separate byte truncations, in order.
-        let color = scale(scale(base, self.opacity), num).map(|b| b as f32 / 255.0);
+        // `:53-54`: `new Color(new Vector4(0.85f, 0.66f, 0.33f, 1f) * 0.8f *
+        // Main.ColorOfTheSkies.ToVector4()) * _opacity * num` (the fold lives
+        // in `sandstorm_tint` so the test exercises the live formula).
+        let color = sandstorm_tint(sky_color, self.opacity, severity).map(|b| b as f32 / 255.0);
         // `destinationRectangle = (0, 0, Main.screenWidth, Main.screenHeight)`
         // — the exact screen rect (no ±2 pad). The sky pass draws into the
         // world-space back range, so the screen rect maps through the
@@ -181,6 +165,31 @@ impl SandstormSky {
             color,
         );
     }
+}
+
+/// `SandstormSky.cs:53-54`: `num = Math.Min(1f, severity * 1.5f)` and
+/// `new Color(new Vector4(0.85f, 0.66f, 0.33f, 1f) * 0.8f * sky_color) *
+/// opacity * num`, returned as the four truncated color bytes. The
+/// `Color(Vector4)` ctor clamps each channel to 0..1 and truncates it to a
+/// byte (`(byte)(v * 255)`); every `Color operator*` then truncates again
+/// (`(int)(b * s)`), alpha included — so the fold is two byte casts, not a
+/// continuous float product.
+fn sandstorm_tint(sky_color: [f32; 3], opacity: f32, severity: f32) -> [u8; 4] {
+    let num = (severity * 1.5).min(1.0);
+    let v4 = [
+        0.85 * 0.8 * sky_color[0],
+        0.66 * 0.8 * sky_color[1],
+        0.33 * 0.8 * sky_color[2],
+        0.8,
+    ];
+    // `new Color(Vector4)`: clamp to 0..1, then truncate to a byte.
+    let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as i32 as u8;
+    // `Color operator*`: truncate every channel toward zero.
+    let s = |b: u8, f: f32| (b as f32 * f) as i32 as u8;
+    let scale = |c: [u8; 4], f: f32| [s(c[0], f), s(c[1], f), s(c[2], f), s(c[3], f)];
+    let base = [q(v4[0]), q(v4[1]), q(v4[2]), q(v4[3])];
+    // `Color * _opacity * num`: two separate byte truncations, in order.
+    scale(scale(base, opacity), num)
 }
 
 #[cfg(test)]
@@ -256,18 +265,7 @@ mod tests {
     fn w4_c40_the_tint_math_saturates_severity_at_two_thirds() {
         let sky_color = [0.5, 0.6, 0.7];
         let tint = |opacity: f32, severity: f32| -> [f32; 4] {
-            let num = (severity * 1.5).min(1.0);
-            let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as i32 as u8;
-            let s = |b: u8, f: f32| (b as f32 * f) as i32 as u8;
-            let scale =
-                |c: [u8; 4], f: f32| [s(c[0], f), s(c[1], f), s(c[2], f), s(c[3], f)];
-            let base = [
-                q(0.85 * 0.8 * sky_color[0]),
-                q(0.66 * 0.8 * sky_color[1]),
-                q(0.33 * 0.8 * sky_color[2]),
-                q(0.8),
-            ];
-            scale(scale(base, opacity), num).map(|b| b as f32 / 255.0)
+            sandstorm_tint(sky_color, opacity, severity).map(|b| b as f32 / 255.0)
         };
         // The `Color(Vector4)` bytes for [0.5, 0.6, 0.7] are [86, 80, 47, 204]
         // (0.34 * 255 = 86.7 → 86, etc.). At num 0.5: 86→43, 80→40 and

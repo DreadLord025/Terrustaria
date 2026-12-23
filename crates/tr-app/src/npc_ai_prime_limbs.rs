@@ -41,57 +41,57 @@
 //! The machines (`ai[2]` is the state, `ai[3]` the per-state counter,
 //! `localAI[0]` the cannon/laser shot cadence):
 //! * Vice (34, `:28447-28726`): the saw's dock/desync/despawn prologue
-//!   (`:28247-28272`) + state 99's 0.96-damp return (`:28273-28323`), the
-//!   0/3 block's DOUBLE `TargetClosest` (`:28332-28333`) + the 12-speed
-//!   |vx|+|vy| < 2 snap-vs-0.97-damp chase (`:28344-28361`), the hover's
+//!   (`:28449-28474`) + state 99's 0.96-damp return (`:28475-28525`), the
+//!   0/3 block's DOUBLE `TargetClosest` (`:28534-28535`) + the 12-speed
+//!   |vx|+|vy| < 2 snap-vs-0.97-damp chase (`:28546-28564`), the hover's
 //!   600-tick `ai[2]++` + the 300/230 TOP-edge Y band + the asymmetric
 //!   centre X band (headCentre+250 / headCentre, 0.3/-0.2 steps, ±9/-8
-//!   caps, `:28373-28427`), the dock-rotation overwrite (`:28429-28433`);
+//!   caps, `:28576-28630`), the dock-rotation overwrite (`:28632-28636`);
 //!   state 1's rise on the WIDER 280 dock with the head-velocity X blend
-//!   (`:28435-28465`), state 2's four-dash cycle (`:28466-28481`), state
+//!   (`:28638-28669`), state 2's four-dash cycle (`:28670-28685`), state
 //!   4's head-velocity Y blend + ±500 centre gate + 17-speed side dash
-//!   (`:28482-28507`), state 5's playerCentre−100 gate + four-cycle
-//!   (`:28508-28520`).
-//! * Cannon (35, `:28727-28961`): NO desync hysteresis and NO 99 state —
+//!   (`:28686-28712`), state 5's playerCentre−100 gate + four-cycle
+//!   (`:28713-28725`).
+//! * Cannon (35, `:28727-28962`): NO desync hysteresis and NO 99 state —
 //!   only 0 (hover/fire) and 1 (bombard), everything else RETURNS
-//!   (`:28679-28682`). State 0's head-gated drift (`localAI[0] += 2` on
-//!   attack `:28543`, the −100 Y band ±6, the −120·side X point ±8; the
-//!   hover's 1100-tick jump to 1 `:28595-28602`, the −150 Y band ±3, the
-//!   +200/+160 X band ±8), the dock rotation (`:28652-28656`), then the
-//!   UNCONDITIONAL 140-tick bomb at the REVERSED dock vector (`:28657-
-//!   28675`). State 1's 300-tick return-to-0 (`:28683-28690`), the
+//!   (`:28884-28887`). State 0's head-gated drift (`localAI[0] += 2` on
+//!   attack `:28748`, the −100 Y band ±6, the −120·side X point ±8; the
+//!   hover's 1100-tick jump to 1 `:28800-28807`, the −150 Y band ±3, the
+//!   +200/+160 X band ±8), the dock rotation (`:28857-28861`), then the
+//!   UNCONDITIONAL 140-tick bomb at the REVERSED dock vector (`:28862-
+//!   28880`). State 1's 300-tick return-to-0 (`:28888-28895`), the
 //!   head-X/player-Y−80 6-speed aim with the OVERWRITTEN dead Y store
-//!   (`:28692-28694`), the post-steer `TargetClosest` (`:28730`), the
-//!   40-tick bomb at the player (`:28736-28753`).
-//! * Laser (36, `:28963-29197`): also only 0/3 and 1 (`:28914-28917`
-//!   returns). State 0/3's head-gated drift (`localAI[0] += 3` `:28778`,
+//!   (`:28896-28899`), the post-steer `TargetClosest` (`:28936`), the
+//!   40-tick bomb at the player (`:28942-28960`).
+//! * Laser (36, `:28963-29197`): also only 0/3 and 1 (`:29120-29123`
+//!   returns). State 0/3's head-gated drift (`localAI[0] += 3` `:28984`,
 //!   the −100 Y band ±6, the −120·side X point ±8; the hover's 800-tick
-//!   `ai[2]++` `:28830-28836`, the −100 Y band ±3 at 0.1 steps, the
+//!   `ai[2]++` `:29036-29042`, the −100 Y band ±3 at 0.1 steps, the
 //!   −180·side X point ±8 at 0.14 steps), then the UNCONDITIONAL
-//!   `TargetClosest` + player aim (`:28886-28891`) + the 200-tick laser
-//!   volley (`:28892-28910`). State 1's 200-tick return-to-0
-//!   (`:28918-28925`), the playerCentre−350/−20 7-speed aim
-//!   (`:28926-28963`), the post-steer `TargetClosest` (`:28964`), the
-//!   80-tick laser volley (`:28970-28988`).
+//!   `TargetClosest` + player aim (`:29092-29097`) + the 200-tick laser
+//!   volley (`:29098-29116`). State 1's 200-tick return-to-0
+//!   (`:29124-29131`), the playerCentre−350/−20 7-speed aim
+//!   (`:29132-29170`), the post-steer `TargetClosest` (`:29171`), the
+//!   80-tick laser volley (`:29177-29195`).
 //!
 //! RNG by construction (every `Next` cited):
 //! * Vice (34): the arm draws NO `Main.rand` — every counter is
 //!   deterministic; the fn takes no RNG parameter (witness test).
 //! * Cannon (35): two draws per bomb, X then Y, `Next(-40, 41)` each
-//!   (`:28669-28670` the reversed-dock bomb, `:28748-28749` the player
+//!   (`:28874-28875` the reversed-dock bomb, `:28954-28955` the player
 //!   bomb) — the port's `UnifiedRandom::next_range(-40, 41)` is the exact
 //!   `Next(min, maxExclusive)` stream (`UnifiedRandom.cs:120-132`).
 //! * Laser (36): the same two-draw X-then-Y `Next(-40, 41)` pair per
-//!   volley (`:28904-28905` / `:28982-28983`).
+//!   volley (`:29110-29111` / `:29189-29190`).
 //! Both shooter arms gate the draws on `Main.netMode != 1` AND the
 //! `localAI[0]` STRICT `>` threshold — a client, or a non-firing tick,
 //! draws NOTHING (the stream-clone witness tests pin this).
-//! The head-gone despawn's `HitEffect()` (`:28269`/`:28531`/`:28766`)
-//! is the type-128..131 gore arm (`NPC.cs:89433-89469`), which the death
+//! The head-gone despawn's `HitEffect()` (`:28471`/`:28736`/`:28972`)
+//! is the type-128..131 gore arm (`NPC.cs:90678-90721`), which the death
 //! path runs (`npc_hit_effect_d`'s `128..=131` arm); the kill itself is
 //! the hp-0 convention plus `moon_despawn_kill`, so the `checkDead`-only
 //! `DeathSound` cue never plays (the C# deactivates with `active =
-//! false`, `NPC.cs:78042`).
+//! false`, `NPC.cs:78998`).
 //!
 //! Faithfulness notes vs the live `update_prime_limb` (the wiring round
 //! replaces each limb's share of it with its arm):
@@ -99,20 +99,20 @@
 //!   timers. The C# vice has SEVEN states, the cannon/laser three each.
 //! * The cannon's live 40-tick player bomb is the C#'s state-1 cadence
 //!   ONLY — state 0 fires every 140 ticks at the REVERSED dock vector
-//!   (`:28667-28668`), not at the player, and the hover jump is 1100
-//!   ticks (`:28596`), not the live arm's timer-less drift.
+//!   (`:28872-28873`), not at the player, and the hover jump is 1100
+//!   ticks (`:28801`), not the live arm's timer-less drift.
 //! * The laser's live 80-tick volley is the C#'s state-1 cadence ONLY —
-//!   state 0/3 fires every 200 ticks (`:28895`) after the hover's
-//!   800-tick advance (`:28831`), and both volleys step the spawn point
-//!   EIGHT velocity units ahead (`:28906-28907`/`:28984-28985`), not zero.
+//!   state 0/3 fires every 200 ticks (`:29101`) after the hover's
+//!   800-tick advance (`:29037`), and both volleys step the spawn point
+//!   EIGHT velocity units ahead (`:29112-29113`/`:29191-29192`), not zero.
 //! * The vice's live rise is the saw's 0.95/−0.1 shape — the C# damps
-//!   only downward Y at 0.9 (`:28437-28440`), blends X with the head's
-//!   velocity (`(vx·5 + head.vx)/6`, `:28446`), steps ±0.5 with the −9
-//!   cap, and rises on the WIDER 280 dock (`:28442`).
+//!   only downward Y at 0.9 (`:28640-28643`), blends X with the head's
+//!   velocity (`(vx·5 + head.vx)/6`, `:28649`), steps ±0.5 with the −9
+//!   cap, and rises on the WIDER 280 dock (`:28645`).
 //! * The desync hysteresis (vice only) is STRICT both ways: `> 800` arms
-//!   99, `< 400` disarms (`:28254`/`:28259`).
+//!   99, `< 400` disarms (`:28456`/`:28461`).
 //! * `spriteDirection = -(int)ai[0]` — the TRUNCATED int negation
-//!   (`:28247`/`:28524`/`:28759`), written FIRST in all three arms,
+//!   (`:28449`/`:28729`/`:28965`), written FIRST in all three arms,
 //!   BEFORE the despawn early-out.
 //! * The head-gone gate is `!active || aiStyle != 32` — any other style
 //!   in the head slot despawns the limb; `ai[2] += 10` per tick,
@@ -125,12 +125,12 @@
 //!   `(y as f64).atan2(x as f64) as f32` (the f64-on-f32 pattern), NOT an
 //!   f32 `sqrt`/`atan2`. The sums/products stay f32; the `12f / (float)
 //!   Math.Sqrt(...)` divisions are f32 divides of an f64-rounded sqrt.
-//! * Dead stores kept annotated: the vice's `num516` (`:28432`),
-//!   `num519`'s first value (`:28444`, reused for the dash scale at
-//!   `:28460`), `num522`'s first value (`:28487`, reused at `:28502`),
+//! * Dead stores kept annotated: the vice's `num516` (`:28635`),
+//!   `num519`'s first value (`:28647`, reused for the dash scale at
+//!   `:28664`), `num522`'s first value (`:28691`, reused at `:28707`),
 //!   and the cannon's `num531` head-Y read OVERWRITTEN by the
-//!   player-Y−80 read (`:28693-28694`) — kept in order. The cannon's
-//!   `num525` (`:28655`) and `num532` (`:28734`), and the laser's
+//!   player-Y−80 read (`:28898-28899`) — kept in order. The cannon's
+//!   `num525` (`:28860`) and `num532` (`:28940`), and the laser's
 //!   `num539`/`num546`, ARE read (the shot normalisers) — not dead.
 //! * The normalisers DIVIDE by the distance with no epsilon floor — a
 //!   zero distance yields the C#'s NaN/Inf verbatim (the live arm floors
@@ -138,13 +138,13 @@
 //!   kept verbatim.
 //! * The arms do NOT integrate `position += velocity` — all three are
 //!   noTileCollide, so `UpdateNPC` integrates after `AI()`
-//!   (`NPC.cs:90498`); the caller owns the step.
+//!   (`NPC.cs:91737`); the caller owns the step.
 //! * The despawn's fall-through is observationally identical to the
 //!   early return: `ai[2]` is 10 or ≥ 60, so no state branch matches
 //!   (`0/1/2/3/4/5/99` are all the tests; the cannon/laser `else`
 //!   returns on `!= 1` anyway).
 //! * `EncourageDespawn(10)` rides `Npc::encourage_despawn`
-//!   (`NPC.cs:7249-7256` — only ever lowers the window).
+//!   (`NPC.cs:7283-7290` — only ever lowers the window).
 //! * The shots ride `Npc::wants_hostile_shot` (`(type, x, y, vx, vy,
 //!   damage)` — the style28 seam); the C#'s knockback `0f` and
 //!   `Main.myPlayer` owner are the tuple's documented non-carried
@@ -153,11 +153,11 @@
 //!   `Projectile.cs:22496-22503`), damage 0. Laser: type 100
 //!   (`ProjectileID.DeathLaser`, `ID/ProjectileID.cs:652`, aiStyle 1),
 //!   damage 25 — the port's `projectile::DESTROYER_LASER` constant
-//!   carries the same id (`projectile/data.rs:380`).
+//!   carries the same id (`projectile/data.rs:384`).
 //! * `TargetClosest()` rides `npc_target::target_closest` (S1-D-3p) with
 //!   the arm's own C# style and `faceTarget = true` (the default):
-//!   vice `:28332-28333` (TWICE, kept), `:28455`, `:28497`; laser
-//!   `:28886`, `:28964`. The cannon arm calls NONE.
+//!   vice `:28534-28535` (TWICE, kept), `:28658`, `:28701`; cannon
+//!   `:28936` (state 1); laser `:29092`, `:29171`.
 
 use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
@@ -168,10 +168,10 @@ use tr_core::{UnifiedRandom, World};
 /// — the port's `World.prime_*` write-through carries only the position
 /// today, so the seam names every field the C# touches. Same shape as
 /// the sibling's `Style33Context` plus the head VELOCITY the vice's
-/// blends read (`:28446`/`:28489`).
+/// blends read (`:28649`/`:28693`).
 #[derive(Clone, Copy, Debug)]
 pub struct PrimeLimbContext {
-    /// `Main.npc[(int)ai[1]].active` (`NPC.cs:28263`/`:28525`/`:28760`).
+    /// `Main.npc[(int)ai[1]].active` (`NPC.cs:28465`/`:28730`/`:28966`).
     pub head_active: bool,
     /// `Main.npc[(int)ai[1]].aiStyle` — must be 32 (the head).
     pub head_ai_style: i32,
@@ -182,24 +182,24 @@ pub struct PrimeLimbContext {
     /// INTEGER division in every centre comparison).
     pub head_width: i32,
     /// `Main.npc[(int)ai[1]].velocity` — the vice's rise/fly blends
-    /// (`:28446`/`:28489`); the cannon/laser never read it.
+    /// (`:28649`/`:28693`); the cannon/laser never read it.
     pub head_vx: f32,
     pub head_vy: f32,
     /// `Main.npc[(int)ai[1]].ai[1]` — the head's phase: 0 hover,
-    /// 1 charge, 2 rage, 3 despawn (`:28326`/`:28537`/`:28772`).
+    /// 1 charge, 2 rage, 3 despawn (`:28528`/`:28742`/`:28978`).
     pub head_ai1: f32,
     /// `Main.netMode` — 0 single-player, 1 client, 2 server. Gates the
     /// despawn (`!= 2`) and the shot draws (`!= 1`).
     pub net_mode: i32,
     /// `Main.EverLastingTicker` for `TargetClosest`'s `targetSetFrame`
-    /// stamp (`NPC.cs:77780`).
+    /// stamp (`NPC.cs:78736`).
     pub ticker: u64,
 }
 
 /// The dock vector `(headCentre − offset·ai[0], head.Y + 230)` relative
 /// to the limb's FLOAT centre (`width * 0.5f`) — recomputed at each C#
 /// site. `offset` is 200 everywhere except the vice's state-1 rise
-/// (280, `:28442`). The head half-width is INTEGER division.
+/// (280, `:28645`). The head half-width is INTEGER division.
 fn dock_vector(npc: &Npc, ctx: &PrimeLimbContext, offset: f32) -> (f32, f32) {
     let (w, h) = npc.size();
     let cx = npc.x + w * 0.5;
@@ -253,13 +253,13 @@ pub fn prime_limb_step(
 /// dock → up to four 20-speed dashes at the player → the side sweep
 /// (state 4/5's 17-speed dashes), then back to the dock.
 pub fn style34_step(npc: &mut Npc, world: &World, ctx: &PrimeLimbContext, players: &[TargetCandidate]) {
-    // `:28247` — `spriteDirection = -(int)this.ai[0]` (truncation),
+    // `:28449` — `spriteDirection = -(int)this.ai[0]` (truncation),
     // written BEFORE the despawn gate.
     npc.sprite_dir = -(npc.ai[0] as i32);
-    // `:28248-28251` — the dock distance for the desync gate.
+    // `:28450-28453` — the dock distance for the desync gate.
     let (num508, num509) = dock_vector(npc, ctx, 200.0);
     let num510 = cs_sqrt(num508, num509);
-    // `:28252-28262` — the hysteresis: STRICT > 800 arms state 99,
+    // `:28454-28464` — the hysteresis: STRICT > 800 arms state 99,
     // STRICT < 400 disarms; the band between holds the state.
     if npc.ai[2] != 99.0 {
         if num510 > 800.0 {
@@ -268,10 +268,10 @@ pub fn style34_step(npc: &mut Npc, world: &World, ctx: &PrimeLimbContext, player
     } else if num510 < 400.0 {
         npc.ai[2] = 0.0;
     }
-    // `:28263-28272` — the head-gone despawn. `life = -1; HitEffect();
+    // `:28465-28474` — the head-gone despawn. `life = -1; HitEffect();
     // active = false` → the port's hp-0 convention plus the
     // `moon_despawn_kill` bypass flag: the C#'s `active = false` skips
-    // `checkDead` (`:78042`), so the death pass plays no `DeathSound`
+    // `checkDead` (`:78998`), so the death pass plays no `DeathSound`
     // cue/pitch draw (the HitEffect gore still runs, the 128..=131 arm).
     // The early return matches the fall-through: ai[2] is 10 or ≥ 60,
     // so no state branch below matches.
@@ -284,15 +284,15 @@ pub fn style34_step(npc: &mut Npc, world: &World, ctx: &PrimeLimbContext, player
         }
     }
     // The INTEGER half-width the centre comparisons use
-    // (`(float)(base.width / 2)`, `:28299` etc.).
+    // (`(float)(base.width / 2)`, `:28501` etc.).
     let (w, _h) = npc.size();
     let half_w = (w as i32 / 2) as f32;
     let head_cx = ctx.head_x + (ctx.head_width / 2) as f32;
     if npc.ai[2] == 99.0 {
-        // `:28273-28323` — the desync return: chase the head's TOP edge
+        // `:28475-28525` — the desync return: chase the head's TOP edge
         // on Y and CENTRE on X, damping only against the motion.
         if npc.y > ctx.head_y {
-            // `:28275-28286`.
+            // `:28477-28488`.
             if npc.vy > 0.0 {
                 npc.vy *= 0.96;
             }
@@ -301,7 +301,7 @@ pub fn style34_step(npc: &mut Npc, world: &World, ctx: &PrimeLimbContext, player
                 npc.vy = 8.0;
             }
         } else if npc.y < ctx.head_y {
-            // `:28287-28298`.
+            // `:28489-28500`.
             if npc.vy < 0.0 {
                 npc.vy *= 0.96;
             }
@@ -311,7 +311,7 @@ pub fn style34_step(npc: &mut Npc, world: &World, ctx: &PrimeLimbContext, player
             }
         }
         if npc.x + half_w > head_cx {
-            // `:28299-28310`.
+            // `:28501-28512`.
             if npc.vx > 0.0 {
                 npc.vx *= 0.96;
             }
@@ -321,7 +321,7 @@ pub fn style34_step(npc: &mut Npc, world: &World, ctx: &PrimeLimbContext, player
             }
         }
         if npc.x + half_w < head_cx {
-            // `:28311-28322`.
+            // `:28513-28524`.
             if npc.vx < 0.0 {
                 npc.vx *= 0.96;
             }
@@ -331,28 +331,28 @@ pub fn style34_step(npc: &mut Npc, world: &World, ctx: &PrimeLimbContext, player
             }
         }
     } else if npc.ai[2] == 0.0 || npc.ai[2] == 3.0 {
-        // `:28324-28434` — the dock hover / attack chase, gated on the
+        // `:28526-28637` — the dock hover / attack chase, gated on the
         // head's phase.
         if ctx.head_ai1 == 3.0 {
-            // `:28326-28329` — the head is despawning: follow it out.
+            // `:28528-28531` — the head is despawning: follow it out.
             npc.encourage_despawn(10);
         }
         if ctx.head_ai1 != 0.0 {
-            // `:28330-28370` — the head attacks: chase the player.
-            // `:28332-28333` — TargetClosest TWICE, verbatim (the C#
+            // `:28532-28573` — the head attacks: chase the player.
+            // `:28534-28535` — TargetClosest TWICE, verbatim (the C#
             // scans the slots two times back to back; the second call
             // re-stamps the tracking values).
             target_closest(npc, world, players, true, 34, ctx.ticker);
             target_closest(npc, world, players, true, 34, ctx.ticker);
             let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
             if p.dead {
-                // `:28334-28341` — a dead target: sink at 0.1 to 16.
+                // `:28536-28543` — a dead target: sink at 0.1 to 16.
                 npc.vy += 0.1;
                 if npc.vy > 16.0 {
                     npc.vy = 16.0;
                 }
             } else {
-                // `:28344-28368` — the 12-speed aim with INTEGER player
+                // `:28546-28572` — the 12-speed aim with INTEGER player
                 // half-extents, then the |vx|+|vy| < 2 SNAP-vs-DAMP
                 // switch (STRICT <, the C#'s Math.Abs sums in f32).
                 let (cw, ch) = npc.size();
@@ -362,23 +362,23 @@ pub fn style34_step(npc: &mut Npc, world: &World, ctx: &PrimeLimbContext, player
                 let num513 = 12.0 / cs_sqrt(num511, num512);
                 num511 *= num513;
                 num512 *= num513;
-                // `:28350` — the chase aim (OVERWRITTEN by the dock
-                // rotation at `:28433` below; both writes kept).
+                // `:28553` — the chase aim (OVERWRITTEN by the dock
+                // rotation at `:28636` below; both writes kept).
                 npc.rotation = cs_atan2(num512, num511) - 1.57;
                 if npc.vx.abs() + npc.vy.abs() < 2.0 {
-                    // `:28351-28357` — nearly still: snap onto the aim
+                    // `:28554-28560` — nearly still: snap onto the aim
                     // (the duplicate rotation write kept verbatim).
                     npc.rotation = cs_atan2(num512, num511) - 1.57;
                     npc.vx = num511;
                     npc.vy = num512;
                     npc.net_update = true;
                 } else {
-                    // `:28358-28361` — moving: damp BOTH components at
+                    // `:28561-28564` — moving: damp BOTH components at
                     // 0.97 unconditionally (no against-motion test).
                     npc.vx *= 0.97;
                     npc.vy *= 0.97;
                 }
-                // `:28362-28368` — the 600-tick chase reset lives
+                // `:28565-28571` — the 600-tick chase reset lives
                 // INSIDE the alive branch (a dead target never ticks
                 // it), back to state 0, NOT the hover's ++.
                 npc.ai[3] += 1.0;
@@ -389,15 +389,15 @@ pub fn style34_step(npc: &mut Npc, world: &World, ctx: &PrimeLimbContext, player
                 }
             }
         } else {
-            // `:28371-28428` — the head hovers: hold the dock band.
-            // `:28373-28379` — the 600-tick state advance FIRST.
+            // `:28574-28631` — the head hovers: hold the dock band.
+            // `:28576-28582` — the 600-tick state advance FIRST.
             npc.ai[3] += 1.0;
             if npc.ai[3] >= 600.0 {
                 npc.ai[2] += 1.0;
                 npc.ai[3] = 0.0;
                 npc.net_update = true;
             }
-            // `:28380-28403` — the Y band compares the TOP edge against
+            // `:28583-28606` — the Y band compares the TOP edge against
             // head.Y + 300 / + 230; the 70-px gap is a dead band.
             if npc.y > ctx.head_y + 300.0 {
                 if npc.vy > 0.0 {
@@ -416,7 +416,7 @@ pub fn style34_step(npc: &mut Npc, world: &World, ctx: &PrimeLimbContext, player
                     npc.vy = -3.0;
                 }
             }
-            // `:28404-28427` — the ASYMMETRIC X band: the right edge is
+            // `:28607-28630` — the ASYMMETRIC X band: the right edge is
             // headCentre + 250, the left edge headCentre itself; the
             // damp is 0.94 and the steps/caps differ per side
             // (−0.3/+9 right, +0.2/−8 left).
@@ -439,33 +439,33 @@ pub fn style34_step(npc: &mut Npc, world: &World, ctx: &PrimeLimbContext, player
                 }
             }
         }
-        // `:28429-28433` — the dock rotation, recomputed and written
+        // `:28632-28636` — the dock rotation, recomputed and written
         // AFTER both sub-branches (it overwrites the chase aim).
         let (num514, num515) = dock_vector(npc, ctx, 200.0);
-        // `:28432` — `num516` is a dead-store sqrt in the C# (computed,
+        // `:28635` — `num516` is a dead-store sqrt in the C# (computed,
         // never read); kept verbatim, no observable effect.
         let _num516 = cs_sqrt(num514, num515);
         npc.rotation = cs_atan2(num515, num514) + 1.57;
     } else if npc.ai[2] == 1.0 {
-        // `:28435-28465` — the rise on the WIDE dock: damp only downward
+        // `:28638-28669` — the rise on the WIDE dock: damp only downward
         // Y at 0.9, blend X with the head's velocity, ±0.5 steps, −9 cap.
         if npc.vy > 0.0 {
             npc.vy *= 0.9;
         }
-        // `:28441-28445` — the 280-offset dock (NOT 200).
+        // `:28644-28648` — the 280-offset dock (NOT 200).
         let (num517, num518) = dock_vector(npc, ctx, 280.0);
-        // `:28444` — `num519`'s FIRST value is a dead-store sqrt (the
-        // name is reused for the dash scale at `:28460` below).
+        // `:28647` — `num519`'s FIRST value is a dead-store sqrt (the
+        // name is reused for the dash scale at `:28664` below).
         let _num519 = cs_sqrt(num517, num518);
         npc.rotation = cs_atan2(num518, num517) + 1.57;
-        // `:28446-28452` — `(velocity.X * 5f + head.velocity.X) / 6f`.
+        // `:28649-28655` — `(velocity.X * 5f + head.velocity.X) / 6f`.
         npc.vx = (npc.vx * 5.0 + ctx.head_vx) / 6.0;
         npc.vx += 0.5;
         npc.vy -= 0.5;
         if npc.vy < -9.0 {
             npc.vy = -9.0;
         }
-        // `:28453-28464` — above head.Y − 280 (STRICT <, TOP edges):
+        // `:28656-28668` — above head.Y − 280 (STRICT <, TOP edges):
         // re-target and dash at the player at 20.
         if npc.y < ctx.head_y - 280.0 {
             target_closest(npc, world, players, true, 34, ctx.ticker);
@@ -481,7 +481,7 @@ pub fn style34_step(npc: &mut Npc, world: &World, ctx: &PrimeLimbContext, player
             npc.net_update = true;
         }
     } else if npc.ai[2] == 2.0 {
-        // `:28466-28481` — the dash ends below the player's TOP edge or
+        // `:28670-28685` — the dash ends below the player's TOP edge or
         // on any upward velocity: four dashes (ai[3] counts), then 3.
         let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
         if npc.y > p.y || npc.vy < 0.0 {
@@ -494,12 +494,12 @@ pub fn style34_step(npc: &mut Npc, world: &World, ctx: &PrimeLimbContext, player
             }
         }
     } else if npc.ai[2] == 4.0 {
-        // `:28482-28507` — the side sweep: dock rotation, Y blended with
+        // `:28686-28712` — the side sweep: dock rotation, Y blended with
         // the head's velocity, X pushed right at 0.5 to 12; once the
         // centre leaves headCentre ± 500, dash at the player at 17.
         let (num520, num521) = dock_vector(npc, ctx, 200.0);
-        // `:28487` — `num522`'s FIRST value is a dead-store sqrt (the
-        // name is reused for the dash scale at `:28502` below).
+        // `:28691` — `num522`'s FIRST value is a dead-store sqrt (the
+        // name is reused for the dash scale at `:28707` below).
         let _num522 = cs_sqrt(num520, num521);
         npc.rotation = cs_atan2(num521, num520) + 1.57;
         npc.vy = (npc.vy * 5.0 + ctx.head_vy) / 6.0;
@@ -507,7 +507,7 @@ pub fn style34_step(npc: &mut Npc, world: &World, ctx: &PrimeLimbContext, player
         if npc.vx > 12.0 {
             npc.vx = 12.0;
         }
-        // `:28495` — the ±500 gate compares CENTRES (integer halves),
+        // `:28699` — the ±500 gate compares CENTRES (integer halves),
         // both sides STRICT.
         if npc.x + half_w < head_cx - 500.0 || npc.x + half_w > head_cx + 500.0 {
             target_closest(npc, world, players, true, 34, ctx.ticker);
@@ -523,7 +523,7 @@ pub fn style34_step(npc: &mut Npc, world: &World, ctx: &PrimeLimbContext, player
             npc.net_update = true;
         }
     } else if npc.ai[2] == 5.0 {
-        // `:28508-28520` — the side dash's end gate rides the ELSE-IF
+        // `:28713-28725` — the side dash's end gate rides the ELSE-IF
         // CONDITION itself: only while the centre is left of
         // playerCentre − 100 (STRICT <). Four passes (ai[3]), then 0.
         // A stale/sentinel `target` reads the C# inactive dummy slot
@@ -891,7 +891,7 @@ pub fn style36_step(
                 npc.ai[3] = 0.0;
                 npc.net_update = true;
             }
-            // `:28837-28860` — the Y point head.Y − 100, ±0.1, ±3.
+            // `:29043-29066` — the Y point head.Y − 100, ±0.1, ±3.
             if npc.y > ctx.head_y - 100.0 {
                 if npc.vy > 0.0 {
                     npc.vy *= 0.96;
@@ -909,7 +909,7 @@ pub fn style36_step(
                     npc.vy = -3.0;
                 }
             }
-            // `:28861-28884` — the X point headCentre − 180·ai[0],
+            // `:29067-29090` — the X point headCentre − 180·ai[0],
             // ±0.14 steps, ±8 caps.
             if npc.x + half_w > head_cx - 180.0 * npc.ai[0] {
                 if npc.vx > 0.0 {
@@ -930,9 +930,9 @@ pub fn style36_step(
                 }
             }
         }
-        // `:28886-28891` — the UNCONDITIONAL re-target + player aim
+        // `:29092-29097` — the UNCONDITIONAL re-target + player aim
         // (both sub-branches reach it). `num539`'s sqrt IS read — the
-        // shot normaliser below (`:28901`).
+        // shot normaliser below (`:29107`).
         target_closest(npc, world, players, true, 36, ctx.ticker);
         let (cw, ch) = npc.size();
         let vector61 = (npc.x + cw * 0.5, npc.y + ch * 0.5);
@@ -941,12 +941,12 @@ pub fn style36_step(
         let mut num538 = p.y + (p.height / 2) as f32 - vector61.1;
         let mut num539 = cs_sqrt(num537, num538);
         npc.rotation = cs_atan2(num538, num537) - 1.57;
-        // `:28892-28910` — the volley: server/SP only, STRICT > 200.
+        // `:29098-29116` — the volley: server/SP only, STRICT > 200.
         if ctx.net_mode != 1 {
             npc.local_ai[0] += 1.0;
             if npc.local_ai[0] > 200.0 {
                 npc.local_ai[0] = 0.0;
-                // `:28898-28900` — speed 8, damage 25, type 100
+                // `:29104-29106` — speed 8, damage 25, type 100
                 // (`ProjectileID.DeathLaser`; the port's constant is
                 // named DESTROYER_LASER but carries the same id 100,
                 // `projectile/data.rs:380`).
@@ -956,11 +956,11 @@ pub fn style36_step(
                 num539 = num540 / num539;
                 num537 *= num539;
                 num538 *= num539;
-                // `:28904-28905` — the two draws, X then Y, ×0.05
+                // `:29110-29111` — the two draws, X then Y, ×0.05
                 // (FIVE times the cannon's 0.01 jitter).
                 num537 += rng.next_range(-40, 41) as f32 * 0.05;
                 num538 += rng.next_range(-40, 41) as f32 * 0.05;
-                // `:28906-28908` — the spawn point steps EIGHT velocity
+                // `:29112-29114` — the spawn point steps EIGHT velocity
                 // units ahead (the cannon steps four).
                 let spawn_x = vector61.0 + num537 * 8.0;
                 let spawn_y = vector61.1 + num538 * 8.0;
@@ -969,11 +969,11 @@ pub fn style36_step(
             }
         }
     } else {
-        // `:28912-28989` — everything but state 1 returns.
+        // `:29118-29196` — everything but state 1 returns.
         if npc.ai[2] != 1.0 {
             return;
         }
-        // `:28918-28925` — the 200-tick flank window.
+        // `:29124-29131` — the 200-tick flank window.
         npc.ai[3] += 1.0;
         if npc.ai[3] >= 200.0 {
             npc.local_ai[0] = 0.0;
@@ -981,7 +981,7 @@ pub fn style36_step(
             npc.ai[3] = 0.0;
             npc.net_update = true;
         }
-        // `:28926-28931` — the 7-speed aim at playerCentre − 350 on X,
+        // `:29132-29138` — the 7-speed aim at playerCentre − 350 on X,
         // playerCentre − 20 on Y (the flank point LEFT of the player,
         // regardless of the seat).
         let (cw, ch) = npc.size();
@@ -992,7 +992,7 @@ pub fn style36_step(
         let num546 = 7.0 / cs_sqrt(num544, num545);
         num544 *= num546;
         num545 *= num546;
-        // `:28932-28963` — the four independent comparisons: X damps
+        // `:29139-29170` — the four independent comparisons: X damps
         // 0.9 / steps 0.1, Y damps 0.9 / steps 0.03 (no caps).
         if npc.vx > num544 {
             if npc.vx > 0.0 {
@@ -1018,7 +1018,7 @@ pub fn style36_step(
             }
             npc.vy += 0.03;
         }
-        // `:28964-28969` — the re-target AFTER the steer, then the
+        // `:29171-29176` — the re-target AFTER the steer, then the
         // player aim rotation. `num546`'s reused sqrt IS read (the
         // volley normaliser below).
         target_closest(npc, world, players, true, 36, ctx.ticker);
@@ -1028,22 +1028,22 @@ pub fn style36_step(
         let mut num545 = p.y + (p.height / 2) as f32 - vector62.1;
         let mut num546 = cs_sqrt(num544, num545);
         npc.rotation = cs_atan2(num545, num544) - 1.57;
-        // `:28970-28988` — the 80-tick volley (STRICT > 80).
+        // `:29177-29195` — the 80-tick volley (STRICT > 80).
         if ctx.net_mode != 1 {
             npc.local_ai[0] += 1.0;
             if npc.local_ai[0] > 80.0 {
                 npc.local_ai[0] = 0.0;
-                // `:28976-28978` — speed 10, damage 25, type 100.
+                // `:29183-29185` — speed 10, damage 25, type 100.
                 let num547 = 10.0f32;
                 let num548 = 25i32;
                 let num549 = crate::projectile::DESTROYER_LASER;
                 num546 = num547 / num546;
                 num544 *= num546;
                 num545 *= num546;
-                // `:28982-28983` — the two draws, X then Y, ×0.05.
+                // `:29189-29190` — the two draws, X then Y, ×0.05.
                 num544 += rng.next_range(-40, 41) as f32 * 0.05;
                 num545 += rng.next_range(-40, 41) as f32 * 0.05;
-                // `:28984-28986` — EIGHT velocity units ahead.
+                // `:29191-29193` — EIGHT velocity units ahead.
                 let spawn_x = vector62.0 + num544 * 8.0;
                 let spawn_y = vector62.1 + num545 * 8.0;
                 npc.wants_hostile_shot
@@ -1051,7 +1051,7 @@ pub fn style36_step(
             }
         }
     }
-    // No `position += velocity` here: noTileCollide (`NPC.cs:90498`).
+    // No `position += velocity` here: noTileCollide (`NPC.cs:91737`).
 }
 #[cfg(test)]
 mod tests {
@@ -1118,7 +1118,7 @@ mod tests {
 
     // ---- the vice (34) ----
 
-    /// `NPC.cs:28252-28262` - the vice's desync hysteresis is STRICT
+    /// `NPC.cs:28454-28464` - the vice's desync hysteresis is STRICT
     /// both ways: > 800 arms 99, < 400 disarms, the band holds.
     #[test]
     fn the_vice_desync_hysteresis_is_strict_both_ways() {
@@ -1127,21 +1127,21 @@ mod tests {
         let p = [cand(1500.0, 1500.0)];
         let mut n = limb(NpcKind::PrimeVice, 1814.0 + 800.0, 1204.0);
         style34_step(&mut n, &w, &c, &p);
-        assert_eq!(n.ai[2], 0.0, "800 is not > 800 (:28254)");
+        assert_eq!(n.ai[2], 0.0, "800 is not > 800 (:28456)");
         let mut n2 = limb(NpcKind::PrimeVice, 1814.0 + 801.0, 1204.0);
         style34_step(&mut n2, &w, &c, &p);
         assert_eq!(n2.ai[2], 99.0);
         let mut n3 = limb(NpcKind::PrimeVice, 1814.0 + 400.0, 1204.0);
         n3.ai[2] = 99.0;
         style34_step(&mut n3, &w, &c, &p);
-        assert_eq!(n3.ai[2], 99.0, "400 is not < 400 (:28259)");
+        assert_eq!(n3.ai[2], 99.0, "400 is not < 400 (:28461)");
         let mut n4 = limb(NpcKind::PrimeVice, 1814.0 + 399.0, 1204.0);
         n4.ai[2] = 99.0;
         style34_step(&mut n4, &w, &c, &p);
         assert_eq!(n4.ai[2], 0.0);
     }
 
-    /// `NPC.cs:28247` + `:28263-28272` - the sprite flip is written
+    /// `NPC.cs:28449` + `:28465-28474` - the sprite flip is written
     /// BEFORE the despawn early-out (the draw-before-early-return
     /// trap), and the despawn counts on the server only.
     #[test]
@@ -1153,8 +1153,8 @@ mod tests {
         let mut n = limb(NpcKind::PrimeVice, 1814.0, 1204.0);
         n.ai[0] = -1.0; // the left seat: -(int)-1 = +1
         style34_step(&mut n, &w, &c, &p);
-        assert_eq!(n.hp, 0, "single-player dies at once (:28266)");
-        assert_eq!(n.sprite_dir, 1, "the flip ran BEFORE the return (:28247)");
+        assert_eq!(n.hp, 0, "single-player dies at once (:28468)");
+        assert_eq!(n.sprite_dir, 1, "the flip ran BEFORE the return (:28449)");
         c.net_mode = 2;
         let mut n2 = limb(NpcKind::PrimeVice, 1814.0, 1204.0);
         for want in [10.0, 20.0, 30.0, 40.0, 50.0] {
@@ -1163,10 +1163,10 @@ mod tests {
             assert!(n2.hp > 0, "{want} is not > 50");
         }
         style34_step(&mut n2, &w, &c, &p);
-        assert_eq!(n2.hp, 0, "60 > 50 (:28266)");
+        assert_eq!(n2.hp, 0, "60 > 50 (:28468)");
     }
 
-    /// `NPC.cs:28373-28427` - the hover: the 600-tick advance, the
+    /// `NPC.cs:28574-28631` - the hover: the 600-tick advance, the
     /// 300/230 TOP-edge Y band (a 70-px dead band), the asymmetric
     /// centre X band (headCentre+250 / headCentre) with the 0.94 damp
     /// and the DIFFERENT per-side steps (-0.3/+9 vs +0.2/-8).
@@ -1184,7 +1184,7 @@ mod tests {
         let mut n2 = limb(NpcKind::PrimeVice, 1814.0, 1260.0);
         n2.vy = 1.25;
         style34_step(&mut n2, &w, &c, &p);
-        assert_eq!(n2.vy, 1.25, "the 230..300 gap holds (:28380/:28392)");
+        assert_eq!(n2.vy, 1.25, "the 230..300 gap holds (:28583/:28595)");
         // The X band: centre 2291 > 2290 pushes left at 0.3 (0.94 damp).
         let mut n3 = limb(NpcKind::PrimeVice, 2265.0, 1260.0);
         n3.vx = 1.0;
@@ -1203,12 +1203,12 @@ mod tests {
         let mut n6 = limb(NpcKind::PrimeVice, 1814.0, 1204.0);
         n6.ai[3] = 599.0;
         style34_step(&mut n6, &w, &c, &p);
-        assert_eq!(n6.ai[2], 1.0, "ai[2]++ (:28376)");
+        assert_eq!(n6.ai[2], 1.0, "ai[2]++ (:28579)");
         assert_eq!(n6.ai[3], 0.0);
         assert!(n6.net_update);
     }
 
-    /// `NPC.cs:28344-28368` - the attack chase: the |vx|+|vy| < 2 SNAP
+    /// `NPC.cs:28544-28571` - the attack chase: the |vx|+|vy| < 2 SNAP
     /// onto the 12-speed aim (STRICT <), the >= 2 unconditional 0.97
     /// damp of BOTH components, the dead-target sink that never ticks
     /// the 600-reset, and the dock rotation overwriting the aim.
@@ -1224,11 +1224,11 @@ mod tests {
         let dx = 2110.0f32 - 1840.0;
         let dy = 1251.0f32 - 1230.0;
         let scale = 12.0 / cs_sqrt(dx, dy);
-        assert_eq!(n.vx, dx * scale, "the snap (:28354)");
-        assert_eq!(n.vy, dy * scale, "the snap (:28355)");
+        assert_eq!(n.vx, dx * scale, "the snap (:28557)");
+        assert_eq!(n.vy, dy * scale, "the snap (:28558)");
         assert!(n.net_update);
-        assert_eq!(n.ai[3], 1.0, "the alive branch ticks the reset (:28362)");
-        // The dock rotation overwrites the chase aim (:28433).
+        assert_eq!(n.ai[3], 1.0, "the alive branch ticks the reset (:28565)");
+        // The dock rotation overwrites the chase aim (:28636).
         let (ddx, ddy) = (2040.0 - 200.0 - 1840.0, 1230.0 - 1230.0);
         assert_eq!(n.rotation, cs_atan2(ddy, ddx) + 1.57);
         // Moving (|3| + |0| >= 2): both components damp at 0.97.
@@ -1236,23 +1236,23 @@ mod tests {
         n2.vx = 3.0;
         n2.vy = -1.0;
         style34_step(&mut n2, &w, &c, &p);
-        assert_eq!(n2.vx, 3.0 * 0.97, "unconditional damp (:28360)");
+        assert_eq!(n2.vx, 3.0 * 0.97, "unconditional damp (:28563)");
         assert_eq!(n2.vy, -1.0 * 0.97);
         // Exactly 2 (|2| + |0|): NOT < 2, so damp.
         let mut n3 = limb(NpcKind::PrimeVice, 1814.0, 1204.0);
         n3.vx = 2.0;
         style34_step(&mut n3, &w, &c, &p);
-        assert_eq!(n3.vx, 2.0 * 0.97, "2 is not < 2 (:28351)");
+        assert_eq!(n3.vx, 2.0 * 0.97, "2 is not < 2 (:28554)");
         // Dead target: sink, and the 600-counter never ticks.
         let mut pd = cand(2100.0, 1230.0);
         pd.dead = true;
         let mut n4 = limb(NpcKind::PrimeVice, 1814.0, 1204.0);
         style34_step(&mut n4, &w, &c, &[pd]);
-        assert_eq!(n4.vy, 0.1, "the dead sink (:28336)");
+        assert_eq!(n4.vy, 0.1, "the dead sink (:28538)");
         assert_eq!(n4.ai[3], 0.0, "the reset lives in the alive branch only");
     }
 
-    /// `NPC.cs:28435-28464` - the rise: only downward Y damps (0.9),
+    /// `NPC.cs:28638-28669` - the rise: only downward Y damps (0.9),
     /// X blends with the head's velocity ((vx*5 + head.vx)/6), the
     /// +/-0.5 steps and the -9 cap, the WIDE 280 dock rotation, and
     /// the 20-speed dash strictly above head.Y - 280.
@@ -1268,9 +1268,9 @@ mod tests {
         n.vx = 6.0;
         n.vy = 1.0;
         style34_step(&mut n, &w, &c, &p);
-        assert_eq!(n.vx, (6.0 * 5.0 + 6.0) / 6.0 + 0.5, "the blend (:28446-28447)");
+        assert_eq!(n.vx, (6.0 * 5.0 + 6.0) / 6.0 + 0.5, "the blend (:28649-28650)");
         assert!((n.vy - (1.0 * 0.9 - 0.5)).abs() < 1e-6, "{}", n.vy);
-        assert_eq!(n.ai[2], 1.0, "721 is not < 720 (:28453)");
+        assert_eq!(n.ai[2], 1.0, "721 is not < 720 (:28656)");
         // The rotation rides the 280 dock, not the 200 dock.
         let (cw, ch) = n.size();
         let ddx = 2040.0 - 280.0 - (1814.0 + cw * 0.5);
@@ -1289,7 +1289,7 @@ mod tests {
         assert!(n2.net_update);
     }
 
-    /// `NPC.cs:28466-28481` + `:28495-28520` - the four-dash cycle,
+    /// `NPC.cs:28670-28685` + `:28699-28725` - the four-dash cycle,
     /// the +/-500 centre gate into the 17-speed side dash, and state
     /// 5's end gate riding the ELSE-IF CONDITION (playerCentre - 100).
     #[test]
@@ -1315,7 +1315,7 @@ mod tests {
         n3.ai[2] = 4.0;
         n3.vy = 6.0;
         style34_step(&mut n3, &w, &c, &p);
-        assert_eq!(n3.vy, (6.0 * 5.0 + 0.0) / 6.0, "the Y blend (:28489)");
+        assert_eq!(n3.vy, (6.0 * 5.0 + 0.0) / 6.0, "the Y blend (:28693)");
         assert_eq!(n3.vx, 0.5);
         assert_eq!(n3.ai[2], 4.0, "centre 1840 is inside 1540..2540");
         // Centre 1539 < 1540: the 17-speed dash, state 5.
@@ -1339,7 +1339,7 @@ mod tests {
         let mut n6 = limb(NpcKind::PrimeVice, 1985.0, 1204.0);
         n6.ai[2] = 5.0;
         style34_step(&mut n6, &w, &c, &p);
-        assert_eq!(n6.ai[2], 5.0, "2011 is not < 2010 (:28508)");
+        assert_eq!(n6.ai[2], 5.0, "2011 is not < 2010 (:28713)");
         let mut n7 = limb(NpcKind::PrimeVice, 1814.0, 1204.0);
         n7.ai[2] = 5.0;
         n7.ai[3] = 4.0;
@@ -1364,7 +1364,7 @@ mod tests {
 
     // ---- the cannon (35) ----
 
-    /// `NPC.cs:28595-28602` - the hover's 1100-tick jump into state 1
+    /// `NPC.cs:28800-28807` - the hover's 1100-tick jump into state 1
     /// zeroes the shot cadence BEFORE the shot block ticks it; the
     /// head-gone despawn keeps the truncated flip (draw-before-return).
     #[test]
@@ -1376,9 +1376,9 @@ mod tests {
         n.ai[3] = 1099.0;
         n.local_ai[0] = 90.0;
         style35_step(&mut n, &w, &c, &p, &mut rng());
-        assert_eq!(n.ai[2], 1.0, "the 1100th tick (:28596)");
+        assert_eq!(n.ai[2], 1.0, "the 1100th tick (:28801)");
         assert_eq!(n.ai[3], 0.0);
-        assert_eq!(n.local_ai[0], 1.0, "zeroed then ticked (:28598/:28659)");
+        assert_eq!(n.local_ai[0], 1.0, "zeroed then ticked (:28803/:28865)");
         assert!(n.net_update);
         let mut n2 = limb(NpcKind::PrimeCannon, 1814.0, 1204.0);
         n2.ai[3] = 1098.0;
@@ -1387,16 +1387,16 @@ mod tests {
         assert_eq!(n2.ai[3], 1099.0);
         // The despawn: flip first, hp-0, no further writes.
         let mut cd = ctx();
-        cd.head_ai_style = 33; // any non-32 style despawns (:28525)
+        cd.head_ai_style = 33; // any non-32 style despawns (:28730)
         let mut n3 = limb(NpcKind::PrimeCannon, 1814.0, 1204.0);
         n3.ai[0] = -1.0;
         style35_step(&mut n3, &w, &cd, &p, &mut rng());
         assert_eq!(n3.hp, 0);
-        assert_eq!(n3.sprite_dir, 1, "-(int)-1 ran first (:28524)");
+        assert_eq!(n3.sprite_dir, 1, "-(int)-1 ran first (:28729)");
         assert_eq!(n3.ai[3], 0.0, "the early return skips the state block");
     }
 
-    /// `NPC.cs:28657-28675` - the state-0 bomb: STRICT > 140 on the
+    /// `NPC.cs:28862-28880` - the state-0 bomb: STRICT > 140 on the
     /// cadence, the REVERSED dock vector (0f - num), the +/-0.4 jitter
     /// (two draws, X then Y), the spawn point FOUR velocity units ahead
     /// of the limb centre, type 102 / damage 0.
@@ -1413,7 +1413,7 @@ mod tests {
         let mut r = rng();
         let mut witness = r.clone();
         style35_step(&mut n, &w, &c, &p, &mut r);
-        assert_eq!(n.wants_hostile_shot.len(), 1, "141 > 140 (:28660)");
+        assert_eq!(n.wants_hostile_shot.len(), 1, "141 > 140 (:28865)");
         let (ty, sx, sy, vx, vy, dmg) = n.wants_hostile_shot[0];
         assert_eq!(ty, crate::projectile::BOMB_SKELETRON);
         assert_eq!(dmg, 0);
@@ -1424,7 +1424,7 @@ mod tests {
         let jy = witness.next_range(-40, 41) as f32 * 0.01;
         assert_eq!(vx, (0.0 - 0.0) * (12.0 / 100.0) + jx);
         assert_eq!(vy, (0.0 - 100.0) * (12.0 / 100.0) + jy);
-        assert_eq!(sx, 1840.0 + vx * 4.0, "four units ahead (:28671)");
+        assert_eq!(sx, 1840.0 + vx * 4.0, "four units ahead (:28876)");
         assert_eq!(sy, 1130.0 + vy * 4.0);
         assert_eq!(n.local_ai[0], 0.0);
         assert_eq!(r, witness, "exactly two draws, X then Y");
@@ -1439,7 +1439,7 @@ mod tests {
         assert_eq!(r2, before, "a non-firing tick draws nothing");
     }
 
-    /// `NPC.cs:28657` - the client gate: netMode == 1 never ticks the
+    /// `NPC.cs:28862` - the client gate: netMode == 1 never ticks the
     /// cadence and never draws.
     #[test]
     fn the_cannon_client_never_fires_or_draws() {
@@ -1453,11 +1453,11 @@ mod tests {
         let before = r.clone();
         style35_step(&mut n, &w, &c, &p, &mut r);
         assert!(n.wants_hostile_shot.is_empty());
-        assert_eq!(n.local_ai[0], 500.0, "the ++ itself is gated (:28657-28659)");
+        assert_eq!(n.local_ai[0], 500.0, "the ++ itself is gated (:28862-28864)");
         assert_eq!(r, before);
     }
 
-    /// `NPC.cs:28683-28753` - the bombard state: the 300-tick return,
+    /// `NPC.cs:28882-28960` - the bombard state: the 300-tick return,
     /// the head-X/player-Y-80 aim (the dead head-Y store kept), the
     /// four 0.9-damp comparisons with the 0.04/0.08 steps, and the
     /// STRICT > 40 player bomb at speed 10.
@@ -1473,7 +1473,7 @@ mod tests {
         let mut r = rng();
         let mut witness = r.clone();
         style35_step(&mut n, &w, &c, &p, &mut r);
-        assert_eq!(n.wants_hostile_shot.len(), 1, "41 > 40 (:28739)");
+        assert_eq!(n.wants_hostile_shot.len(), 1, "41 > 40 (:28945)");
         let (ty, sx, sy, vx, vy, dmg) = n.wants_hostile_shot[0];
         assert_eq!(ty, crate::projectile::BOMB_SKELETRON);
         assert_eq!(dmg, 0);
@@ -1491,8 +1491,8 @@ mod tests {
         // playerCentreY 1251 - 80 - 1130) = (+200, +41) scaled to 6 -
         // both positive, so vx 0 steps +0.04 and vy 0 steps +0.08
         // (no damp: the velocity is not > 0 on entry).
-        assert_eq!(n.vx, 0.04, "the +0.04 step (:28712)");
-        assert_eq!(n.vy, 0.08, "the +0.08 step (:28728)");
+        assert_eq!(n.vx, 0.04, "the +0.04 step (:28918)");
+        assert_eq!(n.vy, 0.08, "the +0.08 step (:28934)");
         // The 300th tick returns to 0.
         let mut n2 = limb(NpcKind::PrimeCannon, 1814.0, 1104.0);
         n2.ai[2] = 1.0;
@@ -1500,10 +1500,10 @@ mod tests {
         style35_step(&mut n2, &w, &c, &p, &mut rng());
         assert_eq!(n2.ai[2], 0.0);
         assert_eq!(n2.ai[3], 0.0);
-        // The return zeroes the cadence (:28686), but the shot block
-        // still runs THIS tick and ticks it once (:28738) -> 1.
-        assert_eq!(n2.local_ai[0], 1.0, "zeroed then ++ (:28686/:28738)");
-        // Any other state returns untouched (:28679-28682).
+        // The return zeroes the cadence (:28891), but the shot block
+        // still runs THIS tick and ticks it once (:28944) -> 1.
+        assert_eq!(n2.local_ai[0], 1.0, "zeroed then ++ (:28891/:28944)");
+        // Any other state returns untouched (:28884-28886).
         let mut n3 = limb(NpcKind::PrimeCannon, 1814.0, 1104.0);
         n3.ai[2] = 99.0;
         n3.ai[3] = 7.0;
@@ -1514,7 +1514,7 @@ mod tests {
 
     // ---- the laser (36) ----
 
-    /// `NPC.cs:28830-28836` - the hover's 800-tick ai[2]++ (NOT a
+    /// `NPC.cs:29036-29042` - the hover's 800-tick ai[2]++ (NOT a
     /// jump-to-1: from state 3 it would reach 4, which then returns
     /// forever - kept verbatim), and the head-attack pre-load +3.
     #[test]
@@ -1525,7 +1525,7 @@ mod tests {
         let mut n = limb(NpcKind::PrimeLaser, 1814.0, 1204.0);
         n.ai[3] = 799.0;
         style36_step(&mut n, &w, &c, &p, &mut rng());
-        assert_eq!(n.ai[2], 1.0, "ai[2]++ (:28833)");
+        assert_eq!(n.ai[2], 1.0, "ai[2]++ (:29039)");
         assert_eq!(n.ai[3], 0.0);
         assert!(n.net_update);
         // From 3: ++ reaches 4 (no clamp - the C# verbatim).
@@ -1534,15 +1534,15 @@ mod tests {
         n2.ai[3] = 799.0;
         style36_step(&mut n2, &w, &c, &p, &mut rng());
         assert_eq!(n2.ai[2], 4.0);
-        // The attack gate pre-loads +3 per tick (:28778).
+        // The attack gate pre-loads +3 per tick (:28984).
         let mut ca = ctx();
         ca.head_ai1 = 1.0;
         let mut n3 = limb(NpcKind::PrimeLaser, 1814.0, 1204.0);
         style36_step(&mut n3, &w, &ca, &p, &mut rng());
-        assert_eq!(n3.local_ai[0], 4.0, "+3 then the ++ (:28778/:28894)");
+        assert_eq!(n3.local_ai[0], 4.0, "+3 then the ++ (:28984/:29100)");
     }
 
-    /// `NPC.cs:28886-28908` - the state-0 volley: the unconditional
+    /// `NPC.cs:29092-29116` - the state-0 volley: the unconditional
     /// re-target + player aim, STRICT > 200, speed 8, damage 25, type
     /// 100, the x0.05 jitter (two draws), the spawn EIGHT units ahead.
     #[test]
@@ -1555,7 +1555,7 @@ mod tests {
         let mut r = rng();
         let mut witness = r.clone();
         style36_step(&mut n, &w, &c, &p, &mut r);
-        assert_eq!(n.wants_hostile_shot.len(), 1, "201 > 200 (:28895)");
+        assert_eq!(n.wants_hostile_shot.len(), 1, "201 > 200 (:29101)");
         let (ty, sx, sy, vx, vy, dmg) = n.wants_hostile_shot[0];
         assert_eq!(ty, crate::projectile::DESTROYER_LASER, "id 100");
         assert_eq!(dmg, 25);
@@ -1564,7 +1564,7 @@ mod tests {
         let jy = witness.next_range(-40, 41) as f32 * 0.05;
         assert_eq!(vx, 270.0 * s + jx);
         assert_eq!(vy, 121.0 * s + jy);
-        assert_eq!(sx, 1840.0 + vx * 8.0, "eight units ahead (:28906)");
+        assert_eq!(sx, 1840.0 + vx * 8.0, "eight units ahead (:29112)");
         assert_eq!(sy, 1130.0 + vy * 8.0);
         assert_eq!(r, witness, "exactly two draws, X then Y");
         // The rotation is the player aim (- 1.57), computed BEFORE the
@@ -1580,7 +1580,7 @@ mod tests {
         assert_eq!(r2, before);
     }
 
-    /// `NPC.cs:28918-28986` - the flank state: the 200-tick return, the
+    /// `NPC.cs:29118-29196` - the flank state: the 200-tick return, the
     /// playerCentre-350/-20 aim with the 0.1/0.03 steps, the STRICT
     /// > 80 volley at speed 10, and the non-1 early return.
     #[test]
@@ -1597,9 +1597,9 @@ mod tests {
         // The flank point: (2110 - 350, 1251 - 20) = (1760, 1231);
         // from centre (1840, 1130): (-80, +101). vx 0 > aimX: damp
         // guard fails (0 not > 0), step -0.1. vy 0 < aimY: step +0.03.
-        assert_eq!(n.vx, -0.1, "the -0.1 step (:28938)");
-        assert_eq!(n.vy, 0.03, "the +0.03 step (:28962)");
-        assert_eq!(n.wants_hostile_shot.len(), 1, "81 > 80 (:28973)");
+        assert_eq!(n.vx, -0.1, "the -0.1 step (:29145)");
+        assert_eq!(n.vy, 0.03, "the +0.03 step (:29169)");
+        assert_eq!(n.wants_hostile_shot.len(), 1, "81 > 80 (:29180)");
         let (ty, sx, sy, vx, vy, dmg) = n.wants_hostile_shot[0];
         assert_eq!(ty, crate::projectile::DESTROYER_LASER);
         assert_eq!(dmg, 25);
@@ -1617,17 +1617,17 @@ mod tests {
         n2.ai[3] = 199.0;
         style36_step(&mut n2, &w, &c, &p, &mut rng());
         assert_eq!(n2.ai[2], 0.0);
-        // Zeroed at :28921, then the volley block ticks it (:28972).
-        assert_eq!(n2.local_ai[0], 1.0, "(:28921/:28972)");
+        // Zeroed at :29127, then the volley block ticks it (:29179).
+        assert_eq!(n2.local_ai[0], 1.0, "(:29127/:29179)");
         // State 2 (or anything not 0/3/1) returns untouched.
         let mut n3 = limb(NpcKind::PrimeLaser, 1814.0, 1104.0);
         n3.ai[2] = 2.0;
         n3.ai[3] = 5.0;
         style36_step(&mut n3, &w, &c, &p, &mut rng());
-        assert_eq!(n3.ai[3], 5.0, "the early return (:28914-28917)");
+        assert_eq!(n3.ai[3], 5.0, "the early return (:29120-29123)");
     }
 
-    /// `NPC.cs:28892` - the client gate: netMode == 1 never ticks the
+    /// `NPC.cs:29098` - the client gate: netMode == 1 never ticks the
     /// cadence and never draws (both volley sites).
     #[test]
     fn the_laser_client_never_fires_or_draws() {
@@ -1648,7 +1648,7 @@ mod tests {
         style36_step(&mut n2, &w, &c, &p, &mut r);
         assert!(n2.wants_hostile_shot.is_empty());
         assert_eq!(n2.local_ai[0], 500.0);
-        assert_eq!(r, before, "both volley sites gated (:28892/:28970)");
+        assert_eq!(r, before, "both volley sites gated (:29098/:29177)");
     }
 
     /// The dispatcher: kind-keyed routing, the saw excluded, and the
@@ -1713,7 +1713,7 @@ mod tests {
             assert_eq!(n.despawn_timer, 10, "{kind:?} only lowers");
         }
         // The vice's state 3 and the laser's state 3 gate too
-        // (:28326 / :28772); the cannon has no state 3.
+        // (:28528 / :28978); the cannon has no state 3.
         for kind in [NpcKind::PrimeVice, NpcKind::PrimeLaser] {
             let mut n = limb(kind, 1814.0, 1204.0);
             n.ai[2] = 3.0;

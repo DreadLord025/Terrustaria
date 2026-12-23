@@ -5478,7 +5478,8 @@ mod tests {
         assert!(m.is_active());
         // same type is a no-op (:6271) — the buff refresh must not re-add
         assert_eq!(m.set_mount(10, false), None);
-        // type 5 while wet is guarded (:6271) even though the row is absent
+        // type 5 while wet is guarded (:6271): the wet gate refuses Bee (5)
+        // before any row state is touched
         assert_eq!(m.set_mount(5, true), None);
         // a swap clears the old buff (:6277)
         let swap = m.set_mount(40, false).expect("horse swap");
@@ -6099,6 +6100,58 @@ mod tests {
                 }
             }
         }
+        // The non-row overlay sheets of `Mount.Draw`'s switch: Pirate
+        // Minecart 35's 8-frame `Extra[142]` (`Mount.cs:5964`), Coffin 38's
+        // `Extra[151]` (`:5984`), Slime 50's `Extra[205]`/`[206]`/`[207]`
+        // (`:6010`, `:6020`, `:5917`) and the Witch Broom 23 trinket
+        // `Extra[114]` (`:6069`).
+        for name in [
+            "Extra_142",
+            "Extra_151",
+            "Extra_205",
+            "Extra_206",
+            "Extra_207",
+            "Extra_114",
+        ] {
+            assert!(packed(name), "draw overlay {name} is never packed");
+        }
+    }
+
+    /// `Mount.cs:5935-5963` — the Pirate Minecart's (35) `ExtraFrameMountData`
+    /// overlay run by `update_extra_frame`: slow ticks advance +1/tick and
+    /// clamp at frame 5; fast ticks add `min(2, |vx * 0.4|)` and skip frames
+    /// 3-4 (so 2 wraps to 0). `SetMount` (`:6365-6368`) news it at frame 0.
+    #[test]
+    fn s1_l_8b_pirate_minecart_extra_frame_advances_and_wraps() {
+        let mut m = MountState::default();
+        assert!(m.set_mount(35, false).is_some());
+        assert_eq!((m.extra_frame, m.extra_frame_counter), (0, 0.0));
+        // vx == 0: +1 counter per tick; the 7th tick crosses 6 → frame 1.
+        for _ in 0..6 {
+            m.update_extra_frame(0.0);
+        }
+        assert_eq!((m.extra_frame, m.extra_frame_counter), (0, 6.0));
+        m.update_extra_frame(0.0);
+        assert_eq!((m.extra_frame, m.extra_frame_counter), (1, 1.0));
+        // Slow ticks clamp at frame 5.
+        for _ in 0..60 {
+            m.update_extra_frame(0.0);
+        }
+        assert_eq!((m.extra_frame, m.extra_frame_counter), (5, 1.0));
+        // vx = 10: +min(2, 4) = 2 per tick; tick 4 crosses 6 → frame 1, then
+        // every 3 ticks steps 1 → 2 → 0 (frames 3-4 skipped).
+        let mut fast = MountState::default();
+        assert!(fast.set_mount(35, false).is_some());
+        for _ in 0..4 {
+            fast.update_extra_frame(10.0);
+        }
+        assert_eq!((fast.extra_frame, fast.extra_frame_counter), (1, 2.0));
+        for expected in [2, 0] {
+            for _ in 0..3 {
+                fast.update_extra_frame(10.0);
+            }
+            assert_eq!((fast.extra_frame, fast.extra_frame_counter), (expected, 2.0));
+        }
     }
 
 }
@@ -6115,15 +6168,21 @@ mod w4_e4_mount_extras_tests {
     use crate::mount_dust::{MountDustRequest, MountFrameSnap};
 
     fn ctx() -> MountFrameContext {
+        let position = Vec2::new(890.0, 880.0);
+        let (width, height) = (20.0, 42.0);
         MountFrameContext {
-            centre: Vec2::new(900.0, 900.0),
-            position: Vec2::new(890.0, 880.0),
-            bottom: Vec2::new(900.0, 922.0),
-            bottom_left: Vec2::new(890.0, 922.0),
-            width: 20.0,
-            height: 42.0,
+            // `Entity.Center` = position + (width / 2, height / 2) (`Entity.cs:50`).
+            centre: Vec2::new(position.x + width / 2.0, position.y + height / 2.0),
+            position,
+            bottom: Vec2::new(position.x + width / 2.0, position.y + height),
+            bottom_left: Vec2::new(position.x, position.y + height),
+            width,
+            height,
             direction: 1,
-            pvx: 10.0,
+            // Not read by `frame_extras` (it takes `vx` per call); only
+            // `update_frame_extras` reads `ctx.pvx`, and these witnesses never
+            // call it.
+            pvx: 0.0,
             pvy: 0.0,
             c_mount: 0,
         }

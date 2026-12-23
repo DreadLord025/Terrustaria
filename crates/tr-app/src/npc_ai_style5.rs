@@ -109,27 +109,27 @@ use tr_core::{UnifiedRandom, World};
 /// player slice for the wet arms' `TargetClosest` and the volley's
 /// `Collision.CanHit` box, the target reads for the volley's gates.
 /// `target_*` mirror `GetTargetData()`'s Player arm
-/// (`NPC.cs:50293-50301`); `target_is_player` false models
-/// `NPCTargetType.None` (flag2 stays true, the stealth gate skips, the
-/// fire gate's `Type != None` term fails).
+/// (`NPC.cs:50893-50901`, `GetTargetData` at `:6932-6943`); `target_is_player`
+/// false models `NPCTargetType.None` (flag2 stays true, the stealth gate
+/// skips, the fire gate's `Type != None` term fails).
 pub struct Style5TailEnv<'a> {
     pub world: &'a World,
     pub players: &'a [TargetCandidate],
     /// `Main.EverLastingTicker` — 0 until the plumb (the zombie convention).
     pub ticker: u64,
-    /// `Main.getGoodWorld` (`:50766`) — the FOR_THE_WORTHY seed flag.
+    /// `Main.getGoodWorld` (`:51368`) — the FOR_THE_WORTHY seed flag.
     pub get_good_world: bool,
-    /// `targetData.Type == NPCTargetType.Player` (`:50296`/`:50770`).
+    /// `targetData.Type == NPCTargetType.Player` (`:50896`/`:51372`).
     pub target_is_player: bool,
-    /// `targetData.Center` (`:50784-50785`).
+    /// `targetData.Center` (`:51386-51387`).
     pub target_center: (f32, f32),
-    /// `player2.stealth` (`:50773`).
+    /// `player2.stealth` (`:51375`).
     pub target_stealth: f32,
-    /// `player2.itemAnimation` (`:50773`) — a TICK countdown (`:51375`), 0 =
+    /// `player2.itemAnimation` (`:51375`) — a TICK countdown (`:51375`), 0 =
     /// idle. **FALLBACK ONLY**: for a `target_is_player` env the tail reads
     /// `players[0].item_animation` instead — the session candidate's
     /// `swing_active as i32`, i.e. exactly `itemAnimation > 0`
-    /// (`npc_target.rs`, `player.rs:786`) — because the C#'s `player2` and
+    /// (`npc_target.rs:114`, `player.rs:834`) — because the C#'s `player2` and
     /// `targetData` are the same `Main.player[target]` (`:51374-51375`), and
     /// the candidate slice IS that snapshot (it also supplies the volley's
     /// `CanHit` box). This field is read only when no candidate box is
@@ -138,14 +138,14 @@ pub struct Style5TailEnv<'a> {
     /// (`player.rs`), so a bare `swing_anim as i32` truncates every swing
     /// shorter than 60 ticks to 0 — the still-player read.
     pub target_item_animation: i32,
-    /// `Main.netMode` (`:50759`) — the port is the host (0).
+    /// `Main.netMode` (`:51361`) — the port is the host (0).
     pub net_mode: i32,
 }
 
 /// The C#'s `Player.itemAnimation` tick count from the port's SECONDS seam:
 /// `frame_inputs.swing_anim` is `itemAnimation / 60` (`player.rs`), so a tick
 /// count is `swing_anim * 60` (the `world_sim/projectiles.rs:428` rounding
-/// convention). `i32::from(frame_inputs.swing_active)` (`player.rs:786`) is
+/// convention). `i32::from(frame_inputs.swing_active)` (`player.rs:834`) is
 /// the equivalent boolean form of the C# gate
 /// `player2.itemAnimation == 0` (`NPC.cs:51375`); `swing_anim as i32` is NOT
 /// — it truncates every swing under 60 ticks (every vanilla `useAnimation`
@@ -158,7 +158,7 @@ pub fn item_animation_ticks(swing_anim: f32) -> i32 {
     (swing_anim * 60.0).round() as i32
 }
 
-/// The stinger request (`NPC.cs:50796-50797`): proj 55 from `vector4` with
+/// The stinger request (`NPC.cs:51399-51401`): proj 55 from `vector4` with
 /// the jittered, normalized ×8 velocity, damage `(int)(30f*scale)` for 176
 /// / `(int)(10f*scale)` otherwise, knockback 0, and the post-spawn
 /// `timeLeft = 300` (the sim's timed-shot list owns the override —
@@ -174,14 +174,22 @@ pub struct StingerShot {
 
 /// The arm's side effects the caller drains: the shot (at most one per
 /// tick) and the legacy sound plays `(style, x, y)` in the C#'s intra-tick
-/// order (the style75 `out.sounds` shape — only Item17, style 2, today).
+/// order (the style75 `out.sounds` shape — only Item17 today: `SoundID.Item17
+/// = LegacySoundStyle(2, 17)`, `SoundID.cs:448`, so the first slot is 17).
+/// The case-2 pitch roll (`Main.rand.Next(-6, 7)`, `LegacySoundPlayer.cs:632`)
+/// is consumed IN-STEP at the play site and rides [`Self::sound_pitches`].
 #[derive(Clone, Debug, Default)]
 pub struct Style5TailOut {
     pub shot: Option<StingerShot>,
     pub sounds: Vec<(i32, f32, f32)>,
+    /// The case-2 pitch rolls aligned with [`Self::sounds`] (the style75
+    /// `sound_pitches` shape): the caller replays each roll through
+    /// `Audio::play_npc_item_cue_prepitched` instead of drawing a second
+    /// `Main.rand` value in the post-tick drain.
+    pub sound_pitches: Vec<i32>,
 }
 
-/// `AI_005_EaterOfSouls`' tail (`NPC.cs:50726-50812`) — one tick, for the
+/// `AI_005_EaterOfSouls`' tail (`NPC.cs:51328-51416`) — one tick, for the
 /// kinds the arms name (205 / 42 / 176 / 231-235; every other style-5 kind
 /// is a no-op, the C#'s type gates). Refreshes `NPC.wet` first (the
 /// `update_cave_bat` wrapper's `is_wet` seam, `npc.rs:22` — the C#'s
@@ -191,17 +199,17 @@ pub fn style5_tail(npc: &mut Npc, env: &Style5TailEnv<'_>, rng: &mut UnifiedRand
     let t = npc.kind.cs_id() as i32;
     let (w, h) = npc.size();
     npc.wet = crate::npc::is_wet(env.world, npc.x, npc.y, w, h);
-    // `:50726-50738` — the Moth's own wet arm (205 is NOT in the 42/176
+    // `:51328-51340` — the Moth's own wet arm (205 is NOT in the 42/176
     // group below; the two blocks are independent `if`s in the C#).
     if t == 205 && npc.wet {
         wet_buoyancy(npc);
         target_closest(npc, env.world, env.players, true, 5, env.ticker);
     }
-    // `:50739` — the Hornet family's group gate.
+    // `:51341` — the Hornet family's group gate.
     if !(t == 42 || t == 176 || (231..=235).contains(&t)) {
         return out;
     }
-    // `:50741-50753` — the group's wet arm (the Moth's shape verbatim).
+    // `:51343-51355` — the group's wet arm (the Moth's shape verbatim).
     // Type 42 is owned by the live caller `npc.rs::update_hover`:
     // `hover_dust_wet` runs `HoverParams::HORNET`'s `HoverWet::Hornet`
     // buoyancy (`npc_ai.rs:1558-1567`) and the wrapper's own
@@ -214,17 +222,23 @@ pub fn style5_tail(npc: &mut Npc, env: &Style5TailEnv<'_>, rng: &mut UnifiedRand
         wet_buoyancy(npc);
         target_closest(npc, env.world, env.players, true, 5, env.ticker);
     }
-    // `:50754-50758` — the fire latch: the PREVIOUS tick's shot plays
-    // Item17 at the CURRENT position, then clears the sentinel.
+    // `:51356-51360` — the fire latch: the PREVIOUS tick's shot plays
+    // Item17 (`SoundEngine.PlaySound(SoundID.Item17, position)`, `:51358`)
+    // at the CURRENT position, then clears the sentinel. The play's case-2
+    // pitch roll `Main.rand.Next(-6, 7)` (`LegacySoundPlayer.cs:632`) is
+    // consumed HERE, before the same tick's charge rolls (`:51363-51371`),
+    // and returned on `sound_pitches` for the drain's prepitched replay
+    // (the style75 `sound_pitches` shape).
     if npc.ai[1] == 101.0 {
         out.sounds.push((17, npc.x, npc.y));
+        out.sound_pitches.push(rng.next_range(-6, 7));
         npc.ai[1] = 0.0;
     }
-    // `:50759` — the dedicated server never charges (the port is host).
+    // `:51361` — the dedicated server never charges (the port is host).
     if env.net_mode == 1 {
         return out;
     }
-    // `:50761-50769` — the charge rolls, in the C#'s order: one for the
+    // `:51363-51371` — the charge rolls, in the C#'s order: one for the
     // family, a SECOND for 176, a THIRD for getGoodWorld. Each is
     // `Next(5, 20) * 0.1f * scale` (0.5..1.9 at the 1f default scale).
     npc.ai[1] += rng.next_range(5, 20) as f32 * 0.1 * npc.scale;
@@ -234,7 +248,7 @@ pub fn style5_tail(npc: &mut Npc, env: &Style5TailEnv<'_>, rng: &mut UnifiedRand
     if env.get_good_world {
         npc.ai[1] += rng.next_range(5, 20) as f32 * 0.1 * npc.scale;
     }
-    // `:50770-50777` — a still, unstealthed player suppresses the charge.
+    // `:51372-51379` — a still, unstealthed player suppresses the charge.
     // The C# reads `player2 = Main.player[target]` (`:51374`) and its
     // `itemAnimation` (`:51375`); the env's `players` slice is that same
     // `Main.player[target]` snapshot (it supplies the volley's `CanHit` box
@@ -255,9 +269,9 @@ pub fn style5_tail(npc: &mut Npc, env: &Style5TailEnv<'_>, rng: &mut UnifiedRand
     if npc.ai[1] < 130.0 {
         return out;
     }
-    // `:50780` — `((targetData.Type != None) & flag2) && CanHit`. flag2 is
-    // `AI_GlobalFiringDistanceCheck(Center, player.Center)` for a Player
-    // target (`:50300`), the init `true` otherwise (`:50295`).
+    // `:51380-51382` — `((targetData.Type != None) & flag2) && CanHit`.
+    // flag2 is `AI_GlobalFiringDistanceCheck(Center, player.Center)` for a
+    // Player target (`:50897`), the init `true` otherwise (`:50895`).
     let flag2 = if env.target_is_player {
         crate::npc_ai_bat::global_firing_distance_check(npc.center(), env.target_center)
     } else {
@@ -296,7 +310,7 @@ pub fn style5_tail(npc: &mut Npc, env: &Style5TailEnv<'_>, rng: &mut UnifiedRand
         npc.ai[1] = 0.0;
         return out;
     }
-    // `:50782-50785` — vector4: the centre-X, the INTEGER half-height Y
+    // `:51384-51387` — vector4: the centre-X, the INTEGER half-height Y
     // (`(float)(base.height / 2)` — Entity.height is int, the 155/329
     // hop-over's integer-half convention, `NPC.cs:62560`).
     let num19 = 8.0f32;
@@ -304,8 +318,9 @@ pub fn style5_tail(npc: &mut Npc, env: &Style5TailEnv<'_>, rng: &mut UnifiedRand
     let sy = npc.y + (h as i32 / 2) as f32;
     let mut num20 = tcx - sx + rng.next_range(-20, 21) as f32;
     let mut num21 = tcy - sy + rng.next_range(-20, 21) as f32;
-    // `:50786-50804` — the shot only leaves on the side the NPC is already
-    // rolling toward; the mismatch resets the charge (no further draw).
+    // `:51388-51408` — the shot only leaves on the side the NPC is already
+    // rolling toward; the mismatch else (`:51405-51408`) resets the charge
+    // (no further draw).
     if !((num20 < 0.0 && npc.vx < 0.0) || (num20 > 0.0 && npc.vx > 0.0)) {
         npc.ai[1] = 0.0;
         return out;
@@ -313,13 +328,13 @@ pub fn style5_tail(npc: &mut Npc, env: &Style5TailEnv<'_>, rng: &mut UnifiedRand
     let num22 = num19 / (num20 * num20 + num21 * num21).sqrt();
     num20 *= num22;
     num21 *= num22;
-    // `:50791-50795` — `(int)(10f * scale)`, the 176 row `(int)(30f*scale)`.
+    // `:51394-51398` — `(int)(10f * scale)`, the 176 row `(int)(30f*scale)`.
     let damage = if t == 176 {
         (30.0 * npc.scale) as i32
     } else {
         (10.0 * npc.scale) as i32
     };
-    // `:50796-50799` — NewProjectile(55, dmg, 0f, Main.myPlayer) +
+    // `:51399-51403` — NewProjectile(55, dmg, 0f, Main.myPlayer) +
     // timeLeft = 300 (the sim's timed list) + the 101 latch + netUpdate.
     out.shot = Some(StingerShot { x: sx, y: sy, vx: num20, vy: num21, damage });
     npc.ai[1] = 101.0;
@@ -327,7 +342,7 @@ pub fn style5_tail(npc: &mut Npc, env: &Style5TailEnv<'_>, rng: &mut UnifiedRand
     out
 }
 
-/// The shared wet buoyancy (`NPC.cs:50728-50736` = `:50743-50751`): a
+/// The shared wet buoyancy (`NPC.cs:51330-51338` = `:51345-51353`): a
 /// falling velocity damps ×0.95, then −0.5 lift, clamped at −4.
 fn wet_buoyancy(npc: &mut Npc) {
     if npc.vy > 0.0 {
@@ -395,7 +410,7 @@ mod tests {
         }
     }
 
-    /// The Moth wet arm (`NPC.cs:50726-50738`): ×0.95 on the fall, −0.5
+    /// The Moth wet arm (`NPC.cs:51328-51340`): ×0.95 on the fall, −0.5
     /// lift, the −4 clamp; the dry tick is a no-op; NO rand draw.
     #[test]
     fn w4_d36_the_moth_wet_arm_pins_the_buoyancy_constants() {
@@ -415,17 +430,17 @@ mod tests {
         let mut n = Npc::new(NpcKind::Moth, 800.0, 600.0, 1, 0.0);
         n.vy = 2.0;
         wet_buoyancy(&mut n);
-        assert!((n.vy - 1.4).abs() < 1e-6, "2 × 0.95 − 0.5 = 1.4 (:50730-50732)");
+        assert!((n.vy - 1.4).abs() < 1e-6, "2 × 0.95 − 0.5 = 1.4 (:51332-51334)");
         n.vy = -3.9;
         wet_buoyancy(&mut n);
-        assert_eq!(n.vy, -4.0, "the −4 clamp (:50733-50736)");
+        assert_eq!(n.vy, -4.0, "the −4 clamp (:51335-51338)");
         n.vy = -0.2;
         wet_buoyancy(&mut n);
-        assert!((n.vy - (-0.7)).abs() < 1e-6, "a rise takes no ×0.95 (:50728)");
+        assert!((n.vy - (-0.7)).abs() < 1e-6, "a rise takes no ×0.95 (:51330)");
         assert_eq!(rng, mirror, "the Moth arm draws NOTHING");
     }
 
-    /// The charge rolls' ORDER and COUNT (`NPC.cs:50761-50769`): 42 draws
+    /// The charge rolls' ORDER and COUNT (`NPC.cs:51363-51371`): 42 draws
     /// ONE Next(5,20), 176 draws TWO, getGoodWorld adds a THIRD — the
     /// mirrored-oracle stream-position method (the rng derives PartialEq).
     #[test]
@@ -454,7 +469,7 @@ mod tests {
         }
     }
 
-    /// The still-player suppression (`NPC.cs:50770-50777`): stealth 0 AND
+    /// The still-player suppression (`NPC.cs:51372-51379`): stealth 0 AND
     /// itemAnimation 0 zeroes the charge AFTER the rolls (the draws still
     /// run — the C#'s order). The gate reads the CANDIDATE's
     /// `item_animation` (the `Main.player[target]` snapshot, `:51374`), so a
@@ -472,7 +487,7 @@ mod tests {
         let mut n = Npc::new(NpcKind::MossHornet, 800.0, 600.0, 1, 0.0);
         n.ai[1] = 120.0;
         style5_tail(&mut n, &e, &mut rng);
-        assert_eq!(n.ai[1], 0.0, "the still player zeroes ai[1] (:50775)");
+        assert_eq!(n.ai[1], 0.0, "the still player zeroes ai[1] (:51377)");
         oracle.next_range(5, 20);
         oracle.next_range(5, 20);
         assert_eq!(rng, oracle, "the suppression runs AFTER both rolls");
@@ -481,7 +496,7 @@ mod tests {
         let mut n2 = Npc::new(NpcKind::MossHornet, 800.0, 600.0, 1, 0.0);
         n2.ai[1] = 120.0;
         style5_tail(&mut n2, &e, &mut rng);
-        assert!(n2.ai[1] > 120.0, "stealth keeps the charge (:50773)");
+        assert!(n2.ai[1] > 120.0, "stealth keeps the charge (:51375)");
     }
 
     /// The tick seam (`NPC.cs:51372-51379`): the gate reads `itemAnimation`
@@ -537,11 +552,11 @@ mod tests {
         );
     }
 
-    /// The fire tick (`NPC.cs:50778-50799`): at ai[1] >= 130 with the
+    /// The fire tick (`NPC.cs:51380-51403`): at ai[1] >= 130 with the
     /// target in range, in the open and on the rolling side, the shot
     /// leaves at the normalized ×8 velocity, damage 30 (176) / 10 (42),
     /// from the INTEGER-half-height anchor; ai[1] latches 101 + netUpdate.
-    /// The NEXT tick plays Item17 and clears the latch (`:50754-50758`).
+    /// The NEXT tick plays Item17 and clears the latch (`:51356-51360`).
     #[test]
     fn w4_d36_the_fire_tick_pins_the_shot_and_the_latch() {
         let w = air();
@@ -570,27 +585,32 @@ mod tests {
             let s = out.shot.expect("the fire tick shoots");
             let sx = 800.0 + nw * 0.5;
             let sy = 600.0 + (nh as i32 / 2) as f32;
-            assert_eq!((s.x, s.y), (sx, sy), "the integer-half anchor (:50783)");
+            assert_eq!((s.x, s.y), (sx, sy), "the integer-half anchor (:51385)");
             let (mut dx, mut dy) = (center.0 - sx + jx, center.1 - sy + jy);
             let f = 8.0 / (dx * dx + dy * dy).sqrt();
             dx *= f;
             dy *= f;
             assert!((s.vx - dx).abs() < 1e-4 && (s.vy - dy).abs() < 1e-4, "the ×8 normalize");
-            assert_eq!(s.damage, dmg, "the (int)(30f/10f × scale) row (:50791-50795)");
-            assert_eq!(n.ai[1], 101.0, "the fire latch (:50798)");
-            assert!(n.net_update, "netUpdate (:50799)");
+            assert_eq!(s.damage, dmg, "the (int)(30f/10f × scale) row (:51394-51398)");
+            assert_eq!(n.ai[1], 101.0, "the fire latch (:51402)");
+            assert!(n.net_update, "netUpdate (:51403)");
             // The next tick: Item17 at the position, the latch clears, the
             // charge rolls run again (the C#'s order: cue BEFORE the rolls).
+            // The style-17 case-2 pitch roll (`Next(-6, 7)`) is the FIRST
+            // draw of the tick, before the charge rolls.
+            let mut pitch_oracle = rng.clone();
+            let pitch = pitch_oracle.next_range(-6, 7);
             let out2 = style5_tail(&mut n, &e, &mut rng);
-            assert_eq!(out2.sounds, vec![(17, n.x, n.y)], "the Item17 cue (:50756)");
+            assert_eq!(out2.sounds, vec![(17, n.x, n.y)], "the Item17 cue (:51358)");
+            assert_eq!(out2.sound_pitches, vec![pitch], "the case-2 pitch roll rolls FIRST (:51358)");
             assert!(out2.shot.is_none(), "one shot per charge cycle");
-            assert!(n.ai[1] < 130.0, "the latch cleared then re-charged (:50757)");
+            assert!(n.ai[1] < 130.0, "the latch cleared then re-charged (:51359)");
         }
     }
 
-    /// The sign-mismatch else (`NPC.cs:50801-50804`): the aim jitter is
+    /// The sign-mismatch else (`NPC.cs:51405-51408`): the aim jitter is
     /// drawn (both axes) but the shot aborts and the charge resets — NO
-    /// further draw. The out-of-range gate (`:50780`) resets WITHOUT the
+    /// further draw. The out-of-range gate (`:51380-51382`) resets WITHOUT the
     /// jitter draws.
     #[test]
     fn w4_d36_the_abort_gates_pin_their_draw_counts() {
@@ -605,7 +625,7 @@ mod tests {
         n.ai[1] = 131.0;
         let out = style5_tail(&mut n, &e, &mut rng);
         assert!(out.shot.is_none(), "the mismatch shoots nothing");
-        assert_eq!(n.ai[1], 0.0, "the mismatch resets (:50803)");
+        assert_eq!(n.ai[1], 0.0, "the mismatch resets (:51407)");
         oracle.next_range(5, 20);
         oracle.next_range(5, 20);
         oracle.next_range(-20, 21);
@@ -622,10 +642,10 @@ mod tests {
         assert!(out2.shot.is_none() && n2.ai[1] == 0.0, "the range gate resets");
         oracle2.next_range(5, 20);
         oracle2.next_range(5, 20);
-        assert_eq!(rng2, oracle2, "NO jitter draws on the range abort (:50780)");
+        assert_eq!(rng2, oracle2, "NO jitter draws on the range abort (:51382)");
     }
 
-    /// The dedicated-server gate (`NPC.cs:50759`): netMode 1 returns after
+    /// The dedicated-server gate (`NPC.cs:51361`): netMode 1 returns after
     /// the latch cue, BEFORE any charge roll.
     #[test]
     fn w4_d36_the_server_gate_skips_the_charge() {
@@ -634,19 +654,21 @@ mod tests {
         let mut e = env(&w, &players, (1610.0, 1021.0));
         e.net_mode = 1;
         let mut rng = UnifiedRandom::new(2);
-        let mirror = rng.clone();
+        let mut mirror = rng.clone();
+        let pitch = mirror.next_range(-6, 7);
         let mut n = Npc::new(NpcKind::MossHornet, 800.0, 600.0, 1, 0.0);
         n.ai[1] = 101.0;
         let out = style5_tail(&mut n, &e, &mut rng);
         assert_eq!(out.sounds, vec![(17, 800.0, 600.0)], "the latch cue still plays");
+        assert_eq!(out.sound_pitches, vec![pitch], "the latch pitch draws before the netMode gate (:51358)");
         assert_eq!(n.ai[1], 0.0);
-        assert_eq!(rng, mirror, "netMode 1 draws NOTHING (:50759)");
+        assert_eq!(rng, mirror, "netMode 1 draws ONLY the latch pitch (:51361)");
     }
 
     /// The projectile-side infrastructure pins: the 55 row
     /// (`Projectile.cs:1405-1413` — 10x10, aiStyle 1, penetrate −1,
     /// tileCollide, the stock 3600 life the sim's timed list overrides to
-    /// 300, `NPC.cs:50797`) and the rider membership (the `flag3 = false`
+    /// 300, `NPC.cs:51401`) and the rider membership (the `flag3 = false`
     /// skip list, `Projectile.cs:56908-57000`, case 55 at `:56917`).
     #[test]
     fn w4_d36_the_stinger_row_matches_the_csharp_defaults() {
@@ -706,9 +728,9 @@ mod tests {
         assert!(m.wet, "the filled cells make the Moss Hornet wet");
         assert!(
             (m.vy - 1.4).abs() < 1e-6,
-            "176 keeps the tail wet arm (:50743-50751); got {}",
+            "176 keeps the tail wet arm (:51345-51353); got {}",
             m.vy
         );
-        assert_eq!(m.target, 0, "176 re-picks in the tail (:50752)");
+        assert_eq!(m.target, 0, "176 re-picks in the tail (:51354)");
     }
 }

@@ -960,7 +960,7 @@ pub fn draw_block_replace_icon(
     let Some(rect) = lookups.block_replace else {
         return false;
     };
-    let col = if enabled { 0 } else { 1 };
+    let (col, hover_col) = block_replace_frame_columns(enabled);
     let f = frame(&rect, lookups.atlas_size, 3, 1, col, 0);
     // The C# compares its int `Main.mouseX`/`mouseY` against these bounds and
     // gates the hover on `!PlayerInput.IgnoreMouseInterface` (`:43669`), so the
@@ -973,10 +973,16 @@ pub fn draw_block_replace_icon(
         && (my as f32) < y + f.h * 0.9;
     r.push_ui_sprite([0.0, y], [f.w * 0.9, f.h * 0.9], f.uv, WHITE);
     if hovered {
-        let hl = frame(&rect, lookups.atlas_size, 3, 1, 2, 0);
+        let hl = frame(&rect, lookups.atlas_size, 3, 1, hover_col, 0);
         r.push_ui_sprite([0.0, y], [hl.w * 0.9, hl.h * 0.9], hl.uv, FAVORITE);
     }
     hovered
+}
+
+/// `Main.cs:43667,43685`: `Frame(3, 1, enabled ? 0 : 1)` idle column and the
+/// column-2 hover overlay.
+fn block_replace_frame_columns(enabled: bool) -> (u32, u32) {
+    (if enabled { 0 } else { 1 }, 2)
 }
 
 /// `Main.DrawTorchBiomeSwapIcon(0, 0, pushSideToolsUp, 1)`
@@ -1000,7 +1006,7 @@ pub fn draw_torch_biome_icon(
     let Some(rect) = lookups.torch_biome else {
         return false;
     };
-    let col = if enabled { 1 } else { 0 };
+    let (col, hover_col) = torch_biome_frame_columns(enabled);
     let f = frame(&rect, lookups.atlas_size, 4, 1, col, 0);
     // The C# compares its int `Main.mouseX`/`mouseY` against these bounds and
     // gates the hover on `!PlayerInput.IgnoreMouseInterface` (`:43709`), so the
@@ -1013,10 +1019,16 @@ pub fn draw_torch_biome_icon(
         && (my as f32) < y + f.h * 0.9;
     r.push_ui_sprite([0.0, y], [f.w * 0.9, f.h * 0.9], f.uv, WHITE);
     if hovered {
-        let hl = frame(&rect, lookups.atlas_size, 4, 1, if enabled { 3 } else { 2 }, 0);
+        let hl = frame(&rect, lookups.atlas_size, 4, 1, hover_col, 0);
         r.push_ui_sprite([0.0, y], [hl.w * 0.9, hl.h * 0.9], hl.uv, FAVORITE);
     }
     hovered
+}
+
+/// `Main.cs:43707,43725`: `Frame(4, 1, enabled ? 1 : 0)` idle column and the
+/// `Frame(4, 1, enabled ? 3 : 2)` hover overlay column.
+fn torch_biome_frame_columns(enabled: bool) -> (u32, u32) {
+    (if enabled { 1 } else { 0 }, if enabled { 3 } else { 2 })
 }
 
 /// `Main.GetBuilderAccsCountToShow` (`Main.cs:48918-48923`): the total icon
@@ -1218,18 +1230,11 @@ pub fn draw_map_style_icons(
 ) -> bool {
     let mut hover: i32 = -1;
     if map_enabled {
-        // `:42173` compares the int `Main.mouseX`/`mouseY` (F4).
-        let (mx, my) = (mouse_pos.x as i32, mouse_pos.y as i32);
         for k in 0..4usize {
             let pos = map_icon_rect(k, screen);
             // `Main.cs:42173`: inclusive on all four edges, gated
             // `!PlayerInput.IgnoreMouseInterface`.
-            let (x, y) = (pos[0] as i32, pos[1] as i32);
-            let hovered = !ignore_mouse_interface
-                && mx >= x
-                && mx <= x + MAP_ICON_HIT[0] as i32
-                && my >= y
-                && my <= y + MAP_ICON_HIT[1] as i32;
+            let hovered = map_icon_hovered(k, screen, mouse_pos, ignore_mouse_interface);
             if hovered {
                 hover = k as i32;
             }
@@ -1246,6 +1251,21 @@ pub fn draw_map_style_icons(
         }
     }
     map_style_hover_tick((hover >= 0).then_some(hover as usize))
+}
+
+/// `Main.cs:42173`: icon `k`'s inclusive 32x30 hover box on the int-truncated
+/// pointer, gated `!PlayerInput.IgnoreMouseInterface`.
+fn map_icon_hovered(k: usize, screen: Vec2, mouse_pos: Vec2, ignore_mouse_interface: bool) -> bool {
+    if ignore_mouse_interface {
+        return false;
+    }
+    let pos = map_icon_rect(k, screen);
+    let (mx, my) = (mouse_pos.x as i32, mouse_pos.y as i32);
+    let (x, y) = (pos[0] as i32, pos[1] as i32);
+    mx >= x
+        && mx <= x + MAP_ICON_HIT[0] as i32
+        && my >= y
+        && my <= y + MAP_ICON_HIT[1] as i32
 }
 
 /// The fullscreen map's close button (`Main.DrawMap`, `Main.cs:57548-57556`):
@@ -1313,12 +1333,19 @@ pub fn draw_fullmap_close_button(
         return;
     };
     let pos = fullmap_close_button_pos(screen, show_frame_rate);
+    let origin = fullmap_close_button_origin(pos, ui_scale);
     r.push_ui_sprite(
-        [pos[0] * ui_scale, pos[1] * ui_scale],
+        origin,
         [rect.width as f32 * ui_scale, rect.height as f32 * ui_scale],
         uv,
         tint,
     );
+}
+
+/// `Main.cs:57567`: the close button's logical position scaled into the
+/// physical `UIScaleMatrix` target.
+fn fullmap_close_button_origin(pos: [f32; 2], ui_scale: f32) -> [f32; 2] {
+    [pos[0] * ui_scale, pos[1] * ui_scale]
 }
 
 #[cfg(test)]
@@ -1418,7 +1445,7 @@ mod tests {
         assert_ne!(legendary_defense_tint(1.0)[3], 1.0);
     }
 
-    /// W4-e18 (written, not run - code-only): `Main.cs:56022-56027,56035` —
+    /// W4-e18 (written, not run - code-only): `Main.cs:57554-57559,57567` —
     /// unhovered `num87 = 0` / `num88 = 130` (`Map_0`, grey), hovered
     /// `num87 += 4` / `num88 = 255` (`Map_4`, white), tint `Color(n,n,n,n)`.
     #[test]
@@ -1433,13 +1460,13 @@ mod tests {
 
     #[test]
     fn page_tab_x_at_1600() {
-        // `screenWidth - 80 / -128 / -176` (`Main.cs:42791,42803,42815`).
+        // `screenWidth - 80 / -128 / -176` (`Main.cs:43923-43924,43936,43948`).
         assert_eq!(page_tab_x(1600.0, 0), 1520.0);
         assert_eq!(page_tab_x(1600.0, 1), 1472.0);
         assert_eq!(page_tab_x(1600.0, 2), 1424.0);
     }
 
-    /// `Main.cs:42793/42805/42817`: a native 22x18 sheet at `(x, yPos)`, half-open.
+    /// `Main.cs:43926/43938/43950`: a native 22x18 sheet at `(x, yPos)`, half-open.
     const SIZES: [(f32, f32); 3] = [(22.0, 18.0), (22.0, 18.0), (22.0, 18.0)];
 
     #[test]
@@ -1480,7 +1507,7 @@ mod tests {
         let y = 300.0;
         let tab2 = Vec2::new(page_tab_x(screen.x, 0) + 4.0, y + 4.0);
         let tab1 = Vec2::new(page_tab_x(screen.x, 1) + 4.0, y + 4.0);
-        // Anything held refuses every tab (`:42805`/`:42817`).
+        // Anything held refuses every tab (`:43938`/`:43950`).
         assert_eq!(
             page_tab_hit(screen, y, tab2, (74, 3), false, SIZES, false),
             None
@@ -1489,7 +1516,7 @@ mod tests {
             page_tab_hit(screen, y, tab1, (74, 3), false, SIZES, false),
             None
         );
-        // ... except tab 2 for a dye (`:42793` `Main.mouseItem.dye > 0`).
+        // ... except tab 2 for a dye (`:43926` `Main.mouseItem.dye > 0`).
         assert_eq!(
             page_tab_hit(screen, y, tab2, (1007, 3), true, SIZES, false),
             Some(2)
@@ -1508,24 +1535,24 @@ mod tests {
 
     #[test]
     fn page_tab_click_toggles_back_to_page_zero() {
-        // `:42846-42858`: a different tab selects it, the same tab clears to 0.
+        // `:43982-43989`: a different tab selects it, the same tab clears to 0.
         assert_eq!(page_tab_click(2, 0), Some(2));
         assert_eq!(page_tab_click(2, 2), Some(0));
         assert_eq!(page_tab_click(1, 0), Some(1));
         assert_eq!(page_tab_click(1, 1), Some(0));
         assert_eq!(page_tab_click(2, 1), Some(2));
-        // Tab 3 is the capture-mode entry, not a page switch (`:42835-42847`).
+        // Tab 3 is the capture-mode entry, not a page switch (`:43966-43981`).
         assert_eq!(page_tab_click(3, 0), None);
         assert_eq!(page_tab_click(3, 3), None);
     }
 
     #[test]
     fn select_equip_page_follows_the_held_item() {
-        // Air has no opinion (`ItemSlot.cs:4625`), so `Main.cs:42864-42866`
+        // Air has no opinion (`ItemSlot.cs:4657-4687`), so `Main.cs:43996-44000`
         // falls back to `EquipPageSelected`.
         assert_eq!(select_equip_page(0, 0, 2), -1);
         assert_eq!(select_equip_page(1, 0, 1), -1);
-        // Armour and accessories force the equipment columns (`:4647-4650`).
+        // Armour and accessories force the equipment columns (`:4682-4685`).
         // 1 = Iron Pickaxe (not equipment), 4 = Iron Broadsword-equivalent
         // picks are data-driven below rather than hard-coded.
         let armour = (0u16..6196)
@@ -1566,7 +1593,7 @@ mod tests {
         // `num3 = 114 + 0 + 62 + 15 - 12 = 179`.
         assert_eq!(pvp_anchor_x(1600.0, 0), 1383);
         assert_eq!(pvp_icon_xy(1600.0, 0, 0.0), (1373.0, 179.0));
-        // Misc-equip page shifts x by `num + num/2 = 46` (`Main.cs:42670`).
+        // Misc-equip page shifts x by `num + num/2 = 46` (`Main.cs:43801-43804`).
         assert_eq!(pvp_icon_xy(1600.0, 2, 0.0), (1419.0, 179.0));
     }
 
@@ -1579,7 +1606,7 @@ mod tests {
     }
 
     /// A state with both gates open and no cooldown — the multiplayer client's
-    /// shape (`Main.cs:2909-2919`).
+    /// shape (`Main.cs:3121-3136`).
     fn live_state() -> PvpIconState {
         PvpIconState {
             pvp_draw: true,
@@ -1595,7 +1622,7 @@ mod tests {
     fn pvp_toggle_hover_box_is_strict() {
         // At 1600x900 the icon sits at (1373, 179), so `num2 = 1383`, `num3 = 179`
         // and the box is `1383-7 < x < 1383+25`, `179-2 < y < 179+37`
-        // (`Main.cs:42678`).
+        // (`Main.cs:43810`).
         assert!(pvp_hover(1400.0, 200.0, 1383, 179));
         // The centre of the sprite is `num2 - 10 + 10 = 1383` — inside.
         assert!(pvp_hover(1383.0, 179.0, 1383, 179));
@@ -1664,18 +1691,18 @@ mod tests {
         let screen = Vec2::new(1600.0, 900.0);
         let over_toggle = Vec2::new(1390.0, 190.0);
         let over_team = Vec2::new(1380.0, 246.0);
-        // `Main.ShouldPVPDraw` off (`Main.cs:2909`: `netMode != 1`) hides both.
+        // `Main.ShouldPVPDraw` off (`Main.cs:3121`: `netMode != 1`) hides both.
         let mut st = live_state();
         st.pvp_draw = false;
         st.team_select_draw = false;
         assert!(pvp_hit(screen, 0, 0.0, &st, over_toggle, Some((20, 20))).is_none());
         assert!(pvp_hit(screen, 0, 0.0, &st, over_team, Some((20, 20))).is_none());
-        // `Main.hidePVPAndTeamIcons` (`Main.cs:42660`) returns before the tests.
+        // `Main.hidePVPAndTeamIcons` (`Main.cs:43789-43796`) returns before the tests.
         let mut st = live_state();
         st.hide = true;
         assert!(pvp_hit(screen, 0, 0.0, &st, over_toggle, Some((20, 20))).is_none());
         // The toggle still works without the team grid (`ShouldTeamSelectDraw`
-        // off, the single-player arm of `Main.cs:2911-2919`).
+        // off, the single-player arm of `Main.cs:3123-3136`).
         let mut st = live_state();
         st.team_select_draw = false;
         assert!(matches!(
@@ -1687,7 +1714,7 @@ mod tests {
 
     #[test]
     fn pvp_hit_follows_the_misc_equip_page_shift() {
-        // `Main.cs:42670`: `EquipPage == 2` moves the whole group right by 46.
+        // `Main.cs:43801-43804`: `EquipPage == 2` moves the whole group right by 46.
         let screen = Vec2::new(1600.0, 900.0);
         let st = live_state();
         let old = Vec2::new(1390.0, 190.0);
@@ -1702,7 +1729,7 @@ mod tests {
 
     #[test]
     fn team_hover_uses_the_narrowed_cell() {
-        // `:42770-42775`: cell 0 is the full `rectangle2` width; the
+        // `:43850-43908`: cell 0 is the full `rectangle2` width; the
         // `r.Width = rectangle2.Width - 2` assignment at the end of the
         // iteration narrows every LATER cell. K10-23.
         assert!(team_hover(Vec2::new(1373.0, 239.0), 1373, 239, 0, 20, 20));
@@ -1719,10 +1746,10 @@ mod tests {
 
     #[test]
     fn pvp_hover_keys_follow_lang_keys() {
-        // `Main.cs:42685`: the toggle says what the click will do.
+        // `Main.cs:43817`: the toggle says what the click will do.
         assert_eq!(pvp_hover_key(false), "UI.PvpIcon_Inactive");
         assert_eq!(pvp_hover_key(true), "UI.PvpIcon_Active");
-        // `Main.cs:42734-42758`: `UI.TeamIcon{None,Red,Green,Blue,Yellow,Pink}`
+        // `Main.cs:43864-43883`: `UI.TeamIcon{None,Red,Green,Blue,Yellow,Pink}`
         // with `_Active` on the player's own team, `_Inactive` otherwise.
         assert_eq!(team_hover_key(0, 0), "UI.TeamIconNone_Active");
         assert_eq!(team_hover_key(0, 3), "UI.TeamIconNone_Inactive");
@@ -1736,12 +1763,12 @@ mod tests {
     #[test]
     fn pvp_click_gates_on_the_cooldown_and_the_current_team() {
         let st = live_state();
-        // `:42689`: the toggle flips whenever the cooldown is clear.
+        // `:43822`: the toggle flips whenever the cooldown is clear.
         assert!(matches!(
             pvp_click(&st, &PvpHit::PvpToggle),
             Some(PvpClick::ToggleHostile)
         ));
-        // `:42753`: a different team is accepted…
+        // `:43886`: a different team is accepted…
         assert!(matches!(
             pvp_click(&st, &PvpHit::Team(3)),
             Some(PvpClick::SetTeam(3))
@@ -1755,7 +1782,7 @@ mod tests {
             pvp_click(&own, &PvpHit::Team(0)),
             Some(PvpClick::SetTeam(0))
         ));
-        // A live `teamCooldown` (`:42672`, 0.25 tint) refuses everything.
+        // A live `teamCooldown` (`:43805`, 0.25 tint) refuses everything.
         let mut cooling = live_state();
         cooling.team_cooldown = TEAM_COOLDOWN_LEN;
         assert!(pvp_click(&cooling, &PvpHit::PvpToggle).is_none());
@@ -1797,50 +1824,105 @@ mod tests {
         lk
     }
 
-    /// `Main.cs:42491`/`:42536`/`:42576` — the three hover boxes at the
+    /// `Main.cs:43624`/`:43669`/`:43709` — the three hover boxes at the
     /// literal ys (21/44/68 idle, 0/23/47 pushed up), cell size × 0.9,
     /// strict on all four edges (the C#'s `>` / `<`, not `>=` / `<=`).
     #[test]
     fn batch5_icon_hit_boxes_match_the_frame_cells() {
         let lk = icon_lookups();
         // Hotbar lock: cell 10x22 → box (0,21)..(9,40.8) idle.
-        assert!(hotbar_lock_hit(&lk, false, Vec2::new(4.0, 30.0)));
-        assert!(!hotbar_lock_hit(&lk, false, Vec2::new(0.0, 30.0)), "x strict");
-        assert!(!hotbar_lock_hit(&lk, false, Vec2::new(9.0, 30.0)), "right strict");
-        assert!(!hotbar_lock_hit(&lk, false, Vec2::new(4.0, 21.0)), "top strict");
+        assert!(hotbar_lock_hit(&lk, false, Vec2::new(4.0, 30.0), false));
+        assert!(!hotbar_lock_hit(&lk, false, Vec2::new(0.0, 30.0), false), "x strict");
+        assert!(!hotbar_lock_hit(&lk, false, Vec2::new(9.0, 30.0), false), "right strict");
+        assert!(!hotbar_lock_hit(&lk, false, Vec2::new(4.0, 21.0), false), "top strict");
         // The C# reads the int `Main.mouseY`, so the first integer at/below
         // the 40.8 bottom edge is 41 (40 still truncates inside the box).
-        assert!(!hotbar_lock_hit(&lk, false, Vec2::new(4.0, 41.0)), "bottom strict");
-        // Pushed up: y = 0 (`:42485`).
-        assert!(hotbar_lock_hit(&lk, true, Vec2::new(4.0, 5.0)));
-        assert!(!hotbar_lock_hit(&lk, true, Vec2::new(4.0, 30.0)));
+        assert!(!hotbar_lock_hit(&lk, false, Vec2::new(4.0, 41.0), false), "bottom strict");
+        // Pushed up: y = 0 (`:43618`).
+        assert!(hotbar_lock_hit(&lk, true, Vec2::new(4.0, 5.0), false));
+        assert!(!hotbar_lock_hit(&lk, true, Vec2::new(4.0, 30.0), false));
         // Block replace: cell 12x26 → box (0,44)..(10.8,67.4) idle,
-        // (0,23)..(10.8,46.4) pushed up (`:42524-42528`).
-        assert!(block_replace_hit(&lk, false, Vec2::new(5.0, 50.0)));
+        // (0,23)..(10.8,46.4) pushed up (`:43657-43662`).
+        assert!(block_replace_hit(&lk, false, Vec2::new(5.0, 50.0), false));
         // Int mouse: 10 truncates inside 10.8; 11 is the first miss.
-        assert!(!block_replace_hit(&lk, false, Vec2::new(11.0, 50.0)));
-        assert!(block_replace_hit(&lk, true, Vec2::new(5.0, 30.0)));
-        assert!(!block_replace_hit(&lk, true, Vec2::new(5.0, 50.0)));
+        assert!(!block_replace_hit(&lk, false, Vec2::new(11.0, 50.0), false));
+        assert!(block_replace_hit(&lk, true, Vec2::new(5.0, 30.0), false));
+        assert!(!block_replace_hit(&lk, true, Vec2::new(5.0, 50.0), false));
         // Torch biome: cell 13x28 → box (0,68)..(11.7,93.2) idle,
-        // (0,47)..(11.7,72.2) pushed up (`:42564-42568`).
-        assert!(torch_biome_hit(&lk, false, Vec2::new(5.0, 75.0)));
+        // (0,47)..(11.7,72.2) pushed up (`:43697-43702`).
+        assert!(torch_biome_hit(&lk, false, Vec2::new(5.0, 75.0), false));
         // Int mouse: 11 truncates inside 11.7; 12 is the first miss.
-        assert!(!torch_biome_hit(&lk, false, Vec2::new(12.0, 75.0)));
-        assert!(torch_biome_hit(&lk, true, Vec2::new(5.0, 50.0)));
-        assert!(!torch_biome_hit(&lk, true, Vec2::new(5.0, 75.0)));
+        assert!(!torch_biome_hit(&lk, false, Vec2::new(12.0, 75.0), false));
+        assert!(torch_biome_hit(&lk, true, Vec2::new(5.0, 50.0), false));
+        assert!(!torch_biome_hit(&lk, true, Vec2::new(5.0, 75.0), false));
         // A missing sheet never hits (the C# would draw nothing).
         let empty = assets::Lookups::default();
-        assert!(!hotbar_lock_hit(&empty, false, Vec2::new(4.0, 30.0)));
-        assert!(!block_replace_hit(&empty, false, Vec2::new(5.0, 50.0)));
-        assert!(!torch_biome_hit(&empty, false, Vec2::new(5.0, 75.0)));
+        assert!(!hotbar_lock_hit(&empty, false, Vec2::new(4.0, 30.0), false));
+        assert!(!block_replace_hit(&empty, false, Vec2::new(5.0, 50.0), false));
+        assert!(!torch_biome_hit(&empty, false, Vec2::new(5.0, 75.0), false));
     }
 
-    /// `Main.GetBuilderAccsCountToShow` (`Main.cs:47592-47597`): the exact
+    /// c22262/c22268 - `!PlayerInput.IgnoreMouseInterface` gates the hotbar-lock,
+    /// block-replace, torch-biome and map-style hovers (`Main.cs:43624`,
+    /// `:43669`, `:43709`, `:42173`): an item in use refuses every hit.
+    #[test]
+    fn batch5_icon_hits_are_gated_by_ignore_mouse_interface() {
+        let lk = icon_lookups();
+        assert!(!hotbar_lock_hit(&lk, false, Vec2::new(4.0, 30.0), true));
+        assert!(!block_replace_hit(&lk, false, Vec2::new(5.0, 50.0), true));
+        assert!(!torch_biome_hit(&lk, false, Vec2::new(5.0, 75.0), true));
+        let screen = Vec2::new(1600.0, 900.0);
+        // `Main.cs:42141-42173`: icon 0 sits at (1160, 40); its 32x30 box is
+        // inclusive and gated `!IgnoreMouseInterface`.
+        let inside = Vec2::new(1160.0, 40.0);
+        assert!(map_icon_hovered(0, screen, inside, false));
+        assert!(!map_icon_hovered(0, screen, inside, true));
+        assert!(map_icon_hovered(0, screen, Vec2::new(1160.0 + 32.0, 40.0 + 30.0), false));
+        assert!(!map_icon_hovered(0, screen, Vec2::new(1160.0 + 33.0, 40.0), false));
+    }
+
+    /// c22271 - `Main.cs:43667,43685`, `:43707,43725`: the idle/hover frame
+    /// columns of the block-replace and torch-biome icons.
+    #[test]
+    fn batch5_toggle_icon_frame_columns() {
+        assert_eq!(block_replace_frame_columns(true), (0, 2));
+        assert_eq!(block_replace_frame_columns(false), (1, 2));
+        assert_eq!(torch_biome_frame_columns(true), (1, 3));
+        assert_eq!(torch_biome_frame_columns(false), (0, 2));
+    }
+
+    /// c22271 - `Main.cs:42212` `DoStatefulTickSound(ref mapStyleMouseOver,
+    /// state)`: the latch ticks on entering an icon (state != -1), stays
+    /// silent while held and on the exit to `-1`.
+    #[test]
+    fn map_style_hover_tick_latches_on_enter() {
+        reset_equip_page_hover();
+        assert!(!map_style_hover_tick(None));
+        assert!(map_style_hover_tick(Some(2)));
+        assert!(!map_style_hover_tick(Some(2)));
+        assert!(map_style_hover_tick(Some(3)));
+        assert!(!map_style_hover_tick(None));
+        assert!(map_style_hover_tick(Some(0)));
+        reset_equip_page_hover();
+        assert!(map_style_hover_tick(Some(0)), "reset clears the latch");
+        reset_equip_page_hover();
+    }
+
+    /// c22271 - `Main.cs:57567`: the close button's logical position scales by
+    /// `Main.UIScale` into the physical target.
+    #[test]
+    fn fullmap_close_button_origin_scales_by_ui_scale() {
+        let pos = fullmap_close_button_pos(Vec2::new(1600.0, 900.0), false);
+        assert_eq!(fullmap_close_button_origin(pos, 1.0), [10.0, 860.0]);
+        assert_eq!(fullmap_close_button_origin(pos, 2.0), [20.0, 1720.0]);
+    }
+
+    /// `Main.GetBuilderAccsCountToShow` (`Main.cs:48918-48923`): the exact
     /// sum `wires*6 + rulerLine + rulerGrid + autoActuator + autoPaint +
     /// blockReplaceIcons(1) + torchGodIcons(0|1)` — max 12. The ruler line
     /// is ON by default (`ResetEffects` re-sets it, `Player.cs:18693`), so
     /// the resting count is 2; the `>= 10` push-up gate
-    /// (`:41043`/`:47370`) fires at wires + actuator + torch (6+1+1+1+1).
+    /// (`:42129`/`:48682`) fires at wires + actuator + torch (6+1+1+1+1).
     #[test]
     fn batch5_builder_accs_count_and_push_gate() {
         // (wires, ruler_line, ruler_grid, actuator, paint, torches).
@@ -1860,10 +1942,10 @@ mod tests {
         assert_eq!(builder_accs_count_to_show(true, true, true, true, true, true), 12);
     }
 
-    /// `DoStatefulTickSound(ref bool, bool)` (`Main.cs:3237-3247`) — the
+    /// `DoStatefulTickSound(ref bool, bool)` (`Main.cs:3449-3459`) — the
     /// helper `draw_hotbar_lock` returns through: the tick fires on the
     /// ENTER edge only — a held hover and the exit edge are silent, a
-    /// re-enter ticks again (`hotbarLockMouseOver`, `:42515`).
+    /// re-enter ticks again (`hotbarLockMouseOver`, `:43648`).
     #[test]
     fn batch5_hotbar_lock_hover_ticks_on_the_enter_edge_only() {
         let mut hover = false;
@@ -1897,13 +1979,13 @@ mod tests {
 
     #[test]
     fn map_icon_rect_at_1600x900() {
-        // `Main.cs:41059-41075`: `num12 = 1600 - 440`, `num13 = 40`,
+        // `Main.cs:42145-42161`: `num12 = 1600 - 440`, `num13 = 40`,
         // `num16 = num12 + k*32 - num14`, `num14 = 0`.
         assert_eq!(map_icon_rect(0, Vec2::new(1600.0, 900.0)), [1160.0, 40.0]);
         assert_eq!(map_icon_rect(1, Vec2::new(1600.0, 900.0)), [1192.0, 40.0]);
         assert_eq!(map_icon_rect(2, Vec2::new(1600.0, 900.0)), [1224.0, 40.0]);
         assert_eq!(map_icon_rect(3, Vec2::new(1600.0, 900.0)), [1256.0, 40.0]);
-        // The branch selector itself (`Main.cs:41061`): a >= 940 width is the
+        // The branch selector itself (`Main.cs:42147`): a >= 940 width is the
         // horizontal row, a narrower one stacks vertically.
         assert_eq!(map_icon_rect(0, Vec2::new(940.0, 900.0)), [500.0, 40.0]);
         assert_eq!(map_icon_rect(0, Vec2::new(939.0, 900.0)), [899.0, -200.0]);
@@ -1911,7 +1993,7 @@ mod tests {
 
     #[test]
     fn map_icon_rect_below_940_branch_kept_for_fidelity() {
-        // `Main.cs:41067-41079`: `num12 = num5 - 40`, `num13 = num6 - 200`, then
+        // `Main.cs:42153-42165`: `num12 = num5 - 40`, `num13 = num6 - 200`, then
         // `num16 = num12; num17 = num13 + k*32 - num14`. Dead at the port's
         // reference resolutions, tested at 1600x900 through the `flag` form.
         let screen = Vec2::new(1600.0, 900.0);
@@ -1923,15 +2005,15 @@ mod tests {
 
     #[test]
     fn map_icon_appearance_matches_the_tint_and_sheet_table() {
-        // The whole-UI P4 plan's Task 3 table, oracles `Main.cs:41073-41090`.
+        // The whole-UI P4 plan's Task 3 table, oracles `Main.cs:42167-42176`.
         let c = |b: f32| [b / 255.0; 4];
-        // Hovered: 255 + the `Map_{k+4}` sheet (`:41087-41090`), any style.
+        // Hovered: 255 + the `Map_{k+4}` sheet (`:42173-42176`), any style.
         assert_eq!(map_icon_appearance(2, 0, true), (c(255.0), 6));
-        // k = 0 is never "active" (`:41083`): 120 (`:41082`).
+        // k = 0 is never "active" (`:42169`): 120 (`:42168`).
         assert_eq!(map_icon_appearance(0, 0, false), (c(120.0), 0));
         assert_eq!(map_icon_appearance(0, 2, false), (c(120.0), 0));
         // The active style icon: `k > 0 && mapStyle == k - 1` -> 200
-        // (`:41083-41086`).
+        // (`:42169-42172`).
         assert_eq!(map_icon_appearance(1, 0, false), (c(200.0), 1));
         assert_eq!(map_icon_appearance(2, 1, false), (c(200.0), 2));
         assert_eq!(map_icon_appearance(3, 2, false), (c(200.0), 3));

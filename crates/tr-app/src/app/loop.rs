@@ -1886,6 +1886,15 @@ impl ApplicationHandler for App {
                 if self.debug_commands_open {
                     self.debug_commands_hover_tick();
                 }
+                // `UIDebugLoadoutsList`'s hover edges — the commands twin: Back
+                // panel `FadedMouseOver` (`UIDebugLoadoutsList.cs:121-126`), the
+                // scrollbar handle (`UIScrollbar.cs:116-121`) and the two
+                // search-bar `UIImageButton`s (`UIImageButton.cs:58-62`,
+                // `UIWrappedSearchBar.cs:149,167-170`) each tick sound 12 once
+                // per hover-enter edge.
+                if self.debug_loadouts_open {
+                    self.debug_loadouts_hover_tick();
+                }
                 // Bug 17: the front-end hover edge — `FadedMouseOver`'s
                 // menu tick (`UICharacterSelect.cs:124`, `UIWorldSelect.cs:126`)
                 // fires once when the pointer enters an element. W4-g22

@@ -755,7 +755,7 @@ mod tests {
     }
 
     /// The 15 `Main.npcFrameCount` rows, counted entry-by-entry out of
-    /// the `Main.cs:67082` initializer and cross-checked against the
+    /// the `Main.cs:2047` initializer and cross-checked against the
     /// port's `NPC_FRAME_COUNT` table.
     #[test]
     fn w4_e14_the_frame_counts_match_the_vanilla_table() {
@@ -1069,7 +1069,7 @@ mod tests {
         assert_eq!((s.row, s.counter), (16, 1.0));
     }
 
-    /// `NPC.cs:76392-76456`: the Penguin's four colour banks offset
+    /// `NPC.cs:77344-77408`: the Penguin's four colour banks offset
     /// every row write; the walk bands ride <6/<12/<15 and the tail
     /// HOLDS row 2; both air arms write row 2 + bank.
     #[test]

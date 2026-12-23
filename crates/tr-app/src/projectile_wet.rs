@@ -358,8 +358,11 @@ pub(crate) fn handle_movement_flag6(p: &Projectile, style: u8) -> bool {
         }
         _ => {}
     }
-    if crate::projectile::proj_data(p.kind).is_some_and(|d| d.decides_manual_fall_through) {
-        // `:17597-17600` — `if (decidesManualFallThrough) flag6 = shouldFallThrough`.
+    if p.decides_manual_fall_through
+        || crate::projectile::proj_data(p.kind)
+            .is_some_and(|d| d.decides_manual_fall_through)
+    {
+        // `:17597-17600` - `if (decidesManualFallThrough) flag6 = shouldFallThrough`.
         flag6 = p.should_fall_through;
     }
     flag6

@@ -328,7 +328,7 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
         // loop's count, `WorldGen.cs:72625`) keeps 60.
         let freeze = app.creative_powers.toggle(crate::creative::PowerId::FreezeTime);
         let target = app.creative_powers.slider(crate::creative::PowerId::TimeRate) as i32;
-        let base_day_rate = app.world.day_rate();
+        let base_day_rate = app.world.base_day_rate();
         let world_day_rate = match base_day_rate {
             60 => 1, // the dial arm (`Main.cs:6485-6487`)
             5 => target * 5, // the all-asleep ×5 (`Main.cs:6493-6494`)

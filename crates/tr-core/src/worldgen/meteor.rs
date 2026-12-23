@@ -185,7 +185,7 @@ pub fn meteor(
                         t.flags &= !FLAG_ACTIVE;
                     }
                     // `paintTile(0)`/`paintCoatTile(0)` refuse an inactive
-                    // tile (`:44110-44132`/`:44134-44180`).
+                    // tile (`:44548-44570`/`:44572-44618`).
                     if t.active() {
                         t.set_paint(0);
                     }

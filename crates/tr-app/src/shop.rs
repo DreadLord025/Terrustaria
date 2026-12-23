@@ -422,11 +422,11 @@ pub struct ShopEntry {
     pub shop_special_currency: i32,
     /// `Item.buyOnce` — the vanilla stamps it on rows the player sold into
     /// the shop (`Chest.AddItemToShop`, `Chest.cs:701`); a buyOnce row buys
-    /// at the store value ÷ the adjustment ÷ 5 (`Player.cs:35381-35395`).
+    /// at the store value ÷ the adjustment ÷ 5 (`Player.cs:35717-35734`).
     pub buy_once: bool,
     /// `Item.isAShopItem` — the vanilla stamps it on whole shops
     /// (`Chest.cs:3538-3541`); under the Discount Card the sell value
-    /// mirrors the discounted buy value (`Player.cs:35375-35378`).
+    /// mirrors the discounted buy value (`Player.cs:35712-35715`).
     pub is_a_shop_item: bool,
     /// `Item.prefix` — 0 on the fresh `SetDefaults` stock rows; a row the
     /// player sold in keeps the instance's prefix (`Chest.AddItemToShop`'s
@@ -2423,12 +2423,12 @@ pub fn setup_travel_shop_with_difficulty(
     if expert_mode && roll_luck(luck, 2, rng) == 0 {
         num += 1;
     }
-    // `:1303-1306` — the Peddler's Satchel's permanent extra slot (W4-a6:
+    // `:1299-1302` — the Peddler's Satchel's permanent extra slot (W4-a6:
     // the 5343 use raises the flag). No draw — a straight `num++`.
     if world.peddlers_satchel_was_used {
         num += 1;
     }
-    // `:1307-1314` — `Main.tenthAnniversaryWorld`: +1 slot, plus +1 more
+    // `:1303-1310` — `Main.tenthAnniversaryWorld`: +1 slot, plus +1 more
     // when NOT `getGoodWorld` (For-the-Worthy). No RNG draw.
     if world
         .seeds
@@ -2568,7 +2568,7 @@ fn add_to_shop(
         }
     }
     if item == 3637 {
-        // `:764-793`: the staff family replaces its own row with one pair
+        // `:760-790`: the staff family replaces its own row with one pair
         // out of six.
         *count -= 1;
         let pair: &[u16] = match rng.next_max(6) {
@@ -3475,7 +3475,7 @@ pub(crate) fn buy_price_row(
 }
 
 /// The price a stock row DISPLAYS (`Main.MouseText_DrawItemTooltip_AddShopLines`,
-/// `Main.cs:20454-20455`): buyOnce/isAShopItem rows show the buying value, every
+/// `Main.cs:20851-20852`): buyOnce/isAShopItem rows show the buying value, every
 /// other row shows the SELLING value — the two diverge whenever
 /// `PriceAdjustment != 1` (the display quirk is verbatim). The shop grid
 /// (S1-P-i44) replaced the text panel; the tooltip shop-lines wiring is the
@@ -3496,25 +3496,25 @@ pub(crate) fn display_price_row(
 }
 
 /// The reforge cost (`Main.DrawInventory`'s inline block,
-/// `Main.cs:41584-41591`): `value * stack` (long), ×0.8 behind the Discount
-/// Card (`:41587-41590`, a DOUBLE multiply then a long truncation), × the
+/// `Main.cs:42679-42685`): `value * stack` (long), ×0.8 behind the Discount
+/// Card (`:42680-42683`, a DOUBLE multiply then a long truncation), × the
 /// happiness `PriceAdjustment` (a FLOAT multiply then a long truncation,
-/// `:41591`), then the integer `/3`. The vanilla `<1 → 1` clamp
-/// (`num58`, `:41598-41601`) is the DISPLAY only — the actual charge at
-/// `:41658` is the unclamped `num53` (`BuyItem(0)` always succeeds on a
+/// `:42684`), then the integer `/3`. The vanilla `<1 → 1` clamp
+/// (`num61`, `:42691-42695`) is the DISPLAY only — the actual charge at
+/// `:42752` is the unclamped `num56` (`BuyItem(0)` always succeeds on a
 /// value-0 item). `value` is the instance's CURRENT value — the kind's
 /// defaults after the current prefix's ×value² (`Item.cs:614-615`), so the
 /// cost scales with prefix quality; the reforge slot always holds exactly
 /// one item (`ItemSlot.cs:821-836`'s transfer splits stacks), so `stack` is 1.
 pub(crate) fn reforge_cost(value: i32, stack: u32, mood: f32, discount_available: bool) -> u64 {
-    // `Main.cs:41586` — `long num53 = (long)value * (long)stack`.
+    // `Main.cs:42679` — `long num56 = (long)value * (long)stack`.
     let mut num53 = value as i64 * stack as i64;
-    // `:41587-41590` — `num53 = (long)((double)num53 * 0.8)` (truncate).
+    // `:42680-42683` — `num56 = (long)((double)num56 * 0.8)` (truncate).
     if discount_available {
         num53 = (num53 as f64 * 0.8) as i64;
     }
-    // `:41591` — `num53 = (long)((float)num53 * PriceAdjustment) / 3`: the
-    // float multiply truncates to long FIRST, then the integer /3.
+    // `:42684-42685` — `num56 = (long)((float)num56 * PriceAdjustment) / 3`:
+    // the float multiply truncates to long FIRST, then the integer /3.
     num53 = (num53 as f32 * mood) as i64 / 3;
     num53.max(0) as u64
 }
@@ -4394,8 +4394,8 @@ mod tests {
 
     #[test]
     fn the_unknown_shop_index_is_empty() {
-        // The unclaimed indexes carry nothing (the ported ones land with
-        // their NPCs — 1..8, 15..19, 22).
+        // Every C# `SetupShop` index 1..=25 is ported (21 via
+        // `setup_tavernkeep_shop`); only 0 and 26+ carry nothing.
         assert!(resolve_stock(0, &ShopFlags::default(), &[]).is_empty());
         assert!(resolve_stock(30, &ShopFlags::default(), &[]).is_empty());
     }
@@ -4540,13 +4540,18 @@ mod tests {
             ],
             "the exact num order (`:1373-1481`; the day-gated 4074 stays out at night)"
         );
-        // The luck rows: the same seed at luck 0.3 — the four luck rolls
-        // all miss on seed 7's prefix, so the stock stays at the plain
-        // band's 7 (the widening mechanic itself is pinned directly on
-        // `roll_luck` below).
+        // The luck rows: the same seed at luck 0.3 — gates 8 and 16 HIT
+        // (the returned 3 and 12 are nonzero, so `num` stays 5), yet the
+        // extra draws shift the rows away from the plain band. The
+        // widening mechanic itself is pinned directly on `roll_luck`.
         let lucky = setup_travel_shop(&w, 0.3, &mut UnifiedRandom::new(7));
         let lucky_rows = lucky.iter().filter(|v| **v != 0).count();
-        assert_eq!(lucky_rows, 7, "seed 7's luck rolls all miss");
+        assert_eq!(lucky_rows, 7, "gates 8/16 hit with nonzero rows, num stays 5");
+        assert_ne!(
+            lucky,
+            setup_travel_shop(&w, 0.0, &mut UnifiedRandom::new(7)),
+            "the two luck hits change the rows"
+        );
         // The day twin: the Pin Wheel enters at its num slot (`:1422`).
         let day = ShopFlags {
             night: false,
@@ -4557,12 +4562,12 @@ mod tests {
         assert_eq!(d[i33 + 1], 4074);
     }
 
-    /// W4-a6 — `Chest.cs:1303-1306`: the Peddler's Satchel's permanent
+    /// W4-a6 — `Chest.cs:1299-1302`: the Peddler's Satchel's permanent
     /// extra stock slot. The flag adds NO draw (a straight `num++`), so the
     /// same seed's prefix rows stay identical and the stock grows by one
     /// generated row ahead of the painting tail. The extra draw here lands
     /// the 3637 staff family, whose `_AddToShop` pair write (`Chest.cs:
-    /// 764-793`) occupies TWO slots for ONE `added`, so the live count is 9.
+    /// 760-790`) occupies TWO slots for ONE `added`, so the live count is 9.
     #[test]
     fn the_peddlers_satchel_adds_one_stock_slot() {
         let mut w = World::new("t".into(), 200, 200);
@@ -4577,7 +4582,7 @@ mod tests {
             "the prefix rows are draw-identical"
         );
         // The extra main row is the 3637 staff family, written as the
-        // 3633/3638 pair (`Chest.cs:764-793`), then the painting 5232.
+        // 3633/3638 pair (`Chest.cs:760-790`), then the painting 5232.
         assert_eq!(
             &stock[..9],
             &[2274, 4420, 2281, 2266, 3118, 3099, 3633, 3638, 5232],
@@ -4590,7 +4595,7 @@ mod tests {
         }
     }
 
-    /// `Luck.RollLuck`'s two-draw hit path (`Luck.cs:5-16`), pinned directly:
+    /// `Luck.RollLuck`'s two-draw hit path (`GameContent/Luck.cs:5-16`), pinned directly:
     /// with a strong positive luck the seed-42 prefix hits on the first call
     /// — `NextFloat() < luck` (draw 1), the narrowed `Next(range/2, range)`
     /// (draw 2) and the outer `Next(...)` (draw 3), the hit being the outer
@@ -5079,7 +5084,7 @@ mod tests {
         let stock = setup_travel_shop(&w, 0.0, &mut UnifiedRandom::new(7));
         // The seed-7 snapshot — 7 rows under the named stream (S1-A-11 P2:
         // the splitmix stream re-pinned to `UnifiedRandom`, and `roll_luck`
-        // now ports `Luck.RollLuck`'s two-draw shape, `Luck.cs:5-16`).
+        // now ports `Luck.RollLuck`'s two-draw shape, `GameContent/Luck.cs:5-16`).
         assert_eq!(
             &stock[..7],
             &[2274, 4420, 2281, 2266, 3118, 3099, 5636],
@@ -5116,13 +5121,18 @@ mod tests {
                 .contains(&hm[0]),
             "the first slot is a tier-2+ row"
         );
-        // The luck rows: the same seed at luck 0.3 — the four luck rolls
-        // all miss on seed 7's prefix, so the stock stays at the plain
-        // band's 7 (the widening mechanic itself is pinned directly on
-        // `roll_luck` below).
+        // The luck rows: the same seed at luck 0.3 — gates 8 and 16 HIT
+        // (the returned 3 and 12 are nonzero, so `num` stays 5), yet the
+        // extra draws shift the rows away from the plain band. The
+        // widening mechanic itself is pinned directly on `roll_luck`.
         let lucky = setup_travel_shop(&w, 0.3, &mut UnifiedRandom::new(7));
         let lucky_rows = lucky.iter().filter(|v| **v != 0).count();
-        assert_eq!(lucky_rows, 7, "seed 7's luck rolls all miss");
+        assert_eq!(lucky_rows, 7, "gates 8/16 hit with nonzero rows, num stays 5");
+        assert_ne!(
+            lucky,
+            setup_travel_shop(&w, 0.0, &mut UnifiedRandom::new(7)),
+            "the two luck hits change the rows"
+        );
     }
 
     /// c2300: `Chest.cs:1295` gates the extra `RollLuck(2)` slot on
@@ -5166,29 +5176,6 @@ mod tests {
         );
     }
 
-    /// `Luck.RollLuck`'s two-draw hit path (`Luck.cs:5-16`), pinned directly:
-    /// with a strong positive luck the seed-42 prefix hits on the first call
-    /// — `NextFloat() < luck` (draw 1), the narrowed `Next(range/2, range)`
-    /// (draw 2) and the outer `Next(...)` (draw 3), the hit being the outer
-    /// 0. Exactly three draws (twin equality), and the pre-P2 shape (one
-    /// draw returning the narrowed range) could never land this hit.
-    #[test]
-    fn the_roll_luck_hit_is_the_outer_zero_of_two_draws_union_b() {
-        let mut rng = UnifiedRandom::new(42);
-        assert_eq!(roll_luck(0.9, 4, &mut rng), 0, "the luck hit lands");
-        let mut twin = UnifiedRandom::new(42);
-        assert!(twin.next_float() < 0.9, "draw 1: the NextFloat gate");
-        let outer_range = twin.next_range(4 / 2, 4);
-        assert_eq!(outer_range, 2, "draw 2: the narrowed range");
-        assert_eq!(twin.next_max(outer_range), 0, "draw 3: the outer hit");
-        // ...and the base path (luck 0) is one plain `Next(range)` draw.
-        let mut base = UnifiedRandom::new(42);
-        let hit = roll_luck(0.0, 4, &mut base);
-        let mut twin2 = UnifiedRandom::new(42);
-        assert_eq!(hit, twin2.next_max(4), "the base roll is one Next(range)");
-        assert_eq!(base, twin2, "exactly one draw on the base path");
-    }
-
     /// `Chest.cs:2791-2810`'s shop index 19: the stock is the merchant's
     /// generated slots (not a fixed row list), the Palworld-collab rows ride
     /// the inventory gate and every row is `Always`.
@@ -5220,7 +5207,7 @@ mod tests {
 
     #[test]
     fn the_prices_ride_the_happiness_adjustment() {
-        // `Player.cs:35386-35388`: the buy = the store value × the
+        // `Player.cs:35724-35725`: the buy = the store value × the
         // adjustment, the sell = the store value ÷ the adjustment — the
         // Mining Helmet 88's store value is 40000.
         assert_eq!(
@@ -5245,7 +5232,7 @@ mod tests {
     #[test]
     fn the_rounding_is_the_bankers_midpoint() {
         // `Math.Round`'s midpoint → even: 5×0.5f = 2.5f → 2, 15×0.5f =
-        // 7.5f → 8 (`Player.cs:35387-35388`).
+        // 7.5f → 8 (`Player.cs:35724-35725`).
         assert_eq!(
             get_item_expected_price(5, false, false, false, 0.5),
             (10, 2)
@@ -5261,7 +5248,7 @@ mod tests {
 
     #[test]
     fn the_discount_card_marks_the_buy_price_down() {
-        // `Player.cs:35369-35378`: the 0.8 multiply TRUNCATES (the
+        // `Player.cs:35706-35716`: the 0.8 multiply TRUNCATES (the
         // `(int)` cast — no rounding), and only `isAShopItem` rows mirror
         // it into the sell value.
         assert_eq!(
@@ -5279,11 +5266,11 @@ mod tests {
 
     #[test]
     fn the_buy_once_rows_price_at_a_fifth() {
-        // `Player.cs:35381-35395`: a buyOnce row (the vanilla stamps it on
+        // `Player.cs:35717-35734`: a buyOnce row (the vanilla stamps it on
         // rows the player sold in, `Chest.cs:701`) buys at the store
         // value ÷ the adjustment ÷ 5 — the sell value keeps the plain
         // divide; the `< 1` clamp fires only for a non-zero store value
-        // (`storeValue != 0`, `:35392-35394`).
+        // (`storeValue != 0`, `:35727-35733`).
         assert_eq!(
             get_item_expected_price(40000, true, false, false, 1.0),
             (40000, 8000)
@@ -5326,7 +5313,7 @@ mod tests {
             buy_price_row(&row(88, StockWhen::Always), false, 1.0),
             40000
         );
-        // The display quirk (`Main.cs:20457`): a plain row DISPLAYS the
+        // The display quirk (`Main.cs:20851-20852`): a plain row DISPLAYS the
         // selling value — 53333 at the 0.75 mood, not the 30000 charge —
         // while buyOnce/isAShopItem rows display the charge.
         let plain = row(88, StockWhen::Always);
@@ -5626,7 +5613,7 @@ mod town5_tests {
     #[test]
     fn the_buy_price_matches_the_happiness_multiplier() {
         // The round trip: the Mining Helmet's 40000 base rides the mood
-        // (`Player.cs:35387`).
+        // (`Player.cs:35724`).
         let plain = row(88, StockWhen::Always);
         assert_eq!(buy_price_row(&plain, false, 1.5), 60000);
         assert_eq!(buy_price_row(&plain, false, 0.89), 35600);
@@ -6006,11 +5993,11 @@ mod town5_tests {
         );
     }
 
-    /// W4-d122 fifth round — the Stylist (case 18, `Chest.cs:2698-2790`):
+    /// W4-d122 fifth round — the Stylist (case 18, `Chest.cs:2694-2786`):
     /// the Coins gate's row + the graveyard tail. The Money Hair Dye 1980
     /// rides `num2 >= 1000000` (1 platinum, `:2739`, the coin scan's total),
     /// and the Pretty Mirror 5577 is the case's LAST row under
-    /// `ZoneGraveyard` (`:2785-2788`), after the always-on 5104. Written,
+    /// `ZoneGraveyard` (`:2781-2784`), after the always-on 5104. Written,
     /// not run (code-only).
     #[test]
     fn the_stylist_coins_row_and_graveyard_tail() {
@@ -6127,10 +6114,10 @@ mod town5_tests {
 }
 
 /// S1-P-i44 — the shop TRANSACTION witnesses: the sell payout's stack +
-/// sellback shape (`Player.SellItem`, `Player.cs:35184-35195`), the
-/// sellback memo (`ItemShopSellbackHelper.cs`), the sold-in restock
-/// (`Chest.AddItemToShop`, `Chest.cs:670-706`) and the bulk-buy gates
-/// (`ItemSlot.cs:3121-3138`). Written, not run (the code-only swarm).
+/// sellback shape (`Player.SellItem`, `Player.cs:35505-35532`), the
+/// sellback memo (`GameContent/ItemShopSellbackHelper.cs`), the sold-in restock
+/// (`Chest.AddItemToShop`, `Chest.cs:666-702`) and the bulk-buy gates
+/// (`ItemSlot.cs:3132-3149`). Written, not run (the code-only swarm).
 #[cfg(test)]
 mod s1_p_i44_tests {
     use super::*;
@@ -6147,27 +6134,27 @@ mod s1_p_i44_tests {
 
     #[test]
     fn the_sell_payout_multiplies_the_stack_and_refunds_the_memo() {
-        // `Player.cs:35184-35190`: 40000 @ mood 1 → 8000 per unit, × the
+        // `Player.cs:35521-35527`: 40000 @ mood 1 → 8000 per unit, × the
         // sold stack.
         assert_eq!(sell_payout(40000, false, false, false, 1.0, 3, 0), 24000);
-        // `:35191-35195`: the first min(memo, stack) units refund at the
+        // `:35528-35532`: the first min(memo, stack) units refund at the
         // BUY price — 2 memo'd units of a 40000-value item pay 40000 each
         // instead of 8000: 3×8000 + (40000−8000)×2 = 88000.
         assert_eq!(sell_payout(40000, false, false, false, 1.0, 3, 2), 88000);
         // The memo clamps at the sold stack (`Math.Min(amount, item.stack)`).
         assert_eq!(sell_payout(40000, false, false, false, 1.0, 1, 9), 40000);
         // The mood rides BOTH halves: @0.75 the sell is 10666, the buy
-        // 30000 (`Player.cs:35387-35388`): 2×10666 + (30000−10666)×1.
+        // 30000 (`Player.cs:35724-35725`): 2×10666 + (30000−10666)×1.
         assert_eq!(sell_payout(40000, false, false, false, 0.75, 2, 1), 40666);
-        // The ≤0 refusal (`:35170-35174`) — a value-0 item pays nothing.
+        // The ≤0 refusal (`:35508-35511`) — a value-0 item pays nothing.
         assert_eq!(sell_payout(0, false, false, false, 1.0, 5, 0), 0);
-        // The min-1 clamp before the stack multiply (`:35185-35188`).
+        // The min-1 clamp before the stack multiply (`:35521-35525`).
         assert_eq!(sell_payout(1, false, false, false, 1.0, 4, 0), 4);
     }
 
     #[test]
     fn the_sellback_memo_adds_gets_and_removes_by_kind_and_prefix() {
-        // `ItemShopSellbackHelper.cs:34-72`.
+        // `GameContent/ItemShopSellbackHelper.cs:34-72`.
         let mut h = SellbackHelper::default();
         assert_eq!(h.get_amount(8, 0), 0);
         assert_eq!(h.remove(8, 0, 3), 0, "no memo, nothing removed");
@@ -6192,7 +6179,7 @@ mod s1_p_i44_tests {
 
     #[test]
     fn the_sellback_memo_matches_the_variant_families() {
-        // `Item.IsConsideredSameItemAsType` (`Item.cs:47851-47933`): the
+        // `Item.IsConsideredSameItemAsType` (`Item.cs:40072-40155`): the
         // Rubblemaker family (5324/5329/5330) matches across kinds.
         let mut h = SellbackHelper::default();
         h.add(5324, 0, 2);
@@ -6206,7 +6193,7 @@ mod s1_p_i44_tests {
 
     #[test]
     fn the_sold_stack_restocks_as_buy_once_and_merges() {
-        // `Chest.cs:691-705`: the first air slot takes the clone — buyOnce,
+        // `Chest.cs:693-699`: the first air slot takes the clone — buyOnce,
         // the sold stack, the instance's prefix.
         let mut stock = vec![row(88, StockWhen::Always)];
         let mut memo = SellbackHelper::default();
@@ -6215,34 +6202,34 @@ mod s1_p_i44_tests {
         let e = stock[1];
         assert_eq!((e.item, e.stack, e.prefix), (9, 5, 0));
         assert!(e.buy_once && !e.is_a_shop_item);
-        // `:684-689`: a second sell of the same kind merges into the
+        // `:680-685`: a second sell of the same kind merges into the
         // buyOnce row (capped at the kind's maxStack).
         add_item_to_shop(&mut stock, &mut memo, &held(9, 3, 0));
         assert_eq!(stock.len(), 2);
         assert_eq!(stock[1].stack, 8);
         // A prefixed sell never merges into the unprefixed row
-        // (`Item.CanStack`, `Item.cs:49865-49871`) — a fresh row.
+        // (`Item.CanStack`, `Item.cs:42057-42064`) — a fresh row.
         add_item_to_shop(&mut stock, &mut memo, &held(9, 2, 5));
         assert_eq!(stock.len(), 3);
         assert_eq!((stock[2].stack, stock[2].prefix), (2, 5));
     }
 
     /// G4-3 - `Chest.AddItemToShop`'s `newItem.Clone()` is a
-    /// `MemberwiseClone` (`Item.cs:49837-49840`), so a sold prefixed stack
+    /// `MemberwiseClone` (`Item.cs:42029-42032`), so a sold prefixed stack
     /// keeps its prefix-scaled instance value; the re-buy price reads it.
     #[test]
     fn g4_3_the_sold_stack_keeps_its_prefixed_value() {
         let mut stock = vec![row(88, StockWhen::Always)];
         let mut memo = SellbackHelper::default();
         // Mining Helmet (88, base value 40000) with prefix 65: the prefix
-        // value multiplier is squared (`Item.cs:1046-1078`), so the clone's
+        // value multiplier is squared (`Item.cs:1041-1057`, `:609-610`), so the clone's
         // value must leave the kind default.
         add_item_to_shop(&mut stock, &mut memo, &held(88, 1, 65));
         let e = stock[1];
         let expected = prefixed_instance_value(88, 65);
         assert_eq!(e.value, Some(expected));
         assert_ne!(expected, ITEMS[88].value, "the prefix moved the value");
-        // A buyOnce row buys at the store value / 5 (`Player.cs:35390-35396`).
+        // A buyOnce row buys at the store value / 5 (`Player.cs:35727-35733`).
         assert_eq!(buy_price_row(&e, false, 1.0), expected as i64 / 5);
         // An unprefixed sell keeps the plain kind value.
         let mut stock = vec![row(88, StockWhen::Always)];
@@ -6252,7 +6239,7 @@ mod s1_p_i44_tests {
 
     #[test]
     fn the_memoed_resell_adds_nothing_back() {
-        // `Chest.cs:672-676`: `Remove` eats the bought units first — a
+        // `Chest.cs:668-672`: `Remove` eats the bought units first — a
         // full re-sell of bought goods adds NO row.
         let mut stock = vec![row(88, StockWhen::Always)];
         let mut memo = SellbackHelper::default();
@@ -6269,7 +6256,7 @@ mod s1_p_i44_tests {
 
     #[test]
     fn the_restock_window_is_39_slots() {
-        // `Chest.cs:678`/`:691`: both loops scan `i < 39` — the 40th slot
+        // `Chest.cs:674`/`:687`: both loops scan `i < 39` — the 40th slot
         // never takes a sell; a full window drops the overflow.
         let mut stock: Vec<ShopEntry> = (0..39).map(|_| row(88, StockWhen::Always)).collect();
         let mut memo = SellbackHelper::default();
@@ -6284,8 +6271,8 @@ mod s1_p_i44_tests {
 
     #[test]
     fn the_restock_reuses_a_depleted_air_gap() {
-        // `Chest.cs:697`'s `IsAir` arm: a buyOnce row that depleted to air
-        // in place (`ItemSlot.cs:2092`) is the FIRST air slot — the sell
+        // `Chest.cs:693`'s `IsAir` arm: a buyOnce row that depleted to air
+        // in place (`ItemSlot.cs:2068-2070`) is the FIRST air slot — the sell
         // re-fills that gap, not the append position.
         let mut stock = vec![
             row(88, StockWhen::Always),
@@ -6310,8 +6297,8 @@ mod s1_p_i44_tests {
 
     #[test]
     fn the_bulk_buy_gates_and_amounts() {
-        // `ItemSlot.cs:3131-3138`: only isAShopItem/buyOnce rows bulk, and
-        // only under Shift; `:3121-3129`: 10, clamped to the buyOnce stack.
+        // `ItemSlot.cs:3142-3149`: only isAShopItem/buyOnce rows bulk, and
+        // only under Shift; `:3132-3140`: 10, clamped to the buyOnce stack.
         let plain = row(88, StockWhen::Always);
         assert!(!can_bulk_buy(&plain, true));
         assert_eq!(bulk_buy_amount(&plain), 10);
@@ -6332,7 +6319,7 @@ mod s1_p_i44_tests {
     }
 
     // --- W4-f28: the shop-tooltip price rows --------------------------------
-    // (`Main.MouseText_DrawItemTooltip_AddShopLines`, `Main.cs:20448-20555`).
+    // (`Main.MouseText_DrawItemTooltip_AddShopLines`, `Main.cs:20845-20953`).
     // WRITTEN NOT RUN (code-only mode).
 
     fn line_ctx(buy: bool) -> ShopLineContext {
@@ -6351,9 +6338,9 @@ mod s1_p_i44_tests {
         }
     }
 
-    /// The head gates (`Main.cs:20450`): no shop / negative value / the
+    /// The head gates (`Main.cs:20847`): no shop / negative value / the
     /// coin kinds 71-74 append nothing; the value-0 row prints tip[51]
-    /// "No value" in grey except the Defender Medal 3817 (`:20549`).
+    /// "No value" in grey except the Defender Medal 3817 (`:20947`).
     #[test]
     fn w4_f28_the_shop_line_gates() {
         let _g = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -6376,7 +6363,7 @@ mod s1_p_i44_tests {
         assert!(add_shop_lines(3817, 1, true, ctx).is_none());
     }
 
-    /// The BUY row (`Main.cs:20461-20547`): the shop hover's context-15
+    /// The BUY row (`Main.cs:20859-20946`): the shop hover's context-15
     /// stamp prices the buying value × the display stack; the tier split
     /// and the highest tier's colour; the trailing spaces stay.
     #[test]
@@ -6422,8 +6409,8 @@ mod s1_p_i44_tests {
     }
 
     /// G4-2 - a `SetupShop` row carries `isAShopItem = true`
-    /// (`Chest.cs:3538-3541`), so the tooltip displays the BUYING value
-    /// (`Main.cs:20455`), not the selling mirror.
+    /// (`Chest.cs:3543-3546`), so the tooltip displays the BUYING value
+    /// (`Main.cs:20852`), not the selling mirror.
     #[test]
     fn g4_2_the_stock_row_tooltip_shows_the_buying_value() {
         let _g = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -6440,9 +6427,9 @@ mod s1_p_i44_tests {
         );
     }
 
-    /// G4-4 - the special-currency arm (`Main.cs:20456-20460`) runs before
+    /// G4-4 - the special-currency arm (`Main.cs:20853-20858`) runs before
     /// the `num > 0` gate and prints the RAW medal price in white
-    /// (`GetPriceText` via `CustomCurrencySingleCoin.cs:103-107`), with no
+    /// (`GetPriceText` via `GameContent/UI/CustomCurrencySingleCoin.cs:103-107`), with no
     /// discount/mood math.
     #[test]
     fn g4_4_the_medal_row_prints_the_raw_currency_price_in_white() {
@@ -6459,7 +6446,7 @@ mod s1_p_i44_tests {
         let row = add_shop_lines(88, 1, true, ctx).expect("the medal row");
         assert_eq!(row.text, format!("{} 5 {}", crate::lang::tip(50), currency));
         // The `[c/...]` markup colour is `CurrencyTextColor` (240,100,120)
-        // (`CustomCurrencySingleCoin.cs:103-107`); the tooltip applies the
+        // (`GameContent/UI/CustomCurrencySingleCoin.cs:105-106`); the tooltip applies the
         // `mouseTextColor` pulse to this base (`ui/tooltip.rs:815/847`).
         assert_eq!(
             row.color,
@@ -6477,7 +6464,7 @@ mod s1_p_i44_tests {
         assert_eq!(row.text, format!("{} 5 {}", crate::lang::tip(50), currency));
     }
 
-    /// The SELL row (`Main.cs:20469-20483`): the non-shop hover under an
+    /// The SELL row (`Main.cs:20867-20881`): the non-shop hover under an
     /// open shop prices the per-unit fifth × the stack, plus the sellback
     /// memo's bought-price correction; tip[49] prefixes.
     #[test]
@@ -6796,8 +6783,8 @@ mod w4_d122_princess_tests {
 mod w4_d122_tavernkeep_tests {
     use super::*;
 
-    /// W4-d122 shop currency — the Tavernkeep's case 21 (`Chest.cs:2963-
-    /// 3154`, `NPCInteractions.Shop(550, 21)`): pre-hardmode the stock is
+    /// W4-d122 shop currency — the Tavernkeep's case 21 (`Chest.cs:2959-
+    /// 3158`, `NPCInteractions.Shop(550, 21)`): pre-hardmode the stock is
     /// the four head rows + the tier-1 sentry quartet, and every medal row
     /// carries currency 0 with its RAW medal price. Written, not run
     /// (code-only).

@@ -583,6 +583,41 @@ impl Ambience {
         self.players = players;
     }
 
+    /// `AmbientSky.IsActive` (`AmbientSky.cs:1416-1419`): membership of
+    /// Ambience in `SkyManager._activeSkies` (`SkyManager.cs:39-42`).
+    #[cfg(test)]
+    pub(crate) fn is_active(&self) -> bool {
+        self.sky_active
+    }
+
+    /// `SkyManager.Instance["Ambience"].Deactivate()` (`Main.cs:53635-53637`,
+    /// `AmbientSky.cs:1357-1360`): `_isActive = false`, so the sky leaves
+    /// `_activeSkies` and `SkyManager.DrawDepthRange` stops drawing it.
+    pub(crate) fn deactivate(&mut self) {
+        self.sky_active = false;
+    }
+
+    /// `AmbientSky.Draw`'s game-menu head (`AmbientSky.cs:1405-1409`):
+    /// `if (Main.gameMenu && Main.netMode == 0 && SkyManager.Instance["Ambience"]
+    /// .IsActive()) { _entities.Clear(); SkyManager.Instance.Deactivate("Ambience"); }`
+    /// — stale ambience entities must not draw over the main-menu backdrop.
+    pub(crate) fn menu_clear(&mut self, single_player: bool) {
+        if single_player && self.sky_active {
+            self.entities.clear();
+            self.sky_active = false;
+        }
+    }
+
+    /// `SkyManager.DrawDepthRange` (`SkyManager.cs:62-68`) walks only the
+    /// active skies: an inactive `AmbientSky` contributes no entities.
+    pub(crate) fn draw_entities(&self) -> &[SkyEntity] {
+        if self.sky_active {
+            &self.entities
+        } else {
+            &[]
+        }
+    }
+
     /// `AmbienceServer`'s constructor (`AmbienceServer.cs:57-59`): the world
     /// load hook (`Main.cs:6763-6765`, `WorldGen.Hooks.OnWorldLoad`) calls
     /// `ResetSpawnTime()` (`:131-138`), drawing `Main.rand.Next(600, 7200)`
@@ -2158,6 +2193,30 @@ mod tests {
         let mut amb = Ambience::new();
         amb.spawn(&ctx(&world, true, SURFACE_Y), BoneSerpent, 1);
         assert!(amb.entities.is_empty());
+    }
+
+    #[test]
+    fn menu_clear_drops_the_entities_only_in_single_player() {
+        // `AmbientSky.Draw` (`:1405-1409`): `gameMenu && netMode == 0 && IsActive()`
+        // clears `_entities` and deactivates; a net client keeps the list.
+        let world = test_world();
+        let c = ctx(&world, true, SURFACE_Y);
+        let mut amb = Ambience::new();
+        amb.spawn(&c, BirdsV, 5);
+        assert!(amb.is_active(), "spawn activates (`:1533-1536`)");
+        assert!(!amb.draw_entities().is_empty());
+        amb.menu_clear(false); // netMode != 0: the branch is skipped
+        assert!(amb.is_active() && !amb.entities.is_empty());
+        amb.menu_clear(true); // gameMenu && netMode == 0
+        assert!(amb.entities.is_empty() && !amb.is_active());
+        assert!(amb.draw_entities().is_empty());
+        // `ClearVisualPostProcessEffects` (`Main.cs:53635-53637`): Deactivate
+        // stops the draw even when entities survive.
+        amb.spawn(&c, BirdsV, 5);
+        amb.deactivate();
+        assert!(!amb.is_active());
+        assert_eq!(amb.entities.len(), 1, "Deactivate alone keeps _entities");
+        assert!(amb.draw_entities().is_empty());
     }
 
     // --- Life cycle (FadingSkyEntity) ---

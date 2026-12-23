@@ -2123,6 +2123,12 @@ pub struct Player {
     /// `ApplyEquipVanity` case `:14301-14303`), `ResetEffects` clears it
     /// (`:18813`). The drone camera consumer is unported — flag only.
     pub remote_vision_for_drone: bool,
+    /// `Player.shimmerMonolithShader` (`Player.cs:2020`): the worn Shimmer
+    /// Monolith (5347) arms it in `Player.ApplyShader` (`:14357-14359`,
+    /// called from `ApplyEquipFunctional` `:14879` and `ApplyEquipVanity`
+    /// `:14308`); `ResetEffects` clears it (`:18569`). Fed into
+    /// `SceneMetrics::shimmer_monolith_shader` (`SceneState.cs:331`).
+    pub shimmer_monolith_shader: bool,
     /// Buff 13 (Battle): the spawner's ×0.5 rate / ×2 cap (`:10076-10079`).
     pub enemy_spawns: bool,
     /// Buff 15 (WaterWalking): the liquid-surface walk — collision half
@@ -7300,6 +7306,7 @@ impl Player {
             can_see_invisible_blocks: false,
             scene_echo_monolith: false,
             remote_vision_for_drone: false,
+            shimmer_monolith_shader: false,
             enemy_spawns: false,
             water_walk: false,
             water_walk2: false,
@@ -13626,6 +13633,11 @@ impl Player {
             if kind == 5452 {
                 self.remote_vision_for_drone = true;
             }
+            // `ApplyEquipVanity` `:14308` → `ApplyShader(5347)` (`:14357-14359`):
+            // a vanity-worn Shimmer Monolith arms the shimmer trigger.
+            if kind == 5347 {
+                self.shimmer_monolith_shader = true;
+            }
             if kind == 3580 {
                 self.yoraiz0r_eye = n as i32 - 2;
             }
@@ -13978,6 +13990,10 @@ impl Player {
             // `:15560-15563` — the Jim's Drone Visor 5452 sets
             // `remoteVisionForDrone` (also the vanity case `:14301-14303`).
             5452 => self.remote_vision_for_drone = true,
+            // `ApplyEquipFunctional` `:14879` → `ApplyShader(5347)`
+            // (`:14357-14359`): a functional-worn Shimmer Monolith arms the
+            // `SceneState.UpdateShimmer` trigger (`SceneState.cs:331`).
+            5347 => self.shimmer_monolith_shader = true,
             // W4-g15 lane 5 — the Treasure Magnet 5010 (`Player.cs:14644-14646`):
             // the bare `treasureMagnet` flag, the +150 grab-range
             // add (`GetItemGrabRange` `:35149-35152`).
@@ -16515,6 +16531,8 @@ impl Player {
         // tick in `update_equips` (W4-g78).
         self.can_see_invisible_blocks = false;
         self.remote_vision_for_drone = false;
+        // `ResetEffects` `:18569`: `shimmerMonolithShader = false`.
+        self.shimmer_monolith_shader = false;
         self.enemy_spawns = false;
         self.water_walk = false;
         self.water_walk2 = false;
@@ -29740,7 +29758,7 @@ impl Player {
                 crate::regen::ManaRegenFlags {
                     item_in_use: self.mana_regen_item_in_use,
                 },
-                rng,
+                &mut *rng,
             );
             if refilled {
                 // W4-e10 — `Player.cs:19662-19673`: the last-point chunk
@@ -54844,7 +54862,7 @@ mod audit3_f085_tests {
         assert!(!p.composite_back.enabled);
     }
 
-    /// c1325 — `Player.cs:43218-43224` / `:51891-51900` / `:51199`: integer
+    /// c1325 — `Player.cs:43218-43224` / `:51891-51900` / `:51913-51942`: integer
     /// tick classification — a sub-tick seconds residue is a zero-tick swing
     /// (no spurious Full frame) and the style 8 wind-up compares rounded ticks.
     #[test]
@@ -54865,8 +54883,8 @@ mod audit3_f085_tests {
             !p.composite_front.enabled && !p.composite_back.enabled,
             "a sub-tick residue is a zero-tick swing (hold arms), no Full frame"
         );
-        // `Player.cs:51199`: the wind-up window is [useAnimation - 1,
-        // useAnimation] on the INTEGER itemAnimation.
+        // `Player.cs:51913-51915`: the style-8 wind-up window is
+        // [useAnimation - 1, useAnimation] on the INTEGER itemAnimation.
         let mut q = Player::spawn(&w);
         let mut held = FrameInputs {
             item_type: 1,
@@ -54895,17 +54913,53 @@ mod audit3_f085_tests {
         }
         assert!(
             (q.composite_front.rotation - (num22 + num21)).abs() < 1e-5,
-            "anim 9 of 10 is the wind-up arm: {} vs {}",
+            "anim 9 of 10 is the wind-up front arm: {} vs {}",
             q.composite_front.rotation,
             num22 + num21
         );
-        assert_eq!(q.composite_back.stretch, CompositeStretch::ThreeQuarters);
-        // Past the window (anim 11) the swing arc runs instead.
-        held.swing_anim = 11.0 / 60.0;
-        q.apply_item_composite_arms(&held);
         assert!(
-            (q.composite_front.rotation - (num22 + num21)).abs() > 0.05,
-            "anim 11 is the swing arc"
+            (q.composite_back.rotation - (num22 - num21)).abs() < 1e-5,
+            "anim 9 of 10 is the wind-up back arm: {} vs {}",
+            q.composite_back.rotation,
+            num22 - num21
+        );
+        assert_eq!(q.composite_front.stretch, CompositeStretch::Full);
+        assert_eq!(q.composite_back.stretch, CompositeStretch::ThreeQuarters);
+        // A swing-arc tick: anim 5 of 10 is below the window and not past
+        // `useAnimation`, so C# `:51963-51990` takes the arc (the
+        // `itemAnimation > useAnimation` follow-through `:51943-51962` is
+        // unreachable in the port, documented at the useStyle 8 arm).
+        held.swing_anim = 5.0 / 60.0;
+        held.swing_remaining = 0.5;
+        q.apply_item_composite_arms(&held);
+        let num31 = 1.0 - held.swing_remaining; // 0.5
+        let num32 = -(std::f32::consts::PI / 10.0)
+            * if dir < 0.0 { -1.0 } else { 1.0 }
+            * (1.0 - num31 * 2.2);
+        let mut num33 = (num31 * std::f32::consts::PI * 0.6 + std::f32::consts::PI * 2.0 / 5.0)
+            * -dir
+            + std::f32::consts::PI
+            - std::f32::consts::FRAC_PI_4
+            + std::f32::consts::PI;
+        if dir > 0.0 {
+            num33 += std::f32::consts::FRAC_PI_2;
+        }
+        assert!(
+            (q.composite_front.rotation - (num33 + num32)).abs() < 1e-5,
+            "anim 5 of 10 is the swing-arc front arm: {} vs {}",
+            q.composite_front.rotation,
+            num33 + num32
+        );
+        assert!(
+            (q.composite_back.rotation - (num33 - num32)).abs() < 1e-5,
+            "anim 5 of 10 is the swing-arc back arm: {} vs {}",
+            q.composite_back.rotation,
+            num33 - num32
+        );
+        assert_eq!(
+            q.composite_back.stretch,
+            CompositeStretch::ThreeQuarters,
+            "num31 0.5 <= 0.6 keeps ThreeQuarters (:51968-51971)"
         );
     }
 

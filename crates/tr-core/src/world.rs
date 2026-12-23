@@ -122,6 +122,12 @@ pub struct World {
     /// leaves it false (`WorldGen.cs:18555-18570`), and the Piles tail
     /// restores it (`:19616`). Runtime-only (not persisted).
     pub tile_solid_225: bool,
+    /// `Main.tileSolid[162]` (BreakableIce): boots solid (`Main.cs:7431`).
+    /// The `UndergroundHousesAndBuriedChests` tail clears it (`WorldGen.cs:17235`),
+    /// Spider Caves restores it at its tail (`:17535`), `LihzahrdTemplePart2`
+    /// (`:17827`) and `CaveWallsInEnclosedSpaces` (`:17835`) clear it again and
+    /// the Larva tail restores it (`:21065`). Runtime-only (not persisted).
+    pub tile_solid_162: bool,
     /// `Main.tileSolid[190]` (MushroomBlock) live slot: `SmoothWorld`'s tail
     /// clears it (`WorldGen.cs:16707`) and Piles restores it (`:19608`), with
     /// the UndergroundHouses window temporarily setting it true (`:17093`/
@@ -469,6 +475,13 @@ pub struct World {
     pub raining: bool,
     pub rain_time: i32,
     pub max_raining: f32,
+    /// `Main.cloudAlpha` as `SecretSeed.DoRainsForAYear` leaves it on a fresh
+    /// `rainsForAYear` world (`WorldGen.cs:1872-1873`: the `moreLightning`
+    /// arm pins 0.9 after `ChangeRain(instant, 1f)` set `maxRaining` to 1.0).
+    /// 0 for ordinary worlds (the app then uses `max_raining`, the
+    /// `SetOngoingToTemps` rule `cloudAlpha := maxRaining`), so it is not
+    /// part of the `.wld` payload.
+    pub cloud_alpha: f32,
     /// `Sandstorm.Happening` / `TimeLeft` / `Severity` / `IntendedSeverity`
     /// (`Sandstorm.cs:14-20`): the sandstorm event's persisted state. The
     /// C# writes the save-time snapshot `_tempSandstorm*` in the flags block
@@ -1087,7 +1100,7 @@ pub struct World {
     /// checks membership (`NetMessage.cs:1147`). W4-g49.
     pub angler_who_finished_today: Vec<String>,
     /// `UpdateTime_StartDay`'s `Main.AnglerQuestSwap()` request
-    /// (`Main.cs:65373`): the clock arms it (the clock has no RNG), the
+    /// (`Main.cs:67214`, def `:3967`): the clock arms it (the clock has no RNG), the
     /// world pass resolves it on `Main.rand`'s app stream (the
     /// `invasion_arm_pending` shape).
     pub angler_swap_pending: bool,
@@ -1168,21 +1181,6 @@ pub struct World {
     /// without threading the store through `kill_tile`. Runtime-only (never
     /// serialized; the `.wld` `ChestRecord` list above is the persisted form).
     pub stocked_chests: std::collections::HashSet<(i32, i32)>,
-    /// The gen-time starter town NPCs (`GenPassNameID.SpawnStarterNPCs`,
-    /// `WorldGen.cs:19685-19897`) — W4-g38 C5. The vanilla spawns the Guide
-    /// (or the seed's substitute) into `Main.npc` at the spawn point during
-    /// generation; the port records the roster here (the `NpcRecord` save
-    /// shape, the port's internal kind ids) so a freshly generated world
-    /// carries its starter NPC and the save persists it. A classic world
-    /// gets one homeless Guide at the spawn; the seed arms substitute the
-    /// Dryad / Zoologist / Tax Collector / Mechanic / Merchant /
-    /// Demolitionist / Party Girl, and the tenth-anniversary arm adds the
-    /// birthday party. The App materialises live NPCs from these at load
-    /// (the `sections.native.npcs` path), replacing the old hardcoded
-    /// Guide-spawn fallback. Empty = no starter placed (a `.wld` load's
-    /// roster comes from the file instead).
-    pub starter_npcs: Vec<crate::save::NpcRecord>,
-
     /// The gen-time starter-NPC ledger — the `Guide` pass
     /// (`GenPassNameID.SpawnStarterNPCs`, `WorldGen.cs:19685-19897`) spawns
     /// the world's starter town NPCs with `NPC.NewNPC`; the port's `World`
@@ -1190,6 +1188,10 @@ pub struct World {
     /// the App materialises them at `enter_loaded_world` — the same seam the
     /// `.trwld` town roster rides. The records carry the VANILLA netID (the
     /// `NewNPC` `Type` argument); the App decodes through `kind_from_net_id`.
+    /// This is the SINGLE gen-time starter roster: every save path decodes it
+    /// with `starter_npc_records` at its save boundary
+    /// (`ui/world_creation.rs`, `app/worldgen_job.rs`) into the file's
+    /// `NpcRecord` town roster.
     /// A freshly generated classic world carries exactly one homeless Guide
     /// at the spawn point; an empty list means "no starter spawns" (a loaded
     /// file's roster replaces them outright).
@@ -1208,7 +1210,7 @@ pub struct World {
     /// the C#; a world field is the port's standing-in (the
     /// `unlocked_slime_red_spawn` precedent). Rolled by
     /// [`World::set_world_specific_monsters`] at the world-load tail
-    /// (`WorldFile.cs:771`); the `136 SyncCavernMonsterType` client arm
+    /// (`WorldFile.cs:787`); the `136 SyncCavernMonsterType` client arm
     /// overwrites it verbatim (`MessageBuffer.cs:4210-4216`).
     pub cavern_monster_type: [[i32; 3]; 2],
     /// `Main.ActiveWorldFileData.LastPlayed` as `DateTime.ToBinary` ticks
@@ -1265,9 +1267,11 @@ pub struct World {
     /// `Main.noSpidersSeed` (`WorldFile.cs:1446` write / `:2537` read, gate
     /// `version >= 328`): the persisted derived flag of the
     /// `noSpiderCaves`/`manySpiderCaves` pair
-    /// (`WorldGen.noSpiders`, `WorldGen.cs:305-315`). The port's own
-    /// `FORMAT_VERSION` is 326, so it never writes the tail byte; a retail
-    /// 1.4.6.x `.wld` (version 328+) sets it here on import.
+    /// (`WorldGen.noSpiders`, `WorldGen.cs:305-315`). The port's
+    /// `FORMAT_VERSION` is 329 (`wld/mod.rs:29`), so the byte is written and
+    /// read for `version >= 328` and round-trips (`wld/mod.rs:2505` read,
+    /// `:4803` tail write); a retail 1.4.6.x `.wld` (version 328+) sets it
+    /// here on import.
     pub no_spiders_seed: bool,
     /// `Main.numClouds` (`WorldFile.cs:1327` write / `:2145` read): the cloud
     /// count (the C# casts to a short on write). The g69 CloudField lane's
@@ -1312,10 +1316,17 @@ pub struct World {
     pub unlocked_arms_dealer_spawn: bool,
     /// `NPC.unlockedNurseSpawn` (`WorldGen.cs:5591`, override `NPC.cs:7160`).
     pub unlocked_nurse_spawn: bool,
+    /// `Main.dayRate` (`Main.cs:6482-6509`, `Main.UpdateTimeRate`): the folded
+    /// effective day rate the App stamps each tick from
+    /// `world_sim::weather::weather_day_rate` (fast-forward 60, `gameMenu` 1,
+    /// `FreezeTime` 0, else `ModifyTimeRate` target ×5 asleep). `None` = not
+    /// stamped (bare `World`/tests), so [`World::day_rate`] derives the base
+    /// 60/5/1 itself. Runtime-only (not persisted).
+    pub main_day_rate: Option<i32>,
 }
 
 /// The per-kill event-walk result (`CheckProgressFrostMoon`/
-/// `CheckProgressPumpkinMoon`, `NPC.cs:78445-78719`): the wave-text
+/// `CheckProgressPumpkinMoon`, `NPC.cs:79399-79675`): the wave-text
 /// broadcast owed on an advance, the `ReportInvasionProgress` tuple
 /// `(progress, max, icon, wave)` owed on a scored kill, and the
 /// advance-to-wave-15 achievement hook.
@@ -1356,6 +1367,8 @@ impl World {
             // solid; the worldgen settle tails clear it (`tile_solid_484`).
             tile_solid_484: true,
             tile_solid_225: true,
+            // `Main.cs:7431` — boot table holds BreakableIce 162 solid.
+            tile_solid_162: true,
             tile_solid_190: true,
             tile_solid_192: true,
             // Boot table holds Traps 137 solid (`Main.cs:7731`); the
@@ -1382,9 +1395,8 @@ impl World {
             chests: Vec::new(),
             stocked_chests: std::collections::HashSet::new(),
             gen_npcs: Vec::new(),
-            // batch-B's starter-NPC ledger (the gen-time save records) starts
-            // empty; the worldgen job/clone paths fill it (W4-d105/g38 seam).
-            starter_npcs: Vec::new(),
+            // The single gen-time starter-NPC ledger starts empty; the
+            // worldgen pass fills it (W4-d105/g38 seam).
             spawn_y: height / 4,
             bed_spawn: None,
             extra_spawn_points: Vec::new(),
@@ -1396,7 +1408,7 @@ impl World {
             world_surface: height as f64 * 0.25,
             surface_high: height as f64 * 0.25,
             rock_layer: height as f64 * 0.45,
-    rock_raw: height as f64 * 0.45,
+            rock_raw: height as f64 * 0.45,
             dirt_wall_band: Vec::new(),
             // `WorldGen.Reset` (`WorldGen.cs:11147-11148`): the desert-hive
             // sentinels maxTilesY / 0 until a hive narrows them.
@@ -1552,6 +1564,7 @@ impl World {
             raining: false,
             rain_time: 0,
             max_raining: 0.0,
+            cloud_alpha: 0.0,
             sandstorm_happening: false,
             sandstorm_time_left: 0,
             sandstorm_severity: 0.0,
@@ -1622,8 +1635,10 @@ impl World {
             invasion_delay: 0,
             invasion_arm_pending: false,
             invasion_arm_pending_type: 0,
-            wof_draw_top: -1,
-            wof_draw_bottom: -1,
+            // `Main.cs:840`/`:842`: the C# statics boot at 0 — `-1` is written
+            // only on WoF spawn/death (`NPC.cs:8445-8446`, `:25815-25816`).
+            wof_draw_top: 0,
+            wof_draw_bottom: 0,
             wof_npc_index: -1,
             wof_present: false,
             wof_hp_ratio: 1.0,
@@ -1633,7 +1648,7 @@ impl World {
             wof_width: 0,
             wof_vx: 0.0,
             wof_center_x: 0.0,
-    wof_dir: 1,
+            wof_dir: 1,
             saved_angler: false,
             saved_wizard: false,
             saved_stylist: false,
@@ -1699,16 +1714,17 @@ impl World {
             unlocked_truffle_spawn: false,
             unlocked_arms_dealer_spawn: false,
             unlocked_nurse_spawn: false,
+            main_day_rate: None,
         }
     }
 
-    /// `NPC.SetWorldSpecificMonstersByWorldID` (`NPC.cs:18102-18134`): a
+    /// `NPC.SetWorldSpecificMonstersByWorldID` (`NPC.cs:18146-18178`): a
     /// fresh `UnifiedRandom(Main.worldID)` picks two DISTINCT column bands
     /// (`Next(3)` twice, re-rolling the first while equal — the re-roll
-    /// draws only `num`, `:18107-18110`), then each row's three cells roll
+    /// draws only `num`, `:18151-18154`), then each row's three cells roll
     /// the band's range: 0 → `Next(494, 496)` (Crawdads), 1 →
     /// `Next(496, 498)` (Giant Shellies), else `Next(498, 507)`
-    /// (Salamanders). Called at the world-load tail (`WorldFile.cs:771`).
+    /// (Salamanders). Called at the world-load tail (`WorldFile.cs:787`).
     pub fn set_world_specific_monsters(&mut self) {
         let mut rng = crate::unified_random::UnifiedRandom::new(self.world_id);
         let mut num = rng.next_max(3);
@@ -1751,43 +1767,53 @@ impl World {
             (self.credits_roll_remaining_time - 1).clamp(0, Self::CREDITS_ROLL_MAX_TIME);
     }
 
-    /// `Main.IsFastForwardingTime` (`Main.cs:6160-6167`): a dial fast-forward is
+    /// `Main.IsFastForwardingTime` (`Main.cs:6443-6450`): a dial fast-forward is
     /// armed.
     pub fn is_fast_forwarding(&self) -> bool {
         // C# shape: `if (!fastForwardTimeToDawn) return fastForwardTimeToDusk; return true;`
         self.fast_forward_to_dawn || self.fast_forward_to_dusk
     }
 
-    /// `Main.UpdateTimeRate` (`Main.cs:6199-6224`) — the **base** rate:
-    /// 60 while a dial is fast-forwarding (`:6201-6205`), **×5 while every
-    /// player is fully asleep** (`:6209-6215` — the
-    /// `SleepingPlayersCount == ActivePlayersCount && > 0` flag; the port
-    /// pins `ModifyTimeRate.TargetTimeRate` to 1 here, so the asleep arm is
-    /// the `1 * 5` default), 1 otherwise.
+    /// `Main.dayRate` (`Main.UpdateTimeRate`, `Main.cs:6482-6509`): the
+    /// effective rate every consumer reads. The App stamps the folded value
+    /// each tick into [`Self::main_day_rate`] (fast-forward 60, `gameMenu` 1,
+    /// `FreezeTime` 0, else `ModifyTimeRate` target ×5 asleep — the creative
+    /// half lives in `tr-app`'s `weather_day_rate`). An unstamped world (bare
+    /// `World` / tests) falls back to [`Self::base_day_rate`].
+    pub fn day_rate(&self) -> i32 {
+        if let Some(rate) = self.main_day_rate {
+            return rate;
+        }
+        self.base_day_rate()
+    }
+
+    /// `Main.UpdateTimeRate` (`Main.cs:6482-6509`) — the **base** rate before
+    /// the `tr-app` creative-power fold: 60 while a dial is fast-forwarding
+    /// (`:6484-6488`), **×5 while every player is fully asleep**
+    /// (`:6492-6497` — the `SleepingPlayersCount == ActivePlayersCount && > 0`
+    /// flag; the port pins `ModifyTimeRate.TargetTimeRate` to 1 here, so the
+    /// asleep arm is the `1 * 5` default), 1 otherwise.
     ///
     /// The creative-power terms are NOT part of this method: `tr-core` holds
     /// no `CreativePowers` handle, so `Main.dayRate`'s `ModifyTimeRate`
-    /// target (`:6210`) and `FreezeTime` → 0 (`:6216-6218`) must be folded by
-    /// the caller. The weather and growth halves do that (`weather_day_rate`,
-    /// the `world_update_rate` match); the tax / NPC-despawn / DD2-lane /
-    /// item-despawn readers still read this base and are tracked as AUDIT B1
-    /// (the fold cannot move into this method while those call sites live in
-    /// files owned by other lanes).
-    pub fn day_rate(&self) -> i32 {
-        // `Main.cs:6200-6203`: `if (IsFastForwardingTime()) { dayRate = 60; return; }`
+    /// target (`:6491`) and `FreezeTime` → 0 (`:6498-6500`) are folded in
+    /// `weather_day_rate` (`world_sim/weather.rs`) and stamped on the World's
+    /// `main_day_rate` every tick for every consumer.
+    pub fn base_day_rate(&self) -> i32 {
+        // `Main.cs:6484-6488`: `if (IsFastForwardingTime()) { dayRate = 60; return; }`
         if self.is_fast_forwarding() {
             return 60;
         }
-        // `:6212-6215`: `if (!Main.gameMenu && flag) num *= 5` — the SP port
+        // `:6492-6497`: `if (!Main.gameMenu && flag) num *= 5` — the SP port
         // has no gameMenu state here; the flag is the all-asleep input.
         if self.all_players_asleep {
             return 5;
         }
-        // `dayRate = 1` is the ported fallback (`:6221-6224` gameMenu arm).
+        // `:6504-6508`: the gameMenu arm pins 1.
         1
     }
 
-    /// `WorldFile.ResetTempsToDayTime` (`WorldFile.cs:1006-1038`): the
+    /// `WorldFile.ResetTempsToDayTime` (`WorldFile.cs:1022-1054`): the
     /// new-world save (`SaveNewWorld` → `SaveWorld(resetTime: true)`,
     /// `:851-855`; applied before the write at `InternalSaveWorld:915-918`)
     /// forces the clock to 8:15 am (13500), moon phase 0, no blood moon /
@@ -1795,10 +1821,10 @@ impl World {
     /// sandstorm/meteor/coin-rain residue the generator may have left.
     ///
     /// The two special worlds are the C# branches: the graveyardBloodmoonStart
-    /// micro seed starts at dusk under a blood moon (`:1014-1019`), and the
+    /// micro seed starts at dusk under a blood moon (`:1030-1035`), and the
     /// tenth anniversary's genuine party survives except on skyblock
-    /// (`:1022-1025`). The rain snapshot is deliberately NOT reset — C#'s
-    /// `SetTempToOngoing` supplies it (`:1057-1059`).
+    /// (`:1038-1041`). The rain snapshot is deliberately NOT reset — C#'s
+    /// `SetTempToOngoing` (`:1056`) supplies it.
     ///
     /// The scheduler half is split out into [`Self::reset_event_schedulers`]
     /// because the native `.trwld` stores the clock and the seed masks but
@@ -1822,11 +1848,11 @@ impl World {
     }
 
     /// The scheduler half of `WorldFile.ResetTempsToDayTime` (`WorldFile.cs:
-    /// 1013-1037`): the 86400-tick cultist delay, the party quad, the
+    /// 1022-1054`): the 86400-tick cultist delay, the party quad, the
     /// sandstorm quad, the lantern quad and the meteor/coin-rain residue.
     ///
     /// The tenth anniversary keeps the genuine party except on skyblock
-    /// (`:1022-1025`). This is the `SaveWorld(resetTime: true)` table: the C#
+    /// (`:1038-1041`). This is the `SaveWorld(resetTime: true)` table: the C#
     /// runs it only from `SaveNewWorld` (`WorldFile.cs:933`), never on the
     /// load path, which restores the saved temps (`WorldFile.cs:1056`
     /// SetTempToOngoing). The v23 `.trwld` flags block persists and restores
@@ -1855,7 +1881,7 @@ impl World {
         self.is_raining_boulders = false;
     }
 
-    /// `NPC.MoonEventRequiredPointsPerWaveLookup` (`NPC.cs:95289-95300`):
+    /// `NPC.MoonEventRequiredPointsPerWaveLookup` (`NPC.cs:6635-6640`):
     /// the per-wave `waveKills` requirement, indexed by `waveNumber`. The
     /// index-0 and index-20 entries are 0 — the terminal waves carry no
     /// requirement and never advance.
@@ -1864,7 +1890,7 @@ impl World {
         1550, 2000, 0,
     ];
 
-    /// `CheckProgressFrostMoon`'s wave-text table (`NPC.cs:78454-78512`):
+    /// `CheckProgressFrostMoon`'s wave-text table (`NPC.cs:79408-79467`):
     /// `(display_wave, npc ids)` indexed by the PRE-advance `waveNumber`
     /// (1..=19). The C# builds `Lang.GetInvasionWaveText(display, ids)`.
     pub const FROST_WAVE_TEXT: [(i32, &'static [u16]); 19] = [
@@ -1889,7 +1915,7 @@ impl World {
         (-1, &[345, 346, 344]),
     ];
 
-    /// `CheckProgressPumpkinMoon`'s wave-text table (`NPC.cs:78597-78655`).
+    /// `CheckProgressPumpkinMoon`'s wave-text table (`NPC.cs:79551-79610`).
     pub const PUMPKIN_WAVE_TEXT: [(i32, &'static [u16]); 19] = [
         (2, &[326, 305]),
         (3, &[329, 326]),
@@ -1923,7 +1949,7 @@ impl World {
         }
     }
 
-    /// `Main.startPumpkinMoon` (`Main.cs:10979-10996`): the flag, the twin's
+    /// `Main.startPumpkinMoon` (`Main.cs:11282-11299`): the flag, the twin's
     /// clear, the blood moon's clear, then the single-player arm — the points
     /// reset and `waveNumber = 1`. The wave-1 broadcast and the damage
     /// tracker are UI/MP (out). Draws nothing.
@@ -1936,7 +1962,7 @@ impl World {
         self.wave_number = 1;
     }
 
-    /// `Main.startSnowMoon` (`Main.cs:10998-11017`): the snow twin — same
+    /// `Main.startSnowMoon` (`Main.cs:11301-11318`): the snow twin — same
     /// shape, the flags mirrored.
     pub fn start_snow_moon(&mut self) {
         self.snow_moon = true;
@@ -1947,7 +1973,7 @@ impl World {
         self.wave_number = 1;
     }
 
-    /// `Main.stopMoonEvent` (`Main.cs:10953-10976`): each flag's clear is
+    /// `Main.stopMoonEvent` (`Main.cs:11256-11280`): each flag's clear is
     /// unconditional and carries the `netMode != 1` point/wave resets — the
     /// port is single-player, so both arms run; with no event running the
     /// whole call is a no-op (the C# guards on the flag too).
@@ -2020,36 +2046,37 @@ impl World {
         );
     }
 
-    /// `NPC.GetMoonEventPointScalar` (`NPC.cs:78432-78440`): master 2.5 /
+    /// `NPC.GetMoonEventPointScalar` (`NPC.cs:79386-79397`): master 2.5 /
     /// expert 2 / classic 1. The per-kill scalar the moon-event walks
-    /// multiply their table points by (`NPC.cs:78557`, `:78691`); this
+    /// multiply their table points by (`NPC.cs:79511`, `:79645`); this
     /// constant is the classic arm, kept as the fallback in
     /// [`World::moon_point_scalar`].
     pub const MOON_POINT_SCALAR: f32 = 1.0;
 
-    /// `Main.Difficulty` (`Main.cs:2702-2726`) reduced to the three
-    /// `GetMoonEventPointScalar` buckets. `level` is the count of
-    /// `GameDifficultyLevel` steps above Classic: `Main.GameMode` 1 = Expert
-    /// and 2 = Master (`:2713-2720`), with the For-the-Worthy seed's
-    /// `getGoodWorld` raising it one level (`:2721-2724`).
-    ///
-    /// A Journey world (`game_mode == 3`) stays in the Classic bucket: the
-    /// C# reads `_gameModeDifficultyOverride` there (`:2709-2711`), and the
-    /// port does not model the Journey difficulty slider.
+    /// `Main.Difficulty` (`Main.cs:2901-2927`) reduced to the three
+    /// `NPC.GetMoonEventPointScalar` thresholds (`NPC.cs:79388-79396`).
+    /// `Difficulty` prefers `_gameModeDifficultyOverride`
+    /// (`Main.cs:2908-2911`, the Journey slider, mirrored by the runtime
+    /// `World::difficulty_override` sync), else `Main.GameMode` 1 = Expert 2.0
+    /// / 2 = Master 3.0 (`:2912-2919`), then the For-the-Worthy seed's
+    /// `getGoodWorld` raises it by 1.0 (`:2920-2923`).
     fn moon_point_scalar(&self) -> f32 {
-        let mut level = match self.game_mode {
-            1 => 1, // `Main.GameMode == 1` ⇒ `GameDifficultyLevel.Expert`
-            2 => 2, // `Main.GameMode == 2` ⇒ `GameDifficultyLevel.Master`
-            _ => 0, // `GameDifficultyLevel.Classic` (and unmodelled Journey)
+        let mut difficulty = match self.difficulty_override {
+            Some(over) => over, // `_gameModeDifficultyOverride` (`Main.cs:2908-2911`)
+            None => match self.game_mode {
+                1 => 2.0, // `Main.GameMode == 1` ⇒ `GameDifficultyLevel.Expert`
+                2 => 3.0, // `Main.GameMode == 2` ⇒ `GameDifficultyLevel.Master`
+                _ => 1.0, // `GameDifficultyLevel.Classic`
+            },
         };
         if self.seeds.contains(crate::seeds::SeedFlags::FOR_THE_WORTHY) {
-            level += 1; // `:2721-2724` `if (Main.getGoodWorld) num++`
+            difficulty += 1.0; // `Main.cs:2920-2923` `if (Main.getGoodWorld) num++`
         }
         // `Main.masterMode` / `Main.expertMode` are `Difficulty >= Master` /
-        // `>= Expert` (`:2698-2700`).
-        if level >= 2 {
+        // `>= Expert` (`Main.cs:2899`, `NPC.cs:79388-79396`).
+        if difficulty >= 3.0 {
             2.5
-        } else if level >= 1 {
+        } else if difficulty >= 2.0 {
             2.0
         } else {
             Self::MOON_POINT_SCALAR
@@ -2415,25 +2442,38 @@ impl World {
         }
     }
 
-    /// `WorldGen.Skyblock.ScanTiles` + `Calculate` (`WorldGen.cs:3238-3265` +
-    /// `:3149-3236`): count the active tiles in the 40-margin interior
-    /// (`[40, maxTilesX-40) × [40, maxTilesY-40)`), derive the three `no*`
-    /// ledgers the slime item-content init reads (`noHellstone` = no tile 58,
-    /// `noFossils` = no tile 404, `noLifeCrystals` = no tile 12 — `:3174-3185`),
-    /// then `lowTiles = (count / (maxTilesX*maxTilesY)) < 0.1 && Main.skyblockWorld`.
-    /// The has*/no* ledger halves previously lived only on W4-f24's
-    /// generator-side `SkyblockState`; the three consumed here land on `World`
-    /// because the runtime slime init reads them (`NPC.cs:60393`/`:60428`/
-    /// `:60452`). Called at world load (`WorldFile.cs:766`) and generation
-    /// completion — the C# also recalculates per save-column
-    /// (`WorldGen.cs:71236`), a worldgen-time path.
+    /// `WorldGen.Skyblock.ScanTiles` (`WorldGen.cs:3191-3218`) + `Calculate`
+    /// (`WorldGen.cs:3102-3189`): count the active tiles and the `hasTile`/
+    /// `hasWall` census over the 40-margin interior
+    /// (`[40, maxTilesX-40) × [40, maxTilesY-40)`), then derive all seven
+    /// `no*` ledgers (`noDungeon` = no `Main.tileDungeon` tile and no
+    /// `Main.wallDungeon` wall, `:3115-3118`/`:3153-3156`; `noAltars` = no 26,
+    /// `:3119-3122`; `noTemple` = no 226 and no wall 87, `:3123-3126`/
+    /// `:3157-3160`; `noHellstone` = no 58, `:3127-3130`; `noFossils` = no 404,
+    /// `:3131-3134`; `noLifeCrystals` = no 12, `:3135-3138`; `noHellforge` =
+    /// no 77/133, `:3139-3146`), then `lowTiles = (count /
+    /// (maxTilesX*maxTilesY)) < 0.1 && Main.skyblockWorld` (`:3163-3171`) and
+    /// the `noDungeon` dungeon-anchor reset (`:3180-3184`). The runtime slime
+    /// item-content init reads the hellstone/fossil/life-crystal ledgers
+    /// (`NPC.cs:60393`/`:60428`/`:60452`); the EoC noAltars gate and the
+    /// loot-drop gates read the rest (`NPC.cs:79832-79851`, `Main.cs:67094`).
+    /// Called at world load (`WorldFile.cs:782`) and generation completion —
+    /// the C# also recalculates per save-column (`WorldGen.cs:72004`), a
+    /// worldgen-time path.
     /// (g67 `f8c4b659` fold, research/134 R5; I6-2 extends the ledger.)
     pub fn scan_skyblock_low_tiles(&mut self) {
+        // `Main.tileDungeon` (`Main.cs:8278-8283`) and `Main.wallDungeon`
+        // (`Main.cs:10884-10892`).
+        const TILE_DUNGEON: [u16; 6] = [41, 43, 44, 677, 678, 679];
+        const WALL_DUNGEON: [u16; 9] = [7, 8, 9, 94, 95, 96, 97, 98, 99];
         let mut current_active_tiles: i64 = 0;
         let mut has_altars = false;
+        let mut has_dungeon = false;
+        let mut has_temple = false;
         let mut has_hellstone = false;
         let mut has_fossils = false;
         let mut has_life_crystals = false;
+        let mut has_hellforge = false;
         let x_end = self.width - 40;
         let y_end = self.height - 40;
         for x in 40..x_end {
@@ -2441,26 +2481,48 @@ impl World {
                 let t = &self.tiles[self.index(x, y)];
                 if t.active() {
                     current_active_tiles += 1;
+                    if TILE_DUNGEON.contains(&t.kind) {
+                        has_dungeon = true;
+                    }
                     match t.kind {
                         26 => has_altars = true,
+                        226 => has_temple = true,
                         58 => has_hellstone = true,
                         404 => has_fossils = true,
                         12 => has_life_crystals = true,
+                        77 | 133 => has_hellforge = true,
                         _ => {}
                     }
                 }
+                // `ScanTiles` (`WorldGen.cs:3214`): `hasWall[wall]` is set for
+                // EVERY interior cell, not only the active tiles.
+                if WALL_DUNGEON.contains(&t.wall) {
+                    has_dungeon = true;
+                }
+                if t.wall == 87 {
+                    has_temple = true;
+                }
             }
         }
-        // `:3151-3194`: the no* flags start true and a matching hasTile unsets.
+        // `:3102-3162`: the no* flags start true and a matching hasTile /
+        // hasWall unsets them.
         self.skyblock_no_altars = !has_altars;
+        self.skyblock_no_dungeon = !has_dungeon;
+        self.skyblock_no_temple = !has_temple;
         self.skyblock_no_hellstone = !has_hellstone;
         self.skyblock_no_fossils = !has_fossils;
         self.skyblock_no_life_crystals = !has_life_crystals;
-        // `:3210-3218`: the fraction is f32 in the C# (`(float)count / (float)num`).
+        self.skyblock_no_hellforge = !has_hellforge;
+        // `:3163-3171`: the fraction is f32 in the C# (`(float)count / (float)num`).
         let num = (self.width as i64) * (self.height as i64);
         let num2 = current_active_tiles as f32 / num as f32;
         self.skyblock_low_tiles =
             num2 < 0.1 && self.seeds.contains(crate::seeds::SeedFlags::SKYBLOCK);
+        // `:3180-3184`: `if (noDungeon) { Main.dungeonX = -1; Main.dungeonY = -1; }`.
+        if self.skyblock_no_dungeon {
+            self.dungeon_x = -1;
+            self.dungeon_y = -1;
+        }
     }
 
     /// Recomputes chunk occupancy. Must be called after loading/framing and after any
@@ -3906,6 +3968,29 @@ mod tests {
         m.wave_number = 15;
         m.refresh_seasons(3, 3);
         assert!(m.force_halloween_for_today && m.halloween, "wave 15 latches");
+    }
+
+    /// Audit c29905 — `GetMoonEventPointScalar` (`NPC.cs:79386-79397`) reads
+    /// `Main.Difficulty`, so a Journey world follows the slider override
+    /// (`Main.cs:2901-2927`; `CreativePowers.cs:1027-1034`): classic below 2.0,
+    /// expert 2.0 at >= 2.0, master 2.5 at >= 3.0, plus the For-the-Worthy +1.
+    #[test]
+    fn c29905_moon_point_scalar_follows_the_journey_difficulty_override() {
+        let mut w = World::new("t".into(), 40, 40);
+        w.game_mode = 3; // Journey, override unset → Difficulty 1.0 (Classic)
+        assert_eq!(w.moon_point_scalar(), 1.0);
+        w.difficulty_override = Some(0.5); // the default slider strength
+        assert_eq!(w.moon_point_scalar(), 1.0, "slider x0.5 is still classic");
+        w.difficulty_override = Some(2.0);
+        assert_eq!(w.moon_point_scalar(), 2.0, "expertMode at Difficulty >= 2.0");
+        w.difficulty_override = Some(3.0);
+        assert_eq!(w.moon_point_scalar(), 2.5, "masterMode at Difficulty >= 3.0");
+        w.seeds |= crate::seeds::SeedFlags::FOR_THE_WORTHY;
+        w.difficulty_override = Some(2.0);
+        assert_eq!(w.moon_point_scalar(), 2.5, "getGoodWorld adds +1 (`:2920-2923`)");
+        // A Journey world with no override uses the overridden state only.
+        w.difficulty_override = None;
+        assert_eq!(w.moon_point_scalar(), 2.0, "Classic 1.0 + FTW 1.0");
     }
 }
 

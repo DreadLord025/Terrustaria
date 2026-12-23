@@ -146,6 +146,7 @@ mod tests {
             dont_starve: false,
             not_retro: true,
             in_game_menu_or_server: false,
+            game_menu: false,
         };
         assert_eq!(crate::sky_color::set_back_color(&i).sun, [255, 255, 255]);
         // Night past 16200: the moon ramp straightens towards white — but

@@ -89,9 +89,12 @@ fn the_empty_files_have_no_addlight_sites() {
 
 #[test]
 fn the_lighting_funnel_gate_is_pinned() {
-    // Lighting.cs:161-167 (1.4.6.2 decomp; was :157-163) — every overload
-    // funnels into the int form behind `!Main.gamePaused && Main.netMode != 2`,
-    // appending to the active engine's per-frame list. The Vector2 overloads
+    // Lighting.cs:161-167 (1.4.6.2 decomp; was :157-163) — 4 of the 5
+    // overloads funnel into the int form behind `!Main.gamePaused && Main.netMode != 2`,
+    // appending to the active engine's per-frame list; the 5th, the
+    // torchID+lightAmount form (:149-153), is a DIRECT `_activeEngine.AddLight`
+    // write with NO pause/server gate (TorchColor scaled per channel).
+    // The Vector2 overloads
     // (:139-147) truncate the QUOTIENT `(int)(position.X / 16f)`; the torch-id
     // overload (:155-159) truncates the coordinate FIRST. The decompiler now
     // emits the intra-class calls unqualified (`AddLight(...)`,
@@ -105,6 +108,14 @@ fn the_lighting_funnel_gate_is_pinned() {
     assert_eq!(at(141), "AddLight((int)(position.X / 16f), (int)(position.Y / 16f), rgb.X, rgb.Y, rgb.Z);");
     assert_eq!(at(146), "AddLight((int)(position.X / 16f), (int)(position.Y / 16f), r, g, b);");
     assert_eq!(at(158), "AddLight((int)position.X / 16, (int)position.Y / 16, R, G, B);");
+    // The 5th overload (:149-153) bypasses the int form and the gate: direct
+    // `_activeEngine.AddLight` with TorchColor scaled by lightAmount.
+    assert_eq!(at(149), "public static void AddLight(int i, int j, int torchID, float lightAmount)");
+    assert_eq!(at(151), "TorchID.TorchColor(torchID, out var R, out var G, out var B);");
+    assert_eq!(
+        at(152),
+        "_activeEngine.AddLight(i, j, new Vector3(R * lightAmount, G * lightAmount, B * lightAmount));"
+    );
 }
 
 #[test]

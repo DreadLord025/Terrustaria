@@ -1205,7 +1205,6 @@ pub(crate) fn plant_cacti(world: &mut World, rng: &mut Rng, map: &SurfaceMap, wi
     let desert_end = map.desert_end;
     let surface = &map.heights;
     if desert_enabled {
-        world.frame_important[80] = true;
         let mut x = desert_start + 6;
         while x < desert_end - 6 {
             x += rng.range(6, 18);

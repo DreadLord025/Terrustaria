@@ -1,27 +1,27 @@
 //! `NPC.HitEffect` — the per-NPC gore/dust table, wave B: the 40-site
-//! `:81942-82205` window (the f5 seal's e5 claim, research/111 §5.2),
+//! `:82958-83244` window (the f5 seal's e5 claim, research/111 §5.2),
 //! continuing wave A (`npc_hit_effect_a.rs`, W4-d55, ec78d152).
 //!
 //! Wave B is appended to wave A's dispatch: [`hit_effect_b`] runs right
 //! after wave A's last arm (`npc_hit_effect_a.rs::hit_effect`), the same
 //! `this.type` blocks in source order. The RNG contract is wave A's — the
-//! strike caller's stream (the `StrikeNPC_Inner` `:81488` swap), every
+//! strike caller's stream (the `StrikeNPC_Inner` `:82474` swap), every
 //! draw cited per site.
 //!
-//! ## Scope — sites 31-76 (source order, the `:81942-82205` window)
+//! ## Scope — sites 31-76 (source order, the `:82958-83244` window)
 //!
 //! | # | C# site | arm |
 //! | --- | --- | --- |
-//! | 31-38 | `:81942`-`:81949` | the Empress 636 8-gore tail (`npc_hit_effect_a::empress_tail_gores`) |
-//! | 39-41 | `:81956`-`:81958` | the 657 Queen Slime death (2×1259 + 1258) |
-//! | 42-43 | `:82012`-`:82013` | the 660 healing-crystal death (2×1260) |
-//! | 44-51 | `:82037` | the 667 death's 8×1218 burst |
-//! | 52-56 | `:82103`-`:82107` | the 552/553/554 DD2 goblin death (5) |
-//! | 57-63 | `:82134`-`:82140` | the 561/562/563 DD2 javeliner death (7) |
-//! | 64-66 | `:82167`-`:82169` | the 555/556/557 DD2 kobold death (3) |
-//! | 67-76 | `:82193`-`:82202` | the 551 crystal death, `spriteDirection != -1` (10) |
+//! | 31-38 | `:82958`-`:82965` | the Empress 636 8-gore tail (`npc_hit_effect_a::empress_tail_gores`) |
+//! | 39-41 | `:82972`-`:82974` | the 657 Queen Slime death (2×1259 + 1258) |
+//! | 42-43 | `:83034`-`:83035` | the 660 healing-crystal death (2×1260) |
+//! | 44-51 | `:83059` | the 667 death's 8×1218 burst |
+//! | 52-56 | `:83127`-`:83131` | the 552/553/554 DD2 goblin death (5) |
+//! | 57-63 | `:83158`-`:83164` | the 561/562/563 DD2 javeliner death (7) |
+//! | 64-66 | `:83191`-`:83193` | the 555/556/557 DD2 kobold death (3) |
+//! | 67-76 | `:83219`-`:83228` | the 551 crystal death, `spriteDirection != -1` (10) |
 //!
-//! KEEP-ONE (research/351): the 551 `-1` mirrored twin (`:82206-82215`,
+//! KEEP-ONE (research/351): the 551 `-1` mirrored twin (`:83232-83241`,
 //! this wave's old sites 77-86) is DROPPED — it is f10's claim
 //! (`npc_hit_effect_c.rs::betsy_flipped_death`, its sites 71-80, the legit
 //! 385 the f5 seal §5.2/§8 keeps). The wave-B dispatch gates the crystal
@@ -30,16 +30,15 @@
 //! fn names + "DD2 crystal" label are an internal misnomer for the SAME
 //! kind f10 calls "Betsy" (the Eternia Crystal is 548/522, a different
 //! arm) — the names are kept for API stability, the kind is Betsy.
-//! Everything from `:82206` (the flipped twin, 572/573 onward, the
+//! Everything from `:83232` (the flipped twin, 572/573 onward, the
 //! 566/567 `Next(2)` gates, the 576/577 pair, …) is wave C
-//! (`W4-f10-gore-sites-3`). The 667 HIT arm's 3-gore twin (`:82045`, the
-//! window's one hit-half site) is a wiring hand-off (research/351 §4 —
-//! the seal §7 pattern, the FIFTH hit-half): g62's live 667 arm
-//! (`npc_hit_dust.rs`) draws the 3×(Next(1,10)+Next(4)) velocity-overwrite
-//! pairs but NOT the 3×2 NewGore kicks — the emit-at-wiring must insert
-//! the kicks BEFORE each overwrite pair (g62's discard census + witness
-//! gain +6 draws; the C# :82045 NewGore draws kicks pool-side, then :82046
-//! overwrites). The body is g62 EMIT-AT-WIRING, not a window-lane port.
+//! (`W4-f10-gore-sites-3`). The 667 HIT arm's 3-gore twin (`:83067-83068`,
+//! the window's one hit-half site) is ALREADY EMITTED in
+//! `npc_hit_dust.rs` (g62's live 667 arm — the research/351 §4
+//! emit-at-wiring hand-off is DONE): per iteration it emits the NewGore
+//! 1218 kick (`:83067`) BEFORE the 3×(Next(1,10)+Next(4)) velocity
+//! overwrite pair (`:83068`), then the 7-dust loop. The body is g62's
+//! live lane, not a window-lane port.
 //!
 //! ## Documented drops / stand-ins (this wave)
 //!
@@ -48,9 +47,10 @@
 //!   loops) are g62's lane (`npc_hit_dust.rs`), which replays the strike
 //!   snapshots on `UpdateNPCs`; this death-path dispatch never sees a live
 //!   NPC, so they are not re-run here. The 667 hit arm's 3-gore twin
-//!   (`:82045`, the window's one hit-half gore site) is also g62
-//!   emit-at-wiring (research/351 §4), not ported here. Exception: the 551
-//!   `DD2Event.CheckProgress` gate (`:82174-82177`) fires on the HIT path
+//!   (`:83067-83068`, the window's one hit-half gore site) is also g62's
+//!   lane (`npc_hit_dust.rs`, live — the emit-at-wiring hand-off is DONE),
+//!   not ported here. Exception: the 551
+//!   `DD2Event.CheckProgress` gate (`:83198-83203`) fires on the HIT path
 //!   and is RETURNED (`HitEffectOutcome::dd2_crystal_check_progress`); the
 //!   live hit-dust drain runs it, the death dispatch consumes the seam
 //!   (which is false there — the gate's `life > 0` term refuses).
@@ -61,14 +61,14 @@
 //!   BEFORE the gores. The 636 dust loop keeps wave A's draw-census skip
 //!   (`empress_hit_dust_draws`).
 //! * `hitDirection`/`dmg` ride explicit parameters (the C# `HitEffect(int
-//!   hitDirection = 0, double dmg = 10.0)`, `:81654`); `dmg` feeds the 551
+//!   hitDirection = 0, double dmg = 10.0)`, `:82647`); `dmg` feeds the 551
 //!   `CheckProgress` percent-crossing gate.
-//! * The 551 `DD2Event.CheckProgress` gate (`:82174-82177`) is ported as
+//! * The 551 `DD2Event.CheckProgress` gate (`:83198-83203`) is ported as
 //!   the pure [`dd2_crystal_crossed_percent`] predicate and RETURNED
 //!   (`HitEffectOutcome::dd2_crystal_check_progress`) — the live hit-dust
 //!   drain (`world_sim/npcs.rs`, the `wants_hit_dust` loop) runs the
 //!   ported walk; the death dispatch consumes the (false) seam.
-//! * `AI_121_QueenSlime_GetDustColor` (`NPC.cs:45121-45124`) is ported as
+//! * `AI_121_QueenSlime_GetDustColor` (`NPC.cs:45675-45680`) is ported as
 //!   [`queen_slime_dust_color`] — TWO `NextFloat` draws (the inner lerp's
 //!   amount evaluates first, C# argument order), `Color.Lerp` through
 //!   `tr_core::dust_table::lerp_color` (the XNA per-channel truncate).
@@ -86,7 +86,7 @@ use tr_core::gore::GorePool;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
 
-/// `NPC.AI_121_QueenSlime_GetDustColor` (`NPC.cs:45121-45124`):
+/// `NPC.AI_121_QueenSlime_GetDustColor` (`NPC.cs:45675-45680`):
 /// `Lerp((0,160,255), Lerp((200,200,200), (255,80,255), NextFloat()),
 /// NextFloat())` — the inner amount draws FIRST (C# argument evaluation),
 /// then the outer; both `Color.Lerp`s truncate per channel (XNA).
@@ -101,7 +101,7 @@ pub fn queen_slime_dust_color(rng: &mut UnifiedRandom) -> Color {
     lerp_color(Color::new(0, 160, 255, 255), inner, outer_t)
 }
 
-/// The 657 Queen Slime death (`NPC.cs:81952-81990`, sites 39-41): the 3
+/// The 657 Queen Slime death (`NPC.cs:82968-83012`, sites 39-41): the 3
 /// gores FIRST (2×1259 at scale 0.8 — the second at `position + Size*0.5`
 /// — then 1258 at `this.scale`), then the 150-dust type-4 burst: per dust
 /// the colour pair (2 draws), `8*NextFloatDirection` + `-2+6*
@@ -119,23 +119,23 @@ fn queen_slime_657_death(
     let p = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
     let (w, h) = npc.size();
-    // `:81956-81958` — the gores (sites 39-41).
+    // `:82972-82974` — the gores (sites 39-41).
     gore.new_gore(rng, world, p, vel, 1259, 0.8);
     gore.new_gore(rng, world, p + Vec2::new(w, h) * 0.5, vel, 1259, 0.8);
     gore.new_gore(rng, world, p, vel, 1258, npc.scale);
-    // `:81959-81972` — the 150-dust burst, box grown by 10 each side.
+    // `:82975-82991` — the 150-dust burst, box grown by 10 each side.
     let num20 = 10;
     for _ in 0..150 {
-        let mut color = queen_slime_dust_color(rng); // :81962
-        color.a = 200; // :81963
+        let mut color = queen_slime_dust_color(rng); // :82978
+        color.a = 200; // :82979
         let sx = 8.0 * rng.next_float_direction();
         let sy = -2.0 + 6.0 * rng.next_float_direction();
         let scale = 1.0 + rng.next_float() * 0.5;
         let idx = dust.new_dust(
             rng, dust_ctx, world, p - Vec2::new(num20 as f32, num20 as f32),
             w as i32 + num20 * 2, h as i32 + num20 * 2, 4, sx, sy, 50, color, scale,
-        ); // :81964
-        // `:81965-81971` — the post-writes, sentinel included.
+        ); // :82980
+        // `:82981-82990` — the post-writes, sentinel included.
         let d = dust.slot_mut(idx);
         d.velocity *= 0.65;
         d.velocity += vel * 0.5;
@@ -146,7 +146,7 @@ fn queen_slime_657_death(
     }
 }
 
-/// The 658-660 healing/lightning/mana crystal family (`NPC.cs:81991-82024`,
+/// The 658-660 healing/lightning/mana crystal family (`NPC.cs:83013-83046`,
 /// sites 42-43): ONLY the 660 death spawns gores (2×1260 at position,
 /// `this.scale`), BEFORE the shared dust loop. The loop count is 7 on a
 /// hit / 40 on death; the type is 4 (658/660) or 243 (659); the colour is
@@ -163,7 +163,7 @@ fn crystal_658_660(
     world: &World,
 ) {
     let (w, h) = npc.size();
-    // `:81993-82005` — the per-type constants.
+    // `:83015-83027` — the per-type constants.
     let mut count = 7;
     let mut scale = 1.0f32;
     let mut dust_type = 4;
@@ -175,39 +175,39 @@ fn crystal_658_660(
     if npc_type == 660 {
         color = Color::new(150, 100, 200, 150);
     }
-    // `:82006-82015` — the death arm: the 660 gores (sites 42-43).
+    // `:83028-83037` — the death arm: the 660 gores (sites 42-43).
     if npc.hp <= 0 {
         scale = 1.5;
         count = 40;
         if npc_type == 660 {
             let p = Vec2::new(npc.x, npc.y);
             let vel = Vec2::new(npc.vx, npc.vy);
-            gore.new_gore(rng, world, p, vel, 1260, npc.scale); // :82012
-            gore.new_gore(rng, world, p, vel, 1260, npc.scale); // :82013
+            gore.new_gore(rng, world, p, vel, 1260, npc.scale); // :83034
+            gore.new_gore(rng, world, p, vel, 1260, npc.scale); // :83035
         }
     }
-    // `:82016-82023` — the shared dust loop (the hit half runs here too:
+    // `:83038-83045` — the shared dust loop (the hit half runs here too:
     // no gore sites, but its draws precede any later arm's).
     let p = Vec2::new(npc.x, npc.y);
     for _ in 0..count {
         let idx = dust.new_dust(
             rng, dust_ctx, world, p, w as i32, h as i32, dust_type,
             (2 * hit_direction) as f32, -1.0, 80, color, scale,
-        ); // :82018
+        ); // :83040
         if rng.next_max(3) != 0 {
-            dust.slot_mut(idx).no_gravity = true; // :82019-82022
+            dust.slot_mut(idx).no_gravity = true; // :83041-83045
         }
     }
 }
 
-/// The 667 GoldenSlime death/hit (`NPC.cs:82025-82057`, sites 44-51;
+/// The 667 GoldenSlime death/hit (`NPC.cs:83047-83079`, sites 44-51;
 /// `NPCID.cs` GoldenSlime = 667):
 /// the death arm spawns 8×1218 at `(position.X, Center.Y-10)` with
 /// velocity Zero, then OVERWRITES the slot velocity — `Next(1,10)*0.3*
 /// 2.5*hitDirection` X, `-(3+Next(4)*0.3)` Y (the kicks are drawn inside
 /// `NewGore` first, then discarded by the overwrite). The hit arm is the
-/// 3-gore twin (`×2`, `-(2.5+…)`, `:82045-82046`) — the g62 emit-at-wiring
-/// hand-off (research/351 §4), NOT wave C. The dust loop
+/// 3-gore twin (`×2`, `-(2.5+…)`, `:83067-83068`) — g62's live lane
+/// (research/351 §4 hand-off DONE), NOT wave C. The dust loop
 /// (7 hit / 40 death, type 10, default colour, alpha 80, scale 1.1/1.5,
 /// `Next(3)!=0` noGravity) runs AFTER the gores.
 fn skeleton_667_death(
@@ -220,33 +220,33 @@ fn skeleton_667_death(
     world: &World,
 ) {
     let (w, h) = npc.size();
-    // `:82027-82034` — the death constants.
+    // `:83049-83056` — the death constants.
     let count = 40;
     let scale = 1.5f32;
-    // `:82035-82039` — the 8-gore burst (sites 44-51).
+    // `:83057-83061` — the 8-gore burst (sites 44-51).
     let pos = Vec2::new(npc.x, center(npc).y - 10.0);
     for _ in 0..8 {
-        let idx = gore.new_gore(rng, world, pos, Vec2::ZERO, 1218, 1.0); // :82037
-        // `:82038` — the velocity overwrite, sentinel included.
+        let idx = gore.new_gore(rng, world, pos, Vec2::ZERO, 1218, 1.0); // :83059
+        // `:83060` — the velocity overwrite, sentinel included.
         let vx = rng.next_range(1, 10) as f32 * 0.3 * 2.5 * hit_direction as f32;
         let vy = 0.0 - (3.0 + rng.next_max(4) as f32 * 0.3);
         gore.slot_mut(idx).velocity = Vec2::new(vx, vy);
     }
-    // `:82049-82056` — the dust loop.
+    // `:83071-83078` — the dust loop.
     let p = Vec2::new(npc.x, npc.y);
     for _ in 0..count {
         let idx = dust.new_dust(
             rng, dust_ctx, world, p, w as i32, h as i32, 10,
             (2 * hit_direction) as f32, -1.0, 80, Color::default(), scale,
-        ); // :82051
+        ); // :83073
         if rng.next_max(3) != 0 {
-            dust.slot_mut(idx).no_gravity = true; // :82052-82055
+            dust.slot_mut(idx).no_gravity = true; // :83074-83078
         }
     }
 }
 
 /// The DD2 death dust preamble shared by the 552-575 families
-/// (`NPC.cs:82090-82093` and twins): 20 dusts of `dust_type` at the
+/// (`NPC.cs:83114-83117` and twins): 20 dusts of `dust_type` at the
 /// hitbox, `hitDirection`/−1 velocity, default colour/scale. The C#
 /// loop is `(float)num < 20f` — 20 iterations.
 fn dd2_death_dust(

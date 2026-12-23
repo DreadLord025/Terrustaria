@@ -182,7 +182,9 @@ fn the_lighting_cs_funnel_and_gate_are_pinned() {
         line_at(&lines, 158),
         "AddLight((int)position.X / 16, (int)position.Y / 16, R, G, B);"
     );
-    // Every overload funnels into the int form behind the pause/server gate.
+    // 4 of the 5 overloads funnel into the int form behind the pause/server
+    // gate; the torchID+lightAmount overload (:149-153) is a direct
+    // `_activeEngine.AddLight` write without the gate.
     assert_eq!(
         line_at(&lines, 161),
         "public static void AddLight(int i, int j, float r, float g, float b)"

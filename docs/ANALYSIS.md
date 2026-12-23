@@ -4324,6 +4324,24 @@ for a path shorter than 4 characters, while the port's `saturating_sub` keeps it
 whole (unreachable for a real `.plr` path; pinned by
 `vanilla_map_paths_follow_the_csharp_name_rules`).
 
+### Single-quad vertical 1800-row snap (c0728, accepted LOW deviation)
+
+`MapRenderer.DrawMap` draws the fullscreen/overlay map as 2000x1800
+`mapTarget` bands: each band row `j` starts at
+`Y + (int)(j * 1800 * scale)` (`MapRenderer.cs:398`, `:412`) before
+subtracting `minSizeY * scale` (`:433`), so for worlds taller than 1800
+tiles row `j >= 1` is truncated by `frac(1800 * scale)` px (at `scale =
+1.05f`, `1800.0f32 * 1.05f = 1889.99988 -> 1889`, ~0.99988 px). The port's
+`map_full_quad` / `map_overlay_quad` / `map_minimap_quad` draw one
+continuous quad over `[10, height - 20]`, so the `y >= 1800` rows sit
+`< 1 px` lower than vanilla (an overlap of that fraction between bands in
+the C#). This is an accepted LOW visual deviation, pinned by
+`c0728_vertical_target_snap_is_an_accepted_single_quad_deviation`
+(`crates/tr-app/src/map.rs`); reproducing it would require splitting each
+quad into per-1800-row bands. Horizontal placement stays continuous in
+C# (`num6 = num4`, `MapRenderer.cs:435`), so only the vertical axis
+deviates.
+
 ### The `.map` deflate stream (S1-L-5)
 
 The uncompressed prefix (header + option tables, `MapHelper.cs:3050-3123`) is
@@ -4787,6 +4805,14 @@ Deviations (deliberate):
   (rodio drops its finished sources). The C#'s try/catch around the blizzard
   block permanently disables the emitter when a play fails (`:191-193`'s
   `_disabledBlizzardSound`); the port retries next frame instead.
+* `SoundStyle` identity is compared by value, not by reference: the C#
+  `value.Style == style` (`SoundPlayer.cs:135`, `:151`) is reference equality
+  (`SoundStyle` overrides neither `==` nor `Equals`; the `WithVolume`/`AsMusic`
+  factories return fresh instances), while the port's `TrackedStyle` derives
+  `PartialEq` over every baked field, so field-identical sibling styles match
+  (`tracked_sound.rs:47-52`). The `SoundID.cs` static styles are reused
+  one-to-one, so the tracked call sites behave identically; the deviation only
+  shows for derived/fresh styles (S1-E-23).
 * The pitch mechanism is a rate resample (`2^pitch`, nearest frame), not XNA's DSP вЂ”
   the audible effect of the small jitter rolls (В±0.07 octaves) is the intended one.
 * The engine's two static style streams are `UnifiedRandom` stand-ins seeded 1:
@@ -5900,9 +5926,9 @@ geometry; the screens, coordinates and flow are in `docs/UI.md` в†’
 * **The title-screen social-media strip** (`DrawSocialMediaButtons`,
   `Main.cs:53465-53474`: the 8 `TitleLinkButton` icons at
   `(18 + 30*i, screenHeight - 26 - upBump)`, `Main.cs:53259-53262`, suppressed
-  when `WorldGen.drunkWorldGen`) is not drawn. The port keeps only the 32 px
-  `upBump` line position (`version_up_bump`) and the `drunk_world` version
-  suppression — an accepted deviation (AUDIT 4 c6563).
+  when `WorldGen.drunkWorldGen`) is drawn by `menu::draw_social_media_buttons`
+  (`Images/UI/TitleLinkButtons`, 8x2 frames, hover row included — AUDIT 4
+  c6594/c6563); its hover tooltip and click-to-open URL are not wired.
 * **The legacy create flows** (menuModes 2/3/7/8/16/17-24/222/в€’7/в€’71/5000)
   and the colour-palette renderer (`Main.cs:51122-51450`) are not ported вЂ”
   dead from the modern menu; `Main.menuMode == 10` is a pass-through.
@@ -12599,12 +12625,12 @@ Deviations:
   (`world_sim/npcs.rs`) runs the normal death path (coins/gel drop once).
   The `NPCDamageTracker` and combat-text side effects of the C# remain
   unported.
-- **The player-side DoT drain stops at the first hp в‰¤ 0 crossing** вЂ” the C#
+- **The player-side DoT drain chunks to the C# remainder (c19570/c19571)** — the C#
   while-loops keep chunking a dead player until the counter empties (fast
-  lane `:19315-19334`, generic `:19357-19385`); the port returns one death
-  per tick and clamps at 0 (`regen.rs:236-241` fast lane, `:251-255`
-  generic) вЂ” death lands the same tick, only the transient negative
-  `statLife` differs.
+  lane `Player.cs:19421-19440`, starving `:19452-19460`, generic `:19463-19490`)
+  and leave `statLife` negative; the port now matches the loop remainders and the
+  unclamped `statLife` (`regen.rs` fast/starving/generic lanes) and surfaces one
+  death reason per tick (the C# calls `KillMe` on every lethal chunk).
 - **The `dontTakeDamage` gate is omitted** вЂ” `UpdateNPC_BuffApplyDOTs` is
   wrapped in `if (!this.dontTakeDamage)` (`NPC.cs:91596`); the flag has no
   Rust counterpart yet, so the port always applies DOTs.
@@ -12738,12 +12764,16 @@ Deviations, all deliberate:
   worlds (`Utils.cs:223-234`) and the out-of-range-row `continue` quirk
   that skips the bottom-row consume check (`:17759-17762`), and the held
   torch's `placeStyle < TorchID.Count` feed gate (`:17917-17920`).
-- **No kite-luck reset** вЂ” the C# never zeroes `kiteLuckLevel` (assigned
-  only inside the buff-383 branch, `:9920-9924`); the port matches:
-  stale-until-recomputed.
-- **Net-only halves skipped** вЂ” `luckNeedsSync`, packet 134
-  (`NetMessage.cs:1557-1568`), the `oldLuckPotion` diff and the buff-120
-  `talkNPC = -1` dialogue half (host-authoritative single player).
+- **Kite-luck reset on expiry** вЂ” `ResetEffects` has no kite zero, but the
+  buff-383 arm re-runs on the expiry tick after `buffTime` is decremented to 0
+  (`:9942-9949` passes the head check at 1) and writes `b = 0`, so
+  `kiteLuckLevel` is zeroed on expiry (`:9995-9998`); the port matches
+  (`player.rs` `find_buff_slot_including_expired(383)`).
+- **Packet 134 luck sync ported** вЂ” `luckNeedsSync` / `UpdatePlayerLuckFactors`
+  (`NetMessage.cs:1588-1601`) are ported (`player.rs::update_luck` latch,
+  `app/netglue.rs` sender/relay/`apply_luck_factors`, `net.rs` message); the
+  C# `oldLuckPotion` diff and the buff-120 `talkNPC = -1` dialogue half stay
+  folded (host-authoritative single player).
 - **The first lucky branches diverge the streams C#-faithfully** вЂ” with
   luck 0 every wired consumer stays byte-identical to its pre-wiring plain
   roll; at luck > 0 the hit branches consume their extra draws exactly as
@@ -29850,6 +29880,10 @@ hand-derived against the `flags_tail` running widths and pinned by the
   respawn anchors, the W4-c46 respawn lane's consumer.
   `ExtraSpawnPointManager.cs:436-456`'s count byte + (i16 X, i16 Y) pairs; the
   variable-length `expected_flags_block` splice carries them.
+  Port deviation (AUDIT 4 c28808): the C# `Write` casts the count to `byte`
+  with no range check (`ExtraSpawnPointManager.cs:451`), so 256 silently
+  wraps to 0 and corrupts the stream; the `.trwld` v23 tail instead uses a
+  `u32` count and the writer refuses counts above 255 (`save.rs`).
 - **Ph11 — boughtCat/Dog/Bunny** (`:1392-1394` / `:2358-2360`, v217): the pet
   licenses, the W4-f43 town-spawn lane's `TailFlags` consumers. The license
   use-setters (`Player.cs:45352-45366`) ride the item-use lane (the combat-book
@@ -35368,7 +35402,7 @@ targeted the phase-1 charge core; the whole arm fit, so states -1..13 are all in
 loops вЂ” the charge dust (`:49180`, `:49448`, `:49660`: per dust j,
 `NextDouble()` THEN `Next(3, 8)`, 7 dust per charge tick). The port skips the
 dust, so the core takes no RNG parameter and consumes no stream; the bubble's
-scale draw `Main.rand.Next(80, 121)/100f` (`:49481`) happens on the SPAWNED
+scale draw `Main.rand.Next(80, 121)/100f` (`:50066`) happens on the SPAWNED
 371 and rides the `TrailBubble` request for the wiring to draw in that order.
 
 **The seam**: `fishron_seam_applies(vanilla_type) == (type == 370)` вЂ” the ONE
@@ -40677,7 +40711,7 @@ Deliberate deviations:
   `Lighting.GetColor` raw, `:9081`); fullbright -> White is ported (`:9084`).
 - The reverse-vine (549, `DrawRisingVineStrip` `:9134-9193`) pass landed with
   W4-g83 and is WIRED into the fused pass (below, the wiring phase); the
-  multi-tile vine (`DrawMultiTileVines` `:8829-8888`) pass is the furniture
+  multi-tile vine (`DrawMultiTileVines` `:9016-9075`) pass is the furniture
   lane (d57) and stays out — its cells keep the old inline draw.
 - The dark-cell merge still covers unlit vine cells (the port's black-quad
   coverage shape); the C# `DrawBlackHelper` runs inside `DrawSingleTile`,
@@ -42271,14 +42305,14 @@ alpha 255). The arm has no per-type branch. `Projectile.cs:4861`'s
 aiStyle 70 is the Flairon Bubble projectile (S1-D-4b-1,
 `projectile.rs::ai_flairon_bubble`) — a different system, untouched.
 The bubble spawns only from `AI_069_DukeFishron` phase 3 (`:49246`)
-and phase 7 (`:49477-49481`).
+and phase 7 (`:50061-50066`).
 
 **RNG by construction.** `ai_style70` takes the `Main.rand` analogue:
 - the `target == 255` init gate (`:34886`) draws four, in order:
   `Next(80,121)` (`:34889`), `Next(165,265)` (`:34890`),
   `Next(-100,101)` X then Y (`:34891`, ctor argument order) — after the
   RNG-free `TargetClosest` (`:77652-77781`). The phase-7 spawn presets
-  `target`/`velocity`/`ai[3]` (its own `Next(80,121)` at `:49481`), so
+  `target`/`velocity`/`ai[3]` (its own `Next(80,121)` at `:50066`), so
   those bubbles short-circuit the whole block — zero init draws.
 - every tick, including the detonation tick (the draws precede the
   fuse's early return): `Next(-10,11)` for the wind X blend (`:34903`)
@@ -42434,10 +42468,10 @@ exhaustive delegate arms (the Spazmatism precedent). The adapters:
   `damage_override`/`defense_override` (the golem convention). The
   spawn requests drain in `world_sim/npcs.rs`: the volley bubbles
   (`:49246`) at the NewNPC bottom-centre (`NPC.cs:80771`) with the
-  stock target 255; the trail bubbles (`:49476-49481`) with
+  stock target 255; the trail bubbles (`:50061-50066`) with
   target/velocity/ai[3] presets AT THE SPAWN SITE — the scale
   `Next(80,121)/100f` is drawn INSIDE the boss's tick at request time
-  (the C# draws it at `:49481`, after the NewNPC + preset writes; a
+  (the C# draws it at `:50066`, after the NewNPC + preset writes; a
   post-pass drain would reorder it against the other NPCs' draws).
   The bolts (`:49279-49280`/`:49505`) spawn through
   `spawn_hostile_ai_owned` with `Owner: Main.myPlayer` (the C# arg —
@@ -42491,7 +42525,7 @@ phase-7 trail presets short-circuit the init (zero init draws).
 style71: ZERO draws (no `Next` in the arm; `TargetClosest` is
 RNG-free). AI_069: ZERO draws itself (the charge dust loops are the
 documented skip); the ONE draw the boss tick makes is the trail
-bubble's scale (`:49481`), drawn at request time. The aiStyle-64/65
+bubble's scale (`:50066`), drawn at request time. The aiStyle-64/65
 projectile arms draw ZERO (the 385 Kill's 36-dust ring and the bolt's
 six-dust ring are skipped WHOLESALE with their internals — the spore
 precedent; the dust-skip is stream-neutral only because the whole arm
@@ -55248,10 +55282,10 @@ The five MISSING drains ported (research/09 rows 10-12):
   — the 519 campfire's height crawl + anchor shift (`num3 -= num4 - 1`), the
   sunflower's +74 px glow latch, the 493 golf-flag wind-sign flip (±6 px), the
   521-527 crystal-shard freeze (`num = 0`, `flag = false`).
-* `DrawMultiTileVines(InWind)` (`:8829-9603`) — the platform lift
-  (`IsBelowANonHammeredPlatform`, `WorldGen.cs:38289-38301`; the 465/591/592
+* `DrawMultiTileVines(InWind)` (`:9016-9075`/`:9434-9807`) — the platform lift
+  (`IsBelowANonHammeredPlatform`, `WorldGen.cs:38724-38736`; the 465/591/592
   family checks both columns), the 34/126 + 42 style tables verbatim (incl.
-  the `:9404-9405` dead-write `num3 = 0f; num3 = null;` — the second wins),
+  the `:9603-9604` dead-write `num3 = 0f; num3 = null;` — the second wins),
   the 660 fairy-jar `Extra_260` white+HSL pair, the 698 dead-cells-jar lid
   rows + rarity colour + rotated item icon, the shared-seed flame tail.
 
@@ -55261,16 +55295,16 @@ bucket points in C# order and hands each to the existing
 `foliage.rs`/`vines.rs`/`pylons.rs` pass at the family merge.
 
 Deviations:
-* **The 660 fairy-jar draws THREE sprites on its bottom row** (`:9505-9519`):
+* **The 660 fairy-jar draws THREE sprites on its bottom row** (`:9704-9721`):
   an `Extra_260` white copy BEFORE the tile draw, the tile draw itself
-  (`:9512`, which runs for EVERY cell), then the `Extra_260` HSL glow (A=127)
+  (`:9711`, which runs for EVERY cell), then the `Extra_260` HSL glow (A=127)
   AFTER. The port models the pair as a `DrainFairyJar` plan + the normal
-  `DrainSprite`; the discarded `% 1f` at `:9508` is dead (the glow re-derives
-  the hue at `:9516`).
-* **The shared flame seed** (`:9590-9594`): the first non-zero `flameSeed`
+  `DrainSprite`; the discarded `% 1f` at `:9707` is dead (the glow re-derives
+  the hue at `:9715`).
+* **The shared flame seed** (`:9794-9798`): the first non-zero `flameSeed`
   across the object's cells latches and is reused for every flame quad. The
   270/271/581 jar types return a ZERO seed from `GetTileFlameData`
-  (`:1851-1871`), so they never latch it — the next real-seed cell wins.
+  (`:1870-1894`), so they never latch it — the next real-seed cell wins.
 * **The `_rand` stream is one `UnifiedRandom` per `TileDrawing`** (`:104`,
   `:191`): the drains consume the per-cell `Next(4)` dust flags in pass order
   (the stream-order rule). Dust EMISSION is the d60 lane — the drains record
@@ -55281,7 +55315,7 @@ Deviations:
 * **The 698 jar's TE item carries no rare/expert** — the port's `TeItem`
   payload is `(kind, prefix, stack)`; rare/expert are fed 0/false (the d57
   TeItem-runtime deferral), so a filled jar draws the white-rarity lid until
-  the runtime item lands. The TE lookup is at the ANCHOR (`:9520`), not the
+  the runtime item lands. The TE lookup is at the ANCHOR (`:9722`), not the
   per-cell position.
 * `GetTileDrawData`'s `Main.tileFrame[type]` animator row is fed 0 (the
   `vines.rs` convention — S1-G-1f binds it at the merge); the LitNature
@@ -55570,9 +55604,25 @@ Deviations (cluster-wide):
   `"B" < "a"` ordinal). Deliberate determinism deviation: locale collation is
   not available in the port, and the order is the priority order of the
   content sources. `Version` is numeric (`PackVersion`) and matches.
-- **The pack icon is the atlas fallback** (`Images/UI/DefaultResourcePackIcon`):
-  `ResourcePack.CreateIcon` (`IO/ResourcePack.cs:103-111`) decodes the pack's
-  own `icon.png`; the port does not decode per-pack images.
+- **The pack icon is decoded on demand** (`Images/UI/DefaultResourcePackIcon`
+  fallback; AUDIT 4 c21098): `ResourcePack.CreateIcon`
+  (`IO/ResourcePack.cs:103-111`) decodes the pack's own `icon.png` and
+  `ResourcePack.Icon` (`:42-52`) memoizes `_icon` per instance (the default
+  texture included). The port decodes `<FullPath>/icon.png` on every
+  `resource_pack::icon_image` call and returns `None` when absent so the UI
+  keeps the atlas fallback (`ui/resource_packs.rs`); the C# list is rebuilt
+  on every menu open (`Main.cs:53820-53824`), so a changed `icon.png` is seen
+  on the next open, and `icon_images()` calls it once per scan.
+- **Malformed saved entries void the saved list** (AUDIT 4 c21097):
+  `CreatePackEntryListFromJson` (`ResourcePackList.cs:183-199`) catches only
+  `JsonReaderException`; a JSON conversion failure (explicit `null` in the
+  non-nullable `Enabled`/`SortingOrder`, a non-object element, an
+  unconvertible value) raises `JsonSerializationException` from `ToObject`
+  (`:190`) and propagates out of `FromJson` (`:55-67`). The port cannot throw
+  and keeps the UI alive: one malformed element voids the whole saved-entry
+  list (the directory pass still runs with the default disabled state) —
+  see `resource_pack.rs`'s module header and the test
+  `explicit_null_in_saved_entry_voids_the_saved_list`.
 - **The publish tail is a notice**: `WorkshopPublishInfoStateForResourcePack`/
   `ForWorld` (the Steam publish form) are out of the d84 range; a Publish
   click sets the port's `front_hint` notice instead (the same convention the
@@ -62161,15 +62211,15 @@ tile — no double-draw). `assets.rs` adds `Extra_260` + `Glow_294`.
 - the deferred special-point ordering is approximated inline (the sunflower /
   bulb precedent);
 - the `DrawAnimatedTile_AdjustForVisionChangers` / `DrawTiles_GetLightOverride`
-  vision-potion chain (`:8976-8977`/`:9487-9488`) is the d56 unwired lane —
+  vision-potion chain (`:9686-9687`) is the d56 unwired lane —
   identity outside the unported potions + the Glow coating (ported);
-- the `_rand.Next(4)` flag roll + dust (`:8974`/`:9485`) are the d60 unwired
+- the `_rand.Next(4)` flag roll + dust (`:8974`/`:9684`) are the d60 unwired
   lane — adding the roll would change the `_rand` stream order;
 - the shared flame seed latches the object's first cell in the C#'s
   x-outer/y-inner walk (the top-left); the inline pass derives it from the
   top-left cell directly (same value, the z-order approximation);
 - the 698 item icon's `ItemSlot.DrawItemIcon` colour chain
-  (`GetItemLight`/`GetAlpha`/glowMask, `:9580`) is the d57 furniture lane —
+  (`GetItemLight`/`GetAlpha`/glowMask, `:9784`) is the d57 furniture lane —
   the icon draws with the environment-light tint only; the TeItem payload
   carries no expert flag (fed false), the registry's `rare` feeds the colour;
 - the `SideFlags` seams feed only the unported LitNature shader.
@@ -67923,7 +67973,7 @@ Recorded deviations / limits:
 - The MultiTileGrass/MultiTileVine inline special draws reuse the cell's
   post-vision/post-override bytes but do NOT run the special pass's own
   `canDoDust = _rand.Next(4) == 0` gate or its vision dust
-  (`:8974-8981`, `:9485-9492`): one `_rand` draw per special cell differs
+  (`:8974-8981`, `:9684-9691`): one `_rand` draw per special cell differs
   from vanilla (the inline-vs-PostDrawTiles z-order approximation is
   pre-existing).
 - The `l` byte round-trip: every plain/slope/half/platform tint now passes
@@ -68702,15 +68752,15 @@ sits before the generic raised draw and gates the inline `draw_tile_flames`
 off for the bucket (C# never calls `DrawSingleTile_Flames` for a special-pass
 tile — no double-draw). `assets.rs` adds `Extra_260` + `Glow_294`.
   bulb precedent);
-  vision-potion chain (`:8976-8977`/`:9487-9488`) is the d56 unwired lane —
+  vision-potion chain (`:9686-9687`) is the d56 unwired lane —
   identity outside the unported potions + the Glow coating (ported);
-- the `_rand.Next(4)` flag roll + dust (`:8974`/`:9485`) are the d60 unwired
+- the `_rand.Next(4)` flag roll + dust (`:8974`/`:9684`) are the d60 unwired
   lane — adding the roll would change the `_rand` stream order;
 - the shared flame seed latches the object's first cell in the C#'s
   x-outer/y-inner walk (the top-left); the inline pass derives it from the
   top-left cell directly (same value, the z-order approximation);
 - the 698 item icon's `ItemSlot.DrawItemIcon` colour chain
-  (`GetItemLight`/`GetAlpha`/glowMask, `:9580`) is the d57 furniture lane —
+  (`GetItemLight`/`GetAlpha`/glowMask, `:9784`) is the d57 furniture lane —
   the icon draws with the environment-light tint only; the TeItem payload
   carries no expert flag (fed false), the registry's `rare` feeds the colour;
 - the `SideFlags` seams feed only the unported LitNature shader.
@@ -93371,7 +93421,7 @@ then overwrites position/velocity — zero velocity survives.
      function of time; the emit-battery test pins this schedule.
   2. `DrawGrass`/`DrawAnyDirectionalGrass` (`:8346-8352`, `:8403-8409`)
      and the two multi-tile-grass-in-wind passes (`:8974-8980`,
-     `:9485-9491`): `flag = _rand.Next(4)==0` — a REAL `_rand` draw per
+     `:9684-9691`): `flag = _rand.Next(4)==0` - a REAL `_rand` draw per
      special-point tile per draw, then `_isActiveAndNotPaused & flag`.
      These ride the `PostDrawTiles(solidLayer: false)` chain
      (`:414-434`), NOT the G6-cacheable tile range.
@@ -93537,7 +93587,7 @@ three-site cadence contract above. Verdict per clause:
 * **Site 2 (the grass passes' REAL `_rand.Next(4)`): SILENT —
   legitimate deferral, one flag.** The module is the
   `DrawTiles_EmitParticles` BODY; the four grass-pass call sites
-  (`:8346-8352`, `:8403-8409`, `:8974-8980`, `:9485-9491`) roll
+  (`:8346-8352`, `:8403-8409`, `:8974-8980`, `:9684-9691`) roll
   `flag = _rand.Next(4)==0` BEFORE the call and pass
   `_isActiveAndNotPaused & flag` — the module neither ports nor claims
   those drivers (they are the g31 drain lane's `can_do_dust` seam,
@@ -96474,3 +96524,30 @@ passes 0). Three C# arms are deliberately NOT modelled:
   with no side effect on a table overrun (and does not error when the table is not
   full after the 16-bit loop), as the C# tool did; only subtable array overflow
   errors.
+
+## Audit 4 DD2Bartender 550 humanoid pose side effects (p02669: c12018)
+
+- **Recorded RNG-stream deviation (c12018).** The C# humanoid-group pose chain
+  (`NPC.cs:69541-70403`, shared by 550) draws `Main.rand` and emits Dust / Gore /
+  EmoteBubble in three branches: ai[0] == 6's eight-dust burst
+  (`:69879-69893`: `Next(139, 143)` + `NextFloat()` per dust), ai[0] == 11's
+  counter-50 `Next(4)` / `3 + num66` Dust 216 / `Next(30)` / `Next(580, 583)` Gore
+  burst (`:69821-69838`) plus the `:69850` emote 89, and ai[0] == 16's partner
+  picker (`:70296-70397`: `Next(2)` loop, `Utils.SelectRandom(38, 37, 36)`,
+  partner `localAI[2]/[3]`, two `EmoteBubble.NewBubble`). The pure
+  `npc_findframe_extra11` machine owns rows/counter only; the reachable 550 effects
+  run live right after each slot's FindFrame through
+  `npc_findframe_mid1::town_pose_fx_tail` (`world_sim/npcs.rs`, wired for every
+  `frame_tail != 0`; 550 satisfies its gates — `humanoid_frame_count() == 25`,
+  `attack_frame_count() == 4`, `is_town_npc_like()`, `ai_style() == 7`,
+  `!is_town_pet()` — pinned by
+  `f27s11_bartender_feeds_the_live_humanoid_side_effect_tail`): the ai[0] == 6
+  dust burst, the ai[0] == 11 emote 89, the ai[0] == 24 bubbles and the
+  ai[0] == 16 picker. The ai[0] == 11 counter-50 Dust 216 / Gore 580-582 burst is
+  emitted only by `npc.rs::find_frame_cyborg` (Cyborg 209); it has no emitter for
+  550, which is an accepted deviation because ai[0] == 11 is unreachable for 550 in
+  vanilla: the town AI sets `ai[0] = 11f` only for type 229 (Pirate,
+  `NPC.cs:55967-55971`) and 550's own branch sets `ai[0] = 18f`
+  (`:55942-55952`); the only other `ai[0] = 11f` write (`:50205`) is a non-town
+  AI. If a later pass threads a Dust/Gore sink into the humanoid pose tail, the
+  burst should move next to `find_frame_cyborg`'s copy (`:69821-69838` order).

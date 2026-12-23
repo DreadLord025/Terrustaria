@@ -1,6 +1,6 @@
 //! `Projectile.cs`'s `Gore.NewGore*` spawn sites — wave K: sites 110-119 in
-//! source order (`:75990`, `:76015`, `:76116`, `:76323`-`:76327`,
-//! `:76439`-`:76451`, `:76881`). The 183 bee four is a consecutive block
+//! source order (`:77611`, `:77642`, `:77748`, `:77976`-`:77985`,
+//! `:78107`-`:78126`, `:78584`). The 183 bee four is a consecutive block
 //! kept intact (the wave-E precedent).
 //!
 //! The pool + the wave-A contract live in `projectile_gore_a.rs` (W4-g16,
@@ -12,12 +12,12 @@
 //!
 //! | # | C# site | arm |
 //! | --- | --- | --- |
-//! | 110 | `:75990` | `Kill()` 284 confetti ×5 (vel −vel×0.3) |
-//! | 111 | `:76015` | `Kill()` 286 gore (pos −10/−10) |
-//! | 112 | `:76116` | `Kill()` 712 gores ×3 (1008, scale jitter) |
-//! | 113-114 | `:76323`/`:76327` | `Kill()` 41 gores ×2 |
-//! | 115-118 | `:76439`-`:76451` | `Kill()` 183 bee four (signs THEN ×0.3) |
-//! | 119 | `:76881` | `Kill()` 1023 barrel gores ×8 |
+//! | 110 | `:77611` | `Kill()` 284 confetti ×5 (vel −vel×0.3) |
+//! | 111 | `:77642` | `Kill()` 286 gore (pos −10/−10) |
+//! | 112 | `:77748` | `Kill()` 712 gores ×3 (1008, scale jitter) |
+//! | 113-114 | `:77976`/`:77985` | `Kill()` 41 gores ×2 |
+//! | 115-118 | `:78107`-`:78126` | `Kill()` 183 bee four (signs THEN ×0.3) |
+//! | 119 | `:78584` | `Kill()` 1023 barrel gores ×8 |
 //!
 //! ## RNG notes specific to this wave
 //!
@@ -69,7 +69,7 @@ fn next_vector2_circular(rng: &mut dyn DropRng, hw: f32, hh: f32) -> Vec2 {
     Vec2::new(unit.x * hw * r, unit.y * hh * r)
 }
 
-/// Site 110 — `Kill()`'s 284 confetti (`Projectile.cs:75988-75998`): the
+/// Site 110 — `Kill()`'s 284 confetti (`Projectile.cs:77611-77623`): the
 /// wave-H confetti row ×5 at velocity `-vel*0.3`, keep-one.
 pub fn kill284_confetti(
     p: &Projectile,
@@ -80,7 +80,7 @@ pub fn kill284_confetti(
     confetti_gores_vel(p, 5, -p.vel * 0.3, gore, rng, world);
 }
 
-/// Site 111 — `Kill()`'s 286 gore (`Projectile.cs:76015-76018`): ONE gore
+/// Site 111 — `Kill()`'s 286 gore (`Projectile.cs:77642-77646`): ONE gore
 /// at `pos - (10,10)` (NO Next(100) pair), type `Next(61, 64)`; post
 /// `velocity *= 0.3`, the two `Next(-10,11)*0.05` kicks.
 pub fn kill286_gore(
@@ -98,7 +98,7 @@ pub fn kill286_gore(
     g.velocity.y += rng.next_range(-10, 11) as f32 * 0.05;
 }
 
-/// Site 112 — `Kill()`'s 712 gores (`Projectile.cs:76114-76117`): 3 ×
+/// Site 112 — `Kill()`'s 712 gores (`Projectile.cs:77748-77753`): 3 ×
 /// `NewGoreDirect(pos, Zero, 1008, 1 + NextFloatDirection*0.2)` then
 /// `.velocity *= 4`. The 1008 SpecialAI==3 four draw inside the pool.
 pub fn kill712_gores(
@@ -114,7 +114,7 @@ pub fn kill712_gores(
     }
 }
 
-/// Sites 113-114 — `Kill()`'s 41 gores (`Projectile.cs:76323-76330`): 2 ×
+/// Sites 113-114 — `Kill()`'s 41 gores (`Projectile.cs:77976-77985`): 2 ×
 /// `Next(61, 64)` at the position; post `velocity *= 0.4`, the two
 /// `Next(-10,11)*0.1` kicks (×0.1, NOT the celeb2 ×0.05).
 pub fn kill41_gores(
@@ -133,7 +133,7 @@ pub fn kill41_gores(
     }
 }
 
-/// Sites 115-118 — `Kill()`'s 183 bee four (`Projectile.cs:76439-76454`):
+/// Sites 115-118 — `Kill()`'s 183 bee four (`Projectile.cs:78107-78126`):
 /// four `Next(61, 64)` at the position; post the sign pair ±1 FIRST then
 /// `velocity *= 0.3` (the OPPOSITE order of the wave-J corner rows).
 pub fn bee_gores(
@@ -153,7 +153,7 @@ pub fn bee_gores(
     }
 }
 
-/// Site 119 — `Kill()`'s 1023 barrel gores (`Projectile.cs:76879-76882`):
+/// Site 119 — `Kill()`'s 1023 barrel gores (`Projectile.cs:78584-78588`):
 /// 8 gores, position `Center + Circular(w,h)*0.125` (two floats), type
 /// `61 + Next(3)`, kicks; post the velocity OVERWRITE
 /// `(PI*2*i/8).ToRotationVector2() * NextFloat * 8` (one more float). The
@@ -194,7 +194,7 @@ mod tests {
         p
     }
 
-    /// `Projectile.cs:76015-76018` — the 286 gore: NO Next(100) pair; the
+    /// `Projectile.cs:77642-77646` — the 286 gore: NO Next(100) pair; the
     /// fixed pos−10 offset, type + kicks + ×0.3 + the two ×0.05 kicks.
     #[test]
     fn w4_g16_the_286_gore_has_no_position_pair() {
@@ -217,7 +217,7 @@ mod tests {
         assert_eq!(g.velocity, kicked + Vec2::new(vx as f32 * 0.05, vy as f32 * 0.05));
     }
 
-    /// `Projectile.cs:76114-76117` — the 712 gores: per gore ONE
+    /// `Projectile.cs:77748-77753` — the 712 gores: per gore ONE
     /// NextFloatDirection (scale) + kicks + the SpecialAI four; ×4 after.
     #[test]
     fn w4_g16_the_712_gores_draw_the_scale_and_special_ai() {
@@ -243,7 +243,7 @@ mod tests {
         }
     }
 
-    /// `Projectile.cs:76323-76330` — the 41 gores: ×0.4 then the ×0.1 kicks.
+    /// `Projectile.cs:77976-77985` — the 41 gores: ×0.4 then the ×0.1 kicks.
     #[test]
     fn w4_g16_the_41_gores_kick_by_tenth() {
         let w = air();
@@ -267,7 +267,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek());
     }
 
-    /// `Projectile.cs:76439-76454` — the bee four: signs FIRST then ×0.3
+    /// `Projectile.cs:78107-78126` — the bee four: signs FIRST then ×0.3
     /// (the opposite order of the corner rows).
     #[test]
     fn w4_g16_the_bee_four_signs_before_scale() {
@@ -288,7 +288,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek());
     }
 
-    /// `Projectile.cs:76879-76882` — the barrel: per gore Circular (two
+    /// `Projectile.cs:78584-78588` — the barrel: per gore Circular (two
     /// floats) + Next(3) + kicks + the velocity-overwrite NextFloat.
     #[test]
     fn w4_g16_the_barrel_gores_overwrite_the_velocity() {

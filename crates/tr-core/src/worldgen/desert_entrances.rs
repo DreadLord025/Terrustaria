@@ -358,7 +358,7 @@ fn set_tile_action_at(world: &mut World, x: i32, y: i32, kind: u16) {
 /// `Actions.PlaceWall` (`Actions.cs:524-549`): the wall write plus
 /// `WorldGen.SquareWallFrame(x, y)` and the four-neighbour calls
 /// (`:539-546`; default `neighbors = true`). Each `SquareWallFrame`
-/// (`WorldGen.cs:81707-81717`) is a 3×3 `reframe_walls_area` with a centre
+/// (`WorldGen.cs:81707-81718`) is a 3×3 `reframe_walls_area` with a centre
 /// reset roll drawn from the pass `genRand` stream (`WorldGen.genRand` is
 /// `Main.rand` inside a worldgen pass), so the call order matters for the
 /// framing stream.

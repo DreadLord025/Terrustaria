@@ -233,15 +233,15 @@ impl Default for FrameInput {
 /// tick.
 pub fn find_frame_extra4(kind: FindFrameExtra4Kind, s: &mut FrameState, i: &FrameInput) {
     match kind {
-        // `case 233/234/235` in the hornet group (`NPC.cs:74907-74934`,
+        // `case 233/234/235` in the hornet group (`NPC.cs:75857-75884`,
         // shared with 42/231/232): the 8-tick band cycle — counter++
         // then <2 row 0, <4 row 1, <6 row 2, <8 row 1, else the
         // counter resets (the row HOLDS at 1 on the reset tick —
-        // `:74930-74933` writes no frame). No sprite/rotation write.
+        // `:75880-75883` writes no frame). No sprite/rotation write.
         FindFrameExtra4Kind::HornetLeafy
         | FindFrameExtra4Kind::HornetSpikey
         | FindFrameExtra4Kind::HornetStingy => {
-            // `:74913-74933`.
+            // `:75863-75883`.
             s.counter += 1.0;
             if s.counter < 2.0 {
                 s.row = 0;
@@ -255,23 +255,23 @@ pub fn find_frame_extra4(kind: FindFrameExtra4Kind, s: &mut FrameState, i: &Fram
                 s.counter = 0.0;
             }
         }
-        // `case 236/239` in the creeper group (`NPC.cs:73083-73111`,
+        // `case 236/239` in the creeper group (`NPC.cs:74031-74059`,
         // shared with 164/530 — 164 is d46's WallCreeper, the same
         // machine, keep-one at the merge): the AIR tick zeroes the
-        // counter and pins row 4 rising / row 0 falling (`:73087-
-        // 73099`, the 5-row sheet's top row is air-only); the ground
+        // counter and pins row 4 rising / row 0 falling (`:74035-
+        // 74047`, the 5-row sheet's top row is air-only); the ground
         // tick copies `direction` UNCONDITIONALLY (0 included) and
         // accumulates `|vx| * 1.1`, the WHILE loop stepping a row
-        // every 6 with the remainder kept (`:73101-73110` — a fast
+        // every 6 with the remainder kept (`:74049-74058` — a fast
         // tick can step twice), wrapping past row 3 to 0.
         FindFrameExtra4Kind::JungleCreeper | FindFrameExtra4Kind::BloodCrawler => {
-            // `:73087-73099`.
+            // `:74035-74047`.
             if i.vy != 0.0 {
                 s.counter = 0.0;
                 s.row = if i.vy < 0.0 { 4 } else { 0 };
                 return;
             }
-            // `:73100`.
+            // `:74048`.
             s.sprite_dir = i.direction;
             // `:74049-74058`.
             s.counter += (i.vx.abs() * 1.1_f32) as f64;
@@ -283,21 +283,21 @@ pub fn find_frame_extra4(kind: FindFrameExtra4Kind, s: &mut FrameState, i: &Fram
                 }
             }
         }
-        // `case 237/238/240` in the wall-crawler group (`NPC.cs:73112-
-        // 73145`, shared with 165/531 — d46's 165 WallCreeperWall is
+        // `case 237/238/240` in the wall-crawler group (`NPC.cs:74060-
+        // 74093`, shared with 165/531 — d46's 165 WallCreeperWall is
         // the same machine, keep-one at the merge): the
         // `(|vx| + |vy|) * 0.5` accumulator (the 531-only 0.4 override
-        // `:73119-73122` is a later wave's) rides the <6/<12/<18/<24
+        // `:74067-74070` is a later wave's) rides the <6/<12/<18/<24
         // bands over rows 0/1/2/3; the >= 24 tail zeroes the counter
-        // and HOLDS the row (`:73140-73143` writes no frame). No
+        // and HOLDS the row (`:74088-74091` writes no frame). No
         // sprite/rotation write, no air split — the walls crawl in
         // every direction.
         FindFrameExtra4Kind::JungleCreeperWall
         | FindFrameExtra4Kind::BlackRecluseWall
         | FindFrameExtra4Kind::BloodCrawlerWall => {
-            // `:73118-73123` — num194 = 0.5 for all three.
+            // `:74066-74071` — num197 = 0.5 for all three.
             s.counter += ((i.vx.abs() + i.vy.abs()) * 0.5_f32) as f64;
-            // `:73124-73143`.
+            // `:74072-74091`.
             if s.counter < 6.0 {
                 s.row = 0;
             } else if s.counter < 12.0 {
@@ -310,21 +310,21 @@ pub fn find_frame_extra4(kind: FindFrameExtra4Kind, s: &mut FrameState, i: &Fram
                 s.counter = 0.0;
             }
         }
-        // `case 241` in the fish group (`NPC.cs:74181-74226`, shared
+        // `case 241` in the fish group (`NPC.cs:75129-75174`, shared
         // with 55/57/58/102/465/592/607 — d44's goldfish arm and
         // e14/d45's 102 AnglerFish are the same machine, keep-one at
         // the merge): `spriteDirection = direction` UNCONDITIONALLY
-        // (0 included, `:74189`), then the wet/dry split — wet rides
-        // <6/<12/<18/<24 over rows 0/1/2/3 (`:74193-74212`), dry
-        // <6/<12 over rows 4/5 (`:74214-74221`); BOTH tails zero the
-        // counter and HOLD the row (the row-hold quirk, `:74211`/
-        // `:74224`).
+        // (0 included, `:75137`), then the wet/dry split — wet rides
+        // <6/<12/<18/<24 over rows 0/1/2/3 (`:75139-75160`), dry
+        // <6/<12 over rows 4/5 (`:75162-75173`); BOTH tails zero the
+        // counter and HOLD the row (the row-hold quirk, `:75159`/
+        // `:75172`).
         FindFrameExtra4Kind::BloodFeeder => {
-            // `:74189-74190`.
+            // `:75137-75138`.
             s.sprite_dir = i.direction;
             s.counter += 1.0;
             if i.wet {
-                // `:74193-74212`.
+                // `:75139-75160`.
                 if s.counter < 6.0 {
                     s.row = 0;
                 } else if s.counter < 12.0 {
@@ -337,7 +337,7 @@ pub fn find_frame_extra4(kind: FindFrameExtra4Kind, s: &mut FrameState, i: &Fram
                     s.counter = 0.0;
                 }
             } else if s.counter < 6.0 {
-                // `:74214-74225`.
+                // `:75162-75173`.
                 s.row = 4;
             } else if s.counter < 12.0 {
                 s.row = 5;
@@ -345,18 +345,18 @@ pub fn find_frame_extra4(kind: FindFrameExtra4Kind, s: &mut FrameState, i: &Fram
                 s.counter = 0.0;
             }
         }
-        // `case 242` in the jellyfish group (`NPC.cs:73916-73960`,
+        // `case 242` in the jellyfish group (`NPC.cs:74864-74908`,
         // shared with 63/64/103/256 — d44's 63/64 and e14/d45's 103
         // are the same machine, keep-one at the merge): the pulse
-        // gate (`:73921` — 242 IS in the 63/64/103/242 list, 256 is
+        // gate (`:74869` — 242 IS in the 63/64/103/242 list, 256 is
         // not) fires on `ai[1] == 1` — the >4 counter cycles rows
         // 4..6 with BOTH clamps (the first pulse tick lifts any row
-        // into the band) and RETURNS early (`:73923-73937`); else
+        // into the band) and RETURNS early (`:74871-74885`); else
         // the idle <6/<12/<18 bands over rows 0/1/2 with the row-3
-        // tail resetting at >= 23 (`:73939-73959`). No sprite/
+        // tail resetting at >= 23 (`:74887-74908`). No sprite/
         // rotation write.
         FindFrameExtra4Kind::BloodJelly => {
-            // `:73921-73938`.
+            // `:74869-74886`.
             if i.ai[1] == 1.0 {
                 s.counter += 1.0;
                 if s.counter > 4.0 {
@@ -371,7 +371,7 @@ pub fn find_frame_extra4(kind: FindFrameExtra4Kind, s: &mut FrameState, i: &Fram
                 }
                 return;
             }
-            // `:73939-73959`.
+            // `:74887-74908`.
             s.counter += 1.0;
             if s.counter < 6.0 {
                 s.row = 0;
@@ -390,20 +390,20 @@ pub fn find_frame_extra4(kind: FindFrameExtra4Kind, s: &mut FrameState, i: &Fram
                 s.counter = 0.0;
             }
         }
-        // `case 243` (`NPC.cs:72995-73053`): the Ice Golem's
+        // `case 243` (`NPC.cs:73943-74001`): the Ice Golem's
         // negative-counter landing ladder. While the counter is
         // below 0 the ground ticks climb it +1 — < -12 pins row 11,
         // < -6 pins row 12, the < 0 tail snaps the counter to 0 and
-        // pins row 11 (all three gated on row > 9, `:72998-73023`);
+        // pins row 11 (all three gated on row > 9, `:73944-73971`);
         // the AIR ticks re-pin the counter to -18 and write row 14
-        // rising / row 13 falling (`:73024-73035`). The grounded
+        // rising / row 13 falling (`:73972-73983`). The grounded
         // walk copies direction unconditionally and accumulates
         // `|vx * 1.1|` stepping every >= 6 over rows 0..9 with the
-        // > 9 wrap (`:73038-73048`); the fast-air kick (vy < -2 or
+        // > 9 wrap (`:73986-73996`); the fast-air kick (vy < -2 or
         // vy > 5) re-arms the -18 ladder AFTER the walk step
-        // (`:73049-73052`).
+        // (`:73997-74000`).
         FindFrameExtra4Kind::IceGolem => {
-            // `:72996-73037`.
+            // `:73944-73985`.
             if s.counter < 0.0 {
                 if i.vy == 0.0 {
                     s.counter += 1.0;
@@ -427,7 +427,7 @@ pub fn find_frame_extra4(kind: FindFrameExtra4Kind, s: &mut FrameState, i: &Fram
                 }
                 return;
             }
-            // `:73038-73048`.
+            // `:73986-73996`.
             s.sprite_dir = i.direction;
             s.counter += (i.vx * 1.1_f32).abs() as f64;
             if s.counter >= 6.0 {
@@ -437,19 +437,19 @@ pub fn find_frame_extra4(kind: FindFrameExtra4Kind, s: &mut FrameState, i: &Fram
                     s.row = 0;
                 }
             }
-            // `:73049-73052`.
+            // `:73997-74000`.
             if i.vy < -2.0 || i.vy > 5.0 {
                 s.counter = -18.0;
             }
         }
-        // `case 244` (`NPC.cs:72632-72651`): the Rainbow Slime — the
-        // counter feeds on the `num2` motion class (`NPC.cs:66696-
-        // 66704`): +1 always, +1 more while moving/airborne
+        // `case 244` (`NPC.cs:73578-73597`): the Rainbow Slime — the
+        // counter feeds on the `num2` motion class (`NPC.cs:67560-
+        // 67575`): +1 always, +1 more while moving/airborne
         // (num2 > 0), +1 more on the attack class (num2 == 4,
         // aiAction 1); the >= 8 step walks the FULL 4 rows with the
         // >= count wrap. No sprite/rotation write.
         FindFrameExtra4Kind::RainbowSlime => {
-            // `:66696-66704` — the num2 class.
+            // `:67560-67575` — the num2 class.
             let num2 = if i.ai_action == 0 {
                 if i.vy < 0.0 {
                     2
@@ -465,7 +465,7 @@ pub fn find_frame_extra4(kind: FindFrameExtra4Kind, s: &mut FrameState, i: &Fram
             } else {
                 0
             };
-            // `:72633-72650`.
+            // `:73579-73596`.
             s.counter += 1.0;
             if num2 > 0 {
                 s.counter += 1.0;
@@ -481,19 +481,19 @@ pub fn find_frame_extra4(kind: FindFrameExtra4Kind, s: &mut FrameState, i: &Fram
                 s.row = 0;
             }
         }
-        // `case 251` in the zombie walker group (`NPC.cs:76324-76391`,
+        // `case 251` in the zombie walker group (`NPC.cs:77276-77343`,
         // shared with 3/52/53/132/161/186-189/200/223/254/255/319-321/
         // 331/332/342/536/590/691 — the wave-A zombie arm is the same
         // machine, keep-one at the merge): the grounded flip writes
-        // only on direction ±1 (`:76347-76357`); the air OR the
+        // only on direction ±1 (`:77299-77309`); the air OR the
         // facing-against-motion turn pins row 2 + zeroes the counter
-        // (`:76358-76363` — the 3-row sheet's jump row); the idle
-        // snaps row 0 (`:76364-76369`); the walk accumulates |vx|
+        // (`:77310-77315` — the 3-row sheet's jump row); the idle
+        // snaps row 0 (`:77316-77321`); the walk accumulates |vx|
         // over the <8/<16/<24/<32 bands rows 0/1/2/1 with the >= 32
         // tail zeroing the counter and HOLDING the row
-        // (`:76370-76390`).
+        // (`:77322-77342`).
         FindFrameExtra4Kind::Eyezor => {
-            // `:76347-76357`.
+            // `:77299-77309`.
             if i.vy == 0.0 {
                 if i.direction == 1 {
                     s.sprite_dir = 1;
@@ -502,7 +502,7 @@ pub fn find_frame_extra4(kind: FindFrameExtra4Kind, s: &mut FrameState, i: &Fram
                     s.sprite_dir = -1;
                 }
             }
-            // `:76358-76363`.
+            // `:77310-77315`.
             if i.vy != 0.0
                 || (i.direction == -1 && i.vx > 0.0)
                 || (i.direction == 1 && i.vx < 0.0)
@@ -511,7 +511,7 @@ pub fn find_frame_extra4(kind: FindFrameExtra4Kind, s: &mut FrameState, i: &Fram
                 s.row = 2;
                 return;
             }
-            // `:76364-76369`.
+            // `:77316-77321`.
             if i.vx == 0.0 {
                 s.counter = 0.0;
                 s.row = 0;
@@ -531,31 +531,31 @@ pub fn find_frame_extra4(kind: FindFrameExtra4Kind, s: &mut FrameState, i: &Fram
                 s.counter = 0.0;
             }
         }
-        // `case 252` (`NPC.cs:73558-73606`, the 301 pair — the 301
-        // inverted-flip branch `:73560-73577` is 301's, not 252's):
-        // the |vx| > 0.5 velocity-sign flip (`:73580-73587`), the
-        // `vx * 0.1` tilt (`:73589`), the still-air idle snaps row 0
-        // + zeroes the counter (`:73590-73595`); else the >4 counter
+        // `case 252` (`NPC.cs:74506-74554`, the 301 pair — the 301
+        // inverted-flip branch `:74508-74525` is 301's, not 252's):
+        // the |vx| > 0.5 velocity-sign flip (`:74528-74535`), the
+        // `vx * 0.1` tilt (`:74537`), the still-air idle snaps row 0
+        // + zeroes the counter (`:74538-74543`); else the >4 counter
         // steps a row and the `> 4 || == 0` clamp lifts row 0 to
-        // row 1 / wraps row 5 to 1 (`:73596-73605` — the strip
+        // row 1 / wraps row 5 to 1 (`:74544-74553` — the strip
         // cycles rows 1..4, row 0 is idle-only).
         FindFrameExtra4Kind::Parrot => {
-            // `:73580-73587` — the 252 branch.
+            // `:74528-74535` — the 252 branch.
             if i.vx > 0.5 {
                 s.sprite_dir = 1;
             }
             if i.vx < -0.5 {
                 s.sprite_dir = -1;
             }
-            // `:73589`.
+            // `:74537`.
             s.rotation = i.vx * 0.1;
-            // `:73590-73595`.
+            // `:74538-74543`.
             if i.vx == 0.0 && i.vy == 0.0 {
                 s.row = 0;
                 s.counter = 0.0;
                 return;
             }
-            // `:73596-73605`.
+            // `:74544-74553`.
             s.counter += 1.0;
             if s.counter > 4.0 {
                 s.counter = 0.0;
@@ -565,27 +565,27 @@ pub fn find_frame_extra4(kind: FindFrameExtra4Kind, s: &mut FrameState, i: &Fram
                 s.row = 1;
             }
         }
-        // `case 253` in the floater group (`NPC.cs:74823-74884`,
+        // `case 253` in the floater group (`NPC.cs:75772-75835`,
         // shared with 48/49/51/60/82/93/137/182/210/211/316/634/662/
         // 664 — e13's 137/182 and f26's 182 are the same machine,
         // keep-one at the merge): the vx-sign flip (0 leaves it),
         // the `vx * 0.1` tilt, the 6-tick strip over the FULL 3 rows
-        // — 253 is not in the `num292--` list (49/51/60/634,
-        // `:74867-74870`), not the type-48 `num291 = 5` override, not
+        // — 253 is not in the `num297--` list (49/51/60/634,
+        // `:75817-75820`), not the type-48 `num296 = 5` override, not
         // the 210/211 double-increment. The group's dust spawns are
         // types 60/634's (the header's skip — the only `Main.rand`
-        // draw `:74844` is 634-gated, so 253 is RNG-free).
+        // draw `:75793` is 634-gated, so 253 is RNG-free).
         FindFrameExtra4Kind::Reaper => {
-            // `:74850-74857`.
+            // `:75800-75807`.
             if i.vx > 0.0 {
                 s.sprite_dir = 1;
             }
             if i.vx < 0.0 {
                 s.sprite_dir = -1;
             }
-            // `:74858`.
+            // `:75808`.
             s.rotation = i.vx * 0.1;
-            // `:74864-74883` — num291 = 6, num292 = the full count.
+            // `:75814-75833` — num296 = 6, num297 = the full count.
             s.counter += 1.0;
             if s.counter >= 6.0 {
                 s.row += 1;
@@ -617,7 +617,7 @@ mod tests {
     }
 
     /// The frame-count table agrees with the port's verbatim
-    /// `NPC_FRAME_COUNT` (`Main.cs:67082` initializer cross-check).
+    /// `NPC_FRAME_COUNT` (`Main.cs:2047` initializer cross-check).
     #[test]
     fn f27_frame_counts_match_the_port_table() {
         let table = crate::render::entities::NPC_FRAME_COUNT;
@@ -648,7 +648,7 @@ mod tests {
     }
 
     /// 233/234/235 the hornets: the 8-tick band cycle 0/1/1/2/2/1/1
-    /// then the reset tick HOLDS row 1 (`NPC.cs:74913-74933` — the
+    /// then the reset tick HOLDS row 1 (`NPC.cs:75863-75883` — the
     /// else writes no frame); no sprite/rotation write. Expectation
     /// re-derived by mechanical replay of the C# order.
     #[test]
@@ -668,7 +668,7 @@ mod tests {
     }
 
     /// 236/239 the creepers: the |vx|*1.1 WHILE-loop stepper keeps
-    /// the remainder (`NPC.cs:73101-73110`) — vx 6 steps every tick
+    /// the remainder (`NPC.cs:74049-74058`) — vx 6 steps every tick
     /// and the 10th tick steps TWICE (counter 6.0 → row +2); the
     /// wrap fires past row 3 (row 4 is air-only on the 5-row sheet).
     #[test]
@@ -689,8 +689,8 @@ mod tests {
     }
 
     /// 236/239 the creepers' air pins: rising row 4, falling row 0,
-    /// counter zeroed (`NPC.cs:73087-73099`); the ground flip copies
-    /// direction 0 too (`:73100`).
+    /// counter zeroed (`NPC.cs:74035-74047`); the ground flip copies
+    /// direction 0 too (`:74048`).
     #[test]
     fn f27_creepers_air_pins_and_the_direction_zero_copy() {
         for k in [FindFrameExtra4Kind::JungleCreeper, FindFrameExtra4Kind::BloodCrawler] {
@@ -708,7 +708,7 @@ mod tests {
     }
 
     /// 237/238/240 the wall crawlers: the (|vx|+|vy|)*0.5 accumulator
-    /// over the <6/<12/<18/<24 bands (`NPC.cs:73123-73143`) — vx 4 +
+    /// over the <6/<12/<18/<24 bands (`NPC.cs:74071-74091`) — vx 4 +
     /// vy 2 steps 3/tick, the >= 24 tail zeroes the counter and HOLDS
     /// row 3 for one tick. No sprite/rotation write.
     #[test]
@@ -730,7 +730,7 @@ mod tests {
         }
     }
 
-    /// 241 BloodFeeder: the fish wet/dry split (`NPC.cs:74189-74225`)
+    /// 241 BloodFeeder: the fish wet/dry split (`NPC.cs:75137-75173`)
     /// — wet rows 0..3 at 6 ticks a band, dry rows 4/5; BOTH tails
     /// zero the counter and HOLD the row; the direction copy carries
     /// 0. Expectation re-derived by mechanical replay.
@@ -751,9 +751,9 @@ mod tests {
     }
 
     /// 242 BloodJelly: the ai[1]==1 pulse gate cycles rows 4..6 on
-    /// the >4 counter with BOTH clamps (`NPC.cs:73921-73937` — the
+    /// the >4 counter with BOTH clamps (`NPC.cs:74869-74885` — the
     /// first pulse tick lifts row 0 into the band); the idle bands
-    /// ride rows 0..3 with the >= 23 reset (`:73939-73959`).
+    /// ride rows 0..3 with the >= 23 reset (`:74887-74908`).
     #[test]
     fn f27_blood_jelly_pulse_and_idle_bands() {
         let pulse_i = FrameInput { ai: [0.0, 1.0, 0.0, 0.0], ..Default::default() };
@@ -775,7 +775,7 @@ mod tests {
     /// -12, row 12 from -12 to -7, the -1 tick snaps the counter to
     /// 0 + row 11); the air re-pins -18 + row 14/13; the walk wraps
     /// past row 9 and the fast-air kick re-arms -18 AFTER the step
-    /// (`NPC.cs:72995-73053`). Expectation re-derived by replay.
+    /// (`NPC.cs:73943-74001`). Expectation re-derived by replay.
     #[test]
     fn f27_ice_golem_landing_ladder_and_walk() {
         let mut s = FrameState { row: 13, counter: -18.0, ..Default::default() };
@@ -812,7 +812,7 @@ mod tests {
     }
 
     /// 244 RainbowSlime: the num2-fed counter — idle +1 (8 ticks a
-    /// step), moving +2 (4 ticks), attack +3 (`NPC.cs:72633-72641`);
+    /// step), moving +2 (4 ticks), attack +3 (`NPC.cs:73579-73587`);
     /// the strip walks the FULL 4 rows.
     #[test]
     fn f27_rainbow_slime_num2_feeds_the_counter() {
@@ -831,7 +831,7 @@ mod tests {
 
     /// 251 Eyezor: the zombie walker — the |vx| bands 0/1/2/1, the
     /// >= 32 tail row-hold, the air/turn row-2 pin, the idle row-0
-    /// snap, the grounded-only ±1 flip (`NPC.cs:76347-76390`).
+    /// snap, the grounded-only ±1 flip (`NPC.cs:77299-77342`).
     #[test]
     fn f27_eyezor_walks_the_zombie_bands() {
         let rows = rows_over(FindFrameExtra4Kind::Eyezor, input(4.0, 0.0), 20);
@@ -853,7 +853,7 @@ mod tests {
 
     /// 252 Parrot: the |vx| > 0.5 flip + vx*0.1 tilt, the still-air
     /// row-0 snap, the >4 step with the `>4 || ==0` clamp — the
-    /// strip cycles rows 1..4 (`NPC.cs:73580-73605`).
+    /// strip cycles rows 1..4 (`NPC.cs:74528-74553`).
     #[test]
     fn f27_parrot_flaps_rows_one_through_four() {
         let rows = rows_over(FindFrameExtra4Kind::Parrot, input(2.0, -1.0), 22);
@@ -871,7 +871,7 @@ mod tests {
 
     /// 253 Reaper: the floater 6-tick strip over the FULL 3 rows,
     /// the vx-sign flip (0 holds) and the vx*0.1 tilt
-    /// (`NPC.cs:74850-74883` — the 634-gated rand draw is skipped).
+    /// (`NPC.cs:75800-75833` — the 634-gated rand draw is skipped).
     #[test]
     fn f27_reaper_flaps_the_full_three_rows() {
         let rows = rows_over(FindFrameExtra4Kind::Reaper, input(2.0, -1.0), 19);
@@ -952,5 +952,25 @@ mod tests {
                 assert_eq!(k.vanilla_type(), t);
             }
         }
+    }
+
+    /// `FrameState::default()` mirrors the C# field initializers:
+    /// `NPC.spriteDirection = -1` (`NPC.cs:6529`), the rest zero.
+    #[test]
+    fn f27_frame_state_default_matches_the_npc_field_initializers() {
+        let s = FrameState::default();
+        assert_eq!(s.sprite_dir, -1);
+        assert_eq!((s.row, s.counter, s.rotation), (0, 0.0, 0.0));
+    }
+
+    /// The counter accumulates in `f64` (C# `double frameCounter`,
+    /// `NPC.cs:6499`): 0.1f × 80 ticks = 8.000000119... >= 8.0, so the
+    /// Eyezor walk switches to row 1 on tick 80 (an f32 sum is
+    /// 7.9999995 and would switch one tick later).
+    #[test]
+    fn f27_counter_accumulates_as_f64_like_the_csharp_double() {
+        let rows = rows_over(FindFrameExtra4Kind::Eyezor, input(0.1, 0.0), 80);
+        assert_eq!(rows[78], 0, "tick 79 is just below 8.0");
+        assert_eq!(rows[79], 1, "tick 80 crosses 8.0 in f64");
     }
 }

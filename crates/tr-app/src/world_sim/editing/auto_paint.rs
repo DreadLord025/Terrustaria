@@ -279,10 +279,10 @@ pub(super) fn try_painting(app: &mut App, x: i32, y: i32, painting_a_wall: bool)
     // `ApplyCoating` (`:42362-42392`) — the coating half.
     if src.coating != 0 {
         let old = coating_colors(&app.world, x, y, !painting_a_wall);
-        let applied = if painting_a_wall {
-            edit::paint_coat_wall(&mut app.world, x, y, src.coating)
+        let (applied, drops) = if painting_a_wall {
+            (edit::paint_coat_wall(&mut app.world, x, y, src.coating), Vec::new())
         } else {
-            edit::paint_coat_tile(
+            edit::paint_coat_tile_drops(
                 &mut app.world,
                 x,
                 y,
@@ -291,6 +291,10 @@ pub(super) fn try_painting(app: &mut App, x: i32, y: i32, painting_a_wall: bool)
             )
         };
         if applied {
+            // The 0/2 arms' `SquareTileFrame` cascade drops (`CheckTorch` ->
+            // `KillTile`, `WorldGen.cs:87772` -> `:64584`) spawn at the
+            // `Item.NewItem` centre (c27771/c27772/c27773).
+            crate::app::net_apply::spawn_object_drops(app, drops);
             // `WorldGen.paintCoatTile`/`paintCoatWall` send `63`/`64` with
             // `number7 = 1f` (`WorldGen.cs:44609-44612` / `:44657-44660`) —
             // the port's kinds 6/7 carrying the coating id byte.

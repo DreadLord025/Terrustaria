@@ -1,6 +1,6 @@
 //! The dust layer: the `Dust` record and the 6000-slot pressure-gated pool of
 //! `Main.dust`, with the verbatim `NewDust` spawn family
-//! (`decompiled/Terraria/Dust.cs:55-408`, `NewDust` at `:76-263`).
+//! (`decompiled/Terraria/Dust.cs:11-426`, `NewDust` at `:76-263`).
 //!
 //! The C# keeps the pool as the static `Main.dust[6001]` array plus three
 //! static pressure counters (`Dust.dCount`, `lavaBubbles`, `SandStormCount`,
@@ -147,39 +147,39 @@ pub struct Dust {
     /// C# `Dust.type` (`Dust.cs:41`).
     pub dust_type: i32,
     pub color: Color,
-    /// C# `Dust.customData` when it holds a `Color` (`Dust.cs:50`, `:2347`) —
+    /// C# `Dust.customData` when it holds a `Color` (`Dust.cs:51`, `:2347`) —
     /// set ONLY where C# writes `customData = dust.color`
     /// (`ParticleOrchestrator.cs:1175/1188/1203`, `StormLightningParticle.cs:216`,
     /// `Projectile.cs:40513`); `None` = no `Color` customData. Cleared on spawn
     /// (`Dust.cs:184`) and copied by `CloneDust` (`:291`).
     pub custom_color: Option<Color>,
-    /// C# `Dust.customData` when it holds an `NPC` (`Dust.cs:50`,
+    /// C# `Dust.customData` when it holds an `NPC` (`Dust.cs:51`,
     /// `:2405-2409`, `:1352-1371`) — the `Main.npc` slot whose per-tick
     /// displacement `position - oldPosition` the type-272 / type-31 followers
     /// add to `position`. `None` = no NPC customData. Cleared on spawn
     /// (`Dust.cs:184`) and copied by `CloneDust` (`:291`).
     pub custom_npc: Option<usize>,
-    /// C# `Dust.customData` when it holds a `Vector2` (`Dust.cs:50`) — the
+    /// C# `Dust.customData` when it holds a `Vector2` (`Dust.cs:51`) — the
     /// follower point read by the 228/229/279 arm (`Dust.cs:913-920`) and the
     /// type-269 arm (`Dust.cs:1122-1126`). Set by the spawners
     /// (`customData = Center` / `Center + (2,10)`). Cleared on spawn
     /// (`Dust.cs:184`) and copied by `CloneDust` (`:291`).
     pub custom_vec: Option<Vec2>,
-    /// C# `Dust.customData` when it holds an `int` (`Dust.cs:50`) — the 0/1
+    /// C# `Dust.customData` when it holds an `int` (`Dust.cs:51`) — the 0/1
     /// tag read by the 259/6/158/135 solid-contact damp (`Dust.cs:609-628`).
     /// Cleared on spawn (`Dust.cs:184`) and copied by `CloneDust` (`:291`).
     pub custom_int: Option<i32>,
-    /// C# `Dust.customData` when it holds a `float` (`Dust.cs:50`) — the
+    /// C# `Dust.customData` when it holds a `float` (`Dust.cs:51`) — the
     /// type-75 CursedTorch light scale (`Dust.cs:940-943`) and the type-31
     /// velocity sink (`Dust.cs:1347-1350`). Cleared on spawn (`Dust.cs:184`)
     /// and copied by `CloneDust` (`:291`).
     pub custom_float: Option<f32>,
-    /// C# `Dust.customData` when it holds a `Player` (`Dust.cs:50`) — the
+    /// C# `Dust.customData` when it holds a `Player` (`Dust.cs:51`) — the
     /// type-228/229/279 follower that translates by `player.position -
     /// player.oldPosition` (`Dust.cs:908-912`). Cleared on spawn
     /// (`Dust.cs:184`) and copied by `CloneDust` (`:291`).
     pub custom_player: bool,
-    /// C# `Dust.customData` when it holds a `Projectile` (`Dust.cs:50`) — the
+    /// C# `Dust.customData` when it holds a `Projectile` (`Dust.cs:51`) — the
     /// `Main.projectile` slot the gem-dust 86-92/286 follower translates by
     /// `projectile.position - projectile.oldPosition` while active
     /// (`Dust.cs:583-590`; set by the 618 tether, `Projectile.cs:35466`).
@@ -194,7 +194,7 @@ pub struct Dust {
     pub frame_w: i32,
     pub frame_h: i32,
     pub first_frame: bool,
-    /// Transient per-tick snapshot (NOT a C# `Dust` field, `Dust.cs:10-52`):
+    /// Transient per-tick snapshot (NOT a C# `Dust` field, `Dust.cs:11-53`):
     /// the `dust.scale` the C# arm reads at its `Lighting.AddLight` in the
     /// second chain (`Dust.cs:1135-2389`), stamped by
     /// `dust_physics::type_chain` BEFORE that arm's post-AddLight scale writes
@@ -292,7 +292,7 @@ pub struct SpawnCtx {
 /// scalar (`Dust.cs:2420`) differs in kind from the spawn cull's `screen_size`
 /// box, and the update reads no menu/generating guard.
 pub struct UpdateCtx {
-    /// `Main.maxDustToDraw` — the loop's budget split (`Dust.cs:432`).
+    /// `Main.maxDustToDraw` — the loop's budget split (`Dust.cs:442`).
     pub max_dust_to_draw: i32,
     /// `Main.screenPosition` (`Dust.cs:2420`).
     pub screen_position: Vec2,
@@ -398,26 +398,26 @@ impl DustPool {
 
     /// `Dust.UpdateDust` (`Dust.cs:428-2500`) — the generic per-tick loop,
     /// verbatim (S1-E-3): the head + counter resets, the `i < maxDustToDraw`
-    /// split whose `else` arm kills the past-budget slots (`:2393-2395`),
-    /// `dCount++` per active slot (`:440`), the `scale > 10` kill (no
-    /// `continue` — the C# body falls through, `:447`), the ChildSafety
-    /// firstFrame re-type arm (`:445-466`, rolled on the caller's stream),
-    /// `position += velocity` (`:477`), the per-type hook (the `:467-2334`
+    /// split whose `else` arm kills the past-budget slots (`:2470-2473`),
+    /// `dCount++` per active slot (`:448`), the `scale > 10` kill (no
+    /// `continue` — the C# body falls through, `:449-452`), the ChildSafety
+    /// firstFrame re-type arm (`:453-474`, rolled on the caller's stream),
+    /// `position += velocity` (`:485`), the per-type hook (the `:486-2411`
     /// chain + its standalone arms are S1-E-2's), the gravity tail as the
-    /// chain's final `else if` (`:2335-2342`), the screen-bottom kill
-    /// (`:2343-2346`), the `dCount` nibbles (`:2347-2366`) and the `num86`
-    /// floor ladder (`:2367-2391`) with the scale-floor kill (`:2388-2391`).
+    /// chain's final `else if` (`:2412-2419`), the screen-bottom kill
+    /// (`:2420-2423`), the `dCount` nibbles (`:2424-2444`) and the `num86`
+    /// floor ladder (`:2445-2464`) with the scale-floor kill (`:2465-2468`).
     ///
     /// **Two C# dead arms, ported dead.** (a) The live counter `num` is
-    /// declared at `:426` and never incremented anywhere in the pass, so the
-    /// post-loop recompute (`:2398-2422`) always falls to its final
+    /// declared at `:434` and never incremented anywhere in the pass, so the
+    /// post-loop recompute (`:2475-2499`) always falls to its final
     /// `else { dCount = 0f }`. (b) The nibble/floor comparisons use `==`
     /// against `Dust.dCount`, which the pass leaves integral (reset to 0, then
     /// `++` per active slot), so 0.5/0.6/0.7/0.8/0.9 never matches in any
     /// reachable state. Both blocks are transcribed verbatim, citation
     /// attached — the port mirrors the source, not a tidied one.
     ///
-    /// The `customData` follower arms (325/its family, `:493-508`-region)
+    /// The `customData` follower arms (325/its family, `:499-528`-region)
     /// and the light arms ride the same hook position; they are S1-E-2's.
     ///
     /// The hook receives the SAME stream the head rolls (W4-d50 wiring): the
@@ -434,15 +434,15 @@ impl DustPool {
     }
 
     /// `Dust.UpdateDust` with the C#'s **mid-pass** child `NewDust` (the
-    /// 159/164/173/160/162 arms, `Dust.cs:1084-1089` and the siblings): the
+    /// 159/164/173/160/162 arms, `Dust.cs:1158-1163` and the siblings): the
     /// `type_arm` hook appends [`DustChildSpawn`] requests to the sink it is
     /// handed, and each request is allocated by [`Self::new_dust`] at the
     /// triggering slot — on the same stream position, with the running
-    /// `Dust.dCount` the `:97` cull reads — instead of after the whole pass.
+    /// `Dust.dCount` the `:102` cull reads — instead of after the whole pass.
     /// A child that lands in a slot **after** the current one is therefore
     /// revisited by this same loop and takes its first update on the spawn
     /// tick, exactly as the C#'s `for (int i = 0; i < 6000; i++)` scan does
-    /// (`:103-107`).
+    /// (`:110-116`).
     pub fn update_dust_spawning<R: DustRng>(
         &mut self,
         ctx: &UpdateCtx,
@@ -468,12 +468,12 @@ impl DustPool {
     ) {
         let max = ctx.max_dust_to_draw.max(0) as usize;
         let child_safety_on = !self.child_safety.disabled;
-        // `:426` — the live counter, never incremented below (dead, see the
+        // `:434` — the live counter, never incremented below (dead, see the
         // method doc); it exists for the verbatim post-loop ladder.
         let num = 0;
-        // `:427-431` — the head resets. `Main.snowDust` is a `Main` static
-        // (`Main.cs:621`, read at `:13057`); the pool carries it since the
-        // W4-d50 wiring (the d130 field union) — the type-76 arm (`:1747`)
+        // `:435-438` — the head resets. `Main.snowDust` is a `Main` static
+        // (`Main.cs:702`, read at `:13326`); the pool carries it since the
+        // W4-d50 wiring (the d130 field union) — the type-76 arm (`:1822`)
         // feeds it through the tick's env delta, the snowfall budget reads it.
         self.lava_bubbles = 0;
         self.sand_storm_count = 0;
@@ -485,7 +485,7 @@ impl DustPool {
         let mut child_requests: Vec<DustChildSpawn> = Vec::new();
         for i in 0..self.slots.len().saturating_sub(1).min(DUST_SENTINEL) {
             if i >= max {
-                // `:2393-2395` — the else arm: past-budget slots die, active or not.
+                // `:2470-2473` — the else arm: past-budget slots die, active or not.
                 self.slots[i].active = false;
                 self.slots[i].lit = false;
                 continue;
@@ -499,7 +499,7 @@ impl DustPool {
             // `:441` — this slot ran the body: its light arm fires this tick
             // even if the body later sets `active = false` (the C# shape).
             dust.lit = true;
-            // `:440` — the running pressure (the spawn cull/bands read it).
+            // `:448` — the running pressure (the spawn cull/bands read it).
             d_count += 1.0;
             if dust.scale > 10.0 {
                 dust.active = false;
@@ -520,30 +520,30 @@ impl DustPool {
                     dust.active = false;
                 }
             }
-            // `:468-472` — the 299/300/301/305 pre-move shrink+lift, BEFORE
+            // `:475-480` — the 299/300/301/305 pre-move shrink+lift, BEFORE
             // the move (the W4-d50 wiring; `dust_physics::pre_move` owns the
             // statements, research/69 §4 — the skeleton lacked them).
             crate::dust_physics::pre_move(&mut dust);
-            // `:473-476` — the lava-bubble budget: every live type-35 slot
+            // `:481-484` — the lava-bubble budget: every live type-35 slot
             // increments the static BEFORE the move (the C# order). The
-            // head reset (`:427`) above zeroes it each pass; the draw-path
-            // `Dust.lavaBubbles < 200` gate (`Main.cs:57785`, the retro
+            // head reset (`:435`) above zeroes it each pass; the draw-path
+            // `Dust.lavaBubbles < 200` gate (`Main.cs:59398`, the retro
             // lava-bubble pair, W4-g13) reads the running total. No RNG draw.
             // CANONICAL increment — d50's `pre_move` 35 arm is stripped
             // (research/69 §4 strip-contract): exactly one per live 35.
             if dust.dust_type == 35 {
                 self.lava_bubbles += 1;
             }
-            // `:477` — the move.
+            // `:485` — the move.
             dust.position += dust.velocity;
-            // `:467-2334` — the per-type chain + its standalone arms: the
+            // `:486-2411` — the per-type chain + its standalone arms: the
             // hook is `dust_physics::type_chain` (the W4-d50 wiring); it
             // returns true when a SECOND-chain arm matched, because the
             // generic gravity tail below is the chain's final `else if`
-            // (`:2335`) and must not run when an arm did.
+            // (`:2412`) and must not run when an arm did.
             let matched = type_arm(&mut dust, rng, &mut child_requests);
-            // `Dust.cs:1084-1089` (and the 159/164/173/160/162 siblings): the
-            // child `NewDust` runs HERE, at the triggering slot — its `:97`
+            // `Dust.cs:1158-1163` (and the 159/164/173/160/162 siblings): the
+            // child `NewDust` runs HERE, at the triggering slot — its `:102`
             // cull reads the live `Dust.dCount` and its spawn block draws at
             // this stream position, not after the pass.
             if let Some((spawn_ctx, world)) = children {
@@ -557,7 +557,7 @@ impl DustPool {
                 let mut reused_self = false;
                 for s in child_requests.drain(..) {
                     // `Dust.dCount` is the running per-pass counter at the
-                    // `:440` increment (the cull margin's input).
+                    // `:448` increment (the cull margin's input).
                     self.d_count = d_count;
                     let idx = self.new_dust(
                         rng,
@@ -574,13 +574,21 @@ impl DustPool {
                         1.0,
                     );
                     // `NewDust`'s low-pressure band rewrites the static
-                    // `Dust.dCount = 0f` (`:151`); the running count follows.
+                    // `Dust.dCount = 0f` (`:158`); the running count follows.
                     d_count = self.d_count;
-                    // The C#'s post-writes (`:1086-1088` family): the sentinel
+                    // The C#'s post-writes (`:1161-1162` family): the sentinel
                     // slot is written too on a refusal (the C# shape).
                     if let Some(child) = self.slots.get_mut(idx) {
                         child.no_gravity = true;
-                        child.scale = s.scale;
+                        if idx == i {
+                            // `Dust.cs:441` — `dust` aliases `Main.dust[i]`:
+                            // when `NewDust` reuses the just-deactivated slot
+                            // `i`, the RHS `dust.scale` is the fresh child's
+                            // own scale (`:1162` `* 2.5f`).
+                            child.scale *= s.scale_mul;
+                        } else {
+                            child.scale = dust.scale * s.scale_mul;
+                        }
                     }
                     if idx == i {
                         reused_self = true;
@@ -590,13 +598,13 @@ impl DustPool {
                     // The child took slot `i` while the C# local `dust` still
                     // aliases `Main.dust[i]`: the tail below runs on the live
                     // child record instead of the stale parent copy
-                    // (`Dust.cs:441`, `:270-286`), so the clone is not
+                    // (`Dust.cs:441`, `:270-293`), so the clone is not
                     // overwritten by the write-back.
                     dust = self.slots[i];
                 }
             }
             if !matched && dust.dust_type != 304 && dust.no_gravity {
-                // `:2336-2341` — the no-gravity drift; `fadeIn` gates the scale.
+                // `:2412-2419` — the no-gravity drift; `fadeIn` gates the scale.
                 dust.velocity *= 0.92;
                 if dust.fade_in == 0.0 {
                     dust.scale -= 0.04;
@@ -605,7 +613,7 @@ impl DustPool {
             if dust.position.y > bottom {
                 dust.active = false;
             }
-            // `:2347-2366` — the `==` dCount nibbles (dead: dCount is integral,
+            // `:2424-2444` — the `==` dCount nibbles (dead: dCount is integral,
             // see the method doc). Transcribed verbatim.
             if d_count == 0.5 {
                 dust.scale -= 0.001;
@@ -622,7 +630,7 @@ impl DustPool {
             if d_count == 0.9 {
                 dust.scale -= 0.02;
             }
-            // `:2367-2387` — the `num86` scale floor (same dead `==` form).
+            // `:2445-2464` — the `num86` scale floor (same dead `==` form).
             let mut num86 = 0.1f32;
             if d_count == 0.5 {
                 num86 = 0.11;
@@ -644,7 +652,7 @@ impl DustPool {
             }
             self.slots[i] = dust;
         }
-        // `:2398-2422` — the recompute ladder over the (never-incremented)
+        // `:2475-2499` — the recompute ladder over the (never-incremented)
         // live count: only its final `else { dCount = 0f }` is reachable.
         let num87 = num;
         if num87 as f64 > ctx.max_dust_to_draw as f64 * 0.9 {
@@ -664,11 +672,11 @@ impl DustPool {
     }
 
     /// `Dust.NewDust`'s pre-loop guard chain and off-screen cull
-    /// (`Dust.cs:77-108`): `true` when the call proceeds to the slot scan,
+    /// (`Dust.cs:78-108`): `true` when the call proceeds to the slot scan,
     /// `false` when it returns [`DUST_SENTINEL`] before any RNG draw.
     pub fn new_dust_precheck(&self, ctx: &SpawnCtx, position: Vec2, dust_type: i32) -> bool {
-        // Guards (`Dust.cs:77-96`). The `Main.rand == null` re-seed
-        // (`:81-84`) has no port equivalent: streams are caller-owned and
+        // Guards (`Dust.cs:78-97`). The `Main.rand == null` re-seed
+        // (`:82-85`) has no port equivalent: streams are caller-owned and
         // never null.
         if ctx.game_menu {
             return false;
@@ -679,14 +687,14 @@ impl DustPool {
         if ctx.generating {
             return false;
         }
-        // `Main.netMode == 2` (`:93-96`): server-only, dropped (single-player
+        // `Main.netMode == 2` (`:94-97`): server-only, dropped (single-player
         // port).
         // `Type < 0 || Type >= DustID.Count` (`:98-101`): the id-range arm sits
         // between the `netMode == 2` drop and the cull in the C# order.
         if !(0..DUST_ID_COUNT).contains(&dust_type) {
             return false;
         }
-        // Off-screen cull (`:97-101`): margin `num = (int)(400f*(1f-dCount))`.
+        // Off-screen cull (`:102-108`): margin `num = (int)(400f*(1f-dCount))`.
         // The `(int)` casts use the .NET `cvttss2si` conversion ([`csharp_int_cast`]),
         // not Rust's saturating `as i32` (a NaN/huge position differs).
         let margin = csharp_int_cast(400.0f32 * (1.0f32 - self.d_count));
@@ -700,7 +708,7 @@ impl DustPool {
         rx < sx + 10 && sx < rx + rw && ry < sy + 10 && sy < ry + rh
     }
 
-    /// `Dust.NewDust` (`Dust.cs:75-256`) — the only allocator, verbatim:
+    /// `Dust.NewDust` (`Dust.cs:76-263`) — the only allocator, verbatim:
     /// guards → cull → scan + pressure bands → default block → ChildSafety →
     /// per-type tweaks. Returns the slot index, or [`DUST_SENTINEL`]. The
     /// pressure bands and the default block roll the caller's stream (see
@@ -721,7 +729,7 @@ impl DustPool {
         color: Color,
         scale: f32,
     ) -> usize {
-        // Guards (`Dust.cs:77-96`) + off-screen cull (`:97-101`), before any
+        // Guards (`Dust.cs:78-97`) + off-screen cull (`:102-108`), before any
         // RNG draw.
         if !self.new_dust_precheck(ctx, position, dust_type) {
             return DUST_SENTINEL;
@@ -732,9 +740,9 @@ impl DustPool {
             if self.slots[i].active {
                 continue;
             }
-            // `Main.NoPooling` realloc arm (`:110-113`) is dead —
-            // `Main.NoPooling = false` (`Main.cs:67208`) — dropped.
-            // Pressure bands (`:114-152`), each on the caller's stream. A
+            // `Main.NoPooling` realloc arm (`:117-120`) is dead —
+            // `Main.NoPooling = false` (`Main.cs:2279`) — dropped.
+            // Pressure bands (`:121-159`), each on the caller's stream. A
             // refusal returns without touching `d_count`.
             let fi = i as f64;
             let max = ctx.max_dust_to_draw as f64;
@@ -761,7 +769,7 @@ impl DustPool {
             } else {
                 self.d_count = 0.0;
             }
-            // Default block (`:153-193`).
+            // Default block (`:160-200`).
             let mut num2 = width;
             let mut num3 = height;
             if num2 < 5 {
@@ -815,7 +823,7 @@ impl DustPool {
                 d.no_light = false;
                 d.first_frame = true;
             }
-            // ChildSafety arm (`:194-213`). A 50 % deactivate leaves the
+            // ChildSafety arm (`:201-220`). A 50 % deactivate leaves the
             // written slot inactive and returns the sentinel — the C#'s own
             // shape.
             {
@@ -837,7 +845,7 @@ impl DustPool {
                     d.no_gravity = true;
                 }
             }
-            // Per-type tweak chain (`:214-252`); the type-34 wet probe is
+            // Per-type tweak chain (`:221-259`); the type-34 wet probe is
             // taken after the slot borrow (the probe reads the pool).
             let mut type_34_at: Option<(f32, f32)> = None;
             {
@@ -884,7 +892,7 @@ impl DustPool {
                     .as_ref()
                     .is_some_and(|probe| probe(world, px, py, 4.0, 4.0));
                 if !wet {
-                    // `Dust.cs:250`: deactivate but still return the slot.
+                    // `Dust.cs:257`: deactivate but still return the slot.
                     self.slots[i].active = false;
                 }
             }
@@ -895,7 +903,7 @@ impl DustPool {
 }
 
 impl DustPool {
-    /// `Dust.NewDustPerfect` (`Dust.cs:54-63`): a `NewDust` with a 0×0 box,
+    /// `Dust.NewDustPerfect` (`Dust.cs:55-64`): a `NewDust` with a 0×0 box,
     /// then the position (and velocity) are overwritten exactly. Note the C#
     /// writes into whatever slot `NewDust` returned — the sentinel included.
     /// W4-g64: generic over the pool's [`DustRng`] seam (the `new_dust`
@@ -921,7 +929,7 @@ impl DustPool {
             rng, ctx, world, position, 0, 0, dust_type, 0.0, 0.0, alpha, color, scale,
         );
         // `NewDustPerfect` writes whatever slot `NewDust` returned, the
-        // sentinel included (`Dust.cs:56`). A scratch pool has no such slot;
+        // sentinel included (`Dust.cs:57`). A scratch pool has no such slot;
         // the write is unobservable there (the sentinel is never scanned), so
         // skip it instead of panicking.
         if let Some(d) = self.slots.get_mut(index) {
@@ -933,7 +941,7 @@ impl DustPool {
         index
     }
 
-    /// `Dust.NewDustDirect` (`Dust.cs:65-73`): a `NewDust` whose NaN velocity
+    /// `Dust.NewDustDirect` (`Dust.cs:66-74`): a `NewDust` whose NaN velocity
     /// is zeroed (`Vector2.HasNaNs`). W4-g64: generic over the pool's
     /// [`DustRng`] seam (the `new_dust` shape) — the concrete
     /// `UnifiedRandom` callers are unchanged; W4-g61: the seam
@@ -959,7 +967,7 @@ impl DustPool {
             scale,
         );
         // The sentinel has no slot on a scratch pool; skip the unobservable
-        // write instead of panicking (`Dust.cs:65-73`).
+        // write instead of panicking (`Dust.cs:66-74`).
         if let Some(d) = self.slots.get_mut(index) {
             if d.velocity.x.is_nan() || d.velocity.y.is_nan() {
                 d.velocity = Vec2::ZERO;
@@ -968,7 +976,7 @@ impl DustPool {
         index
     }
 
-    /// `Dust.CloneDust(Dust)` (`Dust.cs:263-286`): a fresh spawn of the
+    /// `Dust.CloneDust(Dust)` (`Dust.cs:270-293`): a fresh spawn of the
     /// source's type, overwritten with the copied field list. The
     /// `dustIndex >= maxDustToDraw` early return (`:272`) is the C#'s own
     /// guard (it fires for the sentinel slot, whose index is 6000, and for any
@@ -1003,7 +1011,7 @@ impl DustPool {
             Color::default(),
             1.0,
         );
-        // `Dust.cs:277-291` — `obj = Main.dust[num]` aliases `rf` (a
+        // `Dust.cs:277-292` — `obj = Main.dust[num]` aliases `rf` (a
         // reference to `Main.dust[dustIndex]`) when `NewDust` returns the
         // source slot itself (`num == dustIndex`, e.g. an inactive source
         // that is the first free slot). Every copy assignment is then a
@@ -1014,7 +1022,7 @@ impl DustPool {
         }
         {
             // The sentinel has no slot on a scratch pool; skip the
-            // unobservable copy instead of panicking (`Dust.cs:270-286`).
+            // unobservable copy instead of panicking (`Dust.cs:270-293`).
             if let Some(obj) = self.slots.get_mut(num) {
                 obj.position = rf.position;
                 obj.velocity = rf.velocity;
@@ -1045,7 +1053,7 @@ impl DustPool {
         num
     }
 
-    /// `Dust.QuickDust(Vector2, Color)` (`Dust.cs:367-377`): a type-267 spawn
+    /// `Dust.QuickDust(Vector2, Color)` (`Dust.cs:375-385`): a type-267 spawn
     /// overwritten into the debug-dust shape. Returns the slot for callers
     /// that tweak it (the C# returns the record reference).
     pub fn quick_dust<R: DustRng>(
@@ -1072,7 +1080,7 @@ impl DustPool {
         );
         {
             // The sentinel has no slot on a scratch pool; the C# write targets
-            // its never-scanned `Main.dust[6000]` (`Dust.cs:367-377`), so skip.
+            // its never-scanned `Main.dust[6000]` (`Dust.cs:375-385`), so skip.
             if let Some(obj) = self.slots.get_mut(index) {
                 obj.position = pos;
                 obj.velocity = Vec2::ZERO;
@@ -1086,8 +1094,8 @@ impl DustPool {
     }
 
     /// `Dust.QuickDust(int, int, Color)` + `QuickDust(Point, Color)`
-    /// (`Dust.cs:288-296`): tile coords → world coords via
-    /// `Utils.ToWorldCoordinates` (`Utils.cs:1762-1765`, `p*16 + (8, 8)`).
+    /// (`Dust.cs:295-303`): tile coords → world coords via
+    /// `Utils.ToWorldCoordinates` (`Utils.cs:1844-1853`, `p*16 + (8, 8)`).
     pub fn quick_dust_tile(
         &mut self,
         rng: &mut UnifiedRandom,
@@ -1101,7 +1109,7 @@ impl DustPool {
         self.quick_dust(rng, ctx, world, pos, color)
     }
 
-    /// `Dust.QuickDustSmall` (`Dust.cs:379-389`).
+    /// `Dust.QuickDustSmall` (`Dust.cs:387-397`).
     pub fn quick_dust_small(
         &mut self,
         rng: &mut UnifiedRandom,
@@ -1117,14 +1125,16 @@ impl DustPool {
                 d.fade_in = 0.0;
                 d.scale = 0.35;
                 if floor_position_values {
-                    d.position = d.position.floor();
+                    // `Utils.Floor` (`Utils.cs:1782-1787`) casts to int:
+                    // truncation toward zero, not `f32::floor`.
+                    d.position = Vec2::new(d.position.x.trunc(), d.position.y.trunc());
                 }
             }
         }
         index
     }
 
-    /// `Dust.QuickDustLine` (`Dust.cs:391-400`): both endpoints plus the
+    /// `Dust.QuickDustLine` (`Dust.cs:399-408`): both endpoints plus the
     /// lerped walk, each scaled 0.3.
     pub fn quick_dust_line(
         &mut self,
@@ -1159,7 +1169,7 @@ impl DustPool {
         }
     }
 
-    /// `Dust.QuickBox` (`Dust.cs:311-333`): the four box edges walked
+    /// `Dust.QuickBox` (`Dust.cs:318-340`): the four box edges walked
     /// `divisions + 3` times, scale/fadein set per dust. The C#'s optional
     /// `Action<Dust>` manipulator is the trailing closure.
     #[allow(clippy::too_many_arguments)]
@@ -1202,9 +1212,9 @@ impl DustPool {
         }
     }
 
-    /// `Dust.QuickCircle` (`Dust.cs:335-343`): `(radius, 0)` walked a full
+    /// `Dust.QuickCircle` (`Dust.cs:342-351`): `(radius, 0)` walked a full
     /// turn in `divisions` steps through `Utils.RotatedBy`
-    /// (`Utils.cs:1675-1685` — `(float)Math.Cos/Sin` of the double-widened
+    /// (`Utils.cs:1744-1753` — `(float)Math.Cos/Sin` of the double-widened
     /// angle), the required manipulator applied per dust.
     pub fn quick_circle(
         &mut self,
@@ -1233,7 +1243,7 @@ impl DustPool {
         }
     }
 
-    /// `Dust.DrawDebugBox` (`Dust.cs:345-365`): the rectangle's perimeter
+    /// `Dust.DrawDebugBox` (`Dust.cs:353-373`): the rectangle's perimeter
     /// cells (the C#'s edge test pins `Width - 1` / `Height - 1` while the
     /// loops run to `<=` — kept verbatim), scale 0.31, fadein 0, white when
     /// the caller passed `default(Color)`.
@@ -1272,7 +1282,7 @@ impl DustPool {
     }
 }
 
-/// `Dust.dustWater()` (`Dust.cs:402-418`): the per-water-style splash dust id.
+/// `Dust.dustWater()` (`Dust.cs:410-426`): the per-water-style splash dust id.
 /// Canonical copy — every live caller goes through this one (`rain.rs:1597`,
 /// `item.rs:2245`, `player_dust.rs:1502`, `main_dust.rs:2460`);
 /// `crates/tr-app/src/world_dust.rs:61-76` still carries a byte-identical
@@ -1380,7 +1390,7 @@ pub(crate) mod tests {
     }
 
     /// DW-1.1 — the guard chain refuses before any RNG draw for
-    /// menu / paused / generating / an out-of-range type (`Dust.cs:77-101`;
+    /// menu / paused / generating / an out-of-range type (`Dust.cs:78-101`;
     /// the `netMode == 2` arm is a documented single-player drop, and the
     /// `Type < 0 || Type >= DustID.Count` arm (`:98-101`) is the fourth live
     /// guard), so this test pins the four ported guards.
@@ -1418,7 +1428,7 @@ pub(crate) mod tests {
     }
 
     /// DW-1.2 — the pressure bands refuse per the C# odds at each boundary
-    /// (`Dust.cs:114-148`), with seeded accept/refuse vectors; the roll
+    /// (`Dust.cs:121-155`), with seeded accept/refuse vectors; the roll
     /// happens before the refuse branch (a refusal consumes exactly one
     /// draw).
     #[test]
@@ -1517,7 +1527,7 @@ pub(crate) mod tests {
         assert!(pool.slot(3600).active);
         // Equality vectors: `i == max*{0.5,0.6,0.7,0.8}` stays in the LOWER
         // band because the C# is a strict `>` at every level
-        // (`Dust.cs:121-149`). Slot 2000 vs max 4000 (the 0.5 edge): the low
+        // (`Dust.cs:121-155`, dCount reset at `:158`). Slot 2000 vs max 4000 (the 0.5 edge): the low
         // band takes no band roll, so seed 42 consumes 6 draws.
         let mut pool = new_pool();
         fill_active(&mut pool, 2000);
@@ -1564,7 +1574,7 @@ pub(crate) mod tests {
     }
 
     /// DW-1.2 — a band refusal leaves `d_count` untouched; a low-band spawn
-    /// resets it (`Dust.cs:151`).
+    /// resets it (`Dust.cs:158`).
     #[test]
     fn s1_e_1_band_refusals_leave_d_count_and_the_low_band_resets_it() {
         let world = world();
@@ -1592,7 +1602,7 @@ pub(crate) mod tests {
         assert_eq!(pool.d_count, 0.0);
     }
 
-    /// DW-1.3 — the cull margin is `400*(1-dCount)` (`Dust.cs:97-101`) and
+    /// DW-1.3 — the cull margin is `400*(1-dCount)` (`Dust.cs:102-108`) and
     /// off-screen spawns refuse with no RNG draw.
     #[test]
     fn s1_e_1_the_cull_margin_scales_with_d_count_and_refuses_off_screen() {
@@ -1746,7 +1756,7 @@ pub(crate) mod tests {
         assert_eq!(rng.next(), S42[0], "no culled spawn consumed a draw");
     }
 
-    /// DW-1.4 — the default block (`Dust.cs:153-193`) against a hand-computed
+    /// DW-1.4 — the default block (`Dust.cs:160-200`) against a hand-computed
     /// C# trace (seed 42, slot 0, W=H=10, type 213, speed (0.5, -1.0), alpha
     /// 7, scale 1.25): jitter 4/0 → position (108, 204); velocity jitter
     /// -15/+1 → (-1.0, 0.1f-1.0); frame (130, 60) via the per-100 shift;
@@ -1812,7 +1822,7 @@ pub(crate) mod tests {
         assert_eq!(rng.next(), S42[6]);
     }
 
-    /// DW-1.5 — the ChildSafety arm (`Dust.cs:194-213`): blood gate armed →
+    /// DW-1.5 — the ChildSafety arm (`Dust.cs:201-220`): blood gate armed →
     /// dangerous types draw Next(2); 0 re-types to 16 (scale, transparent
     /// colour, frame, noGravity, firstFrame), non-0 deactivates the written
     /// slot and returns the sentinel; safe types and the disabled gate are
@@ -1922,7 +1932,7 @@ pub(crate) mod tests {
     }
 
     /// DW-1.6 (type 34) — the wet probe seam: type 34 dies unless the
-    /// injected probe (`Collision.WetCollision`, `Dust.cs:248`) reports water
+    /// injected probe (`Collision.WetCollision`, `Dust.cs:255`) reports water
     /// at `(pos.x, pos.y - 8, 4, 4)`; the slot stays written and the spawn
     /// still returns its index. No probe = always dry.
     #[test]
@@ -1972,7 +1982,7 @@ pub(crate) mod tests {
         assert!(!pool.slot(0).active);
     }
 
-    /// DW-1.6 — each per-type tweak family (`Dust.cs:214-252`) pinned against
+    /// DW-1.6 — each per-type tweak family (`Dust.cs:221-259`) pinned against
     /// the seed-42 trace: pre-tweak velocity (-1.5, 0.1f), pre-tweak scale
     /// 0.8999999761581421 (speed 0, scale param 1.0).
     #[test]
@@ -2050,7 +2060,7 @@ pub(crate) mod tests {
     }
 
     /// DW-1.7 — a full pool refuses with zero RNG draws; the first inactive
-    /// slot wins the scan (`Dust.cs:103-109`).
+    /// slot wins the scan (`Dust.cs:110-116`).
     #[test]
     fn s1_e_1_pool_full_refuses_without_a_draw_and_the_first_inactive_slot_wins() {
         let world = world();
@@ -2071,7 +2081,7 @@ pub(crate) mod tests {
         assert!(pool.slot(1234).active);
     }
 
-    /// DW-1.7 — `NewDustPerfect` (`Dust.cs:54-63`) overwrites position and
+    /// DW-1.7 — `NewDustPerfect` (`Dust.cs:55-64`) overwrites position and
     /// velocity exactly (jitter replaced), including into the sentinel slot
     /// on a refused spawn — the C#'s own shape.
     #[test]
@@ -2120,7 +2130,7 @@ pub(crate) mod tests {
         assert_eq!(rng.next(), S42[0], "no draws on a refused spawn");
     }
 
-    /// DW-1.7 — `NewDustDirect` (`Dust.cs:65-73`) zeroes a NaN velocity.
+    /// DW-1.7 — `NewDustDirect` (`Dust.cs:66-74`) zeroes a NaN velocity.
     #[test]
     fn s1_e_1_new_dust_direct_fixes_nan_velocity() {
         let world = world();
@@ -2164,7 +2174,7 @@ pub(crate) mod tests {
         assert_eq!(pool.slot(0).velocity, Vec2::new(-1.5, 0.1));
     }
 
-    /// DW-1.7 — `CloneDust` (`Dust.cs:263-286`): the early return for
+    /// DW-1.7 — `CloneDust` (`Dust.cs:270-293`): the early return for
     /// `dustIndex == maxDustToDraw` (the sentinel), then the exact copy list.
     #[test]
     fn s1_e_1_clone_dust_copies_the_source_record() {
@@ -2232,7 +2242,7 @@ pub(crate) mod tests {
         );
     }
 
-    /// The QuickDust family (`Dust.cs:288-400`): the overwrite shape, the
+    /// The QuickDust family (`Dust.cs:295-408`): the overwrite shape, the
     /// tile-coord lift, the small/floor variants, the line walk, the box and
     /// the circle with their manipulators.
     #[test]
@@ -2352,7 +2362,7 @@ pub(crate) mod tests {
         assert!([0, 1, 2, 3].iter().all(|&i| pool.slot(i).fade_in == 9.0));
     }
 
-    /// `dustWater` (`Dust.cs:402-418`): every arm plus the default.
+    /// `dustWater` (`Dust.cs:410-426`): every arm plus the default.
     #[test]
     fn s1_e_1_dust_water_matches_the_csharp_switch() {
         assert_eq!(dust_water(2), 98);
@@ -2370,8 +2380,8 @@ pub(crate) mod tests {
         assert_eq!(dust_water(0), 33);
     }
 
-    /// `HackFrame` (`Dust.cs:298-309`) recomputes the sheet cell; the debug
-    /// box (`Dust.cs:345-365`) walks its perimeter with the C#'s own edge
+    /// `HackFrame` (`Dust.cs:305-316`) recomputes the sheet cell; the debug
+    /// box (`Dust.cs:353-373`) walks its perimeter with the C#'s own edge
     /// test, white on a default colour, scale 0.31, fadein 0.
     #[test]
     fn s1_e_1_hack_frame_and_debug_box_recompute_frames() {
@@ -2426,8 +2436,8 @@ pub(crate) mod tests {
         pool.update_dust(c, rng, |_, _| false);
     }
 
-    /// DW-1.4 — the gravity tail as the chain's final `else if`
-    /// (`Dust.cs:2335-2342`): no-gravity dust damps (`velocity *= 0.92`) and
+    /// DW-1.4 — the gravity tail as the second chain's final `else if`
+    /// (`Dust.cs:2412-2419`): no-gravity dust damps (`velocity *= 0.92`) and
     /// loses scale only while `fadeIn == 0`; type 304 is exempt; gravity dust
     /// is untouched.
     #[test]
@@ -2514,18 +2524,19 @@ pub(crate) mod tests {
         assert!(!pool.slot(5).active, "one step past the bottom dies");
     }
 
-    /// DW-1.6 — the `==` dCount nibbles are DEAD in 1.4.5.8: the pass leaves
-    /// dCount integral (reset to 0, then `++` per active slot), so 0.5/0.6/…
-    /// never matches (`Dust.cs:2347-2366`). A pre-set 0.5 does not survive the
-    /// first active slot (`+1.0`), and the block still never fires.
+    /// DW-1.6 — the `==` dCount nibbles (`Dust.cs:2424-2468`) fire only when
+    /// the running count equals 0.5/0.6/…: the pass itself never produces a
+    /// half count (end ladder `:2475-2499`, `++` per active slot at `:448`),
+    /// but a pre-set `dCount` is the loop's entry value and the first active
+    /// slot adds 1.0. A pre-set 0.5 becomes 1.5 → no nibble; a pre-set -0.5
+    /// becomes exactly 0.5 → the 0.5 nibble (`scale -= 0.001`, `:2425-2428`)
+    /// fires on slot 0 only, and the dead `num` ladder (`:434`, `:2475-2499`)
+    /// always resets `dCount` to 0 at the pass end.
     #[test]
-    fn s1_e_3_the_nibbles_never_fire_because_d_count_is_integral() {
-        let mut pool = new_pool();
+    fn s1_e_3_the_nibble_fires_at_a_running_half_count_and_the_pass_resets_d_count() {
         let mut rng = UnifiedRandom::new(42);
         let t = uctx(6000);
-        let mut any_nibbled = false;
-        for tick_no in 0..6 {
-            pool.d_count = 0.5; // the "would-be" nibble level, pre-set each pass
+        let arm = |pool: &mut DustPool| {
             for i in 0..6 {
                 let s = pool.slot_mut(i);
                 s.active = true;
@@ -2535,16 +2546,37 @@ pub(crate) mod tests {
                 s.velocity = Vec2::new(0.0, 0.0);
                 s.dust_type = 60;
             }
-            let pre_scale: Vec<f32> = (0..6).map(|i| pool.slot(i).scale).collect();
-            tick(&mut pool, &mut rng, &t);
-            for (i, pre) in pre_scale.iter().enumerate() {
-                if pool.slot(i).scale != *pre {
-                    any_nibbled = true;
-                }
-            }
-            let _ = tick_no;
+        };
+        // Pre-set 0.5 → the first active slot bumps it to 1.5: no nibble.
+        let mut pool = new_pool();
+        arm(&mut pool);
+        pool.d_count = 0.5;
+        tick(&mut pool, &mut rng, &t);
+        assert!(
+            (0..6).all(|i| pool.slot(i).scale == 1.0),
+            "no nibble fires on the 1.5..6.5 running counts"
+        );
+        assert_eq!(pool.d_count, 0.0, "the dead num ladder resets d_count to 0");
+        // Pre-set -0.5 → slot 0 sees exactly 0.5 and takes the nibble/floor.
+        let mut pool = new_pool();
+        arm(&mut pool);
+        pool.d_count = -0.5;
+        tick(&mut pool, &mut rng, &t);
+        assert_eq!(
+            pool.slot(0).scale.to_bits(),
+            (1.0f32 - 0.001f32).to_bits(),
+            "dCount == 0.5 takes the `scale -= 0.001` nibble (`Dust.cs:2425-2428`)"
+        );
+        for i in 1..6 {
+            assert_eq!(
+                pool.slot(i).scale,
+                1.0,
+                "slot {i} sees dCount {} — no nibble",
+                i as f32 + 0.5
+            );
         }
-        assert!(!any_nibbled, "no nibble ever fires on an integral dCount");
+        assert!(pool.slot(0).active, "0.999 stays above the 0.11 num117 floor");
+        assert_eq!(pool.d_count, 0.0, "the dead num ladder resets d_count to 0");
     }
 
     /// DW-1.1 + DW-1.7 — the golden frame sequence and the dead recompute:
@@ -2584,7 +2616,7 @@ pub(crate) mod tests {
         tick(&mut pool, &mut rng, &t);
         // The spawned pair only moves: both are gravity dusts (no tail) and
         // the hook leaves the chain unconsulted, so each position is the start
-        // plus three `:477` velocity steps replayed in order.
+        // plus three `:485` velocity steps replayed in order.
         let mut a_ex = a_p0;
         let mut b_ex = b_p0;
         for _ in 0..3 {
@@ -2594,8 +2626,8 @@ pub(crate) mod tests {
         assert_eq!(pool.slot(a).position, a_ex, "the 213 spawn moved 3 steps");
         assert_eq!(pool.slot(b).position, b_ex, "the 268 spawn likewise");
         // The hand-set slot: position integrates with the PRE-damp velocity
-        // each frame, then the tail damps — the C# order (`:477` before
-        // `:2336`). The expected sequence is replayed move-then-damp: a damp-
+        // each frame, then the tail damps — the C# order (`:485` before
+        // `:2414`). The expected sequence is replayed move-then-damp: a damp-
         // first implementation would land on a different position.
         let mut ex = 100.0f32;
         let mut ev = 1.0f32;
@@ -2623,16 +2655,20 @@ pub(crate) mod tests {
         tick(&mut pool, &mut rng, &t);
         assert_eq!(pool.lava_bubbles, 0);
         assert_eq!(pool.sand_storm_count, 0);
-        assert_eq!(pool.snow_dust, 0, "`Dust.cs:428` — the snowDust head reset");
+        assert_eq!(pool.snow_dust, 0, "`Dust.cs:436` — the snowDust head reset");
     }
 
-    /// W4-g13 — `Dust.lavaBubbles` maintenance (`Dust.cs:427` reset + `:475`
-    /// increment): every live type-35 slot bumps the static once per pass,
-    /// before the move; non-35 slots do not; the head reset zeroes it each
+    /// W4-g13 — `Dust.lavaBubbles` maintenance (`Dust.cs:435` reset +
+    /// `:481-484` increment): every live type-35 slot bumps the static once per
+    /// pass, before the move; non-35 slots do not; the head reset zeroes it each
     /// pass so the count is the live population, not an accumulator. The
     /// draw-path `< 200` gate (`Main.cs:57785`) reads this. No RNG draws.
-    /// (Transplanted verbatim from g13 `150e7204a` at the W4-d50 wiring —
-    /// the canonical inline increment, research/69 §4.)
+    /// Run through the real `dust_physics::type_chain` (dry probes): the
+    /// increment is pre-chain, so pass 1 counts all three live bubbles, then
+    /// the dry type-35 wet arm (`Dust.cs:2028-2071`) sets `scale = 0` and the
+    /// `num117` floor (`:2465-2468`) kills each in the same pass — pass 2
+    /// therefore sees none. (Transplanted from g13 `150e7204a` at the W4-d50
+    /// wiring — the canonical inline increment, research/69 §4.)
     #[test]
     fn w4_g13_lava_bubbles_counts_the_live_type35_population() {
         let mut pool = new_pool();
@@ -2643,28 +2679,58 @@ pub(crate) mod tests {
         let b = spawn(&mut pool, &mut rng, &w, &sc, 35);
         let c = spawn(&mut pool, &mut rng, &w, &sc, 35);
         let other = spawn(&mut pool, &mut rng, &w, &sc, 60);
-        // Keep them alive across passes (the scale floor would otherwise kill).
-        for &i in &[a, b, c, other] {
+        for &i in &[a, b, c] {
             pool.slot_mut(i).scale = 1.0;
         }
         let t = uctx(6000);
         let before = rng.clone();
-        tick(&mut pool, &mut rng, &t);
-        assert_eq!(pool.lava_bubbles, 3, "three live type-35 slots");
+        let solid = |_: Vec2, _: f32, _: f32| false;
+        let wet = |_: Vec2, _: f32, _: f32| false;
+        let light = |_: i32, _: i32| Color::WHITE;
+        let mut spawns: Vec<crate::dust_physics::DustChildSpawn> = Vec::new();
+        let (mut sand, mut snow) = (0, 0);
+        let mut step = |pool: &mut DustPool, rng: &mut UnifiedRandom| {
+            let mut env = crate::dust_physics::DustPhysicsEnv {
+                world: &w,
+                show_sandstorm_visuals: true,
+                player_vx: 0.0,
+                player_vy: 0.0,
+                player_wet: false,
+                player_centers: &[],
+                solid_collision: &solid,
+                wet_collision: &wet,
+                light_color: &light,
+                spawns: &mut spawns,
+                sand_storm_count: &mut sand,
+                snow_dust: &mut snow,
+            };
+            pool.update_dust(&t, rng, |d, r| crate::dust_physics::type_chain(d, r, &mut env));
+        };
+        step(&mut pool, &mut rng);
+        assert_eq!(pool.lava_bubbles, 3, "three live type-35 slots bumped in pass 1");
         assert_eq!(rng, before, "the increment draws nothing");
-        // A second pass resets then re-counts (not 6).
-        tick(&mut pool, &mut rng, &t);
-        assert_eq!(pool.lava_bubbles, 3, "the head reset keeps it a population");
-        // Killing one type-35 drops the count.
-        pool.slot_mut(b).active = false;
-        tick(&mut pool, &mut rng, &t);
-        assert_eq!(pool.lava_bubbles, 2);
+        assert!(
+            !pool.slot(a).active && !pool.slot(b).active && !pool.slot(c).active,
+            "the dry type-35 arm (`Dust.cs:2028-2071`) kills each bubble in the same pass"
+        );
+        // A second pass resets then re-counts the population that is left: 0.
+        step(&mut pool, &mut rng);
+        assert_eq!(pool.lava_bubbles, 0, "the head reset keeps it a population");
+        // Re-arm two bubbles: the next pass counts exactly the live two.
+        for &i in &[a, b] {
+            let s = pool.slot_mut(i);
+            s.active = true;
+            s.scale = 1.0;
+            s.alpha = 0;
+        }
+        step(&mut pool, &mut rng);
+        assert_eq!(pool.lava_bubbles, 2, "only the two live type-35 slots count");
         // The non-35 slot never contributed.
         assert!(pool.slot(other).active);
     }
 
     /// DW-1.2 — the loop's `else` arm kills the past-budget slots, active or
-    /// not, at the exact `maxDustToDraw` boundary (`Dust.cs:2393-2395`).
+    /// not, at the exact `maxDustToDraw` boundary (`Dust.cs:2470-2473`).
     #[test]
     fn s1_e_3_past_budget_slots_die_at_the_boundary() {
         let mut pool = new_pool();
@@ -2687,9 +2753,11 @@ pub(crate) mod tests {
         assert!(!pool.slot(0).active && !pool.slot(1).active, "budget 0 kills all");
     }
 
-    /// DW-1.3 — the head: `dCount++` per active slot, the `scale > 10` kill
-    /// with the body's fall-through (the position still moves — no `continue`
-    /// in the C#), and the ChildSafety firstFrame re-type arm both ways.
+    /// DW-1.3 — the head: `dCount++` per active slot (observed mid-pass in
+    /// `s1_e_3_the_running_d_count_increments_per_active_slot`), the
+    /// `scale > 10` kill with the body's fall-through (the position still
+    /// moves — no `continue` in the C#), and the ChildSafety firstFrame
+    /// re-type arm both ways.
     #[test]
     fn s1_e_3_the_head_increments_and_kills_and_the_child_safety_arm_fires() {
         let mut pool = new_pool();
@@ -2772,6 +2840,76 @@ pub(crate) mod tests {
         assert!(pool2.slot(3).first_frame, "disabled: the arm is skipped");
     }
 
+    /// DW-1.3 — `dCount++` per active slot (`Dust.cs:448`) is observable
+    /// mid-pass: the inline child `NewDust` reads the running `Dust.dCount`
+    /// into its cull margin `400*(1-dCount)` (`:102`, `:158`), and the child
+    /// request is drained at the triggering slot (the `:1160` shape). With one
+    /// active slot `dCount == 1` (margin 0, the 1600 px child spawns); with two
+    /// active slots `dCount == 2` (margin -400, the box's right edge is 1520,
+    /// so the same child is culled). The post-pass `num` ladder then resets
+    /// `dCount` to 0 (`:2475-2499`).
+    #[test]
+    fn s1_e_3_the_running_d_count_increments_per_active_slot() {
+        fn run(
+            pool: &mut DustPool,
+            rng: &mut UnifiedRandom,
+            sc: &SpawnCtx,
+            world: &World,
+            t: &UpdateCtx,
+            marker_x: f32,
+        ) {
+            pool.update_dust_spawning(t, rng, sc, world, |d, _r, kids| {
+                if d.dust_type == 60 && (d.position.x - marker_x).abs() < 0.5 {
+                    kids.push(crate::dust_physics::DustChildSpawn {
+                        position: Vec2::new(1600.0, 500.0),
+                        width: 10,
+                        height: 10,
+                        dust_type: 60,
+                        scale_mul: 1.0,
+                    });
+                }
+                false
+            });
+        }
+        let world = world();
+        let sc = ctx(6000);
+        let t = uctx(6000);
+        // One active slot → dCount == 1 at the drain → margin 0: the child spawns.
+        let mut pool = new_pool();
+        let mut rng = UnifiedRandom::new(42);
+        {
+            let s = pool.slot_mut(0);
+            s.active = true;
+            s.dust_type = 60;
+            s.scale = 1.0;
+            s.position = Vec2::new(100.0, 200.0);
+            s.velocity = Vec2::ZERO;
+        }
+        run(&mut pool, &mut rng, &sc, &world, &t, 100.0);
+        assert!(
+            pool.slot(1).active,
+            "dCount == 1 → margin 0 → the 1600 px child spawns"
+        );
+        assert_eq!(pool.d_count, 0.0, "the pass-end ladder resets dCount");
+        // Two active slots → dCount == 2 at the drain → margin -400 → box right 1520.
+        let mut pool = new_pool();
+        let mut rng = UnifiedRandom::new(42);
+        for (slot, x) in [(0usize, 100.0f32), (1, 120.0)] {
+            let s = pool.slot_mut(slot);
+            s.active = true;
+            s.dust_type = 60;
+            s.scale = 1.0;
+            s.position = Vec2::new(x, 200.0);
+            s.velocity = Vec2::ZERO;
+        }
+        run(&mut pool, &mut rng, &sc, &world, &t, 120.0);
+        assert!(
+            !pool.slot(2).active,
+            "dCount == 2 → margin -400 → the child is culled"
+        );
+        assert_eq!(pool.d_count, 0.0, "the pass-end ladder resets dCount");
+    }
+
     /// c3115 part 1 — `Dust.CloneDust(Dust rf)` (`Dust.cs:270-293`): `rf` is
     /// a reference to `Main.dust[dustIndex]`. When `NewDust` returns the
     /// source slot itself (`num == dustIndex`, an inactive source that is the
@@ -2804,10 +2942,10 @@ pub(crate) mod tests {
     }
 
     /// c3115 part 2 — `Dust.UpdateDust`'s inline child `NewDust`
-    /// (`Dust.cs:441`, `:1084-1089`): the local `dust` is a reference to
+    /// (`Dust.cs:441`, `:1160-1163`): the local `dust` is a reference to
     /// `Main.dust[i]`, so the `scale > 10` deactivation is already on the
     /// slot when the child spawn scans; the child lands in slot `i`, and the
-    /// tail (`:2335-2391`) runs on the live child. The old local copy both
+    /// tail (`:2412-2468`) runs on the live child. The old local copy both
     /// hid the deactivation from the scan and overwrote the child at
     /// write-back.
     #[test]
@@ -2831,7 +2969,7 @@ pub(crate) mod tests {
                 width: 10,
                 height: 10,
                 dust_type: 60,
-                scale: 1.0,
+                scale_mul: 1.0,
             });
             false
         });
@@ -2841,7 +2979,7 @@ pub(crate) mod tests {
             "the child reclaimed the deactivated parent slot `i` (Dust.cs:441)"
         );
         assert_eq!(child.dust_type, 60);
-        assert!(child.no_gravity, "the child post-write (`:1086-1088`)");
+        assert!(child.no_gravity, "the child post-write (`:1161-1162`)");
         assert!(
             (child.scale - 0.96).abs() < 1e-6,
             "the tail ran on the live child: scale 1.0 - 0.04 = {}",

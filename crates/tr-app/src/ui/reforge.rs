@@ -1,18 +1,18 @@
 //! The reforge menu's draw block (`Main.DrawInventory`'s inline arm,
-//! `Main.cs:41581-41679`, W4-g57): the (50, 270) context-5 input slot, the
+//! `Main.cs:42674-42773`, W4-g57): the (50, 270) context-5 input slot, the
 //! `Lang.inter[46]` label + the coin breakdown, the (120, 310) hammer button
 //! at `Main.reforgeScale` (`TextureAssets.Reforge[hover ? 1 : 0]`) and the
 //! hovered button's `Lang.inter[19]` name. The hover-scale animation itself
-//! runs in `App::update_reforge_menu` (`Main.cs:41559-41572`); this module
+//! runs in `App::update_reforge_menu` (`Main.cs:42650-42665`); this module
 //! only draws. Visual only — no RNG.
 //!
 //! Documented skips (ANALYSIS, W4-g57): the button's
-//! `UILinkPointNavigator.SetPosition` (`:41648`) is gamepad-only. The
-//! piggy-bank/savings row (`ItemSlot.DrawSavings`, `:41637`) is drawn by the
+//! `UILinkPointNavigator.SetPosition` (`:42742`) is gamepad-only. The
+//! piggy-bank/savings row (`ItemSlot.DrawSavings`, `:42731`) is drawn by the
 //! CALLER, not here: `ui::draw`'s W4-d122 pass runs
 //! `savings::draw_savings(..., 180.0, 258.0, horizontal: true)` —
 //! `(num54 + 130, invBottom)` — inside the `reforgeItem.type > 0` arm
-//! (`ui/mod.rs`, `Main.cs:41584`).
+//! (`ui/mod.rs`, `Main.cs:42677`).
 
 use glam::Vec2;
 use tr_render::SpriteRenderer;
@@ -21,13 +21,14 @@ use super::{inventory, slot, text};
 use crate::assets;
 use crate::item::ItemSlot;
 
-/// The block's literal anchors (`Main.cs:41581-41582`, `:41639-41640`) —
+/// The block's literal anchors (`Main.cs:42674-42675`, `:42733-42734`) —
 /// neither rides `Main.mH`.
 const SLOT_X: f32 = 50.0;
 const SLOT_Y: f32 = 270.0;
-const BUTTON_CX: f32 = 120.0; // num59 = num51 + 70
-const BUTTON_CY: f32 = 310.0; // num60 = num52 + 40
-/// `Main.inventoryScale = 0.85` restored at `Main.cs:41526` before the block.
+const BUTTON_CX: f32 = 120.0; // num62 = num54 + 70
+const BUTTON_CY: f32 = 310.0; // num63 = num55 + 40
+/// `Main.inventoryScale = 0.85` (set at `Main.cs:42103`, saved/restored at
+/// `:42467`/`:42619` before the block).
 const SCALE: f32 = 0.85;
 
 /// `Colors.CoinPlatinum/Gold/Silver/Copper` (`Colors.cs:108-111`).
@@ -38,14 +39,14 @@ const COIN_COLORS: [[u8; 4]; 4] = [
     [246, 138, 96, 255],
 ];
 
-/// The coin breakdown (`Main.cs:41593-41636`): the floor-at-1 cost split
-/// into platinum/gold/silver/copper counts (`:41598-41620`), each rendered
-/// `[c/hex:count Lang.inter[15+i]] ` (`:41621-41636`). The hex is
+/// The coin breakdown (`Main.cs:42691-42730`): the floor-at-1 cost split
+/// into platinum/gold/silver/copper counts (`:42691-42714`), each rendered
+/// `[c/hex:count Lang.inter[15+i]] ` (`:42715-42730`). The hex is
 /// `Colors.AlphaDarken(Coin*).Hex3()` — the coin colour ×
 /// `mouseTextColor/255` (`Colors.cs:84-87`), XNA byte truncation, lowercase
 /// (`Utils.cs:2000-2003`'s `.ToLower()`).
 pub(crate) fn coin_breakdown(cost: u64, mouse_text_color: u8) -> String {
-    let mut num58 = (cost as i64).max(1); // `:41598-41601`
+    let mut num58 = (cost as i64).max(1); // `:42691-42695`
     let mut counts = [0i64; 4];
     for (i, unit) in [1_000_000i64, 10_000, 100, 1].iter().enumerate() {
         if num58 >= *unit {
@@ -71,7 +72,7 @@ pub(crate) fn coin_breakdown(cost: u64, mouse_text_color: u8) -> String {
     out
 }
 
-/// The hovered button's name (`Main.cs:41651`: `Main.hoverItemName =
+/// The hovered button's name (`Main.cs:42745`: `Main.hoverItemName =
 /// Lang.inter[19].Value`) — `Some` only while the button draws (the slot
 /// holds an item) and the strict 30×30 hit box holds. The caller prints it
 /// through the pending-mouse-text layer.
@@ -169,9 +170,9 @@ fn draw_coded(
     }
 }
 
-/// The block itself (`Main.cs:41581-41679`). `reforge_scale` is
+/// The block itself (`Main.cs:42674-42773`). `reforge_scale` is
 /// `Main.reforgeScale`, `mouse_reforge` the resolved hover latch
-/// (`Main.cs:41641`'s `num61` — the port resolves it in
+/// (`Main.cs:42735`'s `num64` — the port resolves it in
 /// `App::update_reforge_menu` from the same hit box). `inv_back` is the
 /// live `Main.inventoryBack` (the caller's `UiPulse::inventory_back`):
 /// `ItemSlot.Draw` starts from it as `color2` (`ItemSlot.cs:2127`) and
@@ -190,14 +191,14 @@ pub(crate) fn draw(
     // pulse (that pinned every animated icon to frame 0).
     pulse: super::UiPulse,
 ) {
-    // `:41583` — `text = Lang.inter[46].Value + ": "` ("Reforge: ").
+    // `:42676` — `text = Lang.inter[46].Value + ": "` ("Reforge: ").
     let mut label = format!("{}: ", crate::lang::inter(46));
     if slot_item.kind > 0 {
-        // `:41638` — the coin breakdown right of the label, white base.
+        // `:42732` — the coin breakdown right of the label, white base.
         let breakdown = coin_breakdown(cost, mouse_text_color);
         let lx = SLOT_X + 50.0 + text::hud_text_width(r, lookups, &label, 1.0);
         draw_coded(r, lookups, lx, SLOT_Y, [1.0; 4], &breakdown);
-        // `:41642-41647` — the hammer button: `[1]` while hovered, centred
+        // `:42735-42742` — the hammer button: `[1]` while hovered, centred
         // on (120, 310) (origin `Size()/2`) at `Main.reforgeScale`.
         let sheet = lookups.ui_reforge[usize::from(mouse_reforge)];
         if let Some(sheet) = sheet {
@@ -216,12 +217,12 @@ pub(crate) fn draw(
             );
         }
     } else {
-        label = crate::lang::inter(20); // `:41670` — "place an item here"
+        label = crate::lang::inter(20); // `:42764` — "place an item here"
     }
-    // `:41672` — the label at (100, 270) in `Color(mouseTextColor ×4)`.
+    // `:42766` — the label at (100, 270) in `Color(mouseTextColor ×4)`.
     let t = mouse_text_color as f32 / 255.0;
     draw_coded(r, lookups, SLOT_X + 50.0, SLOT_Y, [t, t, t, t], &label);
-    // `:41679` — the context-5 slot (`Inventory_Back4`, `ItemSlot.cs:2222`).
+    // `:42773` — the context-5 slot (`Inventory_Back4`, `ItemSlot.cs:2222`).
     slot::draw_slot(
         r, lookups, slot_item, SLOT_X, SLOT_Y, 5, 0, false, SCALE, inv_back,
         super::UiPulse {
@@ -238,7 +239,7 @@ pub(crate) fn draw(
 mod tests {
     use super::*;
 
-    /// `Main.cs:41598-41636`: 0 floors to 1 copper; the split walks
+    /// `Main.cs:42691-42730`: 0 floors to 1 copper; the split walks
     /// platinum → gold → silver → copper; each row carries its coin colour
     /// (AlphaDarken at 255 = the raw colour) and the `Lang.inter[15+i]` row.
     #[test]
@@ -250,13 +251,13 @@ mod tests {
         assert!(s.contains("[c/e0c95c:23 "), "23 gold: {s}");
         assert!(s.contains("[c/b5c0c1:45 "), "45 silver: {s}");
         assert!(s.contains("[c/f68a60:67 "), "67 copper: {s}");
-        // The row order is platinum, gold, silver, copper (`:41621-41636`).
+        // The row order is platinum, gold, silver, copper (`:42715-42730`).
         let p = s.find("dcdcc6").unwrap();
         let g = s.find("e0c95c").unwrap();
         let si = s.find("b5c0c1").unwrap();
         let c = s.find("f68a60").unwrap();
         assert!(p < g && g < si && si < c);
-        // A zero row prints nothing (`:41621`'s `> 0` gates).
+        // A zero row prints nothing (`:42715`'s `> 0` gates).
         let s = coin_breakdown(100, 255);
         assert!(!s.contains("dcdcc6") && !s.contains("e0c95c"));
         assert!(s.contains("[c/b5c0c1:1 "));
@@ -270,7 +271,7 @@ mod tests {
         assert!(s.starts_with("[c/b76647:1 "), "AlphaDarken at 190: {s}");
     }
 
-    /// `Main.cs:41651`: the hover name is `Lang.inter[19]`, only with an
+    /// `Main.cs:42745`: the hover name is `Lang.inter[19]`, only with an
     /// item in the slot and the pointer strictly inside (105,135)×(295,325).
     #[test]
     fn the_hover_name_gates_on_the_item_and_the_strict_box() {

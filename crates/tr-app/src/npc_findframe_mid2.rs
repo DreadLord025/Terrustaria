@@ -199,7 +199,7 @@ pub fn find_frame_mid2(kind: FindFrameMid2Kind, s: &mut FrameState, i: &FrameInp
         // |vx|+1 counter (>9 steps, BOTH clamps), the air holds row 6.
         FindFrameMid2Kind::SwampThing => {
             if i.vy == 0.0 {
-                // `:75621-75628` — only direction +/-1 writes.
+                // `:76573-76580` — only direction +/-1 writes.
                 if i.direction == 1 {
                     s.sprite_dir = 1;
                 }
@@ -207,7 +207,7 @@ pub fn find_frame_mid2(kind: FindFrameMid2Kind, s: &mut FrameState, i: &FrameInp
                     s.sprite_dir = -1;
                 }
                 if i.vx == 0.0 {
-                    // `:75629-75642`.
+                    // `:76581-76594`.
                     s.counter += 2.0;
                     if s.counter > 7.0 {
                         s.row += 1;
@@ -217,7 +217,7 @@ pub fn find_frame_mid2(kind: FindFrameMid2Kind, s: &mut FrameState, i: &FrameInp
                         s.row = 0;
                     }
                 } else {
-                    // `:75643-75657` — the |vx| add THEN the ++; both
+                    // `:76595-76610` — the |vx| add THEN the ++; both
                     // clamps run.
                     s.counter += i.vx.abs();
                     s.counter += 1.0;
@@ -233,20 +233,20 @@ pub fn find_frame_mid2(kind: FindFrameMid2Kind, s: &mut FrameState, i: &FrameInp
                     }
                 }
             } else {
-                // `:75659-75663`.
+                // `:76612-76615`.
                 s.counter = 0.0;
                 s.row = 6;
             }
         }
         // `case 148 : case 149 : case 168 : case 470`
-        // (`NPC.cs:76392-76456`): the penguin walk — the localAI[0]
+        // (`NPC.cs:77344-77409`): the penguin walk — the localAI[0]
         // 2/3/4 colour bank offsets the whole strip +3/+6/+9 rows, the
         // grounded idle snaps to the bank's row 0, the walk rides the
         // |vx| accumulator's <6/<12/<15 bands over rows 0/1/2 (the last
         // branch zeroes the counter and HOLDS row 2), the air pins
         // row 2 (both vy-sign arms write the same row).
         FindFrameMid2Kind::CorruptPenguin => {
-            // `:76397-76410` — num40, the colour bank.
+            // `:77349-77362` — num40, the colour bank.
             let bank: u32 = if i.local_ai0 == 2.0 {
                 3
             } else if i.local_ai0 == 3.0 {
@@ -257,7 +257,7 @@ pub fn find_frame_mid2(kind: FindFrameMid2Kind, s: &mut FrameState, i: &FrameInp
                 0
             };
             if i.vy == 0.0 {
-                // `:76413-76420`.
+                // `:77365-77372`.
                 if i.direction == 1 {
                     s.sprite_dir = 1;
                 }
@@ -265,11 +265,11 @@ pub fn find_frame_mid2(kind: FindFrameMid2Kind, s: &mut FrameState, i: &FrameInp
                     s.sprite_dir = -1;
                 }
                 if i.vx == 0.0 {
-                    // `:76421-76426`.
+                    // `:77373-77378`.
                     s.row = bank;
                     s.counter = 0.0;
                 } else {
-                    // `:76427-76444` — the band breaks; the tail
+                    // `:77379-77396` — the band breaks; the tail
                     // zeroes the counter and holds row 2.
                     s.counter += i.vx.abs();
                     if s.counter < 6.0 {
@@ -284,19 +284,19 @@ pub fn find_frame_mid2(kind: FindFrameMid2Kind, s: &mut FrameState, i: &FrameInp
                     }
                 }
             } else {
-                // `:76446-76455` — both sign arms write row 2 + bank.
+                // `:77398-77407` — both sign arms write row 2 + bank.
                 s.counter = 0.0;
                 s.row = 2 + bank;
             }
         }
-        // `case 2 : … : case 169 : …` (`NPC.cs:73994-74059`): the Ice
+        // `case 2 : … : case 169 : …` (`NPC.cs:74942-75008`): the Ice
         // Elemental rides the eye group's plain 8-tick strip over its
         // 4 rows — NO spriteDirection/rotation write (169 is in neither
         // flip list; the second branch's `type == 2` arm is dead), no
         // dust (type 23's), no localAI init (121/660's), num142 = 8
         // (the 6 override is 660's).
         FindFrameMid2Kind::IceElemental => {
-            // `:74044-74058`.
+            // `:74992-75006`.
             s.counter += 1.0;
             if s.counter >= 8.0 {
                 s.row += 1;
@@ -306,14 +306,14 @@ pub fn find_frame_mid2(kind: FindFrameMid2Kind, s: &mut FrameState, i: &FrameInp
                 s.row = 0;
             }
         }
-        // `case 170 : case 171 : case 180` (`NPC.cs:73418-73432`): the
+        // `case 170 : case 171 : case 180` (`NPC.cs:74366-74380`): the
         // pigrons' 14-row fly cycle — spriteDirection = direction
         // UNCONDITIONALLY (no ground gate), the 4-tick counter walks
         // every row and wraps past 13 to 0.
         FindFrameMid2Kind::PigronCorruption
         | FindFrameMid2Kind::PigronHallow
         | FindFrameMid2Kind::PigronCrimson => {
-            // `:73421-73431`.
+            // `:74369-74379`.
             s.sprite_dir = i.direction;
             s.counter += 1.0;
             if s.counter >= 4.0 {
@@ -325,12 +325,12 @@ pub fn find_frame_mid2(kind: FindFrameMid2Kind, s: &mut FrameState, i: &FrameInp
             }
         }
         // `case 29 : case 32 : case 45 : case 172 : …`
-        // (`NPC.cs:77019-77054`): the caster pose machine — row 0
+        // (`NPC.cs:77971-78006`): the caster pose machine — row 0
         // stands, row 1 casts (`ai[1] > 0`), row 2 airborne (the air
         // gate wins over the cast); the grounded flip writes only on
         // direction +/-1. The +3 Skeletron-pose bank is type 32's.
         FindFrameMid2Kind::RuneWizard => {
-            // `:77030-77040`.
+            // `:77982-77992`.
             if i.vy == 0.0 {
                 if i.direction == 1 {
                     s.sprite_dir = 1;
@@ -339,7 +339,7 @@ pub fn find_frame_mid2(kind: FindFrameMid2Kind, s: &mut FrameState, i: &FrameInp
                     s.sprite_dir = -1;
                 }
             }
-            // `:77041-77049`.
+            // `:77993-78001`.
             s.row = 0;
             if i.vy != 0.0 {
                 s.row += 2;
@@ -347,11 +347,11 @@ pub fn find_frame_mid2(kind: FindFrameMid2Kind, s: &mut FrameState, i: &FrameInp
                 s.row += 1;
             }
         }
-        // `case 6 : case 173` (`NPC.cs:76966-76978`): the Crimera rides
+        // `case 6 : case 173` (`NPC.cs:77918-77930`): the Crimera rides
         // the Eater of Souls' plain 8-tick flap over its 2 rows — no
         // direction/rotation write in the C# arm.
         FindFrameMid2Kind::Crimera => {
-            // `:76968-76977`.
+            // `:77920-77929`.
             s.counter += 1.0;
             if s.counter >= 8.0 {
                 s.row += 1;
@@ -361,14 +361,14 @@ pub fn find_frame_mid2(kind: FindFrameMid2Kind, s: &mut FrameState, i: &FrameInp
                 s.row = 0;
             }
         }
-        // `case 43 : case 56 : case 175` (`NPC.cs:74970-74994`): the
+        // `case 43 : case 56 : case 175` (`NPC.cs:75920-75944`): the
         // man-eater group's four-phase chomp — the counter counts
         // 1..23 (six ticks a phase) and the rows run 0/1/2/1 (the
         // downstroke repeats); the `== 23` reset is EXACT (a fractional
         // counter overshoots it and the row HOLDS 1 — the C# quirk kept
         // verbatim).
         FindFrameMid2Kind::AngryTrapper => {
-            // `:74973-74993`.
+            // `:75923-75943`.
             s.counter += 1.0;
             if s.counter < 6.0 {
                 s.row = 0;
@@ -383,11 +383,11 @@ pub fn find_frame_mid2(kind: FindFrameMid2Kind, s: &mut FrameState, i: &FrameInp
                 s.counter = 0.0;
             }
         }
-        // `case 176` (`NPC.cs:74958-74969`): the Moss Hornet's 2-row
+        // `case 176` (`NPC.cs:75908-75919`): the Moss Hornet's 2-row
         // buzz — the >4 counter steps every 5 ticks and the row wraps
         // past 1 to 0 (`frame.Y > num`, NOT the frame-count wrap).
         FindFrameMid2Kind::MossHornet => {
-            // `:74959-74968`.
+            // `:75909-75918`.
             s.counter += 1.0;
             if s.counter > 4.0 {
                 s.row += 1;
@@ -397,18 +397,18 @@ pub fn find_frame_mid2(kind: FindFrameMid2Kind, s: &mut FrameState, i: &FrameInp
                 s.row = 0;
             }
         }
-        // `case 178` (`NPC.cs:68573`, the humanoid town group
-        // `:68634-69655`): the Steampunker's town walk — the grounded
+        // `case 178` (`NPC.cs:69452`, the humanoid town group
+        // `:69422-70571`): the Steampunker's town walk — the grounded
         // flip (only direction +/-1 writes), the idle row 0 snap, the
         // |vx|*2+1 accumulator stepping every >6 over rows
         // 2..count-ExtraFramesCount-1 (178's extra = 9,
         // `NPCID.cs:10464` — the wrap band stops at row 13 of the
         // 23-row sheet), and the airborne row 1 (178 is NOT in the
-        // `:69647` pin list). The town ai[0] pose zones ARE carried
+        // `:70562` pin list). The town ai[0] pose zones ARE carried
         // (humanoid_town_pose_full, B5).
         FindFrameMid2Kind::Steampunker => {
             if i.vy == 0.0 {
-                // `:68649-68656`.
+                // `:69528-69535`.
                 if i.direction == 1 {
                     s.sprite_dir = 1;
                 }
@@ -438,16 +438,16 @@ pub fn find_frame_mid2(kind: FindFrameMid2Kind, s: &mut FrameState, i: &FrameInp
                     s.row = row;
                     s.counter = counter;
                 } else if i.vx == 0.0 {
-                    // `:69515-69519` — 178 is not the 140/489 idle-row-1
+                    // `:70430-70434` — 178 is not the 140/489 idle-row-1
                     // pair, not 638.
                     s.row = 0;
                     s.counter = 0.0;
                 } else {
-                    // `:69550-69554` — num108 = 6 (not town slime /
+                    // `:70438-70458` — num108 = 6 (not town slime /
                     // 632 / 534 / 638 / 656 / 462).
                     s.counter += i.vx.abs() * 2.0;
                     s.counter += 1.0;
-                    // `:69559-69575` — num109 = row 2.
+                    // `:70474-70490` — num109 = row 2.
                     if s.row < 2 {
                         s.row = 2;
                     }
@@ -455,30 +455,30 @@ pub fn find_frame_mid2(kind: FindFrameMid2Kind, s: &mut FrameState, i: &FrameInp
                         s.row += 1;
                         s.counter = 0.0;
                     }
-                    // `:69581-69584` — the wrap at npcFrameCount -
+                    // `:70496-70499` — the wrap at npcFrameCount -
                     // num57 = 23 - 9 = 14.
                     if s.row >= count - 9 {
                         s.row = 2;
                     }
                 }
             } else {
-                // `:69642-69650` — the group's air row 1; 178 is not
+                // `:70557-70561` — the group's air row 1; 178 is not
                 // in the pin list.
                 s.counter = 0.0;
                 s.row = 1;
             }
         }
-        // `case 83 : case 84 : case 179` (`NPC.cs:74622-74641`): the
+        // `case 83 : case 84 : case 179` (`NPC.cs:75570-75589`): the
         // cursed-hammer spin — `ai[0] == 2` (the bonked state) pins
         // row 0 and zeroes the counter; else the 4-tick counter walks
         // the 5-row strip and wraps at the frame count.
         FindFrameMid2Kind::CrimsonAxe => {
             if i.ai[0] == 2.0 {
-                // `:74625-74630`.
+                // `:75573-75578`.
                 s.counter = 0.0;
                 s.row = 0;
             } else {
-                // `:74631-74640`.
+                // `:75579-75588`.
                 s.counter += 1.0;
                 if s.counter >= 4.0 {
                     s.counter = 0.0;
@@ -779,7 +779,7 @@ mod tests {
     }
 
     /// The grounded `direction` flip (`NPC.cs:76573-76580`,
-    /// `:76413-76420`, `:77030-77040`, `:69528-69535`): direction ±1
+    /// `:77365-77372`, `:77982-77992`, `:69528-69535`): direction ±1
     /// writes `sprite_dir` for 166/168/172/178 and direction 0 leaves the
     /// previous value alone.
     #[test]

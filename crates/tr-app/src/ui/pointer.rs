@@ -505,7 +505,7 @@ impl PointerState {
 mod tests {
     use super::*;
 
-    // Expected values hand-derived from `UserInterface.cs:230-255` / `:165-179` /
+    // Expected values hand-derived from `UserInterface.cs:234-259` / `:165-179` /
     // `:41,43` — never from this code. The clock is ms like the C#'s
     // `GameTime.TotalGameTime.TotalMilliseconds`; `now = 1000` is the "now" the C#
     // reads from its `time` argument.
@@ -521,13 +521,13 @@ mod tests {
     #[test]
     fn dw_1_1_press_fires_mouse_down_and_a_release_inside_fires_click() {
         let mut m = PointerState::default();
-        // `HandleClick`'s press arm (`:232-242`): `LastDown = element`,
+        // `HandleClick`'s press arm (`:236-246`): `LastDown = element`,
         // `MouseDownEvent`, `LastTimeDown = now`.
         assert_eq!(
             m.press(1000.0, PointerButton::Left, Some(7)),
             Some(PointerEvent::Down)
         );
-        // The release arm (`:243-253`): the pointer still inside element 7 → click.
+        // The release arm (`:247-256`): the pointer still inside element 7 → click.
         assert_eq!(
             m.release(1050.0, PointerButton::Left, Some(7)),
             Some(PointerEvent::Click)
@@ -567,7 +567,7 @@ mod tests {
     fn dw_1_1_the_same_pair_past_500ms_is_click_then_down() {
         let mut m = PointerState::default();
         click(&mut m, PointerButton::Left, 1000.0, 7);
-        // `time - cache.LastTimeDown < 500.0` (`:236`) — 600 ms past the press.
+        // `time - cache.LastTimeDown < 500.0` (`:240`) — 600 ms past the press.
         assert_eq!(
             m.press(1600.0, PointerButton::Left, Some(7)),
             Some(PointerEvent::Down)
@@ -579,7 +579,7 @@ mod tests {
         let mut m = PointerState::default();
         click(&mut m, PointerButton::Left, 1000.0, 7);
         // A press on a different element inside the window: `LastClicked != element`
-        // (`:236`) → a plain MouseDown, and no double-click.
+        // (`:240`) → a plain MouseDown, and no double-click.
         assert_eq!(
             m.press(1200.0, PointerButton::Left, Some(9)),
             Some(PointerEvent::Down)
@@ -594,7 +594,7 @@ mod tests {
             Some(PointerEvent::Down)
         );
         // The pointer moved to element 9 before the release: `ContainsPoint` is
-        // false (`:246`) → `MouseUpEvent` only, `LastDown = null`.
+        // false (`:250`) → `MouseUpEvent` only, `LastDown = null`.
         assert_eq!(
             m.release(1050.0, PointerButton::Left, Some(9)),
             Some(PointerEvent::Up)
@@ -613,7 +613,7 @@ mod tests {
         m.reset_on_state_change([false, false]);
         assert!(m.clicks_disabled());
         // `HandleClick` is not called at all while `_clickDisabledTimeRemaining > 0`
-        // (`:214-218`) — the caller must gate on `clicks_disabled()`.
+        // (`:218-222`) — the caller must gate on `clicks_disabled()`.
         // After the countdown the press passes again.
         m.tick(200.0);
         assert!(!m.clicks_disabled());
@@ -651,7 +651,7 @@ mod tests {
         // `WasDown = true` and `ClearPointers` drops `LastDown`.
         m.reset_on_state_change([true, false]);
         // The very next observation is a *release* (`HandleClick`'s else-if,
-        // `:243`) whose `LastDown == null` → nothing fires, and `WasDown` goes
+        // `:247`) whose `LastDown == null` → nothing fires, and `WasDown` goes
         // false, so the following real press is a fresh edge.
         assert_eq!(m.release(1000.0, PointerButton::Left, None), None);
         assert_eq!(
@@ -666,7 +666,7 @@ mod tests {
         m.reset_on_state_change([false, false]);
         m.tick(150.0);
         assert!(m.clicks_disabled());
-        // `Math.Max(0.0, remaining - elapsed)` (`:203`) — never negative.
+        // `Math.Max(0.0, remaining - elapsed)` (`:207`) — never negative.
         m.tick(150.0);
         assert!(!m.clicks_disabled());
         m.tick(1000.0);
@@ -676,7 +676,7 @@ mod tests {
     #[test]
     fn a_press_with_no_element_under_the_pointer_fires_nothing() {
         let mut m = PointerState::default();
-        // `isDown && !cache.WasDown && mouseElement != null` (`:232`) — the C#'
+        // `isDown && !cache.WasDown && mouseElement != null` (`:236`) — the C#'
         // `GetElementAt` miss. `WasDown` is still synced so the release stays an
         // edge-less no-op.
         assert_eq!(m.press(1000.0, PointerButton::Left, None), None);
@@ -701,7 +701,7 @@ mod tests {
     fn the_double_click_window_boundary_is_exclusive() {
         let mut m = PointerState::default();
         click(&mut m, PointerButton::Left, 1000.0, 2);
-        // Exactly 500 ms is *not* inside the window (`< 500.0`, `:236`).
+        // Exactly 500 ms is *not* inside the window (`< 500.0`, `:240`).
         assert_eq!(
             m.press(1500.0, PointerButton::Left, Some(2)),
             Some(PointerEvent::Down)
@@ -715,23 +715,26 @@ mod tests {
         );
     }
 
-    /// S1-H-4: `Update`'s scroll arm (`UserInterface.cs:219-223`) — the
+    /// S1-H-4: `Update`'s scroll arm (`UserInterface.cs:223-227`) — the
     /// accumulated `PlayerInput.ScrollWheelDeltaForUI` is dispatched to the
     /// element under the pointer and consumed **once**.
     #[test]
     fn dw_1_4_the_scroll_wheel_fires_once_on_the_element_under_the_pointer() {
         let mut m = PointerState::default();
-        // Two notches in one frame `+=` into `ScrollWheelDeltaForUI`.
+        // Two notches in one input update: C# sums them in the raw
+        // `ScrollWheelValue` (`+=` at `PlayerInput.cs:1419`) and then assigns
+        // `ScrollWheelDeltaForUI = ScrollWheelDelta` once (`:902-903`); the
+        // port's `queue_scroll` is that raw sum.
         m.queue_scroll(1);
         m.queue_scroll(2);
-        // `uIElement?.ScrollWheel(new UIScrollWheelEvent(..., delta))` (`:221`)
+        // `uIElement?.ScrollWheel(new UIScrollWheelEvent(..., delta))` (`:225`)
         // with the summed delta.
         assert_eq!(
             m.scroll_wheel(Some(7)),
             Some(PointerEvent::ScrollWheel { delta: 3 })
         );
-        // `PlayerInput.ScrollWheelDeltaForUI = 0` (`:222`) — the next read in
-        // the same frame fires nothing (the `!= 0` guard at `:219`).
+        // `PlayerInput.ScrollWheelDeltaForUI = 0` (`:226`) — the next read in
+        // the same frame fires nothing (the `!= 0` guard at `:223`).
         assert_eq!(m.scroll_wheel(Some(7)), None);
     }
 
@@ -739,7 +742,7 @@ mod tests {
     fn dw_1_4_a_scroll_with_no_element_still_consumes_the_delta() {
         let mut m = PointerState::default();
         m.queue_scroll(-1);
-        // `uIElement?.` (`:221`): a `GetElementAt` miss raises nothing...
+        // `uIElement?.` (`:225`): a `GetElementAt` miss raises nothing...
         assert_eq!(m.scroll_wheel(None), None);
         // ... but the trailing `= 0` still ran: no stale delta leaks into the
         // next read.
@@ -749,14 +752,14 @@ mod tests {
     #[test]
     fn dw_1_4_a_zero_delta_fires_nothing() {
         let mut m = PointerState::default();
-        // The `!= 0` guard (`:219`) skips the whole arm for a zero wheel.
+        // The `!= 0` guard (`:223`) skips the whole arm for a zero wheel.
         assert_eq!(m.scroll_wheel(Some(7)), None);
         m.queue_scroll(0);
         assert_eq!(m.scroll_wheel(Some(7)), None);
     }
 
     /// The release's click test is `lastDown.ContainsPoint(MousePosition)`
-    /// (`UserInterface.cs:246`) — against the **pressed element's** rect, not
+    /// (`UserInterface.cs:250`) — against the **pressed element's** rect, not
     /// the live hit table. An overlay can be on top at release and the C#
     /// still clicks the original element.
     #[test]
@@ -792,7 +795,7 @@ mod tests {
     }
 
     /// The C#'s `lastDown` is a live `UIElement`, so `ContainsPoint`
-    /// (`UserInterface.cs:246`) reads its **current** `_dimensions`: the live
+    /// (`UserInterface.cs:250`) reads its **current** `_dimensions`: the live
     /// rect resolved at release wins over the press-time capture.
     #[test]
     fn w5_release_uses_the_live_rect_when_the_caller_supplies_one() {
@@ -837,7 +840,7 @@ mod tests {
     }
 
     /// The C# keeps the target on its caches (`LastDown`/`LastClicked`,
-    /// `UserInterface.cs:19-21`); the port's event is id-less, so the caller
+    /// `UserInterface.cs:21-23`); the port's event is id-less, so the caller
     /// resolves it from these read accessors.
     #[test]
     fn w5_the_pressed_and_clicked_ids_are_readable() {
@@ -861,7 +864,7 @@ mod tests {
     }
 
     /// The C# second press raises `MouseDown` **and** `DoubleClick`
-    /// (`UserInterface.cs:234-240`); the single-event port exposes the paired
+    /// (`UserInterface.cs:236-242`); the single-event port exposes the paired
     /// `Down` through `last_press_also_down`.
     #[test]
     fn w5_a_double_press_also_reports_the_down_event() {

@@ -1,14 +1,14 @@
 //! The aiStyle-114 family — the Dragonflies
-//! (`NPC.AI_114_Dragonflies`, `NPC.cs:47716-47886`, dispatched at
-//! `:41076-41079`). W4-d33, research/25 row 114, CODE-ONLY MODE (no
+//! (`NPC.AI_114_Dragonflies`, `NPC.cs:48295-48466`, dispatched at
+//! `:41541-41544`). W4-d33, research/25 row 114, CODE-ONLY MODE (no
 //! compiler invoked; the witness tests below are written, not run).
 //!
 //! ## Census
 //!
 //! The family has SEVEN vanilla members: the Black/Blue/Green/Orange/
 //! Red/Yellow/Gold Dragonflies 595-601 (`ID/NPCID.cs:11867-11879`; the
-//! shared `SetDefaults` row `NPC.cs:16720-16738`). The census of
-//! `this.aiStyle = 114;` returns exactly that one row (`:16725`) — no
+//! shared `SetDefaults` row `NPC.cs:16760-16779`). The census of
+//! `this.aiStyle = 114;` returns exactly that one row (`:16765`) — no
 //! projectile-space user. WIRED by W4-d33 (all seven kinds 595-601 +
 //! the axis' 114 arm):
 //! `Npc::ai_114_dragonfly` feeds the session player + the sim-stamped
@@ -21,32 +21,32 @@
 //! a perch anchor (`ai[2]`, `ai[3]`), fleeing nearby threats and
 //! re-perching on cattails or the ground below.
 //!
-//! The first tick (`:47718-47728`, non-client): the centre anchor
+//! The first tick (`:48297-48307`, non-client): the centre anchor
 //! latch; the launch `(NextVector2Circular(5,3) +
 //! NextVector2CircularEdge(5,3)) * 0.4` (3 NextFloat: the circular's
 //! angle + radius, the edge's angle); `ai[1] = 0`, `ai[0] = 1`.
 //!
-//! State 0 (`:47731-47752`): the ×0.94 damp; the non-client
+//! State 0 (`:48310-48331`): the ×0.94 damp; the non-client
 //! `++ai[1] >= 60 + Next(60)` re-dart — beyond 96 px from the anchor
 //! `DirectionTo ×3`; beyond 16 px `DirectionTo ×1 +
 //! NextVector2Circular(1, 0.5)`; else the fresh launch; `ai[1] = 0`,
 //! `ai[0] = 1`, netUpdate.
 //!
-//! State 1 (`:47753-47799`): the dart timer (4 ticks, 200 when beyond
+//! State 1 (`:48332-48379`): the dart timer (4 ticks, 200 when beyond
 //! 112 px) flips back to 0; the 3-row centre-column probe (solid OR
 //! liquid) damps a falling vy ×0.9 then lifts -0.2 PER HIT ROW; a
 //! rising vy with no solid in the 30-row column damps ×0.9.
 //!
-//! The tail (`:47801-47814`): the vx-sign facing; the wet -3 snap; the
+//! The tail (`:48381-48393`): the vx-sign facing; the wet -3 snap; the
 //! `localAI[1]` 15-tick threat-scan cooldown (decrement + RETURN).
 //!
-//! The threat scan (`:47815-47851`): every active hostile NPC
+//! The threat scan (`:48394-48431`): every active hostile NPC
 //! (`damage > 0 && !friendly`) within Hitbox.Distance 100 and every
 //! active player within 150 adds a `DirectionFrom(their centre)`; the
 //! mean ×2 kicks the velocity (the SafeNormalize ×16 cap), re-anchors
 //! at `Center + kick*10`, `ai[1] = -10`, `ai[0] = 1`, netUpdate.
 //!
-//! The re-perch (`:47852-47885`, no threats, non-client, within 16 px
+//! The re-perch (`:48432-48465`, no threats, non-client, within 16 px
 //! of the anchor): the anchor tile's type — 519 (the cattail) rolls
 //! `Next(30)`, else `Next(4)`; a passing roll runs FindCattailTop (the
 //! ±30/±20 reservoir scan with the growing `Next(num)` reservoir pick,
@@ -64,7 +64,7 @@
 //!
 //! ## FindFrame cases 595-601
 //!
-//! `NPC.cs:72722-72738`: `spriteDirection = direction`; the counter
+//! `NPC.cs:73668-73684`: `spriteDirection = direction`; the counter
 //! wraps at `frameCount * 3` (12), the row is `(int)counter / 3` over
 //! the 4-row sheet (`Main.npcFrameCount[595..601] = 4`).
 //! [`dragonfly_find_frame`] ports the counter pair.
@@ -77,7 +77,7 @@ use glam::Vec2;
 use tr_core::tiledata::TILE_SOLID;
 use tr_core::{UnifiedRandom, World};
 
-/// The shared type-595..601 `SetDefaults` row (`NPC.cs:16720-16738`),
+/// The shared type-595..601 `SetDefaults` row (`NPC.cs:16760-16779`),
 /// verbatim. `timeLeft *= 3` is the spawn-time write (the wiring's).
 pub struct DragonflyDefaults {
     pub width: i32,
@@ -98,7 +98,7 @@ pub struct DragonflyDefaults {
     pub gold_rarity: i32,
 }
 
-/// `NPC.cs:16720-16738` — `else if (this.type >= 595 && <= 601)`.
+/// `NPC.cs:16760-16779` — `else if (this.type >= 595 && <= 601)`.
 pub const DRAGONFLY: DragonflyDefaults = DragonflyDefaults {
     width: 10,
     height: 10,
@@ -114,11 +114,11 @@ pub const DRAGONFLY: DragonflyDefaults = DragonflyDefaults {
     gold_rarity: 3,
 };
 
-/// `Main.npcFrameCount[595..=601]` = 4 (`Main.cs:67143`, the 590-599
-/// row + the 600-609 row).
+/// `Main.npcFrameCount[595..=601]` = 4 (`Main.cs:2047` the array, the
+/// 590-599 row at `:2108` + the 600-609 row at `:2109`).
 pub const DRAGONFLY_FRAME_COUNT: u32 = 4;
 
-/// One `Main.npc[k]` slot as the threat scan sees it (`:47820`).
+/// One `Main.npc[k]` slot as the threat scan sees it (`:48400`).
 #[derive(Clone, Copy, Debug)]
 pub struct DragonflyNeighbor {
     pub active: bool,
@@ -133,7 +133,7 @@ pub struct DragonflyNeighbor {
     pub height: i32,
 }
 
-/// One `Main.player[l]` slot as the threat scan sees it (`:47829`).
+/// One `Main.player[l]` slot as the threat scan sees it (`:48408`).
 #[derive(Clone, Copy, Debug)]
 pub struct DragonflyPlayer {
     pub active: bool,
@@ -155,7 +155,7 @@ pub struct Style114Env<'a> {
     /// `Main.netMode`.
     pub net_mode: i32,
     /// `Main.worldSurface` in TILES — the ground search's floor
-    /// (`:47878`, the DOUBLE compare).
+    /// (`:48458`, the DOUBLE compare).
     pub world_surface: f64,
 }
 
@@ -170,13 +170,13 @@ fn length(v: Vec2) -> f32 {
     ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32
 }
 
-/// `Utils.NextVector2Unit` (`Utils.cs:1261-1264`) — ONE NextFloat.
+/// `Utils.NextVector2Unit` (`Utils.cs:1288-1291`) — ONE NextFloat.
 fn next_vector2_unit(rng: &mut UnifiedRandom) -> Vec2 {
     let angle = std::f32::consts::PI * 2.0 * rng.next_float();
     Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32)
 }
 
-/// `Utils.NextVector2Circular` (`Utils.cs:1266-1269`) — the unit draw
+/// `Utils.NextVector2Circular` (`Utils.cs:1293-1296`) — the unit draw
 /// THEN a second NextFloat radius scale.
 fn next_vector2_circular(rng: &mut UnifiedRandom, half_w: f32, half_h: f32) -> Vec2 {
     let unit = next_vector2_unit(rng);
@@ -184,20 +184,20 @@ fn next_vector2_circular(rng: &mut UnifiedRandom, half_w: f32, half_h: f32) -> V
     Vec2::new(unit.x * half_w * r, unit.y * half_h * r)
 }
 
-/// `Utils.NextVector2CircularEdge` (`Utils.cs:1271-1274`) — ONE
+/// `Utils.NextVector2CircularEdge` (`Utils.cs:1298-1301`) — ONE
 /// NextFloat, no radius scale.
 fn next_vector2_circular_edge(rng: &mut UnifiedRandom, half_w: f32, half_h: f32) -> Vec2 {
     let unit = next_vector2_unit(rng);
     Vec2::new(unit.x * half_w, unit.y * half_h)
 }
 
-/// The launch velocity (`:47724` / `:47746`): `(Circular(5,3) +
+/// The launch velocity (`:48303` / `:48325`): `(Circular(5,3) +
 /// CircularEdge(5,3)) * 0.4` — 3 NextFloat in order.
 fn launch_velocity(rng: &mut UnifiedRandom) -> Vec2 {
     (next_vector2_circular(rng, 5.0, 3.0) + next_vector2_circular_edge(rng, 5.0, 3.0)) * 0.4
 }
 
-/// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70111-70132`): the
+/// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70872-70893`): the
 /// strict test; null = solid, out-of-bounds = false (the catch).
 fn solid_tile_ij(world: &World, x: i32, y: i32) -> bool {
     if x < 0 || x >= world.width || y < 0 || y >= world.height {
@@ -214,7 +214,7 @@ fn solid_tile_ij(world: &World, x: i32, y: i32) -> bool {
         && t.slope() == 0
 }
 
-/// `NPC.FindCattailTop` (`NPC.cs:80180-80207`): the ±30/±20 scan for
+/// `NPC.FindCattailTop` (`NPC.cs:81155-81182`): the ±30/±20 scan for
 /// the active 519 tiles with `frameX >= 180`, the growing `Next(num)`
 /// reservoir pick (num starts 1, increments per accept). The
 /// `InWorld(x, y, 31)` gate refuses the border. Returns the picked
@@ -247,14 +247,14 @@ fn find_cattail_top(
     }
 }
 
-/// One fixed step of the aiStyle-114 arm (`NPC.cs:47716-47886`), in C#
+/// One fixed step of the aiStyle-114 arm (`NPC.cs:48295-48466`), in C#
 /// order. The caller owns the movement integration (the row's
 /// `noGravity` is true). The arm returns `()` — every side effect is
 /// NPC state (no shots, no sounds, no dust).
 pub fn style114_step(npc: &mut Npc, env: &mut Style114Env<'_>) {
     let (w, h) = npc.size();
     let center = Vec2::new(npc.x + w / 2.0, npc.y + h / 2.0);
-    // `:47718-47728` — the first tick.
+    // `:48297-48307` — the first tick.
     if npc.local_ai[0] == 0.0 && env.net_mode != 1 {
         npc.local_ai[0] = 1.0;
         npc.ai[2] = center.x;
@@ -269,10 +269,10 @@ pub fn style114_step(npc: &mut Npc, env: &mut Style114Env<'_>) {
     let anchor = Vec2::new(npc.ai[2], npc.ai[3]);
     match npc.ai[0] as i32 {
         0 => {
-            // `:47731-47752` — the rest.
+            // `:48310-48331` — the rest.
             npc.vx *= 0.94;
             npc.vy *= 0.94;
-            // `:47733` — the `&&` short-circuits, so a client runs neither
+            // `:48312` — the `&&` short-circuits, so a client runs neither
             // `++this.ai[1]` nor `Next(60)`: the rest timer stays frozen.
             if env.net_mode != 1 && {
                 npc.ai[1] += 1.0; // `++this.ai[1]`
@@ -301,7 +301,7 @@ pub fn style114_step(npc: &mut Npc, env: &mut Style114Env<'_>) {
             }
         }
         1 => {
-            // `:47753-47799` — the dart.
+            // `:48332-48379` — the dart.
             let mut ticks = 4; // num
             if distance(center, anchor) > 112.0 {
                 ticks = 200;
@@ -314,11 +314,16 @@ pub fn style114_step(npc: &mut Npc, env: &mut Style114Env<'_>) {
             }
             let col = center.x as i32 / 16; // num2 — cast BEFORE /16
             let row = center.y as i32 / 16; // num3
-                                            // `:47769-47779` — the 3-row probe (solid OR liquid).
+                                            // `:48348-48358` — the 3-row probe (solid OR liquid).
             for i in row..row + 3 {
-                let blocked = env.world.tile(col, i).is_some_and(|t| {
-                    (t.active() && !t.inactive() && TILE_SOLID.has(t.kind)) || t.liquid > 0
-                });
+                // C# indexes `Main.tile[num2, i]` UNGUARDED (the `!= null`
+                // only follows the read): an out-of-bounds col/row throws
+                // `IndexOutOfRangeException` and aborts the tick. Mirror it
+                // with an early return (as the anchor-tile read does).
+                let Some(t) = env.world.tile(col, i) else {
+                    return;
+                };
+                let blocked = (t.active() && !t.inactive() && TILE_SOLID.has(t.kind)) || t.liquid > 0;
                 if blocked {
                     if npc.vy > 0.0 {
                         npc.vy *= 0.9;
@@ -326,14 +331,15 @@ pub fn style114_step(npc: &mut Npc, env: &mut Style114Env<'_>) {
                     npc.vy -= 0.2;
                 }
             }
-            // `:47780-47797` — the rising ceiling damp.
+            // `:48360-48377` — the rising ceiling damp.
             if npc.vy < 0.0 {
                 let mut ceiling = false; // flag
                 for j in row..row + 30 {
-                    let solid = env
-                        .world
-                        .tile(col, j)
-                        .is_some_and(|t| t.active() && !t.inactive() && TILE_SOLID.has(t.kind));
+                    // Same unguarded `Main.tile[num2, j]` read as the probe.
+                    let Some(t) = env.world.tile(col, j) else {
+                        return;
+                    };
+                    let solid = t.active() && !t.inactive() && TILE_SOLID.has(t.kind);
                     if solid {
                         ceiling = true;
                         break;
@@ -346,21 +352,21 @@ pub fn style114_step(npc: &mut Npc, env: &mut Style114Env<'_>) {
         }
         _ => {}
     }
-    // `:47801-47804` — the vx-sign facing.
+    // `:48381-48384` — the vx-sign facing.
     if npc.vx != 0.0 {
         npc.facing = if npc.vx > 0.0 { 1 } else { -1 };
     }
-    // `:47805-47808` — the wet snap.
+    // `:48385-48388` — the wet snap.
     if npc.wet {
         npc.vy = -3.0;
     }
-    // `:47809-47814` — the threat-scan cooldown.
+    // `:48389-48393` — the threat-scan cooldown.
     if npc.local_ai[1] > 0.0 {
         npc.local_ai[1] -= 1.0;
         return;
     }
     npc.local_ai[1] = 15.0;
-    // `:47815-47834` — the threat scan.
+    // `:48395-48414` — the threat scan.
     let mut count = 0.0f32; // num6
     let mut flee = Vec2::ZERO;
     for n in env.neighbors {
@@ -394,7 +400,7 @@ pub fn style114_step(npc: &mut Npc, env: &mut Style114Env<'_>) {
         }
     }
     if count > 0.0 {
-        // `:47835-47851` — the flee kick.
+        // `:48415-48431` — the flee kick.
         flee /= count;
         flee *= 2.0; // num7
         npc.vx += flee.x;
@@ -412,11 +418,13 @@ pub fn style114_step(npc: &mut Npc, env: &mut Style114Env<'_>) {
         npc.ai[3] = new_anchor.y;
         npc.net_update = true;
     } else {
-        // `:47852-47885` — the re-perch.
-        if env.net_mode == 1 || length(anchor - center) >= 16.0 {
+        // `:48432-48465` — the re-perch.
+        // C# negates `< 16f`: `!(NaN < 16f)` is true (returns), while
+        // `NaN >= 16.0` would be false and fall through on a NaN anchor.
+        if env.net_mode == 1 || !(length(anchor - center) < 16.0) {
             return;
         }
-        // `:47858-47862` — the anchor tile's roll. The C# reads the
+        // `:48438-48443` — the anchor tile's roll. The C# reads the
         // tile UNGUARDED — a null or out-of-bounds tile throws
         // (`NullReferenceException` / `IndexOutOfRangeException`) and
         // aborts the tick before `Main.rand.Next`; mirror that interruption
@@ -429,7 +437,7 @@ pub fn style114_step(npc: &mut Npc, env: &mut Style114Env<'_>) {
         if env.rng.next_max(max_value) != 0 {
             return;
         }
-        // `:47867-47875` — the cattail search (the dead cattailX/Y
+        // `:48447-48455` — the cattail search (the dead cattailX/Y
         // pre-init from ai[2] twice is the C#'s own residue — the out
         // params overwrite both).
         if let Some((cx, cy)) = find_cattail_top(
@@ -443,7 +451,7 @@ pub fn style114_step(npc: &mut Npc, env: &mut Style114Env<'_>) {
             npc.net_update = true;
             return;
         }
-        // `:47876-47884` — the ground search.
+        // `:48456-48464` — the ground search.
         let col = (center.x / 16.0) as i32; // num8 — the f32 divide
         let mut m = (center.y / 16.0) as i32;
         while !solid_tile_ij(env.world, col, m) && (m as f64) < env.world_surface {
@@ -456,7 +464,7 @@ pub fn style114_step(npc: &mut Npc, env: &mut Style114Env<'_>) {
     }
 }
 
-/// `NPC.FindFrame` cases 595-601 (`NPC.cs:72722-72738`) — the counter
+/// `NPC.FindFrame` cases 595-601 (`NPC.cs:73668-73684`) — the counter
 /// pair (the style73 convention): the wrap at `frameCount * 3`, the
 /// row `(int)counter / 3`. The `spriteDirection = direction` write is
 /// the caller's.
@@ -495,7 +503,7 @@ mod tests {
         World::new("t".into(), 400, 300)
     }
 
-    /// `NPC.cs:16720-16738` — the shared row, field by field.
+    /// `NPC.cs:16760-16779` — the shared row, field by field.
     #[test]
     fn w4_d33_s114_the_defaults_row() {
         let d = &DRAGONFLY;
@@ -511,7 +519,7 @@ mod tests {
         assert_eq!(DRAGONFLY_FRAME_COUNT, 4);
     }
 
-    /// `:47718-47728` — the first tick: the centre latch, the 3-draw
+    /// `:48297-48307` — the first tick: the centre latch, the 3-draw
     /// launch (circular angle+radius, edge angle), ai[0]=1.
     #[test]
     fn w4_d33_s114_the_first_tick_launch() {
@@ -554,7 +562,7 @@ mod tests {
         assert_eq!(n.vy, want_vy);
     }
 
-    /// `:47731-47751` — the rest: the 0.94 damp, the 60+Next(60)
+    /// `:48310-48331` — the rest: the 0.94 damp, the 60+Next(60)
     /// re-dart, the >96 DirectionTo×3 / >16 ×1+jitter / else launch.
     #[test]
     fn w4_d33_s114_the_rest_redart() {
@@ -582,7 +590,7 @@ mod tests {
         let len = (n.vx * n.vx + n.vy * n.vy).sqrt();
         assert!((len - 3.0).abs() < 1e-4, "the ×3 re-dart, len {len}");
         assert!(n.vx > 0.0, "toward the right anchor");
-        // The client never re-darts (the `&&` at `:47733` short-circuits, so
+        // The client never re-darts (the `&&` at `:48312` short-circuits, so
         // `++this.ai[1]` does NOT run on netMode == 1: the counter freezes).
         let mut n = fly(100.0, 100.0);
         n.ai[0] = 0.0;
@@ -600,7 +608,7 @@ mod tests {
         assert_eq!(n.ai[1], 119.0);
     }
 
-    /// `:47753-47765` — the dart timer: 4 ticks near the anchor, 200
+    /// `:48332-48345` — the dart timer: 4 ticks near the anchor, 200
     /// beyond 112.
     #[test]
     fn w4_d33_s114_the_dart_timer() {
@@ -634,7 +642,7 @@ mod tests {
         assert_eq!(n.ai[1], 4.0);
     }
 
-    /// `:47815-47851` — the threat scan: the near player kicks the
+    /// `:48394-48431` — the threat scan: the near player kicks the
     /// velocity away, re-anchors at Center+kick*10, ai[1]=-10.
     #[test]
     fn w4_d33_s114_the_threat_flee() {
@@ -667,7 +675,7 @@ mod tests {
         assert_eq!(n.local_ai[1], 15.0, "the cooldown re-arms");
     }
 
-    /// `:47852-47885` — the re-perch: the non-519 anchor rolls Next(4);
+    /// `:48432-48465` — the re-perch: the non-519 anchor rolls Next(4);
     /// a passing roll with no cattail runs the ground search (the
     /// SolidTile floor minus Next(3,6)).
     #[test]
@@ -714,7 +722,7 @@ mod tests {
         }
     }
 
-    /// `:47858-47862` — the anchor tile read is unguarded in the C#: a
+    /// `:48438-48443` — the anchor tile read is unguarded in the C#: a
     /// null or out-of-bounds tile throws and aborts the tick before
     /// `Main.rand.Next`. The port returns early on `None` instead of
     /// rolling with type 0 (AUDIT 09/a09-050).
@@ -741,7 +749,7 @@ mod tests {
         assert!(!n.net_update, "no re-anchor");
     }
 
-    /// `NPC.cs:80180-80207` — FindCattailTop's reservoir: two cattail
+    /// `NPC.cs:81155-81182` — FindCattailTop's reservoir: two cattail
     /// tops, the growing Next(num) picks; the border refusal.
     #[test]
     fn w4_d33_s114_the_cattail_reservoir() {
@@ -771,7 +779,7 @@ mod tests {
         assert_eq!(rng.peek(), oracle.peek());
     }
 
-    /// `NPC.cs:72722-72738` — the 12-wrap counter, row = counter/3.
+    /// `NPC.cs:73668-73684` — the 12-wrap counter, row = counter/3.
     #[test]
     fn w4_d33_s114_the_find_frame_rows() {
         assert_eq!(dragonfly_find_frame(0, 0.0), (0, 1.0));
@@ -814,5 +822,56 @@ mod tests {
             assert_eq!(a.vx.to_bits(), b.vx.to_bits(), "vx @{tick}");
             assert_eq!(a.ai[0].to_bits(), b.ai[0].to_bits(), "state @{tick}");
         }
+    }
+
+    /// `NPC.cs:48434` — C# returns on `!(len < 16f)`, so a NaN anchor
+    /// (reachable via `DirectionFrom` of a zero vector) returns before
+    /// the anchor-tile read and consumes no roll.
+    #[test]
+    fn w4_d33_s114_nan_anchor_returns_before_the_roll() {
+        let w = air();
+        let mut rng = UnifiedRandom::new(114);
+        let before = rng.peek();
+        let mut n = fly(100.0, 100.0);
+        n.local_ai[1] = 0.0;
+        n.ai[2] = f32::NAN;
+        n.ai[3] = f32::NAN;
+        let mut env = Style114Env {
+            world: &w,
+            rng: &mut rng,
+            neighbors: &[],
+            players: &[],
+            net_mode: 0,
+            world_surface: 200.0,
+        };
+        style114_step(&mut n, &mut env);
+        assert_eq!(env.rng.peek(), before, "no roll on a NaN anchor");
+        assert!(n.ai[2].is_nan() && n.ai[3].is_nan(), "the anchor is unchanged");
+        assert!(!n.net_update, "no re-anchor");
+    }
+
+    /// `NPC.cs:48351` — `Main.tile[num2, i]` is indexed unguarded: an
+    /// out-of-bounds col/row throws and aborts the tick, so the tail
+    /// (facing write, cooldown decrement) never runs.
+    #[test]
+    fn w4_d33_s114_oob_probe_aborts_the_tick() {
+        let w = air();
+        let mut rng = UnifiedRandom::new(114);
+        // Centre x 6401 -> col 400, outside the 400-wide world.
+        let mut n = fly(6396.0, 100.0);
+        n.ai[1] = 0.0;
+        n.vx = -5.0;
+        n.facing = 1;
+        let mut env = Style114Env {
+            world: &w,
+            rng: &mut rng,
+            neighbors: &[],
+            players: &[],
+            net_mode: 0,
+            world_surface: 200.0,
+        };
+        style114_step(&mut n, &mut env);
+        assert_eq!(n.local_ai[1], 5.0, "the tick aborted at the probe");
+        assert_eq!(n.facing, 1, "the facing write never ran");
     }
 }

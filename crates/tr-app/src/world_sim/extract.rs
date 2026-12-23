@@ -171,11 +171,11 @@ pub(crate) fn use_extractinator(app: &mut App, tx: i32, ty: i32, world_pos: Vec2
     // here double-emitted and drew the pitch twice (B1/F1) — the
     // `UpdatePlayers` stream and the audible cue must match the C#.
     // The held stack decrements one per action (the C#'s generic consumable
-    // path, `Player.cs:43691-43736`): the silt/slush/fossil inputs are consumable in
-    // vanilla and the port's `itemdata` carries that flag for all of them but
-    // the fossil pair (3347/3348 — the 1.4.4-era thrower data, a documented
-    // port bug); the arm's own decrement makes the behaviour right regardless,
-    // exactly like the C# never checking weapon-ness here.
+    // path, `Player.cs:43691-43736`): the silt/slush/fossil inputs are
+    // consumable in vanilla, and the port's `itemdata` matches it for all of
+    // them including the fossil pair (3347/3348: `Item.cs:25788-25805`,
+    // `itemdata.rs` 3347 consumable/createTile 404, 3348 consumable/createWall 311);
+    // the arm's own decrement matches the C#, which never checks weapon-ness here.
     let slot = &mut app.inventory[app.selected];
     slot.count = slot.count.saturating_sub(1);
     let emptied = slot.count == 0;
@@ -433,9 +433,9 @@ mod tests {
     }
 
     #[test]
-    fn fossil_extracts_despite_the_thrower_item_data_bug() {
-        // The port's itemdata has 3347 as a melee thrower (1.4.4-era data);
-        // the arm's own decrement keeps the extraction correct anyway.
+    fn fossil_extraction_consumes_one_and_empties_the_slot() {
+        // Fossil (3347) is a consumable extractinator input (`Item.cs:25788-25796`);
+        // each extraction consumes one and the last unit turns the slot to air.
         let (mut app, tx, ty) = extract_world(219);
         let pos = Vec2::new(tx as f32 * TILE_PX, ty as f32 * TILE_PX);
         app.inventory[app.selected].kind = 3347;

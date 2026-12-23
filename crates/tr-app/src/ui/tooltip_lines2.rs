@@ -46,7 +46,7 @@ pub struct TooltipWorld {
     /// read at `:55989` (`player_file.rs:228 downed_dd2_any_difficulty`).
     /// `Main.cs:21405` reads the PLAYER flag, not the world getter.
     /// F379/c2603/c1753: the fill sites (`app/frame/draw.rs`, `clicks.rs`)
-    /// pass `Player::downed_dd2_any_difficulty`. WITNESS: ui/mod.rs test below.
+    /// pass `Player::downed_dd2_any_difficulty`.
     pub downed_dd2_any: bool,
     /// `Main.tenthAnniversaryWorld` (`:21378`).
     pub tenth_anniversary: bool,
@@ -84,7 +84,7 @@ impl TooltipWorld {
     };
 }
 
-/// The context-free read IS the `Main.Initialize` stock — `masterColor = 1f`
+/// The context-free read IS the field-initialiser stock — `masterColor = 1f`
 /// (`Main.cs:1334`), `DiscoR = 255` / `DiscoG = 0` / `DiscoB = 0`
 /// (`Main.cs:1042-1046`). A derived zero default would hand `..Default::default()`
 /// callers `master_color 0.0` / `disco [0, 0, 0]`, i.e. the master name black
@@ -218,7 +218,7 @@ pub fn append_second_half(
     player: Option<&crate::player::Player>,
     // W4-f28 — the Journey research rows' inputs (`Main.cs:21736`): the
     // character's difficulty (3 = Journey) and the session sacrifice
-    // tracker (the c24 App field; `None` until that port lands).
+    // tracker (`TooltipContext.research`, the App's live `research` field).
     difficulty: u8,
     research: Option<&crate::research::ResearchTracker>,
     lines: &mut Vec<(String, [f32; 4])>,
@@ -236,14 +236,14 @@ pub fn append_second_half(
     if matches!(d.tile, Some(21) | Some(467)) {
         lines.push((crate::lang::common_item_tooltip("Container"), white));
     }
-    // `:20952-20956` — the pressure-plate / weighted-plate WireTrigger row.
+    // `:21357-21361` — the pressure-plate / weighted-plate WireTrigger row.
     if matches!(d.tile, Some(441) | Some(468)) {
         lines.push((crate::lang::common_item_tooltip("WireTrigger"), white));
     }
-    // `:20957-20972` — the per-item tooltip text with the cursed-by-Plantera
+    // `:21362-21377` — the per-item tooltip text with the cursed-by-Plantera
     // swap on line 0 (while Plantera stands, the first ToolTip line is
     // REPLACED by tip[59]). `Item.ToolTip` is `Lang.GetTooltip(type)`
-    // (`Item.RebuildTooltip`, `Item.cs:1203-1209`, `Lang.cs:193-196`).
+    // (`Item.RebuildTooltip`, `Item.cs:1198-1204`, `Lang.cs:193-196`).
     if let Some(text) = crate::lang::item_tooltip_text(kind) {
         for (i, line) in text.split('\n').enumerate() {
             if i == 0
@@ -256,18 +256,18 @@ pub fn append_second_half(
             }
         }
     }
-    // `:20973-20977` — the anniversary Wizard Hat row.
+    // `:21378-21382` — the anniversary Wizard Hat row.
     if world.tenth_anniversary && kind == 238 {
         lines.push((
             crate::lang::common_item_tooltip("WizardHatDuringAnniversary"),
             white,
         ));
     }
-    // `:20978-20982` — the FTW Hellstone-block row.
+    // `:21383-21387` — the FTW Hellstone-block row.
     if world.get_good_world && kind == 1127 {
         lines.push((crate::lang::common_item_tooltip("BurningBlock"), white));
     }
-    // `:20983-20999` — the Mechdusa summon rows: in a Mechdusa world the
+    // `:21388-21404` — the Mechdusa summon rows: in a Mechdusa world the
     // three mech summons REPLACE their last tooltip line; outside one the
     // Ocram-summon 5334 drops its last TWO lines for the dead-world notice.
     if world.mechdusa {
@@ -286,15 +286,15 @@ pub fn append_second_half(
             white,
         ));
     }
-    // `:21000-21004` — the crystal gear's Etherian-Mana warning.
+    // `:21405-21409` — the crystal gear's Etherian-Mana warning.
     if super::tooltip_sets::dd2_needs_etherian_mana(kind) && !world.downed_dd2_any {
         lines.push((crate::lang::misc(104), white));
     }
-    // `:21005-21009` — the well-fed expert row.
+    // `:21410-21414` — the well-fed expert row.
     if d.buff_type > 0 && super::tooltip_sets::is_well_fed(d.buff_type) && world.expert_mode {
         lines.push((crate::lang::misc(40), white));
     }
-    // `:21010-21015` — the buff duration row: under an hour of ticks the
+    // `:21415-21420` — the buff duration row: under an hour of ticks the
     // seconds arm (Math.Round on the f64 quotient — banker's), else the
     // minutes arm (the INTEGER `/60` first, then /60.0 rounded).
     if d.buff_time > 0 {
@@ -311,19 +311,19 @@ pub fn append_second_half(
         };
         lines.push((row, white));
     }
-    // `:21016-21021` — the yoyo logo's " " placeholder row; the draw pass
-    // paints the OneDropLogo over it (`:20408-20439`, deferred).
+    // `:21421-21426` — the yoyo logo's " " placeholder row; the draw pass
+    // paints the OneDropLogo over it (`:20806-20836`, deferred).
     let mut yoyo_logo = None;
     if super::tooltip_sets::yoyo_logo(kind) {
         yoyo_logo = Some(lines.len());
         lines.push((" ".to_string(), white));
     }
-    // `:21022-21026` — the Expert row.
+    // `:21427-21431` — the Expert row.
     if d.expert {
         lines.push((crate::lang::game_ui("Expert"), white));
     }
-    // `:21027-21031` — the Master row: the INSTANCE rare. `shift_rare`
-    // skips the clamp for rare ≤ −11 (`Item.cs:603`), so a prefix on a
+    // `:21432-21436` — the Master row: the INSTANCE rare. `shift_rare`
+    // skips the clamp for rare ≤ −11 (`Item.cs:598-608`), so a prefix on a
     // master item shifts −13 by ±1/±2 and the row then drops — the
     // instance compare keeps that quirk.
     let stats = hover_stats(d, prefix);
@@ -331,26 +331,31 @@ pub fn append_second_half(
     if instance_rare == -13 {
         lines.push((crate::lang::game_ui("Master"), white));
     }
-    // `:21032-21266` — the prefix comparison rows.
+    // `:21437-21684` — the prefix comparison rows.
     if prefix > 0 {
         append_prefix_rows(kind, d, prefix, old_kb, stats, lines);
     }
-    // `:21267-21311` — the armor set-bonus row (the wave-D table). The
+    // `:21685-21729` — the armor set-bonus row (the wave-D table). The
     // unworn arm reads no player (`array[0].GetTooltipForSinglePiece`);
     // the worn arm queries the LocalPlayer's worn pieces.
     if !flags.worn_armor {
-        if let Some(row) = crate::armor_sets::SETS
-            .iter()
-            .find(|r| r.head == kind as i32 || r.body == kind as i32 || r.legs == kind as i32)
-        {
-            // `array[0].GetTooltipForSinglePiece` — grey at alpha 190.
-            lines.push((
-                crate::armor_sets::tooltip_for_single_piece(row, kind as i32),
-                [130.0 / 255.0, 130.0 / 255.0, 130.0 / 255.0, 190.0 / 255.0],
-            ));
+        // `ArmorSetBonuses.SetsContaining[0]` is reset to the empty array
+        // (`ArmorSetBonuses.cs:509`), so a kind-0 hover never matches a
+        // `legs == 0` wildcard row (the same guard as `best_worn_set`).
+        if kind != 0 {
+            if let Some(row) = crate::armor_sets::SETS
+                .iter()
+                .find(|r| r.head == kind as i32 || r.body == kind as i32 || r.legs == kind as i32)
+            {
+                // `array[0].GetTooltipForSinglePiece` — grey at alpha 190.
+                lines.push((
+                    crate::armor_sets::tooltip_for_single_piece(row, kind as i32),
+                    [130.0 / 255.0, 130.0 / 255.0, 130.0 / 255.0, 190.0 / 255.0],
+                ));
+            }
         }
     } else if let Some(p) = player {
-        // `Main.cs:21281` — `ArmorSetBonus.QueryContext` reads
+        // `Main.cs:21699` — `ArmorSetBonus.QueryContext` reads
         // `player.GetEffectiveArmor(0..2)` (`ArmorSetBonus.cs:20-24`), so a
         // loadout-shared set piece counts as worn.
         let (head, body, legs) = (
@@ -373,8 +378,8 @@ pub fn append_second_half(
             ));
         }
     }
-    // `:21312-21317` — the loadout-share hint (flag2 && the setting), in
-    // `Main.OurFavoriteColor` (255, 231, 69) at alpha 190 (`Main.cs:66748`).
+    // `:21730-21735` — the loadout-share hint (flag2 && the setting), in
+    // `Main.OurFavoriteColor` (255, 231, 69) at alpha 190 (`Main.cs:892`).
     // The e16 row (research/128 §5-e16.4): flag2 latches in the head when
     // an UNfavourited shareable slot (ctx 8-12) is hovered.
     if share_hint_flag && show_loadout_share_hint {
@@ -383,24 +388,29 @@ pub fn append_second_half(
             [255.0 / 255.0, 231.0 / 255.0, 69.0 / 255.0, 190.0 / 255.0],
         ));
     }
-    // `:21318-21333` — the Journey research rows: the difficulty-3
+    // `:21736-21751` — the Journey research rows: the difficulty-3
     // character's whitelisted-context sacrifice progress. The tracker
-    // rides `TooltipContext.research` (the c24 App field feeds it when
-    // that port lands — the W4-f28 contract, docs/ANALYSIS.md); the
-    // teammate-credit arm stays None (multiplayer state, unported).
+    // rides `TooltipContext.research` (`ui/mod.rs` feeds it every frame);
+    // the context-29 teammate-credit arm reads the tracker's
+    // `_unlockedByTeammate` (`TryGetTeammateUnlockCredit`, `:21745-21750`).
     if let Some(tracker) = research {
+        let teammate_credit = if flags.context == 29 {
+            tracker.teammate_unlock_credit(kind)
+        } else {
+            None
+        };
         crate::research::research_tooltip_rows(
             flags.context,
             difficulty,
             tracker,
             kind,
-            None,
+            teammate_credit,
             lines,
         );
     }
-    // `:21334-21342` — the bestiary notes: the block closes `GetLinesInfo`,
-    // so it prints BEFORE `AddShopLines` (`:20361-20362`) and the crafting
-    // rows (`:20363-20366`), exactly as the C# does. This is the single
+    // `:21752-21760` — the bestiary notes: the block closes `GetLinesInfo`,
+    // so it prints BEFORE `AddShopLines` (`:20758`) and the crafting
+    // rows (`:20759-20762`), exactly as the C# does. This is the single
     // sink: the row-set head folds `TooltipContext.bestiary_notes` into
     // `flags.bestiary_notes` (`item_tooltip_rows`), so the notes can never
     // be emitted twice.
@@ -408,20 +418,20 @@ pub fn append_second_half(
     yoyo_logo
 }
 
-/// The prefix comparison rows (`Main.cs:21032-21266`): each stat delta
+/// The prefix comparison rows (`Main.cs:21437-21684`): each stat delta
 /// against the fresh `SetDefaults` comparison item, `Math.Round` (banker's)
 /// on the f64 percentage, the `+` prefix only on the positive arm, the
 /// green/red colour pair — the MANA row's colour flips (`> 0` is red,
-/// `:21093`). The knockback row compares `oldKB` — the instance knockback
-/// captured at `:20333` BEFORE the draw pass's glove/buff/shroomite scaling
+/// `:21505`). The knockback row compares `oldKB` — the instance knockback
+/// captured at `:20729` BEFORE the draw pass's glove/buff/shroomite scaling
 /// — against the defaults. The fixed rows for prefixes 62-80 close the
-/// block (`:21152-21265`). `old_kb` arrives captured by the FIRST half at
-/// `:20333` — the caller-seam discipline (research/128 §5-e16.3): the
+/// block (`:21570-21683`). `old_kb` arrives captured by the FIRST half at
+/// `:20729` — the caller-seam discipline (research/128 §5-e16.3): the
 /// prefix application runs over the caller's row, so a witness-overridden
 /// knockback reaches BOTH the delta row and the word tier. `stats` is the
 /// instance's prefixed row, computed ONCE by `append_second_half` — the C#'s
 /// `item` IS the hovered instance, so the Master row and this block read the
-/// same values (`Main.cs:21439-21445`); recomputing here would duplicate the
+/// same values (`Main.cs:21437-21444`); recomputing here would duplicate the
 /// `prefixed_stats_of` pass per hovered prefixed item per frame.
 fn append_prefix_rows(
     kind: u16,
@@ -432,7 +442,7 @@ fn append_prefix_rows(
     lines: &mut Vec<(String, [f32; 4])>,
 ) {
     // `Main.tooltipPrefixComparisonItem` — a fresh SetDefaults item of the
-    // same type (`:21034-21039`); the port's registry row IS that item.
+    // same type (`:21439-21444`); the port's registry row IS that item.
     let round_pct = |delta: f64, base: f64| -> f64 {
         tr_core::damage::round_bankers(delta / base * 100.0) as f64
     };
@@ -442,7 +452,7 @@ fn append_prefix_rows(
     let sign = |v: f64| -> String {
         if v > 0.0 { format!("+{v}") } else { format!("{v}") }
     };
-    // `:21040-21053` — damage %.
+    // `:21445-21460` — damage %.
     if d.damage != stats.damage {
         let num7 = round_pct((stats.damage - d.damage) as f64, d.damage as f64);
         lines.push((
@@ -450,7 +460,7 @@ fn append_prefix_rows(
             if num7 < 0.0 { PREFIX_NEGATIVE } else { PREFIX_POSITIVE },
         ));
     }
-    // `:21054-21067` — speed % (the delta × −1: faster is positive).
+    // `:21461-21477` — speed % (the delta × −1: faster is positive).
     if d.use_animation as i32 != stats.use_animation {
         let num8 = round_pct(
             (stats.use_animation - d.use_animation as i32) as f64,
@@ -461,7 +471,7 @@ fn append_prefix_rows(
             if num8 < 0.0 { PREFIX_NEGATIVE } else { PREFIX_POSITIVE },
         ));
     }
-    // `:21068-21081` — crit points (no rounding, the float delta prints).
+    // `:21478-21491` — crit points (no rounding, the float delta prints).
     if d.crit != stats.crit {
         let num9 = (stats.crit - d.crit) as f64;
         lines.push((
@@ -469,7 +479,7 @@ fn append_prefix_rows(
             if num9 < 0.0 { PREFIX_NEGATIVE } else { PREFIX_POSITIVE },
         ));
     }
-    // `:21082-21095` — mana cost % (the colour INVERTS: costlier is red).
+    // `:21492-21507` — mana cost % (the colour INVERTS: costlier is red).
     if d.mana != stats.mana {
         let num10 = round_pct((stats.mana - d.mana) as f64, d.mana as f64);
         lines.push((
@@ -477,7 +487,7 @@ fn append_prefix_rows(
             if num10 > 0.0 { PREFIX_NEGATIVE } else { PREFIX_POSITIVE },
         ));
     }
-    // `:21096-21109` — size %.
+    // `:21508-21523` — size %.
     if d.scale != stats.scale {
         let num11 = round_pct((stats.scale - d.scale) as f64, d.scale as f64);
         lines.push((
@@ -485,7 +495,7 @@ fn append_prefix_rows(
             if num11 < 0.0 { PREFIX_NEGATIVE } else { PREFIX_POSITIVE },
         ));
     }
-    // `:21110-21123` — velocity %.
+    // `:21524-21539` — velocity %.
     if d.shoot_speed != stats.shoot_speed {
         let num12 = round_pct(
             (stats.shoot_speed - d.shoot_speed) as f64,
@@ -496,9 +506,9 @@ fn append_prefix_rows(
             if num12 < 0.0 { PREFIX_NEGATIVE } else { PREFIX_POSITIVE },
         ));
     }
-    // `:21124-21137` — knockback %: `oldKB` is the instance knockback
-    // CAPTURED at `:20333` BEFORE `MouseText_DrawItemTooltip`'s glove/buff/
-    // shroomite scaling (`:20334-20350` mutates hoverItem.knockBack in place,
+    // `:21540-21555` — knockback %: `oldKB` is the instance knockback
+    // CAPTURED at `:20729` BEFORE `MouseText_DrawItemTooltip`'s glove/buff/
+    // shroomite scaling (`:20730-20746` mutates hoverItem.knockBack in place,
     // but the captured float rides the ref parameter) — i.e. the prefixed
     // instance's own knockback, unscaled. The first half passes it in.
     if d.knock_back != old_kb {
@@ -508,28 +518,31 @@ fn append_prefix_rows(
             if num13 < 0.0 { PREFIX_NEGATIVE } else { PREFIX_POSITIVE },
         ));
     }
-    // `:21138-21144` — armor penetration points, the `{0:+0;-#}` format.
-    if stats.armor_penetration != 0 {
+    // `:21556-21562` — armor penetration points: the delta from the fresh
+    // defaults (`item - item2`), the `{0:+0;-#}` format.
+    let armor_penetration = stats.armor_penetration - d.armor_penetration;
+    if armor_penetration != 0 {
         lines.push((
-            crate::lang::common_item_tooltip_fmt("PrefixArmorPenetration", stats.armor_penetration),
-            if stats.armor_penetration < 0 { PREFIX_NEGATIVE } else { PREFIX_POSITIVE },
+            crate::lang::common_item_tooltip_fmt("PrefixArmorPenetration", armor_penetration),
+            if armor_penetration < 0 { PREFIX_NEGATIVE } else { PREFIX_POSITIVE },
         ));
     }
-    // `:21145-21151` — summon tag damage points, the same format.
-    if stats.tag_damage != 0 {
+    // `:21563-21569` — summon tag damage points, the same delta/format.
+    let tag_damage = stats.tag_damage - d.bonus_tag_damage;
+    if tag_damage != 0 {
         lines.push((
-            crate::lang::common_item_tooltip_fmt("PrefixTagDamage", stats.tag_damage),
-            if stats.tag_damage < 0 { PREFIX_NEGATIVE } else { PREFIX_POSITIVE },
+            crate::lang::common_item_tooltip_fmt("PrefixTagDamage", tag_damage),
+            if tag_damage < 0 { PREFIX_NEGATIVE } else { PREFIX_POSITIVE },
         ));
     }
-    // `:21152-21265` — the accessory prefixes' fixed rows. Every arm is its
+    // `:21570-21683` — the accessory prefixes' fixed rows. Every arm is its
     // own `if` in the C# (a prefix matches at most one anyway).
     let fixed: Option<(String, usize)> = match prefix {
         62 => Some(("+1".into(), 25)),
         63 => Some(("+2".into(), 25)),
         64 => Some(("+3".into(), 25)),
         65 => Some(("+4".into(), 25)),
-        // `:21178` — the literal carries the trailing space: "+20 " + tip[31].
+        // `:21596` — the literal carries the trailing space: "+20 " + tip[31].
         66 => Some(("+20 ".into(), 31)),
         67 => Some(("+2".into(), 5)),
         68 => Some(("+4".into(), 5)),
@@ -552,13 +565,13 @@ fn append_prefix_rows(
     }
 }
 
-/// The knockback DISPLAY row's chain (`Main.cs:20333-20350` +
-/// `:20753-20765`): the gloves' melee ×2 / the buff's +0.5 additive scale,
+/// The knockback DISPLAY row's chain (`Main.cs:20729-20746` +
+/// `:21157-21169`): the gloves' melee ×2 / the buff's +0.5 additive scale,
 /// the shroomite ranged stealth scale (both applied to `hoverItem.knockBack`
 /// in `MouseText_DrawItemTooltip` before GetLinesInfo), then the summon
 /// minionKB add, the quiver/stake ×1.1 INT truncation and the Psycho Knife
 /// 3106 self-hold stealth arm — in the C#'s order. `held_kind` is
-/// `Main.player[myPlayer].inventory[selectedItem].type` (`:20762`).
+/// `Main.player[myPlayer].inventory[selectedItem].type` (`:21166`).
 pub fn display_knockback(
     kind: u16,
     d: &ItemDef,
@@ -568,7 +581,7 @@ pub fn display_knockback(
 ) -> f32 {
     let mut kb = instance_kb;
     if let Some(p) = player {
-        // `:20334-20346` — the glove/buff multiplier.
+        // `:20730-20742` — the glove/buff multiplier.
         let mut num = 1.0f32;
         if d.melee && p.kb_glove {
             num += 1.0;
@@ -579,26 +592,26 @@ pub fn display_knockback(
         if num != 1.0 {
             kb *= num;
         }
-        // `:20347-20350` — the shroomite ranged stealth scale.
+        // `:20743-20746` — the shroomite ranged stealth scale.
         if d.ranged && p.shroomite_stealth {
             kb *= 1.0 + (1.0 - p.stealth) * 0.5;
         }
-        // `:20754-20757` — the summon minionKB add.
+        // `:21158-21161` — the summon minionKB add.
         if d.summon {
             kb += p.minion_kb;
         }
-        // `:20758-20761` — the quiver/stake ×1.1, INT-truncated.
+        // `:21162-21165` — the quiver/stake ×1.1, INT-truncated.
         if (p.magic_quiver && d.use_ammo == crate::ammo::AMMO_ARROW)
             || d.use_ammo == crate::ammo::AMMO_STAKE
         {
             kb = (kb * 1.1) as i32 as f32;
         }
-        // `:20762-20765` — the Psycho Knife holding itself.
+        // `:21166-21169` — the Psycho Knife holding itself.
         if held_kind == 3106 && kind == 3106 {
             kb += kb * (1.0 - p.stealth);
         }
     } else if d.use_ammo == crate::ammo::AMMO_STAKE {
-        // `:20758`'s second disjunct reads no player.
+        // `:21162`'s second disjunct reads no player.
         kb = (kb * 1.1) as i32 as f32;
     }
     kb
@@ -607,10 +620,10 @@ pub fn display_knockback(
 /// The first half's gate repairs, shared so `tooltip.rs` and the witnesses
 /// read one source.
 
-/// The damage row's gate (`Main.cs:20669`): `damage > 0` (the INSTANCE's
+/// The damage row's gate (`Main.cs:21072`): `damage > 0` (the INSTANCE's
 /// prefixed damage), the notAmmo/useStyle exclusion and the coin-gun arm —
 /// coins 71-74 only show damage while the player carries the Coin Gun 905
-/// (`Player.HasItem`, `Player.cs:55894-55904`: the 58-slot scan — the grid
+/// (`Player.HasItem`, `Player.cs:56621-56631`: the 58-slot scan — the grid
 /// plus the coin/ammo rows; the draw site computes `has_coin_gun` over
 /// grid + `equip.coins` + `equip.ammo`, research/128 §4.4 — the old
 /// `.take(58)` over the 50-slot grid slice never reached rows 50-57).
@@ -620,7 +633,7 @@ pub fn damage_row_gate(kind: u16, d: &ItemDef, instance_damage: i32, has_coin_gu
         && (!(71..=74).contains(&kind) || has_coin_gun)
 }
 
-/// The use-time row's gate (`Main.cs:20717`): `useStyle != 0` and — for a
+/// The use-time row's gate (`Main.cs:21121`): `useStyle != 0` and — for a
 /// summon item — the shot must be a whip (`ProjectileID.Sets.IsAWhip`).
 pub fn use_time_row_gate(d: &ItemDef) -> bool {
     d.use_style != 0
@@ -629,7 +642,7 @@ pub fn use_time_row_gate(d: &ItemDef) -> bool {
                 .is_some_and(|p| tr_core::whip::is_whip(p)))
 }
 
-/// The equipable row's shopping arm (`Main.cs:20818-20825`): the Discount
+/// The equipable row's shopping arm (`Main.cs:21222-21229`): the Discount
 /// Card 854 / Greedy Ring 3035 print tip[60] while a shop is open.
 pub fn equipable_row(kind: u16, npc_shop: bool) -> String {
     if matches!(kind, 854 | 3035) && npc_shop {
@@ -639,7 +652,7 @@ pub fn equipable_row(kind: u16, npc_shop: bool) -> String {
     }
 }
 
-/// The life-restore row (`Main.cs:20876-20887`): the Strange Brew 3001
+/// The life-restore row (`Main.cs:21280-21293`): the Strange Brew 3001
 /// prints the RANGE form (its own healLife..120).
 pub fn restores_life_row(kind: u16, heal_life: i32) -> String {
     if kind == 3001 {
@@ -652,7 +665,7 @@ pub fn restores_life_row(kind: u16, heal_life: i32) -> String {
     }
 }
 
-/// The place/ammo/consumable ladder's gates (`Main.cs:20919-20936`):
+/// The place/ammo/consumable ladder's gates (`Main.cs:21324-21341`):
 /// the place gate is `createWall > 0 || createTile > -1 || type == 849`
 /// (the e16 `wall > 0` check, research/128 §2 row 16 — `wall.is_some()`
 /// would admit a `Some(0)` the C# refuses); inside it the row needs
@@ -671,14 +684,14 @@ pub fn ammo_row_active(d: &ItemDef, kind: u16) -> bool {
 }
 
 pub fn consumable_row_active(d: &ItemDef, kind: u16) -> bool {
-    // The C# ladder is an if/else-if chain (`Main.cs:20919-20936`): the
+    // The C# ladder is an if/else-if chain (`Main.cs:21324-21341`): the
     // Ammo arm only fires for `ammo > 0 && !notAmmo`, so a `notAmmo`
     // consumable (the ale 353) falls through to this row. The
-    // extractinator-only family (`:20932`) is the only consumable exclusion.
+    // extractinator-only family (`:21337`) is the only consumable exclusion.
     !places(d, kind) && d.consumable && !d.extractinator_consumable
 }
 
-/// The social row (`Main.cs:20664-20668`): a context-9/11 hover whose item
+/// The social row (`Main.cs:21067-21071`): a context-9/11 hover whose item
 /// is neither vanity nor an info accessory prints tip[61].
 pub fn social_row(flags: HoverFlags<'_>, d: &ItemDef) -> Option<String> {
     (flags.social && !d.vanity && !d.has_vanity_effects).then(|| crate::lang::tip(61))
@@ -712,7 +725,7 @@ pub fn favorite_rows(kind: u16, favorited: bool, open_chest: i32) -> Vec<String>
     rows
 }
 
-/// The tile-wand row (`Main.cs:20828-20832`): tip[52] + the consumed item's
+/// The tile-wand row (`Main.cs:21232-21236`): tip[52] + the consumed item's
 /// name (`Lang.GetItemNameValue`).
 pub fn tile_wand_row(tile_wand: i32) -> Option<String> {
     (tile_wand > 0).then(|| {
@@ -724,7 +737,7 @@ pub fn tile_wand_row(tile_wand: i32) -> Option<String> {
     })
 }
 
-/// The crit row's value (`Main.cs:20701-20717`): the player's class crit,
+/// The crit row's value (`Main.cs:21103-21120`): the player's class crit,
 /// minus the held item's own, plus the hovered item's VISUAL crit.
 pub fn crit_row_value(
     kind: u16,
@@ -736,7 +749,7 @@ pub fn crit_row_value(
     player.map_or(visual, |p| player_crit(p, d.class) - held_crit + visual)
 }
 
-/// The damage row's value (`Main.cs:20671-20677`): the per-item tooltip
+/// The damage row's value (`Main.cs:21074-21081`): the per-item tooltip
 /// multiplier, the rapid-attack bonus (the tooltip read passes
 /// `increaseBonus: false` — `min(rapidAttackBonus, 0.5)` behind the
 /// `RapidAttackBonusDamage` set guard), then the player's weapon-damage
@@ -749,7 +762,7 @@ pub fn damage_row_value(
 ) -> i32 {
     let mut num2 = (base_damage as f32 * super::tooltip::tooltip_damage_multiplier(kind)) as i32;
     if let Some(p) = player {
-        // `:20673-20676` — the set guard, then the read-only scale.
+        // `:21077-21080` — the set guard, then the read-only scale.
         if matches!(kind, 2608 | 3349 | 672) {
             num2 = (num2 as f32 * (1.0 + p.rapid_attack_scale())) as i32;
         }

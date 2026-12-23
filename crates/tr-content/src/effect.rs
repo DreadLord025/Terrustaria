@@ -42,9 +42,9 @@ pub fn pass_names_from_payload(payload: &[u8]) -> Result<Vec<String>> {
 /// names, HLSL compiler strings (spaces/punctuation) and the CamelCase
 /// technique/pass names — so a CamelCase identifier is a pass regardless of its
 /// prefix: the screen filters (`Filter*`), but also `Default`/`WaterDebugDraw`
-/// in `ScreenShader.xnb` (`SimpleOverlay.cs:23-27`, `DyeInitializer.cs:427`) and
+/// in `ScreenShader.xnb` (`SimpleOverlay.cs:23-27`, `DyeInitializer.cs:429`) and
 /// the `PixelShader.xnb` families (`ForceField`, `WaterProcessor`, …,
-/// `DyeInitializer.cs:423-441`).
+/// `DyeInitializer.cs:426-427`).
 fn pass_names_from_blob(blob: &[u8]) -> Vec<String> {
     let mut names = Vec::new();
     let mut push_run = |start: Option<usize>, end: usize| {

@@ -6,9 +6,9 @@
 //! writes — the ledger's "~170 sites"). Phase 1 (this lane) landed the
 //! state fields (`cursorItemIconID/Text/Push/Reversed` on App beside g81's
 //! `cursor_item_icon_enabled`), the full `MouseOversClear` quad
-//! (`Main.cs:46503-46513`, `frame.rs`'s world-branch head) + the :16842
+//! (`Main.cs:47742-47752`, `frame.rs`'s world-branch head) + the :17117
 //! once-per-frame Reversed clear (`frame_head`), the layer-40 ID-override
-//! draw arm (`DrawInterface_40_InteractItemIcon` `Main.cs:45057-45105`,
+//! draw arm (`DrawInterface_40_InteractItemIcon` `Main.cs:46201-46260`,
 //! `ui/mod.rs` — g81's declared gap) and WIRED both batches below at their
 //! C# call positions in `editing.rs`. This module holds the pure decode
 //! arms in ≤10-site batches; the wiring writes ride the C# field order per
@@ -27,9 +27,9 @@
 //!
 //! Batch 3 (§5 arms 1-10, WIRED at the tile-hover head): the bed 79
 //! (`:33913-33931`, the bottom-side test + the snap-96 Sleeping Icon), the
-//! pylon 597 (`:33611-33658`), the constant arms 621/464/699
-//! (`:33659-33676`), the candles 33 (`:33998-34004`), the container TEXT
-//! arms 21/467 (`:33683-33690` → `TileInteractionsMouseOver_Containers`
+//! pylon 597 (`:33932-33979`), the constant arms 621/464/699
+//! (`:33980-33997`), the candles 33 (`:33998-34004`), the container TEXT
+//! arms 21/467 (`:34005-34012` → `TileInteractionsMouseOver_Containers`
 //! `:35084-35142`) and the fake-chest icon arms 441/468
 //! (`:34013-34054`, `WorldGen.GetChestIcon`). The styled drop tables
 //! (`GetItemDrop_Beds/Candles/Chests`, `GetChestIcon` + the
@@ -41,7 +41,7 @@
 /// demon/crimson altar and the Lihzahrd altar. Returns the
 /// `cursorItemIconID` the arm writes; `None` = the kind has no altar arm.
 ///
-/// Tile 26 (`:34528-34535`): `num41 = frameX / 18`, then the
+/// Tile 26 (`:34851-34863`): `num41 = frameX / 18`, then the
 /// `while (num41 > 2) { num41 -= 3; num42++; }` column-group loop — group 0
 /// (the first 3 frame columns, the demon altar's 3-wide sheet) draws the
 /// Demon Altar item 6135, every later group the Crimson Altar 6136. The
@@ -49,14 +49,14 @@
 /// first, so a mid-group column (e.g. `frameX = 90`, column 5) still lands
 /// in group 1 exactly like the source.
 ///
-/// Tile 237 (`:34313`): always the Lihzahrd Power Cell 1293 — the summon
+/// Tile 237 (`:34634-34639`): always the Lihzahrd Power Cell 1293 — the summon
 /// item, matching the outline feed's `HasItem(1293)` gate
 /// (`world_sim/smart_interact.rs`, `FillPotentialTargetTiles` `:453-457`).
 ///
 /// Wiring (research/244 phase 1, WIRED): `update_editing`'s tile-hover head
 /// (`editing.rs`, the `TileInteractionsCheck` → `TileInteractionsMouseOver`
 /// seam, `Player.cs:32334`) sets `noThrow = 2` + `cursorItemIconEnabled =
-/// true` BEFORE the ID write (both arms, `:34526-34527`/`:34311-34312`),
+/// true` BEFORE the ID write (both arms, `:34853-34854`/`:34636-34637`),
 /// and the layer-40 ID override draws it. The g86 outline pass is the
 /// SELECTION feedback; this icon is the distinct hover overlay (ANALYSIS
 /// "The altar-26 SUMMON-USE chain — census").
@@ -111,13 +111,13 @@ pub(crate) fn fishing_get_bait(
 /// The `cursorItemIconPush` offset the `ItemCheck` head's arms write:
 /// the fishing pole's bait icon pushes 6 (`Player.cs:43027`), the
 /// Clentaminator's solution icon pushes 10 (`:43038/:43050`). The draw
-/// adds it to the base 10 (`Main.cs:45089`, `10 + cursorItemIconPush`).
+/// adds it to the base 10 (`Main.cs:46254`, `10 + cursorItemIconPush`).
 pub(crate) const BAIT_ICON_PUSH: i32 = 6;
 /// See [`BAIT_ICON_PUSH`] — the solution arm's push (`Player.cs:43038`).
 pub(crate) const SOLUTION_ICON_PUSH: i32 = 10;
 
 /// `Player.ItemCheck`'s head icon arms (`Player.cs:43020-43055`), the
-/// local-player block (`Main.myPlayer == whoAmI`, `:42608`). Both arms
+/// local-player block (`Main.myPlayer == whoAmI`, `:43013`). Both arms
 /// gate on `!cursorItemIconEnabled` — an earlier hover arm (the tile pass
 /// runs first in `Player.Update`) wins; the held-item icon only fills an
 /// idle cursor. Returns `(iconID, push)` for the arm that fires, `None`
@@ -129,18 +129,18 @@ pub(crate) const SOLUTION_ICON_PUSH: i32 = 10;
 ///
 /// Arm 2 (`:43030-43055`): the Clentaminator 779 / Terraformer 5134 draw
 /// the first solution matching `item.useAmmo` (780) — the ammo slots
-/// 54-57 first (`:42627-42636`), then `inventory[0..54]`
-/// (`:42639-42648`, the C# `j < 54` — the 50 grid slots PLUS the 4 coin
+/// 54-57 first (`:43032-43041`), then `inventory[0..54]`
+/// (`:43044-43053`, the C# `j < 54` — the 50 grid slots PLUS the 4 coin
 /// rows, unlike the bait scan's `j < 50`), push 10. The ammo-row scan
 /// breaks on the first match; the 0-53 scan only runs when the ammo row
-/// found nothing (`!cursorItemIconEnabled`, `:42637`). The port's layout
+/// found nothing (`!cursorItemIconEnabled`, `:43042`). The port's layout
 /// splits the C# 58-slot array: `grid` = inventory[0..50], `coins` =
 /// inventory[50..54], `ammo` = inventory[54..58].
 ///
 /// Wiring (research/244 phase 1, WIRED): `update_editing`'s head
-/// (`editing.rs`) runs this AFTER the CCed gate (`:42598`) and BEFORE the
+/// (`editing.rs`) runs this AFTER the CCed gate (`:43003`) and BEFORE the
 /// countdowns / the early-dismount head (the `ItemCheck_HandleMount`
-/// neighbour, `:42652`); on `Some((id, push))` it writes
+/// neighbour, `:43057`); on `Some((id, push))` it writes
 /// `cursorItemIconEnabled = true`, `cursorItemIconID = id`,
 /// `cursorItemIconPush = push` (the C# order). NO `ItemIconCacheUpdate`
 /// here — these arms do not arm the linger (only the tool latches do).
@@ -167,14 +167,14 @@ pub(crate) fn item_check_head_icon(
     }
     // `:43030-43055` — the Clentaminator/Terraformer's solution icon.
     if held.kind == 779 || held.kind == 5134 {
-        // `:42627-42636` — the ammo row (inventory[54..58]).
+        // `:43032-43041` — the ammo row (inventory[54..58]).
         for slot in ammo {
             let slot_ammo = crate::registry::get(slot.kind).map_or(0, |d| d.ammo);
             if slot_ammo == def.use_ammo && slot.count > 0 {
                 return Some((slot.kind, SOLUTION_ICON_PUSH));
             }
         }
-        // `:42639-42648` — inventory[0..54]: the grid then the coin rows.
+        // `:43044-43053` — inventory[0..54]: the grid then the coin rows.
         for slot in grid.iter().take(50).chain(coins.iter()) {
             let slot_ammo = crate::registry::get(slot.kind).map_or(0, |d| d.ammo);
             if slot_ammo == def.use_ammo && slot.count > 0 {
@@ -321,9 +321,9 @@ pub(crate) fn item_drop_chests(style: i32, second_type: bool) -> u16 {
 }
 
 /// `WorldGen.GetChestIcon` (`WorldGen.cs:58578-58593`) + the
-/// `Chest.Initialize` overrides (`Chest.cs:225-253`): the hover icon for
+/// `Chest.Initialize` overrides (`Chest.cs:232-247`): the hover icon for
 /// a chest style. The bounds are the icon-array lengths (52 / 38,
-/// `Chest.cs:3675-3676`), NOT the drop table's style space; out-of-range
+/// `Chest.cs:48-52`), NOT the drop table's style space; out-of-range
 /// returns 0 (the C# `result` init). The overrides: base 2→327, 4→329,
 /// 23..27→1533..1537, 36/38/40→327; second-type 13→4714.
 pub(crate) fn chest_icon(style: i32, containers2: bool) -> u16 {
@@ -377,8 +377,8 @@ pub(crate) fn within_snapping_range(p: &crate::player::Player, x: i32, y: i32, d
 /// arms that write `noThrow = 2` + `enabled = true` + an ID. Returns
 /// `(id, arm_writes)` — `id == 0` means the arm fired `noThrow = 2` but
 /// left enabled/ID untouched (the fake chests' icon-0 refusal,
-/// `:33706`/`:33727`); `arm_writes == false` means the arm wrote NOTHING
-/// (the bed's out-of-snap top side, `:33597`'s gate fails). `None` = the
+/// `:34028`/`:34049`); `arm_writes == false` means the arm wrote NOTHING
+/// (the bed's out-of-snap top side, `:33917`'s gate fails). `None` = the
 /// kind has no arm here (the caller falls through).
 ///
 /// * 79 bed (`:33913-33931`): the bottom side draws
@@ -412,7 +412,7 @@ pub(crate) fn hover_icon_simple(
             } else if within_snapping_range(p, x, y, 96.0) {
                 Some((5013, true))
             } else {
-                Some((0, false)) // the C# writes nothing (`:33597` fails)
+                Some((0, false)) // the C# writes nothing (`:33917` fails)
             }
         }
         597 => {
@@ -2579,7 +2579,7 @@ pub(crate) fn statue_style_to_item(style: i32) -> u16 {
         298 => 734,
         299 => 735,
         300 => 736,
-        // C# default arm: `438 + style - 2` (`WorldGen.cs:37986`).
+        // C# default arm: `438 + style - 2` (`WorldGen.cs:38353-38416`, default arm `38411`).
         _ => (438 + style - 2).max(0) as u16,
     }
 }

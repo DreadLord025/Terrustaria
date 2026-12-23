@@ -16,8 +16,8 @@ use tr_core::tileobject::{
 };
 
 /// Every `TileObjectData.addTile` id of `Initialize`
-/// (`TileObjectData.cs:2110-5014`): the 384 literal `addTile(n)` calls plus the
-/// `for (int j = 435; j <= 439; j++)` loop (`:2149-2160`), in TileID order.
+/// (`TileObjectData.cs:2111-5015`): the 384 literal `addTile(n)` calls plus the
+/// `for (int j = 435; j <= 439; j++)` loop (`:2150-2161`), in TileID order.
 /// This is the census the W4-d11x "missing defs" tasks were cut against — the
 /// generated registry covers ALL of them (S1-F-7 wave A), witnessed here.
 const REGISTERED_KINDS: [u16; 389] = [
@@ -77,10 +77,10 @@ fn w4_d111_every_registered_kind_resolves() {
 
 #[test]
 fn w4_d111_platform_19_base_and_subtile() {
-    // TileObjectData.cs:2127-2139 — the Initialize defaults (CoordinateHeights
+    // TileObjectData.cs:2128-2140 — the Initialize defaults (CoordinateHeights
     // {16}, width 16, padding 2, StyleHorizontal, wrap/multiplier 27,
     // UsesCustomCanPlace false, LavaDeath true) + addSubTile(13, 43, 47) with
-    // the sub-tile's LavaDeath=false / LavaPlacement=Allowed (:2135-2137).
+    // the sub-tile's LavaDeath=false / LavaPlacement=Allowed (:2137-2138).
     let d = def_for_tile(19).unwrap();
     assert_eq!((d.width, d.height), (1, 1));
     assert_eq!(d.coordinate_heights, &[16]);
@@ -94,7 +94,7 @@ fn w4_d111_platform_19_base_and_subtile() {
     assert_eq!(d.subtiles.len(), 3);
     for &(style, sub) in d.subtiles {
         assert!([13u16, 43, 47].contains(&style));
-        assert!(!sub.lava_death, "sub-tile LavaDeath reset (:2136)");
+        assert!(!sub.lava_death, "sub-tile LavaDeath reset (:2137)");
         assert_eq!(sub.lava_placement, LiquidPlacement::Allowed);
         assert_eq!(sub.style_multiplier, 27);
     }
@@ -102,9 +102,9 @@ fn w4_d111_platform_19_base_and_subtile() {
 
 #[test]
 fn w4_d111_closed_door_10_alternates_and_subtile() {
-    // TileObjectData.cs:2223-2247 — 1x3, SolidTile top+bottom anchors,
-    // wrap 36 / line-skip 3, two origin-shifted alternates (:2236-2241),
-    // LinkedAlternates sub-tile at styles 19/48 (:2242-2246).
+    // TileObjectData.cs:2224-2248 — 1x3, SolidTile top+bottom anchors,
+    // wrap 36 / line-skip 3, two origin-shifted alternates (:2237-2242),
+    // LinkedAlternates sub-tile at styles 19/48 (:2243-2247).
     let d = def_for_tile(10).unwrap();
     assert_eq!((d.width, d.height), (1, 3));
     assert_eq!(d.anchor_top, AnchorData::new(1, 1, 0));
@@ -120,13 +120,13 @@ fn w4_d111_closed_door_10_alternates_and_subtile() {
     assert_eq!(d.subtiles[1].0, 48);
     let sub = d.subtiles[0].1;
     assert_eq!(sub.lava_placement, LiquidPlacement::Allowed);
-    assert_eq!(sub.alternates.len(), 2, "LinkedAlternates copies (:2243)");
+    assert_eq!(sub.alternates.len(), 2, "LinkedAlternates copies (:2244)");
 }
 
 #[test]
 fn w4_d111_open_door_11_direction_alternates() {
-    // TileObjectData.cs:2248-2291 — 2x3 PlaceRight, wrap 36 / line-skip 2,
-    // three PlaceLeft alternates with the +1 anchor check_start (:2268-2285),
+    // TileObjectData.cs:2249-2292 — 2x3 PlaceRight, wrap 36 / line-skip 2,
+    // three PlaceLeft alternates with the +1 anchor check_start (:2269-2286),
     // LinkedAlternates sub-tile at 19/48 carrying all five alternates.
     let d = def_for_tile(11).unwrap();
     assert_eq!((d.width, d.height), (2, 3));
@@ -140,18 +140,18 @@ fn w4_d111_open_door_11_direction_alternates() {
     assert_eq!(d.alternates[2].anchor_top, AnchorData::new(1, 1, 1));
     assert_eq!(d.alternates[4].origin, tr_core::tileobject::Point16::new(1, 2));
     assert_eq!(d.subtiles.len(), 2);
-    assert_eq!(d.subtiles[0].1.alternates.len(), 5, "LinkedAlternates (:2287)");
+    assert_eq!(d.subtiles[0].1.alternates.len(), 5, "LinkedAlternates (:2288)");
     assert_eq!(d.subtiles[0].1.lava_placement, LiquidPlacement::Allowed);
 }
 
 #[test]
 fn w4_d111_herb_3_natural_object_rules() {
-    // TileObjectData.cs:4281-4300 — CopyFrom(Style1x1) (:4240-4250) →
-    // Style1x1Plant_Height22 (:4281-4287) → ApplyNaturalObjectRules (:1847-1851:
+    // TileObjectData.cs:4282-4301 — CopyFrom(Style1x1) (:4241-4251) →
+    // Style1x1Plant_Height22 (:4282-4288) → ApplyNaturalObjectRules (:1847-1851:
     // UsesCustomCanPlace=false, UsesGlobalLiquidChecks=true) + the
-    // PlantCheck_CanPlaceHook callback name (:4299). AnchorBottom keeps
+    // PlantCheck_CanPlaceHook callback name (:4300). AnchorBottom keeps
     // Style1x1's SolidTile|SolidWithTop|SolidSide (=11) and the shared
-    // anchorInvalidTiles list (:2112-2116).
+    // anchorInvalidTiles list (:2113-2117).
     let d = def_for_tile(3).unwrap();
     assert_eq!(d.anchor_bottom, AnchorData::new(11, 1, 0));
     assert_eq!(
@@ -172,11 +172,11 @@ fn w4_d111_herb_3_natural_object_rules() {
 
 #[test]
 fn w4_d111_stalactite_165_style_override_and_subtiles() {
-    // TileObjectData.cs:4986-5012 — Style1x2 copy, AnchorTop
+    // TileObjectData.cs:4987-5013 — Style1x2 copy, AnchorTop
     // SolidTile|SolidSide|AlternateTile|SolidBottom (=169), StyleWrapLimit=num
-    // (num=39, :4227), GetStyle_Stalactite (:4993), three sub-tiles:
+    // (num=39, :4228), GetStyle_Stalactite (:4994), three sub-tiles:
     // 0 = the tip (origin (0,1), bottom 11), 1 = mid (top 169), 2 = base
-    // (bottom 11), each 1-wide with StyleHorizontal (:5002/:5007).
+    // (bottom 11), each 1-wide with StyleHorizontal (:5003/:5008).
     let d = def_for_tile(165).unwrap();
     assert_eq!((d.width, d.height), (1, 2));
     assert_eq!(d.anchor_top, AnchorData::new(169, 1, 0));
@@ -189,7 +189,7 @@ fn w4_d111_stalactite_165_style_override_and_subtiles() {
     assert_eq!(d.subtiles[0].0, 0);
     assert_eq!(s0.origin, tr_core::tileobject::Point16::new(0, 1));
     assert_eq!(s0.anchor_bottom, AnchorData::new(11, 1, 0));
-    assert_eq!(s0.get_style_override, GetStyleOverride::Stalactite, "CopyFrom (:4994)");
+    assert_eq!(s0.get_style_override, GetStyleOverride::Stalactite, "CopyFrom (:4995)");
     assert_eq!(s1.anchor_top, AnchorData::new(169, 1, 0));
     assert_eq!(s1.anchor_bottom, AnchorData::EMPTY);
     assert_eq!(s2.anchor_top, AnchorData::EMPTY);
@@ -199,11 +199,11 @@ fn w4_d111_stalactite_165_style_override_and_subtiles() {
 
 #[test]
 fn w4_d111_xmas_tree_171_hook_data() {
-    // TileObjectData.cs:2161-2171 — 4x8, origin (1,7), AnchorBottom
+    // TileObjectData.cs:2162-2172 — 4x8, origin (1,7), AnchorBottom
     // SolidTile|SolidWithTop (=3) count 4, PlaceXmasTree_Direct override with
-    // bad_return -1 / processedCoordinates true (:2166), padding 0 (:2169),
+    // bad_return -1 / processedCoordinates true (:2167), padding 0 (:2170),
     // eight 16px rows; LavaDeath never set → base false (SetupBaseObject
-    // :1764, the per-addTile fresh cursor :2012).
+    // :1764, the per-addTile fresh cursor :2013).
     let d = def_for_tile(171).unwrap();
     assert_eq!((d.width, d.height), (4, 8));
     assert_eq!(d.origin, tr_core::tileobject::Point16::new(1, 7));
@@ -220,9 +220,9 @@ fn w4_d111_xmas_tree_171_hook_data() {
 
 #[test]
 fn w4_d111_small_piles_185_subtile_wrap() {
-    // TileObjectData.cs:4975-4985 — Style1x1 copy + StyleHorizontal +
-    // ApplyNaturalObjectRules + GetStyle_SmallPiles (:4979); sub-tile 0 is a
-    // Style2x1 copy with StyleWrapLimit 53 (:4982), bottom anchor 11 count 2.
+    // TileObjectData.cs:4976-4986 — Style1x1 copy + StyleHorizontal +
+    // ApplyNaturalObjectRules + GetStyle_SmallPiles (:4980); sub-tile 0 is a
+    // Style2x1 copy with StyleWrapLimit 53 (:4983), bottom anchor 11 count 2.
     let d = def_for_tile(185).unwrap();
     assert_eq!((d.width, d.height), (1, 1));
     assert!(d.style_horizontal);

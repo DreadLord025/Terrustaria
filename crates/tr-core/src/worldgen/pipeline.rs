@@ -312,7 +312,7 @@ pub(crate) struct GenVars {
     #[allow(dead_code)] // written by the terrain fill step from Phase 3 on
     pub(crate) lava_line: i32,
     /// `GenVars.leftBeachEnd`/`rightBeachStart` (`GenVars.cs:90-92`) — the
-    /// inland beach anchors drawn in `Reset` (`WorldGen.cs:11415-11440`).
+    /// inland beach anchors drawn in `Reset` (`WorldGen.cs:11447-11472`).
     /// The port draws them at the head of the terrain height-map step (the
     /// first consumer; the spans step remains the stand-in for the jungle
     /// draw): `Next(300, 340)` per side, the tenth-anniversary fixed 340
@@ -320,7 +320,7 @@ pub(crate) struct GenVars {
     /// pipeline-5936 honours the Reset coin: a Right dungeon adds
     /// `beachSandDungeonExtraWidth` (40, `:11194`) to the left and removes
     /// `beachSandJungleExtraWidth` (20, `:11195`) from the right
-    /// (`:11420-11439`), a Left dungeon the mirror. Ocean Sand (P2) and
+    /// (`:11452-11471`), a Left dungeon the mirror. Ocean Sand (P2) and
     /// Beaches (P2) consume them without redrawing.
     #[allow(dead_code)] // written here; consumed from Phase 2 on
     pub(crate) left_beach_end: i32,
@@ -618,7 +618,7 @@ pub(crate) struct GenVars {
     pub(crate) tunnel_x: Vec<i32>,
     pub(crate) num_tunnels: i32,
     /// `WorldGen.SavedOreTiers` (`WorldGen.cs:3283-3297`, rolled once in
-    /// `Reset` at `:11274-11297`): the four pre-hardmode metal ids the
+    /// `Reset` at `:11301-11324`): the four pre-hardmode metal ids the
     /// `OresAndShinies` pass reads as `GenVars.copper`-style statics. Vanilla
     /// draws the tiers before any pass runs, so the pass itself spends no
     /// draws on them; the port replays the Reset roll here and publishes the
@@ -637,6 +637,16 @@ pub(crate) struct GenVars {
     /// fresh world starts with the C# (0, 0.35) wind instead of `Wind::new`'s
     /// ±0.8 draw (which admits 0 and is 2.3x too wide).
     pub(crate) wind_speed_target: f32,
+    /// `SecretSeed.DoRainsForAYear` (`WorldGen.cs:1865-1881`): `Main.raining`,
+    /// `Main.rainTime`, `Main.maxRaining`, `Main.cloudAlpha`, the forced
+    /// `numClouds = 200` and (under `moreLightning`) the `±0.8` wind target.
+    /// Left at the C# pre-Reset state (`false`/0/0/0; `num_clouds` and
+    /// `wind_speed_target` keep the `RandomizeWeather` rolls) when the seed is
+    /// not `rainsForAYear`.
+    pub(crate) raining: bool,
+    pub(crate) rain_time: i32,
+    pub(crate) max_raining: f32,
+    pub(crate) cloud_alpha: f32,
     /// `GenVars.worldSurface` (`TerrainPass.cs:235`): the FINAL running
     /// surface value (`num3` at the end of the column walk), distinct from
     /// `Main.worldSurface` (`(int)(num6 + 25)`, `TerrainPass.cs:206`). The
@@ -746,6 +756,10 @@ impl Default for GenVars {
             // overwrites it with the drawn value (a17-cld-01-2).
             num_clouds: 0,
             wind_speed_target: 0.0,
+            raining: false,
+            rain_time: 0,
+            max_raining: 0.0,
+            cloud_alpha: 0.0,
             world_surface_running: 0.0,
             // The C# zeroes the snow origins in Reset
             // (`WorldGen.cs:11208-11209`) before drawing them; the arrays
@@ -5943,6 +5957,9 @@ fn step_larva(
         return;
     }
     structures::pass_larva(world, &gv.larva);
+    // `:21064-21065` — the pass tail restores `tileSolid[232]`/`[162]` (162 was
+    // cleared at LihzahrdTemplePart2 `:17827` / CaveWalls `:17835`).
+    world.tile_solid_162 = true;
 }
 
 /// `Webs And Honey` (`WorldGen.cs:20157-20354`) — the wall-keyed sweep that hangs
@@ -6008,10 +6025,15 @@ fn step_temple_part2(
     world: &mut World,
     gv: &mut GenVars,
     streams: &mut Streams,
-    _opts: &GenOptions,
+    opts: &GenOptions,
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
+    // `WorldGen.cs:17825-17828` — `Main.tileSolid[162] = false` for the
+    // temple-part-2 body (restored at the Larva tail, `:21065`).
+    if !skyblock_deny_all_generation(opts) {
+        world.tile_solid_162 = false;
+    }
     // `LihzahrdTemplePart2` (`WorldGen.cs:17823-17832` → `templePart2`
     // `:34853`): the traps/chests/statues/furniture/painting loops over the
     // `GenVars.temple` bounds the temple pass published. Its own fresh
@@ -6146,8 +6168,10 @@ fn step_cave_houses(
             .micro_flags
             .contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS),
     };
-    // `:17093`/`:17237` — the UndergroundHouses body sets `tileSolid[190]`
-    // true and clears it at the end.
+    // `:17091-17093`/`:17235-17237` — the UndergroundHouses body sets
+    // `tileSolid` 162/225/190 true and clears them at the end.
+    world.tile_solid_162 = true;
+    world.tile_solid_225 = true;
     world.tile_solid_190 = true;
     mini_biomes::pass_cave_houses(
         world,
@@ -6167,6 +6191,12 @@ fn step_cave_houses(
         streams.chest_stock.as_deref_mut(),
     );
     world.tile_solid_190 = false;
+    // `:17235-17236` — `tileSolid[162]`/`[225]` stay non-solid through the
+    // Spider Caves / Gem Caves / Moss passes (162 restored at Spider's tail
+    // `:17535`, 225 at the Piles tail `:19616`; the Spider loop flips 225 true
+    // under `notTheBees`, `:17495-17498`).
+    world.tile_solid_225 = false;
+    world.tile_solid_162 = false;
 }
 
 // W4-g37 B1/B2/B3/B4 KEEP-ONE (matrix-88 §2.7/§2.8/§2.9/§2.10): the
@@ -8203,7 +8233,7 @@ fn track_get_rope_ends(
 /// `TileFrameImportant` 314 tail (`WorldGen.cs:86801-86806`) reframes the
 /// rope ends above/below a reframed track when the neighbour cell is a
 /// track / platform / planter 380 / rope.
-pub(crate) fn track_handle_rope_end_framing(
+pub fn track_handle_rope_end_framing(
     world: &mut World,
     x: i32,
     y: i32,
@@ -9008,6 +9038,9 @@ fn step_cave_walls(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
+    // `WorldGen.cs:17835` — `Main.tileSolid[162] = false` (restored at the
+    // Larva tail, `:21065`).
+    world.tile_solid_162 = false;
     if opts.flags.contains(crate::seeds::SeedFlags::SKYBLOCK) {
         return;
     }
@@ -10083,7 +10116,7 @@ fn reset_genvars(core: &StreamCore, opts: &GenOptions) -> GenVars {
     // consumes the WHOLE sequence,
     // including the draws it publishes elsewhere — `RandomizeWeather` `:11255`,
     // `DoRainsForAYear` `:11259-11261`, the slime/cloud `:11287`/`:11292`, the
-    // ore tiers `:11300-11322`, `WorldGen.crimson` `:11332`, the WorldId
+    // ore tiers `:11301-11324`, `WorldGen.crimson` `:11332`, the WorldId
     // `:11364`, the four `Randomize*` `:11365-11368` and `dungeonSide` `:11371`
     // — so the hell-chest, jungle origin, snow origins and beach anchors land
     // at their vanilla stream positions.
@@ -10098,12 +10131,26 @@ fn reset_genvars(core: &StreamCore, opts: &GenOptions) -> GenVars {
     };
     // `GenVars.crimsonLeft` (`WorldGen.cs:11242` `Next(2)`).
     gv.crimson_left = reset_rng.range(0, 2) == 1;
-    // `:11229` `RandomizeWeather` + `:11233-11235` `DoRainsForAYear` — the
+    // `:11255` `RandomizeWeather` + `:11259-11262` `DoRainsForAYear` — the
     // two draws between crimsonLeft and the hell-chest shuffle.
     let (num_clouds, wind_speed_target) = super::randomize_weather(&mut reset_rng);
     gv.num_clouds = num_clouds;
     gv.wind_speed_target = wind_speed_target;
-    super::do_rains_for_a_year(&mut reset_rng, opts.micro_flags);
+    if let Some(rains) = super::do_rains_for_a_year(&mut reset_rng, opts.micro_flags, num_clouds) {
+        // `WorldGen.cs:1867-1880`: the year-long rain wins over the
+        // `RandomizeWeather` rolls (numClouds = 200; under moreLightning the
+        // wind target is ±0.8). The C# clears cloudAlpha/maxRaining/raining at
+        // `:11256-11258` just before this call, so the non-rain state is the
+        // GenVars default (false/0/0).
+        gv.raining = rains.raining;
+        gv.rain_time = rains.rain_time;
+        gv.max_raining = rains.max_raining;
+        gv.cloud_alpha = rains.cloud_alpha;
+        gv.num_clouds = rains.num_clouds;
+        if let Some(wind) = rains.wind_speed_target {
+            gv.wind_speed_target = wind;
+        }
+    }
     gv.flip_infections = opts.flags.flip_infections();
     // `GenVars.skyLakes = 1; if (maxTilesX > 8000) skyLakes++;
     // if (maxTilesX > 6000) skyLakes++;` (`WorldGen.cs:11208-11216`) —
@@ -10115,14 +10162,14 @@ fn reset_genvars(core: &StreamCore, opts: &GenOptions) -> GenVars {
     if opts.width > 6000 {
         gv.sky_lakes += 1;
     }
-    // The hell-chest shuffle (`WorldGen.cs:11252-11258`): the uniform
+    // The hell-chest shuffle (`WorldGen.cs:11272-11285`): the uniform
     // pick-and-remove over the five items, once per world.
     gv.hell_chest_item = super::hell_chest_shuffle(
         &mut reset_rng,
         opts.flags.contains(crate::seeds::SeedFlags::REMIX),
     );
-    // `:11260` slime rain, `:11265` cloud background, `:11274-11296` the four
-    // ore tiers, `:11305` the random-evil coin.
+    // `:11287` slime rain, `:11292` cloud background, `:11301-11324` the four
+    // ore tiers, `:11332` the random-evil coin.
     super::slime_rain_and_cloud_bg(&mut reset_rng);
     gv.ore_tiers = super::ore_tier_draws(&mut reset_rng, opts.flags);
     let _ = super::reset_crimson_roll(&mut reset_rng);
@@ -10219,12 +10266,12 @@ fn reset_genvars(core: &StreamCore, opts: &GenOptions) -> GenVars {
         gv.snow_origin_left = left;
         gv.snow_origin_right = right;
     }
-    // The beach anchors (`WorldGen.cs:11415-11440`): `Next(300, 340)` per side
+    // The beach anchors (`WorldGen.cs:11447-11472`): `Next(300, 340)` per side
     // (`beachSandRandomCenter ± beachSandRandomWidthRange`), then the
     // tenth-anniversary non-remix override pins both draws to
-    // `beachSandRandomCenter + beachSandRandomWidthRange` = 340 (`:11418`,
-    // `:11431`), then the dungeon-side extra 40 / jungle-side extra 20
-    // (`:11194-11195`, `:11420-11439`): a Right dungeon adds 40 to the left
+    // `beachSandRandomCenter + beachSandRandomWidthRange` = 340 (`:11448`,
+    // `:11461`), then the dungeon-side extra 40 / jungle-side extra 20
+    // (`:11452-11458`, `:11465-11471`): a Right dungeon adds 40 to the left
     // beach and subtracts 20 from the right, a Left dungeon the mirror.
     let tenth_non_remix = opts
         .flags
@@ -10453,7 +10500,7 @@ pub(crate) fn run(
     world.crimson_left = gv.crimson_left;
     // The Reset desert-hive High (`WorldGen.cs:11173`): maxTilesY.
     gv.desert_hive_high = world.height;
-    // The Reset ore-tier roll (`WorldGen.cs:11274-11296`) is world state for
+    // The Reset ore-tier roll (`WorldGen.cs:11301-11324`) is world state for
     // the save (`WorldFile.cs:1332-1334`); publish it before any pass reads it.
     world.ore_tiers = gv.ore_tiers;
     // `RandomizeWeather`'s `Main.numClouds = genRand.Next(10, 200)`
@@ -10464,6 +10511,15 @@ pub(crate) fn run(
     // `Main.windSpeedTarget` (WorldGen.cs:7721-7726, module in (0, 0.35));
     // a fresh world must start from that roll, not `Wind::new`'s ±0.8 draw.
     world.wind_speed_target = gv.wind_speed_target;
+    // `SecretSeed.DoRainsForAYear` (`WorldGen.cs:1865-1881`): publish the
+    // rain state the Reset arm left on the Main statics (raining/rainTime/
+    // maxRaining/cloudAlpha; `num_clouds`/`wind_speed_target` above already
+    // carry the rain-world overrides) so the app install restores it
+    // (`app/mod.rs` `rain.restore_saved`).
+    world.raining = gv.raining;
+    world.rain_time = gv.rain_time;
+    world.max_raining = gv.max_raining;
+    world.cloud_alpha = gv.cloud_alpha;
     // `WorldGen.Reset` (`WorldGen.cs:11511`): `Main.tileSolid[659] = false`
     // for the whole pass loop; `RestoreTemporaryStateChanges`
     // (`:11119`/`:22709-22715`) restores it after `GenerateWorld`.
@@ -10587,6 +10643,12 @@ impl GenerationRunner {
         world.num_clouds = gv.num_clouds;
         // a20-s35-2: the same Reset arm's `windSpeedCurrent`/`windSpeedTarget`.
         world.wind_speed_target = gv.wind_speed_target;
+        // `SecretSeed.DoRainsForAYear` (`WorldGen.cs:1865-1881`): same stamp
+        // as the one-shot `run` path.
+        world.raining = gv.raining;
+        world.rain_time = gv.rain_time;
+        world.max_raining = gv.max_raining;
+        world.cloud_alpha = gv.cloud_alpha;
         // `WorldGen.Reset` (`WorldGen.cs:11511`): `Main.tileSolid[659] = false`
         // for the whole pass loop; restored on completion/abort.
         world.tile_solid_659 = false;

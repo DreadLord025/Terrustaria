@@ -658,7 +658,7 @@ mod tests {
         assert_eq!(w.chests[0].slots[1].kind, 2);
     }
 
-    /// The statue wiring (`:26023-26066`): a statue whose ±25 search box
+    /// The statue wiring (`:26297-26340`): a statue whose ±25 search box
     /// is dense with red wire (outside its 3×3 veto) grows the L-run to
     /// the found wire (no plate placement). The dense box makes the
     /// 625-draw search hit on the first non-veto draw.

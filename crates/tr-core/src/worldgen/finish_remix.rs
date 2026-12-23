@@ -856,7 +856,7 @@ mod tests {
         assert_eq!(w.tiles, before, "a classic world reads no REMIX flag");
     }
 
-    /// The cloud/sunplate conversion (`:26357-26394`): corruption → 474,
+    /// The cloud/sunplate conversion (`:26631-26704`): corruption → 474,
     /// crimson → 195; the cloud wall 73 → 233/77.
     #[test]
     fn clouds_and_sunplates_convert_by_the_world_flavour() {
@@ -874,7 +874,7 @@ mod tests {
         }
     }
 
-    /// The anniversary gate (`:26363`): under tenth-&&!FTW the clouds
+    /// The anniversary gate (`:26637`): under tenth-&&!FTW the clouds
     /// record the row but do NOT convert.
     #[test]
     fn anniversary_without_ftw_keeps_the_clouds() {
@@ -887,7 +887,7 @@ mod tests {
         assert_eq!(wall_at(&w, 470, 100), WALL_CLOUD, "the cloud wall stays");
     }
 
-    /// The inland band (`:26444-26473`): wall-87 liquid → water; the FTW
+    /// The inland band (`:26716-26747`): wall-87 liquid → water; the FTW
     /// arm turns the honey drip 375 → lava drip 374 and floods lava.
     #[test]
     fn the_inland_band_water_and_ftw_lava_arms() {
@@ -910,7 +910,7 @@ mod tests {
         assert_eq!(w.tile(460, 100).unwrap().liquid_kind(), LiquidKind::Lava);
     }
 
-    /// The surface conversion (`:26567-26570`): grass above the surface
+    /// The surface conversion (`:26841-26843`): grass above the surface
     /// converts to the world flavour's evil grass.
     #[test]
     fn surface_grass_converts_to_the_evil_flavour() {
@@ -922,7 +922,7 @@ mod tests {
         }
     }
 
-    /// The anniversary replacement arm (`:26524-26541`): the corrupt
+    /// The anniversary replacement arm (`:26793-26818`): the corrupt
     /// jungle grass 661 survives Convert(2) (the case-2 reconciliation)
     /// and becomes 109; the 7×7 mud around it dies to dirt.
     #[test]
@@ -936,7 +936,7 @@ mod tests {
         assert_eq!(kind_at(&w, 451, 51), TILE_DIRT, "the 7x7 mud kill fires");
     }
 
-    /// The marble/granite wall clear (`:26572-26575`): above the
+    /// The marble/granite wall clear (`:26846-26849`): above the
     /// `worldSurface - Next(19,22)` band the unsafe walls clear.
     #[test]
     fn marble_and_granite_walls_clear_above_the_band() {
@@ -948,7 +948,7 @@ mod tests {
         assert_eq!(wall_at(&w, 460, 50), 0);
     }
 
-    /// The spawn-box clear (`:26594-26621`): hellstone 58 → ash 57 and the
+    /// The spawn-box clear (`:26866-26906`): hellstone 58 → ash 57 and the
     /// liquid zeroes inside the 0.38-0.62 × height-200..-125 box.
     #[test]
     fn the_spawn_box_clears_liquid_and_demotes_hellstone() {
@@ -1032,7 +1032,7 @@ mod tests {
         );
     }
 
-    /// The dungeon repaint (`:26655-26666`): the bricks paint 22 and the
+    /// The dungeon repaint (`:26929-26939`): the bricks paint 22 and the
     /// dungeon walls paint 25 on a plain remix world.
     #[test]
     fn the_dungeon_repaint_paints_22_and_25() {
@@ -1044,7 +1044,7 @@ mod tests {
         assert_eq!(w.wall_paint(460, 300), 25);
     }
 
-    /// The lily-pad sweep (`:59203-59309`): a pad over a jungle-grass
+    /// The lily-pad sweep (`:59800-59907`): a pad over a jungle-grass
     /// floor restyles to frameY 36 and falls through every free cell down
     /// to the first one above the floor (the sweep visits the moved pad
     /// again on the next row, so it cascades).

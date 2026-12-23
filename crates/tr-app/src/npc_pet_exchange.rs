@@ -100,342 +100,48 @@ pub(crate) fn spawn_pet_exchange_burst(
     }
 }
 
-/// `NPC.RerollVariationForNPCType` + `NPC.RerollVariation`
-/// (`NPC.cs:81899-81941`) over the LIVE roster: the FIRST active NPC of the
-/// kind rerolls (`:80922-80928` — slot order, one resident only), the
-/// ≤100-draw loop keeps drawing while the index is unchanged (`:80941-80944`),
-/// success writes the new index + `GivenName` + `life = lifeMax`
-/// (`:80949-80950`) and fires the PetExchange burst (`:80951-80958`, SP).
-/// `roll_rng` and `name_rng` are BOTH the active `Main.rand` (`WorldGen.genRand`
-/// aliases it, `WorldGen.cs:4445`) — ONE stream split into two slots only so
-/// the witnesses can mirror each draw site. `gore` is `None` on a headless
-/// caller (the burst's 104
-/// draws then DO NOT run — the witness passes a pool so the stream census
-/// stays honest; the production caller always has `app.gore`).
-pub(crate) fn reroll_variation_for_kind(
-    npcs: &mut [Npc],
-    kind: NpcKind,
-    roll_rng: &mut UnifiedRandom,
-    name_rng: &mut UnifiedRandom,
-    gore: Option<(&mut GorePool, &World)>,
-) -> ExchangeOutcome {
-    let net_id = kind.net_id();
-    // `:80922-80928` — the first active resident of the type; the port's
-    // liveness is the hp (the `npc_chat.rs` convention).
-    let Some(slot) = npcs.iter_mut().find(|n| n.hp > 0 && n.kind.net_id() == net_id) else {
-        return ExchangeOutcome::NoResident; // `:80930`
-    };
-    // `:80935-80938` — `TownNPCProfiles.GetProfile` false = return false
-    // before ANY roll/heal/name (the `Fail` chat). The sibling production
-    // adapter gates the same way (`town_arrival_pets.rs::reroll_variation_for_npc_type`).
-    if !crate::town_arrival_pets::has_town_profile(net_id) {
-        return ExchangeOutcome::Fail;
-    }
-    // `:80935-80948` — f43 keep-one: the 100-draw loop is
-    // `town_arrival_pets.rs::reroll_variation` (the shape owner); the
-    // roller is the `VariantNPCProfile` `Main.rand.Next(6)`
-    // (`Profiles.cs:214-217`) or the legacy constant-0 no-draw roll
-    // (`Profiles.cs:83-86`) for the profiles the gate admits without a
-    // variant count.
-    let old = slot.variation_index;
-    let index = match crate::town_arrival_pets::variant_count_for(net_id) {
-        Some(count) => crate::town_arrival_pets::reroll_variation(old, count, &mut |n| {
-            roll_rng.next_max(n)
-        }),
-        None => crate::town_arrival_pets::reroll_variation(old, 1, &mut |_| 0),
-    };
-    let Some(index) = index else {
-        return ExchangeOutcome::Fail; // `:80945-80948`
-    };
-    slot.variation_index = index;
-    // `:80949` — `GivenName = profile.GetNameForVariant(this)`: the pets key
-    // on the NEW variation (`Profiles.cs:219-222`), every legacy/stacked/
-    // transformable profile re-draws the plain type category
-    // (`Profiles.cs:88-91`/`:144-147` → `getNewNPCName`). The draw rides the
-    // genRand ALIAS — see the module note.
-    let category = match crate::town_arrival_pets::variant_count_for(net_id) {
-        Some(_) => crate::town_arrival_pets::name_category_for(net_id, index),
-        None => crate::town_arrival_pets::name_category_for(net_id, 0)
-            .or_else(|| crate::town_arrival_pets::town_name_category(net_id).map(str::to_string)),
-    };
-    if let Some(category) = category {
-        let size = crate::lang::category_size(&category);
-        if size > 0 {
-            let draw = name_rng.next_max(size as i32) as usize;
-            slot.given_name = crate::lang::random_from_category(&category, draw);
-        }
-    }
-    // `:80950` — the exchange heals to full.
-    slot.hp = slot.max_hp;
-    // `:80951-80958` — the SP PetExchange burst (netMode != 1).
-    if let Some((pool, world)) = gore {
-        let (cx, cy) = slot.center();
-        spawn_pet_exchange_burst(
-            pool,
-            world,
-            Vec2::new(cx, cy),
-            Vec2::new(slot.vx, slot.vy),
-            roll_rng,
-        );
-    }
-    // `:80959` — `TrySendData(56)` is MP-only (the port is SP).
-    ExchangeOutcome::Success
-}
-
 #[cfg(test)]
 mod tests {
-    //! W4-g10 lane 3 FINAL (code-only): the exchange-chain witnesses,
-    //! WRITTEN NOT RUN. These are the POSITIVE Success witnesses the a6/g87
-    //! lanes could not write pre-activation (research/138 §12.2's boundary:
-    //! "the positive Success witness lands WITH step 1 (a kind carrying
-    //! 637/638/656)") — the kinds now exist, so the chain is witnessed end
-    //! to end against mirrored `UnifiedRandom` streams.
+    //! W4-g10 lane 3 FINAL — witnesses for this module's kept half, the
+    //! `Spawn_PetExchange` burst (`ParticleOrchestrator.cs:2704-2713`).
     use super::*;
-
-    fn init_lang() {
-        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        crate::lang::init(tr_core::localization::GameCulture::English);
-    }
-
-    /// A resident pet at a known position, hp below max (the heal witness).
-    fn pet(kind: NpcKind, variation: i32) -> Npc {
-        let mut n = Npc::new(kind, 320.0, 480.0, 1, 0.0);
-        n.variation_index = variation;
-        n.hp = 10;
-        n.vx = 2.0;
-        n.vy = -1.0;
-        n
-    }
 
     fn world() -> World {
         World::new("t".into(), 64, 64)
     }
 
-    /// `NPC.cs:81901-81909` — no resident of the type: false, no draws.
-    #[test]
-    fn w4_g10_no_resident_answers_no_resident_and_draws_nothing() {
-        let mut npcs = [pet(NpcKind::TownDog, 0)];
-        let mut roll = UnifiedRandom::new(7);
-        let mut name = UnifiedRandom::new(9);
-        let before = (roll.peek(), name.peek());
-        let out = reroll_variation_for_kind(
-            &mut npcs,
-            NpcKind::TownCat,
-            &mut roll,
-            &mut name,
-            None,
-        );
-        assert_eq!(out, ExchangeOutcome::NoResident);
-        assert_eq!((roll.peek(), name.peek()), before, "zero draws");
-        assert_eq!(out.chat_key(), "Misc.PetExchangeFail");
-    }
-
-    /// The dead resident is not active — the scan skips it (`nPC.active`).
-    #[test]
-    fn w4_g10_a_dead_resident_is_not_active() {
-        let mut n = pet(NpcKind::TownCat, 0);
-        n.hp = 0;
-        let mut npcs = [n];
-        let mut roll = UnifiedRandom::new(7);
-        let mut name = UnifiedRandom::new(9);
-        let out = reroll_variation_for_kind(
-            &mut npcs,
-            NpcKind::TownCat,
-            &mut roll,
-            &mut name,
-            None,
-        );
-        assert_eq!(out, ExchangeOutcome::NoResident);
-    }
-
-    /// `NPC.cs:81920-81929` — the cat at variation 0 rerolls to a NEW index
-    /// on `Main.rand`, heals to full, names from the NEW variation's
-    /// category on `genRand` (a different stream). The roll mirror: keep
-    /// drawing `Next(6)` while the index is unchanged.
-    #[test]
-    fn w4_g10_the_cat_exchange_rolls_heals_and_names_on_two_streams() {
-        init_lang();
-        // A seed whose first Next(6) is non-zero (one draw, then success).
-        let mut seed = 0;
-        loop {
-            let mut r = UnifiedRandom::new(seed);
-            if r.next_max(6) != 0 {
-                break;
-            }
-            seed += 1;
-        }
-        let mut npcs = [pet(NpcKind::TownCat, 0)];
-        let mut roll = UnifiedRandom::new(seed);
-        let mut name = UnifiedRandom::new(123);
-        let out = reroll_variation_for_kind(
-            &mut npcs,
-            NpcKind::TownCat,
-            &mut roll,
-            &mut name,
-            None,
-        );
-        assert_eq!(out, ExchangeOutcome::Success);
-        assert_eq!(out.chat_key(), "Misc.PetExchangeSuccess");
-        // The mirrored roll stream: one Next(6).
-        let mut witness = UnifiedRandom::new(seed);
-        let new_index = witness.next_max(6);
-        assert_ne!(new_index, 0);
-        assert_eq!(npcs[0].variation_index, new_index);
-        assert_eq!(roll.peek(), witness.peek(), "one Main.rand draw");
-        // The heal (`:80950`).
-        assert_eq!(npcs[0].hp, npcs[0].max_hp);
-        assert_eq!(npcs[0].hp, 250);
-        // The name: genRand.Next(category_size) over CatNames_<variant>.
-        let variants = ["Siamese", "Black", "OrangeTabby", "RussianBlue", "Silver", "White"];
-        let cat = format!("CatNames_{}", variants[new_index as usize]);
-        let size = crate::lang::category_size(&cat);
-        assert!(size > 0, "the shipped CatNames categories exist");
-        let mut name_witness = UnifiedRandom::new(123);
-        let draw = name_witness.next_max(size as i32) as usize;
-        assert_eq!(npcs[0].given_name, crate::lang::random_from_category(&cat, draw));
-        assert_eq!(name.peek(), name_witness.peek(), "one genRand draw");
-    }
-
-    /// `NPC.cs:81920-81927` — 100 unchanged draws = Fail: no heal, no name,
-    /// no index write. A `Next(6)` stream pinned to 0 by a mirrored oracle
-    /// is impossible with UnifiedRandom, so the FAIL path is witnessed on
-    /// the LEGACY profile instead (the constant-0 roll) plus a cat whose
-    /// 100 draws all repeat — the loop-cap witness uses a stub roller via
-    /// the legacy arm; the cat's 100-draw cap is pinned by the loop shape
-    /// (the `for _ in 0..100` bound) and the legacy fail below.
-    #[test]
-    fn w4_g10_the_legacy_slime_at_zero_fails_with_no_draws() {
-        // `Profiles.cs:83-86` — LegacyNPCProfile.RollVariation returns 0
-        // with NO draw; a slime at variation 0 can never change → Fail.
-        let mut npcs = [pet(NpcKind::TownSlimeBlue, 0)];
-        let mut roll = UnifiedRandom::new(7);
-        let mut name = UnifiedRandom::new(9);
-        let before = (roll.peek(), name.peek());
-        let out = reroll_variation_for_kind(
-            &mut npcs,
-            NpcKind::TownSlimeBlue,
-            &mut roll,
-            &mut name,
-            None,
-        );
-        assert_eq!(out, ExchangeOutcome::Fail);
-        assert_eq!((roll.peek(), name.peek()), before, "the legacy roll draws NOTHING");
-        assert_eq!(npcs[0].variation_index, 0);
-        assert_eq!(npcs[0].hp, 10, "no heal on failure");
-        assert!(npcs[0].given_name.is_empty(), "no name on failure");
-    }
-
-    /// `NPC.cs:81928-81929` — a legacy slime at a NON-zero index succeeds
-    /// (the constant-0 roll changes it), names from its FIXED colour
-    /// category, heals — still zero Main.rand draws before the burst.
-    #[test]
-    fn w4_g10_the_legacy_slime_from_nonzero_succeeds_without_a_roll_draw() {
-        init_lang();
-        let mut npcs = [pet(NpcKind::TownSlimeCopper, 3)];
-        let mut roll = UnifiedRandom::new(7);
-        let mut name = UnifiedRandom::new(55);
-        let out = reroll_variation_for_kind(
-            &mut npcs,
-            NpcKind::TownSlimeCopper,
-            &mut roll,
-            &mut name,
-            None,
-        );
-        assert_eq!(out, ExchangeOutcome::Success);
-        assert_eq!(npcs[0].variation_index, 0);
-        assert_eq!(npcs[0].hp, 250);
-        let size = crate::lang::category_size("SlimeNames_Copper");
-        assert!(size > 0);
-        let mut name_witness = UnifiedRandom::new(55);
-        let draw = name_witness.next_max(size as i32) as usize;
-        assert_eq!(
-            npcs[0].given_name,
-            crate::lang::random_from_category("SlimeNames_Copper", draw)
-        );
-        assert_eq!(roll.peek(), UnifiedRandom::new(7).peek(), "zero roll draws (no burst)");
-    }
-
-    /// `NPC.cs:81901-81907` — the FIRST active resident rerolls, the second
-    /// stays untouched (the C# returns after one).
-    #[test]
-    fn w4_g10_only_the_first_resident_rerolls() {
-        init_lang();
-        let mut seed = 0;
-        loop {
-            let mut r = UnifiedRandom::new(seed);
-            if r.next_max(6) != 0 {
-                break;
-            }
-            seed += 1;
-        }
-        let mut npcs = [pet(NpcKind::TownDog, 0), pet(NpcKind::TownDog, 0)];
-        let mut roll = UnifiedRandom::new(seed);
-        let mut name = UnifiedRandom::new(1);
-        let out = reroll_variation_for_kind(
-            &mut npcs,
-            NpcKind::TownDog,
-            &mut roll,
-            &mut name,
-            None,
-        );
-        assert_eq!(out, ExchangeOutcome::Success);
-        assert_ne!(npcs[0].variation_index, 0);
-        assert_eq!(npcs[1].variation_index, 0, "the second resident is untouched");
-        assert_eq!(npcs[1].hp, 10, "the second resident is not healed");
-    }
-
     /// `ParticleOrchestrator.cs:2704-2713` — the burst's 104-draw census
-    /// (8 per gore × 13) against a mirrored oracle, plus the alpha-100 /
-    /// velocity-overwrite writes. The roll draws ONE Next(6) first (the
-    /// seed forces a non-zero first draw), then the burst's 104.
+    /// (8 per gore × 13) against a mirrored oracle on ONE `Main.rand`
+    /// stream, plus the alpha-100 / velocity-overwrite writes.
     #[test]
     fn w4_g10_the_pet_exchange_burst_draws_104_and_writes_the_gores() {
-        init_lang();
-        let mut seed = 0;
-        loop {
-            let mut r = UnifiedRandom::new(seed);
-            if r.next_max(6) != 0 {
-                break;
-            }
-            seed += 1;
-        }
         let w = world();
-        let mut npcs = [pet(NpcKind::TownCat, 0)];
-        let (cx, cy) = npcs[0].center();
-        let (mvx, mvy) = (npcs[0].vx, npcs[0].vy);
-        let mut roll = UnifiedRandom::new(seed);
-        let mut name = UnifiedRandom::new(3);
+        let center = Vec2::new(320.0, 480.0);
+        let movement = Vec2::new(2.0, -1.0);
+        let mut rng = UnifiedRandom::new(0);
         let mut gore = GorePool::new();
-        let out = reroll_variation_for_kind(
-            &mut npcs,
-            NpcKind::TownCat,
-            &mut roll,
-            &mut name,
-            Some((&mut gore, &w)),
-        );
-        assert_eq!(out, ExchangeOutcome::Success);
-        // The mirrored stream: the roll, then 13 × (angle, radius, type,
-        // scale, NewGore's two jitters, rotation Next(), speed NextFloat).
-        let mut witness = UnifiedRandom::new(seed);
-        let _ = witness.next_max(6); // the variation roll
+        spawn_pet_exchange_burst(&mut gore, &w, center, movement, &mut rng);
+        // The mirrored stream: 13 × (angle, radius, type, scale, NewGore's
+        // two jitters, rotation Next(), speed NextFloat).
+        let mut witness = UnifiedRandom::new(0);
         let mut expected: Vec<(f32, f32, i32, f32, f32, f32)> = Vec::new();
         for _ in 0..13 {
             let angle = witness.next_float() * std::f32::consts::PI * 2.0;
             let radius = witness.next_float();
             let off = Vec2::new(angle.cos(), angle.sin()) * Vec2::new(20.0, 20.0) * radius;
-            let pos = Vec2::new(cx, cy) + Vec2::new(-20.0, -20.0) + off;
+            let pos = center + Vec2::new(-20.0, -20.0) + off;
             let ty = witness.next_range(61, 64);
             let scale = 1.0 + witness.next_float() * 0.3;
-            // NewGore's default-block velocity jitters (`Gore.cs:1327-1328`)
+            // NewGore's default-block velocity jitters (`Gore.cs:1401-1402`)
             // — drawn, then OVERWRITTEN by the burst's velocity write.
             let _jy = witness.next_range(10, 31);
             let _jx = witness.next_range(-20, 21);
             let rot = std::f32::consts::PI * 2.0 * witness.next() as f32;
             let speed = witness.next_float();
-            let vel = Vec2::new(rot.cos(), rot.sin()) * speed + Vec2::new(mvx, mvy) * 0.5;
+            let vel = Vec2::new(rot.cos(), rot.sin()) * speed + movement * 0.5;
             expected.push((pos.x, pos.y, ty, scale, vel.x, vel.y));
         }
-        assert_eq!(roll.peek(), witness.peek(), "the 1 + 104 draw census");
+        assert_eq!(rng.peek(), witness.peek(), "the 104-draw burst census");
         for (i, (px, py, ty, scale, vx, vy)) in expected.iter().enumerate() {
             let g = gore.slot(i);
             assert!(g.active, "gore {i} active");
@@ -449,5 +155,44 @@ mod tests {
             assert!(!g.sticky, "the smoke row is sticky-false");
         }
         assert!(!gore.slot(13).active, "exactly 13 gores");
+    }
+
+    /// A full 600-gore pool still gets the alpha/velocity writes on the
+    /// sentinel slot (`Main.gore[600]`, `Gore.cs:1391-1394`); a refused spawn
+    /// skips NewGore's two jitters (`Gore.cs:1400-1402`), so 6 draws per gore.
+    #[test]
+    fn w4_g10_the_pet_exchange_burst_writes_the_sentinel_slot_on_a_full_pool() {
+        let w = world();
+        let mut gore = GorePool::new();
+        for i in 0..tr_core::gore::GORE_SLOTS {
+            gore.slot_mut(i).active = true;
+        }
+        let center = Vec2::new(320.0, 480.0);
+        let movement = Vec2::new(2.0, -1.0);
+        let mut rng = UnifiedRandom::new(5);
+        spawn_pet_exchange_burst(&mut gore, &w, center, movement, &mut rng);
+        let mut witness = UnifiedRandom::new(5);
+        let mut vel = Vec2::ZERO;
+        for _ in 0..13 {
+            let _angle = witness.next_float();
+            let _radius = witness.next_float();
+            let _ty = witness.next_range(61, 64);
+            let _scale = witness.next_float();
+            let rot = std::f32::consts::PI * 2.0 * witness.next() as f32;
+            let speed = witness.next_float();
+            vel = Vec2::new(rot.cos(), rot.sin()) * speed + movement * 0.5;
+        }
+        assert_eq!(rng.peek(), witness.peek(), "13 × 6 = 78 draws");
+        let sentinel = gore.slot(tr_core::gore::GORE_SENTINEL);
+        assert_eq!(sentinel.alpha, 100, "Main.gore[600].alpha = 100");
+        assert!(
+            (sentinel.velocity.x - vel.x).abs() < 1e-3,
+            "Main.gore[600].velocity.x"
+        );
+        assert!(
+            (sentinel.velocity.y - vel.y).abs() < 1e-3,
+            "Main.gore[600].velocity.y"
+        );
+        assert!(!sentinel.active, "the sentinel slot stays inactive");
     }
 }

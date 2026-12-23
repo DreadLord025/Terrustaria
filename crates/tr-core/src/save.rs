@@ -1642,13 +1642,16 @@ fn write_flags_v23(
             world.party_celebrants.len()
         );
     }
-    // The C# `ExtraSpawnPointManager.Write` writes the count as one byte
-    // (`ExtraSpawnPointManager.cs:451`, read back at `:439`), so 255 is the
-    // largest list the C# codec can carry; the port-native v23 block keeps a
-    // `u32` count (see the writer below) but caps it at the same 255.
+    // The C# `ExtraSpawnPointManager.Write` casts the count to one byte
+    // (`writer.Write((byte)extraSpawnPoints.Length)`,
+    // `ExtraSpawnPointManager.cs:451`, read back at `:439`) with no range
+    // check, so 256 silently wraps to 0 and corrupts the stream. The port
+    // refuses >255 instead of reproducing that silent wrap (recorded
+    // deviation, docs/ANALYSIS.md); the port-native v23 block keeps a `u32`
+    // count (see the writer below).
     if world.extra_spawn_points.len() > 255 {
         bail!(
-            "extra spawn point count {} exceeds the 255 C# byte cap",
+            "extra spawn point count {} exceeds 255 (C# casts the count to byte and silently wraps)",
             world.extra_spawn_points.len()
         );
     }
@@ -2532,8 +2535,9 @@ fn read_flags_v23(
     world.coin_rain = r.i32()?;
     // Port-native u32 count (the C# `ExtraSpawnPointManager.Read` reads one
     // byte, `ExtraSpawnPointManager.cs:439`): a signed negative count is
-    // zero records like the C# loop, and the 255 cap is the largest count
-    // the C# byte counter can represent.
+    // zero records like the C# loop, and a count above 255 is refused (a
+    // port deviation: C# casts the length to byte on write and silently
+    // wraps, `ExtraSpawnPointManager.cs:451`, with no range check).
     let extra = (r.u32()? as i32).max(0) as usize;
     world.extra_spawn_points.clear();
     if extra > 255 {
@@ -5694,8 +5698,9 @@ mod tests {
     /// full `int32`s like `TreeTopsInfo` (`_variations` is `int[13]`, `Load`/
     /// `Save` read/write any int unclamped, `TreeTopsInfo.cs:40-62`), so 300
     /// and -5 round-trip unchanged (c28798-c28806), and a payload with more
-    /// than the 255 extra spawn points the C# byte counter can carry
-    /// (`ExtraSpawnPointManager.cs:451`) is refused by the writer.
+    /// than 255 extra spawn points is refused by the writer (port deviation:
+    /// C# `ExtraSpawnPointManager.cs:451` casts the length to `byte` with no
+    /// range check, so 256 silently wraps to 0 and corrupts the stream).
     #[test]
     fn c3124_c3127_tree_tops_round_trip_and_extra_spawn_points_cap() {
         let mut w = World::new("TreeTops".into(), 16, 12);
@@ -5725,7 +5730,7 @@ mod tests {
         let mut out = Vec::new();
         assert!(
             write_world(&mut out, &over, &WorldSide::default()).is_err(),
-            "256 extra spawn points exceed the 255 C# byte cap"
+            "256 extra spawn points refused (C# casts the count to byte and silently wraps to 0)"
         );
     }
 

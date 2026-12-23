@@ -23,7 +23,7 @@
 //! 286/287/290/291/292/293/295** — the last three Hell Armored Bones,
 //! the six post-Plantera dungeon casters, the Bone Lee, the Paladin,
 //! the Sniper/Tactical/Commando skeletons and the Angry Bones Big
-//! Muscle (`ID/NPCID.cs:11233-11267`). The band skips 288 (the port's
+//! Muscle (`ID/NPCID.cs:11627-11661`). The band skips 288 (the port's
 //! DungeonSpirit `npc.rs` arm), 289/294/296 (wave-B's
 //! GiantCursedSkull/AngryBonesBig/AngryBonesBigHelmet) and 305 (the
 //! port's Scarecrow1 arm) — all port-covered. The f27 co-lane takes
@@ -33,13 +33,17 @@
 //! Status: RETIRED — witness only. The kinds ARE in `NpcKind`
 //! (npc.rs:1171-1202, 1505-1588) and each one is wired by a live inline
 //! `NpcKind::*` arm in `npc.rs::find_frame` — e.g. `BoneLee` →
-//! `humanoid_town_frame` (npc.rs:20919), the caster machine
-//! (`DiabolistWhite`, npc.rs:20909-20917) and `AngryBonesBigMuscle`
-//! (npc.rs:20904); the d44 witnesses tag them `287 - extra6 (WIRED d44)`
-//! (npc.rs:55756/55758). The pure functions below are the shipped frame
-//! maths kept as a cross-check, not the production call path: the d44
-//! wiring consumed them inline, and the `find_frame_wave_extra6` bridge
-//! (npc.rs:35767) has zero call sites. Do not re-wire the module. No arm
+//! `humanoid_town_frame` (the `NpcKind::BoneLee` arm, helper
+//! `fn humanoid_town_frame`), the caster machine (`DiabolistWhite`
+//! arm) and `AngryBonesBigMuscle` (its own arm); the d44 witnesses tag
+//! them `287 - extra6 (WIRED d44)` (the
+//! `w4_d38_final_the_seven_town_standins_are_the_wiring_gap` witness,
+//! two copies). Line numbers in this 70k-line file drift between
+//! fixers — resolve by symbol. The pure functions below are the
+//! shipped frame maths kept as a cross-check, not the production call
+//! path: the d44 wiring consumed them inline, and the
+//! `find_frame_wave_extra6` bridge in `npc.rs` has zero call sites.
+//! Do not re-wire the module. No arm
 //! draws `Main.rand`, so the witnesses cannot move a stream.
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels —
@@ -80,49 +84,49 @@
 /// (`ID/NPCID.cs`'s `public const short` rows).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FindFrameExtra6Kind {
-    /// `NPCID.HellArmoredBonesSpikeShield` = 278 (`NPCID.cs:11233`) —
+    /// `NPCID.HellArmoredBonesSpikeShield` = 278 (`NPCID.cs:11627`) —
     /// the 269..280 Armored Bones group (`NPC.cs:76786`).
     HellArmoredBonesSpikeShield,
-    /// `NPCID.HellArmoredBonesMace` = 279 (`NPCID.cs:11235`) — the
+    /// `NPCID.HellArmoredBonesMace` = 279 (`NPCID.cs:11629`) — the
     /// same group (`NPC.cs:76787`).
     HellArmoredBonesMace,
-    /// `NPCID.HellArmoredBonesSword` = 280 (`NPCID.cs:11237`) — the
+    /// `NPCID.HellArmoredBonesSword` = 280 (`NPCID.cs:11631`) — the
     /// same group (`NPC.cs:76788`).
     HellArmoredBonesSword,
-    /// `NPCID.RaggedCaster` = 281 (`NPCID.cs:11239`) — the caster
+    /// `NPCID.RaggedCaster` = 281 (`NPCID.cs:11633`) — the caster
     /// pose group (`NPC.cs:77975`).
     RaggedCaster,
-    /// `NPCID.RaggedCasterOpenCoat` = 282 (`NPCID.cs:11241`) — the
+    /// `NPCID.RaggedCasterOpenCoat` = 282 (`NPCID.cs:11635`) — the
     /// same caster group (`NPC.cs:77976`).
     RaggedCasterOpenCoat,
-    /// `NPCID.Necromancer` = 283 (`NPCID.cs:11243`) — the same caster
+    /// `NPCID.Necromancer` = 283 (`NPCID.cs:11637`) — the same caster
     /// group (`NPC.cs:77977`).
     Necromancer,
-    /// `NPCID.NecromancerArmored` = 284 (`NPCID.cs:11245`) — the same
+    /// `NPCID.NecromancerArmored` = 284 (`NPCID.cs:11639`) — the same
     /// caster group (`NPC.cs:77978`).
     NecromancerArmored,
-    /// `NPCID.DiabolistRed` = 285 (`NPCID.cs:11247`) — the same
+    /// `NPCID.DiabolistRed` = 285 (`NPCID.cs:11641`) — the same
     /// caster group (`NPC.cs:77979`).
     DiabolistRed,
-    /// `NPCID.DiabolistWhite` = 286 (`NPCID.cs:11249`) — the same
+    /// `NPCID.DiabolistWhite` = 286 (`NPCID.cs:11643`) — the same
     /// caster group (`NPC.cs:77980`).
     DiabolistWhite,
-    /// `NPCID.BoneLee` = 287 (`NPCID.cs:11251`) — the humanoid-group
+    /// `NPCID.BoneLee` = 287 (`NPCID.cs:11645`) — the humanoid-group
     /// fighter walk (`NPC.cs:69469`, the wave-B keep-one delegate).
     BoneLee,
-    /// `NPCID.Paladin` = 290 (`NPCID.cs:11257`) — `case 290`
+    /// `NPCID.Paladin` = 290 (`NPCID.cs:11651`) — `case 290`
     /// (`NPC.cs:76915-76968`).
     Paladin,
-    /// `NPCID.SkeletonSniper` = 291 (`NPCID.cs:11259`) — the
+    /// `NPCID.SkeletonSniper` = 291 (`NPCID.cs:11653`) — the
     /// sniper/tactical draw group (`NPC.cs:77091`).
     SkeletonSniper,
-    /// `NPCID.TacticalSkeleton` = 292 (`NPCID.cs:11261`) — the same
+    /// `NPCID.TacticalSkeleton` = 292 (`NPCID.cs:11655`) — the same
     /// draw group (`NPC.cs:77092`).
     TacticalSkeleton,
-    /// `NPCID.SkeletonCommando` = 293 (`NPCID.cs:11263`) — the
+    /// `NPCID.SkeletonCommando` = 293 (`NPCID.cs:11657`) — the
     /// 110/214/215/216 archer group (`NPC.cs:76973`).
     SkeletonCommando,
-    /// `NPCID.AngryBonesBigMuscle` = 295 (`NPCID.cs:11267`) — the
+    /// `NPCID.AngryBonesBigMuscle` = 295 (`NPCID.cs:11661`) — the
     /// humanoid-group fighter walk (`NPC.cs:69471`, the wave-B
     /// keep-one delegate, the `:70562` air pin-0 member).
     AngryBonesBigMuscle,
@@ -155,26 +159,26 @@ impl FindFrameExtra6Kind {
     /// cross-checked against `render/entities.rs::NPC_FRAME_COUNT`.
     pub fn frame_count(self) -> u32 {
         match self {
-            // Main.cs:67111 (entries 278/279): 15, 15; :67112 (280): 15.
+            // Main.cs:2076 (entries 278/279): 15, 15; :2077 (280): 15.
             Self::HellArmoredBonesSpikeShield => 15,
             Self::HellArmoredBonesMace => 15,
             Self::HellArmoredBonesSword => 15,
-            // Main.cs:67112 (entries 281..286): 3, 3, 3, 3, 3, 3.
+            // Main.cs:2077 (entries 281..286): 3, 3, 3, 3, 3, 3.
             Self::RaggedCaster => 3,
             Self::RaggedCasterOpenCoat => 3,
             Self::Necromancer => 3,
             Self::NecromancerArmored => 3,
             Self::DiabolistRed => 3,
             Self::DiabolistWhite => 3,
-            // Main.cs:67112 (entry 287): 16 — the ONE 16-row sheet in
+            // Main.cs:2077 (entry 287): 16 — the ONE 16-row sheet in
             // this slice's humanoid pair (295 is 15).
             Self::BoneLee => 16,
-            // Main.cs:67113 (entries 290..293): 12, 21, 21, 20.
+            // Main.cs:2078 (entries 290..293): 12, 21, 21, 20.
             Self::Paladin => 12,
             Self::SkeletonSniper => 21,
             Self::TacticalSkeleton => 21,
             Self::SkeletonCommando => 20,
-            // Main.cs:67113 (entry 295): 15.
+            // Main.cs:2078 (entry 295): 15.
             Self::AngryBonesBigMuscle => 15,
         }
     }
@@ -211,8 +215,9 @@ pub fn find_frame_kind_extra6(vanilla_type: i16) -> Option<FindFrameExtra6Kind> 
 pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
     pub row: u32,
-    /// `NPC.frameCounter`.
-    pub counter: f32,
+    /// `NPC.frameCounter` (`NPC.cs:6499` — a C# `double`: each arm
+    /// widens its f32 product to f64 before adding, and compares in f64).
+    pub counter: f64,
     /// `NPC.spriteDirection` (±1).
     pub sprite_dir: i32,
 }
@@ -274,7 +279,7 @@ pub fn find_frame_extra6(kind: FindFrameExtra6Kind, s: &mut FrameState, i: &Fram
                     s.row = 2;
                 }
                 // `:76817-76823`.
-                s.counter += i.vx.abs() * 2.0;
+                s.counter += (i.vx.abs() * 2.0f32) as f64;
                 s.counter += 1.0;
                 if s.counter > 6.0 {
                     s.row += 1;
@@ -347,7 +352,7 @@ pub fn find_frame_extra6(kind: FindFrameExtra6Kind, s: &mut FrameState, i: &Fram
             };
             let mut bs = crate::npc_findframe_b::FrameState {
                 row: s.row,
-                counter: s.counter as f64,
+                counter: s.counter,
                 sprite_dir: s.sprite_dir,
                 rotation: 0.0,
             };
@@ -362,7 +367,7 @@ pub fn find_frame_extra6(kind: FindFrameExtra6Kind, s: &mut FrameState, i: &Fram
                 false,
             );
             s.row = bs.row;
-            s.counter = bs.counter as f32;
+            s.counter = bs.counter;
             s.sprite_dir = bs.sprite_dir;
         }
         // `case 290` (`NPC.cs:76915-76968`): the Paladin. The
@@ -409,7 +414,7 @@ pub fn find_frame_extra6(kind: FindFrameExtra6Kind, s: &mut FrameState, i: &Fram
                     s.row = 2;
                 }
                 // `:76952-76957`.
-                s.counter += i.vx.abs();
+                s.counter += i.vx.abs() as f64;
                 if s.counter > 6.0 {
                     s.row += 1;
                     s.counter = 0.0;
@@ -448,11 +453,14 @@ pub fn find_frame_extra6(kind: FindFrameExtra6Kind, s: &mut FrameState, i: &Fram
                 if i.ai[2] > 0.0 {
                     s.sprite_dir = i.direction;
                     // The C# writes `(int)ai[2] - 1` outright
-                    // (`:77106`); the draw AI only ever sets whole
-                    // 1.. poses, so the saturate guards the
-                    // fractional-edge negative row the row-index
-                    // port cannot carry (the ElfArcher 350
-                    // precedent, `npc.rs:8896-8900`).
+                    // (`:77106`): for fractional 0 < ai[2] < 1 it yields
+                    // row -1 (`frame.Y = -num`). The draw AI only ever
+                    // sets whole 1.. poses; the u32 row port cannot
+                    // carry -1, so `.max(0)` is a DELIBERATE saturate
+                    // deviation (the ElfArcher 350 precedent,
+                    // `npc.rs:8896-8900`; recorded in docs/ANALYSIS.md
+                    // "W4-f26 FindFrame extra wave 6") — row 0 here is
+                    // NOT the C# row -1.
                     s.row = ((i.ai[2] as i32) - 1).max(0) as u32;
                     s.counter = 0.0;
                     return;
@@ -462,7 +470,7 @@ pub fn find_frame_extra6(kind: FindFrameExtra6Kind, s: &mut FrameState, i: &Fram
                     s.row = 7;
                 }
                 // `:77114-77119`.
-                s.counter += i.vx.abs() * 3.3;
+                s.counter += (i.vx.abs() * 3.3f32) as f64;
                 if s.counter > 6.0 {
                     s.row += 1;
                     s.counter = 0.0;
@@ -481,8 +489,8 @@ pub fn find_frame_extra6(kind: FindFrameExtra6Kind, s: &mut FrameState, i: &Fram
         // 76969-77011`): the SAME machine as wave-B's SkeletonArcher
         // (110) / IcyMerman (206) arms (`npc_findframe_b.rs:434-463`)
         // — the keep-one delegate (the extra-3 humanoid precedent).
-        // Both sheets are 20 rows (`Main.cs:67095` entry 110 =
-        // `Main.cs:67113` entry 293, cross-checked in the witness),
+        // Both sheets are 20 rows (`Main.cs:2060` entry 110 =
+        // `Main.cs:2078` entry 293, cross-checked in the witness),
         // so the wave-B arm's internal `frame_count()` is exactly
         // this kind's: the shot pose pins row `(int)ai[2]` (NO -1,
         // unlike 291/292), the walk climbs rows 6..19 at `|vx| * 3`,
@@ -497,7 +505,7 @@ pub fn find_frame_extra6(kind: FindFrameExtra6Kind, s: &mut FrameState, i: &Fram
             };
             let mut bs = crate::npc_findframe_b::FrameState {
                 row: s.row,
-                counter: s.counter as f64,
+                counter: s.counter,
                 sprite_dir: s.sprite_dir,
                 rotation: 0.0,
             };
@@ -507,7 +515,7 @@ pub fn find_frame_extra6(kind: FindFrameExtra6Kind, s: &mut FrameState, i: &Fram
                 &bi,
             );
             s.row = bs.row;
-            s.counter = bs.counter as f32;
+            s.counter = bs.counter;
             s.sprite_dir = bs.sprite_dir;
         }
     }
@@ -532,7 +540,7 @@ mod tests {
     }
 
     /// The frame-count table agrees with the port's verbatim
-    /// `NPC_FRAME_COUNT` (`Main.cs:67082` initializer cross-check).
+    /// `NPC_FRAME_COUNT` (`Main.cs:2047` initializer cross-check).
     #[test]
     fn f26s6_frame_counts_match_the_port_table() {
         let table = crate::render::entities::NPC_FRAME_COUNT;
@@ -599,6 +607,18 @@ mod tests {
         i.direction = -1;
         find_frame_extra6(k, &mut s, &i);
         assert_eq!(s.sprite_dir, -1);
+    }
+
+    /// The counter is the C# `double` (`NPC.cs:6499`): the Hell bones
+    /// add the f32 product `|vx|*2` widened to f64 plus 1; at vx 0.1f
+    /// the five-tick sum is 6.0000000149 > 6.0, so the row steps on
+    /// tick 5 (an f32 sum would sit at exactly 6.0 and stall one tick).
+    #[test]
+    fn f26s6_the_counter_rides_the_csharp_double_accumulator() {
+        assert_eq!(
+            rows_over(FindFrameExtra6Kind::HellArmoredBonesSword, input(0.1, 0.0), 5),
+            vec![2, 2, 2, 2, 3]
+        );
     }
 
     /// The caster pose machine (`NPC.cs:77993-78001`): row 0 stands,
@@ -699,10 +719,12 @@ mod tests {
             draw.direction = 0;
             find_frame_extra6(k, &mut s, &draw);
             assert_eq!((s.row, s.counter, s.sprite_dir), (2, 0.0, 0), "{k:?} pose");
-            // The fractional-edge saturate (the ElfArcher precedent).
+            // Port saturate, NOT the C# result: for ai[2] = 0.5 C#
+            // writes (int)0.5 - 1 = -1 (frame.Y = -num); the u32 row
+            // port saturates at 0 (documented deviation).
             draw.ai[2] = 0.5;
             find_frame_extra6(k, &mut s, &draw);
-            assert_eq!(s.row, 0, "{k:?} saturate");
+            assert_eq!(s.row, 0, "{k:?} port saturate (C# row is -1)");
             // vx 2 → 6.6/tick: lift 0→7, step to 8, stride to 20,
             // the 14th tick wraps 21 → 7 (replay-derived).
             assert_eq!(

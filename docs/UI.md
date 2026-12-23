@@ -989,7 +989,7 @@ search text rides the event seam, not the c25 keyboard bindings.
   1127 "Keybindings" row). The P5 sub-screens themselves are ported (see
   "Menu sub-screens (P5)"); their remaining gaps are collected in
   `docs/ANALYSIS.md` → "Menu sub-screens (P5)".
-* The social-media buttons under the logo are not drawn (no icon assets loaded).
+* The title-screen social-media buttons are drawn (`menu::draw_social_media_buttons`), but hover tooltip and click-to-open URL are not wired.
 * `Main.UIScale` is assumed to be 1.0 (the DPI scale of the reference machine); the
   original multiplies the whole menu by it.
 * In-game HUD/inventory deviations are collected in

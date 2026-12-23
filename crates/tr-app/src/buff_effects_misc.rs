@@ -1,6 +1,6 @@
 //! S1-E-7 wave D — the `Player.UpdateBuffs` MOUNT/PET/MISC block
-//! (`Player.cs:11400-12069`, plus the pet family's head `:11005-11241` and
-//! the mount arm `:9881-9913` the block's pets/mounts belong to).
+//! (`Player.cs:11782-12119`, plus the pet family's head `:11080-11781` and
+//! the mount arm `:9956-9988` the block's pets/mounts belong to).
 //!
 //! Disjoint-wave design (waves A/B/C own `player.rs` + `buff_effects.rs`):
 //! this module is a PURE effect table — `apply_misc_effect_arm` matches one
@@ -8,9 +8,9 @@
 //! exactly like the C# arm writes into the `Player` fields.
 //!
 //! LIVE SURFACE (read before trusting any field below): the ONLY caller is
-//! `buff_frame_wiring.rs:320`, and it runs solely for the eleven ids of its
+//! `buff_frame_wiring.rs:413`, and it runs solely for the eleven ids of its
 //! `MISC_DISPATCH` (`70, 397, 20, 24, 137, 67, 68, 39, 323, 44, 324`,
-//! `buff_frame_wiring.rs:100-102`); `apply_misc_slot` (`:495-517`) folds
+//! `buff_frame_wiring.rs:100-102`); `apply_misc_slot` (`:610-632`) folds
 //! ONLY `buff_time_set`, those DoT flags and `delete_buff` onto the live
 //! `Player`. Everything else written here — `PET_ARMS`/`pet_flags`/
 //! `pet_spawns`/`crystal_leaf_dedupe`, `mount_type` + the six mount flags,
@@ -29,7 +29,7 @@
 //! untouched.
 //!
 //! RNG: the only draw in the block is Rabid (148)'s `Main.rand` triple
-//! (`Player.cs:11324-11327`); it rides the caller's `UnifiedRandom` in the
+//! (`Player.cs:11396-11402`); it rides the caller's `UnifiedRandom` in the
 //! exact C# order — `Next(1200)`, then (on 0) `Next(6)`, then `Next(60,100)`.
 //! 148 is not dispatched, so that stream is consumed only by the witness
 //! test; the live Rabid roll is `buff_effects_accessory.rs`.
@@ -41,141 +41,141 @@ use tr_core::unified_random::UnifiedRandom;
 /// `whoAmI == Main.myPlayer` collapses to true in the single-player port,
 /// matching every other ported `UpdateBuffs` arm.
 pub struct MiscEffectContext<'a> {
-    /// `ownedProjectileCounts` (`Player.cs:12184-12215` recount) — the pet
-    /// spawn gates read it (`:12237`).
+    /// `ownedProjectileCounts` (`Player.cs:12260-12291`, reset `:12293-12301`)
+    /// — the pet spawn gates read it (`:12313`).
     pub owned_projectile_counts: &'a [i32],
-    /// `Main.dayTime` — the Werewolf arm's gate (`:11895`).
+    /// `Main.dayTime` — the Werewolf arm's gate (`:11970`).
     pub day_time: bool,
-    /// `wolfAcc` / `merman` (`:11895`) — the Moon Charm / Neptune's Shell
-    /// accessory flags (`UpdateEquips` writes them, `:15136-15137`).
+    /// `wolfAcc` / `merman` (`:11970`) — the Moon Charm / Neptune's Shell
+    /// accessory flags (`UpdateEquips` writes them, `:15237-15238`, `:15285`).
     pub wolf_acc: bool,
     pub merman: bool,
-    /// `HeldItem.type` — Tipsy's Ale-throwing branch (`:11925`).
+    /// `HeldItem.type` — Tipsy's Ale-throwing branch (`:12000`).
     pub held_item_type: i32,
-    /// `head`/`body`/`legs` — the fairy colour override (`:11282`).
+    /// `head`/`body`/`legs` — the fairy colour override (`:11357`).
     pub armor_head: i32,
     pub armor_body: i32,
     pub armor_legs: i32,
-    /// `lavaWet` (`:11742`) / `shimmerWet` (`:11801`).
+    /// `lavaWet` (`:11817`) / `shimmerWet` (`:11876`).
     pub lava_wet: bool,
     pub shimmer_wet: bool,
     /// The entity box + facing — the pet spawn centre (`base.Center`,
-    /// `:12241`) and Shimmering's tile scan / fallStart (`:11788-11816`).
+    /// `:12317`) and Shimmering's tile scan / fallStart (`:11863-11891`).
     pub x: f32,
     pub y: f32,
     pub width: i32,
     pub height: i32,
     pub direction: i32,
-    /// `velocity.Y` — Webbed's epsilon-fall choice (`:11866-11873`).
+    /// `velocity.Y` — Webbed's epsilon-fall choice (`:11941-11948`).
     pub vy: f32,
-    /// `Main.UnderworldLayer` (`:11793`).
+    /// `Main.UnderworldLayer` (`:11868`).
     pub underworld_layer: f32,
-    /// `WorldGen.SolidTile3(x, y)` (`:11811`) — supplied by the caller so
+    /// `WorldGen.SolidTile3(x, y)` (`:11886`) — supplied by the caller so
     /// this table stays world-free; the scan loop itself is ported here.
     pub solid3: &'a dyn Fn(i32, i32) -> bool,
 }
 
 /// The `Player` pet/light-pet flag fields the block's arms set. One variant
 /// per C# field name (the `ref bool` argument of
-/// `BuffHandle_SpawnPetIfNeededAndSetTime`, `Player.cs:12227`). WITNESS-ONLY:
+/// `BuffHandle_SpawnPetIfNeededAndSetTime`, `Player.cs:12303`). WITNESS-ONLY:
 /// nothing folds these onto a live field — the live pets ride
 /// `Player::pet_flags` (indexed by pet projectile id) in
 /// `buff_effects_accessory.rs`, and 152 owns the dedicated
 /// `Player.magic_lantern` bool there (`Player.cs:11447`), not a pet flag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PetFlag {
-    LightOrb,                   // 19, `Player.cs:11008`
-    CrimsonHeart,               // 155, `:11022`
-    CompanionCube,              // 191, `:11035`
-    PetFlagDd2Dragon,           // 202, `:11039`
-    PetFlagUpbeatStar,          // 217, `:11043`
-    PetFlagBabyShark,           // 219, `:11047`
-    PetFlagLilHarpy,            // 258, `:11051`
-    PetFlagFennecFox,           // 259, `:11055`
-    PetFlagGlitteryButterfly,   // 260, `:11059`
-    PetFlagBabyImp,             // 261, `:11063`
-    PetFlagBabyRedPanda,        // 262, `:11067`
-    PetFlagPlantero,            // 264, `:11071`
-    PetFlagDynamiteKitten,      // 266, `:11075`
-    PetFlagBabyWerewolf,        // 267, `:11079`
-    PetFlagShadowMimic,         // 268, `:11083`
-    PetFlagVoltBunny,           // 274, `:11087`
-    PetFlagKingSlimePet,        // 284/341, `:11091`/`:11199`
-    PetFlagEyeOfCthulhuPet,     // 285, `:11095`
-    PetFlagEaterOfWorldsPet,    // 286, `:11099`
-    PetFlagBrainOfCthulhuPet,   // 287, `:11103`
-    PetFlagSkeletronPet,        // 288, `:11107`
-    PetFlagQueenBeePet,         // 289, `:11111`
-    PetFlagDestroyerPet,        // 290, `:11115`
-    PetFlagTwinsPet,            // 291, `:11119`
-    PetFlagSkeletronPrimePet,   // 292, `:11123`
-    PetFlagPlanteraPet,         // 293, `:11127`
-    PetFlagGolemPet,            // 294, `:11131`
-    PetFlagDukeFishronPet,      // 295, `:11135`
-    PetFlagLunaticCultistPet,   // 296, `:11139`
-    PetFlagMoonLordPet,         // 297, `:11143`
-    PetFlagFairyQueenPet,       // 298, `:11147`
-    PetFlagPumpkingPet,         // 299, `:11151`
-    PetFlagEverscreamPet,       // 300, `:11155`
-    PetFlagIceQueenPet,         // 301, `:11159`
-    PetFlagMartianPet,          // 302, `:11163`
-    PetFlagDd2OgrePet,          // 303, `:11167`
-    PetFlagDd2BetsyPet,         // 304, `:11171`
-    PetFlagQueenSlimePet,       // 317/341, `:11175`/`:11200`
-    PetFlagBerniePet,           // 327, `:11179`
-    PetFlagGlommerPet,          // 328, `:11183`
-    PetFlagDeerclopsPet,        // 329, `:11187`
-    PetFlagPigPet,              // 330, `:11191`
-    PetFlagChesterPet,          // 331, `:11195`
-    PetFlagJunimoPet,           // 345, `:11204`
-    PetFlagBlueChickenPet,      // 349, `:11208`
-    PetFlagSpiffo,              // 351, `:11212`
-    PetFlagCaveling,            // 352, `:11216`
-    PetFlagDirtiestBlock,       // 354, `:11220`
-    PetFlagBoulderPet,          // 373, `:11224`
-    PetFlagRainbowBoulderPet,   // 382, `:11228`
-    PetFlagDeadCellsSwarmBiter, // 356, `:11232`
-    PetFlagPufferfish,          // 371, `:11236`
-    PetFlagAxeFairyPet,         // 372, `:11240`
-    PetFlagDd2Gato,             // 200, `:11244`
-    PetFlagDd2Ghost,            // 201, `:11248`
-    PetFlagSugarGlider,         // 218, `:11252`
-    SuspiciouslookingTentacle,  // 190, `:11257`
-    BlueFairy,                  // 27/101/102, `:11289`
-    RedFairy,                   // `:11292`
-    GreenFairy,                 // `:11295`
-    Bunny,                      // 40, `:11310`
-    Penguin,                    // 41, `:11358`
-    Puppy,                      // 91, `:11381`
-    Grinch,                     // 92, `:11395`
-    BlackCat,                   // 84, `:11409`
-    Dino,                       // 61, `:11423`
-    BabyFaceMonster,            // 154, `:11437`
-    EyeSpring,                  // 65, `:11451`
-    Snowman,                    // 66, `:11465`
-    Turtle,                     // 42, `:11479`
-    Eater,                      // 45, `:11493`
-    Skeletron,                  // 50, `:11507`
-    Hornet,                     // 51, `:11521`
-    Tiki,                       // 52, `:11535`
-    Lizard,                     // 53, `:11549`
-    Parrot,                     // 54, `:11563`
-    Truffle,                    // 55, `:11577`
-    Sapling,                    // 56, `:11591`
-    CSapling,                   // 85, `:11605`
-    Spider,                     // 81, `:11619`
-    Squashling,                 // 82, `:11633`
-    Wisp,                       // 57, `:11647`
-    CrystalLeaf,                // 60, `:11661`
-    Zephyrfish,                 // 127, `:11682`
-    MiniMinotaur,               // 136, `:11696`
+    LightOrb,                   // 19, `Player.cs:11083`
+    CrimsonHeart,               // 155, `:11097`
+    CompanionCube,              // 191, `:11110`
+    PetFlagDd2Dragon,           // 202, `:11114`
+    PetFlagUpbeatStar,          // 217, `:11118`
+    PetFlagBabyShark,           // 219, `:11122`
+    PetFlagLilHarpy,            // 258, `:11126`
+    PetFlagFennecFox,           // 259, `:11130`
+    PetFlagGlitteryButterfly,   // 260, `:11134`
+    PetFlagBabyImp,             // 261, `:11138`
+    PetFlagBabyRedPanda,        // 262, `:11142`
+    PetFlagPlantero,            // 264, `:11146`
+    PetFlagDynamiteKitten,      // 266, `:11150`
+    PetFlagBabyWerewolf,        // 267, `:11154`
+    PetFlagShadowMimic,         // 268, `:11158`
+    PetFlagVoltBunny,           // 274, `:11162`
+    PetFlagKingSlimePet,        // 284/341, `:11166`/`:11274`
+    PetFlagEyeOfCthulhuPet,     // 285, `:11170`
+    PetFlagEaterOfWorldsPet,    // 286, `:11174`
+    PetFlagBrainOfCthulhuPet,   // 287, `:11178`
+    PetFlagSkeletronPet,        // 288, `:11182`
+    PetFlagQueenBeePet,         // 289, `:11186`
+    PetFlagDestroyerPet,        // 290, `:11190`
+    PetFlagTwinsPet,            // 291, `:11194`
+    PetFlagSkeletronPrimePet,   // 292, `:11198`
+    PetFlagPlanteraPet,         // 293, `:11202`
+    PetFlagGolemPet,            // 294, `:11206`
+    PetFlagDukeFishronPet,      // 295, `:11210`
+    PetFlagLunaticCultistPet,   // 296, `:11214`
+    PetFlagMoonLordPet,         // 297, `:11218`
+    PetFlagFairyQueenPet,       // 298, `:11222`
+    PetFlagPumpkingPet,         // 299, `:11226`
+    PetFlagEverscreamPet,       // 300, `:11230`
+    PetFlagIceQueenPet,         // 301, `:11234`
+    PetFlagMartianPet,          // 302, `:11238`
+    PetFlagDd2OgrePet,          // 303, `:11242`
+    PetFlagDd2BetsyPet,         // 304, `:11246`
+    PetFlagQueenSlimePet,       // 317/341, `:11250`/`:11275`
+    PetFlagBerniePet,           // 327, `:11254`
+    PetFlagGlommerPet,          // 328, `:11258`
+    PetFlagDeerclopsPet,        // 329, `:11262`
+    PetFlagPigPet,              // 330, `:11266`
+    PetFlagChesterPet,          // 331, `:11270`
+    PetFlagJunimoPet,           // 345, `:11279`
+    PetFlagBlueChickenPet,      // 349, `:11283`
+    PetFlagSpiffo,              // 351, `:11287`
+    PetFlagCaveling,            // 352, `:11291`
+    PetFlagDirtiestBlock,       // 354, `:11295`
+    PetFlagBoulderPet,          // 373, `:11299`
+    PetFlagRainbowBoulderPet,   // 382, `:11303`
+    PetFlagDeadCellsSwarmBiter, // 356, `:11307`
+    PetFlagPufferfish,          // 371, `:11311`
+    PetFlagAxeFairyPet,         // 372, `:11315`
+    PetFlagDd2Gato,             // 200, `:11319`
+    PetFlagDd2Ghost,            // 201, `:11323`
+    PetFlagSugarGlider,         // 218, `:11327`
+    SuspiciouslookingTentacle,  // 190, `:11332`
+    BlueFairy,                  // 27/101/102, `:11364`
+    RedFairy,                   // `:11367`
+    GreenFairy,                 // `:11370`
+    Bunny,                      // 40, `:11385`
+    Penguin,                    // 41, `:11433`
+    Puppy,                      // 91, `:11456`
+    Grinch,                     // 92, `:11470`
+    BlackCat,                   // 84, `:11484`
+    Dino,                       // 61, `:11498`
+    BabyFaceMonster,            // 154, `:11512`
+    EyeSpring,                  // 65, `:11526`
+    Snowman,                    // 66, `:11540`
+    Turtle,                     // 42, `:11554`
+    Eater,                      // 45, `:11568`
+    Skeletron,                  // 50, `:11582`
+    Hornet,                     // 51, `:11596`
+    Tiki,                       // 52, `:11610`
+    Lizard,                     // 53, `:11624`
+    Parrot,                     // 54, `:11638`
+    Truffle,                    // 55, `:11652`
+    Sapling,                    // 56, `:11666`
+    CSapling,                   // 85, `:11680`
+    Spider,                     // 81, `:11694`
+    Squashling,                 // 82, `:11708`
+    Wisp,                       // 57, `:11722`
+    CrystalLeaf,                // 60, `:11736`
+    Zephyrfish,                 // 127, `:11757`
+    MiniMinotaur,               // 136, `:11771`
 }
 
 /// The simple pet rows: `(buffType, pet projectile, flag)` — every arm whose
 /// body is exactly `BuffHandle_SpawnPetIfNeededAndSetTime(j, ref flag, proj)`
-/// (`Player.cs:11005-11252`, `:11355-11706`) or the inline copy of that
+/// (`Player.cs:11080-11328`, `:11430-11781`) or the inline copy of that
 /// helper (`buffTime[j] = 18000; flag = true; spawn if count == 0`). The
-/// helper's default `buffTimeToGive` is 18000 (`:12227`).
+/// helper's default `buffTimeToGive` is 18000 (`:12303`).
 ///
 /// WITNESS-ONLY / not dispatched: every row here is a faithful trace of the
 /// C# arm, but `MISC_DISPATCH` never contains a pet id, so no production
@@ -185,87 +185,87 @@ pub enum PetFlag {
 /// `magicLantern` bool (`Player.cs:11447`) and owns no pet flag, so it lives
 /// in `buff_effects_accessory.rs:356-` with `Player.magic_lantern`.
 pub const PET_ARMS: &[(i32, u16, PetFlag)] = &[
-    (19, 18, PetFlag::LightOrb),                    // `Player.cs:11005-11018`
-    (155, 500, PetFlag::CrimsonHeart),              // `:11019-11032`
-    (191, 653, PetFlag::CompanionCube),             // `:11033-11036`
-    (202, 701, PetFlag::PetFlagDd2Dragon),          // `:11037-11040`
-    (217, 764, PetFlag::PetFlagUpbeatStar),         // `:11041-11044`
-    (219, 774, PetFlag::PetFlagBabyShark),          // `:11045-11048`
-    (258, 815, PetFlag::PetFlagLilHarpy),           // `:11049-11052`
-    (259, 816, PetFlag::PetFlagFennecFox),          // `:11053-11056`
-    (260, 817, PetFlag::PetFlagGlitteryButterfly),  // `:11057-11060`
-    (261, 821, PetFlag::PetFlagBabyImp),            // `:11061-11064`
-    (262, 825, PetFlag::PetFlagBabyRedPanda),       // `:11065-11068`
-    (264, 854, PetFlag::PetFlagPlantero),           // `:11069-11072`
-    (266, 858, PetFlag::PetFlagDynamiteKitten),     // `:11073-11076`
-    (267, 859, PetFlag::PetFlagBabyWerewolf),       // `:11077-11080`
-    (268, 860, PetFlag::PetFlagShadowMimic),        // `:11081-11084`
-    (274, 875, PetFlag::PetFlagVoltBunny),          // `:11085-11088`
-    (284, 881, PetFlag::PetFlagKingSlimePet),       // `:11089-11092`
-    (285, 882, PetFlag::PetFlagEyeOfCthulhuPet),    // `:11093-11096`
-    (286, 883, PetFlag::PetFlagEaterOfWorldsPet),   // `:11097-11100`
-    (287, 884, PetFlag::PetFlagBrainOfCthulhuPet),  // `:11101-11104`
-    (288, 885, PetFlag::PetFlagSkeletronPet),       // `:11105-11108`
-    (289, 886, PetFlag::PetFlagQueenBeePet),        // `:11109-11112`
-    (290, 887, PetFlag::PetFlagDestroyerPet),       // `:11113-11116`
-    (291, 888, PetFlag::PetFlagTwinsPet),           // `:11117-11120`
-    (292, 889, PetFlag::PetFlagSkeletronPrimePet),  // `:11121-11124`
-    (293, 890, PetFlag::PetFlagPlanteraPet),        // `:11125-11128`
-    (294, 891, PetFlag::PetFlagGolemPet),           // `:11129-11132`
-    (295, 892, PetFlag::PetFlagDukeFishronPet),     // `:11133-11136`
-    (296, 893, PetFlag::PetFlagLunaticCultistPet),  // `:11137-11140`
-    (297, 894, PetFlag::PetFlagMoonLordPet),        // `:11141-11144`
-    (298, 895, PetFlag::PetFlagFairyQueenPet),      // `:11145-11148`
-    (299, 896, PetFlag::PetFlagPumpkingPet),        // `:11149-11152`
-    (300, 897, PetFlag::PetFlagEverscreamPet),      // `:11153-11156`
-    (301, 898, PetFlag::PetFlagIceQueenPet),        // `:11157-11160`
-    (302, 899, PetFlag::PetFlagMartianPet),         // `:11161-11164`
-    (303, 900, PetFlag::PetFlagDd2OgrePet),         // `:11165-11168`
-    (304, 901, PetFlag::PetFlagDd2BetsyPet),        // `:11169-11172`
-    (317, 934, PetFlag::PetFlagQueenSlimePet),      // `:11173-11176`
-    (327, 956, PetFlag::PetFlagBerniePet),          // `:11177-11180`
-    (328, 957, PetFlag::PetFlagGlommerPet),         // `:11181-11184`
-    (329, 958, PetFlag::PetFlagDeerclopsPet),       // `:11185-11188`
-    (330, 959, PetFlag::PetFlagPigPet),             // `:11189-11192`
-    (331, 960, PetFlag::PetFlagChesterPet),         // `:11193-11196`
-    (345, 994, PetFlag::PetFlagJunimoPet),          // `:11202-11205`
-    (349, 998, PetFlag::PetFlagBlueChickenPet),     // `:11206-11209`
-    (351, 1003, PetFlag::PetFlagSpiffo),            // `:11210-11213`
-    (352, 1004, PetFlag::PetFlagCaveling),          // `:11214-11217`
-    (354, 1018, PetFlag::PetFlagDirtiestBlock),     // `:11218-11221`
-    (373, 1056, PetFlag::PetFlagBoulderPet),        // `:11222-11225`
-    (382, 1090, PetFlag::PetFlagRainbowBoulderPet), // `:11226-11229`
-    (356, 1027, PetFlag::PetFlagDeadCellsSwarmBiter), // `:11230-11233`
-    (371, 1046, PetFlag::PetFlagPufferfish),        // `:11234-11237`
-    (372, 1050, PetFlag::PetFlagAxeFairyPet),       // `:11238-11241`
-    (200, 703, PetFlag::PetFlagDd2Gato),            // `:11242-11245`
-    (201, 702, PetFlag::PetFlagDd2Ghost),           // `:11246-11249`
-    (218, 765, PetFlag::PetFlagSugarGlider),        // `:11250-11253`
-    (190, 650, PetFlag::SuspiciouslookingTentacle), // `:11254-11267`
-    (40, 111, PetFlag::Bunny),                      // `:11307-11320`
-    (41, 112, PetFlag::Penguin),                    // `:11355-11368`
-    (91, 334, PetFlag::Puppy),                      // `:11378-11391`
-    (92, 353, PetFlag::Grinch),                     // `:11392-11405`
-    (84, 319, PetFlag::BlackCat),                   // `:11406-11419`
-    (61, 236, PetFlag::Dino),                       // `:11420-11433`
-    (154, 499, PetFlag::BabyFaceMonster),           // `:11434-11447`
-    (65, 268, PetFlag::EyeSpring),                  // `:11448-11461`
-    (66, 269, PetFlag::Snowman),                    // `:11462-11475`
-    (42, 127, PetFlag::Turtle),                     // `:11476-11489`
-    (45, 175, PetFlag::Eater),                      // `:11490-11503`
-    (50, 197, PetFlag::Skeletron),                  // `:11504-11517`
-    (51, 198, PetFlag::Hornet),                     // `:11518-11531`
-    (52, 199, PetFlag::Tiki),                       // `:11532-11545`
-    (53, 200, PetFlag::Lizard),                     // `:11546-11559`
-    (54, 208, PetFlag::Parrot),                     // `:11560-11573`
-    (55, 209, PetFlag::Truffle),                    // `:11574-11587`
-    (56, 210, PetFlag::Sapling),                    // `:11588-11601`
-    (85, 324, PetFlag::CSapling),                   // `:11602-11615`
-    (81, 313, PetFlag::Spider),                     // `:11616-11629`
-    (82, 314, PetFlag::Squashling),                 // `:11630-11643`
-    (57, 211, PetFlag::Wisp),                       // `:11644-11657`
-    (127, 380, PetFlag::Zephyrfish),                // `:11679-11692`
-    (136, 398, PetFlag::MiniMinotaur),              // `:11693-11706`
+    (19, 18, PetFlag::LightOrb),                    // `Player.cs:11080-11093`
+    (155, 500, PetFlag::CrimsonHeart),              // `:11094-11107`
+    (191, 653, PetFlag::CompanionCube),             // `:11108-11111`
+    (202, 701, PetFlag::PetFlagDd2Dragon),          // `:11112-11115`
+    (217, 764, PetFlag::PetFlagUpbeatStar),         // `:11116-11119`
+    (219, 774, PetFlag::PetFlagBabyShark),          // `:11120-11123`
+    (258, 815, PetFlag::PetFlagLilHarpy),           // `:11124-11127`
+    (259, 816, PetFlag::PetFlagFennecFox),          // `:11128-11131`
+    (260, 817, PetFlag::PetFlagGlitteryButterfly),  // `:11132-11135`
+    (261, 821, PetFlag::PetFlagBabyImp),            // `:11136-11139`
+    (262, 825, PetFlag::PetFlagBabyRedPanda),       // `:11140-11143`
+    (264, 854, PetFlag::PetFlagPlantero),           // `:11144-11147`
+    (266, 858, PetFlag::PetFlagDynamiteKitten),     // `:11148-11151`
+    (267, 859, PetFlag::PetFlagBabyWerewolf),       // `:11152-11155`
+    (268, 860, PetFlag::PetFlagShadowMimic),        // `:11156-11159`
+    (274, 875, PetFlag::PetFlagVoltBunny),          // `:11160-11163`
+    (284, 881, PetFlag::PetFlagKingSlimePet),       // `:11164-11167`
+    (285, 882, PetFlag::PetFlagEyeOfCthulhuPet),    // `:11168-11171`
+    (286, 883, PetFlag::PetFlagEaterOfWorldsPet),   // `:11172-11175`
+    (287, 884, PetFlag::PetFlagBrainOfCthulhuPet),  // `:11176-11179`
+    (288, 885, PetFlag::PetFlagSkeletronPet),       // `:11180-11183`
+    (289, 886, PetFlag::PetFlagQueenBeePet),        // `:11184-11187`
+    (290, 887, PetFlag::PetFlagDestroyerPet),       // `:11188-11191`
+    (291, 888, PetFlag::PetFlagTwinsPet),           // `:11192-11195`
+    (292, 889, PetFlag::PetFlagSkeletronPrimePet),  // `:11196-11199`
+    (293, 890, PetFlag::PetFlagPlanteraPet),        // `:11200-11203`
+    (294, 891, PetFlag::PetFlagGolemPet),           // `:11204-11207`
+    (295, 892, PetFlag::PetFlagDukeFishronPet),     // `:11208-11211`
+    (296, 893, PetFlag::PetFlagLunaticCultistPet),  // `:11212-11215`
+    (297, 894, PetFlag::PetFlagMoonLordPet),        // `:11216-11219`
+    (298, 895, PetFlag::PetFlagFairyQueenPet),      // `:11220-11223`
+    (299, 896, PetFlag::PetFlagPumpkingPet),        // `:11224-11227`
+    (300, 897, PetFlag::PetFlagEverscreamPet),      // `:11228-11231`
+    (301, 898, PetFlag::PetFlagIceQueenPet),        // `:11232-11235`
+    (302, 899, PetFlag::PetFlagMartianPet),         // `:11236-11239`
+    (303, 900, PetFlag::PetFlagDd2OgrePet),         // `:11240-11243`
+    (304, 901, PetFlag::PetFlagDd2BetsyPet),        // `:11244-11247`
+    (317, 934, PetFlag::PetFlagQueenSlimePet),      // `:11248-11251`
+    (327, 956, PetFlag::PetFlagBerniePet),          // `:11252-11255`
+    (328, 957, PetFlag::PetFlagGlommerPet),         // `:11256-11259`
+    (329, 958, PetFlag::PetFlagDeerclopsPet),       // `:11260-11263`
+    (330, 959, PetFlag::PetFlagPigPet),             // `:11264-11267`
+    (331, 960, PetFlag::PetFlagChesterPet),         // `:11268-11271`
+    (345, 994, PetFlag::PetFlagJunimoPet),          // `:11277-11280`
+    (349, 998, PetFlag::PetFlagBlueChickenPet),     // `:11281-11284`
+    (351, 1003, PetFlag::PetFlagSpiffo),            // `:11285-11288`
+    (352, 1004, PetFlag::PetFlagCaveling),          // `:11289-11292`
+    (354, 1018, PetFlag::PetFlagDirtiestBlock),     // `:11293-11296`
+    (373, 1056, PetFlag::PetFlagBoulderPet),        // `:11297-11300`
+    (382, 1090, PetFlag::PetFlagRainbowBoulderPet), // `:11301-11304`
+    (356, 1027, PetFlag::PetFlagDeadCellsSwarmBiter), // `:11305-11308`
+    (371, 1046, PetFlag::PetFlagPufferfish),        // `:11309-11312`
+    (372, 1050, PetFlag::PetFlagAxeFairyPet),       // `:11313-11316`
+    (200, 703, PetFlag::PetFlagDd2Gato),            // `:11317-11320`
+    (201, 702, PetFlag::PetFlagDd2Ghost),           // `:11321-11324`
+    (218, 765, PetFlag::PetFlagSugarGlider),        // `:11325-11328`
+    (190, 650, PetFlag::SuspiciouslookingTentacle), // `:11329-11342`
+    (40, 111, PetFlag::Bunny),                      // `:11382-11395`
+    (41, 112, PetFlag::Penguin),                    // `:11430-11443`
+    (91, 334, PetFlag::Puppy),                      // `:11453-11466`
+    (92, 353, PetFlag::Grinch),                     // `:11467-11480`
+    (84, 319, PetFlag::BlackCat),                   // `:11481-11494`
+    (61, 236, PetFlag::Dino),                       // `:11495-11508`
+    (154, 499, PetFlag::BabyFaceMonster),           // `:11509-11522`
+    (65, 268, PetFlag::EyeSpring),                  // `:11523-11536`
+    (66, 269, PetFlag::Snowman),                    // `:11537-11550`
+    (42, 127, PetFlag::Turtle),                     // `:11551-11564`
+    (45, 175, PetFlag::Eater),                      // `:11565-11578`
+    (50, 197, PetFlag::Skeletron),                  // `:11579-11592`
+    (51, 198, PetFlag::Hornet),                     // `:11593-11606`
+    (52, 199, PetFlag::Tiki),                       // `:11607-11620`
+    (53, 200, PetFlag::Lizard),                     // `:11621-11634`
+    (54, 208, PetFlag::Parrot),                     // `:11635-11648`
+    (55, 209, PetFlag::Truffle),                    // `:11649-11662`
+    (56, 210, PetFlag::Sapling),                    // `:11663-11676`
+    (85, 324, PetFlag::CSapling),                   // `:11677-11690`
+    (81, 313, PetFlag::Spider),                     // `:11691-11704`
+    (82, 314, PetFlag::Squashling),                 // `:11705-11718`
+    (57, 211, PetFlag::Wisp),                       // `:11719-11732`
+    (127, 380, PetFlag::Zephyrfish),                // `:11754-11767`
+    (136, 398, PetFlag::MiniMinotaur),              // `:11768-11781`
 ];
 
 /// One tick's accumulated writes of the mount/pet/misc block. Flags OR,

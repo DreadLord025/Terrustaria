@@ -506,7 +506,6 @@ mod projectile_dust;
 mod projectile_ai001_b;
 mod projectile_ai_dd2_shots;
 mod projectile_ai_rc_drone;
-mod projectile_ai_frostmoon;
 mod projectile_ai_guns;
 mod projectile_gun_splash;
 mod projectile_ai_moonlord;

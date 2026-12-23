@@ -1204,7 +1204,12 @@ impl App {
             self.player.as_ref().is_some_and(|p| p.auto_paint),
             self.player.as_ref().is_some_and(|p| p.unlocked_biome_torches),
         ) >= 10;
-        if ui::chrome::hotbar_lock_hit(&self.lookups, push_up, pointer) {
+        if ui::chrome::hotbar_lock_hit(
+            &self.lookups,
+            push_up,
+            pointer,
+            self.ignore_mouse_interface(),
+        ) {
             return true;
         }
         // `Main.cs:42930-42956` (Quick Stack All at `(498, 244)`) and
@@ -1234,9 +1239,10 @@ impl App {
         // `Main.cs:42142-42177`: while `mapEnabled`, the four 32x30
         // map-style icons (`screenWidth - 440 + k * 32, 40`, or the stacked
         // `(screenWidth - 40, -200 + k * 32)` under 940 px) set
-        // `player.mouseInterface = true` on hover; the click arm reads the
+        // `player.mouseInterface = true` on hover (gated
+        // `!PlayerInput.IgnoreMouseInterface`, `:42173`); the click arm reads the
         // same `ui::chrome::map_icon_rect`/`MAP_ICON_HIT` geometry.
-        if self.settings.map_enabled {
+        if self.settings.map_enabled && !self.ignore_mouse_interface() {
             let screen = Vec2::new(sw, sh);
             let pointer = self.hud_pointer();
             let (mx, my) = (pointer.x as i32, pointer.y as i32);
@@ -1257,7 +1263,11 @@ impl App {
         // from y≈77 — LEFT of the grid rect above. Without this claim the world
         // use/mine fires through the toggle (a13-draw-06-1 / a13-draw-07-2).
         if let Some(p) = self.player.as_ref() {
-            if crate::ui::builder_toggles::builder_toggle_hit(p, self.hud_pointer()) {
+            if crate::ui::builder_toggles::builder_toggle_hit(
+                p,
+                self.hud_pointer(),
+                self.ignore_mouse_interface(),
+            ) {
                 return true;
             }
         }
@@ -2915,9 +2925,9 @@ impl App {
             }
             // `Main.DrawInventory`'s closed-state pips toggle (`Main.cs:42819-42821`):
             // its left press runs `CraftingUI.DrawGridToggle` → `NewCraftingUI.
-            // ToggleInInventory` (`CraftingUI.cs:299-317`, `NewCraftingUI.cs:918-928`),
+            // ToggleInInventory` (`CraftingUI.cs:299-317`, `NewCraftingUI.cs:926-936`),
             // i.e. `Open` when the panel is closed. `Open` plays sound 10 (10 →
-            // `Menu_Open`, `:926`) and `CraftingUI.cs:316` then plays 12 — the
+            // `Menu_Open`, `:900-903`) and `CraftingUI.cs:316` then plays 12 — the
             // K2-8 open half that makes the close reversible.
             if self.inventory_open
                 && self.ui_left_press
@@ -4899,6 +4909,10 @@ impl App {
             self.debug_loadouts_search.clear();
             self.debug_loadouts_scroll = 0.0;
             self.debug_loadouts_scroll_drag = None;
+            self.debug_loadouts_back_sounded = false;
+            self.debug_loadouts_handle_hover = false;
+            self.debug_loadouts_search_button_hover = false;
+            self.debug_loadouts_cancel_hover = false;
         }
         // `CaptureManager.Instance.Active = false` (`:32`).
         if let Some(cue) = self.capture.set_active(false) {
@@ -4999,6 +5013,65 @@ impl App {
             self.debug_commands_handle_hover,
         );
         self.debug_commands_handle_hover = hover;
+        if edge {
+            self.audio.play_menu("Menu_Tick"); // `UIScrollbar.cs:120`
+        }
+    }
+
+    /// `UIDebugLoadoutsList`'s hover edges — the commands twin
+    /// ([`Self::debug_commands_hover_tick`]): `SoundEngine.PlaySound(12)` fires
+    /// once on the Back panel enter (`FadedMouseOver`,
+    /// `UIDebugLoadoutsList.cs:121-126`), the magnifier `UIImageButton`
+    /// (`UIImageButton.cs:58-62`), the cancel `UIImageButton`
+    /// (`UIWrappedSearchBar.cs:167-170`) and the scrollbar handle enter edge
+    /// (`UIScrollbar.cs:116-121`). The `UISearchBar` text box ignores mouse
+    /// interaction (`UIWrappedSearchBar.cs:134`), so it never sounds.
+    pub(crate) fn debug_loadouts_hover_tick(&mut self) {
+        if !self.debug_loadouts_open || self.front.is_some() || self.menu.is_some() {
+            self.debug_loadouts_back_sounded = false;
+            self.debug_loadouts_handle_hover = false;
+            self.debug_loadouts_search_button_hover = false;
+            self.debug_loadouts_cancel_hover = false;
+            return;
+        }
+        let (screen, pointer) = self.interface_space();
+        let container = ui::debug_loadouts::container_rect(screen);
+        let panel = ui::debug_loadouts::panel_rect(&container);
+        let back_hover = ui::in_rect(pointer, ui::debug_loadouts::back_rect(&container));
+        if ui::elements::GroupOptionButtonState::hover_sound_tick(
+            back_hover,
+            &mut self.debug_loadouts_back_sounded,
+        ) {
+            self.audio.play_menu("Menu_Tick"); // `UIDebugLoadoutsList.cs:123`
+        }
+        let button_hover = ui::in_rect(pointer, ui::debug_loadouts::search_button_rect(&panel));
+        if ui::elements::GroupOptionButtonState::hover_sound_tick(
+            button_hover,
+            &mut self.debug_loadouts_search_button_hover,
+        ) {
+            self.audio.play_menu("Menu_Tick"); // `UIImageButton.cs:61`
+        }
+        let cancel_hover = ui::in_rect(pointer, ui::debug_loadouts::search_cancel_rect(&panel));
+        if ui::elements::GroupOptionButtonState::hover_sound_tick(
+            cancel_hover,
+            &mut self.debug_loadouts_cancel_hover,
+        ) {
+            self.audio.play_menu("Menu_Tick"); // `UIWrappedSearchBar.cs:169`
+        }
+        // `UIScrollbar.cs:113-120` — the handle rect at the current view.
+        let rows = ui::debug_loadouts::visible_loadouts(
+            &self.debug_loadouts,
+            &self.debug_loadouts_search,
+        );
+        let (hover, edge) = ui::panel::scrollbar_hover_tick(
+            ui::debug_loadouts::scrollbar_rect(&panel),
+            ui::debug_loadouts::list_rect(&panel)[3],
+            ui::debug_loadouts::content_height(rows.len()),
+            self.debug_loadouts_scroll,
+            pointer,
+            self.debug_loadouts_handle_hover,
+        );
+        self.debug_loadouts_handle_hover = hover;
         if edge {
             self.audio.play_menu("Menu_Tick"); // `UIScrollbar.cs:120`
         }
@@ -5166,6 +5239,10 @@ impl App {
         self.debug_loadouts_search.clear();
         self.debug_loadouts_scroll = 0.0;
         self.debug_loadouts_scroll_drag = None;
+        self.debug_loadouts_back_sounded = false;
+        self.debug_loadouts_handle_hover = false;
+        self.debug_loadouts_search_button_hover = false;
+        self.debug_loadouts_cancel_hover = false;
         if self.menu.is_none() && self.front.is_none() {
             self.inventory_open = true; // `IngameFancyUI.cs:181-184`
         }
@@ -6616,17 +6693,22 @@ impl App {
         // write exactly like the C#.
         // `PlaySound(10)/(12)` (`:41100,41109-41119`) — the cues ARE loaded
         // (`audio.rs`'s Menu_Open/Menu_Tick, `SoundID.cs` 10/12).
-        if left && self.inventory_open && self.settings.map_enabled {
+        if left
+            && self.inventory_open
+            && self.settings.map_enabled
+            && !self.ignore_mouse_interface()
+        {
             let (sw, sh) = self.hud_screen_size();
             let screen = Vec2::new(sw, sh);
-            // `Main.cs:41087` compares the int `Main.mouseX`/`mouseY` (F4) —
-            // the same truncation the draw's hover box uses.
+            // `Main.cs:42173` compares the int `Main.mouseX`/`mouseY` (F4) —
+            // the same truncation the draw's hover box uses; the hover is
+            // gated `!PlayerInput.IgnoreMouseInterface`.
             let pointer = self.hud_pointer();
             let (mx, my) = (pointer.x as i32, pointer.y as i32);
             for k in 0..4usize {
                 let [x, y] = ui::chrome::map_icon_rect(k, screen);
                 let (x, y) = (x as i32, y as i32);
-                // `Main.cs:41087`: inclusive on all four edges.
+                // `Main.cs:42173`: inclusive on all four edges.
                 if mx >= x
                     && mx <= x + ui::chrome::MAP_ICON_HIT[0] as i32
                     && my >= y
@@ -7552,12 +7634,13 @@ impl App {
             self.coin_ammo_click(ctx, k, left);
             return;
         }
-        // The hotbar-lock + builder-accessory icon toggles (`Main.cs:42479-42596`,
+        // The hotbar-lock + builder-accessory icon toggles (`Main.cs:43612-43729`,
         // W4-g21 batch 5 hosts 71/72/73): each left press flips its state and
         // plays sound 22 (`SoundID.Unlock`), consuming the press before the slot
-        // grid. The hotbar-lock icon draws inside `DrawInventory` (`:41046`);
+        // grid. The hotbar-lock icon draws inside `DrawInventory` (`:42132`);
         // the block-replacement / torch-biome icons ride `DrawBuilderAccToggles`
-        // (`:47575-47588`) and gate on `playerInventory`.
+        // (`:48901-48914`) and gate on `playerInventory`. Every hover box carries
+        // `!PlayerInput.IgnoreMouseInterface` (`:43624`, `:43669`, `:43709`).
         if left && self.inventory_open {
             let push_up = ui::chrome::builder_accs_count_to_show(
                 self.player.as_ref().is_some_and(|p| p.info_acc_mech_show_wires),
@@ -7567,33 +7650,48 @@ impl App {
                 self.player.as_ref().is_some_and(|p| p.auto_paint),
                 self.player.as_ref().is_some_and(|p| p.unlocked_biome_torches),
             ) >= 10;
-            if ui::chrome::hotbar_lock_hit(&self.lookups, push_up, self.hud_pointer()) {
+            if ui::chrome::hotbar_lock_hit(
+                &self.lookups,
+                push_up,
+                self.hud_pointer(),
+                self.ignore_mouse_interface(),
+            ) {
                 if let Some(p) = self.player.as_mut() {
-                    p.hb_locked = !p.hb_locked; // `:42507`
+                    p.hb_locked = !p.hb_locked; // `:43640`
                 }
                 // `SoundEngine.PlaySound(22)`: case 22 is the single-voice
                 // Stop/re-create pool (`LegacySoundPlayer.cs:772-781`).
-                self.audio.play_single_voice("Unlock", -1.0, -1.0); // `:42506`
+                self.audio.play_single_voice("Unlock", -1.0, -1.0); // `:43639`
                 return;
             }
-            if ui::chrome::block_replace_hit(&self.lookups, push_up, self.hud_pointer()) {
+            if ui::chrome::block_replace_hit(
+                &self.lookups,
+                push_up,
+                self.hud_pointer(),
+                self.ignore_mouse_interface(),
+            ) {
                 if let Some(p) = self.player.as_mut() {
-                    // `:42545`: `builderAccStatus[10] = enabled ? 1 : 0`.
+                    // `:43678`: `builderAccStatus[10] = enabled ? 1 : 0`.
                     let enabled = p.builder_acc_status[10] == 0;
                     p.builder_acc_status[10] = if enabled { 1 } else { 0 };
                 }
-                self.audio.play_single_voice("Unlock", -1.0, -1.0); // `:42544`
+                self.audio.play_single_voice("Unlock", -1.0, -1.0); // `:43677`
                 return;
             }
             if self.player.as_ref().is_some_and(|p| p.unlocked_biome_torches)
-                && ui::chrome::torch_biome_hit(&self.lookups, push_up, self.hud_pointer())
+                && ui::chrome::torch_biome_hit(
+                    &self.lookups,
+                    push_up,
+                    self.hud_pointer(),
+                    self.ignore_mouse_interface(),
+                )
             {
                 if let Some(p) = self.player.as_mut() {
-                    // `:42585`: `builderAccStatus[11] = enabled ? 1 : 0`.
+                    // `:43718`: `builderAccStatus[11] = enabled ? 1 : 0`.
                     let enabled = p.builder_acc_status[11] == 0;
                     p.builder_acc_status[11] = if enabled { 1 } else { 0 };
                 }
-                self.audio.play_single_voice("Unlock", -1.0, -1.0); // `:42584`
+                self.audio.play_single_voice("Unlock", -1.0, -1.0); // `:43717`
                 return;
             }
         }
@@ -8302,12 +8400,12 @@ impl App {
             return false; // `:1251-1258`
         }
         // `TryGetSacrificeNumbers` (`CreativeUI.cs:293-296`).
-        let Some((have, cap)) = self.research.sacrifice_numbers(item.kind) else {
+        let Some((have, cap)) = self.research.sacrifice_numbers_raw(item.kind) else {
             return false;
         };
         // `Utils.Clamp(amountNeededTotal - amountWeHave, 0, amountNeededTotal)`
         // (`:297`).
-        let needed = cap.saturating_sub(have);
+        let needed = (cap as i64 - have as i64).clamp(0, cap as i64) as u32;
         if needed == 0 {
             return false; // `:298-301`
         }
@@ -13310,10 +13408,29 @@ mod tests {
             !physical.hit(app.hud_pointer()),
             "the physical layout would miss"
         );
-        // The frame's per-frame refresh is wired to the same helpers.
-        let frame_src = include_str!("frame.rs");
-        let needle = ["(self.main_m_h(), self.", "hud_pointer())"].concat();
-        assert!(frame_src.contains(needle.as_str()));
+        // Drive the real per-frame refresh `frame.rs` runs (`Main.cs:46717-46765`,
+        // hit test `:46821`): it must lay the button out on the logical screen
+        // and latch the hover for the logical pointer, while the raw physical
+        // pointer misses. The probe sits 5 px above the centre (inside the
+        // `posY - h/2 .. posY + h/2 - 10` hit box for any label height > 10,
+        // `Main.cs:45589` / `:46821`).
+        let on_button = Vec2::new(logical.pos[0], logical.pos[1] - 5.0);
+        app.mouse_pos = on_button * scale;
+        app.frame_draw_side_state();
+        assert_eq!(
+            app.ingame_options.button_layout.pos, logical.pos,
+            "the frame refresh positions the button on the logical screen"
+        );
+        assert!(
+            app.ingame_options.button_mouse_over,
+            "the logical pointer latches the hover through the frame path"
+        );
+        app.mouse_pos = on_button;
+        app.frame_draw_side_state();
+        assert!(
+            !app.ingame_options.button_mouse_over,
+            "the raw physical pointer misses the logical layout"
+        );
     }
 
     /// W4-d85 row 7 — `UIDebugCommandItem.LeftClick` (`:106-112`): the row
@@ -15659,9 +15776,10 @@ mod tests {
     /// `RightClick`'s paced-pickup arm (`:1678-1691`).
     fn right_click_grid0(kind: u16) -> App {
         let mut app = inv_app();
-        // Seed a NON-zero selection so `SwapEquip`'s `Main.EquipPageSelected`
-        // reset (`ItemSlot.cs:3308`, `:3318-3356`, `:3374`) is observable.
-        app.equip_page_selected = 2;
+        // Seed a non-zero selection (1 = housing) so `SwapEquip`'s
+        // `Main.EquipPageSelected` write (`ItemSlot.cs:3308`, `:3318-3356`,
+        // `:3374`) is observable.
+        app.equip_page_selected = 1;
         app.inventory[0] = slot(kind, 1);
         app.mouse_pos = INV_SLOT_0;
         app.ui_right_press = true;

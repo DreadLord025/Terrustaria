@@ -444,9 +444,9 @@ impl WorldGenJob {
                         let ore = world.ore_tiers;
                         // W4-g38 C5 / a01-s64-1: the gen-time starter town NPCs
                         // ride the save's native section (the SpawnStarterNPCs
-                        // pass). `World.starter_npcs` is a dead seam — the ledger
-                        // the pass actually fills is `world.gen_npcs` (vanilla
-                        // netIDs; `starter_npcs.rs:168`), decoded here through
+                        // pass). The ledger the pass fills is `world.gen_npcs`
+                        // (the single starter roster; vanilla netIDs;
+                        // `starter_npcs.rs:168`), decoded here through
                         // `kind_from_net_id` exactly as the load materialisation
                         // does (`app/mod.rs:5934-5966`). A record stores the port's
                         // internal kind id (`NpcKind::to_u16`) and the top-left

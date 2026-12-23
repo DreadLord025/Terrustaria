@@ -7,9 +7,8 @@
 //! (`:16863-16874`). All four are the swimming "2" forms of the aiStyle-7
 //! walkers Duck 362 / DuckWhite 364 / Seagull 602 / Grebe 608 — the landing
 //! arm transforms back via `Transform(this.type - 1, 0f, 200 +
-//! Main.rand.Next(200))` (`:35123`). Some inline `:NNNNN` comments here
-//! predate the 1.4.6.2 decompile — the full `NPC.cs:...` anchors and the
-//! arm `34982-35242` are authoritative.
+//! Main.rand.Next(200))` (`:35123`); the full `NPC.cs:...` anchors and
+//! the arm `34982-35242` are authoritative.
 //!
 //! **WIRED by W4-c10 (code-only mode, 2026-11-21).** The four kinds
 //! landed (`npc.rs`'s `NpcKind::Duck2`/`DuckWhite2`/`Seagull2`/`Grebe2` +
@@ -344,7 +343,7 @@ pub fn ai_style_68(
             npc.facing = -npc.facing;
             return out;
         }
-        // :34727-34734 — the proximity flutter: the player's int-truncated
+        // :35090-35097 — the proximity flutter: the player's int-truncated
         // rect vs the bird's rect grown 100 px on every side, XNA
         // Rectangle.Intersects (strict edges), or any damage taken. C# reads
         // `Main.player[this.target]` from the fixed 256-slot array, so a
@@ -360,13 +359,13 @@ pub fn ai_style_68(
         let intersects = px < bx + bw && bx < px + pw && py < by + bh && by < py + ph;
         if intersects || npc.hp < npc.max_hp {
             npc.ai[0] = 1.0;
-            npc.vy -= 6.0; // :34731
+            npc.vy -= 6.0; // :35094
             npc.net_update = true;
             npc.facing = -npc.facing;
         }
     } else {
-        // :34736-34878 — the flight.
-        // :34738-34741 — a dead target freezes the machine. C# reads
+        // :35099-35241 — the flight.
+        // :35101-35104 — a dead target freezes the machine. C# reads
         // `Main.player[this.target]` (a fixed 256-slot array), so an absent
         // slot is the inactive dummy whose `dead` is false.
         if cands
@@ -376,19 +375,19 @@ pub fn ai_style_68(
         {
             return out;
         }
-        // :34742-34747 — the 300-tick flight timer.
+        // :35105-35110 — the 300-tick flight timer.
         npc.ai[1] += 1.0;
         let flag71 = npc.ai[1] >= 300.0;
         if flag71 {
-            // :34748-34775 — the landing attempt.
+            // :35111-35138 — the landing attempt.
             if npc.vy == 0.0 || npc.collide_y || npc.wet {
-                // :34752-34755 — touched down: zero everything.
+                // :35115-35118 — touched down: zero everything.
                 npc.vx = 0.0;
                 npc.vy = 0.0;
                 npc.ai[0] = 0.0;
                 npc.ai[1] = 0.0;
                 if ctx.net_mode != 1 {
-                    // :34758-34761 — the dry landing transforms back into
+                    // :35121-35124 — the dry landing transforms back into
                     // the walker; the `200 + Main.rand.Next(200)` argument
                     // is evaluated (ONE draw) only inside this gate.
                     if (ty == 363 || ty == 365 || ty == 603 || ty == 609) && !npc.wet {
@@ -403,19 +402,19 @@ pub fn ai_style_68(
                         out.no_gravity = false;
                         out.transform = Some((ty - 1, ai1));
                     }
-                    npc.net_update = true; // :34762
+                    npc.net_update = true; // :35125
                 }
             } else {
-                // :34765-34773 — still airborne: damp and sink, cap 2.
+                // :35128-35136 — still airborne: damp and sink, cap 2.
                 npc.vx *= 0.98;
                 npc.vy += 0.1;
                 if npc.vy > 2.0 {
                     npc.vy = 2.0;
                 }
             }
-            return out; // :34774
+            return out; // :35137
         }
-        // :34776-34788 — the X bounce off oldVelocity with the ±2 floors.
+        // :35139-35151 — the X bounce off oldVelocity with the ±2 floors.
         if npc.collide_x {
             npc.facing *= -1;
             npc.vx = npc.old_vx * -0.5;
@@ -426,7 +425,7 @@ pub fn ai_style_68(
                 npc.vx = -2.0;
             }
         }
-        // :34789-34800 — the Y bounce with the ±1 floors.
+        // :35152-35163 — the Y bounce with the ±1 floors.
         if npc.collide_y {
             npc.vy = npc.old_vy * -0.5;
             if npc.vy > 0.0 && npc.vy < 1.0 {
@@ -436,7 +435,7 @@ pub fn ai_style_68(
                 npc.vy = -1.0;
             }
         }
-        // :34801-34832 — the X steering (the 3f cap). The inner `> 3` /
+        // :35164-35195 — the X steering (the 3f cap). The inner `> 3` /
         // `< -3` tests are the C#'s own (dead on the facing side, live
         // after a bounce pushed the velocity past the cap) — kept verbatim.
         if npc.facing == -1 && npc.vx > -3.0 {
@@ -460,35 +459,35 @@ pub fn ai_style_68(
                 npc.vx = 3.0;
             }
         }
-        // :34833-34857 — the ground probe: one column, `direction` tiles
+        // :35196-35220 — the ground probe: one column, `direction` tiles
         // ahead of the centre, 15 rows down from the feet. INTEGER
-        // half-width (`(float)(base.width / 2)`, :34833); the C# (int)
-        // casts truncate toward zero. InWorld fluff 2 (:34840).
+        // half-width (`(float)(base.width / 2)`, :35196); the C# (int)
+        // casts truncate toward zero. InWorld fluff 2 (:35203).
         let col = ((npc.x + (wi / 2) as f32) / 16.0) as i32 + npc.facing;
         let row = ((npc.y + h) / 16.0) as i32;
         let mut no_ground = true; // flag72
         let mut ground_near = false; // flag73
         for r in row..row + 15 {
-            // :34840-34843 — WorldGen.InWorld(col, r, 2).
+            // :35203-35206 — WorldGen.InWorld(col, r, 2).
             if col < 2 || col >= world.width - 2 || r < 2 || r >= world.height - 2 {
                 continue;
             }
-            // :34844-34847 — a null tile is a fresh empty Tile (not solid,
+            // :35207-35210 — a null tile is a fresh empty Tile (not solid,
             // no liquid) — the port's None reads the same.
             let blocked = world.tile(col, r).map_or(false, |t| {
-                // :34848 — `nactive() && tileSolid[type]` (NO solidTop /
+                // :35211 — `nactive() && tileSolid[type]` (NO solidTop /
                 // slope / halfBrick terms here) OR any liquid.
                 (t.active() && !t.inactive() && TILE_SOLID.has(t.kind)) || t.liquid > 0
             });
             if blocked {
                 if r < row + 5 {
-                    ground_near = true; // :34850-34853
+                    ground_near = true; // :35213-35216
                 }
                 no_ground = false;
-                break; // :34855
+                break; // :35218
             }
         }
-        // :34858-34877 — the hover corrections and caps (the waterfowl
+        // :35221-35240 — the hover corrections and caps (the waterfowl
         // sink +0.1 and cap +3/−4 — NOT the style-24 bird's +0.05/+2).
         if no_ground {
             npc.vy += 0.1;
@@ -586,6 +585,18 @@ mod tests {
         Style68Ctx { players, net_mode: 0, ticker: 7 }
     }
 
+    /// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70872-70893`): an
+    /// out-of-range index throws on the fixed `Main.tile` array and the
+    /// C# `catch` returns `false` — the port's `None` must be `false`, not
+    /// a solid `true`.
+    #[test]
+    fn solid_tile_treats_out_of_bounds_as_not_solid() {
+        let w = air();
+        assert!(!solid_tile(&w, -1, 10));
+        assert!(!solid_tile(&w, 10, 120));
+        assert!(!solid_tile(&w, 200, 10));
+    }
+
     /// `NPC.cs:13665-13676`, `:13689-13700`, `:16792-16803`,
     /// `:16863-16874` — the 4 SetDefaults rows (the census).
     #[test]
@@ -605,9 +616,9 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:34625-34633` — the poop gate: the column alignment, the
+    /// `NPC.cs:34984-34993` — the poop gate: the column alignment, the
     /// latch, and the Cenx bypass (a non-negative-luck player draws
-    /// NOTHING — the shared `Luck.cs:55` short-circuit).
+    /// NOTHING — the shared `GameContent/Luck.cs:55` short-circuit).
     #[test]
     fn the_poop_needs_the_player_directly_below_and_latches() {
         let w = air();
@@ -620,7 +631,7 @@ mod tests {
         let before = rng.clone();
         let out = ai_style_68(&mut n, 363, &w, &c, &mut rng);
         assert_eq!(out.poop_shot, Some((1010.0, 1011.0)), "player Centre.X, bird Centre.Y");
-        assert_eq!(n.local_ai[3], 1.0, "the one-shot latch (:34631)");
+        assert_eq!(n.local_ai[3], 1.0, "the one-shot latch (:34990)");
         assert_eq!(rng, before, "the Cenx bypass with luck 0 draws nothing");
         // The latch blocks the next tick.
         let out2 = ai_style_68(&mut n, 363, &w, &c, &mut rng);
@@ -633,7 +644,7 @@ mod tests {
         assert_eq!(n2.local_ai[3], 0.0);
     }
 
-    /// `NPC.cs:34629` → `Luck.cs:53-60` — the RNG stream witness: a
+    /// `NPC.cs:34988` → `GameContent/Luck.cs:53-60` — the RNG stream witness: a
     /// negative-luck player under the flying bird consumes EXACTLY the
     /// draws the C# would (NextFloat, then Next(5) only on the hit), in
     /// order, whether or not the poop fires.
@@ -656,31 +667,31 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:34639-34645` — the perch restores the OLD facing after
+    /// `NPC.cs:34998-35004` — the perch restores the OLD facing after
     /// TargetClosest re-faces. NOTE the C# gate `num1000 >= 0` reads the
-    /// OLD target: `ClearTarget()` sets 255 (`:42924-42927`), and 255 >= 0
+    /// OLD target: `ClearTarget()` sets 255 (`:43407-43410`), and 255 >= 0
     /// is TRUE in the C# int — the restore fires for the sentinel too.
-    /// The only skip is the field initializer's -1 (`NPC.cs:6457`), which
+    /// The only skip is the field initializer's -1 (`NPC.cs:6471`), which
     /// SetDefaults overwrites before any AI tick — unreachable live.
     #[test]
     fn the_perch_keeps_its_old_facing_when_it_had_a_target() {
         let mut w = pool();
         // Wet feet in BOTH probe columns (62 for facing -1, 64 for +1):
-        // the dry-feet flip (:34661) would otherwise undo the restore.
+        // the dry-feet flip (:35021) would otherwise undo the restore.
         wet_feet(&mut w);
         // The player is to the RIGHT: a fresh TargetClosest faces +1.
         let players = [player(2000.0, 1000.0, 0.0, false)];
         let c = ctx(&players);
         let mut n = bird(363, 1000.0, 1000.0);
         n.facing = -1;
-        n.old_direction = -1; // the UpdateNPC pre-AI latch (:90393-90395)
+        n.old_direction = -1; // the UpdateNPC pre-AI latch (:91627-91629)
         n.target = 0; // there WAS a target
         n.old_target = 0;
         n.wet = true; // stay perched (the dry arm would take off)
         ai_style_68(&mut n, 363, &w, &c, &mut UnifiedRandom::new(1));
-        assert_eq!(n.facing, -1, "the old direction wins (:34644)");
+        assert_eq!(n.facing, -1, "the old direction wins (:35003)");
         // The 255 ClearTarget sentinel ALSO restores: 255 >= 0 passes the
-        // C# gate (`:34642`), so TargetClosest's +1 is overwritten by the
+        // C# gate (`:35001`), so TargetClosest's +1 is overwritten by the
         // old -1 again. (The earlier witness expected +1 here — wrong:
         // 255 is not a negative sentinel in the C# int compare.)
         let mut n2 = bird(363, 1000.0, 1000.0);
@@ -689,8 +700,8 @@ mod tests {
         n2.target = 255;
         n2.wet = true;
         ai_style_68(&mut n2, 363, &w, &c, &mut UnifiedRandom::new(1));
-        assert_eq!(n2.facing, -1, "255 >= 0: the restore fires (:34642-34644)");
-        // The true skip: the field-initializer -1 (`NPC.cs:6457`) — the
+        assert_eq!(n2.facing, -1, "255 >= 0: the restore fires (:35001-35003)");
+        // The true skip: the field-initializer -1 (`NPC.cs:6471`) — the
         // only value that fails `num1000 >= 0`. TargetClosest's facing
         // stands.
         let mut n3 = bird(363, 1000.0, 1000.0);
@@ -702,7 +713,7 @@ mod tests {
         assert_eq!(n3.facing, 1, "-1 < 0: TargetClosest's facing stands");
     }
 
-    /// `NPC.cs:34720-34726` — a dry perch takes off at once: ai[0] = 1,
+    /// `NPC.cs:35083-35089` — a dry perch takes off at once: ai[0] = 1,
     /// netUpdate, the facing flip, NO vy impulse (unlike the flutter).
     #[test]
     fn the_dry_perch_takes_off_without_an_impulse() {
@@ -716,10 +727,10 @@ mod tests {
         assert!(n.net_update);
         assert_eq!(n.facing, -1);
         assert_eq!(n.vy, 0.0, "no impulse on the dry takeoff");
-        assert!(!out.no_gravity, "the perch arm clears noGravity (:34638)");
+        assert!(!out.no_gravity, "the perch arm clears noGravity (:34997)");
     }
 
-    /// `NPC.cs:34727-34734` — the wet proximity flutter: the grown-100
+    /// `NPC.cs:35090-35097` — the wet proximity flutter: the grown-100
     /// rect intersect (or damage) launches with vy -= 6 and the flip.
     #[test]
     fn the_wet_perch_flutters_when_the_player_comes_close() {
@@ -742,7 +753,7 @@ mod tests {
         // The swim ran first (wet, in world): the water line defaults to
         // the feet (no liquid in the air world) → line = 1022 − 6 = 1016,
         // centre 1011 ≤ line → vy = 5; then the flutter −6 → −1.
-        assert_eq!(n2.vy, -1.0, "the swim pin then the −6 flutter (:34731)");
+        assert_eq!(n2.vy, -1.0, "the swim pin then the −6 flutter (:35094)");
         // Damage alone launches even with the player far away.
         let mut n3 = bird(363, 1000.0, 1000.0);
         n3.wet = true;
@@ -752,7 +763,7 @@ mod tests {
         assert_eq!(n3.ai[0], 1.0);
     }
 
-    /// `NPC.cs:34646-34714` — the wet swim: the 19/20 X blend, the sinking
+    /// `NPC.cs:35005-35077` — the wet swim: the 19/20 X blend, the sinking
     /// halve, spriteDirection = direction, and the water-line hover with
     /// the integer `liquid / 16` shortfall and the −6 offset.
     #[test]
@@ -777,9 +788,9 @@ mod tests {
         n.vx = 1.0;
         n.vy = 2.0; // sinking
         let out = ai_style_68(&mut n, 363, &w, &c, &mut UnifiedRandom::new(1));
-        assert!(out.no_gravity, "the swim re-arms noGravity (:34670)");
-        assert_eq!(n.vx, (1.0 * 19.0 + 2.0) / 20.0, "the 19/20 blend (:34648)");
-        assert_eq!(n.sprite_dir, 1, "spriteDirection = direction (:34665)");
+        assert!(out.no_gravity, "the swim re-arms noGravity (:35030)");
+        assert_eq!(n.vx, (1.0 * 19.0 + 2.0) / 20.0, "the 19/20 blend (:35008)");
+        assert_eq!(n.sprite_dir, 1, "spriteDirection = direction (:35025)");
         // vy halved to 1; the line: row 62 dry, row 63 liquid 255 →
         // (63+1)*16 − 255/16 = 1024 − 15 = 1009, −6 → 1003. Centre 1011 >
         // 1003 → vy 1 − 0.1 = 0.9; 1011 + 0.9 = 1011.9 ≥ 1003, no snap.
@@ -787,7 +798,7 @@ mod tests {
         assert_eq!(n.facing, 1, "no obstacle: the facing stands");
     }
 
-    /// `NPC.cs:34661-34664` — the obstacle flip: a solid probe cell or a
+    /// `NPC.cs:35021-35024` — the obstacle flip: a solid probe cell or a
     /// dry feet cell reverses the direction (and spriteDirection follows).
     #[test]
     fn the_swim_flips_at_a_bank_or_a_dry_feet_cell() {
@@ -815,7 +826,7 @@ mod tests {
         n2.target = 0;
         n2.facing = 1;
         ai_style_68(&mut n2, 363, &w, &c, &mut UnifiedRandom::new(1));
-        assert_eq!(n2.facing, -1, "the dry feet cell flips (:34661-34663)");
+        assert_eq!(n2.facing, -1, "the dry feet cell flips (:35021-35023)");
         assert_eq!(n2.sprite_dir, -1);
         // A solid tile in the probe column flips too.
         let i2 = w.index(64, 63);
@@ -829,7 +840,7 @@ mod tests {
         assert_eq!(n3.facing, -1, "SolidTile flips");
     }
 
-    /// `NPC.cs:34738-34741` — a dead target freezes the flight: no timer
+    /// `NPC.cs:35101-35104` — a dead target freezes the flight: no timer
     /// increment, no steering, noGravity stays true.
     #[test]
     fn the_dead_target_freezes_the_flight() {
@@ -849,7 +860,7 @@ mod tests {
         assert!(out.no_gravity);
     }
 
-    /// `NPC.cs:34743-34774` + `:81084-81114` — the dry landing at tick 300:
+    /// `NPC.cs:35111-35137` + `:82064-82094` — the dry landing at tick 300:
     /// the zeros, the Transform(type − 1) with the ONE Next(200) draw, the
     /// −4 reposition (22 down, 26 up), the 22×26 walker box, ai[1] = the
     /// drawn 200..399 AFTER the reset, and the stream witness.
@@ -876,22 +887,22 @@ mod tests {
             assert_eq!(n.y, 996.0, "the ±height reposition nets −4");
             assert_eq!(n.size(), (22.0, 26.0), "the walker box");
             assert_eq!(n.ai[0], 0.0);
-            assert_eq!(n.ai[1], want_ai1, "ai[1] = the drawn idle (:81112)");
+            assert_eq!(n.ai[1], want_ai1, "ai[1] = the drawn idle (:82092)");
             assert_eq!(n.local_ai, [0.0; 4], "SetDefaults zeroed localAI");
             assert_eq!(n.vx, 0.0);
             assert_eq!(n.vy, 0.0);
             assert_eq!(n.hp, 3);
             assert!(n.net_update);
-            assert_eq!(n.target, 0, "the Transform's TargetClosest (:81101)");
+            assert_eq!(n.target, 0, "the Transform's TargetClosest (:82081)");
             assert_eq!(n.target_set_frame, 7, "the ticker stamp");
             // SetDefaults clears noGravity (:8575); the arm's `:34994` true
             // does not survive the transform, so the adapter's gravity gate
-            // (`npc.rs:14062`) runs on this tick.
+            // (`npc.rs:17490`) runs on this tick.
             assert!(!out.no_gravity, "SetDefaults' noGravity = false (:8575)");
         }
     }
 
-    /// `NPC.cs:34750-34763` — a WET landing zeroes the state but never
+    /// `NPC.cs:35113-35126` — a WET landing zeroes the state but never
     /// transforms (the `!base.wet` gate) and draws NOTHING; the client
     /// (netMode 1) skips the transform + netUpdate too.
     #[test]
@@ -923,11 +934,11 @@ mod tests {
         n2.net_update = false;
         let out2 = ai_style_68(&mut n2, 603, &w, &c2, &mut rng);
         assert_eq!(out2.transform, None);
-        assert!(!n2.net_update, "the client skips the netUpdate (:34756)");
+        assert!(!n2.net_update, "the client skips the netUpdate (:35119)");
         assert_eq!(rng, before, "the client draws nothing");
     }
 
-    /// `NPC.cs:34765-34773` — the airborne 300-tick descent: ×0.98 X damp,
+    /// `NPC.cs:35128-35136` — the airborne 300-tick descent: ×0.98 X damp,
     /// +0.1 sink capped at 2, no landing until touchdown.
     #[test]
     fn the_airborne_landing_attempt_damps_and_sinks() {
@@ -951,7 +962,7 @@ mod tests {
         assert_eq!(rng, before, "the descent draws nothing");
     }
 
-    /// `NPC.cs:34776-34800` — the bounce arms: oldVelocity × −0.5 with the
+    /// `NPC.cs:35139-35163` — the bounce arms: oldVelocity × −0.5 with the
     /// ±2 X floors and the ±1 Y floors.
     #[test]
     fn the_flight_bounces_off_old_velocity() {
@@ -990,7 +1001,7 @@ mod tests {
         assert_eq!(n3.vy, -0.9);
     }
 
-    /// `NPC.cs:34833-34877` — the ground probe: solid or liquid within 15
+    /// `NPC.cs:35196-35240` — the ground probe: solid or liquid within 15
     /// rows below the feet brakes (−0.1), within the first 5 rows brakes
     /// harder (−0.2 more); open air sinks +0.1; the +3/−4 caps hold.
     #[test]
@@ -1012,7 +1023,7 @@ mod tests {
         // near ground → −0.1 − 0.2 = −0.3.
         assert_eq!(n.vx, 0.1);
         assert_eq!(n.vy, -0.3, "the near-ground double brake");
-        // Liquid counts as ground too (:34848); far ground (row 70 ≥ 68).
+        // Liquid counts as ground too (:35211); far ground (row 70 ≥ 68).
         let mut w2 = air();
         let i2 = w2.index(64, 70);
         w2.tiles[i2] = Tile { kind: 0, liquid: 1, ..Default::default() };
@@ -1047,8 +1058,8 @@ mod tests {
         assert_eq!(n5.vy, -4.0, "the rise cap");
     }
 
-    /// `NPC.cs:34716-34719` — the client's perch returns after the swim:
-    /// no takeoff, no flutter, and the poop gate is suppressed (:34625).
+    /// `NPC.cs:35079-35082` — the client's perch returns after the swim:
+    /// no takeoff, no flutter, and the poop gate is suppressed (:34984).
     #[test]
     fn the_client_perch_returns_after_the_swim() {
         let w = pool();
@@ -1056,16 +1067,16 @@ mod tests {
         let c = Style68Ctx { net_mode: 1, ..ctx(&players) };
         let mut n = bird(363, 1000.0, 1000.0);
         n.target = 0;
-        n.old_target = 0; // the pre-AI latch (:90393-90395) — an unchanged
+        n.old_target = 0; // the pre-AI latch (:91627-91629) — an unchanged
         n.net_update = false; // target arms NO flag; the takeoff is what's skipped
         // Wet: the single-player arm would flutter; the client returns
         // after the swim with no state change.
         n.wet = true;
         // Steady-state facing: the player centre 1010 sits LEFT of the
         // bird centre 1014, so SetTargetTrackingValues faces -1
-        // (`:77751-77754`). Mirror the UpdateNPC pre-AI latch with that
-        // settled facing (`:90393-90395`) — then target/facing/directionY
-        // are all unchanged and the shared change flag (`:77776-77779`)
+        // (`:78708-78711`). Mirror the UpdateNPC pre-AI latch with that
+        // settled facing (`:91627-91629`) — then target/facing/directionY
+        // are all unchanged and the shared change flag (`:78732-78735`)
         // arms NOTHING; the takeoff netUpdate is the only flag left for
         // the client to (not) raise.
         n.facing = -1;

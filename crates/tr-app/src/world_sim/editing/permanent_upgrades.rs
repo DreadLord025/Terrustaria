@@ -43,7 +43,8 @@
 //! `use_pet_license_with` → `town_arrival_pets::exchange_resident_pet`), which
 //! owns 4829/4830/4910 and posts `Misc.PetExchangeSuccess` /
 //! `Misc.PetExchangeFail` (`NPC.cs:81889-81896`); the `pet_license_item_check`
-//! below is a shadowed dead duplicate (its `editing.rs` call was removed).
+//! below is a shadowed thin delegate to that live path (its `editing.rs` call
+//! was removed, c23983).
 //!
 //! ## Persistence
 //!
@@ -389,129 +390,22 @@ fn quick_spawn_item(app: &mut App, kind: u16, stack: u32) {
     }
 }
 
-/// `ItemCheck_UsePetLicenses` (`Player.cs:45824-45838`) → `LicenseOrExchangePet`
-/// (`:45910-45917`) → `NPC.UnlockOrExchangePet` (`NPC.cs:81873-81897`). The
-/// grant gate (`:45912`) is `ItemTimeIsZero && (!petBoughtFlag ||
-/// NPC.AnyNPCs(npcType))`.
-fn try_use_pet_license(app: &mut App, held: ItemSlot, npc_type: i32, key: &str) -> bool {
-    let bought = match npc_type {
-        637 => app.world.bought_cat,
-        638 => app.world.bought_dog,
-        _ => app.world.bought_bunny,
-    };
-    // `NPC.AnyNPCs(npcType)` (`NPC.cs:89873-89883`): active && type match.
-    // No ported kind carries these net ids today, so the scan never answers
-    // — kept LIVE for the shape (a6 `d46221b2`'s arm, research/263): when a
-    // town-pet kind lands, the exchange gate starts answering without a
-    // re-edit here.
-    let any_npcs = app
-        .npcs
-        .iter()
-        .any(|n| n.hp > 0 && n.kind.net_id() == npc_type);
-    // `:45440`: ItemTimeIsZero + (!bought || AnyNPCs). The caller owns the
-    // outer `itemAnimation > 0` half (`:45354`).
-    if ticks_of(app.item_time) != 0 || (bought && !any_npcs) {
-        return false;
-    }
-    // `:45442`: ApplyItemTime(sItem).
-    app.item_time = use_time_secs(held);
-    // `NPC.UnlockOrExchangePet`'s `!petBoughtFlag` arm (`NPC.cs:80904-80909`):
-    // raise the flag + broadcast the license text ONCE. The exchange arms
-    // (`:80910-80917`, the bought && AnyNPCs pass) need the variation profile
-    // — unported, they fold to the `Misc.PetExchangeFail` line WITHOUT a
-    // re-raise or a license re-print (a6 `d46221b2`'s `!bought` guard,
-    // research/263). The `NetMessage.TrySendData(7)` sync `:80908` has no SP
-    // port.
-    if !bought {
-        match npc_type {
-            637 => app.world.bought_cat = true,
-            638 => app.world.bought_dog = true,
-            _ => app.world.bought_bunny = true,
-        }
-        app.chat
-            .new_text(crate::lang::text(key), crate::chat::COLOR_WORLD);
-    } else {
-        // `RerollVariationForNPCType` (`:80910`) — no TownNPCProfiles in the
-        // port, always false → the fail line (`:80914-80917`). THE SUCCESS
-        // LEG (g87c, research/263 §6.3, a6 138 §12.2's shared contract):
-        // when f43b splices `town_arrival_pets::reroll_variation_for_npc_type`
-        // (f43 `79a037f5e` :150-184, first-resident-only, the ≤100-draw cap,
-        // the legacy-0 roll, the heal :178-179) onto the live Npc roster
-        // (`PetVariationSlot` = active/npc_type/variation_index/hp/max_hp,
-        // the roll on `RngKey::UpdatePlayers` next_max — `Profiles.cs:216`
-        // Next(6), the §10.2 quick_spawn_item precedent; the name draw is
-        // WorldGen.genRand, a DIFFERENT stream), this arm becomes:
-        //   let success = reroll_variation_for_npc_type(&mut slots, npc_type,
-        //       &mut |n| roll_rng.next_max(n));
-        //   key = if success { "Misc.PetExchangeSuccess" } else { Fail };
-        // — Success/Fail both consume one (`:45442`), no flag re-raise, no
-        // license re-print; g10 `5dee28650`'s kinds make the scan answer.
-        app.chat.new_text(
-            crate::lang::text("Misc.PetExchangeFail"),
-            crate::chat::COLOR_WORLD,
-        );
-    }
-    // `:43280-43326`: the generic consumable tail — one per use.
-    consume_one(app);
-    true
-}
-
-/// The Pet License `ItemCheck` machine — called once per tick from
-/// `update_editing` at the permanent-item seam (`Player.cs:43606`, after the
-/// Peddler's Satchel `:43605`). The three licenses dispatch by kind; the
-/// bought-flag gate lives inside the grant (the shared fn-pointer machine
-/// cannot carry the per-license npc type + text key, so the license runs the
-/// same press-edge start + per-tick grant inline). Returns true when it
+/// The Pet License `ItemCheck` shadow — its `editing.rs` call was removed
+/// (c23983): `powerups::powerup_item_check` owns 4829/4830/4910
+/// (`is_powerup` + `use_pet_license_with` → `exchange_resident_pet`,
+/// `NPC.cs:81873-81897`, the `Misc.PetExchangeSuccess`/`Fail` arms). Kept as
+/// the anchor-canary marker (`anchors.txt`) and a thin delegate so the shadow
+/// can never diverge from the live path. Returns true when the delegate
 /// STARTED a use this tick.
+#[allow(dead_code)]
 pub(crate) fn pet_license_item_check(app: &mut App, press_edge: bool) -> bool {
-    let held = app.inventory[app.selected];
-    let (kind, npc_type, key) = match held.kind {
-        LICENSE_CAT => (LICENSE_CAT, 637, "Misc.LicenseCatUsed"),
-        LICENSE_DOG => (LICENSE_DOG, 638, "Misc.LicenseDogUsed"),
-        LICENSE_BUNNY => (LICENSE_BUNNY, 656, "Misc.LicenseBunnyUsed"),
-        _ => return false,
-    };
-    // `:42597-42603` CCed → ItemCheck zeroes only the animation and returns
-    // BEFORE the `itemTime` countdown (`:42836`), so `itemTime` is neither
-    // reset nor drained on CCed ticks.
-    if app.player.as_ref().is_some_and(|p| p.dead || p.cced()) {
-        app.swing = 0.0;
-        app.swing_max = 0.0;
+    if !matches!(
+        app.inventory[app.selected].kind,
+        LICENSE_CAT | LICENSE_DOG | LICENSE_BUNNY
+    ) {
         return false;
     }
-    if held.count == 0 {
-        // `Player.cs:43234-43238`: the 0-stack slot keeps its type through
-        // the swing (`itemTime = itemAnimation`, `:43732-43735`) and only
-        // TurnsToAir once the animation reaches 0.
-        if ticks_of(app.swing) == 0 {
-            app.inventory[app.selected] = crate::item::EMPTY_SLOT;
-        }
-        return false;
-    }
-    // `Player.cs:43257-43264` — `ItemCheck_OwnerOnlyCode` (which calls
-    // `ItemCheck_UsePetLicenses`, `:44019`) runs inside
-    // `if (!JustDroppedAnItem && IsAllowedToHoldItems)`: a drop-tick press
-    // starts nothing and consumes nothing (the powerup_item_check head gate
-    // returns false on the latch, so this inline arm must carry it too).
-    if app.player.as_ref().is_some_and(|p| p.just_dropped_an_item) {
-        return false;
-    }
-    if ticks_of(app.swing) > 0 {
-        try_use_pet_license(app, held, npc_type, key);
-        return false;
-    }
-    if app.mine_down && !app.mouse_interface_now() && press_edge {
-        app.swing_max = crate::item::use_animation_secs_of(kind, held.prefix);
-        app.swing = app.swing_max;
-        start_swing_extras(app, kind);
-        app.attack_cd = app.swing_max;
-        app.item_time = 0.0;
-        try_use_pet_license(app, held, npc_type, key);
-        app.mine_target = None;
-        app.mine_timer = 0.0;
-        return true;
-    }
-    false
+    crate::powerups::powerup_item_check(app, press_edge)
 }
 
 // ---- witnesses (W4-g87) — WRITTEN NOT RUN (code-only mode, no compiler) ----
@@ -520,7 +414,8 @@ pub(crate) fn pet_license_item_check(app: &mut App, press_edge: bool) -> bool {
 // MUTED (the use-sound draws are audio-only; muting keeps the RNG witnesses
 // off the UpdatePlayers stream). The Demon Heart / Minecart Powerup ride the
 // shared permanent-upgrade machine (the press-edge start + the ItemTimeIsZero
-// grant); the Pet Licenses run their own inline machine (the bought-flag gate).
+// grant); the Pet Licenses delegate to the live `powerups::powerup_item_check`
+// machine (the bought-flag gate + the exchange).
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -756,11 +651,10 @@ mod tests {
         assert!(!bunny.world.bought_dog, "the dog flag stays false");
     }
 
-    /// `NPC.AnyNPCs(npcType)` (`NPC.cs:89873-89883`) matches the NET ID, not
-    /// mere liveness: a resident non-pet NPC does not open the exchange gate
-    /// (a6 `d46221b2`'s live-scan shape). The positive exchange path needs a
-    /// TownCat/Dog/Bunny kind (637/638/656) — unshipped, unwitnessable until
-    /// the town-pet lane lands; the scan answers then without a re-edit.
+    /// `NPC.AnyNPCs(npcType)` (`NPC.cs:91133-91143`) matches the NET ID, not
+    /// mere liveness: a resident non-pet NPC does not open the exchange gate.
+    /// The TownCat/Dog/Bunny kinds (637/638/656) ship (`npc.rs`), and the
+    /// positive exchange path is witnessed in `powerups.rs`.
     #[test]
     fn w4_g87_a_resident_non_pet_does_not_open_the_exchange() {
         let mut app = rig(LICENSE_CAT, 2, false);
@@ -849,9 +743,10 @@ mod tests {
         );
     }
 
-    /// c2780: the Pet License's inline machine carries the same consumable
-    /// tail (`Player.cs:43732-43735` → `:43234-43238`): the 0-stack license
-    /// keeps its type through the swing and re-arms `itemTime = itemAnimation`.
+    /// c2780: the Pet License delegates to `powerups::powerup_item_check`,
+    /// which carries the same consumable tail (`Player.cs:43732-43735` →
+    /// `:43234-43238`): the 0-stack license keeps its type through the swing
+    /// and re-arms `itemTime = itemAnimation`.
     #[test]
     fn c2780_the_last_license_keeps_its_type_until_the_swing_ends() {
         let mut app = rig(LICENSE_CAT, 1, false);
@@ -881,8 +776,8 @@ mod tests {
     /// c2781: `Player.cs:43257-43264` wraps `ItemCheck_OwnerOnlyCode` (which
     /// calls `ItemCheck_UsePetLicenses`, `:44019`) in
     /// `if (!JustDroppedAnItem && IsAllowedToHoldItems)`. The drop tick
-    /// refuses the Pet License start/consumption (`powerups.rs:510-512`
-    /// returns false on the latch, so this inline arm carries its own gate).
+    /// refuses the Pet License start/consumption (`powerup_item_check`'s head
+    /// gate returns false on the latch).
     #[test]
     fn c2781_pet_license_drop_tick_is_refused_by_the_owner_only_head_gate() {
         let mut app = rig(LICENSE_CAT, 2, false);

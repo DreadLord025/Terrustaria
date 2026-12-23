@@ -17,14 +17,14 @@ use crate::World;
 /// tiles, 120.
 const MAX_WALKER_DISTANCE: i32 = 1920 / 16;
 
-/// `WorldGen.SolidTile3(int, int)` (`WorldGen.cs:70465-70472`) →
-/// `SolidTile3(Tile)` (`:70474-70483`): `t.nactive() && tileSolid[type] &&
+/// `WorldGen.SolidTile3(int, int)` (`WorldGen.cs:71226-71233`) →
+/// `SolidTile3(Tile)` (`:71235-71246`): `t.nactive() && tileSolid[type] &&
 /// !tileSolidTop[type]`. It omits `SolidTile`'s slope/half-brick terms, so it
 /// is the LOOSE solid test — but its `nactive()` still requires an active,
 /// non-actuated tile (active AND NOT inactive), so actuated/framed-off tiles
 /// are NOT solid here. The port's `edit::solid_tile` is the strict
 /// `SolidTile` (also slope/half-brick), NOT this one.
-/// `InWorld(i, j, 1)` (`:9688-9695`) refuses the 1-tile border; the null
+/// `InWorld(i, j, 1)` (`:9640-9647`) refuses the 1-tile border; the null
 /// tile arm maps to the port's out-of-bounds `None`.
 pub fn solid_tile3(world: &World, x: i32, y: i32) -> bool {
     if x < 1 || x >= world.width - 1 || y < 1 || y >= world.height - 1 {
@@ -38,11 +38,11 @@ pub fn solid_tile3(world: &World, x: i32, y: i32) -> bool {
     t.active() && !t.inactive() && td::TILE_SOLID.has(t.kind) && !td::TILE_SOLID_TOP.has(t.kind)
 }
 
-/// `Collision.ExpandVertically` (`Collision.cs:4372-4416`): expand the
+/// `Collision.ExpandVertically` (`Collision.cs:4403-4451`): expand the
 /// column up/down from `(start_x, start_y)` until a `SolidTile3` cell or a
 /// bound. Returns `(topY, bottomY)` — both INCLUSIVE of the blocking cell
 /// (the callers do `topY++`/`bottomY--` to get the free span). The
-/// `InWorld(x, y, 10)` gate (`:4376`) returns the unchanged start pair.
+/// `InWorld(x, y, 10)` gate (`:4407`) returns the unchanged start pair.
 /// `pub` since W4-d33 style 102: the Sand Elemental's sandnado placement
 /// (`NPC.cs:40248`, `StrayMethods.CanSpawnSandstormHostile` `:47-63`)
 /// calls it directly.
@@ -56,7 +56,7 @@ pub fn expand_vertically(
     let mut top_y = start_y;
     let mut bottom_y = start_y;
     // `InWorld(startX, startY, 10)` — the border refusal leaves both ends
-    // at the start (`:4376-4379`).
+    // at the start (`:4407-4410`).
     if start_x < 10
         || start_x >= world.width - 10
         || start_y < 10
@@ -65,7 +65,7 @@ pub fn expand_vertically(
         return (top_y, bottom_y);
     }
     for _ in 0..max_expand_up {
-        // `:4382-4389`: the `topY <= 0` / `topY < 10` guards collapse to
+        // `:4413-4424`: the `topY <= 0` / `topY < 10` guards collapse to
         // `< 10`; the null-tile arm is the port's `None`.
         if top_y < 10 || world.tile(start_x, top_y).is_none() {
             break;
@@ -76,7 +76,7 @@ pub fn expand_vertically(
         top_y -= 1;
     }
     for _ in 0..max_expand_down {
-        // `:4398-4405`: `bottomY >= maxTilesY - 10` subsumes the second
+        // `:4433-4444`: `bottomY >= maxTilesY - 10` subsumes the second
         // `>` guard; same null arm.
         if bottom_y >= world.height - 10 || world.tile(start_x, bottom_y).is_none() {
             break;
@@ -248,7 +248,7 @@ mod tests {
 
     #[test]
     fn solid_tile3_is_the_loose_test_not_solid_tile() {
-        // `WorldGen.cs:70474-70483`: nactive && solid && !solidTop. Dirt
+        // `WorldGen.cs:71235-71246`: nactive && solid && !solidTop. Dirt
         // yes; a platform (solidTop) no; an inactive tile no; the border
         // no (`InWorld(i, j, 1)`).
         let mut w = flat_world();
@@ -266,7 +266,7 @@ mod tests {
 
     #[test]
     fn expand_vertically_stops_on_the_floor_inclusive() {
-        // `Collision.cs:4396-4414`: the down loop stops ON the solid cell
+        // `Collision.cs:4431-4451`: the down loop stops ON the solid cell
         // (bottomY = 120), the up loop runs its 10 free rows.
         let w = flat_world();
         let (top, bottom) = expand_vertically(&w, 150, 119, 10, 2);
@@ -362,14 +362,17 @@ mod tests {
         // By construction: no function in this module takes or touches a
         // RNG — the census is the C# bodies themselves (`StrayMethods.cs:
         // 83-156`, zero `Main.rand`; the `showDebug` arms are dead at the
-        // only caller). This witness pins the API shape: a seeded stream
-        // is untouched across the whole walk.
+        // only caller). This witness pins the API shape at compile time: the
+        // walker entry has no RNG parameter, and the walk is a pure function
+        // of the tile grid (same world + centre → same ends).
+        let _: fn(&World, (f32, f32)) -> ((i32, i32), (i32, i32)) = check_arena_score;
         let w = flat_world();
-        let mut rng = crate::UnifiedRandom::new(1234);
-        let before = rng.next();
-        let mut rng = crate::UnifiedRandom::new(1234);
-        let _ = check_arena_score(&w, (2408.0, 1920.0));
-        assert_eq!(rng.next(), before, "the walk consumed no draws");
+        let center = (2408.0, 1920.0);
+        assert_eq!(
+            check_arena_score(&w, center),
+            check_arena_score(&w, center),
+            "the walk is a pure function of the tile grid"
+        );
     }
 
     /// W4-c40 — `CanSpawnSandstormHostile` on open air above the flat

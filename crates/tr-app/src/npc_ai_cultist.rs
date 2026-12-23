@@ -2744,7 +2744,7 @@ mod tests {
         assert_eq!(orb.y, -75.0, "Center.Y - 100");
     }
 
-    /// a04-s013-4 — state 7's five-spoke 522 fan (`:65290-65296`): shot #1
+    /// a04-s013-4 — state 7's five-spoke 522 fan (`:66110-66118`; `NextFloat` at `:66114`): shot #1
     /// spawns no clone fan, the boss emits five `AncientLight` requests and
     /// each spoke spends exactly one `NextFloat` (the ai1 phase).
     #[test]

@@ -1416,6 +1416,10 @@ impl App {
         for id in tr_core::scene::FilterId::ALL {
             self.filter_driver.board.deactivate(id);
         }
+        // `Main.cs:53635-53637`: `SkyManager.Instance["Ambience"].Deactivate()`
+        // — the quit clear drops the ambience sky (any netMode), so it leaves
+        // `_activeSkies` and stops drawing (c0143).
+        self.ambience.deactivate();
         // `Main.cs:53643-53645`: the slime triple zeroes unconditionally.
         self.world.slime_rain = false;
         self.world.slime_rain_time = 0.0;

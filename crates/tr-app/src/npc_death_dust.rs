@@ -138,8 +138,8 @@
 //!
 //! | C# type(s) | port kind(s) | death arm | shape |
 //! | --- | --- | --- | --- |
-//! | 23 | MeteorHead | `:89487-89501` | 50× Next(2)-selected 25/6 + 50× type-6 vel×6 |
-//! | 120/137/138 | IlluminantSlime (138) | `:85490-85494` | 50× type-71 alpha 200, vel×1.5 |
+//! | 23 | MeteorHead | `:90722-90755` | 50× Next(2)-selected 25/6 + 50× type-6 vel×6 |
+//! | 120/137/138 | IlluminantSlime (138) | `:86605-86625` | 50× type-71 alpha 200, vel×1.5 |
 //! | 143/144/145 | the snowman trio | `:85370-85375` | 50× type-76 noGravity, scale×1.2 |
 //! | 147/184 | IceSlime/SpikedIceSlime | `:85350-85355` | 30× (76 noGravity + 4 tinted) pairs |
 //! | 183 | Crimslime | `:85420-85424` | 50× type-136 `this.alpha`/`this.color`, vel×2 |

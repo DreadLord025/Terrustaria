@@ -1,5 +1,5 @@
 //! The gen-time town-NPC ledger — the `Guide` pass (`GenPassNameID.
-//! SpawnStarterNPCs`, `WorldGen.cs:19685-19897`).
+//! SpawnStarterNPCs`, `WorldGen.cs:19847-20059`).
 //!
 //! Vanilla spawns the world's starter town NPCs with `NPC.NewNPC` inside the
 //! pass; the port's `World` is tiles + save state, so the spawns land in a
@@ -9,7 +9,7 @@
 //! `kind_from_net_id` (the bestiary's `net_id` rows).
 //!
 //! RNG model: `NPC.NewNPC` → `GiveTownUniqueDataToNPCsThatNeedIt`
-//! (`NPC.cs:80839-80856`) → `getNewNPCName` (`:7276-7325`) draws
+//! (`NPC.cs:81818-81835`) → `getNewNPCName` (`:7310-7359`) draws
 //! `Language.RandomFromCategory(<Kind>Names, WorldGen.genRand)`. A legacy
 //! profile then discards that name and re-draws; the one variant profile in
 //! the starter set (the white bunny 656) instead rolls `Next(6)` and draws
@@ -27,17 +27,20 @@
 //! anniversary arms set their fixed names/variation indices verbatim.
 //!
 //! Deviations (ANALYSIS "Starter NPCs (W4-d105)"):
-//! - The `BirthdayParty.CelebratingNPCs` list (`:19728+`) is runtime party
+//! - The `BirthdayParty.CelebratingNPCs` list (`:19890+`) is runtime party
 //!   state, not world state — the anniversary spawns land, the party does
-//!   not start at generation.
+//!   not start at generation. (C# clears `TempPartyCelebratingNPCs` in
+//!   `ResetTempsToDayTime`, `WorldFile.cs:1043`, after `SetTempToOngoing`
+//!   copied it, so the saved file and the reloaded `CelebratingNPCs` are
+//!   empty too.)
 //! - Every spawn-owned arrival flag lands: `unlockedMerchantSpawn` (the
-//!   anniversary Angler `:19761` and the standalone bees Angler `:19869`),
-//!   `unlockedDemolitionistSpawn` (`:19878`), `boughtBunny` (`:19814`) and
-//!   `unlockedSlimePurpleSpawn` (`:19809`), alongside `savedTaxCollector`,
-//!   `savedMech`, `unlockedPrincessSpawn`, `unlockedPartyGirlSpawn` and
-//!   `unlockedSlimeRainbowSpawn`.
+//!   anniversary Merchant 17 `:19923` and the standalone bees Merchant 17
+//!   `:20031`), `unlockedDemolitionistSpawn` (`:20040`), `boughtBunny`
+//!   (`:19976`) and `unlockedSlimePurpleSpawn` (`:19971`), alongside
+//!   `savedTaxCollector`, `savedMech`, `unlockedPrincessSpawn`,
+//!   `unlockedPartyGirlSpawn` and `unlockedSlimeRainbowSpawn`.
 //! - The tenth-anniversary first spawn's home is `Main.spawnTileX/Y`
-//!   (`:19709-19710`) while every later spawn homes at its own adjusted
+//!   (`:19871-19872`) while every later spawn homes at its own adjusted
 //!   floor position — kept verbatim.
 //! - The App materialisation decodes the netID through `kind_from_net_id`
 //!   (the bestiary rows); the kinds the bestiary does not carry yet (the
@@ -58,7 +61,7 @@ use crate::world::World;
 /// `townNpcVariationIndex` write (−1 = untouched).
 ///
 /// Every record is homeless (`NPC.homeless = true` on each write,
-/// `WorldGen.cs:19712/19736/19747/…/19895`); `home_x`/`home_y` are the
+/// `WorldGen.cs:19874/19898/19909/…/20057`); `home_x`/`home_y` are the
 /// independent `homeTileX/Y` fallback, NOT a housed anchor. The App
 /// materialises these with `home = None` (W5-NPC-ACTIVE) so the port's
 /// `home == None` homeless model matches.
@@ -87,8 +90,8 @@ pub struct StarterNpc {
     pub name_variation: i32,
 }
 
-/// `WorldGen.GetAdjustedFloorPosition` (`WorldGen.cs:24175-24198`) +
-/// `Scan3By3` (`:24200-24229`): the 3×3 clear box with a solid floor row,
+/// `WorldGen.GetAdjustedFloorPosition` (`WorldGen.cs:24440-24463`) +
+/// `Scan3By3` (`:24465-24498`): the 3×3 clear box with a solid floor row,
 /// scanned up from `(x-1, y-2)` while blocked (down to `spawnTileY - 10`),
 /// then down while floorless (up to `spawnTileY + 10`). Returns the box's
 /// bottom-centre `(num + 1, num2 + 2)`.
@@ -120,7 +123,7 @@ fn adjusted_floor_position(world: &World, x: i32, y: i32, spawn_y: i32) -> (i32,
         (is_empty, has_floor)
     };
     // The C# loops scan at the CURRENT row, then step only when the scan
-    // still fails (`:24181-24196`) — the boundary checks ride the stepped
+    // still fails (`:24446-24461`) — the boundary checks ride the stepped
     // row, so the last scanned row can sit exactly on the ±10 limit.
     let mut is_empty = false;
     let mut has_floor = false;
@@ -140,7 +143,7 @@ fn adjusted_floor_position(world: &World, x: i32, y: i32, spawn_y: i32) -> (i32,
     (tx, ty + 2)
 }
 
-/// The `Guide` pass body (`WorldGen.cs:19685-19897`). `spawn_x`/`spawn_y`
+/// The `Guide` pass body (`WorldGen.cs:19847-20059`). `spawn_x`/`spawn_y`
 /// are the pass-time `Main.spawnTileX/Y` — the port's Spawn Point product
 /// (`step_world_tail`'s formula, published early by the adapter).
 pub(crate) fn pass_starter_npcs(
@@ -161,7 +164,7 @@ pub(crate) fn pass_starter_npcs(
     let good = flags.contains(SeedFlags::FOR_THE_WORTHY);
     let skyblock = flags.contains(SeedFlags::SKYBLOCK);
     let anniversary = flags.contains(SeedFlags::TENTH_ANNIVERSARY);
-    // `NPC.cs:80844-80848`: `getNewNPCName` draws once, then the
+    // `NPC.cs:81823-81828`: `getNewNPCName` draws once, then the
     // `TownNPCProfiles` branch calls `profile.RollVariation()` and
     // `profile.GetNameForVariant`. Every starter kind here has a profile; the
     // stacked/legacy/transformable profiles (`Profiles.cs:19-22`, `:83-86`,
@@ -184,7 +187,7 @@ pub(crate) fn pass_starter_npcs(
     };
     let mut push = |world: &mut World, n: StarterNpc| world.gen_npcs.push(n);
     if anniversary {
-        // `:19690-19725` — the first spawn at the adjusted floor, the kind
+        // `:19850-19887` — the first spawn at the adjusted floor, the kind
         // by the seed trio, the fixed name + the spawn-point home.
         let (ax, ay) = adjusted_floor_position(world, spawn_x, spawn_y, spawn_y);
         let (kind, name_key, variation) = if infected {
@@ -199,7 +202,7 @@ pub(crate) fn pass_starter_npcs(
             (441, "GuideNames.Andrew", -1)
         };
         let name_roll = name_draw(rng);
-        // `:19695-19698` / `:19707` — the saved flag rides the remix arms
+        // `:19857-19860` / `:19869` — the saved flag rides the remix arms
         // only (the infected non-remix Dryad and the classic Guide do not
         // set it).
         if remix {
@@ -211,7 +214,7 @@ pub(crate) fn pass_starter_npcs(
                 kind,
                 x: (ax * 16) as f32,
                 y: (ay * 16) as f32,
-                // `:19709-19710` — the FIRST anniversary spawn homes at the
+                // `:19871-19872` — the FIRST anniversary spawn homes at the
                 // spawn point itself, not its adjusted position.
                 home_x: spawn_x,
                 home_y: spawn_y,
@@ -223,7 +226,7 @@ pub(crate) fn pass_starter_npcs(
             },
         );
         if !skyblock {
-            // `:19729-19750` — the +2 companion: the Mechanic (Don't Starve,
+            // `:19891-19912` — the +2 companion: the Mechanic (Don't Starve,
             // non-remix) or the Steampunker.
             let (ax, ay) = adjusted_floor_position(world, spawn_x + 2, spawn_y, spawn_y);
             let (kind, name_key) = if starve && !remix {
@@ -247,8 +250,9 @@ pub(crate) fn pass_starter_npcs(
                     name_variation: -1,
                 },
             );
-            // `:19751-19774` — the −2 companion: the Angler (Not the Bees,
-            // non-remix) or the Princess.
+            // `:19913-19936` — the −2 companion: the Merchant (17, Not the
+            // Bees, non-remix; C# borrows the fixed GivenName key
+            // `AnglerNames.Charles` for NPC 17) or the Princess.
             let (ax, ay) = adjusted_floor_position(world, spawn_x - 2, spawn_y, spawn_y);
             let (kind, name_key) = if bees && !remix {
                 (17u16, "AnglerNames.Charles")
@@ -257,7 +261,7 @@ pub(crate) fn pass_starter_npcs(
             };
             let name_roll = name_draw(rng);
             if bees && !remix {
-                // `NPC.unlockedMerchantSpawn = true` (`:19761`).
+                // `NPC.unlockedMerchantSpawn = true` (`:19923`).
                 world.unlocked_merchant_spawn = true;
             } else {
                 world.unlocked_princess = true;
@@ -277,7 +281,7 @@ pub(crate) fn pass_starter_npcs(
                     name_variation: -1,
                 },
             );
-            // `:19775-19797` — the +4 companion: the Painter (drunk) or the
+            // `:19937-19959` — the +4 companion: the Painter (drunk) or the
             // Party Girl.
             let (ax, ay) = adjusted_floor_position(world, spawn_x + 4, spawn_y, spawn_y);
             let (kind, name_key) = if drunk {
@@ -304,20 +308,20 @@ pub(crate) fn pass_starter_npcs(
                     name_variation: -1,
                 },
             );
-            // `:19798-19820` — the −4 pet: the rainbow slime (remix), the
+            // `:19960-19982` — the −4 pet: the rainbow slime (remix), the
             // purple slime (drunk) or the white bunny.
             let (ax, ay) = adjusted_floor_position(world, spawn_x - 4, spawn_y, spawn_y);
             let (kind, name_key, variation) = if remix {
                 world.unlocked_slime_rainbow_spawn = true;
                 (681u16, "SlimeNames_Rainbow.Slimestar", -1)
             } else if drunk {
-                // `NPC.unlockedSlimePurpleSpawn` (`:19809`).
+                // `NPC.unlockedSlimePurpleSpawn` (`:19971`).
                 world.unlocked_slime_purple_spawn = true;
                 (680, "SlimeNames_Purple.Slimefors", -1)
             } else {
-                // `NPC.boughtBunny = true` (`:19814`); the white bunny still
+                // `NPC.boughtBunny = true` (`:19976`); the white bunny still
                 // lands, and the pass pins `townNpcVariationIndex = 1` after
-                // the spawn (`:19815`).
+                // the spawn (`:19977`).
                 world.bought_bunny = true;
                 (656, "", 1)
             };
@@ -356,7 +360,7 @@ pub(crate) fn pass_starter_npcs(
             );
         }
     } else if infected {
-        // `:19823-19835` — the Dryad, variation 1, at the spawn point.
+        // `:19985-19997` — the Dryad, variation 1, at the spawn point.
         let name_roll = name_draw(rng);
         if remix {
             world.saved_tax_collector = true;
@@ -377,7 +381,7 @@ pub(crate) fn pass_starter_npcs(
             },
         );
     } else if vampire {
-        // `:19836-19843` — the Beastiary Girl (633) at the spawn point.
+        // `:19998-20005` — the Beastiary Girl (633) at the spawn point.
         let name_roll = name_draw(rng);
         push(
             world,
@@ -395,7 +399,7 @@ pub(crate) fn pass_starter_npcs(
             },
         );
     } else if remix {
-        // `:19844-19852` — the Tax Collector, already saved.
+        // `:20006-20014` — the Tax Collector, already saved.
         let name_roll = name_draw(rng);
         world.saved_tax_collector = true;
         push(
@@ -414,7 +418,7 @@ pub(crate) fn pass_starter_npcs(
             },
         );
     } else if drunk && starve {
-        // `:19853-19861` — the Mechanic, already saved.
+        // `:20015-20023` — the Mechanic, already saved.
         let name_roll = name_draw(rng);
         world.saved_mech = true;
         push(
@@ -433,8 +437,8 @@ pub(crate) fn pass_starter_npcs(
             },
         );
     } else if bees && !starve {
-        // `:19862-19870` — the Angler; `NPC.unlockedMerchantSpawn = true`
-        // (`:19869`).
+        // `:20024-20032` — the Merchant (17); `NPC.unlockedMerchantSpawn =
+        // true` (`:20031`).
         let name_roll = name_draw(rng);
         world.unlocked_merchant_spawn = true;
         push(
@@ -453,8 +457,8 @@ pub(crate) fn pass_starter_npcs(
             },
         );
     } else if good {
-        // `:19871-19879` — the Demolitionist; `NPC.unlockedDemolitionistSpawn`
-        // (`:19878`).
+        // `:20033-20041` — the Demolitionist; `NPC.unlockedDemolitionistSpawn`
+        // (`:20040`).
         let name_roll = name_draw(rng);
         world.unlocked_demolitionist_spawn = true;
         push(
@@ -473,7 +477,7 @@ pub(crate) fn pass_starter_npcs(
             },
         );
     } else if drunk {
-        // `:19880-19888` — the Party Girl, arrival unlocked.
+        // `:20042-20050` — the Party Girl, arrival unlocked.
         let name_roll = name_draw(rng);
         world.unlocked_party_girl = true;
         push(
@@ -492,7 +496,7 @@ pub(crate) fn pass_starter_npcs(
             },
         );
     } else {
-        // `:19889-19896` — the classic Guide.
+        // `:20051-20058` — the classic Guide.
         let name_roll = name_draw(rng);
         push(
             world,
@@ -538,7 +542,7 @@ mod tests {
         }
     }
 
-    /// The classic arm (`WorldGen.cs:19889-19896`): one homeless Guide (22)
+    /// The classic arm (`WorldGen.cs:20051-20058`): one homeless Guide (22)
     /// at the spawn point, direction 1, home = the spawn tile, one name draw.
     #[test]
     fn the_classic_world_spawns_one_homeless_guide() {
@@ -552,14 +556,14 @@ mod tests {
         assert_eq!((n.home_x, n.home_y), (100, 94));
         assert_eq!(n.direction, 1);
         // Exactly two name draws per NPC (the profile round-trip,
-        // `NPC.cs:80844-80848`).
+        // `NPC.cs:81823-81828`).
         let mut replay = Rng::from_seed(7);
         let _ = replay.next_u32();
         let _ = replay.next_u32();
         assert_eq!(rng.next_u32(), replay.next_u32());
     }
 
-    /// The infected arm (`:19823-19835`): the Dryad (20), variation 1.
+    /// The infected arm (`:19985-19997`): the Dryad (20), variation 1.
     #[test]
     fn the_infected_world_spawns_the_dryad() {
         let mut w = flat_world(200, 200, 100);
@@ -571,7 +575,7 @@ mod tests {
         assert_eq!(w.gen_npcs[0].variation, 1);
     }
 
-    /// The remix arm (`:19844-19852`): the Tax Collector (441), saved flag.
+    /// The remix arm (`:20006-20014`): the Tax Collector (441), saved flag.
     #[test]
     fn the_remix_world_spawns_the_saved_tax_collector() {
         let mut w = flat_world(200, 200, 100);
@@ -587,7 +591,7 @@ mod tests {
         assert!(w.saved_tax_collector);
     }
 
-    /// The drunk arm (`:19880-19888`): the Party Girl (208), arrival unlocked.
+    /// The drunk arm (`:20042-20050`): the Party Girl (208), arrival unlocked.
     #[test]
     fn the_drunk_world_spawns_the_party_girl() {
         let mut w = flat_world(200, 200, 100);
@@ -603,10 +607,10 @@ mod tests {
         assert!(w.unlocked_party_girl);
     }
 
-    /// The anniversary arm (`:19688-19821`): five spawns on a classic
+    /// The anniversary arm (`:19850-19982`): five spawns on a classic
     /// anniversary world — Guide Andrew (home = the spawn point itself),
     /// Steampunker Whitney (+2), Princess Yorai (−2), Party Girl Amanda (+4),
-    /// the variation-1 white bunny (−4). Five name draws.
+    /// the variation-1 white bunny (−4). Eleven name-draw words.
     #[test]
     fn the_anniversary_world_spawns_the_party_of_five() {
         let mut w = flat_world(400, 200, 100);
@@ -621,7 +625,7 @@ mod tests {
         let kinds: Vec<u16> = w.gen_npcs.iter().map(|n| n.kind).collect();
         assert_eq!(kinds, vec![22, 178, 663, 208, 656]);
         assert_eq!(w.gen_npcs[0].given_name_key, "GuideNames.Andrew");
-        // The FIRST spawn homes at the spawn point (`:19709-19710`), the
+        // The FIRST spawn homes at the spawn point (`:19871-19872`), the
         // companions at their adjusted floor positions.
         assert_eq!((w.gen_npcs[0].home_x, w.gen_npcs[0].home_y), (200, 94));
         assert_eq!(w.gen_npcs[1].given_name_key, "SteampunkerNames.Whitney");
@@ -648,7 +652,7 @@ mod tests {
         assert_eq!(rng.next_u32(), replay.next_u32());
     }
 
-    /// The anniversary skyblock arm (`:19726`): only the first spawn lands.
+    /// The anniversary skyblock arm (`:19888`): only the first spawn lands.
     #[test]
     fn the_anniversary_skyblock_spawns_only_the_first() {
         let mut w = flat_world(400, 200, 100);
@@ -663,7 +667,7 @@ mod tests {
         assert_eq!(w.gen_npcs[0].kind, 22);
     }
 
-    /// The drunk+starve arm (`:19853-19861`): the saved Mechanic (124).
+    /// The drunk+starve arm (`:20015-20023`): the saved Mechanic (124).
     #[test]
     fn the_drunk_starve_world_spawns_the_saved_mechanic() {
         let mut w = flat_world(200, 200, 100);
@@ -679,9 +683,10 @@ mod tests {
         assert!(w.saved_mech);
     }
 
-    /// The not-the-bees arm (`:19862-19870`): the Angler (17).
+    /// The not-the-bees arm (`:20024-20032`): the Merchant (17),
+    /// `NPC.unlockedMerchantSpawn = true`.
     #[test]
-    fn the_bees_world_spawns_the_angler() {
+    fn the_bees_world_spawns_the_merchant() {
         let mut w = flat_world(200, 200, 100);
         pass_starter_npcs(
             &mut w,
@@ -692,9 +697,10 @@ mod tests {
         );
         assert_eq!(w.gen_npcs.len(), 1);
         assert_eq!(w.gen_npcs[0].kind, 17);
+        assert!(w.unlocked_merchant_spawn);
     }
 
-    /// The for-the-worthy arm (`:19871-19879`): the Demolitionist (38).
+    /// The for-the-worthy arm (`:20033-20041`): the Demolitionist (38).
     #[test]
     fn the_good_world_spawns_the_demolitionist() {
         let mut w = flat_world(200, 200, 100);

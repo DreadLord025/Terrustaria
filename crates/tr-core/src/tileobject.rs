@@ -38,8 +38,8 @@
 //! | `UsesCustomCanPlace` / `UsesGlobalLiquidChecks` :144/:157 | `uses_custom_can_place` / `uses_global_liquid_checks` |
 //! | `GetStyleOverride` :728 | `get_style_override` (tag) + [`get_tile_data_for_tile`] resolution (W4-e11; [`resolve_tile_def`] is the d112 alias) |
 //! | `HookCheckIfCanPlace` / `HookPlaceOverride` / `HookPostPlaceMyPlayer` | `hook_check_if_can_place` / `hook_place_override` / `hook_post_place_my_player` |
-//! | `CallPostPlacementPlayerHook` :5269 / `OriginToTopLeft` :5285 | [`call_post_placement_player_hook`] / [`origin_to_top_left`] (W4-d114 hook wiring) |
-//! | `CheckWaterDeath(type, style)` :5073 / `CheckLavaDeath(type, style)` :5097 | [`check_water_death_for_style`] / [`check_lava_death_for_style`] (W4-d114, the `ApplyNaturalObjectRules` consumers) |
+//! | `CallPostPlacementPlayerHook` :5270 / `OriginToTopLeft` :5286 | [`call_post_placement_player_hook`] / [`origin_to_top_left`] (W4-d114 hook wiring) |
+//! | `CheckWaterDeath(type, style)` :5074 / `CheckLavaDeath(type, style)` :5098 | [`check_water_death_for_style`] / [`check_lava_death_for_style`] (W4-d114, the `ApplyNaturalObjectRules` consumers) |
 //! | `CoordinateHeights` :1417 | `coordinate_heights` |
 //! | `CoordinateWidth` :1503 / `CoordinatePadding` :1537 | `coordinate_width` / `coordinate_padding` |
 //! | `CoordinatePaddingFix` | `coordinate_padding_fix` |
@@ -84,7 +84,7 @@
 //!   consumers wire in with their own tasks. The `Liquid.cs:1190` settlement
 //!   kill wiring is the liquid task's seam.
 //!   W4-d114 ports the after-placement INVOCATION seam
-//!   ([`call_post_placement_player_hook`], `Player.cs:40144`/:45816 wiring)
+//!   ([`call_post_placement_player_hook`], `Player.cs:40541`/:46292 wiring)
 //!   and its `OriginToTopLeft` helper ([`origin_to_top_left`]) — with every
 //!   generated body still `hook: None` the seam is a behaviour-frozen no-op
 //!   until the chest/TE tasks install bodies.
@@ -684,16 +684,16 @@ pub fn try_get_tile_bounds_with_resolve(
     // :5192-5194 — the bounds are the object's tile extents.
     Some((bx, by, def.width, def.height))
 }
-/// `TileObjectData.GetTileData(Tile)` (`TileObjectData.cs:5196-5261`) — the
+/// `TileObjectData.GetTileData(Tile)` (`TileObjectData.cs:5197-5262`) — the
 /// frame-based resolution consumer (W4-d112, S1-F-7 wave B): decodes the
 /// stored `frameX`/`frameY` into a style/alternate pair and walks the def's
-/// sub-tiles and alternates. The `GetStyleOverride` hook (:5222-5226) wins
+/// sub-tiles and alternates. The `GetStyleOverride` hook (:5223-5227) wins
 /// over the whole decode when present — its three bodies (`GetStyle_*`
-/// :5294-5327) are inlined in [`resolve_from_frames`] (`:902-933`), the live
+/// :5295-5328) are inlined in [`resolve_from_frames`] (`:902-933`), the live
 /// path this function takes.
 ///
 /// C# deviations (documented): a null `Tile` is the caller's `world.tile()`
-/// `None`; the out-of-range-type throw (:5203-5206) degrades to `None` like
+/// `None`; the out-of-range-type throw (:5204-5207) degrades to `None` like
 /// [`def_for_tile`] (the port never indexes past `BY_KIND`). Integer division
 /// truncates toward zero in both languages (negative frames degrade the same
 /// way). The sub-tile null-padding (`addSubTile` :2085-2091) is the port's
@@ -838,7 +838,7 @@ pub fn check_lava_death_for_style(kind: u16, style: i32) -> bool {
     crate::tiledata::TILE_LAVA_DEATH.has(kind)
 }
 
-/// `TileObjectData.GetTileData(Tile)` (`TileObjectData.cs:5196-5261`) — the
+/// `TileObjectData.GetTileData(Tile)` (`TileObjectData.cs:5197-5262`) — the
 /// frameY/frameX-based style RESOLUTION consumer of the registry (the tile
 /// counterpart of the index-based [`get_tile_data`]). The frame pair decodes
 /// a style index through `CoordinateFullWidth/Height`, `StyleWrapLimit`,
@@ -858,7 +858,7 @@ pub fn get_tile_data_for_tile(tile: &Tile) -> Option<&'static TileObjectDef> {
     resolve_from_frames(base, tile)
 }
 
-/// The :5212-5260 body of [`get_tile_data_for_tile`] — the frame decode and
+/// The :5213-5261 body of [`get_tile_data_for_tile`] — the frame decode and
 /// sub-tile/alternate walk over an already-looked-up base def (split out so
 /// synthetic defs can pin the branches the generated table never combines).
 /// `None` from an override arm whose `SubTiles[i]` slot is null (the C# returns
@@ -868,7 +868,7 @@ fn resolve_from_frames(
     base: &'static TileObjectDef,
     tile: &Tile,
 ) -> Option<&'static TileObjectDef> {
-    // :5212-5221 — the frame decode. `frame_x`/`frame_y` are i16 in the port
+    // :5213-5222 — the frame decode. `frame_x`/`frame_y` are i16 in the port
     // (C# short); the division truncates exactly like C#.
     // C# never sees a zero divisor (every def is `Calculate`d :1812-1831); the
     // public `TileObjectDef::default()` (`base_def`, coordinate_width 0) would,
@@ -892,10 +892,10 @@ fn resolve_from_frames(
     };
     let mut style = num4 / base.style_multiplier;
     let mut remainder = num4 % base.style_multiplier;
-    // :5222-5226 — the override delegate short-circuits the whole walk.
+    // :5223-5227 — the override delegate short-circuits the whole walk.
     match base.get_style_override {
         GetStyleOverride::None => {}
-        // GetStyle_Detritus (:5294-5301): frameY >= 36 -> SubTiles[0].
+        // GetStyle_Detritus (:5295-5302): frameY >= 36 -> SubTiles[0].
         GetStyleOverride::Detritus => {
             return if tile.frame_y >= 36 {
                 subtile_at(base, 0)
@@ -903,7 +903,7 @@ fn resolve_from_frames(
                 Some(base)
             };
         }
-        // GetStyle_SmallPiles (:5303-5310): frameY >= 18 -> SubTiles[0].
+        // GetStyle_SmallPiles (:5304-5311): frameY >= 18 -> SubTiles[0].
         GetStyleOverride::SmallPiles => {
             return if tile.frame_y >= 18 {
                 subtile_at(base, 0)
@@ -911,7 +911,7 @@ fn resolve_from_frames(
                 Some(base)
             };
         }
-        // GetStyle_Stalactite (:5312-5327): frameY >= 90/72/36 ->
+        // GetStyle_Stalactite (:5313-5328): frameY >= 90/72/36 ->
         // SubTiles[2/1/0].
         GetStyleOverride::Stalactite => {
             let idx = if tile.frame_y >= 90 {
@@ -926,7 +926,7 @@ fn resolve_from_frames(
             return subtile_at(base, idx);
         }
     }
-    // :5227-5240 — StyleLineSkip > 1 re-decodes from the line grid.
+    // :5228-5241 — StyleLineSkip > 1 re-decodes from the line grid.
     let skip = base.style_line_skip;
     if skip > 1 {
         if base.style_horizontal {
@@ -937,7 +937,7 @@ fn resolve_from_frames(
             remainder = num % skip;
         }
     }
-    // :5241-5248 — SubTiles[style] when present (null-padded list in C#; the
+    // :5242-5249 — SubTiles[style] when present (null-padded list in C#; the
     // port stores the non-null (style, def) pairs — a null slot keeps the
     // current def, exactly like the C# null check).
     let mut resolved = base;
@@ -946,7 +946,7 @@ fn resolve_from_frames(
             resolved = sub;
         }
     }
-    // :5249-5258 — the resolved def's alternates answer on the remainder band
+    // :5250-5259 — the resolved def's alternates answer on the remainder band
     // `[Style, Style + RandomStyleRange]` (inclusive both ends).
     for alt in resolved.alternates {
         if remainder >= alt.style && remainder <= alt.style + alt.random_style_range {
@@ -966,7 +966,7 @@ fn subtile_at(def: &'static TileObjectDef, index: i32) -> Option<&'static TileOb
         .map(|(_, sub)| *sub)
 }
 
-/// `TileObjectData.TryGetTileBounds` (`TileObjectData.cs:5163-5194`) — the
+/// `TileObjectData.TryGetTileBounds` (`TileObjectData.cs:5164-5195`) — the
 /// object bounding box a cell belongs to, through the frame-resolved def
 /// ([`get_tile_data_for_tile`]): the frame remainder walks back left over
 /// `CoordinateWidth` columns and up over the `CoordinateHeights` rows.
@@ -987,7 +987,7 @@ pub fn try_get_tile_bounds(world: &World, x: i32, y: i32) -> Option<TileBounds> 
 }
 
 /// The `Rectangle` out-parameter of [`try_get_tile_bounds`]
-/// (`TileObjectData.cs:5165`, `System.Drawing.Rectangle` x/y/width/height).
+/// (`TileObjectData.cs:5166`, `System.Drawing.Rectangle` x/y/width/height).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TileBounds {
     pub x: i32,
@@ -996,7 +996,7 @@ pub struct TileBounds {
     pub height: i32,
 }
 
-/// `TileObjectData.CheckWaterDeath(Tile)` (`TileObjectData.cs:5083-5095`) —
+/// `TileObjectData.CheckWaterDeath(Tile)` (`TileObjectData.cs:5084-5096`) —
 /// the frame-resolved def's `WaterDeath`, or the global `Main.tileWaterDeath`
 /// table when no def resolves / the def uses global checks. Read by the
 /// liquid settlement kill (`Liquid.cs:1195`) and the rain kill
@@ -1011,7 +1011,7 @@ pub fn check_water_death(tile: &Tile) -> bool {
     }
 }
 
-/// `TileObjectData.CheckLavaDeath(Tile)` (`TileObjectData.cs:5107-5119`) —
+/// `TileObjectData.CheckLavaDeath(Tile)` (`TileObjectData.cs:5108-5120`) —
 /// the lava twin, read by `Liquid.cs:1190` and `WorldGen.cs:80439`.
 pub fn check_lava_death(tile: &Tile) -> bool {
     if !tile.active() {
@@ -1106,24 +1106,26 @@ fn liquid_place(def: &TileObjectDef, tile: &Tile) -> bool {
 }
 
 /// `Main.tileWaterDeath` (`Main.cs` `tileWaterDeath` assignments, 10 ids:
-/// `:8061-8067` the 215/4/51/697/93/98/552 block, `:8309` the 405, `:9504` the
-/// 646, `:9508` the 372). A literal extraction like `torch.rs::NO_ATTACH` —
+/// `:8347-8353` the 215/4/51/697/93/98/552 block, `:8595` the 405, `:9790` the
+/// 646, `:9794` the 372). A literal extraction like `torch.rs::NO_ATTACH` —
 /// `tools/GenTileData` emits `TileID.Sets` only, not the `Main.`-prefixed
 /// death tables. Read by the global `LiquidPlace` fallback
-/// (`TileObjectData.cs:5060-5067`).
+/// (`TileObjectData.cs:5045-5072`, the `tileWaterDeath` read at `:5064`).
 const TILE_WATER_DEATH: &[u16] = &[215, 4, 51, 697, 93, 98, 552, 405, 646, 372];
 
-/// `TileObjectData.CheckLiquidPlacement` (`TileObjectData.cs:5039-5042`):
+/// `TileObjectData.CheckLiquidPlacement` (`TileObjectData.cs:5040-5043`):
 /// `GetTileData(type, style)?.LiquidPlace(checkTile) ?? LiquidPlace(type,
 /// checkTile)`. A registered def answers through its own `LiquidPlace`
 /// ([`liquid_place`]); an unregistered kind falls back to the global
-/// `LiquidPlace` (`:5044-5071`) — lava refuses a `tileLavaDeath` kind, any
+/// `LiquidPlace` (`:5045-5072`) — lava refuses a `tileLavaDeath` kind, any
 /// other liquid refuses a `tileWaterDeath` kind, an empty cell always passes.
-/// Read by `Player.PlaceThing_Tiles_IsBlockedByLava` (`Player.cs:41498`).
+/// Read by `Player.PlaceThing_Tiles_IsBlockedByLava` (`Player.cs:41888`).
 pub fn check_liquid_placement(kind: u16, style: i32, tile: &Tile) -> bool {
-    // `GetTileData(type, style)` returns null on a negative style
-    // (`TileObjectData.cs:5129` throws → the `?.` yields null), so the global
-    // fallback answers; guard before `get_tile_data`'s debug_assert.
+    // C# `GetTileData(type, style)` throws `ArgumentOutOfRangeException` on a
+    // negative style (`TileObjectData.cs:5133-5135`); `?.` does NOT catch
+    // throws. The port deliberately degrades to the global fallback (same
+    // precedent as [`check_water_death_for_style`] / [`origin_to_top_left`])
+    // and guards before `get_tile_data`'s debug_assert.
     if style >= 0 {
         if let Some(def) = def_for_tile(kind) {
             if let Some(td) = get_tile_data(def, style, 0) {
@@ -1131,7 +1133,7 @@ pub fn check_liquid_placement(kind: u16, style: i32, tile: &Tile) -> bool {
             }
         }
     }
-    // :5050-5069 — the global fallback.
+    // :5051-5071 — the global fallback.
     if tile.liquid > 0 {
         match tile.liquid_kind() {
             crate::tile::LiquidKind::Lava => !crate::tiledata::TILE_LAVA_DEATH.has(kind),
@@ -1285,6 +1287,11 @@ fn is_tree_trunk(kind: u16) -> bool {
 /// 1 right). `rand` is `Main.rand` (`UnifiedRandom`, the app's
 /// [`World::place_rng`] stream) and `random_cache` is
 /// `TileObjectPreviewData.randomCache` ([`World::tile_object_random_cache`]).
+///
+/// A negative `style` throws `ArgumentOutOfRangeException` in C#
+/// (`TileObjectData.cs:5133-5135`); the port degrades to `None` through
+/// [`get_tile_data`] instead (the same documented degradation as
+/// [`call_post_placement_player_hook`] and [`check_liquid_placement`]).
 pub fn can_place(
     world: &World,
     x: i32,
@@ -1852,27 +1859,50 @@ pub fn can_place(
 
 // ------------------------------------------------------------------- Place --
 
-/// `WorldGen.SlopeTile(i, j)` (`WorldGen.cs:80768-80803`) — the world-state
-/// effect `Place`'s FlattenAnchors pass needs: clear half brick and slope.
-/// Its FIRST statement is the `CanPoundTile` gate (`:80770-80773`,
-/// `:80695-80743`): closed door 10, the mechanism family 48/137/232/380/387/
+/// `WorldGen.SlopeTile(i, j)` with the defaults (`slope = 0`,
+/// `noEffects = false`, `quiet = true`; `WorldGen.cs:82277-82312`) — the
+/// world-state effect `Place`'s FlattenAnchors pass runs for EVERY support
+/// cell. Its FIRST statement is the `CanPoundTile` gate (`:82279`,
+/// `:82204-82252`): closed door 10, the mechanism family 48/137/232/380/387/
 /// 388/476/484, `TileID.Sets.Boulders` and the dungeon wall 350 (via
-/// `CanKillTile` `:62236`) never flatten — so a switch/pad on such a sloped
-/// solid support keeps the slope (B2-5). The sound / player-push / networking
-/// side is app-scope, and the `SquareTileFrame` re-frame is already run by the
-/// placement callers (`edit::place_item_tile` / `place_object` after `Place`).
-fn slope_tile_flatten(world: &mut World, x: i32, y: i32) {
-    // `:80770` — the gate precedes every write.
-    if !crate::edit::can_pound_tile(world, x, y, false, |_, _| false) {
-        return;
+/// `CanKillTile` `:62822`) never flatten — so a switch/pad on such a sloped
+/// solid support keeps the slope (B2-5). Then `halfBrick(false)`/`slope(0)`
+/// (`:82283-82284`) and, when not generating/loading (`:82285`), the
+/// `KillTile(i, j, fail: true, effectOnly: true)` record (`:82289`) and the
+/// per-anchor `SquareTileFrame(i, j)` (`:82292`, 3x3 around THIS anchor, not
+/// the clicked cell) — both ride the placement kill collector. The `:82291`
+/// Dig 0 cue and the `:82294-82305` player lift are the app placement seam
+/// (`world_sim::editing::slope_tile_cue`; audit 4 c29253).
+fn slope_tile_flatten(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    kills: &mut Vec<crate::edit::TileKill>,
+    rng: &mut crate::unified_random::UnifiedRandom,
+) -> bool {
+    let generating = crate::edit::generating_or_loading_frame();
+    // `:82279` — the gate precedes every write.
+    if !crate::edit::can_pound_tile(world, x, y, generating, |_, _| false) {
+        return false;
     }
     if let Some(tile) = world.tile_mut(x, y) {
         tile.flags &= !crate::tile::FLAG_HALF_BRICK;
         tile.set_slope(0);
     }
+    if !generating {
+        // `:82289` — `KillTile(i, j, fail: true, effectOnly: true)`: the
+        // effect-only record (mannequin/rack/TE item arms; its fail dust is
+        // the app's `tile_break_burst(..., true)`, audit 4 c29250).
+        if let Some(kill) = crate::edit::kill_tile_effect_only(world, x, y) {
+            kills.push(kill);
+        }
+        // `:82292` — `SquareTileFrame(i, j)` around the flattened anchor.
+        kills.push(crate::edit::square_tile_frame_record(world, x, y, rng));
+    }
+    true
 }
 
-/// `WorldGen.PlaceXmasTree_Direct` (`WorldGen.cs:39523-39555`): kill every
+/// `WorldGen.PlaceXmasTree_Direct` (`WorldGen.cs:39958-39990`): kill every
 /// active cell of the 4x8 box through the full `KillTile`, then write the tree
 /// frames (`(0,0)` = (10,0); other cells = their local `(x,y)`). B2-4.
 fn place_xmas_tree_direct(
@@ -1977,7 +2007,7 @@ pub fn place_with_def_collect(
     to_be_placed: &TileObjectInstance,
     kills: &mut Vec<crate::edit::TileKill>,
 ) -> bool {
-    // B2-4 — `WorldGen.PlaceXmasTree_Direct` (`WorldGen.cs:39523-39555`): the
+    // B2-4 — `WorldGen.PlaceXmasTree_Direct` (`WorldGen.cs:39958-39990`): the
     // 171 def's `placeOverride` is a `&mut World` body (it kills the 4x8 box
     // and rewrites it), which the `PlacementHookFn` (`&World`) signature cannot
     // carry. Run it here instead of the generic frame math. `processed_coordinates
@@ -2073,7 +2103,7 @@ pub fn place_with_def_collect(
         world.place_rng = kill_rng;
         // Mirror `Main.tileFrameImportant[type]` into the world so `framing`
         // keeps the stored frames of every tile written below (DW-1.3;
-        // `Main.cs:7637-7656` for the wooden set).
+        // `Main.cs:7918-7946` for the wooden set).
         if tile_data.frame_important {
             if world.frame_important.len() <= kind as usize {
                 world
@@ -2107,6 +2137,9 @@ pub fn place_with_def_collect(
     }
     // :112-170 — FlattenAnchors: level the slopes the object sits on/against.
     if tile_data.flatten_anchors {
+        // Audit 4 c29249/c29250/c29253 — each `WorldGen.SlopeTile` runs its
+        // reframe / effect-only KillTile on the placement stream.
+        let mut flatten_rng = std::mem::take(&mut world.place_rng);
         // :114-127 — AnchorBottom.
         let anchor = tile_data.anchor_bottom;
         if anchor.tile_count != 0
@@ -2117,7 +2150,7 @@ pub fn place_with_def_collect(
             for m in 0..anchor.tile_count {
                 if let Some(tile) = world.tile(num10 + m, j2) {
                     if is_solid(tile.kind) && !is_solid_top(tile.kind) && block_type(tile) != 0 {
-                        slope_tile_flatten(world, num10 + m, j2);
+                        slope_tile_flatten(world, num10 + m, j2, kills, &mut flatten_rng);
                     }
                 }
             }
@@ -2132,7 +2165,7 @@ pub fn place_with_def_collect(
             for n in 0..anchor.tile_count {
                 if let Some(tile) = world.tile(num11 + n, j3) {
                     if is_solid(tile.kind) && !is_solid_top(tile.kind) && block_type(tile) != 0 {
-                        slope_tile_flatten(world, num11 + n, j3);
+                        slope_tile_flatten(world, num11 + n, j3, kills, &mut flatten_rng);
                     }
                 }
             }
@@ -2147,7 +2180,7 @@ pub fn place_with_def_collect(
             for num13 in 0..anchor.tile_count {
                 if let Some(tile) = world.tile(i2, num12 + num13) {
                     if is_solid(tile.kind) && !is_solid_top(tile.kind) && block_type(tile) != 0 {
-                        slope_tile_flatten(world, i2, num12 + num13);
+                        slope_tile_flatten(world, i2, num12 + num13, kills, &mut flatten_rng);
                     }
                 }
             }
@@ -2162,11 +2195,12 @@ pub fn place_with_def_collect(
             for num15 in 0..anchor.tile_count {
                 if let Some(tile) = world.tile(i3, num14 + num15) {
                     if is_solid(tile.kind) && !is_solid_top(tile.kind) && block_type(tile) != 0 {
-                        slope_tile_flatten(world, i3, num14 + num15);
+                        slope_tile_flatten(world, i3, num14 + num15, kills, &mut flatten_rng);
                     }
                 }
             }
         }
+        world.place_rng = flatten_rng;
     }
     // :171
     true
@@ -2202,9 +2236,9 @@ impl ObjectTiles {
 
 /// Anchor lookup: resolves the object instance a cell belongs to. The origin
 /// is reconstructed from the anchor cell's frames — the derivation the C#
-/// `WorldGen.Check*` routines perform (`WorldGen.cs:57929-57937` chest,
-/// `:86439-86442` closed door, `:86346-86371` open door, `:43343-43361` chair,
-/// `:46981-46988` bench, `:49200-49211` table) — generalized through the
+/// `WorldGen.Check*` routines perform (`WorldGen.cs:58511-58537` chest,
+/// `:88027` closed door, `:87933` open door, `:43770` chair, `:47433` bench,
+/// `:49678` table; `OpenDoor` `:38046`) — generalized through the
 /// registry. A cell's frame is decoded against the RESOLVED def's own
 /// coordinate grid (`tileobject::place` wrote it): the column is the
 /// `coordinate_width + coordinate_padding` stride inside one style block
@@ -2228,7 +2262,7 @@ pub fn object_tiles_at(world: &World, x: i32, y: i32) -> Option<ObjectTiles> {
     // `TileObjectData.GetTileData(Tile)` (`:5196-5261`): the frame-decoded
     // style/sub-tile def carries the bounds the C# per-type loops use.
     let resolved = get_tile_data_for_tile(t)?;
-    // `WorldGen.PlaceXmasTree_Direct` (`:39542-39551`) is the only writer of
+    // `WorldGen.PlaceXmasTree_Direct` (`:39958-39990`) is the only writer of
     // 171 frames and it does not use the coordinate grid: `frameX` is the
     // literal column (the top-left cell is the 10 special case) and `frameY`
     // the literal row.
@@ -2738,8 +2772,14 @@ mod tests {
         assert!(cp(&w, 10, 19, &EMPTY_TOP, 0, 1, None).is_none());
         let idx_10_18 = w.index(10, 18);
         w.tiles[idx_10_18] = Tile::default();
-        // SolidSide: anchor against a solid tile to the left (:646-653).
+        // SolidSide: the generic first left-anchor branch (:647-649) has no
+        // `anchor.ty` gate, so a flat full block is accepted there.
         set_active(&mut w, 9, 19, 1);
+        assert!(cp(&w, 10, 19, &SOLID_SIDE, 0, 1, None).is_some());
+        // The dedicated SolidSide branch (:651-658) only accepts blockType 3|5
+        // (slopes 2/4): a sloped solid tile exercises that branch instead.
+        w.tiles[w.index(9, 19)].set_slope(2);
+        assert_eq!(block_type(w.tile(9, 19).unwrap()), 3);
         assert!(cp(&w, 10, 19, &SOLID_SIDE, 0, 1, None).is_some());
         let idx_9_19 = w.index(9, 19);
         w.tiles[idx_9_19] = Tile::default();
@@ -2963,7 +3003,30 @@ mod tests {
         let before: Vec<Tile> = w.tiles.clone();
         let rev = w.revision;
         let frame_important_before = w.frame_important.clone();
-        // Unknown kind -> the def does not resolve -> false, no change.
+        // In-range unregistered kind (1, dirt): C# `GetTileData(1, ...)` returns
+        // null (`TileObjectData.cs:5137-5141`) -> `TileObject.Place` returns
+        // false (TileObject.cs:31-35), no change.
+        assert!(def_for_tile(1).is_none());
+        assert!(!place(
+            &mut w,
+            &TileObjectInstance {
+                x_coord: 10,
+                y_coord: 19,
+                kind: 1,
+                style: 0,
+                alternate: 0,
+                random: -1
+            }
+        ));
+        assert_eq!(w.tiles, before, "null def leaves the tiles unchanged");
+        assert_eq!(w.revision, rev, "null def is not a revision event");
+        assert_eq!(
+            w.frame_important, frame_important_before,
+            "null def leaves frame_important untouched"
+        );
+        // Out-of-range kind 999: C# `GetTileData` throws
+        // ArgumentOutOfRangeException (`TileObjectData.cs:5130-5132`); the port
+        // keeps the neutral no-panic refusal (false, no change).
         assert!(!place(
             &mut w,
             &TileObjectInstance {
@@ -2975,11 +3038,11 @@ mod tests {
                 random: -1
             }
         ));
-        assert_eq!(w.tiles, before, "unknown kind leaves the tiles unchanged");
-        assert_eq!(w.revision, rev, "unknown kind is not a revision event");
+        assert_eq!(w.tiles, before, "out-of-range kind leaves the tiles unchanged");
+        assert_eq!(w.revision, rev, "out-of-range kind is not a revision event");
         assert_eq!(
             w.frame_important, frame_important_before,
-            "unknown kind leaves frame_important untouched"
+            "out-of-range kind leaves frame_important untouched"
         );
         // Overwriting an active cell is skipped by the write loop (:101) — but
         // the call itself succeeds: it mirrors `Main.tileFrameImportant` and
@@ -3096,7 +3159,7 @@ mod tests {
         set_active(&mut w2, 13, 18, 1);
         assert!(cp(&w2, 12, 19, table, 0, 1, None).is_none());
         // Chest over a table edge: the chest's bottom anchor drops
-        // `AnchorType.Table` (:3469) — sitting on two tables is refused while
+        // `AnchorType.Table` (:3470) — sitting on two tables is refused while
         // full solid support works.
         let chest = def_for_tile(21).unwrap();
         let mut w3 = world();
@@ -3138,7 +3201,58 @@ mod tests {
                 }
             }
         }
+        // a18-t7-1 + audit 4 c29260: a plain `code.contains(word)` also matched
+        // comments, string literals, the `#[cfg(test)]` module and longer
+        // identifiers. Build the production half only (before the test module),
+        // strip `//` comments, then require `word` as a whole identifier in a
+        // declaration context (item keyword before it, or a struct field `word:`).
         assert!(doc.contains("C#→Rust map (DW-1.5)") || doc.contains("C#->Rust map (DW-1.5)"));
+        let prod = code.split("#[cfg(test)]").next().unwrap_or("");
+        let stripped: String = prod
+            .lines()
+            .map(|l| l.split("//").next().unwrap_or(""))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let is_ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        // Collect declared item / field identifiers: the previous token is an
+        // item keyword (`fn`, `struct`, ...), or the next non-space char is `:`.
+        let keywords = [
+            "fn", "struct", "enum", "const", "static", "type", "trait", "mod",
+        ];
+        let mut decls: Vec<String> = Vec::new();
+        let mut tok = String::new();
+        let mut prev = String::new();
+        let mut chars = stripped.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if is_ident(ch) {
+                tok.push(ch);
+                continue;
+            }
+            if !tok.is_empty() {
+                let rest_colon = {
+                    let mut it = chars.clone();
+                    while it.peek().is_some_and(|c| c.is_whitespace()) {
+                        it.next();
+                    }
+                    it.peek() == Some(&':')
+                };
+                let word = std::mem::take(&mut tok);
+                if rest_colon || keywords.contains(&prev.as_str()) {
+                    decls.push(word.clone());
+                }
+                prev = word;
+            }
+        }
+        if !tok.is_empty() && keywords.contains(&prev.as_str()) {
+            decls.push(tok);
+        }
+        // A map word may be a shorthand suffix (`anchor_top/bottom/left/right`
+        // -> the `anchor_bottom` field), so accept a `_`-prefixed suffix too.
+        let has_def = |word: &str| -> bool {
+            decls
+                .iter()
+                .any(|d| d == word || d.strip_suffix(word).is_some_and(|p| p.ends_with('_')))
+        };
         // Table rows: `| C# ... | <rust side> |`.
         let mut checked = 0usize;
         for line in doc.lines().filter(|l| l.starts_with("| `")) {
@@ -3167,7 +3281,7 @@ mod tests {
                     if word.len() < 3 || !word.as_bytes()[0].is_ascii_lowercase() {
                         continue;
                     }
-                    assert!(code.contains(word), "map row references missing symbol `{word}`");
+                    assert!(has_def(word), "map row references missing symbol `{word}`");
                     checked += 1;
                 }
             }
@@ -3406,7 +3520,7 @@ mod tests {
 
     #[test]
     fn w4_d113_walk_chest_21_uneven_heights() {
-        // D_21 (registry, TileObjectData.cs:3461-3470): 2x2, heights [16,18],
+        // D_21 (registry, TileObjectData.cs:3462-3471): 2x2, heights [16,18],
         // pad 2 → CFH = 16+2+18+2 = 38, CFW = 36. The row loop reads EVERY
         // height (:5183-5190), not just the first.
         let mut w = world();
@@ -3554,7 +3668,7 @@ mod tests {
 
     #[test]
     fn test_w4_e11_alternate_band_is_inclusive_both_ends() {
-        // :5254 — `num6 >= Style && num6 <= Style + RandomStyleRange`.
+        // :5255 — `num6 >= Style && num6 <= Style + RandomStyleRange`.
         static ALT: TileObjectDef = TileObjectDef {
             style: 1,
             random_style_range: 1,
@@ -3645,7 +3759,7 @@ mod tests {
             ..base_def()
         };
         // Everything free, but the hook returns badReturn with badResponse 0 ->
-        // the scores zero out and the def is refused (:716-729).
+        // the scores zero out and the def is refused (:721-734).
         let w = world();
         assert!(cp(&w, 10, 19, &HOOKED, 0, 1, None).is_none());
     }
@@ -3745,7 +3859,7 @@ mod tests {
         };
         let mut w = world();
         // A sloped tile below the object gets levelled (`Place` :114-127,
-        // `SlopeTile` WorldGen.cs:80768).
+        // `SlopeTile` WorldGen.cs:82277).
         let i = w.index(10, 20);
         w.tiles[i].set_slope(1);
         w.tiles[i].flags |= crate::tile::FLAG_HALF_BRICK;
@@ -3792,7 +3906,7 @@ mod tests {
     #[test]
     fn test_can_place_forced_random() {
         // No wooden def uses random styles, so `random` resolves to -1
-        // (`TileObject.cs:761-793`; the Main.rand path draws only for
+        // (`TileObject.cs:766-798`; the Main.rand path draws only for
         // random-style defs — wave B).
         let w = world();
         let bench = def_for_tile(18).unwrap();
@@ -3805,7 +3919,7 @@ mod tests {
             random_style_range: 4,
             ..base_def()
         };
-        // forcedRandom folds into the range (:788-791).
+        // forcedRandom folds into the range (:793-796).
         let obj = cp(&w, 10, 19, &RANDOM, 0, 1, Some(7)).unwrap();
         assert_eq!(obj.random, 3);
         let obj = cp(&w, 10, 19, &RANDOM, 0, 1, Some(-1)).unwrap();
@@ -3818,7 +3932,7 @@ mod tests {
             ..base_def()
         };
         // SpecificRandomStyles picks from the list and subtracts the style
-        // (:818-824).
+        // (:823-829).
         let obj = cp(&w, 10, 19, &SPECIFIC, 2, 1, Some(1)).unwrap();
         assert_eq!(obj.random, 7); // 9 - 2
     }
@@ -3826,7 +3940,7 @@ mod tests {
     // ---- S1-F-7 wave B: the RandomStyleRange Main.rand runtime hook --------
 
     /// The sunflower fixture: grass floor (tile 2), the def's first
-    /// `AnchorValidTiles` entry (`TileObjectData.cs:4859`).
+    /// `AnchorValidTiles` entry (`TileObjectData.cs:4860`).
     fn sunflower_world() -> World {
         let mut w = world();
         floor_of(&mut w, 2);
@@ -3835,19 +3949,19 @@ mod tests {
 
     #[test]
     fn s1_f_7b_random_style_range_rng_order() {
-        // `Main.rand.Next(tileData.RandomStyleRange)` (TileObject.cs:787) is
+        // `Main.rand.Next(tileData.RandomStyleRange)` (TileObject.cs:792) is
         // ONE draw per CanPlace, spent in call order on the caller's stream.
         // Proof: a witness `UnifiedRandom` replays `next_max(3)` per call and
         // the FULL stream state (seed array + cursor, PartialEq) must match
         // after every placement — no extra, missing or reordered draws.
         let sunflower = def_for_tile(27).unwrap();
-        assert_eq!(sunflower.random_style_range, 3); // :4861
+        assert_eq!(sunflower.random_style_range, 3); // :4862
         for seed in [0i32, 1, 7, 42, 12345, -99] {
             let mut w = sunflower_world();
             let mut rand = crate::unified_random::UnifiedRandom::new(seed);
             let mut witness = crate::unified_random::UnifiedRandom::new(seed);
             for x in [10, 14, 18, 22, 26] {
-                let expected = witness.next_max(3); // :787
+                let expected = witness.next_max(3); // :792
                 let obj = can_place(&w, x, 19, sunflower, 0, 1, None, &mut rand, None)
                     .unwrap_or_else(|| panic!("seed {seed} x {x}"));
                 assert_eq!(obj.random, expected, "seed {seed} x {x}");
@@ -3867,39 +3981,39 @@ mod tests {
 
     #[test]
     fn s1_f_7b_random_cache_stickiness_still_draws() {
-        // :764-792 — a matching cache (same type, same object start) sticks:
-        // `num37 = randomCache.Random` — but `Main.rand.Next` at :787 is
+        // :766-798 — a matching cache (same type, same object start) sticks:
+        // `num37 = randomCache.Random` — but `Main.rand.Next` at :792 is
         // evaluated FIRST, so the draw is spent even on a cache hit.
         let sunflower = def_for_tile(27).unwrap();
         let w = sunflower_world();
         let mut rand = crate::unified_random::UnifiedRandom::new(7);
         let mut witness = crate::unified_random::UnifiedRandom::new(7);
         // The object start of (10, 19) is (10 - 0, 19 - 3) = (10, 16)
-        // (:775-776, Origin (0,3) :4853).
+        // (:776-777, Origin (0,3) :4854).
         let cache = RandomCache {
             kind: 27,
             coordinates: Point16::new(10, 16),
             object_start: Point16::ZERO,
             random: 1,
         };
-        let _ = witness.next_max(3); // spent even though the cache wins (:787)
+        let _ = witness.next_max(3); // spent even though the cache wins (:792)
         let obj = can_place(&w, 10, 19, sunflower, 0, 1, None, &mut rand, Some(cache)).unwrap();
-        assert_eq!(obj.random, 1, "the cached pick sticks (:792)");
-        assert_eq!(rand, witness, "the :787 draw is spent on a cache hit");
-        // A moved object start unsticks (:777-780): the fresh draw wins.
+        assert_eq!(obj.random, 1, "the cached pick sticks (:797)");
+        assert_eq!(rand, witness, "the :792 draw is spent on a cache hit");
+        // A moved object start unsticks (:782-785): the fresh draw wins.
         let expected = witness.next_max(3);
         let obj = can_place(&w, 14, 19, sunflower, 0, 1, None, &mut rand, Some(cache)).unwrap();
         assert_eq!(obj.random, expected);
         assert_eq!(rand, witness);
-        // A different type unsticks (:782-785).
+        // A different type unsticks (:787-789).
         let other_type = RandomCache { kind: 20, ..cache };
         let expected = witness.next_max(3);
         let obj =
             can_place(&w, 10, 19, sunflower, 0, 1, None, &mut rand, Some(other_type)).unwrap();
         assert_eq!(obj.random, expected);
         assert_eq!(rand, witness);
-        // forcedRandom beats the cache (:792 `!forcedRandom.HasValue`) and
-        // still spends the draw (:787 before the :788-791 overwrite).
+        // forcedRandom beats the cache (:797 `!forcedRandom.HasValue`) and
+        // still spends the draw (:792 before the :793-796 overwrite).
         let expected_state = {
             let mut w2 = witness.clone();
             w2.next_max(3);
@@ -3907,16 +4021,16 @@ mod tests {
         };
         let obj =
             can_place(&w, 10, 19, sunflower, 0, 1, Some(5), &mut rand, Some(cache)).unwrap();
-        assert_eq!(obj.random, 2, "5 % 3 (:790)");
-        assert_eq!(rand, expected_state, "forcedRandom spends the :787 draw");
+        assert_eq!(obj.random, 2, "5 % 3 (:795)");
+        assert_eq!(rand, expected_state, "forcedRandom spends the :792 draw");
     }
 
     #[test]
     fn s1_f_7b_specific_random_styles_rand_path_and_draw_order() {
-        // :794-825 — the SpecificRandomStyles rand path (null in every
+        // :799-830 — the SpecificRandomStyles rand path (null in every
         // generated def; synthetic here). With BOTH fields set the C# draws
-        // twice, range first (:787) then list index (:819), and the list
-        // result overwrites num37 (:824).
+        // twice, range first (:792) then list index (:824), and the list
+        // result overwrites num37 (:829).
         static BOTH: TileObjectDef = TileObjectDef {
             width: 1,
             height: 1,
@@ -3928,12 +4042,12 @@ mod tests {
         let w = world();
         let mut rand = crate::unified_random::UnifiedRandom::new(11);
         let mut witness = crate::unified_random::UnifiedRandom::new(11);
-        let _range_draw = witness.next_max(4); // :787 — spent, then overwritten
-        let idx = witness.next_max(2); // :819
+        let _range_draw = witness.next_max(4); // :792 — spent, then overwritten
+        let idx = witness.next_max(2); // :824
         let obj = can_place(&w, 10, 19, &BOTH, 2, 1, None, &mut rand, None).unwrap();
-        assert_eq!(obj.random, [2, 9][idx as usize] - 2, ":824");
+        assert_eq!(obj.random, [2, 9][idx as usize] - 2, ":829");
         assert_eq!(rand, witness, "two draws, range before list");
-        // The list-only def draws once (:819), no range draw.
+        // The list-only def draws once (:824), no range draw.
         static SPECIFIC: TileObjectDef = TileObjectDef {
             width: 1,
             height: 1,
@@ -3945,8 +4059,8 @@ mod tests {
         let obj = can_place(&w, 10, 19, &SPECIFIC, 2, 1, None, &mut rand, None).unwrap();
         assert_eq!(obj.random, [2, 9][idx as usize] - 2);
         assert_eq!(rand, witness);
-        // A matching cache sticks for the list branch too (:824), both draws
-        // still spent (:787 + :819).
+        // A matching cache sticks for the list branch too (:829), both draws
+        // still spent (:792 + :824).
         let cache = RandomCache {
             kind: 0,
             coordinates: Point16::new(10, 19),
@@ -3996,7 +4110,7 @@ mod tests {
             );
         }
         // The production randomCache stays None (the onlyCheck writeback is
-        // not ported — TileObject.cs:826-837), so every placement draws fresh.
+        // not ported — TileObject.cs:831-842), so every placement draws fresh.
         assert_eq!(a.tile_object_random_cache, None);
         // A non-random def (bench 18) spends no draw.
         let before = rng_a.clone();
@@ -4037,25 +4151,25 @@ mod tests {
     fn test_DW_1_2_herb_pot_pile_geometry_matches_csharp() {
         // Numbers straight from the builder chains cited on each entry.
         let sunflower = def_for_tile(27).unwrap();
-        assert_eq!((sunflower.width, sunflower.height), (2, 4)); // :4851-4852
-        assert_eq!(sunflower.origin, Point16::new(0, 3)); // :4853
+        assert_eq!((sunflower.width, sunflower.height), (2, 4)); // :4852-4853
+        assert_eq!(sunflower.origin, Point16::new(0, 3)); // :4854
         assert_eq!(
             sunflower.anchor_bottom,
             AnchorData::new(anchor_type::SOLID_TILE, 2, 0)
-        ); // :4854
-        assert_eq!(sunflower.anchor_valid_tiles, &[2, 477, 109, 60, 492, 633]); // :4859
-        assert_eq!(sunflower.coordinate_heights, &[16, 16, 16, 18]); // :4856
-        assert!(sunflower.style_horizontal); // :4860
-        assert_eq!(sunflower.random_style_range, 3); // :4861
-        assert_eq!(sunflower.water_placement, LiquidPlacement::NotAllowed); // :4863
-        assert_eq!(sunflower.lava_placement, LiquidPlacement::NotAllowed); // :4862 + Calculate
+        ); // :4855
+        assert_eq!(sunflower.anchor_valid_tiles, &[2, 477, 109, 60, 492, 633]); // :4860
+        assert_eq!(sunflower.coordinate_heights, &[16, 16, 16, 18]); // :4857
+        assert!(sunflower.style_horizontal); // :4861
+        assert_eq!(sunflower.random_style_range, 3); // :4862
+        assert_eq!(sunflower.water_placement, LiquidPlacement::NotAllowed); // :4864
+        assert_eq!(sunflower.lava_placement, LiquidPlacement::NotAllowed); // :4863 + Calculate
         assert_eq!(sunflower.coordinate_full_width(), 36);
         assert_eq!(sunflower.coordinate_full_height(), 74);
 
         let pots = def_for_tile(28).unwrap();
-        assert_eq!((pots.width, pots.height), (2, 2)); // Style2x2 :3451-3452
-        assert_eq!(pots.origin, Point16::new(0, 1)); // :3453
-        // :3556 — the pot anchor drops the preset's `AnchorType.Table`.
+        assert_eq!((pots.width, pots.height), (2, 2)); // Style2x2 :3452-3453
+        assert_eq!(pots.origin, Point16::new(0, 1)); // :3454
+        // :3552 — the pot anchor drops the preset's `AnchorType.Table`.
         assert_eq!(
             pots.anchor_bottom,
             AnchorData::new(
@@ -4064,12 +4178,12 @@ mod tests {
                 0
             )
         );
-        assert_eq!(pots.coordinate_heights, &[16, 16]); // :3456
-        assert!(pots.style_horizontal); // :3557
-        assert_eq!(pots.style_wrap_limit, 3); // :3558
+        assert_eq!(pots.coordinate_heights, &[16, 16]); // :3457
+        assert!(pots.style_horizontal); // :3553
+        assert_eq!(pots.style_wrap_limit, 3); // :3554
 
         let pot = def_for_tile(78).unwrap();
-        assert_eq!((pot.width, pot.height), (1, 1)); // StyleOnTable1x1 :2324-2325
+        assert_eq!((pot.width, pot.height), (1, 1)); // StyleOnTable1x1 :2326-2327
         assert_eq!(
             pot.anchor_bottom,
             AnchorData::new(
@@ -4080,23 +4194,23 @@ mod tests {
                 1,
                 0
             )
-        ); // :2385
+        ); // :2386
         assert_eq!(pot.coordinate_heights, &[16]); // :2332
-        // :2387 sets only LavaDeath = false — the baked NotAllowed stands
-        // (the chest precedent, :3468).
+        // :2388 sets only LavaDeath = false — the baked NotAllowed stands
+        // (the chest precedent, :3469).
         assert_eq!(pot.lava_placement, LiquidPlacement::NotAllowed);
 
-        // Herbs 82/83/84: `FullCopyFrom` chains (:4784-4788) — one shared
+        // Herbs 82/83/84: `FullCopyFrom` chains (:4786-4789) — one shared
         // shape, stage = tile type.
         let immature = def_for_tile(82).unwrap();
         for herb in [immature, def_for_tile(83).unwrap(), def_for_tile(84).unwrap()] {
-            assert_eq!((herb.width, herb.height), (1, 1)); // StyleAlch :4738-4739
-            assert_eq!(herb.coordinate_heights, &[20]); // :4741
-            assert_eq!(herb.coordinate_width, 16); // :4742
-            assert_eq!(herb.coordinate_padding, 2); // :4743
-            assert!(herb.style_horizontal); // :4745
-            assert_eq!(herb.water_placement, LiquidPlacement::NotAllowed); // :4748
-            assert_eq!(herb.lava_placement, LiquidPlacement::NotAllowed); // :4750
+            assert_eq!((herb.width, herb.height), (1, 1)); // StyleAlch :4739-4740
+            assert_eq!(herb.coordinate_heights, &[20]); // :4743
+            assert_eq!(herb.coordinate_width, 16); // :4744
+            assert_eq!(herb.coordinate_padding, 2); // :4745
+            assert!(herb.style_horizontal); // :4747
+            assert_eq!(herb.water_placement, LiquidPlacement::NotAllowed); // :4750
+            assert_eq!(herb.lava_placement, LiquidPlacement::NotAllowed); // :4752
             assert_eq!(
                 herb.anchor_bottom,
                 AnchorData::new(
@@ -4104,20 +4218,20 @@ mod tests {
                     1,
                     0
                 )
-            ); // :4746-4747
+            ); // :4749
             assert_eq!(herb.anchor_alternate_tiles, &[78]); // the style-0 chain :4756
         }
-        assert_eq!(immature.subtiles.len(), 6, "sub-styles 1-6 (:4757-4783)");
+        assert_eq!(immature.subtiles.len(), 6, "sub-styles 1-6 (:4757-4784)");
 
         let piles = def_for_tile(185).unwrap();
-        assert_eq!((piles.width, piles.height), (1, 1)); // Style1x1 :4238-4239
+        assert_eq!((piles.width, piles.height), (1, 1)); // Style1x1 :4241-4242
         assert_eq!(
             piles.anchor_bottom,
-            AnchorData::new(ANCHOR_SWTSS, 1, 0) // Style1x1 :4240
+            AnchorData::new(ANCHOR_SWTSS, 1, 0) // Style1x1 :4244
         );
-        assert_eq!(piles.anchor_invalid_tiles.len(), 11, "Style1x1's shared list (:4244)");
+        assert_eq!(piles.anchor_invalid_tiles.len(), 11, "Style1x1's shared list (:4245)");
         assert!(piles.style_horizontal); // :4978
-        assert_eq!(piles.subtiles.len(), 1, "SubTiles[0] = the 2x1 variant (:4981-4984)");
+        assert_eq!(piles.subtiles.len(), 1, "SubTiles[0] = the 2x1 variant (:4981-4985)");
 
         for (kind, wrap) in [(186u16, 0), (187, 35)] {
             let def = def_for_tile(kind).unwrap();
@@ -4125,17 +4239,17 @@ mod tests {
             assert_eq!(def.origin, Point16::new(1, 1)); // :3172
             assert_eq!(def.anchor_bottom.tile_count, 3); // :3173
             assert_eq!(def.coordinate_heights, &[16, 16]); // :3175
-            assert!(def.style_horizontal); // :3177
-            assert_eq!(def.style_wrap_limit, wrap, "kind {kind}"); // 187 only, :3302
+            assert!(def.style_horizontal); // :3178
+            assert_eq!(def.style_wrap_limit, wrap, "kind {kind}"); // 187 only, :3297
             assert_eq!(def.lava_placement, LiquidPlacement::NotAllowed, "kind {kind} (LavaDeath=false keeps the baked NotAllowed)");
         }
-        assert_eq!(def_for_tile(186).unwrap().subtiles.len(), 9, "26-31 snow + 32-34 ice (:3291-3294)");
-        assert_eq!(def_for_tile(187).unwrap().subtiles.len(), 15, "0-5 + 6-8 + 29-34 (:3305-3311)");
+        assert_eq!(def_for_tile(186).unwrap().subtiles.len(), 9, "26-31 snow + 32-34 ice (:3290-3294)");
+        assert_eq!(def_for_tile(187).unwrap().subtiles.len(), 15, "0-5 + 6-8 + 29-34 (:3301-3312)");
     }
 
     #[test]
     fn test_DW_1_2_herb_subtile_styles_resolve_anchor_sets() {
-        // `GetTileData(82, style)` (`:5136-5144`): styles 1-6 hit the
+        // `GetTileData(82, style)` (`:5142-5150`): styles 1-6 hit the
         // sub-tiles, style 0 stays the base — each with its C# soil set.
         let herb = def_for_tile(82).unwrap();
         let sets: [(i32, &[u16]); 7] = [
@@ -4153,12 +4267,12 @@ mod tests {
             // Every style keeps the clay-pot alternate anchor (:4756 etc.).
             assert_eq!(resolved.anchor_alternate_tiles, &[78], "style {style}");
         }
-        // Style 4 allows water (:4757-4782's subtile chain), style 5 allows
+        // Style 4 allows water (:4757-4783's subtile chain), style 5 allows
         // lava and drops LavaDeath, style 6 allows water.
         assert_eq!(get_tile_data(herb, 4, 0).unwrap().water_placement, LiquidPlacement::Allowed);
         assert_eq!(get_tile_data(herb, 5, 0).unwrap().lava_placement, LiquidPlacement::Allowed);
         assert_eq!(get_tile_data(herb, 6, 0).unwrap().water_placement, LiquidPlacement::Allowed);
-        // 83/84 are `FullCopyFrom(82)`/`FullCopyFrom(83)` chains (:4785-4788).
+        // 83/84 are `FullCopyFrom(82)`/`FullCopyFrom(83)` chains (:4786-4789).
         // S1-F-7 divergence (C# wins): `FullCopyFrom`'s sub-tile copy ctor loops
         // `i < this.data.Count` over the FRESH list (Count 0 —
         // TileObjectSubTilesModule.cs:17-27), so the copy's sub-tile list is
@@ -4171,7 +4285,7 @@ mod tests {
             assert_eq!(get_tile_data(def, 5, 0).unwrap().lava_placement, LiquidPlacement::NotAllowed);
         }
         // Small piles: style 0 IS the 2x1 sub-tile (SubTiles[0] non-null,
-        // :4981-4984); any other style falls back to the 1x1 base.
+        // :4981-4985); any other style falls back to the 1x1 base.
         let piles = def_for_tile(185).unwrap();
         assert_eq!(get_tile_data(piles, 0, 0).unwrap().width, 2);
         assert_eq!(get_tile_data(piles, 0, 0).unwrap().style_wrap_limit, 53);
@@ -4198,18 +4312,18 @@ mod tests {
     #[test]
     fn test_DW_1_2_sunflower_places_2x4_with_anchors() {
         let mut w = world();
-        floor_of(&mut w, 2); // grass — in the valid set (:4859)
+        floor_of(&mut w, 2); // grass — in the valid set (:4860)
         let sunflower = def_for_tile(27).unwrap();
         // Clicking the bottom row (y = 19, origin (0,3) → origin row 16).
         // forcedRandom = 0 pins the random style slot to 0 (wave B: the
-        // Main.rand path now draws; :788-791 folds the forced value).
+        // Main.rand path now draws; :793-796 folds the forced value).
         let obj = cp(&w, 10, 19, sunflower, 0, 1, Some(0)).unwrap();
         assert_eq!((obj.x_coord, obj.y_coord), (10, 16));
         assert_eq!(obj.random, 0);
         assert!(place(&mut w, &obj));
         // The 8 cells: columns frameX 0/18, rows frameY 0/18/36/54 — the
         // generic `TileObject.Place` math (`TileObject.cs:94-110`), NOT
-        // `WorldGen.PlaceSunflower` (`WorldGen.cs:53636-53686`): that worldgen
+        // `WorldGen.PlaceSunflower` (`WorldGen.cs:54176-54226`): that worldgen
         // arm shares one `Next(3)` across the top two rows and rerolls a fresh
         // `Next(3)` per bottom-row cell, giving a different frameX layout.
         for (dx, dy) in [(0i32, 0i32), (1, 0), (0, 1), (1, 1), (0, 2), (1, 2), (0, 3), (1, 3)] {
@@ -4218,14 +4332,14 @@ mod tests {
             assert_eq!((t.frame_x, t.frame_y), ((18 * dx) as i16, (18 * dy) as i16));
         }
         // The single click-point scheme: the resolved origin is always the
-        // click shifted by Origin (0,3) — `TileObject.cs:839-844`.
+        // click shifted by Origin (0,3) — `TileObject.cs:846-847`.
         assert_eq!((obj.x_coord, obj.y_coord), (10, 16));
         assert!(w.frame_important[27]);
     }
 
     #[test]
     fn test_DW_1_2_sunflower_anchor_set_and_random_style() {
-        // Every `AnchorValidTiles` entry supports the flower (:4859).
+        // Every `AnchorValidTiles` entry supports the flower (:4860).
         for soil in [2u16, 477, 109, 60, 492, 633] {
             let mut w = world();
             floor_of(&mut w, soil);
@@ -4251,7 +4365,7 @@ mod tests {
         // frameX = CFW(36) * placement(2) + column(18) = 90 on the right cell.
         assert_eq!(w2.tile(10, 19).unwrap().frame_x, 72);
         assert_eq!(w2.tile(11, 19).unwrap().frame_x, 90);
-        // forced_random folds into the range (:788-791); a clear spot for the
+        // forced_random folds into the range (:793-796); a clear spot for the
         // next resolution.
         let obj = cp(&w2, 20, 19, sunflower, 0, 1, Some(5)).unwrap();
         assert_eq!(obj.random, 2);
@@ -4259,7 +4373,7 @@ mod tests {
 
     #[test]
     fn test_DW_1_2_pots_natural_anchor_set() {
-        // The pot anchor (:3556) keeps SolidTile/SolidWithTop/SolidSide and
+        // The pot anchor (:3552) keeps SolidTile/SolidWithTop/SolidSide and
         // drops the Style2x2 preset's Table.
         let pots = def_for_tile(28).unwrap();
         let mut w = world(); // stone floor: solid, flat
@@ -4274,7 +4388,7 @@ mod tests {
         }
         // A table floor is no anchor at all: tables are neither solid nor
         // solid-top, and the preset's Table type was dropped from the pot's
-        // anchor (:3556), so every branch of the check fails.
+        // anchor (:3552), so every branch of the check fails.
         let mut wt = world();
         floor_of(&mut wt, 14);
         assert!(cp(&wt, 10, 19, pots, 0, 1, None).is_none());

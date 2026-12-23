@@ -1,5 +1,6 @@
 //! `Texture2DReader`: decodes the embedded surface of a `.xnb` texture to RGBA8.
-//! Port of the texture half of `tools/XnbExtract/Program.cs`.
+//! Reimplementation of the texture half of the `XnbExtract` prototype
+//! (not checked into this repo).
 
 use std::path::Path;
 
@@ -42,6 +43,17 @@ pub fn load_texture(path: impl AsRef<Path>) -> Result<RgbaImage> {
     read_texture_with(&mut br, TextureLayout::FormatFirst)
 }
 
+/// Exact byte length of one surface for `format`: Color = w*h*4 RGBA8;
+/// DXT1 = 8 bytes per 4x4 block; DXT3/DXT5 = 16 bytes per 4x4 block.
+fn surface_len(format: i32, w: u32, h: u32) -> Option<usize> {
+    match format {
+        0 => Some((w as usize) * (h as usize) * 4),
+        4 => Some((((w + 3) / 4) as usize) * (((h + 3) / 4) as usize) * 8),
+        5 | 6 => Some((((w + 3) / 4) as usize) * (((h + 3) / 4) as usize) * 16),
+        _ => None,
+    }
+}
+
 /// Reads one `Texture2D` object (`Texture2DReader.Read`). Each mip is preceded by
 /// its byte count; only mip 0 is converted.
 pub(crate) fn read_texture_with(br: &mut ByteReader, layout: TextureLayout) -> Result<RgbaImage> {
@@ -79,7 +91,9 @@ pub(crate) fn read_texture_with(br: &mut ByteReader, layout: TextureLayout) -> R
     if !(1..=4096).contains(&width) || !(1..=4096).contains(&height) {
         bail!("bad texture size {width}x{height}");
     }
-    if !(1..=8).contains(&mip_count) {
+    // Full mip chain length of the largest dimension: floor(log2(max)) + 1 (<= 13 for 4096).
+    let max_mips = 32 - width.max(height).leading_zeros() as i32;
+    if !(1..=max_mips).contains(&mip_count) {
         bail!("bad mip count {mip_count}");
     }
     let width = width as u32;
@@ -90,7 +104,8 @@ pub(crate) fn read_texture_with(br: &mut ByteReader, layout: TextureLayout) -> R
             // No per-mip byte count is stored, so derive it from that mip's own
             // dimensions: mip 0 is `width`x`height`, each further mip halves both.
             let (w, h) = ((width >> mip).max(1), (height >> mip).max(1));
-            let n = (w * h * 4) as usize;
+            let n = surface_len(format, w, h)
+                .ok_or_else(|| anyhow::anyhow!("unsupported surface format {format}"))?;
             (n as i32, br.read_bytes(n)?)
         } else {
             let size = br.read_i32()?;
@@ -105,12 +120,7 @@ pub(crate) fn read_texture_with(br: &mut ByteReader, layout: TextureLayout) -> R
             // needs (a trailing/padded buffer must not leak into `pixels`):
             // Color = width*height*4 RGBA8; DXT1 = 8 bytes per 4x4 block;
             // DXT3/DXT5 = 16 bytes per 4x4 block.
-            let expected_len = match format {
-                0 => Some((width as usize) * (height as usize) * 4),
-                4 => Some((((width + 3) / 4) as usize) * (((height + 3) / 4) as usize) * 8),
-                5 | 6 => Some((((width + 3) / 4) as usize) * (((height + 3) / 4) as usize) * 16),
-                _ => None,
-            };
+            let expected_len = surface_len(format, width, height);
             if let Some(expected_len) = expected_len {
                 if data.len() != expected_len {
                     bail!(
@@ -184,5 +194,37 @@ mod tests {
         // A 5x5 DXT1 surface needs 2x2 = 4 blocks = 32 bytes, not 8.
         assert!(read(&payload(4, 5, 5, 1, &[0u8; 8])).is_err(), "block count, not pixels");
         assert!(read(&payload(4, 5, 5, 1, &[0u8; 32])).is_ok());
+    }
+
+    #[test]
+    fn mip_count_follows_largest_dimension_chain() {
+        // 16x16 has a full chain of 5 mips.
+        let mut ok = payload(0, 16, 16, 5, &[0u8; 16 * 16 * 4]);
+        for _ in 1..5 {
+            ok.extend_from_slice(&0i32.to_le_bytes());
+        }
+        assert!(read(&ok).is_ok(), "5 mips for 16x16 accepted");
+        assert!(read(&payload(0, 16, 16, 0, &[0u8; 16])).is_err(), "0 mips rejected");
+        assert!(read(&payload(0, 16, 16, 6, &[0u8; 16 * 16 * 4])).is_err(), "6 mips rejected");
+    }
+
+    #[test]
+    fn bare_layout_sizes_dxt_mips_by_blocks() {
+        // FormatFirstBare DXT1 4x4: exactly one 8-byte block, no per-mip size prefix.
+        let mut b = Vec::new();
+        for v in [4i32, 4, 4, 1] {
+            b.extend_from_slice(&v.to_le_bytes());
+        }
+        b.extend_from_slice(&[0u8; 8]);
+        let mut br = ByteReader::new(&b);
+        assert!(read_texture_with(&mut br, TextureLayout::FormatFirstBare).is_ok());
+        // DXT3 4x4: one 16-byte block; 8 bytes is short.
+        let mut b3 = Vec::new();
+        for v in [5i32, 4, 4, 1] {
+            b3.extend_from_slice(&v.to_le_bytes());
+        }
+        b3.extend_from_slice(&[0u8; 8]);
+        let mut br3 = ByteReader::new(&b3);
+        assert!(read_texture_with(&mut br3, TextureLayout::FormatFirstBare).is_err());
     }
 }

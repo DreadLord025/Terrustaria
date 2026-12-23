@@ -1044,6 +1044,17 @@ mod tests {
     /// 12 (`GetShootingFrame`), 14/24, 1001, the 3/4 talk and 16/17 nod
     /// ladders (incl. the `netMode == 1` client arms). Expectations
     /// re-derived by mechanical replay of the C# transcription.
+    ///
+    /// Rows/counter only: the pose side effects run live in
+    /// `npc_findframe_mid1::town_pose_fx_tail` after the slot's FindFrame
+    /// (`world_sim/npcs.rs`) — the ai[0] == 6 wave dust burst
+    /// (`NPC.cs:69879-69893`), the ai[0] == 11 emote 89 (`:69850`), the
+    /// ai[0] == 24 bubbles (`:70076-70083`) and the ai[0] == 16 partner
+    /// picker (`:70296-70397`). The ai[0] == 11 counter-50 Dust 216 /
+    /// Gore 580-582 burst (`:69821-69838`) has no emitter for 550: ai[0] == 11
+    /// is unreachable for 550 in vanilla (only type 229 sets it,
+    /// `NPC.cs:55967-55971`; 550 sets ai[0] == 18 at `:55942-55952`) —
+    /// the audit 4 c12018 deviation recorded in `docs/ANALYSIS.md`.
     #[test]
     fn f27s11_bartender_humanoid_pose_ladder() {
         let k = FindFrameExtra11Kind::DD2Bartender;
@@ -1261,6 +1272,21 @@ mod tests {
         assert_eq!(at(16.0, 220.0, 0), (16, 220.0), "220 -> num60 - 5");
         assert_eq!(at(16.0, 226.0, 0), (0, 226.0));
         assert_eq!(at(17.0, 100.0, 1), (17, 100.0), "17 shares the nod strip");
+    }
+
+    /// Audit 4 c12018 witness: the live side-effect pass
+    /// (`npc_findframe_mid1::town_pose_fx_tail`, run after every slot's
+    /// FindFrame in `world_sim/npcs.rs`) gates on the humanoid frame count,
+    /// the attack rows and the CanTalk set; 550 must satisfy them so its
+    /// ai[0] == 6 dust burst and ai[0] == 16 partner picker fire.
+    #[test]
+    fn f27s11_bartender_feeds_the_live_humanoid_side_effect_tail() {
+        let k = crate::npc::NpcKind::DD2Bartender;
+        assert_eq!(k.humanoid_frame_count(), 25);
+        assert_eq!(k.attack_frame_count(), 4);
+        assert!(k.is_town_npc_like(), "CanTalk town gate");
+        assert_eq!(k.ai_style(), 7);
+        assert!(!k.is_town_pet(), "not in the IsTownPet set");
     }
 
     /// 552/553/554 the DD2 goblins: the ai[0] attack ladder rows 10-13

@@ -9467,7 +9467,8 @@ pub(crate) mod front_flow_tests {
             ui::keyboard::KeyState::Shift,
             "the empty text seeds Shift (`UIVirtualKeyboard.cs:458-461`)"
         );
-        assert_eq!(session.back, Some(FrontScreen::CharSelect));
+        assert!(matches!(session.back, Some(FrontScreen::CharCreation(_))));
+        assert_eq!(session.tail, KeyboardTail::Name);
     }
 
     #[test]

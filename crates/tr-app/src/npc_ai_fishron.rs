@@ -1,5 +1,5 @@
 //! Duke Fishron's machine — `NPC.AI_069_DukeFishron`
-//! (`NPC.cs:48774-49754`), aiStyle 69, `NPCID.DukeFishron` (370).
+//! (`NPC.cs:49358-50342`), aiStyle 69, `NPCID.DukeFishron` (370).
 //! S1-D-3 fishron audit/gap-fill, **code-only mode**: the whole arm is
 //! ported here as pure functions over a local state struct + witness
 //! tests; the `NpcKind` roster row and the live dispatch wiring are the
@@ -7,58 +7,63 @@
 //! touched.
 //!
 //! The three-phase machine (one `ai[0]` counter, hp-band hand-offs):
-//! * **phase 1** (`ai[0]` -1..4, `NPC.cs:48995-49309`): the materialize
+//! * **phase 1** (`ai[0]` -1..4, `NPC.cs:49580-49894`): the materialize
 //!   (-1, 75 ticks), the hover/charge cycle (0 ↔ 1, five charges), the
 //!   bubble volley (2, the 371 Detonating Bubbles), the sharknado bolt
 //!   (3, the two 385 Sharknados), the transform pause (4 → 5). The
 //!   `life <= lifeMax * 0.5` band forces state 4 on any cycle boundary.
-//! * **phase 2** (`ai[0]` 5..9, `:49310-49561`): damage ×1.2, defense
+//! * **phase 2** (`ai[0]` 5..9, `:49895-50146`): damage ×1.2, defense
 //!   ×0.8; the faster hover/charge (5 ↔ 6, three charges), the Cthulunado
 //!   spin (7, the bubble trail + the 20-speed launch), the aimed
 //!   sharknado (8, one 385 with `ai[0]=1, ai[1]=target+1`), the vanish
 //!   pause (9 → 10). The expert `life <= lifeMax * 0.15` band forces 9.
-//! * **phase 3** (`ai[0]` 10..13, `:49562-49752`): damage ×1.1, defense
+//! * **phase 3** (`ai[0]` 10..13, `:50147-50340`): damage ×1.1, defense
 //!   0, `chaseable` flips with the teleport cycle; the charge (11), the
 //!   teleport (12, re-centres over the player), the spin (13).
 //!
-//! The enrage gate (`flag6`, `:48868-48875`) — the player above y=800,
-//! below the surface line, or inside the horizontal 6400-px margins —
+//! The enrage gate (`flag6`, `:49453-49460`) — the player above y=800,
+//! below the surface line, or with X inside the central band
+//! `(6400, maxTilesX*16-6400)` (i.e. outside the 6400-px margins) —
 //! doubles damage/defense, drops the cycle to 10 ticks, +6 charge speed,
 //! and swaps the bubble volley for the sharknado bolt (the aimed
 //! sharknado carries the flag as its third spawn arg).
 //!
 //! **RNG census**: `AI_069`'s `Main.rand` draws are the three charge
-//! dust loops (`:49180`, `:49448`, `:49660`: per dust j,
+//! dust loops (`:49766`, `:50034`, `:50247`: per dust j,
 //! `Main.rand.NextDouble()` THEN `Main.rand.Next(3, 8)`, 7 dust per
 //! charge tick), the state-7 trail-bubble scale
 //! `Main.rand.Next(80, 121)/100f` (`:50066`), and the `Dust.NewDust`
-//! pool internals of every dust site (`:49029` and the three charge
+//! pool internals of every dust site (`:49614` and the three charge
 //! trails; the ring itself passes zero explicit draws). W4-f4 arms the
 //! four sites: the adapter calls [`fishron_dust_sites`] PRE-step on the
 //! caller's `UpdateNPCs` stream through the live `DustPool`, because
 //! the sites read only the pre-step state/velocity/position. The
 //! pre-step gate matches the `ai[0]`/`ai[2]` the C# state head sees,
-//! with ONE exception: the despawn arm (`:48854-48867`) rewrites those
+//! with ONE exception: the despawn arm (`:49439-49452`) rewrites those
 //! slots BEFORE the state switch, so the caller MUST skip the sites on
 //! that tick — otherwise the stale charge state emits extra dust and RNG
 //! draws the C# never makes. The state-7 scale draw is disjoint from
 //! the dust states -1/1/6/11; it is carried on the request and drawn by
 //! the wiring (the SPAWNED 371's own `AI()` also draws its init,
-//! `:34889`).
+//! `NPC.cs:35252-35254`).
 //!
-//! Documented deviations (also in `docs/ANALYSIS.md`, S1-D-3 fishron):
+//! Documented notes (also in `docs/ANALYSIS.md`, S1-D-3 fishron):
 //! * the sounds (`SoundEngine` 29/4) and the `oldPos` trail wipe
-//!   (`:49584-49587`, `:49708-49711`) are skipped — cosmetic; the dust
+//!   (`:50170-50173`) were skipped in the code-only pass; they are now
+//!   carried on the output (`FishronRequest::Sound`,
+//!   `FishronOut::reset_trail`) and emitted by the adapter, and the dust
 //!   loops are ARMED by W4-f4 ([`fishron_dust_sites`], the adapter runs
 //!   them pre-step on the live pool);
-//! * `EncourageDespawn(10)` (`:48857`, `NPC.cs:7249-7256`) has no port
+//! * `EncourageDespawn(10)` (`:49442`, `NPC.cs:7283`) has no port
 //!   `NPC.timeLeft` (the King Slime precedent) — the despawn request is
 //!   carried on the output, the timer stays for the wiring;
-//! * `TargetClosest` (`:48850`) rides the S1-D-3p helper
+//! * `TargetClosest` (`:49435`) rides the S1-D-3p helper
 //!   (`npc_target.rs`) when wired; here the target re-pick is a
 //!   request flag and the caller's target rides unchanged;
-//! * the 371/385 spawns are REQUESTS (`FishronRequest`) — the 371
-//!   Detonating Bubble and the 385 Sharknado have no port kinds yet;
+//! * the 371/385 spawns are REQUESTS (`FishronRequest`) drained by the
+//!   sim: the 371 Detonating Bubble is `NpcKind::DetonatingBubble`
+//!   (aiStyle 70) and the 385 Sharknado lands as a `SHARKNADO_BOLT`
+//!   projectile request (the 372/373 Sharkron kinds are port rows too);
 //!   the wiring spawns them through `NPC.NewNPC`'s bottom-centre
 //!   convention (the S1-D-3k servant precedent).
 
@@ -369,7 +374,7 @@ fn fishron_materialize_ring(
     for i in 0..num24 {
         // The C# angle is f32 (`(float)(i - 17) * ((float)Math.PI * 2f)
         // / 36f`), promoted to f64 for `RotatedBy` — cos/sin in f64 then
-        // cast (`Utils.cs:1675-1684`).
+        // cast (`Utils.cs:1744-1753`).
         let ang = ((i - (num24 / 2 - 1)) as f32 * (PI * 2.0) / num24 as f32) as f64;
         let (c, sn) = (ang.cos() as f32, ang.sin() as f32);
         let (ex, ey) = (
@@ -1912,15 +1917,14 @@ mod tests {
     }
 
     #[test]
-    fn the_machine_draws_no_rng() {
-        // By construction: AI_069's `Main.rand` draws are the three
-        // charge dust loops (`:49765`, `:50033`, `:50246`) and the
-        // state-7 bubble scale (`:50066`) — the dust loops ride
-        // `fishron_dust_sites`, the scale rides the wiring, so the pure
-        // `fishron_ai_step` core takes no RNG parameter at all. A full
-        // phase-1 charge cycle therefore runs deterministically with
-        // zero stream consumption — this test pins the API shape (no
-        // rng argument) and the repeatability.
+    fn the_pure_step_is_repeatable_without_an_rng_argument() {
+        // API shape only: `fishron_ai_step` takes no RNG parameter, so
+        // two identical states stepped with the same env stay equal —
+        // determinism/repeatability of the pure core. The RNG census
+        // lives elsewhere: the charge dust loops (`:49765`, `:50033`,
+        // `:50246`) ride `fishron_dust_sites` (see the w4_f4 stream
+        // mirrors below) and the state-7 bubble scale (`:50066`) rides
+        // the wiring. This loop proves nothing about stream consumption.
         let mut a = state_at(0.0, 0.0);
         let mut b = state_at(0.0, 0.0);
         let env = env_at(400.0, 0.0);
@@ -1952,7 +1956,7 @@ mod tests {
         }
     }
 
-    /// W4-f4 — sites 49181/49449/49661: the charge trail is 7 type-172
+    /// W4-f4 — sites 49766/50034/50247: the charge trail is 7 type-172
     /// dusts; per j the ARGUMENT pair (NextDouble angle THEN Next(3,8)
     /// radius) draws BEFORE the pool internals. A mirrored stream that
     /// re-derives the geometry and rolls new_dust with the same pre-draws
@@ -2010,10 +2014,13 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-f4 — site 49029: the materialize ring fires ONLY at ai[2]==60
+    /// W4-f4 — site 49614: the materialize ring fires ONLY at ai[2]==60
     /// of state -1, spawns 36 type-172 dusts with ZERO explicit draws
     /// (the pool internals only), and reads the post-damp/rise velocity
-    /// (vy pinned -2 when ai[2] > 20). A non-60 tick spawns nothing.
+    /// (`:49583` ×0.98, then `:49592` vy = -2 when ai[2] > 20). The
+    /// mirror below re-derives the C# ellipse (`:49612-49617`) with the
+    /// damped/risen velocity, so dropping either write fails. A non-60
+    /// tick spawns nothing and draws nothing.
     #[test]
     fn w4_f4_fishron_materialize_ring_gates_at_tick_60() {
         let w = dust_world();
@@ -2025,21 +2032,64 @@ mod tests {
         s.vy = 0.0;
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(5);
+        let before = rng.peek();
         fishron_dust_sites(&s, &mut rng, &mut pool, &c, &w);
         assert!(
             (0..6000).all(|i| !pool.slot(i).active),
             "tick 59 spawns nothing"
         );
+        assert_eq!(rng.peek(), before, "tick 59 draws nothing");
         s.ai2 = 60.0;
         fishron_dust_sites(&s, &mut rng, &mut pool, &c, &w);
         let act: Vec<usize> = (0..6000).filter(|&i| pool.slot(i).active).collect();
         assert_eq!(act.len(), 36, "the 36-dust ring");
-        for &i in &act {
+        // The C# mirror: `velocity *= 0.98f` (`:49583`), `velocity.Y = -2f`
+        // (`:49592`, ai[2] > 20), `Normalize(velocity) * (width/2, height)
+        // * 0.75f * 0.5f` rotated by `(i - 17) * 2π/36`, spawned at
+        // vector + vector2, then `velocity = Normalize(vector2) * 3f`.
+        let (cx, cy) = (1000.0 + FISHRON_WIDTH / 2.0, 1000.0 + FISHRON_HEIGHT / 2.0);
+        let vx = 4.0f32 * 0.98;
+        let vy = -2.0f32;
+        let num = 1.0f32 / ((vx * vx + vy * vy) as f64).sqrt() as f32;
+        let (nvx, nvy) = (vx * num, vy * num);
+        let mut mpool = DustPool::new();
+        let mut mirror = UnifiedRandom::new(5);
+        for i in 0..36i32 {
+            let ang = ((i - 17) as f32 * (PI * 2.0) / 36.0) as f64;
+            let (cc, sn) = (ang.cos() as f32, ang.sin() as f32);
+            let (ex, ey) = (
+                nvx * (FISHRON_WIDTH / 2.0) * 0.75 * 0.5,
+                nvy * FISHRON_HEIGHT * 0.75 * 0.5,
+            );
+            let vector = Vec2::new(ex * cc - ey * sn + cx, ex * sn + ey * cc + cy);
+            let vector2 = vector - Vec2::new(cx, cy);
+            let idx = mpool.new_dust(
+                &mut mirror, &c, &w, vector + vector2, 0, 0, 172,
+                vector2.x * 2.0, vector2.y * 2.0, 100, Color::default(), 1.4,
+            );
+            let d = mpool.slot_mut(idx);
+            d.no_gravity = true;
+            d.no_light = true;
+            let n2 = 1.0f32 / ((vector2.x * vector2.x + vector2.y * vector2.y) as f64).sqrt() as f32;
+            d.velocity = Vec2::new(vector2.x * n2 * 3.0, vector2.y * n2 * 3.0);
+        }
+        for (k, &i) in act.iter().enumerate() {
             assert_eq!(pool.slot(i).dust_type, 172);
             assert!(pool.slot(i).no_gravity && pool.slot(i).no_light);
+            assert_eq!(
+                pool.slot(i).position,
+                mpool.slot(k).position,
+                "dust {k} position (damp/rise ellipse)"
+            );
+            assert_eq!(
+                pool.slot(i).velocity,
+                mpool.slot(k).velocity,
+                "dust {k} velocity (Normalize(vector2) * 3)"
+            );
             // |velocity| == 3 (the Normalize(vector2) * 3 post-write).
             assert!((pool.slot(i).velocity.length() - 3.0).abs() < 1e-4);
         }
+        assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
     /// W4-f4 — the seam is state-gated: a hover tick (state 0) and a

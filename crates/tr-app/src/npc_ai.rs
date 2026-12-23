@@ -2659,10 +2659,13 @@ mod tests {
 
     #[test]
     fn s1_d_3p_the_non_fighter_stand_in_keeps_the_legacy_step() {
-        // The Present Mimic (aiStyle 25) rides update_skeleton as a
-        // documented stand-in — walker_step_fighter must keep its legacy
-        // ladder step byte-for-byte (now behind the shared C# `:58014`
-        // chase gate instead of the retired 80×40 box — F119 c1045).
+        // Direct unit test of the helper branch: walker_step_fighter_rng
+        // routes a non-aiStyle-3 kind through walker_step_ladder (`ai_style()
+        // != 3` fallback). No live dispatch rides it — the Present Mimic
+        // (aiStyle 25) goes to `npc_ai_frost_mob::frost_mob_step` (`npc.rs`'s
+        // aiStyle-25 arm), not update_skeleton. The fallback must still keep
+        // its legacy ladder step byte-for-byte (now behind the shared C#
+        // `:58014` chase gate instead of the retired 80×40 box — F119 c1045).
         // a04-s003-7: a NON-default gravity/max_fall pair (the live
         // defaults are 0.3/10.0; the fixtures used 0.4/8.0) plus a concrete
         // first-tick facing/velocity assert, so the forwarding is exercised
@@ -2920,7 +2923,7 @@ mod tests {
     // The 619 `SetDefaults` box is `:16980-16981` → `:16980-16981`.
     #[test]
     fn the_hover_presets_match_the_csharp_table() {
-        // The per-kind `num`/`num2` pairs, re-read from `NPC.cs` (1.4.5.8).
+        // The per-kind `num`/`num2` pairs, re-read from `NPC.cs` (1.4.6.2).
         // The pre-audit bug shipped type 205's pair under the Hornet, so pin
         // every row against its own C# branch (`surface_damped` = the
         // type-42/231-235 arm at `NPC.cs:50938-50959`).
@@ -3176,7 +3179,7 @@ mod tests {
         hover_step(&mut n, &w, edge, HoverParams::BLOOD_SQUID);
         assert!((n.vx - 0.077).abs() < 1e-6, "the strict < 150 gate: {}", n.vx);
         // The rise gate: the squid's centre 182 vs target centre 400 —
-        // 182 > 400 - 200 = 200 is FALSE, no rise. num7 = 218 > 150.
+        // 182 > 400 - 200 = 200 is FALSE, no rise. num7 = 224 > 150.
         let high = HoverTarget { center_x: 182.0, center_y: 400.0, top_y: 380.0, valid: true };
         let mut n = Npc::new(NpcKind::BloodSquid, 160.0, 160.0, 1, 0.0);
         hover_step(&mut n, &w, high, HoverParams::BLOOD_SQUID);
@@ -3644,7 +3647,7 @@ mod tests {
         assert_eq!(rng, before, "the Moth wet arm draws NOTHING");
         assert!(
             out.shot.is_none() && out.sounds.is_empty(),
-            "205 has no stinger arm (`:50739`'s family gate)"
+            "205 has no stinger arm (`:51341`'s family gate)"
         );
     }
 

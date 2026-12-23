@@ -659,17 +659,17 @@ impl Default for ShoppingSettings {
     }
 }
 
-/// `NPC.GetFullnameByID` (`NPC.cs:7010-7020`): the first live NPC of the
+/// `NPC.GetFullnameByID` (`NPC.cs:7044-7054`): the first live NPC of the
 /// type answers `FullName` (the given name through `Game.NPCTitle`,
-/// `NPC.cs:6980-6990`); no resident → `Lang.GetNPCNameValue`.
+/// `NPC.cs:6760-6770`); no resident → `Lang.GetNPCNameValue`.
 pub fn npc_full_name(all_npcs: &[crate::npc::Npc], kind: NpcKind) -> String {
     if let Some(n) = all_npcs.iter().find(|n| n.hp > 0 && n.kind == kind) {
         let type_name = crate::lang::npc_name(kind.cs_id() as i32);
         if n.given_name.is_empty() {
-            return type_name; // `TypeName` (`NPC.cs:6978`)
+            return type_name; // `TypeName` (`NPC.cs:6758`)
         }
         // `Language.GetTextValue("Game.NPCTitle", given, typeName)`
-        // (`NPC.cs:6988`) — the "{0} the {1}" row.
+        // (`NPC.cs:6768`) — the "{0} the {1}" row.
         return crate::lang::text_args("Game.NPCTitle", &[n.given_name.clone(), type_name]);
     }
     crate::lang::npc_name(kind.cs_id() as i32)
@@ -685,7 +685,7 @@ fn npc_full_name_by_id(all_npcs: &[crate::npc::Npc], id: i32) -> String {
     }
 }
 
-/// `NPC.CanShowHomelessText` (`NPC.cs:94828-94841`): the homeless NPC
+/// `NPC.CanShowHomelessText` (`NPC.cs:96415-96428`): the homeless NPC
 /// that is not the Old Man (37) / Travelling Merchant (368) / Skeleton
 /// Merchant (453). The port's homeless stand-in is `home == None` (the
 /// `Npc.homeless` field); the exclusion set rides the vanilla net ids.
@@ -696,11 +696,11 @@ pub fn can_show_homeless_text(npc: Option<&crate::npc::Npc>) -> bool {
     }
 }
 
-/// `NPC.ShouldBestiaryGirlBeLycantrope` (`NPC.cs:93753-93764`): the
+/// `NPC.ShouldBestiaryGirlBeLycantrope` (`NPC.cs:95039-95050`): the
 /// Zoologist's shapeshift form — a blood-moon night, or a full-moon
-/// (`moonPhase == 0`) night. `UpdateAltTexture` (`NPC.cs:90225-90227`)
-/// writes `altTexture = 2` exactly on this predicate, so the report's
-/// `Transformed` suffix (`ShopHelper.cs:191-194`) reads it directly — no
+/// (`moonPhase == 0`) night. `UpdateAltTexture` (`NPC.cs:91474-91498`)
+/// writes `altTexture = 2` (`:91489-91492`) exactly on this predicate, so the report's
+/// `Transformed` suffix (`ShopHelper.cs:195-198`) reads it directly — no
 /// alt-texture field needed. The `npc_chat.rs` Zoologist arm inlines the
 /// same gate (`:822-826`); this is the shared derivation.
 pub fn should_bestiary_girl_be_lycantrope(blood_moon: bool, day_time: bool, moon_phase: i32) -> bool {
@@ -711,13 +711,13 @@ pub fn should_bestiary_girl_be_lycantrope(blood_moon: bool, day_time: bool, moon
     }
 }
 
-/// `ShopHelper.AddHappinessReportText` (`ShopHelper.cs:188-196`): the
+/// `ShopHelper.AddHappinessReportText` (`ShopHelper.cs:192-201`): the
 /// category is `TownNPCMood_{NPCID.Search.GetName(netID)}`, plus the
 /// `Transformed` suffix when the talked NPC is the Zoologist (633) in her
-/// shapeshift form (`:191-194`: `type == 633 && altTexture == 2` — the
+/// shapeshift form (`:195-198`: `type == 633 && altTexture == 2` — the
 /// caller derives the form through [`should_bestiary_girl_be_lycantrope`],
 /// the predicate `UpdateAltTexture` writes `altTexture = 2` on,
-/// `NPC.cs:90225-90227`); each row APPENDS
+/// `NPC.cs:91489-91492`); each row APPENDS
 /// `Language.GetTextValueWith(category.key, substitutes) + " "`.
 fn append_report(
     report: &mut String,
@@ -733,7 +733,7 @@ fn append_report(
     else {
         return;
     };
-    // `:191-194` — the Zoologist's shapeshift category suffix.
+    // `:195-198` — the Zoologist's shapeshift category suffix.
     let suffix = if kind == NpcKind::Zoologist && transformed {
         "Transformed"
     } else {
@@ -744,7 +744,7 @@ fn append_report(
         .map(|(k, v)| (*k, tr_core::localization::Substitution::Text(v.clone())))
         .collect();
     let line = crate::lang::text_format_with(&format!("TownNPCMood_{name}{suffix}.{key}"), &subs);
-    // `:195` — `string.Concat(str1: text, str0: report, str2: " ")`: the
+    // `:200` — `string.Concat(str1: text, str0: report, str2: " ")`: the
     // NAMED arguments bind text to param 1 and the current report to param 0,
     // so the result is `report + text + " "` — each new row APPENDS (the
     // report reads in the mood-flag order) and every row carries its own
@@ -752,7 +752,7 @@ fn append_report(
     *report = format!("{report}{line} ");
 }
 
-/// `ShopHelper.BiomeNameByKey` (`ShopHelper.cs:183-186`).
+/// `ShopHelper.BiomeNameByKey` (`ShopHelper.cs:187-190`).
 fn biome_name(key: &str) -> String {
     crate::lang::text(&format!("TownNPCMoodBiomes.{key}"))
 }
@@ -760,10 +760,10 @@ fn biome_name(key: &str) -> String {
 /// The mood flags → the report string (`ShopHelper.ProcessMood`'s
 /// `AddHappinessReportText` call order — the flags carry the order the
 /// factors landed, and every call APPENDS). The evil-biome row names the
-/// biome (`IsPlayerInEvilBiomes` `:353-356` passes `BiomeName`); the
+/// biome (`IsPlayerInEvilBiomes` `:360-363` passes `BiomeName`); the
 /// LikePrincess row uses the `LikeNPC_Princess` key
-/// (`AllPersonalitiesModifier.cs:37-40` → `ShopHelper.cs:252-259`); the
-/// Princess's picks use `LoveNPC_{name}` (`LoveNPCByTypeName` `:243-250`).
+/// (`AllPersonalitiesModifier.cs:37-40` → `ShopHelper.cs:257-264`); the
+/// Princess's picks use `LoveNPC_{name}` (`LoveNPCByTypeName` `:248-255`).
 /// batch-L: the i32-id payloads resolve through `lang_tables::NPC_ID` /
 /// `kind_from_net_id` (research/68 §4's report-builder adaptation).
 pub fn happiness_report(
@@ -812,7 +812,7 @@ pub fn happiness_report(
             }
             MoodFlag::NpcAffection(level, other) => {
                 // The LikePrincess row's dedicated key (`ShopHelper.cs:
-                // 252-259` — `LikeNPC_Princess` with the Princess's name).
+                // 257-264` — `LikeNPC_Princess` with the Princess's name).
                 let key = if *level == AffectionLevel::Like && *other == 663 {
                     "LikeNPC_Princess"
                 } else {
@@ -832,7 +832,7 @@ pub fn happiness_report(
                 );
             }
             MoodFlag::PrincessLove(other) => {
-                // `LoveNPCByTypeName` (`ShopHelper.cs:243-250`): the key is
+                // `LoveNPCByTypeName` (`ShopHelper.cs:248-255`): the key is
                 // `LoveNPC_{NPCID.Search.GetName(npcType)}` with the picked
                 // neighbor's full name. The category is the Princess's own
                 // (`kind`), the key names the picked neighbor.
@@ -862,7 +862,7 @@ pub fn happiness_report(
 /// folds them through `AddHappinessReportText`'s append. The Zoologist's
 /// `Transformed` category suffix reads her shapeshift form off the world
 /// clock (`ShouldBestiaryGirlBeLycantrope`, the predicate `UpdateAltTexture`
-/// writes `altTexture = 2` on — `NPC.cs:90225-90227`). `rng` is the bare
+/// writes `altTexture = 2` on — `NPC.cs:91489-91492`). `rng` is the bare
 /// `Main.rand` stand-in the Princess head draws (`NamedRngs::global()`).
 /// batch-L (research/68 §3 item 8): this is the struct-building helper the
 /// capture sites call WITH the rng — `set_talk_npc` + the gated shop-open
@@ -957,10 +957,10 @@ mod tests {
     }
     #[test]
     fn the_travelling_merchant_ignores_the_mood() {
-        // `ShopHelper.cs:103-106`'s early return: `npc.type == 368` (and the
-        // 453/37 pair, `IsNotReallyTownNPC` at `:363-371`) drops out before
+        // `ShopHelper.cs:107-110`'s early return: `npc.type == 368` (and the
+        // 453/37 pair, `IsNotReallyTownNPC` at `:370-378`) drops out before
         // the homelessness sentinel — even though `AI_007` forces him
-        // `homeless = true` every tick (`NPC.cs:53360`), his prices ride the
+        // `homeless = true` every tick (`NPC.cs:53971-53973`), his prices ride the
         // plain `PriceAdjustment = 1f` with an empty report.
         let w = forest_world();
         let mut m = Npc::new(NpcKind::TravellingMerchant, 500.0 * 16.0, 120.0 * 16.0, 1, 0.0);
@@ -976,7 +976,7 @@ mod tests {
         assert_eq!(mood.multiplier, 1.0, "the plain multiplier");
         assert!(mood.flags.is_empty(), "no happiness report");
         // The distance formula `ShopHelper.GetTravelingMerchantPrices`
-        // (`ShopHelper.cs:90-93`) is NEVER called in 1.4.5.8 (repo-wide grep:
+        // (`ShopHelper.cs:90-97`) is NEVER called in 1.4.5.8 (repo-wide grep:
         // no caller) — the port keeps the math out of the price path and
         // records it here: `(2 + (1.5 - d / (maxTilesX / 2))) / 3`.
         let formula = |dist_tiles: f32, max_tiles_x: i32| {
@@ -991,10 +991,10 @@ mod tests {
 
     #[test]
     fn the_forest_guide_alone_is_content() {
-        // `ProcessMood` (`ShopHelper.cs:95-174`): the housed Guide alone in
-        // the forest — the LoveSpace ×0.95 (`:147-151`) times the Forest
+        // `ProcessMood` (`ShopHelper.cs:99-178`): the housed Guide alone in
+        // the forest — the LoveSpace ×0.95 (`:151-155`) times the Forest
         // Like ×0.94 (`:27-30`'s Register(22)) = 0.893 → the cents round
-        // 0.89 (`:176-181`).
+        // 0.89 (`:180-185`).
         let w = forest_world();
         let guide = housed_guide(&w, (500, 120));
         let mood = process_mood(
@@ -1019,8 +1019,8 @@ mod tests {
 
     #[test]
     fn the_homeless_guide_prices_at_the_ceiling() {
-        // `RuinMoodIfHomeless` (`:107-110`): the sentinel 1000 rides the
-        // clamp's 1.5 ceiling (`:178`) — the vanilla's crazy prices ARE the
+        // `RuinMoodIfHomeless` (`:111-114`): the sentinel 1000 rides the
+        // clamp's 1.5 ceiling (`:182`) — the vanilla's crazy prices ARE the
         // ceiling.
         let w = forest_world();
         let mut guide = Npc::spawn_guide(&w, 500).expect("the guide spawns");
@@ -1040,7 +1040,7 @@ mod tests {
 
     #[test]
     fn the_evil_biome_prices_at_the_ceiling() {
-        // `IsPlayerInEvilBiomes` (`:115-118`, the three dangerous biomes
+        // `IsPlayerInEvilBiomes` (`:119-122`, the three dangerous biomes
         // `:28-34`): the corruption under the player pushes the sentinel.
         let mut w = forest_world();
         // The ebonstone patch around the player centre (the scan counts
@@ -1056,7 +1056,7 @@ mod tests {
             }
         }
         // The PLAYER (57, 112) stands above the patch — `IsPlayerInEvilBiomes`
-        // judges `player` (ShopHelper.cs:353-356), not the Guide (parked at
+        // judges `player` (ShopHelper.cs:353-368), not the Guide (parked at
         // x=500). The column-surface cache predates the carve (the placement
         // is manual).
         let mut guide = Npc::new(NpcKind::Guide, 500.0 * 16.0, 90.0 * 16.0, 1, 0.0);
@@ -1078,7 +1078,7 @@ mod tests {
 
     #[test]
     fn the_crowd_multiplies_past_three() {
-        // `:132-146`: the residents within 25 tiles past the third push
+        // `:136-150`: the residents within 25 tiles past the third push
         // ×1.05 each; the LoveSpace gate closes (within_house > 2).
         let w = forest_world();
         let guide = housed_guide(&w, (500, 120));
@@ -1109,7 +1109,7 @@ mod tests {
 
     #[test]
     fn the_love_space_gate_needs_the_village_room() {
-        // `:147-151`: within_house ≤ 2 AND within_village < 4 — a packed
+        // `:151-155`: within_house ≤ 2 AND within_village < 4 — a packed
         // village (the neighbors 25..120 tiles out) keeps LoveSpace off.
         let w = forest_world();
         let guide = housed_guide(&w, (500, 120));
@@ -1140,7 +1140,9 @@ mod tests {
     #[test]
     fn the_dryad_judges_the_jungle_and_the_desert() {
         // `Register(20)` (`PersonalityDatabasePopulator.cs:82-86`): the
-        // Like Jungle / Dislike Desert rows ride the home anchor's biome.
+        // Like Jungle / Dislike Desert rows. `BiomePreferenceListTrait.
+        // ModifyShopPrice` (`:44`) judges the PLAYER's zones (`info.player`),
+        // not the home anchor; this test only checks the table contents.
         assert_eq!(biome_preferences(NpcKind::Dryad).len(), 2);
         assert_eq!(
             biome_preferences(NpcKind::Dryad)[0].biome,
@@ -1175,8 +1177,8 @@ mod tests {
         );
     }
 
-    /// W4-f37 — `loveStruck` (buff 119, `NPC.cs:92057-92060`) multiplies ×0.9
-    /// BEFORE the exclusions (`ShopHelper.cs:99-106`): the travelling seller
+    /// W4-f37 — `loveStruck` (buff 119, `NPC.cs:93319-93322`) multiplies ×0.9
+    /// BEFORE the exclusions (`ShopHelper.cs:103-110`): the travelling seller
     /// keeps the 0.9 (UNROUNDED — the early return skips the cents tail),
     /// the forest Guide rides 0.893 × 0.9 = 0.8037 → 0.80.
     #[test]
@@ -1216,7 +1218,7 @@ mod tests {
         );
     }
 
-    /// W4-f37 — `Main.remixWorld` (`ShopHelper.cs:103`): EVERY town NPC drops
+    /// W4-f37 — `Main.remixWorld` (`ShopHelper.cs:107`): EVERY town NPC drops
     /// out before the mood work — even the homeless Guide keeps 1.0 (the
     /// sentinel never runs), with no report.
     #[test]
@@ -1238,7 +1240,7 @@ mod tests {
         assert!(mood.flags.is_empty());
     }
 
-    /// W4-f37 — the Princess (663, `ShopHelper.cs:122-131` +
+    /// W4-f37 — the Princess (663, `ShopHelper.cs:126-135` +
     /// `AllPersonalitiesModifier.cs:15-36`): alone she hates the loneliness
     /// (the sentinel → 1.5); with neighbors she draws up to 3 random loves
     /// off `Main.rand` (each removing its pick) and NEVER rides the crowd
@@ -1262,7 +1264,7 @@ mod tests {
         assert!(mood.flags.contains(&MoodFlag::HateLonely));
         assert!(!mood.flags.contains(&MoodFlag::LoveSpace));
         // Four neighbors (past the crowd gate): the Princess's num = 1f
-        // kills the ×1.05s, but the REPORT still lands (`:138-145` is not
+        // kills the ×1.05s, but the REPORT still lands (`:136-150` is not
         // flag-gated); LoveSpace stays off (flag = false); her loves alone
         // (one deduped Guide type → one ×0.88 → 0.88).
         let mut all = vec![princess.clone()];
@@ -1383,7 +1385,7 @@ mod tests {
             mood.multiplier
         );
         // The report order: LoveSpace, the biome Like, LikePrincess, then
-        // the switch rows (`ShopHelper.cs:164-168` — the traits before the
+        // the switch rows (`ShopHelper.cs:168-171` — the traits before the
         // AllPersonalitiesModifier? NO: the database traits run FIRST, then
         // AllPersonalities — the biome row precedes the princess like).
         let idx = |f: MoodFlag| mood.flags.iter().position(|x| *x == f).unwrap();
@@ -1429,7 +1431,24 @@ mod tests {
     /// patch (the scan's 140-tile threshold).
     #[test]
     fn the_best_affection_row_wins_over_the_lower_ones() {
-        let mut w = forest_world();
+        // 1000x600: UnderworldLayer = 600 - 200 = 400 (`SceneMetrics.cs:677`,
+        // `Main.UnderworldLayer`). The 200-tall `forest_world` would put the
+        // line at 0 and force `ZoneJungle = false` (`SceneMetrics.cs:681`),
+        // making the Dislike-Jungle row unable to match at all.
+        let mut w = World::new("t".into(), 1000, 600);
+        for x in 0..1000 {
+            for y in 120..600 {
+                let i = w.index(x, y);
+                w.tiles[i] = Tile {
+                    kind: 1,
+                    ..Default::default()
+                };
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        w.world_surface = 120.0;
+        w.rock_layer = 140.0;
+        w.compute_column_surface();
         // Jungle grass (kind 60) under the player — enough for the zone.
         for x in 480..520 {
             for y in 125..160 {
@@ -1441,6 +1460,11 @@ mod tests {
                 w.tiles[i].flags |= FLAG_ACTIVE;
             }
         }
+        // The fixture really is jungle AND underground, and NOT underworld:
+        // both the Like Underground and the Dislike Jungle rows match.
+        let pm = scan_scene_at(&w, [500.0 * 16.0, 130.0 * 16.0], false, false, false);
+        assert!(pm.zones().jungle, "the player stands in the jungle zone");
+        assert!(!pm.zone_underworld_height, "tile y=130 is above UnderworldLayer");
         let mut tink = Npc::new(NpcKind::GoblinTinkerer, 500.0 * 16.0, 118.0 * 16.0, 1, 0.0);
         tink.home = Some((500, 120));
         tink.hp = tink.max_hp;
@@ -1469,7 +1493,7 @@ mod tests {
     }
 
     /// W4-f37 — the cents round is the BANKER'S round
-    /// (`ShopHelper.cs:179` — `Math.Round(x * 100) / 100`): 0.925 → 92.5 →
+    /// (`ShopHelper.cs:183` — `Math.Round(x * 100) / 100`): 0.925 → 92.5 →
     /// 92 (even), not 93. The rig: LoveSpace ×0.95 × Dislike ×1.06 =
     /// 1.007 → 1.01 is not a half case; the direct helper pins the tie.
     #[test]
@@ -1506,7 +1530,7 @@ mod tests {
     }
 
     /// W4-f37 — the traits run even at the sentinel
-    /// (`ShopHelper.cs:152-168` has NO `< 1000` gate): the homeless Guide
+    /// (`ShopHelper.cs:156-171` has NO `< 1000` gate): the homeless Guide
     /// still collects LoveSpace + the Forest Like into the report; the
     /// clamp lands the product on the 1.5 ceiling either way.
     #[test]
@@ -1648,10 +1672,10 @@ mod tests {
         }
 
         /// The Tavernkeep (550) is a town NPC — `NPCID.DD2Bartender` IS the
-        /// town Tavernkeep (`NPC.cs:16261-16274`: `townNPC = true`, aiStyle
+        /// town Tavernkeep (`NPC.cs:16301-16314`: `townNPC = true`, aiStyle
         /// 7); NPCID 109 is the Clown (the port's wire id), NOT a second
         /// event twin. His own rows + the rows that name him resolve, and
-        /// he counts toward the crowd (`GetNearbyResidentNPCs`, `:305`).
+        /// he counts toward the crowd (`GetNearbyResidentNPCs`, `:310`).
         #[test]
         fn the_tavernkeep_is_a_town_neighbor() {
             // His `cs_id` resolves 550 through the bestiary (not the wire 109).
@@ -1669,14 +1693,12 @@ mod tests {
             assert!(angler.contains(&(H, 550)));
             let demo = neighbor_preferences(NpcKind::Demolitionist);
             assert!(demo.contains(&(V, 550)));
-            // The crowd gate admits him: a housed Tavernkeep beside a
-            // housed Guide is one within-house neighbor (the Guide alone
-            // would be LoveSpace; two housed NPCs still ≤2 → LoveSpace,
-            // but the roster now counts the Tavernkeep). The multiplier
-            // witness: the Guide + the Tavernkeep within 25 tiles, the
-            // forest Like ×0.94 × LoveSpace 0.95 × the Guide's LikeNPC
-            // (the Tavernkeep is not in the Guide's rows, so no neighbor
-            // factor) — the point is the Tavernkeep is COUNTED, not dropped.
+            // NON-discriminating smoke check: the Guide has no row naming 550
+            // and the LoveSpace gate is `within_house <= 2`
+            // (`ShopHelper.cs:151-155`), so LoveSpace + 0.89 hold identically
+            // whether within_house is 0 or 1. The discriminating witness is
+            // the Angler below (a HateNPC(550) row that only lands when the
+            // Tavernkeep is COUNTED in the roster).
             let w = forest_world();
             let guide = housed_guide(&w, (500, 120));
             let mut tk_npc = Npc::new(NpcKind::DD2Bartender, 504.0 * 16.0, 118.0 * 16.0, 1, 0.0);
@@ -1692,9 +1714,33 @@ mod tests {
                 "the multiplier {}",
                 mood.multiplier
             );
+            // Discriminating witness: the Angler (369) carries a Hate row for
+            // the Tavernkeep (`AllPersonalitiesModifier.cs:141-158` →
+            // `HateNPC(550)` ×1.12), so the factor lands ONLY if 550 is both
+            // in the crowd roster and matched by the switch row:
+            // LoveSpace ×0.95 × Hate ×1.12 = 1.064 → 1.06 (no biome row: the
+            // Angler's rows are Ocean/Desert, the player is in the forest).
+            let mut angler = Npc::new(NpcKind::Angler, 500.0 * 16.0, 118.0 * 16.0, 1, 0.0);
+            angler.home = Some((500, 120));
+            angler.hp = angler.max_hp;
+            let mut tk_other = Npc::new(NpcKind::DD2Bartender, 504.0 * 16.0, 118.0 * 16.0, 1, 0.0);
+            tk_other.home = Some((504, 120));
+            tk_other.hp = tk_other.max_hp;
+            let all = vec![angler, tk_other];
+            let mood = process_mood(&w, &all, &all[0], (500.0 * 16.0, 110.0 * 16.0), false, &mut no_roll());
+            assert!(
+                mood.flags.contains(&MoodFlag::NpcAffection(AffectionLevel::Hate, 550)),
+                "the Tavernkeep must be in the crowd roster: {:?}",
+                mood.flags
+            );
+            assert!(
+                (mood.multiplier - 1.06).abs() < 0.001,
+                "0.95 × 1.12 = 1.064 → 1.06, got {}",
+                mood.multiplier
+            );
         }
 
-        /// `ShopHelper.cs:305` + `TownRoomManager.cs:153-161` — the crowd
+        /// `ShopHelper.cs:310` + `TownRoomManager.cs:153-161` — the crowd
         /// gate admits only SAME-housingCategory neighbors (the C# negates
         /// CanLive, which is category INEQUALITY). Humans count humans;
         /// a pet never crowds a human and vice versa; pets crowd pets.
@@ -1702,14 +1748,16 @@ mod tests {
         fn the_crowd_gate_filters_by_housing_category() {
             // Human × human (Guide 22, Nurse 18 — both category 0).
             assert!(crowd_neighbor_counts(22, 18));
-            // Human × pet (TownCat 637, category 1 — `NPC.cs:17224`):
+            // Human × pet (TownCat 637, category 1 — `NPC.cs:17268`):
             // CanLive = true → the negated mood gate DROPS the pet.
             assert!(!crowd_neighbor_counts(22, 637));
             assert!(!crowd_neighbor_counts(637, 22));
             // Pet × pet (TownCat 637, TownDog 638): same category → counts.
             assert!(crowd_neighbor_counts(637, 638));
-            // Every ported town kind is category 0, so the live roster is
-            // unaffected until a pet kind ships (the filter is armed).
+            // The pet kinds (TownCat 637 / TownDog 638 etc.) are LIVE on this
+            // tree with `housingCategory = 1` (`town::housing_category`), so
+            // the armed filter already drops them from human crowds; the
+            // assertions here are static helper checks of the category table.
             assert!(crowd_neighbor_counts(22, 550));
         }
 
@@ -1914,11 +1962,11 @@ mod tests {
             }
         }
 
-        /// `ShopHelper.cs:122-130` — the Princess's HateLonely gate: fewer
+        /// `ShopHelper.cs:126-135` — the Princess's HateLonely gate: fewer
         /// than 2 within-house AND fewer than 2 within-village neighbors →
         /// the 1000 sentinel (the 1.5 ceiling) + the HateLonely row. She
-        /// also gets NO LoveSpace (`flag = false`, `:124`) and the crowd
-        /// multiply is ×1 (`num = 1f`, `:125`).
+        /// also gets NO LoveSpace (`flag = false`, `:128`) and the crowd
+        /// multiply is ×1 (`num = 1f`, `:129`).
         #[test]
         fn the_princess_hates_lonely() {
             let w = forest_world();
@@ -1935,7 +1983,7 @@ mod tests {
                 &mut no_roll(),
             );
             assert!(mood.flags.contains(&MoodFlag::HateLonely));
-            assert!(!mood.flags.contains(&MoodFlag::LoveSpace), "flag = false (`:124`)");
+            assert!(!mood.flags.contains(&MoodFlag::LoveSpace), "flag = false (`:128`)");
             assert!((mood.multiplier - 1.5).abs() < 0.001, "the sentinel ceiling");
         }
 
@@ -2015,7 +2063,7 @@ mod tests {
             let all = vec![princess.clone(), nurse];
             // within_house = 1 < 2 AND within_village = 0 < 2 → HateLonely
             // sentinel, but the head STILL draws (the traits run
-            // unconditionally, `:164-168`). One neighbor → one pick.
+            // unconditionally, `:168-171`). One neighbor → one pick.
             // batch-L re-pin: the draw count rides the stream-replay twin
             // (a `Next(1)` still consumes the stream — one draw, then the
             // list-empty break).
@@ -2043,7 +2091,7 @@ mod tests {
             assert!(mood.flags.contains(&MoodFlag::HateLonely));
         }
 
-        /// `LoveNPCByTypeName` (`ShopHelper.cs:243-250`): the Princess's
+        /// `LoveNPCByTypeName` (`ShopHelper.cs:248-255`): the Princess's
         /// pick report key is `LoveNPC_{NPCID.Search.GetName(npcType)}` —
         /// e.g. `TownNPCMood_Princess.LoveNPC_Guide` — NOT the plain
         /// `LoveNPC`. The picked neighbor's full name substitutes.
@@ -2073,7 +2121,7 @@ mod tests {
             assert_ne!(report, format!("{plain} "));
         }
 
-        /// `AffectionLevel.cs:5-8` + `ShopHelper.cs:35-42` — the four
+        /// `AffectionLevel.cs:5-8` + `ShopHelper.cs:35-41` — the four
         /// multipliers.
         #[test]
         fn the_affection_multipliers() {
@@ -2092,9 +2140,9 @@ mod tests {
             assert_eq!(biome_name_key(BiomeKind::Forest), "Forest");
         }
 
-        /// `AddHappinessReportText` (`ShopHelper.cs:188-196`): each row
+        /// `AddHappinessReportText` (`ShopHelper.cs:192-201`): each row
         /// APPENDS `report + text + " "` (the named args bind `report` to
-        /// `str0` and the new text to `str1`, `:195`) — the report reads in
+        /// `str0` and the new text to `str1`, `:200`) — the report reads in
         /// flag order, and the substitutes land (`{BiomeName}`/`{NPCName}`).
         #[test]
         fn the_report_appends_in_flag_order() {
@@ -2119,11 +2167,11 @@ mod tests {
             // Row 1's own `" "` suffix is the separator before row 2's text;
             // the final row carries the report's trailing space.
             assert_eq!(report, format!("{space} {like} "));
-            assert!(report.ends_with(' '), "the trailing space (`:195`)");
+            assert!(report.ends_with(' '), "the trailing space (`:200`)");
         }
 
         /// The neighbor row substitutes `NPC.GetFullnameByID` (`NPC.cs:
-        /// 7010-7020`): a live resident answers `Game.NPCTitle` with the
+        /// 7044-7054`): a live resident answers `Game.NPCTitle` with the
         /// given name; nobody → the plain type name.
         #[test]
         fn the_report_names_the_neighbor() {
@@ -2146,7 +2194,7 @@ mod tests {
             assert!(!bare.contains("Isaac"));
         }
 
-        /// The LikePrincess row's dedicated key (`ShopHelper.cs:252-259`,
+        /// The LikePrincess row's dedicated key (`ShopHelper.cs:257-264`,
         /// `TownNPCMood_Guide.LikeNPC_Princess` — en-US.Town.json `:1869`).
         #[test]
         fn the_princess_row_uses_its_own_key() {
@@ -2164,7 +2212,7 @@ mod tests {
             assert_eq!(report, format!("{expected} "));
         }
 
-        /// `CanShowHomelessText` (`NPC.cs:94828-94841`): homeless + not
+        /// `CanShowHomelessText` (`NPC.cs:96415-96428`): homeless + not
         /// 37/368/453; a housed NPC never shows it.
         #[test]
         fn the_homeless_text_gate() {
@@ -2175,14 +2223,14 @@ mod tests {
             assert!(!can_show_homeless_text(Some(&g)));
             let mut tm = crate::npc::Npc::new(NpcKind::TravellingMerchant, 0.0, 0.0, 1, 0.0);
             tm.home = None;
-            assert!(!can_show_homeless_text(Some(&tm)), "368 excluded (`:94836`)");
-            assert!(!can_show_homeless_text(None), "npcIndex < 0 (`:94831`)");
+            assert!(!can_show_homeless_text(Some(&tm)), "368 excluded (`:96423`)");
+            assert!(!can_show_homeless_text(None), "npcIndex < 0 (`:96418`)");
         }
 
-        /// `ShouldBestiaryGirlBeLycantrope` (`NPC.cs:93753-93764`): the
+        /// `ShouldBestiaryGirlBeLycantrope` (`NPC.cs:95039-95050`): the
         /// shapeshift form — a blood-moon night, or a full-moon night; the
         /// day and the other moon phases are human. `UpdateAltTexture`
-        /// (`:90225-90227`) writes `altTexture = 2` exactly here.
+        /// (`:91489-91492`) writes `altTexture = 2` exactly here.
         #[test]
         fn the_lycantrope_predicate() {
             // A blood-moon night transforms regardless of the moon phase.
@@ -2198,7 +2246,7 @@ mod tests {
         }
 
         /// `AddHappinessReportText`'s `Transformed` suffix (`ShopHelper.cs:
-        /// 191-194`): the Zoologist (633) in her shapeshift form reads the
+        /// 195-198`): the Zoologist (633) in her shapeshift form reads the
         /// `TownNPCMood_BestiaryGirlTransformed` category; human reads
         /// `TownNPCMood_BestiaryGirl`. Other kinds never take the suffix.
         #[test]

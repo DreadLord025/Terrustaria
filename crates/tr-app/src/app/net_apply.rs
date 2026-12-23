@@ -1127,7 +1127,7 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
                     app.world.frame_rng = gen_rng;
                 }
                 let _ = edit::square_tile_frame_default(&mut app.world, x, y, app.rngs.global());
-                crate::minecart::refit_tracks_around(&mut app.world, x, y);
+                crate::minecart::refit_tracks_around(&mut app.world, x, y, app.rngs.global());
             }
         }
         18 => {
@@ -1519,7 +1519,7 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
                     app.world.frame_rng = gen_rng;
                 }
                 let _ = edit::square_tile_frame_default(&mut app.world, x, y, app.rngs.global());
-                crate::minecart::refit_tracks_around(&mut app.world, x, y);
+                crate::minecart::refit_tracks_around(&mut app.world, x, y, app.rngs.global());
             }
             app.world_key = None;
         }
@@ -1893,7 +1893,7 @@ fn apply_door_action(app: &mut App, action: u8, x: i32, y: i32, dir: i32, host: 
 /// C# `Item.NewItem` rect centre [`edit::ObjectDrop::spawn_center_px`]
 /// (`WorldGen.cs:64577-64591`; the same resolution as
 /// `world_sim/editing.rs::break_drop_events`).
-fn spawn_object_drops(app: &mut App, drops: Vec<edit::ObjectDrop>) {
+pub(crate) fn spawn_object_drops(app: &mut App, drops: Vec<edit::ObjectDrop>) {
     for d in drops {
         if let Some(id) = d
             .item
@@ -2390,12 +2390,16 @@ fn replace_tile_apply(
         frame_y: old.frame_y,
     };
     let ctx = crate::world_sim::editing::drop_ctx(app);
-    let mut rolls: Vec<(u16, u32)> = Vec::new();
+    let rect_centre = (
+        ax as f32 * TILE_PX + TILE_PX * 0.5,
+        ay as f32 * TILE_PX + TILE_PX * 0.5,
+    );
+    let mut rolls: Vec<(u16, u32, f32, f32)> = Vec::new();
     if let Some(id) = large.filter(|id| *id > 0) {
-        rolls.push((id, 1));
+        rolls.push((id, 1, rect_centre.0, rect_centre.1));
     } else {
         let kill = edit::TileKill { kind: old.kind, ..Default::default() };
-        let (events, _portals) = crate::world_sim::editing::break_drop_events(
+        let (events, _portals) = crate::world_sim::editing::break_drop_events_centred(
             &kill,
             &app.world,
             Some(hit),
@@ -2404,12 +2408,18 @@ fn replace_tile_apply(
             app.rngs.global(),
             &ctx,
         );
-        rolls.extend(events.into_iter().map(|(id, n, _, _)| (id, n)));
+        rolls.extend(events);
     }
     if host {
-        for (id, count) in rolls {
+        for (id, count, px, py) in rolls {
             let rng = app.rngs.global();
-            crate::world_sim::items::spawn_item_drop(&mut app.items, rng, id, count, ax, ay);
+            crate::world_sim::items::spawn_item_drop_centre(
+                &mut app.items,
+                rng,
+                id,
+                count,
+                Vec2::new(px, py),
+            );
         }
         // `AttemptFossilShattering(x, y, tileSafely, fail: false)` (`:62577`,
         // `WorldGen.cs:63484-63513`): the desert fossil 404's 3x3 chain on the
@@ -2461,9 +2471,15 @@ fn replace_tile_apply(
         // (`Item.cs:41912`) — the prefix roll and the velocity draws run,
         // nothing persists into `app.items` and no `21` is sent.
         let mut sink = Vec::new();
-        for (id, count) in rolls {
+        for (id, count, px, py) in rolls {
             let rng = app.rngs.global();
-            crate::world_sim::items::spawn_item_drop(&mut sink, rng, id, count, ax, ay);
+            crate::world_sim::items::spawn_item_drop_centre(
+                &mut sink,
+                rng,
+                id,
+                count,
+                Vec2::new(px, py),
+            );
         }
     }
     // The seed-flag reads (`Main.onlyShimmerOceanWorlds` —

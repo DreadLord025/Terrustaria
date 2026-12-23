@@ -4,17 +4,14 @@
 //! (`App.world_tick_step`).
 //!
 //! M5-SEED-2 seam — `rainsForAYear` (`SecretSeed.DoRainsForAYear`,
-//! `WorldGen.cs:1872-1888`, called from `WorldGen.Reset` `:11235`) is NOT
-//! wired: it writes world-size statics that the port keeps OUTSIDE the
-//! `World` — `Main.rainTime = 1892160000` and `Main.raining = true` are
-//! `Rain::rain_time`/`raining` (`rain.rs`), `Main.numClouds = 200`,
-//! `Main.ChangeRain` and `Main.cloudAlpha = 0.9f` the `Rain` target/intensity,
-//! and `Main.windSpeedTarget = ±0.8f` the `Wind` here. tr-core's worldgen
-//! therefore has no field to set (there is no `World.raining`), and the
-//! runtime owner (`App::rain`, `App::wind`) is not reachable from it. The arm
-//! lands with a `Rain::start_year_long_event`-style entry on this module once
-//! the worldgen can receive a callback (the same runtime-owner seam shape the
-//! weather tick uses for the wind/cloud statics).
+//! `WorldGen.cs:1865-1881`, called from `WorldGen.Reset` `:11259-11262`) is
+//! wired through the `World`: `worldgen::reset_genvars` returns
+//! `RainsForAYear` (raining, rainTime 1892160000, numClouds 200, ChangeRain's
+//! maxRaining/cloudAlpha, and the `±0.8` wind target under moreLightning) and
+//! the pipeline stamps `World.raining`/`rain_time`/`max_raining`/`cloud_alpha`/
+//! `num_clouds`/`wind_speed_target`; the app install restores `Rain`
+//! (`restore_saved` + a `cloudAlpha` 0.9 override), the cloud deck
+//! (`World.num_clouds`) and the wind target (`World.wind_speed_target`).
 
 use glam::Vec2;
 
@@ -266,18 +263,20 @@ pub(crate) fn post_tick_time(app: &App, dt: f32) -> f64 {
 }
 
 /// The effective `Main.dayRate` the weather / `UpdateTime` halves read:
-/// `World::day_rate`'s fast-forward-60 / all-asleep-5 / fallback-1 base
+/// `World::base_day_rate`'s fast-forward-60 / all-asleep-5 / fallback-1 base
 /// folded with the Journey creative powers exactly as `Main.UpdateTimeRate`
-/// (`Main.cs:6482-6509`). `World::day_rate` deliberately keeps the creative
-/// branches on `creative_powers` (its own doc), so every consumer must combine
-/// them or the per-iteration counts, the slime/rain clocks and the
+/// (`Main.cs:6482-6509`). `World::base_day_rate` deliberately keeps the
+/// creative branches on `creative_powers`, and `update_world_weather` stamps
+/// this folded value onto `World::main_day_rate` each tick so every raw
+/// `World::day_rate()` consumer sees it too; otherwise the per-iteration
+/// counts, the slime/rain clocks and the
 /// `27000/dayRate` / `450000/dayRate` roll denominators ignore Journey's
 /// `ModifyTimeRate` slider and keep ticking while `FreezeTime` holds
 /// `Main.dayRate == 0` (`Main.cs:6490-6502`). The dial fast-forward wins first
 /// (60, before the powers); otherwise the creative slider × the all-asleep
 /// factor, 0 under `FreezeTime`.
 pub(crate) fn weather_day_rate(app: &App) -> i32 {
-    let base = app.world.day_rate();
+    let base = app.world.base_day_rate();
     // `Main.cs:6484-6488`: the dial fast-forward wins before the powers —
     // 60 regardless of the slider or FreezeTime.
     if app.world.is_fast_forwarding() {
@@ -323,6 +322,17 @@ pub(crate) fn update_world_weather(app: &mut App, dt: f32) {
     let is_client = app.is_client();
     let is_host = matches!(app.net, crate::app::NetRole::Host(_));
     let game_menu = app.menu.is_some() || app.front.is_some();
+    // Stamp the folded `Main.dayRate` (`Main.cs:6482-6509`) on the World so
+    // every raw `World::day_rate()` reader (NPC/item despawn, DD2 star
+    // spawner, invasion march, draw/cloud ramps) sees the C# value: the
+    // `gameMenu` arm pins 1 (`:6504-6508`) unless a dial fast-forward returned
+    // 60 first (`:6484-6488`).
+    let main_day_rate = if game_menu && !app.world.is_fast_forwarding() {
+        1
+    } else {
+        day_rate
+    };
+    app.world.main_day_rate = Some(main_day_rate);
     // `Main.netMode` (`0` single-player, `1` client, `2` host/server).
     let net_mode = if is_host { 2 } else if is_client { 1 } else { 0 };
     // `UpdateWeather`'s early return (`Main.cs:60490-60493`):
@@ -572,6 +582,9 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
     // [`weather_day_rate`]: the slime clock, `Rain::update_time` and every
     // `27000/dayRate` roll below read `Main.dayRate` (0 under FreezeTime).
     let day_rate = weather_day_rate(app);
+    // Keep the World's stamped `Main.dayRate` current for every raw
+    // `World::day_rate()` reader on this UpdateTime tick.
+    app.world.main_day_rate = Some(day_rate);
     // `Main.cs:66669-66672`: the `ladyBugRainBoost` head drain runs for every
     // role, ahead of the `:66682` net/menu gate (`a20-s09-2`).
     app.rain.drain_lady_bug_boost(day_rate);

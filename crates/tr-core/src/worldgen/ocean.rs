@@ -2712,12 +2712,10 @@ pub(crate) fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut Rng) {
     if (!remix || !((j as f64) > world.world_surface)) && sum / 255 > CACTUS_WATER_LIMIT as u32 {
         return;
     }
-    // Tile 80 is style-driven — the retired scatter declared its boot static,
-    // so the pass keeps it (sizing the table on raw test worlds).
-    if world.frame_important.len() <= TILE_CACTUS as usize {
-        world.frame_important.resize(td::TILE_COUNT, false);
-    }
-    world.frame_important[TILE_CACTUS as usize] = true;
+    // C# `Main.tileFrameImportant[80]` is never set (`Main.cs:7969-7971` skips
+    // 80 between 79 and 81): cactus 80 is NOT frame-important and is framed by
+    // `CactusFrame` (`framing.rs` `cactus_frame_of`), so the per-world mirror
+    // must stay false here.
     if PALM_SOIL.contains(&tile_kind) {
         // The sand arm (`:56619-56668`): the neighbours-above clear, the
         // 13x5 census, the 1-in-2 slope flatten and the tile-80 plant.

@@ -456,55 +456,65 @@ pub(crate) fn step(
         // `UpdatePosition` (`:19878`) integrates freely. S1-P-i57: the stuck
         // arm's integrate rides `wet_velocity` — the `:17604` 640-latch gate
         // exempts it from the drag (the un-scaled capture, wet AND dry
-        // byte-identical).
-        if p.local_ai[1] > 0.0 {
-            let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
-            p.pos += wet_disp;
-        } else {
-            // `HandleMovement`'s `:17865` `TileCollision` (the `:17886-17890`
-            // slope-snap is an identity on flat ground, the port's existing
-            // stand-in convention): the velocity becomes the collision-CLIPPED
-            // move — the free gap to the wall, `tile.X - (pos.X + width)` — not
-            // the requested vector and NOT a zeroed axis. Only a clamped move
-            // sets the C# `flag` (`:17894-17901`, `lastVelocity != base.velocity`)
-            // that gates the type switches in this `if (flag)` block.
-            let last = p.vel;
-            let tc = crate::collision::tile_collision(
-                world,
-                [p.pos.x, p.pos.y],
-                [last.x, last.y],
-                p.w,
-                p.h,
-                true,
-                true,
-            );
-            let clipped = Vec2::new(tc.vel[0], tc.vel[1]);
-            if clipped != last {
-                // `:18328-18330` — `localAI[1] += 2f; position += velocity;
-                // velocity = Vector2.Zero`; `base.velocity` is the `:17865`
-                // TileCollision RESULT (the clipped residual), so the last
-                // step is exactly the permitted amount. While wet,
-                // `HandleMovement`'s wet arm (`:17626-17669`, BEFORE the
-                // latch increment arms the `:17604` gate) rewrites
-                // `wetVelocity` from the pre-collision velocity and
-                // `UpdatePosition` (`:20460-20463`) adds it after the stick
-                // (c18463); dry adds the zeroed velocity (nothing).
-                let wet_disp = if p.wet {
-                    Some(crate::projectile_wet::wet_velocity_mut(p, world))
-                } else {
-                    None
-                };
-                p.local_ai[1] += 2.0;
-                p.pos += clipped;
-                p.vel = Vec2::ZERO;
-                if let Some(d) = wet_disp {
-                    p.pos += d;
-                }
-            } else {
-                // S1-P-i57 — `:20460-20467`'s wet swap on the unblocked move.
+        // byte-identical). c18469: the whole `HandleMovement` tile pass sits
+        // inside `if (tileCollide)` (`:17490`); without it `UpdatePosition`
+        // (`:19878`, `:20460-20467`) integrates the wet capture / `p.vel`.
+        if p.tile_collide {
+            if p.local_ai[1] > 0.0 {
                 let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
                 p.pos += wet_disp;
+            } else {
+                // `HandleMovement`'s `:17865` `TileCollision` (the `:17886-17890`
+                // slope-snap is an identity on flat ground, the port's existing
+                // stand-in convention): the velocity becomes the collision-CLIPPED
+                // move — the free gap to the wall, `tile.X - (pos.X + width)` — not
+                // the requested vector and NOT a zeroed axis. Only a clamped move
+                // sets the C# `flag` (`:17894-17901`, `lastVelocity != base.velocity`)
+                // that gates the type switches in this `if (flag)` block.
+                let last = p.vel;
+                let tc = crate::collision::tile_collision(
+                    world,
+                    [p.pos.x, p.pos.y],
+                    [last.x, last.y],
+                    p.w,
+                    p.h,
+                    true,
+                    true,
+                );
+                let clipped = Vec2::new(tc.vel[0], tc.vel[1]);
+                if clipped != last {
+                    // `:18328-18330` — `localAI[1] += 2f; position += velocity;
+                    // velocity = Vector2.Zero`; `base.velocity` is the `:17865`
+                    // TileCollision RESULT (the clipped residual), so the last
+                    // step is exactly the permitted amount. While wet,
+                    // `HandleMovement`'s wet arm (`:17626-17669`, BEFORE the
+                    // latch increment arms the `:17604` gate) rewrites
+                    // `wetVelocity` from the pre-collision velocity and
+                    // `UpdatePosition` (`:20460-20463`) adds it after the stick
+                    // (c18463); dry adds the zeroed velocity (nothing).
+                    let wet_disp = if p.wet {
+                        Some(crate::projectile_wet::wet_velocity_mut(p, world))
+                    } else {
+                        None
+                    };
+                    p.local_ai[1] += 2.0;
+                    p.pos += clipped;
+                    p.vel = Vec2::ZERO;
+                    if let Some(d) = wet_disp {
+                        p.pos += d;
+                    }
+                } else {
+                    // S1-P-i57 — `:20460-20467`'s wet swap on the unblocked move.
+                    let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+                    p.pos += wet_disp;
+                }
             }
+        } else {
+            // `:17490` — `if (tileCollide)` closes the whole tile pass; the
+            // `:17626` drag never runs, so `UpdatePosition` (`:20460-20467`)
+            // adds the `:16775` capture while wet, else `p.vel`.
+            let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+            p.pos += wet_disp;
         }
     } else {
         // 638/639 keep the default rotation (`:58715`) the shared tail
@@ -717,6 +727,25 @@ mod tests {
         tick(&mut p, &w);
         assert_eq!(p.ai[0], 1.0);
         assert!(p.active);
+    }
+
+    /// 640 (`:17490`): with `tileCollide = false` the whole `HandleMovement`
+    /// collision block is closed — no `TileCollision`, no stick latch.
+    #[test]
+    fn the_trail_ignores_tiles_without_tile_collide() {
+        let mut w = air();
+        for y in 40..60 {
+            let i = w.index(102, y);
+            w.tiles[i].kind = 1;
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let mut p = shot(MOONLORD_ARROW_TRAIL);
+        p.pos = Vec2::new(1620.0, 800.0);
+        p.tile_collide = false;
+        tick(&mut p, &w);
+        assert_eq!(p.local_ai[1], 0.0, "no stick latch (`:17490`)");
+        assert_eq!(p.pos, Vec2::new(1630.0, 800.0), "free `pos += vel`");
+        assert_eq!(p.vel, Vec2::new(10.0, 0.0), "velocity untouched");
     }
 
     /// 640 (`:56386-56401`): with every ring entry equal the at-rest trail

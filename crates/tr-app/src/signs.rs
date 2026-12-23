@@ -260,7 +260,7 @@ pub(crate) fn read_sign(world: &mut World, i: i32, j: i32, create_if_missing: bo
     -1
 }
 
-/// `Player.OpenSign` (`Player.cs:33542-33551`): `IngameUIWindows.CloseAll
+/// `Player.OpenSign` (`Player.cs:33862-33871`): `IngameUIWindows.CloseAll
 /// (quiet: true)` first (the port's live pieces: the fullscreen map, the
 /// options window, the emotes wheel and the talk latch — the building mode
 /// and capture manager have no port state), then for `s >= 0` sound 10, the
@@ -273,29 +273,34 @@ pub(crate) fn open_sign(app: &mut App, s: i32) {
     close_all_windows_quiet(app);
     // The W4-f22 pieces of the same C# close: the options window and the
     // emotes wheel (plus the fancy-UI close's bestiary-selection drop).
-    app.ingame_options.close();
-    // `IngameOptions.Close(quiet: true)` (`:89-110`) still runs
-    // `Main.SaveSettings()` (`:109`) — the quiet flag only mutes sound 11.
-    let _ = app.settings.save();
+    // `IngameUIWindows.cs:24-27` — `if (Main.ingameOptionsWindow)
+    // IngameOptions.Close(quiet)`; `IngameOptions.cs:99-111` saves only
+    // when `Main.setKey == -1` (the port's `controls.listening.is_none()`).
+    if app.ingame_options.open && app.ingame_options.controls.listening.is_none() {
+        app.ingame_options.close();
+        // `IngameOptions.Close(quiet: true)` (`:99-111`) still runs
+        // `Main.SaveSettings()` (`:109`) — the quiet flag only mutes sound 11.
+        let _ = app.settings.save();
+    }
     app.emotes.close();
     app.bestiary_selected = None;
     if s >= 0 {
-        crate::chest::play_menu_sound(app, 10); // `:33547`
+        crate::chest::play_menu_sound(app, 10); // `:33867`
         if let Some(p) = app.player.as_mut() {
-            p.sign = s; // `:33548`
+            p.sign = s; // `:33868`
         }
         app.npc_chat_text = app
             .world
             .signs
             .get(s as usize)
             .map(|r| r.text.clone())
-            .unwrap_or_default(); // `:33549`
+            .unwrap_or_default(); // `:33869`
     }
 }
 
-/// `Player.CloseSign` (`Player.cs:33528-33540`): with a sign open, the index
+/// `Player.CloseSign` (`Player.cs:33848-33860`): with a sign open, the index
 /// clears, `Main.editSign = false` (the port's sign keyboard session closes
-/// — the `Main.cs:17389-17394` gate's shape), `npcChatText` empties and
+/// — the `Player.cs:27713-27723` gate's shape), `npcChatText` empties and
 /// sound 11 plays unless `quiet`.
 pub(crate) fn close_sign(app: &mut App, quiet: bool) {
     let open = app.player.as_ref().is_some_and(|p| p.sign > -1);
@@ -303,39 +308,14 @@ pub(crate) fn close_sign(app: &mut App, quiet: bool) {
         return;
     }
     if let Some(p) = app.player.as_mut() {
-        p.sign = -1; // `:33532`
+        p.sign = -1; // `:33852`
     }
     if app.sign_editing() {
-        app.front = None; // `:33533` — `Main.editSign = false`
+        app.front = None; // `:33853` — `Main.editSign = false`
     }
-    app.npc_chat_text.clear(); // `:33534`
+    app.npc_chat_text.clear(); // `:33854`
     if !quiet {
-        crate::chest::play_menu_sound(app, 11); // `:33537`
-    }
-}
-
-/// The per-tick sign range close (`Player.cs:27504-27519`, right after the
-/// talk-NPC close): while `sign >= 0`, a record gone or its 32×32 box no
-/// longer intersecting `TileReachCheckSettings.Simple.GetWorldRegion`
-/// closes the sign WITH the cue (`CloseSign()` default quiet false). The
-/// region is the `chat_world_region` shape (`TileReachCheckSettings.cs:
-/// 45-71` — the same ±5/±3 tiles the talk close uses, the Simple settings'
-/// `TileRangeMultiplier = 1`/`TileReachLimit = 20`); the C# try/catch's
-/// null-record arm is the store-past-end probe.
-pub(crate) fn tick_sign_range_close(app: &mut App) {
-    let Some(p) = app.player.as_ref() else {
-        return;
-    };
-    if p.sign < 0 {
-        return;
-    }
-    let (lx, ly, hx, hy) = crate::world_sim::npcs::chat_world_region(p);
-    let inside = app.world.signs.get(p.sign as usize).is_some_and(|s| {
-        let (sx, sy) = (s.x as f32 * 16.0, s.y as f32 * 16.0);
-        sx < hx && sx + 32.0 > lx && sy < hy && sy + 32.0 > ly
-    });
-    if !inside {
-        close_sign(app, false); // `:27512`/:27517
+        crate::chest::play_menu_sound(app, 11); // `:33857`
     }
 }
 
@@ -403,10 +383,11 @@ pub(crate) fn try_open_sign_at_cursor(app: &mut App, world_pos: glam::Vec2) -> b
 /// **`maxLength: 1200`** (`:145` — NOT 500; the census pin). The port's
 /// `editSign` is exactly the session, so the keyboard open IS the flag.
 /// Deviation: `CanShowVirtualKeyboard(1)`'s `screenHeight > 700` gate
-/// (`UIVirtualKeyboard.cs:1022-1029`) is not ported — the C# falls back to
-/// the inline `Main.InputTextSign` editor on short screens, which the port
-/// does not carry, so the keyboard opens at every height (ANALYSIS "The
-/// sign keyboard (W4-f22)").
+/// (`IngameFancyUI.cs:129-132`, `UIVirtualKeyboard.cs:1126-1133`) is not
+/// ported — the C# falls back to the inline `Main.InputTextSign` editor
+/// (`Main.cs:20062-20079`) on short screens, which the port does not carry,
+/// so the keyboard opens at every height (ANALYSIS "The sign keyboard
+/// (W4-f22)").
 pub(crate) fn open_sign_keyboard(app: &mut App) {
     app.chat.open = false; // `ClearChat` -> `Main.ClosePlayerChat`
     app.chat.text.clear();
@@ -429,7 +410,7 @@ pub(crate) fn open_sign_keyboard(app: &mut App) {
 /// — the literal `1200`; the ctor default 20 is the chest/text contexts').
 pub(crate) const SIGN_MAX_TEXT_LENGTH: usize = 1200;
 
-/// `Main.SubmitSignText` (`Main.cs:40694-40704`) + the submit closure's
+/// `Main.SubmitSignText` (`Main.cs:41774-41784`) + the submit closure's
 /// `IngameFancyUI.Close(quiet: true)` (`IngameFancyUI.cs:137-140`): sound
 /// 12, `Sign.TextSign(player.sign, Main.npcChatText)`, `editSign = false`,
 /// and the netMode-1 client sends `47` with the sign index (`number2/3`
@@ -438,7 +419,7 @@ pub(crate) const SIGN_MAX_TEXT_LENGTH: usize = 1200;
 /// (`UIVirtualKeyboard.cs:1049-1059`); the closure ignores its trimmed
 /// argument, so the untrimmed text lands.
 pub(crate) fn submit_sign_text(app: &mut App, text: &str) {
-    crate::chest::play_menu_sound(app, 12); // `:40696`
+    crate::chest::play_menu_sound(app, 12); // `:41776`
     let idx = app.player.as_ref().map_or(-1, |p| p.sign);
     let coords = if idx >= 0 {
         app.world.signs.get(idx as usize).map(|s| (s.x, s.y))
@@ -449,9 +430,9 @@ pub(crate) fn submit_sign_text(app: &mut App, text: &str) {
         app.front = None; // the editor closes even without a record
         return;
     };
-    let landed = text_sign(&mut app.world, idx as usize, x, y, text.to_string()); // `:40698`
+    let landed = text_sign(&mut app.world, idx as usize, x, y, text.to_string()); // `:41778`
     if !landed {
-        // `Sign.cs:64-66` nulls the slot IN PLACE; the port's dense store
+        // `Sign.cs:65-68` nulls the slot IN PLACE; the port's dense store
         // splices, so the open index would otherwise slide onto the record
         // that shifted into `idx`. Give it the null-slot value (past the
         // store) so the next `sign_tick` sees the missing record and runs
@@ -461,7 +442,7 @@ pub(crate) fn submit_sign_text(app: &mut App, text: &str) {
             p.sign = null_slot;
         }
     }
-    app.front = None; // `:40699` + `Close(quiet: true)`
+    app.front = None; // `:41779` + `Close(quiet: true)`
     if let crate::app::NetRole::Client(client) = &app.net {
         client.send(&crate::net::C2s::SignData(crate::net::SignData {
             sign: idx as i16,
@@ -470,20 +451,20 @@ pub(crate) fn submit_sign_text(app: &mut App, text: &str) {
             text: text.to_string(),
             sender: 0, // `SendData(47, -1, -1, null, num)` — number2 = 0
             flags: 0,
-        })); // `:40702`
+        })); // `:41782`
     }
 }
 
-/// `Main.InputTextSignCancel` (`Main.cs:19817-19826`) + the cancel closure's
+/// `Main.InputTextSignCancel` (`Main.cs:20097-20106`) + the cancel closure's
 /// `IngameFancyUI.Close(quiet: true)` (`IngameFancyUI.cs:141-144`):
 /// `editSign = false`, `CacheCanceledInput(1)` parks the LIVE text in
-/// `_cancelCacheSign` (`UIVirtualKeyboard.cs:1031-1037` — the restore key's
+/// `_cancelCacheSign` (`UIVirtualKeyboard.cs:1135-1141` — the restore key's
 /// source), then `npcChatText` re-reads the stored sign text. `live_text`
 /// is the keyboard's text at the cancel (the `npcChatText` sync).
-/// `Main.blockKey` (`:19820`) has no port route.
+/// `Main.blockKey` (`:20100`) has no port route.
 pub(crate) fn input_text_sign_cancel(app: &mut App, live_text: &str) {
-    app.sign_cancel_cache = live_text.to_string(); // `:19821`
-    app.front = None; // `:19819` + `Close(quiet: true)`
+    app.sign_cancel_cache = live_text.to_string(); // `:20101`
+    app.front = None; // `:20099` + `Close(quiet: true)`
     if let Some(p) = app.player.as_ref() {
         if p.sign >= 0 {
             app.npc_chat_text = app
@@ -491,23 +472,23 @@ pub(crate) fn input_text_sign_cancel(app: &mut App, live_text: &str) {
                 .signs
                 .get(p.sign as usize)
                 .map(|s| s.text.clone())
-                .unwrap_or_default(); // `:19822-19825`
+                .unwrap_or_default(); // `:20102-20105`
         }
     }
 }
 
 /// `UIVirtualKeyboard.RestoreCanceledInput(1)` (`UIVirtualKeyboard.cs:
-/// 1039-1047`): the cached text returns to `npcChatText` AND the keyboard
+/// 1143-1151`): the cached text returns to `npcChatText` AND the keyboard
 /// box, and the cache empties (the bottom row rebuilds without the restore
 /// key, `:481-484`).
 pub(crate) fn restore_canceled_sign_input(app: &mut App) {
     let cached = std::mem::take(&mut app.sign_cancel_cache);
-    app.npc_chat_text = cached.clone(); // `:1043`
+    app.npc_chat_text = cached.clone(); // `:1147`
     if let Some(crate::app::flow::FrontScreen::Keyboard(s)) = app.front.as_mut() {
         s.state.text = cached
             .chars()
             .take(s.state.max_length)
-            .collect(); // `:1044` — `this.Text = ...` -> `SetText`'s trim
+            .collect(); // `:1148` — `this.Text = ...` -> `SetText`'s trim
     }
 }
 
@@ -547,9 +528,9 @@ fn in_simple_tile_reach(p: &crate::player::Player, tx: i32, ty: i32) -> bool {
 /// `[num5, num5+1] x [num6, num6+1]`).
 ///
 /// The C# `cursorItemIconEnabled = false` / `cursorItemIconID = -1`
-/// (`:32112-32113`) have no port state (the cursor-icon system is
+/// (`:32408-32409`) have no port state (the cursor-icon system is
 /// unported — the tooltip's `!mouseText` gate covers the visible effect).
-/// The smart-interact target override (`:31930-31934`) is unported: the
+/// The smart-interact target override (`:32225-32229`) is unported: the
 /// port's cursor cell IS `tileTargetX/Y`.
 pub(crate) fn sign_hover_scan(app: &mut App, world_pos: glam::Vec2) {
     let Some(p) = app.player.as_ref() else {
@@ -559,10 +540,10 @@ pub(crate) fn sign_hover_scan(app: &mut App, world_pos: glam::Vec2) {
         return; // `UpdateDead`/`Ghost` return before `LookForTileInteractions`
     }
     if app.map.as_ref().is_some_and(|m| m.open) {
-        return; // `Main.mapFullscreen` (`:31924`)
+        return; // `Main.mapFullscreen` (`:32219`)
     }
     if app.bestiary_open {
-        return; // `Main.InGameUI.CurrentState == Main.BestiaryUI` (`:31924`)
+        return; // `Main.InGameUI.CurrentState == Main.BestiaryUI` (`:32219`)
     }
     let x = (world_pos.x / tr_core::TILE_PX).floor() as i32;
     let y = (world_pos.y / tr_core::TILE_PX).floor() as i32;
@@ -593,10 +574,10 @@ pub(crate) fn sign_hover_scan(app: &mut App, world_pos: glam::Vec2) {
     }
 }
 
-/// The per-tick sign close (`Player.cs:27504-27518`): a missing record or a
+/// The per-tick sign close (`Player.cs:27697-27712`): a missing record or a
 /// sign whose 32x32 px box leaves the `TileReachCheckSettings.Simple` world
 /// region closes with sound 11 (`CloseSign()` — not quiet). The
-/// `Main.editSign` gate (`Main.cs:17389-17394`): the editor dies when the
+/// `Main.editSign` gate (`Player.cs:27713-27723`): the editor dies when the
 /// index clears. Runs beside `chest::tick_open` in the player tick.
 pub(crate) fn sign_tick(app: &mut App) {
     let Some(p) = app.player.as_ref() else {
@@ -606,22 +587,22 @@ pub(crate) fn sign_tick(app: &mut App) {
         let record = app.world.signs.get(p.sign as usize).map(|s| (s.x, s.y));
         let in_range = record.is_some_and(|(sx, sy)| {
             // `TileReachCheckSettings.Simple.GetWorldRegion`
-            // (`TileReachCheckSettings.cs:45-54/:62-71`): the tile region
+            // (`TileReachCheckSettings.cs:53-62/:70-79`): the tile region
             // under the live reach statics, scaled to px with the +15 tail.
             let (rx, ry) = p.tile_interaction_reach();
             let lx = ((p.x / 16.0) as i32 - rx) * 16;
             let ly = ((p.y / 16.0) as i32 - ry) * 16;
-            let hx = (((p.x + crate::player::WIDTH) / 16.0).ceil() as i32 - 1 + rx) * 16 + 15;
+            let hx = (((p.x + p.width) / 16.0).ceil() as i32 - 1 + rx) * 16 + 15;
             let hy = (((p.y + p.height) / 16.0).ceil() as i32 - 1 + ry) * 16 + 15;
             // `Rectangle.Intersects` over `(sign.x*16, sign.y*16, 32, 32)`.
             let (bx, by) = (sx * 16, sy * 16);
             bx < hx && bx + 32 > lx && by < hy && by + 32 > ly
         });
         if !in_range {
-            close_sign(app, false); // `:27512`/:27517
+            close_sign(app, false); // `:27705`/:27710
         }
     }
-    // `Main.cs:17389-17394` — `editSign && sign == -1` clears the editor.
+    // `Player.cs:27713-27723` — `editSign && sign == -1` clears the editor.
     if app.sign_editing() && app.player.as_ref().is_some_and(|p| p.sign == -1) {
         app.front = None;
     }

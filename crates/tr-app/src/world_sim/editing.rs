@@ -711,8 +711,14 @@ pub(super) fn arm_reuse_delay(app: &mut App, held: ItemSlot) {
 /// swing length as the use-start lock (the C# gate is the animation itself;
 /// `attack_cd` decays in `world_sim/npcs.rs` alongside the other per-tick
 /// timers, so the unit rigs that drive `update_editing` alone see ONE use per
-/// press — the same stand-in the pre-i12 gates used). The reuse lock rides the
-/// same start (`:4485`).
+/// press — the same stand-in the pre-i12 gates used). `ItemCheck_AutoReuseLogic`
+/// (`:53549-53557`) zeroes an `autoReuse` item's animation at
+/// `itemAnimation == 1` and the SAME tick's start gate (`:43143`) re-arms it,
+/// so the restart lands when the animation would end: the lock is
+/// `swing_max - 1` tick for an autoReuse item (period `useAnimation`). A plain
+/// item's animation is still 1 at the gate on that tick, so its lock stays
+/// `swing_max` (restart on the next tick). The reuse lock rides the same
+/// start (`:4485`).
 pub(super) fn start_use_timers(app: &mut App, held: ItemSlot) {
     app.swing_max = apply_item_animation_secs(app, held);
     // `Player.cs:43194` (`ItemCheck_StartActualUse` → `ApplyItemAnimation`)
@@ -724,7 +730,13 @@ pub(super) fn start_use_timers(app: &mut App, held: ItemSlot) {
     // `max` ticks total instead of `max + 1`.
     app.swing = (app.swing_max - ONE_TICK_SECS).max(0.0);
     start_swing_extras(app, held.kind);
-    app.attack_cd = app.swing_max;
+    let auto = registry::get(held.kind).is_some_and(|d| d.auto_reuse)
+        || shooter_auto_reuse(held.kind);
+    app.attack_cd = if auto {
+        (app.swing_max - ONE_TICK_SECS).max(0.0)
+    } else {
+        app.swing_max
+    };
     arm_reuse_delay(app, held);
 }
 
@@ -2451,10 +2463,14 @@ fn try_pounding_tile_tick(
                 );
                 // `TileFrameImportant` case 314 (`WorldGen.cs:86801-86805`):
                 // the wake refits EVERY 3×3 track with `FrameTrack(pound:
-                // false)` (the SquareTileFrame walk, not just the hit cell);
-                // `HandleRopeEndFraming` is the rope-framing seam (the rope
-                // draw module reads the frames live — unported half).
-                crate::minecart::refit_tracks_around(&mut app.world, tx, ty);
+                // false)` (the SquareTileFrame walk, not just the hit cell)
+                // plus the `HandleRopeEndFraming` tail.
+                crate::minecart::refit_tracks_around(
+                    &mut app.world,
+                    tx,
+                    ty,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                );
             }
             app.queue_map_ring(tx, ty);
             app.world_key = None;
@@ -5424,7 +5440,16 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             arm_reuse_delay(app, held);
             app.item_time = 0.0;
             app.item_time_max = app.item_time;
-            app.attack_cd = app.swing_max;
+            // `ItemCheck_AutoReuseLogic` (`Player.cs:53549-53557`): an
+            // autoReuse shooter restarts on the tick the animation hits 1
+            // (period `useAnimation`), one tick before a plain item's gate.
+            app.attack_cd = if registry::get(held.kind).is_some_and(|d| d.auto_reuse)
+                || shooter_auto_reuse(held.kind)
+            {
+                (app.swing_max - ONE_TICK_SECS).max(0.0)
+            } else {
+                app.swing_max
+            };
             app.shot_fired = false;
             app.world_key = None;
         }
@@ -5652,7 +5677,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
                 // a failed drink keeps the same V2 empty arm. The pure
                 // `regen::check_mana` stays for the pool-side pays.
                 let free_usage = matches!(held.kind, 2795 | 3006);
-                crate::potions::check_mana_with_flower(app, base_mana, !free_usage, false);
+                crate::potions::check_mana_with_flower(app, base_mana, !free_usage);
             } else if base_mana > 0 {
                 // spaceGun / 3269 / alt-fire skip: `ItemCheck_ActuallyPayMana`'s
                 // skipUsageCheck arm clears `slowMagicUse` (`:53308`) and pays
@@ -5894,7 +5919,15 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
                     // already ran on the prior zero state).
                     app.swing = (app.swing_max - ONE_TICK_SECS).max(0.0);
                     start_swing_extras(app, held.kind);
-                    app.attack_cd = app.swing_max;
+                    // Same same-tick autoReuse restart as `start_use_timers`
+                    // (`Player.cs:53549-53557` + `:43143`).
+                    app.attack_cd = if registry::get(held.kind).is_some_and(|d| d.auto_reuse)
+                        || shooter_auto_reuse(held.kind)
+                    {
+                        (app.swing_max - ONE_TICK_SECS).max(0.0)
+                    } else {
+                        app.swing_max
+                    };
                     if can_fire_now {
                         // S1-P-i20 — `ApplyItemTime` (`Player.cs:47185-47194` →
                         // `SetItemTime(useTime)`, `:4404-4407`): the FIRST shot fired on
@@ -13598,6 +13631,14 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
         // rect centre (`Item.cs:41841-41843`, c2709); spawn through the centre
         // seam so the 16x16 box lands at `centre - SIZE/2`.
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+        // W4-g85 — the deferred CheckOrb case-31 Musket Ball stack (`count == 0`,
+        // `WorldGen.cs:54798`/`:54828`) draws Next(100,101) after the gun's
+        // `Item.NewItem` draws and before the ball's spawn.
+        let count = if id == 97 && count == 0 {
+            rng.next_range(100, 101) as u32
+        } else {
+            count
+        };
         super::items::spawn_item_drop_centre(&mut app.items, rng, id, count, Vec2::new(x, y));
     }
     // The remix pot slimes / getGood bomb the drop pass queued (c2715):
@@ -14081,6 +14122,14 @@ pub(crate) fn replicated_break(
         }
         for (id, count, x, y) in drops {
             let rng = app.rngs.global();
+            // W4-g85 — the deferred CheckOrb case-31 Musket Ball stack
+            // (`count == 0`, `WorldGen.cs:54798`/`:54828`) draws Next(100,101)
+            // after the gun's spawn draws and before the ball's spawn.
+            let count = if id == 97 && count == 0 {
+                rng.next_range(100, 101) as u32
+            } else {
+                count
+            };
             // c2709 — centres (`break_drop_events_centred`) spawn through the
             // centre seam (`centre - SIZE/2`, `Item.cs:41841-41843`).
             crate::world_sim::items::spawn_item_drop_centre(
@@ -14840,6 +14889,14 @@ fn resolve_edit_kills_on_stream(
         };
         for (id, count, x, y) in drops {
             let rng = app.rngs.stream(key);
+            // W4-g85 — the deferred CheckOrb case-31 Musket Ball stack
+            // (`count == 0`, `WorldGen.cs:54798`/`:54828`) draws Next(100,101)
+            // after the gun's spawn draws and before the ball's spawn.
+            let count = if id == 97 && count == 0 {
+                rng.next_range(100, 101) as u32
+            } else {
+                count
+            };
             crate::world_sim::items::spawn_item_drop_centre(
                 &mut app.items,
                 rng,
@@ -15204,11 +15261,10 @@ pub(crate) fn break_drop_events_centred(
 
 /// Emits one `TileKill::object_drops` record as a spawn event at the C#
 /// `Item.NewItem` rect centre (`Item.cs:49651`), plus the `CheckOrb` case 31
-/// Musket Ball pair (`WorldGen.cs:54248-54249` / `:54275-54276`).
+/// Musket Ball pair (`WorldGen.cs:54797-54800` / `:54827-54830`).
 fn push_object_drop_event(
     drop: &edit::ObjectDrop,
     events: &mut Vec<(u16, u32, f32, f32)>,
-    main_rng: &mut UnifiedRandom,
 ) {
     // Explicit-prefix object drops (TE stored items / rack 334) are spawned by
     // the caller through `items::spawn_prefixed_object_drops` so the carried
@@ -15223,16 +15279,18 @@ fn push_object_drop_event(
     if let Some(id) = id {
         let (px, py) = drop.spawn_center_px();
         events.push((id, 1, px, py));
-        // W4-g85 — `CheckOrb` case 31's case-0 pair (`WorldGen.cs:
-        // :54248-54249` / `:54275-54276`): the gun (Musket 96 / The
-        // Undertaker 800) spawns WITH a Musket Ball 97 stack of
-        // `genRand.Next(100, 101)` — the single-value range always
-        // returns 100 but CONSUMES one draw (genRand IS Main.rand,
-        // `:4445`); the stack spawns at the same rect, after the gun.
+        // W4-g85 — `CheckOrb` case 31's case-0 pair (`WorldGen.cs:54797-54800`
+        // / `:54827-54830`): the gun (Musket 96 / The Undertaker 800) spawns
+        // WITH a Musket Ball 97 stack of `genRand.Next(100, 101)` — the
+        // single-value range always returns 100 but consumes one draw
+        // (genRand IS Main.rand, `:4349`). C# draws the stack AFTER the gun's
+        // `Item.NewItem` (its prefix + velocity draws, `:54797-54798` /
+        // `:54827-54828`) and before the ball's `Item.NewItem`; defer the draw
+        // to the spawn loops: count 0 marks this event and they consume
+        // `Next(100, 101)` right before spawning the 97 stack.
         if matches!(id, 96 | 800) && drop.tile_kind == 31 {
-            let stack = main_rng.next_range(100, 101) as u32;
             let (px, py) = drop.spawn_center_px();
-            events.push((97, stack, px, py));
+            events.push((97, 0, px, py));
         }
     }
 }
@@ -15304,7 +15362,7 @@ fn break_drop_events_with(
     // matches; the two separate `TileKill` vectors only carry the predicate.
     for drop in &kill.object_drops {
         if edit::drop_precedes_cells(drop.tile_kind) {
-            push_object_drop_event(drop, &mut events, main_rng);
+            push_object_drop_event(drop, &mut events);
         }
     }
     for cell in &kill.cell_kills {
@@ -15327,7 +15385,7 @@ fn break_drop_events_with(
     // centre-gap FIX-ONCE, resolved once here for every check).
     for drop in &kill.object_drops {
         if !edit::drop_precedes_cells(drop.tile_kind) {
-            push_object_drop_event(drop, &mut events, main_rng);
+            push_object_drop_event(drop, &mut events);
         }
     }
     // The killed tree cells' wood and acorns (`WorldGen.KillTile_GetTreeDrops`,
@@ -17637,16 +17695,18 @@ fn placement_overlap_blocked(app: &App, tx: i32, ty: i32) -> bool {
 }
 
 /// The item gate shared by both placement routes (the head of `can_place` and
-/// of `use_tile_item`): an empty slot, a weapon or item 80
-/// (`ItemID.CopperChainmail`; item 276 is `ItemID.Cactus`) never places.
-/// Free of `App` so the decision is unit-testable without the app harness.
+/// of `use_tile_item`): an empty slot or a weapon never places. Free of `App`
+/// so the decision is unit-testable without the app harness. The C#
+/// `createTile >= 0` gate itself is the registry lookup in the callers — item
+/// 80 is `ItemID.CopperChainmail` (no createTile), `ItemID.Cactus` is 276
+/// (`Item.cs:4082-4091`, tile 188).
 fn item_gate_blocks(kind: u16, count: u32) -> bool {
     // W4-d16 — the kite items carry `shoot > 0` (the port's is_weapon
     // shape) but their RMB places the anchor (`PlaceThing_Tiles`
     // `Player.cs:40107` — `createTile = 723`, `Item.DefaultToKite`
     // `Item.cs:40058`); the C# gate is `item.createTile >= 0`, never the
     // shoot flag, so the kites pass (the launch is LMB-only, above).
-    count == 0 || (registry::is_weapon(kind) && !kites::is_kite(kind)) || kind == 80
+    count == 0 || (registry::is_weapon(kind) && !kites::is_kite(kind))
 }
 
 /// `Player.PlaceThing_Tiles_IsBlockedByLava` (`Player.cs:41888-41903`): a
@@ -18480,8 +18540,14 @@ pub(crate) fn place_tile(app: &mut App, tx: i32, ty: i32, kind: u16) -> bool {
         // `TileFrameImportant` case 314 (`:85290-85294`): the 3×3 wake refits
         // every track through `FrameTrack(pound: false)` — the placed −1
         // front takes its neighbourhood frame, and the neighbours re-fit
-        // against the new piece (research-71 §6 census).
-        crate::minecart::refit_tracks_around(&mut app.world, tx, ty);
+        // against the new piece (research-71 §6 census), plus the case-314
+        // `HandleRopeEndFraming` tail.
+        crate::minecart::refit_tracks_around(
+            &mut app.world,
+            tx,
+            ty,
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+        );
     }
     // `Player.cs:40549` — `NetMessage.SendData(17, -1, -1, null, 1, tx, ty,
     // tileToCreate, style)` runs BEFORE every `PlaceIt` tail hook, so the
@@ -21744,6 +21810,38 @@ mod tests {
         assert_eq!(sharp_curse - sharp, 6, "12+40 = 52 > 24: cap 12, +6 more");
     }
 
+    /// W4-f13 — the SAME-HIT Flask of Ichor (meleeEnchant 5,
+    /// `Player.cs:6508-6511`): `StatusToNPC` (`Player.cs:44842`) adds ichor
+    /// 69 to the live buff bar, but the penetration latch `ichor` is only
+    /// set by the NPC tick's `UpdateNPC_BuffSetFlags` (`NPC.cs:93283-93286`),
+    /// so the applying hit gets NO penetration boost.
+    #[test]
+    fn w4_f13_same_hit_flask_of_ichor_does_not_boost_the_applying_hit() {
+        let plain = w4_f13_melee_hit(&[], false);
+        let mut a = melee_app();
+        a.inventory[a.selected].kind = 24;
+        a.inventory[a.selected].count = 1;
+        a.npcs[0].defense_override = Some(24);
+        a.npcs[0].hp = 500;
+        a.npcs[0].max_hp = 500;
+        if let Some(p) = a.player.as_mut() {
+            p.melee_damage = 10.0;
+            p.melee_crit = 0;
+            p.melee_enchant = 5; // Flask of Ichor
+        }
+        let hp0 = a.npcs[0].hp;
+        mine_frames(&mut a, 1);
+        let dealt = hp0 - a.npcs[0].hp;
+        assert!(
+            a.npcs[0].buffs.find_buff_index(69).is_some(),
+            "the same hit's StatusToNPC applies ichor 69"
+        );
+        assert_eq!(
+            dealt, plain,
+            "the applying hit reads the pre-hit latch: no ichor penetration yet"
+        );
+    }
+
     /// S1-P-i10 — the Bee Keeper's Confused lands unconditionally
     /// (`Player.StatusToNPC` `Player.cs:6603-6605`, called at `:44842`
     /// BEFORE the strike): 31 for a fixed 120, no roll. The slime is
@@ -22113,12 +22211,13 @@ mod tests {
         bag.npcs.clear();
         bag.npcs.push(guide);
         bag.inventory[bag.selected].kind = 24; // the sword does the hit
-        bag.inventory[0].kind = 267; // the voodoo doll in the bag
-        bag.inventory[0].count = 1;
+        bag.inventory[1].kind = 267; // the voodoo doll in the bag (not the held slot)
+        bag.inventory[1].count = 1;
         bag.npcs[0].x = 546.0; // W4-a1: inside the right-facing swing arc
         bag.npcs[0].y = 260.0 * TILE_PX;
         let hp = bag.npcs[0].hp;
         mine_frames(&mut bag, 1);
+        assert!(bag.swing > 0.0, "the sword swing started (the check is not vacuous)");
         assert_eq!(bag.npcs[0].hp, hp, "a bagged doll does not arm the flag");
         // The same doll WORN in an accessory slot arms it.
         let mut b = melee_app();
@@ -22241,6 +22340,38 @@ mod tests {
         // gated on 5129, `:44830` too).
         assert!(!progression(&c, 42), "a hostile credits nothing");
         assert!(!progression(&b, 42), "the Stick of Doom is not the Flymeal");
+        // S1-E-18d — the Skeleton Merchant (453) is `isLikeATownNPC` only,
+        // NOT `townNPC` (`NPC.cs:14399-14412`, `Player.cs:44830`): the
+        // Flymeal lands and doubles (the `:44787-44795` arm reads
+        // `isLikeATownNPC`), but TERRARIST (42) stays uncredited.
+        let mut d = melee_app();
+        let skeleton = crate::npc::Npc::new(
+            crate::npc::NpcKind::SkeletonMerchant,
+            546.0,
+            260.0 * TILE_PX,
+            1,
+            0.0,
+        );
+        assert!(skeleton.friendly && skeleton.kind.is_town_npc_like());
+        assert!(!skeleton.kind.is_town_npc_flag());
+        d.npcs.clear();
+        d.npcs.push(skeleton);
+        d.npcs[0].x = 546.0; // W4-a1: inside the right-facing swing arc
+        d.npcs[0].y = 260.0 * TILE_PX;
+        d.inventory[d.selected].kind = 5129;
+        d.inventory[d.selected].count = 1;
+        let hp = d.npcs[0].hp;
+        mine_frames(&mut d, 1);
+        assert!(d.npcs[0].hp < hp, "the Flymeal lands on the Skeleton Merchant");
+        assert!(
+            hp - d.npcs[0].hp > 20,
+            "the Flymeal doubles the roll on 453 too ({} dmg)",
+            hp - d.npcs[0].hp
+        );
+        assert!(
+            !progression(&d, 42),
+            "the Skeleton Merchant is not townNPC — TERRARIST stays uncredited"
+        );
     }
 
     /// Whether the `PROGRESSION_EVENT_<id>` condition (`AchievementCondition
@@ -22317,16 +22448,29 @@ mod tests {
         // editing pass — the seam decays nothing) AFTER the editing tick,
         // making the mid-swing second hit reachable at tick 7 exactly as
         // the live npcs→editing order does.
+        let (mut hp0_last, mut hp1_last) = (hp0, hp1);
+        let (mut hits0, mut hits1) = (0u32, 0u32);
         for _ in 0..20 {
             mine_frames(&mut app, 1);
             app.attack_cd = (app.attack_cd - ONE_TICK_SECS).max(0.0);
+            if app.npcs[0].hp != hp0_last {
+                hits0 += 1;
+                hp0_last = app.npcs[0].hp;
+            }
+            if app.npcs[1].hp != hp1_last {
+                hits1 += 1;
+                hp1_last = app.npcs[1].hp;
+            }
         }
         assert!(app.npcs[0].hp < hp0, "slot 0 took the tick-1 strike");
         assert!(app.npcs[1].hp < hp1, "slot 1 took its own mid-swing strike");
-        // One strike per NPC: the sword's 7 ±15 % through the slime's
-        // defence 1, x2 on a crit — the single-hit ceiling is 15.
-        assert!(hp0 - app.npcs[0].hp <= 15, "slot 0 hit exactly once");
-        assert!(hp1 - app.npcs[1].hp <= 15, "slot 1 hit exactly once");
+        // One strike per NPC (counted per tick): the wooden sword's 7 ±15 %
+        // through the Blue Slime's defence 2 (half-rounded) is 5..7, x2 on
+        // a crit after defence (NPC.cs:82222) = max 14.
+        assert_eq!(hits0, 1, "slot 0 hit exactly once");
+        assert_eq!(hits1, 1, "slot 1 hit exactly once");
+        assert!(hp0 - app.npcs[0].hp <= 14, "slot 0 single-hit ceiling 14");
+        assert!(hp1 - app.npcs[1].hp <= 14, "slot 1 single-hit ceiling 14");
         let cds = &app.player.as_ref().unwrap().melee_npc_hit_cooldown;
         assert!(cds.contains_key(&1) && cds.contains_key(&2), "both locks armed");
         // The held button past the animation end starts nothing (the sword
@@ -22692,12 +22836,12 @@ mod tests {
     }
 
     /// W4-d116 — the melee text shows the FINAL dealt number
-    /// (`NPC.cs:81250-81264` — `num` after the `:81239-81249` tail), spawns
-    /// on the landed stab, and its jitter rolls ride the strike's
-    /// `UpdatePlayers` stream BEFORE the probe roll (`HitEffect` `:81488`).
+    /// (`NPC.cs:82222-82248` — `num` after the `:82222-82232` tail), spawns
+    /// on the landed stab, and places its x at the `CombatText.cs:86-88`
+    /// box-centred anchor plus the `Next(-w/2, w/2+1)` jitter.
     /// WRITTEN NOT RUN (code-only mode).
     #[test]
-    fn w4_d116_the_melee_text_shows_the_dealt_number_and_draws_first() {
+    fn w4_d116_the_melee_text_shows_the_dealt_number() {
         let mut app = thrust_app();
         let hp0 = app.npcs[0].hp;
         app.mine_released = true;
@@ -22710,22 +22854,29 @@ mod tests {
             .iter()
             .find(|t| t.active)
             .expect("the landed strike spawns its text");
-        assert_eq!(text.text, dealt.to_string(), "the FINAL num (:81239-81249)");
-        // The x jitter is `Next(-w/2, w/2+1)` off the box-centred anchor
-        // (`CombatText.cs:86-88`); the measured-size offset only shifts the
-        // anchor left, so the position stays inside the padded window.
+        assert_eq!(text.text, dealt.to_string(), "the FINAL num (:82222-82232)");
+        // `CombatText.cs:86-88`: `position.X = location.X + location.Width *
+        // 0.5 - MeasureString(text).X * 0.5 + Next(-(int)(Width * 0.5),
+        // (int)(Width * 0.5) + 1)` — the measured-size offset shifts the
+        // anchor left and the jitter is bounded by the NPC box half-width.
+        let measured_w = match app.lookups.combat_text_font.as_ref() {
+            Some(f) => crate::ui::text::font_width(f, &text.text, 1.0),
+            None => text.text.chars().count() as f32 * 8.0,
+        };
         let (bw, _bh) = app.npcs[0].size();
-        let base_x = app.npcs[0].x + bw * 0.5;
+        let half = (bw as i32 / 2) as f32;
+        let anchor_x = (app.npcs[0].x as i32) as f32 + bw * 0.5 - measured_w * 0.5;
         assert!(
-            text.position[0] >= base_x - bw * 0.5 - 64.0
-                && text.position[0] <= base_x + bw * 0.5,
-            "the x jitter rides the box window: {} vs {base_x}",
+            text.position[0] >= anchor_x - half && text.position[0] <= anchor_x + half,
+            "the x jitter rides [{}, {}]: {}",
+            anchor_x - half,
+            anchor_x + half,
             text.position[0]
         );
     }
 
     /// W4-d116 — the town NPC's melee text takes the FRIENDLY pair
-    /// (`NPC.cs:81252-81254`), not the hostile one the old port hard-coded.
+    /// (`NPC.cs:82235-82238`), not the hostile one the old port hard-coded.
     /// WRITTEN NOT RUN.
     #[test]
     fn w4_d116_the_town_npc_text_uses_the_friendly_pair() {
@@ -22758,7 +22909,7 @@ mod tests {
         assert!(
             text.color == crate::combat_text::DAMAGED_FRIENDLY
                 || text.color == crate::combat_text::DAMAGED_FRIENDLY_CRIT,
-            "the friendly pair (:81254), got {:?}",
+            "the friendly pair (:82238), got {:?}",
             text.color
         );
     }
@@ -22885,7 +23036,7 @@ mod tests {
         assert!(app.npcs[0].hp > 0, "nothing was struck");
     }
 
-    /// W4-f28 — the rapid-attack use-site grant (`Player.cs:44291`,
+    /// W4-f28 — the rapid-attack use-site grant (`Player.cs:44733`,
     /// `ApplyRapidAttackBonus(originalDamage, sItem.type, !nPC.immortal)`):
     /// the Falcon Blade 2608's landed melee hit charges +0.12 (the PRE-charge
     /// scale applies to THIS hit's damage), the immortal target dummy never
@@ -22911,7 +23062,7 @@ mod tests {
         assert!((bonus - 0.12).abs() < 1e-6, "one landed hit charges +0.12: {bonus}");
 
         // The immortal target dummy: the hit lands, the bonus stays 0
-        // (`!nPC.immortal` is false — `Player.cs:44291`).
+        // (`!nPC.immortal` is false — `Player.cs:44733`).
         let mut dummy = melee_app();
         dummy.inventory[dummy.selected] = crate::item::ItemSlot {
             kind: 2608,
@@ -22941,7 +23092,7 @@ mod tests {
     #[test]
     fn test_DW_3_2_melee_hit_passes_the_player_luck_to_damage_var() {
         // DW-3.2 — `Main.DamageVar(dmg, this.luck)` with the RAW value for
-        // player-dealt damage (`ProcessHitAgainstNPC`, `Player.cs:44342`;
+        // player-dealt damage (`ProcessHitAgainstNPC`, `Player.cs:44785`;
         // damage taken negates it, `:31387` — that contact site is not wired
         // in the port yet). At luck 1.0 the reroll branch always fires
         // (2 extra draws), so the item stream diverges from luck 0 while the
@@ -22963,7 +23114,7 @@ mod tests {
         );
     }
 
-    /// W4-g4 — the melee banner-buff arm (`Player.cs:44303-44306`): a placed
+    /// W4-g4 — the melee banner-buff arm (`Player.cs:44745-44748`): a placed
     /// banner multiplies the class-scaled damage by `DamageDealt` (classic
     /// 1.5) BEFORE the crit roll / DamageVar. Differential witness: the
     /// banner and no-banner rigs share the seed, so the pre-strike draws
@@ -22996,8 +23147,8 @@ mod tests {
         );
 
 }
-/// W4-f32 — the Tax Collector's cane coin shower (`Player.cs:44367-
-    /// 44374`): a 3351 hit on an NPC with `lifeMax > 5` draws the velocity pair
+/// W4-f32 — the Tax Collector's cane coin shower (`Player.cs:44812-
+    /// 44822`): a 3351 hit on an NPC with `lifeMax > 5` draws the velocity pair
     /// (NextFloat ×2), the centre pair (Next(width), Next(height)) and the
     /// stack's `RollBadLuck(25)`, then spawns the 71 copper with
     /// `GrabDelayForAllPlayers`. Differential witness: the cane rig and
@@ -23062,7 +23213,7 @@ mod tests {
     }
 
     /// S1-P-i50 — the Lucky Coin melee proc (`ApplyNPCOnHitEffects`' tail,
-    /// `Player.cs:44537-44549`): a landed hit on a `value > 0` NPC with
+    /// `Player.cs:44994-45007`): a landed hit on a `value > 0` NPC with
     /// `hasLuckyCoin` draws `Next(5)`; on 0 it draws the denomination
     /// upgrades (`Next(10)`, `Next(100)`), the stack (`Next(1, 11)`) and the
     /// velocity pair (`Next(10, 31)`, `Next(-20, 1)`), then spawns the coin
@@ -23216,16 +23367,40 @@ mod tests {
         )
     }
 
+    /// The C#-faithful drop-event harness: every record is the `Item.NewItem`
+    /// rect centre (`Item.cs:41841-41843`), paired with `spawn_item_drop_centre`.
+    fn drop_events_centred(
+        kill: &edit::TileKill,
+        hit: Option<HitCell>,
+    ) -> (Vec<(u16, u32, f32, f32)>, Vec<(i32, i32)>) {
+        let mut main = tr_core::UnifiedRandom::new(0);
+        break_drop_events_centred(
+            kill,
+            &object_world(),
+            hit,
+            false,
+            0,
+            &mut main,
+            &DropCtx::default(),
+        )
+    }
+
     // (a) the empty-slot/weapon gate shared by `use_tile_item` and `can_place`.
     #[test]
-    fn item_gate_blocks_empty_slot_weapon_and_cactus() {
+    fn item_gate_blocks_empty_slot_and_weapon() {
         // An empty slot never places, whatever the kind.
         assert!(item_gate_blocks(2, 0));
         // A weapon (shuriken, `ItemID.Shuriken` 42) never places.
         assert!(item_gate_blocks(42, 99));
-        // The legacy item-80 guard never places (item 80 is
-        // `ItemID.CopperChainmail`; `ItemID.Cactus` is 276).
-        assert!(item_gate_blocks(80, 99));
+        // Copper Chainmail (item 80, `ItemID.cs:1704`) is body armor
+        // (`Item.cs:2188-2192`): it has no createTile, so the gate lets it
+        // through and the registry lookup refuses it (`place_tile` None).
+        assert!(!item_gate_blocks(80, 99));
+        assert_eq!(registry::place_tile(80), None);
+        // Cactus is item 276 (`ItemID.cs:2096`) and places tile 188
+        // (`Item.cs:4082-4091`): it passes the gate and resolves its createTile.
+        assert!(!item_gate_blocks(276, 1));
+        assert_eq!(registry::place_tile(276), Some(188));
         // A stackable block item passes (dirt, `ItemID.DirtBlock` 2).
         assert!(!item_gate_blocks(2, 50));
         // The work bench item passes (`ItemID.WorkBench` 36).
@@ -23236,27 +23411,29 @@ mod tests {
     #[test]
     fn registry_kinds_bypass_the_legacy_prechecks() {
         // The wooden set rides the `TileObject.CanPlace` route (`CustomPlace`
-        // true, `Player.cs:39772`): the legacy neighbour/overlap pre-checks
+        // true, `Player.cs:40164`): the legacy neighbour/overlap pre-checks
         // must not gate it — the verdict belongs to the dispatcher.
         for tile in [10, 11, 14, 15, 18, 21] {
             assert!(!legacy_precheck_applies(tile, 0), "tile {tile} registry route");
         }
         // Unregistered kinds keep the legacy pre-checks. Torch 4 is registered
         // now (S1-F-7) but explicitly excluded from the TileObject route
-        // (`Player.cs:39772`), so it keeps the legacy pre-checks too.
+        // (`Player.cs:40164`), so it keeps the legacy pre-checks too.
         for tile in [0, 1, 4] {
             assert!(legacy_precheck_applies(tile, 0), "tile {tile} legacy");
         }
         // S1-F-7: the natural objects split by their `CustomPlace` flag — pots
-        // 28, small piles 185, platforms 19 and saplings 3 are registered but
-        // `CustomPlace`-false (legacy pre-checks); dye plants 227 are excluded
-        // by kind. The LARGE piles 186/187 are `CustomPlace`-true and ride the
-        // TileObject route (the `Check3x2` cascade judges them).
+        // 28, small piles 185, platforms 19 and plants 3 (`TileID.cs:443`) are
+        // registered but `CustomPlace`-false (legacy pre-checks); dye plants
+        // 227 are excluded by kind. The LARGE piles 186/187 and saplings 20
+        // (`TileID.cs:477`; `TileObjectData.cs:4870`/`:4910`) are
+        // `CustomPlace`-true and ride the TileObject route.
         for tile in [28, 185, 19, 3, 227] {
             assert!(tr_core::tileobject::def_for_tile(tile).is_some(), "tile {tile} registered");
             assert!(legacy_precheck_applies(tile, 0), "tile {tile} legacy (CustomPlace false / excluded)");
         }
-        for tile in [186, 187] {
+        for tile in [186, 187, 20] {
+            assert!(tr_core::tileobject::def_for_tile(tile).is_some(), "tile {tile} registered");
             assert!(!legacy_precheck_applies(tile, 0), "tile {tile} registry route (CustomPlace true)");
         }
         // The bypass keys on the *tile* kind the held item maps to: the work
@@ -23271,7 +23448,7 @@ mod tests {
     // (c) the style/facing resolution `place_tile` feeds the dispatcher.
     #[test]
     fn style_and_facing_resolve_the_can_place_inputs() {
-        // `Item.placeStyle` (0 for the whole wooden set, `Item.cs:173`) and
+        // `Item.placeStyle` (0 for the whole wooden set, `Item.cs:170`) and
         // `Player.direction`; no player defaults to right (+1) — the same
         // default the replicated `apply_edit` route sends (Decision #7).
         assert_eq!(style_and_facing(36, Some(1)), (0, 1));
@@ -23281,7 +23458,7 @@ mod tests {
         assert_eq!(style_and_facing(9999, None), (0, 1));
     }
 
-    // (d) item consumption is tied to a successful place (`Player.cs:40118-40126`).
+    // (d) item consumption is tied to a successful place (`Player.cs:43691-43736`).
     #[test]
     fn successful_place_consumes_one_item() {
         let mut w = object_world();
@@ -23317,7 +23494,7 @@ mod tests {
     fn style_and_facing_flow_through_to_the_dispatcher_frames() {
         // The wrapper passes `style`/`dir` straight to `place_item_tile`:
         // placeStyle 1 shifts the bench one style column (36 px full width,
-        // `TileObjectData.cs:2818-2825`), facing right picks the chair's
+        // `TileObjectData.cs:2816-2826`), facing right picks the chair's
         // `PlaceRight` alternate (`TileObject.cs:209`).
         let mut w = object_world();
         let mut held = slot(36, 1);
@@ -23339,11 +23516,13 @@ mod tests {
     // ---- Phase 3 (DW-3.2): the break drop events ---------------------------
 
     #[test]
-    fn test_DW_3_2_break_drop_events_legacy_tile_drops_at_the_hit_cell() {
+    fn test_DW_3_2_break_drop_events_tile_drops_at_the_hit_cell_centre() {
         // Stone (tile 1) has no registry def: the per-cell drop table
-        // (`KillTile_GetItemDrops`) maps it to the stone item at the hit
-        // cell (`WorldGen.cs:63860-63864`) — the hit state carries the
-        // dying cell's position and frames (the C# `tileCache`).
+        // (`KillTile_GetItemDrops` `case 1`, `WorldGen.cs:64763-64765`) maps it
+        // to the stone item at the hit cell, spawned by `KillTile_DropItems` as
+        // `Item.NewItem(x*16, y*16, 16, 16, ...)` (`WorldGen.cs:64577-64585`)
+        // — the hit state carries the dying cell's position and frames (the
+        // C# `tileCache`).
         let kill = edit::TileKill {
             kind: 1,
             ..Default::default()
@@ -23355,11 +23534,11 @@ mod tests {
             frame_x: 0,
             frame_y: 0,
         });
-        let (drops, portals) = drop_events(&kill, hit);
+        let (drops, portals) = drop_events_centred(&kill, hit);
         assert!(portals.is_empty());
-        // The per-cell record keeps the tile top-left PIXEL (7*16, 12*16) —
-        // the g78 FIX-ONCE centres only the object records.
-        assert_eq!(drops, vec![(3, 1, 112.0, 192.0)]);
+        // Every record is the `Item.NewItem` rect centre
+        // (`(7*16+8, 12*16+8)`, `Item.cs:41841-41843`).
+        assert_eq!(drops, vec![(3, 1, 120.0, 200.0)]);
     }
 
     /// c2709 — the centred event form + `spawn_item_drop_centre`: the C#
@@ -23523,7 +23702,7 @@ mod tests {
         assert!(saw_honey && saw_item && saw_bees, "both arms and the bee gate appear");
     }
 
-    /// C3-O2: the NewNPC goodWorld type roll (`NPC.cs:80752`) is consumed for
+    /// C3-O2: the NewNPC goodWorld type roll (`NPC.cs:81731`) is consumed for
     /// every bee in a `getGoodWorld` seed, shifting the velocity kicks.
     #[test]
     fn c3_o2_hive_bee_good_world_consumes_the_newnpc_roll() {
@@ -23538,7 +23717,8 @@ mod tests {
     }
 
     /// C3-O2: the honey arm writes a full honey cell and spawns no bee; the
-    /// item arm returns the Hive 1124 at the hit cell's top-left pixel and
+    /// item arm returns the Hive 1124 at the hit cell's rect centre
+    /// `(x*16+8, y*16+8)` and
     /// spawns the 210/211 bees through the NewNPC Bottom placement.
     #[test]
     fn c3_o2_resolve_hive_break_applies_both_arms() {
@@ -23608,15 +23788,15 @@ mod tests {
                 frame_x: (style * 18) as i16,
                 frame_y: 0,
             });
-            let (drops, portals) = drop_events(&kill, hit);
+            let (drops, portals) = drop_events_centred(&kill, hit);
             assert!(portals.is_empty());
-            // Per-cell drop = the tile's top-left PIXEL (`x*16, y*16`,
-            // `KillTile_DropItems`' `Item.NewItem(x*16, y*16, ...)`); only the
-            // object records centre their rect (the g78 FIX-ONCE).
-            assert_eq!(drops, vec![(gem, 1, 80.0, 144.0)], "178 style {style}");
+            // Per-cell drop = the `Item.NewItem` rect centre (`x*16+8, y*16+8`,
+            // `Item.cs:41841-41843`); `break_drop_events_centred` keeps the
+            // same convention as the object records and `resolve_hive_break`.
+            assert_eq!(drops, vec![(gem, 1, 88.0, 152.0)], "178 style {style}");
         }
         // An out-of-range column drops nothing (the C# `dropItem > 0` gate,
-        // `WorldGen.cs:63953` — the switch leaves `dropItem = 0`).
+        // `WorldGen.cs:64582` — the switch leaves `dropItem = 0`).
         let kill = edit::TileKill {
             kind: 178,
             ..Default::default()
@@ -23628,7 +23808,7 @@ mod tests {
             frame_x: 7 * 18,
             frame_y: 0,
         });
-        let (drops, _) = drop_events(&kill, hit);
+        let (drops, _) = drop_events_centred(&kill, hit);
         assert!(drops.is_empty(), "178 column 7 drops nothing");
     }
 
@@ -23711,26 +23891,26 @@ mod tests {
     // rides `registry::tile_drop` through the generic `cell_drops` arm.
     #[test]
     fn test_w4_c29_break_drop_events_gem_stone_and_moss_drop_their_items() {
-        // The gem-stone block 63 drops the Sapphire 177 (`:64945-64952`).
+        // The gem-stone block 63 drops the Sapphire 177 (`:65576-65583`).
         let kill = edit::TileKill { kind: 63, ..Default::default() };
         let hit = Some(HitCell { x: 3, y: 4, kind: 63, frame_x: 0, frame_y: 0 });
-        let (drops, _) = drop_events(&kill, hit);
-        assert_eq!(drops, vec![(177, 1, 48.0, 64.0)]);
-        // The moss tile 179 drops the Stone Block 3 (`:63999-64011`).
+        let (drops, _) = drop_events_centred(&kill, hit);
+        assert_eq!(drops, vec![(177, 1, 56.0, 72.0)]);
+        // The moss tile 179 drops the Stone Block 3 (`:64630-64642`).
         let kill = edit::TileKill { kind: 179, ..Default::default() };
         let hit = Some(HitCell { x: 3, y: 4, kind: 179, frame_x: 0, frame_y: 0 });
-        let (drops, _) = drop_events(&kill, hit);
-        assert_eq!(drops, vec![(3, 1, 48.0, 64.0)]);
-        // The moss brick 512 drops the Gray Brick 129 (`:64012-64024`).
+        let (drops, _) = drop_events_centred(&kill, hit);
+        assert_eq!(drops, vec![(3, 1, 56.0, 72.0)]);
+        // The moss brick 512 drops the Gray Brick 129 (`:64643-64655`).
         let kill = edit::TileKill { kind: 512, ..Default::default() };
         let hit = Some(HitCell { x: 3, y: 4, kind: 512, frame_x: 0, frame_y: 0 });
-        let (drops, _) = drop_events(&kill, hit);
-        assert_eq!(drops, vec![(129, 1, 48.0, 64.0)]);
-        // The rainbow moss 627 drops the Stone Block 3 (`:64009-64011`).
+        let (drops, _) = drop_events_centred(&kill, hit);
+        assert_eq!(drops, vec![(129, 1, 56.0, 72.0)]);
+        // The rainbow moss 627 drops the Stone Block 3 (`:64640-64642`).
         let kill = edit::TileKill { kind: 627, ..Default::default() };
         let hit = Some(HitCell { x: 3, y: 4, kind: 627, frame_x: 0, frame_y: 0 });
-        let (drops, _) = drop_events(&kill, hit);
-        assert_eq!(drops, vec![(3, 1, 48.0, 64.0)]);
+        let (drops, _) = drop_events_centred(&kill, hit);
+        assert_eq!(drops, vec![(3, 1, 56.0, 72.0)]);
     }
 
     /// W4-g42 tail D3: the dye plants 227 drop by `frameX/34` style
@@ -23743,27 +23923,27 @@ mod tests {
         let drop_for = |frame_x: i16| -> Vec<(u16, u32, f32, f32)> {
             let kill = edit::TileKill { kind: 227, ..Default::default() };
             let hit = Some(HitCell { x: 5, y: 9, kind: 227, frame_x, frame_y: 0 });
-            drop_events(&kill, hit).0
+            drop_events_centred(&kill, hit).0
         };
         // Style 0 (the teal mushroom) → 1107; style 3 → 1110.
-        assert_eq!(drop_for(0), vec![(1107, 1, 80.0, 144.0)], "style 0 → teal mushroom");
-        assert_eq!(drop_for(3 * 34), vec![(1110, 1, 80.0, 144.0)], "style 3 → 1110");
+        assert_eq!(drop_for(0), vec![(1107, 1, 88.0, 152.0)], "style 0 → teal mushroom");
+        assert_eq!(drop_for(3 * 34), vec![(1110, 1, 88.0, 152.0)], "style 3 → 1110");
         // Styles 8-11 → the Strange Plants 3385-3388.
-        assert_eq!(drop_for(8 * 34), vec![(3385, 1, 80.0, 144.0)], "style 8 → Strange Plant1");
-        assert_eq!(drop_for(11 * 34), vec![(3388, 1, 80.0, 144.0)], "style 11 → Strange Plant4");
+        assert_eq!(drop_for(8 * 34), vec![(3385, 1, 88.0, 152.0)], "style 8 → Strange Plant1");
+        assert_eq!(drop_for(11 * 34), vec![(3388, 1, 88.0, 152.0)], "style 11 → Strange Plant4");
     }
 
     /// W4-g42 tail D2: the mushroom grass 70 (and the jungle grasses 60/661/662)
     /// drop the Mud block 176 at the hit cell (`KillTile_GetItemDrops` `case 70`
-    /// `:64702-64704` / `case 59/60/661/662` `:64936-64941`), not the seed item.
+    /// `:65333-65335` / `case 59/60/661/662` `:65567-65572`), not the seed item.
     #[test]
     fn w4_g42_tail_mushroom_grass_drops_the_mud_block() {
         for kind in [70u16, 60, 661, 662] {
             let kill = edit::TileKill { kind, ..Default::default() };
             let hit = Some(HitCell { x: 4, y: 8, kind, frame_x: 0, frame_y: 0 });
             assert_eq!(
-                drop_events(&kill, hit).0,
-                vec![(176, 1, 64.0, 128.0)],
+                drop_events_centred(&kill, hit).0,
+                vec![(176, 1, 72.0, 136.0)],
                 "tile {kind} drops mud 176"
             );
         }
@@ -23772,7 +23952,7 @@ mod tests {
     #[test]
     fn test_DW_3_2_break_drop_events_object_cascades_resolve_items() {
         // Registry kinds drop nothing per-cell (`KillTile_GetItemDrops`'s
-        // empty case group, `WorldGen.cs:65748-66091`): the item comes from
+        // empty case group, `WorldGen.cs:66384-66726`): the item comes from
         // the cascade record only, mapped through `tile_drop`'s style-0
         // slice. The bench record carries the C# drop position
         // (origin x, trigger y); the open-door record maps to the
@@ -23794,7 +23974,7 @@ mod tests {
             frame_x: 0,
             frame_y: 0,
         });
-        let (drops, portals) = drop_events(&kill, hit);
+        let (drops, portals) = drop_events_centred(&kill, hit);
         assert!(portals.is_empty());
         // W4-g34 (the g78 FIX-ONCE): the bench record's C# 32x32 rect centre
         // — (10*16+16, 19*16+16).
@@ -23818,20 +23998,21 @@ mod tests {
             frame_y: 0,
         });
         assert_eq!(
-            drop_events(&kill, hit).0,
-            // The legacy hit drop keeps the tile top-left pixel (9*16,
-            // 17*16); the open-door object drop centres its 16x16 rect
-            // (`DropDoorItem`, :69414) at (9*16+8, 18*16+8) — the g78
-            // FIX-ONCE.
-            vec![(3, 1, 144.0, 272.0), (25, 1, 152.0, 296.0)],
-            "legacy hit drop plus the chained open-door object drop"
+            drop_events_centred(&kill, hit).0,
+            // Both records are `Item.NewItem` rect centres: the hit cell at
+            // (9*16+8, 17*16+8) and the open-door object drop
+            // (`DropDoorItem`, `WorldGen.cs:70165-70172`) at
+            // (9*16+8, 18*16+8).
+            vec![(3, 1, 152.0, 280.0), (25, 1, 152.0, 296.0)],
+            "hit-cell drop centre plus the chained open-door object drop"
         );
     }
 
-    /// W4-g85 — `CheckOrb` case 31's case-0 pair (`WorldGen.cs:54248-54249`
-    /// / `:54275-54276`): the gun record spawns the Musket Ball 97 stack of
+    /// W4-g85 — `CheckOrb` case 31's case-0 pair (`WorldGen.cs:54797-54800`
+    /// / `:54827-54830`): the gun record spawns the Musket Ball 97 stack of
     /// 100 AFTER it (`genRand.Next(100, 101)` — the single-value range
-    /// always returns 100 but consumes one draw). The other four table
+    /// always returns 100 but consumes one draw, deferred to spawn time so it
+    /// follows the gun's `Item.NewItem` draws). The other four table
     /// items and the non-31 records pair nothing.
     #[test]
     fn w4_g85_the_musket_ball_stack_pairs_the_case0_gun() {
@@ -23850,8 +24031,8 @@ mod tests {
             let (drops, _) = drop_events(&kill, None);
             assert_eq!(
                 drops,
-                vec![(gun as u16, 1, 176.0, 320.0), (97, 100, 176.0, 320.0)],
-                "the gun then the 100-stack at the same rect"
+                vec![(gun as u16, 1, 176.0, 320.0), (97, 0, 176.0, 320.0)],
+                "the gun then the deferred 97 stack marker at the same rect"
             );
         }
         // A non-case-0 table item pairs nothing.
@@ -23881,8 +24062,10 @@ mod tests {
             };
             assert_eq!(drop_events(&kill, None).0, vec![(item as u16, 1, 176.0, 320.0)]);
         }
-        // The stack draw rides the caller's Main.rand stream: the resolver
-        // consumes exactly one Next(100,101) per gun record.
+        // W4-g85 — the stack draw is deferred to spawn time so its Main.rand
+        // position matches C# (`WorldGen.cs:54797-54800`/`:54827-54830`):
+        // the gun's `Item.NewItem` draws (prefix + velocity), then
+        // `Next(100,101)`, then the ball's `Item.NewItem` draws.
         let kill = edit::TileKill {
             kind: 31,
             object_drops: vec![edit::ObjectDrop { prefix: None,
@@ -23895,7 +24078,7 @@ mod tests {
         };
         let mut main = tr_core::UnifiedRandom::new(11);
         let mirror = main.clone();
-        let _ = break_drop_events(
+        let (drops, _) = break_drop_events(
             &kill,
             &object_world(),
             None,
@@ -23904,20 +24087,44 @@ mod tests {
             &mut main,
             &DropCtx::default(),
         );
+        assert_eq!(main, mirror, "the resolver consumes no draw (deferred)");
+        assert_eq!(
+            drops,
+            vec![(96, 1, 176.0, 320.0), (97, 0, 176.0, 320.0)],
+            "the gun event then the deferred stack marker"
+        );
+        // Replay the spawn loop order: gun draws -> Next(100,101) -> ball draws.
+        let mut items = Vec::new();
         let mut want = mirror;
-        let _ = want.next_range(100, 101);
-        assert_eq!(main, want, "one Next(100,101) — the dead-range draw kept");
+        for (id, count, px, py) in drops {
+            let count = if id == 97 && count == 0 {
+                main.next_range(100, 101) as u32
+            } else {
+                count
+            };
+            crate::world_sim::items::spawn_item_drop_centre(
+                &mut items,
+                &mut want,
+                id,
+                count,
+                Vec2::new(px, py),
+            );
+        }
+        assert_eq!(main, want, "gun draws -> Next(100,101) -> ball draws");
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[1].kind, 97);
+        assert_eq!(items[1].count, 100, "Next(100,101) stack kept");
     }
 
     #[test]
     fn s1_e_21c_kill_cue_maps_the_legacy_families() {
         // The five families the tile-break table can emit, pinned to the
         // port's asset + the case's volume scale (`LegacySoundPlayer.cs`).
-        assert_eq!(kill_cue((0, 1)), Some(("Dig_1", 1.0)));
+        // Cases 0/21 are fallback-only here: the live paths call
+        // `play_kill_cue`, which draws the C# variation (and the Dig pitch).
         assert_eq!(kill_cue((6, 1)), Some(("Grass", 1.0)));
         assert_eq!(kill_cue((13, 1)), Some(("Shatter", 1.0)));
         assert_eq!(kill_cue((18, 1)), Some(("Coins", 1.0)));
-        assert_eq!(kill_cue((21, 1)), Some(("Tink_1", 1.0)));
         // Item case: the per-style asset, the style-52 attenuation (:567-569).
         assert_eq!(kill_cue((2, 27)), Some(("Item_27", 1.0)));
         assert_eq!(kill_cue((2, 177)), Some(("Item_177", 1.0)));
@@ -23929,12 +24136,37 @@ mod tests {
         assert_eq!(kill_cue((4, 1)), Some(("NPC_Killed_1", 1.0)));
         // An unlisted family stays silent rather than guessing a cue.
         assert_eq!(kill_cue((99, 1)), None);
+        // C# case 0 (`LegacySoundPlayer.cs:440-452`) draws Next(3) + the
+        // Next(-10,11) pitch; case 21 (`:924-935`) draws one Next(3).
+        let mut audio = crate::audio::Audio::new(None);
+        audio.set_listener(crate::sound::Listener {
+            camera_center: (0.0, 0.0),
+            sound_volume: 1.0,
+            ambient_volume: 1.0,
+            quiet_ambient_sounds: false,
+            game_menu: false,
+            generating_or_loading: false,
+            server: false,
+        });
+        let mut rng = UnifiedRandom::new(7);
+        let mut want = rng.clone();
+        let dig = audio.play_kill_cue((0, 1), 0.0, 0.0, &mut rng);
+        let variation = want.next_range(0, 3);
+        let _ = want.next_range(-10, 11);
+        assert_eq!(dig, Some(["Dig_0", "Dig_1", "Dig_2"][variation as usize]));
+        assert_eq!(rng, want, "case 0 consumes Next(3) + the pitch Next(-10,11)");
+        let mut rng = UnifiedRandom::new(7);
+        let mut want = rng.clone();
+        let tink = audio.play_kill_cue((21, 1), 0.0, 0.0, &mut rng);
+        let variation = want.next_range(0, 3);
+        assert_eq!(tink, Some(["Tink_0", "Tink_1", "Tink_2"][variation as usize]));
+        assert_eq!(rng, want, "case 21 consumes one Next(3)");
     }
 
     #[test]
     fn s1_e_21c_a_break_plays_the_tile_cue_once() {
         // A plain dirt tile (kind 0? no — 1 = stone) breaks with the Tink
-        // cue (`WorldGen.cs:66500-66504`) and nothing per drop.
+        // cue (`WorldGen.cs:67137-67139`) and nothing per drop.
         let mut w = World::new("t".into(), 40, 40);
         for x in 0..40 {
             let i = w.index(x, 20);
@@ -23959,7 +24191,7 @@ mod tests {
     /// W4-c14 - the mining fail ticks play the `KillTile(fail: true)`
     /// entry's cue (`Player.cs:54483`/`:45692`/`:45758` → `WorldGen.cs:
     /// 64184-64187`): a sub-100 pick hit on stone queues ONE Tink (the
-    /// `kill_tile_sound` dirt/stone arm, `:66500-66504`), the break tick plays
+    /// `kill_tile_sound` dirt/stone arm, `:67137-67139`), the break tick plays
     /// its own cue exactly once (no double). c2705: only the
     /// `CheckTileBreakability` `num == 2` return (`:64170-64173`) is silent; a
     /// locked door's fail tick still plays the default case-0 Dig cue
@@ -24505,40 +24737,44 @@ mod tests {
 
     #[test]
     fn the_bow_pulls_ammo_from_the_ammo_slots_first() {
-        // `AmmoSlotOrder_Default` (`Player.cs:57141`): the ammo slots 54-57
-        // precede the grid — the bow fires the ammo-slot stack, not the
-        // grid's.
-        let mut app = shooter_app();
-        app.equip.ammo[0] = crate::item::ItemSlot {
-            kind: 40,
-            name: "Wooden Arrow",
-            count: 7,
-            prefix: 0,
-        };
+        // `AmmoSlotOrder_Default` (`Player.cs:3178`, walked by `PickAmmo` at
+        // `:54415`): the ammo slots 54-57 precede the main grid — the Wooden
+        // Bow (39, useAmmo 40) fires the ammo-slot stack, not the grid's.
+        // Drive the real path (`ItemCheck_TryStartUse` → `ItemCheck_Shoot` →
+        // `PickAmmo`, `:43143`/`:47563-47565`): the press fires one Wooden
+        // Arrow projectile and drains only the ammo slot.
+        let mut app = shooter_rig(39, "Wooden Bow", &[(0, 40, 7)]);
         app.inventory[20] = crate::item::ItemSlot {
             kind: 40,
             name: "Wooden Arrow",
             count: 99,
             prefix: 0,
         };
-        let mut inv = app.inventory;
-        let mut equip = std::mem::take(&mut app.equip);
-        let pick = crate::ammo::pick(&inv, &equip, 40, None).unwrap();
-        assert_eq!(pick, crate::ammo::AmmoSource::Ammo(0));
-        crate::ammo::drain(pick, &mut inv, &mut equip);
-        app.inventory = inv;
-        app.equip = equip;
+        // The Wooden Bow is not autoReuse: arm the press edge
+        // (`controlUseItem && releaseUseItem`, `:43143`).
+        app.mine_released = true;
+        app.mine_prev_down = false;
+        let screen = app.screen_size().into();
+        update_editing(&mut app, ONE_TICK_SECS, screen);
+        let fired: Vec<_> = app
+            .projectiles
+            .slots()
+            .iter()
+            .filter(|p| p.active)
+            .collect();
+        assert_eq!(fired.len(), 1, "the bow fires one arrow on the press tick");
+        assert_eq!(fired[0].kind, 1, "the Wooden Arrow projectile");
         assert_eq!(app.equip.ammo[0].count, 6, "the ammo slot drained");
         assert_eq!(app.inventory[20].count, 99, "the grid untouched");
     }
 
     #[test]
     fn the_bow_without_ammo_refuses_the_use() {
-        // `ItemCheck_TryStartUse` → `HasAmmo` (`Player.cs:52021-52023`,
-        // `:52316-52319`, `:53431-53446`): no ammo anywhere → the use is
-        // refused, NO swing starts (S1-P-i15 fixed the old "dry swing"
-        // divergence — `canShoot = false` (`:53462-53466`) only declines a
-        // shot MID-swing, it never starts one).
+        // `ItemCheck_TryStartUse` → `HasAmmo` (`Player.cs:54095-54110`,
+        // called at `:52977-52980`; `ItemCheck_TryStartUse` `:52681`): no
+        // ammo anywhere → the use is refused, NO swing starts (S1-P-i15 fixed
+        // the old "dry swing" divergence — `canShoot = false` (`:47600`,
+        // `:47642-47645`) only declines a shot MID-swing, it never starts one).
         let mut app = shooter_app();
         let before = app.inventory[app.selected].count;
         // The cursor sits 80 px right of the screen centre (within the
@@ -24558,22 +24794,21 @@ mod tests {
 
     #[test]
     fn the_bow_with_arrows_fires_and_drains() {
-        // `ItemCheck_Shoot` (`Player.cs:47056+`): the projectile = the ammo's
+        // `ItemCheck_Shoot` (`Player.cs:47550`): the projectile = the ammo's
         // `Item.shoot` (the Wooden Arrow's 1), the damage = the weapon's
         // + the ammo's through the class multiplier, the speed = the
         // weapon's + the ammo's `shootSpeed`.
         // The crank: the held Cobalt Repeater (435) fires again when the swing
-        // ends. `ApplyItemAnimation` (`Player.cs:4451-4484`) gives
+        // ends. `ApplyItemAnimation` (`Player.cs:4451-4486`) gives
         // `useAnimation` 23 (prefixed instance) + the autoReuse style-5
         // `num` bump = 24 ticks; `ItemCheck_AutoReuseLogic`
-        // (`:53540-53562`) forces `releaseUseItem` every tick and zeroes the
-        // animation at 1, so the held autoReuse weapon restarts the swing and
-        // the second arrow fires at tick 24 in C#. The port's `attack_cd`
-        // start lock is `swing_max` ticks and the rig decays it per tick like
-        // `hold_cd` (the real loop's `attackCD--`, `:24888-24891`): the
-        // second arrow then lands one frame later (tick 25), still two arrows
-        // in the 41-tick hold. The old raw `update_editing` loop never
-        // decayed `attack_cd` and pinned one arrow in 41 ticks.
+        // (`:53540-53566`) forces `releaseUseItem` every tick and zeroes the
+        // animation at 1, so the held autoReuse weapon restarts the swing in
+        // the same tick (`:43143`) and the second arrow fires at frame 24 in
+        // C# (period `useAnimation` = 23 ticks). The port's `attack_cd` start
+        // lock is `swing_max - 1` tick for an autoReuse item and the rig
+        // decays it per tick like `hold_cd` (the real loop's `attackCD--`,
+        // `:24888-24891`), so the second arrow lands on the same frame 24.
         let mut app = shooter_app();
         app.equip.ammo[0] = crate::item::ItemSlot {
             kind: 40,
@@ -24587,9 +24822,27 @@ mod tests {
         app.mouse_pos = Vec2::new(sw * 0.5 + 80.0, sh * 0.5);
         let screen = Vec2::new(sw, sh);
         let mut log = Vec::new();
+        let mut shot_frames = Vec::new();
         // 41 held frames: the press tick plus 40 more — ticks the second fire.
-        hold_cd(&mut app, screen, 41, &mut log);
+        for frame in 1..=41 {
+            app.attack_cd = (app.attack_cd - ONE_TICK_SECS).max(0.0);
+            let before = shots(&app);
+            step(&mut app, screen, &mut log);
+            if shots(&app) > before {
+                shot_frames.push(frame);
+            }
+        }
+        assert_eq!(
+            shot_frames,
+            vec![1, 24],
+            "the autoReuse restart lands on frame 24 (C# itemAnimation==1 -> 0 same tick)"
+        );
         assert_eq!(log.len(), 2, "the held autoReuse repeater fires twice in 41 ticks");
+        assert_eq!(
+            shot_ticks(&log),
+            vec![23, 23],
+            "post-decrement itemAnimation 23 on both shots"
+        );
         let fired: Vec<_> = app
             .projectiles
             .slots()
@@ -24822,14 +25075,14 @@ mod tests {
         app.reuse_delay = 0.0;
     }
 
-    /// S1-P-i17 — the post-PickAmmo bow conversions (`Player.cs:47157-
-    /// 47168`): the Molten Fury burns ONLY the wooden arrow, the Marrow
+    /// S1-P-i17 — the post-PickAmmo bow conversions (`Player.cs:47652-
+    /// 47663`): the Molten Fury burns ONLY the wooden arrow, the Marrow
     /// and the Ice Bow convert EVERY ammo unconditionally.
     #[test]
     fn s1_p_i17_the_bow_conversions_fire_after_the_pick() {
         // The Molten Fury (120) + the Wooden Arrow (40) → the FlameArrow 2.
-        // Gate fix: the Molten Fury is `autoReuse: false` (`Item.cs:120` sets
-        // none) — the shot needs the press edge (`Player.cs:42733`).
+        // Gate fix: the Molten Fury is `autoReuse: false` (`Item.cs:2585-2601`
+        // sets none) — the shot needs the press edge (`Player.cs:43143`).
         let mut app = shooter_rig(120, "Molten Fury", &[(0, 40, 99)]);
         app.mine_released = true;
         app.mine_prev_down = false;
@@ -24847,9 +25100,11 @@ mod tests {
         let mut log = Vec::new();
         hold(&mut app, screen, 30, &mut log);
         let fired: Vec<_> = app.projectiles.slots().iter().filter(|p| p.active).collect();
+        assert!(!fired.is_empty(), "the Fury fired");
+        assert_eq!(log.len(), 1, "one shot for the Flaming Arrow");
         assert!(fired.iter().all(|p| p.kind == 2), "the Flaming Arrow's own 2");
         // The Marrow (682) + the Wooden Arrow → the Bone Arrow 117
-        // (UNCONDITIONAL — `:47161-47164` has no projToShoot gate).
+        // (UNCONDITIONAL — `:47656-47659` has no projToShoot gate).
         let mut app = shooter_rig(682, "Marrow", &[(0, 40, 99)]);
         let mut log = Vec::new();
         hold(&mut app, screen, 30, &mut log);
@@ -24866,7 +25121,7 @@ mod tests {
     }
 
     /// S1-P-i17 — the Daedalus Stormbow's arrow-type volley branch
-    /// (`Player.cs:47424-47437`): the heavy arrows (91/4/5/41) roll to
+    /// (`Player.cs:47925-47965`): the heavy arrows (91/4/5/41) roll to
     /// DROP one (2-3 per volley), every other kind rolls to ADD one
     /// (3-4). ONE ammo drains per volley (the pick runs once). The count
     /// roll is seed-dependent, so the witness observes SEVERAL volleys
@@ -24936,7 +25191,7 @@ mod tests {
         );
     }
 
-    /// S1-P-i17 — the Blood Rain Bow (`Player.cs:47466-47499`): 1-3
+    /// S1-P-i17 — the Blood Rain Bow (`Player.cs:47967-48001`): 1-3
     /// arrows per volley (`Next(1,3)` + the 1/3 bonus), all the 819
     /// Blood Arrow, raining from above.
     #[test]
@@ -24964,7 +25219,7 @@ mod tests {
         }
         assert!(
             app.projectiles.slots().iter().filter(|p| p.active).all(|p| p.kind == 819),
-            "the bow's unconditional 819 (`Player.cs:53507-53510`)"
+            "the bow's unconditional 819 (`Player.cs:54171-54174`)"
         );
         assert_eq!(
             app.equip.ammo[0].count as usize,
@@ -24979,7 +25234,7 @@ mod tests {
         // 12` fires 3 shots per swing at the animation ticks 11/7/3 — the first
         // is "just started" (`ItemAnimationJustStarted`) and consumes, the
         // other two save, so ONE ammo drains per swing. The port's per-shot
-        // `ApplyItemTime` re-arm (`Player.cs:47184-47193`) is what makes the
+        // `ApplyItemTime` re-arm (`Player.cs:47680-47691`) is what makes the
         // other two shots happen at all.
         let mut app = shooter_rig(434, "Clockwork Assault Rifle", &[(0, 97, 99)]);
         let screen = app.screen_size().into();
@@ -25011,7 +25266,7 @@ mod tests {
     fn test_DW_4_1_the_fairy_queen_fires_five_shots_and_drains_one() {
         // `Player.cs:43922-43925`: `if (type == 4953 && itemAnimation <
         // itemAnimationMax - useTime * 5) flag = false` — useAnimation 30, the
-        // style-5 `num` bump (`:4466-4469`) makes `itemAnimationMax` 31 and
+        // style-5 `num` bump (`:4454-4456`, applied `:4483`) makes `itemAnimationMax` 31 and
         // useTime is 2, so the gate allows itemAnimation >= 31 - 10 = 21: the
         // volley lands at 30/28/26/24/22 (FIVE shots per swing).
         // `PickAmmo`'s save (`Player.cs:54302`): `itemAnimation >
@@ -25020,16 +25275,20 @@ mod tests {
         let mut app = shooter_rig(4953, "Fairy Queen Ranged Item", &[(0, 40, 99)]);
         let screen = app.screen_size().into();
         let mut log = Vec::new();
-        hold(&mut app, screen, 34, &mut log);
+        // Real per-tick `attackCD--`: the held autoReuse item restarts on the
+        // tick `itemAnimation == 1` (`Player.cs:53549-53557`), so a 34-tick
+        // hold carries the first swing (ticks 0-8) and the restart's shots at
+        // itemAnimation 30/28 (ticks 30/32).
+        hold_cd(&mut app, screen, 34, &mut log);
         assert_eq!(
             shot_ticks(&log),
-            vec![30, 28, 26, 24, 22],
-            "5 shots inside the useTime*5 window (itemAnimationMax 31 - 10 = 21)"
+            vec![30, 28, 26, 24, 22, 30, 28],
+            "5 shots in the first swing + 2 in the autoReuse restart (itemAnimationMax 31 - 10 = 21)"
         );
         assert_eq!(app.equip.ammo[0].count, 99 - 1, "one ammo drained");
-        // The four saved shots sit at 30/28/26/24 (> 22), the drained one at 22.
+        // The six saved shots sit at 30/28/26/24/30/28 (> 22), the drained one at 22.
         let inside: Vec<_> = shot_ticks(&log).into_iter().filter(|&t| t > 22).collect();
-        assert_eq!(inside, vec![30, 28, 26, 24], "the free shots");
+        assert_eq!(inside, vec![30, 28, 26, 24, 30, 28], "the free shots");
         // `PickAmmo` (`Player.cs:54167-54170`): for the Fairy Queen's item
         // 4953 the wooden-arrow default (`projToShoot == 1`) is converted to
         // the 932 prism BEFORE the launch arm, so ALL FIVE shots are 932 (and
@@ -25042,7 +25301,7 @@ mod tests {
             .iter()
             .filter(|p| p.active)
             .collect();
-        assert_eq!(fired.len(), 5, "five arrows per swing");
+        assert_eq!(fired.len(), 7, "five arrows in the first swing + two in the autoReuse restart");
         assert!(
             fired.iter().all(|p| p.kind == 932),
             "4953 + Wooden Arrow converts projToShoot 1 -> 932 in PickAmmo (:54167-54170)"
@@ -25054,8 +25313,8 @@ mod tests {
         );
         assert_eq!(
             fired.iter().filter(|p| p.damage == 55).count(),
-            4,
-            "the other four keep the fused 50 + 5 damage"
+            6,
+            "the other six keep the fused 50 + 5 damage"
         );
     }
 
@@ -25068,19 +25327,20 @@ mod tests {
         let mut app = shooter_rig(4953, "Fairy Queen Ranged Item", &[(0, 40, 99)]);
         let screen = app.screen_size().into();
         let mut log = Vec::new();
-        hold(&mut app, screen, 34, &mut log);
+        hold_cd(&mut app, screen, 34, &mut log);
         // The 4953 arm has no `Main.rand` (`Player.cs:54302`), so the four
-        // window shots save with certainty and the 22 shot drains.
-        assert_eq!(log.len(), 5, "the volley's shot count");
-        assert_eq!(log.iter().filter(|&&(t, _)| t > 22).count(), 4);
+        // window shots save with certainty and the 22 shot drains. The 34-tick
+        // hold also carries the autoReuse restart's two saved shots (30/28).
+        assert_eq!(log.len(), 7, "the volley's shot count across the restart");
+        assert_eq!(log.iter().filter(|&&(t, _)| t > 22).count(), 6);
         assert_eq!(log.iter().filter(|&&(t, _)| t <= 22).count(), 1);
         assert_eq!(99 - app.equip.ammo[0].count, 1);
     }
 
-    /// S1-C-4 — `Player.GetWeaponDamage` (`:53427`) truncates the weapon's own
+    /// S1-C-4 — `Player.GetWeaponDamage` (`:54085-54093`) truncates the weapon's own
     /// part `(int)(damage * multiplier + 5E-06f)` BEFORE the ammo fuse adds its
-    /// separately-truncated `(int)(num * multiplier)` (`:53552-53555`), and the
-    /// multiplier is the ranged dispatch (`:53396-53398`): a bullet weapon with
+    /// separately-truncated `(int)(num * multiplier)` (`:54217-54220`), and the
+    /// multiplier is the ranged dispatch (`:54058-54073`): a bullet weapon with
     /// a fractional `rangedDamage` shows both truncations in the fused shot.
     #[test]
     fn s1_c_4_the_weapon_part_truncates_before_the_ammo_fuse() {
@@ -25111,7 +25371,7 @@ mod tests {
 
     #[test]
     fn test_DW_4_2_the_gun_prog_four_fire_their_fixed_projectile_and_drain_nothing() {
-        // `ItemID.cs:1327` + `Player.cs:47071-47078` / `:48986-49018`: the four
+        // `ItemID.cs:1120` + `Player.cs:47571-47576` / `:49588-49620`: the four
         // endgame shooters require their ammo, spend no roll draws on the drain
         // (`dontConsume` seeds the chain true — their own rollers still spend
         // theirs), fire a FIXED gun projectile and carry the weapon's own RAW
@@ -25175,7 +25435,7 @@ mod tests {
 
     #[test]
     fn test_DW_4_2_the_gun_prog_four_stay_dry_without_ammo() {
-        // `HasAmmo` (`Player.cs:53431-53446`, `:52316-52319`) refuses the use
+        // `HasAmmo` (`Player.cs:54095-54110`, `:52979`) refuses the use
         // start without ammo — the gunProj reset never runs (S1-P-i15: the
         // old "the swing plays dry" wording pinned the pre-HasAmmo shape).
         // No shot, no drain, no panic either way.
@@ -25196,11 +25456,11 @@ mod tests {
 
     /// S1-P-i13 retry — the two `gunProj` BOWS take the bow launch geometry.
     /// `ItemCheck_Shoot` runs the shared `RotatedRelativePoint(MountedCenter)`
-    /// anchor (`Player.cs:47196`) + the `ChangeDir` aim-dot flip
-    /// (`:47202-47224`) + the aim normalized from the ANCHOR (`:47277-47307`)
+    /// anchor (`Player.cs:47693`) + the `ChangeDir` aim-dot flip
+    /// (`:47707-47722`) + the aim normalized from the ANCHOR (`:47775-47805`)
     /// for EVERY shooter before the per-item arms; the Phantasm 3540's arm
-    /// fires the fixed 630 at that anchor with `num4/num5` (`:48996-48999`),
-    /// the DD2 Phoenix Bow 3854's the fixed 705 (`:49014-49017`). The
+    /// fires the fixed 630 at that anchor with `num4/num5` (`:49598-49601`),
+    /// the DD2 Phoenix Bow 3854's the fixed 705 (`:49616-49619`). The
     /// pre-i13 wire spawned them at the invented `center + dir*10` with no
     /// facing flip (the i01 census U24/U25) — the retry routes them through
     /// `bow_launch::fire`'s generic single tail instead. For the rig's
@@ -25210,12 +25470,12 @@ mod tests {
     /// flips toward the cursor.
     #[test]
     fn s1_p_i13_the_gun_prog_bows_fire_from_the_rotated_anchor_with_the_facing_flip() {
-        for (kind, name, bolt) in [
-            (3540u16, "Phantasm", 630u16),
-            (3854, "DD2 Phoenix Bow", 705),
+        for (kind, name, bolt, expected) in [
+            (3540u16, "Phantasm", 630u16, 3usize),
+            (3854, "DD2 Phoenix Bow", 705, 2),
         ] {
             // Cursor LEFT of the player: the aim dot is negative, so
-            // `ChangeDir(-1)` (`Player.cs:47216-47223`). −40 px keeps the
+            // `ChangeDir(-1)` (`Player.cs:47714-47722`). −40 px keeps the
             // cursor tile inside the rig's 6-tile reach gate (the player
             // centre sits 50 px right of the camera).
             let mut app = shooter_rig(kind, name, &[(0, 40, 99)]);
@@ -25224,19 +25484,26 @@ mod tests {
             app.mouse_pos = Vec2::new(sw * 0.5 - 40.0, sh * 0.5);
             let screen = Vec2::new(sw, sh);
             let mut log = Vec::new();
-            hold(&mut app, screen, 30, &mut log);
+            // Real per-tick `attackCD--`: the held style-5 autoReuse bows
+            // restart on the `itemAnimation == 1` tick (`Player.cs:53549-53557`),
+            // period = useAnimation (Phantasm 12, DD2 Phoenix 18).
+            hold_cd(&mut app, screen, 30, &mut log);
             let fired: Vec<_> = app
                 .projectiles
                 .slots()
                 .iter()
                 .filter(|p| p.active)
                 .collect();
-            assert_eq!(fired.len(), 1, "{name}: one fixed bolt per swing");
+            assert_eq!(
+                fired.len(),
+                expected,
+                "{name}: the style-5 autoReuse cadence over a 30-tick hold"
+            );
             assert_eq!(fired[0].kind, bolt, "{name}: the fixed gun projectile");
             assert_eq!(
                 app.player.as_ref().unwrap().facing,
                 -1,
-                "{name}: the launch flips the facing toward the cursor (`:47214-47224`)"
+                "{name}: the launch flips the facing toward the cursor (`:47712-47722`)"
             );
             // The anchor: `RotatedRelativePoint(MountedCenter)` folds to the
             // body centre for the rig's player — the invented +10 px offset
@@ -25254,7 +25521,7 @@ mod tests {
             assert!(fired[0].vel.x < 0.0, "{name}: the aim flies left");
             assert!(
                 (fired[0].vel.length() - 20.0).abs() < 1e-3,
-                "{name}: the gunProj reset's raw shootSpeed (`:47077-47082`)"
+                "{name}: the gunProj reset's raw shootSpeed (`:47571-47576`)"
             );
             assert_eq!(
                 app.equip.ammo[0].count, 99,
@@ -25266,16 +25533,18 @@ mod tests {
     #[test]
     fn s1_p_i15_the_endless_quiver_fires_without_draining() {
         // `Player.cs:54342`: `if (!flag && item.consumable)` — the Endless
-        // Quiver 3103 (`consumable: false`, `Item.cs:28700-28711`, `ammo:
+        // Quiver 3103 (`consumable: false`, `Item.cs:24193-24202`, `ammo:
         // Arrow`) is picked and fired but its stack never moves. The wire's
         // old `if !drained { return; }` refused the shot outright (S1-P-i15
         // fixed it): the shot must SPAWN and the stack must stay 1.
         let mut app = shooter_rig(435, "Cobalt Repeater", &[(0, 3103, 1)]);
         let screen = app.screen_size().into();
         let mut log = Vec::new();
-        hold(&mut app, screen, 26, &mut log);
-        assert_eq!(log.len(), 1, "the Endless Quiver fired");
-        assert_eq!(shots(&app), 1, "the wooden arrow spawned (proj 1)");
+        // Real per-tick `attackCD--`: the Cobalt Repeater's autoReuse restart
+        // (period useAnimation 23, `Player.cs:53549-53557`) fires twice in 26 ticks.
+        hold_cd(&mut app, screen, 26, &mut log);
+        assert_eq!(log.len(), 2, "the Endless Quiver fired twice in 26 ticks");
+        assert_eq!(shots(&app), 2, "two wooden arrows spawned (proj 1)");
         assert_eq!(
             app.equip.ammo[0].count, 1,
             "`item.consumable` false — the stack never drains"
@@ -25295,8 +25564,8 @@ mod tests {
 
     #[test]
     fn s1_p_i15_has_ammo_refuses_the_use_start_without_a_stack() {
-        // `Player.HasAmmo` (`Player.cs:53431-53446`) inside
-        // `ItemCheck_CheckCanUse_Inner` (`:52316-52319`): no matching stack
+        // `Player.HasAmmo` (`Player.cs:54095-54110`) inside
+        // `ItemCheck_CheckCanUse_Inner` (`:52979`): no matching stack
         // anywhere → the use is refused, no swing arms. A grid-only wrong
         // ammo kind (bullets for a bow) is the same refusal as an empty
         // inventory — the scan is over ALL three arrays.
@@ -25322,8 +25591,11 @@ mod tests {
         };
         repress(&mut app);
         let mut log = Vec::new();
-        hold(&mut app, screen, 26, &mut log);
-        assert_eq!(log.len(), 1, "with ammo the use starts and fires");
+        // Real per-tick `attackCD--`: the held autoReuse repeater restarts at
+        // the `itemAnimation == 1` tick, so 26 ticks fire two arrows.
+        hold_cd(&mut app, screen, 26, &mut log);
+        assert_eq!(log.len(), 2, "with ammo the autoReuse use starts and fires twice");
+        assert_eq!(app.equip.ammo[0].count, 3, "two arrows drained");
     }
 
     #[test]
@@ -26358,8 +26630,9 @@ mod tests {
         }
         w.compute_column_surface();
         let mut app = mining_app(w, 30, 260);
-        // The target 13 tiles left of the player: outside the base 5-tile
-        // reach (DefaultTileRangeX 5), inside the doubled 18 (5×2 + 8, Simple cap 20).
+        // The target 13 tiles RIGHT of the player (player x = 17, target
+        // x = 30): outside the base 5-tile reach (DefaultTileRangeX 5),
+        // inside the far range 18 (5×2 + 8, Simple cap 20).
         app.player.as_mut().unwrap().x = 17.0 * TILE_PX;
         mine_frames(&mut app, 40);
         assert_eq!(
@@ -26440,12 +26713,50 @@ mod tests {
         // Orb stage (frameX 0): 3 dusts of type 1|14, one Next(2) each —
         // the stream diverges from the plain mirror.
         let mut app2 = pick_world_at(31, 30, 260);
+        let before2 = app2
+            .rngs
+            .stream(crate::app::RngKey::UpdatePlayers)
+            .clone();
         orb_hammer_fail_dust(&mut app2, 30, 260, 31);
         let active2: Vec<_> = app2.dust.slots().iter().filter(|d| d.active).collect();
         assert_eq!(active2.len(), 3);
+        let orb_types: Vec<i32> = active2.iter().map(|d| d.dust_type).collect();
         for d in &active2 {
             assert!(d.dust_type == 1 || d.dust_type == 14, "orb stage types");
         }
+        drop(active2);
+        let after2 = app2
+            .rngs
+            .stream(crate::app::RngKey::UpdatePlayers)
+            .clone();
+        assert_ne!(after2, before2, "the orb stage draws");
+        // The mirror: per dust the stage Next(2) THEN the plain NewDust —
+        // exactly three Next(2) draws (`WorldGen.cs:69712-69715`).
+        let mut mirror2 = before2;
+        let mut mirror_pool2 = tr_core::particles::DustPool::new();
+        let ctx2 = app2.spawn_ctx();
+        for ty in orb_types {
+            assert_eq!(
+                mirror2.next_max(2) != 0,
+                ty == 1,
+                "the Next(2) picks the dust type"
+            );
+            mirror_pool2.new_dust(
+                &mut mirror2,
+                &ctx2,
+                &app2.world,
+                glam::Vec2::new(30.0 * 16.0, 260.0 * 16.0),
+                16,
+                16,
+                ty,
+                0.0,
+                0.0,
+                0,
+                tr_core::particles::Color::default(),
+                1.0,
+            );
+        }
+        assert_eq!(after2, mirror2, "exactly one Next(2) per orb dust");
         // The altar pair is g86's lane: zero dust, zero draws.
         let mut app3 = pick_world_at(26, 30, 260);
         let m3 = app3.rngs.stream(crate::app::RngKey::UpdatePlayers).clone();
@@ -26677,7 +26988,7 @@ mod tests {
     }
 
     /// S1-P-i29 — the pick damage accumulates in the `HitTile` book and the
-    /// tile breaks at 100 (`Player.PickTile` `Player.cs:53769`). The Iron
+    /// tile breaks at 100 (`Player.PickTile` `Player.cs:54424-54437`). The Iron
     /// Pickaxe (pick 40) on stone (kind 1, plain power): 40 + 40 + 40 = 120,
     /// so the third hit breaks it. The first two hits leave the tile standing
     /// with the damage in the book.
@@ -26697,7 +27008,7 @@ mod tests {
         assert_eq!(hit_damage(&app, 30, 260), 80, "two hits accumulate to 80");
         mine_frames(&mut app, 13);
         assert!(!app.world.tile(30, 260).unwrap().active(), "the third hit breaks stone");
-        // The break clears the hit slot (`ClearMiningCacheAt`, `:53773`).
+        // The break clears the hit slot (`ClearMiningCacheAt`, `Player.cs:54441`).
         assert_eq!(hit_damage(&app, 30, 260), 0, "the break clears the book");
         // The stone item dropped (`break_tile`'s per-cell drop).
         assert!(app.items.iter().any(|it| it.kind == 3), "the stone item dropped");
@@ -26705,7 +27016,7 @@ mod tests {
 
     /// S1-P-i29 — the mining cadence is `itemTime = (int)(useTime * pickSpeed)`
     /// (`Player.cs:46254`), NOT the old time-per-tile hardness. A faster
-    /// pickSpeed (the Mining buff 104, `:10136`, −0.25) shortens the interval;
+    /// pickSpeed (the Mining buff 104, `:10209-10212`, −0.25) shortens the interval;
     /// the damage per hit is unchanged (the pick power, not the speed).
     #[test]
     fn s1_p_i29_the_mining_cadence_reads_use_time_and_pick_speed() {
@@ -26741,7 +27052,7 @@ mod tests {
     }
 
     /// S1-P-i29 — the reach is the C# rectangle (`TileReachCheckSettings.
-    /// GetTileRegion`, `TileReachCheckSettings.cs:45-54`), not a circle: the
+    /// GetTileRegion`, `DataStructures/TileReachCheckSettings.cs:53-62`), not a circle: the
     /// X reach is `tileRangeX + tileBoost` (clamped 20), the Y reach
     /// `tileRangeY + tileBoost`. A target straight up beyond the Y reach is
     /// refused even though a circle of the X radius would reach it.
@@ -26784,16 +27095,16 @@ mod tests {
     }
 
     /// S1-P-i29 — the `tileBoost` widens the reach (`IsTargetTileInItemRange`,
-    /// `Player.cs:46313-46316`). The Chlorophyte Pickaxe (1230, tileBoost 1)
+    /// `Player.cs:46790`). The Chlorophyte Pickaxe (1230, tileBoost 1)
     /// reaches one tile farther than the Iron Pickaxe (tileBoost 0).
     #[test]
     fn s1_p_i29_the_tile_boost_widens_the_reach() {
         // Gate V3: `tile_in_reach_rect` is the C# `GetTileRegion` rectangle
-        // (`TileReachCheckSettings.cs:45-54`): HX = ceil((X+width)/16)−1+reach.
+        // (`DataStructures/TileReachCheckSettings.cs:53-62`): HX = ceil((X+width)/16)−1+reach.
         // The player at x=33 tiles (width 20px) spans columns 33..34, so the
         // Iron Pickaxe's X reach 5 reaches column 39 (34+5); tileBoost 1
         // widens it to 40. Probe column 40: refused at tileBoost 0, reached
-        // at tileBoost 1 (`IsTargetTileInItemRange`, `Player.cs:46313-46316`).
+        // at tileBoost 1 (`IsTargetTileInItemRange`, `Player.cs:46790`).
         let mut w = World::new("boost".into(), 64, 800);
         let i = w.index(40, 260);
         w.tiles[i] = Tile { kind: 1, ..Default::default() };
@@ -26818,7 +27129,7 @@ mod tests {
     }
 
     /// S1-P-i29 — the grass conversion (`DoesPickTargetTransformOnKill`,
-    /// `Player.cs:54047-54054` + `KillTile(fail: true)` `WorldGen.cs:64344-
+    /// `Player.cs:54762-54772` + `KillTile(fail: true)` `WorldGen.cs:64344-
     /// 64364`): the fail branch of `KillTile` converts a grass tile (kind 2)
     /// to dirt (kind 0) on EVERY non-breaking pick hit (`PickTile` calls
     /// `KillTile(fail: true)` for any total < 100, `Player.cs:54481-54489`).
@@ -26928,10 +27239,11 @@ mod tests {
     }
 
     /// S1-P-i29 — the `pickSpeed` floor (`Player.cs:26156-26159`): the buff
-    /// discounts cannot push pickSpeed below 0.3. The Mining buff (−0.25)
-    /// plus the Ancient Chisel (−0.25) plus Well Fed buff 26 (−0.05, the
-    /// `:12006-12021` row; −0.15 is buff 207 at `:12052`) sums to −0.55,
-    /// but pickSpeed clamps at 0.3.
+    /// discounts cannot push pickSpeed below 0.3. The Mining buff 104
+    /// (−0.25, `:10209-10212`) plus Well Fed buff 26 (−0.05, the
+    /// `:12006-12021` row; −0.15 is buff 207 at `:12052`) sum to −0.30;
+    /// the fixture adds a manual +0.5 chisel-style bonus, so 1 − 0.8 = 0.2
+    /// clamps to 0.3 at `Player.cs:26156-26159`.
     #[test]
     fn s1_p_i29_the_pick_speed_floor_is_0_3() {
         let mut app = pick_world_at(1, 30, 260);

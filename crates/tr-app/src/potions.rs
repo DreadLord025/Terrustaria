@@ -443,12 +443,11 @@ pub fn potion_use_blocked(p: &Player, def: &ItemDef) -> bool {
 /// clear runs BEFORE the drink, so the drink's `UndoSlowMagicUse` gate
 /// (`:52606`) sees `slowMagicUse == false` — the mid-swing timer shrink
 /// never fires on the flower path (the C# order, witnessed).
-/// `block_quick_mana` is a PORT-ONLY guard: C# `CheckMana` takes two
-/// args (`Player.cs:53237`) and both source sites (`ItemCheck_ActuallyPayMana`
-/// `:53311`, the Last Prism interval pay `Projectile.cs:67651`) ride the
-/// flower lane; a true caller keeps the plain V2 empty arm with NO drink.
-pub fn check_mana_with_flower(app: &mut App, amount: i32, pay: bool, block_quick_mana: bool) -> bool {
-    check_mana_with_flower_on(app, amount, pay, block_quick_mana, crate::app::RngKey::UpdatePlayers)
+/// (`Player.cs:53237-53278`, two args like the source; the flower lane is
+/// unconditional — `if (true) { QuickMana(); }` `:53251-53254`, no
+/// `blockQuickMana` gate exists in C#).
+pub fn check_mana_with_flower(app: &mut App, amount: i32, pay: bool) -> bool {
+    check_mana_with_flower_on(app, amount, pay, crate::app::RngKey::UpdatePlayers)
 }
 
 /// W4-f49 — [`check_mana_with_flower`] with an explicit named-stream key for
@@ -459,7 +458,6 @@ pub fn check_mana_with_flower_on(
     app: &mut App,
     amount: i32,
     pay: bool,
-    block_quick_mana: bool,
     key: crate::app::RngKey,
 ) -> bool {
     let (num, flower) = {
@@ -476,7 +474,7 @@ pub fn check_mana_with_flower_on(
         }
         (num, p.mana_flower)
     };
-    if flower && !block_quick_mana {
+    if flower {
         quick_mana_on(app, key); // `:53251-53254` — the drink's own gates decide
         let Some(p) = app.player.as_mut() else {
             return false;
@@ -492,7 +490,7 @@ pub fn check_mana_with_flower_on(
         p.slow_magic_use = true; // `DoRunOutOfManaEffect` `:53280-53283`
         return true;
     }
-    // No flower (or blocked): the plain lane's V2 empty arm (`:53271-53276`).
+    // No flower: the plain lane's V2 empty arm (`:53271-53276`).
     let Some(p) = app.player.as_mut() else {
         return false;
     };
@@ -3573,7 +3571,7 @@ mod tests {
         let mut app2 = drink_app();
         app2.player.as_mut().unwrap().mana = 5;
         app2.player.as_mut().unwrap().mana_cost = 0.5;
-        assert!(check_mana_with_flower(&mut app2, 40, true, false));
+        assert!(check_mana_with_flower(&mut app2, 40, true));
         let p = app2.player.as_ref().unwrap();
         assert_eq!(p.mana, 0, "the V2 empty arm drains to 0");
         assert!(p.slow_magic_use, "DoRunOutOfManaEffect armed");
@@ -3906,7 +3904,7 @@ mod tests {
             p.mana_flower = true;
             p.mana = 0; // short of the 9-mana pay
         }
-        assert!(check_mana_with_flower(&mut app, 9, true, false));
+        assert!(check_mana_with_flower(&mut app, 9, true));
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.mana, 11, "50 restored capped at 20, then 9 paid");
         assert!(!p.slow_magic_use, "the drink covered the cost — no slow cast");
@@ -3927,23 +3925,20 @@ mod tests {
             p.mana_flower = true;
             p.mana = 3; // short of 9, and nothing to drink
         }
-        assert!(check_mana_with_flower(&mut app, 9, true, false));
+        assert!(check_mana_with_flower(&mut app, 9, true));
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.mana, 0, "the V2 empty arm drains the bar");
         assert!(p.slow_magic_use, "DoRunOutOfManaEffect armed");
         assert!(p.buffs.find_buff_index(MANA_SICKNESS).is_none(), "no drink, no 94");
     }
 
-    /// `block_quick_mana = true` is a PORT-ONLY guard (C# 1.4.6.2
-    /// `CheckMana(int amount, bool pay = false)` has two args, `:53237`, and
-    /// the flower lane's `if (true)` is unconditional, `:53249-53254`; no
-    /// `blockQuickMana` exists in the source): the flower lane is skipped
-    /// entirely — the plain V2 empty arm runs with NO drink even though the
-    /// flower is armed and a potion sits in the inventory. Kept as a legacy
-    /// guard while the cross-file callers pass it (editing.rs, projectiles.rs
-    /// both pass false).
+    /// The flower lane is UNCONDITIONAL (C# 1.4.6.2 `CheckMana(int amount,
+    /// bool pay = false)` has two args, `:53237`, and the flower lane's
+    /// `if (true)` is unconditional, `:53249-53254`; no `blockQuickMana`
+    /// exists in the source): with the Mana Flower armed and a potion in the
+    /// inventory a short bar ALWAYS drinks it.
     #[test]
-    fn w4_f49_block_quick_mana_skips_the_flower_drink() {
+    fn w4_f49_the_flower_lane_always_drinks_when_mana_flower_is_armed() {
         let mut app = drink_app();
         app.inventory[0] = slot(110, 3);
         app.selected = 0;
@@ -3952,11 +3947,11 @@ mod tests {
             p.mana_flower = true;
             p.mana = 0;
         }
-        assert!(check_mana_with_flower(&mut app, 9, true, true));
+        assert!(check_mana_with_flower(&mut app, 9, true));
         let p = app.player.as_ref().unwrap();
-        assert_eq!(p.mana, 0);
-        assert!(p.slow_magic_use);
-        assert_eq!(app.inventory[0].count, 3, "the blocked lane drinks nothing");
+        assert_eq!(p.mana, 11, "50 capped at 20, then the 9-mana pay");
+        assert!(!p.slow_magic_use, "the drink covered the cost");
+        assert_eq!(app.inventory[0].count, 2, "the flower lane drinks");
     }
 
     /// The enough-mana arm (`:53240-53247`) returns BEFORE the flower gate:
@@ -3973,7 +3968,7 @@ mod tests {
             p.mana = 20;
             p.slow_magic_use = true; // stale — the entry clear drops it
         }
-        assert!(check_mana_with_flower(&mut app, 9, true, false));
+        assert!(check_mana_with_flower(&mut app, 9, true));
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.mana, 11, "20 − 9, no drink");
         assert!(!p.slow_magic_use, "the entry clear (:53239)");
@@ -4000,7 +3995,7 @@ mod tests {
             p.mana = 0;
             p.slow_magic_use = true; // stale — cleared at the entry
         }
-        assert!(check_mana_with_flower(&mut app, 9, true, false));
+        assert!(check_mana_with_flower(&mut app, 9, true));
         // The entry clear dropped the flag before the drink, so
         // UndoSlowMagicUse's gate (`:52606`) refused — the timers are intact.
         assert!((app.swing - 0.5).abs() < 1e-6, "no 1/2.5 shrink");
@@ -4186,7 +4181,6 @@ mod tests {
             &mut app,
             9,
             true,
-            false,
             crate::app::RngKey::UpdateProjectiles,
         ));
         // healLife 0 → no HealEffect text; the use-sound pitch roll rides
@@ -4330,7 +4324,6 @@ mod tests {
             &mut app,
             SOUL_DRAIN_MANA,
             true,
-            false,
             crate::app::RngKey::UpdateProjectiles,
         ));
         let p = app.player.as_ref().unwrap();

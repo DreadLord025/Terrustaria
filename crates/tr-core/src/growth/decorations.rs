@@ -35,8 +35,7 @@ fn nactive(t: &crate::tile::Tile) -> bool {
 }
 
 /// `WorldGen.TileFrame(i, j, resetFrame: true)` on ONE cell — `GrowWeb`'s
-/// framing tail (`WorldGen.cs:74940`) and the centre cell of
-/// [`square_tile_frame_runtime`]. Unlike `SquareTileFrame` this frames the
+/// framing tail (`WorldGen.cs:74940`). Unlike `SquareTileFrame` this frames the
 /// centre cell only and never runs `Framing.WallFrame`; the body is the
 /// `reframe_area_inner` active/non-important path for a single centre: the
 /// five-tile edge guard (`:82839`), the inactive clear (`:82847-82852`), the
@@ -343,7 +342,7 @@ pub fn check_cat_tail(
     }
 }
 
-/// `WorldGen.GrowCatTail` (`WorldGen.cs:58974-59082`): one growth step of a
+/// `WorldGen.GrowCatTail` (`WorldGen.cs:59569-59680`): one growth step of a
 /// water-column cattail — the bottom cell's `frameX` advances 0 → 18 →
 /// `18 * Next(2, 5)` and then the tip chain (90 → 108/126..162) which spawns
 /// the next 519 cell above with the matching paired frame, so the stalk gains
@@ -357,11 +356,11 @@ pub fn grow_cat_tail(
 ) {
     let max_y = world.height as i32 - 50;
     let mut num = j;
-    // `:58980-58983`: up through the liquid.
+    // `:59575-59579`: up through the liquid.
     while num > 50 && cell(world, x, num).is_some_and(|t| t.liquid > 0) {
         num -= 1;
     }
-    // `:58985-58989`: down to the ground.
+    // `:59582-59584`: down to the ground.
     let mut i = num + 1;
     while i < max_y
         && !cell(world, x, i).is_some_and(|t| {
@@ -373,7 +372,7 @@ pub fn grow_cat_tail(
         i += 1;
     }
     num = i - 1;
-    // `:58990-58994`: back down to the stalk's own bottom cell.
+    // `:59586-59590`: back down to the stalk's own bottom cell.
     while cell(world, x, num).is_some_and(|t| t.active() && t.kind == 519) {
         num -= 1;
     }
@@ -381,7 +380,7 @@ pub fn grow_cat_tail(
     if !cell(world, x, num).is_some_and(|t| t.active() && t.kind == 519) {
         return;
     }
-    // `:58996-59004`: a full tip (frameX 90) with a cuttable tile above it
+    // `:59595-59602`: a full tip (frameX 90) with a cuttable tile above it
     // clears that tile first.
     if cell(world, x, num).is_some_and(|t| t.frame_x == 90)
         && cell(world, x, num - 1).is_some_and(|t| t.active() && crate::tileobject::tile_cut(t.kind))
@@ -403,7 +402,7 @@ pub fn grow_cat_tail(
     let paint = cell(world, x, num).map(|t| t.paint()).unwrap_or(0);
     let glow = cell(world, x, num).is_some_and(|t| t.fullbright_block());
     let echo = world.invisible_block(x, num);
-    // `:59023-59029`/`:59043-59049`/`:59056-59062`/`:59069-59075`: the new
+    // `:59625`/`:59645`/`:59658`/`:59671`: the new
     // cell above inherits the base cell's paint + Echo/Glow coating
     // (`Tile.CopyPaintAndCoating`, `Tile.cs:867-872`) and drops any stale
     // half-brick/slope left in the emptied cell.
@@ -425,13 +424,13 @@ pub fn grow_cat_tail(
         world.set_invisible_block(x, num - 1, echo);
     };
     if frame_x == 0 {
-        // `:59006-59012`: the first segment.
+        // `:59607-59615`: the first segment.
         if let Some(t) = world.tile_mut(x, num) {
             t.frame_x = 18;
         }
         square_tile_frame_runtime(world, x, num, true, rng);
     } else if frame_x == 18 {
-        // `:59013-59030`: the stalk grows its paired tip cell above.
+        // `:59616-59631`: the stalk grows its paired tip cell above.
         let len = 18 * rng.next_range(2, 5) as i16;
         if let Some(t) = world.tile_mut(x, num) {
             t.frame_x = len;
@@ -439,7 +438,7 @@ pub fn grow_cat_tail(
         place_above(world, 90);
         square_tile_frame_runtime(world, x, num, true, rng);
     } else if frame_x == 90 {
-        // `:59031-59078`: the tip arms — the submerged arm takes the 108 tip,
+        // `:59632-59674`: the tip arms — the submerged arm takes the 108 tip,
         // the dry arm dies at `Next(3)` or takes a 126/144/162 tip with its
         // 180/198/216 partner.
         if cell(world, x, num - 1).is_some_and(|t| t.liquid == 0) {
@@ -475,6 +474,80 @@ pub fn grow_cat_tail(
     // `:59675`: the final reframe of the cell pair, `resetFrame: false`,
     // still dispatching the 519 `CheckCatTail` (`:86480-86481`).
     square_tile_frame_runtime(world, x, num - 1, false, rng);
+}
+
+/// [`square_tile_frame_runtime`] with the dispatch's `TileKill` record handed
+/// to the caller's growth-kill sink — the same ordered 3×3 walk (per-cell
+/// `TileFrame` dispatch through `tile_frame_at_reset` on the caller's `genRand`,
+/// then the non-important cosmetic pass), except the C# `CheckUnderwaterPlant`
+/// kills (`WorldGen.cs:59174`/`:59179`, `:86483-86485`) are not discarded. Used
+/// by the `PlaceTile(549)` runtime path (c28195/c28196).
+fn square_tile_frame_runtime_sink(
+    world: &mut World,
+    cx: i32,
+    cy: i32,
+    reset: bool,
+    rng: &mut UnifiedRandom,
+    kills: &mut Option<&mut dyn crate::growth::GrowthSink>,
+) {
+    // `SquareTileFrame(i, j)` (`:81695-81705`) walks x-outer, y-inner.
+    const SQUARE_FRAME_ORDER: [(i32, i32); 9] = [
+        (-1, -1),
+        (-1, 0),
+        (-1, 1),
+        (0, -1),
+        (0, 0),
+        (0, 1),
+        (1, -1),
+        (1, 0),
+        (1, 1),
+    ];
+    let mut destroy_object = false;
+    let mut kill = crate::edit::TileKill::default();
+    for (dx, dy) in SQUARE_FRAME_ORDER {
+        let (x, y) = (cx + dx, cy + dy);
+        crate::edit::tile_frame_at_reset(
+            world,
+            x,
+            y,
+            reset && dx == 0 && dy == 0,
+            &mut destroy_object,
+            &mut kill,
+            rng,
+        );
+        if x <= 5 || y <= 5 || x >= world.width - 5 || y >= world.height - 5 {
+            continue;
+        }
+        let Some(t) = cell(world, x, y) else { continue };
+        if !t.active() {
+            continue;
+        }
+        let important = crate::tileobject::frame_important(t.kind)
+            || world
+                .frame_important
+                .get(t.kind as usize)
+                .copied()
+                .unwrap_or(false);
+        if important {
+            continue;
+        }
+        let idx = world.index(x, y);
+        let variant = if reset && dx == 0 && dy == 0 {
+            let rolled = rng.next_range(0, 3) as usize;
+            world.set_frame_number(idx, rolled as u8);
+            rolled
+        } else {
+            world.frame_number(idx) as usize
+        };
+        if let Some((fx, fy)) = crate::framing::frame_of_variant(world, x, y, variant) {
+            let t = &mut world.tiles[idx];
+            t.frame_x = fx;
+            t.frame_y = fy;
+        }
+    }
+    if let Some(sink) = kills.as_mut() {
+        sink.kill(world, rng, kill);
+    }
 }
 
 /// `WorldGen.PlaceUnderwaterPlant` (`WorldGen.cs:59113-59131`) at its
@@ -527,41 +600,23 @@ fn place_underwater_plant_runtime_sink(
         }
     }
     world.set_invisible_block(x, y, echo);
-    crate::framing::reframe_tiles_area(world, x, y, 1, true);
-    // `SquareTileFrame(x, y)` (`WorldGen.cs:81694-81705`) walks the 3x3 in
-    // column-major order and each 549 hits the frame-important dispatch
-    // (`TileFrameImportant` case 549, `:86483-86485`) -> `CheckUnderwaterPlant`
-    // (`:59170-59219`): the new centre cell first (`Next(7,13)*18` when stacked)
-    // and the existing stalk below it (`Next(1,8)*18` when a 549 stands above),
-    // all on the caller's `genRand` (`rng`). `reframe_tiles_area` is cosmetic
-    // and skips frame-important tiles, so the dispatch runs here.
-    const SQUARE_FRAME_ORDER: [(i32, i32); 9] = [
-        (-1, -1),
-        (-1, 0),
-        (-1, 1),
-        (0, -1),
-        (0, 0),
-        (0, 1),
-        (1, -1),
-        (1, 0),
-        (1, 1),
-    ];
-    for (dx, dy) in SQUARE_FRAME_ORDER {
-        let (cx, cy) = (x + dx, y + dy);
-        if cell(world, cx, cy).is_some_and(|t| t.active() && t.kind == 549) {
-            // C# `CheckUnderwaterPlant` runs its `KillTile(x, y)` inline
-            // (`:59174`/`:59179`); the record rides the caller's growth-kill
-            // sink instead of being discarded (c28163).
-            for kill in crate::vine_checks::check_underwater_plant_record(world, 549, cx, cy, rng) {
-                if let Some(sink) = kills.as_mut() {
-                    sink.kill(world, rng, kill);
-                }
-            }
-        }
-    }
+    // `PlaceUnderwaterPlant` ends with `SquareTileFrame(x, y)` (`:59129`) and
+    // the `PlaceTile(549)` call site (`:60246`) then falls through to the
+    // common active tail's second `SquareTileFrame(i, j)` (`:60852-60858`).
+    // Each `SquareTileFrame` (`:81694-81705`) walks the full 3×3 and dispatches
+    // EVERY frame-important cell (`TileFrameImportant` `:82862-82868`/`:86473+`:
+    // 549 `CheckUnderwaterPlant` `:86483-86485` -> `:59170-59219` re-rolling
+    // the centre `Next(7,13)*18` / stalk `Next(1,8)*18`, 519 `CheckCatTail`,
+    // 227 `CheckDye`, ...) on the caller's `genRand` (`rng`); the two passes
+    // are C# `SquareTileFrame` x2 (c28195/c28196). The manual 549-only loop +
+    // cosmetic-only `reframe_tiles_area` skipped the other important
+    // neighbours. The `CheckUnderwaterPlant` kills (`:59174`/`:59179`) ride
+    // the caller's growth-kill sink (c28163).
+    square_tile_frame_runtime_sink(world, x, y, true, rng, &mut kills);
+    square_tile_frame_runtime_sink(world, x, y, true, rng, &mut kills);
 }
 
-/// `WorldGen.GrowCheckSeaweed` (`WorldGen.cs:59512-59570`): the seaweed (549)
+/// `WorldGen.GrowCheckSeaweed` (`WorldGen.cs:59512-59567`): the seaweed (549)
 /// on sand. Out of water (`liquid < 200` on the cell or the one above) a stand
 /// dies at `genRand.Next(2)`; in water the arm stands down on an occupied or
 /// over-dense neighbourhood (the 9×13 box's 30-cap) and otherwise places the
@@ -578,7 +633,7 @@ pub fn grow_check_seaweed(
     if (here.kind == 549 && here.liquid < 200)
         || cell(world, x, y - 1).is_some_and(|t| t.liquid < 200)
     {
-        // `:58925-58933`: the dry-out kill — the cascade's framing dispatch
+        // `:59519-59529`: the dry-out kill — the cascade's framing dispatch
         // (incl. the neighbouring seaweed tips' re-rolls) rides the SAME
         // active genRand stream (W4-g83 contract §2). C# `KillTile(x, y)`
         // drops with `noItem = false` (`:59523`): the record goes to the
@@ -592,7 +647,7 @@ pub fn grow_check_seaweed(
         }
         return;
     }
-    // `:58937`: `if (y-1.active || y-2.active || genRand.Next(1) != 0 ||
+    // `:59532`: `if (y-1.active || y-2.active || genRand.Next(1) != 0 ||
     // y-2.liquid != 255 || y-3.liquid != 255) return;` — the `||` short-circuit
     // means `Next(1)` is NOT drawn when a cell above is occupied (C2-12).
     let blocked = cell(world, x, y - 1).is_some_and(|t| t.active())
@@ -604,7 +659,7 @@ pub fn grow_check_seaweed(
     {
         return;
     }
-    // `:58941-58954`: the 9×13 density box's 30-cap.
+    // `:59536-59553`: the 9×13 density box's 30-cap.
     let mut count = 0;
     for i in (x - 4)..=(x + 4) {
         for j in y..=(y + 12) {
@@ -616,15 +671,15 @@ pub fn grow_check_seaweed(
             }
         }
     }
-    // `:58955-58961`: the depth to the sea floor.
+    // `:59554-59557`: the depth to the sea floor.
     let max_y = world.height as i32 - 50;
     let mut k = y;
     while k < max_y && !crate::edit::solid_tile(world, x, k) {
         k += 1;
     }
-    // `:58962-58968`: the `17 - Next(20)` window and the write.
+    // `:59558-59565`: the `17 - Next(20)` window and the write.
     if k - y < 17 - rng.next_max(20) {
-        // `PlaceTile(x, y - 1, 549, mute: true)` (`:58964`) → the 549 arm
+        // `PlaceTile(x, y - 1, 549, mute: true)` (`:59560`) → the 549 arm
         // (`:60246`) → `PlaceUnderwaterPlant`, NOT a bare field poke: the
         // gate + the `Clear(Tile|TilePaint|Slope)` of the seat the prior
         // version skipped (leaving stale frames/paint/slope on the empty cell).
@@ -632,10 +687,10 @@ pub fn grow_check_seaweed(
     }
 }
 
-/// `WorldGen.GrowWeb` (`WorldGen.cs:74088-74122`): the dungeon web (51) — one
+/// `WorldGen.GrowWeb` (`WorldGen.cs:74909-74946`): the dungeon web (51) — one
 /// `Next(10)` per pick, then a `Next(2, 4)` radius whose box must touch a
 /// solid, or on the `notTheBees` + `forTheWorthy` + no-anniversary seed
-/// combination any non-62 dungeon wall (`:74109-74113`); an inactive cell
+/// combination any non-62 dungeon wall (`:74930-74933`); an inactive cell
 /// becomes a web and reframes.
 pub(super) fn grow_web(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
     if rng.next_max(10) != 0 {
@@ -652,7 +707,7 @@ pub(super) fn grow_web(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRando
                 flag = true;
                 break 'outer;
             }
-            // `:74109-74113`: the bees+worthy box test accepts any cell whose
+            // `:74930-74933`: the bees+worthy box test accepts any cell whose
             // wall is not the dungeon's 62 (no solid neighbour required).
             if bee_worthy && world.tile(k, l).is_some_and(|t| t.wall != 62) {
                 flag = true;
@@ -692,13 +747,14 @@ pub(super) fn grow_web(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRando
     }
 }
 
-/// The kinds a dye plant may grow over or under (`WorldGen.PlantDye` and
-/// `PlaceDye`'s free-side list, `WorldGen.cs:71300-71301`/`:53997-53998`): the
+/// The kinds a dye plant may grow over or under (`WorldGen.plantDye`
+/// free-above gates `:72066`/`:72150` and `PlaceDye`'s free-side list
+/// `:54539`/`:54550`): the
 /// grass 3, the web 51, the flower vines 697/703, the lily 61, the jungle
 /// flower 73, the flower 74 and the mushroom 184.
 const DYE_FREE_SIDES: [u16; 8] = [3, 51, 697, 703, 61, 73, 74, 184];
 
-/// `WorldGen.PlaceDye` (`WorldGen.cs:53988-54065`): the dye plant (227) write
+/// `WorldGen.PlaceDye` (`WorldGen.cs:54530-54606`): the dye plant (227) write
 /// with its `frameX = 34 * style` layout. The seat rules are per style: 7
 /// hangs below a solid with a free cell below; 6 sits on the mushroom grass
 /// 80 between two free cells; 5 needs a full water cell over the solid; 8-11
@@ -732,17 +788,17 @@ pub fn place_dye(world: &mut World, x: i32, y: i32, style: i32) -> bool {
             }
         } else if crate::edit::solid_tile(world, x, y + 1) && !above.active() {
             match style {
-                // `:54038-54044`: the water style needs full, non-lava/honey/
+                // `:54565-54570`: the water style needs full, non-lava/honey/
                 // shimmer liquid in the plant's own cell.
                 5 => {
                     flag = here.liquid == 255
                         && here.liquid_kind() == crate::tile::LiquidKind::Water;
                 }
-                // `:54045-54047`: the exotic styles take any dry floor.
+                // `:54571-54576`: the exotic styles take any dry floor.
                 8 | 9 | 10 | 11 => flag = true,
                 _ => {
                     if here.liquid != 0 {
-                        // `:54050`: the liquid break.
+                        // `:54578-54581`: the liquid break.
                     } else if style == 3 || style == 4 {
                         if here.wall == 0 {
                             flag = true;
@@ -757,7 +813,7 @@ pub fn place_dye(world: &mut World, x: i32, y: i32, style: i32) -> bool {
     if !flag {
         return false;
     }
-    // `:54056-54064`: the write — active, no half brick/slope, `frameY` 0 and
+    // `:54597-54605`: the write — active, no half brick/slope, `frameY` 0 and
     // the style column `34 * style`.
     if let Some(t) = world.tile_mut(x, y) {
         t.kind = 227;
@@ -813,8 +869,8 @@ fn place_dye_tile(
     placed
 }
 
-/// `WorldGen.TryGrowingAbigailsFlower` (`WorldGen.cs:73049-73073`): the
-/// tombstone arm of `UpdateWorld` (`:72063-72067`). One `Main.rand.Next(30)`
+/// `WorldGen.TryGrowingAbigailsFlower` (`WorldGen.cs:73869-73894`): the
+/// tombstone arm of `UpdateWorld` (`:72868-72871`). One `Main.rand.Next(30)`
 /// gates it, then one or two spots are drawn in the 20x20 box around the grave
 /// (`Math.Max(10, i - 10) .. Math.Min(maxTilesX - 10, i + 10)`, the same shape
 /// on `j`) and the first one with valid Abigail ground, no flower within
@@ -849,15 +905,17 @@ pub(super) fn try_growing_abigails_flower(world: &mut World, i: i32, j: i32, rng
         let ny = rng.next_range(lo_y, hi_y);
         if has_valid_ground_for_abigails_flower_below_spot(world, nx, ny)
             && no_nearby_abigails_flower(world, nx, ny)
-            && crate::edit::place_tile(world, nx, ny, 624)
+            && crate::edit::place_tile_with_entities(world, nx, ny, 624, true, rng)
         {
-            // `PlaceTile` clears the cell first, so the fresh flower carries
-            // frame 0/0 (`WorldGen.cs:59488-59493`'s write for the 624/700
-            // placement arm); nothing else frames a 1x1 flower.
-            if let Some(t) = world.tile_mut(nx, ny) {
-                t.frame_x = 0;
-                t.frame_y = 0;
-            }
+            // `PlaceTile(624, mute: true)` (`:73884`) writes the flower through
+            // the 624/700 arm (`:60080-60091`, active + frame 0/0) and then
+            // runs the common active tail `SquareTileFrame(i, j)`
+            // (`:60852-60858`, `:81694-81705`): the full 3×3 walk dispatching
+            // the centre 624 `Check1x1` (`:45675-45696`) and every
+            // frame-important ring neighbour's `Check*` on the caller's
+            // `genRand` (`rng`). The old `place_tile` legacy stream + radius-2
+            // cosmetic reframe was a 5×5 cosmetic-only pass (c28204).
+            square_tile_frame_runtime(world, nx, ny, true, rng);
             return true;
         }
     }
@@ -865,7 +923,7 @@ pub(super) fn try_growing_abigails_flower(world: &mut World, i: i32, j: i32, rng
 }
 
 /// `WorldGen.HasValidGroundForAbigailsFlowerBelowSpot`
-/// (`WorldGen.cs:73026-73046`): the spot is in-world with a 2-tile margin, the
+/// (`WorldGen.cs:73846-73867`): the spot is in-world with a 2-tile margin, the
 /// tile below is active, its type is the mushroom grass 70, the ash grass 633
 /// or a `Conversion.Grass` member, and that tile is solid allowing a bottom
 /// slope.
@@ -894,7 +952,7 @@ pub(crate) fn has_valid_ground_for_abigails_flower_below_spot(
     crate::edit::solid_tile_allow_bottom_slope(world, x, y + 1)
 }
 
-/// `WorldGen.NoNearbyAbigailsFlower` (`WorldGen.cs:73076-73095`): no active
+/// `WorldGen.NoNearbyAbigailsFlower` (`WorldGen.cs:73896-73914`): no active
 /// flower 624 in the `120`-tile box, clamped to the world's `10`-tile margin.
 fn no_nearby_abigails_flower(world: &World, i: i32, j: i32) -> bool {
     let lo_x = (i - 120).clamp(10, world.width - 11);
@@ -911,7 +969,7 @@ fn no_nearby_abigails_flower(world: &World, i: i32, j: i32) -> bool {
     true
 }
 
-/// `WorldGen.plantDye` (`WorldGen.cs:71286-71436`): the dye-plant (227) sprout
+/// `WorldGen.plantDye` (`WorldGen.cs:72054-72223`): the dye-plant (227) sprout
 /// on an `nactive` cell inside the 95-tile margins. Three passes — the surface
 /// band (`j < worldSurface`), the underground band
 /// (`worldSurface <= j < UnderworldLayer`) and the hanging style 7 below an
@@ -934,7 +992,7 @@ pub fn plant_dye(world: &mut World, i: i32, j: i32, exotic: bool, rng: &mut Unif
     let num = if exotic { 240 } else { 90 };
     let water_above_full = cell(world, i, j - 1).is_some_and(|t| t.liquid == 255)
         && cell(world, i, j - 2).is_some_and(|t| t.liquid == 255);
-    // `:71298`/`:71382`: the free-above gate shared by both bands — only the
+    // `:72066`/`:72150`: the free-above gate shared by both bands — only the
     // plant kinds C# frees (3/51/61/73/74/184); the
     // echo replicas 697/703 are NOT in this gate (they stay in
     // `DYE_FREE_SIDES`, which mirrors the separate `PlaceDye` list).
@@ -943,7 +1001,7 @@ pub fn plant_dye(world: &mut World, i: i32, j: i32, exotic: bool, rng: &mut Unif
             !t.active() || matches!(t.kind, 3 | 51 | 61 | 73 | 74 | 184)
         })
     };
-    // The band 1 arm (`:71298-71377`): `j < worldSurface || remixWorldGen`
+    // The band 1 arm (`:72066-72145`): `j < worldSurface || remixWorldGen`
     // — the remix bypass lets the surface arm run at any depth (W4-d105
     // doc-sweep: the remix half was missing; the gen-time twin
     // `worldgen::surface::plant_dye` carries it).
@@ -953,13 +1011,13 @@ pub fn plant_dye(world: &mut World, i: i32, j: i32, exotic: bool, rng: &mut Unif
             return;
         }
         if exotic {
-            // `:71324-71336`: the grass/moss/dirt arm behind the lava/honey
+            // `:72082-72094`: the grass/moss/dirt arm behind the lava/honey
             // veto.
             let mut ok = crate::tiledata::SET_GRASS.has(here.kind)
                 || crate::tiledata::SET_CONVERSION_MOSS.has(here.kind)
                 || here.kind == 0;
             if let Some(t) = cell(world, i, j - 1) {
-                // `:71318-71321`: the veto is `liquid > 0 && (lava() ||
+                // `:72086-72089`: the veto is `liquid > 0 && (lava() ||
                 // honey())` — water and shimmer pass (W4-d105 doc-sweep:
                 // the prior `!= Water` also vetoed shimmer).
                 if t.liquid > 0
@@ -976,21 +1034,21 @@ pub fn plant_dye(world: &mut World, i: i32, j: i32, exotic: bool, rng: &mut Unif
                 place_dye_tile(world, i, j - 1, style, rng);
             }
         } else if here.kind == 2 || here.kind == 109 {
-            // `:71339-71347`: the dirt/grass pair rolls 3 or 4.
+            // `:72095-72105`: the dirt/grass pair rolls 3 or 4.
             let style = if rng.next_max(4) == 0 { 4 } else { 3 };
             place_dye_tile(world, i, j - 1, style, rng);
         } else if here.kind == 60 {
-            // `:71348-71356`: the jungle grass rolls 2 or 4.
+            // `:72106-72116`: the jungle grass rolls 2 or 4.
             let style = if rng.next_max(2) == 0 { 2 } else { 4 };
             place_dye_tile(world, i, j - 1, style, rng);
         } else if here.kind == 53 && water_above_full {
-            // `:71357-71360`: the sand arm's water style.
+            // `:72117-72120`: the sand arm's water style.
             place_dye_tile(world, i, j - 1, 2, rng);
         } else if here.kind == 80
             && !cell(world, i - 1, j - 1).is_some_and(|t| t.active())
             && !cell(world, i + 1, j - 1).is_some_and(|t| t.active())
         {
-            // `:71361-71366`: the mushroom grass arm and its 11×21 evil box.
+            // `:72121-72144`: the mushroom grass arm and its 11×21 evil box.
             let mut ok = true;
             for m in (i - 5)..=(i + 5) {
                 for n in (j - 5)..=(j + 15) {
@@ -1004,7 +1062,7 @@ pub fn plant_dye(world: &mut World, i: i32, j: i32, exotic: bool, rng: &mut Unif
             }
         }
     }
-    // `:71378-71381`: the underground band's gate —
+    // `:72146-72149`: the underground band's gate —
     // `if (!(j >= worldSurface) && !remixWorldGen || j >= UnderworldLayer)
     // return;` i.e. the band runs only at/below the surface (or on remix)
     // and above the underworld layer. (W4-d105 doc-sweep: the remix half
@@ -1025,7 +1083,7 @@ pub fn plant_dye(world: &mut World, i: i32, j: i32, exotic: bool, rng: &mut Unif
                 place_dye_tile(world, i, j - 1, style, rng);
             }
         } else if here.kind == 60 {
-            // `:71394-71405`: the jungle arm's 2 / 0 / 1 cascade.
+            // `:72174-72188`: the jungle arm's 2 / 0 / 1 cascade.
             if rng.next_max(2) == 0 {
                 place_dye_tile(world, i, j - 1, 2, rng);
             } else if rng.next_max(2) == 0 {
@@ -1034,15 +1092,15 @@ pub fn plant_dye(world: &mut World, i: i32, j: i32, exotic: bool, rng: &mut Unif
                 place_dye_tile(world, i, j - 1, 1, rng);
             }
         } else if matches!(here.kind, 0 | 1 | 59) {
-            // `:71406-71414`: the dirt/stone/clay arm rolls 0 or 1.
+            // `:72189-72199`: the dirt/stone/clay arm rolls 0 or 1.
             let style = if rng.next_max(2) == 0 { 0 } else { 1 };
             place_dye_tile(world, i, j - 1, style, rng);
         } else if water_above_full {
-            // `:71415-71418`: the full-water style.
+            // `:72200-72203`: the full-water style.
             place_dye_tile(world, i, j - 1, 5, rng);
         }
     }
-    // `:71420-71436`: the hanging pass — only below an empty cell, refused by
+    // `:72205-72222`: the hanging pass — only below an empty cell, refused by
     // any 227 in the ±num box, writing style 7 under a kind-0 cell.
     if cell(world, i, j + 1).is_some_and(|t| t.active()) || exotic {
         return;
@@ -1059,7 +1117,7 @@ pub fn plant_dye(world: &mut World, i: i32, j: i32, exotic: bool, rng: &mut Unif
     }
 }
 
-/// The `plantDye` density scan (`WorldGen.cs:71310-71322`): any 227 in the
+/// The `plantDye` density scan (`WorldGen.cs:72068-72081`/`:72152-72165`): any 227 in the
 /// `±num` box counts — the exotic pass matches the `frameX >= 272` styles and
 /// the normal pass the `frameX < 272` ones.
 fn dye_density_blocked(world: &World, i: i32, j: i32, num: i32, exotic: bool) -> bool {
@@ -1101,7 +1159,7 @@ mod tests {
         // dirt/grass (2/477), 18 on sand (53), 54 on the corrupt/crimson/hallow
         // grounds (199/234/662), 72 on the evil grass (23/112) and 90 on the
         // mushroom grass (70). A valid run writes the row into every stalk
-        // cell's `frameY` (`:58891-58928`).
+        // cell's `frameY` (`:59494-59508`).
         for (soil, row) in [(2u16, 0i16), (53, 18), (199, 54), (234, 54), (23, 72), (70, 90)] {
             let mut w = world();
             w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
@@ -1118,7 +1176,7 @@ mod tests {
             w.tiles[i].liquid = 200;
             // a03-G9-3: a NON-zero sentinel frameY so the soil-2 → row-0 case
             // also proves the writeback loop ran (a default 0 already equals
-            // the expected row, and `:58891-58892` would early-return).
+            // the expected row, and `:59494-59495` would early-return).
             w.tiles[i].frame_y = 0x7FFF;
             let mut rng = UnifiedRandom::new(7);
             check_cat_tail(&mut w, 100, 201, &mut rng, None);
@@ -1132,7 +1190,7 @@ mod tests {
 
     #[test]
     fn the_cat_tail_grows_a_base_and_a_tip() {
-        // `GrowCatTail` (`:58974-59082`): the base cell walks 0 → 18 →
+        // `GrowCatTail` (`:59569-59680`): the base cell walks 0 → 18 →
         // `18 * Next(2, 5)` and spawns the paired 90 tip above, so the stalk
         // gains one cell per armed tip step; the base keeps a 36..=72 row (the
         // `CheckCatTail` frame agreement, `:58848-58863`).
@@ -1186,9 +1244,9 @@ mod tests {
 
     #[test]
     fn the_cat_tail_dies_out_of_water() {
-        // `CheckCatTail` (`:58841-58845`): the cell just above the ground with
+        // `CheckCatTail` (`:59444-59451`): the cell just above the ground with
         // `liquid < 127` rolls `Next(4)` and an invalid run is killed whole
-        // (`:58874-58890`) — a dry stalk never survives a long stream.
+        // (`:59471-59490`) — a dry stalk never survives a long stream.
         let mut w = world();
         put(&mut w, 100, 202, 2, 0); // dry dirt
         put(&mut w, 100, 201, 519, 0); // the stalk
@@ -1207,9 +1265,9 @@ mod tests {
 
     #[test]
     fn the_seaweed_grows_only_in_full_water() {
-        // `GrowCheckSeaweed` (`:58917-58973`): the cell must sit in water
+        // `GrowCheckSeaweed` (`:59512-59567`): the cell must sit in water
         // (`liquid >= 200`), the two cells above must be full water
-        // (`liquid == 255`, `:58938`), the `Next(1)` gate always passes and
+        // (`liquid == 255`, `:59532`), the `Next(1)` gate always passes and
         // the write needs the `17 - Next(20)` depth window.
         let mut w = world();
         w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
@@ -1254,7 +1312,7 @@ mod tests {
 
     #[test]
     fn the_seaweed_dies_out_of_water() {
-        // `:58925-58933`: a 549 with `liquid < 200` on itself or the cell above
+        // `:59519-59529`: a 549 with `liquid < 200` on itself or the cell above
         // rolls `Next(2)` and dies.
         let mut w = world();
         w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
@@ -1316,9 +1374,9 @@ mod tests {
 
     #[test]
     fn the_dye_plant_styles_follow_the_soil() {
-        // `plantDye` band 1 (`:71303-71366`): the dirt/grass pair rolls style
+        // `plantDye` band 1 (`:72066-72145`): the dirt/grass pair rolls style
         // 3 or 4 (`frameX` 102/136), the jungle grass style 2/4, the mushroom
-        // grass 6; `PlaceDye` (`:53988-54065`) writes `frameX = 34 * style`.
+        // grass 6; `PlaceDye` (`:54530-54606`) writes `frameX = 34 * style`.
         let mut w = world();
         w.world_surface = 250.0;
         put(&mut w, 100, 220, 2, 0);
@@ -1398,7 +1456,7 @@ mod tests {
             "the jungle arm takes 2 (68) and 4 (136), saw {jungle:?}"
         );
 
-        // The mushroom grass arm (`:71361-71366`) keys on tile type 80
+        // The mushroom grass arm (`:72121-72144`) keys on tile type 80
         // (cactus): the `PlaceTile` tail's SquareTileFrame dispatches
         // `CheckCactus` (`:54116-54158`), whose ground test needs the cactus
         // base to stand on conversion sand (53) — otherwise the soil dies and
@@ -1418,8 +1476,8 @@ mod tests {
 
     #[test]
     fn the_dye_plant_water_and_hanging_styles() {
-        // `:71415-71418`: the underground band's full-water style 5 (170) for a
-        // non-jungle soil over a solid, and `:71420-71436`: the hanging style 7
+        // `:72200-72203`: the underground band's full-water style 5 (170) for a
+        // non-jungle soil over a solid, and `:72205-72222`: the hanging style 7
         // (238) written into the empty cell BELOW a kind-0 cell.
         let mut w = world();
         w.world_surface = 100.0; // the cell sits in the underground band
@@ -1456,7 +1514,7 @@ mod tests {
 
     #[test]
     fn the_dye_plant_exotic_styles() {
-        // `:71324-71336`: the exotic arm takes `Next(8, 12)` (styles 8-11,
+        // `:72082-72094`: the exotic arm takes `Next(8, 12)` (styles 8-11,
         // `frameX` 272..374) on grass/moss/dirt, and the density scan keeps the
         // two families apart (`frameX >= 272` counts as exotic).
         let mut w = world();
@@ -1482,8 +1540,8 @@ mod tests {
         );
     }
 
-    /// W4-d105 doc-sweep: the remix bypass (`WorldGen.cs:71298` /
-    /// `:71378`) — on a remix world the surface arm runs at any depth and
+    /// W4-d105 doc-sweep: the remix bypass (`WorldGen.cs:72066` /
+    /// `:72146`) — on a remix world the surface arm runs at any depth and
     /// the underground gate no longer refuses the above-surface band. The
     /// gen-time twin (`worldgen::surface::plant_dye`) already carried both
     /// halves; the runtime growth twin was missing them.
@@ -1541,7 +1599,7 @@ mod tests {
     }
 
     /// W4-d105 doc-sweep: the exotic arm's liquid veto
-    /// (`WorldGen.cs:71318-71321`) is `lava() || honey()` only — shimmer
+    /// (`WorldGen.cs:72086-72089`) is `lava() || honey()` only — shimmer
     /// passes (the prior `!= Water` port also vetoed shimmer).
     #[test]
     fn w4_d105_the_exotic_veto_is_lava_and_honey_only() {
@@ -1589,7 +1647,7 @@ mod tests {
 
     #[test]
     fn the_dye_plants_arrive_through_the_dispatchers() {
-        // The heads (`:72219-72228` overground `Next(3000)`, `:73255-73262`
+        // The heads (`:73024-73031` overground `Next(3000)`, `:74075-74082`
         // underground `Next(2500)`) sit behind every `nactive` pick.
         let mut w = world();
         w.world_surface = 100.0;
@@ -1605,7 +1663,7 @@ mod tests {
         }
         assert!(seen, "the underground dye head plants a 227");
 
-        // The overground twin (`:72219-72228`, `Next(3000)`) on a surface
+        // The overground twin (`:73024-73031`, `Next(3000)`) on a surface
         // dirt cell.
         let mut w2 = world();
         w2.world_surface = 200.0;
@@ -1625,8 +1683,8 @@ mod tests {
 
     #[test]
     fn the_tombstone_grows_abigails_flower() {
-        // `WorldGen.TryGrowingAbigailsFlower` (`:73049-73073`) from the
-        // tombstone arm of `UpdateWorld` (`:72063-72067`): a 1/30 gate, then a
+        // `WorldGen.TryGrowingAbigailsFlower` (`:73869-73894`) from the
+        // tombstone arm of `UpdateWorld` (`:72868-72871`): a 1/30 gate, then a
         // spot in the 20x20 box around the grave whose ground is
         // mushroom/ash/conversion grass and which holds no flower within 120.
         let mut w = world();
@@ -1658,7 +1716,7 @@ mod tests {
             w.tile(fx, fy + 1).is_some_and(|t| t.kind == 2),
             "the flower's ground is grass"
         );
-        // Frame 0/0 (`WorldGen.cs:59488-59493`), not an autotile frame.
+        // Frame 0/0 (`WorldGen.cs:60080-60091`), not an autotile frame.
         let t = *w.tile(fx, fy).unwrap();
         assert_eq!((t.frame_x, t.frame_y), (0, 0), "the flower stays unframed");
         // One grave, one flower: the 120-tile box refuses a second.
@@ -1681,7 +1739,7 @@ mod tests {
 
     #[test]
     fn the_abigails_flower_ground_and_distance_rules() {
-        // `HasValidGroundForAbigailsFlowerBelowSpot` (`:73026-73046`): the
+        // `HasValidGroundForAbigailsFlowerBelowSpot` (`:73846-73867`): the
         // mushroom grass 70, the ash grass 633 and every `Conversion.Grass`
         // member pass; dirt, sand and air do not.
         let mut w = world();
@@ -1723,7 +1781,7 @@ mod tests {
         put(&mut w, 200, 151, 2, 0);
         assert!(!has_valid_ground_for_abigails_flower_below_spot(&w, 1, 150));
         assert!(!has_valid_ground_for_abigails_flower_below_spot(&w, 200, 1));
-        // `NoNearbyAbigailsFlower` (`:73076-73095`): the 120-tile box.
+        // `NoNearbyAbigailsFlower` (`:73896-73914`): the 120-tile box.
         put(&mut w, 300, 150, 624, 0);
         assert!(!no_nearby_abigails_flower(&w, 200, 150), "100 away is too close");
         assert!(no_nearby_abigails_flower(&w, 100, 150), "200 away is clear");
@@ -1748,7 +1806,7 @@ mod tests {
         );
     }
 
-    /// C2-12 (`WorldGen.cs:58937`): the growth gate's `||` short-circuit
+    /// C2-12 (`WorldGen.cs:59532`): the growth gate's `||` short-circuit
     /// means `Next(1)` is not drawn when a cell above is occupied.
     #[test]
     fn c2_12_a_blocked_seaweed_skips_the_roll() {

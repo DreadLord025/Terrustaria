@@ -2948,54 +2948,59 @@ impl App {
             C2s::ClientUuid(_) => {}
             // `case 73` - a conch/potion/shellphone teleport request
             // (`MessageBuffer.cs:3213-3232`): the host runs the matching
-            // `Player` method on the sender, which answers with a `65`. Kinds
-            // 0/1/2 (`TeleportationPotion`/`MagicConch`/`DemonConch`) need
-            // `Utils.CheckForGoodTeleportationSpot` / `TeleportHelpers`
-            // (unported: they are NOT collapsed to the shellphone spawn); 3 =
-            // `Shellphone_Spawn` (`Player.cs:56891-56908`) and 4 =
-            // `PlayerNoSpaceTeleport` (`:6004-6020`) are ported.
+            // `Player` method on the sender, which answers with a `65`.
+            // 0 = `TeleportationPotion` (`Player.cs:56992-57031`, style 2),
+            // 1 = `MagicConch` (`:56825-56889`, style 5), 2 = `DemonConch`
+            // (`:56910-56990`, style 7) — all three via
+            // `Utils.CheckForGoodTeleportationSpot` / `TeleportHelpers`;
+            // 3 = `Shellphone_Spawn` (`:56891-56908`, style 11) and
+            // 4 = `PlayerNoSpaceTeleport` (`:6004-6020`, style 11).
             C2s::RequestTeleport(q) => {
                 if id == 0 {
-                    // The host's own player: the disjoint player/world borrow.
+                    // The host's own player: the disjoint player/world/rng borrow.
                     let world = &self.world;
-                    let mut moved = false;
+                    let mut result: Option<(f32, f32, i32, bool)> = None;
                     if let Some(p) = self.player.as_mut() {
+                        let rng = self.rngs.global();
                         match q.kind {
+                            0 => result = Some(p.teleportation_potion(world, rng)),
+                            1 => result = Some(p.magic_conch(world)),
+                            2 => result = Some(p.demon_conch(world, rng)),
                             3 => {
                                 p.shellphone_spawn(world); // `:3226`
-                                moved = true;
+                                result = Some((p.x, p.y, 11, false));
                             }
                             4 => {
                                 p.player_no_space_teleport(world); // `:3229`
-                                moved = true;
+                                result = Some((p.x, p.y, 11, false));
                             }
-                            // 0/1/2: unported spot-scans (no shellphone fallback).
-                            0 | 1 | 2 => {}
                             _ => {}
                         }
                     }
-                    // `Player.cs:56903-56907`: the method's net tail pushes the
-                    // resulting `65` to the clients (a14-g04-4).
-                    if moved {
-                        if let Some(p) = self.player.as_ref() {
-                            server.broadcast(&S2c::TeleportEntity(net::TeleportEntity {
-                                entity: 0,
-                                x: p.x,
-                                y: p.y,
-                                style: 11,
-                                kind: 0,
-                                get_pos_from_player: false,
-                                extra_info: None,
-                            }));
-                        }
+                    // `Player.cs:56903-56907` / `:57014-57028`: the net tail
+                    // sends the kind-0 `65` with the method's position/style
+                    // (`number6` = 1 on the no-spot fallback arm).
+                    if let Some((x, y, style, get_pos)) = result {
+                        server.broadcast(&S2c::TeleportEntity(net::TeleportEntity {
+                            entity: 0,
+                            x,
+                            y,
+                            style: style as u8,
+                            kind: 0,
+                            get_pos_from_player: get_pos,
+                            extra_info: None,
+                        }));
                     }
                 } else {
-                    let dest = match q.kind {
+                    let dest: Option<(f32, f32, u8, bool)> = match q.kind {
                         // `:3226` `Shellphone_Spawn` (`Player.cs:56891-56908`):
                         // `Spawn_GetPositionAtWorldSpawn`, the invalid-area
                         // `Spawn_ForceClearArea` (`:56896-56899`), then
                         // `ToWorldCoordinates(8, 0) - (width/2, height)`.
-                        3 => Some(peer_shellphone_target(self)),
+                        3 => {
+                            let t = peer_shellphone_target(self);
+                            Some((t.0, t.1, 11, false))
+                        }
                         // `:3229` `PlayerNoSpaceTeleport` (`Player.cs:6004-6020`):
                         // the closest open spot scan (`:6007-6014`), else the
                         // `Shellphone_Spawn` fallback (`:6018`).
@@ -3012,34 +3017,58 @@ impl App {
                                 &self.world,
                                 &mut proxy,
                             ) {
-                                Some(pos) => Some(pos),
-                                None => Some(peer_shellphone_target(self)),
+                                Some(pos) => Some((pos.0, pos.1, 11, false)),
+                                None => {
+                                    let t = peer_shellphone_target(self);
+                                    Some((t.0, t.1, 11, false))
+                                }
                             }
                         }
-                        // `:3216-3223` TeleportationPotion/MagicConch/DemonConch:
-                        // spot-scans unported (must not silently become the
-                        // shellphone spawn).
-                        0 | 1 | 2 => None,
+                        // `:3216-3223` TeleportationPotion (`:56992-57031`),
+                        // MagicConch (`:56825-56889`), DemonConch
+                        // (`:56910-56990`): run the method on a proxy seeded
+                        // from the remote snapshot (position/velocity/gravDir)
+                        // and take the position/style it returns for the `65`.
+                        0 | 1 | 2 => {
+                            let (px, py, vx, vy, grav) = self
+                                .remote_players
+                                .get(&id)
+                                .map(|p| (p.x, p.y, p.vx, p.vy, p.grav_dir))
+                                .unwrap_or((0.0, 0.0, 0.0, 0.0, 1.0));
+                            let mut proxy = player::Player::spawn(&self.world);
+                            proxy.x = px;
+                            proxy.y = py;
+                            proxy.vx = vx;
+                            proxy.vy = vy;
+                            proxy.grav_dir = grav;
+                            let rng = self.rngs.global();
+                            let (nx, ny, style, get_pos) = match q.kind {
+                                0 => proxy.teleportation_potion(&self.world, rng),
+                                1 => proxy.magic_conch(&self.world),
+                                _ => proxy.demon_conch(&self.world, rng),
+                            };
+                            Some((nx, ny, style as u8, get_pos))
+                        }
                         _ => None,
                     };
-                    if let Some(dest) = dest {
+                    if let Some((dx, dy, style, get_pos)) = dest {
                         if let Some(p) = self.remote_players.get_mut(&id) {
-                            p.x = dest.0;
-                            p.y = dest.1;
+                            p.x = dx;
+                            p.y = dy;
                             p.off_x = 0.0;
                             p.off_y = 0.0;
                         }
-                        // `Player.cs:56903-56907` / `:6010-6014`:
+                        // `Player.cs:56903-56907` / `:57014-57028`:
                         // `CheckSection` at the destination, then a kind-0 `65`
                         // to every client, the sender included.
-                        self.host_check_section_at(server, id, dest.0, dest.1);
+                        self.host_check_section_at(server, id, dx, dy);
                         server.broadcast(&S2c::TeleportEntity(net::TeleportEntity {
                             entity: id as i16,
-                            x: dest.0,
-                            y: dest.1,
-                            style: 11,
+                            x: dx,
+                            y: dy,
+                            style,
                             kind: 0,
-                            get_pos_from_player: false,
+                            get_pos_from_player: get_pos,
                             extra_info: None,
                         }));
                     }
@@ -3082,7 +3111,7 @@ impl App {
                 ); // `:3264`
             }
             // `case 79` — a client placed a multi-tile object
-            // (`MessageBuffer.cs:3192-3215`): the spam count (`:3203`) is
+            // (`MessageBuffer.cs:3284-3307`): the spam count (`:3203`) is
             // dormant (`Netplay.SpamCheck` defaults false, `Netplay.cs:867` —
             // the `-secure` flag is unported, the g48 `17` arm precedent);
             // the `InWorld(x, y, 10)` + section-sent gate (`:3204`) refuses,
@@ -3137,7 +3166,7 @@ impl App {
                 server.broadcast_except(&S2c::PlaceObject(p), id);
             }
             // `case 48` — a single-tile liquid change
-            // (`MessageBuffer.cs:2407-2446`): the host spam window
+            // (`MessageBuffer.cs:2482-2521`): the host spam window
             // (`:2413-2427`, ┬▒10 tiles around the sender's centre) is
             // dormant (`Netplay.SpamCheck` defaults false, `Netplay.cs:867`);
             // the liquid byte + type apply (`:2434-2435`), the host re-frames
@@ -3186,7 +3215,7 @@ impl App {
                 }
             }
             // `case 52` — a chest/door unlock or lock
-            // (`MessageBuffer.cs:2531-2564`): kind 1 `Chest.Unlock`
+            // (`MessageBuffer.cs:2613-2646`): kind 1 `Chest.Unlock`
             // (`:2538`), 2 `WorldGen.UnlockDoor` (`:2547`), 3 `Chest.Lock`
             // (`:2556`); each relays as `52` + a 2├Ч2 `SendTileSquare`
             // (`:2541-2542`/`:2550-2551`/`:2559-2560`). Any other kind is a
@@ -4970,7 +4999,7 @@ impl App {
         );
         server.broadcast(&S2c::WorldInfo(Box::new(self.world_info_synced())));
         // `Main.ReportInvasionProgress(0, 1, 3, 1)` (`:283`) — the host's own
-        // progress bar state (`Main.cs:47687-47694`).
+        // progress bar state (`Main.cs:49022-49029`).
         self.invasion_progress = 0;
         self.invasion_progress_max = 1;
         self.invasion_progress_icon = 3;
@@ -11281,7 +11310,7 @@ impl App {
                 self.world_key = None;
             }
             // `15 Unknown15` is the reader's ignore group
-            // (`MessageBuffer.cs:4483-4490`): accepted, nothing to do.
+            // (`MessageBuffer.cs:4643-4650`): accepted, nothing to do.
             S2c::Unknown15 => {}
             // `case 81` — a peer's heal number (S1-I-1 wave I,
             // `MessageBuffer.cs:3227-3233`): the floats truncate to the
@@ -11497,14 +11526,14 @@ impl App {
             }
             // `case 78` — the invasion/moon/DD2 progress bar
             // (`MessageBuffer.cs:3278-3283`): `Main.ReportInvasionProgress`
-            // (`Main.cs:47687-47694`) stores the four fields and arms the
+            // (`Main.cs:49022-49029`) stores the four fields and arms the
             // 160-tick display window.
             S2c::InvasionProgress(p) => {
-                self.invasion_progress = p.progress; // `:47689`
-                self.invasion_progress_max = p.progress_max; // `:47690`
-                self.invasion_progress_icon = p.icon as i32; // `:47691`
-                self.invasion_progress_wave = p.wave as i32; // `:47692`
-                self.invasion_progress_display_left = 160; // `:47693`
+                self.invasion_progress = p.progress; // `:49024`
+                self.invasion_progress_max = p.progress_max; // `:49025`
+                self.invasion_progress_icon = p.icon as i32; // `:49026`
+                self.invasion_progress_wave = p.wave as i32; // `:49027`
+                self.invasion_progress_display_left = 160; // `:49028`
             }
             // `case 76` — a peer's quest/golf counts
             // (`MessageBuffer.cs:3250-3268`): our own echo is skipped
@@ -11519,7 +11548,7 @@ impl App {
                 peer.golfer_score = q.golfer_score; // `:3261`
             }
             // `case 79` — the host's placement relay
-            // (`MessageBuffer.cs:3192-3215`): the client runs the same
+            // (`MessageBuffer.cs:3284-3307`): the client runs the same
             // `WorldGen.PlaceObject` (`:3209`, mute: false) — the host-only
             // spam/section gate (`:3201-3208`) and relay (`:3210-3213`) are
             // not the client's. W4-g49.
@@ -11547,7 +11576,7 @@ impl App {
                 self.world_key = None;
             }
             // `case 48` — the host's liquid fan-out / drained re-push
-            // (`MessageBuffer.cs:2407-2446`): the client applies the liquid
+            // (`MessageBuffer.cs:2482-2521`): the client applies the liquid
             // byte + type (`:2434-2435`); the spam window and the host
             // re-frame/re-push (`:2413-2443`) are host-only. W4-g49.
             S2c::LiquidUpdate(l) => {
@@ -11564,7 +11593,7 @@ impl App {
                 }
             }
             // `case 52` — the host's unlock/lock relay
-            // (`MessageBuffer.cs:2531-2564`): the client runs the same
+            // (`MessageBuffer.cs:2613-2646`): the client runs the same
             // `Chest.Unlock`/`WorldGen.UnlockDoor`/`Chest.Lock`; the relay +
             // `SendTileSquare` halves (`:2539-2543` etc.) are host-only (the
             // 2├Ч2 `SectionRange` arrives separately). W4-g49.
@@ -11588,7 +11617,7 @@ impl App {
                 self.world_key = None;
             }
             // `case 25/26/44/67/93` — the reader ignore group
-            // (`MessageBuffer.cs:4483-4490`): accepted and dropped. W4-g49;
+            // (`MessageBuffer.cs:4643-4650`): accepted and dropped. W4-g49;
             // the 25/26/93 bare frames are the W4-f21 census lifts.
             S2c::Unused25
             | S2c::Unused26
@@ -18594,8 +18623,22 @@ fn paint_tile(app: &mut App, x: i32, y: i32, color: u8) {
 /// PRE-write `coatingColors` list (`:44582`). W4-g49.
 fn paint_coat_tile(app: &mut App, x: i32, y: i32, coat: u8) {
     let old_colors = net_coating_colors(app, x, y, true);
-    if !tr_core::edit::paint_coat_tile(&mut app.world, x, y, coat, app.rngs.global()) {
+    let (applied, drops) = tr_core::edit::paint_coat_tile_drops(
+        &mut app.world,
+        x,
+        y,
+        coat,
+        app.rngs.global(),
+    );
+    if !applied {
         return; // `:44574-44611` refusals / unknown id
+    }
+    // The 0/2 arms' `SquareTileFrame` -> `CheckTorch` -> `KillTile` drops
+    // (`WorldGen.cs:87772` -> `:64584`) spawn at the `Item.NewItem` centre;
+    // the client (`netMode == 1`) suppresses them (`:63860`)
+    // (c27771/c27772/c27773).
+    if !matches!(&app.net, NetRole::Client(_)) {
+        crate::app::net_apply::spawn_object_drops(app, drops);
     }
     net_paint_coat_effect(app, x, y, coat, &old_colors);
 }
@@ -26259,31 +26302,74 @@ mod message_family_tests {
         assert_eq!((peer.x, peer.y), (1598.0, 1558.0));
     }
 
-    /// `MessageBuffer.cs:3216-3223`: kinds 0/1/2 are
-    /// `TeleportationPotion`/`MagicConch`/`DemonConch` — their
-    /// `Utils.CheckForGoodTeleportationSpot` scan is unported, so they must
-    /// NOT silently collapse to the shellphone spawn target (the old handler
-    /// moved every kind there). They leave the peer untouched until the
-    /// spot-scan port lands.
+    /// `MessageBuffer.cs:3216-3224`: kinds 0/1/2 are
+    /// `TeleportationPotion`/`MagicConch`/`DemonConch` — the host runs the
+    /// matching `Player` method on the sender (styles 2/5/7) and answers with
+    /// the kind-0 `65`. With a solid floor row at y=430 on the 900x600 world:
+    /// the potion lands on the floor at `(x*16 - 2, 430*16 - 42)`; the
+    /// MagicConch walks the ocean column (peer x=777 -> right ocean 860 fails
+    /// `InWorld(..., 40)`, so the left column x=40 lands at y=429 ->
+    /// `(638, 6838)`); the DemonConch corridor scan lands on the same floor
+    /// row 430 (`y = 6838`).
     #[test]
-    fn w4_g49_request_teleport_unported_conch_kinds_do_not_fall_back_to_shellphone() {
+    fn w4_g49_request_teleport_conch_kinds_teleport_the_sender() {
         let (mut host_app, mut client_app) = big_world_pair();
+        for x in 0..900i32 {
+            for y in 430..600i32 {
+                let i = host_app.world.index(x, y);
+                host_app.world.tiles[i] = tr_core::Tile {
+                    kind: 1,
+                    ..Default::default()
+                };
+                host_app.world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+        }
         let me = client_app.local_id;
-        let entry = host_app.remote_players.entry(me).or_default();
-        entry.id = me;
-        entry.x = 777.0;
-        entry.y = 888.0;
         for kind in [0u8, 1, 2] {
+            {
+                let entry = host_app.remote_players.entry(me).or_default();
+                entry.id = me;
+                entry.x = 777.0;
+                entry.y = 888.0;
+                entry.vx = 0.0;
+                entry.vy = 0.0;
+                entry.grav_dir = 1.0;
+            }
             if let NetRole::Client(client) = &client_app.net {
                 client.send(&C2s::RequestTeleport(net::RequestTeleport { kind }));
             }
             pump(&mut host_app, &mut client_app, 10);
             let peer = host_app.remote_players.get(&me).expect("host peer");
-            assert_eq!(
-                (peer.x, peer.y),
-                (777.0, 888.0),
-                "kind {kind} must not become the shellphone target"
-            );
+            match kind {
+                0 => {
+                    assert_eq!(
+                        peer.y,
+                        430.0 * 16.0 - 42.0,
+                        "potion lands on the y=430 floor (`Player.cs:57012`)"
+                    );
+                    assert!(
+                        peer.x >= 100.0 * 16.0 - 2.0 && peer.x <= 801.0 * 16.0 - 2.0,
+                        "potion x is a landing column in the scan rect: {}",
+                        peer.x
+                    );
+                    assert_eq!((peer.x + 2.0) % 16.0, 0.0, "potion x is a tile column");
+                }
+                1 => {
+                    assert_eq!(
+                        (peer.x, peer.y),
+                        (638.0, 430.0 * 16.0 - 42.0),
+                        "magic conch lands on the left ocean column (`Player.cs:56865`)"
+                    );
+                }
+                _ => {
+                    assert_eq!(
+                        peer.y,
+                        430.0 * 16.0 - 42.0,
+                        "demon conch lands on the y=430 floor (`Player.cs:56932`)"
+                    );
+                    assert_eq!((peer.x + 2.0) % 16.0, 0.0, "demon conch x is a tile column");
+                }
+            }
         }
     }
 
@@ -26832,7 +26918,7 @@ mod message_family_tests {
         }
     }
 
-    /// W4-g49 `44/67` (`MessageBuffer.cs:4483-4490`): the ignore group is
+    /// W4-g49 `44/67` (`MessageBuffer.cs:4643-4650`): the ignore group is
     /// accepted and dropped — no world change, no kick.
     #[test]
     fn w4_g49_ignore_group_is_dropped() {

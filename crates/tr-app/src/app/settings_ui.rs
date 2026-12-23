@@ -2,7 +2,7 @@
 //! screenshots and the immediate renderer settings apply. (A6: extracted
 //! from `main.rs`.)
 
-use crate::app::flow::{FrontScreen, TrUiPreset};
+use crate::app::flow::{FrontScreen, KeyboardTail, TrUiPreset};
 use crate::app::App;
 use crate::menu;
 use crate::ui;
@@ -10,9 +10,10 @@ use crate::ui;
 impl App {
     /// Applies a `TR_UI` preset (App init): the screens re-list through the
     /// real openers; the legacy pages park the front exactly as their vanilla
-    /// entries do — modes 5/9 clear the 888 state (`Main.cs:51066-51069`'s
-    /// else branch), mode 40 parks it in `front_backup`
-    /// (`UICharacterCreation.BackupConfirmationState`).
+    /// entries do — modes 5/9 leave the delete-confirm screens (`menuMode == 5`
+    /// -> 1, `Main.cs:50766-50785`; `menuMode == 9` -> 6, `Main.cs:51039-51056`),
+    /// mode 40 parks the live screen in `front_backup`
+    /// (`UICharacterCreation.BackupConfirmationState`, `UICharacterCreation.cs:1242`).
     pub(crate) fn preset_ui(&mut self, preset: TrUiPreset) {
         match preset {
             TrUiPreset::CharSelect => self.enter_front(FrontScreen::CharSelect),
@@ -26,23 +27,26 @@ impl App {
             }
             // Task 8's screen (`NewWorldClick`, `UIWorldSelect.cs:110-116`):
             // the stand-in name reads `Main.WorldList.Count + 1`, so the list
-            // populates first; the Journey default reads the session player
-            // (`UIWorldCreation.cs:319-322`).
+            // populates first; the Journey default reads the active player
+            // card's difficulty (`UIWorldCreation.cs:320-323`).
             TrUiPreset::WorldNew => {
                 self.enter_front(FrontScreen::WorldSelect);
                 let count = self.worlds.len();
-                let active = self.session_entry().difficulty;
+                let active = self.active_player_difficulty();
                 self.enter_front(FrontScreen::WorldCreation(
                     ui::world_creation::NewWorldDraft::new(count, active),
                 ));
             }
             TrUiPreset::Keyboard => {
                 // The keyboard screenshot (`TR_UI=vk`): the naming request the
-                // character creator opens with (`Lang.menu[45]`, empty text —
-                // `Player.cs:826`'s fresh name, so the Shift state seeds),
-                // Cancel returning to the char select. `TR_VK_GRID=1` shows
-                // the 50-key grid layer instead (Review Focus 6).
-                self.open_keyboard(
+                // character creator opens with (`Click_Naming`,
+                // `UICharacterCreation.cs:1681-1687`: `Lang.menu[45]`, empty
+                // text — `Player.cs:812`'s fresh name, so the Shift state
+                // seeds), submit and Cancel both returning to the creation
+                // screen (`OnFinishedNaming`/`OnCanceledNaming`, `:1705-1715`).
+                // `TR_VK_GRID=1` shows the 50-key grid layer instead
+                // (Review Focus 6).
+                self.open_keyboard_with_tail(
                     ui::keyboard::Request {
                         label: ui::keyboard::enter_character_name(),
                         initial: String::new(),
@@ -50,7 +54,10 @@ impl App {
                         max_length: 20,
                         context: ui::keyboard::Context::Text,
                     },
-                    FrontScreen::CharSelect,
+                    Some(FrontScreen::CharCreation(
+                        ui::char_creation::CreationState::new(),
+                    )),
+                    KeyboardTail::Name,
                 );
             }
             TrUiPreset::WorldLoad => {
@@ -77,7 +84,7 @@ impl App {
                 // log (the port has no issue-report pipeline — the
                 // `Workshop.ReportLogsInitialMessage` row draws), Back
                 // returning to the world select like the Workshop hub's
-                // entry (`UIWorkshopHub.cs:298`).
+                // entry (`UIWorkshopHub.cs:294-298`).
                 self.enter_front(FrontScreen::WorldSelect);
                 self.open_reports();
             }
@@ -106,7 +113,7 @@ impl App {
             }
             TrUiPreset::Packs => {
                 // The pack-selection screenshot (`TR_UI=packs`): the menuMode
-                // 11 row 4 entry (`Main.cs:48949-48957`, the no-Steam else
+                // 11 row 4 entry (`Main.cs:50295-50303`, the no-Steam else
                 // branch) — `OpenResourcePacksMenu(null)`, the config's
                 // packs + the directory discovery.
                 self.enter_front(FrontScreen::ResourcePackSelection(Box::new(
@@ -160,7 +167,7 @@ impl App {
             }
             TrUiPreset::WsHub => {
                 // The workshop-hub screenshot (`TR_UI=wshub`): the menu row
-                // constructs `new UIWorkshopHub(null)` (`Main.cs:48944`) —
+                // constructs `new UIWorkshopHub(null)` (`Main.cs:50290`) —
                 // the null back target closes to menuMode 0. The live row
                 // needs Steam; this is the port's screenshot entry.
                 self.enter_front(FrontScreen::WorkshopHub(Box::new(
@@ -194,7 +201,7 @@ impl App {
             TrUiPreset::Discard => {
                 // Mode 40's screenshot: the parked state is the character
                 // creation — vanilla parks the live `UICharacterCreation`
-                // (`BackupConfirmationState`, `UICharacterCreation.cs:1215`),
+                // (`BackupConfirmationState`, `UICharacterCreation.cs:1242`),
                 // named so the header shows `Discard {0}?`.
                 let mut state = ui::char_creation::CreationState::new();
                 state.draft.name = "Zealot".into();
@@ -223,9 +230,12 @@ impl App {
             tr_core::lighting::LightMode::ALL[(self.settings.light_mode as usize).min(3)],
         );
         if new_mode != self.light_mode {
-            // The `Lighting.Mode` setter (`Lighting.cs:29-61`) resets
-            // `renderCount`; the settings path also clears the presented
-            // values so no previous mode's light survives (S1-E-19).
+            // The `Lighting.Mode` setter (`Lighting.cs:29-61`, reset at
+            // `:58-59`) sets `Main.renderCount = 0` / `Main.renderNow = false`;
+            // the settings path also clears the presented values so no
+            // previous mode's light survives (S1-E-19).
+            self.layer_render_count = 0;
+            self.render_now = false;
             if let Some(engine) = self.legacy_light.as_mut() {
                 engine.set_mode(new_mode);
                 // `Lighting.NextLightMode` (`Lighting.cs:169-177`) / `Clear`
@@ -271,6 +281,18 @@ mod tests {
         let _env = crate::app::tr_hooks::ENV_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
+        // Restores `TR_LIGHT_MODE` even when an assertion panics; drops before
+        // `_env` (declared earlier), so the lock is still held on removal.
+        struct EnvGuard(&'static str);
+        impl Drop for EnvGuard {
+            fn drop(&mut self) {
+                // SAFETY: ENV_LOCK is held until after this guard drops.
+                unsafe { std::env::remove_var(self.0) };
+            }
+        }
+        let env_guard = EnvGuard("TR_LIGHT_MODE");
+        // SAFETY: ENV_LOCK is held for the duration of the test; no other
+        // thread reads or writes TR_LIGHT_MODE concurrently.
         unsafe { std::env::set_var("TR_LIGHT_MODE", "retro") };
         app.apply_settings();
         assert_eq!(app.light_mode, LightMode::Retro, "the pin wins");
@@ -278,7 +300,7 @@ mod tests {
         app.settings.light_mode = 1;
         app.apply_settings();
         assert_eq!(app.light_mode, LightMode::Retro, "still pinned");
-        unsafe { std::env::remove_var("TR_LIGHT_MODE") };
+        drop(env_guard);
         // Without the pin the config value applies (port ordinal 1 = White).
         app.apply_settings();
         assert_eq!(app.light_mode, LightMode::White);

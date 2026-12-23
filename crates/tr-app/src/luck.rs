@@ -6,12 +6,12 @@
 //! (`Player.cs:17832-18189`).
 //!
 //! `coin_luck` starts at 0 and is fed by the shimmer-coin absorption
-//! (`shimmer.rs:547` -> `Player::add_coin_luck`, `player.rs:24656`). The rest
+//! (`shimmer.rs:559` -> `Player::add_coin_luck`, `player.rs:28333`). The rest
 //! are mirrored per tick: the lantern-night flag copies
-//! `world_events::lanterns_up` (`world_sim/player.rs:1402`), the garden-gnome
-//! flag copies the SceneMetrics tile-567 marker (`world_sim/player.rs:1397`),
+//! `world_events::lanterns_up` (`world_sim/player.rs:1955`), the garden-gnome
+//! flag copies the SceneMetrics tile-567 marker (`world_sim/player.rs:1950`),
 //! `used_galaxy_pearl` mirrors `Player.used_galaxy_pearl` before every
-//! recalculation (`update_luck`, `player.rs:24572`), the equipment bonus
+//! recalculation (`update_luck`, `player.rs:28245`), the equipment bonus
 //! accumulates the clover/horseshoe/lucky-coin tail (`Player.cs:13136-13155`),
 //! and the ladybug kill/nearby/town-death setters ride the fishing-bait, NPC
 //! and death passes. The formula applies them in the original order — the
@@ -19,8 +19,12 @@
 //!
 //! The value is **never clamped** — the −0.7/1.0 caps are UI-only
 //! (`NormalizedLuck`, `Player.cs:4094-4109`); only `torchLuck` floors at 0
-//! (`:18163-18166`). The multiplayer sync (`luckNeedsSync`, packet 134,
-//! `NetMessage.cs:1588-1601`) is net-only and not ported.
+//! (`:18163-18166`). The multiplayer sync (`luckNeedsSync`, packet 134
+//! `UpdatePlayerLuckFactors`, `NetMessage.cs:1588-1601`) is ported:
+//! `player.rs::update_luck` latches `pending_luck_sync` (`player.rs:28323-28326`),
+//! the 134 sender/relay and `apply_luck_factors` live in `app/netglue.rs`
+//! (`:16318`, `:3982-3994`, `:12429-12437`, `:31721`), and the message is
+//! `net.rs:463` / `:4161`.
 
 use tr_core::scene::{ocean_depths, Zones};
 use tr_core::tile::LiquidKind;
@@ -35,9 +39,9 @@ pub const LADYBUG_GOOD_LUCK_TIME: i32 = 43_200;
 pub const LADYBUG_BAD_LUCK_TIME: i32 = -10_800;
 /// `NPC.ladyBugRainTime` (`NPC.cs:6654`) — what a kill adds to
 /// `Main.ladyBugRainBoost`; `rain.rs` owns that field
-/// (`add_lady_bug_rain_boost`, `rain.rs:479-482`), and the kill setter returns
-/// this add for its callers to feed (`world_sim/npcs.rs:13178-13179`,
-/// `world_sim/editing.rs:4735-4736`).
+/// (`add_lady_bug_rain_boost`, `rain.rs:538-541`), and the kill setter returns
+/// this add for its callers to feed (`world_sim/npcs.rs:17122-17123`,
+/// `world_sim/editing.rs:6306-6307`).
 pub const LADYBUG_RAIN_TIME: i32 = 1_800;
 /// `NPC.maximumAmountOfTimesLadyBugRainCanStack` (`NPC.cs:6656`).
 pub const LADYBUG_RAIN_CAP: i32 = 10 * LADYBUG_RAIN_TIME;
@@ -51,7 +55,7 @@ pub struct LuckState {
     pub luck: f32,
     /// `Player.coinLuck` (`Player.cs:3076`) — copper-coin equivalents
     /// (`WorldItem.cs:1723-1751` shimmer absorption; fed by
-    /// `Player::add_coin_luck`, `player.rs:24656`, from `shimmer.rs:547`).
+    /// `Player::add_coin_luck`, `player.rs:28333`, from `shimmer.rs:559`).
     pub coin_luck: f32,
     /// `Player.ladyBugLuckTimeLeft` (`Player.cs:3068`).
     pub lady_bug_luck_time_left: i32,
@@ -62,9 +66,11 @@ pub struct LuckState {
     /// *remaining* time (`:10360-10377`); cleared by ResetEffects (`:18915`).
     pub luck_potion: u8,
     /// `Player.kiteLuckLevel` (`Player.cs:3078`) — the buff-383 tier
-    /// (`buffTime / 10800` clamp 0..3, `:9995-10000`). The C# has **no** reset:
-    /// the field is assigned only inside the buff-383 branch, so it stays
-    /// stale after the buff expires.
+    /// (`buffTime / 10800` clamp 0..3, `:9995-10000`). `ResetEffects` has no
+    /// kite zero, but the buff-383 arm re-runs on the expiry tick after
+    /// `buffTime` is decremented to 0 (`:9942` passes at 1) and writes `b = 0`,
+    /// so the field resets itself on expiry (`player.rs:17547-17553` is
+    /// C#-faithful, via `find_buff_slot_including_expired(383)`).
     pub kite_luck_level: u8,
     /// `Player.stinky` (`Player.cs:1132`) — buff 120 (`:10351-10355`);
     /// cleared by ResetEffects (`:18833`).
@@ -635,8 +641,8 @@ pub fn on_town_npc_death(luck: &mut LuckState, npc_type: i32, player_dead: bool)
 /// player's `MountedCenter` BEFORE `Item.RequestNewItem`
 /// (`Player.cs:19034-19038`, `MovementVector = new Vector2(-direction, 0)`,
 /// spending `Main.rand.Next(4)` + `Next(30)` plus the gore arm): the `player.rs`
-/// caller queues it as `pending_digestion` (`player.rs:25567-25572`), and the
-/// `world_sim/player.rs` drain (`:3276-3287`) calls
+/// caller queues it as `pending_digestion` (`player.rs:29713`), and the
+/// `world_sim/player.rs` drain (`:3755-3767`) calls
 /// `orch_dust_town::digestion` (DIGESTION id 29) before the two item-velocity
 /// draws.
 pub fn try_to_poop_stack(
@@ -1130,7 +1136,9 @@ mod tests {
         s.update_coin_decay(1);
         assert_eq!(s.coin_luck, -10.0, "the `!(coinLuck <= 0)` gate skips");
 
-        // dayRate 60 (fast-forward) is 60 multiplications in one tick.
+        // dayRate 60 (fast-forward) is one tick applying a single factor
+        // 0.9999^60 — `(float)Math.Pow(0.9999, Main.dayRate)` — not 60
+        // per-tick multiplies.
         let mut f = LuckState::default();
         f.coin_luck = 1_000_000.0;
         f.update_coin_decay(60);
@@ -1208,10 +1216,12 @@ mod tests {
         on_lady_bug_killed(&mut s, (100.0, 0.0), (0.0, 0.0), false, false);
         assert_eq!(s.lady_bug_luck_time_left, -10_800 * 3 / 4);
 
-        // Out of range → no timer change.
+        // Out of range → no timer change. Start from a positive timer (100):
+        // without the `< 400f` gate 401 px would compute +27 and overwrite it.
         let mut s = LuckState::default();
+        s.lady_bug_luck_time_left = 100;
         on_lady_bug_killed(&mut s, (401.0, 0.0), (0.0, 0.0), false, false);
-        assert_eq!(s.lady_bug_luck_time_left, 0);
+        assert_eq!(s.lady_bug_luck_time_left, 100);
 
         // Dead player: the timer never moves, but the rain add still returns
         // (the C# adds to `Main.ladyBugRainBoost` before the bail).
@@ -1252,9 +1262,10 @@ mod tests {
         on_lady_bug_nearby(&mut s, (20.0, 0.0), (0.0, 0.0), true);
         assert_eq!(s.lady_bug_luck_time_left, 86_400);
 
-        // Out of range → untouched.
+        // Out of range → untouched. 1000 px: without the `< 800f` gate the
+        // negative base still raises to the 6th power → (int)(43200 * 0.000244) = 10.
         let mut s = LuckState::default();
-        on_lady_bug_nearby(&mut s, (801.0, 0.0), (0.0, 0.0), false);
+        on_lady_bug_nearby(&mut s, (1000.0, 0.0), (0.0, 0.0), false);
         assert_eq!(s.lady_bug_luck_time_left, 0);
 
         // Bad luck is never overwritten by a nearby good ladybug.
@@ -1302,10 +1313,14 @@ mod tests {
         on_town_npc_death(&mut s, 22, false);
         assert_eq!(s.lady_bug_luck_time_left, -20_000, "good half skips");
 
+        // Dead player bails: start from 0 so an ungated write would show
+        // (type 1 → -3600; Guide 22 → +14400).
         let mut s = LuckState::default();
-        s.lady_bug_luck_time_left = -20_000;
         on_town_npc_death(&mut s, 1, true);
-        assert_eq!(s.lady_bug_luck_time_left, -20_000, "dead player bails");
+        assert_eq!(s.lady_bug_luck_time_left, 0, "dead player bails");
+        let mut s = LuckState::default();
+        on_town_npc_death(&mut s, 22, true);
+        assert_eq!(s.lady_bug_luck_time_left, 0, "dead player bails (Guide)");
     }
 
     // — W4-e27: the biome-matching lane's verbatim witnesses —

@@ -45,6 +45,10 @@ pub struct ToggleInputs {
     pub left_press: bool,
     /// `Main.playerInventory` (`:48667`).
     pub inventory_open: bool,
+    /// `PlayerInput.IgnoreMouseInterface`: the C# gates every builder-toggle
+    /// hover on `!PlayerInput.IgnoreMouseInterface` (`:48705`) and likewise the
+    /// two side icons (`:43669`, `:43709`).
+    pub ignore_mouse_interface: bool,
     pub pulse: UiPulse,
 }
 
@@ -250,13 +254,18 @@ pub fn draw_builder_acc_toggles_with_latch(
         if push_up {
             pos.y -= 24.0;
         }
-        // `Utils.CenteredRectangle(pos, (14,14)).Contains(mouse)` —
-        // the int-truncated rect (`Utils.cs:961-964`).
+        // `Utils.CenteredRectangle(pos, (14,14)).Contains(mouse)` — the
+        // int-truncated rect (`Utils.cs:961-964`), gated
+        // `!PlayerInput.IgnoreMouseInterface` (`:48705`).
         let rx = (pos.x - 7.0) as i32;
         let ry = (pos.y - 7.0) as i32;
         let mx = inp.mouse.x as i32;
         let my = inp.mouse.y as i32;
-        let hover = mx >= rx && mx < rx + 14 && my >= ry && my < ry + 14;
+        let hover = !inp.ignore_mouse_interface
+            && mx >= rx
+            && mx < rx + 14
+            && my >= ry
+            && my < ry + 14;
         let status = p.builder_acc_status[num3];
         // `:48715`/`:48819-48833` - the tint is computed BEFORE the click
         // (the C# `color` assignment precedes the `flag3` increment), so
@@ -359,8 +368,8 @@ pub fn draw_builder_acc_toggles_with_latch(
 /// caller has no `Lookups` handle, so the fixed content dimensions live in the
 /// constants below (the same frame-cell math `chrome::block_replace_hit` /
 /// `chrome::torch_biome_hit` run from a loaded sheet).
-pub(crate) fn builder_toggle_hit(p: &Player, mouse: Vec2) -> bool {
-    if p.sign >= 0 {
+pub(crate) fn builder_toggle_hit(p: &Player, mouse: Vec2, ignore_mouse_interface: bool) -> bool {
+    if p.sign >= 0 || ignore_mouse_interface {
         return false;
     }
     let (_, torch_god, total) = counts_to_show(p);
@@ -447,7 +456,8 @@ fn block_replace_icon_hover(
     let fw = sheet.width / 3;
     let fh = sheet.height;
     let (mx, my) = (inp.mouse.x as i32, inp.mouse.y as i32);
-    let hover = mx > 0
+    let hover = !inp.ignore_mouse_interface
+        && mx > 0
         && (mx as f32) < fw as f32 * scale
         && my > y as i32
         && (my as f32) < y + fh as f32 * scale;
@@ -482,7 +492,8 @@ fn torch_biome_icon_hover(
     let fw = sheet.width / 4;
     let fh = sheet.height;
     let (mx, my) = (inp.mouse.x as i32, inp.mouse.y as i32);
-    let hover = mx > 0
+    let hover = !inp.ignore_mouse_interface
+        && mx > 0
         && (mx as f32) < fw as f32 * scale
         && my > y as i32
         && (my as f32) < y + fh as f32 * scale;
@@ -598,28 +609,29 @@ mod tests {
         let mut p = player();
         // Idle block icon: (0,44)..(21.6,63.8). x = 20 stays outside the
         // 14x14 row column (x 3..17).
-        assert!(builder_toggle_hit(&p, Vec2::new(20.0, 50.0)));
-        assert!(!builder_toggle_hit(&p, Vec2::new(20.0, 44.0)), "top strict");
-        assert!(!builder_toggle_hit(&p, Vec2::new(20.0, 64.0)), "bottom strict");
-        assert!(!builder_toggle_hit(&p, Vec2::new(22.0, 50.0)), "right strict");
-        assert!(!builder_toggle_hit(&p, Vec2::new(0.0, 50.0)), "x strict");
+        assert!(builder_toggle_hit(&p, Vec2::new(20.0, 50.0), false));
+        assert!(!builder_toggle_hit(&p, Vec2::new(20.0, 50.0), true), "IgnoreMouseInterface");
+        assert!(!builder_toggle_hit(&p, Vec2::new(20.0, 44.0), false), "top strict");
+        assert!(!builder_toggle_hit(&p, Vec2::new(20.0, 64.0), false), "bottom strict");
+        assert!(!builder_toggle_hit(&p, Vec2::new(22.0, 50.0), false), "right strict");
+        assert!(!builder_toggle_hit(&p, Vec2::new(0.0, 50.0), false), "x strict");
         // Torch icon hidden until unlocked (`Main.cs:48906`).
-        assert!(!builder_toggle_hit(&p, Vec2::new(20.0, 75.0)));
+        assert!(!builder_toggle_hit(&p, Vec2::new(20.0, 75.0), false));
         p.unlocked_biome_torches = true;
         // Torch box idle: (0,68)..(23.4,89.6).
-        assert!(builder_toggle_hit(&p, Vec2::new(20.0, 75.0)));
-        assert!(!builder_toggle_hit(&p, Vec2::new(24.0, 75.0)), "right strict");
+        assert!(builder_toggle_hit(&p, Vec2::new(20.0, 75.0), false));
+        assert!(!builder_toggle_hit(&p, Vec2::new(24.0, 75.0), false), "right strict");
         // Push-up (`totalDrawnIcons >= 10`, `:48682`): wires*6 + ruler_line
         // + ruler_grid + auto_actuator + block + torch = 11.
         p.ruler_line = true;
         p.ruler_grid = true;
         p.auto_actuator = true;
         assert!(counts_to_show(&p).2 >= 10);
-        assert!(builder_toggle_hit(&p, Vec2::new(20.0, 30.0)), "block at y 23");
-        assert!(builder_toggle_hit(&p, Vec2::new(20.0, 50.0)), "torch at y 47");
-        assert!(!builder_toggle_hit(&p, Vec2::new(20.0, 75.0)), "moved up");
+        assert!(builder_toggle_hit(&p, Vec2::new(20.0, 30.0), false), "block at y 23");
+        assert!(builder_toggle_hit(&p, Vec2::new(20.0, 50.0), false), "torch at y 47");
+        assert!(!builder_toggle_hit(&p, Vec2::new(20.0, 75.0), false), "moved up");
         // The column rows still hit: first row (num3 8) at x 3..17, y 70..84.
-        assert!(builder_toggle_hit(&p, Vec2::new(5.0, 80.0)));
+        assert!(builder_toggle_hit(&p, Vec2::new(5.0, 80.0), false));
     }
 
     /// c2424 — `Main.cs:48671` starts `state = -1`, every hovered visible row

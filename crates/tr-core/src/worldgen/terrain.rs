@@ -2,7 +2,9 @@
 //!
 //! [`surface_height_map`] shapes the per-column surface row (hills, the spawn
 //! plateau and the ocean beach ramps);
-//! [`fill_terrain`] paints the dirt/stone/ash columns under it and derives
+//! [`fill_terrain`] paints the dirt/stone columns under it (plus the port's
+//! baseline walls and the underworld ash, a documented compact deviation —
+//! `docs/ANALYSIS.md` "Terrain hybrid") and derives
 //! the `world_surface` / `rock_layer` anchors from `TerrainPass.ApplyPass`.
 //! Neither carries a surface desert (`TerrainPass` has none): that is the later
 //! `DesertBiome` pass (`desert::full_desert`).
@@ -16,16 +18,15 @@
 
 use super::noise::Noise;
 use super::{
-    TILE_ASH, TILE_DIRT, TILE_HARDENED_SAND, TILE_SAND, TILE_SANDSTONE, TILE_STONE, WALL_DIRT,
-    WALL_SANDSTONE, WALL_STONE,
+    TILE_ASH, TILE_DIRT, TILE_SAND, TILE_STONE, WALL_DIRT, WALL_SANDSTONE, WALL_STONE,
 };
 use crate::seeds::{MicroSeedFlags, SeedFlags};
 use crate::tile::{Tile, FLAG_ACTIVE};
 use crate::world::World;
 
 /// `WallID.HardenedSand` (`WallID.cs:501`, also `WallID.Sets.HardenedSand`
-/// `:23`) — the hardened-sand wall the desert band pre-lays (the port's
-/// baseline wall, `cave_walls.rs::BASELINE_WALLS`).
+/// `:23`) — a desert wall id; `fill_terrain` no longer writes it (the baked
+/// desert bands were removed, c31901/c31917), the test witnesses that.
 const WALL_HARDENED_SAND: u16 = 216;
 
 /// `TerrainPass.cs:81` (`num3 = 25.0`): the `SecretSeed.noSurface` flat
@@ -365,10 +366,6 @@ pub(crate) fn fill_terrain(
     let surface = &map.heights;
     let left_beach_end = map.left_beach_end;
     let _right_beach_start = map.right_beach_start;
-    let desert_enabled = map.desert_enabled;
-    let desert_start = map.desert_start;
-    let desert_end = map.desert_end;
-    let in_desert = |x: i32| desert_enabled && x >= desert_start && x < desert_end;
     // `TerrainPass.cs:79-84, 190-195`: the `SecretSeed.noSurface` arm — flat
     // row 25, `FillColumn(i, 25, num4)` with `num4` clamped into
     // `[25 + 0.35 H, 25 + 0.45 H]` (`:153-163`), `Main.worldSurface = 25.0`
@@ -432,7 +429,7 @@ pub(crate) fn fill_terrain(
     // The `GenVars` quartet (`TerrainPass.cs:73-76,88-91`): min/max of the
     // per-column surface (num5/num6) and of the per-column rock start (num7/num8).
     // The model's per-column rock start is the dirt→stone transition
-    // `recorded + dirt_depth` — the C# `num4` line (`TerrainPass.cs:64-65`,
+    // `rock_line_at(x)` (f64 `recorded + rock_depth`) — the C# `num4` line (`TerrainPass.cs:64-65`,
     // `:178-188`: seeded at `num3 + 0.2 H`, walked by
     // `Next(0,3)`/`Next(-2,3)` and clamped to
     // `[num3 + 0.06 H, num3 + 0.35 H]`). Under noSurface `heights[x] = 25` for
@@ -444,30 +441,34 @@ pub(crate) fn fill_terrain(
     } else {
         surface.iter().min().copied().unwrap_or(0) as f64
     };
-    // `TerrainPass.cs:64-65,178-188`: the per-column rock line offset — the
-    // compact model's `num4 - num3` noise x-walk scaled onto the C# band
+    // `TerrainPass.cs:64-65,178-188`: the per-column rock line — the compact
+    // model's `num4 - num3` noise x-walk scaled onto the C# band
     // `[0.06 H, 0.35 H]`; under noSurface the band is `[25 + 0.35 H,
     // 25 + 0.45 H]` (`:153-163`); under remix the absolute remix line.
-    let dirt_depth_at = |x: i32| -> i32 {
+    // c31916: the line stays fractional f64 like the C# `double num4`
+    // (`FillColumn` compares `(double)j < rockLayer`, `TerrainPass.cs:256`),
+    // so the last dirt row is `ceil(rockLine) - 1`, not the integer-truncated
+    // sum.
+    let rock_line_at = |x: i32| -> f64 {
+        let recorded = if no_surface {
+            NO_SURFACE_TOP
+        } else {
+            surface[x as usize]
+        };
         if no_surface {
-            no_surface_dirt_depth(noise, height, x)
+            recorded as f64 + no_surface_dirt_depth(noise, height, x)
         } else if remix {
-            remix_rock_line(noise, height, width, x) - surface[x as usize]
+            remix_rock_line(noise, height, width, x)
         } else {
             let rock_depth = height as f32 * 0.2 * (1.0 + noise.value(x as f32 * 0.05, 3.0) * 0.1);
-            rock_depth.clamp(height as f32 * 0.06, height as f32 * 0.35) as i32
+            recorded as f64 + rock_depth.clamp(height as f32 * 0.06, height as f32 * 0.35) as f64
         }
     };
     let mut rock_low = f64::INFINITY;
     let mut rock_high = f64::NEG_INFINITY;
     let mut rock_last = 0.0;
     for x in 0..width {
-        let recorded = if no_surface {
-            NO_SURFACE_TOP
-        } else {
-            surface[x as usize]
-        };
-        let rock_line = (recorded + dirt_depth_at(x)) as f64;
+        let rock_line = rock_line_at(x);
         rock_low = rock_low.min(rock_line);
         rock_high = rock_high.max(rock_line);
         rock_last = rock_line;
@@ -508,14 +509,16 @@ pub(crate) fn fill_terrain(
         // The dirt → stone transition stays on the anchor row, as the C#'s
         // rock line `num4` tracks `num3` and not the shifted fill top (the
         // port's dirt sheet under a `surfaceIsInSpace` world is therefore
-        // `dirt_depth + headroom` thick).
-        let dirt_depth = dirt_depth_at(x);
+        // `dirt_depth + headroom` thick). Fractional f64 like the C# double.
+        let rock_line = rock_line_at(x);
         for y in 0..height {
             let i = world.index(x, y);
             let mut tile = Tile::default();
-            // noSurface has no desert arm: `FillColumn(i, 25, num4)` paints
-            // dirt (0) above the rock line and stone (1) below (`TerrainPass.cs:254-270`).
-            let desert = !no_surface && in_desert(x);
+            // `TerrainPass.cs:246-271` `FillColumn`: dirt (type 0) above the
+            // rock line, stone (type 1) below, no desert/sand band (the desert
+            // is the later `DesertBiome` pass, `desert::full_desert`). The
+            // TILE_ASH floor below `hell_top` is the port's compact deviation
+            // (docs/ANALYSIS.md "Terrain hybrid").
             if y >= top {
                 if y == top {
                     // The sand-top rule inside the beach bands retired with
@@ -528,17 +531,9 @@ pub(crate) fn fill_terrain(
                     // `spreading grass`, AFTER `living trees`). Writing grass
                     // here broke the living-tree anchor (`type == 0`,
                     // `WorldGen.cs:15554`) — A4-2/P1.
-                    tile.kind = if desert {
-                        TILE_SAND
-                    } else {
-                        TILE_DIRT
-                    };
-                } else if y < recorded + dirt_depth {
-                    tile.kind = if desert { TILE_SAND } else { TILE_DIRT };
-                } else if desert && y < recorded + dirt_depth + 14 {
-                    tile.kind = TILE_HARDENED_SAND;
-                } else if desert && y < recorded + dirt_depth + 30 {
-                    tile.kind = TILE_SANDSTONE;
+                    tile.kind = TILE_DIRT;
+                } else if (y as f64) < rock_line {
+                    tile.kind = TILE_DIRT;
                 } else if y < hell_top {
                     tile.kind = TILE_STONE;
                 } else {
@@ -546,33 +541,19 @@ pub(crate) fn fill_terrain(
                 }
                 tile.flags |= FLAG_ACTIVE;
                 if y > top + 2 {
-                    // Walls (port pre-lay, no `FillColumn` counterpart):
-                    // * noSurface — dirt wall 2 above the rock line, stone 1
-                    //   below (`FillColumn`'s dirt/stone split);
-                    // * desert — `WorldGen.DoSurfaceIsDesert`
-                    //   (`WorldGen.cs:2380-2388`): hardened sand (tile 397,
-                    //   `recorded + dirt_depth .. +14`) takes `WallID.HardenedSand`
-                    //   216 (`WallID.cs:501`, `WallID.Sets.HardenedSand` `:23`),
-                    //   sandstone (tile 396, `.. +30`) takes `WallID.Sandstone`
-                    //   187 (`:443`), and the stone/ash floor below follows the
-                    //   non-desert rock-layer split (dirt 2 / stone 1) — the
-                    //   `cave_walls.rs::BASELINE_WALLS` and `tile_runner.rs:194-206`
-                    //   baseline contract;
+                    // Walls (port baseline pre-lay, no `FillColumn` counterpart
+                    // — C# leaves wall 0 until the Dirt/Rock Layer Backgrounds
+                    // passes, `WorldGen.cs:11894-11932`): a deliberate
+                    // compact-model deviation documented in docs/ANALYSIS.md
+                    // ("Terrain hybrid", "Cave decorations") and consumed via
+                    // `cave_walls.rs::BASELINE_WALLS` / `tile_runner.rs:194-206`:
+                    // * noSurface — dirt wall 2 above the per-column rock line,
+                    //   stone 1 below (`FillColumn`'s dirt/stone split);
                     // * classic — dirt wall 2 above `rock_layer`, stone 1 below.
+                    // The desert wall bands (216/187) were removed with the
+                    // baked desert map (c31917/c31919).
                     tile.wall = if no_surface {
-                        if y < recorded + dirt_depth {
-                            WALL_DIRT
-                        } else {
-                            WALL_STONE
-                        }
-                    } else if desert {
-                        if y < recorded + dirt_depth {
-                            WALL_SANDSTONE
-                        } else if y < recorded + dirt_depth + 14 {
-                            WALL_HARDENED_SAND
-                        } else if y < recorded + dirt_depth + 30 {
-                            WALL_SANDSTONE
-                        } else if (y as f64) < rock_layer {
+                        if (y as f64) < rock_line {
                             WALL_DIRT
                         } else {
                             WALL_STONE
@@ -610,9 +591,9 @@ pub(crate) fn fill_terrain(
 /// `[num3 + 0.35 H, num3 + 0.45 H]`; the port keeps the same band with a
 /// per-column noise walk and no RNG draw (the head draw is already replayed
 /// by `pipeline.rs::replay_terrain_walk`).
-fn no_surface_dirt_depth(noise: &Noise, height: i32, x: i32) -> i32 {
+fn no_surface_dirt_depth(noise: &Noise, height: i32, x: i32) -> f64 {
     let raw = height as f32 * 0.4 * (1.0 + noise.value(x as f32 * 0.05, 3.0) * 0.1);
-    raw.clamp(height as f32 * 0.35, height as f32 * 0.45) as i32
+    raw.clamp(height as f32 * 0.35, height as f32 * 0.45) as f64
 }
 
 /// `TerrainPass.cs:66-74, 164-177`: the `remixWorldGen` rock line `num4` —
@@ -621,11 +602,11 @@ fn no_surface_dirt_depth(noise: &Noise, height: i32, x: i32) -> i32 {
 /// `0.7 H`. The compact model keeps the same band with a per-column noise
 /// walk (±5 %) and no RNG draw (the head re-roll is replayed by
 /// `pipeline.rs::replay_terrain_walk`).
-fn remix_rock_line(noise: &Noise, height: i32, width: i32, x: i32) -> i32 {
+fn remix_rock_line(noise: &Noise, height: i32, width: i32, x: i32) -> f64 {
     let base = if width > 2500 { 0.6 } else { 0.5 };
     let ceiling = if width > 2500 { 0.7 } else { 0.6 };
     let raw = height as f32 * base * (1.0 + noise.value(x as f32 * 0.05, 3.0) * 0.05);
-    raw.min(height as f32 * ceiling) as i32
+    raw.min(height as f32 * ceiling) as f64
 }
 
 #[cfg(test)]
@@ -639,8 +620,15 @@ mod tests {
     fn fill_terrain_records_the_layer_quartet() {
         let mut world = World::new("test".into(), 400, 800);
         let noise = Noise { seed: 42 };
-        let map = surface_height_map(400, 800, &noise, 140, 800 - 140, 0);
+        let map = surface_height_map(400, 800, &noise, 140, 400 - 140, 0);
         let layers = fill_terrain(&mut world, 400, 800, &noise, &map);
+
+        // c31922: the right beach shelf must reach the right edge now that
+        // the anchor is `width - 140 = 260` (C# `rightBeachStart <= maxTilesX`).
+        assert_eq!(
+            map.heights[399], map.sea_level,
+            "right beach shelf applies at the right edge"
+        );
 
         let raw_max = map.heights.iter().copied().max().unwrap_or(0) as f64;
         let raw_min = map.heights.iter().copied().min().unwrap_or(0) as f64;
@@ -654,9 +642,9 @@ mod tests {
         // and clamped to [0.06 H, 0.35 H].
         let dirt_depth = |x: i32| {
             (800.0f32 * 0.2 * (1.0 + noise.value(x as f32 * 0.05, 3.0) * 0.1))
-                .clamp(800.0 * 0.06, 800.0 * 0.35) as i32
+                .clamp(800.0 * 0.06, 800.0 * 0.35) as f64
         };
-        let rock_line = |x: i32| (map.heights[x as usize] + dirt_depth(x)) as f64;
+        let rock_line = |x: i32| map.heights[x as usize] as f64 + dirt_depth(x);
         let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
         for x in 0..400 {
             lo = lo.min(rock_line(x));
@@ -872,7 +860,7 @@ mod tests {
         );
         assert_eq!(
             remix.rock_raw,
-            remix_rock_line(&noise, height, width, width - 1) as f64
+            remix_rock_line(&noise, height, width, width - 1)
         );
 
         let (w2, h2) = (400, 800);
@@ -937,23 +925,28 @@ mod tests {
         assert_eq!(w.tile(200, 25).unwrap().wall, 0, "top 3 rows wall-less");
         assert_eq!(w.tile(200, 28).unwrap().wall, WALL_DIRT);
         let depth = no_surface_dirt_depth(&noise, height, 200);
-        let rock = 25 + depth;
-        assert_eq!(w.tile(200, rock - 1).unwrap().kind, TILE_DIRT);
-        assert_eq!(w.tile(200, rock - 1).unwrap().wall, WALL_DIRT);
-        assert_eq!(w.tile(200, rock).unwrap().kind, TILE_STONE);
-        assert_eq!(w.tile(200, rock).unwrap().wall, WALL_STONE);
+        let rock_line = 25.0 + depth;
+        // c31916: `(double)j < rockLayer` — the last dirt row is
+        // `ceil(rockLine) - 1` (C# keeps `num4` fractional).
+        let last_dirt = rock_line.ceil() as i32 - 1;
+        assert_eq!(w.tile(200, last_dirt).unwrap().kind, TILE_DIRT);
+        assert_eq!(w.tile(200, last_dirt).unwrap().wall, WALL_DIRT);
+        assert_eq!(w.tile(200, last_dirt + 1).unwrap().kind, TILE_STONE);
+        assert_eq!(w.tile(200, last_dirt + 1).unwrap().wall, WALL_STONE);
         assert_eq!(w.tile(200, 599).unwrap().kind, TILE_STONE);
         assert_eq!(w.tile(200, 600).unwrap().kind, TILE_ASH);
         // No desert tiles under the flag.
         assert!(w.tiles.iter().all(|t| t.kind != TILE_SAND));
     }
 
-    /// c31901 — `TerrainPass.FillColumn` (`TerrainPass.cs:246-271`) paints only
-    /// dirt (type 0) / stone (type 1) and writes no wall: the desert is a later
-    /// pass (`DesertBiome`, `WorldGen.cs:12543-12573`, the port's
+    /// c31901/c31917 — `TerrainPass.FillColumn` (`TerrainPass.cs:246-271`) paints
+    /// only dirt (type 0) / stone (type 1) and no desert band: the desert is a
+    /// later pass (`DesertBiome`, `WorldGen.cs:12543-12573`, the port's
     /// `desert::full_desert`), never a fixed band west of spawn. The height map
     /// carries no desert fields and `fill_terrain` lays no sand/hardened-sand/
-    /// sandstone tiles nor the 216/187 wall bands for any width.
+    /// sandstone tiles nor the 216/187 desert wall bands for any width (the
+    /// dirt 2 / stone 1 wall pre-lay and ash floor are the documented compact
+    /// deviation, docs/ANALYSIS.md "Terrain hybrid").
     #[test]
     fn fill_terrain_lays_no_baked_desert_band() {
         let (width, height) = (2200, 800);
@@ -1030,10 +1023,10 @@ mod tests {
         );
         let last = width - 1;
         let depth = (800.0f32 * 0.2 * (1.0 + noise.value(last as f32 * 0.05, 3.0) * 0.1))
-            .clamp(800.0 * 0.06, 800.0 * 0.35) as i32;
+            .clamp(800.0 * 0.06, 800.0 * 0.35) as f64;
         assert_eq!(
             w.rock_raw,
-            (map.heights[last as usize] + depth) as f64,
+            map.heights[last as usize] as f64 + depth,
             "GenVars.rockLayer = last column's running rock line"
         );
     }

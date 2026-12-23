@@ -4298,16 +4298,25 @@ mod tests_union_b {
             let pick = mirror.next_max(4);
             let _px = mirror.next_float();
             let _py = mirror.next_float();
-            mirror_block(&mut mirror, 0, 0);
+            // The NewDust(0,0) default block (`mirror_block`), keeping the
+            // rolled base velocity so the ×2 can be asserted.
+            let _ = mirror.next_max(1);
+            let _ = mirror.next_max(1);
+            let vx = mirror.next_range(-20, 21) as f32 * 0.1;
+            let vy = mirror.next_range(-20, 21) as f32 * 0.1;
+            let _ = mirror.next_max(3);
+            let _ = mirror.next_range(-20, 21);
             let sc = 0.8 + mirror.next_float() * 0.6;
-            picks.push((pick, sc));
+            picks.push((pick, sc, Vec2::new(vx, vy)));
         }
         assert_eq!(stream_of(&mut app), mirror, "the case-11 draw sequence is exact");
         let slots = live(&app);
         assert_eq!(slots.len(), 50);
-        for (k, &(pick, sc)) in picks.iter().enumerate() {
+        for (k, &(pick, sc, base_v)) in picks.iter().enumerate() {
             let d = slots[k];
             assert_eq!(d.dust_type, 267);
+            assert_eq!(d.velocity, Vec2::new(base_v.x * 2.0, base_v.y * 2.0),
+                "NewDustPerfect velocity is doubled (`Main.cs:13714`)");
             assert!(d.no_gravity);
             assert_eq!(d.fade_in, 0.5);
             assert_eq!(d.scale, sc);
@@ -4483,7 +4492,8 @@ mod tests_union_b {
             probe.next_float(); // fadeIn local
             probe.next_float(); // scale local
             probe.next_float(); // hue
-            let _ = default_block(&mut probe, rect().top_left(), 50, 72); // inflated
+            // Inflate(15,15) on the (300,600,20,42) rect -> TopLeft (285,585).
+            let _ = default_block(&mut probe, Vec2::new(285.0, 585.0), 50, 72); // inflated
             probe.next_range(20, 70);
             if (n as f32) < count as f32 * 0.8 {
                 probe.next_float();
