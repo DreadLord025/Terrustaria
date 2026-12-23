@@ -451,21 +451,21 @@ mod tests {
         // every animation clock zeroes.
         let mut st = CoinSlotState::new();
         // A copper (71) sits in the coin row's first cell; a gold (73) moves
-        // in — the entry re-derives to the gold (`ItemSlot.cs:1016`'s tail).
+        // in - the entry re-derives to the gold (`ItemSlot.cs:988`'s tail).
         st.force_slot_state(crate::inv::coin_slot_index(0) as i32, 1, 71, 99);
         st.force_slot_state(crate::inv::coin_slot_index(0) as i32, 1, 73, 1);
         let d = st.update_draw_state(crate::inv::coin_slot_index(0) as i32, 1, 73, 1);
         assert_eq!(d.fade_item, 0, "the force clears the fade state");
         // The vanilla index mapping: the coin row lives at inventory
         // `Player.inventory[50..53]` (`coin_slot_index`), the chest array is
-        // its own (`CoinSlot.cs:342-343`).
+        // its own (`CoinSlot.cs:233-235`).
         assert_eq!(crate::inv::coin_slot_index(0), crate::item::INV);
     }
 
     #[test]
     fn update_state_fades_a_common_coin_out_to_air() {
         // `UpdateState`'s fade arm (`CoinSlot.cs:44-56`): a CommonCoin
-        // (`ItemID.cs:1318` — 71..74) vacating a DRAWN cell (`DrawActive !=
+        // (`ItemID.cs:1102` — 71..74) vacating a DRAWN cell (`DrawActive !=
         // 0`) keeps the old type as `FadeItemType` so the icon fades out; a
         // non-coin does not. A `ForceState`-fresh entry has `DrawActive == 0`
         // — the fade arms on the second vacate.
@@ -483,7 +483,7 @@ mod tests {
 
     #[test]
     fn update_anim_steps_the_clocks_and_bounces_the_stack_change() {
-        // `UpdateState`'s stack-change arm (`CoinSlot.cs:60-77`): a stack
+        // `UpdateState`'s stack-change arm (`CoinSlot.cs:77-84`): a stack
         // change while drawn restarts the text pulse at the key table's tail
         // (`TextAnimKeys[16]` = 1.0 — the pulse reads the reversed keys and
         // grows as `UpdateAnim` drains the frame); the jump only fires once
@@ -514,7 +514,7 @@ mod tests {
 
     #[test]
     fn the_custom_cell_pulses_on_3817_and_keeps_its_own_rank() {
-        // `CoinSlot.UpdateCustom` (`CoinSlot.cs:230-238`): the dictionary is
+        // `CoinSlot.UpdateCustom` (`CoinSlot.cs:244-252`): the dictionary is
         // keyed by the ITEM id (3817), the entry's type IS that id so the
         // `Type == 3817` pulse arm (`:75`) fires; the Savings array is a
         // separate rank space.
@@ -525,7 +525,7 @@ mod tests {
         assert_eq!(d.coin_anim_frame, 0);
         // A count change arms the text pulse at the tail key; it grows as
         // UpdateSlotAnims drains the frame (the Custom dictionary steps
-        // LAST, `:270-273`).
+        // LAST, `:288-291`).
         let d = st.update_custom(3817, 6);
         assert_eq!(d.stack_text_scale, 1.0, "the pulse starts at the tail key");
         st.update_slot_anims();
@@ -538,7 +538,7 @@ mod tests {
 
     #[test]
     fn the_chest_array_is_its_own_rank_space() {
-        // `CoinSlot.cs:342-343`: `ChestEntries[200]` vs `InventoryEntries[59]`
+        // `CoinSlot.cs:233-235`: `ChestEntries[200]` vs `InventoryEntries[59]`
         // — the same slot number in the chest row does not touch the
         // inventory's entry.
         let mut st = CoinSlotState::new();
@@ -553,10 +553,10 @@ mod tests {
     }
 
     /// The S1-H-9 follow-up: `draw_slot` now consumes `UpdateDrawState`
-    /// (`ItemSlot.cs:2349`). A coin-row cell (context 1, vanilla index 50)
+    /// (`ItemSlot.cs:2333`). A coin-row cell (context 1, vanilla index 50)
     /// that gains stack arms the text pulse and the jump, and a vacated coin
     /// keeps a `fade_item` so the slot still draws the fading strip
-    /// (`ItemSlot.cs:2500`'s `flag4`).
+    /// (`ItemSlot.cs:2484`'s `flag4`).
     #[test]
     fn the_coin_row_draw_state_feeds_the_slot_consumption() {
         let mut st = CoinSlotState::new();
@@ -568,7 +568,7 @@ mod tests {
         assert_eq!(d.fade_item, 0);
         // A pickup raises the stack: the pulse arms at the tail key, then
         // grows as UpdateSlotAnims drains the frame (the per-frame step the
-        // draw pass runs after the interface layers, `Main.cs:44936`).
+        // draw pass runs after the interface layers, `Main.cs:46100`).
         let _ = st.update_draw_state(slot, 1, 71, 9);
         st.update_slot_anims();
         let d = st.update_draw_state(slot, 1, 71, 9);
@@ -592,9 +592,9 @@ mod tests {
         assert!(d.fade_scale <= 1.0);
     }
 
-    /// G4-5 - `CoinSlot.UpdateSlotAnims` (`Main.cs:44936`) is the per-frame
+    /// G4-5 - `CoinSlot.UpdateSlotAnims` (`Main.cs:46100`) is the per-frame
     /// step; after the clocks drain, `UpdateAnim` clears `FadeItemType`
-    /// (`CoinSlot.cs:178-186`) so a vacated cell stops drawing the ghost.
+    /// (`CoinSlot.cs:134-137`) so a vacated cell stops drawing the ghost.
     #[test]
     fn g4_5_update_slot_anims_drains_and_clears_the_coin_fade() {
         let mut st = CoinSlotState::new();

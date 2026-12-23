@@ -644,6 +644,7 @@ pub(crate) fn draw_capture_entity_tail(
     // read (`cw.max_dust_to_draw`), not the hardcoded 6000 sentinel.
     crate::snow::draw_capped(
         &mut *cw.dust, renderer, cw.lookups, cw.light, cw.style.brightness, camera, 1.0, fx_screen,
+        (camera - fx_screen * 0.5).trunc(),
         cw.max_dust_to_draw,
     );
     // J8-3: `Main.DrawDust`'s generic pass over every type the four

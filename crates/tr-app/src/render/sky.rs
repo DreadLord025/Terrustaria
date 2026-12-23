@@ -1177,7 +1177,7 @@ pub(crate) fn draw_cloud_color(
 /// (each pass's own formula), the screen X straight off `Cloud.position.X`
 /// (`UpdateCloudParallax` already moved it against the camera). `sky` is
 /// `Main.ColorOfTheSkies` and `global_cloud_alpha` is
-/// `ProcessCloudAlpha() * Main.atmo` (`Main.cs:59330`).
+/// `ProcessCloudAlpha() * Main.atmo` (`Main.cs:60999`).
 ///
 /// `EndDrawingClouds` → `NextHorizonRenderer.CloudsEnd`
 /// (`NextHorizonRenderer.cs:327-361`) re-draws the buffered sprites through
@@ -1556,8 +1556,9 @@ pub(crate) fn draw_sky(
     cloud_field: &crate::cloud::CloudField,
     sky: &SkyAssets,
     // W4-g70 lane 8: the LIVE star pool (`Star.cs`) — the per-tick twinkle/
-    // rotation/fadeIn/falling state the draw reads.
-    stars: &[crate::star_field::Star],
+    // rotation/fadeIn/falling state the draw reads; mutable because DrawStar
+    // clears `fadeIn` on a drawn falling frame (`Main.cs:64858`).
+    stars: &mut [crate::star_field::Star],
     surface_px: f32,
     is_day: bool,
     clock_time: f64,
@@ -1567,7 +1568,7 @@ pub(crate) fn draw_sky(
     storm: f32,
     background_enabled: bool,
     // `Main.mapFullscreen` — `ShouldDrawSurfaceBackground` returns false while
-    // the fullscreen map is open (`Main.cs:59715-59718`).
+    // the fullscreen map is open (`Main.cs:61313-61316`).
     map_fullscreen: bool,
     // `Main.caveParallax` (`Main.cs:53059`, `this.bgParallax = caveParallax`):
     // the "Parallax" slider's scroll factor for the underground backdrop.
@@ -1673,7 +1674,7 @@ pub(crate) fn draw_sky(
     // `FocusHelper.AllowSkyMovement` (`FocusHelper.cs:11-25`): the cloud-bank
     // drift only advances while the window is selected and the game unpaused.
     allow_sky_movement: bool,
-    // B09: `Main.gameMenu` (`Main.cs:62041-62044`, `:59303`, `:59349`): the
+    // B09: `Main.gameMenu` (`Main.cs:62041-62044`, `:60971-60973`, `:61017-61020`): the
     // front-end layout (scAdj 0, the 180/0 pushBGTopHack pair, the fixed
     // forest/mountain tops) and `bgTopY = 0` for the sky plane.
     game_menu: bool,
@@ -1813,7 +1814,7 @@ pub(crate) fn draw_sky(
     if !map_fullscreen && stars_visible {
         // `:64829-64833`: the tiny-surface worlds pin bgTopY to 0.
         let star_top = if world.world_surface <= 30.0 { 0.0 } else { bg_top_y };
-        for (i, s) in stars.iter().enumerate() {
+        for (i, s) in stars.iter_mut().enumerate() {
             if s.hidden {
                 continue;
             }
@@ -1871,6 +1872,12 @@ pub(crate) fn draw_sky(
             // the head at `fallSpeed * j * 0.4`, scale and colour fading
             // by `1 - j/30`.
             if s.falling {
+                // `Main.cs:64858`: `theStar.fadeIn = 0f;` — cleared only on a
+                // drawn falling frame, AFTER the brightness was derived from the
+                // residual `fadeIn` (`:64783`) and after the `num3 <= 0` early
+                // out (`:64788`). A star that starts falling with `fadeIn == 1`
+                // (fresh noon respawn) therefore stays invisible while falling.
+                s.fade_in = 0.0;
                 let n = s.fall_time.min(30);
                 for j in 1..n {
                     let jf = j as f32;
@@ -2556,7 +2563,7 @@ pub(crate) fn draw_surface_bg(
     let far_desert = bg_alpha_far[1];
     let far_snow = bg_alpha_far[4];
     let far_ocean = bg_alpha_far[3];
-    // `Main.cs:59327`: `num3 = (0 - (screenPosition.Y - 300)) / (worldSurface * 16)`
+    // `Main.cs:60995-60996`: `num3 = (0 - (screenPosition.Y - 300)) / (worldSurface * 16)`
     // — C# clamps the DIVISOR's tile count to 1 (`num2 = 1f`), i.e. 16 px, not
     // the `world_surface_px.max(1.0)` 1 px the gates use (`a17-sky-06-4`).
     let magic_denom = (world.world_surface as f32).max(1.0) * TILE_PX;
@@ -2602,7 +2609,7 @@ pub(crate) fn draw_surface_bg(
     // remix world in-game (true on its front end, `game_menu`) and while the
     // fullscreen map is open.
     let should_draw_surface = should_draw_surface_background(remix, game_menu, map_fullscreen);
-    // The block from `Main.cs:59354` (`!drunkWorldGen && flag &&
+    // The block from `Main.cs:61023` (`!drunkWorldGen && flag &&
     // screenPosition.Y/16 <= worldSurface + 10`), inside `BackgroundEnabled`,
     // carries the storm banks, the mountain steps and the closer clouds.
     let bg_block = view_top <= world_surface_px + 10.0 * TILE_PX;
@@ -2696,7 +2703,7 @@ pub(crate) fn draw_surface_bg(
     // `Cloud.UpdateCloudParallax` (`Cloud.cs:295-316`, called per draw at
     // `Main.cs:61833`) already shifted it against the camera pan and
     // `Cloud.Update` integrates the wind drift (`Cloud.cs:391`).
-    // `num5 = ProcessCloudAlpha() * Main.atmo` (`Main.cs:59330`):
+    // `num5 = ProcessCloudAlpha() * Main.atmo` (`Main.cs:60999`):
     // `ProcessCloudAlpha` multiplies every ACTIVE sky's `GetCloudAlpha()` and
     // clamps to `[0,1]` (`SkyManager.cs:101-108`). Every other ported sky
     // keeps the base 1 (`CustomSky.cs:21-24`); the lunar-pillar skies
@@ -2708,15 +2715,15 @@ pub(crate) fn draw_surface_bg(
     // `update_cloud_skies` (`event_skies.rs`).
     let cloud_sky_alpha = event_skies.process_cloud_alpha();
     let global_cloud_alpha = atmo * cloud_sky_alpha;
-    // The closer/closest block's own gate (`Main.cs:59354`): `!drunkWorldGen &&
+    // The closer/closest block's own gate (`Main.cs:61023`): `!drunkWorldGen &&
     // flag && screenPosition.Y / 16 <= worldSurface + 10`; each pass then
     // re-checks the tighter `screenPosition.Y < worldSurface * 16 + 16`
-    // (`Main.cs:59648`, `:59667`).
+    // (`Main.cs:61323`, `:61343`).
     let cloud_block = should_draw_surface
         && !drunk
         && bg_block
         && view_top < world_surface_px + TILE_PX;
-    // `Main.cs:59332-59335`: the `HorizonRenderer.DrawSurfaceLayer(0..3)` calls
+    // `Main.cs:61001-61003`: the `HorizonRenderer.DrawSurfaceLayer(0..3)` calls
     // interleave the sunrise/sunset washes with the cloud passes. Only layer 3
     // paints (the colorgradient); the C# calls all four unconditionally and lets
     // each check `ShouldDrawSurfaceBackground`.
@@ -2743,7 +2750,7 @@ pub(crate) fn draw_surface_bg(
             drunk,
         );
     };
-    horizon_layer(r, 0); // `:59332` — before `DrawClouds_Distant`
+    horizon_layer(r, 0); // `:61001` — before `DrawClouds_Distant`
     if should_draw_surface && view_top < world_surface_px + TILE_PX {
         // `DrawClouds_Distant` (`Main.cs:61360-61378`): unscaled Y, hack 0.
         draw_cloud_pass(
@@ -2760,7 +2767,7 @@ pub(crate) fn draw_surface_bg(
             global_cloud_alpha,
         );
     }
-    horizon_layer(r, 1); // `:59335` — after `DrawClouds_Distant`
+    horizon_layer(r, 1); // `:61003` — after `DrawClouds_Distant`
     // `DrawSurfaceBG` positions every layer from `screenPosition.Y` alone; anchoring
     // them to the surface of the camera's own column made the whole skyline jump
     // whenever the camera crossed a hill, so the horizon follows the world's average
@@ -2769,7 +2776,7 @@ pub(crate) fn draw_surface_bg(
         // `cloudBG` layers: two storm cloud banks behind the mountains, fading in
         // with cloudAlpha. They keep the sky busy between the horizon and the zenith.
         //
-        // `Main.cs:59374-59446`: each bank's colour is
+        // `Main.cs:61044-61114`: each bank's colour is
         // `colorOfSurfaceBackgroundsBase * num9 * num5` (num9 = the clamped
         // `cloudBGAlpha`, num5 = `ProcessCloudAlpha()*atmo` = the port's
         // `global_cloud_alpha`), and the tiled phase carries the wind-driven
@@ -2805,7 +2812,7 @@ pub(crate) fn draw_surface_bg(
         draw_storm_band(r, 1.0 / 0.09);
         if let Some(t) = sky.storm_far {
             let num10 = t.w * 1.65;
-            // `:59385-59388`: the advance is gated on AllowSkyMovement; the
+            // `:61054-61057`: the advance is gated on AllowSkyMovement; the
             // wrap below runs every frame.
             if allow_sky_movement {
                 bgx[0] += wind_speed_current * 0.09 * 9.0 * day_rate;
@@ -2841,7 +2848,7 @@ pub(crate) fn draw_surface_bg(
         draw_storm_band(r, 1.0 / 0.12);
         if let Some(t) = sky.storm_near {
             let num10 = t.w * 1.85;
-            // `:59420-59423`: same AllowSkyMovement gate.
+            // `:61089-61092`: same AllowSkyMovement gate.
             if allow_sky_movement {
                 bgx[1] += wind_speed_current * 0.12 * 9.0 * day_rate;
             }

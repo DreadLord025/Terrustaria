@@ -1942,7 +1942,7 @@ pub fn draw_hud(
         if *loadout_mouse_over != loadout_hover {
             *loadout_mouse_over = loadout_hover;
             if loadout_hover != -1 {
-                chest_panel.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)`
+                chest_panel.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)`
             }
         }
         // `Main.DrawPVPIcons` (`Main.cs:42089`) is the FIRST call inside
@@ -2032,7 +2032,7 @@ pub fn draw_hud(
         // The buttons' hover-edge ticks (`DoStatefulTickSound`, `Main.cs:3244`)
         // — played after the chest panel's audio borrow ends.
         for _ in 0..hit.hover_ticks {
-            chest_panel.audio.play("Menu_Tick");
+            chest_panel.audio.play_menu("Menu_Tick");
         }
         open_hover = hit.hovered;
         open_housing = hit.housing;
@@ -2081,7 +2081,7 @@ pub fn draw_hud(
         // (`Main.cs:42240-42241`): the 12 cue fires when the hovered tab
         // changes to another tab (leaving to -1 is silent, `:3249-3259`).
         if chrome::page_hover_tick(page_tab) {
-            chest_panel.audio.play("Menu_Tick"); // `:3256` → `:3244`
+            chest_panel.audio.play_menu("Menu_Tick"); // `:3256` → `:3244`
         }
         // `Main.cs:42242-42257`: a hovered tab clears the hover item
         // (`ClearHoverItem()`, `:42244`) and sets `hoverItemName` to its
@@ -2356,7 +2356,7 @@ pub fn draw_hud(
         // (`Main.cs:43624-43635`).
         hotbar_lock_text = chrome::hotbar_lock_hover_text(*hotbar_lock_hover, hb_locked);
         if hotbar_lock_tick {
-            chest_panel.audio.play("Menu_Tick"); // `:43648` → `:3456`
+            chest_panel.audio.play_menu("Menu_Tick"); // `:43648` → `:3456`
         }
         // `Main.DrawBuilderAccToggles`' block-replacement + torch-biome icons
         // (`Main.cs:48665`): the shared `toggleAccMouseOver` int latch
@@ -2395,7 +2395,7 @@ pub fn draw_hud(
         ) {
             // `Main.DoStatefulTickSound(ref Main.mapStyleMouseOver, state)`
             // (`Main.cs:42212`): the 12 cue on the icon enter edge.
-            chest_panel.audio.play("Menu_Tick");
+            chest_panel.audio.play_menu("Menu_Tick");
         }
         // `Main.cs:42800-42803`: with `NewCraftingUI.Visible` the crafting panel is
         // drawn after `Main.DrawInventory`'s own passes. The guide slot cannot be

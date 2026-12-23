@@ -102,7 +102,7 @@ pub(crate) struct WireKiteTick {
     pub dummy_hold: bool,
 }
 
-/// `Kill()` (`Projectile.cs:70644-70648`) — the sibling-module deactivation
+/// `Kill()` (`Projectile.cs:73330-73346`) — the sibling-module deactivation
 /// (the `projectile_ai_spear` precedent; `Projectile::kill` is private).
 fn kill(p: &mut Projectile) {
     p.kill_time_left = p.time_left;

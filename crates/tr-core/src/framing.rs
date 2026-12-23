@@ -944,11 +944,11 @@ fn grass_frame_of(x: i32, y: i32, num: i32, variant: usize, n: &mut Nb) -> (i16,
         }
     }
 
-    // WorldGen.cs:84390-84836. `TileID.Sets.HasSlopeFrames` (WorldGen.cs:84245)
+    // WorldGen.cs:85901-86295. `TileID.Sets.HasSlopeFrames` (WorldGen.cs:85756)
     // has no grass-family member — their slope look comes from the slope draw
     // path — so the slope-frame block is not ported here.
     if rect.is_none() {
-        // WorldGen.cs:84398-84402: for the grass family the base `-2` slots
+        // WorldGen.cs:85909-85913: for the grass family the base `-2` slots
         // rejoin the mass before the generic chain runs.
         if matches!(num, 2 | 23 | 60 | 70 | 109 | 199 | 477 | 492 | 633 | 661 | 662)
             || td::TILE_MOSS.has(num as u16)
@@ -956,7 +956,7 @@ fn grass_frame_of(x: i32, y: i32, num: i32, variant: usize, n: &mut Nb) -> (i16,
         {
             merge_eq(n, num, -2);
         }
-        // The generic chain (WorldGen.cs:84403-84765) with `-1` = open.
+        // The generic chain (WorldGen.cs:85914-86295) with `-1` = open.
         let mut mask = 0u8;
         for (i, bit) in [
             UP, DOWN, LEFT, RIGHT, UP_LEFT, UP_RIGHT, DOWN_LEFT, DOWN_RIGHT,
@@ -974,13 +974,13 @@ fn grass_frame_of(x: i32, y: i32, num: i32, variant: usize, n: &mut Nb) -> (i16,
                 break;
             }
         }
-        // WorldGen.cs:84767-84784: the interior fallback.
+        // WorldGen.cs:86278-86294: the interior fallback.
         if rect.is_none() {
             rect = Some(([18, 36, 54][variant], 18));
         }
     }
     let (fx, fy) = rect.expect("grass framing always resolves");
-    // WorldGen.cs:84785-84792 shifts the fourth large-frame row down 90 px;
+    // WorldGen.cs:86296-86303 shifts the fourth large-frame row down 90 px;
     // no grass-family tile uses `tileLargeFrames` and the `frameNumber`
     // stand-in only yields 0..=2, so the shift cannot trigger.
     (fx, fy)
@@ -990,9 +990,9 @@ fn grass_frame_of(x: i32, y: i32, num: i32, variant: usize, n: &mut Nb) -> (i16,
 // `Framing.SelfFrame8Way` (Framing.cs:193-324): the gemspark blocks (255-268),
 // the crystal block (385) and the silly balloons (446-448) frame against
 // same-group neighbours through `WillItBlend` — the 255-268 switch arm of
-// `TileFrameCosmetic` (WorldGen.cs:84819-84833), also reached by the
+// `TileFrameCosmetic` (WorldGen.cs:86330-86344), also reached by the
 // `case 385/446/447/448: break` + `goto case 255` fallthrough
-// (WorldGen.cs:81409-81413, :84818).
+// (WorldGen.cs:82918-82922, :86329).
 
 /// `Framing.blockStyleLookup` (`Framing.cs:92-98`): which sides a block
 /// presents, by `Tile.blockType()` — 0 full, 1 half brick, 2..5 slope+1.
@@ -1113,8 +1113,8 @@ static SELF_FRAME_8WAY: [Option<[(u8, u8); 3]>; 256] = {
     t
 };
 
-/// The ids routed to `Framing.SelfFrame8Way` (`WorldGen.cs:84819-84833`'s
-/// case labels plus the `385/446/447/448` fallthrough at `:81409-81413`).
+/// The ids routed to `Framing.SelfFrame8Way` (`WorldGen.cs:86330-86344`'s
+/// case labels plus the `385/446/447/448` fallthrough at `:82918-82922`).
 #[inline]
 fn uses_self_frame_8way(kind: u16) -> bool {
     matches!(kind, 255..=268 | 385 | 446..=448)
@@ -1218,7 +1218,7 @@ fn self_frame_8way(world: &World, x: i32, y: i32, variant: usize) -> Option<(i16
     Some((col as i16 * 18, row as i16 * 18))
 }
 
-/// `WorldGen.cs:84244-84388` — the `TileID.Sets.HasSlopeFrames` (421/422)
+/// `WorldGen.cs:85756-85900` — the `TileID.Sets.HasSlopeFrames` (421/422)
 /// slope-frame arm. It sits between the per-type rectangle chain and the
 /// generic `-2`/rule fallback: a solid tile (blockType 0) reads the facing
 /// slopes of its four sides, a sloped tile (blockType 2..5, the tile's own
@@ -1240,7 +1240,7 @@ fn slope_frame_rect(
     let [up_slope, down_slope, left_slope, right_slope, ul_slope, ur_slope, dl_slope, dr_slope] =
         *slopes;
     if block_type == 0 {
-        // `:84249-84252` — the face a merged side must show (`topSlope()` is
+        // `:85760-85763` — the face a merged side must show (`topSlope()` is
         // slope 1 or 2, `leftSlope()` 2 or 4, `rightSlope()` 1 or 3,
         // `bottomSlope()` 3 or 4; `Tile.cs:290-328`).
         let flag8 = up == num && matches!(up_slope, 1 | 2);
@@ -1249,9 +1249,9 @@ fn slope_frame_rect(
         let flag11 = down == num && matches!(down_slope, 3 | 4);
         let mut num11 = 0i32;
         let mut num12 = 0i32;
-        // `:84255-84303` — three or four faces: the outer-corner cell.
+        // `:85766-85813` — three or four faces: the outer-corner cell.
         if (flag8 as i32) + (flag9 as i32) + (flag10 as i32) + (flag11 as i32) > 2 {
-            // `:84257-84258` — `tile` here is the UP tile (`:81423`), so both
+            // `:85768-85769` — `tile` here is the UP tile (`:82932`), so both
             // counts read the up neighbour's slope first, then right/down/left.
             let num13 = (up_slope == 1) as i32
                 + (right_slope == 1) as i32
@@ -1290,7 +1290,7 @@ fn slope_frame_rect(
             }
             return Some(((18 + num11) as i16 * 18, num12 as i16 * 18));
         }
-        // `:84306-84328` — one or two faces: the inner-corner cells.
+        // `:85815-85839` — one or two faces: the inner-corner cells.
         if flag8 && flag9 && down == num && right == num {
             num12 = 2;
         } else if flag8 && flag10 && down == num && left == num {
@@ -1311,7 +1311,7 @@ fn slope_frame_rect(
         // Half brick (blockType 1) has no arm.
         return None;
     }
-    // `:84331-84388` — the tile itself is sloped (blockType 2..5): frame the
+    // `:85842-85898` — the tile itself is sloped (blockType 2..5): frame the
     // two faces the slope exposes.
     let (mut num17, mut num18, mut num19) = (-1, -1, -1);
     let mut num20 = 0i32;
@@ -1365,9 +1365,9 @@ fn slope_frame_rect(
 
 /// Computes the frame for one tile. Returns `(frameX, frameY)` in tileset pixels.
 ///
-/// `WorldGen.TileFrame(i, j)` with `resetFrame: false` (`WorldGen.cs:81713`) —
+/// `WorldGen.TileFrame(i, j)` with `resetFrame: false` (`WorldGen.cs:82837-82891`) —
 /// the stored `frameNumber` variant is reused. The reset arm (a fresh
-/// `genRand.Next(0, 3)` roll, `:81705-81709`) lives in the pass functions
+/// `genRand.Next(0, 3)` roll, `:83215-83218`) lives in the pass functions
 /// ([`frame_world`]/[`reframe_area`]), which store the roll before framing.
 pub fn frame_of(world: &World, x: i32, y: i32) -> Option<(i16, i16)> {
     let variant = world.frame_number(world.index(x, y)) as usize;
@@ -1384,11 +1384,11 @@ fn merge<F: Fn(u16) -> bool>(n: &mut [i32; 8], me: i32, pred: F) {
 }
 
 /// The eight neighbour slots of [`frame_of_variant`] after the directed merge
-/// phase (`WorldGen.cs:81516-81561`), the pre-merge block (`:81562-81700`) and
-/// the thorn down-merge (`:82043-82066`). Shared with the
+/// phase (`WorldGen.cs:83025-83070`), the pre-merge block (`:83071-83209`) and
+/// the thorn down-merge (`:83554-83577`). Shared with the
 /// `TileMergeAttemptFrametest` probe ([`neighbour_merge_flag`]), which needs
 /// the neighbour's slots to know whether its `-2` transition table
-/// (`:84930-85752`) would set a merge flag toward the centre.
+/// (`:84930-85753`) would set a merge flag toward the centre.
 fn merge_slots(world: &World, x: i32, y: i32, tile: &Tile, me: u16, num: i32) -> [i32; 8] {
     let up_t = world.tile(x, y - 1);
     let down_t = world.tile(x, y + 1);
@@ -1489,19 +1489,19 @@ fn merge_slots(world: &World, x: i32, y: i32, tile: &Tile, me: u16, num: i32) ->
     left = dir[2];
     right = dir[3];
 
-    // `WorldGen.cs:81562-81700` — the pre-merge block that runs after the
+    // `WorldGen.cs:83071-83209` — the pre-merge block that runs after the
     // directed phase and before the per-type/grass switches. It operates on the
     // neighbour kinds and their stored frame rows / slope / half-brick flags,
     // changing only the four side slots. Ported in the same order as the C#;
     // the `num` here is the normalised framing type (`Main.tileStone[num]`
-    // already folded at :81416-81419), exactly as the C# uses `num`.
+    // already folded at :82925-82928), exactly as the C# uses `num`.
     {
-        // `:81565-81586` — the stone/moss family gate (`flag`/`flag4`).
+        // `:83074-83130` — the stone/moss family gate (`flag`/`flag4`).
         let flag = matches!(num, 1 | 25 | 117 | 147 | 161 | 163 | 164 | 200 | 203 | 225)
             || td::TILE_MOSS.has(num as u16);
         let up_fy = up_t.map_or(-1, |t| t.frame_y as i32);
         let down_fy = down_t.map_or(-1, |t| t.frame_y as i32);
-        // `:81587-81596` — the 165 stairstep merges, gated on the neighbour
+        // `:83096-83105` — the 165 stairstep merges, gated on the neighbour
         // frame row (down: 0/72, up: 54/90).
         if down == 165 && flag && (down_fy == 0 || down_fy == 72) {
             down = num;
@@ -1509,7 +1509,7 @@ fn merge_slots(world: &World, x: i32, y: i32, tile: &Tile, me: u16, num: i32) ->
         if up == 165 && flag && (up_fy == 54 || up_fy == 90) {
             up = num;
         }
-        // `:81597-81631` — the 693/694 flat-drip merges, with the
+        // `:83106-83140` — the 693/694 flat-drip merges, with the
         // `frameY >= 18`/`>= 36` gate (693 up uses 18, all others 36).
         let flag5 = down_fy == 0;
         let flag6 = if up == 693 { up_fy >= 18 } else { up_fy >= 36 };
@@ -1519,7 +1519,7 @@ fn merge_slots(world: &World, x: i32, y: i32, tile: &Tile, me: u16, num: i32) ->
         if (up == 693 || up == 694) && flag && flag6 {
             up = num;
         }
-        // `:81632-81647` — the slope auto-merges (platforms excluded).
+        // `:83141-83156` — the slope auto-merges (platforms excluded).
         if (slope == 1 || slope == 2)
             && down > -1
             && !td::SET_PLATFORMS.has(down as u16)
@@ -1544,7 +1544,7 @@ fn merge_slots(world: &World, x: i32, y: i32, tile: &Tile, me: u16, num: i32) ->
         {
             down = num;
         }
-        // `:81648-81658` — tile 124's solid up/down merge.
+        // `:83157-83167` — tile 124's solid up/down merge.
         if num == 124 {
             if up > -1 && td::TILE_SOLID.has(up as u16) && !td::SET_PLATFORMS.has(up as u16) {
                 up = num;
@@ -1556,14 +1556,14 @@ fn merge_slots(world: &World, x: i32, y: i32, tile: &Tile, me: u16, num: i32) ->
                 down = num;
             }
         }
-        // `:81659-81662` — a half-brick neighbour ABOVE merges into the tile.
+        // `:83168-83171` — a half-brick neighbour ABOVE merges into the tile.
         if up > -1
             && up_t.is_some_and(|t| t.half_brick())
             && !td::SET_PLATFORMS.has(up as u16)
         {
             up = num;
         }
-        // `:81663-81684` — the left/right half-brick merge-or-open, using the
+        // `:83172-83193` — the left/right half-brick merge-or-open, using the
         // neighbour's RAW type for the `tile3.type != num` compare.
         if left > -1 && left_t.is_some_and(|t| t.half_brick()) {
             if tile.half_brick() {
@@ -1579,7 +1579,7 @@ fn merge_slots(world: &World, x: i32, y: i32, tile: &Tile, me: u16, num: i32) ->
                 right = -1;
             }
         }
-        // `:81685-81700` — a half-brick tile hides both sides and its top; a
+        // `:83194-83209` — a half-brick tile hides both sides and its top; a
         // half-brick below hides the bottom.
         if tile.half_brick() {
             if left != num {
@@ -1595,13 +1595,13 @@ fn merge_slots(world: &World, x: i32, y: i32, tile: &Tile, me: u16, num: i32) ->
         }
     }
 
-    // W4-g83 (contract §4): the thorn down-merge (`WorldGen.cs:82043-82066`)
+    // W4-g83 (contract §4): the thorn down-merge (`WorldGen.cs:83554-83577`)
     // — cases 32/352/69/655 fold a matching grass neighbour BELOW into the
     // thorn (`down = num`). These are DIRECT `down = num` assignments, not
     // `TileMergeAttempt` calls, so the GenTileData merge parser never emits
     // them and `td::merges` cannot carry them — the hand insertion is the
-    // correct home. AFTER the slope adjustments (`:81632-81700` precedes
-    // `:82043`): a sloped grass-below cell reads `down = -1` and does not
+    // correct home. AFTER the slope adjustments (`:83141-83209` precedes
+    // `:83554`): a sloped grass-below cell reads `down = -1` and does not
     // merge. The thorn kinds are not stone/aliases, so `num` is the kind.
     let grass_below: u16 = match me {
         32 => 23,
@@ -2989,6 +2989,49 @@ pub fn reframe_walls_area_with_rng(
         false,
         Some(rng),
     )
+}
+
+/// [`reframe_tiles_area`] drawing the centre reset roll from the caller's
+/// `genRand` stream (`WorldGen.genRand` == `Main.rand`) instead of
+/// `world.frame_rng`: the `WorldGen.Convert` arms (`Convert_ActuallyConvertTile`
+/// -> `SquareTileFrame`, `WorldGen.cs:56878`; torch :56861) draw the ambient
+/// stream, so the Convert walk threads its caller `rng` here.
+pub fn reframe_tiles_area_rng(
+    world: &mut World,
+    cx: i32,
+    cy: i32,
+    radius: i32,
+    reset: bool,
+    rng: &mut crate::unified_random::UnifiedRandom,
+) -> Vec<crate::torch::TorchKill> {
+    let r = radius.max(1);
+    reframe_area_inner_rng(
+        world,
+        cx - r,
+        cy - r,
+        cx + r,
+        cy + r,
+        Some((cx, cy)),
+        reset,
+        true,
+        false,
+        false,
+        Some(rng),
+    )
+}
+
+/// [`reframe_walls_area_with_rng`] under the Convert-arm name: the
+/// `Convert_ActuallyConvertWall` -> `SquareWallFrame` (`WorldGen.cs:56894`)
+/// reset roll draws the caller's `genRand` stream.
+pub fn reframe_walls_area_rng(
+    world: &mut World,
+    cx: i32,
+    cy: i32,
+    radius: i32,
+    reset: bool,
+    rng: &mut crate::unified_random::UnifiedRandom,
+) -> Vec<crate::torch::TorchKill> {
+    reframe_walls_area_with_rng(world, cx, cy, radius, reset, rng)
 }
 
 /// Re-frames an inclusive rectangle after a bulk edit (`DesertBiome.CleanupArea`,

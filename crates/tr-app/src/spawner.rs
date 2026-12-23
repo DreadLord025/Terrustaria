@@ -8823,7 +8823,7 @@ mod tests {
                     }
                 }
                 _ => {
-                    let d = ref_rng.next_max(3); // `:892`
+                    let d = ref_rng.next_max(3); // `:893`
                     if d != 0 {
                         (jrate, (jmax as f32 as f64 * 0.6) as i32)
                     } else {
@@ -8926,7 +8926,7 @@ mod tests {
         // (`:858/:883/:905`) and rolls the graveyard/peace-candle ladders —
         // no graveyard: town 1 `Next(3) == 1` → friendly + ×0.6 else ×2
         // (`:870-878`), town 2 `Next(3) != 0` → friendly + ×0.6 else ×3
-        // (`:892-900`), town ≥3 classic sets friendly without a draw and
+        // (`:893-901`), town ≥3 classic sets friendly without a draw and
         // always ×0.6 (`:917-921`, `!Main.expertMode` = `!npc_expert_mode`).
         let w = ground();
         let y = 25.0 * 16.0; // surface, day
@@ -8944,7 +8944,7 @@ mod tests {
                     )
                 }
                 2 => {
-                    let d = ref_rng.next_max(3); // `:892`
+                    let d = ref_rng.next_max(3); // `:893`
                     (
                         d != 0,
                         if d != 0 { 600 } else { 1800 },
@@ -9980,7 +9980,7 @@ mod tests {
                                 max = (max as f32 as f64 * 0.6) as i32; // `:890`
                             }
                         } else if reference.next_max(3) != 0 {
-                            // `:892`
+                            // `:893`
                             fr = true;
                             max = (max as f32 as f64 * 0.6) as i32; // `:896`
                         } else {

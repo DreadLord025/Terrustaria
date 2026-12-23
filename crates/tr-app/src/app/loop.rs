@@ -1180,7 +1180,7 @@ impl ApplicationHandler for App {
                                 if let Some(cue) =
                                     self.menu.as_mut().and_then(|m| m.take_cue())
                                 {
-                                    self.audio.play(cue);
+                                    self.audio.play_menu(cue);
                                 }
                             }
                             // `Main.GetInputText`'s Ctrl/Shift arms on the legacy
@@ -1207,7 +1207,7 @@ impl ApplicationHandler for App {
                             if let Some(cue) =
                                 self.menu.as_mut().and_then(|m| m.take_cue())
                             {
-                                self.audio.play(cue);
+                                self.audio.play_menu(cue);
                             }
                             self.apply_menu_action(action, event_loop);
                             return;
@@ -2450,7 +2450,7 @@ impl App {
                 // it is `DoStatefulTickSound` (`:3244`/
                 // `:3256`), g21's site.
                 if let Some(cue) = self.menu.as_mut().unwrap().take_cue() {
-                    self.audio.play(cue);
+                    self.audio.play_menu(cue);
                 }
                 self.apply_menu_action(action, event_loop);
             }
@@ -3812,7 +3812,7 @@ impl App {
                     }
                 }
                 if let Some(cue) = self.menu.as_mut().and_then(|m| m.take_cue()) {
-                    self.audio.play(cue);
+                    self.audio.play_menu(cue);
                 }
             }
             return;
@@ -3990,7 +3990,7 @@ impl App {
                 let _ = m.key(KeyCode::Backspace);
             }
             if let Some(cue) = self.menu.as_mut().and_then(|m| m.take_cue()) {
-                self.audio.play(cue);
+                self.audio.play_menu(cue);
             }
         }
     }

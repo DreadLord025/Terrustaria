@@ -2895,6 +2895,70 @@ mod tests {
         assert_eq!(i.drag_bounds.caught_edge, 1);
     }
 
+    /// c4549-c4553 — the fullscreen-map arms (`CaptureInterface.cs:117-129`,
+    /// `:398`, `:440-449`, `:466-470`, `:160-174`): `GetMapCoords` maps the raw
+    /// pointer to tiles (Goal 0) and the tile corners back to screen px
+    /// (Goal 1) for pinning, dragging and the marked-area rect.
+    #[test]
+    fn c4549_map_fullscreen_selection_pins_drags_and_maps_the_rect() {
+        let inf = info(); // pos (100,100), scale 2, screen 1600x900 -> origin (620,270)
+        let mut i = CaptureInterface::default();
+        i.active = true;
+        i.selected_mode = 0;
+        let mut input = CaptureInput {
+            map_fullscreen: true,
+            mouse_left: true,
+            mouse_raw_x: 820.0,
+            mouse_raw_y: 470.0,
+            ..Default::default()
+        };
+        i.update(SelectionContext::Map, &input, &inf);
+        assert!(i.edge_a_pinned);
+        assert_eq!(i.edge_a, (110, 110));
+        input.mouse_left = false;
+        input.mouse_right = true;
+        input.mouse_raw_x = 842.0;
+        input.mouse_raw_y = 492.0;
+        i.update(SelectionContext::Map, &input, &inf);
+        assert_eq!(i.edge_b, (121, 121));
+        // Goal 1 back to screen px: (110,110) -> (820,470), (121,121) -> (842,492).
+        assert_eq!(
+            i.marked_area_screen_rect(&inf, false, true),
+            Some(CaptureRect::new(820, 470, 22, 22))
+        );
+        // DragBounds: the map pin and the drag point both come from GetMapCoords.
+        let mut d = CaptureInterface::default();
+        d.active = true;
+        d.selected_mode = 1;
+        d.edge_a = (110, 110);
+        d.edge_b = (121, 121);
+        d.drag_bounds.current_aim = 3;
+        d.drag_bounds.caught_edge = 1;
+        let drag = CaptureInput {
+            map_fullscreen: true,
+            mouse_left: true,
+            mouse_raw_x: 830.0,
+            mouse_raw_y: 470.0,
+            ..Default::default()
+        };
+        d.update(SelectionContext::Map, &drag, &inf);
+        assert!(d.drag_bounds.dragging);
+        assert_eq!(d.edge_b, (115, 121), "the caught right edge follows the map x");
+        // A pointer outside the world window fails Goal 0: no pin.
+        let outside = CaptureInput {
+            map_fullscreen: true,
+            mouse_left: true,
+            mouse_raw_x: 0.0,
+            mouse_raw_y: 0.0,
+            ..Default::default()
+        };
+        let mut o = CaptureInterface::default();
+        o.active = true;
+        o.selected_mode = 0;
+        o.update(SelectionContext::Map, &outside, &inf);
+        assert!(!o.edge_a_pinned && !o.edge_b_pinned);
+    }
+
     /// The Settings ctor's MarkedAreaColor (`CaptureInterface.cs:29`):
     /// `(0.8,0.8,0.8,0) * 0.3` truncates to RGB 61, alpha 0.
     #[test]

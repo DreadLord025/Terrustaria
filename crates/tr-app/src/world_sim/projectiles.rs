@@ -720,6 +720,10 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             .micro_seeds
             .contains(tr_core::seeds::MicroSeedFlags::WORLD_IS_INFECTED),
     );
+    // c15412 — `Main.player[owner].setSquireT2` as the 680 Brand of the
+    // Inferno's `SetDefaultsFromSpawnValues` arm reads it (`Projectile.cs:
+    // 22157-22162`): the live player flag (the `set_infected_seed` pattern).
+    app.projectiles.set_squire_t2(app.player.set_squire_t2);
     // W4-d3 — `Main.tileFrame[665]` as the aiStyle-25 1014 LifeCrystalBoulder's
     // frame pin reads it (`Projectile.cs:26028`); the tile animator owns the
     // row (`app.tile_anim`, S1-G-1f), the pool only reads it (the `set_disco`
@@ -847,6 +851,8 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             .map(|s| s.kind)
             .unwrap_or(0);
         let use_animation = crate::registry::get(held).map_or(0, |d| d.use_animation as i32);
+        let armor_usable: [bool; 20] =
+            std::array::from_fn(|i| p.is_item_slot_unlocked_and_usable(i));
         crate::projectile_ai_golf::GolfContext {
             golf_state: app.golf_state.clone(),
             // `Main.gameTimeCache.TotalGameTime.TotalSeconds` — the port's
@@ -900,6 +906,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
                 app.selected,
                 &app.inventory,
                 &p.equipped,
+                &armor_usable,
             ),
             player_name: app.player_name.clone(),
             golfer_score: p.golfer_score,
@@ -4368,7 +4375,6 @@ mod summon_fixture_tests {
     fn tick(app: &mut crate::app::App) {
         if let Some(p) = &mut app.player {
             p.num_minions = 0;
-            p.slots_minions = 0.0;
         }
         update_projectiles(app, 1.0 / 60.0);
     }

@@ -63,15 +63,24 @@ fn xna_clamp(value: f32, min: f32, max: f32) -> f32 {
 }
 
 /// `Main.PreDrawMenu`'s `num` (`Main.cs:53683-53700`): the menu's UI scale is
-/// `screenHeight / 900f`, floored at 1 (`SettingDontScaleMainMenuUp` is a
-/// setting the port does not expose; vanilla's default is false). The C# then
-/// writes `Main.UIScale = num` and runs `PlayerInput.SetZoom_UI()`, which sets
-/// `Main.screenWidth/Height` to the *logical* size
-/// (`PlayerInput.cs:2537-2540`, `:2579-2587`). The menu's y anchors (`num2`,
-/// the logo's 100 px, `array4` rows) are logical pixels, exactly like the
-/// source.
-pub fn menu_ui_scale(screen_h: f32) -> f32 {
+/// `screenHeight / 900f`, floored at 1; `SettingDontScaleMainMenuUp`
+/// (`Main.cs:53691-53694`) forces 1. The C# then writes `Main.UIScale = num`
+/// and runs `PlayerInput.SetZoom_UI()`, which sets `Main.screenWidth/Height`
+/// to the *logical* size (`PlayerInput.cs:2537-2540`, `:2579-2587`). The
+/// menu's y anchors (`num2`, the logo's 100 px, `array4` rows) are logical
+/// pixels, exactly like the source.
+pub fn menu_ui_scale_with(screen_h: f32, dont_scale_main_menu_up: bool) -> f32 {
+    if dont_scale_main_menu_up {
+        return 1.0;
+    }
     (screen_h / 900.0).max(1.0)
+}
+
+/// [`menu_ui_scale_with`] with the port's default
+/// `SettingDontScaleMainMenuUp = false` (the setting is not exposed; it rides
+/// the unmodelled save keys, `settings.rs`).
+pub fn menu_ui_scale(screen_h: f32) -> f32 {
+    menu_ui_scale_with(screen_h, false)
 }
 
 /// `PlayerInput.SetZoom_UI`'s pointer half (`PlayerInput.cs:2579-2587`):
@@ -1752,6 +1761,9 @@ mod tests {
         assert_eq!(menu_ui_scale(720.0), 1.0, "the < 1 floor");
         assert_eq!(menu_ui_scale(1080.0), 1.2);
         assert_eq!(menu_ui_scale(1440.0), 1.6);
+        // `Main.cs:53691-53694`: SettingDontScaleMainMenuUp forces 1.
+        assert_eq!(menu_ui_scale_with(1440.0, true), 1.0);
+        assert_eq!(menu_ui_scale_with(1440.0, false), 1.6);
         // `Main.mouseY = (int)(original * invScale)` (`PlayerInput.cs:2583-2584`)
         // truncates: 450/1.6 = 281.25 -> 281.
         assert_eq!(menu_pointer(glam::Vec2::new(800.0, 450.0), 1440.0), glam::Vec2::new(500.0, 281.0));

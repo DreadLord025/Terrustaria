@@ -51,12 +51,14 @@ pub const COOLDOWN_BOSS_NO_CHEESE: i32 = crate::id_tables::IMMUNITY_BOSS_NO_CHEE
 /// — `TryGetCausingEntity` fails there, so the shimmer dodge is allowed.
 /// `Npc`/`Projectile` carry the type the C# uses for the boss / invasion /
 /// `CanHitPastShimmer` exceptions; `boss` mirrors the live `NPC.boss` field
-/// (`NPC.cs:6513`), not an id table.
+/// (`NPC.cs:6513`), not an id table. `active` mirrors the causing entity's
+/// live `active` (`Player.cs:39143`/`:39147` `{ active: not false }`): an
+/// inactive NPC/Projectile fails the C# pattern, so it never blocks the dodge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HurtSource {
     Other,
-    Npc { kind: i32, boss: bool },
-    Projectile(i32),
+    Npc { kind: i32, boss: bool, active: bool },
+    Projectile { kind: i32, active: bool },
 }
 
 /// One `DoBootsEffect_PlaceFlowersOnTile` write (`Player.cs:14190-14284`):
@@ -77,6 +79,35 @@ pub(crate) struct FlowerPlacement {
     /// `Player.cs:14218-14221`): the supporting tile's `invisibleBlock`
     /// (echo) coating, carried onto the placed flower cell.
     pub invisible: bool,
+}
+
+/// World handle for [`Player::update_with_grapple_pooled`] / `sticky_movement`:
+/// production passes `Mut(&mut app.world)` so `Player.StickyMovement`'s
+/// `WorldGen.KillTile` (`Player.cs:23118`) runs inline right after the break
+/// roll, at the C# RNG/mutation position; the shared-world test wrappers pass
+/// `Shared(world)` (the kill then queues to `pending_sticky_kill`).
+pub(crate) enum WorldHandle<'a> {
+    Shared(&'a World),
+    Mut(&'a mut World),
+}
+
+impl std::ops::Deref for WorldHandle<'_> {
+    type Target = World;
+    fn deref(&self) -> &World {
+        match self {
+            WorldHandle::Shared(w) => w,
+            WorldHandle::Mut(w) => &**w,
+        }
+    }
+}
+
+impl WorldHandle<'_> {
+    fn world_mut(&mut self) -> Option<&mut World> {
+        match self {
+            WorldHandle::Shared(_) => None,
+            WorldHandle::Mut(w) => Some(&mut **w),
+        }
+    }
 }
 
 const GRAVITY: f32 = 0.4;
@@ -1760,6 +1791,10 @@ pub struct Player {
     /// cooldown the Volatile Gelatin helper increments (`:42905-42910`).
     /// Not cleared by `ResetEffects` (only by the >40 fire).
     pub volatile_gelatin_counter: i32,
+    /// `Player.cordage` (`Player.cs:1046`, set `:15109-15112`, reset `:18705`):
+    /// the Cordage Guide 3068 accessory flag — the `case 52/62/382` Vine Rope
+    /// 2996 drop gate (`WorldGen.cs:65668-65675`, fed into `DropCtx::cordage`).
+    pub cordage: bool,
     /// `Player.dead`: the player is dead and waiting for the respawn timer
     /// (`Player.cs:38908`).
     pub dead: bool,
@@ -6358,6 +6393,7 @@ impl Player {
             spore_sac: false,
             volatile_gelatin: false,
             volatile_gelatin_counter: 0,
+            cordage: false,
             death_source_projectile: None,
             death_hit_dir: 0,
             // The S1-D-3p stock values (`Player.cs:1446`/`:2994`/`:870`'s
@@ -10662,6 +10698,7 @@ impl Player {
             HurtSource::Npc {
                 kind: npc_kind,
                 boss: npc_boss,
+                active: true,
             },
             cooldown_counter,
         )
@@ -10710,7 +10747,10 @@ impl Player {
             rng,
             dodgeable,
             false,
-            HurtSource::Projectile(source_projectile as i32),
+            HurtSource::Projectile {
+                kind: source_projectile as i32,
+                active: true,
+            },
             cooldown_counter,
         )
     }
@@ -10785,11 +10825,10 @@ impl Player {
 
     /// `Player.cs:31644` (`Update_NPCCollision`) — the contact-damage gate:
     /// `dash == 2 && i == eocHit && eocDash > 0` skips the NPC contact for the
-    /// target the Shield of Cthulhu dash just struck (c13312). The port's
-    /// per-NPC `contact()` has no index, so the gate applies while the dash
-    /// window is live and a target is latched (`eoc_hit >= 0`).
-    pub(crate) fn eoc_dash_contact_gate(&self) -> bool {
-        self.dash == 2 && self.eoc_hit >= 0 && self.eoc_dash > 0
+    /// target the Shield of Cthulhu dash just struck (c13312). The NPC index
+    /// (`slot`) is passed in so only the latched `eocHit` target is skipped.
+    pub(crate) fn eoc_dash_contact_gate(&self, npc_slot: i32) -> bool {
+        self.dash == 2 && self.eoc_dash > 0 && self.eoc_hit == npc_slot
     }
 
     /// `Main.UpdateWorld_Players`' tail (`Main.cs:18149-18154`): a Journey
@@ -11368,17 +11407,21 @@ impl Player {
         }
         match source {
             HurtSource::Other => true,
-            HurtSource::Npc { kind, boss } => {
-                // `:39143` — `nPC.boss || NPC.GetNPCInvasionGroup(type) != 0
-                // || NPCID.Sets.CanHitPastShimmer[type]` blocks the dodge.
-                let blocked = boss
-                    || crate::npc_scaling::get_npc_invasion_group(kind) != 0
-                    || crate::id_tables::npc_can_hit_past_shimmer(kind);
+            // `:39143` — `entity is NPC { active: not false } nPC && (nPC.boss
+            // || NPC.GetNPCInvasionGroup(type) != 0
+            // || NPCID.Sets.CanHitPastShimmer[type])` blocks the dodge only
+            // while the causing NPC is active.
+            HurtSource::Npc { kind, boss, active } => {
+                let blocked = active
+                    && (boss
+                        || crate::npc_scaling::get_npc_invasion_group(kind) != 0
+                        || crate::id_tables::npc_can_hit_past_shimmer(kind));
                 !blocked
             }
-            // `:39147-39150` — `ProjectileID.Sets.CanHitPastShimmer[type]`.
-            HurtSource::Projectile(kind) => {
-                !crate::id_tables::projectile_can_hit_past_shimmer(kind)
+            // `:39147-39150` — `entity is Projectile { active: not false } p &&
+            // ProjectileID.Sets.CanHitPastShimmer[type]`.
+            HurtSource::Projectile { kind, active } => {
+                !(active && crate::id_tables::projectile_can_hit_past_shimmer(kind))
             }
         }
     }
@@ -11795,7 +11838,7 @@ impl Player {
         // that zeroes the life pool; the death path consumes it.
         if self.hp <= 0 {
             self.death_source_projectile = match source {
-                HurtSource::Projectile(kind) => Some(kind as u16),
+                HurtSource::Projectile { kind, .. } => Some(kind as u16),
                 _ => None,
             };
             // `Player.cs:38799` — `KillMe(damageSource, ..)` gets the `Hurt`
@@ -11851,7 +11894,7 @@ impl Player {
         // and a mount is active → `Mount.TryDismount(this)`. The port's
         // `try_dismount` needs `&World`, so the request queues for the
         // `world_sim` drain (the `pending_switch_trip` convention).
-        if let HurtSource::Projectile(kind) = source {
+        if let HurtSource::Projectile { kind, .. } = source {
             if matches!(kind, 877 | 878 | 879) && self.mount.is_active() {
                 self.pending_dismount = true;
             }
@@ -14010,6 +14053,10 @@ impl Player {
             // magiluminescence_lights`; the grounded run boost reads the flag
             // at `:26688-26694`).
             5107 => self.has_magiluminescence = true,
+            // `:15109-15112` — the Cordage Guide 3068 sets `cordage`
+            // (`ResetEffects` clears it, `:18705`); the Vine Rope 2996 drop
+            // gate for tiles 52/62/382 (`WorldGen.cs:65668-65675`).
+            3068 => self.cordage = true,
             // `:14869-14873` — the Spore Sac 3336: `SporeSac(currentItem);
             // sporeSac = true;` — the helper's `Next(15)` gate + the 567/568
             // trap spawn (`SporeSac` `:42814-42897`).
@@ -15570,8 +15617,9 @@ impl Player {
         talk_npc: Option<usize>,
         allow_rain: bool,
     ) {
+        let mut world_handle = WorldHandle::Shared(world);
         self.update_with_grapple_pooled(
-            world,
+            &mut world_handle,
             input,
             grapple,
             item_in_use,
@@ -15635,7 +15683,7 @@ impl Player {
     /// this tick instead of the world-sim's post-movement seam (F5-4).
     pub(crate) fn update_with_grapple_pooled(
         &mut self,
-        world: &World,
+        world: &mut WorldHandle<'_>,
         input: PlayerInput,
         // `Player.grappling[]`/`grapCount` as a `(ProjectileID, center,
         // rotation)` triple per registered hook (`Player.cs:2742`/`:2744`) —
@@ -16733,6 +16781,9 @@ impl Player {
         // `ResetEffects`' `volatileGelatin = false` (`:18557`) — the counter
         // is NOT reset here (`:42905-42910` owns it).
         self.volatile_gelatin = false;
+        // `ResetEffects`' `cordage = false` (`Player.cs:18705`): the Cordage
+        // Guide 3068 arm of `apply_equip_functional` (`:15109-15112`) re-arms it.
+        self.cordage = false;
         // `ResetEffects`' retaliate-family clears (S1-C-7 wave B):
         // `strongBees = false` (`Player.cs:18423`), `honeyCombItem = null`
         // (`:18487`), `starCloakItem` + the four overrides = null
@@ -19515,7 +19566,7 @@ impl Player {
         // the whole flight chain AND the plain-gravity add (the C# `:26494`
         // else-if) — the ride owns vy.
         let flew = if !self.webbed && !grappling && !pulley_ride && !self.tongued {
-            self.flight_section_with_world(&mut gravity, fall_cap, Some(world))
+            self.flight_section_with_world(&mut gravity, fall_cap, Some(&**world))
         } else {
             false
         };
@@ -29149,8 +29200,16 @@ impl Player {
     ///
     /// `cart_ignore` is the C#'s `flag` (a cart above 5 px/tick ignores the
     /// drag, `:23087-23090`); `half_speed` is `flag2` (mounts 56/61,
-    /// `:23091-23094`). The tile kill and the dust are queued for the caller.
-    fn sticky_movement(&mut self, world: &World, cart_ignore: bool, half_speed: bool, rng: &mut dyn tr_core::loot::DropRng) {
+    /// `:23091-23094`). The kill runs inline on a mutable world handle
+    /// (`:23118`); a shared handle queues it to `pending_sticky_kill`. The dust
+    /// is queued for the caller.
+    fn sticky_movement(
+        &mut self,
+        world: &mut WorldHandle<'_>,
+        cart_ignore: bool,
+        half_speed: bool,
+        rng: &mut dyn tr_core::loot::DropRng,
+    ) {
         // `:23081-23084`: the C# returns while `Player.shimmering` (the absorbed
         // state never sticks to cobwebs or honey).
         if self.shimmering {
@@ -29200,7 +29259,22 @@ impl Player {
             let roll = rng.next_range(min_value, max_value);
             if self.sticky_break > roll || cart_ignore {
                 self.sticky_break = 0;
-                self.pending_sticky_kill = Some((num3, num4));
+                // `:23118`: `WorldGen.KillTile(num3, num4)` runs inline here,
+                // right after the break roll and BEFORE the velocity damp, the
+                // honey `Next(5)`/dust and `CheckDrowning` draws. Production
+                // passes `WorldHandle::Mut` + the `UpdatePlayers` stream
+                // (`as_unified_random`), so the kill and its RNG draws land at
+                // this point; a shared world / scripted rng queues the kill.
+                let mut killed = false;
+                if let Some(w) = world.world_mut() {
+                    if let Some(ur) = rng.as_unified_random() {
+                        tr_core::edit::kill_tile(w, num3, num4, false, ur);
+                        killed = true;
+                    }
+                }
+                if !killed {
+                    self.pending_sticky_kill = Some((num3, num4));
+                }
             }
         }
         // `:23125-23128`: a cart above the drag speed leaves the velocity alone.
@@ -34319,7 +34393,7 @@ mod tests {
         let mut p = make();
         assert!(!p.hurt_inner(
             20, p.x + 100.0, true, &mut rng, true, false,
-            HurtSource::Npc { kind: 1, boss: false },
+            HurtSource::Npc { kind: 1, boss: false, active: true },
             crate::id_tables::IMMUNITY_GENERAL,
         ));
         assert_eq!(p.hp, 100, "Blue Slime cannot hit past shimmer");
@@ -34327,14 +34401,14 @@ mod tests {
         let mut p = make();
         assert!(p.hurt_inner(
             20, p.x + 100.0, true, &mut rng, true, false,
-            HurtSource::Npc { kind: 535, boss: false },
+            HurtSource::Npc { kind: 535, boss: false, active: true },
             crate::id_tables::IMMUNITY_GENERAL,
         ));
         assert!(p.hp < 100, "the True Eye hits through shimmer");
         let mut p = make();
         assert!(p.hurt_inner(
             20, p.x + 100.0, true, &mut rng, true, false,
-            HurtSource::Npc { kind: 1, boss: true },
+            HurtSource::Npc { kind: 1, boss: true, active: true },
             crate::id_tables::IMMUNITY_GENERAL,
         ));
         assert!(p.hp < 100, "a boss hits through shimmer");
@@ -34342,17 +34416,34 @@ mod tests {
         let mut p = make();
         assert!(p.hurt_inner(
             20, p.x + 100.0, true, &mut rng, true, false,
-            HurtSource::Projectile(100),
+            HurtSource::Projectile { kind: 100, active: true },
             crate::id_tables::IMMUNITY_GENERAL,
         ));
         assert!(p.hp < 100, "the Death Laser hits through shimmer");
         let mut p = make();
         assert!(!p.hurt_inner(
             20, p.x + 100.0, true, &mut rng, true, false,
-            HurtSource::Projectile(1),
+            HurtSource::Projectile { kind: 1, active: true },
             crate::id_tables::IMMUNITY_GENERAL,
         ));
         assert_eq!(p.hp, 100);
+        // `Player.cs:39143`/`:39147` `{ active: not false }`: an INACTIVE
+        // causing NPC/Projectile fails the pattern, so the dodge is allowed
+        // even for a boss / `CanHitPastShimmer` type.
+        let mut p = make();
+        assert!(!p.hurt_inner(
+            20, p.x + 100.0, true, &mut rng, true, false,
+            HurtSource::Npc { kind: 1, boss: true, active: false },
+            crate::id_tables::IMMUNITY_GENERAL,
+        ));
+        assert_eq!(p.hp, 100, "an inactive boss NPC does not block the dodge");
+        let mut p = make();
+        assert!(!p.hurt_inner(
+            20, p.x + 100.0, true, &mut rng, true, false,
+            HurtSource::Projectile { kind: 100, active: false },
+            crate::id_tables::IMMUNITY_GENERAL,
+        ));
+        assert_eq!(p.hp, 100, "an inactive projectile does not block the dodge");
         // The BossNoCheese counter and a non-dodgeable source bypass the dodge.
         let mut p = make();
         assert!(p.hurt_inner(
@@ -36933,8 +37024,9 @@ mod tests {
     fn update_with_pool(p: &mut Player, w: &World) {
         let mut pool = crate::projectile::ProjectilePool::default();
         let mut rng = tr_core::UnifiedRandom::default();
+        let mut world_handle = WorldHandle::Shared(w);
         p.update_with_grapple_pooled(
-            w,
+            &mut world_handle,
             PlayerInput::default(),
             &[],
             false,
@@ -39896,7 +39988,7 @@ mod tests {
             &mut rng,
             true,
             false,
-            HurtSource::Npc { kind: 1, boss: false },
+            HurtSource::Npc { kind: 1, boss: false, active: true },
             crate::id_tables::IMMUNITY_GENERAL,
         ));
         assert_eq!(p.vx, -4.5, "NPC contact tie pushes left (hitDirection -1)");
@@ -39913,7 +40005,7 @@ mod tests {
             &mut rng,
             true,
             false,
-            HurtSource::Projectile(1),
+            HurtSource::Projectile { kind: 1, active: true },
             crate::id_tables::IMMUNITY_GENERAL,
         ));
         assert_eq!(q.vx, 4.5, "projectile tie pushes right (hitDirection +1)");
@@ -39932,7 +40024,7 @@ mod tests {
             &mut rng,
             true,
             false,
-            HurtSource::Npc { kind: 1, boss: false },
+            HurtSource::Npc { kind: 1, boss: false, active: true },
             crate::id_tables::IMMUNITY_GENERAL,
         ));
         assert_eq!(k.hp, 0);
@@ -50472,12 +50564,12 @@ mod s1_player_composite_tests {
 
     #[test]
     fn sticky_movement_damps_the_honey_block_velocity() {
-        let w = sticky_world(229);
+        let mut w = sticky_world(229);
         let mut rng = tr_core::UnifiedRandom::default();
         let mut p = sticky_player(&w);
         p.vx = 5.0;
         p.vy = 5.0;
-        p.sticky_movement(&w, false, false, &mut rng);
+        p.sticky_movement(&mut WorldHandle::Mut(&mut w), false, false, &mut rng);
         // `:23144-23159`: X capped to 1 then ×0.85.
         assert!((p.vx - 0.85).abs() < 1e-6, "vx={}", p.vx);
         // `:23181-23197`: Y capped to 1 then ×0.3 (the falling arm).
@@ -50485,39 +50577,47 @@ mod s1_player_composite_tests {
         // A honey block keeps the jump (`:23130-23133`); the web clears it.
         let mut p = sticky_player(&w);
         p.jump = 10;
-        p.sticky_movement(&w, false, false, &mut rng);
+        p.sticky_movement(&mut WorldHandle::Mut(&mut w), false, false, &mut rng);
         assert_eq!(p.jump, 10, "honey keeps the jump");
         // The gel/slime mount (`flag2`) halves instead (`:23134-23141`).
         let mut p = sticky_player(&w);
         p.vx = 5.0;
         p.vy = 5.0;
-        p.sticky_movement(&w, false, true, &mut rng);
+        p.sticky_movement(&mut WorldHandle::Mut(&mut w), false, true, &mut rng);
         assert!((p.vx - 2.5).abs() < 1e-6, "vx={}", p.vx);
         assert!((p.vy - 2.5).abs() < 1e-6, "vy={}", p.vy);
     }
 
     #[test]
     fn sticky_movement_breaks_a_cobweb_and_clears_the_counter() {
-        let w = sticky_world(51);
+        let mut w = sticky_world(51);
         let mut rng = tr_core::UnifiedRandom::default();
         let mut p = sticky_player(&w);
         p.vx = 1.0;
         // One tick sets the counter; the roll is `[20,100)` so a counter at
         // 150 always beats it (`:23108-23117`).
-        p.sticky_movement(&w, false, false, &mut rng);
+        p.sticky_movement(&mut WorldHandle::Mut(&mut w), false, false, &mut rng);
         assert_eq!(p.sticky_break, 1);
         assert!(p.take_sticky_kill().is_none());
         p.sticky_break = 150;
         p.jump = 10; // arm the jump so the web's cancel is observable, not vacuous
-        p.sticky_movement(&w, false, false, &mut rng);
-        assert_eq!(p.take_sticky_kill(), Some((10, 20)));
+        p.sticky_movement(&mut WorldHandle::Mut(&mut w), false, false, &mut rng);
+        // c13436 — `Player.cs:23118`: on the mutable handle `WorldGen.KillTile`
+        // runs inline right after the break roll, so the web is gone from the
+        // world at the C# point and nothing is queued for the tick tail.
+        assert!(p.take_sticky_kill().is_none(), "the kill runs inline, not queued");
+        assert!(
+            !w.tile(10, 20).is_some_and(|t| t.active()),
+            "the web tile is killed inline"
+        );
         assert_eq!(p.sticky_break, 0);
         // The web also cancels the jump and damps X the same way
         // (`:23129-23159`), and no stick clears the counter (`:23252-23255`).
         assert_eq!(p.jump, 0);
-        let mut p = sticky_player(&World::new("t".into(), 64, 64));
+        let empty = World::new("t".into(), 64, 64);
+        let mut p = sticky_player(&empty);
         p.sticky_break = 40;
-        p.sticky_movement(&World::new("t".into(), 64, 64), false, false, &mut rng);
+        p.sticky_movement(&mut WorldHandle::Shared(&empty), false, false, &mut rng);
         assert_eq!(p.sticky_break, 0);
     }
 
@@ -50546,7 +50646,7 @@ mod s1_player_composite_tests {
         let mut p = sticky_player(&w);
         p.vx = 1.0; // |vx| + |vy| > 0.7
         let mut rng = ScriptRng { calls: Vec::new() };
-        p.sticky_movement(&w, false, false, &mut rng);
+        p.sticky_movement(&mut WorldHandle::Shared(&w), false, false, &mut rng);
         // Next(30), then NewDust's six (`Next(12)`, `Next(12)`,
         // `Next(-20,21)` x2, `Next(3)`, `Next(-20,21)`), then `Next(20,100)`.
         let expect = vec![
@@ -50575,7 +50675,7 @@ mod s1_player_composite_tests {
         let mut p = sticky_player(&w);
         p.vx = 6.0;
         p.vy = 4.0;
-        p.sticky_movement(&w, true, false, &mut rng);
+        p.sticky_movement(&mut WorldHandle::Shared(&w), true, false, &mut rng);
         assert_eq!((p.vx, p.vy), (6.0, 4.0), "the drag is skipped");
     }
 
@@ -50600,7 +50700,7 @@ mod s1_player_composite_tests {
         let mut puffs = Vec::new();
         for _ in 0..60 {
             p.vy = 1.0;
-            p.sticky_movement(&w, false, false, &mut rng);
+            p.sticky_movement(&mut WorldHandle::Shared(&w), false, false, &mut rng);
             puffs.append(&mut p.take_sticky_dust());
         }
         assert!(!puffs.is_empty(), "the honey block puffs");
@@ -54620,8 +54720,9 @@ mod audit3_f085_tests {
     fn update_with_pool(p: &mut Player, w: &World) {
         let mut pool = crate::projectile::ProjectilePool::default();
         let mut rng = tr_core::UnifiedRandom::default();
+        let mut world_handle = WorldHandle::Shared(w);
         p.update_with_grapple_pooled(
-            w,
+            &mut world_handle,
             PlayerInput::default(),
             &[],
             false,
@@ -55794,8 +55895,9 @@ mod audit3_f340_tests {
     fn update_with_pool(p: &mut Player, w: &World) {
         let mut pool = crate::projectile::ProjectilePool::default();
         let mut rng = tr_core::UnifiedRandom::default();
+        let mut world_handle = WorldHandle::Shared(w);
         p.update_with_grapple_pooled(
-            w,
+            &mut world_handle,
             PlayerInput::default(),
             &[],
             false,
@@ -56761,7 +56863,7 @@ mod audit3_f514_tests {
         let mut pool = crate::projectile::ProjectilePool::default();
         let mut rng = tr_core::UnifiedRandom::default();
         p.update_with_grapple_pooled(
-            &w,
+            &mut WorldHandle::Shared(&w),
             PlayerInput::default(),
             &[],
             false,

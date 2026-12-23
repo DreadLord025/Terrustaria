@@ -4,10 +4,10 @@
 //! the C# sources; the coverage test pins each walk's length and the C#
 //! `Count` constants.
 /// `DustID`'s constants verbatim — `(id, const name)`; the C# leaves ids
-/// like 7/19..22/24..28 unnamed (the vanilla file's own gaps), so the walk
+/// like 7/19..22/24..25, 28 unnamed (the vanilla file's own gaps), so the walk
 /// carries the named ones with the `t_*` alias spellings
 /// (`DustID.cs` — 184 primary named constants + the 23 `t_*`/Gem aliases,
-/// 207 rows; `DustID.Count = 332` `:373`; the vanilla file's ids 7, 19..22, 24..28,
+/// 207 rows; `DustID.Count = 332` `:373`; the vanilla file's ids 7, 19..22, 24..25, 28,
 /// 33, 37..39, 41..42, 44..46, 48..56, 67, 71..74, 76..77, 79, 85, 92,
 /// 98..106, 108..109, 116..124, 126, 128..134, 136..137, 140..142,
 /// 144..146, 149..151, 153..155, 159, 161, 163..165, 172, 175..183, 186,
@@ -227,7 +227,8 @@ pub const DUST_ID: &[(i32, &str)] = &[
 pub const DUST_COUNT: i32 = 332;
 
 /// `SoundID`'s two-arg styles — `(const name, soundId, style)`;
-/// 343 entries (`SoundID.cs`'s static ctor; the `WithVolume*` modifiers
+/// 343 entries (`SoundID.cs`'s static readonly LegacySoundStyle field
+/// initializers; the `WithVolume*` modifiers
 /// ride the S1-E-24 power where present). Production code resolves cues
 /// through the generated `crate::soundid::SOUND_STYLES`; this table is a
 /// witness only — the `s1_f_6` test cross-checks every row against it.
@@ -577,13 +578,14 @@ pub const SOUND_STYLE: &[(&str, i32, i32)] = &[
     ("BellHurt", 2, 35),
 ];
 
-/// `SoundID.NPCDeathCount` (`SoundID.cs:1383`): 69 - the NPC-death style
+/// `SoundID.NPCDeathCount` (`SoundID.cs:414`): 69 - the NPC-death style
 /// count the case-4 player sizes its playing-guard arrays with
-/// (`LegacySoundPlayer`'s `SoundInstanceNPCDeath` slots).
+/// (`LegacySoundPlayer`'s `SoundInstanceNpcKilled` slots, `LegacySoundPlayer.cs:80`).
 pub const NPC_DEATH_COUNT: i32 = 69;
 
-/// `SoundID.ItemSoundCount` (`SoundID.cs:1595`): 211 - the item-sound style
-/// count (the case-2 player's `SoundInstanceItem` array bound).
+/// `SoundID.ItemSoundCount` (`SoundID.cs:838`): 211 - the item-sound style
+/// count (the case-2 player's `SoundInstanceItem` array bound,
+/// `LegacySoundPlayer.cs:72`).
 pub const ITEM_SOUND_COUNT: i32 = 211;
 
 /// `ArmorIDs.Head` — `(head_id, const name)` verbatim.
@@ -1616,9 +1618,9 @@ pub const ARMOR_SHIELD: &[(i32, &str)] = &[
 /// `ArmorIDs.Shield.Count` (`ArmorIDs.cs`): 13.
 pub const ARMOR_SHIELD_COUNT: i32 = 13;
 
-/// `ImmunityCooldownID` (`ID/ImmunityCooldownID.cs:74-81`) — the seven
+/// `ImmunityCooldownID` (`ID/ImmunityCooldownID.cs:48-62`) — the seven
 /// per-source hurt-cooldown ids verbatim. `Player.hurtCooldowns` is a
-/// `Count`-sized array (`Player.cs:3160`); `General = -1` rides the
+/// `Count`-sized array (`Player.cs:3144`); `General = -1` rides the
 /// `immune`/`immuneTime` pair instead (`Hurt` `:38208`).
 ///
 /// W4-d115 wiring round usage census (C# → port, M4-HAZARD-1 closed —
@@ -1669,11 +1671,11 @@ pub const IMMUNITY_COOLDOWN_ID: &[(i32, &str)] = &[
     (5, "PaladinsShield"),
 ];
 
-/// `ImmunityCooldownID.Count` (`:81`): 6 — the `hurtCooldowns` array
-/// size (`Player.cs:3160`); General's −1 lives outside it.
+/// `ImmunityCooldownID.Count` (`:62`): 6 — the `hurtCooldowns` array
+/// size (`Player.cs:3144`); General's −1 lives outside it.
 pub const IMMUNITY_COOLDOWN_COUNT: i32 = 6;
 
-/// W4-d115 wiring round — the named ids (`ID/ImmunityCooldownID.cs:74-80`),
+/// W4-d115 wiring round — the named ids (`ID/ImmunityCooldownID.cs:48-62`),
 /// the table-side constants the per-counter lanes key on. The
 /// `IMMUNITY_COOLDOWN_ID` table above is the `(id, name)` census; these
 /// are the values the sim passes to `hurt_cooldown` / `Hurt`'s
@@ -1688,26 +1690,29 @@ pub const IMMUNITY_WRONG_BUG_NET: i32 = 3;
 pub const IMMUNITY_LAVA: i32 = 4;
 pub const IMMUNITY_PALADINS_SHIELD: i32 = 5;
 
-/// `ImmunityCooldownID.Sets.Retaliate` (`:49`) — {General, BossNoCheese,
+/// `ImmunityCooldownID.Sets.Retaliate` (`:29`) — {General, BossNoCheese,
 /// PaladinsShield}. Consumed at `Hurt`'s retaliate gate (`:38401`); the
 /// port reads the membership from the counter directly in `hurt_inner`
 /// (M4-HAZARD-1 — the S1-C-7 wave B `retaliate_lane` bool is retired,
 /// the counter carries both the gate and the membership).
 pub fn immunity_retaliate(id: i32) -> bool {
-    matches!(id, -1 | 1 | 5)
+    matches!(
+        id,
+        IMMUNITY_GENERAL | IMMUNITY_BOSS_NO_CHEESE | IMMUNITY_PALADINS_SHIELD
+    )
 }
 
-/// `ImmunityCooldownID.Sets.Counter` (`:50`) - {General, BossNoCheese}.
+/// `ImmunityCooldownID.Sets.Counter` (`:31`) - {General, BossNoCheese}.
 /// Consumed at the Solar Flare consume gate (`:38305`): only these two
 /// counters spend a shield charge / take the ×0.8 cut / queue the 150-blast
 /// (F2-1; lava 4, tile-contact 0 and bug-net 3 are NOT members).
 pub fn immunity_counter(id: i32) -> bool {
-    matches!(id, -1 | 1)
+    matches!(id, IMMUNITY_GENERAL | IMMUNITY_BOSS_NO_CHEESE)
 }
 
-/// `NPCID.Sets.CanHitPastShimmer` (`NPCID.cs:10487`) — the verbatim id list
+/// `NPCID.Sets.CanHitPastShimmer` (`NPCID.cs:4883`) — the verbatim id list
 /// (`Sets.Factory.CreateBoolSet(...)`). Consumed by
-/// `Player.AllowShimmerDodge` (`Player.cs:38764`): these NPCs hit through the
+/// `Player.AllowShimmerDodge` (`Player.cs:39128-39143`): these NPCs hit through the
 /// shimmer dodge.
 pub const NPC_CAN_HIT_PAST_SHIMMER: &[i32] = &[
     535, 5, 13, 14, 15, 666, 267, 36, 210, 211, 115, 116, 117, 118, 119, 658, 659, 660, 134,
@@ -1715,34 +1720,34 @@ pub const NPC_CAN_HIT_PAST_SHIMMER: &[i32] = &[
     440, 522, 523, 521, 454, 455, 456, 457, 458, 459, 397, 396, 400,
 ];
 
-/// `NPCID.Sets.CanHitPastShimmer[id]` (`NPCID.cs:10487`).
+/// `NPCID.Sets.CanHitPastShimmer[id]` (`NPCID.cs:4883`).
 pub fn npc_can_hit_past_shimmer(id: i32) -> bool {
     NPC_CAN_HIT_PAST_SHIMMER.contains(&id)
 }
 
-/// `ProjectileID.Sets.CanHitPastShimmer` (`ProjectileID.cs:549`) — the verbatim
+/// `ProjectileID.Sets.CanHitPastShimmer` (`ProjectileID.cs:433`) — the verbatim
 /// id list (`Sets.Factory.CreateBoolSet(...)`). Consumed by
-/// `Player.AllowShimmerDodge` (`Player.cs:38768`).
+/// `Player.AllowShimmerDodge` (`Player.cs:39128-39147`).
 pub const PROJECTILE_CAN_HIT_PAST_SHIMMER: &[i32] = &[
     605, 270, 719, 961, 962, 926, 922, 100, 84, 83, 96, 101, 102, 275, 276, 277, 258, 259,
     384, 385, 386, 874, 872, 873, 871, 683, 676, 670, 675, 686, 687, 467, 468, 464, 465, 466,
     526, 456, 462, 455, 452, 454, 949, 1041, 1125,
 ];
 
-/// `ProjectileID.Sets.CanHitPastShimmer[id]` (`ProjectileID.cs:549`).
+/// `ProjectileID.Sets.CanHitPastShimmer[id]` (`ProjectileID.cs:433`).
 pub fn projectile_can_hit_past_shimmer(id: i32) -> bool {
     PROJECTILE_CAN_HIT_PAST_SHIMMER.contains(&id)
 }
 
-/// `ImmunityCooldownID.Sets.TeamDamageShare` (`:51`) — {General,
+/// `ImmunityCooldownID.Sets.TeamDamageShare` (`:33`) — {General,
 /// BossNoCheese}. Consumed at the Paladin's Shield team-share gate
 /// (`:38338`, `defendedByPaladin && num2 >= 4 && Damage < 9999` —
 /// MP-only, unported).
 pub fn immunity_team_damage_share(id: i32) -> bool {
-    matches!(id, -1 | 1)
+    matches!(id, IMMUNITY_GENERAL | IMMUNITY_BOSS_NO_CHEESE)
 }
 
-/// `ImmunityCooldownID.Sets.ImmuneTimerOnlyLimitsEffects` (`:52`) —
+/// `ImmunityCooldownID.Sets.ImmuneTimerOnlyLimitsEffects` (`:35`) —
 /// {PaladinsShield}. Consumed at `Hurt`'s early-return (`:38210`): a
 /// cooldown-active PaladinsShield hit still runs the WHOLE body — the
 /// damage lands (`:38383`) — while only the cooldown re-arm (`:38391`'s
@@ -1750,7 +1755,7 @@ pub fn immunity_team_damage_share(id: i32) -> bool {
 /// C# `BoolSet` indexer shifts by +1 (`:11-20`) so General's −1 maps to
 /// slot 0 — the port's membership fns need no array.
 pub fn immunity_timer_only_limits_effects(id: i32) -> bool {
-    id == 5
+    id == IMMUNITY_PALADINS_SHIELD
 }
 
 /// `ArmorIDs.Neck` — `(neck_id, const name)` verbatim.
@@ -2448,7 +2453,7 @@ mod tests {
 
     /// S1-F-6 — the walks' coverage: dust carries the C#'s 184 primary named
     /// constants plus the 23 `t_*`/Gem aliases (207 rows; the file's own gaps
-    /// — 7, the 19..22 band, 24..28 — stay unnamed; `DustID.Count = 332`
+    /// — 7, the 19..22 band, 24..25 and 28 — stay unnamed; `DustID.Count = 332`
     /// bounds the array); 343 sound styles; the sixteen armor tables' 1020
     /// constants with their `Count` bounds; the slot ledger reproducing
     /// `Inventory0 = 0` (`PlayerItemSlotID.cs:175`: the first
@@ -2513,8 +2518,8 @@ mod tests {
         assert_eq!(ARMOR_ROCKETBOOTS.len(), 7, "no Count constant in the C# class");
         assert_eq!(ARMOR_BEARD.len(), 4);
         assert_eq!(ARMOR_BEARD_COUNT, 5);
-        assert_eq!(NPC_DEATH_COUNT, 69, "`SoundID.cs:1383`");
-        assert_eq!(ITEM_SOUND_COUNT, 211, "`SoundID.cs:1595`");
+        assert_eq!(NPC_DEATH_COUNT, 69, "`SoundID.cs:414`");
+        assert_eq!(ITEM_SOUND_COUNT, 211, "`SoundID.cs:838`");
         let slots = player_item_slot_ids();
         // `AllocateSlots` returns `_nextSlotId` BEFORE the increment
         // (`PlayerItemSlotID.cs:195-206`), so `Inventory0 = 0` and the rest
@@ -2942,16 +2947,16 @@ mod tests {
         assert_eq!(DUST_COUNT, 332, "`DustID.Count = 332` (`DustID.cs:423`)");
     }
 
-    /// W4-c45 -- `SoundID`'s two size counters (`SoundID.cs:1383`/`:1595`
+    /// W4-c45 -- `SoundID`'s two size counters (`SoundID.cs:414`/`:838`
     /// -- the audit's SoundID row had no Rust carrier for them) and the
     /// generated 506-style table's coverage of every C# field name.
     /// WRITTEN NOT RUN (code-only wave).
     #[test]
     fn w4_c45_the_sound_counters_and_field_coverage() {
-        // `SoundID.NPCDeathCount = 69` (`SoundID.cs:1383`) -- the case-4
+        // `SoundID.NPCDeathCount = 69` (`SoundID.cs:414`) -- the case-4
         // playing guard's bound (`audio.rs` reads 10 instances).
         assert_eq!(NPC_DEATH_COUNT, 69);
-        // `SoundID.ItemSoundCount = 211` (`SoundID.cs:1595`).
+        // `SoundID.ItemSoundCount = 211` (`SoundID.cs:838`).
         assert_eq!(ITEM_SOUND_COUNT, 211);
         // Every one of the C#'s 506 `LegacySoundStyle` fields
         // has a row in the generated table (the S1-E-21 wave-A walk).
@@ -3049,7 +3054,7 @@ mod tests {
     }
 
     /// W4-d115 lane 19 — the ImmunityCooldownID table + the four sets
-    /// verbatim (`ID/ImmunityCooldownID.cs:47-82`).
+    /// verbatim (`ID/ImmunityCooldownID.cs:29-35`, ids `:48-62`).
     #[test]
     fn w4_d115_lane19_the_immunity_cooldown_table_matches_the_csharp() {
         assert_eq!(IMMUNITY_COOLDOWN_ID.len(), 7, "the seven ids");
@@ -3060,13 +3065,13 @@ mod tests {
         for &(id, _) in &IMMUNITY_COOLDOWN_ID[1..] {
             assert!((0..IMMUNITY_COOLDOWN_COUNT).contains(&id));
         }
-        // Retaliate = {General, BossNoCheese, PaladinsShield} (`:49`).
+        // Retaliate = {General, BossNoCheese, PaladinsShield} (`:29`).
         for &(id, _) in IMMUNITY_COOLDOWN_ID {
             assert_eq!(immunity_retaliate(id), matches!(id, -1 | 1 | 5), "id {id}");
-        // Counter = TeamDamageShare = {General, BossNoCheese} (`:50-51`).
+        // Counter = TeamDamageShare = {General, BossNoCheese} (`:31-33`).
             assert_eq!(immunity_counter(id), matches!(id, -1 | 1), "id {id}");
             assert_eq!(immunity_team_damage_share(id), matches!(id, -1 | 1), "id {id}");
-        // ImmuneTimerOnlyLimitsEffects = {PaladinsShield} (`:52`).
+        // ImmuneTimerOnlyLimitsEffects = {PaladinsShield} (`:35`).
             assert_eq!(immunity_timer_only_limits_effects(id), id == 5, "id {id}");
         }
         // The port's lane membership census: lava/tile/bug-net are NOT

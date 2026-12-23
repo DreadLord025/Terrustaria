@@ -792,16 +792,16 @@ fn world_is_frozen_finish(world: &mut World, rng: &mut super::Rng) {
     }
 }
 
-/// `DoNoInfection` (`WorldGen.cs:1905-1948`): the secret seed PURIFIES the
-/// world through `Convert(i, j, 0, 0, flag, flag2)` (`:1944`) — it never zeroes
+/// `DoNoInfection` (`WorldGen.cs:1898-1941`): the secret seed PURIFIES the
+/// world through `Convert(i, j, 0, 0, flag, flag2)` (`:1937`) — it never zeroes
 /// tiles. `flag`/`flag2` are the "may convert tile/wall" bits: everything
 /// except mushroom grass 70 / mushroom wall 80, narrowed by the kept other-seed
 /// evil stone/walls (203/25, 83/3) when `worldIsInfected` is also on
-/// (`:1917-1941`). Type 0 maps ebonstone→stone, corrupt/crimson/hallow
-/// grass→grass, sands→sand, ice→ice, etc. (`:55527-55664`), leaving ordinary
+/// (`:1910-1934`). Type 0 maps ebonstone→stone, corrupt/crimson/hallow
+/// grass→grass, sands→sand, ice→ice, etc. (`:56081-56218`), leaving ordinary
 /// tiles untouched — see [`spread::convert_cleanse_cell`].
 fn no_infection(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFlags) {
-    // `:1907-1910` — the skyblock early-out.
+    // `:1900-1903` — the skyblock early-out.
     if world.seeds.contains(SeedFlags::SKYBLOCK) {
         return;
     }

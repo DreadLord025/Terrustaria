@@ -17,8 +17,8 @@ impl LanguageManager {
         file_text: &str,
         can_create_categories: bool,
     ) -> Result<()> {
-        let parsed: serde_json::Value =
-            serde_json::from_str(&strip_trailing_commas(file_text)).context("localization json")?;
+        let parsed: serde_json::Value = serde_json::from_str(&normalize_newtonsoft_json(file_text))
+            .context("localization json")?;
         let categories = parsed.as_object().context("localization root object")?;
         for (category, entries) in categories {
             let entries = entries
@@ -32,8 +32,11 @@ impl LanguageManager {
                 // CultureInfo.InvariantCulture)`, so `42` -> "42", `1.5` -> "1.5"
                 // (double `ToString()`), `true` -> "True". A JSON null becomes a
                 // null string and `LocalizedText.SetValue` throws
-                // `ArgumentNullException` (`LocalizedText.cs:55-58`); objects and
-                // arrays throw `JsonSerializationException` — both still fail.
+                // `ArgumentNullException` (`LocalizedText.cs:55-58`) — except for a
+                // `$` variation key, which `UpdateTextValue` (`:308-313`) sends to
+                // `AddVariant` before `SetValue`; objects and arrays throw
+                // `JsonSerializationException` — both still fail.
+                let key = format!("{category}.{name}");
                 let value: String = match value {
                     serde_json::Value::String(s) => s.clone(),
                     serde_json::Value::Number(n) => number_to_net_string(n),
@@ -44,9 +47,13 @@ impl LanguageManager {
                             "False".to_string()
                         }
                     }
+                    // A `$` variation key reaches `AddVariant` before
+                    // `LocalizedText.SetValue` (`LanguageManager.cs:308-313`), and the
+                    // variation dictionary accepts the null string, so a null
+                    // variation value loads; it is stored as empty text.
+                    serde_json::Value::Null if key.contains('$') => String::new(),
                     _ => anyhow::bail!("localization value {category}.{name} is not a string"),
                 };
-                let key = format!("{category}.{name}");
                 if !self.update_text_value(&key, &value) && can_create_categories {
                     let english = self.active_culture == Some(GameCulture::DEFAULT);
                     self.insert_text(
@@ -79,6 +86,119 @@ fn number_to_net_string(n: &serde_json::Number) -> String {
         Some(f) => format_net_double_invariant(f),
         None => n.to_string(),
     }
+}
+
+/// The shipped resources are read by Newtonsoft's `JsonTextReader`
+/// (`LanguageManager.cs:287`), which accepts trailing commas, `//`/`/* */` comments,
+/// single-quoted strings and unquoted property names; `serde_json` accepts none of
+/// them. Rewrite those tokens to strict JSON so the game's own files (and any
+/// Newtonsoft-valid content file) parse unchanged.
+fn normalize_newtonsoft_json(json: &str) -> String {
+    strip_trailing_commas(&normalize_newtonsoft_tokens(json))
+}
+
+/// Strip JS comments outside strings, requote `'...'` strings to `"..."` and quote
+/// unquoted object property names — the Newtonsoft `JsonTextReader` tolerances that
+/// `serde_json` rejects.
+fn normalize_newtonsoft_tokens(json: &str) -> String {
+    let chars: Vec<char> = json.chars().collect();
+    let mut out = String::with_capacity(json.len());
+    let mut in_string: Option<char> = None;
+    let mut escaped = false;
+    let mut containers: Vec<char> = Vec::new();
+    let mut expect_property = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if let Some(quote) = in_string {
+            if escaped {
+                escaped = false;
+                // Newtonsoft accepts `\'` in either quote style; emit a bare `'`.
+                if c == '\'' {
+                    out.push('\'');
+                } else {
+                    out.push('\\');
+                    out.push(c);
+                }
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == quote {
+                out.push('"');
+                in_string = None;
+            } else if quote == '\'' && c == '"' {
+                // A raw `"` inside a `'...'` string must be escaped in JSON output.
+                out.push('\\');
+                out.push('"');
+            } else {
+                out.push(c);
+            }
+            i += 1;
+            continue;
+        }
+        if c == '/' && chars.get(i + 1) == Some(&'/') {
+            i += 2;
+            while i < chars.len() && chars[i] != '\n' && chars[i] != '\r' {
+                i += 1;
+            }
+            out.push(' ');
+            continue;
+        }
+        if c == '/' && chars.get(i + 1) == Some(&'*') {
+            i += 2;
+            while i < chars.len() && !(chars[i] == '*' && chars.get(i + 1) == Some(&'/')) {
+                i += 1;
+            }
+            i = (i + 2).min(chars.len());
+            out.push(' ');
+            continue;
+        }
+        if c == '"' || c == '\'' {
+            in_string = Some(c);
+            out.push('"');
+            i += 1;
+            continue;
+        }
+        if expect_property
+            && !c.is_whitespace()
+            && !matches!(c, ':' | '{' | '}' | '[' | ']' | ',')
+        {
+            let start = i;
+            while i < chars.len() {
+                let ch = chars[i];
+                if ch.is_whitespace()
+                    || matches!(ch, ':' | '{' | '}' | '[' | ']' | ',' | '"' | '\'' | '/')
+                {
+                    break;
+                }
+                i += 1;
+            }
+            out.push('"');
+            out.extend(&chars[start..i]);
+            out.push('"');
+            expect_property = false;
+            continue;
+        }
+        match c {
+            '{' => {
+                containers.push('{');
+                expect_property = true;
+            }
+            '[' => {
+                containers.push('[');
+                expect_property = false;
+            }
+            '}' | ']' => {
+                containers.pop();
+                expect_property = false;
+            }
+            ',' => expect_property = containers.last() == Some(&'{'),
+            ':' => expect_property = false,
+            _ => {}
+        }
+        out.push(c);
+        i += 1;
+    }
+    out
 }
 
 /// The shipped resources are read by Newtonsoft, which accepts a trailing comma before a
@@ -218,6 +338,32 @@ mod tests {
                 "must reject {bad}"
             );
         }
+    }
+
+    /// A `$` variation key reaches `AddVariant` before `LocalizedText.SetValue`
+    /// (`LanguageManager.cs:308-313`), so a null variation value loads instead of
+    /// failing the file.
+    #[test]
+    fn json_loader_accepts_null_variation_values() {
+        let mut m = LanguageManager::new();
+        m.load_language_from_file_text_json(r#"{"Town":{"Chatter$Day":null}}"#, true)
+            .expect("null variation value loads");
+        assert_eq!(m.try_get_variation("Town.Chatter", "Day"), Some(""));
+        assert!(!m.exists("Town.Chatter$Day"));
+    }
+
+    /// Newtonsoft's `JsonTextReader` (`LanguageManager.cs:287`) accepts `//`/`/* */`
+    /// comments, single-quoted strings and unquoted property names.
+    #[test]
+    fn json_loader_accepts_newtonsoft_comments_quotes_and_unquoted_names() {
+        let mut m = LanguageManager::new();
+        m.load_language_from_file_text_json(
+            "{\n  // line comment\n  A: {\n    /* block */ 'K': 'it\\'s \"ok\"',\n    \"Url\": \"http://x//y\",\n  },\n}",
+            true,
+        )
+        .expect("newtonsoft extensions parse");
+        assert_eq!(m.get_text_value("A.K"), "it's \"ok\"");
+        assert_eq!(m.get_text_value("A.Url"), "http://x//y");
     }
 
     /// `LanguageManager.cs:161` `{\$(\w+\.\w+)}` uses .NET Unicode `\w`

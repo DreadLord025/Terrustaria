@@ -479,7 +479,12 @@ pub(crate) fn update_world_weather(app: &mut App, dt: f32) {
             if view_top < world.world_surface as f32 * TILE_PX + 16.0 {
                 // `Star.UpdateStars()` (`Main.cs:17253`): the live pool's
                 // twinkle/rotation/fadeIn/falling walk + the noon respawn scan.
-                app.stars.update_stars(world.day_time, world.time, day_rate);
+                app.stars.update_stars(
+                    world.day_time,
+                    world.time,
+                    day_rate,
+                    world.seeds.contains(tr_core::seeds::SeedFlags::ZENITH),
+                );
                 // `Cloud.UpdateClouds()` (`Main.cs:17254`): once per tick on the
                 // pool's own private stream.
                 let mut env = crate::cloud::CloudEnv::gather(
@@ -501,7 +506,12 @@ pub(crate) fn update_world_weather(app: &mut App, dt: f32) {
                 // target's `Fall()` (two draws, gated on
                 // `!anySecretSeedIsActive || Main.starGame`), then a respawn of
                 // every hidden slot.
-                app.stars.update_stars(world.day_time, world.time, day_rate);
+                app.stars.update_stars(
+                    world.day_time,
+                    world.time,
+                    day_rate,
+                    world.seeds.contains(tr_core::seeds::SeedFlags::ZENITH),
+                );
                 let star_rng = app.rngs.global();
                 let num = star_rng.next_max(app.stars.stars.len() as i32) as usize;
                 if star_rng.next_max(90) == 0 {
@@ -4812,11 +4822,28 @@ mod tests {
         player.max_hp = 200;
         player.stat_defense = 10;
         host.player = Some(player);
-        // Seed 224892's first `UpdateTime` draw hits `Next(450000) == 0`
-        // (the morning roll); a calm rain scheduler consumes nothing.
-        assert_eq!(UnifiedRandom::new(224_892).next_max(450_000), 0);
-        *host.rngs.stream(crate::app::RngKey::UpdateTime) = UnifiedRandom::new(224_892);
-        host.rain = Rain::with_forced(9, None, true);
+        // The rain start arms run BEFORE the slime roll on the same `UpdateTime`
+        // stream (`Main.cs:66747-66761`, then the roll at `:66782`), and a hit
+        // calls `StartRain` (`raining = true`), which closes the roll under
+        // `!raining` (`:66762`). Seed 66554 MISSES the ×5.75 arm
+        // (`Next(496800) != 0`; `cloudBGActive` is 0 so the ×4.25 arm
+        // short-circuits and `ladyBugRainBoost` is 0) and the NEXT draw HITS
+        // the morning roll (`Next(450000) == 0`, dayRate 1) — the vanilla
+        // scheduler, no calm test hook.
+        let fire = 66_554i32;
+        let mut start_twin = UnifiedRandom::new(fire);
+        assert_ne!(
+            start_twin.next_max(496_800),
+            0,
+            "the seed misses the x5.75 rain start arm"
+        );
+        assert_eq!(
+            start_twin.next_max(450_000),
+            0,
+            "the next UpdateTime draw hits the morning slime roll"
+        );
+        *host.rngs.stream(crate::app::RngKey::UpdateTime) = UnifiedRandom::new(fire);
+        host.rain = Rain::with_forced(9, None, false);
         update_world_tick(&mut host, STEP);
         assert!(host.world.slime_rain, "the host started the slime rain");
         assert_eq!(

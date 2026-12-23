@@ -325,7 +325,7 @@
 //! | 229 Pirate | `:88129-88143` | the IsShimmerVariant dust SPLIT: 50× type-180 at velocity vel×2 noGrav scale-1.4 vs 50× type-5 2.5×dir (d37) |
 //!
 //! The Pirate's shimmer gate reads `variation_index == 1 &&
-//! shimmer_town_transform(229)` (the `NPC.cs:6713-6723` IsShimmerVariant
+//! shimmer_town_transform(229)` (the `NPC.cs:6744-6754` IsShimmerVariant
 //! composition; 229 IS a ShimmerTownTransform member). The altTexture
 //! gore gate is a field read + constants — no argument draws.
 //!
@@ -500,22 +500,22 @@
 //!   fuse reset; the merge keeps ONE declaration, every feed reads it.
 //!   None of the three re-records it elsewhere.
 //! * 183's `this.color`: `default(Color)` — the SetDefaults reset
-//!   (`NPC.cs:8526`) is the ONLY write for 183 (the paint-blend ladder
-//!   `:60577-60692` is type-1-only, `AI_001_Slimes`). The port's `Npc`
+//!   (`NPC.cs:8566`) is the ONLY write for 183 (the paint-blend ladder
+//!   `:61272-61387` is type-1-only, `AI_001_Slimes`). The port's `Npc`
 //!   carries `color` ([`Npc::color`]); the feed reads it here.
 //! * 183's `this.alpha` reads [`Npc::alpha`] — the ctor carries the C#
-//!   `alpha = 55` row (`NPC.cs:11342`, added with batch 1).
+//!   `alpha = 55` row (`NPC.cs:11382`, added with batch 1).
 //! * Batch 2's type-18 trio (6/7/13) reads `this.alpha`/`this.scale` off
-//!   the NPC. The EoW head's `alpha = 255` SetDefaults row (`:8921`,
-//!   body/tail `:8941`/`:8961`) is the spawn-fade window — NOW PORTED
+//!   the NPC. The EoW head's `alpha = 255` SetDefaults row (`:8961`,
+//!   body/tail `:8981`/`:9001`) is the spawn-fade window — NOW PORTED
 //!   (the DOC-SWEEP): the ctor carries 255 for 13/14/15 and the worm
-//!   pass runs the `AI_006` tail (`NPC.cs:52251-52271`): the 14/15 gate
+//!   pass runs the `AI_006` tail (`NPC.cs:52862-52882`): the 14/15 gate
 //!   on the leader's `alpha < 85`, the 2× type-14 fade dust while
 //!   `alpha > 0 && life > 0`, the movement-gated `alpha -= 42` floor 0.
 //!   The feed reads the LIVE alpha (255 → 0 over the fade, then the
 //!   steady-state 0). NOTE: the module doc's old `:50998` citation was
-//!   the CultistDragon (454-459) arm — the EoW's own fade is `:52251-
-//!   52271` (re-derived in the sweep). The 6/7 pair writes no alpha row
+//!   the CultistDragon (454-459) arm — the EoW's own fade is `:52862-
+//!   52882` (re-derived in the sweep). The 6/7 pair writes no alpha row
 //!   (the Devourer's `scale *= 1.3` `:8784` is the only family tweak),
 //!   so their feed keeps reading the ctor 0.
 //! * The 143/144/145 trio shares ONE arm; the port's bestiary id rows for
@@ -610,7 +610,7 @@ impl DeathFx<'_> {
         }
     }
 
-    /// The stardust 17/229 pair loop (`NPC.cs:83496-83502` shape): the
+    /// The stardust 17/229 pair loop (`NPC.cs:84689-84699` shape): the
     /// GATE applies to the 17 (base) dust — `gate_mod` 0 = always,
     /// else `Next(gate_mod) == 0` XOR `gate_ne` (407's `!= 0` form) —
     /// and the 229 ALWAYS spawns with noGravity + velocity ×3 ONLY.
@@ -632,7 +632,7 @@ impl DeathFx<'_> {
         }
     }
 
-    /// The 54-smoke loop (250/315, `NPC.cs:88971-88976`): `n` × type-54
+    /// The 54-smoke loop (250/315, `NPC.cs:90153-90159`/`:90227-90232`): `n` × type-54
     /// at (0,0), alpha 50, scale 1.5, then velocity ×2 + noGravity.
     fn smoke54(&mut self, n: i32) {
         for _ in 0..n {
@@ -1843,7 +1843,7 @@ mod tests {
         assert!(!pool.slot(40).active);
     }
 
-    /// `NPC.cs:89065-89079` — the Fungi Spore: 20×165 alpha 50 scale
+    /// `NPC.cs:90247-90279` — the Fungi Spore: 20×165 alpha 50 scale
     /// 1.5, velocity ×2 + noGravity; the three gores are type!=261
     /// gated so 261 spawns NONE (no argument draws).
     #[test]
@@ -3127,7 +3127,7 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:89610-89649` — the pirate family (212-216): 50 type-5
+        // `NPC.cs:89596-89650` — the pirate family (212-216): 50 type-5
         // puffs at 2.5×dir/-2.5 (the per-kind gore ladder `:89610-89649`
         // is constant data).
         212 | 213 | 214 | 215 | 216 => {
@@ -3190,8 +3190,8 @@ pub fn death_dust(
         }
         // `NPC.cs:86647-86665` — the Pixie (75): 50 type-55 puffs at
         // dir/0, alpha 200, `this.color` (the stand-in: default — the
-        // SetDefaults reset `:8526` is the only write for 75, the paint
-        // ladder `:60577-60692` is type-1-only), velocity×2. Dust-only.
+        // SetDefaults reset `:8566` is the only write for 75, the paint
+        // ladder `:61272-61387` is type-1-only), velocity×2. Dust-only.
         75 => {
             for _ in 0..50 {
                 let idx = dust.new_dust(
@@ -3256,7 +3256,7 @@ pub fn death_dust(
         // after this feed on the same UpdateNpcs stream; this arm pays
         // the 20 type-31 puffs only (each C# draw once, in C# order).
         // 179 CrimsonAxe rides the SAME arm (batch 15, g8's row — the
-        // shared `:87141` 83/84/179 arm).
+        // shared `:88276` 83/84/179 arm).
         83 | 84 | 179 => {
             for _ in 0..20 {
                 let idx = dust.new_dust(
@@ -3270,11 +3270,11 @@ pub fn death_dust(
         }
         // ---- batch 9 (the d35 row-gated activations: the mimic / unicorn /
         // giant bat / corruptor / digger trio / seeker trio).
-        // `NPC.cs:88785-88788` — the Mimic (85) / Ice Mimic (629): 20 puffs
-        // of the ai[3] selector type (`:88768-88776`: 2→10, 3→37, else 7),
-        // default args. 629 shares this C# arm (`:88766`) even though it is
+        // `NPC.cs:89940-89943` — the Mimic (85) / Ice Mimic (629): 20 puffs
+        // of the ai[3] selector type (`:89923-89931`: 2→10, 3→37, else 7),
+        // default args. 629 shares this C# arm (`:89921`) even though it is
         // >230 (the g60 table has no 629 arm). The 61/62/63 gore tail
-        // `:88789-88794` is constant types + hitDirection (no argument draws).
+        // `:89944-89952` is constant types + hitDirection (no argument draws).
         85 | 629 => {
             let mut ty = 7;
             if npc.ai[3] == 2.0 {
@@ -3301,9 +3301,9 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:85807-85810` — the Giant Bat (93): 15 type-5 puffs at
+        // `NPC.cs:86940-86943` — the Giant Bat (93): 15 type-5 puffs at
         // 2×dir/-2 (the bat arm, batch 4's shape; the 107 gore
-        // `:85815-85818` is a constant type, no argument draws).
+        // `:86948-86951` is a constant type, no argument draws).
         93 => {
             for _ in 0..15 {
                 dust.new_dust(
@@ -3326,9 +3326,9 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:87616-87619` — the Digger head (95) / body (96) / tail
+        // `NPC.cs:88762-88765` — the Digger head (95) / body (96) / tail
         // (97): 10 type-5 puffs at 2.5×dir/-2.5 (the Giant Worm arm,
-        // batch 2's shape; the `this.type - 95 + 111` gore `:87620` is
+        // batch 2's shape; the `this.type - 95 + 111` gore `:88766` is
         // constant arithmetic, no argument draws).
         95 | 96 | 97 => {
             for _ in 0..10 {
@@ -3369,12 +3369,12 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:85554-85557` — the Green Jellyfish (103): 25 type-4
+        // `NPC.cs:86686-86689` — the Green Jellyfish (103): 25 type-4
         // puffs at 2×dir/-2, alpha 0, tinted (70,225,140,100) (the shared
-        // 63/64/103 arm `:85534-85558`'s 103 color row `:85541-85544`;
+        // 63/64/103 arm `:86666-86691`'s 103 color row `:86673-86676`;
         // 63's 50,120,255 and 64's 225,70,140 rows are wired beside it).
         // Dust-only, zero gore. The
-        // census's `:85541` color-only nested row is a selection, not a
+        // census's `:86675` color-only nested row is a selection, not a
         // second death arm (the g59_order dust>0 artifact).
         103 => {
             for _ in 0..25 {
@@ -3384,7 +3384,7 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:85509-85513` — the Gastropod (122): 50 type-72 puffs at
+        // `NPC.cs:86639-86644` — the Gastropod (122): 50 type-72 puffs at
         // dir/0, alpha 200, velocity×1.5 (the Illuminant arm's shape with
         // type 72, NOT 71 — the gastropod's own row). Dust-only, zero gore.
         122 => {
@@ -3396,10 +3396,10 @@ pub fn death_dust(
                 dust.slot_mut(idx).velocity *= 1.5;
             }
         }
-        // `NPC.cs:89085-89090` — the Possessed Armor (140): 20 type-54
+        // `NPC.cs:90284-90290` — the Possessed Armor (140): 20 type-54
         // puffs at (0,0), alpha 50, scale 1.5, velocity×2 + noGravity (the
         // Wraith arm's shape, a DEATH-ONLY `life <= 0` gate with no hit
-        // half). The 99×3 gore tail `:89091-89096` is constant +
+        // half). The 99×3 gore tail `:90291-90299` is constant +
         // hitDirection, no argument draws.
         140 => {
             for _ in 0..20 {
@@ -3417,8 +3417,8 @@ pub fn death_dust(
         // landed the cs_id hand rows 31/34/37/39/43/47/48/56 (+ the 40/41
         // Hide-folds onto 39). 31/47 ride the extended shared arms above;
         // the six new arms follow.
-        // `NPC.cs:89786-89789` — the Harpy (48): 50 type-5 puffs at
-        // 2×dir/-2 (the 80/81 gore tail `:89790-89791` is constant types,
+        // `NPC.cs:91046-91049` — the Harpy (48): 50 type-5 puffs at
+        // 2×dir/-2 (the 80/81 gore tail `:91050-91051` is constant types,
         // no argument draws).
         48 => {
             for _ in 0..50 {
@@ -3428,10 +3428,10 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:89132-89141` — the Cursed Skull (34): 15 × (type-15
+        // `NPC.cs:90318-90350` — the Cursed Skull (34): 15 × (type-15
         // noGravity/noLight alpha 100 scale 1.8 + type-26 noLight scale
         // 0.9) pairs at -velocity×0.2, each velocity×1.3. Dust-only,
-        // zero gore (the arm's hit half `:89119-89128` is g62's).
+        // zero gore (the arm's hit half `:90322-90333` is g62's).
         34 => {
             for _ in 0..15 {
                 let idx = dust.new_dust(
@@ -3451,9 +3451,9 @@ pub fn death_dust(
                 d.velocity *= 1.3;
             }
         }
-        // `NPC.cs:88232-88235` — the Old Man (37): 50 type-5 puffs at
+        // `NPC.cs:89380-89383` — the Old Man (37): 50 type-5 puffs at
         // 2.5×dir/-2.5 (the town shape; the shimmer-gated 58-60/1328-1330
-        // gore tail `:88236-88240` reads `IsShimmerVariant`, a field read
+        // gore tail `:89384-89388` reads `IsShimmerVariant`, a field read
         // — no argument draws).
         37 => {
             for _ in 0..50 {
@@ -3463,9 +3463,9 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:89109-89112` — the Bone Serpent head (39): 20 type-26
+        // `NPC.cs:90312-90315` — the Bone Serpent head (39): 20 type-26
         // bone puffs at 2.5×dir/-2.5 (the skeleton shape; the
-        // `this.type - 39 + 67` gore `:89113` is constant arithmetic, no
+        // `this.type - 39 + 67` gore `:90316` is constant arithmetic, no
         // argument draws). The 40/41 Hide-fold segments ride the head's
         // cs_id (d34's fold — the feed sees 39; the C# arm reads the RAW
         // type, all three draw the same burst).
@@ -3477,10 +3477,10 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:89752-89755` — the Man Eater (43) / Snatcher (56): 50
+        // `NPC.cs:91012-91015` — the Man Eater (43) / Snatcher (56): 50
         // type-40 puffs at dir/-2, `this.alpha`/`this.color`, scale 1.2
         // (the color stand-in is default — neither writes a color). The
-        // 72/72 gore tail `:89756-89757` is constant types, no argument
+        // 72/72 gore tail `:91016-91017` is constant types, no argument
         // draws.
         43 | 56 => {
             for _ in 0..50 {
@@ -3494,8 +3494,8 @@ pub fn death_dust(
         // d34's 57/61/62/63, c4 `22cec16f`'s Arapaima 157, d23 `19109424`'s
         // AngryTrapper 175, d37 `750d8e44`'s beetle trio 217/218/219 +
         // FlyingSnake 226. 57/62 ride the extended shared arms above.
-        // `NPC.cs:86617-86620` — the Vulture (61): 50 type-5 puffs at
-        // 2×dir/-2 (the 86/87/88 gore tail `:86621-86623` is constant
+        // `NPC.cs:87752-87755` — the Vulture (61): 50 type-5 puffs at
+        // 2×dir/-2 (the 86/87/88 gore tail `:87756-87758` is constant
         // types + a +14 X offset, no argument draws).
         61 => {
             for _ in 0..50 {
@@ -3505,9 +3505,9 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:85554-85557` — the Blue Jellyfish (63): 25 type-4 puffs
+        // `NPC.cs:86686-86689` — the Blue Jellyfish (63): 25 type-4 puffs
         // at 2×dir/-2, alpha 0, tinted (50,120,255,100) (the shared
-        // 63/64/103 arm's DEFAULT color row `:85536` — 63 rides the d34
+        // 63/64/103 arm's DEFAULT color row `:86668` — 63 rides the d34
         // row; 64's own tint row is the next arm; 103 wired in batch 10).
         // Dust-only, zero gore.
         63 => {
@@ -3518,8 +3518,8 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:85554-85557` — the Pink Jellyfish (64): the same 25
-        // type-4 puffs at 2×dir/-2, alpha 0, with its own `:85537-85540`
+        // `NPC.cs:86686-86689` — the Pink Jellyfish (64): the same 25
+        // type-4 puffs at 2×dir/-2, alpha 0, with its own `:86669-86672`
         // tint (225,70,140,100). Dust-only, zero gore.
         64 => {
             for _ in 0..25 {
@@ -3529,9 +3529,9 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:86514-86517` — the Arapaima (157): 50 type-5 puffs at
+        // `NPC.cs:87649-87652` — the Arapaima (157): 50 type-5 puffs at
         // 2×dir/-2 (c4's style-44 row; the 186/187 gore tail
-        // `:86518-86519` is constant types + a +14 X offset, no argument
+        // `:87653-87654` is constant types + a +14 X offset, no argument
         // draws).
         157 => {
             for _ in 0..50 {
@@ -3541,10 +3541,10 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:89769-89772` — the Angry Trapper (175): 50 type-40 puffs
+        // `NPC.cs:91029-91032` — the Angry Trapper (175): 50 type-40 puffs
         // at dir/-2, `this.alpha`/`this.color`, scale 1.2 (the man-eater
         // arm's shape, its OWN C# arm; d23's style-13 row). The 227/228
-        // gore tail `:89773-89774` is constant types, no argument draws.
+        // gore tail `:91033-91034` is constant types, no argument draws.
         175 => {
             for _ in 0..50 {
                 dust.new_dust(
@@ -3570,17 +3570,17 @@ pub fn death_dust(
         }
         // (226 FlyingSnake rides the batch-4 bat arm
         // `49 | 51 | 150 | 152 | 226` above — d37's row, the shared
-        // `:85797` arm; the 317/318/318/319 gore tail `:85830-85836` is
+        // `:86930` arm; the 317/318/318/319 gore tail `:86963-86969` is
         // constant types, no argument draws.)
         // ---- batch 14 (the g8 row-gated activations, part 1: the desert
         // antlion + the d120 town pair + the bat pair + the creeper pair,
         // 7 kinds). g8 `82c93cec` (lane 1, the <=230 machine wiring) landed
         // 13 no-row kinds + the 64 PinkJellyfish artifact; d120 `c5e68a80`
         // landed the four town kinds; f42 `75f055fc` landed the Antlion.
-        // `NPC.cs:86562-86565` — the Antlion (69): 50 type-250 sand puffs
+        // `NPC.cs:87697-87700` — the Antlion (69): 50 type-250 sand puffs
         // at 2×dir/-2 (the shared 69/580/581/508/509/582 arm's num514=50
         // default; only 582 lowers it to 10 — g60's band). The 97/98 gore
-        // pair `:86566-86570` is constant types, no argument draws. f42's
+        // pair `:87701-87705` is constant types, no argument draws. f42's
         // bestiary row (69) + g8's hand row — both activate the arm.
         69 => {
             for _ in 0..50 {
@@ -3590,12 +3590,12 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:88163-88166` / `:88186-88189` — the Santa Claus (142) /
+        // `NPC.cs:89311-89314` / `:89334-89337` — the Santa Claus (142) /
         // Steampunker (178): 50 type-5 puffs at 2.5×dir/-2.5 (the town
         // shape; d120's hand rows 142/178 — the landed truth, d36 skips
         // them per the keep-one note). The shimmer/altTexture gore gates
-        // (`:88167-88174` 1338/157 + 1340/158×2 + 1341/159×2;
-        // `:88190-88196` 1348/231 + 1349/232×2 + 1350/233) are field
+        // (`:89315-89322` 1338/157 + 1340/158×2 + 1341/159×2;
+        // `:89338-89344` 1348/231 + 1349/232×2 + 1350/233) are field
         // reads + constants, no argument draws.
         142 | 178 => {
             for _ in 0..50 {
@@ -3607,10 +3607,10 @@ pub fn death_dust(
         }
         // (150 IceBat / 152 GiantFlyingFox ride the batch-4 bat arm
         // `49 | 51 | 150 | 152 | 226` above — g8's rows, the shared
-        // `:85797` arm.)
-        // `NPC.cs:87783-87786` — the Wall Creeper (164) / Wall Creeper
+        // `:86930` arm.)
+        // `NPC.cs:88929-88932` — the Wall Creeper (164) / Wall Creeper
         // Wall (165): 50 type-18 puffs at 2.5×dir/-2.5 (the spider shape;
-        // g8's hand rows). The 207/208×4 gore tail `:87787-87791` is
+        // g8's hand rows). The 207/208×4 gore tail `:88933-88937` is
         // constant types, no argument draws.
         164 | 165 => {
             for _ in 0..50 {

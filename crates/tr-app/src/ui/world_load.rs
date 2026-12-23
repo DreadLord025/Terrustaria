@@ -320,6 +320,11 @@ pub(crate) struct WorldLoadState {
     /// THIS stored point, so the drawn cursor trails the squiggle by one
     /// frame exactly as in the C# (c1146/c1147).
     pub squiggle_target: [f32; 2],
+    /// `UIWorldGenDebug`'s pass-list `UIScrollbar._isHoveringOverHandle`
+    /// latch (`UIScrollbar.cs:25,116-121`): the overlay draw recomputes the
+    /// handle hover each frame and plays sound 12 on the false→true edge
+    /// (c23657/c23658).
+    pub worldgen_scroll_handle_hover: bool,
 }
 
 /// The secret-seed message overrides `DrawSelf` reads (`UIWorldLoad.cs:93`,
@@ -1432,5 +1437,115 @@ mod tests {
         idle.update_gamepad_squiggle(0.5, [800.0, 600.0]);
         idle.tick_cursor_chase();
         assert_eq!(idle.cursor, [0.0, 0.0]);
+    }
+
+    /// c23580 — XNA `Color.PackedValue` is ABGR (R in the low byte);
+    /// `packed_rgba` unpacks the bar constants and `lerp_color_packed` is
+    /// `Color.Lerp(x, Black, 0.5f)` per byte (`UIGenProgressBar.cs:74-80`).
+    #[test]
+    fn packed_colours_unpack_and_lerp_like_xna() {
+        // `Color.PackedValue` = R | G<<8 | B<<16 | A<<24.
+        assert_eq!(packed_rgba(0xFF336699), [0x99, 0x66, 0x33, 0xFF]);
+        // The three long-bar constants (`UIGenProgressBar.cs:74-77`).
+        assert_eq!(packed_rgba(4283888223), [95, 242, 86, 255]); // corrupt
+        assert_eq!(packed_rgba(4286836223), [255, 237, 131, 255]); // crimson
+        assert_eq!(packed_rgba(4292696893), [61, 91, 221, 255]); // random
+        // The small bar's fixed colour (`:79`).
+        assert_eq!(packed_rgba(4290947159), [87, 168, 194, 255]);
+        // `Color.Lerp(x, Black, 0.5f)`: each RGB byte halves and truncates;
+        // Color.Black is (0, 0, 0, 255) so alpha stays 255.
+        assert_eq!(
+            packed_rgba(lerp_color_packed(0xFF56F25F, 0xFF000000, 0.5)),
+            [47, 121, 43, 255]
+        );
+        assert_eq!(
+            packed_rgba(lerp_color_packed(0xFFFFFFFF, 0xFF000000, 0.5)),
+            [127, 127, 127, 255]
+        );
+        assert_eq!(
+            packed_rgba(lerp_color_packed(0xFFC2A857, 0xFF000000, 0.5)),
+            [43, 84, 97, 255]
+        );
+    }
+
+    /// c23580 — the outer-frame pick (`UIGenProgressBar.cs:84-91`) for the
+    /// corrupt / crimson / random packed colours and the C# `(int)`
+    /// truncation of the bar origin (`:81-82`, `:131`), including a
+    /// fractional layout-derived origin.
+    #[test]
+    fn bar_outer_frame_and_origin_match_the_csharp_picks() {
+        assert_eq!(outer_frame_index(4292696893), 2, "Random");
+        assert_eq!(outer_frame_index(4286836223), 1, "Crimson");
+        assert_eq!(outer_frame_index(4283888223), 0, "Corrupt");
+        assert_eq!(outer_frame_index(0), 0, "unknown colour falls to Corrupt");
+        assert_eq!(bar_origin([94.5, 270.75, 612.0, 70.0]), [94.0, 270.0]);
+        assert_eq!(bar_origin([93.5, 320.0, 612.0, 70.0]), [93.0, 320.0]);
+        // 801 px wide: the 612 px bar's HAlign 0.5 origin is 94.5 -> 94.
+        let mut state = WorldLoadState::new();
+        state.update_layout(650.0);
+        let bar_rect = crate::ui::uistate::resolve(
+            crate::ui::state_root::root_rect([0.0, 0.0, 801.0, 600.0]),
+            crate::ui::uistate::Style::px(0.0),
+            crate::ui::uistate::Style::px(state.bar_top),
+            crate::ui::uistate::Style::px(612.0),
+            crate::ui::uistate::Style::px(70.0),
+            0.5,
+            0.0,
+            0.0,
+            0.0,
+            801.0,
+            [0.0; 4],
+        );
+        assert_eq!(bar_rect[0], 94.5);
+        assert_eq!(bar_origin(bar_rect), [94.0, 320.0]);
+    }
+
+    /// c23580 — `UIHeader.DrawSelf` (`UIHeader.cs:46-62`): the four ±1.2 px
+    /// black corner passes then White or HotPink (tenth-anniversary seed,
+    /// not zenith), nothing for an empty message, and the bitmap fallback
+    /// when the Death font is absent.
+    #[test]
+    fn header_passes_colour_and_empty_text_match_the_csharp() {
+        assert!(header_passes("", 100.0, 50.0, false).is_empty());
+        assert!(header_passes("", 100.0, 50.0, true).is_empty());
+        let white = header_passes("Generating", 100.0, 50.0, false);
+        assert_eq!(white.len(), 5);
+        for (i, (dx, dy)) in [(-1.2f32, -1.2f32), (1.2, -1.2), (-1.2, 1.2), (1.2, 1.2)]
+            .into_iter()
+            .enumerate()
+        {
+            assert!((white[i].0[0] - (100.0 + dx)).abs() < 1e-4);
+            assert!((white[i].0[1] - (50.0 + dy)).abs() < 1e-4);
+            assert_eq!(white[i].1, [0.0, 0.0, 0.0, 1.0]);
+        }
+        assert_eq!(white[4], ([100.0, 50.0], [1.0, 1.0, 1.0, 1.0]));
+        let pink = header_passes("Generating", 100.0, 50.0, true);
+        assert_eq!(pink.len(), 5);
+        assert_eq!(pink[4].0, [100.0, 50.0]);
+        assert_eq!(pink[4].1, header_colour(true));
+        assert_eq!(pink[4].1[0], 1.0);
+        assert!((pink[4].1[1] - 105.0 / 255.0).abs() < 1e-6);
+        assert!((pink[4].1[2] - 180.0 / 255.0).abs() < 1e-6);
+        assert_eq!(pink[4].1[3], 1.0);
+        assert_ne!(pink[4].1, white[4].1, "HotPink differs from White");
+        // `crate::assets::Lookups::default()` has no Death font loaded, so the
+        // header takes the `r.push_text` bitmap fallback path.
+        let lookups = crate::assets::Lookups::default();
+        assert!(lookups.death_font.is_none());
+        assert!(lookups.worldgen_outer.iter().all(|s| s.is_none()));
+    }
+
+    /// c23580 — `Main.PreDrawMenu` (`Main.cs:53686-53697`):
+    /// `SettingDontScaleMainMenuUp` forces `UIScale = 1`; `update_layout`
+    /// feeds `Main.UIScale` from the screen height.
+    #[test]
+    fn update_layout_feeds_ui_scale_and_dont_scale_forces_one() {
+        let mut state = WorldLoadState::new();
+        state.update_layout(1800.0);
+        assert_eq!(state.ui_scale, 2.0);
+        state.update_layout(650.0);
+        assert_eq!(state.ui_scale, 1.0, "height / 900 below 1 floors at 1");
+        assert_eq!(crate::ui::uistate::menu_ui_scale_with(1800.0, true), 1.0);
+        assert_eq!(crate::ui::uistate::menu_ui_scale_with(1800.0, false), 2.0);
     }
 }

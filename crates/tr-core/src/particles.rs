@@ -2700,6 +2700,8 @@ pub(crate) mod tests {
                 player_vy: 0.0,
                 player_wet: false,
                 player_centers: &[],
+                player_delta: Vec2::ZERO,
+                projectile_delta: &|_: usize| None::<Vec2>,
                 solid_collision: &solid,
                 wet_collision: &wet,
                 light_color: &light,

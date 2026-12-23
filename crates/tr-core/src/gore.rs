@@ -3468,6 +3468,7 @@ mod tests {
             s.alpha = 0;
             s.scale = 1.0;
             s.position = Vec2::new(100.0, 100.0);
+            s.sticky = false; // `Gore.cs:1504-1506`: SpecialAI == 2 clears sticky
         }
         // The alpha roll (1..7), then the two drift rolls; no burst draws.
         let mut rng = VecRng::new(vec![1, 0, 0]);
@@ -3483,12 +3484,13 @@ mod tests {
         assert_eq!(rng.idx, 3, "the prelude only — no burst draws");
         // `Gore.cs:836` writes 255, but the `SpecialAI == 2` block
         // (`:775-855`) is a standalone `if`, so this same tick then falls
-        // into the sticky arm (`:929`/`:1051`): `timeLeft == 0`, so
-        // `:1088-1090` adds `DisappearSpeedAlpha[825] = 1` (`GoreID.cs:13`)
-        // and the slot ends on 256 (the value `:1128` kills).
+        // into the fade tail: `NewGore` clears `sticky` for `SpecialAI == 2`
+        // (`:1504-1506`), so the free-fade arm (`:1093-1096`) adds
+        // `2 * DisappearSpeedAlpha[825] = 2` (`GoreID.cs:13`)
+        // and the slot ends on 257 (the value `:1128` kills).
         assert_eq!(
-            pool.slot(0).alpha, 256,
-            "255 at Gore.cs:836 + the sticky fade tail's +1"
+            pool.slot(0).alpha, 257,
+            "255 at Gore.cs:836 + the non-sticky fade tail's +2"
         );
         assert!(!pool.slot(0).active);
         assert!(
@@ -3516,7 +3518,7 @@ mod tests {
             s.velocity = Vec2::new(1.0, 0.0);
             s.position = Vec2::new(100.0, 100.0);
             s.time_left = 100;
-            s.sticky = false;
+            s.sticky = true; // C# `NewGore` `:1424-1428`: 1218 is not in the sticky=false list
         }
         // Next(5) = 0, then the 4×4 NewDust box's six draws (all zero).
         let mut rng = VecRng::new(vec![0, 0, 0, 0, 0, 0, 0]);
@@ -3531,9 +3533,12 @@ mod tests {
             Some((&mut dust, &ctx)),
         );
         assert_eq!(rng.idx, 7, "Next(5) + the dust's six draws");
-        // The clamp and the damping are both observable this tick
-        // (`Gore.cs:728-736`).
-        assert_eq!(pool.slot(0).time_left, 8, "timeLeft > 8 clamps to 8");
+        // The clamp, the damping and the sticky arm are all observable this
+        // tick (`Gore.cs:728-736`, `:1084-1086`): a real 1218 is sticky
+        // (`NewGore` `:1424-1428`), so the 8 clamp is then cut by
+        // `DisappearSpeed[1218] = 1` (`GoreID.cs:11`) → 7; alpha stays 0.
+        assert_eq!(pool.slot(0).time_left, 7, "8 clamp minus DisappearSpeed[1218] = 1");
+        assert_eq!(pool.slot(0).alpha, 0, "the fade starts only after timeLeft reaches 0");
         assert_eq!(pool.slot(0).velocity.x, 0.95, "velocity.X *= 0.95, above the 0.1 cut");
         let live = j8_2_live_dust(&dust, 245);
         assert_eq!(live.len(), 1, "row 1 picks 245");
@@ -3558,7 +3563,7 @@ mod tests {
                 s.velocity = velocity;
                 s.position = Vec2::new(100.0, 100.0);
                 s.time_left = 100;
-                s.sticky = false;
+                s.sticky = true;
             }
             let mut rng = VecRng::new(vec![]);
             pool.update(
@@ -3595,7 +3600,7 @@ mod tests {
                 s.velocity = Vec2::new(1.0, 0.0);
                 s.position = Vec2::new(100.0, 100.0);
                 s.time_left = 100;
-                s.sticky = false;
+                s.sticky = true;
             }
             let mut rng = VecRng::new(vec![0, 0, 0, 0, 0, 0, 0]);
             pool.update(
@@ -3823,9 +3828,10 @@ mod tests {
         );
     }
 
-    /// J8-7 — `Vector2.RotatedBy` / `ToRotation` widen to double
-    /// (`Utils.cs:1675-1683`); the port's helpers must reproduce the f64
-    /// result truncated to f32 in one step, not `f32::sin`/`f32::atan2`.
+    /// J8-7 — `Vector2.RotatedBy` (`Utils.cs:1744-1753`) / `ToRotation`
+    /// (`Utils.cs:1721-1724`) widen to double; the port's helpers must
+    /// reproduce the f64 result truncated to f32 in one step, not
+    /// `f32::sin`/`f32::atan2`.
     #[test]
     fn j8_7_rotation_helpers_match_the_double_precision_forms() {
         for angle in [0.3_f32, 1.0, -2.2, 3.0] {

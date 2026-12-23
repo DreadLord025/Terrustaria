@@ -4546,6 +4546,45 @@ impl Audio {
         Some(cue)
     }
 
+    /// c3891 — the pre-picked variant of [`Audio::play_research_sound`]: the
+    /// Journey research `tick_animation` (`ui/journey.rs:622-675`) already drew
+    /// case 63's `Next(1, 4)` pick and carries the cue name `Research_<slot>`;
+    /// this runs the case's attenuation gate and the `SoundInstanceResearch
+    /// [slot]` Stop + re-create (`LegacySoundPlayer.cs:480-502`, no pitch
+    /// draw). `sound_id` 63 (thrum) / 64 (complete) selects the gate's row.
+    pub fn play_research_slot(
+        &mut self,
+        sound_id: i32,
+        slot: usize,
+        x: f32,
+        y: f32,
+    ) -> Option<&'static str> {
+        if !matches!(sound_id, 63 | 64) {
+            return None;
+        }
+        let x = x.trunc();
+        let y = y.trunc();
+        if sound::play_sound(sound_id as u32, x, y, self.listener, 1.0).is_none() {
+            return None;
+        }
+        let slot = slot % 4;
+        let cue: &'static str = match slot {
+            0 => "Research_0",
+            1 => "Research_1",
+            2 => "Research_2",
+            _ => "Research_3",
+        };
+        self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let sink = self.emit(cue, x, y, 1.0, 0.0);
+        // `:483-501` — Stop the picked slot's old instance, then store the
+        // fresh one (`SoundInstanceResearch[4]`, `:36`).
+        if let Some(old) = self.research_slots[slot].take() {
+            old.stop();
+        }
+        self.research_slots[slot] = sink;
+        Some(cue)
+    }
+
     /// W4-g22 — one female-hurt play (the menuMode 2 gender toggle's
     /// male->female preview, `Main.cs:50387-50393` `PlaySound(20)`; the
     /// voice-variant-2 hurt arm `Player.cs:38587` is the same case). The

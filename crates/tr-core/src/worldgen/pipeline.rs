@@ -334,7 +334,7 @@ pub(crate) struct GenVars {
     #[allow(dead_code)] // written here; consumed from Phase 2 on
     pub(crate) right_beach_start: i32,
     /// `GenVars.shellStartXLeft/YLeft/XRight/YRight` (`GenVars.cs:104-110`,
-    /// reset 0 in `WorldGen.cs:11168-11171`) — the Beaches carve's first
+    /// reset 0 in `WorldGen.cs:11194-11197`) — the Beaches carve's first
     /// water-surface anchors, consumed by the Shell Piles pass (P4) and
     /// mutated by it (the vanilla right-side offsets adjust
     /// `shellStartXLeft`, `WorldGen.cs:16357-16360`).
@@ -374,7 +374,7 @@ pub(crate) struct GenVars {
     /// (left, high/top, right, low/bottom).
     pub(crate) desert_hive_bounds: Option<(i32, i32, i32, i32)>,
     /// `GenVars.numOceanCaveTreasure`/`oceanCaveTreasure[2]`
-    /// (`GenVars.cs:130-134`, reset in `WorldGen.cs:11250`, `GenVars.cs:440-442`)
+    /// (`GenVars.cs:130-134`, reset in `WorldGen.cs:11250`)
     /// — the ocean-cave walker's treasure anchors (the counter wraps at
     /// `maxOceanCaveTreasure` = 2, `WorldGen.cs:76454-76457`). Consumed by
     /// `UnderwaterChests` (`:17245-17355`, M5-CHEST-gen) — published here.
@@ -434,7 +434,7 @@ pub(crate) struct GenVars {
     pub(crate) sky_lakes: i32,
     /// `GenVars.numIslandHouses` + the `floatingIslandHouseX/Y/Style` and
     /// `skyLake` arrays (`GenVars.cs:216-226`, the 300-slot allocations
-    /// `:453-456`): the placed-island ledger the `FloatingIslands` pass
+    /// `:220-226`): the placed-island ledger the `FloatingIslands` pass
     /// writes (`WorldGen.cs:13108-13112`) and the `FloatingIslandHouses`
     /// pass consumes (`:17865-17871` — a house on every non-lake island).
     /// The port grows the vecs per placement (the C# 300 cap is never
@@ -445,14 +445,14 @@ pub(crate) struct GenVars {
     pub(crate) island_house_y: Vec<i32>,
     pub(crate) island_style: Vec<i32>,
     pub(crate) sky_lake: Vec<bool>,
-    /// `GenVars.hellChest` (`GenVars.cs:107`, the counter the hell arm of
+    /// `GenVars.hellChest` (`GenVars.cs:272`, the counter the hell arm of
     /// `AddBuriedChest` advances, `WorldGen.cs:36210-36217`) — the shared
     /// `buried_chest` core's `gv_hell` slot (W4-g44, the d103 graft). The
     /// shuffled `hellChestItem` table itself stays with the tr-app driver
     /// (the S1-A-4 seam); the core only carries the counter.
     pub(crate) hell_chest: usize,
-    /// `GenVars.numOasis`/`oasisPosition`/`oasisWidth` (`GenVars.cs:262-270`,
-    /// static ctor `:469-473`: `maxOasis` 20, `oasisHeight` 20) — the Oasis
+    /// `GenVars.numOasis`/`oasisPosition`/`oasisWidth` (`GenVars.cs:262-270` —
+    /// `maxOasis` 20 at `:262`, `oasisHeight` 20 at `:270`) — the Oasis
     /// pass's placed-basin ledger (`WorldGen.cs:10923-10928`), consumed by
     /// the `Cactus, Palm Trees, & Coral` oasis block (`:21326-21363`).
     /// `oasis_height` is the C# readonly static — 20, never redrawn.
@@ -504,7 +504,7 @@ pub(crate) struct GenVars {
     /// world.
     pub(crate) landmass_data: Vec<super::skyblock::LandmassData>,
     /// W4-f24 A4: `GenVars.worldSpawnHasBeenRandomized` (`GenVars.cs`, reset
-    /// false `WorldGen.cs:8321`, set true by the skyblock generator
+    /// false `WorldGen.cs:8268`, set true by the skyblock generator
     /// `:22811` and the remix spawn `:23849`). The spawn-tail consumers
     /// (`:680/:1047/:1819/:1892/:22460`) read it; the port carries it for the
     /// skyblock arm.
@@ -572,13 +572,13 @@ pub(crate) struct GenVars {
     /// step takes it and stores it back advanced.
     pub(crate) micro_biomes_rng: Option<super::Rng>,
     /// `GenVars.boulderPetsPlaced` (`GenVars.cs`, reset 0 at
-    /// `WorldGen.cs:8323`) — the Traps pass's pet-boulder budget counter:
+    /// `WorldGen.cs:8270` in `ResetGenerator`, `:8266-8270`) — the Traps pass's pet-boulder budget counter:
     /// each plain 138 boulder that upgrades to the pet-spawning 716
     /// increments it, capped at the world-size budget (`:9361-9365`).
     /// W4-g38 C2.
     pub(crate) boulder_pets_placed: i32,
     /// `GenVars.numLarva`/`larvaX`/`larvaY` (`GenVars.cs:150-154`, reset 0
-    /// at `WorldGen.cs:11245`, the 100-entry arrays `GenVars.cs:446-447`) —
+    /// at `WorldGen.cs:11245`, the 100-entry arrays `GenVars.cs:152-154`) —
     /// the larva anchors the hive pass publishes
     /// (`HiveBiome.CreateStandForLarva`, `HiveBiome.cs:357-365`) and the
     /// `BeeLarvaInBeehives` pass consumes (`WorldGen.cs:20868-20900`,
@@ -600,7 +600,7 @@ pub(crate) struct GenVars {
     /// a01-s49-1 — the retired `island_houses.rs` duplicate's write-once
     /// `island_house_slots` field is dropped with the module (nothing read it).
     /// `GenVars.orePatchX[..numOrePatch]` (`GenVars.cs:240-244`,
-    /// `maxOrePatch = 50` `:461`, reset `WorldGen.cs:8323`) — the surface
+    /// `maxOrePatch = 50` `:240`, reset `WorldGen.cs:8271`) — the surface
     /// ore-patch columns the `Surface Ore and Stone` pass (`:18447`,
     /// W4-d104 pass 32) records and reads for the ±200/±100 spacing.
     pub(crate) ore_patch_x: Vec<i32>,
@@ -610,7 +610,7 @@ pub(crate) struct GenVars {
     /// pass (`:20468-20536`, lane 5) consumes it.
     pub(crate) log_anchor: Option<(i32, i32)>,
     /// `GenVars.numMCaves`/`mCaveX`/`mCaveY` (`GenVars.cs:228-232`, the
-    /// `[30]` arrays allocated in `ResetGenerator`, `:457-458`): the Mount
+    /// `[30]` arrays allocated in `ResetGenerator`, `GenVars.cs:230-232`): the Mount
     /// Caves pass's mountain-top anchors (`WorldGen.cs:11847-11849`).
     /// W4-d101 pass 2 publishes them; d102's Mountain Caves (`:14943`) and
     /// Webs (`:13607`) consume them. Zero-init like the C# statics; the
@@ -619,7 +619,7 @@ pub(crate) struct GenVars {
     pub(crate) m_cave_x: [i32; 30],
     pub(crate) m_cave_y: [i32; 30],
     /// `GenVars.numTunnels`/`tunnelX` (`GenVars.cs:234-238`, the 50-slot
-    /// array `:459`): the Tunnels pass's anchor ledger (`WorldGen.cs:11773`).
+    /// array `:238`): the Tunnels pass's anchor ledger (`WorldGen.cs:11773`).
     /// Read by the Lakes pass's 100-tile veto (`:14676-14683`) — C-2,
     /// `step_liquids` → [`liquids::pass_lakes`].
     pub(crate) tunnel_x: Vec<i32>,
@@ -709,7 +709,7 @@ impl Default for GenVars {
             // (`WorldGen.cs:11199-11200`).
             left_beach_end: 0,
             right_beach_start: 0,
-            // The shell anchors zero in Reset (`WorldGen.cs:11168-11171`).
+            // The shell anchors zero in Reset (`WorldGen.cs:11194-11197`).
             jungle_chest_cycle: 0,
             // `GenVars.jungleHut`'s raw `Next(5)` pick is mapped in the
             // Reset stand-in; the zero-init stands for "not drawn yet".
@@ -745,12 +745,12 @@ impl Default for GenVars {
             generating_dungeon_x: 0,
             dual_dungeon_location: 0,
             // `ResetGenerator` zeroes the pet-boulder counter
-            // (`WorldGen.cs:8323`).
+            // (`WorldGen.cs:8270`).
             ore_patch_x: Vec::new(),
             log_anchor: None,
             boulder_pets_placed: 0,
             // The C# zero-inits the mountain-cave statics; the arrays are
-            // allocated (zeroed) in ResetGenerator (`GenVars.cs:457-458`).
+            // allocated (zeroed) in ResetGenerator (`GenVars.cs:228-232`).
             num_m_caves: 0,
             m_cave_x: [0; 30],
             m_cave_y: [0; 30],
@@ -810,23 +810,28 @@ impl Default for GenVars {
             // the same not-yet-generated semantics.
             dither_snakes: Vec::new(),
             // The mountain-cave anchors: counter 0 (`WorldGen.cs:11788`),
-            // arrays zero-filled (`GenVars.cs:457-458`) until Mount Caves
+            // arrays zero-filled (`GenVars.cs:228-232`) until Mount Caves
             // (d101) writes them.
             // The C# resets shimmerPosition to Vector2D.Zero
             // (`WorldGen.cs:7039`) — the port's None.
             shimmer_position: None,
             dungeon_tail_rng: None,
+            // C# `Reset` sets `desertHiveHigh = Main.maxTilesY` and
+            // `desertHiveLow = 0` (`WorldGen.cs:11173-11174`); `reset_genvars`
+            // performs that from `opts.height`, these are the pre-Reset zeros.
             desert_hive_high: 0,
             desert_hive_low: 0,
             dungeon_y: 0,
             protected_structures: Vec::new(),
             final_cleanup_rng: None,
             micro_biomes_rng: None,
+            // C# `dungeonSide` zero-inits to 0 = `DungeonSide.None`; `false`
+            // is the unset placeholder until `reset_genvars` writes the side.
             dungeon_side_left: false,
             num_oasis: 0,
             oasis_position: [(0, 0); 20],
             oasis_width: [0; 20],
-            // `GenVars.cs:473`: the readonly static `oasisHeight = 20`.
+            // `GenVars.cs:270`: the readonly static `oasisHeight = 20`.
             oasis_height: 20,
             hell_chest_item: [0; 5],
         }
@@ -871,15 +876,18 @@ impl GenVars {
 /// One vanilla pass declaration (`GenPass`): the `GenPassNameID` display
 /// name — also the key into the config's `Passes` section — the progress
 /// weight (the pass ctor's constant for the class passes `Terrain`/`Jungle`,
-/// `PassLegacy._weightMap` for the 106 `PassLegacy` ones — that map is keyed
-/// by the older names and only consulted for `PassLegacy.GetWeight`; 1.0
-/// where the map has no entry), the `AddGenerationPass` site, and the
-/// special-seed gate for the two conditionally registered passes (the
-/// skyblock slot and the dual-dungeons dither snake; the classic chain is
-/// `gate == ""`).
+/// `PassLegacy._weightMap` for the `PassLegacy` ones — that map
+/// (`PassLegacy.cs:108-209`) is keyed by the current `GenPassNameID` names
+/// and only consulted for `PassLegacy.GetWeight`; 1.0 where the map has no
+/// entry. C# stores the map values as `float`, so the weight is kept as `f32`
+/// here and widened to `f64` on use; the unused old-name map is
+/// `_weightMap_135`, `PassLegacy.cs:9-106`), the `AddGenerationPass` site, and
+/// the special-seed gate for the three conditionally registered passes
+/// (Skyblock, the classic Jungle, and the dual-dungeons dither snake; the
+/// unconditional rows are `gate == ""`).
 pub(crate) struct PassDecl {
     pub(crate) name: &'static str,
-    pub(crate) weight: f64,
+    pub(crate) weight: f32,
     /// Read by review and the tests — the runtime never walks the chain (it
     /// is the model, not a schedule).
     #[allow(dead_code)]
@@ -889,9 +897,13 @@ pub(crate) struct PassDecl {
 }
 
 /// `WorldGen.AddPasses` (`WorldGen.cs:11536-22689`) in source order — 109
-/// `AddGenerationPass` call sites, 108 live registrations (106 of them
-/// unconditional, the classic chain; 2 conditional: Skyblock and Dual
-/// Dungeons Dither Snake; 1 dead skyblock-branch Jungle call, `:11543`). The
+/// `AddGenerationPass` call sites, 108 rows here (1 dead skyblock-branch
+/// Jungle call, `:11543`, dropped): 105 unconditional rows + 3 conditional
+/// registrations (`:11539` Skyblock, `:12506-12509` classic Jungle under
+/// `!Skyblock.denyAllGeneration`, `:14823-14826` Dual Dungeons Dither Snake
+/// under `!Skyblock.denyAllGeneration && SecretSeed.dualDungeons.Enabled`).
+/// A classic world registers the 105 unconditional rows plus the classic
+/// Jungle = 106 passes. The
 /// passes with config options (`WorldGenConfiguration.GetPassConfiguration`
 /// reads, `WorldGen.cs`): Dunes `Count`/`ChanceOfPyramid`, Marble/Granite
 /// `Count`, Dungeon `MinimumDistanceToBeach`, Buried Chests' four counts,
@@ -910,7 +922,7 @@ pub(crate) const VANILLA_CHAIN: &[PassDecl] = &[
         name: "Skyblock",
         weight: 1.0,
         anchor: "WorldGen.cs:11545",
-        gate: "WorldGen.skyblockWorldGen",
+        gate: "skyblockWorldGen",
     },
     // The skyblock branch's `if (!Skyblock.denyAllGeneration)
     // AddGenerationPass(new JunglePass())` (`WorldGen.cs:11541-11544`) is
@@ -1017,7 +1029,7 @@ pub(crate) const VANILLA_CHAIN: &[PassDecl] = &[
         name: "Jungle",
         weight: 10154.65234375,
         anchor: "WorldGen.cs:12508",
-        gate: "",
+        gate: "!Skyblock.denyAllGeneration",
     },
     PassDecl {
         name: "Mud Caves To Grass",
@@ -1107,7 +1119,7 @@ pub(crate) const VANILLA_CHAIN: &[PassDecl] = &[
         name: "Dual Dungeons Dither Snake",
         weight: 1.0,
         anchor: "WorldGen.cs:14825",
-        gate: "SecretSeed.dualDungeons",
+        gate: "!Skyblock.denyAllGeneration && SecretSeed.dualDungeons.Enabled",
     },
     PassDecl {
         name: "Dungeon",
@@ -2335,7 +2347,7 @@ fn step_weight(vanilla: &str) -> f64 {
     VANILLA_CHAIN
         .iter()
         .find(|p| p.name == vanilla)
-        .map_or(1.0, |p| p.weight)
+        .map_or(1.0, |p| f64::from(p.weight))
         / count
 }
 
@@ -10140,6 +10152,12 @@ fn reset_genvars(core: &StreamCore, opts: &GenOptions) -> GenVars {
     // — so the hell-chest, jungle origin, snow origins and beach anchors land
     // at their vanilla stream positions.
     let mut reset_rng = core.pass_rng();
+    // `WorldGen.cs:11173-11174`: `Reset` sets `desertHiveHigh = Main.maxTilesY`
+    // and `desertHiveLow = 0` before any draw; every caller of this stand-in
+    // gets the same maxTilesY default (`GenVars::default` only holds the
+    // pre-Reset zero).
+    gv.desert_hive_high = opts.height;
+    gv.desert_hive_low = 0;
     // `GenVars.jungleHut` (`WorldGen.cs:11193` `Next(5)` → `:11344-11362` map).
     gv.jungle_hut = match reset_rng.range(0, 5) {
         0 => 119,
@@ -10313,7 +10331,7 @@ fn reset_genvars(core: &StreamCore, opts: &GenOptions) -> GenVars {
     // the beach anchors on the same Reset stream:
     // `Next(leftBeachEnd + dungeonBeachPadding, (int)(maxTilesX*0.2))` on the
     // left, `Next((int)(maxTilesX*0.8), rightBeachStart - dungeonBeachPadding)`
-    // on the right, with `dungeonBeachPadding = 50` (`GenVars.cs:452`). D2:
+    // on the right, with `dungeonBeachPadding = 50` (`GenVars.cs:208`). D2:
     // this replaces the old deterministic `plan_spans` formula, which never
     // drew and so put the dungeon at a different column on every seed.
     let (dungeon_lo, dungeon_hi) = if final_left {
@@ -10817,6 +10835,13 @@ impl GenerationRunner {
         &self.world
     }
 
+    /// The terrain-derived `GenVars.worldSurfaceLow` (`layers().surface_low`)
+    /// the passes read; `#[cfg(test)]` witness seam for the wet-jungle scan.
+    #[cfg(test)]
+    pub(crate) fn surface_low(&self) -> f64 {
+        self.gv.layers().surface_low
+    }
+
     /// Take the world once generation is done (the save path consumes it).
     pub fn into_world(self) -> World {
         self.world
@@ -10835,11 +10860,32 @@ mod tests {
 
     #[test]
     fn the_vanilla_chain_declares_106_classic_passes() {
-        let classic: Vec<&PassDecl> = VANILLA_CHAIN.iter().filter(|p| p.gate.is_empty()).collect();
+        // C# `AddPasses` has 109 `AddGenerationPass` call sites; dropping the
+        // dead skyblock-branch Jungle call (`WorldGen.cs:11543`) leaves 108
+        // rows: 105 unconditional + 3 conditional registrations:
+        //  - Skyblock, `WorldGen.cs:11539` (`if (skyblockWorldGen)`),
+        //  - Jungle, `:12506-12509` (`if (!Skyblock.denyAllGeneration)`),
+        //  - Dual Dungeons Dither Snake, `:14823-14826`.
+        // A classic world registers the 105 unconditional rows plus the
+        // classic Jungle = 106 passes.
+        assert_eq!(VANILLA_CHAIN.len(), 108);
+        let unconditional = VANILLA_CHAIN.iter().filter(|p| p.gate.is_empty()).count();
+        assert_eq!(unconditional, 105);
+        let mut conditional: Vec<&str> = VANILLA_CHAIN
+            .iter()
+            .filter(|p| !p.gate.is_empty())
+            .map(|p| p.name)
+            .collect();
+        conditional.sort_unstable();
+        assert_eq!(
+            conditional,
+            vec!["Dual Dungeons Dither Snake", "Jungle", "Skyblock"]
+        );
+        let classic: Vec<&PassDecl> = VANILLA_CHAIN
+            .iter()
+            .filter(|p| p.name != "Skyblock" && p.name != "Dual Dungeons Dither Snake")
+            .collect();
         assert_eq!(classic.len(), 106);
-        assert_eq!(VANILLA_CHAIN.len(), 108); // + the skyblock slot + the dither snake
-                                              // (the skyblock-branch Jungle registration is
-                                              // dead, `WorldGen.cs:11541-11544`).
         // Unique classic names.
         let mut names: Vec<&'static str> = classic.iter().map(|p| p.name).collect();
         let count = names.len();

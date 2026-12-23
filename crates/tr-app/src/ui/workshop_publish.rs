@@ -1374,6 +1374,47 @@ mod tests {
         assert_eq!(worlds[1].path.as_deref().unwrap().to_str().unwrap(), "a1.trwld");
     }
 
+    /// The `Name`/`GetFileName()` keys use the case-folded
+    /// `save_list::compare_names` (culture-sensitive `CompareTo`
+    /// approximation), not ordinal bytes: `"apple"` sorts before `"Banana"`.
+    #[test]
+    fn the_publish_world_sort_folds_case_like_the_world_select_list() {
+        let w = |name: &str, file: &str| save_list::WorldEntry {
+            name: name.into(),
+            path: Some(std::path::PathBuf::from(file)),
+            valid: true,
+            ..save_list::WorldEntry::default()
+        };
+        let mut worlds =
+            vec![w("Banana", "b.trwld"), w("apple", "a.trwld"), w("apple", "B.trwld")];
+        sort_publish_worlds(&mut worlds);
+        let pairs: Vec<(&str, &str)> = worlds
+            .iter()
+            .map(|e| (e.name.as_str(), e.path.as_deref().unwrap().to_str().unwrap()))
+            .collect();
+        assert_eq!(
+            pairs,
+            [("apple", "a.trwld"), ("apple", "B.trwld"), ("Banana", "b.trwld")]
+        );
+    }
+
+    /// Both world rows crop the name at 494 px (`GetWorldName(allowCropping:
+    /// true)`) and the import row passes the entry's real `load_status` to
+    /// `card_name_text` (AUDIT 4 c23465-c23472).
+    #[test]
+    fn world_rows_crop_the_name_and_the_import_row_uses_entry_load_status() {
+        let src = include_str!("workshop_publish.rs");
+        let worlds = &src[src.find("pub(crate) fn draw_publish_worlds(").unwrap()..];
+        let worlds = &worlds[..worlds.find("// --- The world-import screen (row 4)").unwrap()];
+        assert!(worlds.contains("create_cropped_text("));
+        assert!(worlds.contains("WORLD_NAME_CROP_WIDTH"));
+        let imports = &src[src.find("pub(crate) fn draw_import_worlds(").unwrap()..];
+        let imports = &imports[..imports.find("#[cfg(test)]").unwrap()];
+        assert!(imports.contains("create_cropped_text("));
+        assert!(imports.contains("card_name_text(&cropped, entry.load_status)"));
+        assert!(!imports.contains("else { 2 }"));
+    }
+
     /// The import row geometry (`UIWorkshopImportWorldListItem.cs:30-71`,
     /// `:168-196`): the 96 px card at the 101 pitch, the icon at the inner
     /// top, the play button bottom-left, the 100/150/rest plates.

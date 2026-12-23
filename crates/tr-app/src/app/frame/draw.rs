@@ -383,7 +383,8 @@ impl App {
             // `Main.DrawMenu` (`Main.cs:49595-49596`): `Star.UpdateStars()` and
             // `Cloud.UpdateClouds()` run once per drawn menu frame.
             let (day, time) = (self.world.day_time, self.world.time);
-            self.stars.update_stars(day, time, 1);
+            let star_game = self.world.seeds.contains(tr_core::seeds::SeedFlags::ZENITH);
+            self.stars.update_stars(day, time, 1, star_game);
             let menu_vx = self.player.as_ref().map(|p| p.vx).unwrap_or(0.0);
             let mut env = crate::cloud::CloudEnv::gather(
                 &self.world,
@@ -490,7 +491,7 @@ impl App {
         // `Main.DrawMenu` (`Main.cs:49595`): `Star.UpdateStars()` runs once per
         // drawn menu frame.
         let (day, time) = (world.day_time, world.time);
-        stars.update_stars(day, time, 1);
+        stars.update_stars(day, time, 1, world.seeds.contains(tr_core::seeds::SeedFlags::ZENITH));
         // `Main.DrawMenu` (`Main.cs:49595-49596`, called once per drawn frame
         // from `DoDraw`) — the `MenuXMovement = 4f` scroll is a per-PRESENT
         // step, NOT a per-60 Hz-tick one (a13-draw-01-2 / audit #186 B4).
@@ -1068,7 +1069,7 @@ impl App {
             if let Some(m) = self.map.as_mut() {
                 m.set_open(false);
             }
-            self.audio.play("Menu_Close"); // `SoundEngine.PlaySound(11)`
+            self.audio.play_menu("Menu_Close"); // `SoundEngine.PlaySound(11)`
         }
     }
 
@@ -3837,7 +3838,7 @@ impl App {
                         world,
                         cloud_field,
                         sky,
-                        &stars.stars,
+                        &mut stars.stars,
                         surface_px,
                         is_day,
                         clock_time,
@@ -5046,6 +5047,7 @@ impl App {
                         draw_cam,
                         world_zoom,
                         screen,
+                        (*camera - screen * 0.5).trunc(),
                         self.gfx_quality.max_dust_to_draw,
                     );
                     // J8-3: `Main.DrawDust`'s generic pass (`Main.cs:38828-
@@ -6802,6 +6804,9 @@ impl App {
                             // `Main.tileColor` — the keyboard text tint
                             // (`UIVirtualKeyboard.cs:875-878`, a12-s22-2).
                             tile_color: filter_driver.tile_color,
+                            // `Main.keyState.PressingShift()` (`Main.cs:20051`).
+                            shift_pressed: self.keys.contains(&winit::keyboard::KeyCode::ShiftLeft)
+                                || self.keys.contains(&winit::keyboard::KeyCode::ShiftRight),
                         };
                         front.draw(&mut d);
                         // `IngameFancyUI.Draw`'s sign-dialog arm
@@ -7251,7 +7256,7 @@ impl App {
                             // borrow ends.
                             builder_toggle_hover = hovered;
                             if toggled == Some(true) || toggle_tick {
-                                self.audio.play("Menu_Tick");
+                                self.audio.play_menu("Menu_Tick");
                             }
                         }
                         // `Main.cs:48718` et al. — a builder-toggle hover sets
@@ -7313,7 +7318,7 @@ impl App {
                                 );
                                 let hovering = ui::in_rect(ui_mouse, handle);
                                 if hovering && !self.craft_scroll_hover {
-                                    self.audio.play("Menu_Tick"); // `:119`
+                                    self.audio.play_menu("Menu_Tick"); // `:119`
                                 }
                                 // `UIScrollbar._isHoveringOverHandle` is a
                                 // pure handle-hover latch (`:116-121`); the
@@ -7357,7 +7362,7 @@ impl App {
                                 &mut self.nearby_crafting_mouse_over,
                                 nearby_hover,
                             ) {
-                                self.audio.play("Menu_Tick");
+                                self.audio.play_menu("Menu_Tick");
                             }
                         } else if inventory_toggles_visible {
                             let nearby_hover = !self.ignore_mouse_interface()
@@ -7369,7 +7374,7 @@ impl App {
                                 &mut self.nearby_crafting_mouse_over,
                                 nearby_hover,
                             ) {
-                                self.audio.play("Menu_Tick");
+                                self.audio.play_menu("Menu_Tick");
                             }
                         }
                         // The debug cheat-sheet panel — drawn before the
@@ -8080,7 +8085,7 @@ impl App {
                         // (`app/loop.rs`) BEFORE this draw; this queue is
                         // chrome-only, so the two never double-play.
                         for id in menu.take_pending_ticks() {
-                            self.audio.play(match id {
+                            self.audio.play_menu(match id {
                                 10 => "Menu_Open",
                                 11 => "Menu_Close",
                                 _ => "Menu_Tick", // 12

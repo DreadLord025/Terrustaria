@@ -2945,24 +2945,27 @@ mod tests {
             TILE_EBONSTONE,
             WALL_EBONSTONE,
         );
+        // The whole 16x25 block (400 tiles) must be intact: kind 41 and
+        // wall 7, still active.
         let bricks = world
             .tiles
             .iter()
             .filter(|t| t.active() && t.kind == 41)
             .count();
-        assert!(bricks > 300, "the bricks survived ({bricks})");
+        assert_eq!(bricks, 400, "the bricks survived ({bricks}/400)");
         let dungeon_walls = world.tiles.iter().filter(|t| t.wall == 7).count();
-        assert!(
-            dungeon_walls > 300,
-            "the dungeon walls survived ({dungeon_walls})"
+        assert_eq!(
+            dungeon_walls, 400,
+            "the dungeon walls survived ({dungeon_walls}/400)"
         );
-        // And nothing inside the block turned ebonstone.
+        // And nothing inside the block turned ebonstone (no `wall != 7`
+        // filter: the block's wall stays 7, so that clause would be vacuous).
         let converted = (92..108)
             .flat_map(|x| (90..115).map(move |y| (x, y)))
             .filter(|&(x, y)| {
                 world
                     .tile(x, y)
-                    .is_some_and(|t| t.active() && t.kind == TILE_EBONSTONE && t.wall != 7)
+                    .is_some_and(|t| t.active() && t.kind == TILE_EBONSTONE)
             })
             .count();
         assert_eq!(converted, 0, "the fill never touched the bricks");
@@ -3074,13 +3077,18 @@ mod tests {
 
     /// The C# classic band transcription (`WorldGen.cs:14022-14108`): the
     /// whole-world centre draw (`:14034`) and the beach / mid-fixer clamps, the
-    /// dungeon-overlap retry (`:14062-14065`) and the centre-band exclusion
-    /// (`:14070-14081`) — no drunk arm, no desert (`Rectangle.Empty`) and no
-    /// dungeon-side 400-clamp (the flat 1800-wide world's bands end below
-    /// `max_x - 400`, so the Right arm never fires there) — the draw-ledger the
-    /// band tests compare against. `snow`/`jungle` are the scan-derived
-    /// `(max, min)` bands (`num11/num12`, `num13/num14`); the flat test world
-    /// degenerates them to `(1790, 10)`, where the shrink arms never fire.
+    /// dungeon-overlap retry (`:14062-14065` — `flag2 = false` with fallthrough
+    /// into the same-iteration centre checks and snow/jungle shrink arms, NOT a
+    /// `continue`) and the centre-band exclusion (`:14070-14081`) — no drunk
+    /// arm, no desert (`Rectangle.Empty`) and no dungeon-side 400-clamp (the
+    /// flat 1800-wide world's bands end below `max_x - 400`, so the Right arm
+    /// never fires there) — the draw-ledger the band tests compare against.
+    /// `snow`/`jungle` are the scan-derived C# `(lo, hi)` pairs
+    /// (`num11/num12` = snow, `num13/num14` = jungle): the lower edge
+    /// (`num11`/`num13`, `.0`) grows by 1 and the upper edge (`num12`/`num14`,
+    /// `.1`) shrinks by 1 on each overlap (`:14095-14106`). The flat test
+    /// world without snow/jungle degenerates them to `(max_x - 10, 10)`, where
+    /// the shrink arms never fire.
     /// Returns the settled band and the final stream state.
     fn classic_band_transcription(
         seed: u64,
@@ -3090,6 +3098,7 @@ mod tests {
         jungle: (i32, i32),
     ) -> ((i32, i32, i32), crate::UnifiedRandom) {
         let mut rep = Rng(seed);
+        let (mut snow, mut jungle) = (snow, jungle);
         let (mut centre, mut start, mut end) = (0, 0, 0);
         loop {
             centre = rep.range(500, max_x - 500);
@@ -3107,26 +3116,30 @@ mod tests {
             if centre > end - 50 {
                 centre = end - 50;
             }
-            if start < dungeon_location + 100 && end > dungeon_location - 100 {
-                continue;
-            }
+            let mut retry = start < dungeon_location + 100 && end > dungeon_location - 100;
             let (lo, hi) = (max_x / 2 - 200, max_x / 2 + 200);
             if centre > lo && centre < hi {
-                continue;
+                retry = true;
             }
             if start > lo && start < hi {
-                continue;
+                retry = true;
             }
             if end > lo && end < hi {
-                continue;
+                retry = true;
             }
             if start < snow.1 && end > snow.0 {
-                continue;
+                snow.0 += 1;
+                snow.1 -= 1;
+                retry = true;
             }
             if start < jungle.1 && end > jungle.0 {
-                continue;
+                jungle.0 += 1;
+                jungle.1 -= 1;
+                retry = true;
             }
-            break;
+            if !retry {
+                break;
+            }
         }
         ((centre, start, end), rep.0)
     }

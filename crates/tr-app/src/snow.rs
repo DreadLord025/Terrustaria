@@ -183,10 +183,7 @@ fn cull_rect(screen_pos: Vec2, screen: Vec2) -> (i32, i32, i32, i32) {
 mod tests {
     use super::*;
 
-    const SCREEN: Vec2 = Vec2::new(1600.0, 900.0);
-    const CAMERA: Vec2 = Vec2::new(100.0 * 16.0, 95.0 * 16.0);
-
-    /// c21318/c21314/c21315: drive the production cull pass (`cull_pool`,
+    /// c21318/c21314/c21315: drive production cull pass (`cull_pool`,
     /// the `draw_capped` cull) with a dust pool at 1280x720 / zoom 33/32 —
     /// `SpriteViewMatrix` translation rounds 19.394 to 19, so the old
     /// `trunc(draw_cam - screen/2)` derivation lands 1 px low on x. The

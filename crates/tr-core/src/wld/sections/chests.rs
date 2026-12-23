@@ -440,7 +440,7 @@ fn read_slot(r: &mut Reader) -> Option<WldChestSlot> {
 /// `chest::destroy_invalid_anchors`); the caller runs it before
 /// building [`SectionData`].
 pub fn write(w: &mut Writer, data: &SectionData, _version: i32) {
-    // The writer emits the current (`v326`) shape, as every other section's
+    // The writer emits the current (`v329`) shape, as every other section's
     // write half does: the pre-294 shared-count form is a read-side concern.
     // `writer.Write(num)` (`SaveChests:1669`) — the survivors the pre-pass left.
     // Tombstones never reach here: `chest::to_wld` builds this list.
@@ -488,8 +488,8 @@ pub fn empty(data: &SectionData) -> bool {
 mod tests {
     use super::*;
 
-    /// Format version the current C# writes (`SaveFileFormatHeader:1174`).
-    const VER: i32 = 326;
+    /// Format version the current C# writes (`SaveFileFormatHeader:1187-1191`).
+    const VER: i32 = crate::wld::FORMAT_VERSION;
 
     /// A `.NET`-style string: 7-bit length prefix + UTF-8 payload (the
     /// production encoder, `binio::Writer::cs_string`).

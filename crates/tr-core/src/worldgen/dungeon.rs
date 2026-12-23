@@ -6619,7 +6619,7 @@ mod tests {
         assert_eq!(dome.rough_height, 55);
     }
 
-    /// D-4: `SetupDungeonDataVariables` `:288-337` тАФ a valid first candidate
+    /// D-4: `SetupDungeonDataVariables` (`DungeonCrawler.cs:213-349`, search `:296-348`) — a valid first candidate
     /// draws `Next(200)` once and the success `Next(50)`; the returned pair is
     /// the surface entrance and the relocated location.
     #[test]
@@ -6710,7 +6710,7 @@ mod tests {
         assert_eq!(r.next_i32(), oracle.next_i32());
     }
 
-    /// D-5: `DungeonCrawler.cs:522/:532` — the segment length and the fresh
+    /// D-5: `DungeonCrawler.cs:551/:561` — the segment length and the fresh
     /// hall seed are the only PASS-STREAM draws of one precalculated segment;
     /// the geometry runs on `UnifiedRandom(RandomSeed)` and never advances the
     /// pass stream. The entrance-walk LOOP adds the `:446-464` roomDelay draws
@@ -6743,7 +6743,7 @@ mod tests {
         );
         assert_eq!(amount, 0);
         assert!(surface);
-        // `:522` the clamped segment length + `:532` the hall seed.
+        // `:551` (`:552-555` clamp) the segment length + `:561` the hall seed.
         let _length = oracle.range(10, 30);
         let _seed = oracle.next_i32();
         assert_eq!(
@@ -6753,7 +6753,7 @@ mod tests {
         );
     }
 
-    /// D7: `ChangeTileType` (`DungeonUtils.cs:1577-1590`) is
+    /// D7: `ChangeTileType` (`DungeonUtils.cs:1613-1626`) is
     /// `Clear(TileDataType.Slope)` — `slope(0)` **and** `halfBrick(false)`
     /// (`Tile.cs:130-134`). A `reset = false` overwrite of a half-brick must
     /// drop the flag, or the brick keeps the stale solidity/framing.
@@ -6777,7 +6777,7 @@ mod tests {
         assert_eq!(fresh.slope(), 0);
     }
 
-    /// D1: `from_pass` wraps the pass's own stream — `DungeonCrawler.cs:342`
+    /// D1: `from_pass` wraps the pass's own stream — `DungeonCrawler.cs:361`
     /// `genRand = WorldGen.genRand` — instead of bootstrapping a new PRNG from
     /// one `next_u32()`. The `HallSeed` sequence must equal the pass stream's
     /// from its first draw (no burned word).
@@ -7234,7 +7234,7 @@ mod tests {
     /// `PlaceDoor` in both arms (`:60469`/`:60478`; the C# ignores
     /// `PlaceDoor`'s bool). The witness plants a stale inactive cell inside
     /// the 3x3 square — `TileFrame`'s inactive head clears
-    /// half-brick/fullbright/paint/slope (`WorldGen.cs:81338-81351`).
+    /// half-brick/fullbright/paint/slope (`WorldGen.cs:82847-82852`, `Tile.cs:904-909`).
     #[test]
     fn c3245_place_door_runs_square_tile_frame_in_both_branches() {
         let set = |w: &mut World, x: i32, y: i32, kind: u16| {

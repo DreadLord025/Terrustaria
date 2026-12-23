@@ -942,7 +942,8 @@ mod tests {
 
     #[test]
     fn the_club_dampening_blends_by_the_rough_land_resistance() {
-        // `:443` - `lerp(v * clubImpact, v, efficiency * rough)`. With the
+        // `GolfHelper.cs:460` (HitGolfBall 451-474) -
+        // `lerp(v * clubImpact, v, efficiency * rough)`. With the
         // identity material the lerp cannot change anything, so the test uses
         // a half-dampening table to prove both ends of the blend.
         struct Half;
@@ -1048,5 +1049,148 @@ mod tests {
         assert!((stone.x - 100.0).abs() < 1e-4, "{stone:?}");
         let golf_grass = hit_golf_ball_velocity(v, 0.0, Some(active(477)), &mats);
         assert!((golf_grass.x - 150.0).abs() < 1e-4, "{golf_grass:?}");
+    }
+
+    /// `GolfHelper.cs:149-155` - a Tile pass-through scales velocity and
+    /// angular velocity by the tile material's `PassThroughDampening`
+    /// (Web 51 = 0.95, Plant 3 = 0.99).
+    #[test]
+    fn a_tile_pass_through_dampens_by_the_material() {
+        use crate::ball::BallPassThroughType;
+        let mats = DefaultMaterials;
+        for (kind, factor) in [(51u16, 0.95f32), (3u16, 0.99f32)] {
+            let listener = GolfContactListener::new(&mats);
+            let mut pos = Vec2::ZERO;
+            let mut av = 1.0f32;
+            let mut v = Vec2::new(100.0, 100.0);
+            let mut pass = BallPassThroughEvent {
+                time_scale: 1.0,
+                tile: Some(Tile {
+                    kind,
+                    ..Default::default()
+                }),
+                tile_x: 0,
+                tile_y: 0,
+                entity: (),
+                kind: BallPassThroughType::Tile,
+            };
+            listener.on_pass_through(&PHYSICS, &mut pos, &mut v, &mut av, &mut pass);
+            assert!(
+                (v.x - 100.0 * factor).abs() < 1e-4 && (v.y - 100.0 * factor).abs() < 1e-4,
+                "kind {kind}: {v:?}"
+            );
+            assert!((av - factor).abs() < 1e-6, "kind {kind}: av = {av}");
+        }
+        // No tile on the event: the Tile branch returns without damping.
+        let listener = GolfContactListener::new(&mats);
+        let mut pos = Vec2::ZERO;
+        let mut av = 1.0f32;
+        let mut v = Vec2::new(100.0, 100.0);
+        let mut no_tile = BallPassThroughEvent {
+            time_scale: 1.0,
+            tile: None,
+            tile_x: 0,
+            tile_y: 0,
+            entity: (),
+            kind: BallPassThroughType::Tile,
+        };
+        listener.on_pass_through(&PHYSICS, &mut pos, &mut v, &mut av, &mut no_tile);
+        assert_eq!(v, Vec2::new(100.0, 100.0));
+        assert_eq!(av, 1.0);
+    }
+
+    /// `GolfHelper.cs:73` - `TileID.Sets.BreaksToys[tile.type]` (tile 740 only)
+    /// with `tile.nactive()` (`active && !inactive`) reports `BreaksToy`.
+    #[test]
+    fn breaks_toy_is_reported_only_for_an_active_740() {
+        let mats = DefaultMaterials;
+        let mut pos = Vec2::ZERO;
+        let cases = [
+            (740u16, crate::tile::FLAG_ACTIVE, true),
+            (740, 0, false),
+            (
+                740,
+                crate::tile::FLAG_ACTIVE | crate::tile::FLAG_INACTIVE,
+                false,
+            ),
+            (1, crate::tile::FLAG_ACTIVE, false),
+        ];
+        for (kind, flags, expected) in cases {
+            let listener = GolfContactListener::new(&mats);
+            let mut vel = Vec2::ZERO;
+            let mut c = BallCollisionEvent {
+                time_scale: 1.0,
+                normal: Vec2::new(0.0, -1.0),
+                impact_point: Vec2::ZERO,
+                tile: Tile {
+                    kind,
+                    flags,
+                    ..Default::default()
+                },
+                tile_x: 0,
+                tile_y: 0,
+                entity: (),
+            };
+            listener.on_collision(&PHYSICS, &mut pos, &mut vel, &mut c);
+            let contacts = listener.take_contacts();
+            if expected {
+                assert_eq!(contacts, vec![GolfContact::BreaksToy], "kind {kind}");
+            } else {
+                assert!(contacts.is_empty(), "kind {kind}, flags {flags:#x}");
+            }
+        }
+    }
+
+    /// `GolfHelper.cs:77-82` - the small upward bounce after the tile damping:
+    /// `velocity.Y < -0.3 && velocity.Y > -2 && velocity.Length() > 1`.
+    #[test]
+    fn bounce_dust_fires_only_for_the_small_upward_bounce() {
+        let mats = DefaultMaterials;
+        let run = |vel: Vec2| -> (Vec<GolfContact>, bool) {
+            let listener = GolfContactListener::new(&mats);
+            let mut pos = Vec2::ZERO;
+            let mut v = vel;
+            let mut c = BallCollisionEvent {
+                time_scale: 1.0,
+                normal: Vec2::new(0.0, 1.0),
+                impact_point: Vec2::ZERO,
+                tile: Tile {
+                    kind: 1,
+                    flags: crate::tile::FLAG_ACTIVE,
+                    ..Default::default()
+                },
+                tile_x: 0,
+                tile_y: 0,
+                entity: (),
+            };
+            listener.on_collision(&PHYSICS, &mut pos, &mut v, &mut c);
+            (listener.take_contacts(), listener.wants_bounce_dust())
+        };
+        let (contacts, dust) = run(Vec2::new(5.0, -1.0));
+        assert_eq!(contacts, vec![GolfContact::BounceDust]);
+        assert!(dust);
+        // y in range but length <= 1: the length gate rejects it.
+        let (contacts, dust) = run(Vec2::new(0.0, -0.35));
+        assert!(contacts.is_empty(), "{contacts:?}");
+        assert!(!dust);
+        // y <= -2 is too fast for the small bounce.
+        let (contacts, dust) = run(Vec2::new(5.0, -5.0));
+        assert!(contacts.is_empty(), "{contacts:?}");
+        assert!(!dust);
+    }
+
+    /// `GolfHelper.cs:400-407` - a never-hit ball (`localAI[1] == 0`) always
+    /// rests; a hit one rests when within 1 px of the oldest `oldPos` entry.
+    #[test]
+    fn a_golf_ball_rests_by_its_local_ai_and_its_oldest_position() {
+        let origin = Vec2::ZERO;
+        assert!(is_golf_ball_resting(0.0, Vec2::new(50.0, 50.0), origin));
+        assert!(is_golf_ball_resting(1.0, Vec2::new(0.5, 0.0), origin));
+        assert!(is_golf_ball_resting(2.0, Vec2::new(0.0, 0.99), origin));
+        assert!(!is_golf_ball_resting(1.0, Vec2::new(1.5, 0.0), origin));
+        assert!(
+            !is_golf_ball_resting(1.0, Vec2::new(1.0, 0.0), origin),
+            "distance < 1 is strict"
+        );
     }
 }

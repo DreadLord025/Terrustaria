@@ -81,12 +81,16 @@ pub fn read(r: &mut Reader, _version: i32) -> Option<Vec<WldSign>> {
 }
 
 /// `SaveSigns:1704-1726` — the write half only. The C# writer walks
-/// `Main.sign` in slot order and emits the non-null signs, which is exactly
-/// what the caller's `from_world` list holds.
+/// `Main.sign` in slot order and emits the non-null signs, which is what the
+/// caller's `from_world` list holds (the dense store order — the recorded
+/// deviation after a delete+add, see `docs/ANALYSIS.md` "Signs and plates").
+/// The count is clamped to `MAX_SIGNS` (the C# fixed array can never exceed
+/// it), so an oversized pub store cannot wrap the `i16` count negative.
 pub fn write(w: &mut Writer, data: &SectionData, _version: i32) {
+    let n = data.signs.len().min(MAX_SIGNS as usize);
     // `writer.Write(num)` (`WorldFile.cs:1715`) — the counted survivors.
-    w.i16(data.signs.len() as i16);
-    for sign in &data.signs {
+    w.i16(n as i16);
+    for sign in &data.signs[..n] {
         // `writer.Write(sign.text)` (`WorldFile.cs:1721`).
         w.cs_string(&sign.text);
         w.i32(sign.x);
@@ -108,8 +112,10 @@ pub fn apply_loaded(world: &mut World, records: &[WldSign]) {
     let mut seen: Vec<(i32, i32)> = Vec::new();
     for sign in records {
         // `Tile tile = Main.tile[num2, num3]` (`LoadSigns:2871`): a position
-        // outside the world has no tile, so it drops like a removed one (the
-        // C# would throw).
+        // outside the world has no tile, so it drops like a removed one. The
+        // C# would throw (IndexOutOfRangeException / NullReferenceException)
+        // and fail the load (`loadFailed`); this is the recorded hardening
+        // deviation — see `docs/ANALYSIS.md` "Signs and plates".
         let Some(tile) = world.tile(sign.x, sign.y) else {
             continue;
         };
@@ -127,7 +133,9 @@ pub fn apply_loaded(world: &mut World, records: &[WldSign]) {
 
 /// `SaveSigns:1706-1719`'s filter over the live store: every stored sign is a
 /// non-null `Sign` whose text is a string (an empty text still rides the file
-/// — `Sign.ReadSign` creates signs with `text = ""`, `Sign.cs:52`).
+/// — `Sign.ReadSign` creates signs with `text = ""`, `Sign.cs:52`). The store
+/// is dense, so this emits the live order (recorded deviation after a
+/// delete+add — see `docs/ANALYSIS.md` "Signs and plates").
 pub fn from_world(world: &World) -> Vec<WldSign> {
     world.signs.clone()
 }
@@ -384,11 +392,48 @@ mod tests {
 
     #[test]
     fn a_sign_outside_the_world_is_dropped_on_load() {
-        // `Main.tile[num2, num3]` throws out of bounds in the C#; the port's
-        // tile probe drops the record instead.
+        // `Main.tile[num2, num3]` throws out of bounds in the C# (the load
+        // fails via `loadFailed`); the port's tile probe drops the record
+        // instead — the recorded hardening deviation in `docs/ANALYSIS.md`
+        // ("Signs and plates", audit4 c29836/c29838/c29839).
         let mut world = World::new("t".into(), 8, 8);
         apply_loaded(&mut world, &[sign("far", -5, 3), sign("far", 3, 99)]);
         assert!(world.signs.is_empty());
+    }
+
+    #[test]
+    fn a_store_past_the_array_is_clamped_to_max_signs() {
+        // `Main.sign` has 32 000 slots (`Sign.cs:5`), so the C# count can
+        // never exceed it. The pub store has no cap: `write` clamps the count
+        // instead of wrapping the `i16` negative (c29835).
+        let signs = vec![sign("", 1, 2); MAX_SIGNS as usize + 1];
+        let bytes = section(&signs);
+        assert_eq!(bytes[..2], MAX_SIGNS.to_le_bytes());
+        let (read_back, pos) = read_at(&bytes);
+        assert_eq!(read_back.map(|v| v.len()), Some(MAX_SIGNS as usize));
+        assert_eq!(pos, bytes.len());
+    }
+
+    #[test]
+    fn the_dense_store_order_after_delete_and_add_is_the_recorded_deviation() {
+        // C# `Main.sign` slots stay stable (`KillSign` nulls in place,
+        // `ReadSign` reuses the lowest null slot), so A,B,C -> delete B ->
+        // create D writes A,D,C; the port's dense Vec emits A,C,D (recorded
+        // deviation in `docs/ANALYSIS.md`, audit4 c29840).
+        let mut world = World::new("t".into(), 8, 8);
+        for (x, y) in [(1, 1), (2, 1), (3, 1)] {
+            let i = world.index(x, y);
+            world.tiles[i] = Tile {
+                kind: 55,
+                ..Default::default()
+            };
+            world.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        world.signs = vec![sign("A", 1, 1), sign("B", 2, 1), sign("C", 3, 1)];
+        world.signs.remove(1);
+        world.signs.push(sign("D", 3, 1));
+        let emitted = from_world(&world);
+        assert_eq!(emitted, vec![sign("A", 1, 1), sign("C", 3, 1), sign("D", 3, 1)]);
     }
 
     #[test]

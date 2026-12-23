@@ -3815,7 +3815,7 @@ pub fn draw_options(
         centred_big_text(r, lookups, a, scale, colour, &label);
     }
     // The right column (`:400-1441`): `DrawRightSide` uses the same centring and
-    // the `colorScale` lerp (`:1483-1504`), with the per-row scale multipliers
+    // the `colorScale` lerp (`:1512-1516`), with the per-row scale multipliers
     // (`row_draw_scale`) and the bars at the window's 0.75 scale (`:116`).
     let category = options.category;
     let (rmin, rmax, _) = right_scale_band(category);
@@ -3925,7 +3925,7 @@ fn color_bar_lerp(settings: &Settings, bar: ColorBar) -> impl Fn(f32) -> [u8; 4]
 mod tests {
     use super::*;
 
-    /// `Main.cs:45496-45497`: `posX = uIScreenWidth - 110`, `posY = uIScreenHeight - 20`,
+    /// `Main.cs:46721-46722`: `posX = uIScreenWidth - 110`, `posY = uIScreenHeight - 20`,
     /// with no collision at 1600x900 (`posY - 28 = 852` clears `num2 = 554`).
     #[test]
     fn the_button_sits_at_the_vanillas_bottom_right() {
@@ -3938,7 +3938,7 @@ mod tests {
         assert_eq!(pos, [1810.0, 1060.0]);
     }
 
-    /// `Main.cs:45516-45521`: when `posY - 28 <= num2` the label is pushed left
+    /// `Main.cs:46739-46745`: when `posY - 28 <= num2` the label is pushed left
     /// of the accessory column and up onto its last row.
     ///
     /// At 1600x1080 with the minimap up (`m_h = 424`) `num = 598` and
@@ -3959,16 +3959,16 @@ mod tests {
         assert_eq!(pos, [1350.0, 961.0]);
         let (pos, pushed) =
             settings_button_pos(Vec2::new(1600.0, 800.0), 200.0, false, false, 0, false);
-        assert!(pushed, "`_settingsButtonIsPushedToSide` (`:45520`)");
+        assert!(pushed, "`_settingsButtonIsPushedToSide` (`:46745`)");
         assert_eq!(pos, [1490.0 - 140.0, 754.0 - 47.0 + 30.0]);
-        // With the options window open the branch is skipped (`:45507`).
+        // With the options window open the branch is skipped (`:46730`).
         let (pos, pushed) =
             settings_button_pos(Vec2::new(1600.0, 800.0), 200.0, false, true, 0, false);
         assert!(!pushed);
         assert_eq!(pos, [1490.0, 780.0]);
     }
 
-    /// `Main.cs:45499-45503`: a dead player's label moves right and skips the
+    /// `Main.cs:46724-46727`: a dead player's label moves right and skips the
     /// column arithmetic entirely.
     #[test]
     fn a_dead_players_button_moves_right() {
@@ -3978,7 +3978,7 @@ mod tests {
         assert!(!pushed);
     }
 
-    /// `PushEquipmentAreaUp` shifts the label up by 30 (`:45506`).
+    /// `PushEquipmentAreaUp` shifts the label up by 30 (`:46729`).
     #[test]
     fn pushing_the_equipment_area_up_lifts_the_button() {
         let (pos, _) = settings_button_pos(Vec2::new(1600.0, 900.0), 0.0, false, false, 0, true);
@@ -4009,7 +4009,7 @@ mod tests {
         );
     }
 
-    /// `Main.cs:45589`: strict `>`/`<` box, `- 10` on the bottom edge, and the
+    /// `Main.cs:46821`: strict `>`/`<` box, `- 10` on the bottom edge, and the
     /// measure is the *unscaled* death-font size.
     #[test]
     fn the_button_hit_box_is_strict_and_shaved_at_the_bottom() {
@@ -4039,7 +4039,7 @@ mod tests {
         );
     }
 
-    /// `vector.X / vector2.X` (`:45538`) normalises the mouse-font label to the
+    /// `vector.X / vector2.X` (`:46772`) normalises the mouse-font label to the
     /// "Settings" matcher width — `button_layout` copies the measured ratio.
     #[test]
     fn the_button_normalises_the_label_to_the_settings_matcher() {
@@ -4213,7 +4213,7 @@ mod tests {
     /// and is not consumed as a close. `IngameOptions._GUIHover`
     /// (`:143-148`) only sets `Main.playerInventory.mouseInterface`; no
     /// `Close()` caller fires on an off-panel click (`:259-301`,
-    /// `Main.cs:45535`, `Player.cs:4994/17284`).
+    /// `Main.cs:46750-46765`, `Player.cs:4994/17284`).
     #[test]
     fn k3_a_click_outside_the_panel_keeps_the_window_open() {
         let _guard = crate::lang::test_lock()

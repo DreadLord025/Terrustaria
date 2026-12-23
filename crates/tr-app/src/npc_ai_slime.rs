@@ -2666,20 +2666,42 @@ fn ai_001_slimes_impl(
             ((npc.y + npc.net_offset.y + (chi / 2) as f32) / 16.0) as i32,
         );
         npc.wants_ai_light.push((lx, ly, [1.0, 0.3, 0.1]));
-        fx.dust.push(SlimeDustSpawn {
-            x: npc.x,
-            y: npc.y,
-            width: cwi,
-            height: chi,
-            dust_type: 6,
-            speed_x: npc.vx * 0.2,
-            speed_y: npc.vy * 0.2,
-            alpha: 100,
-            color: [0; 4],
-            scale: 1.7,
-            velocity_scale: 1.0,
-            no_gravity: true,
-        });
+        if let Some((pool, dust_ctx)) = dust.as_mut() {
+            // audit 4 c10301 — inline `Dust.NewDust(6)` at the source point
+            // (`:62172`, with `position += netOffset` at `:62170`).
+            let idx = pool.new_dust(
+                rng,
+                dust_ctx,
+                world,
+                glam::Vec2::new(npc.x + npc.net_offset.x, npc.y + npc.net_offset.y),
+                cwi,
+                chi,
+                6,
+                npc.vx * 0.2,
+                npc.vy * 0.2,
+                100,
+                tr_core::particles::Color::default(),
+                1.7,
+            );
+            if let Some(slot) = pool.slots_mut().get_mut(idx) {
+                slot.no_gravity = true;
+            }
+        } else {
+            fx.dust.push(SlimeDustSpawn {
+                x: npc.x + npc.net_offset.x,
+                y: npc.y + npc.net_offset.y,
+                width: cwi,
+                height: chi,
+                dust_type: 6,
+                speed_x: npc.vx * 0.2,
+                speed_y: npc.vy * 0.2,
+                alpha: 100,
+                color: [0; 4],
+                scale: 1.7,
+                velocity_scale: 1.0,
+                no_gravity: true,
+            });
+        }
     }
 
     // :62176-62179 — the ai[2] countdown (the stuck-flip's 200-tick gate).

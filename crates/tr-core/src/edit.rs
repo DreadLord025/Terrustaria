@@ -2337,7 +2337,7 @@ mod tests {
         assert!(w.tile(10, 19).unwrap().active(), "no world write");
         assert_eq!(w.revision, revision);
         // An inactive cell never reaches the chain (`TileInteractionsCheck`
-        // gates on active tiles only, `Player.cs:32031-32041`).
+        // gates on active tiles only, `Player.cs:32326-32337`).
         let i = w.index(10, 19);
         w.tiles[i].flags &= !FLAG_ACTIVE;
         let hit = interact_at(&mut w, 10, 19, 1, &blocked, &mut rng());
@@ -2346,7 +2346,7 @@ mod tests {
 
     /// W4-f41 final sweep — the monolith's ITEM-USE placement half
     /// (`Item.cs:28112-28122`: 3747 `createTile = 455`, consumable,
-    /// placeStyle 0; `TileObjectData.cs:4099-4101`: Style3x3 +
+    /// placeStyle 0; `ObjectData/TileObjectData.cs:4102-4104`: Style3x3 +
     /// DrawYOffset 2 — origin (1, 2), the SWTSS+Table bottom anchor over
     /// the width, `UsesCustomCanPlace` true with NO hook): the click at
     /// the bottom-centre writes the 3x3 object through the registry
@@ -2357,7 +2357,7 @@ mod tests {
         let mut w = object_world();
         assert!(
             crate::tileobject::routes_through_tile_object(455, 0),
-            "the CustomPlace route (TileObjectData.cs:3101/4101)"
+            "the CustomPlace route (ObjectData/TileObjectData.cs:3102/4102)"
         );
         // Clicking (11, 19) with origin (1, 2) → the object spans
         // x 10..=12, y 17..=19 (the bottom-centre click, as vanilla).
@@ -2390,7 +2390,7 @@ mod tests {
 
     #[test]
     fn the_chair_sit_decodes_the_seat() {
-        // `PlayerSittingHelper.cs:163-182` + `:317-319`: the seat is the
+        // `GameContent/PlayerSittingHelper.cs:164-184` + `:319-321`: the seat is the
         // chair's bottom cell centre shifted `direction * 6`; the facing is
         // -1 on the left-facing frame (frameX == 0).
         let mut w = object_world();
@@ -2429,13 +2429,13 @@ mod tests {
 
     #[test]
     fn the_bed_decodes_the_spawn_cell_and_the_halves() {
-        // `Player.cs:32955-33001`: the left-facing bed at (11, 19) spans
-        // x 9-12; the bottom half (`frameX % 72 < 36`) targets the spawn cell
+        // `Player.cs:32955-33002`: the left-facing bed at (11, 19) spans
+        // columns 10-13; the bottom half (`frameX % 72 < 36`) targets the spawn cell
         // `x + 2`, the top half sleeps.
         let mut w = object_world();
         assert!(place_item_tile(&mut w, 11, 19, 79, 0, -1));
         let blocked = |_: i32, _: i32| false;
-        // The bottom-left cell (9, 19): frameX 0 → the bottom side; the spawn
+        // The bottom-left cell (10, 19): frameX 0 → the bottom side; the spawn
         let hit = interact_at(&mut w, 10, 19, 1, &blocked, &mut rng());
         let TileInteraction::BedInteract {
             set_spawn,
@@ -2462,7 +2462,7 @@ mod tests {
         else {
             panic!("not a bed sleep");
         };
-        // `GetSleepingTargetInfo` (`PlayerSleepingHelper.cs:192-224`): the
+        // `GetSleepingTargetInfo` (`GameContent/PlayerSleepingHelper.cs:193-225`): the
         // clicked cell (12, 18) carries frameX 36 (the bed placed at
         // (11, 19) spans columns 10-13) → the bed's leftmost column is
         // `12 - 36 % 72 / 18 = 10`; the unflipped bed faces -1 with the
@@ -2475,7 +2475,7 @@ mod tests {
 
     #[test]
     fn the_sleep_decode_follows_the_bed_facing_and_style() {
-        // `PlayerSleepingHelper.GetSleepingTargetInfo` (`:192-224`): the
+        // `PlayerSleepingHelper.GetSleepingTargetInfo` (`:193-225`): the
         // unflipped bed (frameX/72 == 0) faces -1 with the anchor column
         // `leftmost + 1`; the flipped one (frameX/72 == 1) faces +1 with
         // `leftmost + 2`; `frameY % 36 != 0` reads the row above and the
@@ -2516,7 +2516,7 @@ mod tests {
 
     #[test]
     fn the_sit_decode_covers_the_furniture_family() {
-        // `PlayerSittingHelper.GetSittingTargetInfo` (`:144-321`): the
+        // `PlayerSittingHelper.GetSittingTargetInfo` (`:145-323`): the
         // per-kind seat anchors and the `seatDownOffset` table.
         let mut w = object_world();
         let put = |w: &mut World, kind: u16, fx: i16, fy: i16| {
@@ -3063,7 +3063,7 @@ mod tests {
 
     #[test]
     fn test_DW_4_2_close_door_blocked_by_entity() {
-        // `Collision.EmptyTile(ignoreTiles: true)` (`Collision.cs:1359`):
+        // `Collision.EmptyTile(ignoreTiles: true)` (`Collision.cs:1361`):
         // entities refuse the close, `forced` (the wired caller's flag)
         // ignores them.
         let mut w = doorway_world();
@@ -3198,7 +3198,7 @@ mod tests {
     fn test_DW_4_1_interact_at_ignores_non_interaction_tiles() {
         // The fall-through contract: a stone tile, an air cell and a chest
         // (registry kind with `Interaction::None`). The C# tail
-        // (`Player.cs:33279-33284`) hands every reached tile to the crafting
+        // (`Player.cs:33597-33603`) hands every reached tile to the crafting
         // station probe — the active tiles answer `StationInteract`, the air
         // cell never reaches the dispatcher (`None`); the app layer resolves
         // whether the probed kind is a station.
@@ -3257,7 +3257,7 @@ mod tests {
     #[test]
     fn test_M7_EXTRACT_1_interact_at_dispatches_the_extractinators() {
         // M7-EXTRACT-1: the C# arm gates `type == 219 || type == 642` inside
-        // `PlaceThing_ItemInExtractinator` (`Player.cs:41665-41697`), and the
+        // `PlaceThing_ItemInExtractinator` (`Player.cs:42064-42097`), and the
         // registry answers both through the `Extractinator` tag. This witness
         // PLACES both objects (the old comment claimed both while placing
         // one — a18-e6-11); the held-item semantics are the app's.
@@ -3276,7 +3276,7 @@ mod tests {
         // (11, 18) is the object's middle row, right column of the (9, 17)
         // origin — frames (36, 18), untouched by the dispatch.
         assert_eq!((t.kind, t.frame_x, t.frame_y), (219, 36, 18));
-        // The 642 object answers the SAME dispatch (its `:41691` kind arm).
+        // The 642 object answers the SAME dispatch (its `:42090` kind arm).
         let mut w642 = extractinator_world(642);
         assert!(matches!(
             interact_at(&mut w642, 11, 18, 1, &blocked, &mut rng()),
@@ -3291,7 +3291,7 @@ mod tests {
             TileInteraction::Extractinator
         ));
         // The non-extractinator cell reaches the C#'s station tail
-        // (`Player.cs:33279`).
+        // (`Player.cs:33597-33603`).
         assert!(matches!(
             interact_at(&mut w, 5, 20, 1, &blocked, &mut rng()),
             TileInteraction::StationInteract { .. }
@@ -3320,7 +3320,7 @@ mod tests {
 
     #[test]
     fn test_DW_4_1_interact_at_retries_opposite_direction() {
-        // `Player.cs:32841-32852`: open with the facing; while the tile is
+        // `Player.cs:33151-33165`: open with the facing; while the tile is
         // still a closed door, retry with the opposite direction.
         let mut w = closed_door_world();
         for y in 17..=19 {
@@ -3341,7 +3341,7 @@ mod tests {
     #[test]
     fn test_DW_4_1_interact_at_blocked_door_consumes_without_drops() {
         // Both directions blocked: the click is still consumed (vanilla sets
-        // `flag2` before attempting, `Player.cs:32836`) — `DoorBlocked` with
+        // `flag2` before attempting, `Player.cs:33107`) — `DoorBlocked` with
         // no drops and no world change.
         let mut w = closed_door_world();
         for y in 17..=19 {
@@ -3429,9 +3429,11 @@ mod tests {
 
     #[test]
     fn test_store_1_bank_tiles_resolve_the_interaction() {
-        // `Player.cs:33056-33138`'s num73 switch: 29 -> -2, 97 -> -3,
-        // 463 -> -4, 491 -> -5. The port's interact_at returns BankOpen for
-        // each literal (the defs carry Interaction::Bank too).
+        // `Player.cs:33370-33400`'s num74 switch and its -2..-5 conversion
+        // (`:33436-33453`, the 491 arm gated by `disableVoidBag < 0` at
+        // `:33449`): 29 -> -2, 97 -> -3, 463 -> -4, 491 -> -5. The port's
+        // interact_at returns BankOpen for each literal (the defs carry
+        // Interaction::Bank too).
         for (kind, chest) in [(29, -2), (97, -3), (463, -4), (491, -5)] {
             let mut w = soil_world(2);
             set_object_cell(&mut w, 10, 20, kind, 0, 0);
@@ -3441,7 +3443,7 @@ mod tests {
                 "tile {kind} opens chest {chest}"
             );
         }
-        // An ordinary tile: the C# station tail answers (`Player.cs:33279`).
+        // An ordinary tile: the C# station tail answers (`Player.cs:33597-33603`).
         let mut w = soil_world(2);
         let hit = interact_at(&mut w, 10, 20, 1, &|_, _| false, &mut rng());
         assert!(matches!(hit, TileInteraction::StationInteract { .. }));
@@ -3449,8 +3451,8 @@ mod tests {
 
     #[test]
     fn w4_e28_the_station_buff_arms_dispatch_the_grants() {
-        // W4-e28 — `Player.cs:32594-32599`: tile 125 (Crystal Ball) grants
-        // buff 29 for 108000 ticks; `:32630-32635`: tile 287 (Ammo Box)
+        // W4-e28 — `Player.cs:32895-32900`: tile 125 (Crystal Ball) grants
+        // buff 29 for 108000 ticks; `:32931-32936`: tile 287 (Ammo Box)
         // grants buff 93 for 108000. Both consume the click; the buff slots
         // and the cue are the app's, the dispatch only carries the row.
         for (kind, buff) in [(125u16, 29), (287u16, 93)] {
@@ -3485,12 +3487,12 @@ mod tests {
     #[test]
     fn w4_f34_the_five_neighbour_station_arms_dispatch_the_grants() {
         // W4-f34 — the census's remaining `TileInteractionsUse` station
-        // buffs, verbatim rows (`Player.cs:32600-32629`): 621 Slice of Cake
-        // → buff 192 for 7200 ticks + Item2 (:32600-32605), 464 War Table →
-        // 348 + Item4 (:32606-32611), 699 Dead Cells Potion Station → 366 +
-        // Item179 (:32612-32617), 377 Sharpening Station → 159 + Item37
-        // (:32618-32623), 354 Bewitching Table → 150 + Item4
-        // (:32624-32629). All consume the click; no world write.
+        // buffs, verbatim rows (`Player.cs:32901-32930`): 621 Slice of Cake
+        // → buff 192 for 7200 ticks + Item2 (:32901-32906), 464 War Table →
+        // 348 + Item4 (:32907-32912), 699 Dead Cells Potion Station → 366 +
+        // Item179 (:32913-32918), 377 Sharpening Station → 159 + Item37
+        // (:32919-32924), 354 Bewitching Table → 150 + Item4
+        // (:32925-32930). All consume the click; no world write.
         for (kind, buff, time) in [
             (621u16, 192, 7_200),
             (464, 348, 108_000),
@@ -3518,7 +3520,7 @@ mod tests {
             assert_eq!((t.kind, t.frame_x, t.frame_y), (kind, 0, 0));
         }
         // The inactive cell of a station kind is invisible to the use path
-        // (`TileInteractionsCheck`, `Player.cs:32031-32041`).
+        // (`TileInteractionsCheck`, `Player.cs:32326-32337`).
         let mut w = object_world();
         let i = w.index(10, 19);
         w.tiles[i] = Tile {

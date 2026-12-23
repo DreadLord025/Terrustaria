@@ -339,7 +339,12 @@ pub(crate) fn default_panel_colors() -> ([f32; 4], [f32; 4]) {
 /// (`TooltipElement`, `:41-56`).
 ///
 /// `scroll` is the live `UIScrollbar.ViewPosition`; `mouse` feeds the hover.
-/// The drunk-world RNG arms are NOT drawn here (the RNG-order rule).
+/// `shift_held` is the live `Main.keyState.PressingShift()` (the description's
+/// orange must-be-paused line, `UIWorldGenDebug.cs:641`); `scroll_drag` is
+/// `UIScrollbar._isDragging` and `handle_hover` the `_isHoveringOverHandle`
+/// latch (`UIScrollbar.cs:116-123`). Returns the number of hover-enter ticks
+/// (`SoundEngine.PlaySound(12)`, `:118-121`) to play. The drunk-world RNG
+/// arms are NOT drawn here (the RNG-order rule).
 pub(crate) fn draw(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -347,7 +352,10 @@ pub(crate) fn draw(
     feed: &DebugFeed,
     scroll: f32,
     mouse: Vec2,
-) {
+    shift_held: bool,
+    scroll_drag: bool,
+    handle_hover: &mut bool,
+) -> u32 {
     let l = layout(screen);
     let rows = pass_rows(feed);
     let content_h = content_height(rows.len());
@@ -383,7 +391,8 @@ pub(crate) fn draw(
         panel::draw_panel(r, lookups, lookups.ui_panel_border, row, color::tint(row_border));
 
         // The icon (`AddIcon`, `:427-439`) — the bestiary tags sheet for the
-        // bestiary specs; the item specs fall back to the item icon.
+        // bestiary specs; the item specs draw the item icon; the image-frame
+        // specs' 0-width entry draws nothing.
         let spec = pass_icon(pass_row.name);
         draw_icon(r, lookups, spec, [row[0], row[1]]);
 
@@ -412,9 +421,11 @@ pub(crate) fn draw(
         if is_hover {
             // `TooltipElement` (`:41-56`): the title + description publish
             // while the row is hovered. `CanSubmitActions` is false (the
-            // read-only driver has no paused controller, d86 scope).
+            // read-only driver has no paused controller, d86 scope); the
+            // orange must-be-paused line still follows the live
+            // `Main.keyState.PressingShift()` (`:641`).
             let title = elements::pass_title(pass_row.name, &state);
-            let desc = elements::pass_description(&state, false, false);
+            let desc = elements::pass_description(&state, false, shift_held);
             hovered = Some((title, desc));
         }
     }
@@ -424,7 +435,20 @@ pub(crate) fn draw(
     // ctor is the default `new UIScrollbar()` — `ColorTheme.Blue`
     // (`Images/UI/Scrollbar` = `lookups.ui_scrollbar_blue`,
     // `UIScrollbar.cs:56-66`) — and `AutoHide` defaults false (`:29`), so the
-    // track draws even when the list fits (`:105`).
+    // track draws even when the list fits (`:105`). `DrawSelf` recomputes
+    // `_isHoveringOverHandle` from the handle rect each frame, plays 12 on the
+    // false→true edge (`:116-121`) and paints the handle at
+    // `Color.White * ((_isDragging || _isHoveringOverHandle) ? 1f : 0.85f)`
+    // (`:123`).
+    let (hovering, hover_tick) = panel::scrollbar_hover_tick(
+        l.scrollbar,
+        l.list[3],
+        content_h,
+        scroll,
+        mouse,
+        *handle_hover,
+    );
+    *handle_hover = hovering;
     panel::draw_scrollbar_themed(
         r,
         lookups,
@@ -434,22 +458,25 @@ pub(crate) fn draw(
         scroll,
         false,
         lookups.ui_scrollbar_blue,
-        0.85,
+        panel::scrollbar_handle_tint(scroll_drag, hovering)[0],
     );
 
     // The hovered row's tooltip — `TooltipElement.DrawSelf` (`:41-56`) sets a
-    // fake `Main.DisplayAndGetFakeItem(ItemRarityColor.StrongRed10)` item whose
-    // name override is the title and whose `ItemTooltip.FromHardcodedText` line
-    // is the description (`:52-54`); the engine then draws it through
-    // `Main.MouseText_DrawItemTooltip` (`Main.cs:20322-20446`). The port draws
+    // fake `Main.DisplayAndGetFakeItem(ItemRarityColor.StrongRed10)` item
+    // (`Main.cs:20423-20434`) whose name override is the title and whose
+    // `ItemTooltip.FromHardcodedText` line is the description (`:52-54`); the
+    // engine then draws it through `Main.MouseText_DrawItemTooltip`
+    // (`Main.cs:20718-20843`). The port draws
     // that same item-tooltip box with the name in the rarity colour and the
     // description line(s) in white.
     if let Some((title, desc)) = hovered {
         draw_fake_item_tooltip(r, lookups, mouse, &title, &desc, screen);
     }
+    if hover_tick { 1 } else { 0 }
 }
 
-/// `Main.cs:20402`: `new Color(23, 25, 81, 255) * 0.925f`, the `DrawInvBG`
+/// `Main.cs:20798` (the item-tooltip box; `:20713` is the chat-status box):
+/// `new Color(23, 25, 81, 255) * 0.925f`, the `DrawInvBG`
 /// tooltip fill (`tooltip::TOOLTIP_BG` is private to that module). XNA's
 /// `Color * float` stores each channel in a byte, so the multiply truncates
 /// per channel (`23*0.925 -> 21`, `25 -> 23`, `81 -> 74`, `255 -> 235`); the
@@ -457,9 +484,10 @@ pub(crate) fn draw(
 const FAKE_TOOLTIP_BG: [f32; 4] = [21.0 / 255.0, 23.0 / 255.0, 74.0 / 255.0, 235.0 / 255.0];
 
 /// `TooltipElement.DrawSelf`'s fake item (`UIWorldGenDebug.cs:41-56`) drawn the
-/// way the C# renders it: `Main.DisplayAndGetFakeItem(StrongRed10)` with a name
-/// override and an `ItemTooltip.FromHardcodedText` description, painted by
-/// `Main.MouseText_DrawItemTooltip` (`Main.cs:20322-20446`). The name line uses
+/// way the C# renders it: `Main.DisplayAndGetFakeItem(StrongRed10)`
+/// (`Main.cs:20423-20434`) with a name override and an
+/// `ItemTooltip.FromHardcodedText` description, painted by
+/// `Main.MouseText_DrawItemTooltip` (`Main.cs:20718-20843`). The name line uses
 /// the StrongRed10 rarity colour (`item_name_color(TOOLTIP_ITEM_RARITY)`); each
 /// description line is the vanilla hardcoded white. The live
 /// `Main.ThickMouse`/`mouseTextColor` pulse is the front-end `UiPulse::default()`
@@ -519,9 +547,9 @@ pub(crate) fn draw_fake_item_tooltip(
     }
     let h = lh * lines.len() as f32;
     // `Main.MouseTextInner`: mouse +14, then `ThickMouse` +6/+6
-    // (`Main.cs:20196-20207`); `MouseText_DrawItemTooltip` adds the box/text
-    // layout (`:20378-20403`). The box is on (the setting defaults true,
-    // `Main.cs:66513`).
+    // (`Main.cs:20482-20493`); `MouseText_DrawItemTooltip` adds the box/text
+    // layout (`:20774-20798`). The box is on (the setting defaults true,
+    // `Main.cs:272`).
     let pulse = super::UiPulse::default();
     let thick = if pulse.thick_mouse { 6.0 } else { 0.0 };
     let (rect, tx, ty) =
@@ -556,9 +584,9 @@ pub(crate) fn draw_fake_item_tooltip(
 
 /// One pass icon (`AddIcon`'s `UIImage`, `:427-439`): the bestiary specs frame
 /// the `Icon_Tags_Shadow` sheet; the item specs draw the item icon; the
-/// image-frame specs fall back to the bestiary sheet (the port packs no
-/// `Tiles_3` UI sheet — the Grass row's `FromImageFrame` quirk draws the
-/// fallback, documented). Missing sheets draw nothing.
+/// image-frame specs resolve to a 0 px wide `Images/Tiles_3` entry and draw
+/// nothing (C# `UIImage` width 0 shows no pixels — the port packs no
+/// `Tiles_3` sheet). Missing sheets draw nothing.
 fn draw_icon(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -594,11 +622,14 @@ fn draw_icon(
                 [1.0; 4],
             );
         }
-        IconSpec::ImageFrame(_, i, _, _) => {
-            // The `FromImageFrame` specs (the Grass row's Tiles_3, `:321`) -
-            // the port packs no such UI sheet; fall back to the bestiary
-            // tags cell the index names (the quirk's draw is documented).
-            draw_icon(r, lookups, IconSpec::Bestiary(i), row_origin);
+        IconSpec::ImageFrame(_, _, _, _) => {
+            // `FromImageFrame` (`:211-228`, `:321`/`:379`/`:392`/`:396`): the
+            // four `Images/Tiles_3` rows frame an 18×810 region on the 810 px
+            // sheet, so the 20 px fit truncates `Width = (int)(18 * 20/810)`
+            // to 0 (`:225`; `worldgen_debug_elements.rs` pins `(0, 20)`). The
+            // C# `UIImage` (`:427-439`) is then 0 px wide and shows no pixels
+            // — draw nothing (the port packs no Tiles_3 sheet), never
+            // substitute a `Bestiary(i)` cell (c23661-c23665).
         }
     }
 }
@@ -633,7 +664,7 @@ mod tests {
         assert_eq!(border, color::tint([0, 0, 0, 255]));
     }
 
-    /// c2637 — the fake-item tooltip fill (`Main.cs:20402`):
+    /// c2637 — the fake-item tooltip fill (`Main.cs:20798`):
     /// `new Color(23, 25, 81, 255) * 0.925f` byte-truncates per channel
     /// (`[21, 23, 74, 235]`), the same fill as `tooltip::TOOLTIP_BG`.
     #[test]

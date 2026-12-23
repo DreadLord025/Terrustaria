@@ -325,7 +325,7 @@ fn band_table(
         (tiers.gold, 1.2e-4, rock_low, height, 4, 8, 4, 8),
         (tiers.silver, 1.7e-4, 0, surface_low, 4, 9, 4, 8),
         (tiers.gold, 1.2e-4, 0, surface_low - 20, 4, 8, 4, 8),
-        // The evil band (`:13589-13602`): demonite in a corruption world,
+        // The evil band (`:13652-13665`): demonite in a corruption world,
         // crimtane in a crimson one, from `Main.rockLayer` to the bottom.
         (
             if crimson {
@@ -444,7 +444,7 @@ const DRUNK_TIER_PAIRS: [(i32, i32); 11] = [
 ///   four placement draws picks the normal or alternate tier for that blob
 ///   ([`DRUNK_TIER_PAIRS`]). The re-roll mutates the placement kind only —
 ///   `world.ore_tiers` keeps the Reset roll, like the C#'s `SavedOreTiers`
-///   (`WorldFile.cs:1388-1391` saves the Reset values, not the last blob's).
+///   (`WorldFile.cs:1405-1408` saves the Reset values, not the last blob's).
 /// * the drunk evil split (`:13640-13650`, remix `:13433-13443`): two extra
 ///   half-density loops (`area * 2.25E-05 / 2.0`), crimtane 204 FIRST then
 ///   demonite 22, `[rockLayer, maxTilesY)`, no tier re-roll — they run BEFORE
@@ -1369,10 +1369,10 @@ fn dig_tunnel(
     let lo = radius + 1.0;
     let hi_x = world.width as f64 - radius - 1.0;
     let hi_y = world.height as f64 - radius - 1.0;
-    // `Utils.Clamp(px, lo, hi)` in the C# min-then-max order (faithful even
-    // when a sub-vanilla canvas makes `lo > hi`).
-    px = if px < lo { lo } else if px > hi_x { hi_x } else { px };
-    py = if py < lo { lo } else if py > hi_y { hi_y } else { py };
+    // `Utils.Clamp(px, lo, hi)` in the C# max-then-min order (`Utils.cs:225-233`,
+    // faithful even when a sub-vanilla canvas makes `lo > hi`).
+    px = if px > hi_x { hi_x } else if px < lo { lo } else { px };
+    py = if py > hi_y { hi_y } else if py < lo { lo } else { py };
     for _ in 0..steps {
         let j0 = (px - radius) as i32;
         let j1 = (px + radius) as i32;
@@ -1412,7 +1412,7 @@ fn dig_tunnel(
 }
 
 /// One `TileRunner(type = -1)` dig from the group tables
-/// (`WorldGen.cs:12188`/`:12206`/`:12224-12226`/`:12245`): the air dig from
+/// (`WorldGen.cs:12228`/`:12246`/`:12264-12266`/`:12285`): the air dig from
 /// the surface tile the sky scan found.
 #[allow(clippy::too_many_arguments)]
 fn dig_shaft(
@@ -1450,7 +1450,7 @@ fn dig_shaft(
 /// (`0x3FE23D70A3D70A3E`, equal to `1.0 - 0.43`).
 const SURFACE_CAVES_GROUP2_MID_HI: f64 = 0.5700000000000001;
 
-/// The pass's column roll (`WorldGen.cs:12179-12183` and friends): the C#
+/// The pass's column roll (`WorldGen.cs:12219-12223` and friends): the C#
 /// rejection loop over the spawn middle and the beach margins, verbatim,
 /// with one documented small-world guard — vanilla never generates worlds
 /// narrower than 4200 tiles (where the beach window plus the middle
@@ -1475,11 +1475,11 @@ fn open_column(
     x
 }
 
-/// The sky scan (`:12184-12191` and friends): the first active tile down to
+/// The sky scan (`:12224-12231` and friends): the first active tile down to
 /// `GenVars.worldSurfaceHigh` — `None` when the column is open all the way,
 /// and the C# skips the runner (and its draws) for that column.
 fn first_active(world: &World, x: i32, scan_to: f64) -> Option<i32> {
-    // `:12184` `for (int j = 0; (double)j < GenVars.worldSurfaceHigh; j++)`:
+    // `:12224` `for (int j = 0; (double)j < GenVars.worldSurfaceHigh; j++)`:
     // the comparison is on the DOUBLE, so a fractional `worldSurfaceHigh`
     // includes the row `floor(worldSurfaceHigh)` — `0..(int)scan_to` dropped
     // it on the deepest column.
@@ -1500,7 +1500,7 @@ mod tests {
     use crate::worldgen::noise::Rng;
 
     /// DW-4.2: the tier flips consume exactly one `Next(2)` per pair in the
-    /// C# order copper → iron → silver → gold (`WorldGen.cs:11274-11297`).
+    /// C# order copper → iron → silver → gold (`WorldGen.cs:11301-11324`).
     #[test]
     fn the_tier_flips_draw_in_the_csharp_order() {
         let mut runner = Rng(0x5EED);

@@ -247,6 +247,176 @@ mod pre_move_tests {
     }
 }
 
+#[cfg(test)]
+mod custom_data_follower_tests {
+    use super::*;
+    use crate::particles::Dust;
+
+    struct NoRng;
+    impl DustRng for NoRng {
+        fn next_max(&mut self, _max: i32) -> i32 {
+            0
+        }
+        fn next_range(&mut self, min: i32, _max: i32) -> i32 {
+            min
+        }
+        fn next_float(&mut self) -> f32 {
+            0.0
+        }
+    }
+
+    fn with_env(
+        d: &mut Dust,
+        player_delta: Vec2,
+        player_centers: &[Vec2],
+        player_v: (f32, f32),
+        proj: &dyn Fn(usize) -> Option<Vec2>,
+    ) -> bool {
+        let w = World::new("dust".into(), 16, 16);
+        let solid = |_: Vec2, _: f32, _: f32| false;
+        let wet = |_: Vec2, _: f32, _: f32| false;
+        let light = |_: i32, _: i32| Color::WHITE;
+        let mut spawns = Vec::new();
+        let mut sand = 0;
+        let mut snow = 0;
+        let mut env = DustPhysicsEnv {
+            world: &w,
+            show_sandstorm_visuals: true,
+            player_vx: player_v.0,
+            player_vy: player_v.1,
+            player_wet: false,
+            player_centers,
+            player_delta,
+            projectile_delta: proj,
+            solid_collision: &solid,
+            wet_collision: &wet,
+            light_color: &light,
+            spawns: &mut spawns,
+            sand_storm_count: &mut sand,
+            snow_dust: &mut snow,
+        };
+        type_chain(d, &mut NoRng, &mut env)
+    }
+
+    fn close(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-4
+    }
+
+    /// `Dust.cs:1250-1264` — type 304 Player homing.
+    #[test]
+    fn type_304_follows_player_velocity_and_center() {
+        let mut d = Dust {
+            dust_type: 304,
+            active: true,
+            scale: 1.0,
+            alpha: 255,
+            position: Vec2::new(60.0, 80.0),
+            custom_player: true,
+            ..Default::default()
+        };
+        let centers = [Vec2::new(100.0, 21.0)];
+        let _ = with_env(&mut d, Vec2::ZERO, &centers, (2.0, 0.0), &|_: usize| None::<Vec2>);
+        // remap(1.0015, 1, 1.05, 1, 0) = 0.97 → position.x += 2 * 0.97.
+        assert!(close(d.position.x, 61.94), "{}", d.position.x);
+        // (100 - 61.94) * 0.01 = 0.3806; lerp(0, 0.3806, 0.97 * 0.2).
+        assert!(close(d.velocity.x, 0.3806 * 0.194), "{}", d.velocity.x);
+    }
+
+    /// `Dust.cs:1347-1351` — type 31 float customData velocity sink.
+    #[test]
+    fn type_31_adds_float_custom_data_to_vy() {
+        let mut d = Dust {
+            dust_type: 31,
+            active: true,
+            scale: 1.0,
+            velocity: Vec2::new(1.0, 2.0),
+            custom_float: Some(0.5),
+            ..Default::default()
+        };
+        let _ = with_env(&mut d, Vec2::ZERO, &[], (0.0, 0.0), &|_: usize| None::<Vec2>);
+        assert!(close(d.velocity.y, 2.0 * 0.98 + 0.5), "{}", d.velocity.y);
+    }
+
+    /// `Dust.cs:637-641` — 263/264 Player follow then `customData = null`.
+    #[test]
+    fn type_263_follows_then_clears_player_tag() {
+        let mut d = Dust {
+            dust_type: 263,
+            active: true,
+            scale: 1.0,
+            position: Vec2::new(10.0, 10.0),
+            custom_player: true,
+            ..Default::default()
+        };
+        let _ = with_env(&mut d, Vec2::new(0.5, 0.25), &[], (0.0, 0.0), &|_: usize| None::<Vec2>);
+        assert_eq!(d.position, Vec2::new(10.5, 10.25));
+        assert!(!d.custom_player, "customData = null at :641");
+    }
+
+    /// `Dust.cs:576-590` — 86-92/286 Projectile follow via the active probe.
+    #[test]
+    fn type_86_follows_active_projectile_only() {
+        let probe = |i: usize| if i == 2 { Some(Vec2::new(1.5, -0.5)) } else { None::<Vec2> };
+        let mut d = Dust {
+            dust_type: 86,
+            active: true,
+            scale: 1.0,
+            position: Vec2::new(10.0, 10.0),
+            custom_projectile: Some(2),
+            ..Default::default()
+        };
+        let _ = with_env(&mut d, Vec2::ZERO, &[], (0.0, 0.0), &probe);
+        assert_eq!(d.position, Vec2::new(11.5, 9.5));
+        let mut d2 = Dust {
+            dust_type: 86,
+            active: true,
+            scale: 1.0,
+            position: Vec2::new(10.0, 10.0),
+            custom_projectile: Some(2),
+            ..Default::default()
+        };
+        let _ = with_env(&mut d2, Vec2::ZERO, &[], (0.0, 0.0), &|_: usize| None::<Vec2>);
+        assert_eq!(d2.position, Vec2::new(10.0, 10.0), "inactive projectile");
+    }
+
+    /// `Dust.cs:660-668` — type 230 Player homing (scale bound + velocity).
+    #[test]
+    fn type_230_homes_on_player_center() {
+        let mut d = Dust {
+            dust_type: 230,
+            active: true,
+            no_gravity: true,
+            scale: 1.0,
+            position: Vec2::new(90.0, 80.0),
+            custom_player: true,
+            ..Default::default()
+        };
+        let centers = [Vec2::new(80.0, 80.0)];
+        let _ = with_env(&mut d, Vec2::ZERO, &centers, (0.0, 0.0), &|_: usize| None::<Vec2>);
+        assert!(close(d.scale, 10.0 / 24.0 - 1.0 - 0.01), "{}", d.scale);
+        assert!(close(d.velocity.x, -2.0 * 0.99), "{}", d.velocity.x);
+        assert_eq!(d.velocity.y, 0.0);
+    }
+
+    /// `Dust.cs:516-528` / `:908-912` — 325 and 228 Player position deltas.
+    #[test]
+    fn type_325_and_228_follow_player_position_delta() {
+        for ty in [325, 228, 267, 43, 219, 226, 272] {
+            let mut d = Dust {
+                dust_type: ty,
+                active: true,
+                scale: 1.0,
+                position: Vec2::new(10.0, 10.0),
+                custom_player: true,
+                color: Color::WHITE,
+                ..Default::default()
+            };
+            let _ = with_env(&mut d, Vec2::new(0.5, 0.25), &[], (0.0, 0.0), &|_: usize| None::<Vec2>);
+            assert_eq!(d.position, Vec2::new(10.5, 10.25), "type {ty}");
+        }
+    }
+}
+
 /// The per-type physics chain (`Dust.cs:486-2419`), post-move. Returns `true`
 /// exactly when a SECOND-chain arm matched (`:2207-2411`), so the caller's
 /// generic gravity tail (`:2412-2419`, the skeleton's final `else if`) is suppressed.
@@ -1383,6 +1553,8 @@ mod tests {
             player_vy: 0.0,
             player_wet: false,
             player_centers: &[],
+            player_delta: Vec2::ZERO,
+            projectile_delta: &|_: usize| None::<Vec2>,
             solid_collision: &solid,
             wet_collision: &wet,
             light_color: &light,
@@ -1436,6 +1608,8 @@ mod tests {
             player_vy: 0.0,
             player_wet: false,
             player_centers: &[],
+            player_delta: Vec2::ZERO,
+            projectile_delta: &|_: usize| None::<Vec2>,
             solid_collision: &solid,
             wet_collision: &wet,
             light_color: &light,
@@ -1581,6 +1755,8 @@ mod tests {
                 player_vy: 0.0,
                 player_wet: false,
                 player_centers: &[],
+                player_delta: Vec2::ZERO,
+                projectile_delta: &|_: usize| None::<Vec2>,
                 solid_collision: solid,
                 wet_collision: wet,
                 light_color: light,
@@ -1970,6 +2146,8 @@ mod tests {
             player_vy: 4.0,
             player_wet: true,
             player_centers: &[],
+            player_delta: Vec2::ZERO,
+            projectile_delta: &|_: usize| None::<Vec2>,
             solid_collision: &solid,
             wet_collision: &wet,
             light_color: &light,
@@ -1990,6 +2168,8 @@ mod tests {
             player_vy: 4.0,
             player_wet: false,
             player_centers: &[],
+            player_delta: Vec2::ZERO,
+            projectile_delta: &|_: usize| None::<Vec2>,
             solid_collision: &solid,
             wet_collision: &wet,
             light_color: &light,
@@ -2041,6 +2221,8 @@ mod tests {
             player_vy: 5.0,
             player_wet: false,
             player_centers: &[],
+            player_delta: Vec2::ZERO,
+            projectile_delta: &|_: usize| None::<Vec2>,
             solid_collision: &solid,
             wet_collision: &wet,
             light_color: &light,
@@ -2095,6 +2277,8 @@ mod tests {
             player_vy: 0.0,
             player_wet: false,
             player_centers: &[],
+            player_delta: Vec2::ZERO,
+            projectile_delta: &|_: usize| None::<Vec2>,
             solid_collision: &solid,
             wet_collision: &wet,
             light_color: &light,
@@ -2219,6 +2403,8 @@ mod tests {
             player_vy: 0.0,
             player_wet: false,
             player_centers: &[],
+            player_delta: Vec2::ZERO,
+            projectile_delta: &|_: usize| None::<Vec2>,
             solid_collision: &solid,
             wet_collision: &wet,
             light_color: &light,
@@ -2246,6 +2432,8 @@ mod tests {
             player_vy: 0.0,
             player_wet: false,
             player_centers: &[],
+            player_delta: Vec2::ZERO,
+            projectile_delta: &|_: usize| None::<Vec2>,
             solid_collision: &solid,
             wet_collision: &dry,
             light_color: &light,
@@ -2266,6 +2454,8 @@ mod tests {
             player_vy: 0.0,
             player_wet: false,
             player_centers: &[],
+            player_delta: Vec2::ZERO,
+            projectile_delta: &|_: usize| None::<Vec2>,
             solid_collision: &solid,
             wet_collision: &wet,
             light_color: &light,
@@ -2413,6 +2603,8 @@ mod tests {
             player_vy: 0.0,
             player_wet: false,
             player_centers: &[Vec2::new(30.0, 21.0)],
+            player_delta: Vec2::ZERO,
+            projectile_delta: &|_: usize| None::<Vec2>,
             solid_collision: &solid,
             wet_collision: &wet,
             light_color: &light,
@@ -2447,6 +2639,8 @@ mod tests {
             player_vy: 0.0,
             player_wet: false,
             player_centers: &centers,
+            player_delta: Vec2::ZERO,
+            projectile_delta: &|_: usize| None::<Vec2>,
             solid_collision: &solid,
             wet_collision: &wet,
             light_color: &light,
@@ -2475,6 +2669,8 @@ mod tests {
             player_vy: 0.0,
             player_wet: false,
             player_centers: &centers,
+            player_delta: Vec2::ZERO,
+            projectile_delta: &|_: usize| None::<Vec2>,
             solid_collision: &solid,
             wet_collision: &wet,
             light_color: &light,
@@ -2576,6 +2772,8 @@ mod tests {
             player_vy: 0.0,
             player_wet: false,
             player_centers: &[],
+            player_delta: Vec2::ZERO,
+            projectile_delta: &|_: usize| None::<Vec2>,
             solid_collision: &solid,
             wet_collision: &wet,
             light_color: &light,
@@ -2617,6 +2815,8 @@ mod tests {
             player_vy: 0.0,
             player_wet: false,
             player_centers: &[],
+            player_delta: Vec2::ZERO,
+            projectile_delta: &|_: usize| None::<Vec2>,
             solid_collision: &solid,
             wet_collision: &wet,
             light_color: &dark,
@@ -2640,6 +2840,8 @@ mod tests {
             player_vy: 0.0,
             player_wet: false,
             player_centers: &[],
+            player_delta: Vec2::ZERO,
+            projectile_delta: &|_: usize| None::<Vec2>,
             solid_collision: &solid,
             wet_collision: &wet,
             light_color: &bright,
@@ -2665,6 +2867,8 @@ mod tests {
             player_vy: 0.0,
             player_wet: false,
             player_centers: &[],
+            player_delta: Vec2::ZERO,
+            projectile_delta: &|_: usize| None::<Vec2>,
             solid_collision: &solid,
             wet_collision: &wet,
             light_color: &gray,
@@ -2947,6 +3151,8 @@ mod tests {
                 player_vy: 0.0,
                 player_wet: false,
                 player_centers: &[],
+                player_delta: Vec2::ZERO,
+                projectile_delta: &|_: usize| None::<Vec2>,
                 solid_collision: &solid,
                 wet_collision: &wet,
                 light_color: &light,
@@ -3031,7 +3237,7 @@ mod tests {
         assert_eq!(d0.scale, 0.99);
         // Slot 1 (130): move → (102,101); the generic drag/burn-out precede
         // the SECOND chain (*= 0.93, fadeIn 0 → scale += 0.0025); the
-        // skeleton's :2335 tail is SUPPRESSED (matched).
+        // skeleton's `:2412-2419` tail is SUPPRESSED (matched).
         let d1 = pool.slot(1);
         assert_eq!(d1.velocity, Vec2::new(2.0 * 0.99 * 0.93, 1.0 * 0.93));
         assert_eq!(d1.scale, 1.0 - 0.01 + 0.0025);
@@ -3082,7 +3288,7 @@ mod tests {
                 saw_child = true;
                 // The drain writes `child.scale = s.scale`; the parent's
                 // post-arm scale is 1.0 + 0.005 and the 159 arm folds `* 2.5`
-                // (`Dust.cs:1086-1088`).
+                // (`Dust.cs:1160-1162`).
                 assert!(
                     (scale - (1.0 + 0.005) * 2.5).abs() < 1e-5,
                     "the *2.5 scale fold, got {scale}"

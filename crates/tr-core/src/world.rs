@@ -105,6 +105,14 @@ pub struct World {
     /// `SpreadGrass` may convert dirt below `worldSurface`; cleared after the
     /// loops (`:71604`/`:71614`). Runtime-only (not persisted).
     pub grow_grass_underground: bool,
+    /// `Tile.checkingLiquid()` — the transient per-cell "a liquid pass still
+    /// owes this cell a check" flag (`LiquidSystem::checking`). The packed
+    /// 12-byte `Tile` has no free bit, so the runtime liquid/growth ticks
+    /// publish a sorted snapshot of tile indices here
+    /// (`LiquidSystem::checking_snapshot`) for `WorldGen.PlaceTile`'s flower
+    /// gate (`WorldGen.cs:60051`), read through [`World::is_checking_liquid`].
+    /// Runtime-only (not persisted); empty = no cell is pending a check.
+    pub checking_liquid: Vec<u32>,
     /// The `Liquid.tilesIgnoreWater(ignoreSolids: true)` window
     /// (`Liquid.cs:69-73` -> `WorldGen.SetBoulderSolidity` `:11009-11019`,
     /// `Main.tileSolid[546]`): while set, the grate 546 and the nine boulder
@@ -1361,6 +1369,25 @@ impl World {
         self.seed_text_known = true;
     }
 
+    /// `Tile.checkingLiquid()`: the transient "the liquid pass still owes
+    /// this cell a check" flag (`LiquidSystem::checking`, snapshotted into
+    /// [`World::checking_liquid`] by the runtime liquid/growth ticks). False
+    /// out of bounds or when no snapshot is published (worldgen/tests).
+    #[inline]
+    pub fn is_checking_liquid(&self, x: i32, y: i32) -> bool {
+        if self.checking_liquid.is_empty()
+            || x < 0
+            || y < 0
+            || x >= self.width
+            || y >= self.height
+        {
+            return false;
+        }
+        self.checking_liquid
+            .binary_search(&(self.index(x, y) as u32))
+            .is_ok()
+    }
+
     pub fn new(name: String, width: i32, height: i32) -> Self {
         Self {
             name,
@@ -1376,6 +1403,7 @@ impl World {
             difficulty_override: None,
             journey_spawn_rate: None,
             grow_grass_underground: false,
+            checking_liquid: Vec::new(),
             ignore_solids: false,
             // `Main.cs:7750` — the boot table holds the RollingCactus 484
             // solid; the worldgen settle tails clear it (`tile_solid_484`).

@@ -9,10 +9,11 @@
 //! 1. the default character is written as a 7-bit encoded int (`'*'` = 42 in all
 //!    five retail fonts), and the page count follows as a raw `Int32`;
 //! 2. every table (texture, glyph rects, padding, characters, kerning) carries a
-//!    7-bit `ReadObject` reader-index prefix — 2 = `Texture2DReader`, 3 =
-//!    `ListReader<Rectangle>`, 5 = `ListReader<Char>`, 7 = `ListReader<Vector3>`
-//!    (the order in the file's reader table, `XnbFile::read`) — but the *list*
-//!    lengths are raw `Int32`s, not XNA's 7-bit lengths;
+//!    7-bit `ReadObject` reader-index prefix (`Texture2DReader`,
+//!    `ListReader<Rectangle>`, `ListReader<Char>`, `ListReader<Vector3>`; the
+//!    ids are resolved by name from the file's reader table, `XnbFile::read` —
+//!    in the retail fonts they are 2/3/5/7) — but the *list* lengths are raw
+//!    `Int32`s, not XNA's 7-bit lengths;
 //! 3. the character list is a UTF-8 string, not UTF-16 (`ListReader<Char>` would
 //!    store 2 bytes per char).
 //!
@@ -72,18 +73,44 @@ pub fn load_font(path: impl AsRef<Path>) -> Result<DynamicSpriteFont> {
     if !xnb.asset_reader()?.contains("DynamicSpriteFontReader") {
         bail!("{}: not a DynamicSpriteFont asset", path.as_ref().display());
     }
-    read_font(&xnb.payload).map_err(|e| anyhow::anyhow!("{}: {e}", path.as_ref().display()))
+    read_font(&xnb.readers, &xnb.payload).map_err(|e| anyhow::anyhow!("{}: {e}", path.as_ref().display()))
 }
 
-/// The `ReadObject` reader-indexes the shipped writer emits for each table, in
-/// the file's reader-table order (`XnbFile.readers`): 2 = `Texture2DReader`,
-/// 3 = `ListReader<Rectangle>`, 5 = `ListReader<Char>`, 7 = `ListReader<Vector3>`.
-const RID_TEXTURE: u32 = 2;
-const RID_RECT_LIST: u32 = 3;
-const RID_CHAR_LIST: u32 = 5;
-const RID_VECTOR3_LIST: u32 = 7;
+/// The `ReadObject` reader-indexes (1-based into the file's reader table) of the
+/// four readers the font payload references, resolved by name from
+/// `XnbFile.readers` (in the retail fonts: 2 = `Texture2DReader`, 3 =
+/// `ListReader<Rectangle>`, 5 = `ListReader<Char>`, 7 = `ListReader<Vector3>`).
+struct ReaderIds {
+    texture: u32,
+    rect_list: u32,
+    char_list: u32,
+    vector3_list: u32,
+}
 
-pub(crate) fn read_font(d: &[u8]) -> Result<DynamicSpriteFont> {
+fn resolve_reader_ids(readers: &[String]) -> Result<ReaderIds> {
+    fn find(readers: &[String], what: &str, hit: impl Fn(&str) -> bool) -> Result<u32> {
+        readers
+            .iter()
+            .position(|r| hit(r))
+            .map(|i| (i + 1) as u32)
+            .ok_or_else(|| anyhow::anyhow!("reader table has no {what} entry"))
+    }
+    Ok(ReaderIds {
+        texture: find(readers, "Texture2DReader", |r| r.contains("Texture2DReader"))?,
+        rect_list: find(readers, "ListReader<Rectangle>", |r| {
+            r.contains("ListReader") && r.contains("Rectangle")
+        })?,
+        char_list: find(readers, "ListReader<Char>", |r| {
+            r.contains("ListReader") && r.contains("Char")
+        })?,
+        vector3_list: find(readers, "ListReader<Vector3>", |r| {
+            r.contains("ListReader") && r.contains("Vector3")
+        })?,
+    })
+}
+
+pub(crate) fn read_font(readers: &[String], d: &[u8]) -> Result<DynamicSpriteFont> {
+    let ids = resolve_reader_ids(readers)?;
     let mut p = 0usize;
     let spacing = f32_at(d, &mut p)?;
     let line_spacing = i32_at(d, &mut p)?;
@@ -102,7 +129,7 @@ pub(crate) fn read_font(d: &[u8]) -> Result<DynamicSpriteFont> {
 
     let mut pages = Vec::with_capacity(page_count as usize);
     for _ in 0..page_count {
-        pages.push(read_page(d, &mut p)?);
+        pages.push(read_page(d, &mut p, &ids)?);
     }
     if p != d.len() {
         bail!("{} trailing bytes after the last page", d.len() - p);
@@ -117,10 +144,10 @@ pub(crate) fn read_font(d: &[u8]) -> Result<DynamicSpriteFont> {
 
 /// One page: `Texture2D` + glyph rects + padding + UTF-8 characters + kerning,
 /// each list carrying its 7-bit reader index and a raw `Int32` length.
-fn read_page(d: &[u8], p: &mut usize) -> Result<FontPage> {
+fn read_page(d: &[u8], p: &mut usize, ids: &ReaderIds) -> Result<FontPage> {
     let rid = seven_at(d, p)?;
-    if rid != RID_TEXTURE {
-        bail!("page texture: reader index {rid}, expected {RID_TEXTURE}");
+    if rid != ids.texture {
+        bail!("page texture: reader index {rid}, expected {}", ids.texture);
     }
     let format = i32_at(d, p)?;
     let width = i32_at(d, p)?;
@@ -150,18 +177,18 @@ fn read_page(d: &[u8], p: &mut usize) -> Result<FontPage> {
         bytes_at(d, p, size as usize)?;
     }
 
-    let (glyphs, end) = read_rect_list(d, p, Some((width, height)))?;
+    let (glyphs, end) = read_rect_list(d, p, ids.rect_list, Some((width, height)))?;
     let count = glyphs.len();
     *p = end;
-    let (padding, end) = read_rect_list(d, p, None)?;
+    let (padding, end) = read_rect_list(d, p, ids.rect_list, None)?;
     if padding.len() != count {
         bail!("padding table has {} entries, expected {count}", padding.len());
     }
     *p = end;
-    let characters = read_char_list(d, p, count)?;
+    let characters = read_char_list(d, p, ids.char_list, count)?;
     let characters: Vec<char> = characters.chars().collect();
 
-    let (kerning, end) = read_vector3_list(d, p, count)?;
+    let (kerning, end) = read_vector3_list(d, p, ids.vector3_list, count)?;
     *p = end;
 
     Ok(FontPage {
@@ -240,11 +267,12 @@ fn seven_at(d: &[u8], p: &mut usize) -> Result<u32> {
 fn read_rect_list(
     d: &[u8],
     p: &mut usize,
+    expected: u32,
     page: Option<(u32, u32)>,
 ) -> Result<(Vec<[i32; 4]>, usize)> {
     let rid = seven_at(d, p)?;
-    if rid != RID_RECT_LIST {
-        bail!("rect list: reader index {rid}, expected {RID_RECT_LIST}");
+    if rid != expected {
+        bail!("rect list: reader index {rid}, expected {expected}");
     }
     let count = i32_at(d, p)?;
     if !(0..=65536).contains(&count) {
@@ -277,10 +305,10 @@ fn read_rect_list(
 
 /// `ListReader<Char>` in the shipped form: reader index + `Int32` char count +
 /// a UTF-8 string of exactly `count` characters.
-fn read_char_list(d: &[u8], p: &mut usize, count: usize) -> Result<String> {
+fn read_char_list(d: &[u8], p: &mut usize, expected: u32, count: usize) -> Result<String> {
     let rid = seven_at(d, p)?;
-    if rid != RID_CHAR_LIST {
-        bail!("char list: reader index {rid}, expected {RID_CHAR_LIST}");
+    if rid != expected {
+        bail!("char list: reader index {rid}, expected {expected}");
     }
     let stored = i32_at(d, p)?;
     if stored as usize != count {
@@ -313,10 +341,15 @@ fn read_char_list(d: &[u8], p: &mut usize, count: usize) -> Result<String> {
 }
 
 /// `ListReader<Vector3>`: reader index + `Int32` count + `count` 3-float rows.
-fn read_vector3_list(d: &[u8], p: &mut usize, count: usize) -> Result<(Vec<[f32; 3]>, usize)> {
+fn read_vector3_list(
+    d: &[u8],
+    p: &mut usize,
+    expected: u32,
+    count: usize,
+) -> Result<(Vec<[f32; 3]>, usize)> {
     let rid = seven_at(d, p)?;
-    if rid != RID_VECTOR3_LIST {
-        bail!("kerning list: reader index {rid}, expected {RID_VECTOR3_LIST}");
+    if rid != expected {
+        bail!("kerning list: reader index {rid}, expected {expected}");
     }
     let stored = i32_at(d, p)?;
     if stored as usize != count {
@@ -427,5 +460,28 @@ mod tests {
         let a = page.glyphs.iter().find(|g| g.ch == 'A').unwrap();
         assert_eq!(a.src, [242, 40, 13, 15]);
         assert_eq!(a.pad, [0, 2, 13, 27]);
+    }
+
+    /// The four table reader ids come from the file's reader table by name, so
+    /// a reordered table still resolves (and a missing reader is an error).
+    #[test]
+    fn resolves_reader_ids_by_name_not_position() {
+        let readers: Vec<String> = [
+            "Microsoft.Xna.Framework.Content.ListReader`1[[Microsoft.Xna.Framework.Vector3, Microsoft.Xna.Framework]]",
+            "Microsoft.Xna.Framework.Content.Texture2DReader",
+            "System.StringReader",
+            "Microsoft.Xna.Framework.Content.ListReader`1[[System.Char, System.Private.CoreLib]]",
+            "Microsoft.Xna.Framework.Content.ListReader`1[[Microsoft.Xna.Framework.Rectangle, Microsoft.Xna.Framework]]",
+            "ReLogic.Content.Readers.DynamicSpriteFontReader",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let ids = resolve_reader_ids(&readers).expect("ids");
+        assert_eq!(
+            (ids.texture, ids.rect_list, ids.char_list, ids.vector3_list),
+            (2, 5, 4, 1)
+        );
+        assert!(resolve_reader_ids(&readers[..1]).is_err());
     }
 }

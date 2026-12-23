@@ -107,7 +107,7 @@ fn nearest_chaseable(p: &Projectile, npcs: &[Npc], range: f32) -> (i32, Vec2) {
             continue;
         }
         let nc = npc_center(n);
-        let d = (nc - c).length();
+        let d = vec_length(nc - c);
         if d < best_dist {
             best_dist = d;
             best_center = nc;
@@ -122,7 +122,7 @@ fn nearest_chaseable(p: &Projectile, npcs: &[Npc], range: f32) -> (i32, Vec2) {
 pub(crate) fn ai_influx_waver(p: &mut Projectile, npcs: &[Npc], rng: &mut dyn DropRng) {
     // `:31484-31486` — the penetrate snapshot + the speed scale.
     let num618 = p.penetrate;
-    let num619 = (p.vel.length() / 11.0).max(1.0);
+    let num619 = (vec_length(p.vel) / 11.0).max(1.0);
     if p.ai[0] == -1.0 {
         // `:31487-31524` — the launch fade.
         p.tile_collide = true;

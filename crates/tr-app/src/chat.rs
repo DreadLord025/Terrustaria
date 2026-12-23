@@ -906,8 +906,9 @@ pub struct ChatRow {
 /// while item (`ItemTagHandler.cs:35-51`, 24 px) and glyph
 /// (`GlyphTagHandler.cs:95-104`, 26 px) snippets are atomic `UniqueDraw`
 /// boxes, and `Utils.WordwrapStringSmart` (`Utils.cs:840-858`) groups the
-/// positioned snippets into at most `max_lines` rows.
-fn layout_snippets(
+/// positioned snippets into at most `max_lines` rows. Shared with the
+/// `UIText.InternalSetText` callers (`resource_pack_info`).
+pub(crate) fn layout_snippets(
     font: Option<&crate::assets::UiFont>,
     spans: &[ChatSpan],
     max_width: f32,
@@ -1364,9 +1365,12 @@ impl ChatMonitor {
     /// queued `NewText` tail through `Audio` (12 → `Menu_Tick`, the
     /// `Main.cs:64635`/`:64641` ids). The frame loop calls this once per
     /// frame; the achievement subscriber calls it inline after its append.
-    pub fn drain_new_text_cues(&mut self, audio: &crate::audio::Audio) {
+    pub fn drain_new_text_cues(&mut self, audio: &mut crate::audio::Audio) {
         for id in self.take_pending_cues() {
-            audio.play(match id {
+            // AUDIT-4 c3891: the chat-line cue is legacy 10/11/12
+            // (`Main.cs:64635`/`:64641`), the single-voice menu pool (cases
+            // 10/11/12 Stop+re-create, case 12 focus-gated) — route it there.
+            audio.play_menu(match id {
                 10 => "Menu_Open",
                 11 => "Menu_Close",
                 _ => "Menu_Tick", // 12

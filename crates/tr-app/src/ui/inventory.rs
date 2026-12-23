@@ -36,26 +36,26 @@ const GRID_PITCH: f32 = 56.0;
 /// `Main.cs:42108-42114`: 10 columns x 5 rows, slot `i + j*10`.
 const GRID_COLS: usize = 10;
 const GRID_ROWS: usize = 5;
-/// `Main.cs:42231`: `num20 = 174 + Main.mH` — the `174` base; `m_h` threads in
+/// `Main.cs:42232`: `num20 = 174 + Main.mH` — the `174` base; `m_h` threads in
 /// as an `equip_base_y` parameter (`0`, or `256` while the minimap HUD is live,
-/// `Main.cs:45780`).
+/// `Main.cs:47007`).
 const EQUIP_BASE_Y: f32 = 174.0;
-/// `Main.cs:42232,42234-42238`: `num21 = 950`; below it a `>= 10`-slot stack is
+/// `Main.cs:42233,42235-42238`: `num21 = 950`; below it a `>= 10`-slot stack is
 /// pulled up by `(int)(56 * inventoryScale * (num19 - 9))`.
 const EQUIP_COLLAPSE_SCREEN_H: f32 = 950.0;
-/// `Main.cs:41374`: `num33 = 4` — the extra offset of the accessory rows.
+/// `Main.cs:42462`: `num35 = 4` — the extra offset of the accessory rows.
 const EQUIP_ROW_SHIFT: f32 = 4.0;
 /// `Main.cs:42309`: `r.Y = num24 + m * 47`.
 const MISC_PITCH: f32 = 47.0;
-/// `Main.cs:42352-42353`: `num = 448`, `num2 = 258` (pivot `(0, 0)`).
+/// `Main.cs:43485-43486`: `num = 448`, `num2 = 258` (pivot `(0, 0)`).
 const TRASH_X: f32 = 448.0;
 const TRASH_Y: f32 = 258.0;
-/// `Main.cs:67274`: `Main.inventoryBack = new Color(220, 220, 220, 220)` — the
+/// `Main.cs:2549`: `Main.inventoryBack = new Color(220, 220, 220, 220)` — the
 /// static initializer. Kept as the tests' known baseline; the live draws read
 /// the pulsing `inv_back` parameter (K1-2).
 #[cfg(test)]
 const INVENTORY_BACK: [f32; 4] = [220.0 / 255.0; 4];
-/// `Main.cs:41748-41769`: the Coins/Ammo labels are width-fitted to their
+/// `Main.cs:42842-42864`: the Coins/Ammo labels are width-fitted to their
 /// English originals — `num66 = MeasureString("Coins").X /
 /// MeasureString(Lang.inter[26]).X`. The port measures with the same
 /// `MouseText` font the label is drawn with (K1-17).
@@ -74,20 +74,20 @@ fn label_width_ratio(
     }
 }
 
-/// `Main.cs:41751,41769`: `y = 84 + (v2.Y - v2.Y * num66) / 2`, where `v2`
+/// `Main.cs:42845,42863`: `y = 84 + (v2.Y - v2.Y * num66) / 2`, where `v2`
 /// is the English label's measured height.
 fn label_fit_y(lookups: &assets::Lookups, ratio: f32) -> f32 {
     let h = text::line_height(lookups);
     84.0 + (h - h * ratio) * 0.5
 }
 
-/// `Main.cs:41016`/`:41751`/`:41769`: the inventory/coin/ammo labels are
+/// `Main.cs:42102`/`:42845`/`:42863`: the inventory/coin/ammo labels are
 /// `new Color(mouseTextColor, ×4)` — every channel, alpha included, pulses.
 pub(crate) fn label_color(pulse: super::UiPulse) -> [f32; 4] {
     [pulse.text; 4]
 }
 
-/// `ChestUI.cs:159-161`: the chest/bank title is
+/// `UI/ChestUI.cs:154-156`: the chest/bank title is
 /// `White * (1 - (255 - mouseTextColor)/255 * 0.5)` with `A = 255` — RGB
 /// 222..255, opaque (unlike the inventory labels). K1-16 review fix.
 pub(crate) fn chest_label_color(pulse: super::UiPulse) -> [f32; 4] {
@@ -95,7 +95,7 @@ pub(crate) fn chest_label_color(pulse: super::UiPulse) -> [f32; 4] {
     [factor, factor, factor, 1.0]
 }
 
-/// `Main.ChestOrShopUIVisible` (`Main.cs:2939-2952`): the modern crafting UI
+/// `Main.ChestOrShopUIVisible` (`Main.cs:3151-3165`): the modern crafting UI
 /// (`NewCraftingUI.Visible`; `Main.PipsUseGrid` has no port field) hides the
 /// chest/shop shift entirely; otherwise any non-`-1` `player.chest` (the banks
 /// `-2..-5`) is visible, else an open shop. Used for the trash/button shift.
@@ -126,7 +126,7 @@ const SLOT_FALLBACK_PX: f32 = 52.0;
 /// at `Main.cs:42674-42767` before the reforge block). The C# compares are inclusive on the
 /// right/bottom. Neither coordinate rides `Main.mH` — the reforge block uses the
 /// literal `(50, 270)`; `mH` only shifts the equipment column's `num20`
-/// (`Main.cs:42231`). `cell` is the `Inventory_Back` width (52 px retail).
+/// (`Main.cs:42232`). `cell` is the `Inventory_Back` width (52 px retail).
 pub(crate) fn reforge_slot_hit(mouse: Vec2, cell: f32) -> bool {
     let (x, y) = (50.0_f32, 270.0_f32); // `Main.cs:42674-42675`
     mouse.x >= x
@@ -135,22 +135,22 @@ pub(crate) fn reforge_slot_hit(mouse: Vec2, cell: f32) -> bool {
         && mouse.y <= y + cell * INVENTORY_SCALE
 }
 
-/// The reforge button's hit box (`Main.cs:41639-41641`): the centre is
+/// The reforge button's hit box (`Main.cs:42733-42735`): the centre is
 /// `(num59, num60) = (num51 + 70, num52 + 40) = (120, 310)` and the test is the
 /// STRICT `mouseX > num59 - 15 && mouseX < num59 + 15` (and Y), i.e. the open
 /// interval `(105, 135) x (295, 325)`. Like the slot it does not ride `Main.mH`.
 pub(crate) fn reforge_button_hit(mouse: Vec2) -> bool {
-    let (cx, cy) = (120.0_f32, 310.0_f32); // `Main.cs:41639-41640`
+    let (cx, cy) = (120.0_f32, 310.0_f32); // `Main.cs:42733-42734`
     mouse.x > cx - 15.0 && mouse.x < cx + 15.0 && mouse.y > cy - 15.0 && mouse.y < cy + 15.0
 }
 
-/// `Main.cs:41381-41382`: `CanDemonHeartAccessoryBeShown()` and
+/// `Main.cs:42470-42471`: `CanDemonHeartAccessoryBeShown()` and
 /// `CanMasterModeAccessoryBeShown()` — now LIVE per-player reads
 /// (`Player.cs:4276-4292`, W4-g87): the Demon Heart's `extraAccessory` +
 /// expert unlock, or a stored item in `armor[8]`/`armor[18]`/`dye[8]`, shows
 /// the row; master mode is unported so slot 9 shows only while occupied.
-/// The pair rides every column loop (`Main.cs:41398,41471,41504`) and the
-/// row count (`num19`, `:41145`).
+/// The pair rides every column loop (`Main.cs:42487,42564,42597`) and the
+/// row count (`num19`, `:42231`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ExtraAccessoryShow {
     /// `flag4` — the Demon Heart row (armor 8 / vanity 18 / dye 8).
@@ -158,8 +158,8 @@ pub struct ExtraAccessoryShow {
     /// `flag5` — the master-mode row (armor 9 / vanity 19 / dye 9).
     pub master: bool,
     /// `flag6`/`flag7`/`flag8` — `IsItemSlotUnlockedAndUsable(8)`/`(9)`
-    /// (`Main.cs:41403`/`:41474`/`:41507`): a shown-but-locked row draws the
-    /// dim background and refuses the interact (`:41450`'s `flag6 ||
+    /// (`Main.cs:42492`/`:42567`/`:42600`): a shown-but-locked row draws the
+    /// dim background and refuses the interact (`:42543`'s `flag6 ||
     /// Main.mouseItem.IsAir`). Both bits are the same per-slot value across
     /// the three columns (the C# re-reads the same fn per loop).
     pub slot8_unlocked: bool,
@@ -168,7 +168,7 @@ pub struct ExtraAccessoryShow {
 
 impl ExtraAccessoryShow {
     /// The per-frame snapshot off the local player (`Main.LocalPlayer`,
-    /// `Main.cs:41381-41382` + the per-loop `flag6/7/8` reads). No player
+    /// `Main.cs:42470-42471` + the per-loop `flag6/7/8` reads). No player
     /// (the front end) shows neither and keeps the plain background.
     pub fn of(player: Option<&crate::player::Player>) -> Self {
         match player {
@@ -191,15 +191,15 @@ impl ExtraAccessoryShow {
         i32::from(self.demon_heart) + i32::from(self.master)
     }
 
-    /// The column loops' skip test (`Main.cs:41398`/`:41471`/`:41504`):
+    /// The column loops' skip test (`Main.cs:42487`/`:42564`/`:42597`):
     /// `idx` is the loop variable in each column's own index space
     /// (armor 0..9, vanity 10..19, dye 0..9).
     fn hides(self, idx: usize) -> bool {
         (matches!(idx, 8 | 18) && !self.demon_heart) || (matches!(idx, 9 | 19) && !self.master)
     }
 
-    /// `IsItemSlotUnlockedAndUsable(idx)` for the drawn row (`Main.cs:41403`
-    /// `flag6` / `:41474` `flag7` / `:41507` `flag8`); every other row is
+    /// `IsItemSlotUnlockedAndUsable(idx)` for the drawn row (`Main.cs:42492`
+    /// `flag6` / `:42567` `flag7` / `:42600` `flag8`); every other row is
     /// unlocked (the port's slot-9 master lock folds into `slot9_unlocked`).
     pub fn slot_unlocked(self, idx: usize) -> bool {
         match idx {
@@ -210,12 +210,12 @@ impl ExtraAccessoryShow {
     }
 }
 
-/// `Main.cs:41145`: `num19 = 8 + GetAmountOfExtraAccessorySlotsToShow()`.
+/// `Main.cs:42231`: `num19 = 8 + GetAmountOfExtraAccessorySlotsToShow()`.
 const BASE_ACCESSORY_SLOTS: i32 = 8;
 
 /// `Main.EquipPage == 2`: the misc-equip / misc-dye page.
 pub const EQUIP_PAGE_MISC: i32 = 2;
-/// `EquipPage == 1` (`Main.cs:41368`): the NPC housing page.
+/// `EquipPage == 1` (`Main.cs:42456`): the NPC housing page.
 const EQUIP_PAGE_HOUSING: i32 = 1;
 
 /// `ItemSlot.LoadoutSlotColors` (`ItemSlot.cs:365-382`) — the three loadout
@@ -339,11 +339,11 @@ pub enum HoverRef {
     /// `Player.miscEquips[0..4]`.
     MiscEquip(usize),
     /// The accessory "hide the visuals" tick next to `Player.armor[i]`
-    /// (`Main.cs:41426-41445`). Carries the armour index, `3..=9`.
+    /// (`Main.cs:42518-42538`). Carries the armour index, `3..=9`.
     HideAccessory(usize),
-    /// The misc-equip page's pet/light tick (`Main.cs:41226-41256`), rows 0/1.
+    /// The misc-equip page's pet/light tick (`Main.cs:42312-42342`), rows 0/1.
     HideMisc(usize),
-    /// The misc-equip page's super-cart tick (`Main.cs:41258-41283`), row 2.
+    /// The misc-equip page's super-cart tick (`Main.cs:42344-42369`), row 2.
     SuperCart,
     /// `Player.miscDyes[0..4]`.
     MiscDye(usize),
@@ -360,17 +360,17 @@ pub enum HoverRef {
 pub struct InventoryHit {
     pub hovered: Option<HoverRef>,
     /// `(x, y)` to pass to `chrome::draw_defense_counter`, i.e. the armour column
-    /// origin and the `num35` defence row's `y` (`Main.cs:41380-41386`,
-    /// `:41421-41424`, where `num37 == num35`): normally the last accessory row,
+    /// origin and the `num35` defence row's `y` (`Main.cs:42462-42475`,
+    /// `:42510-42513`, where `num37 == num35`): normally the last accessory row,
     /// one row up when `_settingsButtonIsPushedToSide` moved the Settings button
-    /// beside the column (`:45505-45520`). `None` on the misc page, where the
+    /// beside the column (`:46745-46752`). `None` on the misc page, where the
     /// counter is not drawn.
     pub defense_anchor: Option<(f32, f32)>,
-    /// The hovered housing cell as `(head, npc)` (`Main.cs:42059-42065`) — the
+    /// The hovered housing cell as `(head, npc)` (`Main.cs:43148-43152`) — the
     /// tooltip layer turns it into a name (`housing::label`). Copy-friendly, so
     /// the hit stays `Copy`.
     pub housing: Option<(usize, Option<usize>)>,
-    /// `Main.hidePVPAndTeamIcons` (`Main.cs:42053-42056`) — set by the housing
+    /// `Main.hidePVPAndTeamIcons` (`Main.cs:43142-43145`) — set by the housing
     /// page once its columns reach the PVP icons. The live draw does NOT read
     /// this field: [`crate::app::App::pvp_icon_state`] recomputes the same
     /// gesture from this module's housing layout, because `Main.DrawPVPIcons`
@@ -381,12 +381,12 @@ pub struct InventoryHit {
     /// on every other page and off the grid.
     pub buff_hover: Option<usize>,
     /// The quick-stack/sort buttons' hover-edge tick count (`DoStatefulTickSound`,
-    /// `Main.cs:41865/:41890` → `:3244`): the caller plays this many `Menu_Tick`
+    /// `Main.cs:42963/42988` → `:3456`): the caller plays this many `Menu_Tick`
     /// cues after the draw (the audio borrow stays with the chest panel during
     /// the call, W4-g21 batch 3).
     pub hover_ticks: u32,
     /// The hovered loadout button (`Main.DrawLoadoutButtons`' `state`,
-    /// `Main.cs:41956-41990`), -1 = none. Drives the `DoStatefulTickSound` 12
+    /// `Main.cs:43033-43089`), -1 = none. Drives the `DoStatefulTickSound` 12
     /// cue and the `UI.LoadoutN` mouse text.
     pub loadout_hover: i32,
 }
@@ -403,7 +403,7 @@ fn grid_pos(i: usize, j: usize, scale: f32) -> Vec2 {
     )
 }
 
-/// `Main.cs:41756,41774`: `(int)(85 + row*56*scale + 20)` — coins and ammo share
+/// `Main.cs:42850,42868`: `(int)(85 + row*56*scale + 20)` — coins and ammo share
 /// the row formula.
 fn coin_ammo_y(row: usize, scale: f32) -> f32 {
     (85.0 + row as f32 * GRID_PITCH * scale + 20.0) as i32 as f32
@@ -432,10 +432,10 @@ fn equip_column_x(column: EquipColumn, screen_w: f32) -> f32 {
     }
 }
 
-/// `Main.cs:41145-41153`: `num20 = 174 + Main.mH`, including the
+/// `Main.cs:42232-42239`: `num20 = 174 + Main.mH`, including the
 /// `screenHeight < 950 && n >= 10` collapse (dead at 1600x900 with `n = 8`,
-/// kept for fidelity). `m_h` is `Main.mH` (`Main.cs:42231`) — `256` while the
-/// minimap HUD is live (`Main.cs:45780`), `0` otherwise.
+/// kept for fidelity). `m_h` is `Main.mH` (`Main.cs:42232`) — `256` while the
+/// minimap HUD is live (`Main.cs:47007`), `0` otherwise.
 fn equip_base_y(screen_h: f32, m_h: f32, n: i32, scale: f32) -> f32 {
     let mut y = EQUIP_BASE_Y + m_h;
     if screen_h < EQUIP_COLLAPSE_SCREEN_H && n >= 10 {
@@ -445,8 +445,8 @@ fn equip_base_y(screen_h: f32, m_h: f32, n: i32, scale: f32) -> f32 {
     y
 }
 
-/// `Main.cs:41405,41408`: `(int)(num20 + row*56*scale)`, `+4` for the lower
-/// block (`num38 > 2` / `num44 > 12` / `num47 > 2`, `Main.cs:41374`).
+/// `Main.cs:42494,42497`: `(int)(num20 + row*56*scale)`, `+4` for the lower
+/// block (`num38 > 2` / `num44 > 12` / `num47 > 2`, `Main.cs:42462`).
 fn equip_row_y(base_y: f32, row: usize, lower: bool, scale: f32) -> f32 {
     let y = (base_y + row as f32 * GRID_PITCH * scale) as i32;
     (y + if lower { EQUIP_ROW_SHIFT as i32 } else { 0 }) as f32
@@ -508,7 +508,7 @@ pub(crate) fn misc_buff_slot_at(
     None
 }
 
-/// The accessory "hide the visuals" tick (`Main.cs:41425-41454`):
+/// The accessory "hide the visuals" tick (`Main.cs:42518-42547`):
 ///
 /// ```csharp
 /// int num41 = Main.screenWidth - 58;
@@ -529,7 +529,7 @@ pub fn tick_pos(screen_w: f32, base_y: f32, row: usize, lower: bool) -> Vec2 {
 }
 
 /// `rectangle.Contains(new Point(Main.mouseX, Main.mouseY))`
-/// (`Main.cs:41428`): the tick sheet is **not** scaled, so the box is its native
+/// (`Main.cs:42523`): the tick sheet is **not** scaled, so the box is its native
 /// size, and `Rectangle.Contains` excludes the right/bottom edges.
 pub fn tick_rect(pos: Vec2, tick: (f32, f32)) -> [f32; 4] {
     [pos.x, pos.y, tick.0, tick.1]
@@ -542,7 +542,7 @@ fn in_tick(mouse: Vec2, rect: [f32; 4]) -> bool {
         && mouse.y < rect[1] + rect[3]
 }
 
-/// `Main.cs:41145`: the equipment columns' origin, `174 + Main.mH` shifted up
+/// `Main.cs:42232`: the equipment columns' origin, `174 + Main.mH` shifted up
 /// while the screen is too short for the full column (`equip_base_y`).
 /// `extra` is the LIVE `GetAmountOfExtraAccessorySlotsToShow()` pair.
 pub fn equip_page_base_y(screen_h: f32, m_h: f32, extra: ExtraAccessoryShow) -> f32 {
@@ -555,7 +555,7 @@ pub fn equip_page_base_y(screen_h: f32, m_h: f32, extra: ExtraAccessoryShow) -> 
 }
 
 /// Every accessory tick of the equipment page as `(Player.armor index, rect)`,
-/// in the order `ItemSlot.Draw` lays the column out — `Main.cs:41425-41460`'s
+/// in the order `ItemSlot.Draw` lays the column out — `Main.cs:42518-42547`'s
 /// `num41/num42` for the `num38 > 2` slots only (armour slots 0..2 carry none).
 pub fn accessory_tick_rects(
     screen: Vec2,
@@ -578,7 +578,7 @@ pub fn accessory_tick_rects(
     out
 }
 
-/// `Main.cs:41426-41460`: a press on an accessory tick flips
+/// `Main.cs:42518-42547`: a press on an accessory tick flips
 /// `Player.hideVisibleAccessory[i]` (and nothing else — the tick is checked
 /// before the slot, and the vanilla's `Main.mouseItem.IsAir` gate keeps it inert
 /// while the cursor holds a stack).
@@ -599,14 +599,14 @@ pub fn accessory_tick_click(
         .map(|(i, _)| i)
 }
 
-/// `Main.cs:41226`: the misc tick box sits at `(r.Left + 34, r.Top - 2)` in
+/// `Main.cs:42312`: the misc tick box sits at `(r.Left + 34, r.Top - 2)` in
 /// the slot's NATIVE tick size (`Rectangle.Contains` — half-open edges).
 pub fn misc_tick_pos(screen_w: f32, base_y: f32, m: usize) -> Vec2 {
-    let x = screen_w - 92.0; // `Main.cs:41177`
+    let x = screen_w - 92.0; // `Main.cs:42263`
     Vec2::new(x + 34.0, misc_row_y(base_y, m) - 2.0)
 }
 
-/// `Main.cs:41265-41266`: the super-cart tick box recentres on the pet tick's
+/// `Main.cs:42351-42352`: the super-cart tick box recentres on the pet tick's
 /// box — `r2 = (X + W/2, Y + H/2, W, H)` then `Offset(-W/2, -H/2)`. The two
 /// integer half-width offsets cancel exactly, so the box lands on the same
 /// `(r.Left + 34, r.Top - 2)` anchor as the pet/light ticks (row 2).
@@ -622,10 +622,10 @@ pub fn super_cart_tick_hit(mouse: Vec2, pos: Vec2, tick: (f32, f32)) -> bool {
     in_tick(mouse, tick_rect(pos, tick))
 }
 
-/// The misc-page tick hit (`Main.cs:41228-41283`), in the C#'s order: the
+/// The misc-page tick hit (`Main.cs:42314-42369`), in the C#'s order: the
 /// pet/light tick first (rows 0/1, `num25 != -1`), then the super-cart tick
 /// (row 2, `flag2 = unlockedSuperCart`). Returns `(row, super_cart)`.
-/// `mouse_air` gates both (`Main.mouseItem.IsAir`, `:41228/:41258`).
+/// `mouse_air` gates both (`Main.mouseItem.IsAir`, `:42314/:42344`).
 pub fn misc_tick_click(
     screen_w: f32,
     base_y: f32,
@@ -652,21 +652,21 @@ pub fn misc_tick_click(
 
 /// `Main.cs:42930-42965`: the quick-stack-all button at `(498, 244)` in the
 /// `ChestStack[0]` sheet's native size; the hover box is inclusive on every
-/// edge (`mouseX >= num79 && mouseX <= num79 + num81`, `:41842`). The sheet
+/// edge (`mouseX >= num79 && mouseX <= num79 + num81`, `:42939`). The sheet
 /// fallback is 30x30 (the retail `UI/ChestStack_0` cell).
 pub fn quick_stack_button_hit(mouse: Vec2, size: (f32, f32)) -> bool {
-    let (x, y) = (498.0, 244.0); // `Main.cs:41836-41837`
+    let (x, y) = (498.0, 244.0); // `Main.cs:42933-42934`
     mouse.x >= x && mouse.x <= x + size.0 && mouse.y >= y && mouse.y <= y + size.1
 }
 
 /// `Main.cs:42967-42995`: the sort-inventory button at `(534, 244)`, a fixed
-/// 30x30 box (`num86 = num87 = 30`, `:41874-41875`), inclusive edges (`:41878`).
+/// 30x30 box (`num86 = num87 = 30`, `:42972-42973`), inclusive edges (`:42976`).
 pub fn sort_button_hit(mouse: Vec2) -> bool {
-    let (x, y) = (534.0, 244.0); // `Main.cs:41872-41873`
+    let (x, y) = (534.0, 244.0); // `Main.cs:42970-42971`
     mouse.x >= x && mouse.x <= x + 30.0 && mouse.y >= y && mouse.y <= y + 30.0
 }
 
-/// `Main.cs:41446`: `mouseX >= x && mouseX <= x + W*scale && mouseY >= y &&
+/// `Main.cs:42539`: `mouseX >= x && mouseX <= x + W*scale && mouseY >= y &&
 /// mouseY <= y + H*scale`, with `cell = W = H`. Inclusive on the right/bottom
 /// edges too — unlike `ui::in_rect`'s `Rectangle.Contains` (exclusive
 /// right/bottom), so the inventory keeps its own comparison instead of the
@@ -675,19 +675,19 @@ fn hit_test(mouse: Vec2, x: f32, y: f32, scale: f32, cell: f32) -> bool {
     mouse.x >= x && mouse.x <= x + cell * scale && mouse.y >= y && mouse.y <= y + cell * scale
 }
 
-/// `Main.cs:41175,41284`: the misc (-equip/-dye) page builds
+/// `Main.cs:42261,42370`: the misc (-equip/-dye) page builds
 /// `Rectangle(0, 0, (int)(W*scale), (int)(H*scale))` and tests
 /// `r.Contains(value)` — an **int-truncated, half-open** box (exclusive
 /// right/bottom), unlike the equipment page's inclusive float test
-/// (`:41446` → [`hit_test`]).
+/// (`:42539` → [`hit_test`]).
 fn misc_hit(mouse: Vec2, x: f32, y: f32, cell: f32) -> bool {
     let c = (cell * INVENTORY_SCALE) as i32 as f32;
     mouse.x >= x && mouse.x < x + c && mouse.y >= y && mouse.y < y + c
 }
 
 /// `ChatManager.DrawColorCodedStringWithShadow` (`ChatManager.cs:333-353`): the
-/// four `±1.5` px black copies then the text — `ChestUI.cs:164` (title) and
-/// `:245` (buttons). The same helper is private to `ui/chest.rs` and
+/// four `±1.5` px black copies then the text — `UI/ChestUI.cs:159` (title) and
+/// `:240` (buttons). The same helper is private to `ui/chest.rs` and
 /// `ui/crafting.rs`; the shared `text.rs` version is a cleanup outside this
 /// cluster's file scope.
 fn hud_text_shadowed(
@@ -707,9 +707,9 @@ fn hud_text_shadowed(
 }
 
 /// The equipment cell under `mouse` as `(context, index)` — the three
-/// right-hand columns of `Main.DrawInventory`'s armour block (`Main.cs:41396-41524`:
+/// right-hand columns of `Main.DrawInventory`'s armour block (`Main.cs:42485-42617`:
 /// `Player.armor[0..9]` ctx 8/10, `armor[10..19]` ctx 9/11, `dye[0..9]` ctx 12)
-/// and the misc page's two columns (`:41172-41223`: `miscEquips` ctx 16-20,
+/// and the misc page's two columns (`:42258-42376`: `miscEquips` ctx 16-20,
 /// `miscDyes` ctx 33). `index` is the array index the C# passes to
 /// `ItemSlot.Handle`. The draw pass hovers with this geometry and the click pass
 /// resolves the same cell, so the two copies cannot drift.
@@ -730,10 +730,10 @@ pub(crate) fn equip_cell_at(
         INVENTORY_SCALE,
     );
     if equip_page == EQUIP_PAGE_MISC {
-        // `Main.cs:41177,41190`: misc equips at `screenWidth - 92`, misc dyes
+        // `Main.cs:42263,42276`: misc equips at `screenWidth - 92`, misc dyes
         // one 47 px pitch left.
         let misc_x = screen.x - 92.0;
-        // `Main.cs:41199-41219`: context per misc-equip row.
+        // `Main.cs:42282-42308`: context per misc-equip row.
         const MISC_CONTEXT: [i32; crate::inv::MISC] = [19, 20, 18, 17, 16];
         for l in 0..2usize {
             let x = misc_x - l as f32 * MISC_PITCH;
@@ -752,7 +752,7 @@ pub(crate) fn equip_cell_at(
     let armor_x = equip_column_x(EquipColumn::Armor, screen.x);
     let vanity_x = equip_column_x(EquipColumn::Vanity, screen.x);
     let dye_x = equip_column_x(EquipColumn::Dye, screen.x);
-    // `Main.cs:41396-41463`: `Player.armor[0..9]` (context 8, 10 below row 2).
+    // `Main.cs:42485-42556`: `Player.armor[0..9]` (context 8, 10 below row 2).
     let mut row = 0usize;
     for idx in 0..10usize {
         if extra.hides(idx) {
@@ -764,7 +764,7 @@ pub(crate) fn equip_cell_at(
         }
         row += 1;
     }
-    // `Main.cs:41469-41496`: `Player.armor[10..19]` (context 9, 11 below row 2).
+    // `Main.cs:42562-42589`: `Player.armor[10..19]` (context 9, 11 below row 2).
     row = 0;
     for idx in 10..20usize {
         if extra.hides(idx) {
@@ -776,7 +776,7 @@ pub(crate) fn equip_cell_at(
         }
         row += 1;
     }
-    // `Main.cs:41502-41523`: `Player.dye[0..9]` (context 12).
+    // `Main.cs:42595-42617`: `Player.dye[0..9]` (context 12).
     row = 0;
     for idx in 0..crate::inv::DYE {
         if extra.hides(idx) {
@@ -827,7 +827,7 @@ fn draw_row_slot(
 }
 
 /// The ctx-1 (coin) and ctx-2 (ammo) cells as `(context, index)`:
-/// `Main.cs:41752-41782` draws the four coins at x 497 and the four ammo cells
+/// `Main.cs:42847-42877` draws the four coins at x 497 and the four ammo cells
 /// at x 534, both `inventoryScale` 0.6 with the shared `coin_ammo_y` rows. The
 /// draw pass hovers with this and the click pass resolves the same cell, so the
 /// two geometry copies cannot drift.
@@ -851,7 +851,7 @@ pub(crate) fn coin_ammo_hit(mouse: Vec2, cell: f32) -> Option<(i32, usize)> {
 
 /// `Main.DrawInventory`: the inventory panels (grid, coins, ammo, equipment,
 /// misc equips, trash) and their labels. `mouse` resolves the hovered slot.
-/// `m_h` is `Main.mH` (`Main.cs:42231`) — the equipment/misc pages sit at
+/// `m_h` is `Main.mH` (`Main.cs:42232`) — the equipment/misc pages sit at
 /// `174 + m_h`.
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
@@ -872,10 +872,10 @@ pub fn draw(
     // favorited arm swaps to `Inventory_Back19` (`ItemSlot.cs:2155-2158`).
     // `None` for the other banks (their slots cannot favorite).
     bank_favorites: Option<&[bool; crate::bank::BANK_SLOTS]>,
-    // `ChestUI.ButtonScale`/`ButtonHovered` (`ChestUI.cs:43-45`) — the ONE
+    // `ChestUI.ButtonScale`/`ButtonHovered` (`UI/ChestUI.cs:43-45`) — the ONE
     // static pair both ChestUI panels animate (the world chest's draw reads it
     // through `chest::PanelState`; the bank row below animates it here). The
-    // transfer buttons are ids 0-4 in both panels (`ChestUI.cs:190-233`).
+    // transfer buttons are ids 0-4 in both panels (`UI/ChestUI.cs:190-233`).
     bank_scales: &mut [f32; chest::BUTTON_COUNT],
     bank_hovered: &mut [bool; chest::BUTTON_COUNT],
     // W4-g56 — the chest-glow state (`ItemSlot.Draw:2314-2326`): the open
@@ -885,40 +885,40 @@ pub fn draw(
     // `Main.cs:42930`: the raw `chest != -1 || npcShop > 0` gate for the
     // quick-stack/sort buttons.
     chest_or_shop: bool,
-    // `Main.ChestOrShopUIVisible` (`Main.cs:2939-2952`, incl. the crafting
+    // `Main.ChestOrShopUIVisible` (`Main.cs:3151-3165`, incl. the crafting
     // early-return): the trash/button shift (K1-18).
     trash_shifted: bool,
-    // `Main.editChest` (`Main.cs:1747`) — the bestiary/emote buttons' +24 y
+    // `Main.editChest` (`Main.cs:1848`) — the bestiary/emote buttons' +24 y
     // shift while the chest-rename editor is live (K1-1).
     edit_chest: bool,
     // `Player.hideVisibleAccessory` — the per-accessory visual-hide flags the
-    // ticks beside the accessory column read and flip (`Main.cs:41425-41460`).
+    // ticks beside the accessory column read and flip (`Main.cs:42518-42547`).
     hide: &[bool; 10],
     // `Main.mouseItem.IsAir`: every tick draw and hit is gated on it
-    // (`Main.cs:41430`, `:41453`).
+    // (`Main.cs:42525`, `:42547`).
     mouse_air: bool,
-    // `Main.cs:41381-41382`: the LIVE CanDemonHeart/CanMaster accessory-show
+    // `Main.cs:42470-42471`: the LIVE CanDemonHeart/CanMaster accessory-show
     // pair (`Player.cs:4276-4292`) — the slot-8 row joins the columns once
     // the Demon Heart unlock (or a stored item) shows it.
     extra: ExtraAccessoryShow,
     // `Player.hideMisc` + `Player.unlockedSuperCart`/`enabledSuperCart` — the
-    // misc-page pet/light/super-cart ticks (`Main.cs:41226-41283`, W4-g21
+    // misc-page pet/light/super-cart ticks (`Main.cs:42312-42369`, W4-g21
     // batch 2 hosts 58/59).
     hide_misc: &[bool; 8],
     unlocked_super_cart: bool,
     enabled_super_cart: bool,
     // `Player.Settings.StackToChestsPreferredMode` — the quick-stack button's
-    // frame (`Main.cs:41866`, W4-g21 batch 3 host 63).
+    // frame (`Main.cs:42964`, W4-g21 batch 3 host 63).
     stack_to_chests_mode: u8,
-    // `Main.allChestStackHover`/`inventorySortMouseOver` (`Main.cs:1297/:1299`):
+    // `Main.allChestStackHover`/`inventorySortMouseOver` (`Main.cs:1398/:1400`):
     // the buttons' hover latches — the draw advances them via
-    // `DoStatefulTickSound` (`:41865/:41890`); the hover-edge ticks are returned
+    // `DoStatefulTickSound` (`:42963/:42988`); the hover-edge ticks are returned
     // in `InventoryHit::hover_ticks` for the caller to play (the audio borrow
     // stays with the chest panel during the call).
     all_chest_stack_hover: &mut bool,
     inventory_sort_hover: &mut bool,
     // `Player.CurrentLoadoutIndex` (`Player.cs:3207`) — the equipment-slot
-    // palette + the loadout buttons' active frame (`Main.cs:41394,41963`).
+    // palette + the loadout buttons' active frame (`Main.cs:42483,43033-43089`).
     current_loadout: usize,
     // The loadout-change flash factor (`ItemSlot.GetColorByLoadout:2786-2791`,
     // precomputed by `loadout_flash`).
@@ -937,7 +937,7 @@ pub fn draw(
     // miscCounter/disco/global-time trio the glow tints read.
     pulse: super::UiPulse,
     // K1-2: `Main.inventoryBack` — the LIVE `invAlpha` byte colour
-    // (`Main.cs:45697-45708`), replacing the static initializer value.
+    // (`Main.cs:46923-46934`), replacing the static initializer value.
     inv_back: [f32; 4],
     // The `CoinSlot` machine (`ui/coin_slot.rs`) — `ItemSlot.Draw`'s
     // `CoinSlot.UpdateDrawState` (`ItemSlot.cs:2349`) feeds the grid/coin/
@@ -974,7 +974,7 @@ pub fn draw(
     // NOT `Main.mouseItem.IsAir` (c0743).
     pending_inventory_actions: bool,
 ) -> InventoryHit {
-    // `Main.DrawInventory`'s button pair (`Main.cs:41012-41013`):
+    // `Main.DrawInventory`'s button pair (`Main.cs:42099-42100`):
     // `DrawBestiaryIcon` rides beside `DrawEmoteBubblesButton`. The bestiary
     // icon is drawn by `ui::mod` just before this call; the emote bubbles
     // button lives here — its draw call was missing entirely until §14
@@ -988,18 +988,18 @@ pub fn draw(
         .map(|b| b.width as f32)
         .unwrap_or(SLOT_FALLBACK_PX);
     let mut hit = InventoryHit::default();
-    // K1-16: `new Color(Main.mouseTextColor, ...)` (`Main.cs:41016,41751,
-    // 41769`) — the inventory labels pulse with `mouseTextColor` (190..255).
+    // K1-16: `new Color(Main.mouseTextColor, ...)` (`Main.cs:42102,42845,
+    // 42863`) — the inventory labels pulse with `mouseTextColor` (190..255).
     let labels = label_color(pulse);
 
-    // `Main.cs:41016`: `Lang.inter[4].Value` ("Inventory" in en-US,
+    // `Main.cs:42102`: `Lang.inter[4].Value` ("Inventory" in en-US,
     // "Инвентарь" in ru-RU) at (40, 0), scale 1. The C# reads the active
     // culture's `LegacyInterface.4` row; the port resolves it through the
     // `LanguageManager` (`lang::inter`, `Lang.cs:485`).
     let inventory_label = crate::lang::inter(4);
     text::hud_text(r, lookups, 40.0, 0.0, 1.0, labels, &inventory_label);
 
-    // `Main.cs:41022-41039`: the 10x5 grid, context 0, index = slot.
+    // `Main.cs:42108-42127`: the 10x5 grid, context 0, index = slot.
     for i in 0..GRID_COLS {
         for j in 0..GRID_ROWS {
             let slot_idx = i + j * GRID_COLS;
@@ -1059,14 +1059,14 @@ pub fn draw(
         }
     }
 
-    // `Main.cs:41748-41751`: `Lang.inter[26].Value` ("Coins" / "Монеты") at
+    // `Main.cs:42842-42845`: `Lang.inter[26].Value` ("Coins" / "Монеты") at
     // (496, 84 + nudge), scale `0.75 * MeasureString("Coins")/MeasureString(
     // Lang.inter[26])`; the localized label is width-fitted like the C# (K1-17).
     let coins_label = crate::lang::inter(26);
     let coins_ratio = label_width_ratio(r, lookups, "Coins", &coins_label);
     let coins_y = label_fit_y(lookups, coins_ratio);
     text::hud_text(r, lookups, 496.0, coins_y, 0.75 * coins_ratio, labels, &coins_label);
-    // `Main.cs:41752-41764`: coins at x 497, context 1, scale 0.6, index -1.
+    // `Main.cs:42847-42859`: coins at x 497, context 1, scale 0.6, index -1.
     for k in 0..crate::inv::COINS {
         let y = coin_ammo_y(k, COIN_SCALE);
         // `ItemSlot.cs:2130-2137`: a favorited stack draws the gold sheet; the
@@ -1099,14 +1099,14 @@ pub fn draw(
         }
     }
 
-    // `Main.cs:41766-41769`: `Lang.inter[27].Value` ("Ammo" / "Снаряды") at
+    // `Main.cs:42860-42863`: `Lang.inter[27].Value` ("Ammo" / "Снаряды") at
     // (532, 84 + nudge), scale `0.75 * MeasureString("Ammo")/MeasureString(
     // Lang.inter[27])` (K1-17).
     let ammo_label = crate::lang::inter(27);
     let ammo_ratio = label_width_ratio(r, lookups, "Ammo", &ammo_label);
     let ammo_y = label_fit_y(lookups, ammo_ratio);
     text::hud_text(r, lookups, 532.0, ammo_y, 0.75 * ammo_ratio, labels, &ammo_label);
-    // `Main.cs:41770-41782`: ammo at x 534, context 2, scale 0.6, index -1.
+    // `Main.cs:42865-42877`: ammo at x 534, context 2, scale 0.6, index -1.
     for k in 0..crate::inv::AMMO {
         let y = coin_ammo_y(k, AMMO_SCALE);
         let favored = slot::favorited_background_active(
@@ -1141,7 +1141,7 @@ pub fn draw(
     }
 
     if equip_page == EQUIP_PAGE_MISC {
-        // `Main.cs:42257-42309`: misc equips (x screenWidth-92) and misc dyes
+        // `Main.cs:42258-42309`: misc equips (x screenWidth-92) and misc dyes
         // (x screenWidth-139), pitch 47, contexts 16-20 / 33.
         let base_y = equip_base_y(
             screen.y,
@@ -1149,11 +1149,11 @@ pub fn draw(
             BASE_ACCESSORY_SLOTS + extra.count(),
             INVENTORY_SCALE,
         );
-        let misc_x = screen.x - 92.0; // `Main.cs:41177`
-        // `Main.cs:41199-41215`: context per misc-equip row.
+        let misc_x = screen.x - 92.0; // `Main.cs:42263`
+        // `Main.cs:42282-42308`: context per misc-equip row.
         const MISC_CONTEXT: [i32; crate::inv::MISC] = [19, 20, 18, 17, 16];
         for l in 0..2usize {
-            // `Main.cs:41190`: `r.X = num23 + l * -47`.
+            // `Main.cs:42276`: `r.X = num23 + l * -47`.
             let x = misc_x - l as f32 * MISC_PITCH;
             for m in 0..crate::inv::MISC {
                 let y = misc_row_y(base_y, m);
@@ -1193,7 +1193,7 @@ pub fn draw(
                         hit.hovered = Some(HoverRef::MiscEquip(m));
                     }
                 } else {
-                    // `Main.cs:41219`: misc dyes use context 33.
+                    // `Main.cs:42305`: misc dyes use context 33.
                     let dim_fade = player.map_or(1.0, |p| {
                         slot::get_dim_item_fade(33, m as i32, mouse_item, p, &equip.armor)
                     });
@@ -1228,12 +1228,12 @@ pub fn draw(
                 }
             }
         }
-        // `Main.cs:41225-41298`: the misc-page ticks — pet/light rows 0/1
-        // (`InventoryTickOn/Off`, `:41230-41233`) at `Color.White * 0.7f`
-        // (`:41293`) and the super-cart row 2 (`Extra[255]/[256]`,
-        // `:41260-41264`) at opaque `Color.White` (`:42388`), while the cursor
+        // `Main.cs:42312-42369`: the misc-page ticks — pet/light rows 0/1
+        // (`InventoryTickOn/Off`, `:42311-42319`) at `Color.White * 0.7f`
+        // (`:42379`) and the super-cart row 2 (`Extra[255]/[256]`,
+        // `:42346-42350`) at opaque `Color.White` (`:42388`), while the cursor
         // holds nothing. The tick box wins the hover over the slot under it
-        // (`flag3`, `:41284`).
+        // (`flag3`, `:42356`).
         if mouse_air {
             let tick = lookups
                 .ui_tick_on
@@ -1250,7 +1250,7 @@ pub fn draw(
                 if let Some(rect) = sheet {
                     let (uv, tw, th) = super::chrome::sheet_frame(rect, lookups.atlas_size);
                     r.push_ui_sprite([pos.x, pos.y], [tw, th], uv, [1.0, 1.0, 1.0, 0.7]);
-                    // `Main.cs:41225-41233`: the hit rect is built from
+                    // `Main.cs:42311-42319`: the hit rect is built from
                     // `InventoryTickOn`'s size BEFORE the OFF sprite swap, so
                     // it stays the ON sheet's box even while the OFF one is
                     // drawn.

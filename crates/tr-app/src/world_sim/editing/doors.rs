@@ -120,11 +120,12 @@ fn fire_unlock_door(app: &mut App, tx: i32, ty: i32) {
         }
         return;
     };
-    app.audio.play_at(
+    // AUDIT-4 c3891: case 22 is the single-voice Unlock pool
+    // (`LegacySoundPlayer.cs:938-942`, draw-free) — route through it.
+    app.audio.play_single_voice(
         "Unlock",
         tx as f32 * TILE_PX,
         (top + 1) as f32 * TILE_PX,
-        1.0,
     );
     // B5-16 - `WorldGen.cs:38038-38041`: 4x `Dust.NewDust` type 11 per door
     // cell (12 calls), each drawing `Main.rand` velocity. The dust stream
@@ -268,8 +269,13 @@ fn spawn_golem_on_altar(app: &mut App) -> bool {
     // centre (`:81749`), so the top-left comes off half the box / the height.
     let spawn_x = ax as f32 * TILE_PX + 8.0;
     let spawn_y = ((up + up + down) / 3) as f32 * TILE_PX;
-    let (gw, gh) = NpcKind::Golem.size();
+    let get_good_world = app
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+    let (gw, gh) = Npc::spawn_box(NpcKind::Golem, get_good_world);
     let mut golem = Npc::new(NpcKind::Golem, spawn_x - gw * 0.5, spawn_y - gh, 1, 0.0);
+    golem.apply_good_world_scale(get_good_world);
     golem.hp = golem.max_hp;
     // `:81505-81506` — the target latch (the solo player is slot 0; the
     // EverLastingTicker stand-in is the port's frame counter convention).
@@ -566,10 +572,15 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
                 q.time_left = 0;
             }
         }
+        let equipped = app.player.as_ref().map(|p| p.equipped).unwrap_or([0; 20]);
+        let armor_usable: [bool; 20] = app.player.as_ref().map_or([true; 20], |p| {
+            std::array::from_fn(|i| p.is_item_slot_unlocked_and_usable(i))
+        });
         let preferred = crate::projectile_ai_golf::preferred_golf_ball_from_inventory(
             app.selected,
             &app.inventory,
-            &app.player.as_ref().map(|p| p.equipped).unwrap_or([0; 20]),
+            &equipped,
+            &armor_usable,
         );
         // `:32654` — the spawn at `(x*16 + 8.5, y*16 + 6)` CENTRE, zero
         // velocity, damage 0, ai0 0 / ai1 -1. The port's seam takes the
@@ -1745,14 +1756,14 @@ fn crafting_filter_tail(app: &mut App, kind: u16, tx: i32, ty: i32) -> bool {
         let _ = app.audio.play_menu("Menu_Open"); // `SoundEngine.PlaySound(10)` (`:902`)
     } else if app.craft_filter != Some(filter) {
         app.craft_filter = Some(filter);
-        app.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:946`)
+        app.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:946`)
     } else if app.craft_opened_without_filter {
         // `:949-953`: `_openedWithoutFilter` → `SetFilter(null)` + 12.
         app.craft_filter = None;
-        app.audio.play("Menu_Tick");
+        app.audio.play_menu("Menu_Tick");
     } else {
         app.crafting_open = false;
-        app.audio.play("Menu_Close"); // `Close`: sound 11 (`:872`)
+        app.audio.play_menu("Menu_Close"); // `Close`: sound 11 (`:872`)
     }
     true
 }

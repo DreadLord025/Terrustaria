@@ -5652,6 +5652,55 @@ impl NpcKind {
             | NpcKind::FlyingDutchman
             | NpcKind::DD2DarkMage
             | NpcKind::DD2DarkMageT3 => true,
+            // Audit 4 p01551 c9501 — the remaining C# SetDefaults
+            // `noGravity = true` rows (all with knockBackResist 0, the water/
+            // shimmer gates read the live/static flag): the worm chains
+            // Devourer 7-9 (`NPC.cs:8814`/`:8843`/`:8872`), GiantWorm 10-12
+            // (`:8901`/`:8918`/`:8936`), Eater of Worlds 13-15
+            // (`:8955`/`:8974`/`:8994`), SkeletronHand 36 (`:9233`),
+            // BoneSerpent 39-41 (`:9277`/`:9294`/`:9312`), StardustWormHead
+            // 402 (`:15057`); DungeonGuardian 68 (`:9702`), SpikeBall 70
+            // (`:9732`), BlazingWheel 72 (`:9768`), DiggerHead/Body/Tail
+            // 95-97 (`:10127`/`:10145`/`:10164`), SeekerHead/Body/Tail
+            // 98-100 (`:10184`/`:10201`/`:10219`), TheDestroyer 134
+            // (`:10710`), FungiSpore 261 (`:12414`), Spore 265 (`:12473`),
+            // DukeFishron 370 (`:13751`), Sharkron 372 (`:13776`), Sharkron2
+            // 373 (`:13790`), EmpressOfLight/HallowBoss 636 (`:17234`),
+            // ChaosBallTim 665 (`:17457`), VileSpitEaterOfWorlds 666
+            // (`:17472`).
+            NpcKind::DevourerHead
+            | NpcKind::DevourerBody
+            | NpcKind::DevourerTail
+            | NpcKind::GiantWormHead
+            | NpcKind::GiantWormBody
+            | NpcKind::GiantWormTail
+            | NpcKind::EaterOfWorldsHead
+            | NpcKind::EaterOfWorldsBody
+            | NpcKind::EaterOfWorldsTail
+            | NpcKind::SkeletronHand
+            | NpcKind::BoneSerpentHead
+            | NpcKind::BoneSerpentBody
+            | NpcKind::BoneSerpentTail
+            | NpcKind::StardustWormHead
+            | NpcKind::DungeonGuardian
+            | NpcKind::SpikeBall
+            | NpcKind::BlazingWheel
+            | NpcKind::DiggerHead
+            | NpcKind::DiggerBody
+            | NpcKind::DiggerTail
+            | NpcKind::SeekerHead
+            | NpcKind::SeekerBody
+            | NpcKind::SeekerTail
+            | NpcKind::TheDestroyer
+            | NpcKind::FungiSpore
+            | NpcKind::Spore
+            | NpcKind::DukeFishron
+            | NpcKind::Sharkron
+            | NpcKind::Sharkron2
+            | NpcKind::EmpressOfLight
+            | NpcKind::HallowBoss
+            | NpcKind::ChaosBallTim
+            | NpcKind::VileSpitEaterOfWorlds => true,
             _ => false,
         }
     }

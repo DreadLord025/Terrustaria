@@ -95,6 +95,9 @@ pub(crate) fn update_liquids(app: &mut App, dt: f32) {
         }
         app.liquids = liquids;
         app.world = world;
+        // Publish the fresh `Tile.checkingLiquid` bits (`LiquidSystem::checking`)
+        // for `WorldGen.PlaceTile`'s flower gate (`WorldGen.cs:60051`).
+        app.world.checking_liquid = app.liquids.checking_snapshot();
         *app.rngs.stream(key) = stream;
         // The retirement-tail herb/lily-pad/liquid-death kills
         // (`Liquid.cs:1591-1609`; `CheckAlch`/`CheckLilyPad`) and the

@@ -40,15 +40,18 @@
 //! `Main.rand` — every counter is deterministic (`ai[3]` ticks, the
 //! hp-free state gates). The one `HitEffect()` call on the head-gone
 //! despawn (`:28166`) reaches the type-128..131 gore arm
-//! (`:90678-90720`) whose four `Main.rand.Next(61, 64)` draws
-//! (`:90700/:90705/:90710/:90715`) are COSMETIC gore picks;
-//! the port has no NPC `HitEffect` port (the dust/gore skip precedent,
-//! S1-D-3e/f/g), so the despawn is the `hp = 0` convention plus the
-//! `moon_despawn_kill` bypass flag (the C#'s `active = false` skips
-//! `checkDead`, so the death pass plays no cue/pitch draw/loot) and
-//! the port takes no RNG parameter at all. The witness test
+//! (`:90678-90720`); it IS ported (`npc_hit_effect_d.rs`,
+//! `skeletron_prime_limb_death`, dispatched for 128..=131) and runs in
+//! the `world_sim/npcs.rs` death pre-pass (`death_hit_effect_dispatch`),
+//! so its RNG stream (the 10x/5x mech smoke dust + four
+//! `Main.rand.Next(61, 64)` gore picks) is paid there, NOT skipped and
+//! NOT by `style33_step`. The despawn itself is the `hp = 0` convention
+//! plus the `moon_despawn_kill` bypass flag (the C#'s `active = false`
+//! skips `checkDead`, so the death pass plays no cue/pitch draw/loot),
+//! and the step takes no RNG parameter at all. The witness test
 //! `the_arm_is_deterministic_without_an_rng` pins two identical inputs
-//! to identical state.
+//! to identical state (it does not cover the despawn path / death
+//! pre-pass).
 //!
 //! Faithfulness notes vs the v1 `update_prime_limb` tether stand-in (the
 //! W4-d26 fold replaced the saw's share with this arm):
@@ -80,8 +83,9 @@
 //!   step returns early on the `hp = 0` death convention plus
 //!   `moon_despawn_kill` — the bypass flag makes the death pass skip
 //!   sound/loot/bestiary/kill credit, exactly the C#'s `active = false`
-//!   (which never reaches `checkDead`), while the HitEffect gore stays a
-//!   documented cosmetic skip.
+//!   (which never reaches `checkDead`), while the HitEffect gore is paid
+//!   by the death pre-pass (`death_hit_effect_dispatch`, where the
+//!   128..=131 arm is ported as `skeletron_prime_limb_death`).
 //!   The early return is observationally identical to the C# falling
 //!   through: `ai[2]` is 10 (SP) or ≥ 60 (server), so NO state branch
 //!   matches (`0/1/2/3/4/5/99` are all the C# tests) and nothing else
@@ -94,7 +98,7 @@
 //!   and `faceTarget = true` (the default).
 
 use crate::npc::Npc;
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{NO_TARGET, TargetCandidate, target_closest};
 use tr_core::World;
 
 /// `(float)Math.Sqrt(x*x + y*y)` — the C#'s `Math.Sqrt(double)` on the
@@ -174,9 +178,10 @@ pub fn style33_step(npc: &mut Npc, world: &World, ctx: &Style33Context, players:
     // `:28160-28169` — the head-gone despawn. `life = -1; HitEffect();
     // active = false` → the port's hp-0 convention plus the
     // `moon_despawn_kill` bypass flag (the C#'s `active = false` skips
-    // `checkDead`, so no death cue/pitch draw/loot/credit runs); the
-    // HitEffect gore (the four Next(61,64) picks,
-    // `:90700/:90705/:90710/:90715`) is the cosmetic skip.
+    // `checkDead`, so no death cue/pitch draw/loot/credit runs). The
+    // HitEffect 128..131 gore is ported (`npc_hit_effect_d.rs`,
+    // `skeletron_prime_limb_death`) and paid by the death pre-pass
+    // (`world_sim/npcs.rs::death_hit_effect_dispatch`), not here.
     if !ctx.head_active || ctx.head_ai_style != 32 {
         npc.ai[2] += 10.0;
         if npc.ai[2] > 50.0 || ctx.net_mode != 2 {
@@ -241,7 +246,7 @@ pub fn style33_step(npc: &mut Npc, world: &World, ctx: &Style33Context, players:
         if ctx.head_ai1 != 0.0 {
             // `:28227-28288` — the head attacks: chase the player.
             target_closest(npc, world, players, true, 33, ctx.ticker);
-            let p = &players[npc.target as usize];
+            let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
             if p.dead {
                 // `:28230-28237` — a dead target: sink at 0.1 to 16.
                 npc.vy += 0.1;
@@ -370,7 +375,7 @@ pub fn style33_step(npc: &mut Npc, world: &World, ctx: &Style33Context, players:
         if npc.y < ctx.head_y - 200.0 {
             target_closest(npc, world, players, true, 33, ctx.ticker);
             npc.ai[2] = 2.0;
-            let p = &players[npc.target as usize];
+            let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
             let (cw, ch) = npc.size();
             let vector52 = (npc.x + cw * 0.5, npc.y + ch * 0.5);
             let num502 = p.x + (p.width / 2) as f32 - vector52.0;
@@ -383,7 +388,7 @@ pub fn style33_step(npc: &mut Npc, world: &World, ctx: &Style33Context, players:
     } else if npc.ai[2] == 2.0 {
         // `:28380-28386` — the dash ends once below the player's TOP
         // edge or on any upward velocity.
-        let p = &players[npc.target as usize];
+        let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
         if npc.y > p.y || npc.vy < 0.0 {
             npc.ai[2] = 3.0;
         }
@@ -392,7 +397,7 @@ pub fn style33_step(npc: &mut Npc, world: &World, ctx: &Style33Context, players:
         // (no dead-target branch here), the 600-tick reset, the dock
         // rotation at the end.
         target_closest(npc, world, players, true, 33, ctx.ticker);
-        let p = &players[npc.target as usize];
+        let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
         let (cw, ch) = npc.size();
         let vector53 = (npc.x + cw * 0.5, npc.y + ch * 0.5);
         let mut num505 = p.x + (p.width / 2) as f32 - vector53.0;
@@ -442,7 +447,7 @@ pub fn style33_step(npc: &mut Npc, world: &World, ctx: &Style33Context, players:
         // the player's centre, or moving left past it → state 0. (No
         // write inside this arm ever sets 5 — a sibling limb's dash
         // hand-off does; kept verbatim.)
-        let p = &players[npc.target as usize];
+        let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
         let p_cx = p.x + (p.width / 2) as f32;
         if (npc.vx > 0.0 && npc.x + half_w > p_cx) || (npc.vx < 0.0 && npc.x + half_w < p_cx) {
             npc.ai[2] = 0.0;
@@ -881,7 +886,10 @@ mod tests {
     /// RNG by construction: the C# arm (`NPC.cs:28142-28446`) contains
     /// no `Main.rand.Next` — the port takes no RNG parameter, so two
     /// identical inputs must produce identical state. This is the
-    /// witness that the arm cannot perturb any RNG stream.
+    /// witness that the arm cannot perturb any RNG stream. (The HitEffect
+    /// 128..131 gore IS ported in `npc_hit_effect_d.rs` and its RNG rides
+    /// the death pre-pass, not this step; this test does not cover the
+    /// despawn path.)
     #[test]
     fn the_arm_is_deterministic_without_an_rng() {
         let w = air();
@@ -906,5 +914,41 @@ mod tests {
         assert_eq!(a.net_update, b.net_update);
         assert_eq!(a.wants_hostile_shot, b.wants_hostile_shot);
         assert!(a.wants_hostile_shot.is_empty(), "the saw fires nothing");
+    }
+
+    /// `Main.player[target]` is the fixed 256-slot array: an absent port
+    /// slot reads the inactive dummy (`NO_TARGET`, position `(0, 0)`,
+    /// 20×42 box), never a slice panic (`NPC.cs:28230`, `:28382`, `:28442`).
+    #[test]
+    fn the_target_read_falls_back_to_the_inactive_dummy_slot() {
+        let w = air();
+        let c = ctx();
+        let p = [cand(1500.0, 1500.0)];
+        // (a) state 2 with sentinel target 255 on a 1-slot slice: the
+        // absent slot is the dummy (y 0), so the dash ends (1400 > 0).
+        let mut n = saw(1814.0, 1400.0);
+        n.ai[2] = 2.0;
+        n.target = 255;
+        n.vy = 5.0;
+        style33_step(&mut n, &w, &c, &p);
+        assert_eq!(n.ai[2], 3.0, "the absent slot reads NO_TARGET (y 0)");
+        // (b) state 5 with stale target 1 on a 1-slot slice: the dummy's
+        // centre x is 10, so moving right at centre 1510 crosses it.
+        let mut n2 = saw(1485.0, 1204.0);
+        n2.ai[2] = 5.0;
+        n2.target = 1;
+        n2.vx = 3.0;
+        style33_step(&mut n2, &w, &c, &p);
+        assert_eq!(n2.ai[2], 0.0, "the absent slot reads NO_TARGET (cx 10)");
+        // (c) state 0/3 attack chase with an empty slice: TargetClosest
+        // clamps the sentinel 255 → 0 and the aim reads the missing slot
+        // as the dummy at (0, 0) — up-left of the saw at (1840, 1230).
+        let mut c3 = ctx();
+        c3.head_ai1 = 1.0;
+        let mut n3 = saw(1814.0, 1204.0);
+        n3.target = 255;
+        style33_step(&mut n3, &w, &c3, &[]);
+        assert_eq!(n3.target, 0, "the sentinel clamps to slot 0");
+        assert!(n3.vx < 0.0 && n3.vy < 0.0, "aim at the dummy (0, 0)");
     }
 }

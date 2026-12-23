@@ -5574,7 +5574,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             // at `>= 6`. The 272 (`>= 10`, `:52187`) and 1000 (`>= 3`,
             // `:52202`) rows are unported kinds. The gate runs at the use
             // start, ahead of the mana pay (`ItemCheck_TryStartUse`
-            // `:52023-52026`).
+            // `Player.cs:52681-52700`).
             if let Some(shoot) = registry::projectile(held.kind) {
                 // W4-a6 — `ItemCheck_CheckCanUse_Inner`'s drone refusals
                 // (`Player.cs:52067-52074`): the Jim's Drone 5451 / Remote
@@ -5830,14 +5830,14 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
                 // coordinate (`dir_after`, no ChangeDir) and the shared swing
                 // tail below arms swing/attack_cd/item_time/sound.
                 // S1-P-i25 — `Player.ItemCheck_ApplyPetBuffs`' summon-staff
-                // grant (`Player.cs:42766` → `:53190-53281`): the use-start
+                // grant (`Player.cs:43176` → `:53755-53945`): the use-start
                 // `AddBuff(sItem.buffType, 3600)` is the minion-buff
                 // PERSISTENCE mechanism — the keep-alive arm's 18000 refresh
                 // pins this 3600-tick buff while the minion lives. The port
-                // previously granted only the `:42880` `item.buffTime` (0 for
+                // previously granted only the `:43286-43291` `item.buffTime` (0 for
                 // the staves — a ghost the sweep drops), so the buff never
                 // persisted and AI_062's flag read let the minion despawn.
-                // The `MinionTargetingFeature` alt-use gate (`:42764`) folds
+                // The `MinionTargetingFeature` alt-use gate (`:43174`) folds
                 // out: the port's right-click aim is its own seam above and
                 // never reaches this left-button shoot path.
                 if crate::projectile::MINION_STAFF_PET_BUFF_ITEMS.contains(&held.kind)
@@ -5852,10 +5852,10 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
                 // the six aiStyle-124 pet items (4798/4804/4811/4812/
                 // 4814/5089), the 3577 tentacle and the classic pets all
                 // carry `buffTime = 0`, so without this 3600 grant the
-                // `:42880` ghost below is swept and the keep-alive arm
+                // `:43286-43291` ghost below is swept and the keep-alive arm
                 // never pins — the pet despawns. The C# order composes:
-                // ApplyPetBuffs (`:42766`) runs BEFORE StartActualUse's
-                // `item.buffTime` grant (`:42880`), whose 0-time
+                // ApplyPetBuffs (`:43176`) runs BEFORE StartActualUse's
+                // `item.buffTime` grant (`:43286-43291`), whose 0-time
                 // `AddBuff_TryUpdatingExistingBuffTime` keeps the 3600
                 // (`buff_time < time` is false). The table excludes 603
                 // (the `TR_CE`-gated arm above, `:53757-53760`) and 425
@@ -5869,9 +5869,9 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
                 }
                 // M4-PROJ-8 Phase 6 — the summon use-path, in the C#'s order:
                 // `Player.FreeUpPetsAndMinions` frees the budget at the use
-                // tick (`Player.cs:42780`) BEFORE the spawn, and the
+                // tick (`Player.cs:43190`) BEFORE the spawn, and the
                 // `item.buffType > 0` grant rides the same use
-                // (`Player.cs:42879-42884`, the 90/27 exclusions).
+                // (`Player.cs:43286-43292`, the 90/27 exclusions).
                 if def.buff_type > 0 && def.buff_type != 90 && def.buff_type != 27 {
                     app.player.as_mut().unwrap().buffs.add_buff(def.buff_type, def.buff_time);
                 }
@@ -6509,7 +6509,7 @@ fn fishing_use(app: &mut App, held: ItemSlot, world_pos: Vec2, press_edge: bool)
 /// `Item.cs:3252-3268`) fires its whole volley inside one swing, not one shot per
 /// swing (the i01 census item). The mana pay, the buff grant and
 /// `FreeUpPetsAndMinions` ride the USE START (`ItemCheck_TryStartUse` /
-/// `:42760-42780`), not the shot — they stay in the start block. Returns whether
+/// `:43170-43190`), not the shot — they stay in the start block. Returns whether
 /// the aim was non-zero (the port's `dir != ZERO` gate) so the caller keeps the
 /// swing tail gated the same way. `p` is re-borrowed here (read-only) rather than
 /// passed in: the chain touches only `app` fields disjoint from `app.player`
@@ -6638,9 +6638,9 @@ fn fire_non_ammo_shot(
     let fx_spd = fx_spd * seed_mult;
     // S1-P-i25 — `Player.cs:47646` — `KnockBack = GetWeaponKnockback(sItem,
     // KnockBack)` runs ONCE here, after the ammo fuse / gunProj reset and
-    // BEFORE every spawn arm: the summon `minionKB` add (`:53348-53351`), the
-    // melee glove's ×2 (`:53352`), the Titan buff's ×1.5 (`:53356`) and the
-    // shroomite-stealth ranged scale (`:53360`). Every arm below reads the
+    // BEFORE every spawn arm: the summon `minionKB` add (`:54012-54015`), the
+    // melee glove's ×2 (`:54016-54019`), the Titan buff's ×1.5 (`:54020-54023`) and the
+    // shroomite-stealth ranged scale (`:54024-54027`). Every arm below reads the
     // folded value — the gem arm's RepeatsGem `+1` (`:49303`) rides it, and
     // the whip (`summon = true`, `Item.cs`'s DefaultToWhip items) takes the
     // `minionKB` add too.
@@ -7323,7 +7323,7 @@ fn fire_non_ammo_shot(
     // `damage`, not the class-multiplied `Damage` — the pool's
     // `summon_tick_block` applies `minionDamage` at `:16707`), and
     // the knockback takes `GetWeaponKnockback`'s `minionKB` bonus
-    // (`:47646`/`:53348-53351`). The `ai0/ai1` seeds ride
+    // (`:47646`/`:54012-54015`). The `ai0/ai1` seeds ride
     // `SpawnMinionOnCursor`'s item switch (`:50192-50208`).
     // Gate-merge (i25 round 2): the Clay Pot (6161) has NO
     // `SpawnMinionOnCursor` arm in the C# — it rides the generic tail
@@ -7713,9 +7713,19 @@ fn fire_non_ammo_shot(
         if to_mouse.length() < 100.0 {
             // The disjoint-parts resolver — the seam's `p` read borrow is
             // parked for the call (the parts take only what they need).
-            let (px, py, ph, trx, try_, equipped) = {
+            let (px, py, ph, trx, try_, equipped, armor_usable) = {
                 let pl = app.player.as_ref().unwrap();
-                (pl.x, pl.y, pl.height, pl.tile_range_x(), pl.tile_range_y(), pl.equipped)
+                let armor_usable: [bool; 20] =
+                    std::array::from_fn(|i| pl.is_item_slot_unlocked_and_usable(i));
+                (
+                    pl.x,
+                    pl.y,
+                    pl.height,
+                    pl.tile_range_x(),
+                    pl.tile_range_y(),
+                    pl.equipped,
+                    armor_usable,
+                )
             };
             placed = crate::projectile_ai_golf::try_place_golf_ball_near_tee_parts(
                 &mut app.projectiles,
@@ -7729,6 +7739,7 @@ fn fire_non_ammo_shot(
                 app.selected,
                 &app.inventory,
                 &equipped,
+                &armor_usable,
                 app.local_id as u8,
             );
         }
@@ -8421,7 +8432,7 @@ fn fire_non_ammo_shot(
         // `2 + Next(3)` needles, each spread by `Next(-35, 36)
         // * 0.025 * index` per axis then renormalized to
         // `shootSpeed`, spawned `1.75 * (count - index)` px
-        // ahead along the BASE aim, `ai0 = Next(0, 10 *
+        // ahead along the SCALED aim (`shot`), `ai0 = Next(0, 10 *
         // (index + 1))`. Draw order per needle: spread X,
         // spread Y, then the ai0 roll (the NewProjectile
         // argument evaluates after the speed).
@@ -9240,7 +9251,7 @@ fn fire_non_ammo_shot(
             app.attack_cd = 0.0;
         }
     }
-    // `Player.cs:48210`/`:49092` — the sentry spawns run the turret
+    // `Player.cs:48772`/`:49694` — the sentry spawns run the turret
     // sweep right after (the base cap of 1 would otherwise
     // accumulate unbounded sentries; the budget-change sweep
     // in the player tick only catches cap drops). The cap was
@@ -19934,8 +19945,18 @@ fn resolve_melee_strike(
                 // `SoundID.Item175` / `Item178` at nPC.Center).
                 if matches!(held.kind, 3258 | 5382) {
                     let (scx, scy) = app.npcs[idx].center();
-                    let cue = if held.kind == 3258 { "Item175" } else { "Item178" };
-                    app.audio.play_at(cue, scx, scy, 1.0);
+                    // AUDIT-4 c3891: `SoundID.Item175`/`Item178` are
+                    // LegacySoundStyle(2, 175/178) style plays — the case-2
+                    // façade (GetRandomPitch NextFloat, gate, `Next(-6, 7)` on
+                    // the `UpdatePlayers` stream as the strike runs inside
+                    // `Player.ItemCheck`).
+                    let style = if held.kind == 3258 { 175 } else { 178 };
+                    app.audio.play_npc_item_cue(
+                        style,
+                        scx,
+                        scy,
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    );
                 }
                 if cane_gate {
                     let dir = app.player.as_ref().map_or(1, |p| p.facing);
@@ -19987,10 +20008,17 @@ fn resolve_melee_strike(
                 }
                 // `Player.cs:44823-44829` — the Flymeal (5129) requests the
                 // FlyMeal orchestra (`ParticleOrchestrator.cs:2914-2917`:
-                // sound-only, `SoundID.Item16` at nPC.Center).
+                // sound-only, `SoundID.Item16` at nPC.Center — LegacySoundStyle
+                // (2, 16): the case-2 façade on the `UpdatePlayers` stream,
+                // AUDIT-4 c3891).
                 if held.kind == 5129 {
                     let (fcx, fcy) = app.npcs[idx].center();
-                    app.audio.play_at("Item16", fcx, fcy, 1.0);
+                    app.audio.play_npc_item_cue(
+                        16,
+                        fcx,
+                        fcy,
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    );
                 }
                 // `Player.cs:44835-44841` — the Bone Sword (1166) / Bone
                 // Pickaxe (1320) arm: the 4 `UpdatePlayers` draws
@@ -32521,7 +32549,7 @@ mod tests {
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.mana, 20 - 9, "the plain pay at manaCost 1");
         assert!(!p.slow_magic_use, "enough mana — no slow cast");
-        // The i12 num bump (`:4466-4469` + `:4494`): the Ruby Staff is an
+        // The i12 num bump (`:4454-4457` + `:4483`): the Ruby Staff is an
         // autoReuse style-5 shooter with useTime == useAnimation and
         // reuseDelay 0, so the else branch swings useAnimation + 1 = 29
         // (the gate's pre-i12 28 missed the bump — the resync re-pin).
@@ -32534,7 +32562,8 @@ mod tests {
 
     #[test]
     fn s1_p_i19_the_animation_ticks_re_arm_the_regen_delay() {
-        // `Player.cs:42808-42813`: EVERY animation tick of a mana item
+        // `Player.cs:43218-43223` + `ItemCheck_ApplyManaRegenDelay`
+        // (`:51290-51296`): EVERY animation tick of a mana item
         // re-arms the delay (`ItemCheck_ApplyManaRegenDelay`), not once per
         // cast — the regen engine's decrement never wins mid-swing.
         let mut app = staff_app(743, "Ruby Staff");
@@ -32582,7 +32611,7 @@ mod tests {
 
     #[test]
     fn s1_p_i19_the_mana_cost_modifiers_scale_the_pay() {
-        // `CheckMana` pays `(int)(item.mana × manaCost)` (`:52579`): the
+        // `CheckMana` pays `(int)(item.mana × manaCost)` (`:53240`): the
         // Nature's Gift's −0.06 (`:15110-15113`) turns the Ruby Staff's 9
         // into (int)(9 × 0.94) = 8. The fold runs on the player directly
         // (the equip grant pass), keeping the pay deterministic.
@@ -32604,7 +32633,7 @@ mod tests {
 
     #[test]
     fn s1_p_i19_the_mana_potion_grants_sickness_and_restores() {
-        // `ApplyLifeAndOrMana` (`Player.cs:51888-51952`): the drink restores
+        // `ApplyLifeAndOrMana` (`Player.cs:52545-52612`): the drink restores
         // `healMana` capped at the max and grants Mana Sickness (94) for
         // 300 ticks — the ONLY grant site; weapons never grant it.
         let mut app = staff_app(110, "Lesser Mana Potion"); // healMana 50
@@ -32613,7 +32642,7 @@ mod tests {
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.mana, 20, "50 restored, capped at the 20 max");
         let idx = p.buffs.find_buff_index(94).expect("Mana Sickness granted");
-        assert_eq!(p.buffs.buff_time[idx], 300, "manaSickTime (:57101)");
+        assert_eq!(p.buffs.buff_time[idx], 300, "manaSickTime (Player.cs:958)");
         assert_eq!(app.inventory[app.selected].count, 0, "the potion consumed");
         // A weapon cast grants NO sickness (`CheckMana` has no buff grant).
         let mut app = staff_app(743, "Ruby Staff");
@@ -32626,7 +32655,7 @@ mod tests {
 
     #[test]
     fn s1_p_i19_the_sickness_cuts_magic_damage_by_the_decaying_fraction() {
-        // `UpdateBuffs`' 94 arm (`Player.cs:10318-10326`): reduction =
+        // `UpdateBuffs`' 94 arm (`Player.cs:10393-10402`): reduction =
         // 0.25 × buffTime/300 read AFTER the tick-head decrement
         // (`update_buffs_tick` runs first, `:24535`); the recalc multiplies
         // magicDamage by 1 − reduction (`:25900-25902`).
@@ -32692,7 +32721,7 @@ mod tests {
     }
 
     /// The mana-flower auto-drink through the WEAPON pay path
-    /// (`ItemCheck_ActuallyPayMana` → `CheckMana` `:52650` → `:52588-52609`):
+    /// (`ItemCheck_ActuallyPayMana` → `CheckMana` `:53237-53278` → `:53249-53262`):
     /// a short bar with the flower armed drinks the first healMana potion
     /// and re-pays. The Ruby Staff's 9-mana cost: 0 mana → drink 50 (capped
     /// 20) → pay 9 → 11, the bolt fires, Mana Sickness 94 granted.
@@ -32765,7 +32794,7 @@ mod tests {
 
     // ---- S1-P-i12: the useTime/useAnimation countdown machinery ------------
 
-    /// `SetItemAnimation(baseFrames, multiplier)` (`Player.cs:4453-4461`):
+    /// `SetItemAnimation(baseFrames, multiplier)` (`Player.cs:4441-4449`):
     /// `(int)(baseFrames * multiplier)` truncates toward zero (NOT banker's
     /// rounding) and floors at 1 when `baseFrames > 0`. Mirror clone,
     /// written not run.
@@ -32809,7 +32838,7 @@ mod tests {
         assert_eq!(ticks_of(apply_item_animation_secs(&app, slot(2))), 12);
         // The Cobalt Repeater (435): a style-5 autoReuse shooter with
         // useTime == useAnimation 23, reuseDelay 0, shoot > 0 → the `num`
-        // bump makes it 24 (`:4466-4469` + `:4494`).
+        // bump makes it 24 (`:4454-4457` + `:4483`).
         assert_eq!(ticks_of(apply_item_animation_secs(&app, slot(435))), 24);
         // The gunProj four take the same +1 on their id-keyed animation:
         // the Vortex Beater (3475) is 20 → 21.
@@ -32817,7 +32846,7 @@ mod tests {
         assert_eq!(vb.use_animation + 1, 21);
     }
 
-    /// `ApplyReuseDelay` (`Player.cs:42668-42671` → `:52835-52840`): the
+    /// `ApplyReuseDelay` (`Player.cs:53498-53503`): the
     /// animation-zero tick with a pending lock converts it into a silent
     /// `itemAnimation = itemTime = reuseDelay` hold — the lock itself clears
     /// and `itemAnimationMax` stays 0 (the C# writes only `itemAnimation`).
@@ -32860,8 +32889,8 @@ mod tests {
         assert_eq!(app.reuse_delay, 0.0, "no second conversion");
     }
 
-    /// W4-g55 — `pendingItemReuse`'s lifecycle (`Player.cs:42597` clear,
-    /// `:42819-42822` arm, `:42824-42828` air-out clear): a held non-autoReuse
+    /// W4-g55 — `pendingItemReuse`'s lifecycle (`Player.cs:43002` clear,
+    /// `:43229-43232` arm, `:43234-43238` air-out clear): a held non-autoReuse
     /// swing's animation-zero tick arms the latch (the glove/setting force
     /// supplies `releaseUseItem`); the next tick's head clears it. An idle
     /// tick never arms it. WRITTEN NOT RUN (code-only mode).
@@ -32889,7 +32918,7 @@ mod tests {
         update_editing(&mut app, ONE_TICK_SECS, screen);
         assert_eq!(ticks_of(app.swing), 0, "the animation ended");
         assert!(app.pending_item_reuse, "the animation-zero tick armed the latch");
-        // The next tick's head clears it (`:42597`); the swing is idle so the
+        // The next tick's head clears it (`:43002`); the swing is idle so the
         // arm does not re-fire.
         update_editing(&mut app, ONE_TICK_SECS, screen);
         assert!(!app.pending_item_reuse, "the next tick's head cleared the latch");
@@ -32900,11 +32929,11 @@ mod tests {
         assert!(!app.pending_item_reuse, "an idle tick never arms the latch");
     }
 
-    /// `ItemCheck_ApplyManaRegenDelay` (`Player.cs:42810-42813` →
-    /// `:50587-50593`): EVERY animation tick of a mana-paying item re-applies
+    /// `ItemCheck_ApplyManaRegenDelay` (`Player.cs:51290-51296`, called at
+    /// `:43222`): EVERY animation tick of a mana-paying item re-applies
     /// the regen delay from the CURRENT mana, so it stays pinned until the
     /// swing ends — not applied once at pay. The spaceGun four skip it
-    /// (`:50589`). The head block reads the HELD kind's `mana` and the
+    /// (`:51292`). The head block reads the HELD kind's `mana` and the
     /// running `swing`, so the witness drives it with a mana item held but
     /// the button released and a long `attack_cd` (no re-fire arm runs).
     /// Mirror clone, written not run.
@@ -32925,7 +32954,7 @@ mod tests {
         p.regen.mana_regen_delay = 0.0;
         let screen = app.screen_size().into();
         update_editing(&mut app, ONE_TICK_SECS, screen);
-        // `ApplyManaRegenerationDelay` (`:19398`): (1 - 10/20)*60*4 + 45 = 165,
+        // `ApplyManaRegenerationDelay` (`:19504`): (1 - 10/20)*60*4 + 45 = 165,
         // ×0.7 = 115.5 → 115 — THEN the shipped ManaV2 cap (`:19511-19524`,
         // the V2 fix round): >4 clamps to 4, and mana > 0 pins 4. The head
         // re-applied it on this anim tick (the i19 cap-4 re-pin — the
@@ -32938,7 +32967,7 @@ mod tests {
         update_editing(&mut app, ONE_TICK_SECS, screen);
         let delay = app.player.as_ref().unwrap().regen.mana_regen_delay;
         assert_eq!(delay, 4.0, "the next anim tick re-applied it again");
-        // The spaceGun four skip the delay (`:50589`): with the Meteor set's
+        // The spaceGun four skip the delay (`:51292`): with the Meteor set's
         // flag on, the Space Gun's swing never re-applies.
         let mut sg = staff_app(127, "Space Gun");
         sg.mine_down = false;
@@ -33357,7 +33386,7 @@ mod tests {
         }
         assert!(
             app.player.as_ref().unwrap().channel,
-            "the channel latches (`StartChanneling`, `:52958`)"
+            "the channel latches (`StartChanneling`, `:53622`)"
         );
     }
 
@@ -33740,7 +33769,7 @@ mod tests {
         assert_eq!(a_stream, b_stream, "the stream is seed-stable");
     }
 
-    /// W4-d6 residual — the Water Gun (item 2272, `Item.cs:22876-22889`:
+    /// W4-d6 residual — the Water Gun (item 2272, `Item.cs:19205-19216`:
     /// useStyle 5, useTime/useAnimation 20, damage 0, shoot 358, shootSpeed
     /// 11, autoReuse, UseSound Item181) fires through the generic tail, and
     /// `NewProjectile`'s local-owner switch rolls the accumulator step
@@ -33766,7 +33795,7 @@ mod tests {
             "shootSpeed 11 (|v|={})",
             blobs[0].vel.length()
         );
-        assert_eq!(blobs[0].damage, 0, "the :22882 damage 0");
+        assert_eq!(blobs[0].damage, 0, "the :19209 damage 0");
         // The roll: one Next(10, 31) draw, ai[1] = draw * 0.1 in [1.0, 3.0].
         let mut probe = tr_core::UnifiedRandom::new(seed as i32);
         let draw = probe.next_range(10, 31);
@@ -33779,7 +33808,7 @@ mod tests {
         );
     }
 
-    /// W4-d6 residual — the Slime Gun (item 2610, `Item.cs:25504-25517`:
+    /// W4-d6 residual — the Slime Gun (item 2610, `Item.cs:21449-21460`:
     /// useTime/useAnimation 12, damage 0, shoot 406, shootSpeed 8) rolls
     /// `ai[1] = Next(10, 21) * 0.1f` (`Projectile.cs:10982-10984`).
     /// WRITTEN NOT RUN (code-only).
@@ -33808,7 +33837,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), draws_after(seed, 1));
     }
 
-    /// W4-d6 residual — the Shimmer Gun (item 5495, `Item.cs:43313-43325`:
+    /// W4-d6 residual — the Shimmer Gun (item 5495, `Item.cs:36645-36655`:
     /// useTime/useAnimation 20, damage 0, shoot 1042, shootSpeed 10) has a
     /// per-item use arm passing `ai0: 0f, ai1: 1f` (`Player.cs:49727-49731`);
     /// 1042 has NO NewProjectile spawn-roll case, so the payload lands
@@ -33845,7 +33874,7 @@ mod tests {
         );
     }
 
-    /// W4-d6 residual 5 — the Vampire Knives (item 1569, `Item.cs:15773`:
+    /// W4-d6 residual 5 — the Vampire Knives (item 1569, `Item.cs:15820`:
     /// melee, damage 29, shoot 304, shootSpeed 15, kb 2.75) fire the
     /// `Player.cs:48715-48749` volley: 4 base knives + one per taken
     /// `Next(2)/Next(4)/Next(8)/Next(16)` gate (the four count rolls run
@@ -37629,7 +37658,7 @@ mod use_loop_tests {
         app.mine_prev_down = false;
         // One editing tick: the use fires (the swing starts, the free-up runs
         // and the projectile spawns), and the verbatim `item.buffType > 0`
-        // grant lands (`Player.cs:42879`).
+        // grant lands (`Player.cs:43286`).
         crate::world_sim::editing::update_editing(&mut app, 1.0 / 60.0, Vec2::new(800.0, 600.0));
         assert_eq!(
             app.projectiles
@@ -37673,9 +37702,6 @@ mod use_loop_tests {
         );
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.num_minions, 1, "the slot booked");
-        // `Projectile.cs:16742-16749` keeps no `Player.slotsMinions`
-        // accumulator (a06-p027-1: the field is never written any more).
-        assert_eq!(p.slots_minions, 0.0);
     }
 
     /// W4-d14 doc-sweep item 3 — the Monk Staff T1 (3835) fires through the
@@ -37683,7 +37709,7 @@ mod use_loop_tests {
     /// `shootSpeed = 24`, `damage = 50`, `knockBack = 7`, `channel = true`
     /// and NO mana cost (`ItemCheck_Shoot` has no per-item arm for 3835 —
     /// it falls through to the generic spawn, `Player.cs:50047`). The
-    /// `StartChanneling` latch (`Player.cs:52958-52968`) arms the hold with
+    /// `StartChanneling` latch (`Player.cs:53622-53632`) arms the hold with
     /// the 697 cancel-key seed. The T2/T3 per-item arms ARE special-cased
     /// in the C# and remain d15-adjacent gaps (recorded, not ported here):
     /// `:49322-49327` (3836 seeds `ai0 = NextFloat() * speed * 0.75 *
@@ -37722,7 +37748,7 @@ mod use_loop_tests {
     /// (`ItemCheck_UseShimmerPermanentItems`, `Player.cs:45859-45864`, the
     /// FIRST arm of the cluster): ONE press unlocks `usedAegisCrystal`
     /// permanently, pays one from the stack and re-arms the 45-tick
-    /// cadence (`ApplyItemTime` `:45389`, `Item.cs:42337-42346`). A second
+    /// cadence (`ApplyItemTime` `:45861`, `Item.cs:42337-42346`). A second
     /// crystal is REFUSED — the `!usedAegisCrystal` gate (`:45859`) leaves
     /// the stack intact, once ever. The consumer is the `regen.rs`
     /// `aegis_crystal` slot (+0.2 lifeRegenTime, `:19113-19116`).
@@ -37736,13 +37762,13 @@ mod use_loop_tests {
         crate::world_sim::editing::update_editing(&mut app, 1.0 / 60.0, Vec2::new(800.0, 600.0));
         assert!(
             app.player.as_ref().unwrap().used_aegis_crystal,
-            "the unlock latched (`:45390`)"
+            "the unlock latched (`:45862`)"
         );
         assert_eq!(app.inventory[app.selected].count, 1, "one paid (`:43317`)");
         assert_eq!(
             app.item_time,
             45.0 * super::ONE_TICK_SECS,
-            "ApplyItemTime re-armed the 45-tick cadence (`:45389`)"
+            "ApplyItemTime re-armed the 45-tick cadence (`:45861`)"
         );
         assert!(app.swing > 0.0, "the use-start swing seam armed");
         // The second crystal: the permanent gate refuses — no consume, no
@@ -37758,7 +37784,7 @@ mod use_loop_tests {
     /// (`ItemCheck_UseShimmerPermanentItems`, `Player.cs:45865-45870`):
     /// ONE press unlocks `usedAegisFruit` permanently, pays one from the
     /// stack (the generic consumable tail `:43691-43737`) and re-arms the
-    /// action cadence at the 45-tick useTime (`ApplyItemTime` `:45395`,
+    /// action cadence at the 45-tick useTime (`ApplyItemTime` `:45867`,
     /// `Item.cs:42350`). A second fruit is REFUSED — the `!usedAegisFruit`
     /// gate (`:45865`) leaves the stack intact, once ever.
     #[test]
@@ -37771,13 +37797,13 @@ mod use_loop_tests {
         crate::world_sim::editing::update_editing(&mut app, 1.0 / 60.0, Vec2::new(800.0, 600.0));
         assert!(
             app.player.as_ref().unwrap().used_aegis_fruit,
-            "the unlock latched (`:45396`)"
+            "the unlock latched (`:45868`)"
         );
         assert_eq!(app.inventory[app.selected].count, 1, "one paid (`:43317`)");
         assert_eq!(
             app.item_time,
             45.0 * super::ONE_TICK_SECS,
-            "ApplyItemTime re-armed the 45-tick cadence (`:45395`)"
+            "ApplyItemTime re-armed the 45-tick cadence (`:45867`)"
         );
         assert!(app.swing > 0.0, "the use-start swing seam armed");
         // The second fruit: the permanent gate refuses — no consume, no
@@ -37805,13 +37831,13 @@ mod use_loop_tests {
         crate::world_sim::editing::update_editing(&mut app, 1.0 / 60.0, Vec2::new(800.0, 600.0));
         assert!(
             app.player.as_ref().unwrap().used_gummy_worm,
-            "the unlock latched (`:45414`)"
+            "the unlock latched (`:45886`)"
         );
         assert_eq!(app.inventory[app.selected].count, 1, "one paid (`:43317`)");
         assert_eq!(
             app.item_time,
             45.0 * super::ONE_TICK_SECS,
-            "ApplyItemTime re-armed the 45-tick cadence (`:45413`)"
+            "ApplyItemTime re-armed the 45-tick cadence (`:45885`)"
         );
         assert!(app.swing > 0.0, "the use-start swing seam armed");
         // The second worm: the once-ever gate refuses.
@@ -37837,7 +37863,7 @@ mod use_loop_tests {
     /// (`ItemCheck_UseShimmerPermanentItems`, `Player.cs:45889-45894`):
     /// ONE press unlocks `usedAmbrosia`, pays one and re-arms the 45-tick
     /// cadence (`Item.cs:42386-42395`). A second Ambrosia is refused
-    /// (`!usedAmbrosia`, `:45417`) — the stack stays; the last one
+    /// (`!usedAmbrosia`, `:45889`) — the stack stays; the last one
     /// TurnToAirs.
     #[test]
     fn w4_g89c_the_ambrosia_unlocks_once_and_consumes_one() {
@@ -37849,13 +37875,13 @@ mod use_loop_tests {
         crate::world_sim::editing::update_editing(&mut app, 1.0 / 60.0, Vec2::new(800.0, 600.0));
         assert!(
             app.player.as_ref().unwrap().used_ambrosia,
-            "the unlock latched (`:45420`)"
+            "the unlock latched (`:45892`)"
         );
         assert_eq!(app.inventory[app.selected].count, 1, "one paid (`:43317`)");
         assert_eq!(
             app.item_time,
             45.0 * super::ONE_TICK_SECS,
-            "ApplyItemTime re-armed the 45-tick cadence (`:45419`)"
+            "ApplyItemTime re-armed the 45-tick cadence (`:45891`)"
         );
         assert!(app.swing > 0.0, "the use-start swing seam armed");
         // The second Ambrosia: the once-ever gate refuses.
@@ -37894,12 +37920,12 @@ mod use_loop_tests {
     }
 
     /// W4-g89e — the 5336 Combat Book Volume Two use arm
-    /// (`ItemCheck_UseCombatBook`, `Player.cs:45337-45348`): ONE press
-    /// latches the WORLD flag `NPC.combatBookVolumeTwoWasUsed` (`:45342`),
+    /// (`ItemCheck_UseCombatBook`, `Player.cs:45794-45822`): ONE press
+    /// latches the WORLD flag `NPC.combatBookVolumeTwoWasUsed` (`:45814`),
     /// pays one from the stack (the generic consumable tail `:43691-43737`,
     /// `Item.cs:42326-42335` consumable) and re-arms the 45-tick cadence
-    /// (`ApplyItemTime` `:45339`). A second book is REFUSED — the
-    /// `!NPC.combatBookVolumeTwoWasUsed` gate (`:45337`) keeps the stack.
+    /// (`ApplyItemTime` `:45811`). A second book is REFUSED — the
+    /// `!NPC.combatBookVolumeTwoWasUsed` gate (`:45809`) keeps the stack.
     #[test]
     fn w4_g89e_the_combat_book_vol_two_latches_the_world_flag_once() {
         let mut app = app_with_staff(5336);
@@ -37910,14 +37936,14 @@ mod use_loop_tests {
         crate::world_sim::editing::update_editing(&mut app, 1.0 / 60.0, Vec2::new(800.0, 600.0));
         assert!(
             app.world.combat_book_volume_two_was_used,
-            "the world flag latched (`:45342`)"
+            "the world flag latched (`:45814`)"
         );
         assert!(!app.world.combat_book_was_used, "vol one untouched");
         assert_eq!(app.inventory[app.selected].count, 1, "one paid (`:43317`)");
         assert_eq!(
             app.item_time,
             45.0 * super::ONE_TICK_SECS,
-            "ApplyItemTime re-armed the 45-tick cadence (`:45339`)"
+            "ApplyItemTime re-armed the 45-tick cadence (`:45811`)"
         );
         assert!(app.swing > 0.0, "the use-start swing seam armed");
         // The second book: the once-ever WORLD gate refuses.
@@ -37928,9 +37954,9 @@ mod use_loop_tests {
         assert_eq!(app.item_time, swing_before, "no cadence re-arm on refusal");
     }
 
-    /// W4-g89e — the 4382 Combat Book (vol one) arm (`Player.cs:45324-45336`):
+    /// W4-g89e — the 4382 Combat Book (vol one) arm (`Player.cs:45796-45808`):
     /// the i35 flag's MISSING use path. ONE press latches
-    /// `NPC.combatBookWasUsed` (`:45329`), pays one, re-arms 45 ticks; the
+    /// `NPC.combatBookWasUsed` (`:45801`), pays one, re-arms 45 ticks; the
     /// last book TurnToAirs. The two flags are independent — vol two stays
     /// false until its own arm runs.
     #[test]
@@ -37938,7 +37964,7 @@ mod use_loop_tests {
         let mut app = app_with_staff(4382);
         let held = app.inventory[app.selected];
         assert!(super::use_combat_book(&mut app, held));
-        assert!(app.world.combat_book_was_used, "the i35 flag latched (`:45329`)");
+        assert!(app.world.combat_book_was_used, "the i35 flag latched (`:45801`)");
         assert!(!app.world.combat_book_volume_two_was_used);
         assert_eq!(app.inventory[app.selected].count, 0);
         assert_eq!(app.inventory[app.selected].kind, 0, "TurnToAir folded");
@@ -37960,9 +37986,9 @@ mod use_loop_tests {
     }
 
     /// S1-P-i25 — the summon spawn arm books the UNSCALED item damage as
-    /// `originalDamage` (`Player.cs:49601`), not the class-multiplied shot: the
+    /// `originalDamage` (`Player.cs:50211`), not the class-multiplied shot: the
     /// pool's `summon_tick_block` applies `minionDamage` later (`:16707`). The
-    /// velocity is ZERO (`SpawnMinionOnCursor`, `:49600`) — the minion is born
+    /// velocity is ZERO (`SpawnMinionOnCursor`, `:50183`) — the minion is born
     /// at the cursor, not flying from the player.
     #[test]
     fn i25_the_minion_spawns_at_the_cursor_with_unscaled_damage() {
@@ -37981,13 +38007,13 @@ mod use_loop_tests {
         assert_eq!(p.original_damage, 12, "the UNSCALED item damage, not 12*3");
         assert_eq!(p.damage, 12, "the spawn damage is unscaled too");
         assert_eq!((p.vel.x, p.vel.y), (0.0, 0.0), "zero spawn velocity");
-        assert_eq!(p.ai[1], 1.0, "the Hornet Staff's ai1 seed (`:49587-49593`)");
+        assert_eq!(p.ai[1], 1.0, "the Hornet Staff's ai1 seed (`:50197-50203`)");
         assert!(p.minion, "the minion identification row");
         assert_eq!(p.minion_slots, 1.0, "a full slot");
     }
 
     /// S1-P-i25 — the Spider Staff cycles 390/391/392 across uses via
-    /// `nextCycledSpiderMinionType` (`Player.cs:48478-48480`), never reset.
+    /// `nextCycledSpiderMinionType` (`Player.cs:49057-49063`), never reset.
     #[test]
     fn i25_the_spider_staff_cycles_its_three_kinds() {
         let mut app = app_with_staff(2551); // Spider Staff — shoot 390
@@ -38071,7 +38097,7 @@ mod use_loop_tests {
     /// S1-P-i25 — the use-start `ItemCheck_ApplyPetBuffs` grant is 3600 ticks
     /// (`Player.cs:53755-54008`), the minion-buff PERSISTENCE mechanism: the
     /// keep-alive arm's 18000 refresh pins it while the minion lives. The
-    /// `:42880` `item.buffTime` grant is 0 for the staves (a ghost).
+    /// `:43286-43291` `item.buffTime` grant is 0 for the staves (a ghost).
     #[test]
     fn i25_the_minion_buff_grant_is_3600_and_persists() {
         let mut app = app_with_staff(2364); // Hornet Staff — buff 125
@@ -38092,7 +38118,7 @@ mod use_loop_tests {
     /// W4-d13 — the Glommer pet item (5089, `Item.cs:40791-40795`
     /// `DefaultToVanitypet(957, 328)`) use grants buff 328 at 3600 ticks
     /// (`ItemCheck_ApplyPetBuffs`' vanity-pet switch, `Player.cs:53989` →
-    /// `:54004`): the `buffTime = 0` row's `:42880` grant is a ghost, the
+    /// `:54004`): the `buffTime = 0` row's `:43286-43291` grant is a ghost, the
     /// 3600 grant is what the `UpdateBuffs` keep-alive arm
     /// (`:11181-11184` → `BuffHandle_SpawnPetIfNeededAndSetTime`) pins at
     /// 18000 while the 957 lives. NOT item 5117 — that is the Xenopopper
@@ -38122,7 +38148,7 @@ mod use_loop_tests {
     }
 
     /// W4-d13 — the 3577 Suspicious Looking Tentacle's own single-item arm
-    /// (`Player.cs:53117-53120`): the same 3600 grant for buff 190, the
+    /// (`Player.cs:53781-53784`): the same 3600 grant for buff 190, the
     /// light-pet keep-alive (`:11254-11267`) pins it and spawns the 650.
     /// The `AddBuff` light-pet eviction (`:5377-5385`) drops any other
     /// light-pet buff first — the one-light-pet rule.
@@ -38137,7 +38163,7 @@ mod use_loop_tests {
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.buffs.find_buff_index(19), None, "the light-pet eviction");
         let b = p.buffs.find_buff_index(190).expect("buff 190 granted");
-        assert_eq!(p.buffs.buff_time[b], 3600, "the :53119 3600 grant");
+        assert_eq!(p.buffs.buff_time[b], 3600, "the :53783 3600 grant");
         crate::world_sim::player::update_player(&mut app, 1.0 / 60.0);
         let p = app.player.as_ref().unwrap();
         let b = p.buffs.find_buff_index(190).expect("buff 190 kept");
@@ -38171,13 +38197,13 @@ mod use_loop_tests {
         ] {
             let def = crate::registry::get(item).expect("the item row");
             assert_eq!(def.buff_type, buff, "item {item}'s buffType");
-            assert_eq!(def.buff_time, 0, "item {item}: the :42880 grant is a ghost");
+            assert_eq!(def.buff_time, 0, "item {item}: the :43286-43291 grant is a ghost");
             assert_eq!(def.projectile, Some(pet), "item {item}'s shoot");
         }
     }
 
     /// W4-d13 retire (research/336 §3) — the classic single-item arms join
-    /// the grant: the Shadow Orb (115, `Player.cs:53101-53104`) use grants
+    /// the grant: the Shadow Orb (115, `Player.cs:53765-53768`) use grants
     /// buff 19 at 3600 and the keep-alive (`buff_effects_accessory.rs`'s
     /// 19 → 18 arm, `:11005-11018`) pins 18000 + spawns the 18 light pet.
     /// The rival-light-pet eviction drops the tentacle's 190 first.
@@ -38328,7 +38354,7 @@ mod use_loop_tests {
             .expect("the Clay Pot minion spawned");
         let p = &app.projectiles.slots()[slot];
         assert_eq!(p.damage, 15, "the SCALED spawn damage (5 * 3)");
-        assert_eq!(p.original_damage, 5, "the UNSCALED override (`:49444`)");
+        assert_eq!(p.original_damage, 5, "the UNSCALED override (`:50054`)");
         // The generic aim velocity — NOT the cursor arm's zero. The cursor sits
         // at the player centre, so the aim folds to the facing (+x).
         assert!(p.vel.length() > 0.0, "the generic aim velocity, not zero");
@@ -38395,7 +38421,7 @@ mod use_loop_tests {
     /// W4-d125 Terraprisma phase: the 5005 Empress Blade (Terraprisma) use
     /// census — the item row (`Item.cs:40278-40296`), the
     /// `MINION_STAFF_PET_BUFF_ITEMS` 3600-tick buff-322 grant
-    /// (`Player.cs:53268`), the `SpawnMinionOnCursor` arm (`:48556-48559`,
+    /// (`Player.cs:53268`), the `SpawnMinionOnCursor` arm (`:49139-49143`,
     /// the 1309/4758/4269/5005 group — ai0/ai1 0/0, no special seed), the
     /// 946 minion row (10x10, aiStyle 156, scale 0.75, a full slot), and
     /// the buff-322 keep-alive arm (`Player.cs:10912`, the `empress_blade`
@@ -38624,8 +38650,8 @@ mod use_loop_tests {
         assert_eq!(live, 1, "the cap of 1 holds after the spawn");
     }
 
-    /// W4-d9 wiring — the MagicLantern 3043 USE path (`Player.cs:53242-
-    /// 53245`'s `ItemCheck_ApplyPetBuffs` grant + the generic `:50047`
+    /// W4-d9 wiring — the MagicLantern 3043 USE path (`Player.cs:53906-
+    /// 53909`'s `ItemCheck_ApplyPetBuffs` grant + the generic `:50047`
     /// shoot tail): the use grants buff 152 at 3600 ticks and spawns the
     /// 492 light pet with zero velocity (shootSpeed 0), damage 0. The
     /// generic tail's origin in C# is `pointPosition = RotatedRelativePoint
@@ -38644,7 +38670,7 @@ mod use_loop_tests {
         app.mine_down = true;
         app.mine_prev_down = false;
         crate::world_sim::editing::update_editing(&mut app, 1.0 / 60.0, Vec2::new(800.0, 600.0));
-        // The use-start grant (`Player.cs:53242-53245`): buff 152 at 3600.
+        // The use-start grant (`Player.cs:53906-53909`): buff 152 at 3600.
         let p = app.player.as_ref().unwrap();
         let i = p.buffs.find_buff_index(152).expect("the 152 grant");
         assert_eq!(p.buffs.buff_time[i], 3600, "the ApplyPetBuffs 3600 grant");
@@ -38751,7 +38777,7 @@ mod use_loop_tests {
         crate::world_sim::editing::update_editing(&mut app, 1.0 / 60.0, Vec2::new(800.0, 600.0));
         let slot = app.projectiles.slots().iter().find(|s| s.active && s.kind == 451)
             .expect("the wave spawned");
-        assert_eq!(slot.ai[0], -1.0, "the launch-fade seed (`:49407`)");
+        assert_eq!(slot.ai[0], -1.0, "the launch-fade seed (`:50017`)");
         assert_eq!(slot.ai[1], 0.0);
         assert_eq!(slot.damage, 100, "the class-scaled melee damage");
         // The cursor sits left of the player → the aim is (-1, 0), the
@@ -38762,7 +38788,7 @@ mod use_loop_tests {
 }
 
 /// S1-P-i26 — the sentry-summon USE path's integration witnesses: the two
-/// `ItemCheck_Shoot` sentry arms (`Player.cs:48189-48212` / `:49057-49094`)
+/// `ItemCheck_Shoot` sentry arms (`Player.cs:48751-48774` / `:49057-49094`)
 /// fire through `update_editing` at the cursor/tile spot with the C# payload,
 /// and the `UpdatePlayers` stream's draw count stays 1:1 (the sentry arms
 /// make no crit draw). WRITTEN NOT RUN (code-only mode).
@@ -41321,7 +41347,7 @@ mod s1_p_i08_throw_tests {
                 5342 => p.used_ambrosia,
                 _ => unreachable!(),
             };
-            assert!(raised, "{kind}: the flag rises (`Player.cs:45390` etc.)");
+            assert!(raised, "{kind}: the flag rises (`Player.cs:45862` etc.)");
             assert_eq!(app.inventory[app.selected].count, 1, "{kind}: one consumed");
             assert!(
                 (app.item_time - 45.0 / 60.0).abs() < 1e-6,
@@ -41358,7 +41384,7 @@ mod s1_p_i08_throw_tests {
     }
 
     /// The Combat Book 4382 raises the WORLD flag (`NPC.combatBookWasUsed`,
-    /// `Player.cs:45329`), consumes one, re-arms useTime 45 and posts the
+    /// `Player.cs:45801`), consumes one, re-arms useTime 45 and posts the
     /// world text; a second book is refused by the world gate.
     #[test]
     fn w4_g90_the_combat_book_sets_the_world_flag_once() {
@@ -41367,7 +41393,7 @@ mod s1_p_i08_throw_tests {
         update_editing(&mut app, 1.0 / 60.0, DRINK_SCREEN);
         app.mine_down = true;
         update_editing(&mut app, 1.0 / 60.0, DRINK_SCREEN);
-        assert!(app.world.combat_book_was_used, "`Player.cs:45329`");
+        assert!(app.world.combat_book_was_used, "`Player.cs:45801`");
         assert_eq!(app.inventory[app.selected].count, 1);
         assert!((app.item_time - 45.0 / 60.0).abs() < 1e-6);
         // The second press: the world gate refuses, the stack intact.
@@ -41380,7 +41406,7 @@ mod s1_p_i08_throw_tests {
         assert_eq!(app.inventory[app.selected].count, 1, "once per world");
     }
 
-    /// Volume Two 5336 raises its OWN world flag (`:45342`) — book one's
+    /// Volume Two 5336 raises its OWN world flag (`:45814`) — book one's
     /// flag does not gate it (the two `if`s are independent).
     #[test]
     fn w4_g90_volume_two_has_its_own_world_flag() {
@@ -41389,7 +41415,7 @@ mod s1_p_i08_throw_tests {
         update_editing(&mut app, 1.0 / 60.0, DRINK_SCREEN);
         app.mine_down = true;
         update_editing(&mut app, 1.0 / 60.0, DRINK_SCREEN);
-        assert!(app.world.combat_book_volume_two_was_used, "`:45342`");
+        assert!(app.world.combat_book_volume_two_was_used, "`:45814`");
         assert_eq!(app.inventory[app.selected].count, 0);
         // `Player.cs:43319-43323` — the consumable decrement only arms
         // `itemTime`; the type lingers with stack 0 and `IsAir` true until

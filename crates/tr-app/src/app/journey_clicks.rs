@@ -284,7 +284,7 @@ impl App {
         let quiet = was_closed; // `CloseAll(flag)`
         let close_cue = |audio: &mut crate::audio::Audio| {
             if !quiet {
-                audio.play("Menu_Close"); // `SoundEngine.PlaySound(11)`
+                audio.play_menu("Menu_Close"); // `SoundEngine.PlaySound(11)`
             }
         };
         // `Main.mapFullscreen` (`:12-19`).
@@ -344,7 +344,7 @@ impl App {
         // closed, silent otherwise.
         self.inventory_open = true;
         if was_closed {
-            self.audio.play("Menu_Open");
+            self.audio.play_menu("Menu_Open");
         }
         self.journey_toggle_menu();
     }
@@ -392,7 +392,7 @@ impl App {
             let hovered = !self.ignoring_mouse_interface()
                 && crate::ui::in_rect(self.hud_pointer(), l.toggle);
             if hovered && !self.journey.toggle_hovered {
-                self.audio.play("Menu_Tick");
+                self.audio.play_menu("Menu_Tick");
             }
             self.journey.toggle_hovered = hovered;
         }
@@ -410,8 +410,27 @@ impl App {
         // (`UICreativeInfiniteItemsDisplay.cs:349-364`).
         {
             let rng = self.rngs.global();
-            let audio = &self.audio;
-            let mut play = |cue: &str| audio.play(cue);
+            let audio = &mut self.audio;
+            // AUDIT-4 c3891: the research thunk/complete cues are legacy cases
+            // 63/64 (`LegacySoundPlayer.cs:480-502`): the single-instance
+            // `SoundInstanceResearch[slot]` Stop+re-create pool. The `Next(1, 4)`
+            // pick was already drawn inside `tick_animation`, so play the picked
+            // slot through the case tail without a second draw.
+            let mut play = |cue: &str| match cue {
+                "Research_0" => {
+                    let _ = audio.play_research_slot(64, 0, -1.0, -1.0);
+                }
+                "Research_1" => {
+                    let _ = audio.play_research_slot(63, 1, -1.0, -1.0);
+                }
+                "Research_2" => {
+                    let _ = audio.play_research_slot(63, 2, -1.0, -1.0);
+                }
+                "Research_3" => {
+                    let _ = audio.play_research_slot(63, 3, -1.0, -1.0);
+                }
+                _ => {}
+            };
             j::tick_animation(&mut self.journey, research_page, rng, &mut play);
         }
         // `descriptionText_OnUpdate`'s forget (`:409-412`): the text lives in
@@ -457,7 +476,7 @@ impl App {
             let button = self.journey_button_at(&l, self.hud_pointer());
             if button != self.journey.hovered_button {
                 if button >= 0 {
-                    self.audio.play("Menu_Tick");
+                    self.audio.play_menu("Menu_Tick");
                 }
                 self.journey.hovered_button = button;
             }
@@ -470,7 +489,7 @@ impl App {
             let ticks = i32::from(self.journey.hovered_slider_label >= 0)
                 + i32::from(label >= 0);
             for _ in 0..ticks {
-                self.audio.play("Menu_Tick");
+                self.audio.play_menu("Menu_Tick");
             }
             self.journey.hovered_slider_label = label;
         }
@@ -480,7 +499,7 @@ impl App {
         if self.journey.category == j::CATEGORY_RESEARCH {
             let hovered = crate::ui::in_rect(self.hud_pointer(), l.confirm);
             if hovered && !self.journey.confirm_hovered {
-                self.audio.play("Menu_Tick");
+                self.audio.play_menu("Menu_Tick");
             }
             self.journey.confirm_hovered = hovered;
         } else {
@@ -502,7 +521,7 @@ impl App {
                 let ticks = i32::from(self.journey.hovered_difficulty_icon >= 0)
                     + i32::from(icon >= 0);
                 for _ in 0..ticks {
-                    self.audio.play("Menu_Tick");
+                    self.audio.play_menu("Menu_Tick");
                 }
                 self.journey.hovered_difficulty_icon = icon;
             }
@@ -570,7 +589,7 @@ impl App {
                     self.journey.scroll_hover,
                 );
                 if edge {
-                    self.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:119`)
+                    self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:119`)
                 }
                 self.journey.scroll_hover = hover;
             }
@@ -585,7 +604,7 @@ impl App {
                 // (`UICreativeItemsInfiniteFilteringOptions.cs:59,75-78`):
                 // entering a tab ticks once, leaving it is silent.
                 if filter >= 0 {
-                    self.audio.play("Menu_Tick");
+                    self.audio.play_menu("Menu_Tick");
                 }
                 self.journey.hovered_filter = filter;
             }
@@ -593,7 +612,7 @@ impl App {
             // `MouseOut` at `:64-67` plays no sound).
             let button = crate::ui::in_rect(self.hud_pointer(), j::search_button_rect(&l));
             if button && !self.journey.search_button_hovered {
-                self.audio.play("Menu_Tick");
+                self.audio.play_menu("Menu_Tick");
             }
             self.journey.search_button_hovered = button;
             // The cancel button's enter fires twice in C#:
@@ -602,8 +621,8 @@ impl App {
             // 148,166-169`); leaving is silent.
             let cancel = crate::ui::in_rect(self.hud_pointer(), j::search_cancel_rect(&l));
             if cancel && !self.journey.search_cancel_hovered {
-                self.audio.play("Menu_Tick");
-                self.audio.play("Menu_Tick");
+                self.audio.play_menu("Menu_Tick");
+                self.audio.play_menu("Menu_Tick");
             }
             self.journey.search_cancel_hovered = cancel;
         }
@@ -641,7 +660,7 @@ impl App {
                 let flag = armed || was_locked;
                 if flag {
                     if !self.journey.slider_hovered {
-                        self.audio.play("Menu_Tick");
+                        self.audio.play_menu("Menu_Tick");
                     }
                     self.journey.slider_hovered = true;
                 } else {
@@ -723,7 +742,7 @@ impl App {
                     // `if (!_soundedUsage) SoundEngine.PlaySound(12);`
                     // (`UIVerticalSlider.cs:60-63`) — once per held drag.
                     if !self.journey.slider_sounded_usage {
-                        self.audio.play("Menu_Tick");
+                        self.audio.play_menu("Menu_Tick");
                     }
                     self.journey.slider_sounded_usage = true;
                 } else {
@@ -866,7 +885,7 @@ impl App {
                     continue;
                 }
                 self.ui_left_press = false;
-                self.audio.play("Menu_Tick"); // `GroupOptionButton.LeftMouseDown` (`:255`)
+                self.audio.play_menu("Menu_Tick"); // `GroupOptionButton.LeftMouseDown` (`:255`)
                 match i {
                     5 => {
                         // StopBiomeSpread's toggle (`ASharedTogglePower.
@@ -1011,7 +1030,7 @@ impl App {
             if self.journey.sacrifice.count == 0 {
                 self.journey.sacrifice = EMPTY_SLOT;
             }
-            self.audio.play("Menu_Tick");
+            self.audio.play_menu("Menu_Tick");
             // `RefreshStackSplitCooldown` (`:1752-1762`).
             self.stack_split = if self.stack_split == 0 { 30 } else { self.stack_delay };
         }
@@ -1028,9 +1047,9 @@ impl App {
             self.ui_left_press = false;
             if !self.journey.search.trim().is_empty() {
                 self.journey.search.clear();
-                self.audio.play("Menu_Close"); // `SoundEngine.PlaySound(11)` (`:158`)
+                self.audio.play_menu("Menu_Close"); // `SoundEngine.PlaySound(11)` (`:158`)
             } else {
-                self.audio.play("Menu_Tick"); // `:162`
+                self.audio.play_menu("Menu_Tick"); // `:162`
             }
             return true;
         }
@@ -1155,7 +1174,7 @@ impl App {
                         };
                         let grant = on_created_duplication(kind);
                         let _ = self.fill_pickup_cues(grant, 0, count);
-                        self.audio.play("Menu_Tick");
+                        self.audio.play_menu("Menu_Tick");
                         return true;
                     }
                     // The busy gates (`ItemSlot.cs:894-898`): after
@@ -1224,7 +1243,7 @@ impl App {
                             };
                         }
                         self.mouse_item.count += 1;
-                        self.audio.play("Menu_Tick");
+                        self.audio.play_menu("Menu_Tick");
                         self.stack_split =
                             if self.stack_split == 0 { 30 } else { self.stack_delay };
                     }
@@ -1250,7 +1269,7 @@ impl App {
                 continue;
             }
             self.ui_left_press = false;
-            self.audio.play("Menu_Tick");
+            self.audio.play_menu("Menu_Tick");
             match i {
                 0 => {
                     let on = !self.creative_powers.toggle(PowerId::FreezeTime);
@@ -1289,7 +1308,7 @@ impl App {
             for (k, v) in [(0, 1.0f32), (1, 0.5), (2, 0.0)] {
                 if crate::ui::in_rect(self.hud_pointer(), rects[k]) {
                     self.ui_left_press = false;
-                    self.audio.play("Menu_Tick");
+                    self.audio.play_menu("Menu_Tick");
                     self.journey.time_rate_cache = v;
                     self.creative_powers
                         .set_slider_from_cache(PowerId::TimeRate, v);
@@ -1324,7 +1343,7 @@ impl App {
                 continue;
             }
             self.ui_left_press = false;
-            self.audio.play("Menu_Tick");
+            self.audio.play_menu("Menu_Tick");
             match i {
                 0 => self.journey.weather_sub = if self.journey.weather_sub == 1 { 0 } else { 1 },
                 1 => {
@@ -1372,7 +1391,7 @@ impl App {
             for (k, v) in [(0, 1.0f32), (1, 0.5), (2, 0.0)] {
                 if crate::ui::in_rect(self.hud_pointer(), rects[k]) {
                     self.ui_left_press = false;
-                    self.audio.play("Menu_Tick");
+                    self.audio.play_menu("Menu_Tick");
                     self.journey_set_weather_slider(wind, v);
                     return true;
                 }
@@ -1433,7 +1452,7 @@ impl App {
                 continue;
             }
             self.ui_left_press = false;
-            self.audio.play("Menu_Tick");
+            self.audio.play_menu("Menu_Tick");
             match i {
                 0 => {
                     let on = !self.creative_powers.god_mode();
@@ -1464,7 +1483,7 @@ impl App {
             for (k, v) in [(0, 1.0f32), (1, 0.5), (2, 0.0)] {
                 if crate::ui::in_rect(self.hud_pointer(), rects[k]) {
                     self.ui_left_press = false;
-                    self.audio.play("Menu_Tick");
+                    self.audio.play_menu("Menu_Tick");
                     self.journey.spawn_rate_cache = v;
                     self.creative_powers
                         .set(PowerId::SpawnRate, PowerState::Slider(v));
@@ -1503,7 +1522,7 @@ impl App {
         for (i, &v) in j::DIFFICULTY_ICON_CACHES.iter().enumerate() {
             if crate::ui::in_rect(self.hud_pointer(), rects[i]) {
                 self.ui_left_press = false;
-                self.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:1052`)
+                self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:1052`)
                 self.journey_set_difficulty(v);
                 return true;
             }

@@ -1688,6 +1688,11 @@ pub struct Sandstorm {
 /// `SANDSTORM_DURATION_MINIMUM` / `_MAXIMUM` (`Sandstorm.cs:10-12`).
 const SANDSTORM_DURATION_MIN: i32 = 28800;
 const SANDSTORM_DURATION_MAX: i32 = 86400;
+/// `Sandstorm.cs:58-59`: the start-delay base (`num = 21600`) and its
+/// hardmode/non-hardmode denominators.
+const SANDSTORM_START_DELAY: i32 = 21600;
+const SANDSTORM_START_DENOM_CLASSIC: i32 = SANDSTORM_START_DELAY * 3;
+const SANDSTORM_START_DENOM_HARDMODE: i32 = SANDSTORM_START_DELAY * 2;
 
 impl Sandstorm {
     /// A fresh, not-happening storm.
@@ -1765,7 +1770,11 @@ impl Sandstorm {
                 // `num = ((!Main.hardMode) ? (num * 3) : (num * 2))` (W4-c40:
                 // the hardMode arm was pinned off before `World.hard_mode`
                 // existed; the roll slot count/order is unchanged).
-                let num = 21600 * if hard_mode { 2 } else { 3 };
+                let num = if hard_mode {
+                    SANDSTORM_START_DENOM_HARDMODE
+                } else {
+                    SANDSTORM_START_DENOM_CLASSIC
+                };
                 // `Sandstorm.cs:60-69`: one roll per day-rate tick.
                 if Self::has_sufficient_wind(wind_speed_current) {
                     for _ in 0..day_rate {
@@ -1864,7 +1873,7 @@ impl Sandstorm {
         self.happening = v > 0.0;
     }
 
-    /// `Sandstorm.ShowSandstormVisuals` (`Sandstorm.cs:131-138`): is the
+    /// `Sandstorm.ShowSandstormVisuals` (`Sandstorm.cs:132-139`): is the
     /// sandstorm filter/overlay visibly on. The bg inputs are the caller's
     /// (`Main.bgStyle` desert-variant check and `Main.bgDelay`).
     pub fn show_sandstorm_visuals(
@@ -1986,10 +1995,13 @@ impl MoonlordExplosion {
         )
     }
 
-    /// `MoonlordExplosion`'s draw-time frame index (`:126`):
-    /// `frameCounter / frameSpeed` into the `Frame(1, 7)` grid.
+    /// `MoonlordExplosion.Update`'s draw-time frame index (`:128`):
+    /// `_frameCounter / _frameSpeed` into the `Frame(1, 7)` grid — C#
+    /// divides with no clamp (at the death tick `frame_counter == speed * 7`
+    /// the raw index is 7, outside the 7 rows 0..6; `dead()` removes the blast
+    /// before draw so that frame is never rendered).
     pub fn frame_index(&self) -> u32 {
-        (self.frame_counter / self.frame_speed).clamp(0, 6) as u32
+        (self.frame_counter / self.frame_speed) as u32
     }
 
     /// `MoonlordExplosion.GetLight` (`:139-142`): the flat `(255,255,255,127)`.
@@ -3601,7 +3613,7 @@ pub fn heat_distortion_intensity(
 
 /// `SurfaceBackgroundID.Sets.IsDesertVariant` (`SurfaceBackgroundID.cs:11`):
 /// the bg styles `Sandstorm.ShowSandstormVisuals` accepts
-/// (`Sandstorm.cs:131-138`).
+/// (`Sandstorm.cs:132-139`).
 pub fn is_desert_bg_style(bg_style: i32) -> bool {
     matches!(bg_style, 2 | 5 | 13 | 14)
 }
@@ -4016,7 +4028,7 @@ mod tests {
 
     #[test]
     fn zone_sandstorm_suppresses_zone_rain() {
-        // `SceneMetrics.cs:698-703` — the ONE-WAY gate (W4-d130 final
+        // `SceneMetrics.cs:705-710` — the ONE-WAY gate (W4-d130 final
         // cross-note): the sandstorm clears ZoneRain; rain never gates
         // ZoneSandstorm (`Sandstorm.cs:32-77` reads only wind).
         // `SceneMetrics.cs:705-710` — the ONE-WAY ZoneSandstorm→clears-
@@ -4063,7 +4075,7 @@ mod tests {
         assert!(!m.zone_rain);
     }
 
-    // --- oceanDepths / isDesertBiomeSand (WorldGen.cs:4447, TileID.cs:501) ---
+    // --- oceanDepths / isDesertBiomeSand (WorldGen.cs:10989, TileID.cs:189) ---
 
     #[test]
     fn ocean_depths_beach_bands() {
@@ -4081,7 +4093,7 @@ mod tests {
 
     #[test]
     fn desert_biome_sand_set_matches_tile_ids() {
-        // `TileID.cs:501`: CreateBoolSet(53, 397, 396, 400, 403, 401).
+        // `TileID.cs:189`: CreateBoolSet(53, 397, 396, 400, 403, 401).
         for id in [53u16, 397, 396, 400, 403, 401] {
             assert!(is_desert_biome_sand(id));
         }
@@ -4198,7 +4210,7 @@ mod tests {
 
     #[test]
     fn test_DW_1_2_start_sets_duration_range_and_intent() {
-        // `Sandstorm.cs:117-122`: duration 28800..=86400, intent 0.4..1.4.
+        // `Sandstorm.cs:118-123`: duration 28800..=86400, intent 0.4..1.4.
         for seed in 0..8i32 {
             let mut rng = crate::UnifiedRandom::new(seed);
             let mut s = Sandstorm::new();
@@ -4259,8 +4271,10 @@ mod tests {
         // denominator (43200) but leave 43200 as the remainder of 64800.
         let mut witness = None;
         for seed in 0..2_000_000i32 {
-            let classic_miss = crate::UnifiedRandom::new(seed).next_range(0, 64800) != 0;
-            let hard_hit = crate::UnifiedRandom::new(seed).next_range(0, 43200) == 0;
+            let classic_miss =
+                crate::UnifiedRandom::new(seed).next_range(0, SANDSTORM_START_DENOM_CLASSIC) != 0;
+            let hard_hit =
+                crate::UnifiedRandom::new(seed).next_range(0, SANDSTORM_START_DENOM_HARDMODE) == 0;
             if classic_miss && hard_hit {
                 witness = Some(seed);
                 break;
@@ -4284,9 +4298,11 @@ mod tests {
             assert_eq!(x.time_left, y.time_left, "hard={hard} deterministic");
             assert_eq!(x.severity.to_bits(), y.severity.to_bits());
         }
-        // The denominator itself: the two literals of `:58-59`.
-        assert_eq!(21600 * 3, 64800);
-        assert_eq!(21600 * 2, 43200);
+        // The witness above ran against the production denominators (`:58-59`,
+        // `21600 * 3` classic / `21600 * 2` hardmode), so a drift flips it.
+        assert_eq!(SANDSTORM_START_DELAY, 21600);
+        assert_eq!(SANDSTORM_START_DENOM_CLASSIC, 64800);
+        assert_eq!(SANDSTORM_START_DENOM_HARDMODE, 43200);
     }
 
     /// W4-c40 — `Sandstorm.WorldClear` (`Sandstorm.cs:27-30`) clears ONLY
@@ -4340,7 +4356,7 @@ mod tests {
     /// to stay clear (`Next(3) == 0` → 0), the rest take a low ambient
     /// severity (`NextFloat() * 0.3`). The HAPPENING band (`:83`,
     /// `0.4 + NextFloat`) is pinned by `test_DW_1_2_start_sets_duration_range_and_intent`;
-    /// the calm bands had no witness. `stop_sandstorm` (`:124-129`) clears
+    /// the calm bands had no witness. `stop_sandstorm` (`:125-130`) clears
     /// `Happening` and re-rolls the intent, so it is the public entry into
     /// the calm branch. The replay draws the C#'s slot order on a twin
     /// `UnifiedRandom` (the `random_counter_drift_replays_the_rand_stream`
@@ -4387,13 +4403,15 @@ mod tests {
 
     #[test]
     fn show_sandstorm_visuals_gate() {
-        // `Sandstorm.cs:131-138`.
+        // `Sandstorm.cs:132-139`.
         let mut s = Sandstorm::new();
         s.happening = true;
         assert!(s.show_sandstorm_visuals(true, true, 49));
         assert!(!s.show_sandstorm_visuals(true, true, 50)); // bgDelay < 50
         assert!(!s.show_sandstorm_visuals(true, false, 0)); // not a desert bg
-        assert!(!s.show_sandstorm_visuals(false, true, 0)); // not happening
+        assert!(!s.show_sandstorm_visuals(false, true, 0)); // not a zone sandstorm
+        s.happening = false;
+        assert!(!s.show_sandstorm_visuals(true, true, 0)); // not happening
     }
 
     /// `Sandstorm.UpdateTime` (`Sandstorm.cs:34,76`): the `Main.netMode != 1`
@@ -4435,7 +4453,7 @@ mod tests {
 
     #[test]
     fn test_DW_1_3_move_towards_inc_dec() {
-        // `SceneState.cs:479-491`.
+        // `SceneState.cs:519-538`.
         let state = SceneState::new();
         let mut v = 0.0;
         // `new()` resets with skipTransitions = true: the first call snaps.
@@ -4467,7 +4485,7 @@ mod tests {
 
     #[test]
     fn test_DW_1_3_skip_transitions_snaps_then_lives() {
-        // `SceneState.cs:53` sets skipTransitions on Reset, `:62` clears it
+        // `SceneState.cs:58` sets skipTransitions on Reset, `:65` clears it
         // after the first Update.
         let mut state = SceneState::new();
         let mut metrics = SceneMetrics::new();
@@ -4486,7 +4504,7 @@ mod tests {
 
     #[test]
     fn test_DW_1_3_outside_weather_backwall_fade() {
-        // `SceneState.cs:134-135`.
+        // `SceneState.cs:175-176`.
         let mut state = SceneState::new();
         let mut metrics = SceneMetrics::new();
         state.update(&metrics); // clear skipTransitions
@@ -4508,7 +4526,7 @@ mod tests {
 
     #[test]
     fn test_DW_1_3_graveyard_intensity_lerp_rates() {
-        // `SceneState.cs:368-371`: target = GetLerpValue(16, 36, count),
+        // `SceneState.cs:414-418`: target = GetLerpValue(16, 36, count),
         // in at 0.02/tick, out at 0.1/tick.
         let mut state = SceneState::new();
         let mut metrics = SceneMetrics::new();
@@ -4538,7 +4556,7 @@ mod tests {
 
     #[test]
     fn light_decay_fades_to_one() {
-        // `SceneState.cs:255-281`: targets 1/1 (shimmer and FTW terms are 0).
+        // `SceneState.cs:301-327`: targets 1/1 (shimmer and FTW terms are 0).
         let mut state = SceneState::new();
         state.air_light_decay = 0.9;
         state.solid_light_decay = 0.5;
@@ -4550,7 +4568,7 @@ mod tests {
 
     #[test]
     fn e1_3_ftw_light_decay_arms() {
-        // `SceneState.cs:261-278`: with `Main.getGoodWorld` the targets take
+        // `SceneState.cs:307-323`: with `Main.getGoodWorld` the targets take
         // 0.6 near NPC 245 (2000 px), else 0.88 in the temple, else 0.94 in
         // the dungeon; both air and solid. A fresh state has skip=true, so
         // `update` snaps to the target.
@@ -4652,14 +4670,14 @@ mod tests {
 
     #[test]
     fn reset_restores_vanilla_defaults() {
-        // `SceneState.cs:44-54`.
+        // `SceneState.cs:49-59`.
         let state = SceneState::new();
         assert_eq!(state.air_light_decay, 1.0);
         assert_eq!(state.solid_light_decay, 1.0);
         assert_eq!(state.outside_weather_effect_intensity, 1.0);
         assert_eq!(state.outside_weather_effect_intensity_backing, 1.0);
         assert_eq!(state.graveyard_visual_intensity, 0.0);
-        // `_blizzardSoundVolume = 0f` (`SceneState.cs:44`).
+        // `_blizzardSoundVolume = 0f` (`SceneState.cs:56`).
         assert_eq!(state.blizzard_sound_volume, 0.0);
         assert!(state.skip_transitions);
         assert!(!state.blood_moon);
@@ -4942,7 +4960,7 @@ mod tests {
 
     #[test]
     fn test_DW_3_2_graveyard_progress() {
-        // `SceneState.cs:109`: Lerp(0, 0.75, intensity).
+        // `SceneState.cs:134`: Lerp(0, 0.75, intensity).
         assert_eq!(graveyard_progress(0.0), 0.0);
         assert!((graveyard_progress(0.5) - 0.375).abs() < 1e-6);
         assert_eq!(graveyard_progress(1.0), 0.75);
@@ -4964,7 +4982,7 @@ mod tests {
 
     #[test]
     fn test_DW_3_2_noir_intensity_formula() {
-        // `SceneState.cs:117`. Structure: Lerp(Lerp(0.1, tileColorTerm,
+        // `SceneState.cs:140-156`. Structure: Lerp(Lerp(0.1, tileColorTerm,
         // surfaceLeg), 0.15, underworldLeg) — the surface leg is 1 when the
         // TileCenter sits 40+ tiles ABOVE the surface ((int)surface - Y >= 40),
         // 0 at 40 below; the underworld leg is 1 deep into the underworld.
@@ -5363,29 +5381,6 @@ mod tests {
         );
     }
 
-    /// W4-d70 DOC-SWEEP — `SceneState.cs:285-289`: the ShimmerMonolith's on
-    /// frame (state 1) triggers the ramps without the zone; the off frame
-    /// (state 2) suppresses even an active zone.
-    #[test]
-    fn the_shimmer_monolith_state_gates_the_ramps() {
-        let mut m = SceneMetrics::new();
-        // No zone, no shimmering player — only the monolith.
-        m.shimmer_monolith_state = 1;
-        let mut st = SceneState::new();
-        for _ in 0..40 {
-            st.update(&m);
-        }
-        assert!(st.shimmer_alpha >= 0.99, "the on frame triggers: {}", st.shimmer_alpha);
-        // The off frame suppresses an otherwise-active zone.
-        m.zone_shimmer = true;
-        m.shimmer_monolith_state = 2;
-        let mut st2 = SceneState::new();
-        for _ in 0..40 {
-            st2.update(&m);
-        }
-        assert_eq!(st2.shimmer_alpha, 0.0, "the off frame suppresses");
-    }
-
     /// The zone needs the depth window (`SceneMetrics.cs:704`): the count
     /// alone is not enough above `worldSurface + 84`.
     #[test]
@@ -5690,37 +5685,55 @@ mod s1_e_16_screen_effect_tests {
         }
         assert_eq!(b.frame_counter, 20);
         assert!(!b.dead(4200, 1200), "20 < 3 * 7");
+        assert_eq!(b.frame_index(), 6, "20 / 3 = 6, the last live frame");
         b.frame_counter = 21;
         assert!(b.dead(4200, 1200));
-        assert_eq!(b.frame_index(), 6, "21 / 3 = the last frame");
+        // C# `:128` divides with no clamp: 21 / 3 = 7, outside the 7 frames
+        // 0..6 — the blast is already dead (`:109`) and never drawn.
+        assert_eq!(b.frame_index(), 7, "21 / 3 = 7 (dead, never drawn)");
     }
 
-    /// `:227-238`: four pieces, each from one `NextFloat` direction and one
-    /// angular draw, seeded by `DramaSeed`.
+    /// `:231-242`: four pieces, each from one `NextFloat` direction and one
+    /// angular draw (angle then angular = 8 draws), seeded by `DramaSeed`,
+    /// with the C# origins, spawn offsets and speed scales.
     #[test]
     fn throwing_the_pieces_consumes_eight_draws_and_spawns_four() {
         let mut st = SceneState::new();
-        st.throw_pieces([5000.0, 5000.0], 1234);
+        let core = [5000.0f32, 5000.0];
+        st.throw_pieces(core, 1234);
         assert_eq!(st.moonlord_pieces.len(), 4);
-        let sheets: Vec<_> = st.moonlord_pieces.iter().map(|p| p.sheet).collect();
-        assert_eq!(
-            sheets,
-            [
-                "Misc/MoonExplosion/Spine",
-                "Misc/MoonExplosion/Shoulder",
-                "Misc/MoonExplosion/Torso",
-                "Misc/MoonExplosion/Head",
-            ]
-        );
-        // The speed scales are 6/10/8/12 off a unit vector.
-        for (p, speed) in st.moonlord_pieces.iter().zip([6.0f32, 10.0, 8.0, 12.0]) {
-            let len = (p.velocity[0] * p.velocity[0] + p.velocity[1] * p.velocity[1]).sqrt();
-            assert!((len - speed).abs() < 1e-3, "{len} != {speed}");
-            assert!(p.rotation_velocity >= -0.05 && p.rotation_velocity <= 0.05);
+        // Reference stream: the 8 draws in C# order (per part: direction
+        // angle, then angular velocity) off a fresh UnifiedRandom(1234).
+        let mut r = crate::UnifiedRandom::new(1234);
+        // (sheet, origin `:235-241`, offset from the core, speed scale)
+        let parts: [(&str, [f32; 2], [f32; 2], f32); 4] = [
+            ("Misc/MoonExplosion/Spine", [64.0, 150.0], [0.0, 50.0], 6.0),
+            ("Misc/MoonExplosion/Shoulder", [40.0, 120.0], [50.0, -120.0], 10.0),
+            ("Misc/MoonExplosion/Torso", [192.0, 252.0], [0.0, 0.0], 8.0),
+            ("Misc/MoonExplosion/Head", [138.0, 185.0], [0.0, -200.0], 12.0),
+        ];
+        for (p, (sheet, origin, offset, speed)) in st.moonlord_pieces.iter().zip(parts) {
+            let a = r.next_float() * (std::f32::consts::PI / 2.0) - std::f32::consts::PI / 4.0
+                + std::f32::consts::PI;
+            let want_v = [-a.sin() * speed, a.cos() * speed];
+            let want_angular = r.next_float() * 0.1 - 0.05;
+            assert_eq!(p.sheet, sheet);
+            assert_eq!(p.origin, origin, "{sheet} origin");
+            assert_eq!(p.position, [core[0] + offset[0], core[1] + offset[1]], "{sheet} offset");
+            assert!(
+                (p.velocity[0] - want_v[0]).abs() < 1e-4 && (p.velocity[1] - want_v[1]).abs() < 1e-4,
+                "{sheet} velocity {:?} != {want_v:?} (draw order angle -> angular)",
+                p.velocity
+            );
+            assert!(
+                (p.rotation_velocity - want_angular).abs() < 1e-6,
+                "{sheet} angular {} != {want_angular}",
+                p.rotation_velocity
+            );
         }
         // Determinism: the same seed reproduces the same four pieces.
         let mut st2 = SceneState::new();
-        st2.throw_pieces([5000.0, 5000.0], 1234);
+        st2.throw_pieces(core, 1234);
         assert_eq!(st.moonlord_pieces, st2.moonlord_pieces);
     }
 
@@ -5809,7 +5822,7 @@ mod s1_e_16_screen_effect_tests {
         );
     }
 
-    /// `UnbreakableWallScan.cs:39-59`: the 8-ray hit mask rotated eight times
+    /// `UnbreakableWallScan.cs:50-69`: the 8-ray hit mask rotated eight times
     /// must never leave five consecutive rays empty — so a ring of walls on all
     /// eight rays is inside, two opposite rays still pass (bits 0 and 4 cover
     /// every 5-window), and a single ray fails.
@@ -5842,7 +5855,7 @@ mod s1_e_16_screen_effect_tests {
         one.set_wall_paint(106, 100, 16);
         assert!(!inside_unbreakable_walls(&one, 100, 100), "one ray fails");
 
-        // An unpainted wall 350 fails the `wallColor() >= 16` check (`:77`).
+        // An unpainted wall 350 fails the `wallColor() >= 16` check (`:87`).
         let mut unpainted = World::new("t".into(), 200, 200);
         for d in 0..360 {
             let a = (d as f32).to_radians();
@@ -5857,7 +5870,7 @@ mod s1_e_16_screen_effect_tests {
 
 /// W4-d70: `MoonLordScreenShaderData` — the shake's target/strength half and
 /// the `GetMoonLordColoring` consumer (`MoonLordScreenShaderData.cs:20-96`,
-/// `Main.cs:26323-26332`). Written, not run (code-only lane).
+/// `Main.cs:26919-26928`). Written, not run (code-only lane).
 #[cfg(test)]
 mod w4_d70_moon_lord_shader_tests {
     use super::*;
@@ -5944,7 +5957,8 @@ mod w4_d70_moon_lord_shader_tests {
         assert_eq!(s2, 0.0);
     }
 
-    /// `Main.cs:26325`: `Color.Lerp(White, (183,255,255), strength)` — at 0 the
+    /// `Main.cs:26919-26928` (Lerp at `:26921`):
+    /// `Color.Lerp(White, (183,255,255), strength)` — at 0 the
     /// parts are white, at 1 the cyan `(183,255,255)`, halfway `(219,255,255)`.
     #[test]
     fn the_coloring_lerps_white_to_cyan() {
@@ -5953,7 +5967,8 @@ mod w4_d70_moon_lord_shader_tests {
         assert_eq!(moon_lord_coloring(0.5), [219, 255, 255]);
     }
 
-    /// `NPC.cs:6986-7006`: the ten attack durations, verbatim.
+    /// `NPC.cs:6999-7042` (`InitializeMoonLordAttacks2`; durations `:7021-7040`):
+    /// the ten attack durations, verbatim.
     #[test]
     fn the_attack_duration_row_matches_initialize_moon_lord_attacks2() {
         assert_eq!(

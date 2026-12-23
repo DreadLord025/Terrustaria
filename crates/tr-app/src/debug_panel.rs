@@ -1205,8 +1205,13 @@ fn spawn_boss(app: &mut App, kind: NpcKind) {
                     }
                 }
             }
-            let (w, h) = kind.size();
+            let get_good_world = app
+                .world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+            let (w, h) = Npc::spawn_box(kind, get_good_world);
             let mut body = Npc::new(NpcKind::Golem, anchor.0 - w * 0.5, anchor.1 - h, 1, 0.0);
+            body.apply_good_world_scale(get_good_world);
             body.hp = body.max_hp;
             spawned.push(body);
         }

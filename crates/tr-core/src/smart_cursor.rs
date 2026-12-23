@@ -4167,8 +4167,8 @@ mod tests {
 
     #[test]
     fn test_smart_1_the_lawn_mower_targets_grass() {
-        // `Step_LawnMower`: the mower (4049) re-points at grass (2) or
-        // moss (109).
+        // `Step_LawnMower` :2913-2923 — the mower (4049) re-points at grass
+        // (2) or hallowed grass (109, `TileID.HallowedGrass`).
         let mut world = w();
         put(&mut world, 25, 19, 2); // grass with open space around
         let l = lookup(item(4049), (25.0 * 16.0, 19.0 * 16.0));
@@ -4221,7 +4221,7 @@ mod tests {
         assert_eq!(
             step_paint_scrapper(&moss, &l2, -1, -1),
             Some((25, 19)),
-            "the scraper snaps to LongMoss (Player.cs:41822)"
+            "the scraper snaps to LongMoss (Player.cs:42222-42224; SmartCursorHelper.cs:694)"
         );
         // A coated wall behind an empty cell is a target too.
         let mut coated = w();
@@ -4234,7 +4234,8 @@ mod tests {
             "the scraper snaps to the coated wall"
         );
         // Clean stone with no wall is not a target.
-        let clean = w();
+        let mut clean = w();
+        put(&mut clean, 25, 19, 1); // a plain unpainted stone block in the rect
         let l4 = lookup(item(1100), mouse_at(25, 19));
         assert_eq!(
             step_paint_scrapper(&clean, &l4, -1, -1),
@@ -4272,7 +4273,7 @@ mod tests {
             None,
             "the tile already carries the paint"
         );
-        // No paint or coating selected — the step no-ops (:729).
+        // No paint or coating selected — the step no-ops (:734).
         let l3 = lookup(item(1071), mouse_at(25, 19));
         assert_eq!(
             step_paint_brush(&world, &l3, -1, -1),
@@ -4515,7 +4516,7 @@ mod tests {
         );
         // The gem profile's ground test refuses dirt (2 — a Conversion.Grass
         // tile, not Conversion.Stone/Moss): the vanilla's GemTreeGroundTest
-        // reads only those two sets (WorldGen.cs:30304-30315).
+        // reads only those two sets (WorldGen.cs:30606-30617).
         let mut dirt = bare();
         put_row(&mut dirt, 20, 40, 22, 2);
         let l2 = acorn_lookup(4855, mouse_at(25, 21));
@@ -4528,7 +4529,7 @@ mod tests {
 
     #[test]
     fn test_smart_1_the_sakura_seed_finds_grass_but_not_corrupt_grass() {
-        // `VanityTreeGroundTest` (WorldGen.cs:30317-30328): the grass
+        // `VanityTreeGroundTest` (WorldGen.cs:30619-30630): the grass
         // conversion minus the corruption/crimson pair — the sakura seed
         // (4871) plants on grass but refuses corrupt grass (23).
         let mut world = bare();
@@ -4551,7 +4552,7 @@ mod tests {
 
     #[test]
     fn test_smart_1_only_the_profile_seed_items_pass_the_gate() {
-        // The `TryGetFromItemId` gate (:2161): nine item ids carry a
+        // The `TryGetFromItemId` gate (:2171): nine item ids carry a
         // profile; a plain block or the acorn does not.
         let mut world = bare();
         put_row(&mut world, 20, 40, 22, 1);
@@ -4688,7 +4689,7 @@ mod tests {
             Some((25, 19)),
             "the block line re-points above the solid floor"
         );
-        // The toggle off — the step no-ops (:817).
+        // The toggle off — the step no-ops (:822).
         let off = lookup(placeable(1, 1), mouse_at(25, 19));
         assert_eq!(
             step_blocks_lines(&world, &off, -1, -1),
@@ -4706,7 +4707,8 @@ mod tests {
             None,
             "the solidTop createTile fails the gate"
         );
-        // A fully occupied rect offers no line spot.
+        // The active in-rect screen target short-circuits the scan (:828-835):
+        // a fully occupied rect returns None before entering the loop.
         let mut occupied = w();
         for y in 10..=19 {
             put_row(&mut occupied, 20, 40, y, 1);
@@ -4715,6 +4717,18 @@ mod tests {
             step_blocks_lines(&occupied, &blocks, -1, -1),
             None,
             "every cell occupied — no placement target"
+        );
+        // An inactive screen target inside the rect lets the scan run
+        // (:836-868): an occupied rect of non-solid tiles with no full-solid
+        // anchor yields no line spot.
+        let mut full = bare();
+        for y in 10..=18 {
+            put_row(&mut full, 20, 40, y, 4); // torches: active, non-solid, no anchor
+        }
+        assert_eq!(
+            step_blocks_lines(&full, &blocks, -1, -1),
+            None,
+            "the scan runs over the occupied rect and finds no anchor"
         );
     }
 
@@ -4788,7 +4802,8 @@ mod tests {
 
     #[test]
     fn test_smart_1_the_wall_step_line_of_sight_blocks() {
-        // `CanHitWithCheck` :526-534 — a full-solid tower on both sides of
+        // `Collision.CanHitWithCheck` (Collision.cs:492-560; the two-solid
+        // neighbour veto is :543-554) — a full-solid tower on both sides of
         // the crossed column breaks the walk, so the spot is unreachable.
         let mut world = tall();
         wall_at(&mut world, 25, 20, 1); // the neighbour that anchors the spot
@@ -4817,7 +4832,7 @@ mod tests {
 
     #[test]
     fn test_smart_1_the_open_door_anchor_frame_veto() {
-        // `IsOpenDoorAnchorFrame` (WorldGen.cs:69171-69184): the open door's
+        // `IsOpenDoorAnchorFrame` (WorldGen.cs:69927-69940): the open door's
         // 11 anchors a wall on its top (columns 0..17) and bottom (54..71)
         // frame columns — the middle columns (18..53) do not.
         let mut world = tall();
@@ -4897,7 +4912,7 @@ mod tests {
             Some((31, 18)),
             "the platform extends the row to the right"
         );
-        // The hit writes both locks (:1383-1384).
+        // The hit writes both locks (:1392-1393).
         assert_eq!(state.locked_desired_direction, Some((1, 0)));
         assert_eq!(state.locked_continuity_coords, Some((31, 18)));
         // The gate: a non-platform item refuses.
@@ -4916,9 +4931,9 @@ mod tests {
 
     #[test]
     fn test_smart_1_the_continuity_lock_and_the_placement_gate() {
-        // `TileTargetDesired` (:1391-1402): without a lock the gate always
+        // `TileTargetDesired` (:1400-1411): without a lock the gate always
         // passes; with one the tile target must be the smart cursor's own
-        // re-pointed cell (`Player.cs:39721`).
+        // re-pointed cell (`Player.cs:40111`).
         let open = ContinuityState::default();
         assert!(tile_target_desired(&open, true, (12, 12), (25, 18)));
         assert!(tile_target_desired(&open, false, (12, 12), (25, 18)));
@@ -4951,17 +4966,46 @@ mod tests {
         smart_cursor_lookup(&world, &l, -1, -1, &mut state);
         assert_eq!(state.locked_desired_direction, None, "the lock reset");
         assert_eq!(state.locked_continuity_coords, None, "the coords reset");
-        // Held — the locks stand (and the step may re-write them).
+        // Held — the locks survive. The mouse (0,0) makes the platform step's
+        // vote land on (19,17), outside the rect (:1388/:1413-1438), so the
+        // step cannot re-write the locks: Some((31,18)) here can only be the
+        // preserved lock (a reset would clear it and leave the step at None).
+        state = ContinuityState {
+            locked_desired_direction: Some((1, 0)),
+            locked_continuity_coords: Some((31, 18)),
+            hammer_hit: false,
+        };
         let held = Lookup {
         grapple_targets: Vec::new(),
             use_item_held: true,
-            ..lookup(placeable(0, 19), (35.0 * 16.0 + 8.0, 18.0 * 16.0 + 8.0))
+            ..lookup(placeable(0, 19), (0.0, 0.0))
         };
         smart_cursor_lookup(&world, &held, -1, -1, &mut state);
+        assert_eq!(
+            state.locked_desired_direction,
+            Some((1, 0)),
+            "the direction lock stood"
+        );
         assert_eq!(
             state.locked_continuity_coords,
             Some((31, 18)),
             "the lock stood"
+        );
+        // Held non-platform item — `UsingSmartCursorWithContinuity` is false
+        // (:167-175), so both locks reset.
+        let held_other = Lookup {
+        grapple_targets: Vec::new(),
+            use_item_held: true,
+            ..lookup(placeable(1, 1), (0.0, 0.0))
+        };
+        smart_cursor_lookup(&world, &held_other, -1, -1, &mut state);
+        assert_eq!(
+            state.locked_desired_direction, None,
+            "a held non-platform item resets the direction lock"
+        );
+        assert_eq!(
+            state.locked_continuity_coords, None,
+            "a held non-platform item resets the coords lock"
         );
     }
 
@@ -5094,7 +5138,7 @@ mod tests {
 
     #[test]
     fn test_smart_1_the_colored_wrench_extends_the_line() {
-        // `Step_ColoredWrenches` :1924-2006 — the wrench re-points beside a
+        // `Step_ColoredWrenches` :1889-2040 — the wrench re-points beside a
         // cell that carries its channel, into a neighbour lacking it.
         let mut world = bare();
         red_wire_at(&mut world, 25, 19);
@@ -5105,7 +5149,7 @@ mod tests {
             "the red wrench re-points at the free neighbour"
         );
         // The screen target already carries the channel — the scan stands
-        // down (:1904-1918).
+        // down (:1913-1929).
         let mut hovered = bare();
         red_wire_at(&mut hovered, 25, 19);
         red_wire_at(&mut hovered, 30, 19); // the fixture's screen target
@@ -5126,7 +5170,7 @@ mod tests {
 
     #[test]
     fn test_smart_1_the_multicolor_wrench_cutter_and_placement_arms() {
-        // `Step_MulticolorWrench` :1764-1849 — the cutter arm targets the
+        // `Step_MulticolorWrench` :1734-1887 — the cutter arm targets the
         // wired cells themselves, the placement arm their free neighbours.
         let mut world = bare();
         red_wire_at(&mut world, 25, 19);
@@ -5153,7 +5197,7 @@ mod tests {
             "the placement arm re-points at the free neighbour"
         );
         // The hovered cell matches the placement channels — the scan stands
-        // down (:1748).
+        // down (:1762).
         let mut hovered = bare();
         red_wire_at(&mut hovered, 25, 19);
         red_wire_at(&mut hovered, 30, 19); // the fixture's screen target
@@ -5194,7 +5238,7 @@ mod tests {
 
     #[test]
     fn test_smart_1_the_minecart_track_extends_in_the_mouse_direction() {
-        // `Step_MinecartTracks` :1170-1239 — the flat-right bearing extends
+        // `Step_MinecartTracks` :1175-1331 — the flat-right bearing extends
         // the existing track to the right.
         let mut world = bare();
         track_at(&mut world, 30, 15);
@@ -5223,7 +5267,7 @@ mod tests {
 
     #[test]
     fn test_smart_1_the_track_candidate_must_stand_freestanding() {
-        // `Step_MinecartTracks` :1250-1256 — the candidate under a track is
+        // `Step_MinecartTracks` :1253-1268 (filter :1259) — the candidate under a track is
         // filtered, but the line continues from the last track's own end:
         // the track at (31,16) still extends rightward, so the vote falls
         // on its free neighbour (32,16) — the C#'s scan anchors on every
@@ -5241,7 +5285,7 @@ mod tests {
 
     #[test]
     fn test_smart_1_the_pressure_track_extends_the_line_sideways() {
-        // `Step_MinecartTracks` :1285-1294 — the pressure track (2492)
+        // `Step_MinecartTracks` :1277-1330 — the pressure track (2492)
         // extends the line left/right only, ignoring the mouse's bearing.
         let mut world = bare();
         track_at(&mut world, 30, 15);
@@ -5252,7 +5296,7 @@ mod tests {
             "the pressure track extends to the right"
         );
         // The screen target already a track → the scan stands down
-        // (:1274-1279).
+        // (:1283-1286).
         let mut held = bare();
         track_at(&mut held, 30, 15);
         track_at(&mut held, 30, 19); // the fixture's screen target
@@ -5279,7 +5323,7 @@ mod tests {
 
     #[test]
     fn test_smart_1_the_force_cursor_locks_the_minable_tile() {
-        // `Step_ForceCursorToAnyMinableThing` :2243-2268 — the step writes
+        // `Step_ForceCursorToAnyMinableThing` :2239-2278 — the step writes
         // the mouse's own tile when it is minable with the held tool.
         let mut world = bare();
         put(&mut world, 25, 19, 4); // a torch: minable, non-solid
@@ -5319,7 +5363,7 @@ mod tests {
 
     #[test]
     fn test_smart_1_the_force_cursor_demotes_the_tool_families() {
-        // `Step_ForceCursorToAnyMinableThing` :2250-2261 — the axe tiles
+        // `Step_ForceCursorToAnyMinableThing` :2260-2271 — the axe tiles
         // need the axe, the hammer tiles the hammer, the rest the pickaxe.
         let tree = {
             let mut w = bare();
@@ -5373,8 +5417,8 @@ mod tests {
 
     #[test]
     fn test_smart_1_the_force_cursor_runs_first_in_the_chain() {
-        // The dispatch order (:122): the force-cursor step runs at the head
-        // of the chain — the chain dispatches it.
+        // The dispatch order (:122): the force-cursor step runs right after
+        // the conditional first Step_Axe (:118-121) — the chain dispatches it.
         let mut world = bare();
         put(&mut world, 25, 19, 4);
         let pick = lookup(pickaxe(1, 1), mouse_at(25, 19));
@@ -5400,8 +5444,8 @@ mod tests {
 
     #[test]
     fn test_smart_1_the_axe_finds_the_tree_bottom() {
-        // `Step_Axe` :2681-2688 — the step walks a trunk column down to its
-        // bottom and votes on that base.
+        // `Step_Axe` :2621-2656 — a trunk tile walks its column down
+        // (:2653-2655) and votes on that base (:2691-2697).
         let mut world = bare();
         for y in 10..=19 {
             put(&mut world, 25, y, 5); // the trunk column
@@ -5431,7 +5475,7 @@ mod tests {
 
     #[test]
     fn test_smart_1_the_axe_trunk_arm_shifts_to_the_branch() {
-        // `Step_Axe` :2615-2619 — a trunk tile with the branch frame
+        // `Step_Axe` :2625-2628 — a trunk tile with the branch frame
         // (frameX 44, frameY 198) shifts the base one column right before
         // the walk.
         let mut world = bare();
@@ -5457,7 +5501,7 @@ mod tests {
 
     #[test]
     fn test_smart_1_the_axe_cactus_arm_shifts_sideways() {
-        // `Step_Axe` :2649-2665 — the cactus (80) arm: frameX 54 shifts
+        // `Step_Axe` :2657-2684 — the cactus (80) arm: frameX 54 shifts
         // right, frameX 36 shifts left.
         let mut right = bare();
         put(&mut right, 25, 19, 80);
@@ -5480,8 +5524,9 @@ mod tests {
 
     #[test]
     fn test_smart_1_the_axe_walks_the_vine_column() {
-        // `Step_Axe` :2671-2679 — the vine/mushroom tiles (323/72) walk down
-        // with no frame arms.
+        // `Step_Axe` :2685-2690 — the vine (323) and giant mushroom (72)
+        // tiles walk down; 72 is IsATreeTrunk (`TileID.cs:161`), so it first
+        // takes the trunk frame arms (:2621-2656), while 323 has none.
         let mut world = bare();
         for y in 14..=19 {
             put(&mut world, 25, y, 323);
@@ -5496,8 +5541,8 @@ mod tests {
 
     #[test]
     fn test_smart_1_the_axe_ignores_the_fallen_log() {
-        // `Step_Axe` :2603 — the fallen log (488) is an axe tile the step
-        // ignores (`TileID.Sets.IgnoreSmartCursorPriorityAxe`).
+        // `Step_Axe` :2614 — the fallen log (488) is an axe tile the step
+        // ignores (`TileID.Sets.IgnoreSmartCursorPriorityAxe`, `TileID.cs:203`).
         let mut world = bare();
         put(&mut world, 25, 19, 488);
         let l = lookup(axe_item(1), mouse_at(25, 19));
@@ -5522,12 +5567,15 @@ mod tests {
             Some((25, 19)),
             "the axe step runs inside the lookup chain"
         );
-        // With the setting on, the axe's second call site runs after the
-        // chain — the same tree still lands on its base.
+        // With the setting on, the axe's second call site runs after
+        // Step_Pickaxe_MineSolids (:124) and before Step_ColoredWrenches
+        // (:129), not after the chain. The mouse sits off the trunk so the
+        // force cursor (:122) cannot claim focus: only the second Step_Axe
+        // call site can return the base.
         let after = Lookup {
         grapple_targets: Vec::new(),
             smart_axe_after_pickaxe: true,
-            ..lookup(axe_item(1), mouse_at(25, 19))
+            ..lookup(axe_item(1), mouse_at(20, 19))
         };
         assert_eq!(
             smart_cursor_lookup(&world, &after, -1, -1, &mut ContinuityState::default()),
@@ -5537,9 +5585,39 @@ mod tests {
     }
 
     #[test]
+    fn test_smart_1_the_axe_and_force_cursor_dispatch_order() {
+        // The dispatch order (:118-122): the axe's first call site precedes
+        // Step_ForceCursorToAnyMinableThing while `SmartAxeAfterPickaxe` is
+        // off, so the winning target flips with the setting.
+        let mut world = bare();
+        put(&mut world, 25, 19, 5); // a tree trunk: the axe target
+        put(&mut world, 26, 19, 4); // a torch under the mouse: the force target
+        let tool = ItemPort {
+            pick: 1,
+            ..axe_item(1)
+        };
+        let before = lookup(tool, mouse_at(26, 19));
+        assert_eq!(
+            smart_cursor_lookup(&world, &before, -1, -1, &mut ContinuityState::default()),
+            Some((25, 19)),
+            "with the setting off the axe runs before the force cursor"
+        );
+        let after = Lookup {
+        grapple_targets: Vec::new(),
+            smart_axe_after_pickaxe: true,
+            ..lookup(tool, mouse_at(26, 19))
+        };
+        assert_eq!(
+            smart_cursor_lookup(&world, &after, -1, -1, &mut ContinuityState::default()),
+            Some((26, 19)),
+            "with the setting on the force cursor runs before the second axe call site"
+        );
+    }
+
+    #[test]
     fn test_smart_1_the_mine_shinies_finds_the_override_tiles() {
-        // `Step_Pickaxe_MineShinies` :2298-2312 — the three priority-
-        // override tiles (12/665/639, TileID.cs:507) are the step's only
+        // `Step_Pickaxe_MineShinies` :2280-2358 (priority read at :2314) —
+        // the three override tiles (12/665/639, `TileID.cs:201`) are the step's only
         // targets; the C#'s priority filter is inert (the `_targets2` loops
         // iterate the just-cleared list), so the closest override tile
         // wins.
@@ -5615,7 +5693,7 @@ mod tests {
 
     #[test]
     fn test_smart_1_the_mine_solids_finds_the_tower() {
-        // `Step_Pickaxe_MineSolids` :2449-2488 — the horizontal beam from
+        // `Step_Pickaxe_MineSolids` :2477-2498 — the horizontal beam from
         // the player to the mouse keeps every solid hit (the stone at
         // (35, 41) is closest to the player's centre).
         let mut world = big();
@@ -5642,7 +5720,7 @@ mod tests {
 
     #[test]
     fn test_smart_1_the_mine_solids_drops_the_unkillable() {
-        // `:2489-2501` — a stone standing under a chest (21) refuses the
+        // `:2499-2511` — a stone standing under a chest (21) refuses the
         // `CanKillTile` container arm, so the beam has no target there.
         let mut world = big();
         put(&mut world, 35, 41, 1); // the stone on the beam
@@ -5657,7 +5735,7 @@ mod tests {
 
     #[test]
     fn test_smart_1_the_mine_solids_gamepad_arm_repoints_the_mouse() {
-        // `:2359-2368` — with the gamepad sticks idle the mouse is
+        // `:2369-2378` — with the gamepad sticks idle the mouse is
         // re-pointed straight ahead of the player (direction × 1000), so
         // the beam lies purely horizontal even for a mouse above the
         // player.
@@ -5747,7 +5825,7 @@ mod tests {
 
     #[test]
     fn test_smart_1_the_hammer_wall_phase_finds_the_off_beam_wall() {
-        // `Step_Hammers` :1722-1762 — the second phase scans the reachable
+        // `Step_Hammers` :1697-1731 — the second phase scans the reachable
         // rect for a hittable wall off the beam and votes from the mouse.
         let mut world = big();
         let i = world.index(45, 60);
@@ -5773,9 +5851,9 @@ mod tests {
     #[test]
     fn test_smart_1_the_hammer_step_runs_in_the_chain() {
         // The dispatch order (:131): the hammer step runs after the wrenches
-        // (`Step_ColoredWrenches` :129, `Step_MulticolorWrench` :130) — the
-        // chain dispatches it, and the commit raises the `poundRelease` clear
-        // signal (`:1684`).
+        // (`Step_ColoredWrenches` :129, `Step_MulticolorWrench` :130) and
+        // before `Step_ActuationRod` (:132) — the chain dispatches it, and
+        // the commit raises the `poundRelease` clear signal (`:1684`).
         let mut world = big();
         let i = world.index(35, 41);
         world.tiles[i].wall = 1;

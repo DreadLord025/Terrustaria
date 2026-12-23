@@ -11,11 +11,16 @@
 //! the wired `TileAnimator`, S1-G-1f) already render; this module ports the
 //! light-override half of the animated-tile draw path those passes share.
 //!
-//! **UNWIRED module (code-only, W4-d56).** The `render/tiles.rs::draw_tiles`
-//! seam is contested by the in-flight W4-d57/d58/d59/d60 tile-draw siblings;
-//! like W4-d58's phase-1 `chest_frames`, the pure decision maths lands in
-//! `tr-render` first (no `tr-core` dependency — every world/engine input is
-//! a parameter). Intended call sites, in `DrawSingleTile` order:
+//! **WIRED** into the `render/tiles.rs::draw_tiles` pass (the fused row-major
+//! `DrawSingleTile` port): the vision floors (`is_tile_dangerous` /
+//! `is_tile_spelunkable` / `is_tile_biome_sightable` + `vision_changer_light`
+//! and the `DANGER`/`SPELUNKER`/`BIOME_DUST_GATE` rolls), `light_override`,
+//! `tile_draw_gate`, `should_tile_shine` / `shine_color` / `final_light` and
+//! `tile_shine2`; `render/vines.rs` calls the biome-sight
+//! predicate and dust gate, `render/foliage.rs::marker_draw_gate` the draw
+//! gate, and `render/orb_draw.rs`'s superseded family witness documents the
+//! canonical `is_tile_spelunkable` gate. Call sites, in `DrawSingleTile`
+//! order:
 //! * [`is_tile_dangerous`] / [`is_tile_spelunkable`] / [`is_tile_biome_sightable`]
 //!   + [`vision_changer_light`] — after `GetTileDrawData` and before the
 //!   `flag` light test (`TileDrawing.cs:905-978`); the grass/vine deferred
@@ -478,7 +483,7 @@ pub struct DrawGate {
 /// (`invisible_block` = `tileCache.invisibleBlock()`,
 /// `show_invisible_blocks` = `_shouldShowInvisibleBlocks`).
 /// `draw_own_blacks` is `TileDrawingBase.DrawOwnBlacks` (static-ctor `true`,
-/// `TileDrawingBase.cs:52-55`).
+/// `TileDrawingBase.cs:10`).
 #[allow(clippy::too_many_arguments)]
 pub fn tile_draw_gate(
     kind: u16,
@@ -526,7 +531,7 @@ pub fn tile_draw_gate(
 
 /// `Main.tileShine2` (`Main.cs:7423-10626`): the static true rows, in
 /// source order. The two DYNAMIC rows 185/186 are written per-draw by
-/// `GetTileDrawData` (`TileDrawing.cs:5228-5258`) — see [`tile_shine2`].
+/// `GetTileDrawData` (`TileDrawing.cs:5234-5258`) — see [`tile_shine2`].
 const TILE_SHINE2_STATIC: [u16; 59] = [
     221, 222, 223, 6, 7, 8, 9, 166, 167, 168, 169, 12, 21, 467, 441, 468, 22, 25, 45, 46, 47, 63,
     64, 65, 66, 67, 68, 566, 107, 108, 111, 121, 122, 117, 211, 682, 681, 680, 685, 686, 178, 639,
@@ -535,10 +540,13 @@ const TILE_SHINE2_STATIC: [u16; 59] = [
 
 /// `Main.tileShine2[type]` including the two dynamic rows. The C# writes
 /// `tileShine2[185]`/`[186]` inside `GetTileDrawData`
-/// (`TileDrawing.cs:5228-5258`) as a GLOBAL last-write-wins flag, then reads
-/// it in `ShouldTileShine`/`Main.shine`. The port evaluates the same frame
-/// window PER TILE (the common single-tile case is identical); the
-/// last-write-wins cross-tile quirk is a recorded deviation (ANALYSIS "The
+/// (`TileDrawing.cs:5234-5258`) as a GLOBAL last-write-wins flag, then reads
+/// it in `ShouldTileShine`/`Main.shine`. In `DrawSingleTile` the write
+/// (`GetTileDrawData`, `:884`) always precedes the read (`GetFinalLight`,
+/// `:1028`) for the same tile, so evaluating the same frame window PER TILE
+/// is identical for every drawn cell (and the sliced-block / minecart-track
+/// `GetFinalLight` callers never read the 185/186 rows); the only difference
+/// is a cross-tile stale global read, a recorded deviation (ANALYSIS "The
 /// animated-tile draw gate + final colour"). The windows match the spelunker
 /// highlight windows (`Main.IsTileSpelunkable`).
 pub fn tile_shine2(kind: u16, frame_x: i16, frame_y: i16) -> bool {
@@ -556,7 +564,10 @@ pub fn tile_shine2(kind: u16, frame_x: i16, frame_y: i16) -> bool {
 /// `TileDrawing.ShouldTileShine` (`TileDrawing.cs:4442-4471`): the
 /// `GetFinalLight` shine gate. `tile_solid` is the caller's
 /// `Main.tileSolid[type]` probe; `shimmer_alpha` is `Main.shimmerAlpha`.
-/// `frame_y` rides the dynamic 185/186 window (see [`tile_shine2`]).
+/// `frame_y` rides the dynamic 185/186 window (see [`tile_shine2`]); in
+/// `DrawSingleTile` `GetTileDrawData` (`:884`) writes that flag for the same
+/// tile immediately before `GetFinalLight` (`:1028`) reads it, so the per-tile
+/// evaluation is equivalent to the C# global.
 pub fn should_tile_shine(
     kind: u16,
     frame_x: i16,
@@ -697,7 +708,9 @@ fn act_color(c: [u8; 4]) -> [u8; 4] {
 /// truncates `(int)((float)(R*tint.R)/255f)` and clamps to 255, alpha is
 /// forced to 255 (`PackedValue | -16777216`, `:4413`); then fullbright →
 /// white, actuated → [`act_color`], else the [`shine_color`] arm gated by
-/// [`should_tile_shine`]. `tile_solid` rides the shimmer-solid probe;
+/// [`should_tile_shine`] (whose 185/186 `tile_shine2` frame window equals the
+/// C# global written by `GetTileDrawData` at `:884` just before this read at
+/// `:1028`). `tile_solid` rides the shimmer-solid probe;
 /// `shimmer_shine` is `Main.shimmerShine`.
 #[allow(clippy::too_many_arguments)]
 pub fn final_light(
@@ -1123,7 +1136,7 @@ mod tests {
     }
 
     /// `Main.cs:7423-10626` — the static tileShine2 census (59 rows) plus the
-    /// two dynamic 185/186 frame windows (`TileDrawing.cs:5228-5258`).
+    /// two dynamic 185/186 frame windows (`TileDrawing.cs:5234-5258`).
     #[test]
     fn shine2_static_census_and_dynamic_windows() {
         assert_eq!(TILE_SHINE2_STATIC.len(), 59);
@@ -1143,6 +1156,11 @@ mod tests {
         assert!(tile_shine2(186, 1170, 0));
         assert!(!tile_shine2(186, 863, 0));
         assert!(!tile_shine2(186, 1171, 0));
+        // The per-tile 185/186 window flows through the shine gate too.
+        assert!(should_tile_shine(185, 576, 18, 0.0, false));
+        assert!(!should_tile_shine(185, 576, 0, 0.0, false));
+        assert!(should_tile_shine(186, 864, 0, 0.0, false));
+        assert!(!should_tile_shine(186, 863, 0, 0.0, false));
     }
 
     /// `TileDrawing.cs:4442-4471` — the shine gate: shimmer over a solid,

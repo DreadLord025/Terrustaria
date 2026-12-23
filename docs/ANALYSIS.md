@@ -272,6 +272,15 @@ multiplayer-client path, never a single-player or menu one (research/42, finding
 - **Signs and plates**: the store is the positional `Vec<WldSign>` (exactly the non-null
   signs in slot order), not the C#'s 32 000-slot array; a duplicate plate point is
   refused rather than overwritten (`LoadWeightedPressurePlates`' dictionary key).
+  Three recorded sign deviations (audit4): (a) the dense store loses the `Main.sign`
+  slot order after a delete+add — A,B,C, delete B, create D writes `A,C,D` where the
+  C#'s `Sign.KillSign` nulls in place and `Sign.ReadSign` reuses the lowest null slot
+  (`A,D,C`); the writer's `i16` count is clamped to `MAX_SIGNS` (32 000) like the
+  fixed array, never wrapping negative (c29835/c29840); (b) `LoadSigns` drops a record
+  whose coordinates are outside the world (`world.tile` is `None`), where the C#'s
+  `Main.tile[num2, num3]` throws and `LoadWorld` fails the load (`loadFailed`) — the
+  port treats a malformed coordinate as a removed sign (accepted hardening deviation,
+  c29836/c29838/c29839).
 - **Collections**: the C#'s `Dictionary`/`HashSet` enumeration order is unspecified; the
   port stores sorted maps/sets, so a save is deterministic and differs from a vanilla
   file only in order, never in content (D5-13: the bestiary kill pairs are one such
@@ -5533,7 +5542,7 @@ HSL colour-slider block live in `ui/sliders.rs`. Deviations and behaviour notes:
     order is `{Color=0, White=1, Retro=2, Trippy=3}`
     (`tr-core/src/lighting/params.rs:12-17`), so `parse`/`to_json` translate in
     both directions and only the persisted byte is the vanilla ordinal
-    (vanilla casts the stored int unchecked, `Main.cs:4398-4403`; an
+    (vanilla casts the stored int unchecked (`Main.cs:4655-4660`); an
     out-of-range byte keeps the default instead вЂ” a deliberate robustness
     deviation).
   - **Read-once.** `config.json` is read exactly once (`main.rs` в†’
@@ -7287,9 +7296,9 @@ Deviations:
   disagree in a few places (colour of styles 13/14, discarded offsets for sheet 7) and
   are ported literally, kept separate on purpose.
 - The 48-bit LCG behind `Utils.RandomInt` is ported (`tile_frame_seed_for`); C# seeds
-  `Main.TileFrameSeed` from `Guid.NewGuid().GetHashCode()` (`Main.cs:66567`) вЂ”
+  `Main.TileFrameSeed` from `Guid.NewGuid().GetHashCode()` (`Main.cs:425`) вЂ”
   unobservable randomness. The port starts from a fixed 32-bit constant with the same
-  advance schedule (`Main.cs:61716-61721`), so flame jitter is deterministic across
+  advance schedule (`Main.cs:425`, `:427`, `:63404-63408`), so flame jitter is deterministic across
   runs while distribution-identical.
 - Not ported: type 85's graveyard flames (`:2724-2750`, needs
   `Main.GraveyardVisualIntensity`/`ZoneGraveyard`, not simulated); the separate
@@ -22031,7 +22040,7 @@ draw order is a different world, a different loot table and a different set of p
 | 1 | the global `Main.rand` (`UnifiedRandom`) | `Main.cs:1391` | `app/rng.rs` `NamedRngs::global()` вЂ” the bare-`Main.rand` stand-in (S1-A-11); worldgen keeps its own `Streams` contract rng |
 | 2 | a **named** `Main.SwapRandom(key)` stream (`Main._rngs[key] = new UnifiedRandom(_sessionRngSeed ^ key.GetHashCode())`, `Main.cs:3424`; the port seeds each key from the bare world seed) | `Main.cs:1394`, `:3416-3427`; stage wrappers `:18012`, `:18029-18086`, `:18167`, `WorldGen.cs:72297` | `app/rng.rs` `NamedRngs`/`RngKey` (S1-A-2); `clock_rng` в†’ `_rngs["UpdateTime"]` |
 | 3 | a `FastRandom` (48-bit LCG) вЂ” `WithModifier(x, y)` per tile/position, or a fresh `CreateWithRandomSeed` | `FastRandom.cs:7-11, 27-51, 85-88` | `tile_light/palette.rs` `FastRandom` (exact); the runtime growth draws ride `stream(UpdateWorldGen)` (S1-A-11 вЂ” `WorldGen.genRand` is a `Main.rand` alias) |
-| 4 | a per-call **re-seed** of one of the above вЂ” `Main._drawRand.SetSeed(proj.localAI[0])`, `Main.TileFrameSeed` | `Main.cs:35795`, `:66567`, `:61721` | folded/synthetic seeds (documented deviations) |
+| 4 | a per-call **re-seed** of one of the above вЂ” `Main._drawRand.SetSeed(proj.localAI[0])`, `Main.TileFrameSeed` | `Main.cs:35795`, `:425`, `:63404` | folded/synthetic seeds (documented deviations) |
 
 `WorldGen.genRand` is an **alias** of `Main.rand` (`WorldGen.cs:4445`; `Item.Prefix`
 reads it during generation, `Item.cs:506-508, :528`), so the worldgen and the gameplay
@@ -41919,6 +41928,15 @@ tests `net::tests::s1_i_1b_*` (8) pin the id byte, the exact C# body bytes
 and the decode round trip; the tile-edit and section-request tests also pin
 truncated-body rejection, and the 157 test pins byte-identity with 45's body.
 
+**Port-only deviation (audit 4 c7238):** `stream_sections_x/y` clamp the
+C# floor grid (`Main.maxSectionsX/Y = maxTilesX / 200`, `maxTilesY / 150`,
+`Main.cs:1102-1104`) to at least 1 section so a sub-section test world
+still streams; the C# floor yields 0 for worlds narrower than 200 / shorter
+than 150 tiles. Every vanilla size divides exactly (small 4200x1200 -> 21x8),
+so live parity is unchanged. Pinned by
+`r_l7_9_the_one_section_floor_is_a_port_only_deviation`, separate from the
+C# floor-grid test (`r_l7_9_the_stream_grid_is_the_csharp_floor_grid`).
+
 ## The NPC-family net ids, first half (S1-I-1 d91, 2026-11-20)
 The 23/24/27/28/29 region, censused against `MessageID.cs` and re-verified
 byte-for-byte against `NetMessage.cs`'s writer arms + `MessageBuffer.cs`'s
@@ -55721,7 +55739,9 @@ shared chrome as row 2 (`UIWorkshopSelectWorldToPublish.cs:37-99` — the
 identical `OnInitialize`/`Recalculate`). `PopulateEntries` (`:134-149`)
 re-lists on `OnActivate`: `Main.LoadWorlds`, `RemoveAll(!IsValid)`,
 `orderby IsFavorite descending, Name, GetFileName()` — **not** the world
-select's Journey-first sort (`sort_publish_worlds`, pinned by tests).
+select's Journey-first sort (`sort_publish_worlds`, pinned by tests; its
+`Name`/`GetFileName()` keys use the same case-folded `save_list::compare_names`
+approximation as `list_worlds`, not ordinal bytes — AUDIT 4 c23462-c23464).
 - The rows are the 82 px `UIWorkshopPublishWorldListItem` (`:25-140`):
   the 60x58 world icon (`GetIconElement` — the fixed `IconCrimson` sheet,
   the world-select deviation: no evil/hardmode data, no cycling), the
@@ -55730,8 +55750,10 @@ select's Journey-first sort (`sort_publish_worlds`, pinned by tests).
   off-English, `:128-131`) and the same `UIIconTextButton` Publish.
 - The world twin has no grey arm (`:61-71`) — every row is valid after
   the RemoveAll, so the Gray name branch (`:113`) is unreachable. The
-  name crop (`GetWorldName(allowCropping: true)`, 494 px) is a no-op for
-  the port's short names.
+  name crop (`GetWorldName(allowCropping: true)`, 494 px) is applied to both
+  the publish and import rows via `world_select::create_cropped_text` (AUDIT 4
+  c23465/c23466), and the import row labels an invalid world with the entry's
+  real `load_status` (LaterVersion/UnknownError, c23467-c23472).
 - The Publish tail is the `front_hint` notice (cluster deviation —
   `WorkshopPublishInfoStateForWorld`, `:77`, is out of range); the button
   plays 12 itself, the icon/body double-click is silent.
@@ -71085,7 +71107,7 @@ one style per commit on `task/W4-d23-npc-ai-styles-9-14`. Verdicts at
 | 9 | `:21377-21571` inline | 7 types: BurningSphere 25 (`:9093-9107`), WaterSphere 33 (`:9135-9149`), VileSpit 112 (`:10326-10341`), SolarFlare 516 (`:15394-15408`), ChaosBall 30 (`:15699-15713`), ChaosBallTim 665 (`:17403-17417`, folded into ChaosBall), VileSpitEoW 666 (`:17418-17433`); ported trio 25/30+665/33 | LANDED+WIRED (S1-D-3-s9) → verify-only re-pin of `sphere_family_step` + the census FIX: the ctor's SetDefaults alpha rows (25/30/665 → 100, 33 → 255 — `:9106`/`:15711`/`:17415`/`:9147`; the stock-0 ctor drew every sphere opaque and the Chaos Ball's first tick jumped 0→255 instead of the C#'s 100→255). RNG: the ported arm draws NOTHING (the dust emissions incl. type 33's `Next(5)` `:21545` are the documented skip); the 516 launch's NextDouble/NextDouble/NextFloat order stays pinned in the module helper. |
 | 11 | `:21919-22299` inline | Skeletron 35 (`:9166-9182`); the Dungeon Guardian 68 shares the C# arm but has no port kind | LANDED (the B-1 audit `update_skeletron`, S1-S9/S11) → verify-only axis claim `11 => update_skeletron(.., false)`; kind arm unreachable. RNG: the expert skull shot's 4 draws (`:21995-22003`) + the red-hat taunt `Next(2,6)` (`:22038`) + the ftw Dark-Caster spawn scan (`:22141-22142`) are all gated off on the classic night hover / day rage (witnesses draw-free). |
 | 12 | `:22300-22614` inline | SkeletronHand 36 (`:9183-9196`) | LANDED (the H1-H11 `update_skeletron_hand`) → verify-only axis claim `12 => update_skeletron_hand(.., false)`; kind arm unreachable. RNG-free by construction (the hand has no rand site; the docked/transition/headless witnesses pin it). |
-| 13 | `:22615-22847` inline | SIX: ManEater 43 (`:9293-9307`), Snatcher 56 (`:9474-9488`), Clinger 101 (`:10186-10201`), AngryTrapper 175 (`:11208-11222`), FungiBulb 259 (`:12332-12347`), GiantFungiBulb 260 (`:12348-12363`) — all six ported | LANDED+WIRED (W4-d23 wiring): the axis' `13 =>` arm rides `npc_ai_style13::ai_style13` (the machine UNCHANGED — the tile-anchor guards (5-fluff InWorld, inactive-anchor death), the per-type accel/range pairs + the `(int)((double)range*1.3)` enrage ladder, the INTEGER-half aim + reciprocal clamp, the 1.5× sign-flip steering, the −0.7 bounce floors, the Clinger CursedFlame 96 shot (120-tick timer, 100 park) + the 260 FungiSpore 261 spawn (150-tick timer, the `num221` steering-delta lift quirk `:22828-22832`, 130 park)); the six kind arms are the unreachable markers. The shot/spawn drain through the dedicated `wants_cursed_flame` (timeLeft 300, `spawn_hostile_timed`) / `wants_fungi_spore` (NewNPC Bottom, 937-tick timeLeft) seams — NOT the shared `wants_hostile_shot` list (the Spazmatism's kind-96 shot carries NO timeLeft override). The arm owns the noGravity/noTileCollide `UpdateNPC` raw-integration tail (`:90473-90498`). Protocol ids 354-357 port-local (the vanilla 43/56/101/175 are QueenBee/Creeper/DD2JavelinT1/DD2DrakinT3), 259/260 free vanilla. RNG: ONLY the two shot/spawn `Next(-10,11)` X-then-Y pairs on qualifying ticks; everything else draw-free (11 module witnesses + 7 wiring witnesses incl. the 500-tick frozen A/B + UpdateNPCs stream parity). |
+| 13 | `:22741-22979` inline | SIX: ManEater 43 (`:9293-9307`), Snatcher 56 (`:9474-9488`), Clinger 101 (`:10186-10201`), AngryTrapper 175 (`:11208-11222`), FungiBulb 259 (`:12332-12347`), GiantFungiBulb 260 (`:12348-12363`) — all six ported | LANDED+WIRED (W4-d23 wiring): the axis' `13 =>` arm rides `npc_ai_style13::ai_style13` (the machine UNCHANGED — the tile-anchor guards (5-fluff InWorld, inactive-anchor death), the per-type accel/range pairs + the `(int)((double)range*1.3)` enrage ladder, the INTEGER-half aim + reciprocal clamp, the 1.5× sign-flip steering, the −0.7 bounce floors, the Clinger CursedFlame 96 shot (120-tick timer, 100 park) + the 260 FungiSpore 261 spawn (150-tick timer, the `num221` steering-delta lift quirk `:22828-22832`, 130 park)); the six kind arms are the unreachable markers. The shot/spawn drain through the dedicated `wants_cursed_flame` (timeLeft 300, `spawn_hostile_timed`) / `wants_fungi_spore` (NewNPC Bottom, 937-tick timeLeft) seams — NOT the shared `wants_hostile_shot` list (the Spazmatism's kind-96 shot carries NO timeLeft override). The arm owns the noGravity/noTileCollide `UpdateNPC` raw-integration tail (`:90473-90498`). Protocol ids 354-357 port-local (the vanilla 43/56/101/175 are QueenBee/Creeper/DD2JavelinT1/DD2DrakinT3), 259/260 free vanilla. RNG: ONLY the two shot/spawn `Next(-10,11)` X-then-Y pairs on qualifying ticks; everything else draw-free (11 module witnesses + 7 wiring witnesses incl. the 500-tick frozen A/B + UpdateNPCs stream parity). |
 | 14 | `:22849-23486` inline | 17 types (`npc_ai_style14`'s header census); ported four CaveBat 49 / JungleBat 51 / Hellbat 60 / VoodooDemon 66 + the W4-d23 thirteen (Harpy 48, Demon 62, GiantBat 93, Slimer 121, IlluminantBat 137, IceBat 150, Lavabat 151, GiantFlyingFox 152, RedDevil 156, VampireBat 158, FlyingSnake 226, SporeBat 634, QueenSlimeMinionPurple 660) + the Vampire 159 Transform target (aiStyle 3) | LANDED+WIRED (the S1-D-3 bat/fish reconcile, W44 audit FAITHFUL; the W4-d23 full-family wiring completes the arm) → the axis claim `14 => update_cave_bat` routes ALL seventeen; the kind arms unreachable. The machine gained the 226 velocity-sign facing (`:22876-22894`), the 158/226/660 approach arms (`:22899-23115`), the 48 wet arm (`:23333-23345`), the 158 Transform(159) request (`:23346-23355`, the `wants_transform` seam; the sim's Transform pass resolves 158/159 both ways) + the double `ai[1]++` (`:23357-23360`), the 48 feather shot (38/15, 6-speed, ±100 X-then-Y jitters, `400+Next(400)` reset) and the 156 trident shot (115/80, 0.2-scale ±50 jitters, velocity×5 origin + ×100 muzzle, `250+Next(250)` reset). The Vampire walks `update_skeleton` (the `npc_ai3_speeds` 159 spin arm pre-existed) with the >300px Transform(158) at the update tail (`:58843-58851`) + the `fighter_walker_kind` idle-counter/moan share (`:57352`'s 159-only `Next(500)` case-29-style-7 arm). Protocol ids: the five rowed (275/441/458/460/360) + the nine unrowed 400+ band (400-407/409); the G6 render keys ride the protocol ids EXCEPT Demon/IceBat/Lavabat/QueenSlimeMinion (430-433 — the 400/401/402/409 hash slots are the MoonLord parts'/Stardust mobs'). RNG: the bats + the plain flyers draw NOTHING; the 48/62/66/156 shot arms draw their two jitters X-then-Y on the shot-value ticks, else ONE short-circuit reset roll with the firing-distance flag — axis-level witnesses pin every path. Cited skips: the FindFrame dust rolls (151 per-tick dust 6 `:74791-74795`, 150 `Next(10)` frost dust `:74796-74802`, 634 `Next(10)` spore dust `:74844-74849`, 60 dust `:74839-74843` — find_frame has no rng seam, the SolarFlare-seed precedent), the Slimer death CorruptSlime 81 spawn (`:85445-85455`, no generic HitEffect seam), the 121/660 dead rotation branch (`:74032-74043` — shadowed by the first if, neither list holds 121/660; the frame machines carry the localAI[0] row-2 seed + the 8/6-tick counters verbatim). The feather 38 IS on the `flag3 = false` list (`Projectile.cs:55953` — the in-flight comment's "NOT listed" claim was wrong, fixed): it joins `AI_STYLE_1_RIDERS` for the resting straight flight. |
 Deliberate folds (all cited in the code): `Main.netMode != 1`/`!= 2` →
 true (single-player); `Main.expertMode` → the classic solo seam (the
@@ -73897,7 +73919,7 @@ a725acb0:
 | 9 | `:21377-21571` inline | 7 types: BurningSphere 25 (`:9093-9107`), WaterSphere 33 (`:9135-9149`), VileSpit 112 (`:10326-10341`), SolarFlare 516 (`:15394-15408`), ChaosBall 30 (`:15699-15713`), ChaosBallTim 665 (`:17403-17417`, folded into ChaosBall), VileSpitEoW 666 (`:17418-17433`); ported trio 25/30+665/33 | LANDED+WIRED (S1-D-3-s9) → verify-only re-pin of `sphere_family_step` + the census FIX: the ctor's SetDefaults alpha rows (25/30/665 → 100, 33 → 255 — `:9106`/`:15711`/`:17415`/`:9147`; the stock-0 ctor drew every sphere opaque and the Chaos Ball's first tick jumped 0→255 instead of the C#'s 100→255). RNG: the ported arm draws NOTHING (the dust emissions incl. type 33's `Next(5)` `:21545` are the documented skip); the 516 launch's NextDouble/NextDouble/NextFloat order stays pinned in the module helper. |
 | 11 | `:21919-22299` inline | Skeletron 35 (`:9166-9182`); the Dungeon Guardian 68 shares the C# arm but has no port kind | LANDED (the B-1 audit `update_skeletron`, S1-S9/S11) → verify-only axis claim `11 => update_skeletron(.., false)`; kind arm unreachable. RNG: the expert skull shot's 4 draws (`:21995-22003`) + the red-hat taunt `Next(2,6)` (`:22038`) + the ftw Dark-Caster spawn scan (`:22141-22142`) are all gated off on the classic night hover / day rage (witnesses draw-free). |
 | 12 | `:22300-22614` inline | SkeletronHand 36 (`:9183-9196`) | LANDED (the H1-H11 `update_skeletron_hand`) → verify-only axis claim `12 => update_skeletron_hand(.., false)`; kind arm unreachable. RNG-free by construction (the hand has no rand site; the docked/transition/headless witnesses pin it). |
-| 13 | `:22615-22847` inline | SIX: ManEater 43 (`:9293-9307`), Snatcher 56 (`:9474-9488`), Clinger 101 (`:10186-10201`), AngryTrapper 175 (`:11208-11222`), FungiBulb 259 (`:12332-12347`), GiantFungiBulb 260 (`:12348-12363`) — all six ported | LANDED+WIRED (W4-d23 wiring): the axis' `13 =>` arm rides `npc_ai_style13::ai_style13` (the machine UNCHANGED — the tile-anchor guards (5-fluff InWorld, inactive-anchor death), the per-type accel/range pairs + the `(int)((double)range*1.3)` enrage ladder, the INTEGER-half aim + reciprocal clamp, the 1.5× sign-flip steering, the −0.7 bounce floors, the Clinger CursedFlame 96 shot (120-tick timer, 100 park) + the 260 FungiSpore 261 spawn (150-tick timer, the `num221` steering-delta lift quirk `:22828-22832`, 130 park)); the six kind arms are the unreachable markers. The shot/spawn drain through the dedicated `wants_cursed_flame` (timeLeft 300, `spawn_hostile_timed`) / `wants_fungi_spore` (NewNPC Bottom, 937-tick timeLeft) seams — NOT the shared `wants_hostile_shot` list (the Spazmatism's kind-96 shot carries NO timeLeft override). The arm owns the noGravity/noTileCollide `UpdateNPC` raw-integration tail (`:90473-90498`). Protocol ids 354-357 port-local (the vanilla 43/56/101/175 are QueenBee/Creeper/DD2JavelinT1/DD2DrakinT3), 259/260 free vanilla. RNG: ONLY the two shot/spawn `Next(-10,11)` X-then-Y pairs on qualifying ticks; everything else draw-free (11 module witnesses + 7 wiring witnesses incl. the 500-tick frozen A/B + UpdateNPCs stream parity). |
+| 13 | `:22741-22979` inline | SIX: ManEater 43 (`:9293-9307`), Snatcher 56 (`:9474-9488`), Clinger 101 (`:10186-10201`), AngryTrapper 175 (`:11208-11222`), FungiBulb 259 (`:12332-12347`), GiantFungiBulb 260 (`:12348-12363`) — all six ported | LANDED+WIRED (W4-d23 wiring): the axis' `13 =>` arm rides `npc_ai_style13::ai_style13` (the machine UNCHANGED — the tile-anchor guards (5-fluff InWorld, inactive-anchor death), the per-type accel/range pairs + the `(int)((double)range*1.3)` enrage ladder, the INTEGER-half aim + reciprocal clamp, the 1.5× sign-flip steering, the −0.7 bounce floors, the Clinger CursedFlame 96 shot (120-tick timer, 100 park) + the 260 FungiSpore 261 spawn (150-tick timer, the `num221` steering-delta lift quirk `:22828-22832`, 130 park)); the six kind arms are the unreachable markers. The shot/spawn drain through the dedicated `wants_cursed_flame` (timeLeft 300, `spawn_hostile_timed`) / `wants_fungi_spore` (NewNPC Bottom, 937-tick timeLeft) seams — NOT the shared `wants_hostile_shot` list (the Spazmatism's kind-96 shot carries NO timeLeft override). The arm owns the noGravity/noTileCollide `UpdateNPC` raw-integration tail (`:90473-90498`). Protocol ids 354-357 port-local (the vanilla 43/56/101/175 are QueenBee/Creeper/DD2JavelinT1/DD2DrakinT3), 259/260 free vanilla. RNG: ONLY the two shot/spawn `Next(-10,11)` X-then-Y pairs on qualifying ticks; everything else draw-free (11 module witnesses + 7 wiring witnesses incl. the 500-tick frozen A/B + UpdateNPCs stream parity). |
 | 14 | `:22849-23486` inline | 17 types (`npc_ai_style14`'s header census); ported four CaveBat 49 / JungleBat 51 / Hellbat 60 / VoodooDemon 66 + the W4-d23 thirteen (Harpy 48, Demon 62, GiantBat 93, Slimer 121, IlluminantBat 137, IceBat 150, Lavabat 151, GiantFlyingFox 152, RedDevil 156, VampireBat 158, FlyingSnake 226, SporeBat 634, QueenSlimeMinionPurple 660) + the Vampire 159 Transform target (aiStyle 3) | LANDED+WIRED (the S1-D-3 bat/fish reconcile, W44 audit FAITHFUL; the W4-d23 full-family wiring completes the arm) → the axis claim `14 => update_cave_bat` routes ALL seventeen; the kind arms unreachable. The machine gained the 226 velocity-sign facing (`:22876-22894`), the 158/226/660 approach arms (`:22899-23115`), the 48 wet arm (`:23333-23345`), the 158 Transform(159) request (`:23346-23355`, the `wants_transform` seam; the sim's Transform pass resolves 158/159 both ways) + the double `ai[1]++` (`:23357-23360`), the 48 feather shot (38/15, 6-speed, ±100 X-then-Y jitters, `400+Next(400)` reset) and the 156 trident shot (115/80, 0.2-scale ±50 jitters, velocity×5 origin + ×100 muzzle, `250+Next(250)` reset). The Vampire walks `update_skeleton` (the `npc_ai3_speeds` 159 spin arm pre-existed) with the >300px Transform(158) at the update tail (`:58843-58851`) + the `fighter_walker_kind` idle-counter/moan share (`:57352`'s 159-only `Next(500)` case-29-style-7 arm). Protocol ids: the five rowed (275/441/458/460/360) + the nine unrowed 400+ band (400-407/409); the G6 render keys ride the protocol ids EXCEPT Demon/IceBat/Lavabat/QueenSlimeMinion (430-433 — the 400/401/402/409 hash slots are the MoonLord parts'/Stardust mobs'). RNG: the bats + the plain flyers draw NOTHING; the 48/62/66/156 shot arms draw their two jitters X-then-Y on the shot-value ticks, else ONE short-circuit reset roll with the firing-distance flag — axis-level witnesses pin every path. Cited skips: the FindFrame dust rolls (151 per-tick dust 6 `:74791-74795`, 150 `Next(10)` frost dust `:74796-74802`, 634 `Next(10)` spore dust `:74844-74849`, 60 dust `:74839-74843` — find_frame has no rng seam, the SolarFlare-seed precedent), the Slimer death CorruptSlime 81 spawn (`:85445-85455`, no generic HitEffect seam), the 121/660 dead rotation branch (`:74032-74043` — shadowed by the first if, neither list holds 121/660; the frame machines carry the localAI[0] row-2 seed + the 8/6-tick counters verbatim). The feather 38 IS on the `flag3 = false` list (`Projectile.cs:55953` — the in-flight comment's "NOT listed" claim was wrong, fixed): it joins `AI_STYLE_1_RIDERS` for the resting straight flight. |
 Deliberate folds (all cited in the code): `Main.netMode != 1`/`!= 2` →
 true (single-player); `Main.expertMode` → the classic solo seam (the
@@ -78300,10 +78322,13 @@ Deliberate verdicts (no behaviour change, code-only):
   the writer sends a 4-byte float stack (`NetMessage.cs:1417-1424`,
   `:1420` negative `(short)` clamp to 0f, 13 body bytes), its own
   reader reads a 2-byte short (`MessageBuffer.cs:3811-3831`, `:3817`,
-  11 body bytes). Zero `SendData(104)` sites — dead vanilla code. The
-  port encoder emits the writer's 13-byte shape verbatim; the decoder
-  accepts BOTH (13-byte writer form and 11-byte reader form) by
-  remaining length, pinned by the `w4_g50`/`w4_f21` tests.
+  11 body bytes). Zero `SendData(104)`/`TrySendData(104)` call sites —
+  the C# writer arm is dead code, self-inconsistent with its own reader,
+  and must NOT be used as the wire reference; the reader's 11-byte i16
+  shape is authoritative. The port encoder only mirrors the unreachable
+  writer arm's 13-byte shape verbatim; the decoder accepts BOTH (13-byte
+  writer form and 11-byte reader form) by remaining length, pinned by the
+  `w4_g50`/`w4_f21` tests.
 - **86 TileEntitySharing — the full 11-kind networkSend serializer**
   (`TileEntitiesManager.cs:26-39` registration order = the type byte):
   the doll's 3-BitsByte+pose form with the bits3[1]/[2] slot-8 fold
@@ -93472,21 +93497,21 @@ then overwrites position/velocity — zero velocity survives.
      `Lighting.UpdateEveryFrame` (`Lighting.cs:77-87`) is FALSE whenever
      render targets are required (the normal path) — so the quarter-roll
      normally APPLIES: each tile emits on ~1/4 of the eligible draws.
-     `TileFrameSeed` re-seeds every FIFTH draw (`Main.cs:61719-61723`,
+     `TileFrameSeed` re-seeds every FIFTH draw (`Main.cs:63404-63408`,
      `_drawCycleCounter % 5`, `Utils.RandomNextSeed`), so the eligible
      tile set rotates on a 5-draw cycle. The roll is a THROWAWAY
      `FastRandom` per tile — it does NOT step `TileDrawing._rand`.
-     **Accepted deviation (c20993):** `_drawCycleCounter` is zero-
-     initialised, so C# advances `TileFrameSeed` BEFORE the first non-splash
-     `DoDraw` (`Main.cs:63404-63408`) and every fifth rendered draw after
-     that — the first drawn seed is already ONE LCG step past the initial
-     value and the cadence follows rendered frames. The port's
-     `tr_core::flame::tile_frame_seed_at(anim_time)` returns the UNSTEPPED
-     initial value at t=0 and advances `floor(t*12)` steps (wall-clock 12 Hz,
-     no initial advance): one LCG step behind C# at t=0, cadence by elapsed
-     time rather than draw count. The phase/cadence difference is accepted
-     (probabilistic flame/particle jitter only) so the seed stays a pure
-     function of time; the emit-battery test pins this schedule.
+     `_drawCycleCounter` is zero-initialised (`Main.cs:427`), so C# advances
+     `TileFrameSeed` BEFORE the first non-splash `DoDraw`
+     (`Main.cs:63404-63408`) and every fifth rendered draw after that — the
+     first drawn seed is already ONE LCG step past the initial value and the
+     cadence follows rendered frames. The port's
+     `tr_core::flame::tile_frame_seed_at(anim_time)` reproduces the
+     pre-first-draw advance (`1 + floor(t*12)` steps), so t=0 already yields
+     the stepped seed, while the cadence remains wall-clock 12 Hz (elapsed
+     time rather than draw count, c20993). That cadence difference is
+     accepted (probabilistic flame/particle jitter only) so the seed stays a
+     pure function of time; the emit-battery test pins this schedule.
   2. `DrawGrass`/`DrawAnyDirectionalGrass` (`:8346-8352`, `:8403-8409`)
      and the two multi-tile-grass-in-wind passes (`:8974-8980`,
      `:9684-9691`): `flag = _rand.Next(4)==0` - a REAL `_rand` draw per

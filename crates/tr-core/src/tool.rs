@@ -275,13 +275,13 @@ pub fn pickaxe_damage(
         && (!w.not_the_bees || !w.no_traps || w.tenth_anniversary)
     {
         // Traps — the dart/geyser/spear rows `frameY / 18` 1..=4 (the
-        // `(uint)(frameY / 18 - 1) <= 3u` wrap, `:53948`).
+        // `(uint)(frameY / 18 - 1) <= 3u` wrap, `:54660-54664`).
         if ((frame_y / 18 - 1) as u32) <= 3 {
             num = 0;
         }
     } else if is_dungeon_tile(kind) && p < 100 && (y as f64) > w.world_surface {
         // The dungeon bricks — below the surface, outside the middle
-        // 0.35..0.65 x band (`:53955`).
+        // 0.35..0.65 x band (`:54668`).
         if (x as f64) < (w.max_tiles_x as f64) * 0.35
             || (x as f64) > (w.max_tiles_x as f64) * 0.65
         {
@@ -294,22 +294,22 @@ pub fn pickaxe_damage(
     } else if (kind == 111 || kind == 223) && p < 150 {
         num = 0;
     }
-    // `:53972-53975` — the soft tiles take a SECOND pick-power add (dirt 0,
+    // `:54685-54688` — the soft tiles take a SECOND pick-power add (dirt 0,
     // snow 147, clay 40, sand 53, ash 57, mud 59, silt 123, slush 224,
     // hardened sand 397).
     if matches!(kind, 147 | 0 | 40 | 53 | 57 | 59 | 123 | 224 | 397) {
         num += p;
     }
-    // `:53976-53979` — the desert fossil's flat +5.
+    // `:54689-54692` — the desert fossil's flat +5.
     if kind == 404 {
         num += 5;
     }
-    // `:53980-53983` — the stalactite 165, the ropes and the crimson grass
+    // `:54693-54696` — the stalactite 165, the ropes and the crimson grass
     // 199 break instantly.
     if kind == 165 || is_rope_tile(kind) || kind == 199 {
         num = 100;
     }
-    // `:53984-53997` — the mannequins 128/269: the right-half cells
+    // `:54697-54710` — the mannequins 128/269: the right-half cells
     // (frameX 18/54) redirect the hit to the left cell; a dressed frame
     // (frameX >= 100) refuses the pick (`Main.blockMouse` — the port has
     // no blockMouse, the zero damage is the observable half).
@@ -326,7 +326,7 @@ pub fn pickaxe_damage(
             num = 0;
         }
     }
-    // `:53998-54043` — the weapon rack 334: the frameY 0/36 rows redirect
+    // `:54711-54758` — the weapon rack 334: the frameY 0/36 rows redirect
     // down/up (the SECOND check reads the redirected tile's frameY, a
     // verbatim re-read), the frameX third redirects left, and a racked
     // weapon (frameX >= 5000) refuses the pick.
@@ -380,7 +380,7 @@ pub fn pickaxe_damage(
 /// underworld gate and the trap rows need the real world inputs — those
 /// callers pass [`pickaxe_damage`] with a full [`PickWorld`] directly.
 /// This helper gets no cursor `x`, so it probes the middle of the dungeon
-/// x window: the C# gate (`Player.cs:53955`) leaves the middle third
+/// x window: the C# gate (`Player.cs:54668`) leaves the middle third
 /// (`0.35..0.65 * maxTilesX`) free — the least-wrong depth-only stand-in
 /// (the real mining pass reads the true x). Recorded in ANALYSIS "The
 /// pickaxe mining census (S1-P-i29)".
@@ -395,7 +395,7 @@ pub fn pick_can_mine(kind: u16, pick_power: i32, below_surface: bool) -> bool {
     };
     // The cursor x is not an argument here: probe the dungeon band's middle
     // so its 0.35..0.65 window does not refuse a below-surface brick of
-    // unknown x (`:53955`). Only `is_dungeon_tile` kinds read `x`.
+    // unknown x (`:54668`). Only `is_dungeon_tile` kinds read `x`.
     let band_mid_x = w.max_tiles_x / 2;
     pickaxe_damage(
         band_mid_x,
@@ -442,7 +442,7 @@ mod tests {
         assert!(!pick_can_mine(56, 35, true));
         // The dungeon gate has no cursor x, so the depth-only helper probes
         // the middle of the 0.35..0.65 band (c1215 F1): a mid-band dungeon
-        // brick below the surface is free with any pick (`Player.cs:53953-53959`).
+        // brick below the surface is free with any pick (`Player.cs:54666-54672`).
         assert!(pick_can_mine(41, 35, true));
         assert!(pick_can_mine(41, 100, true));
         // The demonite gate only bites below the surface.
@@ -455,7 +455,7 @@ mod tests {
     fn the_axe_and_hammer_tile_sets() {
         assert!(is_axe_tile(5));
         assert!(!is_axe_tile(1));
-        // The gem trees joined tileAxe (`Main.cs:7216-7223`).
+        // The gem trees joined tileAxe (`Main.cs:7502-7509`).
         assert!(is_axe_tile(583));
         assert!(is_axe_tile(589));
         // The hammer tiles: the altar 26, the orb 31, the hearts 695/696.
@@ -466,7 +466,7 @@ mod tests {
     }
 
     /// S1-P-i30 — `Main.tileAxe` is the FULL 16-kind table
-    /// (`Main.cs:7208-7223`, every `tileAxe[..] = true` assignment): the
+    /// (`Main.cs:7494-7509`, every `tileAxe[..] = true` assignment): the
     /// pre-fix port list dropped the gem trees 583-589, so the mining gate
     /// refused an axe on a gem tree. WRITTEN, NOT RUN (code-only mode).
     #[test]
@@ -483,16 +483,16 @@ mod tests {
         }
     }
 
-    /// S1-P-i30 — the axe damage ladder (`Player.cs:45708-45712`): the f32
+    /// S1-P-i30 — the axe damage ladder (`Player.cs:46182-46186`): the f32
     /// 1.2 scale with int truncation, the cactus 80's integer triple FIRST,
     /// and the getGoodWorld f64 1.3 on the summed value. WRITTEN, NOT RUN.
     #[test]
     fn s1_p_i30_the_axe_damage_ladder() {
-        // The Iron Axe (axe 9, `Item.cs:1524`): (int)(9f * 1.2f) = 10.
+        // The Iron Axe (axe 9, `Item.cs:1499`): (int)(9f * 1.2f) = 10.
         assert_eq!(axe_damage(5, 9, 0, false), 10);
         // The cactus triple: (int)((9 * 3)f * 1.2f) = (int)32.4 = 32.
         assert_eq!(axe_damage(80, 9, 0, false), 32);
-        // Lucy the Axe (axe 30, `Item.cs:40832`): (int)36.0 = 36; the
+        // Lucy the Axe (axe 30, `Item.cs:3649`): (int)36.0 = 36; the
         // cactus (int)(90f * 1.2f) = (int)108.0 = 108 — one hit breaks it.
         assert_eq!(axe_damage(5, 30, 0, false), 36);
         assert_eq!(axe_damage(80, 30, 0, false), 108);
@@ -505,25 +505,25 @@ mod tests {
         // every axe tile, kept for the shape).
         assert_eq!(axe_damage(5, 9, 100, false), 110);
         assert_eq!(axe_damage(5, 9, 100, true), 143);
-        // The Cobalt Chainsaw (axe 14, `Item.cs:5840`): (int)16.8 = 16.
+        // The Cobalt Chainsaw (axe 14, `Item.cs:5081`): (int)16.8 = 16.
         assert_eq!(axe_damage(5, 14, 0, false), 16);
-        // The Chlorophyte Chainsaw (axe 23, `Item.cs:15241`): (int)27.6 = 27.
+        // The Chlorophyte Chainsaw (axe 23, `Item.cs:12822`): (int)27.6 = 27.
         assert_eq!(axe_damage(5, 23, 0, false), 27);
     }
 
     /// S1-P-i29 — the `GetPickaxeDamage` multiplier ladder
-    /// (`Player.cs:53909`): stone takes the plain power, the soft tiles a
+    /// (`Player.cs:54578-54621`): stone takes the plain power, the soft tiles a
     /// double add, the ores the integer-divided fractions, the spikes and
     /// clouds double.
     #[test]
     fn s1_p_i29_the_damage_multiplier_ladder() {
         let p = 100;
         assert_eq!(dmg(1, p, 2100, 200), 100, "stone: plain power");
-        assert_eq!(dmg(0, p, 2100, 200), 200, "dirt: the second add (:53972)");
+        assert_eq!(dmg(0, p, 2100, 200), 200, "dirt: the second add (:54685)");
         assert_eq!(dmg(53, p, 2100, 200), 200, "sand: the second add");
         assert_eq!(dmg(59, p, 2100, 200), 200, "mud: the second add");
         assert_eq!(dmg(147, p, 2100, 200), 200, "snow: the second add");
-        assert_eq!(dmg(404, p, 2100, 200), 105, "desert fossil: +5 (:53976)");
+        assert_eq!(dmg(404, p, 2100, 200), 105, "desert fossil: +5 (:54689)");
         assert_eq!(dmg(58, p, 2100, 200), 50, "hellstone: p/2");
         assert_eq!(dmg(25, p, 2100, 200), 50, "ebonstone: p/2");
         assert_eq!(dmg(117, p, 2100, 200), 50, "pearlstone: p/2");
@@ -547,26 +547,26 @@ mod tests {
     /// hellforge underworld gate, the trap rows and the dungeon x band.
     #[test]
     fn s1_p_i29_the_missing_tier_gates() {
-        // Chlorophyte needs 200 (`:53910`).
+        // Chlorophyte needs 200 (`:54622`).
         assert_eq!(dmg(211, 190, 2100, 200), 0);
         assert!(dmg(211, 200, 2100, 200) > 0);
-        // Mythril/orichalcum need 110 (`:53964`), adamantite/titanium 150
-        // (`:53968`).
+        // Mythril/orichalcum need 110 (`:54677`), adamantite/titanium 150
+        // (`:54681`).
         assert_eq!(dmg(108, 100, 2100, 200), 0);
         assert!(dmg(108, 110, 2100, 200) > 0);
         assert_eq!(dmg(222, 100, 2100, 200), 0);
         assert_eq!(dmg(111, 110, 2100, 200), 0);
         assert!(dmg(111, 150, 2100, 200) > 0);
         assert_eq!(dmg(223, 110, 2100, 200), 0);
-        // Lihzahrd brick/altar need 210 (`:53942`).
+        // Lihzahrd brick/altar need 210 (`:54654-54657`).
         assert_eq!(dmg(226, 200, 2100, 200), 0);
         assert!(dmg(226, 210, 2100, 200) > 0);
         assert_eq!(dmg(237, 200, 2100, 200), 0);
-        // The hellforge gate only bites in the underworld (`:53934`).
+        // The hellforge gate only bites in the underworld (`:54646-54649`).
         assert!(dmg(77, 35, 2100, 200) > 0, "above the underworld: free");
         assert_eq!(dmg(77, 35, 2100, 600), 0, "underworld: needs 65");
         assert!(dmg(77, 65, 2100, 600) > 0);
-        // The dungeon band (`:53953-53958`): below the surface, outside
+        // The dungeon band (`:54666-54671`): below the surface, outside
         // 0.35..0.65 of the width, needs 100; inside the band it is free.
         assert_eq!(dmg(41, 35, 100, 200), 0, "x < 0.35*4200");
         assert_eq!(dmg(41, 35, 4100, 200), 0, "x > 0.65*4200");
@@ -574,10 +574,10 @@ mod tests {
         assert!(dmg(41, 35, 100, 50) > 0, "above the surface: free");
         // The depth-only helper has no cursor x, so it probes the middle of
         // the dungeon band and reads a mid-band brick minable with any pick
-        // (`Player.cs:53953-53959`, c1215 F1).
+        // (`Player.cs:54666-54672`, c1215 F1).
         assert!(pick_can_mine(41, 35, true));
         assert!(pick_can_mine(41, 100, true));
-        // The trap rows (`:53946-53951`): frameY/18 1..=4 need 210.
+        // The trap rows (`:54658-54665`): frameY/18 1..=4 need 210.
         let w = PickWorld {
             world_surface: 100.0,
             underworld_layer: 600,
@@ -602,13 +602,13 @@ mod tests {
     }
 
     /// S1-P-i29 — the instant-break rows: noFail 100, the ropes, the
-    /// stalactite and the crimson grass (`:53905-53908`, `:53980-53983`).
+    /// stalactite and the crimson grass (`:54574-54577`, `:54693-54696`).
     #[test]
     fn s1_p_i29_the_instant_break_rows() {
         // Gate V3: the noFail head sets num=100, then the multiplier ladder
-        // ADDS pickPower (`:53909` else arm `num + pickPower`), so a noFail
+        // ADDS pickPower (`:54578-54621` else arm `num + pickPower`), so a noFail
         // tile at power 1 answers 101 — still an instant break (>= 100). The
-        // rope/stalactite/crimson arm (`:53980-53983`) OVERWRITES num=100.
+        // rope/stalactite/crimson arm (`:54693-54696`) OVERWRITES num=100.
         assert_eq!(dmg(4, 1, 2100, 200), 101, "torch: noFail 100 + power 1");
         assert_eq!(dmg(3, 1, 2100, 200), 101, "grass: noFail 100 + power 1");
         assert_eq!(dmg(213, 1, 2100, 200), 100, "rope");
@@ -616,12 +616,12 @@ mod tests {
         assert_eq!(dmg(165, 1, 2100, 200), 100, "stalactite");
         assert_eq!(dmg(199, 1, 2100, 200), 100, "crimson grass");
         // The mystic snake rope 504 is a rope — but PickTile refuses it
-        // outright (`:53760-53763`); the damage model still answers 100.
+        // outright (`:54427-54430`); the damage model still answers 100.
         assert_eq!(dmg(504, 1, 2100, 200), 100);
     }
 
     /// S1-P-i29 — the getGoodWorld arms: the tombstone quarter-power
-    /// (`:53909`) and the ×2 damage (`PickTile_DetermineDamage :53836-53839`
+    /// (`:54582`) and the ×2 damage (`PickTile_DetermineDamage :54504-54507`
     /// — the caller doubles; the ladder itself only changes the tombstone).
     #[test]
     fn s1_p_i29_the_get_good_world_tombstone() {
@@ -639,7 +639,7 @@ mod tests {
         );
     }
 
-    /// S1-P-i29 — the mannequin redirect (`:53984-53997`): the right-half
+    /// S1-P-i29 — the mannequin redirect (`:54697-54710`): the right-half
     /// cell reads the left cell's frames; a dressed mannequin refuses.
     #[test]
     fn s1_p_i29_the_mannequin_redirect() {

@@ -1272,6 +1272,16 @@ pub(crate) fn test_register_source(name: &str, text: &str) {
     m.reload_language(GameCulture::English);
 }
 
+/// Sets one global substitution for a test (`Lang.SetGlobalSubstitution`).
+/// The caller must hold [`test_lock`] for the whole test.
+#[cfg(test)]
+pub(crate) fn test_set_substitution(name: &str, value: &str) {
+    manager()
+        .lock()
+        .unwrap()
+        .set_substitution(name, Substitution::Text(value.to_string()));
+}
+
 /// `Lang.menu[i].Value` — the key is `LegacyMenu.{i}` (`Lang.cs:510-513`).
 pub fn menu(i: usize) -> String {
     text(&format!("LegacyMenu.{i}"))

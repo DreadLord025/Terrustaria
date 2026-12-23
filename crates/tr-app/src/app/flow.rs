@@ -927,6 +927,10 @@ pub(crate) struct FrontDraw<'a> {
     /// — the frame's tile tint; the keyboard's text/caret/label lerp reads its
     /// R channel (`UIVirtualKeyboard.cs:875-878`, a12-s22-2).
     pub(crate) tile_color: [f32; 3],
+    /// `Main.keyState.PressingShift()` — the physical Shift keys, live
+    /// (`Main.cs:20051`); feeds `UIWorldGenDebug`'s tooltip description
+    /// (`UIWorldGenDebug.cs:641`, c23656).
+    pub(crate) shift_pressed: bool,
 }
 
 /// Every [`FrontScreen`] variant's behaviour surface — the C# `UIState` shape: the
@@ -1372,14 +1376,21 @@ impl FrontScreenBehaviours for FrontScreen {
                     let mut dbg = worldgen_debug_progress_state(state);
                     ui::world_load::draw(d.renderer, d.lookups, &mut dbg, d.screen, d.rng_global);
                     if let Some(feed) = d.worldgen_debug.as_ref() {
-                        ui::worldgen_debug::draw(
+                        let hover_ticks = ui::worldgen_debug::draw(
                             d.renderer,
                             d.lookups,
                             d.screen,
                             feed,
                             d.scroll,
                             d.mouse,
+                            d.shift_pressed,
+                            d.scroll_drag,
+                            &mut state.worldgen_scroll_handle_hover,
                         );
+                        for _ in 0..hover_ticks {
+                            // `SoundEngine.PlaySound(12)` (`UIScrollbar.cs:118-121`)
+                            d.audio.play_menu("Menu_Tick");
+                        }
                     }
                 } else {
                     ui::world_load::draw(d.renderer, d.lookups, state, d.screen, d.rng_global);

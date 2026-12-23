@@ -41,7 +41,7 @@ fn next_from_list(rng: &mut Rng, list: &[u16]) -> u16 {
 /// scatter at that first invalid band on a sub-vanilla fixture rather than
 /// panicking.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn pass_water_chests(
+pub(crate) fn pass_water_chests<'p, 'h>(
     world: &mut World,
     gv: &mut super::pipeline::GenVars,
     world_surface: f64,
@@ -50,7 +50,7 @@ pub(crate) fn pass_water_chests(
     extra_liquid: bool,
     rng: &mut Rng,
     mut stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
-    mut progress: Option<&mut dyn super::pipeline::GenProgressHook>,
+    mut progress: Option<&'p mut (dyn super::pipeline::GenProgressHook + 'h)>,
 ) {
     let uw = underworld_layer(world);
     // `:17362-17382` — the ocean-cave treasure anchors (unconditional; every

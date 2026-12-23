@@ -201,7 +201,7 @@ pub(crate) fn find_chest(chests: &[WorldChest], x: i32, y: i32) -> Option<usize>
 /// (`TileDrawing.cs:4319-4335` + `:4342-4362`). The anchor key steps
 /// left/up off the 36 px grid (`tr_render::chest_anchor`, `:4324-4331`),
 /// the `FindChest` result is cached per draw in `positions` (the C# dict,
-/// cleared each draw by `ClearLegacyCachedDraws`, `:6613-6615` — the port
+/// cleared each draw by `ClearLegacyCachedDraws`, `:6736` — the port
 /// hands a fresh map per `draw_tiles` call), and the answer is the chest's
 /// lid `frame` (`Chest.cs:86`) or `None` for the `-1` miss. Read-only over
 /// the store: the draw side never rolls RNG and never writes sim state —
@@ -2262,7 +2262,16 @@ pub(crate) fn tick_open_at(app: &mut App, pre_move_center: Option<(f32, f32)>) {
     // projectile tracker is live). The Item130 cue plays here.
     let lens_sound = crate::void_lens::tick_tracker(app);
     if lens_sound != 0 {
-        app.audio.play("Item_130"); // `:31056`/`:31068` — `SoundID.Item130`
+        // `:31056`/`:31068` — `SoundID.Item130` = LegacySoundStyle(2, 130), 2D:
+        // the case-2 façade (GetRandomPitch NextFloat, gate, `Next(-6, 7)` on
+        // the `UpdatePlayers` stream — `HandleBeingInChestRange` runs inside
+        // `Player.Update`). AUDIT-4 c3892/c3893.
+        app.audio.play_npc_item_cue(
+            130,
+            -1.0,
+            -1.0,
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+        );
     }
     let tracked_open = app
         .player
@@ -6675,7 +6684,7 @@ mod tests {
         }
         let mut app = interact_app(w);
         // No store entry: the click is consumed but nothing opens (the
-        // `num52 != -1` gate, :32906 — no create-on-miss).
+        // `num52 != -1` gate, :33220 — no create-on-miss).
         assert!(open_dresser_at(&mut app, 11, 18));
         assert_eq!(app.player.as_ref().unwrap().chest, -1, "no entry: no open");
         assert!(app.world_chests.is_empty(), "no create-on-miss");
@@ -6689,8 +6698,8 @@ mod tests {
         assert!(open_dresser_at(&mut app, 10, 18));
         assert_eq!(app.player.as_ref().unwrap().chest, -1, "the re-click closes");
         // The BOTTOM row (frameY 18) is the clothes window: `flag2 = true`
-        // (`:32866`) consumes the click and the branch closes the storage
-        // window (`:32927-32937`); the clothes window itself is unported.
+        // (`:33178`) consumes the click and the branch closes the storage
+        // window (`:33242-33250`); the clothes window itself is unported.
         assert!(open_dresser_at(&mut app, 11, 19));
         assert!(!app.inventory_open, "the bottom row closes the inventory");
         assert_eq!(app.player.as_ref().unwrap().chest, -1);
@@ -6728,7 +6737,7 @@ mod tests {
         app
     }
 
-    /// `NPC.cs:77552` — exactly one Light Key (3092) and nothing else fires the
+    /// `NPC.cs:78470` — exactly one Light Key (3092) and nothing else fires the
     /// summon: the chest clears + the 2×2 body clears, the store entry removes,
     /// and the kind 475 (BigMimicHallow) NPC spawns (`NPC.cs:78552-78555`).
     #[test]
@@ -6750,7 +6759,7 @@ mod tests {
             }
         }
         // The kind 475 (BigMimicHallow) row landed with the d40 roster
-        // (`NPC.cs:77594-77598` / `4860cd88b`): the summon now spawns it.
+        // (`NPC.cs:78547-78551` / `4860cd88b`): the summon now spawns it.
         assert_eq!(app.npcs.len(), 1, "the big mimic spawned");
         assert_eq!(
             app.npcs[0].kind,
@@ -6761,7 +6770,7 @@ mod tests {
         assert_eq!(app.player.as_ref().unwrap().last_chest, -1);
     }
 
-    /// `NPC.cs:77552` — a key PLUS another item refuses (num4 != 0): the chest
+    /// `NPC.cs:78470` — a key PLUS another item refuses (num4 != 0): the chest
     /// stays, nothing clears.
     #[test]
     fn w4_g61_the_key_plus_other_item_refuses() {
@@ -6774,7 +6783,7 @@ mod tests {
         assert!(app.world.tile(10, 18).unwrap().active(), "the body stays");
     }
 
-    /// `NPC.cs:77552` — two keys refuse (num2 + num3 == 2 != 1).
+    /// `NPC.cs:78470` — two keys refuse (num2 + num3 == 2 != 1).
     #[test]
     fn w4_g61_the_two_keys_refuse() {
         let mut app = summon_app(vec![slot(3092, 1), slot(3091, 1)]);
@@ -6782,7 +6791,7 @@ mod tests {
         assert!(find_chest(&app.world_chests, 10, 18).is_some());
     }
 
-    /// `NPC.cs:77519` — pre-hardmode refuses.
+    /// `NPC.cs:78472` — pre-hardmode refuses.
     #[test]
     fn w4_g61_the_pre_hardmode_refuses() {
         let mut app = summon_app(vec![slot(3092, 1)]);
@@ -6791,7 +6800,7 @@ mod tests {
         assert!(find_chest(&app.world_chests, 10, 18).is_some());
     }
 
-    /// `NPC.cs:77536` — the gold chest styles 5-6 are excluded from BasicChest.
+    /// `NPC.cs:78489` — the gold chest styles 5-6 are excluded from BasicChest.
     #[test]
     fn w4_g61_the_gold_chest_style_refuses() {
         let mut app = summon_app(vec![slot(3092, 1)]);
@@ -6802,7 +6811,7 @@ mod tests {
         assert!(find_chest(&app.world_chests, 10, 18).is_some());
     }
 
-    /// `NPC.cs:77594-77598` — the Night Key (3091) on a CORRUPTION world
+    /// `NPC.cs:78547-78551` — the Night Key (3091) on a CORRUPTION world
     /// (`World.crimson == false`, the ctor default) picks the corrupt kind
     /// 473. The chest clears and the corrupt big mimic spawns (`:78552-78555`).
     #[test]
@@ -6813,7 +6822,7 @@ mod tests {
         assert!(!app.world.tile(10, 18).unwrap().active());
     }
 
-    /// `NPC.cs:77597` — `num7 = !WorldGen.crimson ? 473 : 474`: on a CRIMSON
+    /// `NPC.cs:78550` — `num7 = !WorldGen.crimson ? 473 : 474`: on a CRIMSON
     /// world the Night Key picks 474. W4-g61 final: the constants-off
     /// stand-in retired — the pick reads the LIVE `World.crimson` (the g69
     /// field, `20d0380f` shape). Both arms clear the chest identically (the
@@ -6830,10 +6839,10 @@ mod tests {
         assert!(find_chest(&app.world_chests, 10, 18).is_none());
         assert!(!app.world.tile(10, 18).unwrap().active());
         // The 474 row landed with the d40 roster: the crimson arm summons the
-        // crimson mimic (`NPC.cs:77594-77598`).
+        // crimson mimic (`NPC.cs:78547-78551`).
         assert_eq!(app.npcs.len(), 1, "the crimson big mimic spawned");
         assert_eq!(app.npcs[0].kind, crate::npc::NpcKind::BigMimicCrimson);
-        // `:77602` — `BigMimicSpawnSmoke` draws the `UpdatePlayers` stream
+        // `:78555` — `BigMimicSpawnSmoke` draws the `UpdatePlayers` stream
         // (the 20× dust-54 + 3×2 gore-99 burst), so the summon is NOT
         // draw-free; the old "refusal draws nothing" premise died with the
         // d40 kind merge (the refusal now spawns).
@@ -7006,6 +7015,11 @@ mod tests {
             "a fresh un-SetDefaults'd Item has maxStack 0 (c4666)"
         );
         assert!(slots[2].is_air(), "type 0 is air (`Item.IsAir`)");
+        assert_eq!(
+            to_wld(&chests)[0].slots[2],
+            wld_slot(0, 0, 0),
+            "the clamped slot re-saves as the bare i16 0 (`SaveChests:1693-1698`)"
+        );
     }
 
     /// c0545 — `Player.ChestChangeEvents` (`Player.cs:29004-29010`): the open

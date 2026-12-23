@@ -17,8 +17,9 @@
 //! `MicroSeedFlags::ENDLESS_CHRISTMAS` / `ENDLESS_HALLOWEEN`. The `*ForToday`
 //! pair is the moon-event temporary season (wave >= 15) and it IS persisted in
 //! the `.wld` (`WorldFile.SaveWorldFlags` writes both, WorldFile.cs:1403-1404,
-//! and reads them back at 2360-2361 → `save.rs:1438-1439` / `flags.rs:233-234`,
-//! `flags.rs:744-745`); only the running moon event's wave/points are runtime
+//! and reads them back at 2360-2361 → `save.rs:1752-1753` (write) /
+//! `save.rs:2559-2560` (read), `flags.rs:233-234` (write) / `flags.rs:785-786`
+//! (read)); only the running moon event's wave/points are runtime
 //! state (ANALYSIS "The moon-event wave machinery").
 
 /// `Main.isHalloweenDateNow` (`Main.cs:13410-13424`): the Halloween window is
@@ -182,10 +183,11 @@ fn local_year_month_day() -> Option<(i64, u32, u32)> {
 /// to one calendar day on a host with a non-zero UTC offset.
 #[cfg(unix)]
 fn local_year_month_day() -> Option<(i64, u32, u32)> {
-    /// POSIX `struct tm`, first nine `int` fields (the layout `localtime_r`
-    /// fills; the same prefix on glibc, musl, macOS and the BSDs). The trailing
-    /// slack absorbs the platform-specific `tm_gmtoff`/`tm_zone` tail, so the
-    /// call can never write past this buffer.
+    /// POSIX `struct tm` (`<time.h>`): nine `int` fields then the platform
+    /// tail `long tm_gmtoff; const char *tm_zone;` (glibc, musl, macOS, the
+    /// BSDs). `#[repr(C)]` gives the ABI padding after the ints and the
+    /// pointer/long alignment (8 on 64-bit, 4 on 32-bit) that `localtime_r`
+    /// expects, so the call never gets a misaligned `struct tm *`.
     #[repr(C)]
     struct Tm {
         tm_sec: i32,
@@ -197,8 +199,17 @@ fn local_year_month_day() -> Option<(i64, u32, u32)> {
         tm_wday: i32,
         tm_yday: i32,
         tm_isdst: i32,
-        _tail: [u8; 32],
+        tm_gmtoff: std::ffi::c_long,
+        tm_zone: *const std::ffi::c_char,
     }
+
+    // Witness: the 64-bit POSIX `struct tm` layout (nine ints, 4 bytes of
+    // padding, long, pointer).
+    #[cfg(target_pointer_width = "64")]
+    const _: () = {
+        assert!(std::mem::size_of::<Tm>() == 56);
+        assert!(std::mem::align_of::<Tm>() == 8);
+    };
 
     /// `time_t` width follows the target pointer width on every POSIX ABI.
     #[cfg(target_pointer_width = "64")]
@@ -226,10 +237,11 @@ fn local_year_month_day() -> Option<(i64, u32, u32)> {
         tm_wday: 0,
         tm_yday: 0,
         tm_isdst: 0,
-        _tail: [0; 32],
+        tm_gmtoff: 0,
+        tm_zone: std::ptr::null(),
     };
-    // SAFETY: `secs` is a live `time_t` and `tm` a live, correctly sized
-    // `struct tm` buffer; `localtime_r` keeps no pointer past the call.
+    // SAFETY: `secs` is a live `time_t` and `tm` a live `struct tm` with the
+    // ABI layout/alignment; `localtime_r` keeps no pointer past the call.
     let ret = unsafe { localtime_r(&secs, &mut tm) };
     if ret.is_null() || (tm.tm_mon == 0 && tm.tm_mday == 0) {
         // `localtime_r` reports failure with NULL; a zeroed month/day means the

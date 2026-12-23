@@ -12165,7 +12165,7 @@ pub(crate) fn draw_npcs(
                 pumpkin_moon_draw(assets.npc_sheet(ty), npc_rows(ty), n, w, h)
             }
             // W4-d125 empress wiring — the boss's dedicated draw
-            // (`DrawNPCDirect_HallowBoss`, `Main.cs:26471-26652`) runs
+            // (`DrawNPCDirect_HallowBoss`, `Main.cs:27083-27269`) runs
             // below as its own pass (the Deerclops precedent: the arm
             // computes its own Centre anchor and skips the generic
             // shift). The body sheet is PACKED (the sheets phase,

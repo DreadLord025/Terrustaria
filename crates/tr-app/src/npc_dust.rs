@@ -2210,4 +2210,41 @@ mod tests {
         }
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
+
+    /// Refusal-shape witness for every in-window batch-5/batch-6 emitter
+    /// (c11909/c11912/c11917): on a `with_slots(1)` scratch pool the occupied
+    /// slot 0 forces every `NewDust` to refuse (returns `DUST_SENTINEL` 6000,
+    /// `particles.rs:838-846`), and the post-spawn writes skip instead of
+    /// panicking (the `twin_drip` `get_mut` convention). The C# writes its
+    /// never-scanned `Main.dust[6000]`; the full pool keeps that slot.
+    #[test]
+    fn w4_e2_emitters_skip_the_write_on_a_refused_scratch_pool_spawn() {
+        let w = world();
+        let c = ctx();
+        let mut pool = DustPool::with_slots(1);
+        pool.slot_mut(0).active = true;
+        let mut rng = UnifiedRandom::new(7);
+        solar_goop_launch_burst(500.0, 500.0, 30, 30, 2.0, 3.0, &mut rng, &mut pool, &c, &w);
+        solar_goop_trail(500.0, 500.0, 515.0, 515.0, 30, 30, 2.0, 3.0, &mut rng, &mut pool, &c, &w);
+        ancient_light_launch_burst(600.0, 600.0, 24, 24, 0.0, 0.0, &mut rng, &mut pool, &c, &w);
+        ancient_light_trail(600.0, 600.0, 612.0, 612.0, 24, 24, 3.0, 0.0, &mut rng, &mut pool, &c, &w);
+        ancient_doom_rings(1000.0, 1000.0, 1.0, &mut rng, &mut pool, &c, &w);
+        sand_elemental_bottom_sand(1000.0, 1100.0, 950.0, 1050.0, 1, 2.0, &mut rng, &mut pool, &c, &w);
+        sand_elemental_tether(
+            Vec2::new(1000.0, 1000.0), 54.0, &[Vec2::new(1000.0, 1000.0)],
+            &mut rng, &mut pool, &c, &w,
+        );
+        nebula_floater_teleport_burst(800.0, 800.0, 40, 40, &mut rng, &mut pool, &c, &w);
+        king_slime_teleport_ring(900.0, 700.0, 122, 115, 1.5, -2.0, 0.5, &mut rng, &mut pool, &c, &w);
+        king_slime_body_drip(900.0, 700.0, 122, 115, 1.5, -2.0, 1.25, &mut rng, &mut pool, &c, &w);
+        antlion_fall_drip(true, 500.0, 500.0, 30, 30.0, -2.0, &mut rng, &mut pool, &c, &w);
+        pixie_ambient_drip(true, 600.0, 600.0, 20, 20, Color::default(), &mut rng, &mut pool, &c, &w);
+        ice_elemental_ambient_drip(true, 700.0, 700.0, 30, 40, &mut rng, &mut pool, &c, &w);
+        shadowflame_apparition_spawn_ring(1000.0, 1000.0, &mut rng, &mut pool, &c, &w);
+        shadowflame_apparition_fade_drip(10.0, 900.0, 900.0, 40, 24, 1.5, -0.5, &mut rng, &mut pool, &c, &w);
+        squidhead_228_ring(2, 800.0, 800.0, 60, 60, &mut rng, &mut pool, &c, &w);
+        assert!(pool.slot(0).active, "the occupied slot stays untouched");
+        assert_eq!(pool.slot(0).velocity, Vec2::ZERO);
+        assert!(!pool.slot(1).active, "the refused spawns write no body");
+    }
 }

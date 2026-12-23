@@ -5,11 +5,11 @@
 //! `CanPlace`/`Place` hook branches in [`super::can_place`] actually run:
 //!
 //! * [`can_place_projectile_pressure_pad`] — `WorldGen.CanPlaceProjectilePressurePad`
-//!   (`WorldGen.cs:86302-86336`), the projectile pressure pad 442's direction
-//!   gate (`TileObjectData.cs:4643`, `badReturn = -1`).
+//!   (`WorldGen.cs:87896-87931`), the projectile pressure pad 442's direction
+//!   gate (`ObjectData/TileObjectData.cs:4644`, `badReturn = -1`).
 //! * [`pylon_check_if_can_place`] — `TETeleportationPylon.PlacementPreviewHook_CheckIfCanPlace`
 //!   (`TETeleportationPylon.cs:154-162`), the "one pylon per type" refusal
-//!   (`TileObjectData.cs:3420`, `badReturn = 1`).
+//!   (`ObjectData/TileObjectData.cs:3421`, `badReturn = 1`).
 //! * [`plant_check_can_place_hook`] — `WorldGen.PlantCheck_CanPlaceHook`
 //!   (`WorldGen.cs:82024-82052`), the plant host table (3/24/61/71/73/74/110/
 //!   113/201/637; audit 4 c29325/c29361).
@@ -21,7 +21,7 @@ use crate::tiledata as td;
 use crate::world::World;
 
 /// `WorldGen.CheckProjectilePressurePad_GetPossiblePlacementDirections`
-/// (`WorldGen.cs:86220-86300`) — which sides of `(x, y)` can carry a
+/// (`WorldGen.cs:87814-87885`) — which sides of `(x, y)` can carry a
 /// projectile pressure pad. Returns `(can_up, can_left, can_right, can_down)`
 /// in the C# out-parameter order.
 fn possible_pressure_pad_directions(world: &World, x: i32, y: i32) -> (bool, bool, bool, bool) {
@@ -34,7 +34,7 @@ fn possible_pressure_pad_directions(world: &World, x: i32, y: i32) -> (bool, boo
     let above_left = world.tile(x - 1, y - 1);
     let above_right = world.tile(x + 1, y - 1);
 
-    // :86235-86240 — `num` = below, `num2` = above, `num3` = left, `num4` =
+    // :87820-87836 — `num` = below, `num2` = above, `num3` = left, `num4` =
     // right; the tree slots carry the four diagonals.
     let mut num = -1i32;
     let mut num2 = -1i32;
@@ -96,7 +96,7 @@ fn possible_pressure_pad_directions(world: &World, x: i32, y: i32) -> (bool, boo
     let mut can_right = false;
     let mut can_down = false;
 
-    // :86280-86284 — below.
+    // :87869-87872 — below.
     if let Some(t) = below {
         if solid(num)
             && (!no_attach(num) || is_platform(num))
@@ -106,7 +106,7 @@ fn possible_pressure_pad_directions(world: &World, x: i32, y: i32) -> (bool, boo
             can_down = true;
         }
     }
-    // :86285-86288 — above.
+    // :87873-87876 — above.
     if let Some(t) = above {
         if solid(num2)
             && (!no_attach(num2) || (is_platform(num2) && t.half_brick()))
@@ -115,7 +115,7 @@ fn possible_pressure_pad_directions(world: &World, x: i32, y: i32) -> (bool, boo
             can_up = true;
         }
     }
-    // :86289-86292 — left.
+    // :87877-87880 — left.
     if let Some(t) = left {
         if (solid(num3)
             && !no_attach(num3)
@@ -127,7 +127,7 @@ fn possible_pressure_pad_directions(world: &World, x: i32, y: i32) -> (bool, boo
             can_left = true;
         }
     }
-    // :86293-86296 — right.
+    // :87881-87884 — right.
     if let Some(t) = right {
         if (solid(num4)
             && !no_attach(num4)
@@ -144,8 +144,8 @@ fn possible_pressure_pad_directions(world: &World, x: i32, y: i32) -> (bool, boo
 }
 
 /// `WorldGen.CanPlaceProjectilePressurePad(x, y, type, style, direction,
-/// alternate)` (`WorldGen.cs:86302-86336`). Returns `-1` (the def's
-/// `badReturn`, `TileObjectData.cs:4643`) when the requested alternate's side
+/// alternate)` (`WorldGen.cs:87896-87931`). Returns `-1` (the def's
+/// `badReturn`, `ObjectData/TileObjectData.cs:4644`) when the requested alternate's side
 /// is not a valid support; otherwise `style` (the C# returns the style
 /// unchanged).
 pub(crate) fn can_place_projectile_pressure_pad(
@@ -161,7 +161,7 @@ pub(crate) fn can_place_projectile_pressure_pad(
     if !can_up && !can_down && !can_left && !can_right {
         return -1;
     }
-    // :86310-86331 — alternate 0..3 selects down/up/left/right; any other
+    // :87899-87929 — alternate 0..3 selects down/up/left/right; any other
     // value falls through both the skip and the switch (C# has no default).
     let supported = match alternate {
         0 => can_down,
@@ -317,7 +317,7 @@ mod tests {
         }
     }
 
-    /// B2-4 / review P2-1: `WorldGen.cs:86243-86272` reads `nactive()`, so an
+    /// B2-4 / review P2-1: `WorldGen.cs:87837-87868` reads `nactive()`, so an
     /// actuated (active but `inActive`) support must NOT enable a direction.
     #[test]
     fn b2_4_pad_directions_use_nactive_not_active() {

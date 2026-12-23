@@ -1298,7 +1298,7 @@ pub(crate) fn pass_vines(world: &mut World, rng: &mut Rng) {
     }
 }
 
-/// The Vines write (`:20210-20216`, `:20246-20251`): `active(true)`,
+/// The Vines write (`:20374-20378`, `:20410-20412`): `active(true)`,
 /// `type = <vine>`, `ClearSlope()`. The wall, wall frame, liquid and paint
 /// stay untouched (fix/vines-destroy-walls: the old whole-`Tile` replacement
 /// erased the background wall under every generated vine).
@@ -1313,7 +1313,7 @@ fn write_vine(world: &mut World, x: i32, y: i32, kind: u16) {
     t.flags &= !FLAG_HALF_BRICK;
 }
 
-/// `Tile.CopyPaintAndCoating(Main.tile[i, j - 1])` (`:20215`, Tile.cs:867-872):
+/// `Tile.CopyPaintAndCoating(Main.tile[i, j - 1])` (`:20377`, Tile.cs:867-872):
 /// the surface vine inherits only the block colour, invisibleBlock (0x20) and
 /// fullbrightBlock (FLAG_FULLBRIGHT) of the cell above — the destination's wall
 /// paint/coatings stay untouched.
@@ -2232,7 +2232,8 @@ mod tests {
         // PlaceTile-61 calls at (10/12, 59) (four unconditional draws plus
         // the taken arm's tail; j = 59 > worldSurface 50 and < rockLayer
         // 100), the stone-blocked (14, 59) draws nothing, the mushroom arm
-        // draws nothing, and the brick anchor draws Next(5) then, when the
+        // draws one `Next(5)` for the 71 frameX (the lone 70 anchor grows no
+        // tree, `WorldGen.cs:60273`), and the brick anchor draws Next(5) then, when the
         // gate passed (the density box holds ≤ the two earlier plants —
         // count 2 == max, not too many), the same PlaceTile draws.
         let plant_draws = |replay: &mut Rng, flag: bool| -> (u16, i16) {
@@ -2793,8 +2794,9 @@ mod tests {
 
     // --- fix/vines-destroy-walls: the Vines pass keeps the wall ---------------
 
-    /// The Vines pass write (`WorldGen.cs:20246-20251` — `active(true)`,
-    /// `type = 62`, `ClearSlope()`; the 52 arm `:20210-20216`) never touches
+    /// The Vines pass write (`WorldGen.cs:20410-20412` — `active(true)`,
+    /// `type = 62`, `ClearSlope()`; the 52 arm `:20374-20378` incl. the
+    /// `:20377` `CopyPaintAndCoating`) never touches
     /// `tile.wall`/`wallFrame`: a jungle-grass overhang above a mini-cave
     /// pocket with a dirt wall grows its vine WITH the wall behind it. The
     /// pre-fix whole-Tile replacement erased wall + wall_frame + liquid +
@@ -2802,8 +2804,8 @@ mod tests {
     /// vine stands in its place).
     #[test]
     fn vines_grow_without_erasing_the_background_wall() {
-        // `GrowMoreVines` (`WorldGen.cs:45586-45591`) bails via
-        // `InWorld(x, y, 30)`, so the anchor must sit at least 30 tiles off
+        // `GrowMoreVines` (`WorldGen.cs:46024-46058`, `InWorld` `:46026`)
+        // bails via `InWorld(x, y, 30)`, so the anchor must sit at least 30 tiles off
         // every edge — a 60x60 world with the anchor at (20,20) can never
         // plant and only tests the early return.
         let mut w = World::new("t".into(), 200, 200);
@@ -2820,17 +2822,34 @@ mod tests {
             w.tiles[i].set_paint(7);
             w.tiles[i].liquid = 40;
         }
-        // Seed hunt: the overhang roll `range(0, 3) == 0` must fire so the
-        // pass actually plants (the same fixture pattern as the tree tests).
+        // Seed hunt + draw ledger: the jungle 62 arm grows a run of
+        // `Next(1, 10)` cells only when `Next(5) < 3` (`WorldGen.cs:20524-20527`
+        // — there is no `Next(3)` overhang roll in the Vines pass;
+        // `GrowMoreVines` is a density scan and draws nothing). The forest
+        // arm instead rolls `Next(4)` only for type 192 plus the remix
+        // `Next(5) == 0` (`:20384-20403`). With a single anchor the whole
+        // pass spends exactly these draws, so the RNG state and the grown
+        // run length must match the replay for every seed.
         let mut planted = false;
         for seed in 1u64..200 {
             let mut w2 = w.clone();
             let mut rng = Rng(seed);
             pass_vines(&mut w2, &mut rng);
-            let grew = (101..110).any(|y| {
-                w2.tile(100, y)
-                    .is_some_and(|t| t.active() && t.kind == TILE_JUNGLE_VINES)
-            });
+            let mut replay = Rng(seed);
+            let expected = if replay.range(0, 5) < 3 {
+                replay.range(1, 10) as usize
+            } else {
+                0
+            };
+            assert_eq!(rng.0, replay.0, "seed {seed}: the vine draw ledger");
+            let grown = (101..110)
+                .filter(|&y| {
+                    w2.tile(100, y)
+                        .is_some_and(|t| t.active() && t.kind == TILE_JUNGLE_VINES)
+                })
+                .count();
+            assert_eq!(grown, expected, "seed {seed}: the Next(1, 10) run length");
+            let grew = grown > 0;
             if !grew {
                 continue;
             }
@@ -2845,7 +2864,7 @@ mod tests {
                         "vine cell (100,{y}) keeps the wall autotile frame"
                     );
                     // The C# write is active/type/ClearSlope only — the paint
-                    // and the liquid ride the cell untouched (`:20246-20251`).
+                    // and the liquid ride the cell untouched (`:20410-20412`).
                     assert_eq!(t.paint(), 7, "vine cell (100,{y}) keeps the paint");
                     assert_eq!(t.liquid, 40, "vine cell (100,{y}) keeps the liquid");
                     assert_eq!(t.slope(), 0, "ClearSlope ran");
@@ -2864,11 +2883,11 @@ mod tests {
         assert!(planted, "a seed grows the jungle vine under the overhang");
     }
 
-    /// The forest arm (`WorldGen.cs:20210-20216`, type 52) keeps the wall too,
+    /// The forest arm (`WorldGen.cs:20384-20403`; write `:20374-20378`, type 52) keeps the wall too,
     /// and `ClearSlope` clears a slope/half-brick the free cell may carry.
     #[test]
     fn forest_vines_keep_the_wall_and_clear_the_slope() {
-        // `InWorld(x, y, 30)` (`WorldGen.cs:45588`) plus the surface loop's
+        // `InWorld(x, y, 30)` (`WorldGen.cs:46026`) plus the surface loop's
         // `0..world_surface` bound (height/4): a 200-tall world puts the
         // surface at row 50, so the (100, 40) anchor is inside both gates.
         let mut w = World::new("t".into(), 200, 200);
@@ -2948,6 +2967,26 @@ mod tests {
             rng.0, replay.0,
             "only the resetFrame:true centre draws Next(3)"
         );
+
+        // The other direction bands (`:86630-86647`): a left anchor picks
+        // band 108, a right anchor 162, an above anchor 54; a centre out of
+        // its band re-bands to `band + Next(3)*18` and only it draws.
+        for (ax, ay, band) in [(29i32, 30i32, 108i16), (31, 30, 162), (30, 29, 54)] {
+            let mut w = World::new("t".into(), 64, 64);
+            set_kind(&mut w, ax, ay, 1, true); // the solid anchor
+            set_kind(&mut w, 30, 30, 178, true);
+            tile_mut(&mut w, 30, 30).frame_y = 0; // out of every non-zero band
+            let mut rng = Rng(0xABCD);
+            gem_square_frame(&mut w, 30, 30, &mut rng);
+            let mut replay = Rng(0xABCD);
+            let roll = (replay.range(0, 3) * 18) as i16;
+            assert_eq!(
+                w.tile(30, 30).unwrap().frame_y,
+                band + roll,
+                "anchor ({ax},{ay}) picks band {band}"
+            );
+            assert_eq!(rng.0, replay.0, "band {band}: the centre's Next(3) only");
+        }
     }
 
     /// c3223 / a19-004: `TileFrameImportant` case 184 (`WorldGen.cs:86660-86724`)
@@ -2973,6 +3012,71 @@ mod tests {
             assert_eq!(t.frame_y, roll, "the out-of-band row re-rolls to 0 + num20");
         }
         assert_eq!(rng.0, replay.0, "the 184 arm draws exactly one Next(3)");
+
+        // The other moss-neighbour arms (`:86695-86717`): above → band
+        // 54..90, left → 108..144, right → 162..198; the colour column is
+        // `22 * GetTileMossColor` and an out-of-band row re-rolls to
+        // `lo + Next(3)*18`.
+        for (nx, ny, moss, colour, lo) in [
+            (30i32, 29i32, 179u16, 0i16, 54i16),
+            (29, 30, 181, 2, 108),
+            (31, 30, 182, 3, 162),
+        ] {
+            let mut w = World::new("t".into(), 64, 64);
+            set_kind(&mut w, 30, 30, 184, true);
+            tile_mut(&mut w, 30, 30).frame_x = 0;
+            tile_mut(&mut w, 30, 30).frame_y = 0; // out of every band
+            set_kind(&mut w, nx, ny, moss, true);
+            let mut rng = Rng(7);
+            gem_square_frame(&mut w, 30, 30, &mut rng);
+            let mut replay = Rng(7);
+            let roll = (replay.range(0, 3) * 18) as i16;
+            let t = w.tile(30, 30).unwrap();
+            assert_eq!(t.frame_x, 22 * colour, "moss {moss}: colour {colour}");
+            assert_eq!(t.frame_y, lo + roll, "moss {moss}: re-bands to {lo} + num20");
+            assert_eq!(rng.0, replay.0, "moss {moss}: one Next(3)");
+        }
+        // An in-band frameY inside the chosen band's window is kept as is.
+        {
+            let mut w = World::new("t".into(), 64, 64);
+            set_kind(&mut w, 30, 30, 184, true);
+            tile_mut(&mut w, 30, 30).frame_y = 60; // inside the above band 54..=90
+            set_kind(&mut w, 30, 29, 179, true);
+            let mut rng = Rng(7);
+            gem_square_frame(&mut w, 30, 30, &mut rng);
+            let t = w.tile(30, 30).unwrap();
+            assert_eq!(t.frame_x, 0, "the above moss colour 0 column");
+            assert_eq!(t.frame_y, 60, "the in-band row is kept");
+        }
+        // Neighbour priority (`:86687-86717`): below wins over above/left;
+        // above wins over left/right when there is no below moss.
+        {
+            let mut w = World::new("t".into(), 64, 64);
+            set_kind(&mut w, 30, 30, 184, true);
+            tile_mut(&mut w, 30, 30).frame_y = 0;
+            set_kind(&mut w, 30, 31, 180, true); // below → colour 1
+            set_kind(&mut w, 30, 29, 179, true); // above → colour 0
+            set_kind(&mut w, 29, 30, 181, true); // left → colour 2
+            let mut rng = Rng(7);
+            gem_square_frame(&mut w, 30, 30, &mut rng);
+            let t = w.tile(30, 30).unwrap();
+            assert_eq!(t.frame_x, 22, "below moss wins the colour pick");
+            let mut replay = Rng(7);
+            let roll = (replay.range(0, 3) * 18) as i16;
+            assert_eq!(t.frame_y, roll, "below band re-rolls to 0 + num20");
+
+            let mut w = World::new("t".into(), 64, 64);
+            set_kind(&mut w, 30, 30, 184, true);
+            tile_mut(&mut w, 30, 30).frame_y = 0;
+            set_kind(&mut w, 30, 29, 179, true); // above → colour 0
+            set_kind(&mut w, 29, 30, 181, true); // left → colour 2
+            set_kind(&mut w, 31, 30, 182, true); // right → colour 3
+            let mut rng = Rng(7);
+            gem_square_frame(&mut w, 30, 30, &mut rng);
+            let t = w.tile(30, 30).unwrap();
+            assert_eq!(t.frame_x, 0, "above moss wins over left/right");
+            assert_eq!(t.frame_y, 54 + roll, "above band re-rolls to 54 + num20");
+        }
 
         // No moss-coloured neighbour → `KillTile(i, j)`.
         let mut w = World::new("t".into(), 64, 64);

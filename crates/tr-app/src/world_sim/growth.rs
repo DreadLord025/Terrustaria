@@ -408,6 +408,10 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
         }
         let mut world = std::mem::replace(&mut app.world, World::new(String::new(), 1, 1));
         world.difficulty_override = app.game_mode_difficulty_override;
+        // `Tile.checkingLiquid` for `WorldGen.PlaceTile`'s flower gate
+        // (`WorldGen.cs:60051`): snapshot the liquid system's transient
+        // checking bits (the liquid pass does not tick during this walk).
+        world.checking_liquid = app.liquids.checking_snapshot();
         // c27578 — the Journey spawn-rate slider state for the tombstone 85
         // ghost roll (`WorldGen.cs:44156-44171`).
         world.journey_spawn_rate = (world.game_mode == 3).then(|| {
@@ -1394,9 +1398,8 @@ mod w4_d15_starfall_tests {
         assert_eq!(fired.len(), 1, "the gate hit spawns exactly one 720");
         let star = fired[0];
         assert_eq!(star.kind, 720, ":72655 — the FallingStarSpawner");
-        assert_eq!(
-            (star.pos.x + 8.0, star.pos.y + 8.0),
-            (x, sky_y),
+        assert!(
+            (star.pos.x + 8.0 - x).abs() < 0.001 && (star.pos.y + 8.0 - sky_y).abs() < 0.001,
             ":72632-72635/:72644 — the spawn point"
         );
         assert!(
@@ -1408,6 +1411,54 @@ mod w4_d15_starfall_tests {
             *app.rngs.stream(RngKey::UpdateWorldGen),
             exp,
             "the hit branch consumed exactly the independently replayed prefix"
+        );
+    }
+
+    /// The remix world keeps the starfall loop in daylight (`WorldGen.cs:72621`)
+    /// and rolls `RollBadLuck(15)` instead of `RollLuck(15)` (`:72640`). A
+    /// gate-hit seed spawns even with `dayTime` on and matches the bad-luck
+    /// draw order.
+    #[test]
+    fn the_remix_loop_runs_by_day_with_bad_luck() {
+        let seed = (0..100_000i32)
+            .find(|&s| UnifiedRandom::new(s).next_max(8000) == 0)
+            .expect("a gate-hit seed exists");
+        let mut app = starfall_app();
+        app.world.day_time = true;
+        app.world.seeds |= tr_core::seeds::SeedFlags::REMIX;
+        app.world.seed = seed as u64;
+        app.rngs.reset(seed);
+        let player = app.player.clone();
+        let rng = app.rngs.stream(RngKey::UpdateWorldGen);
+        spawn_natural_starfall(&app.world, &mut app.projectiles, player.as_ref(), 0, 1, rng);
+        let fired: Vec<_> = app.projectiles.slots().iter().filter(|p| p.active).collect();
+        assert_eq!(fired.len(), 1, "remix keeps the loop in daylight");
+        assert_eq!(fired[0].kind, 720);
+        let p = app.player.as_ref().expect("the fixture has a player");
+        let (px, py, luck, afk) = (p.x, p.y, p.luck(), p.afk_counter);
+        let mut exp = UnifiedRandom::new(seed);
+        let _gate = exp.next_max(8000);
+        let sky_x = (exp.next_max(app.world.width - 50) + 100) as f32 * 16.0;
+        let _sky_y = exp.next_max((app.world.height as f64 * 0.05) as i32);
+        let roll = tr_core::loot::roll_bad_luck(&mut exp, luck, 15);
+        let mut x = sky_x;
+        let mut ai1 = -1.0f32;
+        if roll == 0
+            && (py as f64) < app.world.world_surface * 16.0
+            && afk < crate::player::AFK_TIME_NEEDED_FOR_NO_LUCKY_STARS
+        {
+            let n = exp.next_range(1, 640);
+            x = px + exp.next_range(-n, n + 1) as f32;
+            ai1 = 0.0;
+        }
+        let _ = exp.next_range(-100, 101);
+        let _ = exp.next_max(200);
+        assert!((fired[0].pos.x + 8.0 - x).abs() < 0.001);
+        assert_eq!(fired[0].ai[1], ai1);
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdateWorldGen),
+            exp,
+            "remix: RollBadLuck(15) then the same velocity draws"
         );
     }
 
@@ -1436,17 +1487,26 @@ mod w4_d15_starfall_tests {
         let mut twin_world = night_world();
         let mut stream = UnifiedRandom::new(twin_world.seed as i32);
         let raining = twin.rain.is_raining();
+        let is_it_raining = twin.rain.is_it_raining();
         let allowed = twin.creative_powers.allowed_to_spread_infections();
-        tr_core::growth::update_world(
+        let plantera_alive = twin
+            .npcs
+            .iter()
+            .any(|n| n.hp > 0 && n.kind == crate::npc::NpcKind::Plantera);
+        tr_core::growth::update_world_ts_split(
             &mut twin_world,
             1,
             raining,
+            is_it_raining,
             false,
             allowed,
             false,
             twin.rain.max_raining(),
             twin.wind.speed_current,
+            plantera_alive,
             &mut stream,
+            None,
+            None,
         );
         spawn_natural_starfall(
             &twin_world,
@@ -1483,10 +1543,10 @@ mod w4_d15_starfall_tests {
         let fired: Vec<_> = app.projectiles.slots().iter().filter(|p| p.active).collect();
         assert!(!fired.is_empty(), "the gate hit spawns");
         let p = fired[0];
-        assert_eq!(p.kind, 720, ":71853 — the FallingStarSpawner");
-        assert_eq!(p.damage, 0, ":71853 — damage 0");
-        assert_eq!(p.knock_back, 0.0, ":71853 — kb 0");
-        assert_eq!(p.ai[0], 0.0, ":71853 — ai0 0");
+        assert_eq!(p.kind, 720, ":72655 — the FallingStarSpawner");
+        assert_eq!(p.damage, 0, ":72655 — damage 0");
+        assert_eq!(p.knock_back, 0.0, ":72655 — kb 0");
+        assert_eq!(p.ai[0], 0.0, ":72655 — ai0 0");
         // `Player.Spawn_SetPosition` (`Player.cs:38342`:
         // `position.Y = floorY * 16 - height`) puts the feet ON the spawn row
         // and the head above it: `y = 75*16 - 42 = 1158 < worldSurface*16 =
@@ -1507,7 +1567,7 @@ mod w4_d15_starfall_tests {
         );
         assert!(
             (p.vel.length() - 12.0).abs() < 0.01,
-            ":71852 — the speed-12 normalization"
+            ":72652 — the speed-12 normalization"
         );
     }
 
@@ -1541,17 +1601,26 @@ mod w4_d15_starfall_tests {
         let mut twin_world = night_world();
         let mut stream = UnifiedRandom::new(twin_world.seed as i32);
         let raining = twin.rain.is_raining();
+        let is_it_raining = twin.rain.is_it_raining();
         let allowed = twin.creative_powers.allowed_to_spread_infections();
-        tr_core::growth::update_world(
+        let plantera_alive = twin
+            .npcs
+            .iter()
+            .any(|n| n.hp > 0 && n.kind == crate::npc::NpcKind::Plantera);
+        tr_core::growth::update_world_ts_split(
             &mut twin_world,
             1,
             raining,
+            is_it_raining,
             false,
             allowed,
             false,
             twin.rain.max_raining(),
             twin.wind.speed_current,
+            plantera_alive,
             &mut stream,
+            None,
+            None,
         );
         spawn_natural_starfall(&twin_world, &mut twin.projectiles, None, 0, 1, &mut stream);
         assert_eq!(
@@ -1562,7 +1631,7 @@ mod w4_d15_starfall_tests {
     }
 
     /// W4-d15 final phase: the gate threshold reads `starfall_boost`
-    /// (`WorldGen.cs:71834` — the NightSetup-rolled field, no longer
+    /// (`WorldGen.cs:72627-72629` — the NightSetup-rolled field, no longer
     /// pinned 1). A boosted world's threshold widens: a seed whose
     /// gate roll misses at boost 1 but hits at boost 5 spawns ONLY on
     /// the boosted twin. WRITTEN NOT RUN (code-only round).
@@ -1597,7 +1666,7 @@ mod w4_d15_starfall_tests {
         );
     }
 
-    /// W4-d15 final phase: the afk gate (`WorldGen.cs:71842`,
+    /// W4-d15 final phase: the afk gate (`WorldGen.cs:72641`,
     /// `afkCounter < 10800`) — a player at the ceiling keeps the luck
     /// roll spent but the targeted branch REFUSED (ai1 stays −1, no
     /// offset draws); the fresh twin targets (ai1 = 0). The seed forces
@@ -1643,7 +1712,7 @@ mod w4_d15_starfall_tests {
         spawn_natural_starfall(&fresh.world, &mut fresh.projectiles, p2.as_ref(), 0, 1, rng);
         let a = afk.projectiles.slots().iter().find(|p| p.active).expect("the afk spawn");
         let f = fresh.projectiles.slots().iter().find(|p| p.active).expect("the fresh spawn");
-        assert_eq!(a.ai[1], -1.0, ":71842 — the afk gate refuses the target");
+        assert_eq!(a.ai[1], -1.0, ":72641 — the afk gate refuses the target");
         assert_eq!(f.ai[1], 0.0, "the fresh player targets (FindClosest = 0)");
         // The afk arm skipped the two offset draws: its first-spawn X
         // stays the sky roll, the fresh twin's rides the player offset.

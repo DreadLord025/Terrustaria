@@ -84,8 +84,12 @@ pub fn payload(value: Vec<WldTownRoom>) -> SectionPayload {
 mod tests {
     use super::*;
 
-    /// Format version the current C# writes (`SaveFileFormatHeader:1174`).
-    const VER: i32 = 326;
+    /// Format version the current 1.4.6.2 C# writes: `SaveFileFormatHeader`
+    /// (`WorldFile.cs:1187-1191`) ends with `writer.Write(329);` (line 1174 is
+    /// `SaveChests(writer),` inside `SaveWorld_Version2`). Matches
+    /// `wld::FORMAT_VERSION` (`wld/mod.rs:29`, also 329; the old 326 was
+    /// 1.4.5.8).
+    const VER: i32 = crate::wld::FORMAT_VERSION;
 
     fn room(npc_id: i32, x: i32, y: i32) -> WldTownRoom {
         WldTownRoom { npc_id, x, y }
@@ -239,5 +243,13 @@ mod tests {
         ] {
             assert!(src.contains(anchor), "missing {anchor}");
         }
+    }
+
+    /// c29879/c29880: `SaveFileFormatHeader` (`WorldFile.cs` lines 1187-1191)
+    /// writes 329; the port's `wld::FORMAT_VERSION` (`wld/mod.rs:29`) is 329 too.
+    #[test]
+    fn the_test_version_is_the_1462_format_version() {
+        assert_eq!(VER, 329);
+        assert_eq!(VER, crate::wld::FORMAT_VERSION);
     }
 }

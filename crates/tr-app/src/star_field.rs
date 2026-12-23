@@ -393,6 +393,27 @@ mod tests {
     }
 
     #[test]
+    fn falling_star_keeps_fade_in_until_draw_and_star_game_retires_past_99999() {
+        // `Star.cs:181-184`: `starGame && position.Length() > 99999` hides;
+        // `Star.cs:207`'s falling branch returns before the fadeIn decay and
+        // `fadeIn = 0f` lives in DrawStar's falling arm (`Main.cs:64858`), so
+        // the sim tick must leave `fade_in` for the draw's brightness gate.
+        let mut s = Star {
+            falling: true,
+            x: 100000.0,
+            fade_in: 1.0,
+            twinkle: 0.8,
+            ..Default::default()
+        };
+        StarField::update_star(&mut s, 1, false);
+        assert!(!s.hidden);
+        assert_eq!(s.fade_in, 1.0);
+        let mut s2 = Star { falling: true, x: 100000.0, ..Default::default() };
+        StarField::update_star(&mut s2, 1, true);
+        assert!(s2.hidden);
+    }
+
+    #[test]
     fn fade_in_decays_at_the_cadence() {
         // `Star.cs:207-214`: −6.1728395E-05 * dayRate * 10 per tick.
         let mut s = Star { fade_in: 1.0, twinkle: 0.8, ..Default::default() };

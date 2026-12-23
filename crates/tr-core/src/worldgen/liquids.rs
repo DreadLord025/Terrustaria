@@ -741,7 +741,7 @@ pub(crate) fn pass_waterfalls(world: &mut World, rng: &mut Rng) {
 
 // --- the generation settle machinery (W4-d106 R2, re-based onto the f25 core) --
 //
-// `Settle Liquids` (`WorldGen.cs:16132`, f25's `settle_liquids.rs`) and `Settle
+// `Settle Liquids` (`WorldGen.cs:16226-16305`, f25's `settle_liquids.rs`) and `Settle
 // Liquids Again` (`:21423`, this pass) share ONE body: `QuickWater(3)` drops
 // every liquid cell straight down, `WaterCheck` re-wakes the world, then ten
 // quick-settle rounds run `Liquid.UpdateLiquid` until the active list drains

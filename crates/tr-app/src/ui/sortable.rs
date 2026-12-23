@@ -21,11 +21,10 @@ impl SortableElement {
 
     /// `CompareTo` (`:14-21`): another `UISortableElement` compares by
     /// `OrderIndex` ascending; anything else falls to the base
-    /// `UIElement.CompareTo` (which returns 0 — `UIElement.cs`'s default).
-    /// The port models the "other" case as `None` (the caller keeps its
-    /// own order); `Some(ord)` is the index comparison.
-    pub fn compare_to(&self, other: Option<&SortableElement>) -> Option<std::cmp::Ordering> {
-        other.map(|o| self.order_index.cmp(&o.order_index))
+    /// (`UIElement.CompareTo` returns 0 — `UIElement.cs`:613-616), which is
+    /// `Ordering::Equal` here, exactly as C# returns 0.
+    pub fn compare_to(&self, other: Option<&SortableElement>) -> std::cmp::Ordering {
+        other.map_or(std::cmp::Ordering::Equal, |o| self.order_index.cmp(&o.order_index))
     }
 }
 
@@ -40,13 +39,13 @@ mod tests {
     fn the_sort_compares_indices_ascending() {
         let a = SortableElement::new(3);
         let b = SortableElement::new(7);
-        assert_eq!(a.compare_to(Some(&b)), Some(Ordering::Less));
-        assert_eq!(b.compare_to(Some(&a)), Some(Ordering::Greater));
-        assert_eq!(a.compare_to(Some(&SortableElement::new(3))), Some(Ordering::Equal));
-        assert_eq!(a.compare_to(None), None, "the base.CompareTo arm");
-        // The list's manual sort: a stable sort by the key.
+        assert_eq!(a.compare_to(Some(&b)), Ordering::Less);
+        assert_eq!(b.compare_to(Some(&a)), Ordering::Greater);
+        assert_eq!(a.compare_to(Some(&SortableElement::new(3))), Ordering::Equal);
+        assert_eq!(a.compare_to(None), Ordering::Equal, "the base.CompareTo arm returns 0");
+        // The list's manual sort: a stable sort by the key, through CompareTo.
         let mut items = [SortableElement::new(5), SortableElement::new(1), SortableElement::new(3)];
-        items.sort_by(|x, y| x.order_index.cmp(&y.order_index));
+        items.sort_by(|x, y| x.compare_to(Some(y)));
         assert_eq!(items.map(|e| e.order_index), [1, 3, 5]);
     }
 }

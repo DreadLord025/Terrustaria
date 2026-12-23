@@ -705,18 +705,20 @@ pub(crate) fn strike_golf_ball(
 }
 
 /// `Player.GetPreferredGolfBallToUse` (`Player.cs:50358-50389`): the held
-/// item's golf-ball shoot wins, then the armour slots 19..0 (the port's
-/// `equipped` kinds — `GetEffectiveArmor`'s loadout fold is the port's
-/// direct slot), then the first golf-ball shoot in the 50 inventory slots.
-/// The default is 721 (the dirt ball).
+/// item's golf-ball shoot wins, then the armour slots 19..0 whose
+/// `IsItemSlotUnlockedAndUsable` gate holds (`Player.cs:50369`, `:12656-
+/// 12681`: slots 8/18 need extraAccessory + expertMode, 9/19 masterMode),
+/// then the first golf-ball shoot in the 50 inventory slots. The default is
+/// 721 (the dirt ball).
 ///
 /// `held_shoot` is the selected item's `shoot` (0 = air/none);
-/// `armor_shoots` the 20 equipped kinds' shoots; `inventory_shoots` the 50
-/// slots' shoots. `IsItemSlotUnlockedAndUsable` is the journey-mode slot
-/// lock — the port has no locked slots, so every armour slot is usable.
+/// `armor_shoots` the 20 effective equipped kinds' shoots; `armor_usable`
+/// the per-slot `IsItemSlotUnlockedAndUsable` mask; `inventory_shoots` the
+/// 50 slots' shoots.
 pub(crate) fn preferred_golf_ball(
     held_shoot: i32,
     armor_shoots: &[i32; 20],
+    armor_usable: &[bool; 20],
     inventory_shoots: &[i32],
 ) -> u16 {
     let mut proj_type: u16 = GOLF_BALL;
@@ -724,6 +726,9 @@ pub(crate) fn preferred_golf_ball(
         return held_shoot as u16;
     }
     for num in (0..20).rev() {
+        if !armor_usable[num] {
+            continue;
+        }
         let shoot = armor_shoots[num];
         if shoot > 0 && is_a_golf_ball(shoot) {
             return shoot as u16;
@@ -1133,7 +1138,10 @@ pub(crate) fn try_place_golf_ball_near_tee_app(app: &mut crate::app::App, place_
         app.world.width,
         app.world.height,
     );
-    let preferred = preferred_golf_ball_from_inventory(app.selected, &app.inventory, &p.equipped);
+    let armor_usable: [bool; 20] =
+        std::array::from_fn(|i| p.is_item_slot_unlocked_and_usable(i));
+    let preferred =
+        preferred_golf_ball_from_inventory(app.selected, &app.inventory, &p.equipped, &armor_usable);
     let owner = app.local_id as u8;
     let (sw, sh) = app.screen_size();
     let screen = Vec2::new(sw, sh);
@@ -1174,6 +1182,7 @@ pub(crate) fn try_place_golf_ball_near_tee_parts(
     selected: usize,
     inventory: &[crate::item::ItemSlot],
     equipped: &[u16; 20],
+    armor_usable: &[bool; 20],
     owner: u8,
 ) -> bool {
     let reach = simple_tee_reach(
@@ -1184,7 +1193,8 @@ pub(crate) fn try_place_golf_ball_near_tee_parts(
         world.width,
         world.height,
     );
-    let preferred = preferred_golf_ball_from_inventory(selected, inventory, equipped);
+    let preferred =
+        preferred_golf_ball_from_inventory(selected, inventory, equipped, armor_usable);
     let placed = try_place_golf_ball_near_tee(
         pool,
         world,
@@ -1201,13 +1211,16 @@ pub(crate) fn try_place_golf_ball_near_tee_parts(
 }
 
 /// `GetPreferredGolfBallToUse`'s inventory reads (`Player.cs:50358-50389`):
-/// the selected slot's shoot, the 20 equipped kinds' shoots, the 50
+/// the selected slot's shoot, the 20 effective equipped kinds' shoots
+/// (`world_sim/player.rs` fills `equipped` from `GetEffectiveArmor`), the 50
 /// inventory slots' shoots — all resolved through the registry (an empty
-/// slot reads shoot 0, the C#'s `IsAir` refusal).
+/// slot reads shoot 0, the C#'s `IsAir` refusal). `armor_usable` is the
+/// per-slot `IsItemSlotUnlockedAndUsable` mask the armour scan gates on.
 pub(crate) fn preferred_golf_ball_from_inventory(
     selected: usize,
     inventory: &[crate::item::ItemSlot],
     equipped: &[u16; 20],
+    armor_usable: &[bool; 20],
 ) -> u16 {
     let held = inventory
         .get(selected)
@@ -1230,7 +1243,7 @@ pub(crate) fn preferred_golf_ball_from_inventory(
             }
         })
         .collect();
-    preferred_golf_ball(held_shoot, &armor_shoots, &inventory_shoots)
+    preferred_golf_ball(held_shoot, &armor_shoots, armor_usable, &inventory_shoots)
 }
 
 #[cfg(test)]
@@ -1389,26 +1402,33 @@ mod tests {
     }
 
     /// `Player.cs:50358-50389` — the preference order: held > armour
-    /// (19..0) > inventory (0..49), default 721.
+    /// (19..0, locked slots skipped per `IsItemSlotUnlockedAndUsable`) >
+    /// inventory (0..49), default 721.
     #[test]
     fn the_preferred_ball_follows_the_csharp_scan_order() {
         let armor = [0i32; 20];
+        let usable = [true; 20];
         let inv = [0i32; 50];
-        assert_eq!(preferred_golf_ball(0, &armor, &inv), 721);
+        assert_eq!(preferred_golf_ball(0, &armor, &usable, &inv), 721);
         // The held item wins over everything.
         let mut a = armor;
         a[3] = 740;
         let mut i = inv;
         i[0] = 741;
-        assert_eq!(preferred_golf_ball(739, &a, &i), 739);
+        assert_eq!(preferred_golf_ball(739, &a, &usable, &i), 739);
         // The armour scan runs 19 DOWN to 0 — the higher slot wins.
         a[19] = 742;
-        assert_eq!(preferred_golf_ball(0, &a, &i), 742);
+        assert_eq!(preferred_golf_ball(0, &a, &usable, &i), 742);
+        // A locked slot (`Player.cs:50369` / `:12656-12681`) is skipped:
+        // slot 19 with the master-mode gate false falls through to slot 3.
+        let mut locked = usable;
+        locked[19] = false;
+        assert_eq!(preferred_golf_ball(0, &a, &locked, &i), 740);
         // The inventory scan runs 0 UP — the first slot wins.
         i[5] = 743;
-        assert_eq!(preferred_golf_ball(0, &armor, &i), 741);
+        assert_eq!(preferred_golf_ball(0, &armor, &usable, &i), 741);
         // A non-golf shoot is skipped everywhere.
-        assert_eq!(preferred_golf_ball(10, &armor, &inv), 721);
+        assert_eq!(preferred_golf_ball(10, &armor, &usable, &inv), 721);
     }
 
     /// `Player.cs:50310-50326` — the tee scan's inner break: one candidate

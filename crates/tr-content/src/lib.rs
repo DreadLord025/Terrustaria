@@ -129,12 +129,14 @@ mod tests {
                 out.push(b | 0x80);
             }
         }
-        fn body(reader: &str, payload: &[u8]) -> Vec<u8> {
+        fn body(readers: &[&str], payload: &[u8]) -> Vec<u8> {
             let mut b = Vec::new();
-            seven(&mut b, 1); // reader count
-            seven(&mut b, reader.len() as u32);
-            b.extend_from_slice(reader.as_bytes());
-            b.extend_from_slice(&0i32.to_le_bytes()); // reader version
+            seven(&mut b, readers.len() as u32); // reader count
+            for reader in readers {
+                seven(&mut b, reader.len() as u32);
+                b.extend_from_slice(reader.as_bytes());
+                b.extend_from_slice(&0i32.to_le_bytes()); // reader version
+            }
             seven(&mut b, 0); // shared resources
             seven(&mut b, 1); // type id
             b.extend_from_slice(payload);
@@ -173,7 +175,10 @@ mod tests {
             tex.extend_from_slice(&v.to_le_bytes());
         }
         tex.extend_from_slice(&[0x00, 0xF8, 0x00, 0x00, 0, 0, 0, 0]);
-        let raw = compressed_xnb(&body("Microsoft.Xna.Framework.Content.Texture2DReader", &tex));
+        let raw = compressed_xnb(&body(
+            &["Microsoft.Xna.Framework.Content.Texture2DReader"],
+            &tex,
+        ));
         let xnb = crate::xnb::XnbFile::read(&raw).expect("compressed XNB container");
         assert!(xnb.asset_reader().expect("reader").contains("Texture2DReader"));
         let mut br = crate::xnb::ByteReader::new(&xnb.payload);
@@ -215,10 +220,21 @@ mod tests {
         for v in [1.0f32, 2.0, 3.0] {
             font.extend_from_slice(&v.to_le_bytes());
         }
-        let raw = compressed_xnb(&body("ReLogic.Content.Readers.DynamicSpriteFontReader", &font));
+        let raw = compressed_xnb(&body(
+            &[
+                "ReLogic.Content.Readers.DynamicSpriteFontReader",
+                "Microsoft.Xna.Framework.Content.Texture2DReader",
+                "Microsoft.Xna.Framework.Content.ListReader`1[[Microsoft.Xna.Framework.Rectangle, Microsoft.Xna.Framework]]",
+                "Microsoft.Xna.Framework.Content.ListReader`1[[Microsoft.Xna.Framework.Vector2, Microsoft.Xna.Framework]]",
+                "Microsoft.Xna.Framework.Content.ListReader`1[[System.Char, System.Private.CoreLib]]",
+                "System.StringReader",
+                "Microsoft.Xna.Framework.Content.ListReader`1[[Microsoft.Xna.Framework.Vector3, Microsoft.Xna.Framework]]",
+            ],
+            &font,
+        ));
         let xnb = crate::xnb::XnbFile::read(&raw).expect("compressed font XNB");
         assert!(xnb.asset_reader().expect("reader").contains("DynamicSpriteFontReader"));
-        let parsed = crate::font::read_font(&xnb.payload).expect("font payload");
+        let parsed = crate::font::read_font(&xnb.readers, &xnb.payload).expect("font payload");
         assert_eq!(parsed.spacing, 2.5);
         assert_eq!(parsed.line_spacing, 29);
         assert_eq!(parsed.default_char, '*');

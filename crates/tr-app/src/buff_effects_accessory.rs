@@ -123,7 +123,7 @@ const IMBUE_ARMS: &[(i32, u8)] = &[
 /// `(kind, width, height)`. Every arm is the same shape — aiStyle 26,
 /// netImportant, friendly, `penetrate = -1`, `timeLeft *= 5` (3600 to 18000)
 /// and the stock `tileCollide = true` (`Projectile.cs:790`).
-const PET_ROW_DEFAULTS: &[(u16, f32, f32)] = &[
+pub(crate) const PET_ROW_DEFAULTS: &[(u16, f32, f32)] = &[
     (111, 18.0, 18.0),  // `Projectile.cs:2023-2032` Bunny
     (112, 18.0, 18.0),  // `:2033-2042` Penguin
     (334, 28.0, 28.0),  // `:4302-4311` Puppy

@@ -2075,7 +2075,7 @@ mod tests {
         app.player = Some(player);
         // The stamp's rectangle math through the REAL flood: a closed
         // trapdoor (386, styleX 0) at each probe cell — the open needs the
-        // destination row free (`WorldGen.cs:51499`). Only the overlapping
+        // destination row free (`WorldGen.cs:51995-51998`). Only the overlapping
         // cell (2,2) refuses; the touching-edge (1,2) and past-the-edge
         // (4,2) cells shift open.
         let probe = |app: &mut App, x: i32, y: i32| -> bool {
@@ -2101,7 +2101,7 @@ mod tests {
             app.wiring
                 .trip_wire(&mut app.world, x + 2, y, 1, 1);
             // The 386 2x2 opens DOWNWARD: the closed 2x1 (387) lands on the
-            // BOTTOM row (`WorldGen.cs:51479-51485`), so probe there.
+            // BOTTOM row (`WorldGen.cs:52008-52013`), so probe there.
             app.world
                 .tile(x, y + 1)
                 .is_some_and(|t| t.active() && t.kind == 387)
@@ -2112,12 +2112,16 @@ mod tests {
             pl.y = 32.0;
             a.player = Some(pl);
         };
-        assert!(probe(&mut app, 4, 2), "x=64 is past the box's right edge - free");
+        assert!(probe(&mut app, 4, 2), "the player is past the 2x2's right edge - free");
+        // Touching edges are free (XNA `Rectangle.Intersects`): the player
+        // at x=48 spans [48,68] and only touches cell (2,3)'s right edge 48.
         let mut app2 = rig();
-        // Right edge of the (1..2) 2x2 at x=48, player from x=64: touching
-        // is free (XNA `Rectangle.Intersects`).
-        put_player(&mut app2, 64.0);
-        assert!(probe(&mut app2, 1, 2), "the 2x2 ends at x=48, left of the box - free");
+        put_player(&mut app2, 48.0);
+        assert!(probe(&mut app2, 1, 2), "the touching edge at x=48 is free");
+        // Past the edge: the player from x=64 is 16 px clear of the 2x2 at x=48.
+        let mut app_past = rig();
+        put_player(&mut app_past, 64.0);
+        assert!(probe(&mut app_past, 1, 2), "x=64 is past the box's right edge - free");
         let mut app3 = rig();
         put_player(&mut app3, 32.0);
         assert!(!probe(&mut app3, 2, 2), "the player box overlaps cell (2,2) - refused");
@@ -2125,7 +2129,7 @@ mod tests {
 
     /// R-12-5 driver 4 (written, NOT run): the e21 pump/settle compose —
     /// `XferWater`'s `SquareTileFrame` wakes (`Wiring.cs:512`/`:516`/`:521`
-    /// → `WorldGen.cs:81344-81346` `AddWater`) feed the teleported liquid
+    /// → `WorldGen.cs:4477` `Liquid.AddWater`) feed the teleported liquid
     /// into the settle lists, and the runtime pump driver flows it on the
     /// next pass. Without the wake seam the out-body water would sit
     /// forever (no active entry owns it).
@@ -2163,11 +2167,15 @@ mod tests {
         assert_eq!(app.liquids.active_len(), 0, "nothing queued before the trip");
         app.wiring.trip_wire(&mut app.world, 9, 10, 1, 1);
         assert_eq!(app.world.tile(19, 10).unwrap().liquid, 200, "the transfer landed");
-        assert_eq!(app.liquids.active_len(), 0, "the engine only queues the wakes");
+        // The C# `XferWater` -> `SquareTileFrame` -> `Liquid.AddWater`
+        // (`Wiring.cs:512-521`, `WorldGen.cs:4477`) queues the wet cell
+        // inside the trip; the port drains the pump wakes in the same 60 Hz
+        // wiring tick (`update_wiring`), before any liquid consumer, so the
+        // cell is queued on the trip tick.
         update_wiring(&mut app, 1.0 / 60.0);
         assert!(
             app.liquids.active_len() > 0,
-            "the SquareTileFrame wake queued the out-body water"
+            "the SquareTileFrame wake queued the out-body water on the trip tick"
         );
         // Two 60 Hz liquid ticks = one UpdateLiquid pass (the skipCount
         // driver): the woken blob falls out of the pump body.
@@ -2187,7 +2195,7 @@ mod tests {
 
     /// W4-g78 FIX-ONCE (research/375 §2) — the actuation drain spawns the
     /// popped object at the C# rect CENTRE: the work bench (18, the 2×1
-    /// `Check2x1` `WorldGen.cs:47130`'s 32×32) over the actuated block at
+    /// `Check2x1` `WorldGen.cs:47590-47594`'s 32×32) over the actuated block at
     /// (10, 21) drops its item centred at `(10*16+16, 20*16+16)` = (176,
     /// 336), NOT the old top-left feed's box centre (168, 327).
     #[test]
@@ -2302,8 +2310,8 @@ mod tests {
 
     #[test]
     fn dw_4_3_the_slime_statue_spawns_at_the_verbatim_bottom_center() {
-        // `Wiring.cs:2270` (`num140`, `num141` — the body's bottom edge) and
-        // `NPC.NewNPC`'s `Bottom = (X, Y)` (`NPC.cs:80770`): the ported kind
+        // `Wiring.cs:2221-2222` (`num142`, `num143` — the body's bottom edge) and
+        // `NPC.NewNPC`'s `Bottom = (X, Y)` (`NPC.cs:81729`): the ported kind
         // lands with its top-left at the anchor minus half its box.
         let mut app = app_with(105, 4 * 36, 0); // style 4 → the Blue Slime, y − 12
         trip_and_tick(&mut app);
@@ -2414,7 +2422,7 @@ mod tests {
 
     #[test]
     fn w4_e21_the_bunny_statue_spawns_the_plain_bunny() {
-        // The Bunny statue = style 9 (`Wiring.cs:2301-2313`): no party → the
+        // The Bunny statue = style 9 (`Wiring.cs:2376-2388`): no party → the
         // plain bunny 46 at the verbatim bottom-center anchor (y − 12). The
         // kind is now rostered (`NpcKind::Bunny`, the 18x20 aiStyle-7 critter).
         let mut app = app_with(105, 9 * 36, 0);
@@ -2433,7 +2441,7 @@ mod tests {
 
     #[test]
     fn w4_e21_the_bunny_statue_spawns_the_party_bunny_while_the_party_is_up() {
-        // `BirthdayParty.PartyIsUp` (`Wiring.cs:2304-2307`): the party bunny
+        // `BirthdayParty.PartyIsUp` (`Wiring.cs:2379-2382`): the party bunny
         // 540 replaces the plain bunny 46. The app mirrors the party state in
         // before the wiring step (`set_party_is_up`), so the request id — and
         // the spawned kind — follow it.
@@ -2449,7 +2457,7 @@ mod tests {
 
     #[test]
     fn w4_e21_the_bunny_group_cap_counts_both_bunny_kinds() {
-        // `NPC.MechSpawn`'s bunny group (`NPC.cs:7443-7449`): 46/540/303/337
+        // `NPC.MechSpawn`'s bunny group (`NPC.cs:7477-7483`): 46/540/303/337
         // count together. Ten live bunnies (the global cap) block the statue
         // even though the request is the party bunny 540 and the live ones
         // are the plain 46 — the group, not the exact type.
@@ -2485,7 +2493,7 @@ mod tests {
 
     #[test]
     fn e5_1_the_style_28_cap_blocks_the_eleventh_bird() {
-        // `NPC.MechSpawn`'s bird group (74/297/298, `NPC.cs:7462-7517`): ten
+        // `NPC.MechSpawn`'s bird group (74/297/298, `NPC.cs:7470-7476`): ten
         // live birds hit the global cap; the roll never runs (the cap is checked
         // before the draw, `Wiring.cs:2427-2429`) and no new bird spawns.
         let mut app = app_with(105, 28 * 36, 0);
@@ -2501,8 +2509,9 @@ mod tests {
 
     #[test]
     fn e5_2_a_blocked_ceiling_cap_still_emits_the_zero_artifact() {
-        // `Wiring.cs:1977-1981`: `num95 = 185` is set before the cap (`:1944`),
-        // so a blocked cap still spawns the tail once with the untouched
+        // `Wiring.cs:1983-2037` (case -7): `num96 = 185` is set before the
+        // cap (`:1984-2036`), so a blocked cap still spawns the tail
+        // (`:2051-2054`) once with the untouched
         // `vector3 = (0,0)`, speed 0 and damage 0.
         let mut app = app_with(137, 0, -126); // kind 137, frameY −126 → variant −7
         // Four 185s within 50 px of the cap anchor `(10*16+8, 20*18+8)`:
@@ -2520,7 +2529,7 @@ mod tests {
         }
         trip_and_tick(&mut app);
         // The untouched (0,0) request is the projectile CENTRE
-        // (`Projectile.cs:10876-10877`), so the 14x14 ball's top-left is
+        // (`Projectile.cs:10943-10944`), so the 14x14 ball's top-left is
         // (-7,-7).
         let (half_w, half_h) = crate::projectile::proj_data(crate::projectile::TRAP_SPIKY_BALL)
             .map_or((7.0, 7.0), |d| (d.w * 0.5, d.h * 0.5));
@@ -2579,8 +2588,8 @@ mod tests {
         assert_eq!(app.items.len(), 11, "the heart drops despite the noise");
         let heart = app.items.last().unwrap();
         assert_eq!(heart.kind, 58, "the C# ItemID.Heart");
-        // `Wiring.cs:2385`: `Item.NewItem(source, num140, num141 - 16, 0, 0,
-        // 58)` — the zero-size rect centres at `(num140, num141 - 16)`, and
+        // `Wiring.cs:2460`: `Item.NewItem(source, num142, num143 - 16, 0, 0,
+        // 58)` — the zero-size rect centres at `(num142, num143 - 16)`, and
         // `spawn_item_drop_centre` then places the 16x16 box at `centre -
         // SIZE/2` (`Item.NewItem`'s `position = X - width*0.5`).
         let anchor_y = (20.0 + 3.0) * 16.0 - 16.0 - crate::item::SIZE * 0.5;
@@ -2597,13 +2606,13 @@ mod tests {
 
     // ---- S1-P-i52 — the statue drops' seasonal remap (written, NOT run) ----
 
-    /// `Item.NewItem`'s remap at the statue drain (`Item.cs:49668-49714`
-    /// via `Wiring.cs:2385`/`:2404`): the Halloween season drops the
+    /// `Item.NewItem`'s remap at the statue drain (`Item.cs:41860-41906`
+    /// via `Wiring.cs:2460`/`:2479`): the Halloween season drops the
     /// Candy Apple 1734 / Soul Cake 1735, the Christmas season the
     /// Candy Cane 1867 / Sugar Plum 1868 — deterministically, no remap
     /// roll. The classic out-of-season world keeps 58/184 (the dw_4_3 pin).
     /// The FOLLOWING `Item.NewItem` still draws its `Prefix` + velocity pair
-    /// (`:49730`/`:49749-49750`) on the same stream.
+    /// (`Item.cs:41922`/`:41941-41942`) on the same stream.
     /// W4-f39: the remap reads the RESOLVED `World.halloween`/`xmas` (the
     /// endless seed produces them via `forceHalloweenForever`); the test
     /// sets the resolved flag the seed would yield.
@@ -2617,9 +2626,9 @@ mod tests {
             app.world.halloween = true;
             crate::world_sim::items::install_season_flags(&app.world);
             // F-12: the statue remap rides the `UpdateWorldGen` stream. The
-            // single-season remap is draw-free (`Item.cs:49692-49713`), but
+            // single-season remap is draw-free (`Item.cs:41882-41906`), but
             // the `Item.NewItem` spawn itself carries the `Prefix` roll and
-            // the velocity pair (`:49730`/`:49749-49750`) on that stream.
+            // the velocity pair (`Item.cs:41922`/`:41941-41942`) on that stream.
             let key = crate::app::RngKey::UpdateWorldGen;
             let mut expect = app.rngs.stream(key).clone();
             let _ = crate::prefix::roll_prefix(halloween_kind, -1, &mut expect);
@@ -2648,10 +2657,10 @@ mod tests {
     }
 
     /// Both seasons: ONE `Next(2)` on the wiring stream per statue drop
-    /// (`Item.cs:49683`/`:49687` — `NextFromList`, `Utils.cs:1213-1216`),
+    /// (`Item.cs:41875`/`:41879` — `NextFromList`, `Utils.cs:1240-1243`),
     /// consumed AFTER the caps passed, then the `Item.NewItem` spawn's
-    /// `Prefix` + velocity pair (`:49730`/`:49749-49750`). The anniversary
-    /// seed wins with a `Next(3)` (`:49672`/`:49676`).
+    /// `Prefix` + velocity pair (`Item.cs:41922`/`:41941-41942`). The anniversary
+    /// seed wins with a `Next(3)` (`Item.cs:41864`/`:41868`).
     #[test]
     fn s1_p_i52_the_both_seasons_statue_drop_draws_once_on_the_wiring_stream() {
         use tr_core::unified_random::UnifiedRandom;
@@ -2665,7 +2674,7 @@ mod tests {
         let mut twin = UnifiedRandom::new(11);
         let want = [1734u16, 1867][twin.next_max(2) as usize];
         // The `Item.NewItem` spawn follows the pick on the same stream:
-        // `Prefix` (`Item.cs:49730`) then the velocity pair (`:49749-49750`).
+        // `Prefix` (`Item.cs:41922`) then the velocity pair (`Item.cs:41941-41942`).
         let _ = crate::prefix::roll_prefix(want, -1, &mut twin);
         let _ = twin.next_range(-30, 31);
         let _ = twin.next_range(-40, -15);
@@ -2691,7 +2700,7 @@ mod tests {
     }
 
     /// A CAP-blocked statue spawn consumes NO remap draw — the C# evaluates
-    /// `Item.MechSpawn` before `Item.NewItem` (`Wiring.cs:2383`'s `&&`
+    /// `Item.MechSpawn` before `Item.NewItem` (`Wiring.cs:2458`'s `&&`
     /// chain), so the seasonal roll never runs when the caps refuse.
     #[test]
     fn s1_p_i52_the_capped_statue_spawn_draws_no_remap_roll() {
@@ -2713,10 +2722,10 @@ mod tests {
 
     #[test]
     fn dw_4_4_the_teleport_statue_moves_only_the_rolled_npc() {
-        // `Wiring.cs:2442-2468`: the roster collection (≤50, index order), the
+        // `Wiring.cs:2516-2543`: the roster collection (≤50, index order), the
         // single roll from the core stream, and the move of the rolled NPC
         // only — to `(x - w/2, y - h - 1)`.
-        // Roster B (`Wiring.cs:2442-2468`) is the town NPCs — the Nurse (18)
+        // Roster B (`Wiring.cs:2516-2543`) is the town NPCs — the Nurse (18)
         // and the Dryad (20) are ported.
         let mut app = app_with(105, 41 * 36, 0);
         app.npcs.push(npc_of(crate::npc::NpcKind::Nurse, 100.0, 100.0));
@@ -2762,7 +2771,7 @@ mod tests {
         // rides the `NPC.Teleport` replay — style 14 has NO TeleportEffect
         // arm (zero dust, the wiring stream spends only the roster roll),
         // but the `teleportTime`/`teleportStyle` grants latch
-        // (`NPC.cs:81052-81053`) for the per-tick fade.
+        // (`NPC.cs:82032-82033`) for the per-tick fade.
         assert_eq!(moved.teleport_time, 1.0, "the teleport time latches");
         assert_eq!(moved.teleport_style_id, 14, "the statue's style 14");
         assert_eq!(
@@ -2786,7 +2795,7 @@ mod tests {
     }
 
     /// W4-g11 wiring — the pad pair's `Player.Teleport`/`NPC.Teleport`
-    /// (`Wiring.cs:3154`/`:3170`, the default style 0): both entities move by
+    /// (`Wiring.cs:3237`/`:3253`, the default style 0): both entities move by
     /// the pad delta, the Entry/Exit effect pairs draw type-159 dust on the
     /// `UpdateWorldGen` stream (the wiring tick's swap), and the
     /// `teleportTime`/`teleportStyle` grants land. Union-exec: the camera

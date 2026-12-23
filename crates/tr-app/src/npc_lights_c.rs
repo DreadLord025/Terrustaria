@@ -17,8 +17,8 @@
 //! * 1.5f` and then cast the body line — the same colour and the same
 //! walk, one shared fn. The cast feeds the SAME
 //! [`crate::entity_lights::EntityLights`] pair as every other family (one
-//! list pair per engine, `LightingEngine.cs:36-38`, max-merged one frame
-//! late `:208-235`); the tile-anchor vocabulary is shared from there.
+//! list pair per engine, `LightingEngine.cs:35-37`, max-merged one frame
+//! late `:211-238`); the tile-anchor vocabulary is shared from there.
 //!
 //! ## Negative census (the remainder is exactly these two)
 //!
@@ -33,7 +33,7 @@
 //!   `CastLightOpen` casts ported here.
 //! * Zero `TileLightScanner`/`LightingEngine`/`lightValue`/`SpreadLight`/
 //!   other `CastLight*` forms in NPC.cs. The `CastLightOpen` DELEGATE
-//!   itself (`DelegateMethods.cs:726-741`) is W4-e8's `tile_lights.rs`
+//!   itself (`DelegateMethods.cs:729-744`) is W4-e8's `tile_lights.rs`
 //!   scope — that module's header explicitly leaves the NPC update-side
 //!   call sites to the NPC modules; this module carries the NPC-side
 //!   call-site copy (the `npc_ai_town.rs::plot_line` precedent for the
@@ -57,7 +57,7 @@
 //! `AI_109`'s wraps sit in the tail blocks (`:67084`/`:67116`, after the
 //! per-kind block). Neither 566/567 nor 564/565 wraps its cast.
 //!
-//! ## The walk (verbatim `Utils.PlotTileLine`, `Utils.cs:2337-2350`)
+//! ## The walk (verbatim `Utils.PlotTileLine`, `Utils.cs:2445-2485`)
 //!
 //! `Top` = `(position.X + width/2, position.Y)`, `Bottom` = `(position.X
 //! + width/2, position.Y + height)` (`Entity.cs:86-91`/`:120-125`), so
@@ -66,12 +66,12 @@
 //! offset signs: `point = start - perp` is the RIGHT edge (`cx + w/2`)
 //! and `point2 = start + perp` the LEFT edge — so `lineMinOffset` is the
 //! right-column offset and the inner span walks RIGHT→LEFT
-//! (`Utils.cs:2343-2349`). The four `ToTileCoordinates` points
-//! (`Utils.cs:1807-1810`: `(int)v >> 4` — truncate the coordinate, then
+//! (`Utils.cs:2478-2484`). The four `ToTileCoordinates` points
+//! (`Utils.cs:1891-1900`: `(int)v >> 4` — truncate the coordinate, then
 //! ARITHMETIC-shift) give the offsets relative to the start tile; the
 //! outer `PlotLine` walks the centre column (`jump: true` default), each
 //! step plotting the horizontal span with `jump: false`
-//! (`Utils.cs:2238-2292`). `PlotLine`'s `i != x1` loop NEVER plots the
+//! (`Utils.cs:2351-2405`). `PlotLine`'s `i != x1` loop NEVER plots the
 //! end point (only the `x0 == x1 && y0 == y1` head plots a lone tile),
 //! so the span's LEFTMOST column is dropped (the 18 px skeleton's
 //! 2-column span lights only its right column; the 34 px mage's
@@ -82,7 +82,7 @@
 //! of the C# per-frame list, so this port keeps the C# right-first order.
 //! `CastLightOpen` never aborts an in-bounds walk (it returns true even
 //! on a solid tile — the open-test gates only the light,
-//! `DelegateMethods.cs:726-741`), so the abort paths are unreachable
+//! `DelegateMethods.cs:729-744`), so the abort paths are unreachable
 //! here but kept verbatim.
 
 use glam::Vec2;
@@ -100,7 +100,7 @@ pub(crate) type Light = (i32, i32, [f32; 3]);
 /// literals, so the f32 rounding order is the C#'s.
 const DD2_CAST_RGB: [f32; 3] = [0.3 * 1.5, 0.05 * 1.5, 0.45 * 1.5];
 
-/// `Utils.PlotLine` (`Utils.cs:2238-2292`) — the Bresenham walk with the
+/// `Utils.PlotLine` (`Utils.cs:2351-2405`) — the Bresenham walk with the
 /// `jump: false` double-plot on the minor-axis step. `plot` returns false
 /// to abort (the C# `TileActionAttempt` convention). The
 /// `npc_ai_town.rs::plot_line` twin — kept here so the light feed does
@@ -162,7 +162,7 @@ fn plot_line(
 }
 
 /// `DelegateMethods.CastLightOpen` — the ONE delegate copy is W4-e8's
-/// `tile_lights.rs::cast_light_open` (`DelegateMethods.cs:726-741`, the
+/// `tile_lights.rs::cast_light_open` (`DelegateMethods.cs:729-744`, the
 /// merger keep-one per research/366 §1 f8 row); this adapter only folds
 /// the DD2 colour into the `CastLightEnv` (the C# sets `v3_1` before
 /// `Utils.PlotTileLine`; `v2_1`/`f_1` are unread by CastLightOpen).
@@ -176,18 +176,18 @@ fn cast_light_open(world: &World, x: i32, y: i32, rgb: [f32; 3], out: &mut Vec<L
 }
 
 /// `Utils.PlotTileLine(Top, Bottom, width, CastLightOpen)`
-/// (`Utils.cs:2337-2350`) — the vertical body line with the half-width
+/// (`Utils.cs:2445-2485`) — the vertical body line with the half-width
 /// perpendicular offset. For the NPC's vertical Top→Bottom line the unit
 /// direction is (0,1), so the perpendicular is (−1,0)·w/2: the offsets
 /// are pure ±w/2 in X (the `npc_ai_town.rs::body_line_avoids` twin, with
 /// the light delegate instead of the avoid probe). The four points use
-/// `ToTileCoordinates`' truncate-then-ARITHMETIC-shift (`Utils.cs:1807-
-/// 1810`) — NOT the quotient form, they differ below zero.
+/// `ToTileCoordinates`' truncate-then-ARITHMETIC-shift (`Utils.cs:1891-
+/// 1900`) — NOT the quotient form, they differ below zero.
 fn body_line_cast(world: &World, x: f32, y: f32, w: f32, h: f32, rgb: [f32; 3], out: &mut Vec<Light>) {
     let half = w as f64 / 2.0;
     let start = (x + w / 2.0, y);
     let end = (x + w / 2.0, y + h);
-    // `:2342-2344` — perp = (-dir.Y, dir.X) * w/2 = (-w/2, 0) for the
+    // `:2475-2477` — perp = (-dir.Y, dir.X) * w/2 = (-w/2, 0) for the
     // vertical line, so `start - perp` is the RIGHT edge (lineMinOffset)
     // and `start + perp` the LEFT edge (lineMaxOffset): the inner span
     // walks RIGHT→LEFT, verbatim.
@@ -254,7 +254,7 @@ mod tests {
     /// span [160, 178] → columns 10..11; the inner span walks right→left
     /// and `PlotLine` never plots its end point, so only column 11
     /// lights. Rows y=176..215 → tiles 11, 12, 13; the outer walk plots
-    /// 11 and 12 (the end row 13 is unploted, `Utils.cs:2256`).
+    /// 11 and 12 (the end row 13 is unploted, `Utils.cs:2369`).
     #[test]
     fn the_skeleton_cast_lights_the_right_column_of_each_body_row() {
         let w = World::new("t".into(), 64, 800);
@@ -291,7 +291,7 @@ mod tests {
         assert_eq!(dd2_body_cast_light(&t3, &w), lights);
     }
 
-    /// `CastLightOpen`'s open-test (`DelegateMethods.cs:736`): an active
+    /// `CastLightOpen`'s open-test (`DelegateMethods.cs:739`): an active
     /// solid stone block (TileID.Stone 1) stays DARK, but the walk does
     /// not abort — the rows below it still light. An actuated
     /// (`inActive()`) stone lights again.
@@ -314,7 +314,7 @@ mod tests {
     /// [-20, -2] → columns -2..-1 (shift: -2>>4 = -1, -11>>4 = -1; the
     /// quotient form would give 0 for both); the first plotted tile
     /// (-1, -2) is OUT of world, so CastLightOpen's bounds gate aborts
-    /// the whole walk — no lights (`DelegateMethods.cs:728-731`).
+    /// the whole walk — no lights (`DelegateMethods.cs:731-734`).
     #[test]
     fn an_out_of_world_cast_aborts_the_walk() {
         let w = World::new("t".into(), 64, 800);

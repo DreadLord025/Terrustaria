@@ -812,9 +812,9 @@ mod w4_f28_tests {
                     "MechdusaSummon": "Summons ???\n'You really shouldn't'",
                     "Apple": "{$CommonItemTooltip.MinorStats}\n'An apple a day keeps Doctor Bones away!'",
                     "SlimeStaff": "Summons a baby slime to fight for you",
-                    "FireWhip": "{$CommonItemTooltip.Whips}\nStrike enemies with blazing energy",
+                    "FireWhip": "{$CommonItemTooltip.Whips}\nStrike enemies with blazing energy\nBlazing energy explodes from enemies hit by summons",
                     "LivingWoodWand": "Places living wood",
-                    "StrangeBrew": "Side Effects May Include:\n-Unpredictable Healing",
+                    "StrangeBrew": "Side Effects May Include:\n-Unpredictable Healing\n-Inconsistent Potion Sickness\n-Brief Periods of Inexplicable Invulnerability\n'It looks and smells terrible'",
                     "FalconBlade": "Rapid attacks deal more damage",
                     "GravityGlobe": "Allows the holder to reverse gravity\nPress Up to change gravity",
                     "DiscountCard": "Lowers shop prices by 20%",
@@ -849,7 +849,7 @@ mod w4_f28_tests {
                             "BaitRequired": "Requires bait to catch fish" },
                 "UI": { "ItemCannotBePlacedInsideItself": "Placing into itself will be blocked",
                         "ItemLoadoutShared": "Shared with other loadouts",
-                        "ItemLoadoutShareHint": "Favorite to share across loadouts",
+                        "ItemLoadoutShareHint": "{InputTriggerUI_FavoriteItem} to share across loadouts",
                         "ItemSetBonusGeneral": "Set Bonus: {Description}",
                         "ItemSetBonusEquipped": "Set Bonus ({Numerator}/{Denominator})\n{Description}",
                         "ItemSetBonusDecidedByHead": "Changes with head piece" }
@@ -865,7 +865,7 @@ mod w4_f28_tests {
         rows.iter().map(|(t, _)| t.as_str()).collect()
     }
 
-    /// W4-f28 — the Wireable row's statue exception (`Main.cs:20942`): the
+    /// W4-f28 — the Wireable row's statue exception (`Main.cs:21347-21351`): the
     /// Fish Statue 444 is in `IsWireableStatue` (wireable), the Armor Statue
     /// 360 is not (the tile-105 exception blocks it); the Chest 48 prints
     /// Wireable AND Container (tile 21 is a mechanism).
@@ -882,7 +882,7 @@ mod w4_f28_tests {
         assert!(texts(&rows).contains(&"Collects nearby dropped items when signalled"));
     }
 
-    /// W4-f28 — the cursed-by-Plantera swap (`Main.cs:20961`): the Jungle
+    /// W4-f28 — the cursed-by-Plantera swap (`Main.cs:21366`): the Jungle
     /// Key's first tooltip line is tip[59] while Plantera stands, the plain
     /// text once she is downed.
     #[test]
@@ -902,7 +902,7 @@ mod w4_f28_tests {
         assert!(texts(&rows).contains(&"Unlocks a Jungle Chest in the dungeon"));
     }
 
-    /// W4-f28 — the Mechdusa summon rows (`Main.cs:20983-20999`): in a
+    /// W4-f28 — the Mechdusa summon rows (`Main.cs:21388-21404`): in a
     /// Mechdusa world the Mechanical Worm's last line becomes 'Part of a
     /// set'; outside one the Suspicious Looking Skull drops its last TWO
     /// lines for the dead-world notice.
@@ -927,8 +927,8 @@ mod w4_f28_tests {
         assert!(!t.contains(&"'You really shouldn't'"));
     }
 
-    /// W4-f28 — the anniversary/FTW rows (`Main.cs:20973-20982`) and the
-    /// DD2 crystal-gear warning (`:21000-21004`).
+    /// W4-f28 — the anniversary/FTW rows (`Main.cs:21378-21387`) and the
+    /// DD2 crystal-gear warning (`:21405-21409`).
     #[test]
     fn w4_f28_the_seed_and_dd2_rows_gate_on_the_world_flags() {
         let _g = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -962,8 +962,8 @@ mod w4_f28_tests {
         assert!(!texts(&rows).contains(&warning.as_str()));
     }
 
-    /// W4-f28 — the well-fed expert row (`Main.cs:21005-21009`) and the
-    /// buff-duration row (`:21010-21015`): the Apple's 18000 ticks print
+    /// W4-f28 — the well-fed expert row (`Main.cs:21410-21414`) and the
+    /// buff-duration row (`:21415-21420`): the Apple's 18000 ticks print
     /// the MINUTE arm (18000/60 = 300 s ≥ 60 → round(300/60) = 5); a
     /// 90-tick buff prints round(1.5) = 2 seconds (banker's).
     #[test]
@@ -992,7 +992,7 @@ mod w4_f28_tests {
     }
 
     /// W4-f28 — the yoyo placeholder + Expert/Master rows
-    /// (`Main.cs:21016-21031`): the Code 1 carries the " " row at the
+    /// (`Main.cs:21421-21436`): the Code 1 carries the " " row at the
     /// returned logo index; the Gravity Globe (expert) prints Expert and
     /// its name colour is the disco cycle, not the rare-8 yellow.
     #[test]
@@ -1019,7 +1019,7 @@ mod w4_f28_tests {
     }
 
     /// W4-f28 — the favourite + social + tile-wand rows
-    /// (`Main.cs:20655-20668`, `:20828-20832`) and the bank-blocked notice
+    /// (`Main.cs:21054-21071`, `:21232-21236`) and the bank-blocked notice
     /// (`ChestUI.cs:1291-1302`).
     #[test]
     fn w4_f28_the_favourite_social_and_wand_rows() {
@@ -1084,7 +1084,7 @@ mod w4_f28_tests {
     }
 
     /// W4-f28 — the place/ammo/consumable ladder's repairs
-    /// (`Main.cs:20919-20936`): the Goldfish 261 is PlaceTileOnAltUse (the
+    /// (`Main.cs:21324-21341`): the Goldfish 261 is PlaceTileOnAltUse (the
     /// place row without consumable — it IS consumable too, but the set is
     /// the gate that matters for the non-consumable members); the Acorn 27
     /// is notAmmo (no ammo row despite ammo 27); the Shadow Scale 86 is
@@ -1118,7 +1118,7 @@ mod w4_f28_tests {
         fish.consumable = false;
         assert!(place_row_active(&fish, 261));
         // The e16 `wall > 0` rider (research/128 §2 row 16 / §6, retire
-        // receipts research/130 §1-S12): `createWall > 0` (`Main.cs:20919`)
+        // receipts research/130 §1-S12): `createWall > 0` (`Main.cs:21324`)
         // — the generator's option mapping admits Some(0), which the C#
         // refuses; Some(1) admits the place gate. The Acorn's own tile
         // stays out of the fixture so ONLY the wall arm is exercised.
@@ -1130,11 +1130,11 @@ mod w4_f28_tests {
         assert!(place_row_active(&wall_zero, 27), "Some(1) places");
     }
 
-    /// W4-f28 — the damage gate's coin-gun arm (`Main.cs:20669`): the
+    /// W4-f28 — the damage gate's coin-gun arm (`Main.cs:21072`): the
     /// Copper Coin's damage row appears only while the player carries the
     /// Coin Gun 905 (the 58-slot `HasItem` scan rides `ctx.has_coin_gun`);
     /// the Strange Brew's life row prints the RANGE form
-    /// (`:20878-20882`).
+    /// (`:21282-21292`).
     #[test]
     fn w4_f28_the_coin_gun_gate_and_the_range_restore() {
         let _g = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -1150,7 +1150,7 @@ mod w4_f28_tests {
         assert!(texts(&rows).contains(&"Restores from 70 to 120 life"), "{:?}", texts(&rows));
     }
 
-    /// W4-f28 — the use-time row's whip gate (`Main.cs:20717`): the Slime
+    /// W4-f28 — the use-time row's whip gate (`Main.cs:21121`): the Slime
     /// Staff (summon, projectile 266 — no whip) prints NO use-time row;
     /// the Fire Whip 4912 (whip 913) does.
     #[test]
@@ -1164,7 +1164,7 @@ mod w4_f28_tests {
         assert!(texts(&rows).contains(&tier.as_str()), "{:?}", texts(&rows));
     }
 
-    /// W4-f28 — the prefix comparison rows (`Main.cs:21032-21266`): the
+    /// W4-f28 — the prefix comparison rows (`Main.cs:21437-21684`): the
     /// Legendary Iron Broadsword's damage/speed/crit/size/knockback deltas
     /// against the fresh defaults, the mana row's INVERTED colour, the
     /// accessory fixed rows and the armor-penetration format.
@@ -1195,7 +1195,7 @@ mod w4_f28_tests {
         let fixed = format!("+1{}", crate::lang::tip(25));
         assert!(texts(&rows).contains(&fixed.as_str()), "{:?}", texts(&rows));
         // The Arcane 66 accessory prefix: "+20 " + tip[31] (the literal
-        // carries the trailing space, `:21178`).
+        // carries the trailing space, `:21596`).
         let ctx = TooltipContext { prefix: 66, ..Default::default() };
         let rows = item_tooltip_lines(18, def(18), ctx);
         let fixed = format!("+20 {}", crate::lang::tip(31));
@@ -1206,7 +1206,7 @@ mod w4_f28_tests {
         let rows = item_tooltip_lines(18, def(18), ctx);
         assert!(texts(&rows).contains(&"+10 armor penetration"), "{:?}", texts(&rows));
         assert!(texts(&rows).contains(&"+3 summon tag damage"), "{:?}", texts(&rows));
-        // The Master row (`:21027`): the master trophy 4924 (rare −13)
+        // The Master row (`:21432-21436`): the master trophy 4924 (rare −13)
         // prints it; the Guarding 63 prefix (×1.1 value ≥ 1.05) shifts the
         // instance rare −13 → −12 (the shift_rare clamp skips ≤ −11) and
         // the row drops. (The ×1.05 tier stays put — `1.05f` is
@@ -1248,8 +1248,8 @@ mod w4_f28_tests {
         assert_eq!(mana.1, PREFIX_NEGATIVE);
     }
 
-    /// W4-f28 — the rapid-attack damage scale (`Main.cs:20673-20676`,
-    /// `Player.cs:18251-18273`): the Falcon Blade's damage row reads
+    /// W4-f28 — the rapid-attack damage scale (`Main.cs:21077-21080`,
+    /// `Player.cs:18352-18385`): the Falcon Blade's damage row reads
     /// `min(bonus, 0.5)`; the charge caps at 0.62 and decays 0.005/tick.
     #[test]
     fn w4_f28_the_rapid_attack_scale_caps_and_decays() {
@@ -1269,13 +1269,17 @@ mod w4_f28_tests {
         let out = p.apply_rapid_attack_bonus(25, 2608, true);
         assert_eq!(out, 37);
         assert!((p.rapid_attack_bonus - 0.62).abs() < 1e-6, "the 0.62 cap");
+        // The per-tick decay (`Player.cs:18379-18386`, ResetEffects' head):
+        // one update subtracts 0.005.
+        p.update(&world, crate::player::PlayerInput::default());
+        assert!((p.rapid_attack_bonus - 0.615).abs() < 1e-6, "the 0.005/tick decay");
         // A non-member passes through.
         assert_eq!(p.apply_rapid_attack_bonus(12, 4, true), 12);
     }
 
     /// W4-f28 — the Revolver's visual crit (`Item.cs:637-645`): the crit
     /// row adds the charging bonus clamped [0, 100]; the set-bonus row
-    /// (`Main.cs:21267-21311`) prints the grey single-piece text unworn
+    /// (`Main.cs:21687-21727`) prints the grey single-piece text unworn
     /// and the green complete text worn.
     #[test]
     fn w4_f28_the_visual_crit_and_the_set_bonus_row() {
@@ -1320,9 +1324,30 @@ mod w4_f28_tests {
         let rows = item_tooltip_lines(100, def(100), ctx);
         let set_row = rows.iter().find(|(t, _)| t.starts_with("Set Bonus (3/3)")).expect("the worn row");
         assert_eq!(set_row.1, [50.0 / 255.0, 205.0 / 255.0, 50.0 / 255.0, 1.0]);
+        // Worn with a PARTIAL set (head + legs only): the grey alpha-1.0 arm
+        // (`Main.cs:21725`, `result.Complete == false`).
+        let mut partial = crate::player::Player::spawn(&world);
+        set(&mut partial, 0, 102);
+        set(&mut partial, 2, 100);
+        let ctx = TooltipContext {
+            player: Some(&partial),
+            flags: HoverFlags { worn_armor: true, ..Default::default() },
+            ..Default::default()
+        };
+        let rows = item_tooltip_lines(100, def(100), ctx);
+        let set_row = rows.iter().find(|(t, _)| t.starts_with("Set Bonus (2/3)")).expect("the partial row");
+        assert_eq!(set_row.1, [130.0 / 255.0, 130.0 / 255.0, 130.0 / 255.0, 1.0]);
+        // Worn armour without a local player (`player == None`): no set row
+        // (the `else if let Some(p) = player` arm).
+        let ctx = TooltipContext {
+            flags: HoverFlags { worn_armor: true, ..Default::default() },
+            ..Default::default()
+        };
+        let rows = item_tooltip_lines(100, def(100), ctx);
+        assert!(!texts(&rows).iter().any(|t| t.starts_with("Set Bonus")), "{:?}", texts(&rows));
     }
 
-    /// W4-f28 — the equipable row's shopping arm (`Main.cs:20818-20825`):
+    /// W4-f28 — the equipable row's shopping arm (`Main.cs:21220-21230`):
     /// the Discount Card prints tip[60] while a shop is open, tip[23]
     /// otherwise.
     #[test]
@@ -1341,8 +1366,8 @@ mod w4_f28_tests {
         assert!(!t.contains(&crate::lang::tip(23).as_str()));
     }
 
-    /// W4-f28 — the knockback display chain (`Main.cs:20333-20350` +
-    /// `:20753-20765`): the quiver ×1.1 INT truncation, the Psycho Knife
+    /// W4-f28 — the knockback display chain (`Main.cs:20729-20746` +
+    /// `:21157-21206`): the quiver ×1.1 INT truncation, the Psycho Knife
     /// self-hold stealth arm and the gloves' melee scale — and the prefix
     /// row's oldKB is the UNSCALED instance knockback.
     #[test]
@@ -1371,11 +1396,11 @@ mod w4_f28_tests {
     }
 
     /// W4-f28 salvage (research/128 §5-e16.1) — the fishing rows
-    /// (`Main.cs:20804-20815`): the power row reads the vanilla's OWN typo'd
-    /// key `GameUI.PrecentFishingPower` (`:20806`); the base-era
+    /// (`Main.cs:21208-21219`): the power row reads the vanilla's OWN typo'd
+    /// key `GameUI.PrecentFishingPower` (`:21210`); the base-era
     /// `RecentFishingPower` spelling resolved nothing. The Wood Fishing Pole
     /// 2289 (power 5) prints "5% fishing power" then the argument-less
-    /// BaitRequired row (`:20808`).
+    /// BaitRequired row (`:21212`).
     #[test]
     fn w4_f28_the_fishing_rows_read_the_vanilla_typo_key() {
         let _g = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -1416,7 +1441,7 @@ mod w4_f28_tests {
 
     /// W4-f28 salvage (research/128 §5-e16.3, e16
     /// `w4_e16_the_knockback_delta_reads_the_prefix_only_oldkb`): oldKB is
-    /// captured BEFORE the glove scale (`Main.cs:20333`) — the Legendary
+    /// captured BEFORE the glove scale (`Main.cs:20729`) — the Legendary
     /// Iron Broadsword's knockback DELTA row stays prefix-only (+15%) even
     /// with the glove, while the WORD tier reads the glove-scaled
     /// 5.5 × 1.15 × 2 = 12.65 → the insane word tip[22].
@@ -1443,13 +1468,17 @@ mod w4_f28_tests {
     /// `w4_e16_the_loadout_share_arm_suppresses_the_equipable_row`): a
     /// shareable context (8-12, `ItemSlot.cs:395-399`) latches `flag` — the
     /// favourited Meteor Helmet prints UI.ItemLoadoutShared and the
-    /// equipable row drops (`Main.cs:20816`'s `!flag`); the unfavourited
-    /// piece latches flag2 (the share hint at the tail, `:21312-21317`,
-    /// OurFavoriteColor (255,231,69) at alpha 190, `Main.cs:66748`).
+    /// equipable row drops (`Main.cs:21220`'s `!flag`); the unfavourited
+    /// piece latches flag2 (the share hint at the tail, `:21730-21735`,
+    /// OurFavoriteColor (255,231,69) at alpha 190, `Main.cs:892`).
     #[test]
     fn w4_f28_the_loadout_share_arm_suppresses_the_equipable_row() {
         let _g = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         register_lang();
+        // The vanilla `UI.ItemLoadoutShareHint` carries the
+        // `{InputTriggerUI_FavoriteItem}` placeholder; bind it as "Favorite"
+        // so the row exercises the substitution.
+        crate::lang::test_set_substitution("InputTriggerUI_FavoriteItem", "Favorite");
         let flags = HoverFlags { context: 8, favorited: true, worn_armor: true, ..Default::default() };
         let ctx = TooltipContext { flags, ..Default::default() };
         let rows = item_tooltip_lines(123, def(123), ctx);
@@ -1466,7 +1495,7 @@ mod w4_f28_tests {
             .find(|(t, _)| t == "Favorite to share across loadouts")
             .expect("the share hint");
         assert_eq!(hint.1, [1.0, 231.0 / 255.0, 69.0 / 255.0, 190.0 / 255.0]);
-        // The setting off drops the hint (Player.cs:372/:412).
+        // The setting off drops the hint (Player.cs:392-394).
         let ctx = TooltipContext { flags, show_loadout_share_hint: false, ..Default::default() };
         let rows = item_tooltip_lines(123, def(123), ctx);
         assert!(!texts(&rows).iter().any(|t| t.contains("share across loadouts")));
@@ -1480,11 +1509,11 @@ mod w4_f28_tests {
     }
 
     /// W4-f28 — the diff 1/2 name colours (`GetItemNameColor`,
-    /// `Main.cs:20620-20627`): the mediumcore `mcColor` (1, 0.6, 0) and the
-    /// hardcore `hcColor` (1, 0.15, 0.1) (`Main.cs:66765-66766`) override
+    /// `Main.cs:20955-21027`): the mediumcore `mcColor` (1, 0.6, 0) and the
+    /// hardcore `hcColor` (1, 0.15, 0.1) (`Main.cs:984,986`) override
     /// EVERY rarity colour, the expert disco included. The item tooltip's
     /// own call passes 0; the stealthed-remote-player hover passes the
-    /// character's difficulty (`:42934`). WRITTEN NOT RUN (code-only mode).
+    /// character's difficulty (`:44068`).
     #[test]
     fn w4_f28_the_diff_colours_override_every_rarity() {
         let _g = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -1499,15 +1528,15 @@ mod w4_f28_tests {
         let c = tooltip_name_color(0, true, 1, &TooltipWorld::STOCK);
         assert_eq!(c, [1.0, 0.6, 0.0, 1.0]);
         // diff 2: the hardcore red, over the master pulse too.
-        // `new Color(1, 0.15f, 0.1f)` (`Main.cs:66765-66766`) truncates each
+        // `new Color(1, 0.15f, 0.1f)` (`Main.cs:986`) truncates each
         // channel to a byte: 0.15*255=38.25 -> 38, 0.1*255=25.5 -> 25.
         let hc = [1.0, 38.0 / 255.0, 25.0 / 255.0, 1.0];
         let c = tooltip_name_color(-13, false, 2, &TooltipWorld { master_color: 0.5, ..TooltipWorld::STOCK });
         assert_eq!(c, hc);
-        // The tooltip rows carry it through the context.
-        let ctx = TooltipContext { diff: 2, ..Default::default() };
-        let rows = item_tooltip_lines(4, def(4), ctx);
-        assert_eq!(rows[0].1, hc);
+        // The item tooltip's own call passes diff 0 (`:46588-46592`): the
+        // name row keeps the rarity colour (white for the rare-0 item 4).
+        let rows = item_tooltip_lines(4, def(4), TooltipContext::default());
+        assert_eq!(rows[0].1, [1.0, 1.0, 1.0, 1.0]);
         // Any other diff value keeps the rarity colour (the C# has only
         // the two arms).
         let c = tooltip_name_color(0, false, 3, &TooltipWorld::STOCK);
@@ -1515,11 +1544,11 @@ mod w4_f28_tests {
     }
 
     /// W4-f28 — the co-lane contracts (docs/ANALYSIS.md): the SharedFrom
-    /// loadout row (`Main.cs:20641-20644`, the g55 `GetSharedLoadoutItem`
+    /// loadout row (`Main.cs:21039-21042`, the g55 `GetSharedLoadoutItem`
     /// output), the Journey research rows through the TooltipContext seam
     /// (the c24 tracker), and the bestiary-notes rows through
     /// `HoverFlags.bestiary_notes` (the e23 writer's `\n`-joined string,
-    /// `UIBestiaryInfoItemLine.cs:137-156`). WRITTEN NOT RUN (code-only).
+    /// `UIBestiaryInfoItemLine.cs:137-156`).
     #[test]
     fn w4_f28_the_co_lane_rows_ride_their_contract_fields() {
         let _g = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());

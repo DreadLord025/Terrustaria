@@ -1258,23 +1258,27 @@ pub(crate) fn place_oasis(
 /// `Next(beachDistance + 300, maxTilesX - (beachDistance + 300))` /
 /// `Next(100, (int)worldSurface)`. The seed gate lives in the step
 /// adapter. Sub-vanilla width guard: the C#'s `Next(680, maxTilesX - 680)`
-/// throws below 1360 wide; the port skips the pass before any draw (the
-/// mining-explosives convention).
+/// throws below 1360 wide; the port keeps the unconditional C# `Next(2)`
+/// draw and skips only the placement loop (the mining-explosives convention).
 pub(crate) fn oasis(world: &mut World, gv: &mut GenVars, world_surface: f64, rng: &mut Rng) {
-    // `GenVars.oasisHeight` is the readonly static 20 (`GenVars.cs:473`,
-    // static ctor `:469-473`); re-pin it here so the pass and the later
+    // `GenVars.oasisHeight` is the readonly static 20
+    // (`WorldBuilding/GenVars.cs:270`); re-pin it here so the pass and the later
     // CactusPalm oasis block always see it even if a caller built the
     // `GenVars` with a zeroed default.
     gv.oasis_height = 20;
     let margin = BEACH_DISTANCE + 300;
+    // `:16344-16345`: `int num = Main.maxTilesX / 2100; num += genRand.Next(2);`
+    // — the Next(2) is drawn unconditionally, before any coordinate roll.
+    let num = world.width / 2100 + rng.range(0, 2);
     // `:16354-16355`: `Next(num2, maxTilesX - num2)` / `Next(100, (int)worldSurface)`.
     // C# `Next(min, max)` only throws for `min > max`; at equality it returns
     // `min` after one sample, so the guard is strict `<` (width 1360 and
-    // worldSurface 100 still run the pass).
+    // worldSurface 100 still run the pass). C# has no guard at all (a sub-1360
+    // world would throw inside the first placement roll), so the port keeps the
+    // C# Next(2) draw and skips only the placement loop (deliberate deviation).
     if world.width < margin * 2 || (world_surface as i32) < 100 {
         return;
     }
-    let num = world.width / 2100 + rng.range(0, 2);
     for _ in 0..num {
         let mut tries = world.width * 2;
         while tries > 0 {
@@ -1935,9 +1939,8 @@ pub(crate) fn grow_cat_tail_gen(world: &mut World, x: i32, j: i32, rng: &mut Rng
             .tile(x, num - 1)
             .is_some_and(|t| t.active() && crate::tileobject::tile_cut(t.kind))
     {
-        if let Some(t) = world.tile_mut(x, num - 1) {
-            kill_tile_gen(t);
-        }
+        // `WorldGen.cs:59597`: `KillTile(x, num - 1)`.
+        super::dungeon_room_content::kill_tile_gen(world, x, num - 1);
     }
     if world.tile(x, num - 1).is_some_and(|t| t.active()) {
         return;
@@ -2187,7 +2190,8 @@ fn grow_check_seaweed(world: &mut World, layers: &Layers, x: i32, y: i32, rng: &
         || world.tiles[above].liquid < 200
     {
         if world.tiles[here].active() && world.tiles[here].kind == 549 && rng.chance(2) {
-            kill_tile_gen(&mut world.tiles[here]);
+            // `WorldGen.cs:59523`: `KillTile(x, y)`.
+            super::dungeon_room_content::kill_tile_gen(world, x, y);
         }
         return;
     }
@@ -2488,7 +2492,7 @@ fn grow_sea_oat(t: &mut Tile) {
     }
 }
 
-/// `WorldGen.PlaceOasisPlant` (`WorldGen.cs:47538-47600`): the 3x2 plant —
+/// `WorldGen.PlaceOasisPlant` (`WorldGen.cs:48003-48078`): the 3x2 plant —
 /// `Next(9)` for the frame column first (before the bounds gate), the
 /// occupancy scan, the water check, and the KillTile strip across the box.
 fn place_oasis_plant(world: &mut World, x: i32, y: i32, kind: u16, rng: &mut Rng) {
@@ -2520,11 +2524,10 @@ fn place_oasis_plant(world: &mut World, x: i32, y: i32, kind: u16, rng: &mut Rng
         for l in y - 1..y + 1 {
             let idx = world.index(k, l);
             if world.tiles[idx].active() {
-                let t = &mut world.tiles[idx];
-                t.flags &= !FLAG_ACTIVE;
-                t.kind = 0;
-                t.frame_x = 0;
-                t.frame_y = 0;
+                // `WorldGen.cs:48046-48049`: the C# calls the full
+                // `KillTile(k, l, fail: false, effectOnly: false, noItem: true)`
+                // (`:64145`, gen tail `:64514-64547`), not a bare strip.
+                super::dungeon_room_content::kill_tile_gen(world, k, l);
             }
         }
     }
@@ -2538,7 +2541,7 @@ fn place_oasis_plant(world: &mut World, x: i32, y: i32, kind: u16, rng: &mut Rng
         t.frame_x = num3 + (k - (x - 1)) as i16 * 18;
         t.kind = kind;
     }
-    // `WorldGen.cs:47601-47612`: the bottom half (frameY + 18) at row Y.
+    // `WorldGen.cs:48066-48077`: the bottom half (frameY + 18) at row Y.
     for k in x - 1..x + 2 {
         let idx = world.index(k, y);
         let t = &mut world.tiles[idx];
@@ -2670,7 +2673,7 @@ fn try_growing_palm(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> bool {
     grow_palm_tree(world, x, y, 0, false, rng)
 }
 
-/// `WorldGen.GrowCactus` (`WorldGen.cs:56575-56813`) — the full port. The
+/// `WorldGen.GrowCactus` (`WorldGen.cs:57129-57350`) — the full port. The
 /// `SquareTileFrame`/`NetMessage` arms do not exist in the port (the later
 /// framing pass owns them).
 pub(crate) fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut Rng) {
@@ -2684,25 +2687,26 @@ pub(crate) fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut Rng) {
         let t2 = &world.tiles[world.index(i, j - 1)];
         (
             t.kind,
-            !t.active(),
+            // `WorldGen.cs:57139`: `!tile.nactive()` — active and not wired-inactive.
+            !t.active() || t.inactive(),
             t.half_brick(),
             t.slope() != 0,
             t2.liquid > 0,
         )
     };
-    // `CopyPaintAndCoating(tile)` reads the seed cell (`WorldGen.cs:56583`)
+    // `CopyPaintAndCoating(tile)` reads the seed cell (`WorldGen.cs:57137`)
     // for every growth write below.
     let tile_coating = coating_at(world, i, j);
     if tile_notactive
         || tile_half
-        // `WorldGen.cs:56585`: `(!isGeneratingOrLoadingWorld && slope != 0)`
+        // `WorldGen.cs:57139`: `(!isGeneratingOrLoadingWorld && slope != 0)`
         // — during worldgen the slope check is skipped.
         || (tile_kind != TILE_CACTUS && !PALM_SOIL.contains(&tile_kind))
         || above_liquid
     {
         return;
     }
-    // The water box (`:56604-56616`).
+    // The water box (`:57144-57153`).
     let mut sum = 0u32;
     for k in (i - CACTUS_WATER_WIDTH)..(i + CACTUS_WATER_WIDTH) {
         for l in (j - CACTUS_WATER_HEIGHT)..(j + CACTUS_WATER_HEIGHT) {
@@ -2711,7 +2715,7 @@ pub(crate) fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut Rng) {
             }
         }
     }
-    // `:56600`: `(!remixWorld || !(j > worldSurface)) && water > limit`.
+    // `:57154`: `(!remixWorld || !(j > worldSurface)) && water > limit`.
     let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
     if (!remix || !((j as f64) > world.world_surface)) && sum / 255 > CACTUS_WATER_LIMIT as u32 {
         return;
@@ -2721,7 +2725,7 @@ pub(crate) fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut Rng) {
     // `CactusFrame` (`framing.rs` `cactus_frame_of`), so the per-world mirror
     // must stay false here.
     if PALM_SOIL.contains(&tile_kind) {
-        // The sand arm (`:56619-56668`): the neighbours-above clear, the
+        // The sand arm (`:57158-57220`): the neighbours-above clear, the
         // 13x5 census, the 1-in-2 slope flatten and the tile-80 plant.
         let above = world.index(i, j - 1);
         let left_above = world.index(i - 1, j - 1);
@@ -2770,13 +2774,13 @@ pub(crate) fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut Rng) {
             let t = &mut world.tiles[idx];
             t.flags |= FLAG_ACTIVE;
             t.kind = TILE_CACTUS;
-            // `:56660`: `tile2.CopyPaintAndCoating(tile)`.
+            // `:57214`: `tile2.CopyPaintAndCoating(tile)`.
             apply_coating(world, i, j - 1, tile_coating);
-            // `WorldGen.SquareTileFrame(num, num2 - 1)` (`WorldGen.cs:56665`).
+            // `WorldGen.SquareTileFrame(num, num2 - 1)` (`WorldGen.cs:57219`).
             crate::edit::square_tile_frame_gen_legacy(world, i, j - 1);
         }
     } else {
-        // The cactus arm (`:56669-56813`): the walk up the column, the
+        // The cactus arm (`:57222-57349`): the walk up the column, the
         // branch scans, the density gate and the three growth writes.
         if tile_kind != TILE_CACTUS {
             return;
@@ -2844,9 +2848,9 @@ pub(crate) fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut Rng) {
                     let t = &mut world.tiles[idx];
                     t.flags |= FLAG_ACTIVE;
                     t.kind = TILE_CACTUS;
-                    // `:56726`: `CopyPaintAndCoating(tile)`.
+                    // `:57281`: `CopyPaintAndCoating(tile)`.
                     apply_coating(world, num, num2 - 1, tile_coating);
-                    // `WorldGen.SquareTileFrame(num, num2 - 1)` (`:56710`).
+                    // `WorldGen.SquareTileFrame(num, num2 - 1)` (`:57282`).
                     crate::edit::square_tile_frame_gen_legacy(world, num, num2 - 1);
                 }
                 return;
@@ -2877,18 +2881,18 @@ pub(crate) fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut Rng) {
                 let t = &mut world.tiles[idx];
                 t.flags |= FLAG_ACTIVE;
                 t.kind = TILE_CACTUS;
-                // `:56753`: `CopyPaintAndCoating(tile)`.
+                // `:57308`: `CopyPaintAndCoating(tile)`.
                 apply_coating(world, num - 1, num2, tile_coating);
-                // `WorldGen.SquareTileFrame(num - 1, num2)` (`:56752`).
+                // `WorldGen.SquareTileFrame(num - 1, num2)` (`:57309`).
                 crate::edit::square_tile_frame_gen_legacy(world, num - 1, num2);
             } else if num12 == 1 && flag2 {
                 let idx = world.index(num + 1, num2);
                 let t = &mut world.tiles[idx];
                 t.flags |= FLAG_ACTIVE;
                 t.kind = TILE_CACTUS;
-                // `:56764`: `CopyPaintAndCoating(tile)`.
+                // `:57319`: `CopyPaintAndCoating(tile)`.
                 apply_coating(world, num + 1, num2, tile_coating);
-                // `WorldGen.SquareTileFrame(num + 1, num2)` (`:56762`).
+                // `WorldGen.SquareTileFrame(num + 1, num2)` (`:57320`).
                 crate::edit::square_tile_frame_gen_legacy(world, num + 1, num2);
             } else if num6 < rng.range(2, 8) {
                 let l = world.index(num - 1, num2 - 1);
@@ -2900,9 +2904,9 @@ pub(crate) fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut Rng) {
                     let t = &mut world.tiles[up];
                     t.flags |= FLAG_ACTIVE;
                     t.kind = TILE_CACTUS;
-                    // `:56775`: `CopyPaintAndCoating(tile)`.
+                    // `:57330`: `CopyPaintAndCoating(tile)`.
                     apply_coating(world, num, num2 - 1, tile_coating);
-                    // `WorldGen.SquareTileFrame(num, num2 - 1)` (`:56772`).
+                    // `WorldGen.SquareTileFrame(num, num2 - 1)` (`:57331`).
                     crate::edit::square_tile_frame_gen_legacy(world, num, num2 - 1);
                 }
             }
@@ -2920,16 +2924,16 @@ pub(crate) fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut Rng) {
                 let t = &mut world.tiles[up];
                 t.flags |= FLAG_ACTIVE;
                 t.kind = TILE_CACTUS;
-                // `:56787`: `CopyPaintAndCoating(tile)`.
+                // `:57342`: `CopyPaintAndCoating(tile)`.
                 apply_coating(world, num, num2 - 1, tile_coating);
-                // `WorldGen.SquareTileFrame(num, num2 - 1)` (`:56789`).
+                // `WorldGen.SquareTileFrame(num, num2 - 1)` (`:57343`).
                 crate::edit::square_tile_frame_gen_legacy(world, num, num2 - 1);
             }
         }
     }
 }
 
-/// `WorldGen.PlantCactus` (`WorldGen.cs:54160-54168`).
+/// `WorldGen.PlantCactus` (`WorldGen.cs:54702-54711`).
 fn plant_cactus(world: &mut World, i: i32, j: i32, rng: &mut Rng) {
     grow_cactus(world, i, j, rng);
     for _ in 0..150 {
@@ -2939,8 +2943,8 @@ fn plant_cactus(world: &mut World, i: i32, j: i32, rng: &mut Rng) {
     }
 }
 
-/// `Cactus, Palm Trees, & Coral` (`WorldGen.cs:21310-21518`): the oasis
-/// block (`:21326-21363`) over `GenVars.numOasis` (W4-d103: the Oasis pass
+/// `Cactus, Palm Trees, & Coral` (`WorldGen.cs:21487-21698`): the oasis
+/// block (`:21503-21540`) over `GenVars.numOasis` (W4-d103: the Oasis pass
 /// now writes the ledger) and the three zones' depth and shallow arms.
 /// The middle (cactus) zone keeps the faithful water box and the 1-in-4
 /// palm, with `PlantCactus` growing the cactus.
@@ -2951,7 +2955,7 @@ pub(crate) fn cactus_palm_trees_and_coral(
     rng: &mut Rng,
 ) {
     let (num2, max_x, max_y) = (400i32, world.width, world.height);
-    // `:21315-21319`: `int num = 8; if (remixWorldGen) num = 2;`.
+    // `:21492-21496`: `int num = 8; if (remixWorldGen) num = 2;`.
     let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
     let num = if remix { 2 } else { 8 };
     let num3 = rng.range(3, 13);
@@ -2959,7 +2963,7 @@ pub(crate) fn cactus_palm_trees_and_coral(
     let _num5 = rng.range(2, 6);
     let _num6 = rng.range(2, 6);
     let num7 = 380;
-    // The oasis block (`:21326-21363`): palms at 1.0 (0.13 near an
+    // The oasis block (`:21503-21540`): palms at 1.0 (0.13 near an
     // existing palm), sea oats and oasis plants over each basin's box.
     for oi in 0..gv.num_oasis as usize {
         let (ox, oy) = gv.oasis_position[oi];
@@ -3003,7 +3007,7 @@ pub(crate) fn cactus_palm_trees_and_coral(
             }
         }
     }
-    // `:21392-21395`: `worldSurface - 1`, or `maxTilesY - 50` on Remix.
+    // `:21569-21573`: `worldSurface - 1`, or `maxTilesY - 50` on Remix.
     let num13 = if remix {
         (max_y - 50) as f64
     } else {
@@ -3017,7 +3021,7 @@ pub(crate) fn cactus_palm_trees_and_coral(
         };
         for num14 in num11..num12 {
             if rng.range(0, max_value) == 0 {
-                // The depth arm (`:21397-21492`).
+                // The depth arm (`:21578-21676`).
                 for num15 in 0..(num13 as i32) {
                     let idx = world.index(num14, num15);
                     let tile_ok = world.tiles[idx].active()
@@ -3078,7 +3082,7 @@ pub(crate) fn cactus_palm_trees_and_coral(
                             }
                         }
                     } else {
-                        // The beach zones (`:21476-21492`).
+                        // The beach zones (`:21653-21676`).
                         let w2 = world.index(num14, num15 - 2);
                         let w3 = world.index(num14, num15 - 3);
                         let w4 = world.index(num14, num15 - 4);
@@ -3102,7 +3106,7 @@ pub(crate) fn cactus_palm_trees_and_coral(
                     }
                 }
             } else {
-                // The shallow arm (`:21498-21515`).
+                // The shallow arm (`:21679-21693`).
                 for num22 in 0..(num13 as i32) {
                     if plant_sea_oat(world, num14, num22, rng) {
                         if rng.chance(2) {
@@ -3120,19 +3124,13 @@ pub(crate) fn cactus_palm_trees_and_coral(
         }
     }
 }
-/// `KillTile`'s generation-time strip (`WorldGen.cs:63517`, the
-/// `isGeneratingOrLoadingWorld → noItem` path): the tile goes inactive with
-/// its type cleared. The item-drop / frame / net arms do not exist in the
-/// port; the `SquareTileFrame` reframe is the port's later framing pass.
-fn kill_tile_gen(t: &mut Tile) {
-    if !t.active() {
-        return;
-    }
-    t.flags &= !FLAG_ACTIVE;
-    t.kind = 0;
-    t.frame_x = 0;
-    t.frame_y = 0;
-}
+// `KillTile`'s generation-time strip (`WorldGen.cs:64145`, the
+// `isGeneratingOrLoadingWorld → noItem` path `:64174-64177`, tail
+// `:64514-64547`): shared with the dungeon furniture code — inactive,
+// halfBrick/inActive/slope cleared, type 0, frames -1, paint and coating
+// cleared, `frameNumber` 0, wall and liquid kept. The item-drop / net arms
+// do not exist in the port; the `SquareTileFrame` reframe is the port's later
+// framing pass.
 
 #[cfg(test)]
 mod tests {
@@ -3187,7 +3185,9 @@ mod tests {
         let mut rep = Rng(0x5EED);
         for i in 0..3i32 {
             let mut num = rep.range(0, w);
-            while num > (w as f64 * 0.4) as i32 && num < (w as f64 * 0.6) as i32 {
+            // `WorldGen.cs:11623-11626`: the int `num` is compared against the
+            // double `0.4 * maxTilesX` / `0.6 * maxTilesX` products.
+            while (num as f64) > w as f64 * 0.4 && (num as f64) < w as f64 * 0.6 {
                 num = rep.range(0, w);
             }
             let mut num2 = rep.range(35, 90);
@@ -3228,11 +3228,13 @@ mod tests {
                         num6 = 200;
                     }
                 }
+                // `WorldGen.cs:11688-11690`: the scan bound is the double mid-line.
+                let mid_scan = (layers.world_surface + layers.rock_layer) / 2.0;
                 let mut k = 0;
-                while k < 150 && !wb.tile(j, k).is_some_and(|t| t.active()) {
+                while (k as f64) < mid_scan && !wb.tile(j, k).is_some_and(|t| t.active()) {
                     k += 1;
                 }
-                if k >= 150 {
+                if (k as f64) >= mid_scan {
                     continue;
                 }
                 let is_mid = j == (num4 + num5) / 2;
@@ -3451,7 +3453,7 @@ mod tests {
             let mut b = cave_world(600, 300, 60);
             let mut gvb = GenVars::default();
             if rep.chance(3) {
-                // `:15181-15185`: the untargeted `Next(55,95)` is drawn first
+                // `:15253-15256`: the untargeted `Next(55,95)` is drawn first
                 // (and discarded on the right side), then the right anchor.
                 let _ = rep.range(55, 95);
                 let num = rep.range(600 - 95, 600 - 55);
@@ -3487,7 +3489,7 @@ mod tests {
         assert!(left_carved, "the Left coin carves the left ocean");
     }
 
-    /// DW-3.1b: the `WorldGen.cs:15178` chance gate's drunk arm —
+    /// DW-3.1b: the `WorldGen.cs:15250` chance gate's drunk arm —
     /// `genRand.Next(maxValue) == 0 || WorldGen.drunkWorldGen`. `Next` is the
     /// left `||` operand, so the roll is burned either way; a drunk world
     /// simply never fails the gate. Pinned with a seed whose first `Next(3)`
@@ -3791,54 +3793,97 @@ mod tests {
         );
     }
 
-    /// DW-4.3: the Shell Piles anchor scan — a sand tile with air above and
-    /// water to the WEST (left) / EAST (right) is picked, and the pile lands
-    /// near it. The right-side vanilla quirk (offsets writing
-    /// `shellStartXLeft`) does not crash.
+    /// DW-4.3: the Shell Piles anchor scan — a sand tile with air above
+    /// (dry) and WATER to the WEST (left) / EAST (right) — the water-side
+    /// neighbour INACTIVE with `liquid > 0`, `WorldGen.cs:16419`/`:16471` — is
+    /// picked, the y-shift moves the matched anchor up 50, and the pile lands
+    /// near it. The right-side vanilla quirk (its offsets writing
+    /// `shell_start_x_left`, `:16482`/`:16486`) is pinned too.
     #[test]
     fn shell_piles_anchor_scan() {
-        let mut world = World::new("sa".into(), 400, 200);
-        // The left shore: water on the west, sand at x=100..160.
-        for x in 0..400 {
-            for y in 120..200 {
-                let i = world.index(x, y);
-                world.tiles[i].kind = TILE_SAND;
-                world.tiles[i].flags |= FLAG_ACTIVE;
+        let build = || {
+            let mut world = World::new("sa".into(), 400, 200);
+            for x in 0..400 {
+                for y in 120..200 {
+                    let i = world.index(x, y);
+                    world.tiles[i].kind = TILE_SAND;
+                    world.tiles[i].flags |= FLAG_ACTIVE;
+                }
             }
-        }
-        for x in 0..100 {
-            for y in 120..140 {
-                let i = world.index(x, y);
-                world.tiles[i].liquid = 255;
+            // Water on the west of the x = 100 shore and on the east of the
+            // x = 299 shore: INACTIVE water tiles (`!active() && liquid > 0`,
+            // C# `:16419`/`:16471`), not active sand.
+            for x in 0..100 {
+                for y in 120..140 {
+                    let i = world.index(x, y);
+                    world.tiles[i].flags &= !FLAG_ACTIVE;
+                    world.tiles[i].kind = 0;
+                    world.tiles[i].liquid = 255;
+                }
             }
-        }
-        // Water on the east for the right anchor.
-        for x in 300..400 {
-            for y in 120..140 {
-                let i = world.index(x, y);
-                world.tiles[i].liquid = 255;
+            for x in 300..400 {
+                for y in 120..140 {
+                    let i = world.index(x, y);
+                    world.tiles[i].flags &= !FLAG_ACTIVE;
+                    world.tiles[i].kind = 0;
+                    world.tiles[i].liquid = 255;
+                }
             }
-        }
-        let mut gv = GenVars::default();
-        gv.shell_start_x_left = 100;
-        gv.shell_start_y_left = 120;
-        gv.shell_start_x_right = 300;
-        gv.shell_start_y_right = 120;
-        // Force both sides to run by picking a seed where chance(2) passes.
-        let mut ran = false;
-        for seed in 0..8u64 {
-            gv.shell_start_x_left = 100;
-            gv.shell_start_y_left = 120;
+            world
+        };
+        let (mut left_seen, mut right_seen, mut quirk_seen, mut any_pile) =
+            (false, false, false, false);
+        for seed in 0..32u64 {
+            let mut world = build();
+            let mut gv = GenVars::default();
+            // Anchors AWAY from the shore cells, so a latched scan is
+            // distinguishable from the pre-set value (no latch: 125 - 50 = 75;
+            // latch at y = 120: 70).
+            gv.shell_start_x_left = 110;
+            gv.shell_start_y_left = 125;
+            gv.shell_start_x_right = 290;
+            gv.shell_start_y_right = 125;
             shell_piles(&mut world, &mut gv, 130.0, &mut Rng(seed));
-            if world.tiles.iter().any(|t| t.kind == TILE_SHELL_PILE) {
-                ran = true;
-                break;
+            let left_ran = gv.shell_start_y_left != 125;
+            let right_ran = gv.shell_start_y_right != 125;
+            assert_eq!(
+                gv.shell_start_y_left,
+                if left_ran { 70 } else { 125 },
+                "seed {seed}: the left scan latches the shore cell (100, 120)"
+            );
+            assert_eq!(
+                gv.shell_start_y_right,
+                if right_ran { 70 } else { 125 },
+                "seed {seed}: the right scan latches the shore cell (299, 120)"
+            );
+            if left_ran && !right_ran {
+                assert!(
+                    (73..=100).contains(&gv.shell_start_x_left),
+                    "seed {seed}: the left x shifts from the shore 100 ({})",
+                    gv.shell_start_x_left
+                );
             }
+            if right_ran {
+                assert!(
+                    (299..=303).contains(&gv.shell_start_x_right),
+                    "seed {seed}: the right x shifts from the shore 299 ({})",
+                    gv.shell_start_x_right
+                );
+                if !left_ran && gv.shell_start_x_left > 110 {
+                    quirk_seen = true;
+                }
+            }
+            left_seen |= left_ran;
+            right_seen |= right_ran;
+            any_pile |= world.tiles.iter().any(|t| t.kind == TILE_SHELL_PILE);
         }
-        assert!(ran, "at least one seed produces piles");
-        // The y-shift moved the anchor up by 50 (the pile anchor is ABOVE
-        // the scan point by construction).
-        assert!(gv.shell_start_y_left < 120, "the anchor rose by 50");
+        assert!(left_seen, "the left branch runs on some seed");
+        assert!(right_seen, "the right branch runs on some seed");
+        assert!(any_pile, "at least one seed produces piles");
+        assert!(
+            quirk_seen,
+            "the right offsets write shell_start_x_left (WorldGen.cs:16482/16486)"
+        );
     }
 
     /// DW-4.4: the seaweed arm — underwater sand grows 549 under the
@@ -3911,8 +3956,8 @@ mod tests {
             .filter(|t| t.active() && t.kind == 519)
             .count();
         assert!(
-            lilies + cattails > 0,
-            "the pond grows pads/cattails ({lilies}/{cattails})"
+            lilies > 0 && cattails > 0,
+            "both arms grow: pads and cattails ({lilies}/{cattails})"
         );
         // The lily pads sit ON the water surface (row 100), frame row 0
         // (the grass soil).
@@ -4029,23 +4074,6 @@ mod tests {
         assert!(seaweed > 0, "remix seaweed walk still stops at worldSurface ({seaweed})");
     }
 
-    /// The beach test world: a sand shore with water above the ground rows.
-    fn beach_world(w: i32, h: i32) -> World {
-        let mut world = World::new("bw".into(), w, h);
-        for x in 0..w {
-            for y in 60..h {
-                let i = world.index(x, y);
-                world.tiles[i].kind = TILE_SAND;
-                world.tiles[i].flags |= FLAG_ACTIVE;
-            }
-            for y in 20..60 {
-                let i = world.index(x, y);
-                world.tiles[i].liquid = 255;
-            }
-        }
-        world
-    }
-
     /// DW-5.1: the palm arm of the pass — `GrowPalmTree` grows tile 323 with
     /// the vanilla frames (base 66, trunk 22·0-2, top 22·4-6) and the lean
     /// frameY, copies the ground's `BlockColorAndCoating` (paint + glow/echo
@@ -4116,10 +4144,25 @@ mod tests {
             }
         }
         let layers = cave_layers();
-        let (mut coral, mut shells, mut sand_top) = (0, 0, 0);
+        let (mut coral, mut shells, mut sand, mut touched) = (0, 0, 0, 0);
         for seed in 0..12u64 {
             let mut w = world.clone();
             cactus_palm_trees_and_coral(&mut w, &GenVars::default(), &layers, &mut Rng(seed));
+            // Baseline diff: the fixture's 375 x 260 sand rows (x 5..380,
+            // y 40..300) stay active sand; the pass only adds tiles ABOVE
+            // the shore (coral 81 / shells 324 / palms / sea oats).
+            for x in 5..380 {
+                for y in 0..300 {
+                    let t = w.tile(x, y).unwrap();
+                    if y >= 40 {
+                        if t.active() && t.kind == TILE_SAND {
+                            sand += 1;
+                        }
+                    } else if t.active() && !world.tile(x, y).unwrap().active() {
+                        touched += 1;
+                    }
+                }
+            }
             for (i, t) in w.tiles.iter().enumerate() {
                 if !t.active() {
                     continue;
@@ -4131,13 +4174,18 @@ mod tests {
                 match t.kind {
                     81 => coral += 1,
                     324 => shells += 1,
-                    53 => sand_top += 1,
                     _ => {}
                 }
             }
         }
-        assert!(coral + shells > 0, "the beach gets coral ({coral}) / shells ({shells})");
-        assert!(sand_top > 1000, "the shore stays sand ({sand_top})");
+        assert!(coral > 0, "the beach gets coral ({coral})");
+        assert!(shells > 0, "the beach gets shells ({shells})");
+        assert!(touched > 0, "the pass places tiles above the shore ({touched})");
+        assert_eq!(
+            sand,
+            375 * 260 * 12,
+            "the shore stays sand on every seed ({sand})"
+        );
     }
 
     /// DW-5.3: the sea-oat arm — tile 529 grows on dry sand beside water, and
@@ -4214,7 +4262,7 @@ mod tests {
         // The Oasis carve body is code-only in the default GenVars
         // (`oasis_height` stays 0 until the deferred re-pin awakens it);
         // this witness exercises the carve directly, so set the vanilla
-        // `GenVars.oasisHeight` = 20 (`GenVars.cs:473`).
+        // `GenVars.oasisHeight` = 20 (`WorldBuilding/GenVars.cs:270`).
         let mut gv = GenVars::default();
         gv.oasis_height = 20;
         let ok = place_oasis(&mut world, &mut gv, 500, 90, 150.0, &mut Rng(0x5EED));
@@ -4270,13 +4318,15 @@ mod tests {
         assert_eq!(a.tiles, b.tiles, "a == b");
         assert_eq!(gva.num_oasis, gvb.num_oasis);
         assert!(gva.num_oasis >= 2, "4200 / 2100 + Next(2) basins ({})", gva.num_oasis);
-        // The sub-vanilla width guard draws nothing.
+        // C# `:16344-16345` draws `Next(2)` before any placement roll; the
+        // sub-vanilla guard skips only the placement loop, AFTER that draw.
         let mut small = World::new("os".into(), 512, 300);
         let mut gvs = GenVars::default();
         let mut rng = Rng(7);
-        let state = rng.0.clone();
+        let mut probe = Rng(7);
+        let _ = probe.range(0, 2);
         oasis(&mut small, &mut gvs, 200.0, &mut rng);
-        assert_eq!(rng.0, state, "the width guard skips before any draw");
+        assert_eq!(rng.0, probe.0, "the small world consumes exactly the C# Next(2)");
         assert_eq!(gvs.num_oasis, 0);
     }
 

@@ -1,29 +1,32 @@
-//! The in-world mouse-over pass — `Main.DrawMouseOver` (`Main.cs:42871-42988`,
-//! interface layer 39 `DrawInterface_39_MouseOver`, `:44904-44908`) and its
-//! NPC half `Main.HoverOverNPCs` (`:42990-43114`). W4-g53 doc-sweep lane 10.
+//! The in-world mouse-over pass — `Main.DrawMouseOver` (`Main.cs:44004-44122`,
+//! interface layer 39 `DrawInterface_39_MouseOver`, `:46311-46325`) and its
+//! NPC half `Main.HoverOverNPCs` (`:44124-44253`). W4-g53 doc-sweep lane 10.
 //!
-//! Two hover texts, both through `MouseTextHackZoom` → the plain
-//! `MouseTextInner` arm (`Main.cs:20182-20319` — NO box, the box is the
-//! `HoverItem.type > 0` tooltip path, `:20213-20216`):
+//! Three hover texts, all through `MouseTextHackZoom` → the plain
+//! `MouseTextInner` arm (`Main.cs:20468-20611` — NO box, the box is the
+//! `HoverItem.type > 0` tooltip path, `:20499-20503`):
 //! - a dropped item under the pointer prints `AffixName + " (stack)"` in
-//!   its rare colour (`:42884-42913`);
+//!   its rare colour (`:44017-44046`);
+//! - a stealthed remote player (`stealth > 0.5`) prints
+//!   `name: statLife/statLifeMax2` (+ `Game.PvPFlag` while hostile) in the
+//!   difficulty colour (`:44048-44071`);
 //! - an NPC under the pointer prints `GivenOrTypeName` plus
-//!   `": life/lifeMax"` while the carrier shows life (`:43087-43104`).
+//!   `": life/lifeMax"` while the carrier shows life (`:44226-44242`).
 //!
-//! The `Main.mouseText` priority chain (`:45709` clears it at layer 24,
-//! `:45188` sets it for a carried mouse item, `:42884` gates the item walk
-//! on `!mouseText`, `:43087` the NPC text on `flag && !mouseText`): the
+//! The `Main.mouseText` priority chain (`:46935` clears it in layer 24,
+//! `:46353` sets it for a carried mouse item, `:44017` gates the item walk
+//! on `!mouseText`, `:44055` the player arm, `:44226` the NPC text on
+//! `flag && !mouseText`): the
 //! port's `draw_hud` slot tooltips / PVP / housing texts are the earlier
 //! claimants, so this pass runs only when none of them drew.
 //!
-//! Unported halves (documented): the stealthed-remote-player hover
-//! (`:42914-42936`, no remote stealth state), the sign hover
-//! (`:42940-42986`, claim f22b), the elder-slime transform arm
-//! (`:43020-43045`, no kind 685), the `cursorItemIcon*` interact-icon
-//! family (`:42897`, `:43024-43026`, `:43089` — the whole
+//! Unported halves (documented): the sign hover
+//! (`:44074-44120`, claim f22b), the elder-slime transform arm
+//! (`:44155-44180`, no kind 685), the `cursorItemIcon*` interact-icon
+//! family (`:44031`, `:44159-44161`, `:44228` — the whole
 //! `DrawInterface_40_InteractItemIcon` layer is unported), and the
 //! smart-interact / stinky / projectile-651 / mouseInterface gates of the
-//! talk arm (`:43048-43064`) — the talk route itself already lives in
+//! talk arm (`:44183-44203`) — the talk route itself already lives in
 //! `world_sim::npcs::talk_to_npc`.
 
 use glam::Vec2;
@@ -34,7 +37,7 @@ use crate::item::ItemDrop;
 use crate::npc::Npc;
 use crate::ui::{text, tooltip, tooltip_lines2, UiPulse};
 
-/// `Main.cs:42874-42875`: the 1x1 world-pixel mouse rect
+/// `Main.cs:44007-44008`: the 1x1 world-pixel mouse rect
 /// (`Main.MouseScreen + Main.screenPosition` under the world zoom); the
 /// `Rectangle` is built with `(int)vector.X`/`(int)vector.Y`, so both
 /// coordinates are truncated here.
@@ -77,7 +80,7 @@ fn draw_hitbox_size(kind: u16, lookups: &assets::Lookups) -> (f32, f32) {
     crate::ui::slot::item_draw_hitbox_size(lookups, kind).unwrap_or((16.0, 16.0))
 }
 
-/// The dropped item's hover rect (`Main.cs:42893-42895`):
+/// The dropped item's hover rect (`Main.cs:44027-44029`):
 /// `Item.GetDrawHitbox(type)` bottom-centred on `item.Bottom`, with the
 /// `(int)` cast applied AFTER the subtraction (unlike the grab rect's
 /// `(int)position - range`, `Player.cs:34926`). With no atlas icon the 16x16
@@ -104,7 +107,7 @@ pub fn drop_hover_rect(drop: &ItemDrop, lookups: &assets::Lookups) -> [f32; 4] {
 /// for it.
 pub const DISCO_RARE_COLOR: [f32; 4] = [-12.0, -12.0, -12.0, -12.0];
 
-/// `Main.cs:42898-42907`: the hover text — `inner.AffixName()` plus
+/// `Main.cs:44032-44041`: the hover text — `inner.AffixName()` plus
 /// `" (stack)"` above one, and the rare colour. The expert override is
 /// `rare = inner.rare; if (inner.expert) rare = -12;` (`:44037-44041`); -12
 /// is the animated `Main.DiscoR/G/B` (`:20542-20545`), so it comes back as
@@ -145,7 +148,7 @@ pub fn drop_hover_text_with_world(
     let color = if rare == -12 {
         DISCO_RARE_COLOR
     } else {
-        // `-13` (`:44037-44041`) / static rarities via the full
+        // `-13` (`:20538-20541`) / static rarities via the full
         // `GetItemNameColor` table (`Main.cs:20955-21027`).
         tooltip_lines2::tooltip_name_color(rare, false, 0, world)
     };
@@ -153,7 +156,7 @@ pub fn drop_hover_text_with_world(
 }
 
 /// The first dropped item whose hover rect contains the world mouse point
-/// (`Main.cs:42886-42912`'s walk, `break` on the first hit).
+/// (`Main.cs:44017-44046`'s walk, `break` on the first hit).
 pub fn hovered_drop<'a>(
     items: &'a [ItemDrop],
     lookups: &assets::Lookups,
@@ -161,7 +164,7 @@ pub fn hovered_drop<'a>(
 ) -> Option<&'a ItemDrop> {
     items.iter().find(|it| {
         let r = drop_hover_rect(it, lookups);
-        // `Rectangle.Intersects` (`:42895`) — the 1x1 mouse rect against
+        // `Rectangle.Intersects` (`:44029`) — the 1x1 mouse rect against
         // the frame box; the right/bottom edges are exclusive.
         mouse_world.x >= r[0]
             && mouse_world.x < r[0] + r[2]
@@ -170,7 +173,57 @@ pub fn hovered_drop<'a>(
     })
 }
 
-/// The NPC hover box (`Main.cs:43003`): the frame rect bottom-centred on
+/// `Main.cs:44048-44071`: the stealthed-remote-player arm of
+/// `DrawMouseOver` — the first peer (`j = 0..254` slot order = ascending
+/// peer id here) with `active && !dead && !ShouldNotDraw && stealth > 0.5`
+/// whose `32x48` rect (`position.X + width/2 - 16`, `position.Y + height - 48`)
+/// holds the pointer. `PlayerNet` carries no `invis`, so `ShouldNotDraw`
+/// (`invis && itemAnimation == 0`, `Player.cs:3989-4003`) is false as in
+/// the C# default (c23547).
+pub fn hovered_remote_player<'a>(
+    remote_players: &'a std::collections::HashMap<u32, crate::net::PlayerNet>,
+    mouse_world: Vec2,
+) -> Option<&'a crate::net::PlayerNet> {
+    let mut ids: Vec<u32> = remote_players.keys().copied().collect();
+    ids.sort_unstable();
+    ids.into_iter()
+        .map(|id| &remote_players[&id])
+        .find(|rp| {
+            if !rp.active || rp.dead || !(rp.stealth > 0.5) {
+                return false;
+            }
+            let (_, _, w, h) = rp.hitbox();
+            let rx = (rp.x + w as f32 * 0.5 - 16.0) as i32 as f32;
+            let ry = (rp.y + h as f32 - 48.0) as i32 as f32;
+            mouse_world.x >= rx
+                && mouse_world.x < rx + 32.0
+                && mouse_world.y >= ry
+                && mouse_world.y < ry + 48.0
+        })
+}
+
+/// `Main.cs:44058-44068`: the stealthed player's hover text —
+/// `name + ": " + max(0, statLife) + "/" + statLifeMax2`, `" " +
+/// Game.PvPFlag` while `hostile`, through `MouseTextHackZoom(text2, 0,
+/// difficulty)`: rarity 0 with the character's difficulty colour
+/// (`Main.cs:20602-20609`, `diff` 1/2 = `Main.mcColor`/`Main.hcColor`).
+pub fn remote_player_hover_text(rp: &crate::net::PlayerNet) -> (String, [f32; 4]) {
+    let life = rp.hp.max(0);
+    let mut label = format!("{}: {}/{}", rp.name, life, rp.stat_life_max2);
+    if rp.hostile {
+        label.push(' ');
+        label.push_str(&crate::lang::text("Game.PvPFlag"));
+    }
+    let color = tooltip_lines2::tooltip_name_color(
+        0,
+        false,
+        rp.difficulty.clamp(0, 255) as u8,
+        &tooltip_lines2::TooltipWorld::STOCK,
+    );
+    (label, color)
+}
+
+/// The NPC hover box (`Main.cs:44138`): the frame rect bottom-centred on
 /// `nPC.Bottom` — `(int)Bottom.X - frame.Width/2, (int)Bottom.Y -
 /// frame.Height`, where `frame` is the sprite cell (`NPC.cs:17830`:
 /// `(0, 0, sheet.Width, sheet.Height / npcFrameCount)`, cf.
@@ -179,8 +232,8 @@ pub fn hovered_drop<'a>(
 /// [`npc_hover_rect_with_lookups`] is the sprite-cell form the live
 /// `ui::draw_hud` caller uses (`ui/mod.rs:2670`). The special boxes:
 /// types 87-92 (the Scutlix/saucer family) a 64x64 centred box
-/// (`:43004-43007`), 677 a 20x20 (`:43008-43011`), 695/696 a 60x40
-/// bottom-offset box (`:43012-43015`) — none of those kinds ship, so the
+/// (`:44139-44142`), 677 a 20x20 (`:44143-44146`), 695/696 a 60x40
+/// bottom-offset box (`:44147-44150`) — none of those kinds ship, so the
 /// arms ride the net id for when they do. Their centres are `nPC.Center` /
 /// `nPC.Bottom`, i.e. the HITBOX, never the frame.
 pub fn npc_hover_rect(n: &Npc) -> [f32; 4] {
@@ -216,7 +269,7 @@ fn npc_hover_box(n: &Npc, cell: (f32, f32)) -> [f32; 4] {
     let (w, h) = n.size();
     let id = n.kind.net_id();
     if (87..=92).contains(&id) {
-        // `:43006` — centre + (width/2 − 32, height/2 − 32), 64x64.
+        // `:44141` — centre + (width/2 − 32, height/2 − 32), 64x64.
         return [
             (n.x + w * 0.5 - 32.0) as i32 as f32,
             (n.y + h * 0.5 - 32.0) as i32 as f32,
@@ -246,7 +299,7 @@ fn npc_hover_box(n: &Npc, cell: (f32, f32)) -> [f32; 4] {
     }
     let (cw, ch) = cell;
     // `(int)nPC.Bottom.X - nPC.frame.Width / 2` and `(int)nPC.Bottom.Y -
-    // nPC.frame.Height` (`:43003`) — Bottom from the hitbox, the frame
+    // nPC.frame.Height` (`:44138`) — Bottom from the hitbox, the frame
     // terms from the sprite cell.
     [
         (n.x + w * 0.5) as i32 as f32 - (cw as i32 / 2) as f32,
@@ -256,7 +309,7 @@ fn npc_hover_box(n: &Npc, cell: (f32, f32)) -> [f32; 4] {
     ]
 }
 
-/// `Main.cs:43018`: the hover-text exclusion gate — the buried mimics
+/// `Main.cs:44153`: the hover-text exclusion gate — the buried mimics
 /// (85/341/629) and aiStyle 87 hide while `ai[0] == 0`, 694 while
 /// `ai[3] == 3`, and 690/488 never show. The port ships 85
 /// (BrainScrambler) and 341 (PresentMimic); the rest ride the net id.
@@ -271,33 +324,67 @@ pub(crate) fn npc_hover_excluded(n: &Npc) -> bool {
     id == 690 || id == 488
 }
 
-/// The NPC hover pick (`Main.cs:42994-43113`'s walk): the first live,
-/// non-shimmer-transparent NPC whose hover box contains the pointer and
-/// that passes the exclusion gate. The `netOffset` shift (`:43002`)
-/// rides `offset_clone` like the health-bar pass.
+/// The NPC hover pick (`Main.cs:44128-44252`'s walk): the first NPC that
+/// `NPC.CurrentlyShimmerTransparent` (`NPC.cs:92253-92264`) does not hide,
+/// whose hover box contains the pointer and that passes the exclusion gate.
+/// `detect_creature` is the perspective player's
+/// `Main.SceneMetrics.PerspectivePlayer.detectCreature` (`NPC.cs:92277-92280`):
+/// while the Hunter Potion is active a shimmered hostile NPC is not
+/// transparent and stays hoverable (c23552-c23554). The `netOffset` shift
+/// (`:44137`) rides `offset_clone` like the health-bar pass.
 pub fn hovered_npc(npcs: &[Npc], mouse_world: Vec2) -> Option<usize> {
-    hovered_npc_in(npcs, mouse_world, None)
+    hovered_npc_in(npcs, mouse_world, None, false)
 }
 
 /// The lookups-carrying form of [`hovered_npc`]: the hover box is the
 /// sprite cell (`NPC.cs:17830`), not the SetDefaults hitbox — the
-/// `ui::draw_hud` caller (`ui/mod.rs:2670`) passes the lookups.
+/// `ui::draw_hud` caller passes the lookups and the live Hunter Potion flag
+/// through [`hovered_npc_with_lookups_and_hunter`].
 pub fn hovered_npc_with_lookups(
     npcs: &[Npc],
     mouse_world: Vec2,
     lookups: &assets::Lookups,
 ) -> Option<usize> {
-    hovered_npc_in(npcs, mouse_world, Some(lookups))
+    hovered_npc_in(npcs, mouse_world, Some(lookups), false)
+}
+
+/// [`hovered_npc_with_lookups`] with the perspective player's
+/// `Player.detect_creature` (`Main.SceneMetrics.PerspectivePlayer.
+/// detectCreature`, `NPC.cs:92277-92280`): feeds
+/// `NPC.CurrentlyShimmerTransparent`'s hunter-potion arm (`NPC.cs:92253-92264`).
+pub fn hovered_npc_with_lookups_and_hunter(
+    npcs: &[Npc],
+    mouse_world: Vec2,
+    lookups: &assets::Lookups,
+    detect_creature: bool,
+) -> Option<usize> {
+    hovered_npc_in(npcs, mouse_world, Some(lookups), detect_creature)
 }
 
 fn hovered_npc_in(
     npcs: &[Npc],
     mouse_world: Vec2,
     lookups: Option<&assets::Lookups>,
+    detect_creature: bool,
 ) -> Option<usize> {
     npcs.iter().position(|n| {
-        if n.hp <= 0 || n.shimmer_transparency > 0.0 {
-            return false; // `:42997` — active && !CurrentlyShimmerTransparent
+        // `:44131` — active && !CurrentlyShimmerTransparent (`NPC.cs:92253-92264`,
+        // reused from `tr_core::shimmer::currently_shimmer_transparent`).
+        let cs_id = n.kind.cs_id();
+        let catch_item = crate::bug_net::catch_item(cs_id as i32, n.ai[2]);
+        let damage = n.damage_override.unwrap_or_else(|| n.kind.contact_damage());
+        if n.hp <= 0
+            || tr_core::shimmer::currently_shimmer_transparent(
+                n.shimmer_transparency,
+                detect_creature,
+                cs_id,
+                n.friendly,
+                catch_item,
+                damage,
+                n.max_hp,
+            )
+        {
+            return false;
         }
         if npc_hover_excluded(n) {
             return false;
@@ -307,7 +394,7 @@ fn hovered_npc_in(
             Some(l) => npc_hover_rect_with_lookups(&owned, l),
             None => npc_hover_rect(&owned),
         };
-        // `Rectangle.Intersects` (`:43016`) — the 1x1 mouse rect against
+        // `Rectangle.Intersects` (`:44151`) — the 1x1 mouse rect against
         // the frame box; the right/bottom edges are exclusive.
         mouse_world.x >= r[0]
             && mouse_world.x < r[0] + r[2]
@@ -316,10 +403,10 @@ fn hovered_npc_in(
     })
 }
 
-/// `Main.cs:43090-43099`: the NPC hover text — `GivenOrTypeName`, then
+/// `Main.cs:44229-44238`: the NPC hover text — `GivenOrTypeName`, then
 /// `": life/lifeMax"` when the CARRIER (`realLife`, the port's
 /// `carrier_index` head) has `lifeMax > 1 && ShowLife`. `ShowLife` is the
-/// health-bar gate's (`NPC.cs:6832-6842`: `dontTakeDamage ?
+/// health-bar gate's (`NPC.cs:6863-6874`: `dontTakeDamage ?
 /// dontTakeDamageStillShowLife : true`, the only true default is 412).
 pub fn npc_hover_text(npcs: &[Npc], idx: usize) -> String {
     let n = &npcs[idx];
@@ -328,7 +415,7 @@ pub fn npc_hover_text(npcs: &[Npc], idx: usize) -> String {
     } else {
         n.given_name.clone()
     };
-    // `num = i; if (realLife >= 0) num = realLife` (`:43091-43095`).
+    // `num = i; if (realLife >= 0) num = realLife` (`:44230-44234`).
     let carrier = Npc::carrier_index(npcs, idx).unwrap_or(idx);
     let c = &npcs[carrier];
     let show_life = !c.dont_take_damage || c.kind.net_id() == 412;
@@ -338,10 +425,10 @@ pub fn npc_hover_text(npcs: &[Npc], idx: usize) -> String {
     text
 }
 
-/// `MouseTextInner`'s plain-text position (`Main.cs:20196-20243`):
-/// `mouse + 14`, `Main.ThickMouse` `+6/+6` (`:20203-20207`), `+34` X while
-/// the cursor carries an item (`:20208-20211`), then the `num2 = 40`
-/// on-screen clamp (`:20236-20243`, int-truncated). `thick_mouse` is the
+/// `MouseTextInner`'s plain-text position (`Main.cs:20482-20534`):
+/// `mouse + 14`, `Main.ThickMouse` `+6/+6` (`:20489-20493`), `+34` X while
+/// the cursor carries an item (`:20494-20497`), then the `num2 = 40`
+/// on-screen clamp (`:20527-20534`, int-truncated). `thick_mouse` is the
 /// `UiPulse::thick_mouse` flag (the same one `tooltip::mouse_text_layout`
 /// reads).
 pub fn mouse_text_pos(
@@ -374,11 +461,11 @@ pub fn mouse_text_pos(
     [x, y]
 }
 
-/// The pass's draw (`Main.cs:42908`/`:43100` → `MouseTextHackZoom` →
-/// `MouseTextInner` `:20319`): `ChatManager.DrawColorCodedStringWithShadow`
+/// The pass's draw (`Main.cs:44042`/`:44239` → `MouseTextHackZoom` →
+/// `MouseTextInner` `:20610`): `ChatManager.DrawColorCodedStringWithShadow`
 /// at spread 2 — the four ±2 px black passes then the colour pass, the
-/// rare colour multiplied by the `mouseTextColor` pulse (`:20245-20310`).
-/// NO `DrawInvBG` box: that is the `HoverItem` tooltip path (`:20213`).
+/// rare colour multiplied by the `mouseTextColor` pulse (`:20536-20608`).
+/// NO `DrawInvBG` box: that is the `HoverItem` tooltip path (`:20499`).
 pub fn draw_hover_text(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,

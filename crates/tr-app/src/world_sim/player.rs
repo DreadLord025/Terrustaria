@@ -2898,7 +2898,7 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             // NPCs; `AnyActiveBossNPC` is the same roster check, `Main.cs:18233`).
             let danger_near = crate::world_sim::npcs::any_danger(app);
             p.update_with_grapple_pooled(
-                &app.world,
+                &mut crate::player::WorldHandle::Mut(&mut app.world),
                 input,
                 &grapple_for_tick,
                 item_in_use,
@@ -3208,8 +3208,7 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             // run INSIDE `update_with_grapple_pooled` at the `:25747`
             // UpdateBuffs position (before UpdateEquips and movement). The
             // C# `numMinions = 0` (`:28489`) keeps its later ItemCheck slot,
-            // here. The port's `slots_minions` is a PORT-ONLY legacy field
-            // with no C# 1.4.6.2 counterpart (see `player.rs:1418-1426`).
+            // here.
             p.reset_minion_counts();
             {
                 // Drain the frame's emote / Hungry-sound requests onto the
@@ -3229,7 +3228,14 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     }
                 }
                 for _ in 0..p.pending_hungry_sounds {
-                    app.audio.play("hungry");
+                    // `Player.cs:12214` — `SoundEngine.PlaySound(SoundID.Hungry)`:
+                    // a `CreateTrackable("hungry")` style (SoundId 42, one
+                    // variation) → the case-42 tracked pool (`play_tracked_global`,
+                    // `LegacySoundPlayer.cs:1387-1392`, no gameplay draw; the
+                    // GetRandomPitch NextFloat rides the tracked play). AUDIT-4 c3891.
+                    if let Some(style) = crate::tracked_sound::TrackedStyle::by_name("Hungry") {
+                        app.audio.play_tracked_global(style);
+                    }
                 }
                 p.pending_hungry_sounds = 0;
                 // W4-f12 gap 2 — the Inferno aura's NPC damage ring
@@ -4447,6 +4453,11 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             // `UpdatePlayers` stream) and the type-153 web puffs
             // (`:23205-23238` `Dust.NewDust` + the `Next(0,6)`/`velocity *= 0.1`/
             // `noGravity` post-arms, `drain_sticky_dust`).
+            // c13436 - production passes `WorldHandle::Mut(&mut app.world)`
+            // above, so `StickyMovement` already ran `WorldGen.KillTile` inline
+            // at `Player.cs:23118` (right after the break roll, before the
+            // velocity damp / dusts / `CheckDrowning`); this drain is only the
+            // fallback for a shared/scripted handle.
             if let Some((wx, wy)) = p.take_sticky_kill() {
                 tr_core::edit::kill_tile(
                     &mut app.world,
@@ -4948,7 +4959,11 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                 // `Main.cs:18034`).
                 if p.take_parry_ready_sound() {
                     let (cx, cy) = p.center();
-                    app.audio.play_at("MaxMana", cx, cy, 1.0);
+                    // AUDIT-4 c3891: `SoundEngine.PlaySound(25, Center)` is the
+                    // int overload (`SoundEngine.cs:102-108`, no GetRandomPitch)
+                    // → case 25's single-voice MaxMana slot, positioned
+                    // (`LegacySoundPlayer.cs:963-968`, no Stop, no draws).
+                    app.audio.play_single_voice("MaxMana", cx, cy);
                 }
                 if let Some((ax, ay)) = p.take_parry_ready_dust() {
                     for _ in 0..10 {
@@ -5656,7 +5671,7 @@ mod tests {
         let mut rng = RecordRng { calls: Vec::new() };
         let mut pool = crate::projectile::ProjectilePool::default();
         p.update_with_grapple_pooled(
-            &world,
+            &mut crate::player::WorldHandle::Shared(&world),
             PlayerInput::default(),
             &[],
             false,
@@ -5701,7 +5716,7 @@ mod tests {
         p.regen.mana_regen_delay = 0.0;
         let mut pool = crate::projectile::ProjectilePool::default();
         p.update_with_grapple_pooled(
-            &world,
+            &mut crate::player::WorldHandle::Shared(&world),
             PlayerInput::default(),
             &[],
             false,
@@ -8460,9 +8475,7 @@ mod tests {
         /// last write there, and the pool pass that accumulates it
         /// (`ProjectilePool::summon_tick_block`, `projectile.rs:31662-31671`,
         /// the C# `Projectile.cs:16742-16748`) runs later in the frame, so
-        /// `numMinions` is asserted at the boundary only. The port's
-        /// `slots_minions` is a PORT-ONLY legacy field — C# 1.4.6.2 has no
-        /// `slotsMinions` (see `player.rs:1418-1426`) — kept zeroed only.
+        /// `numMinions` is asserted at the boundary only.
         #[test]
         fn test_DW_2_1_the_recount_tracks_the_pool_over_600_ticks() {
             let mut app = ammo_app();
@@ -8573,10 +8586,6 @@ mod tests {
                      tick_ammo stops before the pool pass, whose \
                      summon_tick_block books the live minions at projectile.rs:31670)"
                 );
-                // PORT-INTERNAL (c2877): C# 1.4.6.2 has no `slotsMinions`
-                // (`Player.cs:28489` zeroes only `numMinions`); the port's
-                // legacy field stays zeroed by the reset.
-                assert_eq!(p.slots_minions, 0.0, "port-only legacy field reset");
                 assert_eq!((p.max_minions, p.max_turrets), (1, 1), "tick {tick}");
             }
         }
@@ -8594,8 +8603,6 @@ mod tests {
                 let p = app.player.as_mut().unwrap();
                 assert_eq!(p.owned_projectile_counts[373], 1);
                 p.num_minions = 3;
-                // PORT-ONLY legacy field (no C# `slotsMinions` in 1.4.6.2).
-                p.slots_minions = 2.5;
                 p.buffs.add_buff(64, 100);
                 p.start_death(&app.world, false, false);
             }
@@ -8603,9 +8610,6 @@ mod tests {
             let p = app.player.as_ref().unwrap();
             assert!(p.dead);
             assert_eq!(p.num_minions, 0, "UpdateDead zeroes it (:17111)");
-            // PORT-INTERNAL (c2877): no C# `slotsMinions`; kept zeroed by the
-            // port's dead-path cache reset.
-            assert_eq!(p.slots_minions, 0.0, "port-only legacy field reset");
             assert_eq!(
                 p.owned_projectile_counts[373], 1,
                 "the dead path still recounts (:24929-24931)"

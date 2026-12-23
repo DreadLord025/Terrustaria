@@ -1454,7 +1454,7 @@ impl App {
         // every chat append this frame (deaths, rolls, server messages, the
         // bed/spawn notices) plays its 12, in append order. The achievement
         // subscriber drained its own lines already; this covers the rest.
-        self.chat.drain_new_text_cues(&self.audio);
+        self.chat.drain_new_text_cues(&mut self.audio);
         // a13-frame-01-4 — the draw-side interface state (the reforge head, the
         // IngameOptions hover/scale cues, the Settings button, the equip page
         // and the mouse-carried object) belongs to `DrawInterface`

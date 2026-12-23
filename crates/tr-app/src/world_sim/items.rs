@@ -563,8 +563,8 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     i += 1;
                     continue;
                 }
-                // W4-f49 lane 12 — the Mana Cloak star 4143 (`:35080-
-                // 35098`, the S1 keep-one survivor; d79's line-equivalent
+                // W4-f49 lane 12 - the Mana Cloak star 4143 (`:35415-
+                // 35435`, the S1 keep-one survivor; d79's line-equivalent
                 // twin dropped): the UNPOSITIONED `PlaySound(7)` (one
                 // `Next(-10, 11)` pitch on `UpdatePlayers` after the gate),
                 // `statMana += 50`, the local-player `TryApplyManaHeat(0.2f,
@@ -654,7 +654,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                         // `FitsAmmoSlot` is false and both `GetItem` scans
                         // stop at 54). S1-P-i50 retry: `DoCoins` runs
                         // IMMEDIATELY per fill (`Player.cs:39893`/`:39909`/
-                        // `:39569`), NOT as a post-sweep — a conversion can
+                        // `:39959`), NOT as a post-sweep - a conversion can
                         // merge-and-air a coin row the later empty pass then
                         // refills, so the deferred sweep changed slot
                         // placement. The conversion is RNG-free; the chime
@@ -791,8 +791,8 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     // The vault last resort (`Player.cs:39784-39787`,
                     // `PickupItemFromWorld`'s `CanGoIntoVoidVault: true`,
                     // `GetItemSettings.cs:57`) — coins included; the fills
-                    // chime per accepted slot INSIDE the helper (`:39444`/
-                    // `:39534`, S1-P-i43) on the `UpdatePlayers` stream.
+                    // chime per accepted slot INSIDE the helper (`:39834`/
+                    // `:39924`, S1-P-i43) on the `UpdatePlayers` stream.
                     if remaining > 0 && vault_enabled && crate::bank::can_void_vault_accept(kind)
                     {
                         let mut carry =
@@ -843,12 +843,12 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                         continue;
                     }
                     // `PickupItem`'s `ReplaceWith(item)` (`Player.cs:
-                    // 35102-35103`) — the surplus stays a world drop.
+                    // 35440`) - the surplus stays a world drop.
                     items[i].count = remaining;
                     i += 1;
                     continue;
                 }
-                // `PickupItem`'s inventory arm (`:35099-35108`): `GetItem`
+                // `PickupItem`'s inventory arm (`:35438-35445`): `GetItem`
                 // with `PickupItemFromWorld` (`GetItemSettings.cs:57` —
                 // `CanGoIntoVoidVault`), the remainder `ReplaceWith`'d back
                 // into the world drop. The deposit walk is the C#'s order:
@@ -906,16 +906,16 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                 // `:39784-39787` — the vault is the LAST resort, after every
                 // inventory pass failed (the old port routed it FIRST).
                 // S1-P-i43 — the fills chime per accepted slot INSIDE the
-                // helper (`Player.cs:39444`/`:39534`), `IsACoin ? 38 : 7`,
+                // helper (`Player.cs:39834`/`:39924`), `IsACoin ? 38 : 7`,
                 // on the `UpdatePlayers` stream (the GrabItems caller).
                 // W4-g56 void-chain item 3 (census): this auto-route IS the
                 // C# `GetItem` void-bag arm — `IsVoidVaultEnabled` (the
                 // per-tick `HasItem(4131)` refresh, `Player.cs:24550-24553`)
                 // gates `vault_enabled`, `CanVoidVaultAccept` the kinds, and
-                // `GetItem_VoidVault` (`:39402-39423`) fills occupied then
+                // `GetItem_VoidVault` (`:39791-39812`) fills occupied then
                 // empty. Already landed (S1-P-i43/i47/i50); the e19
                 // quicksell/shimmer co-lane keeps these calls untouched. The
-                // `DoCoins(i)` inside the vault fills (`:39454`/`:39544`)
+                // `DoCoins(i)` inside the vault fills (`:39934`)
                 // reads `this.inventory[i]`, NOT the vault array — a vanilla
                 // quirk the port records as a deviation (bank.rs:51), not a
                 // re-port. No new code: the arm is complete and claimed.
@@ -986,7 +986,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             }
             // `ItemSpace` + `CanPullItem` (`:35262-35266`): no room, no pull.
             // The coin-aware scan feeds the four coin rows so an `IsACoin`
-            // drop is pullable with a full grid (`:39163-39174`).
+            // drop is pullable with a full grid (`:39553-39563`).
             let vault = player.as_ref().unwrap();
             let status = crate::item::item_space_with_coins(
                 inventory,
@@ -2532,7 +2532,7 @@ pub(crate) fn spawn_item_drop_fields(
 ///   (`GetOrDropItem`'s inventory fill + the overflow spawn).
 ///
 /// `right_click_drop` is the `Main.mouseRight && !mouseInterface &&
-/// Main.mouseRightRelease` arm of the `:5147` gate — the C# draw latch
+/// Main.mouseRightRelease` arm of the `:5142` gate — the C# draw latch
 /// (`Main.cs:62458-62465`) makes it the right PRESS edge; the port reads
 /// `place_down && !place_prev_down` outside every slot hit (the
 /// `mouseInterface` stand-in).
@@ -2591,7 +2591,7 @@ pub(crate) fn drop_item_check(app: &mut App, right_click_drop: bool) {
         }
         app.mouse_item = crate::item::EMPTY_SLOT;
     }
-    // The `controlThrow && releaseThrow` latch read (`:5147`): the C#
+    // The `controlThrow && releaseThrow` latch read (`:5142`): the C#
     // updates `releaseThrow` at the tick TAIL (`:25248-25255`), so the check
     // reads LAST tick's latch — the edge fires on the press tick only.
     let throw_edge =
@@ -2604,7 +2604,7 @@ pub(crate) fn drop_item_check(app: &mut App, right_click_drop: bool) {
     let cursor_arm = (right_click_drop || !app.inventory_open)
         && app.mouse_item.kind > 0
         && app.mouse_item.count > 0;
-    // `:5147`'s `(noThrow <= 0 || (controlThrow && releaseThrow))` tail: the
+    // `:5142`'s `(noThrow <= 0 || (controlThrow && releaseThrow))` tail: the
     // throw key bypasses the NPC-hover noThrow window, the cursor arm waits.
     if (throw_arm || cursor_arm) && (app.no_throw <= 0 || throw_edge) {
         drop_selected_item(app, right_click_drop);
@@ -2643,7 +2643,7 @@ fn drop_selected_item_slot(app: &mut App, cursor: bool, right_click_drop: bool) 
     } else {
         app.inventory[app.selected]
     };
-    // The favorited guard: the hotbar arm's `:5147` gate already refused a
+    // The favorited guard: the hotbar arm's `:5142` gate already refused a
     // favorited selected slot; the cursor stack cannot carry the flag (the
     // port's slot-positional favourites, `App::favorite_slots`), so the
     // `GetItem`-return half (`:5175-5183`) folds to "nothing to do".
@@ -2718,7 +2718,7 @@ fn drop_selected_item_slot(app: &mut App, cursor: bool, right_click_drop: bool) 
         app.inventory[app.selected] = swapped_in;
         app.mouse_item = crate::item::EMPTY_SLOT;
     } else {
-        // `:5212-5214` — `SetItemAnimation(10)` (`Player.cs:4443-4451`:
+        // `:5207-5209` - `SetItemAnimation(10)` (`Player.cs:4431-4439`:
         // itemAnimation = itemAnimationMax = 10) + `JustDroppedAnItem`.
         app.swing = 10.0 / 60.0;
         app.swing_max = 10.0 / 60.0;
@@ -3581,8 +3581,8 @@ mod spawn_rng_tests {
         let mut app = flow_app(None, vec![], vec![]);
         *app.rngs.stream(RngKey::UpdateItems) = UnifiedRandom::new(4242);
         // The twin: the same draws replayed directly, in `Item.NewItem`'s
-        // order — `Prefix` first (`:49730`), then the two velocity ints
-        // (`:49749-49750`).
+        // order - `Prefix` first (`:41922`), then the two velocity ints
+        // (`:41941-41942`).
         let mut expect = UnifiedRandom::new(4242);
         // Independent oracle: replay `Item.Prefix(-1)`'s C# draws by hand
         // instead of calling `roll_prefix` — `Next(4)` no-prefix gate
@@ -3602,7 +3602,7 @@ mod spawn_rng_tests {
         assert_eq!(
             *app.rngs.stream(RngKey::UpdateItems),
             expect,
-            "the prefix roll, then the velocity pair (Item.cs:49730/49749-49750)"
+            "the prefix roll, then the velocity pair (Item.cs:41922/41941-41942)"
         );
     }
 
@@ -5746,7 +5746,7 @@ mod pickup_tests {
         assert_eq!(s, [1735u16, 1868][twin.next_max(2) as usize]);
         assert_eq!(rng.peek(), twin.peek(), "exactly two draws");
         // Anniversary wins over both seasons: one Next(3), the C# list
-        // order {1734, 1867, 58}/{1735, 1868, 184} (`:49672`/`:49676`).
+        // order {1734, 1867, 58}/{1735, 1868, 184} (`:41864`/`:41868`).
         let mut rng = UnifiedRandom::new(9);
         let mut twin = UnifiedRandom::new(9);
         let h = seasonal_pickup_kind(58, true, true, true, &mut rng);
@@ -5872,7 +5872,7 @@ mod drop_witness_tests {
             before,
             "the explicit-velocity spawn draws nothing"
         );
-        // The drop animation armed (`SetItemAnimation(10)`, `:5212`).
+        // The drop animation armed (`SetItemAnimation(10)`, `:5207`).
         assert!((app.swing - 10.0 / 60.0).abs() < 1e-6);
         assert!(app.player.as_ref().unwrap().just_dropped_an_item);
     }
@@ -5925,7 +5925,7 @@ mod drop_witness_tests {
     }
 
     /// The releaseThrow latch: a HELD key drops once (the press edge), not
-    /// every tick — the C# reads last tick's `releaseThrow` (`:5147`) and
+    /// every tick — the C# reads last tick's `releaseThrow` (`:5142`) and
     /// refreshes it at the tick tail (`:25248-25255`).
     #[test]
     fn the_throw_key_edges_once_per_press() {
@@ -5952,7 +5952,7 @@ mod drop_witness_tests {
         assert_eq!(app.items.len(), 2, "the re-press drops the new slot");
     }
 
-    /// A favorited selected slot refuses the throw (`:5147`'s
+    /// A favorited selected slot refuses the throw (`:5142`'s
     /// `!inventory[selectedItem].favorited`).
     #[test]
     fn a_favorited_slot_refuses_the_throw() {
@@ -5996,7 +5996,7 @@ mod drop_witness_tests {
             p.x = dc.x - crate::player::WIDTH * 0.5;
             p.y = dc.y - crate::player::HEIGHT * 0.5;
         }
-        // `DropSelectedItem`'s `SetItemAnimation(10)` (`Player.cs:5212`)
+        // `DropSelectedItem`'s `SetItemAnimation(10)` (`Player.cs:5207`)
         // arms the 10-tick drop animation — the direct-pickup gate
         // (`:35251`, held-air + swing-live refuses) blocks the grab while
         // it runs. The fixture clears it (the animation ran out long
@@ -6103,7 +6103,7 @@ mod drop_witness_tests {
     }
 
     /// The chat gate: an open chat refuses the throw (`!Main.drawingPlayerChat`,
-    /// `:5147`).
+    /// `:5142`).
     #[test]
     fn an_open_chat_refuses_the_throw() {
         let mut app = drop_app();

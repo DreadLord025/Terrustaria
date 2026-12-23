@@ -3,9 +3,9 @@
 //! (`Main.caveBackStyle[0..4]`, pairwise distinct inside the rolled arm) and
 //! the ice/hell/jungle variant tail. ONE function, TWO call sites:
 //!
-//! * the worldgen tail (`WorldGen.cs:11339`, between `RandomizeTreeStyle`
-//!   `:11338` and `RandomizeBackgrounds` `:11340`, BEFORE `RandomizeMoonState`
-//!   `:11341`'s `Next(9)`) — the port draws it in `step_world_tail` on the
+//! * the worldgen tail (`WorldGen.cs:11366`, between `RandomizeTreeStyle`
+//!   `:11365` and `RandomizeBackgrounds` `:11367`, BEFORE `RandomizeMoonState`
+//!   `:11368`'s `Next(9)`) — the port draws it in `step_world_tail` on the
 //!   tail's one per-pass Knuth stream (`pipeline.rs`), ahead of the moon draw;
 //! * the boot roll's CAVE leg (`Main.cs:6888`, `Initialize_AlmostEverything`)
 //!   — runs ONCE per process after content load (the splash path `:52572`,
@@ -19,15 +19,16 @@
 //!   the 8401-based bands truncate to the same three ranges as 8400 —
 //!   `(840, 3360)`, `(2940, 5460)`, `(5040, 7560)` (`8401 * 0.25 =
 //!   2100.25 ± 1260.15`, `* 0.5 ± …`, `* 0.75 ± …`) — followed by the four
-//!   style rolls and the ice/hell/jungle tail. The port fires THIS cave leg
-//!   in `App::new` (`tr-app/src/app/mod.rs:8037-8040`), which currently
-//!   passes width `0` (a synthetic empty-range arm, NOT the C# boot width;
-//!   the one-line 8401 fix is cross-file and tracked in the F254 report).
-//!   The surface leg of the boot roll (`Main.cs:6594-6601`) is NOT wired
-//!   (A9-5, see `bg_rolls.rs`).
+//!   style rolls and the ice/hell/jungle tail (`WorldGen.cs:8193-8195`).
+//!   The port does NOT replay the boot roll: the earlier cave-only call in
+//!   `App::new` (synthetic width `0`, a dead store) was removed (c2331,
+//!   `tr-app/src/app/mod.rs`), and `bg_rolls::boot_reroll_backgrounds` has
+//!   no production caller (the 8401-width boot leg is only exercised by
+//!   tests). The surface leg of the boot roll (`Main.cs:6594-6601`) is
+//!   likewise NOT wired (A9-5, see `bg_rolls.rs`).
 //!
 //! Stream note (research/64 §3): `WorldGen.genRand => Main.rand`
-//! (`WorldGen.cs:4445`) is the C# Knuth `UnifiedRandom`. Since the A1-1 rework
+//! (`WorldGen.cs:4349`) is the C# Knuth `UnifiedRandom`. Since the A1-1 rework
 //! the port's worldgen pass stream IS that same Knuth generator
 //! (`worldgen::noise::PassRng`), so the gen-side call and the boot call run the
 //! identical algorithm; the `world_hash` pins moved by design.
@@ -83,7 +84,7 @@ impl CaveRoll for crate::unified_random::UnifiedRandom {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CaveBackgrounds {
     /// `Main.caveBackX[0..4]` — only `[0..3]` are rolled/persisted; `[3]`
-    /// keeps its C# initial 0 (`new int[4]`, `Main.cs:66696`).
+    /// keeps its C# initial 0 (`new int[4]`, `Main.cs:676`).
     pub cave_back_x: [i32; 4],
     /// `Main.caveBackStyle[0..4]` — entries past the arm's count keep their
     /// previous value in C#; the driver starts from the passed-in array.
@@ -119,7 +120,7 @@ pub fn width_arm(width: i32) -> ([(i32, i32); 3], usize, usize) {
 /// styles in index order, the distinctness rejection loops in C# order
 /// (style[1] vs [0]; style[2] vs [0],[1]; style[3] vs [0],[1],[2]), then the
 /// common tail `iceBackStyle = Next(4)` / `hellBackStyle = Next(3)` /
-/// `jungleBackStyle = Next(2)` (`:8194-8195`). `styles` carries the PREVIOUS
+/// `jungleBackStyle = Next(2)` (`:8193-8195`). `styles` carries the PREVIOUS
 /// `Main.caveBackStyle` — entries the arm does not roll keep their value.
 pub fn randomize_cave_backgrounds<R: CaveRoll>(
     rng: &mut R,
@@ -234,7 +235,7 @@ mod tests {
                     assert_eq!(r.cave_back_style[i], prev[i]);
                 }
                 assert!(r.ice_back_style < 4 && r.hell_back_style < 3 && r.jungle_back_style < 2);
-                assert_eq!(r.cave_back_x[3], 0); // never rolled (Main.cs:66696)
+                assert_eq!(r.cave_back_x[3], 0); // never rolled (Main.cs:676)
             }
         }
     }

@@ -72,6 +72,9 @@ pub(crate) fn license_gate(item_time_is_zero: bool, pet_bought: bool, any_npcs: 
 /// The outcome of `NPC.UnlockOrExchangePet` (`NPC.cs:81873-81897`). The chat
 /// broadcast + `NetMessage.TrySendData(7)` ride the caller's seams; the
 /// client arm only requests (`SendData(61, …, netMessageData)` `:81880`).
+// TODO(splice): the live dispatch does not consume the pure fn/enum yet;
+// drop the allow once the a6 license chain calls `unlock_or_exchange_pet`.
+#[allow(dead_code)]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum PetUseOutcome {
     /// `Main.netMode == 1` and the gate holds (`:81876-81882`): the client
@@ -95,6 +98,9 @@ pub(crate) enum PetUseOutcome {
 /// on the bought-and-resident exchange arm (`RerollVariationForNPCType`,
 /// `:81889`). The server broadcast arm (`netMode == 2`) folds into the
 /// single-player flag write — the port is single-player.
+// TODO(splice): not yet consumed by the live dispatch; drop the allow once
+// the a6 license chain routes through it.
+#[allow(dead_code)]
 pub(crate) fn unlock_or_exchange_pet(
     net_mode: i32,
     pet_bought: &mut bool,
@@ -147,7 +153,7 @@ pub(crate) fn reroll_variation(
         }
         index = roll(variant_count);
     }
-    // `:80945-80948` — unchanged after the loop = failure.
+    // `:81924-81927` — unchanged after the loop = failure.
     if index == current {
         None
     } else {
@@ -155,7 +161,7 @@ pub(crate) fn reroll_variation(
     }
 }
 
-/// `NPC.RerollVariationForNPCType` (`NPC.cs:80920-80931`): the FIRST active
+/// `NPC.RerollVariationForNPCType` (`NPC.cs:81899-81910`): the FIRST active
 /// NPC of the type rerolls; no resident = `false`. The caller scans its own
 /// roster in slot order (the C# walks `Main.npc[0..maxNPCs]`).
 pub(crate) fn reroll_variation_for_npc_type(
@@ -165,9 +171,9 @@ pub(crate) fn reroll_variation_for_npc_type(
 ) -> bool {
     for slot in residents.iter_mut() {
         if slot.active && slot.npc_type == npc_type {
-            // `:80927` — one resident only, then return.
+            // `:81906` — one resident only, then return.
             if !has_town_profile(npc_type) {
-                // `:80935-80938` — no profile = failure.
+                // `:81914-81917` — no profile = failure.
                 return false;
             }
             // The VariantNPCProfile rolls `Main.rand.Next(6)`
@@ -231,9 +237,12 @@ pub(crate) const BUNNY_VARIANTS: [&str; 6] = [
     "Silver",
 ];
 
-/// The head-texture ids per variation (`TownNPCProfiles.cs:211-213`):
+/// The head-texture ids per variation (`TownNPCProfiles.cs:11-15`):
 /// Cat 27-32, Dog 33-38, Bunny 39-44 (`GetHeadTextureIndex`,
 /// `Profiles.cs:238-241`).
+// TODO(splice): the renderer's variant-texture lane does not consume this
+// head-id map yet; drop the allow when it does.
+#[allow(dead_code)]
 pub(crate) fn pet_head_index(npc_type: i32, variation: i32) -> Option<i32> {
     let base = match npc_type {
         637 => 27,
@@ -260,7 +269,7 @@ pub(crate) fn variant_count_for(npc_type: i32) -> Option<i32> {
 
 /// `TownNPCProfiles._townNPCProfiles`' key set
 /// (`GameContent/TownNPCProfiles.cs:19-181`) — `GetProfile`'s success gate
-/// for `RerollVariation` (`NPC.cs:80935-80938`). 40 entries: the 26 town
+/// for `RerollVariation` (`NPC.cs:81914-81917`). 40 entries: the 26 town
 /// humans + OldMan/SkeletonMerchant/TravelingMerchant + the 3 license pets
 /// + the 8 town slimes.
 pub(crate) fn has_town_profile(npc_type: i32) -> bool {
@@ -312,10 +321,10 @@ pub(crate) fn has_town_profile(npc_type: i32) -> bool {
 /// (`NPC.cs:7315-7358`, `Profiles.cs:219-222`): the license pets key on the
 /// CURRENT variation, the town slimes on their fixed colour, the Princess on
 /// the plain category. The draw itself is
-/// `WorldGen.genRand.Next(category_count)` (`LanguageManager.cs:419`) — the
+/// `WorldGen.genRand.Next(category_count)` (`LanguageManager.cs:431`) — the
 /// SAME active `Main.rand` as the variation roll (`WorldGen.cs:4349`), not a
 /// separate stream. Unknown types name `""`
-/// (`NPC.cs:7323`).
+/// (`NPC.cs:7357`).
 pub(crate) fn name_category_for(npc_type: i32, variation: i32) -> Option<String> {
     let variants: &[&str] = match npc_type {
         637 => &CAT_VARIANTS,
@@ -342,13 +351,17 @@ pub(crate) fn name_category_for(npc_type: i32, variation: i32) -> Option<String>
 }
 
 /// The unlock/season flags the tail arms read. The `bought*` trio is
-/// `NPC.boughtCat/Dog/Bunny` (`NPC.cs:6301-6305`); the slime flags are
+/// `NPC.boughtCat/Dog/Bunny` (`NPC.cs:6315-6319`); the slime flags are
 /// `NPC.unlockedSlime*Spawn`. W4-f43b: the World fields carry all eleven
 /// (a6's bought trio + f43's six slime-flag widening); the `.wld` reader
 /// owns them (`flags.rs` v217/v250/v261 — the old `r.skip(3)` load gap is
 /// closed) and [`tail_flags_from_world`] assembles this struct for the
 /// arrival machine.
 #[derive(Debug, Default, Clone, Copy)]
+// TODO(splice): several fields are read only by the pure census fns
+// (`tail_can_spawn`/`santa_ladder_arm`/`pet_slime_princess_ladder_tail`) until
+// they are spliced into the live ladder; drop the allow then.
+#[allow(dead_code)]
 pub(crate) struct TailFlags {
     pub(crate) bought_cat: bool,
     pub(crate) bought_dog: bool,
@@ -361,22 +374,22 @@ pub(crate) struct TailFlags {
     pub(crate) unlocked_slime_red: bool,
     pub(crate) unlocked_slime_yellow: bool,
     pub(crate) unlocked_slime_copper: bool,
-    /// `BirthdayParty.GenuineParty` (`Main.cs:65795`) — flag8's first term.
+    /// `BirthdayParty.GenuineParty` (`Main.cs:67636`) — flag8's first term.
     pub(crate) genuine_party: bool,
-    /// `NPC.downedFrost` (`Main.cs:65852`).
+    /// `NPC.downedFrost` (`Main.cs:67693`).
     pub(crate) downed_frost: bool,
     /// `Main.xMas` — `tr_core::season::check_xmas` (`Main.cs:13387-13408`)
     /// over the caller's injected local date.
     pub(crate) x_mas: bool,
-    /// `NPC.unlockedPrincessSpawn` (`Main.cs:65949-65952`).
+    /// `NPC.unlockedPrincessSpawn` (`Main.cs:67790-67793`).
     pub(crate) unlocked_princess: bool,
-    /// `Main.tenthAnniversaryWorld` (`Main.cs:65945`).
+    /// `Main.tenthAnniversaryWorld` (`Main.cs:67786`).
     pub(crate) tenth_anniversary: bool,
-    /// `Main.getGoodWorld` (`Main.cs:65945`).
+    /// `Main.getGoodWorld` (`Main.cs:67786`).
     pub(crate) get_good_world: bool,
 }
 
-/// The Princess's flag9 roster (`Main.cs:65944`): EVERY one of the 24
+/// The Princess's flag9 roster (`Main.cs:67785`): EVERY one of the 24
 /// non-pet, non-Santa, non-OldMan town types resident — `num2..num27` minus
 /// `num7` (OldMan 37) and `num13` (Santa 142). The type order below is the
 /// C# `num` order, not the id order.
@@ -385,19 +398,19 @@ pub(crate) const PRINCESS_ROSTER: [i32; 24] = [
     441, 550, 588, 633,
 ];
 
-/// `flag9` (`Main.cs:65944-65952`): all 24 residents, OR the tenth-anniversary
+/// `flag9` (`Main.cs:67785-67793`): all 24 residents, OR the tenth-anniversary
 /// world (unless getGoodWorld), OR the debug unlock. Zero RNG.
 pub(crate) fn princess_flag9(
     flags: &TailFlags,
     count: &dyn Fn(i32) -> i32,
 ) -> bool {
-    // `:65944` — the 24-term conjunction.
+    // `:67785` — the 24-term conjunction.
     let mut flag9 = PRINCESS_ROSTER.iter().all(|t| count(*t) > 0);
-    // `:65945-65948`.
+    // `:67786-67789`.
     if flags.tenth_anniversary && !flags.get_good_world {
         flag9 = true;
     }
-    // `:65949-65952`.
+    // `:67790-67793`.
     if flags.unlocked_princess {
         flag9 = true;
     }
@@ -405,50 +418,56 @@ pub(crate) fn princess_flag9(
 }
 
 /// The unclaimed `townNPCCanSpawn` arms, in the C# write order: Santa
-/// (`Main.cs:65852-65855`), the three license pets (`:65900-65911`), the
-/// eight town slimes (`:65912-65943`) and the Princess (`:65953-65956`).
+/// (`Main.cs:67693-67696`), the three license pets (`:67741-67752`), the
+/// eight town slimes (`:67753-67784`) and the Princess (`:67794-67797`).
 /// Every arm is `condition && numN < 1`; `count` is the per-type live
-/// resident count (`num28..num39`, `:65719-65766`). Zero RNG.
+/// resident count (`num28..num39`, `:67560-67607`). Zero RNG.
+// TODO(splice): the live machine spells the arms per-kind; drop the allow
+// when this table is spliced.
+#[allow(dead_code)]
 pub(crate) fn tail_can_spawn(
     flags: &TailFlags,
     count: &dyn Fn(i32) -> i32,
 ) -> [(i32, bool); 13] {
-    // `:65795-65799` — flag8 = GenuineParty || unlockedSlimeGreenSpawn.
+    // `:67636-67640` — flag8 = GenuineParty || unlockedSlimeGreenSpawn.
     let flag8 = flags.genuine_party || flags.unlocked_slime_green;
     let flag9 = princess_flag9(flags, count);
     [
-        // `:65852-65855` — downedFrost && num13 < 1 && Main.xMas.
+        // `:67693-67696` — downedFrost && num13 < 1 && Main.xMas.
         (142, flags.downed_frost && count(142) < 1 && flags.x_mas),
-        // `:65900-65903`.
+        // `:67741-67744`.
         (637, flags.bought_cat && count(637) < 1),
-        // `:65904-65907`.
+        // `:67745-67748`.
         (638, flags.bought_dog && count(638) < 1),
-        // `:65908-65911`.
+        // `:67749-67752`.
         (656, flags.bought_bunny && count(656) < 1),
-        // `:65912-65915`.
+        // `:67753-67756`.
         (670, flags.unlocked_slime_blue && count(670) < 1),
-        // `:65916-65919` — flag8.
+        // `:67757-67760` — flag8.
         (678, flag8 && count(678) < 1),
-        // `:65920-65923`.
+        // `:67761-67764`.
         (679, flags.unlocked_slime_old && count(679) < 1),
-        // `:65924-65927`.
+        // `:67765-67768`.
         (680, flags.unlocked_slime_purple && count(680) < 1),
-        // `:65928-65931`.
+        // `:67769-67772`.
         (681, flags.unlocked_slime_rainbow && count(681) < 1),
-        // `:65932-65935`.
+        // `:67773-67776`.
         (682, flags.unlocked_slime_red && count(682) < 1),
-        // `:65936-65939`.
+        // `:67777-67780`.
         (683, flags.unlocked_slime_yellow && count(683) < 1),
-        // `:65940-65943`.
+        // `:67781-67784`.
         (684, flags.unlocked_slime_copper && count(684) < 1),
-        // `:65953-65956` — flag9 && num39 < 1.
+        // `:67794-67797` — flag9 && num39 < 1.
         (663, flag9 && count(663) < 1),
     ]
 }
 
-/// The Santa ladder arm (`Main.cs:66042-66045`): splices AFTER the Party Girl
-/// arm (`:66038-66041`) and BEFORE the Bartender arm (`:66046-66049`) of the
+/// The Santa ladder arm (`Main.cs:67883-67886`): splices AFTER the Party Girl
+/// arm (`:67879-67882`) and BEFORE the Bartender arm (`:67887-67890`) of the
 /// existing ladder. `current` is `num42` — a non-zero pick passes through.
+// TODO(splice): Santa's arm rides `town_arrival`'s ladder; drop the allow when
+// this pure row is wired.
+#[allow(dead_code)]
 pub(crate) fn santa_ladder_arm(
     current: i32,
     flags: &TailFlags,
@@ -460,11 +479,14 @@ pub(crate) fn santa_ladder_arm(
     current
 }
 
-/// The pet/slime/Princess ladder tail (`Main.cs:66066-66113`): splices AFTER
-/// the Zoologist arm (`:66062-66065`) — the last arm before
-/// `WorldGen.prioritizedTownNPCType = num42` (`:66114`). The order is the C#
+/// The pet/slime/Princess ladder tail (`Main.cs:67907-67954`): splices AFTER
+/// the Zoologist arm (`:67903-67906`) — the last arm before
+/// `WorldGen.prioritizedTownNPCType = num42` (`:67955`). The order is the C#
 /// one and is NOT the canSpawn order: Princess, Copper, Blue, Green, Old,
 /// Purple, RED, YELLOW, RAINBOW, Bunny, Cat, Dog. Zero RNG.
+// TODO(splice): the live ladder spells the arms per-kind; drop the allow when
+// this pure rows table is spliced.
+#[allow(dead_code)]
 pub(crate) fn pet_slime_princess_ladder_tail(
     current: i32,
     flags: &TailFlags,
@@ -473,52 +495,52 @@ pub(crate) fn pet_slime_princess_ladder_tail(
     let mut num42 = current;
     let flag8 = flags.genuine_party || flags.unlocked_slime_green;
     let flag9 = princess_flag9(flags, count);
-    // `:66066-66069` — the Princess leads the tail.
+    // `:67907-67910` — the Princess leads the tail.
     if num42 == 0 && flag9 && count(663) < 1 {
         num42 = 663;
     }
-    // `:66070-66073`.
+    // `:67911-67914`.
     if num42 == 0 && flags.unlocked_slime_copper && count(684) < 1 {
         num42 = 684;
     }
-    // `:66074-66077`.
+    // `:67915-67918`.
     if num42 == 0 && flags.unlocked_slime_blue && count(670) < 1 {
         num42 = 670;
     }
-    // `:66078-66081` — flag8.
+    // `:67919-67922` — flag8.
     if num42 == 0 && flag8 && count(678) < 1 {
         num42 = 678;
     }
-    // `:66082-66085`.
+    // `:67923-67926`.
     if num42 == 0 && flags.unlocked_slime_old && count(679) < 1 {
         num42 = 679;
     }
-    // `:66086-66089`.
+    // `:67927-67930`.
     if num42 == 0 && flags.unlocked_slime_purple && count(680) < 1 {
         num42 = 680;
     }
-    // `:66090-66093` — Red BEFORE Yellow and Rainbow (the canSpawn table
+    // `:67931-67934` — Red BEFORE Yellow and Rainbow (the canSpawn table
     // writes Rainbow first; the ladder does not).
     if num42 == 0 && flags.unlocked_slime_red && count(682) < 1 {
         num42 = 682;
     }
-    // `:66094-66097`.
+    // `:67935-67938`.
     if num42 == 0 && flags.unlocked_slime_yellow && count(683) < 1 {
         num42 = 683;
     }
-    // `:66098-66101`.
+    // `:67939-67942`.
     if num42 == 0 && flags.unlocked_slime_rainbow && count(681) < 1 {
         num42 = 681;
     }
-    // `:66102-66105`.
+    // `:67943-67946`.
     if num42 == 0 && flags.bought_bunny && count(656) < 1 {
         num42 = 656;
     }
-    // `:66106-66109`.
+    // `:67947-67950`.
     if num42 == 0 && flags.bought_cat && count(637) < 1 {
         num42 = 637;
     }
-    // `:66110-66113`.
+    // `:67951-67954`.
     if num42 == 0 && flags.bought_dog && count(638) < 1 {
         num42 = 638;
     }
@@ -541,6 +563,9 @@ use tr_core::UnifiedRandom;
 /// (`NPC.downedFrost && xMas`, `Main.cs:67883-67886`) and whose
 /// [`tail_can_spawn`]/[`santa_ladder_arm`] rows stay pure-fn-only. The
 /// Princess 663 already rides the 21-kind ladder; her flag9 widens below.
+// TODO(splice): the id-keyed splice lane is not wired yet; drop the allow
+// once `TAIL_KINDS`/`tail_kind` are consumed in production.
+#[allow(dead_code)]
 pub(crate) const TAIL_KINDS: [(i32, NpcKind); 11] = [
     (637, NpcKind::TownCat),
     (638, NpcKind::TownDog),
@@ -556,6 +581,8 @@ pub(crate) const TAIL_KINDS: [(i32, NpcKind); 11] = [
 ];
 
 /// The `NpcKind` for a tail net id (the [`TAIL_KINDS`] lookup).
+// TODO(splice): test-only until the splice lane consumes it; drop the allow.
+#[allow(dead_code)]
 pub(crate) fn tail_kind(npc_type: i32) -> Option<NpcKind> {
     TAIL_KINDS
         .iter()
@@ -568,9 +595,9 @@ pub(crate) fn tail_kind(npc_type: i32) -> Option<NpcKind> {
 /// (`app.world_events.genuine_party`); `x_mas` is
 /// `tr_core::season::check_xmas(month, day, …)` over the injected local date +
 /// the two force flags (`Main.cs:13387-13408` — the endlessChristmas micro seed
-/// is `forceXMasForever`, `WorldGen.cs:572-578`); the anniversary/getGoodWorld
+/// is `forceXMasForever`, `WorldGen.cs:558-561`); the anniversary/getGoodWorld
 /// pair reads the classic seed flags
-/// (`Main.tenthAnniversaryWorld`/`Main.getGoodWorld`, `Main.cs:65945`).
+/// (`Main.tenthAnniversaryWorld`/`Main.getGoodWorld`, `Main.cs:67786`).
 pub(crate) fn tail_flags_from_world(
     world: &tr_core::world::World,
     genuine_party: bool,
@@ -599,7 +626,7 @@ pub(crate) fn tail_flags_from_world(
     }
 }
 
-/// The live resident count by vanilla net id — `Main.cs:65607-65768`'s
+/// The live resident count by vanilla net id — `Main.cs:67448-67610`'s
 /// `num2..num39` walk (`active && townNPC` per type; the port's `hp > 0`
 /// stands in for `active`, and `kind.net_id()` for `type`).
 pub(crate) fn resident_count_by_id(npcs: &[Npc], npc_type: i32) -> i32 {
@@ -608,10 +635,10 @@ pub(crate) fn resident_count_by_id(npcs: &[Npc], npc_type: i32) -> i32 {
         .count() as i32
 }
 
-/// `NPC.getNewNPCNameInner` (`NPC.cs:7281-7325`) — the FULL type→category
+/// `NPC.getNewNPCNameInner` (`NPC.cs:7315-7358`) — the FULL type→category
 /// switch, not just the census tail's pets/slimes/Princess slice
 /// ([`name_category_for`]): every housed town type names from its own
-/// category; unknown types name `""` (`:7323`). The draw itself is
+/// category; unknown types name `""` (`:7357`). The draw itself is
 /// `Language.RandomFromCategory(category, WorldGen.genRand)` —
 /// `WorldGen.genRand` is an alias for the ACTIVE `Main.rand`
 /// (`WorldGen.cs:4349`), so the caller passes its stage stream.
@@ -649,8 +676,8 @@ pub(crate) fn town_name_category(npc_type: i32) -> Option<&'static str> {
 }
 
 /// One `Language.RandomFromCategory(category, rng)` draw
-/// (`LanguageManager.cs:413-420`): `rng.Next(value.Count)` then the indexed
-/// entry. An unknown category names `"<category>.RANDOM"` (`:417` — the
+/// (`LanguageManager.cs:425-432`): `rng.Next(value.Count)` then the indexed
+/// entry. An unknown category names `"<category>.RANDOM"` (`:429` — the
 /// port's `lang::random_from_category` carries the same fallback); the
 /// C# would throw on an EMPTY category's `Next(0)`, the port's manager
 /// answers `.RANDOM` without a draw (recorded deviation — no shipped
@@ -665,10 +692,10 @@ fn draw_category_name(category: &str, rng: &mut UnifiedRandom) -> String {
 }
 
 /// `NPC.GiveTownUniqueDataToNPCsThatNeedIt` (`NPC.cs:81818-81835`) — the
-/// arrival arm `NewNPC` runs for every `isLikeATownNPC` (`:80769`):
+/// arrival arm `NewNPC` runs for every `isLikeATownNPC` (`:81748`):
 /// 1. `GivenName = getNewNPCName(Type)` (`:81823`) — the plain-category
 ///    genRand draw (the pets draw their VARIANT-0 category here,
-///    `NPC.cs:7312-7314`).
+///    `NPC.cs:7316-7318`).
 /// 2. With a `TownNPCProfiles` entry (`:81824-81828`):
 ///    `townNpcVariationIndex = profile.RollVariation()` — the
 ///    `Main.rand.Next(6)` VariantNPCProfile draw for the three license
@@ -676,10 +703,14 @@ fn draw_category_name(category: &str, rng: &mut UnifiedRandom) -> String {
 ///    (ZERO draws) — then `GivenName = profile.GetNameForVariant(npc)`,
 ///    a SECOND genRand draw on the rolled variant's category.
 /// 3. `ShimmeredTownNPCs[Type]` forces variation 1 (`:81829-81832`).
+/// 4. `nPC.needsUniqueInfoUpdate = true` (`:81833`) — not ported: the crate
+///    has no Npc unique-info cache yet and the only C# consumer is the MP
+///    client path (`NPC.cs:91800`, `netMode == 1`); set it at the end of the
+///    shimmer branch when that cache lands (C# order).
 ///
 /// `rng` is the ACTIVE stage stream at the spawn site — the C#
 /// `UpdateTime_SpawnTownNPCs` → `SpawnTownNPC` → `NewNPC` chain runs under
-/// the `UpdateTime` swap (`Main.cs:18075`/`:18075`/`:66658`), and `WorldGen.genRand`
+/// the `UpdateTime` swap (`Main.cs:18075`/`:66658`), and `WorldGen.genRand`
 /// aliases that same `Main.rand` (`WorldGen.cs:4349`), so BOTH the
 /// variation roll and the name draws ride ONE stream here (the f43 census
 /// note's "different stream" reading corrected — same generator, same
@@ -690,7 +721,7 @@ pub(crate) fn spawn_town_tail_unique_data(
     rng: &mut UnifiedRandom,
 ) {
     if !npc.kind.is_town_npc_like() {
-        return; // `:80842` — the isLikeATownNPC gate.
+        return; // `:81821` — the isLikeATownNPC gate.
     }
     let npc_type = npc.kind.net_id();
     // `:81823` — the plain-category name (pets: variant 0's category).
@@ -699,7 +730,7 @@ pub(crate) fn spawn_town_tail_unique_data(
     {
         npc.given_name = draw_category_name(&category, rng);
     } else {
-        npc.given_name = String::new(); // `NPC.cs:7323` — unknown types "".
+        npc.given_name = String::new(); // `NPC.cs:7357` — unknown types "".
     }
     if has_town_profile(npc_type) {
         // `:81826` — RollVariation: Next(6) for the VariantNPCProfile trio,
@@ -729,19 +760,19 @@ pub(crate) fn spawn_town_tail_unique_data(
 
 /// The live-Npc [`PetVariationSlot`] adapter — the scan/roll split the
 /// research/138 §12.2 hunk names: the FIRST active resident of the type is
-/// snapshotted (`NPC.cs:80922-80928`'s slot-order walk), the pure
+/// snapshotted (`NPC.cs:81901-81907`'s slot-order walk), the pure
 /// [`reroll_variation_for_npc_type`] runs on the one-slot roster, and the
 /// result writes back. On success the C# also re-names
 /// (`GivenName = profile.GetNameForVariant`, `:81928` — a genRand draw on
 /// the NEW variant's category) and heals (`life = lifeMax`, `:81929` — the
 /// pure fn already heals the slot). The SP PetExchange burst
-/// (`:80951-80958`, `netMode != 1`) is g10's kept half —
+/// (`:81930-81938`, `netMode != 1`) is g10's kept half —
 /// `npc_pet_exchange.rs::spawn_pet_exchange_burst` (13 gores × 8 draws =
 /// 104 on the SAME stage stream, after the re-name; batch-L keep-one
 /// composition, research/360 §3: g10 keeps the gore burst f43 leaves to
 /// the caller). `gore` is `None` on a headless caller (the 104 draws then
 /// do not run — the witness convention); the production caller passes
-/// `app.gore` + `app.world`. `TrySendData(56)` (`:80959`) is MP-only,
+/// `app.gore` + `app.world`. `TrySendData(56)` (`:81939`) is MP-only,
 /// folded out.
 ///
 /// `roll_rng` is the use-context `Main.rand` — `RngKey::UpdatePlayers`
@@ -754,7 +785,7 @@ pub(crate) fn exchange_resident_pet(
     roll_rng: &mut UnifiedRandom,
     gore: Option<(&mut tr_core::gore::GorePool, &tr_core::World)>,
 ) -> bool {
-    // `:80922-80928` — the first active resident wins; none = false.
+    // `:81901-81907` — the first active resident wins; none = false.
     let Some(idx) = npcs
         .iter()
         .position(|n| n.hp > 0 && n.kind.net_id() == npc_type)
@@ -786,7 +817,7 @@ pub(crate) fn exchange_resident_pet(
         if let Some(category) = category {
             npc.given_name = draw_category_name(&category, roll_rng);
         }
-        // `:80951-80958` — the SP PetExchange burst (g10's kept half, the
+        // `:81930-81938` — the SP PetExchange burst (g10's kept half, the
         // batch-L keep-one): AFTER the re-name/heal, on the same stream.
         if let Some((pool, world)) = gore {
             let (cx, cy) = npc.center();
@@ -810,7 +841,7 @@ mod tests {
         0
     }
 
-    /// `Player.cs:45440`: the license gate — item time zero AND (unbought OR
+    /// `Player.cs:45912`: the license gate — item time zero AND (unbought OR
     /// the pet is resident).
     #[test]
     fn the_license_gate_wants_zero_item_time_and_a_resident_for_exchanges() {
@@ -857,7 +888,7 @@ mod tests {
         );
     }
 
-    /// `NPC.cs:80941-80948`: the reroll draws at most 100 times and fails
+    /// `NPC.cs:81920-81927`: the reroll draws at most 100 times and fails
     /// when every draw repeats the old index. The draw is
     /// `Main.rand.Next(6)` (`Profiles.cs:216`) — the injected slot.
     #[test]
@@ -892,7 +923,7 @@ mod tests {
         assert_eq!(draws, 100);
     }
 
-    /// `TownNPCProfiles.cs:138-148` + `:211-213`: six variants per license
+    /// `TownNPCProfiles.cs:138-148` + `:11-15`: six variants per license
     /// pet, head ids 27-32 / 33-38 / 39-44 in variant order.
     #[test]
     fn the_variant_rosters_and_head_ids_match_the_profiles() {
@@ -926,7 +957,7 @@ mod tests {
         assert_eq!(name_category_for(22, 0), None, "the Guide names elsewhere");
     }
 
-    /// `NPC.cs:80920-80931`: the FIRST resident of the type rerolls and
+    /// `NPC.cs:81899-81910`: the FIRST resident of the type rerolls and
     /// heals to full; a second resident is untouched; no resident = false.
     #[test]
     fn the_exchange_rerolls_the_first_resident_only() {
@@ -936,7 +967,7 @@ mod tests {
         ];
         assert!(reroll_variation_for_npc_type(&mut roster, 637, &mut |_| 3));
         assert_eq!(roster[0].variation_index, 3);
-        assert_eq!(roster[0].life, 100, "life = lifeMax (:80950)");
+        assert_eq!(roster[0].life, 100, "life = lifeMax (:81929)");
         assert_eq!(roster[1].variation_index, 1, "the second copy waits");
         assert_eq!(roster[1].life, 20);
         assert!(!reroll_variation_for_npc_type(&mut roster, 638, &mut |_| 3));
@@ -958,7 +989,7 @@ mod tests {
         }));
     }
 
-    /// `Main.cs:65900-65911`: the bought flags open the pet arms; a resident
+    /// `Main.cs:67741-67752`: the bought flags open the pet arms; a resident
     /// closes its own arm. Zero RNG.
     #[test]
     fn the_pet_arms_open_on_the_bought_flags() {
@@ -976,7 +1007,7 @@ mod tests {
         assert!(table.iter().all(|(_, open)| !open));
     }
 
-    /// `Main.cs:65795-65799` + `:65916-65919`: the green slime opens on a
+    /// `Main.cs:67636-67640` + `:67757-67760`: the green slime opens on a
     /// genuine party OR its own unlock; the other slimes need their flag.
     #[test]
     fn the_green_slime_rides_the_party_or_its_unlock() {
@@ -999,7 +1030,7 @@ mod tests {
         }
     }
 
-    /// `Main.cs:65852-65855`: Santa needs downedFrost AND xMas AND no
+    /// `Main.cs:67693-67696`: Santa needs downedFrost AND xMas AND no
     /// resident — all three terms.
     #[test]
     fn santa_needs_the_frost_legion_and_the_season() {
@@ -1016,7 +1047,7 @@ mod tests {
         assert!(!table.iter().find(|(t, _)| *t == 142).unwrap().1);
     }
 
-    /// `Main.cs:65944-65956`: flag9 wants ALL 24 roster types resident; the
+    /// `Main.cs:67785-67797`: flag9 wants ALL 24 roster types resident; the
     /// anniversary and unlock overrides force it; getGoodWorld cancels the
     /// anniversary override but not the unlock.
     #[test]
@@ -1048,7 +1079,7 @@ mod tests {
         assert!(!PRINCESS_ROSTER.contains(&637));
     }
 
-    /// `Main.cs:66042-66045`: the Santa ladder arm sits between the Party
+    /// `Main.cs:67883-67886`: the Santa ladder arm sits between the Party
     /// Girl and the Bartender; a non-zero pick passes through untouched.
     #[test]
     fn the_santa_ladder_arm_passes_a_live_pick_through() {
@@ -1058,7 +1089,7 @@ mod tests {
         assert_eq!(santa_ladder_arm(0, &TailFlags::default(), &no_residents), 0);
     }
 
-    /// `Main.cs:66066-66113`: the tail order is Princess, Copper, Blue,
+    /// `Main.cs:67907-67954`: the tail order is Princess, Copper, Blue,
     /// Green, Old, Purple, Red, Yellow, Rainbow, Bunny, Cat, Dog — Red
     /// BEFORE Rainbow even though the canSpawn table writes Rainbow first.
     #[test]
@@ -1098,7 +1129,7 @@ mod tests {
     // -- W4-f43b SPLICE witnesses (WRITTEN NOT RUN) -------------------------
 
     /// `tail_flags_from_world` reads all eleven flags + the seed overrides
-    /// (`Main.cs:65795-65799`, `:65945`).
+    /// (`Main.cs:67636-67640`, `:67786`).
     #[test]
     fn the_tail_flags_read_the_world_fields() {
         let mut world = tr_core::world::World::new("t".into(), 50, 50);
@@ -1136,9 +1167,9 @@ mod tests {
 
     /// The `TAIL_KINDS` map is the g10 roster at the vanilla ids; every
     /// kind is a town pet. Vanilla raises `townNPC` for the pets too
-    /// (`NPC.cs:17209` for 637/638, `:17308`/`:17494`/`:17607` for the
+    /// (`NPC.cs:17251` for 637/638, `:17339`/`:17525`/`:17638` for the
     /// rest), so the resident-count exclusion this ladder relies on is the
-    /// 24-type Princess roster (`Main.cs:65944`), which carries none of
+    /// 24-type Princess roster (`Main.cs:67785`), which carries none of
     /// them (`resident_count_by_id` walks the explicit ids, not a flag).
     #[test]
     fn the_tail_kinds_map_to_the_g10_roster() {
@@ -1204,7 +1235,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(42);
         spawn_town_tail_unique_data(&mut shimmered, true, &mut rng);
         assert_eq!(shimmered.variation_index, 1);
-        // A non-town kind is untouched (`:80842`'s gate).
+        // A non-town kind is untouched (`:81821`'s gate).
         let mut zombie = Npc::new(NpcKind::Zombie, 0.0, 0.0, 1, 0.0);
         let mut rng = UnifiedRandom::new(42);
         let pristine = rng.clone();
@@ -1255,29 +1286,26 @@ mod tests {
         assert_eq!(rng, pristine);
     }
 
-    /// The 100-draw cap on the LIVE adapter: a stream that always repeats
-    /// the old index fails after exactly 100 Next(6) draws (the pure fn's
-    /// cap through the live seam).
+    /// The 100-draw failure path on the LIVE adapter: a LegacyNPCProfile
+    /// resident (town slime, constant-0 roll) at index 0 repeats the old
+    /// index through the whole `num2++ < 100` cap (`NPC.cs:81920`), so
+    /// `exchange_resident_pet` returns false without renaming or healing.
+    /// (The Next(6) streaming cap is pinned by the pure witness above.)
     #[test]
-    fn the_live_exchange_caps_at_one_hundred_draws() {
-        let mut cat = Npc::new(NpcKind::TownCat, 0.0, 0.0, 1, 0.0);
-        cat.variation_index = 0;
-        let mut npcs = vec![cat];
-        // A fixed-0 roller stands in for the pathological stream (the
-        // cap is the pure fn's; the adapter forwards the roll verbatim).
-        let mut draws = 0;
-        let ok = reroll_variation_for_npc_type(
-            &mut [PetVariationSlot {
-                active: true, npc_type: 637, variation_index: 0, life: 1, life_max: 10,
-            }],
-            637,
-            &mut |_| { draws += 1; 0 },
-        );
-        assert!(!ok);
-        assert_eq!(draws, 100);
-        // The live no-resident path is draw-free (above); the live
-        // success path draws at least one (the roll) — pinned by the
-        // first-resident witness.
-        assert_eq!(npcs[0].variation_index, 0);
+    fn the_live_exchange_fails_without_touching_a_legacy_resident() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut slime = Npc::new(NpcKind::TownSlimeBlue, 0.0, 0.0, 1, 0.0);
+        slime.variation_index = 0;
+        slime.hp = 1;
+        slime.given_name = "Blue Slime".to_string();
+        let mut npcs = vec![slime];
+        let mut rng = UnifiedRandom::new(7);
+        let pristine = rng.clone();
+        assert!(!exchange_resident_pet(&mut npcs, 670, &mut rng, None));
+        assert_eq!(npcs[0].variation_index, 0, "failed reroll leaves the index");
+        assert_eq!(npcs[0].hp, 1, "no heal on failure");
+        assert_eq!(npcs[0].given_name, "Blue Slime", "no re-name on failure");
+        assert_eq!(rng, pristine, "the legacy roll draws nothing from Main.rand");
     }
 }

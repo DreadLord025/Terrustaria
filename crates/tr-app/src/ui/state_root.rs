@@ -27,14 +27,14 @@ use super::uistate::{self, Style};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StateRoot {
     /// `NoGamepadSupport` (`UIState.cs:5`). The only setter in 1.4.5.8 is
-    /// `UIWorldGenDebug`'s ctor (`UIWorldGenDebug.cs:883`, dev-only screen).
+    /// `UIWorldGenDebug`'s ctor (`UIWorldGenDebug.cs:876`, dev-only screen).
     pub no_gamepad_support: bool,
 }
 
 /// The ctor's resolved rect (`UIState.cs:9-11` → `UIElement.Recalculate`):
 /// `Left`/`Top` stay `StyleDimension.Empty` (0), the width/height are 100%
 /// of the parent (`UserInterface.GetDimensions()`'s screen rect,
-/// `UserInterface.cs:332-336`), alignments 0, `MaxWidth` the default `Fill`
+/// `UserInterface.cs:336-340`), alignments 0, `MaxWidth` the default `Fill`
 /// (= parent width, `UIElement.cs:33-39`), so the root is exactly the parent
 /// rect. `parent` is the screen rect `[x, y, w, h]`.
 pub fn root_rect(parent: [f32; 4]) -> [f32; 4] {
@@ -54,11 +54,11 @@ pub fn root_rect(parent: [f32; 4]) -> [f32; 4] {
 }
 
 /// `UILinkPointNavigator.Update`'s `NoGamepadSupport` arm
-/// (`GameContent/UI/Gamepad/UILinkPointNavigator.cs:280-283`):
+/// (`UI/Gamepad/UILinkPointNavigator.cs:251-254`):
 /// `if (flag && Main.gameMenu && Main.MenuUI.IsVisible &&
 /// Main.MenuUI.CurrentState != null && CurrentState.NoGamepadSupport)
 /// flag = false;` — the menu's gamepad navigation stands down while a
-/// no-gamepad state is up. The other `flag` gates (`:264-279`: rebinding
+/// no-gamepad state is up. The other `flag` gates (`:229-250`: rebinding
 /// lock, in-game UI mode, building mode, navigator availability) are the
 /// caller's; this ports only the state's arm. `state` is `None` for the
 /// C#'s null `CurrentState` (the arm then never fires).
@@ -81,7 +81,7 @@ mod tests {
             root_rect([0.0, 0.0, 1600.0, 900.0]),
             [0.0, 0.0, 1600.0, 900.0]
         );
-        // A non-zero parent origin rides through (`UIElement.cs:308-309`).
+        // A non-zero parent origin rides through (`UIElement.cs:315-316`).
         assert_eq!(
             root_rect([10.0, 20.0, 800.0, 600.0]),
             [10.0, 20.0, 800.0, 600.0]
@@ -89,7 +89,7 @@ mod tests {
     }
 
     /// `NoGamepadSupport` defaults false (`UIState.cs:5`); the navigator arm
-    /// (`UILinkPointNavigator.cs:280-283`) needs ALL of gameMenu + visible +
+    /// (`UILinkPointNavigator.cs:251-254`) needs ALL of gameMenu + visible +
     /// non-null state + the flag.
     #[test]
     fn the_gamepad_gate_needs_every_conjunct() {

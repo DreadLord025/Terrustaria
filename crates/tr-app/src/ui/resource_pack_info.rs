@@ -20,6 +20,7 @@ use glam::Vec2;
 use tr_render::SpriteRenderer;
 
 use crate::assets;
+use crate::chat::{ChatSpan, ChatSnippetKind};
 use crate::resource_pack::ResourcePack;
 use crate::ui::text::{self, font_width};
 use crate::ui::uistate::{self, Style};
@@ -170,25 +171,73 @@ fn layout_with_divider(screen: Vec2, desc_h: f32, divider_h: f32) -> Layout {
     }
 }
 
-/// The wrapped description's rows — `ChatManager.LayoutSnippets`
-/// (`ChatManager.cs:153-174`): `DynamicSpriteFont.CreateWrappedText` at the
-/// `UIList` inner width (its `PaddingRight 20`, `:125`) split on hard '\n'.
-/// `num2 > 0` yields no snippet for an empty paragraph, so trailing empty rows
-/// add no height while an interior empty row still advances `pos.Y` (kept as
-/// an empty line). Empty text lays out no rows: `GetStringSize` is `(0, 0)`
-/// (`ChatManager.cs:191-199`).
-fn description_lines(lookups: &assets::Lookups, description: &str, max_w: f32) -> Vec<String> {
-    let wrapped = super::text_wrap::create_wrapped_text(
+/// One `ChatManager.LayoutSnippets` positioned snippet's width at `scale`
+/// (`ChatManager.cs:140-164`): `[i:...]` is the `ItemSnippet.UniqueDraw`
+/// `32 * 0.75 * scale` box (`ItemTagHandler.cs:41-49`), `[g:...]` the
+/// `26 * scale` glyph box (`GlyphTagHandler.cs:143`), every other snippet its
+/// text measured in the `UIText`'s font (`large` = DeathText else MouseText,
+/// `UIText.cs:157,178`).
+fn snippet_width(
+    r: &SpriteRenderer,
+    lookups: &assets::Lookups,
+    span: &ChatSpan,
+    scale: f32,
+    large: bool,
+) -> f32 {
+    match span.kind {
+        ChatSnippetKind::Item => 24.0 * scale,
+        ChatSnippetKind::Glyph { .. } => 26.0 * scale,
+        _ => {
+            let font = if large {
+                lookups.death_font.as_ref()
+            } else {
+                lookups.ui_font.as_ref()
+            };
+            match font {
+                Some(f) => font_width(f, &span.text, scale),
+                None => r.text_width(&span.text, scale),
+            }
+        }
+    }
+}
+
+/// The wrapped description's laid-out rows — `UIText.InternalSetText`
+/// (`UIText.cs:176-180`): `ChatManager.ParseMessage(description, White)` →
+/// `ConvertNormalSnippets` (the plain `TextSnippet` → `PlainSnippet` swap
+/// keeps text and colour) → `ChatManager.LayoutSnippets(MouseText,
+/// snippets, Vector2.One, innerW)` (`ChatManager.cs:132-179`), the shared
+/// `layout_snippets` walk over `DynamicSpriteFont.CreateWrappedText`. Tags
+/// such as `[c/HEX:...]`/`[i:...]` are therefore interpreted and stripped
+/// from the metrics instead of drawn literally. `num2 > 0` yields no snippet
+/// for an empty paragraph, so trailing empty rows add no height while an
+/// interior empty row still advances `pos.Y` (kept as an empty line). Empty
+/// text lays out no rows: `GetStringSize` is `(0, 0)` (`ChatManager.cs:191-199`).
+fn description_rows(
+    lookups: &assets::Lookups,
+    description: &str,
+    max_w: f32,
+) -> Vec<Vec<ChatSpan>> {
+    let spans = crate::chat::parse_message(description, [255, 255, 255]);
+    let mut rows = crate::chat::layout_snippets(
         lookups.ui_font.as_ref(),
-        description,
+        &spans,
         max_w,
+        usize::MAX,
         crate::lang::active_culture(),
     );
-    let mut lines: Vec<String> = wrapped.split('\n').map(str::to_string).collect();
-    while lines.last().is_some_and(|line| line.is_empty()) {
-        lines.pop();
+    while rows.last().is_some_and(|row| row.is_empty()) {
+        rows.pop();
     }
-    lines
+    rows
+}
+
+/// [`description_rows`]' tag-free row text — the plain lines the wrap tests
+/// compare (each layout row's visible span text joined).
+fn description_lines(lookups: &assets::Lookups, description: &str, max_w: f32) -> Vec<String> {
+    description_rows(lookups, description, max_w)
+        .iter()
+        .map(|row| row.iter().map(|span| span.text.as_str()).collect())
+        .collect()
 }
 
 /// The wrapped description's content height — the `UIList`'s single wrapped
@@ -200,8 +249,8 @@ pub(crate) fn description_height(
     list_w: f32,
 ) -> f32 {
     // The list's `PaddingRight 20` (`:125`) shrinks the wrap width.
-    let lines = description_lines(lookups, &pack.description, list_w - 20.0);
-    kit::wrapped_height(lookups, lines.len(), 1.0, false, 0.0)
+    let rows = description_rows(lookups, &pack.description, list_w - 20.0);
+    kit::wrapped_height(lookups, rows.len(), 1.0, false, 0.0)
 }
 
 /// The screen as `Recalculate` leaves it: the description height depends on
@@ -237,6 +286,100 @@ fn handle_hovered(l: &Layout, desc_h: f32, scroll: f32, mouse: Vec2) -> bool {
         mouse,
         panel::scrollbar_handle_at(l.scrollbar, l.container[3], desc_h, scroll),
     )
+}
+
+/// `ChatManager.DrawColorCodedStringShadow` (`ChatManager.cs:202-208`) for a
+/// laid-out row at `(x, y)`: the four `ShadowDirections * 1.5` passes of
+/// `UIText.DrawSelf` (`UIText.cs:156-158`) in the shadow colour
+/// (`_shadowColor * A/255` = opaque black). Unique `[i:...]`/`[g:...]` draws
+/// are skipped in the shadow pass (`color == Color.Black`,
+/// `ItemTagHandler.cs:42`, `GlyphTagHandler.cs:123`) while keeping their box
+/// advance.
+#[allow(clippy::too_many_arguments)]
+fn draw_row_shadow(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    font: text::BorderFont,
+    x: f32,
+    y: f32,
+    scale: f32,
+    large: bool,
+    spans: &[ChatSpan],
+) {
+    for [dx, dy] in text::BORDER_STRING_SHADOW {
+        let mut pen = x + dx;
+        for span in spans {
+            match span.kind {
+                ChatSnippetKind::Item => pen += 24.0 * scale,
+                ChatSnippetKind::Glyph { .. } => pen += 26.0 * scale,
+                _ => {
+                    text::draw_border_string_faded(
+                        r,
+                        lookups,
+                        font,
+                        pen,
+                        y + dy,
+                        scale,
+                        &[],
+                        [0.0, 0.0, 0.0, 1.0],
+                        &span.text,
+                    );
+                    pen += snippet_width(r, lookups, span, scale, large);
+                }
+            }
+        }
+    }
+}
+
+/// `ChatManager.DrawColorCodedString` (`ChatManager.cs:220-239`) for a
+/// laid-out row: each snippet in its own `GetVisibleColor()` (the parsed
+/// `[c/HEX:]`/`[a:]`/`[n:]` tints), `[i:...]`/`[g:...]` through their unique
+/// draws (`ItemTagHandler.cs:35-51`, `GlyphTagHandler.cs:120-145`).
+#[allow(clippy::too_many_arguments)]
+fn draw_row_colors(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    font: text::BorderFont,
+    x: f32,
+    y: f32,
+    scale: f32,
+    large: bool,
+    spans: &[ChatSpan],
+) {
+    let pulse = super::UiPulse::default();
+    let mut pen = x;
+    for span in spans {
+        let c = [
+            span.color[0] as f32 / 255.0,
+            span.color[1] as f32 / 255.0,
+            span.color[2] as f32 / 255.0,
+            1.0,
+        ];
+        match span.kind {
+            ChatSnippetKind::Item => {
+                super::draw_chat_item_icon(r, lookups, span, pen, y, scale, pulse);
+                pen += 24.0 * scale;
+            }
+            ChatSnippetKind::Glyph { index, style } => {
+                super::draw_chat_glyph(r, lookups, index, style, pen, y, scale, -1, 0.0, c);
+                pen += 26.0 * scale;
+            }
+            _ => {
+                text::draw_border_string_faded(
+                    r,
+                    lookups,
+                    font,
+                    pen,
+                    y,
+                    scale,
+                    &[],
+                    c,
+                    &span.text,
+                );
+                pen += snippet_width(r, lookups, span, scale, large);
+            }
+        }
+    }
 }
 
 /// `UIResourcePackInfoMenu.Draw` (`:188-192` → `base.Draw` → the children's

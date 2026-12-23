@@ -3791,7 +3791,7 @@ pub(super) mod tests {
         // `Main.tile[i, k].liquid >= 230` is false, so every successful roll
         // takes the else arm: a 324 with the rolled style
         // (`RollRandomSeaShellStyle` + `Place1x1`'s `frameX = 22 * Next(3)`).
-        let build = |liquid: u16| {
+        let build = |liquid: u8| {
             let mut w = world();
             w.world_surface = 100.0;
             for dx in -30i32..=30 {

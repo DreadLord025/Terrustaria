@@ -411,7 +411,6 @@ pub const BIRD_DROPPINGS: u16 = 1080;
 /// aiStyle 1, penetrate −1, tileCollide; the `flag3 = false` flight list
 /// `:56908-57000` (case 55 at `:56917`) keeps the counter at rest —
 /// dead-straight, no gravity).
-pub const STINGER: u16 = 55;
 /// Back-compat alias of [`STINGER`] (the old port name; C#
 /// `ProjectileID.HornetStinger` is 374, a distinct kind not yet ported).
 pub use STINGER as HORNET_STINGER;
@@ -3068,6 +3067,36 @@ pub(crate) fn set_defaults_friendly(kind: u16) -> bool {
             // the `:803` reset stands (friendly = false).
             | CANNON_BOMB | TOILET_EFFECT
     ) && !BOBBER_KINDS.contains(&kind)
+}
+
+/// Kinds whose `SetDefaults` writes BOTH `friendly = true` and `hostile = true`
+/// under the default world flags (`Projectile.cs:712-10730`): the trap rows
+/// (`:1854-1863`/`:2741-2761`/`:9991-10005`), the 654 Geyser Trap
+/// (`:7075-7076`), the aiStyle-25 boulder family (`:1864-1901`/`:7080-7089`/
+/// `:9971-9990`), the 763 spike child (`:7899-7909`) and the friendly+hostile
+/// rows the seed-gated arms raise (12/31/39/40/56/67/71/99/179/188/241/578/
+/// 579/655/812/813/1007/1078/1091). Every other `hostile = true` row leaves
+/// `friendly` at the `:803` reset `false` (c15409/c15418/c15420).
+pub(crate) fn set_defaults_friendly_with_hostile(kind: u16) -> bool {
+    matches!(
+        kind,
+        12 | 31 | 39 | 40 | 43 | 56 | 67 | 71 | 98 | 99 | 108 | 164 | 179 | 184 | 185 | 186
+            | 188 | 201..=205 | 241 | 527..=531 | 578 | 579 | 654 | 655 | 727 | 763 | 812 | 813
+            | 980 | 1002 | 1005 | 1007 | 1013 | 1014 | 1048 | 1049 | 1053 | 1078 | 1091 | 1136
+    )
+}
+
+/// The `SetDefaults` loyalty pair `(friendly, hostile)` under the default world
+/// flags: `hostile` from [`set_defaults_hostile`], `friendly` from
+/// [`set_defaults_friendly`] minus the coil/gun-stream/happy-bomb rows and the
+/// hostile-only rows whose arm never writes `friendly = true`.
+pub(crate) fn set_defaults_loyalty(kind: u16) -> (bool, bool) {
+    let hostile = set_defaults_hostile(kind);
+    let friendly = set_defaults_friendly(kind)
+        && !crate::projectile_rope_coil::is_coil(kind)
+        && !matches!(kind, WATER_GUN | SLIME_GUN | SHIMMER_GUN_STREAM | HAPPY_BOMB)
+        && (!hostile || set_defaults_friendly_with_hostile(kind));
+    (friendly, hostile)
 }
 
 /// `Projectile.noEnchantments`'s `SetDefaults` slice (W4-c19): the reset

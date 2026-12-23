@@ -1,6 +1,6 @@
 //! The Prismatic Lacewing's machine — the type-661 branch of
-//! `NPC.AI_065_Butterflies` (`NPC.cs:44896-45110`), aiStyle 65,
-//! `NPCID.EmpressButterfly` (661, `ID/NPCID.cs:11999`). W4-d125 empress
+//! `NPC.AI_065_Butterflies` (`NPC.cs:45416-45673`), aiStyle 65,
+//! `NPCID.EmpressButterfly` (661, `ID/NPCID.cs:12393`). W4-d125 empress
 //! wiring: the census found the critter entirely missing (the release
 //! whitelist `bug_net::npc_catchable` carried 661 and the item rows
 //! existed, but no `NpcKind`, no AI arm — a released Lacewing spawned
@@ -9,37 +9,37 @@
 //! the shared tail it rides.
 //!
 //! The machine:
-//! * **the release/vanish gate** (`:44900-44926`): `num3 = 60`,
+//! * **the release/vanish gate** (`:45420-45447`): `num3 = 60`,
 //!   `num4 = 50`; an invalid target or one ≥ 300 px away raises the
 //!   counter, and a non-remix player target OUTSIDE the Hallow flips
-//!   `num4` to 60 and raises it too (`:44912-44916`);
+//!   `num4` to 60 and raises it too (`:45433-45437`);
 //!   `ai[2] = Clamp(ai[2] + ToDirectionInt(flag), 0, num4)` — the ±1
-//!   walk (`Utils.cs:2010-2017`). At `ai[2] >= 60` the critter vanishes:
-//!   `active = false` + return (`:44919-44926`), NO death events.
+//!   walk (`Utils.cs:2123-2128`). At `ai[2] >= 60` the critter vanishes:
+//!   `active = false` + return (`:45439-45446`), NO death events.
 //!   `Opacity = GetLerpValue(60, num4/2, ai[2], clamped)` — the INVERTED
-//!   range (`:44927`); `dontTakeDamage = ai[2] >= num4/2` (`:44954`,
+//!   range (`:45448`); `dontTakeDamage = ai[2] >= num4/2` (`:45475`,
 //!   INTEGER division).
-//! * **the shared butterfly tail** (`:44956-45110`): the `ai[3]` scale
+//! * **the shared butterfly tail** (`:45477-45657`): the `ai[3]` scale
 //!   latch (`Next(75,111) * 0.01` once), the `localAI[0]` re-aim clock
 //!   (`Next(90,240)`, `TargetClosest`, the >700-px long-range aim vs the
 //!   one-shot `localAI[3]` close-range scatter), the 60:1 velocity
 //!   blend, the 3-tile-down / 30-tile-up avoidance probes, the 10-tick
 //!   enemy-separation push (100-px `Hitbox.Distance`, cap 16), the
 //!   `collideX` bounce (×−0.2) and the direction latch.
-//! * The type-356 catchItem re-derive (`:45106`) and the 653 lava-fly
-//!   arm (`:45109-45117`) are NOT 661 — unclaimed.
+//! * The type-356 catchItem re-derive (`:45660`) and the 653 lava-fly
+//!   arm (`:45662-45672`) are NOT 661 — unclaimed.
 //!
 //! **RNG by construction** (every `Main.rand` draw in C# order):
-//! * the vanish-trail gate (`:44931`): `Next(5)` ALWAYS drawn while
+//! * the vanish-trail gate (`:45454`): `Next(5)` ALWAYS drawn while
 //!   `ai[2] > 0` (1); on a 0 the dust fires — `NewDust`'s own 6
 //!   (`Dust.cs:177-178`, `:179-180`, `:182`, `:197`, w/h = 10; the
 //!   `hslToRgb` colour argument draws NOTHING), `NextVector2Circular`
-//!   (2, `Utils.cs:1266-1269`), the velocity `NextFloat` (1), the
+//!   (2, `Utils.cs:1293-1296`), the velocity `NextFloat` (1), the
 //!   fadeIn `NextFloat` (1), `CloneDust` → `NewDust` w/h 0 → 6 more
 //!   (`Dust.cs:265-293`, the inner call at `:276`) = 16 on
 //!   a dust tick, 1 otherwise;
-//! * the scale latch (`:44971-44974`): `Next(75,111)` once;
-//! * the re-aim (`:44976-45012`): `Next(90,240)` (1), then the
+//! * the scale latch (`:45523-45526`): `Next(75,111)` once;
+//! * the re-aim (`:45527-45565`): `Next(90,240)` (1), then the
 //!   long-range ladder `Next(50,151)` / `Next(100,151)` / `Next(150,201)`
 //!   (1) + `Next(100,251)` (1) + `Next(-50,51)` (1) + the conditional
 //!   `Next(100,251)` (1, only when `position.Y > player.Y - 100`), OR the
@@ -73,12 +73,12 @@
 //! band + refusal draws; the fully pool-driven machine for the same block
 //! is `npc_ai_style65::ai_065_butterflies` (it runs the real
 //! `DustPool::new_dust`/`clone_dust` chain and the post-writes,
-//! `NPC.cs:44929-44953`), so the caller migration is a call-site switch
+//! `NPC.cs:45449-45474`), so the caller migration is a call-site switch
 //! plus the `DustPressure` stamp — no third copy of the dust block here.
 //! The visuals are skipped; the draws are CONSUMED.
 //!
 //! Documented deviations:
-//! * the `Lighting.AddLight` head (`:44902-44904`) is the draw-side
+//! * the `Lighting.AddLight` head (`:45422-45424`) is the draw-side
 //!   feed's (skipped);
 //! * `GetTargetData` maps the session player (the S1-D-3p convention);
 //!   an invalid target reads the (0,0) default (`NPCAimedTarget.cs:21`)
@@ -86,7 +86,7 @@
 //! * the enemy-separation scan reads the caller's threat slice (the
 //!   sim stamps it; a solo caller passes `&[]` — no push);
 //! * the movement integration is the CALLER's (`UpdateCollision`,
-//!   `NPC.cs:90489`: 661 is noGravity but NOT noTileCollide — the
+//!   `NPC.cs:93805`: 661 is noGravity but NOT noTileCollide — the
 //!   port's `integrate_flyer_collision`).
 
 #![allow(dead_code)] // the sim wiring lands with W4-d125's phase 3

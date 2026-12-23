@@ -214,8 +214,11 @@ fn parse_substitution(chars: &[char], start: usize) -> Option<(&'static str, Str
 /// C# `string.Format` (`LocalizedText.cs:166-169`) with string arguments:
 /// `{index[,alignment][:spec]}`, and the `{{` / `}}` escapes. A spec is either
 /// the .NET standard numeric formatter the substitutions can reach (`D`, `F`,
-/// `N`, `G`, `E`, `P`, `X`, invariant `.`/`,` separators — the default English
-/// culture, while the C# uses the thread culture `LanguageManager.cs:97-98` sets)
+/// `N`, `G`, `E`, `P`, `X` under the active thread culture
+/// (`LanguageManager.cs:97-98` sets `Thread.CurrentThread.CurrentCulture`
+/// from the active `GameCulture`; `set_active_culture` mirrors it: `F`/`N`
+/// use the culture's decimal/group separators, `P` its
+/// `PercentPositivePattern`, special doubles its `NaN`/infinity symbols)
 /// or the custom positive;negative;zero grammar Terraria's tooltip rows use
 /// (`{0:+0;-#}`, `CommonItemTooltip.PrefixArmorPenetration`/`PrefixTagDamage`).
 /// Any other spec keeps the argument unchanged instead of throwing

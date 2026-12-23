@@ -1864,24 +1864,12 @@ fn tick_with_light(
                     }
                 }
             }
-            // `Dust.cs:908-912` (229/228/279) and `Dust.cs:1675-1679` (type 267):
-            // the `customData is Player` follower adds `player.position -
-            // player.oldPosition` to `position` (the 267 player tag is set by
-            // `player_dust2::mana_heat_ambient`, `Player.cs:24825`).
-            if matches!(d.dust_type, 229 | 228 | 279 | 267) && d.custom_player {
-                d.position += player.delta;
-            }
-            // `Dust.cs:576-591` — the gem dusts 86-92/286: the
-            // `customData is Projectile` follower adds `projectile.position -
-            // projectile.oldPosition` while the target is active (the 618
-            // tether tag, `Projectile.cs:35464-35467`).
-            if ((86..=92).contains(&d.dust_type) || d.dust_type == 286) {
-                if let Some(i) = d.custom_projectile {
-                    if let Some(Some(delta)) = projectile_deltas.get(i) {
-                        d.position += *delta;
-                    }
-                }
-            }
+            // `Dust.cs:908-912` (229/228/279) and `Dust.cs:1675-1679` (type 267)
+            // Player followers, and `Dust.cs:576-591` (86-92/286) Projectile
+            // follower, run in `type_chain` in C# statement order via
+            // `DustPhysicsEnv::player_delta` / `projectile_delta`.
+            let projectile_delta_probe =
+                |i: usize| projectile_deltas.get(i).copied().flatten();
             let mut env = tr_core::dust_physics::DustPhysicsEnv {
                 world,
                 show_sandstorm_visuals,
@@ -1889,6 +1877,8 @@ fn tick_with_light(
                 player_vy: player.vy,
                 player_wet: player.wet,
                 player_centers: &local_centers,
+                player_delta: player.delta,
+                projectile_delta: &projectile_delta_probe,
                 solid_collision: &solid,
                 wet_collision: &wet,
                 light_color: &light,

@@ -714,6 +714,24 @@ impl LiquidSystem {
         (self.checking[i >> 6] >> (i & 63)) & 1 != 0
     }
 
+    /// `Tile.checkingLiquid` snapshot for readers that cannot borrow the live
+    /// system (the growth pass's `World::checking_liquid`, so `PlaceTile`'s
+    /// flower gate at `WorldGen.cs:60051` can test it): the sorted tile
+    /// indices (`y * width + x`, the world `index`) whose transient checking
+    /// bit is set (the active + buffered entries).
+    pub fn checking_snapshot(&self) -> Vec<u32> {
+        let mut out = Vec::new();
+        for (w, &word) in self.checking.iter().enumerate() {
+            let mut bits = word;
+            while bits != 0 {
+                let b = bits.trailing_zeros() as usize;
+                out.push((w * 64 + b) as u32);
+                bits &= bits - 1;
+            }
+        }
+        out
+    }
+
     /// `Tile.skipLiquid` (`Tile.cs:511-521`): the flag the pass leaves on the
     /// two cells a down-transfer just touched, so the same stride does not
     /// re-run them (`Liquid.cs:1096-1104`).

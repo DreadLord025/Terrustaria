@@ -1076,11 +1076,12 @@ mod tests {
     /// the living mahogany (383), its leaves (384) and the wall-78 hollow
     /// interiors, in the jungle's mud band.
     ///
-    /// Seed note (behavioural witness, not a pin): the port's split Micro
-    /// Biomes steps each restart the vanilla per-pass stream (`Rng(seed)`,
-    /// the accepted per-step re-seed model), so the 20 000 sampled origins
-    /// differ from the C# mid-pass stream. On seed 77 every sampled cave in
-    /// the jungle mud band intersects a temple/evil/boulder cell that
+    /// Seed note (behavioural witness, not a pin): the port's six split Micro
+    /// Biomes steps share one threaded `micro_biomes_rng` stream (created once
+    /// on the first executed step), equivalent to the single C# Micro Biomes
+    /// pass stream (`WorldGen.cs:21068`, reseeded once per pass at
+    /// `WorldGenerator.cs:499`). On seed 77 every sampled cave in the jungle
+    /// mud band intersects a temple/evil/boulder cell that
     /// `StructureMap.CanPlace` rejects (`TileID.Sets.GeneralPlacementTiles`,
     /// `StructureMap.cs:19-52`), leaving 0 trees. Seed 1 exercises the same
     /// faithful pass with a clean set of sites (2211 trunk cells).
@@ -1334,7 +1335,9 @@ mod tests {
         // — `WallID.DirtUnsafe1..4` = 196..199 placed by `PlaceWall(type)`,
         // `CampsiteBiome.cs:36,68-69`; tiles 196-199 are unrelated ids), the
         // spike pits (the stone blobs in the jungle) and the sword shrines
-        // (the real sword tile 187, breaks into the item 989).
+        // (`EnchantedSwordBiome`: the 3x2 sword — tile 187 style 17, breaks
+        // into the item 989, or the fake tile 186 style 15 per
+        // `ChanceOfRealSword` — inside the wall-68 chamber).
         let w = generate(&GenOptions {
             seed: 44,
             ..Default::default()
@@ -1374,7 +1377,53 @@ mod tests {
         // shrine acceptance now finds one shrine — the world changed by
         // design (the same re-pin class as the world-hash constants); the
         // shrines' own faithful port re-owns the threshold.
-        assert!(count(187) >= 1, "the sword shrines ({})", count(187));
+        //
+        // Assert the shrine itself, not a bare tile-187 count: Piles
+        // (`WorldGen.cs:19010-19014`) and spider caves (`:3679`) also place
+        // ordinary 187 tiles, and the fake arm places tile 186 style 15
+        // (`EnchantedSwordBiome.cs:101-108`). A shrine is a complete 3x2
+        // sword — tile 187 style 17 (frameX 918/936/954) or tile 186 style 15
+        // (810/828/846), frameY 0/18 — inside the wall-68 chamber (`:94`).
+        let mut shrines = 0usize;
+        for y in 1..w.height - 1 {
+            for x in 1..w.width - 1 {
+                let Some(t) = w.tile(x, y) else {
+                    continue;
+                };
+                if !t.active() || t.frame_y != 0 || t.wall != 68 {
+                    continue;
+                }
+                let style: i16 = if t.kind == 187 && t.frame_x == 936 {
+                    17
+                } else if t.kind == 186 && t.frame_x == 828 {
+                    15
+                } else {
+                    continue;
+                };
+                let kind = t.kind;
+                let cells: [(i32, i32, i16); 6] = [
+                    (-1, 0, 54 * style),
+                    (0, 0, 54 * style + 18),
+                    (1, 0, 54 * style + 36),
+                    (-1, 1, 54 * style),
+                    (0, 1, 54 * style + 18),
+                    (1, 1, 54 * style + 36),
+                ];
+                let ok = cells.iter().all(|&(dx, dy, fx)| {
+                    w.tile(x + dx, y + dy).is_some_and(|n| {
+                        n.active()
+                            && n.kind == kind
+                            && n.wall == 68
+                            && n.frame_x == fx
+                            && n.frame_y == if dy == 1 { 18 } else { 0 }
+                    })
+                });
+                if ok {
+                    shrines += 1;
+                }
+            }
+        }
+        assert!(shrines >= 1, "the sword shrines ({shrines})");
     }
 
     /// DW-5.1 (dirty): the underground jungle grows vanilla tile-5 trees and
@@ -1485,8 +1534,9 @@ mod tests {
     /// the plants, so the water cells may already carry the 61 plants — the
     /// liquid survives in them (the C# mutates the same fields).
     ///
-    /// Measured immediately after the `wet jungle` step (`WorldGen.cs:15810-
-    /// 15833`), because the later `Settle Liquids` pass (`WorldGen.cs:16131`)
+    /// Measured immediately after the `wet jungle` step (`WorldGen.cs:15898-
+    /// 15921`, `SurfaceWaterInJungle`), because the later `Settle Liquids`
+    /// pass (`WorldGen.cs:16226`)
     /// runs a real liquid simulation that drains the surface cap down to a
     /// handful of columns; a whole-pipeline `generate()` count tests the
     /// settling outcome, not the cap this pass writes (the prior assertion
@@ -1504,27 +1554,37 @@ mod tests {
             let _ = runner.advance(None, None);
         }
         let w = runner.world();
+        let world_surface_low = runner.surface_low();
         let mut wet_columns = 0;
-        for x in 1..w.width - 1 {
-            for y in 2..((w.world_surface - 1.0) as i32) {
+        // `WorldGen.cs:15903-15918` (`SurfaceWaterInJungle`): each column is
+        // scanned from `(int)GenVars.worldSurfaceLow` while
+        // `(double)j < Main.worldSurface - 1.0`; the FIRST active tile ends
+        // the scan (`break`), and only a type-60 tile gets the two water
+        // cells above it.
+        for x in 0..w.width {
+            let mut y = world_surface_low as i32;
+            while (y as f64) < w.world_surface - 1.0 {
                 let Some(t) = w.tile(x, y) else {
-                    continue;
-                };
-                if !(t.active() && t.kind == 60) {
-                    continue;
-                }
-                let (a, b) = (w.tile(x, y - 1).unwrap(), w.tile(x, y - 2).unwrap());
-                let water_type = crate::tile::FLAG_LIQUID_LAVA
-                    | crate::tile::FLAG_LIQUID_HONEY
-                    | crate::tile::FLAG_LIQUID_SHIMMER;
-                if a.liquid == 255
-                    && b.liquid == 255
-                    && a.flags & water_type == 0
-                    && b.flags & water_type == 0
-                {
-                    wet_columns += 1;
                     break;
+                };
+                if !t.active() {
+                    y += 1;
+                    continue;
                 }
+                if t.kind == 60 {
+                    let (a, b) = (w.tile(x, y - 1).unwrap(), w.tile(x, y - 2).unwrap());
+                    let water_type = crate::tile::FLAG_LIQUID_LAVA
+                        | crate::tile::FLAG_LIQUID_HONEY
+                        | crate::tile::FLAG_LIQUID_SHIMMER;
+                    if a.liquid == 255
+                        && b.liquid == 255
+                        && a.flags & water_type == 0
+                        && b.flags & water_type == 0
+                    {
+                        wet_columns += 1;
+                    }
+                }
+                break;
             }
         }
         // The pass writes hundreds of these caps on the 4200 world (observed
@@ -1567,7 +1627,7 @@ mod tests {
 
     #[test]
     fn the_ore_tiers_roll_one_kind_per_pair() {
-        // The `OresAndShinies` pass (`WorldGen.cs:13182-13606`) rolls one kind
+        // The `OresAndShinies` pass (`WorldGen.cs:13244-13669`) rolls one kind
         // per metal pair per world (the copper 7 / the tin 166, the iron 6 /
         // the lead 167, the silver 9 / the tungsten 168, the gold 8 / the
         // platinum 169) — the rolled kind's TileRunner blobs exist, the other
@@ -1598,10 +1658,11 @@ mod tests {
                 "the pair {a}/{b}: {ca} vs {cb}"
             );
         }
-        // The evil band (`WorldGen.cs:13589-13602`).
+        // The evil band (`WorldGen.cs:13445-13458`, else arm `:13652-13665`).
         assert!(count(22) > 100, "the demonite band ({})", count(22));
         assert!(count(204) == 0, "no crimtane in a corruption world");
-        // The gems in the stone band (the amethyst 63 .. the diamond 68).
+        // The gems in the stone band (the Sapphire 63 .. the Diamond 68,
+        // TileID order: `TileID.cs:563-573`).
         let gems: usize = (63..=68)
             .map(|k| w.tiles.iter().filter(|t| t.active() && t.kind == k).count())
             .sum();
@@ -1610,7 +1671,8 @@ mod tests {
 
     #[test]
     fn the_crimson_world_carries_crimtane() {
-        // The evil band's crimson half (`WorldGen.cs:13584-13594`): the
+        // The evil band's crimson half (`WorldGen.cs:13445-13451`, else arm
+        // `:13652-13657`): the
         // crimtane 204 replaces the demonite 22, everything else is the same
         // pass. Wall-carrying tiles only — see the pair test's comment.
         let w = generate(&GenOptions {
@@ -1643,16 +1705,18 @@ mod tests {
             .filter(|t| t.active() && t.kind == 178)
             .count();
         assert!(gems > 20, "the exposed gems ({gems})");
-        // The styles spread across the weighted bands (the amethyst 0 is
-        // the most common, the diamond 5 the rarest) plus style 6, the
-        // marble/granite patch arm (`:20761` places `style = 6`).
+        // The styles spread across the weighted bands (`WorldGen.cs:20902-20905`:
+        // style 0 — the first/Sapphire style — ties with style 1 at 3/12, styles
+        // 2/3 at 2/12, styles 4/5 at 1/12) plus style 6, the marble/granite
+        // patch arm (`ExposedGemsUnderground`, registered `:20891`: `:20924`
+        // places `PlaceTile(..., 178, ..., 6)`; `style = 6` at `:39295`).
         let mut styles = [0u32; 7];
         for t in &w.tiles {
             if t.active() && t.kind == 178 {
                 styles[(t.frame_x / 18) as usize] += 1;
             }
         }
-        assert!(styles[0] > 0, "the amethyst band ({:?})", styles);
+        assert!(styles[0] > 0, "the style-0 (Sapphire) gem band ({:?})", styles);
         // The dungeon: one brick colour present, the others absent; the
         // walls match the brick.
         let bricks = [(41u16, 7u16), (43, 8), (44, 9)];
@@ -1662,7 +1726,7 @@ mod tests {
         assert_eq!(present.len(), 1, "one dungeon colour ({:?})", present);
         let bi = present[0];
         // `DungeonGlobalWallVariants` repaints the base brick wall with the
-        // colour's painted variants (`DungeonCrawler.cs:483`), so the dungeon
+        // colour's painted variants (`DungeonCrawler.cs:503`), so the dungeon
         // reads as the whole `Main.wallDungeon` family.
         let families: [&[u16]; 3] = [&[7, 94, 95], &[8, 98, 99], &[9, 96, 97]];
         let wall_count = w
@@ -1721,8 +1785,8 @@ mod tests {
         assert!(count(231) >= 1, "the larva ({})", count(231));
         // The hell-fort brick presence proxy, not a C# density guarantee.
         // The faithful wave5 c0354 reseat (the `Underworld` body/tail +
-        // `RocksInDirt`/`DirtInRocks`, `WorldGen.cs:11896-11958` /
-        // `:13651-13864`) moved the underworld terrain the forts lay on, so
+        // `RocksInDirt`/`DirtInRocks`, `WorldGen.cs:11933` / `:11963` and the
+        // `Underworld` pass at `:13708`) moved the underworld terrain the forts lay on, so
         // this world carries 291 brick tiles (with 907 wall-14 cells and the
         // full hive/larva/honey census above) instead of the old >300 threshold.
         assert!(count(75) > 250, "the hell brick ({})", count(75));
@@ -1782,8 +1846,8 @@ mod tests {
         const SHRINE_HUTS: [u16; 5] = [119, 120, 158, 175, 45];
         let shrines: usize = SHRINE_HUTS.iter().map(|&k| count(k)).sum();
         // The shrine brick presence proxy, not a C# density guarantee: the
-        // pass places `Next(7,12) * width/4200` = 7..11 huts
-        // (`WorldGen.cs:15983`), and each hut's `5×5..7×7` shell minus its
+        // pass (`WorldGen.cs:16070`) places `Next(7,12) * width/4200` huts
+        // (`WorldGen.cs:16076-16077`; 7..11 on a 4200-wide world), and each hut's `5×5..7×7` shell minus its
         // carved interior leaves 16..49 brick tiles. The faithful wave5 c0354
         // cave/underworld/ore reseat moved the generated jungle seats, so this
         // seed places its small-shell huts for 131 brick tiles instead of the
@@ -1798,7 +1862,7 @@ mod tests {
         // `structures.rs::the_pyramid_anchor_loop_gates_and_builds_the_151_hull`.
         // The faithful `Tunnels` pass lays dirt mounds above the surface
         // (`WorldGen.cs:11775-11779`), and the vanilla Pyramids pass
-        // (`:15360`) refuses a sand column whose top Tunnels buried — so the
+        // (`:15437`) refuses a sand column whose top Tunnels buried — so the
         // pinned default seed may now legitimately roll no pyramid. The 151
         // hull construction is covered by the unit test named above.
         let pyramid = count(151);
@@ -1884,9 +1948,9 @@ mod tests {
         assert_eq!(plain.chests.len(), hooked.chests.len());
         // Every executed step got its bookend, in pipeline order, and the
         // weights sum to the total the hook was handed (`TotalProgress`
-        // reaches exactly 1.0 — `WorldGenerator.cs:424`'s enabled-sum).
+        // reaches exactly 1.0 — `WorldGenerator.cs:426`'s enabled-sum).
         // W4-c30: the gate-closed dither-snake step never registers on a
-        // classic world (`WorldGen.cs:14753`) — count the registered steps.
+        // classic world (`WorldGen.cs:14825`) — count the registered steps.
         let registered = pipeline::EXECUTED_PIPELINE
             .iter()
             .filter(|s| {
@@ -1921,13 +1985,20 @@ mod tests {
         assert_eq!(outcome, pipeline::GenOutcome::Aborted);
         assert_eq!(hook.steps.len(), 3, "the abort broke before step 4");
         assert!(hook.progress.total_progress() < 1.0);
-        // The partial world never reached the surface dressing: no trees.
+        // The partial world never reached the surface dressing: no trees
+        // (TileID.Trees = 5, `TileID.cs:447`) and no saplings (20, `:477`).
         let trees = world
+            .tiles
+            .iter()
+            .filter(|t| t.active() && t.kind == 5)
+            .count();
+        assert_eq!(trees, 0, "the tree passes never ran");
+        let saplings = world
             .tiles
             .iter()
             .filter(|t| t.active() && t.kind == 20)
             .count();
-        assert_eq!(trees, 0, "the tree passes never ran");
+        assert_eq!(saplings, 0, "the sapling passes never ran");
     }
 
     /// The resumable runner produces a byte-identical world to the one-shot
@@ -1978,7 +2049,7 @@ mod tests {
         assert_eq!(one_shot.wind_speed_target, incremental.wind_speed_target);
         assert_eq!(one_shot.skyblock_low_tiles, incremental.skyblock_low_tiles);
         assert_eq!(one_shot.skyblock_no_hellstone, incremental.skyblock_no_hellstone);
-        // `GenVars.crimsonLeft` (`WorldGen.cs:11242`, the second Reset draw):
+        // `GenVars.crimsonLeft` (`WorldGen.cs:11244-11248`, the second Reset draw):
         // both the one-shot `pipeline::run` and the runner publish the draw.
         assert_eq!(
             one_shot.crimson_left, incremental.crimson_left,
@@ -1996,7 +2067,7 @@ mod tests {
         );
         // The hook saw every registered step, and the weighted progress hit
         // 1.0 (W4-c30: the gate-closed dither snake is not registered on a
-        // classic world — `WorldGen.cs:14753`).
+        // classic world — `WorldGen.cs:14825`).
         let registered = pipeline::EXECUTED_PIPELINE
             .iter()
             .filter(|s| {

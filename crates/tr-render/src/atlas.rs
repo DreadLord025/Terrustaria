@@ -111,10 +111,17 @@ fn page_limit() -> Option<u32> {
 #[cfg(not(debug_assertions))]
 fn probe_adapter_page_limit() -> Option<u32> {
     use wgpu::Backends;
+    // Same default as `gpu.rs`: DX12 | Vulkan on Windows, PRIMARY elsewhere.
+    let default_backends = if cfg!(windows) {
+        Backends::DX12 | Backends::VULKAN
+    } else {
+        Backends::PRIMARY
+    };
     let backends = match std::env::var("TR_BACKEND").as_deref() {
         Ok("dx12") => Backends::DX12,
+        Ok("vulkan") => Backends::VULKAN,
         Ok("gl") => Backends::GL,
-        _ => Backends::VULKAN,
+        _ => default_backends,
     };
     let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
     desc.backends = backends;

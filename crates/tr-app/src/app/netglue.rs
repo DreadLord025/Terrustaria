@@ -4745,15 +4745,29 @@ impl App {
         let source = if h.reason.source_npc_index >= 0 {
             self.npcs
                 .get(h.reason.source_npc_index as usize)
-                .map(|n| (n.kind.cs_id() as i32, n.boss))
-                .map_or(crate::player::HurtSource::Other, |(kind, boss)| {
-                    crate::player::HurtSource::Npc { kind, boss }
+                .map(|n| (n.kind.cs_id() as i32, n.boss, n.hp > 0))
+                // `Player.cs:39143` `{ active: not false }`: the port's
+                // inactive Npc is `hp <= 0` (a dead NPC stays in `app.npcs`
+                // until the next npcs_phase retain, `world_sim/wiring.rs:82`).
+                .map_or(crate::player::HurtSource::Other, |(kind, boss, active)| {
+                    crate::player::HurtSource::Npc { kind, boss, active }
                 })
         } else if h.reason.source_projectile_type != 0 {
-            // `Projectile.damage > 0` gate of the C#'s `TryGetCausingEntity`
+            // `Player.damage > 0` gate of the C#'s `TryGetCausingEntity`
             // is informational here: the port's `Projectile` variant carries
-            // the type only (the shimmer dodge's `CanHitPastShimmer` table).
-            crate::player::HurtSource::Projectile(h.reason.source_projectile_type as i32)
+            // the type (the shimmer dodge's `CanHitPastShimmer` table) plus
+            // the local slot's `active` (`PlayerDeathReason.cs:58-62` resolves
+            // `Main.projectile[source_projectile_local_index]`; `Player.cs:39147`
+            // blocks only `{ active: not false }`).
+            let active = self
+                .projectiles
+                .slots()
+                .get(h.reason.source_projectile_local_index as usize)
+                .is_some_and(|p| p.active);
+            crate::player::HurtSource::Projectile {
+                kind: h.reason.source_projectile_type as i32,
+                active,
+            }
         } else {
             crate::player::HurtSource::Other
         };
@@ -5821,9 +5835,18 @@ impl App {
                 d.no_gravity = true;
             }
         }
-        // `SoundEngine.PlaySound(SoundID.Item4, (int)X, (int)Y)` (`:48682`).
-        self.audio
-            .play_at("Item_4", position.x as i32 as f32, position.y as i32 as f32, 1.0);
+        // `SoundEngine.PlaySound(SoundID.Item4, (int)X, (int)Y)` (`NPC.cs:49266`):
+        // LegacySoundStyle(2, 4) — the style façade's GetRandomPitch NextFloat,
+        // the attenuation gate, then case 2's `Next(-6, 7)` pitch roll
+        // (`LegacySoundPlayer.cs:631-633`) + the SoundInstanceItem[4] slot. The
+        // message handler runs outside every swap, so the roll rides the bare
+        // `Main.rand` stand-in (`rngs.global()`, as the dust above).
+        self.audio.play_npc_item_cue(
+            4,
+            position.x as i32 as f32,
+            position.y as i32 as f32,
+            self.rngs.global(),
+        );
     }
 
     /// `Utils.PoofOfSmoke` (`Utils.cs:1078-1093`, W4-g50): the gore burst
@@ -10349,7 +10372,7 @@ impl App {
                     [t.color.0, t.color.1, t.color.2],
                     t.width_limit as i32,
                 );
-                self.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)`
+                self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)`
             }
             // `case 108` — the wire-fired cannon shot (W4-g50,
             // `MessageBuffer.cs:3758-3773`): only the owning client replays
@@ -18709,9 +18732,10 @@ fn unlock_door(world: &mut World, x: i32, y: i32) -> Option<i32> {
 /// progression 22. The dust draws ride the bare-`Main.rand` stand-in (the
 /// message handler runs outside every swap, `Main.cs:16895`). W4-g49.
 fn unlock_door_effects(app: &mut App, x: i32, top: i32) {
-    // `:38030` — `SoundEngine.PlaySound(22, i*16, num*16+16)`.
+    // `:38030` — `SoundEngine.PlaySound(22, i*16, num*16+16)` (case 22: the
+    // single-voice Unlock pool, `LegacySoundPlayer.cs:938-942`, draw-free).
     app.audio
-        .play_at("Unlock", x as f32 * TILE_PX, top as f32 * TILE_PX + 16.0, 1.0);
+        .play_single_voice("Unlock", x as f32 * TILE_PX, top as f32 * TILE_PX + 16.0);
     // `:38038-38041` — 4 dusts per leaf, type 11.
     let ctx = app.spawn_ctx();
     for k in top..=top + 2 {

@@ -344,7 +344,7 @@ mod npc_ai_style127;
 mod npc_ai_wyvern;
 mod npc_ai_style9;
 // W4-d23 (aiStyle-13): UNWIRED man-eater family (43/56/101/175/259/260,
-// NPC.cs:22615-22847) - the six kinds + the axis claim are the wiring
+// NPC.cs:22741-22979) - the six kinds + the axis claim are the wiring
 // step (the npc_ai_style17/20 precedent).
 mod npc_ai_style13;
 // W4-d36 E4 item 4: UNWIRED aiStyle-5 tail arms (the Moth wet buoyancy

@@ -22,14 +22,14 @@
 //!   `UIWrappedSearchBar.searchCancelButton_OnMouseOver:166-169`): the sound
 //!   fires once when the pointer enters the element. The port models it as
 //!   a hovered-last-frame flag — the rising edge of the hover test is the
-//!   MouseOver event. NOTE (c2416, documented deviation): the search cancel
-//!   button is a `UIImageButton` with `OnMouseOver +=
-//!   searchCancelButton_OnMouseOver` (`UIWrappedSearchBar.cs:143-150`), so
-//!   C# plays sound 12 TWICE per entry — `UIImageButton.MouseOver:60-61`
-//!   calls `base.MouseOver` (which raises `OnMouseOver`, `UIElement.cs:516-527`)
-//!   and then plays, and the handler plays again (`:167-170`). The port
-//!   returns one `bool` per frame and the caller plays one `Menu_Tick`
-//!   (`app/frame/world.rs:112-113`), folding the duplicate into one cue.
+//!   MouseOver event. The search cancel button is a `UIImageButton` with
+//!   `OnMouseOver += searchCancelButton_OnMouseOver`
+//!   (`UIWrappedSearchBar.cs:143-150`), so C# plays sound 12 TWICE per
+//!   entry — `UIImageButton.MouseOver:60-61` calls `base.MouseOver` (which
+//!   raises `OnMouseOver`, `UIElement.cs:516-527`) and then plays, and the
+//!   handler plays again (`:167-170`). [`tick`] flags that second cue on
+//!   [`BestiaryHoverSounds::search_cancel_extra`] and the caller plays a
+//!   second `Menu_Tick` for the entry frame (`app/frame/world.rs`).
 //!
 //! The state lives on [`super::bestiary_screen::BestiaryUi`]; the App ticks
 //! it once per frame while the screen is open (the `GroupOptionButton`
@@ -62,15 +62,30 @@ pub struct BestiaryHoverSounds {
     pub page_back: bool,
     /// The Forward page button's hovered-last-frame.
     pub page_forward: bool,
-    /// The sort toggle's hovered-last-frame.
-    pub sort_toggle: bool,
-    /// The filter toggle's hovered-last-frame.
-    pub filter_toggle: bool,
+    /// The sort toggle's hovered sub-element last frame: 0 = none, 1 =
+    /// button body, 2 = its child label `UIText` (`UIBestiaryTest.cs:293-301`).
+    /// Crossing body <-> label changes the hovered element and replays sound
+    /// 12 (`UserInterface.cs:206-217`, `UIElement.cs:516-527`).
+    pub sort_toggle: u8,
+    /// The filter toggle's hovered sub-element last frame (0/1/2, same shape;
+    /// `UIBestiaryTest.cs:273-281`).
+    pub filter_toggle: u8,
+    /// The sort toggle's child label `UIText` width at scale 0.8
+    /// (`MinWidth = _textSize.X`, `UIText.cs:187-190`). The caller sets it
+    /// from the live sorter display name (it needs the font metrics).
+    pub sort_label_w: f32,
+    /// The filter toggle's child label `UIText` width at scale 0.8.
+    pub filter_label_w: f32,
     /// The search magnifier's hovered-last-frame.
     pub search_button: bool,
     /// The search cancel button's hovered-last-frame
     /// (`searchCancelButton_OnMouseOver:166-169`).
     pub search_cancel: bool,
+    /// True on the frame the search cancel button's rising edge fired: the
+    /// C# plays sound 12 twice (`UIImageButton.MouseOver:61` plus the
+    /// `OnMouseOver` handler `UIWrappedSearchBar.cs:167-170`), so the caller
+    /// plays a second `Menu_Tick`. Cleared at the start of every [`tick`].
+    pub search_cancel_extra: bool,
     /// The info-page scrollbar handle's `_isHoveringOverHandle`
     /// (`UIScrollbar.cs:115-120`: the handle mouse-over plays sound 12 on the
     /// rising edge). The handle rect needs the list metrics, so the caller
@@ -80,7 +95,9 @@ pub struct BestiaryHoverSounds {
     /// (`UIBestiaryEntryButton.MouseOver:150-152` sounds on entry; moving
     /// to a different card is a fresh MouseOver). `None` = no card hovered.
     pub card_slot: Option<usize>,
-    /// The Back panel's hovered-last-frame (`UIImageButton.MouseOver:58-62`).
+    /// The Back panel's hovered-last-frame (`MakeExitButton`,
+    /// `UIBestiaryTest.cs:368-383`: a `UITextPanel<LocalizedText>` whose
+    /// `OnMouseOver += FadedMouseOver` plays sound 12 at `:464-469`).
     pub back_panel: bool,
     /// The info-page drop row hovered last frame — the row index in the current
     /// entry's list stack. `UIBestiaryInfoItemLine`'s ctor wires
@@ -125,10 +142,11 @@ impl BestiaryHoverSounds {
         }
         self.page_back = false;
         self.page_forward = false;
-        self.sort_toggle = false;
-        self.filter_toggle = false;
+        self.sort_toggle = 0;
+        self.filter_toggle = 0;
         self.search_button = false;
         self.search_cancel = false;
+        self.search_cancel_extra = false;
         self.info_scrollbar = false;
         self.card_slot = None;
         self.back_panel = false;
@@ -143,6 +161,38 @@ fn mouse_over_edge(hovered: bool, last: &mut bool) -> bool {
     let play = hovered && !*last;
     *last = hovered;
     play
+}
+
+/// The sort/filter toggle's child label `UIText` hit rect
+/// (`UIBestiaryTest.cs:273-281`/`:293-301`: `Left 34`, `Top 2`, `VAlign 0.5`,
+/// `TextOriginX/Y 0`, scale 0.8). The label never sets
+/// `IgnoresMouseInteraction`, so it is a real hit target inside the
+/// `UIImageButton` (`UIText.cs:82-98`): width = the measured display name
+/// (`MinWidth = _textSize.X`, `:187-190`, padding 0), height = `16 * 0.8`.
+fn toggle_label_rect(button: [f32; 4], label_w: f32) -> [f32; 4] {
+    let lh = 16.0 * 0.8;
+    [
+        button[0] + 34.0,
+        button[1] + 2.0 + (button[3] - lh) * 0.5,
+        label_w,
+        lh,
+    ]
+}
+
+/// The hovered sub-element of a sort/filter toggle: 0 = none, 1 = the
+/// `UIImageButton` body, 2 = its child label `UIText` (the topmost child
+/// wins, `UIElement.GetElementAt:330-358`). Crossing body <-> label changes
+/// the hovered element, so `UserInterface.Update:209-216` re-raises
+/// `MouseOver`, bubbling from the label to the parent `UIImageButton`
+/// (`UIElement.cs:516-527`), which plays sound 12 (`UIImageButton.cs:58-62`).
+fn toggle_hover_target(mouse: Vec2, button: [f32; 4], label: [f32; 4]) -> u8 {
+    if crate::ui::in_rect(mouse, label) {
+        2
+    } else if crate::ui::in_rect(mouse, button) {
+        1
+    } else {
+        0
+    }
 }
 
 /// The info-page drop-row `MouseOver` edge (`UIBestiaryInfoItemLine.cs:32`
@@ -168,7 +218,10 @@ pub fn tick_info_row(sounds: &mut BestiaryHoverSounds, hovered: Option<usize>) -
 /// when any control fired its hover cue (the caller plays sound 12 once — the
 /// C# fires one `PlaySound(12)` per hovered element, but
 /// `UserInterface.Update:206-217` dispatches `MouseOver` to only the topmost
-/// element, so at most one fires per frame). The info-page drop rows are
+/// element, so at most one fires per frame); the search cancel button's
+/// entry additionally sets [`BestiaryHoverSounds::search_cancel_extra`] for
+/// the C# double `PlaySound(12)` (its `OnMouseOver` handler plus
+/// `UIImageButton.MouseOver`). The info-page drop rows are
 /// resolved by the caller (their rects need the list metrics) and ticked
 /// through [`tick_info_row`].
 ///
@@ -189,6 +242,7 @@ pub fn tick(
     info_handle_hovered: bool,
 ) -> bool {
     sounds.ensure_sizes();
+    sounds.search_cancel_extra = false;
     let mut play = false;
 
     // The option-grid buttons (`GroupOptionButton.DrawSelf:212-223`): the
@@ -245,13 +299,22 @@ pub fn tick(
     if mouse_over_edge(crate::ui::in_rect(mouse, back_panel_rect), &mut sounds.back_panel) {
         play = true;
     }
+    // The sort/filter toggles each append a label `UIText` child
+    // (`UIBestiaryTest.cs:273-281`/`:293-301`) that is its own hit target:
+    // entering the button or crossing body <-> label is a fresh `MouseOver`.
     let (sort_btn, filter_btn) = screen::sort_filter_buttons_rects(screen_size);
-    if mouse_over_edge(crate::ui::in_rect(mouse, sort_btn), &mut sounds.sort_toggle) {
+    let sort_label = toggle_label_rect(sort_btn, sounds.sort_label_w);
+    let sort_target = toggle_hover_target(mouse, sort_btn, sort_label);
+    if sort_target != 0 && sort_target != sounds.sort_toggle {
         play = true;
     }
-    if mouse_over_edge(crate::ui::in_rect(mouse, filter_btn), &mut sounds.filter_toggle) {
+    sounds.sort_toggle = sort_target;
+    let filter_label = toggle_label_rect(filter_btn, sounds.filter_label_w);
+    let filter_target = toggle_hover_target(mouse, filter_btn, filter_label);
+    if filter_target != 0 && filter_target != sounds.filter_toggle {
         play = true;
     }
+    sounds.filter_toggle = filter_target;
     let bar = screen::search_bar_rect(screen_size);
     let (button, _box, cancel) = screen::search_pieces(bar);
     if mouse_over_edge(crate::ui::in_rect(mouse, button), &mut sounds.search_button) {
@@ -261,10 +324,10 @@ pub fn tick(
     // its `searchCancelButton_OnMouseOver` handler (`UIWrappedSearchBar.cs:
     // 149`, `:167-170` — also sound 12, raised by `base.MouseOver`,
     // `UIElement.cs:516-527`), so C# plays sound 12 twice per entry. The
-    // port's bool return folds both into the caller's one `Menu_Tick`
-    // (documented deviation, c2416 — see the module doc).
+    // caller plays the second `Menu_Tick` off `search_cancel_extra`.
     if mouse_over_edge(crate::ui::in_rect(mouse, cancel), &mut sounds.search_cancel) {
         play = true;
+        sounds.search_cancel_extra = true;
     }
     // The info-page scrollbar handle (`UIScrollbar.cs:115-120`).
     if mouse_over_edge(info_handle_hovered, &mut sounds.info_scrollbar) {
@@ -365,7 +428,8 @@ mod tests {
         assert_eq!(sounds.card_slot, Some(0));
     }
 
-    /// The Back panel's `MouseOver` edge (`UIBestiaryTest.cs:364-380`).
+    /// The Back panel's `MouseOver` edge (`UIBestiaryTest.cs:368-383`,
+    /// `FadedMouseOver` `:464-469`).
     #[test]
     fn the_back_panel_sounds_once_per_edge() {
         let mut sounds = BestiaryHoverSounds::default();
@@ -474,5 +538,51 @@ mod tests {
             tick(&mut sounds, SCREEN, on, OptionsGrid::Filtering, &tracker, &working, 0, false)
         );
         assert!(sounds.filter_sounded[0]);
+    }
+
+    /// c22045/c22051/c22052 — the cancel button's entry fires sound 12 twice
+    /// (`UIImageButton.MouseOver:61` + `searchCancelButton_OnMouseOver:167-170`):
+    /// the entry frame sets `search_cancel_extra`, a later frame clears it.
+    #[test]
+    fn the_search_cancel_entry_flags_the_second_cue() {
+        let mut sounds = BestiaryHoverSounds::default();
+        let tracker = WorldBestiary::new();
+        let working: Vec<usize> = (0..32).collect();
+        let bar = screen::search_bar_rect(SCREEN);
+        let (_button, _box, cancel) = screen::search_pieces(bar);
+        let on = Vec2::new(cancel[0] + 12.0, cancel[1] + 12.0);
+        assert!(tick(&mut sounds, SCREEN, on, OptionsGrid::None, &tracker, &working, 0, false));
+        assert!(sounds.search_cancel_extra, "the entry flags the second cue");
+        assert!(!tick(&mut sounds, SCREEN, on, OptionsGrid::None, &tracker, &working, 0, false));
+        assert!(!sounds.search_cancel_extra, "staying hovered is silent");
+        let off = Vec2::new(5.0, 5.0);
+        assert!(!tick(&mut sounds, SCREEN, off, OptionsGrid::None, &tracker, &working, 0, false));
+        assert!(tick(&mut sounds, SCREEN, on, OptionsGrid::None, &tracker, &working, 0, false));
+        assert!(sounds.search_cancel_extra, "re-entry flags it again");
+    }
+
+    /// c22049 — the sort/filter toggle's child label `UIText` is its own hit
+    /// target, so crossing body <-> label replays sound 12
+    /// (`UIBestiaryTest.cs:273-281`/`:293-301`, `UIElement.cs:516-527`).
+    #[test]
+    fn the_toggle_label_crossing_replays_the_hover_cue() {
+        let mut sounds = BestiaryHoverSounds::default();
+        let tracker = WorldBestiary::new();
+        let working: Vec<usize> = (0..32).collect();
+        sounds.sort_label_w = 60.0;
+        let (sort_btn, _filter_btn) = screen::sort_filter_buttons_rects(SCREEN);
+        let label = toggle_label_rect(sort_btn, sounds.sort_label_w);
+        let body = Vec2::new(sort_btn[0] + 100.0, sort_btn[1] + 20.0);
+        let on_label = Vec2::new(label[0] + 5.0, label[1] + 5.0);
+        let off = Vec2::new(5.0, 5.0);
+        assert!(tick(&mut sounds, SCREEN, body, OptionsGrid::None, &tracker, &working, 0, false));
+        assert_eq!(sounds.sort_toggle, 1, "button body");
+        assert!(!tick(&mut sounds, SCREEN, body, OptionsGrid::None, &tracker, &working, 0, false));
+        assert!(tick(&mut sounds, SCREEN, on_label, OptionsGrid::None, &tracker, &working, 0, false));
+        assert_eq!(sounds.sort_toggle, 2, "child label");
+        assert!(!tick(&mut sounds, SCREEN, on_label, OptionsGrid::None, &tracker, &working, 0, false));
+        assert!(tick(&mut sounds, SCREEN, body, OptionsGrid::None, &tracker, &working, 0, false));
+        assert!(!tick(&mut sounds, SCREEN, off, OptionsGrid::None, &tracker, &working, 0, false));
+        assert_eq!(sounds.sort_toggle, 0, "off the toggle");
     }
 }

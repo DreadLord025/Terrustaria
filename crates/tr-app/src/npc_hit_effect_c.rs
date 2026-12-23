@@ -7218,14 +7218,14 @@ mod tests {
         );
     }
 
-    /// c12401 — the REAL 439 Cultist Boss (`NpcKind::CultistBoss`): the
+    /// c12401 — the REAL 439 Cultist Boss (`NpcKind::AncientCultist`): the
     /// death-dust lane owns 439 (`dust_lane_owns(439)`), so the gore lane's
     /// `death_dust_count` gate skips BOTH dust loops and the RNG matches a
     /// twin that starts at the bone loop (`NPC.cs:85254-85264`).
     #[test]
     fn c12401_the_cultist_boss_gore_lane_skips_lane_owned_dust_for_the_real_439() {
         let w = air();
-        let mut n = Npc::new(NpcKind::CultistBoss, 100.0, 100.0, 1, 0.0);
+        let mut n = Npc::new(NpcKind::AncientCultist, 100.0, 100.0, 1, 0.0);
         n.size_override = Some((40.0, 60.0));
         n.hp = 0;
         n.scale = 1.0;
@@ -7296,7 +7296,7 @@ mod tests {
     #[test]
     fn c12401_the_cultist_boss_death_dust_feed_then_gore_lane_matches_csharp_order() {
         let w = air();
-        let mut n = Npc::new(NpcKind::CultistBoss, 100.0, 100.0, 1, 0.0);
+        let mut n = Npc::new(NpcKind::AncientCultist, 100.0, 100.0, 1, 0.0);
         n.size_override = Some((40.0, 60.0));
         n.hp = 0;
         n.scale = 1.0;

@@ -6,11 +6,11 @@
 //! ## Census
 //!
 //! The family has exactly ONE vanilla member: the PirateGhost 662
-//! (`NPCID.PirateGhost`, `ID/NPCID.cs:12001`; `SetDefaults` row
+//! (`NPCID.PirateGhost`, `ID/NPCID.cs:12395`; `SetDefaults` row
 //! `NPC.cs:17411-17427`). The census of `this.aiStyle = 122;` returns
 //! exactly that one hit (`:17415`) — no projectile-space user. The
-//! port's roster has no pirate-ghost kind — the module lands UNWIRED
-//! (the `npc_ai_style73.rs` precedent).
+//! port's roster carries the kind as `NpcKind::PirateGhost`, WIRED via
+//! the aiStyle-122 axis (`npc.rs` `axis_style122` → `style122_step`).
 //!
 //! ## The machine
 //!
@@ -19,7 +19,7 @@
 //! when no target remains.
 //!
 //! The spawn cue (`:45364-45368`): `localAI[0] == 0` latches 1 and
-//! plays `SoundID.NPCHit6` `(3, 6)` at the position (the audio seam).
+//! plays `SoundID.NPCHit6` `(3, 6)` (`SoundID.cs:172`) at the position (the audio seam).
 //!
 //! The target (`:45369-45384`): `GetTargetData` — invalid →
 //! TargetClosest + re-read; STILL invalid → the fade-out: `velocity *=
@@ -27,7 +27,7 @@
 //! `StrikeNPCNoInteraction(9999, 0, 0)` (the port's instant-kill hp=0
 //! convention, `npc.rs:11697`), RETURN.
 //!
-//! The chase (`:45385-45400`): `alpha = Clamp(alpha - 5, 0, 255)`;
+//! The chase (`:45385-45387`): `alpha = Clamp(alpha - 5, 0, 255)`;
 //! `velocity = MoveTowards(velocity, Zero.MoveTowards(target -
 //! Center, 4), 2/15)` — the desired velocity is the target vector
 //! capped at 4, the actual velocity walks toward it at 2/15 per tick.

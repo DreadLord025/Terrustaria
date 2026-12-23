@@ -98,7 +98,7 @@ pub(crate) fn find_temple_site(
     find_temple_site_with_dungeon_position(world, dungeon_x, dungeon_x, rock_layer, rng)
 }
 
-/// [`find_temple_site`] with the C# `generatingDungeonPositionX` passed
+/// `find_temple_site` with the C# `generatingDungeonPositionX` passed
 /// separately from the Reset `dungeonLocation` (`dungeon_x`, which still
 /// selects the dungeon side). The `!found` fallback (`:16005`) mirrors the
 /// dungeon with `generatingDungeonPositionX` (the DungeonCrawler topmost-room
@@ -518,8 +518,8 @@ fn depth_bounds(rooms: &[TempleRoom], width: i32, height: i32) -> Vec<Option<Bou
 }
 
 /// The brick write of the GenerateBricks family — the C#'s
-/// `ClearEverything(); active(true); type = 226` (`WorldGen.cs:34655-34658`,
-/// `:34756-34759`, the FillY/FillX bodies `:34800-34803` / `:34842-34845`):
+/// `ClearEverything(); active(true); type = 226` (`WorldGen.cs:34656-34658`,
+/// `:34754-34756`, the FillY/FillX bodies `:34800-34802` / `:34841-34843`):
 /// everything resets, so the wall drops to 0.
 fn clear_and_brick(world: &mut World, x: i32, y: i32) {
     if !in_world(world, x, y, 0) {
@@ -3099,7 +3099,7 @@ pub(crate) fn pass_lihzahrd_temple(
     pass_lihzahrd_temple_with_dungeon_position(world, dungeon_x, dungeon_x, rock_layer, rng)
 }
 
-/// [`pass_lihzahrd_temple`] with `generatingDungeonPositionX` threaded from
+/// `pass_lihzahrd_temple` with `generatingDungeonPositionX` threaded from
 /// `GenVars::generating_dungeon_x` for the `!found` fallback (`:16005`).
 pub(crate) fn pass_lihzahrd_temple_with_dungeon_position(
     world: &mut World,
@@ -3109,8 +3109,13 @@ pub(crate) fn pass_lihzahrd_temple_with_dungeon_position(
     rng: &mut super::Rng,
 ) -> TempleBounds {
     // `WorldGen.cs:15922-16015`: the placement search (or its fallback).
-    let (cx, cy) =
-        find_temple_site_with_dungeon_position(world, dungeon_x, generating_dungeon_x, rock_layer, rng);
+    let (cx, cy) = find_temple_site_with_dungeon_position(
+        world,
+        dungeon_x,
+        generating_dungeon_x,
+        rock_layer,
+        rng,
+    );
     // `makeTemple` (`WorldGen.cs:33751-34611`), the faithful statement order:
     // the room walk, the brick generation, the jitter carve, the corridors,
     // the outerTempled sweeps, the entrance shaft + door, the cleaner sweeps,

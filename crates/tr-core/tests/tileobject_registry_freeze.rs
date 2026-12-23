@@ -103,14 +103,49 @@ fn the_generated_tile_object_registry_is_frozen() {
 /// through `BY_KIND`, and the count matches the registered tile total.
 #[test]
 fn the_registry_lookup_covers_every_registered_tile() {
-    use tr_core::tileobject::{def_for_tile, TABLE};
+    use tr_core::tileobject::{BY_KIND, TABLE, def_for_tile};
     assert_eq!(TABLE.len(), TILES, "the registered tile count");
     for def in TABLE {
         let resolved = def_for_tile(def.kind).expect("every TABLE kind resolves");
-        assert_eq!(resolved.kind, def.kind);
-        assert_eq!(resolved.width, def.width);
-        assert_eq!(resolved.height, def.height);
+        // `_data[type]` returns the exact def, not a same-shape copy (`TileObjectData.cs:5136`).
+        assert!(
+            std::ptr::eq(resolved, def),
+            "BY_KIND[{}] must point at the TABLE entry itself, not a same-shape def",
+            def.kind
+        );
     }
+    // Every `Some` slot holds the def for its own kind and one per TABLE entry;
+    // every `None` slot is absent from the lookup.
+    let mut some_slots = 0usize;
+    for (kind, slot) in BY_KIND.iter().enumerate() {
+        match slot {
+            Some(def) => {
+                some_slots += 1;
+                assert_eq!(
+                    usize::from(def.kind),
+                    kind,
+                    "BY_KIND[{kind}] holds a def for kind {}",
+                    def.kind
+                );
+                let resolved = def_for_tile(def.kind).expect("BY_KIND kind resolves");
+                assert!(
+                    std::ptr::eq(resolved, *def),
+                    "BY_KIND[{kind}] does not round-trip to the same def"
+                );
+            }
+            None => {
+                assert!(
+                    def_for_tile(u16::try_from(kind).expect("TILE_COUNT fits u16")).is_none(),
+                    "kind {kind} has no BY_KIND slot but resolves"
+                );
+            }
+        }
+    }
+    assert_eq!(
+        some_slots,
+        TABLE.len(),
+        "one BY_KIND Some slot per TABLE def"
+    );
     // A handful of unregistered kinds stay absent.
     for kind in [0u16, 1, 2, 221, 380] {
         assert!(def_for_tile(kind).is_none(), "kind {kind} is not a tile object");

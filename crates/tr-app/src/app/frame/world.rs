@@ -130,6 +130,18 @@ impl App {
                 self.bestiary_ui.info_scroll,
             )
         });
+        // The sort/filter toggles' child label `UIText` hit rects
+        // (`UIBestiaryTest.cs:273-281`/`:293-301`): their width is the live
+        // display name measured with `FontAssets.MouseText` at scale 0.8
+        // (`UIText.cs:187-190`).
+        let sort_label = self.bestiary_ui.sorter.display_name();
+        let filter_label = self.bestiary_ui.filterer.display_name();
+        self.bestiary_ui.hover_sounds.sort_label_w =
+            ui::text::ui_font_width(&self.lookups, &sort_label, 0.8)
+                .unwrap_or(sort_label.chars().count() as f32 * 8.0 * 0.8);
+        self.bestiary_ui.hover_sounds.filter_label_w =
+            ui::text::ui_font_width(&self.lookups, &filter_label, 0.8)
+                .unwrap_or(filter_label.chars().count() as f32 * 8.0 * 0.8);
         let mut fired = crate::ui::bestiary_hover::tick(
             &mut self.bestiary_ui.hover_sounds,
             screen,
@@ -148,6 +160,12 @@ impl App {
         }
         if fired {
             self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)`
+            if self.bestiary_ui.hover_sounds.search_cancel_extra {
+                // `searchCancelButton_OnMouseOver` (`UIWrappedSearchBar.cs:167-170`)
+                // raised by `base.MouseOver` before `UIImageButton.MouseOver:61`
+                // plays its own: the cancel entry fires sound 12 twice.
+                self.audio.play_menu("Menu_Tick");
+            }
         }
     } else {
         self.bestiary_ui.hover_sounds.reset();

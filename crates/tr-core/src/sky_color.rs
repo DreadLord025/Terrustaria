@@ -43,7 +43,7 @@ pub struct BackColorInputs {
     /// `info.BloodMoonActive` = `Main.bloodMoon || SceneMetrics.BloodMoonMonolith
     /// || LocalPlayer.bloodMoonMonolithShader` (`Main.cs:63683`).
     /// `DontStarveSeed.ModifyMinimumLightColorAtNight` reads the bare
-    /// `Main.bloodMoon` instead (`DontStarveSeed.cs:45`), so the live snapshot is
+    /// `Main.bloodMoon` instead (`DontStarveSeed.cs:47`), so the live snapshot is
     /// built as a [`WorldBackColorInputs`] that carries both. The player-shader
     /// term is `Player.ApplyShader`'s item-4054 arm (`Player.cs:14335-14356`,
     /// called at `:14308`/`:14879` and reset at `:18568`): that player field
@@ -91,7 +91,7 @@ pub struct BackColorInputs {
 /// `SetBackColor` receives the composite `info.BloodMoonActive`
 /// (`Main.cs:63683`) in [`BackColorInputs::blood_moon`], but
 /// `DontStarveSeed.ModifyMinimumLightColorAtNight` reads the bare
-/// `Main.bloodMoon` field (`DontStarveSeed.cs:45`), which is NOT ORed with
+/// `Main.bloodMoon` field (`DontStarveSeed.cs:47`), which is NOT ORed with
 /// `SceneMetrics.BloodMoonMonolith`. Carrying both keeps the two reads apart.
 #[derive(Clone, Copy, Debug)]
 pub struct WorldBackColorInputs {
@@ -106,7 +106,7 @@ pub struct WorldBackColorInputs {
 pub trait BackColorSource {
     /// The `InfoToSetBackColor` snapshot (`Main.cs:63675-63685`).
     fn back_color_inputs(&self) -> &BackColorInputs;
-    /// `Main.bloodMoon` (`DontStarveSeed.cs:45`).
+    /// `Main.bloodMoon` (`DontStarveSeed.cs:47`).
     fn main_blood_moon(&self) -> bool;
 }
 
@@ -157,7 +157,7 @@ fn minimal_light(moon_phase: i32) -> u8 {
     }
 }
 
-/// `DontStarveSeed.ModifyMinimumLightColorAtNight` (`DontStarveSeed.cs:22-49`):
+/// `DontStarveSeed.ModifyMinimumLightColorAtNight` (`DontStarveSeed.cs:24-51`):
 /// every phase but full floors at 1, full at 45; an out-of-range phase keeps
 /// the caller's seed 15 (the `switch` has no `default`, `Main.cs:65510`), and
 /// `Main.bloodMoon` lifts to 35. The phase test is the raw
@@ -171,7 +171,7 @@ fn dont_starve_minimal_light(moon_phase: i32, main_blood_moon: bool) -> u8 {
     if main_blood_moon { m.max(35) } else { m }
 }
 
-/// `DontStarveSeed.ModifyNightColor` (`DontStarveSeed.cs:9-20`): off the full
+/// `DontStarveSeed.ModifyNightColor` (`DontStarveSeed.cs:9-22`): off the full
 /// moon the night darkens to black at midnight and back — a double
 /// `Utils.Remap` lerp over the night fraction.
 fn dont_starve_night(bg: [u8; 3], moon_phase: i32, time: f64) -> [u8; 3] {
@@ -190,7 +190,7 @@ fn dont_starve_night(bg: [u8; 3], moon_phase: i32, time: f64) -> [u8; 3] {
     })
 }
 
-/// `DontStarveSeed.FixBiomeDarkness` (`DontStarveSeed.cs:51-59`): the biome
+/// `DontStarveSeed.FixBiomeDarkness` (`DontStarveSeed.cs:53-61`): the biome
 /// tint can never BRIGHTEN a channel on the seed — each result clamps to the
 /// pre-tint byte.
 fn fix_biome_darkness(orig: [u8; 3], rgb: [i32; 3], dont_starve: bool) -> [u8; 3] {
@@ -363,7 +363,7 @@ pub fn set_back_color<S: BackColorSource>(source: &S) -> BackColors {
     // --- the moon-phase floor (`:65510-65547`), then the blood-moon floor 25
     // (`:65548-65562`).
     let floor = if i.dont_starve {
-        // `DontStarveSeed.cs:45` reads the bare `Main.bloodMoon`, not the
+        // `DontStarveSeed.cs:47` reads the bare `Main.bloodMoon`, not the
         // composite `info.BloodMoonActive` used by the ramps above.
         dont_starve_minimal_light(i.moon_phase, main_blood_moon)
     } else {
@@ -525,7 +525,7 @@ pub fn apply_menu_server_corruption(inputs: &mut WorldBackColorInputs, bg_alpha_
 /// (`Main.bloodMoon || SceneMetrics.BloodMoonMonolith ||
 /// LocalPlayer.bloodMoonMonolithShader`, `Main.cs:63683`; the player term is
 /// the `blood_moon_monolith_shader` argument); `main_blood_moon` keeps
-/// `Main.bloodMoon` for the Don't Starve floor (`DontStarveSeed.cs:45`).
+/// `Main.bloodMoon` for the Don't Starve floor (`DontStarveSeed.cs:47`).
 ///
 /// The menu/server `EvilTileCount` overwrite (`Main.cs:63642-63646`) reads
 /// `Main.bgAlphaFrontLayer[1]`, which is app-side: a caller holding it runs
@@ -839,7 +839,7 @@ mod tests {
 
     #[test]
     fn dont_starve_floor_and_night_black() {
-        // Full moon floors at 45 (`DontStarveSeed.cs:41-43`); midnight bg
+        // Full moon floors at 45 (`DontStarveSeed.cs:43-45`); midnight bg
         // (5,5,5) → 45 before the night-black lerp (full moon skips it).
         let mut i = base();
         i.day = false;

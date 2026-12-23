@@ -3242,7 +3242,7 @@ impl App {
             self.ui_left_press = false; // `Main.mouseLeftRelease = false` (`:5668`)
             // `RecordLoadoutChange` (`:5669`): stamp the visual clock.
             self.loadout_change_time = (self.anim_time * 60.0) % 216000.0;
-            self.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:5670`)
+            self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:5670`)
             // `NetMessage.TrySendData(147, -1, -1, null, whoAmI, loadoutIndex)`
             // (`:5671`): the MP push (no-op while `NetRole::Off`).
             self.send_sync_loadout(index);
@@ -3319,7 +3319,7 @@ impl App {
         } else {
             self.equip_share_flags &= !(1 << bit);
         }
-        self.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:855`)
+        self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:855`)
         true
     }
 
@@ -3374,7 +3374,7 @@ impl App {
         if f11_down {
             if self.release_ui {
                 self.hide_ui = !self.hide_ui;
-                self.audio.play("Menu_Tick");
+                self.audio.play_menu("Menu_Tick");
             }
             self.release_ui = false;
         } else {
@@ -3594,7 +3594,7 @@ impl App {
         // the Tab press cycles 0→1→2→0 with sound 12, on the release latch.
         if bound(crate::input_map::MapAction::Style) {
             if self.release_map_style {
-                self.audio.play("Menu_Tick");
+                self.audio.play_menu("Menu_Tick");
                 self.map_style += 1;
                 if self.map_style > 2 {
                     self.map_style = 0;
@@ -4983,7 +4983,7 @@ impl App {
             // here so the cue still fires inside this subscriber (the
             // per-frame drain in `frame()` covers the other callers). The
             // old explicit `play_menu` here played it twice (F18).
-            self.chat.drain_new_text_cues(&self.audio);
+            self.chat.drain_new_text_cues(&mut self.audio);
             // `if (SoundEngine.FindActiveSound(SoundID.AchievementComplete)
             // == null) SoundEngine.PlayTrackedSound(...)` (`:731-734`).
             let style = crate::achievements::achievement_complete_style();
@@ -6061,7 +6061,7 @@ impl App {
                         // EVERY non-copied seed text (A10-2) — see
                         // [`NewWorldDraft::resolve_seed_option_from_text`].
                         if draft.resolve_seed_option_from_text() {
-                            self.audio.play("Chat"); // `SoundEngine.PlaySound(24)` (`:834`)
+                            self.audio.play_single_voice("Chat", -1.0, -1.0); // `SoundEngine.PlaySound(24)` (`:834`) — case-24 single-voice pool (no Stop, no draws)
                         }
                         // `OnFinishedSettingSeed`'s secret arm (`:840-892`):
                         // `CheckInputForSecretSeed` resolves the seed by
@@ -6790,7 +6790,7 @@ impl App {
         // draws NOTHING; the 2D play rides no RNG stream. The net client
         // install (`client_install_world`) is the S2c world-state path, not
         // `playWorld` — it keeps its own silence.
-        self.audio.play("Menu_Close");
+        self.audio.play_menu("Menu_Close");
         // `loop`'s boot block (`loop.rs:88-100`): the camera lands on the
         // world's spawn and the zoom on the setting, before the first frame.
         self.camera = Vec2::new(

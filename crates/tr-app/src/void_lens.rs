@@ -226,7 +226,12 @@ pub(crate) fn try_interacting(app: &mut App, index: usize) -> u8 {
             if let Some(p) = app.player.as_mut() {
                 p.chest = -1;
             }
-            app.audio.play("Item_130");
+            // `Main.cs:38743-38747` — `SoundEngine.PlaySound(SoundID.Item130)`:
+            // LegacySoundStyle(2, 130) 2D — case-2 façade on the bare
+            // `Main.rand` stand-in (the draw-time interaction handler runs
+            // outside every swap). AUDIT-4 c3892/c3893.
+            app.audio
+                .play_npc_item_cue(130, -1.0, -1.0, app.rngs.global());
         } else {
             // `:38748-38764` — `disableVoidBag < 0`: the net-slot lock refuses
             // the open (W4-g56 — the flag is ported now, MP-only; SP keeps −1
@@ -271,7 +276,8 @@ pub(crate) fn try_interacting(app: &mut App, index: usize) -> u8 {
                     .map_or((0, 0), |p| (p.banks[3][j].kind, p.banks[3][j].count));
                 app.coin_slot.force_slot_state(j as i32, 3, kind, count);
             }
-            app.audio.play("Item_130"); // `:38763`
+            app.audio
+                .play_npc_item_cue(130, -1.0, -1.0, app.rngs.global()); // `Main.cs:38763` — `SoundID.Item130` (2D, case-2 façade)
         }
     }
     // `:38766-38774` — the smart-cursor tail: mode 2 only under the

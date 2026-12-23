@@ -1340,8 +1340,9 @@ mod tests {
             (NpcKind::GoldGoldfish, 592),
             (NpcKind::Pupfish, 607),
             (NpcKind::Dolphin, 615),
-            // E8 merge: Pufferfish/Orca drop with the kinds (d43 lands
-            // later; the module's 688/692 machines stay for its merge).
+            (NpcKind::AnglerFish, 102),
+            (NpcKind::Pufferfish, 688),
+            (NpcKind::Orca, 692),
         ] {
             assert_eq!(kind.ai_style(), 16, "{kind:?} aiStyle");
             assert_eq!(vanilla_type(kind), ty, "{kind:?} vanilla type");

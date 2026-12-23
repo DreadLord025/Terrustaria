@@ -923,12 +923,14 @@ impl Settings {
     /// Reads the `config.json` subset this port stores. Unknown keys are ignored and
     /// missing keys keep their default.
     ///
-    /// Two spellings are accepted for the eleven keys this port renamed during the
-    /// parity pass (`HidePassword`→`HidePasswords` `Main.cs:4416` plus the ten
-    /// `SaveSettings` renames `:4366-4470`). The arm order does **not** set a
-    /// priority: like every other first-wins key here, whichever line appears
-    /// later in the file wins, and the writer emits only the vanilla spelling.
-    /// None of the eleven legacy spellings exists in the decompiled source
+    /// Two spellings are accepted for the twelve keys this port renamed during
+    /// the parity pass (`HidePassword`→`HidePasswords` `Main.cs:4416` plus the
+    /// eleven `SaveSettings` renames `:4366-4470`). C# reads only the vanilla
+    /// key, so whenever both spellings appear in one hand-edited file the
+    /// vanilla key wins regardless of line order (`alias_vanilla_key`); the
+    /// alias is applied only when the vanilla key is absent, and the writer
+    /// emits only the vanilla spelling.
+    /// None of the legacy spellings exists in the decompiled source
     /// (grep-verified), so the alias set is purely the restore path for the
     /// port's own configs.
     ///
@@ -1058,6 +1060,11 @@ impl Settings {
             if last_line_of.get(key) != Some(&line_index) {
                 continue;
             }
+            // C# reads only the vanilla key, so its legacy port alias is
+            // applied only when the vanilla key is absent (c21193).
+            if alias_vanilla_key(key).is_some_and(|vanilla| last_line_of.contains_key(vanilla)) {
+                continue;
+            }
             match key {
                 "AutoSave" => me.auto_save = pref_bool(value, me.auto_save),
                 "AutoPause" => me.auto_pause = pref_bool(value, me.auto_pause),
@@ -1152,15 +1159,15 @@ impl Settings {
                 // `configuration.Put("HidePasswords", Main.HidePassword)`
                 // (`Main.cs:4416`) and `Get` `:4679`. The port wrote the
                 // singular `"HidePassword"` before this pass, so both spellings
-                // are read; like every key here, the last line in the file wins
-                // and the writer emits only the vanilla name.
+                // are read; the vanilla key wins over its alias when both
+                // appear and the writer emits only the vanilla name.
                 "HidePassword" => me.hide_password = pref_bool(value, me.hide_password),
                 "HidePasswords" => me.hide_password = pref_bool(value, me.hide_password),
                 // `configuration.Put("PlayWhenUnfocused",
                 // Main.SettingPlayWhenUnfocused)` (`Main.cs:4468`, read back at
                 // `:4609`). The port's old `"SettingPlayWhenUnfocused"` was its
-                // own invention and stays as the alias; the arm order carries no
-                // priority — the last line in the file wins either way.
+                // own invention and stays as the alias; the vanilla key wins
+                // when both are present.
                 "SettingPlayWhenUnfocused" => {
                     me.play_when_unfocused = pref_bool(value, me.play_when_unfocused)
                 }
@@ -1196,7 +1203,7 @@ impl Settings {
                 // `configuration.Put("GamepadDisableInstructionsDisplay",
                 // Main.GamepadDisableInstructionsDisplay)` (`Main.cs:4423`),
                 // read back at `:4684`. The stored flag is "disable" while this
-                // field is "shown" (true prints `menu[242]` "On", `:49935`), so
+                // field is "shown" (true prints `menu[242]` "On", `:51300`), so
                 // the vanilla key inverts at the boundary. The port's old key
                 // `"GamepadInstructions"` appears nowhere in the original —
                 // like every other legacy spelling paired here, it was the
@@ -1252,8 +1259,8 @@ impl Settings {
                 // `Lighting.Mode = (LightMode)currentValue6` (`Main.cs:4655-4660`),
                 // inside the `!flag` block, which would make a 9 an undefined
                 // mode. The port instead falls back to the default for anything
-                // outside the four C# members; a deliberate robustness
-                // deviation, recorded here (`LightMode.cs:3-9`).
+                // outside the four C# members (`LightMode.cs:3-9`); a deliberate
+                // robustness deviation recorded in docs/ANALYSIS.md (M6-SETTINGS).
                 "LightingMode" => {
                     if !legacy_pre_219 {
                         if let Some(v) = light_mode_from_vanilla(pref_u8(value, 0xff)) {
@@ -1588,16 +1595,16 @@ impl Settings {
                 // `"PlayerResourcesSet"` (`PlayerResourceSetsManager.cs:37`);
                 // `Configuration_OnLoad` defaults the missing key to `"New"`
                 // (`:28`) and then `SetActive`/`SetActiveFrame` resolve and
-                // re-store the active key (`:57-91`). An unknown name therefore
+                // re-store the active key (`:57-77`). An unknown name therefore
                 // normalises to the first set (`"New"`) on load, and a later
                 // save writes the normalised value.
                 "PlayerResourcesSet" => {
                     // `"PlayerResourcesSet": "Default"` — the JSON string is
                     // decoded like Json.NET's reader. An unknown key resolves to
                     // the first registered set (`SetActive`,
-                    // `PlayerResourceSetsManager.cs:67-83`) and that resolved
-                    // key is what a later save writes (`SetActiveFrame`, `:86-91`);
-                    // `_sets` is filled New-first (`:42-47`), so the fallback is
+                    // `PlayerResourceSetsManager.cs:62-77`) and that resolved
+                    // key is what a later save writes (`SetActiveFrame`, `:72-77`);
+                    // `_sets` is filled New-first (`:47-52`), so the fallback is
                     // `"New"`.
                     let bare = json_bare_string(value);
                     me.resource_sets = if crate::menu::RESOURCE_SET_KEYS.contains(&bare.as_str()) {
@@ -1610,7 +1617,7 @@ impl Settings {
                 // Main.DialoguePortraitPreference)` (`Main.cs:4471`, read back
                 // at `:4808`). `LoadSettings` reads the int unchecked; the
                 // draw's switch `_` arm renders anything above 3 as Detailed
-                // (`IngameOptions.cs:808-814`), so any stored int is kept.
+                // (`IngameOptions.cs:823-829`), so any stored int is kept.
                 "PortraitPreference" => {
                     me.portrait_preference = pref_num::<i32>(value, me.portrait_preference)
                 }
@@ -1620,7 +1627,7 @@ impl Settings {
                 // `true` (`:42`).
                 "ShowBossBarHealthText" => me.boss_bar_text = pref_bool(value, me.boss_bar_text),
                 // `configuration.Put("FlashyEffectsInterface",
-                // Main.FlashyEffectsInterface)` (`Main.cs:4466`, read back at
+                // Main.FlashyEffectsInterface)` (`Main.cs:4467`, read back at
                 // `:4608`).
                 "FlashyEffectsInterface" => {
                     me.flashy_effects_interface = pref_bool(value, me.flashy_effects_interface)
@@ -2053,7 +2060,8 @@ impl Settings {
     /// unbind — made in the settings screen survives the reload. A name the
     /// port does not know (a hand edit) would bind nothing, so the row keeps its
     /// default instead of going dead (deliberate robustness deviation, recorded
-    /// in docs/ANALYSIS.md; vanilla stores the raw string, `Main.cs:4838-4879`).
+    /// in docs/ANALYSIS.md "Unknown legacy `Key*` names", c21163; vanilla stores
+    /// the raw string, `Main.cs:4838-4879`).
     fn set_keybind(&mut self, key: &str, value: String) {
         for (i, name) in crate::input_map::Action::CONFIG_KEYS.iter().enumerate() {
             if *name == key {
@@ -2468,12 +2476,34 @@ fn json_escape(s: &str) -> String {
     out
 }
 
+/// The vanilla spelling that owns a port-only legacy alias (c21193): C#
+/// `LoadSettings` reads only the vanilla key (`Main.cs:4614`, `:4606`, …), so
+/// when both spellings appear in one file the vanilla key wins regardless of
+/// line order and the alias is skipped.
+fn alias_vanilla_key(key: &str) -> Option<&'static str> {
+    match key {
+        "HidePassword" => Some("HidePasswords"),
+        "SettingPlayWhenUnfocused" => Some("PlayWhenUnfocused"),
+        "PickupText" => Some("ShowItemText"),
+        "InvasionProgressMode" => Some("InvasionBarMode"),
+        "GamepadInstructions" => Some("GamepadDisableInstructionsDisplay"),
+        "Quality" => Some("GraphicsQuality"),
+        "BloodAndGore" => Some("GoreVisualsAllowed"),
+        "MinersWobble" => Some("SettingsEnabled_MinersWobble"),
+        "TilesSwayInWind" => Some("SettingsEnabled_TilesSwayInWind"),
+        "SoundVolume" => Some("VolumeSound"),
+        "AmbientVolume" => Some("VolumeAmbient"),
+        "MusicVolume" => Some("VolumeMusic"),
+        _ => None,
+    }
+}
+
 /// The stored `LightingMode` byte (`Terraria.Graphics.Light.LightMode`:
 /// White 0, Retro 1, Trippy 2, Color 3 — `LightMode.cs:3-9`) → the port's
 /// internal `LightMode` order (`Color` 0, `White` 1, `Retro` 2, `Trippy` 3,
 /// `tr-core/src/lighting/params.rs:12-17`). `None` for anything outside the
-/// four enum members, which is the robustness deviation noted on the
-/// `"LightingMode"` arm of `parse`.
+/// four enum members: a deliberate robustness deviation from C#'s unchecked
+/// cast (`Main.cs:4655-4660`), recorded in docs/ANALYSIS.md (M6-SETTINGS).
 fn light_mode_from_vanilla(stored: u8) -> Option<u8> {
     match stored {
         0 => Some(1), // White
@@ -3270,7 +3300,12 @@ mod tests {
     /// (`Main.cs:4895-4898`): a config at another version, with no version key
     /// (default 0, `:4538-4539`) or unreadable (Preferences.Load catch leaves
     /// empty data → 0) is rewritten in place as a v329 file with the values the
-    /// load resolved; a v329 file is left untouched.
+    /// load resolved; a v329 file that has already cleared `ResetDefaultUIScale`
+    /// skips both the `SaveSettings` and the `TryPickingDefaultUIScale` save
+    /// (`Main.cs:4509-4518`) and is left untouched. A v329 file *without* that
+    /// key still reaches `TryPickingDefaultUIScale` → `Configuration.Save()`
+    /// inside C#'s `LoadSettings` (`:4577-4584`); the port defers that pick and
+    /// save to `main.rs` right after `load` (same end state, c21184).
     #[test]
     fn load_migrates_and_saves_a_config_that_is_not_v329() {
         let stamp = std::time::SystemTime::now()
@@ -3315,16 +3350,46 @@ mod tests {
         let rewritten = std::fs::read_to_string(&path).expect("broken rewrite");
         assert!(rewritten.contains("\"LastLaunchedVersion\": 329"));
 
-        // A v329 file is not rewritten.
-        let current_text = "{\n  \"LastLaunchedVersion\": 329,\n  \"AutoSave\": false\n}\n";
+        // A v329 file whose reset hint is already false is not rewritten:
+        // `currentValue == 329` skips `SaveSettings` (`Main.cs:4895-4898`) and
+        // `TryPickingDefaultUIScale` (`:4509-4518`) only saves when
+        // `shouldSetDefaultUIScale` is set (`:4547` reads the stored false).
+        let current_text =
+            "{\n  \"LastLaunchedVersion\": 329,\n  \"ResetDefaultUIScale\": false,\n  \"AutoSave\": false\n}\n";
         std::fs::write(&path, current_text).expect("v329 write");
         let current = Settings::load_from(&path);
         assert!(!current.auto_save);
+        assert!(!current.reset_default_ui_scale);
         assert_eq!(
             std::fs::read_to_string(&path).expect("v329 read"),
             current_text,
-            "currentValue == 329 skips SaveSettings"
+            "currentValue == 329 with no reset pick skips both saves"
         );
+        // A v329 file with no `ResetDefaultUIScale` key: C# keeps
+        // `shouldSetDefaultUIScale = true` (`Main.cs:2323`) and
+        // `startFullscreen = false` (`:2331`), so `TryPickingDefaultUIScale`
+        // (`:4577-4584` → `:4509-4518`) calls `Configuration.Put("UIScale", …)`
+        // + `Configuration.Save()` and rewrites `config.json` even though
+        // `SaveSettings` is skipped. The port's `load_from` has no display
+        // height, so `main.rs` runs that pick + save right after `load`; the
+        // end state asserted here (UIScale persisted, hint cleared) matches C#.
+        let no_key = "{\n  \"LastLaunchedVersion\": 329,\n  \"AutoSave\": false\n}\n";
+        std::fs::write(&path, no_key).expect("v329 no-key write");
+        let mut deferred = Settings::load_from(&path);
+        assert!(deferred.reset_default_ui_scale, "Main.cs:2323 static true");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("v329 no-key read"),
+            no_key,
+            "load_from defers the pick and its save to main.rs"
+        );
+        deferred.try_picking_default_ui_scale(1080.0);
+        deferred.save_to(&path).expect("pick save");
+        let picked = std::fs::read_to_string(&path).expect("picked read");
+        assert!(
+            picked.contains("\"UIScale\": 1.1"),
+            "the pick persisted UIScale: {picked}"
+        );
+        assert!(picked.contains("\"ResetDefaultUIScale\": false"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3406,9 +3471,11 @@ mod tests {
         let s =
             Settings::parse("{\n \"Nope\": true,\n \"AutoSave\": false,\n \"LightingMode\": 9\n}");
         assert!(!s.auto_save);
-        // Vanilla would cast 9 to an undefined mode (`Main.cs:4658-4660`); the port
-        // keeps the default instead (see the `"LightingMode"` arm).
-        assert_eq!(s.light_mode, 0, "out of range keeps the default");
+        // C# casts 9 unchecked to an undefined `LightMode` (`Main.cs:4655-4660`);
+        // the port deliberately keeps the default Color instead — a documented
+        // robustness deviation (docs/ANALYSIS.md M6-SETTINGS; see the
+        // `"LightingMode"` arm), not vanilla behaviour.
+        assert_eq!(s.light_mode, 0, "out of range keeps the default (port deviation)");
     }
 
     #[test]
@@ -3439,14 +3506,21 @@ mod tests {
         w.light_mode = 3;
         assert_eq!(Settings::parse(&w.to_json()).light_mode, 3);
 
-        // Out of range (above the enum) keeps the default — vanilla casts
-        // unchecked (`Main.cs:4655-4660`), which is the deviation this arm
-        // avoids. Only values inside the stored byte reach the translation.
+        // Out of range keeps the port's default Color: this is a deliberate
+        // robustness deviation from C#, which stores the unchecked enum value
+        // (`(LightMode)currentValue6`, `Main.cs:4655-4660`; 4/255/-1 stay in
+        // `Lighting.Mode`), recorded in docs/ANALYSIS.md (M6-SETTINGS). Only
+        // values inside the stored byte reach the translation; the non-numeric
+        // tokens (`"x"`/`null`) fall through `Preferences.Get`'s catch to the
+        // default in C# too (`IO/Preferences.cs:219-222`).
         for bad in ["4", "255", "-1", "\"x\"", "null"] {
             let text =
                 format!("{{\n \"LastLaunchedVersion\": 329,\n \"LightingMode\": {bad}\n}}");
             let s = Settings::parse(&text);
-            assert_eq!(s.light_mode, 0, "{bad} falls back to the default");
+            assert_eq!(
+                s.light_mode, 0,
+                "{bad} falls back to the default (port deviation)"
+            );
         }
     }
 
@@ -3458,7 +3532,7 @@ mod tests {
         // existed with no key, so it never survived a config round-trip.
         assert!(
             Settings::default().craft_from_nearby_chests,
-            "Player.cs:406"
+            "Player.cs:356"
         );
         for stored in [true, false] {
             let text = format!("{{\n \"CraftFromNearbyChests\": {stored}\n}}");
@@ -3472,11 +3546,11 @@ mod tests {
                 "the writer persists the key: {json}"
             );
         }
-        // `Preferences.Get` (`Terraria/IO/Preferences.cs:165-199`): a JSON
+        // `Preferences.Get` (`Terraria/IO/Preferences.cs:193-229`): a JSON
         // `true`/`false` is itself, a number is `!= 0` (`Convert.ToBoolean`),
         // and a token `Convert.ChangeType` rejects (`null`, `"maybe"`) keeps
         // `currentValue` — the `catch` arm returns the `ref` default. The
-        // field defaults true (`Player.cs:406`), so a dirty file leaves it on.
+        // field defaults true (`Player.cs:356`), so a dirty file leaves it on.
         // (The wave6 c1124 port replaced the old port-wide "anything but
         // `true` is false" coercion with this `pref_bool` arm.)
         for (token, expected) in [
@@ -3505,6 +3579,17 @@ mod tests {
                 "{token} follows Preferences.Get<bool>"
             );
         }
+        // Every rejected token above expects `true`, the field's own default,
+        // so it cannot tell the `catch` arm from a wrong "coerce to true".
+        // Repeat them on a `false`-default bool: `Main.HidePassword` starts
+        // false (`Main.cs:274`) and `Convert.ToBoolean("1")` throws.
+        for token in ["\"1\"", "\"maybe\"", "null", "TRUE!"] {
+            let text = format!("{{\n \"HidePasswords\": {token}\n}}");
+            assert!(
+                !Settings::parse(&text).hide_password,
+                "{token} keeps the false default of Preferences.Get<bool>"
+            );
+        }
         // c2293: `Preferences.Load` deserialises into
         // `Dictionary<string, object>` (`IO/Preferences.cs:78-79`), so a
         // repeated key keeps the LAST value; `configuration.Get(name, ref
@@ -3522,7 +3607,7 @@ mod tests {
         // A key absent from the file leaves the default alone.
         assert!(
             Settings::parse("{}").craft_from_nearby_chests,
-            "Player.cs:406"
+            "Player.cs:356"
         );
     }
 
@@ -3550,8 +3635,8 @@ mod tests {
             "{\"WorldRollbacksToKeep\":5,\"WorldRollbacksToKeep\":\"many\"}",
         );
         assert_eq!(s.world_rollbacks_to_keep, 2);
-        // Distinct alias spellings are two dictionary keys; the line order
-        // still decides which arm runs last (`HidePassword`/`HidePasswords`).
+        // Distinct alias spellings are two dictionary keys, but the vanilla
+        // spelling wins over its legacy alias regardless of line order.
         let s = Settings::parse(
             "{\n \"HidePassword\": false,\n \"HidePasswords\": true\n}",
         );
@@ -3584,9 +3669,11 @@ mod tests {
 
     #[test]
     fn colour_keys_read_the_vanilla_dictionaries() {
-        // `Main.SaveSettings` writes one-line `"MouseColor": {"R": .., "G": ..,
-        // "B": ..}` (`Main.cs:4164-4176`) and `"MouseBorderColor"` with an `A`
-        // byte (`:4179-4197`); `LoadSettings` reads the entries individually
+        // `Main.SaveSettings` writes the `"MouseColor"` R/G/B dictionary
+        // (`Main.cs:4436-4441`) and `"MouseBorderColor"` with an `A` byte
+        // (`:4442-4448`). The vanilla writer is `Formatting.Indented`
+        // (`IO/Preferences.cs:48-53`) while the port writes one-line dicts (the
+        // reader accepts both). `LoadSettings` reads the entries individually
         // (`:4704-4735`) and leaves the cursor colour's alpha alone.
         let s = Settings::parse(
             "{\n \"MouseColor\": {\"R\": 10, \"G\": 20, \"B\": 30},\n \
@@ -3771,7 +3858,7 @@ mod tests {
             0.25
         );
         // The stored luminance is the raw vector Z; the bar fraction mapping
-        // (`x * 0.85f + 0.15f`, `:1170`) belongs to the call site.
+        // (`x * 0.85f + 0.15f`, `IngameOptions.cs:1197`) belongs to the call site.
         s.set_color_slider_value(false, ColorSliderChannel::Luminance, 0.42);
         assert_eq!(
             s.color_slider_value(false, ColorSliderChannel::Luminance),
@@ -3801,7 +3888,7 @@ mod tests {
         assert!((f64::from(re_hue) - h).abs() < 1e-6);
 
         // The HSL state is memory-only: `SaveSettings` puts R/G/B(/A) only
-        // (`Main.cs:4164-4197`), so no new `config.json` key appears.
+        // (`Main.cs:4436-4448`), so no new `config.json` key appears.
         let json = Settings::default().to_json();
         assert!(
             !json.contains("Hue") && !json.contains("Slider") && !json.contains("Saturation"),
@@ -3810,7 +3897,7 @@ mod tests {
     }
 
     /// The save→load round trip of a gradual drag. `SaveSettings` writes the
-    /// quantised R/G/B(/A) bytes only (`Main.cs:4164-4197`) and `LoadSettings`
+    /// quantised R/G/B(/A) bytes only (`Main.cs:4436-4448`) and `LoadSettings`
     /// re-seeds the float sets from those bytes (`:4892-4894`), so a reload
     /// carries the drag forward at the nearest representable colour instead of
     /// losing it — and never invents a `config.json` key of its own.
@@ -3877,7 +3964,7 @@ mod tests {
         // "PlayerResourcesSet" (`PlayerResourceSetsManager.cs:37`/`:28`),
         // "PortraitPreference" (`Main.cs:4471`/`:4808`),
         // "ShowBossBarHealthText" (`BigProgressBarSystem.cs:153`/`:158`),
-        // "FlashyEffectsInterface" (`Main.cs:4466`/`:4608`).
+        // "FlashyEffectsInterface" (`Main.cs:4467`/`:4608`).
         let s = Settings::parse(
             "{\n \"LastLaunchedVersion\": 329,\n \
              \"ReverseUpDownForArmorSetBonuses\": true,\n \
@@ -3895,7 +3982,7 @@ mod tests {
         // `configuration.Get("PortraitPreference", ref
         // Main.DialoguePortraitPreference)` (`Main.cs:4808`) reads the int
         // unchecked; the draw's switch `_` arm renders values above 3 as
-        // Detailed (`IngameOptions.cs:808-814`), so 4..=255 must be kept.
+        // Detailed (`IngameOptions.cs:823-829`), so 4..=255 must be kept.
         // (The wave6 c1124 pass removed the port's old non-C# `.min(3)`.)
         let s = Settings::parse(
             "{\n \"LastLaunchedVersion\": 329,\n \"PortraitPreference\": 9\n}",
@@ -3903,8 +3990,8 @@ mod tests {
         assert_eq!(s.portrait_preference, 9);
         // `PlayerResourceSetsManager.Configuration_OnLoad` defaults a missing
         // key to "New" (`:28`); `SetActive` resolves an unknown name to the
-        // first registered set (`:59-63`) — "New" is inserted first (`:42`) —
-        // and `SetActiveFrame` stores that resolved key (`:67-71`).
+        // first registered set (`:62-70`) — "New" is inserted first (`:47`) —
+        // and `SetActiveFrame` stores that resolved key (`:72-77`).
         let s = Settings::parse("{\n \"PlayerResourcesSet\": \"Nope\"\n}");
         assert_eq!(
             s.resource_sets, "New",
@@ -3978,9 +4065,9 @@ mod tests {
         assert!(!s.placement_preview);
         assert!(!s.highlight_new_items);
         assert!(s.tile_grid);
-        // `GamepadDisableInstructionsDisplay` (`:4151`, `Get` `:4684`): the
-        // stored flag is "disable"; the port field is "shown" (`!disable`,
-        // prints `menu[242]` "On" at `:49935`), so a config `false` reads
+        // `GamepadDisableInstructionsDisplay` (`Put` `:4423`, `Get` `:4684`):
+        // the stored flag is "disable"; the port field is "shown" (`!disable`,
+        // prints `menu[242]` "On" at `:51300`), so a config `false` reads
         // back as shown = true.
         assert!(s.gamepad_instructions);
         assert_eq!(s.parallax_scroll, 25);
@@ -4009,7 +4096,7 @@ mod tests {
         assert!(!s.smart_cursor_toggle);
         assert!(s.smart_axe_first);
         assert!(s.smart_blocks);
-        // Phase 1's key (`Main.cs:4213`) reads through the same file.
+        // Phase 1's key (`Main.cs:4464`, `Get` `:4807`) reads through the same file.
         assert!(!s.craft_from_nearby_chests);
         assert_eq!(s.lock_on_priority, 1);
         assert!(s.reversed_armor_bonuses);
@@ -4273,26 +4360,28 @@ mod tests {
     }
 
     #[test]
-    fn test_DW_2_2_both_spellings_in_one_file_last_line_wins() {
-        // The parser's existing semantics — the last line for a key wins —
-        // carries over to the alias pairs: whatever comes last is the value the
-        // field keeps, so the ordering must be spelled out in a comment.
+    fn test_DW_2_2_vanilla_key_wins_over_its_alias_regardless_of_order() {
+        // C# `LoadSettings` reads only the vanilla key (`MusicVolume`,
+        // `GoreVisualsAllowed`, `HidePasswords`; `Main.cs:4614`, `:4606`,
+        // `:4679`), so a mixed hand-edited file that also carries the port's
+        // legacy alias resolves to the vanilla value in both orders; the alias
+        // is only a port restore path.
         let vanilla_last = "{\n  \"HidePassword\": false,\n  \"HidePasswords\": true\n}";
         assert!(Settings::parse(vanilla_last).hide_password);
-        let port_last = "{\n  \"HidePasswords\": false,\n  \"HidePassword\": true\n}";
-        assert!(Settings::parse(port_last).hide_password);
+        let alias_last = "{\n  \"HidePasswords\": false,\n  \"HidePassword\": true\n}";
+        assert!(!Settings::parse(alias_last).hide_password);
 
         let vanilla_last =
             "{\n  \"LastLaunchedVersion\": 329,\n  \"MusicVolume\": 0.9,\n  \"VolumeMusic\": 0.1\n}";
         assert_eq!(Settings::parse(vanilla_last).music_volume, 0.1);
-        let port_last =
+        let alias_last =
             "{\n  \"LastLaunchedVersion\": 329,\n  \"VolumeMusic\": 0.9,\n  \"MusicVolume\": 0.1\n}";
-        assert_eq!(Settings::parse(port_last).music_volume, 0.1);
+        assert_eq!(Settings::parse(alias_last).music_volume, 0.9);
 
         let vanilla_last = "{\n  \"BloodAndGore\": true,\n  \"GoreVisualsAllowed\": false\n}";
         assert!(!Settings::parse(vanilla_last).blood);
-        let port_last = "{\n  \"GoreVisualsAllowed\": false,\n  \"BloodAndGore\": true\n}";
-        assert!(Settings::parse(port_last).blood);
+        let alias_last = "{\n  \"GoreVisualsAllowed\": false,\n  \"BloodAndGore\": true\n}";
+        assert!(!Settings::parse(alias_last).blood);
     }
 
     /// M7-UI-5: the bind table round-trips through `config.json` under the
@@ -4327,7 +4416,11 @@ mod tests {
             "R",
             "an absent row keeps the default"
         );
-        // An unreadable name keeps the default rather than going dead.
+        // An unreadable name keeps the default rather than going dead: a
+        // deliberate port deviation from C#, which stores the raw string via
+        // `Preferences.Get<string>` (`Main.cs:4844`) and copies it into
+        // `KeyStatus["Jump"]` (`:4864`), documented in docs/ANALYSIS.md
+        // ("Unknown legacy `Key*` names", c21163).
         let back = Settings::parse(
             "{
   \"KeyJump\": \"NotAKey\"
@@ -4335,7 +4428,8 @@ mod tests {
         );
         assert_eq!(
             back.keybinds[crate::input_map::Action::Jump.index()],
-            "Space"
+            "Space",
+            "port deviation: unknown Key* names keep the default"
         );
     }
 

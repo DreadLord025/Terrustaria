@@ -8,25 +8,26 @@
 //! helper draws from the caller's pass stream (`&mut Rng` = the C#
 //! `WorldGen.genRand` at the call site); no stream is invented here.
 //!
-//! Unwired until a consumer pass lands: no executed step calls these, so
-//! both world-hash pins stay unchanged (the `world_hash.rs` note).
+//! These wrappers are wired: the executed `desert`, `mini_biomes`,
+//! `dungeon_room_content` and `micro_finish` passes call them, so edits here
+//! can move the world-hash pins (the `world_hash.rs` note).
 
 use super::noise::Rng;
 use crate::tile::FLAG_ACTIVE;
 use crate::tiledata::{TILE_SOLID, TILE_SOLID_TOP};
 use crate::world::World;
 
-/// `WorldGen.InWorld(int, int, int)` (`WorldGen.cs:9688-9695`): the fluff
+/// `WorldGen.InWorld(int, int, int)` (`WorldGen.cs:9640-9647`): the fluff
 /// margin gate (the same copy the sibling worldgen modules carry).
 fn in_world(world: &World, x: i32, y: i32, fluff: i32) -> bool {
     x >= fluff && x < world.width - fluff && y >= fluff && y < world.height - fluff
 }
 
-/// `WorldGen.SolidTile2(Tile)` (`WorldGen.cs:70134-70151`): the TILE
+/// `WorldGen.SolidTile2(Tile)` (`WorldGen.cs:70895-70912`): the TILE
 /// overload — a null/out-of-world tile reads as solid; active + `tileSolid`
 /// + no slope + no half brick + not actuated-inactive. No `tileSolidTop`
 /// exclusion (that is `SolidTile`'s extra term) and NO platform exemption;
-/// only `place_2x2`'s default floor arm (`WorldGen.cs:51374`) passes a Tile.
+/// only `place_2x2`'s default floor arm (`WorldGen.cs:51903`) passes a Tile.
 fn solid_tile2_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return true;
@@ -38,7 +39,7 @@ fn solid_tile2_tile(world: &World, x: i32, y: i32) -> bool {
         && !t.inactive()
 }
 
-/// `WorldGen.SolidTile2(int, int)` (`WorldGen.cs:70492-70509`): the
+/// `WorldGen.SolidTile2(int, int)` (`WorldGen.cs:71253-71270`): the
 /// COORDINATE overload every placement wrapper calls — the Tile terms plus
 /// the platform exemption: a platform (`TileID.Sets.Platforms`) passes with
 /// a half brick OR a top slope (slope 1/2, `Tile.cs`) instead of slope 0.
@@ -59,11 +60,11 @@ fn solid_tile2(world: &World, x: i32, y: i32) -> bool {
         && !t.inactive()
 }
 
-/// `Main.tileTable` (`Main.cs:6879-6942`, `:7758-7759`, `:8032-8052`,
-/// `:8307`, `:9982`, `:9986-9995`): the table-top set the on-table
-/// placement arms test. A local copy — `tiledata/` is generated and carries
+/// `Main.tileTable` (`Main.cs:7165-7228`, `:8044-8045`, `:8318-8322`,
+/// `:8328`, `:8337-8338`, `:8593`, `:10268`, `:10272-10281`): the table-top
+/// set the on-table placement arms test. A local copy — `tiledata/` is generated and carries
 /// no `TILE_TABLE` row (the same idiom as `mini_biomes.rs`'s
-/// `general_placement_tile`). The `:9992` loop adds 435..=439.
+/// `general_placement_tile`). The `:10278` loop adds 435..=439.
 fn tile_table(kind: u16) -> bool {
     matches!(
         kind,
@@ -150,18 +151,18 @@ fn tile_table(kind: u16) -> bool {
     )
 }
 
-/// `WorldGen.Place1x2` (`WorldGen.cs:46652-46679`): the two-tall object
+/// `WorldGen.Place1x2` (`WorldGen.cs:47109-47136`): the two-tall object
 /// standing on a solid floor — the body is `(x, y-1)`/`(x, y)`,
 /// `frameY = 40 * style + row * 18`. The sapling (type 20) rolls
-/// `genRand.Next(3) * 18` into `frameX` FIRST (`:46655-46658`), before any
+/// `genRand.Next(3) * 18` into `frameX` FIRST (`:47112-47115`), before any
 /// gate — the draw fires even when the placement is refused. The C#
-/// null-tile news (`:46659-46666`) are the fixed-grid stand-in: the port
+/// null-tile news (`:47116-47123`) are the fixed-grid stand-in: the port
 /// bounds-guards the two body cells instead (the sibling `temple.rs`
 /// `place_chair` adaptation). Gate: `SolidTile2(x, y+1)` and the top cell
-/// inactive (`:46667`). No `tileFrameImportant` write — the C# wrapper has
+/// inactive (`:47124`). No `tileFrameImportant` write — the C# wrapper has
 /// none (the boot statics carry it).
 pub(crate) fn place_1x2(world: &mut World, rng: &mut Rng, x: i32, y: i32, kind: u16, style: i32) {
-    // `:46654-46658` — the sapling variant roll precedes every gate.
+    // `:47111-47115` — the sapling variant roll precedes every gate.
     let frame_x = if kind == 20 {
         (rng.range(0, 3) * 18) as i16
     } else {
@@ -170,12 +171,12 @@ pub(crate) fn place_1x2(world: &mut World, rng: &mut Rng, x: i32, y: i32, kind: 
     if !in_world(world, x, y - 1, 0) || !in_world(world, x, y, 0) {
         return;
     }
-    // `:46667` — the floor solid and the top cell empty.
+    // `:47124` — the floor solid and the top cell empty.
     if !solid_tile2(world, x, y + 1) || world.tile(x, y - 1).is_some_and(|t| t.active()) {
         return;
     }
     let num = (style * 40) as i16;
-    // `:46670-46677` — the top row then the bottom row, C# write order.
+    // `:47127-47134` — the top row then the bottom row, C# write order.
     for (row, frame_y) in [(y - 1, num), (y, num + 18)] {
         let i = world.index(x, row);
         let t = &mut world.tiles[i];
@@ -186,13 +187,13 @@ pub(crate) fn place_1x2(world: &mut World, rng: &mut Rng, x: i32, y: i32, kind: 
     }
 }
 
-/// `WorldGen.Place2x1` (`WorldGen.cs:47368-47406`): the two-wide, one-tall
+/// `WorldGen.Place2x1` (`WorldGen.cs:47831-47869`): the two-wide, one-tall
 /// object at `(x, y)`/`(x+1, y)`, `frameX = 36 * style + col * 18`,
-/// `frameY = 0`. Two floor arms (`:47386-47394`): the general kinds need
+/// `frameY = 0`. Two floor arms (`:47849-47857`): the general kinds need
 /// `SolidTile2` under BOTH columns; the on-table pair (29 candle / 103
 /// water candle) instead needs both floor cells active and `tileTable`.
 /// Both arms also need both body cells inactive. The C# null-tile news
-/// (`:47370-47385`) are the fixed-grid stand-in (the body-cell bounds
+/// (`:47833-47848`) are the fixed-grid stand-in (the body-cell bounds
 /// guard; the floor reads fall through `world.tile`'s `Option`).
 pub(crate) fn place_2x1(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
     if !in_world(world, x, y, 0) || !in_world(world, x + 1, y, 0) {
@@ -200,13 +201,13 @@ pub(crate) fn place_2x1(world: &mut World, x: i32, y: i32, kind: u16, style: i32
     }
     let body_empty = !world.tile(x, y).is_some_and(|t| t.active())
         && !world.tile(x + 1, y).is_some_and(|t| t.active());
-    // `:47387` — the general solid-floor arm (29/103 excluded).
+    // `:47850` — the general solid-floor arm (29/103 excluded).
     let general_arm = kind != 29
         && kind != 103
         && solid_tile2(world, x, y + 1)
         && solid_tile2(world, x + 1, y + 1)
         && body_empty;
-    // `:47391` — the on-table arm: both floors active AND tables.
+    // `:47854` — the on-table arm: both floors active AND tables.
     let table_arm = (kind == 29 || kind == 103)
         && world
             .tile(x, y + 1)
@@ -218,7 +219,7 @@ pub(crate) fn place_2x1(world: &mut World, x: i32, y: i32, kind: u16, style: i32
     if !(general_arm || table_arm) {
         return;
     }
-    // `:47397-47404` — the left cell then the right cell, C# write order.
+    // `:47860-47867` — the left cell then the right cell, C# write order.
     for (col, frame_x) in [(x, (36 * style) as i16), (x + 1, (36 * style + 18) as i16)] {
         let i = world.index(col, y);
         let t = &mut world.tiles[i];
@@ -229,11 +230,11 @@ pub(crate) fn place_2x1(world: &mut World, x: i32, y: i32, kind: u16, style: i32
     }
 }
 
-/// `WorldGen.Place3x1` (`WorldGen.cs:52022-52064`): the three-wide,
+/// `WorldGen.Place3x1` (`WorldGen.cs:52560-52602`): the three-wide,
 /// one-tall object centred on `x` — body `(x-1..=x+1, y)`,
 /// `frameX = 54 * style + col * 18`, `frameY = 0`. The 5-tile bounds gate
-/// (`:52024`), then per column: the body cell inactive AND `SolidTile2`
-/// under it (`:52029-52047`). The C# null-tile news are the fixed-grid
+/// (`:52562`), then per column: the body cell inactive AND `SolidTile2`
+/// under it (`:52567-52585`). The C# null-tile news are the fixed-grid
 /// stand-in (the bounds gate covers every read).
 pub(crate) fn place_3x1(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
     if x < 5 || x > world.width - 5 || y < 5 || y > world.height - 5 {
@@ -250,7 +251,7 @@ pub(crate) fn place_3x1(world: &mut World, x: i32, y: i32, kind: u16, style: i32
     }
     if flag {
         let num = (54 * style) as i16;
-        // `:52051-52062` — left, middle, right, C# write order.
+        // `:52589-52600` — left, middle, right, C# write order.
         for (col, frame_x) in [(x - 1, num), (x, num + 18), (x + 1, num + 36)] {
             let i = world.index(col, y);
             let t = &mut world.tiles[i];
@@ -262,7 +263,7 @@ pub(crate) fn place_3x1(world: &mut World, x: i32, y: i32, kind: u16, style: i32
     }
 }
 
-/// `WorldGen.SolidTile(Tile)` (`WorldGen.cs:69957-69974`): the TILE
+/// `WorldGen.SolidTile(Tile)` (`WorldGen.cs:70717-70734`): the TILE
 /// overload — null reads solid; `nactive()` (active AND not
 /// actuated-inactive) + `tileSolid` + NOT `tileSolidTop` + no half brick
 /// + no slope. `CanPlaceSink` passes a Tile, so the inactive veto applies.
@@ -278,7 +279,7 @@ fn solid_tile_t(t: Option<&crate::tile::Tile>) -> bool {
         && t.slope() == 0
 }
 
-/// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70111-70132`, `noDoors`
+/// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70872-70893`, `noDoors`
 /// default false): the coordinate overload — the Tile terms PLUS the
 /// `inActive()` veto. An out-of-world read throws into the C# `catch` and
 /// returns FALSE; the port's `None` is exactly out of bounds, so it is
@@ -295,7 +296,7 @@ fn solid_tile(world: &World, x: i32, y: i32) -> bool {
         && !t.inactive()
 }
 
-/// `WorldGen.CanPlaceSink` (`WorldGen.cs:51885-51910`): the 5-tile bounds
+/// `WorldGen.CanPlaceSink` (`WorldGen.cs:52421-52448`): the 5-tile bounds
 /// gate, then the 2×2 body at `(x-1, y-1)` empty and both floor columns
 /// `(x-1, y+1)`/`(x, y+1)` `nactive()` (active and not actuated-inactive)
 /// and `SolidTile` (the Tile overload).
@@ -319,22 +320,22 @@ fn can_place_sink(world: &World, x: i32, y: i32) -> bool {
     result
 }
 
-/// `WorldGen.Place2x2` (`WorldGen.cs:51330-51423`): the general 2×2
+/// `WorldGen.Place2x2` (`WorldGen.cs:51859-51952`): the general 2×2
 /// object at `(x-1, y-1)`. The hanging pair (95/126) bumps `y` FIRST
-/// (`:51332-51335`), then the 5-tile bounds gate. The sink (172) rides
+/// (`:51861-51864`), then the 5-tile bounds gate. The sink (172) rides
 /// `CanPlaceSink`; every other kind scans the 2×2 body empty (the
-/// campfire 98 also refuses any liquid, `:51354`) and per column:
+/// campfire 98 also refuses any liquid, `:51883`) and per column:
 /// - 95/126: the CEILING `(i, y-2)` active + `tileSolid` + not
-///   `tileSolidTop` (`:51361-51370`);
-/// - 132 (the hanging bottle): no floor term in the scan (`:51380`);
+///   `tileSolidTop` (`:51890-51899`);
+/// - 132 (the hanging bottle): no floor term in the scan (`:51909`);
 /// - default: the floor `(i, y+1)` active AND (`SolidTile2` OR
-///   `tileTable`) (`:51371-51379`).
+///   `tileTable`) (`:51900-51908`).
 ///
-/// The 132 wall arm (`:51385-51408`): both floors must be active +
+/// The 132 wall arm (`:51914-51937`): both floors must be active +
 /// (solid2 or table); if not, all four body walls must be >= 1 — the C#
-/// `:51404` tests `(x-1, y)` TWICE (the `(x, y)` cell is never read);
+/// `:51933` tests `(x-1, y)` TWICE (the `(x, y)` cell is never read);
 /// kept verbatim. The frame stride is 38 for the sink, 36 otherwise
-/// (`:51411`): `frameX = k * 18`, `frameY = style * num + l * 18`.
+/// (`:51940`): `frameX = k * 18`, `frameY = style * num + l * 18`.
 pub(crate) fn place_2x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
     let mut y = y;
     if kind == 95 || kind == 126 {
@@ -356,7 +357,7 @@ pub(crate) fn place_2x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32
                 }
             }
             match kind {
-                // `:51361-51370` — the ceiling arm.
+                // `:51890-51899` — the ceiling arm.
                 95 | 126 => {
                     let ceil = world.tile(i, y - 2);
                     if !ceil.is_some_and(|t| {
@@ -368,9 +369,9 @@ pub(crate) fn place_2x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32
                         return;
                     }
                 }
-                // `:51380-51381` — the hanging bottle: no floor term.
+                // `:51909-51910` — the hanging bottle: no floor term.
                 132 => {}
-                // `:51371-51379` — the floor arm.
+                // `:51900-51908` — the floor arm.
                 _ => {
                     let floor = world.tile(i, y + 1);
                     let ok = floor.is_some_and(|t| t.active() && !t.inactive())
@@ -384,7 +385,7 @@ pub(crate) fn place_2x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32
         }
     }
     if kind == 132 {
-        // `:51385-51408` — the floor-or-wall arm (the duplicated
+        // `:51914-51937` — the floor-or-wall arm (the duplicated
         // `(x-1, y)` wall test kept verbatim).
         let mut flag = true;
         for col in [x - 1, x] {
@@ -419,7 +420,7 @@ pub(crate) fn place_2x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32
     }
 }
 
-/// `WorldGen.InvalidTileForPilesOrSpeleothems` (`WorldGen.cs:38979-38994`):
+/// `WorldGen.InvalidTileForPilesOrSpeleothems` (`WorldGen.cs:39414-39429`):
 /// `InWorld(x, y, 2)`, then an active tile is invalid iff it is a boulder.
 fn invalid_tile_for_piles(world: &World, x: i32, y: i32) -> bool {
     if !in_world(world, x, y, 2) {
@@ -430,20 +431,20 @@ fn invalid_tile_for_piles(world: &World, x: i32, y: i32) -> bool {
         .is_some_and(|t| t.active() && crate::tiledata::SET_BOULDERS.has(t.kind))
 }
 
-/// `WorldGen.Place3x2` (`WorldGen.cs:52066-52196`): the general 3×2
+/// `WorldGen.Place3x2` (`WorldGen.cs:52604-52734`): the general 3×2
 /// object centred on `x`. The 5-tile bounds gate. The picnic table
-/// (14 style 25) is the ONE-ROW arm (`flag`, `:52074-52082`): only row `y`
-/// is scanned and only row `y` is written (`frameY = 0`, `:52155-52169`).
-/// The body scan (`:52083-52100`): every cell inactive, and a campfire
+/// (14 style 25) is the ONE-ROW arm (`flag`, `:52612-52620`): only row `y`
+/// is scanned and only row `y` is written (`frameY = 0`, `:52693-52707`).
+/// The body scan (`:52621-52638`): every cell inactive, and a campfire
 /// kind (`TileID.Sets.Campfires`) also refuses liquid. Per-column floor
-/// arms (`:52105-52139`):
+/// arms (`:52643-52677`):
 /// - 285/286/298/299/310/361-364 AND 582/619 (the `goto case 285`):
 ///   `SolidTile2` OR an active `tileSolidTop` with `frameY == 0`;
 /// - default: the piles pair (186/187) refuses a boulder floor
 ///   (`InvalidTileForPilesOrSpeleothems`), the altar (26) refuses a
 ///   boulder floor directly, and `SolidTile2` is required.
 ///
-/// The chest arm (88, `:52141-52151`): the C# `Chest.CreateChest(x-1, y-1)`
+/// The chest arm (88, `:52679-52689`): the C# `Chest.CreateChest(x-1, y-1)`
 /// ledger write (the `netMode == 1` SendData is runtime-only). `CreateChest`
 /// (`Chest.cs:586-603`) runs `FindEmptyChest` (`Chest.cs:518-541`: -1 on a
 /// taken coordinate or the 8000-chest `Main.maxChests` cap) then
@@ -472,7 +473,7 @@ pub(crate) fn place_3x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32
         }
         let floor = world.tile(i, y + 1);
         match kind {
-            // `:52125-52138` (+ the 582/619 goto, `:52108-52124`): the
+            // `:52663-52676` (+ the 582/619 goto, `:52646-52662`): the
             // solidTop-with-frameY-0 alternative floor.
             285 | 286 | 298 | 299 | 310 | 361 | 362 | 363 | 364 | 582 | 619 => {
                 let solid_top_ok = floor.is_some_and(|t| {
@@ -507,7 +508,7 @@ pub(crate) fn place_3x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32
     if flag2 {
         let num2 = (54 * style) as i16;
         if one_row {
-            // `:52157-52168` — the single row, frameY 0.
+            // `:52695-52706` — the single row, frameY 0.
             for (col, fx) in [(x - 1, num2), (x, num2 + 18), (x + 1, num2 + 36)] {
                 let i = world.index(col, y);
                 let t = &mut world.tiles[i];
@@ -518,7 +519,7 @@ pub(crate) fn place_3x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32
             }
             return;
         }
-        // `:52171-52194` — row-major, top row then bottom row.
+        // `:52709-52732` — row-major, top row then bottom row.
         for (col, row) in [
             (x - 1, y - 1),
             (x, y - 1),
@@ -562,10 +563,10 @@ fn create_chest(world: &mut World, x: i32, y: i32) -> bool {
     true
 }
 
-/// `WorldGen.PlaceLogicTiles` (`WorldGen.cs:45309-45338`): the logic
+/// `WorldGen.PlaceLogicTiles` (`WorldGen.cs:45747-45776`): the logic
 /// sensor/gate placement. The 419 (logic sensor) arm stacks ONLY on an
-/// active 419/420 below (`:45321-45329`): `frameX = 18 * style`,
-/// `frameY = 0`. Every other kind needs an empty cell (`:45331-45337`):
+/// active 419/420 below (`:45759-45767`): `frameX = 18 * style`,
+/// `frameY = 0`. Every other kind needs an empty cell (`:45769-45775`):
 /// `frameX = 0`, `frameY = 18 * style`. No floor/solid gate at all.
 pub(crate) fn place_logic_tiles(world: &mut World, x: i32, y: i32, kind: i32, style: i32) {
     if !in_world(world, x, y, 0) || !in_world(world, x, y + 1, 0) {
@@ -593,13 +594,13 @@ pub(crate) fn place_logic_tiles(world: &mut World, x: i32, y: i32, kind: i32, st
     }
 }
 
-/// `WorldGen.PlaceOnTable1x1` (`WorldGen.cs:45340-45378`): the on-table
-/// 1x1 object. Two floor arms: an active `tileTable` top (`:45351`), or —
+/// `WorldGen.PlaceOnTable1x1` (`WorldGen.cs:45778-45816`): the on-table
+/// 1x1 object. Two floor arms: an active `tileTable` top (`:45789`), or —
 /// for the book (78) only — an active `tileSolid` top with no half brick
-/// and no slope (`:45355`). Both need the cell empty. Frames: the candle
+/// and no slope (`:45793`). Both need the cell empty. Frames: the candle
 /// (33) writes `frameY = 22 * style` (`frameX = 0`), every other kind
 /// `frameX = 18 * style`, `frameY = 0`; the book (50) then rolls
-/// `genRand.Next(5) * 18` over `frameX` (`:45373-45376`, AFTER the write).
+/// `genRand.Next(5) * 18` over `frameX` (`:45811-45814`, AFTER the write).
 pub(crate) fn place_on_table_1x1(
     world: &mut World,
     rng: &mut Rng,
@@ -643,8 +644,8 @@ pub(crate) fn place_on_table_1x1(
 }
 
 /// The shared wall-painting core (`WorldGen.Place{3x2,3x3,2x3,4x3,6x4}Wall`
-/// — `WorldGen.cs:44725-44756`/`:44254-44292`/`:44568-44599`/
-/// `:44854-44886`/`:44946-44979`): every body cell must be inactive AND
+/// — `WorldGen.cs:45163-45194`/`:44692-44730`/`:45006-45037`/
+/// `:45292-45324`/`:45384-45417`): every body cell must be inactive AND
 /// carry a wall (`wall != 0`), then the rect is written active with
 /// `frameX = fx_base + col * 18`, `frameY = fy_base + row * 18`,
 /// column-major (the C# loop order). The C# `break` exits only the inner
@@ -683,15 +684,15 @@ fn place_wall_rect(
     }
 }
 
-/// `WorldGen.Place3x2Wall` (`WorldGen.cs:44725-44756`): the 3×2 painting
+/// `WorldGen.Place3x2Wall` (`WorldGen.cs:45163-45194`): the 3×2 painting
 /// at `(x-1, y)` — `frameX = col * 18`, `frameY = 36 * style + row * 18`.
 pub(crate) fn place_3x2_wall(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
     place_wall_rect(world, x - 1, y, 3, 2, kind, 0, style * 36);
 }
 
-/// `WorldGen.Place3x3Wall` (`WorldGen.cs:44254-44292`): the 3×3 painting
+/// `WorldGen.Place3x3Wall` (`WorldGen.cs:44692-44730`): the 3×3 painting
 /// at `(x-1, y-1)` — the style wraps every 36 rows (`while style > 35`:
-/// `:44275-44279`): `frameX = (style % 36) * 54 + col * 18`,
+/// `:44713-44717`): `frameX = (style % 36) * 54 + col * 18`,
 /// `frameY = (style / 36) * 54 + row * 18` (the C# subtractive loop keeps
 /// the `> 35` boundary: style 36 wraps once, style 35 does not — the
 /// modulo form matches for non-negative styles).
@@ -705,21 +706,21 @@ pub(crate) fn place_3x3_wall(world: &mut World, x: i32, y: i32, kind: u16, style
     place_wall_rect(world, x - 1, y - 1, 3, 3, kind, style * 54, rows * 54);
 }
 
-/// `WorldGen.Place2x3Wall` (`WorldGen.cs:44568-44599`): the 2×3 painting
+/// `WorldGen.Place2x3Wall` (`WorldGen.cs:45006-45037`): the 2×3 painting
 /// at `(x, y-1)` — `frameX = 36 * style + col * 18`, `frameY = row * 18`.
 pub(crate) fn place_2x3_wall(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
     place_wall_rect(world, x, y - 1, 2, 3, kind, style * 36, 0);
 }
 
-/// `WorldGen.Place4x3Wall` (`WorldGen.cs:44854-44886`): the 4×3 painting
+/// `WorldGen.Place4x3Wall` (`WorldGen.cs:45292-45324`): the 4×3 painting
 /// at `(x-1, y-1)` — `frameX = col * 18` (the C# `num3` stays 0),
 /// `frameY = 54 * style + row * 18`.
 pub(crate) fn place_4x3_wall(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
     place_wall_rect(world, x - 1, y - 1, 4, 3, kind, 0, style * 54);
 }
 
-/// `WorldGen.Place6x4Wall` (`WorldGen.cs:44946-44979`): the 6×4 painting
-/// at `(x-2, y-2)` — the 27-per-sheet-row wrap (`:44966-44968`):
+/// `WorldGen.Place6x4Wall` (`WorldGen.cs:45384-45417`): the 6×4 painting
+/// at `(x-2, y-2)` — the 27-per-sheet-row wrap (`:45404-45406`):
 /// `frameX = (style / 27) * 108 + col * 18`,
 /// `frameY = (style % 27) * 72 + row * 18`.
 pub(crate) fn place_6x4_wall(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
@@ -735,14 +736,14 @@ pub(crate) fn place_6x4_wall(world: &mut World, x: i32, y: i32, kind: u16, style
     );
 }
 
-/// `WorldGen.Place6x3` (`WorldGen.cs:50465-50512`): the 6-wide, 3-tall
+/// `WorldGen.Place6x3` (`WorldGen.cs:50991-51038`): the 6-wide, 3-tall
 /// bed — body `(x-3..=x+2, y-2..=y)` empty, each floor column
 /// `SolidTile2` OR an active `tileSolidTop` with `frameY == 0`
-/// (`:50489`). The 5-tile bounds gate. The C# `direction`/`style`
+/// (`:51015`). The 5-tile bounds gate. The C# `direction`/`style`
 /// parameters are UNUSED in the body (the bed sheet has one orientation);
 /// the port keeps them out of the signature — the callers pass the
 /// defaults. Frames: column-major `frameX = col * 18`,
-/// `frameY = row * 18` (the C# loop order, `:50499-50511`).
+/// `frameY = row * 18` (the C# loop order, `:51025-51037`).
 pub(crate) fn place_6x3(world: &mut World, x: i32, y: i32, kind: u16) {
     if x < 5 || x > world.width - 5 || y < 5 || y > world.height - 5 {
         return;
@@ -767,7 +768,7 @@ pub(crate) fn place_6x3(world: &mut World, x: i32, y: i32, kind: u16) {
     if !flag {
         return;
     }
-    // `:50498-50511` — column-major write order.
+    // `:51024-51037` — column-major write order.
     let mut num = 0i16;
     for k in (x - 3)..(x + 3) {
         let mut num2 = 0i16;
@@ -784,10 +785,10 @@ pub(crate) fn place_6x3(world: &mut World, x: i32, y: i32, kind: u16) {
     }
 }
 
-/// `WorldGen.Place4x2` (`WorldGen.cs:50514-50584`): the 4-wide, 2-tall
+/// `WorldGen.Place4x2` (`WorldGen.cs:51040-51110`): the 4-wide, 2-tall
 /// object at `(x-1..=x+2, y-1..=y)` — body empty, `SolidTile2` under all
 /// four columns; the 5-tile bounds gate. `direction == 1` flips to the
-/// right-facing sheet half (`frameX += 72`, `:50544-50547`);
+/// right-facing sheet half (`frameX += 72`, `:51070-51073`);
 /// `frameY = 36 * style + row * 18`, `frameX = col * 18 + num`.
 pub(crate) fn place_4x2(world: &mut World, x: i32, y: i32, kind: u16, direction: i32, style: i32) {
     if x < 5 || x > world.width - 5 || y < 5 || y > world.height - 5 {
@@ -807,7 +808,7 @@ pub(crate) fn place_4x2(world: &mut World, x: i32, y: i32, kind: u16, direction:
     let num: i16 = if direction == 1 { 72 } else { 0 };
     let num2 = (36 * style) as i16;
     if flag {
-        // `:50551-50582` — row-major, top row then bottom row.
+        // `:51077-51108` — row-major, top row then bottom row.
         for (col, row) in [
             (x - 1, y - 1),
             (x, y - 1),
@@ -830,7 +831,7 @@ pub(crate) fn place_4x2(world: &mut World, x: i32, y: i32, kind: u16, direction:
     }
 }
 
-/// `WorldGen.Place3x4` (`WorldGen.cs:51912-51961`): the 3-wide, 4-tall
+/// `WorldGen.Place3x4` (`WorldGen.cs:52450-52499`): the 3-wide, 4-tall
 /// object — body `(x-1..=x+1, y-3..=y)` empty, `SolidTile2` under all
 /// three columns; the 5-tile bounds gate. `frameX = 54 * style + col*18`,
 /// `frameY = (3 + k) * 18` for the row offset `k` in `-3..=0`.
@@ -865,10 +866,10 @@ pub(crate) fn place_3x4(world: &mut World, x: i32, y: i32, kind: u16, style: i32
     }
 }
 
-/// `WorldGen.Place5x4` (`WorldGen.cs:51963-52020`): the 5-wide, 4-tall
+/// `WorldGen.Place5x4` (`WorldGen.cs:52501-52558`): the 5-wide, 4-tall
 /// object — body `(x-2..=x+2, y-3..=y)` empty, `SolidTile2` under all five
 /// columns; the 5-tile bounds gate. The C# writes `x-2, x-1, x, x+1` and
-/// then `x+1` AGAIN with `num + 36` (`:52014-52017`): `x+2` is scanned by
+/// then `x+1` AGAIN with `num + 36` (`:52552-52555`): `x+2` is scanned by
 /// the body loop but never written, and the `x+1` cell ends on `num + 36`.
 /// The style-0 sheet offset of `x-2` goes negative (`num - 36`), kept
 /// verbatim.
@@ -909,14 +910,14 @@ pub(crate) fn place_5x4(world: &mut World, x: i32, y: i32, kind: u16, style: i32
     }
 }
 
-/// `WorldGen.Place3x3` (`WorldGen.cs:53534-53634`): the 3×3 object with
+/// `WorldGen.Place3x3` (`WorldGen.cs:54074-54174`): the 3×3 object with
 /// TWO orientations. The standing family (106/212/219/220/228/231/243/
-/// 247/283/300-308/354/355/642/733/753, `:53538`) sits on the floor:
+/// 247/283/300-308/354/355/642/733/753, `:54078`) sits on the floor:
 /// `num = -2`, the body `(x-1..=x+1, y-2..=y)` empty, and each floor
 /// column `SolidTile2` — EXCEPT a 753 floor tile under another 753
-/// (the stackable ammo box, `:53562`). Every other kind HANGS: the body
+/// (the stackable ammo box, `:54102`). Every other kind HANGS: the body
 /// `(x-1..=x+1, y..=y+2)` empty and the ceiling `(x, y-1)` active +
-/// `tileSolid` + not `tileSolidTop` (`:53589`). No bounds gate in the C#
+/// `tileSolid` + not `tileSolidTop` (`:54129`). No bounds gate in the C#
 /// (the null-tile news cover it); the port guards the written cells.
 /// `frameX = 54 * style + col * 18`, `frameY = row * 18`.
 pub(crate) fn place_3x3(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
@@ -948,7 +949,7 @@ pub(crate) fn place_3x3(world: &mut World, x: i32, y: i32, kind: u16, style: i32
             }
         }
         for k in (x - 1)..(x + 2) {
-            // `:53562` — the 753-on-753 stacking exemption.
+            // `:54102` — the 753-on-753 stacking exemption.
             let stack_ok = kind == 753
                 && world
                     .tile(k, y + 1)
@@ -978,7 +979,7 @@ pub(crate) fn place_3x3(world: &mut World, x: i32, y: i32, kind: u16, style: i32
     }
     if flag {
         let num2 = style * 18 * 3;
-        // `:53597-53632` — row-major over the three rows at y+num..y+num+2.
+        // `:54137-54172` — row-major over the three rows at y+num..y+num+2.
         for row in 0..3 {
             for (col, fx) in [(x - 1, num2), (x, num2 + 18), (x + 1, num2 + 36)] {
                 let py = y + num + row;
@@ -996,12 +997,12 @@ pub(crate) fn place_3x3(world: &mut World, x: i32, y: i32, kind: u16, style: i32
     }
 }
 
-/// `WorldGen.Place2x2Style` (`WorldGen.cs:52198-52256`): the style-column
+/// `WorldGen.Place2x2Style` (`WorldGen.cs:52736-52795`): the style-column
 /// 2×2 at `(x-1, y-1)` — the 5-tile bounds gate, the body empty, both
 /// floors `SolidTile` (the coordinate overload — WITH the inactive veto).
 /// The lihzahrd plate (254) adds the position-derived
-/// `frameY = (x % 12 / 2) * 36` (`:52205-52208`) and demands a grass floor
-/// (2/477/492/109, `:52231-52234`). `frameX = 36 * style + col * 18`,
+/// `frameY = (x % 12 / 2) * 36` (`:52743-52747`) and demands a grass floor
+/// (2/477/492/109, `:52770-52773`). `frameX = 36 * style + col * 18`,
 /// `frameY = num + row * 18`.
 pub(crate) fn place_2x2_style(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
     if x < 5 || x > world.width - 5 || y < 5 || y > world.height - 5 {
@@ -1032,7 +1033,7 @@ pub(crate) fn place_2x2_style(world: &mut World, x: i32, y: i32, kind: u16, styl
     }
     if flag {
         let num2 = (36 * style) as i16;
-        // `:52239-52254` — row-major, C# write order.
+        // `:52777-52793` — row-major, C# write order.
         for (col, row) in [(x - 1, y - 1), (x, y - 1), (x - 1, y), (x, y)] {
             let fx = num2 + if col == x { 18 } else { 0 };
             let fy = num + if row == y { 18 } else { 0 };
@@ -1046,33 +1047,33 @@ pub(crate) fn place_2x2_style(world: &mut World, x: i32, y: i32, kind: u16, styl
     }
 }
 
-/// `WorldGen.Place1x1` (`WorldGen.cs:45188-45235`): the general 1x1
-/// frame-important object. `InWorld(x, y, 2)` (`:45190`). Two arms:
-/// - the seashell (324, `:45204-45213`): a `SolidTile2` floor OR an active
+/// `WorldGen.Place1x1` (`WorldGen.cs:45626-45673`): the general 1x1
+/// frame-important object. `InWorld(x, y, 2)` (`:45628`). Two arms:
+/// - the seashell (324, `:45642-45651`): a `SolidTile2` floor OR an active
 ///   `tileTable` top; NO empty-cell gate (it overwrites); `frameX =
 ///   22 * Next(3)` (the plain three-way roll — NOT
 ///   `RollRandomSeaShellStyle`, which only the dead inner switch arm
 ///   calls), `frameY = 22 * style`.
-/// - the general arm (`:45214-45233`): not a mechanism-on-boulder pair
+/// - the general arm (`:45652-45671`): not a mechanism-on-boulder pair
 ///   (`TileID.Sets.Wiring.IsAMechanism` / `Sets.Boulders`), a `SolidTile2`
 ///   floor and an empty cell; `frameX` stays stored except the 36/144/239
 ///   timers (`style * 18`, `frameY = 0`); the default writes
 ///   `frameY = style * 18` only.
 ///
-/// The C# inner `case 324` (`:45220-45223`) is DEAD — the outer
+/// The C# inner `case 324` (`:45658-45661`) is DEAD — the outer
 /// `if (type == 324)` catches 324 first — so the port omits it (the
 /// `RollRandomSeaShellStyle` draw never fires from this wrapper).
-/// `tile2.type < 0` (`:45214`) is always false (`Tile.type` is `ushort`).
+/// `tile2.type < 0` (`:45652`) is always false (`Tile.type` is `ushort`).
 pub(crate) fn place_1x1(world: &mut World, rng: &mut Rng, x: i32, y: i32, kind: i32, style: i32) {
     if !in_world(world, x, y, 2) {
         return;
     }
     let below = world.tile(x, y + 1);
     if kind == 324 {
-        // `:45206` — the floor solid OR an active table top.
+        // `:45644` — the floor solid OR an active table top.
         let table_top = below.is_some_and(|t| t.active() && !t.inactive() && tile_table(t.kind));
         if solid_tile2(world, x, y + 1) || table_top {
-            // `:45208-45211` — the plain Next(3) variant roll.
+            // `:45646-45649` — the plain Next(3) variant roll.
             let frame_x = (22 * rng.range(0, 3)) as i16;
             let i = world.index(x, y);
             let t = &mut world.tiles[i];
@@ -1082,7 +1083,7 @@ pub(crate) fn place_1x1(world: &mut World, rng: &mut Rng, x: i32, y: i32, kind: 
             t.frame_y = (22 * style) as i16;
         }
     } else {
-        // `:45214` — the mechanism-on-boulder veto, the floor and the
+        // `:45652` — the mechanism-on-boulder veto, the floor and the
         // empty-cell gate.
         let mechanism_on_boulder = kind >= 0
             && crate::tiledata::SET_IS_A_MECHANISM.has(kind as u16)
@@ -1094,12 +1095,12 @@ pub(crate) fn place_1x1(world: &mut World, rng: &mut Rng, x: i32, y: i32, kind: 
             t.flags |= FLAG_ACTIVE;
             t.kind = kind as u16;
             match kind {
-                // `:45224-45229` — the timers: style into frameX, frameY 0.
+                // `:45662-45667` — the timers: style into frameX, frameY 0.
                 36 | 144 | 239 => {
                     t.frame_x = (style * 18) as i16;
                     t.frame_y = 0;
                 }
-                // `:45230-45232` — the default: frameY only, frameX stored.
+                // `:45668-45670` — the default: frameY only, frameX stored.
                 _ => {
                     t.frame_y = (style * 18) as i16;
                 }
@@ -1108,17 +1109,18 @@ pub(crate) fn place_1x1(world: &mut World, rng: &mut Rng, x: i32, y: i32, kind: 
     }
 }
 
-/// `WorldGen.Place1xX` (`WorldGen.cs:39177-39211`): the one-wide,
+/// `WorldGen.Place1xX` (`WorldGen.cs:39612-39646`): the one-wide,
 /// variable-height object bottom-anchored at `y` — height 3, or 6 for the
-/// lamp post (92, `:39181-39184`). The body `(x, y-h+1..=y)` must be
+/// lamp post (92, `:39616-39619`). The body `(x, y-h+1..=y)` must be
 /// inactive, and the liquid-refusing kind (93) also refuses any liquid in
-/// the body (`:39196-39199`); the floor needs `SolidTile2(x, y+1)`
-/// (`:39201`). Frames: `frameX = 0`,
-/// `frameY = j * 18 + h * (style * 18)` (`:39206` — the style stride is
+/// the body (`:39631-39634`); the floor needs `SolidTile2(x, y+1)`
+/// (`:39636`). Frames: `frameX = 0`,
+/// `frameY = j * 18 + h * (style * 18)` (`:39641` — the style stride is
 /// multiplied by the HEIGHT, so 92 strides 108 per style). The C#
-/// null-tile news (`:39188-39191`) are the fixed-grid stand-in: the port
+/// null-tile news (`:39623-39626`) are the fixed-grid stand-in: the port
 /// bounds-guards each body row; the floor read falls through
-/// `world.tile`'s `Option` (out-of-world reads solid).
+/// `world.tile`'s `Option` (out-of-world reads as false, matching the C#
+/// catch arm).
 pub(crate) fn place_1x_x(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
     let num = style * 18;
     let height = if kind == 92 { 6 } else { 3 };
@@ -1136,7 +1138,7 @@ pub(crate) fn place_1x_x(world: &mut World, x: i32, y: i32, kind: u16, style: i3
         }
     }
     if flag && solid_tile2(world, x, y + 1) {
-        // `:39203-39209` — top row down, C# write order.
+        // `:39638-39644` — top row down, C# write order.
         for j in 0..height {
             let i = world.index(x, y - height + 1 + j);
             let t = &mut world.tiles[i];
@@ -1148,17 +1150,17 @@ pub(crate) fn place_1x_x(world: &mut World, x: i32, y: i32, kind: u16, style: i3
     }
 }
 
-/// `WorldGen.Place2xX` (`WorldGen.cs:39663-39722`): the two-wide,
+/// `WorldGen.Place2xX` (`WorldGen.cs:40098-40157`): the two-wide,
 /// variable-height object bottom-anchored at `y` — height 3, or 5 for the
-/// grandfather clock (104, `:39680-39683`), or 4 for the water fountain
-/// (207, `:39684-39687`). The statue (105) remaps FIRST: style 34 becomes
-/// the Echo Chamber (349) style 0 with `num = 0` (`:39668-39673`); every
-/// other 105 style wraps every 55 sheet columns (`:39674-39679`):
+/// grandfather clock (104, `:40115-40118`), or 4 for the water fountain
+/// (207, `:40119-40122`). The statue (105) remaps FIRST: style 34 becomes
+/// the Echo Chamber (349) style 0 with `num = 0` (`:40103-40108`); every
+/// other 105 style wraps every 55 sheet columns (`:40109-40114`):
 /// `num = style * 36 - 1980 * (style / 55)`, `frameY` base
 /// `54 * (style / 55)`. The body `(x..=x+1, y-h+1..=y)` must be inactive
 /// (no liquid veto here) and both floor columns need `SolidTile2`
-/// (`:39708`). Frames: left `frameX = num`, right `num + 18`,
-/// `frameY = base + j * 18` (`:39712-39719`). The C# null-tile news are
+/// (`:40143`). Frames: left `frameX = num`, right `num + 18`,
+/// `frameY = base + j * 18` (`:40147-40154`). The C# null-tile news are
 /// the fixed-grid stand-in (the body-row bounds guard).
 pub(crate) fn place_2x_x(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
     let mut kind = kind;
@@ -1166,13 +1168,13 @@ pub(crate) fn place_2x_x(world: &mut World, x: i32, y: i32, kind: u16, style: i3
     let mut num = style * 36;
     let mut num2 = 0;
     let mut height = 3;
-    // `:39668-39673` — the 105/34 → 349/0 remap precedes the wrap.
+    // `:40103-40108` — the 105/34 → 349/0 remap precedes the wrap.
     if kind == 105 && style == 34 {
         kind = 349;
         style = 0;
         num = 0;
     }
-    // `:39674-39679` — the statue's 55-per-sheet-row wrap.
+    // `:40109-40114` — the statue's 55-per-sheet-row wrap.
     if kind == 105 {
         let num4 = style / 55;
         num -= 1980 * num4;
@@ -1197,7 +1199,7 @@ pub(crate) fn place_2x_x(world: &mut World, x: i32, y: i32, kind: u16, style: i3
         }
     }
     if flag && solid_tile2(world, x, y + 1) && solid_tile2(world, x + 1, y + 1) {
-        // `:39710-39720` — top row down, left cell then right cell.
+        // `:40145-40155` — top row down, left cell then right cell.
         for j in 0..height {
             let row = y - height + 1 + j;
             let fy = (num2 + j * 18) as i16;
@@ -1214,12 +1216,12 @@ pub(crate) fn place_2x_x(world: &mut World, x: i32, y: i32, kind: u16, style: i3
 }
 
 /// The shared mannequin core (`WorldGen.PlaceMan`/`PlaceWoman` —
-/// `WorldGen.cs:46302-46346`/`:46348-46392`): the two bodies are identical
+/// `WorldGen.cs:46758-46802`/`:46804-46848`): the two bodies are identical
 /// except the tile type. The 2-wide, 3-tall body `(x..=x+1, y-2..=y)` must
-/// be inactive (column-major scan, `:46304-46313`), both floor columns
-/// need `SolidTile2` (`:46314`). `dir == 1` flips to the right-facing
-/// sheet half (`frameX += 36`, `:46316-46320`). Writes: the LEFT column
-/// top-down first, then the right column top-down (`:46321-46344`),
+/// be inactive (column-major scan, `:46760-46769`), both floor columns
+/// need `SolidTile2` (`:46770`). `dir == 1` flips to the right-facing
+/// sheet half (`frameX += 36`, `:46772-46776`). Writes: the LEFT column
+/// top-down first, then the right column top-down (`:46777-46800`),
 /// `frameX = b` / `18 + b`, `frameY = row * 18`. The C# body reads have no
 /// null guard (a null tile would throw); the port bounds-guards the rect.
 fn place_mannequin(world: &mut World, x: i32, y: i32, dir: i32, kind: u16) {
@@ -1248,19 +1250,19 @@ fn place_mannequin(world: &mut World, x: i32, y: i32, dir: i32, kind: u16) {
     }
 }
 
-/// `WorldGen.PlaceMan` (`WorldGen.cs:46302-46346`): the male mannequin
+/// `WorldGen.PlaceMan` (`WorldGen.cs:46758-46802`): the male mannequin
 /// (128) — see `place_mannequin` for the shared body.
 pub(crate) fn place_man(world: &mut World, x: i32, y: i32, dir: i32) {
     place_mannequin(world, x, y, dir, 128);
 }
 
-/// `WorldGen.PlaceWoman` (`WorldGen.cs:46348-46392`): the female
+/// `WorldGen.PlaceWoman` (`WorldGen.cs:46804-46848`): the female
 /// mannequin (269) — the same body, only the type differs.
 pub(crate) fn place_woman(world: &mut World, x: i32, y: i32, dir: i32) {
     place_mannequin(world, x, y, dir, 269);
 }
 
-/// `WorldGen.PlatformProperTopFrame` (`WorldGen.cs:70153-70165`): the
+/// `WorldGen.PlatformProperTopFrame` (`WorldGen.cs:70914-70926`): the
 /// flat-platform-segment test — `frameX / PlatformFrameWidth()` (tile 19's
 /// `CoordinateFullWidth` = 18, `TileObjectData.cs:5121-5124`) must land in
 /// 0..=7, 12..=16 or 25..=26.
@@ -1275,7 +1277,7 @@ fn platform_proper_top_frame(frame_x: i16) -> bool {
     true
 }
 
-/// `WorldGen.SolidTileNoPlatforms(int, int)` (`WorldGen.cs:70196-70218`):
+/// `WorldGen.SolidTileNoPlatforms(int, int)` (`WorldGen.cs:70957-70979`):
 /// out-of-world/null reads solid; active + NOT a platform + (`tileSolid`
 /// OR `tileSolidTop`) + not actuated-inactive. NOTE: no slope or
 /// half-brick terms — a sloped stone still passes.
@@ -1292,7 +1294,7 @@ pub(crate) fn solid_tile_no_platforms(world: &World, x: i32, y: i32) -> bool {
         && !t.inactive()
 }
 
-/// `WorldGen.SolidTileAllowPlatformTopFrame` (`WorldGen.cs:70220-70242`):
+/// `WorldGen.SolidTileAllowPlatformTopFrame` (`WorldGen.cs:70981-71003`):
 /// `SolidTileNoPlatforms` with the platform exemption — a platform passes
 /// when its `frameX` is a proper top frame (`PlatformProperTopFrame`).
 pub(crate) fn solid_tile_allow_platform_top_frame(world: &World, x: i32, y: i32) -> bool {
@@ -1308,7 +1310,7 @@ pub(crate) fn solid_tile_allow_platform_top_frame(world: &World, x: i32, y: i32)
         && !t.inactive()
 }
 
-/// `WorldGen.SolidTileAllowTopSlope` (`WorldGen.cs:70320-70338`): NO
+/// `WorldGen.SolidTileAllowTopSlope` (`WorldGen.cs:71081-71099`): NO
 /// `InWorld` gate in the C# — an in-bounds null tile reads solid, but an
 /// out-of-bounds read throws into the catch and returns FALSE. The port's
 /// dense grid makes `None` exactly that out-of-bounds case, so the `None`
@@ -1327,7 +1329,7 @@ pub(crate) fn solid_tile_allow_top_slope(world: &World, x: i32, y: i32) -> bool 
         && !t.inactive()
 }
 
-/// `WorldGen.SolidTileAllowLeftSlope` (`WorldGen.cs:70340-70358`): no
+/// `WorldGen.SolidTileAllowLeftSlope` (`WorldGen.cs:71101-71119`): no
 /// `InWorld` gate — an out-of-bounds read throws into the C# catch and
 /// returns FALSE, which is the port's `None` arm (`false`). Active +
 /// `tileSolid` + no half brick + NOT a rightSlope (slope 1/3,
@@ -1345,7 +1347,7 @@ pub(crate) fn solid_tile_allow_left_slope(world: &World, x: i32, y: i32) -> bool
         && !t.inactive()
 }
 
-/// `WorldGen.SolidTileAllowRightSlope` (`WorldGen.cs:70360-70378`): the
+/// `WorldGen.SolidTileAllowRightSlope` (`WorldGen.cs:71121-71139`): the
 /// mirror — NOT a leftSlope (slope 2/4, `Tile.cs:310-318`); every other
 /// term matches `SolidTileAllowLeftSlope` (out-of-world is FALSE).
 pub(crate) fn solid_tile_allow_right_slope(world: &World, x: i32, y: i32) -> bool {
@@ -1496,7 +1498,7 @@ mod tests {
             assert_eq!((t.frame_x, t.frame_y), (fx, fy));
         }
         // The sink (172): `CanPlaceSink` reads `nactive()` on the floor
-        // (`WorldGen.cs:51903-51907` — active AND NOT actuated-inactive), so
+        // (`WorldGen.cs:52442-52445` — active AND NOT actuated-inactive), so
         // an actuated-inactive floor refuses the whole placement.
         let mut w2 = floor_world();
         for col in [20, 21] {
@@ -1577,7 +1579,7 @@ mod tests {
         assert!(!w3.tile(30, 18).unwrap().active());
         // The 285 arm accepts an active solidTop floor with frameY 0.
         // Tile 19 (platform) is BOTH tileSolid and tileSolidTop in 1.4.5.8
-        // (`Main.cs:7892-7893`), so SolidTile2 already accepts it and the
+        // (`Main.cs:8178-8179`), so SolidTile2 already accepts it and the
         // frameY gate never fires. Use a table (14) — solidTop, not solid —
         // so the `!SolidTile2 && (... || frameY != 0)` arm is exercised.
         let mut w4 = floor_world();
@@ -1601,7 +1603,7 @@ mod tests {
 
     /// `Place3x4`/`Place5x4` lay the tall bodies bottom-anchored at y with
     /// the 54-px style stride. `Place5x4` writes `x-2, x-1, x, x+1` and then
-    /// `x+1` AGAIN with `num + 36` (`WorldGen.cs:52014-52017`): `x+2` is
+    /// `x+1` AGAIN with `num + 36` (`WorldGen.cs:52552-52555`): `x+2` is
     /// scanned by the body loop but NEVER written, and `x+1` ends on
     /// `num + 36`.
     #[test]
@@ -1648,7 +1650,7 @@ mod tests {
         assert!(w2.tile(19, 10).unwrap().active());
         assert_eq!(w2.tile(21, 12).unwrap().frame_y, 36);
         // 753 on an active 753 floor passes without SolidTile2. The C#
-        // gate is PER COLUMN (`:53562`), and the body sits over all three
+        // gate is PER COLUMN (`:54102`), and the body sits over all three
         // floor columns (`x-1..=x+1`), so all three must carry the 753 —
         // only then does the whole 3-wide body pass.
         let mut w3 = World::new("ph".into(), 60, 60);
@@ -1761,7 +1763,7 @@ mod tests {
         // The book (78) accepts plain stone; the book (50) rolls Next(5).
         place_on_table_1x1(&mut w2, &mut rng, 22, 19, 78, 0);
         assert!(w2.tile(22, 19).unwrap().active());
-        // Type 50 is NOT in the 78 solid arm (`:45355`): it needs a table
+        // Type 50 is NOT in the 78 solid arm (`:45793`): it needs a table
         // below, so plant one under the roll site.
         let i = w2.index(24, 20);
         w2.tiles[i].kind = 14;

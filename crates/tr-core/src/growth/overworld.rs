@@ -15,7 +15,8 @@
 //! Deviations (ANALYSIS): the per-placement `netMode == 2` `SendTileSquare`
 //! sends are the MP's job (the spread-broadcast squares go through the
 //! caller's `GrowthSink::tile_square`); the flower `PlaceTile` liquid gate
-//! models only `tile.liquid > 0` (no transient `checkingLiquid()` bit — see
+//! reads `tile.liquid > 0 || tile.checkingLiquid()`, the checking-liquid half
+//! from the runtime-published `World::checking_liquid` snapshot (see
 //! `place_flower_tile`). `WorldGen.expertMode` is single-difficulty normal
 //! (the port precedent): the underground life-fruit odds stay 40 and its
 //! scan radius 60.
@@ -271,18 +272,16 @@ pub(crate) fn place_flower_tile(
     rng: &mut UnifiedRandom,
 ) {
     // `:60051-60069`: the PlaceTile liquid gate — 3/24/201/637 sit in the
-    // `:60065` refusal list (110 does NOT). KNOWN DEVIATION (audit v2
-    // a03-G6-2): the C# gate is `tile.liquid > 0 || tile.checkingLiquid()`;
-    // the port's `Tile` (12 bytes, every flag bit taken; `tile.rs:3-38`)
-    // carries no transient checking-liquid bit — it lives on the runtime
-    // `LiquidSystem` (`liquid.rs:91-92`, private `is_checking` at `:712`), and
-    // no growth caller receives that system (the grass dispatcher
-    // `grass.rs:80` and the worldgen callers have none). Only the
-    // `liquid > 0` disjunct is modelled, so a liquid==0 cell with the
-    // schedule flag set would reach the flower ladder here instead of
-    // refusing. Closing it needs the checking bit threaded from the
-    // world_sim liquid tick through `grass.rs`/`growth.rs` (4+ files).
-    if matches!(num, 3 | 24 | 201 | 637) && world.tile(i, j).is_some_and(|t| t.liquid > 0) {
+    // `:60065` refusal list (110 does NOT). The C# test is `tile.liquid > 0 ||
+    // tile.checkingLiquid()`: the checking-liquid half is the transient
+    // `LiquidSystem` bit (`liquid.rs::checking_snapshot`), snapshotted into
+    // `World::checking_liquid` by the app's runtime liquid/growth ticks and
+    // read back through `World::is_checking_liquid`; worldgen/edit callers
+    // with no `LiquidSystem` have an empty snapshot (false, the C# gen-time
+    // value).
+    if matches!(num, 3 | 24 | 201 | 637)
+        && (world.tile(i, j).is_some_and(|t| t.liquid > 0) || world.is_checking_liquid(i, j))
+    {
         return;
     }
     // `PlaceTile`'s pre-dispatch `Clear(Tile | TilePaint | Slope)`

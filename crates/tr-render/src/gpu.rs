@@ -20,10 +20,18 @@ pub struct Gpu {
 
 impl Gpu {
     pub async fn new(window: Arc<Window>) -> Result<Self> {
+        // Default to the native backends (DX12 | Vulkan on Windows) so a host
+        // without a Vulkan driver can still start; TR_BACKEND is the override.
+        let default_backends = if cfg!(windows) {
+            wgpu::Backends::DX12 | wgpu::Backends::VULKAN
+        } else {
+            wgpu::Backends::PRIMARY
+        };
         let backends = match std::env::var("TR_BACKEND").as_deref() {
             Ok("dx12") => wgpu::Backends::DX12,
+            Ok("vulkan") => wgpu::Backends::VULKAN,
             Ok("gl") => wgpu::Backends::GL,
-            _ => wgpu::Backends::VULKAN,
+            _ => default_backends,
         };
 
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
@@ -42,7 +50,7 @@ impl Gpu {
                 apply_limit_buckets: false,
             })
             .await
-            .context("no Vulkan adapter found (set TR_BACKEND=dx12 to fall back)")?;
+            .context("no graphics adapter found (set TR_BACKEND=dx12|vulkan|gl to override)")?;
 
         let info = adapter.get_info();
         log::info!(
@@ -197,8 +205,10 @@ pub fn offscreen_target_on(
 
 /// S1-G-13 consumers: read `texture` back as tightly-packed RGBA rows
 /// (`CaptureCamera.DrawTick`'s `GetData`, `CaptureCamera.cs:202`/`:327`).
-/// The BGRA surface formats are swizzled to RGBA (the FNA arm's byte order,
-/// `CaptureCamera.cs:351-366`). Blocks on the GPU via `device.poll`.
+/// The BGRA surface formats are swizzled to RGBA, matching the FNA arm's
+/// output byte order (RGBA, no swap: `CaptureCamera.cs:324-344`), not the
+/// non-FNA `Bitmap` path (`:346-365`), whose `:351-365` loop swaps R and B the
+/// other way (RGBA -> BGRA for `Format32bppPArgb`). Blocks on the GPU via `device.poll`.
 pub fn read_texture_rgba(
     device: &wgpu::Device,
     queue: &wgpu::Queue,

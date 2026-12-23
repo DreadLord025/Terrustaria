@@ -947,21 +947,24 @@ mod tests {
     #[test]
     fn phase_color_rainbow_walks_the_palette() {
         // At miscCounter 0 the MultiLerp sits at palette[0] (the blue base).
-        assert_eq!(phase_color(1101, 0), phase_color(1059, 0));
-        // At miscCounter 150 (percent 0.5) the band walk lands mid-palette;
-        // pin it against a direct MultiLerp of the same palette.
-        let palette: [[u8; 3]; 9] = [
-            color_bytes(phase_direct(1059)),
-            color_bytes(phase_direct(1060)),
-            color_bytes(phase_direct(1061)),
-            color_bytes(phase_direct(1062)),
-            color_bytes(phase_direct(1063)),
-            color_bytes(phase_direct(1064)),
-            color_bytes(phase_direct(1071)),
-            color_bytes(phase_direct(1075)),
-            color_bytes(phase_direct(1059)),
-        ];
-        assert_eq!(phase_color(1101, 150), multi_lerp_color(0.5, &palette));
+        assert_eq!(phase_color(1101, 0), [26, 128, 255]);
+        // The palette entries as literals from C# `GetPhaseColorDirect`
+        // (`Item.cs:41247-41259`/`:41302-41359`) + FNA `new Color(float)`
+        // (clamp, *255, banker's round: 0.1 -> 26, 0.9 -> 230, 1.05 -> 255).
+        assert_eq!(phase_color(1059, 0), [26, 128, 255]);
+        assert_eq!(phase_color(1060, 0), [255, 51, 26]);
+        assert_eq!(phase_color(1061, 0), [26, 255, 51]);
+        assert_eq!(phase_color(1062, 0), [204, 26, 255]);
+        assert_eq!(phase_color(1063, 0), [204, 230, 255]);
+        assert_eq!(phase_color(1064, 0), [204, 204, 0]);
+        assert_eq!(phase_color(1071, 0), [230, 128, 0]);
+        assert_eq!(phase_color(1075, 0), [255, 26, 102]);
+        // At miscCounter 150 (percent 0.5) `Utils.MultiLerp` (`Utils.cs:292-303`)
+        // walks num3 to 3 with t = 1.0 -> palette[4] (1063).
+        assert_eq!(phase_color(1101, 150), [204, 230, 255]);
+        // A band boundary: miscCounter 75 (percent 0.25) gives num3 = 1,
+        // t = 1.0 -> palette[2] (1061).
+        assert_eq!(phase_color(1101, 75), [26, 255, 51]);
         // The defensive 300 fold: both counters reset at 300
         // (`UpdateMiscCounter`, `:29538-29545`), so a stale 300 equals 0.
         assert_eq!(phase_color(1101, 300), phase_color(1101, 0));

@@ -742,7 +742,7 @@ impl Projectile {
         let mut num920 = 0i32;
         let mut amount2 = 0.1f32;
         let flag68 = Vec2::new(pl.vx, pl.vy).length() > 3.0;
-        // `:35630-35651` — the two closest-NPC scans (the friendly/small
+        // `:36222-36243` — the two closest-NPC scans (the friendly/small
         // scan only feeds while the owner stands still).
         let mut num921 = -1i32;
         let mut num922 = -1i32;
@@ -763,22 +763,25 @@ impl Projectile {
                 num921 = i as i32;
             }
         }
-        // `:35652-35692` — the target ladder.
+        // `:36244-36285` — the target ladder.
         if flag68 {
-            // `AngleTo(Center + velocity)` = the velocity's own angle.
-            num919 = pl.vy.atan2(pl.vx);
+            // `AngleTo(Center + velocity)` — `(float)Math.Atan2` over the
+            // float delta `(Center + velocity) - Center`.
+            let dx = (center.x + pl.vx) - center.x;
+            let dy = (center.y + pl.vy) - center.y;
+            num919 = (dy as f64).atan2(dx as f64) as f32;
             num920 = 1;
             num917 = (num917 + 0.05).clamp(0.0, max);
             num918 += csign(-10.0 - num918);
         } else if num921 != -1 {
             let c = npc_center(&npcs[num921 as usize]);
-            num919 = (c.y - center.y).atan2(c.x - center.x);
+            num919 = ((c.y - center.y) as f64).atan2((c.x - center.x) as f64) as f32;
             num920 = 2;
             num917 = (num917 + 0.05).clamp(0.0, max);
             num918 += csign(-12.0 - num918);
         } else if num922 != -1 {
             let c = npc_center(&npcs[num922 as usize]);
-            num919 = (c.y - center.y).atan2(c.x - center.x);
+            num919 = ((c.y - center.y) as f64).atan2((c.x - center.x) as f64) as f32;
             num920 = 3;
             num917 = (num917 + 0.05).clamp(0.0, max);
             num918 += csign(6.0 - num918);
@@ -788,14 +791,12 @@ impl Projectile {
             num920 = 4;
             num918 += csign(10.0 - num918);
             if rng.next_range(0, 10) == 0 {
-                // `:35681-35683` — W4-g64: the 204 point dust RE-ARMED
+                // `:36271-36277` — W4-g64: the 204 point dust RE-ARMED
                 // (the d13 body-skip replaced). `f` is the DECODED angle
                 // (pre-lerp), num917 the POST-step extension.
                 crate::proj_trail_dust::trail_650_point_sparkle(
                     center, f, num917, rng, dust, dust_ctx, world,
                 );
-                // `:35681-35683` — the 204 point dust: no explicit draw
-                // beyond the gate, the body is skipped.
             }
         } else {
             num919 = if pl.facing == 1 { 0.0 } else { 3.1416028 };
@@ -803,12 +804,20 @@ impl Projectile {
             num918 += csign(0.0 - num918);
             amount2 = 0.12;
         }
-        // `:35693-35695` — the vector lerp back to an angle, then the
-        // state-tagged re-encode (`num920 * 2π + π` offset).
-        let (fs, fc) = f.sin_cos();
-        let (ts, tc) = num919.sin_cos();
-        let blended = Vec2::new(fc, fs).lerp(Vec2::new(tc, ts), amount2);
-        num919 = blended.y.atan2(blended.x);
+        // `:36286-36289` — the vector lerp back to an angle, then the
+        // state-tagged re-encode (`num920 * 2π + π` offset). C# computes
+        // `ToRotationVector2`/`ToRotation` in f64 Math and XNA `Vector2.Lerp`
+        // is `a + (b - a) * t` (not glam's `a*(1-t) + b*t`).
+        let fv = Vec2::new((f as f64).cos() as f32, (f as f64).sin() as f32);
+        let tv = Vec2::new(
+            (num919 as f64).cos() as f32,
+            (num919 as f64).sin() as f32,
+        );
+        let blended = Vec2::new(
+            fv.x + (tv.x - fv.x) * amount2,
+            fv.y + (tv.y - fv.y) * amount2,
+        );
+        num919 = (blended.y as f64).atan2(blended.x as f64) as f32;
         self.local_ai[0] = num919 + num920 as f32 * TAU + PI;
         self.local_ai[1] = num918 + num917;
     }
@@ -865,8 +874,8 @@ mod w4_g64_style124_tests {
     }
 
     /// The three rowed kinds' `SetDefaults` slice (`Projectile.cs:8604-8616`,
-    /// `:8627-8639`, `:9088-9100`) + the frame sheets (`Main.cs:8683/8686/
-    /// 8697`). The other four rows stay d13's (the merge keep-one).
+    /// `:8627-8639`, `:9088-9100`) + the frame sheets (`Main.cs:8969/8972/
+    /// 8983`). The other four rows stay d13's (the merge keep-one).
     #[test]
     fn w4_g64_the_rowed_124_pets_carry_the_csharp_set_defaults() {
         for kind in [FAIRY_QUEEN_PET, ICE_QUEEN_PET, GLOMMER_PET] {
@@ -908,7 +917,7 @@ mod w4_g64_style124_tests {
         }
     }
 
-    /// `:36066-36142` — the 957 ground probe (the d13 witness, ported):
+    /// `:36068-36142` — the 957 ground probe (the d13 witness, ported):
     /// four air cells above a solid floor ground the pet (the rest
     /// countdown decrements, ZERO draws before the cycle end); a solid
     /// cell inside the span keeps it airborne (the 300 pin).
@@ -1155,7 +1164,7 @@ mod w4_d13_style124_tests {
 
     /// The seven rows' `SetDefaults` slice (`Projectile.cs:7019-7031`,
     /// `:8512-8524`, `:8559-8571`, `:8604-8616`, `:8627-8639`, `:9088-9100`)
-    /// + the frame sheets (`Main.cs:8500/8670/8676/8683-8684/8686/8697`).
+    /// + the frame sheets (`Main.cs:8786/8956/8962/8969-8972/8983`).
     #[test]
     fn w4_d13_the_seven_rows_carry_the_csharp_set_defaults() {
         for kind in STYLE124_PETS {
@@ -1270,7 +1279,7 @@ mod w4_d13_style124_tests {
         assert_eq!(rng.ranges.iter().filter(|&&r| r == (0, 10)).count(), 1);
         // The 12 remaining draws are the two NewDust internal sextets; the
         // sparkles use a 16x16 box, so the position pair is `Next(12)`
-        // (`Dust.cs:170-175`, width/height-4 = 12).
+        // (`Dust.cs:177-182,197`, width/height-4 = 12).
         let internals: Vec<(i32, i32)> = rng
             .ranges
             .iter()
@@ -1281,7 +1290,7 @@ mod w4_d13_style124_tests {
         let mut pos_ranges: Vec<i32> = Vec::new();
         for sextet in internals.chunks(6) {
             // Both sparkle bodies share the velocity pair, the `Next(3)`
-            // frame and the `Next(-20,21)` scale (`Dust.cs:170-175`); only
+            // frame and the `Next(-20,21)` scale (`Dust.cs:177-182,197`); only
             // the position pair differs with the dust box (8x8 -> 4,
             // 16x16 -> 12).
             assert_eq!(&sextet[2..], &[(-20, 21), (-20, 21), (0, 3), (-20, 21)][..]);
@@ -1325,7 +1334,7 @@ mod w4_d13_style124_tests {
         assert!((p.local_ai[1] - 0.05).abs() < 1e-6, "the 0.05 extension step");
     }
 
-    /// `:36066-36142` — the 957 ground probe: four air cells above a solid
+    /// `:36068-36142` — the 957 ground probe: four air cells above a solid
     /// floor ground the pet (the rest countdown decrements); a solid cell
     /// inside the span keeps it airborne (the 300 pin).
     #[test]
