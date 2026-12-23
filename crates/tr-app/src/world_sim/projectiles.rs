@@ -1711,6 +1711,15 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     for (x, y, rgb) in app.projectiles.drain_proj_lights() {
         app.entity_lights.add(x, y, rgb);
     }
+    // Audit 4 c25349 — the landed projectile strikes' `NPCDamageTracker.AddDamage`
+    // intents (`NPC.cs:82356`): feed the invasion/boss damage trackers (the
+    // queued victim index rides this tick's roster, before the NPC pass's
+    // death retain compacts it).
+    for (idx, owner, damage) in app.projectiles.drain_npc_damage_events() {
+        let name = crate::npc_damage_tracker::player_name_for(app, owner);
+        app.npc_damage_trackers
+            .add_damage(&app.npcs, idx, owner, damage, i32::MAX, Some(&name));
+    }
     // W4-d116 — the landed strikes' combat texts (`NPC.cs:81250-81264`,
     // inside `StrikeNPC_Inner` BEFORE `HitEffect`/`HitSound`): the pool
     // queued `(hitbox, dealt num, crit, friendly)` per landed hit on a

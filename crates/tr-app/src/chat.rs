@@ -1210,6 +1210,11 @@ pub struct ChatMonitor {
     /// from the host player + `remote_players` before
     /// [`Self::execute_command_with_deaths`].
     pub command_roster: Vec<(String, i16, i16)>,
+    /// Audit 4 c25349 — `NPCDamageTracker.RecentAttempts()` reports for the
+    /// `/bossdamage` command (`BossDamageCommand.cs:11-25`), mirrored by the
+    /// App before the local dispatch (`app/loop.rs`): one finished-attempt
+    /// report string per entry, already rendered in `ChatColors.World`.
+    pub boss_damage_reports: Vec<String>,
     /// `Main.netMode` for the local command dispatch — `PartyChatCommand`
     /// (`:15`) gates its no-team error on `team == 0 || Main.netMode == 0`.
     /// The App mirrors its `crate::app::NetRole` before a local submit
@@ -2082,10 +2087,13 @@ impl ChatMonitor {
                 // iterates `NPCDamageTracker.RecentAttempts()` and sends
                 // `item.GetReport(Main.player[i])` in `ChatColors.World` to
                 // every active player; with no tracked attempt it prints
-                // **nothing** (never the help description). The whole
-                // `NPCDamageTracker`/`BossDamageTracker` system is unported
-                // (documented deviation, docs/ANALYSIS.md), so this is the
-                // empty-attempt arm (K8-11).
+                // **nothing** (never the help description). The App mirrors
+                // the finished attempts' reports into `boss_damage_reports`
+                // before the local dispatch (`app/loop.rs`).
+                let reports = self.boss_damage_reports.clone();
+                for report in reports {
+                    self.new_text_net(WireText::literal(report), COLOR_WORLD);
+                }
             }
             _ => {
                 // The unknown-command fallback: Say consumes the text

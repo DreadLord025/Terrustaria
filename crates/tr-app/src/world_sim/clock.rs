@@ -1129,7 +1129,7 @@ pub(crate) fn spawn_pending_night_bosses(app: &mut App) {
     if app.world.spawn_eye {
         // `:65075-65076`: `NPC.SpawnOnPlayer(k, 4); WorldGen.spawnEye =
         // false;` (the HasAwoken broadcast rides `spawn_on_player`).
-        crate::world_sim::npcs::spawn_on_player(app, slot, 4);
+        crate::world_sim::npcs::spawn_on_player(app, slot, 4, Some(crate::app::RngKey::UpdateTime));
         app.world.spawn_eye = false;
     }
     if app.world.spawn_hard_boss > 0 {
@@ -1137,15 +1137,39 @@ pub(crate) fn spawn_pending_night_bosses(app: &mut App) {
         if !any_boss {
             if app.world.seeds.mechdusa() {
                 // `:65097-65100`: `NPC.SpawnMechQueen(m)`.
-                crate::world_sim::npcs::spawn_mech_queen(app, slot);
+                crate::world_sim::npcs::spawn_mech_queen(
+                    app,
+                    slot,
+                    Some(crate::app::RngKey::UpdateTime),
+                );
             } else {
                 match app.world.spawn_hard_boss {
-                    1 => crate::world_sim::npcs::spawn_on_player(app, slot, 134),
+                    1 => crate::world_sim::npcs::spawn_on_player(
+                        app,
+                        slot,
+                        134,
+                        Some(crate::app::RngKey::UpdateTime),
+                    ),
                     2 => {
-                        crate::world_sim::npcs::spawn_on_player(app, slot, 125);
-                        crate::world_sim::npcs::spawn_on_player(app, slot, 126);
+                        crate::world_sim::npcs::spawn_on_player(
+                            app,
+                            slot,
+                            125,
+                            Some(crate::app::RngKey::UpdateTime),
+                        );
+                        crate::world_sim::npcs::spawn_on_player(
+                            app,
+                            slot,
+                            126,
+                            Some(crate::app::RngKey::UpdateTime),
+                        );
                     }
-                    _ => crate::world_sim::npcs::spawn_on_player(app, slot, 127),
+                    _ => crate::world_sim::npcs::spawn_on_player(
+                        app,
+                        slot,
+                        127,
+                        Some(crate::app::RngKey::UpdateTime),
+                    ),
                 }
             }
         }
@@ -1287,6 +1311,10 @@ fn start_moon(app: &mut App, pumpkin: bool, wave_ids: &[u16], is_client: bool) {
         &crate::lang::invasion_wave_text(1, wave_ids),
         crate::chat::COLOR_BOSS_OR_EVENT,
     );
+    // `Main.cs:11297`/`:11316` — `NPCDamageTracker.Start(new
+    // InvasionDamageTracker(pumpkin ? -2 : -1))` (audit 4 c25349).
+    app.npc_damage_trackers
+        .start_invasion(if pumpkin { -2 } else { -1 });
 }
 
 /// `Main.CheckForMoonEventsScoreDisplay` (`Main.cs:11242-11254`): the dawn

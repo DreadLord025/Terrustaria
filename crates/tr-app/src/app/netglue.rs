@@ -2498,7 +2498,7 @@ impl App {
                 if sel >= 0 {
                     // `:2748-2754`: the MPAllowedEnemies gate + AnyNPCs live
                     // inside spawn_on_player.
-                    crate::world_sim::npcs::spawn_on_player(self, plr as u8, sel as i32);
+                    crate::world_sim::npcs::spawn_on_player(self, plr as u8, sel as i32, None);
                     return;
                 }
                 match sel {
@@ -2681,7 +2681,7 @@ impl App {
                     // `:2924`): the selector is the packet's player byte
                     // (`ev.player`, passed through unforced, `:2824-2825`) and
                     // anchors the Prime (and the whole pack) on that slot.
-                    -16 => crate::world_sim::npcs::spawn_mech_queen(self, plr as u8),
+                    -16 => crate::world_sim::npcs::spawn_mech_queen(self, plr as u8, None),
                     // `Misc.CombatBookVolumeTwoUsed` (`MessageBuffer.cs:2928-2933`,
                     // `num212 == -17`): world chat
                     // line, flag, `TrySendData(7)` re-push.

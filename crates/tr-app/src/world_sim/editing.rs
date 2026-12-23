@@ -20481,6 +20481,22 @@ fn resolve_melee_strike(
                 let landed = crate::npc::Npc::strike_melee_with_hit_direction(
                     &mut app.npcs, idx, dmg, kb, crit, Some(me), expert, strike_dir, rng,
                 );
+                // `NPC.cs:82356` — `NPCDamageTracker.AddDamage(this, owner, num)`
+                // (audit 4 c25349): the landed melee strike, capped at the
+                // pre-hit life (`Math.Min(num, npc.life)` runs before the
+                // `life -= num` write).
+                if landed && !app.npcs[idx].immortal {
+                    let owner_name =
+                        crate::npc_damage_tracker::player_name_for(app, me as i32);
+                    app.npc_damage_trackers.add_damage(
+                        &app.npcs,
+                        idx,
+                        me as i32,
+                        dealt,
+                        pre_hit_hp,
+                        Some(&owner_name),
+                    );
+                }
                 // S1-P-i05: `ProcessHitAgainstNPC`'s tail
                 // (`Player.cs:44866`/`:44871`) — the landed hit re-arms the
                 // per-NPC melee lock to the CURRENT `itemAnimation` ticks
@@ -35597,7 +35613,11 @@ pub(crate) fn use_boss_summon_item(app: &mut App) -> bool {
         if live || !app.world.seeds.mechdusa() {
             return false;
         }
-        crate::world_sim::npcs::spawn_mech_queen(app, 0);
+        crate::world_sim::npcs::spawn_mech_queen(
+            app,
+            0,
+            Some(crate::app::RngKey::UpdatePlayers),
+        );
         // `NPC.GetDestroyerSegmentsCount` (`NPC.cs:51551-51558`): 100 on
         // `Main.getGoodWorld`, else 80. The shared spawner stamps the
         // plain 80 on its Destroyer head (`npcs.rs:1287`), so write the

@@ -3202,6 +3202,13 @@ impl App {
                                         .push((server.slot_name(slot), pve, pvp));
                                 }
                             }
+                            // Audit 4 c25349 — the `/bossdamage` report
+                            // (`BossDamageCommand.cs:11-25`) reads
+                            // `NPCDamageTracker.RecentAttempts()`.
+                            let reports = self
+                                .npc_damage_trackers
+                                .recent_reports(&self.player_name);
+                            self.chat.boss_damage_reports = reports;
                             // The chat commands draw the bare `Main.rand`
                             // stand-in (the C# chat path runs outside every
                             // swap); they also read the player state

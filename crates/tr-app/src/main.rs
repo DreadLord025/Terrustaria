@@ -401,6 +401,12 @@ mod npc_ai_style23;
 mod npc_ai_style25;
 mod npc_ai_style26;
 mod npc_buffs;
+// Audit 4 c25349/c25350 — NPCDamageTracker / InvasionDamageTracker /
+// BossDamageTracker (GameContent/NPCDamageTracker.cs): the invasion/moon
+// trackers started by StartInvasion/startPumpkinMoon/startSnowMoon, the
+// per-tick Update, BossKilled and the StrikeNPC AddDamage hooks feeding
+// `/bossdamage`.
+mod npc_damage_tracker;
 // W4-g78 DOC-SWEEP lane 4: NPC.GetNPCColorTintedByBuffs (NPC.cs:92282-92401)
 // + buffColor (:92244-92251) - the debuff tint chain whose last arm is the
 // Hunter-potion floor. Wired at the render/entities.rs draw_npcs colour site;

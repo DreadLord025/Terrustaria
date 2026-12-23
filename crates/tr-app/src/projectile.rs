@@ -33881,6 +33881,12 @@ pub struct ProjectilePool {
     /// `UpdateProjectiles` stream BEFORE the hit-sound drain — the C#'s
     /// mid-strike draw order under the S1-E-21c batch convention.
     pending_npc_damage_texts: Vec<(crate::combat_text::Rect, i32, bool, bool)>,
+    /// Audit 4 c25349 — `NPCDamageTracker.AddDamage` intents (`NPC.cs:82356`,
+    /// `StrikeNPC_Inner` on a landed projectile hit): `(victim index, owner,
+    /// dealt)` — owner 255 is the world credit. The world sim drains the list
+    /// after the pool tick (`UpdateProjectiles`), before the NPC pass
+    /// compacts the roster, and feeds the `NPCDamageTracker` set.
+    pending_npc_damage_events: Vec<(usize, i32, i32)>,
     /// `WhipTagEffect_ElectricEel.CreateLightningBlast`'s bolts
     /// (`WhipTagEffect_ElectricEel.cs:47`: `owner.TryHittingNPC(nPC, 20, 0f,
     /// null, 5478, 0, 0)`): `(npc slot, damage, owner)` queued by the proc arm
@@ -34795,6 +34801,7 @@ impl ProjectilePool {
             pending_proj_sounds_prepitched: Vec::new(),
             pending_striking_sounds: Vec::new(),
             pending_npc_damage_texts: Vec::new(),
+            pending_npc_damage_events: Vec::new(),
             pending_chain_hits: Vec::new(),
             pending_probe_rolls: Vec::new(),
             pending_wall_break_sounds: Vec::new(),
@@ -48338,6 +48345,7 @@ fn colliding_special_arm(
                     &mut scratch
                 }
             };
+            let life_before = npcs[idx].hp;
             let landed = Npc::strike_projectile_with_hit_direction(
                 npcs,
                 idx,
@@ -48349,6 +48357,18 @@ fn colliding_special_arm(
                 hit_dir,
                 ur,
             );
+            // `NPC.cs:82356` — `NPCDamageTracker.AddDamage(this, owner, num)`
+            // (audit 4 c25349): inside the `!immortal && Main.netMode != 1`
+            // block, `Math.Min(num, npc.life)` with the pre-hit life.
+            if landed && !npcs[idx].immortal && !(dmg >= 9999 && !owned_by_someone) {
+                let owner = if owned_by_someone {
+                    owner_idx as i32
+                } else {
+                    255
+                };
+                self.pending_npc_damage_events
+                    .push((idx, owner, dealt_dmg.min(life_before)));
+            }
             // `NPC.cs:81368-81386` — the immortal life gate now lives in
             // `Npc::strike_projectile`; the text/knockback/justHit writes
             // still land on an immortal target.
@@ -50519,6 +50539,7 @@ fn colliding_special_arm(
                     &mut scratch
                 }
             };
+            let life_before = npcs[idx].hp;
             let landed = Npc::strike_projectile(
                 npcs,
                 idx,
@@ -50530,6 +50551,17 @@ fn colliding_special_arm(
                 expert,
                 ur,
             );
+            // `NPC.cs:82356` — `NPCDamageTracker.AddDamage(this, owner, num)`
+            // (audit 4 c25349): landed hit, pre-hit life cap.
+            if landed && !npcs[idx].immortal && !(dmg >= 9999 && !owned_by_someone) {
+                let owner = if owned_by_someone {
+                    owner as i32
+                } else {
+                    255
+                };
+                self.pending_npc_damage_events
+                    .push((idx, owner, dealt_dmg.min(life_before)));
+            }
             // `NPC.cs:82220`/`:82233` - the combat-text intent (`StrikeNPC_Inner`):
             // `!flag && lifeMax > 1` with `flag = Damage >= 9999 && owner == 255`;
             // `owner` is C#'s `ownedBySomeone ? owner : 255`, so a non-owned
@@ -54481,6 +54513,14 @@ fn colliding_special_arm(
         &mut self,
     ) -> Vec<(crate::combat_text::Rect, i32, bool, bool)> {
         std::mem::take(&mut self.pending_npc_damage_texts)
+    }
+
+    /// Audit 4 c25349 — the landed projectile strikes'
+    /// `NPCDamageTracker.AddDamage(this, owner, num)` intents (`NPC.cs:82356`):
+    /// `(victim index, owner, dealt)`. The world sim feeds them to
+    /// `App::npc_damage_trackers` after the pool tick.
+    pub fn drain_npc_damage_events(&mut self) -> Vec<(usize, i32, i32)> {
+        std::mem::take(&mut self.pending_npc_damage_events)
     }
 
     /// W4-e4 — the `ParticleOrchestrator.RequestParticleSpawn` intents the

@@ -2162,6 +2162,12 @@ pub(crate) struct App {
     pub(crate) invasion_progress_display_left: i32,
     pub(crate) invasion_progress_alpha: f32,
     pub(crate) invasion_progress_near: bool,
+    /// `NPCDamageTracker._activeTrackers` + `_recentFinishedTrackers`
+    /// (`GameContent/NPCDamageTracker.cs`): the invasion / moon / boss
+    /// damage trackers (audit 4 c25349/c25350). Started by
+    /// `StartInvasion` (`Main.cs:66303`) and the moon starters
+    /// (`:11297`/`:11316`), ticked once per NPC pass (`:18196`).
+    pub(crate) npc_damage_trackers: crate::npc_damage_tracker::NpcDamageTrackerSet,
     /// `Main.musicPitch` (`Main.cs:778`, static init 0f; no reset in 1.4.6.2):
     /// the music-box / instrument pitch the `58 InstrumentSound` client arm
     /// stores (`MessageBuffer.cs:2748`) and the case-2 music styles read back
@@ -9162,6 +9168,7 @@ impl App {
             invasion_progress_display_left: 0,
             invasion_progress_alpha: 0.0,
             invasion_progress_near: false,
+            npc_damage_trackers: crate::npc_damage_tracker::NpcDamageTrackerSet::default(),
             music_pitch: 0.0,
             world_evil_good: 0,
             world_evil_evil: 0,

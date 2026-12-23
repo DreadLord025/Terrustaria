@@ -1220,6 +1220,10 @@ pub(crate) fn start_invasion_in(
     app.invasion_progress_icon = invasion_type + 3;
     app.invasion_progress_wave = 0;
     app.invasion_progress_max = app.world.invasion_size_start;
+    // `Main.cs:66303` — `NPCDamageTracker.Start(new InvasionDamageTracker(invasionType))`
+    // at the end of `StartInvasion` (audit 4 c25349/c25350), after the
+    // `Next(2)` side roll.
+    app.npc_damage_trackers.start_invasion(invasion_type);
     true
 }
 
@@ -1243,8 +1247,13 @@ const MP_ALLOWED_ENEMIES: [i32; 17] = [
 /// (`:81643-81664`) are applied by the shared tail; the 398 arm stays
 /// unported; the `Announcement.HasAwoken` broadcast is the real switch
 /// (`spawner::boss_awoken_text`).
-pub(crate) fn spawn_on_player(app: &mut App, plr: u8, npc_type: i32) {
-    spawn_on_player_with_announcement(app, plr, npc_type, true);
+pub(crate) fn spawn_on_player(
+    app: &mut App,
+    plr: u8,
+    npc_type: i32,
+    key: Option<crate::app::RngKey>,
+) {
+    spawn_on_player_with_announcement(app, plr, npc_type, true, key);
 }
 
 /// [`spawn_on_player`] with the `SpawnBoss` announcement switch. The
@@ -1255,6 +1264,7 @@ fn spawn_on_player_with_announcement(
     plr: u8,
     npc_type: i32,
     announce: bool,
+    key: Option<crate::app::RngKey>,
 ) {
     if !MP_ALLOWED_ENEMIES.contains(&npc_type) {
         return;
@@ -1383,7 +1393,10 @@ fn spawn_on_player_with_announcement(
             px - crate::player::WIDTH * 0.5,
             py - crate::player::HEIGHT * 0.5,
         );
-        let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
+        let rng = match key {
+            Some(k) => app.rngs.stream(k),
+            None => app.rngs.global(),
+        };
         if kind == NpcKind::KingSlime {
             // Type 50's own arm (`:81566` `Main.tile[num16, num16]` wall quirk
             // + `:81581-81591` headroom `CanHit` pair) lives in the dedicated
@@ -1705,7 +1718,11 @@ pub(crate) fn red_hat_skeletron(app: &mut App) {
 /// The Prime carries `ai[3] = <its slot>` (`NPC.cs:80669-80672`); the probes
 /// carry `ai[2] = <destroyer slot>` and `ai[3] = -1/1`. The Mechdusa line is
 /// `Lang.misc[107]` instead of `HasAwoken` (`:80692-80696`).
-pub(crate) fn spawn_mech_queen(app: &mut App, on_which_player: u8) {
+pub(crate) fn spawn_mech_queen(
+    app: &mut App,
+    on_which_player: u8,
+    key: Option<crate::app::RngKey>,
+) {
     // `:19788-19791` — the Mechdusa seed gate.
     if !app.world.seeds.mechdusa() {
         return;
@@ -1723,7 +1740,7 @@ pub(crate) fn spawn_mech_queen(app: &mut App, on_which_player: u8) {
     }) {
         return;
     }
-    spawn_on_player_with_announcement(app, on_which_player, 127, false);
+    spawn_on_player_with_announcement(app, on_which_player, 127, false, key);
     let Some(prime_idx) = app
         .npcs
         .iter()
@@ -11435,6 +11452,15 @@ fn drain_door_bash_at(
 }
 
 pub(crate) fn update_npcs(app: &mut App, dt: f32) {
+    // `Main.cs:18196` — `NPCDamageTracker.Update()` (audit 4 c25349): tick
+    // the live/recent trackers and retire the ones whose event ended
+    // (invasion type cleared, moon over, boss family gone).
+    app.npc_damage_trackers.update(
+        &app.npcs,
+        app.world.invasion_type,
+        app.world.pumpkin_moon,
+        app.world.snow_moon,
+    );
     // F-08: `Main.UpdateWorld_SpawnNPCs` (`Main.cs:18041`) runs
     // BEFORE `UpdateWorld_NPCs` (`:18049`). The ambient spawn now opens
     // the NPC phase so a new enemy acts on its spawn tick (the C# order).
@@ -18303,7 +18329,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 // `closestPlayer = Main.player[Player.FindClosest(position,
                 // width, height)]` computed at the `NPCLoot` head (`:79790`).
                 let closest = closest_player_slot(app, npc);
-                spawn_on_player(app, closest, 50);
+                spawn_on_player(app, closest, 50, Some(RngKey::UpdateNpcs));
                 // `SpawnOnPlayer` -> `SpawnBoss` -> `NewNPC`: one getGoodWorld
                 // `Next(3)` after the Next(200) roll (`NPC.cs:80158-80161`).
                 ftw_new_npc_draws(app, 1);
@@ -19121,7 +19147,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                     // `netUpdate`, `Announcement.HasAwoken`) and the EoW's
                     // segment budget (Audit 4 c25858/c25861/c25862).
                     let before = app.npcs.len();
-                    spawn_on_player(app, plr, if crimson_half { 266 } else { 13 });
+                    spawn_on_player(app, plr, if crimson_half { 266 } else { 13 }, Some(RngKey::UpdateNpcs));
                     if app.npcs.len() > before {
                         // `NPC.NewNPC`'s getGoodWorld variant roll
                         // (`NPC.cs:81731-81741`).
@@ -23661,8 +23687,12 @@ fn spawn_boss_potions_tail(app: &mut App, npc: &Npc) {
     // announcement in the BossOrEvent color. The Twins share the
     // plural "TheTwins" name, the Moon Lord core the "MoonLord" name,
     // every other boss its own `GetTypeNetName` (`NPCName.<const>`).
+    // `NPC.cs:79977` — `NPCDamageTracker.BossKilled(this)` (audit 4 c25349).
+    if let Some(idx) = app.npcs.iter().position(|n| n.uid == npc.uid) {
+        app.npc_damage_trackers.boss_killed(&app.npcs, idx);
+    }
     // `NPCDamageTracker.BossKilled` (`:79977`) is the damage-summary
-    // tracker — unported (the combat-text lane), no RNG.
+    // tracker — now ported (`npc_damage_tracker.rs`), no RNG.
     let name = match net_id {
         125 | 126 => crate::lang::text("Enemies.TheTwins"),
         398 => crate::lang::text("Enemies.MoonLord"),
@@ -48093,7 +48123,7 @@ mod fix15_boss_regression {
         let mut app = flat_app();
         app.world.seeds |= tr_core::seeds::SeedFlags::REMIX
             | tr_core::seeds::SeedFlags::FOR_THE_WORTHY;
-        spawn_mech_queen(&mut app, 0);
+        spawn_mech_queen(&mut app, 0, None);
         let prime_idx = app
             .npcs
             .iter()
@@ -49062,7 +49092,7 @@ mod f197_audit3_tests {
         }
         w.compute_column_surface();
         let mut app = app_with_player(w, 40.0 * TILE_PX, 95.0 * TILE_PX);
-        spawn_on_player(&mut app, 0, 245);
+        spawn_on_player(&mut app, 0, 245, None);
         let golem = app
             .npcs
             .iter()
@@ -49087,7 +49117,7 @@ mod f197_audit3_tests {
             0.0,
             false,
         );
-        spawn_on_player(&mut app2, 0, 370);
+        spawn_on_player(&mut app2, 0, 370, None);
         let duke = app2
             .npcs
             .iter()
@@ -49107,7 +49137,7 @@ mod f197_audit3_tests {
         let mut app = app_with_player(world, 100.0 * TILE_PX, 60.0 * TILE_PX);
         app.world.seeds |= tr_core::seeds::SeedFlags::REMIX
             | tr_core::seeds::SeedFlags::FOR_THE_WORTHY;
-        spawn_mech_queen(&mut app, 0);
+        spawn_mech_queen(&mut app, 0, None);
         // `NPC.cs:19850-19856`: `SpawnOnPlayer(127)` then `NewNPC` 125 x1,
         // 126 x1, 134 x1 and 139 x2 (two Probes, ai[3] -1 / +1, ai[2] = the
         // Destroyer slot).
@@ -50331,7 +50361,7 @@ mod f094_audit3_tests {
             },
         );
         app.npc_timer = 0.0;
-        let before = *app.rngs.stream(RngKey::SpawnNpc);
+        let before = app.rngs.stream(RngKey::SpawnNpc).clone();
         spawn_npcs(&mut app);
         assert_ne!(
             *app.rngs.stream(RngKey::SpawnNpc),
