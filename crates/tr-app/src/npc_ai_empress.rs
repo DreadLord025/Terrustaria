@@ -774,18 +774,18 @@ pub fn empress_ai_step(
             if !bail {
                 let speed = v_len((s.vx, s.vy));
                 if speed > 16.0 && s.ai1 > 10.0 {
-                    s.vx /= 2.0; // :46102-46105
+                    s.vx /= 2.0; // :46665-46668
                     s.vy /= 2.0;
                 }
-                s.vx *= 0.92; // :46106
+                s.vx *= 0.92; // :46669
                 s.vy *= 0.92;
                 s.ai1 += 1.0;
                 if s.ai1 >= num33 {
-                    // `:46112-46262` — the pattern table.
+                    // `:46675-46825` — the pattern table.
                     let num34 = s.ai2 as i32;
                     let mut num35 = 2;
                     if !flag {
-                        // `:46115-46171` — the classic 10-slot cycle.
+                        // `:46678-46734` — the classic 10-slot cycle.
                         num35 = match num34 % 10 {
                             0 => 2,
                             1 => 8,
@@ -799,10 +799,10 @@ pub fn empress_ai_step(
                             _ => 5, // 9
                         };
                         if (s.life as f32) / (s.life_max as f32) <= 0.5 {
-                            num35 = 10; // :46167-46170
+                            num35 = 10; // :46730-46733
                         }
                     } else if flag2 {
-                        // `:46172-46232` — the expert 10-slot cycle
+                        // `:46735-46795` — the expert 10-slot cycle
                         // (num50 = 3 inserted between slots 2 and 4).
                         num35 = match num34 % 10 {
                             0 => 7,
@@ -819,7 +819,7 @@ pub fn empress_ai_step(
                     } else {
                         // The phase-2 classic 9-slot cycle (num50 = -1
                         // never matches; the duplicate slot-5 test
-                        // `:46208-46215` is idempotent).
+                        // `:46775-46778` is idempotent).
                         num35 = match num34 % 9 {
                             0 => 7,
                             1 => 2,
@@ -832,8 +832,8 @@ pub fn empress_ai_step(
                             _ => 12, // 8
                         };
                     }
-                    out.requests.push(EmpressRequest::TargetClosest); // :46233
-                    // `:46236-46246` — the enraged despawn windows.
+                    out.requests.push(EmpressRequest::TargetClosest); // :46796
+                    // `:46798-46809` — the enraged despawn windows.
                     let mut flag11 = false;
                     if s.is_genuinely_enraged() {
                         if !env.day_time {
@@ -845,19 +845,19 @@ pub fn empress_ai_step(
                     }
                     if env.target_invalid || v_dist(s.center(), raw_target_center) > num4 || flag11
                     {
-                        num35 = 13; // :46247-46250
+                        num35 = 13; // :46810-46813
                     }
                     if num35 == 8 && env.target_cx > s.center().0 {
-                        num35 = 9; // :46251-46254 — dash from the left
+                        num35 = 9; // :46814-46817 — dash from the left
                     }
                     if flag2 && num35 != 5 && num35 != 12 {
-                        // `:46255-46258` — the expert side-step: the
+                        // `:46818-46821` — the expert side-step: the
                         // away-direction rotated ±π/2 by the target's
                         // side, 20 speed. `DirectionFrom` reads the RAW
-                        // target centre (`:46257`).
+                        // target centre (`:46820`).
                         let away =
                             safe_normalize(v_sub(s.center(), raw_target_center), (0.0, 0.0));
-                        // `:46257` — the angle is FLOAT arithmetic
+                        // `:46820` — the angle is FLOAT arithmetic
                         // (`(float)Math.PI / 2f * (float)ToDirectionInt`)
                         // widened to double for RotatedBy.
                         let side = to_direction_int(env.target_cx > s.center().0) as f32;
@@ -874,7 +874,7 @@ pub fn empress_ai_step(
         }
         2 => {
             // `:46828-46883` — the prismatic bolts.
-            // :46267-46270 — SoundID.Item164 at tick 0 (skipped).
+            // :46830-46833 — SoundID.Item164 at tick 0 (skipped).
             let num88 = 90.0 - num17 as f32;
             let muzzle = (-55.0f32, -30.0f32); // vector36
             let aim = v_add(target_center, anchor_left);
@@ -935,7 +935,7 @@ pub fn empress_ai_step(
         }
         3 => {
             // `:46884-46905` — the death-aurora state. The `% 180`
-            // volley at tick 0 (`:46330-46334`) reads the RAW target
+            // volley at tick 0 (`:46893-46897`) reads the RAW target
             // centre (no invalid fallback) and has NO netMode gate.
             s.ai1 += 1.0; // the increment comes FIRST here
             let aim = v_add(target_center, anchor_right);
@@ -964,9 +964,9 @@ pub fn empress_ai_step(
         4 => {
             // `:46906-47014` — the ethereal lances.
             let num79 = 20 - num17;
-            // :46347-46350 — SoundID.Item162 at tick 0 (skipped).
+            // :46910-46913 — SoundID.Item162 at tick 0 (skipped).
             if s.ai1 >= 6.0 && s.ai1 < 54.0 {
-                // `:46351-46355` — the two wing effects, 2 then 4.
+                // `:46914-46918` — the two wing effects, 2 then 4.
                 let p = get_lerp_value(0.0, 100.0, s.ai1, true);
                 do_magic_effect_draws(rng, 2, p);
                 do_magic_effect_draws(rng, 4, p);
@@ -978,33 +978,33 @@ pub fn empress_ai_step(
             }
             let num80: i32 = if flag2 { 5 } else { 4 };
             if (s.ai1 as i32) % 4 == 0 && s.ai1 < 100.0 {
-                // `:46367-46442` — one lance per 4 ticks (num81 = 1).
+                // `:46930-47006` — one lance per 4 ticks (num83 = 1).
                 let num83 = (s.ai1 as i32) / 4;
-                // `:46374` — the ring angle in FLOAT arithmetic.
+                // `:46937` — the ring angle in FLOAT arithmetic.
                 let angle = PI / (num80 * 2) as f32 + num83 as f32 * (PI / num80 as f32) + 0.0;
                 let mut ring_dir = rotated_by((1.0, 0.0), angle as f64);
                 if !flag2 {
-                    // `:46375-46378` — the classic outward push.
+                    // `:46938-46941` — the classic outward push.
                     ring_dir.0 += if ring_dir.0 > 0.0 { 0.5 } else { -0.5 };
                 }
-                ring_dir = normalize(ring_dir); // :46379
+                ring_dir = normalize(ring_dir); // :46942
                 let num84 = if flag2 { 450.0f32 } else { 300.0f32 };
-                // `:46385` — the RAW target centre (no invalid fallback).
+                // `:46948` — the RAW target centre (no invalid fallback).
                 let mut center3 = raw_target_center;
                 if v_dist(s.center(), center3) <= 2400.0 {
-                    // `:46390-46393` — flip against the player's motion.
+                    // `:46953-46956` — flip against the player's motion.
                     if v_dot(safe_normalize(target_vel, (0.0, 1.0)), ring_dir) > 0.0 {
                         ring_dir = v_scale(ring_dir, -1.0);
                     }
                     let num85 = 90.0f32;
-                    let lead = v_add(center3, v_scale(target_vel, num85)); // vector31
-                    // vector32 = center + dir*num84 - vel*30 (`:46396`).
+                    let lead = v_add(center3, v_scale(target_vel, num85)); // vector30
+                    // vector31 = center4 + vector29*num86 - vel*30 (`:46959`).
                     let mut spawn = v_sub(
                         v_add(center3, v_scale(ring_dir, num84)),
                         v_scale(target_vel, 30.0),
                     );
                     if v_dist(spawn, center3) < num84 {
-                        // `:46397-46405` — snap back onto the ring.
+                        // `:46960-46968` — snap back onto the ring.
                         let mut back = v_sub(center3, spawn);
                         if back == (0.0, 0.0) {
                             back = ring_dir;
@@ -1022,9 +1022,9 @@ pub fn empress_ai_step(
                         ai0: to_rotation(v3),
                         ai1: s.ai1 / 100.0,
                     });
-                    // `:46415-46440` — the extra-target lances. NOTE:
+                    // `:46978-47004` — the extra-target lances. NOTE:
                     // the flipped `ring_dir` CARRIES between players
-                    // (each flip mutates the shared local, `:46424`).
+                    // (each flip mutates the shared local, `:46987-46989`).
                     let num86 = (s.ai1 / 4.0) as i32;
                     for p in players {
                         if !boss_can_shoot_extra_at(s, p, num86 % 3, 3, 2400.0) {
@@ -1069,7 +1069,7 @@ pub fn empress_ai_step(
         }
         5 => {
             // `:47016-47056` — the lasting rainbows.
-            // :46454-46457 — SoundID.Item163 at tick 0 (skipped).
+            // :47018-47021 — SoundID.Item163 at tick 0 (skipped).
             let num61 = 30.0 - num17 as f32;
             let wing = (55.0f32, -30.0f32); // vector19
             let muzzle = v_add(s.center(), wing); // vector20, BEFORE the fly
@@ -1082,7 +1082,7 @@ pub fn empress_ai_step(
                 simple_fly_movement(&mut s.vx, &mut s.vy, desired.0, desired.1, num);
             }
             if (s.ai1 as i32) % 42 == 0 && s.ai1 < 42.0 {
-                // `:46471-46483` — tick 0 only: the 13-bolt ring.
+                // `:47036-47047` — tick 0 only: the 13-bolt ring.
                 // `:47037` — num62 is FLOAT: `(float)Math.PI * 2f *
                 // NextFloat()`.
                 let num62 = PI * 2.0 * rng.next_float();
@@ -1092,7 +1092,7 @@ pub fn empress_ai_step(
                 let mut num63 = 0.0f32;
                 while num63 < 1.0 {
                     let num64 = num63;
-                    // `:46477` — FLOAT angle arithmetic.
+                    // `:47041` — FLOAT angle arithmetic.
                     let angle = PI / 2.0 + PI * 2.0 * num64 + num62;
                     let dir = rotated_by((0.0, 1.0), angle as f64); // vector22
                     let pos = v_add(
@@ -1126,7 +1126,7 @@ pub fn empress_ai_step(
             let muzzle = v_add(s.center(), (0.0, -100.0)); // vector9
             let aim = v_add(target_center, anchor_high);
             if v_dist(s.center(), aim) > num3 {
-                // `:46502` — the 0.3-speed / 0.7-accel variant. The C#
+                // `:47067` — the 0.3-speed / 0.7-accel variant. The C#
                 // multiplies LEFT-associated (`(vec * num2) * 0.3f`), which
                 // rounds differently from folding `num2 * 0.3` first.
                 let desired = v_scale(
@@ -1136,15 +1136,15 @@ pub fn empress_ai_step(
                 simple_fly_movement(&mut s.vx, &mut s.vy, desired.0, desired.1, num * 0.7);
             }
             if (s.ai1 as i32) % 60 == 0 && s.ai1 < 180.0 {
-                // `:46504-46522` — volleys at ticks 0/60/120.
+                // `:47069-47087` — volleys at ticks 0/60/120.
                 let num26 = (s.ai1 as i32) / 60;
-                // `:46507` — ToInt (0/1), NOT ToDirectionInt.
+                // `:47072` — ToInt (0/1), NOT ToDirectionInt.
                 let num27 = if env.target_cx > s.center().0 { 1 } else { 0 };
                 let num28 = if flag2 { 8.0f32 } else { 6.0f32 };
                 let num29 = 1.0 / num28;
                 let mut num30 = 0.0f32;
                 while num30 < 1.0 {
-                    // `:46516` — FLOAT angle arithmetic, the % 1 wrap.
+                    // `:47081` — FLOAT angle arithmetic, the % 1 wrap.
                     let ai = PI
                         * 2.0
                         * ((num30 + num29 * 0.5 + num26 as f32 * num29 * 0.5) % 1.0
@@ -1182,7 +1182,7 @@ pub fn empress_ai_step(
             num68 -= num17 as f32;
             let aim = v_add(target_center, anchor_up);
             if v_dist(s.center(), aim) > num3 {
-                // `:46548` — also LEFT-associated (`(vec * num2) * 0.4f`).
+                // `:47114` — also LEFT-associated (`(vec * num2) * 0.4f`).
                 let desired = v_scale(
                     v_scale(safe_normalize(v_sub(aim, s.center()), (0.0, 0.0)), num2),
                     0.4,
@@ -1190,7 +1190,7 @@ pub fn empress_ai_step(
                 simple_fly_movement(&mut s.vx, &mut s.vy, desired.0, desired.1, num);
             }
             if (s.ai1 as i32) as f32 % num69 == 0.0 && s.ai1 < num70 {
-                // `:46550-46622` — SoundID.Item162 (skipped), then the
+                // `:47116-47188` — SoundID.Item162 (skipped), then the
                 // DISCARDED NextFloat — it STILL advances the stream.
                 rng.next_float(); // :47119
                 let num71 = (s.ai1 as i32) / (num69 as i32);
@@ -1203,29 +1203,29 @@ pub fn empress_ai_step(
                     let num76 = 1.4f32;
                     let mut num77 = 1.0f32;
                     if flag2 {
-                        num72 += 5.0; // :46568
-                        num73 += 50.0; // :46569
-                        num77 *= 1.0; // :46570 (no-op in the C#)
-                        num74 *= 0.5; // :46571 — 975 expert
+                        num72 += 5.0; // :47134
+                        num73 += 50.0; // :47135
+                        num77 *= 1.0; // :47136 (no-op in the C#)
+                        num74 *= 0.5; // :47137 — 975 expert
                     }
                     let span; // vector26
                     let dir; // vector27
                     match num71 {
                         0 => {
-                            // `:46575-46579`
+                            // `:47141-47145`
                             center2 = v_add(center2, v_scale(((0.0 - num74) / 2.0, 0.0), num77));
                             span = (0.0, num74);
                             dir = (1.0, 0.0);
                         }
                         1 => {
-                            // `:46580-46584`
+                            // `:47146-47150`
                             center2 =
                                 v_add(center2, v_scale((num74 / 2.0, num73 / 2.0), num77));
                             span = (0.0, num74);
                             dir = (-1.0, 0.0);
                         }
                         2 => {
-                            // `:46585-46589`
+                            // `:47151-47155`
                             center2 = v_add(
                                 center2,
                                 v_scale((0.0 - num74, 0.0 - num74), num75 * num77),
@@ -1234,7 +1234,7 @@ pub fn empress_ai_step(
                             dir = (1.0, 1.0);
                         }
                         3 => {
-                            // `:46590-46594`
+                            // `:47156-47160`
                             center2 = v_add(
                                 center2,
                                 v_scale(
@@ -1246,7 +1246,7 @@ pub fn empress_ai_step(
                             dir = (-1.0, 1.0);
                         }
                         4 => {
-                            // `:46595-46599`
+                            // `:47161-47165`
                             center2 = v_add(
                                 center2,
                                 v_scale((0.0 - num74, num74), num75 * num77),
@@ -1255,7 +1255,7 @@ pub fn empress_ai_step(
                             dir = normalize(v_sub((env.target_cx, env.target_cy), center2));
                         }
                         _ => {
-                            // `:46600-46604` (case 5)
+                            // `:47166-47170` (case 5)
                             center2 = v_add(
                                 center2,
                                 v_scale(
@@ -1267,7 +1267,7 @@ pub fn empress_ai_step(
                             dir = normalize(v_sub((env.target_cx, env.target_cy), center2));
                         }
                     }
-                    // `:46606-46620` — INCLUSIVE `<= 1f`: classic runs
+                    // `:47172-47187` — INCLUSIVE `<= 1f`: classic runs
                     // 14 lances (the 13th add of 1f/13f hits exactly
                     // 1.0), expert 18 (1f/18f never lands on 1.0).
                     let step = 1.0f32 / num72;
@@ -1276,9 +1276,9 @@ pub fn empress_ai_step(
                         let origin = v_add(center2, v_scale(span, num78 - 0.5));
                         let mut v2 = dir;
                         if flag2 {
-                            // `:46610-46614` — the expert lead-aim. The
+                            // `:47176-47181` — the expert lead-aim. The
                             // lead is LEFT-associated f32: `(Velocity *
-                            // 20f) * num78` (`:46612`). `origin.DirectionTo`
+                            // 20f) * num78` (`:47178`). `origin.DirectionTo`
                             // is `Vector2.Normalize`, which is UNGUARDED
                             // (zero → NaN), so an exact overlap makes the
                             // lerp NaN and the closing
@@ -1314,19 +1314,19 @@ pub fn empress_ai_step(
         8 | 9 => {
             // `:47199-47242` — the side dash.
             let num31 = 20 - num17;
-            // `:46638` — invulnerable ONLY in 6..=40.
+            // `:47205` — invulnerable ONLY in 6..=40.
             flag6 = !(s.ai1 >= 6.0) || !(s.ai1 <= 40.0);
             let num32 = if s.ai0 != 8.0 { 1 } else { -1 };
-            // `:46640` — effect 5 runs EVERY tick (progress 0 → no dust).
+            // `:47207` — effect 5 runs EVERY tick (progress 0 → no dust).
             do_magic_effect_draws(rng, 5, get_lerp_value(40.0, 90.0, s.ai1, true));
             if s.ai1 <= 40.0 {
-                // :46643-46646 — SoundID.Item160 at tick 20 (skipped).
+                // :47210-47213 — SoundID.Item160 at tick 20 (skipped).
                 let aim = v_add(target_center, (num32 as f32 * -550.0, 0.0));
                 let desired =
                     v_scale(safe_normalize(v_sub(aim, s.center()), (0.0, 0.0)), num2);
                 simple_fly_movement(&mut s.vx, &mut s.vy, desired.0, desired.1, num * 2.0);
                 if s.ai1 == 40.0 {
-                    s.vx *= 0.3; // :46649-46652
+                    s.vx *= 0.3; // :47217-47220
                     s.vy *= 0.3;
                 }
             } else if s.ai1 <= 90.0 {
@@ -1353,12 +1353,12 @@ pub fn empress_ai_step(
         10 => {
             // `:47244-47275` — the phase transform.
             let num92 = 20 - num17;
-            // :46679-46682 — SoundID.Item161 at tick 0 (skipped).
+            // :47247-47250 — SoundID.Item161 at tick 0 (skipped).
             flag6 = !(s.ai1 >= 30.0) || !(s.ai1 <= 170.0);
             s.vx *= 0.95;
             s.vy *= 0.95;
             if s.ai1 == 90.0 {
-                // `:46685-46697` — the latch flip + the teleport.
+                // `:47253-47265` — the latch flip + the teleport.
                 if s.ai3 == 0.0 {
                     s.ai3 = 1.0;
                 }
@@ -1377,13 +1377,13 @@ pub fn empress_ai_step(
             if s.ai1 >= 180.0 + num92 as f32 {
                 s.ai0 = 1.0;
                 s.ai1 = 0.0;
-                s.ai2 = 0.0; // :46703 — the pattern counter reset
+                s.ai2 = 0.0; // :47271 — the pattern counter reset
                 out.net_update = true;
             }
         }
         11 => {
             // `:47276-47365` — the expert-phase-2 spiral bolts.
-            // :46710-46713 — SoundID.Item162 at tick 0 (skipped).
+            // :47278-47281 — SoundID.Item162 at tick 0 (skipped).
             let num57 = 20 - num17;
             if s.ai1 >= 6.0 && s.ai1 < 54.0 {
                 let p = get_lerp_value(0.0, 100.0, s.ai1, true);
@@ -1396,7 +1396,7 @@ pub fn empress_ai_step(
                 simple_fly_movement(&mut s.vx, &mut s.vy, desired.0, desired.1, num);
             }
             if (s.ai1 as i32) % 3 == 0 && s.ai1 < 100.0 {
-                // `:46727-46784` — the lance behind the player.
+                // `:47295-47357` — the lance behind the player.
                 let mut back = safe_normalize(v_scale(target_vel, -1.0), (0.0, -1.0));
                 let num59 = 100.0f32;
                 let mut center = (env.target_cx, env.target_cy);
@@ -1462,7 +1462,7 @@ pub fn empress_ai_step(
             let num21 = 90.0 - num17 as f32;
             let wing = (-55.0f32, -30.0f32); // vector6
             if s.ai1 == 0.0 {
-                // :46798-46802 — SoundID.Item165 (skipped), the rise.
+                // :47371-47375 — SoundID.Item165 (skipped), the rise.
                 s.vx = 0.0;
                 s.vy = -12.0;
             }
@@ -1474,12 +1474,12 @@ pub fn empress_ai_step(
             }
             let num22 = if flag2 { 4 } else { 6 };
             let num23 = (s.ai1 - 10.0) / 50.0;
-            // `:46815` — bitwise & in C#: both sides always evaluated,
+            // `:47388` — bitwise & in C#: both sides always evaluated,
             // no side effects, so && is exact.
             if (s.ai1 as i32) % num22 == 0 && flag10 {
-                // `:46817` — the discarded `_ = this.ai[1] / 60f` (no
+                // `:47390` — the discarded `_ = this.ai[1] / 60f` (no
                 // RNG, no effect — noted for the audit).
-                // `:46818` — the angle rides the 50-tick ramp, FLOAT
+                // `:47391` — the angle rides the 50-tick ramp, FLOAT
                 // arithmetic widened to double.
                 let vel = rotated_by((0.0, -20.0), (PI * 2.0 * num23) as f64);
                 let c = s.center();
@@ -1493,7 +1493,7 @@ pub fn empress_ai_step(
                     ai0: s.target as f32,
                     ai1: num23,
                 });
-                // `:46825` — the C# uses `ai[1] % num22` here (always 0
+                // `:47398` — the C# uses `ai[1] % num22` here (always 0
                 // inside this branch), NOT the tick/num22 quotient.
                 let num24 = (s.ai1 % num22 as f32) as i32;
                 for p in players {
@@ -1521,15 +1521,15 @@ pub fn empress_ai_step(
         13 => {
             // `:47417-47491` — the despawn fade.
             if s.ai1 == 0.0 {
-                // :46847-46851 — SoundID.Item165 (skipped), the rise.
+                // :47420-47424 — SoundID.Item165 (skipped), the rise.
                 s.vx = 0.0;
                 s.vy = -7.0;
             }
             s.vx *= 0.95;
             s.vy *= 0.95;
-            out.requests.push(EmpressRequest::TargetClosest); // :46853
+            out.requests.push(EmpressRequest::TargetClosest); // :47426
             flag5 = false;
-            // `:46856-46876` — the fade direction.
+            // `:47429-47450` — the fade direction.
             let mut flag7 = false;
             if s.is_genuinely_enraged() {
                 if !env.day_time {
@@ -1540,10 +1540,10 @@ pub fn empress_ai_step(
                 }
             }
             if !flag7 {
-                // `:46875` — the RAW target centre (no invalid fallback).
+                // `:47448` — the RAW target centre (no invalid fallback).
                 flag7 |= env.target_invalid || v_dist(s.center(), raw_target_center) > num4;
             }
-            s.alpha = (s.alpha + to_direction_int(flag7) * 5).clamp(0, 255); // :46877
+            s.alpha = (s.alpha + to_direction_int(flag7) * 5).clamp(0, 255); // :47451
             let flag9 = s.alpha == 0 || s.alpha == 255;
             // `:47453-47471` — the 5-dust trail: colour (1), NewDust
             // (6, w/h = 200), Circular (2), velocity (1), scale (1),
@@ -1582,7 +1582,7 @@ pub fn empress_ai_step(
     } else {
         s.def_defense
     };
-    s.local_ai0 += 1.0; // `++this.localAI[0]` (`:46933`)
+    s.local_ai0 += 1.0; // `++this.localAI[0]` (`:47508`)
     if s.local_ai0 >= 44.0 {
         s.local_ai0 = 0.0;
     }
@@ -1734,7 +1734,7 @@ mod tests {
             _ => unreachable!(),
         }
         // flag2 forced true by the enrage → num17 += 5 → the state ends
-        // at 60 + (90-5) = 145 ticks (`:46018-46021`, `:46313`).
+        // at 60 + (90-5) = 145 ticks (`:46579-46582`, `:46876`).
         s.ai1 = 144.0;
         let out4 = empress_ai_step(&mut s, &env, &mut rng, &[]);
         assert_eq!(s.ai0, 1.0);
@@ -1842,7 +1842,7 @@ mod tests {
 
     #[test]
     fn the_materialize_hands_off_at_tick_180_with_the_second_latch() {
-        // `:46064-46074` — the enrage latch fires HERE too (a boss that
+        // `:46626-46636` — the enrage latch fires HERE too (a boss that
         // took damage before materializing never latched at the head).
         let mut s = state_at_center(0.0, 0.0);
         s.ai1 = 179.0;
@@ -1882,7 +1882,7 @@ mod tests {
 
     #[test]
     fn the_pattern_pick_invalid_target_bails_to_despawn() {
-        // `:46090-46098` — ai0 13, ai2++, velocity ÷4; the C# `break`
+        // `:46652-46660` — ai0 13, ai2++, velocity ÷4; the C# `break`
         // exits the switch (the port's bail flag skips the REST of
         // case 1) but the tail writes STILL run.
         let mut s = state_at_center(0.0, 0.0);
@@ -1935,7 +1935,7 @@ mod tests {
 
     #[test]
     fn the_classic_cycle_and_the_half_life_transform_force() {
-        // `:46115-46170` — the 10-slot cycle; hp ≤ 50 % forces 10.
+        // `:46675-46734` — the 10-slot cycle; hp ≤ 50 % forces 10.
         // num33 = 45 classic → the pick fires when ai1 hits 45.
         let cycle = [2, 8, 6, 8, 5, 2, 8, 4, 8, 5];
         for (slot, want) in cycle.iter().enumerate() {
@@ -1964,7 +1964,7 @@ mod tests {
 
     #[test]
     fn the_phase2_cycles_classic_nine_expert_ten() {
-        // `:46172-46232` — classic 9-slot [7,2,8,5,2,6,4,8,12];
+        // `:46735-46795` — classic 9-slot [7,2,8,5,2,6,4,8,12];
         // expert 10-slot [7,2,8,11,5,2,6,4,8,12]. num33 = 20 phase 2.
         let classic = [7, 2, 8, 5, 2, 6, 4, 8, 12];
         for (slot, want) in classic.iter().enumerate() {
@@ -1997,7 +1997,7 @@ mod tests {
 
     #[test]
     fn the_enraged_night_and_dusk_windows_force_despawn() {
-        // `:46236-46250` — genuinely enraged + night → 13; enraged +
+        // `:46798-46813` — genuinely enraged + night → 13; enraged +
         // day with time ≥ 53400 → 13; enraged mid-day keeps the cycle.
         for (day, time, want13) in [(false, 0.0, true), (true, 53400.0, true), (true, 53399.0, false)] {
             let mut s = state_at_center(0.0, 0.0);
@@ -2020,7 +2020,7 @@ mod tests {
 
     #[test]
     fn the_expert_side_step_rotates_the_away_direction() {
-        // `:46255-46258` — target right → ToDirectionInt +1 → the away
+        // `:46818-46821` — target right → ToDirectionInt +1 → the away
         // vector (-1,0) rotated +π/2 → (0,-1) × 20.
         let mut s = state_at_center(0.0, 0.0);
         s.ai0 = 1.0;
@@ -2128,7 +2128,7 @@ mod tests {
         ];
         let mut rng = UnifiedRandom::new(7);
         let out = empress_ai_step(&mut s, &env, &mut rng, &players);
-        // tick 0: num90 = 0 → index % 3 == 0 → slot 3 passes (0 is the
+        // tick 0: num92 = 0 → index % 3 == 0 → slot 3 passes (0 is the
         // owner, 6 is dead); the main bolt + 1 extra.
         let bolts = proj(&out, 873);
         assert_eq!(bolts.len(), 2);
@@ -2136,7 +2136,7 @@ mod tests {
             EmpressRequest::Projectile { ai0, .. } => assert_eq!(ai0, 3.0f32),
             _ => unreachable!(),
         }
-        // tick 3: num90 = 1 → index % 3 == 1 → slot 1 passes.
+        // tick 3: num92 = 1 → index % 3 == 1 → slot 1 passes.
         s.ai1 = 3.0;
         let out2 = empress_ai_step(&mut s, &env, &mut rng, &players);
         let bolts2 = proj(&out2, 873);

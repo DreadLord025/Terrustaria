@@ -1,9 +1,7 @@
 //! W4-d25 (aiStyle-26) — the unicorn/galloper family, `NPC.AI`'s
 //! `else if (this.aiStyle == 26) { this.AI_026_Unicorns(); }` block
 //! (`NPC.cs:25801-25804` → `AI_026_Unicorns` `:63112-63673`), ported
-//! 1:1 for the THREE new members (code-only mode: no compiler/tests
-//! were run on this branch; the witness tests below are written, not
-//! executed).
+//! 1:1 for the THREE new members.
 //!
 //! **WIRED (W4-d25 STYLE-26 wiring):** Unicorn 86 and Wolf 155 land
 //! with their `SetDefaults` rows and ride the axis' 26 arm through
@@ -13,7 +11,7 @@
 //!
 //! **NOT WIRED (audit c0793 F2):** the Tumbleweed 546 does NOT ride this
 //! module — `NpcKind::Tumbleweed` dispatches to
-//! `npc_ai_unicorn::unicorn_step` (`npc.rs`), whose copy is fed
+//! `npc_ai_unicorn::unicorn_step_with_dust` (`npc.rs:20357`), whose copy is fed
 //! by the `world_sim/npcs.rs` `tumbler_siblings` pre-pass. The 546
 //! branches here (and their witness tests) are therefore unreachable in
 //! production: they are a parity transcription of `NPC.cs`, kept only so
@@ -68,11 +66,11 @@
 //!   the latch re-zeroes vy after.
 //! * the stuck counter (`:63189-63209`): frozen-x (the C#'s
 //!   `position.X == oldPosition.X`, where `oldPosition` is latched BEFORE
-//!   the integration — `npc_ai_unicorn.rs:646-649` is the precedent) OR
+//!   the integration — `npc_ai_unicorn.rs:663` is the precedent) OR
 //!   the window OR flag2 → `ai[3]++` + flag3; else decay; the
 //!   `num * num2` wrap (300, or 120 for 546); justHit resets; netUpdate
 //!   at exactly 30.
-//!   CLOSED (audit a04-s084-1): `Npc::gallop_move_tail` (`npc.rs:7714`)
+//!   CLOSED (audit a04-s084-1): `Npc::gallop_move_tail` (`npc.rs:8920-8927`)
 //!   latches `unicorn_stuck_x` BEFORE its x move, so the conjunct is the
 //!   C# `position.X == oldPosition.X` on the live 86/155 path too; the
 //!   gate below is the verbatim C#.
@@ -337,7 +335,7 @@ pub fn ai_style26(ty: i32, npc: &mut Npc, world: &World, ctx: &Ai26Ctx) -> Ai26E
     // The `unicorn_stuck_x` conjunct is the verbatim C#
     // `position.X == oldPosition.X` (oldPosition latched pre-move):
     // `gallop_move_tail` now latches `unicorn_stuck_x` at the top
-    // (`npc.rs:7714`), the `npc_ai_unicorn.rs:646-649` precedent; audit
+    // (`npc.rs:8927`), the `npc_ai_unicorn.rs:663` precedent; audit
     // a04-s084-1 closed.
     if (npc.x == npc.unicorn_stuck_x || npc.ai[3] >= num) | flag2 {
         npc.ai[3] += 1.0;
@@ -605,7 +603,7 @@ pub fn ai_style26(ty: i32, npc: &mut Npc, world: &World, ctx: &Ai26Ctx) -> Ai26E
 
 #[cfg(test)]
 mod tests {
-    //! Witness tests — WRITTEN, NOT RUN (code-only mode). Each pins
+    //! Witness tests. Each pins
     //! one C# branch against its citation (`NPC.cs:63112-63673`).
     use super::*;
     use crate::npc::NpcKind;

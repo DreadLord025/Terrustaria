@@ -31,18 +31,20 @@ use crate::item::EMPTY_SLOT;
 /// paint > 0 OR paintCoating > 0).
 #[derive(Clone, Copy)]
 pub(super) struct PaintSource {
-    /// The slot in `App::inventory` (grid) or `App::equip.ammo` (the four
-    /// ammo rows the C# keeps in the same 58-slot array).
+    /// The slot in `App::inventory` (grid), `App::equip.coins` (rows
+    /// 50..53) or `App::equip.ammo` (the four ammo rows 54..57 the C#
+    /// keeps in the same 58-slot array).
     pub ammo_row: Option<usize>,
     pub grid_slot: Option<usize>,
+    pub coin_row: Option<usize>,
     pub paint: u8,
     pub coating: u8,
 }
 
 /// `Player.FindPaintOrCoating` (`Player.cs:42327-42344`): the ammo rows
-/// 54..57 first, then the 0..57 walk (coins 50..53 never hold paint; the
-/// grid covers 0..49). The FIRST slot with a positive stack whose item is
-/// paint or coating wins.
+/// 54..57 first, then the flat 0..57 walk — grid 0..49, coins 50..53,
+/// ammo 54..57 (that last re-scan repeats the first pass). The FIRST slot
+/// with a positive stack whose item is paint or coating wins.
 pub(super) fn find_paint_or_coating(app: &App) -> Option<PaintSource> {
     let is_paint = |kind: u16| {
         crate::registry::get(kind)
@@ -55,6 +57,7 @@ pub(super) fn find_paint_or_coating(app: &App) -> Option<PaintSource> {
                 return Some(PaintSource {
                     ammo_row: Some(k),
                     grid_slot: None,
+                    coin_row: None,
                     paint,
                     coating,
                 });
@@ -67,6 +70,20 @@ pub(super) fn find_paint_or_coating(app: &App) -> Option<PaintSource> {
                 return Some(PaintSource {
                     ammo_row: None,
                     grid_slot: Some(i),
+                    coin_row: None,
+                    paint,
+                    coating,
+                });
+            }
+        }
+    }
+    for (k, slot) in app.equip.coins.iter().enumerate() {
+        if slot.count > 0 {
+            if let Some((paint, coating)) = is_paint(slot.kind) {
+                return Some(PaintSource {
+                    ammo_row: None,
+                    grid_slot: None,
+                    coin_row: Some(k),
                     paint,
                     coating,
                 });
@@ -84,9 +101,10 @@ pub(super) fn find_paint_or_coating(app: &App) -> Option<PaintSource> {
 /// zeroes with it. (No stock item carries BOTH bytes — paints 1073-1099/
 /// 1966-1968, coatings 4668/5344 — the arm is unreachable in practice.)
 fn burn_one(app: &mut App, src: &mut PaintSource) {
-    let slot = match (src.ammo_row, src.grid_slot) {
-        (Some(k), _) => &mut app.equip.ammo[k],
-        (_, Some(i)) => &mut app.inventory[i],
+    let slot = match (src.ammo_row, src.grid_slot, src.coin_row) {
+        (Some(k), _, _) => &mut app.equip.ammo[k],
+        (_, Some(i), _) => &mut app.inventory[i],
+        (_, _, Some(k)) => &mut app.equip.coins[k],
         _ => return,
     };
     slot.count = slot.count.saturating_sub(1);
@@ -396,16 +414,46 @@ mod tests {
     }
 
     /// The unchanged neighbour is skipped by the SAME window rules as the
-    /// actuator half (`:40628`'s first disjunct) — no paint, no burn.
+    /// actuator half (`:41025`'s first disjunct) — no paint, no burn. Kind
+    /// 137 (Traps) is frame-important, so the full 11×11 window is scanned
+    /// (`:41005-41009`; a non-frame-important target shrinks it to the
+    /// target cell); a changed cell inside the same window is painted.
     #[test]
     fn the_unchanged_neighbour_is_skipped() {
+        const TRAPS: u16 = 137;
+        assert!(tr_core::tileobject::frame_important(TRAPS));
         let mut app = painter_app(3);
+        // The pre-existing trap at (11,19) is in the pre-placement snapshot;
+        // the target (10,19) and (12,19) are air in it (both change).
         let i = app.world.index(11, 19);
-        app.world.tiles[i].kind = 1;
+        app.world.tiles[i].kind = TRAPS;
         app.world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        let cache = super::super::auto_actuator::auto_accessory_cache(&app.world, 10, 19);
+        for x in [10, 12] {
+            let i = app.world.index(x, 19);
+            app.world.tiles[i].kind = TRAPS;
+            app.world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        super::super::auto_actuator::auto_actuate_after_place(&mut app, 10, 19, TRAPS, &cache);
+        assert_eq!(app.world.tile(10, 19).unwrap().paint(), 1, "the target is painted");
+        assert_eq!(app.world.tile(11, 19).unwrap().paint(), 0, "the unchanged neighbour is skipped");
+        assert_eq!(app.world.tile(12, 19).unwrap().paint(), 1, "the changed neighbour is painted");
+        assert_eq!(app.inventory[7].count, 1, "only the two changed cells burned one");
+    }
+
+    /// `FindPaintOrCoating`'s flat 0..57 second pass covers the coin rows
+    /// 50..53 (`Player.cs:42336-42342`): a paint kept only in a coin slot
+    /// is found and burned.
+    #[test]
+    fn the_coin_rows_are_scanned() {
+        let mut app = painter_app(0);
+        app.equip.coins[2] = slot(1081, 2); // Blue Paint (paint 9)
+        let src = find_paint_or_coating(&app).unwrap();
+        assert_eq!(src.coin_row, Some(2));
+        assert_eq!(src.paint, 9);
         assert!(super::super::place_tile(&mut app, 10, 19, 1));
-        assert_eq!(app.world.tile(11, 19).unwrap().paint(), 0);
-        assert_eq!(app.inventory[7].count, 2, "only the target burned one");
+        assert_eq!(app.world.tile(10, 19).unwrap().paint(), 9, "the coin-row paint");
+        assert_eq!(app.equip.coins[2].count, 1);
     }
 
     /// A coating item (Glow Paint 4668) sets the fullbright bit instead of

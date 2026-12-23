@@ -17,7 +17,7 @@
 
 use glam::Vec2;
 
-/// `ProjectileID.Sets.IsAGolfBall` (`ProjectileID.cs:428`).
+/// `ProjectileID.Sets.IsAGolfBall` (`ProjectileID.cs:285`).
 pub const GOLF_BALL_PROJECTILES: &[i32] = &[
     721, 739, 740, 741, 742, 743, 744, 745, 746, 747, 748, 749, 750, 751, 752,
 ];
@@ -28,7 +28,7 @@ pub fn is_a_golf_ball(kind: i32) -> bool {
     GOLF_BALL_PROJECTILES.contains(&kind)
 }
 
-/// `Item.IsAGolfingItem` (`Item.cs:47952-47962`): a golf ball by its `shoot`,
+/// `Item.IsAGolfingItem` (`Item.cs:40171-40183`): a golf ball by its `shoot`,
 /// or a club/whistle id. `shoot` is `Item.shoot`.
 pub fn is_a_golfing_item(item_type: i32, shoot: i32) -> bool {
     is_a_golf_ball(shoot)
@@ -585,7 +585,7 @@ mod tests {
 
     #[test]
     fn only_golf_items_keep_the_ball_tracked() {
-        // `Item.cs:47952-47962`.
+        // `Item.cs:40171-40183`.
         assert!(is_a_golfing_item(4039, 0), "the iron club");
         assert!(is_a_golfing_item(4092, 0) && is_a_golfing_item(4095, 0));
         assert!(is_a_golfing_item(4587, 0) && is_a_golfing_item(4598, 0));

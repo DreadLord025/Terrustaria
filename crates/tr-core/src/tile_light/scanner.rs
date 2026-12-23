@@ -77,9 +77,25 @@ pub fn apply_tile_light(
     }
 }
 
-/// The flame sources: the shimmer torch tiles (`TileLightScanner.cs:354`, `:932`),
-/// the torch (`:1536`), the campfires (`:1020`, `:1062`), the fireplace (`:1160`)
-/// and the furnace (`:2483`). Their colours come from `TorchID.TorchColor` or the
+/// `PortalHelper.GetPortalColor(Main.myPlayer, portal)` (`PortalHelper.cs:380-394`):
+/// the `netMode == 0` fixed hues, else the per-player hue.
+fn portal_color(p: &LightParams, portal: i32) -> [f32; 3] {
+    if p.net_mode == 0 {
+        if portal != 0 {
+            hsl_to_rgb(0.52, 1.0, 0.6)
+        } else {
+            hsl_to_rgb(0.12, 1.0, 0.5)
+        }
+    } else {
+        let hue =
+            (0.5f32 + p.my_player as f32 * (0.08f32 * 2.0) + portal as f32 * 0.08f32) % 1.0;
+        hsl_to_rgb(hue, 1.0, 0.5)
+    }
+}
+
+/// The flame sources: the shimmer torch tiles (`TileLightScanner.cs:354`, `:943`),
+/// the torch (`:1536`), the campfires (`:1031`, `:1074`), the fireplace (`:1173`)
+/// and the furnace (`:2500`). Their colours come from `TorchID.TorchColor` or the
 /// shared flicker recipes.
 fn torch_lights(
     kind: i32,
@@ -258,9 +274,9 @@ fn gemspark_lights(kind: i32, world: &World, x: i32, y: i32, fx: i32, fy: i32, l
     }
 }
 
-/// The paintable fixtures — lamp (`TileLightScanner.cs:1202`), candle (`:1544`),
-/// chandelier (`:2151`), hanging lamp (`:1846`), lantern (`:2566`) and the glowing
-/// mushroom family (`:2903`, `:2919`, `:2942`). Their cases set the C# `flag`, so a
+/// The paintable fixtures — lamp (`TileLightScanner.cs:1216`), candle (`:1558`),
+/// chandelier (`:2165`), hanging lamp (`:1860`), lantern (`:2583`) and the glowing
+/// mushroom family (`:2921`, `:2938`, `:2962`). Their cases set the C# `flag`, so a
 /// paint coat overrides the frame colour.
 #[allow(clippy::too_many_arguments)]
 fn paintable_lights(
@@ -780,13 +796,14 @@ fn misc_lights(
         463 => *l = [0.2, 0.4, 0.8],
         491 => *l = [0.5, 0.4, 0.7],
         209 => {
-            // `PortalHelper.GetPortalColor(Main.myPlayer, 0|1)` in single player:
-            // the two fixed portal hues, scaled by 0.65.
+            // `TileLightScanner.cs:432-447` -> `PortalHelper.GetPortalColor`
+            // (`PortalHelper.cs:380-394`): single player keeps the two fixed
+            // hues; a net game rotates the hue by player slot and portal.
             if fx == 234 || fx == 252 {
-                let v = hsl_to_rgb(0.12, 1.0, 0.5);
+                let v = portal_color(p, 0);
                 *l = [v[0] * 0.65, v[1] * 0.65, v[2] * 0.65];
             } else if fx == 306 || fx == 324 {
-                let v = hsl_to_rgb(0.52, 1.0, 0.6);
+                let v = portal_color(p, 1);
                 *l = [v[0] * 0.65, v[1] * 0.65, v[2] * 0.65];
             }
         }
@@ -1087,7 +1104,7 @@ fn misc_lights(
                 let n = ((270.0 - p.mouse_text_color as f32) / 400.0).clamp(0.0, 1.0);
                 *l = [n * 1.4, n * 1.2, n / 2.0];
             }
-            // `TileLightScanner.cs:3009-3013`: `num3 = 0.9f` then `G = num3*0.8`,
+            // `TileLightScanner.cs:3029-3033`: `num3 = 0.9f` then `G = num3*0.8`,
             // `B = num3*0.2` — keep the products; folded 0.72/0.18 are one f32
             // ULP away (W4-d66).
             5 => {
@@ -1478,6 +1495,16 @@ mod tests {
         close(lit(&tile(209, 324, 0), 5, 5, &p), cyan);
         // Any other frame column is dark.
         close(lit(&tile(209, 0, 0), 5, 5, &p), [0.0; 3]);
+        // Net game (`PortalHelper.cs:389-390`): hue rotates by slot and portal.
+        let mut p = LightParams::default();
+        p.net_mode = 1;
+        p.my_player = 2;
+        let mp = |portal: i32| {
+            let v = hsl_to_rgb((0.5f32 + 2.0 * 0.16 + portal as f32 * 0.08) % 1.0, 1.0, 0.5);
+            [v[0] * 0.65, v[1] * 0.65, v[2] * 0.65]
+        };
+        close(lit(&tile(209, 234, 0), 5, 5, &p), mp(0));
+        close(lit(&tile(209, 306, 0), 5, 5, &p), mp(1));
     }
 
     /// W4-d66 re-census witness: rainbow brick 719 walks the 14-step wheel

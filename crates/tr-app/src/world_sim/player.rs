@@ -379,8 +379,9 @@ fn refresh_mechanical_acc_from_item_type(p: &mut Player, kind: u16) {
 
 /// The summon-cap half of `Player.UpdateEquips` (M4-PROJ-8 phase 2): the
 /// armor rows (`GrantArmorBenefits` over `GetEffectiveArmor(0..10)`,
-/// `Player.cs:13189-14038`) and the held items (`ApplyEquipFunctional` over
-/// the accessory slots 3..10, `:15421-15431`)
+/// `Player.cs:13189-14038`) and the equipped-accessory rows in
+/// `ApplyEquipFunctional` (`Player.cs:14461`, rows `:15416-15431`) over
+/// the accessory slots 3..10
 /// raise `maxMinions`/`maxTurrets`. ONLY the budget deltas port — the
 /// `minionDamage`/`whipRange`/`minionKB` halves have no port consumer yet
 /// (M3-EQUIP-3 / the M4 follow-ups) and the DD2 turret-set rows (`:13218-13222`,
@@ -390,7 +391,7 @@ fn refresh_mechanical_acc_from_item_type(p: &mut Player, kind: u16) {
 /// The armor scan carries the C# call-site gates: `IsItemSlotUnlockedAndUsable`
 /// (`:13005`), `(!expertOnly || Main.expertMode)` (`:13005`) and
 /// `UpdateEquips_CanItemGrantBenefits` (`:12952-12973`: head/body/leg class for
-/// slots 0-2, `item.accessory` for 3-9). The held scan is the
+/// slots 0-2, `item.accessory` for 3-9). The accessory scan is the
 /// `ApplyEquipFunctional` call site (`:13029-13035`): `IsItemSlotUnlockedAndUsable`
 /// plus that function's `expertOnly` early return (`:14463-14466`). `miscEquips` is not
 /// a functional-accessory host in the C# and is not scanned.
@@ -455,7 +456,8 @@ pub(crate) fn grant_summon_caps(p: &mut Player, armor: &[ItemSlot; ARMOR], world
             _ => {}
         }
     }
-    // `ApplyEquipFunctional`'s held summon items (`:15421-15431`): the
+    // `ApplyEquipFunctional`'s equipped-accessory summon rows
+    // (`Player.cs:14461`, rows `:15416-15431`): the
     // Pygmy Necklace (1845) and the Papyrus Scarab (1864) — the 1167 row's
     // minionKB/minionDamage halves carry no budget delta. The call site wraps
     // the effective row (`GetEffectiveArmor(m)`, `:13033`) with
@@ -1932,6 +1934,11 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
         // The zone flags (`Player.ZoneSnow`-family) — the torch-luck table's
         // inputs (`Player.cs:18013-18189`), refreshed beside the auras.
         p.zones = app.scene_metrics.zones();
+        // c21692 — `Main.SceneMetrics.EchoMonolith` (`SceneMetrics.cs:541-546`):
+        // the second granter of `Main.ShouldShowInvisibleBlocksAndWalls`
+        // (`Main.cs:59650-59657`) the sun-scorch scan reads; stamped beside
+        // the zone snapshot (same one-tick scan latency).
+        p.scene_echo_monolith = app.scene_metrics.echo_monolith;
         // `Player.HasGardenGnomeNearby` (`Player.cs:16828-16831`,
         // `UpdateBiomes`): the SceneMetrics tile-567 marker copies into
         // the player's +0.2 luck input (`RecalculateLuck` `:29393-29396`).
@@ -2866,6 +2873,15 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             // reads `settings.smart_doors` (`ShouldTryOpeningDoors`).
             crate::world_sim::door_helper::update(app, p);
             p.update_minion_target(&app.npcs);
+            // c26633 — `Player.UpdateMinionTarget`'s Stardust Guardian ring
+            // (`Player.cs:57767-57781`) spawns its three type-135 dusts INLINE
+            // at this `:24916` slot, before ResetEffects/UpdateBuffs/Equips/
+            // regen/movement. Drain the queued burst right here so the 3x7
+            // `UpdatePlayers` draws land at the C# position (the post-tick
+            // drain only caught the wrappers now).
+            if let Some(burst) = p.take_stardust_guardian_dust() {
+                crate::player_dust::drain_stardust_guardian_dust(app, burst);
+            }
             // `PlayerSleepingHelper.DoesPlayerHaveReasonToActUpInBed`
             // (`PlayerSleepingHelper.cs:47`): `NPC.AnyDanger(quickBossNPCCheck: true)`
             // — the live `world_sim::npcs::any_danger` predicate (countdown,
@@ -2901,8 +2917,7 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                     owner: app.local_id as u8,
                     pending_inventory_actions: !app.mouse_item.is_air()
                         || app.fake_cursor.item_type() != 0,
-                    mouse_has_football: app.mouse_item.count > 0
-                        && app.mouse_item.kind == 4743,
+                    mouse_has_football: app.mouse_item.kind == 4743,
                 }),
                 // `PlayerFrame` (`Player.cs:28499`) is deferred to
                 // `update_player_frames` after the ItemCheck port.
@@ -3285,11 +3300,14 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             // counts while its debuff lingers. The C# has no `hp` term; the
             // port's death latch runs later, but the clear is unconditional
             // (fidelity over the old timing workaround).
-            let burning_or_poisoned = p
-                .buffs
-                .active_types()
-                .iter()
-                .any(|&b| b == 20 || b == 24);
+            // c26639 — `Player.cs:25750-25753` tests the C# local flags
+            // `onFire`/`poisoned` set by the UpdateBuffs arms (`:11790-11793`,
+            // `:11811-11814`) AFTER this tick's timer decrement and before the
+            // `:25789` purge. The live buff slots have already dropped the
+            // expiry-tick 20/24 (`remove_expired_buffs`), so `active_types()`
+            // cleared `trap_debuff_source` one tick early; the port's
+            // `p.on_fire`/`p.poisoned` carry the C# flag state.
+            let burning_or_poisoned = p.on_fire || p.poisoned;
             if !burning_or_poisoned {
                 p.trap_debuff_source = false;
             }
@@ -3326,8 +3344,17 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             // it; `ResetEffects` clears it (`:18446`) and this re-derives per
             // tick. The port's inventory is the 50-slot hotbar+inventory (the
             // mouse slot is `app.mouse_item`).
-            p.has_football = app.inventory.iter().any(|s| s.count > 0 && s.kind == 4743)
-                || (app.mouse_item.count > 0 && app.mouse_item.kind == 4743);
+            // c26643/c26645 — `Player.cs:12983-13001`: the scan tests the item
+            // TYPE only (a type-4743 slot with stack 0 still arms the flag
+            // until TurnToAir), over all 58 slots — the 50-grid plus the
+            // coin/ammo rows — and the mouse slot (58).
+            p.has_football = app
+                .inventory
+                .iter()
+                .chain(app.equip.coins.iter())
+                .chain(app.equip.ammo.iter())
+                .any(|s| s.kind == 4743)
+                || app.mouse_item.kind == 4743;
             // The `UpdateEquips` summon-cap rows (`Player.cs:13189-14038`,
             // `:15421-15431`) — the armor/held half beside the ammo flags.
             grant_summon_caps(p, &app.equip.armor, &app.world);
@@ -5476,17 +5503,43 @@ mod tests {
         update_player(app, 1.0 / 60.0);
     }
     /// F5-1 — the `UpdateArmorSets` tail (achievement checks, research push,
-    /// `RemoveAllGrapplingHooks`, camera ease) must run EVERY tick. It used to
-    /// sit inside the `NOT_THE_BEES` Bee-set arm, so this flag survived a tick
-    /// unless the full Bee set + Bee Gun were active.
+    /// `CheckResearchAchievement`, camera ease) must run EVERY tick. It used to
+    /// sit inside the `NOT_THE_BEES` Bee-set arm, so the tail was skipped
+    /// unless the full Bee set + Bee Gun were active. The hook-removal flag is
+    /// NOT part of the C# `UpdateArmorSets` tail (`Player.cs:25867-25885`):
+    /// `RemoveAllGrapplingHooks` is called from the jump-off (`:22842`), the
+    /// sign interaction (`:33699`), the minecart hook launch (`:33877`) and the
+    /// TrackHook→cart transfer (`:22900`).
     #[test]
     fn f5_1_the_armor_tail_runs_without_the_bee_set() {
         let mut app = ammo_app();
+        let owner = app.local_id as u8;
+        let (cx, cy) = app.player.as_ref().unwrap().center();
+        app.projectiles.spawn_hook(
+            crate::projectile::HOOK,
+            Vec2::new(cx, cy),
+            Vec2::new(cx, cy + 160.0),
+            16.0,
+            0,
+            0.0,
+            owner,
+            1,
+        );
+        assert_eq!(
+            app.projectiles.hook_counts(owner),
+            (1, 0),
+            "a live aiStyle-7 hook owned by the local player"
+        );
         app.player.as_mut().unwrap().release_grappling_hooks = true;
         tick_ammo(&mut app);
         assert!(
             !app.player.as_ref().unwrap().release_grappling_hooks,
-            "the unconditional tail must drain the hook-removal flag"
+            "the flag drained on the tick"
+        );
+        assert_eq!(
+            app.projectiles.hook_counts(owner),
+            (0, 0),
+            "the tick removed the local player's grappling hook"
         );
     }
 
@@ -5650,10 +5703,11 @@ mod tests {
     /// world-sim pass now calls it AFTER `update_summon_buff_arms` (the
     /// `:25747` scan position where f12's `update_buff_frame` hooks) and
     /// BEFORE the accessory pass — the C# `UpdateLifeRegen` `:26161` /
-    /// `UpdateManaRegen` `:26179` order. The rig bridges tier 1 mid-tick
-    /// exactly as the merged `fold_orb` would: the lifted read sees it
-    /// the SAME tick (the nebula counter accrues), where the pre-lift
-    /// position would have read the reset's zero. WRITTEN NOT RUN.
+    /// `UpdateManaRegen` `:26179` order. The witness drives the real pooled
+    /// tick with a level-1 Nebula Mana buff (176): the `fold_orb` bridge lands
+    /// at `update_buff_frame` and the lifted read sees it the SAME tick (six
+    /// tier-1 ticks grant one mana point), where the pre-lift position would
+    /// have read the reset's zero.
     #[test]
     fn w4_f49_the_lifted_regen_tick_runs_after_the_wiring_seam() {
         let mut app = ammo_app();
@@ -5677,36 +5731,22 @@ mod tests {
             p.regen.nebula_mana_counter, 0,
             "no buff, no bridge: the tier-0 arm zeroes (:19583)"
         );
-        // The bridged-tier shape: the fold_orb ASSIGN keeps the field
-        // warm through the lifted read (six tier-1 ticks → one point).
+        // The bridged-tier shape: a real pooled tick (`projectiles = Some`) with
+        // a level-1 Nebula Mana buff (176) in the bar — `update_buff_frame`'s
+        // orb arm folds `nebula_level_mana = 1` BEFORE the lifted
+        // `update_survival_regen` read (`UpdateBuffs` `Player.cs:25747` →
+        // `UpdateLifeRegen` `:26161` / `UpdateManaRegen` `:26179`), so the
+        // same-tick counter accrues: six tier-1 ticks grant one point.
         let mut q = ammo_app();
         {
             let p = q.player.as_mut().unwrap();
             p.mana = 10;
             p.mana_max = 200;
             p.regen.mana_regen_delay = 1000.0;
+            p.buffs.add_buff(176, 600); // Nebula Mana tier 1
         }
         for _ in 0..6 {
-            // The bridge lands at the seam BEFORE the pass's lifted read
-            // would consume it — the rig applies it after the movement
-            // half by driving the two halves directly (the merged frame's
-            // shape; the full-pass twin above pins the call's presence).
-            let p = q.player.as_mut().unwrap();
-            p.update_with_grapple(
-                &q.world,
-                PlayerInput::default(),
-                &[],
-                false,
-                false,
-                false,
-                None,
-                &mut UnifiedRandom::default(),
-                &[],
-                None,
-                true,
-            );
-            p.fold_orb_nebula_bridge(1, 0, 0);
-            p.update_survival(&q.world, &mut UnifiedRandom::default());
+            tick_ammo(&mut q);
         }
         let p = q.player.as_ref().unwrap();
         assert_eq!(p.mana, 11, "the lifted read fed the 6-counter grant");
@@ -5819,8 +5859,9 @@ mod tests {
 
     /// W4-g53 doc-sweep — `Player.cs:25089-25126`: the minimap zoom keys
     /// multiply ×1.025/×0.975 per tick while held (NOT the fullscreen's
-    /// 1.05/0.95), the alpha keys step ±0.015, and the draw-side clamps
-    /// (`Main.cs:57031-57045`) catch both at 0.2..3 / 0.01..1. The zoom/alpha
+    /// 1.05/0.95) and the alpha keys step ±0.015, with NO clamp in the tick;
+    /// the 0.2..3 / 0.01..1 clamps with write-back live in `Main.DrawMap`
+    /// (`Main.cs:57031-57046`, `WorldMap::clamp_minimap_axis`). The zoom/alpha
     /// rows live in `update_minimap_zoom_keys` (the f46 split); the Tab-style
     /// cycle is the other function.
     #[test]
@@ -5839,31 +5880,42 @@ mod tests {
         app.update_minimap_zoom_keys();
         let m = app.map.as_ref().unwrap();
         assert!((m.minimap_scale - 1.05 * 1.025 * 0.975).abs() < 1e-6);
-        // AlphaDown held: −0.015 per tick, floored at 0.01.
+        // AlphaDown held: −0.015 per tick; the tick leaves it raw (< 0.01).
         app.keys.clear();
         app.keys.insert(KeyCode::PageDown);
-        for _ in 0..200 {
+        for _ in 0..205 {
             app.update_minimap_zoom_keys();
         }
-        assert_eq!(app.map.as_ref().unwrap().minimap_alpha, 0.01);
-        // AlphaUp: back up, capped at 1.
+        let raw_alpha = app.map.as_ref().unwrap().minimap_alpha;
+        assert!(
+            raw_alpha < 0.01,
+            "the tick adds/subtracts only; no clamp (raw {raw_alpha})"
+        );
+        // AlphaUp: back up, raw above 1 without a drawn frame.
         app.keys.clear();
         app.keys.insert(KeyCode::PageUp);
-        for _ in 0..200 {
+        for _ in 0..220 {
             app.update_minimap_zoom_keys();
         }
-        assert_eq!(app.map.as_ref().unwrap().minimap_alpha, 1.0);
-        // The zoom keys keep multiplying, but `DrawMap` writes the clamp BACK
-        // into `Main.mapMinimapScale` every drawn frame (`Main.cs:57031-57045`:
-        // `< 0.2 -> 0.2`, `> 3 -> 3`), so the stored value saturates at 3.0
-        // instead of growing past the ceiling.
+        let raw_alpha = app.map.as_ref().unwrap().minimap_alpha;
+        assert!(raw_alpha > 1.0, "the tick does not cap alpha (raw {raw_alpha})");
+        // The zoom keys keep multiplying; on the draw path `DrawMap` writes
+        // the clamps BACK (`Main.cs:57031-57046`: `< 0.2 -> 0.2`, `> 3 -> 3`;
+        // alpha `0.01..1`), so the stored value saturates at 3.0 / 0.01 / 1.0.
         app.keys.clear();
         app.keys.insert(KeyCode::NumpadAdd);
         for _ in 0..200 {
             app.update_minimap_zoom_keys();
         }
         let raw = app.map.as_ref().unwrap().minimap_scale;
-        assert_eq!(raw, 3.0, "the DrawMap write-back saturates the stored scale");
+        assert!(raw > 3.0, "the tick leaves the stored scale raw (raw {raw})");
+        let m = app.map.as_mut().unwrap();
+        m.clamp_minimap_axis(); // the `DrawMap` write-back
+        assert_eq!(m.minimap_scale, 3.0, "the DrawMap write-back saturates the stored scale");
+        assert_eq!(m.minimap_alpha, 1.0, "the DrawMap write-back caps the stored alpha");
+        m.minimap_alpha = -1.0;
+        m.clamp_minimap_axis();
+        assert_eq!(m.minimap_alpha, 0.01, "the DrawMap write-back floors the alpha");
         assert_eq!(crate::ui::minimap::clamp_minimap_scale(raw), 3.0);
     }
 
@@ -8190,7 +8242,7 @@ mod tests {
 
     /// M4-PROJ-8 phase 2 — the summon seam's tick-level behaviour: the recount
     /// (`Player.cs:25746`), the dead-path recount (`:24929-24931`) and the
-    /// `UpdateEquips` cap rows (`:13189-14038`/`:15421-15431`).
+    /// `UpdateEquips` cap rows (`:13189-14038`/`:15416-15431`).
     mod summon_tests {
         use super::*;
         use crate::projectile::ProjectilePool;
@@ -8231,8 +8283,12 @@ mod tests {
         /// DW-2.1 — the reset→recount order leaves every counter equal to the
         /// live pool after each tick, no drift over 600 ticks (with mid-run
         /// spawns and kills churning the pool). The budgets stay at the 1/1
-        /// base with no cap sources, and `numMinions` zeroes every tick
-        /// (`:28489`) until Phase 3's pool pass accumulates it. The port's
+        /// base with no cap sources. `tick_ammo` drives ONLY `update_player`
+        /// (the Player.Update boundary): `numMinions = 0` (`:28489`) is the
+        /// last write there, and the pool pass that accumulates it
+        /// (`ProjectilePool::summon_tick_block`, `projectile.rs:31662-31671`,
+        /// the C# `Projectile.cs:16742-16748`) runs later in the frame, so
+        /// `numMinions` is asserted at the boundary only. The port's
         /// `slots_minions` is a PORT-ONLY legacy field — C# 1.4.6.2 has no
         /// `slotsMinions` (see `player.rs:1418-1426`) — kept zeroed only.
         #[test]
@@ -8339,7 +8395,12 @@ mod tests {
                     live_max(&app.projectiles, 970),
                     "tick {tick}"
                 );
-                assert_eq!(p.num_minions, 0, "tick {tick}: the per-tick reset");
+                assert_eq!(
+                    p.num_minions, 0,
+                    "tick {tick}: the Player.Update boundary reset (:28489; \
+                     tick_ammo stops before the pool pass, whose \
+                     summon_tick_block books the live minions at projectile.rs:31670)"
+                );
                 // PORT-INTERNAL (c2877): C# 1.4.6.2 has no `slotsMinions`
                 // (`Player.cs:28489` zeroes only `numMinions`); the port's
                 // legacy field stays zeroed by the reset.
@@ -8432,10 +8493,12 @@ mod tests {
             assert_eq!((p.max_minions, p.max_turrets), (1, 1));
         }
 
-        /// DW-2.3 — the armor rows (`Player.cs:13189-14038`) and the held items
-        /// (`:15421-15431`) move the budgets by the verbatim deltas; unequipping
-        /// returns to the base. 3777 +1, 3381 +1/+1, 3382/3383 +2, the
-        /// 1158-1161 range +1, the held 1864/1845 +1, 1167 no delta.
+        /// DW-2.3 — the armor rows (`Player.cs:13189-14038`) and the
+        /// equipped-accessory rows in `ApplyEquipFunctional`
+        /// (`Player.cs:14461`, rows `:15416-15431`) move the budgets by the
+        /// verbatim deltas; unequipping returns to the base. 3777 +1,
+        /// 3381 +1/+1, 3382/3383 +2, the 1158-1161 range +1, the equipped
+        /// accessories 1864/1845 +1, 1167 no delta.
         #[test]
         fn test_DW_2_3_the_armor_and_held_rows_move_the_budgets() {
             // c0561 B3: `grant_summon_caps` now applies the C# slot gates —
@@ -8715,9 +8778,10 @@ mod tests {
         tick_ammo(&mut app);
         let p = app.player.as_ref().unwrap();
         assert!(p.buffs.find_buff_index(345).is_some(), "`:17406` AddBuff");
-        assert!(
-            (3590..=3600).contains(&p.buffs.buff_time[p.buffs.find_buff_index(345).unwrap()]),
-            "the 3600 grant (the tick's timers may spend a few)"
+        assert_eq!(
+            p.buffs.buff_time[p.buffs.find_buff_index(345).unwrap()],
+            3600,
+            "AddBuff(num, 3600) after UpdateBuffs (`Player.cs:25747` before `:25754`)"
         );
         assert_eq!(app.audio.played_count(), before + 1, "`:17407` once");
         // A live buff: no re-grant, no second cue.
@@ -8774,16 +8838,15 @@ mod tests {
         assert_eq!(idx, crate::registry::get(3043).unwrap().use_sound);
         assert!(p.buffs.find_buff_index(152).is_some());
         assert_eq!(rng.peek(), peek, "no pick outside the 27 arm");
-        // The vanity twin is draw-free too (no 27 ladder at all).
+        // The vanity twin: `update_pet_grant` takes NO RNG stream (the C#
+        // UpdatePet calls no `Main.rand`), so only the grant + sound row are
+        // asserted here.
         let mut p = Player::spawn(&w);
-        let mut rng = UnifiedRandom::new(7);
-        let peek = rng.peek();
         assert_eq!(
             p.update_pet_grant(&pet_slot(5276)),
             crate::registry::get(5276).unwrap().use_sound
         );
         assert!(p.buffs.find_buff_index(345).is_some());
-        assert_eq!(rng.peek(), peek, "UpdatePet draws nothing itself");
     }
 
     /// W4-e10 — the fairy grant through the TICK (`Player.cs:25755` →
@@ -9036,7 +9099,7 @@ mod tests {
     /// stand-in (the `starter_inventory` convention), unset on plain
     /// retail, so the Carrot refuses the re-grant.
     #[test]
-    fn w4_d20_t4b_the_carrot_regrants_on_the_retail_ce_fold() {
+    fn w4_d20_t4b_the_carrot_refuses_without_the_ce_flag() {
         let mut misc = [EMPTY_SLOT; MISC];
         misc[0] = slot(603);
         let (mut p, mut audio, mut rng) = pet_rig();

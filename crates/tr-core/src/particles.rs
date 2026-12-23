@@ -179,6 +179,13 @@ pub struct Dust {
     /// player.oldPosition` (`Dust.cs:908-912`). Cleared on spawn
     /// (`Dust.cs:184`) and copied by `CloneDust` (`:291`).
     pub custom_player: bool,
+    /// C# `Dust.customData` when it holds a `Projectile` (`Dust.cs:50`) — the
+    /// `Main.projectile` slot the gem-dust 86-92/286 follower translates by
+    /// `projectile.position - projectile.oldPosition` while active
+    /// (`Dust.cs:583-590`; set by the 618 tether, `Projectile.cs:35466`).
+    /// `None` = no Projectile customData. Cleared on spawn (`Dust.cs:184`) and
+    /// copied by `CloneDust` (`:291`).
+    pub custom_projectile: Option<usize>,
     pub alpha: i32,
     /// C# `Rectangle frame` (`Dust.cs:46`) — the 8×8 sheet cell
     /// (`frame.X = 10*Type`, per-100 shift, `Dust.cs:174-188`).
@@ -791,6 +798,7 @@ impl DustPool {
                 d.custom_int = None;
                 d.custom_float = None;
                 d.custom_player = false;
+                d.custom_projectile = None;
                 d.no_light_emittance = false;
                 d.full_bright = false;
                 let mut num4 = dust_type;
@@ -1029,6 +1037,7 @@ impl DustPool {
                 obj.custom_int = rf.custom_int;
                 obj.custom_float = rf.custom_float;
                 obj.custom_player = rf.custom_player;
+                obj.custom_projectile = rf.custom_projectile;
                 // `obj.shader = rf.shader;` (`:290`) — dropped field. `noLightEmittance`, `fullBright`
                 // and `firstFrame` are not in the C# copy list either.
             }

@@ -99,6 +99,8 @@ pub(crate) struct App {
     pub(crate) post: Option<tr_render::PostPipeline>,
     /// Noise image (`Images/Misc/noise`) uploaded for the post pass bindings.
     pub(crate) noise_tex: Option<wgpu::Texture>,
+    /// `Images/NoirNoise` — the `Noir` row's image (`ScreenEffectInitializer.cs:29`).
+    pub(crate) noir_noise_tex: Option<wgpu::Texture>,
     /// M1.4-BG-18 phase 4: the water coverage mask target (created with `post`;
     /// its texture only exists while WaterDistortion is wanted and water is in
     /// view).
@@ -3404,10 +3406,12 @@ impl App {
     /// ±0.015 (`:25099-25106`); while `Main.mapStyle == 2` the same rows step
     /// `Main.mapOverlayScale` ×1.05/×0.95 + `Main.mapOverlayAlpha` ±0.015
     /// (`:25108-25126`). No `mapEnabled` gate — the C# arms check only the
-    /// style (`:25089`/`:25108`); the draw side is what goes dark. The clamps
-    /// are the draw-side ones (`Main.cs:57031-57037`/`:57069-57084`), applied
-    /// per update like `apply_key_zoom` does for the chrome buttons. The
-    /// style-2 overlay DRAW stays D18; the state rides for the keys
+    /// style (`:25089`/`:25108`); the draw side is what goes dark. As in the
+    /// C# the tick leaves the minimap statics raw: the draw-side clamps
+    /// (`Main.cs:57031-57046`) run only in `Main.DrawMap`
+    /// (`WorldMap::clamp_minimap_axis`, called by the minimap draw path). The
+    /// style-2 overlay keeps its tick-side state clamps (`:57068-57084`); its
+    /// DRAW stays D18; the state rides for the keys
     /// (W4-g53 `a9774d2a` superset folded — research/84 §10 dup ruling).
     /// The Tab style-cycle row (`:25127-25143`) is `world_key`'s
     /// `MapAction::Style` arm (the port's press edge); the fullscreen half
@@ -3448,22 +3452,18 @@ impl App {
         let alpha_down = held(crate::input_map::MapAction::AlphaDown);
         if self.map_style == 1 {
             if let Some(m) = self.map.as_mut() {
+                // `Player.cs:25089-25107`: the tick ONLY multiplies/adds
+                // (`Main.mapMinimapScale *= 1.025/0.975`, `mapMinimapAlpha
+                // ±= 0.015`) — the 0.2..3 and 0.01..1 clamps with write-back
+                // live only in `Main.DrawMap` (`Main.cs:57031-57046`), so they
+                // belong to the minimap draw path (`WorldMap::clamp_minimap_axis`).
                 ui::minimap::apply_key_zoom(zoom_in, zoom_out, &mut m.minimap_scale);
-                // `Main.cs:57031-57037`: `DrawMap` writes the clamp BACK into
-                // `Main.mapMinimapScale` on every drawn frame
-                // (`if (mapMinimapScale < 0.2) = 0.2; if (> 3) = 3;`), so the
-                // stored static saturates instead of growing unbounded. The
-                // port had only the local draw-side copy (`map.rs:1598`) with
-                // no write-back (a13-mod-04-1).
-                m.minimap_scale = ui::minimap::clamp_minimap_scale(m.minimap_scale);
-                // `:25099-25106` then the `:57031-57037` clamp.
                 if alpha_up {
                     m.minimap_alpha = map::map_key_alpha(m.minimap_alpha, true);
                 }
                 if alpha_down {
                     m.minimap_alpha = map::map_key_alpha(m.minimap_alpha, false);
                 }
-                m.minimap_alpha = map::map_alpha_clamp(m.minimap_alpha);
             }
         } else if let Some(m) = self.map.as_mut() {
             // `:24930-24947`: the overlay's rows — ×1.05/×0.95 (the same
@@ -4051,7 +4051,8 @@ impl App {
 
     /// One unit of the shop buy — `ItemSlot.HandleShopSlot`'s loop body
     /// (`UI/ItemSlot.cs:2053-2095`) with the `BuyItem` charge
-    /// (`Player.cs:35400-35414`): the purse covers the row's buying value
+    /// (`Player.BuyItem`, `Player.cs:35737-35742`, called at
+    /// `UI/ItemSlot.cs:2038`): the purse covers the row's buying value
     /// → deduct, memo the purchase (`shopSellbackHelper.Add`, `:2084-2087`
     /// — plain-currency non-buyOnce rows only), push ONE unit onto the
     /// cursor (`Main.mouseItem`, `:2075-2088` — the vanilla buy lands on
@@ -4094,10 +4095,11 @@ impl App {
             self.discount_available,
             self.shopping_settings.price_adjustment,
         ) as u64;
-        // `Player.BuyItem`'s custom-currency arm (`Player.cs:35402-35405`)
+        // `Player.BuyItem`'s custom-currency arm (`Player.cs:35737-35742`)
         // → `CustomCurrencyManager.BuyItem` (`CustomCurrencyManager.cs:
-        // 69-119`): the medal wallet counts the inventory (minus the coin
-        // slots) + the four banks and spends the 3817 stacks through
+        // 69-119`): the medal wallet counts the inventory grid + its coin
+        // rows (the C# inventory minus the ammo+trash tail 54..58) + the
+        // four banks and spends the 3817 stacks through
         // `CustomCurrencySingleCoin.TryPurchasing` — the full-cache restore
         // on a failed spend rides `custom_currency.rs`. The plain purse
         // keeps the recorded aggregate `App.coins` model (ANALYSIS).
@@ -4113,6 +4115,7 @@ impl App {
                 price as i64,
                 [
                     self.inventory.as_mut_slice(),
+                    self.equip.coins.as_mut_slice(),
                     b0.as_mut_slice(),
                     b1.as_mut_slice(),
                     b2.as_mut_slice(),
@@ -5276,6 +5279,22 @@ impl App {
         // `SetCurrentUser` tick reset (`Wiring.cs:77-88`, `:159`).
         let wiring_net_mode = crate::bug_net::app_net_mode(self) as i32;
         self.wiring.set_net_mode(wiring_net_mode);
+        // `LoadWeightedPressurePlates` (`WorldFile.cs:3435-3445`): `Reset()`
+        // clears the dictionary, adds every saved point (`:3443`) and arms
+        // `NeedsFirstUpdate = true` (`:3438`). The load half filled
+        // `World.pressure_plates` (`apply_loaded`); seed the wiring's live
+        // pressed set from it so `plate_is_pressed` sees the loaded points
+        // and the first wake-up pokes and clears them (c3214/c29826).
+        self.wiring.load_pressure_plates(&self.world);
+        // `PressurePlateHelper.Reset()` (`PressurePlateHelper.cs:33-40`) also
+        // zeroes `PlayerLastPosition`, so the first `UpdatePlayerPosition`
+        // after load compares against (0, 0) — the port's previous-position
+        // store is `Player.prev_x/prev_y` (`world_sim/player.rs:4699`)
+        // (c29824).
+        if let Some(p) = self.player.as_mut() {
+            p.prev_x = 0.0;
+            p.prev_y = 0.0;
+        }
         // F5-R — the forced research-achievement recount is the
         // `crate::research::check_research_achievement` call below (the ONE
         // implementation + App.last_research_version latch). The duplicate
@@ -6458,6 +6477,7 @@ impl App {
         let gpu = self.gpu.take();
         let post = self.post.take();
         let noise_tex = self.noise_tex.take();
+        let noir_noise_tex = self.noir_noise_tex.take();
         let water_mask = self.water_mask.take();
         // W4-c24 seal — `Main.ActivePlayerFileData` survives `Main.LoadWorld`
         // (`Main.cs:68049-68057`: `SelectPlayer` → `data.SetAsActive` caches
@@ -6676,6 +6696,7 @@ impl App {
         // `audio`/`music` went into the `App::new` call above (B17).
         self.post = post;
         self.noise_tex = noise_tex;
+        self.noir_noise_tex = noir_noise_tex;
         self.water_mask = water_mask;
         self.shot_path = shot_path;
         self.session_draft = session_draft;
@@ -8037,6 +8058,7 @@ impl App {
             renderer: None,
             post: None,
             noise_tex: None,
+            noir_noise_tex: None,
             sand: crate::sand::Sand::new(1),
             dust: {
                 // The `Main.dust[6001]` init (`Main.cs:66985`) with the type-34
@@ -12342,7 +12364,7 @@ mod s1_p_i44_tests {
     }
 
     // — W4-d122 shop currency: the medal-buy witnesses (`Player.BuyItem`'s
-    // custom-currency arm, `Player.cs:35402-35405` → `CustomCurrencyManager.
+    // custom-currency arm, `Player.cs:35737-35742` → `CustomCurrencyManager.
     // BuyItem`, `CustomCurrencyManager.cs:69-119`). Written, not run
     // (code-only). —
 
@@ -12427,7 +12449,7 @@ mod s1_p_i44_tests {
         assert_eq!(app.coins, 1_000_000);
         assert_eq!(app.shop_stock[0].stack, 1);
         // A funded purse does NOT rescue a medal row (the currencies are
-        // separate — `Player.cs:35402-35405` never reads the coin count).
+        // separate — `Player.cs:35737-35742` never reads the coin count).
         app.coins = 999_999_999;
         assert!(!app.buy_shop_item(0));
         // No player = no wallet: the medal row refuses (the C# always has
@@ -12590,12 +12612,13 @@ mod w4_f46_minimap_zoom_key_tests {
         );
     }
 
-    /// W4-f46 dup fold (written, not run - code-only): the style-1 alpha
-    /// rows (`Player.cs:25099-25106`) step `Main.mapMinimapAlpha` ±0.015 per
-    /// update while held (`cMapAlphaUp`/`cMapAlphaDown`, defaults
-    /// `PageUp`/`PageDown`, `Main.cs:2237-2239`), clamped 0.01..1
-    /// (`Main.cs:57039-57046`). The g53 `a9774d2a` / e18 `249a0c1b` arms
-    /// folded onto the union's `update_minimap_zoom_keys`; D17 closed.
+    /// W4-f46 dup fold: the style-1 alpha rows (`Player.cs:25099-25106`) step
+    /// `Main.mapMinimapAlpha` ±0.015 per update while held
+    /// (`cMapAlphaUp`/`cMapAlphaDown`, defaults `PageUp`/`PageDown`,
+    /// `Main.cs:2237-2239`) with no tick-side clamp; the 0.01..1 clamp with
+    /// write-back runs only in `Main.DrawMap` (`Main.cs:57039-57046`,
+    /// `WorldMap::clamp_minimap_axis`). The g53 `a9774d2a` / e18 `249a0c1b`
+    /// arms folded onto the union's `update_minimap_zoom_keys`; D17 closed.
     #[test]
     fn w4_f46_alpha_keys_step_the_minimap_alpha_with_the_clamp() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -12608,27 +12631,32 @@ mod w4_f46_minimap_zoom_key_tests {
         app.keys.insert(KeyCode::PageDown);
         app.update_minimap_zoom_keys();
         assert!((app.map.as_ref().unwrap().minimap_alpha - (1.0 - 0.015)).abs() < 1e-6);
-        // Held to the floor: 0.01 (`Main.cs:57039-57042`).
+        // Held: the tick keeps subtracting raw (no clamp in the tick).
         for _ in 0..200 {
             app.update_minimap_zoom_keys();
         }
+        assert!(app.map.as_ref().unwrap().minimap_alpha < 0.01);
+        // The DrawMap write-back floors it at 0.01 (`Main.cs:57039-57042`).
+        app.map.as_mut().unwrap().clamp_minimap_axis();
         assert_eq!(app.map.as_ref().unwrap().minimap_alpha, 0.01);
-        // AlphaUp: back up, capped at 1 (`:57043-57046`).
+        // AlphaUp: back up raw, then the DrawMap write-back caps at 1.
         app.keys.clear();
         app.keys.insert(KeyCode::PageUp);
         for _ in 0..200 {
             app.update_minimap_zoom_keys();
         }
+        assert!(app.map.as_ref().unwrap().minimap_alpha > 1.0);
+        app.map.as_mut().unwrap().clamp_minimap_axis();
         assert_eq!(app.map.as_ref().unwrap().minimap_alpha, 1.0);
         // The zoom rows are untouched by the alpha keys (no cross-step).
         assert_eq!(app.map.as_ref().unwrap().minimap_scale, 1.05);
     }
 
-    /// a13-mod-04-1 (HIGH): `Main.cs:57031-57037` — `DrawMap` ASSIGNS the
-    /// 0.2..3 clamp back into `Main.mapMinimapScale` every drawn frame, so the
-    /// stored static saturates (`if (mapMinimapScale < 0.2) = 0.2; if (> 3) =
-    /// 3;`). The style-1 key arm must write that clamp back per tick; the port
-    /// previously bounded only the local draw-side copy (`map.rs:1598`).
+    /// a13-mod-04-1: `Main.cs:57031-57037` — `DrawMap` ASSIGNS the 0.2..3
+    /// clamp back into `Main.mapMinimapScale` every drawn frame
+    /// (`if (mapMinimapScale < 0.2) = 0.2; if (> 3) = 3;`), while the tick keys
+    /// only multiply (`Player.cs:25091-25098`). The write-back lives on the
+    /// draw path (`WorldMap::clamp_minimap_axis`).
     #[test]
     fn a13_mod_04_1_the_minimap_scale_saturates_at_the_csharp_bounds() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -12640,6 +12668,11 @@ mod w4_f46_minimap_zoom_key_tests {
         for _ in 0..200 {
             app.update_minimap_zoom_keys();
         }
+        assert!(
+            app.map.as_ref().unwrap().minimap_scale > 3.0,
+            "the tick leaves the stored scale raw (`Player.cs:25091-25098`)"
+        );
+        app.map.as_mut().unwrap().clamp_minimap_axis();
         assert_eq!(
             app.map.as_ref().unwrap().minimap_scale,
             3.0,
@@ -12650,6 +12683,11 @@ mod w4_f46_minimap_zoom_key_tests {
         for _ in 0..200 {
             app.update_minimap_zoom_keys();
         }
+        assert!(
+            app.map.as_ref().unwrap().minimap_scale < 0.2,
+            "the tick leaves the stored scale raw on the way down"
+        );
+        app.map.as_mut().unwrap().clamp_minimap_axis();
         assert_eq!(
             app.map.as_ref().unwrap().minimap_scale,
             0.2,

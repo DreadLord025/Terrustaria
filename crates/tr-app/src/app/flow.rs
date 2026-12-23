@@ -1417,8 +1417,11 @@ impl FrontScreenBehaviours for FrontScreen {
                 // pack lists, the titles, the header and Back/Open Folder.
                 // The returned key is the hovered button's MouseText
                 // (`DisplayMouseTextIfHovered`, `:532-539`), fed through the
-                // port's `front_hint` notice channel.
-                let key = ui::resource_packs::draw(
+                // port's `front_hint` notice channel; the tick count is the
+                // `GroupOptionButton.DrawSelf` hover-enter 12 latch
+                // (`GroupOptionButton.cs:212-223`, c23047) played through the
+                // front-end audio seam like the other screens' hover cues.
+                let (key, hover_ticks) = ui::resource_packs::draw(
                     d.renderer,
                     d.lookups,
                     state,
@@ -1427,6 +1430,9 @@ impl FrontScreenBehaviours for FrontScreen {
                     d.scroll_drag,
                     d.scroll_drag_enabled,
                 );
+                for _ in 0..hover_ticks {
+                    d.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)`
+                }
                 *d.hint = key.map(crate::lang::text);
             }
             FrontScreen::WorkshopPublishPacks(state) => {
@@ -2562,40 +2568,7 @@ impl FrontScreenBehaviours for FrontScreen {
                 match click {
                     // `ClickSecretSeed` (`:219-236`): the toggle + sound 12.
                     ui::secret_seeds_list::Click::Row(i) => {
-                        app.audio.play_menu("Menu_Tick");
-                        let row = rows[i].clone();
-                        // `WorldGen.SecretSeed.Enable(seed, playSound: true)`
-                        // (`WorldGen.cs:527-541`) plays `SoundID.MenuAccept`
-                        // when the seed unlocks; a disable is silent (B6).
-                        if !row.enabled {
-                            app.audio
-                                .play_tracked_global(crate::audio::menu_accept_style());
-                        }
-                        if let Some(FrontScreen::SecretSeedsList(state)) = app.front.as_mut() {
-                            ui::secret_seeds_list::toggle_row(&mut state.draft, &row);
-                        }
-                        // `WorldGen.SecretSeed.Enable` (`WorldGen.cs:510-525`)
-                        // → `SecretSeedsTracker.AddSeedToTrack` (`:47-55`):
-                        // the unlock text joins the persisted list and
-                        // `Main.SaveSettings` writes it, so the row survives a
-                        // restart. A disable never removes it (`:527-534`).
-                        if !row.enabled
-                            && app
-                                .settings
-                                .track_secret_seed(&row.unlock_text)
-                        {
-                            if let Err(e) = app.settings.save() {
-                                log::warn!("secret seed config save failed: {e}");
-                            }
-                            // The screen's own tracker snapshot keeps the row an
-                            // `interface_rows_with_tracker` input, exactly like
-                            // the C# static list (`SecretSeedsTracker.cs:14`).
-                            if let Some(FrontScreen::SecretSeedsList(state)) =
-                                app.front.as_mut()
-                            {
-                                state.tracked = app.settings.secret_seeds.clone();
-                            }
-                        }
+                        app.secret_seeds_row_click(i);
                         None
                     }
                     // `GoBack` (`:386-391`): sound 11 + the Advanced tab.
@@ -4862,6 +4835,72 @@ impl App {
                     || part == ui::workshop_publish::PART_ICON
             }
             _ => false,
+        }
+    }
+
+    /// `ClickSecretSeed` (`UIWorldCreationAdvancedSecretSeedsList.cs:219-238`):
+    /// the row toggle with its sound/tracker side effects. Shared by the
+    /// press-edge `Click::Row` arm and the `MouseOverSeed` held-button
+    /// re-click (`:169-180`). Sound 12 is the row's
+    /// `GroupOptionButton.LeftMouseDown` (`GroupOptionButton.cs:253-256`).
+    pub(crate) fn secret_seeds_row_click(&mut self, i: usize) {
+        let row = {
+            let Some(FrontScreen::SecretSeedsList(state)) = self.front.as_ref() else {
+                return;
+            };
+            let rows = ui::secret_seeds_list::interface_rows_with_tracker(
+                &state.draft,
+                &state.tracked,
+            );
+            let Some(row) = rows.get(i) else {
+                return;
+            };
+            row.clone()
+        };
+        self.audio.play_menu("Menu_Tick");
+        // `WorldGen.SecretSeed.Enable(seed, playSound: true)`
+        // (`WorldGen.cs:527-541`) plays `SoundID.MenuAccept`
+        // when the seed unlocks; a disable is silent (B6).
+        if !row.enabled {
+            self.audio
+                .play_tracked_global(crate::audio::menu_accept_style());
+        }
+        if let Some(FrontScreen::SecretSeedsList(state)) = self.front.as_mut() {
+            ui::secret_seeds_list::toggle_row(&mut state.draft, &row);
+        }
+        // `WorldGen.SecretSeed.Enable` (`WorldGen.cs:510-525`)
+        // → `SecretSeedsTracker.AddSeedToTrack` (`:47-55`):
+        // the unlock text joins the persisted list and
+        // `Main.SaveSettings` writes it, so the row survives a
+        // restart. A disable never removes it (`:527-534`).
+        if !row.enabled && self.settings.track_secret_seed(&row.unlock_text) {
+            if let Err(e) = self.settings.save() {
+                log::warn!("secret seed config save failed: {e}");
+            }
+            // The screen's own tracker snapshot keeps the row an
+            // `interface_rows_with_tracker` input, exactly like
+            // the C# static list (`SecretSeedsTracker.cs:14`).
+            if let Some(FrontScreen::SecretSeedsList(state)) = self.front.as_mut() {
+                state.tracked = self.settings.secret_seeds.clone();
+            }
+        }
+    }
+
+    /// `MouseOverSeed` (`UIWorldCreationAdvancedSecretSeedsList.cs:169-180`):
+    /// on the hover-enter edge of a row while `Main.mouseLeft` is held, C#
+    /// calls `listeningElement.LeftMouseDown(evt)` →
+    /// `GroupOptionButton.LeftMouseDown` (sound 12) → `ClickSecretSeed`
+    /// (`:221-238`). `hit` is [`App::front_hit`]'s element id for the hovered
+    /// element (`SECRET_SEEDS_ROW_BASE + row`); the caller fires only on the
+    /// hover change (`UserInterface.cs:209-217`), never per frame.
+    pub(crate) fn secret_seeds_hover_reclick(&mut self, hit: Option<u32>) {
+        if !self.front_mouse_down
+            || !matches!(&self.front, Some(FrontScreen::SecretSeedsList(_)))
+        {
+            return;
+        }
+        if let Some(i) = hit.and_then(|h| h.checked_sub(SECRET_SEEDS_ROW_BASE)) {
+            self.secret_seeds_row_click(i as usize);
         }
     }
 
@@ -7648,6 +7687,7 @@ pub(crate) mod front_flow_tests {
             renderer: None,
             post: None,
             noise_tex: None,
+            noir_noise_tex: None,
             water_mask: None,
             targets: None,
             target_compositor: None,

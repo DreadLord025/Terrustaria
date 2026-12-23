@@ -286,6 +286,13 @@ pub struct HitEffectOutcomeC {
     /// `SlotId::from_float(npc.local_ai[i])` the consumer stops
     /// (`SoundEngine.GetActiveSound(...)?.Stop()`; draws nothing).
     pub stop_local_ai_sounds: [bool; 3],
+    /// The 246 GolemHead detach seam (`NPC.cs:86068-86073`): on death
+    /// (`life <= 0`, `Main.netMode != 1`), `NewNPC(GetSpawnSource_NPCHurt(),
+    /// (int)Center.X, (int)position.Y + height, 249, whoAmI)` spawns the free
+    /// head 249 at the attached head's bottom-centre. The consumer
+    /// (`world_sim/npcs.rs`, `apply_hit_effect_outcome_c`) gates on
+    /// `!client`, pays the NewNPC getGoodWorld roll and pushes the 249.
+    pub golem_head_free_spawn: bool,
 }
 
 /// `Utils.RotatedBy` (`Utils.cs:1675-1684`), centre default (0,0): the
@@ -4280,13 +4287,16 @@ pub fn hit_effect_c(
     }
     // `:86059-86113` — the 245-249 Golem family arm. The 245 body (sites
     // 526-538), the 249 free head (sites 539-545) and the 247/248 fists
-    // (sites 546-548) spawn gores; the 246 head spawns a 249 (the roster
-    // seam in `world_sim/npcs.rs`'s GolemHead death case — no dust, no
-    // gore here, `NPC.cs:86068-86073`). The vanilla types arrive from the
-    // `npc_type` normalization at the head of this function.
+    // (sites 546-548) spawn gores; the 246 head spawns a 249
+    // (`NPC.cs:86068-86073`, `NewNPC((int)Center.X, (int)position.Y + height,
+    // 249, whoAmI)` — returned as the consumer's roster seam, no dust/gore
+    // here). The vanilla types arrive from the `npc_type` normalization at
+    // the head of this function.
     if npc.hp <= 0 {
         if npc_type == 245 {
             golem_body_random_gores(npc, dust, dust_ctx, gore, rng, world, hit_direction);
+        } else if npc_type == 246 {
+            outcome.golem_head_free_spawn = true;
         } else if npc_type == 249 {
             golem_head_free_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
         } else if npc_type == 247 || npc_type == 248 {

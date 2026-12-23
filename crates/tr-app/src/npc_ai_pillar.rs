@@ -531,30 +531,30 @@ pub fn pillar_ai_step(
     dust_ctx: &SpawnCtx,
 ) {
     let (w, h) = npc.size();
-    // ---- the ai[2] == 1 dissolve arm (:38970-39067) ----
+    // ---- the ai[2] == 1 dissolve arm (:39395-39492) ----
     if npc.ai[2] == 1.0 {
-        // :38972 — velocity = UnitY * velocity.Length(); Length() is
+        // :39397 — velocity = UnitY * velocity.Length(); Length() is
         // (float)Math.Sqrt of the f32 sum (double sqrt, Vector2.cs).
         let len = ((npc.vx * npc.vx + npc.vy * npc.vy) as f64).sqrt() as f32;
         npc.vx = 0.0;
         npc.vy = len;
-        // :38973-38980 — two SEQUENTIAL ifs (the 0.24 → 0.26 → 0.24 quirk).
+        // :39398-39405 — two SEQUENTIAL ifs (the 0.24 → 0.26 → 0.24 quirk).
         if npc.vy < 0.25 {
             npc.vy += 0.02;
         }
         if npc.vy > 0.25 {
             npc.vy -= 0.02;
         }
-        // :38981-38982
+        // :39406-39407
         npc.dont_take_damage = true;
         npc.ai[1] += 1.0;
-        // :38983-38986 — Opacity = 1 - (ai[1]-120)/60; the setter
-        // (NPC.cs:6826-6829) is (int)Clamp((1-value)*255, 0, 255).
+        // :39408-39411 — Opacity = 1 - (ai[1]-120)/60; the setter
+        // (NPC.cs:6857-6860) is (int)Clamp((1-value)*255, 0, 255).
         if npc.ai[1] > 120.0 {
             let opacity = 1.0 - (npc.ai[1] - 120.0) / 60.0;
             npc.alpha = ((1.0 - opacity) * 255.0).clamp(0.0, 255.0) as u8;
         }
-        // :38987-39002 — the per-type dissolve dust id (517→127, 422→229,
+        // :39412-39427 — the per-type dissolve dust id (517→127, 422→229,
         // 507→242, 493→135, default 6). W4-e2 arms the bodies.
         let num1290 = match npc.kind {
             NpcKind::SolarTower => 127,
@@ -565,8 +565,8 @@ pub fn pillar_ai_step(
         };
         let (dw, dh) = npc.size();
         let (dcx, dcy) = npc.center();
-        // :39003 — the gate draw happens even at ai[1] >= 120 (left
-        // operand first). W4-e2 site 39007: the 3-dust body ring.
+        // :39428 — the gate draw happens even at ai[1] >= 120 (left
+        // operand first). W4-e2 site 39432: the 3-dust body ring.
         if rng.next_max(5) == 0 && npc.ai[1] < 120.0 {
             for num1291 in 0..3 {
                 let fi = num1291 as f32;
@@ -595,8 +595,8 @@ pub fn pillar_ai_step(
                 d.scale = 1.0 + rng.next_float() + fi * 0.3;
             }
         }
-        // :39016-39030 — three Next(4) gates, only while ai[1] < 150.
-        // W4-e2 site 39022: the top plume (same shape as the ambient one,
+        // :39441-39455 — three Next(4) gates, only while ai[1] < 150.
+        // W4-e2 site 39447: the top plume (same shape as the ambient one,
         // but the velocity multiplier is (1 + ai[1]/180·0.5) and the
         // colour stays the spawn default).
         if npc.ai[1] < 150.0 {
@@ -621,7 +621,7 @@ pub fn pillar_ai_step(
                 }
             }
         }
-        // :39031-39049 — drawn even at ai[1] >= 150. W4-e2 site 39039:
+        // :39456-39474 — drawn even at ai[1] >= 150. W4-e2 site 39464:
         // the 3×(6-dust burst + SelectRandom(1,18) sound). Per outer
         // iteration: vector196 = Center + UnitY.RotatedByRandom(4π/3) *
         // (width, height) * 0.7 * NextFloat (the rotation pair FIRST,
@@ -629,7 +629,7 @@ pub fn pillar_ai_step(
         // 1 + NextFloat*2 + ai[1]/180*4; then 6 × NewDust(vector196, 4,
         // 4, num1290) with position = vector196, velocity.X *= num1294,
         // velocity.Y = -|velocity.Y| * num1294, noGravity, fadeIn 1,
-        // scale = 1.5 + NextFloat + i*0.13; then the sound (:39047).
+        // scale = 1.5 + NextFloat + i*0.13; then the sound (:39472).
         if rng.next_max(5) == 0 && npc.ai[1] < 150.0 {
             for _ in 0..3 {
                 let (rx, ry) = rotated_unit_y_random(rng, 4.188790321350098);
@@ -652,14 +652,14 @@ pub fn pillar_ai_step(
                     d.fade_in = 1.0;
                     d.scale = 1.5 + rng.next_float() + num1295 as f32 * 0.13;
                 }
-                // :39047 — SelectRandom(1, 18): ONE Next(2) draw here
+                // :39472 — SelectRandom(1, 18): ONE Next(2) draw here
                 // (the pick), the play rides the queue (the case-3 pitch
                 // draw is the drain's, attenuation-gated).
                 let style = if rng.next_max(2) == 0 { 1 } else { 18 };
                 fx.dissolve_burst_sounds.push((vx196, vy196, style));
             }
         }
-        // :39050-39056 — drawn even at ai[1] >= 150. W4-e2 site 39052:
+        // :39475-39481 — drawn even at ai[1] >= 150. W4-e2 site 39477:
         // the 241 tail — NewDust(Left, width, INTEGER height/2, 241),
         // position = Center + UnitY.RotatedByRandom(4π/3) * (INTEGER
         // width/2, INTEGER height/2) * (0.8 + NextFloat*0.2) — NO 0.8
@@ -680,11 +680,11 @@ pub fn pillar_ai_step(
             d.velocity.x = 0.0;
             d.velocity.y = d.velocity.y.abs() * 0.25;
         }
-        // :39057-39060 — the 60-tick drone.
+        // :39482-39485 — the 60-tick drone.
         if npc.ai[1] % 60.0 == 1.0 {
             fx.dissolve_drone_sound = true;
         }
-        // :39061-39066 — death at 180: HitEffect(0, 1337) + checkDead ride
+        // :39486-39491 — death at 180: HitEffect(0, 1337) + checkDead ride
         // the sim's death sweep (the intercept passes through, ai[2]==1).
         if npc.ai[1] >= 180.0 {
             npc.hp = 0;
@@ -692,14 +692,14 @@ pub fn pillar_ai_step(
         }
         return;
     }
-    // ---- the ai[3] shield-break flash cycle (:39069-39100) ----
+    // ---- the ai[3] shield-break flash cycle (:39494-39525) ----
     if npc.ai[3] > 0.0 {
         let flag100 = pillar_shield(world, npc.kind) != 0;
         if flag100 != npc.dont_take_damage {
-            // :39089 — NPCDeath58 on the state flip.
+            // :39514 — NPCDeath58 on the state flip.
             fx.shield_break_sound = true;
         } else if npc.ai[3] == 1.0 {
-            // :39093 — NPCDeath3 on the first flash tick.
+            // :39518 — NPCDeath3 on the first flash tick.
             fx.shield_hit_sound = true;
         }
         npc.ai[3] += 1.0;
@@ -707,18 +707,18 @@ pub fn pillar_ai_step(
             npc.ai[3] = 0.0;
         }
     }
-    // ---- the per-type shield gate (:39101-39115) ----
+    // ---- the per-type shield gate (:39526-39540) ----
     npc.dont_take_damage = pillar_shield(world, npc.kind) != 0;
-    // ---- TargetClosest + the regen (:39116-39130) ----
+    // ---- TargetClosest + the regen (:39541-39555) ----
     let cand = session_candidate_for(player, npc.kind);
     target_closest(npc, world, &[cand], false, 94, ctx.ticker);
     let (cx, cy) = (npc.x + w * 0.5, npc.y + h * 0.5);
     let (pcx, pcy) = player.center();
-    // :39117-39120 — the far-player increment.
+    // :39542-39545 — the far-player increment.
     if distance(pcx, pcy, cx, cy) > 2000.0 {
         npc.local_ai[0] += 1.0;
     }
-    // :39121-39130 — the SECOND if's else resets the counter whenever it
+    // :39546-39555 — the SECOND if's else resets the counter whenever it
     // is < 60: the vanilla counter is inert (never accumulates past 1
     // through this arm alone). Kept exactly — see the module doc.
     if npc.local_ai[0] >= 60.0 {
@@ -728,21 +728,21 @@ pub fn pillar_ai_step(
     } else {
         npc.local_ai[0] = 0.0;
     }
-    // ---- the sine bob (:39131) ----
+    // ---- the sine bob (:39556) ----
     // Math.Sin runs in double on the f32 argument, cast back to float.
     npc.vx = 0.0;
     npc.vy = ((std::f32::consts::PI * 2.0 * npc.ai[0] / 300.0) as f64).sin() as f32 * 0.5;
-    // ---- the ground hover (:39132-39153) ----
+    // ---- the ground hover (:39557-39578) ----
     let origin_x = tile_coord(npc.x + w * 0.5);
     let origin_y = tile_coord(npc.y + h);
-    // :39137 — InWorld(origin, 60) && tile != null.
+    // :39562 — InWorld(origin, 60) && tile != null.
     if in_world(world, origin_x, origin_y, 60) && world.tile(origin_x, origin_y).is_some() {
         if let Some(found_y) = find_down_solid(world, origin_x, origin_y, 10) {
-            // :39141-39142 — 1 - |ΔY|/10, lift 1.5·that.
+            // :39566-39567 — 1 - |ΔY|/10, lift 1.5·that.
             let num1299 = 1.0 - (origin_y - found_y).abs() as f32 / 10.0;
             npc.y -= 1.5 * num1299;
         } else if find_down_solid(world, origin_x, origin_y, 20).is_none() {
-            // :39146-39151 — no solid within 20: sink 1.5·lerp, the
+            // :39569-39576 — no solid within 20: sink 1.5·lerp, the
             // Down(30) hit ramping 20→30 (clamped GetLerpValue).
             let mut num1300 = 1.0;
             if let Some(found_y) = find_down_solid(world, origin_x, origin_y, 30) {
@@ -755,9 +755,9 @@ pub fn pillar_ai_step(
             npc.y += 1.5 * num1300;
         }
     }
-    // ---- the edge clamps (:39154-39177) ----
+    // ---- the edge clamps (:39579-39602) ----
     let num1301 = world.width * 16;
-    // :39155 — the C# QUIRK: the Y extent is maxTilesX*16 too. Copied.
+    // :39580 — the C# QUIRK: the Y extent is maxTilesX*16 too. Copied.
     let num1302 = world.width * 16;
     let num1303 = 60 * 16;
     let num1304 = 80;

@@ -396,13 +396,25 @@ pub(crate) fn ai_glacier_fang_shot_pre(
             if (p.ai[0] as i32) <= 60 {
                 if let Some(pl) = player.as_deref_mut() {
                     let mana = crate::registry::item(pl.channel_item).map_or(0, |it| it.mana);
-                    let _ = crate::regen::check_mana(
-                        &mut pl.mana,
-                        &mut pl.slow_magic_use,
-                        mana,
-                        pl.mana_cost,
-                        true,
-                    );
+                    // `Player.cs:53237-53270`: a short pay with the Mana
+                    // Flower runs `QuickMana()` FIRST (`:53253`) and pays from
+                    // the refilled bar; the pool keeps the remaining mana and
+                    // parks the pass-tail drink intent (the Medusa Head / Last
+                    // Prism lane — `world_sim/projectiles.rs` re-runs the full
+                    // `check_mana_with_flower_on`), c19576.
+                    let scaled = (mana as f32 * pl.mana_cost) as i32;
+                    if pl.mana < scaled && pl.mana_flower {
+                        pl.slow_magic_use = false; // `:53239`
+                        p.wants_prism_flower_drink = Some(mana);
+                    } else {
+                        let _ = crate::regen::check_mana(
+                            &mut pl.mana,
+                            &mut pl.slow_magic_use,
+                            mana,
+                            pl.mana_cost,
+                            true,
+                        );
+                    }
                 }
             }
         }

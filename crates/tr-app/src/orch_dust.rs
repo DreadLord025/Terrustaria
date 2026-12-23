@@ -1,6 +1,6 @@
 //! W4-d54 batch 5 — ParticleOrchestrator dust sites 1-10 (the e4-reserved
 //! first-40 lane, `docs/research/67-dust-orch-sites-claims.md`):
-//! `Spawn_ArmletOfRuinRecharge` (`ParticleOrchestrator.cs:418-435`, site
+//! `Spawn_ArmletOfRuinRecharge` (`GameContent/Drawing/ParticleOrchestrator.cs:418-435`, site
 //! 423), `Spawn_PyroclasticStoneRecharge` (`:437-452`, site 442),
 //! `Spawn_SnappingStoneRecharge` (`:454-470`, site 459),
 //! `Spawn_SnappingStone` (`:593-646`, site 628), `Spawn_SnappingStoneMelee`

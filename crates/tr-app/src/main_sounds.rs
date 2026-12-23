@@ -36,9 +36,10 @@
 #![allow(dead_code)] // wiring deferred - the in-game windows land with their UI waves
 //!
 //! RNG: every g22 site is a draw-free legacy id (10/11/12 menu, 7 grab,
-//! 20 female hit, 1 player hit) EXCEPT the case-7 grab pitch
-//! (`LegacySoundPlayer.cs:725`, one `Main.rand.Next(-10, 11) * 0.01`) and the
-//! case-20 `Next(3)` slot pick (`:913`). The menu ids 10/11 draw nothing
+//! 20 female hit) EXCEPT the case-7 grab pitch
+//! (`LegacySoundPlayer.cs:725`, one `Main.rand.Next(-10, 11) * 0.01`), the
+//! case-20 `Next(3)` slot pick (`:913`) and the case-1 `Next(3)` slot pick
+//! (`:505`). The menu ids 10/11 draw nothing
 //! (`:750-769`); id 12 draws nothing and gates on
 //! `FocusHelper.AllowInputProcessing` (`:770-782`) — `Audio::play_single_voice`
 //! mirrors the gate by refusing `Menu_Tick` when the listener's
@@ -225,9 +226,10 @@ pub fn info_acc_hide_toggle(hidden: bool) -> bool {
 /// `Male = false`; the female->male arm plays case 1 (`:50396`) and sets
 /// `Male = true`. Returns `(new_male, cue_id)`. The `Player.Male` setter
 /// remaps `skinVariant` to the alt-gender reference (`Player.cs:
-/// 3411-3424`) — the caller applies it through `char_creation::set_male`.
+/// 3392-3412`) — the caller applies it through `char_creation::set_male`.
 /// Both plays are unpositioned previews (`PlayVoicePreview` parks the
-/// player at `(-1, -1)`, `UICharacterCreation.cs:1522-1524`); the case-20
+/// player at `(-1, -1)`,
+/// `GameContent/UI/States/UICharacterCreation.cs:1544-1545`); the case-20
 /// slot pick is the `audio::female_hit_play` tail (`sound::play_sound(20)`
 /// + ONE `Next(3)`, `LegacySoundPlayer.cs:911-923`) and the case-1 pick is
 /// `sound::player_hit_case1`, each ONE `Next(3)` on the caller's stream
@@ -243,8 +245,9 @@ pub fn gender_toggle_cue(male: bool) -> (bool, u32) {
 /// The menuMode 2 Randomize row's hair pick (`Main.cs:50421-50422`): the
 /// row plays 12 (`:50421`) then `Main.rand.Next(51)` (`:50422`) — the
 /// legacy 51-hair pool, NOT the 888 screen's 213-id `AvailableHairstyles`
-/// (`UICharacterCreation.cs:1549`). Returns the hair id; the cue is the
-/// constant 12 the caller plays BEFORE the draw (the C# order: sound, then
+/// (`GameContent/UI/States/UICharacterCreation.cs:1571`). Returns the hair
+/// id; the cue is the constant 12 the caller plays BEFORE the draw (the C#
+/// order: sound, then
 /// the roll chain `:50422-50451`). The rest of the chain (the `randColor`
 /// draws, the `Next(60, 120)` skin tint, the `Next(PlayerVariantID.Count)`
 /// variant) is the caller's — this helper pins only the g22 site's own
@@ -257,7 +260,7 @@ pub fn randomize_hair_legacy(rng: &mut dyn FnMut(i32) -> i32) -> i32 {
 /// the Randomize chain draws — three `Next(256)` channels, re-rolled while
 /// `r + g + b <= 150` (`:49212`), returned as `(r, g, b, 255)`. Each
 /// rejection consumes THREE draws on the caller's stream; the loop is
-/// unbounded in the C# (the `<= 150` gate keeps roughly 1 in 8 rolls).
+/// unbounded in the C# (the `<= 150` gate rejects roughly 1 in 29 rolls, ~3.5%).
 pub fn rand_color_legacy(rng: &mut dyn FnMut(i32) -> i32) -> [u8; 4] {
     loop {
         let r = rng(256); // `:49214`
@@ -532,10 +535,12 @@ pub fn world_select_scroll(
 ///
 /// The arrow arms carry their visibility gates: row 0 cues only at
 /// `menuSkip > 0` (`:51008`) and row 6 only at
-/// `menuSkip < WorldList.Count - 7` (`:51017`). An arrow row whose gate
-/// fails therefore FALLS THROUGH to the open arm below it — vanilla quirk
-/// the port keeps (the row is not drawn at that scroll position, so the
-/// click cannot really land there).
+/// `menuSkip < WorldList.Count - 7` (`:51017`). C# fills rows 0..6 with
+/// `WorldList[row + menuSkip].Name` and overwrites row 0/6 with the arrows only
+/// when those gates hold (`:50974-51007`), so an arrow row whose gate fails IS
+/// a live world row (row 0 at `menuSkip == 0` is `WorldList[0]`; row 6 on the
+/// last page is the last world) and falling into the open arm below it is the
+/// intended open-world action, not a phantom click.
 pub fn world_select_row_cue(
     row: i32,
     flag5: bool,
@@ -1004,8 +1009,8 @@ mod tests {
     fn g22_the_world_select_rows_cue_one_arm_of_the_chain() {
         // The up tick (:51010) only fires while the arrow is drawn.
         assert_eq!(world_select_row_cue(0, false, 5, 20), Some(12));
-        // At the top the up row's gate fails and it falls through to the
-        // open arm (:51035) — the vanilla else-if quirk.
+        // At the top row 0 is the world row WorldList[0] (not an arrow since
+        // menuSkip == 0), so the open arm (:51035) is the intended outcome.
         assert_eq!(world_select_row_cue(0, false, 0, 20), Some(10));
         // The down tick (:51019) only fires while more worlds follow.
         assert_eq!(world_select_row_cue(6, false, 0, 20), Some(12));

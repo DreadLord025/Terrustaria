@@ -4303,7 +4303,13 @@ mod tests {
 /// bindings. Missing content returns None and `PostPipeline::apply_filter` binds
 /// its checkerboard fallback instead (plan edge case).
 pub(crate) fn load_noise_texture(gpu: &tr_render::Gpu) -> Option<wgpu::Texture> {
-    let path = crate::assets::content_dir()?.join("Images/Misc/noise.xnb");
+    load_noise_texture_at(gpu, "Images/Misc/noise.xnb")
+}
+
+/// As [`load_noise_texture`], for any content image path relative to `Content/`
+/// (c32205: `Noir` binds `Images/NoirNoise.xnb`, `ScreenEffectInitializer.cs:29`).
+pub(crate) fn load_noise_texture_at(gpu: &tr_render::Gpu, rel: &str) -> Option<wgpu::Texture> {
+    let path = crate::assets::content_dir()?.join(rel);
     let img = tr_content::load_texture(&path).ok()?;
     let tex = gpu.device.create_texture_with_data(
         &gpu.queue,

@@ -470,6 +470,7 @@ impl App {
         // reads the App's post pipeline, noise image and live `FilterDriver`.
         let post = self.post.as_mut();
         let noise_tex = self.noise_tex.as_ref();
+        let noir_noise_tex = self.noir_noise_tex.as_ref();
         let filter_driver = &self.filter_driver;
         let compositor = self
             .target_compositor
@@ -673,6 +674,7 @@ impl App {
             capture_family: &mut self.capture_family,
             post,
             noise_tex,
+            noir_noise_tex,
             filter_driver: Some(filter_driver),
         };
         // The finished-image save (`FinishCapture`, `CaptureCamera.cs:370-

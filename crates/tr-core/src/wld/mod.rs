@@ -3377,18 +3377,36 @@ mod tests {
     #[test]
     fn test_DW_1_4_the_prologue_and_pointers_are_hand_computed() {
         let world = World::new("SaveFixture".into(), 8, 6);
-        let buf = to_bytes(&world, &SectionData::default(), 1).expect("framing writes");
+        // The all-default C# world still saves the six persistent creative
+        // powers (`CreativePowerManager.SaveToWorld:125-137`, registered by
+        // `Initialize:86-105`): ids 0/8/9/10/12/13 at their `Reset` defaults
+        // (toggles false, slider caches 0.0) = 4+7+4+4+7+4 bytes + the
+        // `false` terminator = 31 bytes.
+        let data = SectionData {
+            creative_powers: sections::WldCreativePowers {
+                records: vec![
+                    (0, sections::WldCreativeValue::Bool(false)),
+                    (8, sections::WldCreativeValue::F32(0.0)),
+                    (9, sections::WldCreativeValue::Bool(false)),
+                    (10, sections::WldCreativeValue::Bool(false)),
+                    (12, sections::WldCreativeValue::F32(0.0)),
+                    (13, sections::WldCreativeValue::Bool(false)),
+                ],
+            },
+            ..Default::default()
+        };
+        let buf = to_bytes(&world, &data, 1).expect("framing writes");
 
         // Hand-computed from the C# 1.4.6.2 table (all-default world, seed
         // text "0"): 70-byte prologue + 97 (u16 754 + the 95-byte importance
         // bitmap) + 66 (world head: name 12 + seed 2 + generator 8 + GUID 16
         // + world id 4 + bounds 16 + maxTilesY 4 + maxTilesX 4) + 2268 (the
-        // flags block: 2201 + the 67-byte default manifest JSON string prefix
-        // and payload, including the 1.4.6 `noSpidersSeed` byte at
-        // `SaveWorldFlags:1446`) + 16 tiles
-        // (8 columns x one air record [0x40, 5]) + 35 (the eight stub
-        // sections: 2+2+6+4+4+4+12+1) + footer (1 + 12 + 4).
-        assert_eq!(buf.len(), 2569);
+        // flags block: 2201 - 1 empty manifest string + 68 for the 67-byte
+        // default manifest JSON string, including the 1.4.6 `noSpidersSeed`
+        // byte at `SaveWorldFlags:1446`) + 16 tiles
+        // (8 columns x one air record [0x40, 5]) + 65 (the eight sections:
+        // 2+2+6+4+4+4+12+31) + footer (1 + 12 + 4).
+        assert_eq!(buf.len(), 2599);
         // Prologue: i32 329 (`SaveFileFormatHeader:1191`), 20-byte metadata,
         // i16 11, 11 x i32.
         assert_eq!(&buf[0..4], &329i32.to_le_bytes());
@@ -3404,7 +3422,7 @@ mod tests {
         // header+flags at 2501, the tiles at 2517 (each tile record is
         // [0x40, 5] — air, RLE 1-byte run of 5), then the eight stubs.
         let want: [i32; 11] = [
-            167, 2501, 2517, 2519, 2521, 2527, 2531, 2535, 2539, 2551, 2552,
+            167, 2501, 2517, 2519, 2521, 2527, 2531, 2535, 2539, 2551, 2582,
         ];
         for (i, p) in want.iter().enumerate() {
             let at = 26 + 4 * i;
@@ -3460,12 +3478,26 @@ mod tests {
         assert_eq!(&buf[2526..2527], &[0], "tower terminator");
         assert_eq!(&buf[2527..2539], &[0u8; 12], "te + plates + rooms counts");
         assert_eq!(&buf[2539..2551], &[0u8; 12], "bestiary 3 counts");
-        assert_eq!(&buf[2551..2552], &[0], "creative terminator");
+        // The creative powers at 2551..2582: the six default persistent
+        // records (`SaveToWorld:125-137`) and the `false` terminator.
+        assert_eq!(
+            &buf[2551..2582],
+            &[
+                1, 0, 0, 0, // 0 FreezeTime: true, id 0, Enabled false
+                1, 8, 0, 0, 0, 0, 0, // 8 ModifyTimeRate: f32 cache 0.0
+                1, 9, 0, 0, // 9 FreezeRainPower: false
+                1, 10, 0, 0, // 10 FreezeWindDirectionAndStrength: false
+                1, 12, 0, 0, 0, 0, 0, // 12 DifficultySliderPower: f32 cache 0.0
+                1, 13, 0, 0, // 13 StopBiomeSpreadPower: false
+                0, // the list terminator (`:137`)
+            ],
+            "creative powers: the six default persistent records"
+        );
         // The footer triple `(true, worldName, worldId)`.
-        assert_eq!(&buf[2552..2553], &[1]);
-        assert_eq!(buf[2553], 11, "name length prefix");
-        assert_eq!(&buf[2554..2565], b"SaveFixture");
-        assert_eq!(&buf[2565..2569], &0i32.to_le_bytes());
+        assert_eq!(&buf[2582..2583], &[1]);
+        assert_eq!(buf[2583], 11, "name length prefix");
+        assert_eq!(&buf[2584..2595], b"SaveFixture");
+        assert_eq!(&buf[2595..2599], &0i32.to_le_bytes());
     }
 
     #[test]
@@ -3853,7 +3885,6 @@ mod tests {
         world.saved_golfer = true;
         world.downed_ancient_cultist = true;
         world.downed_moon_lord = true;
-        world.downed_empress_of_light = true; // W4-d125
         world.downed_queen_slime = true;
         // W4-f45: the four tower downeds and the four actives ride the
         // round-trip in an ALTERNATING pattern. A run of identical values
@@ -3903,13 +3934,8 @@ mod tests {
         world.unlocked_slime_purple_spawn = true;
         world.unlocked_slime_yellow_spawn = false;
         world.unlocked_slime_copper_spawn = true;
-        // W4-f39: the five seasonal moon-boss downeds + the force-today pair
-        // round-trip at non-default values.
-        world.downed_halloween_king = true;
-        world.downed_halloween_tree = true;
-        world.downed_christmas_ice_queen = true;
-        world.downed_christmas_santank = true;
-        world.downed_christmas_tree = true;
+        // W4-f39: the force-today pair round-trips at non-default values (the
+        // five seasonal moon-boss downeds are set in the census above).
         world.force_halloween_for_today = true;
         world.force_xmas_for_today = true;
         // W4-g71: the three new setBG style bytes at non-default values.
@@ -3966,7 +3992,6 @@ mod tests {
         world.cloud_bg_active = -12345;
         world.num_clouds = 150;
         world.saved_bartender = true;
-        world.crimson = true;
         world.dungeon_x = 123;
         world.dungeon_y = 456;
         // W4-f45 Ph4: the banner tally (two non-zero entries at their dense
@@ -3980,7 +4005,6 @@ mod tests {
         world.banner_claimable[1] = 3;
         world.banner_claimable[69] = 2;
         world.tree_tops = std::array::from_fn(|i| i as i32 + 1);
-        world.unlocked_slime_blue_spawn = true;
         world.unlocked_merchant_spawn = true;
         world.unlocked_demolitionist_spawn = true;
         world.unlocked_dye_trader_spawn = true;
@@ -3989,25 +4013,9 @@ mod tests {
         world.unlocked_nurse_spawn = true;
         // W4-f45: the extra respawn anchors (the c46 lane's list).
         world.extra_spawn_points = vec![(10, 20), (30, 40)];
-        // W4-f45: the pet-license trio (the f43 lane's consumers).
-        world.bought_cat = true;
-        world.bought_dog = true;
-        world.bought_bunny = true;
-        // W4-f45: the booster pair (the g89b lane's co-claim).
-        world.combat_book_volume_two_was_used = true;
-        world.peddlers_satchel_was_used = true;
         // W4-f45: the five remaining slime-colour unlocks (the town-slime kinds
-        // are unported; the latches round-trip) — the alternating run above.
-        world.unlocked_slime_green_spawn = true;
-        world.unlocked_slime_old_spawn = false;
-        world.unlocked_slime_purple_spawn = true;
-        world.unlocked_slime_yellow_spawn = false;
-        world.unlocked_slime_copper_spawn = true;
-        // W4-g89e: the vol-two book flag (WorldFile.cs:1424, v259) rides
-        // the round-trip at a non-default value too.
-        world.combat_book_volume_two_was_used = true;
-        // W4-g90 lane 7: the satchel flag rides the round-trip too.
-        world.peddlers_satchel_was_used = true;
+        // are unported; the latches round-trip) — already in the alternating
+        // run above.
         // c3180: the 1.4.6 `noSpidersSeed` byte (`SaveWorldFlags:1446`) rides
         // the round-trip at a non-default value too.
         world.no_spiders_seed = true;
@@ -4248,10 +4256,6 @@ mod tests {
             "{context}: downedMoonlord"
         );
         assert_eq!(
-            got.downed_empress_of_light, want.downed_empress_of_light,
-            "{context}: downedEmpressOfLight"
-        );
-        assert_eq!(
             got.downed_queen_slime, want.downed_queen_slime,
             "{context}: downedQueenSlime"
         );
@@ -4312,11 +4316,6 @@ mod tests {
         assert_eq!(
             got.unlocked_slime_red_spawn, want.unlocked_slime_red_spawn,
             "{context}: unlockedSlimeRedSpawn"
-        );
-        // W4-a6: the combat book vol.2 byte.
-        assert_eq!(
-            got.combat_book_volume_two_was_used, want.combat_book_volume_two_was_used,
-            "{context}: combatBookVolumeTwoWasUsed"
         );
         // W4-a6: the peddler's satchel byte.
         assert_eq!(
@@ -4409,12 +4408,6 @@ mod tests {
             got.saved_bartender, want.saved_bartender,
             "{context}: savedBartender"
         );
-        assert_eq!(got.crimson, want.crimson, "{context}: crimson");
-        assert_eq!(
-            (got.dungeon_x, got.dungeon_y),
-            (want.dungeon_x, want.dungeon_y),
-            "{context}: dungeon anchor"
-        );
         // W4-f45 Ph4: the banner tally + the seven spawn unlocks.
         assert_eq!(
             got.banner_kill_counts, want.banner_kill_counts,
@@ -4461,18 +4454,6 @@ mod tests {
             got.extra_spawn_points, want.extra_spawn_points,
             "{context}: extraSpawnPoints"
         );
-        assert_eq!(got.bought_cat, want.bought_cat, "{context}: boughtCat");
-        assert_eq!(got.bought_dog, want.bought_dog, "{context}: boughtDog");
-        assert_eq!(got.bought_bunny, want.bought_bunny, "{context}: boughtBunny");
-        assert_eq!(
-            got.combat_book_volume_two_was_used, want.combat_book_volume_two_was_used,
-            "{context}: combatBookVolumeTwoWasUsed"
-        );
-        // W4-g90 lane 7: the satchel flag byte.
-        assert_eq!(
-            got.peddlers_satchel_was_used, want.peddlers_satchel_was_used,
-            "{context}: peddlersSatchelWasUsed"
-        );
         assert_eq!(
             got.unlocked_slime_green_spawn, want.unlocked_slime_green_spawn,
             "{context}: unlockedSlimeGreenSpawn"
@@ -4493,27 +4474,8 @@ mod tests {
             got.unlocked_slime_copper_spawn, want.unlocked_slime_copper_spawn,
             "{context}: unlockedSlimeCopperSpawn"
         );
-        // W4-f39: the seasonal moon-boss downeds + the force-today pair.
-        assert_eq!(
-            got.downed_halloween_king, want.downed_halloween_king,
-            "{context}: downedHalloweenKing"
-        );
-        assert_eq!(
-            got.downed_halloween_tree, want.downed_halloween_tree,
-            "{context}: downedHalloweenTree"
-        );
-        assert_eq!(
-            got.downed_christmas_ice_queen, want.downed_christmas_ice_queen,
-            "{context}: downedChristmasIceQueen"
-        );
-        assert_eq!(
-            got.downed_christmas_santank, want.downed_christmas_santank,
-            "{context}: downedChristmasSantank"
-        );
-        assert_eq!(
-            got.downed_christmas_tree, want.downed_christmas_tree,
-            "{context}: downedChristmasTree"
-        );
+        // W4-f39: the force-today pair (the five seasonal moon-boss downeds
+        // are asserted above).
         assert_eq!(
             got.force_halloween_for_today, want.force_halloween_for_today,
             "{context}: forceHalloweenForToday"
@@ -4658,8 +4620,13 @@ mod tests {
         tail[96..100].copy_from_slice(&world.cloud_bg_active.to_le_bytes());
         tail[100..102].copy_from_slice(&(world.num_clouds as i16).to_le_bytes());
         tail[102..106].copy_from_slice(&world.wind_speed_target.to_le_bytes());
-        // savedAngler..savedGolfer follow the 4-byte angler-list count at
-        // 106..110 (88 trio-end + 8 setBG + 10 clouds/wind = 106).
+        // savedAngler..savedGolfer follow the angler list (`WorldFile.cs:1346-
+        // 1350`): the i32 count at 106..110 (88 trio-end + 8 setBG + 10
+        // clouds/wind = 106), then one .NET string per name spliced at 110 at
+        // the end of this function (the fixture's template carries zero).
+        tail[106..110].copy_from_slice(
+            &(world.angler_who_finished_today.len() as i32).to_le_bytes(),
+        );
         tail[110] = u8::from(world.saved_angler); // savedAngler (`:1351`)
         tail[111..115].copy_from_slice(&(world.angler_quest as i32).to_le_bytes()); // anglerQuest (`:1352`)
         tail[115] = u8::from(world.saved_stylist); // savedStylist (`:1353`)
@@ -4670,7 +4637,8 @@ mod tests {
         tail[122..126].copy_from_slice(&world.cultist_delay.to_le_bytes());
         // W4-f45 Ph4: the banner kill array — the i16 count at 126..128, then
         // 293 i32s at 128..1300 (`BannerSystem.Save`, `:1358`). The dense
-        // entries carry the world's tally; the claimable array stays zero.
+        // entries carry the world's tally; the claimable array follows at
+        // 1300..1888 (`BannerSystem.Save:172-186`).
         for (i, &kills) in world.banner_kill_counts.iter().enumerate().take(293) {
             let at = 128 + 4 * i;
             tail[at..at + 4].copy_from_slice(&kills.to_le_bytes());
@@ -4833,6 +4801,15 @@ mod tests {
         // so address it from the end.
         let tail_len = tail.len();
         tail[tail_len - 69] = u8::from(world.no_spiders_seed);
+        // The angler names (`WorldFile.cs:1346-1350`): `BinaryWriter.Write(string)`
+        // after the count at 106..110. Splicing them at 110 shifts savedAngler
+        // and every later already-patched field by their byte length (and the
+        // relative `tail_len - 69` anchor stays on noSpidersSeed).
+        let mut angler = Writer::new();
+        for name in &world.angler_who_finished_today {
+            angler.cs_string(name);
+        }
+        tail.splice(110..110, angler.into_inner());
         b.extend(tail);
         b
     }
@@ -4952,9 +4929,12 @@ mod tests {
         let mut world = World::new("Tiles".into(), 2, 300);
         let set = |w: &mut World, x: i32, y: i32, mut t: Tile| {
             let idx = w.index(x, y);
-            // `Main.tileFrameImportant` is the compiled table; the writer and
-            // the reader both use it (`SaveWorldTiles:1482`, `WorldFile.cs:
-            // 2592`), not the per-world mirror.
+            // The writer keys on the compiled `Main.tileFrameImportant`
+            // (`SaveWorldTiles:1482`, `SaveFileFormatHeader:1201-1221`); the
+            // C# reader is keyed by the file header's importance bitmap
+            // (`LoadFileFormatHeader:1955-1974` -> `LoadWorld_Version2:1802`
+            // -> `LoadWorldTiles:2592`), which this writer emits from that same
+            // compiled table. The per-world mirror is not consulted.
             let important = crate::tileobject::frame_important(t.kind);
             if t.flags & FLAG_ACTIVE == 0 {
                 // `LoadWorldTiles` never touches an inactive record's frames
@@ -5106,24 +5086,27 @@ mod tests {
     #[test]
     fn test_DW_2_3_a_non_batchable_kind_writes_no_rle_run() {
         let mut world = World::new("a".into(), 1, 4);
-        world.frame_important = vec![false; crate::tiledata::TILE_COUNT];
-        world.frame_important[423] = true;
+        // All four tiles are identical (frames 0,0), so `isTheSameAs` /
+        // `encoded_same` agrees on every field and ONLY the
+        // `AllowsSaveCompressionBatching[423] == false` gate
+        // (`TileID.cs:155`) can suppress the RLE run.
         for y in 0..4 {
             let idx = world.index(0, y);
-            world.tiles[idx] = tile(423, 18 * y as i16, 0);
+            world.tiles[idx] = tile(423, 0, 0);
         }
         let mut w = Writer::new();
         sections::tiles::write(&mut w, &world);
         // Four standalone records: b = 0x22 (active + the 16-bit-kind bit,
-        // because 423 > 255), the kind in two bytes, the frames — and no RLE
-        // count, because 423 is not batchable (`TileID.cs:155`).
+        // because 423 > 255), the kind in two bytes, the frames (423 is
+        // frame-important) — and no RLE count byte.
+        let kind_bytes = 423u16.to_le_bytes();
         let mut want = Vec::new();
-        for y in 0..4i16 {
-            let kind_bytes = [423u16 as u8, (423u16 >> 8) as u8];
+        for _ in 0..4 {
             want.extend_from_slice(&[0x22, kind_bytes[0], kind_bytes[1]]);
-            want.extend_from_slice(&(18 * y).to_le_bytes());
+            want.extend_from_slice(&0i16.to_le_bytes());
             want.extend_from_slice(&0i16.to_le_bytes());
         }
+        assert_eq!(want.len(), 28, "4 standalone 7-byte records, no RLE");
         assert_eq!(w.into_inner(), want);
     }
 
@@ -5153,8 +5136,6 @@ mod tests {
         // frameY: the bytes round-trip through the reader with 0 there — the
         // documented asymmetry, not a writer bug.
         let mut world = World::new("a".into(), 1, 1);
-        world.frame_important = vec![false; crate::tiledata::TILE_COUNT];
-        world.frame_important[144] = true;
         world.tiles[0] = tile(144, 10, 200);
         let buf = to_bytes(&world, &SectionData::default(), 1).expect("writes");
         let mut w = Writer::new();
@@ -5468,11 +5449,12 @@ mod tests {
     // header/flags metadata, the eight payload sections, and the weather-event
     // snapshot (the newest slice).
 
-    /// One frame-important solid tile: kind 137 (Dart Trap,
-    /// `Main.tileFrameImportant[137]` — `Main.cs:7431` — so the frames ride
+    /// One frame-important solid tile: kind 137 (Traps, `TileID.cs:711`,
+    /// `Main.tileFrameImportant[137]` — `Main.cs:7717` — so the frames ride
     /// the wire, `SaveWorldTiles:1482`) that also passes
     /// `TileID.Sets.SaveSlopes[137]` (`TileID.cs:429-433`: `Main.tileSolid[type]
-    /// || NonSolidSaveSlopes[type]`), so the slope/half-brick bytes survive
+    /// || NonSolidSaveSlopes[type]`, `Main.tileSolid[137]` at `Main.cs:7731`),
+    /// so the slope/half-brick bytes survive
     /// `LoadWorldTiles:2658`'s SaveSlopes gate. Kind 3 (Plants) is
     /// frame-important too but not a SaveSlopes kind, so its slope/half-brick
     /// bytes are dropped on load exactly like the C#.
@@ -5528,6 +5510,10 @@ mod tests {
         world.tiles[i].set_slope(1);
         let i = world.index(2, 1);
         world.tiles[i].set_slope(3);
+        let i = world.index(2, 3);
+        world.tiles[i].set_slope(2);
+        let i = world.index(2, 4);
+        world.tiles[i].set_slope(4);
         let i = world.index(2, 2);
         world.tiles[i].flags |= FLAG_HALF_BRICK;
         // Actuator + inactive (`b3` 0x02 / 0x04).
@@ -5714,38 +5700,42 @@ mod tests {
     /// wrote `"0"` for every non-decimal text and destroyed the secret seed.
     #[test]
     fn d1_2_text_and_numeric_seed_texts_survive_a_wld_roundtrip() {
-        for text in [
-            "getfixedboi",
-            "12345",
-            "-123",
-            "pumpkinseason|42",
-            // The `int.TryParse` boundary: `3000000000` is not an i32, so C#
-            // takes the CRC arm; `i32::MIN` maps to `i32::MAX`.
-            "3000000000",
-            "9999999999",
-            "-2147483648",
+        // Independently known C# `TranslateSeed` results
+        // (`WorldFileData.cs:389-400`): a decimal inside i32 -> `Math.Abs`
+        // (`i32::MIN` -> `i32::MAX`), otherwise `Crc32.Calculate` of the raw
+        // text. `3000000000`/`9999999999` overflow i32, so they take the CRC
+        // arm.
+        for (text, expected) in [
+            ("getfixedboi", 536_635_823u64),
+            ("12345", 12_345),
+            ("-123", 123),
+            ("pumpkinseason|42", 628_978_171),
+            ("3000000000", 3_948_266_485),
+            ("9999999999", 719_060_942),
+            ("-2147483648", i32::MAX as u64),
         ] {
             let mut world = World::new("Seed".into(), 8, 6);
             world.set_seed_text(text);
-            world.seed = crate::seeds::translate_seed(text) as u32 as u64;
+            world.seed = expected;
             let buf = to_bytes(&world, &SectionData::default(), 1).expect("writes");
             let back = parse(&buf).expect("parses");
             assert_eq!(back.seed_text, text, "the seed text stays verbatim");
-            assert_eq!(back.seed, world.seed, "the derived seed matches C#");
+            assert_eq!(back.seed, expected, "the derived seed matches C#");
             // A second save keeps the text too (the loss the audit found was on
             // the re-save of an already-loaded world).
             let again = to_bytes(&back, &SectionData::default(), 2).expect("re-writes");
             let third = parse(&again).expect("re-parses");
             assert_eq!(third.seed_text, text, "the re-save keeps the text");
-            assert_eq!(third.seed, world.seed, "the derived seed is stable");
+            assert_eq!(third.seed, expected, "the derived seed is stable");
         }
-        // The text arm is a real hash, not 0: `getfixedboi`'s seed.
+        // The text arm is a real hash, not 0: `getfixedboi`'s seed (CRC-32).
         let mut world = World::new("Secret".into(), 8, 6);
         world.set_seed_text("getfixedboi");
-        world.seed = crate::seeds::translate_seed("getfixedboi") as u32 as u64;
-        assert_ne!(world.seed, 0, "the secret seed is not the old 0");
+        world.seed = 536_635_823;
         let buf = to_bytes(&world, &SectionData::default(), 1).expect("writes");
-        assert_eq!(parse(&buf).unwrap().seed_text, "getfixedboi");
+        let parsed = parse(&buf).unwrap();
+        assert_eq!(parsed.seed_text, "getfixedboi");
+        assert_eq!(parsed.seed, 536_635_823, "the secret seed is not the old 0");
         // A world that never came from a `.wld` header (no text recorded) still
         // writes its u64 seed's decimal form — the pre-D1-2 behaviour.
         let mut numeric = World::new("Numeric".into(), 8, 6);
@@ -5851,15 +5841,12 @@ mod tests {
         // `SaveTileEntities:3364` (6), `SaveWeightedPressurePlates:3421` (7),
         // `SaveTownManager:3447` (8), `SaveBestiary:3458` (9),
         // `SaveCreativePowers:3474` (10).
-        let mut world = World::new("Sections".into(), 8, 6);
-        // A saveable world carries `Main.tileFrameImportant` — the compiled
-        // table the loader mirrors (`WorldFile.cs:1187-1223`/`:1955-1974`). A bare
-        // `World::new` leaves it empty, which would make the re-save write a
-        // different header bitmap from the one the load produces, breaking the
-        // byte-stability check below (B3).
-        world.frame_important = (0..crate::tiledata::TILE_COUNT)
-            .map(|k| crate::tileobject::frame_important(k as u16))
-            .collect();
+        let world = World::new("Sections".into(), 8, 6);
+        // The writer emits the compiled `Main.tileFrameImportant` bitmap
+        // (`SaveFileFormatHeader:1201-1221`; `sections/header.rs`'s
+        // `write_bitmap` ignores the per-world mirror), and `parse` mirrors
+        // that compiled table back into `World.frame_important` (`:436-446`),
+        // so the re-write below is byte-stable without pre-filling the mirror.
         let data = section_zoo();
         let buf = to_bytes(&world, &data, 1).expect("writes");
         let back = parse_with_sections(&buf).expect("the saved world parses");
@@ -6087,9 +6074,9 @@ mod tests {
         // (the stale v326 1.4.5.8-era harness output, c3193) and re-writes
         // every section it models byte-for-byte. Sections 2..10 (tiles, chests,
         // signs, NPCs, tile entities, plates, town rooms, bestiary, creative
-        // powers) and the footer are byte-identical; the prologue's pointer table
-        // and the header/flags block carry the documented unowned-field
-        // divergences (the next test pins those exactly).
+        // powers) and the footer are byte-identical, and so are the prologue's
+        // pointer table and the header/flags block: 0 divergences after
+        // D5-4/D5-6 closed the last unowned fields (the next test pins that).
         let loaded = golden_loaded();
         let bag = golden_bag(&loaded);
         let rewritten = to_bytes(&loaded.world, &bag, 1).expect("re-write");
@@ -6182,11 +6169,15 @@ mod tests {
         cmp!("cloudBGActive", i32); cmp!("numClouds", i16); cmp!("windSpeedTarget", f32);
         let fa = fr.i32().unwrap(); let ra = rr.i32().unwrap();
         assert_eq!(fa, ra, "angler count");
-        for _ in 0..fa { fr.cs_string(); } for _ in 0..ra { rr.cs_string(); }
+        for i in 0..fa {
+            let a = fr.cs_string().unwrap(); let b = rr.cs_string().unwrap();
+            if a != b { diffs.push(format!("angler[{i}]")); }
+        }
         cmp!("savedAngler", boolean); cmp!("anglerQuest", i32); cmp!("savedStylist", boolean);
         cmp!("savedTaxCollector", boolean); cmp!("savedGolfer", boolean);
         cmp!("invasionSizeStart", i32); cmp!("cultistDelay", i32);
-        // BannerSystem.Save: the counts differ at index 1 (the fixture's banner).
+        // BannerSystem.Save: the counts are owned too (the fixture's banner
+        // state matches; D5-4/D5-6 closed the last divergences).
         let fkc = fr.i16().unwrap(); let rkc = rr.i16().unwrap();
         assert_eq!(fkc, rkc);
         for i in 0..fkc {
@@ -6204,7 +6195,10 @@ mod tests {
         cmp!("partyManual", boolean); cmp!("partyGenuine", boolean); cmp!("partyCooldown", i32);
         let fp = fr.i32().unwrap(); let rp = rr.i32().unwrap();
         assert_eq!(fp, rp);
-        for _ in 0..fp { fr.i32(); } for _ in 0..rp { rr.i32(); }
+        for i in 0..fp {
+            let a = fr.i32().unwrap(); let b = rr.i32().unwrap();
+            if a != b { diffs.push(format!("celebrant[{i}]")); }
+        }
         cmp!("sandstormHappening", boolean); cmp!("sandstormTimeLeft", i32); cmp!("sandstormSeverity", f32); cmp!("sandstormIntended", f32);
         cmp!("savedBartender", boolean); cmp!("DD2T1", boolean); cmp!("DD2T2", boolean); cmp!("DD2T3", boolean);
         for n in ["mushroomBG","underworldBG","treeBG2","treeBG3","treeBG4"] { cmp!(n, u8); }
@@ -6230,7 +6224,11 @@ mod tests {
         cmp!("teamBasedSpawns", boolean);
         let fe = fr.u8().unwrap(); let re = rr.u8().unwrap();
         assert_eq!(fe, re);
-        for _ in 0..fe { fr.i16(); fr.i16(); } for _ in 0..re { rr.i16(); rr.i16(); }
+        for i in 0..fe {
+            let a = (fr.i16().unwrap(), fr.i16().unwrap());
+            let b = (rr.i16().unwrap(), rr.i16().unwrap());
+            if a != b { diffs.push(format!("extraSpawn[{i}]")); }
+        }
         cmp!("dualDungeons", boolean); cmp!("moreLightning", boolean); cmp!("noLightning", boolean);
         // The port writes v329 (`SaveFileFormatHeader:1191`), so its flags
         // block carries the `noSpidersSeed` byte between noLightningSeed and

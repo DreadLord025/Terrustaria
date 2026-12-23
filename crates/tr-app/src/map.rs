@@ -1304,10 +1304,12 @@ impl WorldMap {
 
     /// `MapRenderer.QueueChange` (`MapRenderer.cs:300-316`): the changed
     /// tile queues into its target's list (`[x / 2000, y / 1800]`,
-    /// `textureMaxWidth/Height` `:62-63`); at `ChangeRefreshThreshold =
-    /// 2048` (`:71`) the entry is NOT added and `Main.refreshMap` arms
-    /// instead (`:307-311`). While `refreshMap` is already armed the whole
-    /// call is a no-op (`:302`). The port's single texture uploads the
+    /// `textureMaxWidth/Height` `:62-63`) while the list holds fewer than
+    /// `ChangeRefreshThreshold = 2048` (`:71`) entries; the first call that
+    /// finds `Count == 2048` (the 2049th for one target) is NOT added and
+    /// `Main.refreshMap` arms instead (`:307-310`). While `refreshMap` is
+    /// already armed the whole call is a no-op (`:302`). The port's single
+    /// texture uploads the
     /// changed tiles directly through the dirty list; the queues keep the
     /// threshold semantics — the only producer of `refreshMap` besides
     /// the `/map` command. Out-of-grid coords drop: the C# indexes
@@ -1778,6 +1780,16 @@ impl WorldMap {
         )
     }
 
+    /// `Main.cs:57031-57046`: `DrawMap`'s minimap-axis clamps with write-back
+    /// (`if (mapMinimapScale < 0.2) = 0.2; if (> 3) = 3;` and the 0.01..1
+    /// alpha pair). Only the draw path calls this (behind `mapEnabled &&
+    /// mapReady`); the tick keys leave the statics raw like `Player.cs:25089-
+    /// 25107`.
+    pub fn clamp_minimap_axis(&mut self) {
+        self.minimap_scale = crate::ui::minimap::clamp_minimap_scale(self.minimap_scale);
+        self.minimap_alpha = map_alpha_clamp(self.minimap_alpha);
+    }
+
     /// `Main.DrawMap` minimap branch (`Main.cs:55503-55546`): the minimap is centred
     /// on the **view centre** (`Main.cs:55537-55538`), so the caller passes that
     /// tile, and `MapRenderer.DrawMap` (`MapRenderer.cs:380`) draws the one tile
@@ -1794,8 +1806,9 @@ impl WorldMap {
     ) {
         // `Main.cs:57031-57038`: `DrawMap` clamps `Main.mapMinimapScale` to
         // `0.2..3` AND writes the clamped value back into the field every
-        // drawn frame (the port's `App::update_minimap_zoom_keys` mirrors the
-        // write-back); this local clamp keeps the draw bounded on its own.
+        // drawn frame (`WorldMap::clamp_minimap_axis`, called by the minimap
+        // draw path before this); this local clamp keeps the draw bounded on
+        // its own.
         let scale = crate::ui::minimap::clamp_minimap_scale(self.minimap_scale);
         let q = map_minimap_quad(center_tile, scale, map_scale, screen, world);
         // `b = (byte)(255f * Main.mapMinimapAlpha)` (`Main.cs:57048`) →
@@ -3581,7 +3594,7 @@ mod tests {
         let cx = (pcx as i32) >> 4;
         let cy = (pcy as i32) >> 4;
         let cx = cx.clamp(0, world.width - 1);
-        let cy = cy.clamp(0, world.width - 1);
+        let cy = cy.clamp(0, world.height - 1);
         let x0 = (px - 40).max(40).max(cx - zw / 2);
         let y0 = (py - 30).max(40).max(cy - zh / 2);
         let x1 = (px + 40).min(world.width - 40).min(cx - zw / 2 + zw);
@@ -3598,10 +3611,12 @@ mod tests {
     }
 
     /// W4-e18 first half (written, not run — code-only): `QueueChange`
-    /// (`MapRenderer.cs:288-304`) queues under the threshold and arms
-    /// `refreshMap` AT it — the 2048th entry of one target's list is NOT
-    /// added (`:295-298`), and while `refreshMap` is armed every further
-    /// call is a no-op (`:290`). Targets split at 2000x1800 (`:62-63`).
+    /// (`MapRenderer.cs:300-316`) queues while the target's list holds fewer
+    /// than 2048 entries (`:307-313`), so the 2048th entry IS added; the
+    /// first call that finds `Count == 2048` (the 2049th for one target) is
+    /// not added and arms `refreshMap` instead (`:307-310`), and while
+    /// `refreshMap` is armed every further call is a no-op (`:302`). Targets
+    /// split at 2000x1800 (`:62-63`, `ChangeRefreshThreshold` `:71`).
     #[test]
     fn w4_e18_queue_change_arms_refresh_at_the_2048_threshold() {
         let world = World::new("q".into(), 4200, 1200);
@@ -3614,14 +3629,14 @@ mod tests {
         assert!(m.changes_queued());
         // The 2049th call arms the refresh instead of adding.
         m.queue_change(5, 5);
-        assert!(m.refresh_map, "`:295-298`");
-        // While armed, further calls are no-ops (`:290`).
+        assert!(m.refresh_map, "`:307-310`");
+        // While armed, further calls are no-ops (`:302`).
         m.queue_change(6, 6);
         // The DrawToMap refresh-clear empties every list (`:148-160`).
         m.draw_to_map_queues();
         assert!(!m.changes_queued());
-        assert!(!m.load_map, "`:198` completes the staged upload");
-        // The flag itself is consumed by the Main.cs:61890 arm, not here.
+        assert!(!m.load_map, "`:199` completes the staged upload");
+        // The flag itself is consumed by the Main.cs:63598 arm, not here.
         assert!(m.refresh_map);
         m.refresh_map = false;
         // A second target's list counts independently.

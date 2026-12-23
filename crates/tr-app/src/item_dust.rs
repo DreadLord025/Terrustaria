@@ -400,41 +400,11 @@ pub(crate) fn dd2_energy_despawn(s: &mut DustSink, drop: &ItemDrop, dd2_ongoing:
     true
 }
 
-/// `WorldItem.ShimmerEffect` (`WorldItem.cs:1693-1721`): the transform burst
-/// — 20 × `NewDust(shimmerPositon, 1, 1, 309)`, each `scale *= 1.2` and the
-/// `Next(6)` colour pick. The `SoundID.Item176` play precedes the loop
-/// (`:1700`); the port plays it through the item-use façade, which spends the
-/// private `GetRandomPitch` `NextFloat` (variance 0, `audio.rs:2135`) AND — for
-/// this style's case-2 default pitch arm — one `Next(-6, 7)` on the caller
-/// `s.rng` (`sound.rs:422`; 176 also takes the ×0.9 volume tweak). Called from
-/// `GetShimmered`'s tail (`:1878`) — still inside the `UpdateItems` swap.
-///
-/// The `netMode == 2` server branch (`:1695-1699`) is dropped (single-player).
-///
-/// TEST-ONLY duplicate: production runs `crate::shimmer::shimmer_effect`
-/// (`shimmer.rs:378`), which owns the shipped burst; this copy exists only for
-/// `w4_g15_shimmer_effect_burst`, hence the `#[cfg(test)]` gate.
-#[cfg(test)]
-pub(crate) fn shimmer_effect(s: &mut DustSink, center: Vec2) {
-    // `:1700` — Item176 (the SOUND_STYLES index, `soundid.rs:329`).
-    let idx176 = crate::soundid::SOUND_STYLES
-        .iter()
-        .position(|st| st.name == "Item176")
-        .expect("Item176 in the style table") as u16;
-    // `:1700` — the C# passes `(int)shimmerPositon.X/Y`; the sound walk
-    // reads integer world pixels (`LegacySoundPlayer.cs:390`), so truncate
-    // first (the `shimmer.rs:385-386` precedent).
-    let (sx, sy) = (center.x as i32 as f32, center.y as i32 as f32);
-    s.audio.play_use_sound(idx176, sx, sy, 0.0, s.rng);
-    for _ in 0..20 {
-        let idx = s.dust.new_dust(
-            s.rng, s.ctx, s.world, center, 1, 1, 309, 0.0, 0.0, 0, Color::default(), 1.0,
-        );
-        s.dust.slot_mut(idx).scale *= 1.2;
-        let roll = s.rng.next_max(6);
-        s.dust.slot_mut(idx).color = shimmer_palette(roll);
-    }
-}
+// `WorldItem.ShimmerEffect` (`WorldItem.cs:1693-1721`) — the Item176 play +
+// 20 × type-309 burst (each `scale *= 1.2`, `Next(6)` colour pick) — is shipped
+// by `crate::shimmer::shimmer_effect` (`shimmer.rs:358`). There is no test-only
+// copy here: `w4_g15_shimmer_effect_burst` drives that production function so
+// the witness cannot drift from the shipped burst.
 
 #[cfg(test)]
 mod tests {
@@ -936,7 +906,11 @@ mod tests {
         assert_eq!(control_gore.slots().iter().filter(|g| g.active).count(), 3, "3 gore bodies");
     }
 
-    /// A fired burn spawns 10 type-15 dust at the drop's velocity.
+    /// A fired burn spawns 10 type-15 dust at the drop's velocity
+    /// (`WorldItem.cs:660`: `NewDust(position, width, height, 15, velocity.X,
+    /// velocity.Y, 150, default, 1.2f)`): each dust's velocity is
+    /// `drop.vel + Next(-20,21)*0.1` per axis, its position the 16-box default
+    /// offset from `drop.pos`, then the 3 gore bodies' 9 draws.
     #[test]
     fn w4_g15_fallen_star_burn_spawns_ten() {
         let w = air();
@@ -944,18 +918,43 @@ mod tests {
         let mut pool = DustPool::new();
         let mut audio = crate::audio::Audio::new(None);
         let mut rng = UnifiedRandom::new(7);
+        let mut witness = UnifiedRandom::new(7);
         let mut d = drop_at(75, 100.0, 100.0);
         d.vel = Vec2::new(1.0, 2.0);
+        // The 10 dust default-block draws (16-box: `Next(12)`, `Next(12)`, two
+        // `Next(-20,21)` jitters, frame `Next(3)`, scale `Next(-20,21)`).
+        let mut expected = Vec::new();
+        for _ in 0..10 {
+            let jx = witness.next_max(SIZE as i32 - 4) as f32;
+            let jy = witness.next_max(SIZE as i32 - 4) as f32;
+            let vx = witness.next_range(-20, 21) as f32 * 0.1 + d.vel.x;
+            let vy = witness.next_range(-20, 21) as f32 * 0.1 + d.vel.y;
+            let _frame = witness.next_max(3);
+            let _scale = witness.next_range(-20, 21);
+            expected.push((
+                Vec2::new(d.pos.x + jx + 4.0, d.pos.y + jy + 4.0),
+                Vec2::new(vx, vy),
+            ));
+        }
+        // The 3 gore bodies: `Next(16,18)` + the two kick rolls (`Gore.cs:1401-1402`).
+        for _ in 0..3 {
+            witness.next_range(16, 18);
+            witness.next_range(10, 31);
+            witness.next_range(-20, 21);
+        }
         let fired = {
             let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio, gore: &mut tr_core::gore::GorePool::new() };
             fallen_star_burn(&mut s, &d, true, false, false)
         };
         assert!(fired);
+        assert_eq!(rng, witness, "10 × NewDust six + 3 × (Next(16,18) + two gore kicks)");
         let active: Vec<_> = pool.slots().iter().filter(|p| p.active).collect();
         assert_eq!(active.len(), 10);
-        for p in &active {
+        for (p, (pos, vel)) in active.iter().zip(expected.iter()) {
             assert_eq!(p.dust_type, 15);
             assert_eq!(p.alpha, 150);
+            assert_eq!(p.position, *pos, "16-box default offset from drop.position");
+            assert_eq!(p.velocity, *vel, "velocity.X/Y passed to NewDust (WorldItem.cs:660)");
         }
     }
 
@@ -1005,7 +1004,10 @@ mod tests {
     }
 
     /// The 4143 expiry gates on `age_ticks > 300`; a fired expiry spawns 20
-    /// type-15 dust with the CornflowerBlue→Indigo lerp colour.
+    /// type-15 dust with the CornflowerBlue→Indigo lerp colour
+    /// (`WorldItem.cs:668-675`): per dust one `NextFloat` colour draw BEFORE
+    /// the six `NewDust` draws, alpha 150, scale ×1.2 and
+    /// `drop.vel + Next(-20,21)*0.1` velocity.
     #[test]
     fn w4_g15_mana_cloak_star_expiry() {
         let w = air();
@@ -1013,8 +1015,9 @@ mod tests {
         let mut pool = DustPool::new();
         let mut audio = crate::audio::Audio::new(None);
         let mut rng = UnifiedRandom::new(7);
-        let witness = UnifiedRandom::new(7);
+        let mut witness = UnifiedRandom::new(7);
         let mut d = drop_at(4143, 100.0, 100.0);
+        d.vel = Vec2::new(1.0, 2.0);
         d.age_ticks = 300; // not > 300: refuses
         let refused = {
             let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio, gore: &mut tr_core::gore::GorePool::new() };
@@ -1023,20 +1026,47 @@ mod tests {
         assert!(!refused);
         assert_eq!(rng, witness);
         d.age_ticks = 301;
+        // Fired witness: 20 × (`NextFloat` colour argument first, then
+        // NewDust's six draws on the 16-box).
+        let mut expected = Vec::new();
+        for _ in 0..20 {
+            let t = witness.next_float();
+            let color = lerp_color(CORNFLOWER_BLUE, INDIGO, t);
+            let jx = witness.next_max(SIZE as i32 - 4) as f32;
+            let jy = witness.next_max(SIZE as i32 - 4) as f32;
+            let vx = witness.next_range(-20, 21) as f32 * 0.1 + d.vel.x;
+            let vy = witness.next_range(-20, 21) as f32 * 0.1 + d.vel.y;
+            let _frame = witness.next_max(3);
+            let scale = (1.0 + witness.next_range(-20, 21) as f32 * 0.01) * 1.2;
+            expected.push((
+                color,
+                Vec2::new(d.pos.x + jx + 4.0, d.pos.y + jy + 4.0),
+                Vec2::new(vx, vy),
+                scale,
+            ));
+        }
         let fired = {
             let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio, gore: &mut tr_core::gore::GorePool::new() };
             mana_cloak_star_expiry(&mut s, &d)
         };
         assert!(fired);
+        assert_eq!(rng, witness, "20 × (NextFloat colour + NewDust six)");
         let active: Vec<_> = pool.slots().iter().filter(|p| p.active).collect();
         assert_eq!(active.len(), 20);
-        for p in &active {
+        for (p, (color, pos, vel, scale)) in active.iter().zip(expected.iter()) {
             assert_eq!(p.dust_type, 15);
+            assert_eq!(p.alpha, 150);
+            assert_eq!(p.color, *color, "CornflowerBlue→Indigo lerp colour");
+            assert_eq!(p.scale, *scale, "scale ×1.2");
+            assert_eq!(p.position, *pos);
+            assert_eq!(p.velocity, *vel);
         }
     }
 
-    /// The 3822 despawn gates on !DD2; a fired despawn spawns Next(18,24)
-    /// type-61 dust with noGravity + noLight.
+    /// The 3822 despawn gates on !DD2; a fired despawn spawns `Next(18,24)`
+    /// type-61 dust at `Center` (0×0 box, scale 1.7) with noGravity + noLight,
+    /// then the post-arms `velocity *= 8f`, `velocity.Y--` and
+    /// `position = Lerp(position, Center, 0.5)` (`WorldItem.cs:676-689`).
     #[test]
     fn w4_g15_dd2_energy_despawn() {
         let w = air();
@@ -1044,7 +1074,7 @@ mod tests {
         let mut pool = DustPool::new();
         let mut audio = crate::audio::Audio::new(None);
         let mut rng = UnifiedRandom::new(7);
-        let witness = UnifiedRandom::new(7);
+        let mut witness = UnifiedRandom::new(7);
         let d = drop_at(3822, 100.0, 100.0);
         // DD2 ongoing: refuses, no draw.
         let refused = {
@@ -1053,15 +1083,44 @@ mod tests {
         };
         assert!(!refused);
         assert_eq!(rng, witness);
+        // Fired witness: the `Next(18,24)` count first, then per dust NewDust's
+        // six draws on the 0×0 box (clamped to 5×5) + the type-61 tweak draw
+        // (`Next(-10,6)` velocity.y, `velocity.x *= 0.3`, `scale *= 0.7`).
+        let center = d.center();
+        let count = witness.next_range(18, 24);
+        let mut expected = Vec::new();
+        for _ in 0..count {
+            let jx = witness.next_max(1) as f32 + 4.0; // 5×5 box → Next(1) + 4
+            let jy = witness.next_max(1) as f32 + 4.0;
+            let vx = witness.next_range(-20, 21) as f32 * 0.1;
+            let _vy = witness.next_range(-20, 21) as f32 * 0.1;
+            let _frame = witness.next_max(3);
+            let scale = (1.0 + witness.next_range(-20, 21) as f32 * 0.01) * 1.7;
+            let tweak_y = witness.next_range(-10, 6) as f32 * 0.1;
+            // The type-61 tweak: `velocity.y = tweak_y`, `velocity.x *= 0.3`,
+            // `scale *= 0.7`; then the post-arms (`WorldItem.cs:682-684`).
+            let pos = Vec2::new(center.x + jx, center.y + jy);
+            let vel = Vec2::new(
+                (vx * 0.3) * 8.0,
+                tweak_y * 8.0 - 1.0,
+            );
+            let post_pos = pos + (center - pos) * 0.5;
+            expected.push((post_pos, vel, scale * 0.7));
+        }
         let fired = {
             let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio, gore: &mut tr_core::gore::GorePool::new() };
             dd2_energy_despawn(&mut s, &d, false)
         };
         assert!(fired);
-        let n = pool.slots().iter().filter(|p| p.active).count();
-        assert!((18..24).contains(&n), "Next(18,24) dust, got {n}");
-        for p in pool.slots().iter().filter(|p| p.active) {
+        assert_eq!(rng, witness, "Next(18,24) + per dust (NewDust six + type-61 tweak draw)");
+        let active: Vec<_> = pool.slots().iter().filter(|p| p.active).collect();
+        assert_eq!(active.len(), count, "Next(18,24) dust, got {count}");
+        for (p, (pos, vel, scale)) in active.iter().zip(expected.iter()) {
             assert_eq!(p.dust_type, 61);
+            assert_eq!(p.alpha, 0);
+            assert_eq!(p.position, *pos, "Vector2.Lerp(position, Center, 0.5)");
+            assert_eq!(p.velocity, *vel, "velocity *= 8f; velocity.Y--");
+            assert_eq!(p.scale, *scale, "scale 1.7 with the type-61 ×0.7 tweak");
             assert!(p.no_gravity && p.no_light);
         }
     }
@@ -1069,33 +1128,45 @@ mod tests {
     // --- The shimmer-transform burst (`WorldItem.cs:1693-1721`). ----------
 
     /// The ShimmerEffect burst spawns 20 type-309 dust, each scale ×1.2 and a
-    /// colour pick; the Item176 play precedes the loop.
+    /// colour pick; the Item176 play precedes the loop. Drives the SHIPPED
+    /// `crate::shimmer::shimmer_effect` (`shimmer.rs:358`) on the `UpdateItems`
+    /// stream (no test-only copy), so the witness covers production.
     #[test]
     fn w4_g15_shimmer_effect_burst() {
-        let w = air();
-        let c = ctx();
-        let mut pool = DustPool::new();
-        let mut audio = crate::audio::Audio::new(None);
-        let mut rng = UnifiedRandom::new(7);
-        let mut witness = UnifiedRandom::new(7);
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = air();
+        // The full dust budget: the default 0 hits the >90% pressure band's
+        // `Next(4)` refusal on every spawn.
+        app.gfx_quality.max_dust_to_draw = 6000;
+        app.camera = Vec2::new(100.0, 100.0);
+        let mut witness = app.rngs.stream(crate::app::RngKey::UpdateItems).clone();
         // The Item176 play spends the private `GetRandomPitch` float on
         // `sound_style_random` (not this stream) PLUS one `Next(-6, 7)` on the
         // caller stream (the case-2 default pitch arm, `sound.rs:422`), then
         // each of the 20 dust spends NewDust's six + the colour pick.
         witness.next_range(-6, 7);
+        let mut expected = Vec::new();
         for _ in 0..20 {
-            nd_draws(&mut witness, 1, 1);
-            witness.next_max(6); // the colour pick
+            let _jx = witness.next_max(1); // 1×1 box clamped to 5 → Next(1)
+            let _jy = witness.next_max(1);
+            let _vx = witness.next_range(-20, 21);
+            let _vy = witness.next_range(-20, 21);
+            let _frame = witness.next_max(3);
+            let scale = (1.0 + witness.next_range(-20, 21) as f32 * 0.01) * 1.2;
+            expected.push((shimmer_palette(witness.next_max(6)), scale));
         }
-        {
-            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio, gore: &mut tr_core::gore::GorePool::new() };
-            shimmer_effect(&mut s, Vec2::new(100.0, 100.0));
-        }
-        assert_eq!(rng, witness, "Item176 pitch + 20 × (NewDust six + colour)");
-        let active: Vec<_> = pool.slots().iter().filter(|p| p.active).collect();
+        crate::shimmer::shimmer_effect(
+            &mut app,
+            Vec2::new(100.0, 100.0),
+            crate::app::RngKey::UpdateItems,
+        );
+        assert_eq!(*app.rngs.stream(crate::app::RngKey::UpdateItems), witness, "Item176 pitch + 20 × (NewDust six + colour)");
+        let active: Vec<_> = app.dust.slots().iter().filter(|p| p.active).collect();
         assert_eq!(active.len(), 20);
-        for p in &active {
+        for (p, (color, scale)) in active.iter().zip(expected.iter()) {
             assert_eq!(p.dust_type, 309);
+            assert_eq!(p.scale, *scale, "the burst's scale *= 1.2");
+            assert_eq!(p.color, *color, "the Next(6) colour pick");
         }
     }
 

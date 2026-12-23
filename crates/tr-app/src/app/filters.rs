@@ -1143,7 +1143,7 @@ impl FilterDriver {
                     inputs.tile_color,
                     inputs.world_surface as i32,
                     metrics.tile_center.1,
-                    inputs.max_tiles_y - 200, // `Main.UnderworldLayer`, Main.cs:2790
+                    inputs.max_tiles_y - 200, // `Main.UnderworldLayer`, Main.cs:3000
                 ),
                 noir_image_offset(inputs.global_time),
             ));
@@ -1520,7 +1520,7 @@ impl FilterDriver {
                             inputs.tile_color,
                             inputs.world_surface as i32,
                             metrics.tile_center.1,
-                            inputs.max_tiles_y - 200, // `Main.UnderworldLayer`, Main.cs:2790
+                            inputs.max_tiles_y - 200, // `Main.UnderworldLayer`, Main.cs:3000
                         ),
                         noir_image_offset(inputs.global_time),
                     ),

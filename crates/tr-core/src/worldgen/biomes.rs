@@ -28,7 +28,9 @@ use super::ocean::reset_to_type;
 use super::spider_gem_moss::{place_tight, place_unchecked_stalactite};
 use super::tile_runner::{tile_runner, TileRunnerOpts};
 use super::{Rng, TILE_DIRT, TILE_GRASS, TILE_SAND, TILE_SNOW, TILE_STONE, WALL_DIRT, WALL_STONE};
-use crate::tile::{LiquidKind, Tile, FLAG_ACTIVE, FLAG_HALF_BRICK, FLAG_INACTIVE};
+use crate::tile::{
+    LiquidKind, Tile, FLAG_ACTIVE, FLAG_FULLBRIGHT, FLAG_HALF_BRICK, FLAG_INACTIVE,
+};
 use crate::tile_light::FastRandom;
 use crate::tiledata::{TILE_SOLID, TILE_SOLID_TOP};
 use crate::world::World;
@@ -1351,21 +1353,77 @@ fn shroom_patch(
     }
 }
 
-/// `WorldGen.KillTile`'s generation tail (`:64514-64546`) as the tidy sweep
+/// `WorldGen.KillTile`'s generation tail (`:64514-64548`) as the tidy sweep
 /// needs it: the active bit off, half-brick cleared, frames `-1`, block paint
-/// cleared, `type = 0`, `inActive` off; `slope(0)` comes from the trailing
-/// `SquareTileFrame`'s inactive branch (`:82847-82852`), which the port's
-/// deferred framer applies. The item-drop/lava arms (`:64519-64533`) and the
-/// trailing `SquareTileFrame` draws do not exist for the 59/70 kinds here.
-fn kill_tile_tail(t: &mut Tile) {
-    t.flags &= !FLAG_ACTIVE;
-    t.flags &= !FLAG_HALF_BRICK;
-    t.flags &= !FLAG_INACTIVE;
-    t.set_slope(0);
-    t.frame_x = -1;
-    t.frame_y = -1;
-    t.set_paint(0);
-    t.kind = 0;
+/// and coatings cleared (`ClearBlockPaintAndCoating`, `:64518`), frameNumber
+/// reset (`:64519`), the `netMode != 1` liquid arms (`:64520-64536`, with
+/// their `genRand.Next(2)` draws), the 419/`TruncatesWalls` wall reframe
+/// (`:64538-64545`), `type = 0`, `inActive` off and the trailing
+/// `SquareTileFrame(i, j)` (`:64546-64548`). The `51`-on-wall-`62` noItem
+/// roll (`:64485-64488`) still burns its `Next(4)` draw.
+fn kill_tile_tail(world: &mut World, x: i32, y: i32, rng: &mut super::Rng) {
+    let Some(head) = world.tile(x, y).copied() else {
+        return;
+    };
+    // `:64157-64160`: an inactive cell returns before any tail work.
+    if !head.active() {
+        return;
+    }
+    let i = world.index(x, y);
+    let kind = head.kind;
+    // `:64485-64488`: the 51-on-wall-62 noItem roll still burns one draw.
+    if kind == 51 && head.wall == 62 {
+        let _ = rng.range(0, 4);
+    }
+    // `:64514-64519`: active(false), halfBrick(false), frameX/Y = -1,
+    // ClearBlockPaintAndCoating(), frameNumber(0).
+    {
+        let t = &mut world.tiles[i];
+        t.flags &= !(FLAG_ACTIVE | FLAG_HALF_BRICK | FLAG_INACTIVE);
+        t.set_slope(0);
+        t.frame_x = -1;
+        t.frame_y = -1;
+        t.set_paint(0);
+        t.flags &= !FLAG_FULLBRIGHT;
+    }
+    world.set_invisible_block(x, y, false);
+    world.set_frame_number(i, 0);
+    // `:64520-64536`: the liquid arms read the original type.
+    if kind == 58 && y > world.height - 200 {
+        // `:64522-64526`: hellstone below `Main.UnderworldLayer`.
+        let t = &mut world.tiles[i];
+        t.liquid = 128;
+        t.set_liquid_kind(LiquidKind::Lava);
+    } else if kind == 230
+        && world.seeds.contains(crate::seeds::SeedFlags::FOR_THE_WORTHY)
+        && rng.range(0, 2) == 0
+    {
+        // `:64527-64531`: crispy honey on a good world.
+        let t = &mut world.tiles[i];
+        t.liquid = 128;
+        t.set_liquid_kind(LiquidKind::Lava);
+    } else if kind != 0
+        && (kind as usize) < crate::tiledata::TILE_COUNT
+        && (kind == 147 || kind == 224 || crate::tiledata::SET_ICES.has(kind))
+        && world.seeds.contains(crate::seeds::SeedFlags::FOR_THE_WORTHY)
+        && world.seeds.contains(crate::seeds::SeedFlags::REMIX)
+        && !world.seeds.contains(crate::seeds::SeedFlags::DRUNK)
+        && rng.range(0, 2) == 0
+    {
+        // `:64532-64536`: good-world remix ice melt.
+        let t = &mut world.tiles[i];
+        t.liquid = 64;
+        t.set_liquid_kind(LiquidKind::Water);
+    }
+    // `:64538-64545`: the 419 logic-lamp poke is app-side wiring; the
+    // `TruncatesWalls` wall reframe is the radius-1 wall pass.
+    if kind != 419 && crate::tiledata::SET_TRUNCATES_WALLS.has(kind) {
+        let _ = crate::framing::reframe_walls_area(world, x, y, 1, true);
+    }
+    // `:64546-64548`: type = 0, inActive(false), SquareTileFrame(i, j).
+    world.tiles[i].kind = 0;
+    world.tiles[i].flags &= !FLAG_INACTIVE;
+    crate::edit::square_tile_frame_gen(world, x, y, &mut rng.0);
 }
 
 /// The tidy sweep's per-tile arm (`:12696-12754`): rail-shaped grass dies, the
@@ -1383,19 +1441,16 @@ fn shroom_tidy(world: &mut World, i: i32, j: i32, rng: &mut super::Rng) {
             }
             if active(world, k, l) {
                 if !active(world, k - 1, l) && !active(world, k + 1, l) {
-                    if let Some(t) = world.tile_mut(k, l) {
-                        kill_tile_tail(t);
-                    }
+                    kill_tile_tail(world, k, l, rng);
                 } else if !active(world, k, l - 1) && !active(world, k, l + 1) {
-                    if let Some(t) = world.tile_mut(k, l) {
-                        kill_tile_tail(t);
-                    }
+                    kill_tile_tail(world, k, l, rng);
                 }
             } else if active(world, k - 1, l) && active(world, k + 1, l) {
-                if let Some(t) = world.tile_mut(k, l) {
-                    t.kind = TILE_MUD;
-                    t.flags |= FLAG_ACTIVE;
-                }
+                // `PlaceTile(k, l, 59)` (`:12773`): `Clear(Tile | TilePaint |
+                // Slope)` wipes the inactive target's stale type, frames,
+                // paint/coatings, slope/half-brick before activating mud
+                // (`Tile.cs:744-777`, `WorldGen.cs:60070-60073`).
+                let _ = crate::edit::place_tile_forced(world, k, l, TILE_MUD);
                 if world
                     .tile(k - 1, j)
                     .is_some_and(|t| t.kind == TILE_MUSHROOM_GRASS)
@@ -1413,10 +1468,9 @@ fn shroom_tidy(world: &mut World, i: i32, j: i32, rng: &mut super::Rng) {
                     }
                 }
             } else if active(world, k, l - 1) && active(world, k, l + 1) {
-                if let Some(t) = world.tile_mut(k, l) {
-                    t.kind = TILE_MUD;
-                    t.flags |= FLAG_ACTIVE;
-                }
+                // `PlaceTile(k, l, 59)` (`:12785`): the inactive target is
+                // cleared before activating mud.
+                let _ = crate::edit::place_tile_forced(world, k, l, TILE_MUD);
                 // The vertical re-mud (`:12731-12738`): the C# reads
                 // `tile[num16, num15 - 1]` / `tile[num16, num15 + 1]` — the
                 // INNER column k (= num16) and the OUTER row j (= num15) ±1,
@@ -4081,5 +4135,94 @@ mod tests {
         assert!(!in_centre_band(3521, 6400));
         assert!(in_centre_band(2881, 6400));
         assert!(!in_centre_band(BEACH_DISTANCE, 6400));
+    }
+
+    /// c29996-c29998: the tidy sweep's KillTile tail clears the Glow/Echo
+    /// coatings (`:64518`), `frameNumber(0)` (`:64519`), runs the liquid arms
+    /// with their `Next(2)` draws (`:64520-64536`) and zeroes the kind; the
+    /// re-mud arms take the PlaceTile `Clear(Tile | TilePaint | Slope)`
+    /// (`Tile.cs:744-777`, `WorldGen.cs:60070-60073`) on the inactive target.
+    #[test]
+    fn c29996_shroom_tidy_kill_and_remud_mirror_the_csharp_tails() {
+        // (a) Kill: stale coating/paint/slope/frameNumber are all reset.
+        let mut world = World::new("k".into(), 40, 300);
+        let idx = world.index(10, 150);
+        world.tiles[idx].kind = 70;
+        world.tiles[idx].flags |= FLAG_ACTIVE | FLAG_HALF_BRICK | FLAG_INACTIVE | FLAG_FULLBRIGHT;
+        world.tiles[idx].set_paint(7);
+        world.tiles[idx].set_slope(2);
+        world.tiles[idx].frame_x = 5;
+        world.tiles[idx].frame_y = 6;
+        world.set_frame_number(idx, 3);
+        world.set_invisible_block(10, 150, true);
+        let mut rng = Rng(0x71);
+        kill_tile_tail(&mut world, 10, 150, &mut rng);
+        let t = *world.tile(10, 150).unwrap();
+        assert!(!t.active() && t.kind == 0, "type 0, inactive");
+        assert_eq!((t.frame_x, t.frame_y), (-1, -1), "frameX/frameY = -1");
+        assert_eq!(t.paint(), 0, "ClearBlockPaintAndCoating paint");
+        assert!(!t.fullbright_block(), "Glow coating cleared");
+        assert!(!world.invisible_block(10, 150), "Echo coating cleared");
+        assert_eq!(world.frame_number(idx), 0, "frameNumber(0)");
+        assert!(!t.half_brick() && !t.inactive() && t.slope() == 0);
+
+        // (b) Liquid arm 58 below `Main.UnderworldLayer` (h - 200).
+        let i58 = world.index(11, 150);
+        world.tiles[i58].kind = 58;
+        world.tiles[i58].flags |= FLAG_ACTIVE;
+        kill_tile_tail(&mut world, 11, 150, &mut rng);
+        let t58 = *world.tile(11, 150).unwrap();
+        assert_eq!(t58.liquid, 128);
+        assert_eq!(t58.liquid_kind(), LiquidKind::Lava, "hellstone -> lava");
+
+        // (c) Arm 230 on a good world draws `Next(2)`.
+        let seed = (0..100u64)
+            .find(|&s| Rng(s).range(0, 2) == 0)
+            .expect("a seed whose first Next(2) is 0");
+        world.seeds.insert(crate::seeds::SeedFlags::FOR_THE_WORTHY);
+        let i230 = world.index(12, 150);
+        world.tiles[i230].kind = 230;
+        world.tiles[i230].flags |= FLAG_ACTIVE;
+        let mut r = Rng(seed);
+        kill_tile_tail(&mut world, 12, 150, &mut r);
+        let t230 = *world.tile(12, 150).unwrap();
+        assert_eq!(t230.liquid, 128);
+        assert_eq!(t230.liquid_kind(), LiquidKind::Lava, "230 good-world lava");
+
+        // (d) Arm 147 on a good-world remix (not drunk) draws `Next(2)`.
+        world.seeds.insert(crate::seeds::SeedFlags::REMIX);
+        let i147 = world.index(13, 150);
+        world.tiles[i147].kind = 147;
+        world.tiles[i147].flags |= FLAG_ACTIVE;
+        let mut r = Rng(seed);
+        kill_tile_tail(&mut world, 13, 150, &mut r);
+        let t147 = *world.tile(13, 150).unwrap();
+        assert_eq!(t147.liquid, 64);
+        assert_eq!(t147.liquid_kind(), LiquidKind::Water, "147 ice melt -> water");
+
+        // (e) Re-mud clears the inactive target's stale paint/coating/slope.
+        let mut w2 = World::new("m".into(), 40, 40);
+        let put = |w: &mut World, x: i32, y: i32, kind: u16| {
+            let i = w.index(x, y);
+            w.tiles[i] = Tile { kind, ..Default::default() };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        };
+        put(&mut w2, 18, 20, TILE_MUSHROOM_GRASS);
+        put(&mut w2, 19, 20, TILE_MUSHROOM_GRASS);
+        put(&mut w2, 20, 20, TILE_MUSHROOM_GRASS);
+        put(&mut w2, 22, 20, TILE_MUD);
+        let gap = w2.index(21, 20);
+        w2.tiles[gap].kind = TILE_MUSHROOM_GRASS;
+        w2.tiles[gap].flags |= FLAG_HALF_BRICK | FLAG_FULLBRIGHT;
+        w2.tiles[gap].set_paint(4);
+        w2.tiles[gap].set_slope(1);
+        w2.set_invisible_block(21, 20, true);
+        let mut r = Rng(0xC0FFEE);
+        shroom_tidy(&mut w2, 20, 20, &mut r);
+        let g = *w2.tile(21, 20).unwrap();
+        assert!(g.active() && g.kind == TILE_MUD, "re-mudded");
+        assert_eq!(g.paint(), 0, "PlaceTile Clear paint");
+        assert!(!g.fullbright_block() && !w2.invisible_block(21, 20), "coating cleared");
+        assert!(!g.half_brick() && g.slope() == 0, "slope/half-brick cleared");
     }
 }

@@ -132,6 +132,95 @@ pub(crate) fn javelin_friendly_step(p: &mut Projectile, world: &World) {
     kill_step(p, world);
 }
 
+/// `Collision.TileCollision`'s axis-aligned resolution (`Collision.cs:2303-2459`)
+/// for the movement stand-ins: the swept box (`Position + Velocity`) must
+/// overlap a solid tile AND the PRE-move box (`vector3 = Position`) must sit
+/// outside one tile face — down `:2388`, right `:2406`, left `:2426`, up
+/// `:2446` — otherwise `result` stays `Velocity` (a static or already
+/// overlapping box changes nothing, so `lastVelocity == velocity` and
+/// `HandleMovement`'s `flag` at `:17912` stays false). Returns the resolved
+/// velocity. Slopes / platforms / hoiks are not modelled (the previous probe
+/// did not model them either; the tiles are full solid blocks here).
+/// c18750.
+fn tile_collision_vel(
+    world: &World,
+    px: f32,
+    py: f32,
+    cw: f32,
+    ch: f32,
+    vel: Vec2,
+) -> Vec2 {
+    let mut result = vel;
+    let sx = px + vel.x;
+    let sy = py + vel.y;
+    let x0 = ((px / 16.0) as i32 - 1).clamp(0, world.width);
+    let x1 = (((px + cw) / 16.0) as i32 + 2).clamp(0, world.width);
+    let y0 = ((py / 16.0) as i32 - 1).clamp(0, world.height);
+    let y1 = (((py + ch) / 16.0) as i32 + 2).clamp(0, world.height);
+    // `num6` (`:2319`) — the highest down-collision tile row accepted so far.
+    let mut num6 = (y1 + 3) as f32 * 16.0;
+    let (mut num, mut num2, mut num3, mut num4) = (-1i32, -1i32, -1i32, -1i32);
+    for i in x0..x1 {
+        for j in y0..y1 {
+            let Some(t) = world.tile(i, j) else { continue };
+            if !t.active() || t.inactive() {
+                continue;
+            }
+            let solid = tr_core::tiledata::TILE_SOLID.has(t.kind);
+            let solid_top = tr_core::tiledata::TILE_SOLID_TOP.has(t.kind);
+            if !solid && !solid_top {
+                continue;
+            }
+            let tx = i as f32 * 16.0;
+            let ty = j as f32 * 16.0;
+            // `:2355` — the swept box must overlap the tile.
+            if !(sx + cw > tx && sx < tx + 16.0 && sy + ch > ty && sy < ty + 16.0) {
+                continue;
+            }
+            if py + ch <= ty {
+                // `:2388` — came from above (`result.Y = tileY - (pos.Y + H)`).
+                if num6 > ty {
+                    num3 = i;
+                    num4 = j;
+                    if num3 != num && !solid_top {
+                        result.y = ty - (py + ch);
+                        num6 = ty;
+                    }
+                }
+            } else if px + cw <= tx && !solid_top {
+                // `:2406` — came from the left (`result.X = tileX - (pos.X + W)`).
+                num = i;
+                num2 = j;
+                if num2 != num4 {
+                    result.x = tx - (px + cw);
+                }
+                if num3 == num {
+                    result.y = vel.y;
+                }
+            } else if px >= tx + 16.0 && !solid_top {
+                // `:2426` — came from the right (`result.X = tileX + 16 - pos.X`).
+                num = i;
+                num2 = j;
+                if num2 != num4 {
+                    result.x = tx + 16.0 - px;
+                }
+                if num3 == num {
+                    result.y = vel.y;
+                }
+            } else if py >= ty + 16.0 && !solid_top {
+                // `:2446-2451` — came from below (`+0.01` for gravDir 1).
+                num3 = i;
+                num4 = j;
+                result.y = ty + 16.0 - py + 0.01;
+                if num4 == num2 {
+                    result.x = vel.x;
+                }
+            }
+        }
+    }
+    result
+}
+
 /// The kill-on-tile movement stand-in (`HandleMovement`'s default arm
 /// `Projectile.cs:19869-19873`, the `ai_style1_flight`/`kill_step` shape):
 /// integrate one step, die on a solid tile. `tileCollide=false` slots
@@ -162,8 +251,6 @@ fn kill_step(p: &mut Projectile, world: &World) {
         p.pos += free_disp;
         return;
     }
-    let nx = p.pos.x + p.vel.x;
-    let ny = p.pos.y + p.vel.y;
     // `GetCollisionParams` (`:19887-19991`): the 247/248/507/508/662/680/685/
     // 757/928/1038/1116 kinds shrink to `w-12 × h-12` (`:19987-19991`, the 507
     // javelin among them); the flying target stickers 598/599/636/971/975 take
@@ -183,16 +270,21 @@ fn kill_step(p: &mut Projectile, world: &World) {
     };
     let ox = (p.w - cw) * 0.5;
     let oy = (p.h - ch) * 0.5;
-    let hit_x = crate::player::collides_rect(world, nx + ox, p.pos.y + oy, cw, ch);
-    let hit_y = crate::player::collides_rect(world, p.pos.x + ox, ny + oy, cw, ch);
-    if hit_x || hit_y {
+    // c18750 — `Collision.TileCollision` (`Collision.cs:2303-2459`): the
+    // directional entry rule, not a plain overlap probe. `lastVelocity !=
+    // velocity` (`:17912`) is what arms `flag` (the kill / bounce / prime);
+    // a static or pre-overlapping box resolves to the unchanged velocity.
+    let last = p.vel;
+    let resolved = tile_collision_vel(world, p.pos.x + ox, p.pos.y + oy, cw, ch, last);
+    if resolved != last {
+        let hit_x = resolved.x != last.x;
+        let hit_y = resolved.y != last.y;
         if matches!(p.kind, 181 | 189 | 357 | 566) && p.penetrate > 0 {
-            // `:18924-18939` — the bounce arm: `TileCollision` zeroed the
+            // `:18924-18939` — the bounce arm: `TileCollision` resolved the
             // blocked axes, so `velocity.X/Y != lastVelocity.X/Y` holds
-            // exactly for a blocked nonzero axis (`lastVelocity` is `p.vel`).
-            let last = p.vel;
-            let blocked_x = hit_x && last.x != 0.0;
-            let blocked_y = hit_y && last.y != 0.0;
+            // exactly for a blocked axis (`lastVelocity` is `last`).
+            let blocked_x = hit_x;
+            let blocked_y = hit_y;
             if blocked_x || blocked_y {
                 if p.kind == 357 {
                     // `:18926-18929` — `damage = (int)((double)damage * 0.9)`.
@@ -215,7 +307,6 @@ fn kill_step(p: &mut Projectile, world: &World) {
             // reverse the blocked axes from `lastVelocity`, no penetrate
             // decrement or damage change; `UpdatePosition` `:20466`
             // integrates the bounced step.
-            let last = p.vel;
             p.ai[1] += 1.0;
             if hit_x && last.x != 0.0 {
                 p.vel.x = -last.x;
@@ -226,12 +317,9 @@ fn kill_step(p: &mut Projectile, world: &World) {
             p.pos += p.vel;
         } else {
             // The final else arm `:19869-19873` (`position += velocity;
-            // Kill();`): advance by the post-collision velocity (the blocked
-            // axis zeroed) before the kill latches.
-            p.pos += Vec2::new(
-                if hit_x { 0.0 } else { p.vel.x },
-                if hit_y { 0.0 } else { p.vel.y },
-            );
+            // Kill();`): advance by the `TileCollision`-resolved velocity
+            // (the clipped gap on a blocked axis) before the kill latches.
+            p.pos += resolved;
             p.kill_time_left = p.time_left;
             p.active = false;
             p.time_left = 0;
@@ -338,11 +426,13 @@ pub(crate) fn molotov_step(
         };
         let ox = p.pos.x + (p.w - cw) * 0.5;
         let oy = p.pos.y + (p.h - ch) * 0.5;
-        let nx = ox + p.vel.x;
-        let ny = oy + p.vel.y;
-        let hit_x = crate::player::collides_rect(world, nx, oy, cw, ch);
-        let hit_y = crate::player::collides_rect(world, ox, ny, cw, ch);
-        if hit_x || hit_y {
+        // c18750 — `Collision.TileCollision` (`Collision.cs:2303-2459`)
+        // directional entry: only a pre-move box outside one tile face
+        // resolves; a static / pre-overlapping box keeps velocity, so
+        // `lastVelocity == velocity` (`:17912`) and the 68 prime does not fire.
+        let last = p.vel;
+        let resolved = tile_collision_vel(world, ox, oy, cw, ch, last);
+        if resolved != last {
             p.vel = Vec2::ZERO;
             p.alpha = 255;
             p.time_left = 3;
@@ -565,6 +655,21 @@ fn card_frame_machine(p: &mut Projectile) {
     }
 }
 
+/// The phase selector of [`target_sticker_step_core`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StickerStage {
+    /// Run the whole `AI_113_TargetSticker` body in one call (tests).
+    Full,
+    /// Stop right after the 1024 stuck→return transition (`ai[0] = 2f`,
+    /// `velocity = Zero`, `:41450-41462`) so the caller can run the inline
+    /// `Damage()` (`:41460`) on the stuck rect before the return block.
+    StopBeforeReturn,
+    /// Run only the `ai[0] == 2f` block (`:41527-41567`) and the movement
+    /// tail (the second half of that same tick; no alpha fade, no `ai[0]`
+    /// 0/1 blocks).
+    ResumeReturn,
+}
+
 /// `AI_113_TargetSticker` (`Projectile.cs:41238-41577`) — the WHOLE six-kind
 /// family (W4-d12 F1; the S1-P-i28 slice ported the 598 arm only). `npcs` is
 /// the pool's NPC slice (the stick pin's `ai[1]` is the stable index,
@@ -611,21 +716,6 @@ fn card_frame_machine(p: &mut Projectile) {
 /// instead (`HandleMovement`'s 1024 arm `:18303-18318`); the `Shimmer()`
 /// bounce arm (`:22424`, the card is in the type list) is the shimmer
 /// layer's documented skip.
-/// The phase selector of [`target_sticker_step_core`].
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum StickerStage {
-    /// Run the whole `AI_113_TargetSticker` body in one call (tests).
-    Full,
-    /// Stop right after the 1024 stuck→return transition (`ai[0] = 2f`,
-    /// `velocity = Zero`, `:41450-41462`) so the caller can run the inline
-    /// `Damage()` (`:41460`) on the stuck rect before the return block.
-    StopBeforeReturn,
-    /// Run only the `ai[0] == 2f` block (`:41527-41567`) and the movement
-    /// tail (the second half of that same tick; no alpha fade, no `ai[0]`
-    /// 0/1 blocks).
-    ResumeReturn,
-}
-
 #[allow(dead_code)] // witness-test entry; the live dispatch calls target_sticker_step_dusted
 pub(crate) fn target_sticker_step(
     p: &mut Projectile,

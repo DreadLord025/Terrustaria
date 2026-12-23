@@ -33,12 +33,12 @@ pub struct LiquidDraw {
     pub has_wall: bool,
     pub visible: bool,
     /// `LiquidCache.IsSolid` — the wave-mask above-copy's neighbour probe
-    /// (`LiquidRenderer.cs:529`).
+    /// (`LiquidRenderer.cs:535-539`).
     pub is_solid: bool,
-    /// `LiquidCache.IsHalfBrick` — the same probe.
+    /// `LiquidCache.IsHalfBrick` — the same probe (`:535-539`).
     pub is_half_brick: bool,
     /// `LiquidCache.HasVisibleLiquid` — the wave-mask fill's own gate
-    /// (`:507`); wider than `visible` (`IsVisible`, `:517`) which adds the
+    /// (`:513`); wider than `visible` (`IsVisible`, `:523`) which adds the
     /// half-brick-without-wall refusal the sprite pass reads.
     pub has_visible_liquid: bool,
 }
@@ -82,8 +82,8 @@ fn liquid_type(kind: LiquidKind) -> u8 {
 }
 
 /// `WorldGen.SolidOrSlopedTile` with its default `includePlatforms = false`.
-/// `WorldGen.cs:70009` closes with `return !tile.inActive();` — an actuated
-/// solid is NOT solid for the liquid pass (C1-6; compare `liquid.rs`'s
+/// `WorldGen.cs:70745-70770` (the `return !tile.inActive();` is `:70769`) — an
+/// actuated solid is NOT solid for the liquid pass (C1-6; compare `liquid.rs`'s
 /// `tile_is_solid`, which already carries the same `!inactive` term).
 #[inline]
 fn solid_or_sloped(t: &Tile) -> bool {
@@ -100,7 +100,7 @@ pub fn build(world: &World, x0: i32, y0: i32, x1: i32, y1: i32) -> Vec<LiquidDra
 }
 
 /// W4-f6 wiring — `build` plus the lava-bubble cell list: the
-/// `InternalPrepareDraw` bubble pass (`LiquidRenderer.cs:552-577`) iterates
+/// `InternalPrepareDraw` bubble pass (`LiquidRenderer.cs:559-585`) iterates
 /// the FULL padded rectangle (`drawArea ± 2`, not just the inner draw
 /// records) and gates on `VisibleType == 1 && HasVisibleLiquid`. This
 /// collects those cells in the C#'s row-major order so the caller can drain
@@ -139,23 +139,18 @@ pub fn build_with_bubbles(
             let x = rx + gx;
             let y = ry + gy;
             let t = world.tile(x, y).copied().unwrap_or_default();
-            let above_has_liquid = if gy > 0 {
-                cache[index(gx, gy - 1)].has_liquid
+            // `LiquidRenderer.cs:182-189` — `ptr2` walks the flat column-major
+            // buffer (`_cache[1 + gx*Height + gy]`), so at the cache's top row
+            // (gy == 0) `ptr2[-1]` is the PREVIOUS column's last cache row
+            // `(gx - 1, h - 1)`, or the zero sentinel `_cache[0]` for gx == 0.
+            let (above_has_liquid, above_type) = if gy > 0 {
+                let above = cache[index(gx, gy - 1)];
+                (above.has_liquid, above.liquid_type)
+            } else if gx > 0 {
+                let prev = cache[index(gx - 1, h - 1)];
+                (prev.has_liquid, prev.liquid_type)
             } else {
-                world.tile(x, y - 1).is_some_and(|a| a.liquid != 0)
-            };
-            // `LiquidRenderer.cs:203-206` reads `ptr2[-1].Type` (the cell above)
-            // for the half-brick inheritance; at the cache's top row the C#
-            // reads the previous column, but the port keeps its own boundary
-            // arm (the world cell above), the same convention `above_has_liquid`
-            // already uses.
-            let above_type = if gy > 0 {
-                cache[index(gx, gy - 1)].liquid_type
-            } else {
-                world
-                    .tile(x, y - 1)
-                    .filter(|a| a.liquid != 0)
-                    .map_or(0, |a| liquid_type(a.liquid_kind()))
+                (false, 0)
             };
             let c = &mut cache[index(gx, gy)];
             c.liquid_level = t.liquid as f32 / 255.0;
@@ -163,12 +158,11 @@ pub fn build_with_bubbles(
             c.is_solid = solid_or_sloped(&t);
             c.has_liquid = t.liquid != 0;
             c.has_wall = t.wall != 0;
-            c.liquid_type = if t.liquid != 0 {
-                liquid_type(t.liquid_kind())
-            } else {
-                0
-            };
-            // `LiquidRenderer.cs:203-206` — a half-brick with no liquid of its
+            // `LiquidRenderer.cs:203` — `Type = tile.liquidType()` reads the
+            // header bits unconditionally; a drained cell keeps its stale
+            // lava/honey/shimmer kind, so do NOT gate this on `t.liquid != 0`.
+            c.liquid_type = liquid_type(t.liquid_kind());
+            // `LiquidRenderer.cs:204-207` — a half-brick with no liquid of its
             // own inherits the type of the cell above, so the water under
             // lava/honey/shimmer draws with that liquid's texture/alpha (C1-7).
             if c.is_half_brick && !c.has_liquid {
@@ -457,31 +451,6 @@ pub fn build_with_bubbles(
             let src_h = ((bottom - top) * 16.0).ceil() as i32;
             let world_x = rx + gx;
             let world_y = ry + gy;
-            if std::env::var_os("TR_DUMP_LIQUID").is_some()
-                && (world_x - 2240).abs() < 6
-                && (world_y - 366).abs() < 6
-            {
-                let above = cache[i - 1];
-                let below = cache[i + 1];
-                let lft = cache[i - hs];
-                let rgt = cache[i + hs];
-                log::info!(
-                    "LQ {:?} hl={} lvl={:.2} vlvl={:.2} top={:.2} bot={:.2} L={:.2} R={:.2} hT={} hB={} hL={} hR={}",
-                    (world_x, world_y),
-                    c.has_liquid as i32,
-                    c.liquid_level,
-                    c.visible_liquid_level,
-                    c.top_wall,
-                    c.bottom_wall,
-                    c.left_wall,
-                    c.right_wall,
-                    c.has_top_edge as i32,
-                    c.has_bottom_edge as i32,
-                    c.has_left_edge as i32,
-                    c.has_right_edge as i32,
-                );
-                let _ = (above, below, lft, rgt);
-            }
             let is_surface =
                 c.frame_x == 16 && c.frame_y == 0 && world_y as f64 > world.world_surface - 40.0;
             out.push(LiquidDraw {
@@ -504,7 +473,7 @@ pub fn build_with_bubbles(
             });
         }
     }
-    // W4-f6 wiring — the lava-bubble cells (`LiquidRenderer.cs:552-577`):
+    // W4-f6 wiring — the lava-bubble cells (`LiquidRenderer.cs:560-585`):
     // the full padded rectangle, row-major (x outer, y inner), gated on
     // `VisibleType == 1 && HasVisibleLiquid`. The `Dust.lavaBubbles < 200`
     // gate + the two `Next` rolls are the caller's (the emitter).
@@ -520,18 +489,19 @@ pub fn build_with_bubbles(
     (out, bubbles)
 }
 
-/// `LiquidRenderer.VISCOSITY_MASK` (`LiquidRenderer.cs:892`): the wave-mask
+/// `LiquidRenderer.VISCOSITY_MASK` (`LiquidRenderer.cs:112`): the wave-mask
 /// blue channel per visible type (water 0, lava 200, honey 240, shimmer 0,
 /// the no-liquid slots 3/4 = 0).
 pub const VISCOSITY_MASK: [u8; 5] = [0, 200, 240, 0, 0];
 
-/// `LiquidRenderer.WAVE_MASK_STRENGTH` (`LiquidRenderer.cs:891`): allocated
+/// `LiquidRenderer.WAVE_MASK_STRENGTH` (`LiquidRenderer.cs:110`): allocated
 /// `new byte[5]` and NEVER assigned anywhere in the decompile (full-tree
 /// grep) — the R/G/A strength channels are all zero in 1.4.5.8.
 pub const WAVE_MASK_STRENGTH: [u8; 5] = [0; 5];
 
 /// One `_waveMask` cell (`InternalPrepareDraw`'s final-pass fill,
-/// `LiquidRenderer.cs:524-541`): `R = G = strength >> 1`, `B` = viscosity,
+/// `LiquidRenderer.cs:530-534` for the visible arm / `:545-549` for the
+/// no-visible-liquid arm): `R = G = strength >> 1`, `B` = viscosity,
 /// `A` = strength. With the all-zero strength table only `B` carries data —
 /// exactly what the `WaterShaderData` viscosity filter reads.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -542,15 +512,15 @@ pub struct WaveMaskCell {
     pub a: u8,
 }
 
-/// The `_waveMask` fill over the prepared records (`LiquidRenderer.cs:499-549`
+/// The `_waveMask` fill over the prepared records (`LiquidRenderer.cs:501-558`
 /// — the draw-cache/wave-mask pass). `draws` is `build()`'s column-major
 /// output for the exact area `[x0..=x1] x [y0..=y1]`; the mask is the same
 /// shape, indexed `(x - x0) * height + (y - y0)` — the layout
-/// `SetWaveMaskData` uploads transposed (`:873`: a `Height x Width` texture).
+/// `SetWaveMaskData` uploads transposed (`:867`: a `Height x Width` texture).
 /// Cells with `has_visible_liquid` take their `VisibleType`'s row; the rest
 /// take slot 3 (solid/half-brick) or 4 (open) — both rows are byte-identical
 /// (`VISCOSITY_MASK[3] == [4] == 0`, strength all-zero). The above-copy
-/// (`:529-531`: a visible cell copies its mask into a non-visible, non-solid,
+/// (`:535-539`: a visible cell copies its mask into a non-visible, non-solid,
 /// non-half-brick neighbour above) runs in the same column-major order, so
 /// it reads the neighbour's already-final cell, exactly like the C# walk.
 pub fn wave_mask(draws: &[LiquidDraw], width: usize, height: usize) -> Vec<WaveMaskCell> {
@@ -564,7 +534,7 @@ pub fn wave_mask(draws: &[LiquidDraw], width: usize, height: usize) -> Vec<WaveM
     };
     debug_assert_eq!(draws.len(), width * height, "build()'s exact-area output");
     for (i, d) in draws.iter().enumerate() {
-        // The fill gate is `HasVisibleLiquid` (`:507`), not `IsVisible`.
+        // The fill gate is `HasVisibleLiquid` (`:513`), not `IsVisible`.
         let slot = if d.has_visible_liquid {
             d.liquid_type as usize
         } else if d.is_solid || d.is_half_brick {
@@ -599,14 +569,20 @@ pub fn wave_mask(draws: &[LiquidDraw], width: usize, height: usize) -> Vec<WaveM
 /// has no runtime consumer yet; it is ported for the surface's completeness.
 ///
 /// The C# reads the FLAT `_drawCache` index `(x-drawArea.X) * drawArea.Height
-/// + (y-drawArea.Y)` (`:803`), not a 2-D area test: a one-row/column band
+/// + (y-drawArea.Y)` (`:814`), not a 2-D area test: a one-row/column band
 /// outside the draw area therefore still lands inside the array and answers
 /// from a different in-area record (or the unwritten sentinel at
 /// `drawArea.Width*drawArea.Height`, which is invisible → `false`). Only an
 /// index outside `_drawCache.Length` returns `true`; the array is allocated
-/// at least `drawArea.Width*drawArea.Height + 1` and only grows (`:167`), so
-/// the port models it at the current area's size (no stale larger-frame
-/// tail). `draws` is `build()`'s column-major output for the exact area, i.e.
+/// at least `drawArea.Width*drawArea.Height + 1` and only grows (`:169-171`),
+/// so the port models it at the current area's size (no stale larger-frame
+/// tail). ACCEPTED DEVIATION (audit-4 p02290): C# keeps the grown buffer
+/// across frames, so after a larger previous area `HasFullWater` can read
+/// stale records at indices `>=` the current `Width*Height`; the port's
+/// stateless query answers the unwritten sentinel `false` at index
+/// `Width*Height` and the out-of-cache `true` above it (recorded in
+/// docs/ANALYSIS.md; witness `has_full_water_models_the_cache_at_the_current_area_size`).
+/// `draws` is `build()`'s column-major output for the exact area, i.e.
 /// the `_drawCache[0..Width*Height]` window.
 pub fn has_full_water(
     draws: &[LiquidDraw],
@@ -625,7 +601,7 @@ pub fn has_full_water(
     let len = width * height + 1;
     if num >= 0 && num < len {
         // `_drawCache[num].IsVisible` → `!IsSurfaceLiquid`; the sentinel
-        // index `Width*Height` (`:167`) is unwritten, i.e. invisible. The
+        // index `Width*Height` (`:169-171`) is unwritten, i.e. invisible. The
         // shimmer transfer clears `IsVisible` on the `_drawCache` copy
         // (`:596-607`), so `Type == 3` never answers full water.
         matches!(
@@ -637,13 +613,14 @@ pub fn has_full_water(
     }
 }
 
-/// `LiquidRenderer.Update` (`LiquidRenderer.cs:831-847`): the wind-driven
+/// `LiquidRenderer.Update` (`LiquidRenderer.cs:826-843`): the wind-driven
 /// liquid animation clock. `_frameState += (wind*25 ± 6) * dt` (the +6 arm
 /// at `num >= 0`, the -6 arm below), `_waterfallFrameState += 0.5 * dt`;
 /// a negative frame state wraps +16, then both wrap %16 and the integer
 /// frames are `(int)` truncations. `FocusHelper.PauseLiquidRenderer` (the
-/// unfocused-window pause) has no port analogue — the caller gates on its
-/// own pause state.
+/// `!GameplayActive` pause: unfocused window or `Main.gamePaused`, `:828`)
+/// wraps the whole body: the caller (`app/frame/draw.rs`) gates this call on
+/// `window_focused && !game_paused` and keeps the previous integer frames.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct LiquidAnimClock {
     pub frame_state: f32,
@@ -765,11 +742,11 @@ mod tests {
         assert!(!shore.is_surface);
     }
 
-    /// W4-g47 retire — the wave-mask fill (`LiquidRenderer.cs:524-541`):
-    /// only the viscosity blue channel carries data (the strength table is
-    /// all-zero, `:891`); lava 200, honey 240, water/shimmer/empty 0; the
-    /// above-copy (`:529-531`) paints an open non-visible neighbour.
-    /// Written, NOT run (code-only mode).
+    /// W4-g47 retire — the wave-mask fill (`LiquidRenderer.cs:530-534` /
+    /// `:545-549`): only the viscosity blue channel carries data (the
+    /// strength table is all-zero, `:110`); lava 200, honey 240,
+    /// water/shimmer/empty 0; the above-copy (`:535-539`) paints an open
+    /// non-visible neighbour. Written, NOT run (code-only mode).
     #[test]
     fn the_wave_mask_carries_only_the_viscosity_channel() {
         let rec = |x: i32, y: i32, ty: u8, visible: bool| LiquidDraw {
@@ -879,8 +856,41 @@ mod tests {
         );
     }
 
+    /// Audit-4 p02290 (c28467-c28470, accepted deviation): C#'s `_drawCache`
+    /// is grow-only (`LiquidRenderer.cs:169-171`, never shrunk or cleared),
+    /// so after a frame with a larger draw area `HasFullWater` (:815-823)
+    /// reads stale records at indices `>=` the current `Width*Height`; the
+    /// port models the cache at the current area's size
+    /// (`len = Width*Height + 1`): the sentinel index `Width*Height` is the
+    /// unwritten `false`, everything above is the out-of-cache `true`.
+    #[test]
+    fn has_full_water_models_the_cache_at_the_current_area_size() {
+        let mut w = block(10, 12);
+        for x in 0..10 {
+            set(&mut w, x, 10, 1, 0);
+            for y in 3..10 {
+                set_water(&mut w, x, y);
+            }
+        }
+        // A large window first (as C# would have grown `_drawCache` for it),
+        // then a smaller one: the port keeps no stale tail.
+        let big = build(&w, 2, 2, 12, 12);
+        let small = build(&w, 2, 2, 8, 8); // 7x7, W*H = 49, len = 50
+        assert!(has_full_water(&small, 5, 6, 2, 2, 8, 8), "in-area water");
+        assert!(
+            !has_full_water(&small, 9, 2, 2, 2, 8, 8),
+            "sentinel index W*H=49: unwritten -> invisible -> false"
+        );
+        assert!(
+            has_full_water(&small, 10, 2, 2, 2, 8, 8),
+            "index 56 >= 50: out-of-cache true (no stale larger-frame record)"
+        );
+        // The same coordinate is in-area for the larger window.
+        assert!(has_full_water(&big, 9, 6, 2, 2, 12, 12), "big-window water");
+    }
+
     /// W4-g47 retire — the wind-driven animation clock
-    /// (`LiquidRenderer.cs:831-847`): calm air advances 6 frames/s, a full
+    /// (`LiquidRenderer.cs:826-843`): calm air advances 6 frames/s, a full
     /// storm 31+6=37 (speed 1.24 -> num 31), a negative wind reverses below
     /// -0.24; the waterfall clock stays wind-independent at 0.5/s; both
     /// wrap at 16 and the negative frame state wraps +16 first.
@@ -949,7 +959,7 @@ mod tests {
         assert!(wb.is_empty(), "water is VisibleType 0, not lava");
     }
 
-    /// C1-6 (`WorldGen.cs:70009`): `SolidOrSlopedTile` closes with
+    /// C1-6 (`WorldGen.cs:70745-70770`): `SolidOrSlopedTile` closes with
     /// `return !tile.inActive()` — an actuated solid is not solid for the
     /// liquid pass.
     #[test]
@@ -970,7 +980,7 @@ mod tests {
         assert!(!d.is_solid, "FLAG_INACTIVE voids the solidity");
     }
 
-    /// C1-7 (`LiquidRenderer.cs:203-206`): a half-brick with no liquid of its
+    /// C1-7 (`LiquidRenderer.cs:204-207`): a half-brick with no liquid of its
     /// own inherits the `Type` of the cell above.
     #[test]
     fn c1_7_a_half_brick_without_liquid_inherits_the_above_type() {

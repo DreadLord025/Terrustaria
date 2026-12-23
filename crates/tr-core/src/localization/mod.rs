@@ -237,7 +237,9 @@ impl LanguageManager {
         self.substitutions.get(name).cloned()
     }
 
-    /// `LanguageManager.SetLanguage`.
+    /// `LanguageManager.SetLanguage` (`LanguageManager.cs:93-101`): the culture
+    /// switch sets the formatting culture (`Thread.CurrentThread.CurrentCulture`/
+    /// `CurrentUICulture`, `:97-98`) in `load_language` before the reload.
     pub fn set_language(&mut self, culture: GameCulture) {
         if self.active_culture != Some(culture) {
             self.reload_language(culture);
@@ -269,12 +271,15 @@ impl LanguageManager {
     /// the only localization input and there is no pack step to run.
     fn load_language(&mut self, culture: GameCulture) {
         self.active_culture = Some(culture);
+        // `Thread.CurrentThread.CurrentCulture`/`CurrentUICulture = culture.CultureInfo`
+        // (`LanguageManager.cs:97-98`), read by the numeric formatters in `format`.
+        format::set_active_culture(culture);
         self.text_variations.clear();
         self.load_files_for_culture(culture);
         self.process_copy_commands_in_texts();
     }
 
-    /// `LanguageManager.LoadFilesForCulture` (`LanguageManager.cs:127-155`):
+    /// `LanguageManager.LoadFilesForCulture` (`LanguageManager.cs:129-157`):
     /// a malformed or empty resource file logs "Failed to load language file"
     /// and `break`s out of the culture's remaining files (the C# `catch`
     /// wraps both the empty-file `FormatException` and the JSON parse).
@@ -341,12 +346,15 @@ impl LanguageManager {
             .map(String::as_str)
     }
 
-    /// `LanguageManager.ProcessCopyCommandsInTexts` (`LanguageManager.cs:157-182`):
+    /// `LanguageManager.ProcessCopyCommandsInTexts` (`LanguageManager.cs:159-184`):
     /// expands `{$(Category.Key)}` until the text stops changing; the original caps
-    /// this at 100 iterations and `Invariant.Assert`s that it stabilised.
+    /// this at 100 iterations and `Invariant.Assert`s that it stabilised. The walk
+    /// uses the tracked `Dictionary` insertion order ([`Self::text_order`]), not the
+    /// `HashMap`'s randomised iteration order (`_localizedTexts` is an add-only
+    /// `Dictionary<string, LocalizedText>`, `LanguageManager.cs:162`).
     fn process_copy_commands_in_texts(&mut self) {
         let english = self.active_culture == Some(GameCulture::DEFAULT);
-        let keys: Vec<String> = self.localized_texts.keys().cloned().collect();
+        let keys: Vec<String> = self.text_order.clone();
         for key in keys {
             let mut stabilised = false;
             for _ in 0..100 {
@@ -361,14 +369,14 @@ impl LanguageManager {
                     break;
                 }
                 if let Some(text) = self.localized_texts.get_mut(&key) {
-                    // `value.SetValue(text)` (`LanguageManager.cs:178`) records the
+                    // `value.SetValue(text)` (`LanguageManager.cs:180`) records the
                     // expanded text as the English value while the default culture is
                     // active (`LocalizedText.cs:60-63`).
                     text.set_value(next, english);
                 }
             }
             // `Invariant.Assert(condition, "Replacement loop created when attempts to
-            // parse: {0}", value.UnformattedValue)` (`LanguageManager.cs:180`):
+            // parse: {0}", value.UnformattedValue)` (`LanguageManager.cs:182`):
             // `Invariant` only logs — it never throws (`Invariant.cs:14-42`), so the
             // port logs instead of `debug_assert!`ing.
             if !stabilised {
@@ -397,7 +405,7 @@ impl LanguageManager {
     /// original for unknown keys.
     pub fn get_text(&mut self, key: &str) -> &LocalizedText {
         if !self.localized_texts.contains_key(key) {
-            // `new LocalizedText(key, key)` (`LanguageManager.cs:443`): `SetValue`
+            // `new LocalizedText(key, key)` (`LanguageManager.cs:455`): `SetValue`
             // records the key as the English value only while the default culture is
             // active (`LocalizedText.cs:47-63`), so `has_value()` is false for a
             // placeholder created under English.
@@ -525,7 +533,7 @@ impl LanguageManager {
     }
 
     /// The matching-row count of [`Self::select_random_from_dialog`] —
-    /// the `num` the C# counts before its `Next(num)` (`:394-402`).
+    /// the `num` the C# counts before its `Next(num)` (`:406-414`).
     pub fn dialog_category_count(&self, prefix: &str) -> usize {
         self.text_order
             .iter()
@@ -659,7 +667,9 @@ mod tests {
             m.get_text_value_args("Tooltip.Braces", &["x".into()]),
             "{literal} x"
         );
-        // A missing argument keeps the token instead of throwing.
+        // Deliberate documented deviation (docs/ANALYSIS.md Localization): C#'s
+        // `string.Format` throws FormatException on a missing argument, the port
+        // keeps the token so a malformed language file cannot crash a frame.
         assert_eq!(
             m.get_text_value_args("Tooltip.UsesMana", &[]),
             "Uses {0} mana"

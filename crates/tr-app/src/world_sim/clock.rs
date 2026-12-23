@@ -928,10 +928,10 @@ fn post_add_time(world: &World, dt: f32) -> f64 {
 ///
 /// The dawn row order is the C# one: the `Game.BirthdayParty_{n}` start row
 /// (`:67215`, achievement 25) comes FIRST, then the blood-moon `BLOODBATH`
-/// (`:67224-67227`, id 5), `YOU_CAN_DO_IT` (`:67256`, id 1) and the eclipse
-/// id 2. The caller runs the eclipse/invasion rolls after this tail (they were
-/// moved out of [`start_day`] so the party draw precedes them, B3), then emits
-/// the moon-score row (`:67229`) and the season flips (`:67230`).
+/// (`:67224-67227`, id 5), the moon-score row (`:67229`), the season flips
+/// (`:67230`), and `YOU_CAN_DO_IT` (`:67256`, id 1). The caller runs the
+/// eclipse/invasion rolls after this tail (they were moved out of
+/// [`start_day`] so the party draw precedes them, B3).
 /// `is_client` is the call site's `Main.netMode == 1` ([`App::is_client`]):
 /// the party roll, the id-5/id-1/id-2 credits are host/single-player only
 /// (`BirthdayParty.cs:75-78`, `Main.cs:67224`, `:67252-67256`) (c2655/c2660).
@@ -970,7 +970,7 @@ fn apply_start_day(
             app.world
                 .seeds
                 .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY),
-            &mut |lo, hi| rng.next_range(lo, hi),
+            rng,
         )
     };
     // `Main.cs:67215` → `BirthdayParty.cs:127-139`: the start broadcast —
@@ -1026,9 +1026,9 @@ fn apply_start_day(
 
 /// `Main.cs:11204-11240` (`CheckForMoonEventsStartingTemporarySeasons`, run at
 /// `:67230`): each `force*ForToday` flip broadcasts its keyed
-/// `Misc.*Victory*` row in `ChatColors.World`. I9-20. Lifted out of
-/// [`apply_start_day`] so the caller emits it AFTER the moon-score row
-/// (`:67229`), matching the C# order (party → moon score → season flips).
+/// `Misc.*Victory*` row in `ChatColors.World`. I9-20. Runs inside
+/// [`apply_start_day`] right after [`moon_event_score`] (`:67229`),
+/// matching the C# order (party → moon score → season flips → progression 1).
 fn apply_force_season_rows(app: &mut App, before: (bool, bool)) {
     if before.0 != app.world.force_halloween_for_today {
         let key = if app.world.force_halloween_for_today {
@@ -1105,7 +1105,7 @@ pub(crate) fn spawn_pending_night_bosses(app: &mut App) {
     }
     // `Main.cs:66906`: the spawn block runs only under
     // `!Main.IsFastForwardingTime() && !stopEvents`, with
-    // `stopEvents = Main.ShouldNormalEventsBeAbleToStart()` (`:65063`).
+    // `stopEvents = Main.ShouldNormalEventsBeAbleToStart()` (`:66902`).
     // I9-17.
     if app.world.is_fast_forwarding() || should_normal_events_be_able_to_start(app) {
         return;

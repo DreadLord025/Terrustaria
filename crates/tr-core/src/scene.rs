@@ -28,35 +28,35 @@ pub struct SceneMetrics {
     /// `metrics.TileCenter`: `Center.ToTileCoordinates().ClampedInWorld()`.
     pub tile_center: (i32, i32),
     /// `metrics.BehindBackwall`: the TileCenter tile has a wall behind it
-    /// (`SceneMetrics.cs:671-672`).
+    /// (`SceneMetrics.cs:671`).
     pub behind_backwall: bool,
     /// `_tileCounts[tile.type]` per active tile in the scan window
-    /// (`SceneMetrics.cs:353-373`).
+    /// (`SceneMetrics.cs:354-451`).
     pub tile_counts: Vec<u32>,
-    /// `metrics.OceanSandTileCount` (`SceneMetrics.cs:377-379`).
+    /// `metrics.OceanSandTileCount` (`SceneMetrics.cs:376-379`).
     pub ocean_sand_tile_count: i32,
-    /// `metrics.SandTileCount` (`SceneMetrics.cs:613`).
+    /// `metrics.SandTileCount` (`SceneMetrics.cs:620`).
     pub sand_tile_count: i32,
-    /// `metrics.HolyTileCount` (`SceneMetrics.cs:589`).
+    /// `metrics.HolyTileCount` (`SceneMetrics.cs:603`).
     pub holy_tile_count: i32,
-    /// `metrics.SnowTileCount` (`SceneMetrics.cs:590`).
+    /// `metrics.SnowTileCount` (`SceneMetrics.cs:604`).
     pub snow_tile_count: i32,
-    /// `metrics.GraveyardTileCount` (`SceneMetrics.cs:615-624`).
+    /// `metrics.GraveyardTileCount` (`SceneMetrics.cs:622-627`).
     pub graveyard_tile_count: i32,
-    /// `metrics.DesertSandTileCount` (`SceneMetrics.cs:658`).
+    /// `metrics.DesertSandTileCount` (`SceneMetrics.cs:665`).
     pub desert_sand_tile_count: i32,
-    /// `metrics.JungleTileCount` (`SceneMetrics.cs:598-609`, both branches).
+    /// `metrics.JungleTileCount` (`SceneMetrics.cs:605-616`, both branches).
     pub jungle_tile_count: i32,
-    /// `metrics.EvilTileCount` (`SceneMetrics.cs:598-609`, both branches).
+    /// `metrics.EvilTileCount` (`SceneMetrics.cs:605-616`, both branches).
     pub evil_tile_count: i32,
-    /// `metrics.BloodTileCount` (`SceneMetrics.cs:598-609`, both branches).
+    /// `metrics.BloodTileCount` (`SceneMetrics.cs:605-616`, both branches).
     pub blood_tile_count: i32,
-    /// `metrics.HoneyBlockCount` (`SceneMetrics.cs:595`: `_tileCounts[229]`).
+    /// `metrics.HoneyBlockCount` (`SceneMetrics.cs:602`: `_tileCounts[229]`).
     pub honey_block_count: i32,
-    /// `metrics.SurfaceAtmospherics` (`SceneMetrics.cs:698`, `WorldGen.cs:10976`).
+    /// `metrics.SurfaceAtmospherics` (`SceneMetrics.cs:700`, `WorldGen.cs:11002`).
     pub surface_atmospherics: bool,
-    /// `metrics.ZoneRain` (`SceneMetrics.cs:698`, cleared by the sandstorm
-    /// at `:700-703`).
+    /// `metrics.ZoneRain` (`SceneMetrics.cs:705`, cleared by the sandstorm
+    /// at `:707-710`).
     pub zone_rain: bool,
     /// `NPC.IsADeerclopsNearScreen()` (`NPC.cs:44534-44537` =
     /// `npcsFoundForCheckActive[668]`): any ACTIVE Deerclops. Drives the
@@ -68,30 +68,30 @@ pub struct SceneMetrics {
     /// carries the world flag here so `calculate_zones` reads it.
     /// (g67 `f8c4b659` fold, research/134 R5.)
     pub skyblock_low_tiles: bool,
-    /// `Main.remixWorld` (`WorldGen.cs:11121`, the remix seed option) copied
+    /// `Main.remixWorld` (`WorldGen.cs:11147`, the remix seed option) copied
     /// in by the scan driver. Selects the `AggregateTileCounts` id-set branch
-    /// (`SceneMetrics.cs:598-608`) and the `IsSurfaceForAtmospherics` remix
-    /// arm plus the remix/`ZoneDungeon` override (`:693-697`).
+    /// (`SceneMetrics.cs:605-616`) and the `IsSurfaceForAtmospherics` remix
+    /// arm plus the remix/`ZoneDungeon` override (`:701-704`).
     pub remix_world: bool,
-    /// `Main.infectedSeed` (`WorldGen.cs:559-562`, the `worldIsInfected`
+    /// `Main.infectedSeed` (`WorldGen.cs:542-545`, the `worldIsInfected`
     /// secret seed) copied in by the scan driver. Triples the sunflower
-    /// suppression from `-10` to `-30` (`SceneMetrics.cs:581-585`).
+    /// suppression from `-10` to `-30` (`SceneMetrics.cs:588-592`).
     pub infected_seed: bool,
-    /// `metrics.ZoneSnow` (`SceneMetrics.cs:675`).
+    /// `metrics.ZoneSnow` (`SceneMetrics.cs:682`).
     pub zone_snow: bool,
-    /// `metrics.ZoneDesert` (`SceneMetrics.cs:676`).
+    /// `metrics.ZoneDesert` (`SceneMetrics.cs:683`).
     pub zone_desert: bool,
-    /// `metrics.ZoneSandstorm` (`SceneMetrics.cs:699-703`).
+    /// `metrics.ZoneSandstorm` (`SceneMetrics.cs:706-710`).
     pub zone_sandstorm: bool,
-    /// `metrics.ZoneCorrupt` (`SceneMetrics.cs:671`).
+    /// `metrics.ZoneCorrupt` (`SceneMetrics.cs:678`).
     pub zone_corrupt: bool,
-    /// `metrics.ZoneCrimson` (`SceneMetrics.cs:672`).
+    /// `metrics.ZoneCrimson` (`SceneMetrics.cs:679`).
     pub zone_crimson: bool,
-    /// `metrics.ZoneHallow` (`SceneMetrics.cs:673`).
+    /// `metrics.ZoneHallow` (`SceneMetrics.cs:680`).
     pub zone_hallow: bool,
-    /// `metrics.ZoneJungle` (`SceneMetrics.cs:674`).
+    /// `metrics.ZoneJungle` (`SceneMetrics.cs:681`).
     pub zone_jungle: bool,
-    /// `metrics.ZoneBeach` (`SceneMetrics.cs:691`, `WorldGen.oceanDepths`).
+    /// `metrics.ZoneBeach` (`SceneMetrics.cs:698`, `WorldGen.oceanDepths`).
     pub zone_beach: bool,
     /// `metrics.ZoneGlowshroom` (`SceneMetrics.cs:684,724`): tile-derived from
     /// `EnoughTilesForGlowingMushroom` in `CalculateZones`, then overwritten
@@ -99,58 +99,58 @@ pub struct SceneMetrics {
     /// `Player.ZoneGlowshroom` copies this flag (`Player.cs:16809`).
     pub zone_glowshroom: bool,
     /// `metrics.ShimmerTileCount` = `_liquidCounts[LiquidID.Shimmer]`
-    /// (`SceneMetrics.cs:594`): the type-3 liquid cells in the scan window.
+    /// (`SceneMetrics.cs:601`): the type-3 liquid cells in the scan window.
     pub shimmer_tile_count: i32,
-    /// `metrics.MushroomTileCount` (`SceneMetrics.cs:610` — the blocks
+    /// `metrics.MushroomTileCount` (`SceneMetrics.cs:617` — the blocks
     /// 70/71/72/528).
     pub mushroom_tile_count: i32,
-    /// `metrics.UndergroundForShimmering` (`SceneMetrics.cs:704`).
+    /// `metrics.UndergroundForShimmering` (`SceneMetrics.cs:711`).
     pub underground_for_shimmering: bool,
-    /// `metrics.ZoneShimmer` (`SceneMetrics.cs:705`; the `!ZoneDungeon` term
+    /// `metrics.ZoneShimmer` (`SceneMetrics.cs:712`; the `!ZoneDungeon` term
     /// rides [`Self::zone_dungeon`]).
     pub zone_shimmer: bool,
     /// `metrics.PerspectivePlayer.shimmering` read by `SceneState`'s shimmer
     /// visuals (`SceneState.cs:285`): buff 353's absorbed-shimmer state, not
     /// the raw `shimmerWet` pool contact.
     pub player_shimmering: bool,
-    // — the M2-BUFF-5 auras (`SceneMetrics.ScanTiles`, `:378-409`) —
+    // — the M2-BUFF-5 auras (`SceneMetrics.ScanTiles`, `:380-411`) —
     /// `HasCampfire`: a `Campfires` tile (215) with `frameY < 36` (the lit
-    /// frames) or tile 405 with `frameX < 54` (`:378-380, 396-398`).
+    /// frames) or tile 405 with `frameX < 54` (`:380-383, 396-399`).
     pub has_campfire: bool,
-    /// `WaterCandleCount` — tile 49, `frameX < 18` (`:382-385`).
+    /// `WaterCandleCount` — tile 49, `frameX < 18` (`:384-387`).
     pub water_candle_count: i32,
-    /// `PeaceCandleCount` — tile 372, `frameX < 18` (`:386-389`).
+    /// `PeaceCandleCount` — tile 372, `frameX < 18` (`:388-391`).
     pub peace_candle_count: i32,
-    /// `ShadowCandleCount` — tile 646, `frameX < 18` (`:390-393`).
+    /// `ShadowCandleCount` — tile 646, `frameX < 18` (`:392-395`).
     pub shadow_candle_count: i32,
-    /// `HasCatBast` — tile 506, `frameX < 72` (`:400-402`).
+    /// `HasCatBast` — tile 506, `frameX < 72` (`:400-403`).
     pub has_cat_bast: bool,
-    /// `HasHeartLantern` — tile 42, `frameY 324-358` (`:404-406`).
+    /// `HasHeartLantern` — tile 42, `frameY 324-358` (`:404-407`).
     pub has_heart_lantern: bool,
-    /// `HasStarInBottle` — tile 42, `frameY 252-286` (`:407-409`).
+    /// `HasStarInBottle` — tile 42, `frameY 252-286` (`:408-411`).
     pub has_star_in_bottle: bool,
     /// `HasSunflower` — any tile 27 in the window, cancelled by a graveyard
-    /// above `GraveyardTileMin` (`AggregateTileCounts`, `:617-624`).
+    /// above `GraveyardTileMin` (`AggregateTileCounts`, `:622-631`).
     pub has_sunflower: bool,
     /// `HasGardenGnome` — any tile 567 in the window
-    /// (`AggregateTileCounts`, `SceneMetrics.cs:590-593`); the
+    /// (`AggregateTileCounts`, `SceneMetrics.cs:597-600`); the
     /// `Player.HasGardenGnomeNearby` copy feeds the +0.2 luck term
     /// (`Player.cs:16726-16730`, `:29150-29153`).
     pub has_garden_gnome: bool,
-    // — the M2-BUFF-8 banner fields (`SceneMetrics.cs:442-445`) —
+    // — the M2-BUFF-8 banner fields (`SceneMetrics.cs:134-136`) —
     /// `NPCBannerBuff[]`: the banner ids present in the scan window.
     pub npc_banner_buff: Vec<bool>,
     /// `hasBanner` — any strength-enabled banner in the window.
     pub has_banner: bool,
-    /// `MeteorTileCount` — the meteorite brick (37) tiles (`:611`).
+    /// `MeteorTileCount` — the meteorite brick (37) tiles (`:618`).
     pub meteor_tile_count: i32,
-    /// `DungeonTileCount` — the brick families 41/43/44/481/482/483 (`:612`).
+    /// `DungeonTileCount` — the brick families 41/43/44/481/482/483 (`:619`).
     pub dungeon_tile_count: i32,
-    /// `ZoneMeteor` (`:678`).
+    /// `ZoneMeteor` (`:685`).
     pub zone_meteor: bool,
-    /// `ZoneGraveyard` (`:679`).
+    /// `ZoneGraveyard` (`:686`).
     pub zone_graveyard: bool,
-    /// `ZoneDungeon` (`:682-684`) — the depth + wall gates fill in the
+    /// `ZoneDungeon` (`:687-692`) — the depth + wall gates fill in the
     /// scan driver (they read the centre tile's wall).
     pub zone_dungeon: bool,
     /// `metrics.ZoneSkyHeight` (`SceneMetrics.cs:672`): the centre is
@@ -167,30 +167,30 @@ pub struct SceneMetrics {
     pub zone_rock_layer_height: bool,
     /// `metrics.ZoneUnderworldHeight` (`:677`).
     pub zone_underworld_height: bool,
-    /// `metrics.ZoneLihzhardTemple` (`:694`): the temple wall 87.
+    /// `metrics.ZoneLihzhardTemple` (`:693`): the temple wall 87.
     pub zone_lihzhard_temple: bool,
-    /// `metrics.ZoneGranite` (`:695`): the granite walls 184/180.
+    /// `metrics.ZoneGranite` (`:694`): the granite walls 184/180.
     pub zone_granite: bool,
-    /// `metrics.ZoneMarble` (`:696`): the marble walls 183/178.
+    /// `metrics.ZoneMarble` (`:695`): the marble walls 183/178.
     pub zone_marble: bool,
-    /// `metrics.ZoneHive` (`:697`): the hive walls 108/86.
+    /// `metrics.ZoneHive` (`:696`): the hive walls 108/86.
     pub zone_hive: bool,
-    /// `metrics.ZoneGemCave` (`:698`): the gem-cave walls 48..53.
+    /// `metrics.ZoneGemCave` (`:697`): the gem-cave walls 48..53.
     pub zone_gem_cave: bool,
     /// `metrics.ZoneUndergroundDesert` (`:699`): the desert + the
     /// sandstone walls + no house wall.
     pub zone_underground_desert: bool,
-    /// `metrics.ZoneWaterCandle` (`:706`).
+    /// `metrics.ZoneWaterCandle` (`:713`).
     pub zone_water_candle: bool,
-    /// `metrics.ZonePeaceCandle` (`:707`).
+    /// `metrics.ZonePeaceCandle` (`:714`).
     pub zone_peace_candle: bool,
-    /// `metrics.ZoneShadowCandle` (`:708`).
+    /// `metrics.ZoneShadowCandle` (`:715`).
     pub zone_shadow_candle: bool,
-    /// `metrics.InTorchGodMinigame` (`SceneMetrics.cs:770-773`, W4-f33): the
+    /// `metrics.InTorchGodMinigame` (`SceneMetrics.cs:777-780`, W4-f33): the
     /// perspective player's `happyFunTorchTime` — the Torch God event runs.
-    /// The music ladder reads it (`Main.cs:12542` → track 101).
+    /// The music ladder reads it (`Main.cs:12807-12810` → track 101).
     pub in_torch_god_minigame: bool,
-    // — the M6-AUDIO-2 music-box fields (`SceneMetrics.cs:4489-4501`) —
+    // — the M6-AUDIO-2 music-box fields (`SceneMetrics.cs:186-188`) —
     /// `ActiveMusicBox`: the box id playing in the window (`frameY / 36`),
     /// -1 = none.
     pub active_music_box: i32,
@@ -205,39 +205,39 @@ pub struct SceneMetrics {
     /// `Player.headcovered` (`Player.cs:2298`): the Obstructed buff (163) arm
     /// (`:11826-11829`). No `Player` field yet — filled from the buff.
     pub headcovered: bool,
-    /// `DangerousDungeonCurse.GetProgressPlayerNeedsToMatch` (`:5-27`): the
+    /// `DangerousDungeonCurse.GetProgressPlayerNeedsToMatch` (`:7-30`): the
     /// tier the perspective player's own zones demand (S1-E-16).
     pub curse_progress_needed: i32,
-    /// `DangerousDungeonCurse.GetProgressPlayerCanSafelyMatch` (`:29-52`): the
+    /// `DangerousDungeonCurse.GetProgressPlayerCanSafelyMatch` (`:32-55`): the
     /// tier the world's downed bosses + hardmode let the player match.
     pub curse_progress_safely: i32,
-    /// The `ScreenDarkness` NPC rows (`ScreenDarkness.cs:17-31` walks
+    /// The `ScreenDarkness` NPC rows (`ScreenDarkness.cs:17-32` walks
     /// `Main.npc[]`): only the two kinds with an arm, carrying the fields those
     /// arms read. The driver fills it — `tr-core` has no NPC list.
     pub screen_darkness_npcs: Vec<ScreenDarknessNpc>,
     /// `Main.maxTilesX` / `Main.maxTilesY`: the `MoonlordPiece`/`Explosion`
     /// `Dead` walls (`MoonlordDeathDrama.cs:29-31`, `:105`).
     pub world_tiles: (i32, i32),
-    // — the S1-L-1 tail (`ScanOnScreenTiles` `:450-577`, `ScanNPCPositions`
-    // `:727-745`, `UpdateOreFinder` `:867-886`) —
-    /// `HasClock`: tile 104 anywhere in the visual scan area (`:462-465`).
+    // — the S1-L-1 tail (`ScanOnScreenTiles` `:453-584`, `ScanNPCPositions`
+    // `:734-752`, `UpdateOreFinder` `:874-893`) —
+    /// `HasClock`: tile 104 anywhere in the visual scan area (`:465-468`).
     pub has_clock: bool,
-    /// `ActiveFountainColor` (`:486-517`): the last fountain row's colour, -1
+    /// `ActiveFountainColor` (`:485-525`): the last fountain row's colour, -1
     /// = none. `Main.CalculateWaterStyle` returns it when `>= 0`
-    /// (`Main.cs:57390-57392`).
+    /// (`Main.cs:58997-59002`).
     pub active_fountain_color: i32,
-    /// `ActiveMonolithType` (`:518-529`): 0..4 = the vortex/nebula/stardust/
+    /// `ActiveMonolithType` (`:526-538`): 0..4 = the vortex/nebula/stardust/
     /// solar/moon-lord monoliths, -1 = none.
     pub active_monolith_type: i32,
-    /// `BloodMoonMonolith`: tile 480, `frameY >= 54` (`:530-534`).
+    /// `BloodMoonMonolith`: tile 480, `frameY >= 54` (`:539-544`).
     pub blood_moon_monolith: bool,
-    /// `EchoMonolith`: tile 657, `frameY >= 54` (`:535-539`).
+    /// `EchoMonolith`: tile 657, `frameY >= 54` (`:545-550`).
     pub echo_monolith: bool,
-    /// `ShimmerMonolithState` = `frameY / 54` of tile 658 (`:540-542`).
+    /// `ShimmerMonolithState` = `frameY / 54` of tile 658 (`:551-556`).
     pub shimmer_monolith_state: i32,
     /// `CRTMonolith` / `RetroMonolith` / `NoirMonolith` /
     /// `RadioThingMonolith`: tiles 720/721/725/733, `frameY >= 54`
-    /// (`:543-561`).
+    /// (`:557-580`).
     pub crt_monolith: bool,
     /// See [`SceneMetrics::crt_monolith`].
     pub retro_monolith: bool,
@@ -246,14 +246,14 @@ pub struct SceneMetrics {
     /// See [`SceneMetrics::crt_monolith`].
     pub radio_thing_monolith: bool,
     /// `TownNPCCount`: the town NPCs whose centre sits in the
-    /// `TownNPCRectSize` rect around `Center` (`:738-742`).
+    /// `TownNPCRectSize` rect around `Center` (`:746-749`).
     pub town_npc_count: i32,
     /// `ClosestNPCPosition` (`SceneMetrics.cs:138`): the nearest active NPC of
     /// each type, in world pixels — `[0.0, 0.0]` = none seen. The index space
-    /// is `NPCID.Count` (`NPCID.cs:12581`).
+    /// is `NPCID.Count` (`NPCID.cs:12465`).
     pub closest_npc_position: Vec<[f32; 2]>,
     /// `BestOreType` / `BestOrePosition`: the highest-priority ore in the scan
-    /// window, nearest first (`:867-886`); -1 = none.
+    /// window, nearest first (`:874-893`); -1 = none.
     pub best_ore_type: i32,
     /// See [`SceneMetrics::best_ore_type`].
     pub best_ore_position: (i32, i32),
@@ -261,7 +261,7 @@ pub struct SceneMetrics {
     pub best_ore_dist_sq: i32,
 }
 
-/// One NPC row the `ScreenDarkness` walk reads (`ScreenDarkness.cs:19-30`).
+/// One NPC row the `ScreenDarkness` walk reads (`ScreenDarkness.cs:19-31`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ScreenDarknessNpc {
     /// `Main.npc[i].type`.
@@ -288,7 +288,8 @@ pub struct Auras {
     pub cat_bast: bool,
     /// `Player.SceneMetrics.ZoneShadowCandle` -> `AddBuff(350, 2)`
     /// (`Player.cs:25528-25531`): the Shadow Candle indicator buff, granted
-    /// when a Shadow Candle is either placed or held (`SceneMetrics.cs:759`).
+    /// when a Shadow Candle is either placed or held (`SceneMetrics.cs:715`,
+    /// `:765-768`).
     pub shadow_candle: bool,
     /// `Player.SceneMetrics.ZoneWaterCandle` -> `AddBuff(86, 2)`
     /// (`Player.cs:25520-25523`, F5-A4): the Water Candle indicator buff.
@@ -307,7 +308,7 @@ pub struct Auras {
 }
 
 /// `SceneMetrics.AssumedConstantScreenSize` / `ZoneScanPadding` /
-/// `ZoneScanSize` (`SceneMetrics.cs:915-919`): 1920/16 + 25*2 - 1 = 169 wide,
+/// `ZoneScanSize` (`SceneMetrics.cs:12-16`): 1920/16 + 25*2 - 1 = 169 wide,
 /// 1200/16 + 25*2 - 1 = 124 tall.
 pub const ZONE_SCAN_SIZE: (i32, i32) = (1920 / 16 + 25 * 2 - 1, 1200 / 16 + 25 * 2 - 1);
 
@@ -336,20 +337,20 @@ pub struct Zones {
     /// `ZoneGlowshroom` — `SceneMetrics.ZoneGlowshroom` (`SceneMetrics.cs:684`,
     /// dual-dungeons override `:724`), copied by `Player.cs:16809`.
     pub glowshroom: bool,
-    /// `ZoneGraveyard` (`SceneMetrics.cs:679`) — the vampire seed's
+    /// `ZoneGraveyard` (`SceneMetrics.cs:686`) — the vampire seed's
     /// sun-exposure gate reads it (`Player.cs:28681`, W4-d80).
     pub graveyard: bool,
     pub dungeon: bool,
-    /// `ZoneLihzhardTemple` (`SceneMetrics.cs:694`, wall 87) — the Golem
+    /// `ZoneLihzhardTemple` (`SceneMetrics.cs:693`, wall 87) — the Golem
     /// family's enrage gate input (`NPC.cs:19513`/`:31136`/`:19238`/
     /// `:31359`).
     pub temple: bool,
-    /// `ZoneShimmer` (`SceneMetrics.cs:798` — the shimmer-tile threshold) —
+    /// `ZoneShimmer` (`SceneMetrics.cs:712` — the shimmer-tile threshold) —
     /// the FIRST biome-torch conversion arm (`Player.cs:40240`/`:40297`,
     /// W4-f33: the snapshot carried the flag all along, the `Zones` copy
     /// dropped it).
     pub shimmer: bool,
-    /// `ZoneUndergroundDesert` (`SceneMetrics.cs:823` — the desert zone
+    /// `ZoneUndergroundDesert` (`SceneMetrics.cs:699` — the desert zone
     /// below the surface line) — the second half of the desert conversion
     /// arm (`Player.cs:40280`/`:40337`, W4-f33).
     pub underground_desert: bool,
@@ -402,52 +403,52 @@ pub struct Zones {
     pub shadow_candle: bool,
 }
 
-/// The static thresholds from `SceneMetrics`'s static ctor (`:922-943`).
+/// The static thresholds from `SceneMetrics`'s static fields (`:24-64`).
 pub mod thresholds {
-    /// `SnowTileNormalThreshold` (`SceneMetrics.cs:930`).
+    /// `SnowTileNormalThreshold` (`SceneMetrics.cs:42`).
     pub const SNOW_TILE_NORMAL: i32 = 1500;
-    /// `SnowTileSkyblockThreshold` (`SceneMetrics.cs:931`) — the low-tiles
-    /// skyblock arm of `SnowTileThreshold` (`:154-163`).
+    /// `SnowTileSkyblockThreshold` (`SceneMetrics.cs:44`) — the low-tiles
+    /// skyblock arm of `SnowTileThreshold` (`:154-164`).
     pub const SNOW_TILE_SKYBLOCK: i32 = 300;
-    /// `DesertTileNormalThreshold` (`SceneMetrics.cs:933`).
+    /// `DesertTileNormalThreshold` (`SceneMetrics.cs:48`).
     pub const DESERT_TILE_NORMAL: i32 = 1500;
-    /// `DesertTileSkyblockThreshold` (`SceneMetrics.cs:934`) — the low-tiles
+    /// `DesertTileSkyblockThreshold` (`SceneMetrics.cs:50`) — the low-tiles
     /// arm of `DesertTileThreshold` (`:166-176`).
     pub const DESERT_TILE_SKYBLOCK: i32 = 300;
-    /// `GraveyardTileThreshold` (`SceneMetrics.cs:941`).
+    /// `GraveyardTileThreshold` (`SceneMetrics.cs:64`).
     pub const GRAVEYARD_TILE: i32 = 28;
-    /// `GraveyardTileMin` (`SceneMetrics.cs:940`).
+    /// `GraveyardTileMin` (`SceneMetrics.cs:62`).
     pub const GRAVEYARD_TILE_MIN: i32 = 16;
-    /// `GraveyardTileMax` (`SceneMetrics.cs:939`).
+    /// `GraveyardTileMax` (`SceneMetrics.cs:60`).
     pub const GRAVEYARD_TILE_MAX: i32 = 36;
-    /// `CorruptionTileThreshold` (`SceneMetrics.cs:924`).
+    /// `CorruptionTileThreshold` (`SceneMetrics.cs:26`).
     pub const CORRUPTION_TILE: i32 = 300;
-    /// `CrimsonTileThreshold` (`SceneMetrics.cs:926`).
+    /// `CrimsonTileThreshold` (`SceneMetrics.cs:30`).
     pub const CRIMSON_TILE: i32 = 300;
-    /// `HallowTileThreshold` (`SceneMetrics.cs:927`).
+    /// `HallowTileThreshold` (`SceneMetrics.cs:34`).
     pub const HALLOW_TILE: i32 = 125;
-    /// `SceneMetrics.HallowTileMax` (`SceneMetrics.cs:927`): the hallow
+    /// `SceneMetrics.HallowTileMax` (`SceneMetrics.cs:36`): the hallow
     /// "holy tiles" background pair's tint denominator.
     pub const HALLOW_TILE_MAX: i32 = 600;
-    /// `JungleTileThreshold` (`SceneMetrics.cs:929`).
+    /// `JungleTileThreshold` (`SceneMetrics.cs:38`).
     pub const JUNGLE_TILE: i32 = 140;
-    /// `ShimmerTileThreshold` (`SceneMetrics.cs:921`).
+    /// `ShimmerTileThreshold` (`SceneMetrics.cs:24`).
     pub const SHIMMER_TILE: i32 = 300;
-    /// `MushroomTileThreshold` (`SceneMetrics.cs:935`).
+    /// `MushroomTileThreshold` (`SceneMetrics.cs:52`).
     pub const MUSHROOM_TILE: i32 = 100;
-    /// `MeteorTileThreshold` (`SceneMetrics.cs:937`).
+    /// `MeteorTileThreshold` (`SceneMetrics.cs:56`).
     pub const METEOR_TILE: i32 = 75;
-    /// `DungeonTileThreshold` (`SceneMetrics.cs:938`).
+    /// `DungeonTileThreshold` (`SceneMetrics.cs:58`).
     pub const DUNGEON_TILE: i32 = 250;
 }
 
-/// `Main.ShouldShowInvisibleBlocksAndWalls` (`Main.cs:58023-58030`): the
+/// `Main.ShouldShowInvisibleBlocksAndWalls` (`Main.cs:59650-59657`): the
 /// Echo-sight gate every invisible-block/wall draw + light consumer reads
-/// (`TileDrawing.Update` `:379`, `WallDrawing.Update` `:45`,
-/// `LightingEngine.cs:124` / `LegacyLighting.cs:726`'s `DrawInvisibleWalls`,
-/// `Main.DrawBlackTiles` `:57981`). Verbatim: the Echo Monolith
+/// (`TileDrawing.Update` `:384`, `WallDrawing.Update` `:45`,
+/// `LightingEngine.cs:127` / `LegacyLighting.cs:726`'s `DrawInvisibleWalls`,
+/// `Main.DrawBlack` `:59567`). Verbatim: the Echo Monolith
 /// (`SceneMetrics.EchoMonolith`, tile 657 `frameY >= 54`,
-/// `SceneMetrics.cs:541-546`) wins outright; otherwise the perspective
+/// `SceneMetrics.cs:545-550`) wins outright; otherwise the perspective
 /// player's `CanSeeInvisibleBlocks` (the Spectre Goggles 4409 /
 /// vanity-worn Echo Monolith 5345 grants, `Player.cs:14549`/`:14216`).
 pub fn should_show_invisible_blocks_and_walls(
@@ -460,7 +461,7 @@ pub fn should_show_invisible_blocks_and_walls(
     true
 }
 
-/// `TileDrawing.IsVisible` (`TileDrawing.cs:1431-1451`), verbatim: the
+/// `TileDrawing.IsVisible` (`TileDrawing.cs:1431-1452`), verbatim: the
 /// Echo-coating flag (`tile.invisibleBlock()` — the port's sparse
 /// `World.extras` bit) hides the cell unless sight is granted; the
 /// martian-conduit platform row 48 (`frameY / 18 == 48`) and the two
@@ -1074,16 +1075,16 @@ impl SceneMetrics {
         }
     }
 
-    /// `SceneMetrics.CalculateZones` (`SceneMetrics.cs:662-707`), M1 subset.
+    /// `SceneMetrics.CalculateZones` (`SceneMetrics.cs:668-732`), M1 subset.
     /// `world_surface` is `Main.worldSurface`; `underworld_layer` is
     /// `Main.UnderworldLayer`; `rock_layer` is `Main.rockLayer`; `max_tiles_x`
     /// is `Main.maxTilesX`; `raining` is `Main.raining`; `sandstorm_happening`
     /// is `Sandstorm.Happening`. The depth flags the heat/water filters read
     /// (`ZoneOverworldHeight`, …) derive straight from `tile_center` in the
-    /// phase-3 driver. The `drunkWorld` dungeon override (`:683-685`) is applied
+    /// phase-3 driver. The `drunkWorld` dungeon override (`:687-692`) is applied
     /// by the scan driver before this call (`scene_scan::scan_scene_full`); the
     /// remix atmospherics arm and the remix/`ZoneDungeon` override
-    /// (`:693-697`) read the driver-copied [`Self::remix_world`].
+    /// (`:701-704`) read the driver-copied [`Self::remix_world`].
     pub fn calculate_zones(
         &mut self,
         world_surface: f64,
@@ -1094,7 +1095,7 @@ impl SceneMetrics {
         raining: bool,
         sandstorm_happening: bool,
     ) {
-        // `SceneMetrics.cs:671-674`:
+        // `SceneMetrics.cs:678-681`:
         self.zone_corrupt = self.evil_tile_count >= thresholds::CORRUPTION_TILE;
         self.zone_crimson = self.blood_tile_count >= thresholds::CRIMSON_TILE;
         self.zone_hallow = self.holy_tile_count >= thresholds::HALLOW_TILE;
@@ -1114,7 +1115,7 @@ impl SceneMetrics {
         self.zone_dirt_layer_height = ty <= rock_layer && ty > world_surface;
         self.zone_rock_layer_height = ty <= underworld_layer as f64 && ty > rock_layer;
         self.zone_underworld_height = zone_underworld_height;
-        // `SceneMetrics.cs:675-676`: `ZoneSnow`/`ZoneDesert` read the
+        // `SceneMetrics.cs:682-683`: `ZoneSnow`/`ZoneDesert` read the
         // skyblock-aware thresholds. The flag rides the metrics (the scan
         // driver copies `World.skyblock_low_tiles` in); the no-arg getters
         // keep the normal threshold for the classic callers.
@@ -1122,10 +1123,10 @@ impl SceneMetrics {
         self.zone_desert = self.enough_tiles_for_desert_at(self.skyblock_low_tiles);
         // `SceneMetrics.cs:684`: `ZoneGlowshroom = EnoughTilesForGlowingMushroom`.
         self.zone_glowshroom = self.enough_tiles_for_glowing_mushroom();
-        // `SceneMetrics.cs:678-679`:
+        // `SceneMetrics.cs:685-686`:
         self.zone_meteor = self.meteor_tile_count >= thresholds::METEOR_TILE;
         self.zone_graveyard = self.enough_tiles_for_graveyard();
-        // `SceneMetrics.cs:691` via `WorldGen.oceanDepths` (`WorldGen.cs:4447`,
+        // `SceneMetrics.cs:698` via `WorldGen.oceanDepths` (`WorldGen.cs:4351`,
         // ported as [`ocean_depths`]):
         self.zone_beach = ocean_depths(
             world_surface,
@@ -1134,8 +1135,8 @@ impl SceneMetrics {
             max_tiles_x,
             self.tile_center.1,
         );
-        // `SceneMetrics.cs:693` via `WorldGen.IsSurfaceForAtmospherics`
-        // (`WorldGen.cs:10976-10987`): the classic arm is the surface band;
+        // `SceneMetrics.cs:700` via `WorldGen.IsSurfaceForAtmospherics`
+        // (`WorldGen.cs:11002-11013`): the classic arm is the surface band;
         // the remix arm is the rock layer down to `maxTilesY - 350`.
         self.surface_atmospherics = if self.remix_world {
             if (self.tile_center.1 as f64) > rock_layer {
@@ -1146,15 +1147,14 @@ impl SceneMetrics {
         } else {
             self.tile_center.1 as f64 <= world_surface
         };
-        // `SceneMetrics.cs:694-697`: on a remix world the dungeon never counts
+        // `SceneMetrics.cs:701-704`: on a remix world the dungeon never counts
         // as surface for atmospherics (no rain/snow there).
         if self.remix_world && self.zone_dungeon {
             self.surface_atmospherics = false;
         }
-        // `SceneMetrics.cs:698-703` (the 1.4.5.8 lines; the earlier
-        // :701/:703/:704-707 citations were the pre-fold numbering):
-        // `ZoneRain = raining && SurfaceAtmospherics`,
-        // `ZoneSandstorm = ZoneDesert && SurfaceAtmospherics && Happening`,
+        // `SceneMetrics.cs:705-710`:
+        // `ZoneRain = Main.raining && SurfaceAtmospherics`,
+        // `ZoneSandstorm = ZoneDesert && SurfaceAtmospherics && Sandstorm.Happening`,
         // then the ONE-WAY suppression — a sandstorm clears the rain zone
         // (W4-d130 final cross-note: rain does NOT gate the sandstorm;
         // `Sandstorm.UpdateTime` (`Sandstorm.cs:32-77`) reads only wind —
@@ -1167,35 +1167,33 @@ impl SceneMetrics {
         // stays up — the event keeps draining its rainTime through the
         // storm (`Main.cs:64874`), and the rain resumes when the storm's
         // zone gate drops.
+        // `SceneMetrics.cs:705`:
         self.zone_rain = raining && self.surface_atmospherics;
+        // `SceneMetrics.cs:706`:
         self.zone_sandstorm = self.zone_desert && self.surface_atmospherics && sandstorm_happening;
-        // `SceneMetrics.cs:698`:
-        self.zone_rain = raining && self.surface_atmospherics;
-        // `SceneMetrics.cs:699`:
-        self.zone_sandstorm = self.zone_desert && self.surface_atmospherics && sandstorm_happening;
-        // `SceneMetrics.cs:700-703`: the ONE-WAY gate — a sandstorm clears
+        // `SceneMetrics.cs:707-710`: the ONE-WAY gate — a sandstorm clears
         // the rain zone (g67f-weather-bible); the rain never clears the
         // sandstorm (witness `zone_sandstorm_suppresses_zone_rain`).
         if self.zone_sandstorm {
             self.zone_rain = false;
         }
-        // `SceneMetrics.cs:704-705`: the shimmer depth window and the zone —
+        // `SceneMetrics.cs:711-712`: the shimmer depth window and the zone —
         // `EnoughTilesForShimmer` is `_liquidCounts[3] >= 300`
-        // (`:252`, threshold `:921`); the `!ZoneDungeon` term waits for the
+        // (`:252`, threshold `:24`); the `!ZoneDungeon` term waits for the
         // dungeon zone (M4-NPC families).
         self.underground_for_shimmering = (self.tile_center.1 as f64) > world_surface + 84.0
             && (self.tile_center.1 as i64) < max_tiles_y as i64 - 396;
-        // `SceneMetrics.cs:705`: the shimmer zone also needs `!ZoneDungeon`.
+        // `SceneMetrics.cs:712`: the shimmer zone also needs `!ZoneDungeon`.
         self.zone_shimmer = self.shimmer_tile_count >= thresholds::SHIMMER_TILE
             && self.underground_for_shimmering
             && !self.zone_dungeon;
-        // `SceneMetrics.cs:706-708`: the candle zones ride their counters.
+        // `SceneMetrics.cs:713-715`: the candle zones ride their counters.
         self.zone_water_candle = self.water_candle_count > 0;
         self.zone_peace_candle = self.peace_candle_count > 0;
         self.zone_shadow_candle = self.shadow_candle_count > 0;
     }
 
-    /// `CalculateZones`' wall terms (`SceneMetrics.cs:694-699`): the
+    /// `CalculateZones`' wall terms (`SceneMetrics.cs:693-699`): the
     /// centre tile's wall picks the temple/granite/marble/hive/gem-cave
     /// zones, and the underground-desert zone needs the desert + the
     /// sandstone walls + no house wall.
@@ -1221,7 +1219,7 @@ impl SceneMetrics {
             && !crate::edit::wall_house(wall);
     }
 
-    /// `CalculateZones`' dual-dungeons tail (`SceneMetrics.cs:709-724`): on a
+    /// `CalculateZones`' dual-dungeons tail (`SceneMetrics.cs:716-731`): on a
     /// `Main.dualDungeonsSeed` world, below the surface and not in the
     /// underworld, the vanilla downward walk re-picks the zone set from the
     /// scan column (`NPCSpawningFlagsForDualDungeons.cs`). The walk touches no
@@ -2870,7 +2868,7 @@ pub struct FilterSlot {
     /// rendered/`IsVisible` fade, one frame behind the live `Opacity`.
     global_opacity: f32,
     /// `Filter.IsHidden` (`Filter.cs:12`): `HeatDistortion` sets it while its
-    /// intensity is 0 (`SceneState.cs:161`); a hidden filter is not visible.
+    /// intensity is 0 (`SceneState.cs:206`); a hidden filter is not visible.
     hidden: bool,
     /// `Overlay.Mode` (`Overlay.cs:8`): only meaningful for the
     /// `Overlays.Scene` twins (`FilterId::is_overlay`).
@@ -2890,7 +2888,7 @@ impl Default for FilterSlot {
 }
 
 /// The `Filters.Scene`/`Overlays.Scene` M1 subset — activation edges
-/// (`SceneState.ManageSpecialBiomeVisuals`, `SceneState.cs:311-366`), the
+/// (`SceneState.ManageSpecialBiomeVisuals`, `SceneState.cs:357-412`), the
 /// opacity fades (`FilterManager.Update`, `FilterManager.cs:90-127`) and the
 /// winner pick (`FilterManager.EndCapture`, `:154-180`, plan constraint: one
 /// filter per frame — vanilla's stacking collapses to the last entry).
@@ -2913,10 +2911,10 @@ impl FilterBoard {
         }
     }
 
-    /// `SceneState.ManageSpecialBiomeVisuals` (`SceneState.cs:324-343`, the
+    /// `SceneState.ManageSpecialBiomeVisuals` (`SceneState.cs:370-389`, the
     /// Filter/Overlay half): flip `Active` on an in-zone edge (a fresh
     /// activation runs `FilterManager.OnActivate` `:44-81`), and the
-    /// `alwaysInstant || skipTransitions` tail (`:355-365`) snaps the opacity
+    /// `alwaysInstant || skipTransitions` tail (`:401-411`) snaps the opacity
     /// instead of fading.
     pub fn manage(&mut self, id: FilterId, in_zone: bool, skip_transitions: bool) {
         let slot = &mut self.slots[id.index()];
@@ -3053,7 +3051,7 @@ impl FilterBoard {
         }
     }
 
-    /// `Filter.IsHidden = hidden` (`Filter.cs:12`; `SceneState.cs:161`).
+    /// `Filter.IsHidden = hidden` (`Filter.cs:12`; `SceneState.cs:206`).
     pub fn set_hidden(&mut self, id: FilterId, hidden: bool) {
         self.slots[id.index()].hidden = hidden;
     }
@@ -3243,10 +3241,10 @@ impl StormShader {
     }
 }
 
-// --- ApplyVisuals parameter formulas (`SceneState.cs:107-188`, M1 subset) ---
+// --- ApplyVisuals parameter formulas (`SceneState.cs:134-227`, M1 subset) ---
 
-/// `SceneState.cs:109`: `progress = Lerp(0, 0.75, GraveyardVisualIntensity)`.
-/// (`:113` pins `UseIntensity(1.2)` — a constant, not a formula.)
+/// `SceneState.cs:134`: `progress = Lerp(0, 0.75, GraveyardVisualIntensity)`.
+/// (`:138` pins `UseIntensity(1.2)` — a constant, not a formula.)
 pub fn graveyard_progress(graveyard_visual_intensity: f32) -> f32 {
     lerp(0.0, 0.75, graveyard_visual_intensity)
 }
@@ -3283,11 +3281,11 @@ pub fn blood_moon_opacity(
     num * 0.75
 }
 
-/// `SceneState.cs:117` — the Noir intensity: a nested Lerp/Remap over
+/// `SceneState.cs:140-156` — the Noir intensity: a nested Lerp/Remap over
 /// `Main.tileColor` brightness (`Vector3.Dot(tileColor, 1/3)`), the depth
 /// below the surface (`(int)worldSurface - TileCenter.Y`, remapped over
 /// ±40 tiles) and the depth into the underworld (`TileCenter.Y -
-/// UnderworldLayer`; `Main.UnderworldLayer = maxTilesY - 200`, `Main.cs:2790`).
+/// UnderworldLayer`; `Main.UnderworldLayer = maxTilesY - 200`, `Main.cs:3000`).
 /// The tileColor leg's range is inverted (0.5 → 0.1): darker tiles read as
 /// more noir. Activated off the scanned `noir_monolith` metric
 /// (`filters.rs` `apply_visuals`, `SceneState.cs:126`); wired to the
@@ -3329,7 +3327,7 @@ pub fn noir_image_offset(global_time: f32) -> [f32; 2] {
     [rng.next_double() as f32, rng.next_double() as f32]
 }
 
-/// `SceneState.cs:136-141` — the Sandstorm Filter (foreground) parameters:
+/// `SceneState.cs:177-182` — the Sandstorm Filter (foreground) parameters:
 /// intensity `outsideWeatherEffectIntensity * 0.4 * Min(1, Severity)`, opacity
 /// `Min(1, Severity * 1.5) * outsideWeatherEffectIntensity`. Returns
 /// `(intensity, opacity)`.
@@ -3340,7 +3338,7 @@ pub fn sandstorm_foreground_params(severity: f32, outside_weather: f32) -> (f32,
     )
 }
 
-/// `SceneState.cs:140` — the Sandstorm overlay (background) opacity, the
+/// `SceneState.cs:181` — the Sandstorm overlay (background) opacity, the
 /// complement of the foreground: `Min(1, Severity * 1.5) *
 /// (1 - outsideWeatherEffectIntensity)`. (Its intensity stays at the
 /// initializer's 0.4 — `ApplyVisuals` never re-sets it.)

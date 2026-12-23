@@ -698,8 +698,8 @@ pub(crate) fn pick_item_movement_action(
             }
         }
         // `:1529-1537` — `CanEquipAccessoryInSlot` over the display doll's
-        // `AccSlots` is not modelled (that table has no consumer in the
-        // port); the `accessory` flag is the whole port test.
+        // `AccSlots` is not modelled (the port has no display-doll runtime
+        // tile entity, c0898); the `accessory` flag is the whole port test.
         24 => {
             if air || def.is_some_and(|d| d.accessory) {
                 result = 1;
@@ -10525,7 +10525,7 @@ impl App {
             self.host_world = None;
             None
         };
-        let server = match net::Server::start(port, password) {
+        let server = match start_host(port, password) {
             Ok(server) => server,
             Err(e) => {
                 log::warn!("host failed: {e}");
@@ -10603,6 +10603,30 @@ impl App {
         }
         self.apply_settings();
     }
+}
+
+/// AUDIT-4 c0896 — test-only fault injection for [`App::start_hosting`]'s
+/// `Err` arm: the error branch must not depend on the OS refusing a second
+/// bind on a live port. Never compiled outside `cfg(test)`.
+#[cfg(test)]
+std::thread_local! {
+    static HOST_START_ERROR: std::cell::RefCell<Option<&'static str>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// AUDIT-4 c0896 — make the next [`App::start_hosting`] call fail with `msg`.
+#[cfg(test)]
+fn fail_next_host_start(msg: &'static str) {
+    HOST_START_ERROR.with(|e| *e.borrow_mut() = Some(msg));
+}
+
+/// [`net::Server::start`], with the `cfg(test)` injected failure seam.
+fn start_host(port: u16, password: String) -> std::io::Result<net::Server> {
+    #[cfg(test)]
+    if let Some(msg) = HOST_START_ERROR.with(|e| e.borrow_mut().take()) {
+        return Err(std::io::Error::new(std::io::ErrorKind::AddrInUse, msg));
+    }
+    net::Server::start(port, password)
 }
 
 #[cfg(test)]
@@ -11091,7 +11115,7 @@ mod tests {
         let mut app = inv_app();
         app.inventory[0] = crate::item::ItemSlot {
             kind: 3,
-            name: "Dirt",
+            name: "Stone Block",
             count: 7,
             prefix: 0,
         };
@@ -11135,7 +11159,7 @@ mod tests {
         let mut app = inv_app();
         app.inventory[0] = crate::item::ItemSlot {
             kind: 3,
-            name: "Dirt",
+            name: "Stone Block",
             count: 7,
             prefix: 0,
         };
@@ -11187,7 +11211,7 @@ mod tests {
         app.equip.armor[0] = slot(90, 1);
         let full = registry::max_stack(3);
         for i in 0..crate::item::INV {
-            app.inventory[i] = slot(3, full); // full Dirt stacks: no merge room
+            app.inventory[i] = slot(3, full); // full Stone Block stacks: no merge room
         }
         app.mouse_pos = equip_mouse(&app, 0, 8, 0);
         app.keys.insert(KeyCode::ShiftLeft);
@@ -11202,7 +11226,7 @@ mod tests {
         let mut app = inv_app();
         app.equip.trash = crate::item::ItemSlot {
             kind: 3,
-            name: "Dirt",
+            name: "Stone Block",
             count: 5,
             prefix: 0,
         };
@@ -11542,12 +11566,13 @@ mod tests {
     /// W4-g24 — `serverLoadWorldCallBack`'s tail (`WorldGen.cs:6867`): the
     /// successful Host start plays the Menu_Open (10) once — the port hosts
     /// on the live world, so the Host action is the load-success seam. The
-    /// failed start (the port is taken) keeps the menu and plays nothing.
+    /// failed start (injected bind error) keeps the menu and plays nothing.
     #[test]
     fn w4_g24_the_host_start_plays_the_menu_open_once() {
         let mut app = flow_app(None, vec![], vec![]);
         let before = app.audio.played_count();
-        // Port 0 asks the OS for a free port (`net::Server::start`).
+        // Port 0 asks the OS for a free port (`net::Server::start`) — the one
+        // real listener in this test.
         app.start_hosting(0, String::new());
         assert!(matches!(app.net, crate::app::NetRole::Host(_)));
         assert_eq!(
@@ -11555,20 +11580,12 @@ mod tests {
             before + 1,
             "the host-load cue (:6867)"
         );
-        // A second server on the SAME port fails to bind: no cue, the
-        // menu error arm.
-        let port = match &app.net {
-            crate::app::NetRole::Host(s) => s
-                .addr()
-                .rsplit(':')
-                .next()
-                .and_then(|p| p.parse::<u16>().ok())
-                .expect("the addr carries a port"),
-            _ => unreachable!(),
-        };
+        // A failed start is injected (`fail_next_host_start`), not provoked by
+        // a second real bind on the same port (c0896): no cue, the error arm.
         let mut app2 = flow_app(None, vec![], vec![]);
         let before2 = app2.audio.played_count();
-        app2.start_hosting(port, String::new());
+        fail_next_host_start("address in use");
+        app2.start_hosting(0, String::new());
         assert!(matches!(app2.net, crate::app::NetRole::Off));
         assert_eq!(app2.audio.played_count(), before2, "the failure is silent");
         // c0876/c0877: a bind failure with a parked Host-&-Play world keeps
@@ -11578,7 +11595,8 @@ mod tests {
         app3.menu = Some(menu::Menu::new(app3.settings.clone(), "host".into()));
         app3.host_pending = true;
         app3.host_world = Some(std::path::PathBuf::from("missing-host-world.trwld"));
-        app3.start_hosting(port, String::new());
+        fail_next_host_start("address in use");
+        app3.start_hosting(0, String::new());
         assert!(matches!(app3.net, crate::app::NetRole::Off));
         let m = app3.menu.as_ref().expect("the HostPassword menu stays live");
         assert!(!m.connecting, "the connecting state drops");
@@ -11608,6 +11626,18 @@ mod tests {
         }
     }
 
+    /// First item kind whose `ItemDef` matches `f` — the `PickItemMovementAction`
+    /// fixtures that need a real mount/pet item (c0897).
+    fn kind_where(f: impl Fn(&crate::itemdata::ItemDef) -> bool) -> u16 {
+        crate::itemdata::ITEMS
+            .iter()
+            .enumerate()
+            .skip(1)
+            .find(|(_, d)| f(*d))
+            .map(|(i, _)| i as u16)
+            .expect("a matching item kind")
+    }
+
     /// A prefixed fixture slot (the M3-PREFIX rolled-prefix shape).
     fn prefixed(kind: u16, count: u32, prefix: u16) -> ItemSlot {
         ItemSlot {
@@ -11617,7 +11647,7 @@ mod tests {
     }
 
     /// S1-H-6: `context_accepts` must reflect `ItemSlot.PickItemMovementAction`
-    /// (`ItemSlot.cs:1459-1612`) instead of accepting every context past 1/2.
+    /// (`decompiled/Terraria/UI/ItemSlot.cs:1459-1612`) instead of accepting every context past 1/2.
     #[test]
     fn context_accepts_matches_the_pick_item_movement_action_table() {
         // ctx 7 (GuideItem, `:1502-1507`): the material flag (or air) is the
@@ -11625,6 +11655,34 @@ mod tests {
         assert!(context_accepts(7, 0), "air is accepted");
         assert!(context_accepts(7, 2), "a material item is accepted");
         assert!(!context_accepts(7, 4), "a non-material item is refused");
+        // c0897 — the remaining rows the slot-less gate can express.
+        for ctx in [0, 3, 6, 30] {
+            assert!(context_accepts(ctx, 4), "ctx {ctx} takes anything");
+        }
+        assert!(context_accepts(1, 71), "coin row");
+        assert!(!context_accepts(1, 4));
+        assert!(context_accepts(2, 40), "ammo row");
+        assert!(!context_accepts(2, 4));
+        assert!(
+            context_accepts(4, 4) && context_accepts(32, 4),
+            "no blocked container without player state"
+        );
+        assert!(
+            context_accepts(12, 4)
+                && context_accepts(25, 4)
+                && context_accepts(27, 4)
+                && context_accepts(33, 4),
+            "the dye rows take anything"
+        );
+        assert!(context_accepts(15, 4), "shop buy arm (target air)");
+        assert!(!context_accepts(15, 0), "air buys into an air slot");
+        assert!(context_accepts(26, 89), "hat-rack head item");
+        assert!(!context_accepts(26, 80), "hat-rack body item refused");
+        assert!(context_accepts(38, 4), "doll weapon slot takes a sword");
+        assert!(!context_accepts(38, 15), "doll weapon slot refuses a watch");
+        assert!(context_accepts(8, 0), "air passes the slot-only armour arm");
+        assert!(!context_accepts(8, 89), "no player state refuses the slot arm");
+        assert!(context_accepts(23, 89), "doll head at slot 0");
     }
 
     /// S1-H-6: the rest of the `PickItemMovementAction` table — the slot- and
@@ -11685,13 +11743,63 @@ mod tests {
         // `:1538-1543`: the dye rows take anything (action 2).
         assert_eq!(pick_item_movement_action(12, &plain, 0, &air, None, false), 2);
         assert_eq!(pick_item_movement_action(33, &plain, 0, &air, None, false), 2);
-        // `:1517-1522`: display-doll armour, strictly `> 0`.
+        assert_eq!(pick_item_movement_action(25, &plain, 0, &air, None, false), 2);
+        assert_eq!(pick_item_movement_action(27, &plain, 0, &air, None, false), 2);
+        // c0897 — `:1564-1569`, `:1588-1593`, `:1570-1574`: the mount rows read
+        // `Item.mountType` and `MountID.Sets.Cart`.
+        let mount = slot(
+            kind_where(|d| d.mount_type != -1 && !crate::mount::is_cart(d.mount_type)),
+            1,
+        );
+        let cart = slot(
+            kind_where(|d| d.mount_type != -1 && crate::mount::is_cart(d.mount_type)),
+            1,
+        );
+        assert_eq!(pick_item_movement_action(17, &mount, 3, &air, None, false), 1);
+        assert_eq!(pick_item_movement_action(17, &cart, 3, &air, None, false), -1);
+        assert_eq!(pick_item_movement_action(17, &plain, 3, &air, None, false), -1);
+        assert_eq!(pick_item_movement_action(18, &cart, 2, &air, None, false), 1);
+        assert_eq!(pick_item_movement_action(18, &mount, 2, &air, None, false), -1);
+        assert_eq!(pick_item_movement_action(39, &mount, 2, &air, None, false), 1);
+        assert_eq!(pick_item_movement_action(39, &cart, 2, &air, None, false), 1);
+        assert_eq!(pick_item_movement_action(39, &plain, 2, &air, None, false), -1);
+        // c0897 — `:1582-1587`, `:1594-1599`: the vanity/light pet rows read
+        // `buffType` over `Main.vanityPet` / `Main.lightPet`.
+        let vanity_pet = slot(
+            kind_where(|d| {
+                d.buff_type > 0
+                    && crate::buffs::is_vanity_pet(d.buff_type)
+                    && !crate::buffs::is_light_pet(d.buff_type)
+            }),
+            1,
+        );
+        let light_pet = slot(
+            kind_where(|d| {
+                d.buff_type > 0 && crate::buffs::is_light_pet(d.buff_type)
+            }),
+            1,
+        );
+        assert_eq!(pick_item_movement_action(19, &vanity_pet, 0, &air, None, false), 1);
+        assert_eq!(pick_item_movement_action(19, &light_pet, 0, &air, None, false), -1);
+        assert_eq!(pick_item_movement_action(20, &light_pet, 0, &air, None, false), 1);
+        assert_eq!(pick_item_movement_action(20, &vanity_pet, 0, &air, None, false), -1);
+        // `:1517-1522`: display-doll armour, strictly `> 0` per slot arm
+        // (`headSlot` slot 0, `bodySlot` slot 1, `legSlot` slot 2).
         assert_eq!(pick_item_movement_action(23, &head, 0, &air, None, false), 1);
+        assert_eq!(pick_item_movement_action(23, &head, 1, &air, None, false), -1);
         assert_eq!(pick_item_movement_action(23, &body, 0, &air, None, false), -1);
+        assert_eq!(pick_item_movement_action(23, &body, 1, &air, None, false), 1);
+        assert_eq!(pick_item_movement_action(23, &leg, 1, &air, None, false), -1);
+        assert_eq!(pick_item_movement_action(23, &leg, 2, &air, None, false), 1);
         assert_eq!(pick_item_movement_action(23, &acc, 0, &air, None, false), -1);
-        // `:1529-1537`: display-doll accessory.
+        assert_eq!(pick_item_movement_action(23, &air, 1, &air, None, false), 1);
+        // `:1529-1537`: display-doll accessory. APPROXIMATION (c0898, see
+        // docs/ANALYSIS.md "Equipment swaps (S1-H-5)"): the port carries no
+        // display-doll `AccSlots` state, so only `Item.accessory` is tested;
+        // a duplicate accessory in the doll's slots is not refused.
         assert_eq!(pick_item_movement_action(24, &acc, 0, &air, None, false), 1);
         assert_eq!(pick_item_movement_action(24, &head, 0, &air, None, false), -1);
+        assert_eq!(pick_item_movement_action(24, &air, 0, &air, None, false), 1);
         // `:1523-1528`: the hat rack takes a head item.
         assert_eq!(pick_item_movement_action(26, &head, 0, &air, None, false), 1);
         assert_eq!(pick_item_movement_action(26, &body, 0, &air, None, false), -1);
@@ -11874,7 +11982,7 @@ mod tests {
     /// DW-4.2 — a full chest refuses the shift-in transfer: the merge pass
     /// finds no room (alien kinds at full stack, or same-kind full stacks)
     /// and the empty pass finds no empty slot, so both the `just_check`
-    /// probe and the real pass are no-ops (`ChestUI.cs:1221-1287`).
+    /// probe and the real pass are no-ops (`ChestUI.cs:1201-1281`).
     #[test]
     fn dw_4_2_shift_transfer_full_chest_is_noop() {
         let full_count = DEFAULT_MAX_ITEMS as usize;
@@ -11885,7 +11993,7 @@ mod tests {
         assert!(!chest::try_placing_in_chest(&mut app, 3, false));
         assert_eq!(app.inventory[3].count, 10);
         assert_eq!(app.world_chests[0].slots, vec![slot(3, 9999); full_count]);
-        // Same kind, every stack full: the merge skip rule (`:1225`).
+        // Same kind, every stack full: the merge skip rule (`:1217`).
         let mut app = chest_app(vec![slot(9, 9999); full_count]);
         app.inventory[3] = slot(9, 10);
         assert!(!chest::try_placing_in_chest(&mut app, 3, false));
@@ -11893,8 +12001,8 @@ mod tests {
     }
 
     /// DW-4.2 — `just_check` answers placeability without mutating the
-    /// inventory, the store or the audio state (`ChestUI.cs:1234-1237`,
-    /// `:1271-1274`).
+    /// inventory, the store or the audio state (`ChestUI.cs:1226-1230`,
+    /// `:1263-1266`).
     #[test]
     fn dw_4_2_just_check_mutates_nothing() {
         let mut app = chest_app(vec![slot(9, 5)]);
@@ -11907,7 +12015,7 @@ mod tests {
         assert_eq!(inv_after, inv_before);
     }
 
-    /// `TryPlacingInChest`'s happy path (`ChestUI.cs:1221-1287`): the merge
+    /// `TryPlacingInChest`'s happy path (`ChestUI.cs:1201-1281`): the merge
     /// pass pours into every partial same-kind slot in order, then the first
     /// empty slot takes the whole remainder. The C# `flag2` return is only
     /// set by the `justCheck` branches — the real pass always answers false
@@ -11984,8 +12092,11 @@ mod tests {
     /// B11 — the quit save reads `App.settings`, but the live language pick
     /// and bind edits live in the open `Menu`'s Settings clone. Folding it
     /// before `SaveSettings` is what keeps the chosen culture on the next boot.
+    /// c0902: this witness covers the fold (`fold_menu_settings`) only; the
+    /// `fold -> sync_display -> settings.save -> exit` order lives in
+    /// `apply_menu_action`'s `Action::Quit` arm (needs a live event loop).
     #[test]
-    fn b11_quit_folds_the_live_menu_settings_before_saving() {
+    fn b11_fold_menu_settings_copies_the_live_menu_edits() {
         let mut app = flow_app(None, vec![], vec![]);
         let mut m = crate::menu::Menu::new(app.settings.clone(), "T".into());
         m.settings.language = "ru-RU".into();
@@ -12124,7 +12235,7 @@ mod tests {
 
     /// The split honours the cursor's room and kind: a full same-kind cursor,
     /// an alien cursor or a drained slot transfers nothing
-    /// (`ItemSlot.cs:1685-1687`).
+    /// (`ItemSlot.cs:1678-1691`).
     #[test]
     fn right_click_split_respects_the_cursor_room_and_kind() {
         // A full cursor of the same kind cannot take more.
@@ -12143,6 +12254,16 @@ mod tests {
         app.handle_chest_clicks();
         assert_eq!(app.mouse_item.kind, 3);
         assert_eq!(chest::chest_slot(&app.world_chests, 0, 0), Some(slot(9, 5)));
+        // A drained slot (`inv[slot].IsAir` / a zero stack, `:1678`) transfers
+        // nothing and arms no cooldown.
+        let mut app = chest_app(vec![slot(9, 0)]);
+        app.mouse_pos = CHEST_SLOT_0;
+        app.place_down = true;
+        app.ui_right_press = true;
+        app.handle_chest_clicks();
+        assert_eq!(app.mouse_item.kind, 0, "a drained slot never splits");
+        assert_eq!(app.stack_split, 0, "no cooldown armed");
+        assert_eq!(chest::chest_slot(&app.world_chests, 0, 0), Some(slot(9, 0)));
     }
 
     /// c0079 (`13/a13-022`) — `PickupItemIntoMouse` runs
@@ -12237,8 +12358,8 @@ mod tests {
 
     /// DW-2.1 (dirty) — the right-click stack-split's cursor clone carries
     /// the chest slot's prefix (`PickupItemIntoMouse`'s `inv[slot].Clone()`,
-    /// `ItemSlot.cs:1721`), and the take gate is CanStack — a different
-    /// prefix never splits into the cursor's stack (`ItemSlot.cs:1707`).
+    /// `ItemSlot.cs:1699`), and the take gate is CanStack — a different
+    /// prefix never splits into the cursor's stack (`ItemSlot.cs:1685`).
     #[test]
     fn test_DW_2_1_stack_split_carries_the_prefix_and_refuses_cross_prefix() {
         let mut app = chest_app(vec![prefixed(9, 3, 2)]);
@@ -12267,7 +12388,7 @@ mod tests {
     }
 
     /// DW-4.5 — the shift hover evaluation (`GetAlternateClickAction`,
-    /// `ItemSlot.cs:644-726`): cursor 8 on a chest cell with inventory room,
+    /// `ItemSlot.cs:601-700`): cursor 8 on a chest cell with inventory room,
     /// 9 on an inventory slot with a placeable stack, −1 without Shift and
     /// −1 when nothing has room. (The override texture draw landed W4-e19 —
     /// `ui::cursor::draw_override`; the state is what the click arms consume.)
@@ -12528,7 +12649,7 @@ mod tests {
 
     /// DW-3.1 — LootAll on a world chest drains it into the player: the
     /// coins ride the coin rows first (`Player.GetItem`'s isACoin arm,
-    /// `Player.cs:39340-39364`), the overflow stays in the chest with the
+    /// `Player.cs:39719-39733`), the overflow stays in the chest with the
     /// vault disabled (`LootAllFromBank`'s default settings — the port's
     /// `void_vault_enabled` gates `CanGoIntoVoidVault`).
     #[test]
@@ -12585,7 +12706,7 @@ mod tests {
 
     /// DW-3.1 — with the void vault enabled (`IsVoidVaultEnabled`,
     /// `Player.cs:24550-24553`) the overflow fills the vault first
-    /// (`GetItem`'s per-item last resort, `Player.cs:39395-39398`).
+    /// (`GetItem`'s per-item last resort, `Player.cs:39784-39787`).
     #[test]
     fn test_DW_3_1_loot_all_overflow_fills_the_void_vault_when_enabled() {
         let mut app = stocked_chest_app(vec![slot(9, 5), slot(71, 50), slot(3, 500)]);
@@ -12763,7 +12884,7 @@ mod tests {
 
     /// DW-3.4 — Restock from a world chest fills unprefixed demanded stacks
     /// only (`ChestUI.cs:871-995`); prefixed chest stacks never move
-    /// (:921's `prefix != 0` gate).
+    /// (:917's `prefix != 0` gate).
     #[test]
     fn test_DW_3_4_restock_fills_unprefixed_demanded_stacks_only() {
         let mut app = stocked_chest_app(vec![prefixed(9, 10, 2), slot(9, 30), slot(40, 20)]);
@@ -14918,7 +15039,7 @@ mod tests {
     // The PVP toggle / team select cells (`Main.DrawPVPIcons`).
     // ------------------------------------------------------------------
 
-    /// L5-1 — `Main.cs:55491` stores the ping as `tile + 10`:
+    /// L5-1 — `Main.cs:57002-57011` stores the ping as `tile + 10`:
     /// `(MouseScreen - (num - 10*scale, num2 - 10*scale)) / scale`. The
     /// stored value is what `PingMapLayer` draws (`MapOverlayDrawContext.Draw`,
     /// `p*scale + (num - 10*scale)`) and sends over the wire, so the raw
@@ -14966,7 +15087,8 @@ mod tests {
     }
 
     /// The screen point of the PVP toggle's hover box and of one team cell, at
-    /// the test app's 1600x900 frame with the minimap live (`Main.mH = 256`).
+    /// the headless test app's 1280x720 fallback frame (`app.screen_size()`,
+    /// `world_sim/camera.rs`), with the minimap live (`Main.mH = 256`).
     fn pvp_points(app: &App) -> (Vec2, Vec2) {
         let (sw, sh) = app.screen_size();
         let screen = Vec2::new(sw, sh);
@@ -15157,20 +15279,53 @@ mod tests {
         assert_eq!(app.equip_page, 2);
     }
 
-    /// `Main.cs:43926`: with the `dye > 0` half of tab 2's gate unported a held
-    /// dye is refused like any other stack — the documented deviation.
+    /// `Main.cs:43926`: tab 2's gate is `mouseItem.stack < 1 || mouseItem.dye > 0`
+    /// — a held non-dye stack is refused, a held dye is accepted. Tabs 1 and 3
+    /// (`:43938`/`:43950`) take `mouseItem.stack < 1` only, so a held dye is
+    /// refused there.
     #[test]
     fn a_held_stack_refuses_the_page_tabs() {
         let mut app = inv_app();
         let (sw, sh) = app.screen_size();
         let screen = Vec2::new(sw, sh);
         let y = 174.0 + app.main_m_h() - 32.0;
+        // The harness loads no atlas: stand in the native 22x18 tab sheets so
+        // `page_tab_sizes` is non-zero and the hit boxes are live.
+        for i in [2usize, 4, 8] {
+            app.lookups.page_icons[i] = Some(tr_render::SheetRect {
+                x: 0,
+                y: 0,
+                width: 22,
+                height: 18,
+                plain_frame: (0, 0),
+            });
+        }
         let tab2 = Vec2::new(ui::chrome::page_tab_x(screen.x, 0) + 4.0, y + 4.0);
+        let tab1 = Vec2::new(ui::chrome::page_tab_x(screen.x, 1) + 4.0, y + 4.0);
+        let tab3 = Vec2::new(ui::chrome::page_tab_x(screen.x, 2) + 4.0, y + 4.0);
+        // A held non-dye stack (Stone Block, `dye = 0`) is refused on tab 2.
         app.mouse_item = slot(3, 5);
         app.mouse_pos = tab2;
         app.ui_left_press = true;
         app.handle_inventory_clicks();
         assert_eq!(app.equip_page_selected, 0, "the press was refused");
+        // A held dye (Red Dye, `dye = 1`) is accepted on tab 2.
+        app.mouse_item = slot(1007, 1);
+        app.mouse_pos = tab2;
+        let before = app.audio.played_count();
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.equip_page_selected, 2, "a held dye selects the misc tab");
+        assert_eq!(app.audio.played_count(), before + 1, "`PlaySound(10)`");
+        // Tabs 1 and 3 refuse the held dye (`stack < 1` only).
+        for (tab, at) in [(1, tab1), (3, tab3)] {
+            app.equip_page_selected = 0;
+            app.mouse_item = slot(1007, 1);
+            app.mouse_pos = at;
+            app.ui_left_press = true;
+            app.handle_inventory_clicks();
+            assert_eq!(app.equip_page_selected, 0, "tab {tab} refuses a held dye");
+        }
     }
 
     /// c0693-c0695 (`Main.cs:42231-42240`): with both extra accessory rows on a
@@ -18974,8 +19129,8 @@ mod w4_f35_boss_bag_open_tests {
 #[cfg(test)]
 mod w4_g21_sound_site_tests {
     //! W4-g21 — the Main.cs PlaySound sites 1-90 batch: the map-icon row's
-    //! clicks (`:41100`/`:41109`/`:41114`/`:41119`), the emotes button
-    //! (`:42403`) and the bestiary button (`:42458`). WRITTEN NOT RUN
+    //! clicks (`Main.cs:42186`/`:42195`/`:42200`/`:42205`), the emotes button
+    //! (`:43536`) and the bestiary button (`:43591`). WRITTEN NOT RUN
     //! (the wave's code-only mode).
     use super::*;
     use crate::app::flow::front_flow_tests::flow_app;
@@ -18987,8 +19142,8 @@ mod w4_g21_sound_site_tests {
         app
     }
 
-    /// `Main.cs:41095-41104`: the k0 icon closes the inventory and opens the
-    /// fullscreen map with `SoundEngine.PlaySound(10)` (`:41100`).
+    /// `Main.cs:42181-42191`: the k0 icon closes the inventory and opens the
+    /// fullscreen map with `SoundEngine.PlaySound(10)` (`:42186`).
     #[test]
     fn the_fullscreen_map_icon_plays_menu_open() {
         let mut app = inv_app();
@@ -18997,23 +19152,31 @@ mod w4_g21_sound_site_tests {
         let [x, y] = ui::chrome::map_icon_rect(0, Vec2::new(sw, sh));
         app.mouse_pos = Vec2::new(x + 5.0, y + 5.0);
         let before = app.audio.played_count();
+        let cues = app.audio.played_cues().len();
         app.ui_left_press = true;
         app.handle_inventory_clicks();
-        assert!(!app.inventory_open, "the inventory closed (`:41097`)");
+        assert!(!app.inventory_open, "the inventory closed (`:42183`)");
         assert!(app.map.as_ref().is_some_and(|m| m.open), "the map opened");
         assert_eq!(app.audio.played_count(), before + 1, "one Menu_Open cue");
+        let c = app.audio.played_cues();
+        let fired: Vec<&str> = c[cues..].iter().map(String::as_str).collect();
+        assert_eq!(fired, ["Menu_Open"], "PlaySound(10) is Menu_Open (`:42186`)");
     }
 
-    /// `Main.cs:41106-41120`: the k1/2/3 icons switch `mapStyle` and each
+    /// `Main.cs:42192-42206`: the k1/2/3 icons switch `mapStyle` and each
     /// plays `SoundEngine.PlaySound(12)` AFTER the write.
     #[test]
     fn the_map_style_icons_tick_after_the_style_write() {
         for k in 1..4usize {
             let mut app = inv_app();
+            // Pre-set a style DIFFERENT from `k - 1` so the write is witnessed
+            // (the fixture default 1 would make k == 2 a no-op pass, Main.cs:898).
+            app.map_style = if k as i32 - 1 == 1 { 2 } else { 1 };
             let (sw, sh) = app.screen_size();
             let [x, y] = ui::chrome::map_icon_rect(k, Vec2::new(sw, sh));
             app.mouse_pos = Vec2::new(x + 5.0, y + 5.0);
             let before = app.audio.played_count();
+            let cues = app.audio.played_cues().len();
             app.ui_left_press = true;
             app.handle_inventory_clicks();
             assert_eq!(app.map_style, k as i32 - 1, "mapStyle = k-1");
@@ -19022,37 +19185,52 @@ mod w4_g21_sound_site_tests {
                 before + 1,
                 "one Menu_Tick cue (k={k})"
             );
+            let c = app.audio.played_cues();
+            let fired: Vec<&str> = c[cues..].iter().map(String::as_str).collect();
+            assert_eq!(
+                fired,
+                ["Menu_Tick"],
+                "PlaySound(12) is Menu_Tick (k={k})"
+            );
             assert!(app.inventory_open, "the style switch keeps the inventory");
         }
     }
 
-    /// `Main.cs:42403`: the emotes button's click plays sound 12 BEFORE
+    /// `Main.cs:43536-43537`: the emotes button's click plays sound 12 BEFORE
     /// `IngameFancyUI.OpenUIState` closes the inventory.
     #[test]
     fn the_emotes_button_click_ticks() {
         let mut app = inv_app();
         app.mouse_pos = Vec2::new(539.0, 283.0); // inside the (534,278) 30x30 box
         let before = app.audio.played_count();
+        let cues = app.audio.played_cues().len();
         app.ui_left_press = true;
         app.handle_bestiary_clicks();
         assert!(app.emotes.menu_open, "the wheel opened");
         assert!(!app.inventory_open, "the inventory closed");
-        assert_eq!(app.audio.played_count(), before + 1, "the `:42403` tick");
+        assert_eq!(app.audio.played_count(), before + 1, "the `:43536` tick");
+        let c = app.audio.played_cues();
+        let fired: Vec<&str> = c[cues..].iter().map(String::as_str).collect();
+        assert_eq!(fired, ["Menu_Tick"], "PlaySound(12) is Menu_Tick (`:43536`)");
         assert!(!app.ui_left_press, "the press was consumed");
     }
 
-    /// `Main.cs:42458`: the bestiary button's click plays sound 12 BEFORE
+    /// `Main.cs:43591-43592`: the bestiary button's click plays sound 12 BEFORE
     /// `IngameFancyUI.OpenUIState(Main.BestiaryUI)`.
     #[test]
     fn the_bestiary_button_click_ticks() {
         let mut app = inv_app();
         app.mouse_pos = Vec2::new(503.0, 283.0); // inside the (498,278) 30x30 box
         let before = app.audio.played_count();
+        let cues = app.audio.played_cues().len();
         app.ui_left_press = true;
         app.handle_bestiary_clicks();
         assert!(app.bestiary_open, "the bestiary opened");
         assert!(!app.inventory_open, "the inventory closed");
-        assert_eq!(app.audio.played_count(), before + 1, "the `:42458` tick");
+        assert_eq!(app.audio.played_count(), before + 1, "the `:43591` tick");
+        let c = app.audio.played_cues();
+        let fired: Vec<&str> = c[cues..].iter().map(String::as_str).collect();
+        assert_eq!(fired, ["Menu_Tick"], "PlaySound(12) is Menu_Tick (`:43591`)");
         assert!(!app.ui_left_press, "the press was consumed");
     }
 
@@ -19073,8 +19251,8 @@ mod w4_g21_sound_site_tests {
     }
 
     /// HUD bug #26 — the Settings window's Close row runs
-    /// `IngameOptions.Close` (`IngameOptions.cs:89-101`): the window shuts,
-    /// sound 11 plays (`:96`) and **`Main.playerInventory = true` (`:98`)**
+    /// `IngameOptions.Close` (`IngameOptions.cs:99-111`): the window shuts,
+    /// sound 11 plays (`:106`) and **`Main.playerInventory = true` (`:108`)**
     /// re-opens the inventory/equipment UI instead of blanking the HUD.
     /// `LEFT_ROWS[6]` is the Close row.
     #[test]
@@ -19084,10 +19262,14 @@ mod w4_g21_sound_site_tests {
         // Vanilla sets the flag unconditionally, so start from the worst case.
         app.inventory_open = false;
         let before = app.audio.played_count();
+        let cues = app.audio.played_cues().len();
         click_options_left_row(&mut app, 6);
         assert!(!app.ingame_options.open, "the Close row shuts the window");
-        assert!(app.inventory_open, "`Main.playerInventory = true` (`:98`)");
-        assert_eq!(app.audio.played_count(), before + 1, "Close() plays 11 (`:96`)");
+        assert!(app.inventory_open, "`Main.playerInventory = true` (`:108`)");
+        assert_eq!(app.audio.played_count(), before + 1, "Close() plays 11 (`:106`)");
+        let c = app.audio.played_cues();
+        let fired: Vec<&str> = c[cues..].iter().map(String::as_str).collect();
+        assert_eq!(fired, ["Menu_Close"], "PlaySound(11) is Menu_Close (`:106`)");
         assert!(!app.ui_left_press, "the press was consumed");
     }
 
@@ -19130,10 +19312,10 @@ mod w4_g21_sound_site_tests {
         app.lookups.torch_biome = rect(52, 28);
     }
 
-    /// `Main.cs:42504-42508`: the hotbar-lock icon's left press plays sound
-    /// 22 (`SoundID.Unlock`) and flips `hbLocked` (`:42507`); the locked
-    /// hotbar then refuses the closed-hotbar pointer select (`:43616`),
-    /// and a second press unlocks it again.
+    /// `Main.cs:43637-43641`: the hotbar-lock icon's left press plays sound
+    /// 22 (`SoundID.Unlock`, `:43639`) and flips `hbLocked` (`:43640`); the
+    /// locked hotbar then refuses the closed-hotbar pointer select
+    /// (`:44762`/`:44766`), and a second press unlocks it again.
     #[test]
     fn batch5_hotbar_lock_click_flips_and_gates_the_closed_hotbar() {
         let mut app = inv_app();
@@ -19141,11 +19323,15 @@ mod w4_g21_sound_site_tests {
         // Inside the idle box (0,21)..(9,40.8).
         app.mouse_pos = Vec2::new(4.0, 30.0);
         let before = app.audio.played_count();
+        let cues = app.audio.played_cues().len();
         app.ui_left_press = true;
         app.handle_inventory_clicks();
-        assert!(app.player.as_ref().unwrap().hb_locked, "locked (`:42507`)");
-        assert_eq!(app.audio.played_count(), before + 1, "one Unlock cue (`:42506`)");
-        // The closed-hotbar hover/click gate (`:43616`/`:43620`) refuses the
+        assert!(app.player.as_ref().unwrap().hb_locked, "locked (`:43640`)");
+        assert_eq!(app.audio.played_count(), before + 1, "one Unlock cue (`:43639`)");
+        let c = app.audio.played_cues();
+        let fired: Vec<&str> = c[cues..].iter().map(String::as_str).collect();
+        assert_eq!(fired, ["Unlock"], "PlaySound(22) is Unlock (`:43639`)");
+        // The closed-hotbar hover/click gate (`:44762`/`:44766`) refuses the
         // locked hotbar: no buffered select.
         app.inventory_open = false;
         app.inventory[3] = crate::item::ItemSlot {
@@ -19173,9 +19359,10 @@ mod w4_g21_sound_site_tests {
         assert_eq!(app.selection.buffered, 3, "the unlocked hotbar selects");
     }
 
-    /// `Main.cs:42542-42546`: the block-replacement icon's left press plays
-    /// sound 22 and flips `builderAccStatus[10]` (`enabled ? 1 : 0`) — the
-    /// `TileReplacementEnabled` getter (`Player.cs:3373`) follows.
+    /// `Main.cs:43675-43679`: the block-replacement icon's left press plays
+    /// sound 22 (`:43677`) and flips `builderAccStatus[10]` (`:43678`,
+    /// `enabled ? 1 : 0`) — the `TileReplacementEnabled` getter
+    /// (`Player.cs:3360`) follows.
     #[test]
     fn batch5_block_replace_click_flips_the_builder_status() {
         let mut app = inv_app();
@@ -19184,35 +19371,40 @@ mod w4_g21_sound_site_tests {
         app.mouse_pos = Vec2::new(5.0, 50.0);
         assert!(app.player.as_ref().unwrap().tile_replacement_enabled());
         let before = app.audio.played_count();
+        let cues = app.audio.played_cues().len();
         app.ui_left_press = true;
         app.handle_inventory_clicks();
         assert_eq!(app.player.as_ref().unwrap().builder_acc_status[10], 1);
         assert!(!app.player.as_ref().unwrap().tile_replacement_enabled());
-        assert_eq!(app.audio.played_count(), before + 1, "one Unlock cue (`:42544`)");
+        assert_eq!(app.audio.played_count(), before + 1, "one Unlock cue (`:43677`)");
+        let c = app.audio.played_cues();
+        let fired: Vec<&str> = c[cues..].iter().map(String::as_str).collect();
+        assert_eq!(fired, ["Unlock"], "PlaySound(22) is Unlock (`:43677`)");
         // A second press turns it back on.
         app.ui_left_press = true;
         app.handle_inventory_clicks();
         assert!(app.player.as_ref().unwrap().tile_replacement_enabled());
         // The closed inventory never flips (the icons gate on
-        // `playerInventory`, `:42520`).
+        // `playerInventory`, `:43653`).
         app.inventory_open = false;
         app.ui_left_press = true;
         app.handle_inventory_clicks();
         assert!(app.player.as_ref().unwrap().tile_replacement_enabled());
     }
 
-    /// `Main.cs:42582-42586` + `:47580`: the torch-biome icon draws/clicks
-    /// only while `unlockedBiomeTorches`; the press plays sound 22 and flips
-    /// `builderAccStatus[11]` — `UsingBiomeTorches` (`Player.cs:3950-3964`)
-    /// gates on BOTH the unlock and the toggle.
+    /// `Main.cs:43691-43729` + `:48906`: the torch-biome icon draws/clicks
+    /// only while `unlockedBiomeTorches`; the press plays sound 22 (`:43717`)
+    /// and flips `builderAccStatus[11]` (`:43718`) — `UsingBiomeTorches`
+    /// (`Player.cs:3937-3951`) gates on BOTH the unlock and the toggle.
     #[test]
     fn batch5_torch_biome_click_needs_the_unlock_and_flips_the_toggle() {
         let mut app = inv_app();
         batch5_icons(&mut app);
         // Inside the idle box (0,68)..(11.7,93.2).
         app.mouse_pos = Vec2::new(5.0, 75.0);
-        // Without the unlock the icon never draws (`:47580`) — no flip.
+        // Without the unlock the icon never draws (`:48906`) — no flip.
         let before = app.audio.played_count();
+        let cues = app.audio.played_cues().len();
         app.ui_left_press = true;
         app.handle_inventory_clicks();
         assert_eq!(app.player.as_ref().unwrap().builder_acc_status[11], 0);
@@ -19224,8 +19416,11 @@ mod w4_g21_sound_site_tests {
         app.handle_inventory_clicks();
         assert_eq!(app.player.as_ref().unwrap().builder_acc_status[11], 1);
         assert!(!app.player.as_ref().unwrap().using_biome_torches());
-        assert_eq!(app.audio.played_count(), before + 1, "one Unlock cue (`:42584`)");
-        // The setter writes ONLY builderAccStatus[11] (`Player.cs:3960-3963`).
+        assert_eq!(app.audio.played_count(), before + 1, "one Unlock cue (`:43717`)");
+        let c = app.audio.played_cues();
+        let fired: Vec<&str> = c[cues..].iter().map(String::as_str).collect();
+        assert_eq!(fired, ["Unlock"], "PlaySound(22) is Unlock (`:43717`)");
+        // The setter writes ONLY builderAccStatus[11] (`Player.cs:3947-3950`).
         app.player.as_mut().unwrap().set_using_biome_torches(true);
         assert_eq!(app.player.as_ref().unwrap().builder_acc_status[11], 0);
         assert!(app.player.as_ref().unwrap().using_biome_torches());
@@ -19248,7 +19443,7 @@ mod w4_e18_fullmap_close_tests {
     }
 
     /// W4-e18 residual census (+ K10-6r/K10-28): the close button's press
-    /// (`Main.cs:56024-56033`) closes the fullscreen map. The box is
+    /// (`Main.cs:57548-57566`) closes the fullscreen map. The box is
     /// `(10, screenHeight - 40 [-15])` 32x30 inclusive in LOGICAL space; the
     /// headless `flow_app` falls back to 1280x720, and the pointer/box are
     /// scaled by `Main.UIScale`.
@@ -19265,7 +19460,7 @@ mod w4_e18_fullmap_close_tests {
     }
 
     /// W4-e18 (+ K10-6r): a press one pixel outside the box does not close
-    /// the map (`Main.cs:56024`'s inclusive edges, logical space).
+    /// the map (`Main.cs:57556`'s inclusive edges, logical space).
     #[test]
     fn w4_e18_a_press_outside_the_box_leaves_the_map_open() {
         let mut app = close_app();
@@ -19299,15 +19494,36 @@ mod w4_e18_fullmap_close_tests {
 
     /// W4-e18 (written, not run - code-only): with the map shut the handler
     /// is a no-op even on the box (the C# block lives inside the
-    /// `Main.mapFullscreen` branch, `Main.cs:55782`).
+    /// `Main.mapFullscreen` branch, `Main.cs:57305`; the close box is
+    /// `Main.cs:57548-57566`).
     #[test]
     fn w4_e18_the_handler_is_a_no_op_with_the_map_shut() {
         let mut app = close_app();
         app.map.as_mut().unwrap().set_open(false);
         app.ui_left_press = true;
         app.mouse_pos = Vec2::new(26.0, 695.0);
+        let played = app.audio.played_count();
+        let cues = app.audio.played_cues().len();
+        let inventory = app.inventory_open;
+        let buffered = app.selection.buffered;
+        let block_mouse = app.block_mouse;
         app.handle_fullmap_close();
-        assert!(!app.map.as_ref().unwrap().open);
+        assert!(!app.map.as_ref().unwrap().open, "the map stays shut");
+        assert_eq!(app.audio.played_count(), played, "no cue with the map shut");
+        assert_eq!(app.audio.played_cues().len(), cues, "no cue recorded");
+        assert_eq!(app.inventory_open, inventory, "the inventory is untouched");
+        assert_eq!(app.selection.buffered, buffered, "the selection is untouched");
+        assert_eq!(app.block_mouse, block_mouse, "block_mouse is untouched");
+        assert!(app.ui_left_press, "the early return does not consume the press");
+        // Contrast: the SAME in-box press with the map open closes it and
+        // plays the one Menu_Open cue (`Main.cs:57563-57564`).
+        app.map.as_mut().unwrap().set_open(true);
+        app.handle_fullmap_close();
+        assert!(!app.map.as_ref().unwrap().open, "the open-map in-box press closes");
+        assert_eq!(app.audio.played_count(), played + 1, "one Menu_Open cue");
+        let c = app.audio.played_cues();
+        let fired: Vec<&str> = c[cues..].iter().map(String::as_str).collect();
+        assert_eq!(fired, ["Menu_Open"], "PlaySound(10) is Menu_Open (`:57563`)");
     }
 }
 
@@ -19318,13 +19534,13 @@ mod w4_e18_map_icon_row_tests {
     use crate::map::WorldMap;
 
     /// W4-e18 final sweep (written, not run - code-only): the inventory's
-    /// map-icon row (`Main.cs:41087-41120`) — icon 0 opens the fullscreen map
+    /// map-icon row (`Main.cs:42142-42212`) — icon 0 opens the fullscreen map
     /// through the shared `TryOpeningFullscreenMap` block (close inventory,
     /// `SetTalkNPC(-1)`, scale 2.5), icons 1/2/3 set `mapStyle` 0/1/2. The
     /// headless `flow_app` has no gpu, so `screen_size` falls back to the
     /// 1280x720 default (`world_sim/camera.rs`) — icon k sits at
     /// `(840 + k*32, 40)` (the `>= 940` horizontal branch); the hit box is
-    /// the inclusive 32x30 (`:41087`). (The e18 original pinned the 1600x900
+    /// the inclusive 32x30 (`:42173`). (The e18 original pinned the 1600x900
     /// frame — re-derived for the union's actual headless default.)
     #[test]
     fn w4_e18_the_map_icon_row_opens_the_map_and_sets_the_style() {
@@ -19333,14 +19549,21 @@ mod w4_e18_map_icon_row_tests {
         app.map = Some(WorldMap::new(&app.world));
         app.inventory_open = true;
         app.talk_npc = Some(0);
-        // Icon 2 (the minimap style, k == 2 -> mapStyle 1).
+        // Icon 2 (the minimap style, k == 2 -> mapStyle 1, `Main.cs:42197-42201`).
+        // Pre-set a non-matching style so the k == 2 write is witnessed (the
+        // fixture default map_style == 1, `Main.cs:898`, would make it vacuous).
+        app.map_style = 2;
         app.ui_left_press = true;
         app.mouse_pos = Vec2::new(840.0 + 2.0 * 32.0 + 4.0, 44.0);
+        let cues = app.audio.played_cues().len();
         app.handle_inventory_clicks();
         assert_eq!(app.map_style, 1, "k == 2 sets mapStyle 1");
+        let c = app.audio.played_cues();
+        let fired: Vec<&str> = c[cues..].iter().map(String::as_str).collect();
+        assert_eq!(fired, ["Menu_Tick"], "PlaySound(12) is Menu_Tick (`:42200`)");
         assert!(app.inventory_open, "a style icon keeps the inventory open");
         // Icon 0 opens the fullscreen map + closes the inventory + clears
-        // the dialog (`Main.cs:41095-41104` = `Player.cs:29103-29119`).
+        // the dialog (`Main.cs:42181-42191` = `Player.cs:29346-29362`).
         app.ui_left_press = true;
         app.mouse_pos = Vec2::new(844.0, 44.0);
         app.handle_inventory_clicks();
@@ -19350,7 +19573,7 @@ mod w4_e18_map_icon_row_tests {
         assert_eq!(
             app.map.as_ref().unwrap().scale,
             crate::map::MAP_FULLSCREEN_SCALE_DEFAULT,
-            "scale 2.5 (`:41101`)"
+            "scale 2.5 (`:42187`)"
         );
     }
 }
@@ -19566,7 +19789,8 @@ mod f129_fix_tests {
         );
 
         // A refused left click (`PickItemMovementAction == -1`) fires nothing
-        // (`ItemSlot.cs:900-903` returns before the switch).
+        // (`ItemSlot.cs:900-903` skips the early return at a press edge, and
+        // `switch (num)` at `:904` has no matching case for -1).
         let mut app = inv_app();
         app.equip.armor[0] = slot(1, 1);
         app.equip.armor[1] = slot(2, 1);
@@ -19725,7 +19949,7 @@ mod f499_fix_tests {
     /// (`ItemSlot.cs:731-748`) runs `TryResearchingItem` on the hovered stack's
     /// clone (only-finishes) and on the old trash stack with a non-short-circuit
     /// `|` (`:733-734`); the clone cannot register a partial sacrifice
-    /// (`:304-307`), the trash item's 5 Wood registers, and either success
+    /// (`CreativeUI.cs:304-307`), the trash item's 5 Wood registers, and either success
     /// plays 63/64 and suppresses the `TrashItem` cue (`:734-737`).
     #[test]
     fn c0069_trash_cursor_runs_the_journey_research_attempt() {

@@ -4067,8 +4067,11 @@ and `::the_vortex_rifleman_does_not_arm_through_the_tile_walk`.
 - Terraria ships XNA **XNB v5** containers. Terraria's build uses Xbox `XMemCompress`
   (LZX, 16-bit window, headered blocks) rather than the usual XNA LZ4 вЂ” see
   `ReLogic.Content.Readers.XnbReader`, which defers to XNA's `ContentManager`.
-- `tools/XnbExtract` (C#/.NET 10) implements the container parse plus a MonoGame-derived
-  LZX decoder and the DXT1/3/5 decoders, then writes RGBA PNGs without external packages.
+- The old `tools/XnbExtract` (C#/.NET 10) prototype implemented the container parse plus a
+  MonoGame/liblzx-derived LZX decoder and the DXT1/3/5 decoders to write RGBA PNGs; it is
+  not checked into this tree (and no C# LZX decoder exists under `decompiled/`), so the
+  `tr-content` port of the liblzx/MonoGame `LzxDecoder` algorithm is the only LZX
+  implementation here.
 - Result: **15 100 / 15 123** textures extracted (13 993 PNG after `.xnb` dedupe of
   subfolders). The 23 failures are all `EndOfStreamException` while reading the pixel block
   of a few `Projectile_*` and `Star_4` вЂ” likely multi-mip or an unhandled surface format.
@@ -4125,7 +4128,7 @@ is the only air test.
 
 Textures and fonts are read from the bundled `assets/Content` copy of the retail `.xnb`
 files at runtime with the original pipeline (no pre-extracted PNGs and no fallback): `tr-content` ports the XNB v5 container, the
-Xbox XMemCompress LZX decoder (`LzxDecoder.cs`, 16-bit window, headered blocks),
+Xbox XMemCompress LZX decoder (liblzx/MonoGame `LzxDecoder` algorithm, 16-bit window, headered blocks),
 `Texture2DReader` (Color/DXT1/DXT3/DXT5) and ReLogic's `DynamicSpriteFontReader`.
 Verified by test: `Images/Tiles_0.xnb` decodes pixel-identically to the old
 `assets/Images/Tiles_0.png` (0 differing pixels). XNA `SurfaceFormat.Color` is RGBA in
@@ -4357,7 +4360,14 @@ the loader mirrors `LoadLanguageFromFileTextJson`, creating categories only wher
 notes: the shipped files carry Newtonsoft-style trailing commas, so the parser strips a
 comma that directly precedes a closing brace/bracket outside string literals; and
 `ActiveCulture` starts unset (null in the original), so the first `set_language` always
-loads even for English.
+loads even for English. Deliberate deviation: `LoadLanguage` does not call
+`LoadFromContentSources` (`LanguageManager.cs:125`, `:192-230`), which loads
+`Localization/<culture>/*.json|*.csv` from registered `IContentSource`s (resource packs /
+mods); the port has no content-source/zip-asset layer, so only the registered
+`add_source` resources are localization input (the same scope as the skipped `.csv`
+mod path). `set_language`/`load_language` do set the formatting culture
+(`format::set_active_culture` mirrors `Thread.CurrentThread.CurrentCulture`/
+`CurrentUICulture = culture.CultureInfo`, `LanguageManager.cs:97-98`).
 
 `VariableText` reproduces `{Name}` substitution and the `{?Name}`/`{!Name}` conditions via
 a `Substitution` table (`set_substitution`/`remove_substitution`) that stands in for
@@ -4365,7 +4375,10 @@ a `Substitution` table (`set_substitution`/`remove_substitution`) that stands in
 original returns `_value.ToString()`. `{$Category.Key}` copy commands expand to the
 referenced `UnformattedValue`, iterated to a fixed point (100 passes, like the original).
 `format_net` implements the `string.Format` holes the content uses (`{0}`, `{{`/`}}`), and
-keeps an out-of-range token instead of throwing so a bad language file cannot crash a frame.
+keeps an out-of-range token instead of throwing so a bad language file cannot crash a frame
+(deliberate deviation from C# `LocalizedText.Format` -> `string.Format`, `LocalizedText.cs:166-169`,
+which throws `FormatException`; pinned by `format_substitutes_arguments_and_keeps_escapes`,
+a separate strict twin `format_net_strict` reproduces the throw for `NetworkText`).
 A test loads the seven shipped `en-US` files and checks `ItemName.DirtBlock`,
 `CommonItemTooltip.UsesMana` and the `ItemName` category size (>1000). Wiring the strings
 into the HUD, item names and menus is still to do.
@@ -5118,6 +5131,10 @@ The deviations below are deliberate and are the places the port is **not** pixel
   `MouseItemSwap`'s favourite clear rides the port's positional `favorite_slots`
   table instead of a per-`ItemSlot` flag; the equipment arrays are outside that
   key space, so only the grid cell's entry is dropped.
+  `ItemSlot.PickItemMovementAction`'s ctx-24 display-doll accessory arm
+  (`ItemSlot.cs:1529-1537`) checks `Item.accessory` only: the port has no
+  display-doll runtime tile entity, so `TEDisplayDoll.AccSlots` /
+  `CanEquipAccessoryInSlot`'s duplicate rejection is not applied (AUDIT-4 c0898).
 
 ### Closed hotbar and mouse item (`ui/mod.rs`, `ui/slot.rs`)
 
@@ -5508,11 +5525,12 @@ HSL colour-slider block live in `ui/sliders.rs`. Deviations and behaviour notes:
     (`Main.cs:4360-4478`) writes none of them (keybinds persist in
     `input profiles.json` via `PlayerInput.Save()`, `Main.cs:4475`) and
     `LoadSettings` only reads them back for a pre-1.3 file
-    (`Main.cs:4838-4859`). (2) ~19 engine-only vanilla keys the port does not
-    model (`UPnPEnabled`, `ClientUUID`, `Support4K`, `QuickLaunch`, `Display`,
-    `DisplayScreen`, `WaterfallDrawLimit`, …) are not in `to_json`;
-    `Settings::save_to` re-emits them from the file being replaced, so a port
-    save keeps every `Main.SaveSettings` key. (3) A malformed config that is
+    (`Main.cs:4838-4859`). (2) The ~19 engine-only vanilla keys the port does
+    not model (`UPnPEnabled`, `ClientUUID`, `Support4K`, `QuickLaunch`,
+    `Display`, `DisplayScreen`, `WaterfallDrawLimit`, …) are not emitted for a
+    default config; they ride `extra_config` and `to_json` writes them back
+    verbatim (see the `c21158` bullet above), so a port save keeps every
+    `Main.SaveSettings` key. (3) A malformed config that is
     not valid JSON (a bare `"Key": value` line) is still applied by the
     port's line walk; C# `Preferences.Load` fails `JsonConvert.DeserializeObject`
     (`Preferences.cs:79`), catches it (`:105-108`) and leaves every option at
@@ -5738,12 +5756,27 @@ geometry; the screens, coordinates and flow are in `docs/UI.md` в†’
   sprite); the playtime panel is a fixed `00:00:00` (no play-time tracking).
   World sizes use `WorldFileData.SetWorldSize`'s exact 4200/6400/8400 columns
   and report `UI.WorldSizeUnknown` for everything else, including an invalid
-  world's 1x1 (`WorldFileData.cs:329-348`, K5-14);
-  `erase_world` deletes the orphan `.map` (vanilla leaves it,
-  plan-ordered) and drops the file's `favorites.json` entry including any
+  world's 1x1 (`WorldFileData.cs:332-351`, K5-14);
+  `WorldEntry::seed_text` carries the decimal u64 generation seed (the fixed
+  `.trwld` prefix, `save.rs:941`), not the literal `WorldFileData.SeedText`
+  string (`WorldFile.cs:219-220`): the text seed rides the post-tile v23 tail
+  (`save.rs:1793-1802`), past the listing's 8-KiB header slice, so a textual
+  or oddly formatted seed shows its decimal value on the card (AUDIT 4
+  c23086); the name sort (`list_worlds`, `sort_players`, `sort_worlds`) uses
+  `compare_names`: case-folded primary + lowercase-first case tie-break in
+  place of the culture-sensitive `String.CompareTo` (`Main.cs:4211`/`:4249`,
+  `UICharacterSelect.cs:188`, `UIWorldSelect.cs:223`; AUDIT 4 c23081) — the
+  case order matches en-US, non-ASCII collation (accents, ICU tailoring) is
+  unmodelled;
+  `erase_world` recycles the world, `.bak`, `.bak2`..`.bak9` to the OS
+  Recycle Bin on Windows (`SHFileOperationW` + `FOF_ALLOWUNDO`, matching
+  `Main.cs:5062-5066`; a refused shell call / non-Windows deletes outright)
+  and, as a documented deviation (c2579), also removes the port-only
+  `<path>.trplayer` live-session sidecar, the orphan `.map` (vanilla leaves
+  it, plan-ordered) and drops the file's `favorites.json` entry including any
   legacy per-file `.trfav` favourite marker — a same-name replacement must not
-  inherit the star, K5-13); erases delete outright — no recycle bin
-  (`FileUtilities.Delete`).
+  inherit the star, K5-13); `erase_player` still deletes the `.plr`, `.bak`
+  and sibling directory outright (`FileUtilities.Delete`).
 * **Character favourite re-list is eager.** `CardAction::ToggleFavorite`
   re-sorts `App.players` inside the click handler, whereas C# only calls
   `UIList.UpdateOrder` (a no-op on the unchanged `_orderInList`) and re-lists
@@ -14910,8 +14943,11 @@ Deviations, all deliberate:
   consumer re-homes it.
 - **`thunder_inputs`/`any_player_120` snapshot once per frame.** Vanilla reads the
   Main statics live inside `UpdateWeather` and scans all 255 players for
-  `statLifeMax >= 120` (`:64899`); the port gathers the cross-system inputs and the
-  one-player `max_hp >= 120` bool once per `update_world_tick` call. Bounded вЂ” every
+  `statLifeMax >= 120` (`:60506`, inside `if (windCounter <= 0)`); the port gathers
+  the cross-system inputs and refreshes the `wind.any_player_120_life` cache field
+  once per `update_world_weather` call (its only reader, `Wind::update_rain`, reads
+  it inside the same `counter <= 0` branch, so the value matches the C# block-local
+  `flag` at the point of use). Bounded вЂ” every
   input is frame-stable (wind speed/target, maxRaining, the scene-state alphas) вЂ”
   and documented at the gather site.
 - **`gameMenu Г—20` on the cloud lerp is out** (`:61906-61909`) вЂ” the port has no
@@ -19687,7 +19723,11 @@ What lands:
   BEFORE the draw pass's glove/buff/shroomite scaling; the armor-penetration
   / tag-damage rows use the `{0:+0;-#}` section format (new in
   `tr-core/src/localization/format.rs::apply_format_spec` — the .NET
-  positive;negative;zero section grammar with the digit-overflow prepend);
+  positive;negative;zero section grammar with the digit-overflow prepend, the
+  `.` decimal position for integer and floating arguments, `,` grouping,
+  `%`/`‰` scaling and quoted/escaped literals; custom exponent specifiers
+  (`E+0`/`e+0`) are a documented limitation — latent, no shipped format uses
+  them);
   the accessory fixed rows 62-80 (the "+20 " literal's trailing space kept).
 - **The armor set-bonus row** (`:21267-21311`): the wave-D `armor_sets`
   table's `tooltip_for_single_piece` (grey, alpha 190) unworn and
@@ -26459,8 +26499,10 @@ the port can spawn:
 - **Frames.** `projectile::proj_frames(kind)` carries the `Main.projFrames[type]`
   rows (`Main.cs:8441-8816`): every type defaults to 1 and only 18 of the spawned
   ids exceed it (34 в†’ 6, 645 в†’ 7, 254 в†’ 5, вЂ¦). `Lookups::proj_frame` slices the
-  packed sheet into that many equal rows, clamps the frame index and returns the
-  frame's **own** pixel size, so the quad is the art's size, not the shuriken's.
+  packed sheet into that many equal rows with the C# `Main.cs:30888-30890` raw
+  integer division and raw `proj.frame` (no 1-px floor, no frame-index clamp; a
+  sheet shorter than its frame count is a 0-px row and answers `None`) and returns
+  the frame's **own** pixel size, so the quad is the art's size, not the shuriken's.
 - **State.** `Projectile.frame` (`:451`, reset at `SetDefaults` `:805`) exists so
   the AI arms can advance it; the vanilla advances `frame`/`frameCounter` per
   family (there is no generic animator: `:23477`, `:25213`, вЂ¦), so each ported AI
@@ -26469,9 +26511,11 @@ the port can spawn:
   `float scale = projectile.scale`), which the yoyo family already set and the
   rest now honour.
 
-**Verification.** One test asserts that >100 sheets pack, that each kind's slice
-height equals `sheet_height / proj_frames`, that frame `frames-1` stays inside the
-sheet, that the 34/645 rows hold, and that an unpacked kind answers `None` while
+**Verification.** One test asserts that every spawnable kind's sheet packs, that
+each kind's slice height equals `sheet_height / proj_frames` (a 0-px row for the
+2x2 stub sheets), that every row and an out-of-range frame use the raw
+`num160 * proj.frame` offset, that the 34/645 rows hold, and that an unpacked kind
+answers `None` while
 `shuriken_uv` stays live. The screenshot fixture is `TR_THROW=<id>` (one shot from
 the player's centre on the first tick, re-armed when the pool empties); a
 pixel-diff of `TR_THROW=645` against the same frame without it isolates a 35x28
@@ -28125,6 +28169,25 @@ the above-copy + the solid no-copy), `has_full_water_reads_the_visible_non_surfa
 storm 37, the negative west remainder, the wind-independent waterfall
 clock). 3 anchors rows carried (`LiquidAnimClock`, `wave_mask`,
 `has_full_water`).
+
+**Deliberate deviation — fresh per-frame cache (audit 4 c28455-c28457/c28460):**
+`liquid_draw::build` is a pure per-frame function keyed through the G6 frame
+cache, so it allocates a zeroed `Cache` (`vec![Cache::default(); w*h]`) every
+call. The C# `LiquidRenderer` keeps `_cache`/`_drawCache` on the instance and
+only grows them (`LiquidRenderer.cs:165-176`): a cell without
+`HasVisibleLiquid` retains its prior-frame `FrameOffset`/`Visible*Wall` in
+pass 6/7 (`:436-445`, read even from non-visible/solid neighbours), and the
+invisible `_drawCache` branch writes only `IsVisible = false` so `Type`/
+`Opacity` stay stale (`:543-549`); `HasFullWater` (`:815`) probes the grown
+`_drawCache.Length`. The port yields the zero/default values for those stale
+fields and models `_drawCache` at the current
+`drawArea.Width*drawArea.Height + 1` (`has_full_water`); the top padded cache
+row DOES mirror the C# `ptr2[-1]` (previous column's last row, zero sentinel
+for `gx == 0`, `LiquidRenderer.cs:182-207`) and `Type` is read from the
+tile's liquid-kind bits unconditionally (`:203`). The stale-field effects only
+differ across frames when a slot changes visibility, and carrying mutable
+cross-frame state would break the render path's pure-keyed frame cache, so
+the fresh-cache model is deliberate.
 
 ### The g45d co-lane carry (W4-g47 retire, SEAL carry `2bbadd9bd`/`8d581953`/`c8908a55` via `a4d49b355`)
 
@@ -84918,15 +84981,48 @@ table rows 11-12; the research/18 task seed "M — UIWorldCreationAdvanced
   are not drawn; the `OnFinishedSettingSeed` unlock burst's `Main.rand`
   draws ARE consumed (`prefix::secret_seed_particle_draws`, `app/mod.rs`,
   c2274: 2+272+272+2+272+272+48 = 1140 draws from the Advanced tab,
-  2+272+2+272+48 = 596 from the base screen; only the visuals are skipped); (2) `SecretSeedsTracker`'s settings persistence is not
+  2+272+2+272+48 = 596 from the base screen; only the visuals are skipped);
+  the secret-seeds list's enable burst (`ClickSecretSeed` →
+  `SpawnParticles`, `UIWorldCreationAdvancedSecretSeedsList.cs:240-344`:
+  `NextVector2Circular(10,2)` + `Spawn_RainbowRodHit` 272 + 9 local
+  `Spawn_BestReforge` 65 each = 859 `Main.rand` draws, pool-free) is NOT
+  emitted either — neither the visuals (unported
+  `ParticleRenderer`/`PrettySparkleParticle`/`UIDust`, `ui/particles.rs`)
+  nor the rand draws (audit 4 c23137/c23138 deviation); (2) `SecretSeedsTracker`'s settings persistence is not
   ported — the interface rows derive from the draft's entered/parked
   lists (a removed text leaves the list, where the C#'s tracker keeps
   it); (3) the option list's scrollbar only exists under
-  `allowScrolling` (ctor default false) — the port draws none; (4) the
-  `MouseOverSeed` held-button re-click (`:174-177`) is not ported; (5)
+  `allowScrolling` (ctor default false) — the port draws none; (4) `MouseOverSeed`'s held-button re-click
+  (`:174-177`) IS ported (audit 4 c23131/c23135/c23136/c23137):
+  `App::front_hover_tick` (hover-change edge) →
+  `secret_seeds_hover_reclick` (`app/flow.rs`, when `front_mouse_down`
+  is held and the hit id is `SECRET_SEEDS_ROW_BASE + row`) →
+  `secret_seeds_row_click` (= `LeftMouseDown` sound 12 + `ClickSecretSeed`:
+  toggle + `MenuAccept` + tracker), the same body as the press-edge
+  `Click::Row` arm; (5)
   the gamepad snap points are out of scope (§J.3); (6) the base screen's
   seed-icon degradation is GONE — the icon opens the Advanced tab
   (`Click::AdvancedSeed`).
+- **Audit 4 deviations recorded (2026-12-23)**:
+  - `sort_rows` (`ui/secret_seeds_list.rs`) vs `CustomSort`'s
+    `String.CompareTo` (`UIWorldCreationAdvancedSecretSeedsList.cs:217`):
+    the unlock text is filtered to `[a-zA-Z0-9 ]`, and the port compares
+    the case-folded bytes (en-US primary: space < digits < letters) then
+    breaks a case-only tie lowercase-first (`"arachnophobia" <
+    "ARACHNOPHOBIA"`), matching en-US `CompareTo` for that ASCII set;
+    other active-language cultures' collation rules are not modelled (no
+    ICU dependency). `settings.rs::sort_secret_seed_texts` shares the
+    older approximation. c23132.
+  - `toggle_row` disable removes every entered text whose
+    `check_input_for_secret_seed` resolves to the row id, while C#'s
+    `RemoveSeedFromSeedMenu(optionValue.TextThatWasUsedToUnlock)`
+    (`UIWorldCreationAdvancedSecretSeedsList.cs:229`) is an exact
+    `List.Remove` of the filtered text and leaves raw punctuation
+    spellings (`'pumpkinseason!'`) in `_secretSeedTextsEntered`. Deliberate
+    C#-quirk deviation: the port's entered-text list is its `Enabled`
+    state, so the exact-match removal would not grey the row; the test
+    `disabling_a_row_with_filtered_punctuation_works` pins the deviation
+    (c23139-c23142).
 - **The Everything glitch icon landed 2026-11-21 (DOC-SWEEP lane 30)**:
   `WorldSeedOption_Everything.ProvideUIElement`'s `UIImageFramed` closure
   (`WorldSeedOption_Everything.cs:69-98`) ports as `EverythingGlitch`
@@ -96321,3 +96417,32 @@ passes 0). Three C# arms are deliberately NOT modelled:
   phases drift apart after a stall). The function, its stale doc comment and the
   test block asserting the reset were deleted; the stale `max_steps` claim in the
   `step.rs` test comment is gone with them.
+
+## Audit 4 LZX decoder deviations (p02243: c27188, c27190, c27191, c27194)
+
+- **Provenance (c27188).** `tr-content/src/lzx.rs` implements the liblzx/MonoGame
+  `LzxDecoder` algorithm (16-bit window, headered blocks). The `tools/XnbExtract` C#
+  reference (`LzxDecoder.cs`/`LzxBuffer.cs`/`HuffTable.cs`) is not checked into this
+  tree and no C# LZX decoder exists under `decompiled/`, so the inline
+  `LzxDecoder.*`/`LzxBuffer.*`/`HuffTable.*` comments cite that upstream algorithm
+  only and cannot be line-checked here.
+- **Input EOF (c27190, c27191).** `LzxInput::read_byte` errors at the first byte past
+  the end of the payload, like C#'s `BinaryReader.ReadByte` (`EndOfStreamException`);
+  it no longer zero-pads 2 bytes. A truncated 1-byte frame header now errors instead
+  of decoding as empty. The `position <= endpos + 2` tolerance is kept only as the
+  block-cursor check in `decompress_block`. Pinned by `lzx_input_errors_at_eof` and
+  `truncated_frame_header_errors_instead_of_decoding_empty`.
+- **Intel E8 translation is not implemented.** A nonzero `intel_file_size` in the LZX
+  frame header bails (`LZX Intel E8 call translation is not implemented`), pinned by
+  `intel_e8_header_is_rejected_instead_of_silently_skipped`, instead of silently
+  copying untranslated E8 relative calls. The `frames_read` /
+  `intel_current_position` bookkeeping is kept but is unreachable for any nonzero
+  size; game assets never set the Intel flag.
+- **Wrapped 64K frame copy.** When a frame's output wraps the 16-bit window
+  (`start_window_pos < 0`), `decompress_block` copies the two window parts
+  (`window[s..window_size]` + `window[..window_posn]`) as liblzx does, instead of
+  throwing on the negative index.
+- **Non-failing `make_decode_table`.** `HuffTable::make_decode_table` returns early
+  with no side effect on a table overrun (and does not error when the table is not
+  full after the 16-bit loop), as the C# tool did; only subtable array overflow
+  errors.

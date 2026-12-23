@@ -17,7 +17,9 @@
 //! trade their walkers. The flag reads ride the world (`World::seeds`, the
 //! `generate` publication of `GenOptions::flags`), so every arm gates on the
 //! world's own identity and a classic world is byte-identical. Still out of
-//! scope (documented deviations): noSurface, surfaceIsInSpace and skyblock.
+//! scope (documented deviations): skyblock; the `noSurface`/`surfaceIsInSpace`
+//! arms ride `World::micro_seeds` where wired (the pass head in
+//! `pipeline::step_evil`, the `evil_shell` loop).
 //! `remix`/`tenthAnniversary`/`dontStarve`/`notTheBees` ARE read where the
 //! band retry gates on them (`:14066-14068`, `:14101`, A3-8).
 //!
@@ -173,17 +175,18 @@ fn drunk(world: &World) -> bool {
 }
 
 /// `GenVars.crimsonLeft` (`GenVars.cs:280`) — the `genRand.Next(2)` half-roll
-/// of `Reset` (`WorldGen.cs:11216-11223`) that splits the world into a
+/// of `Reset` (`WorldGen.cs:11242-11249`) that splits the world into a
 /// corruption-left / crimson-left half pair. The port's `Reset` stand-in
 /// (`pipeline::reset_genvars`) draws `jungleHut = Next(5)` first
-/// (`WorldGen.cs:11167`), so `crimsonLeft` is the SECOND draw. The pass
+/// (`WorldGen.cs:11193`), so `crimsonLeft` is the SECOND draw. The pass
 /// stream is the identical `seed`-keyed sequence (`WorldGenerator.cs:497`),
 /// so replay that first draw before the `Next(2)`; reading it at index 0
 /// takes the `jungleHut` word and mirrors the anchors for ~half of drunk
-/// seeds (`micro_surface.rs:549-561` fixed the same bug). It must be
-/// evaluated before the pass draws anything and consumes no draws of its own;
-/// a classic world never evaluates it. (M5-SEED-1 follow-up: once `step_evil`
-/// forwards `&GenVars` the re-derivation can be dropped.)
+/// seeds (`micro_surface.rs:549-561` fixed the same bug). It is evaluated
+/// unconditionally before the pass draws anything (it draws only on a clone
+/// of `rng`, so it consumes no pass draws); only the drunk band-retry arms
+/// read it. (M5-SEED-1 follow-up: once `step_evil` forwards `&GenVars` the
+/// re-derivation can be dropped.)
 fn crimson_left(rng: &Rng) -> bool {
     let mut reset = rng.0.clone();
     let _jungle_hut = reset.next_range(0, 5);
@@ -191,7 +194,7 @@ fn crimson_left(rng: &Rng) -> bool {
 }
 
 /// `GenVars.ebonStone` / `GenVars.ebonStoneWall` (`GenVars.cs`; `Reset` seeds
-/// them at `WorldGen.cs:8345-8346`) — the corruption pair, 25/3 classic and
+/// them at `WorldGen.cs:8292-8293`) — the corruption pair, 25/3 classic and
 /// 203/83 under the `flipInfections` swap (`:11325-11331`).
 fn ebon_ids(world: &World) -> (u16, u16) {
     if world.seeds.flip_infections() {
@@ -202,7 +205,7 @@ fn ebon_ids(world: &World) -> (u16, u16) {
 }
 
 /// `GenVars.crimStone` / `GenVars.crimStoneWall` (`GenVars.cs`; `Reset` seeds
-/// them at `WorldGen.cs:8344`) — the crimson pair, 203/83 classic and 25/3
+/// them at `WorldGen.cs:8290-8291`) — the crimson pair, 203/83 classic and 25/3
 /// under the `flipInfections` swap. The crimson walkers (`CrimStart`,
 /// `CrimVein`, `CrimEnt`, `CrimPlaceHearts`) read this pair.
 fn crim_ids(world: &World) -> (u16, u16) {
@@ -346,6 +349,11 @@ pub(crate) fn corruption_and_crimson_with_desert(
     // `Rng::range` reproduces (`noise.rs` -> `next_range`). Only a strictly
     // empty range (width < 2 * num8) skips the pass with no draws.
     if world.width - num8 < num8 {
+        log::debug!(
+            "evil pass skipped: world width {} < 2 * num8 {} (D14 deviation)",
+            world.width,
+            num8
+        );
         return;
     }
     // `WorldGen.heartPos`/`heartCount` (`:11237`, `:86970`) — the pass-local
@@ -653,6 +661,9 @@ fn evil_band_retry_with_desert(
     loop {
         tries += 1;
         if tries > BAND_RETRY_VALVE {
+            log::debug!(
+                "evil band retry valve fired after {tries} attempts (D15 deviation); biome skipped"
+            );
             return None;
         }
         // `int num18 = maxTilesX / 2; int num19 = 200;` (`:14025-14026`).
@@ -861,6 +872,12 @@ fn evil_shell(
         TILE_CORRUPT_JUNGLE_GRASS
     };
     let mut num23 = world_surface + 40.0;
+    // `SecretSeed.surfaceIsInSpace` / `SecretSeed.noSurface` (`:14174-14191`
+    // crimson, `:14500-14517` corruption) ride the world's micro-seed bitset.
+    let surface_is_in_space = world
+        .micro_seeds
+        .contains(MicroSeedFlags::SURFACE_IS_IN_SPACE);
+    let no_surface = world.micro_seeds.contains(MicroSeedFlags::NO_SURFACE);
     for num24 in band.0..band.1 {
         // The per-column surface-line walk (`:14161-14177`).
         num23 += rng.range(-2, 3) as f64;
@@ -871,7 +888,11 @@ fn evil_shell(
             num23 = world_surface + 50.0;
         }
         let mut flag3 = false;
-        let num25 = world_surface_low;
+        let num25 = if surface_is_in_space {
+            0.0
+        } else {
+            world_surface_low
+        };
         let mut num26 = num25 as i32;
         while (num26 as f64) < num23 {
             // The edge-jitter gates (`:14180`): the column `Next(2)` draws
@@ -881,8 +902,18 @@ fn evil_shell(
             let row_gate = !((num26 as f64) <= num25 + 1.0) && !((num26 as f64) >= num23 - 2.0);
             if col_gate || rng.range(0, 2) != 0 {
                 if row_gate || rng.range(0, 2) != 0 {
-                    // The noSurface wall pre-conversion (`:14182-14191`) is a
-                    // secret seed.
+                    // The noSurface wall pre-conversion (`:14182-14191` /
+                    // `:14508-14517`): before the active check, walls
+                    // 216→218 and 187→221 (crimson) / 216→217 and 187→220
+                    // (corruption).
+                    if no_surface {
+                        let wall = wall_at(world, num24, num26);
+                        if wall == WALL_HARDENED_SAND {
+                            set_wall(world, num24, num26, wall_a);
+                        } else if wall == WALL_SANDSTONE {
+                            set_wall(world, num24, num26, wall_b);
+                        }
+                    }
                     if active_at(world, num24, num26) {
                         // The sand arm (`:14195-14197` / `:14521-14523`).
                         if kind_at(world, num24, num26) == TILE_SAND

@@ -1111,22 +1111,54 @@ pub(crate) fn skyblock_island(
 }
 
 /// `WorldGen.PlaceTile`'s object arm for the skyblock objects — the
-/// solidifier 220 (`Place3x3`, `WorldGen.cs:59967-59970`), the shimmer
-/// monolith 658 (`Place2xX`, `:60093-60098`) and the music box 139
-/// (`:59923`). 220 and 139 route through the `tileobject` registry (the
-/// faithful `TileObject.CanPlace`/`Place` seam, the temple buried-chest
-/// convention); 658 is dispatched to [`place_2xx_monolith`] because
-/// `Place2xX`'s left-column anchor ignores the registry's `TileObjectData`
-/// origin (1,2). `style` is the C# `style` argument. The placement RNG is the
-/// world's `place_rng`. `WorldGen.genRand` IS `Main.rand`
-/// (`WorldGen.cs:4445`), so the pass stream and this one are the same stream in
-/// the C#; the three target placements (`Place3x3` 220, `Place2xX` 658,
-/// `PlaceMB` 139) draw no rand, so routing through `place_rng` writes identical
-/// tiles. A future `PlaceTile` path that DOES draw must use the pass `rng`.
+/// solidifier 220 (`Place3x3`, `WorldGen.cs:60564-60568` -> `:54074-54174`),
+/// the shimmer monolith 658 (`Place2xX`, `:60690-60696` -> `:40098-40157`)
+/// and the music box 139 (`PlaceMB`, `:60520-60524` -> `:51808-51857`).
+/// 220 and 139 are ported directly (the `Place3x3` / `PlaceMB` bodies) with
+/// the `Tile.Clear` pre-clear (`:60070-60073`) and the `SquareTileFrame(i, j)`
+/// tail, since the registry's `TileObject.CanPlace`/`Place` treats active
+/// cut/breakable cells as free and uses broader anchor sets. 658 is
+/// dispatched to [`place_2xx_monolith`] because `Place2xX`'s left-column
+/// anchor ignores the registry's `TileObjectData` origin (1,2). `style` is
+/// the C# `style` argument. The placement RNG is the world's `place_rng`.
+/// `WorldGen.genRand` IS `Main.rand` (`WorldGen.cs:4445`), so the pass stream
+/// and this one are the same stream in the C#; the three target placements
+/// (`Place3x3` 220, `Place2xX` 658, `PlaceMB` 139) draw no rand, so routing
+/// through `place_rng` writes identical tiles. A future `PlaceTile` path that
+/// DOES draw must use the pass `rng`.
 fn place_object(world: &mut World, _rng: &mut super::Rng, x: i32, y: i32, kind: u16, style: i32) {
+    // `:60070-60073` — `PlaceTile`'s pre-clear of the inactive target cell
+    // (`Tile.Clear(Tile | TilePaint | Slope)`, `Tile.cs:744-790` +
+    // `ClearBlockPaintAndCoating` `:904-909`), before the dispatch. The 658
+    // path repeats the same clear inside `place_2xx_monolith`.
+    if !world.tile(x, y).is_some_and(|t| t.active()) {
+        world.set_invisible_block(x, y, false);
+        if let Some(t) = world.tile_mut(x, y) {
+            t.kind = 0;
+            t.frame_x = 0;
+            t.frame_y = 0;
+            t.set_paint(0);
+            t.flags &= !FLAG_FULLBRIGHT;
+            t.set_slope(0);
+            t.flags &= !FLAG_HALF_BRICK;
+        }
+    }
     if kind == 658 {
         place_2xx_monolith(world, x, y);
         return;
+    }
+    match kind {
+        220 => {
+            place_3x3(world, x, y, kind, style);
+            crate::edit::square_tile_frame_gen_legacy(world, x, y);
+            return;
+        }
+        139 => {
+            place_mb(world, x, y, kind, style);
+            crate::edit::square_tile_frame_gen_legacy(world, x, y);
+            return;
+        }
+        _ => {}
     }
     let Some(def) = crate::tileobject::def_for_tile(kind) else {
         return;
@@ -1146,6 +1178,85 @@ fn place_object(world: &mut World, _rng: &mut super::Rng, x: i32, y: i32, kind: 
     world.place_rng = rand;
     if let Some(instance) = instance {
         crate::tileobject::place(world, &instance);
+    }
+}
+
+/// `WorldGen.Place3x3` (`WorldGen.cs:54074-54174`) for the solidifier 220
+/// (style 0): the 3×3 clearance box at cols `x-1..=x+1`, rows `y-2..=y` all
+/// `!active`, the `SolidTile2` floor under all three columns (`:54095-54107`),
+/// then the nine writes with `frameX = style*54 + col*18` and
+/// `frameY = row*18`.
+fn place_3x3(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
+    let mut flag = true;
+    for col in x - 1..=x + 1 {
+        for row in y - 2..=y {
+            if world.tile(col, row).is_some_and(|t| t.active()) {
+                flag = false;
+            }
+        }
+    }
+    for col in x - 1..=x + 1 {
+        if !crate::edit::solid_tile2(world, col, y + 1) {
+            flag = false;
+            break;
+        }
+    }
+    if !flag {
+        return;
+    }
+    let num2 = (style * 18 * 3) as i16;
+    for row in 0..3 {
+        for col in 0..3 {
+            if let Some(t) = world.tile_mut(x - 1 + col, y - 2 + row) {
+                t.flags |= FLAG_ACTIVE;
+                t.frame_y = (row * 18) as i16;
+                t.frame_x = num2 + (col * 18) as i16;
+                t.kind = kind;
+            }
+        }
+    }
+}
+
+/// `WorldGen.PlaceMB` (`WorldGen.cs:51808-51857`) for the music box 139
+/// (style 87): the 2×2 clearance box at cols `x..=x+1`, rows `y-1..=y` all
+/// `!active`, the floor under both columns `active && !halfBrick &&
+/// (tileSolid || tileTable)` (`:51833`), then the four writes with
+/// `frameY = style*36 (+18)` and `frameX` 0/18.
+fn place_mb(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
+    let num = x + 1;
+    if num < 5 || num > world.width - 5 || y < 5 || y > world.height - 5 {
+        return;
+    }
+    let mut flag = true;
+    for col in num - 1..=num {
+        for row in y - 1..=y {
+            if world.tile(col, row).is_some_and(|t| t.active()) {
+                flag = false;
+            }
+        }
+        let floor_ok = world.tile(col, y + 1).is_some_and(|t| {
+            t.active()
+                && !t.half_brick()
+                && (crate::tiledata::TILE_SOLID.has(t.kind)
+                    || crate::tileobject::is_tile_table(t.kind))
+        });
+        if !floor_ok {
+            flag = false;
+        }
+    }
+    if !flag {
+        return;
+    }
+    let fy = (style * 36) as i16;
+    for row in 0..2 {
+        for col in 0..2 {
+            if let Some(t) = world.tile_mut(x + col, y - 1 + row) {
+                t.flags |= FLAG_ACTIVE;
+                t.frame_y = fy + (row * 18) as i16;
+                t.frame_x = (col * 18) as i16;
+                t.kind = kind;
+            }
+        }
     }
 }
 
@@ -1275,7 +1386,7 @@ fn switch_mb(world: &mut World, i: i32, j: i32) {
     }
 }
 
-/// `WorldGen.GenerateSkyBlockWorld` (`WorldGen.cs:22526-22816`) — the
+/// `WorldGen.GenerateSkyBlockWorld` (`WorldGen.cs:22724-23019`) - the
 /// skyblock generator: clear every tile, roll the spawn island's centre
 /// (the randomSpawn/vampire/remix/noSurface/surfaceIsInSpace bands), place
 /// the spawn island (style 0), the team-based spawn islands (style 13), the
@@ -1305,7 +1416,7 @@ pub(crate) fn generate_skyblock_world(
     let rock_layer = world.rock_layer;
     let underworld_layer = max_y - 200;
     let num = max_x / 420;
-    // `:22533-22537`: the flag2 gate (any of the seven island micro-seeds).
+    // `:22731-22735`: the flag2 gate (any of the seven island micro-seeds).
     let flag2 = micro.intersects(
         MicroSeedFlags::EXTRA_LIQUID
             | MicroSeedFlags::NO_INFECTION
@@ -1315,7 +1426,7 @@ pub(crate) fn generate_skyblock_world(
             | MicroSeedFlags::WORLD_IS_INFECTED
             | MicroSeedFlags::SURFACE_IS_MUSHROOMS,
     );
-    // `:22540-22547`: clear every tile (active false, type 0).
+    // `:22738-22745`: clear every tile (active false, type 0).
     for x in 0..max_x {
         for y in 0..max_y {
             if let Some(t) = world.tile_mut(x, y) {
@@ -1324,7 +1435,7 @@ pub(crate) fn generate_skyblock_world(
             }
         }
     }
-    // `:22551-22585`: the spawn-centre roll (the seed bands).
+    // `:22749-22783`: the spawn-centre roll (the seed bands).
     let vampire = micro.contains(MicroSeedFlags::VAMPIRISM);
     let (num5, num6) = if micro.contains(MicroSeedFlags::RANDOM_SPAWN) || vampire {
         (
@@ -1360,9 +1471,9 @@ pub(crate) fn generate_skyblock_world(
             rng.range((world_surface * 0.6) as i32, (world_surface * 0.8) as i32),
         )
     };
-    // `:22587`: the spawn island (style 0).
+    // `:22785`: the spawn island (style 0).
     skyblock_island(world, rng, flags, micro, num5, num6, 0, -1, false, &mut gv.landmass_data);
-    // `:22589-22608`: the team-based spawn islands (style 13, one per team).
+    // `:22787-22806`: the team-based spawn islands (style 13, one per team).
     let mut force_proximity = false;
     if micro.contains(MicroSeedFlags::TEAM_BASED_SPAWNS) {
         force_proximity = true;
@@ -1393,7 +1504,7 @@ pub(crate) fn generate_skyblock_world(
             }
         }
     }
-    // `:22610-22643`: the shimmer pool island (style 1, spawnShimmerPool).
+    // `:22809-22843`: the shimmer pool island (style 1, spawnShimmerPool).
     if spawn_shimmer_pool(flags) {
         let mut placed = false;
         let mut num16;
@@ -1432,7 +1543,7 @@ pub(crate) fn generate_skyblock_world(
             skyblock_island(world, rng, flags, micro, x, 90, 1, -1, false, &mut gv.landmass_data);
         }
     }
-    // `:22644-22658`: find the spawn surface (the first dirt-0 tile below the
+    // `:22845-22859`: find the spawn surface (the first dirt-0 tile below the
     // island centre, the two fallback scans).
     let mut num16 = num6;
     while (!world.tile(num5, num16).is_some_and(|t| t.active() && t.kind == 0))
@@ -1451,12 +1562,12 @@ pub(crate) fn generate_skyblock_world(
     }
     world.spawn_x = num5;
     world.spawn_y = num16;
-    // `:22660-22665`: the extra-island band ceiling.
+    // `:22861-22866`: the extra-island band ceiling.
     let mut num22 = world_surface as i32;
     if num22 < 200 {
         num22 = (200.0 + rock_layer / 2.0) as i32 / 2;
     }
-    // `:22666-22791`: the per-seed extra islands (the flag2 loop).
+    // `:22867-22992`: the per-seed extra islands (the flag2 loop).
     if flag2 {
         for l in 0..num {
             // extraLiquid: the 9/10/11 water/lava/honey islands.
@@ -1513,7 +1624,7 @@ pub(crate) fn generate_skyblock_world(
                 }
             }
             // noInfection: the style-4 dirt islands. The C# call evaluates the
-            // x argument first, then y (`:22709-22720`), so the x draw leads.
+            // x argument first, then y (`:22908-22922`), so the x draw leads.
             if micro.contains(MicroSeedFlags::NO_INFECTION) {
                 let range0 = rng.range(BEACH_DISTANCE, max_x - BEACH_DISTANCE);
                 let y = if l == 0 {
@@ -1560,7 +1671,7 @@ pub(crate) fn generate_skyblock_world(
                     range0, y, 5, -1, false, &mut gv.landmass_data);
             }
             // worldIsInfected: the style-6/7 evil islands (drunk rolls 6-8;
-            // the C# argument order is x, y, style — `:22759-22783`).
+            // the C# argument order is x, y, style — `:22956-22985`).
             if micro.contains(MicroSeedFlags::WORLD_IS_INFECTED) {
                 let drunk = flags.contains(SeedFlags::DRUNK);
                 if l == 0 {
@@ -1607,7 +1718,7 @@ pub(crate) fn generate_skyblock_world(
     world.dungeon_y = -1;
     gv.dungeon_x = -1;
     gv.dungeon_y = -1;
-    // `:22794-22802`: the extraLivingTrees tree beside the spawn.
+    // `:22995-23005`: the extraLivingTrees tree beside the spawn.
     if micro.contains(MicroSeedFlags::EXTRA_LIVING_TREES) {
         let mut offset = rng.range(40, 80);
         if rng.range(0, 2) == 0 {
@@ -1622,14 +1733,14 @@ pub(crate) fn generate_skyblock_world(
             stock.as_deref_mut(),
         );
     }
-    // `:22803-22810`: the poo / error-world tails.
+    // `:23006-23013`: the poo / error-world tails.
     if micro.contains(MicroSeedFlags::POO_EVERYWHERE) {
         super::seed_tails::do_poo_everywhere(world, rng, flags, micro);
     }
     if micro.contains(MicroSeedFlags::ERROR_WORLD) {
         super::seed_tails::do_error_world_shuffle_blocks(world, rng, flags, micro);
     }
-    // `:22811-22815`: the spawn-randomized flag + the spawn-tail torches.
+    // `:23014-23018`: the spawn-randomized flag + the spawn-tail torches.
     gv.world_spawn_has_been_randomized = true;
     if (num6 as f64) > world_surface && (num6 as f64) < underworld_layer as f64 {
         super::seed_tails::do_additional_changes_around_spawn_if_needed(world, rng, flags);
@@ -1637,7 +1748,7 @@ pub(crate) fn generate_skyblock_world(
 }
 
 /// `Utils.Remap(float, …)` — the f32 remap the team/spawn-island x bands use
-/// (`WorldGen.cs:22599/:22628`, the clamped float overload `Utils.cs:315`).
+/// (`WorldGen.cs:22797/:22827`, the clamped float overload `Utils.cs:345-348`).
 fn remap_f32(from: f32, from_min: f32, from_max: f32, to_min: f32, to_max: f32) -> f32 {
     let t = if from < from_min {
         0.0
@@ -1790,7 +1901,7 @@ mod tests {
 
     /// `SkyblockIsland` places a deterministic island (a == b replay) and
     /// records the landmass entry; the proximity veto refuses a site next to
-    /// an active tile (`WorldGen.cs:22818-23556`). Written NOT run.
+    /// an active tile (`WorldGen.cs:23021-23820`). Written NOT run.
     #[test]
     fn w4_f24_skyblock_island_is_deterministic_and_vetoes() {
         use crate::worldgen::GenOptions;

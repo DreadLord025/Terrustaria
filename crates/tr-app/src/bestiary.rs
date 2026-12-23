@@ -2061,7 +2061,7 @@ mod tests {
     fn the_frost_trio_credit_ids_follow_the_vanilla_npc_names() {
         // `ContentSamples.cs:854-857`: the bestiary credit id is
         // `NPCID.Search.GetName(netID)` — net 144 is `MisterStabby` and
-        // net 145 is `SnowBalla` (`NPCID.cs:10965`/`:10967`), whatever
+        // net 145 is `SnowBalla` (`NPCID.cs:11359`/`:11361`), whatever
         // the port's kind names call them.
         let stabby = entry_for_npc(NpcKind::SnowBalla, SlimeVariant::Blue);
         assert_eq!(stabby.net_id, 144);
@@ -2115,19 +2115,19 @@ mod tests {
         );
     }
 
-    /// W4-d38 FINAL (research/293 §8) — the 35 kinds' unlock ladders match
-    /// the C# banner chain: `GetKillCountNeeded`
+    /// W4-d38 FINAL (research/293 §8) — the 28 non-critter visible kinds'
+    /// unlock ladders match the C# banner chain: `GetKillCountNeeded`
     /// (`CommonEnemyUICollectionInfoProvider.cs:21-34`) =
     /// `KillsToBanner[BannerToItem(NPCtoBanner(BannerID()))]`
-    /// (`BannerSystem.cs:341/:403`, `ItemID.cs:1303-1304`). Mechanically
-    /// re-derived by `tools/_d38_final_unlock.py` (all 35 chains agree):
+    /// (`BannerSystem.cs:341/:403`, `ID/ItemID.cs:1072-1074`). Mechanically
+    /// re-derived by `tools/_d38_final_unlock.py`:
     /// 290 Paladin is the ONE non-default ladder (banner 149 → item 2958 →
     /// 25 kills, tiers 1/5/12/25); every other kind rides the default 50
-    /// (tiers 1/10/25/50). The 6 critters' COMPUTED ladder is pinned here
-    /// too — their vanilla provider is sight-based
-    /// (`CritterUICollectionInfoProvider.cs:14-20`, GAP-1 in research/293
-    /// §8, a pre-existing base-wide gap the wiring round owns), so this
-    /// witness pins the port's CURRENT behavior, not the vanilla tier.
+    /// (tiers 1/10/25/50). The 6 critter kinds are NOT on the kill ladder:
+    /// their vanilla provider is sight-based
+    /// (`CritterUICollectionInfoProvider.cs:14-20`) and the port routes them
+    /// through the generic critter branch of `unlock_state_gate` (kills never
+    /// unlock, one sight -> tier 4); they are asserted below via that gate.
     /// W4-c37: the whole roster reads UNKNOWN on a fresh world — the
     /// research/30 #4 witness (the old default-0 denominator reported
     /// tier 4 for 164 of the entries with zero kills).
@@ -2139,24 +2139,23 @@ mod tests {
             K::NecromancerArmored, K::DiabolistRed, K::DiabolistWhite,
             K::BoneLee, K::GiantCursedSkull, K::Paladin, K::SkeletonSniper,
             K::TacticalSkeleton, K::SkeletonCommando, K::AngryBonesBig,
-            K::AngryBonesBigMuscle, K::AngryBonesBigHelmet, K::BirdBlue,
-            K::BirdRed, K::Squirrel, K::Mouse, K::Raven, K::SlimeMasked,
-            K::BunnySlimed, K::HoppinJack, K::Ghost, K::DemonEyeOwl,
+            K::AngryBonesBigMuscle, K::AngryBonesBigHelmet, K::Raven,
+            K::SlimeMasked, K::HoppinJack, K::Ghost, K::DemonEyeOwl,
             K::DemonEyeSpaceship, K::SkeletonTopHat, K::SkeletonAstonaut,
             K::SkeletonAlien, K::SlimeRibbonWhite,
             K::SlimeRibbonYellow, K::SlimeRibbonGreen, K::SlimeRibbonRed,
-            K::BunnyXmas,
         ];
-        // 34 visible rows: PumpkingBlade (328) is Hide=true and the vanilla
-        // `database.Entries` has no row for it (checked below); a hidden kind
-        // has no unlock ladder.
-        assert_eq!(d38.len(), 34);
+        // 28 non-critter visible rows: PumpkingBlade (328) is Hide=true and
+        // the vanilla `database.Entries` has no row for it (checked below); a
+        // hidden kind has no unlock ladder, and the 6 critter kinds unlock by
+        // sight, not kills (asserted below).
+        assert_eq!(d38.len(), 28);
         for kind in d38 {
             let e = entry_for_npc(kind, SlimeVariant::Blue);
             // protocol == vanilla (research/293 §9, the 108 corridor).
             assert_eq!(e.net_id, kind.cs_id() as i32, "{kind:?}");
             // No boss / ShouldBeCountedAsBossForBestiary member in the band
-            // (`NPCID.cs:10481` = {517,422,507,493,13,664}).
+            // (`NPCID.cs:4871` = {517,422,507,493,13,664}).
             assert!(!e.quick_unlock, "{kind:?}");
             let full = tr_core::bestiary::kills_needed_for(e.net_id);
             let want = if kind == K::Paladin { 25 } else { 50 };
@@ -2174,19 +2173,33 @@ mod tests {
             kills.set_kill_count_directly(e.credit_id, full);
             assert_eq!(unlock_state(e, &kills), UnlockState::CanShowDropsWithDropRates);
         }
-        // The 6 critters (`CountsAsACritter`, `NPC.cs:6887-6897`: lifeMax 5
-        // + damage 0) — their entries exist on the kill ladder today
-        // (GAP-1: vanilla's sight → tier 4 provider is unwired).
+        // The 6 critters (`CountsAsACritter`, `NPC.cs:6918-6928`: lifeMax 5
+        // + damage 0) ride the sight provider
+        // (`CritterUICollectionInfoProvider.cs:14-20`) through the generic
+        // critter branch of `unlock_state_gate`: kills never unlock, one
+        // direct sight jumps to tier 4.
         for kind in [K::BirdBlue, K::BirdRed, K::Squirrel, K::Mouse,
                      K::BunnySlimed, K::BunnyXmas] {
             let e = entry_for_npc(kind, SlimeVariant::Blue);
-            let kills = KillTracker::new();
-            assert_eq!(unlock_state(e, &kills), UnlockState::NotKnownAtAll,
-                "{kind:?}: the port needs kills where vanilla needs a sighting");
+            let mut tracker = WorldBestiary::new();
+            for _ in 0..50 {
+                tracker.kills.register_kill(e.credit_id);
+            }
+            assert_eq!(
+                unlock_state_gate(e, &tracker),
+                UnlockState::NotKnownAtAll,
+                "{kind:?}: kills never unlock a critter row"
+            );
+            tracker.set_was_seen_directly(e.credit_id);
+            assert_eq!(
+                unlock_state_gate(e, &tracker),
+                UnlockState::CanShowDropsWithDropRates,
+                "{kind:?}: one sight unlocks the critter row"
+            );
         }
         // 328 PumpkingBlade: the vanilla draw modifiers Hide it
         // (`NPCID.cs`'s row, ported verbatim) — the populator's
-        // `GetExclusions` (`BestiaryDatabaseNPCsPopulator.cs:870-886`)
+        // `GetExclusions` (`BestiaryDatabaseNPCsPopulator.cs:784-800`)
         // gives it NO entry, so the port roster aligns with the C#.
         assert!(crate::ui::bestiary_draw_offsets::get(328).unwrap().hide);
         assert!(!ENTRIES.iter().any(|e| e.net_id == 328),
@@ -2212,7 +2225,7 @@ mod tests {
     }
 
     /// W4-c37: the Skeletron head's Highest-of-two
-    /// (`BestiaryDatabaseNPCsPopulator.cs:677`): the Clothier's chat OR
+    /// (`BestiaryDatabaseNPCsPopulator.cs:589`): the Clothier's chat OR
     /// the head's own quick-unlock kill.
     #[test]
     fn w4_c37_skeletron_unlocks_by_chat_or_kill() {
@@ -2239,7 +2252,7 @@ mod tests {
     /// every `ShouldBeCountedAsBossForBestiary` id in the roster carries
     /// `quick_unlock: true`; the non-boss enemies carry false
     /// (`BestiaryEntry.cs:37-41`). The DD2 mini-boss overrides
-    /// (`BestiaryDatabaseNPCsPopulator.cs:679-682`) ride the gate table,
+    /// (`BestiaryDatabaseNPCsPopulator.cs:591-594`) ride the gate table,
     /// not the factory flag.
     #[test]
     fn w4_c37_the_boss_flag_matches_the_csharp_boss_rows() {
@@ -2252,7 +2265,7 @@ mod tests {
 
     /// W4-c37: the critter rows ride the SIGHT provider
     /// (`CritterUICollectionInfoProvider.cs:14-20`) — the Goldfish 55 and
-    /// the Etherian Portal 549 (`CountsAsACritter`, `NPC.cs:6887-6897`).
+    /// the Etherian Portal 549 (`CountsAsACritter`, `NPC.cs:6918-6928`).
     #[test]
     fn w4_c37_the_critter_rows_unlock_by_sight() {
         let mut tracker = WorldBestiary::new();
@@ -2267,8 +2280,10 @@ mod tests {
     }
 
     /// W4-c37: the minion folds read the BOSS's credit with quick-unlock
-    /// (`BestiaryDatabaseNPCsPopulator.cs:683-702`) — one Creeper kill
-    /// credits BrainofCthulhu, and the Creeper's own entry jumps to 4.
+    /// (`BestiaryDatabaseNPCsPopulator.cs:595-614`, `{ 267, 266 }` at
+    /// `:598` + the `:613` override) — one BrainofCthulhu kill (credit 266)
+    /// quick-unlocks the Creeper 267 entry; a Creeper kill under its own
+    /// credit does nothing.
     #[test]
     fn w4_c37_the_minion_folds_read_the_boss_credit() {
         let mut tracker = WorldBestiary::new();
@@ -2291,16 +2306,21 @@ mod tests {
     }
 
     /// W4-c37: the override table beats the formula - the Eater of Worlds
-    /// head's bulk would read 5, the `FillNpcRarities` row pins 3
-    /// (`ContentSamples.cs:1239`); the Eternia Crystal's fresh-Main sample
+    /// head 13 (`NPC.cs:8950-8952`: damage 22, defense 2, lifeMax 150, no
+    /// boss flag, rarity 0) would read 22+2+150/4 = 61 -> +1 -> 2 stars,
+    /// while the `FillNpcRarities` row pins 3 (`ID/ContentSamples.cs:1225`);
+    /// the Eternia Crystal's fresh-Main sample
     /// (1000 HP / 14 defense / 0 damage, `NPC.cs:16000-16005`) reads
     /// 0+14+1000/4 = 264 -> +1.5 -> 2.5 truncates to 2. It rides NO
-    /// `FillNpcRarities` override (`ContentSamples.cs:1106-1242` has no
-    /// 548 row; the star census below pins (548, 2)).
+    /// `FillNpcRarities` override (`ID/ContentSamples.cs:1092-1228` has no
+    /// 548 row) and is Hide=true (`NPCID.cs:9471`), so it has no roster row;
+    /// its formula value is pinned directly below.
     #[test]
     fn w4_c37_the_override_rows_beat_the_formula() {
         let eow = ENTRIES.iter().find(|e| e.net_id == 13).unwrap();
         assert_eq!(crate::bestiary_data::rarity_stars(eow), 3);
+        // Without the 13 -> 3 override the formula reads 2 (61 bulk -> +1).
+        assert_eq!(crate::bestiary_data::stars_from_stats(0, false, 22, 2, 150), 2);
         // The Lava Slime's sample keeps the non-remix 50/15/10 row
         // (`NPC.cs:9518-9523`) -> 1 star, same as the remix row's result.
         let lava = ENTRIES.iter().find(|e| e.net_id == 59).unwrap();

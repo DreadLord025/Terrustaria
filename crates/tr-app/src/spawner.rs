@@ -1157,6 +1157,7 @@ pub(crate) fn spawn_king_slime_on_player(
     held_item: i32,
     scope: bool,
     screen_players: &[ScreenPlayer],
+    target: i32,
     rng: &mut UnifiedRandom,
 ) -> Option<Npc> {
     // `Spawner.GetSpawnArea` (`NPC.cs:931-967`) — the dual-dungeons
@@ -1348,7 +1349,7 @@ pub(crate) fn spawn_king_slime_on_player(
     );
     king.hp = king.max_hp;
     king.boss = true;
-    king.target = 0;
+    king.target = target;
     king.despawn_timer = 937 * 20;
     Some(king)
 }

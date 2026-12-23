@@ -3242,10 +3242,26 @@ fn reframe_area_inner_rng(
             // (`SquareWallFrame`) has no such guard and still runs below.
             let tile_edge = tile_frame_edge(x, y, world);
             if with_tiles && !tile_edge {
+                let mut drip_killed = false;
                 if !active {
                     // `:82847-82852` — wipe the stale half-brick/paint/
                     // coating/slope of an empty cell BEFORE the active return.
                     clear_inactive_tile_frame(world, idx, x, y);
+                } else if td::SET_IS_A_DRIP_TILE.has(kind) {
+                    // `:86603-86611` — `TileFrameImportant`'s IsADripTile arm:
+                    // the drip needs an active solid non-solidTop, non-bottom
+                    // slope tile above; otherwise `KillTile(i, j)` clears it
+                    // (`:64514-64519`). The placement tail (`PlaceTile`'s
+                    // `SquareTileFrame`, `:60858`) reaches this arm.
+                    let above = world.tile(x, y - 1).copied().unwrap_or_default();
+                    if !(above.active()
+                        && !above.bottom_slope()
+                        && td::TILE_SOLID.has(above.kind)
+                        && !td::TILE_SOLID_TOP.has(above.kind))
+                    {
+                        crate::edit::remove_tile(world, x, y);
+                        drip_killed = true;
+                    }
                 } else if !(important.get(kind as usize).copied().unwrap_or(false)
                     || crate::tileobject::frame_important(kind))
                 {
@@ -3294,7 +3310,7 @@ fn reframe_area_inner_rng(
                         }
                     }
                 }
-                if active && td::SET_TORCHES.has(kind) {
+                if active && !drip_killed && td::SET_TORCHES.has(kind) {
                     torches.push((x, y));
                 }
             }

@@ -1,42 +1,38 @@
-//! The Eye of Cthulhu's `aiStyle == 4` phase machine (`NPC.cs:19960-20796`),
+//! The Eye of Cthulhu's `aiStyle == 4` phase machine (`NPC.cs:20022-20871`),
 //! factored into pure predicates: the hp thresholds that flip `ai[0]`, the
 //! dash speeds, the servant cadence and the dawn flee. `Npc::update_eye_of_cthulhu`
 //! consumes these so the numbers have one home and a test.
 
-/// `ai[0] == 0` — the hover / dive / dash chain (`NPC.cs:20075-20286`).
+/// `ai[0] == 0` — the hover / dive / dash chain (`NPC.cs:20139-20350`).
 pub const PHASE_HOVER: f32 = 0.0;
-/// `ai[0] == 1` — the first spin phase (`NPC.cs:20288-20371`).
-pub const PHASE_SPIN: f32 = 1.0;
-/// `ai[0] == 2` — the second spin phase (`:20346-20360`).
-pub const PHASE_SPIN2: f32 = 2.0;
-/// `ai[0] == 3` — the final dash machine, `defense = 0` (`:20372-20796`).
+/// `ai[0] == 3` — the final dash machine, `defense = 0` (`:20459-20871`).
 pub const PHASE_FINAL: f32 = 3.0;
 
-/// `float num27 = 0.5f` (`NPC.cs:20270-20274`): the classic hp fraction
+/// `float num28 = 0.5f` (`NPC.cs:20336-20340`): the classic hp fraction
 /// where the hover arm hands over to the spin.
 pub const PHASE2_HP_CLASSIC: f32 = 0.5;
-/// `if (Main.expertMode) num27 = 0.65f` (`NPC.cs:20272-20274`).
+/// `if (Main.expertMode) num28 = 0.65f` (`NPC.cs:20337-20339`).
 pub const PHASE2_HP_EXPERT: f32 = 0.65;
 
-/// `float num22 = 6f` — the classic phase-1 dive speed (`NPC.cs:20199-20207`).
+/// `float num23 = 6f` — the classic phase-1 dive speed (`NPC.cs:20264-20272`).
 /// Expert raises it to 7, then `getGoodWorld` adds 1 (see [`dash_speed_for`]).
 pub const DASH_SPEED_HOVER: f32 = 6.0;
-/// `float num42 = 6.8f` — the classic final-phase dive speed
-/// (`NPC.cs:20502-20514`). Expert multiplies by 1.15/1.3 on the 2nd/3rd
+/// `float num44 = 6.8f` — the classic final-phase dive speed
+/// (`NPC.cs:20569-20581`). Expert multiplies by 1.15/1.3 on the 2nd/3rd
 /// dash of the chain, then `getGoodWorld` multiplies by 1.2
 /// (see [`dash_speed_for`]).
 pub const DASH_SPEED_FINAL: f32 = 6.8;
 
-/// `ai[1] >= 100f` — one spin phase's length (`NPC.cs:20314-20316`).
+/// `ai[1] >= 100f` — one spin phase's length (`NPC.cs:20414`).
 pub const SPIN_TICKS: i32 = 100;
 
-/// `this.ai[3] >= 110f` — the classic hover's servant timer
-/// (`NPC.cs:20136-20138`).
+/// `float num17 = 110f` — the classic hover's servant timer
+/// (`NPC.cs:20215-20217`).
 pub const SERVANT_PERIOD_CLASSIC: i32 = 110;
-/// `num16 *= 0.4f` under `Main.expertMode` → 44 ticks (`NPC.cs:20128-20132`).
+/// `num17 *= 0.4f` under `Main.expertMode` → 44 ticks (`NPC.cs:20216-20219`).
 pub const SERVANT_PERIOD_EXPERT: i32 = 44;
 
-/// `if ((float)this.life < (float)this.lifeMax * num27)` (`NPC.cs:20271`):
+/// `if ((float)this.life < (float)this.lifeMax * num28)` (`NPC.cs:20341`):
 /// strict `<`, classic 50% / expert 65%, checked every hover tick.
 pub fn enters_spin_phase(life: i32, life_max: i32, expert: bool) -> bool {
     let fraction = if expert {
@@ -47,9 +43,9 @@ pub fn enters_spin_phase(life: i32, life_max: i32, expert: bool) -> bool {
     (life as f32) < (life_max as f32) * fraction
 }
 
-/// The classic dive speed of a phase: `num22 = 6f` for `ai[0] == 0`
-/// (`NPC.cs:20199-20207`) and `num42 = 6.8f` for `ai[0] == 3`
-/// (`NPC.cs:20502-20514`). The difficulty-aware form is [`dash_speed_for`].
+/// The classic dive speed of a phase: `num23 = 6f` for `ai[0] == 0`
+/// (`NPC.cs:20264-20272`) and `num44 = 6.8f` for `ai[0] == 3`
+/// (`NPC.cs:20569-20581`). The difficulty-aware form is [`dash_speed_for`].
 // The classic wrapper is pinned by the in-file unit tests (protocol rule 4);
 // production calls `dash_speed_for` with the live difficulty flags.
 #[allow(dead_code)]
@@ -59,9 +55,9 @@ pub fn dash_speed(phase: f32) -> f32 {
 
 /// The difficulty-aware dive speed.
 ///
-/// `ai[0] == 0` (`NPC.cs:20199-20207`): `num22 = 6f`; `Main.expertMode` sets
-/// it to `7f`; `Main.getGoodWorld` then does `num22++`.
-/// `ai[0] == 3` (`NPC.cs:20502-20514`): `num42 = 6.8f`; expert multiplies by
+/// `ai[0] == 0` (`NPC.cs:20264-20272`): `num23 = 6f`; `Main.expertMode` sets
+/// it to `7f`; `Main.getGoodWorld` then does `num23++`.
+/// `ai[0] == 3` (`NPC.cs:20569-20581`): `num44 = 6.8f`; expert multiplies by
 /// `1.15f` on the second dash of the chain (`ai[3] == 1`) and `1.3f` on the
 /// third (`ai[3] == 2`); `getGoodWorld` then multiplies by `1.2f`.
 /// `dash_index` is the phase-3 dash counter (`this.ai[3]`); it is ignored for
@@ -91,9 +87,9 @@ pub fn dash_speed_for(phase: f32, expert: bool, good_world: bool, dash_index: f3
     }
 }
 
-/// The classic dive velocity: `num25 = num22 / sqrt(len)` then `velocity =
-/// delta * num25` (`NPC.cs:20171`, `:20518`). The difficulty-aware form is
-/// [`dash_velocity_for`].
+/// The classic dive velocity: `num26 = num23 / sqrt(len)` then `velocity =
+/// delta * num26` (`NPC.cs:20276-20279`, `:20585-20588`). The
+/// difficulty-aware form is [`dash_velocity_for`].
 // Pinned by the in-file unit tests (protocol rule 4); production calls
 // `dash_velocity_for` with the live difficulty flags.
 #[allow(dead_code)]
@@ -101,9 +97,9 @@ pub fn dash_velocity(from: (f32, f32), to: (f32, f32), phase: f32) -> (f32, f32)
     dash_velocity_for(from, to, phase, false, false, 0.0)
 }
 
-/// The difficulty-aware dive velocity: `num25 = numN / sqrt(len)` then
-/// `velocity = delta * num25` (`NPC.cs:20171`, `:20518`), where `numN` is
-/// [`dash_speed_for`].
+/// The difficulty-aware dive velocity: `num26 = numN / sqrt(len)` then
+/// `velocity = delta * num26` (`NPC.cs:20276-20279`, `:20585-20588`), where
+/// `numN` is [`dash_speed_for`].
 pub fn dash_velocity_for(
     from: (f32, f32),
     to: (f32, f32),
@@ -114,15 +110,14 @@ pub fn dash_velocity_for(
 ) -> (f32, f32) {
     let (dx, dy) = (to.0 - from.0, to.1 - from.1);
     let len = (dx * dx + dy * dy).sqrt();
-    if len == 0.0 {
-        // The C# would divide by zero; a coincident aim has no direction.
-        return (0.0, 0.0);
-    }
+    // No zero-length guard: C# divides unconditionally (`NPC.cs:20277`,
+    // `:20586`), so a coincident aim is `numN / 0f = +Inf`, then
+    // `0f * Inf = NaN` — the port keeps that exact arithmetic.
     let k = dash_speed_for(phase, expert, good_world, dash_index) / len;
     (dx * k, dy * k)
 }
 
-/// The classic servant burst cadence (`NPC.cs:20151-20159`): 110 ticks,
+/// The classic servant burst cadence (`NPC.cs:20215-20224`): 110 ticks,
 /// 44 under `Main.expertMode`. The difficulty-aware form that also applies
 /// the `getGoodWorld` factor is [`servant_period_for`].
 // Pinned by the in-file unit tests (protocol rule 4); production calls
@@ -136,10 +131,10 @@ pub fn servant_period(expert: bool) -> i32 {
     }
 }
 
-/// The difficulty-aware servant cadence: `num16 = 110f`; `Main.expertMode`
-/// does `num16 *= 0.4f`; `Main.getGoodWorld` then does `num16 *= 0.8f`
-/// (`NPC.cs:20151-20159`). Kept as `f32` because expert + goodWorld is
-/// fractional (35.2) and the C# comparison is `ai[3] >= num16`.
+/// The difficulty-aware servant cadence: `num17 = 110f`; `Main.expertMode`
+/// does `num17 *= 0.4f`; `Main.getGoodWorld` then does `num17 *= 0.8f`
+/// (`NPC.cs:20215-20224`). Kept as `f32` because expert + goodWorld is
+/// fractional (35.2) and the C# comparison is `ai[3] >= num17`.
 pub fn servant_period_for(expert: bool, good_world: bool) -> f32 {
     let mut num16 = SERVANT_PERIOD_CLASSIC as f32;
     if expert {
@@ -151,7 +146,7 @@ pub fn servant_period_for(expert: bool, good_world: bool) -> f32 {
     num16
 }
 
-/// The classic `if (this.ai[3] >= num16)` gate (`NPC.cs:20160`).
+/// The classic `if (this.ai[3] >= num17)` gate (`NPC.cs:20224`).
 // Pinned by the in-file unit tests (protocol rule 4); production calls
 // `servant_due_for` with the live difficulty flags.
 #[allow(dead_code)]
@@ -159,19 +154,19 @@ pub fn servant_due(timer: f32, expert: bool) -> bool {
     timer >= servant_period(expert) as f32
 }
 
-/// The difficulty-aware `if (this.ai[3] >= num16)` gate (`NPC.cs:20160`).
+/// The difficulty-aware `if (this.ai[3] >= num17)` gate (`NPC.cs:20224`).
 pub fn servant_due_for(timer: f32, expert: bool, good_world: bool) -> bool {
     timer >= servant_period_for(expert, good_world)
 }
 
-/// `if (Main.IsItDay() | dead)` (`NPC.cs:20066-20073`): the climb-away and
+/// `if (Main.IsItDay() | dead)` (`NPC.cs:20133-20138`): the climb-away and
 /// `EncourageDespawn(10)`.
 pub fn flees_at_dawn(is_day: bool, player_dead: bool) -> bool {
     is_day || player_dead
 }
 
-/// W4-d52 — the eye's ambient blood drip (`NPC.cs:20062-20067`, site
-/// 20064): the `Next(5) == 0` gate EVERY tick (after the rotation snap,
+/// W4-d52 — the eye's ambient blood drip (`NPC.cs:20126-20131`, site
+/// 20128): the `Next(5) == 0` gate EVERY tick (after the rotation snap,
 /// before the dawn check), then one type-5 `NewDust` at
 /// `(x, y + height*0.25)`, box `(width, (int)(height*0.5))`, speeds
 /// `(velocity.X, 2f)`; post-spawn `velocity.X *= 0.5`, `velocity.Y *= 0.1`.
@@ -208,8 +203,8 @@ pub fn ambient_drip(
     d.velocity.y *= 0.1;
 }
 
-/// W4-d52 — the servant burst's ten type-5 dusts (`NPC.cs:20189-20192`,
-/// site 20191): `NewDust(vector2, 20, 20, 5, vector3.X*0.4,
+/// W4-d52 — the servant burst's ten type-5 dusts (`NPC.cs:20254-20257`,
+/// site 20256): `NewDust(vector2, 20, 20, 5, vector3.X*0.4,
 /// vector3.Y*0.4)` ×10, no post-spawn writes. `origin` is vector2 (the
 /// spawn point 10× the launch velocity ahead of the centre), `vel` is
 /// vector3 (the normalized launch velocity).
@@ -239,44 +234,43 @@ pub fn servant_burst_dust(
     }
 }
 
-/// W4-d52 — the spin hand-off burst (`NPC.cs:20364-20375`, sites
-/// 20373/20379's burst half): the int `PlaySound(3)` queues first (the
-/// caller's seam), then 2 × (3 gores: the velocity ARGUMENT pair
-/// `Next(-30,31)*0.2` each + `NewGore`'s internal Y `Next(10,31)` / X
-/// `Next(-20,21)` kicks — `Gore.cs:1327-1328`; types 8/7/6 are
-/// `DangerousGore`, so the armed ChildSafety arm would draw `Next(11,14)`
-/// + `NextFloat` per gore — the pool's gate is threaded), then 20 type-5
-/// dusts with the same argument-pair recipe, then the case-15 roar
-/// queues (the caller's seam). The gore visuals are d55's — the draws
+/// W4-d52 — the spin hand-off burst (`NPC.cs:20431-20442`, sites
+/// 20434-20440): the int `PlaySound(3)` queues first (the caller's seam),
+/// then 2 × (3 gores: the velocity ARGUMENT pair `Next(-30,31)*0.2` each,
+/// then `gore.new_gore`'s internal Y `Next(10,31)` / X `Next(-20,21)`
+/// kicks — `Gore.cs:1401-1402` — and, for the `DangerousGore` types 8/7/6,
+/// the armed ChildSafety re-type `Next(11,14)` + `NextFloat` scale,
+/// `Gore.cs:1408-1414`; the pool's gates and `child_safety` decide), then
+/// 20 type-5 dusts with the same argument-pair recipe, then the case-15
+/// roar queues (the caller's seam). The gore visuals are d55's — the draws
 /// stay (the plantera/style30 precedent).
 pub fn spin_handoff_burst(
     x: f32,
     y: f32,
     width: i32,
     height: i32,
-    child_safety_armed: bool,
     rng: &mut tr_core::UnifiedRandom,
+    gore: &mut tr_core::gore::GorePool,
     dust: &mut tr_core::particles::DustPool,
     ctx: &tr_core::particles::SpawnCtx,
     world: &tr_core::World,
 ) {
-    // `:20365-20370` — 2 × 3 gores (types 8, 7, 6), argument draws first.
+    // `:20432-20437` — 2 × 3 gores (types 8, 7, 6), argument draws first.
     for _ in 0..2 {
-        for _gore_type in [8, 7, 6] {
-            let _gx = rng.next_range(-30, 31) as f32 * 0.2;
-            let _gy = rng.next_range(-30, 31) as f32 * 0.2;
-            // Gore.cs:1327-1328 — the NewGore-internal kicks.
-            let _ky = rng.next_range(10, 31) as f32 * 0.1;
-            let _kx = rng.next_range(-20, 21) as f32 * 0.1;
-            // Gore.cs:1334-1339 — the armed blood gate (types 8/7/6 are
-            // outside SafeGore): the re-type draw + the scale NextFloat.
-            if child_safety_armed {
-                let _t = rng.next_range(11, 14);
-                let _s = rng.next_float();
-            }
+        for gore_type in [8, 7, 6] {
+            let gvx = rng.next_range(-30, 31) as f32 * 0.2;
+            let gvy = rng.next_range(-30, 31) as f32 * 0.2;
+            gore.new_gore(
+                rng,
+                world,
+                glam::Vec2::new(x, y),
+                glam::Vec2::new(gvx, gvy),
+                gore_type,
+                1.0,
+            );
         }
     }
-    // `:20371-20374` — the 20 type-5 dusts (site 20373).
+    // `:20438-20441` — the 20 type-5 dusts (site 20440).
     for _ in 0..20 {
         let dx = rng.next_range(-30, 31) as f32 * 0.2;
         let dy = rng.next_range(-30, 31) as f32 * 0.2;
@@ -297,8 +291,8 @@ pub fn spin_handoff_burst(
     }
 }
 
-/// W4-d52 — the spin phase's per-tick blood drip (`NPC.cs:20379`, site
-/// 20379): ONE type-5 `NewDust(base.position, width, height, 5,
+/// W4-d52 — the spin phase's per-tick blood drip (`NPC.cs:20446`, site
+/// 20446): ONE type-5 `NewDust(base.position, width, height, 5,
 /// Next(-30,31)*0.2, Next(-30,31)*0.2)` every spin tick, AFTER the
 /// hand-off block, before the 0.98 damp.
 pub fn spin_tick_dust(

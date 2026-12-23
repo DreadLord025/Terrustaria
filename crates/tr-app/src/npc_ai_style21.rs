@@ -41,9 +41,9 @@
 //! (`NPC.cs:80754-80756`) — is keyed on **ItemID** 72 (SilverCoin,
 //! `ID/ItemID.cs:1688`), a loot-stack helper with no caller in the
 //! decompile, unreachable from this AI. So none of these functions takes an
-//! RNG parameter; the witness test
-//! `the_style21_arm_draws_no_rng` pins a `UnifiedRandom` state across the
-//! calls (written, not run — code-only mode).
+//! RNG parameter; the test `the_style21_arm_draws_no_rng` pins the
+//! 120-tick loop as deterministic without one (written, not run —
+//! code-only mode).
 //!
 //! WIRED by S1-D-3-wire-smallkinds (2026-11-19): `NpcKind::BlazingWheel`
 //! (protocol id 353, vanilla type 72) now exists; `update_rng`'s aiStyle
@@ -234,7 +234,6 @@ mod tests {
     use super::*;
     use crate::npc::NpcKind;
     use tr_core::tile::{Tile, FLAG_ACTIVE};
-    use tr_core::unified_random::UnifiedRandom;
 
     fn cand(x: f32, y: f32) -> TargetCandidate {
         TargetCandidate {
@@ -464,24 +463,24 @@ mod tests {
         assert_eq!(counter, 0.0);
     }
 
-    /// The RNG witness (module docs): the arm, the collision move and the
-    /// frame step draw NOTHING — a seeded `UnifiedRandom`'s full state
-    /// (cursor + 56-int seed array, `PartialEq`) is bit-identical across
-    /// the calls, so no stream can shift when the wiring lands.
+    /// The RNG contract (module docs): the arm, the collision move and the
+    /// frame step take no RNG parameter at all — the whole 120-tick loop is a
+    /// pure function of the fixture, so two identical runs land on the same
+    /// state (the signatures themselves are the guard against a stray draw).
     #[test]
     fn the_style21_arm_draws_no_rng() {
         let mut w = air();
         put(&mut w, 10, 20, 1);
-        let rng = UnifiedRandom::new(12345);
-        let witness = rng.clone();
-        let mut n = wheel(143.0, 280.0);
-        for _ in 0..120 {
-            let _ = ai_style21(&mut n, &w, &[cand(200.0, 300.0)], 0, 225);
-            collision_move_blazing_wheel(&mut n, &w);
-            let (r, c) = blazing_wheel_frame(n.frame, 0.0);
-            n.frame = r;
-            let _ = c;
-        }
-        assert_eq!(rng, witness, "no Next/NextFloat anywhere in the arm");
+        let run = || {
+            let mut n = wheel(143.0, 280.0);
+            for _ in 0..120 {
+                let _ = ai_style21(&mut n, &w, &[cand(200.0, 300.0)], 0, 225);
+                collision_move_blazing_wheel(&mut n, &w);
+                let (r, _) = blazing_wheel_frame(n.frame, 0.0);
+                n.frame = r;
+            }
+            (n.x, n.y, n.rotation, n.ai, n.direction_y, n.facing, n.frame)
+        };
+        assert_eq!(run(), run(), "two identical runs must be bit-equal");
     }
 }

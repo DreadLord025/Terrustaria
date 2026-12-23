@@ -355,7 +355,7 @@ pub struct Wiring {
     /// runs inside `HitWireSingle`).
     statue_spawns: Vec<StatueSpawn>,
     /// `Wiring._inPumpX/Y` + `_outPumpX/Y` (`Wiring.cs:43-51`, the 19-cap
-    /// registration at `:2065-2125`).
+    /// registration at `:2117-2198`).
     in_pumps: Vec<(i32, i32)>,
     out_pumps: Vec<(i32, i32)>,
     /// The `XferWater` post-transfer `SquareTileFrame` wakes
@@ -402,6 +402,14 @@ pub struct Wiring {
     /// the `bool[255]` of who holds each one down (C# `value[player]`). The
     /// key set is the serialized `World.pressure_plates` store.
     pressure_plates_pressed: HashMap<(i32, i32), [bool; 255]>,
+    /// The `Dictionary<Point, bool[]>` entry slots behind
+    /// `pressure_plates_pressed`: `Some(key)` is a used slot, `None` a freed
+    /// one. Enumeration walks slots in index order (the C# writer's order,
+    /// `WorldFile.cs:3425-3430`), and `plate_free_list` is the LIFO free list
+    /// `Dictionary.Remove`/`Add` reuse (`PressurePlateHelper.cs:124`/`:150`).
+    /// Mirrored into `World.pressure_plates` after every change.
+    plate_slots: Vec<Option<(i32, i32)>>,
+    plate_free_list: Vec<usize>,
     /// `PressurePlateHelper.NeedsFirstUpdate` (`PressurePlateHelper.cs:13`):
     /// armed at world load so the first `PressurePlateHelper.Update`
     /// (`Main.cs:17763-17765`) pokes every plate the save recorded pressed
@@ -799,6 +807,83 @@ impl Wiring {
         }
         // `PressurePlatesPressed.Clear()` (`:28`).
         self.pressure_plates_pressed.clear();
+        self.plate_slots.clear();
+        self.plate_free_list.clear();
+    }
+
+    /// `LoadWeightedPressurePlates` (`WorldFile.cs:3435-3445`): `Reset()`
+    /// (`PressurePlateHelper.cs:33-40`) clears the dictionary and then every
+    /// saved point is added with a fresh `bool[255]` (`:3443`), with
+    /// `NeedsFirstUpdate = true` (`:3438`). The saved order is the dictionary
+    /// slot order after a `Reset` (fresh slots `0..n`), so the loaded points
+    /// seed `plate_is_pressed` and the first wake-up pokes and clears them.
+    pub fn load_pressure_plates(&mut self, world: &World) {
+        self.pressure_plates_pressed.clear();
+        self.plate_slots.clear();
+        self.plate_free_list.clear();
+        for p in &world.pressure_plates {
+            if self
+                .pressure_plates_pressed
+                .insert((p.x, p.y), [false; 255])
+                .is_none()
+            {
+                self.plate_slots.push(Some((p.x, p.y)));
+            }
+        }
+        self.needs_first_update = true;
+    }
+
+    /// Rewrites `World.pressure_plates` from the slot table in slot order
+    /// (the `Dictionary` enumeration order `SaveWeightedPressurePlates`
+    /// writes, `WorldFile.cs:3426-3430`).
+    fn plate_store_write(&self, world: &mut World) {
+        world.pressure_plates = self
+            .plate_slots
+            .iter()
+            .flatten()
+            .map(|&(x, y)| crate::wld::sections::WldPressurePlate { x, y })
+            .collect();
+    }
+
+    /// Whether the slot table still flattens to `World.pressure_plates`.
+    fn plate_slots_match(&self, world: &World) -> bool {
+        let mut slots = self.plate_slots.iter().flatten();
+        let mut plates = world.pressure_plates.iter();
+        loop {
+            match (slots.next(), plates.next()) {
+                (Some(&(x, y)), Some(p)) => {
+                    if p.x != x || p.y != y {
+                        return false;
+                    }
+                }
+                (None, None) => return true,
+                _ => return false,
+            }
+        }
+    }
+
+    /// `Dictionary.Add` slot bookkeeping: pop the most recently freed slot
+    /// (LIFO free list) or append a new one, then mirror the slot order into
+    /// `World.pressure_plates`.
+    fn plate_slot_insert(&mut self, world: &mut World, key: (i32, i32)) {
+        match self.plate_free_list.pop() {
+            Some(index) if index < self.plate_slots.len() => {
+                self.plate_slots[index] = Some(key);
+            }
+            _ => self.plate_slots.push(Some(key)),
+        }
+        self.plate_store_write(world);
+    }
+
+    /// `Dictionary.Remove` slot bookkeeping: the entry's slot is freed onto
+    /// the LIFO free list (`PressurePlateHelper.cs:150`), then the slot order
+    /// is mirrored into `World.pressure_plates`.
+    fn plate_slot_remove(&mut self, world: &mut World, key: (i32, i32)) {
+        if let Some(index) = self.plate_slots.iter().position(|s| *s == Some(key)) {
+            self.plate_slots[index] = None;
+            self.plate_free_list.push(index);
+        }
+        self.plate_store_write(world);
     }
 
     /// `Main.rand.Next(n)` (`Utilities/UnifiedRandom.cs:134-141`) — the one
@@ -1061,11 +1146,29 @@ impl Wiring {
         let mut bits = [false; 255];
         bits[slot] = true;
         self.pressure_plates_pressed.insert((i, j), bits);
-        if !world.pressure_plates.iter().any(|p| p.x == i && p.y == j) {
-            world
-                .pressure_plates
-                .push(crate::wld::sections::WldPressurePlate { x: i, y: j });
+        // A world installed without `load_pressure_plates` can carry the
+        // point in the serialized store already: C#'s `TryGetValue` arm sets
+        // the bit and returns without adding a dictionary entry or poking.
+        if world.pressure_plates.iter().any(|p| p.x == i && p.y == j) {
+            if !self.plate_slots_match(world) {
+                self.plate_slots = world
+                    .pressure_plates
+                    .iter()
+                    .map(|p| Some((p.x, p.y)))
+                    .collect();
+                self.plate_free_list.clear();
+            }
+            return;
         }
+        if !self.plate_slots_match(world) {
+            self.plate_slots = world
+                .pressure_plates
+                .iter()
+                .map(|p| Some((p.x, p.y)))
+                .collect();
+            self.plate_free_list.clear();
+        }
+        self.plate_slot_insert(world, (i, j));
         self.poke_location(world, i, j);
     }
 
@@ -1088,7 +1191,7 @@ impl Wiring {
             return;
         }
         self.pressure_plates_pressed.remove(&(i, j));
-        world.pressure_plates.retain(|p| p.x != i || p.y != j);
+        self.plate_slot_remove(world, (i, j));
         self.poke_location(world, i, j);
     }
 
@@ -1122,7 +1225,7 @@ impl Wiring {
         if self.pressure_plates_pressed.remove(&(i, j)).is_some() {
             // `PressurePlatesPressed.Remove(location)` (`PressurePlateHelper.cs:96-100`):
             // the serialized store drops the point with the live set.
-            world.pressure_plates.retain(|p| p.x != i || p.y != j);
+            self.plate_slot_remove(world, (i, j));
             self.poke_location(world, i, j);
         }
     }
@@ -6601,7 +6704,7 @@ mod statue_tests {
     }
 
     #[test]
-    fn dw_1_1_the_first_table_emits_the_verbatim_ids_at_num141() {
+    fn dw_1_1_the_first_table_emits_the_verbatim_ids_at_the_anchor() {
         // `Wiring.cs:2227-2340`: the fixed-id styles spawn at the verbatim
         // `(num142, num143)` — no offset — and `CheckMech(30)` gates the re-trip. The
         // row-band entries (`frameY / 54 % 3`, `:2212-2214`) prove the style decode wraps

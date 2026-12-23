@@ -134,7 +134,7 @@ pub(crate) fn publish_content_height(rows: usize) -> f32 {
 
 /// The `UIResourcePack` card's content height: 102 px rows
 /// (`UIResourcePack.cs:20`, `:46`) + the selection menu's 5 px `ListPadding`
-/// (`UIResourcePackSelectionMenu.cs:339/348`).
+/// (`UIResourcePackSelectionMenu.cs:342/351`).
 pub(crate) fn pack_content_height(rows: usize) -> f32 {
     match rows {
         0 => 0.0,

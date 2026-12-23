@@ -1565,7 +1565,7 @@ pub(crate) const DUAL_DUNGEON_DISABLED_PASSES: [&str; 12] = [
 /// `Start`/`End`, so a disabled pass neither applies nor banks weight.
 /// The skyblock gates are pass-BODY checks (`WorldGen.cs:3084-3100`), so the
 /// worldgen loop treats them separately (c3355).
-fn pass_disabled_by_dual_dungeons(
+pub fn pass_disabled_by_dual_dungeons(
     vanilla: &str,
     flags: crate::seeds::MicroSeedFlags,
 ) -> bool {
@@ -6756,6 +6756,7 @@ fn marble_solid_tile(world: &World, x: i32, y: i32) -> bool {
         return true;
     };
     t.active()
+        && (t.kind != 137 || world.tile_solid_137)
         && td::TILE_SOLID.has(t.kind)
         && !td::TILE_SOLID_TOP.has(t.kind)
         && !t.half_brick()
@@ -6774,6 +6775,7 @@ fn marble_solid_tile2(world: &World, x: i32, y: i32) -> bool {
         return true;
     };
     t.active()
+        && (t.kind != 137 || world.tile_solid_137)
         && td::TILE_SOLID.has(t.kind)
         && ((td::SET_PLATFORMS.has(t.kind) && (t.half_brick() || t.top_slope()))
             || t.slope() == 0)

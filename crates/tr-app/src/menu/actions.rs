@@ -619,6 +619,11 @@ impl Menu {
         // A grab never follows a page change (vanilla resets `rightLock`
         // in the `!Main.mouseLeft` guard of whichever screen runs next).
         self.bar_grab = None;
+        // `if (menuMode != num6) { ... blockMouse = true; ... }`
+        // (`Main.cs:52454-52460`): a `menuMode` change arms the colour
+        // screen's grab latch, cleared only on release inside the colour block
+        // (`:52491-52495`) — so the opening click cannot grab a slider.
+        self.color_block_mouse = true;
         self.error = None;
     }
 

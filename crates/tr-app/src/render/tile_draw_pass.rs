@@ -244,8 +244,8 @@ pub(crate) fn ensure_wind_grid_size(
 /// `_martianGlow` (`TileDrawing.cs:503-504`): `b = (byte)(100f + 150f *
 /// Main.martianLight)`, `new Color(b, b, b, 0)`. `martianLight` is clamped
 /// to [0, 1] by its update (`Main.cs:18531-18540`,
-/// `DoUpdate_AnimateTileGlows`), so the byte cast never
-/// wraps here (100..=250); the truncation still rides `as u8` semantics
+/// `DoUpdate_AnimateTileGlows`), so the byte cast
+/// never wraps here (100..=250); the truncation still rides `as u8` semantics
 /// via i32 (the g28 net40 convention).
 pub(crate) fn martian_glow(martian_light: f32) -> [u8; 4] {
     let b = (100.0 + 150.0 * martian_light) as i32 as u8;
@@ -390,10 +390,6 @@ impl LegacyCaches {
 }
 
 // ---------------------------------------------------------------------------
-// The Draw head/tail step order (TileDrawing.cs:470-544, :734-748) — KEEP
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // DrawBlackHelper (DrawBlackHelper.cs:5-39)
 // ---------------------------------------------------------------------------
 
@@ -468,7 +464,6 @@ impl DrawBlackHelper {
 /// inside [`DrawStep::CellLoop`]; the quality tiers inside
 /// [`DrawStep::QualityLightTiers`] are the g28 seam
 /// (`tr_render::quality_light::quality_light_tiers`).
-/// [`DrawStep::QualityLightTiers`] are the g28 seam.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DrawStep {
     /// `:474` — `_isActiveAndNotPaused = FocusHelper.AllowTileDrawingToEmitEffects`
@@ -502,9 +497,6 @@ pub(crate) enum DrawStep {
     /// (`tile_pass::draw_loop_bounds`): per-cell layer ops
     /// ([`cell_batch_layers`]), texture load (`:535-538`), the g30
     /// classification, `DrawSingleTile` (`:729`).
-    /// `:509-732` — the padded row-major walk ([`draw_loop_bounds`]):
-    /// per-cell layer ops ([`cell_batch_layers`]), texture load (`:535-
-    /// 538`), the g30 classification, `DrawSingleTile` (`:729`).
     CellLoop,
     /// `:733` — `drawBlackHelper.EndStrip()`.
     BlackEndStrip,
@@ -534,7 +526,6 @@ pub(crate) enum DrawStep {
 /// the full head/tail enumeration witness (incl. `EffectsActiveGate`/
 /// `PerspectivePlayer` which g29 folds into `DrawLayerInputs`); the g29
 /// `draw_layer` driver is the executable canonical.
-/// (`:472-473`) are profiling-only — omitted (module doc).
 pub(crate) fn draw_steps(solid_layer: bool, preview_gates: (bool, bool, bool, bool)) -> Vec<DrawStep> {
     use DrawStep::*;
     let mut steps = vec![EffectsActiveGate, PerspectivePlayer];
@@ -569,10 +560,8 @@ pub(crate) fn draw_steps(solid_layer: bool, preview_gates: (bool, bool, bool, bo
 /// && Main.placementPreview && !CaptureManager.Instance.Active`. UNION
 /// (contract §1.3): the driver binds to the g29
 /// `tile_pass::PlacementPreviewGate::draws`; this tuple form stays as the
-/// truth-table witness only.
-/// && Main.placementPreview && !CaptureManager.Instance.Active`. The draw
-/// itself (`TileObject.DrawPreview`, `:746`, opacity =
-/// `GetPlacementPreviewOpacity()`) is the wiring step.
+/// truth-table witness only. The draw itself (`TileObject.DrawPreview`,
+/// `:746`, opacity = `GetPlacementPreviewOpacity()`) is the wiring step.
 pub(crate) fn placement_preview_draws(gates: (bool, bool, bool, bool)) -> bool {
     gates.0 && gates.1 && gates.2 && !gates.3
 }
@@ -585,15 +574,6 @@ pub(crate) fn legacy_restarts_batch(legacy_count: usize) -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// The tile-phase frame orders (Main.cs:58570-58601, :58938-58978) — KEEP
-// ---------------------------------------------------------------------------
-
-/// One tile-draw phase of the drawToScreen frame (`Main.cs:58570-58601` /
-/// the `DoDraw_WallsTilesNPCs` path `:64983-65026`): NON-SOLID first, its
-/// post passes, the waterfalls, then SOLID and its post passes. UNION: this
-/// tile-PHASE granularity complements the g29
-/// `tile_pass::walls_tiles_npcs_order` NPC-relative skeleton (its
-/// `render_target_layer_order` dropped here).
 // DrawLiquidBehindTiles (TileDrawing.cs:449-468)
 // ---------------------------------------------------------------------------
 
@@ -708,9 +688,16 @@ pub(crate) fn post_pass_bucket(pass: PostPass) -> Option<usize> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// The tile-phase frame orders (Main.cs:58570-58601, :58938-58978) — KEEP
+// ---------------------------------------------------------------------------
+
 /// One tile-draw phase of the drawToScreen frame (`Main.cs:58570-58601` /
 /// the `DoDraw_WallsTilesNPCs` path `:64983-65026`): NON-SOLID first, its
-/// post passes, the waterfalls, then SOLID and its post passes.
+/// post passes, the waterfalls, then SOLID and its post passes. UNION: this
+/// tile-PHASE granularity complements the g29
+/// `tile_pass::walls_tiles_npcs_order` NPC-relative skeleton (its
+/// `render_target_layer_order` dropped here).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FrameTileStep {
     /// `Main.cs:59136` — `TilesRenderer.DrawLiquidBehindTiles(waterStyle)`

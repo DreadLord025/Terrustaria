@@ -1,20 +1,24 @@
 //! The OVERWORLD arms of `WorldGen.UpdateWorld_GrassGrowth`
-//! (`WorldGen.cs:74510-74866`, the `switch (num10)` after the underground
-//! slice's `return` at `:74508`) — W4-g42 dispatcher follow-up D2. The port's
+//! (`WorldGen.cs:75342-75698`, the `switch (num10)` after the underground
+//! slice's `return` at `:75340`; the function is declared at `:75101`) —
+//! W4-g42 dispatcher follow-up D2. The port's
 //! `grass.rs::update_world_grass_growth` carries the UNDERGROUND slice only;
 //! the overground dispatcher (`growth.rs::update_world_overground_tile`) used
 //! to route every grass kind through it, so the overworld plant rolls, the
 //! jungle tree/plant arms and the overworld spread ladder never ran (the
 //! case-70 precedent, T-3). This module lands the remaining overworld arms
-//! verbatim: the shared forest/evil/hallow/golf arm (`:74513-74702`), the
-//! jungle case-60 (`:74752-74813`), the jungle-plant case-226 (`:74815-74828`)
-//! and the ash case-633 (`:74829-74865`). The case-70 arm stays
-//! `growth.rs::overworld_mushroom_growth` (T-3).
+//! verbatim: the shared forest/evil/hallow/golf arm (`:75345-75535`), the
+//! jungle case-60 (`:75584-75646`), the jungle-plant case-226 (`:75647-75660`)
+//! and the ash case-633 (`:75661-75697`). The case-70 arm (`:75536-75583`)
+//! stays `growth.rs::overworld_mushroom_growth` (T-3).
 //!
-//! Deviations (ANALYSIS): the halloween pumpkin arm's `netMode == 2` send is
-//! the MP's job; `SquareTileFrame` re-frames are the framer's (the T-3
-//! precedent). `WorldGen.expertMode` is single-difficulty normal (the port
-//! precedent): the underground life-fruit odds stay 40 and its scan radius 60.
+//! Deviations (ANALYSIS): the per-placement `netMode == 2` `SendTileSquare`
+//! sends are the MP's job (the spread-broadcast squares go through the
+//! caller's `GrowthSink::tile_square`); the flower `PlaceTile` liquid gate
+//! models only `tile.liquid > 0` (no transient `checkingLiquid()` bit — see
+//! `place_flower_tile`). `WorldGen.expertMode` is single-difficulty normal
+//! (the port precedent): the underground life-fruit odds stay 40 and its
+//! scan radius 60.
 
 use crate::tile::{FLAG_ACTIVE, FLAG_FULLBRIGHT, FLAG_HALF_BRICK};
 use crate::UnifiedRandom;
@@ -22,9 +26,9 @@ use crate::world::World;
 
 use super::grass::{block_color_at, spread_grass_colored};
 
-/// The shared overworld grass arm (`WorldGen.cs:74513-74702`): kinds
-/// 2/23/32/109/199/352/477/492/661/662 (the 633 plant row at `:74574` is
-/// dead code — 633 rides its own case at `:74829`, never this arm's label
+/// The shared overworld grass arm (`WorldGen.cs:75345-75535`): kinds
+/// 2/23/32/109/199/352/477/492/661/662 (the 633 plant row at `:75406` is
+/// dead code — 633 rides its own case at `:75661`, never this arm's label
 /// set). `allowed` is `WorldGen.AllowedToSpreadInfections`.
 pub(super) fn overworld_grass_growth(
     world: &mut World,
@@ -36,8 +40,9 @@ pub(super) fn overworld_grass_growth(
     max_j: i32,
     allowed: bool,
     rng: &mut UnifiedRandom,
+    mut sink: Option<&mut dyn super::GrowthSink>,
 ) {
-    // `:74271`: the entry guard binds the overworld switch too.
+    // `:75103`: the entry guard binds the overworld switch too.
     if !in_world_10(world, i, j) {
         return;
     }
@@ -49,10 +54,10 @@ pub(super) fn overworld_grass_growth(
     if t.inactive() {
         return;
     }
-    // `:74641`: the conversion cache the spread calls inherit.
+    // `:75473`: the conversion cache the spread calls inherit.
     let color = block_color_at(world, i, j);
     let mut num10 = t.kind as i32;
-    // The halloween pumpkin arm (`:74524-74546`): `Main.halloween &&
+    // The halloween pumpkin arm (`:75356-75378`): `Main.halloween &&
     // Next(75) == 0 && (2 || 109)` — the 100-tile type-254 census (step 2)
     // must find fewer than 6 pumpkins before `PlacePumpkin` plants the 2x2
     // above `(i, min_j)`. The `netMode == 2` send is MP's job (T-3).
@@ -76,7 +81,7 @@ pub(super) fn overworld_grass_growth(
             super::pumpkins::place_pumpkin(world, i, min_j, rng);
         }
     }
-    // The plant-above roll (`:74547-74590`): the cell above must be inactive
+    // The plant-above roll (`:75379-75422`): the cell above must be inactive
     // AND dry; the else-if ladder draws ONE Next per kind (2 at Next(12),
     // the rest at Next(10)) and only when the kind matches.
     let above_free = !world.tile(i, min_j).is_some_and(|t| t.active())
@@ -100,7 +105,7 @@ pub(super) fn overworld_grass_growth(
             place_flower_above(world, i, j, min_j, num17 as u16, rng);
         }
     }
-    // The thorn/golf remap (`:74592-74614`): 32→23 and 352→199 return early
+    // The thorn/golf remap (`:75423-75446`): 32→23 and 352→199 return early
     // when the infection spread is frozen — BEFORE any spread work.
     match num10 {
         32 => {
@@ -119,7 +124,7 @@ pub(super) fn overworld_grass_growth(
         492 => num10 = 109,
         _ => {}
     }
-    // The grass pair (`:74615-74626`): the evil grasses carry their mud twin.
+    // The grass pair (`:75447-75458`): the evil grasses carry their mud twin.
     let mut grass = num10;
     let mut num18: i32 = -1;
     if num10 == 23 || num10 == 661 {
@@ -130,11 +135,14 @@ pub(super) fn overworld_grass_growth(
         grass = 199;
         num18 = 662;
     }
-    // `flag8` (`:74627`): the infection-side shortcut — with the spread on,
+    // `flag8` (`:75459`): the infection-side shortcut — with the spread on,
     // the infection/hallow/golf-hallow grasses judge EVERY active neighbour.
     let flag8 = allowed
         && matches!(num10, 23 | 199 | 109 | 492 | 661 | 662)
         && in_world_10(world, i, j);
+    // `flag7` (`:75423`): a neighbour took the target grass — the host's
+    // `SendTileSquare(-1, i, j, 3)` broadcast at `:75530-75533`.
+    let mut flag7 = false;
     for num19 in min_i..max_i {
         for num20 in min_j..max_j {
             if !in_world_10(world, num19, num20) || (i == num19 && j == num20) {
@@ -147,12 +155,12 @@ pub(super) fn overworld_grass_growth(
                 continue;
             }
             let type2 = n.kind as i32;
-            // `:74637`: without flag8 only dirt (and the mud twin's soil)
+            // `:75469`: without flag8 only dirt (and the mud twin's soil)
             // proceeds.
             if !flag8 && type2 != 0 && (num18 == -1 || type2 != 59) {
                 continue;
             }
-            // The evil block (`:74642-74665`).
+            // The evil block (`:75474-75497`).
             if type2 == 0
                 || (num18 > -1 && type2 == 59)
                 || (matches!(num10, 23 | 661 | 199 | 662)
@@ -171,8 +179,20 @@ pub(super) fn overworld_grass_growth(
                         spread_grass_colored(world, num19, num20, 60, num18 as u16, color, rng);
                     }
                 }
+                // `:75492-75496`: the caller-side `SquareTileFrame(num19,
+                // num20)` after `SpreadGrass` took the target grass (on top of
+                // the `:76056` frame inside `SpreadGrass`) and the `flag7`
+                // broadcast latch.
+                let took = world.tile(num19, num20).is_some_and(|t| {
+                    let kind = t.kind as i32;
+                    kind == num10 || (num18 > -1 && kind == num18)
+                });
+                if took {
+                    super::decorations::square_tile_frame_runtime(world, num19, num20, true, rng);
+                    flag7 = true;
+                }
             }
-            // The hallow block (`:74666-74695`): dirt, or the hallow grasses
+            // The hallow block (`:75498-75527`): dirt, or the hallow grasses
             // converting the plain/evil grasses.
             if type2 == 0
                 || (matches!(num10, 109 | 492) && matches!(type2, 2 | 477 | 23 | 199))
@@ -192,13 +212,27 @@ pub(super) fn overworld_grass_growth(
                 if matches!(num10, 492 | 109) && allowed {
                     spread_grass_colored(world, num19, num20, 199, 109, color, rng);
                 }
+                // `:75522-75526`: the hallow block's caller-side
+                // `SquareTileFrame` + `flag7` latch.
+                if world.tile(num19, num20).is_some_and(|t| t.kind as i32 == num10) {
+                    super::decorations::square_tile_frame_runtime(world, num19, num20, true, rng);
+                    flag7 = true;
+                }
             }
+        }
+    }
+    // `:75530-75533`: `if ((Main.netMode == 2) & flag7)
+    // NetMessage.SendTileSquare(-1, i, j, 3)` — centred 3×3, origin (i - 1,
+    // j - 1); the sink relays it on the host only.
+    if flag7 {
+        if let Some(sink) = sink.as_deref_mut() {
+            sink.tile_square(world, rng, i - 1, j - 1, 3, 3);
         }
     }
 }
 
 /// The overworld plant write (`PlaceTile(i, minJ, num17, mute: true)` +
-/// `CopyPaintAndCoating`, `:74580-74588`): the `WorldGen.PlaceTile` flower
+/// `CopyPaintAndCoating`, `:75412-75420`): the `WorldGen.PlaceTile` flower
 /// arm ([`place_flower_tile`]) then the caller's paint copy gated on the
 /// placed type (`type == num17` — the thorn conversions skip it).
 fn place_flower_above(
@@ -210,6 +244,12 @@ fn place_flower_above(
     rng: &mut UnifiedRandom,
 ) {
     place_flower_tile(world, i, min_j, num, rng);
+    // `WorldGen.PlaceTile`'s tail (`:60852-60858`): an active cell runs
+    // `SquareTileFrame(i, minJ)` (the plant kinds never `TruncatesWalls`),
+    // BEFORE the caller's `CopyPaintAndCoating` (`:75415`).
+    if world.tile(i, min_j).is_some_and(|t| t.active()) {
+        super::decorations::square_tile_frame_runtime(world, i, min_j, true, rng);
+    }
     if world.tile(i, min_j).is_some_and(|t| t.active() && t.kind == num) {
         copy_paint_from(world, i, min_j, i, j);
     }
@@ -221,7 +261,7 @@ fn place_flower_above(
 /// the wall-gated odd-frame rolls and the plain `Next(6)` frame. RNG order
 /// is the C# chain verbatim; the `SquareTileFrame` re-frame is the framer's
 /// job (ANALYSIS). Shared by the overworld plant rolls and the underground
-/// slice's `PlaceTile(i, minJ, num3)` (`:74366`).
+/// slice's `PlaceTile(i, minJ, num3)` (`:75198`).
 pub(crate) fn place_flower_tile(
     world: &mut World,
     i: i32,
@@ -384,18 +424,18 @@ pub fn is_fit_to_place_flower_in(world: &World, x: i32, y: i32, num: u16) -> boo
 }
 
 /// `WorldGen.InWorld(i, j, 10)` — the 10-tile margin the spread scans use.
-/// The `UpdateWorld_GrassGrowth` entry guard (`:74271`) sits BEFORE the
+/// The `UpdateWorld_GrassGrowth` entry guard (`:75103`) sits BEFORE the
 /// `if (underground)` split, so it binds the overworld switch too.
 pub(super) fn in_world_10(world: &World, i: i32, j: i32) -> bool {
     i >= 10 && j >= 10 && i < world.width as i32 - 10 && j < world.height as i32 - 10
 }
 
-/// The overworld jungle arm (`WorldGen.cs:74752-74813`, `case 60`): the
+/// The overworld jungle arm (`WorldGen.cs:75584-75646`, `case 60`): the
 /// `Next(7)` plant-61 roll, ELSE the `Next(500)` tree roll (the above cell
 /// free or a 61/74/69 plant), ELSE the `Next(25)` jungle-rose roll (dry cell
 /// above) — the if/else-if chain draws only until a branch is taken. The
 /// 3×3 scan spreads the jungle grass over the mud 59 neighbours
-/// (`:74794-74808`, no InWorld guard — the C# reads the raw cells).
+/// (`:75626-75640`, no InWorld guard — the C# reads the raw cells).
 pub(super) fn overworld_jungle_growth(
     world: &mut World,
     i: i32,
@@ -406,25 +446,32 @@ pub(super) fn overworld_jungle_growth(
     max_j: i32,
     rng: &mut UnifiedRandom,
     mut sink: Option<&mut dyn super::GrowthSink>,
+    players: &[(bool, f32, f32, f32, f32)],
 ) {
-    // `:74271`: the entry guard binds the overworld switch too.
+    // `:75103`: the entry guard binds the overworld switch too.
     if !in_world_10(world, i, j) {
         return;
     }
-    // The C# arm (`:75101-75106`) has no `nactive()` test of its own: the
+    // The C# arm (`:75584-75646`) has no `nactive()` test of its own: the
     // `liquid > 32` call site (`:72987-73002`) gates only `active()`, and the
     // `nactive()` restriction lives in the dispatcher's grass pass
     // (`growth.rs:1288`). An actuated (FLAG_INACTIVE) kind-60 tile under deep
     // liquid therefore still grows — the old arm-level guard diverged.
-    // `:74785`: the mud→jungle-grass conversions inherit the source colours.
+    // `:75625`: the mud→jungle-grass conversions inherit the source colours.
     let color = block_color_at(world, i, j);
     let above_active = world.tile(i, min_j).is_some_and(|t| t.active());
-    // `:74754`: `!active && Next(7) == 0` → PlaceTile(61).
+    // `:75586`: `!active && Next(7) == 0` → PlaceTile(61).
     if !above_active && rng.next_max(7) == 0 {
         // The `WorldGen.PlaceTile` num-61 arm (`:60179-60227`): the flat
         // 60/226 soil gate, then the thorn/bamboo/flower frame ladder.
-        // The `:74757-74759` paint copy is gated on the cell taking.
+        // The `:75589-75592` paint copy is gated on the cell taking.
         place_jungle_plant_tile(world, i, min_j, rng);
+        // `WorldGen.PlaceTile`'s tail (`:60852-60858`): an active cell runs
+        // `SquareTileFrame(i, minJ)` (the thorn 69 already ran its own
+        // `:60193` frame, so it is framed twice like the C#).
+        if world.tile(i, min_j).is_some_and(|t| t.active()) {
+            super::decorations::square_tile_frame_runtime(world, i, min_j, true, rng);
+        }
         if world.tile(i, min_j).is_some_and(|t| t.active()) {
             copy_paint_from(world, i, min_j, i, j);
         }
@@ -434,9 +481,11 @@ pub(super) fn overworld_jungle_growth(
                 .tile(i, min_j)
                 .is_some_and(|t| matches!(t.kind, 61 | 74 | 69)))
     {
-        // `:74766-74772`: the tree roll. The `&& PlayerLOS` evaluates the
-        // grow first — the FX gate is unported (the T-3 precedent).
-        if super::trees::try_growing_tree_by_type_runtime(world, 5, i, j, rng) {
+        // `:75598-75604`: the tree roll — `TryGrowingTreeByType(5, i, j) &&
+        // PlayerLOS(i, j)` (short-circuit: LOS is read only on success), then
+        // `TreeGrowFXCheck(i, j - 1)`.
+        let grew = super::trees::try_growing_tree_by_type_runtime(world, 5, i, j, rng);
+        if grew {
             // `if (Main.netMode == 2) NetMessage.SendTileSquare(-1, i - 1,
             // j - num2, 3, num2)` (`:30551-30554`).
             if let Some((sx, sy, sw, sh)) = super::trees::grown_tree_tile_square(world, i, j) {
@@ -444,11 +493,18 @@ pub(super) fn overworld_jungle_growth(
                     sink.tile_square(world, rng, sx, sy, sw, sh);
                 }
             }
+            if crate::tree::player_los(i, j, players)
+                && crate::tree::tree_grow_fx_check(world, i, j - 1).is_some()
+            {
+                if let Some(sink) = sink.as_deref_mut() {
+                    sink.tree_grow_fx(world, rng, i, j - 1);
+                }
+            }
         }
     } else if rng.next_max(25) == 0
         && world.tile(i, min_j).is_some_and(|t| t.liquid == 0)
     {
-        // `:74773-74791`: the jungle rose 233 — the 3-wide style first
+        // `:75605-75623`: the jungle rose 233 — the 3-wide style first
         // (`Next(8)`), the 2-wide fallback (`Next(12)`, styleY 1) when the
         // cell did not take.
         super::jungle::place_jungle_plant(world, i, min_j, 233, rng.next_max(8), 0, true, rng);
@@ -456,7 +512,8 @@ pub(super) fn overworld_jungle_growth(
             super::jungle::place_jungle_plant(world, i, min_j, 233, rng.next_max(12), 1, true, rng);
         }
     }
-    // The 3×3 mud→jungle-grass scan (`:74794-74808`).
+    // The 3×3 mud→jungle-grass scan (`:75626-75640`).
+    let mut flag9 = false;
     for num21 in min_i..max_i {
         for num22 in min_j..max_j {
             if (i != num21 || j != num22)
@@ -465,7 +522,20 @@ pub(super) fn overworld_jungle_growth(
                     .is_some_and(|t| t.active() && t.kind == 59)
             {
                 spread_grass_colored(world, num21, num22, 59, 60, color, rng);
+                // `:75633-75637`: the caller-side `SquareTileFrame` after the
+                // nested `SpreadGrass` took the jungle grass.
+                if world.tile(num21, num22).is_some_and(|t| t.kind == 60) {
+                    super::decorations::square_tile_frame_runtime(world, num21, num22, true, rng);
+                    flag9 = true;
+                }
             }
+        }
+    }
+    // `:75641-75644`: `if ((Main.netMode == 2) & flag9)
+    // NetMessage.SendTileSquare(-1, i, j, 3)` — centred 3×3, host only.
+    if flag9 {
+        if let Some(sink) = sink.as_deref_mut() {
+            sink.tile_square(world, rng, i - 1, j - 1, 3, 3);
         }
     }
 }
@@ -479,8 +549,24 @@ pub(super) fn overworld_jungle_growth(
 /// `flag2` = below the rock layer (the port has no remix worldgen flag —
 /// the REMIX seed flag stands in, the trees.rs precedent). Shared by the
 /// overworld case-60/226 rolls and the underground slice's `PlaceTile`
-/// (`:74366`); the caller's paint copy is gated on the placed type.
+/// (`:75198`); the caller's paint copy is gated on the placed type.
 pub(super) fn place_jungle_plant_tile(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
+    // `WorldGen.PlaceTile`'s pre-dispatch `Clear(Tile | TilePaint | Slope)`
+    // (`WorldGen.cs:60070-60073`): an inactive target is cleared BEFORE the
+    // num-61 soil gate (`:60181`), so a refused placement still wipes the
+    // stale kind/frames/paint/Glow/Echo/slope/half-brick (wall, liquid and
+    // wiring survive).
+    if world.tile(i, j).is_some_and(|t| !t.active()) {
+        if let Some(t) = world.tile_mut(i, j) {
+            t.kind = 0;
+            t.frame_x = 0;
+            t.frame_y = 0;
+            t.set_paint(0);
+            t.set_slope(0);
+            t.flags &= !(FLAG_HALF_BRICK | FLAG_FULLBRIGHT);
+        }
+        world.set_invisible_block(i, j, false);
+    }
     let Some(below) = world.tile(i, j + 1) else {
         return;
     };
@@ -502,6 +588,10 @@ pub(super) fn place_jungle_plant_tile(world: &mut World, i: i32, j: i32, rng: &m
     // surface and not on 226 (the `&&` order: roll, surface, !flag).
     if rng.next_max(16) == 0 && (j as f64) > world.world_surface && !flag {
         write_plant(world, i, j, 69, 0);
+        // `:60193`: the `SquareTileFrame(i, j)` right after the type-69 write
+        // (69 is not frame-important — the caller's PlaceTile tail at
+        // `:60858` frames the active cell a second time).
+        super::decorations::square_tile_frame_runtime(world, i, j, true, rng);
         return;
     }
     // `:60195-60206`: the `&` conjunctions — BOTH draws happen regardless of
@@ -528,7 +618,7 @@ pub(super) fn place_jungle_plant_tile(world: &mut World, i: i32, j: i32, rng: &m
     write_plant(world, i, j, 61, fx);
 }
 
-/// The overworld jungle-plant arm (`WorldGen.cs:74815-74828`, `case 226`):
+/// The overworld jungle-plant arm (`WorldGen.cs:75647-75660`, `case 226`):
 /// the `Next(7)` plant-61 roll behind the free-above gate AND the
 /// `TooManyJunglePlantsNearby` density veto (the C# `&&` order: the roll
 /// draws before the scan). No spread scan — the 226 tile is not a grass.
@@ -539,11 +629,11 @@ pub(super) fn overworld_jungle_plant_growth(
     min_j: i32,
     rng: &mut UnifiedRandom,
 ) {
-    // `:74271`: the entry guard binds the overworld switch too.
+    // `:75103`: the entry guard binds the overworld switch too.
     if !in_world_10(world, i, j) {
         return;
     }
-    // The C# arm (`:74815-74828`) has no `nactive()` test of its own: the
+    // The C# arm (`:75647-75660`) has no `nactive()` test of its own: the
     // `liquid > 32` call site (`:72987-73002`) gates only `active()`, and the
     // `nactive()` restriction lives in the dispatcher's grass pass
     // (`growth.rs:1288`). An actuated kind-226 tile under deep liquid still
@@ -553,7 +643,12 @@ pub(super) fn overworld_jungle_plant_growth(
         && !super::jungle::too_many_jungle_plants_nearby(world, i, min_j, 2)
     {
         place_jungle_plant_tile(world, i, min_j, rng);
-        // `:74819-74821`: the paint copy on the cell taking.
+        // `WorldGen.PlaceTile`'s tail (`:60852-60858`): an active cell runs
+        // `SquareTileFrame(i, minJ)` before the caller's paint copy.
+        if world.tile(i, min_j).is_some_and(|t| t.active()) {
+            super::decorations::square_tile_frame_runtime(world, i, min_j, true, rng);
+        }
+        // `:75651-75654`: the paint copy on the cell taking.
         if world.tile(i, min_j).is_some_and(|t| t.active()) {
             copy_paint_from(world, i, min_j, i, j);
         }
@@ -569,10 +664,10 @@ pub(super) fn copy_paint_from(world: &mut World, dx: i32, dy: i32, sx: i32, sy: 
     super::copy_paint_and_coating(world, di, si);
 }
 
-/// The overworld ash arm (`WorldGen.cs:74829-74865`, `case 633`): the
+/// The overworld ash arm (`WorldGen.cs:75661-75697`, `case 633`): the
 /// `Next(10)` plant-637 roll (the free-above gate first — no draw when the
 /// cell is occupied), then the 3×3 ash-grass spread over the ash 57
-/// neighbours. The paint copy is gated on the placed type (`:74834`).
+/// neighbours. The paint copy is gated on the placed type (`:75666`).
 pub(super) fn overworld_ash_growth(
     world: &mut World,
     i: i32,
@@ -582,8 +677,9 @@ pub(super) fn overworld_ash_growth(
     min_j: i32,
     max_j: i32,
     rng: &mut UnifiedRandom,
+    mut sink: Option<&mut dyn super::GrowthSink>,
 ) {
-    // `:74271`: the entry guard binds the overworld switch too.
+    // `:75103`: the entry guard binds the overworld switch too.
     if !in_world_10(world, i, j) {
         return;
     }
@@ -591,12 +687,13 @@ pub(super) fn overworld_ash_growth(
     if world.tile(i, j).is_some_and(|t| t.inactive()) {
         return;
     }
-    // `:74844`: the ash→ash-grass conversions inherit the source colours.
+    // `:75675`: the ash→ash-grass conversions inherit the source colours.
     let color = block_color_at(world, i, j);
     if !world.tile(i, min_j).is_some_and(|t| t.active()) && rng.next_max(10) == 0 {
         place_flower_above(world, i, j, min_j, 637, rng);
     }
-    // The 3×3 ash→ash-grass scan (`:74845-74859`).
+    // The 3×3 ash→ash-grass scan (`:75676-75691`).
+    let mut flag6 = false;
     for num11 in min_i..max_i {
         for num12 in min_j..max_j {
             if (i != num11 || j != num12)
@@ -605,7 +702,20 @@ pub(super) fn overworld_ash_growth(
                     .is_some_and(|t| t.active() && t.kind == 57)
             {
                 spread_grass_colored(world, num11, num12, 57, 633, color, rng);
+                // `:75684-75688`: the caller-side `SquareTileFrame` after the
+                // nested `SpreadGrass` took the ash grass.
+                if world.tile(num11, num12).is_some_and(|t| t.kind == 633) {
+                    super::decorations::square_tile_frame_runtime(world, num11, num12, true, rng);
+                    flag6 = true;
+                }
             }
+        }
+    }
+    // `:75692-75695`: `if ((Main.netMode == 2) & flag6)
+    // NetMessage.SendTileSquare(-1, i, j, 3)` — centred 3×3, host only.
+    if flag6 {
+        if let Some(sink) = sink.as_deref_mut() {
+            sink.tile_square(world, rng, i - 1, j - 1, 3, 3);
         }
     }
 }

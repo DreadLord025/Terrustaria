@@ -2826,7 +2826,7 @@ mod tests {
     }
 
     /// g33 port: turtle frame 29 resets without a roll; frame 15 rolls
-    /// Next(3)==0 → 30 else ++ (Main.cs:15218-15227).
+    /// Next(3)==0 → 30 else ++ (Main.cs:15491-15500).
     #[test]
     fn turtle_29_resets_and_15_can_jump_to_30() {
         let mut t = CageTable::default();
@@ -2846,7 +2846,7 @@ mod tests {
     }
 
     /// g33 port: the seahorse swim band uses limit 6; frame 24 → 0
-    /// (Main.cs:15239-15266).
+    /// (Main.cs:15507-15546).
     #[test]
     fn seahorse_swim_band_limit_6_and_24_reset() {
         let mut t = CageTable::default();
@@ -2865,7 +2865,7 @@ mod tests {
     }
 
     /// g33 port: the pufferfish swim band wraps > 40 → 0 and the 1/75
-    /// inflate roll reads the POST-step frame (Main.cs:15277-15327).
+    /// inflate roll reads the POST-step frame (Main.cs:15548-15747).
     #[test]
     fn pufferfish_swim_wraps_40_to_0_and_inflate_reads_post_step() {
         let mut t = CageTable::default();
@@ -2904,7 +2904,7 @@ mod tests {
     }
 
     /// f14 port (w4_f14_the_owl_frame_is_the_counter_function): the owl
-    /// frame is a pure counter function (Main.cs:16617-16666) — the
+    /// frame is a pure counter function (Main.cs:16890-16939) — the
     /// `% 40 != 0` bump arm short-circuits the Next(80) roll.
     #[test]
     fn the_owl_frame_is_the_counter_function() {
@@ -2927,9 +2927,9 @@ mod tests {
     }
 
     /// g33 port: the owl counter cycle maps the four phases
-    /// (Main.cs:16627-16665): num = counter%40/10, num2 = counter/40;
-    /// phase 0: 0,1,2,1; phase 1: 0,7,6,7; phase 2: 0,8,9,8;
-    /// phase 3: 0,12,13,12 (num==3 folds to 1 in phases 0/1 only).
+    /// (Main.cs:16900-16937): num = counter%40/10, num2 = counter/40;
+    /// phase 0: 0,1,2,1; phase 1: 0,7,6,7; phase 2: 0,8,9,10;
+    /// phase 3: 0,12,13,14 (num==3 folds to 1 in phases 0/1 only).
     #[test]
     fn owl_counter_cycle_maps_the_four_phases() {
         let mut frames = [0i32; N];
@@ -2957,8 +2957,8 @@ mod tests {
     }
 
     /// g33 port: the snail hide band swaps 19↔20 and can exit to 2
-    /// (Main.cs:15521-15547); the crawl band's double frame-1 roll reaches
-    /// 19 then 20 (:15490-15497 — the second clause draws only when the
+    /// (Main.cs:15796-15820); the crawl band's double frame-1 roll reaches
+    /// 19 then 20 (:15763-15770 — the second clause draws only when the
     /// first missed).
     #[test]
     fn snail_hide_band_swaps_19_20_and_can_exit_to_2() {
@@ -2983,7 +2983,7 @@ mod tests {
     }
 
     /// g33 port: the frog 18-23 band's `> 17` wrap sits OUTSIDE the 5-tick
-    /// gate (Main.cs:15711-15721) — frame 18 re-rolls EVERY tick.
+    /// gate (Main.cs:15974-15994) — frame 18 re-rolls EVERY tick.
     #[test]
     fn frog_18_23_band_rerolls_the_wrap_every_tick() {
         let mut t = CageTable::default();
@@ -3000,7 +3000,7 @@ mod tests {
     }
 
     /// g33 port: the mouse 0/1 walk wraps to 0 THEN rolls the 1/15 hop to 4
-    /// (Main.cs:15726-15741); the 2/3 band's chained 1/15s reach 8 then 12.
+    /// (Main.cs:15999-16014); the 2/3 band's chained 1/15s reach 8 then 12.
     #[test]
     fn mouse_idle_band_can_hop_to_4_after_the_wrap() {
         let mut t = CageTable::default();
@@ -3028,7 +3028,7 @@ mod tests {
     }
 
     /// g33 port: the worm's step-to-9 coin (Next(2)==0 → 0) and the > 18
-    /// wrap (9 or 0, never 19) (Main.cs:15842-15856).
+    /// wrap (9 or 0, never 19) (Main.cs:16115-16130).
     #[test]
     fn worm_frame9_coin_and_18_wrap() {
         let mut t = CageTable::default();
@@ -3052,7 +3052,7 @@ mod tests {
     }
 
     /// g33 port: the grasshopper hop bands mirror the mouse shape
-    /// (Main.cs:15888-15947): 0/1 → 1/15 hop to 2; 6/7 → 1/15 hop to 8.
+    /// (Main.cs:16159-16220): 0/1 → 1/15 hop to 2; 6/7 → 1/15 hop to 8.
     #[test]
     fn grasshopper_hop_bands_mirror_the_mouse_shape() {
         let mut t = CageTable::default();
@@ -3076,7 +3076,7 @@ mod tests {
     }
 
     /// g33 port: the maggot idle-0 picks 13 or 1; 12 resets; > 23 lands 6
-    /// (Main.cs:15963-15983).
+    /// (Main.cs:16222-16257).
     #[test]
     fn maggot_idle_0_picks_13_or_1_and_12_resets() {
         let mut t = CageTable::default();
@@ -3100,7 +3100,7 @@ mod tests {
     }
 
     /// g33 port: the ladybug base Next(10,12) draws UNCONDITIONALLY
-    /// (Main.cs:15990) — even for the 8-16 band whose limit is overwritten
+    /// (Main.cs:16263) — even for the 8-16 band whose limit is overwritten
     /// to 5; frame 18 draws base + (160,241). One draw per slot: the C# loop
     /// runs `num40` over every `Main.cageFrames` slot.
     #[test]
@@ -3130,7 +3130,7 @@ mod tests {
     }
 
     /// g33 port: the rat >11 band maps counter%90; the groom band steps
-    /// only on counter%10==0 (Main.cs:16105-16155).
+    /// only on counter%10==0 (Main.cs:16323-16428).
     #[test]
     fn rat_sleep_band_ladder_and_groom_mod10() {
         let mut t = CageTable::default();
@@ -3155,7 +3155,7 @@ mod tests {
     }
 
     /// g33 port: the water strider's 15/18 reset and > 21 wrap to 8
-    /// (Main.cs:16186-16195).
+    /// (Main.cs:16459-16468).
     #[test]
     fn water_strider_15_18_reset_and_21_wrap() {
         let mut t = CageTable::default();
@@ -3171,18 +3171,34 @@ mod tests {
     }
 
     /// g33 port: the fish-bowl mode-0 frame-10 bubble rolls Next(12), NOT
-    /// Next(20), and never writes the mode (Main.cs:16330-16339); the
-    /// 12/13 surface band wraps > 13 with the 1/20 → 14 roll.
+    /// Next(20), and leaves the mode untouched on the 11 jump (unlike modes
+    /// 1-3, which clear it) — the default arm still draws Next(3600) first
+    /// and writes mode from Next(5) when it hits 0 (Main.cs:16591-16617);
+    /// the 12/13 surface band wraps > 13 with the 1/20 → 14 roll.
     #[test]
     fn fish_bowl_mode0_frame10_bubble_uses_next12_not_next20() {
         let mut t = CageTable::default();
         let mut mode = [0u8; N];
-        t.frame[0] = 10;
-        t.counter[0] = 9; // ++ → 10, passes the < 10 gate
+        for i in 0..N {
+            t.frame[i] = 10;
+            t.counter[i] = 9; // ++ → 10, passes the < 10 gate
+        }
         let mut r = UnifiedRandom::new(1);
         step_fish_bowl(&mut t, &mut mode, &mut r);
-        assert!(matches!(t.frame[0], 1 | 11));
-        assert_eq!(mode[0], 0, "the default arm never writes the mode");
+        assert!(t.frame.iter().all(|&f| f == 1 || f == 11), "Next(12) picks 1 or 11");
+        // The mirror of the mode-0 frame-10 tick: per slot Next(3600), the
+        // Next(5) mode write only on a hit, then the frame-10 Next(12) roll.
+        let mut mirror = UnifiedRandom::new(1);
+        let mut want_mode = [0u8; N];
+        for m in &mut want_mode {
+            if mirror.next_max(3600) == 0 {
+                *m = mirror.next_max(5) as u8;
+            }
+            mirror.next_max(12);
+        }
+        assert_eq!(mode, want_mode, "mode is written only on the 1/3600 hit");
+        assert_eq!(r.next(), mirror.next(), "Next(3600) + Next(12) per slot");
+        mode[0] = 0;
         let mut saw = std::collections::BTreeSet::new();
         for _ in 0..400 {
             t.frame[0] = 13;
@@ -3195,7 +3211,7 @@ mod tests {
 
     /// g33 port (the stream-shape half g34's lava_fish_bowl_wraps_at_26
     /// does not cover): the gate draws Next(3) EVERY tick for EVERY slot
-    /// (`Main.cs:16387-16396`, `num52` walks all `Main.cageFrames`) and
+    /// (`Main.cs:16658-16670`, `num52` walks all `Main.cageFrames`) and
     /// frame 26 wraps to 0 on a forced pass.
     #[test]
     fn lava_fish_bowl_gate_draws_every_tick() {
@@ -3215,7 +3231,7 @@ mod tests {
     }
 
     /// g33 port: the butterfly base Next(3,16) draws UNCONDITIONALLY
-    /// (Main.cs:16411) — a mode-1 tick below the gate consumes
+    /// (Main.cs:16684) — a mode-1 tick below the gate consumes
     /// gate(3600) + base(3,16) only, for EVERY slot (`num54` walks all
     /// `Main.cageFrames` in each of the nine rows; here row 0).
     #[test]
@@ -3243,7 +3259,7 @@ mod tests {
 
     /// g33 port, RE-DERIVED (the g33 assertion pinned `15` from frame 6 —
     /// unreachable: the +8 hop rolls on the POST-increment frame, so 6→7
-    /// never hops; the jump reads 7→0→8 and 3→4→12, Main.cs:16495-16522):
+    /// never hops; the jump reads 7→0→8 and 3→4→12, Main.cs:16768-16797):
     /// frame 3's pass reaches 4 then 12 on the 1/10; the reverse machine
     /// (mode >= 10) decrements and wraps < 0 → 7.
     #[test]
@@ -3273,7 +3289,7 @@ mod tests {
     }
 
     /// g33 port: the dragonfly counter/4%4 triangle (3 folds to 1) and the
-    /// below-300 no-draw gate (Main.cs:16710-16723).
+    /// below-300 no-draw gate (Main.cs:16941-17002).
     #[test]
     fn dragonfly_flap_ladder_and_early_exit() {
         let mut frame = [0i32; N];
@@ -3295,7 +3311,7 @@ mod tests {
     }
 
     /// g33 port: the jellyfish mode arms are SEPARATE ifs
-    /// (Main.cs:16557-16593) — the mode-1 arm's >= 7 promotion re-gates the
+    /// (Main.cs:16830-16868) — the mode-1 arm's >= 7 promotion re-gates the
     /// mode-2 arm in-tick, but the just-reset counter blocks it (frame 7
     /// holds); mode 3's >= 10 exit resets frame 3 + mode 0.
     #[test]
@@ -3363,11 +3379,14 @@ mod tests {
     fn the_warmup_replays_on_a_clone_not_the_live_stream() {
         let mut live = UnifiedRandom::new(123);
         let peek = live.peek();
+        let mut clone = live.clone();
         let mut a = CritterCageAnimator::new();
-        a.warm_up(&mut UnifiedRandom::new(123));
-        let mut b = CritterCageAnimator::new();
-        b.warm_up(&mut UnifiedRandom::new(123));
+        a.warm_up(&mut clone);
+        assert_ne!(clone.peek(), peek, "the warm-up consumed the clone");
         assert_eq!(live.peek(), peek, "the live stream is untouched");
+        let mut b = CritterCageAnimator::new();
+        b.warm_up(&mut live.clone());
+        assert_eq!(live.peek(), peek, "the live stream stays untouched");
         assert_eq!(a.anim_key(), b.anim_key(), "the warm-up is seeded");
         assert_ne!(
             a.anim_key(),

@@ -21,13 +21,15 @@
 //!
 //! Deviations: the enable particle burst (`SpawnParticles`, `:240-257`;
 //! `Spawn_RainbowRodHit` `:259-308`, `Spawn_BestReforge` `:310-344`,
-//! `DrawSeedSystems` `:441-447`; c2585) is not drawn: it needs the state's
-//! persistent `SeedParticleSystem`/`SeedDust` on `SecretSeedsState`
-//! (`app/flow.rs`), the unported `ParticleRenderer`/`PrettySparkleParticle`
-//! renderer path and a front-end `Main.rand` stream; the gamepad snap points
-//! are out of scope (§J.3); the `MouseOverSeed` held-button re-click
-//! (`:174-177`) is not ported (the port's click fires on the press edge
-//! only).
+//! `DrawSeedSystems` `:441-447`; c2585) is not drawn and its `Main.rand`
+//! draws are not consumed (recorded in `docs/ANALYSIS.md`): it needs the
+//! state's persistent `SeedParticleSystem`/`SeedDust` on `SecretSeedsState`
+//! (`app/flow.rs`) and the unported `ParticleRenderer`/`PrettySparkleParticle`
+//! renderer path; the gamepad snap points are out of scope (§J.3). The
+//! `MouseOverSeed` held-button re-click (`:174-177`) IS ported: the hover
+//! change onto a row with the left button held re-fires `ClickSecretSeed`
+//! (`App::front_hover_tick` → `secret_seeds_hover_reclick` →
+//! `secret_seeds_row_click`, `app/flow.rs`).
 
 use glam::Vec2;
 use tr_render::SpriteRenderer;
@@ -83,16 +85,23 @@ fn push_row(rows: &mut Vec<SeedRow>, text: &str, enabled: bool) {
 }
 
 /// `CustomSort` (`:205-217`): the C# compares with the culture-sensitive
-/// `String.CompareTo` (primary weight is the base letters, case only breaks
-/// ties); the port compares a case-folded key and falls back to the ordinal,
-/// so `Pumpkin Season` sorts after `arachnophobia` (a p/a primary compare),
-/// not before it as raw bytes would.
+/// `String.CompareTo`; the port compares a case-folded key and falls back to
+/// the ordinal, so `Pumpkin Season` sorts after `arachnophobia` (a p/a
+/// primary compare), not before it as raw bytes would.
+/// The unlock text is the regex-filtered `[a-zA-Z0-9 ]` (`WorldGen.cs:522`),
+/// and for that ASCII set en-US `CompareTo` orders by the case-folded
+/// primary (`space < digits < letters`, the folded byte order) and breaks a
+/// case-only tie lowercase-first (`"arachnophobia" < "ARACHNOPHOBIA"`); the
+/// old raw-ordinal tie-break put the uppercase spelling first. Other active
+/// cultures' collation rules are not modelled (no ICU dependency) — recorded
+/// in `docs/ANALYSIS.md`.
 fn sort_rows(rows: &mut [SeedRow]) {
     rows.sort_by(|a, b| {
-        a.unlock_text
-            .to_ascii_lowercase()
-            .cmp(&b.unlock_text.to_ascii_lowercase())
-            .then_with(|| a.unlock_text.cmp(&b.unlock_text))
+        let fold = |s: &str| s.bytes().map(|b| b.to_ascii_lowercase());
+        let upper = |s: &str| s.bytes().map(|b| u8::from(b.is_ascii_uppercase()));
+        fold(&a.unlock_text)
+            .cmp(fold(&b.unlock_text))
+            .then_with(|| upper(&a.unlock_text).cmp(upper(&b.unlock_text)))
     });
 }
 
@@ -291,6 +300,10 @@ pub fn toggle_row(draft: &mut NewWorldDraft, row: &SeedRow) {
         // (`:229`, `world_creation.rs:304-308`) misses punctuation/non-ASCII
         // input (`'pumpkinseason!'`), so also remove every entered text that
         // resolves to the same seed id.
+        // DEVIATION (deliberate, `docs/ANALYSIS.md`): the C# removes only
+        // the exact filtered `TextThatWasUsedToUnlock` and leaves the raw
+        // punctuation spelling in `_secretSeedTextsEntered`; the port removes
+        // it too because the entered-text list is its `Enabled` state.
         draft.remove_seed_from_seed_menu(&row.unlock_text);
         draft
             .secret_texts
@@ -669,6 +682,16 @@ mod tests {
         draft.enable_secret_seed_options(false);
         let rows = interface_rows(&draft);
         assert!(rows.iter().all(|r| !r.enabled));
+        // `CustomSort` (`:217`): en-US `String.CompareTo` breaks a case-only
+        // tie lowercase-first (the fold is equal, the old raw-ordinal
+        // fallback put the uppercase spelling first).
+        let mut tied = vec![
+            SeedRow { id: "noSpiderCaves", unlock_text: "ARACHNOPHOBIA".into(), enabled: false },
+            SeedRow { id: "noSpiderCaves", unlock_text: "arachnophobia".into(), enabled: false },
+        ];
+        sort_rows(&mut tied);
+        assert_eq!(tied[0].unlock_text, "arachnophobia");
+        assert_eq!(tied[1].unlock_text, "ARACHNOPHOBIA");
     }
 
     /// The tracker widens the row set (`SecretSeedsTracker.cs:21-40`): a seed
@@ -811,6 +834,11 @@ mod tests {
     /// resolves the seed id like `SecretSeed.Disable(optionValue)`
     /// (`UIWorldCreationAdvancedSecretSeedsList.cs:228`), so punctuation
     /// input (`'pumpkinseason!'`) disables too.
+    /// DEVIATION test (not 1:1 C# parity, `docs/ANALYSIS.md`): C#'s
+    /// `RemoveSeedFromSeedMenu` is an exact `List.Remove` of the filtered
+    /// text and leaves the raw `'pumpkinseason!'` in `_secretSeedTextsEntered`;
+    /// the port drops every text resolving to the seed id (the entered list
+    /// is its `Enabled` state), so the disable sticks.
     #[test]
     fn disabling_a_row_with_filtered_punctuation_works() {
         let mut draft = NewWorldDraft::new(0, 0);

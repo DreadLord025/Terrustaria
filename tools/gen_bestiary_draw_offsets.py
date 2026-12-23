@@ -217,14 +217,15 @@ def main():
 
 
 def no_gravity_table():
-    """The `NPC.noGravity` set from `NPC.SetDefaults` (Terraria 1.4.5.8).
+    """The `NPC.noGravity` set from `NPC.SetDefaults` (Terraria 1.4.6.2).
 
     `UnlockableNPCEntryIcon.UpdatePosition` (`UnlockableNPCEntryIcon.cs:112-123`)
     centres the icon when `_npcCache.noGravity` is set, else bottom-anchors it.
     The cache runs `SetDefaults` ONLY (no AI), so the floater set is exactly the
-    types whose `SetDefaults` arm sets `this.noGravity = true`. Parsed from the
+    types whose `SetDefaults` arm sets `noGravity = true` (bare or `this.`-qualified).
+    Parsed from the
     `SetDefaults` method body of `decompiled/Terraria/NPC.cs` (brace-matched),
-    walking every `if/else-if (this.type ...)` arm — including the compound
+    walking every `if/else-if (type ...)` arm — including the compound
     `type == A || type == B` arms and the `type >= A && type <= B` range arms.
     There are NO aiStyle blocks inside SetDefaults (the runtime AI()'s aiStyle
     blocks set noGravity only at runtime, which the icon cache never runs), so
@@ -245,7 +246,7 @@ def no_gravity_table():
         k += 1
     body = npc_src[j + 1 : k]
     ng = set()
-    for mm in re.finditer(r"(?:else )?if \(([^)]*this\.type[^)]*)\)\s*\{", body):
+    for mm in re.finditer(r"(?:else )?if \(([^)]*(?<![\w.])(?:this\.)?type(?![\w])[^)]*)\)\s*\{", body):
         cond = mm.group(1)
         jj = body.index("{", mm.start())
         dd = 0
@@ -259,7 +260,7 @@ def no_gravity_table():
                     break
             kk += 1
         blk = body[jj + 1 : kk]
-        if "this.noGravity = true" not in blk:
+        if not re.search(r"(?<![\w.])(?:this\.)?noGravity\s*=\s*true\b", blk):
             continue
         ids = set(int(x) for x in re.findall(r"==\s*(\d+)", cond))
         for a in re.findall(r">=\s*(\d+)", cond):

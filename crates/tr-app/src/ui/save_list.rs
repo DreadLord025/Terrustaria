@@ -33,17 +33,17 @@ pub struct PlayerEntry {
     /// stand-in for `Main.LocalFavoriteData` (`IO/FileData.cs:35`), written by
     /// the star click like `FavoritesFile.SaveFavorite` (`IO/FavoritesFile.cs:27-36`).
     pub is_favorite: bool,
-    /// `loadStatus == Ok` (`StatusID.cs:16`, `WorldFileData.cs:75`); a
+    /// `loadStatus == Ok` (`ID/StatusID.cs:7`, `WorldFileData.cs:87`); a
     /// sidecar-less session entry is playable.
     pub playable: bool,
-    /// `Player.loadStatus` (`StatusID.cs:25-31`, `Player.cs:55088-55094`):
+    /// `Player.loadStatus` (`ID/StatusID.cs:7-11`, `Player.cs:55812-55834`):
     /// 0 = Ok, 1 = LaterVersion, 2 = UnknownError (an unreadable file its
-    /// `.bak` could not rescue, `:55830-55845`). A non-zero status draws the
+    /// `.bak` could not rescue, `:55830-55846`). A non-zero status draws the
     /// gray card with the `"(Status) "` name prefix
-    /// (`UICharacterListItem.cs:324-330`, D3-4).
+    /// (`UICharacterListItem.cs:326-332`, D3-4).
     pub load_status: i32,
     /// False for the implicit session entry and the fakes (nothing on disk to
-    /// erase, `Main.ErasePlayer` `Main.cs:4772-4791` needs a file).
+    /// erase, `Main.ErasePlayer` `Main.cs:5032-5054` needs a file).
     pub deletable: bool,
     /// The `.plr` file a disk-backed card erases; `None` for the session
     /// stand-in and the fakes.
@@ -186,10 +186,10 @@ impl Appearance {
 /// WorldGeneratorVersion).
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct WorldEntry {
-    /// `WorldFileData.Name` (`WorldFile.cs:207` reads it after the metadata
+    /// `WorldFileData.Name` (`WorldFile.cs:216` reads it after the metadata
     /// block; the port's `tr_core::save` header keeps it after the seed).
     pub name: String,
-    /// `WorldFileData.GameMode` (`WorldFileData.cs:53`) — the v19 `.trwld`
+    /// `WorldFileData.GameMode` (`WorldFileData.cs:44`) — the v19 `.trwld`
     /// header carries it (`save.rs`'s writer after the size block); a pre-v19
     /// file reads 0 (Classic), which was the old hard-code.
     pub difficulty: u8,
@@ -207,11 +207,11 @@ pub struct WorldEntry {
     /// `WorldFileData.WorldSizeY` (`WorldFileData.cs:26`) — the exact header
     /// height (`save.rs:956`); `1` for an invalid entry (`WorldFileData.cs:360`).
     pub height: i32,
-    /// `FileData.IsFavorite` (`FileData.cs:23`); the port reads a
+    /// `FileData.IsFavorite` (`IO/FileData.cs:23`); the port reads a
     /// `<world>.trfav` marker (the stand-in for `Main.LocalFavoriteData`,
-    /// `FileData.cs:22-24` — documented deviation).
+    /// `IO/FileData.cs:35` — documented deviation).
     pub is_favorite: bool,
-    /// The header parsed (`IsValid => LoadStatus == Ok`, `WorldFileData.cs:75`).
+    /// The header parsed (`IsValid => LoadStatus == Ok`, `WorldFileData.cs:87`).
     pub valid: bool,
     /// `WorldFileData.LoadStatus` (`WorldFileData.cs:34`): 0 = `StatusID.Ok`,
     /// 1 = `StatusID.LaterVersion` (a header version past the writer's,
@@ -221,7 +221,7 @@ pub struct WorldEntry {
     /// cross-file half).
     pub load_status: i32,
     /// `WorldMap.TryGetMapPath` for the ACTIVE player (`UIWorldSelect.cs:
-    /// 182-186`): the map sidecar exists in the player's folder (K5-7), or the
+    /// 184-188`): the map sidecar exists in the player's folder (K5-7), or the
     /// legacy shared `<world>.map` when no player is selected.
     pub has_been_played: bool,
     /// v22 header: the classic seed bitmask (`World.seeds`, the C#
@@ -230,17 +230,19 @@ pub struct WorldEntry {
     /// `WorldFileData.SeedText` (`WorldFileData.cs:83`, `_seedText`). The
     /// `.trwld` fixed prefix stores only the u64 generation seed
     /// (`save.rs:941`); the literal text seed rides the post-tile v23 tail
-    /// (`save.rs:1570-1579`), past the listing's header slice. This is the
+    /// (`save.rs:1793-1802`), past the listing's header slice. This is the
     /// decimal seed `save::parse` installs before that tail can override it
     /// (`save.rs:1808-1810`), and `""` for an invalid entry
-    /// (`FromInvalidWorld`'s `SetSeedToEmpty`, `WorldFileData.cs:357`).
+    /// (`FromInvalidWorld`'s `SetSeedToEmpty`, `WorldFileData.cs:357`). The
+    /// decimal stand-in is a documented deviation (`docs/ANALYSIS.md`,
+    /// "World metadata stand-ins").
     pub seed_text: String,
     /// v22 header: `WorldFileData.IsHardMode` (`AWorldListItem.cs:190`).
     pub hard_mode: bool,
     /// v22 header: `WorldFileData.HasCorruption` is `!crimson` (`:194-197`);
     /// the port stores the world evil directly.
     pub crimson: bool,
-    /// v22 header: `WorldFileData.DefeatedMoonlord` (`UIWorldListItem.cs:71`).
+    /// v22 header: `WorldFileData.DefeatedMoonlord` (`UIWorldListItem.cs:72`).
     pub defeated_moon_lord: bool,
     /// `WorldFileData.WorldGeneratorVersion` (`WorldFileData.cs:28`). The
     /// stored value lives in the post-tile v18 identity block
@@ -252,19 +254,19 @@ pub struct WorldEntry {
     /// Documented deviation (a11-wsel-01-1/03-4).
     pub generator_version: u64,
     /// `WorldFileData.HasValidSeed` (`WorldFileData.cs:103`) =
-    /// `WorldGeneratorVersion != 0L` (`UIWorldListItem.cs:126`) — the seed
+    /// `WorldGeneratorVersion != 0L` (`Main.cs:6374`) — the seed
     /// button condition, derived from [`WorldEntry::generator_version`].
     pub has_seed: bool,
     /// `WorldFileData.CreationTime` as `DateTime.ToBinary` ticks — the v23
-    /// fixed-prefix copy (`WorldFile.cs:1250`); `0` for a pre-v23 file, whose
+    /// fixed-prefix copy (`WorldFile.cs:1267`); `0` for a pre-v23 file, whose
     /// card falls back to the filesystem creation stamp (`:305-310`, the
     /// `created_text` helper). The "Created:" panel renders this value, not
     /// the file's metadata (row 1 of `reviews/deep_ui_world.md`).
     pub creation_time: i64,
     /// `WorldFileData.LastPlayed` as `DateTime.ToBinary` ticks — the v23
-    /// header copy (`WorldFile.cs:1251`/`:313`); `0` for a pre-v23 file,
+    /// header copy (`WorldFile.cs:1268`/`:317`); `0` for a pre-v23 file,
     /// where `world_entry` substitutes `File.GetLastWriteTimeUtc`
-    /// (`:315-317`, `clock::file_mtime_binary`) so the recency sort still
+    /// (`:319-321`, `clock::file_mtime_binary`) so the recency sort still
     /// matches the C# fallback.
     pub last_played: i64,
     /// `UIWorldSelect.NewlyGeneratedWorld` (`UIWorldSelect.cs:168-175`) — the
@@ -280,11 +282,11 @@ pub struct WorldEntry {
 /// before the plausibility guard; names are short, so a small slice suffices.
 /// The magic itself is `tr_core::binio::TRWLD_MAGIC` (`save.rs:16`'s constant).
 const HEADER_READ_CAP: u64 = 8192;
-/// `Main.maxLoadPlayer`/`maxLoadWorld` (`Main.cs:67065-67066`), the
-/// `Directory.GetFiles` cap (`Main.cs:3969`, `:4006`).
+/// `Main.maxLoadPlayer`/`maxLoadWorld` (`Main.cs:1979-1981`), the
+/// `Directory.GetFiles` cap (`Main.cs:4180`, `:4222`).
 const MAX_LOAD: usize = 1000;
 
-/// The world-size id (`WorldFileData.SetWorldSize`, `WorldFileData.cs:329-348`):
+/// `WorldFileData.SetWorldSize` (`WorldFileData.cs:332-351`):
 /// `WorldSizeId` 0 Small / 1 Medium / 2 Large, and 3 for
 /// `UI.WorldSizeUnknown` when the width is not one of the exact vanilla
 /// 4200/6400/8400 columns. K5-14: the port used to bucket neighbours into the
@@ -292,20 +294,33 @@ const MAX_LOAD: usize = 1000;
 /// exact sizes and reports everything else Unknown.
 pub fn size_bucket(width: i32) -> u8 {
     match width {
-        4200 => 0, // `WorldFileData.cs:332-334` Small
-        6400 => 1, // `:335-337` Medium
-        8400 => 2, // `:338-340` Large
-        _ => 3,    // `:341-343` `UI.WorldSizeUnknown`
+        4200 => 0, // `WorldFileData.cs:338-339` Small
+        6400 => 1, // `:341-342` Medium
+        8400 => 2, // `:344-345` Large
+        _ => 3,    // `:347-348` `UI.WorldSizeUnknown`
     }
 }
 
-/// `Main.LoadWorlds` (`Main.cs:3959-3981`) over `*.trwld`: one `WorldEntry` per
+/// `String.CompareTo` (`Main.cs:4211`/`:4249`, `UICharacterSelect.cs:188`,
+/// `UIWorldSelect.cs:223`) is culture-sensitive (CurrentCulture): a
+/// case-insensitive primary comparison, with the lowercase name first on a
+/// case tie (`"apple" < "Banana"`, `"a" < "A"`), unlike ordinal `str::cmp`
+/// (`'B' < 'a'`). This folds case for the primary key and reverses the raw
+/// tie-break; non-ASCII collation (accents, ICU tailoring) stays unmodelled —
+/// recorded in `docs/ANALYSIS.md` ("World metadata stand-ins").
+pub(crate) fn compare_names(a: &str, b: &str) -> std::cmp::Ordering {
+    a.to_lowercase()
+        .cmp(&b.to_lowercase())
+        .then_with(|| b.cmp(a))
+}
+
+/// `Main.LoadWorlds` (`Main.cs:4172-4195`) over `*.trwld`: one `WorldEntry` per
 /// file whose 8-byte magic + header (name/width) parse (`tr_core::save`
 /// layout); unparsable files stay listed with `valid = false` and the file
-/// stem for a name (`WorldFileData.FromInvalidWorld`, `WorldFileData.cs:360`).
+/// stem for a name (`WorldFileData.FromInvalidWorld`, `WorldFileData.cs:365`).
 /// A missing `Worlds` dir is empty (`TryCreatingDirectory`'s early return,
-/// `Main.cs:3962-3965`). The list is name-sorted like
-/// `Main.WorldListSortMethod` (`Main.cs:3986-4000`). `fake_count > 0`
+/// `Main.cs:4175-4178`). The list is name-sorted like
+/// `Main.WorldListSortMethod` (`Main.cs:4197-4212`). `fake_count > 0`
 /// prepends `World 1..n` entries (`TR_FAKE_WORLDS`, Task 5) so the cards are
 /// screenshotable without a save directory.
 pub fn list_worlds(
@@ -328,21 +343,21 @@ pub fn list_worlds(
         for path in paths.into_iter().take(MAX_LOAD) {
             reals.push(world_entry(&path, active_player));
         }
-        // `Main.WorldList.Sort(Main.WorldListSortMethod)` (`Main.cs:3984`):
-        // `data1.Name.CompareTo(data2.Name)` (`Main.cs:3999`). `.CompareTo` is
-        // culture-sensitive; the port compares ordinal `str` order — a
-        // deliberate deviation (no locale collation is available here; the
-        // resource-pack and bestiary sorts take the same route, recorded in
-        // `docs/ANALYSIS.md:23072-23074`).
-        reals.sort_by(|a, b| a.name.cmp(&b.name));
+        // `Main.WorldList.Sort(Main.WorldListSortMethod)` (`Main.cs:4194`):
+        // `data1.Name.CompareTo(data2.Name)` (`Main.cs:4211`). `.CompareTo` is
+        // culture-sensitive; [`compare_names`] folds case for the primary key
+        // and breaks a case tie lowercase-first, with non-ASCII collation left
+        // unmodelled (recorded in `docs/ANALYSIS.md`'s "World metadata
+        // stand-ins" section).
+        reals.sort_by(|a, b| compare_names(&a.name, &b.name));
     }
     let mut out = Vec::with_capacity(fake_count + reals.len());
     for i in 1..=fake_count {
         out.push(WorldEntry {
             name: format!("World {i}"),
-            difficulty: 0, // Classic (`WorldFileData.cs:53` default)
-            size_id: 1,    // Medium, `Main.cs:50994`'s 6400 default
-            width: 6400,   // `Main.cs:50994`'s 6400 default (`WorldSizeX`)
+            difficulty: 0, // Classic (`WorldFileData.cs:44` default)
+            size_id: 1,    // Medium, `Main.cs:5152-5153`'s 6400 default
+            width: 6400,   // `Main.cs:5152-5153`'s 6400 default (`WorldSizeX`)
             height: 1800,  // the Medium `WorldSizeY` (`WorldFileData.cs:141`)
             is_favorite: false,
             valid: true,
@@ -374,16 +389,17 @@ fn world_entry(path: &Path, active_player: Option<&Path>) -> WorldEntry {
         .map(OsStr::to_string_lossy)
         .map(|s| s.into_owned())
         .unwrap_or_default();
-    // `WorldFile.cs:311-321`: v23+ reads `LastPlayed` from the header; an older
-    // (but valid) file uses `File.GetLastWriteTimeUtc`, exactly the C#'s
-    // pre-284 fallback. An invalid entry is `FromInvalidWorld`, whose
-    // `LastPlayed` stays `default` (0) — `:315-322`'s cloud/default arm.
-    let last_played = if header.last_played != 0 {
-        header.last_played
-    } else if header.valid {
-        tr_core::clock::file_mtime_binary(path).unwrap_or(0)
-    } else {
+    // `WorldFile.cs:315-322`: v23+ (num >= 284) reads `LastPlayed` from the
+    // header as-is (even a stored 0); an older (but valid) file uses
+    // `File.GetLastWriteTimeUtc`, exactly the C#'s pre-284 fallback. An invalid
+    // entry is `FromInvalidWorld`, whose `LastPlayed` stays `default` (0) —
+    // `:323-325`'s cloud/default arm.
+    let last_played = if !header.valid {
         0
+    } else if header.version >= 23 {
+        header.last_played
+    } else {
+        tr_core::clock::file_mtime_binary(path).unwrap_or(0)
     };
     // `WorldFileData.WorldGeneratorVersion` (`WorldFileData.cs:28`): the real
     // value rides the post-tile v18 identity block (`save.rs:1328`), past the
@@ -408,10 +424,10 @@ fn world_entry(path: &Path, active_player: Option<&Path>) -> WorldEntry {
         },
         // The port's own header carries `GameMode` since v19; older files and
         // the invalid entries read 0 (Classic), like `FromInvalidWorld`
-        // (`WorldFileData.cs:352`).
+        // (`WorldFileData.cs:353`).
         difficulty: header.game_mode,
         // `FromInvalidWorld` calls `SetWorldSize(1, 1)` (`WorldFileData.cs:360`),
-        // which is not one of the exact columns -> Unknown (`:341-343`, K5-14).
+        // which is not one of the exact columns -> Unknown (`:347-348`, K5-14).
         size_id: size_bucket(header.width),
         width: extras.width,
         height: extras.height,
@@ -419,7 +435,7 @@ fn world_entry(path: &Path, active_player: Option<&Path>) -> WorldEntry {
         valid: header.valid,
         load_status,
         // K5-7: `HasWorldBeenPlayedByActivePlayer` -> `WorldMap.TryGetMapPath`
-        // (`UIWorldSelect.cs:182-186`, `WorldMap.cs:234-243`) reads the map in
+        // (`UIWorldSelect.cs:184-188`, `WorldMap.cs:234-243`) reads the map in
         // the ACTIVE PLAYER's folder under the vanilla `MapFileName`: the
         // `UniqueId` for `UseGuidAsMapName` worlds, the numeric `WorldId`
         // otherwise, with the `<WorldId>.map` fallback when the GUID file is

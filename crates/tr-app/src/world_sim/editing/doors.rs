@@ -1130,18 +1130,30 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
     // the cue/drop mapping.
     if let edit::TileInteraction::BankOpen { bank } = result {
         // The bank tiles ride the same shared open block the world chests
-        // use (`Player.cs:33230-33252` via `chest::toggle_open`, the
+        // use (`Player.cs:33548-33570` via `chest::toggle_open`, the
         // M3-CHEST-INT unify): the re-click closes (`chest = -1`, sound 11),
         // a fresh open plays 10, a switch plays 12. `OpenChest` rides inside
         // — `chest`/`chestX`/`chestY` (the C# origin decode,
         // `chest::bank_open_origin`) and `Main.playerInventory = true`
-        // (`:33516-33525`); the close keeps the inventory open (the C#
+        // (`:33557-33565`); the close keeps the inventory open (the C#
         // never touches it here — the STORE-1 pair-close deviation is
-        // gone). The prologue's sign/talk/chat clears (:33087-33096) are
-        // the shop close, the world route's mapping (chest.rs:525);
-        // W4-e10: the prologue's `CloseSign()` (`:33087`, quiet=false).
+        // gone). c24932 — the shared click prologue (`:33401-33415`) runs
+        // for every container tile BEFORE the bank `num74` switch
+        // (`:33437-33453`): `CloseSign()` (`:33401`, quiet=false), the
+        // talk/chat clears (`:33402-33404`) and the rename-editor flush
+        // (`:33405-33415`), the same sequence the world route
+        // (`chest::try_open_chest_at_cursor`) runs.
         crate::signs::close_sign(app, false);
         app.close_shop();
+        app.set_talk_npc(None); // `:33402` — `SetTalkNPC(-1)`
+        app.npc_chat_text.clear(); // `:33404` — `Main.npcChatText = ""`
+        if app.chest_editing() {
+            // `:33405-33410` — sound 12, `editChest = false`, chat cleared.
+            crate::chest::play_menu_sound(app, 12);
+            app.front = None;
+        }
+        // `:33411-33415` — the pending rename flush (`33` send, S1-P-i43).
+        crate::chest::flush_edited_chest_name(app);
         let (ox, oy) = crate::chest::bank_open_origin(&app.world, tx, ty);
         let sound = crate::chest::toggle_open(app, ox, oy, bank);
         crate::chest::play_menu_sound(app, sound);
@@ -1251,31 +1263,58 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             spawn_y,
         } => {
             if *set_spawn {
-                // `Player.cs:32678-32691`: the same cell toggles the spawn
-                // off; `CheckSpawn` gates the change with its messages.
+                // `Player.cs:32955-33001`: the same cell toggles the spawn
+                // off (`:32991-32995`, `RemoveSpawn` `:55334-55337`); the
+                // bottom-half gate is `:32979`/`:32988-33000` and
+                // `CheckSpawn` (`:55256-55313`) gates the change with its
+                // messages (`:32996-32999`).
                 if app.world.bed_spawn == Some((*spawn_x, *spawn_y)) {
                     app.world.bed_spawn = None;
-                    // `RemoveSpawn` → `FindSpawn`'s re-scan; the port resets
-                    // to the generated spawn.
+                    // c24935 — `RemoveSpawn` (`Player.cs:55334-55337`) only
+                    // clears `SpawnX/SpawnY`; the next `Player.Spawn` resolves
+                    // the world spawn through `Spawn_SetPositionAtWorldSpawn`
+                    // (`:38154-38164`): `Spawn_GetPositionAtWorldSpawn`
+                    // (`:38066-38069` → `Spawn_GetPositionAtSpawn`
+                    // `:38071-38152`, which may move the floor cell),
+                    // `Spawn_SetPosition` (`:38339-38343`) with the LIVE
+                    // `width`/`height`, then `Spawn_ForceClearArea`
+                    // (`:38266-38287`) when the pick moved while the area is
+                    // still invalid (`:38160-38163`).
+                    let (fx, fy, moved) = crate::recall_teleport::spawn_get_position_at_spawn(
+                        &app.world,
+                        app.world.spawn_x,
+                        app.world.spawn_y,
+                    );
+                    let clear = moved
+                        && !crate::recall_teleport::spawn_is_area_valid_spawn(&app.world, fx, fy);
                     if let Some(p) = app.player.as_mut() {
-                        p.spawn_x = app.world.spawn_x as f32 * tr_core::TILE_PX + 8.0
-                            - crate::player::WIDTH as f32 * 0.5;
-                        p.spawn_y = app.world.spawn_y as f32 * tr_core::TILE_PX
-                            - crate::player::HEIGHT as f32;
+                        let (px, py) =
+                            crate::recall_teleport::spawn_set_position(fx, fy, p.width, p.height);
+                        p.spawn_x = px;
+                        p.spawn_y = py;
+                        if clear {
+                            p.queue_force_clear((fx, fy));
+                        }
                     }
-                    app.chat
-                        .new_text("Spawn point removed!", crate::chat::COLOR_SERVER_MESSAGE);
+                    // `:32994` — `Language.GetTextValue("Game.SpawnPointRemoved")`.
+                    app.chat.new_text(
+                        crate::lang::text("Game.SpawnPointRemoved"),
+                        crate::chat::COLOR_SERVER_MESSAGE,
+                    );
                 } else if check_bed_spawn(&app.world, *spawn_x, *spawn_y, &mut app.chat) {
                     app.world.bed_spawn = Some((*spawn_x, *spawn_y));
-                    // `ChangeSpawn` (`Player.cs:54635`).
+                    // `ChangeSpawn` (`Player.cs:55358-55394`): the stored tile
+                    // is resolved by `Spawn_SetPosition` (`:38339-38343`) with
+                    // the live `width`/`height`.
                     if let Some(p) = app.player.as_mut() {
-                        p.spawn_x = *spawn_x as f32 * tr_core::TILE_PX + 8.0
-                            - crate::player::WIDTH as f32 * 0.5;
-                        p.spawn_y =
-                            *spawn_y as f32 * tr_core::TILE_PX - crate::player::HEIGHT as f32;
+                        p.spawn_x = *spawn_x as f32 * tr_core::TILE_PX + 8.0 - p.width * 0.5;
+                        p.spawn_y = *spawn_y as f32 * tr_core::TILE_PX - p.height;
                     }
-                    app.chat
-                        .new_text("Spawn point set!", crate::chat::COLOR_SERVER_MESSAGE);
+                    // `:32999` — `Language.GetTextValue("Game.SpawnPointSet")`.
+                    app.chat.new_text(
+                        crate::lang::text("Game.SpawnPointSet"),
+                        crate::chat::COLOR_SERVER_MESSAGE,
+                    );
                 }
             }
             // The sleep half arrives as `BedSleep` below — this arm is the

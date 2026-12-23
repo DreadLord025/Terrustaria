@@ -511,7 +511,7 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                     // resolved `Main.halloween`/`Main.xMas` come from the
                     // world's installed season mirror).
                     let kind = item_id as u16;
-                    // `Wiring.cs:2385`: `Item.NewItem(..., num140, num141 - 16,
+                    // `Wiring.cs:2460`: `Item.NewItem(..., num142, num143 - 16,
                     // 0, 0, 58)` — a zero-size rect whose centre is the spawn
                     // point, so the shared centre entry also carries the
                     // `Item.NewItem` velocity draws the old hand-built drop
@@ -525,11 +525,11 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                     );
                 }
                 tr_core::wiring::StatueSpawn::Teleport { x, y, roster } => {
-                    // `Wiring.cs:2413-2440`/`:2442-2468`: the collection (first
+                    // `Wiring.cs:2488-2515`/`:2516-2543`: the collection (first
                     // 50 roster NPCs in index order), one roll from the core
                     // stream when the collection is non-empty, and only the
                     // rolled NPC moves — to `(x - width/2, y - height - 1)` with
-                    // the roll's style 14 (`Wiring.cs:2437`/`:2465`). W4-g11
+                    // the roll's style 14 (`Wiring.cs:2512`/`:2540`). W4-g11
                     // final phase (g61b seam-4 fold, research/116 §5): the
                     // move rides `NPC.Teleport` (`NPC.cs:81035-81058`) through
                     // the SAME replay queue as the pads — style 14 has NO

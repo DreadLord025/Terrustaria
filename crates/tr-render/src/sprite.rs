@@ -3609,7 +3609,7 @@ mod tests {
         ] {
             let want: String = snippet.chars().filter(|c| !c.is_whitespace()).collect();
             assert!(
-                compact.contains(&want),
+                compact.contains(want.as_str()),
                 "sprite.wgsl {what} drifted from the reference pin:\n{want}"
             );
         }

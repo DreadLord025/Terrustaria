@@ -1,13 +1,13 @@
 //! The dual-dungeons dither snake (W4-c30) тАФ the port of
-//! `DitherSnake.cs:10-199` (the control-line chain + the border/room
-//! queries), `DitherSnakePass.cs:13-145` (the snake builder, the paint
-//! driver and the 4x4 Bayer matrix), `DungeonControlLine.cs:9-285` (the
+//! `DitherSnake.cs:10-303` (the control-line chain + the border/room
+//! queries), `DitherSnakePass.cs:13-191` (the snake builder, the paint
+//! driver and the 4x4 Bayer matrix), `DungeonControlLine.cs:9-382` (the
 //! per-line paint + the tangent/self-intersection machinery), plus the
 //! setup slices the pass consumes: the dual-dungeon style lists
 //! (`DungeonCrawler.cs:111-127` over `DungeonGenerationStyles.cs`'s
 //! statics тАФ the paint-relevant fields only), `CreatePotentialDungeonBounds`
-//! (`DungeonUtils.cs:2067-2087` with `DungeonBounds.cs`'s clamped
-//! setters/hitbox) and the Reset dual block (`WorldGen.cs:11441-11466`).
+//! (`DungeonUtils.cs:2113-2133` with `DungeonBounds.cs`'s clamped
+//! setters/hitbox) and the Reset dual block (`WorldGen.cs:11475-11499`).
 //!
 //! Structure mapping: the C#'s `DitherSnake : List<DungeonControlLine>`
 //! with per-line `Prev`/`Next` object links becomes a `Vec<ControlLine>`
@@ -32,7 +32,7 @@ use crate::tile::{Tile, FLAG_ACTIVE};
 use crate::wiring::WireColor;
 use crate::world::World;
 
-/// `DitherSnakePass._bayerDither` (`DitherSnakePass.cs:135-144`) тАФ the 4x4
+/// `DitherSnakePass._bayerDither` (`DitherSnakePass.cs:15-21`) тАФ the 4x4
 /// ordered-dither matrix, indexed `[x % 4, y % 4]` with the row-major
 /// literal below (the C# `new double[4,4]` initializer is row-major).
 pub(crate) const BAYER_DITHER: [[f64; 4]; 4] = [
@@ -43,7 +43,7 @@ pub(crate) const BAYER_DITHER: [[f64; 4]; 4] = [
 ];
 
 /// The per-dungeon inputs `ApplyPass` reads from
-/// `GenVars.CurrentDungeonGenVars` (`DitherSnakePass.cs:25-30`): the outer
+/// `GenVars.CurrentDungeonGenVars` (`DitherSnakePass.cs:31-35`): the outer
 /// potential bounds, the side, the location and the style-list count.
 /// Restored from the introducing commit `fd8166659:511-520` — the 59ae0d914
 /// rebuild dropped this seam while dungeon_genvars.rs:24/255/261 still uses it.
@@ -55,7 +55,7 @@ pub(crate) struct DitherSnakeDungeon {
     pub style_count: usize,
 }
 
-/// `DualDungeonUnbreakableWallTiers` (`DualDungeonUnbreakableWallTiers.cs:17-25`).
+/// `DualDungeonUnbreakableWallTiers` (`DualDungeonUnbreakableWallTiers.cs:5-15`).
 pub(crate) mod wall_tiers {
     pub const EARLY_GAME: i32 = 0;
     pub const EVIL_BOSS: i32 = 1;
@@ -69,7 +69,7 @@ pub(crate) mod wall_tiers {
 /// fields `DungeonControlLine.Paint`/`SkipPaintForEdge` read. The C#
 /// compares `Style` by reference (the shared statics); the port compares
 /// this enum. `Dungeon0` carries the rolled colour's brick/wall pair
-/// (`GetCurrentDungeonStyle`, `DungeonGenerationStyles.cs:95-135` over
+/// (`GetCurrentDungeonStyle`, `DungeonGenerationStyles.cs:680-720` over
 /// `DungeonCrawler.cs:63-92`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StyleId {

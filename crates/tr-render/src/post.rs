@@ -133,8 +133,8 @@ impl PassId {
     pub const PASSTHROUGH: PassId = PassId(0);
     /// `FilterGraveyard` (`post.wgsl`).
     pub const GRAVEYARD: PassId = PassId(1);
-    /// `FilterNoir` — the content set lacks `Images/NoirNoise`; the fallback
-    /// noise binds.
+    /// `FilterNoir` — binds `Images/NoirNoise` (`ScreenEffectInitializer.cs:29`,
+    /// via [`FilterImages::noir_noise`]) with the explicit `PointWrap` sampler.
     pub const NOIR: PassId = PassId(2);
     /// `FilterBloodMoon`.
     pub const BLOOD_MOON: PassId = PassId(3);
@@ -245,6 +245,10 @@ pub struct FilterImages<'a> {
     /// Noise image bound to slot 3 (`ScreenShaderData.cs:159-185` binds up to
     /// three; every M1 filter uses only the first).
     pub noise: Option<&'a wgpu::Texture>,
+    /// `Images/NoirNoise` — the image the `Noir` row binds with
+    /// `UseImage("Images/NoirNoise", 0, SamplerState.PointWrap)`
+    /// (`ScreenEffectInitializer.cs:29`). `None` falls back to `noise`.
+    pub noir_noise: Option<&'a wgpu::Texture>,
     /// The water coverage mask (`WaterShaderData.Apply` binds
     /// `Main.waterTarget` as image 2, `WaterShaderData.cs:372`): R8, screen-
     /// sized, view-aligned. `None` binds a 1x1 zero texture (no water).
@@ -290,9 +294,22 @@ fn noise_address_mode(width: u32, height: u32) -> wgpu::AddressMode {
     }
 }
 
+/// Scene sampler choice per pass: XNA's `SpriteBatch` defaults slot 0 to
+/// `LinearClamp`, and `ScreenShaderData.Apply` only sets `SamplerStates[i + 1]`
+/// (`ScreenShaderData.cs:171-174`), so the passes whose shader reads the scene
+/// at a displaced uv are bilinear; `WaterShaderData.Apply` overrides slot 0
+/// with `PointClamp` (`WaterShaderData.cs:367`), so the water pass stays
+/// nearest like the pixel-exact passes (DW-2.1).
+fn scene_uses_linear_sampler(pass: PassId) -> bool {
+    matches!(
+        pass,
+        PassId::HEAT_DISTORTION | PassId::MOON_LORD_SHAKE | PassId::MOON_LORD
+    )
+}
+
 /// The 8x8 checkerboard bound when a filter asks for a noise image the content
-/// does not ship (plan edge case; e.g. `Images/NoirNoise` is absent from this
-/// build). 2x2-cell blocks, mid-grey/green so a misbound noise is visible.
+/// does not ship (plan edge case). 2x2-cell blocks, mid-grey/green so a
+/// misbound noise is visible.
 fn fallback_checkerboard() -> Vec<u8> {
     const S: usize = 8;
     let mut px = vec![0u8; S * S * 4];
@@ -741,6 +758,12 @@ impl PostPipeline {
             Some(tex) => tex.create_view(&wgpu::TextureViewDescriptor::default()),
             None => self.fallback_noise.1.clone(),
         };
+        // The `Noir` row binds `Images/NoirNoise` (`ScreenEffectInitializer.cs:29`)
+        // — a 256x256 POT texture, same dims as `Images/Misc/noise`, so the
+        // uniform's `image_size` stays valid. Other rows keep `noise`.
+        let noir_noise_view = images
+            .noir_noise
+            .map(|tex| tex.create_view(&wgpu::TextureViewDescriptor::default()));
         let mask_view = match images.water_mask {
             Some(tex) => tex.create_view(&wgpu::TextureViewDescriptor::default()),
             None => self.mask_fallback.1.clone(),
@@ -775,6 +798,16 @@ impl PostPipeline {
             let mut frame_params = fp.params;
             frame_params.pass_index = fp.pass.0;
             queue.write_buffer(&self.params_bufs[i], 0, bytemuck::bytes_of(&frame_params));
+            let scene_sampler = if scene_uses_linear_sampler(fp.pass) {
+                &self.scene_sampler_linear
+            } else {
+                &self.scene_sampler
+            };
+            let pass_noise: &wgpu::TextureView = if fp.pass == PassId::NOIR {
+                noir_noise_view.as_ref().unwrap_or(&noise_view)
+            } else {
+                &noise_view
+            };
             let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("post-bind"),
                 layout: &layout,
@@ -789,11 +822,11 @@ impl PostPipeline {
                     },
                     wgpu::BindGroupEntry {
                         binding: 2,
-                        resource: wgpu::BindingResource::Sampler(&self.scene_sampler),
+                        resource: wgpu::BindingResource::Sampler(scene_sampler),
                     },
                     wgpu::BindGroupEntry {
                         binding: 3,
-                        resource: wgpu::BindingResource::TextureView(&noise_view),
+                        resource: wgpu::BindingResource::TextureView(pass_noise),
                     },
                     wgpu::BindGroupEntry {
                         binding: 4,
@@ -1149,6 +1182,7 @@ mod tests {
                 chain,
                 FilterImages {
                     noise: Some(&self.noise),
+                    noir_noise: None,
                     water_mask: mask,
                 },
             );
@@ -1165,6 +1199,87 @@ mod tests {
 
     fn pass(pass: PassId, params: FilterParams) -> FilterPass {
         FilterPass { params, pass }
+    }
+
+    /// c32205: the `Noir` pass samples `Images/NoirNoise` (bound via
+    /// `FilterImages::noir_noise`), not the `Images/Misc/noise` the storm passes
+    /// use — a flat noir text, so the pick is unambiguous.
+    #[test]
+    fn test_c32205_noir_pass_samples_noir_noise() {
+        let Some(mut fx) = fixture() else {
+            return;
+        };
+        let flat = |v: u8| -> wgpu::Texture {
+            let px = vec![v; 64 * 64 * 4];
+            fx.device.create_texture_with_data(
+                &fx.queue,
+                &wgpu::TextureDescriptor {
+                    label: Some("test-flat-noise"),
+                    size: wgpu::Extent3d {
+                        width: 64,
+                        height: 64,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                },
+                wgpu::util::TextureDataOrder::LayerMajor,
+                &px,
+            )
+        };
+        fn run_with(fx: &mut Fixture, noise: &wgpu::Texture, noir: &wgpu::Texture) -> Vec<u8> {
+            let out = offscreen_target_on(&fx.device, FMT, W, H, "test-out");
+            let view = out.create_view(&wgpu::TextureViewDescriptor::default());
+            let params = FilterParams {
+                intensity: 1.0,
+                ..FilterParams::NEUTRAL
+            };
+            fx.post.apply_filters_on(
+                &fx.device,
+                &fx.queue,
+                &view,
+                &[pass(PassId::NOIR, params)],
+                FilterImages {
+                    noise: Some(noise),
+                    noir_noise: Some(noir),
+                    water_mask: None,
+                },
+            );
+            read_texture(&fx.device, &fx.queue, &out, (W, H), 4)
+        }
+        let black = flat(0);
+        let white = flat(255);
+        let noir_white = run_with(&mut fx, &black, &white);
+        // The `noise` slot is not the Noir image: swapping it changes nothing.
+        assert_eq!(
+            noir_white,
+            run_with(&mut fx, &white, &white),
+            "Noir reads noir_noise"
+        );
+        // And the noir_noise slot is: a black noir image changes the output.
+        assert_ne!(
+            noir_white,
+            run_with(&mut fx, &black, &black),
+            "noir_noise matters"
+        );
+    }
+
+    /// c32204: only the displaced-uv passes (heat/moonshake/MoonLord) sample
+    /// the scene bilinearly (`SpriteBatch` default `LinearClamp`); the water
+    /// pass's `WaterShaderData.Apply` sets slot 0 to `PointClamp`
+    /// (`WaterShaderData.cs:367`), and the pixel-exact passes stay nearest.
+    #[test]
+    fn test_c32204_scene_sampler_linear_only_on_displaced_passes() {
+        assert!(scene_uses_linear_sampler(PassId::HEAT_DISTORTION));
+        assert!(scene_uses_linear_sampler(PassId::MOON_LORD_SHAKE));
+        assert!(scene_uses_linear_sampler(PassId::MOON_LORD));
+        assert!(!scene_uses_linear_sampler(PassId::WATER_DISTORTION));
+        assert!(!scene_uses_linear_sampler(PassId::PASSTHROUGH));
+        assert!(!scene_uses_linear_sampler(PassId::NOIR));
     }
 
     fn differing_pixels(a: &[u8], b: &[u8], keep: impl Fn(usize, usize) -> bool) -> usize {

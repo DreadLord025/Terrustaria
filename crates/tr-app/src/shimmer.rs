@@ -682,8 +682,9 @@ pub(crate) fn apply_due_transforms(app: &mut App, indices: &[u32]) {
         // (TRANSMUTE_ITEM), and `TurnToAir` when the stack hit 0.
         // 347 keep-one: e19's `shimmer_tail` wins — the fuller C# window
         // (the shimmerTime/wet resets + the TurnToAir the g15 tail lacked);
-        // its `shimmer_effect` burst is the same 176+20×309 machine as the
-        // g15 `item_dust::shimmer_effect` (which stays for its witnesses).
+        // its `shimmer_effect` burst is the same 176+20×309 machine the g15
+        // witness `item_dust::tests::w4_g15_shimmer_effect_burst` now drives
+        // directly on this production function (no test-only copy).
         if !matches!(outcome, ShimmerOutcome::Nothing | ShimmerOutcome::Refused) {
             shimmer_tail(app, idx);
             let _ = app.notify_progression_net(27);

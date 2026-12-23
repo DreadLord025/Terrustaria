@@ -44,9 +44,9 @@ pub fn database() -> &'static ItemDropDatabase {
 /// (`DropRateInfo.cs:5-28`): the `ReportDroprates` overrides
 /// (`DropBasedOn*`, `ItemDropWithConditionRule`, `LeadingConditionRule`,
 /// `MechBossSpawnersDropRule`) append their condition tags to the feed and
-/// every row copies it (`tr-core/src/loot.rs`). The `CanShowItemDropInUI`
-/// row filter and `GetConditionDescription` notes in the bestiary UI are the
-/// remaining consumer (not wired yet).
+/// every row copies it (`tr-core/src/loot.rs`). The bestiary info page
+/// filters the rows through `CanShowItemDropInUI` (`ShouldShowItem`) and
+/// fills the hover `BestiaryNotes` from `GetConditionDescription`.
 pub fn drop_rows(net_id: i32) -> Vec<tr_core::loot::DropRateInfo> {
     database().report_droprates(net_id)
 }

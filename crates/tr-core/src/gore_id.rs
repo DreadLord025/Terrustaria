@@ -1,5 +1,5 @@
 //! The `GoreID` sets — port of `Terraria.ID.GoreID.Sets`
-//! (C# `decompiled/Terraria/ID/GoreID.cs:3-16`).
+//! (C# `decompiled/Terraria/ID/GoreID.cs:5-16`).
 //!
 //! The C# builds the four tables with `SetFactory` (`SetFactory.cs:97-130`):
 //! `CreateIntSet(default, id, value, …)` fills the whole array with `default`

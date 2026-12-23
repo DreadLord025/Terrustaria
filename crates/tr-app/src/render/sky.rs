@@ -4121,14 +4121,14 @@ mod w4_g71_surface_variant_tests {
             -150.0,
         );
         // Style 7's `SetBackgroundOffsets` replaces every row's magic numbers
-        // (`Main.cs:62066-62083`) and the scales/parallaxes.
+        // (`Main.cs:62108-62125`) and the scales/parallaxes.
         assert_eq!((rows[0].scale, rows[0].parallax), (1.25 * 2.0, 0.23));
         assert_eq!((rows[0].k, rows[0].top), (1700.0, 1300.0 - 150.0));
         assert_eq!((rows[1].k, rows[1].top), (1950.0, 1600.0 - 150.0));
         assert_eq!((rows[2].scale, rows[2].parallax), (1.34 * 2.0, 0.41));
         assert_eq!((rows[2].k, rows[2].top), (2100.0, 1850.0 - 150.0));
         // Style 6's row 0 (263) carries the -700 GetLayerYOffset on top of
-        // the replaced bgTopY (`Main.cs:60319`).
+        // the replaced bgTopY (`Main.cs:62090-62095`).
         w.set_surface_bg_style(3, 6);
         let ids6 = w.snow_bg();
         let rows6 = front_layers(
@@ -4157,7 +4157,7 @@ mod w4_g71_surface_variant_tests {
 
     #[test]
     fn desert_pure_rows_follow_the_style_including_the_oasis_third_row() {
-        // `DrawSurfaceBG_Desert` (`Main.cs:61019-61096`) on Pure.Backgrounds.
+        // `DrawSurfaceBG_Desert` (`Main.cs:62701-62780`) on Pure.Backgrounds.
         let mut w = World::new("t".into(), 40, 40);
         // Style 0: [21, 20, -1], no offsets — the caller's rows win.
         let ids = w.desert_bg_set()[0];
@@ -4176,7 +4176,7 @@ mod w4_g71_surface_variant_tests {
         assert_eq!((rows[0].k, rows[0].top), (1800.0, 1600.0));
         assert!(rows[2].tex.is_none());
         // Style 4 (oasis): [248, 249, 250], all three rows replaced
-        // (`Main.cs:60444-60461`); the third row draws at scale 1.7*2.
+        // (`Main.cs:62126-62143`); the third row draws at scale 1.7*2.
         w.set_surface_bg_style(6, 4);
         let ids4 = w.desert_bg_set()[0];
         assert_eq!(ids4, [248, 249, 250]);
@@ -4223,7 +4223,7 @@ mod w4_g71_surface_variant_tests {
 
     #[test]
     fn good_evil_desert_picks_the_variant_or_the_26_27_fallback() {
-        // `DrawSurfaceBG_GoodEvilDesert` (`Main.cs:60868-60884`): style 5 ->
+        // `DrawSurfaceBG_GoodEvilDesert` (`Main.cs:62550-62608`): style 5 ->
         // Corrupt, 14 -> Crimson, 13 -> Hallow, each gated on HasAny; the
         // fallback is 26/27 with the classic magic numbers.
         let mut w = World::new("t".into(), 40, 40);
@@ -4281,7 +4281,8 @@ mod w4_g71_surface_variant_tests {
         // The jungle variant lane (g70's neighbour) is landed: style 6 =
         // [302, 301, 300] with the 2.25/2.36/2.41 scales and the reversed
         // row order; this witness pins the seam the g71 tables must not
-        // disturb (`WorldGen.cs:7310-7314`, `Main.cs:60631-60648`).
+        // disturb (`WorldGen.cs:7258-7262`, `Main.cs:62610-62699`; the jungle
+        // offset/scale table is `Main.cs:62313-62330`).
         let mut w = World::new("t".into(), 40, 40);
         w.set_surface_bg_style(2, 6);
         let ids = w.jungle_bg();
@@ -4348,7 +4349,7 @@ mod w4_g71_surface_variant_tests {
         let menu = good_evil_desert_layers(
             [310, 307, -1],
             true,
-            [Some(sheet()); 3],
+            [Some(sheet()), Some(sheet()), None],
             [Some(sheet()), Some(sheet())],
             0.0,
             true,
@@ -4358,10 +4359,14 @@ mod w4_g71_surface_variant_tests {
             (menu[1].k, menu[1].top, menu[1].x_shift),
             (0.0, 480.0, -120.0)
         );
+        // ids[2] = -1: `DrawSurfaceBG_Desert` returns on `bgTexIndexes[2] <= 0`
+        // (`Main.cs:62752-62755`) before its menu rewrite, so the absent third
+        // row keeps its pre-menu values and never emits a boundary (c20603).
         assert_eq!(
             (menu[2].k, menu[2].top, menu[2].x_shift),
-            (0.0, 480.0, -120.0)
+            (2100.0, 2150.0, 0.0)
         );
+        assert!(menu[2].tex.is_none() && !menu[2].emits_boundary);
         assert!(menu[0].float_stride);
     }
 
@@ -4374,7 +4379,7 @@ mod w4_g71_surface_variant_tests {
                 (1.34, 0.49, 2100.0, 2150.0),
                 (1.34, 0.49, 2100.0, 2150.0),
             ],
-            [Some(sheet()); 3],
+            [Some(sheet()), Some(sheet()), None],
             -150.0,
         );
         // Not the front end: the rows keep their magic k.
@@ -4399,9 +4404,13 @@ mod w4_g71_surface_variant_tests {
             (rows[1].k, rows[1].top, rows[1].x_shift),
             (0.0, 400.0, -80.0)
         );
+        // ids[2] = -1 (tex None): the row's menu rewrite is gated on its texture
+        // in C# (`bgTexIndexes[i] > 0`), so the absent row stays untouched and
+        // does not emit a boundary (c20603).
+        assert!(rows[2].tex.is_none() && !rows[2].emits_boundary);
         assert_eq!(
             (rows[2].k, rows[2].top, rows[2].x_shift),
-            (0.0, 480.0, -120.0)
+            (2100.0, 2000.0, 0.0)
         );
     }
 }
@@ -4412,8 +4421,8 @@ mod cloud_star_tests {
 
     #[test]
     fn cloud_parallax_matches_the_three_scale_buckets() {
-        // `Cloud.GetParallax` (`Cloud.cs:318-338`): 0.07/0.19/0.23 over the
-        // squared factor; the nudged bucket edges (`Cloud.cs:383-390`) land in
+        // `Cloud.GetParallax` (`Cloud.cs:326-348`): 0.07/0.19/0.23 over the
+        // squared factor; the nudged bucket edges (`Cloud.cs:393-400`) land in
         // the low buckets.
         let small = crate::cloud::cloud_parallax(0.9999);
         let mid = crate::cloud::cloud_parallax(1.1499);
@@ -4479,7 +4488,7 @@ mod cloud_star_tests {
 
     #[test]
     fn horizon_phase_shifts_the_morning_half() {
-        // `Main.cs:2792-2805`: before mid-day the phase belongs to the
+        // `Main.cs:3002-3017`: before mid-day the phase belongs to the
         // previous moon phase (mod 8).
         assert_eq!(horizon_phase(3, true, 20000.0), 2);
         assert_eq!(horizon_phase(3, true, 30000.0), 3);
@@ -4489,7 +4498,7 @@ mod cloud_star_tests {
 
     #[test]
     fn horizon_visibilities_follow_the_day_windows() {
-        // Night: both closed (`NextHorizonRenderer.cs:225-229`).
+        // Night: both closed (`NextHorizonRenderer.cs:230-234`).
         let (sunset, sunrise) = horizon_visibilities(10000.0, false, 1.0, 0.0, 0.0, false);
         assert_eq!((sunset, sunrise), (0.0, 0.0));
         // Noon: the dawn window (0..10800) has closed, the dusk one (43200+)
@@ -4508,8 +4517,8 @@ mod cloud_star_tests {
         let (sunset_clear, _) = horizon_visibilities(50400.0, true, 1.0, 0.0, 0.0, false);
         let (sunset_cloudy, _) = horizon_visibilities(50400.0, true, 1.0, 0.5, 0.0, false);
         assert!((sunset_cloudy - sunset_clear * 0.25).abs() < 1e-6);
-        // The mushroom factor (`:203`) scales linearly; the eclipse
-        // (`:219-223`) kills both.
+        // The mushroom factor (`:208`) scales linearly; the eclipse
+        // (`:224-228`) kills both.
         let (sunset_shroom, _) = horizon_visibilities(50400.0, true, 1.0, 0.0, 0.5, false);
         assert!((sunset_shroom - sunset_clear * 0.5).abs() < 1e-6);
         assert_eq!(
@@ -4522,7 +4531,7 @@ mod cloud_star_tests {
     fn modify_horizon_light_lifts_dark_dawn_toward_the_gradient() {
         // A dawn-dark sky (25,35,35) with the sunrise at half strength lifts
         // toward Sunrise_Blue[7] (68,144,149) — the max-channel byte blend
-        // (`NextHorizonRenderer.cs:183-194`): R = 25 + (68-25)*0.5 = 46.5 → 46,
+        // (`NextHorizonRenderer.cs:191-197`): R = 25 + (68-25)*0.5 = 46.5 → 46,
         // G = 35 + 54.5 = 89.5 → 89, B = 35 + 57 = 92.
         let mut c = [25u8, 35, 35];
         modify_horizon_light(&mut c, 1, true, 1350.0, 1.0, 0.0, 0.0, false);
@@ -4542,7 +4551,7 @@ mod cloud_star_tests {
 
     #[test]
     fn celestial_power_ramps_at_the_half_day_edges() {
-        // `NextHorizonRenderer.cs:311-321`: in over 0..3600, out over the
+        // `NextHorizonRenderer.cs:315-325`: in over 0..3600, out over the
         // last 1800 ticks. Noon/midnight sit at full strength.
         assert_eq!(celestial_effect_power(27000.0, true), 1.0);
         assert_eq!(celestial_effect_power(16200.0, false), 1.0);
@@ -4657,7 +4666,7 @@ mod cloud_star_tests {
 
     #[test]
     fn draw_cloud_color_replays_the_byte_chain() {
-        // `NextHorizonRenderer.DrawCloud` (`:241-252`): cloudColor scales the
+        // `NextHorizonRenderer.DrawCloud` (`:246-257`): cloudColor scales the
         // sky bytes by min(scale*Alpha, 1) with the byte truncation, pass 1
         // pulls R/G, atmo < 1 dims, then globalCloudAlpha multiplies.
         let white = [1.0, 1.0, 1.0];
@@ -4774,14 +4783,14 @@ mod cloud_star_tests {
         assert!(dusk[0] < sunset[0] && sunset[0] < noon[0], "the day darkens");
     }
 
-    /// W4-g12 doc-sweep: the blood-moon night sky (`Main.cs:63495-63519` +
-    /// the `:63830-63844` floor of 25). The red sky replaces both forest
+    /// W4-g12 doc-sweep: the blood-moon night sky (`Main.cs:65211-65238` +
+    /// the `:65548-65562` floor of 25). The red sky replaces both forest
     /// ramps; the 25 floor is a byte compare AFTER the moon-phase floor.
     #[test]
     fn w4_g12_blood_moon_sky_and_the_25_floor() {
         // Midnight: the raw ramp is (75, 15, 15); the moon-phase floor
         // (full moon 19) leaves R alone, then the blood floor lifts G/B
-        // to 25 (`:63836-63843`).
+        // to 25 (`:65548-65562`).
         let mid = color_of_the_skies(16200.0, false, 0, true);
         let b = |v: f32| (v * 255.0).round() as i32;
         assert_eq!([b(mid[0]), b(mid[1]), b(mid[2])], [75, 25, 25]);
@@ -4792,7 +4801,7 @@ mod cloud_star_tests {
         let early = color_of_the_skies(0.0, false, 0, true);
         assert_eq!([b(early[0]), b(early[1]), b(early[2])], [35, 35, 35]);
         // Daylight ignores the blood arm entirely (the C# gates on
-        // `!Main.dayTime`, `:63493`).
+        // `!Main.dayTime`, `:65211`).
         let noon = color_of_the_skies(27000.0, true, 0, true);
         assert_eq!(noon, [1.0, 1.0, 1.0]);
         // Without the blood moon the forest ramps are untouched.
@@ -5022,7 +5031,8 @@ mod j5_sky_fix_tests {
     }
 
     /// J5-10 P1: `Main.DrawSurfaceBG`'s cloud-bank `bgStartX` includes the
-    /// extra `- num10` (`Main.cs:59403/59438`), so the first tile is never
+    /// extra `- num10` (`Main.cs:61072/61107`; `cloudBGX` wrap `:61058-61065`),
+    /// so the first tile is never
     /// right of `x=0` even when `cloudBGX` is at its positive wrap edge
     /// (`FocusHelper`-driven wind). The pre-fix formula (no `- num10`) could
     /// start at `+num10`, leaving a hole at the left edge; this pins the fix.

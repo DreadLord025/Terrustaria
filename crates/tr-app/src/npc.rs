@@ -5648,6 +5648,12 @@ pub struct Npc {
     /// positions `(x, y)` in `Main.npc` slot order (the `stardust_cell_siblings`
     /// pre-pass convention). Outside the sim it stays empty.
     pub vortex_hunter_siblings: Vec<(f32, f32)>,
+    /// Audit 4 p00271 (c8295/c8300) — the Vortex Rifleman 425's same-type
+    /// separation pool (`NPC.cs:59227-59248`): the OTHER active type-425
+    /// NPCs' top-left positions `(x, y)` in `Main.npc` slot order (the
+    /// `stardust_cell_siblings` live-stamp convention: the AI's `&World`
+    /// borrow cannot see siblings). Outside the sim it stays empty.
+    pub vortex_rifleman_siblings: Vec<(f32, f32)>,
     /// The aiStyle-114 dragonflies' threat-scan pool (W4-d33): every
     /// `Main.npc[k]` slot as `AI_114_Dragonflies`' scan sees it
     /// (`NPC.cs:47817-47825` — active, damage > 0, !friendly, the hitbox).
@@ -8312,6 +8318,7 @@ impl Npc {
         stardust_cell_siblings: Vec::new(),
             brain_suckler_siblings: Vec::new(),
             vortex_hunter_siblings: Vec::new(),
+            vortex_rifleman_siblings: Vec::new(),
             zone_sandstorm: false,
             zone_desert: false,
             tumbler_siblings: Vec::new(),
@@ -35848,9 +35855,8 @@ impl Npc {
         dust_ctx: &tr_core::particles::SpawnCtx,
     ) {
         let (w, h) = self.size();
-        let (pre_x, pre_y) = (self.x, self.y);
         let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
-        let (pcx, pcy) = player.center();
+        let (pcx, _pcy) = player.center();
         // `NPC.cs:63114-63217` — the aiStyle-26 head (the 410 sibling's
         // `update_stardust_spider_small`): `num = 30`, `num2 = 10`; the
         // stuck counter `ai[3]` increments while grounded against the
@@ -36039,7 +36045,9 @@ impl Npc {
         // `num12 = 0.2`): a sign mismatch with `direction` damps vx ×0.85,
         // an over-cap vx on the ground drags both axes ×0.8, otherwise the
         // 0.2 accel runs toward ±10. The charge-trigger tick (`flag`)
-        // skips the row.
+        // skips the row. `num11` keeps its 6f default for the 63653 run
+        // tail when the gate below is skipped.
+        let mut num11 = 6.0f32;
         if !flag
             && (self.vy == 0.0
                 || self.wet
@@ -36048,6 +36056,7 @@ impl Npc {
         {
             const CAP: f32 = 10.0;
             const ACCEL: f32 = 0.2;
+            num11 = CAP;
             let sign = if self.vx > 0.0 {
                 1
             } else if self.vx < 0.0 {
@@ -36081,30 +36090,20 @@ impl Npc {
         if self.ai[2] != 1.0 && self.vy == 0.0 && self.vx != 0.0 {
             self.sprite_dir = if self.vx > 0.0 { -1 } else { 1 };
         }
-        // The gravity + tile resolve (the shared `walker_integrate` tail).
-        crate::npc_ai::walker_integrate(
-            self,
-            world,
-            crate::npc_ai::WalkerParams {
-                speed: 10.0,
-                jump: -8.0,
-                aggro_x: 0.0,
-                aggro_y: 0.0,
-            },
-            GRAVITY,
-            MAX_FALL,
-        );
-        // `NPC.cs:63653-63667` — the 423 run tail: `|velocity.X| >= num11 *
-        // 0.95` (num11 = 10) rolls two `Next(3)` gates, each opening a 242
-        // `Dust.NewDust` over the hitbox plus `NextFloat` for the scale.
-        if self.vx.abs() >= 10.0 * 0.95 {
+        // `NPC.cs:63653-63667` — the 423 run tail (inside AI, before the
+        // UpdateNPC gravity/collision): `|velocity.X| >= num11 * 0.95`
+        // (10 normally, 6 when the 63366 gate was skipped) rolls two
+        // `Next(3)` gates, each opening a 242 `Dust.NewDust` over the
+        // integer-truncated hitbox top-left plus `NextFloat` for the scale.
+        if self.vx.abs() >= num11 * 0.95 {
+            let hitbox = Vec2::new((self.x as i32) as f32, (self.y as i32) as f32);
             for _ in 0..2 {
                 if rng.next_max(3) == 0 {
                     let idx = dust.new_dust(
                         rng,
                         dust_ctx,
                         world,
-                        Vec2::new(pre_x, pre_y),
+                        hitbox,
                         w as i32,
                         h as i32,
                         242,
@@ -36125,6 +36124,34 @@ impl Npc {
                 }
             }
         }
+        // The gravity + tile resolve (the shared `walker_integrate` tail).
+        crate::npc_ai::walker_integrate(
+            self,
+            world,
+            crate::npc_ai::WalkerParams {
+                speed: 10.0,
+                jump: -8.0,
+                aggro_x: 0.0,
+                aggro_y: 0.0,
+            },
+            GRAVITY,
+            MAX_FALL,
+        );
+    }
+
+    /// `Dust.NewDust`'s default-block RNG draws (`Dust.cs:177-197`):
+    /// `Next(max(w,5)-4)`, `Next(max(h,5)-4)`, `Next(-20,21)` ×2, `Next(3)`,
+    /// `Next(-20,21)` — six draws in C# order. The 229/242 dust bodies of
+    /// the 423/425 arms are visual skips; only the shared stream advances.
+    fn new_dust_rng_draws(rng: &mut UnifiedRandom, width: i32, height: i32) {
+        let w = width.max(5);
+        let h = height.max(5);
+        rng.next_max(w - 4);
+        rng.next_max(h - 4);
+        rng.next_range(-20, 21);
+        rng.next_range(-20, 21);
+        rng.next_max(3);
+        rng.next_range(-20, 21);
     }
 
     /// `AI_003_Fighters`' VortexRifleman arm (`NPC.cs:59147-59305`) — the
@@ -36134,10 +36161,11 @@ impl Npc {
     /// 300-px horizontal offset, the 20-px vertical spacing, the 0.3/8 and
     /// 0.3/7 accel/cap pairs) and the four-shot 577 salvo.
     ///
-    /// Deviations: the 229-dust arm (`:58532-58542`), the same-type
-    /// separation (`:58543-58564`) and the chase-correction
-    /// (`:58606-58613`'s `GetChaseResults`) are unmodelled; the port's
-    /// salvo fires the direct aim.
+    /// Deviations: the 229-dust body (`:59216-59226`) is a visual skip — its
+    /// RNG draws advance the stream in C# order; the same-type separation
+    /// (`:59227-59248`) reads the sim-stamped sibling pool (empty outside the
+    /// sim); the chase-correction (`:59290-59297`) rides
+    /// `crate::projectile::get_chase_results`.
     fn update_vortex_rifleman(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
         let (w, h) = self.size();
         let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
@@ -36203,6 +36231,37 @@ impl Npc {
                     self.vy += 0.3;
                 }
             }
+            // `NPC.cs:59216-59226` — the 229 exhaust dust arm: `Next(3)` on
+            // EVERY airborne tick; on a 0 it also draws
+            // `Utils.RandomVector2(Main.rand, -1f, 1f)` (2 `NextDouble`), the
+            // `1f + NextFloat() * 0.5f` scale and `Dust.NewDust(vector25, 8,
+            // 8, 229)`'s internals. The dust body stays a visual skip; the
+            // shared `UpdateNPCs` stream advances in C# order.
+            if rng.next_max(3) == 0 {
+                let _ = rng.next_double();
+                let _ = rng.next_double();
+                let _ = rng.next_float();
+                Self::new_dust_rng_draws(rng, 8, 8);
+            }
+            // `NPC.cs:59227-59248` — the same-type separation: every active
+            // 425 sibling within Manhattan `width` of the top-left pushes
+            // ±0.15 on each axis (the sim stamps the live sibling pool at the
+            // NPC's own slot turn: lower slots already moved this tick).
+            for i in 0..self.vortex_rifleman_siblings.len() {
+                let (ox, oy) = self.vortex_rifleman_siblings[i];
+                if (self.x - ox).abs() + (self.y - oy).abs() < w {
+                    if self.x < ox {
+                        self.vx -= 0.15;
+                    } else {
+                        self.vx += 0.15;
+                    }
+                    if self.y < oy {
+                        self.vy -= 0.15;
+                    } else {
+                        self.vy += 0.15;
+                    }
+                }
+            }
         } else if !confused
             && pcy + 100.0 < self.y
             && crate::projectile::can_hit(
@@ -36264,11 +36323,24 @@ impl Npc {
             // 20` from `Center`, NOT from the muzzle; a zero direction NaNs
             // into the `direction * 20` fallback.
             let d = ((pcx - cx).powi(2) + (pcy - cy).powi(2)).sqrt();
-            let (ax, ay) = if d > 0.0 {
+            let (mut ax, mut ay) = if d > 0.0 {
                 ((pcx - cx) / d * 20.0, (pcy - cy) / d * 20.0)
             } else {
                 (self.facing as f32 * 20.0, 0.0)
             };
+            // `NPC.cs:59290-59297` — the chase-correction
+            // (`Utils.GetChaseResults`, `Utils.cs:651-702`): chaser from the
+            // 30-px muzzle at speed 20, runner velocity × 0.5 / 2; on
+            // interception the aim vector becomes `ChaserVelocity / 2`.
+            if let Some(chase) = crate::projectile::get_chase_results(
+                Vec2::new(mx, my),
+                20.0,
+                Vec2::new(pcx, pcy),
+                Vec2::new(player.vx * 0.5 / 2.0, player.vy * 0.5 / 2.0),
+            ) {
+                ax = chase.chaser_velocity.x / 2.0;
+                ay = chase.chaser_velocity.y / 2.0;
+            }
             for shot in 0..4 {
                 let (mut vx, mut vy) = (ax, ay);
                 // `:58617`: `RandomVector2(Main.rand, -0.8, 0.8)` is drawn
@@ -36901,7 +36973,21 @@ impl Npc {
                         vy += (i as f32 - 4.5) * 1.0;
                         vx *= 1.2;
                         vy *= 1.2;
-                        self.wants_hostile_shot.push((454u16, cx, cy, vx, vy, 40));
+                        // `NPC.cs:42215`: `NewProjectile(..., 454, 40, 1f,
+                        // Main.myPlayer, 0f, whoAmI)` — the owner tag rides
+                        // the ai-payload seam (`ai1 = whoAmI`).
+                        self.wants_hostile_shot_ai
+                            .push(crate::npc::HostileShotAi {
+                                kind: 454,
+                                x: cx,
+                                y: cy,
+                                vx,
+                                vy,
+                                damage: 40,
+                                ai0: 0.0,
+                                ai1: self.slot as f32,
+                                scale: None,
+                            });
                     }
                     // `:41752-41758`: the SmoothStep slide at the 20-px
                     // cap over the 0.5 lerp.
@@ -36930,21 +37016,16 @@ impl Npc {
                 } else if num2 < 300.0 {
                     num4 = 3;
                     if num2 == 292.0 {
-                        // `:41778-41797`'s release wave: the 12-px lance
-                        // aimed from 350 px above the hand (the vanilla
-                        // rewrites the owned 454s — the port fires the
-                        // wave shot, the documented deviation).
+                        // `NPC.cs:42243-42262`: the release rewrites every
+                        // owned 454 (`ai[1] == whoAmI && ai[0] != -1`) to
+                        // `ai[0] = -1` with the 12-px lance velocity
+                        // `Normalize(player.Center - (Center + (0,-350)))`
+                        // (NaN -> UnitY); no projectile is created. The sim's
+                        // pool drain consumes the request.
                         let (dx, dy) = (pcx - cx, pcy - (cy - 350.0));
                         let d = (dx * dx + dy * dy).sqrt();
                         let (nx, ny) = if d > 0.0 { (dx / d, dy / d) } else { (0.0, 1.0) };
-                        self.wants_hostile_shot.push((
-                            462u16,
-                            cx,
-                            cy - 350.0,
-                            nx * 12.0,
-                            ny * 12.0,
-                            30,
-                        ));
+                        self.wants_hand454_release = Some((nx * 12.0, ny * 12.0));
                     }
                     // `:41799-41805`: the ride back at the 14-px cap over
                     // the 0.1 lerp.
@@ -36995,10 +37076,14 @@ impl Npc {
         }
         self.x += self.vx;
         self.y += self.vy;
-        // `:41847-41865`'s frame box clamp: min = core + (220·num, −60) +
-        // (110·num, −150), max = min + (370·num, 150) — the clamp rides
-        // `Center + velocity` (S1-D-3: the port's constants were −100 /
-        // 590·num / +90).
+        // `NPC.cs:42314-42332`'s frame box clamp: min = core + (220·num, −60) +
+        // (110·num, −150), max = min + (370·num, 150). The C# clamps
+        // `Center + velocity` at pre-move `Center` (`Center = clamp(C0 + v) − v`)
+        // and UpdateNPC's tail then adds `v` once, ending the tick at
+        // `clamp(C0 + v)`. The inline `self.x += self.vx` above already
+        // applied `v`, so clamp the integrated centre directly — no second
+        // velocity term (audit 4 c8324-c8329). S1-D-3: the port's constants
+        // were −100 / 590·num / +90.
         let min_x = self.carrier_x + 220.0 * num + 110.0 * num;
         let max_x = min_x + 370.0 * num;
         let min_y = self.carrier_y - 60.0 - 150.0;
@@ -37014,11 +37099,11 @@ impl Npc {
             (max_y, min_y)
         };
         let (ncx, ncy) = (
-            (self.x + w * 0.5 + self.vx).clamp(lo_x, hi_x),
-            (self.y + h * 0.5 + self.vy).clamp(lo_y, hi_y),
+            (self.x + w * 0.5).clamp(lo_x, hi_x),
+            (self.y + h * 0.5).clamp(lo_y, hi_y),
         );
-        self.x = ncx - self.vx - w * 0.5;
-        self.y = ncy - self.vy - h * 0.5;
+        self.x = ncx - w * 0.5;
+        self.y = ncy - h * 0.5;
         // `:41866-41882`'s eyelid frame counter: `num4 * 7`, clamped
         // [0, 21] — it gates `dontTakeDamage` at the arm's top.
         let target = (num4 * 7) as f32;
@@ -37031,24 +37116,29 @@ impl Npc {
         self.frame_counter = self.frame_counter.clamp(0.0, 21.0);
     }
 
-    /// `AI_079_MoonLordHead` (`NPC.cs:42084-42457`) — the 396: the head
+    /// `AI_079_MoonLordHead` (`NPC.cs:42553-42931`) — the 396: the head
     /// row of `MoonLordAttacksArray`, the eye's open/close factor, the
     /// phantom deathray (455), the Moon Leech summon (456) and the
     /// retargeting laser (462).
     fn update_moon_lord_head(&mut self, _world: &World, player: &Player, rng: &mut UnifiedRandom) {
-        // `:42086-42091`'s orphan guard (the pre-pass owns the link): the
+        // `NPC.cs:42555-42560`'s orphan guard (the pre-pass owns the link): the
         // `active = false` bypasses checkDead (the flag, S1-D-3).
         if !self.moon_core_alive {
             self.hp = 0;
             self.moon_despawn_kill = true;
             return;
         }
-        // `:42096-42097`: the iris frame gates the damage; the head never
+        // `NPC.cs:42561-42564`: the closed-lid tick pops every attached
+        // explosive owned by the local player before the damage gate.
+        if self.moon_local[3] == 13.0 && !self.dont_take_damage {
+            self.wants_pop_attached = true;
+        }
+        // `NPC.cs:42565`: the iris frame gates the damage; the head never
         // moves on its own — the slot owns its position.
         self.dont_take_damage = self.moon_local[3] >= 15.0;
         self.vx = 0.0;
         self.vy = 0.0;
-        // `:42098`'s fixed slot: the core's centre 400 px up.
+        // `NPC.cs:42567`'s fixed slot: the core's centre 400 px up.
         self.x = self.carrier_x - self.size().0 * 0.5;
         self.y = self.carrier_y - 400.0 - self.size().1 * 0.5;
         let (cx, cy) = (self.carrier_x, self.carrier_y - 400.0);
@@ -37057,7 +37147,12 @@ impl Npc {
         self.ai[1] += 1.0;
         let (pick, num, dur) = Self::moon_lord_pick(&row, &mut self.ai[1]);
         if self.ai[0] >= 0.0 {
+            let prev_ai0 = self.ai[0];
             self.ai[0] = row[pick].0 as f32;
+            // `NPC.cs:42598-42601`: a changed table pick flags netUpdate.
+            if self.ai[0] != prev_ai0 {
+                self.net_update = true;
+            }
         }
         // `:42172-42346`'s frame drivers: num3 = the iris driver (×7,
         // `:42347`), num4 = the lid driver (×5, `:42364`) — S1-D-3: the
@@ -37165,6 +37260,8 @@ impl Npc {
                             scale: None,
                         });
                         self.ai[2] = (uy.atan2(ux) + std::f32::consts::PI * 3.0) * sign;
+                        // `NPC.cs:42714`: netUpdate = true after the 455 spawn.
+                        self.net_update = true;
                     }
                     self.moon_local[1] = (self.moon_local[1] + 0.05).min(1.0);
                     // `:42251-42259`'s sweep accumulator.
@@ -37264,14 +37361,14 @@ impl Npc {
         let _ = rng;
     }
 
-    /// `AI_081_TrueEyeOfCthulhu` (`NPC.cs:42459-42922`) — the 400: the
+    /// `AI_081_TrueEyeOfCthulhu` (`NPC.cs:42933-43405`) — the 400: the
     /// `MoonLordAttacksArray2` sequencer, the aimed drift (0), the
     /// retargeting laser (1), the orbit + the 454 release (2), the ring's
     /// 452 volley (3) and the phantom deathray (4).
     ///
     /// Deviations: the 454/452 projectile engines (the vanilla's aiStyle
     /// 82/83) are unmodelled — the orbit's owned-454 velocity boosts and
-    /// retargets (`:42699-42707`/`:42722-42731`/`:43178-43186`/`:43201-43210`)
+    /// retargets (`NPC.cs:43173-43187`/`:43199-43210`)
     /// are queued on `wants_eye454_boost`/`wants_eye454_release` for the
     /// sim's projectile-pool drain (F041 PARTIAL: the old per-tick fresh 454
     /// push on the release window was wrong and is gone); the 229 dust (the
@@ -37319,6 +37416,8 @@ impl Npc {
         let dying = self.ai[0] == -2.0;
         if row[pick].0 as f32 != self.ai[0] && (!dying || row[pick].0 == 0) {
             self.ai[0] = row[pick].0 as f32;
+            // `NPC.cs:42972`: a changed table pick flags netUpdate.
+            self.net_update = true;
         }
         match self.ai[0] as i32 {
             -1 => {
@@ -37463,6 +37562,11 @@ impl Npc {
                     // projectile-pool drain (F041 PARTIAL; no per-tick fresh 454).
                     let ang = self.ai[2] - std::f32::consts::FRAC_PI_2;
                     let (ux, uy) = (ang.cos() * 12.0, ang.sin() * 12.0);
+                    // `NPC.cs:43195-43198`: the release's first tick flags
+                    // netUpdate.
+                    if num == 105.0 {
+                        self.net_update = true;
+                    }
                     self.vx = ux * 2.0;
                     self.vy = uy * 2.0;
                     self.wants_eye454_release = Some((ux, uy));
@@ -37593,6 +37697,8 @@ impl Npc {
                             scale: None,
                         });
                         self.ai[2] = (uy.atan2(ux) + std::f32::consts::PI * 3.0) * sign;
+                        // `NPC.cs:43378`: netUpdate = true after the 455 spawn.
+                        self.net_update = true;
                     }
                     self.moon_local[1] = (self.moon_local[1] + 0.05).min(1.0);
                     let dir = if self.ai[2] >= 0.0 { 1.0 } else { -1.0 };
@@ -73062,13 +73168,15 @@ mod f445_tests {
         n.vy = -5.0;
         n.update_nebula_beast(&w, &player, &mut rng, &mut dust, &dctx);
         assert_eq!(n.ai[1], 1.0);
-        assert_eq!(n.vx, 0.0, "0.3 * 0.7 = 0.21 snaps to 0");
-        // Outside the band the scaled vx stands.
+        // 0.3 * 0.7 = 0.21 snaps to 0, then the 423 accel row adds 0.2 toward
+        // the facing (`NPC.cs:63366-63488`).
+        assert_eq!(n.vx, 0.2, "0.3 * 0.7 = 0.21 snaps to 0, then +0.2 accel");
+        // Outside the band the scaled vx stands and the accel row adds 0.2.
         let mut n2 = Npc::new(NpcKind::NebulaBeast, 100.0, 100.0, 1, 0.0);
         n2.ai = [0.0, 0.0, 1.0, 0.0];
         n2.vx = 2.0;
         n2.update_nebula_beast(&w, &player, &mut rng, &mut dust, &dctx);
-        assert!((n2.vx - 1.4).abs() < 1e-5, "2.0 * 0.7 = 1.4, got {}", n2.vx);
+        assert!((n2.vx - 1.6).abs() < 1e-5, "2.0 * 0.7 = 1.4, +0.2 accel = 1.6, got {}", n2.vx);
 
         // Close charge hop: grounded, |vx| > 3 and closing within 100 px.
         let (bw, bh) = NpcKind::NebulaBeast.size();
@@ -73091,9 +73199,13 @@ mod f445_tests {
         assert!((-0.5..0.5).contains(&idle.vy), "no hop at |vx| <= 3, vy={}", idle.vy);
     }
 
-    /// F445 c0936 — `NPC.cs:59284-59303`: the 577 salvo's vector is
-    /// `DirectionTo(player.Center) * 20` from `Center` (`Entity.cs:205-208`);
-    /// the 30-px muzzle is only the spawn point.
+    /// F445 c0936 + Audit 4 p00271 c8299/c8301/c8302 — `NPC.cs:59284-59303`:
+    /// the direct `DirectionTo(player.Center) * 20` aim (from `Center`, the
+    /// 30-px muzzle is only the spawn point) is overridden by the
+    /// `Utils.GetChaseResults` interception lead `ChaserVelocity / 2`
+    /// (`:59290-59297`); a stationary target's lead is the muzzle-to-target
+    /// unit vector × 10. The salvo damage is the difficulty remap
+    /// `GetAttackDamage_ForProjectiles(75f, 50f)` (`:59298`).
     #[test]
     fn f445_c0936_storm_diver_salvo_aims_from_center() {
         let w = air_world();
@@ -73108,17 +73220,39 @@ mod f445_tests {
         let (cx, cy) = (100.0 + rw * 0.5, 100.0 + rh * 0.5);
         player.x = cx + 100.0 - player.width * 0.5;
         player.y = cy - player.height * 0.5;
+        player.vx = 0.0;
+        player.vy = 0.0;
         let mut rng = UnifiedRandom::new(1);
         n.update_vortex_rifleman(&w, &player, &mut rng);
         assert_eq!(n.wants_hostile_shot.len(), 4, "the four-shot salvo");
-        let (mx, my, vx, vy) = {
+        let (mx, my, vx, vy, dmg) = {
             let s = n.wants_hostile_shot[0];
-            (s.1, s.2, s.3, s.4)
+            (s.1, s.2, s.3, s.4, s.5)
         };
         assert!((mx - (cx + 30.0)).abs() < 1e-3, "muzzle spawn x, got {mx}");
         assert!((my - (cy + 2.0)).abs() < 1e-3, "muzzle spawn y, got {my}");
-        assert!((vx - 20.0).abs() < 1e-3, "aim from Center is +20 on X, got {vx}");
-        assert!(vy.abs() < 1e-3, "aim from Center is 0 on Y, got {vy}");
+        // chaserPosition = muzzle, runner = player centre: delta (70, -2),
+        // ChaserVelocity / 2 = delta * 20 / len / 2 = delta * 10 / len.
+        let len = (70.0f32 * 70.0 + 2.0 * 2.0).sqrt();
+        assert!(
+            (vx - 70.0 / len * 10.0).abs() < 1e-3,
+            "the interception lead is +10 toward X, got {vx}"
+        );
+        assert!(
+            (vy - -2.0 / len * 10.0).abs() < 1e-3,
+            "the interception lead is -0.285 on Y, got {vy}"
+        );
+        assert_eq!(dmg, 75, "Classic GetAttackDamage_ForProjectiles(75, 50)");
+
+        // Expert difficulty (`NPC.cs:59298`): 75 remaps to 50.
+        let mut ew = air_world();
+        ew.game_mode = 1;
+        n.ai[3] = 30.0;
+        n.wants_hostile_shot.clear();
+        let mut rng2 = UnifiedRandom::new(2);
+        n.update_vortex_rifleman(&ew, &player, &mut rng2);
+        assert_eq!(n.wants_hostile_shot.len(), 4);
+        assert_eq!(n.wants_hostile_shot[0].5, 50, "Expert remap 75 -> 50");
     }
 
     /// F445 c0937 — `NPC.cs:59158-59161`: the airborne `ai[2] == 1` branch

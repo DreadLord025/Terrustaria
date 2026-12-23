@@ -42,6 +42,12 @@ pub struct RegenState {
     /// 6-point cadence (`ApplyNebulaBuffMana` `:19677-19697`) — zeroed
     /// whenever the tier is 0 (`:19695`), NOT by `ResetEffects`.
     pub nebula_mana_counter: i32,
+    /// Audit-4 c19578 — the five `(float)Main.rand.Next(20, 26) * 0.1f` dust
+    /// scales rolled INLINE at the full-bar trigger (`Player.cs:19664-19667`
+    /// inside `UpdateManaRegen`, after `PlaySound(25)` and before `statMana =
+    /// statManaMax2`), queued for the drain's 5-dust spawn (the drain no longer
+    /// draws `Next(20, 26)`). `None` until a refill triggers.
+    pub mana_full_scales: Option<[f32; 5]>,
 }
 
 /// The drain lanes' death attribution — the `PlayerDeathReason.ByOther(N)`
@@ -539,13 +545,13 @@ pub fn update_life_regen(
     // drain lanes (`:19418-19419`): a dead player still runs the fast /
     // starving / generic chunk loops, whose `statLife <= 0` arm fires `KillMe`
     // on every chunk (`:19425-19439`, `:19456-19459`, `:19468-19490`). The
-    // port keeps its one-death-per-tick DELIBERATE DEVIATION (docs/ANALYSIS.md,
-    // Phase 4: the first hp ≤ 0 crossing returns the lane reason and clamps
-    // hp to 0, while the C# `while` loops have no break and keep chunking
-    // with `statLife` negative), but no longer skips the drain itself (c2056).
+    // port drains each `while` loop to the C# remainder with `statLife`
+    // unclamped (negative after a killing chunk, exactly as in the C#) and
+    // surfaces one per-tick `Some(reason)` for the death pipeline; the drain
+    // itself still runs when hp is already gone (c2056, c19570/c19571).
     // The fast drain lane (`:19419-19442`): burned || suffocating ||
-    // (tongued && expert) — −600 counter chunks of 5 dmg, then an early
-    // return that keeps the generic lane out of this tick. C#
+    // (tongued && expert) — −600 counter chunks of 5 dmg, then a return that
+    // keeps the generic lane out of this tick. C#
     // (`Player.cs:19421-19440`):
     //   while (lifeRegenCount <= -600) {
     //       lifeRegenCount += 600;
@@ -556,19 +562,17 @@ pub fn update_life_regen(
     // chunk with `statLife` driven negative (−2, −7, ...). Death resolves
     // `KillMe(ByOther(dot_death_fast))` (`:19425-19439`).
     if in_.dot_fast_lane {
+        let mut died = false;
         while state.life_regen_count <= -FAST_LANE_CHUNK {
             state.life_regen_count += FAST_LANE_CHUNK;
             *life -= 5; // `HurtLifeRegen(5)` (`:19424`) — no iframes.
+            // `:19425-19439` — every chunk past the first hp ≤ 0 crossing
+            // fires `KillMe` with `statLife` negative; the loop keeps going.
             if *life <= 0 {
-                // DELIBERATE DEVIATION from `Player.cs:19421-19440`: the C#
-                // loop keeps chunking a dead player; the port stops at the
-                // first hp ≤ 0 crossing — one death per tick
-                // (docs/ANALYSIS.md, Phase 4).
-                *life = 0;
-                return Some(in_.dot_death_fast);
+                died = true;
             }
         }
-        return None;
+        return if died { Some(in_.dot_death_fast) } else { None };
     }
     // `:19443-19461` — the starving lane, between the fast and generic drains:
     // `num12 = (statLifeMax2 / 50).max(2)`, `dmg = (ZoneDesert || ZoneSnow) ?
@@ -584,39 +588,39 @@ pub fn update_life_regen(
             num12
         };
         let num13 = 120 * num12;
+        let mut died = false;
         while state.life_regen_count <= -num13 {
             state.life_regen_count += num13;
             *life -= dmg; // `HurtLifeRegen(dmg)` (`:19455`)
+            // `:19452-19460` — no break: the loop keeps calling
+            // `KillMe(ByOther(18), 10, 0)` on every chunk with `statLife`
+            // negative; the remainder matches the C#.
             if *life <= 0 {
-                // DELIBERATE DEVIATION from `Player.cs:19452-19460`: the C#
-                // `while (lifeRegenCount <= -num13)` has no break and keeps
-                // calling `KillMe(ByOther(18), 10, 0)` on every chunk with
-                // `statLife` negative; the port clamps to 0 and returns one
-                // reason per tick (docs/ANALYSIS.md, Phase 4).
-                *life = 0;
-                return Some(DotDeath::Starved);
+                died = true;
             }
         }
-        return None;
+        return if died { Some(DotDeath::Starved) } else { None };
     }
     // The generic negative drain (`:19463-19491`): at most 4 hp per examined
     // chunk, scaling with how deep the counter is; death resolves
     // `KillMe(ByOther(dot_death_generic))` (`:19468-19490`).
+    let mut died = false;
     while state.life_regen_count <= -LIFE_CHUNK {
         let num11 = (state.life_regen_count / -LIFE_CHUNK).min(4);
         state.life_regen_count += LIFE_CHUNK * num11;
         *life -= num11;
+        // `:19468-19490` — no break: keep chunking (`HurtLifeRegen(num14)`)
+        // to the C# remainder with `statLife` negative; `KillMe` fires per
+        // chunk and one per-tick reason surfaces.
         if *life <= 0 {
-            // DELIBERATE DEVIATION from `Player.cs:19463-19490`: the C#
-            // `while (lifeRegenCount <= -120)` has no break and keeps
-            // chunking (`HurtLifeRegen(num14)`) with `statLife` negative; the
-            // port clamps to 0 and returns one reason per tick
-            // (docs/ANALYSIS.md, Phase 4).
-            *life = 0;
-            return Some(in_.dot_death_generic);
+            died = true;
         }
     }
-    None
+    if died {
+        Some(in_.dot_death_generic)
+    } else {
+        None
+    }
 }
 
 /// `DebugOptions.ManaV2` (`Testing/DebugOptions.cs:26`, field initializer
@@ -670,21 +674,43 @@ pub fn apply_mana_regen_delay(state: &mut RegenState, max_mana: i32, mana: i32, 
     }
 }
 
-/// `Player.CheckMana` (`Player.cs:53237-53278`) — the weapon/channel pay.
-/// `slow_magic_use` is the Player field the entry clears (`:53239`) and the
-/// ManaV2 empty arm arms (`DoRunOutOfManaEffect` `:53280-53283`). Under the
-/// shipped ManaV2 the check NEVER refuses: enough mana pays
-/// `(int)(amount * mana_cost)` (`:53240-53248`); not enough drains the bar to
-/// 0 and arms the 2.5× slow cast (`:53271-53276` — the manaFlower lane
-/// `:53249-53270` lands the same V2 arm after its QuickMana, which the port
-/// has no potion seam for yet). The V1 refusal lanes (`:53269`, `:53277`)
-/// are unreachable while [`MANA_V2`] stands.
+/// `Player.CheckMana` (`Player.cs:53237-53278`) — the pool-side pure pay for
+/// callers without an inventory. `slow_magic_use` is the Player field the
+/// entry clears (`:53239`) and the ManaV2 empty arm arms
+/// (`DoRunOutOfManaEffect` `:53280-53283`). Under the shipped ManaV2 the
+/// check NEVER refuses: enough mana pays `(int)(amount * mana_cost)`
+/// (`:53240-53248`); not enough drains the bar to 0 and arms the 2.5× slow
+/// cast (`:53271-53276`). This wrapper is the `manaFlower == false` arm (see
+/// [`check_mana_with_quick_mana`] for the full C# order with the flower
+/// lane `:53249-53270`; the App-level twin is
+/// `potions::check_mana_with_flower_on`). The V1 refusal lanes (`:53269`,
+/// `:53277`) are unreachable while [`MANA_V2`] stands.
 pub fn check_mana(
     mana: &mut i32,
     slow_magic_use: &mut bool,
     amount: i32,
     mana_cost: f32,
     pay: bool,
+) -> bool {
+    check_mana_with_quick_mana(mana, slow_magic_use, amount, mana_cost, pay, false, |_| {})
+}
+
+/// `Player.CheckMana` (`Player.cs:53237-53278`) WITH the manaFlower arm
+/// (`:53249-53270`, c19572-c19575/c19577): after the enough-mana pay
+/// (`:53240-53248`), a worn Mana Flower runs `QuickMana()` (`:53253` — the
+/// `quick_mana` seam, which restores `mana`), re-tests `statMana >= num`
+/// (`:53255`) and pays/returns true (`:53255-53262`); only a bar still short
+/// falls into the flower lane's ManaV2 empty arm (`:53263-53268`: drain to 0,
+/// arm `slowMagicUse`). Without the flower the plain ManaV2 arm
+/// (`:53271-53276`) runs as before.
+pub fn check_mana_with_quick_mana<F: FnOnce(&mut i32)>(
+    mana: &mut i32,
+    slow_magic_use: &mut bool,
+    amount: i32,
+    mana_cost: f32,
+    pay: bool,
+    mana_flower: bool,
+    quick_mana: F,
 ) -> bool {
     *slow_magic_use = false; // `:53239`
     let num = (amount as f32 * mana_cost) as i32; // `:53240`
@@ -694,9 +720,24 @@ pub fn check_mana(
         }
         return true;
     }
+    if mana_flower {
+        quick_mana(mana); // `:53253` — QuickMana()
+        if *mana >= num {
+            if pay {
+                *mana -= num; // `:53257-53260`
+            }
+            return true; // `:53261`
+        }
+        // `:53263-53268` — the flower lane's ManaV2 twin of the empty arm.
+        if MANA_V2 {
+            *mana = 0;
+            *slow_magic_use = true;
+            return true;
+        }
+        return false;
+    }
     if MANA_V2 {
-        // `:53271-53276` (and the flower lane's twin `:53263-53268`):
-        // `statMana = 0; DoRunOutOfManaEffect(); return true`.
+        // `:53271-53276`: `statMana = 0; DoRunOutOfManaEffect(); return true`.
         *mana = 0;
         *slow_magic_use = true;
         return true;
@@ -728,6 +769,11 @@ fn apply_nebula_buff_mana(state: &mut RegenState, level: i32, mana: &mut i32, ma
 /// `Player.UpdateManaRegen` (`Player.cs:19526-19675`). Returns true when this
 /// tick refilled the last missing mana point (the full-bar sound + dust in the
 /// C# — W4-d79 wired the cue + burst through the `pending_mana_full` lane).
+/// Audit-4 c19578: the five `Next(20, 26) * 0.1f` dust-scale draws are taken
+/// INLINE here on `rng` (the UpdatePlayers stream) at the `:19664-19671` point
+/// — before the rest of `Player.Update` — and stored in
+/// [`RegenState::mana_full_scales`] for the drain's `NewDust` spawns; only the
+/// unpositioned sound cue stays on the pending flag.
 /// `manaRegenDelayBonus` has no grant source in the source (`:18757` is
 /// its only write, 0f) — folded out (noted in ANALYSIS). The
 /// `DebugOptions.DrawManaEstimates` block (`:19594-19643`, flag TRUE at
@@ -748,6 +794,7 @@ pub fn update_mana_regen(
     in_: &RegenInputs,
     mana: &mut i32,
     flags: ManaRegenFlags,
+    rng: &mut dyn tr_core::loot::DropRng,
 ) -> bool {
     apply_nebula_buff_mana(state, in_.nebula_level_mana, mana, in_.max_mana); // `:19529`
     if state.mana_regen_delay > 0.0 {
@@ -817,6 +864,16 @@ pub fn update_mana_regen(
             // `statMana = statManaMax2`.
             if flag4 {
                 refilled = true;
+                // `:19664-19667` — the chime (case 25, no draws), then the
+                // five `(float)Main.rand.Next(20, 26) * 0.1f` scale draws
+                // INLINE on the UpdatePlayers stream at the C# point, ahead of
+                // the rest of `Player.Update` (audit-4 c19578). The drain
+                // replays only the `NewDust` spawns with these scales.
+                let mut scales = [0.0f32; 5];
+                for s in scales.iter_mut() {
+                    *s = rng.next_range(20, 26) as f32 * 0.1;
+                }
+                state.mana_full_scales = Some(scales);
             }
             *mana = in_.max_mana;
         }
@@ -1020,9 +1077,9 @@ mod tests {
         in_.standing_still = true;
         let mut mana = 100;
         apply_mana_regen_delay(&mut st, 200, mana, false); // 4
-        update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default());
+        update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default(), &mut tr_core::UnifiedRandom::default());
         assert_eq!(st.mana_regen_delay, 2.0); // −1 base −1 still
-        update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default());
+        update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default(), &mut tr_core::UnifiedRandom::default());
         assert!(st.mana_regen_delay <= 0.0); // 4 − 2×2 → 0
                                              // Once the delay is gone the regen line starts: base 200/3+1 = 67,
                                              // doubled while still → 134, ×(0.5+0.5·frac).
@@ -1041,13 +1098,13 @@ mod tests {
         in_.standing_still = true;
         in_.used_arcane_crystal = true;
         apply_mana_regen_delay(&mut st, 200, mana, false); // 4
-        update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default());
+        update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default(), &mut tr_core::UnifiedRandom::default());
         // −1 base −1 still −0.05 crystal = 1.95 (the plain path lands 2.0).
         assert!((st.mana_regen_delay - 1.95).abs() < 1e-5);
         // Drain the delay, then pin the regen line: base 200/3+1 = 67,
         // doubled while still → 134, + 200/50 = 4 → 138, ×(0.5+0.5·0.5).
         st.mana_regen_delay = 0.0;
-        update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default());
+        update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default(), &mut tr_core::UnifiedRandom::default());
         assert_eq!(st.mana_regen, (138.0 * 0.75) as i32, "the +max/50 row");
     }
 
@@ -1160,9 +1217,9 @@ mod tests {
         let mut life = 3;
         let death = update_life_regen(&mut st, &in_, &mut life);
         assert_eq!(death, Some(DotDeath::Starved));
-        // Deviation: C# `:19452-19460` leaves statLife at −1 (3 − 4) before
-        // the loop exits; the port clamps it to 0 (docs/ANALYSIS.md, Phase 4).
-        assert_eq!(life, 0);
+        // C# `:19452-19460` leaves statLife at −1 (3 − 4) when the loop exits
+        // (`HurtLifeRegen` does not clamp; c19570/c19571).
+        assert_eq!(life, -1);
         // `DeathText.Starved_1..3` (`Lang.cs:1142`).
         let (key, variants) = crate::death::death_text_key(DotDeath::Starved);
         assert_eq!((key, variants), ("DeathText.Starved", 3));
@@ -1176,7 +1233,7 @@ mod tests {
         let mut mana = 19;
         let in_ = inputs(400, 20);
         for _ in 0..60 {
-            update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default());
+            update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default(), &mut tr_core::UnifiedRandom::default());
         }
         assert_eq!(mana, 20);
         assert!(st.mana_regen_count >= 0 && st.mana_regen_count < 120);
@@ -1194,7 +1251,7 @@ mod tests {
         mana = 19;
         let mut refills = 0;
         for _ in 0..40 {
-            if update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default()) {
+            if update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default(), &mut tr_core::UnifiedRandom::default()) {
                 refills += 1;
             }
             if mana == 20 && refills > 0 {
@@ -1212,7 +1269,7 @@ mod tests {
         let mut mana = 100;
         let mut in_ = inputs(400, 200);
         in_.grappling = true;
-        update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default());
+        update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default(), &mut tr_core::UnifiedRandom::default());
         assert!(st.mana_regen_delay <= 0.0); // −1 base −1 grapple
                                              // The regen line doubles while grappled: (200/3+1)×2 = 134, then
                                              // ×(0.5+0.5·(100/200)) = ×0.75 → 100.
@@ -1249,6 +1306,57 @@ mod tests {
     }
 
     #[test]
+    fn s1_p_i19_check_mana_flower_lane_drinks_then_pays_before_the_v2_arm() {
+        // `Player.cs:53249-53270`: a short pay with the Mana Flower runs
+        // `QuickMana()` (`:53253`) and re-tests `statMana >= num`; paying from
+        // the refilled bar leaves `slowMagicUse` false. The seam models a
+        // drink that restores 20 mana.
+        let mut mana = 3;
+        let mut slow = true;
+        let mut drank = 0;
+        assert!(check_mana_with_quick_mana(
+            &mut mana,
+            &mut slow,
+            9,
+            1.0,
+            true,
+            true,
+            |m| {
+                drank += 1;
+                *m = (*m + 20).min(20);
+            },
+        ));
+        assert_eq!(drank, 1, "QuickMana ran once");
+        assert_eq!(mana, 17, "refilled to 20, then paid 9");
+        assert!(!slow, "the post-drink pay never arms slowMagicUse");
+        // A drink that still cannot cover the cost falls to the flower lane's
+        // ManaV2 empty arm (`:53263-53268`): drain to 0 + slow cast.
+        let mut mana = 3;
+        let mut slow = false;
+        assert!(check_mana_with_quick_mana(
+            &mut mana, &mut slow, 9, 1.0, true, true, |_| {},
+        ));
+        assert_eq!(mana, 0);
+        assert!(slow);
+        // Without the flower the seam never drinks (`:53271-53276`).
+        let mut mana = 3;
+        let mut slow = false;
+        let mut drank = 0;
+        assert!(check_mana_with_quick_mana(
+            &mut mana,
+            &mut slow,
+            9,
+            1.0,
+            true,
+            false,
+            |_| drank += 1,
+        ));
+        assert_eq!(drank, 0);
+        assert_eq!(mana, 0);
+        assert!(slow);
+    }
+
+    #[test]
     fn s1_p_i19_the_mana_v2_delay_caps_at_four_and_pins_while_mana_remains() {
         // `ApplyManaRegenerationDelay` (`Player.cs:19511-19523`): the V2 cap
         // pins EVERY delay above 4 down to 4, then mana > 0 pins 4 again.
@@ -1276,7 +1384,7 @@ mod tests {
         };
         let mut mana = 100;
         let in_ = inputs(400, 200);
-        update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default());
+        update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default(), &mut tr_core::UnifiedRandom::default());
         // delay 3 → 2 (still in the window); base 67 × (0.5+0.5·0.5) = 50.25
         // × 0.05 = 2.5125 → 2.
         assert_eq!(st.mana_regen_delay, 2.0);
@@ -1288,7 +1396,7 @@ mod tests {
             mana_regen_delay: 5.0,
             ..Default::default()
         };
-        update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default());
+        update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default(), &mut tr_core::UnifiedRandom::default());
         assert_eq!(st.mana_regen_delay, 4.0);
         assert_eq!(st.mana_regen, 0);
     }
@@ -1308,7 +1416,7 @@ mod tests {
         let mut in_ = inputs(400, 20);
         in_.standing_still = true;
         let flags = ManaRegenFlags { item_in_use: true };
-        let refilled = update_mana_regen(&mut st, &in_, &mut mana, flags);
+        let refilled = update_mana_regen(&mut st, &in_, &mut mana, flags, &mut tr_core::UnifiedRandom::default());
         // base (20/3+1)×2 = 14 × (0.5+0.5·0.95) = 13.65 → 13; 119+13 = 132
         // → one chunk, the point lands, the trigger is suppressed.
         assert_eq!(mana, 20, "the point lands even mid-animation");
@@ -1322,7 +1430,7 @@ mod tests {
             ..Default::default()
         };
         let mut mana = 19;
-        let refilled = update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default());
+        let refilled = update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default(), &mut tr_core::UnifiedRandom::default());
         assert_eq!(mana, 20);
         assert!(refilled, "the last point fires the sound/dust trigger");
     }
@@ -1339,7 +1447,7 @@ mod tests {
         };
         let mut mana = 20;
         let in_ = inputs(400, 20);
-        let refilled = update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default());
+        let refilled = update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default(), &mut tr_core::UnifiedRandom::default());
         assert_eq!(mana, 20);
         assert!(!refilled, "already full — no trigger");
     }
@@ -1368,7 +1476,7 @@ mod tests {
         let mut in_on = inputs(400, 200);
         in_on.mana_regen_buff = true;
         let mut mana = 100;
-        update_mana_regen(&mut off, &in_off, &mut mana, ManaRegenFlags::default());
+        update_mana_regen(&mut off, &in_off, &mut mana, ManaRegenFlags::default(), &mut tr_core::UnifiedRandom::default());
         update_mana_regen(&mut on, &in_on, &mut mana, ManaRegenFlags::default());
         assert_eq!(off.mana_regen_delay, 3.0);
         assert_eq!(on.mana_regen_delay, 2.0, "the buff's extra decrement");
@@ -1381,7 +1489,7 @@ mod tests {
         let mut off = RegenState::default();
         let mut on = RegenState::default();
         let mut mana = 100;
-        update_mana_regen(&mut off, &in_off, &mut mana, ManaRegenFlags::default());
+        update_mana_regen(&mut off, &in_off, &mut mana, ManaRegenFlags::default(), &mut tr_core::UnifiedRandom::default());
         update_mana_regen(&mut on, &in_on, &mut mana, ManaRegenFlags::default());
         assert_eq!(off.mana_regen, 50, "the 0.5-base fraction ramp");
         assert_eq!(on.mana_regen, 134, "the doubling + the 1.0 scaler");
@@ -1390,7 +1498,7 @@ mod tests {
         let mut off = RegenState::default();
         let mut on = RegenState::default();
         let mut mana = 0;
-        update_mana_regen(&mut off, &in_off, &mut mana, ManaRegenFlags::default());
+        update_mana_regen(&mut off, &in_off, &mut mana, ManaRegenFlags::default(), &mut tr_core::UnifiedRandom::default());
         update_mana_regen(&mut on, &in_on, &mut mana, ManaRegenFlags::default());
         assert_eq!(off.mana_regen, 33, "0.5 at the empty bar");
         assert_eq!(on.mana_regen, 134, "num9 = 1 ignores the fraction");
@@ -1412,11 +1520,11 @@ mod tests {
         in_.nebula_level_mana = 1;
         st.mana_regen_delay = 100.0; // the regen line stays off — pure nebula
         for _ in 0..5 {
-            update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default());
+            update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default(), &mut tr_core::UnifiedRandom::default());
         }
         assert_eq!(st.nebula_mana_counter, 5);
         assert_eq!(mana, 10); // 5 < 6 — nothing yet
-        update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default());
+        update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default(), &mut tr_core::UnifiedRandom::default());
         assert_eq!(mana, 11); // counter 6 → −6 → +1 (`:19683-19686`)
         assert_eq!(st.nebula_mana_counter, 0);
         // Tier 3: counter 0→3→6 grants at tick 2, then 3→6 grants again at
@@ -1430,7 +1538,7 @@ mod tests {
         let mut gains = 0;
         for _ in 0..4 {
             let before = mana;
-            update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default());
+            update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default(), &mut tr_core::UnifiedRandom::default());
             let gain = mana - before;
             assert!(gain <= 1, "single-if grant, got {gain}");
             gains += gain;
@@ -1444,13 +1552,13 @@ mod tests {
         };
         let mut mana = 200;
         in_.nebula_level_mana = 1;
-        update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default());
+        update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default(), &mut tr_core::UnifiedRandom::default());
         assert_eq!(mana, 200); // +1 → 201 → clamped back to max
         assert_eq!(st.nebula_mana_counter, 0);
         // Tier 0 zeroes a partial counter (`:19695`) — NOT ResetEffects.
         in_.nebula_level_mana = 0;
         st.nebula_mana_counter = 4;
-        update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default());
+        update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default(), &mut tr_core::UnifiedRandom::default());
         assert_eq!(st.nebula_mana_counter, 0);
     }
 
@@ -1466,7 +1574,7 @@ mod tests {
         let mut mana = 10;
         let mut in_ = inputs(400, 200);
         in_.nebula_level_mana = 1;
-        update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default());
+        update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default(), &mut tr_core::UnifiedRandom::default());
         assert_eq!(mana, 11); // the nebula point landed
         assert_eq!(st.mana_regen_delay, 3.0); // countdown ran after
         // The sub-4 window opened this same tick (flag3) — the line runs at
@@ -1486,7 +1594,7 @@ mod tests {
         let mut in_ = inputs(400, 200);
         in_.standing_still = true;
         in_.used_arcane_crystal = true;
-        update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default());
+        update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default(), &mut tr_core::UnifiedRandom::default());
         assert!(
             (st.mana_regen_delay - 1.95).abs() < 1e-6,
             "4 −1 −1 −0.05 = 1.95, got {}",
@@ -1498,12 +1606,12 @@ mod tests {
             ..Default::default()
         };
         in_.used_arcane_crystal = false;
-        update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default());
+        update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default(), &mut tr_core::UnifiedRandom::default());
         assert_eq!(st.mana_regen_delay, 2.0);
         // An expired delay is not decremented at all (`:19530`).
         let mut st = RegenState::default();
         in_.used_arcane_crystal = true;
-        update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default());
+        update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default(), &mut tr_core::UnifiedRandom::default());
         assert_eq!(st.mana_regen_delay, 0.0);
     }
 
@@ -1517,7 +1625,7 @@ mod tests {
             let mut in_ = inputs(400, 200);
             in_.used_arcane_crystal = crystal;
             in_.standing_still = still;
-            update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default());
+            update_mana_regen(&mut st, &in_, &mut mana, ManaRegenFlags::default(), &mut tr_core::UnifiedRandom::default());
             st.mana_regen
         };
         // Moving, no crystal: 67 × (0.5+0.5·0.5) = 50.25 → 50.
@@ -1668,15 +1776,14 @@ mod tests {
         assert_eq!(death, None);
         // Fast lane killing mid-way (`:19421-19440`): −2000 → three 600
         // chunks to −200; hp 12 → 7 → 2 → −3. C# leaves statLife at −3 and
-        // calls KillMe on the third chunk; the port clamps hp to 0 —
-        // DELIBERATE DEVIATION (docs/ANALYSIS.md, Phase 4) — and returns
-        // exactly one reason.
+        // calls KillMe on the third chunk; the engine returns one per-tick
+        // reason (c19570/c19571).
         let mut st2 = RegenState::default();
         let mut hp2 = 12;
         in_.dot_fast_lane = true;
         in_.dot_death_fast = DotDeath::Suffocation;
         let death2 = update_life_regen(&mut st2, &in_, &mut hp2);
-        assert_eq!(hp2, 0, "deviation: C# statLife is −3 here");
+        assert_eq!(hp2, -3, "C# statLife 12 − 5 − 5 − 5 = −3");
         assert_eq!(death2, Some(DotDeath::Suffocation));
         assert_eq!(st2.life_regen_count, -200); // three 600-chunks
     }
@@ -1685,10 +1792,9 @@ mod tests {
     fn dot_drain_still_runs_when_hp_already_gone() {
         // c2056 — C# `:19419-19442`: the fast lane has NO `statLife <= 0`
         // guard before `while (lifeRegenCount <= -600)`; an already-dead player
-        // still drains (`lifeRegenCount += 600; HurtLifeRegen(5);` and the
-        // `statLife <= 0` arm fires `KillMe`, `:19425-19439`). The port keeps
-        // its documented one-death-per-tick deviation, so −2000 crosses the
-        // first chunk to −1400 and returns the fast-lane reason.
+        // still drains to the C# remainder (`lifeRegenCount += 600;
+        // HurtLifeRegen(5);` and the `statLife <= 0` arm fires `KillMe`,
+        // `:19425-19439`). −2000 at hp 0 → three chunks: count −200, hp −15.
         let mut st = RegenState {
             life_regen_count: -2000,
             ..Default::default()
@@ -1698,12 +1804,10 @@ mod tests {
         in_.dot_fast_lane = true;
         let death = update_life_regen(&mut st, &in_, &mut hp);
         assert_eq!(death, Some(DotDeath::Burned)); // `ByOther(8)` `:19437`
-        // Deviation (c2057): C# `:19424-19425` leaves statLife at −5 after
-        // the first chunk and keeps chunking; the port clamps hp to 0.
-        assert_eq!(hp, 0);
-        assert_eq!(st.life_regen_count, -1400); // −2000 + 600
+        assert_eq!(hp, -15, "C# `:19424-19425` chunks 3 × 5 with no clamp");
+        assert_eq!(st.life_regen_count, -200); // −2000 + 600×3
         // The generic lane has no early exit either (`:19463-19491`): −120 at
-        // hp 0 drains the chunk and returns the generic reason.
+        // hp 0 drains the chunk, count 0, hp −1, and returns the reason.
         let mut st2 = RegenState {
             life_regen_count: -120,
             ..Default::default()
@@ -1711,22 +1815,20 @@ mod tests {
         let mut hp2 = 0;
         let death2 = update_life_regen(&mut st2, &inputs(400, 20), &mut hp2);
         assert_eq!(death2, Some(DotDeath::Burned));
-        assert_eq!(hp2, 0, "deviation: C# statLife is −1 here");
+        assert_eq!(hp2, -1, "C# `:19467` leaves statLife at −1");
         assert_eq!(st2.life_regen_count, 0);
     }
 
-    /// c2057 — DELIBERATE DEVIATION (docs/ANALYSIS.md, Phase 4), NOT a C#
-    /// match: the C# drain loops have NO break (`Player.cs:19421-19440`
-    /// `while (lifeRegenCount <= -600)`, `:19452-19460`, `:19463-19490`),
-    /// so a deep counter keeps chunking and calls `KillMe` on every chunk
-    /// with `statLife` driven negative (−1300 → −700 → −100, statLife −7).
-    /// The port stops the loop at the first hp ≤ 0 crossing, clamps hp to 0
-    /// and returns one reason per tick. These witnesses pin the port's
-    /// documented deviation; they are not evidence of C# parity.
+    /// c2057 / c19570 / c19571 — C# parity: the drain loops have NO break
+    /// (`Player.cs:19421-19440` `while (lifeRegenCount <= -600)`,
+    /// `:19452-19460`, `:19463-19490`), so a deep counter keeps chunking and
+    /// calls `KillMe` on every chunk with `statLife` driven negative
+    /// (−1300 → −700 → −100, statLife −7). The engine drains the loop to the
+    /// C# remainder and surfaces one per-tick death reason.
     #[test]
-    fn dot_chunk_loop_stops_at_first_kill_deviation() {
+    fn dot_chunk_loop_drains_to_completion_like_csharp() {
         // Generic lane (`:19463-19490`): hp 1 dies on the single −120
-        // chunk (count → 0); hp clamps to 0.
+        // chunk (count → 0, hp → 0).
         let mut st = RegenState {
             life_regen_count: -120,
             ..Default::default()
@@ -1734,12 +1836,11 @@ mod tests {
         let mut hp = 1;
         let death = update_life_regen(&mut st, &inputs(400, 20), &mut hp);
         assert_eq!(death, Some(DotDeath::Burned)); // the default generic reason
-        assert_eq!(hp, 0, "1 hp − 1 = 0 (the C# also leaves 0 here)");
+        assert_eq!(hp, 0, "1 hp − 1 = 0");
         assert_eq!(st.life_regen_count, 0); // the killing chunk already added 120
-        // The stop is visible with a deeper counter (`:19421-19440`): C#
-        // runs −1300 → −700 → −100 and leaves hp at −7 with two KillMe
-        // calls; the port quits after the first 600-chunk with the
-        // remainder −700 in the counter and hp clamped to 0.
+        // Deeper counter (`:19421-19440`): C# runs −1300 → −700 → −100 and
+        // leaves hp at −7 with two KillMe calls; the engine drains both
+        // 600-chunks and returns the lane reason.
         let mut st2 = RegenState {
             life_regen_count: -1300,
             ..Default::default()
@@ -1749,8 +1850,8 @@ mod tests {
         in2.dot_fast_lane = true;
         let death2 = update_life_regen(&mut st2, &in2, &mut hp2);
         assert_eq!(death2, Some(DotDeath::Burned));
-        assert_eq!(hp2, 0, "deviation: C# statLife is −7 here");
-        assert_eq!(st2.life_regen_count, -700, "one chunk, then the port stops (C#: −100)");
+        assert_eq!(hp2, -7, "C# statLife 3 − 5 − 5 = −7");
+        assert_eq!(st2.life_regen_count, -100, "C#: −1300 + 600×2 = −100");
     }
 
     /// W4-g89i — the Aegis Crystal's permanent +0.2 lifeRegenTime

@@ -10090,6 +10090,16 @@ pub struct Slot {
     /// `MessageBuffer.cs:374-380` (W4-g90 lane 7): bits 0..=6 in wire order
     /// `(crystal, fruit, arcane, pearl, gummy, ambrosia, artisan bread)`.
     pub shimmer_unlocks: [bool; 7],
+    /// `Main.player[id].difficulty` — the server's copy, fed by `4 PlayerInfo`
+    /// bitsByte24 bits 0/1/3 (`MessageBuffer.cs:348-361`, c2659/c2661).
+    pub difficulty: i32,
+    /// `Main.player[id].extraAccessory` — bitsByte24 bit 2
+    /// (`MessageBuffer.cs:366`, c2660/c2661).
+    pub extra_accessory: bool,
+    /// `Main.player[id].unlockedSuperCart` / `.enabledSuperCart` —
+    /// bitsByte25 bits 3/4 (`MessageBuffer.cs:371-372`, c2660/c2661).
+    pub unlocked_super_cart: bool,
+    pub enabled_super_cart: bool,
     /// Whether `163 ServerInfo` has already been queued for this slot (the
     /// accept event sends it immediately, `Netplay.cs:254-256`; the first
     /// `1 Connect` arm is only a fallback when this is still false).
@@ -10263,6 +10273,10 @@ impl Server {
                                 section_check_time: Vec::new(),
                                 ate_artisan_bread: false,
                                 shimmer_unlocks: [false; 7],
+                                difficulty: 0,
+                                extra_accessory: false,
+                                unlocked_super_cart: false,
+                                enabled_super_cart: false,
                                 server_info_sent: false,
                             },
                         );
@@ -10573,6 +10587,41 @@ impl Server {
                 c.ate_artisan_bread = v;
             }
         }
+    }
+
+    /// The server's `Main.player[id]` difficulty / extraAccessory /
+    /// super-cart writes (`MessageBuffer.cs:348-372`, bitsByte24 bit 2 and
+    /// bitsByte25 bits 3/4; c2660/c2661).
+    pub fn set_slot_identity_flags(
+        &self,
+        id: u32,
+        difficulty: i32,
+        extra_accessory: bool,
+        unlocked_super_cart: bool,
+        enabled_super_cart: bool,
+    ) {
+        if let Ok(mut s) = self.slots.lock() {
+            if let Some(c) = s.get_mut(&id) {
+                c.difficulty = difficulty;
+                c.extra_accessory = extra_accessory;
+                c.unlocked_super_cart = unlocked_super_cart;
+                c.enabled_super_cart = enabled_super_cart;
+            }
+        }
+    }
+
+    /// The server's copy of the peer's difficulty/extraAccessory/super-cart
+    /// flags (`(difficulty, extra_accessory, unlocked, enabled)`).
+    pub fn slot_identity_flags(&self, id: u32) -> (i32, bool, bool, bool) {
+        self.slots
+            .lock()
+            .ok()
+            .and_then(|s| {
+                s.get(&id).map(|c| {
+                    (c.difficulty, c.extra_accessory, c.unlocked_super_cart, c.enabled_super_cart)
+                })
+            })
+            .unwrap_or((0, false, false, false))
     }
 
     /// The server's copy of the peer's artisan-bread flag.
@@ -22356,6 +22405,10 @@ mod w3_codec_wiring_pins {
             section_check_time: Vec::new(),
             ate_artisan_bread: false,
             shimmer_unlocks: [false; 7],
+            difficulty: 0,
+            extra_accessory: false,
+            unlocked_super_cart: false,
+            enabled_super_cart: false,
             server_info_sent: false,
         }
     }

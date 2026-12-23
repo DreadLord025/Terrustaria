@@ -1,11 +1,11 @@
 //! S1-I-4 wave B — the NPC-STATE sync subsystem's SendData cadence.
 //!
 //! The C# server does not broadcast the whole NPC set on a timer: every NPC
-//! carries its own throttle (`NPC.netSpam`, `NPC.cs:6133-6149`) and the send
-//! sites fan out from `NPC.UpdateNPC`'s tail (`NPC.cs:90513`) through
-//! `UpdateNetworkCode` (`NPC.cs:90583-90631`), with the per-client culling in
-//! `NetMessage.SendData`'s `case 23` / `case 28` arms
-//! (`NetMessage.cs:1719-1762`). This module ports that cadence 1:1 as pure
+//! carries its own throttle (`NPC.netUpdate` / `NPC.netSpam`, `NPC.cs:6147-6159`)
+//! and the send sites fan out from `NPC.UpdateNPC`'s tail (`NPC.cs:91752-91754`)
+//! through `NPC.UpdateNetworkCode` (`NPC.cs:91822-91871`), with the per-client
+//! culling in `NetMessage.SendData`'s `case 23` / `case 28` arms
+//! (`NetMessage.cs:1824-1855` / `1856-1867`). This module ports that cadence 1:1 as pure
 //! decision functions over an outbox of [`NpcSend`]s, in the exact C# send
 //! order.
 //!
@@ -16,71 +16,78 @@
 //! No message-id table changes (I-1).
 //!
 //! Site map (the NPC life/ai/buff sync sites of the research/17 census):
-//! - `23 SyncNPC` cadence gate: `NPC.cs:90602-90614` (netSpam throttle).
-//! - `23` fan-out + section culling: `NetMessage.cs:1719-1749`; targeted
-//!   `SendData(23, i)`: `NetMessage.cs:1814-1825`.
+//! - `23 SyncNPC` cadence gate: `NPC.UpdateNetworkCode`'s netSpam throttle
+//!   (`NPC.cs:91841-91857`).
+//! - `23` fan-out + section culling: `NetMessage.cs:1824-1855`; targeted
+//!   `SendData(23, i)`: `NetMessage.cs:1919-1931`.
 //! - `23` proximity stream: `NPC.StreamUpdatesToNearbyPlayers`
-//!   (`NPC.cs:90633-90658`); skipped-section recheck (`NPC.cs:90660-90670`).
-//! - `23` on death: `UpdateNPC`'s `life <= 0` arm (`NPC.cs:90385-90392`).
-//! - `28 DamageNPC`: client strike (`NPC.cs:81218`), the server's
-//!   `spawnNeedsSyncing` cascade (`NetMessage.cs:102-107`) and the `case 28`
-//!   section-culled relay (`NetMessage.cs:1751-1762`).
-//! - `53/54/137` buffs: `AddBuff` (`NPC.cs:89926-89983`), `DelBuff`
-//!   (`NPC.cs:90002-90023`), `RequestBuffRemoval` (`NPC.cs:89985-90000`),
-//!   the expired-buff sweep (`NPC.cs:91890-91909`), `Transform`'s pair
-//!   (`NPC.cs:81131-81135`).
-//! - `153 NPCHurtByDebuff`: `ApplyEelWhipDoT` (`NPC.cs:91843-91862`).
+//!   (`NPC.cs:91873-91914`); skipped-section recheck
+//!   `NPC.RecheckSectionsForSkippedUpdates` (`NPC.cs:91916-91926`).
+//! - `23` on death: `UpdateNPC`'s `life <= 0` arm (`NPC.cs:91619-91626`).
+//! - `28 DamageNPC`: client strike `NPC.StrikeNPC` (`NPC.cs:82172-82216`),
+//!   the server's `spawnNeedsSyncing` cascade (`NetMessage.cs:104-108`) and
+//!   the `case 28` section-culled relay (`NetMessage.cs:1856-1867`).
+//! - `53/54/137` buffs: `AddBuff` (`NPC.cs:91190-91247`), `DelBuff`
+//!   (`NPC.cs:91266-91287`), `RequestBuffRemoval` (`NPC.cs:91249-91264`),
+//!   the expired-buff sweep `UpdateNPC_BuffClearExpiredBuffs`
+//!   (`NPC.cs:93152-93171`), `Transform`'s pair (`NPC.cs:82111-82115`).
+//! - `153 NPCHurtByDebuff`: `ApplyEelWhipDoT` (`NPC.cs:93105-93124`).
 //! - `60 NPCHomeChange`: `UpdateNetworkCode`'s town tail
-//!   (`NPC.cs:90621-90630`).
+//!   (`NPC.cs:91860-91870`).
 //! - The `Main.cs` UpdateNPCs loop itself sends nothing: `UpdateWorld_NPCs`
-//!   (`Main.cs:17898-17969`) only calls `NPC.UpdateNPC(k)` per slot in index
+//!   (`Main.cs:18228-18232`) only calls `NPC.UpdateNPC(k)` per slot in index
 //!   order — every NPC send rides the per-NPC tail above.
 
 use glam::Vec2;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// `NPC.netSpamPacketLimit` (`NPC.cs:6139`).
+/// `NPC.netSpamPacketLimit` (`NPC.cs:6153`).
 pub(crate) const NET_SPAM_PACKET_LIMIT: i32 = 3;
-/// `NPC.netSpamTicksPerPacket` (`NPC.cs:6141`).
+/// `NPC.netSpamTicksPerPacket` (`NPC.cs:6155`).
 pub(crate) const NET_SPAM_TICKS_PER_PACKET: i32 = 30;
-/// `NPC.netSpamTicksPerPacketForBosses` (`NPC.cs:6143`).
+/// `NPC.netSpamTicksPerPacketForBosses` (`NPC.cs:6157`).
 pub(crate) const NET_SPAM_TICKS_PER_PACKET_FOR_BOSSES: i32 = 5;
-/// `Main.npcStreamSpeed`'s default (`Main.cs:66580`; the config override is
-/// `Main.cs:5089`).
+/// `Main.npcStreamSpeed`'s default (`Main.cs:453`; the config override is
+/// `Main.cs:5355`).
 pub(crate) const NPC_STREAM_SPEED: i32 = 30;
 
 /// `NPC.PlayerNetSyncState` (`NPC.cs:32-37`): the per-player stream/skip
 /// counters, cleared by `Array.Clear` on a priority `23`
-/// (`NetMessage.cs:1730`) and by a targeted send (`NetMessage.cs:1819`).
+/// (`NetMessage.cs:1835`) and by a targeted send (`NetMessage.cs:1924`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct PlayerNetSyncState {
     pub skipped_syncs: u8,
     pub stream_counter: u8,
 }
 
-/// The per-NPC network fields (`NPC.cs:6133-6149`, `netStream`,
-/// `spawnNeedsSyncing` `:6149`, `playerNetSyncState`). The reset values are
-/// `SetDefaults`' (`NPC.cs:8531-8532` clears both pending flags).
+/// The per-NPC network fields (`NPC.cs:6147-6167`: `netUpdate`, the two
+/// pending cooldowns, `netSpam`, `spawnNeedsSyncing`, `netStream`,
+/// `playerNetSyncState`). `SetDefaults` resets them with `netUpdate = true`
+/// and both pending flags false (`NPC.cs:8570-8572`); this Rust `Default`
+/// keeps `net_update: false`, so the caller arms it (`netglue.rs`
+/// `npc_sync_cadence` sets `net_update` on a body change and
+/// `spawn_needs_syncing` on first sight).
 #[derive(Clone, Debug)]
 pub(crate) struct NpcNetState {
-    /// `NPC.netUpdate` (`NPC.cs:6133`) — the AI sets it; `UpdateNPC`'s tail
-    /// clears it after `UpdateNetworkCode` (`NPC.cs:90515`).
+    /// `NPC.netUpdate` (`NPC.cs:6147`) — the AI sets it; `UpdateNPC`'s tail
+    /// clears it after `UpdateNetworkCode` (`NPC.cs:91754`; also `:91623` on
+    /// the death arm).
     pub net_update: bool,
-    /// `NPC.netUpdatePendingSpamCooldown` (`NPC.cs:6135`).
+    /// `NPC.netUpdatePendingSpamCooldown` (`NPC.cs:6149`).
     pub pending_spam_cooldown: bool,
-    /// `NPC.netUpdatePendingFullSpamCooldown` (`NPC.cs:6137`).
+    /// `NPC.netUpdatePendingFullSpamCooldown` (`NPC.cs:6151`).
     pub pending_full_spam_cooldown: bool,
-    /// `NPC.netSpam` (`NPC.cs:6145`).
+    /// `NPC.netSpam` (`NPC.cs:6159`).
     pub net_spam: i32,
-    /// `NPC.netStream` — the proximity-stream tick counter.
+    /// `NPC.netStream` (`NPC.cs:6165`) — the proximity-stream tick counter.
     pub net_stream: i32,
-    /// `NPC.spawnNeedsSyncing` (`NPC.cs:6149`; set at `NPC.cs:80785`).
+    /// `NPC.spawnNeedsSyncing` (`NPC.cs:6163`; set at `NPC.cs:81764`).
     pub spawn_needs_syncing: bool,
     /// `NPC.playerNetSyncState[256]`.
     pub sync: [PlayerNetSyncState; 256],
     /// `NPC.oldHomeless` / `oldHomeTileX` / `oldHomeTileY` — the `60`
-    /// change-detect tail's previous values (`NPC.cs:90623-90629`). The C#
-    /// field initialisers seed them `(false, -1, -1)` (`NPC.cs:6557-6561`).
+    /// change-detect tail's previous values (`NPC.cs:91862-91869`). The C#
+    /// field initialisers seed them `(false, -1, -1)` (`NPC.cs:6571-6575`).
     pub old_home: (bool, i32, i32),
 }
 
@@ -101,11 +108,14 @@ impl Default for NpcNetState {
 
 /// The NPC fields the cadence reads. The caller (a future `net_tick` hook)
 /// fills this from `crate::npc::Npc`; `boss`/`net_always` come from the
-/// kind's `SetDefaults` (`NPC.cs:8716` etc.), `proximity_sync` from
-/// `NPCID.Sets.UsesMultiplayerProximitySyncing` (`NPCID.cs:10454` — only
-/// 396/397/398, the Martian saucer parts), `section` from
-/// `NPC.NetSectionCoordinates` (`NPC.cs:6899`), `has_head_index` from
-/// `NPC.TypeToDefaultHeadIndex(type) > 0` (`NPC.cs:90621`).
+/// kind's `SetDefaults` (`NPC.cs:8466`; `boss = true` e.g. `:8756`,
+/// `net_always = true` e.g. `:8819`), `proximity_sync` from
+/// `NPCID.Sets.UsesMultiplayerProximitySyncing` (`NPCID.cs:4817` =
+/// `Factory.CreateBoolSet(true, 398, 397, 396)`, `SetFactory.cs:97-108` —
+/// TRUE for every type EXCEPT 396/397/398, the Martian saucer parts, which
+/// `NPC.StreamUpdatesToNearbyPlayers` skips at `NPC.cs:91875`), `section` from
+/// `NPC.NetSectionCoordinates` (`NPC.cs:6930`), `has_head_index` from
+/// `NPC.TypeToDefaultHeadIndex(type) > 0` (`NPC.cs:91860`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct NpcView {
     pub active: bool,

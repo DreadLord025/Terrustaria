@@ -8297,6 +8297,22 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // below); the stock penetrate 1 / timeLeft 3600 / tileCollide
             // true stand.
             1111 => (16.0, 16.0, 2, 1, TIME_LEFT_DEFAULT, 0, true, false, false, (false, -2, false, -1, 0, 1.2)),
+            // c18751 — `Projectile.cs:2798-2812` — the 189 bee (aiStyle 36):
+            // 8x8, `penetrate = 3`, `alpha = 255`, `timeLeft = 600`, magic
+            // (the magic census below), `extraUpdates = 3`,
+            // `usesIDStaticNPCImmunity` + idStatic 10. `armorPenetration = 10`
+            // has no ProjData field (a slot write at spawn).
+            189 => (
+                8.0, 8.0, 36, 3, 600, 3, true, false, false,
+                (false, -2, true, 10, 255, 1.0),
+            ),
+            // c18751 — `Projectile.cs:4020-4030` — the 307 bee (aiStyle 36):
+            // 16x16, `penetrate = 1`, `alpha = 255`, `timeLeft = 600`, melee
+            // (the melee census below), `extraUpdates = 3`.
+            307 => (
+                16.0, 16.0, 36, 1, 600, 3, true, false, false,
+                (false, -2, false, -1, 255, 1.0),
+            ),
             _ => return None,
         };
     let (state_local, state_local_cooldown) = match kind {

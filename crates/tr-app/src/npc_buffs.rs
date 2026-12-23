@@ -1268,6 +1268,13 @@ impl NpcBuffs {
     /// the App drain sends by role; unlike `Player.AddBuff` there are no
     /// fed/pet/melee/reduce-time/`DetermineBuffTimeToAdd` stages.
     pub fn add_buff(&mut self, buff_type: i32, time: i32) {
+        // PORT-ONLY defensive guard (same as buffs.rs `add_buff_inner`): the
+        // C# `buffImmune[type]` read (`NPC.cs:91192`) is unguarded and a bad
+        // id throws inside GetData; here the u16 off the wire (`AddNpcBuff`)
+        // would index past `buffImmune[BUFF_ID_COUNT]` and panic the host.
+        if buff_type <= 0 || buff_type as usize >= BUFF_ID_COUNT {
+            return;
+        }
         if self.buff_immune[buff_type as usize] {
             return; // NPC.cs:91192-91195
         }

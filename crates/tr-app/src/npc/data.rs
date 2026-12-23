@@ -3489,7 +3489,7 @@ impl NpcKind {
             NpcKind::KingSlime => "NPC_Hit_1",
             NpcKind::EyeOfCthulhu => "NPC_Hit_1",
             NpcKind::Hungry => "NPC_Hit_9",
-            // 117-119 share NPCHit9 (`NPC.cs:10414`/`:10430`/`:10446`).
+            // 117-119 share NPCHit9 (`NPC.cs:10454`/`:10470`/`:10486`).
             NpcKind::LeechHead | NpcKind::LeechBody | NpcKind::LeechTail => "NPC_Hit_9",
             NpcKind::ServantOfCthulhu => "NPC_Hit_1",
             NpcKind::WanderingEye => "NPC_Hit_1",
@@ -3586,7 +3586,7 @@ impl NpcKind {
             NpcKind::SkeletronHead => "NPC_Hit_2",
             NpcKind::WallOfFlesh => "NPC_Hit_8",
             NpcKind::TheDestroyer => "NPC_Hit_4",
-            // 135/136/139 (`NPC.cs:10689`/`:10709`/`:10729`): NPCHit4.
+            // 135/136/139 (`NPC.cs:10729`/`:10749`/`:10769`): NPCHit4.
             NpcKind::TheDestroyerBody | NpcKind::TheDestroyerTail | NpcKind::Probe => "NPC_Hit_4",
             NpcKind::SkeletronPrime => "NPC_Hit_4",
             NpcKind::Retinazer => "NPC_Hit_1",
@@ -3822,14 +3822,11 @@ impl NpcKind {
             NpcKind::CursedSkull => "NPC_Hit_2",  // :9158
             NpcKind::OldMan => "NPC_Hit_1",       // :9207
             NpcKind::ManEater => "NPC_Hit_1",     // :9303
-            NpcKind::Bunny => "NPC_Hit_1",        // :9344
             NpcKind::BoneSerpentHead | NpcKind::BoneSerpentBody | NpcKind::BoneSerpentTail => "NPC_Hit_2", // :9235/:9252/:9270
             NpcKind::CorruptBunny => "NPC_Hit_1",  // :9356
-            NpcKind::Harpy => "NPC_Hit_1",         // :9368
             NpcKind::Snatcher => "NPC_Hit_1",         // :9484
             NpcKind::CorruptGoldfish => "NPC_Hit_1",  // :9498
             NpcKind::Vulture => "NPC_Hit_28",         // :9563
-            NpcKind::Demon => "NPC_Hit_21",           // :9576
             NpcKind::BlueJellyfish => "NPC_Hit_25",   // :9591
             NpcKind::Crab => "NPC_Hit_1",             // :9648
             NpcKind::DungeonGuardian => "NPC_Hit_2",  // :9660
@@ -3907,12 +3904,7 @@ impl NpcKind {
             // W4-c10 roster tail — the twelve critters' `SoundID.NPCHit1`
             // rows (`NPC.cs:13553`, `:14255`/`:14270`/`:14283`/`:14298`/
             // `:14311`/`:14326`/`:14340`, the `:14584` range row).
-            NpcKind::Worm
-            | NpcKind::GoldBird
-            | NpcKind::GoldBunny
-            | NpcKind::GoldButterfly
-            | NpcKind::GoldFrog
-            | NpcKind::GoldGrasshopper => "NPC_Hit_1",
+            NpcKind::Worm => "NPC_Hit_1",
             // W4-d40: the SetDefaults HitSound rows (`NPC.cs`).
             NpcKind::GoldMouse
             | NpcKind::GoldWorm => "NPC_Hit_1",
@@ -3981,8 +3973,7 @@ impl NpcKind {
             // `:16789`).
             // E8 merge: the GoldWorm/EnchantedNightcrawler/Grubby/
             // Sluggy/Buggy rows are d40's above (the dup drop).
-            NpcKind::Worm
-            | NpcKind::TruffleWorm
+            NpcKind::TruffleWorm
             | NpcKind::TruffleWormDigger
             | NpcKind::Maggot => "NPC_Hit_1",
             // The snail family + its shimmer target (W4-c9): NPCHit1
@@ -3996,37 +3987,15 @@ impl NpcKind {
             // (`NPC.cs:13621`/`:13633`/`:13645`/`:13657`/`:16747`/
             // `:16759`/`:16817`/`:16829`).
             // E8 merge: the Seagull/Grebe rows are d42's above.
-            NpcKind::Duck
-            | NpcKind::Duck2
-            | NpcKind::DuckWhite
-            | NpcKind::DuckWhite2 => "NPC_Hit_1",
-            // W4-c10 roster tail — the twelve critters' `SoundID.NPCHit1`
-            // rows (`NPC.cs:13553`, `:14255`/`:14270`/`:14283`/`:14298`/
-            // `:14311`/`:14326`/`:14340`, the `:14584` range row).
-            // E8 merge: the 12-critter hit rows are c8/d40's above.
-            // W4-c6 style-59 wiring: 328 `SoundID.NPCHit1` (`NPC.cs:13166`,
-            // `SoundID.cs:1257` = (3, 1)). The blade is `dontTakeDamage`,
-            // so the cue only plays on a force-kill path — the row is
-            // carried for the census.
-            NpcKind::PumpkingBlade => "NPC_Hit_1",
-            // The man-eater family (W4-d23): all six NPCHit1
-            // (`NPC.cs:9303`/`:9484`/`:10197`/`:11218`/`:12342`/`:12358`).
-            NpcKind::ManEater
-            | NpcKind::Snatcher
-            | NpcKind::Clinger
+            // The man-eater family (W4-d23): Clinger/AngryTrapper/FungiBulb/
+            // GiantFungiBulb NPCHit1 (`NPC.cs:10197`/`:11218`/`:12342`/`:12358`).
+            NpcKind::Clinger
             | NpcKind::AngryTrapper
             | NpcKind::FungiBulb
             | NpcKind::GiantFungiBulb => "NPC_Hit_1",
-            // The aiStyle-9 spit/flare family (W4-d23): 112/666/516 all
-            // carry `HitSound = null` (`NPC.cs:10334`/`:17426`/`:15402`) —
-            // no hit cue (the `_ => return None` fallthrough).
-            // W4-c6 style-59 wiring: 328 `SoundID.NPCHit1` (`NPC.cs:13166`,
-            // `SoundID.cs:1257` = (3, 1)). The blade is `dontTakeDamage`,
-            // so the cue only plays on a force-kill path — the row is
-            // carried for the census.
             // W4-d120 — SetDefaults HitSound rows: 142/160/178 NPCHit1
-            // (`NPC.cs:10801`/`:11013`/`:11262`), 209 NPCHit4 (`:11690`),
-            // 579 NPCHit1 (`:16563`).
+            // (`NPC.cs:10841`/`:11053`/`:11302`), 209 NPCHit4 (`:11730`),
+            // 579 NPCHit1 (`:16603`).
             NpcKind::SantaClaus | NpcKind::Truffle | NpcKind::Steampunker => "NPC_Hit_1",
             NpcKind::Cyborg => "NPC_Hit_4",
             // W4-d41 — the cavern crawdads' `SoundID.NPCHit33`
@@ -4045,9 +4014,9 @@ impl NpcKind {
             | NpcKind::Salamander8
             | NpcKind::Salamander9 => "NPC_Hit_50",
             // W4-d41 — the antlion charger's `SoundID.NPCHit31`
-            // (`NPC.cs:14836`) and the swarmer's `NPCHit32` (`:14850`).
+            // (`NPC.cs:14836`); the swarmer's `NPCHit32` (`:14850`) is in
+            // the style-44 arm above.
             NpcKind::GiantWalkingAntlion => "NPC_Hit_31",
-            NpcKind::GiantFlyingAntlion => "NPC_Hit_32",
             // W4-d41 — the Dune Splicer chain's `SoundID.NPCHit1`
             // (`NPC.cs:14782`/`:14799`/`:14816`).
             NpcKind::DuneSplicerHead
@@ -4084,16 +4053,11 @@ impl NpcKind {
             | NpcKind::SandSlime => "NPC_Hit_1",
             // W4-d41 — the critters' `NPCHit1` (`NPC.cs:15881`/`:15893`/
             // `:9344`), the tumbler's `NPCHit11` (`:15980`).
-            NpcKind::SquirrelRed | NpcKind::SquirrelGold | NpcKind::PartyBunny => "NPC_Hit_1",
+            NpcKind::SquirrelRed | NpcKind::SquirrelGold => "NPC_Hit_1",
             // Doc-sweep lane 36 — `SoundID.NPCHit1` (`NPC.cs:17576`).
             NpcKind::ShimmerSlime => "NPC_Hit_1",
-            // The Shimmerfly (W4-c9's rowing, adopted by W4-g62):
-            // NPCHit1 (`NPC.cs:17587`).
-            NpcKind::Shimmerfly => "NPC_Hit_1",
             // W4-d42 - the roster's HitSound rows.
             NpcKind::BartenderUnconscious => "NPC_Hit_1",
-            // Doc-sweep lane 36 — `SoundID.NPCHit1` (`NPC.cs:17576`).
-            NpcKind::ShimmerSlime => "NPC_Hit_1",
             // The wyvern family: `SoundID.NPCHit7` (`NPC.cs:9950`/`:9967`/
             // `:9984`/`:10002`/`:10020`/`:10038`).
             NpcKind::WyvernHead
@@ -4124,10 +4088,7 @@ impl NpcKind {
             | NpcKind::ZombieMushroom
             | NpcKind::ZombieMushroomHat
             | NpcKind::FungoFish
-            | NpcKind::AnomuraFungus
-            | NpcKind::FungiBulb
-            | NpcKind::GiantFungiBulb => "NPC_Hit_1",
-            NpcKind::FlyingSnake => "NPC_Hit_23",
+            | NpcKind::AnomuraFungus => "NPC_Hit_1",
             NpcKind::BlackRecluseWall => "NPC_Hit_29",
             NpcKind::BloodCrawler | NpcKind::BloodCrawlerWall => "NPC_Hit_20",
             NpcKind::BloodFeeder | NpcKind::BloodJelly | NpcKind::IchorSticker => "NPC_Hit_13",
@@ -4149,7 +4110,6 @@ impl NpcKind {
             | NpcKind::HellArmoredBonesSword => "NPC_Hit_2",
             // W4-d42 - the roster's HitSound rows.
             NpcKind::DD2LightningBug => "dd2_lightning_bug_hurt_0",
-            NpcKind::BartenderUnconscious => "NPC_Hit_1",
             NpcKind::WalkingAntlion => "NPC_Hit_31",
             NpcKind::LarvaeAntlion => "NPC_Hit_31",
             // W4-d42 - the roster's HitSound rows.
@@ -4158,12 +4118,6 @@ impl NpcKind {
             NpcKind::TorchZombie => "NPC_Hit_1",
             NpcKind::ArmedTorchZombie => "NPC_Hit_1",
             NpcKind::GoldGoldfishWalker => "NPC_Hit_1",
-            // W4-d42 - the roster's HitSound rows.
-            NpcKind::Seagull => "NPC_Hit_1",
-            NpcKind::Seagull2 => "NPC_Hit_1",
-            // W4-d42 - the roster's HitSound rows.
-            NpcKind::Grebe => "NPC_Hit_1",
-            NpcKind::Grebe2 => "NPC_Hit_1",
             // W4-d42 - the roster's HitSound rows.
             NpcKind::Rat => "NPC_Hit_1",
             NpcKind::Owl => "NPC_Hit_1",
@@ -4191,15 +4145,12 @@ impl NpcKind {
             NpcKind::BloodMummy => "NPC_Hit_1",
             // W4-d35 (G): the 122/137/140 HitSound rows.
             NpcKind::Gastropod => "NPC_Hit_1",
-            NpcKind::IlluminantBat => "NPC_Hit_1",
             NpcKind::PossessedArmor => "NPC_Hit_4",
             // W4-d35 (F): the 110/112/116/120/121 HitSound rows.
             NpcKind::SkeletonArcher => "NPC_Hit_2",
             NpcKind::TheHungryII => "NPC_Hit_9",
             NpcKind::ChaosElemental => "NPC_Hit_1",
-            NpcKind::Slimer => "NPC_Hit_1",
             // W4-d35 (E): the 101/102/103/104/109 HitSound rows.
-            NpcKind::Clinger => "NPC_Hit_1",
             NpcKind::AnglerFish => "NPC_Hit_1",
             NpcKind::GreenJellyfish => "NPC_Hit_25",
             NpcKind::Werewolf => "NPC_Hit_6",
@@ -4213,7 +4164,6 @@ impl NpcKind {
             // W4-d35 (C): the 85/86/93/94/95 HitSound rows.
             NpcKind::Mimic => "NPC_Hit_4",
             NpcKind::Unicorn => "NPC_Hit_12",
-            NpcKind::GiantBat => "NPC_Hit_1",
             NpcKind::Corruptor => "NPC_Hit_1",
             NpcKind::DiggerHead => "NPC_Hit_1",
             // W4-d35 (B): the 79/80/82/83/84 HitSound rows.
@@ -4229,52 +4179,34 @@ impl NpcKind {
             NpcKind::ArmoredSkeleton => "NPC_Hit_2",
             NpcKind::Mummy => "NPC_Hit_1",
             // W4-d25 STYLE-26 wiring: 86 NPCHit12 (`NPC.cs:9934`),
-            // 155 NPCHit1 (`:10969`), 546 NPCHit11 (`:15980`). The
+            // 155 NPCHit1 (`:11009`), 546 NPCHit11 (`:15980`). The
             // Unicorn row mirrors d35 (C).
             NpcKind::Wolf => "NPC_Hit_1",
             NpcKind::Tumbleweed => "NPC_Hit_11",
-            // W4-d125: 636 `SoundID.NPCHit1` (`NPC.cs:17196`), 661
-            // `NPCHit1` (`:17358`).
+            // W4-d125: 636 `SoundID.NPCHit1` (`NPC.cs:17241`), 661
+            // `NPCHit1` (`:17403`).
             NpcKind::EmpressOfLight | NpcKind::PrismaticLacewing => "NPC_Hit_1",
             // W4-g5 — the two casters' `HitSound` rows: `SoundID.NPCHit2`
             // (`NPC.cs:11162`/`:17729`).
             NpcKind::RuneWizard | NpcKind::LibrarianSkeleton => "NPC_Hit_2",
-            // W4-g8 lane 1 batch 1 — the `HitSound` rows: 61 NPCHit28
-            // (`NPC.cs:9563`), 63/64 NPCHit25 (`:9591`/`:9605`), 69 NPCHit31
-            // (`:9674`), 70 NPCHit1 (`:9689`), 75 NPCHit5 (`:9781`), 82
-            // NPCHit54 (`:9862`), 83/84/85 NPCHit4 (`:9887`/`:9900`/`:9913`).
-            NpcKind::Vulture => "NPC_Hit_28",
-            NpcKind::BlueJellyfish | NpcKind::PinkJellyfish => "NPC_Hit_25",
+            // W4-g8 lane 1 batch 1 — the `HitSound` rows: 63/64 NPCHit25
+            // (`NPC.cs:9591`/`:9605`), 69 NPCHit31 (`:9674`), 70 NPCHit1
+            // (`:9689`), 75 NPCHit5 (`:9781`), 82 NPCHit54 (`:9862`),
+            // 83/84/85 NPCHit4 (`:9887`/`:9900`/`:9913`).
+            NpcKind::PinkJellyfish => "NPC_Hit_25",
             NpcKind::Antlion => "NPC_Hit_31",
             NpcKind::SpikeBall => "NPC_Hit_1",
-            NpcKind::CursedHammer | NpcKind::EnchantedSword | NpcKind::Mimic => "NPC_Hit_4",
             // W4-g8 lane 1 batch 2 — the `HitSound` rows: 103 NPCHit25
             // (`NPC.cs:10225`), 122/174/182/195/196 NPCHit1 (`:10488`/
             // `:11203`/`:11326`/`:11500`/`:11514`), 164/165 NPCHit29
             // (`:11067`/`:11082`), 169 NPCHit5 (`:11122`), 177 NPCHit22
             // (`:11247`), 179 NPCHit4 (`:11274`).
-            NpcKind::Gastropod | NpcKind::Herpling | NpcKind::FloatyGross
+            NpcKind::Herpling | NpcKind::FloatyGross
             | NpcKind::LostGirl | NpcKind::Nymph => "NPC_Hit_1",
             NpcKind::WallCreeper | NpcKind::WallCreeperWall => "NPC_Hit_29",
             NpcKind::IceElemental => "NPC_Hit_5",
             NpcKind::Derpling => "NPC_Hit_22",
             NpcKind::CrimsonAxe => "NPC_Hit_4",
-            // W4-g8 lane 1 batch 3 — the `HitSound` rows: 34 NPCHit2
-            // (`NPC.cs:9158`), 62 NPCHit21 (`:9576`), 93/121/137/150/151/
-            // 152/158 NPCHit1 (`:10056`/`:10474`/`:10743`/`:10894`/`:10909`/
-            // `:10925`/`:15475`), 226 NPCHit23 (`:11920`).
-            NpcKind::CursedSkull => "NPC_Hit_2",
-            NpcKind::Demon => "NPC_Hit_21",
-            NpcKind::GiantBat | NpcKind::Slimer | NpcKind::IlluminantBat
-            | NpcKind::IceBat | NpcKind::Lavabat | NpcKind::GiantFlyingFox
-            | NpcKind::VampireBat => "NPC_Hit_1",
-            // W4-g8 lane 1 batch 4 — the `HitSound` rows: 221/48 NPCHit1
-            // (`NPC.cs:11849`/`:9368`), 156 NPCHit21 (`:10983`).
-            NpcKind::Squid | NpcKind::Harpy => "NPC_Hit_1",
-            NpcKind::RedDevil => "NPC_Hit_21",
-            // W4-g8 machine round 3 — the Vampire 159's NPCHit1
-            // (`NPC.cs:15489`).
-            NpcKind::Vampire => "NPC_Hit_1",
             // The dragonflies (W4-d33): NPCHit1 each (`NPC.cs:16729`,
             // the shared 595-601 row).
             NpcKind::BlackDragonfly
@@ -4294,86 +4226,32 @@ impl NpcKind {
             | NpcKind::FairyCritterBlue => "NPC_Hit_1",
             // W4-f18 first-20 port — the critters' `SoundID.NPCHit1` rows
             // (`NPC.cs:13525`/`:13539`/`:13553`/`:13567`/`:13581`).
-            NpcKind::Firefly | NpcKind::Butterfly | NpcKind::LightningBug | NpcKind::Snail => "NPC_Hit_1",
+            NpcKind::Butterfly => "NPC_Hit_1",
             // W4-f18 batch 2 — the critters' `SoundID.NPCHit1` rows
             // (`NPC.cs:13591`/`:13605`/`:13617`/`:13629`/`:13641`).
-            NpcKind::GlowingSnail | NpcKind::Frog => "NPC_Hit_1",
+            NpcKind::Frog => "NPC_Hit_1",
             // W4-f18 batch 3 — the critters' `SoundID.NPCHit1` rows
             // (`NPC.cs:13653`/`:13665`/`:13766`/`:13781`).
-            NpcKind::ScorpionBlack | NpcKind::Scorpion | NpcKind::TruffleWorm | NpcKind::TruffleWormDigger => "NPC_Hit_1",
+            NpcKind::ScorpionBlack | NpcKind::Scorpion => "NPC_Hit_1",
             // W4-f18 batch 4 — the `SoundID.NPCHit1` rows (`NPC.cs:13815`/
             // `:13829`/`:13843`/`:8616`).
-            NpcKind::Grasshopper | NpcKind::ChatteringTeethBomb | NpcKind::CultistArcherBlue | NpcKind::CultistArcherWhite | NpcKind::ArmedZombie => "NPC_Hit_1",
-            // W4-f42 — the sandstorm debris + desert family's hit cues:
-            // 546 NPCHit11 (`NPC.cs:15980`), 61 NPCHit28 (`:9563`),
-            // 69 NPCHit31 (`:9674`), 78/79/80 NPCHit1 (`:9807`/`:9820`/
-            // `:9833`), 630 NPCHit1 (`:17115`), 580 NPCHit31 (`:14862`),
-            // 581 NPCHit32 (`:14877`).
-            NpcKind::Antlion | NpcKind::WalkingAntlion => "NPC_Hit_31",
-            NpcKind::FlyingAntlion => "NPC_Hit_32",
-            NpcKind::Tumbleweed => "NPC_Hit_11",
-            NpcKind::Vulture => "NPC_Hit_28",
-            NpcKind::Antlion | NpcKind::WalkingAntlion => "NPC_Hit_31",
-            NpcKind::Mummy
-            | NpcKind::DarkMummy
-            | NpcKind::BloodMummy
-            | NpcKind::LightMummy => "NPC_Hit_1",
-            // W4-d9 wiring (d40 rows): the SetDefaults HitSound rows —
-            // the dragon family NPCHit56 (`NPC.cs:14425`/`:14443`/
-            // `:14462`), the 521 squidhead NPCHit1 (`NPC.cs:15776`).
-            | NpcKind::CultistDragonBody2
-            | NpcKind::CultistDragonBody3
-            | NpcKind::CultistDragonBody4
-            | NpcKind::CultistDragonTail => "NPC_Hit_56",
+            NpcKind::Grasshopper | NpcKind::ChatteringTeethBomb | NpcKind::CultistArcherBlue | NpcKind::CultistArcherWhite => "NPC_Hit_1",
+            NpcKind::LadyBug | NpcKind::GoldLadyBug => "NPC_Hit_1",
+            // W4-d9 wiring (d40 rows): the 521 squidhead NPCHit1
+            // (`NPC.cs:15776`).
             NpcKind::AncientCultistSquidhead => "NPC_Hit_1",
-            // W4-d39: the Butterfly's `SoundID.NPCHit1` row
-            // (`NPC.cs:13539`); the scorpion pair `:13669`, the
-            // grasshopper `:13819`.
-            NpcKind::Butterfly
-            | NpcKind::ScorpionBlack
-            | NpcKind::Scorpion
-            | NpcKind::Grasshopper => "NPC_Hit_1",
-            // W4-d39 batch 3: the teeth bomb (`NPC.cs:13834`) + the
-            // archer pair (`:13847`) — NPCHit1.
-            NpcKind::ChatteringTeethBomb
-            | NpcKind::CultistArcherBlue
-            | NpcKind::CultistArcherWhite => "NPC_Hit_1",
-            // The luck critters (W4-e26, E8 keep-one): NPCHit1 each
-            // (`NPC.cs:13608` / `:16771`).
-            NpcKind::Frog | NpcKind::LadyBug | NpcKind::GoldLadyBug => "NPC_Hit_1",
-            // W4-f18 first-20 port — the critters' `SoundID.NPCHit1` rows
-            // (`NPC.cs:13525`/`:13539`/`:13553`/`:13567`/`:13581`).
-            NpcKind::Firefly | NpcKind::Butterfly | NpcKind::Worm | NpcKind::LightningBug | NpcKind::Snail => "NPC_Hit_1",
-            // W4-f18 batch 2 — the critters' `SoundID.NPCHit1` rows
-            // (`NPC.cs:13591`/`:13605`/`:13617`/`:13629`/`:13641`).
-            NpcKind::GlowingSnail | NpcKind::Frog | NpcKind::Duck | NpcKind::Duck2 | NpcKind::DuckWhite => "NPC_Hit_1",
-            // W4-f18 batch 3 — the critters' `SoundID.NPCHit1` rows
-            // (`NPC.cs:13653`/`:13665`/`:13766`/`:13781`).
-            NpcKind::DuckWhite2 | NpcKind::ScorpionBlack | NpcKind::Scorpion | NpcKind::TruffleWorm | NpcKind::TruffleWormDigger => "NPC_Hit_1",
-            // W4-f18 batch 4 — the `SoundID.NPCHit1` rows (`NPC.cs:13815`/
-            // `:13829`/`:13843`/`:8616`).
-            NpcKind::Grasshopper | NpcKind::ChatteringTeethBomb | NpcKind::CultistArcherBlue | NpcKind::CultistArcherWhite | NpcKind::ArmedZombie => "NPC_Hit_1",
-            NpcKind::PalworldCattivaDistressed => "pal_cattiva_pain",
+            // W7-lane05 — the Sand Elemental's NPCHit23 (`NPC.cs:15906`)
             NpcKind::PalworldFoxsparksDistressed => "pal_foxparks_pain",
             NpcKind::OwlMimic => "NPC_Hit_1",
             NpcKind::StatueMimic => "NPC_Hit_58",
             NpcKind::MossZombie => "NPC_Hit_1",
             NpcKind::Orca => "NPC_Hit_1",
-            NpcKind::LibrarianSkeleton => "NPC_Hit_2",
-            NpcKind::TownSlimeCopper => "NPC_Hit_1",
             NpcKind::BoundTownSlimeOld => "NPC_Hit_1",
             NpcKind::BoundTownSlimeYellow => "NPC_Hit_1",
             NpcKind::Pufferfish => "NPC_Hit_1",
-            NpcKind::TownSlimeOld => "NPC_Hit_1",
-            NpcKind::TownSlimePurple => "NPC_Hit_1",
-            NpcKind::TownSlimeRainbow => "NPC_Hit_1",
-            NpcKind::TownSlimeRed => "NPC_Hit_1",
-            NpcKind::TownSlimeYellow => "NPC_Hit_1",
             NpcKind::YellowCockatiel => "NPC_Hit_1",
             NpcKind::GrayCockatiel => "NPC_Hit_1",
-            NpcKind::TownSlimeGreen => "NPC_Hit_1",
             NpcKind::Stinkbug => "NPC_Hit_1",
-            NpcKind::TownSlimeBlue => "NPC_Hit_1",
             NpcKind::ScarletMacaw => "NPC_Hit_1",
             NpcKind::BlueMacaw => "NPC_Hit_1",
             NpcKind::Toucan => "NPC_Hit_1",
@@ -4383,13 +4261,9 @@ impl NpcKind {
             NpcKind::QueenSlimeBoss => "NPC_Hit_1",
             NpcKind::QueenSlimeMinionBlue => "NPC_Hit_1",
             NpcKind::QueenSlimeMinionPink => "NPC_Hit_1",
-            NpcKind::QueenSlimeMinionPurple => "NPC_Hit_1",
             NpcKind::EmpressButterfly => "NPC_Hit_1",
             NpcKind::GemBunnyAmber => "NPC_Hit_1",
             NpcKind::HellButterfly => "NPC_Hit_1",
-            NpcKind::Lavafly => "NPC_Hit_1",
-            NpcKind::MagmaSnail => "NPC_Hit_1",
-            NpcKind::TownBunny => "NPC_Hit_1",
             NpcKind::GemBunnyTopaz => "NPC_Hit_1",
             NpcKind::GemBunnySapphire => "NPC_Hit_1",
             NpcKind::GemBunnyEmerald => "NPC_Hit_1",
@@ -4400,71 +4274,63 @@ impl NpcKind {
             NpcKind::GemSquirrelDiamond => "NPC_Hit_1",
             NpcKind::GemSquirrelAmber => "NPC_Hit_1",
             NpcKind::GemBunnyAmethyst => "NPC_Hit_1",
-            NpcKind::TownCat => "NPC_Hit_1",
-            NpcKind::TownDog => "NPC_Hit_1",
             NpcKind::GemSquirrelAmethyst => "NPC_Hit_1",
             NpcKind::GemSquirrelTopaz => "NPC_Hit_1",
             NpcKind::GemSquirrelSapphire => "NPC_Hit_1",
             NpcKind::RockGolem => "NPC_Hit_41",
             NpcKind::MaggotZombie => "NPC_Hit_1",
-            NpcKind::SporeBat => "NPC_Hit_1",
             NpcKind::SporeSkeleton => "NPC_Hit_2",
             NpcKind::HallowBoss => "NPC_Hit_1",
-            // W4-d36 census batch 0: 141/148/149 NPCHit1 (`NPC.cs:10784`/
-            // `:10869`/`:10881`), 153/154 NPCHit24 (`:10939`/`:10954` —
+            // W4-d36 census batch 0: 141/148/149 NPCHit1 (`NPC.cs:10824`/
+            // `:10909`/`:10921`), 153/154 NPCHit24 (`:10979`/`:10994` —
             // the cue banks with the wave's audio row).
             NpcKind::ToxicSludge
             | NpcKind::Penguin
             | NpcKind::PenguinBlack
-            // W4-d36 E4: the Wolf's NPCHit1 (`NPC.cs:10969`).
-            | NpcKind::Wolf
-            // W4-d36 E4b: Frankenstein's NPCHit1 (`NPC.cs:15432`).
+            // W4-d36 E4b: Frankenstein's NPCHit1 (`NPC.cs:15472`).
             | NpcKind::Frankenstein
-            // W4-d36 E4 batch 2: the Swamp Thing's NPCHit1 (`NPC.cs:15445`).
+            // W4-d36 E4 batch 2: the Swamp Thing's NPCHit1 (`NPC.cs:15485`).
             | NpcKind::SwampThing
             // W4-d36 E4 batch 3: the Corrupt Penguin / Face Monster's
-            // NPCHit1 (`NPC.cs:11109`/`:11300`).
+            // NPCHit1 (`NPC.cs:11149`/`:11340`).
             | NpcKind::CorruptPenguin
             | NpcKind::FaceMonster
-            // W4-d36 E4 batch 4: the Snow Flinx's NPCHit1 (`NPC.cs:11369`).
+            // W4-d36 E4 batch 4: the Snow Flinx's NPCHit1 (`NPC.cs:11409`).
             | NpcKind::SnowFlinx
             // W4-d36 E4 batch 5: the Spiked Jungle Slime / Icy Merman's
-            // NPCHit1 (`NPC.cs:11620`/`:11648`).
+            // NPCHit1 (`NPC.cs:11660`/`:11673`).
             | NpcKind::SpikedJungleSlime
             | NpcKind::IcyMerman => "NPC_Hit_1",
             // W4-d36 E4 batch 3: the pigron trio's NPCHit27
-            // (`NPC.cs:11136`/`:11149`/`:11287`) — the pig cue.
+            // (`NPC.cs:11176`/`:11189`/`:11327`) — the pig cue.
             NpcKind::PigronCorruption
             | NpcKind::PigronHallow
             | NpcKind::PigronCrimson => "NPC_Hit_27",
             // W4-d36 E4 batch 2: the Undead Viking's NPCHit2
-            // (`NPC.cs:11096`) — the skeleton-family hit cue.
+            // (`NPC.cs:11136`) — the skeleton-family hit cue.
             NpcKind::UndeadViking
             // W4-d36 E4 batch 4: the Armored Viking's NPCHit2
-            // (`NPC.cs:11528`) — the same skeleton-family cue.
+            // (`NPC.cs:11568`) — the same skeleton-family cue.
             | NpcKind::ArmoredViking
-            // W4-d36 E4 batch 5: the bone trio's NPCHit2 (`NPC.cs:11580`/
-            // `:11593`/`:11606`) — the same skeleton-family cue.
+            // W4-d36 E4 batch 5: the bone trio's NPCHit2 (`NPC.cs:11620`/
+            // `:11633`/`:11646`) — the same skeleton-family cue.
             | NpcKind::HeadacheSkeleton
             | NpcKind::MisassembledSkeleton
             | NpcKind::PantlessSkeleton => "NPC_Hit_2",
             // W4-d36 E4 batch 4: the Lihzahrd pair's NPCHit26
-            // (`NPC.cs:11541`/`:11554`) — the lizard hit cue.
+            // (`NPC.cs:11540`/`:11554`) — the lizard hit cue.
             NpcKind::Lihzahrd
             | NpcKind::LihzahrdCrawler => "NPC_Hit_26",
             // W4-d36 E4 batch 2: the Black Recluse's NPCHit29
-            // (`NPC.cs:11038`) — the spider cue (the Wall Creeper's).
+            // (`NPC.cs:11078`) — the spider cue (the Wall Creeper's).
             NpcKind::BlackRecluse => "NPC_Hit_29",
             NpcKind::GiantTortoise
             | NpcKind::IceTortoise => "NPC_Hit_24",
             // W4-d36 census batch 1: the hover trio's NPCHit1
-            // (`NPC.cs:11177`/`:11231`/`:11633`).
+            // (`NPC.cs:11217`/`:11243`/`:11271`).
             NpcKind::Crimera
             | NpcKind::MossHornet
             | NpcKind::Moth => "NPC_Hit_1",
-            // W4-g5 — the two casters' `HitSound` rows: `SoundID.NPCHit2`
-            // (`NPC.cs:11162`/`:17729`).
-            NpcKind::RuneWizard | NpcKind::LibrarianSkeleton => "NPC_Hit_2",
             // W7-lane05 — the Sand Elemental's NPCHit23 (`NPC.cs:15906`)
             // and the four Sand Sharks' NPCHit1 (`:15921`/`:15936`/
             // `:15951`/`:15966`) had no arm.
@@ -8663,14 +8529,6 @@ impl NpcKind {
             NpcKind::LightningBug => 358,
             NpcKind::Lavafly => 654,
             NpcKind::Shimmerfly => 677,
-            // W4-c10 — the waterfowl family's own bestiary credits (the
-            // populator registers all eight: `FindEntryByNPCID(362/363/
-            // 364/365/602/603/608/609)`, `BestiaryDatabaseNPCsPopulator.cs:
-            // 1191-1266`) — no fold needed, the vanilla ids ride.
-            NpcKind::Duck => 362,
-            NpcKind::Duck2 => 363,
-            NpcKind::DuckWhite => 364,
-            NpcKind::DuckWhite2 => 365,
             // E8 merge: Seagull/Grebe's cs_id rows are d42's above.
             // E8 merge: the c10 12-critter cs_id tail dropped (d40/c8's rows).
             // W4-d25 STYLE-26 wiring: the vanilla `NPC.type` ids
@@ -8904,19 +8762,6 @@ impl NpcKind {
             // W4-d42 - the roster's TRUE vanilla types (the folded kinds
             // keep their own - the AI arms read cs_id; the bestiary
             // folds in entry_for_npc only).
-            // W4-d42 - the roster's TRUE vanilla types (the folded kinds
-            // keep their own - the AI arms read cs_id; the bestiary
-            // folds in entry_for_npc only).
-            NpcKind::Seagull => 602,
-            NpcKind::Seagull2 => 603,
-            // W4-d42 - the roster's TRUE vanilla types (the folded kinds
-            // keep their own - the AI arms read cs_id; the bestiary
-            // folds in entry_for_npc only).
-            NpcKind::Grebe => 608,
-            NpcKind::Grebe2 => 609,
-            // W4-d42 - the roster's TRUE vanilla types (the folded kinds
-            // keep their own - the AI arms read cs_id; the bestiary
-            // folds in entry_for_npc only).
             NpcKind::Rat => 610,
             NpcKind::Owl => 611,
             NpcKind::WaterStrider => 612,
@@ -8994,7 +8839,6 @@ impl NpcKind {
             // E8 merge: the trio keeps its vanilla cs hand rows (the
             // protocol ids renumbered, the C#-type gates unchanged); the
             // 5 d40-owned dups dropped (d40's rows/fallback above).
-            NpcKind::Worm => 357,
             NpcKind::TruffleWorm => 374,
             NpcKind::TruffleWormDigger => 375,
             // W4-f18 — the CultistArcher pair's true `NPC.type` rows
@@ -9056,33 +8900,6 @@ impl NpcKind {
             // W4-g8 lane 1 batch 4 — the vanilla `NPC.type` ids
             // (`NPCID.cs:11119`/`:10773`/`:10987`).
             // W4-g8 machine round 3 — the Vampire 159 (`NPCID.cs:10995`).
-            // The dragonflies (W4-d33): the vanilla `NPC.type` ids — the
-            // bug-net catch tables (`bug_net::catch_item`'s 595-601 row),
-            // the AI arms' type gates and the statue rosters read them
-            // (`NPCID.cs:11867-11875`). The four Hide=true colours fold
-            // their bestiary CREDIT onto 599 (`entry_for_npc`), but each
-            // keeps its own type here — the e26 ladybug / c8 crawler
-            // precedent.
-            NpcKind::BlackDragonfly => 595,
-            NpcKind::BlueDragonfly => 596,
-            NpcKind::GreenDragonfly => 597,
-            NpcKind::OrangeDragonfly => 598,
-            NpcKind::RedDragonfly => 599,
-            NpcKind::YellowDragonfly => 600,
-            NpcKind::GoldDragonfly => 601,
-            // The fairy critters + the windy balloon (W4-d33 wiring): the
-            // TRUE vanilla types — the bug-net catch tables
-            // (`bug_net::catch_item`'s 583/584/585 rows), the AI arms' type
-            // gates and the release chain read them (`NPCID.cs:11843-11847`
-            // / `:11865`). None of the four folds (all three fairies are
-            // VISIBLE cards — the `NPCID.cs:5148-5169` draw modifiers carry
-            // Position/Direction, no Hide; the balloon has its own card
-            // with a CustomTexturePath, `:5232-5239`). d42 batch-2/3's
-            // hand rows, constants-copy (keep-one d37c-E3).
-            NpcKind::FairyCritterPink => 583,
-            NpcKind::FairyCritterGreen => 584,
-            NpcKind::FairyCritterBlue => 585,
-            NpcKind::WindyBalloon => 594,
             // The luck critters (W4-e26, E8 keep-one): the vanilla
             // `NPC.type` ids — the AI arms' type gates (the 115 flight,
             // the 604/605 luck windows' gold flag) and the catch/convert
@@ -9345,7 +9162,7 @@ impl NpcKind {
             NpcKind::BoneLee => 16,
             // W4-d42 - the humanoid-group case list carries 630
             // (`NPC.cs:68618`), 16 rows (`Main.npcFrameCount[630]`).
-            NpcKind::BloodMummy => 16,
+            // (BloodMummy's 16 arm lives with the mummy group below.)
             // W4-g8 lane 1 batch 2 — the Nymph 196 rides the humanoid-group
             // case list (`NPC.cs:68576`) on its 14-frame strip
             // (`Main.npcFrameCount[196]` = 14).
@@ -9433,9 +9250,7 @@ impl NpcKind {
             | NpcKind::Golfer
             | NpcKind::DyeTrader
             | NpcKind::PartyGirl
-            | NpcKind::Zoologist
-            // `NPCID.cs:10464`: the Stylist (353) reserves 9 attack rows.
-            | NpcKind::Stylist => 9,
+            | NpcKind::Zoologist => 9,
             NpcKind::Dryad
             | NpcKind::Clothier
             | NpcKind::Wizard

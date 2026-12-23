@@ -44,10 +44,10 @@
 //! * `:29424` `Next(3) < 2` — the 154 lunge dust gate + the same 67 body.
 //! * `:29537` `Next(3) < 2` — the 417 ball dust gate; the type-6 body
 //!   ADDS the `Next(-10, 6)` vy re-roll (`Dust.cs:215-219` — 6 is in the
-//!   tweak set) after the 7 default-block draws.
+//!   tweak set) after the 6 default-block draws (7 total).
 //! * `:29547-29581` the `ai[3] > 0` FX block. On `ai[3] == 1` FIRST the
 //!   32 dust PAIRS (each: a scale-2.5 spawn then a scale-1.5 spawn, both
-//!   type 6 → 8 draws each, `:29555-29559`), THEN the 4 gores — each
+//!   type 6 → 7 draws each, `:29555-29559`), THEN the 4 gores — each
 //!   `Next(100)` ×2 (the spawn offsets), `Next(61, 64)` (the type), the
 //!   `NewGore` body's `Next(10, 31)` + `Next(-20, 21)` (`Gore.cs:1401-1402`;
 //!   61-63 are safe/sticky/drip-free types — no further draws), then

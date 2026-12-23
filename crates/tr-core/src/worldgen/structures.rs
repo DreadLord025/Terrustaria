@@ -436,8 +436,9 @@ pub(crate) fn pass_jungle_shrines(
 /// `StructureMap.CanPlace(area, padding)` (`StructureMap.cs:24-52`): the
 /// bounds gate on the ORIGINAL area, then the protected-rect intersection
 /// and the active-tile validity scan over the area inflated by `padding`
-/// (`TileID.Sets.GeneralPlacementTiles`). The port's `protected` vec is the
-/// structure-map stand-in (the pass-local shrine rects).
+/// (`TileID.Sets.GeneralPlacementTiles`). `protected` is the shared
+/// `GenVars.protected_structures` structure-map stand-in (the Shimmer rect,
+/// earlier passes' rects and the shrine rects registered so far).
 fn can_place_padded(
     world: &World,
     area: (i32, i32, i32, i32),
@@ -2096,75 +2097,14 @@ pub(crate) const TILE_HELL_BRICK: u16 = 75;
 pub(crate) const WALL_HELL_BRICK: u16 = 14;
 
 /// `BeeLarvaInBeehives` (`WorldGen.cs:21035-21066`): the larva ledger the
-/// hive pass published (`GenVars.numLarva`/`larvaX`/`larvaY`) — each anchor
-/// gets the 3×4 clear centre (the three upper rows deactivated, the floor
-/// row set to hive 225 flat) and the `PlaceTile(231)` larva. The
-/// `Main.tileSolid[229/232/162] = true` writes (`:21039`/`:21064-21065`)
-/// are boot statics the port's generated `TILE_SOLID` table already carries
-/// (the hive 229, the spikes 232, the ice 162 are solid from boot), so they
-/// are no-ops here.
+/// hive pass published (`GenVars.numLarva`/`larvaX`/`larvaY`) — the
+/// stand re-clear + `PlaceTile(231)` larva. Thin delegate to the single
+/// implementation in `hive::pass_larva` (which carries `PlaceTile`'s
+/// pre-write anchor `tile.Clear(Tile | TilePaint | Slope)` and the
+/// `SquareTileFrame` tail and is what `pipeline::step_larva` runs); the
+/// duplicate copy that lived here skipped the anchor clear.
 pub(crate) fn pass_larva(world: &mut World, larva: &[(i32, i32)]) {
-    for &(x, y) in larva {
-        // `:21045-21061` — the 3×4 box.
-        for j in x - 1..=x + 1 {
-            for k in y - 2..=y + 1 {
-                if k != y + 1 {
-                    // The upper three rows: deactivate (the cell keeps its
-                    // wall/liquid — the C# `active(false)` only).
-                    if let Some(t) = world.tile_mut(j, k) {
-                        t.flags &= !FLAG_ACTIVE;
-                    }
-                } else {
-                    // The floor row: hive 225, flat.
-                    if let Some(t) = world.tile_mut(j, k) {
-                        t.flags |= FLAG_ACTIVE;
-                        t.kind = TILE_HIVE;
-                        t.set_slope(0);
-                        t.flags &= !crate::tile::FLAG_HALF_BRICK;
-                    }
-                }
-            }
-        }
-        // `:21062` — `PlaceTile(x, y, 231)`: the 3×3 larva object.
-        place_larva(world, x, y);
-    }
-}
-
-/// `WorldGen.PlaceTile`'s larva arm (`WorldGen.cs:60564-60567` → `Place3x3`
-/// `:54074-54174`, the 231 bottom-support group): the 3×3 clear box above
-/// the floor (`x-1..x+1`, `y-2..y`), the three floor cells
-/// `SolidTileAllowBottomSlope`, then the nine writes at `(x-1+k, y-2+l)`
-/// with `frameX k*18`, `frameY l*18`. The larva pass clears the box and
-/// sets the hive floor first, so the gates pass; the liquid gate
-/// (`:60051-60069` — 231 is NOT in the refusal list) passes every cell.
-fn place_larva(world: &mut World, x: i32, y: i32) {
-    // `:54080-54094` — the clear box.
-    for i in x - 1..x + 2 {
-        for j in y - 2..y + 1 {
-            if world.tile(i, j).is_some_and(|t| t.active()) {
-                return;
-            }
-        }
-    }
-    // `:54095-54107` — the floor seats (`SolidTile2`, the 231 group's
-    // :54102 check; the hive floor is flat, so it reads solid).
-    for k in x - 1..x + 2 {
-        if !crate::edit::solid_tile2(world, k, y + 1) {
-            return;
-        }
-    }
-    // `:54136-54172` — the nine writes (style 0, num = -2).
-    for k in 0..3 {
-        for l in 0..3 {
-            if let Some(t) = world.tile_mut(x - 1 + k, y - 2 + l) {
-                t.flags |= FLAG_ACTIVE;
-                t.kind = TILE_LARVA;
-                t.frame_x = (k * 18) as i16;
-                t.frame_y = (l * 18) as i16;
-            }
-        }
-    }
-    crate::edit::square_tile_frame_gen_legacy(world, x, y);
+    crate::worldgen::hive::pass_larva(world, larva);
 }
 
 /// `AddHellHouses`'s fort scan (`WorldGen.cs:32447-32481`) + the faithful
@@ -6663,6 +6603,43 @@ mod tests {
         );
     }
 
+    /// c31637-c31639 / `WorldGen.cs:16112` + `StructureMap.cs:33-39`: the
+    /// shrine `CanPlace` reads the SHARED protected map (the Shimmer 200×200
+    /// rect and any earlier pass's rects) and pushes each placed hut's area
+    /// back into it (`:16211`).
+    #[test]
+    fn the_shrine_pass_shares_the_protected_map() {
+        let mut clean = jungle_world(1200, 1000);
+        let mut shared: Vec<(i32, i32, i32, i32)> = Vec::new();
+        let spots = pass_jungle_shrines(
+            &mut clean,
+            1000,
+            250.0,
+            450.0,
+            119,
+            &mut shared,
+            &mut Rng(3),
+        );
+        assert!(!spots.is_empty(), "the clean band builds huts");
+        assert_eq!(shared.len(), spots.len(), "each hut registers its area rect");
+        // A prior protected rect covering the whole hut band vetoes every
+        // origin (the C# global `_protectedStructures` check).
+        let mut blocked = jungle_world(1200, 1000);
+        let mut prior: Vec<(i32, i32, i32, i32)> = vec![(0, 200, 600, 400)];
+        let refused = pass_jungle_shrines(
+            &mut blocked,
+            1000,
+            250.0,
+            450.0,
+            119,
+            &mut prior,
+            &mut Rng(3),
+        );
+        assert!(refused.is_empty(), "the shared protected rect vetoes the band");
+        assert_eq!(prior.len(), 1, "nothing is registered on a veto");
+        assert!(!blocked.tile(300, 400).is_some_and(|t| t.kind == 119), "no hut shell");
+    }
+
     /// A sand world: air above row 100, solid sand below, the surface line
     /// BELOW the first sand row (110) — the C# descent loop stops on the
     /// first active tile and the `j >= worldSurface` gate must not fire, so
@@ -8714,6 +8691,39 @@ mod hell_fort_tests {
         );
         assert_eq!(hell_fort_platform_span(1200, 1191, 1200), None, "lo > width - 10: empty");
         assert_eq!(hell_fort_platform_span(1200, 20, 15), None, "lo > hi: empty");
+    }
+
+    /// c31635/c31636 / `TileObject.cs:386-418` + `TileObjectData.cs:3470`:
+    /// the chest AnchorBottom floor gate takes the SolidTile arm (flat solid,
+    /// no solid-top, no tileNoAttach, not an AnchorInvalidTiles kind), the
+    /// SolidWithTop arm (proper-top platform or solid-top block) and the
+    /// SolidSide arm (bottom slopes, blockType 4/5).
+    #[test]
+    fn c31635_chest_floor_covers_all_chest_anchor_bottom_arms() {
+        let floor = |kind: u16, setup: fn(&mut Tile)| {
+            let mut w = chest_fixture();
+            let idx = w.index(20, 22);
+            let mut t = Tile { kind, flags: FLAG_ACTIVE, ..Default::default() };
+            setup(&mut t);
+            w.tiles[idx] = t;
+            w.tiles[w.index(21, 22)] =
+                Tile { kind: 1, flags: FLAG_ACTIVE, ..Default::default() };
+            place_chest_kind(&mut w, 20, 20, TILE_CHEST, 0)
+        };
+        assert!(floor(1, |_| {}), "flat stone: SolidTile arm");
+        assert!(!floor(10, |_| {}), "tileNoAttach solid 10 refuses SolidTile");
+        assert!(!floor(484, |_| {}), "AnchorInvalidTiles 484 refuses");
+        assert!(floor(19, |t| t.frame_x = 0), "platform proper top: SolidWithTop");
+        assert!(
+            !floor(19, |t| {
+                t.frame_x = 0;
+                t.flags |= FLAG_HALF_BRICK;
+            }),
+            "half-brick platform refuses"
+        );
+        assert!(floor(1, |t| t.set_slope(3)), "bottom slope 3 (blockType 4): SolidSide");
+        assert!(floor(1, |t| t.set_slope(4)), "bottom slope 4 (blockType 5): SolidSide");
+        assert!(!floor(1, |t| t.set_slope(1)), "top slope 1 (blockType 2) refuses");
     }
 
     /// c3381 / `TileObject.cs:356-361`: the body-cell gate is

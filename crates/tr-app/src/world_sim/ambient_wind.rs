@@ -16,14 +16,17 @@
 //!
 //! RNG: the C# field is a PRIVATE `new UnifiedRandom()` (the parameterless
 //! ctor) for every `_random` draw, while the airborne loop's
-//! `if (Main.rand.Next(10) == 0)` reads the bare `Main.rand`. The port keeps
-//! both: [`AmbientWindSystem`] owns a world-seeded stream (the parameterless
-//! C# ctor is wall-clock seeded, so a deterministic world-seed stream is the
-//! documented stand-in), and the caller passes `rngs.global()` for the bare
-//! `Main.rand` draws: the airborne `Next(10)` gate (`:107`) and every
-//! `Gore.NewGorePerfect`'s default kick pair (`Gore.cs:1401-1402`, drawn
-//! inside `NewGore` on `Main.rand` — both the airborne and floor-cloud
-//! spawns).
+//! `if (Main.rand.Next(10) == 0)` reads `Main.rand`. `_ambientWindSys.Update()`
+//! is called at `Main.cs:18091` inside the outer
+//! `using (SwapRandom("DoUpdateInWorld"))` block (`Main.cs:18012-18015`), so
+//! that `Main.rand` is the keyed `DoUpdateInWorld` stream — NOT the bare global
+//! stream. The port keeps both: [`AmbientWindSystem`] owns a world-seeded
+//! stream (the parameterless C# ctor is wall-clock seeded, so a deterministic
+//! world-seed stream is the documented stand-in), and the caller passes
+//! `rngs.stream(RngKey::DoUpdateInWorld)` for the tick's `Main.rand` draws:
+//! the airborne `Next(10)` gate (`:107`) and every `Gore.NewGorePerfect`'s
+//! default kick pair (`Gore.cs:1401-1402`, drawn inside `NewGore` on
+//! `Main.rand` — both the airborne and floor-cloud spawns).
 
 use glam::Vec2;
 use tr_core::gore::GorePool;
@@ -52,7 +55,8 @@ impl AmbientWindSystem {
     /// `Update` (`AmbientWindSystem.cs:15-36`). `center` is the local
     /// player's centre in TILE coordinates (`Center.ToTileCoordinates()`),
     /// `graveyard` is `Main.LocalPlayer.ZoneGraveyard`, and `main_rand` is
-    /// the bare `Main.rand` stream the airborne loop's `Next(10)` gate reads.
+    /// the tick's `Main.rand` stream (the `DoUpdateInWorld` swap stream,
+    /// `Main.cs:18012-18015`) the airborne loop's `Next(10)` gate reads.
     pub fn update(
         &mut self,
         world: &World,
@@ -179,7 +183,8 @@ impl AmbientWindSystem {
         num4 -= num5 * num as f32 * 0.5;
         let mut num6 = num4;
         for _ in 0..num {
-            // `Main.rand.Next(10) == 0` (`:107`) — the bare global stream.
+            // `Main.rand.Next(10) == 0` (`:107`) — the tick's `Main.rand`,
+            // the `DoUpdateInWorld` swap stream (`Main.cs:18012-18015`).
             if main_rand.next_max(10) == 0 {
                 num5 *= self.rng.next_float_direction();
             }
@@ -198,7 +203,8 @@ impl AmbientWindSystem {
             // double `Math.Cos`/`Math.Sin` cast to float on the unit X axis.
             let vector4 = to_rotation_vector2(num9) * num7;
             // `Gore.NewGorePerfect` → `NewGore` draws the two default kicks on
-            // `Main.rand` (`Gore.cs:1401-1402`), NOT the private `_random`.
+            // `Main.rand` (`Gore.cs:1401-1402`), NOT the private `_random`;
+            // in this tick scope that is the `DoUpdateInWorld` stream.
             gore.new_gore_perfect(
                 &mut *main_rand,
                 world,
@@ -418,8 +424,9 @@ mod tests {
         }
     }
 
-    /// c2649 — `Gore.NewGore` draws its default kick pair on the bare
-    /// `Main.rand` (`Gore.cs:1401-1402`), while `SpawnFloorCloud`'s
+    /// c2649 — `Gore.NewGore` draws its default kick pair on `Main.rand`
+    /// (`Gore.cs:1401-1402`; `DoUpdateInWorld` stream inside the tick,
+    /// `Main.cs:18012-18015`), while `SpawnFloorCloud`'s
     /// type/offset/scale rolls stay on the private `_random`
     /// (`AmbientWindSystem.cs:9`, `:126-135`).
     #[test]
@@ -447,7 +454,8 @@ mod tests {
 
     /// c2649 — `SpawnAirborneCloud` (`AmbientWindSystem.cs:78-121`): the
     /// private `_random` pays the count/direction/type/scale rolls, while the
-    /// bare `Main.rand` pays the `Next(10)` gate (`:107`) and every gore's
+    /// tick's `Main.rand` (`DoUpdateInWorld` swap stream, `Main.cs:18012-18015`)
+    /// pays the `Next(10)` gate (`:107`) and every gore's
     /// kick pair (`Gore.cs:1401-1402`).
     #[test]
     fn the_airborne_cloud_routes_the_gore_kicks_to_main_rand() {
@@ -490,7 +498,7 @@ mod tests {
         assert_eq!(
             main_rand.peek(),
             main_twin.peek(),
-            "the Next(10) gate and kicks ride Main.rand"
+            "the Next(10) gate and kicks ride the DoUpdateInWorld Main.rand stream"
         );
         assert!(gore
             .slots()

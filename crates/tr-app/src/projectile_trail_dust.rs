@@ -2050,7 +2050,7 @@ pub(crate) fn spirit_heal_trail(
 }
 
 /// Sites 29167/29191 — the Water Gun 358's stream dust (`Projectile.cs:
-/// 29158-29196`, the aiStyle-60 gun arm's `type == 358` block): 6× dust
+/// 29544-29591`, the aiStyle-60 gun arm's `type == 358` block): 6× dust
 /// 211 at `position + (6,6)`, box (w−12)×(h−12), alpha 75, scale 1.2;
 /// per dust THREE `Next(2) == 0` alpha gates (each taken adds 25 to
 /// alpha), then noGravity, velocity ×0.3 + v×0.5, position = Center −
@@ -2066,15 +2066,15 @@ pub(crate) fn water_gun_stream(
 ) {
     let center = p.center();
     for i in 0..6 {
-        let ox = p.vel.x / 6.0 * i as f32; // `:29164`
-        let oy = p.vel.y / 6.0 * i as f32; // `:29165`
+        let ox = p.vel.x / 6.0 * i as f32; // `:29550`
+        let oy = p.vel.y / 6.0 * i as f32; // `:29551`
         let idx = dust.new_dust(
             &mut DustDraw(rng), ctx, world,
             p.pos + Vec2::splat(6.0), p.w as i32 - 12, p.h as i32 - 12,
             211, 0.0, 0.0, 75, Color::default(), 1.2,
         );
         let d = dust.slot_mut(idx);
-        // `:29168-29179` — the three alpha gates (each draws Next(2)).
+        // `:29555-29569` — the three alpha gates (each draws Next(2)).
         if rng.next_range(0, 2) == 0 {
             d.alpha += 25;
         }
@@ -2084,13 +2084,13 @@ pub(crate) fn water_gun_stream(
         if rng.next_range(0, 2) == 0 {
             d.alpha += 25;
         }
-        d.no_gravity = true; // `:29180`
-        d.velocity *= 0.3; // `:29181`
-        d.velocity += p.vel * 0.5; // `:29182`
-        d.position = Vec2::new(center.x - ox, center.y - oy); // `:29183-29185`
-        d.velocity *= 0.2; // `:29186`
+        d.no_gravity = true; // `:29570`
+        d.velocity *= 0.3; // `:29572`
+        d.velocity += p.vel * 0.5; // `:29574`
+        d.position = Vec2::new(center.x - ox, center.y - oy); // `:29575-29577`
+        d.velocity *= 0.2; // `:29579`
     }
-    // `:29188-29194` — the extra-dust gate.
+    // `:29581-29589` — the extra-dust gate.
     if rng.next_range(0, 4) == 0 {
         let idx = dust.new_dust(
             &mut DustDraw(rng), ctx, world,
@@ -2098,8 +2098,8 @@ pub(crate) fn water_gun_stream(
             211, 0.0, 0.0, 75, Color::default(), 0.65,
         );
         let d = dust.slot_mut(idx);
-        d.velocity *= 0.5; // `:29192`
-        d.velocity += p.vel * 0.5; // `:29193`
+        d.velocity *= 0.5; // `:29586`
+        d.velocity += p.vel * 0.5; // `:29588`
     }
 }
 
@@ -2316,11 +2316,11 @@ mod tests {
     struct Recorder {
         ranges: Vec<(i32, i32)>,
         floats: usize,
-        /// The value every range draw returns verbatim (the gate-forcing
-        /// knob). Keep it inside the drawn `[min, max)` — roll 0 is only
-        /// valid for the `Next(n)` gates, while e.g. `Next(1, 10)` is
-        /// 1..9, so an out-of-domain roll would feed the emitter an
-        /// impossible value.
+        /// The requested roll, clamped into the drawn `[min, max)` (the
+        /// gate-forcing knob). Roll 0 is only valid for the `Next(n)`
+        /// gates, while e.g. `Next(1, 10)` is 1..9 and `Next(3, 9)` is
+        /// 3..8, so an out-of-domain roll would feed the emitter an
+        /// impossible value; clamping keeps every draw in-domain.
         roll: i32,
     }
     impl Recorder {
@@ -2331,7 +2331,7 @@ mod tests {
     impl DropRng for Recorder {
         fn next_range(&mut self, min: i32, max: i32) -> i32 {
             self.ranges.push((min, max));
-            self.roll
+            self.roll.clamp(min, max.saturating_sub(1))
         }
         fn next_float(&mut self) -> f32 {
             self.floats += 1;
@@ -2575,7 +2575,7 @@ mod tests {
         assert_eq!(live(&dust), 0);
         // Taken pair (roll 0, float 0.5 + 0.2 < 1.0): the NextFloat gate,
         // the scale float, then AFTER the spawn the circular pair — 4
-        // floats (`:26449-26455`).
+        // floats (`:26736-26746`).
         let mut dust = DustPool::new();
         let mut rng = Recorder::new(0);
         trident_trail(&p, 1.0, &mut rng, &mut dust, &c, &w);
@@ -2644,13 +2644,20 @@ mod tests {
         let c = ctx(&w);
         let p = slot(Vec2::new(100.0, 100.0), Vec2::new(0.0, 0.0));
         let mut dust = DustPool::new();
-        let mut rng = Recorder::new(0);
+        // Roll 5 is in-domain for Next(3,9)/Next(-10,11): jx = jy = 5,
+        // factor = 5 / hypot(5, 5) → a finite velocity normalised to 5.
+        let mut rng = Recorder::new(5);
         inferno_blast_burst(&p, 3, &mut rng, &mut dust, &c, &w);
         assert_eq!(live(&dust), 3);
         // Per dust: (-10,11) ×2 + (3,9) the arguments, then (-10,11) ×2
         // the position jitter (the 6 NewDust internals interleave).
         let arg_ranges: Vec<_> = rng.ranges.iter().filter(|r| **r == (3, 9)).collect();
         assert_eq!(arg_ranges.len(), 3, "one speed divisor per dust");
+        for i in 0..3 {
+            let v = dust.slot(i).velocity;
+            assert!(v.x.is_finite() && v.y.is_finite(), "no NaN from the jitter");
+            assert!((v.length() - 5.0).abs() < 1e-4, "the normalized jitter × Next(3,9)");
+        }
     }
 
     /// W4-g63 — the 297 spectre burst (5× dust 175, scale 2) vs the 293
@@ -2730,12 +2737,24 @@ mod tests {
         let c = ctx(&w);
         let p = slot(Vec2::new(100.0, 100.0), Vec2::new(6.0, 0.0));
         let mut dust = DustPool::new();
-        let mut rng = Recorder::new(0);
+        // Roll 5 is in-domain for Next(3,8): speed 5, NextDouble 0.5 →
+        // vector38 = (5, 0); the pool's Next(-20,21) roll 5 adds +0.5.
+        let mut rng = Recorder::new(5);
         sharknado_bolt_ring(&p, &mut rng, &mut dust, &c, &w);
         assert_eq!(live(&dust), 6);
         assert!(dust.slots()[..6].iter().all(|d| d.dust_type == 172 && d.no_gravity && d.no_light));
         let speed_draws: Vec<_> = rng.ranges.iter().filter(|r| **r == (3, 8)).collect();
         assert_eq!(speed_draws.len(), 6, "one Next(3,8) per dust");
+        // velocity = (vector38×2 + 0.5)/4 − p.vel = (2.625, 0.125) − (6, 0).
+        for i in 0..6 {
+            let v = dust.slot(i).velocity;
+            assert!(v.x.is_finite() && v.y.is_finite());
+            let rel = v + p.vel;
+            assert!(
+                (rel.x - 2.625).abs() < 1e-3 && (rel.y - 0.125).abs() < 1e-3,
+                "speed/2 + pool jitter, got {rel:?}"
+            );
+        }
     }
 
     /// W4-g63 — the 399 molotov fire dust: one dust 6 at the rotated
@@ -2763,8 +2782,10 @@ mod tests {
     // ---- batch 5: the AI_001 per-kind trail arms (kinds ≤400) ----
 
     /// W4-g63 — the 41 Hellfire pair: dust 31 (scale 1.6) + dust 6
-    /// (scale 2), both noGravity, no explicit draws (the 6 internals
-    /// each: 2 position + 2 velocity + 1 frame + 1 scale).
+    /// (scale 2), both noGravity, no explicit draws — the pool internals
+    /// only: dust 31 takes the 6 draws (2 position + 2 velocity + 1 frame
+    /// + 1 scale); dust 6 (`Dust.cs:221-226`) takes a 7th, the type-6
+    /// `Next(-10, 6)` draw, plus `scale *= 0.7` (grid `2.0 × 0.7`).
     #[test]
     fn w4_g63_the_hellfire_pair_draws_two() {
         let w = world();
@@ -2778,6 +2799,9 @@ mod tests {
         assert_eq!(dust.slot(1).dust_type, 6);
         assert!(dust.slot(0).no_gravity && dust.slot(1).no_gravity);
         assert!(rng.ranges.iter().all(|r| *r != (1, 10)), "no scale argument draw");
+        let type6_draws = rng.ranges.iter().filter(|r| **r == (-10, 6)).count();
+        assert_eq!(type6_draws, 1, "the type-6 NewDust tweak draws Next(-10, 6)");
+        assert!(scale_from(dust.slot(1).scale, 2.0 * 0.7), "the dust-6 scale ×0.7");
     }
 
     /// W4-g63 — the 282 Venom dust: the `Next(1,10)` scale draw runs
@@ -3016,7 +3040,7 @@ mod tests {
         let mut rng = Recorder::new(0);
         natural_falling_star_sparkle(&p, true, &mut rng, &mut dust, &c, &w);
         assert!(rng.ranges.contains(&(0, 6)));
-        // Anniversary: BOTH SelectRandom Next(4) draws (:23975-23978).
+        // Anniversary: BOTH SelectRandom Next(4) draws (:24167-24170).
         let picks: Vec<_> = rng.ranges.iter().filter(|r| **r == (0, 4)).collect();
         assert_eq!(picks.len(), 2, "the anniversary re-pick draws twice");
         assert!(rng.ranges.contains(&(0, 20)));
@@ -3254,9 +3278,11 @@ mod tests {
         assert_eq!(d.dust_type, 76);
         assert!(d.no_gravity && d.no_light);
         assert_eq!(d.alpha, 50);
-        // The spawn point: (96,98) − (12,6) = (84,92), box 16×16 jitter.
-        assert!((d.position.x - 84.0 - 8.0).abs() <= 8.0);
-        assert!((d.position.y - 92.0 - 8.0).abs() <= 8.0);
+        // The spawn point: (96,98) − (12,6) = (84,92), box 16×16; the
+        // Dust.NewDust jitter is Next(16−4)+4 = 4..15 per axis
+        // (`Dust.cs:160-178`), so roll 0 lands exactly on (88,96) — a
+        // dropped `−velocity×3` offset would give (100,102).
+        assert_eq!(d.position, Vec2::new(88.0, 96.0));
         // Faded: no spawn.
         p.alpha = 205;
         let mut dust = DustPool::new();

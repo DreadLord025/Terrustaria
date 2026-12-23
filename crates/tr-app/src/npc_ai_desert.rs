@@ -183,6 +183,11 @@ pub fn antlion_ai(
         });
     }
     npc.wants_hostile_shot_ai.extend(fx.shots);
+    // The C# `noGravity`/`noTileCollide` writes are persistent NPC fields
+    // (`NPC.cs:24660-24666`); latch the tick's pair so an out-of-world probe
+    // (`catch { return; }` `:24683-24686`) reads back the previous values.
+    npc.live_no_gravity = outcome.no_gravity;
+    npc.live_no_tile_collide = outcome.no_tile_collide;
     DesertOutcome {
         no_gravity: outcome.no_gravity,
         no_tile_collide: outcome.no_tile_collide,

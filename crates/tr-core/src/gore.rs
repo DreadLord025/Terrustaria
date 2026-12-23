@@ -6,45 +6,45 @@
 //! 1 643 `Gore.NewGore*` drop sites are the following steps.
 //!
 //! The C# keeps the pool as the static `Main.gore[601]` array
-//! (`Main.cs:66990`); the port carries it on [`GorePool`], which the App owns
+//! (`Main.cs:1726`); the port carries it on [`GorePool`], which the App owns
 //! like [`crate::particles::DustPool`]. Slot 600 is the sentinel `NewGore`
-//! returns when a spawn is refused (the scan bound, `Gore.cs:1308-1320`) — it
+//! returns when a spawn is refused (the scan bound, `Gore.cs:1382-1394`) — it
 //! is never scanned.
 //!
 //! The pool draws from the **caller-passed** [`UnifiedRandom`] — the same seam
 //! as `particles.rs` (S1-E-1): the C#'s global `Main.rand` inside `NewGore`
-//! (`Gore.cs:1300`, `:1327-1328`, `:1336-1338`, `:1382`, `:1393-1427`) runs
+//! (`Gore.cs:1374`, `:1401-1402`, `:1410-1412`, `:1456`, `:1465-1530`) runs
 //! inside the caller's `Main.SwapRandom("UpdateGores")` stage
-//! (`Main.cs:17749-17809`), and the port's clients hand the same
+//! (`Main.cs:18051-18054`), and the port's clients hand the same
 //! `RngKey::UpdateGores` stream in (`tr-app/src/app/rng.rs`, S1-A-2).
 //!
 //! **S1-A-10 RNG-order contract for `new_gore`:** in source order —
-//! `Next(10, 31)` (the velocity.Y kick, `Gore.cs:1327`), `Next(-20, 21)`
-//! (the velocity.X kick, `:1328`), and only when the ChildSafety gate is
+//! `Next(10, 31)` (the velocity.Y kick, `Gore.cs:1401`), `Next(-20, 21)`
+//! (the velocity.X kick, `:1402`), and only when the ChildSafety gate is
 //! armed *and* the type is dangerous: `Next(11, 14)` (the safe re-type,
-//! `:1336`) then `NextFloat()` (the re-scaled size, `:1338`). Then the
-//! per-type arms in order: 1225's `Next(6)` (`:1382`, unconditional),
-//! SpecialAI-3's four draws (`:1393-1401`), SpecialAI-1's two
-//! (`:1405`), the LOADED-GATED 411-430 arm's four (+1 when `goreTime==0`,
-//! `:1411-1419`), 907-909's two (`:1426-1427`), the LOADED-GATED
-//! SpecialAI-2 arm's one (`:1439`). W4-g68 wiring-2 opened the two
+//! `:1410`) then `NextFloat()` (the re-scaled size, `:1412`). Then the
+//! per-type arms in order: 1225's `Next(6)` (`:1456`, unconditional),
+//! SpecialAI-3's four draws (`:1465-1476`), SpecialAI-1's two
+//! (`:1479`), the LOADED-GATED 411-430 arm's four (+1 when `goreTime==0`,
+//! `:1485-1493`), 907-909's two (`:1500-1501`), the LOADED-GATED
+//! SpecialAI-2 arm's one (`:1513`). W4-g68 wiring-2 opened the two
 //! loaded-texture gates: an id in [`GorePool::set_texture_sizes`]' map
 //! rolls the arm's extra randoms AND shifts the spawn position (the
 //! A/B witness pins both branches); an absent id keeps the unloaded
 //! behaviour — no draws, no shift.
 //!
 //! Documented drops (each at its site below): the `Main.rand == null` re-seed
-//! (`Gore.cs:1300-1303`; streams are caller-owned and never null), the
-//! `Main.netMode == 2` server guard (`:1288-1291`; single-player port).
+//! (`Gore.cs:1374-1377`; streams are caller-owned and never null), the
+//! `Main.netMode == 2` server guard (`:1362-1365`; single-player port).
 //! The texture-dependent arms are WIRED (W4-g68): the `Width`/`Height`
 //! asset seam ([`GorePool::set_texture_sizes`]: an id in the map is the C#'s
 //! `IsLoaded == true` branch, an absent id keeps the `1f` fallback) and the
-//! spawn-time position-adjust arms (`:1384-1388`, `:1407-1420`,
-//! `:1433-1440`) behind the same gate — the position terms read the RAW
+//! spawn-time position-adjust arms (`:1458-1462`, `:1481-1495`,
+//! `:1507-1515`) behind the same gate — the position terms read the RAW
 //! asset size (`Utils.cs:1301-1316`), not the framed cell, with the C#'s
 //! integer `Width()/2` division kept. The `GoreID.Sets`
 //! tables (`GoreID.cs:20-23`) are ported in [`crate::gore_id`], so the arms
-//! gated on them (`:1355-1360`, `:1390-1456`) run.
+//! gated on them (`:1429-1434`, `:1464-1530`) run.
 
 use crate::unified_random::UnifiedRandom;
 use crate::world::World;
@@ -102,7 +102,7 @@ impl GoreRng for dyn crate::loot::DropRng {
 
 /// The dust-spawn adapter (W4-g68): the C#'s `Gore_UpdateLeaf` lava arm calls
 /// `Dust.NewDust` on the SAME `Main.rand` the gore walk rolls (both sit inside
-/// `Main.SwapRandom("UpdateGores")`, `Main.cs:17771-17774`), so the gore
+/// `Main.SwapRandom("UpdateGores")`, `Main.cs:18051-18054`), so the gore
 /// stream feeds the dust pool directly — [`GoreRng`]'s three draw kinds are
 /// exactly [`crate::particles::DustRng`]'s. One adapter borrow per spawn; no
 /// new stream instance (the S1-E-1 seam rule).
@@ -214,20 +214,20 @@ impl GoreSound for NoGoreSound {
     }
 }
 
-/// `Gore.goreTime`'s static-constructor value (`Gore.cs:1507-1510`).
+/// `Gore.goreTime`'s field initialiser (`Gore.cs:16`).
 pub const GORE_TIME_DEFAULT: i32 = 600;
 
 /// `NewGore`'s pool size: the scan bound and the sentinel it returns on a
-/// refusal (`Gore.cs:1308-1320`), `Main.gore = new Gore[601]` holding it
-/// (`Main.cs:66990`).
+/// refusal (`Gore.cs:1382-1394`), `Main.gore = new Gore[601]` holding it
+/// (`Main.cs:1726`).
 pub const GORE_SLOTS: usize = 600;
 /// The refuse sentinel: `NewGore` returns 600 when no slot is taken
-/// (`Gore.cs:1308`, `:1317-1320`); `Main.gore[600]` exists but is never
-/// scanned (`Main.cs:66990`, scan `Gore.cs:1309`).
+/// (`Gore.cs:1382`, `:1391-1394`); `Main.gore[600]` exists but is never
+/// scanned (`Main.cs:1726`, scan `Gore.cs:1383`).
 pub const GORE_SENTINEL: usize = 600;
 
 /// The safe gore ids `DangerousGore` re-types when ChildSafety is armed
-/// (`ChildSafety.cs:25-31`): `CreateBoolSet(11, 12, …)` defaults the table to
+/// (`ChildSafety.cs:11`): `CreateBoolSet(11, 12, …)` defaults the table to
 /// `false` and flips the listed ids to `true` (`SetFactory.cs:97-109`), so
 /// `DangerousGore(id)` is true exactly for the ids **not** listed here.
 const SAFE_GORE: &[i32] = &[
@@ -253,11 +253,11 @@ const SAFE_GORE: &[i32] = &[
 ];
 
 /// `Terraria.GameContent.ChildSafety` — the blood gate, carried per-pool like
-/// `particles.rs`. `Disabled` is `true` by default (`ChildSafety.cs:33`), i.e.
+/// `particles.rs`. `Disabled` is `true` by default (`ChildSafety.cs:15`), i.e.
 /// the gate is off until the App arms it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChildSafety {
-    /// `ChildSafety.Disabled` (`ChildSafety.cs:33`).
+    /// `ChildSafety.Disabled` (`ChildSafety.cs:15`).
     pub disabled: bool,
 }
 
@@ -268,7 +268,7 @@ impl Default for ChildSafety {
 }
 
 impl ChildSafety {
-    /// `ChildSafety.DangerousGore` (`ChildSafety.cs:25-27`):
+    /// `ChildSafety.DangerousGore` (`ChildSafety.cs:17-20`):
     /// `!SafeGore[id]`, true exactly for the ids not in [`SAFE_GORE`].
     pub fn dangerous_gore(id: i32) -> bool {
         !SAFE_GORE.contains(&id)
@@ -390,7 +390,7 @@ pub struct Gore {
 
 /// `new Gore()` — the C# field initialisers, NOT the zero value
 /// (`Gore.cs:34-42`): `sticky = true`, `timeLeft = goreTime` (the
-/// static-constructor 600, `Gore.cs:16`, `:1507-1510`), `Frame = new
+/// static 600, `Gore.cs:16`), `Frame = new
 /// SpriteFrame(1, 1)`; every other field is the CLR default.
 impl Default for Gore {
     fn default() -> Self {
@@ -467,22 +467,22 @@ impl Gore {
 }
 
 /// The `Main.gore` pool: 601 slots (0..600 scanned, 600 the sentinel) plus
-/// the static `goreTime` (`Gore.cs:16`, `:1507-1510`) and the blood gate.
+/// the static `goreTime` (`Gore.cs:16`) and the blood gate.
 pub struct GorePool {
     slots: Vec<Gore>,
-    /// `Gore.goreTime` (`Gore.cs:16`) — the static constructor seeds 600
-    /// (`Gore.cs:1507-1510`); `WorldGen` style consumers may write it.
+    /// `Gore.goreTime` (`Gore.cs:16`) — the field initialiser seeds 600;
+    /// `WorldGen` style consumers may write it.
     pub gore_time: i32,
-    /// `Main.gamePaused` (`Gore.cs:1292-1295`): `NewGore` refuses every spawn
+    /// `Main.gamePaused` (`Gore.cs:1366-1369`): `NewGore` refuses every spawn
     /// while paused. Mirrored onto the pool (a `Main` static in the C#) by
     /// the App's pause gate; the spawn call sites need no extra parameter.
     pub game_paused: bool,
-    /// `WorldGen.isGeneratingOrLoadingWorld` (`Gore.cs:1296-1299`): `NewGore`
+    /// `WorldGen.isGeneratingOrLoadingWorld` (`Gore.cs:1370-1373`): `NewGore`
     /// refuses every spawn while the world generates/loads. `false` in the
     /// running App (the port generates before the frame loop); kept on the
     /// pool so worldgen-side consumers can raise it.
     pub generating: bool,
-    /// The blood gate; `disabled` defaults `true` (`ChildSafety.cs:33`).
+    /// The blood gate; `disabled` defaults `true` (`ChildSafety.cs:15`).
     pub child_safety: ChildSafety,
     /// The `TextureAssets.Gore[type]` sizes (W4-g68 asset seam): the App
     /// injects its packed `Gore_<id>` sheet sizes once; an absent id is the
@@ -499,7 +499,7 @@ impl Default for GorePool {
 
 impl GorePool {
     /// `Main.gore = new Gore[601]` with each slot's field initializer
-    /// (`Main.cs:66990`, `Gore.cs:18-42`).
+    /// (`Main.cs:1726`, `Gore.cs:18-42`).
     pub fn new() -> Self {
         let gore_time = GORE_TIME_DEFAULT;
         let mut slots = Vec::with_capacity(GORE_SENTINEL + 1);

@@ -1053,10 +1053,34 @@ impl App {
                 peer.unlocked_biome_torches = pi.flags2.get(2);
                 peer.ate_artisan_bread = pi.flags3.get(6);
                 peer.used_aegis_crystal = pi.flags3.get(0);
+                peer.used_aegis_fruit = pi.flags3.get(1);
                 peer.used_arcane_crystal = pi.flags3.get(2);
                 peer.used_galaxy_pearl = pi.flags3.get(3);
                 peer.used_gummy_worm = pi.flags3.get(4);
                 peer.used_ambrosia = pi.flags3.get(5);
+                // `MessageBuffer.cs:322-347`: the server's `Main.player[id]`
+                // copy keeps the full appearance block, not only the name
+                // (c2656/c2659).
+                peer.skin_variant = pi.skin_variant;
+                peer.voice_variant = pi.voice_variant;
+                peer.voice_pitch_offset = pi.voice_pitch_offset;
+                peer.hair = pi.hair;
+                peer.hair_dye = pi.hair_dye;
+                peer.hide_visible_accessory = pi.hide_visible_accessory;
+                peer.hide_misc = pi.hide_misc;
+                peer.hair_color = pi.hair_color;
+                peer.skin_color = pi.skin_color;
+                peer.eye_color = pi.eye_color;
+                peer.shirt_color = pi.shirt_color;
+                peer.under_shirt_color = pi.under_shirt_color;
+                peer.pants_color = pi.pants_color;
+                peer.shoe_color = pi.shoe_color;
+                // `MessageBuffer.cs:366-372`: bitsByte24 bit 2
+                // (`extraAccessory`) and bitsByte25 bits 3/4 (super-cart
+                // unlock/enabled) were dropped before (c2660/c2661).
+                peer.extra_accessory = pi.flags1.get(2);
+                peer.unlocked_super_cart = pi.flags2.get(3);
+                peer.enabled_super_cart = pi.flags2.get(4);
                 server.set_slot_name(id, pi.name.clone());
                 // `MessageBuffer.cs:373-380` (`bitsByte26`) — the server
                 // keeps its slot copy of ALL seven `bitsByte22` unlock flags
@@ -1074,6 +1098,16 @@ impl App {
                     pi.flags2.get(0),
                     pi.flags2.get(1),
                     pi.flags2.get(2),
+                );
+                // `MessageBuffer.cs:348-372`: difficulty, extraAccessory and
+                // the super-cart unlock/enabled bits also live on the
+                // server's `Main.player[id]` copy (c2660/c2661).
+                server.set_slot_identity_flags(
+                    id,
+                    difficulty,
+                    pi.flags1.get(2),
+                    pi.flags2.get(3),
+                    pi.flags2.get(4),
                 );
                 log::info!("slot {id} announced as {}", pi.name);
                 // `MessageBuffer.cs:391-396`: once the checks pass the host
@@ -1764,7 +1798,14 @@ impl App {
                 // (number5 defaults to 0), so neither spawn flag rides the
                 // forward packet; only the apply above honoured `flag20`.
                 ps.update_active_only = false;
-                let (_, slot, _) = net::projectile_key_parts(ps.key);
+                // c2693 — `MessageBuffer.cs:1831-1834`: C# relays
+                // `proj2.whoAmI` with `proj2` the LOCAL pool slot that
+                // `TryGet`/`NewProjectileSetup` resolved (`Projectile.cs:10903-
+                // 10925`), not the wire key's `Index` (a remote global index
+                // that may map to a different / empty local slot).
+                let Some(slot) = self.projectiles.resolve_active_key(ps.key) else {
+                    return;
+                };
                 if slot < crate::projectile::MAX_PROJECTILES {
                     let ctx = self.proj_relay_ctx(slot);
                     // The sender's skipped flag is untouched by the C# loop
@@ -1859,9 +1900,17 @@ impl App {
                         break; // `:3533` — the first match only
                     }
                 }
-                if let Some((slot, p_owner, generation)) = hit {
-                    let key = self.projectiles.key_of(slot);
-                    self.projectiles.kill_remote(slot, p_owner, generation);
+                if let Some((slot, _p_owner, _generation)) = hit {
+                    // c2694 — `MessageBuffer.cs:3624-3625`: C# kills the LOCAL
+                    // slot (`Main.projectile[num224].Kill()`) and broadcasts
+                    // `Main.projectile[num224].key`, the peer wire key the
+                    // portal arrived under (`key_to_index` reverse), not one
+                    // minted from the host's local slot index.
+                    let key = match self.projectiles.wire_key_of_local(slot) {
+                        Some(k) => k,
+                        None => self.projectiles.key_of(slot),
+                    };
+                    self.projectiles.kill_deferred(slot);
                     server.broadcast(&S2c::ProjectileDead {
                         key,
                         x: 0.0,

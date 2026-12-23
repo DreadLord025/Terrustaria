@@ -466,13 +466,24 @@ pub(crate) fn ai_life_drain(
         let mana = crate::registry::item(player.held_item_kind)
             .map(|d| d.mana)
             .unwrap_or(0);
-        crate::regen::check_mana(
-            &mut player.mana,
-            &mut player.slow_magic_use,
-            mana,
-            player.mana_cost,
-            true,
-        );
+        // `Player.cs:53237-53270`: a short pay with the Mana Flower runs
+        // `QuickMana()` FIRST (`:53253`) and pays from the refilled bar; the
+        // pool keeps the remaining mana and parks the pass-tail drink intent
+        // (the Medusa Head / Last Prism lane — `world_sim/projectiles.rs`
+        // re-runs the full `check_mana_with_flower_on`), c19576.
+        let scaled = (mana as f32 * player.mana_cost) as i32;
+        if player.mana < scaled && player.mana_flower {
+            player.slow_magic_use = false; // `:53239`
+            p.wants_prism_flower_drink = Some(mana);
+        } else {
+            crate::regen::check_mana(
+                &mut player.mana,
+                &mut player.slow_magic_use,
+                mana,
+                player.mana_cost,
+                true,
+            );
+        }
         p.local_ai[0] = 1.0;
     }
 }

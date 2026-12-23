@@ -1121,13 +1121,26 @@ pub(crate) fn draw(
         divider_h,
         mouse,
     );
-    let group_hover = matches!(
+    let hover_ticks = group_hover_tick(click, &mut state.group_hover_sounded);
+    (key, hover_ticks)
+}
+
+/// c23047 — `GroupOptionButton.DrawSelf`'s `_soundedHover` latch
+/// (`GroupOptionButton.cs:212-223`) over the click table: 1 on the frame the
+/// hovered element becomes a `GroupOptionButton` (the pack toggle and the two
+/// order arrows, `UIResourcePackSelectionMenu.cs:94-115/177-209/123-175`),
+/// 0 while the pointer stays on it or on any other element (the info button
+/// is a `UITextPanel`, Back / Open Folder are `UITextPanel`s — no DrawSelf
+/// latch). A non-`GroupOptionButton` frame clears the latch like the C#'s
+/// unhovered `DrawSelf` (`:220-223`).
+fn group_hover_tick(click: Click, sounded: &mut Option<Click>) -> u32 {
+    let group = matches!(
         click,
         Click::Enable(_) | Click::Disable(_) | Click::OrderUp(_) | Click::OrderDown(_)
     );
-    let hover_ticks = u32::from(group_hover && state.group_hover_sounded != Some(click));
-    state.group_hover_sounded = group_hover.then_some(click);
-    (key, hover_ticks)
+    let tick = u32::from(group && *sounded != Some(click));
+    *sounded = group.then_some(click);
+    tick
 }
 
 /// One `AddBackAndFolderButtons` panel: the 0.7-large, 12-padded
@@ -1748,5 +1761,81 @@ mod selection_menu_tests {
         let (icon, border) = ResourcePackCard::icon_rects([10.9, 20.8, 400.0, 92.0]);
         assert_eq!(icon, [14, 34, 64, 64]);
         assert_eq!(border, [10, 30, 72, 72]);
+    }
+
+    /// c23043: the card's hover colours only show on the bare panel — the
+    /// name / author `UIText`s, the divider `UIImage` and the `ContentPanel`
+    /// (with its buttons) intercept `GetElementAt` (`UIElement.cs:330-358`,
+    /// `UIResourcePack.cs:57-96`).
+    #[test]
+    fn the_card_hover_skips_the_child_rects_that_intercept_the_mouse() {
+        let list = [100.0, 100.0, 400.0, 500.0];
+        let card = kit::pack_card(list, 0, 4.0);
+        // The bare panel strip left of the icon column is the card itself.
+        assert!(pack_card_hover(Vec2::new(120.0, 150.0), list, &card, 80.0, 60.0));
+        // A card straddling the viewport edge is not hoverable from outside
+        // the list (`UIElement.cs:330-358` ancestor chain).
+        let short_list = [100.0, 100.0, 400.0, 30.0];
+        assert!(!pack_card_hover(Vec2::new(120.0, 180.0), short_list, &card, 80.0, 60.0));
+        // Name, author, divider and content panel all intercept.
+        let p = |x: f32, y: f32| Vec2::new(card.name_pos[0] + x, card.name_pos[1] + y);
+        assert!(!pack_card_hover(p(10.0, 8.0), list, &card, 80.0, 60.0), "name");
+        assert!(
+            !pack_card_hover(
+                Vec2::new(card.author_pos[0] + 10.0, card.author_pos[1] + 5.0),
+                list,
+                &card,
+                80.0,
+                60.0,
+            ),
+            "author"
+        );
+        assert!(
+            !pack_card_hover(
+                Vec2::new(card.divider[0] + 20.0, card.divider[1] + 1.0),
+                list,
+                &card,
+                80.0,
+                60.0,
+            ),
+            "divider"
+        );
+        assert!(
+            !pack_card_hover(
+                Vec2::new(card.content[0] + 20.0, card.content[1] + 5.0),
+                list,
+                &card,
+                80.0,
+                60.0,
+            ),
+            "content panel / buttons"
+        );
+        // Right of the measured 80 px name the panel is the hover target again.
+        assert!(pack_card_hover(p(120.0, 8.0), list, &card, 80.0, 60.0));
+    }
+
+    /// c23047: the pack toggle / order arrows are `GroupOptionButton`s whose
+    /// `DrawSelf` plays 12 once when hover starts (`_soundedHover`,
+    /// `GroupOptionButton.cs:212-223`); the info button (a `UITextPanel`)
+    /// has no DrawSelf latch.
+    #[test]
+    fn the_group_button_hover_latch_ticks_once_per_enter() {
+        let mut latch = None;
+        assert_eq!(group_hover_tick(Click::Enable(2), &mut latch), 1, "enter toggle");
+        assert_eq!(group_hover_tick(Click::Enable(2), &mut latch), 0, "stay inside");
+        assert_eq!(group_hover_tick(Click::OrderUp(0), &mut latch), 1, "new button");
+        assert_eq!(group_hover_tick(Click::OrderDown(0), &mut latch), 1);
+        assert_eq!(
+            group_hover_tick(Click::Info(0), &mut latch),
+            0,
+            "info has no DrawSelf latch"
+        );
+        assert_eq!(group_hover_tick(Click::Enable(2), &mut latch), 1, "re-enter");
+        assert_eq!(group_hover_tick(Click::None, &mut latch), 0);
+        assert_eq!(
+            group_hover_tick(Click::Disable(0), &mut latch),
+            1,
+            "re-enter after the card body"
+        );
     }
 }

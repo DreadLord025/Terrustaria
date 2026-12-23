@@ -5133,9 +5133,14 @@ impl Audio {
         };
         let pitch = rng.next_range(-15, 16) as f32 * 0.01;
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let sink = self.emit(cue, x, y, 0.45, pitch)?;
-        if let Some(old) = self.zombie_slots.insert(slot, sink) {
-            old.detach();
+        // c4059/c4060 — `emit` is the side-channel sink (headless returns
+        // `None` without an output device): an accepted play still resolves
+        // its cue (`LegacySoundPlayer.cs:1426` returns the fresh instance),
+        // and the slot is stored only when the device produced a sink.
+        if let Some(sink) = self.emit(cue, x, y, 0.45, pitch) {
+            if let Some(old) = self.zombie_slots.insert(slot, sink) {
+                old.detach();
+            }
         }
         Some(cue)
     }
@@ -11513,8 +11518,8 @@ mod tests {
         audio.set_listener(l);
         let mut rng = UnifiedRandom::new(7);
         let peek = rng.peek();
-        assert_eq!(audio.play_foxparks_flame(0.0, 0.0, &mut rng), None);
-        assert_eq!(rng.peek(), peek);
+        assert_eq!(audio.play_proj_sound((2, 62), 0.0, 0.0, 0.0, 1.0, &mut rng), None);
+        assert_eq!(rng.peek(), peek, "the muted Item62 play is draw-free");
     }
 
     /// S1-E-21h d77 deferred-arm wave — the queue's `volumeScale` term
@@ -11554,8 +11559,11 @@ mod tests {
         audio.set_listener(l);
         let mut rng = UnifiedRandom::new(7);
         let peek = rng.peek();
-        assert_eq!(audio.play_proj_sound((2, 62), 0.0, 0.0, 0.0, 1.0, &mut rng), None);
-        assert_eq!(rng.peek(), peek, "the muted Item62 play is draw-free");
+        assert_eq!(
+            audio.play_proj_sound_scaled((2, 14), 0.0, 0.0, 0.0, 0.5, &mut rng),
+            None
+        );
+        assert_eq!(rng.peek(), peek, "the muted Goblin Bomb play is draw-free");
     }
 
     /// S1-E-21h f1 owed-arm phase — the Stardust jellyfish 539's NPCDeath
@@ -12100,8 +12108,9 @@ mod tests {
 
     /// W4-f2 closeout (e9b tail union, research/94 §10) — the tail bank
     /// rows: Medusa's int style-17 gaze (`NPC.cs:57049`), the balloon
-    /// pops' NPCDeath63 façade (`:43726`/`:47951`/`:48062`), the Queen
-    /// Slime's case-65 moan bank (`:45759` → `LegacySoundPlayer.cs:1393-
+    /// pops' NPCDeath63 façade (`NPC.cs:44220`/`:48531`/`:48642`; the
+    /// `DeathSound = SoundID.NPCDeath63` rows at `:16756`/`:17677`), the Queen
+    /// Slime's case-65 moan bank (`NPC.cs:46320` → `LegacySoundPlayer.cs:1393-
     /// 1413`, ONE `Next(115, 118)` slot draw, no pitch), the four Item
     /// cues (`Item167/170/172/150` — case 2's one `Next(-6, 7)` each) and
     /// the Pal/StatueMimic trackables (case 42 — the façade NextFloat on
@@ -12380,14 +12389,23 @@ mod tests {
         assert!(roll.abs() <= 10, "the window is -10..=10");
         // A second click still plays headless — the sink is empty (the
         // C#'s guard reads a Playing instance; none exists without a
-        // device), so another draw rides the stream.
+        // device), so another draw rides the stream. The two-draw result is
+        // a HEADLESS-ONLY deviation: with a Playing slot C#
+        // (`LegacySoundPlayer.cs:998-1001`) refuses BEFORE the pitch draw.
         let mut witness = UnifiedRandom::new(7);
         let _ = witness.next_range(-10, 11);
         let _ = witness.next_range(-10, 11);
         let mut rng = UnifiedRandom::new(7);
         assert_eq!(audio.play_switch_click(0.0, 0.0, &mut rng), Some("Mech_0"));
         assert_eq!(audio.play_switch_click(0.0, 0.0, &mut rng), Some("Mech_0"));
-        assert_eq!(rng.peek(), witness.peek(), "two clicks, two draws");
+        assert_eq!(rng.peek(), witness.peek(), "headless: two clicks, two draws");
+        // The live-slot path: a Playing instance refuses draw-free through
+        // the shared case-28 guard (`sound::mech_case28(true, ..) == None`).
+        let mut probe = UnifiedRandom::new(7);
+        let probe_peek = probe.peek();
+        let refused = crate::sound::mech_case28(true, &mut |lo, hi| probe.next_range(lo, hi));
+        assert_eq!(refused, None, "the Playing guard refuses the click");
+        assert_eq!(probe.peek(), probe_peek, "the refused click draws nothing");
         // Muted: draw-free.
         let mut l = audio.listener;
         l.sound_volume = 0.0;
@@ -12430,9 +12448,9 @@ mod tests {
             m.decide_new_music(e);
             assert_eq!(m.new_music, want, "flag {bit}");
         }
-        // Drunk + remix outranks the drunk default (`:12470`), and the
-        // not-the-bees 86 is nested *inside* the drunk arm (`:12488`) — it
-        // never fires on its own.
+        // Drunk + remix outranks the drunk default (`Main.cs:12725-12727`), and
+        // the not-the-bees 86 is nested *inside* the drunk arm
+        // (`Main.cs:12737-12740`) — it never fires on its own.
         let mut m = system();
         let mut e = env(false);
         e.menu = true;
@@ -12741,7 +12759,8 @@ mod tests {
             assert_eq!(sound_type(&name), 20);
             assert!(SFX_CUES.iter().any(|(c, _)| *c == name), "{name} in the table");
         }
-        // The chicken-rare pick (`Main.rand.Next(5)`, `NPC.cs:81501`) is the
+        // The chicken-rare pick (`Main.rand.Next(5)`, `NPC.cs:82493`, the
+        // player peer `Player.cs:38981`) is the
         // CALLER's draw (npc.rs); this seam only resolves the two style rows
         // the pick chooses. AUDIT-19 `a19-audio-tests-3-2`: the old block
         // compared two identically seeded streams (true by construction) and
@@ -12859,7 +12878,8 @@ mod tests {
         let _ = witness.next_range(-10, 11);
         assert_eq!(audio.play_pickup_sound(false, &mut rng), Some("Grab"));
         assert_eq!(rng.peek(), witness.peek(), "exactly one gameplay draw");
-        // Case 38 (coin): Next(5) then Next(-40, 41) (`:1343`/:1347).
+        // Case 38 (coin): Next(5) then Next(-40, 41)
+        // (`LegacySoundPlayer.cs:1354`/`:1358`).
         let mut rng = UnifiedRandom::new(7);
         let mut witness = UnifiedRandom::new(7);
         let slot = witness.next_range(0, 5);
@@ -12980,7 +13000,8 @@ mod tests_module_scope {
     /// `SoundID.Item53/55/56` STYLE façades — the GetRandomPitch NextFloat on
     /// the audio-only stream, then ONE gameplay pitch draw per play in the
     /// per-cue window (`LegacySoundPlayer.cs:612-616`: 53 `Next(-20,-11)*0.02`,
-    /// 55 the mirrored negation, 56 the default `Next(-6,7)*0.01`), only after
+    /// 55 the mirrored negation; 56 falls to the default `:631-633`
+    /// `Next(-6,7)*0.01`), only after
     /// the attenuation gate passed. The drain passes the `UpdatePlayers`
     /// stream (`Player.HorizontalMovement` under the `Main.cs:18034` swap).
     #[test]
@@ -13070,9 +13091,9 @@ mod tests_module_scope {
 
     /// S1-E-21h d76 DOC-SWEEP — the volumeScale term rides the queue→drain
     /// path without touching the RNG contract: the Corrupt Whip's ×0.6 tip
-    /// cue (`Projectile.cs:47720`, the case-4 post-tweak multiply
+    /// cue (`Projectile.cs:48572`, the case-4 post-tweak multiply
     /// `LegacySoundPlayer.cs:1422`) and the Lights Bane slash's `0.15*ai[0]`
-    /// (`:42237`, the case-2 peer) draw EXACTLY the same gameplay draws as
+    /// (`Projectile.cs:42953-42956`, the case-2 peer) draw EXACTLY the same gameplay draws as
     /// their volume-1 twins — the scale is a volume-only term. WRITTEN NOT
     /// RUN (code-only mode).
     #[test]
@@ -13256,7 +13277,7 @@ mod tests_module_scope {
 
     /// W4-d79 + AUDIT-3 c0441 — the TrashItem trackable (`SoundID.cs:1124`,
     /// `CreateTrackable("trash_item", 2).WithVolume(0.55).WithPitchVariance(0.25)`):
-    /// case 42 (`LegacySoundPlayer.cs:1376-1381`) — the façade's NextFloat on
+    /// case 42 (`LegacySoundPlayer.cs:1387-1392`) — the façade's NextFloat on
     /// the audio-only stream (variance 0.25), NO gameplay draw, the variation
     /// drawn by `LegacySoundStyle.Style` (`LegacySoundStyle.cs:20-30`,
     /// `Random.Next(306, 308)`), the style's own 0.55 volume. Closes research/32 D7.
@@ -13287,7 +13308,7 @@ mod tests_module_scope {
         assert!(ITEM_CUSTOM_CUES.contains(&"trash_item_0"));
     }
 
-    /// W4-c14 - the Meowcart case-37 contract (`Mount.cs:659-667`,
+    /// W4-c14 - the Meowcart case-37 contract (`Mount.cs:664-672`,
     /// `LegacySoundPlayer.cs:1337-1347`): TWO draws per play - the
     /// `Next(57, 59)` slot pick then the `Next(-40, 41)` pitch - on the
     /// caller's stream after the gate; the style scales the volume
@@ -13309,8 +13330,9 @@ mod tests_module_scope {
         // PRODUCTION play's emit (the test-only `record_emit` seam), not on
         // `meowcart_case37`'s own `style * 0.05` expression. The expected
         // literals are the C# case-37 formula's values
-        // (`LegacySoundPlayer.cs:1337-1347`: `num2 = Style * 0.05`,
-        // `Pitch = (float)Main.rand.Next(-40, 41) * 0.01f`).
+        // (`LegacySoundPlayer.cs:1337-1347`; `:1340`: `num2 = ((!Main.starGame)
+        // ? (num2 * ((float)Style * 0.05f)) : (num2 * 0.15f))`,
+        // `Pitch = (float)Main.rand.Next(-40, 41) * 0.01f` at `:1344`).
         let (_, volume, pitch) = last_emit().expect("the landing play emitted");
         assert!((volume - 0.25).abs() < 1e-6, "style 5 → 0.25");
         assert_eq!(pitch, pitch_roll as f32 * 0.01, "the Next(-40, 41) window");
@@ -13633,7 +13655,7 @@ mod tests_module_scope {
     /// AUDIT-3 c0452 + c0441 — `play_npc_trackable` accepts the bare
     /// multi-variation base names the NPC machines emit (`statuemimic_laugh`,
     /// `npc_ai_style126.rs:419`; `dd2_etherian_portal_spawn_enemy`,
-    /// `npc_ai_style111.rs:530`) and resolves the variant through
+    /// `npc_ai_style111.rs:603`) and resolves the variant through
     /// `LegacySoundStyle.Style` (`LegacySoundStyle.cs:20-30`:
     /// `Random.Next(_style, _style + Variations)` on the audio-only
     /// `style_random`, `SoundID.cs:988`, `:1134`, `:1218-1228`).
@@ -14668,12 +14690,21 @@ mod r_l9_case66_tests {
         let mut witness = tr_core::unified_random::UnifiedRandom::new(7);
         let slot = witness.next_range(121, 124);
         let _ = witness.next_range(-15, 16);
+        let expected = match slot {
+            121 => "Zombie_121",
+            122 => "Zombie_122",
+            _ => "Zombie_123",
+        };
         let cue = audio.play_zombie_case66(-1.0, -1.0, &mut rng);
         // AUDIT-19 `a19-audio-tests-4-2`: pin the exact draw count (the old
         // `assert_ne!` passed for one, two or three draws) and the slot band.
-        // The cue itself is unobservable headless — `emit` returns `None`
-        // without an output device.
-        assert_eq!(cue, None);
+        // c4059/c4060: an accepted play returns the resolved cue (emit is the
+        // optional side-channel sink headless), not `None` like a refusal.
+        assert_eq!(
+            cue,
+            Some(expected),
+            "the accepted play returns the witness slot's cue"
+        );
         assert_eq!(rng, witness, "exactly the slot then pitch draws");
         assert!((121..=123).contains(&slot), "the Next(121, 124) slot band");
         // Muted: the gate refuses draw-free.

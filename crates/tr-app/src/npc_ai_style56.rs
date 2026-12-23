@@ -158,7 +158,7 @@ pub fn style56_step(npc: &mut Npc, env: &mut Style56Env<'_>) {
     // zero in single-player). The round trip is kept verbatim.
     npc.x += npc.net_offset.x;
     npc.y += npc.net_offset.y;
-    // `:32755` — Dust.NewDust(position, width, height, 180) with the
+    // `:33046` — Dust.NewDust(position, width, height, 180) with the
     // C# defaults SpeedX/SpeedY 0, Alpha 0, newColor default(Color)
     // (all-zero), Scale 1f. The pool rolls the caller's stream in the
     // cited order (module header).
@@ -177,7 +177,7 @@ pub fn style56_step(npc: &mut Npc, env: &mut Style56Env<'_>) {
         Color::default(),
         1.0,
     );
-    // `:32756-32758` — the post-writes, sentinel slot included
+    // `:33048-33050` — the post-writes, sentinel slot included
     // (`Main.dust[6000]` exists in the C#; the pool keeps it).
     {
         let d = env.dust.slot_mut(num835);
@@ -185,7 +185,7 @@ pub fn style56_step(npc: &mut Npc, env: &mut Style56Env<'_>) {
         d.scale = 1.3; // assignment — overwrites the rolled scale
         d.no_gravity = true;
     }
-    // `:32759` — position -= netOffset.
+    // `:33051` — position -= netOffset.
     npc.x -= npc.net_offset.x;
     npc.y -= npc.net_offset.y;
 }
@@ -212,14 +212,11 @@ mod tests {
         }
     }
 
-    /// A 20×20 spirit stand-in: the port has no `NpcKind::DungeonSpirit`
-    /// yet (the wiring round adds it with the `NPC.cs:12738-12752`
-    /// row); the box rides `size_override` so the arm reads the C#'s
-    /// 20×20 exactly. Facing 1, the SetDefaults target 255.
+    /// The real spirit kind (`NpcKind::DungeonSpirit`, the
+    /// `NPC.cs:12778-12792` SetDefaults row): its own 20×20 box, no
+    /// `size_override`. Facing 1, the SetDefaults target 255.
     fn spirit(x: f32, y: f32) -> Npc {
-        let mut n = Npc::new(NpcKind::Creeper, x, y, 1, 0.0);
-        n.size_override = Some((20.0, 20.0));
-        n
+        Npc::new(NpcKind::DungeonSpirit, x, y, 1, 0.0)
     }
 
     fn air() -> World {
@@ -240,7 +237,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:32751-32752` — the blend is `(v*100 + aim)/101`, not a
+    /// `NPC.cs:33042-33043` — the blend is `(v*100 + aim)/101`, not a
     /// `+= accel` approach: from rest the first step is aim/101, and
     /// from a standing aim-speed chase the velocity HOLDS (the fixed
     /// point of the blend), where an approach would keep accelerating.
@@ -288,7 +285,7 @@ mod tests {
         assert!((n2.vy - aim_y).abs() < 1e-5);
     }
 
-    /// `NPC.cs:32748` — the normaliser's sqrt runs in f64 over the
+    /// `NPC.cs:33037-33039` — the normaliser's sqrt runs in f64 over the
     /// f32 sum of squares; the witness pins the 3-4-5 geometry
     /// against an f64 reference (an f32-sqrt port can differ by an
     /// ulp on non-exact lengths).
@@ -336,7 +333,7 @@ mod tests {
         assert!((n2.vx - expect).abs() < expect.abs() * 1e-6, "f64-sqrt ladder reference");
     }
 
-    /// `NPC.cs:32753` — rotation = atan2(aimY, aimX) − the literal
+    /// `NPC.cs:33044` — rotation = atan2(aimY, aimX) − the literal
     /// 1.57f, every tick: right → −1.57, down → π/2 − 1.57, left →
     /// π − 1.57.
     #[test]
@@ -370,10 +367,10 @@ mod tests {
         assert!((r - (std::f64::consts::PI as f32 - 1.57)).abs() < 1e-5);
     }
 
-    /// `NPC.cs:32744` — TargetClosest runs FIRST and the aim reads the
+    /// `NPC.cs:33033` — TargetClosest runs FIRST and the aim reads the
     /// PICKED slot: the aggro offset hands the pick to the farther
     /// player and the velocity chases THAT one; the ticker stamps
-    /// `targetSetFrame` (`:77780`).
+    /// `targetSetFrame` (`:78736`).
     #[test]
     fn s1_d_3_s56_the_target_pick_precedes_the_aim() {
         let w = air();
@@ -407,7 +404,7 @@ mod tests {
         assert_eq!(n.vx, (dx * s) / 101.0, "the aim reads the picked slot");
     }
 
-    /// `NPC.cs:32755-32758` + `Dust.cs:170-190` — the stream-peek
+    /// `NPC.cs:33046-33050` + `Dust.cs:177-197` — the stream-peek
     /// witness: an accepted low-band spawn draws EXACTLY Next(16),
     /// Next(16), Next(-20,21), Next(-20,21), Next(3), Next(-20,21)
     /// in that order (pos X, pos Y, vel X, vel Y, frame row, scale);
@@ -433,12 +430,12 @@ mod tests {
         style56_step(&mut n, &mut env);
         // Replay the cited draws by hand on the pre-step clone.
         let mut r = peek;
-        let px = r.next_max(16); // Dust.cs:170 — Next(width-4)
-        let py = r.next_max(16); // :171 — Next(height-4)
-        let vx = r.next_range(-20, 21); // :172
-        let vy = r.next_range(-20, 21); // :173
-        let fy = r.next_max(3); // :175
-        let _scale_roll = r.next_range(-20, 21); // :190 — consumed, then overwritten
+        let px = r.next_max(16); // Dust.cs:177 — Next(width-4)
+        let py = r.next_max(16); // :178 — Next(height-4)
+        let vx = r.next_range(-20, 21); // :179
+        let vy = r.next_range(-20, 21); // :180
+        let fy = r.next_max(3); // :182
+        let _scale_roll = r.next_range(-20, 21); // :197 — consumed, then overwritten
         assert_eq!(rng, r, "the arm consumed exactly the six cited draws");
         let d = pool.slot(0);
         assert!(d.active);
@@ -447,15 +444,15 @@ mod tests {
         assert_eq!(d.position.y, 100.0 + py as f32 + 4.0);
         assert_eq!(d.velocity.x, (vx as f32 * 0.1) * 0.1, "roll ×0.1 then arm ×0.1");
         assert_eq!(d.velocity.y, (vy as f32 * 0.1) * 0.1);
-        assert_eq!(d.frame_y, 10 * fy + 30, "the per-100 shift: 180 → +30 (:181-186)");
+        assert_eq!(d.frame_y, 10 * fy + 30, "the per-100 shift: 180 → +30 (:187-193)");
         assert_eq!(d.frame_x, 10 * 180 - 1000);
-        assert_eq!(d.scale, 1.3, "assignment, not the rolled scale (:32757)");
+        assert_eq!(d.scale, 1.3, "assignment, not the rolled scale (:33049)");
         assert!(d.no_gravity);
         assert_eq!(d.alpha, 0);
         assert_eq!(d.color, Color::default(), "default(Color) is all-zero");
     }
 
-    /// `NPC.cs:32754`/`:32759` — the netOffset round trip: the dust
+    /// `NPC.cs:33045`/`:33051` — the netOffset round trip: the dust
     /// spawns at position + netOffset, and the NPC's position is
     /// restored by the subtract (not left shifted).
     #[test]
@@ -476,14 +473,14 @@ mod tests {
             rng: &mut rng,
         };
         style56_step(&mut n, &mut env);
-        assert_eq!((n.x, n.y), (100.0, 100.0), "the subtract restores (:32759)");
+        assert_eq!((n.x, n.y), (100.0, 100.0), "the subtract restores (:33051)");
         let d = pool.slot(0);
         // The spawn box is [x+5+4, x+5+4+16) × [y-3+4, y-3+4+16).
         assert!(d.position.x >= 109.0 && d.position.x < 125.0);
         assert!(d.position.y >= 101.0 && d.position.y < 117.0);
     }
 
-    /// `Dust.cs:77-80` + `NPC.cs:32756-32758` — a refused spawn
+    /// `Dust.cs:78-81` + `NPC.cs:33048-33050` — a refused spawn
     /// (gameMenu) returns the 6000 sentinel with ZERO draws, and the
     /// C# still writes velocity/scale/noGravity into Main.dust[6000]
     /// — the port keeps the sentinel writes.
@@ -515,7 +512,7 @@ mod tests {
         assert!(n.vx > 0.0);
     }
 
-    /// `Dust.cs:97-101` — the off-screen cull refuses with ZERO draws
+    /// `Dust.cs:102-108` — the off-screen cull refuses with ZERO draws
     /// (before the slot scan), sentinel writes included.
     #[test]
     fn s1_d_3_s56_the_offscreen_cull_draws_nothing() {
@@ -540,7 +537,7 @@ mod tests {
         assert_eq!(pool.slot(DUST_SENTINEL).scale, 1.3);
     }
 
-    /// `Dust.cs:114-120` — the short-circuit gate draw: with slot 0
+    /// `Dust.cs:121-127` — the short-circuit gate draw: with slot 0
     /// active and maxDustToDraw 1, the first free slot (1) is above
     /// the 0.9 band, so NewDust rolls Next(4) and refuses unless it
     /// is 0. The witness replays the ONE gate draw and pins the
@@ -555,7 +552,7 @@ mod tests {
         c.max_dust_to_draw = 1;
         let mut rng = UnifiedRandom::new(99);
         let mut peek = rng.clone();
-        let gate = peek.next_max(4); // Dust.cs:116
+        let gate = peek.next_max(4); // Dust.cs:123
         let players = [cand(400.0, 489.0)];
         let mut n = spirit(100.0, 100.0);
         let mut env = Style56Env {
@@ -585,7 +582,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:32748-32753` — zero distance is unguarded: the aim is
+    /// `NPC.cs:33037-33044` — zero distance is unguarded: the aim is
     /// 0 × inf = NaN, so velocity and rotation go NaN exactly like
     /// the C# (no invented clamp, no panic).
     #[test]

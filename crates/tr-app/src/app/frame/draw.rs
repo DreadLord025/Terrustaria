@@ -1490,6 +1490,7 @@ impl App {
                     renderer,
                     post,
                     noise_tex,
+                    noir_noise_tex,
                     water_mask,
                     filter_driver,
                     world,
@@ -2105,6 +2106,10 @@ impl App {
                         blind: player.as_ref().is_some_and(|p| p.blind),
                         blackout: player.as_ref().is_some_and(|p| p.blackout),
                         headcovered: player.as_ref().is_some_and(|p| p.headcovered),
+                        // `Main.netMode` / `Main.myPlayer` (`PortalHelper.cs:383-390`):
+                        // the net-game portal hue for tile 209.
+                        net_mode: crate::bug_net::role_net_mode(&self.net),
+                        my_player: self.local_id as i32,
                     };
                     // S1-G-13 consumers: park the frame's ambient light
                     // parameters for the capture chunk render
@@ -5786,11 +5791,16 @@ impl App {
                         // and read the logical pointer. The renderer scales its
                         // `ui`/`map`/`map_back` ranges by the same factor.
                         let screen = ui_screen;
-                        if let Some(m) = map.as_ref().filter(|m| m.map_ready) {
+                        if let Some(m) = map.as_mut().filter(|m| m.map_ready) {
                             // `Main.DrawMap`'s second gate (`Main.cs:55283`):
                             // `!Main.mapEnabled || !Main.mapReady` — no map
                             // pixels until the first `DrawToMap` completes
                             // (`MapRenderer.cs:196`).
+                            // `Main.cs:57031-57046`: the drawn frame clamps the
+                            // stored minimap scale/alpha and writes them back
+                            // (`if (mapMinimapScale < 0.2) = 0.2; if (> 3) = 3;`
+                            // and 0.01..1) — the tick keys leave them raw.
+                            m.clamp_minimap_axis();
                             let pos = ui::minimap::draw_to_position(ui::minimap::minimap_origin_raw(
                                 screen, map_scale,
                             ));
@@ -5864,7 +5874,7 @@ impl App {
                                     pings: crate::map_layers::map_pings(m),
                                     pylons: &map_layer_pylons,
                                     near_pylon,
-                                    map: Some(m),
+                                    map: Some(&*m),
                                     team_based_spawns,
                                     mouse: ui_mouse,
                                     map_fullscreen: false,
@@ -6734,7 +6744,13 @@ impl App {
                             vk_grid: self.vk_grid,
                             frame_count: *frame_count,
                             sign_cancel_cache: &self.sign_cancel_cache,
-                            sign_chat_lines: ui::npc_chat::panel_lines(lookups, self.chat_display_text()).len(),
+                            sign_chat_lines: ui::npc_chat::panel_lines(
+                                lookups,
+                                self.chat_text_override
+                                    .as_deref()
+                                    .unwrap_or(&self.npc_chat_text),
+                            )
+                            .len(),
                             everything_glitch: self.world_advanced_glitch,
                             world_icon_state: &self.world_icon_state,
                             secret_seeds: &settings.secret_seeds,
@@ -6931,7 +6947,7 @@ impl App {
                     }
                     // S1-W4-g81 residuals — `Main.DrawInterface_9_WireSelection`
                     // (`Main.cs:47429-47437` → `WiresUI.HandleWiresUI`,
-                    // `WiresUI.cs:698-702`): the tool-mode radial's Update+Draw,
+                    // `WiresUI.cs:700-704`): the tool-mode radial's Update+Draw,
                     // layer 9 of the interface walk — BEFORE the layer-12
                     // fancy-UI stop (`Main.cs:47386-47389`), so it keeps running
                     // while the bestiary or an achievements/debug overlay is
@@ -9376,6 +9392,7 @@ impl App {
                             &chain,
                             tr_render::FilterImages {
                                 noise,
+                                noir_noise: noir_noise_tex.as_ref(),
                                 water_mask: water_mask.as_ref().and_then(|m| m.texture()),
                             },
                         );

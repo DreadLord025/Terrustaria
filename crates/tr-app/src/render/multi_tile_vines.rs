@@ -701,7 +701,7 @@ fn draw_dead_cells_jar(
     };
     if let Some(bottom_uv) = lid_uv(92) {
         // `TileDrawing.cs:9769`: the +92 row draws `tileDrawTexture`
-        // (`GetTileDrawTexture` -> `LookupTileDrawTexture`, `:1500-1511`),
+        // (`GetTileDrawTexture` -> `LookupTileDrawTexture`, `:1500-1512`),
         // the paint-system recolour when the cell is painted, so it carries
         // `tile.paint()` like the base tile (`:9711`).
         r.push_sprite_origin_rot_paint(
@@ -1252,7 +1252,7 @@ mod tests {
     // c2143 (a16-124): both 698 lid rows draw `tileDrawTexture`
     // (`TileDrawing.cs:9769`, `:9787`) = `GetTileDrawTexture(tile2, i, j)`
     // (`:9696`) — the paint-system recolour when `tile.color() != 0`
-    // (`:1500-1511`) — so both must push through the painted path with the
+    // (`:1500-1512`) — so both must push through the painted path with the
     // cell's PaintID, like the base tile (`:9711`).
     #[test]
     fn c2143_painted_jar_lid_rows_use_the_painted_sheet() {

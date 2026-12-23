@@ -1,6 +1,6 @@
-//! The per-type dust colour table: `Dust.GetAlpha` (`Dust.cs:2425-2727`),
-//! `Dust.GetColor` (`Dust.cs:2729-2772`) and the two visual accessors
-//! (`Dust.cs:2774-2790`).
+//! The per-type dust colour table: `Dust.GetAlpha` (`Dust.cs:2502-2804`),
+//! `Dust.GetColor` (`Dust.cs:2806-2850`) and the two visual accessors
+//! (`Dust.cs:2852-2868`).
 //!
 //! # Scope (S1-E-2)
 //!
@@ -11,17 +11,17 @@
 //!
 //! - **gravity / `noGravity` / velocity scaling** - the spawn-time half is
 //!   already verbatim in [`crate::particles::DustPool::new_dust`]
-//!   (`Dust.cs:214-252`, S1-E-1); the per-tick half is the `UpdateDust` chain
-//!   (`Dust.cs:1819-1828`) and is sequenced by S1-E-3.
+//!   (`Dust.cs:221-259`, S1-E-1); the per-tick half is the `UpdateDust` chain
+//!   (`Dust.cs:1894-1904`) and is sequenced by S1-E-3.
 //! - **light** - the ~70 `Lighting.AddLight` arms spread over
-//!   `Dust.cs:485-2050` need the entity-light seam, i.e. S1-E-5.
+//!   `Dust.cs:496-2389` need the entity-light seam, i.e. S1-E-5.
 //! - **the id names** - `DustID`'s 184 primary named constants (+ the 23
 //!   `t_*`/Gem aliases, 207 rows) are transcribed at
 //!   `tr-app::id_tables::DUST_ID` (S1-F-6); the port keeps no second copy.
 //!
 //! Two arms read `Main` globals: type 157 reads `Main.mouseTextColor`
-//! (`Dust.cs:2630`) and type 327 reads `Main.rand` + `Main.Disco*` +
-//! `Main.dayTime` (`Dust.cs:2658-2675`). They are ported at
+//! (`Dust.cs:2707`) and type 327 reads `Main.rand` + `Main.Disco*` +
+//! `Main.dayTime` (`Dust.cs:2735-2753`). They are ported at
 //! [`get_alpha_with_globals`] (W4-d54 gap-closure G3/G4, research/131 §7.2):
 //! the pure [`get_alpha`] keeps its two-argument shape for callers that
 //! draw only global-free types, and the globals seam folds the two arms in
@@ -52,19 +52,19 @@
 use crate::particles::{Color, Dust, DustRng};
 
 /// The `Main` statics the two globals-reading `GetAlpha` arms need
-/// (`Dust.cs:2627-2676`), sampled once per draw pass (W4-d54 gap-closure
+/// (`Dust.cs:2704-2753`), sampled once per draw pass (W4-d54 gap-closure
 /// G3/G4, research/131 §7.2).
 #[derive(Clone, Copy)]
 pub struct DustDrawGlobals {
     /// `Main.mouseTextColor` (`Main.cs:1683`, byte; the 190..=255 pulse,
-    /// `Main.cs:18216-18224`). Type 157 (`Dust.cs:2630`).
+    /// `Main.cs:18216-18224`). Type 157 (`Dust.cs:2707`).
     pub mouse_text_color: u8,
-    /// `Main.dayTime` (`Main.cs:1177`). The type-327 gate (`Dust.cs:2658`).
+    /// `Main.dayTime` (`Main.cs:1177`). The type-327 gate (`Dust.cs:2735`).
     pub day_time: bool,
     /// `Main.DiscoR/G/B` (`Main.cs:959-963`, ints; the ±7 cycle clamped to
     /// 0..=255, `DoUpdate_AnimateDiscoRGB` `Main.cs:19591-19648`; init
     /// `DiscoR = 255` at `Main.cs:66780`). The type-327 tint
-    /// (`Dust.cs:2660-2662`). The waterfall lane's `set_disco_rgb` latch
+    /// (`Dust.cs:2737-2739`). The waterfall lane's `set_disco_rgb` latch
     /// (g75 `d118f7ba`) is the port-wide feed precedent.
     pub disco_rgb: [i32; 3],
 }
@@ -97,22 +97,22 @@ pub fn lerp_color(a: Color, b: Color, t: f32) -> Color {
 }
 
 /// `Color.ToVector3` * `Color`'s `ToVector3`, back through
-/// `new Color(Vector3)` (`Dust.cs:2590`, `:2654`). MonoGame builds that ctor
+/// `new Color(Vector3)` (`Dust.cs:2667`, `:2731`). MonoGame builds that ctor
 /// from the normalised channels, so this is `per-channel product / 255`.
 fn mul_rgb(a: Color, b: Color) -> [u8; 3] {
     let ch = |x: u8, y: u8| byte(((x as f32 / 255.0) * (y as f32 / 255.0) * 255.0) as i32);
     [ch(a.r, b.r), ch(a.g, b.g), ch(a.b, b.b)]
 }
 
-/// `Dust.GetAlpha(Color newColor)` (`Dust.cs:2425-2727`): the per-type colour
+/// `Dust.GetAlpha(Color newColor)` (`Dust.cs:2502-2804`): the per-type colour
 /// of one dust over the light colour the caller sampled at its position.
 pub fn get_alpha(d: &Dust, new_color: Color) -> Color {
-    // `:2427-2430`.
+    // `:2504-2507`.
     if d.full_bright {
         return Color::WHITE;
     }
     // B557-1: type 157 has no globals-free C# arm - it always reads
-    // `Main.mouseTextColor` (`Dust.cs:2630`) - so reaching this pure entry
+    // `Main.mouseTextColor` (`Dust.cs:2707`) - so reaching this pure entry
     // with it would draw the default fade instead of the mouse-text tint.
     // Every caller must route 157 through `get_alpha_with_globals`;
     // full-bright is exempt because it returns above before the C# reads the
@@ -123,15 +123,15 @@ pub fn get_alpha(d: &Dust, new_color: Color) -> Color {
         d.dust_type != 157,
         "pure get_alpha must not see dust 157; route it through get_alpha_with_globals",
     );
-    // `:2431` - the alpha fraction the default path folds in.
+    // `:2508` - the alpha fraction the default path folds in.
     let num = (255 - d.alpha) as f32 / 255.0;
-    // `:2432-2455` - the switch.
+    // `:2509-2532` - the switch.
     match d.dust_type {
-        323 => return Color::WHITE,                         // `:2434-2435`
-        308 | 309 => return Color::new(225, 200, 250, 190), // `:2436-2438`
-        324 => return scale_color(Color::new(225, 200, 250, 190), num), // `:2439-2440`
+        323 => return Color::WHITE,                         // `:2511-2512`
+        308 | 309 => return Color::new(225, 200, 250, 190), // `:2513-2515`
+        324 => return scale_color(Color::new(225, 200, 250, 190), num), // `:2516-2517`
         299 | 300 | 301 | 305 => {
-            // `:2441-2455` - the nested type switch; its `_` arm (`:2453`) is
+            // `:2518-2532` - the nested type switch; its `_` arm (`:2530`) is
             // unreachable for these four ids.
             return match d.dust_type {
                 299 => Color::new(50, 255, 50, 200),

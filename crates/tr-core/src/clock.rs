@@ -9,10 +9,10 @@
 //! (`WorldFile.CreateMetadata:604`, Local kind): .NET stores `Ticks - offset`
 //! (the UTC ticks) under bit 63, so the port writes the same UTC ticks with
 //! the Local kind bit (`local_now_binary`). `LastPlayed` (`:1268`) and the
-//! mtime fallbacks stay Utc-kind (`utc_now_binary`). Reads mask the kind bits
-//! off (`DateTime.FromBinary`): a stamp is read as its stored UTC ticks
-//! without the local-offset round-trip (the display path shifts to the
-//! host's local calendar).
+//! mtime fallbacks stay Utc-kind (`utc_now_binary`). Reads follow
+//! `DateTime.FromBinary`: the kind bits are masked off, and a Local-kind
+//! stamp stores UTC ticks, so the host's local UTC offset at that instant is
+//! added back (`local_offset_ticks`) — Utc/Unspecified keep their ticks as-is.
 
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -42,29 +42,31 @@ pub fn to_binary_local(ticks: i64) -> i64 {
     ticks | KIND_LOCAL
 }
 
-/// `DateTime.FromBinary`'s tick extraction: the kind bits masked off (the
-/// Local-offset arm is not modelled — see the module doc).
+/// `DateTime.FromBinary`'s tick extraction: the kind bits are masked off and
+/// a Local-kind stamp (bit 63) gets the host's local UTC offset at its stored
+/// UTC instant added back (the `.NET` Local arm); Utc/Unspecified return the
+/// stored ticks unchanged.
 pub fn from_binary_ticks(binary: i64) -> i64 {
-    binary & !KIND_MASK
+    let ticks = binary & !KIND_MASK;
+    if binary & KIND_LOCAL != 0 {
+        ticks + local_offset_ticks(ticks)
+    } else {
+        ticks
+    }
 }
 
 /// `DateTime.UtcNow.ToBinary()` right now (`WorldFile.cs:1268`,
-/// `Player.cs:55632`). A clock before the Unix epoch reads as the epoch
-/// (the port's floor — no file format can carry a negative stamp meaningfully).
+/// `Player.cs:55632`). A pre-1970 clock stays a valid sub-epoch stamp
+/// ([`system_time_to_ticks`] — ticks count from 0001-01-01).
 pub fn utc_now_binary() -> i64 {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    to_binary_utc(unix_to_ticks(now.as_secs(), now.subsec_nanos()))
+    to_binary_utc(system_time_to_ticks(SystemTime::now()))
 }
 
 /// `DateTime.Now.ToBinary()` right now (`WorldFile.cs:604`,
-/// `WorldFile.CreateMetadata`) — the Local-kind twin of [`utc_now_binary`].
+/// `WorldFile.CreateMetadata`) — the Local-kind twin of [`utc_now_binary`]
+/// (same sub-epoch handling via [`system_time_to_ticks`]).
 pub fn local_now_binary() -> i64 {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    to_binary_local(unix_to_ticks(now.as_secs(), now.subsec_nanos()))
+    to_binary_local(system_time_to_ticks(SystemTime::now()))
 }
 
 /// One `SystemTime` stamp as .NET ticks without the Unix-epoch floor: a

@@ -266,6 +266,8 @@ fn mountinater(world: &mut World, rng: &mut Rng, i: i32, j: i32, remix: bool) {
 pub(crate) fn pass_dirt_wall_backgrounds(world: &mut World, rng: &mut Rng, layers: &Layers) {
     let width = world.width;
     let world_surface = layers.world_surface;
+    world.dirt_wall_band.clear();
+    world.dirt_wall_band.resize(width as usize, -1);
     let mut num = 0;
     for i in 1..width - 1 {
         let mut wall: u16 = 2;
@@ -273,6 +275,9 @@ pub(crate) fn pass_dirt_wall_backgrounds(world: &mut World, rng: &mut Rng, layer
         // `num += Next(-1, 2)` clamped to [0, 10] (`:11906-11914`).
         num += rng.range(-1, 2);
         num = num.clamp(0, 10);
+        if let Some(slot) = world.dirt_wall_band.get_mut(i as usize) {
+            *slot = num as i8;
+        }
         let mut j = 0;
         // `j < worldSurface + 10 && !(j > worldSurface + num)` (`:11915`).
         while (j as f64) < world_surface + 10.0 && !((j as f64) > world_surface + num as f64) {

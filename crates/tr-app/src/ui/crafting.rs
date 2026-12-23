@@ -3838,7 +3838,7 @@ mod tests {
     /// `SetContents` argument as the filter query. A fitting query is left
     /// untouched.
     #[test]
-    fn the_trimmed_search_display_feeds_back_into_the_stored_query() {
+    fn the_trimmed_search_display_stays_out_of_the_filter_query() {
         set_search_text("a-very-long-query");
         assert_eq!(
             commit_trimmed_search("a-very-long-query", "a-very"),

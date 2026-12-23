@@ -61,18 +61,20 @@ pub fn set_bonus_defense(head: i32, body: i32, legs: i32) -> i32 {
     }
 }
 
-/// `Main.CalculateDamagePlayersTake` (`Main.cs:68008-68024`): the classic
-/// `damage - defense * 0.5` arm, or — with `expert` — the
-/// `damage - defense * 0.75` arm (`Main.expertMode`). F2-7 passes the port's
-/// `Player.buffs.expert_mode` (the difficulty flag; the master ×1 arm
-/// `Main.cs:68011-68014` stays unported — see the audit's R-03-6 cross-ref,
-/// so there is no writer for `Main.masterMode`). The return stays the C#
-/// `double` `num2` (`Player.cs:38599`): NO int floor here, only the
-/// `num < 1 -> 1` clamp the C# function already applies
+/// `Main.CalculateDamagePlayersTake` (`Main.cs:68008-68024`): the C# order is
+/// `master` (`damage - defense`, `Main.cs:68011-68014`) → `expert`
+/// (`damage - defense * 0.75`, `Main.cs:68015-68018`) → classic
+/// (`damage - defense * 0.5`, `Main.cs:68010`). The caller passes the port's
+/// `Player.buffs.master_mode` / `Player.buffs.expert_mode` (the difficulty
+/// flags; the production writers are `npc.rs` / `world_sim/player.rs`). The
+/// return stays the C# `double` `num2` (`Player.cs:38599`): NO int floor here,
+/// only the `num < 1 -> 1` clamp the C# function already applies
 /// (`Main.cs:68019-68022`). `Hurt` truncates the fraction at the endurance
 /// step (`:38657`) and floors again at `:38733-38736`.
-pub fn reduce_damage(damage: i32, defense: i32, expert: bool) -> f64 {
-    let num = if expert {
+pub fn reduce_damage(damage: i32, defense: i32, master: bool, expert: bool) -> f64 {
+    let num = if master {
+        damage as f64 - defense as f64
+    } else if expert {
         damage as f64 - defense as f64 * 0.75
     } else {
         damage as f64 - defense as f64 * 0.5
@@ -101,22 +103,32 @@ mod tests {
     fn the_defense_reduction_keeps_the_csharp_double() {
         // `Main.cs:68010`: `Damage - Defense * 0.5` as a double; the function's
         // own `num < 1 -> 1` clamp (`:68019-68022`) — no int floor.
-        assert_eq!(reduce_damage(20, 10, false), 15.0);
-        assert_eq!(reduce_damage(12, 21, false), 1.5, "the fractional num2 survives");
-        assert_eq!(reduce_damage(5, 5, false), 2.5);
-        assert_eq!(reduce_damage(20, 44, false), 1.0, "the Calculate clamp");
-        assert_eq!(reduce_damage(1, 40, false), 1.0);
+        assert_eq!(reduce_damage(20, 10, false, false), 15.0);
+        assert_eq!(reduce_damage(12, 21, false, false), 1.5, "the fractional num2 survives");
+        assert_eq!(reduce_damage(5, 5, false, false), 2.5);
+        assert_eq!(reduce_damage(20, 44, false, false), 1.0, "the Calculate clamp");
+        assert_eq!(reduce_damage(1, 40, false, false), 1.0);
     }
 
     /// F2-7 — `Main.cs:68015-68018`: `Main.expertMode` uses
-    /// `Damage - Defense * 0.75` (the master ×1 arm stays unported).
+    /// `Damage - Defense * 0.75`.
     #[test]
     fn f2_7_expert_uses_the_three_quarter_defense_arm() {
-        assert_eq!(reduce_damage(20, 10, true), 12.5, "20 - 10*0.75");
-        assert_eq!(reduce_damage(12, 12, true), 3.0, "12 - 12*0.75");
-        assert_eq!(reduce_damage(12, 21, true), 1.0, "expert floor clamps");
+        assert_eq!(reduce_damage(20, 10, false, true), 12.5, "20 - 10*0.75");
+        assert_eq!(reduce_damage(12, 12, false, true), 3.0, "12 - 12*0.75");
+        assert_eq!(reduce_damage(12, 21, false, true), 1.0, "expert floor clamps");
         // The classic arm is unchanged by the difficulty flag.
-        assert_eq!(reduce_damage(20, 10, false), 15.0);
+        assert_eq!(reduce_damage(20, 10, false, false), 15.0);
+    }
+
+    /// `Main.cs:68011-68014`: the master arm is `Damage - Defense` and is
+    /// checked BEFORE the expert arm (`if (masterMode) ... else if (expertMode)`).
+    #[test]
+    fn master_uses_the_full_defense_arm_before_expert() {
+        assert_eq!(reduce_damage(20, 10, true, false), 10.0, "20 - 10");
+        assert_eq!(reduce_damage(12, 21, true, false), 1.0, "master floor clamps");
+        // Master wins when both flags are set (C# checks masterMode first).
+        assert_eq!(reduce_damage(20, 10, true, true), 10.0);
     }
 
     // -----------------------------------------------------------------------
@@ -264,7 +276,7 @@ mod tests {
 /// `buffImmune`, `ammoCost80`, `spaceGun`, `onHitDodge`, the Beetle/Solar/
 /// Vortex machinery) belong to their own systems and are not represented
 /// here — the wave-D flag benefits ride the app-side `armor_sets.rs` seam.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SetStats {
     pub melee_damage: f32,
     pub ranged_damage: f32,
@@ -333,6 +345,13 @@ const fn stats() -> SetStats {
         arrow_damage: 1.0,
         bullet_damage: 1.0,
         rocket_damage: 1.0,
+    }
+}
+
+/// Neutral base = `stats()` (the multiplier fields are 1.0, not 0.0).
+impl Default for SetStats {
+    fn default() -> Self {
+        stats()
     }
 }
 

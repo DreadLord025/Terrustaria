@@ -1,12 +1,12 @@
 //! W4-d24 (aiStyle-19) — the Antlion, `NPC.AI`'s `if (this.aiStyle == 19)`
-//! block (`NPC.cs:24407-24536`), ported 1:1 as a PURE machine (code-only
+//! block (`NPC.cs:24552-24687`), ported 1:1 as a PURE machine (code-only
 //! mode: no compiler/tests were run on this branch; the witness tests
 //! below are written, not executed).
 //!
 //! ## Family census (`SetDefaults` `aiStyle = 19` rows, whole-file grep)
 //!
 //! ONE vanilla member: Antlion 69 (`NPCID.cs` `Antlion = 69`,
-//! `SetDefaults` `NPC.cs:9666-9679`: 24×24, dmg 10, def 6, 45 HP, kb 0,
+//! `SetDefaults` `NPC.cs:9706-9719`: 24×24, dmg 10, def 6, 45 HP, kb 0,
 //! NPCHit31/NPCDeath34, value 60, behindTiles). `NpcKind::Antlion`
 //! EXISTS (the variant in `npc.rs`) and is live: the axis arm
 //! `NpcKind::Antlion => self.update_antlion` dispatches into this machine
@@ -17,24 +17,24 @@
 //!
 //! ## The machine
 //!
-//! * the head (`:24409-24417`): `TargetClosest()` every tick; the
+//! * the head (`:24554-24563`): `TargetClosest()` every tick; the
 //!   12-speed aim from the NPC centre to the player's centre X / TOP Y
 //!   (the asymmetric `player5.position.Y` — verbatim).
-//! * the `directionY < 0` aim block (`:24418-24444`): the
+//! * the `directionY < 0` aim block (`:24565-24590`): the
 //!   `Atan2 + 1.57` rotation, `flag28` = the double-promoted ±1.2 band
 //!   AND the player active+alive, the ±0.8 rotation clamp AFTER the
 //!   band test, and the vx ×0.9 decay whose `> -0.1 || < 0.1` guard is
 //!   ALWAYS true (the C# OR quirk — vx always zeroes, netUpdate arms).
-//! * the shot cooldown (`:24445-24452`): `ai[0] > 0` plays
+//! * the shot cooldown (`:24591-24598`): `ai[0] > 0` plays
 //!   `SoundID.Item5` at exactly 200 (the tick AFTER the shot armed it),
 //!   then decrements.
-//! * the shot arm (`:24453-24484`, `ai[0] == 0`): `flag28` → the
+//! * the shot arm (`:24599-24634`, `ai[0] == 0`): `flag28` → the
 //!   firing-distance + CanHit gate fires the aimed SandBallFalling 31
 //!   (dmg 10, `ai[0] = 2`, `timeLeft = 300`, `friendly = false`);
 //!   else the conveyor probe (`WorldGen.InWorld` + tile type 421/422
 //!   at `(Center.X/16, (Bottom.Y+8)/16)`) fires along
 //!   `rotation − 1.57` at the same 12 speed. Both re-arm `ai[0] = 200`.
-//! * the ground probe (`:24485-24535`): the three-column feet scan
+//! * the ground probe (`:24635-24686`): the three-column feet scan
 //!   (left / INTEGER-half / right at the bottom row, `nactive() &&
 //!   tileSolid`); grounded → `noGravity = noTileCollide = true`,
 //!   `vy = -0.2`, return. Airborne → both flags false, then the
@@ -59,14 +59,14 @@
 //!
 //! ## RNG census (in C# order)
 //!
-//! 1. the sand-dust gate `Next(2)` (`:24517`) — EVERY airborne tick
+//! 1. the sand-dust gate `Next(2)` (`:24667`) — EVERY airborne tick
 //!    (after the flag writes, before the dust);
 //! 2. `Dust.NewDust`'s internal draws (`Dust.cs:75-256`, the verbatim
 //!    `DustPool::new_dust`) — only when gate 1 passes;
-//! 3. the dust-tweak gate `Next(2)` (`:24523`) — only when gate 1
+//! 3. the dust-tweak gate `Next(2)` (`:24673`) — only when gate 1
 //!    passes, AFTER the pool's draws.
 //! The grounded path draws NOTHING. `TargetClosest`,
-//! `AI_GlobalFiringDistanceCheck` (`NPC.cs:55835-55841`) and
+//! `AI_GlobalFiringDistanceCheck` (`NPC.cs:56475-56481`) and
 //! `Collision.CanHit` draw nothing; the Item5 pitch draw belongs to
 //! the audio drain (the queue preserves the intra-tick order). The
 //! witnesses mirror the gates on a cloned stream.
@@ -78,7 +78,7 @@ use tr_core::{UnifiedRandom, World};
 use crate::npc::{HostileShotAi, Npc};
 use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 
-/// The Antlion's `SetDefaults` row (`NPC.cs:9666-9679`), verbatim.
+/// The Antlion's `SetDefaults` row (`NPC.cs:9706-9719`), verbatim.
 /// The census row is documentation + a test witness; the live values come
 /// from `npc/data.rs`, so the struct itself has no production reader.
 #[allow(dead_code)]
@@ -96,7 +96,7 @@ pub struct AntlionDefaults {
     pub behind_tiles: bool,
 }
 
-/// `NPC.cs:9666-9679` — `else if (this.type == 69)`.
+/// `NPC.cs:9706-9719` — `else if (this.type == 69)`.
 /// Census row (the live values come from `npc/data.rs`); test witness.
 #[allow(dead_code)]
 pub const ANTLION: AntlionDefaults = AntlionDefaults {
@@ -256,8 +256,16 @@ pub fn ai_style19(
         })
     };
     let (Some(a), Some(b), Some(c)) = (solid_at(num282), solid_at(num283), solid_at(num284)) else {
-        // The catch return: no flag writes, no dust.
-        return (outcome, fx);
+        // The catch return: no flag writes, no dust. In C# the flags are
+        // persistent NPC fields (`NPC.cs:24660-24666`), so the last written
+        // values stand — here the caller's live latches, not false/false.
+        return (
+            Ai19Outcome {
+                no_gravity: npc.live_no_gravity,
+                no_tile_collide: npc.live_no_tile_collide,
+            },
+            fx,
+        );
     };
     if a || b || c {
         // `:24508-24514` — grounded: phase through, rise at 0.2.
@@ -542,5 +550,28 @@ mod tests {
             ai_style19(&mut n, &w, &[cand(1620.0, 600.0)], 0, &mut rng, &mut dust, &dust_ctx());
         }
         assert_eq!(rng, witness, "300 grounded ticks draw nothing");
+    }
+
+    /// Audit 4 c10701/c10702 — `NPC.cs:24683-24686` (`catch { return; }`):
+    /// an out-of-world feet probe writes no flags, so the persistent
+    /// `noGravity`/`noTileCollide` fields keep the previous tick's values.
+    /// Grounded (true/true) then out-of-world keeps true/true.
+    #[test]
+    fn the_out_of_world_probe_keeps_the_previous_flags() {
+        let w = ground();
+        let mut n = antlion(1600.0, 40.0 * 16.0 - 24.0);
+        let mut rng = UnifiedRandom::new(5);
+        let mut dust = DustPool::new();
+        let (out, _) =
+            ai_style19(&mut n, &w, &[cand(1620.0, 700.0)], 0, &mut rng, &mut dust, &dust_ctx());
+        assert!(out.no_gravity && out.no_tile_collide, "grounded tick writes true/true");
+        // The caller's latch (`npc_ai_desert::antlion_ai`).
+        n.live_no_gravity = out.no_gravity;
+        n.live_no_tile_collide = out.no_tile_collide;
+        // Feet row 120 is outside the 120-row world: the probe reads None.
+        n.y = 120.0 * 16.0 - 24.0 + 1.0;
+        let (out2, _) =
+            ai_style19(&mut n, &w, &[cand(1620.0, 700.0)], 0, &mut rng, &mut dust, &dust_ctx());
+        assert!(out2.no_gravity && out2.no_tile_collide, "the catch keeps true/true");
     }
 }

@@ -456,8 +456,10 @@ pub fn style127_step(npc: &mut Npc, npc_type: i32, env: &mut Style127Env<'_>) ->
 /// pure ai[0] → row map (returns the row, the counter untouched). 696
 /// is the raw-`frame.Y` band machine — `frame_y` is the RAW pixel
 /// offset (the single-strip sheet), the counter advances per the
-/// band's rate. Returns `(frame_y, counter)` for 696 and `(row, 0)`
-/// for 695 (the caller multiplies 695's row by the sheet height).
+/// band's rate. Returns `(frame_y, counter)` for 696 and `(row, frame_counter)`
+/// for 695: C#'s `num` is the FRAME height (`Height() / npcFrameCount`,
+/// H/3 for these sheets), and the caller treats 695's value as a row
+/// index (`npc_rows`, 3-row table), not a sheet-scaled pixel offset.
 pub fn pal_find_frame(npc_type: i32, frame_y: i32, frame_counter: f32, ai0: f32) -> (i32, f32) {
     if npc_type == 695 {
         // `:67578-67591` - the pure row map.

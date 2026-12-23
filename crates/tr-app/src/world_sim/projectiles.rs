@@ -454,11 +454,11 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             FlailInputs {
                 aim: inputs.aim,
                 channel: inputs.channel,
-                // `Player.controlUseItem` — the raw use button (the port's
-                // `mine_down`), NOT the channel state: the flight/retract/
-                // spin re-grab arms read the button even when `channel` is
-                // false (`Projectile.cs:43905/43942/43959/44035`).
-                control_use_item: app.mine_down,
+                // `Player.controlUseItem` — the use button gated like
+                // `TriggersSet.cs:837-843` (NOT the channel state): the
+                // flight/retract/spin re-grab arms read the button even when
+                // `channel` is false (`Projectile.cs:43905/43942/43959/44035`).
+                control_use_item,
                 map_fullscreen: app.map.as_ref().is_some_and(|m| m.open),
                 player_dead: p.dead,
                 player_cced: p.cced(),
@@ -488,13 +488,6 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // and the server-owned hostile shots (owner 255) only on the host /
     // single-player (`spawn_hostile`).
     let (local_owner, hostile_local) = (app.local_id as u8, !app.is_client());
-    // W4-e3 — the dust seam: the frame's spawn ctx is captured HERE, before
-    // the `rng` mutable borrow (the helper borrows `app` immutably — the
-    // `world_sim/npcs.rs:4191` convention); the live pool is threaded into
-    // the tick closure below. The aiStyle-2/4/5/8 dust arms roll the SAME
-    // `UpdateProjectiles` stream through the verbatim `DustPool::new_dust`
-    // (`Main.cs:17775-17777`'s `SwapRandom` wraps the walk, dust included).
-    let dust_spawn_ctx = app.spawn_ctx();
     // S1-P-i06 — the spear family's owner snapshot (`AI_019_Spears`'s
     // `Main.player[owner]` reads, `Projectile.cs:46681-46690`). The C# reads
     // the live `itemAnimation`/`itemAnimationMax` integers; the port's swing
@@ -539,7 +532,6 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         }
     });
     app.projectiles.set_lantern_owner(lantern_owner);
-    app.projectiles.set_screen_width(sw);
 
     // W4-d15 — the DD2 slice's owner snapshot (`AI_142_MonkStaffT2And3`'s
     // `Main.player[owner]` reads, `Projectile.cs:69819-69844`). The anchor
@@ -582,7 +574,10 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     let bobber_inputs = app.player.as_ref().map(|p| {
         let held = app.inventory[app.selected];
         let held_def = crate::registry::get(held.kind);
-        let (_, mounted_y) = p.mounted_center();
+        let (mcx, mcy) = p.mounted_center();
+        // `RotatedRelativePoint(MountedCenter).Y` (`Projectile.cs:20624`,
+        // `Player.cs:4212-4238`).
+        let mounted_y = p.rotated_relative_point(Vec2::new(mcx, mcy), 0).y;
         let cond = p.fishing_conditions(
             &app.inventory,
             &app.equip.coins,
@@ -633,9 +628,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             zone_dungeon: m.zone_dungeon,
             zone_desert: m.zone_desert,
             zone_hallow: m.zone_hallow,
-            // `ZoneGlowshroom` has no port metric (the editing DropCtx
-            // precedent, false — ANALYSIS).
-            zone_glowshroom: false,
+            zone_glowshroom: m.zone_glowshroom,
             zone_beach: m.zone_beach,
             downed_boss3: app.world.downed_skeletron,
             combat_book_was_used: app.world.combat_book_was_used,
@@ -744,17 +737,10 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     app.projectiles.set_screen_width(sw);
     // W4-d12 — `Main.WindForVisuals` (= `windSpeedCurrent`, `Main.cs:2823`)
     // as the aiStyle-112 836 seed's steering reads it (`Projectile.cs:34138`/
-    // `:34153`), and `Main.mouseTextColor` as the 590 spore's light wobble
-    // reads it (`:34221`). The `set_disco` setter pattern — the pool reads
-    // the live values, the wind tail's `windPhysics` gate stays separate.
+    // `:34153`). The `set_disco` setter pattern — the pool reads the live
+    // values, the wind tail's `windPhysics` gate stays separate.
     let wind = app.wind.speed_current;
     app.projectiles.set_wind(wind);
-    let mouse_text_color = app.mouse_text_color;
-    app.projectiles.set_mouse_text_color(mouse_text_color);
-    // W4-d13 — `Main.screenWidth` for the aiStyle-124 tentacle's ore-scan
-    // distance gate (`Projectile.cs:35577`); the same swapchain width the
-    // dust cull reads (`App::spawn_ctx`).
-    app.projectiles.set_screen_width(sw);
     // W4-d13 — the aiStyle-125 Wire Kite's mouse-right pair
     // (`Projectile.cs:35710`). The release flag lags one frame in the C#
     // (`Main.cs:62458-62465` runs after Draw), so the pair's `true && true`
@@ -820,7 +806,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // `inventory[selectedItem].shoot` gate `Projectile.cs:48431` +
     // `KiteLogic`'s `controlUseItem && itemAnimation == 0` reel-out gate
     // `:48485`). The swing timer derives the tick count (the spear
-    // `ticks_of` convention); the use button is the raw `mine_down`
+    // `ticks_of` convention); the use button is the gated `control_use_item`
     // (the flail `control_use_item` precedent).
     let kite_ctx = app.player.as_ref().map(|_| {
         let held = app.inventory[app.selected];
@@ -832,7 +818,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         crate::projectile_ai_kites::KiteContext {
             selected_shoot,
             item_animation: (app.swing * 60.0).round() as i32,
-            control_use_item: app.mine_down,
+            control_use_item,
         }
     });
     app.projectiles.set_kite_context(kite_ctx);
@@ -961,7 +947,6 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // the frame's spawn ctx (`Main.screenPosition/width/height` + the gfx
     // budget) captured BEFORE the step closure's field borrows, and the App's
     // gore pool moved in for the step (the `golf_ctx` take/replace precedent).
-    let dust_spawn_ctx = app.spawn_ctx();
     let gore_pool = std::mem::replace(&mut app.gore, tr_core::gore::GorePool::new());
     app.projectiles.set_gore_pool(Some(gore_pool));
     // W4-d15 c18068 — the AI_148 inline `Star.StarFall` seam: move the star
@@ -4775,6 +4760,16 @@ mod s1_p_i09_yoyo_snapshot_tests {
         app.minimap_hover = Some(crate::ui::minimap::MinimapButton::ZoomIn);
         update_projectiles(&mut app, 1.0 / 60.0);
         assert_eq!(app.projectiles.slots()[0].ai[0], -1.0, "the minimap hover clears the use input");
+    }
+
+    /// `TriggersSet.cs:837-843` — `Main.blockMouse` clears `controlUseItem`,
+    /// so the use input is dead while the block flag is armed.
+    #[test]
+    fn s1_p_i09_block_mouse_releases_the_yoyo() {
+        let mut app = yoyo_channel_app();
+        app.block_mouse = true;
+        update_projectiles(&mut app, 1.0 / 60.0);
+        assert_eq!(app.projectiles.slots()[0].ai[0], -1.0, "blockMouse clears the use input");
     }
 
     /// `Projectile.cs:68967` — the snapshot carries the owner's `CCed`

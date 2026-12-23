@@ -1503,74 +1503,64 @@ def h_DefaultToVoiceOverrideAccessory(ctx, type_value, args, named, src, line, e
 
 
 def h_DefaultToSolution(ctx, type_value, args, named, src, line, env):
-    """Item.cs:47799-47808."""
+    """Item.cs:40026-40033."""
     ctx.row["shoot"] = eval_expr(args[0], env, src, line) - 145
     ctx.row["ammo"] = env["ids"]["AmmoID"]["Solution"]
-    ctx.row["width"] = 10
-    ctx.row["height"] = 12
     ctx.row["value"] = price_value("buy", [0, 0, 15], src, line)
     ctx.row["rare"] = 3
     ctx.row["consumable"] = True
 
 
 def h_DefaultToWhip(ctx, type_value, args, named, src, line, env):
-    """Item.cs:47810-47826."""
+    """Item.cs:40035-40049."""
     anim = _arg(args, named, "animationTotalTime", 4, 30, env, src, line)
     ctx.row["autoReuse"] = False
     ctx.row["useStyle"] = 1
     ctx.row["useAnimation"] = anim
     ctx.row["useTime"] = anim
-    ctx.row["width"] = 18
-    ctx.row["height"] = 18
     ctx.row["shoot"] = eval_expr(args[0], env, src, line)
     _set_sound(ctx, "Item152")
-    ctx.row["noMelee"] = True        # :47820
+    ctx.row["noMelee"] = True        # :40043
     ctx.row["summon"] = True
-    ctx.row["noUseGraphic"] = True   # :47822
+    ctx.row["noUseGraphic"] = True   # :40045
     ctx.row["damage"] = eval_expr(args[1], env, src, line)
     ctx.row["knockBack"] = eval_expr(args[2], env, src, line)
     ctx.row["shootSpeed"] = eval_expr(args[3], env, src, line)
 
 
 def h_DefaultToKite(ctx, type_value, args, named, src, line, env):
-    """Item.cs:47828-47838."""
-    ctx.row["width"] = 20
-    ctx.row["height"] = 28
+    """Item.cs:40051-40059."""
     h_DefaultToThrownWeapon(ctx, type_value, [args[0], "15", "8f"], {}, src, line, env)
     ctx.row["consumable"] = False
     ctx.row["ranged"] = False
-    ctx.row["noUseGraphic"] = True   # :47835
+    ctx.row["noUseGraphic"] = True   # :40056
     h_SetShopValues(ctx, type_value, ["ItemRarityColor.Blue1", "Item.buyPrice(0, 2)"], {},
                     src, line, env)
     ctx.row["createTile"] = 723
 
 
 def h_DefaultToVanitypet(ctx, type_value, args, named, src, line, env):
-    """Item.cs:47936-47949."""
+    """Item.cs:40157-40169."""
     ctx.row["damage"] = 0
     _set_sound(ctx, "Item2")
     ctx.row["useStyle"] = 1
-    ctx.row["width"] = 16
-    ctx.row["height"] = 30
     ctx.row["useAnimation"] = 20
     ctx.row["useTime"] = 20
     ctx.row["rare"] = 3
-    ctx.row["noMelee"] = True        # :47946
+    ctx.row["noMelee"] = True        # :40165
     ctx.row["value"] = price_value("sell", [0, 2], src, line)
     ctx.row["buffType"] = eval_expr(args[1], env, src, line)
     ctx.row["shoot"] = eval_expr(args[0], env, src, line)
 
 
 def h_DefaultToSeaShell(ctx, type_value, args, named, src, line, env):
-    """Item.cs:47966-47998 — includes the `switch (this.type)` placeStyle/value table."""
+    """Item.cs:40185-40215 — includes the `switch (this.type)` placeStyle/value table."""
     ctx.row["useStyle"] = 1
     ctx.row["autoReuse"] = True
     ctx.row["useAnimation"] = 15
     ctx.row["useTime"] = 10
     ctx.row["consumable"] = True
     ctx.row["createTile"] = 324
-    ctx.row["width"] = 22
-    ctx.row["height"] = 22
     t = ctx.row["type"]
     if t == 4071:
         ctx.row["placeStyle"] = 12
@@ -1589,57 +1579,49 @@ def h_DefaultToSeaShell(ctx, type_value, args, named, src, line, env):
 
 
 def h_DefaultToCapturedCritter(ctx, type_value, args, named, src, line, env):
-    """Item.cs:48000-48013."""
+    """Item.cs:40217-40228."""
     ctx.row["useStyle"] = 1
     ctx.row["autoReuse"] = True
     ctx.row["useTurn"] = True
     ctx.row["useAnimation"] = 15
     ctx.row["useTime"] = 10
     ctx.row["consumable"] = True
-    ctx.row["width"] = 12
-    ctx.row["height"] = 12
-    ctx.row["noUseGraphic"] = True   # :48010
+    ctx.row["noUseGraphic"] = True   # :40225
     ctx.row["makeNPC"] = eval_expr(args[0], env, src, line)
     ctx.row["createTile"] = 724
 
 
 def h_DefaultToStaff(ctx, type_value, args, named, src, line, env):
-    """Item.cs:48015-48022 (UseSound Item43)."""
+    """Item.cs:40230-40235 (UseSound Item43)."""
     h_DefaultToMagicWeapon(ctx, type_value, [args[0], args[2], args[1], "true"], {},
                            src, line, env)
     ctx.row["mana"] = eval_expr(args[3], env, src, line)
-    ctx.row["width"] = 40
-    ctx.row["height"] = 40
     _set_sound(ctx, "Item43")
 
 
 def h_DefaultToSpear(ctx, type_value, args, named, src, line, env):
-    """Item.cs:48024-48038."""
+    """Item.cs:40237-40249."""
     anim = eval_expr(args[2], env, src, line)
     ctx.row["useStyle"] = 5
     ctx.row["useAnimation"] = 31
     ctx.row["useTime"] = 31
     ctx.row["shootSpeed"] = eval_expr(args[1], env, src, line)
-    ctx.row["width"] = 32
-    ctx.row["height"] = 32
     _set_sound(ctx, "Item1")
     ctx.row["shoot"] = eval_expr(args[0], env, src, line)
-    ctx.row["noMelee"] = True        # :48034
-    ctx.row["noUseGraphic"] = True   # :48035
+    ctx.row["noMelee"] = True        # :40245
+    ctx.row["noUseGraphic"] = True   # :40246
     ctx.row["melee"] = True
     ctx.row["useAnimation"] = anim
     ctx.row["useTime"] = anim
 
 
 def h_DefaultToMinecart(ctx, type_value, args, named, src, line, env):
-    """Item.cs:48395-48400."""
-    ctx.row["width"] = 36
-    ctx.row["height"] = 26
+    """Item.cs:40615-40618."""
     ctx.row["mountType"] = eval_expr(args[0], env, src, line)
 
 
 def h_DefaultToPlaceableWall(ctx, type_value, args, named, src, line, env):
-    """Item.cs:48402-48413."""
+    """Item.cs:40620-40629."""
     ctx.row["useStyle"] = 1
     ctx.row["useTurn"] = True
     ctx.row["useAnimation"] = 15
@@ -1647,30 +1629,26 @@ def h_DefaultToPlaceableWall(ctx, type_value, args, named, src, line, env):
     ctx.row["autoReuse"] = True
     ctx.row["consumable"] = True
     ctx.row["createWall"] = eval_expr(args[0], env, src, line)
-    ctx.row["width"] = 12
-    ctx.row["height"] = 12
 
 
 def h_SetWeaponValues(ctx, type_value, args, named, src, line, env):
-    """Item.cs:48415-48420."""
+    """Item.cs:40631-40636."""
     ctx.row["damage"] = eval_expr(args[0], env, src, line)
     ctx.row["knockBack"] = eval_expr(args[1], env, src, line)
     ctx.row["crit"] = _arg(args, named, "bonusCritChance", 2, 0, env, src, line)
 
 
 def h_DefaultToBow(ctx, type_value, args, named, src, line, env):
-    """Item.cs:48422-48428 (UseSound Item5)."""
+    """Item.cs:40638-40642 (UseSound Item5)."""
     auto = bool(_arg(args, named, "hasAutoReuse", 2, False, env, src, line))
     h_DefaultToRangedWeapon(ctx, type_value,
                             ["1", "AmmoID.Arrow", args[0], args[1], "true" if auto else "false"],
                             {}, src, line, env)
-    ctx.row["width"] = 14
-    ctx.row["height"] = 30
     _set_sound(ctx, "Item5")
 
 
 def h_DefaultToMagicWeapon(ctx, type_value, args, named, src, line, env):
-    """Item.cs:48430-48440."""
+    """Item.cs:40644-40654."""
     auto = bool(_arg(args, named, "hasAutoReuse", 3, False, env, src, line))
     ctx.row["autoReuse"] = auto
     ctx.row["useStyle"] = 5
@@ -1678,12 +1656,12 @@ def h_DefaultToMagicWeapon(ctx, type_value, args, named, src, line, env):
     ctx.row["useTime"] = eval_expr(args[1], env, src, line)
     ctx.row["shoot"] = eval_expr(args[0], env, src, line)
     ctx.row["shootSpeed"] = eval_expr(args[2], env, src, line)
-    ctx.row["noMelee"] = True        # :48438
+    ctx.row["noMelee"] = True        # :40652
     ctx.row["magic"] = True
 
 
 def h_DefaultToRangedWeapon(ctx, type_value, args, named, src, line, env):
-    """Item.cs:48442-48453."""
+    """Item.cs:40656-40667."""
     auto = bool(_arg(args, named, "hasAutoReuse", 4, False, env, src, line))
     ctx.row["autoReuse"] = auto
     ctx.row["useStyle"] = 5
@@ -1692,12 +1670,12 @@ def h_DefaultToRangedWeapon(ctx, type_value, args, named, src, line, env):
     ctx.row["shoot"] = eval_expr(args[0], env, src, line)
     ctx.row["useAmmo"] = eval_expr(args[1], env, src, line)
     ctx.row["shootSpeed"] = eval_expr(args[3], env, src, line)
-    ctx.row["noMelee"] = True        # :48451
+    ctx.row["noMelee"] = True        # :40665
     ctx.row["ranged"] = True
 
 
 def h_DefaultToThrownWeapon(ctx, type_value, args, named, src, line, env):
-    """Item.cs:48455-48466."""
+    """Item.cs:40669-40680."""
     auto = bool(_arg(args, named, "hasAutoReuse", 3, False, env, src, line))
     ctx.row["autoReuse"] = auto
     ctx.row["useStyle"] = 1
@@ -1705,24 +1683,22 @@ def h_DefaultToThrownWeapon(ctx, type_value, args, named, src, line, env):
     ctx.row["useTime"] = eval_expr(args[1], env, src, line)
     ctx.row["shoot"] = eval_expr(args[0], env, src, line)
     ctx.row["shootSpeed"] = eval_expr(args[2], env, src, line)
-    ctx.row["noMelee"] = True        # :48463
+    ctx.row["noMelee"] = True        # :40677
     ctx.row["ranged"] = True
     ctx.row["consumable"] = True
 
 
 def h_DefaultToTorch(ctx, type_value, args, named, src, line, env):
-    """Item.cs:48468-48484."""
+    """Item.cs:40682-40696."""
     allow_water = bool(_arg(args, named, "allowWaterPlacement", 1, False,
                             env, src, line))
-    ctx.row["flame"] = True          # :48470
-    ctx.row["noWet"] = not allow_water  # :48471 `noWet = !allowWaterPlacement`
+    ctx.row["flame"] = True          # :40684
+    ctx.row["noWet"] = not allow_water  # :40685 `noWet = !allowWaterPlacement`
     ctx.row["holdStyle"] = 1
     ctx.row["autoReuse"] = True
     ctx.row["consumable"] = True
     ctx.row["createTile"] = 4
     ctx.row["placeStyle"] = eval_expr(args[0], env, src, line)
-    ctx.row["width"] = 10
-    ctx.row["height"] = 12
     ctx.row["value"] = 60
     ctx.row["useStyle"] = 1
     ctx.row["useTurn"] = True
@@ -1731,11 +1707,9 @@ def h_DefaultToTorch(ctx, type_value, args, named, src, line, env):
 
 
 def h_DefaultToPlaceableTile(ctx, type_value, args, named, src, line, env):
-    """Item.cs:48486-48527 (the int overload delegates to the ushort one)."""
+    """Item.cs:40698-40713 (the int overload delegates to the ushort one)."""
     ctx.row["createTile"] = eval_expr(args[0], env, src, line)
     ctx.row["placeStyle"] = _arg(args, named, "tileStyleToPlace", 1, 0, env, src, line)
-    ctx.row["width"] = 14
-    ctx.row["height"] = 14
     ctx.row["useStyle"] = 1
     ctx.row["useAnimation"] = 15
     ctx.row["useTime"] = 10
@@ -1745,7 +1719,7 @@ def h_DefaultToPlaceableTile(ctx, type_value, args, named, src, line, env):
 
 
 def h_MakeUsableWithChlorophyteExtractinator(ctx, type_value, args, named, src, line, env):
-    """Item.cs:48505-48513."""
+    """Item.cs:40715-40723."""
     ctx.row["useStyle"] = 1
     ctx.row["useAnimation"] = 15
     ctx.row["useTime"] = 10
@@ -1755,11 +1729,7 @@ def h_MakeUsableWithChlorophyteExtractinator(ctx, type_value, args, named, src, 
 
 
 def h_DefaultToGolfClub(ctx, type_value, args, named, src, line, env):
-    """1.4.6.2: `DefaultToGolfClub()` (Item.cs:40725-40735; UseSound = null).
-    1.4.5.8 took `(newwidth, newheight)`; the size args are honoured when given."""
-    if args or "newwidth" in named:
-        ctx.row["width"] = _arg(args, named, "newwidth", 0, None, env, src, line)
-        ctx.row["height"] = _arg(args, named, "newheight", 1, None, env, src, line)
+    """`DefaultToGolfClub()` (Item.cs:40725-40735; UseSound = null)."""
     _set_sound(ctx, None)
     ctx.row["channel"] = True
     ctx.row["useStyle"] = 8
@@ -1772,11 +1742,7 @@ def h_DefaultToGolfClub(ctx, type_value, args, named, src, line, env):
 
 
 def h_DefaultToLawnMower(ctx, type_value, args, named, src, line, env):
-    """1.4.6.2: `DefaultToLawnMower()` (Item.cs:40737-40745, UseSound Item23).
-    1.4.5.8 took `(newwidth, newheight)`; the size args are honoured when given."""
-    if args or "newwidth" in named:
-        ctx.row["width"] = _arg(args, named, "newwidth", 0, None, env, src, line)
-        ctx.row["height"] = _arg(args, named, "newheight", 1, None, env, src, line)
+    """`DefaultToLawnMower()` (Item.cs:40737-40745, UseSound Item23)."""
     ctx.row["holdStyle"] = 1
     ctx.row["useStyle"] = 11
     ctx.row["useAnimation"] = 30

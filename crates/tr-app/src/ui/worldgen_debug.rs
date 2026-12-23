@@ -146,7 +146,9 @@ pub(crate) struct PassRow {
     pub first_step: usize,
     /// Last executed step running this pass.
     pub last_step: usize,
-    /// `GenPass.Enabled` — false when the special-seed table disabled it.
+    /// `GenPass.Enabled` — false only when `DisablePassesForSpecialSeeds`
+    /// disabled the pass (the dualDungeons list, `WorldGen.cs:22691-22707`);
+    /// the skyblock gates are pass-body checks, so those rows stay enabled.
     pub enabled: bool,
 }
 
@@ -182,15 +184,15 @@ fn pass_registered(step: &ExecutedStep, feed: &DebugFeed) -> bool {
 }
 
 /// Whether the pipeline actually applies this executed step (`apply_step`,
-/// `pipeline.rs:7936-7958`): port-only steps always run; a registered pass
-/// step is skipped (no `begin_step`/`end_step` hook, no `GenPassResult`
-/// count) when the special-seed table disabled the pass or a registration
-/// gate closed it.
+/// `pipeline.rs:10335-10366`): port-only steps always run; a step is skipped
+/// (no `begin_step`/`end_step` hook, no `completed_steps` bump) only when the
+/// dualDungeons `Disable()` set disabled the pass or a registration gate
+/// closed it. The skyblock gates are pass-body checks: `apply_step` still
+/// fires the bookends (`WorldGenerator.cs:500`/`:509`), so those steps count.
 fn step_applies(step: &ExecutedStep, feed: &DebugFeed) -> bool {
-    !tr_core::worldgen::pipeline::pass_disabled_by_special_seeds(
+    !tr_core::worldgen::pipeline::pass_disabled_by_dual_dungeons(
         step.vanilla,
         feed.micro_flags,
-        feed.classic_flags,
     ) && !tr_core::worldgen::pipeline::pass_registration_gate_closed_for(
         step.vanilla,
         feed.micro_flags,
@@ -218,10 +220,9 @@ pub(crate) fn pass_rows(feed: &DebugFeed) -> Vec<PassRow> {
                 name: step.vanilla,
                 first_step: idx,
                 last_step: idx,
-                enabled: !tr_core::worldgen::pipeline::pass_disabled_by_special_seeds(
+                enabled: !tr_core::worldgen::pipeline::pass_disabled_by_dual_dungeons(
                     step.vanilla,
                     feed.micro_flags,
-                    feed.classic_flags,
                 ),
             });
         }
@@ -241,21 +242,38 @@ fn applied_through(feed: &DebugFeed, index: usize) -> usize {
         .count()
 }
 
+/// The executed step index whose display name is `name` ("" between steps).
+fn step_index(feed: &DebugFeed, name: &str) -> Option<usize> {
+    if name.is_empty() {
+        return None;
+    }
+    feed.steps.iter().position(|s| s.name == name)
+}
+
 /// `GenPassElement`'s state for one `Controller.Passes` row
 /// (`UIWorldGenDebug.cs:239-271`): `IsRunning` = `Controller.CurrentPass ==
 /// Pass` (`:241`, the port's current executed step mapped through
 /// `pass_name_id`), `HasCompleted` = `GenPassResults.Count > Index` (`:243`),
 /// `Skipped` = the result's flag (`:245-255`), `Enabled` = `GenPass.Enabled`.
 ///
-/// Completion: a disabled pass returns a `Skipped` result without
-/// `begin_step`/`end_step` in the port (`pipeline.rs:7946-7949`), so its row
-/// completes once the applied steps ahead of it have completed; an enabled
-/// split pass completes when its last executed step completed. `IsHighlighted`
-/// / `CurrentTargetPass` are the controller's alt-click highlight / pause
-/// target — both off in the read-only driver (d86 scope).
+/// Completion: an enabled split pass completes when its last executed step
+/// ended (`end_step` bumps `completed_steps` for every applied step,
+/// including the skyblock body-gated ones). A dualDungeons-`Disable()`d pass
+/// appends its `Skipped` result only once the runner reaches it
+/// (`WorldGenerator.cs:451-454`, `:488-497`); the runner skips disabled
+/// steps with no hook, so the row completes once the applied steps ahead of
+/// it ended AND the runner has moved past it (a later step is running or a
+/// later applied step ended). `IsHighlighted` / `CurrentTargetPass` are the
+/// controller's alt-click highlight / pause target — both off in the
+/// read-only driver (d86 scope).
 pub(crate) fn pass_state(row: &PassRow, feed: &DebugFeed, search: &str) -> PassState {
-    let probe = if row.enabled { row.last_step } else { row.first_step };
-    let completed = applied_through(feed, probe) <= feed.completed_steps;
+    let completed = if row.enabled {
+        applied_through(feed, row.last_step) <= feed.completed_steps
+    } else {
+        let applied_before = applied_through(feed, row.first_step);
+        feed.completed_steps > applied_before
+            || step_index(feed, &feed.current_step).is_some_and(|c| c > row.last_step)
+    };
     let running =
         tr_core::worldgen::pipeline::pass_name_id(&feed.current_step) == Some(row.name);
     PassState {
@@ -354,7 +372,12 @@ pub(crate) fn draw(
         // width minus 4.
         let row = [l.list[0], y, l.list[2] - 4.0, ROW_HEIGHT];
         let state = pass_state(pass_row, feed, "");
-        let is_hover = in_rect(mouse, row);
+        // A row can straddle the list edge while scrolled; it draws clipped
+        // and cannot be hovered outside the list (`GetElementAt`,
+        // `UIElement.cs:330-358`, only descends into a parent that contains
+        // the point — the search-bar/panel strip above `GenPassList` never
+        // hits a row).
+        let is_hover = in_rect(mouse, l.list) && in_rect(mouse, row);
         let (row_bg, row_border) = elements::pass_panel_colors(&state, is_hover);
         panel::draw_panel(r, lookups, lookups.ui_panel_bg, row, color::tint(row_bg));
         panel::draw_panel(r, lookups, lookups.ui_panel_border, row, color::tint(row_border));
@@ -372,8 +395,19 @@ pub(crate) fn draw(
         let text_col = color::tint(elements::pass_text_color(&state));
         let ix = row[0] + ROW_PADDING_LEFT;
         let iy = row[1] + 2.0;
-        hud_text(r, lookups, ix + 2.0, iy + 2.0, 0.5, text_col, &i.to_string());
-        hud_text(r, lookups, ix + 32.0, iy + 4.0, 1.0, text_col, pass_row.name);
+        // Small `UIText.DrawSelf` (`UIText.cs:131-139`) draws at `Top -
+        // 2 * _textScale`: the 0.5-scale index at +2 - 1 = +1, the 1.0-scale
+        // name at +4 - 2 = +2.
+        hud_text(r, lookups, ix + 2.0, iy + 2.0 - 2.0 * 0.5, 0.5, text_col, &i.to_string());
+        hud_text(
+            r,
+            lookups,
+            ix + 32.0,
+            iy + 4.0 - 2.0 * 1.0,
+            1.0,
+            text_col,
+            pass_row.name,
+        );
 
         if is_hover {
             // `TooltipElement` (`:41-56`): the title + description publish
@@ -788,5 +822,40 @@ mod tests {
         assert!(ch > l.list[3], "the full pass list scrolls");
         assert_eq!(crate::ui::char_select::clamp_scroll(99999.0, l.list[3], ch), ch - l.list[3]);
         assert_eq!(crate::ui::char_select::clamp_scroll(-5.0, l.list[3], ch), 0.0);
+    }
+
+    /// c23647-c23650 — a dualDungeons `Disable()`d row shows Disabled/Skipped
+    /// only after the runner reaches it (`WorldGenerator.cs:451-454`,
+    /// `:488-497`), while a skyblock body-pruned pass stays `GenPass.Enabled`
+    /// (`WorldGen.cs:22691-22707`: only dualDungeons calls `Disable()`).
+    #[test]
+    fn c23649_disabled_rows_wait_for_the_runner_and_skyblock_rows_stay_enabled() {
+        let mut dual = feed_with(
+            SeedFlags::none(),
+            MicroSeedFlags::from_sum(MicroSeedFlags::DUAL_DUNGEONS),
+        );
+        let rows = pass_rows(&dual);
+        let shimmer = *rows.iter().find(|r| r.name == "Shimmer").unwrap();
+        assert!(!shimmer.enabled, "dualDungeons Disable() (`WorldGen.cs:22702`)");
+        // The applied pass before Shimmer ended: its Skipped result is not
+        // recorded yet (C# `GenPassResults.Count > Index` is still false).
+        dual.completed_steps = applied_through(&dual, shimmer.first_step);
+        let before = pass_state(&shimmer, &dual, "");
+        assert!(!before.completed && !before.skipped, "not reached yet");
+        // The runner moves to the next applied step (folding the disabled
+        // steps with no hook): the pass was reached, its result is Skipped.
+        let after_idx = (shimmer.last_step + 1..dual.steps.len())
+            .find(|&i| step_applies(&dual.steps[i], &dual))
+            .expect("an applied step follows Shimmer");
+        dual.current_step = dual.steps[after_idx].name.to_string();
+        let reached = pass_state(&shimmer, &dual, "");
+        assert!(reached.completed && reached.skipped, "reached: Skipped result");
+        // Skyblock body-pruned rows stay Enabled and never report Skipped.
+        let sky = feed_with(SeedFlags::from(SeedFlags::SKYBLOCK), MicroSeedFlags::none());
+        let flowers = *pass_rows(&sky).iter().find(|r| r.name == "Flowers").unwrap();
+        assert!(flowers.enabled, "skyblock gate is in the pass body");
+        let mut sky_done = sky;
+        sky_done.completed_steps = usize::MAX;
+        assert!(!pass_state(&flowers, &sky_done, "").skipped, "never Skipped");
     }
 }

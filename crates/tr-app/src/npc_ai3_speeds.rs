@@ -72,7 +72,8 @@ pub struct LadderCtx {
     pub center_x: f32,
     pub center_y: f32,
     /// `NPC.gravity` — the static the gravity pass sets this tick
-    /// (`NPC.cs:90881` defaults 0.3f); the lerp machine's weight gates.
+    /// (`NPC.cs:92137` in `UpdateNPC_UpdateGravity`, pass 92134-92212; field
+    /// default `NPC.cs:6113` = 0.3f); the lerp machine's weight gates.
     pub gravity: f32,
     pub target_center_x: f32,
     pub target_center_y: f32,
@@ -90,7 +91,7 @@ pub struct LadderCtx {
     pub can_hit_target: bool,
     /// `NPC.defDamage` — the 430 family's damage restore.
     pub def_damage: i32,
-    /// `Main.expertMode` (`Main.cs:2700`: `Difficulty >= Expert`) — the 489
+    /// `Main.expertMode` (`Main.cs:2899`: `Difficulty >= Expert`) — the 489
     /// row's `(3 - d)` numerator instead of `(2.5 - d)`.
     pub expert: bool,
     /// `Main.remixWorld` (`World.seeds`' `SeedFlags::REMIX` bit) — the 181
@@ -511,7 +512,7 @@ pub fn apply_ladder(c: &mut LadderCtx) -> Option<((f32, f32), LadderFx)> {
             }
         }
         // `:58180-58188` — the airborne weight bump. `NPC.gravity` is the
-        // per-NPC static the gravity pass sets (`NPC.cs:90878-90955`: the
+        // per-NPC static the gravity pass sets (`NPC.cs:92134-92212`: the
         // 0.3f base × the 0.25..1 depth factor, with the wet overrides);
         // the port passes `Npc::depth_gravity` — that scaled value, not the
         // raw 0.3f constant.
@@ -641,7 +642,7 @@ mod tests {
             ai3: 0.0,
             center_x: 0.0,
             center_y: 0.0,
-            gravity: 0.3, // `NPC.cs:90881`'s default
+            gravity: 0.3, // `NPC.cs:92137` / field default `NPC.cs:6113`
             target_center_x: 200.0,
             target_center_y: 0.0,
             target_dead: false,

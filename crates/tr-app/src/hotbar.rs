@@ -543,8 +543,8 @@ pub(crate) fn smart_select_lookup(
     // when the mouse is over 200 px from the player centre (the Y leg
     // weighted ×1.3).
     if strategy == 0 || strategy == 4 {
-        let cx = ctx.player_pos.0 + crate::player::WIDTH * 0.5;
-        let cy = ctx.player_pos.1 + ctx.player_h * 0.5;
+        let cx = ctx.player_pos.0 + (crate::player::WIDTH as i32 / 2) as f32;
+        let cy = ctx.player_pos.1 + (ctx.player_h as i32 / 2) as f32;
         let dx = (ctx.mouse.0 - cx).abs();
         let dy = (ctx.mouse.1 - cy).abs() * 1.3;
         if (dx * dx + dy * dy).sqrt() > 200.0 {
@@ -984,5 +984,20 @@ mod tests {
         assert_eq!(candidate, 5);
         assert_eq!(smart_select_lookup(&c, true, candidate), Some(5));
         assert_eq!(smart_select_lookup(&c, true, 0), Some(0), "the stale live slot");
+    }
+
+    #[test]
+    fn c5651_smart_select_centres_on_the_integer_half_height() {
+        // `Player.cs:17551-17552`: `(float)(height / 2)` is INTEGER division.
+        // With player_h 67 (odd mounted box) the centre is 33, not 33.5; at
+        // mouse_y 39.2 the Y leg is 153.8 * 1.3 = 199.94 <= 200 (no flip to
+        // strategy 5) whereas the float half gave 154.3 * 1.3 = 200.59 > 200.
+        let w = tr_core::World::new("ss".into(), 40, 40);
+        let mut inv = [EMPTY_SLOT; INV];
+        inv[5] = slot(282, 1); // glowstick: strategy 5 picks it, strategy 4 does not
+        let (coins, ammo) = empty_carry();
+        let mut c = ctx(&w, &inv, &coins, &ammo, (170.0, 39.2), true);
+        c.player_h = 67.0;
+        assert_eq!(smart_select_lookup(&c, true, 0), Some(0));
     }
 }

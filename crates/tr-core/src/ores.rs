@@ -1,37 +1,40 @@
 //! The hardmode ore seeding — the altar-smash half of the hardmode switch
-//! (`WorldGen.cs:48920-49090`): `OreRunner` (`:48831-48900`) and the
+//! (`WorldGen.cs:49416-49600`): `OreRunner` (`:49307-49414`) and the
 //! altar-count tier selection + the placement bands.
 //!
 //! Source map (line numbers into `decompiled/Terraria/`):
-//! - the smash tiers (`:48947-49040`): the altar count % 3 → the cobalt
+//! - the smash tiers (`:49441-49529`): the altar count % 3 → the cobalt
 //!   107 / the palladium 221, the mythril 108 / the orichalcum 222, the
 //!   adamantite 111 / the titanium 223 (the 50/50 roll per tier, the
 //!   alternates bump the CHAT index +9 — not `num4` — and the count ×0.9,
 //!   the cobalt count ×1.05; `num4` stays 1)
-//! - the blob count (`:48934-48937`, `:49043`): `(maxTilesX/4200 · 310 −
+//! - the blob count (`:49422-49428`, `:49534`): `(maxTilesX/4200 · 310 −
 //!   85·(altarCount%3)) · 0.85 / (altarCount/3 + 1)` — the denominator is
 //!   the smash GENERATION (`altarCount/3 + 1`), not the tier index, and the
 //!   `for (k = 0; (double)k < num3; k++)` loop runs `ceil(num3)` blobs
-//! - the placement bands (`:49045-49058`): the cobalt/palladium from
+//! - the placement bands (`:49537-49567`): the cobalt/palladium from
 //!   `worldSurface`, the mythril/orichalcum from `rockLayer`, the
 //!   adamantite/titanium from `(2·rockLayer + maxTilesY) / 3`, all down to
 //!   `maxTilesY − 150`
-//! - `OreRunner` (`:48831-48900`): the random walk placing the shrinking
+//! - `OreRunner` (`:49307-49414`): the random walk placing the shrinking
 //!   Manhattan discs — `num = strength · (steps_left / steps)`, the rim
 //!   wobble `Next(-10, 11) · 0.015`, the replace set {0, 1, 23, 25, 40,
 //!   53, 57, 59, 60, 70, 109, 112, 116, 117, 147, 161, 163, 164, the moss,
 //!   199, 200, 203, 234, 396-403, 225 unless the hive wall 108}
 //!
-//! Deviations (ANALYSIS "Hardmode ores (M5-HARDFORCE-ores)"): the drunk
-//! world's tier swapping is out (no drunk worlds); the wall runs
-//! (`wallType`) are out (the ore walls = the follow-up); the smash trigger
-//! is the app's hammer path (the C#'s hammer-power gate and the WoF
-//! prerequisite = the follow-ups).
+//! Deviations (ANALYSIS "Hardmode ores (M5-HARDFORCE-ores)"): the wall runs
+//! (`wallType`, `:49387-49400`) are out (the ore walls = the follow-up); the
+//! `stayInArea`/`onlyReplace*` parameters (`:49362`/`:49369`) have no ported
+//! caller; the server `NetMessage` sends (`:49382`/`:49398`) are out; the
+//! WoF prerequisite for the smash sits at the app seam (the hammer-power gate
+//! `can_smash_altar` ports `Player.cs:46149-46153`); the chat broadcast
+//! (`:49460`/`:49493`/`:49525`) and the wraith spawn (`:49569-49597`) are the
+//! app seams.
 
 use crate::UnifiedRandom;
 use crate::world::World;
 
-/// The replace set of `OreRunner` (`WorldGen.cs:48884`): the natural
+/// The replace set of `OreRunner` (`WorldGen.cs:49373`): the natural
 /// stone/dirt/sand/ice/grass/moss family the ores grow into. The 225
 /// shimmer cell qualifies only when its wall is NOT the hive wall 108
 /// (the caller checks the wall); the notTheBees 230 arm rides the seed
@@ -71,24 +74,25 @@ fn ore_replaceable(kind: u16) -> bool {
     ) || crate::tiledata::TILE_MOSS.has(kind)
 }
 
-/// `WorldGen.OreRunner` (`:48831-48925`): the random walk placing the
+/// `WorldGen.OreRunner` (`:49307-49414`): the random walk placing the
 /// shrinking Manhattan discs of the ore, verbatim. The disc radius shrinks
 /// with the steps left (`num = strength · (num2/steps)`), the rim wobble is
 /// the per-cell `Next(-10, 11) · 0.015` draw against the FULL strength
-/// (`:48873` — not the shrunk radius), the velocity drifts
-/// `vx += Next(-10, 11) · 0.05` clamped to ±1 (`:48915-48923`). The
-/// `tileType == 59` (mud) walk stops above the sky (`:48843-48846`).
+/// (`:49362` — not the shrunk radius), the velocity drifts
+/// `vx += Next(-10, 11) · 0.05` clamped to ±1 (`:49403-49412`). The
+/// `tileType == 59` (mud) walk stops above the sky (`:49332-49335`).
 ///
-/// `generating` mirrors `WorldGen.generatingWorld`: during generation the
-/// paint reset + `SquareTileFrame` are skipped (`:48887-48895`); at runtime
-/// the placed cell's paint clears (`paintTile(k, l, 0, …, paintEffects:
-/// false)`, `:44110-44132`) and the tile-only `SquareTileFrame` re-frames
-/// the 3×3 (`:49379`, `:81694-81705` — no `WallFrame`).
+/// `generating` mirrors `WorldGen.generatingWorld`: the paint reset
+/// (`paintTile(k, l, 0, …, paintEffects: false)`, `:49376`, clearing the
+/// colour at `:44548-44570`) runs unconditionally; during generation only
+/// the `SquareTileFrame` + server send (`:49377-49384`) are skipped. At
+/// runtime the tile-only `SquareTileFrame` re-frames the 3×3 (`:49379`,
+/// `:81694-81705` — no `WallFrame`).
 ///
 /// Deviations: the `wallType`/`stayInArea`/`onlyReplaceTileType`/
 /// `onlyReplaceWallType` parameters have no ported caller (every smash
-/// passes the defaults) — the wall run (`:48898-48911`) stays out; the
-/// `notTheBeesWorld` 230 arm (`:48884`) reads the seed flag.
+/// passes the defaults) — the wall run (`:49387-49400`) stays out; the
+/// `notTheBeesWorld` 230 arm (`:49373`) reads the seed flag.
 pub fn ore_runner(
     world: &mut World,
     i: i32,
@@ -132,7 +136,7 @@ fn ore_runner_inner(
     let mut vy = rng.next_range(-10, 11) as f64 * 0.1;
     let bees = world.seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES);
     while num > 0.0 && num2 > 0.0 {
-        // The mud walk stops above the sky (`:48843-48846`).
+        // The mud walk stops above the sky (`:49332-49335`).
         if py < 0.0 && num2 > 0.0 && kind == 59 {
             num2 = 0.0;
         }
@@ -144,7 +148,7 @@ fn ore_runner_inner(
         let y1 = ((py + num * 0.5) as i32).min(world.height);
         for k in x0..x1 {
             for l in y0..y1 {
-                // The wobble draw happens for EVERY box cell (`:48873`).
+                // The wobble draw happens for EVERY box cell (`:49362`).
                 let manhattan = (k as f64 - px).abs() + (l as f64 - py).abs();
                 let wobble = 1.0 + rng.next_range(-10, 11) as f64 * 0.015;
                 if manhattan >= strength * 0.5 * wobble {
@@ -160,10 +164,9 @@ fn ore_runner_inner(
                     if replaceable {
                         if let Some(t) = world.tile_mut(k, l) {
                             t.kind = kind;
-                            if runtime {
-                                // `paintTile(k, l, 0, …, paintEffects: false)`.
-                                t.set_paint(0);
-                            }
+                            // `paintTile(k, l, 0, …, paintEffects: false)`
+                            // (`:49376`, `:44548-44570`) — unconditional.
+                            t.set_paint(0);
                         }
                         if runtime {
                             // `:49379` — `SquareTileFrame(k, l)`: the nine
@@ -174,7 +177,7 @@ fn ore_runner_inner(
                 }
             }
         }
-        // The drift + clamp (`:48914-48923`).
+        // The drift + clamp (`:49403-49412`).
         px += vx;
         py += vy;
         vx += rng.next_range(-10, 11) as f64 * 0.05;
@@ -187,9 +190,10 @@ fn ore_runner_inner(
     }
 }
 
-/// The saved ore tiers (`SavedOreTiers`, `WorldGen.cs:3283-3297`): the four
+/// The saved ore tiers (`SavedOreTiers`, `WorldGen.cs:3221-3236`): the four
 /// pre-hardmode metals roll once per world at `GenerateWorld` setup
-/// (`:11266-11297`); the hardmode trio stays −1 until an altar is smashed.
+/// (`:11293-11296`), after the `ResetGenerator` −1 clear (`:6980-6986`); the
+/// hardmode trio stays −1 until an altar is smashed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SavedOreTiers {
     pub copper: i32,
@@ -204,8 +208,9 @@ pub struct SavedOreTiers {
 impl SavedOreTiers {
     pub fn new() -> Self {
         Self {
-            // The C# static-constructor defaults (`WorldGen.cs:3299-3307`,
-            // re-applied per world at `:11266-11269`).
+            // The C# class fields (`WorldGen.cs:3221-3236`); `ResetGenerator`
+            // clears all seven to −1 (`:6980-6986`) and `GenerateWorld`
+            // restores the four pre-hardmode tiers (`:11293-11296`).
             copper: 7,
             iron: 6,
             silver: 9,
@@ -225,24 +230,32 @@ impl Default for SavedOreTiers {
     }
 }
 
-/// The blob count (`WorldGen.cs:48934`/`:48937`/`:49043`):
-/// `(maxTilesX/4200 · 310 − 85·tier) · 0.85 / (altarCount/3 + 1) · count_scale`,
-/// run `ceil` times — the C# `for (int k = 0; (double)k < num3; k++)` compares
-/// the double count. The denominator is the smash GENERATION
+/// The blob count (`WorldGen.cs:49422-49428`/`:49534`):
+/// `(maxTilesX/4200 · 310 − 85·tier) · 0.85 / (altarCount/3 + 1)`, then the
+/// in-place C# multipliers — `×0.9` when the tier rolled its alternate
+/// (`:49458`/`:49491`/`:49523`) and `×1.05` for the cobalt tier (`:49462`) —
+/// run `ceil` times — the C# `for (int k = 0; (double)k < num3; k++)`
+/// compares the double count. The denominator is the smash GENERATION
 /// `num2 = altarCount / 3 + 1`, not the tier index.
-fn blob_count(scale: f64, tier: i32, generation: i32, count_scale: f64) -> i32 {
-    let blobs = (scale * 310.0 - 85.0 * tier as f64) * 0.85 / generation as f64;
-    (blobs * count_scale).ceil() as i32
+fn blob_count(scale: f64, tier: i32, generation: i32, alternate: bool, cobalt: bool) -> i32 {
+    let mut blobs = (scale * 310.0 - 85.0 * tier as f64) * 0.85 / generation as f64;
+    if alternate {
+        blobs *= 0.899_999_976_158_142_1;
+    }
+    if cobalt {
+        blobs *= 1.049_999_952_316_284_2;
+    }
+    blobs.ceil() as i32
 }
 
-/// The y draw for one blob (`WorldGen.cs:49045-49067`): the CLASSIC band
-/// `[(int)num8, maxTilesY − 150)` is drawn unconditionally (`:49055`), then a
+/// The y draw for one blob (`WorldGen.cs:49537-49567`): the CLASSIC band
+/// `[(int)num8, maxTilesY − 150)` is drawn unconditionally (`:49546`), then a
 /// remix world draws a SECOND y over the inverted band `[worldSurface + 15,
-/// (int)num9)` (`:49067`). Both go through [`UnifiedRandom::next_range`], whose
+/// (int)num9)` (`:49558`). Both go through [`UnifiedRandom::next_range`], whose
 /// `min <= max` assertion mirrors the C# `Next(min, max)` throw on a reversed
 /// band and which still spends the `Sample()` on an empty (`min == max`) band.
 fn smash_y(world: &World, ore: i32, remix: bool, rng: &mut UnifiedRandom) -> i32 {
-    // The band floor per the PLACED ore (`:49046-49054`) — the drunk flips
+    // The band floor per the PLACED ore (`:49537-49545`) — the drunk flips
     // move the ore between bands, so the floor reads `ore`, not the tier.
     let mut num8 = world.world_surface;
     if ore == 108 || ore == 222 {
@@ -253,10 +266,10 @@ fn smash_y(world: &World, ore: i32, remix: bool, rng: &mut UnifiedRandom) -> i32
     }
     let j_lo = num8 as i32;
     let j_hi = world.height - 150;
-    // `:49055` — unconditional, even when the band is degenerate (`min == max`
+    // `:49546` — unconditional, even when the band is degenerate (`min == max`
     // still draws from `Sample()`, `UnifiedRandom.cs:120-131`).
     let mut j2 = rng.next_range(j_lo, j_hi);
-    // The remix inverted band (`:49056-49067`).
+    // The remix inverted band (`:49547-49559`).
     if remix {
         let mut num9 = world.width as f64 - 350.0;
         if ore == 108 || ore == 222 {
@@ -267,33 +280,33 @@ fn smash_y(world: &World, ore: i32, remix: bool, rng: &mut UnifiedRandom) -> i32
         }
         let inv_lo = world.world_surface as i32 + 15;
         let inv_hi = num9 as i32;
-        // `:49067` — the same unconditional draw over the inverted band.
+        // `:49558` — the same unconditional draw over the inverted band.
         j2 = rng.next_range(inv_lo, inv_hi);
     }
     j2
 }
 
-/// The altar smash (`WorldGen.cs:48927-49109`): the tier by
+/// The altar smash (`WorldGen.cs:49416-49600`): the tier by
 /// `altarCount % 3`, the 50/50 alternate roll, the blob count
 /// `(scale·310 − 85·tier) · 0.85 / (altarCount/3 + 1)` (the smash
-/// generation denominator, `:48934`/`:48937`) run `ceil` times (`:49043`),
+/// generation denominator, `:49422-49428`) run `ceil` times (`:49534`),
 /// with the alternate ×0.9 and the cobalt ×1.05, the placement band per the
 /// tier, the `OreRunner` batches (`Next(5, 9 + num4)` — `num4` stays 1, so
 /// `Next(5, 10)`; the anniversary arm is `Next(5, 11 + num4)` = `Next(5, 12)`).
 /// Returns the ore tile kind placed.
 ///
 /// The seed arms (W4-d103 tail P6): the drunk world flips the tier pair
-/// BEFORE the tier's own arm (`:48939-48948` the adamantite pre-flip,
-/// `:48976-48985` the mythril in-arm flip, `:49008-49017` the cobalt
+/// BEFORE the tier's own arm (`:49430-49440` the adamantite pre-flip,
+/// `:49467-49477` the mythril in-arm flip, `:49499-49509` the cobalt
 /// in-default-arm flip — the C#'s asymmetry kept verbatim); the remix world
 /// redraws the y over the inverted band after the classic draw
-/// (`:49055`/`:49056-49067`); the anniversary
-/// world widens the strength roll to `Next(5, 11 + num4)` (`:49069-49071`).
-/// The ore-blessing chat (`:48969`/`:49002`/`:49034`, `Lang.misc[12..14]`
+/// (`:49546`/`:49547-49559`); the anniversary
+/// world widens the strength roll to `Next(5, 11 + num4)` (`:49560-49567`).
+/// The ore-blessing chat (`:49460`/`:49493`/`:49525`, `Lang.misc[12..14]`
 /// classic / `[21..23]` alternates, ChatColors.World) rides the app seam —
 /// `world_sim/editing.rs::hammer_tile_hit` broadcasts on the returned ore
 /// (the core has no chat/lang store; the W4-d103 POST FINAL wiring).
-/// The wraith spawn (`:49078-49105`) rides the app seam — the core has
+/// The wraith spawn (`:49569-49597`) rides the app seam — the core has
 /// no NPC roster; `world_sim/editing.rs::hammer_tile_hit` runs the
 /// `Main.rand.Next(2) + 1` count + `SpawnOnPlayer(82)`'s 200×30 scan on
 /// the returned smash (W4-d103 WG-POST RETIRE — the g8-kind activation).
@@ -308,7 +321,7 @@ pub fn smash_altar(
     let drunk = world.seeds.contains(crate::seeds::SeedFlags::DRUNK);
     let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
     let anniversary = world.seeds.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY);
-    // The drunk adamantite pre-flip (`:48939-48948`) — runs on EVERY smash.
+    // The drunk adamantite pre-flip (`:49430-49440`) — runs on EVERY smash.
     if drunk {
         if tiers.adamantite == 111 {
             tiers.adamantite = 223;
@@ -316,11 +329,11 @@ pub fn smash_altar(
             tiers.adamantite = 111;
         }
     }
-    // `:48936`: `int num4 = 1;` — never reassigned. The `+9` on an
+    // `:49425`: `int num4 = 1;` — never reassigned. The `+9` on an
     // alternate smash is the CHAT index (`num7/num6/num5 += 9`,
-    // `:48966`/`:48999`/`:49031`), not `num4`.
+    // `:49457`/`:49490`/`:49522`), not `num4`.
     let num4 = 1;
-    let mut count_scale = 1.0f64;
+    let mut alternate = false;
     let ore: i32 = match tier {
         0 => {
             if tiers.cobalt == -1 {
@@ -330,13 +343,12 @@ pub fn smash_altar(
                 }
             }
             if tiers.cobalt == 221 {
-                count_scale *= 0.899_999_976_158_142_1;
+                alternate = true;
             }
-            count_scale *= 1.049_999_952_316_284_2;
             tiers.cobalt
         }
         1 => {
-            // The drunk mythril in-arm flip (`:48976-48985`).
+            // The drunk mythril in-arm flip (`:49467-49477`).
             if drunk {
                 if tiers.mythril == 108 {
                     tiers.mythril = 222;
@@ -351,12 +363,12 @@ pub fn smash_altar(
                 }
             }
             if tiers.mythril == 222 {
-                count_scale *= 0.899_999_976_158_142_1;
+                alternate = true;
             }
             tiers.mythril
         }
         _ => {
-            // The drunk cobalt in-default-arm flip (`:49008-49017`).
+            // The drunk cobalt in-default-arm flip (`:49499-49509`).
             if drunk {
                 if tiers.cobalt == 107 {
                     tiers.cobalt = 221;
@@ -371,17 +383,17 @@ pub fn smash_altar(
                 }
             }
             if tiers.adamantite == 223 {
-                count_scale *= 0.899_999_976_158_142_1;
+                alternate = true;
             }
             tiers.adamantite
         }
     };
     let generation = altar_count / 3 + 1;
-    let blobs = blob_count(scale, tier, generation, count_scale);
+    let blobs = blob_count(scale, tier, generation, alternate, tier == 0);
     for _ in 0..blobs {
         let i2 = rng.next_range(100, world.width - 100);
         let j2 = smash_y(world, ore, remix, rng);
-        // The anniversary strength widening (`:49069-49075`).
+        // The anniversary strength widening (`:49560-49567`).
         let hi = if anniversary { 11 + num4 } else { 9 + num4 };
         let strength = rng.next_range(5, hi);
         let steps = rng.next_range(5, hi);

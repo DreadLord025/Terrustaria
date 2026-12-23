@@ -2,7 +2,7 @@
 //! / `CustomCurrencySystem` / `CustomCurrencySingleCoin` (W4-d122 shop
 //! currency remainder).
 //!
-//! Census (1.4.5.8): `CustomCurrencyManager.Initialize`
+//! Census (1.4.6.2): `CustomCurrencyManager.Initialize`
 //! (`CustomCurrencyManager.cs:14-18`) registers EXACTLY ONE currency —
 //! `CustomCurrencyID.DefenderMedals = RegisterCurrency(new
 //! CustomCurrencySingleCoin(3817, 999L))` — so the only special currency is
@@ -15,12 +15,13 @@
 //! `Chest.cs:2987-3150`).
 //!
 //! The buy chain: `Player.BuyItem(price, customCurrency)`
-//! (`Player.cs:35400-35405`) routes a non-(-1) currency to
+//! (`Player.cs:35737-35742`) routes a non-(-1) currency to
 //! `CustomCurrencyManager.BuyItem` (`CustomCurrencyManager.cs:69-119`):
 //! count the player inventory IGNORING slots {58, 57, 56, 55, 54} (the C#'s
-//! ammo+trash tail 54..58, NOT the coin slots — `:72`/`:98`; none of these
-//! indices exists on the port's 50-slot grid) plus bank/bank2/bank3/bank4
-//! (`:73-76`), combine the five capped counts (`:77`), refuse when short,
+//! ammo+trash tail 54..58, NOT the coin slots — `:72`/`:98`; the port keeps
+//! the 50-slot grid plus the four coin rows as slots 50..53, and none of the
+//! ignored indices exists) plus bank/bank2/bank3/bank4
+//! (`:73-76`), combine the capped counts (`:77`), refuse when short,
 //! then spend through
 //! `CustomCurrencySingleCoin.TryPurchasing` (`CustomCurrencySingleCoin.cs:
 //! 26-74`): a full item-cache snapshot, consume min(stack, remaining) per
@@ -33,9 +34,10 @@
 //! `DD2Event.cs:802-813` → `Item.cs:49749-49750`, already landed fac5f222).
 //!
 //! Port shape: the C# passes `List<Item[]>` + `Point` slot lists; the port
-//! passes the five fixed slot arrays in the same order (index 0 = the
-//! player inventory, 1..4 = the banks — `bank.rs`'s `banks[0..4]` resolver
-//! order, `Player.cs:33492-33502`). The base `CustomCurrencySystem.
+//! passes six fixed slot slices in the same order (index 0 = the 50-slot
+//! grid, 1 = the four coin rows = the C# inventory's slots 50..53, 2..5 =
+//! the banks — `bank.rs`'s `banks[0..4]` resolver order,
+//! `Player.cs:33812-33823` `GetCurrentContainer`). The base `CustomCurrencySystem.
 //! TryPurchasing`'s coin-denomination ladder (`CustomCurrencySystem.cs:
 //! 65-216`) is NOT ported: the only registered currency OVERRIDES it with
 //! the single-coin walk, and the plain-coin purse rides the recorded
@@ -102,12 +104,13 @@ fn combine_stacks(counts: &[i64]) -> (i64, bool) {
 }
 
 /// `CustomCurrencyManager.BuyItem`'s count half (`:72-77`): the inventory
-/// (minus the C# ammo+trash tail 54..58, absent from the port's 50-slot
-/// grid) + the four banks, each capped, then combined.
-/// `inventories[0]` is the player grid, `[1..5]` the banks in the C#'s
-/// bank/bank2/bank3/bank4 order.
-pub(crate) fn count_wallet(inventories: [&[ItemSlot]; 5]) -> i64 {
-    let mut counts = [0i64; 5];
+/// grid + the coin rows (the C# inventory's 0..53, minus the ammo+trash tail
+/// 54..58 absent from the port) + the four banks, each capped, then
+/// combined. `inventories[0]` is the player grid, `[1]` the coin rows
+/// (slots 50..53), `[2..6]` the banks in the C#'s bank/bank2/bank3/bank4
+/// order.
+pub(crate) fn count_wallet(inventories: [&[ItemSlot]; 6]) -> i64 {
+    let mut counts = [0i64; 6];
     for (i, slots) in inventories.iter().enumerate() {
         counts[i] = count_currency(slots).0;
     }
@@ -134,15 +137,15 @@ pub(crate) fn count_savings(banks: [&[ItemSlot]; 4]) -> ([i64; 4], i64) {
 /// only appends it to the pre-computed `slotsEmpty` list at `:40-62`, which
 /// is never read again; `Item.IsAir` already reads `count == 0`). When the
 /// price is not fully covered, RESTORE the whole cache
-/// (`ItemCacheRestore`, `CustomCurrencySystem.cs:257-263`) and return false —
+/// (`ItemCacheRestore`, `CustomCurrencySystem.cs:258-264`) and return false —
 /// nothing moves on a failed buy.
-fn try_purchasing(price: i64, mut inventories: [&mut [ItemSlot]; 5]) -> bool {
+fn try_purchasing(price: i64, mut inventories: [&mut [ItemSlot]; 6]) -> bool {
     let mut num = price;
     if num == 0 {
         return true; // `:73` — a zero price covers before the walk
     }
     // `:28` — the full-cache snapshot (the port's slots are Copy).
-    let cache: [Vec<ItemSlot>; 5] =
+    let cache: [Vec<ItemSlot>; 6] =
         std::array::from_fn(|i| inventories[i].to_vec());
     for slots in inventories.iter_mut() {
         for slot in slots.iter_mut() {
@@ -175,7 +178,7 @@ fn try_purchasing(price: i64, mut inventories: [&mut [ItemSlot]; 5]) -> bool {
 /// the combined wallet must cover the price (`:77-80`'s refusal), then the
 /// single-coin spend (`:114-117`). Returns false without touching any slot
 /// when short OR when the spend cannot cover (the restore arm).
-pub(crate) fn buy_with_currency(price: i64, mut inventories: [&mut [ItemSlot]; 5]) -> bool {
+pub(crate) fn buy_with_currency(price: i64, mut inventories: [&mut [ItemSlot]; 6]) -> bool {
     // `:72-77` — the count half over immutable views of the same arrays.
     let total = count_wallet(std::array::from_fn(|i| &*inventories[i]));
     if total < price {
@@ -199,24 +202,34 @@ mod tests {
         }
     }
 
-    fn empty_wallet() -> [Vec<ItemSlot>; 5] {
+    fn empty_wallet() -> [Vec<ItemSlot>; 6] {
         std::array::from_fn(|i| {
-            vec![EMPTY_SLOT; if i == 0 { INV } else { BANK_SLOTS }]
+            vec![
+                EMPTY_SLOT;
+                if i == 0 {
+                    INV
+                } else if i == 1 {
+                    crate::inv::COINS
+                } else {
+                    BANK_SLOTS
+                }
+            ]
         })
     }
 
-    fn views(w: &[Vec<ItemSlot>; 5]) -> [&[ItemSlot]; 5] {
+    fn views(w: &[Vec<ItemSlot>; 6]) -> [&[ItemSlot]; 6] {
         std::array::from_fn(|i| w[i].as_slice())
     }
 
-    fn mut_views(w: &mut [Vec<ItemSlot>; 5]) -> [&mut [ItemSlot]; 5] {
-        let [a, b, c, d, e] = w;
+    fn mut_views(w: &mut [Vec<ItemSlot>; 6]) -> [&mut [ItemSlot]; 6] {
+        let [a, b, c, d, e, f] = w;
         [
             a.as_mut_slice(),
             b.as_mut_slice(),
             c.as_mut_slice(),
             d.as_mut_slice(),
             e.as_mut_slice(),
+            f.as_mut_slice(),
         ]
     }
 
@@ -265,19 +278,35 @@ mod tests {
         assert_eq!(combine_stacks(&[999, 999]), (999, true));
     }
 
-    /// `BuyItem`'s count half (`:72-77`): inventory + all four banks.
+    /// `BuyItem`'s count half (`:72-77`): inventory + coin rows + all four banks.
     #[test]
     fn the_wallet_counts_the_inventory_and_every_bank() {
         let mut w = empty_wallet();
         w[0][0] = medal(5);
-        w[1][0] = medal(15);
-        w[2][39] = medal(60);
-        w[3][7] = medal(50);
-        w[4][12] = medal(1);
+        w[2][0] = medal(15);
+        w[3][39] = medal(60);
+        w[4][7] = medal(50);
+        w[5][12] = medal(1);
         assert_eq!(count_wallet(views(&w)), 131);
         // Each container caps at 999 before the combine.
-        w[1][0] = medal(1500);
+        w[2][0] = medal(1500);
         assert_eq!(count_wallet(views(&w)), 999, "the combine clamps too");
+    }
+
+    /// The C# inventory's coin rows (slots 50..53) sit in the wallet after
+    /// the 50-slot grid and before the banks (`CustomCurrencyManager.cs:72`
+    /// ignores only 54..58, `:98`'s list is ammo+trash).
+    #[test]
+    fn the_wallet_counts_and_spends_the_coin_rows_after_the_grid() {
+        let mut w = empty_wallet();
+        w[0][10] = medal(2);
+        w[1][3] = medal(10); // a medal sitting in the copper coin row (slot 53)
+        w[2][0] = medal(10);
+        assert_eq!(count_wallet(views(&w)), 22);
+        assert!(buy_with_currency(5, mut_views(&mut w)));
+        assert_eq!(w[0][10].count, 0);
+        assert_eq!(w[1][3].count, 7, "the coin row pays after the grid");
+        assert_eq!(w[2][0].count, 10, "the bank untouched");
     }
 
     /// `CustomCurrencyManager.DrawSavings`' count half (`:32-36`): the
@@ -287,24 +316,24 @@ mod tests {
     fn the_savings_count_reads_the_banks_only() {
         let mut w = empty_wallet();
         w[0][0] = medal(999); // the inventory — NOT counted
-        w[1][0] = medal(15);
-        w[2][39] = medal(60);
-        w[3][7] = medal(50);
-        w[4][12] = medal(1);
-        let banks = [&w[1][..], &w[2][..], &w[3][..], &w[4][..]];
+        w[2][0] = medal(15);
+        w[3][39] = medal(60);
+        w[4][7] = medal(50);
+        w[5][12] = medal(1);
+        let banks = [&w[2][..], &w[3][..], &w[4][..], &w[5][..]];
         let (counts, total) = count_savings(banks);
         assert_eq!(counts, [15, 60, 50, 1]);
         assert_eq!(total, 126);
         // The per-bank cap clamps mid-walk; the combine clamps at 999.
-        w[1][0] = medal(1500);
-        w[2][39] = medal(500);
-        let banks = [&w[1][..], &w[2][..], &w[3][..], &w[4][..]];
+        w[2][0] = medal(1500);
+        w[3][39] = medal(500);
+        let banks = [&w[2][..], &w[3][..], &w[4][..], &w[5][..]];
         let (counts, total) = count_savings(banks);
         assert_eq!(counts, [999, 500, 50, 1]);
         assert_eq!(total, 999);
         // An empty bank set draws nothing (`:37`'s `> 0` gate reads this).
         let empty = empty_wallet();
-        let banks = [&empty[1][..], &empty[2][..], &empty[3][..], &empty[4][..]];
+        let banks = [&empty[2][..], &empty[3][..], &empty[4][..], &empty[5][..]];
         assert_eq!(count_savings(banks), ([0, 0, 0, 0], 0));
     }
 
@@ -315,7 +344,7 @@ mod tests {
         let mut w = empty_wallet();
         w[0][3] = medal(2);
         w[0][7] = medal(10);
-        w[1][0] = medal(5);
+        w[2][0] = medal(5);
         assert!(buy_with_currency(9, mut_views(&mut w)));
         assert_eq!(w[0][3].count, 0, "the first stack's count drained");
         assert_eq!(
@@ -323,11 +352,11 @@ mod tests {
             "the drained slot keeps its type (`:39` only zeroes the stack)"
         );
         assert_eq!(w[0][7].count, 3, "7 taken from the second stack");
-        assert_eq!(w[1][0].count, 5, "the bank untouched");
+        assert_eq!(w[2][0].count, 5, "the bank untouched");
         // A cross-container spend: the inventory empties, the bank pays.
         assert!(buy_with_currency(6, mut_views(&mut w)));
         assert_eq!(w[0][7].count, 0);
-        assert_eq!(w[1][0].count, 2);
+        assert_eq!(w[2][0].count, 2);
     }
 
     /// The refusal arms: a short wallet changes NOTHING (`:77-80`), and a
@@ -336,14 +365,14 @@ mod tests {
     fn the_failed_buy_restores_every_slot() {
         let mut w = empty_wallet();
         w[0][0] = medal(3);
-        w[2][5] = medal(4);
+        w[3][5] = medal(4);
         let before = w.clone();
         assert!(!buy_with_currency(8, mut_views(&mut w)), "7 < 8 refuses");
         assert_eq!(w, before, "the short-wallet refusal moves nothing");
         // The exact-price buy succeeds and drains both stacks.
         assert!(buy_with_currency(7, mut_views(&mut w)));
         assert_eq!(w[0][0].count, 0);
-        assert_eq!(w[2][5].count, 0);
+        assert_eq!(w[3][5].count, 0);
         // Zero price: nothing consumed, success (`num == 0` before the walk).
         let mut w2 = empty_wallet();
         w2[0][0] = medal(1);
@@ -357,11 +386,11 @@ mod tests {
     fn the_capped_wallet_buys_at_the_cap() {
         let mut w = empty_wallet();
         w[0][0] = medal(999);
-        w[1][0] = medal(999);
+        w[2][0] = medal(999);
         assert_eq!(count_wallet(views(&w)), 999);
         assert!(!buy_with_currency(1000, mut_views(&mut w)));
         assert!(buy_with_currency(999, mut_views(&mut w)));
         assert_eq!(w[0][0].count, 0);
-        assert_eq!(w[1][0].count, 999, "the second container untouched");
+        assert_eq!(w[2][0].count, 999, "the second container untouched");
     }
 }

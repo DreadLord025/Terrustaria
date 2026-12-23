@@ -337,8 +337,8 @@ impl KeyboardState {
 
     /// `Main.imeCompositionActive = !string.IsNullOrEmpty(
     /// Platform.Get<IImeService>().CompositionString)` (`Main.cs:20393`): the
-    /// App feeds the winit `WindowEvent::Ime` composition state here each
-    /// event; [`KeyboardState::get_input_text`] reads it on the next pass.
+    /// App's winit `WindowEvent::Ime` snapshot, copied in before each keyboard
+    /// pass; [`KeyboardState::get_input_text`] reads it.
     pub fn set_ime_composition(&mut self, active: bool) {
         self.ime_composition = active;
     }
@@ -2549,7 +2549,7 @@ mod tests {
             assert!(!r.step(true, true));
         }
         assert!(r.step(true, true)); // the next reload fires 6 frames later
-        // Release resets 7/15 (`:20105-20106`).
+        // Release resets 7/15 (`:20385-20386`).
         assert!(!r.step(false, true));
         assert!(!r.step(true, false));
         for _ in 0..15 {
@@ -2564,7 +2564,7 @@ mod tests {
 
     #[test]
     fn get_input_text_types_and_flags() {
-        // The typed queue (`Main.cs:20067-20083`): >= 32 && != 127 appends,
+        // The typed queue (`Main.cs:20347-20363`): >= 32 && != 127 appends,
         // 13/27 set the flags, controls are dropped.
         let mut f = TextField::new("ab", 20);
         let mut r = BackspaceRepeat::default();
@@ -2577,29 +2577,29 @@ mod tests {
         assert!(res.enter);
         assert!(res.escape);
         assert!(copy.is_none());
-        // The press edge trims one char (`:20108`), even on the flag frame.
+        // The press edge trims one char (`:20388`), even on the flag frame.
         let keys = InputKeys { backspace: true, ..Default::default() };
         let (res, _) = get_input_text(&mut f, &keys, &mut r, "", false);
         assert_eq!(res.text, "ab");
-        assert!(!res.enter, "the flags reset every pass (`:20020-20021`)");
+        assert!(!res.enter, "the flags reset every pass (`:20300-20301`)");
     }
 
     #[test]
     fn get_input_text_ctrl_and_shift_arms() {
         let mut r = BackspaceRepeat::default();
-        // Ctrl+Z clears (`:20031-20034`).
+        // Ctrl+Z clears (`:20311-20314`).
         let mut f = TextField::new("abc", 20);
         let keys = InputKeys { control: true, z_pressed: true, ..Default::default() };
         let (res, copy) = get_input_text(&mut f, &keys, &mut r, "", false);
         assert_eq!(res.text, "");
         assert!(copy.is_none());
-        // Ctrl+X copies the OLD string and clears (`:20035-20039`).
+        // Ctrl+X copies the OLD string and clears (`:20315-20319`).
         let mut f = TextField::new("abc", 20);
         let keys = InputKeys { control: true, x_pressed: true, ..Default::default() };
         let (res, copy) = get_input_text(&mut f, &keys, &mut r, "", false);
         assert_eq!(res.text, "");
         assert_eq!(copy.as_deref(), Some("abc"));
-        // Ctrl+C copies without clearing (`:20040-20043`); Alt kills the arm.
+        // Ctrl+C copies without clearing (`:20320-20323`); Alt kills the arm.
         let mut f = TextField::new("abc", 20);
         let keys = InputKeys { control: true, c_pressed: true, ..Default::default() };
         let (res, copy) = get_input_text(&mut f, &keys, &mut r, "", false);
@@ -2608,7 +2608,7 @@ mod tests {
         let keys = InputKeys { control: true, alt: true, z_pressed: true, ..Default::default() };
         let (res, _) = get_input_text(&mut f, &keys, &mut r, "", false);
         assert_eq!(res.text, "abc");
-        // Ctrl+V pastes sanitized (`:20044-20047`, `PasteTextIn` `:20117`).
+        // Ctrl+V pastes sanitized (`:20324-20327`, `PasteTextIn` `:20397-20401`).
         let mut f = TextField::new("a", 20);
         let keys = InputKeys { control: true, v_pressed: true, ..Default::default() };
         let (res, _) = get_input_text(&mut f, &keys, &mut r, "b\tc\nd", false);
@@ -2730,11 +2730,11 @@ mod tests {
 
     #[test]
     fn seal_sign_enter_appends_the_newline_outside_get_input_text() {
-        // `UIVirtualKeyboard.DrawSelf` (`UIVirtualKeyboard.cs:750-754`):
+        // `UIVirtualKeyboard.DrawSelf` (`UIVirtualKeyboard.cs:827-831`):
         // `GetInputText(this.Text, this._editingSign)` — the pass itself
-        // never inserts '\n' for code 13 (only the flag, `Main.cs:20071-
-        // 20074`); the sign arm appends it AFTER, then `this.Text = text`
-        // (`:782`) re-trims at the 1200 cap (`IngameFancyUI.cs:145`).
+        // never inserts '\n' for code 13 (only the flag, `Main.cs:20351-
+        // 20353`); the sign arm appends it AFTER, then `this.Text = text`
+        // (`:859`) re-trims at the 1200 cap (`IngameFancyUI.cs:145`).
         let mut f = TextField::new("line one", 1200);
         let mut r = BackspaceRepeat::default();
         let keys = InputKeys { typed: vec![13], ..Default::default() };
@@ -2936,7 +2936,7 @@ mod tests {
         }
     }
 
-    /// W4-f22 — `TextIsValidForSubmit` (`:615-626`): the `_editingSign` gate
+    /// W4-f22 — `TextIsValidForSubmit` (`UIVirtualKeyboard.cs:692-703`): the `_editingSign` gate
     /// makes the sign context always valid, even for an empty text with
     /// `allowEmpty: false` (the sign open passes exactly that pair,
     /// `IngameFancyUI.cs:145`).
@@ -2983,7 +2983,7 @@ mod tests {
         assert!(text_color([0, 0, 0])[0] < 1.0);
     }
 
-    /// W4-f22 — `BuildSpaceBarArea` (`:444-489`): the sign row without a
+    /// W4-f22 — `BuildSpaceBarArea` (`UIVirtualKeyboard.cs:472-517`): the sign row without a
     /// cancel cache is space (2,4,3) + enter (5,4,3); with one it is space
     /// (2,4,2) + enter (4,4,2) + restore (6,4,2). The text context keeps the
     /// 6-wide space bar and no extras.
@@ -3060,7 +3060,7 @@ mod tests {
         })
     }
 
-    /// `Main.GetInputText` (`Main.cs:20031-20047`) over the live keyboard
+    /// `Main.GetInputText` (`Main.cs:20309-20327`) over the live keyboard
     /// text: Ctrl+V pastes the sanitized clipboard, Ctrl+C/X return the copy
     /// payload (X also clears), Ctrl+Z clears.
     #[test]
@@ -3100,8 +3100,8 @@ mod tests {
         assert!(state.text.is_empty(), "Ctrl+Z clears");
     }
 
-    /// `:20051-20062`: Shift+Insert pastes, Shift+Delete copies+clears; the
-    /// multi-line flag keeps '\n' (`PasteTextIn`, `:20117-20121`).
+    /// `:20333-20341`: Shift+Insert pastes, Shift+Delete copies+clears; the
+    /// multi-line flag keeps '\n' (`PasteTextIn`, `:20397-20401`).
     #[test]
     fn keyboard_state_get_input_text_shift_arms_and_typed_queue() {
         let mut state = keyboard_state("", 20);
@@ -3120,7 +3120,7 @@ mod tests {
         let (_, copy) = state.get_input_text(&keys, "", false);
         assert_eq!(copy.as_deref(), Some("a\nb"));
         assert!(state.text.is_empty());
-        // The typed queue (`:20067-20083`): printable codes append.
+        // The typed queue (`:20347-20363`): printable codes append.
         let keys = InputKeys {
             typed: vec!['h' as u32, 'i' as u32],
             ..Default::default()

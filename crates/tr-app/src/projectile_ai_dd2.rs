@@ -39,17 +39,12 @@
 //!   `f32::from_bits(65535)`, `ReLogic.Utilities/SlotId.cs:5`/`:75-78`),
 //!   zero draws.
 //! - `AI_144`'s four `Utils.PlotTileLine` light casts (`Projectile.cs:
-//!   71171-71175` in 1.4.6.2) and the dead
-//!   `Hitbox.Intersects` read (`:71228`, result discarded). The
-//!   764 `Opacity` write (`:71239`) and the 708 `Lighting.AddLight`
-//!   (`:70958`) ARE ported (alpha view / `wants_ai_light`).
-//!   BLOCKED cross-file (c1922): the 702 ghost's four walks need the
-//!   owner's velocity and Left/Right, which `Dd2Owner` does not carry;
-//!   its snapshot literal is built in `world_sim/projectiles.rs:510-536`
-//!   (outside this file's assignment). The batch seam itself exists
-//!   (`Projectile::wants_ai_lights`, drained at `projectile.rs:
-//!   52283-52286`; `cast_line_light` at `projectile_ai_pets124.rs:
-//!   106-137`).
+//!   71171-71175` in 1.4.6.2) ride `wants_ai_lights` (drained at
+//!   `projectile.rs:52283-52286`; `cast_line_light` in this module), and
+//!   the dead `Hitbox.Intersects` read (`:71228`, result discarded) is
+//!   skipped. The 764 `Opacity` write (`:71239`) and the 708
+//!   `Lighting.AddLight` (`:70958`) ARE ported (alpha view /
+//!   `wants_ai_light`).
 //! - `AI_144`'s 1050 tree-shake `KillTile_MakeTileDust`/`PlaySounds`
 //!   (`Projectile.cs:71301-71303` in 1.4.6.2) — the dust body is the
 //!   d54/g14 lane's (`worldgen_dust_tile::kill_tile_make_tile_dust`) and
@@ -146,11 +141,13 @@ pub(crate) struct Dd2Owner {
     pub suspicious_looking_tentacle: bool,
     /// `player.position` — the 148 surface gate (`:54021`).
     pub player_pos: Vec2,
-    // c1922 (BLOCKED cross-file): the 702 ghost's four `PlotTileLine`
-    // light casts (`Projectile.cs:71172-71175`) also need
-    // `player.velocity` and `player.Left`/`Right`. Adding those fields
-    // here requires updating the snapshot literal at
-    // `world_sim/projectiles.rs:510-536` (not in this job's file list).
+    /// `player.velocity` — the 702 ghost's owner light walks
+    /// (`Projectile.cs:71174`).
+    pub player_vel: Vec2,
+    /// `player.Left` / `player.Right` (`Entity.cs:62-84`) — the 702
+    /// ghost's owner light walk (`Projectile.cs:71175`).
+    pub player_left: Vec2,
+    pub player_right: Vec2,
 }
 
 /// One queued sub-shot spawn — `(x, y)` are the C# `NewProjectile`
@@ -719,10 +716,9 @@ pub(crate) fn ai_monk_staff_t2_ghast(p: &mut Projectile, rng: &mut dyn DropRng) 
 /// `Next(5)` (`:71304-71309`) — the `KillTile_*` effects resolve in the
 /// pass drain (the dust body on `UpdateProjectiles`, the sound and the
 /// drop cascade; their genRand rolls ride the `frame_rng` mirror).
-/// The 702's light block (`Projectile.cs:71171-71175`) queues the pet's
-/// own two `PlotTileLine(..., CastLightOpen)` walks on `wants_ai_lights`;
-/// the owner pair still needs `player.velocity`/`Left`/`Right` in
-/// `Dd2Owner` (its snapshot literal is in `world_sim/projectiles.rs`).
+/// The 702's light block (`Projectile.cs:71171-71175`) queues all four
+/// `PlotTileLine(..., CastLightOpen)` walks (pet pair + owner pair) on
+/// `wants_ai_lights`.
 /// The dead `Hitbox.Intersects` read (`:71228`) is skipped. The
 /// 764 `Opacity` (`:71239`, the alpha view) and the
 /// `suspiciouslookingTentacle` half of `:71325` are ported.
@@ -776,18 +772,18 @@ pub(crate) fn ai_dd2_pet(
             // `Projectile.cs:71171-71175` — `v3_1 = (0.3, 0.5, 1)` then
             // four `PlotTileLine(..., CastLightOpen)` casts: the pet's own
             // two walks (`Center → Center + velocity * 6` w 20,
-            // `Left → Right` w 20) queue here on `wants_ai_lights` (the
-            // dispatch forwards the batch to `pending_ai_lights`). The
-            // owner pair (`player.Center → +velocity * 6` w 40,
-            // `player.Left → Right` w 40) still needs `player.velocity`
-            // and `Left`/`Right` in `Dd2Owner` (its literal lives in
-            // `world_sim/projectiles.rs`).
+            // `Left → Right` w 20), then the owner pair (`player.Center →
+            // +player.velocity * 6` w 40, `player.Left → Right` w 40) — all
+            // queued here on `wants_ai_lights` (the dispatch forwards the
+            // batch to `pending_ai_lights`).
             let own_center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
             let own_left = Vec2::new(p.pos.x, p.pos.y + p.h * 0.5);
             let own_right = Vec2::new(p.pos.x + p.w, p.pos.y + p.h * 0.5);
             let rgb = [0.3, 0.5, 1.0];
             cast_line_light(world, own_center, own_center + p.vel * 6.0, 20.0, rgb, &mut p.wants_ai_lights);
             cast_line_light(world, own_left, own_right, 20.0, rgb, &mut p.wants_ai_lights);
+            cast_line_light(world, o.center, o.center + o.player_vel * 6.0, 40.0, rgb, &mut p.wants_ai_lights);
+            cast_line_light(world, o.player_left, o.player_right, 40.0, rgb, &mut p.wants_ai_lights);
         }
         DD2_PET_GATO => {
             // `:71178-71188` — the gato: the π/30 bob, the 4/2 rates,
@@ -1581,6 +1577,9 @@ mod tests {
             pet_flag_axe_fairy: false,
             suspicious_looking_tentacle: false,
             player_pos: Vec2::new(1600.0, 800.0),
+            player_vel: Vec2::ZERO,
+            player_left: Vec2::new(1600.0, 810.0),
+            player_right: Vec2::new(1620.0, 810.0),
         }
     }
 

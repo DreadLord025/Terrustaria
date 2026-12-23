@@ -116,8 +116,8 @@ fn pass_graveyard(scene: vec4<f32>, uv: vec2<f32>) -> vec4<f32> {
 }
 
 // Pass 2: FilterNoir — noise-dithered black-and-white. `Images/NoirNoise`
-// (`ScreenEffectInitializer.cs:29`, PointWrap) is absent from the content set,
-// so the fallback checkerboard binds. uIntensity carries the depth/tileColor
+// (`ScreenEffectInitializer.cs:29`, PointWrap) is bound as the noise image
+// for this pass. uIntensity carries the depth/tileColor
 // formula (`SceneState.cs:117-125`), uImageOffset the per-tenth-second dither
 // jump (`:124`). Approximation (plan A2); no M1 activation path (monolith).
 fn pass_noir(scene: vec4<f32>, noise: f32) -> vec4<f32> {

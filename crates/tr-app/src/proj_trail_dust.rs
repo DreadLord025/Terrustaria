@@ -35,12 +35,13 @@
 //! skipped gate is cited at its site); sounds stay d76. `customData` is the
 //! pool's documented dropped field (`particles.rs`'s `Dust` record).
 //!
-//! Numeric conventions: `Utils.RotatedBy` (`Utils.cs:1675-1684`) is the
+//! Numeric conventions: `Utils.RotatedBy` (`Utils.cs:1744-1753`) is the
 //! double-angle float-cos/sin spin — the shared `bow_launch::rotated_by`.
-//! `Utils.ToRotation` (`Utils.cs:1655-1658`) is `(float)Math.Atan2(Y, X)` —
+//! `Utils.ToRotation` (`Utils.cs:1721-1724`) is `(float)Math.Atan2(Y, X)` —
 //! the DOUBLE atan2 cast to f32 ([`to_rotation`]). XNA `Vector2.Normalize`
-//! divides by the length with NO zero guard — [`xna_normalize`] mirrors the
-//! d50 convention (`v / v.length()`), not `normalize_or_zero`.
+//! divides by the length with NO zero guard — [`xna_normalize`] uses the
+//! exact XNA sequence (double `Math.Sqrt`, `1f /`, two f32 multiplies), not
+//! `normalize_or_zero`.
 //! `MathHelper.Lerp(a,b,t) = a + (b-a)*t`.
 //!
 //! WRITTEN NOT RUN (code-only mode): the witnesses below are compiled by the
@@ -93,7 +94,7 @@ impl tr_core::gore::GoreRng for DustDraw<'_> {
     fn next_float(&mut self) -> f32 {
         self.0.next_float()
     }
-    /// `Utils.NextFloatDirection` (`Utils.cs:1203-1206`):
+    /// `Utils.NextFloatDirection` (`Utils.cs:1230-1233`):
     /// `(float)NextDouble() * 2f - 1f` — the DOUBLE draw cast to f32
     /// FIRST, then the float multiply (the f50 `BlastRng` shape verbatim).
     fn next_float_direction(&mut self) -> f32 {
@@ -103,7 +104,7 @@ impl tr_core::gore::GoreRng for DustDraw<'_> {
 
 use crate::bow_launch::rotated_by;
 
-/// `Utils.ToRotation` (`Utils.cs:1655-1658`): `(float)Math.Atan2(v.Y, v.X)`
+/// `Utils.ToRotation` (`Utils.cs:1721-1724`): `(float)Math.Atan2(v.Y, v.X)`
 /// — the double atan2 of the widened floats, cast back.
 fn to_rotation(v: Vec2) -> f32 {
     (v.y as f64).atan2(v.x as f64) as f32
@@ -208,7 +209,7 @@ pub fn trail_406(
     }
 }
 
-/// The aiStyle-73 pillar lift (`Projectile.cs:30490-30495`): `num569 = 2f`,
+/// The aiStyle-73 pillar lift (`Projectile.cs:30929-30934`): `num592 = 2f`,
 /// scaled by `timeLeft / 60f` when that is below 1 (the last-second fade).
 fn pillar_lift(time_left: i32) -> f32 {
     let mut num569 = 2.0f32;
@@ -220,11 +221,11 @@ fn pillar_lift(time_left: i32) -> f32 {
 }
 
 /// Kind 419 — the Solar pillar's ember drip (`AI()` aiStyle 73,
-/// `Projectile.cs:30496-30515`): two type-222 dusts per tick. Per-iteration
+/// `Projectile.cs:30935-30958`): two type-222 dusts per tick. Per-iteration
 /// draw order: the vector55 magnitude `NextDouble`, its rotation
 /// `NextDouble`, the `NewDust` internals, the (later-overwritten) scale
-/// `NextDouble` — the C# writes `scale = 1 + NextDouble*0.3` at `:30503`
-/// then pins `scale = 0.6` at `:30511`; BOTH the draw and the dead write are
+/// `NextDouble` — the C# writes `scale = 1 + NextDouble*0.3` at `:30944`
+/// then pins `scale = 0.6` at `:30955`; BOTH the draw and the dead write are
 /// kept — then the position `Next(-2, 3)`.
 pub fn trail_419(
     pos: Vec2,
@@ -238,30 +239,30 @@ pub fn trail_419(
 ) {
     let num569 = pillar_lift(time_left);
     for _ in 0..2 {
-        // `:30500` — (0, -lift) * (0.85 + NextDouble*0.2), spun by
+        // `:30940` — (0, -lift) * (0.85 + NextDouble*0.2), spun by
         // (NextDouble - 0.5) * π/2 (the f64 literal).
         let mag = 0.85 + rng.next_double() as f32 * 0.2;
         let ang = (rng.next_double() - 0.5) * 1.5707963705062866;
         let vector55 = rotated_by(Vec2::new(0.0, -num569) * mag, ang);
         let idx = dust.new_dust(&mut DustDraw(rng), ctx, world, pos, w, h, 222, 0.0, 0.0, 100, Color::default(), 1.0);
         let d = dust.slot_mut(idx);
-        d.scale = 1.0 + rng.next_double() as f32 * 0.3; // `:30503` (dead write)
-        d.velocity *= 0.5; // `:30504`
+        d.scale = 1.0 + rng.next_double() as f32 * 0.3; // `:30944` (dead write)
+        d.velocity *= 0.5; // `:30946`
         if d.velocity.y > 0.0 {
-            d.velocity.y *= -1.0; // `:30505-30508`
+            d.velocity.y *= -1.0; // `:30947-30950`
         }
-        let dx = 2 + rng.next_range(-2, 3); // `:30509`
+        let dx = 2 + rng.next_range(-2, 3); // `:30952`
         d.position -= Vec2::new(dx as f32, 0.0);
-        d.velocity += vector55; // `:30510`
-        d.scale = 0.6; // `:30511`
-        d.fade_in = d.scale + 0.2; // `:30512`
-        d.velocity.y *= 2.0; // `:30513`
+        d.velocity += vector55; // `:30954`
+        d.scale = 0.6; // `:30955`
+        d.fade_in = d.scale + 0.2; // `:30956`
+        d.velocity.y *= 2.0; // `:30957`
     }
 }
 
-/// Kind 420 — the Vortex pillar's drip (`Projectile.cs:30516-30541`): the
-/// 419 shape with the type roll `219`, `Next(5) == 0 → 222` (`:30521-30525`,
-/// drawn BEFORE the spawn), the extra `velocity.X *= 0.5` (`:30536`) and no
+/// Kind 420 — the Vortex pillar's drip (`Projectile.cs:30960-30989`): the
+/// 419 shape with the type roll `219`, `Next(5) == 0 → 222` (`:30967-30971`,
+/// drawn BEFORE the spawn), the extra `velocity.X *= 0.5` (`:30985`) and no
 /// final ×2 difference (the Y ×2 stays).
 pub fn trail_420(
     pos: Vec2,
@@ -275,36 +276,36 @@ pub fn trail_420(
 ) {
     let num569 = pillar_lift(time_left);
     for _ in 0..2 {
-        let mag = 0.85 + rng.next_double() as f32 * 0.2; // `:30520`
+        let mag = 0.85 + rng.next_double() as f32 * 0.2; // `:30965`
         let ang = (rng.next_double() - 0.5) * 1.5707963705062866;
         let vector56 = rotated_by(Vec2::new(0.0, -num569) * mag, ang);
-        let mut num574 = 219; // `:30521`
+        let mut num574 = 219; // `:30967`
         if rng.next_range(0, 5) == 0 {
-            num574 = 222; // `:30522-30525`
+            num574 = 222; // `:30968-30971`
         }
         let idx = dust.new_dust(&mut DustDraw(rng), ctx, world, pos, w, h, num574, 0.0, 0.0, 100, Color::default(), 1.0);
         let d = dust.slot_mut(idx);
-        d.scale = 1.0 + rng.next_double() as f32 * 0.3; // `:30528` (dead write)
-        d.velocity *= 0.5; // `:30529`
+        d.scale = 1.0 + rng.next_double() as f32 * 0.3; // `:30974` (dead write)
+        d.velocity *= 0.5; // `:30976`
         if d.velocity.y > 0.0 {
             d.velocity.y *= -1.0;
         }
-        let dx = 2 + rng.next_range(-2, 3); // `:30534`
+        let dx = 2 + rng.next_range(-2, 3); // `:30982`
         d.position -= Vec2::new(dx as f32, 0.0);
-        d.velocity += vector56; // `:30535`
-        d.velocity.x *= 0.5; // `:30536`
-        d.scale = 0.6; // `:30537`
-        d.fade_in = d.scale + 0.2; // `:30538`
-        d.velocity.y *= 2.0; // `:30539`
+        d.velocity += vector56; // `:30984`
+        d.velocity.x *= 0.5; // `:30985`
+        d.scale = 0.6; // `:30986`
+        d.fade_in = d.scale + 0.2; // `:30987`
+        d.velocity.y *= 2.0; // `:30988`
     }
 }
 
-/// Kind 421 — the Nebula pillar's drip (`Projectile.cs:30542-30582`): two
+/// Kind 421 — the Nebula pillar's drip (`Projectile.cs:30991-31039`): two
 /// type-221 dusts (the ×0.1 damp, the π/4 spin range, the ×2.5 Y) plus the
 /// `timeLeft % 10 == 0` nine-dust ring. The ring's magnitude `num578` is ONE
-/// `NextDouble` (`:30563`) shared by all nine; each ring dust keeps the dead
-/// `scale = 0.7 + NextDouble*0.3` write (`:30569`) and the `velocity *= 0f`
-/// zero (`:30570` — the following `> 0` flip is dead but kept).
+/// `NextDouble` (`:31017`) shared by all nine; each ring dust keeps the dead
+/// `scale = 0.7 + NextDouble*0.3` write (`:31023`) and the `velocity *= 0f`
+/// zero (`:31025` — the following `> 0` flip is dead but kept).
 pub fn trail_421(
     pos: Vec2,
     w: i32,
@@ -317,49 +318,49 @@ pub fn trail_421(
 ) {
     let num569 = pillar_lift(time_left);
     for _ in 0..2 {
-        let mag = 0.85 + rng.next_double() as f32 * 0.2; // `:30546`
+        let mag = 0.85 + rng.next_double() as f32 * 0.2; // `:30996`
         let ang = (rng.next_double() - 0.5) * 0.7853981852531433;
         let vector57 = rotated_by(Vec2::new(0.0, -num569) * mag, ang);
         let idx = dust.new_dust(&mut DustDraw(rng), ctx, world, pos, w, h, 221, 0.0, 0.0, 100, Color::default(), 1.0);
         let d = dust.slot_mut(idx);
-        d.scale = 1.0 + rng.next_double() as f32 * 0.3; // `:30549` (dead write)
-        d.velocity *= 0.1; // `:30550`
+        d.scale = 1.0 + rng.next_double() as f32 * 0.3; // `:31000` (dead write)
+        d.velocity *= 0.1; // `:31002`
         if d.velocity.y > 0.0 {
             d.velocity.y *= -1.0;
         }
-        let dx = 2 + rng.next_range(-2, 3); // `:30555`
+        let dx = 2 + rng.next_range(-2, 3); // `:31008`
         d.position -= Vec2::new(dx as f32, 0.0);
-        d.velocity += vector57; // `:30556`
-        d.scale = 0.6; // `:30557`
-        d.fade_in = d.scale + 0.2; // `:30558`
-        d.velocity.y *= 2.5; // `:30559`
+        d.velocity += vector57; // `:31010`
+        d.scale = 0.6; // `:31011`
+        d.fade_in = d.scale + 0.2; // `:31012`
+        d.velocity.y *= 2.5; // `:31013`
     }
     if time_left % 10 == 0 {
-        // `:30561-30581` — the ring.
-        let num578 = 0.85 + rng.next_double() as f32 * 0.2; // `:30563`
+        // `:31015-31038` — the ring.
+        let num578 = 0.85 + rng.next_double() as f32 * 0.2; // `:31017`
         for num579 in 0..9 {
-            // `:30566` — ((i-4)/5f, -lift*num578); the (i-4) casts to float
+            // `:31020` — ((i-4)/5f, -lift*num578); the (i-4) casts to float
             // BEFORE the divide.
             let vector58 = Vec2::new((num579 - 4) as f32 / 5.0, -num569 * num578);
             let idx = dust.new_dust(&mut DustDraw(rng), ctx, world, pos, w, h, 222, 0.0, 0.0, 100, Color::default(), 1.0);
             let d = dust.slot_mut(idx);
-            d.scale = 0.7 + rng.next_double() as f32 * 0.3; // `:30569` (dead)
-            d.velocity *= 0.0; // `:30570`
+            d.scale = 0.7 + rng.next_double() as f32 * 0.3; // `:31023` (dead)
+            d.velocity *= 0.0; // `:31025`
             if d.velocity.y > 0.0 {
                 d.velocity.y *= -1.0; // dead (velocity is zero) — kept
             }
-            let dx = 2 + rng.next_range(-2, 3); // `:30575`
+            let dx = 2 + rng.next_range(-2, 3); // `:31031`
             d.position -= Vec2::new(dx as f32, 0.0);
-            d.velocity += vector58; // `:30576`
-            d.scale = 0.6; // `:30577`
-            d.fade_in = d.scale + 0.2; // `:30578`
-            d.velocity.y *= 2.0; // `:30579`
+            d.velocity += vector58; // `:31033`
+            d.scale = 0.6; // `:31034`
+            d.fade_in = d.scale + 0.2; // `:31035`
+            d.velocity.y *= 2.0; // `:31036`
         }
     }
 }
 
-/// Kind 422 — the Stardust pillar's drip (`Projectile.cs:30583-30603`): the
-/// 419 shape with the type roll `219 + Next(5)` (`:30590`, an ARGUMENT draw —
+/// Kind 422 — the Stardust pillar's drip (`Projectile.cs:31040-31066`): the
+/// 419 shape with the type roll `219 + Next(5)` (`:31049`, an ARGUMENT draw —
 /// it rolls before the `NewDust` internals).
 pub fn trail_422(
     pos: Vec2,
@@ -373,33 +374,33 @@ pub fn trail_422(
 ) {
     let num569 = pillar_lift(time_left);
     for _ in 0..2 {
-        let mag = 0.85 + rng.next_double() as f32 * 0.2; // `:30589`
+        let mag = 0.85 + rng.next_double() as f32 * 0.2; // `:31047`
         let ang = (rng.next_double() - 0.5) * 1.5707963705062866;
         let vector59 = rotated_by(Vec2::new(0.0, -num569) * mag, ang);
-        let dust_type = 219 + rng.next_range(0, 5); // `:30590`
+        let dust_type = 219 + rng.next_range(0, 5); // `:31049`
         let idx = dust.new_dust(&mut DustDraw(rng), ctx, world, pos, w, h, dust_type, 0.0, 0.0, 100, Color::default(), 1.0);
         let d = dust.slot_mut(idx);
-        d.scale = 1.0 + rng.next_double() as f32 * 0.3; // `:30592` (dead write)
-        d.velocity *= 0.5; // `:30593`
+        d.scale = 1.0 + rng.next_double() as f32 * 0.3; // `:31051` (dead write)
+        d.velocity *= 0.5; // `:31053`
         if d.velocity.y > 0.0 {
             d.velocity.y *= -1.0;
         }
-        let dx = 2 + rng.next_range(-2, 3); // `:30598`
+        let dx = 2 + rng.next_range(-2, 3); // `:31059`
         d.position -= Vec2::new(dx as f32, 0.0);
-        d.velocity += vector59; // `:30599`
-        d.scale = 0.6; // `:30600`
-        d.fade_in = d.scale + 0.2; // `:30601`
-        d.velocity.y *= 2.0; // `:30602`
+        d.velocity += vector59; // `:31061`
+        d.scale = 0.6; // `:31062`
+        d.fade_in = d.scale + 0.2; // `:31063`
+        d.velocity.y *= 2.0; // `:31064`
     }
 }
 
 /// Kind 447 — the Moon Lord's phantasmal deathray COLUMN smoke (`AI()`
-/// aiStyle 79, `Projectile.cs:30884-30901`). The caller runs the `:30840-
-/// 30883` column scan first (position/height are the scanned column, the
+/// aiStyle 79, `Projectile.cs:31358-31377`). The caller runs the `:31313-
+/// 31357` column scan first (position/height are the scanned column, the
 /// `nPC11` host's centre and the target player's bottom); `npc_vx` is the
 /// host NPC's `velocity.X` at the read moment. Two type-228 base puffs, then
 /// the `Next(5)` type-31 side puff. `width / 2` is INTEGER division
-/// (`:30896`); `Math.Sign(npc_vx)` is the float sign.
+/// (`:31371`); `Math.Sign(npc_vx)` is the float sign.
 pub fn trail_447(
     pos: Vec2,
     w: i32,
@@ -411,7 +412,7 @@ pub fn trail_447(
     world: &World,
 ) {
     for num602 in 0..2 {
-        // `:30888` — box (width, 16) at (x, y + height - 16), type 228.
+        // `:31362` — box (width, 16) at (x, y + height - 16), type 228.
         let idx = dust.new_dust(
             &mut DustDraw(rng),
             ctx,
@@ -427,14 +428,14 @@ pub fn trail_447(
             1.0,
         );
         let d = dust.slot_mut(idx);
-        d.no_gravity = true; // `:30889`
-        d.velocity *= 0.5; // `:30890`
-        // `:30891` — velocity.X -= (i - npcVx*2/3).
+        d.no_gravity = true; // `:31363`
+        d.velocity *= 0.5; // `:31365`
+        // `:31366` — velocity.X -= (i - npcVx*2/3).
         d.velocity.x -= num602 as f32 - npc_vx * 2.0 / 3.0;
-        d.scale = 2.8; // `:30892`
+        d.scale = 2.8; // `:31367`
     }
     if rng.next_range(0, 5) == 0 {
-        // `:30894-30900` — the side puff at the column's upwind edge.
+        // `:31369-31376` — the side puff at the column's upwind edge.
         let px = pos.x + (w / 2) as f32 - ((w / 2) * sign_f(npc_vx)) as f32 - 4.0;
         let idx = dust.new_dust(
             &mut DustDraw(rng),
@@ -451,14 +452,14 @@ pub fn trail_447(
             1.5,
         );
         let d = dust.slot_mut(idx);
-        d.velocity *= 0.5; // `:30897`
-        d.velocity.x -= npc_vx / 2.0; // `:30898`
-        d.velocity.y = -d.velocity.y.abs(); // `:30899`
+        d.velocity *= 0.5; // `:31373`
+        d.velocity.x -= npc_vx / 2.0; // `:31374`
+        d.velocity.y = -d.velocity.y.abs(); // `:31375`
     }
 }
 
 /// Kind 450 — the Bee Gun's bee smoke (`AI()` aiStyle 14,
-/// `Projectile.cs:25188-25212`; the `ai[1] == 0` sound latch is the caller's
+/// `Projectile.cs:25436-25463`; the `ai[1] == 0` sound latch is the caller's
 /// state, d76's cue). Two independent gates: `Next(2)` → one type-228 with
 /// the −2/+2 offset and the `Next(50)` scale bump; `Next(4)` → a second with
 /// the +0.3 bump and the ×0.1 damp. The gates draw EVERY tick.
@@ -472,7 +473,7 @@ pub fn trail_450(
     world: &World,
 ) {
     if rng.next_range(0, 2) == 0 {
-        // `:25195-25203`
+        // `:25443-25452`
         let idx = dust.new_dust(&mut DustDraw(rng), ctx, world, pos, w, h, 228, 0.0, 0.0, 100, Color::default(), 1.0);
         let d = dust.slot_mut(idx);
         d.position.x -= 2.0;
@@ -482,7 +483,7 @@ pub fn trail_450(
         d.velocity.y -= 2.0;
     }
     if rng.next_range(0, 4) == 0 {
-        // `:25204-25212`
+        // `:25453-25463`
         let idx = dust.new_dust(&mut DustDraw(rng), ctx, world, pos, w, h, 228, 0.0, 0.0, 100, Color::default(), 1.0);
         let d = dust.slot_mut(idx);
         d.position.x -= 2.0;
@@ -493,12 +494,12 @@ pub fn trail_450(
     }
 }
 
-/// The aiStyle-84 laser-tip pair shared by 455/642 (`Projectile.cs:31619-
-/// 31639` / `:31640-31660`, identical bodies): two type-229 side sparks at
+/// The aiStyle-84 laser-tip pair shared by 455/642 (`Projectile.cs:32114-
+/// 32136` / `:32137-32159`, identical bodies): two type-229 side sparks at
 /// `Center + velocity*(localAI[1] - lead)` plus the `Next(5)` type-31 puff.
 /// Per-spark draws: `Next(2)` (the ±π/2 side), `NextDouble` (the 2..4 speed),
 /// then the internals. The puff's offset draw is one `NextDouble`. The
-/// `PlotTileLine` light (`:31637-31638`) is the f7 addlight lane's.
+/// `PlotTileLine` light (`:32134-32135`) is the f7 addlight lane's.
 fn laser_tip_229(
     center: Vec2,
     vel: Vec2,
@@ -512,10 +513,10 @@ fn laser_tip_229(
 ) {
     let vector77 = center + vel * (local_ai1 - lead);
     for _ in 0..2 {
-        // `:31624` — ToRotation() ± (float)π/2, the sign off Next(2).
+        // `:32119` — ToRotation() ± (float)π/2, the sign off Next(2).
         let side = if rng.next_range(0, 2) == 1 { -1.0 } else { 1.0 };
         let num677 = to_rotation(vel) + side * (std::f32::consts::PI / 2.0);
-        // `:31625-31626` — speed NextDouble*2+2; Math.Cos/Sin of the widened
+        // `:32120-32121` — speed NextDouble*2+2; Math.Cos/Sin of the widened
         // float (double), cast back.
         let num678 = rng.next_double() as f32 * 2.0 + 2.0;
         let vector78 = Vec2::new(
@@ -524,11 +525,11 @@ fn laser_tip_229(
         );
         let idx = dust.new_dust(&mut DustDraw(rng), ctx, world, vector77, 0, 0, 229, vector78.x, vector78.y, 0, Color::default(), 1.0);
         let d = dust.slot_mut(idx);
-        d.no_gravity = true; // `:31628`
-        d.scale = 1.7; // `:31629`
+        d.no_gravity = true; // `:32123`
+        d.scale = 1.7; // `:32124`
     }
     if rng.next_range(0, 5) == 0 {
-        // `:31631-31636` — the puff: the perpendicular offset is
+        // `:32126-32133` — the puff: the perpendicular offset is
         // vel.RotatedBy(π/2) * (NextDouble - 0.5) * width, minus One*4.
         let off = rotated_by(vel, 1.5707963705062866)
             * (rng.next_double() as f32 - 0.5)
@@ -553,7 +554,7 @@ fn laser_tip_229(
     }
 }
 
-/// Kind 455 — the Phantasmal Deathray's tip (`Projectile.cs:31619-31639`):
+/// Kind 455 — the Phantasmal Deathray's tip (`Projectile.cs:32114-32136`):
 /// [`laser_tip_229`] with the 14-px lead.
 pub fn trail_455(
     center: Vec2,
@@ -568,7 +569,7 @@ pub fn trail_455(
     laser_tip_229(center, vel, w, local_ai1, 14.0, rng, dust, ctx, world);
 }
 
-/// Kind 461 — the Charged Blaster Laser's tip (`Projectile.cs:31661-31681`):
+/// Kind 461 — the Charged Blaster Laser's tip (`Projectile.cs:32160-32182`):
 /// the 8-px lead, the 1..1.8 speed (`NextDouble*0.8 + 1`), type 226 at scale
 /// 1.2; the same `Next(5)` puff.
 pub fn trail_461(
@@ -581,22 +582,22 @@ pub fn trail_461(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    let vector81 = center + vel * (local_ai1 - 8.0); // `:31663`
+    let vector81 = center + vel * (local_ai1 - 8.0); // `:32162`
     for _ in 0..2 {
-        let side = if rng.next_range(0, 2) == 1 { -1.0 } else { 1.0 }; // `:31666`
+        let side = if rng.next_range(0, 2) == 1 { -1.0 } else { 1.0 }; // `:32165`
         let num687 = to_rotation(vel) + side * (std::f32::consts::PI / 2.0);
-        let num688 = rng.next_double() as f32 * 0.8 + 1.0; // `:31667`
+        let num688 = rng.next_double() as f32 * 0.8 + 1.0; // `:32166`
         let vector82 = Vec2::new(
             (num687 as f64).cos() as f32 * num688,
             (num687 as f64).sin() as f32 * num688,
         );
         let idx = dust.new_dust(&mut DustDraw(rng), ctx, world, vector81, 0, 0, 226, vector82.x, vector82.y, 0, Color::default(), 1.0);
         let d = dust.slot_mut(idx);
-        d.no_gravity = true; // `:31670`
-        d.scale = 1.2; // `:31671`
+        d.no_gravity = true; // `:32169`
+        d.scale = 1.2; // `:32170`
     }
     if rng.next_range(0, 5) == 0 {
-        // `:31673-31678`
+        // `:32172-32179`
         let off = rotated_by(vel, 1.5707963705062866)
             * (rng.next_double() as f32 - 0.5)
             * w as f32;
@@ -621,11 +622,11 @@ pub fn trail_461(
 }
 
 /// Kind 465 — the Phantasmal Eye's wake (`AI()` aiStyle 88,
-/// `Projectile.cs:32011-32044`), behind the caller's `alpha < 150 &&
-/// ai[0] < 180` gate (`:32007-32010`). Two single-iteration loops: the
+/// `Projectile.cs:32525-32558`), behind the caller's `alpha < 150 &&
+/// ai[0] < 180` gate (`:32521-32524`). Two single-iteration loops: the
 /// 0.2-width spark (velocity = the outward unit ×2) and the 0.6-width spark
 /// (velocity zero). Each draws ONE `NextDouble` for the spin; the ±0.5
-/// clamps (`:32014-32021`) are DEAD (NextDouble ∈ [0,1) already lands in
+/// clamps (`:32527-32535`) are DEAD (NextDouble ∈ [0,1) already lands in
 /// [-0.5, 0.5)) — kept verbatim. The spin angle is `num719 * (float)(π*2)`
 /// — the f32 product widened for RotatedBy.
 pub fn trail_465(
@@ -639,7 +640,7 @@ pub fn trail_465(
     world: &World,
 ) {
     let pi2 = (std::f64::consts::PI * 2.0) as f32;
-    // `:32011-32027` — the near spark.
+    // `:32525-32541` — the near spark.
     let mut num719 = rng.next_double() as f32 * 1.0 - 0.5;
     if num719 < -0.5 {
         num719 = -0.5;
@@ -666,11 +667,11 @@ pub fn trail_465(
         0.7,
     );
     let d = dust.slot_mut(idx);
-    d.position = center + vector92; // `:32024`
-    // `:32025` — Normalize(position - Center) * 2 (XNA, no zero guard).
+    d.position = center + vector92; // `:32538`
+    // `:32539` — Normalize(position - Center) * 2 (XNA, no zero guard).
     d.velocity = xna_normalize(d.position - center) * 2.0;
-    d.no_gravity = true; // `:32026`
-    // `:32028-32044` — the far spark (velocity ZERO, the 0.6 width).
+    d.no_gravity = true; // `:32540`
+    // `:32542-32558` — the far spark (velocity ZERO, the 0.6 width).
     let mut num722 = rng.next_double() as f32 * 1.0 - 0.5;
     if num722 < -0.5 {
         num722 = -0.5;
@@ -697,13 +698,13 @@ pub fn trail_465(
         0.7,
     );
     let d = dust.slot_mut(idx);
-    d.velocity = Vec2::ZERO; // `:32041` (before the position write — order kept)
-    d.position = center + vector93; // `:32042`
-    d.no_gravity = true; // `:32043`
+    d.velocity = Vec2::ZERO; // `:32555` (before the position write — order kept)
+    d.position = center + vector93; // `:32556`
+    d.no_gravity = true; // `:32557`
 }
 
 /// Kind 466 — the Phantasmal Bolt's stationary sparkle (`AI()` aiStyle 88,
-/// `Projectile.cs:32069-32087`), inside the `velocity == Zero` branch behind
+/// `Projectile.cs:32583-32602`), inside the `velocity == Zero` branch behind
 /// the `Next(extraUpdates) == 0` gate (the caller's stationary wait; the
 /// `frameCounter`/oldPos kill above it is the machine's state). Two type-226
 /// sparks spun off `this.rotation` (NOT the velocity — the bolt is stopped),
@@ -721,24 +722,24 @@ pub fn trail_466(
     world: &World,
 ) {
     if rng.next_range(0, extra_updates) != 0 {
-        return; // `:32069` — the gate draws even when it fails.
+        return; // `:32583` — the gate draws even when it fails.
     }
     for _ in 0..2 {
-        // `:32073` — rotation ± (float)π/2 off Next(2).
+        // `:32587` — rotation ± (float)π/2 off Next(2).
         let side = if rng.next_range(0, 2) == 1 { -1.0 } else { 1.0 };
         let num726 = rotation + side * (std::f32::consts::PI / 2.0);
-        let num727 = rng.next_double() as f32 * 0.8 + 1.0; // `:32074`
+        let num727 = rng.next_double() as f32 * 0.8 + 1.0; // `:32588`
         let vector94 = Vec2::new(
             (num726 as f64).cos() as f32 * num727,
             (num726 as f64).sin() as f32 * num727,
         );
         let idx = dust.new_dust(&mut DustDraw(rng), ctx, world, center, 0, 0, 226, vector94.x, vector94.y, 0, Color::default(), 1.0);
         let d = dust.slot_mut(idx);
-        d.no_gravity = true; // `:32077`
-        d.scale = 1.2; // `:32078`
+        d.no_gravity = true; // `:32591`
+        d.scale = 1.2; // `:32592`
     }
     if rng.next_range(0, 5) == 0 {
-        // `:32080-32086`
+        // `:32594-32601`
         let vector95 = rotated_by(vel, 1.5707963705062866)
             * (rng.next_double() as f32 - 0.5)
             * w as f32;
@@ -763,10 +764,10 @@ pub fn trail_466(
 }
 
 /// Kind 497 — the Dutchman's cannonball smoke (`AI()` aiStyle 2,
-/// `Projectile.cs:23411-23417`): ONE type-27 dust per tick, speeds = the
+/// `Projectile.cs:23596-23604`): ONE type-27 dust per tick, speeds = the
 /// slot velocity, alpha 100, scale 1.2; the position halves toward the
 /// centre, then the ×0.3 damp and the −vel×0.1 drift. ZERO explicit draws —
-/// only the pool internals roll. The `ai[0]` age/gravity tail (`:23418+`)
+/// only the pool internals roll. The `ai[0]` age/gravity tail (`:23605+`)
 /// is the caller's state (already in `ai_style2`).
 pub fn trail_497(
     pos: Vec2,
@@ -781,19 +782,19 @@ pub fn trail_497(
     let center = pos + Vec2::new(w as f32 / 2.0, h as f32 / 2.0);
     let idx = dust.new_dust(&mut DustDraw(rng), ctx, world, pos, w, h, 27, vel.x, vel.y, 100, Color::default(), 1.2);
     let d = dust.slot_mut(idx);
-    d.position = (d.position + center) / 2.0; // `:23414`
-    d.no_gravity = true; // `:23415`
-    d.velocity *= 0.3; // `:23416`
-    d.velocity -= vel * 0.1; // `:23417`
+    d.position = (d.position + center) / 2.0; // `:23599`
+    d.no_gravity = true; // `:23600`
+    d.velocity *= 0.3; // `:23602`
+    d.velocity -= vel * 0.1; // `:23604`
 }
 
 /// Kind 503 — the Star Wrath's star spark (`AI()` aiStyle 5,
-/// `Projectile.cs:23954-23962`): the `Next(16) == 0` gate draws EVERY tick;
+/// `Projectile.cs:24144-24152`): the `Next(16) == 0` gate draws EVERY tick;
 /// on a pass, `Vector2.UnitX.RotatedByRandom(π/2)` consumes TWO `NextDouble`
 /// draws (left operand first, `Utils.cs:1697-1700`), spun again by the
 /// velocity's rotation, then ONE type-58 dust (speeds vel×0.5, alpha 150,
 /// scale 1.2) whose velocity/position are overwritten from the spin vector.
-/// The `:23963` `Next(48)` GORE gate + body are d55/g16's — W4-g64 FINAL:
+/// The `:24153` `Next(48)` GORE gate + body are d55/g16's — W4-g64 FINAL:
 /// the gate draw now rides INSIDE the machine (`ai_falling_star`'s 503 arm
 /// rolls it immediately AFTER this fn — the e3 keep-one order, the row
 /// landed via the e3 `80d47a56` constants-copy).
@@ -808,25 +809,25 @@ pub fn trail_503(
     world: &World,
 ) {
     if rng.next_range(0, 16) != 0 {
-        return; // `:23956`
+        return; // `:24146`
     }
-    // `:23958` — RotatedByRandom: NextDouble*max - NextDouble*max.
+    // `:24148` — RotatedByRandom: NextDouble*max - NextDouble*max.
     let max = 1.5707963705062866f64;
     let ang = rng.next_double() * max - rng.next_double() * max;
     let vector3 = rotated_by(rotated_by(Vec2::X, ang), to_rotation(vel) as f64);
     let center = pos + Vec2::new(w as f32 / 2.0, h as f32 / 2.0);
     let idx = dust.new_dust(&mut DustDraw(rng), ctx, world, pos, w, h, 58, vel.x * 0.5, vel.y * 0.5, 150, Color::default(), 1.2);
     let d = dust.slot_mut(idx);
-    d.velocity = vector3 * 0.66; // `:23960`
-    d.position = center + vector3 * 12.0; // `:23961`
+    d.velocity = vector3 * 0.66; // `:24150`
+    d.position = center + vector3 * 12.0; // `:24151`
 }
 
 /// Kind 504 — the Jester's arrow spark window (`AI()` aiStyle 2,
-/// `Projectile.cs:23520-23550`; the 954/979 riders share the arm — 979 spawns
+/// `Projectile.cs:23707-23740`; the 954/979 riders share the arm — 979 spawns
 /// type 135 instead of 6). `ai0` is the POST-increment counter (the caller
-/// runs `:23523`'s `ai[0]++` first). The `num19` probability ladder
-/// (`:23526-23540`) and the `Next(100) < num19` gate draw every tick past
-/// `ai0 > 3`; the `:23534` Kill is the caller's state (already in
+/// runs `:23710`'s `ai[0]++` first). The `num19` probability ladder
+/// (`:23713-23728`) and the `Next(100) < num19` gate draw every tick past
+/// `ai0 > 3`; the `:23721` Kill is the caller's state (already in
 /// `ai_style2`) — the C# still spawns on the kill tick, kept. The dust's
 /// position halves toward the centre, ×2 velocity, ×1.6 scale, +vel.
 pub fn trail_504(
@@ -842,33 +843,33 @@ pub fn trail_504(
     world: &World,
 ) {
     if ai0 <= 3.0 {
-        return; // `:23524` — no draw inside the window.
+        return; // `:23711` — no draw inside the window.
     }
-    let mut num19 = 100; // `:23526`
+    let mut num19 = 100; // `:23713`
     if ai0 > 20.0 {
         let num21 = ai0 - 20.0;
-        num19 = (100.0f32 * (1.0 - num21 / 40.0)) as i32; // `:23531`
+        num19 = (100.0f32 * (1.0 - num21 / 40.0)) as i32; // `:23718`
     }
     if ai0 <= 10.0 {
-        num19 = ai0 as i32 * 10; // `:23539`
+        num19 = ai0 as i32 * 10; // `:23726`
     }
     if rng.next_range(0, 100) < num19 {
-        // `:23541-23549`
+        // `:23728-23739`
         let center = pos + Vec2::new(w as f32 / 2.0, h as f32 / 2.0);
-        let dust_type = if kind != 979 { 6 } else { 135 }; // `:23543`
+        let dust_type = if kind != 979 { 6 } else { 135 }; // `:23730`
         let idx = dust.new_dust(&mut DustDraw(rng), ctx, world, pos, w, h, dust_type, 0.0, 0.0, 150, Color::default(), 1.0);
         let d = dust.slot_mut(idx);
-        d.position = (d.position + center) / 2.0; // `:23544`
-        d.no_gravity = true; // `:23545`
-        d.velocity *= 2.0; // `:23546`
-        d.scale *= 1.6; // `:23547`
-        d.velocity += vel; // `:23548`
+        d.position = (d.position + center) / 2.0; // `:23731`
+        d.no_gravity = true; // `:23732`
+        d.velocity *= 2.0; // `:23734`
+        d.scale *= 1.6; // `:23736`
+        d.velocity += vel; // `:23738`
     }
 }
 
 /// Kind 509 — the drill's chip dust (`AI()` aiStyle 20,
-/// `Projectile.cs:25575-25583`), at the END of the arm (after the hand pin
-/// and the rotation writes). The `:25575` velocity-X jitter
+/// `Projectile.cs:25837-25846`), at the END of the arm (after the hand pin
+/// and the rotation writes). The `:25837` velocity-X jitter
 /// (`*= 1 + Next(-3,4)*0.01`) is BEHAVIOUR-FEEDING and always drawn — the
 /// port's `ai_drill` skipped it with the dust layer; the wiring wave replaces
 /// that skip with this fn's head (the draw order is the arm's tail). Then the
@@ -884,10 +885,10 @@ pub fn trail_509(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    // `:25575` — the always-drawn jitter (behaviour-feeding, kept).
+    // `:25837` — the always-drawn jitter (behaviour-feeding, kept).
     vel.x *= 1.0 + rng.next_range(-3, 4) as f32 * 0.01;
     if rng.next_range(0, 6) == 0 {
-        // `:25576-25583`
+        // `:25838-25846`
         let lead = rng.next_range(6, 10) as f32; // argument draw
         let idx = dust.new_dust(
             &mut DustDraw(rng),
@@ -904,10 +905,10 @@ pub fn trail_509(
             1.4,
         );
         let d = dust.slot_mut(idx);
-        d.position.x -= 4.0; // `:25579`
-        d.no_gravity = true; // `:25580`
-        d.velocity *= 0.2; // `:25581`
-        d.velocity.y = -(rng.next_range(7, 13) as f32) * 0.15; // `:25582`
+        d.position.x -= 4.0; // `:25841`
+        d.no_gravity = true; // `:25842`
+        d.velocity *= 0.2; // `:25844`
+        d.velocity.y = -(rng.next_range(7, 13) as f32) * 0.15; // `:25845`
     }
 }
 

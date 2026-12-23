@@ -484,25 +484,39 @@ mod w4_d16_kite_use_tests {
             assert!(!d.consumable && !d.auto_reuse);
             assert_eq!((d.width, d.height), (20, 28));
         }
-        // The three sets are the SAME 24 ids (census: IsAKite `:411`,
-        // PlaceTileOnAltUse `:412`, HasAProjectileThatHasAUsabilityCheck).
+        // The three sets are the SAME 24 ids (census: IsAKite `:155`,
+        // PlaceTileOnAltUse `:157`, HasAProjectileThatHasAUsabilityCheck `:175`).
         assert!(is_kite(4367) && is_kite(4684) && !is_kite(4682));
     }
 
     /// The holdStyle hack (`Player.cs:53521-53538`): holdStyle 1 only
-    /// while a same-shoot projectile lives AND the use timers are zero.
+    /// while a same-shoot projectile lives AND the use timers are zero;
+    /// keys on the item TYPE only (no stack, `:53521`); the `:53535`
+    /// `ChangeDir` turns toward the live kite.
     #[test]
     fn w4_d16_kite_the_hold_style_hack() {
         let mut app = kite_app(4367); // shoot 766
         let held = app.inventory[app.selected];
-        assert!(!kite_hold_out(&app, held), "no kite out");
+        assert!(!kite_hold_out(&mut app, held), "no kite out");
         app.projectiles.spawn_with_data_ai_owned(766, 0, 500.0, 4000.0, 0.0, 0.0, -1, 0.0, 0.0, 0.0);
-        assert!(kite_hold_out(&app, held), "the live kite holds");
+        assert!(kite_hold_out(&mut app, held), "the live kite holds");
         app.swing = 0.2;
-        assert!(!kite_hold_out(&app, held), "the animation gate");
+        assert!(!kite_hold_out(&mut app, held), "the animation gate");
         app.swing = 0.0;
         app.item_time = 0.1;
-        assert!(!kite_hold_out(&app, held), "the itemTime gate");
+        assert!(!kite_hold_out(&mut app, held), "the itemTime gate");
+        app.item_time = 0.0;
+        // c24990/c24991 — the `:53535` ChangeDir toward the live kite (no
+        // vertical-dominance gate): a kite to the left flips facing to -1.
+        app.player.as_mut().unwrap().facing = 1;
+        let left_x = app.player.as_ref().unwrap().center().0 - 40.0;
+        app.projectiles.spawn_with_data_ai_owned(766, 0, left_x, 4000.0, 0.0, 0.0, -1, 0.0, 0.0, 0.0);
+        assert!(kite_hold_out(&mut app, held));
+        assert_eq!(app.player.as_ref().unwrap().facing, -1, "the hack turns toward the kite");
+        // c24992 — a 0-stack kite slot is still a kite (type-only check).
+        app.inventory[app.selected].count = 0;
+        let empty_kite = app.inventory[app.selected];
+        assert!(kite_hold_out(&mut app, empty_kite), "the type keys the gate, not the stack");
     }
 
     /// The use refusals: the pulley (`Player.cs:52719-52722`) and any
@@ -520,6 +534,10 @@ mod w4_d16_kite_use_tests {
         assert!(!kite_use_refused(&app, held));
         app.projectiles.spawn_with_data_ai_owned(767, 0, 500.0, 4000.0, 0.0, 0.0, -1, 0.0, 0.0, 0.0);
         assert!(kite_use_refused(&app, held), "ANY own kite refuses (not just the held shoot)");
+        // c24992 — a 0-stack kite slot still keys on the item type.
+        let mut empty_kite = held;
+        empty_kite.count = 0;
+        assert!(kite_use_refused(&app, empty_kite), "the type keys the gate, not the stack");
     }
 
     /// The LMB launch: one press spawns ONE kite at the mounted centre,
@@ -572,14 +590,34 @@ mod w4_d16_kite_use_tests {
         let mut app = kite_app(4367);
         let held = app.inventory[app.selected];
         app.projectiles.spawn_with_data_ai_owned(766, 0, 500.0, 4000.0, 0.0, 0.0, -1, 0.0, 0.0, 0.0);
-        assert!(kite_hold_out(&app, held));
+        assert!(kite_hold_out(&mut app, held));
         app.place_down = true;
+        app.mine_released = true;
         assert!(kite_channel_arm(&mut app, held, true), "the arm fires");
         let p = app.player.as_ref().unwrap();
         assert!(p.channel);
         assert_eq!(p.channel_item, 4367);
         assert_eq!(p.channel_proj_expected, 0, "the parameterless overload — no cancel key");
         assert_eq!(p.channel_index_expected, 0);
+        // c24997/c24998/c24999 — the alt-use flag preconditions
+        // (`Player.cs:31822`, `:43143`): LMB held, pending inventory
+        // actions, the fake-cursor claim and a buffered switch refuse.
+        app.player.as_mut().unwrap().channel = false;
+        app.mine_down = true;
+        assert!(!kite_channel_arm(&mut app, held, true), "LMB held");
+        app.mine_down = false;
+        app.mine_released = false;
+        assert!(!kite_channel_arm(&mut app, held, true), "no releaseUseItem");
+        app.mine_released = true;
+        app.mouse_item = ItemSlot { kind: 1, name: "", count: 1, prefix: 0 };
+        assert!(!kite_channel_arm(&mut app, held, true), "pending inventory actions");
+        app.mouse_item = crate::item::EMPTY_SLOT;
+        app.fake_cursor.add(99, 1, 0);
+        assert!(!kite_channel_arm(&mut app, held, true), "the fake cursor pending");
+        app.fake_cursor.reset();
+        app.selection.buffered = 1;
+        assert!(!kite_channel_arm(&mut app, held, true), "the buffered change");
+        app.selection.buffered = -1;
         // The LMB release does NOT drop the kite channel (flag5 reads
         // controlUseTile); the RMB release does.
         app.mine_down = false;
@@ -590,6 +628,16 @@ mod w4_d16_kite_use_tests {
         app.place_down = true;
         app.selection.buffered = 1;
         assert!(kite_channel_release(&app, held), "the buffered switch");
+        app.selection.buffered = -1;
+        // c24995/c24996 — pending inventory actions drop it too
+        // (`:43206-43209`).
+        assert!(!kite_channel_release(&app, held));
+        app.mouse_item = ItemSlot { kind: 1, name: "", count: 1, prefix: 0 };
+        assert!(kite_channel_release(&app, held), "pending inventory actions");
+        app.mouse_item = crate::item::EMPTY_SLOT;
+        app.fake_cursor.add(99, 1, 0);
+        assert!(kite_channel_release(&app, held), "the fake cursor pending");
+        app.fake_cursor.reset();
     }
 
     /// The dispatch wiring: one editing tick with the LMB press edge

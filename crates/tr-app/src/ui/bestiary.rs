@@ -1461,6 +1461,8 @@ pub fn draw_screen_pulsed(
     // `UIBestiaryTest.Draw` (`:519+`) only draws the state; `IngameFancyUI.
     // Draw` hides the HUD and leaves the world at full brightness — there is
     // NO backdrop (K6-17).
+    // c21956/c21957 — the icon halo rides `Main.GlobalTimeWrappedHourly`.
+    ICON_GLOBAL_TIME.with(|c| c.set(pulse.global_time));
     draw_panel_chrome(r, lookups, screen);
 
     // The grid and the info page draw SIDE BY SIDE (`BuildPage:132-146`):
@@ -1699,6 +1701,18 @@ fn draw_card(
     hover: bool,
 ) {
     let inner = inner_box(cell);
+    // c21945 — `UIBestiaryEntryIcon.Update` passes `iconbox =
+    // dimensions.ToRectangle()` (`UnlockableNPCEntryIcon.cs:37`,
+    // `CalculatedStyle.cs:15-18`): the XNA `(int)` construction truncates
+    // X/Y/W/H, and `GetClippingRectangle` (`UIElement.cs:256-262`) truncates
+    // the `OverflowHidden` scissor too. The locked icon keeps the float
+    // `dimensions.Center()` below.
+    let iconbox = [
+        inner[0].trunc(),
+        inner[1].trunc(),
+        inner[2].trunc(),
+        inner[3].trunc(),
+    ];
     let state = crate::bestiary::unlock_state_gate(entry, tracker);
     // The inner container is `OverflowHidden = true`
     // (`UIBestiaryEntryButton.cs:30-38`): the back, the portrait and the
@@ -1706,12 +1720,12 @@ fn draw_card(
     // front / selection are appended to the *outer* element (`:84-91`) and
     // draw unclipped. `push_clip` is `UIElement.Draw`'s scissor enter
     // (`UIElement.cs:222-237`).
-    r.push_clip(inner);
+    r.push_clip(iconbox);
     if let Some(sheet) = lookups.ui_bestiary_slot_back {
         push_whole(r, lookups, &sheet, inner, [1.0; 4]);
     }
     if state.known() {
-        draw_portrait(r, lookups, entry, inner, false);
+        draw_portrait(r, lookups, entry, iconbox, false);
     } else if let Some(locked) = lookups.ui_bestiary_locked {
         // `UIBestiaryEntryIcon.DrawSelf`'s locked branch (`:62-66`): the
         // texture at white * 0.15, drawn at `dimensions.Center()` with
@@ -1948,6 +1962,25 @@ fn portrait_layout(
     // plus a clock, and 636's `localAI[0]` counter is `++` per Update, so
     // both need the per-card clock as well.
     let mut frame = frame_override.filter(|f| *f >= 0).unwrap_or(0) as usize;
+    // c21951/c21952 — the `FindFrame` icon-dummy rest rows: `SimulateFirstHover`
+    // (`UnlockableNPCEntryIcon.cs:180-190`) runs `SetFrameSize` + `FindFrame`
+    // once with `velocity.X = direction * Velocity`, so the Mimic 85 rests on
+    // row 6 (`NPC.cs:74455-74458`, `IsABestiaryIconDummy && type == 85`), the
+    // Wolf 155 on row 3 (`NPC.cs:75259-75321`, `num288 = 3`), the Scutlix
+    // Rider 390 on row 2 (`NPC.cs:72718-72725`, `ai[2] == 0`), the Solar
+    // Drakomire Rider 416 on row 2 (`NPC.cs:71088-71101`, dummy) and the
+    // Lunatic Cultist 439 on row 4 (`NPC.cs:72963-72978`, dummy). An explicit
+    // `Frame` override wins over these (`:105-109`).
+    if frame_override.filter(|f| *f >= 0).is_none() {
+        frame = match net_id {
+            85 => 6,
+            155 => 3,
+            390 => 2,
+            416 => 2,
+            439 => 4,
+            _ => frame,
+        };
+    }
     if is_portrait && frame == 0 && matches!(net_id, 299 | 538 | 539 | 639 | 640 | 641 | 642 | 643 | 644 | 645) {
         frame = 1;
     }
@@ -1956,17 +1989,17 @@ fn portrait_layout(
     if net_id == 694 && frame == 0 {
         frame = 17;
     }
-    // K6-23 — `DrawNPCDirect`'s wet-dependent anchor arm (`Main.cs:23060-23074`).
+    // K6-23 — `DrawNPCDirect`'s wet-dependent anchor arm (`Main.cs:23512-23514`).
     let wet_y = bestiary_wet_y_shift(net_id, is_wet);
     ([x.floor(), y.floor() + wet_y], scale, frame)
 }
 
 /// K6-23 — the only `Main.DrawNPCDirect` arm that reads `npc.wet` AND can
 /// fire for a bestiary icon: the Orca (692) `num46 = wet ? 6 : 10`
-/// (`Main.cs:23071-23074`), i.e. the icon rises 4 px when wet. The bestiary
+/// (`Main.cs:23512-23514`), i.e. the icon rises 4 px when wet. The bestiary
 /// cache's `wet` is `NPCBestiaryDrawOffset.IsWet` (`NPCID.cs:31`;
 /// `UnlockableNPCEntryIcon.cs:65`, `:97`). The Seahorse pair (626/627,
-/// `Main.cs:23060-23070`) checks `wet` too, but neither row sets `IsWet`,
+/// `Main.cs:23500-23511`) checks `wet` too, but neither row sets `IsWet`,
 /// so their arm can never fire here. The other twelve `IsWet` rows
 /// (55/57/58/65/102/157/241/465/592/607/615/688) have no wet draw arm.
 fn bestiary_wet_y_shift(net_id: i32, is_wet: bool) -> f32 {
@@ -2000,6 +2033,15 @@ fn portrait_anchor_nudge(kind: NpcKind, icon_scale: Option<f32>) -> f32 {
 /// is White — `GetBestiaryEntryColor()` returns White unconditionally and
 /// `GetAlpha` forces White for `IsABestiaryIconDummy` (`NPC.cs:94684-94694`,
 /// `a11-best-03-7`), so the slime variants' `NPC.color` never reaches the icon.
+///
+/// c21946/c21947 — `Main.GlobalTimeWrappedHourly` for the icon's time-driven
+/// arms (`Main.cs:24423-24453`): `draw_screen_pulsed` parks the frame's
+/// `UiPulse::global_time` here because `draw_portrait` is reached through the
+/// fixed-arity `draw_card`/`draw_info_row` seams.
+thread_local! {
+    static ICON_GLOBAL_TIME: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+}
+
 fn draw_portrait(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
@@ -2007,6 +2049,15 @@ fn draw_portrait(
     iconbox: [f32; 4],
     is_portrait: bool,
 ) {
+    // c21945 — `UnlockableNPCEntryIcon.Update` hands the layout the integer
+    // `dimensions.ToRectangle()` (`:37`, `CalculatedStyle.cs:15-18`); the
+    // info-page card's X can be fractional, so truncate here for both callers.
+    let iconbox = [
+        iconbox[0].trunc(),
+        iconbox[1].trunc(),
+        iconbox[2].trunc(),
+        iconbox[3].trunc(),
+    ];
     let mods = super::bestiary_draw_offsets::get(entry.net_id);
     // `sheet_i` is the derived slot `portrait_data` reports; the sheet
     // itself comes back through `entry_sheet` (the same derivation, the
@@ -2068,16 +2119,17 @@ fn draw_portrait(
         r.push_ui_sprite(dst, [size[0] * scale, size[1] * scale], uv, tint);
         return;
     }
-    // c2396 — `Main.cs:24374-24454`: the Dark Mage pair (564/565) has its own
-    // `DrawNPCDirect` arm: `value.Frame(5, 9, frame.Y / 9, frame.Y % 9)` (the
-    // 120x108 cell of the 600x972 sheet — `FindFrame`'s 80x80 `frame` rect is
-    // not what the arm samples), anchored on `NPC.Bottom` with
-    // `origin = (52 | width - 52, height - 10)` and `spriteEffects ^
-    // FlipHorizontally` (the icon's default `spriteDirection == -1` flips).
-    // The `localAI[3] < 60` first glow pass (`:24397-24419`) is alpha 0 for the
-    // ctor-zeroed cache (`num115 == 1`), invisible; the unconditional 4-copy
-    // halo (`:24420-24433`) rides `GlobalTimeWrappedHourly`, which this pure
-    // portrait draw does not own (documented deviation, follow-up).
+    // c2396/c21956/c21957 — `Main.cs:24374-24454`: the Dark Mage pair
+    // (564/565) has its own `DrawNPCDirect` arm: `value.Frame(5, 9, frame.Y /
+    // 9, frame.Y % 9)` (the 120x108 cell of the 600x972 sheet — `FindFrame`'s
+    // 80x80 `frame` rect is not what the arm samples), anchored on
+    // `NPC.Bottom` with `origin = (52 | width - 52, height - 10)` and
+    // `spriteEffects ^ FlipHorizontally` (the icon's default
+    // `spriteDirection == -1` flips). The `localAI[3] < 60` first glow pass
+    // (`:24397-24419`) is alpha 0 for the ctor-zeroed cache (`num115 == 1`),
+    // invisible. The 4-copy halo (`:24420-24433`) and the `Opacity > 0`
+    // `GlowMask[225]` pass (`:24435-24454`) ride `GlobalTimeWrappedHourly`
+    // (`ICON_GLOBAL_TIME`); `GetAlpha` is White for the dummy (`NPC.cs:94691`).
     if matches!(entry.net_id, 564 | 565) {
         let sprite_direction = mods
             .and_then(|m| m.sprite_direction.or(m.direction))
@@ -2090,7 +2142,53 @@ fn draw_portrait(
             bottom[0] - origin[0] * scale,
             bottom[1] - origin[1] * scale,
         ];
-        r.push_ui_sprite(dst, [size[0] * scale, size[1] * scale], uv, tint);
+        let time = ICON_GLOBAL_TIME.with(|c| c.get());
+        let num115 = 0.625
+            + (time * std::f32::consts::TAU * 0.75 + std::f32::consts::PI).sin() * 0.125;
+        let size_px = [size[0] * scale, size[1] * scale];
+        // `:24424-24433`: four halo copies at radius `4 * num115`, alpha
+        // `1 - num115` (visible even for the white dummy).
+        let halo_a = 1.0 - num115;
+        let halo_tint = [
+            tint[0] * halo_a,
+            tint[1] * halo_a,
+            tint[2] * halo_a,
+            tint[3] * halo_a,
+        ];
+        for i in 0..4 {
+            let ang = i as f32 / 4.0 * std::f32::consts::TAU;
+            let (s, c) = ang.sin_cos();
+            r.push_ui_sprite(
+                [dst[0] + c * 4.0 * num115, dst[1] + s * 4.0 * num115],
+                size_px,
+                uv,
+                halo_tint,
+            );
+        }
+        r.push_ui_sprite(dst, size_px, uv, tint);
+        // `:24435-24454`: `Opacity > 0` (the dummy's default `1 - alpha/255`)
+        // draws `GlowMask[225]` at half alpha plus its four glow copies.
+        if let Some(glow_sheet) = lookups.glow_sheets.get("Glow_225").copied() {
+            let (guv, gsize, _) =
+                dark_mage_portrait_cell(&glow_sheet, lookups.atlas_size, frame, sprite_direction);
+            let guv = crate::render::entities::flip_uv(guv, sprite_direction != 1);
+            let glow_tint = [1.0, 1.0, 1.0, 127.0 / 255.0];
+            let gsize_px = [gsize[0] * scale, gsize[1] * scale];
+            r.push_ui_sprite(dst, gsize_px, guv, glow_tint);
+            let num115g = 0.5 + (time * std::f32::consts::TAU * 0.75).sin() * 0.5;
+            let ga = (127.0 / 255.0) * 0.35 * (1.0 - num115g);
+            let glow_halo = [0.35, 0.35, 0.35, ga];
+            for i in 0..4 {
+                let ang = i as f32 / 4.0 * std::f32::consts::TAU;
+                let (s, c) = ang.sin_cos();
+                r.push_ui_sprite(
+                    [dst[0] + c * 4.0 * num115g, dst[1] + s * 4.0 * num115g],
+                    gsize_px,
+                    guv,
+                    glow_halo,
+                );
+            }
+        }
         return;
     }
     // `NPC.SetFrameSize` (`NPC.cs:67530`, run at the top of `DrawNPCDirect`,
@@ -2116,6 +2214,16 @@ fn draw_portrait(
         _ => (fw, fh),
     };
     let (dw, dh) = (w * scale, h * scale);
+    // c21958 — `Main.cs:25179`: the Y anchor uses the FLOAT
+    // `texH * scale / npcFrameCount` (the integer `frame_h` above stays the
+    // UV/frame height only), so a sheet whose height is not a multiple of the
+    // row count (e.g. 170 / 3 = 56.667 vs 56) anchors on the exact height.
+    let row_scale = match (entry.kind, entry.variant) {
+        (NpcKind::Slime, Some(v)) => v.stats().scale,
+        _ => 1.0,
+    };
+    let dh_float =
+        (sheet.height as f32 / portrait_rows(entry.net_id) as f32) * row_scale * scale;
     // `DrawNPCDirect`'s generic arm (`Main.cs:25511-25512`): the X centres the
     // scaled frame on the hitbox; the Y is the hitbox bottom minus the scaled
     // frame plus the source's `4f` lift (`UpdatePosition` already put `y` at
@@ -2182,7 +2290,7 @@ fn draw_portrait(
         // the integer half; the Y keeps the hitbox-bottom anchor.
         (
             x + (hit_w as i32 / 2) as f32 - dw * 0.5,
-            y + hit_h - dh + 4.0 + nudge,
+            y + hit_h - dh_float + 4.0 + nudge,
         )
     };
     // `DrawNPCDirect`'s `case 694` (`Main.cs:23100-23114`): `num46 -= 2` and
@@ -3724,8 +3832,8 @@ fn portrait_data(
         }
         // W4-d41 — the solar fragments have no bestiary entries (the
         // catalog never shows them); the arms exist for the match's
-        // exhaustiveness — the SetDefaults box. SolarFlare's own arm is
-        // above (`:2853`), so only SolarGoop remains here.
+        // exhaustiveness — the SetDefaults box. SolarFlare has its own arm
+        // (`NpcKind::SolarFlare`) above, so only SolarGoop remains here.
         (NpcKind::SolarGoop, _) => {
             (sheet_i, 26.0, 26.0, 26.0, white)
         }
@@ -3768,11 +3876,12 @@ fn portrait_data(
                 .unwrap_or(20.0);
             (sheet_i, h, 50.0, h, white)
         }
+        // c21989 — the wall form's `NPC.SetFrameSize` (`NPC.cs:67530`):
+        // NPC_531 is 58x320 over `Main.npcFrameCount[531] = 4`
+        // (`Main.cs:2047-2119`) -> 58x80, not the 50-px walker width.
         (NpcKind::DesertScorpionWall, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 4.0)
-                .unwrap_or(20.0);
-            (sheet_i, h, 50.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (58.0, 80.0));
+            (sheet_i, h, w, h, white)
         }
         // W4-d41 — the basilisk's portrait: the 8-row strip.
         (NpcKind::DesertBeast, _) => {
@@ -3854,7 +3963,7 @@ fn portrait_data(
         // fallbacks rest the SetDefaults boxes the wiring batches pinned
         // (`npc/data.rs::size`, the C# rows cited there). The 286 row is
         // INTEGER division (170/3 = 56, the 2 px tail dropped —
-        // `NPC.SetFrameSize`, `NPC.cs:66661-66669`), the 328 row the whole
+        // `NPC.SetFrameSize`, `NPC.cs:67525-67533`), the 328 row the whole
         // single-frame sheet (`npcFrameCount[328] = 1`).
         // b7 — rows 2 (333-336), 7 (337).
         (NpcKind::SlimeRibbonWhite
@@ -4137,10 +4246,13 @@ fn portrait_data(
             let (w, h) = npc_frame_size(lookups, entry, (46.0, 62.0));
             (sheet_i, h, w, h, white)
         }
-        // W4-d42 - the roster's portraits rest the kinds' SetDefaults
-        // boxes on their own sheets (the WyvernHead literal-size
-        // precedent - the sheets are deferred, the index folds to 0).
-        (NpcKind::DD2LightningBug, _) => (sheet_i, 24.0, 30.0, 24.0, white),
+        // c21992 — the packed sheets draw `NPC.SetFrameSize` (`NPC.cs:67530`):
+        // DD2LightningBug 578 48x160 / 4 -> 48x40 (SetDefaults box 30x24
+        // stays the deferred-sheet fallback).
+        (NpcKind::DD2LightningBug, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (30.0, 24.0));
+            (sheet_i, h, w, h, white)
+        }
         // The Walking Antlion's sheet is loaded (NPC_580): the frame is the
         // sheet's own 66x32 row (`Main.npcFrameCount[580] = 6`,
         // `Main.cs:67082`), not the 26x26 `SetDefaults` box.
@@ -4154,15 +4266,22 @@ fn portrait_data(
             let (w, h) = npc_frame_size(lookups, entry, (34.0, 24.0));
             (sheet_i, h, w, h, white)
         }
-        // W4-d42 - the roster's portraits rest the kinds' SetDefaults
-        // boxes on their own sheets (the WyvernHead literal-size
-        // precedent - the sheets are deferred, the index folds to 0).
-        (NpcKind::ZombieMerman, _) => (sheet_i, 40.0, 18.0, 40.0, white),
-        // W4-d42 - the roster's portraits rest the kinds' SetDefaults
-        // boxes on their own sheets (the WyvernHead literal-size
-        // precedent - the sheets are deferred, the index folds to 0).
-        (NpcKind::TorchZombie, _) => (sheet_i, 40.0, 18.0, 40.0, white),
-        (NpcKind::GoldGoldfishWalker, _) => (sheet_i, 20.0, 18.0, 20.0, white),
+        // c21992 — the packed sheets draw `NPC.SetFrameSize` (`NPC.cs:67530`):
+        // ZombieMerman 586 60x840 / 14 -> 60x60 (box 18x40 fallback),
+        // TorchZombie 590 38x144 / 3 -> 38x48 (box 18x40 fallback),
+        // GoldGoldfishWalker 593 25x180 / 6 -> 25x30 (box 18x20 fallback).
+        (NpcKind::ZombieMerman, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (18.0, 40.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::TorchZombie, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (18.0, 40.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::GoldGoldfishWalker, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (18.0, 20.0));
+            (sheet_i, h, w, h, white)
+        }
         // The Seagull's sheet is NPC_602, a 15-row 44x540 strip: the drawn
         // frame is the sheet's own 44x36 (`NPC.SetFrameSize`,
         // `Main.cs:67082`), not the 22x26 `SetDefaults` box.
@@ -4175,20 +4294,47 @@ fn portrait_data(
             let (w, h) = npc_frame_size(lookups, entry, (22.0, 26.0));
             (sheet_i, h, w, h, white)
         }
-        // W4-d42 - the roster's portraits rest the kinds' SetDefaults
-        // boxes on their own sheets (the WyvernHead literal-size
-        // precedent - the sheets are deferred, the index folds to 0).
-        (NpcKind::Rat, _) => (sheet_i, 12.0, 14.0, 12.0, white),
-        (NpcKind::Owl, _) => (sheet_i, 34.0, 18.0, 34.0, white),
-        (NpcKind::WaterStrider, _) => (sheet_i, 10.0, 10.0, 10.0, white),
-        (NpcKind::GoldWaterStrider, _) => (sheet_i, 10.0, 10.0, 10.0, white),
-        (NpcKind::ExplosiveBunny, _) => (sheet_i, 20.0, 18.0, 20.0, white),
-        // W4-d42 - the roster's portraits rest the kinds' SetDefaults
-        // boxes on their own sheets (the WyvernHead literal-size
-        // precedent - the sheets are deferred, the index folds to 0).
-        (NpcKind::Turtle, _) => (sheet_i, 20.0, 22.0, 20.0, white),
-        (NpcKind::TurtleJungle, _) => (sheet_i, 20.0, 22.0, 20.0, white),
-        (NpcKind::BloodNautilus, _) => (sheet_i, 100.0, 100.0, 100.0, white),
+        // c21992 — the packed sheets draw `NPC.SetFrameSize` (`NPC.cs:67530`):
+        // Rat 610 20x96 / 6 -> 20x16, Owl 611 40x520 / 13 -> 40x40,
+        // WaterStrider/GoldWaterStrider 612/613 28x70 / 5 -> 28x14,
+        // ExplosiveBunny 614 48x280 / 7 -> 48x40; the SetDefaults boxes
+        // stay the deferred-sheet fallback.
+        (NpcKind::Rat, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (14.0, 12.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::Owl, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (18.0, 34.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::WaterStrider, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (10.0, 10.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::GoldWaterStrider, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (10.0, 10.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::ExplosiveBunny, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (18.0, 20.0));
+            (sheet_i, h, w, h, white)
+        }
+        // c21992 — the packed sheets draw `NPC.SetFrameSize` (`NPC.cs:67530`):
+        // Turtle/TurtleJungle 616/617 50x364 / 14 -> 50x26 (box 22x20
+        // fallback), BloodNautilus 618 150x528 / 4 -> 150x132 (box 100x100
+        // fallback).
+        (NpcKind::Turtle, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (22.0, 20.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::TurtleJungle, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (22.0, 20.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::BloodNautilus, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (100.0, 100.0));
+            (sheet_i, h, w, h, white)
+        }
         // F2 — the Blood Squid's sheet is NPC_619, a 6-row 48x444 strip:
         // `SetFrameSize` makes the frame 48x74 (`Main.npcFrameCount[619] = 6`,
         // `Main.cs:67145`), not the literal 44x44 box.
@@ -4196,13 +4342,12 @@ fn portrait_data(
             let (w, h) = npc_frame_size(lookups, entry, (44.0, 44.0));
             (sheet_i, h, w, h, white)
         }
-        // The Shimmerfly (W4-c9's arm, adopted by W4-g62): the portrait
-        // rests the kind's `SetDefaults` box (`NPC.cs:17581-17582`), the
-        // wave-A shape.
-        // W4-d42 - the roster's portraits rest the kinds' SetDefaults
-        // boxes on their own sheets (the WyvernHead literal-size
-        // precedent - the sheets are deferred, the index folds to 0).
-        (NpcKind::GoblinShark, _) => (sheet_i, 58.0, 34.0, 58.0, white),
+        // c21992 — GoblinShark 620 102x1764 / 21 -> 102x84
+        // (`NPC.SetFrameSize`, `NPC.cs:67530`; box 34x58 fallback).
+        (NpcKind::GoblinShark, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (34.0, 58.0));
+            (sheet_i, h, w, h, white)
+        }
         // c2404 — the packed blood-moon/desert sheets' `NPC.SetFrameSize`
         // (`NPC.cs:67530`) frames, not the SetDefaults hitboxes: BloodEelHead
         // 621 38x74 / 1 -> 38x74, Gnome 624 32x462 / 11 -> 32x42, SeaTurtle
@@ -4217,9 +4362,8 @@ fn portrait_data(
             let (w, h) = npc_frame_size(lookups, entry, (32.0, 42.0));
             (sheet_i, h, w, h, white)
         }
-        // W4-d42 - the roster's portraits rest the kinds' SetDefaults
-        // boxes on their own sheets (the WyvernHead literal-size
-        // precedent - the sheets are deferred, the index folds to 0).
+        // SeaTurtle 625 56x360 / 12 -> 56x30 (`NPC.SetFrameSize`,
+        // `NPC.cs:67530`; box 56x30 fallback).
         (NpcKind::SeaTurtle, _) => {
             let (w, h) = npc_frame_size(lookups, entry, (56.0, 30.0));
             (sheet_i, h, w, h, white)
@@ -4415,6 +4559,9 @@ pub struct StatsScaling<'a> {
     pub downed_plant_boss: bool,
     pub get_good_world: bool,
     pub live_npcs: &'a [i32],
+    /// The live world snapshot the drop-row `ShouldShowItem` (`CanShowItemDropInUI`)
+    /// gate and the `BestiaryNotes` master check read.
+    pub drop_world: crate::bestiary_filter::DropUiWorld,
 }
 
 impl<'a> Default for StatsScaling<'a> {
@@ -4425,6 +4572,7 @@ impl<'a> Default for StatsScaling<'a> {
             downed_plant_boss: false,
             get_good_world: false,
             live_npcs: &[],
+            drop_world: crate::bestiary_filter::DropUiWorld::default(),
         }
     }
 }
@@ -4476,6 +4624,86 @@ fn stats_group_rows<'a>(
     g
 }
 
+/// `IItemDropRuleCondition.GetConditionDescription` (`Conditions.cs` per
+/// condition): the localized description `UIBestiaryInfoItemLine.
+/// SetBestiaryNotesOnItemCache` (`UIBestiaryInfoItemLine.cs:140-159`) joins
+/// into the hover item's `BestiaryNotes`. `master` mirrors `Main.masterMode`
+/// (`IsExpert`'s two-key override, `Conditions.cs:684-690`). `None` is the
+/// C# `null` description (the un-described conditions).
+fn condition_description(c: tr_core::loot::Cond, master: bool) -> Option<String> {
+    use tr_core::loot::Cond;
+    let key = match c {
+        Cond::FrostMoonDropGatingChance | Cond::PumpkinMoonDropGatingChance => {
+            "Bestiary_ItemDropConditions.WaveBasedDrop"
+        }
+        Cond::FromCertainWaveAndAbove(wave) => {
+            return Some(crate::lang::text_args(
+                "Bestiary_ItemDropConditions.PastWaveBasedDrop",
+                &[wave.to_string()],
+            ));
+        }
+        Cond::PirateMap => "Bestiary_ItemDropConditions.PirateMap",
+        Cond::IsChristmas => "Bestiary_ItemDropConditions.IsChristmas",
+        Cond::NotExpert => "Bestiary_ItemDropConditions.NotExpert",
+        Cond::NotMasterMode => "Bestiary_ItemDropConditions.NotMasterMode",
+        Cond::EmpressOfLightIsGenuinelyEnraged => {
+            "Bestiary_ItemDropConditions.EmpressOfLightOnlyTookDamageWhileEnraged"
+        }
+        Cond::RedHatSkeletron => "Bestiary_ItemDropConditions.RedHatSkeletron",
+        Cond::LegacyHack_IsBossAndExpert => "Bestiary_ItemDropConditions.LegacyHack_IsBossAndExpert",
+        Cond::LegacyHack_IsBossAndNotExpert => {
+            "Bestiary_ItemDropConditions.LegacyHack_IsBossAndNotExpert"
+        }
+        Cond::IsExpert => {
+            if master {
+                "Bestiary_ItemDropConditions.IsMasterMode"
+            } else {
+                "Bestiary_ItemDropConditions.IsExpert"
+            }
+        }
+        Cond::IsMasterMode => "Bestiary_ItemDropConditions.IsMasterMode",
+        Cond::IsCrimsonAndNotExpert => "Bestiary_ItemDropConditions.IsCrimsonAndNotExpert",
+        Cond::IsCorruptionAndNotExpert => "Bestiary_ItemDropConditions.IsCorruptionAndNotExpert",
+        Cond::HalloweenWeapons => "Bestiary_ItemDropConditions.HalloweenWeapons",
+        Cond::SoulOfNight => "Bestiary_ItemDropConditions.SoulOfNight",
+        Cond::SoulOfLight => "Bestiary_ItemDropConditions.SoulOfLight",
+        Cond::NotFromStatue => "Bestiary_ItemDropConditions.NotFromStatue",
+        Cond::HalloweenGoodieBagDrop => "Bestiary_ItemDropConditions.HalloweenGoodieBagDrop",
+        Cond::XmasPresentDrop => "Bestiary_ItemDropConditions.XmasPresentDrop",
+        Cond::LivingFlames => "Bestiary_ItemDropConditions.LivingFlames",
+        Cond::NamedNPC => "Bestiary_ItemDropConditions.NamedNPC",
+        Cond::HallowKeyCondition => "Bestiary_ItemDropConditions.HallowKeyCondition",
+        Cond::JungleKeyCondition => "Bestiary_ItemDropConditions.JungleKeyCondition",
+        Cond::CorruptKeyCondition => "Bestiary_ItemDropConditions.CorruptKeyCondition",
+        Cond::CrimsonKeyCondition => "Bestiary_ItemDropConditions.CrimsonKeyCondition",
+        Cond::FrozenKeyCondition => "Bestiary_ItemDropConditions.FrozenKeyCondition",
+        Cond::DesertKeyCondition => "Bestiary_ItemDropConditions.DesertKeyCondition",
+        Cond::BeatAnyMechBoss => "Bestiary_ItemDropConditions.BeatAnyMechBoss",
+        Cond::YoyoCascade => "Bestiary_ItemDropConditions.YoyoCascade",
+        Cond::YoyosAmarok => "Bestiary_ItemDropConditions.YoyosAmarok",
+        Cond::YoyosYelets => "Bestiary_ItemDropConditions.YoyosYelets",
+        Cond::YoyosHelFire => "Bestiary_ItemDropConditions.YoyosHelFire",
+        Cond::WindyEnoughForKiteDrops => "Bestiary_ItemDropConditions.IsItAHappyWindyDay",
+        // The rest return null in the C# (`Conditions.cs`).
+        _ => return None,
+    };
+    Some(crate::lang::text(key))
+}
+
+/// `ItemDropBestiaryInfoElement.ShouldShowItem` (`ItemDropBestiaryInfoElement.
+/// cs:31-46`): a drop row survives only when every condition's
+/// `CanShowItemDropInUI()` is true for the live world.
+fn drop_row_visible(
+    row: &tr_core::loot::DropRateInfo,
+    world: &crate::bestiary_filter::DropUiWorld,
+) -> bool {
+    let expert = world.difficulty >= crate::npc_scaling::EXPERT;
+    let master = world.difficulty >= crate::npc_scaling::MASTER;
+    row.conditions.iter().all(|c| {
+        c.can_show_item_drop_in_ui(&world.flags, expert, master, world.extra_gel, world.difficulty)
+    })
+}
+
 /// `AddInfoToList`'s row build (`UIBestiaryEntryInfoPage.cs:128-163`):
 /// the category order Nameplate → Portrait → FlavorText → Stats →
 /// ItemsFromDrops, a separator after every non-empty group except the
@@ -4513,18 +4741,29 @@ fn build_info_rows<'a>(
     // 5. ItemsFromDrops — tier 2+ (`ItemDropBestiaryInfoElement.cs:20-23`).
     if state >= UnlockState::CanShowStats {
         let rows = crate::loot_db::drop_rows(entry.net_id);
+        let master = env.drop_world.difficulty >= crate::npc_scaling::MASTER;
         let mut g = Vec::new();
         for row in &rows {
+            // `ShouldShowItem` (`ItemDropBestiaryInfoElement.cs:31-46`): the
+            // rows whose conditions' `CanShowItemDropInUI()` fails are not
+            // built into a `UIBestiaryInfoItemLine` at all.
+            if !drop_row_visible(row, &env.drop_world) {
+                continue;
+            }
             let rate = drop_rate_text(state, row.drop_rate, row.stack_min, row.stack_max);
             let locked = state < UnlockState::CanShowDropsWithoutDropRates;
             // `UIBestiaryInfoItemLine`'s ctor pins `Height 32` in both arms
             // (`:29`); the locked icon and the text row share it (K6-3).
             let h = 32.0;
-            // `SetBestiaryNotesOnItemCache` (`:140-159`): the rows now carry
-            // their condition tags (`DropRateInfo.conditions`), but the
-            // `GetConditionDescription`/`CanShowItemDropInUI` UI consumer is
-            // still the empty template — the writer seam is live for it.
-            let notes = bestiary_notes(&[]);
+            // `SetBestiaryNotesOnItemCache` (`:140-159`): every condition's
+            // `GetConditionDescription()` (non-empty) joined with `"\n"`.
+            let descs: Vec<Option<String>> = row
+                .conditions
+                .iter()
+                .map(|c| condition_description(*c, master))
+                .collect();
+            let desc_refs: Vec<Option<&str>> = descs.iter().map(|d| d.as_deref()).collect();
+            let notes = bestiary_notes(&desc_refs);
             g.push((
                 InfoRow::Drop {
                     item_id: row.item_id,
@@ -4607,10 +4846,13 @@ pub fn info_page_content_height<'a>(
 /// `UIBestiaryInfoItemLine`s, so only a `InfoRow::Drop` index is returned; the
 /// latch wants the row's identity, not the pointer position. The rows are
 /// stacked exactly as `draw_info_page` lays them out (the `(2, 4, 2, 4)`
-/// content box, `info_page_row_layout`, the `-_viewPosition` ride), and the
-/// list's `OverflowHidden` clip (`UIList.cs:59`) means a point outside the
-/// content box hovers nothing. `None` when nothing is selected or the rows
-/// cannot be measured.
+/// content box, `info_page_row_layout`, the `-_viewPosition` ride). Hit-
+/// testing follows C#'s `UIElement.ContainsPoint`/`GetElementAt`: the point
+/// must be inside the `UIList`'s outer `_dimensions` rect (`page` minus the
+/// 20 px scrollbar column; padding included), while the `OverflowHidden`
+/// scissor (`UIList.cs:61`) clips drawing only (`UIInnerList.ContainsPoint`
+/// always returns true, `:16-19`). `None` when nothing is selected or the
+/// rows cannot be measured.
 pub fn info_page_hovered_row<'a>(
     r: &SpriteRenderer,
     lookups: &Lookups,
@@ -4629,8 +4871,13 @@ pub fn info_page_hovered_row<'a>(
         page[2] - 4.0 - 20.0,
         page[3] - 8.0,
     ];
-    if !super::in_rect(mouse, content) {
-        return None; // the list clip (`UIList.cs:59`)
+    // `UIList.ContainsPoint` is the list's outer `_dimensions` rect
+    // (`UIBestiaryEntryInfoPage.CheckScrollBar` sets `Width.Set(-20f, 1f)`):
+    // padding included, full page height. The `OverflowHidden` scissor only
+    // clips drawing.
+    let list = [page[0], page[1], page[2] - 20.0, page[3]];
+    if !super::in_rect(mouse, list) {
+        return None;
     }
     let entry = &crate::bestiary::ENTRIES[idx];
     let state = crate::bestiary::unlock_state_gate(entry, tracker);
@@ -4937,6 +5184,22 @@ fn draw_info_row(
     pulse: super::UiPulse,
 ) {
     let tx = content[0];
+    // The hover hit-test follows C#'s UI hit-test: `GetElementAt` reaches a
+    // row only when the point is inside the `UIList`'s outer `_dimensions`
+    // rect (`[page.x, page.y, page.w - 20, page.h]` = the `(2, 4, 2, 4)`
+    // content box plus its padding). `UIInnerList.ContainsPoint` always
+    // returns true (`UIList.cs:16-19`), so the `OverflowHidden` scissor
+    // never clips hit-testing: a row scrolled out of the list rect cannot
+    // be hovered, one in the padding band still can.
+    let hit = super::in_rect(
+        mouse,
+        [
+            content[0] - 2.0,
+            content[1] - 4.0,
+            content[2] + 4.0,
+            content[3] + 8.0,
+        ],
+    );
     match row {
         InfoRow::Nameplate => {
             // `NamePlateInfoElement.cs:19-31`: the name centred
@@ -5070,10 +5333,12 @@ fn draw_info_row(
             // (`BestiaryDatabaseNPCsPopulator.cs:669-675`).
             let known = state >= UnlockState::CanShowStats
                 && !crate::bestiary::hides_stats(entry.net_id);
-            draw_stats_block(r, lookups, [tx, ty], content[2], &stats, known, mouse, hovers);
+            draw_stats_block(
+                r, lookups, [tx, ty], content[2], &stats, known, mouse, hit, hovers,
+            );
         }
         InfoRow::KillCounter(count) => {
-            draw_kill_counter(r, lookups, content, ty, count, mouse, hovers);
+            draw_kill_counter(r, lookups, content, ty, count, mouse, hit, hovers);
         }
         InfoRow::Drop { item_id, rate, locked, notes } => {
             // `UIBestiaryInfoItemLine` (`:21-76`): a `UIPanel` row —
@@ -5086,7 +5351,7 @@ fn draw_info_row(
             // (`HAlign 1`, `Top -4`). The item **name** is never printed —
             // it rides the hover tooltip only. K6-3.
             let line = info_item_line_rect([content[0], ty, content[2], 32.0]);
-            let hovered = super::in_rect(mouse, line);
+            let hovered = hit && super::in_rect(mouse, line);
             super::panel::draw_panel(
                 r,
                 lookups,
@@ -5206,7 +5471,7 @@ fn draw_info_row(
                 [1.0; 4],
                 &label,
             );
-            if super::in_rect(mouse, panel) {
+            if hit && super::in_rect(mouse, panel) {
                 hovers.push(InfoHover::Text(label));
             }
         }
@@ -5322,6 +5587,7 @@ fn draw_stats_block(
     stats: &crate::npc::EntryStats,
     known: bool,
     mouse: Vec2,
+    hit: bool,
     hovers: &mut Vec<InfoHover>,
 ) {
     let masked = |v: String| if known { v } else { "???".to_string() };
@@ -5356,7 +5622,7 @@ fn draw_stats_block(
         // `NPCStatsReportInfoElement.cs:142-177` appends `UIText` labels —
         // shadowed DrawSelf (`UIText.cs:156-159`, c2410).
         shadowed_ui_text(r, lookups, p[0], p[1], 1.0, [1.0; 4], &values[i]);
-        if hover.is_none() && super::in_rect(mouse, icons[i]) {
+        if hit && hover.is_none() && super::in_rect(mouse, icons[i]) {
             hover = Some(hover_keys[i]);
         }
     }
@@ -5414,6 +5680,7 @@ fn draw_kill_counter(
     row_top: f32,
     count: &str,
     mouse: Vec2,
+    hit: bool,
     hovers: &mut Vec<InfoHover>,
 ) {
     let panel = kill_counter_panel_rect(content, row_top);
@@ -5437,13 +5704,13 @@ fn draw_kill_counter(
     let ty = panel[1] + (panel[3] - 16.0 * 0.85) * 0.5 - 2.0 * 0.85;
     // `NPCKillCounterInfoElement.cs:70-76` builds a `UIText` count (c2410).
     shadowed_ui_text(r, lookups, inner_right - w - 3.0, ty, 0.85, [1.0; 4], count);
-    if super::in_rect(mouse, panel) {
+    if hit && super::in_rect(mouse, panel) {
         hovers.push(InfoHover::Text(crate::lang::text("BestiaryInfo.Slain")));
     }
 }
 
 /// `Utils.Frame(horizontalFrames, verticalFrames, frameX, frameY)`
-/// (`Utils.cs:1344-1349`): `w = tex.Width / horizontalFrames`,
+/// (`Utils.cs:1356-1363` / `:1381-1386`): `w = tex.Width / horizontalFrames`,
 /// `h = tex.Height / verticalFrames`, rect `(w * frameX, h * frameY, w, h)`
 /// in **integer** division (the same helper `ui::chrome::frame` ports). The
 /// linear `frame` unpacks as `frameX = frame % frames_x`,
@@ -5984,7 +6251,7 @@ mod tests {
     }
 
     /// K1-24: both inventory buttons test the rect with XNA
-    /// `Rectangle.Contains` (`Main.cs:42393`, `:42448`) — half-open, so the
+    /// `Rectangle.Contains` (`Main.cs:43581`, `:43526`) — half-open, so the
     /// right/bottom edge pixels belong to neither button (the old inclusive
     /// edges made them 1 px larger than vanilla).
     #[test]
@@ -6040,7 +6307,7 @@ mod tests {
                 slot < crate::assets::BESTIARY_NPC_SHEET_IDS.len(),
                 "slot {slot} for net {net_id} must be inside the table"
             );
-            // `NPCID.SolarSolenian` = 419 (`NPCID.cs:11515`) — the arm whose
+            // `NPCID.SolarSolenian` = 419 (`NPCID.cs:11909`) — the arm whose
             // page panicked. Its derived slot must be a real row, not the
             // one-past-the-end 174 the literal read.
             if net_id == 419 {
@@ -6068,7 +6335,7 @@ mod tests {
 
     #[test]
     fn the_solar_selenian_page_resolves_its_own_sheet() {
-        // The Solar Selenian (`NPCID.SolarSolenian` = 419, `NPCID.cs:11515`;
+        // The Solar Selenian (`NPCID.SolarSolenian` = 419, `NPCID.cs:11909`;
         // the port's `credit_id: "SolarSelenian"`, `bestiary.rs:1238`) opens
         // through the derived helper. `NPC.SetFrameSize` (`NPC.cs:67530`):
         // `frame = new Rectangle(0, 0, TextureAssets.Npc[type].Width(),
@@ -6100,7 +6367,7 @@ mod tests {
     /// fix15 H34 follow-up — the Lunatic Cultist's bestiary card resolves
     /// its OWN NPC_439 slot and the C# portrait row: 46x1024 (sixteen
     /// 46x64 frames), `NPCID.Sets.NPCBestiaryDrawOffset[439]` scale 1 with
-    /// Velocity 1 and no frame override (`NPCID.cs:4161-4167`), noGravity
+    /// Velocity 1 and no frame override (`NPCID.cs:8729-8735`), noGravity
     /// so the icon centres on the box (`UnlockableNPCEntryIcon.cs:112-123`).
     #[test]
     fn the_cultist_portrait_uses_npc_439_and_the_csharp_frame() {
@@ -6134,7 +6401,8 @@ mod tests {
         // The portrait arm: frame height 1024/16 = 64, frame width 46.
         let (_sheet_i, frame_h, w, h, _tint) = portrait_data(entry, &lk);
         assert_eq!((frame_h, w, h), (64.0, 46.0, 64.0));
-        // The C# draw modifiers: scale 1, frame 0, centred (noGravity).
+        // The C# draw modifiers: scale 1, no Frame override (the dummy
+        // `FindFrame` rest row 4, `NPC.cs:72963-72978`), centred (noGravity).
         let mods = crate::ui::bestiary_draw_offsets::get(439).expect("the 439 row");
         assert_eq!((mods.scale, mods.frame, mods.rotation), (1.0, None, 0.0));
         assert_eq!(mods.velocity, 1.0);
@@ -6142,7 +6410,7 @@ mod tests {
         let iconbox = [0.0, 0.0, 68.0, 68.0];
         let ([_x, _y], scale, frame) =
             portrait_layout(439, true, w, h, iconbox, true);
-        assert_eq!((scale, frame), (1.0, 0));
+        assert_eq!((scale, frame), (1.0, 4));
     }
 
     #[test]
@@ -6223,7 +6491,7 @@ mod tests {
 
     /// W4-d125 sheets phase: the Empress + Lacewing portraits ride the
     /// sheets' REAL dims (NPC_636 166x352 → 2 rows of 176; NPC_661 24x72 →
-    /// 3 rows of 24 — `Main.cs:67147`/`:67150`), frame width = sheet width
+    /// 3 rows of 24 — `Main.npcFrameCount` `Main.cs:2047-2119`), frame width = sheet width
     /// (`SetFrameSize`'s `frame.Width = tex.Width()`).
     #[test]
     fn the_d125_portraits_ride_the_real_sheet_dims() {
@@ -6251,7 +6519,7 @@ mod tests {
             // c2407 — the roster row for net 661 carries
             // `kind: NpcKind::PrismaticLacewing` (`bestiary_roster.rs:535`);
             // the arm now matches both kinds and the frame is the sheet's
-            // `24x72 / 3 -> 24x24` (`NPC.cs:67525-67533`, `Main.cs:67150`).
+            // `24x72 / 3 -> 24x24` (`NPC.cs:67525-67533`, `Main.cs:2047-2119`).
             (661, 24.0, 24.0, NpcKind::PrismaticLacewing),
         ] {
             // 636 still lacks an `ENTRIES` row (`bestiary_data.rs:248`:
@@ -6277,7 +6545,7 @@ mod tests {
     /// (`NPC.cs:67525-67533`, `NPC.cs:17828-17831`), not the 32x32 wildcard.
     /// The sheets are the measured retail strips: NPC_661 24x72 / 3 -> 24x24,
     /// NPC_688 46x252 / 6 -> 46x42, NPC_692 136x992 / 16 -> 136x62
-    /// (`Main.cs:67150`, `Main.cs:67082`).
+    /// (`Main.cs:2047-2119`, `Main.cs:67525-67533`).
     #[test]
     fn c2407_the_lacewing_pufferfish_and_orca_portraits_follow_set_frame_size() {
         let mut lk = full_bestiary_lookups();
@@ -6317,14 +6585,14 @@ mod tests {
     fn the_draw_offset_table_carries_the_vanilla_rows() {
         use super::super::bestiary_draw_offsets::get;
         // KingSlime (50): `Position (0, 90)`, `PortraitScale 1.1`,
-        // `PortraitPositionYOverride 70` (`NPCID.cs:1585-1592`).
+        // `PortraitPositionYOverride 70` (`NPCID.cs:6153-6161`).
         let ks = get(50).expect("KingSlime row");
         assert_eq!(ks.position, [0.0, 90.0]);
         assert_eq!(ks.scale, 1.0);
         assert_eq!(ks.portrait_scale, Some(1.1));
         assert_eq!(ks.portrait_position_y_override, Some(70.0));
         // MoonLordCore (398): `Scale 0.4`, `PortraitScale 0.7`, the
-        // dedicated portrait texture (`NPCID.cs:3880-3890`).
+        // dedicated portrait texture (`NPCID.cs:8448-8458`).
         let ml = get(398).expect("MoonLordCore row");
         assert_eq!(ml.scale, 0.4);
         assert_eq!(ml.portrait_scale, Some(0.7));
@@ -6334,8 +6602,8 @@ mod tests {
             ml.custom_texture_path,
             Some("Images/UI/Bestiary/NPCs/NPC_398")
         );
-        // The four towers at `Scale 0.4` (`NPCID.cs:4033-4043`,
-        // `:4494-4504`, `:4596-4606`, `:4679-4689`).
+        // The four towers at `Scale 0.4` (`NPCID.cs:8602-8611`,
+        // `:9063-9072`, `:9165-9174`, `:9248-9257`).
         for id in [422, 493, 507, 517] {
             let t = get(id).unwrap_or_else(|| panic!("tower {id} row"));
             assert_eq!(t.scale, 0.4, "tower {id} scale");
@@ -6348,9 +6616,9 @@ mod tests {
     #[test]
     fn the_eye_of_cthulhu_icon_uses_frame_4() {
         // EoC (4): `Position (25, -30)`, `Rotation 0.7`, `Frame 4`
-        // (`NPCID.cs:1281-1289`) - `frame.Y = frame.Height * 4`
+        // (`NPCID.cs:5849-5857`) - `frame.Y = frame.Height * 4`
         // (`UnlockableNPCEntryIcon.cs:105-109`). EoC sets `noGravity = true`
-        // (`NPC.cs:8714`), so the icon CENTRES (`UpdatePosition`, `:112-118`).
+        // (`NPC.cs:8754`), so the icon CENTRES (`UpdatePosition`, `:112-118`).
         let iconbox = [100.0, 100.0, 68.0, 68.0];
         let ([x, y], scale, frame) = portrait_layout(4, true, 100.0, 110.0, iconbox, false);
         assert_eq!(frame, 4);
@@ -6385,7 +6653,7 @@ mod tests {
         let ([_, py], ps, _) = portrait_layout(50, false, 174.0, 120.0, iconbox, true);
         assert_eq!(ps, 1.1);
         assert_eq!(py, (68.0f32 - 120.0 - 8.0 + 70.0).floor()); // 10
-                                                             // MoonLordCore: grid 0.4, portrait 0.7 (`NPCID.cs:3880-3890`).
+                                                             // MoonLordCore: grid 0.4, portrait 0.7 (`NPCID.cs:8448-8458`).
         let (_, gs, _) = portrait_layout(398, false, 46.0, 66.0, iconbox, false);
         let (_, ps, _) = portrait_layout(398, false, 46.0, 66.0, iconbox, true);
         assert_eq!((gs, ps), (0.4, 0.7));
@@ -6553,9 +6821,9 @@ mod tests {
     #[test]
     fn the_two_inventory_buttons_never_overlap() {
         // §14: `Main.DrawBestiaryIcon` (498,278) and
-        // `Main.DrawEmoteBubblesButton` (534,278) (`Main.cs:42423-42485`,
-        // `:42369-42408`) — two 30x30 boxes with a 6 px gutter, drawn side by
-        // side by `Main.DrawInventory` (`Main.cs:41012-41013`).
+        // `Main.DrawEmoteBubblesButton` (534,278) (`Main.cs:43556-43610`,
+        // `:43502-43554`) — two 30x30 boxes with a 6 px gutter, drawn side by
+        // side by `Main.DrawInventory` (`Main.cs:42099-42100`).
         assert_eq!(BUTTON_RECT, [498.0, 278.0, 30.0, 30.0]);
         assert_eq!(EMOTE_BUTTON_RECT, [534.0, 278.0, 30.0, 30.0]);
         assert_eq!(BUTTON_RECT[0] + BUTTON_RECT[2], 528.0, "bestiary 498..528");
@@ -6583,8 +6851,8 @@ mod tests {
     }
 
     /// K1-1: `Main.ChestOrShopUIVisible` moves both buttons `(+5, +168)`
-    /// (`Main.cs:42381-42383`, `:42436-42438`) and `Main.editChest` adds
-    /// `+24` y (`:42388`, `:42443`) — draw AND hit use the shifted rect.
+    /// (`Main.cs:43567-43573`, `:43512-43518`) and `Main.editChest` adds
+    /// `+24` y (`:43574-43577`, `:43519-43522`) — draw AND hit use the shifted rect.
     #[test]
     fn chest_shop_and_edit_shift_move_both_buttons() {
         assert_eq!(emote_button_rect(false, false), [534.0, 278.0, 30.0, 30.0]);
@@ -6613,8 +6881,8 @@ mod tests {
 
     #[test]
     fn the_two_frame_buttons_slice_a_column_half_each() {
-        // `value.Frame(2, 1, flag ? 1 : 0)` (`Main.cs:42464-42467`,
-        // `:42408-42409`) is `Utils.Frame(2, 1, frameX, 0)` (`Utils.cs:1344`):
+        // `value.Frame(2, 1, flag ? 1 : 0)` (`Main.cs:43599`,
+        // `:43543`) is `Utils.Frame(2, 1, frameX, 0)` (`Utils.cs:1356`):
         // column `frameX` of a 2-column strip, so each frame is
         // `width / 2` wide and the full height. The old single-frame
         // vertical slice squashed both frames into the 30x30 button (§14).
@@ -7207,7 +7475,7 @@ mod tests {
 
     #[test]
     fn prettify_percent_display_trims_like_utils() {
-        // `Utils.PrettifyPercentDisplay` (`Utils.cs:1105-1109`) — the
+        // `Utils.PrettifyPercentDisplay` (`Utils.cs:1132-1136`) — the
         // TrimStart('0', ' ') quirk is kept 1:1: a sub-1 % value loses its
         // leading zero (".01%"), and 0 trims to the bare "%".
         assert_eq!(prettify_percent_display(1.0), "100%");

@@ -898,6 +898,7 @@ impl Rain {
                 d.custom_vec = None;
                 d.custom_int = None;
                 d.custom_player = false;
+                d.custom_projectile = None;
                 d.no_light_emittance = false;
                 d.full_bright = false;
                 d.rotation = 0.0;

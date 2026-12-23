@@ -6278,7 +6278,7 @@ impl Lookups {
     /// `Frame(1, projFrames[proj.type], 0, proj.frame)` form at `:32788`): the
     /// sheet sliced into `frames` equal rows, raw integer division and raw
     /// `frame` (no 1-px floor, no frame-index clamp — a sheet shorter than its
-    /// frame count yields a 0-px-tall row, exactly like the C#). `None` when
+    /// frame count yields a 0-px-tall row and answers `None`). `None` also when
     /// the kind's sheet is not packed (the shuriken fallback covers it).
     pub fn proj_frame(&self, kind: u16, frame: u32) -> Option<([f32; 4], f32, f32)> {
         let rect = self.proj_sheets.get(&kind)?;
@@ -6708,7 +6708,7 @@ pub(crate) fn uv_rect(
     // a19-assets-uv-1 — `Utils.Frame` (`Utils.cs:1381-1386`) returns an
     // unclamped source rect on a per-sheet Texture2D, where XNA's PointClamp
     // saturates at the texture edge. Every sheet here shares one atlas sampled
-    // with `ClampToEdge` (`tr-render/src/sprite.rs:592-593`), so an oversize or
+    // with `ClampToEdge` (`tr-render/src/sprite.rs:628-629`), so an oversize or
     // negative-offset rect would read the neighbouring packed sprite instead.
     // Clamp the source rect to the sheet before converting to UVs.
     let sx = sx.max(0) as u32;
@@ -7359,18 +7359,59 @@ mod tests {
             .map(|i| i.name.clone())
             .collect();
 
-        // a19-assets-enum-8 / -tests-1-4 — an INDEPENDENT oracle, not a re-run of
-        // the same two loaders (the old assertion compared the functions to
-        // themselves and could not see a reordering). Pin the literal head of
-        // each half and the world→static boundary.
+        // a19-assets-enum-8 / -tests-1-4 — INDEPENDENT order pins, not a re-run
+        // of the same two loaders (the old assertion compared the functions to
+        // themselves and could not see a reordering). Every section of both
+        // halves is pinned so a reordering after the old 5-name head / boundary
+        // also fails.
+        let world_names: Vec<&str> = world_half.iter().map(|i| i.name.as_str()).collect();
+        let static_names: Vec<&str> = static_half.iter().map(|i| i.name.as_str()).collect();
+        let head = ["Tiles_1", "Tiles_2", "Tiles_30", "Wall_1", "Wall_4"];
         assert_eq!(
-            world_half
-                .iter()
-                .take(5)
-                .map(|i| i.name.as_str())
-                .collect::<Vec<_>>(),
-            ["Tiles_1", "Tiles_2", "Tiles_30", "Wall_1", "Wall_4"],
+            &world_names[..5],
+            head.as_slice(),
             "the world half's literal head (BTreeSet order: tiles, then walls)"
+        );
+        // The `Background_<id>` block ascends (`bg_ids.sort_unstable`).
+        let bg_block: Vec<i32> = world_names[5..]
+            .iter()
+            .copied()
+            .take_while(|n| {
+                n.strip_prefix("Background_")
+                    .is_some_and(|s| s.parse::<i32>().is_ok())
+            })
+            .filter_map(|n| n.strip_prefix("Background_")?.parse::<i32>().ok())
+            .collect();
+        assert!(!bg_block.is_empty(), "the world half carries its bg block");
+        assert!(
+            bg_block.windows(2).all(|w| w[0] < w[1]),
+            "Background_<id> ascends: {bg_block:?}"
+        );
+        // Underworld stack (style 0 → layers 0..4), the literal horizon list
+        // (`load_world_sheets`' `HORIZON_SHEET_NAMES`) and the Tiles_0 fallback.
+        let world_tail: &[&str] = &[
+            "Backgrounds/Underworld 0",
+            "Backgrounds/Underworld 1",
+            "Backgrounds/Underworld 2",
+            "Backgrounds/Underworld 3",
+            "Backgrounds/Underworld 4",
+            "Misc/Sunrise/Sunrise_Blue",
+            "Misc/Sunrise/Sunrise_Violet",
+            "Misc/Sunrise/Sunrise_Yellow",
+            "Misc/Sunrise/Sunrise_Aluminum",
+            "Misc/Sunset/Sunset_Blue",
+            "Misc/Sunset/Sunset_Dark",
+            "Misc/Sunset/Sunset_Pink",
+            "Misc/Sunset/Sunset_Red",
+            "Misc/Sunflare/colorgradient",
+            "Misc/Sunflare/colorgradientdither",
+            "Background_49",
+            "Tiles_0",
+        ];
+        assert_eq!(
+            &world_names[world_names.len() - world_tail.len()..],
+            world_tail,
+            "the world half ends with the Underworld + horizon sheets + Tiles_0 fallback"
         );
         assert!(
             joined.len() > world_half.len(),
@@ -7382,6 +7423,50 @@ mod tests {
             "the world half ends where the static half's first hand-maintained row starts"
         );
         assert_eq!(joined.len(), world_half.len() + static_half.len());
+        // The static half's head follows `STATIC_SHEET_NAMES`'s literal order...
+        let mut last_pos = 0usize;
+        for n in static_names
+            .iter()
+            .copied()
+            .take_while(|n| STATIC_SHEET_NAMES.contains(n))
+        {
+            let pos = STATIC_SHEET_NAMES.iter().position(|s| *s == n).unwrap();
+            assert!(pos >= last_pos, "STATIC_SHEET_NAMES order at {n}");
+            last_pos = pos;
+        }
+        // ...its `Item_<id>` icons ascend, and its tail follows `GLOW_SHEET_NAMES`.
+        let item_ids: Vec<u32> = static_names
+            .iter()
+            .filter_map(|n| {
+                n.strip_prefix("Item_")
+                    .and_then(|s| s.parse::<u32>().ok())
+            })
+            .collect();
+        assert!(item_ids.len() > 1000, "the pack carries the item icons");
+        assert!(
+            item_ids.windows(2).all(|w| w[0] < w[1]),
+            "Item_<id> ascends: first inversion {:?}",
+            item_ids.windows(2).find(|w| w[0] >= w[1])
+        );
+        let glow_tail: Vec<&str> = static_names
+            .iter()
+            .rev()
+            .copied()
+            .take_while(|n| GLOW_SHEET_NAMES.contains(n))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        assert!(
+            !glow_tail.is_empty(),
+            "the static half ends with the glow sheets"
+        );
+        let mut last_glow = 0usize;
+        for n in &glow_tail {
+            let pos = GLOW_SHEET_NAMES.iter().position(|s| s == n).unwrap();
+            assert!(pos >= last_glow, "GLOW_SHEET_NAMES order at {n}");
+            last_glow = pos;
+        }
         assert!(
             !world_half.iter().any(|i| i.name.starts_with("Item_")),
             "item icons are content-wide, not world sheets"

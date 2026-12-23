@@ -589,6 +589,9 @@ mod tests {
         let (cx, cy) = p.center();
         let mut npcs = vec![zombie_at(cx - 10.0, cy - 10.0)];
         npcs[0].buffs.add_buff(69, 600); // Ichor
+        // The C# checkArmorPenetration reads the latched `ichor` flag
+        // (`UpdateNPC_BuffSetFlags`), not the live buff table (audit4 c24409).
+        npcs[0].last_buff_flags.ichor = true;
         let hp0 = npcs[0].hp;
         let mut texts = Vec::new();
         let mut rng = UnifiedRandom::new(0);

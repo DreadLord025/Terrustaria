@@ -147,7 +147,7 @@ impl App {
             // The session character's appearance: the creation draft's
             // colours when the session came out of character creation
             // (`Main.PendingPlayer` carries them, `UICharacterSelect.cs:110`),
-            // else `new Player()`'s initializers (`Player.cs:2554-2566`).
+            // else `new Player()`'s initializers (`Player.cs:2538-2550`).
             // The session character's favourites live on the `App`
             // (`favorite_slots`); the file's bitfield hydrates the disk
             // cards (`Main.PendingPlayer`'s slots), so the stand-in starts

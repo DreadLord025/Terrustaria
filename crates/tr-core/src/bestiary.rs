@@ -56,11 +56,12 @@ pub fn get_unlock_state_by_kill_count(
 /// `NPCKillsTracker.POSITIVE_KILL_COUNT_CAP` (`NPCKillsTracker.cs:14`).
 pub const POSITIVE_KILL_COUNT_CAP: i32 = 999_999_999;
 
-/// `NPCKillsTracker` (`NPCKillsTracker.cs:10-101`): the per-world
+/// `NPCKillsTracker` (`NPCKillsTracker.cs:10-109`): the per-world
 /// kill counts keyed by the NPC's bestiary credit id (`NPCID.Search.GetName`
 /// of the net id — `ContentSamples.Initialize`, `ContentSamples.cs:862-873`).
 /// The port persists the pairs in the `.trplayer` sidecar; vanilla stores the
-/// same pairs in world-file section 11 (M6-SAVE-1's scope).
+/// same pairs in world-file pointers index 9 (the 10th section, 1-based —
+/// `WorldFile.cs:1169-1182`, `SaveBestiary` at `WorldFile.cs:3458`; M6-SAVE-1's scope).
 #[derive(Clone, Debug, Default)]
 pub struct KillTracker {
     counts: std::collections::BTreeMap<String, i32>,
@@ -71,21 +72,21 @@ impl KillTracker {
         Self::default()
     }
 
-    /// `RegisterKill` (`NPCKillsTracker.cs:23-33`): increment (the count was clamped on write,
-    /// so reading before incrementing cannot overflow the cap).
+    /// `RegisterKill` (`NPCKillsTracker.cs:23-33`): increment (`value++` is unchecked in C#,
+    /// so a raw `i32::MAX` loaded by `load_pairs` wraps to `i32::MIN` before the clamp).
     pub fn register_kill(&mut self, credit_id: &str) {
-        let next = self.get_kill_count(credit_id).saturating_add(1);
+        let next = self.get_kill_count(credit_id).wrapping_add(1);
         self.set_kill_count_directly(credit_id, next);
     }
 
-    /// `SetKillCountDirectly` (`NPCKillsTracker.cs:40-51`) — clamped to the positive cap
+    /// `SetKillCountDirectly` (`NPCKillsTracker.cs:41-52`) — clamped to the positive cap
     /// (`Utils.Clamp`), no achievement hook (M6-ACH-1's).
     pub fn set_kill_count_directly(&mut self, credit_id: &str, kill_count: i32) {
         let clamped = kill_count.clamp(0, POSITIVE_KILL_COUNT_CAP);
         self.counts.insert(credit_id.to_string(), clamped);
     }
 
-    /// `GetKillCount(string)` (`:55-59`).
+    /// `GetKillCount(string)` (`:54-58`).
     pub fn get_kill_count(&self, credit_id: &str) -> i32 {
         self.counts.get(credit_id).copied().unwrap_or(0)
     }
@@ -97,13 +98,13 @@ impl KillTracker {
         self.counts.contains_key(credit_id)
     }
 
-    /// `Reset` (`:94-98`).
+    /// `Reset` (`:94-97`).
     pub fn reset(&mut self) {
         self.counts.clear();
     }
 
     /// The `(credit id, count)` pairs — the save order `Save` walks the
-    /// dictionary in (`:76-85`); the port's iteration order is the sorted
+    /// dictionary in (`:60-71`, write loop `:64-65`); the port's iteration order is the sorted
     /// map's (D5-13, documented deviation in `docs/ANALYSIS.md`: the C#
     /// dictionary order is unspecified, so only the bytes differ, never the
     /// content).
@@ -111,7 +112,7 @@ impl KillTracker {
         self.counts.iter().map(|(k, v)| (k.as_str(), *v))
     }
 
-    /// `Load` (`:72-81`): the saved pairs overwrite, the rest keep. The C#
+    /// `Load` (`:73-82`): the saved pairs overwrite, the rest keep. The C#
     /// `Load` assigns `_killCountsByNpcId[key] = value` directly (no
     /// `SetKillCountDirectly` clamp), so a file's raw i32 rides into the live
     /// map and a re-save writes it back unchanged (D5-12).
@@ -128,8 +129,9 @@ impl KillTracker {
 /// sidecar's form too, `persist.rs:59`); the sightings and the chats are the
 /// two credit-id sets Vanilla keeps beside them.
 ///
-/// Vanilla persists this tracker in **world-file section 10** (1-based)
-/// (`WorldFile.SaveBestiary:3396`), so the world-file halves live in
+/// Vanilla persists this tracker in **world-file pointers index 9** (the 10th
+/// section, 1-based; `WorldFile.cs:1169-1182`, `SaveBestiary` at
+/// `WorldFile.cs:3458`), so the world-file halves live in
 /// `wld/sections/bestiary.rs::{from_wld,to_wld}` — this module stays free of
 /// the byte layout.
 ///
@@ -993,8 +995,8 @@ pub fn banner_to_npc(banner: i32) -> i32 {
 /// `CommonEnemyUICollectionInfoProvider.GetKillCountNeeded`
 /// (`CommonEnemyUICollectionInfoProvider.cs:21-34`): the full kill count is
 /// `ItemID.Sets.KillsToBanner[BannerToItem(NPCtoBanner(BannerID()))]`, with
-/// `ItemID.Sets.DefaultKillsForBannerNeeded` (50, `ItemID.cs:1303`) for every
-/// banner item that has no override (`ItemID.cs:1304`). The `quickUnlock` flag
+/// `ItemID.Sets.DefaultKillsForBannerNeeded` (50, `ItemID.cs:1072`) for every
+/// banner item that has no override (`ItemID.cs:1074`). The `quickUnlock` flag
 /// is checked at the entry/unlock-state level, not by zeroing the count.
 pub fn kills_needed_for(net_id: i32) -> i32 {
     let banner = npc_to_banner(net_id);
@@ -1002,12 +1004,12 @@ pub fn kills_needed_for(net_id: i32) -> i32 {
     kills_to_banner_item(item)
 }
 
-/// `ItemID.Sets.DefaultKillsForBannerNeeded` (`ItemID.cs:1303`).
+/// `ItemID.Sets.DefaultKillsForBannerNeeded` (`ItemID.cs:1072`).
 pub const ItemID_Sets_DefaultKillsForBannerNeeded: i32 = 50;
 
-/// `ItemID.Sets.KillsToBanner` (`ItemID.cs:1304`): the kills a banner
+/// `ItemID.Sets.KillsToBanner` (`ItemID.cs:1074`): the kills a banner
 /// item needs before it drops, with
-/// `ItemID.Sets.DefaultKillsForBannerNeeded` (50, `ItemID.cs:1303`) for every
+/// `ItemID.Sets.DefaultKillsForBannerNeeded` (50, `ItemID.cs:1072`) for every
 /// item the set does not name.
 pub fn kills_to_banner_item(item: i32) -> i32 {
     match item {
@@ -1154,16 +1156,16 @@ pub fn banner_effect(banner: i32, expert: bool) -> (f32, f32) {
     }
 }
 
-/// `ItemID.Count` (`ItemID.cs:14861`) — the length of the
+/// `ItemID.Count` (`ItemID.cs:13936`) — the length of the
 /// `ItemID.Sets.BannerStrength` array (`new SetFactory(ItemID.Count)`,
-/// `ItemID.cs:329`), i.e. the `IndexInRange` bound the C# buff gate tests.
+/// `ItemID.cs:44`), i.e. the `IndexInRange` bound the C# buff gate tests.
 const ITEM_ID_COUNT: i32 = 6196;
 
 /// `SceneMetrics.ScanTiles`' tile-91 arm (`SceneMetrics.cs:410-443`): the
 /// `NPCBannerBuff` index from the placed banner's frames — the C#'s `num3`
 /// (`frameX / 18 - 21` plus 111 per full `frameY` row, the two `-1` steps
 /// keyed off the unshifted `num`). The `-21` recovers the `NPCtoBanner`
-/// index space: the placement style is banner + 21 (`Item.cs:19230`'s
+/// index space: the placement style is banner + 21 (`Item.cs:16177`'s
 /// `placeStyle = 22 + type - 1615` over `BannerSystem.BannerToItem`'s base
 /// band `1615 + banner - 1`, `BannerSystem.cs:400`), so the readers
 /// (`Player.GetBannerBuffEffect` `Player.cs:20483-20493`,
@@ -1301,6 +1303,18 @@ mod tests {
     }
 
     #[test]
+    fn register_kill_wraps_like_unchecked_increment_before_the_clamp() {
+        // `NPCKillsTracker.Load` stores the raw i32 (`:80`), so a crafted save
+        // can hold i32::MAX; C# `value++` wraps to i32::MIN and `Utils.Clamp`
+        // (`:46`) yields 0 instead of saturating at the cap.
+        let mut tracker = KillTracker::new();
+        tracker.load_pairs([("Zombie".to_string(), i32::MAX)].into_iter());
+        assert_eq!(tracker.get_kill_count("Zombie"), i32::MAX);
+        tracker.register_kill("Zombie");
+        assert_eq!(tracker.get_kill_count("Zombie"), 0);
+    }
+
+    #[test]
     fn the_world_bestiary_holds_the_three_credit_id_trackers() {
         // `BestiaryUnlocksTracker`'s three halves: the kills keep their
         // `KillTracker`, the sightings and chats are the credit-id sets.
@@ -1378,7 +1392,7 @@ mod tests {
         assert_eq!(banner_to_item(69), 1683);
         assert_eq!(kills_needed_for(1), 50);
         // Pinky: net -4 -> banner 151 -> item 2960 -> the explicit 25
-        // (`ItemID.Sets.KillsToBanner` override, `ItemID.cs:1304`).
+        // (`ItemID.Sets.KillsToBanner` override, `ItemID.cs:1074`).
         assert_eq!(npc_to_banner(-4), 151);
         assert_eq!(banner_to_item(151), 2960);
         assert_eq!(kills_needed_for(-4), 25);
@@ -1388,7 +1402,7 @@ mod tests {
         }
         // No banner -> `BannerToItem(0)` = 1614, whose `KillsToBanner` entry is
         // the default 50 (`CommonEnemyUICollectionInfoProvider.GetKillCountNeeded`
-        // `:21-34`, `BannerSystem.cs:341-401`, `ItemID.cs:1303-1304`). Quick-unlock
+        // `:21-34`, `BannerSystem.cs:341-401`, `ItemID.cs:1072-1074`). Quick-unlock
         // is a separate flag, not a zero full-kill count.
         assert_eq!(npc_to_banner(50), 0);
         assert_eq!(banner_to_item(0), 1614);
@@ -1398,9 +1412,9 @@ mod tests {
 
     #[test]
     fn kills_needed_for_honors_kills_to_banner_overrides() {
-        // `ItemID.Sets.KillsToBanner` (`ItemID.cs:1304`) pairs item ids with a
+        // `ItemID.Sets.KillsToBanner` (`ItemID.cs:1074`) pairs item ids with a
         // non-default kill count; every other banner item keeps
-        // `DefaultKillsForBannerNeeded` (50, `ItemID.cs:1303`). The full count
+        // `DefaultKillsForBannerNeeded` (50, `ItemID.cs:1072`). The full count
         // comes from `CommonEnemyUICollectionInfoProvider.GetKillCountNeeded`
         // (`CommonEnemyUICollectionInfoProvider.cs:21-34`):
         // `BannerToItem(NPCtoBanner(BannerID()))` -> `KillsToBanner[item]`.
@@ -1465,7 +1479,7 @@ mod tests {
         // `SceneMetrics.ScanTiles`' tile-91 arm (`SceneMetrics.cs:410-443`):
         // the placed banner's frames decode to the `NPCBannerBuff` index —
         // the C#'s `num3` (the -21-shifted family), NOT the raw place-style
-        // `num`. The placement style is banner + 21 (`Item.cs:19230`'s
+        // `num`. The placement style is banner + 21 (`Item.cs:16177`'s
         // `22 + type - 1615` over `BannerToItem`'s base band,
         // `BannerSystem.cs:400`), so the decode lands on `npc_to_banner`.
         // Blue Slime: net 1 -> banner 69 -> item 1683 -> style 90 ->

@@ -545,7 +545,7 @@ pub fn transform_visuals(
     height: i32,
     rng: &mut UnifiedRandom,
 ) -> Option<TransformCue> {
-    transform_visuals_with_pool(old_type, new_type, width, height, rng, None, None)
+    transform_visuals_with_pool(old_type, new_type, width, height, rng, None, None, (0.0, 0.0))
 }
 
 /// `NPC.TransformVisuals` with the live `Dust.NewDust` pool state:
@@ -562,7 +562,7 @@ pub fn transform_visuals_with_pressure(
     rng: &mut UnifiedRandom,
     pressure: Option<DustPressure>,
 ) -> Option<TransformCue> {
-    transform_visuals_with_pool(old_type, new_type, width, height, rng, pressure, None)
+    transform_visuals_with_pool(old_type, new_type, width, height, rng, pressure, None, (0.0, 0.0))
 }
 
 /// `NPC.TransformVisuals` with BOTH `Dust.NewDust` admission gates: the
@@ -570,6 +570,11 @@ pub fn transform_visuals_with_pressure(
 /// (`spawn`, `:102-108`). A spawn whose 10×10 box misses the
 /// `400 * (1 - dCount)`-inflated screen rect is refused with ZERO draws,
 /// before the scan and the band, exactly like the C# `return 6000`.
+/// `spawn` is borrowed `&mut` so the low-slot `dCount = 0` reset
+/// (`Dust.cs:156-159`) lands on the caller's live value for the following
+/// calls in the same tick; `net_offset` is the NPC's `netOffset` added to
+/// `position` at `NPC.cs:81945` (the `Center` origin shifts with it too).
+#[allow(clippy::too_many_arguments)]
 pub fn transform_visuals_with_pool(
     old_type: i32,
     new_type: i32,
@@ -577,18 +582,25 @@ pub fn transform_visuals_with_pool(
     height: i32,
     rng: &mut UnifiedRandom,
     pressure: Option<DustPressure>,
-    spawn: Option<DustSpawn>,
+    spawn: Option<&mut DustSpawn>,
+    net_offset: (f32, f32),
 ) -> Option<TransformCue> {
     let mut slot = pressure.map_or(0, |p| p.first_free_slot);
     // The live `DustSpawn` is threaded by `&mut` through the dust calls: the
     // C# `dCount` is a global the low-slot admission arm clears to 0
     // (`Dust.cs:156-159`), so later calls in this synchronous loop read the
     // cleared value in their cull margin (`:102`).
-    let mut spawn = spawn;
+    // `NPC.cs:81945` — `TransformVisuals` opens with `position += netOffset`
+    // (undone at `:82012`); the cull/`Center` origins below read that offset
+    // position, so a multiplayer client's spawn box matches the C#.
+    let (off_x, off_y) = net_offset;
     // The C# `Dust.NewDust` box origin (`Dust.cs:104`): the NPC `position`
     // for every arm except the stardust ring, which passes `Center`
     // (`NPC.cs:81978`) — that arm offsets by `width/2`, `height/2`.
-    let position_origin = spawn.map_or((0.0, 0.0), |s| (s.position_x, s.position_y));
+    let mut spawn = spawn;
+    let position_origin = spawn
+        .as_deref()
+        .map_or((0.0, 0.0), |s| (s.position_x + off_x, s.position_y + off_y));
     // `:81946-81955` — the vampire flip: Item8 + three gore-99.
     if (old_type == 158 && new_type == 159) || (old_type == 159 && new_type == 158) {
         for _ in 0..3 {
@@ -605,7 +617,7 @@ pub fn transform_visuals_with_pool(
                 position_origin,
                 &mut slot,
                 pressure,
-                spawn.as_mut(),
+                spawn.as_deref_mut(),
             );
             let _ = rng.next_max(2); // :81961 noGravity gate
         }
@@ -623,10 +635,10 @@ pub fn transform_visuals_with_pool(
         let _ = rng.next_float();
         // `NPC.Center` = `position + (width/2, height/2)` — the NewDust
         // `Position` argument of this arm (`:81978`).
-        let center_origin = spawn.map_or((0.0, 0.0), |s| {
+        let center_origin = spawn.as_deref().map_or((0.0, 0.0), |s| {
             (
-                s.position_x + width as f32 * 0.5,
-                s.position_y + height as f32 * 0.5,
+                s.position_x + off_x + width as f32 * 0.5,
+                s.position_y + off_y + height as f32 * 0.5,
             )
         });
         for _ in 0..count {
@@ -638,7 +650,7 @@ pub fn transform_visuals_with_pool(
                 center_origin,
                 &mut slot,
                 pressure,
-                spawn.as_mut(),
+                spawn.as_deref_mut(),
             );
             let _ = rng.next_float(); // :81983 scale
             let _ = rng.next_float(); // :81985 fadeIn
@@ -657,7 +669,7 @@ pub fn transform_visuals_with_pool(
                 position_origin,
                 &mut slot,
                 pressure,
-                spawn.as_mut(),
+                spawn.as_deref_mut(),
             );
             let _ = rng.next_float(); // :81995 scale
         }
@@ -673,7 +685,7 @@ pub fn transform_visuals_with_pool(
                 position_origin,
                 &mut slot,
                 pressure,
-                spawn.as_mut(),
+                spawn.as_deref_mut(),
             );
             let _ = rng.next_float(); // :82007 scale
         }
@@ -846,7 +858,8 @@ mod tests {
             30,
             &mut a,
             Some(empty_pool()),
-            Some(spawn_at(100_000.0, 100_000.0, 0.0)),
+            Some(&mut spawn_at(100_000.0, 100_000.0, 0.0)),
+            (0.0, 0.0),
         );
         assert_eq!(cue, None);
         for _ in 0..30 {
@@ -878,7 +891,8 @@ mod tests {
                 30,
                 &mut a,
                 Some(empty_pool()),
-                Some(spawn_at(-300.0, 16.0, 0.0))
+                Some(&mut spawn_at(-300.0, 16.0, 0.0)),
+                (0.0, 0.0),
             ),
             None
         );
@@ -910,7 +924,8 @@ mod tests {
                 30,
                 &mut a,
                 Some(empty_pool()),
-                Some(spawn_at(-500.0, 16.0, 0.0))
+                Some(&mut spawn_at(-500.0, 16.0, 0.0)),
+                (0.0, 0.0),
             ),
             None
         );
@@ -949,7 +964,8 @@ mod tests {
                     44,
                     &mut a,
                     Some(empty_pool()),
-                    Some(spawn_at(npc_x, 16.0, 0.0))
+                    Some(&mut spawn_at(npc_x, 16.0, 0.0)),
+                    (0.0, 0.0),
                 ),
                 None
             );
@@ -1031,5 +1047,89 @@ mod tests {
         // Slot 0 with the same pool is in the low band and clears it.
         assert!(new_dust_admitted(&mut rng, 0, 10, Some(&mut spawn)));
         assert_eq!(spawn.d_count, 0.0);
+    }
+
+    /// `Dust.cs:156-159` through the public entry: the low-slot reset is
+    /// written back to the caller's live `DustSpawn` (`&mut`), not a local
+    /// copy, so the next `Dust.NewDust` in the same tick reads `dCount = 0`.
+    #[test]
+    fn transform_visuals_with_pool_propagates_the_d_count_reset() {
+        let mut rng = UnifiedRandom::new(13);
+        let mut spawn = spawn_at(-35.0, 16.0, 0.9); // margin 40
+        let _ = transform_visuals_with_pool(
+            478,
+            479,
+            30,
+            30,
+            &mut rng,
+            Some(empty_pool()),
+            Some(&mut spawn),
+            (0.0, 0.0),
+        );
+        assert_eq!(spawn.d_count, 0.0, "the low-slot reset reached the caller");
+    }
+
+    /// `NPC.cs:81945` — `TransformVisuals` adds `netOffset` to `position`
+    /// before the dust cull. `x = -430` is 30 px left of the 400-px margin
+    /// at offset 0 (culled), but with `netOffset.x = 100` the box sits at
+    /// -330 and is admitted (the full 219-draw census).
+    #[test]
+    fn the_net_offset_shifts_the_cull_origin() {
+        let mirror_gores = |b: &mut UnifiedRandom| {
+            for _ in 0..3 {
+                let _ = b.next_range(10, 31);
+                let _ = b.next_range(-20, 21);
+            }
+            let _ = b.next_max(3);
+            let _ = b.next_range(10, 31);
+            let _ = b.next_range(-20, 21);
+        };
+        // With the offset: admitted -> 30×(6 internals + Next(2)) + gores.
+        let mut a = UnifiedRandom::new(9);
+        let mut b = UnifiedRandom::new(9);
+        let mut spawn = spawn_at(-430.0, 16.0, 0.0);
+        assert_eq!(
+            transform_visuals_with_pool(
+                478,
+                479,
+                30,
+                30,
+                &mut a,
+                Some(empty_pool()),
+                Some(&mut spawn),
+                (100.0, 0.0),
+            ),
+            None
+        );
+        for _ in 0..30 {
+            let _ = b.next_max(26);
+            let _ = b.next_max(26);
+            let _ = b.next_range(-20, 21);
+            let _ = b.next_range(-20, 21);
+            let _ = b.next_max(3);
+            let _ = b.next_range(-20, 21);
+            let _ = b.next_max(2);
+        }
+        mirror_gores(&mut b);
+        assert_eq!(a, b, "netOffset moves the box inside the margin");
+        // Without the offset: culled -> only the 30 Next(2) gates + gores.
+        let mut a = UnifiedRandom::new(9);
+        let mut b = UnifiedRandom::new(9);
+        let mut spawn = spawn_at(-430.0, 16.0, 0.0);
+        let _ = transform_visuals_with_pool(
+            478,
+            479,
+            30,
+            30,
+            &mut a,
+            Some(empty_pool()),
+            Some(&mut spawn),
+            (0.0, 0.0),
+        );
+        for _ in 0..30 {
+            let _ = b.next_max(2);
+        }
+        mirror_gores(&mut b);
+        assert_eq!(a, b, "offset 0 leaves the box outside the margin");
     }
 }

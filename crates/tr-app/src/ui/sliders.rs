@@ -1,5 +1,5 @@
 //! The settings slider chrome: `IngameOptions.DrawValueBar`
-//! (`IngameOptions.cs:1537-1580`) and the `Main.DrawMenu` HSL colour-slider block
+//! (`IngameOptions.cs:1564-1606`) and the `Main.DrawMenu` HSL colour-slider block
 //! (`Main.cs:52489-52668`) — the shared controls of the volume / parallax screens
 //! and the cursor / border colour screens.
 //!
@@ -17,27 +17,27 @@ use super::color;
 use super::{in_rect, in_rect_strict};
 use crate::assets;
 
-/// `TextureAssets.ColorBar` (`IngameOptions.cs:1539-1540`), decoded 178x16 — the
+/// `TextureAssets.ColorBar` (`IngameOptions.cs:1570`), decoded 178x16 — the
 /// value-bar track and the sat/lum/alpha rows of the colour menus.
 pub const BAR_W: f32 = 178.0;
 pub const BAR_H: f32 = 16.0;
-/// `TextureAssets.ColorBlip` (`IngameOptions.cs:1552-1555`), decoded 2x8 — one
+/// `TextureAssets.ColorBlip` (`IngameOptions.cs:1582`), decoded 2x8 — one
 /// gradient segment.
 pub const BLIP_W: f32 = 2.0;
 pub const BLIP_H: f32 = 8.0;
-/// `TextureAssets.ColorSlider` (`IngameOptions.cs:1566`), decoded 11x25 — the knob.
+/// `TextureAssets.ColorSlider` (`IngameOptions.cs:1594`), decoded 11x25 — the knob.
 pub const KNOB_W: f32 = 11.0;
 pub const KNOB_H: f32 = 25.0;
-/// `IngameOptions.cs:1549` (`int num = 167`) and `Main.cs:51121` (`num54 = 167`).
+/// `IngameOptions.cs:1576` (`int num = 167`) and `Main.cs:52500` (`num55 = 167`).
 /// The consumers loop it differently: the value bar runs
-/// `for (num4 = 0f; num4 < (float)num; num++)` (`IngameOptions.cs:1552`) — 167
-/// blips — while the HSL rows run `num <= num54` (`Main.cs:51169`, `:51206`,
-/// `:51243`) — 168 blips.
+/// `for (num4 = 0f; num4 < (float)num; num4++)` (`IngameOptions.cs:1579`) — 167
+/// blips — while the HSL rows run `num <= num55` (`Main.cs:52549`, `:52588`,
+/// `:52627`) — 168 blips.
 pub const BLIPS: i32 = 167;
-/// `Main.cs:51146` — the knob rides `(Hue.Width() - 2) * bar` on the HSL sliders.
+/// `Main.cs:52525` — the knob rides `(Hue.Width() - 2) * bar` on the HSL sliders.
 pub const HUE_TRAVEL: f32 = 176.0; // Hue.Width() - 2
 
-/// `Main.OurFavoriteColor = new Color(255, 231, 69)` (`Main.cs:66748`): the
+/// `Main.OurFavoriteColor = new Color(255, 231, 69)` (`Main.cs:892`): the
 /// hover-highlight tint.
 const OUR_FAVORITE_COLOR: [u8; 4] = [255, 231, 69, 255];
 
@@ -50,12 +50,12 @@ pub fn color_lerp_black_to_white(percent: f32) -> [u8; 4] {
     [c, c, c, 255]
 }
 
-/// `IngameOptions.DrawValueBar` geometry (`IngameOptions.cs:1541-1543`): the
+/// `IngameOptions.DrawValueBar` geometry (`IngameOptions.cs:1571-1573`): the
 /// bar's right edge sits on `right_x`, vertically centred on `center_y`.
 /// Returns `(rect, hit)` — `hit` is `rectangle.Inflate((int)(-5f*scale), 0)`
-/// (`IngameOptions.cs:1556`). The menu screens draw at scale 1
-/// (`Main.cs:51535`); the in-game window draws at 0.75
-/// (`IngameOptions.cs:116`'s `float scale = 0.75f`) — use
+/// (`IngameOptions.cs:1584`). The menu screens draw at scale 1
+/// (`Main.cs:52921`); the in-game window draws at 0.75
+/// (`IngameOptions.cs:126`'s `float scale = 0.75f`) — use
 /// [`value_bar_rects_at`] for that one.
 pub fn value_bar_rects(right_x: f32, center_y: f32) -> ([f32; 4], [f32; 4]) {
     value_bar_rects_at(right_x, center_y, 1.0)
@@ -79,7 +79,7 @@ pub fn value_bar_rects_at(right_x: f32, center_y: f32, scale: f32) -> ([f32; 4],
     (rect, hit)
 }
 
-/// `IngameOptions.cs:1570-1579` over the *post-Inflate* rectangle: `:1556`
+/// `IngameOptions.cs:1595-1605` over the *post-Inflate* rectangle: `:1584`
 /// mutates the bar rect with `Inflate((int)(-5f*scale), 0)` (X + 5, W - 10)
 /// before the read, so the caller passes the drawn (uninflated) `rect` and this
 /// divides over the hit geometry — `(mouseX - rect.X) / rect.Width` while the
@@ -92,9 +92,9 @@ pub fn value_bar_value(rect: [f32; 4], mouse_x: f32) -> f32 {
 }
 
 /// [`value_bar_value`] at the bar's draw scale — the divisor is the inflated
-/// hit rect (`IngameOptions.cs:1556`), not the drawn one.
+/// hit rect (`IngameOptions.cs:1584`), not the drawn one.
 pub fn value_bar_value_at(rect: [f32; 4], mouse_x: f32, scale: f32) -> f32 {
-    // `rectangle.Inflate((int)(-5f * scale), 0)` (`IngameOptions.cs:1556`).
+    // `rectangle.Inflate((int)(-5f * scale), 0)` (`IngameOptions.cs:1584`).
     let inflate = (5.0 * scale) as i32 as f32;
     let x = rect[0] + inflate;
     let w = rect[2] - inflate * 2.0;
@@ -104,15 +104,15 @@ pub fn value_bar_value_at(rect: [f32; 4], mouse_x: f32, scale: f32) -> f32 {
     ((mouse_x - x) / w).clamp(0.0, 1.0)
 }
 
-/// Knob centre (`IngameOptions.cs:1566`, drawn with the sheet's centre as
+/// Knob centre (`IngameOptions.cs:1594`, drawn with the sheet's centre as
 /// origin): `(rect.x + 5 + 167*value, rect.y + 8)` at scale 1.
 pub fn value_bar_knob(rect: [f32; 4], value: f32) -> [f32; 2] {
     value_bar_knob_at(rect, value, 1.0)
 }
 
 /// [`value_bar_knob`] at the draw scale: `num2 = rect.X + 5f*scale`,
-/// `num3 = rect.Y + 4f*scale` (`:1550-1551`), the knob at
-/// `(num2 + 167f*scale*perc, num3 + 4f*scale)` (`:1566`).
+/// `num3 = rect.Y + 4f*scale` (`:1577-1578`), the knob at
+/// `(num2 + 167f*scale*perc, num3 + 4f*scale)` (`:1594`).
 pub fn value_bar_knob_at(rect: [f32; 4], value: f32, scale: f32) -> [f32; 2] {
     let num2 = rect[0] + 5.0 * scale;
     let num3 = rect[1] + 4.0 * scale;
@@ -121,11 +121,11 @@ pub fn value_bar_knob_at(rect: [f32; 4], value: f32, scale: f32) -> [f32; 2] {
 
 /// Draws one value bar: the ColorBar sheet, `BLIPS` ColorBlips in
 /// `color_lerp_black_to_white(i/167)` — the C# loop `for (num4 = 0f; num4 <
-/// (float)num; num++)` with `num = 167` (`IngameOptions.cs:1549-1555`) draws 167
+/// (float)num; num4++)` with `num = 167` (`IngameOptions.cs:1576-1582`) draws 167
 /// blips, not 168 — the `Slider_Highlight` overlay tinted `OurFavoriteColor`
-/// while the mouse is inside the hit box (`IngameOptions.cs:1557-1564`), then
+/// while the mouse is inside the hit box (`IngameOptions.cs:1585-1593`), then
 /// the ColorSlider knob. The menu screens' scale-1 form
-/// (`Main.cs:51535` passes `1f`); the in-game window uses
+/// (`Main.cs:52921` passes `1f`); the in-game window uses
 /// [`draw_value_bar_at`] with its 0.75 scale.
 // Drawn by the volume (26) and parallax (28) screens (`menu.rs`).
 pub fn draw_value_bar(
@@ -141,8 +141,8 @@ pub fn draw_value_bar(
 
 /// [`draw_value_bar`] at the C#'s `scale` with its `colorMethod`
 /// (`DrawValueBar(sb, scale, perc, lockState, colorMethod)`,
-/// `IngameOptions.cs:1537-1578`): the blips ride `colorMethod(num4 / 167)`
-/// (`:1554`), the sheets scale with `scale`, and the knob's origin is the
+/// `IngameOptions.cs:1564-1594`): the blips ride `colorMethod(num4 / 167)`
+/// (`:1581-1582`), the sheets scale with `scale`, and the knob's origin is the
 /// scaled sheet centre. `lockState` stays 0 here; the keybind slider rows use
 /// [`draw_value_bar_with_lock`] for the locked/dim highlight overrides.
 #[allow(clippy::too_many_arguments)]
@@ -169,8 +169,8 @@ pub fn draw_value_bar_at(
     );
 }
 
-/// [`draw_value_bar_at`] with `DrawValueBar`'s `lockState` (`:1537`,
-/// `:1558-1565`): `2` suppresses the hover highlight, `1` forces it on. The
+/// [`draw_value_bar_at`] with `DrawValueBar`'s `lockState` (`:1564`,
+/// `:1586-1593`): `2` suppresses the hover highlight, `1` forces it on. The
 /// keybind slider rows pass their `num2` (`UIKeybindingSliderItem.cs:83`); every
 /// other caller leaves it 0.
 #[allow(clippy::too_many_arguments)]
@@ -186,11 +186,11 @@ pub fn draw_value_bar_with_lock(
     lock_state: i32,
 ) {
     let (rect, hit) = value_bar_rects_at(right_x, center_y, scale);
-    // `sb.Draw(value, rectangle, Color.White)` (`IngameOptions.cs:1548`).
+    // `sb.Draw(value, rectangle, Color.White)` (`IngameOptions.cs:1575`).
     if let Some(uv) = lookups.hud_uv(lookups.ui_color_bar.as_ref()) {
         r.push_ui_sprite([rect[0], rect[1]], [rect[2], rect[3]], uv, [1.0; 4]);
     }
-    // The gradient blips (`IngameOptions.cs:1550-1555`): one per step, starting
+    // The gradient blips (`IngameOptions.cs:1576-1583`): one per step, starting
     // `5f*scale` in and `4f*scale` down, each `BLIP * scale` in size.
     if let Some(uv) = lookups.hud_uv(lookups.ui_color_blip.as_ref()) {
         for i in 0..BLIPS {
@@ -204,7 +204,7 @@ pub fn draw_value_bar_with_lock(
         }
     }
     // `TextureAssets.ColorHighlight` over the whole bar while hovered
-    // (`IngameOptions.cs:1557-1564`) — the inclusive-`Rectangle.Contains` test,
+    // (`IngameOptions.cs:1585-1593`) — the inclusive-`Rectangle.Contains` test,
     // with `lockState`'s two overrides.
     let mut flag = in_rect(mouse, hit);
     if lock_state == 2 {
@@ -220,7 +220,7 @@ pub fn draw_value_bar_with_lock(
             );
         }
     }
-    // `TextureAssets.ColorSlider`, centre origin (`IngameOptions.cs:1566`).
+    // `TextureAssets.ColorSlider`, centre origin (`IngameOptions.cs:1594`).
     if let Some(uv) = lookups.hud_uv(lookups.ui_color_slider.as_ref()) {
         let centre = value_bar_knob_at(rect, value, scale);
         r.push_ui_sprite(
@@ -243,8 +243,8 @@ pub struct HslBars {
     pub a: f32,
 }
 
-/// Bar tops: `num9`, `num9+26`, `num9+52`, `num9+78` (`Main.cs:51118`, `:51167`,
-/// `:51199`, `:51239`). Index 3 is the alpha bar (menuMode 252 only).
+/// Bar tops: `num9`, `num9+26`, `num9+52`, `num9+78` (`Main.cs:52498`, `:52547`,
+/// `:52581`, `:52623`). Index 3 is the alpha bar (menuMode 252 only).
 pub fn color_slider_tops(top: f32) -> [f32; 4] {
     [top, top + 26.0, top + 52.0, top + 78.0]
 }
@@ -256,20 +256,22 @@ pub fn color_slider_left(screen_w: f32) -> f32 {
     ((screen_w as i32) / 2 - (BAR_W as i32) / 2) as f32
 }
 
-/// Hit box: the bar rect inflated by 4 px on every side (`Main.cs:51142` and the
-/// row twins: `mouseX > num53 - 4 && mouseX < num53 + Hue.Width() + 4 && ...`).
+/// Hit box: the bar rect inflated by 4 px on every side (`Main.cs:52521` and the
+/// row twins `:52555`, `:52594`, `:52633`:
+/// `mouseX > num53 - 4 && mouseX < num53 + Hue.Width() + 4 && ...`).
 pub fn color_slider_hit(left: f32, top: f32) -> [f32; 4] {
     [left - 4.0, top - 4.0, BAR_W + 8.0, BAR_H + 8.0]
 }
 
-/// Knob top-left (`Main.cs:51146` and the sBar/lBar/aBar twins): the 3-arg
+/// Knob top-left (`Main.cs:52525` and the sBar/lBar/aBar twins `:52559`,
+/// `:52598`, `:52637`): the 3-arg
 /// `SpriteBatch.Draw` has a zero origin and the C# int-divides the sheet sizes
 /// *before* the float cast — `ColorSlider.Width()/2 = 5`,
 /// `ColorSlider.Height()/2 = 12`, `Hue.Height()/2 = 8` — so the offset is
 /// `(left + HUE_TRAVEL*t - 5.0, top - 12.0 + 8.0)`, not the float halves.
 pub fn color_slider_knob(left: f32, top: f32, t: f32) -> [f32; 2] {
     // `(float)(TextureAssets.ColorSlider.Width() / 2)` and friends
-    // (`Main.cs:51146`): integer division (5, 12, 8), then the cast.
+    // (`Main.cs:52525`): integer division (5, 12, 8), then the cast.
     [
         left + HUE_TRAVEL * t - (KNOB_W as i32 / 2) as f32,
         top - (KNOB_H as i32 / 2) as f32 + (BAR_H as i32 / 2) as f32,
@@ -278,15 +280,15 @@ pub fn color_slider_knob(left: f32, top: f32, t: f32) -> [f32; 2] {
 
 /// Whether one colour-slider row takes the mouse: it strictly hovers the row's
 /// hit box while no grab is held, or it holds the grab ((hover && grab == 0) ||
-/// grab == id — `Main.cs:51142`, `:51177`, `:51212`, `:51253`). The strict
-/// four-side comparison is `ui::in_rect_strict` (`Main.cs:51142`'s open-on-
+/// grab == id — `Main.cs:52521`, `:52555`, `:52594`, `:52633`). The strict
+/// four-side comparison is `ui::in_rect_strict` (`Main.cs:52521`'s open-on-
 /// every-edge test), unlike the value bar's inclusive `Rectangle.Contains`.
 fn bar_active(left: f32, top: f32, id: u8, mouse: Vec2, grab: u8) -> bool {
     (in_rect_strict(mouse, color_slider_hit(left, top)) && grab == 0) || grab == id
 }
 
 /// The dragged 0..1 value of a row: `(mouseX - num53) / Hue.Width()`, clamped
-/// (`Main.cs:51154-51160` and the row twins).
+/// (`Main.cs:52533-52543` and the row twins).
 fn bar_value(left: f32, mouse_x: f32) -> f32 {
     ((mouse_x - left) / BAR_W).clamp(0.0, 1.0)
 }
@@ -297,12 +299,14 @@ fn bar_value(left: f32, mouse_x: f32) -> f32 {
 /// Also drives the `menu.rs` colour-screen tests, which compose it with the
 /// seeding and recompose steps around this function.
 ///
-/// Releasing the button clears the sticky grab (`Main.cs:51112-51115`); while it
+/// Releasing the button clears the sticky grab (`Main.cs:52491-52495`); while it
 /// is down, an active row takes the grab (1 hue, 2 sat, 3 lum, 4 alpha) and
-/// follows the mouse. The luminosity grab re-floors the stored value with
-/// `lum_floor` — 0.15 for menuMode 25, 0.0 for 252 (`Main.cs:51201-51202`):
-/// `l = t * (1 - floor) + floor` (`Main.cs:51232`). Returns the four
-/// `Slider_Highlight` flags.
+/// follows the mouse. Hue/sat/lum require `flag7 && !blockMouse` (flag7 =
+/// mouseLeft && !UsingGamepad, `Main.cs:52480`, `:52530`/`:52564`/`:52603`),
+/// alpha requires `mouseLeft && !blockMouse` (`:52642`). The luminosity grab
+/// re-floors the stored value with `lum_floor` — 0.15 for menuMode 25, 0.0 for
+/// 252 (`Main.cs:52583-52587`): `l = t * (1 - floor) + floor`
+/// (`Main.cs:52606-52616`). Returns the four `Slider_Highlight` flags.
 #[allow(clippy::too_many_arguments)]
 #[allow(dead_code)] // pure state half kept for the tests; `draw_color_sliders` inlines the per-row order
 pub(crate) fn color_sliders_update(
@@ -313,38 +317,46 @@ pub(crate) fn color_sliders_update(
     alpha_bar: bool,
     mouse: Vec2,
     mouse_down: bool,
+    using_gamepad: bool,
+    block_mouse: bool,
     grab: &mut u8,
 ) -> [bool; 4] {
     let left = color_slider_left(screen_w);
     let tops = color_slider_tops(top);
     if !mouse_down {
-        // `if (!Main.mouseLeft) { this.grabColorSlider = 0; ... }` (`:51112-51115`).
+        // `if (!Main.mouseLeft) { grabColorSlider = 0; blockMouse = false; }`
+        // (`Main.cs:52491-52495`).
         *grab = 0;
     }
+    // `flag7 = mouseLeft && !PlayerInput.UsingGamepad` (`Main.cs:52480`);
+    // hue/sat/lum grab under `flag7 && !blockMouse` (`:52530`/`:52564`/`:52603`),
+    // alpha under `mouseLeft && !blockMouse` (`:52642`).
+    let rows_down = mouse_down && !using_gamepad && !block_mouse;
+    let alpha_down = mouse_down && !block_mouse;
     let mut highlight = [false; 4];
 
-    // Hue — grab 1 (`Main.cs:51142-51163`).
+    // Hue — grab 1 (`Main.cs:52521-52545`).
     highlight[0] = bar_active(left, tops[0], 1, mouse, *grab);
-    if highlight[0] && mouse_down {
+    if highlight[0] && rows_down {
         *grab = 1;
         bars.h = bar_value(left, mouse.x);
     }
-    // Saturation — grab 2 (`Main.cs:51177-51195`).
+    // Saturation — grab 2 (`Main.cs:52555-52579`).
     highlight[1] = bar_active(left, tops[1], 2, mouse, *grab);
-    if highlight[1] && mouse_down {
+    if highlight[1] && rows_down {
         *grab = 2;
         bars.s = bar_value(left, mouse.x);
     }
-    // Luminosity — grab 3, re-floored (`Main.cs:51212-51232`).
+    // Luminosity — grab 3, re-floored (`Main.cs:52594-52618`).
     highlight[2] = bar_active(left, tops[2], 3, mouse, *grab);
-    if highlight[2] && mouse_down {
+    if highlight[2] && rows_down {
         *grab = 3;
         bars.l = bar_value(left, mouse.x) * (1.0 - lum_floor) + lum_floor;
     }
-    // Alpha — grab 4, only while the alpha bar shows (`Main.cs:51253-51269`).
+    // Alpha — grab 4, only while the alpha bar shows (`Main.cs:52633-52657`).
     if alpha_bar {
         highlight[3] = bar_active(left, tops[3], 4, mouse, *grab);
-        if highlight[3] && mouse_down {
+        if highlight[3] && alpha_down {
             *grab = 4;
             bars.a = bar_value(left, mouse.x);
         }
@@ -359,7 +371,11 @@ pub(crate) fn color_sliders_update(
 /// 1 hue, 2 sat, 3 lum, 4 alpha while the button is down; 0 otherwise.
 /// `lum_floor` is 0.15 for menuMode 25 and 0.0 for 252 (`Main.cs:52583-52587`):
 /// the knob maps `(l - floor) / (1 - floor)` and a grab stores
-/// `l = t * (1 - floor) + floor`.
+/// `l = t * (1 - floor) + floor`. Grabs follow C#'s gates: hue/sat/lum under
+/// `flag7 && !blockMouse` (flag7 = mouseLeft && !UsingGamepad, `Main.cs:52480`,
+/// `:52530`/`:52564`/`:52603`), alpha under `mouseLeft && !blockMouse`
+/// (`:52642`); `block_mouse` is the caller's `Main.blockMouse` latch (armed on
+/// the page change, cleared by the caller on release inside the colour screen).
 // Consumed by the cursor / border colour screens (`menu.rs`). Returns the
 // four highlight flags (W4-g23: the menu's `focusColor` wiring reads them —
 // the flags ARE the `Main.focusColor = 1/2/3/4` conditions, `Main.cs:52528`
@@ -378,6 +394,8 @@ pub fn draw_color_sliders(
     alpha_bar: bool,
     mouse: Vec2,
     mouse_down: bool,
+    using_gamepad: bool,
+    block_mouse: bool,
     grab: &mut u8,
 ) -> [bool; 4] {
     let left = color_slider_left(screen_w);
@@ -393,6 +411,11 @@ pub fn draw_color_sliders(
         // (`Main.cs:52491-52495`).
         *grab = 0;
     }
+    // `flag7 = mouseLeft && !PlayerInput.UsingGamepad` (`Main.cs:52480`);
+    // hue/sat/lum grab under `flag7 && !blockMouse` (`:52530`/`:52564`/`:52603`),
+    // alpha under `mouseLeft && !blockMouse` (`:52642`).
+    let rows_down = mouse_down && !using_gamepad && !block_mouse;
+    let alpha_down = mouse_down && !block_mouse;
     let mut highlight = [false; 4];
 
     // Hue row (`Main.cs:52520-52545`): the `Hue` gradient and the knob from
@@ -410,7 +433,7 @@ pub fn draw_color_sliders(
         let k = color_slider_knob(left, tops[0], bars.h);
         r.push_ui_sprite([k[0], k[1]], [KNOB_W, KNOB_H], uv, [1.0; 4]);
     }
-    if highlight[0] && mouse_down {
+    if highlight[0] && rows_down {
         *grab = 1;
         bars.h = bar_value(left, mouse.x);
     }
@@ -432,7 +455,7 @@ pub fn draw_color_sliders(
         knob_uv,
         |i| color::hsl_to_rgb(bars.h as f64, blip_step(i), bars.l as f64, 255),
     );
-    if highlight[1] && mouse_down {
+    if highlight[1] && rows_down {
         *grab = 2;
         bars.s = bar_value(left, mouse.x);
     }
@@ -454,7 +477,7 @@ pub fn draw_color_sliders(
         knob_uv,
         |i| color::hsl_to_rgb(bars.h as f64, bars.s as f64, blip_step(i), 255),
     );
-    if highlight[2] && mouse_down {
+    if highlight[2] && rows_down {
         *grab = 3;
         bars.l = bar_value(left, mouse.x) * (1.0 - lum_floor) + lum_floor;
     }
@@ -481,7 +504,7 @@ pub fn draw_color_sliders(
                 )
             },
         );
-        if highlight[3] && mouse_down {
+        if highlight[3] && alpha_down {
             *grab = 4;
             bars.a = bar_value(left, mouse.x);
         }
@@ -489,15 +512,15 @@ pub fn draw_color_sliders(
     highlight
 }
 
-/// `(float)num / (float)num54` of the C# blip loops (`Main.cs:51171` and the row
-/// twins). C# `hslToRgb` takes `float` parameters (`Main.cs:47890`), so the
+/// `(float)num / (float)num54` of the C# blip loops (`Main.cs:52551` and the row
+/// twins). C# `hslToRgb` takes `float` parameters (`Main.cs:49226`), so the
 /// ratio is computed in `f32` exactly as upstream and only widened to the `f64`
 /// parameters of the Rust `color::hsl_to_rgb` port at the call sites.
 fn blip_step(i: i32) -> f64 {
     (i as f32 / BLIPS as f32) as f64
 }
 
-/// One blip-bar row (`Main.cs:51167-51178` and the twins): the ColorBar sheet,
+/// One blip-bar row (`Main.cs:52548-52579` and the twins): the ColorBar sheet,
 /// the `0..=167` gradient blips 5 px in / 4 px down, the highlight overlay while
 /// active, then the knob. `blip_color` colors the i-th blip.
 #[allow(clippy::too_many_arguments)]
@@ -973,8 +996,8 @@ mod tests {
         assert_eq!(locks.usage_level(0), USAGE_NOT_SELECTED);
     }
 
-    // Expected values derived from `IngameOptions.cs:1537-1580` /
-    // `Main.cs:51102-51284` / `Utils.cs:102-105` — never from this code.
+    // Expected values derived from `IngameOptions.cs:1564-1606` /
+    // `Main.cs:52489-52668` / `Utils.cs:102-105` — never from this code.
 
     #[test]
     fn color_lerp_black_to_white_truncates_every_channel() {
@@ -986,8 +1009,8 @@ mod tests {
 
     #[test]
     fn value_bar_rects_match_the_ingame_options_geometry() {
-        // valuePosition.X -= width, Y - height/2 (`IngameOptions.cs:1541-1543`);
-        // hit = Inflate(-5, 0) (`:1556`).
+        // valuePosition.X -= width, Y - height/2 (`IngameOptions.cs:1571-1573`);
+        // hit = Inflate(-5, 0) (`:1584`).
         let (rect, hit) = value_bar_rects(797.0, 332.0);
         assert_eq!(rect, [619.0, 324.0, 178.0, 16.0]);
         assert_eq!(hit, [624.0, 324.0, 168.0, 16.0]);
@@ -1003,8 +1026,8 @@ mod tests {
     #[test]
     fn value_bar_value_divides_over_the_inflated_hit_rect() {
         let (rect, _) = value_bar_rects(797.0, 332.0);
-        // `IngameOptions.cs:1556` inflates the drawn rect to X = 624, W = 168
-        // before `:1570-1579` divide, so the hit geometry is the divisor.
+        // `IngameOptions.cs:1584` inflates the drawn rect to X = 624, W = 168
+        // before `:1595-1605` divide, so the hit geometry is the divisor.
         // Centre: (708 - 624) / 168 = 0.5.
         assert_eq!(value_bar_value(rect, 708.0), 0.5, "708 = 624 + 84");
         // The inflated slope, not the drawn one: 666 is 42 px into the hit box
@@ -1014,7 +1037,7 @@ mod tests {
         // Main.mouseX <= rectangle.X + rectangle.Width`).
         assert_eq!(value_bar_value(rect, 624.0), 0.0);
         assert_eq!(value_bar_value(rect, 792.0), 1.0);
-        // Positional clamp outside the hit box (`IngameOptions.cs:1575-1579`):
+        // Positional clamp outside the hit box (`IngameOptions.cs:1595-1605`):
         // left of X reads 0 (619 is the drawn left edge), right of X + W reads 1.
         assert_eq!(value_bar_value(rect, 619.0), 0.0);
         assert_eq!(value_bar_value(rect, 797.0), 1.0);
@@ -1034,19 +1057,19 @@ mod tests {
 
     #[test]
     fn color_slider_geometry_matches_the_hsl_block() {
-        // `Main.cs:51118` (`num52 = num9`) and the `+= 26` steps (`:51167`,
-        // `:51199`, `:51239`).
+        // `Main.cs:52498` (`num52 = num9`) and the `+= 26` steps (`:52547`,
+        // `:52581`, `:52623`).
         assert_eq!(color_slider_tops(320.0), [320.0, 346.0, 372.0, 398.0]);
         // `Main.cs:52499`: screenWidth/2 - Hue.Width()/2 = 800 - 89.
         assert_eq!(color_slider_left(1600.0), 711.0);
         // Odd width: `int num54 = screenWidth / 2 - TextureAssets.Hue.Width() / 2;`
         // (`Main.cs:52499`) int-divides: 1601 / 2 = 800, 800 - 89 = 711 (not 711.5).
         assert_eq!(color_slider_left(1601.0), 711.0);
-        // `Main.cs:51146`: the C# int-divides the sheet sizes before the float
+        // `Main.cs:52525`: the C# int-divides the sheet sizes before the float
         // cast (11/2 = 5, 25/2 = 12, 16/2 = 8), so
         // x = 711 + 176*0.5 - 5 = 794 and y = 320 - 12 + 8 = 316.
         assert_eq!(color_slider_knob(711.0, 320.0, 0.5), [794.0, 316.0]);
-        // `Main.cs:51142`: the hit box inflates by 4 on every side.
+        // `Main.cs:52521`: the hit box inflates by 4 on every side.
         assert_eq!(color_slider_hit(711.0, 320.0), [707.0, 316.0, 186.0, 24.0]);
     }
 
@@ -1068,10 +1091,12 @@ mod tests {
         let tops = color_slider_tops(320.0);
         // Mouse at t = 0.5 inside the luminosity row's hit box, button down.
         let mouse = Vec2::new(left + 0.5 * BAR_W, tops[2] + BAR_H / 2.0);
-        let hl = color_sliders_update(1600.0, 320.0, &mut bars, 0.15, false, mouse, true, &mut grab);
+        let hl = color_sliders_update(
+            1600.0, 320.0, &mut bars, 0.15, false, mouse, true, false, false, &mut grab,
+        );
         assert_eq!(grab, 3);
         assert!(hl[2]);
-        // `l = 0.5 * (1 - 0.15) + 0.15 = 0.575` (`Main.cs:51232`).
+        // `l = 0.5 * (1 - 0.15) + 0.15 = 0.575` (`Main.cs:52616`).
         assert!((bars.l - 0.575).abs() < 1e-6, "l = {}", bars.l);
         // The knob maps (0.575 - 0.15) / 0.85 back to t = 0.5.
         let t = (bars.l - 0.15) / (1.0 - 0.15);
@@ -1092,27 +1117,73 @@ mod tests {
         let tops = color_slider_tops(320.0);
         // Grab from inside the row, at t = 0.5.
         let mouse = Vec2::new(left + 89.0, tops[0] + BAR_H / 2.0);
-        color_sliders_update(1600.0, 320.0, &mut bars, 0.15, false, mouse, true, &mut grab);
+        color_sliders_update(
+            1600.0, 320.0, &mut bars, 0.15, false, mouse, true, false, false, &mut grab,
+        );
         assert_eq!(grab, 1);
         assert_eq!(bars.h, 0.5);
         // Sliding past the right edge while held clamps to 1
-        // (`Main.cs:51154-51161`, the grab sticks outside the hit box).
+        // (`Main.cs:52533-52543`, the grab sticks outside the hit box).
         let mouse = Vec2::new(left + BAR_W + 50.0, tops[0] + BAR_H / 2.0);
-        color_sliders_update(1600.0, 320.0, &mut bars, 0.15, false, mouse, true, &mut grab);
+        color_sliders_update(
+            1600.0, 320.0, &mut bars, 0.15, false, mouse, true, false, false, &mut grab,
+        );
         assert_eq!(bars.h, 1.0);
         // The alpha row is out of reach without its bar (menuMode 25): the
         // sticky hue grab keeps holding.
         let mouse = Vec2::new(left + 89.0, tops[3] + BAR_H / 2.0);
-        color_sliders_update(1600.0, 320.0, &mut bars, 0.15, false, mouse, true, &mut grab);
+        color_sliders_update(
+            1600.0, 320.0, &mut bars, 0.15, false, mouse, true, false, false, &mut grab,
+        );
         assert_eq!(grab, 1, "grab stays on the hue row");
         assert_eq!(bars.a, 0.0);
         // Released, then pressed again with the alpha bar shown (menuMode 252):
         // the same spot grabs row 4.
-        color_sliders_update(1600.0, 320.0, &mut bars, 0.15, false, mouse, false, &mut grab);
+        color_sliders_update(
+            1600.0, 320.0, &mut bars, 0.15, false, mouse, false, false, false, &mut grab,
+        );
         assert_eq!(grab, 0);
-        color_sliders_update(1600.0, 320.0, &mut bars, 0.0, true, mouse, true, &mut grab);
+        color_sliders_update(
+            1600.0, 320.0, &mut bars, 0.0, true, mouse, true, false, false, &mut grab,
+        );
         assert_eq!(grab, 4);
         assert_eq!(bars.a, 0.5);
+    }
+
+    /// The C# grab gates (`Main.cs:52480`, `:52530`/`:52564`/`:52603`, `:52642`):
+    /// hue/sat/lum need `mouseLeft && !UsingGamepad && !blockMouse`, alpha needs
+    /// `mouseLeft && !blockMouse` — so a legacy `blockMouse` latch blocks all
+    /// four rows while a gamepad profile blocks only the first three.
+    #[test]
+    fn colour_slider_grabs_honour_block_mouse_and_gamepad() {
+        let left = color_slider_left(1600.0);
+        let tops = color_slider_tops(320.0);
+        let on_hue = Vec2::new(left + 89.0, tops[0] + BAR_H / 2.0);
+        let on_alpha = Vec2::new(left + 89.0, tops[3] + BAR_H / 2.0);
+        // block_mouse (the menuMode-change latch) blocks every row.
+        for mouse in [on_hue, on_alpha] {
+            let mut bars = HslBars { h: 0.25, s: 0.5, l: 0.75, a: 0.5 };
+            let before = bars;
+            let mut grab: u8 = 0;
+            color_sliders_update(
+                1600.0, 320.0, &mut bars, 0.0, true, mouse, true, false, true, &mut grab,
+            );
+            assert_eq!(grab, 0);
+            assert_eq!(bars, before);
+        }
+        // using_gamepad blocks hue/sat/lum but not alpha (`:52642`).
+        let mut bars = HslBars { h: 0.25, s: 0.5, l: 0.75, a: 0.5 };
+        let mut grab: u8 = 0;
+        color_sliders_update(
+            1600.0, 320.0, &mut bars, 0.0, true, on_hue, true, true, false, &mut grab,
+        );
+        assert_eq!(grab, 0);
+        assert_eq!(bars.h, 0.25);
+        color_sliders_update(
+            1600.0, 320.0, &mut bars, 0.0, true, on_alpha, true, true, false, &mut grab,
+        );
+        assert_eq!(grab, 4);
+        assert!((bars.a - 0.5).abs() < 1e-6);
     }
 
     #[test]
@@ -1123,21 +1194,23 @@ mod tests {
         // Button down but over nothing: nothing moves and no grab starts.
         let mut grab: u8 = 0;
         let hl = color_sliders_update(
-            1600.0, 320.0, &mut bars, 0.15, true, outside, true, &mut grab,
+            1600.0, 320.0, &mut bars, 0.15, true, outside, true, false, false, &mut grab,
         );
         assert_eq!(bars, before);
         assert_eq!(grab, 0);
         assert!(!hl.iter().any(|h| *h));
-        // Releasing the button clears a stale grab (`Main.cs:51112-51115`).
+        // Releasing the button clears a stale grab (`Main.cs:52491-52495`).
         let mut grab: u8 = 2;
-        color_sliders_update(1600.0, 320.0, &mut bars, 0.15, true, outside, false, &mut grab);
+        color_sliders_update(
+            1600.0, 320.0, &mut bars, 0.15, true, outside, false, false, false, &mut grab,
+        );
         assert_eq!(grab, 0);
         assert_eq!(bars, before);
     }
 
     #[test]
     fn alpha_blips_use_the_xna_color_mul_truncation() {
-        // `Main.cs:51242-51246`: `color6 * (num61/num54)`, where `color6` is
+        // `Main.cs:52626-52631`: `color6 * (num62/num55)`, where `color6` is
         // `hslToRgb(h, s, l)` with alpha 255. 84/167 = 0.502994..:
         // 200 -> 100.59, 100 -> 50.29, 50 -> 25.14, 255 -> 128.26, all truncated.
         // (The plan table's "127" alpha contradicts its own truncation rule.)

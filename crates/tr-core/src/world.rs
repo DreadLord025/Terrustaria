@@ -186,6 +186,15 @@ pub struct World {
     /// `GenVars.rockLayer` (`TerrainPass.cs:232`): the RAW running rock line
     /// before the /6 snap. The remix lava override reads it (`:218`, A1-5).
     pub rock_raw: f64,
+    /// `Dirt Wall Backgrounds` (`WorldGen.cs:11906-11915`) per-column stop
+    /// offset: the clamped `Next(-1, 2)` walk `num` (0..=10) of each column,
+    /// or `-1` where the pass painted nothing (gate closed / not run yet).
+    /// The mud-wall arm's wall-above veto (`:78003`,
+    /// `Main.tile[k, l - 1].wall != 2`) reads it: the port's `fill_terrain`
+    /// pre-walls dirt 2 far below the band, so only rows `y < worldSurface +
+    /// 10` with `y <= worldSurface + num[x]` carry a genuine band dirt wall.
+    /// Runtime-only worldgen state (never saved).
+    pub dirt_wall_band: Vec<i8>,
     /// `GenVars.desertHiveHigh` (`WorldGen.cs:11147`): the underground desert
     /// hive's tight top row — reset to `maxTilesY` and narrowed by
     /// `UpdateDesertHiveBounds` (`:10991-10997`) as the hive carves. Published
@@ -1388,6 +1397,7 @@ impl World {
             surface_high: height as f64 * 0.25,
             rock_layer: height as f64 * 0.45,
     rock_raw: height as f64 * 0.45,
+            dirt_wall_band: Vec::new(),
             // `WorldGen.Reset` (`WorldGen.cs:11147-11148`): the desert-hive
             // sentinels maxTilesY / 0 until a hive narrows them.
             desert_hive_high: height,

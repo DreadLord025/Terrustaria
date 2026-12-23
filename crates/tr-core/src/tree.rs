@@ -21,7 +21,7 @@ pub fn is_tree(kind: u16) -> bool {
     matches!(kind, 5 | 583..=589 | 596 | 616 | 634)
 }
 
-/// `TileID.Sets.IsATreeTrunk` (`TileID.cs:487`): the trunk kinds the tree
+/// `TileID.Sets.IsATreeTrunk` (`TileID.cs:161`): the trunk kinds the tree
 /// walks count as "still a tree" — 5, 72 (the ash trunk) and the variant
 /// kinds 583-589/596/616/634. `is_tree` is the *drawing* set (no 72); this is
 /// the C#'s kill-side set.
@@ -48,7 +48,7 @@ pub enum TreeType {
     Ash,
 }
 
-/// `WorldGen.GetTreeType(int tileType)` (`WorldGen.cs:63075-63110`): the
+/// `WorldGen.GetTreeType(int tileType)` (`WorldGen.cs:63701-63736`): the
 /// ground tile under a tree names its family.
 pub fn tree_type_of(kind: u16) -> TreeType {
     match kind {
@@ -68,7 +68,7 @@ pub fn tree_type_of(kind: u16) -> TreeType {
     }
 }
 
-/// `WorldGen.TreeTypeDropsAcorns` (`WorldGen.cs:63112-63119`): every family
+/// `WorldGen.TreeTypeDropsAcorns` (`WorldGen.cs:63738-63745`): every family
 /// but the mushroom, the jungle and "none" drops acorns.
 pub fn tree_type_drops_acorns(tree_type: TreeType) -> bool {
     !matches!(
@@ -78,8 +78,8 @@ pub fn tree_type_drops_acorns(tree_type: TreeType) -> bool {
 }
 
 /// The wood item of a family — `KillTile_GetTreeDrops`'s switch
-/// (`WorldGen.cs:66224-66254`). The mushroom arm is RNG-gated in the C#
-/// (`genRand.Next(2) == 0 ? 183 : 0`, `:66241-66250`): the `Next(2)` roll
+/// (`WorldGen.cs:66826-66898`). The mushroom arm is RNG-gated in the C#
+/// (`genRand.Next(2) == 0 ? 183 : 0`, `:66878-66887`): the `Next(2)` roll
 /// lives in the caller's drop ladder, so this table returns only the 183
 /// arm; the forest keeps the default Wood (9).
 pub fn wood_item_for(tree_type: TreeType) -> u16 {
@@ -95,7 +95,7 @@ pub fn wood_item_for(tree_type: TreeType) -> u16 {
     }
 }
 
-/// `WorldGen.GetTreeBottom` (`WorldGen.cs:63436-63482`): the trunk column's
+/// `WorldGen.GetTreeBottom` (`WorldGen.cs:64064-64110`): the trunk column's
 /// ground cell. The palm walks down over the empty and palm cells; the other
 /// trees shift one column by their marker frame and then walk down over the
 /// trunk cells.
@@ -149,7 +149,7 @@ pub fn tree_bottom(world: &World, x: i32, y: i32) -> (i32, i32) {
     (bx, by)
 }
 
-/// `WorldGen.GetTreeTypeAndTreeBottom` (`WorldGen.cs:63055-63066`): the
+/// `WorldGen.GetTreeTypeAndTreeBottom` (`WorldGen.cs:63681-63692`): the
 /// family's ground-derived type plus the trunk column's ground cell.
 pub fn tree_type_and_bottom(world: &World, x: i32, y: i32) -> (TreeType, i32, i32) {
     let (bx, by) = tree_bottom(world, x, y);
@@ -160,13 +160,13 @@ pub fn tree_type_and_bottom(world: &World, x: i32, y: i32) -> (TreeType, i32, i3
     (tree_type, bx, by)
 }
 
-/// `TileFrameImportant`'s tree dispatch (`WorldGen.cs:85876-85911`): the
+/// `TileFrameImportant`'s tree dispatch (`WorldGen.cs:87470-87505`): the
 /// forest tree 5 runs `CheckTree`, the variant kinds run
 /// `CheckTreeWithSettings` with their ground test, and the palm 323 runs
 /// `CheckPalmTree`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TreeVariant {
-    /// Tile 5 — `WorldGen.CheckTree` (`WorldGen.cs:54570-54780`).
+    /// Tile 5 — `WorldGen.CheckTree` (`WorldGen.cs:55124-55259`).
     Forest,
     /// Tiles 583-589 — `CheckTreeWithSettings` + `GemTreeGroundTest`.
     Gem,
@@ -174,7 +174,7 @@ pub enum TreeVariant {
     Vanity,
     /// Tile 634 — `CheckTreeWithSettings` + `AshTreeGroundTest`.
     Ash,
-    /// Tile 323 — `WorldGen.CheckPalmTree` (`WorldGen.cs:54346-54400`).
+    /// Tile 323 — `WorldGen.CheckPalmTree` (`WorldGen.cs:54900-54954`).
     Palm,
 }
 
@@ -192,7 +192,7 @@ impl TreeVariant {
     }
 
     /// The ground type the check compares against. The forest tree folds the
-    /// grass family onto plain dirt (`WorldGen.cs:54611-54642`); the variants
+    /// grass family onto plain dirt (`WorldGen.cs:55165-55200`); the variants
     /// read the raw ground kind.
     pub fn ground_type(self, ground: i32) -> i32 {
         match self {
@@ -208,7 +208,7 @@ impl TreeVariant {
     /// `CheckTreeWithSettings` (`WorldGen.cs:54956`).
     ///
     /// The forest tree's own test is the folded dirt: `num4 == 2`
-    /// (`WorldGen.cs:55165-55196`). The variants use their own ground test:
+    /// (`WorldGen.cs:55165-55200`). The variants use their own ground test:
     /// `GemTreeGroundTest` (`:30606`), `VanityTreeGroundTest` (`:30619`) and
     /// `AshTreeGroundTest` (`:30632`).
     pub fn ground_valid(self, ground: i32) -> bool {
@@ -278,10 +278,10 @@ pub fn tree_frame(frame_y: i16) -> usize {
 }
 
 /// Biome variant table of `TileDrawing.GetTreeVariant`
-/// (TileDrawing.cs:1778-1808) applied to a GROUND kind, kind-only: the
+/// (TileDrawing.cs:1798-1828) applied to a GROUND kind, kind-only: the
 /// jungle's surface/underground split needs the ground row and lives in
 /// [`crate::drawdata::tree_variant`] (and the foliage probe
-/// `GetCommonTreeFoliageData`, WorldGen.cs:62930-62944). -1 = forest.
+/// `GetCommonTreeFoliageData`, WorldGen.cs:63555-63570). -1 = forest.
 #[inline]
 pub fn biome(kind: u16) -> i32 {
     match kind {
@@ -397,13 +397,13 @@ impl Foliage {
         })
     }
 
-    /// `WorldGen.GetCommonTreeFoliageData` (`WorldGen.cs:62882-63025`): the
+    /// `WorldGen.GetCommonTreeFoliageData` (`WorldGen.cs:63496-63651`): the
     /// world-dependent overrides on top of [`Foliage::for_ground`]'s kind table —
     /// the forest region styles (`TreeTops.GetTreeStyle(0..3)` at
-    /// `:62900-62918`), the jungle surface/underground split
-    /// (`TreeTops.GetTreeStyle(5)` at `:62934-62943`), the snow
-    /// `TreeTops.GetTreeStyle(6)` variants (`:62945-62978`) and the hallow
-    /// `GetHollowTreeFoliageStyle` style/frame (`:62979-63020`). `marker_x` is
+    /// `:63517-63542`), the jungle surface/underground split
+    /// (`TreeTops.GetTreeStyle(5)` at `:63559-63569`), the snow
+    /// `TreeTops.GetTreeStyle(6)` variants (`:63571-63604`) and the hallow
+    /// `GetHollowTreeFoliageStyle` style/frame (`:63605-63646`). `marker_x` is
     /// the canopy/branch marker column (the C# `i` of the `i % 3` / `i % 6` /
     /// `i % 10` bumps), `trunk_x` the trunk column the C# `num = i + xoffset`
     /// uses for the forest region pick, and `ground_y` the walked ground row
@@ -426,7 +426,7 @@ impl Foliage {
             return Some(f);
         }
         match ground_kind {
-            // `:62900-62918` — forest: the trunk column picks one of the four
+            // `:63517-63542` — forest: the trunk column picks one of the four
             // `TreeTops` regions (`Main.treeX[0..2]`); the style value 0 stays
             // sheet 0, 5 is sheet 10, every other value is `5 + style`.
             2 | 477 => {
@@ -446,7 +446,7 @@ impl Foliage {
                     _ => (5 + num4) as usize,
                 };
             }
-            // `:62930-62944` — jungle: surface style 2 (114 px), style 11 when
+            // `:63555-63570` — jungle: surface style 2 (114 px), style 11 when
             // `TreeTops(5) == 1`, and style 13 (116 px) underground (last wins).
             60 => {
                 if world.tree_tops[5] == 1 {
@@ -458,7 +458,7 @@ impl Foliage {
                     f.top_w = 116.0;
                 }
             }
-            // `:62945-62978` — snow: `TreeTops(6)` picks 12 (18 for `i % 10 == 0`)
+            // `:63571-63604` — snow: `TreeTops(6)` picks 12 (18 for `i % 10 == 0`)
             // or the 16/17 sheet pair by parity and the world's left/right half.
             147 => {
                 let num2 = world.tree_tops[6];
@@ -478,7 +478,7 @@ impl Foliage {
                     };
                 }
             }
-            // `:62979-63020` — hallow: `GetHollowTreeFoliageStyle` (19 → 120 px,
+            // `:63605-63646` — hallow: `GetHollowTreeFoliageStyle` (19 → 120 px,
             // 20 → style 20) plus the marker-column `treeFrame` bump.
             109 | 492 => {
                 let hollow = hollow_tree_foliage_style(world);
@@ -557,7 +557,7 @@ pub fn foliage_at(
             return Foliage::for_ground_at(world, x, tx, y + dy, kind, t.kind, frame_y);
         }
     }
-    // `return false` (`WorldGen.cs:63024`): no ground within 100 cells, no canopy.
+    // `return false` (`WorldGen.cs:63650`): no ground within 100 cells, no canopy.
     None
 }
 
@@ -573,11 +573,11 @@ pub fn is_common_ground(kind: u16) -> bool {
 
 /// Biome section of the trunk sheet (`Tiles_5.png`), the `GetTileDrawData`
 /// case-5 rewrite `tileFrameX += 176 * (GetTreeBiome(x, y, fx, fy) + 1)`
-/// (TileDrawing.cs:4645-4649). The probe shifts the column by the
+/// (TileDrawing.cs:4696-4703). The probe shifts the column by the
 /// trunk/branch marker frame and walks down cells of the START kind
-/// (`GetTreeBiome`, TileDrawing.cs:1735-1776); forest trees (-1) keep the
+/// (`GetTreeBiome`, TileDrawing.cs:1755-1796); forest trees (-1) keep the
 /// first 176 px section (offset 0). The variant trunks (583-589/596/616/634)
-/// have their own sheets and no shift (TileDrawing.cs:4650-4662).
+/// have their own sheets and no shift (TileDrawing.cs:4704-4716).
 pub fn trunk_sheet_offset_at(
     world: &World,
     x: i32,
@@ -592,12 +592,12 @@ pub fn trunk_sheet_offset_at(
     crate::drawdata::tree_frame_x_offset(world, x, y, frame_x, frame_y)
 }
 
-/// `WorldGen.GetHollowTreeFoliageStyle` (`WorldGen.cs:63027-63040`): the
+/// `WorldGen.GetHollowTreeFoliageStyle` (`WorldGen.cs:63653-63666`): the
 /// hallowBG switch — 4 → 19, 2/3 → 20, default 3. The port's worlds carry
 /// the `hallow_bg_style` byte (the `.wld` setBG(4) slot).
 ///
 /// The C# warms `WorldGen.TreeTops.GetTreeStyle(7)` before the switch and
-/// discards the result (`:63029`); the port has no `TreeTops` style cache
+/// discards the result (`:63655`); the port has no `TreeTops` style cache
 /// (it reads `world.tree_tops[*]` directly), so the warm-up has no state to
 /// touch and is intentionally omitted.
 pub fn hollow_tree_foliage_style(world: &World) -> i32 {
@@ -608,10 +608,10 @@ pub fn hollow_tree_foliage_style(world: &World) -> i32 {
     }
 }
 
-/// `WorldGen.GetTreeLeaf` (`WorldGen.cs:29384-29598`): the leaf-gore style
+/// `WorldGen.GetTreeLeaf` (`WorldGen.cs:29685-29900`): the leaf-gore style
 /// of a tree's top marker over its ground tile. Returns
 /// `(treeFrame, passStyle)`; `passStyle == -1` = no leaf family. The
-/// hallowed arm bumps `treeHeight` by 5 (`:29593`) — the caller's `ref`
+/// hallowed arm bumps `treeHeight` by 5 (`:29896`) — the caller's `ref`
 /// write, returned as the third element. The `render::foliage`
 /// `tree_leaf_pass_style` twin delegates here for the ambient leaves, so
 /// both hallow arms (style 3/19 `917 + …` and style 20 `1113 + …`) have a
@@ -626,7 +626,7 @@ pub fn tree_leaf(
 ) -> (i32, i32, i32) {
     let mut tree_frame = 0;
     let mut pass_style = -1;
-    // `:29388-29407` — the branch/top frame pick (both arms identical).
+    // `:29689-29710` — the branch/top frame pick (both arms identical).
     if matches!(top_frame_x, 22 | 44 | 66) {
         if top_frame_y == 220 {
             tree_frame = 1;
@@ -634,7 +634,7 @@ pub fn tree_leaf(
             tree_frame = 2;
         }
     }
-    // `:29408-29434` — the vanity/gem/ash top-kind overrides.
+    // `:29711-29735` — the vanity/gem/ash top-kind overrides.
     match top_kind {
         596 => pass_style = 1248,
         616 => pass_style = 1257,
@@ -645,7 +645,7 @@ pub fn tree_leaf(
     if pass_style > -1 {
         return (tree_frame, pass_style, 0);
     }
-    // `:29435-29595` — the ground-kind table.
+    // `:29736-29899` — the ground-kind table.
     let mut height_add = 0;
     match ground_kind {
         2 | 477 => pass_style = 910,
@@ -658,7 +658,7 @@ pub fn tree_leaf(
         147 => pass_style = 913,
         633 => pass_style = 1278,
         109 | 492 => {
-            // `:29467-29592` — the hallowed tables.
+            // `:29768-29897` — the hallowed tables.
             let num = 917;
             if hollow_tree_foliage_style(world) != 20 {
                 if x % 3 == 1 {

@@ -5221,8 +5221,8 @@ mod s1_p_i47_tests {
         assert_eq!(drops[0].count, 8);
     }
 
-    /// W4-g15 lane 5 — `MoveInWorld`'s ItemNoGravity arm (`WorldItem.cs:774-
-    /// 786`): a soul/essence/nebula/fragment (the 16-kind set, `ItemID.cs:1320`)
+    /// W4-g15 lane 5 — `MoveInWorld`'s ItemNoGravity arm (`WorldItem.cs:783-797`):
+    /// a soul/essence/nebula/fragment (the 16-kind set, `ItemID.cs:1106`)
     /// damps BOTH axes ×0.95 with the 0.1 rest snap, no gravity, no fall cap.
     /// A normal drop keeps the 0.1 gravity + 7 cap. The shimmered case routes
     /// to the float branch (never here).
@@ -5916,7 +5916,7 @@ mod s1_p_i47_tests {
         assert!((d.pos.x - (before.x + 1.9)).abs() < 1e-5, "full X: {}", d.pos.x - before.x);
         assert!((d.pos.y - (before.y + 0.1)).abs() < 1e-5, "full Y: {}", d.pos.y - before.y);
         // A dry drop one px above the floor lands flush in ONE tick with the
-        // residual as velocity (`Collision.cs:2394` → `ApplyMovement:1078`,
+        // residual as velocity (`Collision.cs:2401` → `ApplyMovement:1078`,
         // `:1094`), the same shape as the wet arm.
         let mut land = ItemDrop::new(2, 1, 0, 10.0 * TILE_PX, 303.0, 0.0, 2.0, 0.0);
         land.update(&w, 1.0 / 60.0);

@@ -5044,6 +5044,24 @@ mod tests {
             .all(|s| !matches!(s.kind, crate::chat::ChatSnippetKind::Item)));
     }
 
+    /// c22920/c22921 — `ChatManager.WaveColor` (`ChatManager.cs:38-44`):
+    /// `num = mouseTextColor / 255f; color = Color.Lerp(color, Color.Black,
+    /// 1f - num); color.A = mouseTextColor;` — XNA `Color.Lerp` truncates every
+    /// channel to a byte (`floor(c * m / 255)`), and `m == 0` is transparent
+    /// black (`Lerp(..., 1)`), not the old 0→255 full-bright substitution.
+    #[test]
+    fn c22920_chat_wave_color_truncates_like_color_lerp() {
+        // `m == 0`: RGB 0, A 0 — transparent, not full bright.
+        assert_eq!(chat_wave_color([255, 255, 255], 0), [0.0, 0.0, 0.0, 0.0]);
+        // `m == 255`: `Lerp(color, Black, 0)` = the colour untouched, A 255.
+        assert_eq!(chat_wave_color([255, 64, 10], 255), color::tint([255, 64, 10, 255]));
+        // `m == 200`: floor(255*200/255)=200, floor(64*200/255)=50,
+        // floor(10*200/255)=7, A = 200.
+        assert_eq!(chat_wave_color([255, 64, 10], 200), color::tint([200, 50, 7, 200]));
+        // Chat text colour (`Color.White`) pulses through the same truncation.
+        assert_eq!(chat_wave_color([255, 255, 255], 190), color::tint([190, 190, 190, 190]));
+    }
+
     /// F590/c2458 — the `ui/mod.rs` half: `DrawHotbarLockIcon`'s hover label
     /// (`Main.cs:43628-43635`) and the `mouseInterface` / `mouseText` frame
     /// claims (`:43627`, `:43636`) are wired into `draw_hud`.
@@ -5217,11 +5235,11 @@ pub(crate) fn chat_wave_color(c: [u8; 3], m: u8) -> [f32; 4] {
     [ch(c[0]), ch(c[1]), ch(c[2]), num]
 }
 
-/// The chat draw (`Main.DrawPlayerChat`, `Main.cs:40923-40999` +
+/// The chat draw (`Main.DrawPlayerChat`, `Main.cs:42008-42085` +
 /// `RemadeChatMonitor.DrawChat`): the blinker and the input strip live
-/// inside the `drawingPlayerChat` arm only (`:40932-40996`), but
+/// inside the `drawingPlayerChat` arm only (`:42012-42082`), but
 /// `chatMonitor.DrawChat(Main.drawingPlayerChat)` runs **unconditionally**
-/// (`:40997`) — the fresh lines stay visible in the corner while the input
+/// (`:42083`) — the fresh lines stay visible in the corner while the input
 /// is closed, gated per line by `CanBeShownWhenChatIsClosed`
 /// (`ChatMessageContainer.cs:23`). Rows anchor at
 /// `(88, screenHeight - 30 - 28 - i*22)` (`RemadeChatMonitor.cs:84`),

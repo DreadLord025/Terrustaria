@@ -722,13 +722,14 @@ pub fn place_tile_with_entities(
 /// `type = num`): the `:60070-60073` `Clear(Tile | TilePaint | Slope)` on
 /// the free cell (the stale frames/paint/slope wipe — the liquid and wall
 /// survive, the `place_tile` precedent), then the type write with the
-/// frames left for the tail's `SquareTileFrame` (`:60261`, the
-/// `after_edit` re-frame — the `TruncatesWalls` `SquareWallFrame`
-/// `:60257-60260` never fires for a served kind). The 53/396/397 paint
-/// arms (`:60237-60247`) ride the world's seed flags: the rainbow paint
-/// needs `SpecialSeedFeatures.RainbowSandAndBlackSandWalls` (the shimmer
-/// ocean mode the port does not generate — folds off, the `convert_sized`
-/// precedent); the anniversary `color(7)` needs `tenthAnniversaryWorld &&
+/// frames left for the tail's `SquareTileFrame` (`:60854-60858`, the
+/// exact 3x3 `SquareTileFrame` — the `TruncatesWalls` `SquareWallFrame`
+/// never fires for a served kind). The 53/396/397 paint arms
+/// (`:60834-60843`) ride the world's seed flags: the rainbow paint
+/// (`SpecialSeedFeatures.RainbowSandAndBlackSandWalls` =
+/// `Main.onlyShimmerOceanWorlds`, `Main.cs:2873-2883`) is checked first and
+/// paints `GetRainbowPaintIDForPosition(i, j, wiggly: true)`; otherwise the
+/// anniversary `color(7)` needs `tenthAnniversaryWorld &&
 /// !remixWorld && !notTheBeesWorld && !dontStarveWorld` — ported verbatim
 /// over `world.seeds`. The `:60263-60290` sound/dust tail is the caller's
 /// (the falling arm queues the `place_tile_sound` cue on the pool's sound
@@ -3120,6 +3121,20 @@ mod tests {
             assert!(w.frame_important[19], "frame_important[19] mirrored");
             assert_stale_cell_cleared(&t, "platform");
         }
+        // c27833 — the legacy platform tail is the 3×3 `SquareTileFrame`
+        // (`WorldGen.cs:81694-81705`), not the radius-2 5×5 superset: a
+        // distance-2 cell keeps its paint/slope.
+        let mut w = object_world();
+        let far = w.index(8, 19);
+        w.tiles[far].set_paint(5);
+        w.tiles[far].set_slope(2);
+        assert!(place_item_tile(&mut w, 10, 19, 19, 0, 1));
+        let far_t = *w.tile(8, 19).unwrap();
+        assert_eq!(
+            (far_t.paint(), far_t.slope()),
+            (5, 2),
+            "the 3x3 SquareTileFrame never visits the distance-2 cell"
+        );
         // An occupied cell refuses and writes nothing (the case-19 guard).
         let mut w = object_world();
         set_active(&mut w, 10, 19, 1);
@@ -3402,7 +3417,7 @@ mod tests {
     fn the_water_torch_places_in_lava_the_csharp_gate_reads_water_placement_only() {
         // The 8/11/17 sub-tiles carry `lava_placement: Allowed` (registry
         // D_4_S8/S11/S17), so the C#'s `WaterPlacement != Allowed` gate
-        // (`:59463`) — which reads WaterPlacement only — lets them into lava
+        // (`:60060`) — which reads WaterPlacement only — lets them into lava
         // too. The port's gate reads water_placement (Allowed), so lava is
         // accepted exactly like the C# (the lava_death flag is a separate
         // post-placement system, unported).
@@ -3572,6 +3587,42 @@ mod tests {
                 "plain route kind {kind}"
             );
         }
+        // c27839 — `WorldGen.cs:60834-60843`: the rainbow branch
+        // (`SpecialSeedFeatures.RainbowSandAndBlackSandWalls` =
+        // `Main.onlyShimmerOceanWorlds`, DRUNK + TENTH_ANNIVERSARY without
+        // REMIX/ZENITH/NOT_THE_BEES) wins over the anniversary paint on both
+        // routes; `GetRainbowPaintIDForPosition(10, 19, wiggly: true)` = 13.
+        for kind in [53u16, 396, 397] {
+            let mut w = object_world();
+            w.seeds.insert(SeedFlags::DRUNK);
+            w.seeds.insert(SeedFlags::TENTH_ANNIVERSARY);
+            assert!(place_tile_forced(&mut w, 10, 19, kind));
+            assert_eq!(
+                w.tile(10, 19).unwrap().paint(),
+                13,
+                "forced rainbow paint kind {kind}"
+            );
+        }
+        let mut w = object_world();
+        w.seeds.insert(SeedFlags::DRUNK);
+        w.seeds.insert(SeedFlags::TENTH_ANNIVERSARY);
+        assert!(place_tile(&mut w, 10, 19, 53));
+        assert_eq!(
+            w.tile(10, 19).unwrap().paint(),
+            13,
+            "plain rainbow paint"
+        );
+        // ZENITH disables `onlyShimmerOceanWorlds`: the anniversary arm wins.
+        let mut w = object_world();
+        w.seeds.insert(SeedFlags::DRUNK);
+        w.seeds.insert(SeedFlags::TENTH_ANNIVERSARY);
+        w.seeds.insert(SeedFlags::ZENITH);
+        assert!(place_tile_forced(&mut w, 10, 19, 53));
+        assert_eq!(
+            w.tile(10, 19).unwrap().paint(),
+            7,
+            "zenith falls back to the anniversary paint"
+        );
     }
 
     /// W4-g78 DOC-SWEEP lane 4 — the Echo Monolith (tile 657, item 5345)

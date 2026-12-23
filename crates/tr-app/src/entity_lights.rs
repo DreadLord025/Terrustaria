@@ -287,12 +287,12 @@ pub(crate) fn shimmer_light(
     ))
 }
 
-/// `WorldItem.UpdateItem_VisualEffects` (`WorldItem.cs:1204-1649`): the
+/// `WorldItem.UpdateItem_VisualEffects` (`WorldItem.cs:1221-1681`): the
 /// `AddLight` source this drop contributes this tick, or `None`.
 ///
 /// `pos` is the drop's top-left and `size` its box side (the port's items are
 /// uniformly `SIZE`×`SIZE`, `item.rs:151`; C# reads `width`/`height`, equal for
-/// a dropped item). `wet` is `base.wet` (`WorldItem.cs:881`).
+/// a dropped item). `wet` is `base.wet` (`WorldItem.cs:882-893`).
 pub(crate) fn item_light(
     def: &ItemDef,
     pos: Vec2,
@@ -305,50 +305,50 @@ pub(crate) fn item_light(
     let mut y = XAnchor::Center;
     let rgb: [f32; 3];
 
-    // The arm order is `WorldItem.cs:1295-1648`, verbatim; the rand/essScale
-    // head (`:1206-1293`) is `crate::item_lights::rand_light`, fed from the
+    // The arm order is `WorldItem.cs:1333-1680`, verbatim; the rand/essScale
+    // head (`:1223-1331`) is `crate::item_lights::rand_light`, fed from the
     // fixed step so its draws ride the `UpdateItems` stream.
     if kind == 3822 {
-        // `:1306` — `AddLight(base.Center, 0.1f, 0.3f, 0.1f)`.
+        // `:1335` — `AddLight(base.Center, 0.1f, 0.3f, 0.1f)`.
         rgb = [0.1, 0.3, 0.1];
     } else if kind == 1970 {
-        rgb = [0.75, 0.0, 0.75]; // `:1310`
+        rgb = [0.75, 0.0, 0.75]; // `:1339`
     } else if kind == 1972 {
-        rgb = [0.0, 0.0, 0.75]; // `:1314`
+        rgb = [0.0, 0.0, 0.75]; // `:1343`
     } else if kind == 1971 {
-        rgb = [0.75, 0.75, 0.0]; // `:1318`
+        rgb = [0.75, 0.75, 0.0]; // `:1347`
     } else if kind == 1973 {
-        rgb = [0.0, 0.75, 0.0]; // `:1322`
+        rgb = [0.0, 0.75, 0.0]; // `:1351`
     } else if kind == 1974 {
-        rgb = [0.75, 0.0, 0.0]; // `:1326`
+        rgb = [0.75, 0.0, 0.0]; // `:1355`
     } else if kind == 1975 {
-        rgb = [0.75, 0.75, 0.75]; // `:1330`
+        rgb = [0.75, 0.75, 0.75]; // `:1359`
     } else if kind == 1976 {
-        rgb = [0.75, 0.375, 0.0]; // `:1334`
+        rgb = [0.75, 0.375, 0.0]; // `:1363`
     } else if kind == 2679 {
-        rgb = [0.6, 0.0, 0.6]; // `:1338`
+        rgb = [0.6, 0.0, 0.6]; // `:1367`
     } else if kind == 2687 {
-        rgb = [0.0, 0.0, 0.6]; // `:1342`
+        rgb = [0.0, 0.0, 0.6]; // `:1371`
     } else if kind == 2689 {
-        rgb = [0.6, 0.6, 0.0]; // `:1346`
+        rgb = [0.6, 0.6, 0.0]; // `:1375`
     } else if kind == 2683 {
-        rgb = [0.0, 0.6, 0.0]; // `:1350`
+        rgb = [0.0, 0.6, 0.0]; // `:1379`
     } else if kind == 2685 {
-        rgb = [0.6, 0.0, 0.0]; // `:1354`
+        rgb = [0.6, 0.0, 0.0]; // `:1383`
     } else if kind == 2681 {
-        rgb = [0.6, 0.6, 0.6]; // `:1358`
+        rgb = [0.6, 0.6, 0.6]; // `:1387`
     } else if kind == 2677 {
-        rgb = [0.6, 0.375, 0.0]; // `:1362`
+        rgb = [0.6, 0.375, 0.0]; // `:1391`
     } else if kind == 105 {
-        // `:1364-1370` — the plain torch, only while dry.
+        // `:1393-1399` — the plain torch, only while dry.
         if wet {
             return None;
         }
         rgb = [1.0, 0.95, 0.8];
     } else if kind == 2701 {
-        rgb = [0.7, 0.65, 0.55]; // `:1373`
+        rgb = [0.7, 0.65, 0.55]; // `:1402`
     } else if def.tile == Some(TILE_TORCHES) {
-        // `:1375-1382` — `(!wet && Torches[type]) || WaterTorches[type]`,
+        // `:1404-1411` — `(!wet && Torches[type]) || WaterTorches[type]`,
         // coloured by `Lighting.AddLight(base.Center, placeStyle)`
         // (`Lighting.cs:155-158`): `TorchID.TorchColor(placeStyle)` at full
         // amount, positioned by `(int)Center.X / 16` — truncate, then divide.
@@ -362,65 +362,65 @@ pub(crate) fn item_light(
         rgb = tr_core::tile_light::torch_color(def.place_style, p);
     } else if kind == 3114 {
         if wet {
-            return None; // `:1383-1389`
+            return None; // `:1412-1418`
         }
         rgb = [1.0, 0.0, 1.0];
     } else if kind == 1245 {
         if wet {
-            return None; // `:1390-1396`
+            return None; // `:1419-1425`
         }
         rgb = [1.0, 0.5, 0.0];
     } else if kind == 433 {
         if wet {
-            return None; // `:1397-1403`
+            return None; // `:1426-1432`
         }
         // `0.5*demonTorch + 1*(1-demonTorch)`, `0.3`,
         // `1*demonTorch + 0.5*(1-demonTorch)`.
         let d = p.demon_torch;
         rgb = [0.5 * d + (1.0 - d), 0.3, d + 0.5 * (1.0 - d)];
     } else if kind == 523 {
-        rgb = [0.85, 1.2, 0.7]; // `:1406`
+        rgb = [0.85, 1.2, 0.7]; // `:1435`
     } else if kind == 974 {
         if wet {
-            return None; // `:1408-1414`
+            return None; // `:1437-1443`
         }
         rgb = [0.75, 0.85, 1.4];
     } else if kind == 1333 {
-        rgb = [1.25, 1.25, 0.7]; // `:1417`
+        rgb = [1.25, 1.25, 0.7]; // `:1446`
     } else if kind == 4383 {
         if wet {
-            return None; // `:1419-1425`
+            return None; // `:1448-1454`
         }
         rgb = [1.4, 0.85, 0.55];
     } else if kind == 5293 {
         if wet {
-            return None; // `:1426-1432`
+            return None; // `:1455-1461`
         }
         rgb = [0.25, 0.65, 1.0];
     } else if kind == 5353 {
         if wet {
-            return None; // `:1433-1439`
+            return None; // `:1462-1468`
         }
         rgb = [0.81, 0.72, 1.0];
     } else if kind == 4384 {
-        rgb = [0.25, 1.3, 0.8]; // `:1442`
+        rgb = [0.25, 1.3, 0.8]; // `:1471`
     } else if kind == 3045 {
-        // `:1446` — the disco torch.
+        // `:1475` — the disco torch.
         rgb = [
             p.disco[0] as f32 / 255.0,
             p.disco[1] as f32 / 255.0,
             p.disco[2] as f32 / 255.0,
         ];
     } else if kind == 3004 {
-        rgb = [0.95, 0.65, 1.3]; // `:1450`
+        rgb = [0.95, 0.65, 1.3]; // `:1479`
     } else if kind == 2274 {
         if wet {
-            return None; // `:1452-1461`
+            return None; // `:1481-1490`
         }
         rgb = [0.75, 1.3499999, 1.5];
     } else if (427..=432).contains(&kind) {
         if wet {
-            return None; // `:1462-1508`
+            return None; // `:1491-1537`
         }
         // `num16 = type - 426`, then the six fixed rows.
         rgb = match kind - 426 {
@@ -433,35 +433,35 @@ pub(crate) fn item_light(
             _ => return None,
         };
     } else if [2777, 2778, 2779, 2780, 2781, 2760, 2761, 2762, 3524].contains(&kind) {
-        rgb = [0.4, 0.16, 0.36]; // `:1511`
+        rgb = [0.4, 0.16, 0.36]; // `:1540`
     } else if [2772, 2773, 2774, 2775, 2776, 2757, 2758, 2759, 3523].contains(&kind) {
-        rgb = [0.0, 0.36, 0.4]; // `:1515`
+        rgb = [0.0, 0.36, 0.4]; // `:1544`
     } else if [2782, 2783, 2784, 2785, 2786, 2763, 2764, 2765, 3522].contains(&kind) {
-        rgb = [0.5, 0.25, 0.05]; // `:1519`
+        rgb = [0.5, 0.25, 0.05]; // `:1548`
     } else if [3462, 3463, 3464, 3465, 3466, 3381, 3382, 3383, 3525].contains(&kind) {
-        rgb = [0.3, 0.3, 0.2]; // `:1523`
+        rgb = [0.3, 0.3, 0.2]; // `:1552`
     } else if kind == 41 {
         if wet {
-            return None; // `:1525-1531`
+            return None; // `:1554-1560`
         }
         x = XAnchor::Right;
         rgb = [1.0, 0.75, 0.55];
     } else if kind == 988 {
         if wet {
-            return None; // `:1532-1538`
+            return None; // `:1561-1567`
         }
         x = XAnchor::Right;
         rgb = [0.35, 0.65, 1.0];
     } else if kind == 1326 {
-        x = XAnchor::CenterTruncated; // `:1541` — `(int)Center.X / 16`
+        x = XAnchor::CenterTruncated; // `:1570` — `(int)Center.X / 16`
         y = XAnchor::CenterTruncated;
         rgb = [1.0, 0.1, 0.8];
     } else if kind == 5335 {
-        x = XAnchor::CenterTruncated; // `:1545`
+        x = XAnchor::CenterTruncated; // `:1574`
         y = XAnchor::CenterTruncated;
         rgb = [0.85, 0.1, 0.8];
     } else if (5140..=5146).contains(&kind) {
-        // `:1547-1591` — the seven biome-torch multipliers on a white base.
+        // `:1576-1620` — the seven biome-torch multipliers on a white base.
         let (mut r, mut g, mut b) = (1.0f32, 1.0f32, 1.0f32);
         match kind {
             5140 => {
@@ -504,39 +504,39 @@ pub(crate) fn item_light(
         rgb = [r, g, b];
     } else if kind == 282 {
         x = XAnchor::Right;
-        rgb = [0.7, 1.0, 0.8]; // `:1594`
+        rgb = [0.7, 1.0, 0.8]; // `:1623`
     } else if kind == 286 {
         x = XAnchor::Right;
-        rgb = [0.7, 0.8, 1.0]; // `:1598`
+        rgb = [0.7, 0.8, 1.0]; // `:1627`
     } else if kind == 3112 {
         x = XAnchor::Right;
-        rgb = [1.0, 0.6, 0.85]; // `:1602`
+        rgb = [1.0, 0.6, 0.85]; // `:1631`
     } else if kind == 4776 {
         x = XAnchor::Right;
-        rgb = [0.7, 0.0, 1.0]; // `:1606`
+        rgb = [0.7, 0.0, 1.0]; // `:1635`
     } else if kind == 3002 {
         x = XAnchor::Right;
-        rgb = [1.05, 0.95, 0.55]; // `:1610`
+        rgb = [1.05, 0.95, 0.55]; // `:1639`
     } else if kind == 5643 {
         x = XAnchor::Right;
         rgb = [
-            p.disco[0] as f32 / 255.0, // `:1614`
+            p.disco[0] as f32 / 255.0, // `:1646`
             p.disco[1] as f32 / 255.0,
             p.disco[2] as f32 / 255.0,
         ];
     } else if kind == 331 {
         x = XAnchor::Right;
-        rgb = [0.55, 0.75, 0.6]; // `:1618`
+        rgb = [0.55, 0.75, 0.6]; // `:1650`
     } else if kind == 183 {
         x = XAnchor::Right;
-        rgb = [0.15, 0.45, 0.9]; // `:1622`
+        rgb = [0.15, 0.45, 0.9]; // `:1654`
     } else if kind == 75 {
-        // `:1626` — the light half; the `timeSinceItemSpawned % 12` dust half
+        // `:1658` — the light half; the `timeSinceItemSpawned % 12` dust half
         // rides `item_dust::fallen_star_sparkle` (W4-g15).
         x = XAnchor::Right;
         rgb = [0.8, 0.7, 0.1];
     } else if BOSS_BAG.contains(&kind) {
-        // `:1638` — the light half; the dust half rides
+        // `:1668-1670` — the light half; the dust half rides
         // `item_dust::boss_bag_sparkle` (W4-g15).
         x = XAnchor::Right;
         rgb = [0.4, 0.4, 0.4];
@@ -636,12 +636,12 @@ mod tests {
     #[test]
     fn a_wet_torch_item_goes_dark_while_a_water_torch_stays_lit() {
         let p = params();
-        // 105 is gated on `!base.wet` (`WorldItem.cs:1366`).
+        // 105 is gated on `!base.wet` (`WorldItem.cs:1395`).
         assert!(item_light(&def(105), Vec2::ZERO, 16.0, true, &p).is_none());
 
-        // 523 (Cursed Torch) also has a `type == 523` arm at `:1404`, but it is
-        // **unreachable**: `createTile == 4` matches first at `:1375`, so the
-        // item takes the torch-colour path. `WaterTorches` (`ItemID.cs:1372`)
+        // 523 (Cursed Torch) also has a `type == 523` arm at `:1433`, but it is
+        // **unreachable**: `createTile == 4` matches first at `:1404`, so the
+        // item takes the torch-colour path. `WaterTorches` (`ItemID.cs:1198`)
         // skips the wet gate there, so a wet 523 still lights.
         let water = def(523);
         assert_eq!(water.tile, Some(TILE_TORCHES));
@@ -652,7 +652,7 @@ mod tests {
 
     #[test]
     fn a_plain_torch_in_water_goes_dark() {
-        // 8 is a `Torches` row but not a `WaterTorches` one, so `:1378`'s
+        // 8 is a `Torches` row but not a `WaterTorches` one, so `:1407`'s
         // `(!wet && Torches) || WaterTorches` fails under water.
         assert_eq!(def(8).tile, Some(TILE_TORCHES));
         assert!(item_light(&def(8), Vec2::ZERO, 16.0, true, &params()).is_none());
@@ -660,8 +660,8 @@ mod tests {
 
     #[test]
     fn the_demon_torch_ramp_blends_both_ends() {
-        // 433 has its own `type == 433` arm at `:1397-1403`, but it is
-        // **shadowed** by the `createTile == 4` arm at `:1375` — the item lights
+        // 433 has its own `type == 433` arm at `:1426-1432`, but it is
+        // **shadowed** by the `createTile == 4` arm at `:1404` — the item lights
         // through `TorchID.TorchColor(placeStyle 7)`. The two formulas are the
         // same expression (`TorchID.cs:144`'s demon row), so the ramp shows
         // either way; this pins the value.
@@ -680,8 +680,8 @@ mod tests {
 
     #[test]
     fn a_placeable_torch_takes_the_torch_arm_not_its_own_id_arm() {
-        // Every placeable torch (`createTile == 4`) is caught by `:1375` before
-        // its own `type == N` arm, so the `427..=432` colours at `:1470-1504`
+        // Every placeable torch (`createTile == 4`) is caught by `:1404` before
+        // its own `type == N` arm, so the `427..=432` colours at `:1491-1537`
         // never run for them. 427 (Blue Torch) pins the difference: its own arm
         // would give `[0.1, 0.2, 1.1]`, the torch arm gives
         // `TORCH_LIGHT[placeStyle 1]` = `[0.0, 0.1, 1.3]`.
@@ -694,20 +694,28 @@ mod tests {
 
     #[test]
     fn the_torch_colour_table_scales_by_place_style() {
-        // `WorldItem.cs:1380` passes the item's `placeStyle` to
-        // `TorchID.TorchColor`; style 0 is the plain 1/0.95/0.8 torch.
+        // `WorldItem.cs:1409` calls `Lighting.AddLight(Center, placeStyle)`
+        // (`TorchColor`); style 0 is the plain 1/0.95/0.8 torch.
         let mut torch = def(8);
         torch.tile = Some(TILE_TORCHES);
         let got = item_light(&torch, Vec2::ZERO, 16.0, false, &params()).unwrap().2;
         assert_eq!(got, [1.0, 0.95, 0.8]);
-        // A non-torch `createTile == 4` item is dark: 784 has `tile: Some(4)`
-        // but is absent from `ItemID.Sets.Torches` (`ItemID.cs:1371`).
-        assert!(item_light(&def(784), Vec2::ZERO, 16.0, false, &params()).is_none());
+        // Vanilla has no `createTile == 4` item outside `ItemID.Sets.Torches`
+        // (`ItemID.cs:1196`; item 784 is Red Solution, `tile: None`), so a
+        // synthetic tile-4 non-torch item exercises the gate at
+        // `WorldItem.cs:1404-1411`: absent from both Torches sets -> dark,
+        // dry or wet.
+        let mut non_torch = def(8);
+        non_torch.id = 9999;
+        assert_eq!(non_torch.tile, Some(TILE_TORCHES));
+        assert!(!TORCHES.contains(&non_torch.id) && !WATER_TORCHES.contains(&non_torch.id));
+        assert!(item_light(&non_torch, Vec2::ZERO, 16.0, false, &params()).is_none());
+        assert!(item_light(&non_torch, Vec2::ZERO, 16.0, true, &params()).is_none());
     }
 
     #[test]
     fn the_center_truncated_anchor_truncates_before_dividing() {
-        // `:1541` uses `(int)Center.X / 16` — truncate the coordinate, then
+        // `:1570` uses `(int)Center.X / 16` — truncate the coordinate, then
         // divide.
         let (x, _, _) = item_light(&def(1326), Vec2::new(-20.0, -20.0), 16.0, false, &params())
             .expect("1326 lights");

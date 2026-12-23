@@ -289,8 +289,10 @@ pub(crate) struct GpuCaptureRenderer<'a> {
     /// `FilterManager.cs:134-206`): the App's post pipeline runs the active
     /// scene filters on the chunk framebuffer when `Lighting.NotRetro`.
     pub post: Option<&'a mut tr_render::PostPipeline>,
-    /// `Images/Misc/noise` — the storm/noir filter image the chain binds.
+    /// `Images/Misc/noise` — the storm filter image the chain binds.
     pub noise_tex: Option<&'a wgpu::Texture>,
+    /// `Images/NoirNoise` — the `Noir` row's image (`ScreenEffectInitializer.cs:29`).
+    pub noir_noise_tex: Option<&'a wgpu::Texture>,
     /// The live `FilterDriver` — the active `Filters.Scene` chain.
     pub filter_driver: Option<&'a crate::app::filters::FilterDriver>,
 }
@@ -1345,6 +1347,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                     &chain,
                     tr_render::FilterImages {
                         noise: self.noise_tex,
+                        noir_noise: self.noir_noise_tex,
                         water_mask: None,
                     },
                 );
@@ -1483,7 +1486,7 @@ fn render_capture_layer(
             } else {
                 crate::render::liquids::LiquidPass::Background
             };
-            let (x0, y0, x1, y1) = capture_view_rect(cw.world, layer_cam, layer_screen);
+            let (x0, y0, x1, y1) = capture_liquid_rect(cw.world, tile_cam, tile_screen);
             let draws = tr_core::liquid_draw::build(cw.world, x0, y0, x1, y1);
             // `Main.cs:56899` (background) vs `:57026` (foreground): the
             // capture's background liquid uses `Main.bloodMoon ? 9 :
@@ -2264,16 +2267,51 @@ fn clear_view(gpu: &tr_render::Gpu, view: &wgpu::TextureView) {
     gpu.queue.submit(Some(enc.finish()));
 }
 
-/// The capture view rect (zoom 1).
+/// The capture wall rect (zoom 1) — `WallDrawing.DrawWalls`
+/// (`WallDrawing.cs:74,80-82`) takes it from `TileDrawing.GetScreenDrawArea`
+/// (`TileDrawing.cs:6672-6696`): the capture zeroes `offScreenRange`
+/// (`Main.cs:58291-58292`), so the offscreen pad is 0, and the world edges
+/// clamp to `4 .. maxTiles-4` (+2 x / +5 y far pads). Returns the C#
+/// half-open bounds `(firstTileX, firstTileY, lastTileX, lastTileY)`.
 fn capture_view_rect(world: &tr_core::World, camera: Vec2, screen: Vec2) -> (i32, i32, i32, i32) {
-    let half = screen * 0.5;
-    let min = camera - half;
-    let max = camera + half;
-    let x0 = ((min.x / 16.0).floor() as i32 - 1).clamp(0, world.width - 1);
-    let x1 = ((max.x / 16.0).ceil() as i32 + 1).clamp(0, world.width - 1);
-    let y0 = ((min.y / 16.0).floor() as i32 - 1).clamp(0, world.height - 1);
-    let y1 = ((max.y / 16.0).ceil() as i32 + 1).clamp(0, world.height - 1);
-    (x0, y0, x1, y1)
+    let origin = crate::render::tile_pass::screen_draw_origin(
+        [camera.x, camera.y],
+        1.0,
+        [screen.x, screen.y],
+    );
+    let area = crate::render::tile_pass::get_screen_draw_area(
+        false,
+        origin,
+        [screen.x, screen.y],
+        0,
+        world.width,
+        world.height,
+        false,
+        false,
+    );
+    (area.first_tile_x, area.first_tile_y, area.last_tile_x, area.last_tile_y)
+}
+
+/// The capture liquid `PrepareDraw` rect — `Main.DrawCapture`
+/// (`Main.cs:58350-58360`): `val = max((int)(pos.X/16 - 1), 5) - 2`,
+/// `val2 = min((int)((pos.X + w)/16) + 2, maxTilesX - 5) + 2`,
+/// `val3 = max((int)(pos.Y/16 - 1), 5)`,
+/// `val4 = min((int)((pos.Y + h)/16) + 5, maxTilesY - 5) + 4`.
+/// `LiquidRenderer.InternalPrepareDraw` walks `drawArea.X ..< X + Width`
+/// (`LiquidRenderer.cs:630-632`), so the inclusive cell range is
+/// `(val, val3, val2 - 1, val4 - 1)` — the form `liquid_draw::build` takes.
+fn capture_liquid_rect(world: &tr_core::World, camera: Vec2, screen: Vec2) -> (i32, i32, i32, i32) {
+    let origin = crate::render::tile_pass::screen_draw_origin(
+        [camera.x, camera.y],
+        1.0,
+        [screen.x, screen.y],
+    );
+    let (px, py) = (origin[0], origin[1]);
+    let val = ((px / 16.0 - 1.0) as i32).max(5) - 2;
+    let val2 = (((px + screen.x) / 16.0) as i32 + 2).min(world.width - 5) + 2;
+    let val3 = ((py / 16.0 - 1.0) as i32).max(5);
+    let val4 = (((py + screen.y) / 16.0) as i32 + 5).min(world.height - 5) + 4;
+    (val, val3, val2 - 1, val4 - 1)
 }
 
 /// The capture save path — `CaptureCamera.SaveImage` (`CaptureCamera.cs:284-

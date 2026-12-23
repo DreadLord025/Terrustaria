@@ -245,11 +245,11 @@ pub(crate) fn check_morning_lanterns(ev: &mut WorldEvents) {
 /// 630), the 18 `PlaySegment_TextRoll` segments (`lines*55 - 55` each, `:339`
 /// → 155 rows across the `CreditsRollCategory_*` tables = 7535), the 33
 /// `num3` 210 transitions (31 × 210 + the `SpecialThanksto` double 420 =
-/// 6930), the 15 animated scenes (11835) and the 10-frame tail:
-/// 630 + 7535 + 6930 + 11835 + 10 = 26940. `CreditsRollSky` is always
+/// 6930), the 15 animated scenes (11200 + the Princess 785 = 11985) and the
+/// 10-frame tail: 630 + 7535 + 6930 + 11985 + 10 = 27090. `CreditsRollSky` is always
 /// registered (`ScreenEffectInitializer.cs:64`), so `TryStartingCreditsRoll`
 /// writes this, not the 28800 fallback (`CreditsRollEvent.cs:16-20`, `:28`).
-pub(crate) const CREDITS_ROLL_FULL_PLAY_TIME: i32 = 26940;
+pub(crate) const CREDITS_ROLL_FULL_PLAY_TIME: i32 = 27090;
 
 pub(crate) fn on_game_event_cleared(
     world: &mut tr_core::World,
@@ -427,11 +427,8 @@ pub(crate) fn check_morning_party(
         return false;
     }
     ev.genuine_party = true;
-    // `BirthdayParty.cs:106` — `NPC.freeCake = true` on the fresh party.
-    ev.free_cake = true;
     ev.party_days_on_cooldown = rng.range(5, 11);
-    // `:106` — `NPC.freeCake = true`.
-    // `BirthdayParty.cs:106`: the genuine party arms the Party Girl's
+    // `BirthdayParty.cs:106` — `NPC.freeCake = true` arms the Party Girl's
     // free-cake dialogue (`ConditionalDialogue.FreeCakeDialogue`).
     ev.free_cake = true;
     ev.celebrating_npcs.clear();
@@ -890,9 +887,9 @@ pub(crate) fn update_time_mystic_log(
     spawned
 }
 
-/// `WorldClear`'s family (`Main.cs:52245-52247`'s per-event clears —
+/// `WorldClear`'s family (`Main.cs:53646-53649`'s per-event clears —
 /// `LanternNight.WorldClear`/`BirthdayParty.WorldClear`; the ritual's
-/// `delay`/`recheck` ride the world's load reset, `WorldFile.cs:163`).
+/// `delay`/`recheck` ride the world's load reset, `WorldFile.cs:164`).
 /// W4-f40 RETIRE receipt (research/105 §9.3, c39 114 §11 item 2): this
 /// body leaves `next_night_is_lantern_night` alone — matches
 /// `LanternNight.WorldClear` (`LanternNight.cs:119-125`) and c39's
@@ -908,18 +905,17 @@ pub(crate) fn world_clear(ev: &mut WorldEvents) {
     ev.party_days_on_cooldown = 0;
     ev.celebrating_npcs.clear();
     ev.was_celebrating = false;
-    // `NPC.freeCake = false` (`WorldGen.cs:6945`, the clearWorld family).
-    // `NPC.freeCake = false` rides the same clear-world pass
-    // (`WorldGen.cs:6945`, beside `Main.cs:52245-52247`'s event clears).
-    // `WorldGen.clearWorld:6945`: `NPC.freeCake = false`.
+    // `WorldGen.clearWorld:6893` — `NPC.freeCake = false` (beside
+    // `Main.cs:53646-53649`'s event clears).
     ev.free_cake = false;
-    // `WorldGen.cs:6945` — `mysticLogsEvent.WorldClear()`.
+    // `WorldGen.cs:6945` — `mysticLogsEvent.WorldClear()` (`clearWorld`'s
+    // event-clear block, beside `NPC.freeCake = false` at `:6893`).
     ev.mystic_can_spawn_fairies = false;
     ev.mystic_delay_until_next_attempt = 0;
     ev.mystic_stump_coords.clear();
     ev.mystic_fairy_log = false;
     // The ritual's `delay`/`recheck` are NOT in the WorldClear family — they
-    // ride the world-file load (`WorldFile.cs:163`'s `_tempCultistDelay`
+    // ride the world-file load (`WorldFile.cs:164`'s `_tempCultistDelay`
     // restore), so this fn leaves them alone (the C#'s own scope).
 } 
 
@@ -1028,7 +1024,7 @@ mod tests {
     }
 
     /// W4-f40 — `NPC.OnGameEventClearedForTheFirstTime`'s lantern half
-    /// (`NPC.cs:78769-78793`): the first clear of a boss/event arms the next
+    /// (`NPC.cs:79723-79747`): the first clear of a boss/event arms the next
     /// lantern night, EXCEPT the three skip ids (4 Mourning Wood / 21
     /// Everscream / 22 SantaNK1 — c39 research/114 §0.1: Pumpking is id 5,
     /// the default arm, so it ARMS), and only on the flag's false→true edge
@@ -1043,7 +1039,7 @@ mod tests {
             assert!(ev.next_night_is_lantern_night, "event {id} arms the night");
         }
         // The skip ids (Mourning Wood 4 / Everscream 21 / SantaNK1 22)
-        // never arm it (`NPC.cs:78789-78792`).
+        // never arm it (`NPC.cs:79743-79746`).
         for id in [4, 21, 22] {
             let mut ev = WorldEvents::default();
             clear_event(&mut ev, id, true);
@@ -1064,18 +1060,18 @@ mod tests {
 
     /// I9-29 — the first Moon Lord clear (case 10) starts the credits roll
     /// with `CreditsRollSky.AmountOfTimeNeededForFullPlay` (`NPC.cs:79730-79733`
-    /// → `CreditsRollEvent.cs:14-25`, `CreditsRollComposer.cs:163`): 26940,
-    /// not the 28800 fallback.
+    /// → `CreditsRollEvent.cs:14-25`, `CreditsRollComposer.cs:163`): 27090
+    /// (en-US: 630 + 7535 + 6930 + 11985 + 10), not the 28800 fallback.
     #[test]
     fn i9_29_the_first_moon_lord_clear_starts_the_credits_roll() {
         let mut w = tr_core::World::new("t".into(), 8, 8);
         let mut ev = WorldEvents::default();
         on_game_event_cleared(&mut w, &mut ev, 10, true);
         assert_eq!(
-            w.credits_roll_remaining_time, 26940,
-            "TryStartingCreditsRoll writes CreditsRollSky._endTime (26940), not the 28800 fallback"
+            w.credits_roll_remaining_time, 27090,
+            "TryStartingCreditsRoll writes CreditsRollSky._endTime (27090), not the 28800 fallback"
         );
-        assert_eq!(CREDITS_ROLL_FULL_PLAY_TIME, 26940);
+        assert_eq!(CREDITS_ROLL_FULL_PLAY_TIME, 27090);
         // 28800 stays only as the `SetRemainingTimeDirect` / `UpdateTime` clamp.
         let mut clamp = tr_core::World::new("t".into(), 8, 8);
         clamp.set_credits_roll_remaining_time(tr_core::World::CREDITS_ROLL_MAX_TIME);
@@ -1164,7 +1160,7 @@ mod tests {
 
     #[test]
     fn w4_c39_the_persistence_gate_drops_genuine_lanterns_on_a_midnight_boss() {
-        // `LanternNight.cs:150-154` + `:42-48`: `UpdateTime` clears the
+        // `LanternNight.cs:127-152` + `:44-47`: `UpdateTime` clears the
         // GENUINE lanterns when `LanternsCanPersist` fails — night AND
         // `LanternsCanStart`. A boss coming up mid-night drops them; the
         // MANUAL lanterns persist regardless (the clear is genuine-only).
@@ -1219,7 +1215,7 @@ mod tests {
         let mut ev = WorldEvents::default();
         let mut chat = ChatMonitor::default();
         let partyable = [1usize, 2, 3, 4, 5];
-        let mut rng = ScriptPartyRng::new([]);
+        let mut rng = ScriptPartyRng::new(std::iter::empty::<i32>());
         check_morning_party(&mut ev, false, &partyable, false, &mut rng);
         assert!(rng.ranges.is_empty() && rng.next_calls == 0, "no party girl: no draws");
         let mut rng = ScriptPartyRng::new([0, 6, 1, 1]);
@@ -1237,8 +1233,6 @@ mod tests {
         assert!(ev.free_cake, "`:106` — NPC.freeCake = true on a fresh party");
         assert_eq!(ev.party_days_on_cooldown, 6);
         assert_eq!(ev.celebrating_npcs.len(), 1);
-        // W4-f38: `BirthdayParty.cs:106` — the genuine party arms freeCake.
-        assert!(ev.free_cake, "NPC.freeCake = true on the genuine party");
         check_night_party(&mut ev, &mut chat);
         assert!(!ev.genuine_party);
         assert!(ev.celebrating_npcs.is_empty());
@@ -1276,8 +1270,8 @@ mod tests {
     }
 
     /// I9-27 — a fresh world's scheduler starts at `CultistRitual.delayStart`
-    /// (86400), not 0 (`WorldFile.cs:1013`): otherwise the ritual window
-    /// opens on the first tick.
+    /// (86400), not 0 (`WorldFile.cs:1022-1029`, `ResetTempsToDayTime` at
+    /// `:1029`): otherwise the ritual window opens on the first tick.
     #[test]
     fn i9_27_the_default_cultist_delay_is_the_csharp_delay_start() {
         assert_eq!(WorldEvents::default().cultist_delay, 86400);
@@ -1359,13 +1353,11 @@ mod tests {
         assert!(!ev.manual_lanterns && !ev.genuine_lanterns);
         assert_eq!(ev.lantern_nights_on_cooldown, 0);
         assert!(!ev.manual_party && !ev.genuine_party);
-        assert!(!ev.free_cake, "`WorldGen.cs:6945`");
         assert!(ev.celebrating_npcs.is_empty());
-        assert!(!ev.free_cake, "`WorldGen.cs:6945` — freeCake clears too");
-        // `WorldGen.clearWorld:6945` — `NPC.freeCake = false`.
+        // `WorldGen.clearWorld:6893` — `NPC.freeCake = false`.
         assert!(!ev.free_cake);
         // The ritual's delay survives the clear (the world-file restore owns
-        // it — `WorldFile.cs:163`).
+        // it — `WorldFile.cs:164`).
         assert_eq!(ev.cultist_delay, 86400);
         assert_eq!(ev.cultist_recheck, 600);
     }
@@ -1380,23 +1372,15 @@ mod tests {
         // is non-zero so BOTH miss. Use a draw of 0 for the hit and check
         // the maxValue the roll consumes via a recording rng.
         let mut ev = WorldEvents::default();
-        let mut ranges: Vec<(i32, i32)> = Vec::new();
-        let mut seq = [0i32, 6i32, 1i32, 1i32].into_iter();
-        check_morning_party(&mut ev, true, &partyable, true, &mut |lo, hi| {
-            ranges.push((lo, hi));
-            seq.next().unwrap_or(lo)
-        });
+        let mut rng = ScriptPartyRng::new([0, 6, 1, 1]);
+        check_morning_party(&mut ev, true, &partyable, true, &mut rng);
         assert!(ev.genuine_party);
-        assert_eq!(ranges[0], (0, 7), "the anniversary roll is Next(7)");
+        assert_eq!(rng.ranges[0], (0, 7), "the anniversary roll is Next(7)");
         // The classic world rolls Next(10).
         let mut ev2 = WorldEvents::default();
-        let mut ranges2: Vec<(i32, i32)> = Vec::new();
-        let mut seq2 = [0i32, 6i32, 1i32, 1i32].into_iter();
-        check_morning_party(&mut ev2, true, &partyable, false, &mut |lo, hi| {
-            ranges2.push((lo, hi));
-            seq2.next().unwrap_or(lo)
-        });
-        assert_eq!(ranges2[0], (0, 10), "the classic roll is Next(10)");
+        let mut rng2 = ScriptPartyRng::new([0, 6, 1, 1]);
+        check_morning_party(&mut ev2, true, &partyable, false, &mut rng2);
+        assert_eq!(rng2.ranges[0], (0, 10), "the classic roll is Next(10)");
     }
 
     /// W4-c39 — `BirthdayParty.UpdateTime`'s roster prune
@@ -1465,7 +1449,7 @@ mod tests {
     }
 
     /// W4-c39 exec (research/114 §1a, f40's table witness RE-DERIVED) —
-    /// `OnGameEventClearedForTheFirstTime`'s id table (`NPC.cs:78769-78793`):
+    /// `OnGameEventClearedForTheFirstTime`'s id table (`NPC.cs:79723-79782`):
     /// ONLY 4 (Mourning Wood 325), 21 (Everscream 344), 22 (SantaNK1 346)
     /// skip; Pumpking 327 is id **5**, the default arm — it ARMS. A repeat
     /// clear (`first == false`) never arms, whatever the id.
@@ -1488,7 +1472,7 @@ mod tests {
             clear_event(&mut ev, id, true);
             assert!(
                 !ev.next_night_is_lantern_night,
-                "id {id} is a skip row (`NPC.cs:78789-78792`)"
+                "id {id} is a skip row (`NPC.cs:79743-79746`)"
             );
         }
     }

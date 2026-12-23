@@ -6164,7 +6164,7 @@ pub(crate) fn place_mining_explosives(
     protected: &mut Vec<(i32, i32, i32, i32)>,
     rng: &mut super::Rng,
 ) -> bool {
-    // `:12-19`: the origin must not be solid; the spider wall 216 and the
+    // `MiningExplosivesBiome.cs:13-20`: the origin must not be solid; the spider wall 216 and the
     // lizhahrd wall 187 veto.
     if solid_tile(world, ox, oy) {
         return false;

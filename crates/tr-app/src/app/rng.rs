@@ -122,12 +122,12 @@ impl RngKey {
     ];
 }
 
-/// W5 arch-dead — the six `Main.SwapRandom` keys whose owning stage is not
+/// W5 arch-dead — the five `Main.SwapRandom` keys whose owning stage is not
 /// ported yet (the audit's "7 dead RNG keys" minus `UpdateDust`, which the
-/// dust pass now consumes). They stay in [`RngKey::ALL`] because the C#
-/// dictionary really has them; no production caller asks for them until their
-/// stage lands:
-/// * `DoUpdateInWorld` — the outer whole-tick wrapper (the port has no swap);
+/// dust pass now consumes, and `DoUpdateInWorld`, which the world-tick
+/// ambient-wind and chest-frames draws now stream). They stay in
+/// [`RngKey::ALL`] because the C# dictionary really has them; no production
+/// caller asks for them until their stage lands:
 /// * `SpawnNpcs` — the batched spawner pass (runs on the growth/sim streams
 ///   today);
 /// * `UpdateFloatingText`, `UpdateLeashedEntities`,
@@ -138,12 +138,15 @@ impl RngKey {
 /// `UpdateDust` is NOT in this set: `app/frame/world.rs::dust_phase` streams
 /// `RngKey::UpdateDust` from the registry, matching the C#
 /// `SwapRandom("UpdateDust")` block (`Main.cs:18063-18066`).
+/// `DoUpdateInWorld` is NOT in this set either: `ambient_wind_phase`
+/// (`Main.cs:18091`) and `chest_frames_phase` (`:18090`) stream it from the
+/// registry, matching the outer `SwapRandom("DoUpdateInWorld")` block
+/// (`Main.cs:18012-18015`, which encloses `DoUpdateInWorld_Inner`).
 ///
 /// Wiring any of these changes a live stream's draw order, which the
 /// determinism invariant forbids without a byte-equality proof — so this
 /// constant is the documented resolution: reserved, not deleted.
-pub(crate) const RESERVED_UNPORTED_STAGES: [RngKey; 6] = [
-    RngKey::DoUpdateInWorld,
+pub(crate) const RESERVED_UNPORTED_STAGES: [RngKey; 5] = [
     RngKey::SpawnNpcs,
     RngKey::UpdateFloatingText,
     RngKey::UpdateLeashedEntities,
@@ -288,15 +291,16 @@ mod tests {
     }
 
     /// W5 arch-dead — the audit's dead keys minus `UpdateDust` (now consumed
-    /// by `dust_phase`) are the documented reserved set (unported stages), all
-    /// real names, no duplicates.
+    /// by `dust_phase`) and `DoUpdateInWorld` (now consumed by
+    /// `ambient_wind_phase`/`chest_frames_phase`) are the documented reserved
+    /// set (unported stages), all real names, no duplicates.
     #[test]
     fn the_unported_stage_keys_are_reserved_and_documented() {
-        assert_eq!(RESERVED_UNPORTED_STAGES.len(), 6);
+        assert_eq!(RESERVED_UNPORTED_STAGES.len(), 5);
         let mut names: Vec<&str> = RESERVED_UNPORTED_STAGES.iter().map(|k| k.name()).collect();
         names.sort_unstable();
         names.dedup();
-        assert_eq!(names.len(), 6, "reserved key duplicate");
+        assert_eq!(names.len(), 5, "reserved key duplicate");
         for key in RESERVED_UNPORTED_STAGES {
             assert!(
                 RngKey::ALL.contains(&key),

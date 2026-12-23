@@ -1741,6 +1741,7 @@ pub(crate) fn tick(
         spawn_ctx,
         None,
         &[],
+        &[],
     )
 }
 
@@ -1755,6 +1756,11 @@ pub(crate) fn tick(
 /// this tick — the type-272 `customData is NPC` follower (`Dust.cs:2405-2409`)
 /// and the type-31 NPC follower (`Dust.cs:1352-1356`) read it for dusts
 /// tagged through [`tr_core::particles::Dust::custom_npc`].
+/// `projectile_deltas[i]` is `Some(Main.projectile[i].position -
+/// Main.projectile[i].oldPosition)` while the slot is active, `None`
+/// otherwise — the gem-dust 86-92/286 `customData is Projectile` follower
+/// (`Dust.cs:583-590`) for dusts tagged through
+/// [`tr_core::particles::Dust::custom_projectile`].
 pub(crate) fn tick_lit(
     pool: &mut tr_core::particles::DustPool,
     rng: &mut impl tr_core::particles::DustRng,
@@ -1769,6 +1775,7 @@ pub(crate) fn tick_lit(
     light_map: &tr_core::lighting::LightMap,
     brightness: f32,
     npc_deltas: &[Vec2],
+    projectile_deltas: &[Option<Vec2>],
 ) {
     tick_with_light(
         pool,
@@ -1783,6 +1790,7 @@ pub(crate) fn tick_lit(
         spawn_ctx,
         Some((light_map, brightness)),
         npc_deltas,
+        projectile_deltas,
     )
 }
 
@@ -1799,6 +1807,7 @@ fn tick_with_light(
     spawn_ctx: &tr_core::particles::SpawnCtx,
     light_probe: Option<(&tr_core::lighting::LightMap, f32)>,
     npc_deltas: &[Vec2],
+    projectile_deltas: &[Option<Vec2>],
 ) {
     // The `Collision` probes bind the landed tr-app ports (the same seam
     // shape as the pool's `WetProbe`): `Collision.SolidCollision`
@@ -1861,6 +1870,17 @@ fn tick_with_light(
             // `player_dust2::mana_heat_ambient`, `Player.cs:24825`).
             if matches!(d.dust_type, 229 | 228 | 279 | 267) && d.custom_player {
                 d.position += player.delta;
+            }
+            // `Dust.cs:576-591` — the gem dusts 86-92/286: the
+            // `customData is Projectile` follower adds `projectile.position -
+            // projectile.oldPosition` while the target is active (the 618
+            // tether tag, `Projectile.cs:35464-35467`).
+            if ((86..=92).contains(&d.dust_type) || d.dust_type == 286) {
+                if let Some(i) = d.custom_projectile {
+                    if let Some(Some(delta)) = projectile_deltas.get(i) {
+                        d.position += *delta;
+                    }
+                }
             }
             let mut env = tr_core::dust_physics::DustPhysicsEnv {
                 world,

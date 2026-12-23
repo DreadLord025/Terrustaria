@@ -41,12 +41,13 @@ pub struct TagDef {
     /// biome-flavor fallback's `>=` scan (`:700-704`).
     pub text_priority: i32,
     /// `HideInPortraitInfo` (`FilterProviderInfoElement.cs:22`, `:57-60`)
-    /// — the Misc info row is suppressed (Blizzard only, `:109`).
+    /// — the Misc info row is suppressed (Blizzard only,
+    /// `BestiaryDatabaseNPCsPopulator.cs:84`).
     pub hide_in_portrait_info: bool,
     /// The overlay class's `DisplayPriority`
     /// (`SpawnConditionBestiaryOverlayInfoElement.cs:13` /
     /// `SpawnConditionDecorativeOverlayInfoElement.cs:14`) — the portrait
-    /// overlay sort key (`NPCPortraitInfoElement.cs:82-83`, `:97-104`).
+    /// overlay sort key (`NPCPortraitInfoElement.cs:82-83`, `:99-106`).
     pub display_priority: f32,
     /// `OrderPriority` (`IBestiaryPrioritizedElement`) — the Misc info
     /// rows' descending order (`UIBestiaryEntryInfoPage.cs:142`/`:165-172`).
@@ -129,15 +130,17 @@ pub const TAGS: &[TagDef] = &[
     TagDef { key: "", frame: 0, bg: None, bg_color: None, overlay: Some("MapBGOverlay6"), overlay_color: Some([255, 255, 255, 255]), text_priority: 0, hide_in_portrait_info: false, display_priority: 1.0, order_priority: 0.0 }, // Visuals.Blizzard (:232)
 ];
 
-/// The filter-list length — `AvailableFilters` carries the three named
-/// filters (ByUnlockState/ByBoss/ByRareCreature, `:583-585`) plus these
-/// 57 tag filters (`:586-590`).
+/// The filter-list length — `RegisterFilters` (`BestiaryDatabaseNPCsPopulator.cs:493-503`)
+/// carries the three named filters (ByUnlockState/ByBoss/ByRareCreature, `:495-497`)
+/// plus these 57 tag filters (`:498-502`).
 pub const COMMON_FILTER_COUNT: usize = 57;
 
 /// One entry's tag: the tag id + whether the populator wrapped it in a
 /// `BestiaryPortraitBackgroundProviderPreferenceInfoElement`
 /// (`ModifyEntriesThatNeedIt:515-548` — the preferred background wins the
-/// portrait pick, `UIBestiaryEntryButton.cs:104-129`).
+/// portrait pick, `UIBestiaryEntryButton.cs:104-129`). The two world-evil
+/// wraps (`BestiaryPortraitBackgroundBasedOnWorldEvilProviderPreferenceInfoElement`,
+/// `:546`/`:548`) are kept in `WORLD_EVIL_PREFERENCE` instead.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EntryTag {
     pub tag: u32,
@@ -150,6 +153,11 @@ pub struct EntryTag {
 /// (first-occurrence removal, C# `List.Remove`). The decorations pass
 /// (`AddNPCBiomeRelationships_AddDecorations_Automated:1942-1985`) appends
 /// the Visuals overlay rows. Entries without tags carry no row.
+///
+/// NOTE: the full-vanilla replay also carries rows for the Hide=true ids C#
+/// never registers (`GetExclusions`, `:784-800`): their `FindEntryByNPCID`
+/// writes go to the shared, cleared `_trashEntry` (`BestiaryDatabase.cs:52-60`).
+/// `entry_tags` gates those ids out (`&[]`).
 pub static ENTRY_TAGS: &[(i32, &[EntryTag])] = &[
     (-10, &[EntryTag { tag: 20, preferred: false }, EntryTag { tag: 1, preferred: false }, EntryTag { tag: 60, preferred: false }]),
     (-9, &[EntryTag { tag: 8, preferred: false }]),
@@ -859,6 +867,15 @@ pub static SEARCH_ALIASES: &[(i32, &str)] = &[
     (657, "slime queen"), // :659
 ];
 
+/// The world-evil preference wraps (`BestiaryPortraitBackgroundBasedOnWorldEvilProviderPreferenceInfoElement`,
+/// `ModifyEntriesThatNeedIt:546`/`:548`): `(net id, corrupt tag id, crimson tag id)`.
+/// `Matches`/`GetPreferredProvider` pick the corrupt arm when `!WorldGen.crimson`,
+/// the crimson one otherwise (`BestiaryPortraitBackgroundBasedOnWorldEvilProviderPreferenceInfoElement.cs:22-37`).
+pub static WORLD_EVIL_PREFERENCE: &[(i32, u32, u32)] = &[
+    (529, 30, 35), // :548
+    (533, 30, 35), // :546
+];
+
 /// `TryGivingEntryFlavorTextIfItIsMissing` (`:685-714`, run at `:549`):
 /// the entries whose factory found no `Bestiary_FlavorText.npc_<Const>`
 /// row get a `Bestiary_BiomeText.biome_<Tail>` flavor element from their
@@ -867,6 +884,13 @@ pub static SEARCH_ALIASES: &[(i32, &str)] = &[
 /// highest `DisplayTextPriority` (`>=`, ties to the later row, `:700-704`).
 /// The element is added WITHOUT an Exists check (`:712`) — the runtime
 /// `Language.GetText` shows the key itself when the row is missing.
+///
+/// NOTE: C# `ApplyPass` (`:549`) visits only the registered `_entries`, and
+/// every one of the 546 roster entries already carries a
+/// `Bestiary_FlavorText.npc_<Const>` row (`:687-690` returns early), so this
+/// scan is dead for visible entries. The rows below are the hidden
+/// (never-registered) ids only; `flavor_fallback_key` returns `None` outside
+/// `bestiary_roster::ENTRIES`.
 pub static FLAVOR_FALLBACK: &[(i32, &str)] = &[
     (-2, "Bestiary_BiomeText.biome_TheCorruption"),
     (8, "Bestiary_BiomeText.biome_UndergroundCorruption"),
@@ -989,15 +1013,22 @@ pub static FLAVOR_FALLBACK: &[(i32, &str)] = &[
 ];
 
 /// The entry's biome-flavor fallback key (`FLAVOR_FALLBACK`), `None` when
-/// the factory's per-NPC row exists or no spawn-condition tag matched.
+/// the factory's per-NPC row exists, no spawn-condition tag matched, or the
+/// id is not a registered bestiary entry (C# `ApplyPass` only walks `_entries`).
 pub fn flavor_fallback_key(net_id: i32) -> Option<&'static str> {
+    if crate::bestiary_roster::ENTRIES
+        .binary_search_by_key(&net_id, |e| e.net_id)
+        .is_err()
+    {
+        return None;
+    }
     FLAVOR_FALLBACK
         .binary_search_by_key(&net_id, |&(id, _)| id)
         .map(|i| FLAVOR_FALLBACK[i].1)
         .ok()
 }
 
-/// `NPCID.Sets.TownNpcBestiaryPriority` (`NPCID.cs:4429`) —
+/// `NPCID.Sets.TownNPCBestiaryPriority` (`NPCID.cs:4429`) —
 /// the sorting-id priority list; `IndexOf` gives the rank, -1 maps to
 /// `int.MaxValue` for the town/critter lists (`ContentSamples.cs:788-806`)
 /// but stays -1 for the boss list (`:808-811`).
@@ -1035,8 +1066,17 @@ pub const BOSS_BESTIARY_PRIORITY: &[i32] = &[
     400, 401,
 ];
 
-/// The entry's tag list (empty when the populator adds none).
+/// The entry's tag list (empty when the populator adds none). Ids outside
+/// the registered `bestiary_roster::ENTRIES` set (the `Hide` rows C# never
+/// registers) return empty: `FindEntryByNPCID` gives them the shared,
+/// cleared `_trashEntry` (`BestiaryDatabase.cs:52-60`).
 pub fn entry_tags(net_id: i32) -> &'static [EntryTag] {
+    if crate::bestiary_roster::ENTRIES
+        .binary_search_by_key(&net_id, |e| e.net_id)
+        .is_err()
+    {
+        return &[];
+    }
     ENTRY_TAGS
         .binary_search_by_key(&net_id, |&(id, _)| id)
         .map(|i| ENTRY_TAGS[i].1)

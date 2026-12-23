@@ -3211,8 +3211,8 @@ pub fn generate_dungeon_with_setup(
 /// `DungeonUtils.UpdateDungeonProgress` (`DungeonUtils.cs:1650-1665`,
 /// `DungeonCrawler.cs:365-527`): a mid-step `progress.Message` +
 /// `progress.Set(percentile)` while `MakeDungeon` advances.
-fn emit_dungeon_progress(
-    progress: &mut Option<&mut dyn super::pipeline::GenProgressHook>,
+fn emit_dungeon_progress<'p, 'h>(
+    progress: &mut Option<&'p mut (dyn super::pipeline::GenProgressHook + 'h)>,
     key: &'static str,
     fraction: f64,
 ) {
@@ -3224,7 +3224,7 @@ fn emit_dungeon_progress(
 /// [`generate_dungeon_with_setup`] with the per-dungeon
 /// `SetupDungeonDataVariables` products already rolled (`vars`).
 #[allow(clippy::too_many_arguments)]
-pub fn generate_dungeon_with_data_variables(
+pub fn generate_dungeon_with_data_variables<'p, 'h>(
     world: &mut World,
     _x0: i32,
     surface_y: i32,
@@ -3233,7 +3233,7 @@ pub fn generate_dungeon_with_data_variables(
     setup: &DungeonGenVarSetup,
     vars: &DungeonDataVariables,
     mut stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
-    mut progress: Option<&mut dyn super::pipeline::GenProgressHook>,
+    mut progress: Option<&'p mut (dyn super::pipeline::GenProgressHook + 'h)>,
 ) -> (i32, i32, i32) {
     let drunk = world.seeds.contains(crate::seeds::SeedFlags::DRUNK);
     let no_surface = world

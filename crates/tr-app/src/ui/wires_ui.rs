@@ -214,7 +214,7 @@ impl WiresRadial {
         }
         let dir = if value { 1.0 } else { -1.0 }; // ToDirectionInt (`Utils.cs:2010-2017`)
         let num = (self.line_opacity + 0.05 * dir).clamp(min, 1.0);
-        // `Math.Sign(float)` (`:144`) returns 0 on an exact tie - Rust's
+        // `Math.Sign(float)` (`:138`) returns 0 on an exact tie - Rust's
         // `f32::signum(+0.0)` returns +1, which at opacity 1.0 (num ==
         // opacity) would overshoot to 1.05 and the snap's `< 0.05` test
         // would leave it there. The three-way sign keeps the C# tie.
@@ -856,7 +856,7 @@ mod tests {
             mouse: Vec2::ZERO,
             dead: false,
             mouse_item: false,
-            icon_enabled: true,
+            icon_enabled: false,
             cursor_icon_id: 0,
             chat_open: false,
             mouse_interface: false,

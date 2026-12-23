@@ -389,16 +389,16 @@ pub struct Settings {
     /// (`Main.cs:4496-4505`), clamps to 0..=2 and remaps FocusTarget to
     /// ThreeDS, so a fresh config boots into ThreeDS.
     pub lock_on_priority: u8,
-    /// `Main.UseStormEffects` (`Main.cs:429`, default true at `:66572`): the
+    /// `Main.UseStormEffects` (`Main.cs:437`, default true): the
     /// "Storm Effects" row of menuMode 2008 (`Main.cs:50113-50118`). Vanilla
     /// persists it under `"UseStormEffect"` — singular (`Put` `:4159`, `Get`
     /// `:4435`).
     pub use_storm_effects: bool,
-    /// `Main.ForegroundSunlightEffects` (`Main.cs:433`, default true at
-    /// `:66574`): the "Sunlight Effects" row (`Main.cs:50120-50125`). Vanilla
+    /// `Main.ForegroundSunlightEffects` (`Main.cs:441`, default true): the
+    /// "Sunlight Effects" row (`Main.cs:50120-50125`). Vanilla
     /// key `"ForegroundSunlightEffects"` (`Put` `:4161`, `Get` `:4436`).
     pub foreground_sunlight: bool,
-    /// `Main.UseHeatDistortion` (`Main.cs:431`, default true at `:66573`): the
+    /// `Main.UseHeatDistortion` (`Main.cs:439`, default true): the
     /// "Heat Distortion" row (`Main.cs:50127-50132`). Vanilla key
     /// `"UseHeatDistortion"` (`Put` `:4160`, `Get` `:4437`).
     pub use_heat_distortion: bool,
@@ -408,15 +408,15 @@ pub struct Settings {
     /// Vanilla key `"WaveQuality"` (`Put` `:4162`), load-clamped to 0..=3
     /// (`:4438-4445`).
     pub wave_quality: u8,
-    /// `Main.UseScreenShake` (`Main.cs:435`, default true at `:66575`): the
+    /// `Main.UseScreenShake` (`Main.cs:443`, default true): the
     /// "Screen Shake" row (`Main.cs:50150-50155`). Vanilla key
     /// `"UseScreenShake"` (`Put` `:4218`, `Get` `:4552`).
     pub use_screen_shake: bool,
-    /// `Main.FlashyEffectsWorld` (`Main.cs:437`, default true at `:66576`): the
+    /// `Main.FlashyEffectsWorld` (`Main.cs:445`, default true): the
     /// "Thunder Effects" row (`Main.cs:50157-50162`). Vanilla key
     /// `"FlashyEffectsWorld"` (`Put` `:4215`, `Get` `:4350`).
     pub flashy_effects_world: bool,
-    /// `Main.ReversedUpDownArmorSetBonuses` (`Main.cs:273`, a plain static:
+    /// `Main.ReversedUpDownArmorSetBonuses` (`Main.cs:276`, a plain static:
     /// default false): the "Activate Set Bonuses" row of menuMode 1127
     /// (`Main.cs:50647-50656`). Vanilla key `"ReverseUpDownForArmorSetBonuses"`
     /// (`Put` `:4145`, `Get` `:4424`).
@@ -485,11 +485,11 @@ pub struct Settings {
     /// `"ShowLoadoutShareHint"` (`Put` `Main.cs:4470`, `Get` `:4810`). The
     /// hint LINE itself (`Main.cs:21312-21316`) rides the tooltip lane.
     pub show_loadout_share_hint: bool,
-    /// `Main.cUp`..`Main.cMount` (`Main.cs:67163-67176`): the 14 gameplay
+    /// `Main.cUp`..`Main.cMount` (`Main.cs:2161-2187`): the 14 gameplay
     /// binds of the menuMode 27 list, in the **UI row order** the screen prints
     /// and `Main.setKey` writes back (`cUp, cDown, cLeft, cRight, ...`,
     /// `Main.cs:50505-50520`'s `array11`) — not the static seed's declaration
-    /// order (`Main.cs:67163-67176` assigns `cUp, cLeft, cDown, cRight`); see
+    /// order (`Main.cs:2161-2187` assigns `cUp, cLeft, cDown, cRight`); see
     /// [`crate::input_map`], whose `Action::ALL` carries this order.
     ///
     /// Vanilla keeps them as plain strings. A **pre-1.3** (`<= 162`) config's
@@ -499,7 +499,7 @@ pub struct Settings {
     /// via `PlayerInput.Load()` (`:4881`). The port reads/writes the same names
     /// so a vanilla config round-trips. See [`crate::input_map`] for the lookups.
     pub keybinds: [String; crate::input_map::BIND_COUNT],
-    /// `Main.cMapStyle`..`Main.cMapAlphaDown` (`Main.cs:67190-67195`): the 6
+    /// `Main.cMapStyle`..`Main.cMapAlphaDown` (`Main.cs:2233-2243`): the 6
     /// map binds of the menuMode 272727 list (`:4596-4600`).
     pub map_binds: [String; crate::input_map::MAP_BIND_COUNT],
     /// `Main._needsLanguageSelect` (`Main.cs:2453`, initialised **true**):
@@ -1810,12 +1810,12 @@ impl Settings {
     /// interpolated strings (language, resource set, minimap frame, the `Key*`
     /// names) pass through [`json_escape`] so a hand-edited value cannot break
     /// the document the line parser reads. The six `f32` settings (`Zoom`,
-    /// `UIScale`, the audio trio, `MapScale`) go through [`json_f32`] — Rust's
-    /// shortest round-trip float text (Newtonsoft's `EnsureDecimalPlace`
-    /// included), matching `Preferences.Save`'s `JsonConvert.SerializeObject`
-    /// (`IO/Preferences.cs:135`; the live floats are `Put` at
-    /// `Main.cs:4377-4379`, `:4451-4453`) — rounding to 3 decimals would lose
-    /// the stored value.
+    /// `UIScale`, the audio trio, `MapScale`) go through [`json_f32`] — the
+    /// net40 .NET Framework `"R"` text (G7/G9, Newtonsoft's
+    /// `EnsureDecimalPlace` included), matching `Preferences.Save`'s
+    /// `JsonConvert.SerializeObject` (`IO/Preferences.cs:135`; the live floats
+    /// are `Put` at `Main.cs:4377-4379`, `:4451-4453`) — rounding to 3
+    /// decimals would lose the stored value.
     pub fn to_json(&self) -> String {
         // `SaveSettings` writes the vanilla `Put` set; unmodelled keys loaded
         // from the file ride along verbatim after the port's bind rows.
@@ -2052,7 +2052,8 @@ impl Settings {
     /// the empty string for an explicitly unbound row), so a rebind — or an
     /// unbind — made in the settings screen survives the reload. A name the
     /// port does not know (a hand edit) would bind nothing, so the row keeps its
-    /// default instead of going dead.
+    /// default instead of going dead (deliberate robustness deviation, recorded
+    /// in docs/ANALYSIS.md; vanilla stores the raw string, `Main.cs:4838-4879`).
     fn set_keybind(&mut self, key: &str, value: String) {
         for (i, name) in crate::input_map::Action::CONFIG_KEYS.iter().enumerate() {
             if *name == key {
@@ -3164,8 +3165,8 @@ mod tests {
         );
         assert_eq!(
             Settings::parse(&text).secret_seeds,
-            Vec::<String>::new(),
-            "the line parser leaves the array alone"
+            ["pumpkin season"],
+            "parse deserialises the whole document like `Preferences.Load` (`IO/Preferences.cs:78-79`)"
         );
         assert_eq!(
             Settings::from_config_text(&text).secret_seeds,
@@ -4407,9 +4408,10 @@ mod tests {
         // long-standing `Put` order, under the vanilla `SaveSettings` names).
         // The ~19 engine-only keys `Main.SaveSettings` writes and the port does
         // not model (`UPnPEnabled`, `ClientUUID`, `Support4K`, `QuickLaunch`,
-        // `Display`, `WaterfallDrawLimit`, …) are not emitted by `to_json`;
-        // `Settings::save_to` re-emits them from the file being replaced, so a
-        // port save keeps every `Main.SaveSettings` key (`Main.cs:4360-4472`).
+        // `Display`, `WaterfallDrawLimit`, …) are not emitted for a default
+        // config; `Settings` keeps them in `extra_config` and `to_json` writes
+        // them back verbatim, so a port save keeps every `Main.SaveSettings`
+        // key (`Main.cs:4360-4472`).
         // The brace-aware reader keeps the two colour dicts as single pairs.
         let keys = json_keys(&json);
         assert_eq!(keys.len(), 90, "70 vanilla rows + the 20 Key* rows");

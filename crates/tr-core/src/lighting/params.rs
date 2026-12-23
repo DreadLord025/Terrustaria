@@ -118,9 +118,13 @@ impl LightStyle {
             LightMode::Retro => Self {
                 mode,
                 sliced_blocks: false,
-                grayscale: false,
-                // `Lighting.cs:49-52` selects `LegacyLighting.Mode = 2`; the
-                // 0.04/0.16/0.08 subtractive falloff is the whole effect.
+                // `Lighting.cs:49-52` selects `LegacyLighting.Mode = 2`;
+                // `_rgb = Mode == 0 || Mode == 3` (`LegacyLighting.cs:662`)
+                // is false, so the export collapses to the same scalar mean
+                // `(X + Y + Z) / 3f` as White (`:288`, `:297`, `:749`). The
+                // 0.04/0.16/0.08 subtractive falloff is the legacy engine's
+                // sole Retro effect besides that mean.
+                grayscale: true,
                 // There is no light quantisation anywhere in C# (E1-4).
                 levels: 0,
                 perturb: 0.0,
@@ -311,6 +315,11 @@ pub struct LightParams {
     pub blackout: bool,
     /// `...headcovered` (`LightingEngine.cs:202-206`): x0.85.
     pub headcovered: bool,
+    /// `Main.netMode` (`0` single player, `1` client, `2` host): selects the
+    /// `PortalHelper.GetPortalColor` hue arm for tile 209.
+    pub net_mode: u8,
+    /// `Main.myPlayer`: the local player slot used in the net-game portal hue.
+    pub my_player: i32,
 }
 
 /// Deliberate Rust test fixtures, **not** a mirror of the `Main` static
@@ -350,6 +359,8 @@ impl Default for LightParams {
             blind: false,
             blackout: false,
             headcovered: false,
+            net_mode: 0,
+            my_player: 0,
         }
     }
 }
@@ -391,6 +402,8 @@ impl LightParams {
             blind: self.blind,
             blackout: self.blackout,
             headcovered: self.headcovered,
+            net_mode: self.net_mode,
+            my_player: self.my_player,
             world_revision,
         }
     }
@@ -437,6 +450,8 @@ pub(super) struct LightKey {
     blind: bool,
     blackout: bool,
     headcovered: bool,
+    net_mode: u8,
+    my_player: i32,
     world_revision: u64,
 }
 
@@ -479,6 +494,24 @@ mod tests {
         let raw = 0.13 * GLOBAL_BRIGHTNESS;
         let r = retro.shade([0.13, 0.13, 0.13], 0, 0, 0.0);
         assert!((r[0] - raw).abs() < 1e-6, "retro must pass through: {r:?}");
+    }
+
+    #[test]
+    fn c28373_c28374_retro_exports_the_legacy_scalar_mean() {
+        // `Lighting.cs:49-52` selects `LegacyLighting.Mode = 2`;
+        // `_rgb = Mode == 0 || Mode == 3` (`LegacyLighting.cs:662`) is false,
+        // so the export is the scalar mean `(X + Y + Z) / 3f` (`:297`, `:749`)
+        // exactly like White. The live legacy path clears it via
+        // `for_mode_with_blind`; the capture path uses `for_mode` directly.
+        let retro = LightStyle::for_mode(LightMode::Retro);
+        assert!(retro.grayscale);
+        let c = [0.8, 0.4, 0.2];
+        let out = retro.shade(c, 0, 0, 0.0);
+        let mean = (c[0] + c[1] + c[2]) * GLOBAL_BRIGHTNESS / 3.0;
+        assert_eq!(out[0], out[1]);
+        assert_eq!(out[1], out[2]);
+        assert!((out[0] - mean).abs() < 1e-6, "retro mean {out:?} vs {mean}");
+        assert!(!LightStyle::for_mode_with_blind(LightMode::Retro, false).grayscale);
     }
 
     #[test]

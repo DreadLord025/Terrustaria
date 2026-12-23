@@ -1450,7 +1450,7 @@ pub fn random_from_category(category: &str, index: usize) -> String {
 }
 
 /// `Language.FindAll(Lang.CreateDialogFilter(prefix, checkConditions))` over a
-/// key PREFIX that is not a whole JSON category (`Lang.cs:422-425`'s
+/// key PREFIX that is not a whole JSON category (`Lang.cs:453-456`'s
 /// `key.StartsWith(prefix)`). The grouped-key table only carries the top-level
 /// categories, so the sub-category prefixes (`DyeTraderSpecialText.HasPlant`,
 /// `AnglerSpecialText.BloodMoonFishing`) resolve through the flat text table
@@ -1459,7 +1459,7 @@ pub fn random_from_category(category: &str, index: usize) -> String {
 /// already preserves that order via `text_order`, so no sort here.
 ///
 /// `check_conditions` is the C# filter's optional parameter: its default
-/// `true` also requires `text.ConditionsMet` (`Lang.cs:424`), so a conditional
+/// `true` also requires `text.ConditionsMet` (`Lang.cs:455`), so a conditional
 /// row whose `{?Name}` gate fails never joins the pool. Only
 /// `RandomWorldName_Composition.` passes `false` (`UIWorldCreation.cs:1006`);
 /// the composition `{Adjective}`/`{Location}`/`{Noun}` placeholders are
@@ -1479,7 +1479,7 @@ pub fn dialog_prefix_keys(prefix: &str, check_conditions: bool) -> Vec<String> {
 }
 
 /// The matching-row count of `Lang.CreateDialogFilter(prefix)`
-/// (`Lang.cs:422-425`) — the `num` `SelectRandom` counts before its
+/// (`Lang.cs:453-456`) — the `num` `SelectRandom` counts before its
 /// `Next(num)` (`LanguageManager.cs:394-402`). The prefix carries its
 /// trailing dot like the C# callers ("NurseChatter."); the conditional
 /// rows (`{?Day}`…) only count while their global substitutions hold.
@@ -1646,7 +1646,7 @@ pub fn buff_description(id: i32) -> String {
 /// bounded by `0..EmoteID.Count` (= 151, the cache length `Lang.cs:1226`) —
 /// an out-of-range id answers `LocalizedText.Empty` (W4-c21, the
 /// `GetProjectileName` bounds convention). The C# leaves a missing entry
-/// blank (`leaveMissingEntriesBlank`, `Lang.cs:520`), so an in-cache id with
+/// blank (`leaveMissingEntriesBlank`, `Lang.cs:494`), so an in-cache id with
 /// no shipped row answers empty too (the `exists` gate).
 pub fn emoji_name(id: i32) -> String {
     if id < 0 || id >= crate::emotes::EMOTE_COUNT {
@@ -1659,7 +1659,7 @@ pub fn emoji_name(id: i32) -> String {
     {
         Some(name) => {
             let key = format!("EmojiName.{name}");
-            // `leaveMissingEntriesBlank` (`Lang.cs:463,520`): a row the
+            // `leaveMissingEntriesBlank` (`Lang.cs:481,494`): a row the
             // active culture lacks stays `LocalizedText.Empty`, not the key.
             if !exists(&key) {
                 return String::new();
@@ -1670,7 +1670,7 @@ pub fn emoji_name(id: i32) -> String {
     }
 }
 
-/// `Lang.prefix[id]` (`Lang.cs:474`): `Prefix.{const name}`.
+/// `Lang.prefix[id]` (`Lang.cs:505`): `Prefix.{const name}`.
 pub fn prefix_name(id: i32) -> String {
     match prefix_const_name(id) {
         Some(name) => text(&format!("Prefix.{name}")),
@@ -1704,7 +1704,7 @@ fn variation(key: &str, variant: &str) -> Option<String> {
         .map(|value| value.to_string())
 }
 
-/// `Lang.GetProjectileName(type)` (`Lang.cs:441-448`):
+/// `Lang.GetProjectileName(type)` (`Lang.cs:472-479`):
 /// `ProjectileName.{const name}`, bounded by the cache length
 /// (`ProjectileID.Count`) — an out-of-range id answers `LocalizedText.Empty`
 /// (W4-c21). Id 0 is in-cache: the shipped `ProjectileName.None` row is the
@@ -1801,7 +1801,7 @@ fn map_legend_rows() -> &'static [Option<MapLegendRow>] {
                 put(*tile, *option, MapLegendRow::Item(value.parse().unwrap_or(0)));
             }
         }
-        // `Lang.cs:799`: `_mapLegendCache[TileToLookup(240, 2)] =
+        // `Lang.cs:830`: `_mapLegendCache[TileToLookup(240, 2)] =
         // _npcNameCache[21]` — the trophy's Skeleton row, which the generated
         // item/`MapObject` table cannot represent.
         put(240, 2, MapLegendRow::Npc(21));
@@ -1811,19 +1811,19 @@ fn map_legend_rows() -> &'static [Option<MapLegendRow>] {
 
 // -- The legacy index tables (`Lang.InitializeLegacyLocalization`) ------------
 
-/// `Lang.gen[i]` (`Lang.cs:476`): `LegacyWorldGen.{i}` — the world-generation
+/// `Lang.gen[i]` (`Lang.cs:508`): `LegacyWorldGen.{i}` — the world-generation
 /// messages (the C#'s `gen` is a Rust keyword, so the accessor is named
 /// `world_gen`).
 pub fn world_gen(i: usize) -> String {
     text(&format!("LegacyWorldGen.{i}"))
 }
 
-/// `Lang.misc[i]` (`Lang.cs:484`): `LegacyMisc.{i}`.
+/// `Lang.misc[i]` (`Lang.cs:520`): `LegacyMisc.{i}`.
 pub fn misc(i: usize) -> String {
     text(&format!("LegacyMisc.{i}"))
 }
 
-/// `Lang.GetInvasionWaveText(wave, npcIds)` (`Lang.cs:1136-1156`): the
+/// `Lang.GetInvasionWaveText(wave, npcIds)` (`Lang.cs:1167-1189`): the
 /// `Game.FirstWave` / `Game.FinalWave` / `Game.Wave {n}` prefix plus the
 /// `Game.InvasionWave_Type{len}` template over the NPC names.
 pub fn invasion_wave_text(wave: i32, npc_ids: &[u16]) -> String {
@@ -1839,27 +1839,27 @@ pub fn invasion_wave_text(wave: i32, npc_ids: &[u16]) -> String {
     text_args(&format!("Game.InvasionWave_Type{}", npc_ids.len()), &args)
 }
 
-/// `Lang.mp[i]` (`Lang.cs:490`): `LegacyMultiplayer.{i}`.
+/// `Lang.mp[i]` (`Lang.cs:524`): `LegacyMultiplayer.{i}`.
 pub fn mp(i: usize) -> String {
     text(&format!("LegacyMultiplayer.{i}"))
 }
 
-/// `Lang.chestType[i]` (`Lang.cs:493`): `LegacyChestType.{i}`.
+/// `Lang.chestType[i]` (`Lang.cs:530-537`): `LegacyChestType.{i}`.
 pub fn chest_type(i: usize) -> String {
     // After the explicit `0..52` fill, every index up to `chestType.Length`
-    // (54) aliases `chestType[0]` — `"Chest"` (`Lang.cs:499-506`).
+    // (54) aliases `chestType[0]` — `"Chest"` (`Lang.cs:530-537`).
     if (52..54).contains(&i) {
         return text("LegacyChestType.0");
     }
     text(&format!("LegacyChestType.{i}"))
 }
 
-/// `Lang.chestType2[i]` (`Lang.cs:498`): `LegacyChestType2.{i}`.
+/// `Lang.chestType2[i]` (`Lang.cs:540`): `LegacyChestType2.{i}`.
 pub fn chest_type2(i: usize) -> String {
     text(&format!("LegacyChestType2.{i}"))
 }
 
-/// `Lang.dresserType[i]` (`Lang.cs:501`): `LegacyDresserType.{i}`.
+/// `Lang.dresserType[i]` (`Lang.cs:544`): `LegacyDresserType.{i}`.
 pub fn dresser_type(i: usize) -> String {
     text(&format!("LegacyDresserType.{i}"))
 }
@@ -1879,8 +1879,10 @@ mod tests {
     /// `BuffID.Count` = 401).
     #[test]
     fn the_generated_id_tables_cover_the_c_sharp_constants() {
-        // The NPC walk: the positive ids up to `NPCID.Count` plus the 66
-        // negative aliases (`NPCID.FromNetId`).
+        // The NPC walk: `NPCID.Count` = 697 non-negative rows (id 0 `None` plus
+        // positive 1..696) plus 66 negative entries (-66..-1; `NPCID.NegativeIDCount`
+        // = -66, `NPCID.cs:10939`). `NPCID.NetIdMap` (`NPCID.cs:10451`) is a
+        // separate 65-entry table.
         let npc = crate::lang_tables::NPC_ID;
         assert_eq!(npc.len(), 763);
         assert!(npc.iter().any(|(id, name)| *id == 245 && *name == "Golem"));
@@ -1970,7 +1972,7 @@ mod tests {
         set_language(GameCulture::English);
     }
 
-    /// L9-8 — `Lang.cs:799`:
+    /// L9-8 — `Lang.cs:830`:
     /// `_mapLegendCache[TileToLookup(240, 2)] = _npcNameCache[21]`. The
     /// generated `MAP_LEGEND` table only carries `(240, 0/1/3/4)`, so the
     /// NPC-name row is added by `map_legend_rows` directly.
@@ -2133,21 +2135,23 @@ mod tests {
 
     #[test]
     fn tip_and_inter_keys_follow_the_c_sharp_prefixes() {
-        // `Lang.cs:497`/`:485` — `LegacyTooltip.{i}` / `LegacyInterface.{i}`.
-        // Without the shipped resources the manager answers the key itself
-        // (vanilla's unknown-key behaviour), which is what pins the format here.
+        // `Lang.cs:528`/`:516` — `LegacyTooltip.{i}` / `LegacyInterface.{i}`.
+        // Pinned against the shipped en-US rows
+        // (`decompiled/Terraria.Localization.Content.en-US.Legacy.json`) so a
+        // wrong prefix in `tip`/`inter` cannot pass.
         // The manager's language is global state — the sibling test flips it
         // mid-run — so the two reads need the same guard the other language
         // tests take, or a parallel `set_language` lands between them.
         let _guard = test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        assert_eq!(tip(2), text("LegacyTooltip.2"));
-        assert_eq!(inter(65), text("LegacyInterface.65"));
+        init(GameCulture::English);
+        assert_eq!(tip(2), " melee damage");
+        assert_eq!(inter(65), "Quest Item");
         // A missing key falls back to the key text, not a crash.
-        assert_eq!(tip(9999), text("LegacyTooltip.9999"));
+        assert_eq!(tip(9999), "LegacyTooltip.9999");
     }
 
-    /// W4-c21 — `Lang.GetProjectileName` (`Lang.cs:441-448`) bounds the id by
-    /// the cache length (`ProjectileID.Count` = 1136) and answers
+    /// W4-c21 — `Lang.GetProjectileName` (`Lang.cs:472-479`) bounds the id by
+    /// the cache length (`ProjectileID.Count` = 1137) and answers
     /// `LocalizedText.Empty` outside it; before the bounds the port answered
     /// a bare `ProjectileName.{...}` key for out-of-range ids.
     #[test]
@@ -2164,7 +2168,8 @@ mod tests {
         assert_eq!(projectile_name(-1), "");
         assert_eq!(projectile_name(crate::projectile_id::PROJECTILE_COUNT), "");
         assert_eq!(projectile_name(i32::MAX), "");
-        // The last in-cache id resolves (`ProjectileID.KrakenWave` = 1135).
+        // The last in-cache id resolves (`ProjectileID.TrapBomb` = 1136;
+        // `ProjectileID.Count` = 1137).
         assert!(!projectile_name(crate::projectile_id::PROJECTILE_COUNT - 1).is_empty());
     }
 
@@ -2178,7 +2183,7 @@ mod tests {
         init(GameCulture::English);
         assert_eq!(buff_name(1), "Obsidian Skin");
         assert_eq!(buff_description(24), "Slowly losing life");
-        // The last in-cache id (`BuffID.MoonLordFreeEye` = 400) resolves.
+        // The last in-cache id (`BuffID.RedLightning` = 400) resolves.
         assert!(!buff_name(400).is_empty());
         // Outside `0..BuffID.Count`: empty, both directions.
         assert_eq!(buff_name(-1), "");
@@ -2189,9 +2194,9 @@ mod tests {
     }
 
     /// W4-c21 — `Lang.GetEmojiName` (`Lang.cs:211-218`) bounds the id by
-    /// `0..EmoteID.Count` (= 151, `EmoteID.cs:317`) and answers
+    /// `0..EmoteID.Count` (= 151, `EmoteID.cs:9`) and answers
     /// `LocalizedText.Empty` outside it; every in-cache id carries a shipped
-    /// `EmojiName` row (the `leaveMissingEntriesBlank` gate, `Lang.cs:520`,
+    /// `EmojiName` row (the `leaveMissingEntriesBlank` gate, `Lang.cs:494`,
     /// blanks only rows the culture lacks).
     #[test]
     fn w4_c21_emoji_name_bounds_answer_empty() {
@@ -2208,8 +2213,8 @@ mod tests {
     }
 
     /// W4-c21 — `Lang.GetTooltip` (`Lang.cs:193-196`) indexes
-    /// `_itemTooltipCache` sized `ItemID.Count` = 6196 (`Lang.cs:1225`); the
-    /// cache fills only `0 < id < Count` (`:546`), so id 0 stays
+    /// `_itemTooltipCache` sized `ItemID.Count` = 6196 (`Lang.cs:69`); the
+    /// cache fills only `0 < id < Count` (`Lang.cs:572-581`), so id 0 stays
     /// `ItemTooltip.None` (zero lines) and out-of-range ids answer empty
     /// instead of the C# IndexOutOfRange. `item_tooltip_text` maps a missing
     /// row to `None` — `ItemTooltip.ValidateTooltip`'s `!HasValue` arm
@@ -2242,8 +2247,8 @@ mod tests {
     /// `_mapLegendCache` sized `MapHelper.LookupCount()` (`:560`); an
     /// out-of-cache lookup id answers empty (the port's bounds convention).
     /// The fill order is the C#'s: tree trunks first (`:565-572`), explicit
-    /// rows after (`:573+`) — tile 72 IS a trunk (`TileID.cs:487`) but its
-    /// explicit row overwrites Tree with GiantMushroom (`Lang.cs:665`).
+    /// rows after (`:573+`) — tile 72 IS a trunk (`TileID.cs:161`) but its
+    /// explicit row overwrites Tree with GiantMushroom (`Lang.cs:696`).
     #[test]
     fn w4_c21_map_object_name_bounds_and_fill_order() {
         let _guard = test_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -2257,7 +2262,7 @@ mod tests {
         assert_eq!(map_object_name(count), "");
         assert_eq!(map_object_name(usize::MAX), "");
         // An in-cache lookup with no legend row answers empty too (the
-        // `LocalizedText.Empty` default fill, `Lang.cs:561-564`).
+        // `LocalizedText.Empty` default fill, `Lang.cs:592-595`).
         assert_eq!(map_object_name(0), "");
     }
 }

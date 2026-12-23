@@ -852,7 +852,9 @@ mod tests {
         let mut w = mud_world(80, 80);
         let mut anchors = LarvaAnchors::default();
         create_stand_for_larva(&mut w, &mut anchors, 40.0, 40.0);
-        pass_larva(&mut w, &anchors);
+        let larva: Vec<(i32, i32)> =
+            (0..anchors.num).map(|i| (anchors.x[i], anchors.y[i])).collect();
+        pass_larva(&mut w, &larva);
         for (row, fy) in [(38, 0i16), (39, 18), (40, 36)] {
             for (col, fx) in [(39, 0i16), (40, 18), (41, 36)] {
                 let t = w.tile(col, row).unwrap();
@@ -865,6 +867,38 @@ mod tests {
             let t = w.tile(col, 41).unwrap();
             assert!(t.active() && t.kind == 225);
         }
+    }
+
+    #[test]
+    fn the_larva_anchor_clear_mirrors_place_tile_before_the_gates() {
+        // `:60070-60073`: the pre-dispatch `tile.Clear(Tile | TilePaint |
+        // Slope)` on the inactive anchor runs BEFORE the Place3x3 gates
+        // (`:54081-54107`), so even a refused placement clears it
+        // (`Tile.cs:744-777`: type/active/frames, paint + Glow at
+        // `:904-909`, slope and half-brick).
+        let mut w = mud_world(80, 80);
+        for col in 39..=41 {
+            let i = w.index(col, 41);
+            w.tiles[i].kind = 225;
+        }
+        // A foreign active body cell makes the placement gate refuse.
+        let bi = w.index(40, 39);
+        w.tiles[bi].flags |= FLAG_ACTIVE;
+        w.tiles[bi].kind = 1;
+        let ai = w.index(40, 40);
+        w.tiles[ai].flags &= !FLAG_ACTIVE;
+        w.tiles[ai].kind = 59;
+        w.tiles[ai].frame_x = 36;
+        w.tiles[ai].frame_y = 36;
+        w.tiles[ai].set_slope(3);
+        w.tiles[ai].set_paint(7);
+        w.tiles[ai].flags |= FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT;
+        assert!(!place_larva_3x3(&mut w, 40, 40));
+        let t = &w.tiles[ai];
+        assert_eq!(t.kind, 0, "the type resets");
+        assert!(!t.active() && !t.half_brick() && !t.fullbright_block());
+        assert_eq!((t.frame_x, t.frame_y), (0, 0), "the frames reset");
+        assert_eq!((t.slope(), t.paint()), (0, 0), "slope and paint clear");
     }
 
     #[test]
@@ -921,7 +955,9 @@ mod tests {
             let mut anchors = LarvaAnchors::default();
             let mut rng = Rng::from_seed(42);
             let placed = pass_beehives(&mut w, 100.0, 180.0, &mut anchors, &mut rng);
-            pass_larva(&mut w, &anchors);
+            let larva: Vec<(i32, i32)> =
+                (0..anchors.num).map(|i| (anchors.x[i], anchors.y[i])).collect();
+            pass_larva(&mut w, &larva);
             (w, anchors, placed)
         };
         let (a, aa, pa) = run();

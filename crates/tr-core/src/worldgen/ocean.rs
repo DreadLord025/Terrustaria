@@ -973,6 +973,13 @@ pub(crate) fn remove_water_from_sand(world: &mut World, world_surface: f64) {
     let _ = max_y;
 }
 
+/// `Main.tileSolid[kind]` with the live `tile_solid_137` window (the
+/// JungleShrines tail clears 137 until SmoothWorld restores it).
+#[inline]
+fn live_solid(world: &World, kind: u16) -> bool {
+    td::TILE_SOLID.has(kind) && (kind != 137 || world.tile_solid_137)
+}
+
 /// `TileID.ShellPile` = 495 (`TileID.cs:1619`).
 const TILE_SHELL_PILE: u16 = 495;
 
@@ -1041,7 +1048,7 @@ pub(crate) fn place_oasis(
             }
             let tile = world.tiles[world.index(k, l)];
             if tile.active() {
-                if (tile.kind as usize) < td::TILE_COUNT && td::TILE_SOLID.has(tile.kind) {
+                if (tile.kind as usize) < td::TILE_COUNT && live_solid(world, tile.kind) {
                     if (tile.kind == 151 || tile.kind == 397)
                         && (k - x).abs() < num2
                         && (l - i).abs() < oasis_height / 2
@@ -1117,16 +1124,18 @@ pub(crate) fn place_oasis(
                 && num12 < num15 + (n - i).abs() as f64 * num16
                 && world.tiles[idx].wall == 0
             {
-                let t = &mut world.tiles[idx];
-                if t.active()
-                    && (t.kind as usize) < td::TILE_COUNT
-                    && td::TILE_SOLID.has(t.kind)
-                    && !td::TILE_SOLID_TOP.has(t.kind)
+                let kind = world.tiles[idx].kind;
+                if world.tiles[idx].active()
+                    && (kind as usize) < td::TILE_COUNT
+                    && live_solid(world, kind)
+                    && !td::TILE_SOLID_TOP.has(kind)
                 {
+                    let t = &mut world.tiles[idx];
                     t.set_slope(0);
                     t.flags &= !FLAG_HALF_BRICK;
                     continue;
                 }
+                let t = &mut world.tiles[idx];
                 t.flags |= FLAG_ACTIVE;
                 t.kind = TILE_SAND;
                 t.set_slope(0);
@@ -1166,14 +1175,14 @@ pub(crate) fn place_oasis(
                 let cell = world.tiles[world.index(num24, num19)];
                 if !(below.active()
                     && (below.kind as usize) < td::TILE_COUNT
-                    && td::TILE_SOLID.has(below.kind)
+                    && live_solid(world, below.kind)
                     && cell.wall == 0)
                 {
                     break;
                 }
                 if cell.active()
                     && (cell.kind as usize) < td::TILE_COUNT
-                    && td::TILE_SOLID.has(cell.kind)
+                    && live_solid(world, cell.kind)
                 {
                     num23 = num24;
                     break;
@@ -1190,14 +1199,14 @@ pub(crate) fn place_oasis(
                 let cell = world.tiles[world.index(num25, num19)];
                 if !(below.active()
                     && (below.kind as usize) < td::TILE_COUNT
-                    && td::TILE_SOLID.has(below.kind)
+                    && live_solid(world, below.kind)
                     && cell.wall == 0)
                 {
                     break;
                 }
                 if cell.active()
                     && (cell.kind as usize) < td::TILE_COUNT
-                    && td::TILE_SOLID.has(cell.kind)
+                    && live_solid(world, cell.kind)
                 {
                     num22 = num25;
                     break;
@@ -1381,7 +1390,8 @@ fn solid_tile_at(world: &World, x: i32, y: i32) -> bool {
     if x < 0 || y < 0 || x >= world.width || y >= world.height {
         return true;
     }
-    solid_tile(&world.tiles[world.index(x, y)])
+    let t = &world.tiles[world.index(x, y)];
+    (t.kind != 137 || world.tile_solid_137) && solid_tile(t)
 }
 
 /// `Shell Piles` / `ShellPilesMarblePilesAndSpikePits`

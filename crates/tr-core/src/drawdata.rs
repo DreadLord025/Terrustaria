@@ -1825,27 +1825,27 @@ mod tests {
     #[test]
     fn test_DW_1_4_conditional_heights() {
         // Tables / Chests / Detonator / Containers2 / Tables2: 18 px only on
-        // the `tileFrameY == 18` row (TileDrawing.cs:4943-4952).
+        // the `tileFrameY == 18` row (TileDrawing.cs:5028-5037).
         for kind in [14, 21, 411, 467, 469] {
             assert_eq!(dd(kind, 0, 0, 0, 18, 0).height, 18, "kind {kind}");
             assert_eq!(dd(kind, 0, 0, 0, 0, 0).height, 16, "kind {kind}");
             assert_eq!(dd(kind, 0, 0, 0, 36, 0).height, 16, "kind {kind}");
         }
-        // Chairs / toilets: `tileFrameY % 40 == 18` (TileDrawing.cs:4953-4959).
+        // Chairs / toilets: `tileFrameY % 40 == 18` (TileDrawing.cs:5038-5044).
         for kind in [15, 497] {
             assert_eq!(dd(kind, 0, 0, 0, 18, 0).height, 18, "kind {kind}");
             assert_eq!(dd(kind, 0, 0, 0, 58, 0).height, 18, "kind {kind}");
             assert_eq!(dd(kind, 0, 0, 0, 40, 0).height, 16, "kind {kind}");
             assert_eq!(dd(kind, 0, 0, 0, 0, 0).height, 16, "kind {kind}");
         }
-        // Sinks / FishingCrate: `tileFrameY % 38 == 18` (TileDrawing.cs:4960-4966).
+        // Sinks / FishingCrate: `tileFrameY % 38 == 18` (TileDrawing.cs:5045-5051).
         for kind in [172, 376] {
             assert_eq!(dd(kind, 0, 0, 0, 56, 0).height, 18, "kind {kind}");
             assert_eq!(dd(kind, 0, 0, 0, 18, 0).height, 18, "kind {kind}");
             assert_eq!(dd(kind, 0, 0, 0, 38, 0).height, 16, "kind {kind}");
             assert_eq!(dd(kind, 0, 0, 0, 0, 0).height, 16, "kind {kind}");
         }
-        // Sunflower: `tileFrameY % 74 == 54` (TileDrawing.cs:4967-4972).
+        // Sunflower: `tileFrameY % 74 == 54` (TileDrawing.cs:5052-5057).
         assert_eq!(dd(27, 0, 0, 0, 128, 0).height, 18);
         assert_eq!(dd(27, 0, 0, 0, 54, 0).height, 18);
         assert_eq!(dd(27, 0, 0, 0, 74, 0).height, 16);
@@ -1854,7 +1854,7 @@ mod tests {
 
     #[test]
     fn test_DW_1_4_stride_2016() {
-        // 79 beds: addFrY -= 2016*n, addFrX += 144*n (TileDrawing.cs:4909-4916)
+        // 79 beds: addFrY -= 2016*n, addFrX += 144*n (TileDrawing.cs:4994-5001)
         let bed0 = dd(79, 0, 0, 0, 0, 0);
         assert_eq!((bed0.height, bed0.add_fr_x, bed0.add_fr_y), (18, 0, 0));
         let bed1 = dd(79, 0, 0, 0, 2016, 0);
@@ -1867,22 +1867,22 @@ mod tests {
             (bed2.height, bed2.add_fr_x, bed2.add_fr_y),
             (18, 288, -4032)
         );
-        // 100 candelabras: 144 -> 72 (TileDrawing.cs:4697-4704)
+        // 100 candelabras: 144 -> 72 (TileDrawing.cs:4754-4761)
         let cand = dd(100, 0, 0, 0, 2016, 0);
         assert_eq!((cand.top, cand.add_fr_x, cand.add_fr_y), (2, 72, -2016));
-        // 90 bathtubs: stride only, height stays 16 (TileDrawing.cs:4917-4923)
+        // 90 bathtubs: stride only, height stays 16 (TileDrawing.cs:5002-5008)
         let bath = dd(90, 0, 0, 0, 2016, 0);
         assert_eq!(
             (bath.height, bath.add_fr_x, bath.add_fr_y),
             (16, 144, -2016)
         );
-        // 18 work benches: the stride lives in frame X (TileDrawing.cs:4924-4930)
+        // 18 work benches: the stride lives in frame X (TileDrawing.cs:5009-5015)
         let bench1 = dd(18, 0, 0, 2016, 0, 0);
         assert_eq!((bench1.add_fr_x, bench1.add_fr_y), (-2016, 20));
         let bench2 = dd(18, 0, 0, 4032, 0, 0);
         assert_eq!((bench2.add_fr_x, bench2.add_fr_y), (-4032, 40));
         assert_eq!(bench2.height, 16);
-        // 139 music boxes (TileDrawing.cs:5019-5026)
+        // 139 music boxes (TileDrawing.cs:5104-5111)
         let music = dd(139, 0, 0, 0, 2016, 0);
         assert_eq!((music.top, music.add_fr_x, music.add_fr_y), (2, 72, -2016));
         // pile echoes: 1908 / 1890 strides
@@ -1900,7 +1900,7 @@ mod tests {
         assert_eq!((small.top, small.add_fr_x, small.add_fr_y), (2, -1908, 18));
         let large = dd(187, 0, 0, 1890, 0, 0);
         assert_eq!((large.top, large.add_fr_x, large.add_fr_y), (2, -1890, 36));
-        // 185 only strides on the `tileFrameY == 18` row (TileDrawing.cs:5158-5163)
+        // 185 only strides on the `tileFrameY == 18` row (TileDrawing.cs:5243-5248)
         let no_stride = dd(185, 0, 0, 1908, 0, 0);
         assert_eq!((no_stride.add_fr_x, no_stride.add_fr_y), (0, 0));
         // 186 is top-2 only (the rest is tileShine2, not ported)
@@ -1909,7 +1909,7 @@ mod tests {
 
     #[test]
     fn test_DW_1_4_banner_parity() {
-        // Firefly-in-a-bottle family: chain mod 6 (TileDrawing.cs:5535-5563)
+        // Firefly-in-a-bottle family: chain mod 6 (TileDrawing.cs:5643-5671)
         let expect270 = [18, 90, 0, 72, 90, 0, 18, 36]; // x = 1..=8, tf 0
         for kind in [270, 271, 581] {
             for x in 1..=8i32 {
@@ -1922,7 +1922,7 @@ mod tests {
                 assert_eq!(d6.add_fr_x, d.add_fr_x, "kind {kind} x {x} tf 6");
             }
         }
-        // Shimmerfly-in-a-bottle: chain mod 5 (TileDrawing.cs:5564-5590)
+        // Shimmerfly-in-a-bottle: chain mod 5 (TileDrawing.cs:5672-5698)
         let expect660 = [18, 0, 18, 0, 0]; // x = 1..=5
         for x in 1..=5i32 {
             let d = dd(660, x, 0, 0, 0, 0);
@@ -1930,7 +1930,7 @@ mod tests {
             assert_eq!(d.add_fr_y, 0);
             assert_eq!(dd(660, x, 0, 0, 0, 5).add_fr_x, d.add_fr_x, "x {x} tf 5");
         }
-        // SoulBottles: chain mod 4 (TileDrawing.cs:5591-5604)
+        // SoulBottles: chain mod 4 (TileDrawing.cs:5699-5712)
         let expect572 = [18, 36, 54, 0]; // x = 1..=4
         for x in 1..=4i32 {
             let d = dd(572, x, 0, 0, 0, 0);
@@ -1943,28 +1943,28 @@ mod tests {
 
     #[test]
     fn test_DW_1_4_frame_overrides() {
-        // 751: `tileFrameY += (x + y * 2) % 7 * 46` (TileDrawing.cs:4550)
+        // 751: `tileFrameY += (x + y * 2) % 7 * 46` (TileDrawing.cs:4587-4594)
         let a = dd(751, 3, 2, 0, 100, 0);
         assert_eq!(a.frame_y_override, Some(100)); // (3 + 4) % 7 == 0
         assert_eq!((a.width, a.height), (56, 46));
         assert_eq!(dd(751, 5, 2, 0, 100, 0).frame_y_override, Some(192)); // (5+4)%7 == 2
         assert_eq!(dd(751, 6, 3, 0, 0, 0).frame_y_override, Some(230)); // 12 % 7 == 5
         assert_eq!(dd(751, 3, 2, 0, 100, 0).frame_x_override, None);
-        // 726: both frames pinned to the sheet origin (TileDrawing.cs:4556-4561)
+        // 726: both frames pinned to the sheet origin (TileDrawing.cs:4602-4607)
         let dummy = dd(726, 0, 0, 48, 36, 0);
         assert_eq!(
             (dummy.frame_x_override, dummy.frame_y_override),
             (Some(0), Some(0))
         );
         assert_eq!((dummy.width, dummy.height), (20, 20));
-        // 698: frame X remapped through /18*38 (TileDrawing.cs:4588-4592)
+        // 698: frame X remapped through /18*38 (TileDrawing.cs:4634-4641)
         assert_eq!(dd(698, 0, 0, 0, 0, 0).frame_x_override, Some(0));
         assert_eq!(dd(698, 0, 0, 18, 0, 0).frame_x_override, Some(38));
         assert_eq!(dd(698, 0, 0, 36, 0, 0).frame_x_override, Some(76));
         let jar = dd(698, 0, 0, 18, 0, 0);
         assert_eq!((jar.width, jar.height), (36, 44));
         assert_eq!(jar.frame_y_override, None);
-        // 617: frames fold into the 54x144 block (TileDrawing.cs:5276-5280)
+        // 617: frames fold into the 54x144 block (TileDrawing.cs:5367-5371)
         let trophy = dd(617, 0, 0, 60, 150, 0);
         assert_eq!(
             (trophy.frame_x_override, trophy.frame_y_override, trophy.top),
@@ -1972,7 +1972,7 @@ mod tests {
         );
         assert_eq!(dd(617, 0, 0, 18, 144, 0).frame_y_override, Some(0));
         // 733: addFrX 54 below row 54, checked BEFORE the fold
-        // (TileDrawing.cs:5982-5990)
+        // (TileDrawing.cs:6092-6100)
         let mon1 = dd(733, 0, 0, 72, 36, 0);
         assert_eq!(
             (
@@ -1997,8 +1997,8 @@ mod tests {
 
     #[test]
     fn test_DW_1_2_campfire_epilogue() {
-        // Campfires = {215} (TileID.cs:616); the epilogue overrides the
-        // animation row after the switch (TileDrawing.cs:6033-6044).
+        // Campfires = {215} (ID/TileID.cs:407); the epilogue overrides the
+        // animation row after the switch (TileDrawing.cs:6144-6155).
         let lit = dd(215, 0, 0, 0, 0, 0);
         assert_eq!(
             (lit.width, lit.height, lit.top, lit.add_fr_y),
@@ -2032,7 +2032,7 @@ mod tests {
         // Kinds outside the switch keep the global default * 38.
         assert_eq!(dd(1, 0, 0, 0, 0, 3).add_fr_y, 114);
         // W4-g34: 564 shares the 217/218 first-switch arm (tileFrame * 36);
-        // the glow-switch reset (TileDrawing.cs:6112) now rides
+        // the glow-switch reset (TileDrawing.cs:6216-6224) now rides
         // drawdata_cases_a's delta AFTER the rect reads the pre-clear row, so
         // the static table keeps the row here (the old port folded the clear
         // in and the glow rect lost it — d63 batch 4 / d64 R15).
@@ -2044,7 +2044,7 @@ mod tests {
 
     #[test]
     fn test_DW_1_1_group_lists_complete() {
-        // `case 78`-group: top 2 (TileDrawing.cs:4680-4696)
+        // `case 78`-group: top 2 (TileDrawing.cs:4737-4752)
         for kind in [
             78, 85, 133, 134, 173, 210, 233, 254, 283, 378, 457, 466, 520, 651, 652,
         ] {
@@ -2055,7 +2055,7 @@ mod tests {
                 "kind {kind}"
             );
         }
-        // 18 px group (TileDrawing.cs:4880-4908)
+        // 18 px group (TileDrawing.cs:4965-4993)
         for kind in [
             16, 17, 26, 32, 69, 72, 77, 124, 137, 138, 352, 462, 487, 488, 574, 575, 576, 577, 578,
             664, 695, 704, 712, 713, 714, 715, 716,
@@ -2063,9 +2063,9 @@ mod tests {
             let d = dd(kind, 0, 0, 0, 0, 0);
             assert_eq!((d.width, d.height, d.top), (16, 18, 0), "kind {kind}");
         }
-        // Vine family (TileDrawing.cs:5000-5013) — covered in
+        // Vine family (TileDrawing.cs:5085-5098) - covered in
         // vines_family_is_raised_and_flipped; here just the count parity.
-        // `case 28`-group: top 2 (TileDrawing.cs:5258-5275)
+        // `case 28`-group: top 2 (TileDrawing.cs:5349-5366)
         for kind in [
             28, 105, 470, 475, 506, 547, 548, 552, 560, 597, 613, 621, 622, 623, 653, 699,
         ] {
@@ -2074,7 +2074,7 @@ mod tests {
         }
         // Cage groups: static arms carry only top 2; the live cage rewrite
         // (`Main.*CageFrame`) is `drawdata_furniture::cage_draw_data`
-        // (TileDrawing.cs:5737-6013).
+        // (TileDrawing.cs:5737-6017).
         const CAGES: &[u16] = &[
             275, 276, 277, 278, 279, 280, 281, 296, 297, 309, 358, 359, 413, 414, 542, 550, 551,
             553, 554, 558, 559, 599, 600, 601, 602, 603, 604, 605, 606, 607, 608, 609, 610, 611,
@@ -2106,39 +2106,39 @@ mod tests {
     #[test]
     fn test_DW_1_1_starred_static_skeletons() {
         // 349 MushroomStatue: top 2 only; the GetTemporaryFrame frame rewrite
-        // is a documented deviation (TileDrawing.cs:5332-5341)
+        // is a documented deviation (TileDrawing.cs:5423-5433)
         let statue = dd(349, 0, 0, 18, 0, 0);
         assert_eq!((statue.top, statue.width, statue.height), (2, 16, 16));
         assert_eq!(statue.frame_x_override, None);
         // 441/468 FakeContainers: height on frameY == 18; the frameY rewrite
-        // is a documented deviation (TileDrawing.cs:5342-5356)
+        // is a documented deviation (TileDrawing.cs:5434-5448)
         assert_eq!(dd(441, 0, 0, 0, 18, 0).height, 18);
         assert_eq!(dd(441, 0, 0, 0, 0, 0).height, 16);
         assert_eq!(dd(468, 0, 0, 0, 18, 0).height, 18);
         assert_eq!(dd(468, 0, 0, 0, 0, 0).frame_y_override, None);
         // 593 VolcanoSmall: addFrX -18 on later columns; static addFrY
-        // fallback `tileFrame * 18` below 18 else 0 (TileDrawing.cs:5445-5465)
+        // fallback `tileFrame * 18` below 18 else 0 (TileDrawing.cs:5552-5572)
         let v1 = dd(593, 0, 0, 18, 0, 0);
         assert_eq!((v1.add_fr_x, v1.add_fr_y, v1.top), (-18, 0, 2));
         let v2 = dd(593, 0, 0, 0, 0, 2);
         assert_eq!((v2.add_fr_x, v2.add_fr_y, v2.top), (0, 36, 2));
-        // 594 VolcanoLarge: same shape with 36 (TileDrawing.cs:5466-5487)
+        // 594 VolcanoLarge: same shape with 36 (TileDrawing.cs:5573-5595)
         let v3 = dd(594, 0, 0, 36, 0, 0);
         assert_eq!((v3.add_fr_x, v3.add_fr_y, v3.top), (-36, 0, 2));
         let v4 = dd(594, 0, 0, 0, 0, 2);
         assert_eq!((v4.add_fr_x, v4.add_fr_y, v4.top), (0, 72, 2));
         // 493 GolfCupFlag: top 2 only; the wind animation is a deviation
-        // (TileDrawing.cs:5231-5257)
+        // (TileDrawing.cs:5316-5348)
         let flag = dd(493, 0, 0, 0, 0, 0);
         assert_eq!((flag.top, flag.height), (2, 16));
         // 711 RainbowBoulder: 18 wide on later columns, 20 px tall; the glow
-        // out-params are TILE-DRAW-2 (TileDrawing.cs:4931-4939)
+        // out-params are TILE-DRAW-2 (TileDrawing.cs:5016-5024)
         let rainbow = dd(711, 0, 0, 18, 0, 0);
         assert_eq!((rainbow.width, rainbow.height), (18, 20));
         let plain = dd(711, 0, 0, 0, 0, 0);
         assert_eq!((plain.width, plain.height), (16, 20));
         // 323 palm: 20x20 static part; the biome frame row lands next phase
-        // (TileDrawing.cs:4667-4671)
+        // (TileDrawing.cs:4721-4728)
         let palm = dd(323, 0, 0, 0, 0, 0);
         assert_eq!(
             (palm.width, palm.height, palm.top, palm.frame_y_override),
@@ -2169,7 +2169,7 @@ mod tests {
             assert_eq!(t(kind, 0, 0).top, 2, "kind {kind}");
         }
         // 129 crystals: addFrY cleared; the giant-crystal chain
-        // (TileDrawing.cs:4637-4644)
+        // (TileDrawing.cs:4687-4695)
         assert_eq!(t(129, 0, 0).add_fr_y, 0);
         assert_eq!(t(129, 324, 0).add_fr_x, 0);
         assert_eq!(t(129, 342, 0).add_fr_x, 0);
@@ -2188,7 +2188,7 @@ mod tests {
             let d = t(kind, 0, 0);
             assert_eq!((d.top, d.height), (2, 18), "kind {kind}");
         }
-        // 388/389 tall gates: seam rows and tops (TileDrawing.cs:5037-5051)
+        // 388/389 tall gates: seam rows and tops (TileDrawing.cs:5122-5136)
         assert_eq!((t(388, 0, 0).height, t(388, 0, 0).top), (18, -2));
         assert_eq!((t(388, 0, 74).height, t(388, 0, 74).top), (18, 0));
         assert_eq!((t(388, 0, 94).height, t(388, 0, 94).top), (18, -2));
@@ -2226,7 +2226,7 @@ mod tests {
             (coral.width, coral.height, coral.top, coral.flip),
             (24, 26, -8, true)
         );
-        // 442 projectile pad variants by frameX / 22 (TileDrawing.cs:5612-5628)
+        // 442 projectile pad variants by frameX / 22 (TileDrawing.cs:5720-5736)
         assert_eq!(
             (t(442, 0, 0).width, t(442, 0, 0).height, t(442, 0, 0).top),
             (20, 20, 0)
@@ -2288,7 +2288,7 @@ mod tests {
         assert_eq!(dd(405, 0, 0, 54, 0, 2).add_fr_y, 0);
         let party = dd(455, 0, 0, 0, 0, 2);
         assert_eq!((party.top, party.add_fr_y), (2, 0));
-        // 406 chimney bands (TileDrawing.cs:5367-5386)
+        // 406 chimney bands (TileDrawing.cs:5459-5478)
         let ch0 = dd(406, 0, 0, 0, 0, 0);
         assert_eq!((ch0.height, ch0.add_fr_y), (16, 0));
         let ch1 = dd(406, 0, 0, 0, 36, 0);
@@ -2311,7 +2311,7 @@ mod tests {
             let d1 = dd(kind, 0, 0, 0, 54, 2);
             assert_eq!((d1.top, d1.add_fr_y), (2, 108), "kind {kind}");
         }
-        // 658 shimmer monolith bands (TileDrawing.cs:5962-5981)
+        // 658 shimmer monolith bands (TileDrawing.cs:6072-6091)
         assert_eq!(dd(658, 0, 0, 0, 0, 1).add_fr_y, 54);
         assert_eq!(dd(658, 0, 0, 0, 54, 1).add_fr_y, 540);
         assert_eq!(dd(658, 0, 0, 0, 108, 1).add_fr_y, 1026);
@@ -2338,7 +2338,7 @@ mod tests {
             assert_eq!(dd(kind, 3, 7, 90, 144, 0), DEFAULT, "kind {kind}");
         }
         // Kind 5 left this list in S1-F-9 wave A: its static part is 20x20
-        // (TileDrawing.cs:4645-4649); the biome shift lands in
+        // (TileDrawing.cs:4696-4703); the biome shift lands in
         // apply_world_corrections (test_DW_F9_tree_case).
     }
 
@@ -2488,9 +2488,9 @@ mod tests {
     #[test]
     fn test_DW_F9_tree_biome_probe_reads_type_before_shift() {
         // `int type = Main.tile[num, i].type` runs BEFORE the column shift
-        // and regardless of active() (TileDrawing.cs:1737-1739): an inactive
-        // start cell of kind 5 still walks kind-5 cells in the shifted
-        // column.
+        // and regardless of active() (TileDrawing.cs:1755-1796, type read at
+        // :1759): an inactive start cell of kind 5 still walks kind-5 cells in
+        // the shifted column.
         let mut w = World::new("t".into(), 64, 64);
         let mut t = crate::tile::Tile::default();
         t.kind = 5; // inactive start cell
@@ -2500,7 +2500,7 @@ mod tests {
             put(&mut w, 21, y, 5);
         }
         put(&mut w, 21, 13, 147);
-        // Marker (66, fy <= 45) shifts to x+1 (TileDrawing.cs:1740-1743).
+        // Marker (66, fy <= 45) shifts to x+1 (TileDrawing.cs:1760-1763).
         assert_eq!(tree_biome(&w, 20, 10, 66, 0), 3);
         assert_eq!(tree_frame_x_offset(&w, 20, 10, 66, 0), 176 * 4);
         // Without the shift the inactive start cell stops the walk at once
@@ -2509,7 +2509,7 @@ mod tests {
         assert_eq!(tree_frame_x_offset(&w, 20, 10, 0, 0), 0);
         // The walk stops at the first cell whose kind differs from the
         // START kind — a foreign active tile is the ground
-        // (TileDrawing.cs:1772-1774).
+        // (TileDrawing.cs:1792-1794).
         let mut w = World::new("t".into(), 64, 64);
         w.world_surface = 30.0;
         put(&mut w, 20, 10, 5);
@@ -2522,7 +2522,7 @@ mod tests {
     #[test]
     fn test_DW_F9_tree_case() {
         // `case 5` static part: 20x20, no frame rewrite without the world
-        // (TileDrawing.cs:4645-4649).
+        // (TileDrawing.cs:4696-4703).
         let d = dd(5, 3, 7, 0, 0, 0);
         assert_eq!((d.width, d.height, d.top), (20, 20, 0));
         assert_eq!(d.frame_x_override, None);
@@ -2545,7 +2545,7 @@ mod tests {
         let mut d = dd(5, 20, 10, 32700, 0, 0);
         d.apply_world_corrections(&w, 5, 20, 10, 32700, 0, 0, &Default::default());
         assert_eq!(d.frame_x_override, Some(((32700 + 176) as i32) as i16));
-        // The variant trunks never shift (TileDrawing.cs:4650-4662).
+        // The variant trunks never shift (TileDrawing.cs:4704-4716).
         for kind in [583u16, 589, 596, 616, 634] {
             let mut d = dd(kind, 20, 10, 22, 198, 0);
             d.apply_world_corrections(&w, kind, 20, 10, 22, 198, 0, &Default::default());
@@ -2555,12 +2555,12 @@ mod tests {
 
     #[test]
     fn the_positional_switch_nudges_and_hides_the_sprites() {
-        // `DrawSingleTile`'s switch (`TileDrawing.cs:1020-1159`): the per-type
+        // `DrawSingleTile`'s switch (`TileDrawing.cs:1029-1183`): the per-type
         // `vector` nudges, the early `return` arms and the `finalColor`
         // revisions, all driven off `apply_world_corrections`.
         let w = World::new("t".into(), 60, 40);
 
-        // 751/752 only draw on their (0, 0) frame (`:1022-1039`).
+        // 751/752 only draw on their (0, 0) frame (`:1031-1045`).
         let mut a = TileDrawData::default();
         a.apply_world_corrections(&w, 751, 20, 20, 0, 0, 0, &Default::default());
         assert_eq!((a.draw_dx, a.draw_dy, a.skip_draw), (11, -8, false));
@@ -2574,14 +2574,14 @@ mod tests {
         d.apply_world_corrections(&w, 752, 20, 20, 0, 18, 0, &Default::default());
         assert!(d.skip_draw, "752 off the (0,0) frame draws nothing");
 
-        // 136 by its frame column (`:1040-1052`).
+        // 136 by its frame column (`:1046-1056`).
         for (fx, dx) in [(0i16, 0i16), (18, -2), (36, 2), (54, 0)] {
             let mut t = TileDrawData::default();
             t.apply_world_corrections(&w, 136, 20, 20, fx, 0, 0, &Default::default());
             assert_eq!(t.draw_dx, dx, "136 frameX {fx}");
             assert_eq!(t.draw_dy, 0);
         }
-        // 442's third 22-px column (`:1053-1058`).
+        // 442's third 22-px column (`:1057-1065`).
         let mut t = TileDrawData::default();
         t.apply_world_corrections(&w, 442, 20, 20, 66, 0, 0, &Default::default());
         assert_eq!(t.draw_dx, 2);
@@ -2589,7 +2589,7 @@ mod tests {
         t.apply_world_corrections(&w, 442, 20, 20, 44, 0, 0, &Default::default());
         assert_eq!(t.draw_dx, 0);
 
-        // 723/724 anchors (`:1108-1125`).
+        // 723/724 anchors (`:1119-1136`).
         for (fx, (dx, dy)) in [
             (0i16, (0i16, 2i16)),
             (18, (0, -2)),
@@ -2606,7 +2606,7 @@ mod tests {
         }
 
         // 726 — CannonBall: -2, plus the half-brick/slope ledge +-6 / +2
-        // (`:1059-1077`); `Tile.blockType()` is 1 for the half brick and
+        // (`:1066-1085`); `Tile.blockType()` is 1 for the half brick and
         // `slope + 1` otherwise (`Tile.cs:202-214`).
         let mut t = TileDrawData::default();
         t.apply_world_corrections(&w, 726, 20, 20, 0, 0, 0, &Default::default());
@@ -2629,7 +2629,7 @@ mod tests {
             assert_eq!((t.draw_dx, t.draw_dy), (dx, dy), "slope {slope}");
         }
 
-        // 51/697 draw at half light (`:1078-1080`).
+        // 51/697 draw at half light (`:1086-1089`).
         for kind in [51u16, 697] {
             let mut t = TileDrawData::default();
             t.apply_world_corrections(&w, kind, 20, 20, 0, 0, 0, &Default::default());
@@ -2639,7 +2639,7 @@ mod tests {
         t.apply_world_corrections(&w, 0, 20, 20, 0, 0, 0, &Default::default());
         assert_eq!(t.light_scale, 1.0);
 
-        // 129 crystal shards (`:1088-1107`): 100/255 alpha (none for the big
+        // 129 crystal shards (`:1101-1118`): 100/255 alpha (none for the big
         // `frameX >= 324` columns) and the 2 px nudge away from the shard's
         // own cell.
         for (fx, fy, (dx, dy), alpha) in [
@@ -2655,7 +2655,7 @@ mod tests {
             assert!((t.src_alpha - alpha).abs() < 1e-6, "129 ({fx},{fy}) alpha");
         }
 
-        // 323 palm (`:1152-1158`): the trunk shifts right by its own `frameY`;
+        // 323 palm (`:1170-1176`): the trunk shifts right by its own `frameY`;
         // the frond columns 88..=132 `return` there (the canopy is drawn by the
         // tree pass) and so are skipped here.
         for fy in [0i16, 22, 44] {
@@ -2677,7 +2677,7 @@ mod tests {
             assert_eq!(t.draw_dx, 22, "323 frameX {fx} shifts");
         }
 
-        // 114 (`:1157-1162`): the source rectangle grows 2 px below row 0.
+        // 114 (`:1177-1182`): the source rectangle grows 2 px below row 0.
         let mut t = TileDrawData::default();
         t.apply_world_corrections(&w, 114, 20, 20, 0, 18, 0, &Default::default());
         assert_eq!(t.height, 18);
@@ -2695,10 +2695,10 @@ mod tests {
     }
 
     /// W4-g80 DOC-SWEEP: `DrawSingleTile` case 83's texture re-pick
-    /// (`TileDrawing.cs:1149-1151` → `GetTileDrawTexture` `:1450-1455`): a
+    /// (`TileDrawing.cs:1167-1169` → `GetTileDrawTexture` `:1454-1478`): a
     /// harvestable herb draws from the mature sheet 84, the frame untouched;
     /// an unharvestable one keeps its own sheet. The style matrix rides
-    /// `WorldGen.IsAlchemyPlantHarvestable` (`WorldGen.cs:66148-66175`).
+    /// `WorldGen.IsAlchemyPlantHarvestable` (`WorldGen.cs:66779-66811`).
     #[test]
     fn w4_g80_the_harvestable_herb_swaps_to_the_mature_sheet() {
         let mut w = World::new("t".into(), 60, 40);
@@ -2771,9 +2771,9 @@ mod tests {
 
     #[test]
     fn bug19_the_cactus_shift_lands_on_the_flat_draw_rect() {
-        // Bug 19: `DrawSingleTile` case 80 (`TileDrawing.cs:1132-1147`) shifts the
-        // local `rectangle` (`:1007`). The plain flat arm draws that rect
-        // (`DrawBasicTile`'s `normalTileRect`, `:1523`) — Bug 19b: the port had
+        // Bug 19: `DrawSingleTile` case 80 (`TileDrawing.cs:1150-1166`) shifts the
+        // local `rectangle` (`:1016`). The plain flat arm draws that rect
+        // (`DrawBasicTile`'s `normalTileRect`, `:1527-1543`) — Bug 19b: the port had
         // folded it into a "half-brick only" field, so a standard cactus
         // dropped its biome row. The port's `src_y_shift` carries the offset
         // and `add_fr_y` stays clean.
@@ -2815,7 +2815,7 @@ mod tests {
     fn test_DW_2_2_cactus_type() {
         // The walk goes through the non-solid cactus (Main.tileSolid[80] is
         // false) to the ground; the sand family sets exactly one flag
-        // (WorldGen.cs:47730-47736).
+        // (WorldGen.cs:48199-48213).
         for (ground, expect) in [
             (53u16, (false, false, false)),
             (112, (true, false, false)),
@@ -2845,7 +2845,7 @@ mod tests {
 
     #[test]
     fn test_DW_2_2_cactus_frame_columns() {
-        // Side arms shift the probe column (WorldGen.cs:47694-47701):
+        // Side arms shift the probe column (WorldGen.cs:48159-48170):
         // frameX 36 → x-1, 54 → x+1, 108 → x+1 (frameY != 18) / x-1 (18).
         let mut w = World::new("t".into(), 64, 64);
         for x in 0..64 {
@@ -2882,7 +2882,7 @@ mod tests {
 
     #[test]
     fn test_DW_2_2_cactus_walk_limit() {
-        // The walk gives up 20 rows below the start (WorldGen.cs:47724).
+        // The walk gives up 20 rows below the start (WorldGen.cs:48193).
         let mut w = World::new("t".into(), 64, 80);
         put(&mut w, 30, 10, 80);
         put(&mut w, 30, 30, 112); // exactly y + 20: still reached
@@ -2901,22 +2901,22 @@ mod tests {
 
     #[test]
     fn test_DW_2_3_wiring_arithmetic() {
-        // Palm rows (TileDrawing.cs:4670): frame_y = 22 * biome.
+        // Palm rows (TileDrawing.cs:4726): frame_y = 22 * biome.
         assert_eq!(palm_frame_y(0), 0);
         assert_eq!(palm_frame_y(1), 22);
         assert_eq!(palm_frame_y(2), 44);
         assert_eq!(palm_frame_y(3), 66);
-        // Dye plants (TileDrawing.cs:5066-5077).
+        // Dye plants (TileDrawing.cs:5137-5165).
         assert_eq!(dye_frame_x_offset(false, true, false), 238);
         assert_eq!(dye_frame_x_offset(true, false, false), 204);
         assert_eq!(dye_frame_x_offset(false, false, true), 272);
         assert_eq!(dye_frame_x_offset(false, false, false), 0);
-        // Cactus source-Y (TileDrawing.cs:1133-1146).
+        // Cactus source-Y (TileDrawing.cs:1150-1166).
         assert_eq!(cactus_source_y_offset(true, false, false), 54);
         assert_eq!(cactus_source_y_offset(false, true, false), 108);
         assert_eq!(cactus_source_y_offset(false, false, true), 162);
         assert_eq!(cactus_source_y_offset(false, false, false), 0);
-        // Cog parity (TileDrawing.cs:1126-1129) at t=0:
+        // Cog parity (TileDrawing.cs:1137-1148) at t=0:
         // (x%2 + y%2 + x%3 + y%3) % 2 * 90.
         assert_eq!(cog_source_y_offset(0, 0, 0), 0);
         assert_eq!(cog_source_y_offset(1, 1, 0), 0); // 1+1+1+1
@@ -2932,7 +2932,7 @@ mod tests {
     #[test]
     fn test_DW_2_3_apply_world_corrections() {
         // 323: the stored frame row is replaced by 22 * biome
-        // (TileDrawing.cs:4670).
+        // (TileDrawing.cs:4726).
         let mut w = World::new("t".into(), 64, 64);
         for y in 30..34 {
             put(&mut w, 20, y, 323);
@@ -2942,7 +2942,7 @@ mod tests {
         palm.apply_world_corrections(&w, 323, 20, 30, 18, 0, 0, &Default::default());
         assert_eq!(palm.frame_y_override, Some(66), "ebonsand → row 66");
         assert_eq!(palm.frame_x_override, None);
-        // 227 with frameX 204: rewritten by the ground sand (5063-5078).
+        // 227 with frameX 204: rewritten by the ground sand (5148-5163).
         let mut w2 = World::new("t".into(), 64, 64);
         put(&mut w2, 30, 30, 227);
         put(&mut w2, 30, 31, 80);
@@ -2958,7 +2958,7 @@ mod tests {
         }
         // 80: source-Y shift on the flat draw's rect (bug 19/19b) — the C#'
         // `rectangle` shift lands on `src_y_shift`, `add_fr_y` stays clean
-        // (TileDrawing.cs:1132-1147 / :1007 / :1523).
+        // (TileDrawing.cs:1150-1166 / :1016 / :1527-1543).
         let mut w3 = World::new("t".into(), 64, 64);
         put(&mut w3, 30, 30, 80);
         put(&mut w3, 30, 31, 116);
@@ -2988,7 +2988,7 @@ mod tests {
 
     #[test]
     fn test_DW_2_4_world_boundaries() {
-        // `InWorld` fluff of 2 (WorldGen.cs:9688-9695): probes in the 2-tile
+        // `InWorld` fluff of 2 (WorldGen.cs:9640-9647): probes in the 2-tile
         // rim are rejected up front — neutral (false, false, false), no panic.
         let mut w = World::new("t".into(), 64, 64);
         for x in 0..64 {
@@ -3133,7 +3133,7 @@ mod tests {
         );
         // And the parameter is consumed only by the torch arm: flipping
         // solid_above changes nothing anywhere else
-        // (TileDrawing.cs:4672-4679).
+        // (TileDrawing.cs:4729-4736).
         for kind in 0..=u16::MAX {
             let plain = draw_data(kind, 3, 7, 90, 144, 0, false);
             let under = draw_data(kind, 3, 7, 90, 144, 0, true);
@@ -3149,7 +3149,7 @@ mod tests {
     #[test]
     fn test_DW_4_3_direct_asserts() {
         // Saplings / GemSaplings / vanity saplings: 18 px tall, flip on even
-        // columns (TileDrawing.cs:4864-4878).
+        // columns (TileDrawing.cs:4949-4964).
         for kind in [20u16, 590, 595, 615] {
             let even = dd(kind, 6, 0, 0, 0, 0);
             assert_eq!(
@@ -3161,14 +3161,14 @@ mod tests {
             assert_eq!((odd.width, odd.height, odd.flip), (16, 18, false));
         }
         // BeachPiles: 20x20, raised 2 px, flip on even columns
-        // (TileDrawing.cs:4988-4996).
+        // (TileDrawing.cs:5073-5081).
         let piles = dd(324, 8, 0, 0, 0, 0);
         assert_eq!(
             (piles.width, piles.height, piles.top, piles.flip),
             (20, 20, -2, true)
         );
         assert_eq!(dd(324, 9, 0, 0, 0, 0).flip, false);
-        // TNTBarrel: top 2 (TileDrawing.cs:4940-4942).
+        // TNTBarrel: top 2 (TileDrawing.cs:5025-5027).
         let barrel = dd(654, 0, 0, 0, 0, 0);
         assert_eq!(barrel, TileDrawData { top: 2, ..DEFAULT });
         // Dirty: neighbouring ids keep their own arms or the default — none

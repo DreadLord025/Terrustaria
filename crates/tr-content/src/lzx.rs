@@ -1,6 +1,8 @@
-//! Xbox XMemCompress (LZX) decoder: faithful port of
-//! `tools/XnbExtract/src/LzxDecoder.cs` (+ `LzxBuffer.cs`, `HuffTable.cs`),
-//! 16-bit window, headered blocks. C# symbol names are referenced inline.
+//! Xbox XMemCompress (LZX) decoder: 16-bit window, headered blocks.
+//! Implements the liblzx / MonoGame `LzxDecoder` algorithm (the same decoder
+//! family as XnbExtract's `LzxDecoder.cs`/`LzxBuffer.cs`/`HuffTable.cs`, which
+//! are not checked into this tree). Upstream C# symbol names are referenced
+//! inline for traceability; no C# LZX decoder exists under `decompiled/`.
 
 use anyhow::{anyhow, bail, Result};
 
@@ -57,10 +59,10 @@ enum LzxBlockType {
 }
 
 /// Seekable byte input over a slice. Stands in for C#'s `BinaryReader` over a
-/// `MemoryStream`: reads past the end error (`EndOfStreamException`), except
-/// the documented up-to-2-byte overread of the decoder's 16-bit word fetch
-/// (`LzxDecoder.DecompressBlock`'s `position <= endpos + 2` tolerance), which
-/// is zero-padded.
+/// `MemoryStream`: any read past the end errors (`EndOfStreamException`). The
+/// decoder's up-to-2-byte overread tolerance (`position <= endpos + 2`) is a
+/// block-cursor check in `decompress_block`, not a licence to fabricate bytes
+/// past the end of the payload.
 pub(crate) struct LzxInput<'a> {
     data: &'a [u8],
     pos: usize,
@@ -81,13 +83,9 @@ impl<'a> LzxInput<'a> {
             self.pos += 1;
             return Ok(b);
         }
-        // Only the documented 2-byte overread (the 16-bit word fetch while
-        // >= 16 bits are already buffered) is tolerated and zero-padded;
-        // anything further is a truncated payload (`BinaryReader` throws).
-        if self.pos < self.data.len().saturating_add(2) {
-            self.pos += 1;
-            return Ok(0);
-        }
+        // A real EOF is an error, exactly like C#'s `BinaryReader.ReadByte`
+        // (`EndOfStreamException`): never zero-pad past the payload end. The
+        // block-level tolerance lives in `decompress_block` (cursor check).
         bail!("LZX input overread past end of payload at {}", self.pos)
     }
     // BinaryReader.Read(buffer, index, count)
@@ -173,7 +171,7 @@ impl<'b, 'a> LzxBuffer<'b, 'a> {
     }
 }
 
-/// HuffTable (tools/XnbExtract/src/HuffTable.cs).
+/// HuffTable (liblzx / MonoGame LZX huffman table; C# `HuffTable`).
 struct HuffTable {
     table: Vec<i16>,
     length: Vec<u8>,
@@ -836,15 +834,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lzx_input_errors_past_the_documented_two_byte_overread() {
+    fn lzx_input_errors_at_eof() {
         let mut input = LzxInput::new(&[0x11, 0x22]);
         assert_eq!(input.read_byte().unwrap(), 0x11);
         assert_eq!(input.read_byte().unwrap(), 0x22);
-        // The 16-bit word fetch may overread at most two bytes past the end
-        // (`LzxDecoder.DecompressBlock`'s `position <= endpos + 2` tolerance).
-        assert_eq!(input.read_byte().unwrap(), 0);
-        assert_eq!(input.read_byte().unwrap(), 0);
-        assert!(input.read_byte().is_err(), "a third byte past EOF errors");
+        // The first byte past the payload end errors, like `BinaryReader`:
+        // the block-level `position <= endpos + 2` tolerance does not
+        // fabricate zero bytes at real EOF.
+        assert!(input.read_byte().is_err(), "the first byte past EOF errors");
     }
 
     #[test]
@@ -863,6 +860,14 @@ mod tests {
         // zero-padding reader decoded a block of zero bits to Ok; now the
         // missing input is an error.
         assert!(decompress(&[0x00, 0x04], 32).is_err());
+    }
+
+    #[test]
+    fn truncated_frame_header_errors_instead_of_decoding_empty() {
+        // A 1-byte payload cannot supply the 2-byte block header; the old
+        // zero-padding reader turned the missing `lo` into 0 and returned
+        // Ok(empty). `BinaryReader` sees EOF here, so it must error.
+        assert!(decompress(&[0x00], 32).is_err());
     }
 
     #[test]

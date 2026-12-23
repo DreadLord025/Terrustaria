@@ -799,6 +799,7 @@ pub(crate) fn pass_jungle_plants_part2(world: &mut World, rng: &mut Rng) {
 /// the +36 row (styleY > 0) — and `CopyPaintAndCoating` from the soil cell
 /// under the centre column (`:47824-47833` / `:47856-47863`,
 /// `:47898-47905` / `:47933-47942`).
+
 /// Test-only entry: the legacy seed-fresh `genRand` stand-in. The production
 /// pass threads its own pass stream through
 /// [`place_jungle_plant_detritus_rng`].
@@ -815,6 +816,9 @@ fn place_jungle_plant_detritus(
     place_jungle_plant_detritus_rng(world, x, y, kind, style_x, style_y, &mut rng);
 }
 
+/// `WorldGen.PlaceJunglePlant` inner body with the caller's `genRand` (the
+/// pass stream; the `KillTile(noItem)` sweep draws it, `:47824-47833` /
+/// `:47898-47905`).
 fn place_jungle_plant_detritus_rng(
     world: &mut World,
     x: i32,

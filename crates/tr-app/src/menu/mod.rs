@@ -508,49 +508,6 @@ fn credits_timeline(lines: &[pages::CreditsLine]) -> (Vec<f32>, f32) {
     (starts, end_time)
 }
 
-/// `CreditsRollSky.AmountOfTimeNeededForFullPlay` (`CreditsRollSky.cs:28`):
-/// `CreditRollComposer.FillSegments(..., inGame: true)`'s `_endTime`
-/// (`CreditsRollComposer.cs:61-165`, `:163`), the value
-/// `CreditsRollEvent.TryStartingCreditsRoll` stamps into the remaining time
-/// (`CreditsRollEvent.cs:16-20`). Unlike the menu timeline there is no
-/// `num6` tail (`inGame`), the pre-roll `num5` is `num3 * 3 = 630` (`:74-82`)
-/// and the text rows come from the active language's
-/// `CreditsRollCategory_*` tables (`PlaySegment_TextRoll`, `:328-340`).
-pub(crate) fn credits_end_time_in_game() -> i32 {
-    const GAP: i32 = 210; // `num3` (`:67`)
-    // `totalTime` of the 14 in-game scene segments, in `FillSegments` order
-    // (`:85-151`); same scene times as the menu timeline.
-    const SCENE_TIME: [i32; 14] = [
-        597, 1207, 1032, 487, 957, 787, 380, 967, 622, 777, 792, 541, 907, 1147,
-    ];
-    const PRINCESS_TIME: i32 = 785; // `PlaySegment_PrincessAndEveryoneThanksPlayer` (`:159`)
-    // en-US row counts, the fallback when the language tables are not loaded
-    // (unit tests outside `lang::init`).
-    const EN_ROWS: [i32; 18] = [2, 2, 4, 10, 12, 2, 5, 4, 7, 3, 2, 2, 3, 78, 2, 13, 3, 1];
-    let mut rows = [0i32; 18];
-    let mut any = false;
-    for (i, key) in pages::CREDITS_CATEGORY_KEYS.iter().enumerate() {
-        rows[i] = crate::lang::dialog_count(&format!("{key}.")) as i32;
-        any |= rows[i] > 0;
-    }
-    if !any {
-        rows = EN_ROWS;
-    }
-    // `FillSegments` inGame: `num4 = num5 = num3 * 3 = 630`, `num6 = 0` (`:74-82`).
-    let mut num = 630i32;
-    for (i, &n) in rows.iter().enumerate() {
-        num += n * 55 - 55; // `PlaySegment_TextRoll`: `rows * 55 - 55` (`:339`)
-        num += match i {
-            0..=13 => 2 * GAP + SCENE_TIME[i],
-            14 => GAP,                        // Localization -> SpecialThanks (`:153-155`)
-            15 => 2 * GAP,                    // SpecialThanks -> Dedication (`:156`)
-            16 => 2 * GAP + PRINCESS_TIME,    // Dedication -> EndingNotes (`:157-161`)
-            _ => 0,                           // EndingNotes: `num += num6` (`num6 = 0`, `:162`)
-        };
-    }
-    num + 10 // `_endTime = num + 10` (`:163`)
-}
-
 pub struct Menu {
     pub page: Page,
     /// The menu was opened **in-world** by the options window's Keybinds row
@@ -678,6 +635,11 @@ pub struct Menu {
     /// 1 hue, 2 sat, 3 lum, 4 alpha; 0 when idle. Reset whenever the menu is
     /// not on a colour screen.
     pub color_grab: u8,
+    /// `Main.blockMouse` for the colour screens (`Main.cs:52454-52460`,
+    /// `:52491-52495`): armed on every `menuMode` change ([`Menu::nav_to`]) and
+    /// cleared when `!mouse_left` inside the colour block, so the press that
+    /// opens a colour screen cannot also grab a slider until it is released.
+    pub color_block_mouse: bool,
     /// `Main.hBar`/`sBar`/`lBar`/`aBar` (`Main.cs:51104-51137`): the HSL bar
     /// values, `-1.0` meaning "unseeded" until the first slider frame seeds
     /// them from `rgbToHsl(selColor)`.
@@ -833,6 +795,7 @@ impl Menu {
             bar_dragging: false,
             bar_right_hover: -1, // `IngameOptions.rightHover` (`IngameOptions.cs:32`, -1)
             color_grab: 0,
+            color_block_mouse: false,
             hsl_bars: sliders::HslBars { h: -1.0, s: -1.0, l: -1.0, a: -1.0 },
             sel_color: [255, 255, 255, 255], // `Main.cs:2617`: `selColor = Color.White`
             focus_color: 0, // `Main.focusColor` (`Main.cs:2423`, static default 0)
@@ -1850,6 +1813,12 @@ impl Menu {
         // `num60 = 0.15f` (`Main.cs:52583-52587`), `0f` for 252.
         let lum_floor = if alpha_bar { 0.0 } else { 0.15 };
         let had_grab = self.color_grab != 0;
+        // `if (!Main.mouseLeft) { grabColorSlider = 0; blockMouse = false; }`
+        // (`Main.cs:52491-52495`): the release inside the colour block clears
+        // the `menuMode`-change latch (`Main.cs:52460`).
+        if !self.mouse_down {
+            self.color_block_mouse = false;
+        }
         // `int num52 = focusColor; focusColor = 0;`
         // (`Main.cs:52496-52497`): the block-head capture, then the reset.
         let focus_before = self.color_focus_begin();
@@ -1863,6 +1832,10 @@ impl Menu {
             alpha_bar,
             self.mouse,
             self.mouse_down,
+            // The legacy front-end menu has no gamepad cursor profile, so
+            // `PlayerInput.UsingGamepad` is false here (`Main.cs:52480`).
+            false,
+            self.color_block_mouse,
             &mut self.color_grab,
         );
         self.color_focus_finish(focus_before, &highlight);
@@ -2835,14 +2808,14 @@ mod tests {
             // Press mid-row to take the sticky grab (`Main.cs:52603-52606`).
             let mouse = Vec2::new(left + 89.0, tops[2] + 8.0);
             sliders::color_sliders_update(
-                1600.0, 320.0, &mut bars, floor, alpha_bar, mouse, true, &mut grab,
+                1600.0, 320.0, &mut bars, floor, alpha_bar, mouse, true, false, false, &mut grab,
             );
             assert_eq!(grab, 3);
             // Drag far left while held: the sticky grab clamps to 0 and the
             // floor applies.
             let mouse = Vec2::new(left - 20.0, tops[2] + 8.0);
             sliders::color_sliders_update(
-                1600.0, 320.0, &mut bars, floor, alpha_bar, mouse, true, &mut grab,
+                1600.0, 320.0, &mut bars, floor, alpha_bar, mouse, true, false, false, &mut grab,
             );
             assert_eq!(bars.l, floor, "lum floor {floor}");
         }
@@ -2859,7 +2832,9 @@ mod tests {
         let tops = sliders::color_slider_tops(320.0);
         // Drag the alpha row to t = 0.5 (`Main.cs:52642-52655`).
         let mouse = Vec2::new(left + 89.0, tops[3] + 8.0);
-        sliders::color_sliders_update(1600.0, 320.0, &mut bars, 0.0, true, mouse, true, &mut grab);
+        sliders::color_sliders_update(
+            1600.0, 320.0, &mut bars, 0.0, true, mouse, true, false, false, &mut grab,
+        );
         assert_eq!(grab, 4);
         assert!((bars.a - 0.5).abs() < 1e-6);
         // 252 recomposes with the dragged alpha: (byte)(0.5f * 255f) = 127.
@@ -2886,6 +2861,8 @@ mod tests {
                 alpha_bar,
                 Vec2::new(10.0, 10.0),
                 true,
+                false,
+                false,
                 &mut grab,
             );
             assert_eq!(grab, 0, "no hit box at (10, 10)");
@@ -4552,7 +4529,8 @@ mod tests {
         let mut frame = |m: &mut Menu, mouse: Vec2| {
             let focus_before = m.color_focus_begin(); // `:52496-52497`
             let hl = sliders::color_sliders_update(
-                1600.0, 320.0, &mut m.hsl_bars, 0.15, false, mouse, false, &mut m.color_grab,
+                1600.0, 320.0, &mut m.hsl_bars, 0.15, false, mouse, false, false, false,
+                &mut m.color_grab,
             );
             m.color_focus_finish(focus_before, &hl); // `:52528`.. / `:52660-52662`
         };

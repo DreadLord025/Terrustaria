@@ -1368,47 +1368,47 @@ mod tests {
     #[test]
     fn w4_d50_the_standalone_arms_mutate_in_source_order() {
         let mut rng = UnifiedRandom::new(7);
-        // Each pin carries the chain's generic burn-out −0.01 (`:2127`,
+        // Each pin carries the chain's generic burn-out −0.01 (`:2204`,
         // fadeIn 0) — the tails run INSIDE type_chain (the compile-window
         // re-derivation; the RNG census pins are unaffected).
-        // 258 (`:478`): noGravity lift + grow.
+        // 258 (`:486`): noGravity lift + grow.
         let mut d = dust(258, 1.0);
         run(&mut d, &mut rng);
         assert!(d.no_gravity);
         assert_eq!(d.scale, 1.0 + 0.015 - 0.01);
-        // 309 (`:483`): the shrink (light skipped).
+        // 309 (`:491`): the shrink (light skipped).
         let mut d = dust(309, 1.0);
         run(&mut d, &mut rng);
         assert_eq!(d.scale, 0.97 - 0.01);
-        // 230 (`:630`): the grow AFTER the (skipped) light.
+        // 230 (`:649`): the grow AFTER the (skipped) light.
         let mut d = dust(230, 1.0);
         run(&mut d, &mut rng);
         assert_eq!(d.scale, 1.0 + 0.02 - 0.01);
-        // 154/218 (`:651`): spin + shrink; the `:2073` drag takes vx ×0.99
-        // BEFORE the `:2081` rebuild adds vx*0.5.
+        // 154/218 (`:670`): spin + shrink; the `:2146` drag takes vx ×0.99
+        // BEFORE the `:2154` rebuild adds vx*0.5.
         let mut d = dust(154, 1.0);
         d.velocity = Vec2::new(2.0, 0.0);
         run(&mut d, &mut rng);
         assert_eq!(d.rotation, 2.0 * 0.3 + (2.0 * 0.99) * 0.5);
         assert_eq!(d.scale, 1.0 - 0.03 - 0.01);
-        // 182 (`:665`): rotation++ (vx 0 → the rebuild adds 0).
+        // 182 (`:690`): rotation++ (vx 0 → the rebuild adds 0).
         let mut d = dust(182, 1.0);
         run(&mut d, &mut rng);
         assert_eq!(d.rotation, 1.0);
-        // 206 (`:764`): the decrement.
+        // 206 (`:813`): the decrement.
         let mut d = dust(206, 1.0);
         run(&mut d, &mut rng);
         assert_eq!(d.scale, 0.9 - 0.01);
-        // 174 (`:805`): the decrement.
+        // 174 (`:878`): the decrement.
         let mut d = dust(174, 1.0);
         run(&mut d, &mut rng);
         assert_eq!(d.scale, 0.99 - 0.01);
-        // 175 (`:801`): the shrink.
+        // 175 (`:874`): the shrink.
         let mut d = dust(175, 1.0);
         run(&mut d, &mut rng);
         assert_eq!(d.scale, 0.95 - 0.01);
-        // 213/260 (`:737`): rotation reset; the `:2073` drag takes vx ×0.99
-        // then the `:2081` rebuild adds the dragged vx*0.5.
+        // 213/260 (`:780`): rotation reset; the `:2146` drag takes vx ×0.99
+        // then the `:2154` rebuild adds the dragged vx*0.5.
         let mut d = dust(213, 1.0);
         d.rotation = 5.0;
         d.velocity = Vec2::new(2.0, 0.0);
@@ -1419,19 +1419,19 @@ mod tests {
     #[test]
     fn w4_d50_the_261_ancient_light_drift_and_damp() {
         let mut rng = UnifiedRandom::new(7);
-        // noGravity, fadeIn 0 (`:695-704`).
+        // noGravity, fadeIn 0 (`:726-735`).
         let mut d = dust(261, 1.0);
         d.no_gravity = true;
         d.fade_in = 0.0;
         d.velocity = Vec2::new(1.0, 1.0);
         run(&mut d, &mut rng);
-        // velocity *= 0.93 then *= (0.97, 0.99), then the generic `:2073`
+        // velocity *= 0.93 then *= (0.97, 0.99), then the generic `:2146`
         // air drag takes vx ×0.99 (261 is not 41/44/304-exempt).
         assert_eq!(d.velocity, Vec2::new(0.93 * 0.97 * 0.99, 0.93 * 0.99));
         // scale += 0.0025 (fadeIn 0) then -= 0.0025 → net 0, then the
-        // generic burn-out −0.01 (`:2127`, fadeIn 0).
+        // generic burn-out −0.01 (`:2204`, fadeIn 0).
         assert_eq!(d.scale, 1.0 - 0.01);
-        // fadeIn != 0: no grow, only the shrink; the ramp's +0.03 (`:2110`,
+        // fadeIn != 0: no grow, only the shrink; the ramp's +0.03 (`:2189`,
         // 1.0275 < 5 keeps the fadeIn live) then no burn-out.
         let mut d = dust(261, 1.0);
         d.no_gravity = true;
@@ -1475,20 +1475,20 @@ mod tests {
                 snow_dust: snow,
             }
         }
-        // 329 (`:587`): scale *= 0.8, then the generic burn-out −0.01.
+        // 329 (`:605`): scale *= 0.8, then the generic burn-out −0.01.
         let mut d = dust(329, 1.0);
         let mut e = mk(&w, &solid, &wet, &light, &mut spawns, &mut sand, &mut snow);
         type_chain(&mut d, &mut rng, &mut e);
         assert_eq!(d.scale, 0.8 - 0.01);
-        // 211 (`:729`): noLight + solid → kill.
+        // 211 (`:772`): noLight + solid → kill.
         let mut d = dust(211, 1.0);
         d.no_light = true;
         let mut e = mk(&w, &solid, &wet, &light, &mut spawns, &mut sand, &mut snow);
         type_chain(&mut d, &mut rng, &mut e);
         assert!(!d.active);
-        // 284 (`:733`): fadeIn 0 + solid → velocity *= 0.25, then the
-        // generic `:1819` gravity fall (284 is not 41/44/309 and carries no
-        // chain arm) adds 0.1 to vy, then the `:2073` drag on vx.
+        // 284 (`:776`): fadeIn 0 + solid → velocity *= 0.25, then the
+        // generic `:1894` gravity fall (284 is not 41/44/309 and carries no
+        // chain arm) adds 0.1 to vy, then the `:2146` drag on vx.
         let mut d = dust(284, 1.0);
         d.fade_in = 0.0;
         d.velocity = Vec2::new(4.0, 4.0);
@@ -1503,25 +1503,25 @@ mod tests {
         // `:1833`/`:1844`) reads the offset and the size type_chain hands it,
         // so pin both per arm (the plain `run` swallows them).
         let mut rng = UnifiedRandom::new(7);
-        // 284 (`:733`): `position - One*4`, 8x8.
+        // 284 (`:776`): `position - One*4`, 8x8.
         let mut d = dust(284, 1.0);
         d.fade_in = 0.0;
         d.velocity = Vec2::new(4.0, 4.0);
         let (_, solid, wet, _) = run_probes(&mut d, &mut rng, true, false);
         assert_eq!(solid, vec![(Vec2::new(76.0, 76.0), 8.0, 8.0)]);
         assert!(wet.is_empty(), "284 probes only solid");
-        // The hit: velocity *= 0.25, then the chain's `:1819` gravity tail
-        // (+0.1) and the `:2073` drag / `:2127` burn-out.
+        // The hit: velocity *= 0.25, then the chain's `:1894` gravity tail
+        // (+0.1) and the `:2146` drag / `:2204` burn-out.
         assert_eq!(d.velocity, Vec2::new(1.0 * 0.99, 1.0 + 0.1));
         assert_eq!(d.scale, 1.0 - 0.01);
-        // 306/76/268/270 (`:1024`/`:1745`/`:1789`/`:1764`): `- One*5`, 10x10.
+        // 306/76/268/270 (`:1098`/`:1820`/`:1864`/`:1839`): `- One*5`, 10x10.
         for ty in [306, 76, 268, 270] {
             let mut d = dust(ty, 1.0);
             d.fade_in = 0.0;
             let (_, solid, _, _) = run_probes(&mut d, &mut rng, true, false);
             assert_eq!(solid, vec![(Vec2::new(75.0, 75.0), 10.0, 10.0)], "type {ty}");
         }
-        // 329/211 (`:587`/`:729`): the bare position, 4x4.
+        // 329/211 (`:605`/`:772`): the bare position, 4x4.
         let mut d = dust(329, 1.0);
         let (_, solid, _, _) = run_probes(&mut d, &mut rng, true, false);
         assert_eq!(solid, vec![(Vec2::new(80.0, 80.0), 4.0, 4.0)]);
@@ -1537,8 +1537,8 @@ mod tests {
         let (_, solid, _, _) = run_probes(&mut d, &mut rng, false, false);
         assert_eq!(solid, vec![(Vec2::new(80.0, 80.0), 4.0, 4.0)]);
         assert_eq!(d.scale, 1.0 - 0.01);
-        // The bubble family's probes: the `vx == 0` 2x2 solid probe (`:1839`)
-        // and the wet 4x4 probe (`:1841`), then the 34/35/152 arm's `pos.Y - 8`.
+        // The bubble family's probes: the `vx == 0` 2x2 solid probe (`:1913`)
+        // and the wet 4x4 probe (`:1920`), then the 34/35/152 arm's `pos.Y - 8`.
         let mut d = dust(33, 1.0);
         let (_, solid, wet, _) = run_probes(&mut d, &mut rng, false, true);
         assert_eq!(
@@ -1555,7 +1555,7 @@ mod tests {
     #[test]
     fn w4_d50_the_remaining_mutation_arms_census() {
         let mut rng = UnifiedRandom::new(7);
-        // 244-247 (`:1334`): rotation += 0.1*scale; alpha < 255 → the grow
+        // 244-247 (`:1409`): rotation += 0.1*scale; alpha < 255 → the grow
         // ladder (+0.09, clamp 1.0 + alpha 255), then the burn-out −0.01.
         for ty in [244, 247] {
             let mut d = dust(ty, 1.0);
@@ -1565,30 +1565,30 @@ mod tests {
             assert_eq!(d.scale, 1.0 - 0.01, "type {ty} clamped to 1 then burn-out");
             assert_eq!(d.alpha, 255, "type {ty} the ramp saturates alpha");
         }
-        // The alpha == 255 ladder (`:1340-1347`): < 0.8 → −0.01, < 0.5 → −0.01.
+        // The alpha == 255 ladder (`:1431-1438`): < 0.8 → −0.01, < 0.5 → −0.01.
         let mut d = dust(245, 0.7);
         d.alpha = 255;
         run(&mut d, &mut rng);
         assert_eq!(d.scale, 0.7 - 0.01 - 0.01);
-        // 32 (`:1325`): scale -= 0.01, vx *= 0.96, gravity vy += 0.1.
+        // 32 (`:1400`): scale -= 0.01, vx *= 0.96, gravity vy += 0.1.
         let mut d = dust(32, 1.0);
         d.velocity = Vec2::new(2.0, 1.0);
         run(&mut d, &mut rng);
         assert_eq!(d.scale, 1.0 - 0.01 - 0.01);
         assert_eq!(d.velocity, Vec2::new(2.0 * 0.96 * 0.99, 1.0 + 0.1));
-        // 184 (`:1191`): gravity only — velocity *= 0, scale -= 0.01.
+        // 184 (`:1266`): gravity only — velocity *= 0, scale -= 0.01.
         let mut d = dust(184, 1.0);
         d.velocity = Vec2::new(2.0, 1.0);
         run(&mut d, &mut rng);
         assert_eq!(d.velocity, Vec2::ZERO);
         assert_eq!(d.scale, 1.0 - 0.01 - 0.01);
-        // 306 (`:1024`): +0.05 lift, scale -= 0.04 (dry probe: no damp).
+        // 306 (`:1098`): +0.05 lift, scale -= 0.04 (dry probe: no damp).
         let mut d = dust(306, 1.0);
         d.velocity = Vec2::new(2.0, 1.0);
         run(&mut d, &mut rng);
         assert_eq!(d.velocity, Vec2::new(2.0 * 0.99, 1.0 + 0.05));
         assert_eq!(d.scale, 1.0 - 0.04 - 0.01);
-        // 204 (`:1482`): fadeIn > scale → +0.02 else −0.02; velocity *= 0.95.
+        // 204 (`:1557`): fadeIn > scale → +0.02 else −0.02; velocity *= 0.95.
         let mut d = dust(204, 1.0);
         d.fade_in = 0.0;
         run(&mut d, &mut rng);
@@ -1597,7 +1597,7 @@ mod tests {
         d.fade_in = 5.0;
         run(&mut d, &mut rng);
         assert_eq!(d.scale, 1.0 + 0.02 + 0.03, "the grow then the fadeIn ramp");
-        // 66 (`:1566`): rotation ±1 by vx sign, both axes *= 0.98, scale += 0.02.
+        // 66 (`:1641`): rotation ±1 by vx sign, both axes *= 0.98, scale += 0.02.
         let mut d = dust(66, 1.0);
         d.velocity = Vec2::new(2.0, 1.0);
         run(&mut d, &mut rng);
@@ -1608,7 +1608,7 @@ mod tests {
         d.velocity = Vec2::new(-2.0, 1.0);
         run(&mut d, &mut rng);
         assert_eq!(d.rotation, -1.0 + (-2.0 * 0.98 * 0.99) * 0.5);
-        // 267 (`:1590`): the 66 shape plus the `noLight = false` lift.
+        // 267 (`:1665`): the 66 shape plus the `noLight = false` lift.
         let mut d = dust(267, 1.0);
         d.velocity = Vec2::new(2.0, 1.0);
         d.no_light = true;
@@ -1617,7 +1617,7 @@ mod tests {
         assert_eq!(d.rotation, 1.0 + (2.0 * 0.98 * 0.99) * 0.5);
         assert_eq!(d.scale, 1.0 + 0.02 - 0.01);
         assert!(!d.no_light, "267 clears noLight");
-        // 20/21/231 (`:1622`): scale += 0.005, both axes *= 0.94.
+        // 20/21/231 (`:1697`): scale += 0.005, both axes *= 0.94.
         for ty in [20, 21, 231] {
             let mut d = dust(ty, 1.0);
             d.velocity = Vec2::new(2.0, 1.0);
@@ -1625,7 +1625,7 @@ mod tests {
             assert_eq!(d.scale, 1.0 + 0.005 - 0.01, "type {ty}");
             assert_eq!(d.velocity, Vec2::new(2.0 * 0.94 * 0.99, 1.0 * 0.94), "type {ty}");
         }
-        // 15/57/58/274/292 (`:1449`): both axes *= 0.98; the noLight damp 0.95.
+        // 15/57/58/274/292 (`:1524`): both axes *= 0.98; the noLight damp 0.95.
         for ty in [15, 57, 58, 274, 292] {
             let mut d = dust(ty, 1.0);
             d.velocity = Vec2::new(2.0, 1.0);
@@ -1638,21 +1638,21 @@ mod tests {
         d.no_light = true;
         run(&mut d, &mut rng);
         assert_eq!(d.velocity, Vec2::new(2.0 * 0.98 * 0.95 * 0.99, 1.0 * 0.98 * 0.95));
-        // 322 (`:2075`): the gravity shrink — the chain's `:1819` fall still
+        // 322 (`:2150`): the gravity shrink — the chain's `:1894` fall still
         // runs (322 carries no chain arm), then the drag and the burn-out.
         let mut d = dust(322, 1.0);
         d.velocity = Vec2::new(2.0, 1.0);
         run(&mut d, &mut rng);
         assert_eq!(d.scale, 1.0 * 0.98 - 0.01);
         assert_eq!(d.velocity, Vec2::new(2.0 * 0.99, 1.0 + 0.1));
-        // 5/273 (`:1830`): the noGravity shrink.
+        // 5/273 (`:1905`): the noGravity shrink.
         for ty in [5, 273] {
             let mut d = dust(ty, 1.0);
             d.no_gravity = true;
             run(&mut d, &mut rng);
             assert_eq!(d.scale, 1.0 - 0.04 - 0.01, "type {ty}");
         }
-        // 35/152 noGravity bubble body (`:1875`/`:1898`): scale += 0.03, the
+        // 35/152 noGravity bubble body (`:1950`/`:1973`): scale += 0.03, the
         // sub-1.0 lift, vx *= 1.08 and the ±0.01 spin.
         let mut d = dust(35, 1.0);
         d.no_gravity = true;
@@ -1678,13 +1678,13 @@ mod tests {
 
     #[test]
     fn w4_d50_the_235_dead_vector_keeps_its_two_draws() {
-        // `:817-820`: two Next(-100,101) (the dead vector3) then scale -= 0.01.
+        // `:888-893`: two Next(-100,101) (the dead vector3) then scale -= 0.01.
         let mut d = dust(235, 1.0);
         let mut rng = ScriptRng::new(&[50, -50]);
         let (matched, spawns, _) = run(&mut d, &mut rng);
         assert!(!matched);
         assert!(spawns.is_empty());
-        // −0.01 (`:820`) then the generic burn-out −0.01 (`:2127`).
+        // −0.01 (`:893`) then the generic burn-out −0.01 (`:2204`).
         assert_eq!(d.scale, 0.99 - 0.01);
         assert_eq!(
             rng.calls,
@@ -1696,13 +1696,13 @@ mod tests {
     #[test]
     fn w4_d50_the_torch_family_gravity_half() {
         let mut rng = UnifiedRandom::new(7);
-        // gravity torch dust (`:824-827`): velocity.Y += 0.05.
+        // gravity torch dust (`:897-900`): velocity.Y += 0.05.
         let mut d = dust(6, 1.0);
         d.no_gravity = false;
         d.velocity = Vec2::new(1.0, 1.0);
         run(&mut d, &mut rng);
         // The family is in the big chain; the generic rotation rebuild
-        // (`:2081`) adds vx*0.5 and the burn-out (`:2127`) -= 0.01.
+        // (`:2154-2157`) adds vx*0.5 and the burn-out (`:2204`) -= 0.01.
         assert_eq!(d.velocity.y, 1.05);
         // noGravity torch: no lift.
         let mut d = dust(6, 1.0);
@@ -1715,7 +1715,7 @@ mod tests {
     #[test]
     fn w4_d50_the_304_shimmer_sine_and_alpha_ladder() {
         let mut rng = UnifiedRandom::new(7);
-        // scale < 1.15 (`:1163`): alpha -= 20 (floor 0), scale += 0.0015.
+        // scale < 1.15 (`:1237-1241`): alpha -= 20 (floor 0), scale += 0.0015.
         // The non-zero rotation makes the sine witness able to catch a port
         // that ignores `rotation` (sin(0) == 0 let anything pass).
         let mut d = dust(304, 1.0);
@@ -1726,7 +1726,7 @@ mod tests {
         assert_eq!(d.rotation, 1.015);
         assert_eq!(d.alpha, 80);
         assert_eq!(d.scale, 1.0015);
-        // scale >= 1.15 (`:1168`): alpha += 6; >= 255 kills.
+        // scale >= 1.15 (`:1242-1248`): alpha += 6; >= 255 kills.
         let mut d = dust(304, 1.2);
         d.alpha = 250;
         run(&mut d, &mut rng);
@@ -1747,13 +1747,13 @@ mod tests {
         d.velocity = Vec2::new(2.0, 0.5);
         run(&mut d, &mut rng);
         // vx *= 0.98 → 1.96; vy *= 0.98 → 0.49 then += 0.05 (vy < 1) → 0.54;
-        // the generic `:2073` drag then takes vx ×0.99.
+        // the generic `:2146` drag then takes vx ×0.99.
         assert_eq!(d.velocity.x, 2.0 * 0.98 * 0.99);
         assert_eq!(d.velocity.y, 0.5 * 0.98 + 0.05);
-        // +0.009 then the generic burn-out −0.01 (`:2127`).
+        // +0.009 then the generic burn-out −0.01 (`:2204`).
         assert_eq!(d.scale, 1.009 - 0.01);
         // rotation -= vx*0.4 then += 0.005 (vx > 0), then the generic
-        // rebuild += the DRAGGED vx*0.5 (`:2073` precedes `:2081`).
+        // rebuild += the DRAGGED vx*0.5 (`:2146` precedes `:2154`).
         let vx = 2.0 * 0.98;
         assert_eq!(d.rotation, -vx * 0.4 + 0.005 + (vx * 0.99) * 0.5);
     }
@@ -1771,7 +1771,7 @@ mod tests {
         d.velocity = Vec2::new(1.0, 1.0);
         d.custom_npc = Some(3);
         run(&mut d, &mut rng);
-        // *0.98 then *1.02; the generic `:2073` drag on vx.
+        // *0.98 then *1.02; the generic `:2146` drag on vx.
         assert_eq!(d.velocity, Vec2::new(0.98 * 1.02 * 0.99, 0.98 * 1.02));
         assert_eq!(d.alpha, 180, "250 - 70");
         // *0.97 then the generic burn-out −0.01.
@@ -1798,15 +1798,15 @@ mod tests {
 
     #[test]
     fn w4_d50_the_31_no_gravity_arm_is_reachable_without_custom_data() {
-        // `:1297` — untagged type 31 (no `custom_npc`) takes the else-if.
+        // `:1372` — untagged type 31 (no `custom_npc`) takes the else-if.
         let mut rng = UnifiedRandom::new(7);
         let mut d = dust(31, 1.0);
         d.no_gravity = true;
         d.velocity = Vec2::new(1.0, 1.0);
         d.alpha = 0;
         run(&mut d, &mut rng);
-        // vy *= 0.98, vx *= 0.98 (`:1268-1269`) then *= 1.02 (`:1299`);
-        // the generic `:2073` drag then takes vx ×0.99.
+        // vy *= 0.98, vx *= 0.98 (`:1343-1344`) then *= 1.02 (`:1374`);
+        // the generic `:2146` drag then takes vx ×0.99.
         assert_eq!(d.velocity, Vec2::new(0.98 * 1.02 * 0.99, 0.98 * 1.02));
         // +0.02 then the generic burn-out −0.01.
         assert_eq!(d.scale, 1.02 - 0.01);
@@ -1828,9 +1828,9 @@ mod tests {
         d.alpha = 10;
         d.velocity = Vec2::new(1.0, 1.0);
         run(&mut d, &mut rng);
-        // alpha floor 90 (`:1313`) then += 4 → 94.
+        // alpha floor 90 (`:1388-1391`) then += 4 → 94.
         assert_eq!(d.alpha, 94);
-        // +0.03 then the generic burn-out −0.01; the `:2073` drag on vx.
+        // +0.03 then the generic burn-out −0.01; the `:2146` drag on vx.
         assert_eq!(d.scale, 1.03 - 0.01);
         assert_eq!(d.velocity, Vec2::new(0.98 * 1.02 * 0.99, 0.98 * 1.02));
     }
@@ -1845,7 +1845,7 @@ mod tests {
         let mut sand = 0;
         let mut snow = 0;
         let mut rng = UnifiedRandom::new(7);
-        // noLight + wet → half push (`:1679-1682`).
+        // noLight + wet → half push (`:1754-1757`).
         let mut d = dust(27, 1.0);
         d.no_light = true;
         d.position = Vec2::new(80.0, 80.0);
@@ -1865,7 +1865,7 @@ mod tests {
         };
         type_chain(&mut d, &mut rng, &mut e);
         assert_eq!(d.position, Vec2::new(81.0, 82.0), "the wet half-push");
-        // noLight + dry → full push (`:1685`).
+        // noLight + dry → full push (`:1760`).
         let mut d = dust(45, 1.0);
         d.no_light = true;
         d.position = Vec2::new(80.0, 80.0);
@@ -1890,12 +1890,12 @@ mod tests {
     #[test]
     fn w4_d50_the_27_fade_in_burn_down_ladder() {
         let mut rng = UnifiedRandom::new(7);
-        // 27, fadeIn >= 100, scale 1.6 (`:1649-1667`): >= 1.5 → -= 0.01.
+        // 27, fadeIn >= 100, scale 1.6 (`:1724-1742`): >= 1.5 → -= 0.01.
         let mut d = dust(27, 1.6);
         d.fade_in = 100.0;
         run(&mut d, &mut rng);
         // 1.6 - 0.01 = 1.59; not <= 0.5/0.25; then *= 0.94 vel, += 0.002;
-        // fadeIn 100 skips the ramp (`< 100` is strict) so the `:2127`
+        // fadeIn 100 skips the ramp (`< 100` is strict) so the `:2204`
         // burn-out −0.01 lands after.
         assert!((d.scale - (1.59 + 0.002 - 0.01)).abs() < 1e-5);
         // scale 0.3: < 1.5 → -= 0.05 → 0.25; <= 0.5 → -= 0.05 → 0.20;

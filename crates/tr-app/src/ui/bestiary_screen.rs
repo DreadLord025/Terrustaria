@@ -209,6 +209,7 @@ impl BestiaryUi {
             downed_plant_boss: self.downed_plant_boss,
             get_good_world: self.get_good_world,
             live_npcs: &self.live_npcs,
+            drop_world: self.drop_world,
         }
     }
 

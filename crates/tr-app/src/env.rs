@@ -1226,7 +1226,7 @@ pin_bool! {
 
 pin_bool! {
     /// `TR_NO_SETTLE`: skips the world-load liquid settle
-    /// (`WorldFile.cs:733-764`, W4-g47) — the A/B escape hatch for the
+    /// (`IO/WorldFile.cs:750-776`, W4-g47) — the A/B escape hatch for the
     /// save/load round-trip pins and the liquid-staging captures.
     no_settle,
     "TR_NO_SETTLE"
@@ -1264,8 +1264,8 @@ pub(crate) fn hold_input() -> (bool, bool) {
 /// `TR_HOOK=<ProjectileID>`: an explicit screenshot/test pin for the
 /// grappling-hook projectile type. `None` (the default) means no hook is
 /// granted out of thin air — `QuickGrapple` must find an equipped hook item
-/// (`Player.QuickGrapple_GetItemToUse`, `Player.cs:6481-6500`), exactly like
-/// the source's null-item return (`:6320-6323`).
+/// (`Player.QuickGrapple_GetItemToUse`, `Player.cs:6470-6489`), exactly like
+/// the source's null-item return (`Player.cs:6306-6310`).
 pub(crate) fn hook_type() -> Option<i32> {
     static V: OnceLock<Option<i32>> = OnceLock::new();
     *V.get_or_init(|| {
@@ -1351,7 +1351,15 @@ pub(crate) fn mouse_pin() -> Option<Vec2> {
 /// `App::new`'s `false` and left a later pinned run with `mouse_pos =
 /// Vec2::ZERO` instead of the (-64, -64) park.
 pub(crate) fn deterministic_pointer_park() -> bool {
-    shot_set() && mouse_pin().is_none()
+    pointer_park(shot_set(), mouse_pin())
+}
+
+/// Pure core of [`deterministic_pointer_park`]: `TR_SHOT` present and no
+/// explicit `TR_MOUSE` pin. Split out so the c0631 test checks the predicate
+/// without mutating the process env (parallel tests read `TR_SHOT` without
+/// `ENV_LOCK`).
+fn pointer_park(shot_present: bool, mouse: Option<Vec2>) -> bool {
+    shot_present && mouse.is_none()
 }
 
 /// `TR_SHOT` is set — a capture is pending, so the front-end flow skips the
@@ -1554,29 +1562,30 @@ mod tests {
 
     #[test]
     fn c0631_deterministic_pointer_park_reads_tr_shot_live() {
-        // c0631 / a13-194: `deterministic_pointer_park` latched the first
-        // `shot_set()` answer in a `OnceLock<bool>`, while `shot_set` is a
-        // live read for a flow test's late `TR_SHOT` pin (a19-env-2-3). An
-        // `App::new` built before that pin then kept `mouse_pos = Vec2::ZERO`
-        // instead of (-64, -64) and `app/loop.rs` accepted real CursorMoved.
-        let _env = crate::app::tr_hooks::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let previous = std::env::var_os("TR_SHOT");
-        // Edition 2024: env mutation is `unsafe` (a parallel reader could
-        // observe a half-update); the ENV_LOCK above is that serialization.
-        unsafe { std::env::remove_var("TR_SHOT") };
-        let unset = deterministic_pointer_park();
-        unsafe { std::env::set_var("TR_SHOT", "1") };
-        let pinned = deterministic_pointer_park();
-        match previous {
-            Some(v) => unsafe { std::env::set_var("TR_SHOT", v) },
-            None => unsafe { std::env::remove_var("TR_SHOT") },
-        }
-
-        assert!(!unset, "no TR_SHOT: the pointer is never parked");
+        // c0631 / a13-194 / c5497: `deterministic_pointer_park` is a pure
+        // predicate of the live `shot_set()` and the `mouse_pin()` (no
+        // `OnceLock`), so a flow test's late `TR_SHOT` pin is seen by a
+        // later `App::new` (mouse_pos (-64,-64) instead of Vec2::ZERO).
+        // Tested without mutating the process env: parallel tests read
+        // `TR_SHOT` without holding `ENV_LOCK`.
+        assert!(
+            !pointer_park(false, None),
+            "no TR_SHOT: the pointer is never parked"
+        );
+        assert!(
+            pointer_park(true, None),
+            "TR_SHOT with no TR_MOUSE: the pointer parks offscreen"
+        );
+        assert!(
+            !pointer_park(true, Some(Vec2::new(1.0, 2.0))),
+            "an explicit TR_MOUSE wins over the park"
+        );
+        assert!(!pointer_park(false, Some(Vec2::new(1.0, 2.0))));
+        // Live read: the derived bool tracks the live `TR_SHOT`/`TR_MOUSE`
+        // readers (no cached OnceLock in between).
         assert_eq!(
-            pinned,
-            mouse_pin().is_none(),
-            "a late TR_SHOT pin parks the pointer iff TR_MOUSE is unset"
+            deterministic_pointer_park(),
+            shot_set() && mouse_pin().is_none()
         );
     }
 }

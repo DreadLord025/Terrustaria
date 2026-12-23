@@ -4,13 +4,13 @@
 use tr_core::scene::SceneMetrics;
 use tr_core::World;
 
-/// `Main.CalculateWaterStyle(ignoreFountains: true)` (`Main.cs:57388-57454`):
+/// `Main.CalculateWaterStyle(ignoreFountains: true)` (`Main.cs:58997-59063`):
 /// the `Misc/water_*` style index for the biome the scene scan sees. 0 is the
 /// forest default, 2 corrupt, 3 jungle, 4 hallow, 5 snow, 6 desert (12
 /// underground desert), 7 shallow cave, 8 deep cave, 9 blood moon, 10
 /// crimson/mushroom, 13 ocean; lava (1), honey (11) and shimmer (14) are
 /// per-liquid and never depend on the biome. The sheet comes from
-/// `Main.bgStyle` (`:57398-57453`) and `Main.SceneMetrics` — NOT from a camera
+/// `Main.bgStyle` (`:59007-59062`) and `Main.SceneMetrics` — NOT from a camera
 /// tile probe. This is the capture path's caller (`CaptureBiome.cs:158`
 /// `CalculateWaterStyle(ignoreFountains: true)`); the draw/rain consumers use
 /// [`calculate_water_style_with_fountain`].
@@ -30,9 +30,9 @@ pub(crate) fn calculate_water_style(
 }
 
 /// `Main.CalculateWaterStyle(ignoreFountains: false)` — the fountain HEAD arm
-/// (`Main.cs:57390-57393`): `SceneMetrics.ActiveFountainColor >= 0` returns the
+/// (`Main.cs:58999-59002`): `SceneMetrics.ActiveFountainColor >= 0` returns the
 /// fountain's colour outright, BEFORE the blood-moon and bgStyle arms. The
-/// colour comes from the tile-207 flowing-frame scan (`SceneMetrics.cs:486-517`,
+/// colour comes from the tile-207 flowing-frame scan (`SceneMetrics.cs:485-525`,
 /// `tr_core::scene::SceneMetrics::active_fountain_color` — the SwitchFountain
 /// frameY ±72 flip feeds it); -1 = no flowing fountain in the scan area.
 pub(crate) fn calculate_water_style_with_fountain(
@@ -50,10 +50,10 @@ pub(crate) fn calculate_water_style_with_fountain(
     )
 }
 
-/// The verbatim `Main.CalculateWaterStyle` body (`Main.cs:57388-57454`): the
+/// The verbatim `Main.CalculateWaterStyle` body (`Main.cs:58997-59063`): the
 /// fountain head arm (unless `ignore_fountains`), the blood-moon night arm, then
 /// the `Main.bgStyle` switch. `remixWorld` is the world seed flag
-/// (`Main.cs:57414`/`:57426` → `Minecart`-era remix seeds).
+/// (`Main.cs:59023`/`:59035` → `Minecart`-era remix seeds).
 fn calculate_water_style_impl(
     world: &World,
     metrics: &SceneMetrics,
@@ -61,17 +61,17 @@ fn calculate_water_style_impl(
     active_fountain_color: i32,
     ignore_fountains: bool,
 ) -> usize {
-    // `Main.cs:57390-57393`: any non-negative fountain colour wins over every
+    // `Main.cs:58999-59002`: any non-negative fountain colour wins over every
     // biome arm below (the `ignoreFountains` caller skips it).
     if active_fountain_color >= 0 && !ignore_fountains {
         return active_fountain_color as usize;
     }
-    // `Main.cs:57394-57397`: a blood-moon night is the blood sheet 9.
+    // `Main.cs:59003-59006`: a blood-moon night is the blood sheet 9.
     if world.blood_moon && !world.day_time {
         return 9;
     }
     let remix = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
-    // `Main.cs:57398-57453`: the bgStyle switch, verbatim.
+    // `Main.cs:59007-59062`: the bgStyle switch, verbatim.
     match bg_style {
         1 | 5 => 2,
         3 => 3,
@@ -120,7 +120,7 @@ fn calculate_water_style_impl(
 /// after the switch `bgDelay` becomes -60 and holds a 60-frame cooldown.
 ///
 /// The C#'s instant-swap arm (`Main.cs:65793-65802`) lives in
-/// [`advance_bg_style_with_instant`]: gated on both styles forest
+/// [`advance_bg_style_with_instant_menu`]: gated on both styles forest
 /// (`SurfaceBackgroundID.Sets.IsForest`) AND
 /// `WorldGen.GetCurrentBackgroundOfStyle` equal (`WorldGen.cs:8044-8062`: slot
 /// 0→`treeBG1`, 10→`treeBG2`, 11→`treeBG3`, 12→`treeBG4`), it sets
@@ -135,10 +135,11 @@ fn calculate_water_style_impl(
 /// `worldgen/bg_rolls.rs`); it goes live on imported/edited worlds whose
 /// `treeBG` values collide.
 ///
-/// [`advance_bg_style`] is the pre-a13 seam its single caller
-/// (`app::update_bg_visibility`, `app/mod.rs:3594`) still uses: it has no
-/// instant counter / tree slots, so it passes distinct stand-in slots and the
-/// instant arm stays unreachable — the remaining a13-mod-04-3 wiring half.
+/// [`advance_bg_style`] is a test-only 3-arg helper (no instant counter / tree
+/// slots). The live caller (`app::update_bg_visibility`, `app/mod.rs:3893`)
+/// calls [`advance_bg_style_with_instant_menu`] with the live `App::bg_instant`,
+/// `World::forest_bg_styles` and `menu_open`.
+#[allow(dead_code)] // test-only helper (the live caller uses advance_bg_style_with_instant_menu)
 pub(crate) fn advance_bg_style(style: &mut i32, delay: &mut i32, preferred: i32) {
     let mut instant = 0;
     advance_bg_style_with_instant(style, delay, preferred, &mut instant, [0, 1, 2, 3]);
@@ -163,10 +164,11 @@ fn current_bg_of_style(style: i32, forest_bgs: [i32; 4]) -> i32 {
 /// `WorldGen.treeBG1..4` (`World::forest_bg_styles`); the caller adopts a set
 /// counter on the same frame (`Main.cs:65763-65768`).
 ///
-/// This 5-arg entry keeps `game_menu = false` for the existing caller
-/// (`app/mod.rs:3594`); [`advance_bg_style_with_instant_menu`] carries the
+/// This 5-arg entry keeps `game_menu = false` for the test helpers; the live
+/// caller (`app::update_bg_visibility`, `app/mod.rs:3893`) calls
+/// [`advance_bg_style_with_instant_menu`] with `menu_open`, which carries the
 /// C#'s `!gameMenu` gate on the instant arm (`Main.cs:65793`).
-#[allow(dead_code)] // caller swap at app/mod.rs:3594 is the a13-mod-04-3 remainder
+#[allow(dead_code)] // test helper; app::update_bg_visibility calls the _menu entry
 pub(crate) fn advance_bg_style_with_instant(
     style: &mut i32,
     delay: &mut i32,
@@ -180,10 +182,8 @@ pub(crate) fn advance_bg_style_with_instant(
 /// [`advance_bg_style_with_instant`] with the `Main.gameMenu` input
 /// (`Main.cs:65793`): the forest instant arm is `!gameMenu & flag & flag2`.
 /// While the menu is open the arm is skipped and the handler falls through to
-/// the delay path (`bgDelay++`, `:65803-65813`). Wiring `app/mod.rs:3594` to
-/// pass `menu_open` (and drop the scratch-counter stand-in) is the remaining
-/// cross-file half.
-#[allow(dead_code)]
+/// the delay path (`bgDelay++`, `:65803-65813`). `app::update_bg_visibility`
+/// (`app/mod.rs:3893`) passes `menu_open` and the live `App::bg_instant`.
 pub(crate) fn advance_bg_style_with_instant_menu(
     style: &mut i32,
     delay: &mut i32,
@@ -233,7 +233,7 @@ fn is_desert_variant(style: i32) -> bool {
 }
 
 /// `Main.UpdateBGVisibility_FrontLayer_IsDesertVariantSwap`
-/// (`Main.cs:64120-64143`): both styles must be desert variants, and both
+/// (`Main.cs:65849-65872`): both styles must be desert variants, and both
 /// must have a `Main.desertBackgroundSet` row for their biome
 /// (`BackgroundVariant.HasAny`). `desert_set` is `World::desert_bg_set()`'s
 /// [Pure, Corrupt, Crimson, Hallow] table.
@@ -252,7 +252,7 @@ fn is_desert_variant_swap(target: i32, original: i32, desert_set: &[[i32; 3]; 4]
 }
 
 /// The far-layer indexes a style targets (`Main.UpdateBGVisibility_BackLayer`,
-/// `Main.cs:64145-64209`). Mushroom (9) targets *two* layers: 0 and 6.
+/// `Main.cs:65874-65938`). Mushroom (9) targets *two* layers: 0 and 6.
 fn far_layer_targets(style: i32, jungle_bg: i32, hallow_bg: i32) -> [Option<usize>; 2] {
     let one = |i: usize| [Some(i), None];
     match style {
@@ -272,7 +272,7 @@ fn far_layer_targets(style: i32, jungle_bg: i32, hallow_bg: i32) -> [Option<usiz
     }
 }
 
-/// `Main.GetPreferredBGStyleForPlayer`'s desert branch (`Main.cs:64223-64226`):
+/// `Main.GetPreferredBGStyleForPlayer`'s desert branch (`Main.cs:65967-65980`):
 /// `(corrupt && evil > blood && evil > holy) ? 5 : ((crimson && blood > holy)
 /// ? 14 : (!hallow ? 2 : 13))`. Pure so the branch order is witnessable
 /// without an `App`.
@@ -296,12 +296,12 @@ pub(crate) fn desert_preferred_style(
 }
 
 /// `Main.UpdateBGVisibility_BackLayer` + `Main.UpdateBGVisibility_FrontLayer`
-/// (`Main.cs:64087-64209`), the cross-fade half of `Main.DrawBG`.
+/// (`Main.cs:65816-65938`), the cross-fade half of `Main.DrawBG`.
 ///
 /// The front array is indexed by *style* (so hallow 6, crimson 8, mushroom 9);
 /// the far array uses the biome-layer index of `UpdateBGVisibility_BackLayer`.
-/// `desert_set` feeds the desert-variant swap guard (`Main.cs:64109`,
-/// `:64268`): while the incoming variant's own alpha is below 1, the outgoing
+/// `desert_set` feeds the desert-variant swap guard (`Main.cs:65838`,
+/// `:66031`): while the incoming variant's own alpha is below 1, the outgoing
 /// variant keeps its alpha (no fade-out) when both sets `HasAny`.
 pub(crate) fn advance_bg_alphas(
     front: &mut [f32; 16],
@@ -312,9 +312,9 @@ pub(crate) fn advance_bg_alphas(
     desert_set: &[[i32; 3]; 4],
     speed: f32,
 ) {
-    // `DrawBG_ModifyBGFarBackLayerAlpha` (`Main.cs:64258-64273`): the wanted
+    // `DrawBG_ModifyBGFarBackLayerAlpha` (`Main.cs:66020-66036`): the wanted
     // layers grow, every other non-zero layer fades out — unless the
-    // desert-variant swap holds it (`:64268`). The C# passes the *far target
+    // desert-variant swap holds it (`:66031`). The C# passes the *far target
     // index* as `targetBiome` to the style-keyed swap predicate; for the four
     // desert-variant styles that index is 2 (Pure), so the guard fires only
     // when the outgoing far slot is itself a desert-variant style id with a
@@ -336,9 +336,9 @@ pub(crate) fn advance_bg_alphas(
             far[i] = (far[i] + if flag { speed } else { -speed }).clamp(0.0, 1.0);
         }
     }
-    // `UpdateBGVisibility_FrontLayer` (`Main.cs:64087-64118`): the target layer
+    // `UpdateBGVisibility_FrontLayer` (`Main.cs:65816-65847`): the target layer
     // fades in, the rest out — a desert-variant swap holds the outgoing layer
-    // until the incoming one reaches 1 (`:64109`). Same live-array read.
+    // until the incoming one reaches 1 (`:65838`). Same live-array read.
     for i in 0..16 {
         if style == i as i32 {
             front[i] = (front[i] + speed).min(1.0);
@@ -372,7 +372,7 @@ mod water_style_tests {
 
     #[test]
     fn the_water_sheet_follows_main_bg_style() {
-        // `Main.cs:57398-57453`: corrupt (bgStyle 1/5) -> 2, jungle (3) -> 3,
+        // `Main.cs:59007-59062`: corrupt (bgStyle 1/5) -> 2, jungle (3) -> 3,
         // crimson/mushroom (8/14) -> 10, hallow (6/13) -> 4, snow (7) -> 5,
         // beach (4) -> 13, forest (0) -> the default cave walk.
         let w = test_world();
@@ -399,7 +399,7 @@ mod water_style_tests {
 
     #[test]
     fn a_blood_moon_night_is_sheet_nine() {
-        // `Main.cs:57394-57397`: `bloodMoon && !dayTime` -> 9, BEFORE bgStyle.
+        // `Main.cs:59003-59006`: `bloodMoon && !dayTime` -> 9, BEFORE bgStyle.
         let mut w = test_world();
         w.blood_moon = true;
         w.day_time = false;
@@ -414,7 +414,7 @@ mod water_style_tests {
 
     #[test]
     fn desert_bg_style_is_six_and_twelve_underground() {
-        // `Main.cs:57413-57422`: bgStyle 2 -> 12 below the surface, else 6.
+        // `Main.cs:59022-59031`: bgStyle 2 -> 12 below the surface, else 6.
         let w = test_world();
         assert_eq!(calculate_water_style(&w, &metrics_at(150), 2), 6);
         assert_eq!(calculate_water_style(&w, &metrics_at(250), 2), 12);
@@ -422,7 +422,7 @@ mod water_style_tests {
 
     #[test]
     fn the_forest_default_reads_the_scene_bands() {
-        // `Main.cs:57439-57451`: the default arm's `TileCenter.Y` bands.
+        // `Main.cs:59034-59061`: the default arm's `TileCenter.Y` bands.
         let w = test_world();
         assert_eq!(calculate_water_style(&w, &metrics_at(150), 0), 0);
         assert_eq!(calculate_water_style(&w, &metrics_at(250), 0), 7);
@@ -451,7 +451,7 @@ mod water_style_tests {
     /// E6-4 numeric: the scene scan's tile counts decide the band. Snow needs
     /// `SnowTileCount >= 1500` (300 on skyblock); desert needs
     /// `max(0, SandTileCount - OceanSandTileCount) >= 1500`
-    /// (`SceneMetrics.cs:675-676`, `:930-934`). Only then does the water sheet
+    /// (`SceneMetrics.cs:154-176`, `:258-262`, `:665`). Only then does the water sheet
     /// take the bgStyle arm the preferred-background pick would choose.
     #[test]
     fn the_zone_bands_come_from_the_scan_counts() {
@@ -482,7 +482,7 @@ mod water_style_tests {
         assert!(m.zone_snow, "300 snow tiles = skyblock band");
 
         // Desert uses `max(0, SandTileCount - OceanSandTileCount) >= 1500`
-        // (`SceneMetrics.cs:658`/`675-676`); `aggregate_tile_counts` derives
+        // (`SceneMetrics.cs:665`, threshold `:166-176`/`:262`); `aggregate_tile_counts` derives
         // the value from the raw counts (witnessed in tr-core's `scene` tests).
         let mut m = metrics_at(150);
         m.desert_sand_tile_count = 1500;
@@ -515,7 +515,7 @@ mod water_style_tests {
         assert_eq!(calculate_water_style(&w, &m, 4), 13);
     }
 
-    /// The `CalculateWaterStyle` fountain HEAD arm (`Main.cs:57390-57393`):
+    /// The `CalculateWaterStyle` fountain HEAD arm (`Main.cs:58999-59002`):
     /// `ActiveFountainColor >= 0` returns the colour outright, BEFORE the
     /// blood-moon and bgStyle arms. 12 (underground-desert fountain) and 9
     /// (blood fountain) are colours no non-fountain arm produces here.
@@ -527,13 +527,13 @@ mod water_style_tests {
             assert_eq!(
                 calculate_water_style_with_fountain(&w, &m, 2, colour),
                 colour as usize,
-                "the :57390 head arm returns ActiveFountainColor verbatim"
+                "the :58999 head arm returns ActiveFountainColor verbatim"
             );
         }
     }
 
     /// The `ignoreFountains` boundary: -1 (no flowing fountain — the scan
-    /// reset, `SceneMetrics.cs:486`) falls through to the bgStyle walk, and
+    /// reset, `SceneMetrics.cs:820`) falls through to the bgStyle walk, and
     /// the capture caller (`CaptureBiome.cs:158`,
     /// `CalculateWaterStyle(ignoreFountains: true)`) never sees a fountain
     /// colour even when one flows.
@@ -702,7 +702,7 @@ mod bg_transition_tests {
     #[test]
     fn every_front_layer_style_is_its_own_alpha_slot() {
         // `Main.bgAlphaFrontLayer` is indexed by `Main.bgStyle` directly, so the
-        // five variant styles land on their own slots (`Main.cs:64099-64117`).
+        // five variant styles land on their own slots (`Main.cs:65828-65846`).
         for style in [1, 3, 6, 8, 9] {
             let mut front = [0.0; 16];
             let mut far = [0.0; 16];
@@ -714,7 +714,7 @@ mod bg_transition_tests {
 
     #[test]
     fn far_layer_mapping_matches_update_bg_visibility_back_layer() {
-        // `Main.cs:64145-64209`, with the two WorldGen-dependent branches.
+        // `Main.cs:65874-65938`, with the two WorldGen-dependent branches.
         let far = |style, jungle, hallow| {
             let mut front = [0.0; 16];
             let mut far = [0.0; 16];
@@ -740,7 +740,7 @@ mod bg_transition_tests {
 
     #[test]
     fn w4_g71_desert_variant_swap_holds_the_outgoing_alpha_until_one() {
-        // `Main.cs:64109`: with both sets populated (style 51), a 2 -> 5 swap
+        // `Main.cs:65838`: with both sets populated (style 51), a 2 -> 5 swap
         // keeps front[2] at 1 while front[5] climbs; once front[5] hits 1 the
         // outgoing layer fades normally.
         let set51 = tr_core::world::desert_bg_set(51);
@@ -767,7 +767,7 @@ mod bg_transition_tests {
     #[test]
     fn w4_g71_desert_variant_swap_needs_both_sets() {
         // Style 0: only Pure has rows — a 2 -> 5 swap fades front[2] normally
-        // (`HasAny(5)` is false, `Main.cs:64138-64142`).
+        // (`HasAny(5)` is false, `Main.cs:65859-65871`).
         let mut front = [0.0; 16];
         let mut far = [0.0; 16];
         front[2] = 1.0;
@@ -781,7 +781,7 @@ mod bg_transition_tests {
         front[2] = 1.0;
         advance_bg_alphas(&mut front, &mut far, 7, 0, 0, &set51, 0.05);
         assert!((front[2] - 0.95).abs() < 1e-5);
-        // The predicate itself (`Main.cs:64120-64143`).
+        // The predicate itself (`Main.cs:65849-65872`).
         assert!(is_desert_variant_swap(5, 2, &set51));
         assert!(is_desert_variant_swap(13, 14, &set51));
         assert!(!is_desert_variant_swap(5, 5, &set51)); // same style
@@ -791,7 +791,7 @@ mod bg_transition_tests {
 
     #[test]
     fn w4_g71_desert_preferred_style_matches_get_preferred_bg_style() {
-        // `Main.cs:64225`'s ternary chain, every arm.
+        // `Main.cs:65969-65979`'s ternary chain, every arm.
         // Corrupt desert with evil strictly above both blood and holy -> 5.
         assert_eq!(desert_preferred_style(true, false, false, 300, 100, 50), 5);
         // Evil tied with blood -> the corrupt arm fails (strict >).
@@ -813,7 +813,7 @@ mod bg_transition_tests {
     }
 
     /// S1-G-13 consumers: the `DrawCapture` biome background-index override
-    /// (`Main.cs:56675-56680`) — fresh zeroed arrays +
+    /// (`Main.cs:58278-58285`) — fresh zeroed arrays +
     /// `UpdateBGVisibility_*(bgIndex, 1f)` land EXACTLY one front slot at 1
     /// and the style's far layer(s) at 1, in a single step.
     #[test]

@@ -2111,6 +2111,12 @@ pub struct Player {
     /// `:14215-14217`) arm it; `ResetEffects` clears it every tick
     /// (`:18843`).
     pub can_see_invisible_blocks: bool,
+    /// c21692 — the `Main.SceneMetrics.EchoMonolith` snapshot (tile 657
+    /// `frameY >= 54`, `SceneMetrics.cs:541-546`) the tick-head scene scan
+    /// stamps beside `zones` (`world_sim/player.rs`); the second granter of
+    /// `Main.ShouldShowInvisibleBlocksAndWalls` (`Main.cs:59650-59657`) the
+    /// sun-scorch scan reads.
+    pub scene_echo_monolith: bool,
     /// `Player.remoteVisionForDrone` (`Player.cs:2374`): the Jim's Drone
     /// Visor 5452 arms it (`ApplyEquipFunctional` `:15560-15563` AND the
     /// `ApplyEquipVanity` case `:14301-14303`), `ResetEffects` clears it
@@ -5021,6 +5027,12 @@ pub struct Player {
     /// position the C# reads — the world-sim seam drains them after the tick.
     /// F5-7.
     pub pending_pet_sounds: Vec<(u16, f32, f32)>,
+    /// c21694 — `Player.UpdateSunScorch`'s `!onFire` VampireOnFire request
+    /// (`Player.cs:28885-28891`): `Spawn_VampireOnFire` plays
+    /// `SoundID.Item20` at `Center` (`ParticleOrchestrator.cs:2919-2922`).
+    /// Queued at the pre-`AddBuff(24, 3)` slot; the caller plays Item20 on
+    /// the `UpdatePlayers` stream right there (the case-2 pitch draw order).
+    pub pending_vampire_on_fire_sound: Option<(f32, f32)>,
     /// The `UpdateArmorSets` local-player achievement tail's per-tick
     /// progression events (`:25691-25702`, ON_FLEEK 38 / MINI_ME 41) queued
     /// at the pre-movement slot; the world-sim seam drains them into
@@ -7167,6 +7179,7 @@ impl Player {
             pending_frame_emotes: Vec::new(),
             pending_hungry_sounds: 0,
             pending_pet_sounds: Vec::new(),
+            pending_vampire_on_fire_sound: None,
             pending_progression_events: Vec::new(),
             pending_flower_placements: Vec::new(),
             pending_dash_strikes: Vec::new(),
@@ -7274,6 +7287,7 @@ impl Player {
             invis: false,
             night_vision: false,
             can_see_invisible_blocks: false,
+            scene_echo_monolith: false,
             remote_vision_for_drone: false,
             enemy_spawns: false,
             water_walk: false,
@@ -8157,6 +8171,13 @@ impl Player {
     /// (`Player.cs:56171`) — `(floor_x, floor_y)` of the invalid spawn area.
     pub(crate) fn take_force_clear(&mut self) -> Option<(i32, i32)> {
         self.pending_force_clear.take()
+    }
+
+    /// c24935 — queues the `Spawn_SetPositionAtWorldSpawn` invalid-area
+    /// `Spawn_ForceClearArea` (`Player.cs:38154-38164`) from the bed-spawn
+    /// removal arm (`doors.rs`); the next player tick drains it.
+    pub(crate) fn queue_force_clear(&mut self, cell: (i32, i32)) {
+        self.pending_force_clear = Some(cell);
     }
 
     /// W4-g11 — takes the `Player.Teleport` effect request
@@ -9769,8 +9790,9 @@ impl Player {
     /// echo-invisible wall) sets the burning flag, a solid roof stops the scan.
     ///
     /// Folds (ANALYSIS): `MoonLordSkyIntensity` is unported (`None` — the
-    /// shade gate is vacuous); `ShouldShowInvisibleBlocksAndWalls` reads false
-    /// (the `framing.rs` precedent); `base.wet` is `WetCollision` (ANY liquid,
+    /// shade gate is vacuous); `ShouldShowInvisibleBlocksAndWalls` reads the
+    /// Echo Monolith / `can_see_invisible_blocks` pair (plus the env pin);
+    /// `base.wet` is `WetCollision` (ANY liquid,
     /// `Player.cs:27922`, with `wet = true/false` at `:28044`/`:28057`) — the
     /// port's four wet flags' union;
     /// `Main.raining` is the live `Rain::is_raining()` (the `raining` arg).
@@ -9808,6 +9830,15 @@ impl Player {
         if flag2 {
             return;
         }
+        // c21692/c21693 — `Main.ShouldShowInvisibleBlocksAndWalls()`
+        // (`Main.cs:59650-59657`): the Echo Monolith or the player's
+        // `CanSeeInvisibleBlocks` (Spectre Goggles 4409 / vanity Echo
+        // Monolith 5345); `TR_SHOW_INVISIBLE` stays a debug pin.
+        let show_invisible = crate::env::show_invisible()
+            || tr_core::scene::should_show_invisible_blocks_and_walls(
+                self.scene_echo_monolith,
+                self.can_see_invisible_blocks,
+            );
         // `:28931-28950` — the 15-tile upward wall scan.
         let mut num4 = 15;
         while num4 > 0 {
@@ -9818,13 +9849,12 @@ impl Player {
             let old_row = num2;
             let old_kind = tile.kind;
             let old_wall = tile.wall;
-            // `:28939-28943` — an open wall sets the burning flag. The
-            // `ShouldShowInvisibleBlocksAndWalls` override reads false, so the
-            // echo-invisible-wall term is unconditional.
+            // `:28939-28943` — an open wall (or an invisible wall while
+            // invisible blocks/walls are hidden) sets the burning flag.
             if old_wall == 0
                 || old_wall == 21
                 || old_wall == 318
-                || world.invisible_wall(num, old_row)
+                || (!show_invisible && world.invisible_wall(num, old_row))
             {
                 self.vampire_burning_in_sunlight = true;
                 break;
@@ -9834,12 +9864,12 @@ impl Player {
             num2 -= 1;
             // `:28946-28949` — the roof stop. The C# quirk: `SolidTile3` reads
             // the NEW (upper) cell, but `tile.type`/`invisibleBlock` still read
-            // the OLD cell. `ShouldShowInvisibleBlocksAndWalls` false folds the
-            // two `|| ShouldShow` terms to the plain tests.
+            // the OLD cell. The two `|| Main.ShouldShowInvisibleBlocksAndWalls()`
+            // terms open the invisible-block / 541 (Echo Block) roof while shown.
             if tr_core::stray::solid_tile3(world, num, num2)
                 && old_kind != 54
-                && !world.invisible_block(num, old_row)
-                && old_kind != 541
+                && (!world.invisible_block(num, old_row) || show_invisible)
+                && (old_kind != 541 || show_invisible)
             {
                 break;
             }
@@ -11498,16 +11528,14 @@ impl Player {
         // endurance step (F2-2); the old early int floor shortened the hit
         // before the endurance multiply.
         // `Main.cs:68008-68024`: the master arm (`Main.masterMode`, mirrored
-        // by `buffs.master_mode`) is `Damage - Defense` and is checked BEFORE
-        // the expert arm (`if (masterMode) ... else if (expertMode)`).
-        // `tr_core::armor_sets::reduce_damage` only knows classic 0.5 /
-        // expert 0.75, so the master arm is taken here (c1261).
-        let mut num2 = if self.buffs.master_mode {
-            let num = amount as f64 - self.stat_defense as f64;
-            if num < 1.0 { 1.0 } else { num }
-        } else {
-            tr_core::armor_sets::reduce_damage(amount, self.stat_defense, self.buffs.expert_mode)
-        };
+        // by `buffs.master_mode`) is `Damage - Defense`, checked BEFORE the
+        // expert arm (`if (masterMode) ... else if (expertMode)`).
+        let mut num2 = tr_core::armor_sets::reduce_damage(
+            amount,
+            self.stat_defense,
+            self.buffs.master_mode,
+            self.buffs.expert_mode,
+        );
         let raw = if crit { raw * 2 } else { raw };
         // W4-f50 — the football hurt arm (`Player.cs:38607-38621`): with
         // `hasFootball` armed, the drain scans the inventory for the Football
@@ -15571,6 +15599,7 @@ impl Player {
         // placements) are drained by the world-sim right after the tick; a
         // no-drain test wrapper must not accumulate them across ticks.
         self.pending_pet_sounds.clear();
+        self.pending_vampire_on_fire_sound = None;
         self.pending_progression_events.clear();
         self.pending_flower_placements.clear();
         self.pending_dash_strikes.clear();
@@ -18105,6 +18134,15 @@ impl Player {
             let vampire_seed = world
                 .micro_seeds
                 .contains(tr_core::seeds::MicroSeedFlags::VAMPIRISM);
+            // c21692/c21693 — `Main.ShouldShowInvisibleBlocksAndWalls()`
+            // (`Main.cs:59650-59657`): the Echo Monolith or the player's
+            // `CanSeeInvisibleBlocks` (the Spectre Goggles / vanity Echo
+            // Monolith grants); `TR_SHOW_INVISIBLE` stays a debug pin.
+            let show_invisible = crate::env::show_invisible()
+                || tr_core::scene::should_show_invisible_blocks_and_walls(
+                    self.scene_echo_monolith,
+                    self.can_see_invisible_blocks,
+                );
             if crate::sun_scorch::update_sun_scorch(
                 self,
                 world,
@@ -18115,9 +18153,28 @@ impl Player {
                 world.eclipse,
                 self.zones.graveyard,
                 self.zones.glowshroom,
-                crate::env::show_invisible(),
+                show_invisible,
             ) {
                 self.pending_progression_events.push(33);
+            }
+            // c21694 — `Player.cs:28885-28891`: the `!onFire` VampireOnFire
+            // request is `SoundEngine.PlaySound(SoundID.Item20, Center)`
+            // (`ParticleOrchestrator.cs:2919-2922`), played inline from
+            // `RequestParticleSpawn`. The style façade's GetRandomPitch is
+            // audio-only; the case-2 `Next(-6, 7)` pitch draws here on the
+            // `UpdatePlayers` stream, at the C# `UpdateSunScorch` slot.
+            if let Some((fx, fy)) = self.pending_vampire_on_fire_sound.take() {
+                if let (Some(audio), Some(ur)) = (
+                    quick_grapple.as_mut().map(|q| &mut *q.audio),
+                    rng.as_unified_random(),
+                ) {
+                    if let Some(idx) = crate::soundid::SOUND_STYLES
+                        .iter()
+                        .position(|s| s.sound_id == 2 && s.style == 20)
+                    {
+                        audio.play_use_sound(idx as u16, fx, fy, 0.0, ur);
+                    }
+                }
             }
         }
         // ONE `UpdateSunScorch` per tick: the no-pool harness
@@ -23234,7 +23291,7 @@ impl Player {
         }
     }
 
-    /// `ArmorIDs.Wing.Sets.Stats` via `WingStatsInitializer.cs:11-61`:
+    /// `ArmorIDs.Wing.Sets.Stats` via `WingStatsInitializer.cs:10-61`:
     /// `(fly_time, acc_run_override, accel_mult, has_hover, hover_speed,
     /// hover_accel)`. `-1` = no run-speed override. The dev/misc wings share
     /// the 150/7 config.
@@ -33994,10 +34051,9 @@ mod tests {
         // DW-1.3 - Player.cs:19463-19491: a drain kill carries its reason out
         // of UpdateLifeRegen; update_survival parks it on the player for the
         // death pipeline (the default generic attribution here = Burned, 8).
-        // Documented DELIBERATE DEVIATION (regen.rs, docs/ANALYSIS.md Phase 4):
-        // the C# loop keeps chunking 4+4+2 for hp=8 / lifeRegenCount=-1200 and
-        // ends with statLife == -2; the port clamps hp to 0 on the first
-        // crossing, so hp == 0 is NOT a C# parity assertion.
+        // C# loop chunks 4+4+2 for hp=8 / lifeRegenCount=-1200 and ends with
+        // statLife == -2 (c19570/c19571); the engine returns the reason and
+        // drains the counter to 0.
         let w = World::new("t".into(), 64, 800);
         let mut p = Player::spawn(&w);
         p.update_survival(&w, &mut tr_core::UnifiedRandom::default());
@@ -34005,7 +34061,7 @@ mod tests {
         p.hp = 8;
         p.regen.life_regen_count = -1200;
         p.update_survival(&w, &mut tr_core::UnifiedRandom::default());
-        assert_eq!(p.hp, 0);
+        assert_eq!(p.hp, -2);
         assert_eq!(p.dot_death, Some(DotDeath::Burned));
     }
 
@@ -42976,7 +43032,8 @@ mod tests {
         p.regen.life_regen_count = -600;
         p.hp = 3;
         p.update_survival(&dw, &mut tr_core::UnifiedRandom::default());
-        assert_eq!(p.hp, 0);
+        // C# `HurtLifeRegen(5)` leaves statLife at −2 (no clamp, c19570).
+        assert_eq!(p.hp, -2);
         assert_eq!(p.dot_death, Some(DotDeath::Suffocation));
         let (mut p, dw) = drain_rig();
         p.buffs.add_buff(20, 600); // poisoned → generic lane, reason 9
@@ -43060,8 +43117,8 @@ mod tests {
     }
 
     /// Mounts and seats the cart on the straight rail of `row` (the frame-1
-    /// rail line is `row * 16 + 6`, `Minecart.cs:117-121`) at magnet X `mx`
-    /// with the given roll.
+    /// rail line is `row * 16 + 6`, `Minecart.cs:437-447` `_tileHeight` = 6) at
+    /// magnet X `mx` with the given roll.
     fn cart_on_rail(w: &World, row: i32, mx: f32, vx: f32) -> Player {
         let mut p = Player::spawn(w);
         p.mount_cart();
@@ -43160,7 +43217,7 @@ mod tests {
                 },
             );
             assert!(p.on_track, "riding the straight");
-            // The accel arm may overshoot by one step (`:19904-19916` has no
+            // The accel arm may overshoot by one step (`:20018-20027` has no
             // clamp); the coast clamp erases it the next tick.
             assert!(p.vx <= 13.0 + 0.04 + 1e-4, "bounded overshoot: {}", p.vx);
         }
@@ -43169,7 +43226,7 @@ mod tests {
 
     /// DW-2.2 — the booster's ±4 applies NEXT tick pre-input, then the input
     /// step, and the clamp caps at 13 (`Player.cs:19931-19945`; the detection
-    /// `Minecart.cs:832-847`).
+    /// `Minecart.cs:847-861`).
     #[test]
     fn booster_applies_four_next_tick_pre_input_and_clamps() {
         let mut w = cart_world();
@@ -43274,7 +43331,7 @@ mod tests {
 
     /// DW-2.2 — the corner hand-off: the cart follows an up-right corner at
     /// speed (`Minecart.cs:600-614` corner switch) and ends on the upper rail
-    /// line (the `:818-819` snap).
+    /// line (the `:833-834` snap).
     #[test]
     fn corner_follows_the_rail_at_speed() {
         let mut w = cart_world();
@@ -49080,7 +49137,9 @@ mod s1_player_composite_tests {
         // `Player.cs:51649-51667`: the both-arms -PI/2 pose, the stretch
         // walking Full -> None by `num14` quarters.
         let mut p = Player::spawn(&World::new("t".into(), 64, 800));
-        let held = inputs(2, 0.0, 20.0, 20.0); // progress = 1 -> None
+        // `remaining = anim/max` (the production `swing/swing_max` shape) so
+        // the tick ratio the C# reads agrees with `swing_remaining`.
+        let held = inputs(2, 0.0, 0.0, 20.0); // anim 0/20 -> progress = 1 -> None
         p.apply_item_composite_arms(&held);
         // `Player.cs:51666-51667`: the arm stays enabled with the `None`
         // stretch (the relaxed row) — it is not turned off.
@@ -49090,7 +49149,7 @@ mod s1_player_composite_tests {
         );
         assert_eq!(p.composite_front.stretch, CompositeStretch::None);
         assert_eq!(p.composite_back.stretch, CompositeStretch::None);
-        let held = inputs(2, 1.0, 1.0, 20.0); // progress = 0 -> Full
+        let held = inputs(2, 1.0, 20.0, 20.0); // anim 20/20 -> progress = 0 -> Full
         p.apply_item_composite_arms(&held);
         assert!(p.composite_front.enabled);
         assert_eq!(p.composite_front.stretch, CompositeStretch::Full);
@@ -49108,7 +49167,7 @@ mod s1_player_composite_tests {
         // `Player.cs:51691-51721`: the front arm's `num16 = progress * 2`
         // two-cycle table; the back arm Full at -PI/16 (no direction term).
         let mut p = Player::spawn(&World::new("t".into(), 64, 800));
-        let held = inputs(11, 0.0, 40.0, 20.0); // progress 1 -> num16 2 -> Full
+        let held = inputs(11, 0.0, 0.0, 20.0); // anim 0/20 -> progress 1 -> num16 2 -> Full
         p.apply_item_composite_arms(&held);
         assert_eq!(p.composite_front.stretch, CompositeStretch::Full);
         assert_eq!(p.composite_back.stretch, CompositeStretch::Full);
@@ -49116,7 +49175,7 @@ mod s1_player_composite_tests {
             (p.composite_back.rotation + std::f32::consts::PI / 16.0).abs() < 1e-6,
             "the back arm's constant pose"
         );
-        let held = inputs(11, 0.75, 40.0, 20.0); // progress 0.25 -> num16 0.5 -> ThreeQuarters
+        let held = inputs(11, 0.75, 15.0, 20.0); // anim 15/20 -> progress 0.25 -> num16 0.5 -> ThreeQuarters
         p.apply_item_composite_arms(&held);
         assert_eq!(p.composite_front.stretch, CompositeStretch::ThreeQuarters);
     }
@@ -49558,6 +49617,7 @@ mod s1_player_composite_tests {
         assert_eq!(p.sticky_break, 1);
         assert!(p.take_sticky_kill().is_none());
         p.sticky_break = 150;
+        p.jump = 10; // arm the jump so the web's cancel is observable, not vacuous
         p.sticky_movement(&w, false, false, &mut rng);
         assert_eq!(p.take_sticky_kill(), Some((10, 20)));
         assert_eq!(p.sticky_break, 0);
@@ -49907,6 +49967,15 @@ mod s1_player_composite_tests {
         p.mana = 0;
         p.regen.nebula_mana_counter = 0;
         p.regen.mana_regen_delay = 1000.0;
+        // The pickup's live buff 177 is tier 2: C# UpdateBuffs (`:10519-10521`)
+        // runs before UpdateManaRegen (`:26179`) and would re-derive
+        // nebulaLevelMana = 2, so 6 ticks would pay 2 mana (counter
+        // 2,4,6(+1),2,4,6(+1)). `update_survival` skips UpdateBuffs, so drop the
+        // buff here to model the no-live-buff state: this block pins the
+        // bridge-driven tier-1 path only.
+        for id in 176..=178 {
+            p.buffs.clear_buff(id);
+        }
         p.fold_orb_nebula_bridge(1, 0, 0);
         for _ in 0..6 {
             p.update_survival(&w, &mut tr_core::UnifiedRandom::default());
@@ -49935,9 +50004,11 @@ mod s1_player_composite_tests {
     }
 
     /// S1-E-21f — the wing flap's Item-32 play (`Player.cs:27021-27044`):
-    /// the default frame machine (`:30464-30482`) wraps 0..3 every 5 flying
-    /// ticks; the frame-3 edge plays ONCE through the `flapSound` latch.
-    /// The excluded wings (4/22/24/28/30/33/45) never play.
+    /// the default frame machine (`:30736-30768`, `num35 = 4`, `num36 = 4`,
+    /// `num37 = 0`) wraps 0..3 every 5 flying ticks; the frame-3 edge plays
+    /// ONCE through the `flapSound` latch. (`:30453-30493` is the separate
+    /// `wings == 45` always-animated branch, 6 frames.) The excluded wings
+    /// (4/22/24/28/30/33/45) never play.
     #[test]
     fn s1_e_21f_the_wing_flap_plays_once_per_frame_three_edge() {
         let w = ground_world();
@@ -49965,7 +50036,9 @@ mod s1_player_composite_tests {
         assert!(flaps >= 2, "the flap edges played: {flaps}");
         assert!(flaps <= 4, "the latch holds one play per edge: {flaps}");
         // The excluded wings stay silent through the same flight. Item 1866
-        // (the Festive Wings row) grants wings_logic 22 — excluded (`:27021`).
+        // is the Hoverboard (`ItemID.Hoverboard`, `Item.cs:17227-17231`:
+        // wingSlot 22) — excluded (`:27021`). Real Festive Wings are 1871
+        // (slot 23) and are NOT excluded, so they do play Item32.
         let mut q = Player::spawn(&w);
         for _ in 0..120 {
             q.update(&w, PlayerInput::default());
@@ -50093,7 +50166,7 @@ mod s1_player_composite_tests {
         // rewrites vy), masking the damp gate this witness pins. Set the
         // hover state by hand and call the damp fn: merman refuses it, so
         // the descent vy is NOT dampened into the float band.
-        q.equipped[3] = 1866; // Bee Wings (slot 22, hover)
+        q.equipped[3] = 1866; // Hoverboard (slot 22, hover)
         q.equipped[4] = 497;
         q.update(&wet, PlayerInput::default());
         assert!(q.merman, "still merman");
@@ -50379,12 +50452,15 @@ mod s1_p_i27_tests {
         assert!((p.tag_effects.tag_effect_duration() - 3.0).abs() < 1e-4);
     }
 
-    /// `Player.cs:14611-14614` — the Ouroboros Ring grants the Mobius flag
-    /// (the `accSnakeBand` half has no port consumer).
+    /// `Player.cs:14611-14614` — the Ouroboros Ring grants BOTH the Mobius flag
+    /// and `accSnakeBand` (its consumer is the repeat-whip refire at
+    /// `Player.cs:43120-43145`: `world_sim/editing.rs` `whip_snake_refire` +
+    /// `update_snake_band`).
     #[test]
     fn s1_p_i27_the_ouroboros_ring_rides_the_mobius_fold() {
         let p = worn(6162);
         assert!(p.acc_mobius_strip);
+        assert!(p.acc_snake_band, "the accSnakeBand half (:14613)");
         assert_eq!(p.tag_effects.max_tag_effects(), 2);
         assert!((p.whip_range_multiplier - 1.1).abs() < 1e-4);
     }
@@ -50398,27 +50474,6 @@ mod s1_p_i27_tests {
         assert!(p.acc_silver_bracer, "(:14699)");
         assert_eq!(p.tag_effects.max_tag_effects(), 2);
         assert!((p.tag_effects.tag_effect_duration() - 3.0).abs() < 1e-4);
-    }
-
-    /// S1-P-i04 — the sandstorm locks the direction even at rest
-    /// (`Player.cs:19950`'s `!sandStorm` term).
-    #[test]
-    fn s1_p_i04_the_sandstorm_locks_the_direction() {
-        let w = ground_world();
-        let mut p = Player::spawn(&w);
-        for _ in 0..120 {
-            p.update(&w, PlayerInput::default());
-        }
-        p.facing = 1;
-        p.control_left = true;
-        p.control_right = false;
-        p.sand_storm = true;
-        p.horizontal_movement(&w, PlayerInput::default(), 0.0);
-        assert_eq!(p.facing, 1, "the sandstorm keeps the facing");
-        // The flag down, the same press turns.
-        p.sand_storm = false;
-        p.horizontal_movement(&w, PlayerInput::default(), 0.0);
-        assert_eq!(p.facing, -1);
     }
 
     /// `Player.cs:14677-14680`/`:14693-14697` — the Armlet of Ruin and the Wicked

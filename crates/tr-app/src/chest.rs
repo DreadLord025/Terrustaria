@@ -7015,6 +7015,33 @@ mod tests {
         assert_eq!(app.player.as_ref().unwrap().last_chest, 0);
     }
 
+    /// c4679/c4680 — `Player.cs:33541-33548`: the right-click chest path only
+    /// runs `Chest.FindChest` (`if (!flag14) num77 = Chest.FindChest(num75,
+    /// num76)`); a miss (`num77 == -1`) skips the whole open block — the click
+    /// is consumed, nothing opens, and no store entry is created (no
+    /// `Chest.CreateChest` in the interaction path).
+    #[test]
+    fn c4679_right_click_chest_tile_without_store_entry_opens_nothing() {
+        let mut w = world();
+        place_chest(&mut w, 10, 18, 21, 0);
+        let mut app = interact_app(w);
+        stand_at(&mut app, 10, 18);
+        assert!(
+            try_open_chest_at_cursor(&mut app, click(10, 18)),
+            "the click is consumed (`flag2` loop, `num77 == -1` returns)"
+        );
+        assert_eq!(
+            app.player.as_ref().unwrap().chest,
+            -1,
+            "num77 == -1: no open"
+        );
+        assert!(
+            app.world_chests.is_empty(),
+            "no create-on-miss: C# never calls CreateChest here"
+        );
+        assert!(!app.inventory_open, "no inventory open");
+    }
+
     /// c4684/c4685/c4686 — the `ChestChangeEvents` open edge runs
     /// `Projectile.GasTrapCheck` (`Player.cs:29008`; `Projectile.cs:41928-41978`):
     /// a Gas Trap (5346) in the opened chest is consumed by `UseGasTrapInChest`

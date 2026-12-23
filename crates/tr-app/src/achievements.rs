@@ -1486,10 +1486,13 @@ mod tests {
     #[test]
     fn one_event_completing_two_rows_queues_both() {
         let mut m = AchievementManager::registry();
-        // The gel-family CreateMany's last two ids: the first 22 kills close
-        // GELATIN_WORLD_TOUR's CreateMany conditions, then id 50 closes BOTH
-        // SLIPPERY_SHINOBI (its only condition, `AchievementInitializer.cs:
-        // 139-141`) and GELATIN_WORLD_TOUR's 23rd — id -4 closes the 24th.
+        // The gel-family warm-up sends 23 ids: 21 of GELATIN_WORLD_TOUR's 22
+        // CreateMany ids (all except 50), then 183 closes condition #23
+        // `Create(183,-24,-25)` and -4 closes condition #24 `Create(-4)` —
+        // 23 of 24 conditions (`AchievementInitializer.cs:188-190`). The 50
+        // kill closes the remaining CreateMany(50) condition (the 24th
+        // completion) and SLIPPERY_SHINOBI (its only condition, `AchievementInitializer.cs:
+        // 139-141`) together.
         for id in [
             -5, -6, 1, 81, 71, -3, 147, 138, -10, 59, 16, -7, 244, -8, -1, -2, 184, 204, 225,
             -9, 141, 183, -4,

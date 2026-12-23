@@ -1,5 +1,5 @@
-// W4-f39 census — the `Main.UpdateTime` slime-rain slots (`Main.cs:64846-
-// 64951`): the outer surface gate, the clock-before-rain order, the
+// W4-f39 census — the `Main.UpdateTime` slime-rain slots (`Main.cs:66682-
+// 66787`): the outer surface gate, the clock-before-rain order, the
 // branch-entry ladder sampling, the lantern arms, the morning-roll gates
 // and `StartSlimeRain`'s own gate edges. Written-not-run (code-only lane).
 // Every RNG pin mirrors the draw on a cloned `UnifiedRandom` and compares

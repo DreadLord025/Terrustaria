@@ -4716,7 +4716,7 @@ mod liquid_force_settle {
         let mut w = shaft(9, 60, 50, 4);
         put_as(&mut w, 10, 16, 200, 0);
         let mut sys = LiquidSystem::new_flow_fixture(&w);
-        sys.settle_water_at(&mut w, &mut rng(), 10, 16);
+        sys.settle_water_at(&mut w, &mut rng(), 10, 16, &mut None);
         assert_eq!(w.tiles[w.index(10, 16)].liquid, 0, "the origin drained");
         assert_eq!(w.tiles[w.index(10, 55)].liquid, 200, "the blob landed on the floor");
         let total: i32 = w.tiles.iter().map(|t| t.liquid as i32).sum();
@@ -4731,7 +4731,7 @@ mod liquid_force_settle {
         put_as(&mut w, 10, 16, 100, 0);
         put_as(&mut w, 10, 55, 200, 0);
         let mut sys = LiquidSystem::new_flow_fixture(&w);
-        sys.settle_water_at(&mut w, &mut rng(), 10, 16);
+        sys.settle_water_at(&mut w, &mut rng(), 10, 16, &mut None);
         assert_eq!(w.tiles[w.index(10, 55)].liquid, 255, "the partial cell filled");
         // The remaining 45 lands on the row above (the fall stops at the
         // now-full cell, the spread finds no open side, mass places at the
@@ -4750,9 +4750,9 @@ mod liquid_force_settle {
         w.tiles[b].flags |= FLAG_ACTIVE;
         w.tiles[b].liquid = 100;
         let mut sys = LiquidSystem::new_flow_fixture(&w);
-        sys.settle_water_at(&mut w, &mut rng(), 10, 26);
+        sys.settle_water_at(&mut w, &mut rng(), 10, 26, &mut None);
         assert_eq!(w.tiles[b].liquid, 100, "the bubble keeps its liquid");
-        sys.settle_water_at(&mut w, &mut rng(), 10, 36); // empty
+        sys.settle_water_at(&mut w, &mut rng(), 10, 36, &mut None); // empty
         assert_eq!(w.tiles[w.index(10, 36)].liquid, 0);
     }
 
@@ -4787,7 +4787,7 @@ mod liquid_force_settle {
         w.mark_chunk(12, 55);
         put_as(&mut w, 11, 16, 30, 0);
         let mut sys = LiquidSystem::new_flow_fixture(&w);
-        sys.settle_water_at(&mut w, &mut rng(), 11, 16);
+        sys.settle_water_at(&mut w, &mut rng(), 11, 16, &mut None);
         // The water lands at (11,55); the lava at (12,55) is a different-type
         // side, so AttemptToMoveLava checks the lava cell -> obsidian.
         assert_eq!(w.tiles[w.index(12, 55)].kind, 56, "the lava cell merged");
@@ -7108,7 +7108,7 @@ mod cworld_p1_liquid_tests {
         let mut sys = LiquidSystem::new_flow_fixture(&w);
         sys.generating = true;
         assert!(!sys.generating_world, "load is not generation");
-        sys.lava_check(&mut w, 10, 10, &mut rng());
+        sys.lava_check(&mut w, 10, 10, &mut rng(), &mut None);
         for x in 7..=13 {
             for y in 7..=13 {
                 assert_ne!(
@@ -7123,7 +7123,7 @@ mod cworld_p1_liquid_tests {
         let mut sys = LiquidSystem::new_flow_fixture(&w);
         sys.set_gen_settle_context(0, 0, false);
         assert!(sys.generating_world, "the gen context arms generatingWorld");
-        sys.lava_check(&mut w, 10, 10, &mut rng());
+        sys.lava_check(&mut w, 10, 10, &mut rng(), &mut None);
         assert_eq!(
             w.tiles[w.index(10, 10)].liquid_kind(),
             LiquidKind::Lava,

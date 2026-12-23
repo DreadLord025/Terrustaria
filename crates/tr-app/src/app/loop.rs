@@ -11,7 +11,7 @@ use tr_core::TILE_PX;
 use tr_render::{Gpu, SpriteRenderer};
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize, Position, Size};
-use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Fullscreen, Window, WindowId};
@@ -625,6 +625,7 @@ fn search_bar_input(
         insert_pressed: edge && code == KeyCode::Insert,
         delete_pressed: edge && code == KeyCode::Delete,
         typed,
+        ime_composition: false,
     };
     // Only a paste shortcut reads the OS clipboard.
     let paste = (control && !alt && edge && code == KeyCode::KeyV)
@@ -829,6 +830,10 @@ impl ApplicationHandler for App {
             let mut post = tr_render::PostPipeline::new(gpu);
             post.resize(gpu, gpu.config.width, gpu.config.height);
             self.noise_tex = crate::app::frame::load_noise_texture(gpu);
+            self.noir_noise_tex = crate::app::frame::load_noise_texture_at(
+                gpu,
+                "Images/NoirNoise.xnb",
+            );
             self.water_mask = Some(tr_render::WaterMask::new(&gpu.device));
             self.post = Some(post);
         }
@@ -3488,6 +3493,7 @@ impl App {
             insert_pressed: edge && code == KeyCode::Insert,
             delete_pressed: edge && code == KeyCode::Delete,
             typed,
+            ime_composition: self.ime_composition,
         };
         // Only a paste shortcut reads the OS clipboard.
         let paste = (control && !alt && edge && code == KeyCode::KeyV)
@@ -3600,6 +3606,7 @@ impl App {
             insert_pressed: edge && code == KeyCode::Insert,
             delete_pressed: edge && code == KeyCode::Delete,
             typed,
+            ime_composition: self.ime_composition,
         };
         let allow_multi_line = self.sign_editing();
         // Only a paste shortcut reads the OS clipboard.
@@ -3623,7 +3630,7 @@ impl App {
         // per-frame tick owns it — otherwise every typed char resets the
         // repeat timer (`Main.cs:20369-20387`, `c2092`-`c2095`).
         let saved_repeat = session.state.repeat.clone();
-        session.state.ime_composition = ime;
+        session.state.set_ime_composition(ime);
         let (_, copy) = session
             .state
             .get_input_text(&keys, &clipboard, allow_multi_line);
@@ -3662,7 +3669,7 @@ impl App {
             ..Default::default()
         };
         if let Some(crate::app::flow::FrontScreen::Keyboard(session)) = self.front.as_mut() {
-            session.state.ime_composition = ime;
+            session.state.set_ime_composition(ime);
             session
                 .state
                 .get_input_text(&keys, "", allow_multi_line);
@@ -4005,6 +4012,13 @@ impl App {
                     self.audio.play_menu("Menu_Tick");
                 }
             }
+            // `UserInterface.Update`'s hover change (`:209-217`) raises
+            // `OnMouseOver`: the seed rows' `MouseOverSeed`
+            // (`UIWorldCreationAdvancedSecretSeedsList.cs:169-180`) re-fires
+            // `listeningElement.LeftMouseDown(evt)` → `ClickSecretSeed`
+            // (`:221-238`) while `Main.mouseLeft` is held, toggling the row
+            // the held pointer enters (drag-toggle).
+            self.secret_seeds_hover_reclick(hit);
             self.front_hover_hit = hit;
         }
     }

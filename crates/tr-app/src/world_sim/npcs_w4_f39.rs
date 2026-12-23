@@ -286,6 +286,7 @@ fn w4_f39_the_spawn_scan_lands_off_screen_and_the_stream_advances() {
         0,
         false,
         &[],
+        0,
         &mut rng,
     )
     .expect("the flat plain gives the scan a tile");
@@ -329,6 +330,7 @@ fn w4_f39_the_spawn_scan_lands_off_screen_and_the_stream_advances() {
         0,
         false,
         &[],
+        0,
         &mut rng_frac,
     )
     .expect("the flat plain gives the scan a tile (fractional centre)");

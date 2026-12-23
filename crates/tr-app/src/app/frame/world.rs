@@ -845,6 +845,9 @@ impl App {
     /// wind-gore spawner (`AmbientWindSystem.cs:15-36`), one fixed step. The
     /// C# gates the whole call on `!gameMenu || netMode == 2` (the enclosing
     /// `DoUpdateInWorld_Inner` arm), so the in-world frame always runs it.
+    /// The call sits inside the outer `SwapRandom("DoUpdateInWorld")` block
+    /// (`Main.cs:18012-18015`), so its `Main.rand` draws consume the
+    /// `DoUpdateInWorld` keyed stream, not the bare global one.
     fn ambient_wind_phase(&mut self) {
         self.phase("ambient_wind");
         let Some(p) = self.player.as_ref() else { return };
@@ -859,7 +862,7 @@ impl App {
             graveyard,
             wind_for_visuals,
             &mut self.gore,
-            self.rngs.global(),
+            self.rngs.stream(crate::app::RngKey::DoUpdateInWorld),
         );
     }
 
@@ -1109,6 +1112,15 @@ impl App {
         .iter()
         .map(|n| Vec2::new(n.x - n.old_x, n.y - n.old_y))
         .collect();
+    // `Dust.cs:583-590` — the gem-dust 86-92/286 `customData is Projectile`
+    // follower reads `projectile.position - projectile.oldPosition` while the
+    // projectile is active (the 618 tether tag, `Projectile.cs:35466`).
+    let projectile_deltas: Vec<Option<Vec2>> = self
+        .projectiles
+        .slots()
+        .iter()
+        .map(|p| p.active.then(|| p.pos - p.old_position))
+        .collect();
     let mut dust_step = std::mem::replace(
         &mut self.dust_step,
         crate::world_sim::step::FixedStepper::new(1.0 / 60.0, 8),
@@ -1130,6 +1142,7 @@ impl App {
             &self.light,
             light_brightness,
             &npc_deltas,
+            &projectile_deltas,
         );
     });
     dust_step.cap_backlog();
@@ -2093,9 +2106,10 @@ impl App {
     /// `_ambientWindSys.Update()` (`:18091`) — the C# order. The eat chime
     /// (`Chest.cs:3662-3665`, `PlaySound(7, chest centre)`)
     /// plays for every cue the walk reports — the int overload
-    /// consumes one case-7 `Next(-10, 11)` pitch draw on the
-    /// BARE stream (the `:18090` call site sits outside every
-    /// SwapRandom block, the Lead's faithful-cue decision).
+    /// consumes one case-7 `Next(-10, 11)` pitch draw on the tick's
+    /// `Main.rand` (the `:18090` call site sits inside the outer
+    /// `SwapRandom("DoUpdateInWorld")` block, `Main.cs:18012-18015`, so it
+    /// is the `DoUpdateInWorld` stream, not the bare global one).
     /// Dormant until the eat timer's producer lands.
     fn chest_frames_phase(&mut self) {
                     // c1881 — `Chest.cs:3632-3648`: `inUseByPlayer` is set for
@@ -2127,7 +2141,7 @@ impl App {
                         self.audio.play_chest_eat_sound(
                             cx as f32 * 16.0 + 16.0,
                             cy as f32 * 16.0 + 16.0,
-                            self.rngs.global(),
+                            self.rngs.stream(crate::app::RngKey::DoUpdateInWorld),
                         );
                     }
     }

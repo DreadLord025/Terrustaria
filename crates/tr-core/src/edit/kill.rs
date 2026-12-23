@@ -139,7 +139,7 @@ impl ObjectDrop {
             // `TEFoodPlatter.DropItem` (`TEFoodPlatter.cs` `DropItem`): the
             // platter's 16x16 rect at its 1x1 anchor → centre +8.
             520 => (8.0, 8.0),
-            // `TEWeaponsRack.Framing_CheckTile` (`TEWeaponsRack.cs:121`): the
+            // `TEWeaponsRack.Framing_CheckTile` (`TEWeaponsRack.cs:122`): the
             // furniture 2699 reads the rack's 48x48 rect → centre +24/+24.
             // The SAME tile kind 471 carries the rack's held-item `DropItem`
             // (`TEWeaponsRack.cs:126-128`, 32x32 → +16 via the default arm),
@@ -15367,7 +15367,7 @@ mod tests {
 
     #[test]
     fn w4_g34_bottle_1x2_top_hangs_from_a_platform() {
-        // :46760-46762 — the flag2 group (the bottles) accepts a platform
+        // :47200-47222 — the flag2 group (the bottles) accepts a platform
         // above as the anchor. The bottle survives on a platform ceiling.
         let mut w = object_world();
         set_object_cell(&mut w, 10, 16, 19, 0, 0); // platform anchor
@@ -15473,13 +15473,14 @@ mod tests {
 
     #[test]
     fn w4_g34_chillet_egg_752_break_drops_the_egg_item() {
-        // `Check2x2` case 752 (`WorldGen.cs:48576-48578`): `num14 = 6142`
+        // `Check2x2` case 752 (`WorldGen.cs:49045-49047`): `num14 = 6142`
         // (the Palworld Chillet Egg item). Breaking any cell of the placed
         // 2x2 sweeps all four and drops ONE 6142 at the trigger cell — the
         // egg has NO placing item (`itemdata` 6142 tile:None), so the
         // explicit check drop is the only drop (no per-cell double spawn:
-        // 752 is not in `KILL_TILE_NO_CELL_DROP`, but `by_tile(752)` finds
-        // nothing). Dispatch: the plain-break group :85689-85691 falls to
+        // 752 IS in `KILL_TILE_NO_CELL_DROP` (no per-cell case: `dropItem`
+        // stays 0), and `by_tile(752)` finds nothing). Dispatch: the plain-break
+        // group :85689-85691 falls to
         // `goto case 132` :85927 → Check2x2.
         let mut w = cage_2x2_world(752);
         let kill = kill_tile(&mut w, 10, 19, false, &mut rng()).unwrap();
@@ -15497,7 +15498,7 @@ mod tests {
 
     #[test]
     fn w4_g34_digtoise_751_break_drops_the_sibling_item() {
-        // `Check2x2` case 751 (`WorldGen.cs:48573-48575`): `num14 = 5667`
+        // `Check2x2` case 751 (`WorldGen.cs:49042-49044`): `num14 = 5667`
         // (the Palworld Digtoise item) — the sibling arm ported with the
         // Chillet egg. Same 2x2 sweep + trigger-cell drop position.
         let mut w = cage_2x2_world(751);
@@ -15519,7 +15520,7 @@ mod tests {
         // B3-19 - `no_item` still sweeps the object and keeps the
         // `Check2x2`-level egg drop (only the hit cell's per-cell drop is
         // gated). Mining the floor under the left column cascades into
-        // `Check2x2` (the support test :48452-48463 fails), the four cells
+        // `Check2x2` (the support test :48920-48931 fails), the four cells
         // die, and the check-level record fires.
         let mut w = cage_2x2_world(752);
         let kill = kill_tile(&mut w, 10, 20, true, &mut rng()).unwrap();
@@ -15604,7 +15605,7 @@ mod tests {
     }
 
     /// W4-g83 stream witness (contract §2): the case-549 arm's tip re-rolls
-    /// (`WorldGen.cs:58601`/`:58612`) consume the CALLER's active `genRand`
+    /// (`WorldGen.cs:59193`/`:59204`) consume the CALLER's active `genRand`
     /// stream — the twin replay proves the exact draw order (the 549 ABOVE
     /// is visited first in the row-major 3×3 walk and re-rolls `Next(7,13)`,
     /// then the centre re-rolls `Next(1,8)`), and `world.frame_rng` (the
@@ -15643,7 +15644,7 @@ mod tests {
         assert_eq!(w.tile(60, 60).unwrap().frame_x, centre_fx, "the centre's tip");
         assert_eq!(rng, twin, "the dispatch consumed EXACTLY the caller stream's prefix");
     }
-    /// W4-g85 — the drop-switch census fix (`WorldGen.cs:54226-54333`):
+    /// W4-g85 — the drop-switch census fix (`WorldGen.cs:54774-54847`):
     /// tile 12 is the Heart/Life Crystal object (drops 29, NO roll, NO
     /// flags), 639 the Mana Crystal (109), 696 the replica (5469 orb /
     /// 5470 heart by the frameX >= 36 bit); only case 31 raises the smash
@@ -15684,7 +15685,7 @@ mod tests {
         assert_eq!(kill.object_drops.first().unwrap().item, Some(29));
         assert!(!w.shadow_orb_smashed, "12 never arms the goblin rolls");
         assert_eq!(w.shadow_orb_count, 0);
-        // W4-g85 round 2 — `:54331` is INSIDE case 31: the 12 break never
+        // W4-g85 round 2 — `:54885` is INSIDE case 31: the 12 break never
         // queues the progression-7 notify (c36's unconditional set would).
         assert!(!w.orb_smash_notify_pending, "12 never fires SMASHING_POPPET");
         // Tile 639 → 109, flags still down.
@@ -15710,12 +15711,12 @@ mod tests {
         assert!(w.shadow_orb_smashed, "31 arms the flag");
         assert_eq!(w.shadow_orb_count, 1);
         // W4-g85 round 2 — the case-31 smash queues the progression-7
-        // notify (`:54331`); the app's break_tile drain takes it.
+        // notify (`:54885`); the app's break_tile drain takes it.
         assert!(w.orb_smash_notify_pending, "31 fires SMASHING_POPPET");
         assert!(std::mem::take(&mut w.orb_smash_notify_pending), "the drain");
         assert!(!w.orb_smash_notify_pending, "taken once");
         // W4-g85 final — the summon-half selector: the crimson smash
-        // records its bit (`:54296`'s flag), the corruption smash clears it.
+        // records its bit (`:54719-54724`'s flag), the corruption smash clears it.
         assert!(w.orb_smash_crimson, "the heart smash is the Brain half");
         add_shadow_orb(&mut w, 140, 100, false);
         let kill = super::kill_tile(&mut w, 139, 99, false, &mut rng()).expect("the orb break");
@@ -15733,7 +15734,7 @@ mod tests {
         assert_eq!(w.shadow_orb_count, 2, "both 31 breaks counted");
     }
 
-    /// B3-8 — `WorldGen.CheckOrb` (`WorldGen.cs:54189-54209`): the Life (12)
+    /// B3-8 — `WorldGen.CheckOrb` (`WorldGen.cs:54713-54757`): the Life (12)
     /// and Mana (639) crystals need `SolidTileAllowBottomSlope` under each
     /// column, and the integrity scan uses `nactive()` (an actuated cell is
     /// broken). The port used to scan only the four object cells, leaving a

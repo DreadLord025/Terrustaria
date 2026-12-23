@@ -8,9 +8,11 @@
 //! armor-set bonus fold (the Molten `buffImmune[24]` gate reads the flag the
 //! scan arms here, `ArmorSetBonuses.cs:287-290`).
 //!
-//! Deferred halves (cited, docs/ANALYSIS.md "The vampire sun-scorch (W4-f30)"):
-//! the sizzle looped sound (`SoundID.VampireSizzle`, `:28820-28834`), the
-//! `ParticleOrchestraType.VampireOnFire` request (`:28885-28892`) and the
+//! The sizzle looped sound (`SoundID.VampireSizzle`, `:28820-28834`) lives
+//! in `world_sim/player.rs::update_sizzle_audio`, and the
+//! `ParticleOrchestraType.VampireOnFire` request (`:28885-28892` — a
+//! `SoundID.Item20` play at `Center`, `ParticleOrchestrator.cs:2919-2922`)
+//! is queued here for the caller's audio drain. Still deferred: the
 //! `PlayerFrame()` side effects (`:28875` — the visible-accessory / robe /
 //! cape recompute). The progression-33 check reads the effective-armor fold
 //! the port's `PlayerFrame` head uses (`:36103-36105`); the `SetMatch` robe
@@ -66,8 +68,9 @@ fn solid_tile3(world: &World, x: i32, y: i32) -> bool {
 /// `vampireBurningInSunlight` when the column is open to the sun.
 ///
 /// `show_invisible` is `Main.ShouldShowInvisibleBlocksAndWalls()` — the port's
-/// `TR_SHOW_INVISIBLE` pin plus the Spectre Goggles / biomesight family
-/// (`Player.CanSeeInvisibleBlocks`); the caller folds them.
+/// `TR_SHOW_INVISIBLE` pin, the Echo Monolith (`SceneMetrics.EchoMonolith`) and
+/// the player's `CanSeeInvisibleBlocks` (Spectre Goggles 4409 / vanity Echo
+/// Monolith 5345) folded by the caller.
 #[allow(clippy::too_many_arguments)]
 fn vampire_seed_sunlight_exposure(
     p: &mut Player,
@@ -158,7 +161,8 @@ fn vampire_seed_sunlight_exposure(
 
 /// `Player.UpdateSunScorchValues` (`Player.cs:28807-28835`): the counter
 /// ramps +1 while burning, −6 (−2 dead) otherwise, clamped to [0, 300].
-/// The sizzle sound's volume lerp (`:28820-28834`) is the deferred audio half.
+/// The sizzle sound's volume lerp (`:28820-28834`) is played by
+/// `world_sim/player.rs::update_sizzle_audio`.
 pub fn update_sun_scorch_values(p: &mut Player) {
     let mut num = 6;
     if p.dead {
@@ -236,9 +240,16 @@ pub fn update_sun_scorch(
     // `:28884` — `Array.Clear(buffImmune, 0, BuffID.Count)`: the burn strips
     // every immunity (the Molten set's fire immunity included).
     p.buffs.reset_buff_immune();
-    // `:28885-28892` — the VampireOnFire particle request: cited skip (the
-    // particle orchestrator is unported). The `!onFire` gate reads the
-    // OnFire [24] buff slot.
+    // `:28885-28892` — the VampireOnFire `ParticleOrchestra` request when
+    // `!onFire` (`:28885`): `Spawn_VampireOnFire` is only a
+    // `SoundEngine.PlaySound(SoundID.Item20, settings.PositionInWorld)` at
+    // `Center` (`ParticleOrchestrator.cs:2919-2922`, called inline from
+    // `RequestParticleSpawn`, `:52-66`). Queue the Center; the caller plays
+    // Item20 on the `UpdatePlayers` stream at this slot.
+    if !p.on_fire {
+        let (cx, cy) = p.center();
+        p.pending_vampire_on_fire_sound = Some((cx, cy));
+    }
     // `:28893-28895` — the three 3-tick debuffs: OnFire 24, Cursed 23, Slow 32.
     p.buffs.add_buff(24, 3);
     p.buffs.add_buff(23, 3);
@@ -357,10 +368,11 @@ mod tests {
     }
 
     /// `:28922-28930` — the Umbrella (946) / Tragic Umbrella (4707) shade
-    /// the holder; the Bat mount (56) cancels the shade. The witness drives
-    /// the shade predicate directly (the mount's private fields are the
-    /// `mount.rs` animator's; `set_mount`'s box growth would move the scan
-    /// column out from under the rig).
+    /// the holder; the Bat mount (56) cancels the shade. Drives the real
+    /// scan: `MountState::set_mount` is called directly (the `Player::
+    /// set_mount` hitbox growth would move the scan column out from under
+    /// the rig), so the production branch `mount.is_active() && kind == 56`
+    /// runs.
     #[test]
     fn the_umbrella_shades_and_the_bat_mount_cancels_it() {
         let (mut p, w) = rig();
@@ -370,18 +382,21 @@ mod tests {
         p.held_item_kind = 4707;
         assert!(!scorch(&mut p, &w));
         assert!(!p.vampire_burning_in_sunlight);
-        // The shade predicate (`:28922-28926`): umbrella && !bat-mount.
-        let shade = |held: u16, mount_active: bool, mount_kind: i32| {
-            let mut f = held == 946 || held == 4707;
-            if mount_active && mount_kind == 56 {
-                f = false;
-            }
-            f
-        };
-        assert!(shade(946, false, -1), "the umbrella shades on foot");
-        assert!(!shade(946, true, 56), "the bat cancels the shade");
-        assert!(shade(946, true, 23), "other mounts keep the shade");
-        assert!(!shade(0, false, -1), "no umbrella, no shade");
+        // The Bat mount (56) cancels the umbrella shade: the burn arms.
+        p.held_item_kind = 946;
+        assert!(p.mount.set_mount(56, false).is_some(), "the bat row exists");
+        assert!(!scorch(&mut p, &w));
+        assert!(p.vampire_burning_in_sunlight, "the bat cancels the shade");
+        // Another mount (23) keeps the shade.
+        let (mut q, wq) = rig();
+        q.held_item_kind = 946;
+        assert!(q.mount.set_mount(23, false).is_some(), "the row exists");
+        assert!(!scorch(&mut q, &wq));
+        assert!(!q.vampire_burning_in_sunlight, "other mounts keep the shade");
+        // No umbrella: no mount needed to burn.
+        let (mut r, wr) = rig();
+        assert!(!scorch(&mut r, &wr));
+        assert!(r.vampire_burning_in_sunlight);
     }
 
     /// `:28939-28949` — a stone wall blocks the sky; glass (21) / echo (318)

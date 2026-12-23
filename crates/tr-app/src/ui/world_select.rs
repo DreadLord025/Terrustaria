@@ -2085,13 +2085,13 @@ pub fn seed_copied_key() -> &'static str {
     "UI.SeedCopied" // `:455`
 }
 
-/// `WorldFileData.GetFullSeedText` (`WorldFileData.cs:123-155`): the
+/// `WorldFileData.GetFullSeedText` (`WorldFileData.cs:134-167`): the
 /// `"{size}.{gameMode+1}.{evil}.{seedsSum}.{seedText}"` share string. The
 /// size id is the exact-dimension match (1 small / 2 medium / 3 large, 0
-/// for a custom size, `:126-137`); evil is 1 corruption / 2 crimson / 0
-/// neither (`:138-146`); `seeds_sum` is
+/// for a custom size, `:136-148`); evil is 1 corruption / 2 crimson / 0
+/// neither (`:150-157`); `seeds_sum` is
 /// [`serialized_seeds_sum`]. `seed_text` arrives pre-cropped when the
-/// caller passes the `allowCropping` form (`:149-152`, the 340 px
+/// caller passes the `allowCropping` form (`:159-164`, the 340 px
 /// `CreateCroppedText` — the caller's font seam).
 #[allow(dead_code)] // unit-pinned; live via full_seed_text_from_entry
 pub fn full_seed_text(
@@ -2149,7 +2149,7 @@ pub fn seed_hover_label(
     crate::lang::text_args("UI.CopySeed", &[full_seed_text_from_entry(entry, &tail)])
 }
 
-/// `WorldFileData.GetSerializedSeedsSum` (`WorldFileData.cs:157-197`): the
+/// `WorldFileData.GetSerializedSeedsSum` (`WorldFileData.cs:169-209`): the
 /// secret-seed bit sum — drunk 1, bees 2, worthy 4, anniversary 8, starve
 /// 16, remix 32, traps 64, zenith 128, skyblock 256. The port's
 /// `SeedFlags` bits are the same values (`tr_core::seeds`), so the sum is

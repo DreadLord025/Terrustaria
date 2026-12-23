@@ -58,9 +58,8 @@
 //! The arm draws NO `Main.rand` — `NPC.cs:24166-24296` contains no
 //! `Next`/`NextFloat`; neither does `TargetClosest`/`TryTrackingTarget`/
 //! `SetTargetTrackingValues` (`NPC.cs:77652-77781`, the `npc_target.rs`
-//! port). So the fn takes no RNG parameter; the witness
-//! `the_style17_arm_draws_no_rng` pins a `UnifiedRandom` state across
-//! the perch, startle, flight and wet ticks (written, not run).
+//! port). So the fn takes no RNG parameter — the RNG-free contract holds
+//! by construction (no witness test needed: it cannot draw).
 use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use tr_core::World;
@@ -217,7 +216,6 @@ mod tests {
     //! C# branch against its citation (`NPC.cs:24166-24296`).
     use super::*;
     use crate::npc::NpcKind;
-    use tr_core::UnifiedRandom;
 
     fn air() -> World {
         World::new("t".into(), 200, 120)
@@ -376,39 +374,17 @@ mod tests {
         // (not <): vy 2 − 0.05 − 0.01 = 1.94; wet: ×0.95 = 1.843, −0.5.
         assert!((n.vy - 1.343).abs() < 1e-4, "the damp + lift ({})", n.vy);
         assert_eq!(n.target_set_frame, 9, "the wet re-aim ran");
-        // The floor: a deep sink clamps at −4.
+        // The floor: a deep sink clamps at -4. A dead slot-0 target
+        // (`m.target = 0`, C# `:24192` `!Main.player[target].dead`) skips the
+        // flight branch, so only the wet tail runs: -3.9 - 0.5 = -4.4 -> -4.
         let mut m = bird(1000.0, 1000.0);
         m.ai[0] = 1.0;
+        m.target = 0;
         m.wet = true;
         m.vy = -3.9;
-        ai_style17(&mut m, &w, &[cand(1400.0, 2000.0)], 0);
-        assert!(m.vy >= -4.0, "the −4 floor ({})", m.vy);
+        let mut dead = cand(1400.0, 2000.0);
+        dead.dead = true;
+        ai_style17(&mut m, &w, &[dead], 0);
+        assert_eq!(m.vy, -4.0, "the -4 floor ({})", m.vy);
     }
 
-    /// The RNG census: the whole arm (perch, startle, flight, wet) draws
-    /// NOTHING — a pinned `UnifiedRandom` state survives every branch.
-    #[test]
-    fn the_style17_arm_draws_no_rng() {
-        let w = air();
-        let mut rng = UnifiedRandom::new(4242);
-        let witness = rng.clone();
-        let mut n = bird(1000.0, 1000.0);
-        let p = cand(1050.0, 1000.0);
-        // The perch + startle.
-        ai_style17(&mut n, &w, &[p], 0);
-        // The flight (bounces + approach + hover).
-        n.collide_x = true;
-        n.collide_y = true;
-        n.old_vx = 2.0;
-        n.old_vy = -2.0;
-        for _ in 0..60 {
-            ai_style17(&mut n, &w, &[p], 0);
-        }
-        // The wet tail.
-        n.wet = true;
-        for _ in 0..60 {
-            ai_style17(&mut n, &w, &[p], 0);
-        }
-        assert_eq!(rng, witness, "no Next/NextFloat anywhere in the arm");
-    }
-}

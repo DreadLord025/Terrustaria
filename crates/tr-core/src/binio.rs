@@ -168,6 +168,12 @@ const MAX_TILES_Y: i32 = 2400;
 /// below).
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct TrwldHeader {
+    /// The on-disk format version word (magic + 4); `0` when the prefix failed
+    /// before or at the version read or is the `Default` invalid header. The
+    /// listing branches on `version >= 23` for the v23 dates exactly like the
+    /// C# `num >= 284` / `num >= 141` gates (`WorldFile.cs:303-322`); the port's
+    /// v23 header version is 23 (`save.rs:182`'s `VERSION` is past it).
+    pub version: u32,
     /// The world name; `None` when the prefix is truncated before it.
     pub name: Option<String>,
     /// The world width; 1 when the prefix is truncated (`FromInvalidWorld`'s
@@ -185,7 +191,7 @@ pub struct TrwldHeader {
     /// v22: `WorldFileData.HasCorruption` is `!crimson` (`:194-197`); pre-v22
     /// false (crimson), matching the old fixed `IconCrimson`.
     pub crimson: bool,
-    /// v22: `WorldFileData.DefeatedMoonlord` (`UIWorldListItem.cs:71`); pre-v22
+    /// v22: `WorldFileData.DefeatedMoonlord` (`UIWorldListItem.cs:72`); pre-v22
     /// false.
     pub defeated_moon_lord: bool,
     /// v23: `WorldFileData.CreationTime` as `DateTime.ToBinary` ticks (the
@@ -303,6 +309,7 @@ pub fn read_trwld_header(data: &[u8], version_ceiling: u32) -> TrwldHeader {
         }
     }
     TrwldHeader {
+        version,
         name,
         width,
         game_mode,
@@ -685,6 +692,7 @@ mod tests {
         let h = read_trwld_header(&data, 4);
         assert_eq!(h.name.as_deref(), Some("Alpha"));
         assert_eq!(h.width, 6400);
+        assert_eq!(h.version, 2, "the version word is kept for the v23 date gate");
         assert_eq!(h.game_mode, 0, "a pre-v19 header has no GameMode");
         assert!(h.valid, "the prefix passes every guard");
     }
@@ -743,12 +751,16 @@ mod tests {
         data[n - 8..].copy_from_slice(&(played as u64).to_le_bytes());
         let h = read_trwld_header(&data, 23);
         assert_eq!(h.name.as_deref(), Some("Dated"));
+        assert_eq!(h.version, 23, "v23 carries the dates in the fixed prefix");
         assert_eq!(h.creation_time, created);
         assert_eq!(h.last_played, played);
         assert!(h.valid);
-        // A pre-v23 header reports the 0 sentinels (the fs fallback).
+        // A pre-v23 header reports the 0 sentinels (the fs fallback), and the
+        // version word lets the listing tell the two apart (the C# `num >= 284`
+        // gate, `WorldFile.cs:315`).
         let old = trwld_header_bytes(22, "Old", 6400, 1800);
         let h = read_trwld_header(&old, 23);
+        assert_eq!(h.version, 22);
         assert_eq!(h.creation_time, 0);
         assert_eq!(h.last_played, 0);
         assert!(h.valid);

@@ -1,14 +1,14 @@
 //! The surface background STYLE rolls — `WorldGen.RandomizeBackgrounds`
-//! (`WorldGen.cs:7947-8012`) and `RandomizeTreeStyle` (`:8117-8190`), ported
+//! (`WorldGen.cs:7895-7958`) and `RandomizeTreeStyle` (`:8064-8137`), ported
 //! verbatim. **WIRED** into `step_world_tail` by the W4-g71 wiring phase (this
 //! branch) on isolated `pass_rng` slots.
 //!
 //! **KEEP-ONE (research/92 §2.1-FINAL):** `RandomizeCaveBackgrounds`
-//! (`:8192-8249`) lives in `worldgen/cave_bg.rs` — g72's canonical driver,
+//! (`:8139-8196`) lives in `worldgen/cave_bg.rs` — g72's canonical driver,
 //! adopted verbatim (tip `4a75715e`). The former duplicate here is DROPPED:
 //! draw-order-equivalent, but it zeroed the un-rolled style slots instead of
 //! carrying the previous `Main.caveBackStyle` values (the C# arm-A/B keep
-//! them, `WorldGen.cs:8195-8223`), returned `[i32; 3]` instead of the C#
+//! them, `WorldGen.cs:8142-8192`), returned `[i32; 3]` instead of the C#
 //! `new int[4]` shape, and g72's landed draw/persist/net trio consumes ITS
 //! outcome type. `boot_reroll_backgrounds` below calls THAT driver.
 //!
@@ -16,7 +16,7 @@
 //! the [`RollRng`] seam, so the same rolls serve both stream shapes —
 //! * the worldgen tail draws on the per-pass `pass_rng("Randomize…")` slots
 //!   (the port's documented per-pass-stream deviation, `pipeline.rs`), and
-//! * the [`boot_reroll_backgrounds`] helper (the `Main.cs:6594-6603` boot
+//! * the [`boot_reroll_backgrounds`] helper (the `Main.cs:6879-6888` boot
 //!   sequence) draws on the bare-`Main.rand` stand-in
 //!   ([`crate::unified_random::UnifiedRandom`]) — helper only, no production
 //!   caller yet (`App::new` inlines just the cave leg, A9-5).
@@ -54,7 +54,7 @@ impl RollRng for crate::unified_random::UnifiedRandom {
     }
 }
 
-/// `WorldGen.RollRandomForestBGStyle` (`WorldGen.cs:8034-8059`), verbatim: the
+/// `WorldGen.RollRandomForestBGStyle` (`WorldGen.cs:7981-8006`), verbatim: the
 /// `Next(14)` base, the 1/2 re-roll, the 0 re-roll, then the 3→31 / 5→51 /
 /// 7→71..73 variant promotions. The draw ORDER is load-bearing (each guard
 /// consumes its `Next` before the next guard reads).
@@ -79,7 +79,7 @@ pub fn roll_random_forest_bg_style(rng: &mut impl RollRng) -> i32 {
     num
 }
 
-/// `WorldGen.RandomizeBackgrounds_Corruption` (`WorldGen.cs:8014-8022`):
+/// `WorldGen.RandomizeBackgrounds_Corruption` (`WorldGen.cs:7960-7968`):
 /// `Next(6)`, and a 5 promotes to 51/52 on a `Next(2)` coin.
 pub fn randomize_backgrounds_corruption(rng: &mut impl RollRng) -> i32 {
     let mut num = rng.roll_range(0, 6);
@@ -89,7 +89,7 @@ pub fn randomize_backgrounds_corruption(rng: &mut impl RollRng) -> i32 {
     num
 }
 
-/// `WorldGen.RandomizeBackgrounds_Desert` (`WorldGen.cs:8024-8032`):
+/// `WorldGen.RandomizeBackgrounds_Desert` (`WorldGen.cs:7970-7978`):
 /// `Next(6)`, and a 5 promotes to `51 + Next(5)/2` (51/51/52/52/53).
 pub fn randomize_backgrounds_desert(rng: &mut impl RollRng) -> i32 {
     let mut num = rng.roll_range(0, 6);
@@ -100,8 +100,8 @@ pub fn randomize_backgrounds_desert(rng: &mut impl RollRng) -> i32 {
 }
 
 /// The snow style roll — the inline block of `RandomizeBackgrounds`
-/// (`WorldGen.cs:7971-8004`, mirrored in `RandomizeBackgroundBasedOnPlayer`
-/// `:7856-7893`): `Next(9)`, then the 2→21/22, 3→31/32, 4→41/42 promotions,
+/// (`WorldGen.cs:7917-7950`, mirrored in `RandomizeBackgroundBasedOnPlayer`
+/// `:7802-7843`): `Next(9)`, then the 2→21/22, 3→31/32, 4→41/42 promotions,
 /// each gated on a `Next(2)` coin and resolved by a second `Next(2)`.
 pub fn roll_snow_bg_style(rng: &mut impl RollRng) -> i32 {
     let mut snow = rng.roll_range(0, 9);
@@ -117,9 +117,9 @@ pub fn roll_snow_bg_style(rng: &mut impl RollRng) -> i32 {
     snow
 }
 
-/// The `RandomizeBackgrounds` outcome — the eleven style values the vanilla
-/// writes via `setBG(0..12)` (`WorldGen.cs:7965-8011`). The four forest styles
-/// are pairwise distinct (the `while` re-rolls, `:7951-7964`); the rest are
+/// The `RandomizeBackgrounds` outcome — the thirteen style values the vanilla
+/// writes via `setBG(0..12)` (`WorldGen.cs:7911-7957`). The four forest styles
+/// are pairwise distinct (the `while` re-rolls, `:7897-7910`); the rest are
 /// single draws. `underworld` (slot 9) is included for completeness — g72 owns
 /// its draw side.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,7 +137,7 @@ pub struct BackgroundStyles {
     pub underworld: i32,
 }
 
-/// `WorldGen.RandomizeBackgrounds` (`WorldGen.cs:7947-8012`), verbatim draw
+/// `WorldGen.RandomizeBackgrounds` (`WorldGen.cs:7895-7958`), verbatim draw
 /// order: the four distinct forest rolls, then corrupt / jungle / snow /
 /// hallow / crimson / desert / ocean / mushroom / underworld. The `setBG`
 /// writes the C# interleaves are pure table expansions (no RNG), so the port
@@ -170,7 +170,7 @@ pub fn randomize_backgrounds(rng: &mut impl RollRng) -> BackgroundStyles {
     }
 }
 
-/// `WorldGen.RandomizeTreeStyle` (`WorldGen.cs:8117-8190`): the `Main.treeX`
+/// `WorldGen.RandomizeTreeStyle` (`WorldGen.cs:8064-8137`): the `Main.treeX`
 /// dividers + `Main.treeStyle` tree-top variations. Returns `(treeX[0..3],
 /// treeStyle[0..4])`; the small (4200) and medium (6400) arms leave the unused
 /// slots at 0 (the C# never writes them). The 0→4 promotion (`Next(3) != 0`)
@@ -245,10 +245,10 @@ pub fn randomize_tree_style(rng: &mut impl RollRng, max_tiles_x: i32) -> ([i32; 
 // in `worldgen/cave_bg.rs` (g72's canonical copy — the keep-one adjudication,
 // research/92 §2.1-FINAL). The former duplicate here is DROPPED.
 
-/// `WorldGen.IsBackgroundConsideredTheSame` (`WorldGen.cs:8061-8095`): the
+/// `WorldGen.IsBackgroundConsideredTheSame` (`WorldGen.cs:8008-8042`): the
 /// forest re-roll equivalence — 3≡31, 5≡51, 7≡71/72/73, else exact. Used by
-/// `RandomizeBackgroundBasedOnPlayer` (`:7910-7941`); ported for completeness
-/// (the worldgen `RandomizeBackgrounds` uses exact `==` instead, `:7951`).
+/// `RandomizeBackgroundBasedOnPlayer` (`:7858-7885`); ported for completeness
+/// (the worldgen `RandomizeBackgrounds` uses exact `==` instead, `:7898-7907`).
 pub fn is_background_considered_the_same(old_bg: i32, new_bg: i32) -> bool {
     match old_bg {
         3 | 31 => new_bg == 3 || new_bg == 31,
@@ -260,21 +260,21 @@ pub fn is_background_considered_the_same(old_bg: i32, new_bg: i32) -> bool {
 
 /// The boot re-roll — `Main.Initialize`'s `WorldGen.RandomizeBackgrounds(Main.rand)`
 /// + the two `treeBGSet1[0] == 173` retries + `RandomizeCaveBackgrounds()`
-/// (`Main.cs:6594-6603`), applied to a `World` through the caller's stream.
+/// (`Main.cs:6879-6888`), applied to a `World` through the caller's stream.
 ///
 /// **Wiring status:** this is the faithful full boot sequence of
-/// `Main.cs:6594-6603`, but it has NO production caller. The port's `App::new`
-/// (`tr-app/src/app/mod.rs:7233-7263`) inlines ONLY the cave leg —
-/// `cave_bg::randomize_cave_backgrounds(&mut rng, 0, [0; 4])` on a dedicated
-/// `UnifiedRandom(world_seed)` — and documents that the surface leg is NOT
-/// called (A9-5: the port has already loaded/generated the world before
-/// `App::new`, so `step_world_tail` would overwrite these surface statics
-/// anyway — only the pre-load menu frame differs). The witnesses below exercise
-/// this fn directly; if the menu-world seam is ever wired, it should call this
-/// fn on the bare-`Main.rand` stand-in
-/// ([`crate::unified_random::UnifiedRandom`]).
+/// `Main.cs:6879-6888`, but it has NO production caller. The port's `App::new`
+/// (`tr-app/src/app/mod.rs:8984-9010`) does NOT replay the boot roll at all
+/// (A9-5: the port has already loaded/generated the world before `App::new`,
+/// so `step_world_tail` overwrites these surface statics anyway — only the
+/// pre-load menu frame differs; an earlier cave-only call with synthetic
+/// width 0 was a discarded dead store, c2331, and was removed). The witnesses
+/// below exercise this fn directly; if the menu-world seam is ever wired, it
+/// should call this fn on the bare-`Main.rand` stand-in
+/// ([`crate::unified_random::UnifiedRandom`]) with the C# static boot width
+/// 8401 (`Main.cs:1088-1094`).
 ///
-/// Why the C# runs it at boot: `Main.Initialize` (`Main.cs:6447`) runs ONCE per
+/// Why the C# runs it at boot: `Main.Initialize` (`Main.cs:6730`) runs ONCE per
 /// process, before any world load; `LoadWorldFlags` then overwrites every field
 /// it writes with the file's persisted values (`WorldFile.cs:2050-2067`,
 /// `:2211-2233`). So the boot roll drives the **menu** background only — a
@@ -283,11 +283,11 @@ pub fn is_background_considered_the_same(old_bg: i32, new_bg: i32) -> bool {
 /// §2.1-FINAL) on the same stream — `UnifiedRandom` implements both seams
 /// (`RollRng` here, `CaveRoll` there); the previous-style carry passes the
 /// world's current array (the C# boot carries `Main.caveBackStyle`; a fresh
-/// `World::new` starts at zeros, and g72's `App::new` boot witness pins the
-/// width-0 dead-store arm).
+/// `World::new` starts at zeros; the boot roll would run at the C# static
+/// width 8401 (`Main.cs:1088-1094`) if wired).
 ///
-/// The 173 retry (`Main.cs:6595-6602`): `SetForestBGSet(6)` sets `treeSet[0]=173`
-/// (`WorldGen.cs:7691`), so a forest style 6 re-rolls the whole background set,
+/// The 173 retry (`Main.cs:6880-6887`): `SetForestBGSet(6)` sets `treeSet[0]=173`
+/// (`WorldGen.cs:7636-7642`), so a forest style 6 re-rolls the whole background set,
 /// up to two extra times. The port reads the rolled `forest_bg_styles[0]` and
 /// re-rolls while it is 6 (the `treeBGSet1[0] == 173` condition), matching the
 /// C#'s two `if` guards (at most three total rolls).
@@ -297,7 +297,7 @@ pub fn boot_reroll_backgrounds(
 ) {
     let width = world.width;
     let mut styles = randomize_backgrounds(rng);
-    // The two 173 retries (`Main.cs:6595-6602`): style 6 → treeSet[0]=173.
+    // The two 173 retries (`Main.cs:6880-6887`): style 6 → treeSet[0]=173.
     for _ in 0..2 {
         if styles.forest[0] != 6 {
             break;
@@ -317,7 +317,7 @@ pub fn boot_reroll_backgrounds(
     world.set_surface_bg_style(7, styles.ocean);
     world.set_surface_bg_style(8, styles.mushroom);
     world.set_surface_bg_style(9, styles.underworld);
-    // `RandomizeCaveBackgrounds()` (`Main.cs:6603`) — the cave arrays + the
+    // `RandomizeCaveBackgrounds()` (`Main.cs:6888`) — the cave arrays + the
     // ice/hell/jungle back styles, on the same stream, through the CANONICAL
     // `cave_bg` driver (keep-one). The previous-style carry passes the world's
     // current array — the C# keeps un-rolled entries at their previous value.
@@ -409,7 +409,7 @@ mod tests {
         // pass_rng("RandomizeCaveBackgrounds") stream, seed 42, width 8400
         // (else arm). Same draw order (bands → base styles → rejections →
         // ice/hell/jungle), so the reference values carry; the outcome is now
-        // the [i32; 4] shape ([3] keeps its new int[4] zero, Main.cs:66696).
+        // the [i32; 4] shape ([3] keeps its new int[4] zero, Main.cs:678).
         let c = super::super::cave_bg::randomize_cave_backgrounds(
             &mut stream(42),
             8400,
@@ -499,7 +499,7 @@ mod tests {
 
     #[test]
     fn w4_g71_is_background_considered_the_same_equivalence_classes() {
-        // WorldGen.cs:8061-8095: 3≡31, 5≡51, 7≡71/72/73, else exact.
+        // WorldGen.cs:8008-8042: 3≡31, 5≡51, 7≡71/72/73, else exact.
         assert!(is_background_considered_the_same(3, 31));
         assert!(is_background_considered_the_same(31, 3));
         assert!(is_background_considered_the_same(3, 3));
@@ -520,7 +520,7 @@ mod tests {
         assert!(!is_background_considered_the_same(0, 1));
     }
 
-    // ---- W4-g71 wiring phase: the boot re-roll seam (Main.cs:6594-6603) ----
+    // ---- W4-g71 wiring phase: the boot re-roll seam (Main.cs:6879-6888) ----
 
     #[test]
     fn w4_g71_boot_reroll_seed42_matches_the_unified_random_reference() {
@@ -585,7 +585,7 @@ mod tests {
 
     #[test]
     fn w4_g71_boot_reroll_173_retry_rerolls_style_six() {
-        // `Main.cs:6595-6602`: a forest style 6 (treeSet[0]=173, WorldGen.cs:7691)
+        // `Main.cs:6880-6887`: a forest style 6 (treeSet[0]=173, WorldGen.cs:7636-7642)
         // re-rolls the whole set, up to two extra times. Seed 11's FIRST roll
         // lands forest[0]=6 (Python reference); the retry moves it to 3.
         let mut probe = crate::unified_random::UnifiedRandom::new(11);

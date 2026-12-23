@@ -109,11 +109,11 @@ pub(crate) fn fishing_get_bait(
 }
 
 /// The `cursorItemIconPush` offset the `ItemCheck` head's arms write:
-/// the fishing pole's bait icon pushes 6 (`Player.cs:42622`), the
-/// Clentaminator's solution icon pushes 10 (`:42633`/`:42645`). The draw
+/// the fishing pole's bait icon pushes 6 (`Player.cs:43027`), the
+/// Clentaminator's solution icon pushes 10 (`:43038/:43050`). The draw
 /// adds it to the base 10 (`Main.cs:45089`, `10 + cursorItemIconPush`).
 pub(crate) const BAIT_ICON_PUSH: i32 = 6;
-/// See [`BAIT_ICON_PUSH`] — the solution arm's push (`Player.cs:42633`).
+/// See [`BAIT_ICON_PUSH`] — the solution arm's push (`Player.cs:43038`).
 pub(crate) const SOLUTION_ICON_PUSH: i32 = 10;
 
 /// `Player.ItemCheck`'s head icon arms (`Player.cs:43020-43055`), the
@@ -123,11 +123,11 @@ pub(crate) const SOLUTION_ICON_PUSH: i32 = 10;
 /// idle cursor. Returns `(iconID, push)` for the arm that fires, `None`
 /// when neither does.
 ///
-/// Arm 1 (`:42615-42624`): a held fishing pole (`item.stack > 0 &&
+/// Arm 1 (`:43020-43029`): a held fishing pole (`item.stack > 0 &&
 /// item.fishingPole > 0`) draws the first bait `Fishing_GetBait` finds
 /// (`baitType > 0`), push 6.
 ///
-/// Arm 2 (`:42625-42650`): the Clentaminator 779 / Terraformer 5134 draw
+/// Arm 2 (`:43030-43055`): the Clentaminator 779 / Terraformer 5134 draw
 /// the first solution matching `item.useAmmo` (780) — the ammo slots
 /// 54-57 first (`:42627-42636`), then `inventory[0..54]`
 /// (`:42639-42648`, the C# `j < 54` — the 50 grid slots PLUS the 4 coin
@@ -155,7 +155,7 @@ pub(crate) fn item_check_head_icon(
         return None;
     }
     let def = crate::registry::get(held.kind)?;
-    // `:42615-42624` — the fishing pole's bait icon.
+    // `:43020-43029` — the fishing pole's bait icon.
     if def.fishing_pole > 0 {
         let (_, bait_type) = fishing_get_bait(grid, ammo);
         if bait_type > 0 {
@@ -165,7 +165,7 @@ pub(crate) fn item_check_head_icon(
         // disabled — a pole is neither, so the arm ends here.
         return None;
     }
-    // `:42625-42650` — the Clentaminator/Terraformer's solution icon.
+    // `:43030-43055` — the Clentaminator/Terraformer's solution icon.
     if held.kind == 779 || held.kind == 5134 {
         // `:42627-42636` — the ammo row (inventory[54..58]).
         for slot in ammo {
@@ -187,7 +187,7 @@ pub(crate) fn item_check_head_icon(
 
 // ---- Batch 3 (§5 arms 1-10): the styled drop tables + the hover arms ------
 
-/// `WorldGen.GetItemDrop_Beds` (`WorldGen.cs:39905-40087`), verbatim: the
+/// `WorldGen.GetItemDrop_Beds` (`WorldGen.cs:40340`), verbatim: the
 /// bed style's item. Default 224; styles 1-3 → `style + 643`, 4 → 920,
 /// 5-8 → `1465 + style`, 9-12 → `1710 + style`, 13-18 → `2066 + style - 13`,
 /// then the per-style tail (19..64). Out-of-range keeps the 224 default
@@ -250,7 +250,7 @@ pub(crate) fn item_drop_beds(style: i32) -> u16 {
     }
 }
 
-/// `WorldGen.GetItemDrop_Candles` (`WorldGen.cs:39724-39903`), verbatim:
+/// `WorldGen.GetItemDrop_Candles` (`WorldGen.cs:40159`), verbatim:
 /// default 105; 1/2/3 → 1405/1406/1407, 4-13 → `2045 + style - 4`,
 /// 14-16 → `2153 + style - 14`, then the per-style tail (17..63).
 pub(crate) fn item_drop_candles(style: i32) -> u16 {
@@ -311,7 +311,7 @@ pub(crate) fn item_drop_candles(style: i32) -> u16 {
     }
 }
 
-/// `WorldGen.GetItemDrop_Chests` (`WorldGen.cs:41554-41839`): the item the
+/// `WorldGen.GetItemDrop_Chests` (`WorldGen.cs:41989`): the item the
 /// chest hover icon maps to. The table lives in
 /// `tr_core::edit::item_drop_chests` (the ONE port, also used by
 /// `chest::get_item_drop_chests` and the `CheckChest` break drop); this
@@ -348,7 +348,7 @@ pub(crate) fn chest_icon(style: i32, containers2: bool) -> u16 {
     }
 }
 
-/// `Player.IsHoveringOverABottomSideOfABed` (`Player.cs:33327-33337`),
+/// `Player.IsHoveringOverABottomSideOfABed` (`Player.cs:33645`),
 /// verbatim: `frameX / 72 == 1` flips the `frameX % 72 < 36` test — the
 /// bed's right half mirrors which side is the "bottom" (the foot).
 pub(crate) fn bed_bottom_side(frame_x: i16) -> bool {
@@ -360,7 +360,7 @@ pub(crate) fn bed_bottom_side(frame_x: i16) -> bool {
     flag2
 }
 
-/// `Player.IsWithinSnappngRangeToTile` (`Player.cs:17365-17372`),
+/// `Player.IsWithinSnappngRangeToTile` (`Player.cs:17466`),
 /// verbatim: the tile centre `(x*16+8, y*16+8)` within
 /// `distanceInPixels` of `(Center.X, Bottom.Y - 16)`. The port's
 /// `Player::center`/`bottom` are the same `Entity` maths.
@@ -547,7 +547,7 @@ pub(crate) fn container_hover(
 
 // ---- Batch 4 (§5 arms 11-20): dresser / doors / clocks / constants --------
 
-/// `WorldGen.GetItemDrop_Clocks` (`WorldGen.cs:40089-40167`), verbatim:
+/// `WorldGen.GetItemDrop_Clocks` (`WorldGen.cs:40524`), verbatim:
 /// default 359; styles 1-5 → `2237 + style - 1`, 6 → 2560, 7 → 2575,
 /// 8-23 → `2591 + style - 8`, then the per-style tail (24..65).
 pub(crate) fn item_drop_clocks(style: i32) -> u16 {
@@ -602,7 +602,7 @@ pub(crate) fn item_drop_clocks(style: i32) -> u16 {
     }
 }
 
-/// `WorldGen.GetDoorItem` (`WorldGen.cs:69200-69407`), verbatim: the door
+/// `WorldGen.GetDoorItem` (`WorldGen.cs:69956`), verbatim: the door
 /// style's item. Default 0 (the C# `result` init — an unknown style drops
 /// nothing); 0 → 25, 1/2/3 → 650/651/652, 4-8 → `812 + style`, 9 → 837,
 /// 10 → 912, 12-15 → 1137..1140, 16/17/18 → 1411/1412/1413, 19 → 1458,
@@ -676,7 +676,7 @@ pub(crate) fn door_item(style: i32) -> u16 {
     }
 }
 
-/// `WorldGen.GetItemDrop_Dressers` (`WorldGen.cs:49855-50037`) = the
+/// `WorldGen.GetItemDrop_Dressers` (`WorldGen.cs:50376`) = the
 /// `Chest.dresserTypeToIcon` table (`Chest.cs:252-256` fills it from this
 /// fn): default 334; styles 1-3 → `646 + style`, 4 → 918, 5-15 →
 /// `2386 + style - 5`, then the per-style tail (16..64). Delegates to the
@@ -906,7 +906,7 @@ mod tests {
         assert_eq!(fishing_get_bait(&g2, &a2), (0, 0));
     }
 
-    /// W4-g86 batch 2 — the pole arm (`Player.cs:42615-42624`): a held
+    /// W4-g86 batch 2 — the pole arm (`Player.cs:43020-43029`): a held
     /// Golden Fishing Rod 2294 (fishingPole 50) draws the bait with push
     /// 6; no bait → no icon; an already-enabled icon blocks the arm
     /// (`!cursorItemIconEnabled`, the hover pass wins). WRITTEN NOT RUN.
@@ -930,7 +930,7 @@ mod tests {
         assert_eq!(item_check_head_icon(slot(2294, 0), &grid, &coins, &ammo, false), None);
     }
 
-    /// W4-g86 batch 2 — the solution arm (`Player.cs:42625-42650`): the
+    /// W4-g86 batch 2 — the solution arm (`Player.cs:43030-43055`): the
     /// Clentaminator 779 (useAmmo 780) draws the first ammo-780 solution
     /// with push 10 — the ammo row first, then the grid, then the COIN
     /// rows (`j < 54`); a non-matching ammo (Wooden Arrow 40, `ammo` 40 ≠
@@ -981,7 +981,7 @@ mod tests {
     // WRITTEN NOT RUN (code-only lane). Zero RNG — every arm is integer/
     // string maths.
 
-    /// `GetItemDrop_Beds` (`WorldGen.cs:39905-40087`): the range arms +
+    /// `GetItemDrop_Beds` (`WorldGen.cs:40340`): the range arms +
     /// the per-style tail + the out-of-range 224 default.
     #[test]
     fn w4_g86_the_bed_drop_table_matches_the_csharp() {
@@ -1003,7 +1003,7 @@ mod tests {
         assert_eq!(item_drop_beds(-1), 224);
     }
 
-    /// `GetItemDrop_Candles` (`WorldGen.cs:39724-39903`): the range arms +
+    /// `GetItemDrop_Candles` (`WorldGen.cs:40159`): the range arms +
     /// the tail + the 105 default.
     #[test]
     fn w4_g86_the_candle_drop_table_matches_the_csharp() {
@@ -1020,7 +1020,7 @@ mod tests {
         assert_eq!(item_drop_candles(64), 105, "out of range keeps the default");
     }
 
-    /// `GetItemDrop_Chests` (`WorldGen.cs:41554-41839`) + `GetChestIcon`
+    /// `GetItemDrop_Chests` (`WorldGen.cs:41989`) + `GetChestIcon`
     /// (`:58578-58593`) + the `Chest.Initialize` overrides
     /// (`Chest.cs:236-251`): the base/second families, the bounds (52/38)
     /// and the override rows.
@@ -1048,7 +1048,7 @@ mod tests {
         assert_eq!(chest_icon(38, true), 0, "the 38 bound (:57994)");
     }
 
-    /// `IsHoveringOverABottomSideOfABed` (`Player.cs:33327-33337`): the
+    /// `IsHoveringOverABottomSideOfABed` (`Player.cs:33645`): the
     /// `frameX/72 == 1` flip. Left half (0..71): <36 is the bottom; right
     /// half (72..143): the test INVERTS (>=36 within the half is bottom).
     #[test]
@@ -1190,7 +1190,7 @@ mod tests {
     // ---- Batch 4 (§5 arms 11-20) ------------------------------------------
     // WRITTEN NOT RUN (code-only lane). Zero RNG.
 
-    /// `GetItemDrop_Clocks` (`WorldGen.cs:40089-40167`): the range arms +
+    /// `GetItemDrop_Clocks` (`WorldGen.cs:40524`): the range arms +
     /// the tail + the 359 default.
     #[test]
     fn w4_g86_the_clock_drop_table_matches_the_csharp() {
@@ -1207,7 +1207,7 @@ mod tests {
         assert_eq!(item_drop_clocks(66), 359, "out of range keeps the default");
     }
 
-    /// `GetDoorItem` (`WorldGen.cs:69200-69407`): the range arms + the
+    /// `GetDoorItem` (`WorldGen.cs:69956`): the range arms + the
     /// tail + the 0 default; style 11 has NO arm (the hover override).
     #[test]
     fn w4_g86_the_door_item_table_matches_the_csharp() {
@@ -1229,7 +1229,7 @@ mod tests {
         assert_eq!(door_item(69), 0, "out of range keeps the default");
     }
 
-    /// `GetItemDrop_Dressers` (`WorldGen.cs:49855-50037`): the range arms
+    /// `GetItemDrop_Dressers` (`WorldGen.cs:50376`): the range arms
     /// + the tail + the 334 default.
     #[test]
     fn w4_g86_the_dresser_drop_table_matches_the_csharp() {

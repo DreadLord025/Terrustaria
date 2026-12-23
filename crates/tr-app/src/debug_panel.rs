@@ -1112,6 +1112,7 @@ fn spawn_boss(app: &mut App, kind: NpcKind) {
                         p.held_item_kind as i32,
                         p.scope,
                         &[],
+                        0,
                         app.rngs.global(),
                     )
                 }

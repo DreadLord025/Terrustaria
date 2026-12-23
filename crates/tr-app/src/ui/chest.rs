@@ -751,8 +751,18 @@ mod tests {
         app.player.as_mut().unwrap().chest = 0;
         assert!(!scroll(&mut app, 1, inside)); // LastHighestChestRow == 0
         assert_eq!(app.chest_scroll_row, 0);
-        // The rect gate would reject an outside pointer even with rows.
+        // An 80-slot chest (`Chest.maxItems`) lifts the row gate to 4
+        // (`ChestUI.cs:364`), so the rect gate is actually exercised: an
+        // inside pointer consumes the notch and moves the row, while an
+        // outside pointer (`Main.cs:17721`) falls through at the rect gate.
+        app.world_chests = vec![crate::chest::WorldChest {
+            max_items: 80,
+            ..Default::default()
+        }];
+        assert!(scroll(&mut app, 1, inside));
+        assert_eq!(app.chest_scroll_row, 1);
         assert!(!scroll(&mut app, 1, Vec2::new(600.0, 300.0)));
+        assert_eq!(app.chest_scroll_row, 1);
     }
 
     #[test]
@@ -893,6 +903,16 @@ mod tests {
         // the cells past 40 — row 1's bottom-right cell would be slot 49.
         assert_eq!(slot_at(Vec2::new(75.0, 260.0), 1), Some(10));
         assert_eq!(slot_at(Vec2::new(460.0, 390.0), 1), None);
+    }
+
+    #[test]
+    fn slot_at_clamps_stale_scroll_row_to_the_chest_bound() {
+        // `ChestUI.cs:364-366`: `Utils.Clamp(StartingRowForDrawing, 0, num3)`
+        // runs before `ItemSlot.Handle` — a stale row clamps to the last valid
+        // row. 40-slot: 4 → 0; 80-slot: 4 stays 4 (row 4's cell (0,0) = 40).
+        assert_eq!(slot_at_with_max_items(Vec2::new(75.0, 260.0), 4, 40), Some(0));
+        assert_eq!(slot_at_with_max_items(Vec2::new(75.0, 260.0), 4, 80), Some(40));
+        assert_eq!(slot_at_with_max_items(Vec2::new(75.0, 260.0), -3, 80), Some(0));
     }
 
     #[test]

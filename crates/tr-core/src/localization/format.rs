@@ -232,7 +232,28 @@ fn parse_substitution(chars: &[char], start: usize) -> Option<(&'static str, Str
 /// An out-of-range index keeps the original token instead of throwing
 /// `FormatException`, so a malformed language file cannot crash the renderer.
 pub fn format_net(format: &str, args: &[String]) -> String {
-    format_net_scan(format, args, false).0
+    // `string.Format(Value, args)` with `System.String` arguments
+    // (`LocalizedText.cs:166-169`, `VariableText.cs:109`): a `System.String`
+    // is not `IFormattable`, so a `:spec` on it is ignored.
+    let args: Vec<FormatArg<'_>> = args.iter().map(|a| FormatArg::Text(a.as_str())).collect();
+    format_net_args(format, &args).0
+}
+
+/// [`format_net`] with typed boxed arguments — the C# callers that pass an
+/// `int`/`double` boxed object (`Language.GetTextValue(key, value)`): the
+/// numeric standard/custom specifiers apply to them (`Int`/`Float` are
+/// `IFormattable`; `Text`/`Bool` are not).
+pub fn format_net_values(format: &str, args: &[Substitution]) -> String {
+    let args: Vec<FormatArg<'_>> = args
+        .iter()
+        .map(|value| match value {
+            Substitution::Bool(b) => FormatArg::Text(if *b { "True" } else { "False" }),
+            Substitution::Int(i) => FormatArg::Int(*i),
+            Substitution::Float(f) => FormatArg::Float(*f),
+            Substitution::Text(t) => FormatArg::Text(t.as_str()),
+        })
+        .collect();
+    format_net_args(format, &args).0
 }
 
 /// Strict twin for `NetworkText.ToString()`'s `Mode.Formattable` arm
@@ -244,11 +265,82 @@ pub fn format_net(format: &str, args: &[String]) -> String {
 /// `:spec` part and calls `ToString()` (alignment still pads). Returns `None`
 /// when `format_net` would have kept a malformed token.
 pub fn format_net_strict(format: &str, args: &[String]) -> Option<String> {
-    let (out, malformed) = format_net_scan(format, args, true);
+    let args: Vec<FormatArg<'_>> = args.iter().map(|a| FormatArg::Text(a.as_str())).collect();
+    let (out, malformed) = format_net_args(format, &args);
     if malformed { None } else { Some(out) }
 }
 
-fn format_net_scan(format: &str, args: &[String], opaque_args: bool) -> (String, bool) {
+use super::GameCulture as FmtCulture;
+
+thread_local! {
+    /// `Thread.CurrentThread.CurrentCulture`: `LanguageManager.SetLanguage`
+    /// sets it from the selected `GameCulture` (`LanguageManager.cs:97-98`).
+    static ACTIVE_CULTURE: std::cell::Cell<FmtCulture> =
+        const { std::cell::Cell::new(FmtCulture::DEFAULT) };
+}
+
+/// Mirrors `Thread.CurrentThread.CurrentCulture = culture.CultureInfo`
+/// (`LanguageManager.cs:97-98`); called by `LanguageManager::load_language`.
+pub(super) fn set_active_culture(culture: FmtCulture) {
+    ACTIVE_CULTURE.with(|c| c.set(culture));
+}
+
+/// The culture `string.Format`/`AppendFormat` format with on this thread.
+fn active_culture() -> FmtCulture {
+    ACTIVE_CULTURE.with(|c| c.get())
+}
+
+/// `NumberFormatInfo.NumberGroupSeparator` of the shipped cultures.
+fn group_separator(culture: FmtCulture) -> char {
+    match culture {
+        FmtCulture::German
+        | FmtCulture::Italian
+        | FmtCulture::Spanish
+        | FmtCulture::Portuguese => '.',
+        FmtCulture::French => '\u{202F}',
+        FmtCulture::Russian | FmtCulture::Polish => '\u{00A0}',
+        _ => ',',
+    }
+}
+
+/// `NumberFormatInfo.NumberDecimalSeparator`.
+fn decimal_separator(culture: FmtCulture) -> char {
+    crate::generation_progress::decimal_separator(culture)
+}
+
+/// One boxed `string.Format` argument (`VariableText.cs:92` stores `object`s).
+/// `Text`/`Bool` are not `IFormattable` (a `:spec` is ignored); `Int`/`Float`
+/// format with the specifier.
+enum FormatArg<'a> {
+    Text(&'a str),
+    Int(i64),
+    Float(f64),
+}
+
+impl FormatArg<'_> {
+    fn render(&self) -> String {
+        match *self {
+            FormatArg::Text(t) => t.to_string(),
+            FormatArg::Int(i) => i.to_string(),
+            FormatArg::Float(f) => format_net_double(f),
+        }
+    }
+
+    fn render_spec(&self, spec: &str) -> String {
+        if spec.is_empty() {
+            return self.render();
+        }
+        match *self {
+            // `string.Format("{0:N0}", "1234")` returns "1234": a
+            // `System.String` does not implement `IFormattable`.
+            FormatArg::Text(_) => self.render(),
+            FormatArg::Int(i) => apply_int_format(i, spec, active_culture()),
+            FormatArg::Float(f) => apply_float_format(f, spec, active_culture()),
+        }
+    }
+}
+
+fn format_net_args(format: &str, args: &[FormatArg<'_>]) -> (String, bool) {
     let chars: Vec<char> = format.chars().collect();
     let mut out = String::with_capacity(format.len());
     let mut malformed = false;
@@ -334,13 +426,7 @@ fn format_net_scan(format: &str, args: &[String], opaque_args: bool) -> (String,
                 let spec: String = chars[spec_start..j].iter().collect();
                 match digits.parse::<usize>().ok().and_then(|n| args.get(n)) {
                     Some(a) => {
-                        // A non-IFormattable argument (the NetworkText
-                        // substitution list) ignores the format specifier.
-                        let rendered = if opaque_args {
-                            a.clone()
-                        } else {
-                            apply_format_spec(a, &spec)
-                        };
+                        let rendered = a.render_spec(&spec);
                         let width = alignment.map(isize::unsigned_abs).unwrap_or(0);
                         // `string.Format` pads by `string.Length`, i.e. UTF-16
                         // code units (`LocalizedText.cs:166-169`): a non-BMP
@@ -382,22 +468,31 @@ fn format_net_scan(format: &str, args: &[String], opaque_args: bool) -> (String,
 
 /// .NET Core `double.ToString()`: the shortest round-trippable decimal
 /// (`Number.Formatting.cs` `FormatDouble` -> `Dragon4Double` with precision
-/// -1), printed by the general rule. `NaN`/`Infinity` use the en-US symbols.
-/// No culture parameter exists here, so the separator is `.` (documented
-/// deviation from `string.Format`'s thread culture).
+/// -1), printed by the general rule under the active thread culture
+/// (`.NET Core 3.0+` uses ICU symbols: `∞`/`-∞`, localized `NaN`).
 pub(super) fn format_net_double(value: f64) -> String {
-    format_net_general_shortest(value)
+    format_net_general_shortest(value, active_culture())
 }
 
-/// The en-US `PositiveInfinitySymbol`/`NaN` text .NET prints for special
-/// doubles; `None` for finite values.
-fn format_net_special(value: f64) -> Option<&'static str> {
+/// [`format_net_double`] under the invariant culture: the JSON loader's
+/// `Convert.ChangeType(..., CultureInfo.InvariantCulture)` (`json.rs:31`).
+pub(super) fn format_net_double_invariant(value: f64) -> String {
+    format_net_general_shortest(value, FmtCulture::DEFAULT)
+}
+
+/// The `NumberFormatInfo` special-double symbols (`NaN`, `∞`, `-∞`) of
+/// `culture`; `None` for finite values.
+fn format_net_special(value: f64, culture: FmtCulture) -> Option<String> {
     if value.is_nan() {
-        Some("NaN")
+        Some(match culture {
+            FmtCulture::Russian => "не\u{00A0}число".to_string(),
+            FmtCulture::ChineseTraditional => "非數值".to_string(),
+            _ => "NaN".to_string(),
+        })
     } else if value == f64::INFINITY {
-        Some("Infinity")
+        Some("\u{221E}".to_string())
     } else if value == f64::NEG_INFINITY {
-        Some("-Infinity")
+        Some("-\u{221E}".to_string())
     } else {
         None
     }
@@ -408,9 +503,9 @@ fn format_net_special(value: f64) -> Option<&'static str> {
 /// scientific switch uses `nMaxDigits = Math.Max(number.DigitsCount, 17)`
 /// (`DoublePrecision`), so `1e15` stays fixed while a 17-digit value with
 /// scale 18 switches to `E`.
-fn format_net_general_shortest(value: f64) -> String {
-    if let Some(special) = format_net_special(value) {
-        return special.to_string();
+fn format_net_general_shortest(value: f64, culture: FmtCulture) -> String {
+    if let Some(special) = format_net_special(value, culture) {
+        return special;
     }
     let negative = value.is_sign_negative();
     if value == 0.0 {
@@ -419,7 +514,7 @@ fn format_net_general_shortest(value: f64) -> String {
     }
     let (digits, exponent) = shortest_decimal_parts(value.abs());
     let max_digits = digits.len().max(17);
-    format_net_general_parts(negative, &digits, exponent, max_digits)
+    format_net_general_parts(negative, &digits, exponent, max_digits, culture)
 }
 
 /// Split Rust's shortest scientific form (`{:e}`, one leading digit, no
@@ -440,9 +535,9 @@ fn shortest_decimal_parts(abs: f64) -> (String, i32) {
 /// dropped, then the general fixed/scientific rule with
 /// `max_digits = precision`. Precision is capped at 99 like .NET Core 3.x
 /// (Terraria only uses small values and `G0`).
-fn format_net_general(value: f64, precision: usize) -> String {
-    if let Some(special) = format_net_special(value) {
-        return special.to_string();
+fn format_net_general(value: f64, precision: usize, culture: FmtCulture) -> String {
+    if let Some(special) = format_net_special(value, culture) {
+        return special;
     }
     let negative = value.is_sign_negative();
     if value == 0.0 {
@@ -457,7 +552,7 @@ fn format_net_general(value: f64, precision: usize) -> String {
     let digits = digits.trim_end_matches('0');
     let digits = if digits.is_empty() { "0" } else { digits };
     let exponent: i32 = exponent.parse().unwrap_or(0);
-    format_net_general_parts(negative, digits, exponent, precision)
+    format_net_general_parts(negative, digits, exponent, precision, culture)
 }
 
 /// `Number.Formatting.cs` `FormatGeneral` (`:3704-3750`): print `digits`
@@ -468,6 +563,7 @@ fn format_net_general_parts(
     digits: &str,
     exponent: i32,
     max_digits: usize,
+    culture: FmtCulture,
 ) -> String {
     let scale = exponent + 1;
     let scientific = scale > max_digits as i32 || scale < -3;
@@ -478,7 +574,7 @@ fn format_net_general_parts(
     if scientific {
         out.push_str(&digits[..1]);
         if digits.len() > 1 {
-            out.push('.');
+            out.push(decimal_separator(culture));
             out.push_str(&digits[1..]);
         }
         out.push('E');
@@ -489,7 +585,8 @@ fn format_net_general_parts(
         }
         out.push_str(&magnitude.to_string());
     } else if scale <= 0 {
-        out.push_str("0.");
+        out.push('0');
+        out.push(decimal_separator(culture));
         for _ in 0..(-scale) {
             out.push('0');
         }
@@ -503,7 +600,7 @@ fn format_net_general_parts(
             }
         } else {
             out.push_str(&digits[..int_len]);
-            out.push('.');
+            out.push(decimal_separator(culture));
             out.push_str(&digits[int_len..]);
         }
     }
@@ -518,12 +615,12 @@ fn split_sign(arg: &str) -> (bool, &str) {
     }
 }
 
-/// Invariant `NumberGroupSeparator`: `,` before every third integer digit.
-fn group_digits(digits: &str) -> String {
+/// `NumberGroupSeparator` of `culture` before every third integer digit.
+fn group_digits(digits: &str, separator: char) -> String {
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (i, c) in digits.chars().enumerate() {
         if i > 0 && (digits.len() - i) % 3 == 0 {
-            out.push(',');
+            out.push(separator);
         }
         out.push(c);
     }
@@ -535,9 +632,14 @@ fn group_digits(digits: &str) -> String {
 /// to even (`Number.Formatting.cs` `Dragon4Double` / `RoundNumber`), so
 /// `2.675` prints "2.67" and `0.125` prints "0.12"; Rust's `{:.*}` uses the
 /// same exact conversion and ties-to-even rule.
-fn format_fixed_magnitude(value: f64, precision: usize, group: bool) -> String {
-    if let Some(special) = format_net_special(value) {
-        return special.to_string();
+fn format_fixed_magnitude(
+    value: f64,
+    precision: usize,
+    group: bool,
+    culture: FmtCulture,
+) -> String {
+    if let Some(special) = format_net_special(value, culture) {
+        return special;
     }
     let rendered = format!("{:.*}", precision, value);
     let (int_digits, frac_digits) = match rendered.split_once('.') {
@@ -546,19 +648,24 @@ fn format_fixed_magnitude(value: f64, precision: usize, group: bool) -> String {
     };
     let mut out = String::new();
     if group {
-        out.push_str(&group_digits(int_digits));
+        out.push_str(&group_digits(int_digits, group_separator(culture)));
     } else {
         out.push_str(int_digits);
     }
     if precision > 0 {
-        out.push('.');
+        out.push(decimal_separator(culture));
         out.push_str(frac_digits);
     }
     out
 }
 
-/// `value.ToString("N<precision>")` / `"F<precision>"` on a rendered argument.
-fn format_net_number(arg: &str, precision: usize, group: bool) -> Option<String> {
+/// `value.ToString("N<precision>")` / `"F<precision>"` on a rounded argument.
+fn format_net_number(
+    arg: &str,
+    precision: usize,
+    group: bool,
+    culture: FmtCulture,
+) -> Option<String> {
     let (negative, body) = split_sign(arg);
     if let Ok(int) = body.parse::<u64>() {
         let digits = int.to_string();
@@ -567,12 +674,12 @@ fn format_net_number(arg: &str, precision: usize, group: bool) -> Option<String>
             out.push('-');
         }
         if group {
-            out.push_str(&group_digits(&digits));
+            out.push_str(&group_digits(&digits, group_separator(culture)));
         } else {
             out.push_str(&digits);
         }
         if precision > 0 {
-            out.push('.');
+            out.push(decimal_separator(culture));
             for _ in 0..precision {
                 out.push('0');
             }
@@ -580,19 +687,37 @@ fn format_net_number(arg: &str, precision: usize, group: bool) -> Option<String>
         return Some(out);
     }
     let value: f64 = body.parse().ok()?;
-    if let Some(special) = format_net_special(value) {
+    if let Some(special) = format_net_special(value, culture) {
         return Some(if negative && !value.is_nan() {
             format!("-{special}")
         } else {
-            special.to_string()
+            special
         });
     }
     let mut out = String::new();
     if negative {
         out.push('-');
     }
-    out.push_str(&format_fixed_magnitude(value, precision, group));
+    out.push_str(&format_fixed_magnitude(value, precision, group, culture));
     Some(out)
+}
+
+/// [`format_net_number`] for a boxed `double` argument.
+fn format_net_number_f64(value: f64, precision: usize, group: bool, culture: FmtCulture) -> String {
+    if let Some(special) = format_net_special(value, culture) {
+        return if value.is_sign_negative() && !value.is_nan() {
+            format!("-{special}")
+        } else {
+            special
+        };
+    }
+    let negative = value.is_sign_negative();
+    let magnitude = format_fixed_magnitude(value.abs(), precision, group, culture);
+    if negative {
+        format!("-{magnitude}")
+    } else {
+        magnitude
+    }
 }
 
 /// `value.ToString("D<precision>")`: minimum digit count, sign outside the pad.
@@ -610,12 +735,16 @@ fn format_decimal_int(value: i64, precision: usize) -> String {
     out
 }
 
-/// `value.ToString("X<precision>")`: two's-complement hex of the 64-bit value.
+/// `value.ToString("X<precision>")`: two's-complement hex. The C# localized
+/// arguments are boxed `System.Int32` (`Lang.cs:123-124` counters,
+/// `Main.cs:21558` prefix stats), whose `"X"` is 32-bit (`(-1).ToString("X")`
+/// is `"FFFFFFFF"`); values outside the Int32 range keep 64-bit width.
 fn format_hex(value: i64, precision: usize, upper: bool) -> String {
-    let digits = if upper {
-        format!("{:X}", value as u64)
-    } else {
-        format!("{:x}", value as u64)
+    let digits = match i32::try_from(value) {
+        Ok(v) if upper => format!("{:X}", v as u32),
+        Ok(v) => format!("{:x}", v as u32),
+        Err(_) if upper => format!("{:X}", value as u64),
+        Err(_) => format!("{:x}", value as u64),
     };
     let width = precision.max(digits.len());
     let mut out = String::with_capacity(width);
@@ -628,9 +757,14 @@ fn format_hex(value: i64, precision: usize, upper: bool) -> String {
 
 /// `value.ToString("E<precision>")`: `precision` fraction digits and the
 /// .NET exponent form (sign plus at least three digits).
-fn format_exponential(value: f64, precision: usize, upper: bool) -> String {
-    if let Some(special) = format_net_special(value) {
-        return special.to_string();
+fn format_exponential(
+    value: f64,
+    precision: usize,
+    upper: bool,
+    culture: FmtCulture,
+) -> String {
+    if let Some(special) = format_net_special(value, culture) {
+        return special;
     }
     let sci = format!("{:.*e}", precision, value.abs());
     let (mantissa, exponent) = sci.split_once('e').unwrap_or((sci.as_str(), "0"));
@@ -639,7 +773,9 @@ fn format_exponential(value: f64, precision: usize, upper: bool) -> String {
     if value.is_sign_negative() {
         out.push('-');
     }
-    out.push_str(mantissa);
+    for c in mantissa.chars() {
+        out.push(if c == '.' { decimal_separator(culture) } else { c });
+    }
     out.push(if upper { 'E' } else { 'e' });
     out.push(if exponent < 0 { '-' } else { '+' });
     let magnitude = exponent.unsigned_abs();
@@ -653,43 +789,59 @@ fn format_exponential(value: f64, precision: usize, upper: bool) -> String {
     out
 }
 
+/// Wrap a percent magnitude in the culture's `PercentPositivePattern`
+/// (`culture.rs::percent_positive_pattern`: 0 = `"n %"`, 1 = `"n%"`).
+fn percent_with(negative: bool, magnitude: &str, culture: FmtCulture) -> String {
+    let sign = if negative { "-" } else { "" };
+    if culture.percent_positive_pattern() == 0 {
+        format!("{sign}{magnitude} %")
+    } else {
+        format!("{sign}{magnitude}%")
+    }
+}
+
 /// `value.ToString("P<precision>")`: percent scale, grouped `N` body, `%`
-/// appended (en-US `PercentPositivePattern` 1).
-fn format_net_percent(arg: &str, precision: usize) -> Option<String> {
+/// placed by the culture's `PercentPositivePattern`.
+fn format_net_percent(arg: &str, precision: usize, culture: FmtCulture) -> Option<String> {
     let (negative, body) = split_sign(arg);
     if let Ok(int) = body.parse::<u64>() {
         // Integral arguments scale exactly (like .NET's Int64 `P`:
         // `long.MaxValue.ToString("P0")` has no double rounding).
         let digits = (u128::from(int) * 100).to_string();
-        let mut out = String::new();
-        if negative {
-            out.push('-');
-        }
-        out.push_str(&group_digits(&digits));
+        let mut magnitude = String::new();
+        magnitude.push_str(&group_digits(&digits, group_separator(culture)));
         if precision > 0 {
-            out.push('.');
+            magnitude.push(decimal_separator(culture));
             for _ in 0..precision {
-                out.push('0');
+                magnitude.push('0');
             }
         }
-        out.push('%');
-        return Some(out);
+        return Some(percent_with(negative, &magnitude, culture));
     }
     let value: f64 = body.parse().ok()?;
-    if let Some(special) = format_net_special(value) {
+    if let Some(special) = format_net_special(value, culture) {
         return Some(if negative && !value.is_nan() {
             format!("-{special}")
         } else {
-            special.to_string()
+            special
         });
     }
-    let mut out = String::new();
-    if negative {
-        out.push('-');
+    let magnitude = format_percent_magnitude(value, precision, culture);
+    Some(percent_with(negative, &magnitude, culture))
+}
+
+/// [`format_net_percent`] for a boxed `double` argument.
+fn format_net_percent_f64(value: f64, precision: usize, culture: FmtCulture) -> String {
+    if let Some(special) = format_net_special(value, culture) {
+        return if value.is_sign_negative() && !value.is_nan() {
+            format!("-{special}")
+        } else {
+            special
+        };
     }
-    out.push_str(&format_percent_magnitude(value, precision));
-    out.push('%');
-    Some(out)
+    let negative = value.is_sign_negative();
+    let magnitude = format_percent_magnitude(value.abs(), precision, culture);
+    percent_with(negative, &magnitude, culture)
 }
 
 /// `value.ToString("P<precision>")`'s floating-point body: `NumberToString`
@@ -698,7 +850,7 @@ fn format_net_percent(arg: &str, precision: usize) -> Option<String> {
 /// `precision` decimals. Formatting `value` to `precision + 2` decimals with
 /// Rust's exact converter and moving the point two digits right is that same
 /// single rounding step (no double rounding, no multiply error).
-fn format_percent_magnitude(value: f64, precision: usize) -> String {
+fn format_percent_magnitude(value: f64, precision: usize, culture: FmtCulture) -> String {
     let rendered = format!("{:.*}", precision + 2, value);
     let (int_digits, frac_digits) = match rendered.split_once('.') {
         Some((int_digits, frac_digits)) => (int_digits, frac_digits),
@@ -711,69 +863,116 @@ fn format_percent_magnitude(value: f64, precision: usize) -> String {
     let trimmed = shifted.trim_start_matches('0');
     let int_part = if trimmed.is_empty() { "0" } else { trimmed };
     let mut out = String::new();
-    out.push_str(&group_digits(int_part));
+    out.push_str(&group_digits(int_part, group_separator(culture)));
     if precision > 0 {
-        out.push('.');
+        out.push(decimal_separator(culture));
         out.push_str(&frac_digits[2..]);
     }
     out
 }
 
-/// One .NET standard numeric specifier (`[DdFfNnGgEePpXx][precision]`) applied
-/// to the rendered argument. `None` when the specifier does not fit the value
-/// (the caller then leaves the argument unchanged).
-fn apply_standard_spec(arg: &str, spec: &str) -> Option<String> {
-    let mut chars = spec.chars();
-    let code = chars.next()?;
-    let rest: String = chars.collect();
-    let precision = if rest.is_empty() {
-        None
+/// A single-section standard specifier shape (`[DdFfNnGgEePpXx][precision]`):
+/// one ASCII letter optionally followed by digits.
+fn standard_shape(spec: &str) -> Option<(char, &str)> {
+    let code = spec.chars().next()?;
+    let rest = &spec[code.len_utf8()..];
+    if code.is_ascii_alphabetic() && rest.bytes().all(|b| b.is_ascii_digit()) {
+        Some((code, rest))
     } else {
-        Some(rest.parse::<usize>().ok()?)
+        None
+    }
+}
+
+fn spec_precision(rest: &str) -> Option<Option<usize>> {
+    if rest.is_empty() {
+        Some(None)
+    } else {
+        rest.parse::<usize>().ok().map(Some)
+    }
+}
+
+/// `value.ToString("G<precision>")` on an integral argument: `G`/`G0` keeps
+/// the exact decimal digits (`long.MaxValue.ToString("G")` =
+/// `"9223372036854775807"`, never the f64 `9.223372036854776E+18`); `G<n>`
+/// keeps the exact digits when they fit `n` significant digits
+/// (`9007199254740993.ToString("G17")`) and otherwise rounds to `n` of them.
+fn format_net_general_int(value: i64, precision: Option<usize>) -> String {
+    let digits = value.unsigned_abs().to_string();
+    let p = match precision {
+        None | Some(0) => return value.to_string(),
+        Some(p) => p.clamp(1, 99),
     };
+    if digits.len() <= p {
+        return value.to_string();
+    }
+    format_net_general(value as f64, p, active_culture())
+}
+
+/// One .NET standard numeric specifier (`[DdFfNnGgEePpXx][precision]`) on a
+/// boxed `Int64`. `None` when the specifier does not fit the value.
+fn apply_int_standard_spec(
+    value: i64,
+    code: char,
+    precision: Option<usize>,
+    culture: FmtCulture,
+) -> Option<String> {
     match code {
-        'D' | 'd' => {
-            let value: i64 = arg.parse().ok()?;
-            Some(format_decimal_int(value, precision.unwrap_or(0)))
-        }
-        'X' => {
-            let value: i64 = arg.parse().ok()?;
-            Some(format_hex(value, precision.unwrap_or(0), true))
-        }
-        'x' => {
-            let value: i64 = arg.parse().ok()?;
-            Some(format_hex(value, precision.unwrap_or(0), false))
-        }
-        'N' | 'n' => format_net_number(arg, precision.unwrap_or(2), true),
-        'F' | 'f' => format_net_number(arg, precision.unwrap_or(2), false),
-        'E' | 'e' => {
-            let value: f64 = arg.parse().ok()?;
-            Some(format_exponential(
-                value,
-                precision.unwrap_or(6),
-                code.is_ascii_uppercase(),
-            ))
-        }
-        'G' | 'g' => {
-            // .NET Core 3.0+ (`Number.Formatting.cs`): a fractional argument's
-            // `G`/`G0` is the shortest round-trippable string, and `G<n>`
-            // keeps `n` significant digits even for an integral argument
-            // (`long.MaxValue.ToString("G15")` is `9.22337203685478E+18`).
-            // An Int64 argument's `G`/`G0` stays exact, though:
-            // `long.MaxValue.ToString("G")` is `9223372036854775807`, never
-            // the f64 9.223372036854776E+18.
-            if matches!(precision, Some(0) | None) {
-                if let Ok(value) = arg.parse::<i64>() {
-                    return Some(value.to_string());
-                }
-            }
-            let value: f64 = arg.parse().ok()?;
-            Some(match precision {
-                Some(0) | None => format_net_general_shortest(value),
-                Some(p) => format_net_general(value, p),
-            })
-        }
-        'P' | 'p' => format_net_percent(arg, precision.unwrap_or(2)),
+        'D' | 'd' => Some(format_decimal_int(value, precision.unwrap_or(0))),
+        'X' => Some(format_hex(value, precision.unwrap_or(0), true)),
+        'x' => Some(format_hex(value, precision.unwrap_or(0), false)),
+        'N' | 'n' => format_net_number(&value.to_string(), precision.unwrap_or(2), true, culture),
+        'F' | 'f' => format_net_number(&value.to_string(), precision.unwrap_or(2), false, culture),
+        'E' | 'e' => Some(format_exponential(
+            value as f64,
+            precision.unwrap_or(6),
+            code.is_ascii_uppercase(),
+            culture,
+        )),
+        'G' | 'g' => Some(format_net_general_int(value, precision)),
+        'P' | 'p' => format_net_percent(&value.to_string(), precision.unwrap_or(2), culture),
+        _ => None,
+    }
+}
+
+/// One .NET standard numeric specifier on a boxed `double`. `D`/`X` do not
+/// fit a double (C# throws `FormatException`); the port keeps the rendered
+/// argument. Fractional `G`/`G0` is the shortest round-trippable string and
+/// `G<n>` keeps `n` significant digits.
+fn apply_float_standard_spec(
+    value: f64,
+    code: char,
+    precision: Option<usize>,
+    culture: FmtCulture,
+) -> Option<String> {
+    match code {
+        'D' | 'd' | 'X' | 'x' => None,
+        'N' | 'n' => Some(format_net_number_f64(
+            value,
+            precision.unwrap_or(2),
+            true,
+            culture,
+        )),
+        'F' | 'f' => Some(format_net_number_f64(
+            value,
+            precision.unwrap_or(2),
+            false,
+            culture,
+        )),
+        'E' | 'e' => Some(format_exponential(
+            value,
+            precision.unwrap_or(6),
+            code.is_ascii_uppercase(),
+            culture,
+        )),
+        'G' | 'g' => Some(match precision {
+            Some(0) | None => format_net_general_shortest(value, culture),
+            Some(p) => format_net_general(value, p, culture),
+        }),
+        'P' | 'p' => Some(format_net_percent_f64(
+            value,
+            precision.unwrap_or(2),
+            culture,
+        )),
         _ => None,
     }
 }

@@ -14,7 +14,7 @@
 //!    (`misc_lights`, the `26 | 31 | 695 | 696` arm); this slice adds the
 //!    stage/draw-census witnesses there, NOT a second copy.
 //! 2. **The ambient draw dust** — `TileDrawing.DrawTiles_EmitParticles`
-//!    (`TileDrawing.cs:7335-7347`): the `(31 || 696) && _rand.Next(20) == 0`
+//!    (`TileDrawing.cs:7478-7490`): the `(31 || 696) && _rand.Next(20) == 0`
 //!    arm — heart stage spawns dust 5 with `velocity.Y = 0`,
 //!    `velocity.X *= 0.3`; orb stage spawns dust 14; both alpha 100.
 //!    [`orb_ambient_dust`] ports it verbatim.
@@ -29,11 +29,11 @@
 //!    [`orb_break_dust_type`] / [`orb_break_burst`] port the family slice.
 //!
 //! Plus the ore-shine sparkle colour rows the family owns in the same
-//! `DrawTiles_EmitParticles` tail (`:7413-7529`): the Heart 12 red and the
+//! `DrawTiles_EmitParticles` tail (`:7556-7673`): the Heart 12 red and the
 //! ManaCrystal 639 blue ([`orb_shine_sparkle`]). Census pin: the C# colour
-//! line `:7511` also lists 665 (LifeCrystalBoulder), but
+//! line `:7655` also lists 665 (LifeCrystalBoulder), but
 //! `Main.tileShine[665]` is never written (only `[12] = 300`
-//! `Main.cs:7518` and `[639] = 300` `Main.cs:9652`), so the `:7413` gate
+//! `Main.cs:7518` and `[639] = 300` `Main.cs:9652`), so the `:7556` gate
 //! `tileShine[type] > 0` never admits 665 — the colour row is dead code.
 //!
 //! **WIRING STATE (updated 2026-12-18, F557).**
@@ -94,7 +94,7 @@ use glam::Vec2;
 use tr_core::World;
 use tr_core::particles::{Color, DustPool, DustRng, SpawnCtx};
 
-/// The `DrawTiles_EmitParticles` entry gate (`TileDrawing.cs:965-968`):
+/// The `DrawTiles_EmitParticles` entry gate (`TileDrawing.cs:974-977`):
 /// `_isActiveAndNotPaused && (!Lighting.UpdateEveryFrame ||
 /// new FastRandom(Main.TileFrameSeed).WithModifier(tileX, tileY)
 /// .Next(4) == 0)`. `update_every_frame` is `Lighting.UpdateEveryFrame`
@@ -228,7 +228,7 @@ pub(crate) fn orb_break_stage(kind: u16, frame_x: i16) -> Option<bool> {
     }
 }
 
-/// `DrawTiles_EmitParticles`' orb arm (`TileDrawing.cs:7335-7347`),
+/// `DrawTiles_EmitParticles`' orb arm (`TileDrawing.cs:7478-7490`),
 /// verbatim. `rand` is `TileDrawing._rand` (the gate stream),
 /// `main_rand` is `Main.rand` (the `NewDust` internals). Returns whether
 /// the gate hit (a spawn was attempted — a pool refusal still returns
@@ -236,7 +236,7 @@ pub(crate) fn orb_break_stage(kind: u16, frame_x: i16) -> Option<bool> {
 ///
 /// The caller runs this at the arm's else-if chain position; for orb
 /// kinds the preceding 22/23/24/32/25/112 arms draw NOTHING (their type
-/// tests fail before the `&&` gate, `:7319-7334`).
+/// tests fail before the `&&` gate, `:7462-7477`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn orb_ambient_dust(
     rand: &mut impl DustRng,
@@ -252,7 +252,7 @@ pub(crate) fn orb_ambient_dust(
     let Some(heart) = orb_break_stage(kind, frame_x) else {
         return false;
     };
-    // `:7335` — the gate draws exactly once per orb cell per emit tick.
+    // `:7478` — the gate draws exactly once per orb cell per emit tick.
     if rand.next_max(20) != 0 {
         return false;
     }
