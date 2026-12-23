@@ -1429,7 +1429,7 @@ impl WorldMap {
         self.map_delay = 2;
     }
 
-    /// `Main.cs:61818-61821`: the per-frame `mapTime` countdown. The legacy
+    /// `Main.cs:63522-63525`: the per-frame `mapTime` countdown. The legacy
     /// engine's export (`LegacyLighting.cs:349-373`) reads the counter and
     /// re-arms it from `mapTimeMax`; the modern `ExportToMiniMap` path uses
     /// the 4-state `ProcessArea` cycle ([`Self::update`]) instead and never

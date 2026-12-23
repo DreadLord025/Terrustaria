@@ -4195,6 +4195,9 @@ impl App {
                                 .player
                                 .as_ref()
                                 .map_or(0, |p| p.misc_counter),
+                            player_colors: crate::ui::PlayerColors::from_player(
+                                self.player.as_ref(),
+                            ),
                         },
                     );
                     // W4-g13 — the Main.cs dust-site draw-call feeds (batch 3,

@@ -7176,7 +7176,15 @@ fn held_item_layers_inner(
     // `:3467-3471` (useStyle-5 generic) / `:3494-3498` (default): the
     // `heldItem.color != default(Color)` second pass with `Item.GetColor`
     // over the un-GetAlpha'd `drawinfo.itemColor`.
-    let second = crate::render::te_furniture::te_item_color(kind);
+    let second = crate::render::te_furniture::te_item_color(
+        kind,
+        crate::ui::PlayerColors::from_tints(
+            s.hair_color,
+            s.skin_color,
+            s.shirt_color,
+            s.pants_color,
+        ),
+    );
     if second != [0, 0, 0, 0] {
         let lit_bytes = [
             (lit_color[0] * 255.0) as i32 as u8,

@@ -37,15 +37,14 @@
 //!   resolves through the generated `ItemDef` (`a16-f01-2`), and `item.color`
 //!   comes from `te_item_color` — the ten static + six dynamic
 //!   `Item.SetDefaults` colour arms raw, so `[0,0,0,0]` (never set =
-//!   `Color.Transparent`) skips the second pass and every other row runs it —
-//!   until `ItemDef` grows the column (`a16-f01-3`; `ItemSlot.cs:2889-2896`,
-//!   `Item.GetColor` `Item.cs:41535-41541`). The dynamic player-colour rows
-//!   (269/270/271/5104-5106/5136/5305) read `Main.player[Main.myPlayer]`'s
-//!   shirt/pants/hair/skin at `SetDefaults` time (`Item.cs:4008/4014/4020`,
-//!   `:34619/34843/35638`); `TeDrawCtx` carries no local-player palette yet,
-//!   so the stock `Player` colours (`Player.cs:2538-2548`) stand in (a16-150,
-//!   recorded deviation). The icon scale resolves the prefix multiplier
-//!   through `prefix::prefixed_stats` (`Item.cs:582`).
+//!   `Color.Transparent`) skips the second pass and every other row runs it
+//!   (`ItemSlot.cs:2889-2896`, `Item.GetColor` `Item.cs:41535-41541`). The
+//!   dynamic player-colour rows (269/270/271/5104-5106/5136/5305) read
+//!   `Main.player[Main.myPlayer]`'s shirt/pants/hair/skin at `SetDefaults`
+//!   time (`Item.cs:4008/4014/4020`, `:34619/34843/35638`) through
+//!   `TeDrawCtx::player_colors` (live `Main.player[Main.myPlayer]`). The icon
+//!   scale resolves the prefix multiplier through `prefix::prefixed_stats`
+//!   (`Item.cs:582`).
 //! * The `DrawItemIcon` glowmask / TrapSigned / DrawUnsafeIndicator tails
 //!   (`ItemSlot.cs:2898-2954`) are wired for the 395/471 arms through
 //!   [`push_icon_tails`] (GlowMask sheets, `Wire`, `Extra[258]`).
@@ -362,16 +361,6 @@ pub(crate) fn item_get_alpha(
     }
 }
 
-/// The stock `Player` colour fields the dynamic `Item.SetDefaults` arms
-/// copy (`Player.cs:2538-2548`, XNA's 3-arg ctor alpha 255):
-/// `Main.player[Main.myPlayer]`'s shirt, pants, hair and skin. `TeDrawCtx`
-/// carries no local-player palette, so these stand in for a custom-coloured
-/// character (recorded deviation; the `ItemDef.color` column is `a16-f01-3`).
-const PLAYER_COLOR_SHIRT: [u8; 4] = [175, 165, 140, 255];
-const PLAYER_COLOR_PANTS: [u8; 4] = [255, 230, 175, 255];
-const PLAYER_COLOR_HAIR: [u8; 4] = [215, 90, 55, 255];
-const PLAYER_COLOR_SKIN: [u8; 4] = [255, 125, 90, 255];
-
 /// The `Item.SetDefaults` `color = new Color(...)` arms (`Item.cs:1600`,
 /// `:1614`, `:2028`, `:4164`, `:4204`, `:4546`, `:9438`, `:23336`, `:24285`,
 /// `:33220`) plus the dynamic player-colour arms (269/270/271 at `:4008/4014/
@@ -383,11 +372,11 @@ const PLAYER_COLOR_SKIN: [u8; 4] = [255, 125, 90, 255];
 /// The `(255, 255, 255, 0)` rows (`:4164` …) are NOT Transparent: their
 /// second pass is the alpha-0 env-light copy (`GetColor` keeps the light RGB).
 ///
-/// The registry has no `ItemDef.color` column yet (`a16-f01-3`, see
-/// `itemdata.rs`), so this is the in-file half: the column + the
-/// `tools/GenItemData` emitter replace this table, and every caller here
-/// already reads it through one function.
-pub(crate) fn te_item_color(kind: u16) -> [u8; 4] {
+/// The dynamic rows read the local player's live colours carried by
+/// `TeDrawCtx::player_colors` (`Main.player[Main.myPlayer]`'s
+/// shirt/pants/hair/skin at `SetDefaults` time), as C# copies them into
+/// `item.color` (`Item.cs:4008/4014/4020/34619/34843/35638`).
+pub(crate) fn te_item_color(kind: u16, pc: crate::ui::PlayerColors) -> [u8; 4] {
     match kind {
         22 => [160, 145, 130, 110],
         23 => [0, 80, 255, 100],
@@ -402,10 +391,10 @@ pub(crate) fn te_item_color(kind: u16) -> [u8; 4] {
         // the three beards 5104-5106 (hair, `:34619`); the two hairstyles
         // 5136/5305 (skin, `:34843`/`:35638`). All are non-transparent, so
         // the `item.color` second pass fires like the C#.
-        269 => PLAYER_COLOR_SHIRT,
-        270 => PLAYER_COLOR_PANTS,
-        271 | 5104..=5106 => PLAYER_COLOR_HAIR,
-        5136 | 5305 => PLAYER_COLOR_SKIN,
+        269 => pc.shirt,
+        270 => pc.pants,
+        271 | 5104..=5106 => pc.hair,
+        5136 | 5305 => pc.skin,
         _ => [0; 4],
     }
 }
@@ -1836,9 +1825,13 @@ pub(crate) struct TeDrawCtx<'a> {
     pub ess_scale: f32,
     /// `Main.DiscoR/G/B` (`App::disco`).
     pub disco: [u8; 3],
-    /// `Main.LocalPlayer.miscCounter` — the held-item 5669 colour reads the
+    /// `Main.LocalPlayer.miscCounter` - the held-item 5669 colour reads the
     /// LOCAL player's counter even when drawing a display-doll copy.
     pub local_misc_counter: u32,
+    /// `Main.player[Main.myPlayer]`'s live shirt/pants/hair/skin colours: the
+    /// `item.color` rows 269/270/271, 5104-5106, 5136, 5305 (`Item.cs:4008-
+    /// 4020`, `:34619`, `:34843`, `:35638`).
+    pub player_colors: crate::ui::PlayerColors,
 }
 
 /// The tile range the Part1 collection walks. `GetScreenDrawArea` hands the
@@ -2027,9 +2020,9 @@ fn plan_icons_at(cx: &TeDrawCtx<'_>, points: &[(TeKind, i32, i32)]) -> Vec<TeQua
         // the TE icons must not hardcode 0 (`a16-f01-2`).
         let item_alpha = crate::registry::get(item.kind).map_or(0, |d| d.alpha);
         // `UI/ItemSlot.cs:2889`: the second pass runs for any `item.color`
-        // that is not `Color.Transparent` (0, 0, 0, 0) — `te_item_color` is
-        // the in-file stand-in for the missing `ItemDef` column (`a16-f01-3`).
-        let item_color = te_item_color(item.kind);
+        // that is not `Color.Transparent` (0, 0, 0, 0) — the dynamic rows read
+        // the local player's live colours from the draw ctx.
+        let item_color = te_item_color(item.kind, cx.player_colors);
         let (sw, sh) = (sheet_w as i32, sheet_h as i32);
         match kind {
             // `TileDrawing.cs:7951-7958`: context 40, sizeLimit 20.
@@ -3340,26 +3333,27 @@ mod tests {
 
     #[test]
     fn item_colour_arms_reach_the_second_pass() {
+        let pc = crate::ui::PlayerColors::default();
         // `Item.cs:1600/1614/2028/4546` — the four mid-sheet colour rows.
-        assert_eq!(te_item_color(22), [160, 145, 130, 110]);
-        assert_eq!(te_item_color(23), [0, 80, 255, 100]);
-        assert_eq!(te_item_color(65), [150, 150, 150, 0]);
-        assert_eq!(te_item_color(319), [123, 167, 163, 255]);
+        assert_eq!(te_item_color(22, pc), [160, 145, 130, 110]);
+        assert_eq!(te_item_color(23, pc), [0, 80, 255, 100]);
+        assert_eq!(te_item_color(65, pc), [150, 150, 150, 0]);
+        assert_eq!(te_item_color(319, pc), [123, 167, 163, 255]);
         // `(255, 255, 255, 0)` is a real `SetDefaults` row, NOT
         // `Color.Transparent`; unknown kinds are the `Item.ResetStats`
         // `color = default` = `Color.Transparent` (0, 0, 0, 0) (`Item.cs:41195`).
-        assert_eq!(te_item_color(4776), [255, 255, 255, 0]);
-        assert_eq!(te_item_color(1), [0; 4]);
+        assert_eq!(te_item_color(4776, pc), [255, 255, 255, 0]);
+        assert_eq!(te_item_color(1, pc), [0; 4]);
         // The Gel (23) icon on an opaque white env runs the second pass; the
         // default `Color.Transparent` (0, 0, 0, 0) does not (`UI/ItemSlot.cs:2889`).
         let gel = item_frame_icon(
-            &item(23), 1.0, 175, te_item_color(23), 0, [255; 4], 16, 16, 1.0, [0; 3], 0, 0,
+            &item(23), 1.0, 175, te_item_color(23, pc), 0, [255; 4], 16, 16, 1.0, [0; 3], 0, 0,
             [0.0; 2],
         )
         .unwrap();
         assert_eq!(gel.second, Some([0, 80, 255, 100]));
         let clear = item_frame_icon(
-            &item(4776), 1.0, 0, te_item_color(4776), 0, [255; 4], 16, 16, 1.0, [0; 3], 0, 0,
+            &item(4776), 1.0, 0, te_item_color(4776, pc), 0, [255; 4], 16, 16, 1.0, [0; 3], 0, 0,
             [0.0; 2],
         )
         .unwrap();
@@ -3372,21 +3366,30 @@ mod tests {
     fn dynamic_player_colour_arms_reach_the_second_pass() {
         // `Item.cs:4008/4014/4020` (269 shirt / 270 pants / 271 hair),
         // `:34619` (5104-5106 beards, hair), `:34843`/`:35638` (5136/5305
-        // hairstyles, skin): `Main.player[Main.myPlayer]`'s colour. The port
-        // stands in the stock `Player` defaults (`Player.cs:2538-2548`):
-        // shirt (175,165,140), pants (255,230,175), hair (215,90,55),
-        // skin (255,125,90), alpha 255.
-        assert_eq!(te_item_color(269), PLAYER_COLOR_SHIRT);
-        assert_eq!(te_item_color(270), PLAYER_COLOR_PANTS);
-        assert_eq!(te_item_color(271), PLAYER_COLOR_HAIR);
+        // hairstyles, skin): `Main.player[Main.myPlayer]`'s live colours,
+        // threaded through `TeDrawCtx::player_colors`.
+        let stock = crate::ui::PlayerColors::default();
+        assert_eq!(te_item_color(269, stock), [175, 165, 140, 255]);
+        assert_eq!(te_item_color(270, stock), [255, 230, 175, 255]);
+        assert_eq!(te_item_color(271, stock), [215, 90, 55, 255]);
+        assert_eq!(te_item_color(5136, stock), [255, 125, 90, 255]);
+        let live = crate::ui::PlayerColors {
+            hair: [7, 8, 9, 255],
+            skin: [10, 11, 12, 255],
+            shirt: [13, 14, 15, 255],
+            pants: [16, 17, 18, 255],
+        };
+        assert_eq!(te_item_color(269, live), live.shirt);
+        assert_eq!(te_item_color(270, live), live.pants);
+        assert_eq!(te_item_color(271, live), live.hair);
         for kind in [5104, 5105, 5106] {
-            assert_eq!(te_item_color(kind), PLAYER_COLOR_HAIR);
+            assert_eq!(te_item_color(kind, live), live.hair);
         }
-        assert_eq!(te_item_color(5136), PLAYER_COLOR_SKIN);
-        assert_eq!(te_item_color(5305), PLAYER_COLOR_SKIN);
+        assert_eq!(te_item_color(5136, live), live.skin);
+        assert_eq!(te_item_color(5305, live), live.skin);
         // Non-transparent -> `UI/ItemSlot.cs:2889` runs `Item.GetColor`.
         let fam = item_frame_icon(
-            &item(269), 1.0, 0, te_item_color(269), 0, [200, 200, 200, 255], 16, 16, 1.0,
+            &item(269), 1.0, 0, te_item_color(269, stock), 0, [200, 200, 200, 255], 16, 16, 1.0,
             [0; 3], 0, 0, [0.0; 2],
         )
         .unwrap();
@@ -3871,6 +3874,7 @@ mod tests {
             ess_scale: 1.0,
             disco: [255, 0, 0],
             local_misc_counter: 0,
+            player_colors: crate::ui::PlayerColors::default(),
         }
     }
 

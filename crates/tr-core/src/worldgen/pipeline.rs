@@ -6166,7 +6166,8 @@ fn place_bubble_379(world: &mut World, x: i32, y: i32) -> bool {
         return false;
     }
     {
-        let t = &mut world.tiles[world.index(x, y)];
+        let idx = world.index(x, y);
+        let t = &mut world.tiles[idx];
         t.kind = 0;
         t.frame_x = 0;
         t.frame_y = 0;
@@ -6175,7 +6176,8 @@ fn place_bubble_379(world: &mut World, x: i32, y: i32) -> bool {
         t.flags &= !(crate::tile::FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT);
     }
     world.set_invisible_block(x, y, false);
-    let t = &mut world.tiles[world.index(x, y)];
+    let idx = world.index(x, y);
+    let t = &mut world.tiles[idx];
     t.kind = 379;
     t.flags |= crate::tile::FLAG_ACTIVE;
     true

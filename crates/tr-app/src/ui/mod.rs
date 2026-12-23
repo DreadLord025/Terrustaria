@@ -227,6 +227,30 @@ impl PlayerColors {
             pants: rgba(p.pants_color),
         }
     }
+
+    /// Rebuild the `Item.SetDefaults` RGBA colours from the 0..1 layer tints
+    /// the player draw state carries (the inverse of the renderer's `c / 255`).
+    pub(crate) fn from_tints(
+        hair: [f32; 3],
+        skin: [f32; 3],
+        shirt: [f32; 3],
+        pants: [f32; 3],
+    ) -> Self {
+        let rgba = |c: [f32; 3]| {
+            [
+                (c[0] * 255.0).round().clamp(0.0, 255.0) as u8,
+                (c[1] * 255.0).round().clamp(0.0, 255.0) as u8,
+                (c[2] * 255.0).round().clamp(0.0, 255.0) as u8,
+                255,
+            ]
+        };
+        Self {
+            hair: rgba(hair),
+            skin: rgba(skin),
+            shirt: rgba(shirt),
+            pants: rgba(pants),
+        }
+    }
 }
 
 /// Per-frame animated UI values shared by the HUD passes: `Main.mouseTextColor`

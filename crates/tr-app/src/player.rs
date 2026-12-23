@@ -21404,7 +21404,7 @@ impl Player {
         if self.mount.is_active() && !crate::mount::can_dash(self.mount.kind()) {
             return;
         }
-        let Some((dir, dashing)) = self.do_common_dash_handle(input) else {
+        let Some((dir, dashing)) = self.do_common_dash_handle() else {
             return;
         };
         if !dashing {
@@ -21471,7 +21471,7 @@ impl Player {
     /// `:21723-21733`) fires regardless of the preference (`num == ±1`) and
     /// overrides the direction when the held keys point opposite to
     /// `direction`; the `:21764-21767` tail clears `releaseDash`.
-    fn do_common_dash_handle(&mut self, input: PlayerInput) -> Option<(i32, bool)> {
+    fn do_common_dash_handle(&mut self) -> Option<(i32, bool)> {
         if self.dash_time > 0 {
             self.dash_time -= 1;
         }
@@ -21483,8 +21483,12 @@ impl Player {
         // `OnlyThroughHotkeys` (1) keeps the timer decrement above but leaves
         // both press edges inert, matching the C# `(edge & flag)` gates.
         let allow_double_tap = self.dash_control == 0;
-        let right_edge = allow_double_tap && input.right && !self.right_prev;
-        let left_edge = allow_double_tap && input.left && !self.left_prev;
+        // `:21734`/`:21749`: the C# press edges read the post-Confused
+        // control fields (swapped at `:25174-25182`, zeroed under CCed at
+        // `:25416-25427`) and the `releaseRight`/`releaseLeft` latches
+        // recomputed from them at `:27812-27829`, not the raw input.
+        let right_edge = allow_double_tap && self.control_right && self.release_right;
+        let left_edge = allow_double_tap && self.control_left && self.release_left;
         // `:21723-21733`: the dedicated dash hotkey (`num`).
         let mut num = 0;
         if self.control_dash && !self.cced() && self.release_dash {
@@ -21533,9 +21537,11 @@ impl Player {
     fn solid_ahead(&self, world: &World, dir: i32) -> bool {
         let cx = self.x + self.width * 0.5;
         let cy = self.y + self.height * 0.5;
-        let tx = ((cx + (dir as f32 * self.width * 0.5 + 2.0)) / TILE_PX) as i32;
-        let ty0 = ((cy - self.height * 0.5 + 2.0) / TILE_PX) as i32;
-        let ty1 = (cy / TILE_PX) as i32;
+        // `Utils.ToTileCoordinates` (`Utils.cs:1891-1894`): `((int)x) >> 4`
+        // (truncate then arithmetic floor shift), not `(x / 16.0) as i32`.
+        let tx = ((cx + (dir as f32 * self.width * 0.5 + 2.0)) as i32) >> 4;
+        let ty0 = ((cy - self.height * 0.5 + 2.0) as i32) >> 4;
+        let ty1 = (cy as i32) >> 4;
         [ty0, ty1].into_iter().any(|ty| {
             world
                 .tile(tx, ty)
@@ -22301,13 +22307,11 @@ impl Player {
         self.control_up || self.try_keeping_hovering_up
     }
 
-    /// The `isPerformingJump_DownDash` stand-in: the flag lands with the
-    /// Dead-Cells down-dash (`Player.cs:20716-20752`), so it is always
-    /// false until that mechanic is ported. Every `!is_performing_down_dash`
-    /// gate (CanUseWingAbilities `:3977-3987`, the `flag20` cancel at
-    /// `:26979-26983`, the rocket gates) is therefore unconditionally true —
-    /// the documented deviation (a08-p41-2/a08-p46-4), ANALYSIS.md
-    /// "the Dead-Cells down-dash (`isPerformingJump_DownDash` always false)".
+    /// The live `isPerformingJump_DownDash` flag (`Player.cs:20919`): the
+    /// Dead-Cells Ram Rune down-dash already writes it (set at the jump gate
+    /// and the down-dash arm, cleared on landing/the mount arm/death), and it
+    /// feeds the `!is_performing_down_dash` gates (CanUseWingAbilities
+    /// `:3977-3987`, the `flag20` cancel at `:26979-26983`, the rocket gates).
     pub(crate) fn is_performing_down_dash(&self) -> bool {
         self.is_performing_jump_down_dash
     }

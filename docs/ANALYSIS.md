@@ -57401,9 +57401,9 @@ fixed verbatim (C# cites):
   reads are visual seams (the default WingFrame machine + Item-32 latch
   landed with S1-E-21f). The rocketSoundDelay Item13/Item24 cue is an audio
   seam (the S1-E-21 family).
-- `gravDir == -1` mirrors, the Dead-Cells down-dash (`isPerformingJump_DownDash`
-  always false), and the merman swim/`AddBuff(34)`/`wolfAcc` siblings are
-  unported families.
+- `gravDir == -1` mirrors and the merman swim/`AddBuff(34)`/`wolfAcc` siblings are
+  unported families (`isPerformingJump_DownDash` is live since the Dead-Cells
+  down-dash port, `crates/tr-app/src/player.rs`).
 
 **RNG:** the flight mechanics block draws ZERO `Main.rand` on the physics
 path; every rand site is a skipped dust visual. No RNG-order change.

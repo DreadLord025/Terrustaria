@@ -694,7 +694,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
             };
             // `Main.cs:58443-58446`: `if ((double)(screenPosition.Y / 16f) <
             // worldSurface + 2.0) DrawSunAndMoon(...)`.
-            if (capture_bg_head_y / 16.0_f32) as f64 < self.cw.world.world_surface + 2.0 {
+            if ((capture_bg_head_y / 16.0_f32) as f64) < self.cw.world.world_surface + 2.0 {
                 draw_sun_and_moon_capture(
                     &mut self.renderer,
                     camera,
@@ -1101,6 +1101,9 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                         .as_ref()
                         .and_then(|e| e.player)
                         .map_or(0, |p| p.misc_counter),
+                    player_colors: crate::ui::PlayerColors::from_player(
+                        self.entities.as_ref().and_then(|e| e.player),
+                    ),
                 },
             );
             let mut furniture = std::mem::take(&mut renderer.fx);
